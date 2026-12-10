@@ -5,6 +5,8 @@
 
 #include "remote/RpcResult.h"
 #include "remote/results/CommonResults.h"
+#include "remote/results/DispatchResults.h"
+#include "remote/results/PrintFitResults.h"
 
 // What the modeling RPCs answer (src/remote/RemoteModeling.cpp). Result
 // structs and their field lists only: tools/rpc_results_scan.py reads this
@@ -322,5 +324,269 @@ struct ExtractVariablesAnswer {
 };
 LOBOLE_RESULT(ExtractVariablesAnswer, applied, left_alone, scope, variables,
               digest, regen)
+
+// --- the feature edits -------------------------------------------------------
+
+// A guarded write (add_feature, modify_feature, delete_feature,
+// set_material, set_mass_override): the revision it left, which the
+// dispatcher attaches when the call names expect_revision
+// (docs/scripting/rpc.md#the-revision-guard).
+struct GuardedPartEdit : PartEdit {
+  std::optional<StateRevision> revision;
+};
+LOBOLE_RESULT_EXTENDS(GuardedPartEdit, PartEdit, revision)
+
+// A name read before a later feature modified its element, followed.
+struct FollowedName {
+  uint64_t feature_id;
+  std::string from;
+  std::string to;
+};
+LOBOLE_RESULT(FollowedName, feature_id, from, to)
+
+// fit "reduce": the size asked, and the one that built.
+struct FitReduced {
+  std::string param;
+  double asked_mm;
+  double built_mm;
+  std::string basis;
+};
+LOBOLE_RESULT(FitReduced, param, asked_mm, built_mm, basis)
+
+// An import's up axis, and how the import knows (interchange::ToJson).
+struct ImportUpAxisRow {
+  std::string requested;
+  std::string applied;
+  double turn_deg;
+  std::string because;
+  std::string system;
+};
+LOBOLE_RESULT(ImportUpAxisRow, requested, applied, turn_deg, because, system)
+
+// An import's placement (importalign::PlacementJson).
+struct ImportPlacementRow {
+  std::array<double, 3> translate_mm;
+  std::array<double, 3> rotate_deg;
+};
+LOBOLE_RESULT(ImportPlacementRow, translate_mm, rotate_deg)
+
+// A round a mesh import recognised (interchange::RecognitionJson).
+struct RecognizedRound {
+  std::array<double, 3> centre_mm;
+  int sides;
+  double sagitta_mm;
+  std::optional<double> radius_mm;
+  std::optional<double> major_radius_mm;
+  std::optional<double> minor_radius_mm;
+  std::optional<std::array<double, 3>> axis;
+  std::optional<double> half_angle_deg;
+};
+LOBOLE_RESULT(RecognizedRound, centre_mm, sides, sagitta_mm, radius_mm,
+              major_radius_mm, minor_radius_mm, axis, half_angle_deg)
+
+struct RecognizedPolygon {
+  int sides;
+  double circumradius_mm;
+  std::array<double, 3> centre_mm;
+  std::array<double, 3> axis;
+};
+LOBOLE_RESULT(RecognizedPolygon, sides, circumradius_mm, centre_mm, axis)
+
+// A recognised body, each kind listed (get_state counts them).
+struct RecognizedBodyRow {
+  std::string body;
+  std::string summary;
+  size_t triangles;
+  size_t planes;
+  size_t facets_left;
+  double tolerance_mm;
+  std::optional<size_t> demoted;
+  std::optional<std::string> fell_back;
+  std::vector<RecognizedRound> cylinders;
+  std::vector<RecognizedRound> cones;
+  std::vector<RecognizedRound> spheres;
+  std::vector<RecognizedRound> tori;
+  std::vector<RecognizedPolygon> polygonal;
+};
+LOBOLE_RESULT(RecognizedBodyRow, body, summary, triangles, planes, facets_left,
+              tolerance_mm, demoted, fell_back, cylinders, cones, spheres, tori,
+              polygonal)
+
+// What a mesh import became, in the call that made it.
+struct ImportRecognitionRow {
+  std::string representation;
+  std::optional<int> min_sides;
+  std::optional<std::vector<RecognizedBodyRow>> bodies;
+};
+LOBOLE_RESULT(ImportRecognitionRow, representation, min_sides, bodies)
+
+// add_feature: where the feature landed, and what it says about itself --
+// a primitive's or a template's features, a sketch's entity ids, an
+// import's placement and recognition, a thread's print, a report.
+struct FeatureAdded : GuardedPartEdit {
+  size_t index;
+  uint64_t id;
+  std::optional<std::vector<uint64_t>> ids;
+  std::optional<std::vector<StateExpandedRow>> features;
+  std::optional<std::vector<FollowedName>> followed;
+  std::optional<std::vector<uint64_t>> entity_ids;
+  std::optional<std::array<double, 3>> recentred_by;
+  std::optional<ImportUpAxisRow> up_axis;
+  std::optional<ImportPlacementRow> placement;
+  std::optional<double> scale;
+  std::optional<ImportRecognitionRow> recognition;
+  std::optional<remote::FreeObject> report;
+  std::optional<PrintedThreadRow> print;
+  std::optional<FitReduced> reduced;
+};
+LOBOLE_RESULT_EXTENDS(FeatureAdded, GuardedPartEdit, index, id, ids, features,
+                      followed, entity_ids, recentred_by, up_axis, placement,
+                      scale, recognition, report, print, reduced)
+
+// modify_feature: a thread's print, a snap hook's report, a reduced size.
+struct FeatureModified : GuardedPartEdit {
+  std::optional<PrintedThreadRow> print;
+  std::optional<remote::FreeObject> report;
+  std::optional<FitReduced> reduced;
+};
+LOBOLE_RESULT_EXTENDS(FeatureModified, GuardedPartEdit, print, report, reduced)
+
+// set_material: with no body named, how many features it set.
+struct MaterialSet : GuardedPartEdit {
+  std::optional<size_t> features;
+};
+LOBOLE_RESULT_EXTENDS(MaterialSet, GuardedPartEdit, features)
+
+// derive_occurrence: the Derived feature made.
+struct FeaturePlaced : PartEdit {
+  size_t index;
+  uint64_t id;
+};
+LOBOLE_RESULT_EXTENDS(FeaturePlaced, PartEdit, index, id)
+
+// update_derived: the copies taken, and why any was not.
+struct DerivedUpdated : PartEdit {
+  std::vector<uint64_t> updated;
+  std::optional<std::vector<std::string>> skipped;
+};
+LOBOLE_RESULT_EXTENDS(DerivedUpdated, PartEdit, updated, skipped)
+
+// set_appearance: whether it cleared, and the face it painted.
+struct AppearanceSet : PartEdit {
+  bool cleared;
+  std::optional<std::string> element;
+  std::optional<int> face;
+};
+LOBOLE_RESULT_EXTENDS(AppearanceSet, PartEdit, cleared, element, face)
+
+// set_rollback: where the bar stands.
+struct RollbackSet : PartEdit {
+  int rollback;
+};
+LOBOLE_RESULT_EXTENDS(RollbackSet, PartEdit, rollback)
+
+// --- the sketch edits --------------------------------------------------------
+
+// project_geometry: the external geometry made and its construction ids.
+struct GeometryProjected : PartEdit {
+  size_t external_index;
+  std::vector<uint64_t> gen_ids;
+};
+LOBOLE_RESULT_EXTENDS(GeometryProjected, PartEdit, external_index, gen_ids)
+
+// add_constraint(s): how many, the sketch's freedom left, what a driven
+// dimension measures (number|null; for add_constraints one per spec), and
+// how many it replaced.
+struct ConstraintsAdded : PartEdit {
+  size_t added;
+  int dof;
+  std::optional<remote::AnyValue> measured;
+  std::optional<int> replaced;
+};
+LOBOLE_RESULT_EXTENDS(ConstraintsAdded, PartEdit, added, dof, measured,
+                      replaced)
+
+// What a spline's cut dropped: the constraint (by its index before the cut)
+// or the pole expression, and the sentence a person reads.
+struct CutDropRow {
+  uint64_t spline;
+  std::string text;
+  std::optional<int> constraint;
+  std::optional<std::string> kind;
+  std::optional<std::string> where;
+  std::optional<std::string> expression;
+  std::optional<std::vector<size_t>> poles;
+};
+LOBOLE_RESULT(CutDropRow, spline, text, constraint, kind, where, expression,
+              poles)
+
+// split: the pieces, what the cut dropped, the freedom left.
+struct EntitySplit : PartEdit {
+  std::vector<uint64_t> entity_ids;
+  std::vector<CutDropRow> dropped;
+  int dof;
+};
+LOBOLE_RESULT_EXTENDS(EntitySplit, PartEdit, entity_ids, dropped, dof)
+
+// A spline a fillet replaced, and the pieces it became.
+struct SplineReplaced {
+  uint64_t spline;
+  std::vector<uint64_t> pieces;
+};
+LOBOLE_RESULT(SplineReplaced, spline, pieces)
+
+// mirror, pattern, offset: the entities made; fillet: its arc, and the
+// splines it replaced and what that dropped.
+struct SketchOpAnswer : PartEdit {
+  std::optional<std::vector<uint64_t>> generated;
+  std::optional<uint64_t> arc_id;
+  std::optional<std::vector<SplineReplaced>> replaced;
+  std::optional<std::vector<CutDropRow>> dropped;
+};
+LOBOLE_RESULT_EXTENDS(SketchOpAnswer, PartEdit, generated, arc_id, replaced,
+                      dropped)
+
+// The reference image calls: add's image, set's and add's placement (its
+// centre `at`, its corner `origin`), calibrate's and set's `ok`, delete's
+// whether there was one.
+struct ReferenceImageAnswer : PartEdit {
+  std::optional<uint64_t> image_id;
+  std::optional<int> width_px;
+  std::optional<int> height_px;
+  std::optional<std::string> asset;
+  std::optional<std::array<double, 2>> at;
+  std::optional<std::array<double, 2>> origin;
+  std::optional<bool> ok;
+};
+LOBOLE_RESULT_EXTENDS(ReferenceImageAnswer, PartEdit, image_id, width_px,
+                      height_px, asset, at, origin, ok)
+
+// delete_entity: the constraints that went with it.
+struct EntityDeleted : PartEdit {
+  size_t dropped_constraints;
+};
+LOBOLE_RESULT_EXTENDS(EntityDeleted, PartEdit, dropped_constraints)
+
+// --- align_import ------------------------------------------------------------
+
+// What was asked, as asked (the points, pairs, onto and region the caller
+// gave), and the placement the fit found with its report.
+struct AlignImportAnswer : PartEdit {
+  uint64_t feature_id;
+  std::string mode;
+  std::optional<remote::AnyValue> point_mm;
+  std::optional<remote::AnyValue> points_mm;
+  std::optional<remote::AnyValue> onto;
+  std::optional<remote::AnyValue> pairs_mm;
+  std::optional<remote::AnyValue> region;
+  std::optional<double> distance_mm;
+  std::optional<double> tolerance_mm;
+  ImportPlacementRow placement;
+  double scale;
+  remote::FreeObject fit;
+};
+LOBOLE_RESULT_EXTENDS(AlignImportAnswer, PartEdit, feature_id, mode, point_mm,
+                      points_mm, onto, pairs_mm, region, distance_mm,
+                      tolerance_mm, placement, scale, fit)
 
 } // namespace remote

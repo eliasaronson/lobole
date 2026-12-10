@@ -1723,17 +1723,22 @@ FeatureSpec = SketchSpec | ExtrudeSpec | BoxSpec | SphereSpec | CylinderSpec | F
 # (a strict lobole.client validates against these), and as types.
 RESULT_SCHEMAS: dict[str, dict[str, Any]] = {
     'accept_candidates': {'type': 'object', 'properties': {'accepted': {'type': 'array', 'items': {'type': 'object', 'properties': {'key': {'type': 'string'}, 'kind': {'type': 'string'}, 'entities': {'type': 'array', 'items': {'type': 'integer'}}, 'datum': {'type': 'string'}, 'off_mm': {'type': 'number'}, 'off_deg': {'type': 'number'}, 'sigma_mm': {'anyOf': [{'type': 'number'}, {'type': 'null'}]}, 'sigma_deg': {'anyOf': [{'type': 'number'}, {'type': 'null'}]}, 'sigmas': {'type': 'number'}, 'measured_mm': {'type': 'number'}, 'measured_deg': {'type': 'number'}, 'nominal_mm': {'type': 'number'}, 'nominal_deg': {'type': 'number'}, 'move_mm': {'type': 'number'}, 'reason': {'type': 'string'}}, 'required': ['key', 'kind', 'entities', 'sigmas', 'move_mm'], 'additionalProperties': False}}, 'left': {'type': 'array', 'items': {'type': 'object', 'properties': {'key': {'type': 'string'}, 'kind': {'type': 'string'}, 'entities': {'type': 'array', 'items': {'type': 'integer'}}, 'datum': {'type': 'string'}, 'off_mm': {'type': 'number'}, 'off_deg': {'type': 'number'}, 'sigma_mm': {'anyOf': [{'type': 'number'}, {'type': 'null'}]}, 'sigma_deg': {'anyOf': [{'type': 'number'}, {'type': 'null'}]}, 'sigmas': {'type': 'number'}, 'measured_mm': {'type': 'number'}, 'measured_deg': {'type': 'number'}, 'nominal_mm': {'type': 'number'}, 'nominal_deg': {'type': 'number'}, 'move_mm': {'type': 'number'}, 'reason': {'type': 'string'}}, 'required': ['key', 'kind', 'entities', 'sigmas', 'move_mm'], 'additionalProperties': False}}, 'section_fit': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'kind': {'type': 'string'}, 'section': {'type': 'integer'}, 'chain': {'type': 'integer'}, 'from': {'type': 'integer'}, 'to': {'type': 'integer'}, 'cut': {'type': 'boolean'}, 'points': {'type': 'integer'}, 'sigma_mm': {'type': 'number'}, 'mean_mm': {'type': 'number'}, 'stretch_mm': {'type': 'number'}, 'stretch_at': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 2, 'maxItems': 2}, 'noise_mm': {'type': 'number'}, 'on_cut': {'type': 'boolean'}}, 'required': ['id', 'kind', 'section', 'chain', 'from', 'to', 'cut', 'noise_mm', 'on_cut'], 'additionalProperties': False}}, 'regen': {'type': 'object', 'properties': {'ok': {'type': 'boolean'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}, 'after_earlier_failure': {'type': 'boolean'}, 'kernel_fault': {'type': 'boolean'}, 'fits': {'type': 'object', 'properties': {'param': {'type': 'string'}, 'asked_mm': {'type': 'number'}, 'fits_mm': {'anyOf': [{'type': 'number'}, {'type': 'null'}]}, 'basis': {'type': 'string'}, 'fails_mm': {'type': 'number'}, 'element': {'type': 'string'}, 'stopped': {'type': 'boolean'}}, 'required': ['param', 'asked_mm', 'fits_mm', 'basis'], 'additionalProperties': False}}, 'required': ['index', 'name', 'error'], 'additionalProperties': False}}, 'warnings': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'warning': {'type': 'string'}, 'face_appearance': {'type': 'string'}}, 'required': ['index', 'name', 'warning'], 'additionalProperties': False}}, 'owners': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['owner', 'error'], 'additionalProperties': False}}, 'unbuilt': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}}, 'required': ['index', 'name', 'state'], 'additionalProperties': False}}, 'assemblies': {'type': 'array', 'items': {'type': 'object', 'properties': {'assembly': {'type': 'string'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'id': {'type': 'integer'}, 'error': {'type': 'string'}}, 'required': ['owner', 'id', 'error'], 'additionalProperties': False}}}, 'required': ['assembly', 'failed'], 'additionalProperties': False}}, 'executed': {'type': 'integer'}, 'cached': {'type': 'integer'}}, 'required': ['ok', 'failed', 'warnings'], 'additionalProperties': False}, 'digest': {'type': 'object', 'properties': {'bodies': {'type': 'array', 'items': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'created_by': {'type': 'integer'}, 'volume_mm3': {'type': 'number'}, 'bbox_min': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'bbox_max': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'solids': {'type': 'integer'}, 'mesh': {'type': 'object', 'properties': {'triangles': {'type': 'integer'}, 'closed': {'type': 'boolean'}}, 'required': ['triangles', 'closed'], 'additionalProperties': False}}, 'required': ['name', 'created_by', 'volume_mm3', 'bbox_min', 'bbox_max', 'solids'], 'additionalProperties': False}}, 'delta': {'type': 'object', 'properties': {'volume_mm3': {'type': 'number'}, 'added': {'type': 'array', 'items': {'type': 'string'}}, 'removed': {'type': 'array', 'items': {'type': 'string'}}}, 'required': ['volume_mm3', 'added', 'removed'], 'additionalProperties': False}}, 'required': ['bodies', 'delta'], 'additionalProperties': False}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['accepted', 'left', 'section_fit', 'regen', 'digest'], 'additionalProperties': False},
+    'accept_pending': {'type': 'object', 'properties': {'regen': {'type': 'object', 'properties': {'ok': {'type': 'boolean'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}, 'after_earlier_failure': {'type': 'boolean'}, 'kernel_fault': {'type': 'boolean'}, 'fits': {'type': 'object', 'properties': {'param': {'type': 'string'}, 'asked_mm': {'type': 'number'}, 'fits_mm': {'anyOf': [{'type': 'number'}, {'type': 'null'}]}, 'basis': {'type': 'string'}, 'fails_mm': {'type': 'number'}, 'element': {'type': 'string'}, 'stopped': {'type': 'boolean'}}, 'required': ['param', 'asked_mm', 'fits_mm', 'basis'], 'additionalProperties': False}}, 'required': ['index', 'name', 'error'], 'additionalProperties': False}}, 'warnings': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'warning': {'type': 'string'}, 'face_appearance': {'type': 'string'}}, 'required': ['index', 'name', 'warning'], 'additionalProperties': False}}, 'owners': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['owner', 'error'], 'additionalProperties': False}}, 'unbuilt': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}}, 'required': ['index', 'name', 'state'], 'additionalProperties': False}}, 'assemblies': {'type': 'array', 'items': {'type': 'object', 'properties': {'assembly': {'type': 'string'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'id': {'type': 'integer'}, 'error': {'type': 'string'}}, 'required': ['owner', 'id', 'error'], 'additionalProperties': False}}}, 'required': ['assembly', 'failed'], 'additionalProperties': False}}, 'executed': {'type': 'integer'}, 'cached': {'type': 'integer'}}, 'required': ['ok', 'failed', 'warnings'], 'additionalProperties': False}, 'digest': {'type': 'object', 'properties': {'bodies': {'type': 'array', 'items': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'created_by': {'type': 'integer'}, 'volume_mm3': {'type': 'number'}, 'bbox_min': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'bbox_max': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'solids': {'type': 'integer'}, 'mesh': {'type': 'object', 'properties': {'triangles': {'type': 'integer'}, 'closed': {'type': 'boolean'}}, 'required': ['triangles', 'closed'], 'additionalProperties': False}}, 'required': ['name', 'created_by', 'volume_mm3', 'bbox_min', 'bbox_max', 'solids'], 'additionalProperties': False}}, 'delta': {'type': 'object', 'properties': {'volume_mm3': {'type': 'number'}, 'added': {'type': 'array', 'items': {'type': 'string'}}, 'removed': {'type': 'array', 'items': {'type': 'string'}}}, 'required': ['volume_mm3', 'added', 'removed'], 'additionalProperties': False}}, 'required': ['bodies', 'delta'], 'additionalProperties': False}, 'requirements': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}, 'value': {'type': 'number'}, 'unit': {'type': 'string'}, 'bound': {'type': 'object', 'properties': {'kind': {'type': 'string'}, 'value': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'min': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'max': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}}, 'required': ['kind'], 'additionalProperties': False}, 'limit': {'type': 'number'}, 'limit_min': {'type': 'number'}, 'limit_max': {'type': 'number'}, 'note': {'type': 'string'}, 'finding': {'type': 'string'}}, 'required': ['id', 'name', 'state', 'bound'], 'additionalProperties': False}}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': [], 'additionalProperties': False},
     'add_assembly': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'id': {'type': 'integer'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['index', 'name', 'id'], 'additionalProperties': False},
     'add_assertion': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['id', 'name'], 'additionalProperties': False},
     'add_bearing': {'type': 'object', 'properties': {'regen': {'type': 'object', 'properties': {'ok': {'type': 'boolean'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}, 'after_earlier_failure': {'type': 'boolean'}, 'kernel_fault': {'type': 'boolean'}, 'fits': {'type': 'object', 'properties': {'param': {'type': 'string'}, 'asked_mm': {'type': 'number'}, 'fits_mm': {'anyOf': [{'type': 'number'}, {'type': 'null'}]}, 'basis': {'type': 'string'}, 'fails_mm': {'type': 'number'}, 'element': {'type': 'string'}, 'stopped': {'type': 'boolean'}}, 'required': ['param', 'asked_mm', 'fits_mm', 'basis'], 'additionalProperties': False}}, 'required': ['index', 'name', 'error'], 'additionalProperties': False}}, 'warnings': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'warning': {'type': 'string'}, 'face_appearance': {'type': 'string'}}, 'required': ['index', 'name', 'warning'], 'additionalProperties': False}}, 'owners': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['owner', 'error'], 'additionalProperties': False}}, 'unbuilt': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}}, 'required': ['index', 'name', 'state'], 'additionalProperties': False}}, 'assemblies': {'type': 'array', 'items': {'type': 'object', 'properties': {'assembly': {'type': 'string'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'id': {'type': 'integer'}, 'error': {'type': 'string'}}, 'required': ['owner', 'id', 'error'], 'additionalProperties': False}}}, 'required': ['assembly', 'failed'], 'additionalProperties': False}}, 'executed': {'type': 'integer'}, 'cached': {'type': 'integer'}}, 'required': ['ok', 'failed', 'warnings'], 'additionalProperties': False}, 'digest': {'type': 'object', 'properties': {'bodies': {'type': 'array', 'items': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'created_by': {'type': 'integer'}, 'volume_mm3': {'type': 'number'}, 'bbox_min': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'bbox_max': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'solids': {'type': 'integer'}, 'mesh': {'type': 'object', 'properties': {'triangles': {'type': 'integer'}, 'closed': {'type': 'boolean'}}, 'required': ['triangles', 'closed'], 'additionalProperties': False}}, 'required': ['name', 'created_by', 'volume_mm3', 'bbox_min', 'bbox_max', 'solids'], 'additionalProperties': False}}, 'delta': {'type': 'object', 'properties': {'volume_mm3': {'type': 'number'}, 'added': {'type': 'array', 'items': {'type': 'string'}}, 'removed': {'type': 'array', 'items': {'type': 'string'}}}, 'required': ['volume_mm3', 'added', 'removed'], 'additionalProperties': False}}, 'required': ['bodies', 'delta'], 'additionalProperties': False}, 'requirements': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}, 'value': {'type': 'number'}, 'unit': {'type': 'string'}, 'bound': {'type': 'object', 'properties': {'kind': {'type': 'string'}, 'value': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'min': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'max': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}}, 'required': ['kind'], 'additionalProperties': False}, 'limit': {'type': 'number'}, 'limit_min': {'type': 'number'}, 'limit_max': {'type': 'number'}, 'note': {'type': 'string'}, 'finding': {'type': 'string'}}, 'required': ['id', 'name', 'state', 'bound'], 'additionalProperties': False}}, 'occurrence': {'type': 'integer'}, 'part': {'type': 'string'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['occurrence', 'part'], 'additionalProperties': False},
     'add_configuration': {'type': 'object', 'properties': {'regen': {'type': 'object', 'properties': {'ok': {'type': 'boolean'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}, 'after_earlier_failure': {'type': 'boolean'}, 'kernel_fault': {'type': 'boolean'}, 'fits': {'type': 'object', 'properties': {'param': {'type': 'string'}, 'asked_mm': {'type': 'number'}, 'fits_mm': {'anyOf': [{'type': 'number'}, {'type': 'null'}]}, 'basis': {'type': 'string'}, 'fails_mm': {'type': 'number'}, 'element': {'type': 'string'}, 'stopped': {'type': 'boolean'}}, 'required': ['param', 'asked_mm', 'fits_mm', 'basis'], 'additionalProperties': False}}, 'required': ['index', 'name', 'error'], 'additionalProperties': False}}, 'warnings': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'warning': {'type': 'string'}, 'face_appearance': {'type': 'string'}}, 'required': ['index', 'name', 'warning'], 'additionalProperties': False}}, 'owners': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['owner', 'error'], 'additionalProperties': False}}, 'unbuilt': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}}, 'required': ['index', 'name', 'state'], 'additionalProperties': False}}, 'assemblies': {'type': 'array', 'items': {'type': 'object', 'properties': {'assembly': {'type': 'string'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'id': {'type': 'integer'}, 'error': {'type': 'string'}}, 'required': ['owner', 'id', 'error'], 'additionalProperties': False}}}, 'required': ['assembly', 'failed'], 'additionalProperties': False}}, 'executed': {'type': 'integer'}, 'cached': {'type': 'integer'}}, 'required': ['ok', 'failed', 'warnings'], 'additionalProperties': False}, 'digest': {'type': 'object', 'properties': {'bodies': {'type': 'array', 'items': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'created_by': {'type': 'integer'}, 'volume_mm3': {'type': 'number'}, 'bbox_min': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'bbox_max': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'solids': {'type': 'integer'}, 'mesh': {'type': 'object', 'properties': {'triangles': {'type': 'integer'}, 'closed': {'type': 'boolean'}}, 'required': ['triangles', 'closed'], 'additionalProperties': False}}, 'required': ['name', 'created_by', 'volume_mm3', 'bbox_min', 'bbox_max', 'solids'], 'additionalProperties': False}}, 'delta': {'type': 'object', 'properties': {'volume_mm3': {'type': 'number'}, 'added': {'type': 'array', 'items': {'type': 'string'}}, 'removed': {'type': 'array', 'items': {'type': 'string'}}}, 'required': ['volume_mm3', 'added', 'removed'], 'additionalProperties': False}}, 'required': ['bodies', 'delta'], 'additionalProperties': False}, 'requirements': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}, 'value': {'type': 'number'}, 'unit': {'type': 'string'}, 'bound': {'type': 'object', 'properties': {'kind': {'type': 'string'}, 'value': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'min': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'max': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}}, 'required': ['kind'], 'additionalProperties': False}, 'limit': {'type': 'number'}, 'limit_min': {'type': 'number'}, 'limit_max': {'type': 'number'}, 'note': {'type': 'string'}, 'finding': {'type': 'string'}}, 'required': ['id', 'name', 'state', 'bound'], 'additionalProperties': False}}, 'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['id', 'name'], 'additionalProperties': False},
+    'add_constraint': {'type': 'object', 'properties': {'regen': {'type': 'object', 'properties': {'ok': {'type': 'boolean'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}, 'after_earlier_failure': {'type': 'boolean'}, 'kernel_fault': {'type': 'boolean'}, 'fits': {'type': 'object', 'properties': {'param': {'type': 'string'}, 'asked_mm': {'type': 'number'}, 'fits_mm': {'anyOf': [{'type': 'number'}, {'type': 'null'}]}, 'basis': {'type': 'string'}, 'fails_mm': {'type': 'number'}, 'element': {'type': 'string'}, 'stopped': {'type': 'boolean'}}, 'required': ['param', 'asked_mm', 'fits_mm', 'basis'], 'additionalProperties': False}}, 'required': ['index', 'name', 'error'], 'additionalProperties': False}}, 'warnings': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'warning': {'type': 'string'}, 'face_appearance': {'type': 'string'}}, 'required': ['index', 'name', 'warning'], 'additionalProperties': False}}, 'owners': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['owner', 'error'], 'additionalProperties': False}}, 'unbuilt': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}}, 'required': ['index', 'name', 'state'], 'additionalProperties': False}}, 'assemblies': {'type': 'array', 'items': {'type': 'object', 'properties': {'assembly': {'type': 'string'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'id': {'type': 'integer'}, 'error': {'type': 'string'}}, 'required': ['owner', 'id', 'error'], 'additionalProperties': False}}}, 'required': ['assembly', 'failed'], 'additionalProperties': False}}, 'executed': {'type': 'integer'}, 'cached': {'type': 'integer'}}, 'required': ['ok', 'failed', 'warnings'], 'additionalProperties': False}, 'digest': {'type': 'object', 'properties': {'bodies': {'type': 'array', 'items': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'created_by': {'type': 'integer'}, 'volume_mm3': {'type': 'number'}, 'bbox_min': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'bbox_max': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'solids': {'type': 'integer'}, 'mesh': {'type': 'object', 'properties': {'triangles': {'type': 'integer'}, 'closed': {'type': 'boolean'}}, 'required': ['triangles', 'closed'], 'additionalProperties': False}}, 'required': ['name', 'created_by', 'volume_mm3', 'bbox_min', 'bbox_max', 'solids'], 'additionalProperties': False}}, 'delta': {'type': 'object', 'properties': {'volume_mm3': {'type': 'number'}, 'added': {'type': 'array', 'items': {'type': 'string'}}, 'removed': {'type': 'array', 'items': {'type': 'string'}}}, 'required': ['volume_mm3', 'added', 'removed'], 'additionalProperties': False}}, 'required': ['bodies', 'delta'], 'additionalProperties': False}, 'requirements': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}, 'value': {'type': 'number'}, 'unit': {'type': 'string'}, 'bound': {'type': 'object', 'properties': {'kind': {'type': 'string'}, 'value': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'min': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'max': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}}, 'required': ['kind'], 'additionalProperties': False}, 'limit': {'type': 'number'}, 'limit_min': {'type': 'number'}, 'limit_max': {'type': 'number'}, 'note': {'type': 'string'}, 'finding': {'type': 'string'}}, 'required': ['id', 'name', 'state', 'bound'], 'additionalProperties': False}}, 'added': {'type': 'integer'}, 'dof': {'type': 'integer'}, 'measured': {}, 'replaced': {'type': 'integer'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['regen', 'digest', 'added', 'dof'], 'additionalProperties': False},
+    'add_constraints': {'type': 'object', 'properties': {'regen': {'type': 'object', 'properties': {'ok': {'type': 'boolean'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}, 'after_earlier_failure': {'type': 'boolean'}, 'kernel_fault': {'type': 'boolean'}, 'fits': {'type': 'object', 'properties': {'param': {'type': 'string'}, 'asked_mm': {'type': 'number'}, 'fits_mm': {'anyOf': [{'type': 'number'}, {'type': 'null'}]}, 'basis': {'type': 'string'}, 'fails_mm': {'type': 'number'}, 'element': {'type': 'string'}, 'stopped': {'type': 'boolean'}}, 'required': ['param', 'asked_mm', 'fits_mm', 'basis'], 'additionalProperties': False}}, 'required': ['index', 'name', 'error'], 'additionalProperties': False}}, 'warnings': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'warning': {'type': 'string'}, 'face_appearance': {'type': 'string'}}, 'required': ['index', 'name', 'warning'], 'additionalProperties': False}}, 'owners': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['owner', 'error'], 'additionalProperties': False}}, 'unbuilt': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}}, 'required': ['index', 'name', 'state'], 'additionalProperties': False}}, 'assemblies': {'type': 'array', 'items': {'type': 'object', 'properties': {'assembly': {'type': 'string'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'id': {'type': 'integer'}, 'error': {'type': 'string'}}, 'required': ['owner', 'id', 'error'], 'additionalProperties': False}}}, 'required': ['assembly', 'failed'], 'additionalProperties': False}}, 'executed': {'type': 'integer'}, 'cached': {'type': 'integer'}}, 'required': ['ok', 'failed', 'warnings'], 'additionalProperties': False}, 'digest': {'type': 'object', 'properties': {'bodies': {'type': 'array', 'items': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'created_by': {'type': 'integer'}, 'volume_mm3': {'type': 'number'}, 'bbox_min': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'bbox_max': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'solids': {'type': 'integer'}, 'mesh': {'type': 'object', 'properties': {'triangles': {'type': 'integer'}, 'closed': {'type': 'boolean'}}, 'required': ['triangles', 'closed'], 'additionalProperties': False}}, 'required': ['name', 'created_by', 'volume_mm3', 'bbox_min', 'bbox_max', 'solids'], 'additionalProperties': False}}, 'delta': {'type': 'object', 'properties': {'volume_mm3': {'type': 'number'}, 'added': {'type': 'array', 'items': {'type': 'string'}}, 'removed': {'type': 'array', 'items': {'type': 'string'}}}, 'required': ['volume_mm3', 'added', 'removed'], 'additionalProperties': False}}, 'required': ['bodies', 'delta'], 'additionalProperties': False}, 'requirements': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}, 'value': {'type': 'number'}, 'unit': {'type': 'string'}, 'bound': {'type': 'object', 'properties': {'kind': {'type': 'string'}, 'value': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'min': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'max': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}}, 'required': ['kind'], 'additionalProperties': False}, 'limit': {'type': 'number'}, 'limit_min': {'type': 'number'}, 'limit_max': {'type': 'number'}, 'note': {'type': 'string'}, 'finding': {'type': 'string'}}, 'required': ['id', 'name', 'state', 'bound'], 'additionalProperties': False}}, 'added': {'type': 'integer'}, 'dof': {'type': 'integer'}, 'measured': {}, 'replaced': {'type': 'integer'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['regen', 'digest', 'added', 'dof'], 'additionalProperties': False},
     'add_exploded_view': {'type': 'object', 'properties': {'regen': {'type': 'object', 'properties': {'ok': {'type': 'boolean'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}, 'after_earlier_failure': {'type': 'boolean'}, 'kernel_fault': {'type': 'boolean'}, 'fits': {'type': 'object', 'properties': {'param': {'type': 'string'}, 'asked_mm': {'type': 'number'}, 'fits_mm': {'anyOf': [{'type': 'number'}, {'type': 'null'}]}, 'basis': {'type': 'string'}, 'fails_mm': {'type': 'number'}, 'element': {'type': 'string'}, 'stopped': {'type': 'boolean'}}, 'required': ['param', 'asked_mm', 'fits_mm', 'basis'], 'additionalProperties': False}}, 'required': ['index', 'name', 'error'], 'additionalProperties': False}}, 'warnings': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'warning': {'type': 'string'}, 'face_appearance': {'type': 'string'}}, 'required': ['index', 'name', 'warning'], 'additionalProperties': False}}, 'owners': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['owner', 'error'], 'additionalProperties': False}}, 'unbuilt': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}}, 'required': ['index', 'name', 'state'], 'additionalProperties': False}}, 'assemblies': {'type': 'array', 'items': {'type': 'object', 'properties': {'assembly': {'type': 'string'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'id': {'type': 'integer'}, 'error': {'type': 'string'}}, 'required': ['owner', 'id', 'error'], 'additionalProperties': False}}}, 'required': ['assembly', 'failed'], 'additionalProperties': False}}, 'executed': {'type': 'integer'}, 'cached': {'type': 'integer'}}, 'required': ['ok', 'failed', 'warnings'], 'additionalProperties': False}, 'digest': {'type': 'object', 'properties': {'bodies': {'type': 'array', 'items': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'created_by': {'type': 'integer'}, 'volume_mm3': {'type': 'number'}, 'bbox_min': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'bbox_max': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'solids': {'type': 'integer'}, 'mesh': {'type': 'object', 'properties': {'triangles': {'type': 'integer'}, 'closed': {'type': 'boolean'}}, 'required': ['triangles', 'closed'], 'additionalProperties': False}}, 'required': ['name', 'created_by', 'volume_mm3', 'bbox_min', 'bbox_max', 'solids'], 'additionalProperties': False}}, 'delta': {'type': 'object', 'properties': {'volume_mm3': {'type': 'number'}, 'added': {'type': 'array', 'items': {'type': 'string'}}, 'removed': {'type': 'array', 'items': {'type': 'string'}}}, 'required': ['volume_mm3', 'added', 'removed'], 'additionalProperties': False}}, 'required': ['bodies', 'delta'], 'additionalProperties': False}, 'requirements': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}, 'value': {'type': 'number'}, 'unit': {'type': 'string'}, 'bound': {'type': 'object', 'properties': {'kind': {'type': 'string'}, 'value': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'min': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'max': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}}, 'required': ['kind'], 'additionalProperties': False}, 'limit': {'type': 'number'}, 'limit_min': {'type': 'number'}, 'limit_max': {'type': 'number'}, 'note': {'type': 'string'}, 'finding': {'type': 'string'}}, 'required': ['id', 'name', 'state', 'bound'], 'additionalProperties': False}}, 'id': {'type': 'integer'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['id'], 'additionalProperties': False},
     'add_fastener': {'type': 'object', 'properties': {'regen': {'type': 'object', 'properties': {'ok': {'type': 'boolean'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}, 'after_earlier_failure': {'type': 'boolean'}, 'kernel_fault': {'type': 'boolean'}, 'fits': {'type': 'object', 'properties': {'param': {'type': 'string'}, 'asked_mm': {'type': 'number'}, 'fits_mm': {'anyOf': [{'type': 'number'}, {'type': 'null'}]}, 'basis': {'type': 'string'}, 'fails_mm': {'type': 'number'}, 'element': {'type': 'string'}, 'stopped': {'type': 'boolean'}}, 'required': ['param', 'asked_mm', 'fits_mm', 'basis'], 'additionalProperties': False}}, 'required': ['index', 'name', 'error'], 'additionalProperties': False}}, 'warnings': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'warning': {'type': 'string'}, 'face_appearance': {'type': 'string'}}, 'required': ['index', 'name', 'warning'], 'additionalProperties': False}}, 'owners': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['owner', 'error'], 'additionalProperties': False}}, 'unbuilt': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}}, 'required': ['index', 'name', 'state'], 'additionalProperties': False}}, 'assemblies': {'type': 'array', 'items': {'type': 'object', 'properties': {'assembly': {'type': 'string'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'id': {'type': 'integer'}, 'error': {'type': 'string'}}, 'required': ['owner', 'id', 'error'], 'additionalProperties': False}}}, 'required': ['assembly', 'failed'], 'additionalProperties': False}}, 'executed': {'type': 'integer'}, 'cached': {'type': 'integer'}}, 'required': ['ok', 'failed', 'warnings'], 'additionalProperties': False}, 'digest': {'type': 'object', 'properties': {'bodies': {'type': 'array', 'items': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'created_by': {'type': 'integer'}, 'volume_mm3': {'type': 'number'}, 'bbox_min': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'bbox_max': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'solids': {'type': 'integer'}, 'mesh': {'type': 'object', 'properties': {'triangles': {'type': 'integer'}, 'closed': {'type': 'boolean'}}, 'required': ['triangles', 'closed'], 'additionalProperties': False}}, 'required': ['name', 'created_by', 'volume_mm3', 'bbox_min', 'bbox_max', 'solids'], 'additionalProperties': False}}, 'delta': {'type': 'object', 'properties': {'volume_mm3': {'type': 'number'}, 'added': {'type': 'array', 'items': {'type': 'string'}}, 'removed': {'type': 'array', 'items': {'type': 'string'}}}, 'required': ['volume_mm3', 'added', 'removed'], 'additionalProperties': False}}, 'required': ['bodies', 'delta'], 'additionalProperties': False}, 'requirements': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}, 'value': {'type': 'number'}, 'unit': {'type': 'string'}, 'bound': {'type': 'object', 'properties': {'kind': {'type': 'string'}, 'value': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'min': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'max': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}}, 'required': ['kind'], 'additionalProperties': False}, 'limit': {'type': 'number'}, 'limit_min': {'type': 'number'}, 'limit_max': {'type': 'number'}, 'note': {'type': 'string'}, 'finding': {'type': 'string'}}, 'required': ['id', 'name', 'state', 'bound'], 'additionalProperties': False}}, 'occurrence': {'type': 'integer'}, 'part': {'type': 'string'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['occurrence', 'part'], 'additionalProperties': False},
+    'add_feature': {'type': 'object', 'properties': {'regen': {'type': 'object', 'properties': {'ok': {'type': 'boolean'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}, 'after_earlier_failure': {'type': 'boolean'}, 'kernel_fault': {'type': 'boolean'}, 'fits': {'type': 'object', 'properties': {'param': {'type': 'string'}, 'asked_mm': {'type': 'number'}, 'fits_mm': {'anyOf': [{'type': 'number'}, {'type': 'null'}]}, 'basis': {'type': 'string'}, 'fails_mm': {'type': 'number'}, 'element': {'type': 'string'}, 'stopped': {'type': 'boolean'}}, 'required': ['param', 'asked_mm', 'fits_mm', 'basis'], 'additionalProperties': False}}, 'required': ['index', 'name', 'error'], 'additionalProperties': False}}, 'warnings': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'warning': {'type': 'string'}, 'face_appearance': {'type': 'string'}}, 'required': ['index', 'name', 'warning'], 'additionalProperties': False}}, 'owners': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['owner', 'error'], 'additionalProperties': False}}, 'unbuilt': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}}, 'required': ['index', 'name', 'state'], 'additionalProperties': False}}, 'assemblies': {'type': 'array', 'items': {'type': 'object', 'properties': {'assembly': {'type': 'string'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'id': {'type': 'integer'}, 'error': {'type': 'string'}}, 'required': ['owner', 'id', 'error'], 'additionalProperties': False}}}, 'required': ['assembly', 'failed'], 'additionalProperties': False}}, 'executed': {'type': 'integer'}, 'cached': {'type': 'integer'}}, 'required': ['ok', 'failed', 'warnings'], 'additionalProperties': False}, 'digest': {'type': 'object', 'properties': {'bodies': {'type': 'array', 'items': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'created_by': {'type': 'integer'}, 'volume_mm3': {'type': 'number'}, 'bbox_min': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'bbox_max': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'solids': {'type': 'integer'}, 'mesh': {'type': 'object', 'properties': {'triangles': {'type': 'integer'}, 'closed': {'type': 'boolean'}}, 'required': ['triangles', 'closed'], 'additionalProperties': False}}, 'required': ['name', 'created_by', 'volume_mm3', 'bbox_min', 'bbox_max', 'solids'], 'additionalProperties': False}}, 'delta': {'type': 'object', 'properties': {'volume_mm3': {'type': 'number'}, 'added': {'type': 'array', 'items': {'type': 'string'}}, 'removed': {'type': 'array', 'items': {'type': 'string'}}}, 'required': ['volume_mm3', 'added', 'removed'], 'additionalProperties': False}}, 'required': ['bodies', 'delta'], 'additionalProperties': False}, 'requirements': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}, 'value': {'type': 'number'}, 'unit': {'type': 'string'}, 'bound': {'type': 'object', 'properties': {'kind': {'type': 'string'}, 'value': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'min': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'max': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}}, 'required': ['kind'], 'additionalProperties': False}, 'limit': {'type': 'number'}, 'limit_min': {'type': 'number'}, 'limit_max': {'type': 'number'}, 'note': {'type': 'string'}, 'finding': {'type': 'string'}}, 'required': ['id', 'name', 'state', 'bound'], 'additionalProperties': False}}, 'revision': {'type': 'object', 'properties': {'instance': {'type': 'integer'}, 'part_id': {'type': 'integer'}, 'session': {'type': 'string'}, 'version': {'type': 'integer'}}, 'required': ['instance', 'part_id', 'session', 'version'], 'additionalProperties': False}, 'index': {'type': 'integer'}, 'id': {'type': 'integer'}, 'ids': {'type': 'array', 'items': {'type': 'integer'}}, 'features': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'type': {'type': 'string'}, 'name': {'type': 'string'}}, 'required': ['id', 'type', 'name'], 'additionalProperties': False}}, 'followed': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'from': {'type': 'string'}, 'to': {'type': 'string'}}, 'required': ['feature_id', 'from', 'to'], 'additionalProperties': False}}, 'entity_ids': {'type': 'array', 'items': {'type': 'integer'}}, 'recentred_by': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'up_axis': {'type': 'object', 'properties': {'requested': {'type': 'string'}, 'applied': {'type': 'string'}, 'turn_deg': {'type': 'number'}, 'because': {'type': 'string'}, 'system': {'type': 'string'}}, 'required': ['requested', 'applied', 'turn_deg', 'because', 'system'], 'additionalProperties': False}, 'placement': {'type': 'object', 'properties': {'translate_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'rotate_deg': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}}, 'required': ['translate_mm', 'rotate_deg'], 'additionalProperties': False}, 'scale': {'type': 'number'}, 'recognition': {'type': 'object', 'properties': {'representation': {'type': 'string'}, 'min_sides': {'type': 'integer'}, 'bodies': {'type': 'array', 'items': {'type': 'object', 'properties': {'body': {'type': 'string'}, 'summary': {'type': 'string'}, 'triangles': {'type': 'integer'}, 'planes': {'type': 'integer'}, 'facets_left': {'type': 'integer'}, 'tolerance_mm': {'type': 'number'}, 'demoted': {'type': 'integer'}, 'fell_back': {'type': 'string'}, 'cylinders': {'type': 'array', 'items': {'type': 'object', 'properties': {'centre_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'sides': {'type': 'integer'}, 'sagitta_mm': {'type': 'number'}, 'radius_mm': {'type': 'number'}, 'major_radius_mm': {'type': 'number'}, 'minor_radius_mm': {'type': 'number'}, 'axis': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'half_angle_deg': {'type': 'number'}}, 'required': ['centre_mm', 'sides', 'sagitta_mm'], 'additionalProperties': False}}, 'cones': {'type': 'array', 'items': {'type': 'object', 'properties': {'centre_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'sides': {'type': 'integer'}, 'sagitta_mm': {'type': 'number'}, 'radius_mm': {'type': 'number'}, 'major_radius_mm': {'type': 'number'}, 'minor_radius_mm': {'type': 'number'}, 'axis': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'half_angle_deg': {'type': 'number'}}, 'required': ['centre_mm', 'sides', 'sagitta_mm'], 'additionalProperties': False}}, 'spheres': {'type': 'array', 'items': {'type': 'object', 'properties': {'centre_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'sides': {'type': 'integer'}, 'sagitta_mm': {'type': 'number'}, 'radius_mm': {'type': 'number'}, 'major_radius_mm': {'type': 'number'}, 'minor_radius_mm': {'type': 'number'}, 'axis': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'half_angle_deg': {'type': 'number'}}, 'required': ['centre_mm', 'sides', 'sagitta_mm'], 'additionalProperties': False}}, 'tori': {'type': 'array', 'items': {'type': 'object', 'properties': {'centre_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'sides': {'type': 'integer'}, 'sagitta_mm': {'type': 'number'}, 'radius_mm': {'type': 'number'}, 'major_radius_mm': {'type': 'number'}, 'minor_radius_mm': {'type': 'number'}, 'axis': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'half_angle_deg': {'type': 'number'}}, 'required': ['centre_mm', 'sides', 'sagitta_mm'], 'additionalProperties': False}}, 'polygonal': {'type': 'array', 'items': {'type': 'object', 'properties': {'sides': {'type': 'integer'}, 'circumradius_mm': {'type': 'number'}, 'centre_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'axis': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}}, 'required': ['sides', 'circumradius_mm', 'centre_mm', 'axis'], 'additionalProperties': False}}}, 'required': ['body', 'summary', 'triangles', 'planes', 'facets_left', 'tolerance_mm', 'cylinders', 'cones', 'spheres', 'tori', 'polygonal'], 'additionalProperties': False}}}, 'required': ['representation'], 'additionalProperties': False}, 'report': {'type': 'object'}, 'print': {'type': 'object', 'properties': {'allowance_mm': {'type': 'number'}, 'confirm': {'type': 'string'}, 'designation': {'type': 'string'}, 'failed': {'type': 'string'}, 'feature_id': {'type': 'integer'}, 'known': {'type': 'boolean'}, 'model_face': {'type': 'number'}, 'model_major': {'type': 'number'}, 'modeled': {'type': 'boolean'}, 'modelled_major': {'type': 'number'}, 'name': {'type': 'string'}, 'notes': {'type': 'array', 'items': {'type': 'string'}}, 'pitch': {'type': 'number'}, 'prints_major': {'type': 'number'}, 'sentence': {'type': 'string'}, 'side': {'type': 'string'}, 'want_major': {'type': 'number'}}, 'required': ['allowance_mm', 'confirm', 'designation', 'feature_id', 'known', 'modeled', 'modelled_major', 'name', 'notes', 'pitch', 'prints_major', 'sentence', 'side'], 'additionalProperties': False}, 'reduced': {'type': 'object', 'properties': {'param': {'type': 'string'}, 'asked_mm': {'type': 'number'}, 'built_mm': {'type': 'number'}, 'basis': {'type': 'string'}}, 'required': ['param', 'asked_mm', 'built_mm', 'basis'], 'additionalProperties': False}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['regen', 'digest', 'index', 'id'], 'additionalProperties': False},
     'add_harness_view': {'type': 'object', 'properties': {'bbox': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 4, 'maxItems': 4}, 'id': {'type': 'integer'}, 'position': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 2, 'maxItems': 2}, 'root': {'type': 'integer'}, 'scale': {'type': 'number'}, 'spools': {'type': 'integer'}, 'wires': {'type': 'integer'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['bbox', 'id', 'position', 'root', 'scale'], 'additionalProperties': False},
     'add_job_fixture': {'type': 'object', 'properties': {'box': {'type': 'array', 'items': {'type': 'number'}}, 'enabled': {'type': 'boolean'}, 'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'pos': {'type': 'array', 'items': {'type': 'number'}}, 'rot_z': {'type': 'number'}, 'safe_z': {'type': 'number'}, 'setup': {'type': 'integer'}, 'part': {'type': 'integer'}, 'box_expr': {'type': 'array', 'items': {'type': 'string'}}, 'pos_expr': {'type': 'array', 'items': {'type': 'string'}}, 'rot_z_expr': {'type': 'string'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['enabled', 'id', 'name', 'pos', 'rot_z', 'safe_z', 'setup'], 'additionalProperties': False},
     'add_mate': {'type': 'object', 'properties': {'a': {'type': 'object', 'properties': {'occurrence': {'type': 'integer'}, 'inner_path': {'type': 'array', 'items': {'type': 'integer'}}, 'anchor': {'type': 'object', 'properties': {'frame': {'type': 'integer'}, 'origin': {'type': 'boolean'}, 'face': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'element': {'type': 'string'}, 'fingerprint': {'type': 'object', 'properties': {'element': {'type': 'string'}, 'shape': {'type': 'string'}, 'area_mm2': {'type': 'number'}, 'length_mm': {'type': 'number'}, 'centroid_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}}, 'required': ['element', 'shape', 'centroid_mm'], 'additionalProperties': False}}, 'required': ['feature_id', 'element'], 'additionalProperties': False}, 'snap_edge': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'element': {'type': 'string'}, 'fingerprint': {'type': 'object', 'properties': {'element': {'type': 'string'}, 'shape': {'type': 'string'}, 'area_mm2': {'type': 'number'}, 'length_mm': {'type': 'number'}, 'centroid_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}}, 'required': ['element', 'shape', 'centroid_mm'], 'additionalProperties': False}}, 'required': ['feature_id', 'element'], 'additionalProperties': False}, 'snap_edge2': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'element': {'type': 'string'}, 'fingerprint': {'type': 'object', 'properties': {'element': {'type': 'string'}, 'shape': {'type': 'string'}, 'area_mm2': {'type': 'number'}, 'length_mm': {'type': 'number'}, 'centroid_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}}, 'required': ['element', 'shape', 'centroid_mm'], 'additionalProperties': False}}, 'required': ['feature_id', 'element'], 'additionalProperties': False}}, 'required': [], 'additionalProperties': False}}, 'required': ['occurrence', 'anchor'], 'additionalProperties': False}, 'b': {'type': 'object', 'properties': {'occurrence': {'type': 'integer'}, 'inner_path': {'type': 'array', 'items': {'type': 'integer'}}, 'anchor': {'type': 'object', 'properties': {'frame': {'type': 'integer'}, 'origin': {'type': 'boolean'}, 'face': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'element': {'type': 'string'}, 'fingerprint': {'type': 'object', 'properties': {'element': {'type': 'string'}, 'shape': {'type': 'string'}, 'area_mm2': {'type': 'number'}, 'length_mm': {'type': 'number'}, 'centroid_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}}, 'required': ['element', 'shape', 'centroid_mm'], 'additionalProperties': False}}, 'required': ['feature_id', 'element'], 'additionalProperties': False}, 'snap_edge': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'element': {'type': 'string'}, 'fingerprint': {'type': 'object', 'properties': {'element': {'type': 'string'}, 'shape': {'type': 'string'}, 'area_mm2': {'type': 'number'}, 'length_mm': {'type': 'number'}, 'centroid_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}}, 'required': ['element', 'shape', 'centroid_mm'], 'additionalProperties': False}}, 'required': ['feature_id', 'element'], 'additionalProperties': False}, 'snap_edge2': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'element': {'type': 'string'}, 'fingerprint': {'type': 'object', 'properties': {'element': {'type': 'string'}, 'shape': {'type': 'string'}, 'area_mm2': {'type': 'number'}, 'length_mm': {'type': 'number'}, 'centroid_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}}, 'required': ['element', 'shape', 'centroid_mm'], 'additionalProperties': False}}, 'required': ['feature_id', 'element'], 'additionalProperties': False}}, 'required': [], 'additionalProperties': False}}, 'required': ['occurrence', 'anchor'], 'additionalProperties': False}, 'flipped': {'type': 'boolean'}, 'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'offset': {'type': 'number'}, 'rotation': {'type': 'number'}, 'rotation_deg': {'type': 'number'}, 'type': {'type': 'string'}, 'held': {'type': 'object', 'properties': {'rotation': {'type': 'number'}, 'rotation_deg': {'type': 'number'}, 'offset': {'type': 'number'}}, 'required': [], 'additionalProperties': False}, 'error': {'type': 'string'}, 'residual_mm': {'type': 'number'}, 'dx': {'type': 'number'}, 'dy': {'type': 'number'}, 'ball_rotation': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 4, 'maxItems': 4}, 'suppressed': {'type': 'boolean'}, 'limits': {'type': 'object', 'properties': {'rotation_range_deg': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 2, 'maxItems': 2}, 'rotation_range_deg_expr': {'type': 'array', 'items': {'type': 'string'}, 'minItems': 2, 'maxItems': 2}, 'offset_range_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 2, 'maxItems': 2}, 'offset_range_mm_expr': {'type': 'array', 'items': {'type': 'string'}, 'minItems': 2, 'maxItems': 2}, 'dx_range_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 2, 'maxItems': 2}, 'dx_range_mm_expr': {'type': 'array', 'items': {'type': 'string'}, 'minItems': 2, 'maxItems': 2}, 'dy_range_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 2, 'maxItems': 2}, 'dy_range_mm_expr': {'type': 'array', 'items': {'type': 'string'}, 'minItems': 2, 'maxItems': 2}, 'cone_deg': {'type': 'number'}, 'cone_deg_expr': {'type': 'string'}}, 'required': [], 'additionalProperties': False}, 'rotation_deg_expr': {'type': 'string'}, 'offset_expr': {'type': 'string'}, 'dx_expr': {'type': 'string'}, 'dy_expr': {'type': 'string'}, 'joint': {'type': 'object', 'properties': {'kind': {'type': 'string'}, 'weld': {'type': 'object', 'properties': {'form': {'type': 'string'}, 'a_mm': {'type': 'number'}, 'length_mm': {'type': 'number'}, 'both_sides': {'type': 'boolean'}}, 'required': [], 'additionalProperties': False}}, 'required': ['kind'], 'additionalProperties': False}, 'errored_mates': {'type': 'integer'}, 'errored_routes': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['id', 'name', 'error'], 'additionalProperties': False}}, 'failing_routes': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'checks': {'type': 'array', 'items': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'status': {'type': 'string'}, 'value': {'type': 'number'}, 'limit': {'type': 'number'}, 'note': {'type': 'string'}, 'node': {'type': 'integer'}, 'at_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'sample': {'type': 'integer'}, 't': {'type': 'number'}, 'driver_deg': {'type': 'number'}, 'driver_mm': {'type': 'number'}}, 'required': ['name', 'status', 'value', 'limit', 'note'], 'additionalProperties': False}}}, 'required': ['id', 'name', 'checks'], 'additionalProperties': False}}, 'errored': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['id', 'name', 'error'], 'additionalProperties': False}}, 'held_apart': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['id', 'name', 'error'], 'additionalProperties': False}}, 'kind': {'type': 'string'}, 'gap_mm': {'type': 'number'}, 'faces': {'type': 'object', 'properties': {'a': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'element': {'type': 'string'}}, 'required': ['feature_id', 'element'], 'additionalProperties': False}, 'b': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'element': {'type': 'string'}}, 'required': ['feature_id', 'element'], 'additionalProperties': False}, 'contact_mm2': {'type': 'number'}}, 'required': ['a', 'b', 'contact_mm2'], 'additionalProperties': False}, 'joints': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'gap_mm': {'type': 'number'}, 'a': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'element': {'type': 'string'}}, 'required': ['feature_id', 'element'], 'additionalProperties': False}, 'b': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'element': {'type': 'string'}}, 'required': ['feature_id', 'element'], 'additionalProperties': False}}, 'required': ['id', 'gap_mm', 'a', 'b'], 'additionalProperties': False}}, 'requirements': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}, 'value': {'type': 'number'}, 'unit': {'type': 'string'}, 'bound': {'type': 'object', 'properties': {'kind': {'type': 'string'}, 'value': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'min': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'max': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}}, 'required': ['kind'], 'additionalProperties': False}, 'limit': {'type': 'number'}, 'limit_min': {'type': 'number'}, 'limit_max': {'type': 'number'}, 'note': {'type': 'string'}, 'finding': {'type': 'string'}}, 'required': ['id', 'name', 'state', 'bound'], 'additionalProperties': False}}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['a', 'b', 'flipped', 'id', 'name', 'offset', 'rotation', 'rotation_deg', 'type', 'errored_mates'], 'additionalProperties': False},
     'add_occurrence': {'type': 'object', 'properties': {'regen': {'type': 'object', 'properties': {'ok': {'type': 'boolean'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}, 'after_earlier_failure': {'type': 'boolean'}, 'kernel_fault': {'type': 'boolean'}, 'fits': {'type': 'object', 'properties': {'param': {'type': 'string'}, 'asked_mm': {'type': 'number'}, 'fits_mm': {'anyOf': [{'type': 'number'}, {'type': 'null'}]}, 'basis': {'type': 'string'}, 'fails_mm': {'type': 'number'}, 'element': {'type': 'string'}, 'stopped': {'type': 'boolean'}}, 'required': ['param', 'asked_mm', 'fits_mm', 'basis'], 'additionalProperties': False}}, 'required': ['index', 'name', 'error'], 'additionalProperties': False}}, 'warnings': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'warning': {'type': 'string'}, 'face_appearance': {'type': 'string'}}, 'required': ['index', 'name', 'warning'], 'additionalProperties': False}}, 'owners': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['owner', 'error'], 'additionalProperties': False}}, 'unbuilt': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}}, 'required': ['index', 'name', 'state'], 'additionalProperties': False}}, 'assemblies': {'type': 'array', 'items': {'type': 'object', 'properties': {'assembly': {'type': 'string'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'id': {'type': 'integer'}, 'error': {'type': 'string'}}, 'required': ['owner', 'id', 'error'], 'additionalProperties': False}}}, 'required': ['assembly', 'failed'], 'additionalProperties': False}}, 'executed': {'type': 'integer'}, 'cached': {'type': 'integer'}}, 'required': ['ok', 'failed', 'warnings'], 'additionalProperties': False}, 'digest': {'type': 'object', 'properties': {'bodies': {'type': 'array', 'items': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'created_by': {'type': 'integer'}, 'volume_mm3': {'type': 'number'}, 'bbox_min': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'bbox_max': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'solids': {'type': 'integer'}, 'mesh': {'type': 'object', 'properties': {'triangles': {'type': 'integer'}, 'closed': {'type': 'boolean'}}, 'required': ['triangles', 'closed'], 'additionalProperties': False}}, 'required': ['name', 'created_by', 'volume_mm3', 'bbox_min', 'bbox_max', 'solids'], 'additionalProperties': False}}, 'delta': {'type': 'object', 'properties': {'volume_mm3': {'type': 'number'}, 'added': {'type': 'array', 'items': {'type': 'string'}}, 'removed': {'type': 'array', 'items': {'type': 'string'}}}, 'required': ['volume_mm3', 'added', 'removed'], 'additionalProperties': False}}, 'required': ['bodies', 'delta'], 'additionalProperties': False}, 'requirements': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}, 'value': {'type': 'number'}, 'unit': {'type': 'string'}, 'bound': {'type': 'object', 'properties': {'kind': {'type': 'string'}, 'value': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'min': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'max': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}}, 'required': ['kind'], 'additionalProperties': False}, 'limit': {'type': 'number'}, 'limit_min': {'type': 'number'}, 'limit_max': {'type': 'number'}, 'note': {'type': 'string'}, 'finding': {'type': 'string'}}, 'required': ['id', 'name', 'state', 'bound'], 'additionalProperties': False}}, 'id': {'type': 'integer'}, 'part_id': {'type': 'integer'}, 'ref_kind': {'type': 'string'}, 'mirror': {'type': 'boolean'}, 'transform': {'type': 'object', 'properties': {'position': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'orientation': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 4, 'maxItems': 4}, 'position_expr': {'type': 'array', 'items': {'type': 'string'}, 'minItems': 3, 'maxItems': 3}, 'mirror': {'type': 'boolean'}}, 'required': ['position', 'orientation'], 'additionalProperties': False}, 'flexible': {'type': 'boolean'}, 'errored_mates': {'type': 'integer'}, 'errored_routes': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['id', 'name', 'error'], 'additionalProperties': False}}, 'failing_routes': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'checks': {'type': 'array', 'items': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'status': {'type': 'string'}, 'value': {'type': 'number'}, 'limit': {'type': 'number'}, 'note': {'type': 'string'}, 'node': {'type': 'integer'}, 'at_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'sample': {'type': 'integer'}, 't': {'type': 'number'}, 'driver_deg': {'type': 'number'}, 'driver_mm': {'type': 'number'}}, 'required': ['name', 'status', 'value', 'limit', 'note'], 'additionalProperties': False}}}, 'required': ['id', 'name', 'checks'], 'additionalProperties': False}}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['id', 'part_id', 'ref_kind'], 'additionalProperties': False},
     'add_part': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'id': {'type': 'integer'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['index', 'name', 'id'], 'additionalProperties': False},
+    'add_reference_image': {'type': 'object', 'properties': {'regen': {'type': 'object', 'properties': {'ok': {'type': 'boolean'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}, 'after_earlier_failure': {'type': 'boolean'}, 'kernel_fault': {'type': 'boolean'}, 'fits': {'type': 'object', 'properties': {'param': {'type': 'string'}, 'asked_mm': {'type': 'number'}, 'fits_mm': {'anyOf': [{'type': 'number'}, {'type': 'null'}]}, 'basis': {'type': 'string'}, 'fails_mm': {'type': 'number'}, 'element': {'type': 'string'}, 'stopped': {'type': 'boolean'}}, 'required': ['param', 'asked_mm', 'fits_mm', 'basis'], 'additionalProperties': False}}, 'required': ['index', 'name', 'error'], 'additionalProperties': False}}, 'warnings': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'warning': {'type': 'string'}, 'face_appearance': {'type': 'string'}}, 'required': ['index', 'name', 'warning'], 'additionalProperties': False}}, 'owners': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['owner', 'error'], 'additionalProperties': False}}, 'unbuilt': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}}, 'required': ['index', 'name', 'state'], 'additionalProperties': False}}, 'assemblies': {'type': 'array', 'items': {'type': 'object', 'properties': {'assembly': {'type': 'string'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'id': {'type': 'integer'}, 'error': {'type': 'string'}}, 'required': ['owner', 'id', 'error'], 'additionalProperties': False}}}, 'required': ['assembly', 'failed'], 'additionalProperties': False}}, 'executed': {'type': 'integer'}, 'cached': {'type': 'integer'}}, 'required': ['ok', 'failed', 'warnings'], 'additionalProperties': False}, 'digest': {'type': 'object', 'properties': {'bodies': {'type': 'array', 'items': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'created_by': {'type': 'integer'}, 'volume_mm3': {'type': 'number'}, 'bbox_min': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'bbox_max': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'solids': {'type': 'integer'}, 'mesh': {'type': 'object', 'properties': {'triangles': {'type': 'integer'}, 'closed': {'type': 'boolean'}}, 'required': ['triangles', 'closed'], 'additionalProperties': False}}, 'required': ['name', 'created_by', 'volume_mm3', 'bbox_min', 'bbox_max', 'solids'], 'additionalProperties': False}}, 'delta': {'type': 'object', 'properties': {'volume_mm3': {'type': 'number'}, 'added': {'type': 'array', 'items': {'type': 'string'}}, 'removed': {'type': 'array', 'items': {'type': 'string'}}}, 'required': ['volume_mm3', 'added', 'removed'], 'additionalProperties': False}}, 'required': ['bodies', 'delta'], 'additionalProperties': False}, 'requirements': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}, 'value': {'type': 'number'}, 'unit': {'type': 'string'}, 'bound': {'type': 'object', 'properties': {'kind': {'type': 'string'}, 'value': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'min': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'max': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}}, 'required': ['kind'], 'additionalProperties': False}, 'limit': {'type': 'number'}, 'limit_min': {'type': 'number'}, 'limit_max': {'type': 'number'}, 'note': {'type': 'string'}, 'finding': {'type': 'string'}}, 'required': ['id', 'name', 'state', 'bound'], 'additionalProperties': False}}, 'image_id': {'type': 'integer'}, 'width_px': {'type': 'integer'}, 'height_px': {'type': 'integer'}, 'asset': {'type': 'string'}, 'at': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 2, 'maxItems': 2}, 'origin': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 2, 'maxItems': 2}, 'ok': {'type': 'boolean'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['regen', 'digest'], 'additionalProperties': False},
     'add_relation': {'type': 'object', 'properties': {'dof_a': {'type': 'string'}, 'dof_b': {'type': 'string'}, 'id': {'type': 'integer'}, 'kind': {'type': 'string'}, 'mate_a': {'type': 'integer'}, 'mate_b': {'type': 'integer'}, 'name': {'type': 'string'}, 'phase': {'type': 'number'}, 'ratio': {'type': 'number'}, 'thread_feature': {'type': 'integer'}, 'thread_part': {'type': 'integer'}, 'type': {'type': 'string'}, 'teeth_a': {'type': 'integer'}, 'teeth_b': {'type': 'integer'}, 'drives': {'type': 'string'}, 'lead': {'type': 'number'}, 'constant': {'type': 'number'}, 'held': {'type': 'string'}, 'terms': {'type': 'array', 'items': {'type': 'object', 'properties': {'mate': {'type': 'integer'}, 'dof': {'type': 'string'}, 'coefficient': {'type': 'number'}, 'coefficient_expr': {'type': 'string'}, 'path': {'type': 'array', 'items': {'type': 'integer'}}, 'teeth': {'type': 'integer'}}, 'required': ['mate', 'dof', 'coefficient'], 'additionalProperties': False}}, 'duration_deg': {'type': 'number'}, 'error': {'type': 'string'}, 'motion': {'type': 'string'}, 'period_deg': {'type': 'number'}, 'slots': {'type': 'integer'}, 'start_deg': {'type': 'number'}, 'step': {'type': 'number'}, 'table': {'type': 'array', 'items': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 2, 'maxItems': 2}}, 'mate_b_path': {'type': 'array', 'items': {'type': 'integer'}}, 'mate_a_path': {'type': 'array', 'items': {'type': 'integer'}}, 'internal': {'type': 'boolean'}, 'lift': {'type': 'array', 'items': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 2, 'maxItems': 2}}, 'profile': {'type': 'object', 'properties': {'part': {'type': 'integer'}, 'feature': {'type': 'integer'}}, 'required': ['part', 'feature'], 'additionalProperties': False}, 'ride': {'type': 'object', 'properties': {'amount': {'type': 'number'}, 'mate': {'type': 'integer'}, 'dof': {'type': 'string'}}, 'required': ['amount', 'mate', 'dof'], 'additionalProperties': False}, 'teeth': {'type': 'integer'}, 'toward': {'type': 'string'}, 'cam': {'type': 'integer'}, 'follower': {'type': 'integer'}, 'cam_body': {'type': 'integer'}, 'follower_body': {'type': 'integer'}, 'contact': {'type': 'object', 'properties': {'points': {'type': 'integer'}, 'tolerance_mm': {'type': 'number'}, 'bound_mm': {'type': 'number'}, 'bound_deg': {'type': 'number'}, 'drops': {'type': 'array', 'items': {'type': 'object', 'properties': {'at_deg': {'type': 'number'}, 'to_deg': {'type': 'number'}, 'height_mm': {'type': 'number'}, 'height_deg': {'type': 'number'}}, 'required': ['at_deg', 'to_deg'], 'additionalProperties': False}}, 'bridges_deg': {'type': 'array', 'items': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 2, 'maxItems': 2}}}, 'required': ['points', 'tolerance_mm', 'drops', 'bridges_deg'], 'additionalProperties': False}, 'ratio_expr': {'type': 'string'}, 'phase_expr': {'type': 'string'}, 'constant_expr': {'type': 'string'}, 'start_deg_expr': {'type': 'string'}, 'step_expr': {'type': 'string'}, 'period_deg_expr': {'type': 'string'}, 'duration_deg_expr': {'type': 'string'}, 'lift_expr': {'type': 'array', 'items': {'type': 'array', 'items': {'type': 'string'}, 'minItems': 2, 'maxItems': 2}}, 'ratio_mm_per_deg': {'type': 'number'}, 'ratio_deg_per_mm': {'type': 'number'}, 'teeth_planet_sun': {'type': 'integer'}, 'teeth_planet_ring': {'type': 'integer'}, 'planets': {'type': 'array', 'items': {'type': 'object', 'properties': {'dof_a': {'type': 'string'}, 'dof_b': {'type': 'string'}, 'id': {'type': 'integer'}, 'kind': {'type': 'string'}, 'mate_a': {'type': 'integer'}, 'mate_b': {'type': 'integer'}, 'name': {'type': 'string'}, 'phase': {'type': 'number'}, 'ratio': {'type': 'number'}, 'thread_feature': {'type': 'integer'}, 'thread_part': {'type': 'integer'}, 'type': {'type': 'string'}, 'teeth_a': {'type': 'integer'}, 'teeth_b': {'type': 'integer'}, 'drives': {'type': 'string'}, 'lead': {'type': 'number'}, 'constant': {'type': 'number'}, 'held': {'type': 'string'}, 'terms': {'type': 'array', 'items': {'type': 'object', 'properties': {'mate': {'type': 'integer'}, 'dof': {'type': 'string'}, 'coefficient': {'type': 'number'}, 'coefficient_expr': {'type': 'string'}, 'path': {'type': 'array', 'items': {'type': 'integer'}}, 'teeth': {'type': 'integer'}}, 'required': ['mate', 'dof', 'coefficient'], 'additionalProperties': False}}, 'duration_deg': {'type': 'number'}, 'error': {'type': 'string'}, 'motion': {'type': 'string'}, 'period_deg': {'type': 'number'}, 'slots': {'type': 'integer'}, 'start_deg': {'type': 'number'}, 'step': {'type': 'number'}, 'table': {'type': 'array', 'items': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 2, 'maxItems': 2}}, 'mate_b_path': {'type': 'array', 'items': {'type': 'integer'}}, 'mate_a_path': {'type': 'array', 'items': {'type': 'integer'}}, 'internal': {'type': 'boolean'}, 'lift': {'type': 'array', 'items': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 2, 'maxItems': 2}}, 'profile': {'type': 'object', 'properties': {'part': {'type': 'integer'}, 'feature': {'type': 'integer'}}, 'required': ['part', 'feature'], 'additionalProperties': False}, 'ride': {'type': 'object', 'properties': {'amount': {'type': 'number'}, 'mate': {'type': 'integer'}, 'dof': {'type': 'string'}}, 'required': ['amount', 'mate', 'dof'], 'additionalProperties': False}, 'teeth': {'type': 'integer'}, 'toward': {'type': 'string'}, 'cam': {'type': 'integer'}, 'follower': {'type': 'integer'}, 'cam_body': {'type': 'integer'}, 'follower_body': {'type': 'integer'}, 'contact': {'type': 'object', 'properties': {'points': {'type': 'integer'}, 'tolerance_mm': {'type': 'number'}, 'bound_mm': {'type': 'number'}, 'bound_deg': {'type': 'number'}, 'drops': {'type': 'array', 'items': {'type': 'object', 'properties': {'at_deg': {'type': 'number'}, 'to_deg': {'type': 'number'}, 'height_mm': {'type': 'number'}, 'height_deg': {'type': 'number'}}, 'required': ['at_deg', 'to_deg'], 'additionalProperties': False}}, 'bridges_deg': {'type': 'array', 'items': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 2, 'maxItems': 2}}}, 'required': ['points', 'tolerance_mm', 'drops', 'bridges_deg'], 'additionalProperties': False}, 'ratio_expr': {'type': 'string'}, 'phase_expr': {'type': 'string'}, 'constant_expr': {'type': 'string'}, 'start_deg_expr': {'type': 'string'}, 'step_expr': {'type': 'string'}, 'period_deg_expr': {'type': 'string'}, 'duration_deg_expr': {'type': 'string'}, 'lift_expr': {'type': 'array', 'items': {'type': 'array', 'items': {'type': 'string'}, 'minItems': 2, 'maxItems': 2}}, 'ratio_mm_per_deg': {'type': 'number'}, 'ratio_deg_per_mm': {'type': 'number'}, 'teeth_planet_sun': {'type': 'integer'}, 'teeth_planet_ring': {'type': 'integer'}}, 'required': ['id', 'kind', 'name', 'type'], 'additionalProperties': False}}, 'warnings': {'type': 'array', 'items': {'type': 'string'}}, 'requirements': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}, 'value': {'type': 'number'}, 'unit': {'type': 'string'}, 'bound': {'type': 'object', 'properties': {'kind': {'type': 'string'}, 'value': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'min': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'max': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}}, 'required': ['kind'], 'additionalProperties': False}, 'limit': {'type': 'number'}, 'limit_min': {'type': 'number'}, 'limit_max': {'type': 'number'}, 'note': {'type': 'string'}, 'finding': {'type': 'string'}}, 'required': ['id', 'name', 'state', 'bound'], 'additionalProperties': False}}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['id', 'kind', 'name', 'type'], 'additionalProperties': False},
     'add_requirement': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'requirement': {'type': 'object', 'properties': {'bound': {'type': 'object', 'properties': {'kind': {'type': 'string'}, 'value': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'min': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'max': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}}, 'required': ['kind'], 'additionalProperties': False}, 'id': {'type': 'integer'}, 'measure': {'type': 'object'}, 'name': {'type': 'string'}, 'note': {'type': 'string'}, 'revision': {'type': 'integer'}, 'source': {'type': 'string'}, 'state': {'type': 'string'}, 'checked_at': {'type': 'string'}, 'detail': {'type': 'object'}, 'evidence_revision': {'type': 'integer'}, 'input_hash': {'type': 'string'}, 'limit': {'type': 'number'}, 'limit_max': {'type': 'number'}, 'limit_min': {'type': 'number'}, 'unit': {'type': 'string'}, 'value': {'type': 'number'}}, 'required': ['bound', 'id', 'measure', 'name', 'revision', 'state'], 'additionalProperties': False}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['id', 'requirement'], 'additionalProperties': False},
     'add_retaining_ring': {'type': 'object', 'properties': {'regen': {'type': 'object', 'properties': {'ok': {'type': 'boolean'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}, 'after_earlier_failure': {'type': 'boolean'}, 'kernel_fault': {'type': 'boolean'}, 'fits': {'type': 'object', 'properties': {'param': {'type': 'string'}, 'asked_mm': {'type': 'number'}, 'fits_mm': {'anyOf': [{'type': 'number'}, {'type': 'null'}]}, 'basis': {'type': 'string'}, 'fails_mm': {'type': 'number'}, 'element': {'type': 'string'}, 'stopped': {'type': 'boolean'}}, 'required': ['param', 'asked_mm', 'fits_mm', 'basis'], 'additionalProperties': False}}, 'required': ['index', 'name', 'error'], 'additionalProperties': False}}, 'warnings': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'warning': {'type': 'string'}, 'face_appearance': {'type': 'string'}}, 'required': ['index', 'name', 'warning'], 'additionalProperties': False}}, 'owners': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['owner', 'error'], 'additionalProperties': False}}, 'unbuilt': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}}, 'required': ['index', 'name', 'state'], 'additionalProperties': False}}, 'assemblies': {'type': 'array', 'items': {'type': 'object', 'properties': {'assembly': {'type': 'string'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'id': {'type': 'integer'}, 'error': {'type': 'string'}}, 'required': ['owner', 'id', 'error'], 'additionalProperties': False}}}, 'required': ['assembly', 'failed'], 'additionalProperties': False}}, 'executed': {'type': 'integer'}, 'cached': {'type': 'integer'}}, 'required': ['ok', 'failed', 'warnings'], 'additionalProperties': False}, 'digest': {'type': 'object', 'properties': {'bodies': {'type': 'array', 'items': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'created_by': {'type': 'integer'}, 'volume_mm3': {'type': 'number'}, 'bbox_min': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'bbox_max': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'solids': {'type': 'integer'}, 'mesh': {'type': 'object', 'properties': {'triangles': {'type': 'integer'}, 'closed': {'type': 'boolean'}}, 'required': ['triangles', 'closed'], 'additionalProperties': False}}, 'required': ['name', 'created_by', 'volume_mm3', 'bbox_min', 'bbox_max', 'solids'], 'additionalProperties': False}}, 'delta': {'type': 'object', 'properties': {'volume_mm3': {'type': 'number'}, 'added': {'type': 'array', 'items': {'type': 'string'}}, 'removed': {'type': 'array', 'items': {'type': 'string'}}}, 'required': ['volume_mm3', 'added', 'removed'], 'additionalProperties': False}}, 'required': ['bodies', 'delta'], 'additionalProperties': False}, 'requirements': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}, 'value': {'type': 'number'}, 'unit': {'type': 'string'}, 'bound': {'type': 'object', 'properties': {'kind': {'type': 'string'}, 'value': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'min': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'max': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}}, 'required': ['kind'], 'additionalProperties': False}, 'limit': {'type': 'number'}, 'limit_min': {'type': 'number'}, 'limit_max': {'type': 'number'}, 'note': {'type': 'string'}, 'finding': {'type': 'string'}}, 'required': ['id', 'name', 'state', 'bound'], 'additionalProperties': False}}, 'occurrence': {'type': 'integer'}, 'part': {'type': 'string'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['occurrence', 'part'], 'additionalProperties': False},
@@ -1741,6 +1746,7 @@ RESULT_SCHEMAS: dict[str, dict[str, Any]] = {
     'add_route': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'kind': {'type': 'string'}, 'nodes': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'kind': {'type': 'string'}, 'occurrence': {'type': 'integer'}, 'name': {'type': 'string'}, 'inner_path': {'type': 'array', 'items': {'type': 'integer'}}, 'frame': {'type': 'integer'}, 'point_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'radius_mm': {'type': 'number'}, 'at_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'z': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'clip': {'type': 'boolean'}, 'offset_mm': {'type': 'number'}}, 'required': ['id', 'kind', 'occurrence'], 'additionalProperties': False}}, 'part_id': {'type': 'integer'}, 'occurrence': {'type': 'integer'}, 'configuration': {'type': 'string'}, 'diameter_mm': {'type': 'number'}, 'wall_mm': {'type': 'number'}, 'min_bend_radius_mm': {'type': 'number'}, 'length_mm': {'type': 'number'}, 'former_radius_mm': {'type': 'number'}, 'min_radius_mm': {'type': 'number'}, 'bends': {'type': 'array', 'items': {'type': 'object', 'properties': {'angle_deg': {'type': 'number'}, 'straight_before_mm': {'type': 'number'}, 'roll_deg': {'type': 'number'}}, 'required': ['angle_deg', 'straight_before_mm', 'roll_deg'], 'additionalProperties': False}}, 'checks': {'type': 'array', 'items': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'status': {'type': 'string'}, 'value': {'type': 'number'}, 'limit': {'type': 'number'}, 'note': {'type': 'string'}, 'node': {'type': 'integer'}, 'at_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'sample': {'type': 'integer'}, 't': {'type': 'number'}, 'driver_deg': {'type': 'number'}, 'driver_mm': {'type': 'number'}}, 'required': ['name', 'status', 'value', 'limit', 'note'], 'additionalProperties': False}}, 'type': {'type': 'string'}, 'section': {'type': 'object', 'properties': {'od_mm': {'type': 'number'}, 'wall_mm': {'type': 'number'}, 'min_bend_radius_mm': {'type': 'number'}, 'min_bend_ratio': {'type': 'number'}, 'former_radius_mm': {'type': 'number'}, 'kg_per_m': {'type': 'number'}, 'material': {'type': 'string'}}, 'required': ['od_mm', 'wall_mm'], 'additionalProperties': False}, 'error': {'type': 'string'}, 'length_mode': {'type': 'string'}, 'segments': {'type': 'array', 'items': {'type': 'object', 'properties': {'from': {'type': 'integer'}, 'to': {'type': 'integer'}, 'length_mm': {'type': 'number'}, 'min_radius_mm': {'type': 'number'}, 'taut_mm': {'type': 'number'}, 'reach_mm': {'type': 'number'}, 'tightest_at_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'diameter_mm': {'type': 'number'}, 'branch': {'type': 'integer'}}, 'required': ['from', 'to', 'length_mm', 'min_radius_mm', 'diameter_mm', 'branch'], 'additionalProperties': False}}, 'slack_pct': {'type': 'number'}, 'fixed_length_mm': {'type': 'number'}, 'max_unsupported_mm': {'type': 'number'}, 'clearance_mm': {'type': 'number'}, 'taut_mm': {'type': 'number'}, 'reach_mm': {'type': 'number'}, 'branches': {'type': 'array', 'items': {'type': 'object', 'properties': {'nodes': {'type': 'array', 'items': {'type': 'integer'}}, 'length_mm': {'type': 'number'}, 'diameter_mm': {'type': 'number'}, 'min_bend_radius_mm': {'type': 'number'}, 'min_radius_mm': {'type': 'number'}, 'mass_g': {'type': 'number'}, 'wires': {'type': 'array', 'items': {'type': 'string'}}}, 'required': ['nodes', 'length_mm', 'diameter_mm', 'min_bend_radius_mm', 'min_radius_mm'], 'additionalProperties': False}}, 'wires': {'type': 'array', 'items': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'from': {'type': 'integer'}, 'to': {'type': 'integer'}, 'type': {'type': 'string'}, 'colour': {'type': 'string'}, 'od_mm': {'type': 'number'}, 'gauge_mm2': {'type': 'number'}, 'kg_per_m': {'type': 'number'}, 'part_number': {'type': 'string'}, 'cut_length_mm': {'type': 'number'}, 'path': {'type': 'array', 'items': {'type': 'integer'}}}, 'required': ['name', 'from', 'to'], 'additionalProperties': False}}, 'sleeve': {'type': 'string'}, 'fill': {'type': 'number'}, 'mass_g': {'type': 'number'}, 'steered': {'type': 'array', 'items': {'type': 'object', 'properties': {'at_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'from_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'for': {'type': 'string'}, 'body': {'type': 'string'}}, 'required': ['at_mm', 'from_mm'], 'additionalProperties': False}}, 'errored_routes': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['id', 'name', 'error'], 'additionalProperties': False}}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['id', 'name', 'kind', 'nodes', 'part_id', 'occurrence', 'configuration', 'diameter_mm', 'wall_mm', 'min_bend_radius_mm', 'errored_routes'], 'additionalProperties': False},
     'add_route_type': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'types': {'type': 'integer'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['name', 'types'], 'additionalProperties': False},
     'add_spherical_bearing': {'type': 'object', 'properties': {'inner': {'type': 'integer'}, 'mate': {'type': 'integer'}, 'occurrence': {'type': 'integer'}, 'part': {'type': 'string'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['inner', 'mate', 'occurrence', 'part'], 'additionalProperties': False},
+    'align_import': {'type': 'object', 'properties': {'regen': {'type': 'object', 'properties': {'ok': {'type': 'boolean'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}, 'after_earlier_failure': {'type': 'boolean'}, 'kernel_fault': {'type': 'boolean'}, 'fits': {'type': 'object', 'properties': {'param': {'type': 'string'}, 'asked_mm': {'type': 'number'}, 'fits_mm': {'anyOf': [{'type': 'number'}, {'type': 'null'}]}, 'basis': {'type': 'string'}, 'fails_mm': {'type': 'number'}, 'element': {'type': 'string'}, 'stopped': {'type': 'boolean'}}, 'required': ['param', 'asked_mm', 'fits_mm', 'basis'], 'additionalProperties': False}}, 'required': ['index', 'name', 'error'], 'additionalProperties': False}}, 'warnings': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'warning': {'type': 'string'}, 'face_appearance': {'type': 'string'}}, 'required': ['index', 'name', 'warning'], 'additionalProperties': False}}, 'owners': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['owner', 'error'], 'additionalProperties': False}}, 'unbuilt': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}}, 'required': ['index', 'name', 'state'], 'additionalProperties': False}}, 'assemblies': {'type': 'array', 'items': {'type': 'object', 'properties': {'assembly': {'type': 'string'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'id': {'type': 'integer'}, 'error': {'type': 'string'}}, 'required': ['owner', 'id', 'error'], 'additionalProperties': False}}}, 'required': ['assembly', 'failed'], 'additionalProperties': False}}, 'executed': {'type': 'integer'}, 'cached': {'type': 'integer'}}, 'required': ['ok', 'failed', 'warnings'], 'additionalProperties': False}, 'digest': {'type': 'object', 'properties': {'bodies': {'type': 'array', 'items': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'created_by': {'type': 'integer'}, 'volume_mm3': {'type': 'number'}, 'bbox_min': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'bbox_max': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'solids': {'type': 'integer'}, 'mesh': {'type': 'object', 'properties': {'triangles': {'type': 'integer'}, 'closed': {'type': 'boolean'}}, 'required': ['triangles', 'closed'], 'additionalProperties': False}}, 'required': ['name', 'created_by', 'volume_mm3', 'bbox_min', 'bbox_max', 'solids'], 'additionalProperties': False}}, 'delta': {'type': 'object', 'properties': {'volume_mm3': {'type': 'number'}, 'added': {'type': 'array', 'items': {'type': 'string'}}, 'removed': {'type': 'array', 'items': {'type': 'string'}}}, 'required': ['volume_mm3', 'added', 'removed'], 'additionalProperties': False}}, 'required': ['bodies', 'delta'], 'additionalProperties': False}, 'requirements': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}, 'value': {'type': 'number'}, 'unit': {'type': 'string'}, 'bound': {'type': 'object', 'properties': {'kind': {'type': 'string'}, 'value': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'min': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'max': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}}, 'required': ['kind'], 'additionalProperties': False}, 'limit': {'type': 'number'}, 'limit_min': {'type': 'number'}, 'limit_max': {'type': 'number'}, 'note': {'type': 'string'}, 'finding': {'type': 'string'}}, 'required': ['id', 'name', 'state', 'bound'], 'additionalProperties': False}}, 'feature_id': {'type': 'integer'}, 'mode': {'type': 'string'}, 'point_mm': {}, 'points_mm': {}, 'onto': {}, 'pairs_mm': {}, 'region': {}, 'distance_mm': {'type': 'number'}, 'tolerance_mm': {'type': 'number'}, 'placement': {'type': 'object', 'properties': {'translate_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'rotate_deg': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}}, 'required': ['translate_mm', 'rotate_deg'], 'additionalProperties': False}, 'scale': {'type': 'number'}, 'fit': {'type': 'object'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['regen', 'digest', 'feature_id', 'mode', 'placement', 'scale', 'fit'], 'additionalProperties': False},
     'auto_explode': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'steps': {'type': 'array', 'items': {'type': 'object', 'properties': {'occurrence': {'type': 'integer'}, 'offset': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'offset_expr': {'type': 'array', 'items': {'type': 'string'}, 'minItems': 3, 'maxItems': 3}, 'path': {'type': 'array', 'items': {'type': 'integer'}}}, 'required': ['occurrence', 'offset'], 'additionalProperties': False}}, 'type': {'type': 'string'}, 'requirements': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}, 'value': {'type': 'number'}, 'unit': {'type': 'string'}, 'bound': {'type': 'object', 'properties': {'kind': {'type': 'string'}, 'value': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'min': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'max': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}}, 'required': ['kind'], 'additionalProperties': False}, 'limit': {'type': 'number'}, 'limit_min': {'type': 'number'}, 'limit_max': {'type': 'number'}, 'note': {'type': 'string'}, 'finding': {'type': 'string'}}, 'required': ['id', 'name', 'state', 'bound'], 'additionalProperties': False}}, 'view': {'type': 'integer'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['id', 'name', 'steps', 'type', 'view'], 'additionalProperties': False},
     'autosave_now': {'type': 'object', 'properties': {'documents': {'type': 'integer'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['documents'], 'additionalProperties': False},
     'autosave_status': {'type': 'object', 'properties': {'documents': {'type': 'array', 'items': {'type': 'string'}}, 'single_file': {'type': 'boolean'}, 'unsaved_offer': {'anyOf': [{'type': 'object', 'properties': {'path': {'type': 'string'}, 'tag': {'type': 'string'}, 'modified_unix': {'type': 'integer'}, 'documents': {'type': 'integer'}, 'kind': {'anyOf': [{'type': 'string'}, {'type': 'null'}]}, 'offered': {'type': 'boolean'}}, 'required': ['path', 'tag', 'modified_unix', 'documents', 'kind', 'offered'], 'additionalProperties': False}, {'type': 'null'}]}, 'unsaved_slots': {'type': 'array', 'items': {'type': 'object', 'properties': {'path': {'type': 'string'}, 'tag': {'type': 'string'}, 'modified_unix': {'type': 'integer'}, 'documents': {'type': 'integer'}, 'kind': {'anyOf': [{'type': 'string'}, {'type': 'null'}]}, 'offered': {'type': 'boolean'}}, 'required': ['path', 'tag', 'modified_unix', 'documents', 'kind', 'offered'], 'additionalProperties': False}}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['documents', 'single_file', 'unsaved_offer', 'unsaved_slots'], 'additionalProperties': False},
@@ -1751,7 +1757,9 @@ RESULT_SCHEMAS: dict[str, dict[str, Any]] = {
     'branch_merge': {'type': 'object', 'properties': {'requirements': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}, 'value': {'type': 'number'}, 'unit': {'type': 'string'}, 'bound': {'type': 'object', 'properties': {'kind': {'type': 'string'}, 'value': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'min': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'max': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}}, 'required': ['kind'], 'additionalProperties': False}, 'limit': {'type': 'number'}, 'limit_min': {'type': 'number'}, 'limit_max': {'type': 'number'}, 'note': {'type': 'string'}, 'finding': {'type': 'string'}}, 'required': ['id', 'name', 'state', 'bound'], 'additionalProperties': False}}, 'status': {'type': 'string'}, 'conflicts': {'type': 'integer'}, 'needs_decision': {'type': 'integer'}, 'open_error': {'type': 'string'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['status', 'conflicts', 'needs_decision'], 'additionalProperties': False},
     'branch_switch': {'type': 'object', 'properties': {'requirements': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}, 'value': {'type': 'number'}, 'unit': {'type': 'string'}, 'bound': {'type': 'object', 'properties': {'kind': {'type': 'string'}, 'value': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'min': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'max': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}}, 'required': ['kind'], 'additionalProperties': False}, 'limit': {'type': 'number'}, 'limit_min': {'type': 'number'}, 'limit_max': {'type': 'number'}, 'note': {'type': 'string'}, 'finding': {'type': 'string'}}, 'required': ['id', 'name', 'state', 'bound'], 'additionalProperties': False}}, 'current': {'type': 'string'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['current'], 'additionalProperties': False},
     'build_feature': {'type': 'object', 'properties': {'digest': {'type': 'object', 'properties': {'bodies': {'type': 'array', 'items': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'created_by': {'type': 'integer'}, 'volume_mm3': {'type': 'number'}, 'bbox_min': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'bbox_max': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'solids': {'type': 'integer'}, 'mesh': {'type': 'object', 'properties': {'triangles': {'type': 'integer'}, 'closed': {'type': 'boolean'}}, 'required': ['triangles', 'closed'], 'additionalProperties': False}}, 'required': ['name', 'created_by', 'volume_mm3', 'bbox_min', 'bbox_max', 'solids'], 'additionalProperties': False}}, 'delta': {'type': 'object', 'properties': {'volume_mm3': {'type': 'number'}, 'added': {'type': 'array', 'items': {'type': 'string'}}, 'removed': {'type': 'array', 'items': {'type': 'string'}}}, 'required': ['volume_mm3', 'added', 'removed'], 'additionalProperties': False}}, 'required': ['bodies', 'delta'], 'additionalProperties': False}, 'regen': {'type': 'object', 'properties': {'ok': {'type': 'boolean'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}, 'after_earlier_failure': {'type': 'boolean'}, 'kernel_fault': {'type': 'boolean'}, 'fits': {'type': 'object', 'properties': {'param': {'type': 'string'}, 'asked_mm': {'type': 'number'}, 'fits_mm': {'anyOf': [{'type': 'number'}, {'type': 'null'}]}, 'basis': {'type': 'string'}, 'fails_mm': {'type': 'number'}, 'element': {'type': 'string'}, 'stopped': {'type': 'boolean'}}, 'required': ['param', 'asked_mm', 'fits_mm', 'basis'], 'additionalProperties': False}}, 'required': ['index', 'name', 'error'], 'additionalProperties': False}}, 'warnings': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'warning': {'type': 'string'}, 'face_appearance': {'type': 'string'}}, 'required': ['index', 'name', 'warning'], 'additionalProperties': False}}, 'owners': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['owner', 'error'], 'additionalProperties': False}}, 'unbuilt': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}}, 'required': ['index', 'name', 'state'], 'additionalProperties': False}}, 'assemblies': {'type': 'array', 'items': {'type': 'object', 'properties': {'assembly': {'type': 'string'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'id': {'type': 'integer'}, 'error': {'type': 'string'}}, 'required': ['owner', 'id', 'error'], 'additionalProperties': False}}}, 'required': ['assembly', 'failed'], 'additionalProperties': False}}, 'executed': {'type': 'integer'}, 'cached': {'type': 'integer'}}, 'required': ['ok', 'failed', 'warnings'], 'additionalProperties': False}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['digest', 'regen'], 'additionalProperties': False},
+    'calibrate_reference_image': {'type': 'object', 'properties': {'regen': {'type': 'object', 'properties': {'ok': {'type': 'boolean'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}, 'after_earlier_failure': {'type': 'boolean'}, 'kernel_fault': {'type': 'boolean'}, 'fits': {'type': 'object', 'properties': {'param': {'type': 'string'}, 'asked_mm': {'type': 'number'}, 'fits_mm': {'anyOf': [{'type': 'number'}, {'type': 'null'}]}, 'basis': {'type': 'string'}, 'fails_mm': {'type': 'number'}, 'element': {'type': 'string'}, 'stopped': {'type': 'boolean'}}, 'required': ['param', 'asked_mm', 'fits_mm', 'basis'], 'additionalProperties': False}}, 'required': ['index', 'name', 'error'], 'additionalProperties': False}}, 'warnings': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'warning': {'type': 'string'}, 'face_appearance': {'type': 'string'}}, 'required': ['index', 'name', 'warning'], 'additionalProperties': False}}, 'owners': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['owner', 'error'], 'additionalProperties': False}}, 'unbuilt': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}}, 'required': ['index', 'name', 'state'], 'additionalProperties': False}}, 'assemblies': {'type': 'array', 'items': {'type': 'object', 'properties': {'assembly': {'type': 'string'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'id': {'type': 'integer'}, 'error': {'type': 'string'}}, 'required': ['owner', 'id', 'error'], 'additionalProperties': False}}}, 'required': ['assembly', 'failed'], 'additionalProperties': False}}, 'executed': {'type': 'integer'}, 'cached': {'type': 'integer'}}, 'required': ['ok', 'failed', 'warnings'], 'additionalProperties': False}, 'digest': {'type': 'object', 'properties': {'bodies': {'type': 'array', 'items': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'created_by': {'type': 'integer'}, 'volume_mm3': {'type': 'number'}, 'bbox_min': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'bbox_max': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'solids': {'type': 'integer'}, 'mesh': {'type': 'object', 'properties': {'triangles': {'type': 'integer'}, 'closed': {'type': 'boolean'}}, 'required': ['triangles', 'closed'], 'additionalProperties': False}}, 'required': ['name', 'created_by', 'volume_mm3', 'bbox_min', 'bbox_max', 'solids'], 'additionalProperties': False}}, 'delta': {'type': 'object', 'properties': {'volume_mm3': {'type': 'number'}, 'added': {'type': 'array', 'items': {'type': 'string'}}, 'removed': {'type': 'array', 'items': {'type': 'string'}}}, 'required': ['volume_mm3', 'added', 'removed'], 'additionalProperties': False}}, 'required': ['bodies', 'delta'], 'additionalProperties': False}, 'requirements': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}, 'value': {'type': 'number'}, 'unit': {'type': 'string'}, 'bound': {'type': 'object', 'properties': {'kind': {'type': 'string'}, 'value': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'min': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'max': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}}, 'required': ['kind'], 'additionalProperties': False}, 'limit': {'type': 'number'}, 'limit_min': {'type': 'number'}, 'limit_max': {'type': 'number'}, 'note': {'type': 'string'}, 'finding': {'type': 'string'}}, 'required': ['id', 'name', 'state', 'bound'], 'additionalProperties': False}}, 'image_id': {'type': 'integer'}, 'width_px': {'type': 'integer'}, 'height_px': {'type': 'integer'}, 'asset': {'type': 'string'}, 'at': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 2, 'maxItems': 2}, 'origin': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 2, 'maxItems': 2}, 'ok': {'type': 'boolean'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['regen', 'digest'], 'additionalProperties': False},
     'cancel_background_job': {'type': 'object', 'properties': {'asked': {'type': 'integer'}, 'cancellable': {'type': 'boolean'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['asked', 'cancellable'], 'additionalProperties': False},
+    'cancel_pending': {'type': 'object', 'properties': {'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': [], 'additionalProperties': False},
     'check_assembly_sequence': {'type': 'object', 'properties': {'pass': {'type': 'boolean'}, 'allowance_mm': {'type': 'number'}, 'steps': {'type': 'array', 'items': {'type': 'object', 'properties': {'step': {'type': 'integer'}, 'pose': {'type': 'array', 'items': {'type': 'object', 'properties': {'mate': {'type': 'string'}, 'rotation_deg': {'type': 'number'}, 'offset_mm': {'type': 'number'}}, 'required': ['mate'], 'additionalProperties': False}}, 'moved': {'type': 'array', 'items': {'type': 'string'}}, 'pass': {'type': 'boolean'}, 'note': {'type': 'string'}, 'occurrence': {'type': 'integer'}, 'occurrences': {'type': 'array', 'items': {'type': 'integer'}}, 'name': {'type': 'string'}, 'at_pose': {'type': 'integer'}, 'against': {'type': 'array', 'items': {'type': 'string'}}, 'base': {'type': 'boolean'}, 'seconds': {'type': 'number'}, 'path': {'type': 'object', 'properties': {'from': {'type': 'string'}, 'origin_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'either_way': {'type': 'boolean'}, 'moves': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}}, 'required': ['from', 'origin_mm', 'either_way'], 'additionalProperties': False}, 'error': {'type': 'string'}, 'solids': {'type': 'object', 'properties': {'reused': {'type': 'integer'}, 'cut': {'type': 'integer'}}, 'required': ['reused', 'cut'], 'additionalProperties': False}, 'worst_against': {'type': 'string'}, 'rotation_deg': {'type': 'number'}, 'travel_mm': {'type': 'number'}, 'interfering_mm': {'type': 'number'}, 'press_mm': {'type': 'number'}, 'excess_mm': {'type': 'number'}, 'deeper_mm': {'type': 'number'}, 'from_mm': {'type': 'number'}, 'worst_depth_mm': {'type': 'number'}, 'lead_in_mm': {'type': 'number'}, 'confirm': {'anyOf': [{'type': 'object', 'properties': {'at_mm': {'type': 'number'}, 'expected_overlap': {'type': 'boolean'}, 'expected_gap': {'type': 'boolean'}, 'overlaps': {'type': 'boolean'}, 'volume_mm3': {'type': 'number'}, 'gap_mm': {'anyOf': [{'type': 'number'}, {'type': 'null'}]}, 'agrees': {'type': 'boolean'}}, 'required': ['at_mm', 'expected_overlap', 'expected_gap', 'overlaps', 'volume_mm3', 'gap_mm', 'agrees'], 'additionalProperties': False}, {'type': 'null'}]}, 'samples': {'type': 'integer'}, 'phases': {'type': 'object', 'properties': {'sections': {'type': 'number'}, 'pairs': {'type': 'number'}, 'confirm': {'type': 'number'}}, 'required': ['sections', 'pairs', 'confirm'], 'additionalProperties': False}, 'bands': {'type': 'object', 'properties': {'moving': {'type': 'integer'}, 'fixed': {'type': 'integer'}}, 'required': ['moving', 'fixed'], 'additionalProperties': False}, 'pairs_read': {'type': 'integer'}, 'threads': {'type': 'array', 'items': {'type': 'object', 'properties': {'moving': {'type': 'string'}, 'fixed': {'type': 'string'}, 'fits': {'type': 'boolean'}, 'engaged_mm': {'type': 'number'}}, 'required': ['moving', 'fixed', 'fits', 'engaged_mm'], 'additionalProperties': False}}}, 'required': ['step', 'pass'], 'additionalProperties': False}}, 'missing': {'type': 'array', 'items': {'type': 'string'}}, 'seconds': {'type': 'number'}, 'sections': {'type': 'object', 'properties': {'reused': {'type': 'integer'}, 'cut': {'type': 'integer'}, 'evicted': {'type': 'integer'}}, 'required': ['reused', 'cut', 'evicted'], 'additionalProperties': False}, 'reused': {'type': 'boolean'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['pass', 'allowance_mm', 'steps', 'missing', 'seconds', 'sections'], 'additionalProperties': False},
     'check_attachment': {'type': 'object', 'properties': {'ok': {'type': 'boolean'}, 'ground': {'type': 'array', 'items': {'type': 'string'}}, 'checked': {'type': 'integer'}, 'held': {'type': 'integer'}, 'floating': {'type': 'array', 'items': {'type': 'object', 'properties': {'line': {'type': 'string'}, 'parts': {'type': 'array', 'items': {'type': 'object', 'properties': {'path': {'type': 'string'}, 'occurrence': {'type': 'integer'}, 'line': {'type': 'string'}, 'mates': {'type': 'object', 'properties': {'fastened': {'type': 'integer'}, 'revolute': {'type': 'integer'}, 'slider': {'type': 'integer'}, 'cylindrical': {'type': 'integer'}, 'planar': {'type': 'integer'}, 'ball': {'type': 'integer'}}, 'required': [], 'additionalProperties': False}, 'touching': {'type': 'array', 'items': {'type': 'string'}}, 'nearest': {'anyOf': [{'type': 'string'}, {'type': 'null'}]}, 'nearest_mm': {'type': 'number'}}, 'required': ['path', 'occurrence', 'line', 'mates', 'touching', 'nearest'], 'additionalProperties': False}}}, 'required': ['line', 'parts'], 'additionalProperties': False}}, 'refused': {'type': 'array', 'items': {'type': 'object', 'properties': {'kind': {'type': 'string'}, 'name': {'type': 'string'}, 'id': {'type': 'integer'}, 'why': {'type': 'string'}, 'gap_mm': {'type': 'number'}}, 'required': ['kind', 'name', 'why'], 'additionalProperties': False}}, 'credited': {'type': 'object', 'properties': {'weld': {'type': 'integer'}, 'braze': {'type': 'integer'}, 'bond': {'type': 'integer'}, 'press': {'type': 'integer'}, 'clamp': {'type': 'integer'}, 'clip': {'type': 'integer'}, 'fastener': {'type': 'integer'}, 'seat': {'type': 'integer'}, 'mate': {'type': 'integer'}, 'route': {'type': 'integer'}}, 'required': [], 'additionalProperties': False}, 'hidden': {'type': 'integer'}, 'limited': {'type': 'boolean'}, 'work': {'type': 'object', 'properties': {'explored': {'type': 'integer'}, 'joints': {'type': 'integer'}, 'screws': {'type': 'integer'}, 'seat_pairs': {'type': 'integer'}, 'mates': {'type': 'integer'}, 'exact_pairs': {'type': 'integer'}, 'reused': {'type': 'integer'}}, 'required': ['explored', 'joints', 'screws', 'seat_pairs', 'mates', 'exact_pairs', 'reused'], 'additionalProperties': False}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['ok', 'ground', 'checked', 'held', 'floating', 'refused', 'credited', 'hidden', 'limited', 'work'], 'additionalProperties': False},
     'check_containment': {'type': 'object', 'properties': {'inside': {'type': 'boolean'}, 'protrusion_mm': {'type': 'number'}, 'outside_volume_mm3': {'type': 'number'}, 'worst_at_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'points': {'type': 'integer'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['inside', 'protrusion_mm', 'outside_volume_mm3', 'points'], 'additionalProperties': False},
@@ -1787,10 +1795,14 @@ RESULT_SCHEMAS: dict[str, dict[str, Any]] = {
     'curve_points': {'type': 'object', 'properties': {'at_mm': {'type': 'array', 'items': {'type': 'number'}}, 'curve': {'type': 'integer'}, 'kind': {'type': 'string'}, 'length_mm': {'type': 'number'}, 'name': {'type': 'string'}, 'points': {'type': 'array', 'items': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['at_mm', 'curve', 'kind', 'length_mm', 'name', 'points'], 'additionalProperties': False},
     'debug_crash': {'type': 'object', 'properties': {'unreadable': {'type': 'boolean'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['unreadable'], 'additionalProperties': False},
     'debug_returns': {'type': 'object', 'properties': {'declared': {'type': 'boolean'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['declared'], 'additionalProperties': False},
+    'delete_entity': {'type': 'object', 'properties': {'regen': {'type': 'object', 'properties': {'ok': {'type': 'boolean'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}, 'after_earlier_failure': {'type': 'boolean'}, 'kernel_fault': {'type': 'boolean'}, 'fits': {'type': 'object', 'properties': {'param': {'type': 'string'}, 'asked_mm': {'type': 'number'}, 'fits_mm': {'anyOf': [{'type': 'number'}, {'type': 'null'}]}, 'basis': {'type': 'string'}, 'fails_mm': {'type': 'number'}, 'element': {'type': 'string'}, 'stopped': {'type': 'boolean'}}, 'required': ['param', 'asked_mm', 'fits_mm', 'basis'], 'additionalProperties': False}}, 'required': ['index', 'name', 'error'], 'additionalProperties': False}}, 'warnings': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'warning': {'type': 'string'}, 'face_appearance': {'type': 'string'}}, 'required': ['index', 'name', 'warning'], 'additionalProperties': False}}, 'owners': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['owner', 'error'], 'additionalProperties': False}}, 'unbuilt': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}}, 'required': ['index', 'name', 'state'], 'additionalProperties': False}}, 'assemblies': {'type': 'array', 'items': {'type': 'object', 'properties': {'assembly': {'type': 'string'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'id': {'type': 'integer'}, 'error': {'type': 'string'}}, 'required': ['owner', 'id', 'error'], 'additionalProperties': False}}}, 'required': ['assembly', 'failed'], 'additionalProperties': False}}, 'executed': {'type': 'integer'}, 'cached': {'type': 'integer'}}, 'required': ['ok', 'failed', 'warnings'], 'additionalProperties': False}, 'digest': {'type': 'object', 'properties': {'bodies': {'type': 'array', 'items': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'created_by': {'type': 'integer'}, 'volume_mm3': {'type': 'number'}, 'bbox_min': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'bbox_max': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'solids': {'type': 'integer'}, 'mesh': {'type': 'object', 'properties': {'triangles': {'type': 'integer'}, 'closed': {'type': 'boolean'}}, 'required': ['triangles', 'closed'], 'additionalProperties': False}}, 'required': ['name', 'created_by', 'volume_mm3', 'bbox_min', 'bbox_max', 'solids'], 'additionalProperties': False}}, 'delta': {'type': 'object', 'properties': {'volume_mm3': {'type': 'number'}, 'added': {'type': 'array', 'items': {'type': 'string'}}, 'removed': {'type': 'array', 'items': {'type': 'string'}}}, 'required': ['volume_mm3', 'added', 'removed'], 'additionalProperties': False}}, 'required': ['bodies', 'delta'], 'additionalProperties': False}, 'requirements': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}, 'value': {'type': 'number'}, 'unit': {'type': 'string'}, 'bound': {'type': 'object', 'properties': {'kind': {'type': 'string'}, 'value': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'min': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'max': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}}, 'required': ['kind'], 'additionalProperties': False}, 'limit': {'type': 'number'}, 'limit_min': {'type': 'number'}, 'limit_max': {'type': 'number'}, 'note': {'type': 'string'}, 'finding': {'type': 'string'}}, 'required': ['id', 'name', 'state', 'bound'], 'additionalProperties': False}}, 'dropped_constraints': {'type': 'integer'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['regen', 'digest', 'dropped_constraints'], 'additionalProperties': False},
+    'delete_feature': {'type': 'object', 'properties': {'regen': {'type': 'object', 'properties': {'ok': {'type': 'boolean'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}, 'after_earlier_failure': {'type': 'boolean'}, 'kernel_fault': {'type': 'boolean'}, 'fits': {'type': 'object', 'properties': {'param': {'type': 'string'}, 'asked_mm': {'type': 'number'}, 'fits_mm': {'anyOf': [{'type': 'number'}, {'type': 'null'}]}, 'basis': {'type': 'string'}, 'fails_mm': {'type': 'number'}, 'element': {'type': 'string'}, 'stopped': {'type': 'boolean'}}, 'required': ['param', 'asked_mm', 'fits_mm', 'basis'], 'additionalProperties': False}}, 'required': ['index', 'name', 'error'], 'additionalProperties': False}}, 'warnings': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'warning': {'type': 'string'}, 'face_appearance': {'type': 'string'}}, 'required': ['index', 'name', 'warning'], 'additionalProperties': False}}, 'owners': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['owner', 'error'], 'additionalProperties': False}}, 'unbuilt': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}}, 'required': ['index', 'name', 'state'], 'additionalProperties': False}}, 'assemblies': {'type': 'array', 'items': {'type': 'object', 'properties': {'assembly': {'type': 'string'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'id': {'type': 'integer'}, 'error': {'type': 'string'}}, 'required': ['owner', 'id', 'error'], 'additionalProperties': False}}}, 'required': ['assembly', 'failed'], 'additionalProperties': False}}, 'executed': {'type': 'integer'}, 'cached': {'type': 'integer'}}, 'required': ['ok', 'failed', 'warnings'], 'additionalProperties': False}, 'digest': {'type': 'object', 'properties': {'bodies': {'type': 'array', 'items': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'created_by': {'type': 'integer'}, 'volume_mm3': {'type': 'number'}, 'bbox_min': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'bbox_max': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'solids': {'type': 'integer'}, 'mesh': {'type': 'object', 'properties': {'triangles': {'type': 'integer'}, 'closed': {'type': 'boolean'}}, 'required': ['triangles', 'closed'], 'additionalProperties': False}}, 'required': ['name', 'created_by', 'volume_mm3', 'bbox_min', 'bbox_max', 'solids'], 'additionalProperties': False}}, 'delta': {'type': 'object', 'properties': {'volume_mm3': {'type': 'number'}, 'added': {'type': 'array', 'items': {'type': 'string'}}, 'removed': {'type': 'array', 'items': {'type': 'string'}}}, 'required': ['volume_mm3', 'added', 'removed'], 'additionalProperties': False}}, 'required': ['bodies', 'delta'], 'additionalProperties': False}, 'requirements': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}, 'value': {'type': 'number'}, 'unit': {'type': 'string'}, 'bound': {'type': 'object', 'properties': {'kind': {'type': 'string'}, 'value': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'min': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'max': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}}, 'required': ['kind'], 'additionalProperties': False}, 'limit': {'type': 'number'}, 'limit_min': {'type': 'number'}, 'limit_max': {'type': 'number'}, 'note': {'type': 'string'}, 'finding': {'type': 'string'}}, 'required': ['id', 'name', 'state', 'bound'], 'additionalProperties': False}}, 'revision': {'type': 'object', 'properties': {'instance': {'type': 'integer'}, 'part_id': {'type': 'integer'}, 'session': {'type': 'string'}, 'version': {'type': 'integer'}}, 'required': ['instance', 'part_id', 'session', 'version'], 'additionalProperties': False}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['regen', 'digest'], 'additionalProperties': False},
     'delete_part': {'type': 'object', 'properties': {'regen': {'type': 'object', 'properties': {'ok': {'type': 'boolean'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}, 'after_earlier_failure': {'type': 'boolean'}, 'kernel_fault': {'type': 'boolean'}, 'fits': {'type': 'object', 'properties': {'param': {'type': 'string'}, 'asked_mm': {'type': 'number'}, 'fits_mm': {'anyOf': [{'type': 'number'}, {'type': 'null'}]}, 'basis': {'type': 'string'}, 'fails_mm': {'type': 'number'}, 'element': {'type': 'string'}, 'stopped': {'type': 'boolean'}}, 'required': ['param', 'asked_mm', 'fits_mm', 'basis'], 'additionalProperties': False}}, 'required': ['index', 'name', 'error'], 'additionalProperties': False}}, 'warnings': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'warning': {'type': 'string'}, 'face_appearance': {'type': 'string'}}, 'required': ['index', 'name', 'warning'], 'additionalProperties': False}}, 'owners': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['owner', 'error'], 'additionalProperties': False}}, 'unbuilt': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}}, 'required': ['index', 'name', 'state'], 'additionalProperties': False}}, 'assemblies': {'type': 'array', 'items': {'type': 'object', 'properties': {'assembly': {'type': 'string'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'id': {'type': 'integer'}, 'error': {'type': 'string'}}, 'required': ['owner', 'id', 'error'], 'additionalProperties': False}}}, 'required': ['assembly', 'failed'], 'additionalProperties': False}}, 'executed': {'type': 'integer'}, 'cached': {'type': 'integer'}}, 'required': ['ok', 'failed', 'warnings'], 'additionalProperties': False}, 'digest': {'type': 'object', 'properties': {'bodies': {'type': 'array', 'items': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'created_by': {'type': 'integer'}, 'volume_mm3': {'type': 'number'}, 'bbox_min': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'bbox_max': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'solids': {'type': 'integer'}, 'mesh': {'type': 'object', 'properties': {'triangles': {'type': 'integer'}, 'closed': {'type': 'boolean'}}, 'required': ['triangles', 'closed'], 'additionalProperties': False}}, 'required': ['name', 'created_by', 'volume_mm3', 'bbox_min', 'bbox_max', 'solids'], 'additionalProperties': False}}, 'delta': {'type': 'object', 'properties': {'volume_mm3': {'type': 'number'}, 'added': {'type': 'array', 'items': {'type': 'string'}}, 'removed': {'type': 'array', 'items': {'type': 'string'}}}, 'required': ['volume_mm3', 'added', 'removed'], 'additionalProperties': False}}, 'required': ['bodies', 'delta'], 'additionalProperties': False}, 'requirements': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}, 'value': {'type': 'number'}, 'unit': {'type': 'string'}, 'bound': {'type': 'object', 'properties': {'kind': {'type': 'string'}, 'value': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'min': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'max': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}}, 'required': ['kind'], 'additionalProperties': False}, 'limit': {'type': 'number'}, 'limit_min': {'type': 'number'}, 'limit_max': {'type': 'number'}, 'note': {'type': 'string'}, 'finding': {'type': 'string'}}, 'required': ['id', 'name', 'state', 'bound'], 'additionalProperties': False}}, 'active': {'type': 'integer'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['active'], 'additionalProperties': False},
+    'delete_reference_image': {'type': 'object', 'properties': {'regen': {'type': 'object', 'properties': {'ok': {'type': 'boolean'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}, 'after_earlier_failure': {'type': 'boolean'}, 'kernel_fault': {'type': 'boolean'}, 'fits': {'type': 'object', 'properties': {'param': {'type': 'string'}, 'asked_mm': {'type': 'number'}, 'fits_mm': {'anyOf': [{'type': 'number'}, {'type': 'null'}]}, 'basis': {'type': 'string'}, 'fails_mm': {'type': 'number'}, 'element': {'type': 'string'}, 'stopped': {'type': 'boolean'}}, 'required': ['param', 'asked_mm', 'fits_mm', 'basis'], 'additionalProperties': False}}, 'required': ['index', 'name', 'error'], 'additionalProperties': False}}, 'warnings': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'warning': {'type': 'string'}, 'face_appearance': {'type': 'string'}}, 'required': ['index', 'name', 'warning'], 'additionalProperties': False}}, 'owners': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['owner', 'error'], 'additionalProperties': False}}, 'unbuilt': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}}, 'required': ['index', 'name', 'state'], 'additionalProperties': False}}, 'assemblies': {'type': 'array', 'items': {'type': 'object', 'properties': {'assembly': {'type': 'string'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'id': {'type': 'integer'}, 'error': {'type': 'string'}}, 'required': ['owner', 'id', 'error'], 'additionalProperties': False}}}, 'required': ['assembly', 'failed'], 'additionalProperties': False}}, 'executed': {'type': 'integer'}, 'cached': {'type': 'integer'}}, 'required': ['ok', 'failed', 'warnings'], 'additionalProperties': False}, 'digest': {'type': 'object', 'properties': {'bodies': {'type': 'array', 'items': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'created_by': {'type': 'integer'}, 'volume_mm3': {'type': 'number'}, 'bbox_min': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'bbox_max': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'solids': {'type': 'integer'}, 'mesh': {'type': 'object', 'properties': {'triangles': {'type': 'integer'}, 'closed': {'type': 'boolean'}}, 'required': ['triangles', 'closed'], 'additionalProperties': False}}, 'required': ['name', 'created_by', 'volume_mm3', 'bbox_min', 'bbox_max', 'solids'], 'additionalProperties': False}}, 'delta': {'type': 'object', 'properties': {'volume_mm3': {'type': 'number'}, 'added': {'type': 'array', 'items': {'type': 'string'}}, 'removed': {'type': 'array', 'items': {'type': 'string'}}}, 'required': ['volume_mm3', 'added', 'removed'], 'additionalProperties': False}}, 'required': ['bodies', 'delta'], 'additionalProperties': False}, 'requirements': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}, 'value': {'type': 'number'}, 'unit': {'type': 'string'}, 'bound': {'type': 'object', 'properties': {'kind': {'type': 'string'}, 'value': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'min': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'max': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}}, 'required': ['kind'], 'additionalProperties': False}, 'limit': {'type': 'number'}, 'limit_min': {'type': 'number'}, 'limit_max': {'type': 'number'}, 'note': {'type': 'string'}, 'finding': {'type': 'string'}}, 'required': ['id', 'name', 'state', 'bound'], 'additionalProperties': False}}, 'image_id': {'type': 'integer'}, 'width_px': {'type': 'integer'}, 'height_px': {'type': 'integer'}, 'asset': {'type': 'string'}, 'at': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 2, 'maxItems': 2}, 'origin': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 2, 'maxItems': 2}, 'ok': {'type': 'boolean'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['regen', 'digest'], 'additionalProperties': False},
     'delete_table': {'type': 'object', 'properties': {'digest': {'type': 'object', 'properties': {'bodies': {'type': 'array', 'items': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'created_by': {'type': 'integer'}, 'volume_mm3': {'type': 'number'}, 'bbox_min': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'bbox_max': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'solids': {'type': 'integer'}, 'mesh': {'type': 'object', 'properties': {'triangles': {'type': 'integer'}, 'closed': {'type': 'boolean'}}, 'required': ['triangles', 'closed'], 'additionalProperties': False}}, 'required': ['name', 'created_by', 'volume_mm3', 'bbox_min', 'bbox_max', 'solids'], 'additionalProperties': False}}, 'delta': {'type': 'object', 'properties': {'volume_mm3': {'type': 'number'}, 'added': {'type': 'array', 'items': {'type': 'string'}}, 'removed': {'type': 'array', 'items': {'type': 'string'}}}, 'required': ['volume_mm3', 'added', 'removed'], 'additionalProperties': False}}, 'required': ['bodies', 'delta'], 'additionalProperties': False}, 'regen': {'type': 'object', 'properties': {'ok': {'type': 'boolean'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}, 'after_earlier_failure': {'type': 'boolean'}, 'kernel_fault': {'type': 'boolean'}, 'fits': {'type': 'object', 'properties': {'param': {'type': 'string'}, 'asked_mm': {'type': 'number'}, 'fits_mm': {'anyOf': [{'type': 'number'}, {'type': 'null'}]}, 'basis': {'type': 'string'}, 'fails_mm': {'type': 'number'}, 'element': {'type': 'string'}, 'stopped': {'type': 'boolean'}}, 'required': ['param', 'asked_mm', 'fits_mm', 'basis'], 'additionalProperties': False}}, 'required': ['index', 'name', 'error'], 'additionalProperties': False}}, 'warnings': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'warning': {'type': 'string'}, 'face_appearance': {'type': 'string'}}, 'required': ['index', 'name', 'warning'], 'additionalProperties': False}}, 'owners': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['owner', 'error'], 'additionalProperties': False}}, 'unbuilt': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}}, 'required': ['index', 'name', 'state'], 'additionalProperties': False}}, 'assemblies': {'type': 'array', 'items': {'type': 'object', 'properties': {'assembly': {'type': 'string'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'id': {'type': 'integer'}, 'error': {'type': 'string'}}, 'required': ['owner', 'id', 'error'], 'additionalProperties': False}}}, 'required': ['assembly', 'failed'], 'additionalProperties': False}}, 'executed': {'type': 'integer'}, 'cached': {'type': 'integer'}, 'jobs': {'type': 'array', 'items': {'type': 'object', 'properties': {'job': {'type': 'string'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['owner', 'error'], 'additionalProperties': False}}}, 'required': ['job', 'failed'], 'additionalProperties': False}}, 'drawings': {'type': 'array', 'items': {'type': 'object', 'properties': {'drawing': {'type': 'string'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'id': {'type': 'integer'}, 'error': {'type': 'string'}}, 'required': ['owner', 'id', 'error'], 'additionalProperties': False}}}, 'required': ['drawing', 'failed'], 'additionalProperties': False}}}, 'required': ['ok', 'failed', 'warnings'], 'additionalProperties': False}, 'requirements': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}, 'value': {'type': 'number'}, 'unit': {'type': 'string'}, 'bound': {'type': 'object', 'properties': {'kind': {'type': 'string'}, 'value': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'min': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'max': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}}, 'required': ['kind'], 'additionalProperties': False}, 'limit': {'type': 'number'}, 'limit_min': {'type': 'number'}, 'limit_max': {'type': 'number'}, 'note': {'type': 'string'}, 'finding': {'type': 'string'}}, 'required': ['id', 'name', 'state', 'bound'], 'additionalProperties': False}}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': [], 'additionalProperties': False},
     'delete_template': {'type': 'object', 'properties': {'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': [], 'additionalProperties': False},
     'delete_variable': {'type': 'object', 'properties': {'digest': {'type': 'object', 'properties': {'bodies': {'type': 'array', 'items': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'created_by': {'type': 'integer'}, 'volume_mm3': {'type': 'number'}, 'bbox_min': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'bbox_max': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'solids': {'type': 'integer'}, 'mesh': {'type': 'object', 'properties': {'triangles': {'type': 'integer'}, 'closed': {'type': 'boolean'}}, 'required': ['triangles', 'closed'], 'additionalProperties': False}}, 'required': ['name', 'created_by', 'volume_mm3', 'bbox_min', 'bbox_max', 'solids'], 'additionalProperties': False}}, 'delta': {'type': 'object', 'properties': {'volume_mm3': {'type': 'number'}, 'added': {'type': 'array', 'items': {'type': 'string'}}, 'removed': {'type': 'array', 'items': {'type': 'string'}}}, 'required': ['volume_mm3', 'added', 'removed'], 'additionalProperties': False}}, 'required': ['bodies', 'delta'], 'additionalProperties': False}, 'regen': {'type': 'object', 'properties': {'ok': {'type': 'boolean'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}, 'after_earlier_failure': {'type': 'boolean'}, 'kernel_fault': {'type': 'boolean'}, 'fits': {'type': 'object', 'properties': {'param': {'type': 'string'}, 'asked_mm': {'type': 'number'}, 'fits_mm': {'anyOf': [{'type': 'number'}, {'type': 'null'}]}, 'basis': {'type': 'string'}, 'fails_mm': {'type': 'number'}, 'element': {'type': 'string'}, 'stopped': {'type': 'boolean'}}, 'required': ['param', 'asked_mm', 'fits_mm', 'basis'], 'additionalProperties': False}}, 'required': ['index', 'name', 'error'], 'additionalProperties': False}}, 'warnings': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'warning': {'type': 'string'}, 'face_appearance': {'type': 'string'}}, 'required': ['index', 'name', 'warning'], 'additionalProperties': False}}, 'owners': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['owner', 'error'], 'additionalProperties': False}}, 'unbuilt': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}}, 'required': ['index', 'name', 'state'], 'additionalProperties': False}}, 'assemblies': {'type': 'array', 'items': {'type': 'object', 'properties': {'assembly': {'type': 'string'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'id': {'type': 'integer'}, 'error': {'type': 'string'}}, 'required': ['owner', 'id', 'error'], 'additionalProperties': False}}}, 'required': ['assembly', 'failed'], 'additionalProperties': False}}, 'executed': {'type': 'integer'}, 'cached': {'type': 'integer'}, 'jobs': {'type': 'array', 'items': {'type': 'object', 'properties': {'job': {'type': 'string'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['owner', 'error'], 'additionalProperties': False}}}, 'required': ['job', 'failed'], 'additionalProperties': False}}, 'drawings': {'type': 'array', 'items': {'type': 'object', 'properties': {'drawing': {'type': 'string'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'id': {'type': 'integer'}, 'error': {'type': 'string'}}, 'required': ['owner', 'id', 'error'], 'additionalProperties': False}}}, 'required': ['drawing', 'failed'], 'additionalProperties': False}}}, 'required': ['ok', 'failed', 'warnings'], 'additionalProperties': False}, 'requirements': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}, 'value': {'type': 'number'}, 'unit': {'type': 'string'}, 'bound': {'type': 'object', 'properties': {'kind': {'type': 'string'}, 'value': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'min': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'max': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}}, 'required': ['kind'], 'additionalProperties': False}, 'limit': {'type': 'number'}, 'limit_min': {'type': 'number'}, 'limit_max': {'type': 'number'}, 'note': {'type': 'string'}, 'finding': {'type': 'string'}}, 'required': ['id', 'name', 'state', 'bound'], 'additionalProperties': False}}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': [], 'additionalProperties': False},
+    'derive_occurrence': {'type': 'object', 'properties': {'regen': {'type': 'object', 'properties': {'ok': {'type': 'boolean'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}, 'after_earlier_failure': {'type': 'boolean'}, 'kernel_fault': {'type': 'boolean'}, 'fits': {'type': 'object', 'properties': {'param': {'type': 'string'}, 'asked_mm': {'type': 'number'}, 'fits_mm': {'anyOf': [{'type': 'number'}, {'type': 'null'}]}, 'basis': {'type': 'string'}, 'fails_mm': {'type': 'number'}, 'element': {'type': 'string'}, 'stopped': {'type': 'boolean'}}, 'required': ['param', 'asked_mm', 'fits_mm', 'basis'], 'additionalProperties': False}}, 'required': ['index', 'name', 'error'], 'additionalProperties': False}}, 'warnings': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'warning': {'type': 'string'}, 'face_appearance': {'type': 'string'}}, 'required': ['index', 'name', 'warning'], 'additionalProperties': False}}, 'owners': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['owner', 'error'], 'additionalProperties': False}}, 'unbuilt': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}}, 'required': ['index', 'name', 'state'], 'additionalProperties': False}}, 'assemblies': {'type': 'array', 'items': {'type': 'object', 'properties': {'assembly': {'type': 'string'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'id': {'type': 'integer'}, 'error': {'type': 'string'}}, 'required': ['owner', 'id', 'error'], 'additionalProperties': False}}}, 'required': ['assembly', 'failed'], 'additionalProperties': False}}, 'executed': {'type': 'integer'}, 'cached': {'type': 'integer'}}, 'required': ['ok', 'failed', 'warnings'], 'additionalProperties': False}, 'digest': {'type': 'object', 'properties': {'bodies': {'type': 'array', 'items': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'created_by': {'type': 'integer'}, 'volume_mm3': {'type': 'number'}, 'bbox_min': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'bbox_max': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'solids': {'type': 'integer'}, 'mesh': {'type': 'object', 'properties': {'triangles': {'type': 'integer'}, 'closed': {'type': 'boolean'}}, 'required': ['triangles', 'closed'], 'additionalProperties': False}}, 'required': ['name', 'created_by', 'volume_mm3', 'bbox_min', 'bbox_max', 'solids'], 'additionalProperties': False}}, 'delta': {'type': 'object', 'properties': {'volume_mm3': {'type': 'number'}, 'added': {'type': 'array', 'items': {'type': 'string'}}, 'removed': {'type': 'array', 'items': {'type': 'string'}}}, 'required': ['volume_mm3', 'added', 'removed'], 'additionalProperties': False}}, 'required': ['bodies', 'delta'], 'additionalProperties': False}, 'requirements': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}, 'value': {'type': 'number'}, 'unit': {'type': 'string'}, 'bound': {'type': 'object', 'properties': {'kind': {'type': 'string'}, 'value': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'min': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'max': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}}, 'required': ['kind'], 'additionalProperties': False}, 'limit': {'type': 'number'}, 'limit_min': {'type': 'number'}, 'limit_max': {'type': 'number'}, 'note': {'type': 'string'}, 'finding': {'type': 'string'}}, 'required': ['id', 'name', 'state', 'bound'], 'additionalProperties': False}}, 'index': {'type': 'integer'}, 'id': {'type': 'integer'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['regen', 'digest', 'index', 'id'], 'additionalProperties': False},
     'describe': {'type': 'object', 'properties': {'app': {'type': 'string'}, 'api_version': {'type': 'integer'}, 'document_format_version': {'type': 'integer'}, 'methods': {'type': 'array', 'items': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'doc': {'type': 'string'}, 'requires_part_doc': {'type': 'boolean'}, 'params_free_form': {'type': 'boolean'}, 'params': {'type': 'array', 'items': {'type': 'string'}}, 'returns': {'type': 'string'}, 'since': {'type': 'integer'}, 'request_schema': {}, 'returns_schema': {}, 'result_schema': {}}, 'required': ['name', 'doc', 'requires_part_doc', 'since'], 'additionalProperties': False}}, 'inspection_contract': {'type': 'object', 'properties': {'version': {'type': 'integer'}, 'hash': {'type': 'string'}, 'dialect': {'type': 'string'}}, 'required': ['version', 'hash', 'dialect'], 'additionalProperties': False}, 'feature_types': {'type': 'array', 'items': {'type': 'object', 'properties': {'type': {'type': 'string'}, 'since_version': {'type': 'integer'}, 'params': {'type': 'string'}, 'contract': {'type': 'string'}}, 'required': ['type', 'since_version', 'params', 'contract'], 'additionalProperties': False}}, 'sketch_entity_types': {'type': 'array', 'items': {'type': 'object', 'properties': {'type': {'type': 'string'}, 'since_version': {'type': 'integer'}, 'params': {'type': 'string'}}, 'required': ['type', 'since_version', 'params'], 'additionalProperties': False}}, 'constraint_kinds': {'type': 'array', 'items': {'type': 'string'}}, 'mate_types': {'type': 'array', 'items': {'type': 'string'}}, 'relation_kinds': {'type': 'array', 'items': {'type': 'string'}}, 'joint_kinds': {'type': 'array', 'items': {'type': 'string'}}, 'route_kinds': {'type': 'array', 'items': {'type': 'string'}}, 'route_type_kinds': {'type': 'array', 'items': {'type': 'string'}}, 'constraint_value_units': {'type': 'object'}, 'extrude_modes': {'type': 'array', 'items': {'type': 'string'}}, 'extrude_end_modes': {'type': 'array', 'items': {'type': 'string'}}, 'drawing_dim_kinds': {'type': 'array', 'items': {'type': 'string'}}, 'axis_kinds': {'type': 'array', 'items': {'type': 'string'}}, 'material_slugs': {'type': 'array', 'items': {'type': 'string'}}, 'materials': {'type': 'object'}, 'views': {'type': 'array', 'items': {'type': 'string'}}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['app', 'api_version', 'document_format_version', 'methods'], 'additionalProperties': False},
     'design_sweep': {'type': 'object', 'properties': {'base': {'anyOf': [{'type': 'object', 'properties': {'parts': {'type': 'array', 'items': {'type': 'object', 'properties': {'document': {'type': 'integer'}, 'name': {'type': 'string'}, 'regen': {'type': 'string'}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}, 'sketches': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'ok': {'type': 'boolean'}, 'dof': {'type': 'integer'}, 'conflicting': {'type': 'array', 'items': {'type': 'integer'}}, 'why': {'type': 'string'}}, 'required': ['feature_id', 'name', 'ok', 'dof', 'conflicting'], 'additionalProperties': False}}, 'volume_mm3': {'anyOf': [{'type': 'number'}, {'type': 'null'}]}, 'mass_g': {'anyOf': [{'type': 'number'}, {'type': 'null'}]}, 'mass_note': {'type': 'string'}}, 'required': ['document', 'name', 'regen', 'volume_mm3', 'mass_g'], 'additionalProperties': False}}, 'requirements': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}, 'value': {'type': 'number'}, 'unit': {'type': 'string'}, 'note': {'type': 'string'}, 'input_hash': {'type': 'string'}, 'reused': {'type': 'boolean'}, 'solve_s': {'type': 'number'}}, 'required': ['id', 'name', 'state'], 'additionalProperties': False}}, 'ok': {'type': 'boolean'}, 'why': {'type': 'array', 'items': {'type': 'string'}}, 'values': {'type': 'object'}}, 'required': ['parts', 'requirements', 'ok', 'values'], 'additionalProperties': False}, {'type': 'null'}]}, 'cancelled': {'type': 'boolean'}, 'cap': {'type': 'integer'}, 'first_failure': {'type': 'object'}, 'job': {'type': 'integer'}, 'kind': {'type': 'string'}, 'not_swept': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'kind': {'type': 'string'}, 'why': {'type': 'string'}}, 'required': ['id', 'name', 'kind', 'why'], 'additionalProperties': False}}, 'planned': {'type': 'integer'}, 'points': {'type': 'array', 'items': {'type': 'object', 'properties': {'parts': {'type': 'array', 'items': {'type': 'object', 'properties': {'document': {'type': 'integer'}, 'name': {'type': 'string'}, 'regen': {'type': 'string'}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}, 'sketches': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'ok': {'type': 'boolean'}, 'dof': {'type': 'integer'}, 'conflicting': {'type': 'array', 'items': {'type': 'integer'}}, 'why': {'type': 'string'}}, 'required': ['feature_id', 'name', 'ok', 'dof', 'conflicting'], 'additionalProperties': False}}, 'volume_mm3': {'anyOf': [{'type': 'number'}, {'type': 'null'}]}, 'mass_g': {'anyOf': [{'type': 'number'}, {'type': 'null'}]}, 'mass_note': {'type': 'string'}}, 'required': ['document', 'name', 'regen', 'volume_mm3', 'mass_g'], 'additionalProperties': False}}, 'requirements': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}, 'value': {'type': 'number'}, 'unit': {'type': 'string'}, 'note': {'type': 'string'}, 'input_hash': {'type': 'string'}, 'reused': {'type': 'boolean'}, 'solve_s': {'type': 'number'}}, 'required': ['id', 'name', 'state'], 'additionalProperties': False}}, 'ok': {'type': 'boolean'}, 'why': {'type': 'array', 'items': {'type': 'string'}}, 'values': {'type': 'object'}}, 'required': ['parts', 'requirements', 'ok', 'values'], 'additionalProperties': False}}, 'seconds': {'type': 'number'}, 'started': {'type': 'boolean'}, 'estimate_s': {'type': 'number'}, 'studies': {'type': 'object', 'properties': {'solved': {'type': 'integer'}, 'reused': {'type': 'integer'}, 'solve_seconds': {'type': 'number'}, 'budget_s': {'type': 'number'}, 'budget_spent': {'type': 'boolean'}, 'requirements': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'study': {'type': 'integer'}, 'study_name': {'type': 'string'}, 'last_solve_s': {'type': 'number'}}, 'required': ['id', 'name', 'study', 'study_name'], 'additionalProperties': False}}, 'estimate_s': {'type': 'number'}}, 'required': ['solved', 'reused', 'solve_seconds', 'budget_s', 'budget_spent', 'requirements'], 'additionalProperties': False}, 'study_budget_s': {'type': 'number'}, 'study_requirements': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'study': {'type': 'integer'}, 'study_name': {'type': 'string'}, 'last_solve_s': {'type': 'number'}}, 'required': ['id', 'name', 'study', 'study_name'], 'additionalProperties': False}}, 'variables': {'type': 'array', 'items': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'min': {'type': 'number'}, 'max': {'type': 'number'}, 'value': {'type': 'number'}, 'scope': {'anyOf': [{'type': 'string'}, {'type': 'integer'}]}}, 'required': ['name', 'min', 'max', 'value', 'scope'], 'additionalProperties': False}}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['cap', 'job', 'not_swept', 'planned', 'variables'], 'additionalProperties': False},
     'design_sweep_result': {'type': 'object', 'properties': {'base': {'anyOf': [{'type': 'object', 'properties': {'parts': {'type': 'array', 'items': {'type': 'object', 'properties': {'document': {'type': 'integer'}, 'name': {'type': 'string'}, 'regen': {'type': 'string'}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}, 'sketches': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'ok': {'type': 'boolean'}, 'dof': {'type': 'integer'}, 'conflicting': {'type': 'array', 'items': {'type': 'integer'}}, 'why': {'type': 'string'}}, 'required': ['feature_id', 'name', 'ok', 'dof', 'conflicting'], 'additionalProperties': False}}, 'volume_mm3': {'anyOf': [{'type': 'number'}, {'type': 'null'}]}, 'mass_g': {'anyOf': [{'type': 'number'}, {'type': 'null'}]}, 'mass_note': {'type': 'string'}}, 'required': ['document', 'name', 'regen', 'volume_mm3', 'mass_g'], 'additionalProperties': False}}, 'requirements': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}, 'value': {'type': 'number'}, 'unit': {'type': 'string'}, 'note': {'type': 'string'}, 'input_hash': {'type': 'string'}, 'reused': {'type': 'boolean'}, 'solve_s': {'type': 'number'}}, 'required': ['id', 'name', 'state'], 'additionalProperties': False}}, 'ok': {'type': 'boolean'}, 'why': {'type': 'array', 'items': {'type': 'string'}}, 'values': {'type': 'object'}}, 'required': ['parts', 'requirements', 'ok', 'values'], 'additionalProperties': False}, {'type': 'null'}]}, 'cancelled': {'type': 'boolean'}, 'cap': {'type': 'integer'}, 'first_failure': {'type': 'object'}, 'fraction': {'type': 'number'}, 'job': {'type': 'integer'}, 'label': {'type': 'string'}, 'not_swept': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'kind': {'type': 'string'}, 'why': {'type': 'string'}}, 'required': ['id', 'name', 'kind', 'why'], 'additionalProperties': False}}, 'planned': {'type': 'integer'}, 'points': {'type': 'array', 'items': {'type': 'object', 'properties': {'parts': {'type': 'array', 'items': {'type': 'object', 'properties': {'document': {'type': 'integer'}, 'name': {'type': 'string'}, 'regen': {'type': 'string'}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}, 'sketches': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'ok': {'type': 'boolean'}, 'dof': {'type': 'integer'}, 'conflicting': {'type': 'array', 'items': {'type': 'integer'}}, 'why': {'type': 'string'}}, 'required': ['feature_id', 'name', 'ok', 'dof', 'conflicting'], 'additionalProperties': False}}, 'volume_mm3': {'anyOf': [{'type': 'number'}, {'type': 'null'}]}, 'mass_g': {'anyOf': [{'type': 'number'}, {'type': 'null'}]}, 'mass_note': {'type': 'string'}}, 'required': ['document', 'name', 'regen', 'volume_mm3', 'mass_g'], 'additionalProperties': False}}, 'requirements': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}, 'value': {'type': 'number'}, 'unit': {'type': 'string'}, 'note': {'type': 'string'}, 'input_hash': {'type': 'string'}, 'reused': {'type': 'boolean'}, 'solve_s': {'type': 'number'}}, 'required': ['id', 'name', 'state'], 'additionalProperties': False}}, 'ok': {'type': 'boolean'}, 'why': {'type': 'array', 'items': {'type': 'string'}}, 'values': {'type': 'object'}}, 'required': ['parts', 'requirements', 'ok', 'values'], 'additionalProperties': False}}, 'running': {'type': 'boolean'}, 'seconds': {'type': 'number'}, 'studies': {'type': 'object', 'properties': {'solved': {'type': 'integer'}, 'reused': {'type': 'integer'}, 'solve_seconds': {'type': 'number'}, 'budget_s': {'type': 'number'}, 'budget_spent': {'type': 'boolean'}, 'requirements': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'study': {'type': 'integer'}, 'study_name': {'type': 'string'}, 'last_solve_s': {'type': 'number'}}, 'required': ['id', 'name', 'study', 'study_name'], 'additionalProperties': False}}, 'estimate_s': {'type': 'number'}}, 'required': ['solved', 'reused', 'solve_seconds', 'budget_s', 'budget_spent', 'requirements'], 'additionalProperties': False}, 'variables': {'type': 'array', 'items': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'min': {'type': 'number'}, 'max': {'type': 'number'}, 'value': {'type': 'number'}, 'scope': {'anyOf': [{'type': 'string'}, {'type': 'integer'}]}}, 'required': ['name', 'min', 'max', 'value', 'scope'], 'additionalProperties': False}}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['job'], 'additionalProperties': False},
@@ -1807,6 +1819,7 @@ RESULT_SCHEMAS: dict[str, dict[str, Any]] = {
     'export_visual': {'type': 'object', 'properties': {'path': {'type': 'string'}, 'items': {'type': 'integer'}, 'document': {'type': 'string'}, 'kind': {'type': 'string'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['path', 'items'], 'additionalProperties': False},
     'extract_variables': {'type': 'object', 'properties': {'applied': {'type': 'boolean'}, 'left_alone': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature': {'type': 'string'}, 'feature_id': {'type': 'integer'}, 'field': {'type': 'string'}, 'label': {'type': 'string'}, 'reason': {'type': 'string'}, 'value': {'type': 'number'}}, 'required': ['feature', 'feature_id', 'field', 'label', 'reason'], 'additionalProperties': False}}, 'scope': {'type': 'string'}, 'variables': {'type': 'array', 'items': {'type': 'object', 'properties': {'existing': {'type': 'boolean'}, 'expression': {'type': 'string'}, 'name': {'type': 'string'}, 'quantity': {'type': 'string'}, 'uses': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'feature': {'type': 'string'}, 'field': {'type': 'string'}, 'label': {'type': 'string'}, 'expression': {'type': 'string'}}, 'required': ['feature_id', 'feature', 'field', 'label', 'expression'], 'additionalProperties': False}}, 'value': {'type': 'number'}}, 'required': ['existing', 'expression', 'name', 'quantity', 'uses', 'value'], 'additionalProperties': False}}, 'digest': {'type': 'object', 'properties': {'bodies': {'type': 'array', 'items': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'created_by': {'type': 'integer'}, 'volume_mm3': {'type': 'number'}, 'bbox_min': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'bbox_max': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'solids': {'type': 'integer'}, 'mesh': {'type': 'object', 'properties': {'triangles': {'type': 'integer'}, 'closed': {'type': 'boolean'}}, 'required': ['triangles', 'closed'], 'additionalProperties': False}}, 'required': ['name', 'created_by', 'volume_mm3', 'bbox_min', 'bbox_max', 'solids'], 'additionalProperties': False}}, 'delta': {'type': 'object', 'properties': {'volume_mm3': {'type': 'number'}, 'added': {'type': 'array', 'items': {'type': 'string'}}, 'removed': {'type': 'array', 'items': {'type': 'string'}}}, 'required': ['volume_mm3', 'added', 'removed'], 'additionalProperties': False}}, 'required': ['bodies', 'delta'], 'additionalProperties': False}, 'regen': {'type': 'object', 'properties': {'ok': {'type': 'boolean'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}, 'after_earlier_failure': {'type': 'boolean'}, 'kernel_fault': {'type': 'boolean'}, 'fits': {'type': 'object', 'properties': {'param': {'type': 'string'}, 'asked_mm': {'type': 'number'}, 'fits_mm': {'anyOf': [{'type': 'number'}, {'type': 'null'}]}, 'basis': {'type': 'string'}, 'fails_mm': {'type': 'number'}, 'element': {'type': 'string'}, 'stopped': {'type': 'boolean'}}, 'required': ['param', 'asked_mm', 'fits_mm', 'basis'], 'additionalProperties': False}}, 'required': ['index', 'name', 'error'], 'additionalProperties': False}}, 'warnings': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'warning': {'type': 'string'}, 'face_appearance': {'type': 'string'}}, 'required': ['index', 'name', 'warning'], 'additionalProperties': False}}, 'owners': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['owner', 'error'], 'additionalProperties': False}}, 'unbuilt': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}}, 'required': ['index', 'name', 'state'], 'additionalProperties': False}}, 'assemblies': {'type': 'array', 'items': {'type': 'object', 'properties': {'assembly': {'type': 'string'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'id': {'type': 'integer'}, 'error': {'type': 'string'}}, 'required': ['owner', 'id', 'error'], 'additionalProperties': False}}}, 'required': ['assembly', 'failed'], 'additionalProperties': False}}, 'executed': {'type': 'integer'}, 'cached': {'type': 'integer'}}, 'required': ['ok', 'failed', 'warnings'], 'additionalProperties': False}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['applied', 'left_alone', 'scope', 'variables'], 'additionalProperties': False},
     'fetch': {'type': 'object', 'properties': {'ahead': {'type': 'integer'}, 'behind': {'type': 'integer'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['ahead', 'behind'], 'additionalProperties': False},
+    'fillet': {'type': 'object', 'properties': {'regen': {'type': 'object', 'properties': {'ok': {'type': 'boolean'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}, 'after_earlier_failure': {'type': 'boolean'}, 'kernel_fault': {'type': 'boolean'}, 'fits': {'type': 'object', 'properties': {'param': {'type': 'string'}, 'asked_mm': {'type': 'number'}, 'fits_mm': {'anyOf': [{'type': 'number'}, {'type': 'null'}]}, 'basis': {'type': 'string'}, 'fails_mm': {'type': 'number'}, 'element': {'type': 'string'}, 'stopped': {'type': 'boolean'}}, 'required': ['param', 'asked_mm', 'fits_mm', 'basis'], 'additionalProperties': False}}, 'required': ['index', 'name', 'error'], 'additionalProperties': False}}, 'warnings': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'warning': {'type': 'string'}, 'face_appearance': {'type': 'string'}}, 'required': ['index', 'name', 'warning'], 'additionalProperties': False}}, 'owners': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['owner', 'error'], 'additionalProperties': False}}, 'unbuilt': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}}, 'required': ['index', 'name', 'state'], 'additionalProperties': False}}, 'assemblies': {'type': 'array', 'items': {'type': 'object', 'properties': {'assembly': {'type': 'string'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'id': {'type': 'integer'}, 'error': {'type': 'string'}}, 'required': ['owner', 'id', 'error'], 'additionalProperties': False}}}, 'required': ['assembly', 'failed'], 'additionalProperties': False}}, 'executed': {'type': 'integer'}, 'cached': {'type': 'integer'}}, 'required': ['ok', 'failed', 'warnings'], 'additionalProperties': False}, 'digest': {'type': 'object', 'properties': {'bodies': {'type': 'array', 'items': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'created_by': {'type': 'integer'}, 'volume_mm3': {'type': 'number'}, 'bbox_min': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'bbox_max': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'solids': {'type': 'integer'}, 'mesh': {'type': 'object', 'properties': {'triangles': {'type': 'integer'}, 'closed': {'type': 'boolean'}}, 'required': ['triangles', 'closed'], 'additionalProperties': False}}, 'required': ['name', 'created_by', 'volume_mm3', 'bbox_min', 'bbox_max', 'solids'], 'additionalProperties': False}}, 'delta': {'type': 'object', 'properties': {'volume_mm3': {'type': 'number'}, 'added': {'type': 'array', 'items': {'type': 'string'}}, 'removed': {'type': 'array', 'items': {'type': 'string'}}}, 'required': ['volume_mm3', 'added', 'removed'], 'additionalProperties': False}}, 'required': ['bodies', 'delta'], 'additionalProperties': False}, 'requirements': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}, 'value': {'type': 'number'}, 'unit': {'type': 'string'}, 'bound': {'type': 'object', 'properties': {'kind': {'type': 'string'}, 'value': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'min': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'max': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}}, 'required': ['kind'], 'additionalProperties': False}, 'limit': {'type': 'number'}, 'limit_min': {'type': 'number'}, 'limit_max': {'type': 'number'}, 'note': {'type': 'string'}, 'finding': {'type': 'string'}}, 'required': ['id', 'name', 'state', 'bound'], 'additionalProperties': False}}, 'generated': {'type': 'array', 'items': {'type': 'integer'}}, 'arc_id': {'type': 'integer'}, 'replaced': {'type': 'array', 'items': {'type': 'object', 'properties': {'spline': {'type': 'integer'}, 'pieces': {'type': 'array', 'items': {'type': 'integer'}}}, 'required': ['spline', 'pieces'], 'additionalProperties': False}}, 'dropped': {'type': 'array', 'items': {'type': 'object', 'properties': {'spline': {'type': 'integer'}, 'text': {'type': 'string'}, 'constraint': {'type': 'integer'}, 'kind': {'type': 'string'}, 'where': {'type': 'string'}, 'expression': {'type': 'string'}, 'poles': {'type': 'array', 'items': {'type': 'integer'}}}, 'required': ['spline', 'text'], 'additionalProperties': False}}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['regen', 'digest'], 'additionalProperties': False},
     'fit_bearing': {'type': 'object', 'properties': {'candidates': {'type': 'array', 'items': {'type': 'string'}}, 'designation': {'type': 'string'}, 'mate': {'type': 'integer'}, 'occurrence': {'type': 'integer'}, 'other_mate': {'type': 'integer'}, 'other_ring': {'anyOf': [{'type': 'object', 'properties': {'diameter_check': {'type': 'object', 'properties': {'characteristic': {'type': 'string'}, 'observed': {'type': 'number'}, 'required': {'type': 'number'}, 'status': {'type': 'string'}, 'maximum': {'type': 'number'}, 'reason': {'type': 'string'}, 'units': {'type': 'string'}, 'limit': {'type': 'string'}, 'source': {'type': 'string'}, 'variant': {'type': 'string'}, 'printed': {'type': 'string'}, 'minimum': {'type': 'number'}}, 'required': ['characteristic', 'status'], 'additionalProperties': False}, 'ring': {'type': 'string'}, 'seat': {'type': 'object', 'properties': {'diameter': {'type': 'number'}, 'face': {'type': 'string'}, 'feature_id': {'type': 'integer'}, 'fillet_radius': {'type': 'number'}, 'gap_mm': {'type': 'number'}, 'inner_path': {'type': 'array', 'items': {'type': 'integer'}}, 'mate': {'anyOf': [{'type': 'integer'}, {'type': 'null'}]}, 'occurrence': {'type': 'integer'}, 'part': {'type': 'string'}, 'ring': {'type': 'string'}, 'shoulder': {'type': 'boolean'}, 'shoulder_diameter': {'type': 'number'}, 'found': {'type': 'string'}, 'modelled_diameter': {'type': 'number'}, 'retainer': {'type': 'object', 'properties': {'occurrence': {'type': 'integer'}, 'designation': {'type': 'string'}, 'gap_mm': {'type': 'number'}, 'reach_mm': {'type': 'number'}}, 'required': ['occurrence', 'designation', 'gap_mm', 'reach_mm'], 'additionalProperties': False}, 'error': {'type': 'string'}}, 'required': ['mate', 'ring'], 'additionalProperties': False}, 'error': {'type': 'string'}}, 'required': ['ring'], 'additionalProperties': False}, {'type': 'null'}]}, 'overhang_mm': {'type': 'number'}, 'seat_diameter_mm': {'type': 'number'}, 'shaft': {'type': 'boolean'}, 'shoulder': {'type': 'boolean'}, 'summary': {'type': 'string'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['candidates', 'designation', 'mate', 'occurrence', 'other_mate', 'other_ring', 'overhang_mm', 'seat_diameter_mm', 'shaft', 'shoulder', 'summary'], 'additionalProperties': False},
     'fit_fastener': {'type': 'object', 'properties': {'regen': {'type': 'object', 'properties': {'ok': {'type': 'boolean'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}, 'after_earlier_failure': {'type': 'boolean'}, 'kernel_fault': {'type': 'boolean'}, 'fits': {'type': 'object', 'properties': {'param': {'type': 'string'}, 'asked_mm': {'type': 'number'}, 'fits_mm': {'anyOf': [{'type': 'number'}, {'type': 'null'}]}, 'basis': {'type': 'string'}, 'fails_mm': {'type': 'number'}, 'element': {'type': 'string'}, 'stopped': {'type': 'boolean'}}, 'required': ['param', 'asked_mm', 'fits_mm', 'basis'], 'additionalProperties': False}}, 'required': ['index', 'name', 'error'], 'additionalProperties': False}}, 'warnings': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'warning': {'type': 'string'}, 'face_appearance': {'type': 'string'}}, 'required': ['index', 'name', 'warning'], 'additionalProperties': False}}, 'owners': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['owner', 'error'], 'additionalProperties': False}}, 'unbuilt': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}}, 'required': ['index', 'name', 'state'], 'additionalProperties': False}}, 'assemblies': {'type': 'array', 'items': {'type': 'object', 'properties': {'assembly': {'type': 'string'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'id': {'type': 'integer'}, 'error': {'type': 'string'}}, 'required': ['owner', 'id', 'error'], 'additionalProperties': False}}}, 'required': ['assembly', 'failed'], 'additionalProperties': False}}, 'executed': {'type': 'integer'}, 'cached': {'type': 'integer'}}, 'required': ['ok', 'failed', 'warnings'], 'additionalProperties': False}, 'digest': {'type': 'object', 'properties': {'bodies': {'type': 'array', 'items': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'created_by': {'type': 'integer'}, 'volume_mm3': {'type': 'number'}, 'bbox_min': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'bbox_max': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'solids': {'type': 'integer'}, 'mesh': {'type': 'object', 'properties': {'triangles': {'type': 'integer'}, 'closed': {'type': 'boolean'}}, 'required': ['triangles', 'closed'], 'additionalProperties': False}}, 'required': ['name', 'created_by', 'volume_mm3', 'bbox_min', 'bbox_max', 'solids'], 'additionalProperties': False}}, 'delta': {'type': 'object', 'properties': {'volume_mm3': {'type': 'number'}, 'added': {'type': 'array', 'items': {'type': 'string'}}, 'removed': {'type': 'array', 'items': {'type': 'string'}}}, 'required': ['volume_mm3', 'added', 'removed'], 'additionalProperties': False}}, 'required': ['bodies', 'delta'], 'additionalProperties': False}, 'requirements': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}, 'value': {'type': 'number'}, 'unit': {'type': 'string'}, 'bound': {'type': 'object', 'properties': {'kind': {'type': 'string'}, 'value': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'min': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'max': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}}, 'required': ['kind'], 'additionalProperties': False}, 'limit': {'type': 'number'}, 'limit_min': {'type': 'number'}, 'limit_max': {'type': 'number'}, 'note': {'type': 'string'}, 'finding': {'type': 'string'}}, 'required': ['id', 'name', 'state', 'bound'], 'additionalProperties': False}}, 'occurrence': {'type': 'integer'}, 'size': {'type': 'string'}, 'clearance': {'type': 'string'}, 'grip_mm': {'type': 'number'}, 'length_mm': {'type': 'number'}, 'blind': {'type': 'boolean'}, 'summary': {'type': 'string'}, 'placed': {'type': 'array', 'items': {'type': 'integer'}}, 'parts': {'type': 'array', 'items': {'type': 'string'}}, 'mates': {'type': 'array', 'items': {'type': 'integer'}}, 'warnings': {'type': 'array', 'items': {'type': 'string'}}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['occurrence', 'size', 'clearance', 'grip_mm', 'length_mm', 'blind', 'summary', 'placed', 'parts', 'mates', 'warnings'], 'additionalProperties': False},
     'fit_primitive': {'type': 'object', 'properties': {'kind': {'type': 'string'}, 'origin_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'normal': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'axis': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'apex_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'centre_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'radius_mm': {'type': 'number'}, 'half_angle_deg': {'type': 'number'}, 'major_radius_mm': {'type': 'number'}, 'minor_radius_mm': {'type': 'number'}, 'concave': {'type': 'boolean'}, 'rms_mm': {'type': 'number'}, 'max_mm': {'type': 'number'}, 'sigma_mm': {'type': 'number'}, 'form_mm': {'type': 'number'}, 'used': {'type': 'integer'}, 'clip_sigma': {'anyOf': [{'type': 'integer'}, {'type': 'string'}]}, 'diameter_min_mm': {'type': 'number'}, 'diameter_max_mm': {'type': 'number'}, 'length_mm': {'type': 'number'}, 'arc_deg': {'type': 'number'}, 'extent_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 2, 'maxItems': 2}, 'warnings': {'type': 'array', 'items': {'type': 'string'}}, 'seeds_tried': {'type': 'integer'}, 'tolerance_mm': {'type': 'number'}, 'triangles': {'type': 'integer'}, 'area_mm2': {'type': 'number'}, 'body': {'type': 'string'}, 'seed_distance_mm': {'type': 'number'}, 'tried': {'type': 'array', 'items': {'type': 'object', 'properties': {'kind': {'type': 'string'}, 'fitted': {'type': 'boolean'}, 'area_mm2': {'type': 'number'}, 'rms_mm': {'type': 'number'}, 'why': {'type': 'string'}}, 'required': ['kind', 'fitted'], 'additionalProperties': False}}, 'feature_id': {'type': 'integer'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['kind', 'rms_mm', 'max_mm', 'sigma_mm', 'form_mm', 'used', 'clip_sigma', 'tolerance_mm', 'triangles', 'area_mm2', 'body', 'seed_distance_mm', 'feature_id'], 'additionalProperties': False},
@@ -1880,16 +1893,21 @@ RESULT_SCHEMAS: dict[str, dict[str, Any]] = {
     'merge_abort': {'type': 'object', 'properties': {'requirements': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}, 'value': {'type': 'number'}, 'unit': {'type': 'string'}, 'bound': {'type': 'object', 'properties': {'kind': {'type': 'string'}, 'value': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'min': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'max': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}}, 'required': ['kind'], 'additionalProperties': False}, 'limit': {'type': 'number'}, 'limit_min': {'type': 'number'}, 'limit_max': {'type': 'number'}, 'note': {'type': 'string'}, 'finding': {'type': 'string'}}, 'required': ['id', 'name', 'state', 'bound'], 'additionalProperties': False}}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': [], 'additionalProperties': False},
     'merge_finish': {'type': 'object', 'properties': {'requirements': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}, 'value': {'type': 'number'}, 'unit': {'type': 'string'}, 'bound': {'type': 'object', 'properties': {'kind': {'type': 'string'}, 'value': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'min': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'max': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}}, 'required': ['kind'], 'additionalProperties': False}, 'limit': {'type': 'number'}, 'limit_min': {'type': 'number'}, 'limit_max': {'type': 'number'}, 'note': {'type': 'string'}, 'finding': {'type': 'string'}}, 'required': ['id', 'name', 'state', 'bound'], 'additionalProperties': False}}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': [], 'additionalProperties': False},
     'min_radius': {'type': 'object', 'properties': {'radius_mm': {'type': 'number'}, 'sharp': {'type': 'boolean'}, 'at_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'normal': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'body': {'type': 'string'}, 'face_index': {'type': 'integer'}, 'edge_index': {'type': 'integer'}, 'element': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'element': {'type': 'string'}}, 'required': ['feature_id', 'element'], 'additionalProperties': False}, 'faces': {'type': 'integer'}, 'edges': {'type': 'integer'}, 'none': {'type': 'boolean'}, 'why': {'type': 'string'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['faces', 'edges'], 'additionalProperties': False},
+    'mirror': {'type': 'object', 'properties': {'regen': {'type': 'object', 'properties': {'ok': {'type': 'boolean'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}, 'after_earlier_failure': {'type': 'boolean'}, 'kernel_fault': {'type': 'boolean'}, 'fits': {'type': 'object', 'properties': {'param': {'type': 'string'}, 'asked_mm': {'type': 'number'}, 'fits_mm': {'anyOf': [{'type': 'number'}, {'type': 'null'}]}, 'basis': {'type': 'string'}, 'fails_mm': {'type': 'number'}, 'element': {'type': 'string'}, 'stopped': {'type': 'boolean'}}, 'required': ['param', 'asked_mm', 'fits_mm', 'basis'], 'additionalProperties': False}}, 'required': ['index', 'name', 'error'], 'additionalProperties': False}}, 'warnings': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'warning': {'type': 'string'}, 'face_appearance': {'type': 'string'}}, 'required': ['index', 'name', 'warning'], 'additionalProperties': False}}, 'owners': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['owner', 'error'], 'additionalProperties': False}}, 'unbuilt': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}}, 'required': ['index', 'name', 'state'], 'additionalProperties': False}}, 'assemblies': {'type': 'array', 'items': {'type': 'object', 'properties': {'assembly': {'type': 'string'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'id': {'type': 'integer'}, 'error': {'type': 'string'}}, 'required': ['owner', 'id', 'error'], 'additionalProperties': False}}}, 'required': ['assembly', 'failed'], 'additionalProperties': False}}, 'executed': {'type': 'integer'}, 'cached': {'type': 'integer'}}, 'required': ['ok', 'failed', 'warnings'], 'additionalProperties': False}, 'digest': {'type': 'object', 'properties': {'bodies': {'type': 'array', 'items': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'created_by': {'type': 'integer'}, 'volume_mm3': {'type': 'number'}, 'bbox_min': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'bbox_max': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'solids': {'type': 'integer'}, 'mesh': {'type': 'object', 'properties': {'triangles': {'type': 'integer'}, 'closed': {'type': 'boolean'}}, 'required': ['triangles', 'closed'], 'additionalProperties': False}}, 'required': ['name', 'created_by', 'volume_mm3', 'bbox_min', 'bbox_max', 'solids'], 'additionalProperties': False}}, 'delta': {'type': 'object', 'properties': {'volume_mm3': {'type': 'number'}, 'added': {'type': 'array', 'items': {'type': 'string'}}, 'removed': {'type': 'array', 'items': {'type': 'string'}}}, 'required': ['volume_mm3', 'added', 'removed'], 'additionalProperties': False}}, 'required': ['bodies', 'delta'], 'additionalProperties': False}, 'requirements': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}, 'value': {'type': 'number'}, 'unit': {'type': 'string'}, 'bound': {'type': 'object', 'properties': {'kind': {'type': 'string'}, 'value': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'min': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'max': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}}, 'required': ['kind'], 'additionalProperties': False}, 'limit': {'type': 'number'}, 'limit_min': {'type': 'number'}, 'limit_max': {'type': 'number'}, 'note': {'type': 'string'}, 'finding': {'type': 'string'}}, 'required': ['id', 'name', 'state', 'bound'], 'additionalProperties': False}}, 'generated': {'type': 'array', 'items': {'type': 'integer'}}, 'arc_id': {'type': 'integer'}, 'replaced': {'type': 'array', 'items': {'type': 'object', 'properties': {'spline': {'type': 'integer'}, 'pieces': {'type': 'array', 'items': {'type': 'integer'}}}, 'required': ['spline', 'pieces'], 'additionalProperties': False}}, 'dropped': {'type': 'array', 'items': {'type': 'object', 'properties': {'spline': {'type': 'integer'}, 'text': {'type': 'string'}, 'constraint': {'type': 'integer'}, 'kind': {'type': 'string'}, 'where': {'type': 'string'}, 'expression': {'type': 'string'}, 'poles': {'type': 'array', 'items': {'type': 'integer'}}}, 'required': ['spline', 'text'], 'additionalProperties': False}}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['regen', 'digest'], 'additionalProperties': False},
+    'modify_feature': {'type': 'object', 'properties': {'regen': {'type': 'object', 'properties': {'ok': {'type': 'boolean'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}, 'after_earlier_failure': {'type': 'boolean'}, 'kernel_fault': {'type': 'boolean'}, 'fits': {'type': 'object', 'properties': {'param': {'type': 'string'}, 'asked_mm': {'type': 'number'}, 'fits_mm': {'anyOf': [{'type': 'number'}, {'type': 'null'}]}, 'basis': {'type': 'string'}, 'fails_mm': {'type': 'number'}, 'element': {'type': 'string'}, 'stopped': {'type': 'boolean'}}, 'required': ['param', 'asked_mm', 'fits_mm', 'basis'], 'additionalProperties': False}}, 'required': ['index', 'name', 'error'], 'additionalProperties': False}}, 'warnings': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'warning': {'type': 'string'}, 'face_appearance': {'type': 'string'}}, 'required': ['index', 'name', 'warning'], 'additionalProperties': False}}, 'owners': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['owner', 'error'], 'additionalProperties': False}}, 'unbuilt': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}}, 'required': ['index', 'name', 'state'], 'additionalProperties': False}}, 'assemblies': {'type': 'array', 'items': {'type': 'object', 'properties': {'assembly': {'type': 'string'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'id': {'type': 'integer'}, 'error': {'type': 'string'}}, 'required': ['owner', 'id', 'error'], 'additionalProperties': False}}}, 'required': ['assembly', 'failed'], 'additionalProperties': False}}, 'executed': {'type': 'integer'}, 'cached': {'type': 'integer'}}, 'required': ['ok', 'failed', 'warnings'], 'additionalProperties': False}, 'digest': {'type': 'object', 'properties': {'bodies': {'type': 'array', 'items': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'created_by': {'type': 'integer'}, 'volume_mm3': {'type': 'number'}, 'bbox_min': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'bbox_max': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'solids': {'type': 'integer'}, 'mesh': {'type': 'object', 'properties': {'triangles': {'type': 'integer'}, 'closed': {'type': 'boolean'}}, 'required': ['triangles', 'closed'], 'additionalProperties': False}}, 'required': ['name', 'created_by', 'volume_mm3', 'bbox_min', 'bbox_max', 'solids'], 'additionalProperties': False}}, 'delta': {'type': 'object', 'properties': {'volume_mm3': {'type': 'number'}, 'added': {'type': 'array', 'items': {'type': 'string'}}, 'removed': {'type': 'array', 'items': {'type': 'string'}}}, 'required': ['volume_mm3', 'added', 'removed'], 'additionalProperties': False}}, 'required': ['bodies', 'delta'], 'additionalProperties': False}, 'requirements': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}, 'value': {'type': 'number'}, 'unit': {'type': 'string'}, 'bound': {'type': 'object', 'properties': {'kind': {'type': 'string'}, 'value': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'min': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'max': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}}, 'required': ['kind'], 'additionalProperties': False}, 'limit': {'type': 'number'}, 'limit_min': {'type': 'number'}, 'limit_max': {'type': 'number'}, 'note': {'type': 'string'}, 'finding': {'type': 'string'}}, 'required': ['id', 'name', 'state', 'bound'], 'additionalProperties': False}}, 'revision': {'type': 'object', 'properties': {'instance': {'type': 'integer'}, 'part_id': {'type': 'integer'}, 'session': {'type': 'string'}, 'version': {'type': 'integer'}}, 'required': ['instance', 'part_id', 'session', 'version'], 'additionalProperties': False}, 'print': {'type': 'object', 'properties': {'allowance_mm': {'type': 'number'}, 'confirm': {'type': 'string'}, 'designation': {'type': 'string'}, 'failed': {'type': 'string'}, 'feature_id': {'type': 'integer'}, 'known': {'type': 'boolean'}, 'model_face': {'type': 'number'}, 'model_major': {'type': 'number'}, 'modeled': {'type': 'boolean'}, 'modelled_major': {'type': 'number'}, 'name': {'type': 'string'}, 'notes': {'type': 'array', 'items': {'type': 'string'}}, 'pitch': {'type': 'number'}, 'prints_major': {'type': 'number'}, 'sentence': {'type': 'string'}, 'side': {'type': 'string'}, 'want_major': {'type': 'number'}}, 'required': ['allowance_mm', 'confirm', 'designation', 'feature_id', 'known', 'modeled', 'modelled_major', 'name', 'notes', 'pitch', 'prints_major', 'sentence', 'side'], 'additionalProperties': False}, 'report': {'type': 'object'}, 'reduced': {'type': 'object', 'properties': {'param': {'type': 'string'}, 'asked_mm': {'type': 'number'}, 'built_mm': {'type': 'number'}, 'basis': {'type': 'string'}}, 'required': ['param', 'asked_mm', 'built_mm', 'basis'], 'additionalProperties': False}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['regen', 'digest'], 'additionalProperties': False},
     'motion_value': {'type': 'object', 'properties': {'study': {'type': 'integer'}, 'driver_unit': {'type': 'string'}, 'x_unit': {'type': 'string'}, 'y_unit': {'type': 'string'}, 'x_range': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 2, 'maxItems': 2}, 'y_range': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 2, 'maxItems': 2}, 'samples': {'type': 'array', 'items': {'type': 'object', 'properties': {'driver': {'type': 'number'}, 'x': {'type': 'number'}, 'y': {'type': 'number'}}, 'required': ['driver', 'x', 'y'], 'additionalProperties': False}}, 'take': {'type': 'string'}, 'at': {'type': 'number'}, 'value': {'type': 'number'}, 'unit': {'type': 'string'}, 'sample': {'type': 'integer'}, 'at_driver': {'type': 'number'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['study', 'driver_unit', 'x_unit', 'y_unit', 'x_range', 'y_range', 'samples'], 'additionalProperties': False},
     'move_to_folder': {'type': 'object', 'properties': {'folder': {'type': 'string'}, 'moved': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'id': {'type': 'integer'}}, 'required': ['index', 'name', 'id'], 'additionalProperties': False}}, 'folders': {'type': 'array', 'items': {'type': 'string'}}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['folder', 'moved', 'folders'], 'additionalProperties': False},
     'new_project': {'type': 'object', 'properties': {'requirements': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}, 'value': {'type': 'number'}, 'unit': {'type': 'string'}, 'bound': {'type': 'object', 'properties': {'kind': {'type': 'string'}, 'value': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'min': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'max': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}}, 'required': ['kind'], 'additionalProperties': False}, 'limit': {'type': 'number'}, 'limit_min': {'type': 'number'}, 'limit_max': {'type': 'number'}, 'note': {'type': 'string'}, 'finding': {'type': 'string'}}, 'required': ['id', 'name', 'state', 'bound'], 'additionalProperties': False}}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': [], 'additionalProperties': False},
+    'offset': {'type': 'object', 'properties': {'regen': {'type': 'object', 'properties': {'ok': {'type': 'boolean'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}, 'after_earlier_failure': {'type': 'boolean'}, 'kernel_fault': {'type': 'boolean'}, 'fits': {'type': 'object', 'properties': {'param': {'type': 'string'}, 'asked_mm': {'type': 'number'}, 'fits_mm': {'anyOf': [{'type': 'number'}, {'type': 'null'}]}, 'basis': {'type': 'string'}, 'fails_mm': {'type': 'number'}, 'element': {'type': 'string'}, 'stopped': {'type': 'boolean'}}, 'required': ['param', 'asked_mm', 'fits_mm', 'basis'], 'additionalProperties': False}}, 'required': ['index', 'name', 'error'], 'additionalProperties': False}}, 'warnings': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'warning': {'type': 'string'}, 'face_appearance': {'type': 'string'}}, 'required': ['index', 'name', 'warning'], 'additionalProperties': False}}, 'owners': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['owner', 'error'], 'additionalProperties': False}}, 'unbuilt': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}}, 'required': ['index', 'name', 'state'], 'additionalProperties': False}}, 'assemblies': {'type': 'array', 'items': {'type': 'object', 'properties': {'assembly': {'type': 'string'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'id': {'type': 'integer'}, 'error': {'type': 'string'}}, 'required': ['owner', 'id', 'error'], 'additionalProperties': False}}}, 'required': ['assembly', 'failed'], 'additionalProperties': False}}, 'executed': {'type': 'integer'}, 'cached': {'type': 'integer'}}, 'required': ['ok', 'failed', 'warnings'], 'additionalProperties': False}, 'digest': {'type': 'object', 'properties': {'bodies': {'type': 'array', 'items': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'created_by': {'type': 'integer'}, 'volume_mm3': {'type': 'number'}, 'bbox_min': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'bbox_max': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'solids': {'type': 'integer'}, 'mesh': {'type': 'object', 'properties': {'triangles': {'type': 'integer'}, 'closed': {'type': 'boolean'}}, 'required': ['triangles', 'closed'], 'additionalProperties': False}}, 'required': ['name', 'created_by', 'volume_mm3', 'bbox_min', 'bbox_max', 'solids'], 'additionalProperties': False}}, 'delta': {'type': 'object', 'properties': {'volume_mm3': {'type': 'number'}, 'added': {'type': 'array', 'items': {'type': 'string'}}, 'removed': {'type': 'array', 'items': {'type': 'string'}}}, 'required': ['volume_mm3', 'added', 'removed'], 'additionalProperties': False}}, 'required': ['bodies', 'delta'], 'additionalProperties': False}, 'requirements': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}, 'value': {'type': 'number'}, 'unit': {'type': 'string'}, 'bound': {'type': 'object', 'properties': {'kind': {'type': 'string'}, 'value': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'min': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'max': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}}, 'required': ['kind'], 'additionalProperties': False}, 'limit': {'type': 'number'}, 'limit_min': {'type': 'number'}, 'limit_max': {'type': 'number'}, 'note': {'type': 'string'}, 'finding': {'type': 'string'}}, 'required': ['id', 'name', 'state', 'bound'], 'additionalProperties': False}}, 'generated': {'type': 'array', 'items': {'type': 'integer'}}, 'arc_id': {'type': 'integer'}, 'replaced': {'type': 'array', 'items': {'type': 'object', 'properties': {'spline': {'type': 'integer'}, 'pieces': {'type': 'array', 'items': {'type': 'integer'}}}, 'required': ['spline', 'pieces'], 'additionalProperties': False}}, 'dropped': {'type': 'array', 'items': {'type': 'object', 'properties': {'spline': {'type': 'integer'}, 'text': {'type': 'string'}, 'constraint': {'type': 'integer'}, 'kind': {'type': 'string'}, 'where': {'type': 'string'}, 'expression': {'type': 'string'}, 'poles': {'type': 'array', 'items': {'type': 'integer'}}}, 'required': ['spline', 'text'], 'additionalProperties': False}}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['regen', 'digest'], 'additionalProperties': False},
     'open_project': {'type': 'object', 'properties': {'regen': {'type': 'object', 'properties': {'ok': {'type': 'boolean'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}, 'after_earlier_failure': {'type': 'boolean'}, 'kernel_fault': {'type': 'boolean'}, 'fits': {'type': 'object', 'properties': {'param': {'type': 'string'}, 'asked_mm': {'type': 'number'}, 'fits_mm': {'anyOf': [{'type': 'number'}, {'type': 'null'}]}, 'basis': {'type': 'string'}, 'fails_mm': {'type': 'number'}, 'element': {'type': 'string'}, 'stopped': {'type': 'boolean'}}, 'required': ['param', 'asked_mm', 'fits_mm', 'basis'], 'additionalProperties': False}}, 'required': ['index', 'name', 'error'], 'additionalProperties': False}}, 'warnings': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'warning': {'type': 'string'}, 'face_appearance': {'type': 'string'}}, 'required': ['index', 'name', 'warning'], 'additionalProperties': False}}, 'owners': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['owner', 'error'], 'additionalProperties': False}}, 'unbuilt': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}}, 'required': ['index', 'name', 'state'], 'additionalProperties': False}}, 'assemblies': {'type': 'array', 'items': {'type': 'object', 'properties': {'assembly': {'type': 'string'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'id': {'type': 'integer'}, 'error': {'type': 'string'}}, 'required': ['owner', 'id', 'error'], 'additionalProperties': False}}}, 'required': ['assembly', 'failed'], 'additionalProperties': False}}, 'executed': {'type': 'integer'}, 'cached': {'type': 'integer'}}, 'required': ['ok', 'failed', 'warnings'], 'additionalProperties': False}, 'digest': {'type': 'object', 'properties': {'bodies': {'type': 'array', 'items': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'created_by': {'type': 'integer'}, 'volume_mm3': {'type': 'number'}, 'bbox_min': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'bbox_max': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'solids': {'type': 'integer'}, 'mesh': {'type': 'object', 'properties': {'triangles': {'type': 'integer'}, 'closed': {'type': 'boolean'}}, 'required': ['triangles', 'closed'], 'additionalProperties': False}}, 'required': ['name', 'created_by', 'volume_mm3', 'bbox_min', 'bbox_max', 'solids'], 'additionalProperties': False}}, 'delta': {'type': 'object', 'properties': {'volume_mm3': {'type': 'number'}, 'added': {'type': 'array', 'items': {'type': 'string'}}, 'removed': {'type': 'array', 'items': {'type': 'string'}}}, 'required': ['volume_mm3', 'added', 'removed'], 'additionalProperties': False}}, 'required': ['bodies', 'delta'], 'additionalProperties': False}, 'requirements': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}, 'value': {'type': 'number'}, 'unit': {'type': 'string'}, 'bound': {'type': 'object', 'properties': {'kind': {'type': 'string'}, 'value': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'min': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'max': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}}, 'required': ['kind'], 'additionalProperties': False}, 'limit': {'type': 'number'}, 'limit_min': {'type': 'number'}, 'limit_max': {'type': 'number'}, 'note': {'type': 'string'}, 'finding': {'type': 'string'}}, 'required': ['id', 'name', 'state', 'bound'], 'additionalProperties': False}}, 'autosave_available': {'type': 'boolean'}, 'autosave_path': {'type': 'string'}, 'unsaved_work': {'type': 'boolean'}, 'rebuilt_parts': {'type': 'integer'}, 'rebuild_reason': {'type': 'string'}, 'dropped': {'type': 'array', 'items': {'type': 'object', 'properties': {'path': {'type': 'string'}, 'pointer': {'type': 'string'}, 'reason': {'type': 'string'}, 'derived': {'type': 'boolean'}}, 'required': ['path', 'pointer', 'reason', 'derived'], 'additionalProperties': False}}, 'failed_features': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'feature': {'type': 'string'}, 'feature_id': {'type': 'integer'}, 'error': {'type': 'string'}}, 'required': ['part', 'feature', 'feature_id', 'error'], 'additionalProperties': False}}, 'building_features': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'feature': {'type': 'string'}, 'feature_id': {'type': 'integer'}}, 'required': ['part', 'feature', 'feature_id'], 'additionalProperties': False}}, 'warning': {'type': 'string'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['autosave_available', 'autosave_path', 'rebuilt_parts', 'dropped', 'failed_features'], 'additionalProperties': False},
     'orient_to_face': {'type': 'object', 'properties': {'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': [], 'additionalProperties': False},
+    'pattern': {'type': 'object', 'properties': {'regen': {'type': 'object', 'properties': {'ok': {'type': 'boolean'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}, 'after_earlier_failure': {'type': 'boolean'}, 'kernel_fault': {'type': 'boolean'}, 'fits': {'type': 'object', 'properties': {'param': {'type': 'string'}, 'asked_mm': {'type': 'number'}, 'fits_mm': {'anyOf': [{'type': 'number'}, {'type': 'null'}]}, 'basis': {'type': 'string'}, 'fails_mm': {'type': 'number'}, 'element': {'type': 'string'}, 'stopped': {'type': 'boolean'}}, 'required': ['param', 'asked_mm', 'fits_mm', 'basis'], 'additionalProperties': False}}, 'required': ['index', 'name', 'error'], 'additionalProperties': False}}, 'warnings': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'warning': {'type': 'string'}, 'face_appearance': {'type': 'string'}}, 'required': ['index', 'name', 'warning'], 'additionalProperties': False}}, 'owners': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['owner', 'error'], 'additionalProperties': False}}, 'unbuilt': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}}, 'required': ['index', 'name', 'state'], 'additionalProperties': False}}, 'assemblies': {'type': 'array', 'items': {'type': 'object', 'properties': {'assembly': {'type': 'string'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'id': {'type': 'integer'}, 'error': {'type': 'string'}}, 'required': ['owner', 'id', 'error'], 'additionalProperties': False}}}, 'required': ['assembly', 'failed'], 'additionalProperties': False}}, 'executed': {'type': 'integer'}, 'cached': {'type': 'integer'}}, 'required': ['ok', 'failed', 'warnings'], 'additionalProperties': False}, 'digest': {'type': 'object', 'properties': {'bodies': {'type': 'array', 'items': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'created_by': {'type': 'integer'}, 'volume_mm3': {'type': 'number'}, 'bbox_min': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'bbox_max': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'solids': {'type': 'integer'}, 'mesh': {'type': 'object', 'properties': {'triangles': {'type': 'integer'}, 'closed': {'type': 'boolean'}}, 'required': ['triangles', 'closed'], 'additionalProperties': False}}, 'required': ['name', 'created_by', 'volume_mm3', 'bbox_min', 'bbox_max', 'solids'], 'additionalProperties': False}}, 'delta': {'type': 'object', 'properties': {'volume_mm3': {'type': 'number'}, 'added': {'type': 'array', 'items': {'type': 'string'}}, 'removed': {'type': 'array', 'items': {'type': 'string'}}}, 'required': ['volume_mm3', 'added', 'removed'], 'additionalProperties': False}}, 'required': ['bodies', 'delta'], 'additionalProperties': False}, 'requirements': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}, 'value': {'type': 'number'}, 'unit': {'type': 'string'}, 'bound': {'type': 'object', 'properties': {'kind': {'type': 'string'}, 'value': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'min': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'max': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}}, 'required': ['kind'], 'additionalProperties': False}, 'limit': {'type': 'number'}, 'limit_min': {'type': 'number'}, 'limit_max': {'type': 'number'}, 'note': {'type': 'string'}, 'finding': {'type': 'string'}}, 'required': ['id', 'name', 'state', 'bound'], 'additionalProperties': False}}, 'generated': {'type': 'array', 'items': {'type': 'integer'}}, 'arc_id': {'type': 'integer'}, 'replaced': {'type': 'array', 'items': {'type': 'object', 'properties': {'spline': {'type': 'integer'}, 'pieces': {'type': 'array', 'items': {'type': 'integer'}}}, 'required': ['spline', 'pieces'], 'additionalProperties': False}}, 'dropped': {'type': 'array', 'items': {'type': 'object', 'properties': {'spline': {'type': 'integer'}, 'text': {'type': 'string'}, 'constraint': {'type': 'integer'}, 'kind': {'type': 'string'}, 'where': {'type': 'string'}, 'expression': {'type': 'string'}, 'poles': {'type': 'array', 'items': {'type': 'integer'}}}, 'required': ['spline', 'text'], 'additionalProperties': False}}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['regen', 'digest'], 'additionalProperties': False},
     'ping': {'type': 'object', 'properties': {'ok': {'type': 'boolean'}, 'app': {'type': 'string'}, 'port': {'type': 'integer'}, 'pid': {'type': 'integer'}, 'mode': {'type': 'string'}, 'ui_actions': {'type': 'boolean'}, 'project': {'type': 'string'}, 'dirty': {'type': 'boolean'}, 'gpu': {'type': 'string'}, 'renderer': {'type': 'object', 'properties': {'device': {'type': 'string'}, 'type': {'type': 'string'}, 'software': {'type': 'boolean'}, 'driver': {'type': 'string'}, 'fallback': {'type': 'boolean'}, 'reason': {'type': 'string'}, 'forced': {'type': 'string'}, 'restarted': {'type': 'boolean'}, 'skipped': {'type': 'array', 'items': {'type': 'object', 'properties': {'device': {'type': 'string'}, 'driver': {'type': 'string'}, 'why': {'type': 'string'}}, 'required': ['device', 'driver', 'why'], 'additionalProperties': False}}, 'ray_tracing': {'type': 'boolean'}, 'missing': {'type': 'array', 'items': {'type': 'string'}}, 'lost': {'type': 'boolean'}, 'lost_reason': {'type': 'string'}, 'rebuilds': {'type': 'integer'}, 'last_rebuild': {'anyOf': [{'type': 'object', 'properties': {'reason': {'type': 'string'}, 'from': {'type': 'string'}, 'to': {'type': 'string'}, 'ms': {'type': 'number'}}, 'required': ['reason', 'from', 'to', 'ms'], 'additionalProperties': False}, {'type': 'null'}]}}, 'required': ['device', 'type', 'software', 'driver', 'fallback', 'reason', 'forced', 'restarted', 'skipped', 'ray_tracing', 'missing', 'lost', 'lost_reason', 'rebuilds', 'last_rebuild'], 'additionalProperties': False}, 'safe_mode': {'type': 'boolean'}, 'occ': {'type': 'string'}, 'occ_patches': {'type': 'string'}, 'kernel_faults': {'type': 'integer'}, 'features': {'type': 'object', 'properties': {'cam': {'type': 'boolean'}, 'cam_adaptive': {'type': 'boolean'}, 'fem': {'type': 'boolean'}, 'mesher': {'type': 'boolean'}, 'ffmpeg': {'type': 'boolean'}, 'calculix': {'anyOf': [{'type': 'object', 'properties': {'path': {'type': 'string'}, 'version': {'type': 'string'}}, 'required': ['path', 'version'], 'additionalProperties': False}, {'type': 'null'}]}}, 'required': ['cam', 'cam_adaptive', 'fem', 'mesher', 'ffmpeg', 'calculix'], 'additionalProperties': False}, 'binary_replaced': {'type': 'boolean'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['ok', 'app', 'port', 'pid', 'mode', 'ui_actions', 'project', 'dirty', 'gpu', 'renderer', 'safe_mode', 'occ', 'occ_patches', 'kernel_faults', 'features', 'binary_replaced'], 'additionalProperties': False},
     'popup_click': {'type': 'object', 'properties': {'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': [], 'additionalProperties': False},
     'popup_items': {'type': 'object', 'properties': {'popup': {'type': 'string'}, 'items': {'type': 'array', 'items': {'type': 'object', 'properties': {'label': {'type': 'string'}, 'submenu': {'type': 'boolean'}, 'label_truncated': {'type': 'boolean'}, 'id': {'type': 'integer'}, 'depth': {'type': 'integer'}, 'disabled': {'type': 'boolean'}, 'x': {'type': 'number'}, 'y': {'type': 'number'}, 'window': {'type': 'string'}}, 'required': ['label', 'submenu'], 'additionalProperties': False}}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['popup', 'items'], 'additionalProperties': False},
     'print_allowance': {'type': 'object', 'properties': {'allowance_mm': {'type': 'number'}, 'basic_mm': {'type': 'number'}, 'confirm': {'type': 'string'}, 'designation': {'type': 'string'}, 'kind': {'type': 'string'}, 'material': {'type': 'string'}, 'model_mm': {'type': 'number'}, 'pitch': {'type': 'number'}, 'process': {'type': 'string'}, 'source': {'type': 'string'}, 'stl_chord_loss_mm': {'type': 'number'}, 'stl_deflection_mm': {'type': 'number'}, 'stl_note': {'type': 'string'}, 'profile': {'type': 'string'}, 'note': {'type': 'string'}, 'from': {'type': 'string'}, 'interference_side_mm': {'type': 'number'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['allowance_mm', 'basic_mm', 'confirm', 'kind', 'material', 'model_mm', 'process', 'source', 'stl_chord_loss_mm', 'stl_deflection_mm', 'stl_note'], 'additionalProperties': False},
     'project_changed_on_disk': {'type': 'object', 'properties': {'changed': {'type': 'boolean'}, 'path': {'type': 'string'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['changed', 'path'], 'additionalProperties': False},
+    'project_geometry': {'type': 'object', 'properties': {'regen': {'type': 'object', 'properties': {'ok': {'type': 'boolean'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}, 'after_earlier_failure': {'type': 'boolean'}, 'kernel_fault': {'type': 'boolean'}, 'fits': {'type': 'object', 'properties': {'param': {'type': 'string'}, 'asked_mm': {'type': 'number'}, 'fits_mm': {'anyOf': [{'type': 'number'}, {'type': 'null'}]}, 'basis': {'type': 'string'}, 'fails_mm': {'type': 'number'}, 'element': {'type': 'string'}, 'stopped': {'type': 'boolean'}}, 'required': ['param', 'asked_mm', 'fits_mm', 'basis'], 'additionalProperties': False}}, 'required': ['index', 'name', 'error'], 'additionalProperties': False}}, 'warnings': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'warning': {'type': 'string'}, 'face_appearance': {'type': 'string'}}, 'required': ['index', 'name', 'warning'], 'additionalProperties': False}}, 'owners': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['owner', 'error'], 'additionalProperties': False}}, 'unbuilt': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}}, 'required': ['index', 'name', 'state'], 'additionalProperties': False}}, 'assemblies': {'type': 'array', 'items': {'type': 'object', 'properties': {'assembly': {'type': 'string'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'id': {'type': 'integer'}, 'error': {'type': 'string'}}, 'required': ['owner', 'id', 'error'], 'additionalProperties': False}}}, 'required': ['assembly', 'failed'], 'additionalProperties': False}}, 'executed': {'type': 'integer'}, 'cached': {'type': 'integer'}}, 'required': ['ok', 'failed', 'warnings'], 'additionalProperties': False}, 'digest': {'type': 'object', 'properties': {'bodies': {'type': 'array', 'items': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'created_by': {'type': 'integer'}, 'volume_mm3': {'type': 'number'}, 'bbox_min': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'bbox_max': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'solids': {'type': 'integer'}, 'mesh': {'type': 'object', 'properties': {'triangles': {'type': 'integer'}, 'closed': {'type': 'boolean'}}, 'required': ['triangles', 'closed'], 'additionalProperties': False}}, 'required': ['name', 'created_by', 'volume_mm3', 'bbox_min', 'bbox_max', 'solids'], 'additionalProperties': False}}, 'delta': {'type': 'object', 'properties': {'volume_mm3': {'type': 'number'}, 'added': {'type': 'array', 'items': {'type': 'string'}}, 'removed': {'type': 'array', 'items': {'type': 'string'}}}, 'required': ['volume_mm3', 'added', 'removed'], 'additionalProperties': False}}, 'required': ['bodies', 'delta'], 'additionalProperties': False}, 'requirements': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}, 'value': {'type': 'number'}, 'unit': {'type': 'string'}, 'bound': {'type': 'object', 'properties': {'kind': {'type': 'string'}, 'value': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'min': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'max': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}}, 'required': ['kind'], 'additionalProperties': False}, 'limit': {'type': 'number'}, 'limit_min': {'type': 'number'}, 'limit_max': {'type': 'number'}, 'note': {'type': 'string'}, 'finding': {'type': 'string'}}, 'required': ['id', 'name', 'state', 'bound'], 'additionalProperties': False}}, 'external_index': {'type': 'integer'}, 'gen_ids': {'type': 'array', 'items': {'type': 'integer'}}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['regen', 'digest', 'external_index', 'gen_ids'], 'additionalProperties': False},
     'project_section': {'type': 'object', 'properties': {'external_index': {'type': 'integer'}, 'gen_ids': {'type': 'array', 'items': {'type': 'integer'}}, 'tolerance_mm': {'type': 'number'}, 'deviation_mm': {'type': 'number'}, 'chains': {'type': 'integer'}, 'open_chains': {'type': 'integer'}, 'fit': {'type': 'string'}, 'detail': {'type': 'number'}, 'pieces': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'kind': {'type': 'string'}, 'chain': {'type': 'integer'}, 'from': {'type': 'integer'}, 'to': {'type': 'integer'}, 'points': {'type': 'integer'}, 'sigma_mm': {'type': 'number'}, 'stretch_mm': {'type': 'number'}, 'angle_deg': {'type': 'number'}, 'angle_sigma_deg': {'anyOf': [{'type': 'number'}, {'type': 'null'}]}, 'offset_sigma_mm': {'anyOf': [{'type': 'number'}, {'type': 'null'}]}, 'radius_mm': {'type': 'number'}, 'radius_sigma_mm': {'anyOf': [{'type': 'number'}, {'type': 'null'}]}, 'centre_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 2, 'maxItems': 2}, 'centre_sigma_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 2, 'maxItems': 2}, 'held_tangent': {'type': 'integer'}}, 'required': ['id', 'kind', 'chain', 'from', 'to', 'points', 'sigma_mm', 'stretch_mm'], 'additionalProperties': False}}, 'regen': {'type': 'object', 'properties': {'ok': {'type': 'boolean'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}, 'after_earlier_failure': {'type': 'boolean'}, 'kernel_fault': {'type': 'boolean'}, 'fits': {'type': 'object', 'properties': {'param': {'type': 'string'}, 'asked_mm': {'type': 'number'}, 'fits_mm': {'anyOf': [{'type': 'number'}, {'type': 'null'}]}, 'basis': {'type': 'string'}, 'fails_mm': {'type': 'number'}, 'element': {'type': 'string'}, 'stopped': {'type': 'boolean'}}, 'required': ['param', 'asked_mm', 'fits_mm', 'basis'], 'additionalProperties': False}}, 'required': ['index', 'name', 'error'], 'additionalProperties': False}}, 'warnings': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'warning': {'type': 'string'}, 'face_appearance': {'type': 'string'}}, 'required': ['index', 'name', 'warning'], 'additionalProperties': False}}, 'owners': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['owner', 'error'], 'additionalProperties': False}}, 'unbuilt': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}}, 'required': ['index', 'name', 'state'], 'additionalProperties': False}}, 'assemblies': {'type': 'array', 'items': {'type': 'object', 'properties': {'assembly': {'type': 'string'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'id': {'type': 'integer'}, 'error': {'type': 'string'}}, 'required': ['owner', 'id', 'error'], 'additionalProperties': False}}}, 'required': ['assembly', 'failed'], 'additionalProperties': False}}, 'executed': {'type': 'integer'}, 'cached': {'type': 'integer'}}, 'required': ['ok', 'failed', 'warnings'], 'additionalProperties': False}, 'digest': {'type': 'object', 'properties': {'bodies': {'type': 'array', 'items': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'created_by': {'type': 'integer'}, 'volume_mm3': {'type': 'number'}, 'bbox_min': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'bbox_max': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'solids': {'type': 'integer'}, 'mesh': {'type': 'object', 'properties': {'triangles': {'type': 'integer'}, 'closed': {'type': 'boolean'}}, 'required': ['triangles', 'closed'], 'additionalProperties': False}}, 'required': ['name', 'created_by', 'volume_mm3', 'bbox_min', 'bbox_max', 'solids'], 'additionalProperties': False}}, 'delta': {'type': 'object', 'properties': {'volume_mm3': {'type': 'number'}, 'added': {'type': 'array', 'items': {'type': 'string'}}, 'removed': {'type': 'array', 'items': {'type': 'string'}}}, 'required': ['volume_mm3', 'added', 'removed'], 'additionalProperties': False}}, 'required': ['bodies', 'delta'], 'additionalProperties': False}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['external_index', 'gen_ids', 'tolerance_mm', 'deviation_mm', 'chains', 'open_chains', 'fit', 'regen', 'digest'], 'additionalProperties': False},
     'pull': {'type': 'object', 'properties': {'requirements': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}, 'value': {'type': 'number'}, 'unit': {'type': 'string'}, 'bound': {'type': 'object', 'properties': {'kind': {'type': 'string'}, 'value': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'min': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'max': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}}, 'required': ['kind'], 'additionalProperties': False}, 'limit': {'type': 'number'}, 'limit_min': {'type': 'number'}, 'limit_max': {'type': 'number'}, 'note': {'type': 'string'}, 'finding': {'type': 'string'}}, 'required': ['id', 'name', 'state', 'bound'], 'additionalProperties': False}}, 'status': {'type': 'string'}, 'conflicts': {'type': 'integer'}, 'needs_decision': {'type': 'integer'}, 'open_error': {'type': 'string'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['status', 'conflicts', 'needs_decision'], 'additionalProperties': False},
     'push': {'type': 'object', 'properties': {'status': {'type': 'string'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['status'], 'additionalProperties': False},
@@ -1923,20 +1941,25 @@ RESULT_SCHEMAS: dict[str, dict[str, Any]] = {
     'scroll_panel': {'type': 'object', 'properties': {'window': {'type': 'string'}, 'items': {'type': 'array', 'items': {'type': 'object', 'properties': {'label': {'type': 'string'}, 'submenu': {'type': 'boolean'}, 'label_truncated': {'type': 'boolean'}, 'id': {'type': 'integer'}, 'depth': {'type': 'integer'}, 'disabled': {'type': 'boolean'}, 'x': {'type': 'number'}, 'y': {'type': 'number'}, 'window': {'type': 'string'}}, 'required': ['label', 'submenu'], 'additionalProperties': False}}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['window', 'items'], 'additionalProperties': False},
     'section_fit': {'type': 'object', 'properties': {'entities': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'kind': {'type': 'string'}, 'section': {'type': 'integer'}, 'chain': {'type': 'integer'}, 'from': {'type': 'integer'}, 'to': {'type': 'integer'}, 'cut': {'type': 'boolean'}, 'points': {'type': 'integer'}, 'sigma_mm': {'type': 'number'}, 'mean_mm': {'type': 'number'}, 'stretch_mm': {'type': 'number'}, 'stretch_at': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 2, 'maxItems': 2}, 'noise_mm': {'type': 'number'}, 'on_cut': {'type': 'boolean'}}, 'required': ['id', 'kind', 'section', 'chain', 'from', 'to', 'cut', 'noise_mm', 'on_cut'], 'additionalProperties': False}}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['entities'], 'additionalProperties': False},
     'select_face': {'type': 'object', 'properties': {'normal': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'center': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['normal', 'center'], 'additionalProperties': False},
+    'select_feature': {'type': 'object', 'properties': {'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': [], 'additionalProperties': False},
     'select_mate': {'type': 'object', 'properties': {'selected': {'type': 'integer'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['selected'], 'additionalProperties': False},
     'select_occurrence': {'type': 'object', 'properties': {'selected': {'type': 'integer'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['selected'], 'additionalProperties': False},
     'set_active_configuration': {'type': 'object', 'properties': {'regen': {'type': 'object', 'properties': {'ok': {'type': 'boolean'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}, 'after_earlier_failure': {'type': 'boolean'}, 'kernel_fault': {'type': 'boolean'}, 'fits': {'type': 'object', 'properties': {'param': {'type': 'string'}, 'asked_mm': {'type': 'number'}, 'fits_mm': {'anyOf': [{'type': 'number'}, {'type': 'null'}]}, 'basis': {'type': 'string'}, 'fails_mm': {'type': 'number'}, 'element': {'type': 'string'}, 'stopped': {'type': 'boolean'}}, 'required': ['param', 'asked_mm', 'fits_mm', 'basis'], 'additionalProperties': False}}, 'required': ['index', 'name', 'error'], 'additionalProperties': False}}, 'warnings': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'warning': {'type': 'string'}, 'face_appearance': {'type': 'string'}}, 'required': ['index', 'name', 'warning'], 'additionalProperties': False}}, 'owners': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['owner', 'error'], 'additionalProperties': False}}, 'unbuilt': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}}, 'required': ['index', 'name', 'state'], 'additionalProperties': False}}, 'assemblies': {'type': 'array', 'items': {'type': 'object', 'properties': {'assembly': {'type': 'string'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'id': {'type': 'integer'}, 'error': {'type': 'string'}}, 'required': ['owner', 'id', 'error'], 'additionalProperties': False}}}, 'required': ['assembly', 'failed'], 'additionalProperties': False}}, 'executed': {'type': 'integer'}, 'cached': {'type': 'integer'}}, 'required': ['ok', 'failed', 'warnings'], 'additionalProperties': False}, 'digest': {'type': 'object', 'properties': {'bodies': {'type': 'array', 'items': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'created_by': {'type': 'integer'}, 'volume_mm3': {'type': 'number'}, 'bbox_min': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'bbox_max': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'solids': {'type': 'integer'}, 'mesh': {'type': 'object', 'properties': {'triangles': {'type': 'integer'}, 'closed': {'type': 'boolean'}}, 'required': ['triangles', 'closed'], 'additionalProperties': False}}, 'required': ['name', 'created_by', 'volume_mm3', 'bbox_min', 'bbox_max', 'solids'], 'additionalProperties': False}}, 'delta': {'type': 'object', 'properties': {'volume_mm3': {'type': 'number'}, 'added': {'type': 'array', 'items': {'type': 'string'}}, 'removed': {'type': 'array', 'items': {'type': 'string'}}}, 'required': ['volume_mm3', 'added', 'removed'], 'additionalProperties': False}}, 'required': ['bodies', 'delta'], 'additionalProperties': False}, 'requirements': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}, 'value': {'type': 'number'}, 'unit': {'type': 'string'}, 'bound': {'type': 'object', 'properties': {'kind': {'type': 'string'}, 'value': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'min': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'max': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}}, 'required': ['kind'], 'additionalProperties': False}, 'limit': {'type': 'number'}, 'limit_min': {'type': 'number'}, 'limit_max': {'type': 'number'}, 'note': {'type': 'string'}, 'finding': {'type': 'string'}}, 'required': ['id', 'name', 'state', 'bound'], 'additionalProperties': False}}, 'active': {'type': 'integer'}, 'bodies': {'type': 'integer'}, 'volumes': {'type': 'array', 'items': {'type': 'number'}}, 'visible_occurrences': {'type': 'integer'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['active'], 'additionalProperties': False},
     'set_active_part': {'type': 'object', 'properties': {'active': {'type': 'integer'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['active'], 'additionalProperties': False},
+    'set_appearance': {'type': 'object', 'properties': {'regen': {'type': 'object', 'properties': {'ok': {'type': 'boolean'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}, 'after_earlier_failure': {'type': 'boolean'}, 'kernel_fault': {'type': 'boolean'}, 'fits': {'type': 'object', 'properties': {'param': {'type': 'string'}, 'asked_mm': {'type': 'number'}, 'fits_mm': {'anyOf': [{'type': 'number'}, {'type': 'null'}]}, 'basis': {'type': 'string'}, 'fails_mm': {'type': 'number'}, 'element': {'type': 'string'}, 'stopped': {'type': 'boolean'}}, 'required': ['param', 'asked_mm', 'fits_mm', 'basis'], 'additionalProperties': False}}, 'required': ['index', 'name', 'error'], 'additionalProperties': False}}, 'warnings': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'warning': {'type': 'string'}, 'face_appearance': {'type': 'string'}}, 'required': ['index', 'name', 'warning'], 'additionalProperties': False}}, 'owners': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['owner', 'error'], 'additionalProperties': False}}, 'unbuilt': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}}, 'required': ['index', 'name', 'state'], 'additionalProperties': False}}, 'assemblies': {'type': 'array', 'items': {'type': 'object', 'properties': {'assembly': {'type': 'string'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'id': {'type': 'integer'}, 'error': {'type': 'string'}}, 'required': ['owner', 'id', 'error'], 'additionalProperties': False}}}, 'required': ['assembly', 'failed'], 'additionalProperties': False}}, 'executed': {'type': 'integer'}, 'cached': {'type': 'integer'}}, 'required': ['ok', 'failed', 'warnings'], 'additionalProperties': False}, 'digest': {'type': 'object', 'properties': {'bodies': {'type': 'array', 'items': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'created_by': {'type': 'integer'}, 'volume_mm3': {'type': 'number'}, 'bbox_min': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'bbox_max': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'solids': {'type': 'integer'}, 'mesh': {'type': 'object', 'properties': {'triangles': {'type': 'integer'}, 'closed': {'type': 'boolean'}}, 'required': ['triangles', 'closed'], 'additionalProperties': False}}, 'required': ['name', 'created_by', 'volume_mm3', 'bbox_min', 'bbox_max', 'solids'], 'additionalProperties': False}}, 'delta': {'type': 'object', 'properties': {'volume_mm3': {'type': 'number'}, 'added': {'type': 'array', 'items': {'type': 'string'}}, 'removed': {'type': 'array', 'items': {'type': 'string'}}}, 'required': ['volume_mm3', 'added', 'removed'], 'additionalProperties': False}}, 'required': ['bodies', 'delta'], 'additionalProperties': False}, 'requirements': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}, 'value': {'type': 'number'}, 'unit': {'type': 'string'}, 'bound': {'type': 'object', 'properties': {'kind': {'type': 'string'}, 'value': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'min': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'max': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}}, 'required': ['kind'], 'additionalProperties': False}, 'limit': {'type': 'number'}, 'limit_min': {'type': 'number'}, 'limit_max': {'type': 'number'}, 'note': {'type': 'string'}, 'finding': {'type': 'string'}}, 'required': ['id', 'name', 'state', 'bound'], 'additionalProperties': False}}, 'cleared': {'type': 'boolean'}, 'element': {'type': 'string'}, 'face': {'type': 'integer'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['regen', 'digest', 'cleared'], 'additionalProperties': False},
     'set_assembly_sequence': {'type': 'object', 'properties': {'steps': {'type': 'array', 'items': {'type': 'object', 'properties': {'pose': {'type': 'array', 'items': {'type': 'object', 'properties': {'mate': {'type': 'integer'}, 'mate_name': {'type': 'string'}, 'rotation_deg': {'type': 'number'}, 'rotation_deg_expr': {'type': 'string'}, 'offset_mm': {'type': 'number'}, 'offset_mm_expr': {'type': 'string'}}, 'required': ['mate'], 'additionalProperties': False}}, 'occurrence': {'type': 'integer'}, 'name': {'type': 'string'}, 'occurrences': {'type': 'array', 'items': {'type': 'integer'}}, 'names': {'type': 'array', 'items': {'type': 'string'}}, 'direction': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'origin_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'mate': {'type': 'integer'}, 'mate_name': {'type': 'string'}, 'distance_mm': {'type': 'number'}, 'distance_mm_expr': {'type': 'string'}, 'turn_deg': {'type': 'number'}, 'turn_deg_expr': {'type': 'string'}, 'thread': {'type': 'boolean'}, 'note': {'type': 'string'}}, 'required': [], 'additionalProperties': False}}, 'allowance_mm': {'type': 'number'}, 'allowance_mm_expr': {'type': 'string'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['steps', 'allowance_mm'], 'additionalProperties': False},
     'set_camera': {'type': 'object', 'properties': {'position': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'target': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'distance': {'type': 'number'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['position', 'target', 'distance'], 'additionalProperties': False},
     'set_configuration': {'type': 'object', 'properties': {'regen': {'type': 'object', 'properties': {'ok': {'type': 'boolean'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}, 'after_earlier_failure': {'type': 'boolean'}, 'kernel_fault': {'type': 'boolean'}, 'fits': {'type': 'object', 'properties': {'param': {'type': 'string'}, 'asked_mm': {'type': 'number'}, 'fits_mm': {'anyOf': [{'type': 'number'}, {'type': 'null'}]}, 'basis': {'type': 'string'}, 'fails_mm': {'type': 'number'}, 'element': {'type': 'string'}, 'stopped': {'type': 'boolean'}}, 'required': ['param', 'asked_mm', 'fits_mm', 'basis'], 'additionalProperties': False}}, 'required': ['index', 'name', 'error'], 'additionalProperties': False}}, 'warnings': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'warning': {'type': 'string'}, 'face_appearance': {'type': 'string'}}, 'required': ['index', 'name', 'warning'], 'additionalProperties': False}}, 'owners': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['owner', 'error'], 'additionalProperties': False}}, 'unbuilt': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}}, 'required': ['index', 'name', 'state'], 'additionalProperties': False}}, 'assemblies': {'type': 'array', 'items': {'type': 'object', 'properties': {'assembly': {'type': 'string'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'id': {'type': 'integer'}, 'error': {'type': 'string'}}, 'required': ['owner', 'id', 'error'], 'additionalProperties': False}}}, 'required': ['assembly', 'failed'], 'additionalProperties': False}}, 'executed': {'type': 'integer'}, 'cached': {'type': 'integer'}}, 'required': ['ok', 'failed', 'warnings'], 'additionalProperties': False}, 'digest': {'type': 'object', 'properties': {'bodies': {'type': 'array', 'items': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'created_by': {'type': 'integer'}, 'volume_mm3': {'type': 'number'}, 'bbox_min': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'bbox_max': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'solids': {'type': 'integer'}, 'mesh': {'type': 'object', 'properties': {'triangles': {'type': 'integer'}, 'closed': {'type': 'boolean'}}, 'required': ['triangles', 'closed'], 'additionalProperties': False}}, 'required': ['name', 'created_by', 'volume_mm3', 'bbox_min', 'bbox_max', 'solids'], 'additionalProperties': False}}, 'delta': {'type': 'object', 'properties': {'volume_mm3': {'type': 'number'}, 'added': {'type': 'array', 'items': {'type': 'string'}}, 'removed': {'type': 'array', 'items': {'type': 'string'}}}, 'required': ['volume_mm3', 'added', 'removed'], 'additionalProperties': False}}, 'required': ['bodies', 'delta'], 'additionalProperties': False}, 'requirements': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}, 'value': {'type': 'number'}, 'unit': {'type': 'string'}, 'bound': {'type': 'object', 'properties': {'kind': {'type': 'string'}, 'value': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'min': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'max': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}}, 'required': ['kind'], 'additionalProperties': False}, 'limit': {'type': 'number'}, 'limit_min': {'type': 'number'}, 'limit_max': {'type': 'number'}, 'note': {'type': 'string'}, 'finding': {'type': 'string'}}, 'required': ['id', 'name', 'state', 'bound'], 'additionalProperties': False}}, 'id': {'type': 'integer'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['id'], 'additionalProperties': False},
+    'set_derived_follow': {'type': 'object', 'properties': {'regen': {'type': 'object', 'properties': {'ok': {'type': 'boolean'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}, 'after_earlier_failure': {'type': 'boolean'}, 'kernel_fault': {'type': 'boolean'}, 'fits': {'type': 'object', 'properties': {'param': {'type': 'string'}, 'asked_mm': {'type': 'number'}, 'fits_mm': {'anyOf': [{'type': 'number'}, {'type': 'null'}]}, 'basis': {'type': 'string'}, 'fails_mm': {'type': 'number'}, 'element': {'type': 'string'}, 'stopped': {'type': 'boolean'}}, 'required': ['param', 'asked_mm', 'fits_mm', 'basis'], 'additionalProperties': False}}, 'required': ['index', 'name', 'error'], 'additionalProperties': False}}, 'warnings': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'warning': {'type': 'string'}, 'face_appearance': {'type': 'string'}}, 'required': ['index', 'name', 'warning'], 'additionalProperties': False}}, 'owners': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['owner', 'error'], 'additionalProperties': False}}, 'unbuilt': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}}, 'required': ['index', 'name', 'state'], 'additionalProperties': False}}, 'assemblies': {'type': 'array', 'items': {'type': 'object', 'properties': {'assembly': {'type': 'string'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'id': {'type': 'integer'}, 'error': {'type': 'string'}}, 'required': ['owner', 'id', 'error'], 'additionalProperties': False}}}, 'required': ['assembly', 'failed'], 'additionalProperties': False}}, 'executed': {'type': 'integer'}, 'cached': {'type': 'integer'}}, 'required': ['ok', 'failed', 'warnings'], 'additionalProperties': False}, 'digest': {'type': 'object', 'properties': {'bodies': {'type': 'array', 'items': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'created_by': {'type': 'integer'}, 'volume_mm3': {'type': 'number'}, 'bbox_min': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'bbox_max': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'solids': {'type': 'integer'}, 'mesh': {'type': 'object', 'properties': {'triangles': {'type': 'integer'}, 'closed': {'type': 'boolean'}}, 'required': ['triangles', 'closed'], 'additionalProperties': False}}, 'required': ['name', 'created_by', 'volume_mm3', 'bbox_min', 'bbox_max', 'solids'], 'additionalProperties': False}}, 'delta': {'type': 'object', 'properties': {'volume_mm3': {'type': 'number'}, 'added': {'type': 'array', 'items': {'type': 'string'}}, 'removed': {'type': 'array', 'items': {'type': 'string'}}}, 'required': ['volume_mm3', 'added', 'removed'], 'additionalProperties': False}}, 'required': ['bodies', 'delta'], 'additionalProperties': False}, 'requirements': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}, 'value': {'type': 'number'}, 'unit': {'type': 'string'}, 'bound': {'type': 'object', 'properties': {'kind': {'type': 'string'}, 'value': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'min': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'max': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}}, 'required': ['kind'], 'additionalProperties': False}, 'limit': {'type': 'number'}, 'limit_min': {'type': 'number'}, 'limit_max': {'type': 'number'}, 'note': {'type': 'string'}, 'finding': {'type': 'string'}}, 'required': ['id', 'name', 'state', 'bound'], 'additionalProperties': False}}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['regen', 'digest'], 'additionalProperties': False},
     'set_explode': {'type': 'object', 'properties': {'active': {'type': 'integer'}, 'factor': {'type': 'number'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['active', 'factor'], 'additionalProperties': False},
     'set_explode_step': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'steps': {'type': 'array', 'items': {'type': 'object', 'properties': {'occurrence': {'type': 'integer'}, 'offset': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'offset_expr': {'type': 'array', 'items': {'type': 'string'}, 'minItems': 3, 'maxItems': 3}, 'path': {'type': 'array', 'items': {'type': 'integer'}}}, 'required': ['occurrence', 'offset'], 'additionalProperties': False}}, 'type': {'type': 'string'}, 'requirements': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}, 'value': {'type': 'number'}, 'unit': {'type': 'string'}, 'bound': {'type': 'object', 'properties': {'kind': {'type': 'string'}, 'value': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'min': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'max': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}}, 'required': ['kind'], 'additionalProperties': False}, 'limit': {'type': 'number'}, 'limit_min': {'type': 'number'}, 'limit_max': {'type': 'number'}, 'note': {'type': 'string'}, 'finding': {'type': 'string'}}, 'required': ['id', 'name', 'state', 'bound'], 'additionalProperties': False}}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['id', 'name', 'steps', 'type'], 'additionalProperties': False},
     'set_hand_names': {'type': 'object', 'properties': {'as_modelled': {'type': 'string'}, 'mirrored': {'type': 'string'}, 'part': {'type': 'string'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['as_modelled', 'mirrored', 'part'], 'additionalProperties': False},
     'set_job_fixture': {'type': 'object', 'properties': {'enabled': {'type': 'boolean'}, 'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'part': {'type': 'integer'}, 'pos': {'type': 'array', 'items': {'type': 'number'}}, 'rot_z': {'type': 'number'}, 'safe_z': {'type': 'number'}, 'setup': {'type': 'integer'}, 'seat': {'type': 'object', 'properties': {'along_mm': {'type': 'number'}, 'edge': {'type': 'string'}, 'element': {'type': 'string'}, 'feature_id': {'type': 'integer'}, 'over_mm': {'type': 'number'}, 'spin_deg': {'type': 'number'}, 'along_mm_expr': {'type': 'string'}, 'over_mm_expr': {'type': 'string'}, 'spin_deg_expr': {'type': 'string'}}, 'required': ['along_mm', 'edge', 'element', 'feature_id', 'over_mm', 'spin_deg'], 'additionalProperties': False}, 'box': {'type': 'array', 'items': {'type': 'number'}}, 'box_expr': {'type': 'array', 'items': {'type': 'string'}}, 'pos_expr': {'type': 'array', 'items': {'type': 'string'}}, 'rot_z_expr': {'type': 'string'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['enabled', 'id', 'name', 'pos', 'rot_z', 'safe_z', 'setup'], 'additionalProperties': False},
     'set_job_part': {'type': 'object', 'properties': {'configuration': {'type': 'integer'}, 'id': {'type': 'integer'}, 'moved': {'type': 'integer'}, 'configuration_name': {'type': 'string'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['configuration', 'id', 'moved'], 'additionalProperties': False},
     'set_keybinding': {'type': 'object', 'properties': {'command': {'type': 'string'}, 'chord': {'type': 'string'}, 'custom': {'type': 'boolean'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['command', 'chord', 'custom'], 'additionalProperties': False},
+    'set_mass_override': {'type': 'object', 'properties': {'regen': {'type': 'object', 'properties': {'ok': {'type': 'boolean'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}, 'after_earlier_failure': {'type': 'boolean'}, 'kernel_fault': {'type': 'boolean'}, 'fits': {'type': 'object', 'properties': {'param': {'type': 'string'}, 'asked_mm': {'type': 'number'}, 'fits_mm': {'anyOf': [{'type': 'number'}, {'type': 'null'}]}, 'basis': {'type': 'string'}, 'fails_mm': {'type': 'number'}, 'element': {'type': 'string'}, 'stopped': {'type': 'boolean'}}, 'required': ['param', 'asked_mm', 'fits_mm', 'basis'], 'additionalProperties': False}}, 'required': ['index', 'name', 'error'], 'additionalProperties': False}}, 'warnings': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'warning': {'type': 'string'}, 'face_appearance': {'type': 'string'}}, 'required': ['index', 'name', 'warning'], 'additionalProperties': False}}, 'owners': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['owner', 'error'], 'additionalProperties': False}}, 'unbuilt': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}}, 'required': ['index', 'name', 'state'], 'additionalProperties': False}}, 'assemblies': {'type': 'array', 'items': {'type': 'object', 'properties': {'assembly': {'type': 'string'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'id': {'type': 'integer'}, 'error': {'type': 'string'}}, 'required': ['owner', 'id', 'error'], 'additionalProperties': False}}}, 'required': ['assembly', 'failed'], 'additionalProperties': False}}, 'executed': {'type': 'integer'}, 'cached': {'type': 'integer'}}, 'required': ['ok', 'failed', 'warnings'], 'additionalProperties': False}, 'digest': {'type': 'object', 'properties': {'bodies': {'type': 'array', 'items': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'created_by': {'type': 'integer'}, 'volume_mm3': {'type': 'number'}, 'bbox_min': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'bbox_max': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'solids': {'type': 'integer'}, 'mesh': {'type': 'object', 'properties': {'triangles': {'type': 'integer'}, 'closed': {'type': 'boolean'}}, 'required': ['triangles', 'closed'], 'additionalProperties': False}}, 'required': ['name', 'created_by', 'volume_mm3', 'bbox_min', 'bbox_max', 'solids'], 'additionalProperties': False}}, 'delta': {'type': 'object', 'properties': {'volume_mm3': {'type': 'number'}, 'added': {'type': 'array', 'items': {'type': 'string'}}, 'removed': {'type': 'array', 'items': {'type': 'string'}}}, 'required': ['volume_mm3', 'added', 'removed'], 'additionalProperties': False}}, 'required': ['bodies', 'delta'], 'additionalProperties': False}, 'requirements': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}, 'value': {'type': 'number'}, 'unit': {'type': 'string'}, 'bound': {'type': 'object', 'properties': {'kind': {'type': 'string'}, 'value': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'min': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'max': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}}, 'required': ['kind'], 'additionalProperties': False}, 'limit': {'type': 'number'}, 'limit_min': {'type': 'number'}, 'limit_max': {'type': 'number'}, 'note': {'type': 'string'}, 'finding': {'type': 'string'}}, 'required': ['id', 'name', 'state', 'bound'], 'additionalProperties': False}}, 'revision': {'type': 'object', 'properties': {'instance': {'type': 'integer'}, 'part_id': {'type': 'integer'}, 'session': {'type': 'string'}, 'version': {'type': 'integer'}}, 'required': ['instance', 'part_id', 'session', 'version'], 'additionalProperties': False}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['regen', 'digest'], 'additionalProperties': False},
     'set_mate': {'type': 'object', 'properties': {'a': {'type': 'object', 'properties': {'occurrence': {'type': 'integer'}, 'inner_path': {'type': 'array', 'items': {'type': 'integer'}}, 'anchor': {'type': 'object', 'properties': {'frame': {'type': 'integer'}, 'origin': {'type': 'boolean'}, 'face': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'element': {'type': 'string'}, 'fingerprint': {'type': 'object', 'properties': {'element': {'type': 'string'}, 'shape': {'type': 'string'}, 'area_mm2': {'type': 'number'}, 'length_mm': {'type': 'number'}, 'centroid_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}}, 'required': ['element', 'shape', 'centroid_mm'], 'additionalProperties': False}}, 'required': ['feature_id', 'element'], 'additionalProperties': False}, 'snap_edge': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'element': {'type': 'string'}, 'fingerprint': {'type': 'object', 'properties': {'element': {'type': 'string'}, 'shape': {'type': 'string'}, 'area_mm2': {'type': 'number'}, 'length_mm': {'type': 'number'}, 'centroid_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}}, 'required': ['element', 'shape', 'centroid_mm'], 'additionalProperties': False}}, 'required': ['feature_id', 'element'], 'additionalProperties': False}, 'snap_edge2': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'element': {'type': 'string'}, 'fingerprint': {'type': 'object', 'properties': {'element': {'type': 'string'}, 'shape': {'type': 'string'}, 'area_mm2': {'type': 'number'}, 'length_mm': {'type': 'number'}, 'centroid_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}}, 'required': ['element', 'shape', 'centroid_mm'], 'additionalProperties': False}}, 'required': ['feature_id', 'element'], 'additionalProperties': False}}, 'required': [], 'additionalProperties': False}}, 'required': ['occurrence', 'anchor'], 'additionalProperties': False}, 'b': {'type': 'object', 'properties': {'occurrence': {'type': 'integer'}, 'inner_path': {'type': 'array', 'items': {'type': 'integer'}}, 'anchor': {'type': 'object', 'properties': {'frame': {'type': 'integer'}, 'origin': {'type': 'boolean'}, 'face': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'element': {'type': 'string'}, 'fingerprint': {'type': 'object', 'properties': {'element': {'type': 'string'}, 'shape': {'type': 'string'}, 'area_mm2': {'type': 'number'}, 'length_mm': {'type': 'number'}, 'centroid_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}}, 'required': ['element', 'shape', 'centroid_mm'], 'additionalProperties': False}}, 'required': ['feature_id', 'element'], 'additionalProperties': False}, 'snap_edge': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'element': {'type': 'string'}, 'fingerprint': {'type': 'object', 'properties': {'element': {'type': 'string'}, 'shape': {'type': 'string'}, 'area_mm2': {'type': 'number'}, 'length_mm': {'type': 'number'}, 'centroid_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}}, 'required': ['element', 'shape', 'centroid_mm'], 'additionalProperties': False}}, 'required': ['feature_id', 'element'], 'additionalProperties': False}, 'snap_edge2': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'element': {'type': 'string'}, 'fingerprint': {'type': 'object', 'properties': {'element': {'type': 'string'}, 'shape': {'type': 'string'}, 'area_mm2': {'type': 'number'}, 'length_mm': {'type': 'number'}, 'centroid_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}}, 'required': ['element', 'shape', 'centroid_mm'], 'additionalProperties': False}}, 'required': ['feature_id', 'element'], 'additionalProperties': False}}, 'required': [], 'additionalProperties': False}}, 'required': ['occurrence', 'anchor'], 'additionalProperties': False}, 'flipped': {'type': 'boolean'}, 'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'offset': {'type': 'number'}, 'rotation': {'type': 'number'}, 'rotation_deg': {'type': 'number'}, 'type': {'type': 'string'}, 'status': {'type': 'string'}, 'error': {'type': 'string'}, 'dx': {'type': 'number'}, 'dy': {'type': 'number'}, 'ball_rotation': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 4, 'maxItems': 4}, 'limits': {'type': 'object', 'properties': {'rotation_range_deg': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 2, 'maxItems': 2}, 'rotation_range_deg_expr': {'type': 'array', 'items': {'type': 'string'}, 'minItems': 2, 'maxItems': 2}, 'offset_range_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 2, 'maxItems': 2}, 'offset_range_mm_expr': {'type': 'array', 'items': {'type': 'string'}, 'minItems': 2, 'maxItems': 2}, 'dx_range_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 2, 'maxItems': 2}, 'dx_range_mm_expr': {'type': 'array', 'items': {'type': 'string'}, 'minItems': 2, 'maxItems': 2}, 'dy_range_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 2, 'maxItems': 2}, 'dy_range_mm_expr': {'type': 'array', 'items': {'type': 'string'}, 'minItems': 2, 'maxItems': 2}, 'cone_deg': {'type': 'number'}, 'cone_deg_expr': {'type': 'string'}}, 'required': [], 'additionalProperties': False}, 'rotation_deg_expr': {'type': 'string'}, 'offset_expr': {'type': 'string'}, 'dx_expr': {'type': 'string'}, 'dy_expr': {'type': 'string'}, 'joint': {'type': 'object', 'properties': {'kind': {'type': 'string'}, 'weld': {'type': 'object', 'properties': {'form': {'type': 'string'}, 'a_mm': {'type': 'number'}, 'length_mm': {'type': 'number'}, 'both_sides': {'type': 'boolean'}}, 'required': [], 'additionalProperties': False}}, 'required': ['kind'], 'additionalProperties': False}, 'path': {'type': 'array', 'items': {'type': 'integer'}}, 'errored_mates': {'type': 'integer'}, 'errored_routes': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['id', 'name', 'error'], 'additionalProperties': False}}, 'failing_routes': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'checks': {'type': 'array', 'items': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'status': {'type': 'string'}, 'value': {'type': 'number'}, 'limit': {'type': 'number'}, 'note': {'type': 'string'}, 'node': {'type': 'integer'}, 'at_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'sample': {'type': 'integer'}, 't': {'type': 'number'}, 'driver_deg': {'type': 'number'}, 'driver_mm': {'type': 'number'}}, 'required': ['name', 'status', 'value', 'limit', 'note'], 'additionalProperties': False}}}, 'required': ['id', 'name', 'checks'], 'additionalProperties': False}}, 'limits_held': {'type': 'array', 'items': {'type': 'object', 'properties': {'mate': {'type': 'integer'}, 'name': {'type': 'string'}, 'value': {'type': 'string'}, 'held': {'type': 'boolean'}, 'path': {'type': 'array', 'items': {'type': 'integer'}}, 'limit_deg': {'type': 'number'}, 'at_deg': {'type': 'number'}, 'limit_mm': {'type': 'number'}, 'at_mm': {'type': 'number'}}, 'required': ['mate', 'name', 'value', 'held'], 'additionalProperties': False}}, 'requirements': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}, 'value': {'type': 'number'}, 'unit': {'type': 'string'}, 'bound': {'type': 'object', 'properties': {'kind': {'type': 'string'}, 'value': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'min': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'max': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}}, 'required': ['kind'], 'additionalProperties': False}, 'limit': {'type': 'number'}, 'limit_min': {'type': 'number'}, 'limit_max': {'type': 'number'}, 'note': {'type': 'string'}, 'finding': {'type': 'string'}}, 'required': ['id', 'name', 'state', 'bound'], 'additionalProperties': False}}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['id', 'name'], 'additionalProperties': False},
+    'set_material': {'type': 'object', 'properties': {'regen': {'type': 'object', 'properties': {'ok': {'type': 'boolean'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}, 'after_earlier_failure': {'type': 'boolean'}, 'kernel_fault': {'type': 'boolean'}, 'fits': {'type': 'object', 'properties': {'param': {'type': 'string'}, 'asked_mm': {'type': 'number'}, 'fits_mm': {'anyOf': [{'type': 'number'}, {'type': 'null'}]}, 'basis': {'type': 'string'}, 'fails_mm': {'type': 'number'}, 'element': {'type': 'string'}, 'stopped': {'type': 'boolean'}}, 'required': ['param', 'asked_mm', 'fits_mm', 'basis'], 'additionalProperties': False}}, 'required': ['index', 'name', 'error'], 'additionalProperties': False}}, 'warnings': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'warning': {'type': 'string'}, 'face_appearance': {'type': 'string'}}, 'required': ['index', 'name', 'warning'], 'additionalProperties': False}}, 'owners': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['owner', 'error'], 'additionalProperties': False}}, 'unbuilt': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}}, 'required': ['index', 'name', 'state'], 'additionalProperties': False}}, 'assemblies': {'type': 'array', 'items': {'type': 'object', 'properties': {'assembly': {'type': 'string'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'id': {'type': 'integer'}, 'error': {'type': 'string'}}, 'required': ['owner', 'id', 'error'], 'additionalProperties': False}}}, 'required': ['assembly', 'failed'], 'additionalProperties': False}}, 'executed': {'type': 'integer'}, 'cached': {'type': 'integer'}}, 'required': ['ok', 'failed', 'warnings'], 'additionalProperties': False}, 'digest': {'type': 'object', 'properties': {'bodies': {'type': 'array', 'items': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'created_by': {'type': 'integer'}, 'volume_mm3': {'type': 'number'}, 'bbox_min': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'bbox_max': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'solids': {'type': 'integer'}, 'mesh': {'type': 'object', 'properties': {'triangles': {'type': 'integer'}, 'closed': {'type': 'boolean'}}, 'required': ['triangles', 'closed'], 'additionalProperties': False}}, 'required': ['name', 'created_by', 'volume_mm3', 'bbox_min', 'bbox_max', 'solids'], 'additionalProperties': False}}, 'delta': {'type': 'object', 'properties': {'volume_mm3': {'type': 'number'}, 'added': {'type': 'array', 'items': {'type': 'string'}}, 'removed': {'type': 'array', 'items': {'type': 'string'}}}, 'required': ['volume_mm3', 'added', 'removed'], 'additionalProperties': False}}, 'required': ['bodies', 'delta'], 'additionalProperties': False}, 'requirements': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}, 'value': {'type': 'number'}, 'unit': {'type': 'string'}, 'bound': {'type': 'object', 'properties': {'kind': {'type': 'string'}, 'value': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'min': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'max': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}}, 'required': ['kind'], 'additionalProperties': False}, 'limit': {'type': 'number'}, 'limit_min': {'type': 'number'}, 'limit_max': {'type': 'number'}, 'note': {'type': 'string'}, 'finding': {'type': 'string'}}, 'required': ['id', 'name', 'state', 'bound'], 'additionalProperties': False}}, 'revision': {'type': 'object', 'properties': {'instance': {'type': 'integer'}, 'part_id': {'type': 'integer'}, 'session': {'type': 'string'}, 'version': {'type': 'integer'}}, 'required': ['instance', 'part_id', 'session', 'version'], 'additionalProperties': False}, 'features': {'type': 'integer'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['regen', 'digest'], 'additionalProperties': False},
     'set_occurrence_configuration': {'type': 'object', 'properties': {'configuration_id': {'type': 'integer'}, 'fixed': {'type': 'boolean'}, 'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'part_version': {'anyOf': [{'type': 'string'}, {'type': 'null'}]}, 'ref_kind': {'type': 'string'}, 'transform': {'type': 'object', 'properties': {'position': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'orientation': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 4, 'maxItems': 4}, 'position_expr': {'type': 'array', 'items': {'type': 'string'}, 'minItems': 3, 'maxItems': 3}, 'mirror': {'type': 'boolean'}}, 'required': ['position', 'orientation'], 'additionalProperties': False}, 'type': {'type': 'string'}, 'visible': {'type': 'boolean'}, 'bbox_max': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'bbox_min': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'attach_offset': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'attach_rotation': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 4, 'maxItems': 4}, 'attach_seat': {'type': 'object', 'properties': {'face': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'element': {'type': 'string'}}, 'required': ['feature_id', 'element'], 'additionalProperties': False}, 'axis': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'element': {'type': 'string'}}, 'required': ['feature_id', 'element'], 'additionalProperties': False}, 'inner_path': {'type': 'array', 'items': {'type': 'integer'}}}, 'required': ['face', 'axis'], 'additionalProperties': False}, 'attached_to': {'type': 'integer'}, 'flexible': {'type': 'boolean'}, 'in_bom': {'type': 'boolean'}, 'inner_mate_dofs': {'type': 'array', 'items': {'type': 'object', 'properties': {'mate': {'type': 'integer'}, 'rotation': {'type': 'number'}, 'rotation_expr': {'type': 'string'}, 'offset': {'type': 'number'}, 'offset_expr': {'type': 'string'}, 'dx': {'type': 'number'}, 'dy': {'type': 'number'}, 'ball_rotation': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 4, 'maxItems': 4}}, 'required': ['mate', 'rotation', 'offset'], 'additionalProperties': False}}, 'inner_poses': {'type': 'array', 'items': {'type': 'object', 'properties': {'occurrence': {'type': 'integer'}, 'position': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'orientation': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 4, 'maxItems': 4}}, 'required': ['occurrence', 'position', 'orientation'], 'additionalProperties': False}}, 'leaf_count': {'type': 'integer'}, 'leaves': {'type': 'array', 'items': {'type': 'string'}}, 'material': {'type': 'string'}, 'attach_error': {'type': 'string'}, 'attach_warning': {'type': 'string'}, 'solve': {'type': 'object', 'properties': {'errored_mates': {'type': 'integer'}, 'errored_routes': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['id', 'name', 'error'], 'additionalProperties': False}}, 'failing_routes': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'checks': {'type': 'array', 'items': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'status': {'type': 'string'}, 'value': {'type': 'number'}, 'limit': {'type': 'number'}, 'note': {'type': 'string'}, 'node': {'type': 'integer'}, 'at_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'sample': {'type': 'integer'}, 't': {'type': 'number'}, 'driver_deg': {'type': 'number'}, 'driver_mm': {'type': 'number'}}, 'required': ['name', 'status', 'value', 'limit', 'note'], 'additionalProperties': False}}}, 'required': ['id', 'name', 'checks'], 'additionalProperties': False}}, 'held_apart': {'type': 'array', 'items': {'type': 'integer'}}, 'kept_in_mates': {'type': 'array', 'items': {'type': 'integer'}}, 'flexible': {'type': 'object', 'properties': {'configuration_id': {'type': 'integer'}, 'mates': {'type': 'array', 'items': {'type': 'object', 'properties': {'path': {'type': 'array', 'items': {'type': 'integer'}}, 'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'status': {'type': 'string'}, 'error': {'type': 'string'}, 'residual_mm': {'type': 'number'}, 'rotation_deg': {'type': 'number'}, 'offset': {'type': 'number'}}, 'required': ['path', 'id', 'name', 'status'], 'additionalProperties': False}}, 'name': {'type': 'string'}, 'occurrence': {'type': 'integer'}, 'placed_by_mates': {'type': 'integer'}, 'placed_by_transform': {'type': 'integer'}, 'error': {'type': 'string'}}, 'required': ['configuration_id', 'name', 'occurrence'], 'additionalProperties': False}}, 'required': ['errored_mates'], 'additionalProperties': False}, 'requirements': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}, 'value': {'type': 'number'}, 'unit': {'type': 'string'}, 'bound': {'type': 'object', 'properties': {'kind': {'type': 'string'}, 'value': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'min': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'max': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}}, 'required': ['kind'], 'additionalProperties': False}, 'limit': {'type': 'number'}, 'limit_min': {'type': 'number'}, 'limit_max': {'type': 'number'}, 'note': {'type': 'string'}, 'finding': {'type': 'string'}}, 'required': ['id', 'name', 'state', 'bound'], 'additionalProperties': False}}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['configuration_id', 'fixed', 'id', 'name', 'part_id', 'part_version', 'ref_kind', 'transform', 'type', 'visible'], 'additionalProperties': False},
     'set_occurrence_fixed': {'type': 'object', 'properties': {'configuration_id': {'type': 'integer'}, 'fixed': {'type': 'boolean'}, 'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'part_version': {'anyOf': [{'type': 'string'}, {'type': 'null'}]}, 'ref_kind': {'type': 'string'}, 'transform': {'type': 'object', 'properties': {'position': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'orientation': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 4, 'maxItems': 4}, 'position_expr': {'type': 'array', 'items': {'type': 'string'}, 'minItems': 3, 'maxItems': 3}, 'mirror': {'type': 'boolean'}}, 'required': ['position', 'orientation'], 'additionalProperties': False}, 'type': {'type': 'string'}, 'visible': {'type': 'boolean'}, 'bbox_max': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'bbox_min': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'attach_offset': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'attach_rotation': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 4, 'maxItems': 4}, 'attach_seat': {'type': 'object', 'properties': {'face': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'element': {'type': 'string'}}, 'required': ['feature_id', 'element'], 'additionalProperties': False}, 'axis': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'element': {'type': 'string'}}, 'required': ['feature_id', 'element'], 'additionalProperties': False}, 'inner_path': {'type': 'array', 'items': {'type': 'integer'}}}, 'required': ['face', 'axis'], 'additionalProperties': False}, 'attached_to': {'type': 'integer'}, 'flexible': {'type': 'boolean'}, 'in_bom': {'type': 'boolean'}, 'inner_mate_dofs': {'type': 'array', 'items': {'type': 'object', 'properties': {'mate': {'type': 'integer'}, 'rotation': {'type': 'number'}, 'rotation_expr': {'type': 'string'}, 'offset': {'type': 'number'}, 'offset_expr': {'type': 'string'}, 'dx': {'type': 'number'}, 'dy': {'type': 'number'}, 'ball_rotation': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 4, 'maxItems': 4}}, 'required': ['mate', 'rotation', 'offset'], 'additionalProperties': False}}, 'inner_poses': {'type': 'array', 'items': {'type': 'object', 'properties': {'occurrence': {'type': 'integer'}, 'position': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'orientation': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 4, 'maxItems': 4}}, 'required': ['occurrence', 'position', 'orientation'], 'additionalProperties': False}}, 'leaf_count': {'type': 'integer'}, 'leaves': {'type': 'array', 'items': {'type': 'string'}}, 'material': {'type': 'string'}, 'attach_error': {'type': 'string'}, 'attach_warning': {'type': 'string'}, 'solve': {'type': 'object', 'properties': {'errored_mates': {'type': 'integer'}, 'errored_routes': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['id', 'name', 'error'], 'additionalProperties': False}}, 'failing_routes': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'checks': {'type': 'array', 'items': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'status': {'type': 'string'}, 'value': {'type': 'number'}, 'limit': {'type': 'number'}, 'note': {'type': 'string'}, 'node': {'type': 'integer'}, 'at_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'sample': {'type': 'integer'}, 't': {'type': 'number'}, 'driver_deg': {'type': 'number'}, 'driver_mm': {'type': 'number'}}, 'required': ['name', 'status', 'value', 'limit', 'note'], 'additionalProperties': False}}}, 'required': ['id', 'name', 'checks'], 'additionalProperties': False}}, 'held_apart': {'type': 'array', 'items': {'type': 'integer'}}, 'kept_in_mates': {'type': 'array', 'items': {'type': 'integer'}}, 'flexible': {'type': 'object', 'properties': {'configuration_id': {'type': 'integer'}, 'mates': {'type': 'array', 'items': {'type': 'object', 'properties': {'path': {'type': 'array', 'items': {'type': 'integer'}}, 'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'status': {'type': 'string'}, 'error': {'type': 'string'}, 'residual_mm': {'type': 'number'}, 'rotation_deg': {'type': 'number'}, 'offset': {'type': 'number'}}, 'required': ['path', 'id', 'name', 'status'], 'additionalProperties': False}}, 'name': {'type': 'string'}, 'occurrence': {'type': 'integer'}, 'placed_by_mates': {'type': 'integer'}, 'placed_by_transform': {'type': 'integer'}, 'error': {'type': 'string'}}, 'required': ['configuration_id', 'name', 'occurrence'], 'additionalProperties': False}}, 'required': ['errored_mates'], 'additionalProperties': False}, 'requirements': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}, 'value': {'type': 'number'}, 'unit': {'type': 'string'}, 'bound': {'type': 'object', 'properties': {'kind': {'type': 'string'}, 'value': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'min': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'max': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}}, 'required': ['kind'], 'additionalProperties': False}, 'limit': {'type': 'number'}, 'limit_min': {'type': 'number'}, 'limit_max': {'type': 'number'}, 'note': {'type': 'string'}, 'finding': {'type': 'string'}}, 'required': ['id', 'name', 'state', 'bound'], 'additionalProperties': False}}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['configuration_id', 'fixed', 'id', 'name', 'part_id', 'part_version', 'ref_kind', 'transform', 'type', 'visible'], 'additionalProperties': False},
     'set_occurrence_flexible': {'type': 'object', 'properties': {'configuration_id': {'type': 'integer'}, 'fixed': {'type': 'boolean'}, 'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'part_version': {'anyOf': [{'type': 'string'}, {'type': 'null'}]}, 'ref_kind': {'type': 'string'}, 'transform': {'type': 'object', 'properties': {'position': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'orientation': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 4, 'maxItems': 4}, 'position_expr': {'type': 'array', 'items': {'type': 'string'}, 'minItems': 3, 'maxItems': 3}, 'mirror': {'type': 'boolean'}}, 'required': ['position', 'orientation'], 'additionalProperties': False}, 'type': {'type': 'string'}, 'visible': {'type': 'boolean'}, 'bbox_max': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'bbox_min': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'attach_offset': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'attach_rotation': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 4, 'maxItems': 4}, 'attach_seat': {'type': 'object', 'properties': {'face': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'element': {'type': 'string'}}, 'required': ['feature_id', 'element'], 'additionalProperties': False}, 'axis': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'element': {'type': 'string'}}, 'required': ['feature_id', 'element'], 'additionalProperties': False}, 'inner_path': {'type': 'array', 'items': {'type': 'integer'}}}, 'required': ['face', 'axis'], 'additionalProperties': False}, 'attached_to': {'type': 'integer'}, 'flexible': {'type': 'boolean'}, 'in_bom': {'type': 'boolean'}, 'inner_mate_dofs': {'type': 'array', 'items': {'type': 'object', 'properties': {'mate': {'type': 'integer'}, 'rotation': {'type': 'number'}, 'rotation_expr': {'type': 'string'}, 'offset': {'type': 'number'}, 'offset_expr': {'type': 'string'}, 'dx': {'type': 'number'}, 'dy': {'type': 'number'}, 'ball_rotation': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 4, 'maxItems': 4}}, 'required': ['mate', 'rotation', 'offset'], 'additionalProperties': False}}, 'inner_poses': {'type': 'array', 'items': {'type': 'object', 'properties': {'occurrence': {'type': 'integer'}, 'position': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'orientation': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 4, 'maxItems': 4}}, 'required': ['occurrence', 'position', 'orientation'], 'additionalProperties': False}}, 'leaf_count': {'type': 'integer'}, 'leaves': {'type': 'array', 'items': {'type': 'string'}}, 'material': {'type': 'string'}, 'attach_error': {'type': 'string'}, 'attach_warning': {'type': 'string'}, 'solve': {'type': 'object', 'properties': {'errored_mates': {'type': 'integer'}, 'errored_routes': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['id', 'name', 'error'], 'additionalProperties': False}}, 'failing_routes': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'checks': {'type': 'array', 'items': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'status': {'type': 'string'}, 'value': {'type': 'number'}, 'limit': {'type': 'number'}, 'note': {'type': 'string'}, 'node': {'type': 'integer'}, 'at_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'sample': {'type': 'integer'}, 't': {'type': 'number'}, 'driver_deg': {'type': 'number'}, 'driver_mm': {'type': 'number'}}, 'required': ['name', 'status', 'value', 'limit', 'note'], 'additionalProperties': False}}}, 'required': ['id', 'name', 'checks'], 'additionalProperties': False}}, 'held_apart': {'type': 'array', 'items': {'type': 'integer'}}, 'kept_in_mates': {'type': 'array', 'items': {'type': 'integer'}}, 'flexible': {'type': 'object', 'properties': {'configuration_id': {'type': 'integer'}, 'mates': {'type': 'array', 'items': {'type': 'object', 'properties': {'path': {'type': 'array', 'items': {'type': 'integer'}}, 'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'status': {'type': 'string'}, 'error': {'type': 'string'}, 'residual_mm': {'type': 'number'}, 'rotation_deg': {'type': 'number'}, 'offset': {'type': 'number'}}, 'required': ['path', 'id', 'name', 'status'], 'additionalProperties': False}}, 'name': {'type': 'string'}, 'occurrence': {'type': 'integer'}, 'placed_by_mates': {'type': 'integer'}, 'placed_by_transform': {'type': 'integer'}, 'error': {'type': 'string'}}, 'required': ['configuration_id', 'name', 'occurrence'], 'additionalProperties': False}}, 'required': ['errored_mates'], 'additionalProperties': False}, 'requirements': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}, 'value': {'type': 'number'}, 'unit': {'type': 'string'}, 'bound': {'type': 'object', 'properties': {'kind': {'type': 'string'}, 'value': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'min': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'max': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}}, 'required': ['kind'], 'additionalProperties': False}, 'limit': {'type': 'number'}, 'limit_min': {'type': 'number'}, 'limit_max': {'type': 'number'}, 'note': {'type': 'string'}, 'finding': {'type': 'string'}}, 'required': ['id', 'name', 'state', 'bound'], 'additionalProperties': False}}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['configuration_id', 'fixed', 'id', 'name', 'part_id', 'part_version', 'ref_kind', 'transform', 'type', 'visible'], 'additionalProperties': False},
@@ -1946,9 +1969,11 @@ RESULT_SCHEMAS: dict[str, dict[str, Any]] = {
     'set_occurrence_visible': {'type': 'object', 'properties': {'configuration_id': {'type': 'integer'}, 'fixed': {'type': 'boolean'}, 'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'part_version': {'anyOf': [{'type': 'string'}, {'type': 'null'}]}, 'ref_kind': {'type': 'string'}, 'transform': {'type': 'object', 'properties': {'position': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'orientation': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 4, 'maxItems': 4}, 'position_expr': {'type': 'array', 'items': {'type': 'string'}, 'minItems': 3, 'maxItems': 3}, 'mirror': {'type': 'boolean'}}, 'required': ['position', 'orientation'], 'additionalProperties': False}, 'type': {'type': 'string'}, 'visible': {'type': 'boolean'}, 'bbox_max': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'bbox_min': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'attach_offset': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'attach_rotation': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 4, 'maxItems': 4}, 'attach_seat': {'type': 'object', 'properties': {'face': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'element': {'type': 'string'}}, 'required': ['feature_id', 'element'], 'additionalProperties': False}, 'axis': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'element': {'type': 'string'}}, 'required': ['feature_id', 'element'], 'additionalProperties': False}, 'inner_path': {'type': 'array', 'items': {'type': 'integer'}}}, 'required': ['face', 'axis'], 'additionalProperties': False}, 'attached_to': {'type': 'integer'}, 'flexible': {'type': 'boolean'}, 'in_bom': {'type': 'boolean'}, 'inner_mate_dofs': {'type': 'array', 'items': {'type': 'object', 'properties': {'mate': {'type': 'integer'}, 'rotation': {'type': 'number'}, 'rotation_expr': {'type': 'string'}, 'offset': {'type': 'number'}, 'offset_expr': {'type': 'string'}, 'dx': {'type': 'number'}, 'dy': {'type': 'number'}, 'ball_rotation': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 4, 'maxItems': 4}}, 'required': ['mate', 'rotation', 'offset'], 'additionalProperties': False}}, 'inner_poses': {'type': 'array', 'items': {'type': 'object', 'properties': {'occurrence': {'type': 'integer'}, 'position': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'orientation': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 4, 'maxItems': 4}}, 'required': ['occurrence', 'position', 'orientation'], 'additionalProperties': False}}, 'leaf_count': {'type': 'integer'}, 'leaves': {'type': 'array', 'items': {'type': 'string'}}, 'material': {'type': 'string'}, 'attach_error': {'type': 'string'}, 'attach_warning': {'type': 'string'}, 'solve': {'type': 'object', 'properties': {'errored_mates': {'type': 'integer'}, 'errored_routes': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['id', 'name', 'error'], 'additionalProperties': False}}, 'failing_routes': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'checks': {'type': 'array', 'items': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'status': {'type': 'string'}, 'value': {'type': 'number'}, 'limit': {'type': 'number'}, 'note': {'type': 'string'}, 'node': {'type': 'integer'}, 'at_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'sample': {'type': 'integer'}, 't': {'type': 'number'}, 'driver_deg': {'type': 'number'}, 'driver_mm': {'type': 'number'}}, 'required': ['name', 'status', 'value', 'limit', 'note'], 'additionalProperties': False}}}, 'required': ['id', 'name', 'checks'], 'additionalProperties': False}}, 'held_apart': {'type': 'array', 'items': {'type': 'integer'}}, 'kept_in_mates': {'type': 'array', 'items': {'type': 'integer'}}, 'flexible': {'type': 'object', 'properties': {'configuration_id': {'type': 'integer'}, 'mates': {'type': 'array', 'items': {'type': 'object', 'properties': {'path': {'type': 'array', 'items': {'type': 'integer'}}, 'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'status': {'type': 'string'}, 'error': {'type': 'string'}, 'residual_mm': {'type': 'number'}, 'rotation_deg': {'type': 'number'}, 'offset': {'type': 'number'}}, 'required': ['path', 'id', 'name', 'status'], 'additionalProperties': False}}, 'name': {'type': 'string'}, 'occurrence': {'type': 'integer'}, 'placed_by_mates': {'type': 'integer'}, 'placed_by_transform': {'type': 'integer'}, 'error': {'type': 'string'}}, 'required': ['configuration_id', 'name', 'occurrence'], 'additionalProperties': False}}, 'required': ['errored_mates'], 'additionalProperties': False}, 'requirements': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}, 'value': {'type': 'number'}, 'unit': {'type': 'string'}, 'bound': {'type': 'object', 'properties': {'kind': {'type': 'string'}, 'value': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'min': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'max': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}}, 'required': ['kind'], 'additionalProperties': False}, 'limit': {'type': 'number'}, 'limit_min': {'type': 'number'}, 'limit_max': {'type': 'number'}, 'note': {'type': 'string'}, 'finding': {'type': 'string'}}, 'required': ['id', 'name', 'state', 'bound'], 'additionalProperties': False}}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['configuration_id', 'fixed', 'id', 'name', 'part_id', 'part_version', 'ref_kind', 'transform', 'type', 'visible'], 'additionalProperties': False},
     'set_part_source': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'source': {'anyOf': [{'type': 'object', 'properties': {'kind': {'type': 'string'}, 'vendor': {'type': 'string'}, 'part_number': {'type': 'string'}, 'url': {'type': 'string'}, 'catalogue_mass_g': {'type': 'number'}, 'process': {'type': 'string'}}, 'required': ['kind'], 'additionalProperties': False}, {'type': 'null'}]}, 'effective': {'type': 'string'}, 'designation': {'type': 'string'}, 'output': {'type': 'string'}, 'missing': {'type': 'string'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['part', 'source', 'effective'], 'additionalProperties': False},
     'set_print_process': {'type': 'object', 'properties': {'print': {'anyOf': [{'type': 'object', 'properties': {'material': {'type': 'string'}, 'process': {'type': 'string'}, 'stl_deflection_mm': {'type': 'number'}, 'match': {'type': 'string'}, 'profile': {'type': 'string'}, 'conditions': {'type': 'string'}, 'rows': {'type': 'array', 'items': {'type': 'object', 'properties': {'allowance_mm': {'type': 'number'}, 'from_mm': {'type': 'number'}, 'kind': {'type': 'string'}, 'source': {'type': 'string'}, 'to_mm': {'type': 'number'}}, 'required': ['allowance_mm', 'from_mm', 'kind'], 'additionalProperties': False}}, 'layer_height_mm': {'type': 'number'}, 'z_gap_mm': {'type': 'number'}, 'bed_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'bed_exclude_mm': {'type': 'array', 'items': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 4, 'maxItems': 4}}, 'line_width_mm': {'type': 'number'}, 'slender_ratio': {'type': 'number'}, 'slender_ratio_source': {'type': 'string'}, 'snap_strain_in_layer_pct': {'type': 'number'}, 'snap_strain_across_layers_pct': {'type': 'number'}, 'snap_strain_source': {'type': 'string'}}, 'required': ['material', 'process', 'stl_deflection_mm'], 'additionalProperties': False}, {'type': 'null'}]}, 'threads': {'type': 'array', 'items': {'type': 'object', 'properties': {'allowance_mm': {'type': 'number'}, 'confirm': {'type': 'string'}, 'designation': {'type': 'string'}, 'failed': {'type': 'string'}, 'feature_id': {'type': 'integer'}, 'known': {'type': 'boolean'}, 'model_face': {'type': 'number'}, 'model_major': {'type': 'number'}, 'modeled': {'type': 'boolean'}, 'modelled_major': {'type': 'number'}, 'name': {'type': 'string'}, 'notes': {'type': 'array', 'items': {'type': 'string'}}, 'pitch': {'type': 'number'}, 'prints_major': {'type': 'number'}, 'sentence': {'type': 'string'}, 'side': {'type': 'string'}, 'want_major': {'type': 'number'}}, 'required': ['allowance_mm', 'confirm', 'designation', 'feature_id', 'known', 'modeled', 'modelled_major', 'name', 'notes', 'pitch', 'prints_major', 'sentence', 'side'], 'additionalProperties': False}}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['print', 'threads'], 'additionalProperties': False},
+    'set_reference_image': {'type': 'object', 'properties': {'regen': {'type': 'object', 'properties': {'ok': {'type': 'boolean'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}, 'after_earlier_failure': {'type': 'boolean'}, 'kernel_fault': {'type': 'boolean'}, 'fits': {'type': 'object', 'properties': {'param': {'type': 'string'}, 'asked_mm': {'type': 'number'}, 'fits_mm': {'anyOf': [{'type': 'number'}, {'type': 'null'}]}, 'basis': {'type': 'string'}, 'fails_mm': {'type': 'number'}, 'element': {'type': 'string'}, 'stopped': {'type': 'boolean'}}, 'required': ['param', 'asked_mm', 'fits_mm', 'basis'], 'additionalProperties': False}}, 'required': ['index', 'name', 'error'], 'additionalProperties': False}}, 'warnings': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'warning': {'type': 'string'}, 'face_appearance': {'type': 'string'}}, 'required': ['index', 'name', 'warning'], 'additionalProperties': False}}, 'owners': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['owner', 'error'], 'additionalProperties': False}}, 'unbuilt': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}}, 'required': ['index', 'name', 'state'], 'additionalProperties': False}}, 'assemblies': {'type': 'array', 'items': {'type': 'object', 'properties': {'assembly': {'type': 'string'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'id': {'type': 'integer'}, 'error': {'type': 'string'}}, 'required': ['owner', 'id', 'error'], 'additionalProperties': False}}}, 'required': ['assembly', 'failed'], 'additionalProperties': False}}, 'executed': {'type': 'integer'}, 'cached': {'type': 'integer'}}, 'required': ['ok', 'failed', 'warnings'], 'additionalProperties': False}, 'digest': {'type': 'object', 'properties': {'bodies': {'type': 'array', 'items': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'created_by': {'type': 'integer'}, 'volume_mm3': {'type': 'number'}, 'bbox_min': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'bbox_max': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'solids': {'type': 'integer'}, 'mesh': {'type': 'object', 'properties': {'triangles': {'type': 'integer'}, 'closed': {'type': 'boolean'}}, 'required': ['triangles', 'closed'], 'additionalProperties': False}}, 'required': ['name', 'created_by', 'volume_mm3', 'bbox_min', 'bbox_max', 'solids'], 'additionalProperties': False}}, 'delta': {'type': 'object', 'properties': {'volume_mm3': {'type': 'number'}, 'added': {'type': 'array', 'items': {'type': 'string'}}, 'removed': {'type': 'array', 'items': {'type': 'string'}}}, 'required': ['volume_mm3', 'added', 'removed'], 'additionalProperties': False}}, 'required': ['bodies', 'delta'], 'additionalProperties': False}, 'requirements': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}, 'value': {'type': 'number'}, 'unit': {'type': 'string'}, 'bound': {'type': 'object', 'properties': {'kind': {'type': 'string'}, 'value': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'min': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'max': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}}, 'required': ['kind'], 'additionalProperties': False}, 'limit': {'type': 'number'}, 'limit_min': {'type': 'number'}, 'limit_max': {'type': 'number'}, 'note': {'type': 'string'}, 'finding': {'type': 'string'}}, 'required': ['id', 'name', 'state', 'bound'], 'additionalProperties': False}}, 'image_id': {'type': 'integer'}, 'width_px': {'type': 'integer'}, 'height_px': {'type': 'integer'}, 'asset': {'type': 'string'}, 'at': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 2, 'maxItems': 2}, 'origin': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 2, 'maxItems': 2}, 'ok': {'type': 'boolean'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['regen', 'digest'], 'additionalProperties': False},
     'set_relation': {'type': 'object', 'properties': {'dof_a': {'type': 'string'}, 'dof_b': {'type': 'string'}, 'id': {'type': 'integer'}, 'kind': {'type': 'string'}, 'mate_a': {'type': 'integer'}, 'mate_b': {'type': 'integer'}, 'name': {'type': 'string'}, 'phase': {'type': 'number'}, 'ratio': {'type': 'number'}, 'thread_feature': {'type': 'integer'}, 'thread_part': {'type': 'integer'}, 'type': {'type': 'string'}, 'teeth_a': {'type': 'integer'}, 'teeth_b': {'type': 'integer'}, 'drives': {'type': 'string'}, 'lead': {'type': 'number'}, 'constant': {'type': 'number'}, 'held': {'type': 'string'}, 'terms': {'type': 'array', 'items': {'type': 'object', 'properties': {'mate': {'type': 'integer'}, 'dof': {'type': 'string'}, 'coefficient': {'type': 'number'}, 'coefficient_expr': {'type': 'string'}, 'path': {'type': 'array', 'items': {'type': 'integer'}}, 'teeth': {'type': 'integer'}}, 'required': ['mate', 'dof', 'coefficient'], 'additionalProperties': False}}, 'duration_deg': {'type': 'number'}, 'error': {'type': 'string'}, 'motion': {'type': 'string'}, 'period_deg': {'type': 'number'}, 'slots': {'type': 'integer'}, 'start_deg': {'type': 'number'}, 'step': {'type': 'number'}, 'table': {'type': 'array', 'items': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 2, 'maxItems': 2}}, 'mate_b_path': {'type': 'array', 'items': {'type': 'integer'}}, 'mate_a_path': {'type': 'array', 'items': {'type': 'integer'}}, 'internal': {'type': 'boolean'}, 'lift': {'type': 'array', 'items': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 2, 'maxItems': 2}}, 'profile': {'type': 'object', 'properties': {'part': {'type': 'integer'}, 'feature': {'type': 'integer'}}, 'required': ['part', 'feature'], 'additionalProperties': False}, 'ride': {'type': 'object', 'properties': {'amount': {'type': 'number'}, 'mate': {'type': 'integer'}, 'dof': {'type': 'string'}}, 'required': ['amount', 'mate', 'dof'], 'additionalProperties': False}, 'teeth': {'type': 'integer'}, 'toward': {'type': 'string'}, 'cam': {'type': 'integer'}, 'follower': {'type': 'integer'}, 'cam_body': {'type': 'integer'}, 'follower_body': {'type': 'integer'}, 'contact': {'type': 'object', 'properties': {'points': {'type': 'integer'}, 'tolerance_mm': {'type': 'number'}, 'bound_mm': {'type': 'number'}, 'bound_deg': {'type': 'number'}, 'drops': {'type': 'array', 'items': {'type': 'object', 'properties': {'at_deg': {'type': 'number'}, 'to_deg': {'type': 'number'}, 'height_mm': {'type': 'number'}, 'height_deg': {'type': 'number'}}, 'required': ['at_deg', 'to_deg'], 'additionalProperties': False}}, 'bridges_deg': {'type': 'array', 'items': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 2, 'maxItems': 2}}}, 'required': ['points', 'tolerance_mm', 'drops', 'bridges_deg'], 'additionalProperties': False}, 'ratio_expr': {'type': 'string'}, 'phase_expr': {'type': 'string'}, 'constant_expr': {'type': 'string'}, 'start_deg_expr': {'type': 'string'}, 'step_expr': {'type': 'string'}, 'period_deg_expr': {'type': 'string'}, 'duration_deg_expr': {'type': 'string'}, 'lift_expr': {'type': 'array', 'items': {'type': 'array', 'items': {'type': 'string'}, 'minItems': 2, 'maxItems': 2}}, 'ratio_mm_per_deg': {'type': 'number'}, 'ratio_deg_per_mm': {'type': 'number'}, 'teeth_planet_sun': {'type': 'integer'}, 'teeth_planet_ring': {'type': 'integer'}, 'planets': {'type': 'array', 'items': {'type': 'object', 'properties': {'dof_a': {'type': 'string'}, 'dof_b': {'type': 'string'}, 'id': {'type': 'integer'}, 'kind': {'type': 'string'}, 'mate_a': {'type': 'integer'}, 'mate_b': {'type': 'integer'}, 'name': {'type': 'string'}, 'phase': {'type': 'number'}, 'ratio': {'type': 'number'}, 'thread_feature': {'type': 'integer'}, 'thread_part': {'type': 'integer'}, 'type': {'type': 'string'}, 'teeth_a': {'type': 'integer'}, 'teeth_b': {'type': 'integer'}, 'drives': {'type': 'string'}, 'lead': {'type': 'number'}, 'constant': {'type': 'number'}, 'held': {'type': 'string'}, 'terms': {'type': 'array', 'items': {'type': 'object', 'properties': {'mate': {'type': 'integer'}, 'dof': {'type': 'string'}, 'coefficient': {'type': 'number'}, 'coefficient_expr': {'type': 'string'}, 'path': {'type': 'array', 'items': {'type': 'integer'}}, 'teeth': {'type': 'integer'}}, 'required': ['mate', 'dof', 'coefficient'], 'additionalProperties': False}}, 'duration_deg': {'type': 'number'}, 'error': {'type': 'string'}, 'motion': {'type': 'string'}, 'period_deg': {'type': 'number'}, 'slots': {'type': 'integer'}, 'start_deg': {'type': 'number'}, 'step': {'type': 'number'}, 'table': {'type': 'array', 'items': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 2, 'maxItems': 2}}, 'mate_b_path': {'type': 'array', 'items': {'type': 'integer'}}, 'mate_a_path': {'type': 'array', 'items': {'type': 'integer'}}, 'internal': {'type': 'boolean'}, 'lift': {'type': 'array', 'items': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 2, 'maxItems': 2}}, 'profile': {'type': 'object', 'properties': {'part': {'type': 'integer'}, 'feature': {'type': 'integer'}}, 'required': ['part', 'feature'], 'additionalProperties': False}, 'ride': {'type': 'object', 'properties': {'amount': {'type': 'number'}, 'mate': {'type': 'integer'}, 'dof': {'type': 'string'}}, 'required': ['amount', 'mate', 'dof'], 'additionalProperties': False}, 'teeth': {'type': 'integer'}, 'toward': {'type': 'string'}, 'cam': {'type': 'integer'}, 'follower': {'type': 'integer'}, 'cam_body': {'type': 'integer'}, 'follower_body': {'type': 'integer'}, 'contact': {'type': 'object', 'properties': {'points': {'type': 'integer'}, 'tolerance_mm': {'type': 'number'}, 'bound_mm': {'type': 'number'}, 'bound_deg': {'type': 'number'}, 'drops': {'type': 'array', 'items': {'type': 'object', 'properties': {'at_deg': {'type': 'number'}, 'to_deg': {'type': 'number'}, 'height_mm': {'type': 'number'}, 'height_deg': {'type': 'number'}}, 'required': ['at_deg', 'to_deg'], 'additionalProperties': False}}, 'bridges_deg': {'type': 'array', 'items': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 2, 'maxItems': 2}}}, 'required': ['points', 'tolerance_mm', 'drops', 'bridges_deg'], 'additionalProperties': False}, 'ratio_expr': {'type': 'string'}, 'phase_expr': {'type': 'string'}, 'constant_expr': {'type': 'string'}, 'start_deg_expr': {'type': 'string'}, 'step_expr': {'type': 'string'}, 'period_deg_expr': {'type': 'string'}, 'duration_deg_expr': {'type': 'string'}, 'lift_expr': {'type': 'array', 'items': {'type': 'array', 'items': {'type': 'string'}, 'minItems': 2, 'maxItems': 2}}, 'ratio_mm_per_deg': {'type': 'number'}, 'ratio_deg_per_mm': {'type': 'number'}, 'teeth_planet_sun': {'type': 'integer'}, 'teeth_planet_ring': {'type': 'integer'}}, 'required': ['id', 'kind', 'name', 'type'], 'additionalProperties': False}}, 'warnings': {'type': 'array', 'items': {'type': 'string'}}, 'requirements': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}, 'value': {'type': 'number'}, 'unit': {'type': 'string'}, 'bound': {'type': 'object', 'properties': {'kind': {'type': 'string'}, 'value': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'min': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'max': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}}, 'required': ['kind'], 'additionalProperties': False}, 'limit': {'type': 'number'}, 'limit_min': {'type': 'number'}, 'limit_max': {'type': 'number'}, 'note': {'type': 'string'}, 'finding': {'type': 'string'}}, 'required': ['id', 'name', 'state', 'bound'], 'additionalProperties': False}}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['id', 'kind', 'name', 'type'], 'additionalProperties': False},
     'set_render_options': {'type': 'object', 'properties': {'shadows': {'type': 'boolean'}, 'ssao': {'type': 'string'}, 'shadow_map': {'type': 'integer'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['shadows', 'ssao', 'shadow_map'], 'additionalProperties': False},
     'set_requirement': {'type': 'object', 'properties': {'requirement': {'type': 'object', 'properties': {'bound': {'type': 'object', 'properties': {'kind': {'type': 'string'}, 'value': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'min': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'max': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}}, 'required': ['kind'], 'additionalProperties': False}, 'id': {'type': 'integer'}, 'measure': {'type': 'object'}, 'name': {'type': 'string'}, 'note': {'type': 'string'}, 'revision': {'type': 'integer'}, 'source': {'type': 'string'}, 'state': {'type': 'string'}, 'checked_at': {'type': 'string'}, 'detail': {'type': 'object'}, 'evidence_revision': {'type': 'integer'}, 'input_hash': {'type': 'string'}, 'limit': {'type': 'number'}, 'limit_max': {'type': 'number'}, 'limit_min': {'type': 'number'}, 'unit': {'type': 'string'}, 'value': {'type': 'number'}}, 'required': ['bound', 'id', 'measure', 'name', 'revision', 'state'], 'additionalProperties': False}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['requirement'], 'additionalProperties': False},
+    'set_rollback': {'type': 'object', 'properties': {'regen': {'type': 'object', 'properties': {'ok': {'type': 'boolean'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}, 'after_earlier_failure': {'type': 'boolean'}, 'kernel_fault': {'type': 'boolean'}, 'fits': {'type': 'object', 'properties': {'param': {'type': 'string'}, 'asked_mm': {'type': 'number'}, 'fits_mm': {'anyOf': [{'type': 'number'}, {'type': 'null'}]}, 'basis': {'type': 'string'}, 'fails_mm': {'type': 'number'}, 'element': {'type': 'string'}, 'stopped': {'type': 'boolean'}}, 'required': ['param', 'asked_mm', 'fits_mm', 'basis'], 'additionalProperties': False}}, 'required': ['index', 'name', 'error'], 'additionalProperties': False}}, 'warnings': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'warning': {'type': 'string'}, 'face_appearance': {'type': 'string'}}, 'required': ['index', 'name', 'warning'], 'additionalProperties': False}}, 'owners': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['owner', 'error'], 'additionalProperties': False}}, 'unbuilt': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}}, 'required': ['index', 'name', 'state'], 'additionalProperties': False}}, 'assemblies': {'type': 'array', 'items': {'type': 'object', 'properties': {'assembly': {'type': 'string'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'id': {'type': 'integer'}, 'error': {'type': 'string'}}, 'required': ['owner', 'id', 'error'], 'additionalProperties': False}}}, 'required': ['assembly', 'failed'], 'additionalProperties': False}}, 'executed': {'type': 'integer'}, 'cached': {'type': 'integer'}}, 'required': ['ok', 'failed', 'warnings'], 'additionalProperties': False}, 'digest': {'type': 'object', 'properties': {'bodies': {'type': 'array', 'items': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'created_by': {'type': 'integer'}, 'volume_mm3': {'type': 'number'}, 'bbox_min': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'bbox_max': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'solids': {'type': 'integer'}, 'mesh': {'type': 'object', 'properties': {'triangles': {'type': 'integer'}, 'closed': {'type': 'boolean'}}, 'required': ['triangles', 'closed'], 'additionalProperties': False}}, 'required': ['name', 'created_by', 'volume_mm3', 'bbox_min', 'bbox_max', 'solids'], 'additionalProperties': False}}, 'delta': {'type': 'object', 'properties': {'volume_mm3': {'type': 'number'}, 'added': {'type': 'array', 'items': {'type': 'string'}}, 'removed': {'type': 'array', 'items': {'type': 'string'}}}, 'required': ['volume_mm3', 'added', 'removed'], 'additionalProperties': False}}, 'required': ['bodies', 'delta'], 'additionalProperties': False}, 'requirements': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}, 'value': {'type': 'number'}, 'unit': {'type': 'string'}, 'bound': {'type': 'object', 'properties': {'kind': {'type': 'string'}, 'value': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'min': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'max': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}}, 'required': ['kind'], 'additionalProperties': False}, 'limit': {'type': 'number'}, 'limit_min': {'type': 'number'}, 'limit_max': {'type': 'number'}, 'note': {'type': 'string'}, 'finding': {'type': 'string'}}, 'required': ['id', 'name', 'state', 'bound'], 'additionalProperties': False}}, 'rollback': {'type': 'integer'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['regen', 'digest', 'rollback'], 'additionalProperties': False},
     'set_route': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'kind': {'type': 'string'}, 'nodes': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'kind': {'type': 'string'}, 'occurrence': {'type': 'integer'}, 'name': {'type': 'string'}, 'inner_path': {'type': 'array', 'items': {'type': 'integer'}}, 'frame': {'type': 'integer'}, 'point_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'radius_mm': {'type': 'number'}, 'at_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'z': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'clip': {'type': 'boolean'}, 'offset_mm': {'type': 'number'}}, 'required': ['id', 'kind', 'occurrence'], 'additionalProperties': False}}, 'part_id': {'type': 'integer'}, 'occurrence': {'type': 'integer'}, 'configuration': {'type': 'string'}, 'diameter_mm': {'type': 'number'}, 'wall_mm': {'type': 'number'}, 'min_bend_radius_mm': {'type': 'number'}, 'length_mm': {'type': 'number'}, 'former_radius_mm': {'type': 'number'}, 'min_radius_mm': {'type': 'number'}, 'bends': {'type': 'array', 'items': {'type': 'object', 'properties': {'angle_deg': {'type': 'number'}, 'straight_before_mm': {'type': 'number'}, 'roll_deg': {'type': 'number'}}, 'required': ['angle_deg', 'straight_before_mm', 'roll_deg'], 'additionalProperties': False}}, 'checks': {'type': 'array', 'items': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'status': {'type': 'string'}, 'value': {'type': 'number'}, 'limit': {'type': 'number'}, 'note': {'type': 'string'}, 'node': {'type': 'integer'}, 'at_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'sample': {'type': 'integer'}, 't': {'type': 'number'}, 'driver_deg': {'type': 'number'}, 'driver_mm': {'type': 'number'}}, 'required': ['name', 'status', 'value', 'limit', 'note'], 'additionalProperties': False}}, 'type': {'type': 'string'}, 'section': {'type': 'object', 'properties': {'od_mm': {'type': 'number'}, 'wall_mm': {'type': 'number'}, 'min_bend_radius_mm': {'type': 'number'}, 'min_bend_ratio': {'type': 'number'}, 'former_radius_mm': {'type': 'number'}, 'kg_per_m': {'type': 'number'}, 'material': {'type': 'string'}}, 'required': ['od_mm', 'wall_mm'], 'additionalProperties': False}, 'error': {'type': 'string'}, 'length_mode': {'type': 'string'}, 'segments': {'type': 'array', 'items': {'type': 'object', 'properties': {'from': {'type': 'integer'}, 'to': {'type': 'integer'}, 'length_mm': {'type': 'number'}, 'min_radius_mm': {'type': 'number'}, 'taut_mm': {'type': 'number'}, 'reach_mm': {'type': 'number'}, 'tightest_at_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'diameter_mm': {'type': 'number'}, 'branch': {'type': 'integer'}}, 'required': ['from', 'to', 'length_mm', 'min_radius_mm', 'diameter_mm', 'branch'], 'additionalProperties': False}}, 'slack_pct': {'type': 'number'}, 'fixed_length_mm': {'type': 'number'}, 'max_unsupported_mm': {'type': 'number'}, 'clearance_mm': {'type': 'number'}, 'taut_mm': {'type': 'number'}, 'reach_mm': {'type': 'number'}, 'branches': {'type': 'array', 'items': {'type': 'object', 'properties': {'nodes': {'type': 'array', 'items': {'type': 'integer'}}, 'length_mm': {'type': 'number'}, 'diameter_mm': {'type': 'number'}, 'min_bend_radius_mm': {'type': 'number'}, 'min_radius_mm': {'type': 'number'}, 'mass_g': {'type': 'number'}, 'wires': {'type': 'array', 'items': {'type': 'string'}}}, 'required': ['nodes', 'length_mm', 'diameter_mm', 'min_bend_radius_mm', 'min_radius_mm'], 'additionalProperties': False}}, 'wires': {'type': 'array', 'items': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'from': {'type': 'integer'}, 'to': {'type': 'integer'}, 'type': {'type': 'string'}, 'colour': {'type': 'string'}, 'od_mm': {'type': 'number'}, 'gauge_mm2': {'type': 'number'}, 'kg_per_m': {'type': 'number'}, 'part_number': {'type': 'string'}, 'cut_length_mm': {'type': 'number'}, 'path': {'type': 'array', 'items': {'type': 'integer'}}}, 'required': ['name', 'from', 'to'], 'additionalProperties': False}}, 'sleeve': {'type': 'string'}, 'fill': {'type': 'number'}, 'mass_g': {'type': 'number'}, 'steered': {'type': 'array', 'items': {'type': 'object', 'properties': {'at_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'from_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'for': {'type': 'string'}, 'body': {'type': 'string'}}, 'required': ['at_mm', 'from_mm'], 'additionalProperties': False}}, 'errored_routes': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['id', 'name', 'error'], 'additionalProperties': False}}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['id', 'name', 'kind', 'nodes', 'part_id', 'occurrence', 'configuration', 'diameter_mm', 'wall_mm', 'min_bend_radius_mm', 'errored_routes'], 'additionalProperties': False},
     'set_route_wires': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'kind': {'type': 'string'}, 'nodes': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'kind': {'type': 'string'}, 'occurrence': {'type': 'integer'}, 'name': {'type': 'string'}, 'inner_path': {'type': 'array', 'items': {'type': 'integer'}}, 'frame': {'type': 'integer'}, 'point_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'radius_mm': {'type': 'number'}, 'at_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'z': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'clip': {'type': 'boolean'}, 'offset_mm': {'type': 'number'}}, 'required': ['id', 'kind', 'occurrence'], 'additionalProperties': False}}, 'part_id': {'type': 'integer'}, 'occurrence': {'type': 'integer'}, 'configuration': {'type': 'string'}, 'diameter_mm': {'type': 'number'}, 'wall_mm': {'type': 'number'}, 'min_bend_radius_mm': {'type': 'number'}, 'length_mm': {'type': 'number'}, 'former_radius_mm': {'type': 'number'}, 'min_radius_mm': {'type': 'number'}, 'bends': {'type': 'array', 'items': {'type': 'object', 'properties': {'angle_deg': {'type': 'number'}, 'straight_before_mm': {'type': 'number'}, 'roll_deg': {'type': 'number'}}, 'required': ['angle_deg', 'straight_before_mm', 'roll_deg'], 'additionalProperties': False}}, 'checks': {'type': 'array', 'items': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'status': {'type': 'string'}, 'value': {'type': 'number'}, 'limit': {'type': 'number'}, 'note': {'type': 'string'}, 'node': {'type': 'integer'}, 'at_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'sample': {'type': 'integer'}, 't': {'type': 'number'}, 'driver_deg': {'type': 'number'}, 'driver_mm': {'type': 'number'}}, 'required': ['name', 'status', 'value', 'limit', 'note'], 'additionalProperties': False}}, 'type': {'type': 'string'}, 'section': {'type': 'object', 'properties': {'od_mm': {'type': 'number'}, 'wall_mm': {'type': 'number'}, 'min_bend_radius_mm': {'type': 'number'}, 'min_bend_ratio': {'type': 'number'}, 'former_radius_mm': {'type': 'number'}, 'kg_per_m': {'type': 'number'}, 'material': {'type': 'string'}}, 'required': ['od_mm', 'wall_mm'], 'additionalProperties': False}, 'error': {'type': 'string'}, 'length_mode': {'type': 'string'}, 'segments': {'type': 'array', 'items': {'type': 'object', 'properties': {'from': {'type': 'integer'}, 'to': {'type': 'integer'}, 'length_mm': {'type': 'number'}, 'min_radius_mm': {'type': 'number'}, 'taut_mm': {'type': 'number'}, 'reach_mm': {'type': 'number'}, 'tightest_at_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'diameter_mm': {'type': 'number'}, 'branch': {'type': 'integer'}}, 'required': ['from', 'to', 'length_mm', 'min_radius_mm', 'diameter_mm', 'branch'], 'additionalProperties': False}}, 'slack_pct': {'type': 'number'}, 'fixed_length_mm': {'type': 'number'}, 'max_unsupported_mm': {'type': 'number'}, 'clearance_mm': {'type': 'number'}, 'taut_mm': {'type': 'number'}, 'reach_mm': {'type': 'number'}, 'branches': {'type': 'array', 'items': {'type': 'object', 'properties': {'nodes': {'type': 'array', 'items': {'type': 'integer'}}, 'length_mm': {'type': 'number'}, 'diameter_mm': {'type': 'number'}, 'min_bend_radius_mm': {'type': 'number'}, 'min_radius_mm': {'type': 'number'}, 'mass_g': {'type': 'number'}, 'wires': {'type': 'array', 'items': {'type': 'string'}}}, 'required': ['nodes', 'length_mm', 'diameter_mm', 'min_bend_radius_mm', 'min_radius_mm'], 'additionalProperties': False}}, 'wires': {'type': 'array', 'items': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'from': {'type': 'integer'}, 'to': {'type': 'integer'}, 'type': {'type': 'string'}, 'colour': {'type': 'string'}, 'od_mm': {'type': 'number'}, 'gauge_mm2': {'type': 'number'}, 'kg_per_m': {'type': 'number'}, 'part_number': {'type': 'string'}, 'cut_length_mm': {'type': 'number'}, 'path': {'type': 'array', 'items': {'type': 'integer'}}}, 'required': ['name', 'from', 'to'], 'additionalProperties': False}}, 'sleeve': {'type': 'string'}, 'fill': {'type': 'number'}, 'mass_g': {'type': 'number'}, 'steered': {'type': 'array', 'items': {'type': 'object', 'properties': {'at_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'from_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'for': {'type': 'string'}, 'body': {'type': 'string'}}, 'required': ['at_mm', 'from_mm'], 'additionalProperties': False}}, 'errored_routes': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['id', 'name', 'error'], 'additionalProperties': False}}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['id', 'name', 'kind', 'nodes', 'part_id', 'occurrence', 'configuration', 'diameter_mm', 'wall_mm', 'min_bend_radius_mm', 'errored_routes'], 'additionalProperties': False},
     'set_scan_deviation': {'type': 'object', 'properties': {'shown': {'type': 'boolean'}, 'cleared': {'type': 'boolean'}, 'scan': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'vertices': {'type': 'integer'}}, 'required': ['feature_id', 'name', 'vertices'], 'additionalProperties': False}, 'body': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}}, 'required': ['feature_id', 'name'], 'additionalProperties': False}, 'tolerance_mm': {'type': 'number'}, 'tolerance_from': {'type': 'string'}, 'noise_mm': {'type': 'number'}, 'floor_mm': {'type': 'number'}, 'within': {'type': 'number'}, 'mean_mm': {'type': 'number'}, 'rms_mm': {'type': 'number'}, 'p95_mm': {'type': 'number'}, 'min_mm': {'type': 'number'}, 'max_mm': {'type': 'number'}, 'no_scan': {'type': 'number'}, 'unmatched': {'type': 'number'}, 'opposed': {'type': 'number'}, 'reach_mm': {'type': 'number'}, 'hotspot_count': {'type': 'integer'}, 'feature_count': {'type': 'integer'}, 'hotspots': {'type': 'array', 'items': {'type': 'object', 'properties': {'at_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'depth_mm': {'type': 'number'}, 'area_mm2': {'type': 'number'}, 'kind': {'type': 'string'}, 'vertices': {'type': 'integer'}, 'box_mm': {'type': 'array', 'items': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'minItems': 2, 'maxItems': 2}, 'body_index': {'type': 'integer'}, 'face': {'type': 'integer'}, 'element': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}}, 'required': ['feature_id', 'name'], 'additionalProperties': False}}, 'required': ['at_mm', 'depth_mm', 'area_mm2', 'kind', 'vertices', 'box_mm'], 'additionalProperties': False}}, 'box_mm': {'type': 'object', 'properties': {'min': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'max': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}}, 'required': ['min', 'max'], 'additionalProperties': False}, 'box_share': {'type': 'number'}, 'receipt': {'type': 'object', 'properties': {'claims': {'type': 'array', 'items': {'type': 'object', 'properties': {'claim': {'type': 'string'}, 'verdict': {'type': 'string'}, 'basis': {'type': 'string'}, 'oracle': {'type': 'object', 'properties': {'id': {'type': 'string'}, 'version': {'type': 'string'}}, 'required': ['id', 'version'], 'additionalProperties': False}, 'value': {'type': 'number'}, 'unit': {'type': 'string'}, 'note': {'type': 'string'}}, 'required': ['claim', 'verdict', 'basis', 'oracle'], 'additionalProperties': False}}, 'schema': {'type': 'string'}, 'standing': {'type': 'string'}, 'summary': {'type': 'string'}}, 'required': ['claims', 'schema', 'standing', 'summary'], 'additionalProperties': False}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': [], 'additionalProperties': False},
@@ -1960,13 +1985,16 @@ RESULT_SCHEMAS: dict[str, dict[str, Any]] = {
     'set_weld_note': {'type': 'object', 'properties': {'placed': {'type': 'array', 'items': {'type': 'object', 'properties': {'joint': {'type': 'array', 'items': {'type': 'integer'}}, 'note': {'type': 'integer'}, 'position': {'type': 'array', 'items': {'type': 'number'}}, 'text': {'type': 'string'}}, 'required': ['joint', 'note', 'position', 'text'], 'additionalProperties': False}}, 'hidden_welds': {'type': 'array', 'items': {'type': 'array', 'items': {'type': 'integer'}}}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['placed', 'hidden_welds'], 'additionalProperties': False},
     'sketch_candidates': {'type': 'object', 'properties': {'candidates': {'type': 'array', 'items': {'type': 'object', 'properties': {'key': {'type': 'string'}, 'kind': {'type': 'string'}, 'entities': {'type': 'array', 'items': {'type': 'integer'}}, 'datum': {'type': 'string'}, 'off_mm': {'type': 'number'}, 'off_deg': {'type': 'number'}, 'sigma_mm': {'anyOf': [{'type': 'number'}, {'type': 'null'}]}, 'sigma_deg': {'anyOf': [{'type': 'number'}, {'type': 'null'}]}, 'sigmas': {'type': 'number'}, 'measured_mm': {'type': 'number'}, 'measured_deg': {'type': 'number'}, 'nominal_mm': {'type': 'number'}, 'nominal_deg': {'type': 'number'}}, 'required': ['key', 'kind', 'entities', 'sigmas'], 'additionalProperties': False}}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['candidates'], 'additionalProperties': False},
     'solve_assembly': {'type': 'object', 'properties': {'errored_mates': {'type': 'integer'}, 'errored_routes': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['id', 'name', 'error'], 'additionalProperties': False}}, 'failing_routes': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'checks': {'type': 'array', 'items': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'status': {'type': 'string'}, 'value': {'type': 'number'}, 'limit': {'type': 'number'}, 'note': {'type': 'string'}, 'node': {'type': 'integer'}, 'at_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'sample': {'type': 'integer'}, 't': {'type': 'number'}, 'driver_deg': {'type': 'number'}, 'driver_mm': {'type': 'number'}}, 'required': ['name', 'status', 'value', 'limit', 'note'], 'additionalProperties': False}}}, 'required': ['id', 'name', 'checks'], 'additionalProperties': False}}, 'mates': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'status': {'type': 'string'}, 'error': {'type': 'string'}, 'residual_mm': {'type': 'number'}}, 'required': ['id', 'name', 'status'], 'additionalProperties': False}}, 'occurrences': {'type': 'integer'}, 'placed': {'type': 'integer'}, 'placed_by_mates': {'type': 'integer'}, 'placed_by_transform': {'type': 'integer'}, 'dof': {'type': 'integer'}, 'loop_mates': {'type': 'integer'}, 'loops_closed': {'type': 'boolean'}, 'redundant_mates': {'type': 'array', 'items': {'type': 'integer'}}, 'residual_mm': {'type': 'number'}, 'held_apart_mates': {'type': 'array', 'items': {'type': 'integer'}}, 'flexible': {'type': 'array', 'items': {'type': 'object', 'properties': {'configuration_id': {'type': 'integer'}, 'mates': {'type': 'array', 'items': {'type': 'object', 'properties': {'path': {'type': 'array', 'items': {'type': 'integer'}}, 'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'status': {'type': 'string'}, 'error': {'type': 'string'}, 'residual_mm': {'type': 'number'}, 'rotation_deg': {'type': 'number'}, 'offset': {'type': 'number'}}, 'required': ['path', 'id', 'name', 'status'], 'additionalProperties': False}}, 'name': {'type': 'string'}, 'occurrence': {'type': 'integer'}, 'placed_by_mates': {'type': 'integer'}, 'placed_by_transform': {'type': 'integer'}, 'error': {'type': 'string'}}, 'required': ['configuration_id', 'name', 'occurrence'], 'additionalProperties': False}}, 'errored_attachments': {'type': 'integer'}, 'attachment_errors': {'type': 'array', 'items': {'type': 'object', 'properties': {'occurrence': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['occurrence', 'name', 'error'], 'additionalProperties': False}}, 'suspects': {'type': 'array', 'items': {'type': 'object', 'properties': {'closes': {'type': 'array', 'items': {'type': 'integer'}}, 'connector': {'type': 'string'}, 'mate': {'type': 'integer'}, 'name': {'type': 'string'}, 'sole': {'type': 'boolean'}, 'tilt_deg': {'type': 'number'}}, 'required': ['closes', 'mate', 'name', 'sole', 'tilt_deg'], 'additionalProperties': False}}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['errored_mates', 'mates', 'occurrences', 'placed', 'placed_by_mates', 'placed_by_transform'], 'additionalProperties': False},
+    'split': {'type': 'object', 'properties': {'regen': {'type': 'object', 'properties': {'ok': {'type': 'boolean'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}, 'after_earlier_failure': {'type': 'boolean'}, 'kernel_fault': {'type': 'boolean'}, 'fits': {'type': 'object', 'properties': {'param': {'type': 'string'}, 'asked_mm': {'type': 'number'}, 'fits_mm': {'anyOf': [{'type': 'number'}, {'type': 'null'}]}, 'basis': {'type': 'string'}, 'fails_mm': {'type': 'number'}, 'element': {'type': 'string'}, 'stopped': {'type': 'boolean'}}, 'required': ['param', 'asked_mm', 'fits_mm', 'basis'], 'additionalProperties': False}}, 'required': ['index', 'name', 'error'], 'additionalProperties': False}}, 'warnings': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'warning': {'type': 'string'}, 'face_appearance': {'type': 'string'}}, 'required': ['index', 'name', 'warning'], 'additionalProperties': False}}, 'owners': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['owner', 'error'], 'additionalProperties': False}}, 'unbuilt': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}}, 'required': ['index', 'name', 'state'], 'additionalProperties': False}}, 'assemblies': {'type': 'array', 'items': {'type': 'object', 'properties': {'assembly': {'type': 'string'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'id': {'type': 'integer'}, 'error': {'type': 'string'}}, 'required': ['owner', 'id', 'error'], 'additionalProperties': False}}}, 'required': ['assembly', 'failed'], 'additionalProperties': False}}, 'executed': {'type': 'integer'}, 'cached': {'type': 'integer'}}, 'required': ['ok', 'failed', 'warnings'], 'additionalProperties': False}, 'digest': {'type': 'object', 'properties': {'bodies': {'type': 'array', 'items': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'created_by': {'type': 'integer'}, 'volume_mm3': {'type': 'number'}, 'bbox_min': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'bbox_max': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'solids': {'type': 'integer'}, 'mesh': {'type': 'object', 'properties': {'triangles': {'type': 'integer'}, 'closed': {'type': 'boolean'}}, 'required': ['triangles', 'closed'], 'additionalProperties': False}}, 'required': ['name', 'created_by', 'volume_mm3', 'bbox_min', 'bbox_max', 'solids'], 'additionalProperties': False}}, 'delta': {'type': 'object', 'properties': {'volume_mm3': {'type': 'number'}, 'added': {'type': 'array', 'items': {'type': 'string'}}, 'removed': {'type': 'array', 'items': {'type': 'string'}}}, 'required': ['volume_mm3', 'added', 'removed'], 'additionalProperties': False}}, 'required': ['bodies', 'delta'], 'additionalProperties': False}, 'requirements': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}, 'value': {'type': 'number'}, 'unit': {'type': 'string'}, 'bound': {'type': 'object', 'properties': {'kind': {'type': 'string'}, 'value': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'min': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'max': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}}, 'required': ['kind'], 'additionalProperties': False}, 'limit': {'type': 'number'}, 'limit_min': {'type': 'number'}, 'limit_max': {'type': 'number'}, 'note': {'type': 'string'}, 'finding': {'type': 'string'}}, 'required': ['id', 'name', 'state', 'bound'], 'additionalProperties': False}}, 'entity_ids': {'type': 'array', 'items': {'type': 'integer'}}, 'dropped': {'type': 'array', 'items': {'type': 'object', 'properties': {'spline': {'type': 'integer'}, 'text': {'type': 'string'}, 'constraint': {'type': 'integer'}, 'kind': {'type': 'string'}, 'where': {'type': 'string'}, 'expression': {'type': 'string'}, 'poles': {'type': 'array', 'items': {'type': 'integer'}}}, 'required': ['spline', 'text'], 'additionalProperties': False}}, 'dof': {'type': 'integer'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['regen', 'digest', 'entity_ids', 'dropped', 'dof'], 'additionalProperties': False},
     'split_for_printing': {'type': 'object', 'properties': {'automatic': {'type': 'boolean'}, 'bed_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'body': {'type': 'string'}, 'cuts': {'type': 'array', 'items': {'type': 'object', 'properties': {'at_mm': {'type': 'number'}, 'axis': {'type': 'string'}}, 'required': ['at_mm', 'axis'], 'additionalProperties': False}}, 'fits_whole': {'type': 'boolean'}, 'part': {'type': 'string'}, 'pieces': {'type': 'array', 'items': {'type': 'object', 'properties': {'bbox_max': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'bbox_min': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'fits': {'type': 'boolean'}, 'index': {'type': 'integer'}, 'material': {'type': 'string'}, 'orientation': {'type': 'object', 'properties': {'bed_x': {'type': 'string'}, 'bed_y': {'type': 'string'}, 'up': {'type': 'string'}}, 'required': ['bed_x', 'bed_y', 'up'], 'additionalProperties': False}, 'size_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'solids': {'type': 'integer'}, 'volume_mm3': {'type': 'number'}, 'part': {'type': 'string'}, 'part_id': {'type': 'integer'}}, 'required': ['bbox_max', 'bbox_min', 'fits', 'index', 'material', 'orientation', 'size_mm', 'solids', 'volume_mm3'], 'additionalProperties': False}}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['automatic', 'bed_mm', 'body', 'cuts', 'fits_whole', 'part', 'pieces'], 'additionalProperties': False},
+    'suppress_feature': {'type': 'object', 'properties': {'regen': {'type': 'object', 'properties': {'ok': {'type': 'boolean'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}, 'after_earlier_failure': {'type': 'boolean'}, 'kernel_fault': {'type': 'boolean'}, 'fits': {'type': 'object', 'properties': {'param': {'type': 'string'}, 'asked_mm': {'type': 'number'}, 'fits_mm': {'anyOf': [{'type': 'number'}, {'type': 'null'}]}, 'basis': {'type': 'string'}, 'fails_mm': {'type': 'number'}, 'element': {'type': 'string'}, 'stopped': {'type': 'boolean'}}, 'required': ['param', 'asked_mm', 'fits_mm', 'basis'], 'additionalProperties': False}}, 'required': ['index', 'name', 'error'], 'additionalProperties': False}}, 'warnings': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'warning': {'type': 'string'}, 'face_appearance': {'type': 'string'}}, 'required': ['index', 'name', 'warning'], 'additionalProperties': False}}, 'owners': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['owner', 'error'], 'additionalProperties': False}}, 'unbuilt': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}}, 'required': ['index', 'name', 'state'], 'additionalProperties': False}}, 'assemblies': {'type': 'array', 'items': {'type': 'object', 'properties': {'assembly': {'type': 'string'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'id': {'type': 'integer'}, 'error': {'type': 'string'}}, 'required': ['owner', 'id', 'error'], 'additionalProperties': False}}}, 'required': ['assembly', 'failed'], 'additionalProperties': False}}, 'executed': {'type': 'integer'}, 'cached': {'type': 'integer'}}, 'required': ['ok', 'failed', 'warnings'], 'additionalProperties': False}, 'digest': {'type': 'object', 'properties': {'bodies': {'type': 'array', 'items': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'created_by': {'type': 'integer'}, 'volume_mm3': {'type': 'number'}, 'bbox_min': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'bbox_max': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'solids': {'type': 'integer'}, 'mesh': {'type': 'object', 'properties': {'triangles': {'type': 'integer'}, 'closed': {'type': 'boolean'}}, 'required': ['triangles', 'closed'], 'additionalProperties': False}}, 'required': ['name', 'created_by', 'volume_mm3', 'bbox_min', 'bbox_max', 'solids'], 'additionalProperties': False}}, 'delta': {'type': 'object', 'properties': {'volume_mm3': {'type': 'number'}, 'added': {'type': 'array', 'items': {'type': 'string'}}, 'removed': {'type': 'array', 'items': {'type': 'string'}}}, 'required': ['volume_mm3', 'added', 'removed'], 'additionalProperties': False}}, 'required': ['bodies', 'delta'], 'additionalProperties': False}, 'requirements': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}, 'value': {'type': 'number'}, 'unit': {'type': 'string'}, 'bound': {'type': 'object', 'properties': {'kind': {'type': 'string'}, 'value': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'min': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'max': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}}, 'required': ['kind'], 'additionalProperties': False}, 'limit': {'type': 'number'}, 'limit_min': {'type': 'number'}, 'limit_max': {'type': 'number'}, 'note': {'type': 'string'}, 'finding': {'type': 'string'}}, 'required': ['id', 'name', 'state', 'bound'], 'additionalProperties': False}}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['regen', 'digest'], 'additionalProperties': False},
     'topo_to_body': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'path': {'type': 'string'}, 'threshold': {'type': 'number'}, 'triangles': {'type': 'integer'}, 'valid': {'type': 'boolean'}, 'volume_mm3': {'type': 'number'}, 'watertight': {'type': 'boolean'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'path', 'threshold', 'triangles', 'valid', 'volume_mm3', 'watertight'], 'additionalProperties': False},
     'trace_section': {'type': 'object', 'properties': {'section': {'type': 'integer'}, 'ids': {'type': 'array', 'items': {'type': 'integer'}}, 'pieces': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'kind': {'type': 'string'}, 'chain': {'type': 'integer'}, 'from': {'type': 'integer'}, 'to': {'type': 'integer'}, 'points': {'type': 'integer'}, 'sigma_mm': {'type': 'number'}, 'stretch_mm': {'type': 'number'}, 'angle_deg': {'type': 'number'}, 'angle_sigma_deg': {'anyOf': [{'type': 'number'}, {'type': 'null'}]}, 'offset_sigma_mm': {'anyOf': [{'type': 'number'}, {'type': 'null'}]}, 'radius_mm': {'type': 'number'}, 'radius_sigma_mm': {'anyOf': [{'type': 'number'}, {'type': 'null'}]}, 'centre_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 2, 'maxItems': 2}, 'centre_sigma_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 2, 'maxItems': 2}, 'held_tangent': {'type': 'integer'}}, 'required': ['id', 'kind', 'chain', 'from', 'to', 'points', 'sigma_mm', 'stretch_mm'], 'additionalProperties': False}}, 'coincident': {'type': 'integer'}, 'deviation_mm': {'type': 'number'}, 'regen': {'type': 'object', 'properties': {'ok': {'type': 'boolean'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}, 'after_earlier_failure': {'type': 'boolean'}, 'kernel_fault': {'type': 'boolean'}, 'fits': {'type': 'object', 'properties': {'param': {'type': 'string'}, 'asked_mm': {'type': 'number'}, 'fits_mm': {'anyOf': [{'type': 'number'}, {'type': 'null'}]}, 'basis': {'type': 'string'}, 'fails_mm': {'type': 'number'}, 'element': {'type': 'string'}, 'stopped': {'type': 'boolean'}}, 'required': ['param', 'asked_mm', 'fits_mm', 'basis'], 'additionalProperties': False}}, 'required': ['index', 'name', 'error'], 'additionalProperties': False}}, 'warnings': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'warning': {'type': 'string'}, 'face_appearance': {'type': 'string'}}, 'required': ['index', 'name', 'warning'], 'additionalProperties': False}}, 'owners': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['owner', 'error'], 'additionalProperties': False}}, 'unbuilt': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}}, 'required': ['index', 'name', 'state'], 'additionalProperties': False}}, 'assemblies': {'type': 'array', 'items': {'type': 'object', 'properties': {'assembly': {'type': 'string'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'id': {'type': 'integer'}, 'error': {'type': 'string'}}, 'required': ['owner', 'id', 'error'], 'additionalProperties': False}}}, 'required': ['assembly', 'failed'], 'additionalProperties': False}}, 'executed': {'type': 'integer'}, 'cached': {'type': 'integer'}}, 'required': ['ok', 'failed', 'warnings'], 'additionalProperties': False}, 'digest': {'type': 'object', 'properties': {'bodies': {'type': 'array', 'items': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'created_by': {'type': 'integer'}, 'volume_mm3': {'type': 'number'}, 'bbox_min': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'bbox_max': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'solids': {'type': 'integer'}, 'mesh': {'type': 'object', 'properties': {'triangles': {'type': 'integer'}, 'closed': {'type': 'boolean'}}, 'required': ['triangles', 'closed'], 'additionalProperties': False}}, 'required': ['name', 'created_by', 'volume_mm3', 'bbox_min', 'bbox_max', 'solids'], 'additionalProperties': False}}, 'delta': {'type': 'object', 'properties': {'volume_mm3': {'type': 'number'}, 'added': {'type': 'array', 'items': {'type': 'string'}}, 'removed': {'type': 'array', 'items': {'type': 'string'}}}, 'required': ['volume_mm3', 'added', 'removed'], 'additionalProperties': False}}, 'required': ['bodies', 'delta'], 'additionalProperties': False}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['section', 'ids', 'pieces', 'coincident', 'deviation_mm', 'regen', 'digest'], 'additionalProperties': False},
     'tube_schedule': {'type': 'object', 'properties': {'count': {'type': 'integer'}, 'members': {'type': 'integer'}, 'tubes': {'type': 'array', 'items': {'type': 'object', 'properties': {'bends': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'angle_deg': {'type': 'number'}, 'radius_mm': {'type': 'number'}, 'straight_before_mm': {'type': 'number'}, 'roll_deg': {'type': 'number'}, 'radius_over_diameter': {'type': 'number'}, 'min_radius_mm': {'type': 'number'}, 'tight': {'type': 'boolean'}, 'tight_rule': {'type': 'string'}}, 'required': ['index', 'angle_deg', 'radius_mm', 'straight_before_mm', 'roll_deg'], 'additionalProperties': False}}, 'bodies': {'type': 'array', 'items': {'type': 'string'}}, 'curve': {'type': 'integer'}, 'cut_length_mm': {'type': 'number'}, 'length_mm': {'type': 'number'}, 'name': {'type': 'string'}, 'outer_diameter_mm': {'type': 'number'}, 'path_length_mm': {'type': 'number'}, 'quantity': {'type': 'integer'}, 'wall_mm': {'type': 'number'}, 'coped_off_mm': {'type': 'number'}}, 'required': ['bends', 'bodies', 'curve', 'cut_length_mm', 'length_mm', 'name', 'path_length_mm', 'quantity'], 'additionalProperties': False}}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['count', 'members', 'tubes'], 'additionalProperties': False},
     'ui_items': {'type': 'object', 'properties': {'items': {'type': 'array', 'items': {'type': 'object', 'properties': {'label': {'type': 'string'}, 'submenu': {'type': 'boolean'}, 'label_truncated': {'type': 'boolean'}, 'id': {'type': 'integer'}, 'depth': {'type': 'integer'}, 'disabled': {'type': 'boolean'}, 'x': {'type': 'number'}, 'y': {'type': 'number'}, 'window': {'type': 'string'}}, 'required': ['label', 'submenu'], 'additionalProperties': False}}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['items'], 'additionalProperties': False},
     'undo': {'type': 'object', 'properties': {'regen': {'type': 'object', 'properties': {'ok': {'type': 'boolean'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}, 'after_earlier_failure': {'type': 'boolean'}, 'kernel_fault': {'type': 'boolean'}, 'fits': {'type': 'object', 'properties': {'param': {'type': 'string'}, 'asked_mm': {'type': 'number'}, 'fits_mm': {'anyOf': [{'type': 'number'}, {'type': 'null'}]}, 'basis': {'type': 'string'}, 'fails_mm': {'type': 'number'}, 'element': {'type': 'string'}, 'stopped': {'type': 'boolean'}}, 'required': ['param', 'asked_mm', 'fits_mm', 'basis'], 'additionalProperties': False}}, 'required': ['index', 'name', 'error'], 'additionalProperties': False}}, 'warnings': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'warning': {'type': 'string'}, 'face_appearance': {'type': 'string'}}, 'required': ['index', 'name', 'warning'], 'additionalProperties': False}}, 'owners': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['owner', 'error'], 'additionalProperties': False}}, 'unbuilt': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}}, 'required': ['index', 'name', 'state'], 'additionalProperties': False}}, 'assemblies': {'type': 'array', 'items': {'type': 'object', 'properties': {'assembly': {'type': 'string'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'id': {'type': 'integer'}, 'error': {'type': 'string'}}, 'required': ['owner', 'id', 'error'], 'additionalProperties': False}}}, 'required': ['assembly', 'failed'], 'additionalProperties': False}}, 'executed': {'type': 'integer'}, 'cached': {'type': 'integer'}}, 'required': ['ok', 'failed', 'warnings'], 'additionalProperties': False}, 'digest': {'type': 'object', 'properties': {'bodies': {'type': 'array', 'items': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'created_by': {'type': 'integer'}, 'volume_mm3': {'type': 'number'}, 'bbox_min': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'bbox_max': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'solids': {'type': 'integer'}, 'mesh': {'type': 'object', 'properties': {'triangles': {'type': 'integer'}, 'closed': {'type': 'boolean'}}, 'required': ['triangles', 'closed'], 'additionalProperties': False}}, 'required': ['name', 'created_by', 'volume_mm3', 'bbox_min', 'bbox_max', 'solids'], 'additionalProperties': False}}, 'delta': {'type': 'object', 'properties': {'volume_mm3': {'type': 'number'}, 'added': {'type': 'array', 'items': {'type': 'string'}}, 'removed': {'type': 'array', 'items': {'type': 'string'}}}, 'required': ['volume_mm3', 'added', 'removed'], 'additionalProperties': False}}, 'required': ['bodies', 'delta'], 'additionalProperties': False}, 'requirements': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}, 'value': {'type': 'number'}, 'unit': {'type': 'string'}, 'bound': {'type': 'object', 'properties': {'kind': {'type': 'string'}, 'value': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'min': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'max': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}}, 'required': ['kind'], 'additionalProperties': False}, 'limit': {'type': 'number'}, 'limit_min': {'type': 'number'}, 'limit_max': {'type': 'number'}, 'note': {'type': 'string'}, 'finding': {'type': 'string'}}, 'required': ['id', 'name', 'state', 'bound'], 'additionalProperties': False}}, 'feature_count': {'type': 'integer'}, 'revision': {'type': 'object', 'properties': {'instance': {'type': 'integer'}, 'part_id': {'type': 'integer'}, 'session': {'type': 'string'}, 'version': {'type': 'integer'}}, 'required': ['instance', 'part_id', 'session', 'version'], 'additionalProperties': False}, 'can_undo': {'type': 'boolean'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['can_undo'], 'additionalProperties': False},
     'unlink_template': {'type': 'object', 'properties': {'regen': {'type': 'object', 'properties': {'ok': {'type': 'boolean'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}, 'after_earlier_failure': {'type': 'boolean'}, 'kernel_fault': {'type': 'boolean'}, 'fits': {'type': 'object', 'properties': {'param': {'type': 'string'}, 'asked_mm': {'type': 'number'}, 'fits_mm': {'anyOf': [{'type': 'number'}, {'type': 'null'}]}, 'basis': {'type': 'string'}, 'fails_mm': {'type': 'number'}, 'element': {'type': 'string'}, 'stopped': {'type': 'boolean'}}, 'required': ['param', 'asked_mm', 'fits_mm', 'basis'], 'additionalProperties': False}}, 'required': ['index', 'name', 'error'], 'additionalProperties': False}}, 'warnings': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'warning': {'type': 'string'}, 'face_appearance': {'type': 'string'}}, 'required': ['index', 'name', 'warning'], 'additionalProperties': False}}, 'owners': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['owner', 'error'], 'additionalProperties': False}}, 'unbuilt': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}}, 'required': ['index', 'name', 'state'], 'additionalProperties': False}}, 'assemblies': {'type': 'array', 'items': {'type': 'object', 'properties': {'assembly': {'type': 'string'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'id': {'type': 'integer'}, 'error': {'type': 'string'}}, 'required': ['owner', 'id', 'error'], 'additionalProperties': False}}}, 'required': ['assembly', 'failed'], 'additionalProperties': False}}, 'executed': {'type': 'integer'}, 'cached': {'type': 'integer'}}, 'required': ['ok', 'failed', 'warnings'], 'additionalProperties': False}, 'digest': {'type': 'object', 'properties': {'bodies': {'type': 'array', 'items': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'created_by': {'type': 'integer'}, 'volume_mm3': {'type': 'number'}, 'bbox_min': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'bbox_max': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'solids': {'type': 'integer'}, 'mesh': {'type': 'object', 'properties': {'triangles': {'type': 'integer'}, 'closed': {'type': 'boolean'}}, 'required': ['triangles', 'closed'], 'additionalProperties': False}}, 'required': ['name', 'created_by', 'volume_mm3', 'bbox_min', 'bbox_max', 'solids'], 'additionalProperties': False}}, 'delta': {'type': 'object', 'properties': {'volume_mm3': {'type': 'number'}, 'added': {'type': 'array', 'items': {'type': 'string'}}, 'removed': {'type': 'array', 'items': {'type': 'string'}}}, 'required': ['volume_mm3', 'added', 'removed'], 'additionalProperties': False}}, 'required': ['bodies', 'delta'], 'additionalProperties': False}, 'requirements': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}, 'value': {'type': 'number'}, 'unit': {'type': 'string'}, 'bound': {'type': 'object', 'properties': {'kind': {'type': 'string'}, 'value': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'min': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'max': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}}, 'required': ['kind'], 'additionalProperties': False}, 'limit': {'type': 'number'}, 'limit_min': {'type': 'number'}, 'limit_max': {'type': 'number'}, 'note': {'type': 'string'}, 'finding': {'type': 'string'}}, 'required': ['id', 'name', 'state', 'bound'], 'additionalProperties': False}}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['regen', 'digest', 'features'], 'additionalProperties': False},
+    'update_derived': {'type': 'object', 'properties': {'regen': {'type': 'object', 'properties': {'ok': {'type': 'boolean'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}, 'after_earlier_failure': {'type': 'boolean'}, 'kernel_fault': {'type': 'boolean'}, 'fits': {'type': 'object', 'properties': {'param': {'type': 'string'}, 'asked_mm': {'type': 'number'}, 'fits_mm': {'anyOf': [{'type': 'number'}, {'type': 'null'}]}, 'basis': {'type': 'string'}, 'fails_mm': {'type': 'number'}, 'element': {'type': 'string'}, 'stopped': {'type': 'boolean'}}, 'required': ['param', 'asked_mm', 'fits_mm', 'basis'], 'additionalProperties': False}}, 'required': ['index', 'name', 'error'], 'additionalProperties': False}}, 'warnings': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'warning': {'type': 'string'}, 'face_appearance': {'type': 'string'}}, 'required': ['index', 'name', 'warning'], 'additionalProperties': False}}, 'owners': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['owner', 'error'], 'additionalProperties': False}}, 'unbuilt': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}}, 'required': ['index', 'name', 'state'], 'additionalProperties': False}}, 'assemblies': {'type': 'array', 'items': {'type': 'object', 'properties': {'assembly': {'type': 'string'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'id': {'type': 'integer'}, 'error': {'type': 'string'}}, 'required': ['owner', 'id', 'error'], 'additionalProperties': False}}}, 'required': ['assembly', 'failed'], 'additionalProperties': False}}, 'executed': {'type': 'integer'}, 'cached': {'type': 'integer'}}, 'required': ['ok', 'failed', 'warnings'], 'additionalProperties': False}, 'digest': {'type': 'object', 'properties': {'bodies': {'type': 'array', 'items': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'created_by': {'type': 'integer'}, 'volume_mm3': {'type': 'number'}, 'bbox_min': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'bbox_max': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'solids': {'type': 'integer'}, 'mesh': {'type': 'object', 'properties': {'triangles': {'type': 'integer'}, 'closed': {'type': 'boolean'}}, 'required': ['triangles', 'closed'], 'additionalProperties': False}}, 'required': ['name', 'created_by', 'volume_mm3', 'bbox_min', 'bbox_max', 'solids'], 'additionalProperties': False}}, 'delta': {'type': 'object', 'properties': {'volume_mm3': {'type': 'number'}, 'added': {'type': 'array', 'items': {'type': 'string'}}, 'removed': {'type': 'array', 'items': {'type': 'string'}}}, 'required': ['volume_mm3', 'added', 'removed'], 'additionalProperties': False}}, 'required': ['bodies', 'delta'], 'additionalProperties': False}, 'requirements': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}, 'value': {'type': 'number'}, 'unit': {'type': 'string'}, 'bound': {'type': 'object', 'properties': {'kind': {'type': 'string'}, 'value': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'min': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'max': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}}, 'required': ['kind'], 'additionalProperties': False}, 'limit': {'type': 'number'}, 'limit_min': {'type': 'number'}, 'limit_max': {'type': 'number'}, 'note': {'type': 'string'}, 'finding': {'type': 'string'}}, 'required': ['id', 'name', 'state', 'bound'], 'additionalProperties': False}}, 'updated': {'type': 'array', 'items': {'type': 'integer'}}, 'skipped': {'type': 'array', 'items': {'type': 'string'}}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['regen', 'digest', 'updated'], 'additionalProperties': False},
     'update_template_instances': {'type': 'object', 'properties': {'regen': {'type': 'object', 'properties': {'ok': {'type': 'boolean'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}, 'after_earlier_failure': {'type': 'boolean'}, 'kernel_fault': {'type': 'boolean'}, 'fits': {'type': 'object', 'properties': {'param': {'type': 'string'}, 'asked_mm': {'type': 'number'}, 'fits_mm': {'anyOf': [{'type': 'number'}, {'type': 'null'}]}, 'basis': {'type': 'string'}, 'fails_mm': {'type': 'number'}, 'element': {'type': 'string'}, 'stopped': {'type': 'boolean'}}, 'required': ['param', 'asked_mm', 'fits_mm', 'basis'], 'additionalProperties': False}}, 'required': ['index', 'name', 'error'], 'additionalProperties': False}}, 'warnings': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'warning': {'type': 'string'}, 'face_appearance': {'type': 'string'}}, 'required': ['index', 'name', 'warning'], 'additionalProperties': False}}, 'owners': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['owner', 'error'], 'additionalProperties': False}}, 'unbuilt': {'type': 'array', 'items': {'type': 'object', 'properties': {'index': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}}, 'required': ['index', 'name', 'state'], 'additionalProperties': False}}, 'assemblies': {'type': 'array', 'items': {'type': 'object', 'properties': {'assembly': {'type': 'string'}, 'failed': {'type': 'array', 'items': {'type': 'object', 'properties': {'owner': {'type': 'string'}, 'id': {'type': 'integer'}, 'error': {'type': 'string'}}, 'required': ['owner', 'id', 'error'], 'additionalProperties': False}}}, 'required': ['assembly', 'failed'], 'additionalProperties': False}}, 'executed': {'type': 'integer'}, 'cached': {'type': 'integer'}}, 'required': ['ok', 'failed', 'warnings'], 'additionalProperties': False}, 'digest': {'type': 'object', 'properties': {'bodies': {'type': 'array', 'items': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'created_by': {'type': 'integer'}, 'volume_mm3': {'type': 'number'}, 'bbox_min': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'bbox_max': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'solids': {'type': 'integer'}, 'mesh': {'type': 'object', 'properties': {'triangles': {'type': 'integer'}, 'closed': {'type': 'boolean'}}, 'required': ['triangles', 'closed'], 'additionalProperties': False}}, 'required': ['name', 'created_by', 'volume_mm3', 'bbox_min', 'bbox_max', 'solids'], 'additionalProperties': False}}, 'delta': {'type': 'object', 'properties': {'volume_mm3': {'type': 'number'}, 'added': {'type': 'array', 'items': {'type': 'string'}}, 'removed': {'type': 'array', 'items': {'type': 'string'}}}, 'required': ['volume_mm3', 'added', 'removed'], 'additionalProperties': False}}, 'required': ['bodies', 'delta'], 'additionalProperties': False}, 'requirements': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'state': {'type': 'string'}, 'value': {'type': 'number'}, 'unit': {'type': 'string'}, 'bound': {'type': 'object', 'properties': {'kind': {'type': 'string'}, 'value': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'min': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}, 'max': {'anyOf': [{'type': 'number'}, {'type': 'string'}]}}, 'required': ['kind'], 'additionalProperties': False}, 'limit': {'type': 'number'}, 'limit_min': {'type': 'number'}, 'limit_max': {'type': 'number'}, 'note': {'type': 'string'}, 'finding': {'type': 'string'}}, 'required': ['id', 'name', 'state', 'bound'], 'additionalProperties': False}}, 'updated': {'type': 'array', 'items': {'type': 'integer'}}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['regen', 'digest', 'updated'], 'additionalProperties': False},
     'validation_revision': {'type': 'object', 'properties': {'revision': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'instance': {'type': 'integer'}, 'version': {'type': 'integer'}, 'recipe': {'type': 'string'}}, 'required': ['id', 'instance'], 'additionalProperties': False}}, 'missing_references': {'type': 'array', 'items': {'type': 'object', 'properties': {'assembly': {'type': 'integer'}, 'occurrence': {'type': 'integer'}}, 'required': ['assembly', 'occurrence'], 'additionalProperties': False}}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['revision', 'missing_references'], 'additionalProperties': False},
     'verify_assertions': {'type': 'object', 'properties': {'assertions': {'type': 'array', 'items': {'type': 'object', 'properties': {'a': {'anyOf': [{'type': 'integer'}, {'type': 'string'}]}, 'b': {'anyOf': [{'type': 'integer'}, {'type': 'string'}]}, 'id': {'type': 'integer'}, 'min_mm': {'type': 'number'}, 'mode': {'type': 'string'}, 'name': {'type': 'string'}, 'note': {'type': 'string'}, 'standing': {'type': 'string'}, 'why': {'type': 'string'}, 'last_verdict': {'type': 'string'}, 'measured_mm': {'type': 'number'}}, 'required': ['a', 'b', 'id', 'min_mm', 'mode', 'name', 'standing'], 'additionalProperties': False}}, 'receipt': {'type': 'object', 'properties': {'claims': {'type': 'array', 'items': {'type': 'object', 'properties': {'claim': {'type': 'string'}, 'verdict': {'type': 'string'}, 'basis': {'type': 'string'}, 'oracle': {'type': 'object', 'properties': {'id': {'type': 'string'}, 'version': {'type': 'string'}}, 'required': ['id', 'version'], 'additionalProperties': False}, 'value': {'type': 'number'}, 'unit': {'type': 'string'}, 'note': {'type': 'string'}}, 'required': ['claim', 'verdict', 'basis', 'oracle'], 'additionalProperties': False}}, 'schema': {'type': 'string'}, 'standing': {'type': 'string'}, 'summary': {'type': 'string'}}, 'required': ['claims', 'schema', 'standing', 'summary'], 'additionalProperties': False}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['assertions', 'receipt'], 'additionalProperties': False},
@@ -2120,6 +2148,118 @@ AcceptCandidatesResult = TypedDict('AcceptCandidatesResult', {
     'section_fit': list[AcceptCandidatesResultSectionFit],
     'regen': AcceptCandidatesResultRegen,
     'digest': AcceptCandidatesResultDigest,
+})
+
+AcceptPendingResultRegenFailedFits = TypedDict('AcceptPendingResultRegenFailedFits', {
+    'param': str,
+    'asked_mm': float,
+    'fits_mm': float | None,
+    'basis': str,
+    'fails_mm': NotRequired[float],
+    'element': NotRequired[str],
+    'stopped': NotRequired[bool],
+})
+
+AcceptPendingResultRegenFailed = TypedDict('AcceptPendingResultRegenFailed', {
+    'index': int,
+    'name': str,
+    'error': str,
+    'after_earlier_failure': NotRequired[bool],
+    'kernel_fault': NotRequired[bool],
+    'fits': NotRequired[AcceptPendingResultRegenFailedFits],
+})
+
+AcceptPendingResultRegenWarnings = TypedDict('AcceptPendingResultRegenWarnings', {
+    'index': int,
+    'name': str,
+    'warning': str,
+    'face_appearance': NotRequired[str],
+})
+
+AcceptPendingResultRegenOwners = TypedDict('AcceptPendingResultRegenOwners', {
+    'owner': str,
+    'error': str,
+})
+
+AcceptPendingResultRegenUnbuilt = TypedDict('AcceptPendingResultRegenUnbuilt', {
+    'index': int,
+    'name': str,
+    'state': str,
+})
+
+AcceptPendingResultRegenAssembliesFailed = TypedDict('AcceptPendingResultRegenAssembliesFailed', {
+    'owner': str,
+    'id': int,
+    'error': str,
+})
+
+AcceptPendingResultRegenAssemblies = TypedDict('AcceptPendingResultRegenAssemblies', {
+    'assembly': str,
+    'failed': list[AcceptPendingResultRegenAssembliesFailed],
+})
+
+AcceptPendingResultRegen = TypedDict('AcceptPendingResultRegen', {
+    'ok': bool,
+    'failed': list[AcceptPendingResultRegenFailed],
+    'warnings': list[AcceptPendingResultRegenWarnings],
+    'owners': NotRequired[list[AcceptPendingResultRegenOwners]],
+    'unbuilt': NotRequired[list[AcceptPendingResultRegenUnbuilt]],
+    'assemblies': NotRequired[list[AcceptPendingResultRegenAssemblies]],
+    'executed': NotRequired[int],
+    'cached': NotRequired[int],
+})
+
+AcceptPendingResultDigestBodiesMesh = TypedDict('AcceptPendingResultDigestBodiesMesh', {
+    'triangles': int,
+    'closed': bool,
+})
+
+AcceptPendingResultDigestBodies = TypedDict('AcceptPendingResultDigestBodies', {
+    'name': str,
+    'created_by': int,
+    'volume_mm3': float,
+    'bbox_min': list[float],
+    'bbox_max': list[float],
+    'solids': int,
+    'mesh': NotRequired[AcceptPendingResultDigestBodiesMesh],
+})
+
+AcceptPendingResultDigestDelta = TypedDict('AcceptPendingResultDigestDelta', {
+    'volume_mm3': float,
+    'added': list[str],
+    'removed': list[str],
+})
+
+AcceptPendingResultDigest = TypedDict('AcceptPendingResultDigest', {
+    'bodies': list[AcceptPendingResultDigestBodies],
+    'delta': AcceptPendingResultDigestDelta,
+})
+
+AcceptPendingResultRequirementsBound = TypedDict('AcceptPendingResultRequirementsBound', {
+    'kind': str,
+    'value': NotRequired[float | str],
+    'min': NotRequired[float | str],
+    'max': NotRequired[float | str],
+})
+
+AcceptPendingResultRequirements = TypedDict('AcceptPendingResultRequirements', {
+    'id': int,
+    'name': str,
+    'state': str,
+    'value': NotRequired[float],
+    'unit': NotRequired[str],
+    'bound': AcceptPendingResultRequirementsBound,
+    'limit': NotRequired[float],
+    'limit_min': NotRequired[float],
+    'limit_max': NotRequired[float],
+    'note': NotRequired[str],
+    'finding': NotRequired[str],
+})
+
+AcceptPendingResult = TypedDict('AcceptPendingResult', {
+    'regen': NotRequired[AcceptPendingResultRegen],
+    'digest': NotRequired[AcceptPendingResultDigest],
+    'requirements': NotRequired[list[AcceptPendingResultRequirements]],
 })
 
 AddAssemblyResult = TypedDict('AddAssemblyResult', {
@@ -2361,6 +2501,238 @@ AddConfigurationResult = TypedDict('AddConfigurationResult', {
     'name': str,
 })
 
+AddConstraintResultRegenFailedFits = TypedDict('AddConstraintResultRegenFailedFits', {
+    'param': str,
+    'asked_mm': float,
+    'fits_mm': float | None,
+    'basis': str,
+    'fails_mm': NotRequired[float],
+    'element': NotRequired[str],
+    'stopped': NotRequired[bool],
+})
+
+AddConstraintResultRegenFailed = TypedDict('AddConstraintResultRegenFailed', {
+    'index': int,
+    'name': str,
+    'error': str,
+    'after_earlier_failure': NotRequired[bool],
+    'kernel_fault': NotRequired[bool],
+    'fits': NotRequired[AddConstraintResultRegenFailedFits],
+})
+
+AddConstraintResultRegenWarnings = TypedDict('AddConstraintResultRegenWarnings', {
+    'index': int,
+    'name': str,
+    'warning': str,
+    'face_appearance': NotRequired[str],
+})
+
+AddConstraintResultRegenOwners = TypedDict('AddConstraintResultRegenOwners', {
+    'owner': str,
+    'error': str,
+})
+
+AddConstraintResultRegenUnbuilt = TypedDict('AddConstraintResultRegenUnbuilt', {
+    'index': int,
+    'name': str,
+    'state': str,
+})
+
+AddConstraintResultRegenAssembliesFailed = TypedDict('AddConstraintResultRegenAssembliesFailed', {
+    'owner': str,
+    'id': int,
+    'error': str,
+})
+
+AddConstraintResultRegenAssemblies = TypedDict('AddConstraintResultRegenAssemblies', {
+    'assembly': str,
+    'failed': list[AddConstraintResultRegenAssembliesFailed],
+})
+
+AddConstraintResultRegen = TypedDict('AddConstraintResultRegen', {
+    'ok': bool,
+    'failed': list[AddConstraintResultRegenFailed],
+    'warnings': list[AddConstraintResultRegenWarnings],
+    'owners': NotRequired[list[AddConstraintResultRegenOwners]],
+    'unbuilt': NotRequired[list[AddConstraintResultRegenUnbuilt]],
+    'assemblies': NotRequired[list[AddConstraintResultRegenAssemblies]],
+    'executed': NotRequired[int],
+    'cached': NotRequired[int],
+})
+
+AddConstraintResultDigestBodiesMesh = TypedDict('AddConstraintResultDigestBodiesMesh', {
+    'triangles': int,
+    'closed': bool,
+})
+
+AddConstraintResultDigestBodies = TypedDict('AddConstraintResultDigestBodies', {
+    'name': str,
+    'created_by': int,
+    'volume_mm3': float,
+    'bbox_min': list[float],
+    'bbox_max': list[float],
+    'solids': int,
+    'mesh': NotRequired[AddConstraintResultDigestBodiesMesh],
+})
+
+AddConstraintResultDigestDelta = TypedDict('AddConstraintResultDigestDelta', {
+    'volume_mm3': float,
+    'added': list[str],
+    'removed': list[str],
+})
+
+AddConstraintResultDigest = TypedDict('AddConstraintResultDigest', {
+    'bodies': list[AddConstraintResultDigestBodies],
+    'delta': AddConstraintResultDigestDelta,
+})
+
+AddConstraintResultRequirementsBound = TypedDict('AddConstraintResultRequirementsBound', {
+    'kind': str,
+    'value': NotRequired[float | str],
+    'min': NotRequired[float | str],
+    'max': NotRequired[float | str],
+})
+
+AddConstraintResultRequirements = TypedDict('AddConstraintResultRequirements', {
+    'id': int,
+    'name': str,
+    'state': str,
+    'value': NotRequired[float],
+    'unit': NotRequired[str],
+    'bound': AddConstraintResultRequirementsBound,
+    'limit': NotRequired[float],
+    'limit_min': NotRequired[float],
+    'limit_max': NotRequired[float],
+    'note': NotRequired[str],
+    'finding': NotRequired[str],
+})
+
+AddConstraintResult = TypedDict('AddConstraintResult', {
+    'regen': AddConstraintResultRegen,
+    'digest': AddConstraintResultDigest,
+    'requirements': NotRequired[list[AddConstraintResultRequirements]],
+    'added': int,
+    'dof': int,
+    'measured': NotRequired[Any],
+    'replaced': NotRequired[int],
+})
+
+AddConstraintsResultRegenFailedFits = TypedDict('AddConstraintsResultRegenFailedFits', {
+    'param': str,
+    'asked_mm': float,
+    'fits_mm': float | None,
+    'basis': str,
+    'fails_mm': NotRequired[float],
+    'element': NotRequired[str],
+    'stopped': NotRequired[bool],
+})
+
+AddConstraintsResultRegenFailed = TypedDict('AddConstraintsResultRegenFailed', {
+    'index': int,
+    'name': str,
+    'error': str,
+    'after_earlier_failure': NotRequired[bool],
+    'kernel_fault': NotRequired[bool],
+    'fits': NotRequired[AddConstraintsResultRegenFailedFits],
+})
+
+AddConstraintsResultRegenWarnings = TypedDict('AddConstraintsResultRegenWarnings', {
+    'index': int,
+    'name': str,
+    'warning': str,
+    'face_appearance': NotRequired[str],
+})
+
+AddConstraintsResultRegenOwners = TypedDict('AddConstraintsResultRegenOwners', {
+    'owner': str,
+    'error': str,
+})
+
+AddConstraintsResultRegenUnbuilt = TypedDict('AddConstraintsResultRegenUnbuilt', {
+    'index': int,
+    'name': str,
+    'state': str,
+})
+
+AddConstraintsResultRegenAssembliesFailed = TypedDict('AddConstraintsResultRegenAssembliesFailed', {
+    'owner': str,
+    'id': int,
+    'error': str,
+})
+
+AddConstraintsResultRegenAssemblies = TypedDict('AddConstraintsResultRegenAssemblies', {
+    'assembly': str,
+    'failed': list[AddConstraintsResultRegenAssembliesFailed],
+})
+
+AddConstraintsResultRegen = TypedDict('AddConstraintsResultRegen', {
+    'ok': bool,
+    'failed': list[AddConstraintsResultRegenFailed],
+    'warnings': list[AddConstraintsResultRegenWarnings],
+    'owners': NotRequired[list[AddConstraintsResultRegenOwners]],
+    'unbuilt': NotRequired[list[AddConstraintsResultRegenUnbuilt]],
+    'assemblies': NotRequired[list[AddConstraintsResultRegenAssemblies]],
+    'executed': NotRequired[int],
+    'cached': NotRequired[int],
+})
+
+AddConstraintsResultDigestBodiesMesh = TypedDict('AddConstraintsResultDigestBodiesMesh', {
+    'triangles': int,
+    'closed': bool,
+})
+
+AddConstraintsResultDigestBodies = TypedDict('AddConstraintsResultDigestBodies', {
+    'name': str,
+    'created_by': int,
+    'volume_mm3': float,
+    'bbox_min': list[float],
+    'bbox_max': list[float],
+    'solids': int,
+    'mesh': NotRequired[AddConstraintsResultDigestBodiesMesh],
+})
+
+AddConstraintsResultDigestDelta = TypedDict('AddConstraintsResultDigestDelta', {
+    'volume_mm3': float,
+    'added': list[str],
+    'removed': list[str],
+})
+
+AddConstraintsResultDigest = TypedDict('AddConstraintsResultDigest', {
+    'bodies': list[AddConstraintsResultDigestBodies],
+    'delta': AddConstraintsResultDigestDelta,
+})
+
+AddConstraintsResultRequirementsBound = TypedDict('AddConstraintsResultRequirementsBound', {
+    'kind': str,
+    'value': NotRequired[float | str],
+    'min': NotRequired[float | str],
+    'max': NotRequired[float | str],
+})
+
+AddConstraintsResultRequirements = TypedDict('AddConstraintsResultRequirements', {
+    'id': int,
+    'name': str,
+    'state': str,
+    'value': NotRequired[float],
+    'unit': NotRequired[str],
+    'bound': AddConstraintsResultRequirementsBound,
+    'limit': NotRequired[float],
+    'limit_min': NotRequired[float],
+    'limit_max': NotRequired[float],
+    'note': NotRequired[str],
+    'finding': NotRequired[str],
+})
+
+AddConstraintsResult = TypedDict('AddConstraintsResult', {
+    'regen': AddConstraintsResultRegen,
+    'digest': AddConstraintsResultDigest,
+    'requirements': NotRequired[list[AddConstraintsResultRequirements]],
+    'added': int,
+    'dof': int,
+    'measured': NotRequired[Any],
+    'replaced': NotRequired[int],
+})
+
 AddExplodedViewResultRegenFailedFits = TypedDict('AddExplodedViewResultRegenFailedFits', {
     'param': str,
     'asked_mm': float,
@@ -2586,6 +2958,265 @@ AddFastenerResult = TypedDict('AddFastenerResult', {
     'requirements': NotRequired[list[AddFastenerResultRequirements]],
     'occurrence': int,
     'part': str,
+})
+
+AddFeatureResultRegenFailedFits = TypedDict('AddFeatureResultRegenFailedFits', {
+    'param': str,
+    'asked_mm': float,
+    'fits_mm': float | None,
+    'basis': str,
+    'fails_mm': NotRequired[float],
+    'element': NotRequired[str],
+    'stopped': NotRequired[bool],
+})
+
+AddFeatureResultRegenFailed = TypedDict('AddFeatureResultRegenFailed', {
+    'index': int,
+    'name': str,
+    'error': str,
+    'after_earlier_failure': NotRequired[bool],
+    'kernel_fault': NotRequired[bool],
+    'fits': NotRequired[AddFeatureResultRegenFailedFits],
+})
+
+AddFeatureResultRegenWarnings = TypedDict('AddFeatureResultRegenWarnings', {
+    'index': int,
+    'name': str,
+    'warning': str,
+    'face_appearance': NotRequired[str],
+})
+
+AddFeatureResultRegenOwners = TypedDict('AddFeatureResultRegenOwners', {
+    'owner': str,
+    'error': str,
+})
+
+AddFeatureResultRegenUnbuilt = TypedDict('AddFeatureResultRegenUnbuilt', {
+    'index': int,
+    'name': str,
+    'state': str,
+})
+
+AddFeatureResultRegenAssembliesFailed = TypedDict('AddFeatureResultRegenAssembliesFailed', {
+    'owner': str,
+    'id': int,
+    'error': str,
+})
+
+AddFeatureResultRegenAssemblies = TypedDict('AddFeatureResultRegenAssemblies', {
+    'assembly': str,
+    'failed': list[AddFeatureResultRegenAssembliesFailed],
+})
+
+AddFeatureResultRegen = TypedDict('AddFeatureResultRegen', {
+    'ok': bool,
+    'failed': list[AddFeatureResultRegenFailed],
+    'warnings': list[AddFeatureResultRegenWarnings],
+    'owners': NotRequired[list[AddFeatureResultRegenOwners]],
+    'unbuilt': NotRequired[list[AddFeatureResultRegenUnbuilt]],
+    'assemblies': NotRequired[list[AddFeatureResultRegenAssemblies]],
+    'executed': NotRequired[int],
+    'cached': NotRequired[int],
+})
+
+AddFeatureResultDigestBodiesMesh = TypedDict('AddFeatureResultDigestBodiesMesh', {
+    'triangles': int,
+    'closed': bool,
+})
+
+AddFeatureResultDigestBodies = TypedDict('AddFeatureResultDigestBodies', {
+    'name': str,
+    'created_by': int,
+    'volume_mm3': float,
+    'bbox_min': list[float],
+    'bbox_max': list[float],
+    'solids': int,
+    'mesh': NotRequired[AddFeatureResultDigestBodiesMesh],
+})
+
+AddFeatureResultDigestDelta = TypedDict('AddFeatureResultDigestDelta', {
+    'volume_mm3': float,
+    'added': list[str],
+    'removed': list[str],
+})
+
+AddFeatureResultDigest = TypedDict('AddFeatureResultDigest', {
+    'bodies': list[AddFeatureResultDigestBodies],
+    'delta': AddFeatureResultDigestDelta,
+})
+
+AddFeatureResultRequirementsBound = TypedDict('AddFeatureResultRequirementsBound', {
+    'kind': str,
+    'value': NotRequired[float | str],
+    'min': NotRequired[float | str],
+    'max': NotRequired[float | str],
+})
+
+AddFeatureResultRequirements = TypedDict('AddFeatureResultRequirements', {
+    'id': int,
+    'name': str,
+    'state': str,
+    'value': NotRequired[float],
+    'unit': NotRequired[str],
+    'bound': AddFeatureResultRequirementsBound,
+    'limit': NotRequired[float],
+    'limit_min': NotRequired[float],
+    'limit_max': NotRequired[float],
+    'note': NotRequired[str],
+    'finding': NotRequired[str],
+})
+
+AddFeatureResultRevision = TypedDict('AddFeatureResultRevision', {
+    'instance': int,
+    'part_id': int,
+    'session': str,
+    'version': int,
+})
+
+AddFeatureResultFeatures = TypedDict('AddFeatureResultFeatures', {
+    'id': int,
+    'type': str,
+    'name': str,
+})
+
+AddFeatureResultFollowed = TypedDict('AddFeatureResultFollowed', {
+    'feature_id': int,
+    'from': str,
+    'to': str,
+})
+
+AddFeatureResultUpAxis = TypedDict('AddFeatureResultUpAxis', {
+    'requested': str,
+    'applied': str,
+    'turn_deg': float,
+    'because': str,
+    'system': str,
+})
+
+AddFeatureResultPlacement = TypedDict('AddFeatureResultPlacement', {
+    'translate_mm': list[float],
+    'rotate_deg': list[float],
+})
+
+AddFeatureResultRecognitionBodiesCylinders = TypedDict('AddFeatureResultRecognitionBodiesCylinders', {
+    'centre_mm': list[float],
+    'sides': int,
+    'sagitta_mm': float,
+    'radius_mm': NotRequired[float],
+    'major_radius_mm': NotRequired[float],
+    'minor_radius_mm': NotRequired[float],
+    'axis': NotRequired[list[float]],
+    'half_angle_deg': NotRequired[float],
+})
+
+AddFeatureResultRecognitionBodiesCones = TypedDict('AddFeatureResultRecognitionBodiesCones', {
+    'centre_mm': list[float],
+    'sides': int,
+    'sagitta_mm': float,
+    'radius_mm': NotRequired[float],
+    'major_radius_mm': NotRequired[float],
+    'minor_radius_mm': NotRequired[float],
+    'axis': NotRequired[list[float]],
+    'half_angle_deg': NotRequired[float],
+})
+
+AddFeatureResultRecognitionBodiesSpheres = TypedDict('AddFeatureResultRecognitionBodiesSpheres', {
+    'centre_mm': list[float],
+    'sides': int,
+    'sagitta_mm': float,
+    'radius_mm': NotRequired[float],
+    'major_radius_mm': NotRequired[float],
+    'minor_radius_mm': NotRequired[float],
+    'axis': NotRequired[list[float]],
+    'half_angle_deg': NotRequired[float],
+})
+
+AddFeatureResultRecognitionBodiesTori = TypedDict('AddFeatureResultRecognitionBodiesTori', {
+    'centre_mm': list[float],
+    'sides': int,
+    'sagitta_mm': float,
+    'radius_mm': NotRequired[float],
+    'major_radius_mm': NotRequired[float],
+    'minor_radius_mm': NotRequired[float],
+    'axis': NotRequired[list[float]],
+    'half_angle_deg': NotRequired[float],
+})
+
+AddFeatureResultRecognitionBodiesPolygonal = TypedDict('AddFeatureResultRecognitionBodiesPolygonal', {
+    'sides': int,
+    'circumradius_mm': float,
+    'centre_mm': list[float],
+    'axis': list[float],
+})
+
+AddFeatureResultRecognitionBodies = TypedDict('AddFeatureResultRecognitionBodies', {
+    'body': str,
+    'summary': str,
+    'triangles': int,
+    'planes': int,
+    'facets_left': int,
+    'tolerance_mm': float,
+    'demoted': NotRequired[int],
+    'fell_back': NotRequired[str],
+    'cylinders': list[AddFeatureResultRecognitionBodiesCylinders],
+    'cones': list[AddFeatureResultRecognitionBodiesCones],
+    'spheres': list[AddFeatureResultRecognitionBodiesSpheres],
+    'tori': list[AddFeatureResultRecognitionBodiesTori],
+    'polygonal': list[AddFeatureResultRecognitionBodiesPolygonal],
+})
+
+AddFeatureResultRecognition = TypedDict('AddFeatureResultRecognition', {
+    'representation': str,
+    'min_sides': NotRequired[int],
+    'bodies': NotRequired[list[AddFeatureResultRecognitionBodies]],
+})
+
+AddFeatureResultPrint = TypedDict('AddFeatureResultPrint', {
+    'allowance_mm': float,
+    'confirm': str,
+    'designation': str,
+    'failed': NotRequired[str],
+    'feature_id': int,
+    'known': bool,
+    'model_face': NotRequired[float],
+    'model_major': NotRequired[float],
+    'modeled': bool,
+    'modelled_major': float,
+    'name': str,
+    'notes': list[str],
+    'pitch': float,
+    'prints_major': float,
+    'sentence': str,
+    'side': str,
+    'want_major': NotRequired[float],
+})
+
+AddFeatureResultReduced = TypedDict('AddFeatureResultReduced', {
+    'param': str,
+    'asked_mm': float,
+    'built_mm': float,
+    'basis': str,
+})
+
+AddFeatureResult = TypedDict('AddFeatureResult', {
+    'regen': AddFeatureResultRegen,
+    'digest': AddFeatureResultDigest,
+    'requirements': NotRequired[list[AddFeatureResultRequirements]],
+    'revision': NotRequired[AddFeatureResultRevision],
+    'index': int,
+    'id': int,
+    'ids': NotRequired[list[int]],
+    'features': NotRequired[list[AddFeatureResultFeatures]],
+    'followed': NotRequired[list[AddFeatureResultFollowed]],
+    'entity_ids': NotRequired[list[int]],
+    'recentred_by': NotRequired[list[float]],
+    'up_axis': NotRequired[AddFeatureResultUpAxis],
+    'placement': NotRequired[AddFeatureResultPlacement],
+    'scale': NotRequired[float],
+    'recognition': NotRequired[AddFeatureResultRecognition],
+    'report': NotRequired[dict[str, Any]],
+    'print': NotRequired[AddFeatureResultPrint],
+    'reduced': NotRequired[AddFeatureResultReduced],
 })
 
 AddHarnessViewResult = TypedDict('AddHarnessViewResult', {
@@ -3041,6 +3672,125 @@ AddPartResult = TypedDict('AddPartResult', {
     'index': int,
     'name': str,
     'id': int,
+})
+
+AddReferenceImageResultRegenFailedFits = TypedDict('AddReferenceImageResultRegenFailedFits', {
+    'param': str,
+    'asked_mm': float,
+    'fits_mm': float | None,
+    'basis': str,
+    'fails_mm': NotRequired[float],
+    'element': NotRequired[str],
+    'stopped': NotRequired[bool],
+})
+
+AddReferenceImageResultRegenFailed = TypedDict('AddReferenceImageResultRegenFailed', {
+    'index': int,
+    'name': str,
+    'error': str,
+    'after_earlier_failure': NotRequired[bool],
+    'kernel_fault': NotRequired[bool],
+    'fits': NotRequired[AddReferenceImageResultRegenFailedFits],
+})
+
+AddReferenceImageResultRegenWarnings = TypedDict('AddReferenceImageResultRegenWarnings', {
+    'index': int,
+    'name': str,
+    'warning': str,
+    'face_appearance': NotRequired[str],
+})
+
+AddReferenceImageResultRegenOwners = TypedDict('AddReferenceImageResultRegenOwners', {
+    'owner': str,
+    'error': str,
+})
+
+AddReferenceImageResultRegenUnbuilt = TypedDict('AddReferenceImageResultRegenUnbuilt', {
+    'index': int,
+    'name': str,
+    'state': str,
+})
+
+AddReferenceImageResultRegenAssembliesFailed = TypedDict('AddReferenceImageResultRegenAssembliesFailed', {
+    'owner': str,
+    'id': int,
+    'error': str,
+})
+
+AddReferenceImageResultRegenAssemblies = TypedDict('AddReferenceImageResultRegenAssemblies', {
+    'assembly': str,
+    'failed': list[AddReferenceImageResultRegenAssembliesFailed],
+})
+
+AddReferenceImageResultRegen = TypedDict('AddReferenceImageResultRegen', {
+    'ok': bool,
+    'failed': list[AddReferenceImageResultRegenFailed],
+    'warnings': list[AddReferenceImageResultRegenWarnings],
+    'owners': NotRequired[list[AddReferenceImageResultRegenOwners]],
+    'unbuilt': NotRequired[list[AddReferenceImageResultRegenUnbuilt]],
+    'assemblies': NotRequired[list[AddReferenceImageResultRegenAssemblies]],
+    'executed': NotRequired[int],
+    'cached': NotRequired[int],
+})
+
+AddReferenceImageResultDigestBodiesMesh = TypedDict('AddReferenceImageResultDigestBodiesMesh', {
+    'triangles': int,
+    'closed': bool,
+})
+
+AddReferenceImageResultDigestBodies = TypedDict('AddReferenceImageResultDigestBodies', {
+    'name': str,
+    'created_by': int,
+    'volume_mm3': float,
+    'bbox_min': list[float],
+    'bbox_max': list[float],
+    'solids': int,
+    'mesh': NotRequired[AddReferenceImageResultDigestBodiesMesh],
+})
+
+AddReferenceImageResultDigestDelta = TypedDict('AddReferenceImageResultDigestDelta', {
+    'volume_mm3': float,
+    'added': list[str],
+    'removed': list[str],
+})
+
+AddReferenceImageResultDigest = TypedDict('AddReferenceImageResultDigest', {
+    'bodies': list[AddReferenceImageResultDigestBodies],
+    'delta': AddReferenceImageResultDigestDelta,
+})
+
+AddReferenceImageResultRequirementsBound = TypedDict('AddReferenceImageResultRequirementsBound', {
+    'kind': str,
+    'value': NotRequired[float | str],
+    'min': NotRequired[float | str],
+    'max': NotRequired[float | str],
+})
+
+AddReferenceImageResultRequirements = TypedDict('AddReferenceImageResultRequirements', {
+    'id': int,
+    'name': str,
+    'state': str,
+    'value': NotRequired[float],
+    'unit': NotRequired[str],
+    'bound': AddReferenceImageResultRequirementsBound,
+    'limit': NotRequired[float],
+    'limit_min': NotRequired[float],
+    'limit_max': NotRequired[float],
+    'note': NotRequired[str],
+    'finding': NotRequired[str],
+})
+
+AddReferenceImageResult = TypedDict('AddReferenceImageResult', {
+    'regen': AddReferenceImageResultRegen,
+    'digest': AddReferenceImageResultDigest,
+    'requirements': NotRequired[list[AddReferenceImageResultRequirements]],
+    'image_id': NotRequired[int],
+    'width_px': NotRequired[int],
+    'height_px': NotRequired[int],
+    'asset': NotRequired[str],
+    'at': NotRequired[list[float]],
+    'origin': NotRequired[list[float]],
+    'ok': NotRequired[bool],
 })
 
 AddRelationResultTerms = TypedDict('AddRelationResultTerms', {
@@ -3544,6 +4294,135 @@ AddSphericalBearingResult = TypedDict('AddSphericalBearingResult', {
     'part': str,
 })
 
+AlignImportResultRegenFailedFits = TypedDict('AlignImportResultRegenFailedFits', {
+    'param': str,
+    'asked_mm': float,
+    'fits_mm': float | None,
+    'basis': str,
+    'fails_mm': NotRequired[float],
+    'element': NotRequired[str],
+    'stopped': NotRequired[bool],
+})
+
+AlignImportResultRegenFailed = TypedDict('AlignImportResultRegenFailed', {
+    'index': int,
+    'name': str,
+    'error': str,
+    'after_earlier_failure': NotRequired[bool],
+    'kernel_fault': NotRequired[bool],
+    'fits': NotRequired[AlignImportResultRegenFailedFits],
+})
+
+AlignImportResultRegenWarnings = TypedDict('AlignImportResultRegenWarnings', {
+    'index': int,
+    'name': str,
+    'warning': str,
+    'face_appearance': NotRequired[str],
+})
+
+AlignImportResultRegenOwners = TypedDict('AlignImportResultRegenOwners', {
+    'owner': str,
+    'error': str,
+})
+
+AlignImportResultRegenUnbuilt = TypedDict('AlignImportResultRegenUnbuilt', {
+    'index': int,
+    'name': str,
+    'state': str,
+})
+
+AlignImportResultRegenAssembliesFailed = TypedDict('AlignImportResultRegenAssembliesFailed', {
+    'owner': str,
+    'id': int,
+    'error': str,
+})
+
+AlignImportResultRegenAssemblies = TypedDict('AlignImportResultRegenAssemblies', {
+    'assembly': str,
+    'failed': list[AlignImportResultRegenAssembliesFailed],
+})
+
+AlignImportResultRegen = TypedDict('AlignImportResultRegen', {
+    'ok': bool,
+    'failed': list[AlignImportResultRegenFailed],
+    'warnings': list[AlignImportResultRegenWarnings],
+    'owners': NotRequired[list[AlignImportResultRegenOwners]],
+    'unbuilt': NotRequired[list[AlignImportResultRegenUnbuilt]],
+    'assemblies': NotRequired[list[AlignImportResultRegenAssemblies]],
+    'executed': NotRequired[int],
+    'cached': NotRequired[int],
+})
+
+AlignImportResultDigestBodiesMesh = TypedDict('AlignImportResultDigestBodiesMesh', {
+    'triangles': int,
+    'closed': bool,
+})
+
+AlignImportResultDigestBodies = TypedDict('AlignImportResultDigestBodies', {
+    'name': str,
+    'created_by': int,
+    'volume_mm3': float,
+    'bbox_min': list[float],
+    'bbox_max': list[float],
+    'solids': int,
+    'mesh': NotRequired[AlignImportResultDigestBodiesMesh],
+})
+
+AlignImportResultDigestDelta = TypedDict('AlignImportResultDigestDelta', {
+    'volume_mm3': float,
+    'added': list[str],
+    'removed': list[str],
+})
+
+AlignImportResultDigest = TypedDict('AlignImportResultDigest', {
+    'bodies': list[AlignImportResultDigestBodies],
+    'delta': AlignImportResultDigestDelta,
+})
+
+AlignImportResultRequirementsBound = TypedDict('AlignImportResultRequirementsBound', {
+    'kind': str,
+    'value': NotRequired[float | str],
+    'min': NotRequired[float | str],
+    'max': NotRequired[float | str],
+})
+
+AlignImportResultRequirements = TypedDict('AlignImportResultRequirements', {
+    'id': int,
+    'name': str,
+    'state': str,
+    'value': NotRequired[float],
+    'unit': NotRequired[str],
+    'bound': AlignImportResultRequirementsBound,
+    'limit': NotRequired[float],
+    'limit_min': NotRequired[float],
+    'limit_max': NotRequired[float],
+    'note': NotRequired[str],
+    'finding': NotRequired[str],
+})
+
+AlignImportResultPlacement = TypedDict('AlignImportResultPlacement', {
+    'translate_mm': list[float],
+    'rotate_deg': list[float],
+})
+
+AlignImportResult = TypedDict('AlignImportResult', {
+    'regen': AlignImportResultRegen,
+    'digest': AlignImportResultDigest,
+    'requirements': NotRequired[list[AlignImportResultRequirements]],
+    'feature_id': int,
+    'mode': str,
+    'point_mm': NotRequired[Any],
+    'points_mm': NotRequired[Any],
+    'onto': NotRequired[Any],
+    'pairs_mm': NotRequired[Any],
+    'region': NotRequired[Any],
+    'distance_mm': NotRequired[float],
+    'tolerance_mm': NotRequired[float],
+    'placement': AlignImportResultPlacement,
+    'scale': float,
+    'fit': dict[str, Any],
+})
+
 AutoExplodeResultSteps = TypedDict('AutoExplodeResultSteps', {
     'occurrence': int,
     'offset': list[float],
@@ -3879,9 +4758,131 @@ BuildFeatureResult = TypedDict('BuildFeatureResult', {
     'regen': BuildFeatureResultRegen,
 })
 
+CalibrateReferenceImageResultRegenFailedFits = TypedDict('CalibrateReferenceImageResultRegenFailedFits', {
+    'param': str,
+    'asked_mm': float,
+    'fits_mm': float | None,
+    'basis': str,
+    'fails_mm': NotRequired[float],
+    'element': NotRequired[str],
+    'stopped': NotRequired[bool],
+})
+
+CalibrateReferenceImageResultRegenFailed = TypedDict('CalibrateReferenceImageResultRegenFailed', {
+    'index': int,
+    'name': str,
+    'error': str,
+    'after_earlier_failure': NotRequired[bool],
+    'kernel_fault': NotRequired[bool],
+    'fits': NotRequired[CalibrateReferenceImageResultRegenFailedFits],
+})
+
+CalibrateReferenceImageResultRegenWarnings = TypedDict('CalibrateReferenceImageResultRegenWarnings', {
+    'index': int,
+    'name': str,
+    'warning': str,
+    'face_appearance': NotRequired[str],
+})
+
+CalibrateReferenceImageResultRegenOwners = TypedDict('CalibrateReferenceImageResultRegenOwners', {
+    'owner': str,
+    'error': str,
+})
+
+CalibrateReferenceImageResultRegenUnbuilt = TypedDict('CalibrateReferenceImageResultRegenUnbuilt', {
+    'index': int,
+    'name': str,
+    'state': str,
+})
+
+CalibrateReferenceImageResultRegenAssembliesFailed = TypedDict('CalibrateReferenceImageResultRegenAssembliesFailed', {
+    'owner': str,
+    'id': int,
+    'error': str,
+})
+
+CalibrateReferenceImageResultRegenAssemblies = TypedDict('CalibrateReferenceImageResultRegenAssemblies', {
+    'assembly': str,
+    'failed': list[CalibrateReferenceImageResultRegenAssembliesFailed],
+})
+
+CalibrateReferenceImageResultRegen = TypedDict('CalibrateReferenceImageResultRegen', {
+    'ok': bool,
+    'failed': list[CalibrateReferenceImageResultRegenFailed],
+    'warnings': list[CalibrateReferenceImageResultRegenWarnings],
+    'owners': NotRequired[list[CalibrateReferenceImageResultRegenOwners]],
+    'unbuilt': NotRequired[list[CalibrateReferenceImageResultRegenUnbuilt]],
+    'assemblies': NotRequired[list[CalibrateReferenceImageResultRegenAssemblies]],
+    'executed': NotRequired[int],
+    'cached': NotRequired[int],
+})
+
+CalibrateReferenceImageResultDigestBodiesMesh = TypedDict('CalibrateReferenceImageResultDigestBodiesMesh', {
+    'triangles': int,
+    'closed': bool,
+})
+
+CalibrateReferenceImageResultDigestBodies = TypedDict('CalibrateReferenceImageResultDigestBodies', {
+    'name': str,
+    'created_by': int,
+    'volume_mm3': float,
+    'bbox_min': list[float],
+    'bbox_max': list[float],
+    'solids': int,
+    'mesh': NotRequired[CalibrateReferenceImageResultDigestBodiesMesh],
+})
+
+CalibrateReferenceImageResultDigestDelta = TypedDict('CalibrateReferenceImageResultDigestDelta', {
+    'volume_mm3': float,
+    'added': list[str],
+    'removed': list[str],
+})
+
+CalibrateReferenceImageResultDigest = TypedDict('CalibrateReferenceImageResultDigest', {
+    'bodies': list[CalibrateReferenceImageResultDigestBodies],
+    'delta': CalibrateReferenceImageResultDigestDelta,
+})
+
+CalibrateReferenceImageResultRequirementsBound = TypedDict('CalibrateReferenceImageResultRequirementsBound', {
+    'kind': str,
+    'value': NotRequired[float | str],
+    'min': NotRequired[float | str],
+    'max': NotRequired[float | str],
+})
+
+CalibrateReferenceImageResultRequirements = TypedDict('CalibrateReferenceImageResultRequirements', {
+    'id': int,
+    'name': str,
+    'state': str,
+    'value': NotRequired[float],
+    'unit': NotRequired[str],
+    'bound': CalibrateReferenceImageResultRequirementsBound,
+    'limit': NotRequired[float],
+    'limit_min': NotRequired[float],
+    'limit_max': NotRequired[float],
+    'note': NotRequired[str],
+    'finding': NotRequired[str],
+})
+
+CalibrateReferenceImageResult = TypedDict('CalibrateReferenceImageResult', {
+    'regen': CalibrateReferenceImageResultRegen,
+    'digest': CalibrateReferenceImageResultDigest,
+    'requirements': NotRequired[list[CalibrateReferenceImageResultRequirements]],
+    'image_id': NotRequired[int],
+    'width_px': NotRequired[int],
+    'height_px': NotRequired[int],
+    'asset': NotRequired[str],
+    'at': NotRequired[list[float]],
+    'origin': NotRequired[list[float]],
+    'ok': NotRequired[bool],
+})
+
 CancelBackgroundJobResult = TypedDict('CancelBackgroundJobResult', {
     'asked': int,
     'cancellable': bool,
+})
+
+CancelPendingResult = TypedDict('CancelPendingResult', {
 })
 
 CheckAssemblySequenceResultStepsPose = TypedDict('CheckAssemblySequenceResultStepsPose', {
@@ -6211,6 +7212,239 @@ DebugReturnsResult = TypedDict('DebugReturnsResult', {
     'declared': bool,
 })
 
+DeleteEntityResultRegenFailedFits = TypedDict('DeleteEntityResultRegenFailedFits', {
+    'param': str,
+    'asked_mm': float,
+    'fits_mm': float | None,
+    'basis': str,
+    'fails_mm': NotRequired[float],
+    'element': NotRequired[str],
+    'stopped': NotRequired[bool],
+})
+
+DeleteEntityResultRegenFailed = TypedDict('DeleteEntityResultRegenFailed', {
+    'index': int,
+    'name': str,
+    'error': str,
+    'after_earlier_failure': NotRequired[bool],
+    'kernel_fault': NotRequired[bool],
+    'fits': NotRequired[DeleteEntityResultRegenFailedFits],
+})
+
+DeleteEntityResultRegenWarnings = TypedDict('DeleteEntityResultRegenWarnings', {
+    'index': int,
+    'name': str,
+    'warning': str,
+    'face_appearance': NotRequired[str],
+})
+
+DeleteEntityResultRegenOwners = TypedDict('DeleteEntityResultRegenOwners', {
+    'owner': str,
+    'error': str,
+})
+
+DeleteEntityResultRegenUnbuilt = TypedDict('DeleteEntityResultRegenUnbuilt', {
+    'index': int,
+    'name': str,
+    'state': str,
+})
+
+DeleteEntityResultRegenAssembliesFailed = TypedDict('DeleteEntityResultRegenAssembliesFailed', {
+    'owner': str,
+    'id': int,
+    'error': str,
+})
+
+DeleteEntityResultRegenAssemblies = TypedDict('DeleteEntityResultRegenAssemblies', {
+    'assembly': str,
+    'failed': list[DeleteEntityResultRegenAssembliesFailed],
+})
+
+DeleteEntityResultRegen = TypedDict('DeleteEntityResultRegen', {
+    'ok': bool,
+    'failed': list[DeleteEntityResultRegenFailed],
+    'warnings': list[DeleteEntityResultRegenWarnings],
+    'owners': NotRequired[list[DeleteEntityResultRegenOwners]],
+    'unbuilt': NotRequired[list[DeleteEntityResultRegenUnbuilt]],
+    'assemblies': NotRequired[list[DeleteEntityResultRegenAssemblies]],
+    'executed': NotRequired[int],
+    'cached': NotRequired[int],
+})
+
+DeleteEntityResultDigestBodiesMesh = TypedDict('DeleteEntityResultDigestBodiesMesh', {
+    'triangles': int,
+    'closed': bool,
+})
+
+DeleteEntityResultDigestBodies = TypedDict('DeleteEntityResultDigestBodies', {
+    'name': str,
+    'created_by': int,
+    'volume_mm3': float,
+    'bbox_min': list[float],
+    'bbox_max': list[float],
+    'solids': int,
+    'mesh': NotRequired[DeleteEntityResultDigestBodiesMesh],
+})
+
+DeleteEntityResultDigestDelta = TypedDict('DeleteEntityResultDigestDelta', {
+    'volume_mm3': float,
+    'added': list[str],
+    'removed': list[str],
+})
+
+DeleteEntityResultDigest = TypedDict('DeleteEntityResultDigest', {
+    'bodies': list[DeleteEntityResultDigestBodies],
+    'delta': DeleteEntityResultDigestDelta,
+})
+
+DeleteEntityResultRequirementsBound = TypedDict('DeleteEntityResultRequirementsBound', {
+    'kind': str,
+    'value': NotRequired[float | str],
+    'min': NotRequired[float | str],
+    'max': NotRequired[float | str],
+})
+
+DeleteEntityResultRequirements = TypedDict('DeleteEntityResultRequirements', {
+    'id': int,
+    'name': str,
+    'state': str,
+    'value': NotRequired[float],
+    'unit': NotRequired[str],
+    'bound': DeleteEntityResultRequirementsBound,
+    'limit': NotRequired[float],
+    'limit_min': NotRequired[float],
+    'limit_max': NotRequired[float],
+    'note': NotRequired[str],
+    'finding': NotRequired[str],
+})
+
+DeleteEntityResult = TypedDict('DeleteEntityResult', {
+    'regen': DeleteEntityResultRegen,
+    'digest': DeleteEntityResultDigest,
+    'requirements': NotRequired[list[DeleteEntityResultRequirements]],
+    'dropped_constraints': int,
+})
+
+DeleteFeatureResultRegenFailedFits = TypedDict('DeleteFeatureResultRegenFailedFits', {
+    'param': str,
+    'asked_mm': float,
+    'fits_mm': float | None,
+    'basis': str,
+    'fails_mm': NotRequired[float],
+    'element': NotRequired[str],
+    'stopped': NotRequired[bool],
+})
+
+DeleteFeatureResultRegenFailed = TypedDict('DeleteFeatureResultRegenFailed', {
+    'index': int,
+    'name': str,
+    'error': str,
+    'after_earlier_failure': NotRequired[bool],
+    'kernel_fault': NotRequired[bool],
+    'fits': NotRequired[DeleteFeatureResultRegenFailedFits],
+})
+
+DeleteFeatureResultRegenWarnings = TypedDict('DeleteFeatureResultRegenWarnings', {
+    'index': int,
+    'name': str,
+    'warning': str,
+    'face_appearance': NotRequired[str],
+})
+
+DeleteFeatureResultRegenOwners = TypedDict('DeleteFeatureResultRegenOwners', {
+    'owner': str,
+    'error': str,
+})
+
+DeleteFeatureResultRegenUnbuilt = TypedDict('DeleteFeatureResultRegenUnbuilt', {
+    'index': int,
+    'name': str,
+    'state': str,
+})
+
+DeleteFeatureResultRegenAssembliesFailed = TypedDict('DeleteFeatureResultRegenAssembliesFailed', {
+    'owner': str,
+    'id': int,
+    'error': str,
+})
+
+DeleteFeatureResultRegenAssemblies = TypedDict('DeleteFeatureResultRegenAssemblies', {
+    'assembly': str,
+    'failed': list[DeleteFeatureResultRegenAssembliesFailed],
+})
+
+DeleteFeatureResultRegen = TypedDict('DeleteFeatureResultRegen', {
+    'ok': bool,
+    'failed': list[DeleteFeatureResultRegenFailed],
+    'warnings': list[DeleteFeatureResultRegenWarnings],
+    'owners': NotRequired[list[DeleteFeatureResultRegenOwners]],
+    'unbuilt': NotRequired[list[DeleteFeatureResultRegenUnbuilt]],
+    'assemblies': NotRequired[list[DeleteFeatureResultRegenAssemblies]],
+    'executed': NotRequired[int],
+    'cached': NotRequired[int],
+})
+
+DeleteFeatureResultDigestBodiesMesh = TypedDict('DeleteFeatureResultDigestBodiesMesh', {
+    'triangles': int,
+    'closed': bool,
+})
+
+DeleteFeatureResultDigestBodies = TypedDict('DeleteFeatureResultDigestBodies', {
+    'name': str,
+    'created_by': int,
+    'volume_mm3': float,
+    'bbox_min': list[float],
+    'bbox_max': list[float],
+    'solids': int,
+    'mesh': NotRequired[DeleteFeatureResultDigestBodiesMesh],
+})
+
+DeleteFeatureResultDigestDelta = TypedDict('DeleteFeatureResultDigestDelta', {
+    'volume_mm3': float,
+    'added': list[str],
+    'removed': list[str],
+})
+
+DeleteFeatureResultDigest = TypedDict('DeleteFeatureResultDigest', {
+    'bodies': list[DeleteFeatureResultDigestBodies],
+    'delta': DeleteFeatureResultDigestDelta,
+})
+
+DeleteFeatureResultRequirementsBound = TypedDict('DeleteFeatureResultRequirementsBound', {
+    'kind': str,
+    'value': NotRequired[float | str],
+    'min': NotRequired[float | str],
+    'max': NotRequired[float | str],
+})
+
+DeleteFeatureResultRequirements = TypedDict('DeleteFeatureResultRequirements', {
+    'id': int,
+    'name': str,
+    'state': str,
+    'value': NotRequired[float],
+    'unit': NotRequired[str],
+    'bound': DeleteFeatureResultRequirementsBound,
+    'limit': NotRequired[float],
+    'limit_min': NotRequired[float],
+    'limit_max': NotRequired[float],
+    'note': NotRequired[str],
+    'finding': NotRequired[str],
+})
+
+DeleteFeatureResultRevision = TypedDict('DeleteFeatureResultRevision', {
+    'instance': int,
+    'part_id': int,
+    'session': str,
+    'version': int,
+})
+
+DeleteFeatureResult = TypedDict('DeleteFeatureResult', {
+    'regen': DeleteFeatureResultRegen,
+    'digest': DeleteFeatureResultDigest,
+    'requirements': NotRequired[list[DeleteFeatureResultRequirements]],
+    'revision': NotRequired[DeleteFeatureResultRevision],
+})
+
 DeletePartResultRegenFailedFits = TypedDict('DeletePartResultRegenFailedFits', {
     'param': str,
     'asked_mm': float,
@@ -6322,6 +7556,125 @@ DeletePartResult = TypedDict('DeletePartResult', {
     'digest': NotRequired[DeletePartResultDigest],
     'requirements': NotRequired[list[DeletePartResultRequirements]],
     'active': int,
+})
+
+DeleteReferenceImageResultRegenFailedFits = TypedDict('DeleteReferenceImageResultRegenFailedFits', {
+    'param': str,
+    'asked_mm': float,
+    'fits_mm': float | None,
+    'basis': str,
+    'fails_mm': NotRequired[float],
+    'element': NotRequired[str],
+    'stopped': NotRequired[bool],
+})
+
+DeleteReferenceImageResultRegenFailed = TypedDict('DeleteReferenceImageResultRegenFailed', {
+    'index': int,
+    'name': str,
+    'error': str,
+    'after_earlier_failure': NotRequired[bool],
+    'kernel_fault': NotRequired[bool],
+    'fits': NotRequired[DeleteReferenceImageResultRegenFailedFits],
+})
+
+DeleteReferenceImageResultRegenWarnings = TypedDict('DeleteReferenceImageResultRegenWarnings', {
+    'index': int,
+    'name': str,
+    'warning': str,
+    'face_appearance': NotRequired[str],
+})
+
+DeleteReferenceImageResultRegenOwners = TypedDict('DeleteReferenceImageResultRegenOwners', {
+    'owner': str,
+    'error': str,
+})
+
+DeleteReferenceImageResultRegenUnbuilt = TypedDict('DeleteReferenceImageResultRegenUnbuilt', {
+    'index': int,
+    'name': str,
+    'state': str,
+})
+
+DeleteReferenceImageResultRegenAssembliesFailed = TypedDict('DeleteReferenceImageResultRegenAssembliesFailed', {
+    'owner': str,
+    'id': int,
+    'error': str,
+})
+
+DeleteReferenceImageResultRegenAssemblies = TypedDict('DeleteReferenceImageResultRegenAssemblies', {
+    'assembly': str,
+    'failed': list[DeleteReferenceImageResultRegenAssembliesFailed],
+})
+
+DeleteReferenceImageResultRegen = TypedDict('DeleteReferenceImageResultRegen', {
+    'ok': bool,
+    'failed': list[DeleteReferenceImageResultRegenFailed],
+    'warnings': list[DeleteReferenceImageResultRegenWarnings],
+    'owners': NotRequired[list[DeleteReferenceImageResultRegenOwners]],
+    'unbuilt': NotRequired[list[DeleteReferenceImageResultRegenUnbuilt]],
+    'assemblies': NotRequired[list[DeleteReferenceImageResultRegenAssemblies]],
+    'executed': NotRequired[int],
+    'cached': NotRequired[int],
+})
+
+DeleteReferenceImageResultDigestBodiesMesh = TypedDict('DeleteReferenceImageResultDigestBodiesMesh', {
+    'triangles': int,
+    'closed': bool,
+})
+
+DeleteReferenceImageResultDigestBodies = TypedDict('DeleteReferenceImageResultDigestBodies', {
+    'name': str,
+    'created_by': int,
+    'volume_mm3': float,
+    'bbox_min': list[float],
+    'bbox_max': list[float],
+    'solids': int,
+    'mesh': NotRequired[DeleteReferenceImageResultDigestBodiesMesh],
+})
+
+DeleteReferenceImageResultDigestDelta = TypedDict('DeleteReferenceImageResultDigestDelta', {
+    'volume_mm3': float,
+    'added': list[str],
+    'removed': list[str],
+})
+
+DeleteReferenceImageResultDigest = TypedDict('DeleteReferenceImageResultDigest', {
+    'bodies': list[DeleteReferenceImageResultDigestBodies],
+    'delta': DeleteReferenceImageResultDigestDelta,
+})
+
+DeleteReferenceImageResultRequirementsBound = TypedDict('DeleteReferenceImageResultRequirementsBound', {
+    'kind': str,
+    'value': NotRequired[float | str],
+    'min': NotRequired[float | str],
+    'max': NotRequired[float | str],
+})
+
+DeleteReferenceImageResultRequirements = TypedDict('DeleteReferenceImageResultRequirements', {
+    'id': int,
+    'name': str,
+    'state': str,
+    'value': NotRequired[float],
+    'unit': NotRequired[str],
+    'bound': DeleteReferenceImageResultRequirementsBound,
+    'limit': NotRequired[float],
+    'limit_min': NotRequired[float],
+    'limit_max': NotRequired[float],
+    'note': NotRequired[str],
+    'finding': NotRequired[str],
+})
+
+DeleteReferenceImageResult = TypedDict('DeleteReferenceImageResult', {
+    'regen': DeleteReferenceImageResultRegen,
+    'digest': DeleteReferenceImageResultDigest,
+    'requirements': NotRequired[list[DeleteReferenceImageResultRequirements]],
+    'image_id': NotRequired[int],
+    'width_px': NotRequired[int],
+    'height_px': NotRequired[int],
+    'asset': NotRequired[str],
+    'at': NotRequired[list[float]],
+    'origin': NotRequired[list[float]],
+    'ok': NotRequired[bool],
 })
 
 DeleteTableResultDigestBodiesMesh = TypedDict('DeleteTableResultDigestBodiesMesh', {
@@ -6595,6 +7948,120 @@ DeleteVariableResult = TypedDict('DeleteVariableResult', {
     'digest': NotRequired[DeleteVariableResultDigest],
     'regen': NotRequired[DeleteVariableResultRegen],
     'requirements': NotRequired[list[DeleteVariableResultRequirements]],
+})
+
+DeriveOccurrenceResultRegenFailedFits = TypedDict('DeriveOccurrenceResultRegenFailedFits', {
+    'param': str,
+    'asked_mm': float,
+    'fits_mm': float | None,
+    'basis': str,
+    'fails_mm': NotRequired[float],
+    'element': NotRequired[str],
+    'stopped': NotRequired[bool],
+})
+
+DeriveOccurrenceResultRegenFailed = TypedDict('DeriveOccurrenceResultRegenFailed', {
+    'index': int,
+    'name': str,
+    'error': str,
+    'after_earlier_failure': NotRequired[bool],
+    'kernel_fault': NotRequired[bool],
+    'fits': NotRequired[DeriveOccurrenceResultRegenFailedFits],
+})
+
+DeriveOccurrenceResultRegenWarnings = TypedDict('DeriveOccurrenceResultRegenWarnings', {
+    'index': int,
+    'name': str,
+    'warning': str,
+    'face_appearance': NotRequired[str],
+})
+
+DeriveOccurrenceResultRegenOwners = TypedDict('DeriveOccurrenceResultRegenOwners', {
+    'owner': str,
+    'error': str,
+})
+
+DeriveOccurrenceResultRegenUnbuilt = TypedDict('DeriveOccurrenceResultRegenUnbuilt', {
+    'index': int,
+    'name': str,
+    'state': str,
+})
+
+DeriveOccurrenceResultRegenAssembliesFailed = TypedDict('DeriveOccurrenceResultRegenAssembliesFailed', {
+    'owner': str,
+    'id': int,
+    'error': str,
+})
+
+DeriveOccurrenceResultRegenAssemblies = TypedDict('DeriveOccurrenceResultRegenAssemblies', {
+    'assembly': str,
+    'failed': list[DeriveOccurrenceResultRegenAssembliesFailed],
+})
+
+DeriveOccurrenceResultRegen = TypedDict('DeriveOccurrenceResultRegen', {
+    'ok': bool,
+    'failed': list[DeriveOccurrenceResultRegenFailed],
+    'warnings': list[DeriveOccurrenceResultRegenWarnings],
+    'owners': NotRequired[list[DeriveOccurrenceResultRegenOwners]],
+    'unbuilt': NotRequired[list[DeriveOccurrenceResultRegenUnbuilt]],
+    'assemblies': NotRequired[list[DeriveOccurrenceResultRegenAssemblies]],
+    'executed': NotRequired[int],
+    'cached': NotRequired[int],
+})
+
+DeriveOccurrenceResultDigestBodiesMesh = TypedDict('DeriveOccurrenceResultDigestBodiesMesh', {
+    'triangles': int,
+    'closed': bool,
+})
+
+DeriveOccurrenceResultDigestBodies = TypedDict('DeriveOccurrenceResultDigestBodies', {
+    'name': str,
+    'created_by': int,
+    'volume_mm3': float,
+    'bbox_min': list[float],
+    'bbox_max': list[float],
+    'solids': int,
+    'mesh': NotRequired[DeriveOccurrenceResultDigestBodiesMesh],
+})
+
+DeriveOccurrenceResultDigestDelta = TypedDict('DeriveOccurrenceResultDigestDelta', {
+    'volume_mm3': float,
+    'added': list[str],
+    'removed': list[str],
+})
+
+DeriveOccurrenceResultDigest = TypedDict('DeriveOccurrenceResultDigest', {
+    'bodies': list[DeriveOccurrenceResultDigestBodies],
+    'delta': DeriveOccurrenceResultDigestDelta,
+})
+
+DeriveOccurrenceResultRequirementsBound = TypedDict('DeriveOccurrenceResultRequirementsBound', {
+    'kind': str,
+    'value': NotRequired[float | str],
+    'min': NotRequired[float | str],
+    'max': NotRequired[float | str],
+})
+
+DeriveOccurrenceResultRequirements = TypedDict('DeriveOccurrenceResultRequirements', {
+    'id': int,
+    'name': str,
+    'state': str,
+    'value': NotRequired[float],
+    'unit': NotRequired[str],
+    'bound': DeriveOccurrenceResultRequirementsBound,
+    'limit': NotRequired[float],
+    'limit_min': NotRequired[float],
+    'limit_max': NotRequired[float],
+    'note': NotRequired[str],
+    'finding': NotRequired[str],
+})
+
+DeriveOccurrenceResult = TypedDict('DeriveOccurrenceResult', {
+    'regen': DeriveOccurrenceResultRegen,
+    'digest': DeriveOccurrenceResultDigest,
+    'requirements': NotRequired[list[DeriveOccurrenceResultRequirements]],
+    'index': int,
+    'id': int,
 })
 
 DescribeResultMethods = TypedDict('DescribeResultMethods', {
@@ -7152,6 +8619,137 @@ ExtractVariablesResult = TypedDict('ExtractVariablesResult', {
 FetchResult = TypedDict('FetchResult', {
     'ahead': int,
     'behind': int,
+})
+
+FilletResultRegenFailedFits = TypedDict('FilletResultRegenFailedFits', {
+    'param': str,
+    'asked_mm': float,
+    'fits_mm': float | None,
+    'basis': str,
+    'fails_mm': NotRequired[float],
+    'element': NotRequired[str],
+    'stopped': NotRequired[bool],
+})
+
+FilletResultRegenFailed = TypedDict('FilletResultRegenFailed', {
+    'index': int,
+    'name': str,
+    'error': str,
+    'after_earlier_failure': NotRequired[bool],
+    'kernel_fault': NotRequired[bool],
+    'fits': NotRequired[FilletResultRegenFailedFits],
+})
+
+FilletResultRegenWarnings = TypedDict('FilletResultRegenWarnings', {
+    'index': int,
+    'name': str,
+    'warning': str,
+    'face_appearance': NotRequired[str],
+})
+
+FilletResultRegenOwners = TypedDict('FilletResultRegenOwners', {
+    'owner': str,
+    'error': str,
+})
+
+FilletResultRegenUnbuilt = TypedDict('FilletResultRegenUnbuilt', {
+    'index': int,
+    'name': str,
+    'state': str,
+})
+
+FilletResultRegenAssembliesFailed = TypedDict('FilletResultRegenAssembliesFailed', {
+    'owner': str,
+    'id': int,
+    'error': str,
+})
+
+FilletResultRegenAssemblies = TypedDict('FilletResultRegenAssemblies', {
+    'assembly': str,
+    'failed': list[FilletResultRegenAssembliesFailed],
+})
+
+FilletResultRegen = TypedDict('FilletResultRegen', {
+    'ok': bool,
+    'failed': list[FilletResultRegenFailed],
+    'warnings': list[FilletResultRegenWarnings],
+    'owners': NotRequired[list[FilletResultRegenOwners]],
+    'unbuilt': NotRequired[list[FilletResultRegenUnbuilt]],
+    'assemblies': NotRequired[list[FilletResultRegenAssemblies]],
+    'executed': NotRequired[int],
+    'cached': NotRequired[int],
+})
+
+FilletResultDigestBodiesMesh = TypedDict('FilletResultDigestBodiesMesh', {
+    'triangles': int,
+    'closed': bool,
+})
+
+FilletResultDigestBodies = TypedDict('FilletResultDigestBodies', {
+    'name': str,
+    'created_by': int,
+    'volume_mm3': float,
+    'bbox_min': list[float],
+    'bbox_max': list[float],
+    'solids': int,
+    'mesh': NotRequired[FilletResultDigestBodiesMesh],
+})
+
+FilletResultDigestDelta = TypedDict('FilletResultDigestDelta', {
+    'volume_mm3': float,
+    'added': list[str],
+    'removed': list[str],
+})
+
+FilletResultDigest = TypedDict('FilletResultDigest', {
+    'bodies': list[FilletResultDigestBodies],
+    'delta': FilletResultDigestDelta,
+})
+
+FilletResultRequirementsBound = TypedDict('FilletResultRequirementsBound', {
+    'kind': str,
+    'value': NotRequired[float | str],
+    'min': NotRequired[float | str],
+    'max': NotRequired[float | str],
+})
+
+FilletResultRequirements = TypedDict('FilletResultRequirements', {
+    'id': int,
+    'name': str,
+    'state': str,
+    'value': NotRequired[float],
+    'unit': NotRequired[str],
+    'bound': FilletResultRequirementsBound,
+    'limit': NotRequired[float],
+    'limit_min': NotRequired[float],
+    'limit_max': NotRequired[float],
+    'note': NotRequired[str],
+    'finding': NotRequired[str],
+})
+
+FilletResultReplaced = TypedDict('FilletResultReplaced', {
+    'spline': int,
+    'pieces': list[int],
+})
+
+FilletResultDropped = TypedDict('FilletResultDropped', {
+    'spline': int,
+    'text': str,
+    'constraint': NotRequired[int],
+    'kind': NotRequired[str],
+    'where': NotRequired[str],
+    'expression': NotRequired[str],
+    'poles': NotRequired[list[int]],
+})
+
+FilletResult = TypedDict('FilletResult', {
+    'regen': FilletResultRegen,
+    'digest': FilletResultDigest,
+    'requirements': NotRequired[list[FilletResultRequirements]],
+    'generated': NotRequired[list[int]],
+    'arc_id': NotRequired[int],
+    'replaced': NotRequired[list[FilletResultReplaced]],
+    'dropped': NotRequired[list[FilletResultDropped]],
 })
 
 FitBearingResultOtherRingDiameterCheck = TypedDict('FitBearingResultOtherRingDiameterCheck', {
@@ -10504,6 +12102,287 @@ MinRadiusResult = TypedDict('MinRadiusResult', {
     'why': NotRequired[str],
 })
 
+MirrorResultRegenFailedFits = TypedDict('MirrorResultRegenFailedFits', {
+    'param': str,
+    'asked_mm': float,
+    'fits_mm': float | None,
+    'basis': str,
+    'fails_mm': NotRequired[float],
+    'element': NotRequired[str],
+    'stopped': NotRequired[bool],
+})
+
+MirrorResultRegenFailed = TypedDict('MirrorResultRegenFailed', {
+    'index': int,
+    'name': str,
+    'error': str,
+    'after_earlier_failure': NotRequired[bool],
+    'kernel_fault': NotRequired[bool],
+    'fits': NotRequired[MirrorResultRegenFailedFits],
+})
+
+MirrorResultRegenWarnings = TypedDict('MirrorResultRegenWarnings', {
+    'index': int,
+    'name': str,
+    'warning': str,
+    'face_appearance': NotRequired[str],
+})
+
+MirrorResultRegenOwners = TypedDict('MirrorResultRegenOwners', {
+    'owner': str,
+    'error': str,
+})
+
+MirrorResultRegenUnbuilt = TypedDict('MirrorResultRegenUnbuilt', {
+    'index': int,
+    'name': str,
+    'state': str,
+})
+
+MirrorResultRegenAssembliesFailed = TypedDict('MirrorResultRegenAssembliesFailed', {
+    'owner': str,
+    'id': int,
+    'error': str,
+})
+
+MirrorResultRegenAssemblies = TypedDict('MirrorResultRegenAssemblies', {
+    'assembly': str,
+    'failed': list[MirrorResultRegenAssembliesFailed],
+})
+
+MirrorResultRegen = TypedDict('MirrorResultRegen', {
+    'ok': bool,
+    'failed': list[MirrorResultRegenFailed],
+    'warnings': list[MirrorResultRegenWarnings],
+    'owners': NotRequired[list[MirrorResultRegenOwners]],
+    'unbuilt': NotRequired[list[MirrorResultRegenUnbuilt]],
+    'assemblies': NotRequired[list[MirrorResultRegenAssemblies]],
+    'executed': NotRequired[int],
+    'cached': NotRequired[int],
+})
+
+MirrorResultDigestBodiesMesh = TypedDict('MirrorResultDigestBodiesMesh', {
+    'triangles': int,
+    'closed': bool,
+})
+
+MirrorResultDigestBodies = TypedDict('MirrorResultDigestBodies', {
+    'name': str,
+    'created_by': int,
+    'volume_mm3': float,
+    'bbox_min': list[float],
+    'bbox_max': list[float],
+    'solids': int,
+    'mesh': NotRequired[MirrorResultDigestBodiesMesh],
+})
+
+MirrorResultDigestDelta = TypedDict('MirrorResultDigestDelta', {
+    'volume_mm3': float,
+    'added': list[str],
+    'removed': list[str],
+})
+
+MirrorResultDigest = TypedDict('MirrorResultDigest', {
+    'bodies': list[MirrorResultDigestBodies],
+    'delta': MirrorResultDigestDelta,
+})
+
+MirrorResultRequirementsBound = TypedDict('MirrorResultRequirementsBound', {
+    'kind': str,
+    'value': NotRequired[float | str],
+    'min': NotRequired[float | str],
+    'max': NotRequired[float | str],
+})
+
+MirrorResultRequirements = TypedDict('MirrorResultRequirements', {
+    'id': int,
+    'name': str,
+    'state': str,
+    'value': NotRequired[float],
+    'unit': NotRequired[str],
+    'bound': MirrorResultRequirementsBound,
+    'limit': NotRequired[float],
+    'limit_min': NotRequired[float],
+    'limit_max': NotRequired[float],
+    'note': NotRequired[str],
+    'finding': NotRequired[str],
+})
+
+MirrorResultReplaced = TypedDict('MirrorResultReplaced', {
+    'spline': int,
+    'pieces': list[int],
+})
+
+MirrorResultDropped = TypedDict('MirrorResultDropped', {
+    'spline': int,
+    'text': str,
+    'constraint': NotRequired[int],
+    'kind': NotRequired[str],
+    'where': NotRequired[str],
+    'expression': NotRequired[str],
+    'poles': NotRequired[list[int]],
+})
+
+MirrorResult = TypedDict('MirrorResult', {
+    'regen': MirrorResultRegen,
+    'digest': MirrorResultDigest,
+    'requirements': NotRequired[list[MirrorResultRequirements]],
+    'generated': NotRequired[list[int]],
+    'arc_id': NotRequired[int],
+    'replaced': NotRequired[list[MirrorResultReplaced]],
+    'dropped': NotRequired[list[MirrorResultDropped]],
+})
+
+ModifyFeatureResultRegenFailedFits = TypedDict('ModifyFeatureResultRegenFailedFits', {
+    'param': str,
+    'asked_mm': float,
+    'fits_mm': float | None,
+    'basis': str,
+    'fails_mm': NotRequired[float],
+    'element': NotRequired[str],
+    'stopped': NotRequired[bool],
+})
+
+ModifyFeatureResultRegenFailed = TypedDict('ModifyFeatureResultRegenFailed', {
+    'index': int,
+    'name': str,
+    'error': str,
+    'after_earlier_failure': NotRequired[bool],
+    'kernel_fault': NotRequired[bool],
+    'fits': NotRequired[ModifyFeatureResultRegenFailedFits],
+})
+
+ModifyFeatureResultRegenWarnings = TypedDict('ModifyFeatureResultRegenWarnings', {
+    'index': int,
+    'name': str,
+    'warning': str,
+    'face_appearance': NotRequired[str],
+})
+
+ModifyFeatureResultRegenOwners = TypedDict('ModifyFeatureResultRegenOwners', {
+    'owner': str,
+    'error': str,
+})
+
+ModifyFeatureResultRegenUnbuilt = TypedDict('ModifyFeatureResultRegenUnbuilt', {
+    'index': int,
+    'name': str,
+    'state': str,
+})
+
+ModifyFeatureResultRegenAssembliesFailed = TypedDict('ModifyFeatureResultRegenAssembliesFailed', {
+    'owner': str,
+    'id': int,
+    'error': str,
+})
+
+ModifyFeatureResultRegenAssemblies = TypedDict('ModifyFeatureResultRegenAssemblies', {
+    'assembly': str,
+    'failed': list[ModifyFeatureResultRegenAssembliesFailed],
+})
+
+ModifyFeatureResultRegen = TypedDict('ModifyFeatureResultRegen', {
+    'ok': bool,
+    'failed': list[ModifyFeatureResultRegenFailed],
+    'warnings': list[ModifyFeatureResultRegenWarnings],
+    'owners': NotRequired[list[ModifyFeatureResultRegenOwners]],
+    'unbuilt': NotRequired[list[ModifyFeatureResultRegenUnbuilt]],
+    'assemblies': NotRequired[list[ModifyFeatureResultRegenAssemblies]],
+    'executed': NotRequired[int],
+    'cached': NotRequired[int],
+})
+
+ModifyFeatureResultDigestBodiesMesh = TypedDict('ModifyFeatureResultDigestBodiesMesh', {
+    'triangles': int,
+    'closed': bool,
+})
+
+ModifyFeatureResultDigestBodies = TypedDict('ModifyFeatureResultDigestBodies', {
+    'name': str,
+    'created_by': int,
+    'volume_mm3': float,
+    'bbox_min': list[float],
+    'bbox_max': list[float],
+    'solids': int,
+    'mesh': NotRequired[ModifyFeatureResultDigestBodiesMesh],
+})
+
+ModifyFeatureResultDigestDelta = TypedDict('ModifyFeatureResultDigestDelta', {
+    'volume_mm3': float,
+    'added': list[str],
+    'removed': list[str],
+})
+
+ModifyFeatureResultDigest = TypedDict('ModifyFeatureResultDigest', {
+    'bodies': list[ModifyFeatureResultDigestBodies],
+    'delta': ModifyFeatureResultDigestDelta,
+})
+
+ModifyFeatureResultRequirementsBound = TypedDict('ModifyFeatureResultRequirementsBound', {
+    'kind': str,
+    'value': NotRequired[float | str],
+    'min': NotRequired[float | str],
+    'max': NotRequired[float | str],
+})
+
+ModifyFeatureResultRequirements = TypedDict('ModifyFeatureResultRequirements', {
+    'id': int,
+    'name': str,
+    'state': str,
+    'value': NotRequired[float],
+    'unit': NotRequired[str],
+    'bound': ModifyFeatureResultRequirementsBound,
+    'limit': NotRequired[float],
+    'limit_min': NotRequired[float],
+    'limit_max': NotRequired[float],
+    'note': NotRequired[str],
+    'finding': NotRequired[str],
+})
+
+ModifyFeatureResultRevision = TypedDict('ModifyFeatureResultRevision', {
+    'instance': int,
+    'part_id': int,
+    'session': str,
+    'version': int,
+})
+
+ModifyFeatureResultPrint = TypedDict('ModifyFeatureResultPrint', {
+    'allowance_mm': float,
+    'confirm': str,
+    'designation': str,
+    'failed': NotRequired[str],
+    'feature_id': int,
+    'known': bool,
+    'model_face': NotRequired[float],
+    'model_major': NotRequired[float],
+    'modeled': bool,
+    'modelled_major': float,
+    'name': str,
+    'notes': list[str],
+    'pitch': float,
+    'prints_major': float,
+    'sentence': str,
+    'side': str,
+    'want_major': NotRequired[float],
+})
+
+ModifyFeatureResultReduced = TypedDict('ModifyFeatureResultReduced', {
+    'param': str,
+    'asked_mm': float,
+    'built_mm': float,
+    'basis': str,
+})
+
+ModifyFeatureResult = TypedDict('ModifyFeatureResult', {
+    'regen': ModifyFeatureResultRegen,
+    'digest': ModifyFeatureResultDigest,
+    'requirements': NotRequired[list[ModifyFeatureResultRequirements]],
+    'revision': NotRequired[ModifyFeatureResultRevision],
+    'print': NotRequired[ModifyFeatureResultPrint],
+    'report': NotRequired[dict[str, Any]],
+    'reduced': NotRequired[ModifyFeatureResultReduced],
+})
+
 MotionValueResultSamples = TypedDict('MotionValueResultSamples', {
     'driver': float,
     'x': float,
@@ -10561,6 +12440,137 @@ NewProjectResultRequirements = TypedDict('NewProjectResultRequirements', {
 
 NewProjectResult = TypedDict('NewProjectResult', {
     'requirements': NotRequired[list[NewProjectResultRequirements]],
+})
+
+OffsetResultRegenFailedFits = TypedDict('OffsetResultRegenFailedFits', {
+    'param': str,
+    'asked_mm': float,
+    'fits_mm': float | None,
+    'basis': str,
+    'fails_mm': NotRequired[float],
+    'element': NotRequired[str],
+    'stopped': NotRequired[bool],
+})
+
+OffsetResultRegenFailed = TypedDict('OffsetResultRegenFailed', {
+    'index': int,
+    'name': str,
+    'error': str,
+    'after_earlier_failure': NotRequired[bool],
+    'kernel_fault': NotRequired[bool],
+    'fits': NotRequired[OffsetResultRegenFailedFits],
+})
+
+OffsetResultRegenWarnings = TypedDict('OffsetResultRegenWarnings', {
+    'index': int,
+    'name': str,
+    'warning': str,
+    'face_appearance': NotRequired[str],
+})
+
+OffsetResultRegenOwners = TypedDict('OffsetResultRegenOwners', {
+    'owner': str,
+    'error': str,
+})
+
+OffsetResultRegenUnbuilt = TypedDict('OffsetResultRegenUnbuilt', {
+    'index': int,
+    'name': str,
+    'state': str,
+})
+
+OffsetResultRegenAssembliesFailed = TypedDict('OffsetResultRegenAssembliesFailed', {
+    'owner': str,
+    'id': int,
+    'error': str,
+})
+
+OffsetResultRegenAssemblies = TypedDict('OffsetResultRegenAssemblies', {
+    'assembly': str,
+    'failed': list[OffsetResultRegenAssembliesFailed],
+})
+
+OffsetResultRegen = TypedDict('OffsetResultRegen', {
+    'ok': bool,
+    'failed': list[OffsetResultRegenFailed],
+    'warnings': list[OffsetResultRegenWarnings],
+    'owners': NotRequired[list[OffsetResultRegenOwners]],
+    'unbuilt': NotRequired[list[OffsetResultRegenUnbuilt]],
+    'assemblies': NotRequired[list[OffsetResultRegenAssemblies]],
+    'executed': NotRequired[int],
+    'cached': NotRequired[int],
+})
+
+OffsetResultDigestBodiesMesh = TypedDict('OffsetResultDigestBodiesMesh', {
+    'triangles': int,
+    'closed': bool,
+})
+
+OffsetResultDigestBodies = TypedDict('OffsetResultDigestBodies', {
+    'name': str,
+    'created_by': int,
+    'volume_mm3': float,
+    'bbox_min': list[float],
+    'bbox_max': list[float],
+    'solids': int,
+    'mesh': NotRequired[OffsetResultDigestBodiesMesh],
+})
+
+OffsetResultDigestDelta = TypedDict('OffsetResultDigestDelta', {
+    'volume_mm3': float,
+    'added': list[str],
+    'removed': list[str],
+})
+
+OffsetResultDigest = TypedDict('OffsetResultDigest', {
+    'bodies': list[OffsetResultDigestBodies],
+    'delta': OffsetResultDigestDelta,
+})
+
+OffsetResultRequirementsBound = TypedDict('OffsetResultRequirementsBound', {
+    'kind': str,
+    'value': NotRequired[float | str],
+    'min': NotRequired[float | str],
+    'max': NotRequired[float | str],
+})
+
+OffsetResultRequirements = TypedDict('OffsetResultRequirements', {
+    'id': int,
+    'name': str,
+    'state': str,
+    'value': NotRequired[float],
+    'unit': NotRequired[str],
+    'bound': OffsetResultRequirementsBound,
+    'limit': NotRequired[float],
+    'limit_min': NotRequired[float],
+    'limit_max': NotRequired[float],
+    'note': NotRequired[str],
+    'finding': NotRequired[str],
+})
+
+OffsetResultReplaced = TypedDict('OffsetResultReplaced', {
+    'spline': int,
+    'pieces': list[int],
+})
+
+OffsetResultDropped = TypedDict('OffsetResultDropped', {
+    'spline': int,
+    'text': str,
+    'constraint': NotRequired[int],
+    'kind': NotRequired[str],
+    'where': NotRequired[str],
+    'expression': NotRequired[str],
+    'poles': NotRequired[list[int]],
+})
+
+OffsetResult = TypedDict('OffsetResult', {
+    'regen': OffsetResultRegen,
+    'digest': OffsetResultDigest,
+    'requirements': NotRequired[list[OffsetResultRequirements]],
+    'generated': NotRequired[list[int]],
+    'arc_id': NotRequired[int],
+    'replaced': NotRequired[list[OffsetResultReplaced]],
+    'dropped': NotRequired[list[OffsetResultDropped]],
 })
 
 OpenProjectResultRegenFailedFits = TypedDict('OpenProjectResultRegenFailedFits', {
@@ -10707,6 +12717,137 @@ OpenProjectResult = TypedDict('OpenProjectResult', {
 OrientToFaceResult = TypedDict('OrientToFaceResult', {
 })
 
+PatternResultRegenFailedFits = TypedDict('PatternResultRegenFailedFits', {
+    'param': str,
+    'asked_mm': float,
+    'fits_mm': float | None,
+    'basis': str,
+    'fails_mm': NotRequired[float],
+    'element': NotRequired[str],
+    'stopped': NotRequired[bool],
+})
+
+PatternResultRegenFailed = TypedDict('PatternResultRegenFailed', {
+    'index': int,
+    'name': str,
+    'error': str,
+    'after_earlier_failure': NotRequired[bool],
+    'kernel_fault': NotRequired[bool],
+    'fits': NotRequired[PatternResultRegenFailedFits],
+})
+
+PatternResultRegenWarnings = TypedDict('PatternResultRegenWarnings', {
+    'index': int,
+    'name': str,
+    'warning': str,
+    'face_appearance': NotRequired[str],
+})
+
+PatternResultRegenOwners = TypedDict('PatternResultRegenOwners', {
+    'owner': str,
+    'error': str,
+})
+
+PatternResultRegenUnbuilt = TypedDict('PatternResultRegenUnbuilt', {
+    'index': int,
+    'name': str,
+    'state': str,
+})
+
+PatternResultRegenAssembliesFailed = TypedDict('PatternResultRegenAssembliesFailed', {
+    'owner': str,
+    'id': int,
+    'error': str,
+})
+
+PatternResultRegenAssemblies = TypedDict('PatternResultRegenAssemblies', {
+    'assembly': str,
+    'failed': list[PatternResultRegenAssembliesFailed],
+})
+
+PatternResultRegen = TypedDict('PatternResultRegen', {
+    'ok': bool,
+    'failed': list[PatternResultRegenFailed],
+    'warnings': list[PatternResultRegenWarnings],
+    'owners': NotRequired[list[PatternResultRegenOwners]],
+    'unbuilt': NotRequired[list[PatternResultRegenUnbuilt]],
+    'assemblies': NotRequired[list[PatternResultRegenAssemblies]],
+    'executed': NotRequired[int],
+    'cached': NotRequired[int],
+})
+
+PatternResultDigestBodiesMesh = TypedDict('PatternResultDigestBodiesMesh', {
+    'triangles': int,
+    'closed': bool,
+})
+
+PatternResultDigestBodies = TypedDict('PatternResultDigestBodies', {
+    'name': str,
+    'created_by': int,
+    'volume_mm3': float,
+    'bbox_min': list[float],
+    'bbox_max': list[float],
+    'solids': int,
+    'mesh': NotRequired[PatternResultDigestBodiesMesh],
+})
+
+PatternResultDigestDelta = TypedDict('PatternResultDigestDelta', {
+    'volume_mm3': float,
+    'added': list[str],
+    'removed': list[str],
+})
+
+PatternResultDigest = TypedDict('PatternResultDigest', {
+    'bodies': list[PatternResultDigestBodies],
+    'delta': PatternResultDigestDelta,
+})
+
+PatternResultRequirementsBound = TypedDict('PatternResultRequirementsBound', {
+    'kind': str,
+    'value': NotRequired[float | str],
+    'min': NotRequired[float | str],
+    'max': NotRequired[float | str],
+})
+
+PatternResultRequirements = TypedDict('PatternResultRequirements', {
+    'id': int,
+    'name': str,
+    'state': str,
+    'value': NotRequired[float],
+    'unit': NotRequired[str],
+    'bound': PatternResultRequirementsBound,
+    'limit': NotRequired[float],
+    'limit_min': NotRequired[float],
+    'limit_max': NotRequired[float],
+    'note': NotRequired[str],
+    'finding': NotRequired[str],
+})
+
+PatternResultReplaced = TypedDict('PatternResultReplaced', {
+    'spline': int,
+    'pieces': list[int],
+})
+
+PatternResultDropped = TypedDict('PatternResultDropped', {
+    'spline': int,
+    'text': str,
+    'constraint': NotRequired[int],
+    'kind': NotRequired[str],
+    'where': NotRequired[str],
+    'expression': NotRequired[str],
+    'poles': NotRequired[list[int]],
+})
+
+PatternResult = TypedDict('PatternResult', {
+    'regen': PatternResultRegen,
+    'digest': PatternResultDigest,
+    'requirements': NotRequired[list[PatternResultRequirements]],
+    'generated': NotRequired[list[int]],
+    'arc_id': NotRequired[int],
+    'replaced': NotRequired[list[PatternResultReplaced]],
+    'dropped': NotRequired[list[PatternResultDropped]],
+})
+
 PingResultRendererSkipped = TypedDict('PingResultRendererSkipped', {
     'device': str,
     'driver': str,
@@ -10814,6 +12955,120 @@ PrintAllowanceResult = TypedDict('PrintAllowanceResult', {
 ProjectChangedOnDiskResult = TypedDict('ProjectChangedOnDiskResult', {
     'changed': bool,
     'path': str,
+})
+
+ProjectGeometryResultRegenFailedFits = TypedDict('ProjectGeometryResultRegenFailedFits', {
+    'param': str,
+    'asked_mm': float,
+    'fits_mm': float | None,
+    'basis': str,
+    'fails_mm': NotRequired[float],
+    'element': NotRequired[str],
+    'stopped': NotRequired[bool],
+})
+
+ProjectGeometryResultRegenFailed = TypedDict('ProjectGeometryResultRegenFailed', {
+    'index': int,
+    'name': str,
+    'error': str,
+    'after_earlier_failure': NotRequired[bool],
+    'kernel_fault': NotRequired[bool],
+    'fits': NotRequired[ProjectGeometryResultRegenFailedFits],
+})
+
+ProjectGeometryResultRegenWarnings = TypedDict('ProjectGeometryResultRegenWarnings', {
+    'index': int,
+    'name': str,
+    'warning': str,
+    'face_appearance': NotRequired[str],
+})
+
+ProjectGeometryResultRegenOwners = TypedDict('ProjectGeometryResultRegenOwners', {
+    'owner': str,
+    'error': str,
+})
+
+ProjectGeometryResultRegenUnbuilt = TypedDict('ProjectGeometryResultRegenUnbuilt', {
+    'index': int,
+    'name': str,
+    'state': str,
+})
+
+ProjectGeometryResultRegenAssembliesFailed = TypedDict('ProjectGeometryResultRegenAssembliesFailed', {
+    'owner': str,
+    'id': int,
+    'error': str,
+})
+
+ProjectGeometryResultRegenAssemblies = TypedDict('ProjectGeometryResultRegenAssemblies', {
+    'assembly': str,
+    'failed': list[ProjectGeometryResultRegenAssembliesFailed],
+})
+
+ProjectGeometryResultRegen = TypedDict('ProjectGeometryResultRegen', {
+    'ok': bool,
+    'failed': list[ProjectGeometryResultRegenFailed],
+    'warnings': list[ProjectGeometryResultRegenWarnings],
+    'owners': NotRequired[list[ProjectGeometryResultRegenOwners]],
+    'unbuilt': NotRequired[list[ProjectGeometryResultRegenUnbuilt]],
+    'assemblies': NotRequired[list[ProjectGeometryResultRegenAssemblies]],
+    'executed': NotRequired[int],
+    'cached': NotRequired[int],
+})
+
+ProjectGeometryResultDigestBodiesMesh = TypedDict('ProjectGeometryResultDigestBodiesMesh', {
+    'triangles': int,
+    'closed': bool,
+})
+
+ProjectGeometryResultDigestBodies = TypedDict('ProjectGeometryResultDigestBodies', {
+    'name': str,
+    'created_by': int,
+    'volume_mm3': float,
+    'bbox_min': list[float],
+    'bbox_max': list[float],
+    'solids': int,
+    'mesh': NotRequired[ProjectGeometryResultDigestBodiesMesh],
+})
+
+ProjectGeometryResultDigestDelta = TypedDict('ProjectGeometryResultDigestDelta', {
+    'volume_mm3': float,
+    'added': list[str],
+    'removed': list[str],
+})
+
+ProjectGeometryResultDigest = TypedDict('ProjectGeometryResultDigest', {
+    'bodies': list[ProjectGeometryResultDigestBodies],
+    'delta': ProjectGeometryResultDigestDelta,
+})
+
+ProjectGeometryResultRequirementsBound = TypedDict('ProjectGeometryResultRequirementsBound', {
+    'kind': str,
+    'value': NotRequired[float | str],
+    'min': NotRequired[float | str],
+    'max': NotRequired[float | str],
+})
+
+ProjectGeometryResultRequirements = TypedDict('ProjectGeometryResultRequirements', {
+    'id': int,
+    'name': str,
+    'state': str,
+    'value': NotRequired[float],
+    'unit': NotRequired[str],
+    'bound': ProjectGeometryResultRequirementsBound,
+    'limit': NotRequired[float],
+    'limit_min': NotRequired[float],
+    'limit_max': NotRequired[float],
+    'note': NotRequired[str],
+    'finding': NotRequired[str],
+})
+
+ProjectGeometryResult = TypedDict('ProjectGeometryResult', {
+    'regen': ProjectGeometryResultRegen,
+    'digest': ProjectGeometryResultDigest,
+    'requirements': NotRequired[list[ProjectGeometryResultRequirements]],
+    'external_index': int,
+    'gen_ids': list[int],
 })
 
 ProjectSectionResultPieces = TypedDict('ProjectSectionResultPieces', {
@@ -12310,6 +14565,9 @@ SelectFaceResult = TypedDict('SelectFaceResult', {
     'center': list[float],
 })
 
+SelectFeatureResult = TypedDict('SelectFeatureResult', {
+})
+
 SelectMateResult = TypedDict('SelectMateResult', {
     'selected': int,
 })
@@ -12436,6 +14694,121 @@ SetActiveConfigurationResult = TypedDict('SetActiveConfigurationResult', {
 
 SetActivePartResult = TypedDict('SetActivePartResult', {
     'active': int,
+})
+
+SetAppearanceResultRegenFailedFits = TypedDict('SetAppearanceResultRegenFailedFits', {
+    'param': str,
+    'asked_mm': float,
+    'fits_mm': float | None,
+    'basis': str,
+    'fails_mm': NotRequired[float],
+    'element': NotRequired[str],
+    'stopped': NotRequired[bool],
+})
+
+SetAppearanceResultRegenFailed = TypedDict('SetAppearanceResultRegenFailed', {
+    'index': int,
+    'name': str,
+    'error': str,
+    'after_earlier_failure': NotRequired[bool],
+    'kernel_fault': NotRequired[bool],
+    'fits': NotRequired[SetAppearanceResultRegenFailedFits],
+})
+
+SetAppearanceResultRegenWarnings = TypedDict('SetAppearanceResultRegenWarnings', {
+    'index': int,
+    'name': str,
+    'warning': str,
+    'face_appearance': NotRequired[str],
+})
+
+SetAppearanceResultRegenOwners = TypedDict('SetAppearanceResultRegenOwners', {
+    'owner': str,
+    'error': str,
+})
+
+SetAppearanceResultRegenUnbuilt = TypedDict('SetAppearanceResultRegenUnbuilt', {
+    'index': int,
+    'name': str,
+    'state': str,
+})
+
+SetAppearanceResultRegenAssembliesFailed = TypedDict('SetAppearanceResultRegenAssembliesFailed', {
+    'owner': str,
+    'id': int,
+    'error': str,
+})
+
+SetAppearanceResultRegenAssemblies = TypedDict('SetAppearanceResultRegenAssemblies', {
+    'assembly': str,
+    'failed': list[SetAppearanceResultRegenAssembliesFailed],
+})
+
+SetAppearanceResultRegen = TypedDict('SetAppearanceResultRegen', {
+    'ok': bool,
+    'failed': list[SetAppearanceResultRegenFailed],
+    'warnings': list[SetAppearanceResultRegenWarnings],
+    'owners': NotRequired[list[SetAppearanceResultRegenOwners]],
+    'unbuilt': NotRequired[list[SetAppearanceResultRegenUnbuilt]],
+    'assemblies': NotRequired[list[SetAppearanceResultRegenAssemblies]],
+    'executed': NotRequired[int],
+    'cached': NotRequired[int],
+})
+
+SetAppearanceResultDigestBodiesMesh = TypedDict('SetAppearanceResultDigestBodiesMesh', {
+    'triangles': int,
+    'closed': bool,
+})
+
+SetAppearanceResultDigestBodies = TypedDict('SetAppearanceResultDigestBodies', {
+    'name': str,
+    'created_by': int,
+    'volume_mm3': float,
+    'bbox_min': list[float],
+    'bbox_max': list[float],
+    'solids': int,
+    'mesh': NotRequired[SetAppearanceResultDigestBodiesMesh],
+})
+
+SetAppearanceResultDigestDelta = TypedDict('SetAppearanceResultDigestDelta', {
+    'volume_mm3': float,
+    'added': list[str],
+    'removed': list[str],
+})
+
+SetAppearanceResultDigest = TypedDict('SetAppearanceResultDigest', {
+    'bodies': list[SetAppearanceResultDigestBodies],
+    'delta': SetAppearanceResultDigestDelta,
+})
+
+SetAppearanceResultRequirementsBound = TypedDict('SetAppearanceResultRequirementsBound', {
+    'kind': str,
+    'value': NotRequired[float | str],
+    'min': NotRequired[float | str],
+    'max': NotRequired[float | str],
+})
+
+SetAppearanceResultRequirements = TypedDict('SetAppearanceResultRequirements', {
+    'id': int,
+    'name': str,
+    'state': str,
+    'value': NotRequired[float],
+    'unit': NotRequired[str],
+    'bound': SetAppearanceResultRequirementsBound,
+    'limit': NotRequired[float],
+    'limit_min': NotRequired[float],
+    'limit_max': NotRequired[float],
+    'note': NotRequired[str],
+    'finding': NotRequired[str],
+})
+
+SetAppearanceResult = TypedDict('SetAppearanceResult', {
+    'regen': SetAppearanceResultRegen,
+    'digest': SetAppearanceResultDigest,
+    'requirements': NotRequired[list[SetAppearanceResultRequirements]],
+    'cleared': bool,
+    'element': NotRequired[str],
+    'face': NotRequired[int],
 })
 
 SetAssemblySequenceResultStepsPose = TypedDict('SetAssemblySequenceResultStepsPose', {
@@ -12590,6 +14963,118 @@ SetConfigurationResult = TypedDict('SetConfigurationResult', {
     'id': int,
 })
 
+SetDerivedFollowResultRegenFailedFits = TypedDict('SetDerivedFollowResultRegenFailedFits', {
+    'param': str,
+    'asked_mm': float,
+    'fits_mm': float | None,
+    'basis': str,
+    'fails_mm': NotRequired[float],
+    'element': NotRequired[str],
+    'stopped': NotRequired[bool],
+})
+
+SetDerivedFollowResultRegenFailed = TypedDict('SetDerivedFollowResultRegenFailed', {
+    'index': int,
+    'name': str,
+    'error': str,
+    'after_earlier_failure': NotRequired[bool],
+    'kernel_fault': NotRequired[bool],
+    'fits': NotRequired[SetDerivedFollowResultRegenFailedFits],
+})
+
+SetDerivedFollowResultRegenWarnings = TypedDict('SetDerivedFollowResultRegenWarnings', {
+    'index': int,
+    'name': str,
+    'warning': str,
+    'face_appearance': NotRequired[str],
+})
+
+SetDerivedFollowResultRegenOwners = TypedDict('SetDerivedFollowResultRegenOwners', {
+    'owner': str,
+    'error': str,
+})
+
+SetDerivedFollowResultRegenUnbuilt = TypedDict('SetDerivedFollowResultRegenUnbuilt', {
+    'index': int,
+    'name': str,
+    'state': str,
+})
+
+SetDerivedFollowResultRegenAssembliesFailed = TypedDict('SetDerivedFollowResultRegenAssembliesFailed', {
+    'owner': str,
+    'id': int,
+    'error': str,
+})
+
+SetDerivedFollowResultRegenAssemblies = TypedDict('SetDerivedFollowResultRegenAssemblies', {
+    'assembly': str,
+    'failed': list[SetDerivedFollowResultRegenAssembliesFailed],
+})
+
+SetDerivedFollowResultRegen = TypedDict('SetDerivedFollowResultRegen', {
+    'ok': bool,
+    'failed': list[SetDerivedFollowResultRegenFailed],
+    'warnings': list[SetDerivedFollowResultRegenWarnings],
+    'owners': NotRequired[list[SetDerivedFollowResultRegenOwners]],
+    'unbuilt': NotRequired[list[SetDerivedFollowResultRegenUnbuilt]],
+    'assemblies': NotRequired[list[SetDerivedFollowResultRegenAssemblies]],
+    'executed': NotRequired[int],
+    'cached': NotRequired[int],
+})
+
+SetDerivedFollowResultDigestBodiesMesh = TypedDict('SetDerivedFollowResultDigestBodiesMesh', {
+    'triangles': int,
+    'closed': bool,
+})
+
+SetDerivedFollowResultDigestBodies = TypedDict('SetDerivedFollowResultDigestBodies', {
+    'name': str,
+    'created_by': int,
+    'volume_mm3': float,
+    'bbox_min': list[float],
+    'bbox_max': list[float],
+    'solids': int,
+    'mesh': NotRequired[SetDerivedFollowResultDigestBodiesMesh],
+})
+
+SetDerivedFollowResultDigestDelta = TypedDict('SetDerivedFollowResultDigestDelta', {
+    'volume_mm3': float,
+    'added': list[str],
+    'removed': list[str],
+})
+
+SetDerivedFollowResultDigest = TypedDict('SetDerivedFollowResultDigest', {
+    'bodies': list[SetDerivedFollowResultDigestBodies],
+    'delta': SetDerivedFollowResultDigestDelta,
+})
+
+SetDerivedFollowResultRequirementsBound = TypedDict('SetDerivedFollowResultRequirementsBound', {
+    'kind': str,
+    'value': NotRequired[float | str],
+    'min': NotRequired[float | str],
+    'max': NotRequired[float | str],
+})
+
+SetDerivedFollowResultRequirements = TypedDict('SetDerivedFollowResultRequirements', {
+    'id': int,
+    'name': str,
+    'state': str,
+    'value': NotRequired[float],
+    'unit': NotRequired[str],
+    'bound': SetDerivedFollowResultRequirementsBound,
+    'limit': NotRequired[float],
+    'limit_min': NotRequired[float],
+    'limit_max': NotRequired[float],
+    'note': NotRequired[str],
+    'finding': NotRequired[str],
+})
+
+SetDerivedFollowResult = TypedDict('SetDerivedFollowResult', {
+    'regen': SetDerivedFollowResultRegen,
+    'digest': SetDerivedFollowResultDigest,
+    'requirements': NotRequired[list[SetDerivedFollowResultRequirements]],
+})
+
 SetExplodeResult = TypedDict('SetExplodeResult', {
     'active': int,
     'factor': float,
@@ -12676,6 +15161,126 @@ SetKeybindingResult = TypedDict('SetKeybindingResult', {
     'command': str,
     'chord': str,
     'custom': bool,
+})
+
+SetMassOverrideResultRegenFailedFits = TypedDict('SetMassOverrideResultRegenFailedFits', {
+    'param': str,
+    'asked_mm': float,
+    'fits_mm': float | None,
+    'basis': str,
+    'fails_mm': NotRequired[float],
+    'element': NotRequired[str],
+    'stopped': NotRequired[bool],
+})
+
+SetMassOverrideResultRegenFailed = TypedDict('SetMassOverrideResultRegenFailed', {
+    'index': int,
+    'name': str,
+    'error': str,
+    'after_earlier_failure': NotRequired[bool],
+    'kernel_fault': NotRequired[bool],
+    'fits': NotRequired[SetMassOverrideResultRegenFailedFits],
+})
+
+SetMassOverrideResultRegenWarnings = TypedDict('SetMassOverrideResultRegenWarnings', {
+    'index': int,
+    'name': str,
+    'warning': str,
+    'face_appearance': NotRequired[str],
+})
+
+SetMassOverrideResultRegenOwners = TypedDict('SetMassOverrideResultRegenOwners', {
+    'owner': str,
+    'error': str,
+})
+
+SetMassOverrideResultRegenUnbuilt = TypedDict('SetMassOverrideResultRegenUnbuilt', {
+    'index': int,
+    'name': str,
+    'state': str,
+})
+
+SetMassOverrideResultRegenAssembliesFailed = TypedDict('SetMassOverrideResultRegenAssembliesFailed', {
+    'owner': str,
+    'id': int,
+    'error': str,
+})
+
+SetMassOverrideResultRegenAssemblies = TypedDict('SetMassOverrideResultRegenAssemblies', {
+    'assembly': str,
+    'failed': list[SetMassOverrideResultRegenAssembliesFailed],
+})
+
+SetMassOverrideResultRegen = TypedDict('SetMassOverrideResultRegen', {
+    'ok': bool,
+    'failed': list[SetMassOverrideResultRegenFailed],
+    'warnings': list[SetMassOverrideResultRegenWarnings],
+    'owners': NotRequired[list[SetMassOverrideResultRegenOwners]],
+    'unbuilt': NotRequired[list[SetMassOverrideResultRegenUnbuilt]],
+    'assemblies': NotRequired[list[SetMassOverrideResultRegenAssemblies]],
+    'executed': NotRequired[int],
+    'cached': NotRequired[int],
+})
+
+SetMassOverrideResultDigestBodiesMesh = TypedDict('SetMassOverrideResultDigestBodiesMesh', {
+    'triangles': int,
+    'closed': bool,
+})
+
+SetMassOverrideResultDigestBodies = TypedDict('SetMassOverrideResultDigestBodies', {
+    'name': str,
+    'created_by': int,
+    'volume_mm3': float,
+    'bbox_min': list[float],
+    'bbox_max': list[float],
+    'solids': int,
+    'mesh': NotRequired[SetMassOverrideResultDigestBodiesMesh],
+})
+
+SetMassOverrideResultDigestDelta = TypedDict('SetMassOverrideResultDigestDelta', {
+    'volume_mm3': float,
+    'added': list[str],
+    'removed': list[str],
+})
+
+SetMassOverrideResultDigest = TypedDict('SetMassOverrideResultDigest', {
+    'bodies': list[SetMassOverrideResultDigestBodies],
+    'delta': SetMassOverrideResultDigestDelta,
+})
+
+SetMassOverrideResultRequirementsBound = TypedDict('SetMassOverrideResultRequirementsBound', {
+    'kind': str,
+    'value': NotRequired[float | str],
+    'min': NotRequired[float | str],
+    'max': NotRequired[float | str],
+})
+
+SetMassOverrideResultRequirements = TypedDict('SetMassOverrideResultRequirements', {
+    'id': int,
+    'name': str,
+    'state': str,
+    'value': NotRequired[float],
+    'unit': NotRequired[str],
+    'bound': SetMassOverrideResultRequirementsBound,
+    'limit': NotRequired[float],
+    'limit_min': NotRequired[float],
+    'limit_max': NotRequired[float],
+    'note': NotRequired[str],
+    'finding': NotRequired[str],
+})
+
+SetMassOverrideResultRevision = TypedDict('SetMassOverrideResultRevision', {
+    'instance': int,
+    'part_id': int,
+    'session': str,
+    'version': int,
+})
+
+SetMassOverrideResult = TypedDict('SetMassOverrideResult', {
+    'regen': SetMassOverrideResultRegen,
+    'digest': SetMassOverrideResultDigest,
+    'requirements': NotRequired[list[SetMassOverrideResultRequirements]],
+    'revision': NotRequired[SetMassOverrideResultRevision],
 })
 
 SetMateResultAAnchorFaceFingerprint = TypedDict('SetMateResultAAnchorFaceFingerprint', {
@@ -12901,6 +15506,127 @@ SetMateResult = TypedDict('SetMateResult', {
     'failing_routes': NotRequired[list[SetMateResultFailingRoutes]],
     'limits_held': NotRequired[list[SetMateResultLimitsHeld]],
     'requirements': NotRequired[list[SetMateResultRequirements]],
+})
+
+SetMaterialResultRegenFailedFits = TypedDict('SetMaterialResultRegenFailedFits', {
+    'param': str,
+    'asked_mm': float,
+    'fits_mm': float | None,
+    'basis': str,
+    'fails_mm': NotRequired[float],
+    'element': NotRequired[str],
+    'stopped': NotRequired[bool],
+})
+
+SetMaterialResultRegenFailed = TypedDict('SetMaterialResultRegenFailed', {
+    'index': int,
+    'name': str,
+    'error': str,
+    'after_earlier_failure': NotRequired[bool],
+    'kernel_fault': NotRequired[bool],
+    'fits': NotRequired[SetMaterialResultRegenFailedFits],
+})
+
+SetMaterialResultRegenWarnings = TypedDict('SetMaterialResultRegenWarnings', {
+    'index': int,
+    'name': str,
+    'warning': str,
+    'face_appearance': NotRequired[str],
+})
+
+SetMaterialResultRegenOwners = TypedDict('SetMaterialResultRegenOwners', {
+    'owner': str,
+    'error': str,
+})
+
+SetMaterialResultRegenUnbuilt = TypedDict('SetMaterialResultRegenUnbuilt', {
+    'index': int,
+    'name': str,
+    'state': str,
+})
+
+SetMaterialResultRegenAssembliesFailed = TypedDict('SetMaterialResultRegenAssembliesFailed', {
+    'owner': str,
+    'id': int,
+    'error': str,
+})
+
+SetMaterialResultRegenAssemblies = TypedDict('SetMaterialResultRegenAssemblies', {
+    'assembly': str,
+    'failed': list[SetMaterialResultRegenAssembliesFailed],
+})
+
+SetMaterialResultRegen = TypedDict('SetMaterialResultRegen', {
+    'ok': bool,
+    'failed': list[SetMaterialResultRegenFailed],
+    'warnings': list[SetMaterialResultRegenWarnings],
+    'owners': NotRequired[list[SetMaterialResultRegenOwners]],
+    'unbuilt': NotRequired[list[SetMaterialResultRegenUnbuilt]],
+    'assemblies': NotRequired[list[SetMaterialResultRegenAssemblies]],
+    'executed': NotRequired[int],
+    'cached': NotRequired[int],
+})
+
+SetMaterialResultDigestBodiesMesh = TypedDict('SetMaterialResultDigestBodiesMesh', {
+    'triangles': int,
+    'closed': bool,
+})
+
+SetMaterialResultDigestBodies = TypedDict('SetMaterialResultDigestBodies', {
+    'name': str,
+    'created_by': int,
+    'volume_mm3': float,
+    'bbox_min': list[float],
+    'bbox_max': list[float],
+    'solids': int,
+    'mesh': NotRequired[SetMaterialResultDigestBodiesMesh],
+})
+
+SetMaterialResultDigestDelta = TypedDict('SetMaterialResultDigestDelta', {
+    'volume_mm3': float,
+    'added': list[str],
+    'removed': list[str],
+})
+
+SetMaterialResultDigest = TypedDict('SetMaterialResultDigest', {
+    'bodies': list[SetMaterialResultDigestBodies],
+    'delta': SetMaterialResultDigestDelta,
+})
+
+SetMaterialResultRequirementsBound = TypedDict('SetMaterialResultRequirementsBound', {
+    'kind': str,
+    'value': NotRequired[float | str],
+    'min': NotRequired[float | str],
+    'max': NotRequired[float | str],
+})
+
+SetMaterialResultRequirements = TypedDict('SetMaterialResultRequirements', {
+    'id': int,
+    'name': str,
+    'state': str,
+    'value': NotRequired[float],
+    'unit': NotRequired[str],
+    'bound': SetMaterialResultRequirementsBound,
+    'limit': NotRequired[float],
+    'limit_min': NotRequired[float],
+    'limit_max': NotRequired[float],
+    'note': NotRequired[str],
+    'finding': NotRequired[str],
+})
+
+SetMaterialResultRevision = TypedDict('SetMaterialResultRevision', {
+    'instance': int,
+    'part_id': int,
+    'session': str,
+    'version': int,
+})
+
+SetMaterialResult = TypedDict('SetMaterialResult', {
+    'regen': SetMaterialResultRegen,
+    'digest': SetMaterialResultDigest,
+    'requirements': NotRequired[list[SetMaterialResultRequirements]],
+    'revision': NotRequired[SetMaterialResultRevision],
+    'features': NotRequired[int],
 })
 
 SetOccurrenceConfigurationResultTransform = TypedDict('SetOccurrenceConfigurationResultTransform', {
@@ -14003,6 +16729,125 @@ SetPrintProcessResult = TypedDict('SetPrintProcessResult', {
     'threads': list[SetPrintProcessResultThreads],
 })
 
+SetReferenceImageResultRegenFailedFits = TypedDict('SetReferenceImageResultRegenFailedFits', {
+    'param': str,
+    'asked_mm': float,
+    'fits_mm': float | None,
+    'basis': str,
+    'fails_mm': NotRequired[float],
+    'element': NotRequired[str],
+    'stopped': NotRequired[bool],
+})
+
+SetReferenceImageResultRegenFailed = TypedDict('SetReferenceImageResultRegenFailed', {
+    'index': int,
+    'name': str,
+    'error': str,
+    'after_earlier_failure': NotRequired[bool],
+    'kernel_fault': NotRequired[bool],
+    'fits': NotRequired[SetReferenceImageResultRegenFailedFits],
+})
+
+SetReferenceImageResultRegenWarnings = TypedDict('SetReferenceImageResultRegenWarnings', {
+    'index': int,
+    'name': str,
+    'warning': str,
+    'face_appearance': NotRequired[str],
+})
+
+SetReferenceImageResultRegenOwners = TypedDict('SetReferenceImageResultRegenOwners', {
+    'owner': str,
+    'error': str,
+})
+
+SetReferenceImageResultRegenUnbuilt = TypedDict('SetReferenceImageResultRegenUnbuilt', {
+    'index': int,
+    'name': str,
+    'state': str,
+})
+
+SetReferenceImageResultRegenAssembliesFailed = TypedDict('SetReferenceImageResultRegenAssembliesFailed', {
+    'owner': str,
+    'id': int,
+    'error': str,
+})
+
+SetReferenceImageResultRegenAssemblies = TypedDict('SetReferenceImageResultRegenAssemblies', {
+    'assembly': str,
+    'failed': list[SetReferenceImageResultRegenAssembliesFailed],
+})
+
+SetReferenceImageResultRegen = TypedDict('SetReferenceImageResultRegen', {
+    'ok': bool,
+    'failed': list[SetReferenceImageResultRegenFailed],
+    'warnings': list[SetReferenceImageResultRegenWarnings],
+    'owners': NotRequired[list[SetReferenceImageResultRegenOwners]],
+    'unbuilt': NotRequired[list[SetReferenceImageResultRegenUnbuilt]],
+    'assemblies': NotRequired[list[SetReferenceImageResultRegenAssemblies]],
+    'executed': NotRequired[int],
+    'cached': NotRequired[int],
+})
+
+SetReferenceImageResultDigestBodiesMesh = TypedDict('SetReferenceImageResultDigestBodiesMesh', {
+    'triangles': int,
+    'closed': bool,
+})
+
+SetReferenceImageResultDigestBodies = TypedDict('SetReferenceImageResultDigestBodies', {
+    'name': str,
+    'created_by': int,
+    'volume_mm3': float,
+    'bbox_min': list[float],
+    'bbox_max': list[float],
+    'solids': int,
+    'mesh': NotRequired[SetReferenceImageResultDigestBodiesMesh],
+})
+
+SetReferenceImageResultDigestDelta = TypedDict('SetReferenceImageResultDigestDelta', {
+    'volume_mm3': float,
+    'added': list[str],
+    'removed': list[str],
+})
+
+SetReferenceImageResultDigest = TypedDict('SetReferenceImageResultDigest', {
+    'bodies': list[SetReferenceImageResultDigestBodies],
+    'delta': SetReferenceImageResultDigestDelta,
+})
+
+SetReferenceImageResultRequirementsBound = TypedDict('SetReferenceImageResultRequirementsBound', {
+    'kind': str,
+    'value': NotRequired[float | str],
+    'min': NotRequired[float | str],
+    'max': NotRequired[float | str],
+})
+
+SetReferenceImageResultRequirements = TypedDict('SetReferenceImageResultRequirements', {
+    'id': int,
+    'name': str,
+    'state': str,
+    'value': NotRequired[float],
+    'unit': NotRequired[str],
+    'bound': SetReferenceImageResultRequirementsBound,
+    'limit': NotRequired[float],
+    'limit_min': NotRequired[float],
+    'limit_max': NotRequired[float],
+    'note': NotRequired[str],
+    'finding': NotRequired[str],
+})
+
+SetReferenceImageResult = TypedDict('SetReferenceImageResult', {
+    'regen': SetReferenceImageResultRegen,
+    'digest': SetReferenceImageResultDigest,
+    'requirements': NotRequired[list[SetReferenceImageResultRequirements]],
+    'image_id': NotRequired[int],
+    'width_px': NotRequired[int],
+    'height_px': NotRequired[int],
+    'asset': NotRequired[str],
+    'at': NotRequired[list[float]],
+    'origin': NotRequired[list[float]],
+    'ok': NotRequired[bool],
+})
+
 SetRelationResultTerms = TypedDict('SetRelationResultTerms', {
     'mate': int,
     'dof': str,
@@ -14244,6 +17089,119 @@ SetRequirementResultRequirement = TypedDict('SetRequirementResultRequirement', {
 
 SetRequirementResult = TypedDict('SetRequirementResult', {
     'requirement': SetRequirementResultRequirement,
+})
+
+SetRollbackResultRegenFailedFits = TypedDict('SetRollbackResultRegenFailedFits', {
+    'param': str,
+    'asked_mm': float,
+    'fits_mm': float | None,
+    'basis': str,
+    'fails_mm': NotRequired[float],
+    'element': NotRequired[str],
+    'stopped': NotRequired[bool],
+})
+
+SetRollbackResultRegenFailed = TypedDict('SetRollbackResultRegenFailed', {
+    'index': int,
+    'name': str,
+    'error': str,
+    'after_earlier_failure': NotRequired[bool],
+    'kernel_fault': NotRequired[bool],
+    'fits': NotRequired[SetRollbackResultRegenFailedFits],
+})
+
+SetRollbackResultRegenWarnings = TypedDict('SetRollbackResultRegenWarnings', {
+    'index': int,
+    'name': str,
+    'warning': str,
+    'face_appearance': NotRequired[str],
+})
+
+SetRollbackResultRegenOwners = TypedDict('SetRollbackResultRegenOwners', {
+    'owner': str,
+    'error': str,
+})
+
+SetRollbackResultRegenUnbuilt = TypedDict('SetRollbackResultRegenUnbuilt', {
+    'index': int,
+    'name': str,
+    'state': str,
+})
+
+SetRollbackResultRegenAssembliesFailed = TypedDict('SetRollbackResultRegenAssembliesFailed', {
+    'owner': str,
+    'id': int,
+    'error': str,
+})
+
+SetRollbackResultRegenAssemblies = TypedDict('SetRollbackResultRegenAssemblies', {
+    'assembly': str,
+    'failed': list[SetRollbackResultRegenAssembliesFailed],
+})
+
+SetRollbackResultRegen = TypedDict('SetRollbackResultRegen', {
+    'ok': bool,
+    'failed': list[SetRollbackResultRegenFailed],
+    'warnings': list[SetRollbackResultRegenWarnings],
+    'owners': NotRequired[list[SetRollbackResultRegenOwners]],
+    'unbuilt': NotRequired[list[SetRollbackResultRegenUnbuilt]],
+    'assemblies': NotRequired[list[SetRollbackResultRegenAssemblies]],
+    'executed': NotRequired[int],
+    'cached': NotRequired[int],
+})
+
+SetRollbackResultDigestBodiesMesh = TypedDict('SetRollbackResultDigestBodiesMesh', {
+    'triangles': int,
+    'closed': bool,
+})
+
+SetRollbackResultDigestBodies = TypedDict('SetRollbackResultDigestBodies', {
+    'name': str,
+    'created_by': int,
+    'volume_mm3': float,
+    'bbox_min': list[float],
+    'bbox_max': list[float],
+    'solids': int,
+    'mesh': NotRequired[SetRollbackResultDigestBodiesMesh],
+})
+
+SetRollbackResultDigestDelta = TypedDict('SetRollbackResultDigestDelta', {
+    'volume_mm3': float,
+    'added': list[str],
+    'removed': list[str],
+})
+
+SetRollbackResultDigest = TypedDict('SetRollbackResultDigest', {
+    'bodies': list[SetRollbackResultDigestBodies],
+    'delta': SetRollbackResultDigestDelta,
+})
+
+SetRollbackResultRequirementsBound = TypedDict('SetRollbackResultRequirementsBound', {
+    'kind': str,
+    'value': NotRequired[float | str],
+    'min': NotRequired[float | str],
+    'max': NotRequired[float | str],
+})
+
+SetRollbackResultRequirements = TypedDict('SetRollbackResultRequirements', {
+    'id': int,
+    'name': str,
+    'state': str,
+    'value': NotRequired[float],
+    'unit': NotRequired[str],
+    'bound': SetRollbackResultRequirementsBound,
+    'limit': NotRequired[float],
+    'limit_min': NotRequired[float],
+    'limit_max': NotRequired[float],
+    'note': NotRequired[str],
+    'finding': NotRequired[str],
+})
+
+SetRollbackResult = TypedDict('SetRollbackResult', {
+    'regen': SetRollbackResultRegen,
+    'digest': SetRollbackResultDigest,
+    'requirements': NotRequired[list[SetRollbackResultRequirements]],
+    'rollback': int,
 })
 
 SetRouteResultNodes = TypedDict('SetRouteResultNodes', {
@@ -15205,6 +18163,131 @@ SolveAssemblyResult = TypedDict('SolveAssemblyResult', {
     'suspects': NotRequired[list[SolveAssemblyResultSuspects]],
 })
 
+SplitResultRegenFailedFits = TypedDict('SplitResultRegenFailedFits', {
+    'param': str,
+    'asked_mm': float,
+    'fits_mm': float | None,
+    'basis': str,
+    'fails_mm': NotRequired[float],
+    'element': NotRequired[str],
+    'stopped': NotRequired[bool],
+})
+
+SplitResultRegenFailed = TypedDict('SplitResultRegenFailed', {
+    'index': int,
+    'name': str,
+    'error': str,
+    'after_earlier_failure': NotRequired[bool],
+    'kernel_fault': NotRequired[bool],
+    'fits': NotRequired[SplitResultRegenFailedFits],
+})
+
+SplitResultRegenWarnings = TypedDict('SplitResultRegenWarnings', {
+    'index': int,
+    'name': str,
+    'warning': str,
+    'face_appearance': NotRequired[str],
+})
+
+SplitResultRegenOwners = TypedDict('SplitResultRegenOwners', {
+    'owner': str,
+    'error': str,
+})
+
+SplitResultRegenUnbuilt = TypedDict('SplitResultRegenUnbuilt', {
+    'index': int,
+    'name': str,
+    'state': str,
+})
+
+SplitResultRegenAssembliesFailed = TypedDict('SplitResultRegenAssembliesFailed', {
+    'owner': str,
+    'id': int,
+    'error': str,
+})
+
+SplitResultRegenAssemblies = TypedDict('SplitResultRegenAssemblies', {
+    'assembly': str,
+    'failed': list[SplitResultRegenAssembliesFailed],
+})
+
+SplitResultRegen = TypedDict('SplitResultRegen', {
+    'ok': bool,
+    'failed': list[SplitResultRegenFailed],
+    'warnings': list[SplitResultRegenWarnings],
+    'owners': NotRequired[list[SplitResultRegenOwners]],
+    'unbuilt': NotRequired[list[SplitResultRegenUnbuilt]],
+    'assemblies': NotRequired[list[SplitResultRegenAssemblies]],
+    'executed': NotRequired[int],
+    'cached': NotRequired[int],
+})
+
+SplitResultDigestBodiesMesh = TypedDict('SplitResultDigestBodiesMesh', {
+    'triangles': int,
+    'closed': bool,
+})
+
+SplitResultDigestBodies = TypedDict('SplitResultDigestBodies', {
+    'name': str,
+    'created_by': int,
+    'volume_mm3': float,
+    'bbox_min': list[float],
+    'bbox_max': list[float],
+    'solids': int,
+    'mesh': NotRequired[SplitResultDigestBodiesMesh],
+})
+
+SplitResultDigestDelta = TypedDict('SplitResultDigestDelta', {
+    'volume_mm3': float,
+    'added': list[str],
+    'removed': list[str],
+})
+
+SplitResultDigest = TypedDict('SplitResultDigest', {
+    'bodies': list[SplitResultDigestBodies],
+    'delta': SplitResultDigestDelta,
+})
+
+SplitResultRequirementsBound = TypedDict('SplitResultRequirementsBound', {
+    'kind': str,
+    'value': NotRequired[float | str],
+    'min': NotRequired[float | str],
+    'max': NotRequired[float | str],
+})
+
+SplitResultRequirements = TypedDict('SplitResultRequirements', {
+    'id': int,
+    'name': str,
+    'state': str,
+    'value': NotRequired[float],
+    'unit': NotRequired[str],
+    'bound': SplitResultRequirementsBound,
+    'limit': NotRequired[float],
+    'limit_min': NotRequired[float],
+    'limit_max': NotRequired[float],
+    'note': NotRequired[str],
+    'finding': NotRequired[str],
+})
+
+SplitResultDropped = TypedDict('SplitResultDropped', {
+    'spline': int,
+    'text': str,
+    'constraint': NotRequired[int],
+    'kind': NotRequired[str],
+    'where': NotRequired[str],
+    'expression': NotRequired[str],
+    'poles': NotRequired[list[int]],
+})
+
+SplitResult = TypedDict('SplitResult', {
+    'regen': SplitResultRegen,
+    'digest': SplitResultDigest,
+    'requirements': NotRequired[list[SplitResultRequirements]],
+    'entity_ids': list[int],
+    'dropped': list[SplitResultDropped],
+    'dof': int,
+})
+
 SplitForPrintingResultCuts = TypedDict('SplitForPrintingResultCuts', {
     'at_mm': float,
     'axis': str,
@@ -15238,6 +18321,118 @@ SplitForPrintingResult = TypedDict('SplitForPrintingResult', {
     'fits_whole': bool,
     'part': str,
     'pieces': list[SplitForPrintingResultPieces],
+})
+
+SuppressFeatureResultRegenFailedFits = TypedDict('SuppressFeatureResultRegenFailedFits', {
+    'param': str,
+    'asked_mm': float,
+    'fits_mm': float | None,
+    'basis': str,
+    'fails_mm': NotRequired[float],
+    'element': NotRequired[str],
+    'stopped': NotRequired[bool],
+})
+
+SuppressFeatureResultRegenFailed = TypedDict('SuppressFeatureResultRegenFailed', {
+    'index': int,
+    'name': str,
+    'error': str,
+    'after_earlier_failure': NotRequired[bool],
+    'kernel_fault': NotRequired[bool],
+    'fits': NotRequired[SuppressFeatureResultRegenFailedFits],
+})
+
+SuppressFeatureResultRegenWarnings = TypedDict('SuppressFeatureResultRegenWarnings', {
+    'index': int,
+    'name': str,
+    'warning': str,
+    'face_appearance': NotRequired[str],
+})
+
+SuppressFeatureResultRegenOwners = TypedDict('SuppressFeatureResultRegenOwners', {
+    'owner': str,
+    'error': str,
+})
+
+SuppressFeatureResultRegenUnbuilt = TypedDict('SuppressFeatureResultRegenUnbuilt', {
+    'index': int,
+    'name': str,
+    'state': str,
+})
+
+SuppressFeatureResultRegenAssembliesFailed = TypedDict('SuppressFeatureResultRegenAssembliesFailed', {
+    'owner': str,
+    'id': int,
+    'error': str,
+})
+
+SuppressFeatureResultRegenAssemblies = TypedDict('SuppressFeatureResultRegenAssemblies', {
+    'assembly': str,
+    'failed': list[SuppressFeatureResultRegenAssembliesFailed],
+})
+
+SuppressFeatureResultRegen = TypedDict('SuppressFeatureResultRegen', {
+    'ok': bool,
+    'failed': list[SuppressFeatureResultRegenFailed],
+    'warnings': list[SuppressFeatureResultRegenWarnings],
+    'owners': NotRequired[list[SuppressFeatureResultRegenOwners]],
+    'unbuilt': NotRequired[list[SuppressFeatureResultRegenUnbuilt]],
+    'assemblies': NotRequired[list[SuppressFeatureResultRegenAssemblies]],
+    'executed': NotRequired[int],
+    'cached': NotRequired[int],
+})
+
+SuppressFeatureResultDigestBodiesMesh = TypedDict('SuppressFeatureResultDigestBodiesMesh', {
+    'triangles': int,
+    'closed': bool,
+})
+
+SuppressFeatureResultDigestBodies = TypedDict('SuppressFeatureResultDigestBodies', {
+    'name': str,
+    'created_by': int,
+    'volume_mm3': float,
+    'bbox_min': list[float],
+    'bbox_max': list[float],
+    'solids': int,
+    'mesh': NotRequired[SuppressFeatureResultDigestBodiesMesh],
+})
+
+SuppressFeatureResultDigestDelta = TypedDict('SuppressFeatureResultDigestDelta', {
+    'volume_mm3': float,
+    'added': list[str],
+    'removed': list[str],
+})
+
+SuppressFeatureResultDigest = TypedDict('SuppressFeatureResultDigest', {
+    'bodies': list[SuppressFeatureResultDigestBodies],
+    'delta': SuppressFeatureResultDigestDelta,
+})
+
+SuppressFeatureResultRequirementsBound = TypedDict('SuppressFeatureResultRequirementsBound', {
+    'kind': str,
+    'value': NotRequired[float | str],
+    'min': NotRequired[float | str],
+    'max': NotRequired[float | str],
+})
+
+SuppressFeatureResultRequirements = TypedDict('SuppressFeatureResultRequirements', {
+    'id': int,
+    'name': str,
+    'state': str,
+    'value': NotRequired[float],
+    'unit': NotRequired[str],
+    'bound': SuppressFeatureResultRequirementsBound,
+    'limit': NotRequired[float],
+    'limit_min': NotRequired[float],
+    'limit_max': NotRequired[float],
+    'note': NotRequired[str],
+    'finding': NotRequired[str],
+})
+
+SuppressFeatureResult = TypedDict('SuppressFeatureResult', {
+    'regen': SuppressFeatureResultRegen,
+    'digest': SuppressFeatureResultDigest,
+    'requirements': NotRequired[list[SuppressFeatureResultRequirements]],
 })
 
 TopoToBodyResult = TypedDict('TopoToBodyResult', {
@@ -15648,6 +18843,120 @@ UnlinkTemplateResult = TypedDict('UnlinkTemplateResult', {
     'features': list[int],
 })
 
+UpdateDerivedResultRegenFailedFits = TypedDict('UpdateDerivedResultRegenFailedFits', {
+    'param': str,
+    'asked_mm': float,
+    'fits_mm': float | None,
+    'basis': str,
+    'fails_mm': NotRequired[float],
+    'element': NotRequired[str],
+    'stopped': NotRequired[bool],
+})
+
+UpdateDerivedResultRegenFailed = TypedDict('UpdateDerivedResultRegenFailed', {
+    'index': int,
+    'name': str,
+    'error': str,
+    'after_earlier_failure': NotRequired[bool],
+    'kernel_fault': NotRequired[bool],
+    'fits': NotRequired[UpdateDerivedResultRegenFailedFits],
+})
+
+UpdateDerivedResultRegenWarnings = TypedDict('UpdateDerivedResultRegenWarnings', {
+    'index': int,
+    'name': str,
+    'warning': str,
+    'face_appearance': NotRequired[str],
+})
+
+UpdateDerivedResultRegenOwners = TypedDict('UpdateDerivedResultRegenOwners', {
+    'owner': str,
+    'error': str,
+})
+
+UpdateDerivedResultRegenUnbuilt = TypedDict('UpdateDerivedResultRegenUnbuilt', {
+    'index': int,
+    'name': str,
+    'state': str,
+})
+
+UpdateDerivedResultRegenAssembliesFailed = TypedDict('UpdateDerivedResultRegenAssembliesFailed', {
+    'owner': str,
+    'id': int,
+    'error': str,
+})
+
+UpdateDerivedResultRegenAssemblies = TypedDict('UpdateDerivedResultRegenAssemblies', {
+    'assembly': str,
+    'failed': list[UpdateDerivedResultRegenAssembliesFailed],
+})
+
+UpdateDerivedResultRegen = TypedDict('UpdateDerivedResultRegen', {
+    'ok': bool,
+    'failed': list[UpdateDerivedResultRegenFailed],
+    'warnings': list[UpdateDerivedResultRegenWarnings],
+    'owners': NotRequired[list[UpdateDerivedResultRegenOwners]],
+    'unbuilt': NotRequired[list[UpdateDerivedResultRegenUnbuilt]],
+    'assemblies': NotRequired[list[UpdateDerivedResultRegenAssemblies]],
+    'executed': NotRequired[int],
+    'cached': NotRequired[int],
+})
+
+UpdateDerivedResultDigestBodiesMesh = TypedDict('UpdateDerivedResultDigestBodiesMesh', {
+    'triangles': int,
+    'closed': bool,
+})
+
+UpdateDerivedResultDigestBodies = TypedDict('UpdateDerivedResultDigestBodies', {
+    'name': str,
+    'created_by': int,
+    'volume_mm3': float,
+    'bbox_min': list[float],
+    'bbox_max': list[float],
+    'solids': int,
+    'mesh': NotRequired[UpdateDerivedResultDigestBodiesMesh],
+})
+
+UpdateDerivedResultDigestDelta = TypedDict('UpdateDerivedResultDigestDelta', {
+    'volume_mm3': float,
+    'added': list[str],
+    'removed': list[str],
+})
+
+UpdateDerivedResultDigest = TypedDict('UpdateDerivedResultDigest', {
+    'bodies': list[UpdateDerivedResultDigestBodies],
+    'delta': UpdateDerivedResultDigestDelta,
+})
+
+UpdateDerivedResultRequirementsBound = TypedDict('UpdateDerivedResultRequirementsBound', {
+    'kind': str,
+    'value': NotRequired[float | str],
+    'min': NotRequired[float | str],
+    'max': NotRequired[float | str],
+})
+
+UpdateDerivedResultRequirements = TypedDict('UpdateDerivedResultRequirements', {
+    'id': int,
+    'name': str,
+    'state': str,
+    'value': NotRequired[float],
+    'unit': NotRequired[str],
+    'bound': UpdateDerivedResultRequirementsBound,
+    'limit': NotRequired[float],
+    'limit_min': NotRequired[float],
+    'limit_max': NotRequired[float],
+    'note': NotRequired[str],
+    'finding': NotRequired[str],
+})
+
+UpdateDerivedResult = TypedDict('UpdateDerivedResult', {
+    'regen': UpdateDerivedResultRegen,
+    'digest': UpdateDerivedResultDigest,
+    'requirements': NotRequired[list[UpdateDerivedResultRequirements]],
+    'updated': list[int],
+    'skipped': NotRequired[list[str]],
+})
+
 UpdateTemplateInstancesResultRegenFailedFits = TypedDict('UpdateTemplateInstancesResultRegenFailedFits', {
     'param': str,
     'asked_mm': float,
@@ -15842,7 +19151,7 @@ class RpcSurface:
     def accept_candidates(self, _timeout: float | None = None, **params: Unpack[AcceptCandidatesParams]) -> AcceptCandidatesResult:
         raise NotImplementedError
 
-    def accept_pending(self, _timeout: float | None = None) -> dict[str, Any]:
+    def accept_pending(self, _timeout: float | None = None) -> AcceptPendingResult:
         raise NotImplementedError
 
     def add_assembly(self, _timeout: float | None = None, **params: Unpack[AddAssemblyParams]) -> AddAssemblyResult:
@@ -15857,13 +19166,19 @@ class RpcSurface:
     def add_configuration(self, _timeout: float | None = None, **params: Unpack[AddConfigurationParams]) -> AddConfigurationResult:
         raise NotImplementedError
 
+    def add_constraint(self, _timeout: float | None = None, **params: Any) -> AddConstraintResult:
+        raise NotImplementedError
+
+    def add_constraints(self, _timeout: float | None = None, **params: Any) -> AddConstraintsResult:
+        raise NotImplementedError
+
     def add_exploded_view(self, _timeout: float | None = None, **params: Any) -> AddExplodedViewResult:
         raise NotImplementedError
 
     def add_fastener(self, _timeout: float | None = None, **params: Any) -> AddFastenerResult:
         raise NotImplementedError
 
-    def add_feature(self, _timeout: float | None = None, **params: Unpack[AddFeatureParams]) -> dict[str, Any]:
+    def add_feature(self, _timeout: float | None = None, **params: Unpack[AddFeatureParams]) -> AddFeatureResult:
         raise NotImplementedError
 
     def add_harness_view(self, _timeout: float | None = None, **params: Unpack[AddHarnessViewParams]) -> AddHarnessViewResult:
@@ -15879,6 +19194,9 @@ class RpcSurface:
         raise NotImplementedError
 
     def add_part(self, _timeout: float | None = None, **params: Unpack[AddPartParams]) -> AddPartResult:
+        raise NotImplementedError
+
+    def add_reference_image(self, _timeout: float | None = None, **params: Any) -> AddReferenceImageResult:
         raise NotImplementedError
 
     def add_relation(self, _timeout: float | None = None, **params: Any) -> AddRelationResult:
@@ -15902,7 +19220,7 @@ class RpcSurface:
     def add_spherical_bearing(self, _timeout: float | None = None, **params: Any) -> AddSphericalBearingResult:
         raise NotImplementedError
 
-    def align_import(self, _timeout: float | None = None, **params: Unpack[AlignImportParams]) -> dict[str, Any]:
+    def align_import(self, _timeout: float | None = None, **params: Unpack[AlignImportParams]) -> AlignImportResult:
         raise NotImplementedError
 
     def auto_explode(self, _timeout: float | None = None, **params: Any) -> AutoExplodeResult:
@@ -15938,10 +19256,13 @@ class RpcSurface:
     def build_feature(self, _timeout: float | None = None, **params: Unpack[BuildFeatureParams]) -> BuildFeatureResult:
         raise NotImplementedError
 
+    def calibrate_reference_image(self, _timeout: float | None = None, **params: Any) -> CalibrateReferenceImageResult:
+        raise NotImplementedError
+
     def cancel_background_job(self, _timeout: float | None = None, **params: Any) -> CancelBackgroundJobResult:
         raise NotImplementedError
 
-    def cancel_pending(self, _timeout: float | None = None) -> dict[str, Any]:
+    def cancel_pending(self, _timeout: float | None = None) -> CancelPendingResult:
         raise NotImplementedError
 
     def check_assembly_sequence(self, _timeout: float | None = None) -> CheckAssemblySequenceResult:
@@ -16058,10 +19379,16 @@ class RpcSurface:
     def debug_returns(self, _timeout: float | None = None) -> DebugReturnsResult:
         raise NotImplementedError
 
-    def delete_feature(self, _timeout: float | None = None, **params: Unpack[DeleteFeatureParams]) -> dict[str, Any]:
+    def delete_entity(self, _timeout: float | None = None, **params: Any) -> DeleteEntityResult:
+        raise NotImplementedError
+
+    def delete_feature(self, _timeout: float | None = None, **params: Unpack[DeleteFeatureParams]) -> DeleteFeatureResult:
         raise NotImplementedError
 
     def delete_part(self, _timeout: float | None = None, **params: Unpack[DeletePartParams]) -> DeletePartResult:
+        raise NotImplementedError
+
+    def delete_reference_image(self, _timeout: float | None = None, **params: Any) -> DeleteReferenceImageResult:
         raise NotImplementedError
 
     def delete_table(self, _timeout: float | None = None, **params: Any) -> DeleteTableResult:
@@ -16071,6 +19398,9 @@ class RpcSurface:
         raise NotImplementedError
 
     def delete_variable(self, _timeout: float | None = None, **params: Any) -> DeleteVariableResult:
+        raise NotImplementedError
+
+    def derive_occurrence(self, _timeout: float | None = None, **params: Any) -> DeriveOccurrenceResult:
         raise NotImplementedError
 
     def describe(self, _timeout: float | None = None, **params: Unpack[DescribeParams]) -> DescribeResult:
@@ -16128,6 +19458,9 @@ class RpcSurface:
         raise NotImplementedError
 
     def fetch(self, _timeout: float | None = None, **params: Any) -> FetchResult:
+        raise NotImplementedError
+
+    def fillet(self, _timeout: float | None = None, **params: Any) -> FilletResult:
         raise NotImplementedError
 
     def fit_bearing(self, _timeout: float | None = None, **params: Any) -> FitBearingResult:
@@ -16358,7 +19691,10 @@ class RpcSurface:
     def min_radius(self, _timeout: float | None = None, **params: Unpack[MinRadiusParams]) -> MinRadiusResult:
         raise NotImplementedError
 
-    def modify_feature(self, _timeout: float | None = None, **params: Unpack[ModifyFeatureParams]) -> dict[str, Any]:
+    def mirror(self, _timeout: float | None = None, **params: Any) -> MirrorResult:
+        raise NotImplementedError
+
+    def modify_feature(self, _timeout: float | None = None, **params: Unpack[ModifyFeatureParams]) -> ModifyFeatureResult:
         raise NotImplementedError
 
     def motion_value(self, _timeout: float | None = None, **params: Unpack[MotionValueParams]) -> MotionValueResult:
@@ -16373,10 +19709,16 @@ class RpcSurface:
     def new_project(self, _timeout: float | None = None) -> NewProjectResult:
         raise NotImplementedError
 
+    def offset(self, _timeout: float | None = None, **params: Any) -> OffsetResult:
+        raise NotImplementedError
+
     def open_project(self, _timeout: float | None = None, **params: Unpack[OpenProjectParams]) -> OpenProjectResult:
         raise NotImplementedError
 
     def orient_to_face(self, _timeout: float | None = None) -> OrientToFaceResult:
+        raise NotImplementedError
+
+    def pattern(self, _timeout: float | None = None, **params: Any) -> PatternResult:
         raise NotImplementedError
 
     def ping(self, _timeout: float | None = None) -> PingResult:
@@ -16392,6 +19734,9 @@ class RpcSurface:
         raise NotImplementedError
 
     def project_changed_on_disk(self, _timeout: float | None = None) -> ProjectChangedOnDiskResult:
+        raise NotImplementedError
+
+    def project_geometry(self, _timeout: float | None = None, **params: Any) -> ProjectGeometryResult:
         raise NotImplementedError
 
     def project_section(self, _timeout: float | None = None, **params: Unpack[ProjectSectionParams]) -> ProjectSectionResult:
@@ -16499,6 +19844,9 @@ class RpcSurface:
     def select_face(self, _timeout: float | None = None, **params: Any) -> SelectFaceResult:
         raise NotImplementedError
 
+    def select_feature(self, _timeout: float | None = None, **params: Any) -> SelectFeatureResult:
+        raise NotImplementedError
+
     def select_mate(self, _timeout: float | None = None, **params: Any) -> SelectMateResult:
         raise NotImplementedError
 
@@ -16511,6 +19859,9 @@ class RpcSurface:
     def set_active_part(self, _timeout: float | None = None, **params: Unpack[SetActivePartParams]) -> SetActivePartResult:
         raise NotImplementedError
 
+    def set_appearance(self, _timeout: float | None = None, **params: Any) -> SetAppearanceResult:
+        raise NotImplementedError
+
     def set_assembly_sequence(self, _timeout: float | None = None, **params: Unpack[SetAssemblySequenceParams]) -> SetAssemblySequenceResult:
         raise NotImplementedError
 
@@ -16518,6 +19869,9 @@ class RpcSurface:
         raise NotImplementedError
 
     def set_configuration(self, _timeout: float | None = None, **params: Any) -> SetConfigurationResult:
+        raise NotImplementedError
+
+    def set_derived_follow(self, _timeout: float | None = None, **params: Any) -> SetDerivedFollowResult:
         raise NotImplementedError
 
     def set_explode(self, _timeout: float | None = None, **params: Any) -> SetExplodeResult:
@@ -16538,13 +19892,13 @@ class RpcSurface:
     def set_keybinding(self, _timeout: float | None = None, **params: Any) -> SetKeybindingResult:
         raise NotImplementedError
 
-    def set_mass_override(self, _timeout: float | None = None, **params: Unpack[SetMassOverrideParams]) -> dict[str, Any]:
+    def set_mass_override(self, _timeout: float | None = None, **params: Unpack[SetMassOverrideParams]) -> SetMassOverrideResult:
         raise NotImplementedError
 
     def set_mate(self, _timeout: float | None = None, **params: Unpack[SetMateParams]) -> SetMateResult:
         raise NotImplementedError
 
-    def set_material(self, _timeout: float | None = None, **params: Unpack[SetMaterialParams]) -> dict[str, Any]:
+    def set_material(self, _timeout: float | None = None, **params: Unpack[SetMaterialParams]) -> SetMaterialResult:
         raise NotImplementedError
 
     def set_occurrence_configuration(self, _timeout: float | None = None, **params: Any) -> SetOccurrenceConfigurationResult:
@@ -16577,6 +19931,9 @@ class RpcSurface:
     def set_print_settings(self, _timeout: float | None = None, **params: Unpack[SetPrintSettingsParams]) -> dict[str, Any]:
         raise NotImplementedError
 
+    def set_reference_image(self, _timeout: float | None = None, **params: Any) -> SetReferenceImageResult:
+        raise NotImplementedError
+
     def set_relation(self, _timeout: float | None = None, **params: Any) -> SetRelationResult:
         raise NotImplementedError
 
@@ -16584,6 +19941,9 @@ class RpcSurface:
         raise NotImplementedError
 
     def set_requirement(self, _timeout: float | None = None, **params: Any) -> SetRequirementResult:
+        raise NotImplementedError
+
+    def set_rollback(self, _timeout: float | None = None, **params: Any) -> SetRollbackResult:
         raise NotImplementedError
 
     def set_route(self, _timeout: float | None = None, **params: Unpack[SetRouteParams]) -> SetRouteResult:
@@ -16619,7 +19979,13 @@ class RpcSurface:
     def solve_assembly(self, _timeout: float | None = None) -> SolveAssemblyResult:
         raise NotImplementedError
 
+    def split(self, _timeout: float | None = None, **params: Any) -> SplitResult:
+        raise NotImplementedError
+
     def split_for_printing(self, _timeout: float | None = None, **params: Any) -> SplitForPrintingResult:
+        raise NotImplementedError
+
+    def suppress_feature(self, _timeout: float | None = None, **params: Any) -> SuppressFeatureResult:
         raise NotImplementedError
 
     def topo_to_body(self, _timeout: float | None = None, **params: Any) -> TopoToBodyResult:
@@ -16638,6 +20004,9 @@ class RpcSurface:
         raise NotImplementedError
 
     def unlink_template(self, _timeout: float | None = None, **params: Any) -> UnlinkTemplateResult:
+        raise NotImplementedError
+
+    def update_derived(self, _timeout: float | None = None, **params: Any) -> UpdateDerivedResult:
         raise NotImplementedError
 
     def update_template_instances(self, _timeout: float | None = None, **params: Any) -> UpdateTemplateInstancesResult:

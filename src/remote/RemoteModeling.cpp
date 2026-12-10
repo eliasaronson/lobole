@@ -88,6 +88,10 @@ using nlohmann::json;
 
 namespace remote {
 
+// A printed thread's row, defined in RemotePrintFit.cpp beside
+// PrintedThreadJson.
+PrintedThreadRow PrintedThreadOf(const ui::PrintedThread& t);
+
 namespace {
 thread_local bool t_heavyTrialAllowed = false;
 } // namespace
@@ -359,9 +363,10 @@ bool ReduceRequested(const RpcParams& p, const Document& doc, const Feature& f,
 // The edit tried on a copy (RefuseFailingDirectEdit) at the size asked, and,
 // when that is refused as does_not_fit with a size that fits, at that size:
 // `f`'s field then holds it, and the answer is `reduced`, {param, asked_mm,
-// built_mm, basis}; null when the asked size built. Refused as the edit
+// built_mm, basis}; empty when the asked size built. Refused as the edit
 // would be when nothing fits, and when the part cannot be tried now.
-json ReduceToFit(Document& doc, Feature& f, std::optional<size_t> at) {
+std::optional<FitReduced> ReduceToFit(Document& doc, Feature& f,
+                                      std::optional<size_t> at) {
   auto* fil = dynamic_cast<FilletFeature*>(&f);
   auto* sh = dynamic_cast<ShellFeature*>(&f);
   ExprValue& size = fil != nullptr ? fil->radius : sh->thickness;
@@ -387,37 +392,157 @@ json ReduceToFit(Document& doc, Feature& f, std::optional<size_t> at) {
     }
   }
   if (size.value == asked)
-    return nullptr;
-  return {{"param", fil != nullptr ? "radius" : "thickness"},
-          {"asked_mm", asked},
-          {"built_mm", size.value},
-          {"basis", basis}};
+    return std::nullopt;
+  return FitReduced{fil != nullptr ? "radius" : "thickness", asked, size.value,
+                    basis};
 }
 
 // What a spline's cut dropped (SketchFeature::CutReport::dropped), for a
 // script: the ids it can match -- the spline, the constraint's index before
 // the cut, the 0-based poles -- and the sentence a person reads, in mm
 // (sketch::DescribeCutDrop).
-json CutDropsJson(const std::vector<SketchFeature::CutDrop>& drops) {
+std::vector<CutDropRow>
+CutDropsOf(const std::vector<SketchFeature::CutDrop>& drops) {
   using Where = SketchFeature::CutDrop::Where;
-  json out = json::array();
+  std::vector<CutDropRow> out;
   for (const SketchFeature::CutDrop& d : drops) {
-    json j = {{"spline", d.spline},
-              {"text", sketch::DescribeCutDrop(d, units::System{})}};
+    CutDropRow& j = out.emplace_back();
+    j.spline = d.spline;
+    j.text = sketch::DescribeCutDrop(d, units::System{});
     if (d.constraint >= 0) {
-      j["constraint"] = d.constraint;
-      j["kind"] = sketch::ConstraintWord(d.kind);
-      j["where"] = d.where == Where::Poles        ? "poles"
-                   : d.where == Where::RemovedEnd ? "removed_end"
-                                                  : "removed_part";
+      j.constraint = d.constraint;
+      j.kind = sketch::ConstraintWord(d.kind);
+      j.where = d.where == Where::Poles        ? "poles"
+                : d.where == Where::RemovedEnd ? "removed_end"
+                                               : "removed_part";
     } else {
-      j["expression"] = d.field;
+      j.expression = d.field;
     }
     if (!d.poles.empty())
-      j["poles"] = d.poles;
-    out.push_back(std::move(j));
+      j.poles = d.poles;
   }
   return out;
+}
+
+// Sketch entity ids, as an answer holds them.
+std::vector<uint64_t> IdsOf(const std::vector<uint32_t>& ids) {
+  return {ids.begin(), ids.end()};
+}
+
+// add_constraint's `measured`: what a driven spec measures, null for one
+// that does not measure; add_constraints' one per spec, null for one that
+// is not driven.
+json NumberOrNull(const std::optional<double>& v) {
+  return v ? json(*v) : json(nullptr);
+}
+template <class F> json MeasuredList(size_t n, const F& measured) {
+  json list = json::array();
+  for (size_t i = 0; i < n; i++)
+    list.push_back(NumberOrNull(measured(i)));
+  return list;
+}
+
+// An import's up axis as interchange::ToJson writes it.
+ImportUpAxisRow UpAxisOf(const interchange::UpDecision& d) {
+  return ImportUpAxisRow{interchange::ToString(d.requested),
+                         interchange::ToString(d.applied), d.turnDeg, d.because,
+                         d.system};
+}
+
+// An import's placement as importalign::PlacementJson writes it.
+ImportPlacementRow PlacementOf(const importplace::Placement& p) {
+  return ImportPlacementRow{Xyz(p.translateMm), Xyz(p.rotateDeg)};
+}
+
+// interchange::RecognitionJson's answer, read into its struct. Strict: a
+// key the struct does not hold is drift from that builder, and throws.
+void RequireKeys(const json& j, std::initializer_list<const char*> keys,
+                 const char* where) {
+  for (const auto& [key, value] : j.items()) {
+    (void)value;
+    if (std::none_of(keys.begin(), keys.end(),
+                     [&](const char* k) { return key == k; }))
+      throw std::logic_error(std::string(where) + ": RecognitionJson wrote '" +
+                             key + "', which ImportRecognitionRow lacks");
+  }
+}
+std::array<double, 3> Xyz3(const json& a) {
+  return {a.at(0).get<double>(), a.at(1).get<double>(), a.at(2).get<double>()};
+}
+std::optional<ImportRecognitionRow> RecognitionOf(const ImportFeature& imp) {
+  const json j = interchange::RecognitionJson(imp, true);
+  if (j.is_null())
+    return std::nullopt;
+  RequireKeys(j, {"representation", "min_sides", "bodies"}, "recognition");
+  ImportRecognitionRow out;
+  out.representation = j.at("representation").get<std::string>();
+  if (j.contains("min_sides"))
+    out.min_sides = j.at("min_sides").get<int>();
+  if (!j.contains("bodies"))
+    return out;
+  std::vector<RecognizedBodyRow>& bodies = out.bodies.emplace();
+  const auto rounds = [](const json& list) {
+    std::vector<RecognizedRound> rows;
+    for (const json& c : list) {
+      RequireKeys(c,
+                  {"centre_mm", "sides", "sagitta_mm", "radius_mm",
+                   "major_radius_mm", "minor_radius_mm", "axis",
+                   "half_angle_deg"},
+                  "recognition round");
+      RecognizedRound& r = rows.emplace_back();
+      r.centre_mm = Xyz3(c.at("centre_mm"));
+      r.sides = c.at("sides").get<int>();
+      r.sagitta_mm = c.at("sagitta_mm").get<double>();
+      for (const auto& [key, member] :
+           {std::pair{"radius_mm", &RecognizedRound::radius_mm},
+            std::pair{"major_radius_mm", &RecognizedRound::major_radius_mm},
+            std::pair{"minor_radius_mm", &RecognizedRound::minor_radius_mm},
+            std::pair{"half_angle_deg", &RecognizedRound::half_angle_deg}})
+        if (c.contains(key))
+          r.*member = c.at(key).get<double>();
+      if (c.contains("axis"))
+        r.axis = Xyz3(c.at("axis"));
+    }
+    return rows;
+  };
+  for (const json& b : j.at("bodies")) {
+    RequireKeys(b,
+                {"body", "summary", "triangles", "planes", "facets_left",
+                 "tolerance_mm", "demoted", "fell_back", "cylinders", "cones",
+                 "spheres", "tori", "polygonal"},
+                "recognition body");
+    RecognizedBodyRow& row = bodies.emplace_back();
+    row.body = b.at("body").get<std::string>();
+    row.summary = b.at("summary").get<std::string>();
+    row.triangles = b.at("triangles").get<size_t>();
+    row.planes = b.at("planes").get<size_t>();
+    row.facets_left = b.at("facets_left").get<size_t>();
+    row.tolerance_mm = b.at("tolerance_mm").get<double>();
+    if (b.contains("demoted"))
+      row.demoted = b.at("demoted").get<size_t>();
+    if (b.contains("fell_back"))
+      row.fell_back = b.at("fell_back").get<std::string>();
+    row.cylinders = rounds(b.at("cylinders"));
+    row.cones = rounds(b.at("cones"));
+    row.spheres = rounds(b.at("spheres"));
+    row.tori = rounds(b.at("tori"));
+    for (const json& q : b.at("polygonal")) {
+      RequireKeys(q, {"sides", "circumradius_mm", "centre_mm", "axis"},
+                  "recognition polygon");
+      row.polygonal.push_back(RecognizedPolygon{
+          q.at("sides").get<int>(), q.at("circumradius_mm").get<double>(),
+          Xyz3(q.at("centre_mm")), Xyz3(q.at("axis"))});
+    }
+  }
+  return out;
+}
+
+// A feature's report (ReportJson: a worm's, wheel's, cam profile's,
+// cradle's, boolean's or snap hook's), as it writes it.
+std::optional<remote::FreeObject> ReportOf(const json& rep) {
+  if (rep.is_null())
+    return std::nullopt;
+  return remote::FreeObject{rep};
 }
 
 // A face or an edge named by a handle read BEFORE a later feature modified
@@ -434,8 +559,8 @@ json CutDropsJson(const std::vector<SketchFeature::CutDrop>& drops) {
 // is checked in a batch or while a heavy feature builds (the bodies are not
 // the ones the feature will see), nor for an insert before the tip, nor for
 // a Derived feature, whose references name another part's bodies.
-json FollowModifiedNames(const Document& doc, json& fj) {
-  json followed = json::array();
+std::vector<FollowedName> FollowModifiedNames(const Document& doc, json& fj) {
+  std::vector<FollowedName> followed;
   if (!fj.is_object() || fj.value("type", std::string{}) == "Derived" ||
       doc.InBulkEdit() || doc.HasUnbuilt() ||
       (doc.Rollback() >= 0 &&
@@ -483,8 +608,7 @@ json FollowModifiedNames(const Document& doc, json& fj) {
       if (!owned || descendants.empty())
         return; // the feature's own error says what is missing
       if (descendants.size() == 1 && modified) {
-        followed.push_back(
-            {{"feature_id", fid}, {"from", name}, {"to", descendants[0]}});
+        followed.push_back(FollowedName{fid, name, descendants[0]});
         j["element"] = descendants[0];
         return;
       }
@@ -618,17 +742,46 @@ void RejectUnknownFeatureFields(const json& request, const Feature& built) {
 // and an Extrude (or a Revolve) of it, as ONE undo step
 // (docs/modeling/README.md#primitives). The stored primitive types are not
 // reachable here: an old document may hold one, nothing new makes one.
-json AddPrimitive(ui::AppState& state, Document& doc, const json& fj) {
+FeatureAdded AddPrimitive(ui::AppState& state, Document& doc, const json& fj) {
   const primitive::Spec spec = primitive::SpecFromJson(fj);
   const json preDigest = BodyDigestJson(doc);
   const primitive::Added added = primitive::Add(doc, *state.commands, spec);
   size_t index = 0;
   doc.FindFeatureById(added.solidId, &index);
-  return json{{"index", index},
-              {"id", added.solidId},
-              {"ids", json::array({added.solidId, added.sketchId})},
-              {"regen", RegenSummaryOf(doc)},
-              {"digest", DigestJson(preDigest, doc)}};
+  FeatureAdded out;
+  out.index = index;
+  out.id = added.solidId;
+  out.ids = std::vector<uint64_t>{added.solidId, added.sketchId};
+  SetRegen(out, doc, preDigest);
+  return out;
+}
+
+// A template instance placed (AddTemplateFeature, RemoteTemplates.cpp): its
+// index, id and the features it expanded into, read from that answer; the
+// regen and digest are taken here, against the document before it, as
+// AddTemplateFeature takes them.
+FeatureAdded TemplateAddedOf(ui::AppState& state, Document& doc,
+                             const json& fj) {
+  const json preDigest = BodyDigestJson(doc);
+  const json placed = AddTemplateFeature(state, doc, fj);
+  for (const auto& [key, value] : placed.items()) {
+    (void)value;
+    if (key != "index" && key != "id" && key != "ids" && key != "features" &&
+        key != "regen" && key != "digest")
+      throw std::logic_error("AddTemplateFeature answered '" + key +
+                             "', which FeatureAdded lacks");
+  }
+  FeatureAdded out;
+  out.index = placed.at("index").get<size_t>();
+  out.id = placed.at("id").get<uint64_t>();
+  out.ids = placed.at("ids").get<std::vector<uint64_t>>();
+  std::vector<StateExpandedRow>& rows = out.features.emplace();
+  for (const json& f : placed.at("features"))
+    rows.push_back(StateExpandedRow{f.at("id").get<uint64_t>(),
+                                    f.at("type").get<std::string>(),
+                                    f.at("name").get<std::string>()});
+  SetRegen(out, doc, preDigest);
+  return out;
 }
 
 // modify_feature cannot turn anything into a stored primitive either.
@@ -721,12 +874,12 @@ static constexpr MethodDoc ModelingMethods[] = {
     {"select_feature",
      "Select a feature by index or feature_id (-1/0 clears); "
      "drives the same selection the tree uses.",
-     "feature_id, index", remote::NeedsPart},
+     "feature_id, index", remote::NeedsPart, remote::Returns<Done>()},
     {"accept_pending",
      "Commit the pending (preview) feature, like clicking the checkmark.", "",
-     remote::NeedsPart},
+     remote::NeedsPart, remote::Returns<ProjectEdit>()},
     {"cancel_pending", "Discard the pending (preview) feature.", "",
-     remote::NeedsPart},
+     remote::NeedsPart, remote::Returns<Done>()},
     {"add_feature",
      "Append a feature (`describe` lists its JSON dialect in "
      "feature_types[], and the fields every type accepts — including "
@@ -742,7 +895,8 @@ static constexpr MethodDoc ModelingMethods[] = {
      "along any axis stands on an explicit Frame placed there {type: Frame, "
      "kind: explicit, origin, z_axis}. A Thread on a PRINTED part "
      "(set_print_process) "
-     "also returns `print`: what the print wants it modelled at, since the "
+     "also returns `print`: what the print wants it modelled at (its "
+     "`pitch` and diameters in mm), since the "
      "basic profile it cuts prints tight (docs/tolerances/README.md). A "
      "DeleteFace, OffsetFace, MoveFace or ReplaceFace that would not build "
      "is refused with its error, the document unchanged "
@@ -778,7 +932,7 @@ static constexpr MethodDoc ModelingMethods[] = {
      "{kind: \"feature\"}) the call is rolled back and refused "
      "(docs/ui/long-operations.md#heavy-features).",
      "feature:object, fit?:string, expect_revision?:revision",
-     remote::NeedsPart | remote::Deferrable},
+     remote::NeedsPart | remote::Deferrable, remote::Returns<FeatureAdded>()},
     {"import_sketch",
      "Read a 2D drawing — a DXF (R12 to R2018, ASCII) or an SVG — into a "
      "sketch as ordinary, editable entities "
@@ -835,14 +989,16 @@ static constexpr MethodDoc ModelingMethods[] = {
      "that follows its source (`follow`, the default) is retaken at the "
      "gates anyway -- an RPC that reads geometry answers `links_updated` "
      "-- so this is for one with follow off (docs/modeling/derived.md).",
-     "all, feature_id, index", remote::NeedsPart},
+     "all, feature_id, index", remote::NeedsPart,
+     remote::Returns<DerivedUpdated>()},
     {"set_derived_follow",
      "Turn a Derived feature's `follow` on or off (one undo step): "
      "{feature_id, follow: bool}. A copy that follows is retaken at the "
      "gates (docs/modeling/derived.md#copies-that-keep-up); one that does "
      "not stays as taken until update_derived, and get_state reads it "
      "stale when behind. Returns {regen, digest}.",
-     "feature_id, follow", remote::NeedsPart | remote::Deferrable},
+     "feature_id, follow", remote::NeedsPart | remote::Deferrable,
+     remote::Returns<PartEdit>()},
     {"derive_occurrence",
      "In an in-context edit (edit_in_context): add a Derived copy of a "
      "neighbour occurrence's part, placed where the ghost is "
@@ -850,10 +1006,12 @@ static constexpr MethodDoc ModelingMethods[] = {
      "reference?: true, bodies?: [created_by ids], body_names?: [names]}. "
      "Returns {index, id, "
      "regen, digest}. Refused past a part's 50 000 features.",
-     "bodies, body_names, name, occurrence, reference", remote::NeedsPart},
+     "bodies, body_names, name, occurrence, reference", remote::NeedsPart,
+     remote::Returns<FeaturePlaced>()},
     {"modify_feature",
      "Change a feature to `feature` JSON; one undo step; returns {regen} "
-     "(and `print` for a Thread on a printed part, as add_feature). "
+     "(and `print` for a Thread on a printed part, as add_feature, its "
+     "`pitch` in mm). "
      "Name it by `feature_id` (what every other call hands you) or by "
      "`index` (its position in the tree). REPLACES the whole spec rather "
      "than patching it, so `feature` must be complete and carry its `type`; "
@@ -882,7 +1040,8 @@ static constexpr MethodDoc ModelingMethods[] = {
      "(docs/modeling/README.md#refused-on-the-bodies).",
      "feature:object, feature_id?:int>=0, index?:int>=0, fit?:string, "
      "expect_revision?:revision",
-     remote::NeedsPart | remote::Deferrable},
+     remote::NeedsPart | remote::Deferrable,
+     remote::Returns<FeatureModified>()},
     {"align_import",
      "Place an Import from what it is, writing its `placement` and `scale` "
      "(docs/interchange/README.md#placing-an-import) as one undo step. "
@@ -933,7 +1092,7 @@ static constexpr MethodDoc ModelingMethods[] = {
      "feature_id:int>=0, mode:string, "
      "point_mm?:number[3], points_mm?:any[], distance_mm?:number, "
      "tolerance_mm?:number, onto?:int>=0, pairs_mm?:any[], region?:object",
-     remote::NeedsPart},
+     remote::NeedsPart, remote::Returns<AlignImportAnswer>()},
     {"set_material",
      "Assign a material slug (describe's material_slugs) to a body's creating "
      "feature, by feature_id (its created_by), by body index, or by "
@@ -951,7 +1110,7 @@ static constexpr MethodDoc ModelingMethods[] = {
      "features it wrote).",
      "material?:string, feature_id?:int>=0, body?:int>=0, "
      "body_name?:string, expect_revision?:revision",
-     remote::NeedsPart | remote::Deferrable},
+     remote::NeedsPart | remote::Deferrable, remote::Returns<MaterialSet>()},
     {"set_mass_override",
      "What a body WEIGHS when its material's density does not say it: what "
      "geometry cannot carry (a sandwich panel no material row is, the "
@@ -977,7 +1136,8 @@ static constexpr MethodDoc ModelingMethods[] = {
      "density (modal, gravity). Returns regen and digest.",
      "density_kg_m3?:number, mass_g?:number, feature_id?:int>=0, "
      "body?:int>=0, body_name?:string, expect_revision?:revision",
-     remote::NeedsPart | remote::Deferrable},
+     remote::NeedsPart | remote::Deferrable,
+     remote::Returns<GuardedPartEdit>()},
     {"set_appearance",
      "Visual override SEPARATE from the physical material (v54): "
      "{feature_id|body|body_name (as set_material), color?: [r,g,b] LINEAR "
@@ -998,18 +1158,20 @@ static constexpr MethodDoc ModelingMethods[] = {
      "get_state, never dropped. {feature_id|body, element} with no optional "
      "field clears that face, even a stale one.",
      "body, body_name, color, element, feature_id, metallic, roughness",
-     remote::NeedsPart},
+     remote::NeedsPart, remote::Returns<AppearanceSet>()},
     {"set_rollback",
      "Move the rollback bar: only features before it regenerate. Takes "
      "`feature_id` — the bar stops just BEFORE that feature — or `index` "
      "(features [0, index) regenerate; -1 = end). Answers {rollback, "
      "regen, digest}: the bodies as of the bar, against those shown "
      "before -- an intermediate state read in the same call.",
-     "feature_id, index", remote::NeedsPart | remote::NotInBatch},
+     "feature_id, index", remote::NeedsPart | remote::NotInBatch,
+     remote::Returns<RollbackSet>()},
     {"suppress_feature",
      "Toggle suppression by feature_id; suppressed "
      "features are skipped but keep parameters.",
-     "feature_id, suppressed", remote::NeedsPart | remote::Deferrable},
+     "feature_id, suppressed", remote::NeedsPart | remote::Deferrable,
+     remote::Returns<PartEdit>()},
     {"build_feature",
      "Build a feature whose off-the-frame build was cancelled -- a heavy "
      "feature, such as a Delete Face of many faces, that get_state marks "
@@ -1025,7 +1187,8 @@ static constexpr MethodDoc ModelingMethods[] = {
      "Delete a feature by `feature_id` (`id` is the older spelling) or "
      "`index`; one undo step; returns {regen}.",
      "feature_id?:int>=0, id?:int>=0, index?:int>=0, expect_revision?:revision",
-     remote::NeedsPart | remote::Deferrable},
+     remote::NeedsPart | remote::Deferrable,
+     remote::Returns<GuardedPartEdit>()},
     {"project_geometry",
      "Project a body face/edge (feature_id + element) into "
      "a sketch as live locked construction geometry. A curved face gives "
@@ -1042,7 +1205,8 @@ static constexpr MethodDoc ModelingMethods[] = {
      "the sketch naming it "
      "(docs/sketching/README.md#projecting-an-imported-part). kind: "
      "face | edge; anything else is refused.",
-     "element, feature_id, kind, sketch_id", remote::NeedsPart},
+     "element, feature_id, kind, sketch_id", remote::NeedsPart,
+     remote::Returns<GeometryProjected>()},
     {"project_section",
      "Draw where a sketch's plane cuts the bodies before it -- a scan's mesh "
      "body or a B-Rep -- into the sketch as locked construction geometry "
@@ -1153,7 +1317,7 @@ static constexpr MethodDoc ModelingMethods[] = {
      "Returns image_id, and the placement as both `at` and `origin`.",
      "at, opacity, origin, path, rotation, rotation_deg, show_always, "
      "sketch_id, units_per_pixel",
-     remote::NeedsPart},
+     remote::NeedsPart, remote::Returns<ReferenceImageAnswer>()},
     {"set_reference_image",
      "Update an underlay's placement, opacity or visibility (`hidden`; "
      "`show_always` draws it outside sketch edit and in quick stills) by "
@@ -1164,13 +1328,15 @@ static constexpr MethodDoc ModelingMethods[] = {
      "the placement as both `at` and `origin`.",
      "at, hidden, image_id, opacity, origin, rotation, rotation_deg, "
      "show_always, sketch_id, units_per_pixel",
-     remote::NeedsPart},
+     remote::NeedsPart, remote::Returns<ReferenceImageAnswer>()},
     {"calibrate_reference_image",
      "Scale an underlay so two picked image points span a given distance, in "
      "sketch MILLIMETRES — which is what sets its units_per_pixel.",
-     "align, distance, image_id, p1, p2, sketch_id", remote::NeedsPart},
+     "align, distance, image_id, p1, p2, sketch_id", remote::NeedsPart,
+     remote::Returns<ReferenceImageAnswer>()},
     {"delete_reference_image", "Remove an underlay by {sketch_id, image_id}.",
-     "image_id, sketch_id", remote::NeedsPart},
+     "image_id, sketch_id", remote::NeedsPart,
+     remote::Returns<ReferenceImageAnswer>()},
     {"add_constraint",
      "Append one sketch constraint {sketch_id, kind, refs, value?/expr?}; "
      "kinds in constraint_kinds; solves once. `value` is MILLIMETRES for "
@@ -1204,18 +1370,19 @@ static constexpr MethodDoc ModelingMethods[] = {
      "and add_constraint with `expr` naming it: one undo step with "
      "set_variable's scope \"part\"; a project variable is undone on its "
      "own, a second step.",
-     "*", remote::NeedsPart},
+     "*", remote::NeedsPart, remote::Returns<ConstraintsAdded>()},
     {"add_constraints",
      "Append MANY constraints in one solve+regen+undo step: "
      "{sketch_id, constraints: [...]}, each spec as add_constraint's. "
      "Judged over the whole list: one refused spec adds nothing and the "
      "error names its index (constraints[i]). `measured` (when any spec is "
      "driven) lists each spec's measure, null for a driving one.",
-     "*", remote::NeedsPart},
+     "*", remote::NeedsPart, remote::Returns<ConstraintsAdded>()},
     {"delete_entity",
      "Delete a sketch entity by {sketch_id, entity_id}, "
      "dropping constraints that reference it.",
-     "entity_id, sketch_id", remote::NeedsPart},
+     "entity_id, sketch_id", remote::NeedsPart,
+     remote::Returns<EntityDeleted>()},
     {"fillet",
      "Sketch fillet: round the corner two curves make at a shared end "
      "{sketch_id, entity1, entity2, radius (mm), near?: [u, v] (sketch mm)} "
@@ -1230,7 +1397,8 @@ static constexpr MethodDoc ModelingMethods[] = {
      "kind, where, poles (0-based), text}], or {spline, expression, poles, "
      "text} for a pole's expression; `text` says it as the sketch shows "
      "it).",
-     "entity1, entity2, near, radius, sketch_id", remote::NeedsPart},
+     "entity1, entity2, near, radius, sketch_id", remote::NeedsPart,
+     remote::Returns<SketchOpAnswer>()},
     {"split",
      "Sketch split: cut a line, an arc, a circle, an ellipse, an elliptical "
      "arc or a spline into pieces that stay one curve {sketch_id, "
@@ -1255,19 +1423,20 @@ static constexpr MethodDoc ModelingMethods[] = {
      "refused by name. Returns entity_ids in order along the curve (the "
      "first keeps the id; of a spline's pieces the longest does), dropped, "
      "dof, regen, digest.",
-     "at, crossing, entity_id, sketch_id", remote::NeedsPart},
+     "at, crossing, entity_id, sketch_id", remote::NeedsPart,
+     remote::Returns<EntitySplit>()},
     {"offset",
      "Offset a closed sketch chain {sketch_id, chain: [entity ids], distance "
      "(mm; the sign picks the side), join_arc?}. entity1/entity2/near/"
      "radius are `fillet`'s, which shares this branch.",
      "chain, distance, entity1, entity2, join_arc, near, radius, sketch_id",
-     remote::NeedsPart},
+     remote::NeedsPart, remote::Returns<SketchOpAnswer>()},
     {"mirror",
      "Mirror sketch entities across a line {sketch_id, "
      "sources: [entity ids], axis: <line entity id>, link?}. entity1/"
      "entity2/near/radius are `fillet`'s, which shares this branch.",
      "axis, entity1, entity2, link, near, radius, sketch_id, sources",
-     remote::NeedsPart},
+     remote::NeedsPart, remote::Returns<SketchOpAnswer>()},
     {"pattern",
      "Sketch pattern of entities: linear {step: [du, dv] mm} or circular "
      "{circular: true, center: [u, v], angle (RADIANS) or angle_deg, never "
@@ -1284,7 +1453,7 @@ static constexpr MethodDoc ModelingMethods[] = {
      "angle, angle_deg, angle_deg_expr, center, center_expr, circular, count, "
      "count_expr, entity1, entity2, link, near, radius, sketch_id, sources, "
      "step, step_expr",
-     remote::NeedsPart},
+     remote::NeedsPart, remote::Returns<SketchOpAnswer>()},
     {"check_literals",
      "ADVISORY lint for numbers that should be expressions "
      "(docs/variables/README.md#literals-that-should-be-expressions); it "
@@ -2088,6 +2257,13 @@ Feature* BodyOwnerFor(Document& doc, const RpcParams& p, const char* method,
   return f;
 }
 
+// Body i's owner, found as set_material {body: i} finds it. The params
+// hold a reference, so the object they read lives here.
+Feature* BodyOwnerAt(Document& doc, size_t i, size_t& at) {
+  const json body{{"body", static_cast<int>(i)}};
+  return BodyOwnerFor(doc, RpcParams(body), "set_material", at);
+}
+
 } // namespace
 
 namespace {
@@ -2099,7 +2275,9 @@ struct OffFrameAlign {
   std::function<importalign::Result(const std::atomic<bool>&,
                                     std::atomic<double>&)>
       compute;
-  std::function<json(ui::AppState&, const importalign::Result&, bool)> commit;
+  std::function<AlignImportAnswer(ui::AppState&, const importalign::Result&,
+                                  bool)>
+      commit;
   std::string label;
 };
 thread_local OffFrameAlign* g_offFrameAlign = nullptr;
@@ -2135,7 +2313,7 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
       } else {
         ui::SelectFeature(state, id);
       }
-      return json::object();
+      return remote::Answer(Done{});
     }
     int index = p.value("index", -1);
     if (index >= 0 && index >= static_cast<int>(doc->FeatureCount()))
@@ -2144,15 +2322,15 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
       state.selection.Clear();
     else
       ui::SelectFeatureByIndex(state, static_cast<size_t>(index));
-    return json::object();
+    return remote::Answer(Done{});
   }
   if (m == "accept_pending") {
     ui::AcceptPendingFeature(state);
-    return json::object();
+    return remote::Answer(ProjectEdit{});
   }
   if (m == "cancel_pending") {
     ui::CancelPendingFeature(state);
-    return json::object();
+    return remote::Answer(Done{});
   }
   if (m == "import_sketch") {
     ui::SketchImportRequest req;
@@ -2192,7 +2370,7 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
     return remote::Answer(out);
   }
   if (m == "add_feature") {
-    json fj = p.at("feature");
+    auto fj = p.at("feature");
     // A part holds at most kMaxPartFeatures, so the app never writes one it
     // cannot open (a primitive adds its sketch too).
     const bool twoFeatures =
@@ -2204,11 +2382,11 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
       throw std::runtime_error(why);
     if (fj.is_object() &&
         primitive::KindFromName(fj.value("type", std::string{})))
-      return AddPrimitive(state, *doc, fj);
+      return remote::Answer(AddPrimitive(state, *doc, fj));
     // A template instance names a template of the project's library and
     // gives every value (docs/modeling/templates.md#rpcs).
     if (fj.is_object() && fj.value("type", std::string{}) == "Template")
-      return AddTemplateFeature(state, *doc, fj);
+      return remote::Answer(TemplateAddedOf(state, *doc, fj));
     // A Derived's configuration may be NAMED ("pawn"); the feature stores
     // the id, which survives a rename. An unknown name is refused with the
     // ones the source has, never read as "whichever is active".
@@ -2240,7 +2418,7 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
       fj["configuration"] = id;
     }
     ImportRepresentationDefault(state, fj);
-    const json followed = FollowModifiedNames(*doc, fj);
+    const std::vector<FollowedName> followed = FollowModifiedNames(*doc, fj);
     auto feature = FeatureFromJsonNamed(fj);
     RejectUnknownFeatureFields(fj, *feature);
     // The GUI refuses a tool with missing inputs; the script API used to
@@ -2264,29 +2442,30 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
     }
     const bool reduce = ReduceRequested(p, *doc, *feature, "add_feature");
     RefuseOnInput(*doc, *feature, std::nullopt);
-    json reduced = nullptr;
+    std::optional<FitReduced> reduced;
     if (reduce)
       reduced = ReduceToFit(*doc, *feature, std::nullopt);
     else
       RefuseFailingDirectEdit(*doc, *feature, std::nullopt);
-    const json preDigest = BodyDigestJson(*doc);
+    const auto preDigest = BodyDigestJson(*doc);
     state.commands->Execute(
         std::make_unique<AddFeatureCommand>(std::move(feature)), *doc);
     const size_t index = doc->FeatureCount() - 1;
     // Return the id the document actually assigned, so callers reference it
     // (a downstream extrude names its sketch by id) without guessing.
-    json resp = {{"index", index}, {"id", doc->GetFeature(index)->GetId()}};
+    FeatureAdded resp;
+    resp.index = index;
+    resp.id = doc->GetFeature(index)->GetId();
     // A name read before a later feature modified its element, followed to
     // the element it became: said in the call that did it.
     if (!followed.empty())
-      resp["followed"] = followed;
+      resp.followed = followed;
     // For sketches, also return the stable entity ids assigned on load (clients
     // send entities without ids and reference these in add_constraint).
     if (auto* sk = dynamic_cast<const SketchFeature*>(doc->GetFeature(index))) {
-      json ids = json::array();
+      std::vector<uint64_t>& ids = resp.entity_ids.emplace();
       for (const auto& e : sk->entities)
         ids.push_back(sketch::EntityId(e));
-      resp["entity_ids"] = ids;
     }
     // An import is CENTRED unless it was told not to be. Say by how much, in
     // the call that did it: a caller who baked file coordinates on purpose
@@ -2295,57 +2474,53 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
     if (auto* imp = dynamic_cast<const ImportFeature*>(doc->GetFeature(index));
         imp != nullptr) {
       if (imp->Shift() != glm::dvec3(0.0))
-        resp["recentred_by"] =
-            json::array({imp->Shift().x, imp->Shift().y, imp->Shift().z});
+        resp.recentred_by = Xyz(imp->Shift());
       // Which axis was up, and how the import knows (auto reads the header).
-      resp["up_axis"] = interchange::ToJson(imp->UpApplied());
+      resp.up_axis = UpAxisOf(imp->UpApplied());
       if (!imp->placement.IsIdentity()) {
-        resp["placement"] = importalign::PlacementJson(imp->placement);
-        resp["scale"] = imp->placement.scale;
+        resp.placement = PlacementOf(imp->placement);
+        resp.scale = imp->placement.scale;
       }
       // What a mesh became, in the call that made it.
-      if (json rec = interchange::RecognitionJson(*imp, true); !rec.is_null())
-        resp["recognition"] = std::move(rec);
+      resp.recognition = RecognitionOf(*imp);
     }
     // A worm or a wheel says what it built, in the call that built it.
     if (auto* w = dynamic_cast<const WormFeature*>(doc->GetFeature(index)))
-      if (json rep = w->ReportJson(); !rep.is_null())
-        resp["report"] = rep;
+      if (auto rep = ReportOf(w->ReportJson()))
+        resp.report = rep;
     if (auto* w = dynamic_cast<const WormWheelFeature*>(doc->GetFeature(index)))
-      if (json rep = w->ReportJson(); !rep.is_null())
-        resp["report"] = rep;
+      if (auto rep = ReportOf(w->ReportJson()))
+        resp.report = rep;
     if (auto* c =
             dynamic_cast<const CamProfileFeature*>(doc->GetFeature(index)))
-      if (json rep = c->ReportJson(); !rep.is_null())
-        resp["report"] = rep;
+      if (auto rep = ReportOf(c->ReportJson()))
+        resp.report = rep;
     // A Cradle says what clearance and resolution it cut at, and the
     // deviation that implies (docs/modeling/README.md#cradle).
     if (auto* c = dynamic_cast<const CradleFeature*>(doc->GetFeature(index)))
-      if (json rep = c->ReportJson(); !rep.is_null())
-        resp["report"] = rep;
+      if (auto rep = ReportOf(c->ReportJson()))
+        resp.report = rep;
     if (auto* b = dynamic_cast<const BooleanFeature*>(doc->GetFeature(index)))
-      if (json rep = b->ReportJson(); !rep.is_null())
-        resp["report"] = rep;
+      if (auto rep = ReportOf(b->ReportJson()))
+        resp.report = rep;
     // A snap hook says what it built and what that does to its root
     // (docs/modeling/README.md#snap-hook).
     if (auto* h = dynamic_cast<const SnapHookFeature*>(doc->GetFeature(index)))
-      if (json rep = h->ReportJson(); !rep.is_null())
-        resp["report"] = rep;
+      if (auto rep = ReportOf(h->ReportJson()))
+        resp.report = rep;
     // A Thread on a PRINTED part says, in the call that made it, what the
     // print wants it modelled at (docs/tolerances/README.md#printed-parts) —
     // the basic profile it cuts prints tight.
     if (auto* th = dynamic_cast<const ThreadFeature*>(doc->GetFeature(index)))
       if (const auto r = ui::PrintedThreadFor(*doc, *th))
-        resp["print"] = PrintedThreadJson(*r);
-    resp["regen"] = RegenSummaryOf(*doc);
-    resp["digest"] = DigestJson(preDigest, *doc);
-    if (!reduced.is_null())
-      resp["reduced"] = std::move(reduced);
-    return resp;
+        resp.print = PrintedThreadOf(*r);
+    SetRegen(resp, doc, preDigest);
+    resp.reduced = reduced;
+    return remote::Answer(resp);
   }
   if (m == "update_derived") {
-    const json preDigest = BodyDigestJson(*doc);
-    json updated = json::array();
+    const auto preDigest = BodyDigestJson(*doc);
+    DerivedUpdated resp;
     if (p.value("all", false)) {
       // One undo step for them all; `updated` lists exactly the ones taken
       // and `skipped` each one that was not, with its reason.
@@ -2354,12 +2529,11 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
       ui::UpdateAllDerived(state, ids, skipped);
       if (ids.empty() && !skipped.empty())
         throw std::runtime_error(skipped.front());
-      json resp = {{"updated", ids},
-                   {"regen", RegenSummaryOf(*doc)},
-                   {"digest", DigestJson(preDigest, *doc)}};
+      resp.updated = ids;
+      SetRegen(resp, doc, preDigest);
       if (!skipped.empty())
-        resp["skipped"] = skipped;
-      return resp;
+        resp.skipped = skipped;
+      return remote::Answer(resp);
     }
     uint64_t id = 0;
     if (p.contains("feature_id")) {
@@ -2377,22 +2551,22 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
     }
     if (const std::string why = ui::UpdateDerived(state, id); !why.empty())
       throw std::runtime_error(why);
-    updated.push_back(id);
-    return json{{"updated", std::move(updated)},
-                {"regen", RegenSummaryOf(*doc)},
-                {"digest", DigestJson(preDigest, *doc)}};
+    resp.updated.push_back(id);
+    SetRegen(resp, doc, preDigest);
+    return remote::Answer(resp);
   }
   if (m == "set_derived_follow") {
     const uint64_t id = p.at("feature_id").get<uint64_t>();
     if (!p.at("follow").is_boolean())
       throw std::runtime_error("set_derived_follow: follow is true or false");
     const bool follow = p.at("follow").get<bool>();
-    const json preDigest = BodyDigestJson(*doc);
+    const auto preDigest = BodyDigestJson(*doc);
     if (const std::string why = ui::SetDerivedFollow(state, id, follow);
         !why.empty())
       throw std::runtime_error(why);
-    return json{{"regen", RegenSummaryOf(*doc)},
-                {"digest", DigestJson(preDigest, *doc)}};
+    PartEdit resp;
+    SetRegen(resp, doc, preDigest);
+    return remote::Answer(resp);
   }
   if (m == "derive_occurrence") {
     if (!state.inContext.assemblySlotId)
@@ -2432,14 +2606,14 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
     if (const std::string why = ui::PointDerivedAt(state, *d, *pick);
         !why.empty())
       throw std::runtime_error("Derived: " + why);
-    const json preDigest = BodyDigestJson(*doc);
+    const auto preDigest = BodyDigestJson(*doc);
     state.commands->Execute(std::make_unique<AddFeatureCommand>(std::move(d)),
                             *doc);
-    const size_t index = doc->FeatureCount() - 1;
-    return json{{"index", index},
-                {"id", doc->GetFeature(index)->GetId()},
-                {"regen", RegenSummaryOf(*doc)},
-                {"digest", DigestJson(preDigest, *doc)}};
+    FeaturePlaced resp;
+    resp.index = doc->FeatureCount() - 1;
+    resp.id = doc->GetFeature(resp.index)->GetId();
+    SetRegen(resp, doc, preDigest);
+    return remote::Answer(resp);
   }
   if (m == "modify_feature") {
     // `feature_id` as well as `index`, because an id is what everything else
@@ -2491,7 +2665,7 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
     // name a part's frames, and a name is how a script finds a feature
     // again. It was stored without one and the file reader, which requires
     // it, answered `[json.exception.out_of_range.403] key 'name' not found`.
-    json spec = p.at("feature");
+    auto spec = p.at("feature");
     if (!spec.contains("name"))
       spec["name"] = feature->GetName();
     // What its own calls set on the body -- set_material, set_mass_override,
@@ -2502,13 +2676,13 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
     // substitute docs/scripting/rpc.md#modify-keeps-what-it-does-not-name
     // rules out; naming the key still changes it.
     if (spec.value("type", std::string{}) == feature->TypeName()) {
-      const json held = DocumentIO::FeatureToJson(*feature);
+      const auto held = DocumentIO::FeatureToJson(*feature);
       for (const char* key :
            {"material", "mass_override", "appearance", "face_appearance"})
         if (!spec.contains(key) && held.contains(key))
           spec[key] = held.at(key);
     }
-    json reduced = nullptr;
+    std::optional<FitReduced> reduced;
     // Build a throwaway from the request first: validates the JSON AND lets
     // the round-trip unknown-field check run before anything is committed.
     {
@@ -2528,14 +2702,14 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
       if (reduce) {
         reduced = ReduceToFit(*doc, *probe, index);
         // The size built is the size stored.
-        if (!reduced.is_null())
-          spec[reduced["param"].get<std::string>()] = reduced["built_mm"];
+        if (reduced)
+          spec[reduced->param] = reduced->built_mm;
       } else {
         RefuseFailingDirectEdit(*doc, *probe, index);
       }
     }
-    json before = DocumentIO::FeatureToJson(*feature);
-    json after = spec;
+    auto before = DocumentIO::FeatureToJson(*feature);
+    auto after = spec;
     // Stored, and read back by the command: without get_state's envelope.
     for (const char* k : DocumentIO::kFeatureEnvelopeKeys)
       after.erase(k);
@@ -2605,11 +2779,11 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
         if (!r.Accepted())
           throw std::runtime_error(r.refusal + "; the document is unchanged");
         solver.WriteBack(newSk->entities);
-        const json solved = DocumentIO::FeatureToJson(*newSk);
+        const auto solved = DocumentIO::FeatureToJson(*newSk);
         after["entities"] = solved.at("entities");
       }
     }
-    const json preDigest = BodyDigestJson(*doc);
+    const auto preDigest = BodyDigestJson(*doc);
     if (!state.commands->Execute(
             std::make_unique<ModifyFeatureCommand>(index, before, after),
             *doc)) {
@@ -2618,18 +2792,16 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
           "document is unchanged (its regeneration failed where the original "
           "succeeded). Check the JSON against describe feature_types[].params");
     }
-    json resp{{"regen", RegenSummaryOf(*doc)},
-              {"digest", DigestJson(preDigest, *doc)}};
+    FeatureModified resp;
+    SetRegen(resp, doc, preDigest);
     if (auto* th = dynamic_cast<const ThreadFeature*>(doc->GetFeature(index)))
       if (const auto r = ui::PrintedThreadFor(*doc, *th))
-        resp["print"] = PrintedThreadJson(*r);
+        resp.print = PrintedThreadOf(*r);
     // An edited snap hook says what it now is, as an added one does.
     if (auto* h = dynamic_cast<const SnapHookFeature*>(doc->GetFeature(index)))
-      if (json rep = h->ReportJson(); !rep.is_null())
-        resp["report"] = rep;
-    if (!reduced.is_null())
-      resp["reduced"] = std::move(reduced);
-    return resp;
+      resp.report = ReportOf(h->ReportJson());
+    resp.reduced = reduced;
+    return remote::Answer(resp);
   }
   if (m == "align_import") {
     // Every input is read and checked before anything changes: a refused
@@ -2805,15 +2977,21 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
     }
     importalign::CheckRequest(request);
     // The reply's echo of what was asked, and the commit both paths share.
-    json echo{{"feature_id", fid}, {"mode", modeName}};
-    for (const char* key :
-         {"point_mm", "points_mm", "onto", "pairs_mm", "region"})
+    AlignImportAnswer echo{};
+    echo.feature_id = fid;
+    echo.mode = modeName;
+    for (const auto& [key, member] :
+         {std::pair{"point_mm", &AlignImportAnswer::point_mm},
+          std::pair{"points_mm", &AlignImportAnswer::points_mm},
+          std::pair{"onto", &AlignImportAnswer::onto},
+          std::pair{"pairs_mm", &AlignImportAnswer::pairs_mm},
+          std::pair{"region", &AlignImportAnswer::region}})
       if (p.contains(key))
-        echo[key] = p.at(key);
+        echo.*member = remote::AnyValue{p.at(key)};
     if (p.contains("distance_mm"))
-      echo["distance_mm"] = request.distanceMm;
+      echo.distance_mm = request.distanceMm;
     if (p.contains("tolerance_mm"))
-      echo["tolerance_mm"] = *request.toleranceMm;
+      echo.tolerance_mm = *request.toleranceMm;
     const importplace::Placement current = imp->placement;
     Document* const target = doc;
     // `parked`: the fit ran on a job, and the document may have moved on
@@ -2821,8 +2999,7 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
     const auto commit = [fid, echo, current, target](
                             ui::AppState& state,
                             const importalign::Result& aligned, bool parked) {
-      const char* const mode =
-          echo.at("mode").get_ref<const std::string&>().c_str();
+      const char* const mode = echo.mode.c_str();
       if (aligned.cancelled)
         throw std::runtime_error(std::string("align_import ") + mode +
                                  ": cancelled; the document is unchanged");
@@ -2853,26 +3030,26 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
               *target))
         throw std::runtime_error("align_import: the placed import did not "
                                  "regenerate; the document is unchanged");
-      json resp = echo;
-      resp["placement"] = importalign::PlacementJson(aligned.placement);
-      resp["scale"] = aligned.placement.scale;
-      resp["fit"] = aligned.report;
-      resp["regen"] = RegenSummaryOf(*target);
-      resp["digest"] = DigestJson(preDigest, *target);
+      AlignImportAnswer resp = echo;
+      resp.placement = PlacementOf(aligned.placement);
+      resp.scale = aligned.placement.scale;
+      resp.fit = remote::FreeObject{aligned.report};
+      SetRegen(resp, *target, preDigest);
       return resp;
     };
     if (!bestFit) {
       // Asked by ParkModelingRequest: only a best fit waits; this one is
       // answered when it is dispatched, and must not be done twice.
       if (g_offFrameAlign != nullptr)
-        return json::object();
+        return remote::Answer(AlignImportAnswer{}); // not sent
       importalign::Result aligned;
       std::string why;
       if (!importalign::Align(importalign::ImportBodies(*doc, *imp), current,
                               request, aligned, why))
         throw std::runtime_error("align_import: " + why +
                                  "; the document is unchanged");
-      return commit(state, aligned, false);
+      const AlignImportAnswer out = commit(state, aligned, false);
+      return remote::Answer(out);
     }
     // The triangles gathered here, on the frame (a B-Rep is tessellated on
     // a copy); the fit needs nothing else of the document.
@@ -2904,12 +3081,14 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
       g_offFrameAlign->commit = commit;
       g_offFrameAlign->label =
           "Best fit of '" + imp->GetName() + "' onto '" + ontoName + "'";
-      return json::object();
+      return remote::Answer(AlignImportAnswer{}); // not sent: it parks
     }
     // In a batch, or wherever nothing parks: on this thread.
     std::atomic<bool> never{false};
     std::atomic<double> fraction{0.0};
-    return commit(state, compute(never, fraction), false);
+    const AlignImportAnswer out =
+        commit(state, compute(never, fraction), false);
+    return remote::Answer(out);
   }
   if (m == "set_material") {
     // Assign a material to a body-creating feature — by feature_id (the
@@ -2928,9 +3107,7 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
       std::vector<std::pair<size_t, Feature*>> owners;
       for (size_t i = 0; i < n; i++) {
         size_t at = 0;
-        Feature* o =
-            BodyOwnerFor(*doc, RpcParams(json{{"body", static_cast<int>(i)}}),
-                         "set_material", at);
+        Feature* o = BodyOwnerAt(*doc, i, at);
         if (std::none_of(owners.begin(), owners.end(),
                          [&](const auto& w) { return w.second == o; }))
           owners.emplace_back(at, o);
@@ -2943,12 +3120,12 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
         probe->SetMaterial(slugAll); // throws on an unknown slug
         probe->SetMaterial(was);
       }
-      const json preDigest = BodyDigestJson(*doc);
+      const auto preDigest = BodyDigestJson(*doc);
       std::vector<std::unique_ptr<Command>> parts;
       for (const auto& [at, o] : owners) {
-        json before = DocumentIO::FeatureToJson(*o);
+        auto before = DocumentIO::FeatureToJson(*o);
         o->SetMaterial(slugAll);
-        json after = DocumentIO::FeatureToJson(*o);
+        auto after = DocumentIO::FeatureToJson(*o);
         parts.push_back(
             std::make_unique<ModifyFeatureCommand>(at, before, after));
       }
@@ -2957,10 +3134,10 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
           std::make_unique<CompositeCommand>(std::move(parts), "set material"),
           *doc);
       state.gpu.syncedDocumentVersion = UINT64_MAX;
-      json out = json::object();
-      out["features"] = owners.size();
-      AttachRegen(out, doc, preDigest);
-      return out;
+      MaterialSet out;
+      out.features = owners.size();
+      SetRegen(out, doc, preDigest);
+      return remote::Answer(out);
     }
     size_t index = 0;
     Feature* f = BodyOwnerFor(*doc, p, "set_material", index);
@@ -2969,20 +3146,20 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
     // This used to sniff for `== DEFAULT` here, which caught it on this one
     // path and named nothing.
     const std::string slug = p.value("material", std::string{});
-    const json preDigest = BodyDigestJson(*doc);
-    json before = DocumentIO::FeatureToJson(*f);
+    const auto preDigest = BodyDigestJson(*doc);
+    auto before = DocumentIO::FeatureToJson(*f);
     f->SetMaterial(slug);
     doc->Regenerate();
-    json after = DocumentIO::FeatureToJson(*f);
+    auto after = DocumentIO::FeatureToJson(*f);
     state.commands->Execute(
         std::make_unique<ModifyFeatureCommand>(index, before, after), *doc);
     // A material change touches PBR/albedo but not geometry, so the body meshes
     // are unchanged and SyncDocumentRenderers would skip the re-push. Force a
     // resync so the shaded body recolors immediately (no other edit needed).
     state.gpu.syncedDocumentVersion = UINT64_MAX;
-    json out = json::object();
-    AttachRegen(out, doc, preDigest);
-    return out;
+    MaterialSet out;
+    SetRegen(out, doc, preDigest);
+    return remote::Answer(out);
   }
   if (m == "set_mass_override") {
     // What a body weighs over its material (MassOverride,
@@ -3008,16 +3185,16 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
             " shells or faces outside any solid): it encloses no volume, so "
             "there is no centre to put a mass at; close it, or weigh the "
             "part by a solid modelled for it");
-    const json preDigest = BodyDigestJson(*doc);
-    json before = DocumentIO::FeatureToJson(*f);
+    const auto preDigest = BodyDigestJson(*doc);
+    auto before = DocumentIO::FeatureToJson(*f);
     f->SetMassOverride(o);
     doc->Regenerate(); // out of the chain hash: a cache hit and a restamp
-    json after = DocumentIO::FeatureToJson(*f);
+    auto after = DocumentIO::FeatureToJson(*f);
     state.commands->Execute(
         std::make_unique<ModifyFeatureCommand>(index, before, after), *doc);
-    json out = json::object();
-    AttachRegen(out, doc, preDigest);
-    return out;
+    GuardedPartEdit out;
+    SetRegen(out, doc, preDigest);
+    return remote::Answer(out);
   }
   if (m == "set_appearance") {
     // V-appearance: a visual override on a body's creating feature, separate
@@ -3092,28 +3269,27 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
                           std::to_string(f->GetId()) + "} lists them)") +
             (ap.Any() ? "" : "; and it carries no face override to clear"));
     }
-    const json preDigest = BodyDigestJson(*doc);
-    json before = DocumentIO::FeatureToJson(*f);
+    const auto preDigest = BodyDigestJson(*doc);
+    auto before = DocumentIO::FeatureToJson(*f);
     if (p.contains("element"))
       f->SetFaceAppearance(element, ap);
     else
       f->SetAppearance(ap);
     doc->Regenerate(); // full cache hit (hash-stripped): restamps only
-    json after = DocumentIO::FeatureToJson(*f);
+    auto after = DocumentIO::FeatureToJson(*f);
     state.commands->Execute(
         std::make_unique<ModifyFeatureCommand>(index, before, after), *doc);
     // Colors changed but no meshes did — force the renderer resync (the
     // same nudge set_material needs).
     state.gpu.syncedDocumentVersion = UINT64_MAX;
-    json resp = json::object();
-    AttachRegen(resp, doc, preDigest);
-    resp["cleared"] = !ap.Any();
+    AppearanceSet resp;
+    SetRegen(resp, doc, preDigest);
+    resp.cleared = !ap.Any();
     if (p.contains("element")) {
-      resp["element"] = element;
-      if (faceIndex)
-        resp["face"] = *faceIndex;
+      resp.element = element;
+      resp.face = faceIndex;
     }
-    return resp;
+    return remote::Answer(resp);
   }
   if (m == "set_rollback") {
     // Move the rollback bar: regeneration executes features [0, index) only;
@@ -3138,11 +3314,12 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
     // What the bar's move shows: the bodies as of that point, against the
     // ones shown before -- the digest is how a caller reads an
     // intermediate state without a get_state after it.
-    const json preDigest = BodyDigestJson(*doc);
+    const auto preDigest = BodyDigestJson(*doc);
     doc->SetRollback(stop);
-    json out = {{"rollback", doc->Rollback()}};
-    AttachRegen(out, doc, preDigest);
-    return out;
+    RollbackSet out;
+    out.rollback = doc->Rollback();
+    SetRegen(out, doc, preDigest);
+    return remote::Answer(out);
   }
   if (m == "suppress_feature") {
     // Toggle suppression (by feature id) as one undoable edit; a suppressed
@@ -3156,15 +3333,16 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
           "no feature with id " +
           std::to_string(p.at("feature_id").get<uint64_t>()) +
           ". Features here: " + FeatureCandidates(*doc, false));
-    json before = DocumentIO::FeatureToJson(*f);
-    const json preDigest = BodyDigestJson(*doc);
+    auto before = DocumentIO::FeatureToJson(*f);
+    const auto preDigest = BodyDigestJson(*doc);
     f->SetSuppressed(p.at("suppressed").get<bool>());
     doc->Regenerate();
-    json after = DocumentIO::FeatureToJson(*f);
+    auto after = DocumentIO::FeatureToJson(*f);
     state.commands->Execute(
         std::make_unique<ModifyFeatureCommand>(index, before, after), *doc);
-    return json{{"regen", RegenSummaryOf(*doc)},
-                {"digest", DigestJson(preDigest, *doc)}};
+    PartEdit out;
+    SetRegen(out, doc, preDigest);
+    return remote::Answer(out);
   }
   if (m == "build_feature") {
     const uint64_t id = p.at("feature_id").get<uint64_t>();
@@ -3197,7 +3375,7 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
     return remote::Answer(out);
   }
   if (m == "delete_feature") {
-    const json preDigest = BodyDigestJson(*doc);
+    const auto preDigest = BodyDigestJson(*doc);
     // `id` as well as `index`: every other verb that names a feature takes
     // an id, and get_state reports both, so requiring the index here was a
     // detour every caller made once.
@@ -3228,8 +3406,9 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
                                           "get_state lists features with "
                                           "their indices"));
     }
-    return json{{"regen", RegenSummaryOf(*doc)},
-                {"digest", DigestJson(preDigest, *doc)}};
+    GuardedPartEdit out;
+    SetRegen(out, doc, preDigest);
+    return remote::Answer(out);
   }
   if (m == "project_geometry") {
     // Add LIVE external (projected) geometry to a sketch: a face or edge of a
@@ -3246,7 +3425,7 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
           std::to_string(p.at("sketch_id").get<uint64_t>()) +
           ". Sketches here: " + FeatureCandidates(*doc, true) +
           " (ids come from add_feature results / get_state)");
-    json before = DocumentIO::FeatureToJson(*sk);
+    auto before = DocumentIO::FeatureToJson(*sk);
     // A copied sketch's entity is an edge whatever `kind` was left at.
     bool copiedSketchEntity = false;
     if (const auto* dv = dynamic_cast<const DerivedFeature*>(
@@ -3275,16 +3454,18 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
       doc->Regenerate();
       throw std::runtime_error(err);
     }
-    json after = DocumentIO::FeatureToJson(*sk);
+    auto after = DocumentIO::FeatureToJson(*sk);
     // Capture the reply BEFORE the command runs — Execute rebuilds the feature
     // object from JSON, so `sk` dangles afterwards.
-    json resp = {{"external_index", ei}, {"gen_ids", sk->external[ei].genIds}};
-    const json preDigest = BodyDigestJson(*doc);
+    GeometryProjected resp;
+    resp.external_index = ei;
+    resp.gen_ids.assign(sk->external[ei].genIds.begin(),
+                        sk->external[ei].genIds.end());
+    const auto preDigest = BodyDigestJson(*doc);
     state.commands->Execute(
         std::make_unique<ModifyFeatureCommand>(index, before, after), *doc);
-    resp["regen"] = RegenSummaryOf(*doc);
-    resp["digest"] = DigestJson(preDigest, *doc);
-    return resp;
+    SetRegen(resp, doc, preDigest);
+    return remote::Answer(resp);
   }
   if (m == "project_section") {
     // The sketch's plane through the bodies, refitted every regeneration
@@ -3716,45 +3897,42 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
       refuse(adds.size() - 1, verdict);
     }
 
-    json before = DocumentIO::FeatureToJson(*sk);
+    auto before = DocumentIO::FeatureToJson(*sk);
     sk->constraints = base.constraints;
     sk->constraints.insert(sk->constraints.end(), adds.begin(), adds.end());
     if (verdict.after.ok)
       solver.WriteBack(sk->entities);
     sk->RegenerateDerived();
     doc->Regenerate();
-    json after = DocumentIO::FeatureToJson(*sk);
-    const json preDigest = BodyDigestJson(*doc);
+    auto after = DocumentIO::FeatureToJson(*sk);
+    const auto preDigest = BodyDigestJson(*doc);
     state.commands->Execute(
         std::make_unique<ModifyFeatureCommand>(index, before, after), *doc);
-    json resp{{"added", adds.size()},
-              {"dof", verdict.after.dof},
-              {"regen", RegenSummaryOf(*doc)},
-              {"digest", DigestJson(preDigest, *doc)}};
+    ConstraintsAdded resp;
+    resp.added = adds.size();
+    resp.dof = verdict.after.dof;
+    SetRegen(resp, doc, preDigest);
     // A driven dimension answers what it measures, in its kind's unit (mm;
     // radians for an angle), read from the solved geometry.
     const auto* now =
         dynamic_cast<const SketchFeature*>(doc->GetFeature(index));
-    const auto measured = [&](size_t i) -> json {
-      if (!adds[i].driven || now == nullptr)
-        return nullptr;
-      const auto v = sketch::MeasureDimension(*now, had + i);
-      return v ? json(*v) : json(nullptr);
+    const auto measured = [&](size_t i) {
+      std::optional<double> v;
+      if (adds[i].driven && now != nullptr)
+        v = sketch::MeasureDimension(*now, had + i);
+      return v;
     };
     if (!plural) {
       if (adds[0].driven)
-        resp["measured"] = measured(0);
+        resp.measured = remote::AnyValue{NumberOrNull(measured(0))};
     } else if (std::any_of(
                    adds.begin(), adds.end(),
                    [](const sketch::Constraint& c) { return c.driven; })) {
-      json list = json::array();
-      for (size_t i = 0; i < adds.size(); i++)
-        list.push_back(measured(i));
-      resp["measured"] = std::move(list);
+      resp.measured = remote::AnyValue{MeasuredList(adds.size(), measured)};
     }
     if (replaced > 0)
-      resp["replaced"] = replaced;
-    return resp;
+      resp.replaced = static_cast<int>(replaced);
+    return remote::Answer(resp);
   }
   if (m == "split") {
     // docs/sketching/README.md#split. Everything is read and checked before
@@ -3826,7 +4004,7 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
           cut.crossing = *c;
       }
     }
-    json before = DocumentIO::FeatureToJson(*sk);
+    auto before = DocumentIO::FeatureToJson(*sk);
     std::string why;
     SketchFeature::CutReport report;
     const std::vector<uint32_t> ids = sk->SplitEntity(id, cuts, &why, &report);
@@ -3839,15 +4017,16 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
       solver.WriteBack(sk->entities);
     sk->RegenerateDerived();
     doc->Regenerate();
-    json after = DocumentIO::FeatureToJson(*sk);
-    const json preDigest = BodyDigestJson(*doc);
+    auto after = DocumentIO::FeatureToJson(*sk);
+    const auto preDigest = BodyDigestJson(*doc);
     state.commands->Execute(
         std::make_unique<ModifyFeatureCommand>(index, before, after), *doc);
-    return json{{"entity_ids", ids},
-                {"dropped", CutDropsJson(report.dropped)},
-                {"dof", solved.dof},
-                {"regen", RegenSummaryOf(*doc)},
-                {"digest", DigestJson(preDigest, *doc)}};
+    EntitySplit resp;
+    resp.entity_ids.assign(ids.begin(), ids.end());
+    resp.dropped = CutDropsOf(report.dropped);
+    resp.dof = solved.dof;
+    SetRegen(resp, doc, preDigest);
+    return remote::Answer(resp);
   }
   if (m == "mirror" || m == "fillet" || m == "pattern" || m == "offset") {
     // Generative op on a sketch (by id), solve, and commit one edit.
@@ -3867,14 +4046,14 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
           ". Sketches here: " + FeatureCandidates(*doc, true) +
           " (ids come from add_feature results / get_state)");
 
-    json before = DocumentIO::FeatureToJson(*sk);
-    json result = json::object();
+    auto before = DocumentIO::FeatureToJson(*sk);
+    SketchOpAnswer result;
     if (m == "mirror") {
       std::vector<uint32_t> sources;
       for (const auto& s : p.at("sources"))
         sources.push_back(s.get<uint32_t>());
-      result["generated"] = sk->MirrorEntities(
-          sources, p.at("axis").get<uint32_t>(), p.value("link", true));
+      result.generated = IdsOf(sk->MirrorEntities(
+          sources, p.at("axis").get<uint32_t>(), p.value("link", true)));
     } else if (m == "pattern") {
       // Read through the ExprArgs copy, which the scanner cannot see:
       // rpc-params: angle, angle_deg, angle_deg_expr, center, center_expr
@@ -3926,16 +4105,16 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
         // radians per step (folded, 335.6 degrees) instead of the 45-degree
         // steps the caller drew in their head. Two errors in one number, and
         // the sketch it builds looks deliberate.
-        result["generated"] = sk->AddCircularPattern(
+        result.generated = IdsOf(sk->AddCircularPattern(
             sources, {c[0].get<double>(), c[1].get<double>()},
             AngleParam(q.contains("angle"), q.value("angle", 0.0),
                        q.contains("angle_deg"), q.value("angle_deg", 0.0),
                        "angle", "angle_deg", 0.0),
-            count, link);
+            count, link));
       } else {
         const auto& s = q.at("step");
-        result["generated"] = sk->AddLinearPattern(
-            sources, {s[0].get<double>(), s[1].get<double>()}, count, link);
+        result.generated = IdsOf(sk->AddLinearPattern(
+            sources, {s[0].get<double>(), s[1].get<double>()}, count, link));
       }
       bindOp();
     } else if (m == "offset") {
@@ -3950,7 +4129,7 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
             "offset failed: the chain is not one closed loop of this "
             "sketch's entities, the distance is 0, or OpenCASCADE could not "
             "offset it (an inward offset past the loop's own size)");
-      result["generated"] = made;
+      result.generated = IdsOf(made);
     } else {
       std::string whyNot;
       std::optional<glm::dvec2> nearUV;
@@ -3968,12 +4147,11 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
           p.at("radius").get<double>(), nearUV, &whyNot, nullptr, &report);
       if (arcId == 0) // loud, not {"arc_id": 0} — a silent no-op to a script
         throw std::runtime_error("fillet failed: " + whyNot);
-      result["arc_id"] = arcId;
-      json replaced = json::array();
+      result.arc_id = arcId;
+      std::vector<SplineReplaced>& replaced = result.replaced.emplace();
       for (const SketchFeature::CutReport::Replaced& r : report.replaced)
-        replaced.push_back({{"spline", r.spline}, {"pieces", r.pieces}});
-      result["replaced"] = replaced;
-      result["dropped"] = CutDropsJson(report.dropped);
+        replaced.push_back(SplineReplaced{r.spline, IdsOf(r.pieces)});
+      result.dropped = CutDropsOf(report.dropped);
     }
     sketch::Solver solver;
     solver.Load(*sk);
@@ -3981,13 +4159,12 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
       solver.WriteBack(sk->entities);
     sk->RegenerateDerived();
     doc->Regenerate();
-    json after = DocumentIO::FeatureToJson(*sk);
-    const json preDigest = BodyDigestJson(*doc);
+    auto after = DocumentIO::FeatureToJson(*sk);
+    const auto preDigest = BodyDigestJson(*doc);
     state.commands->Execute(
         std::make_unique<ModifyFeatureCommand>(index, before, after), *doc);
-    result["regen"] = RegenSummaryOf(*doc);
-    result["digest"] = DigestJson(preDigest, *doc);
-    return result;
+    SetRegen(result, doc, preDigest);
+    return remote::Answer(result);
   }
   if (m == "add_reference_image" || m == "calibrate_reference_image" ||
       m == "set_reference_image" || m == "delete_reference_image") {
@@ -4016,8 +4193,8 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
           std::to_string(p.at("sketch_id").get<uint64_t>()) +
           ". Sketches here: " + FeatureCandidates(*doc, true) +
           " (ids come from add_feature results / get_state)");
-    json before = DocumentIO::FeatureToJson(*sk);
-    json result = json::object();
+    auto before = DocumentIO::FeatureToJson(*sk);
+    ReferenceImageAnswer result;
     // The sketch is edited IN PLACE below and committed as one command at
     // the end, so every parameter is read and checked before the first
     // edit: a type error on the last key used to leave the earlier ones
@@ -4042,8 +4219,8 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
     };
     const auto placement = [&](const sketch::ReferenceImage& ri) {
       const glm::dvec2 centre = ri.origin - centreToCorner(ri);
-      return json{{"at", {centre.x, centre.y}},
-                  {"origin", {ri.origin.x, ri.origin.y}}};
+      result.at = std::array<double, 2>{centre.x, centre.y};
+      result.origin = std::array<double, 2>{ri.origin.x, ri.origin.y};
     };
 
     if (m == "add_reference_image") {
@@ -4105,11 +4282,11 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
       ri.asset = std::to_string(sk->GetId()) + "-" + std::to_string(id) + ext;
       ri.origin = corner ? *corner : center + centreToCorner(ri);
       doc->SetAsset(ri.asset, std::move(bytes));
-      result = {{"image_id", id},
-                {"width_px", ri.widthPx},
-                {"height_px", ri.heightPx},
-                {"asset", ri.asset}};
-      result.update(placement(ri));
+      result.image_id = id;
+      result.width_px = ri.widthPx;
+      result.height_px = ri.heightPx;
+      result.asset = ri.asset;
+      placement(ri);
     } else if (m == "calibrate_reference_image") {
       // The points reach RpcParams through uv()'s argument.
       // rpc-params: p1, p2
@@ -4128,7 +4305,7 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
       if (!sk->CalibrateImage(imageId, a, b, distance, align))
         throw std::runtime_error(
             "calibration failed (unknown image or coincident points)");
-      result["ok"] = true;
+      result.ok = true;
     } else if (m == "set_reference_image") {
       const size_t ii = sk->IndexOfImage(p.at("image_id").get<uint32_t>());
       if (ii == std::numeric_limits<size_t>::max())
@@ -4159,21 +4336,20 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
         ri.origin = (p.contains("at") ? uv("at") : centreBefore) +
                     centreToCorner(ri); // rpc-params: at
       sk->images[ii] = ri;
-      result["ok"] = true;
-      result.update(placement(ri));
+      result.ok = true;
+      placement(ri);
     } else if (m == "delete_reference_image") {
       // Orphaned pixel bytes stay in the doc store; save-time pruning drops
       // any asset no image references (and keeps redo working meanwhile).
-      result["ok"] = sk->DeleteImage(p.at("image_id").get<uint32_t>());
+      result.ok = sk->DeleteImage(p.at("image_id").get<uint32_t>());
     }
     doc->Regenerate();
-    json after = DocumentIO::FeatureToJson(*sk);
-    const json preDigest = BodyDigestJson(*doc);
+    auto after = DocumentIO::FeatureToJson(*sk);
+    const auto preDigest = BodyDigestJson(*doc);
     state.commands->Execute(
         std::make_unique<ModifyFeatureCommand>(index, before, after), *doc);
-    result["regen"] = RegenSummaryOf(*doc);
-    result["digest"] = DigestJson(preDigest, *doc);
-    return result;
+    SetRegen(result, doc, preDigest);
+    return remote::Answer(result);
   }
   if (m == "delete_entity") {
     // Remove a sketch entity by id, cleaning up dependent constraints; commit
@@ -4188,7 +4364,7 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
           std::to_string(p.at("sketch_id").get<uint64_t>()) +
           ". Sketches here: " + FeatureCandidates(*doc, true) +
           " (ids come from add_feature results / get_state)");
-    json before = DocumentIO::FeatureToJson(*sk);
+    auto before = DocumentIO::FeatureToJson(*sk);
     const size_t dropped = sk->DeleteEntity(p.at("entity_id").get<uint32_t>());
     sketch::Solver solver;
     solver.Load(*sk);
@@ -4196,13 +4372,14 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
       solver.WriteBack(sk->entities);
     sk->RegenerateDerived();
     doc->Regenerate();
-    json after = DocumentIO::FeatureToJson(*sk);
-    const json preDigest = BodyDigestJson(*doc);
+    auto after = DocumentIO::FeatureToJson(*sk);
+    const auto preDigest = BodyDigestJson(*doc);
     state.commands->Execute(
         std::make_unique<ModifyFeatureCommand>(index, before, after), *doc);
-    return json{{"dropped_constraints", dropped},
-                {"regen", RegenSummaryOf(*doc)},
-                {"digest", DigestJson(preDigest, *doc)}};
+    EntityDeleted resp;
+    resp.dropped_constraints = dropped;
+    SetRegen(resp, doc, preDigest);
+    return remote::Answer(resp);
   }
   return std::nullopt;
 }
@@ -4214,7 +4391,9 @@ namespace {
 class AlignWait : public Parking {
 public:
   struct Run {
-    std::function<json(ui::AppState&, const importalign::Result&, bool)> commit;
+    std::function<AlignImportAnswer(ui::AppState&, const importalign::Result&,
+                                    bool)>
+        commit;
     importalign::Result result;
     std::string error;
     std::atomic<bool> done{false};
@@ -4232,7 +4411,7 @@ Parking::Next AlignWait::Poll(ui::AppState& state, const RpcParams&,
     return Next::Wait;
   if (!m_run->error.empty())
     throw std::runtime_error(m_run->error);
-  answer = m_run->commit(state, m_run->result, true);
+  answer = remote::Answer(m_run->commit(state, m_run->result, true));
   return Next::Answer;
 }
 
