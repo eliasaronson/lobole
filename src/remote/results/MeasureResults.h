@@ -46,7 +46,7 @@ struct GeometryTemplateChanged {
 };
 LOBOLE_RESULT(GeometryTemplateChanged, id, name, revision, template_)
 
-// A Derived copy behind its source.
+// A Derived copy, or a hole-pattern copy, behind its source.
 struct GeometryStaleDerived {
   uint64_t id;
   std::string name;

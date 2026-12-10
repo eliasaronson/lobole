@@ -29,6 +29,7 @@
 #include <vector>
 
 class Document;
+class HolePatternFeature;
 
 // One body of the snapshot. The B-Rep itself is a document ASSET (binary
 // BinTools, content-addressed: "derived-<hash>.brep"), kept at document scope
@@ -219,15 +220,69 @@ struct Taken {
 [[nodiscard]] bool IsStale(const DerivedFeature& feature,
                            const Document& source, const Document& host);
 
-// Would `hostId` deriving from `sourceId` close a cycle over derived edges?
-// Walks the source's Derived features -- the ones copying bodies and the ones
-// copying sketches alike -- through `partById`; `why` (optional) names the
-// chain.
+// Would `hostId` deriving from `sourceId` close a cycle over link edges?
+// Walks the source's links -- Derived features copying bodies or sketches,
+// and hole-pattern copies, alike (IsLink) -- through `partById`; `why`
+// (optional) names the chain.
 [[nodiscard]] bool WouldCycle(uint64_t hostId, uint64_t sourceId,
                               const PartResolver& partById,
                               std::string* why = nullptr);
 
 // The asset name a snapshot body's bytes get: "derived-<content hash>.brep".
 std::string AssetNameFor(const std::vector<unsigned char>& bytes);
+
+// ---- Hole-pattern copies -------------------------------------------------
+// (docs/modeling/holes-and-threads.md#a-copy-from-another-part)
+
+// What taking a pattern copy gives: the source pattern's holes in its joint
+// frame, its thread and their content key.
+struct PatternTaken {
+  std::vector<std::pair<uint32_t, glm::dvec2>> holes; // id, uv
+  std::string thread;
+  uint64_t key = 0;
+};
+
+// Takes `copy.sourcePattern` from `source` (regenerated). Refuses, in words,
+// a pattern the source does not have (naming the ones it has), one that is
+// suppressed, failed, or is not a HolePattern.
+[[nodiscard]] std::string TakePattern(const HolePatternFeature& copy,
+                                      const Document& source,
+                                      PatternTaken& out);
+// TakePattern, then store it as `copy`'s snapshot, thread and key.
+[[nodiscard]] std::string TakePatternSnapshot(HolePatternFeature& copy,
+                                              const Document& source);
+// The content key of what a copy holds: over the hole ids, their points and
+// the thread, FNV like the body key. Moving the source's origin_mm moves its
+// joint frame, not the points in it, so it is not a change.
+[[nodiscard]] uint64_t PatternKeyOf(const HolePatternFeature& copy);
+
+// ---- Links of either kind --------------------------------------------------
+// A LINK is a feature carrying a copy of another part: a Derived, or a
+// HolePattern copy. The gates, staleness, the cycle walk and the verbs go
+// through these, so both kinds keep up the same way.
+
+// Is `f` a link (a broken one too: its snapshot is still a copy)?
+[[nodiscard]] bool IsLink(const Feature& f);
+// The part slot it copies from; 0 when `f` is no link or its link is broken.
+[[nodiscard]] uint64_t LinkSource(const Feature& f);
+// The source's name when taken (for messages once it is gone).
+[[nodiscard]] std::string LinkSourceName(const Feature& f);
+// The source's configuration the copy is taken in (0 = its active one).
+[[nodiscard]] uint64_t LinkConfiguration(const Feature& f);
+[[nodiscard]] bool LinkFollows(const Feature& f);
+// What the link names in its source, as text for the take cache's stamp.
+[[nodiscard]] std::string LinkFilter(const Feature& f);
+// The key taking `f` from `source` now would give, or the refusal.
+[[nodiscard]] std::string LinkKeyNow(const Feature& f, const Document& source,
+                                     uint64_t& key);
+// The key of what `f` holds.
+[[nodiscard]] uint64_t LinkStoredKey(const Feature& f, const Document& host);
+// Takes `f` from `source` into `host` (TakeSnapshot or TakePatternSnapshot).
+[[nodiscard]] std::string TakeLink(Feature& f, const Document& source,
+                                   Document& host);
+void SetLinkFollow(Feature& f, bool follow);
+void SetLinkSourceName(Feature& f, const std::string& name);
+// Forgets the source: the snapshot stays, a frozen copy.
+void BreakLink(Feature& f);
 
 } // namespace derived

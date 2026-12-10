@@ -11,6 +11,7 @@
 // cannot disagree about a refusal.
 
 #include "core/features/DerivedFeature.h"
+#include "core/features/HolePatternFeature.h"
 #include "ui/AppState.h"
 
 #include <glm/glm.hpp>
@@ -45,13 +46,13 @@ std::vector<DerivedSource> DerivedSourceCandidates(AppState& state);
                                          DerivedFeature& feature,
                                          const DerivedSource& source);
 
-// Retakes `feature`'s snapshot from its source (the same slot id) into
-// `host` (the part it lives in). Refuses when the source is not loaded
-// (naming it), the link is broken, or the source now derives from `host` (a
-// cycle, naming the chain). Only fills the feature; UpdateDerived is the
-// undoable verb.
-[[nodiscard]] std::string
-SnapshotDerived(AppState& state, DerivedFeature& feature, Document& host);
+// Retakes a link's snapshot (a Derived's, or a hole-pattern copy's) from its
+// source (the same slot id) into `host` (the part it lives in). Refuses when
+// the source is not loaded (naming it), the link is broken, or the source
+// now derives from `host` (a cycle, naming the chain). Only fills the
+// feature; UpdateDerived is the undoable verb.
+[[nodiscard]] std::string SnapshotDerived(AppState& state, Feature& feature,
+                                          Document& host);
 
 // Whether the snapshot is behind its source: taking it again would change
 // what it holds, or its source is itself behind (stale is transitive: C
@@ -60,7 +61,7 @@ SnapshotDerived(AppState& state, DerivedFeature& feature, Document& host);
 // part the feature lives in (default: the active one). `why`, when given and
 // stale, says why.
 [[nodiscard]] std::optional<bool> DerivedStale(AppState& state,
-                                               const DerivedFeature& feature,
+                                               const Feature& feature,
                                                const Document* host = nullptr,
                                                std::string* why = nullptr);
 
@@ -158,9 +159,46 @@ void AuditPartRead(AppState& state, const Document& part);
 // the copy is a frozen body like an Import's and never reads as stale.
 [[nodiscard]] std::string BreakDerivedLink(AppState& state, uint64_t featureId);
 
-// The stale Derived features of `doc` (source loaded and moved), for the
-// tree badge, get_state and check_geometry.
-std::vector<const DerivedFeature*> StaleDerived(AppState& state,
-                                                const Document& doc);
+// The stale links of `doc` -- Derived features and hole-pattern copies --
+// (source loaded and moved), for the tree badge, get_state and
+// check_geometry.
+std::vector<const Feature*> StaleDerived(AppState& state, const Document& doc);
+
+// ---- Hole-pattern copies ----------------------------------------------------
+// (docs/modeling/holes-and-threads.md#a-copy-from-another-part)
+
+// One pattern the active part may copy: a pattern of another part of the
+// project, or, during an in-context edit, of a neighbour occurrence
+// (`occurrenceId` set, `placement` = where that part stands relative to the
+// edited one). Parts whose links reach the active part are left out.
+struct PatternSource {
+  uint64_t slotId = 0;
+  std::string partName; // the part, or the neighbour's path
+  uint64_t patternId = 0;
+  std::string patternName;
+  size_t holes = 0;
+  uint64_t occurrenceId = 0;
+  glm::dmat4 placement{1.0};
+  bool mirrored = false; // the neighbour is placed mirrored
+};
+std::vector<PatternSource> PatternSourceCandidates(AppState& state);
+
+// Points the copy `pattern` at pattern `patternId` of part `slotId` and takes
+// its snapshot. Refuses a part that is not loaded, the part itself, a cycle,
+// and what derived::TakePattern refuses. Empty on success.
+[[nodiscard]] std::string PointPatternAt(AppState& state,
+                                         HolePatternFeature& pattern,
+                                         uint64_t slotId, uint64_t patternId);
+
+// A copy of `source`'s pattern on `face` of the active part, placed from
+// where the neighbour stands: origin_mm and rotation_deg read off the
+// current placement and stored as numbers, `facing` opposed. Refuses a
+// source that is no neighbour, a face that is not flat, and one that is not
+// parallel to the source's anchor plane or not within attach::kJointTouchMm
+// of it (naming the angle or the gap). Fills `out`; adds nothing.
+[[nodiscard]] std::string PatternFromPlacement(AppState& state,
+                                               const PatternSource& source,
+                                               const ElementRef& face,
+                                               HolePatternFeature& out);
 
 } // namespace ui

@@ -6,7 +6,9 @@
 
 #include "common/Logger.h"
 #include "core/AssemblySolve.h"
+#include "core/Attachment.h" // kJointTouchMm
 #include "core/Command.h"
+#include "core/DatumFrame.h"
 #include "core/Document.h"
 #include "core/features/SketchFeature.h"
 #include "core/io/ReadContext.h"
@@ -19,6 +21,7 @@
 #include <glm/gtc/quaternion.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <map>
@@ -27,6 +30,10 @@
 namespace ui {
 
 namespace {
+
+// How far from parallel a face may be and still be the one a neighbour's
+// pattern is copied onto from where it stands.
+constexpr double kPatternParallelDeg = 0.5;
 
 uint64_t ActiveSlotId(const AppState& state) {
   return state.activePart >= 0 &&
@@ -77,20 +84,20 @@ struct Quiet {
 // The source a link reads: the part in the configuration the copy is taken
 // in (the configured copy ConfiguredPartDocument keeps). Null, with `why`,
 // when it is not there.
-const Document* SourceOf(AppState& state, const DerivedFeature& d,
-                         std::string* why) {
+const Document* SourceOf(AppState& state, const Feature& d, std::string* why) {
   const Quiet quiet;
-  if (RawPart(state, d.sourcePart) == nullptr) {
+  const uint64_t part = derived::LinkSource(d);
+  if (RawPart(state, part) == nullptr) {
     if (why)
-      *why = "its source '" + d.sourceName + "' (id " +
-             std::to_string(d.sourcePart) + ") is not in this project";
+      *why = "its source '" + derived::LinkSourceName(d) + "' (id " +
+             std::to_string(part) + ") is not in this project";
     return nullptr;
   }
   std::string err;
   const Document* src =
-      ConfiguredPartDocument(state, d.sourcePart, d.sourceConfiguration, &err);
+      ConfiguredPartDocument(state, part, derived::LinkConfiguration(d), &err);
   if (src == nullptr && why)
-    *why = "its source '" + d.sourceName + "': " + err;
+    *why = "its source '" + derived::LinkSourceName(d) + "': " + err;
   return src;
 }
 
@@ -108,19 +115,15 @@ struct CurrentTake {
   std::string why;
 };
 
-std::string StampOf(AppState& state, const DerivedFeature& d) {
-  const Document* live = RawPart(state, d.sourcePart);
+std::string StampOf(AppState& state, const Feature& d) {
+  const Document* live = RawPart(state, derived::LinkSource(d));
   if (live == nullptr)
     return {};
-  nlohmann::json filter = {{"b", d.bodies},
-                           {"bn", d.bodyNames},
-                           {"s", d.sketches},
-                           {"sn", d.sketchNames},
-                           {"c", d.sourceConfiguration}};
   return std::to_string(live->InstanceId()) + ":" +
          std::to_string(live->Version()) + ":" +
          std::to_string(live->SaveStamp()) + ":" +
-         std::to_string(live->ConfigurationsRevision()) + ":" + filter.dump();
+         std::to_string(live->ConfigurationsRevision()) + ":" +
+         derived::LinkFilter(d);
 }
 
 std::map<std::string, CurrentTake>& TakeCache() {
@@ -128,7 +131,7 @@ std::map<std::string, CurrentTake>& TakeCache() {
   return cache;
 }
 
-CurrentTake Current(AppState& state, const DerivedFeature& d) {
+CurrentTake Current(AppState& state, const Feature& d) {
   const std::string stamp = StampOf(state, d);
   auto& cache = TakeCache();
   if (!stamp.empty())
@@ -136,10 +139,8 @@ CurrentTake Current(AppState& state, const DerivedFeature& d) {
       return it->second;
   CurrentTake out;
   if (const Document* src = SourceOf(state, d, &out.why)) {
-    derived::Taken taken;
-    out.why = derived::Take(d, *src, taken);
+    out.why = derived::LinkKeyNow(d, *src, out.key);
     out.ok = out.why.empty();
-    out.key = taken.key;
   }
   if (!stamp.empty()) {
     if (cache.size() > 4096)
@@ -224,10 +225,17 @@ CommandStack* CommandsOf(AppState& state, const Document& part) {
 
 // One command replacing each of `replacements` (feature id -> the updated
 // feature) in `host`, on its own undo stack: one undo step however many.
-std::string
-ReplaceAll(AppState& state, Document& host,
-           const std::vector<std::pair<uint64_t, DerivedFeature>>& replacements,
-           const std::string& description) {
+using Replacements = std::vector<std::pair<uint64_t, std::unique_ptr<Feature>>>;
+
+Replacements One(uint64_t id, const Feature& updated) {
+  Replacements out;
+  out.emplace_back(id, updated.Clone());
+  return out;
+}
+
+std::string ReplaceAll(AppState& state, Document& host,
+                       const Replacements& replacements,
+                       const std::string& description) {
   CommandStack* stack = CommandsOf(state, host);
   if (stack == nullptr)
     return "that part has no undo history of its own";
@@ -238,7 +246,7 @@ ReplaceAll(AppState& state, Document& host,
     if (f == nullptr)
       return "no feature with id " + std::to_string(id);
     nlohmann::json before = DocumentIO::FeatureToJson(*f);
-    nlohmann::json after = DocumentIO::FeatureToJson(updated);
+    nlohmann::json after = DocumentIO::FeatureToJson(*updated);
     if (before != after)
       parts.push_back(std::make_unique<ModifyFeatureCommand>(
           index, std::move(before), std::move(after)));
@@ -340,42 +348,50 @@ std::string PointDerivedAt(AppState& state, DerivedFeature& feature,
   return {};
 }
 
-std::string SnapshotDerived(AppState& state, DerivedFeature& feature,
-                            Document& host) {
-  if (feature.sourcePart == 0)
+std::string SnapshotDerived(AppState& state, Feature& feature, Document& host) {
+  if (!derived::IsLink(feature))
+    return "'" + feature.GetName() +
+           "' is not a Derived or a hole-pattern copy";
+  const uint64_t part = derived::LinkSource(feature);
+  if (part == 0)
     return "'" + feature.GetName() +
            "' has no source (its link was broken); it is a frozen copy";
-  if (RawPart(state, feature.sourcePart) == nullptr)
-    return "the source of '" + feature.GetName() + "' (" + feature.sourceName +
-           ", id " + std::to_string(feature.sourcePart) +
+  if (RawPart(state, part) == nullptr)
+    return "the source of '" + feature.GetName() + "' (" +
+           derived::LinkSourceName(feature) + ", id " + std::to_string(part) +
            ") is not in this project";
   // A cycle is refused at the update as at the creation: a file merged or
   // opened from elsewhere can close one that no creation here allowed.
   if (const uint64_t hostId = SlotIdOf(state, host); hostId != 0) {
     std::string why;
-    if (derived::WouldCycle(hostId, feature.sourcePart, RawResolver(state),
-                            &why))
+    if (derived::WouldCycle(hostId, part, RawResolver(state), &why))
       return "'" + feature.GetName() + "': " + why;
   }
   std::string why;
   const Document* src = SourceOf(state, feature, &why);
   if (src == nullptr)
     return "'" + feature.GetName() + "': " + why;
-  DerivedFeature trial = feature;
-  trial.sourceName = SlotName(state, feature.sourcePart);
-  if (const std::string why = derived::TakeSnapshot(trial, *src, host);
+  const std::unique_ptr<Feature> trial = feature.Clone();
+  derived::SetLinkSourceName(*trial, SlotName(state, part));
+  if (const std::string why = derived::TakeLink(*trial, *src, host);
       !why.empty())
     return why;
-  feature = std::move(trial);
+  // Through JSON, the way a command applies it: a Feature has no
+  // assignment, and the snapshot is all the JSON carries anyway.
+  if (auto* d = dynamic_cast<DerivedFeature*>(&feature))
+    *d = *dynamic_cast<DerivedFeature*>(trial.get());
+  else if (auto* hp = dynamic_cast<HolePatternFeature*>(&feature))
+    *hp = *dynamic_cast<HolePatternFeature*>(trial.get());
   return {};
 }
 
 namespace {
 
-std::optional<bool> Stale(AppState& state, const DerivedFeature& feature,
+std::optional<bool> Stale(AppState& state, const Feature& feature,
                           const Document& host, std::string* why,
                           std::set<uint64_t>& visiting) {
-  if (feature.sourcePart == 0)
+  const uint64_t part = derived::LinkSource(feature);
+  if (part == 0)
     return false; // a broken link is a frozen copy: never behind anything
   std::string reason;
   const Document* src = SourceOf(state, feature, &reason);
@@ -387,38 +403,38 @@ std::optional<bool> Stale(AppState& state, const DerivedFeature& feature,
       *why = "its source cannot give it: " + now.why;
     return true;
   }
-  if (now.key != derived::StoredKey(feature, host)) {
+  const std::string sourceName = derived::LinkSourceName(feature);
+  if (now.key != derived::LinkStoredKey(feature, host)) {
     if (why)
-      *why = "'" + feature.sourceName + "' has changed since it was taken";
+      *why = "'" + sourceName + "' has changed since it was taken";
     return true;
   }
   // Transitive: a copy of a part that is itself behind is behind. Read on
   // the live source, whose own links are the ones that move.
-  if (!visiting.insert(feature.sourcePart).second)
+  if (!visiting.insert(part).second)
     return false; // a cycle: refused elsewhere, not a staleness
-  const Document* live = RawPart(state, feature.sourcePart);
+  const Document* live = RawPart(state, part);
   if (live != nullptr)
     for (const auto& f : live->GetFeatures()) {
-      const auto* up = dynamic_cast<const DerivedFeature*>(f.get());
-      if (up == nullptr)
+      if (!derived::IsLink(*f))
         continue;
       std::string upWhy;
-      if (Stale(state, *up, *live, &upWhy, visiting) ==
+      if (Stale(state, *f, *live, &upWhy, visiting) ==
           std::optional<bool>{true}) {
         if (why)
-          *why = "its source '" + feature.sourceName + "' is itself behind ('" +
-                 up->GetName() + "': " + upWhy + ")";
-        visiting.erase(feature.sourcePart);
+          *why = "its source '" + sourceName + "' is itself behind ('" +
+                 f->GetName() + "': " + upWhy + ")";
+        visiting.erase(part);
         return true;
       }
     }
-  visiting.erase(feature.sourcePart);
+  visiting.erase(part);
   return false;
 }
 
 } // namespace
 
-std::optional<bool> DerivedStale(AppState& state, const DerivedFeature& feature,
+std::optional<bool> DerivedStale(AppState& state, const Feature& feature,
                                  const Document* host, std::string* why) {
   if (host == nullptr)
     host = state.document.get();
@@ -447,18 +463,35 @@ void CreateDerived(AppState& state) {
   BeginPreviewFeature(state, std::move(d));
 }
 
+namespace {
+
+// The link `featureId` of the active part, or null with the refusal.
+Feature* ActiveLink(AppState& state, uint64_t featureId, std::string& why) {
+  if (!state.document) {
+    why = "no active part";
+    return nullptr;
+  }
+  Feature* f = state.document->FindFeatureById(featureId);
+  if (f == nullptr || !derived::IsLink(*f)) {
+    why = "feature " + std::to_string(featureId) +
+          " is not a Derived or a hole-pattern copy";
+    return nullptr;
+  }
+  return f;
+}
+
+} // namespace
+
 std::string UpdateDerived(AppState& state, uint64_t featureId) {
-  if (!state.document)
-    return "no active part";
-  auto* d =
-      dynamic_cast<DerivedFeature*>(state.document->FindFeatureById(featureId));
+  std::string why;
+  Feature* d = ActiveLink(state, featureId, why);
   if (d == nullptr)
-    return "feature " + std::to_string(featureId) + " is not a Derived";
-  DerivedFeature updated = *d;
-  if (const std::string why = SnapshotDerived(state, updated, *state.document);
+    return why;
+  const std::unique_ptr<Feature> updated = d->Clone();
+  if (const std::string why = SnapshotDerived(state, *updated, *state.document);
       !why.empty())
     return why;
-  return ReplaceAll(state, *state.document, {{featureId, updated}},
+  return ReplaceAll(state, *state.document, One(featureId, *updated),
                     "Update from source");
 }
 
@@ -468,19 +501,18 @@ void UpdateAllDerived(AppState& state, std::vector<uint64_t>& updated,
   skipped.clear();
   if (!state.document)
     return;
-  std::vector<std::pair<uint64_t, DerivedFeature>> replacements;
+  Replacements replacements;
   for (const auto& f : state.document->GetFeatures()) {
-    const auto* d = dynamic_cast<const DerivedFeature*>(f.get());
-    if (d == nullptr || d->sourcePart == 0)
+    if (!derived::IsLink(*f) || derived::LinkSource(*f) == 0)
       continue; // a broken link has nothing to update from
-    DerivedFeature copy = *d;
-    if (const std::string why = SnapshotDerived(state, copy, *state.document);
+    std::unique_ptr<Feature> copy = f->Clone();
+    if (const std::string why = SnapshotDerived(state, *copy, *state.document);
         !why.empty()) {
-      skipped.push_back(d->GetName() + ": " + why);
+      skipped.push_back(f->GetName() + ": " + why);
       continue;
     }
-    updated.push_back(d->GetId());
-    replacements.emplace_back(d->GetId(), std::move(copy));
+    updated.push_back(f->GetId());
+    replacements.emplace_back(f->GetId(), std::move(copy));
   }
   if (const std::string why = ReplaceAll(
           state, *state.document, replacements,
@@ -492,44 +524,210 @@ void UpdateAllDerived(AppState& state, std::vector<uint64_t>& updated,
 }
 
 std::string SetDerivedFollow(AppState& state, uint64_t featureId, bool follow) {
-  if (!state.document)
-    return "no active part";
-  auto* d =
-      dynamic_cast<DerivedFeature*>(state.document->FindFeatureById(featureId));
+  std::string why;
+  Feature* d = ActiveLink(state, featureId, why);
   if (d == nullptr)
-    return "feature " + std::to_string(featureId) + " is not a Derived";
-  DerivedFeature changed = *d;
-  changed.follow = follow;
-  return ReplaceAll(state, *state.document, {{featureId, changed}},
+    return why;
+  const std::unique_ptr<Feature> changed = d->Clone();
+  derived::SetLinkFollow(*changed, follow);
+  return ReplaceAll(state, *state.document, One(featureId, *changed),
                     follow ? "Follow source" : "Stop following source");
 }
 
 std::string BreakDerivedLink(AppState& state, uint64_t featureId) {
-  if (!state.document)
-    return "no active part";
-  auto* d =
-      dynamic_cast<DerivedFeature*>(state.document->FindFeatureById(featureId));
+  std::string why;
+  Feature* d = ActiveLink(state, featureId, why);
   if (d == nullptr)
-    return "feature " + std::to_string(featureId) + " is not a Derived";
-  if (d->sourcePart == 0)
+    return why;
+  if (derived::LinkSource(*d) == 0)
     return "'" + d->GetName() + "' is already unlinked";
-  DerivedFeature frozen = *d;
-  frozen.sourceName = "(unlinked from " + d->sourceName + ")";
-  frozen.sourcePart = 0;
-  return ReplaceAll(state, *state.document, {{featureId, frozen}},
+  const std::unique_ptr<Feature> frozen = d->Clone();
+  derived::BreakLink(*frozen);
+  return ReplaceAll(state, *state.document, One(featureId, *frozen),
                     "Break link");
 }
 
-std::vector<const DerivedFeature*> StaleDerived(AppState& state,
-                                                const Document& doc) {
-  std::vector<const DerivedFeature*> out;
+std::vector<const Feature*> StaleDerived(AppState& state, const Document& doc) {
+  std::vector<const Feature*> out;
+  for (const auto& f : doc.GetFeatures())
+    if (derived::IsLink(*f) &&
+        DerivedStale(state, *f, &doc) == std::optional<bool>{true})
+      out.push_back(f.get());
+  return out;
+}
+
+// ---- Hole-pattern copies ----------------------------------------------------
+
+namespace {
+
+// The hole patterns of `doc` that give holes, for the candidate list.
+void PatternsOf(const Document& doc, const std::string& partName,
+                uint64_t slotId, std::vector<PatternSource>& out,
+                const PatternSource& base) {
   for (const auto& f : doc.GetFeatures()) {
-    const auto* d = dynamic_cast<const DerivedFeature*>(f.get());
-    if (d != nullptr &&
-        DerivedStale(state, *d, &doc) == std::optional<bool>{true})
-      out.push_back(d);
+    const auto* hp = dynamic_cast<const HolePatternFeature*>(f.get());
+    if (hp == nullptr || !hp->GetError().empty() || hp->Holes().empty())
+      continue;
+    PatternSource s = base;
+    s.slotId = slotId;
+    s.partName = partName;
+    s.patternId = hp->GetId();
+    s.patternName = hp->GetName();
+    s.holes = hp->Holes().size();
+    out.push_back(std::move(s));
+  }
+}
+
+} // namespace
+
+std::vector<PatternSource> PatternSourceCandidates(AppState& state) {
+  std::vector<PatternSource> out;
+  const uint64_t host = ActiveSlotId(state);
+  const Quiet quiet; // a listing: nothing is handed to another document
+  const Context ctx = InContext(state);
+  if (ctx.asmDoc) {
+    // In context: the neighbours' patterns, each where its part stands.
+    const glm::dmat4 inv = glm::inverse(OccurrenceMatrix(*ctx.edited));
+    auto flat = assembly::Flatten(*ctx.asmDoc, PartResolverFor(state),
+                                  AssemblyResolverFor(state));
+    if (flat)
+      for (const assembly::FlatInstance& inst : *flat) {
+        if (inst.rootOccurrenceId == ctx.edited->id || !inst.visible)
+          continue;
+        if (!Refusal(state, host, inst.partId).empty())
+          continue;
+        const Document* doc = RawPart(state, inst.partId);
+        if (doc == nullptr)
+          continue;
+        PatternSource base;
+        base.occurrenceId = inst.rootOccurrenceId;
+        base.placement = inv * inst.world;
+        base.mirrored = inst.mirrored;
+        PatternsOf(*doc,
+                   inst.path.empty() ? SlotName(state, inst.partId) : inst.path,
+                   inst.partId, out, base);
+      }
+    return out;
+  }
+  for (uint64_t id : OtherParts(state)) {
+    if (!Refusal(state, host, id).empty())
+      continue;
+    if (const Document* doc = RawPart(state, id))
+      PatternsOf(*doc, SlotName(state, id), id, out, PatternSource{});
   }
   return out;
+}
+
+std::string PointPatternAt(AppState& state, HolePatternFeature& pattern,
+                           uint64_t slotId, uint64_t patternId) {
+  if (!state.document)
+    return "no active part";
+  if (const std::string why = Refusal(state, ActiveSlotId(state), slotId);
+      !why.empty())
+    return why;
+  std::string why;
+  const Document* src = ConfiguredPartDocument(state, slotId, 0, &why);
+  if (src == nullptr)
+    return why;
+  HolePatternFeature trial = pattern;
+  trial.copy = true;
+  trial.sourcePart = slotId;
+  trial.sourcePattern = patternId;
+  trial.sourceName = SlotName(state, slotId);
+  trial.sketchId = 0;
+  trial.points.clear();
+  trial.pointExprs.clear();
+  if (const std::string why = derived::TakePatternSnapshot(trial, *src);
+      !why.empty())
+    return why;
+  pattern = std::move(trial);
+  return {};
+}
+
+std::string PatternFromPlacement(AppState& state, const PatternSource& source,
+                                 const ElementRef& face,
+                                 HolePatternFeature& out) {
+  if (!state.document)
+    return "no active part";
+  if (source.occurrenceId == 0)
+    return "that pattern is not a neighbour's: a copy placed from where the "
+           "parts stand is made during an in-context edit";
+  if (source.mirrored)
+    return "the neighbour is placed mirrored: its holes as placed are the "
+           "mirror image of its pattern, which no copy of it lines up with";
+  const Document* srcDoc = RawPart(state, source.slotId);
+  const auto* srcPat = srcDoc == nullptr
+                           ? nullptr
+                           : dynamic_cast<const HolePatternFeature*>(
+                                 srcDoc->FindFeatureById(source.patternId));
+  if (srcPat == nullptr || !srcPat->GetError().empty())
+    return "the neighbour's pattern " + std::to_string(source.patternId) +
+           " is gone or failed";
+  // This part's face, and the frame a pattern on it stands on.
+  const Body* on = nullptr;
+  std::optional<int> idx;
+  for (const Body& b : state.document->GetBodies()) {
+    if (b.createdBy != face.featureId || b.reference)
+      continue;
+    if (auto i = assembly::FollowedFace(b.elementMap, face.name)) {
+      on = &b;
+      idx = i;
+      break;
+    }
+  }
+  if (on == nullptr)
+    return "face '" + face.name + "' of feature " +
+           std::to_string(face.featureId) + " is not a face of this part";
+  bool planar = false;
+  const auto anchor = datumframe::JointFaceFrame(on->shape, *idx, &planar);
+  if (!anchor || !planar)
+    return "face '" + face.name +
+           "' is not flat: a pattern stands on a flat "
+           "face";
+  // The source's joint frame where the neighbour stands, in this part.
+  const glm::dmat4 s = source.placement * srcPat->JointFrame();
+  const glm::dvec3 sz = glm::normalize(glm::dvec3(s[2]));
+  const glm::dvec3 az = glm::normalize(glm::dvec3((*anchor)[2]));
+  const double angle =
+      glm::degrees(std::acos(std::clamp(glm::dot(az, -sz), -1.0, 1.0)));
+  char buf[96];
+  if (angle > kPatternParallelDeg) {
+    std::snprintf(buf, sizeof buf, "%.3g degrees", angle);
+    return "face '" + face.name + "' does not face the neighbour's pattern '" +
+           srcPat->GetName() + "': it is at " + buf +
+           " to its anchor plane (a copy is made on the face that touches it)";
+  }
+  const double gap =
+      std::abs(glm::dot(glm::dvec3((*anchor)[3]) - glm::dvec3(s[3]), sz));
+  if (gap > attach::kJointTouchMm) {
+    std::snprintf(buf, sizeof buf, "%.3f mm from the neighbour's pattern '",
+                  gap);
+    char within[48];
+    std::snprintf(within, sizeof within, "%.3g mm", attach::kJointTouchMm);
+    return "face '" + face.name + "' is " + buf + srcPat->GetName() +
+           "' (a copy is made on the face that touches it, within " + within +
+           ")";
+  }
+  // The copy's joint frame is the source's turned over about X; read off as
+  // the anchor's origin_mm and rotation_deg.
+  glm::dmat4 flip(1.0);
+  flip[1][1] = -1.0;
+  flip[2][2] = -1.0;
+  const glm::dmat4 m = glm::inverse(*anchor) * s * flip;
+  HolePatternFeature trial = out;
+  trial.face = face;
+  trial.frameId = 0;
+  trial.origin[0] = m[3][0];
+  trial.origin[1] = m[3][1];
+  trial.originExpr = {};
+  trial.rotationDeg = ExprValue(glm::degrees(std::atan2(m[0][1], m[0][0])));
+  trial.facing = HolePatternFeature::Facing::Opposed;
+  if (const std::string why =
+          PointPatternAt(state, trial, source.slotId, source.patternId);
+      !why.empty())
+    return why;
+  out = std::move(trial);
+  return {};
 }
 
 // ---- Sketches ---------------------------------------------------------------
@@ -630,10 +828,10 @@ std::vector<LinkUpdate> RefreshLinks(AppState& state, bool notice) {
       continue;
     parts.push_back(slot.id);
     for (const auto& f : doc->GetFeatures())
-      if (const auto* d = dynamic_cast<const DerivedFeature*>(f.get());
-          d != nullptr && d->follow && d->sourcePart != 0 &&
-          d->sourcePart != slot.id && RawPart(state, d->sourcePart) != nullptr)
-        needs[slot.id].insert(d->sourcePart);
+      if (const uint64_t src = derived::LinkSource(*f);
+          src != 0 && derived::LinkFollows(*f) && src != slot.id &&
+          RawPart(state, src) != nullptr)
+        needs[slot.id].insert(src);
   }
   if (needs.empty())
     return out;
@@ -662,22 +860,23 @@ std::vector<LinkUpdate> RefreshLinks(AppState& state, bool notice) {
       continue;
     if (host == state.document.get() && ActivePartBusy(state))
       continue; // taken at the next gate, once the session ends
-    std::vector<std::pair<uint64_t, DerivedFeature>> replacements;
+    Replacements replacements;
     for (const auto& f : host->GetFeatures()) {
-      const auto* d = dynamic_cast<const DerivedFeature*>(f.get());
-      if (d == nullptr || !d->follow || d->sourcePart == 0)
+      const Feature* d = f.get();
+      const uint64_t src = derived::LinkSource(*d);
+      if (src == 0 || !derived::LinkFollows(*d))
         continue;
-      const Document* live = RawPart(state, d->sourcePart);
+      const Document* live = RawPart(state, src);
       if (live == nullptr || RolledBack(*live))
         continue; // stays stale, and says why where staleness is read
       const CurrentTake now = Current(state, *d);
       const std::pair<uint64_t, uint64_t> memo{host->InstanceId(), d->GetId()};
-      if (now.ok && now.key == derived::StoredKey(*d, *host)) {
+      if (now.ok && now.key == derived::LinkStoredKey(*d, *host)) {
         Refused().erase(memo);
         continue; // up to date
       }
-      DerivedFeature updated = *d;
-      if (const std::string why = SnapshotDerived(state, updated, *host);
+      std::unique_ptr<Feature> updated = d->Clone();
+      if (const std::string why = SnapshotDerived(state, *updated, *host);
           !why.empty()) {
         Refused()[memo] = StampOf(state, *d);
         LOG_WARN("link '{}' in '{}' not taken: {}", d->GetName(),
@@ -695,8 +894,8 @@ std::vector<LinkUpdate> RefreshLinks(AppState& state, bool notice) {
     LinkUpdate update;
     update.partId = partId;
     update.partName = SlotName(state, partId);
-    for (const auto& [id, feature] : replacements)
-      update.features.push_back(id);
+    for (const auto& r : replacements)
+      update.features.push_back(r.first);
     if (const std::string why = ReplaceAll(
             state, *host, replacements,
             "Update " + std::to_string(replacements.size()) + " linked copies");
@@ -731,9 +930,9 @@ std::string LinksNoticeText(AppState& state,
     std::set<std::string> sources;
     if (const Document* host = RawPart(state, u.partId))
       for (uint64_t id : u.features)
-        if (const auto* d =
-                dynamic_cast<const DerivedFeature*>(host->FindFeatureById(id)))
-          sources.insert(d->sourceName);
+        if (const Feature* d = host->FindFeatureById(id);
+            d != nullptr && derived::IsLink(*d))
+          sources.insert(derived::LinkSourceName(*d));
     std::string from;
     for (const std::string& s : sources)
       from += (from.empty() ? "" : ", ") + s;
@@ -770,18 +969,20 @@ std::string WouldTake(AppState& state, const Document& doc,
   if (&doc == state.document.get() && ActivePartBusy(state))
     return {};
   for (const auto& f : doc.GetFeatures()) {
-    const auto* d = dynamic_cast<const DerivedFeature*>(f.get());
-    if (d == nullptr || !d->follow || d->sourcePart == 0)
+    const Feature* d = f.get();
+    const uint64_t src = derived::LinkSource(*d);
+    if (src == 0 || !derived::LinkFollows(*d))
       continue;
-    const Document* live = RawPart(state, d->sourcePart);
+    const Document* live = RawPart(state, src);
     if (live == nullptr || RolledBack(*live))
       continue;
     const CurrentTake now = Current(state, *d);
     const auto memo = Refused().find({doc.InstanceId(), d->GetId()});
     const bool refusedHere =
         memo != Refused().end() && memo->second == StampOf(state, *d);
-    if (!refusedHere && (!now.ok || now.key != derived::StoredKey(*d, doc)))
-      return "'" + d->GetName() + "' is behind '" + d->sourceName + "'";
+    if (!refusedHere && (!now.ok || now.key != derived::LinkStoredKey(*d, doc)))
+      return "'" + d->GetName() + "' is behind '" +
+             derived::LinkSourceName(*d) + "'";
     if (std::string up = WouldTake(state, *live, seen); !up.empty())
       return up;
   }

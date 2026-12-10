@@ -1,0 +1,76 @@
+{
+  "features": [
+    {
+      "depth": 2.0,
+      "height": 60.0,
+      "id": 1,
+      "name": "Panel",
+      "position": [
+        -40.0,
+        -30.0,
+        0.0
+      ],
+      "type": "Box",
+      "width": 80.0
+    },
+    {
+      "anchor": {
+        "face": {
+          "element": "1/face4",
+          "feature_id": 1
+        }
+      },
+      "facing": "opposed",
+      "follow": true,
+      "id": 2,
+      "name": "Panel holes",
+      "origin_mm": [
+        -7.0,
+        4.0
+      ],
+      "rotation_deg": 70.0,
+      "snapshot": {
+        "holes": [
+          {
+            "id": 0,
+            "u_mm": -12.0,
+            "v_mm": 4.0
+          },
+          {
+            "id": 1,
+            "u_mm": 12.0,
+            "v_mm": 4.0
+          },
+          {
+            "id": 2,
+            "u_mm": 0.0,
+            "v_mm": -9.0
+          }
+        ],
+        "source_key": "0x5fefc96afaf5b364",
+        "thread": "M5"
+      },
+      "source": {
+        "part": 1,
+        "pattern": 2
+      },
+      "source_name": "Tab",
+      "type": "HolePattern"
+    },
+    {
+      "depth": 1.0,
+      "diameter": 5.5,
+      "fit": {
+        "kind": "normal"
+      },
+      "hole_kind": "simple",
+      "id": 3,
+      "name": "Holes",
+      "pattern": 2,
+      "through": true,
+      "type": "Hole"
+    }
+  ],
+  "format": "designer-document",
+  "version": 271
+}

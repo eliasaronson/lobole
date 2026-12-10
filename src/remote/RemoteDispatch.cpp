@@ -1581,15 +1581,18 @@ StateFeature StateFeatureOf(ui::AppState& state, Document& doc, size_t i) {
     f.more.value["fitted"] = da->FitReport();
   // A Derived copy says whether its source has moved (v84): true/false,
   // or null when the source is not loaded — unknown is not fresh.
-  if (auto* d = dynamic_cast<const DerivedFeature*>(&feature)) {
+  // A hole-pattern copy says the same
+  // (docs/modeling/holes-and-threads.md#a-copy-from-another-part).
+  if (derived::IsLink(feature)) {
     std::string why;
-    const std::optional<bool> stale = ui::DerivedStale(state, *d, &doc, &why);
+    const std::optional<bool> stale =
+        ui::DerivedStale(state, feature, &doc, &why);
     Nullable<bool> known;
     known = stale;
     f.stale = known;
     if (stale == std::optional<bool>{true} && !why.empty())
       f.stale_reason = why; // transitive: names the part behind
-    f.follow = d->follow;
+    f.follow = derived::LinkFollows(feature);
   }
   // A template instance says whether the library has moved on from the
   // definition it expands (true/false, or null when the library has no

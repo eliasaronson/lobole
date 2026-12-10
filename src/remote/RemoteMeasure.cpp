@@ -3191,13 +3191,15 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
       r.Add(std::move(f));
       answer.receipt = ReceiptOf(r);
     }
-    // Derived copies behind their source (v84): built fine, so `ok` stands,
-    // but the geometry is yesterday's — the caller decides whether to
-    // update_derived. Present only when there is something to say.
+    // Derived copies and hole-pattern copies behind their source (v84):
+    // built fine, so `ok` stands, but the geometry is yesterday's — the
+    // caller decides whether to update_derived. Present only when there is
+    // something to say.
     {
       std::vector<GeometryStaleDerived> stale;
-      for (const DerivedFeature* d : ui::StaleDerived(state, part))
-        stale.push_back({d->GetId(), d->GetName(), d->sourceName});
+      for (const Feature* d : ui::StaleDerived(state, part))
+        stale.push_back(
+            {d->GetId(), d->GetName(), derived::LinkSourceName(*d)});
       if (!stale.empty())
         answer.stale_derived = std::move(stale);
     }

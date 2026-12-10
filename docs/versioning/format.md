@@ -410,6 +410,7 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
+| vNEXT | A `HolePattern` may be a COPY of another part's pattern ([a copy from another part](../modeling/holes-and-threads.md#a-copy-from-another-part)): `source {part, pattern}` and `source_name` in place of `sketch_id`/`points_mm`/`thread`, `facing` (`opposed` or `same`; required on a Frame anchor), `follow` (default true), and `snapshot {holes [{id, u_mm, v_mm}], thread?, source_key?}`, the source's holes in its joint frame. A copy on a face requires `origin_mm` and `rotation_deg`. An older build refuses the unknown keys; a pattern with both a layout and a source, an unknown `facing`, and a copy's keys on a pattern with no source are refused naming what is accepted. Golden `vNEXT-hole-pattern-copy` (loads and regenerates with its source absent) |
 
 ## Paths in a project
 

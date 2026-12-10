@@ -69,6 +69,11 @@ std::string Mm(double v) {
 std::string HolePatternFeature::WhyIncomplete() const {
   if (!face.IsSet() && frameId == 0)
     return "pick the flat face the pattern stands on, or a Frame";
+  if (copy) {
+    if (sourcePart == 0 && snapshot.empty())
+      return "name the pattern it copies: source {part, pattern}";
+    return {};
+  }
   if (sketchId == 0 && points.empty())
     return "give the hole centres: a sketch on the anchor (sketch_id) or "
            "points_mm";
@@ -82,6 +87,28 @@ bool HolePatternFeature::Execute(RegenContext& ctx) {
   if (face.IsSet() && frameId != 0) {
     SetError("a hole pattern stands on ONE anchor: a face or a frame, not "
              "both");
+    return false;
+  }
+  if (copy && (sketchId != 0 || !points.empty())) {
+    SetError("a copy takes its holes from its source; sketch_id and "
+             "points_mm are refused beside it");
+    return false;
+  }
+  if (!copy && facing) {
+    SetError("facing says how a copy meets its source; this pattern is no "
+             "copy");
+    return false;
+  }
+  if (copy && face.IsSet() && facing == Facing::Same) {
+    SetError("a copy on a face meets its source face to face: facing is "
+             "opposed on a face anchor (same is for a Frame both parts "
+             "carry)");
+    return false;
+  }
+  if (copy && frameId != 0 && !facing) {
+    SetError("a copy on a Frame says how it meets its source: facing is "
+             "opposed (the Frame's Z points out of this part) or same (both "
+             "parts carry the same Frame)");
     return false;
   }
   if (sketchId != 0 && !points.empty()) {
@@ -172,11 +199,36 @@ bool HolePatternFeature::Execute(RegenContext& ctx) {
     move[1] = glm::dvec4(-std::sin(a), std::cos(a), 0.0, 0.0);
     move[3] = glm::dvec4(origin[0], origin[1], 0.0, 1.0);
     m_joint = m_anchor * move;
+    // Both parts carry one Frame: this part's joint frame is it turned over
+    // about its X, so it points out of this part as every joint frame does.
+    if (copy && facing == Facing::Same) {
+      glm::dmat4 flip(1.0);
+      flip[1][1] = -1.0;
+      flip[2][2] = -1.0;
+      m_joint = m_joint * flip;
+    }
   }
 
   // The layout, in the joint frame.
   std::vector<PatternHole> holes;
-  if (sketchId != 0) {
+  if (copy) {
+    // The snapshot is in the source's joint frame, which faces this one:
+    // its v is this frame's -v
+    // (docs/modeling/holes-and-threads.md#a-copy-from-another-part).
+    if (snapshot.empty()) {
+      SetError("this copy holds no holes: its source '" + sourceName +
+               "' has not been taken (update_derived takes it)");
+      return false;
+    }
+    for (const SnapshotHole& h : snapshot) {
+      if (!std::isfinite(h.uv.x) || !std::isfinite(h.uv.y)) {
+        SetError("snapshot hole " + std::to_string(h.id) +
+                 " is not a finite point");
+        return false;
+      }
+      holes.push_back({h.id, {h.uv.x, -h.uv.y}, {}});
+    }
+  } else if (sketchId != 0) {
     const auto* sk = dynamic_cast<const SketchFeature*>(ctx.FindById(sketchId));
     if (sk == nullptr) {
       SetError("the pattern's sketch (feature " + std::to_string(sketchId) +

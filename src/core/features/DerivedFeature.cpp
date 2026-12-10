@@ -8,6 +8,7 @@
 #include "common/Logger.h"
 #include "core/Document.h"
 #include "core/InputHash.h"
+#include "core/features/HolePatternFeature.h"
 
 #include <BinTools.hxx>
 #include <Standard_Failure.hxx>
@@ -564,13 +565,13 @@ bool WouldCycle(uint64_t hostId, uint64_t sourceId,
     if (doc == nullptr)
       return false;
     for (const auto& f : doc->GetFeatures()) {
-      const auto* d = dynamic_cast<const DerivedFeature*>(f.get());
-      if (d == nullptr)
+      const uint64_t src = LinkSource(*f);
+      if (src == 0)
         continue;
-      chain.push_back(d->sourcePart);
-      if (d->sourcePart == hostId)
+      chain.push_back(src);
+      if (src == hostId)
         return true;
-      if (walk(d->sourcePart))
+      if (walk(src))
         return true;
       chain.pop_back();
     }
@@ -585,6 +586,188 @@ bool WouldCycle(uint64_t hostId, uint64_t sourceId,
     *why = s + " itself";
   }
   return true;
+}
+
+// ---- Hole-pattern copies ----------------------------------------------------
+
+std::string TakePattern(const HolePatternFeature& copy, const Document& source,
+                        PatternTaken& out) {
+  out = PatternTaken{};
+  const auto known = [&] {
+    std::string list;
+    for (const auto& f : source.GetFeatures())
+      if (dynamic_cast<const HolePatternFeature*>(f.get()) != nullptr)
+        list += (list.empty() ? "" : ", ") + f->GetName() + " (" +
+                std::to_string(f->GetId()) + ")";
+    return list.empty() ? std::string("it has none") : "it has: " + list;
+  };
+  size_t index = 0;
+  const Feature* f = source.FindFeatureById(copy.sourcePattern, &index);
+  const auto* pat = dynamic_cast<const HolePatternFeature*>(f);
+  if (pat == nullptr)
+    return "source part has no hole pattern with id " +
+           std::to_string(copy.sourcePattern) + " (" + known() + ")";
+  if (source.EffectiveSuppressed(index))
+    return "source pattern '" + pat->GetName() +
+           "' is suppressed in the source";
+  if (!pat->GetError().empty())
+    return "source pattern '" + pat->GetName() + "' failed: " + pat->GetError();
+  if (pat->Holes().empty())
+    return "source pattern '" + pat->GetName() + "' has no holes";
+  for (const PatternHole& h : pat->Holes())
+    out.holes.emplace_back(h.id, h.uv);
+  out.thread = pat->thread;
+  HolePatternFeature probe(copy.GetName());
+  probe.thread = out.thread;
+  for (const auto& [id, uv] : out.holes)
+    probe.snapshot.push_back({id, uv});
+  out.key = PatternKeyOf(probe);
+  return {};
+}
+
+std::string TakePatternSnapshot(HolePatternFeature& copy,
+                                const Document& source) {
+  PatternTaken taken;
+  if (std::string why = TakePattern(copy, source, taken); !why.empty())
+    return why;
+  copy.snapshot.clear();
+  for (const auto& [id, uv] : taken.holes)
+    copy.snapshot.push_back({id, uv});
+  copy.thread = taken.thread;
+  copy.sourceKey = taken.key;
+  copy.copy = true;
+  return {};
+}
+
+uint64_t PatternKeyOf(const HolePatternFeature& copy) {
+  inputhash::Hasher h;
+  h.Str("pattern-snapshot");
+  h.U64(copy.snapshot.size());
+  for (const HolePatternFeature::SnapshotHole& s : copy.snapshot) {
+    h.U64(s.id);
+    h.F64(s.uv.x);
+    h.F64(s.uv.y);
+  }
+  h.Str(copy.thread);
+  return h.Digest() == 0 ? 1 : h.Digest();
+}
+
+// ---- Links of either kind ---------------------------------------------------
+
+namespace {
+const HolePatternFeature* PatternCopy(const Feature& f) {
+  const auto* hp = dynamic_cast<const HolePatternFeature*>(&f);
+  return hp != nullptr && hp->copy ? hp : nullptr;
+}
+HolePatternFeature* PatternCopy(Feature& f) {
+  auto* hp = dynamic_cast<HolePatternFeature*>(&f);
+  return hp != nullptr && hp->copy ? hp : nullptr;
+}
+} // namespace
+
+bool IsLink(const Feature& f) {
+  return dynamic_cast<const DerivedFeature*>(&f) != nullptr ||
+         PatternCopy(f) != nullptr;
+}
+
+uint64_t LinkSource(const Feature& f) {
+  if (const auto* d = dynamic_cast<const DerivedFeature*>(&f))
+    return d->sourcePart;
+  if (const auto* p = PatternCopy(f))
+    return p->sourcePart;
+  return 0;
+}
+
+std::string LinkSourceName(const Feature& f) {
+  if (const auto* d = dynamic_cast<const DerivedFeature*>(&f))
+    return d->sourceName;
+  if (const auto* p = PatternCopy(f))
+    return p->sourceName;
+  return {};
+}
+
+uint64_t LinkConfiguration(const Feature& f) {
+  if (const auto* d = dynamic_cast<const DerivedFeature*>(&f))
+    return d->sourceConfiguration;
+  return 0;
+}
+
+bool LinkFollows(const Feature& f) {
+  if (const auto* d = dynamic_cast<const DerivedFeature*>(&f))
+    return d->follow;
+  if (const auto* p = PatternCopy(f))
+    return p->follow;
+  return false;
+}
+
+std::string LinkFilter(const Feature& f) {
+  if (const auto* d = dynamic_cast<const DerivedFeature*>(&f))
+    return nlohmann::json({{"b", d->bodies},
+                           {"bn", d->bodyNames},
+                           {"s", d->sketches},
+                           {"sn", d->sketchNames},
+                           {"c", d->sourceConfiguration}})
+        .dump();
+  if (const auto* p = PatternCopy(f))
+    return "pattern:" + std::to_string(p->sourcePattern);
+  return {};
+}
+
+std::string LinkKeyNow(const Feature& f, const Document& source,
+                       uint64_t& key) {
+  key = 0;
+  if (const auto* d = dynamic_cast<const DerivedFeature*>(&f)) {
+    Taken taken;
+    std::string why = Take(*d, source, taken);
+    key = taken.key;
+    return why;
+  }
+  if (const auto* p = PatternCopy(f)) {
+    PatternTaken taken;
+    std::string why = TakePattern(*p, source, taken);
+    key = taken.key;
+    return why;
+  }
+  return "not a link";
+}
+
+uint64_t LinkStoredKey(const Feature& f, const Document& host) {
+  if (const auto* d = dynamic_cast<const DerivedFeature*>(&f))
+    return StoredKey(*d, host);
+  if (const auto* p = PatternCopy(f))
+    return p->sourceKey != 0 ? p->sourceKey : PatternKeyOf(*p);
+  return 0;
+}
+
+std::string TakeLink(Feature& f, const Document& source, Document& host) {
+  if (auto* d = dynamic_cast<DerivedFeature*>(&f))
+    return TakeSnapshot(*d, source, host);
+  if (auto* p = PatternCopy(f))
+    return TakePatternSnapshot(*p, source);
+  return "'" + f.GetName() + "' is not a link";
+}
+
+void SetLinkFollow(Feature& f, bool follow) {
+  if (auto* d = dynamic_cast<DerivedFeature*>(&f))
+    d->follow = follow;
+  else if (auto* p = PatternCopy(f))
+    p->follow = follow;
+}
+
+void SetLinkSourceName(Feature& f, const std::string& name) {
+  if (auto* d = dynamic_cast<DerivedFeature*>(&f))
+    d->sourceName = name;
+  else if (auto* p = PatternCopy(f))
+    p->sourceName = name;
+}
+
+void BreakLink(Feature& f) {
+  const std::string was = LinkSourceName(f);
+  SetLinkSourceName(f, "(unlinked from " + was + ")");
+  if (auto* d = dynamic_cast<DerivedFeature*>(&f))
+    d->sourcePart = 0;
+  else if (auto* p = PatternCopy(f))
+    p->sourcePart = 0;
 }
 
 } // namespace derived

@@ -2149,7 +2149,27 @@ json FeatureToJson(const Feature& feature) {
     j["origin_mm"] = {hp->origin[0], hp->origin[1]};
     WriteVec2Exprs(j, "origin_mm", hp->originExpr);
     WriteExpr(j, "rotation_deg", hp->rotationDeg);
-    if (hp->sketchId != 0) {
+    if (hp->copy) {
+      // vNEXT: a copy of another part's pattern. Its holes and thread are
+      // the snapshot, in the SOURCE's joint frame
+      // (docs/modeling/holes-and-threads.md#a-copy-from-another-part).
+      j["source"] = {{"part", hp->sourcePart}, {"pattern", hp->sourcePattern}};
+      j["source_name"] = hp->sourceName;
+      if (hp->facing)
+        j["facing"] = *hp->facing == HolePatternFeature::Facing::Same
+                          ? "same"
+                          : "opposed";
+      j["follow"] = hp->follow;
+      json holes = json::array();
+      for (const HolePatternFeature::SnapshotHole& h : hp->snapshot)
+        holes.push_back({{"id", h.id}, {"u_mm", h.uv.x}, {"v_mm", h.uv.y}});
+      json snap = {{"holes", std::move(holes)}};
+      if (hp->sourceKey != 0)
+        snap["source_key"] = inputhash::Hex(hp->sourceKey);
+      if (!hp->thread.empty())
+        snap["thread"] = hp->thread;
+      j["snapshot"] = std::move(snap);
+    } else if (hp->sketchId != 0) {
       j["sketch_id"] = hp->sketchId;
     } else {
       json pts = json::array();
@@ -2166,7 +2186,7 @@ json FeatureToJson(const Feature& feature) {
       if (bound)
         j["points_mm_expr"] = std::move(texts);
     }
-    if (!hp->thread.empty())
+    if (!hp->copy && !hp->thread.empty())
       j["thread"] = hp->thread;
   } else if (auto* ho = dynamic_cast<const HoleFeature*>(&feature)) {
     if (ho->patternId != 0)
@@ -2969,10 +2989,23 @@ static constexpr FeatureTypeInfo kFeatureTypes[] = {
      "when the clearance table lacks it). Two centres on one point, or none, "
      "are refused. A Hole with `pattern` drills it; get_state's row gives "
      "`holes` [{id, position, axis}] in part coordinates (axis = the joint "
-     "frame's Z) and `joint_frame`. A Pattern or Mirror of it is refused",
+     "frame's Z) and `joint_frame`. A Pattern or Mirror of it is refused. "
+     "A COPY of another part's pattern (vNEXT) gives source {part, pattern} "
+     "in place of the holes and thread (refused beside them): its own "
+     "anchor, origin_mm and rotation_deg (both REQUIRED on a face), facing "
+     "'opposed' (two faces touching; a face anchor is always this) | 'same' "
+     "(both parts carry one Frame) -- REQUIRED on a Frame anchor; follow? "
+     "(default true: retaken at the gates as a Derived is, reported as "
+     "`links_updated`). The handler takes the snapshot, the source's holes "
+     "in ITS joint frame; the copy lays them into this part's joint frame "
+     "with v negated, so the two frames brought face to face put every hole "
+     "on its hole. get_state reports `stale` as for a Derived "
+     "(docs/modeling/holes-and-threads.md#a-copy-from-another-part)",
      "anchor:object, origin_mm?:number[], origin_mm_expr?:string[], "
      "rotation_deg?:number, rotation_deg_expr?:string, sketch_id?:int>=0, "
-     "points_mm?:any[], points_mm_expr?:any[], thread?:string"},
+     "points_mm?:any[], points_mm_expr?:any[], thread?:string, "
+     "source?:object, source_name?:string, facing?:'opposed'|'same', "
+     "follow?:bool, snapshot?:any"},
     {"DeleteFace", 192,
      "body_id (the body's created_by), faces [{feature_id, element}] on it: "
      "removed, and the gap healed by extending the faces around it (a hole "
@@ -3289,7 +3322,8 @@ std::unique_ptr<Feature> FeatureFromJson(const json& j) {
             {"HolePattern",
              {"anchor", "origin_mm", "origin_mm_expr", "rotation_deg",
               "rotation_deg_expr", "sketch_id", "points_mm", "points_mm_expr",
-              "thread"}},
+              "thread", "source", "source_name", "facing", "follow",
+              "snapshot"}},
             {"Hole",
              {"sketch_id",
               "pattern",
@@ -5036,10 +5070,117 @@ std::unique_ptr<Feature> FeatureFromJson(const json& j) {
     }
     hp->originExpr = ReadVec2Exprs(j, "origin_mm");
     ReadExpr(j, "rotation_deg", hp->rotationDeg);
-    if (j.contains("sketch_id") && j.contains("points_mm"))
+    // vNEXT: a copy of another part's pattern
+    // (docs/modeling/holes-and-threads.md#a-copy-from-another-part).
+    if (!j.contains("source")) {
+      for (const char* k : {"source_name", "facing", "follow", "snapshot"})
+        if (j.contains(k))
+          throw std::runtime_error(std::string("HolePattern ") + k +
+                                   " belongs to a copy, and this pattern has "
+                                   "no source {part, pattern}");
+    } else {
+      const json& src = j.at("source");
+      if (!src.is_object() || !src.contains("part") || !src.contains("pattern"))
+        throw std::runtime_error("HolePattern source is {part: <part id>, "
+                                 "pattern: <its HolePattern's id>}");
+      readctx::RefuseUnknownKeys(src, {"part", "pattern"},
+                                 "HolePattern source");
+      for (const char* k :
+           {"sketch_id", "points_mm", "points_mm_expr", "thread"})
+        if (j.contains(k))
+          throw std::runtime_error(
+              std::string("HolePattern with a source takes its holes and "
+                          "thread from it; ") +
+              k +
+              " is refused beside source (a pattern is a layout or a "
+              "copy, not both)");
+      hp->copy = true;
+      hp->sourcePart = IdField(src, "part", true);
+      hp->sourcePattern = IdField(src, "pattern", true);
+      if (hp->sourcePattern == 0)
+        throw std::runtime_error("HolePattern source pattern 0 is no pattern");
+      hp->sourceName = j.value("source_name", std::string{});
+      if (j.contains("follow")) {
+        if (!j.at("follow").is_boolean())
+          throw std::runtime_error("HolePattern follow is true or false");
+        hp->follow = j.at("follow").get<bool>();
+      }
+      if (j.contains("facing")) {
+        const json& fa = j.at("facing");
+        const std::string v =
+            fa.is_string() ? fa.get<std::string>() : fa.dump();
+        if (v == "opposed")
+          hp->facing = HolePatternFeature::Facing::Opposed;
+        else if (v == "same")
+          hp->facing = HolePatternFeature::Facing::Same;
+        else
+          throw std::runtime_error("HolePattern facing \"" + v +
+                                   "\" is not how two anchors meet; "
+                                   "accepted: opposed, same");
+      }
+      if (hp->face.IsSet()) {
+        // Where the layout lands on a large face is the design decision; no
+        // default derives from the part alone.
+        for (const char* k : {"origin_mm", "rotation_deg"})
+          if (!j.contains(k))
+            throw std::runtime_error(
+                std::string("HolePattern copy on a face needs ") + k +
+                ": where the source's layout lands on this face is the "
+                "design's to say (derive_pattern reads it off where the "
+                "parts stand)");
+        // A face meets its source face to face: opposed is the only way,
+        // so it is what a face copy says (Execute refuses `same` on one).
+        if (!hp->facing)
+          hp->facing = HolePatternFeature::Facing::Opposed;
+      } else if (!hp->facing) {
+        throw std::runtime_error(
+            "HolePattern copy on a Frame needs facing: opposed (the Frame's Z "
+            "points out of this part toward the source) or same (both parts "
+            "carry this Frame)");
+      }
+      if (j.contains("snapshot")) {
+        const json& snap = j.at("snapshot");
+        if (!snap.is_object())
+          throw std::runtime_error("HolePattern snapshot is {holes, thread?, "
+                                   "source_key?}");
+        readctx::RefuseUnknownKeys(snap, {"holes", "thread", "source_key"},
+                                   "HolePattern snapshot");
+        for (const json& h : snap.value("holes", json::array())) {
+          if (!h.is_object())
+            throw std::runtime_error("HolePattern snapshot hole " + h.dump() +
+                                     " is not {id, u_mm, v_mm}");
+          readctx::RefuseUnknownKeys(h, {"id", "u_mm", "v_mm"},
+                                     "HolePattern snapshot hole");
+          if (!h.contains("u_mm") || !h.at("u_mm").is_number() ||
+              !h.contains("v_mm") || !h.at("v_mm").is_number())
+            throw std::runtime_error("HolePattern snapshot hole " + h.dump() +
+                                     " is not {id, u_mm, v_mm}");
+          HolePatternFeature::SnapshotHole sh;
+          sh.id = static_cast<uint32_t>(IdField(h, "id", true));
+          sh.uv = {h.at("u_mm").get<double>(), h.at("v_mm").get<double>()};
+          hp->snapshot.push_back(sh);
+        }
+        if (snap.contains("thread")) {
+          if (!snap.at("thread").is_string())
+            throw std::runtime_error("HolePattern snapshot thread is a size "
+                                     "(\"M5\")");
+          hp->thread = snap.at("thread").get<std::string>();
+        }
+        if (snap.contains("source_key") &&
+            (!snap.at("source_key").is_string() ||
+             !inputhash::FromHex(snap.at("source_key").get<std::string>(),
+                                 hp->sourceKey)))
+          throw std::runtime_error("HolePattern '" + name + "': source_key " +
+                                   snap.at("source_key").dump() +
+                                   " is not 0x and 16 hex digits");
+      }
+    }
+    if (hp->copy) {
+      // the holes are the snapshot's
+    } else if (j.contains("sketch_id") && j.contains("points_mm"))
       throw std::runtime_error("HolePattern's holes are a sketch_id or "
                                "points_mm, not both");
-    if (!j.contains("sketch_id") && !j.contains("points_mm"))
+    if (!hp->copy && !j.contains("sketch_id") && !j.contains("points_mm"))
       throw std::runtime_error("HolePattern names its holes: sketch_id (a "
                                "sketch on the anchor) or points_mm [[u, v], "
                                "...]");

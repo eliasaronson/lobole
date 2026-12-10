@@ -118,6 +118,7 @@
   "delete_template": ["name"],
   "delete_variable": ["name", "scope"],
   "derive_occurrence": ["bodies", "body_names", "name", "occurrence", "reference"],
+  "derive_pattern": ["face", "name", "occurrence", "pattern"],
   "describe": ["method"],
   "design_sweep": ["async", "corners", "documents", "from_requirements", "max_points", "outlive_client", "refine", "samples", "study_budget_s", "variables"],
   "design_sweep_result": ["job"],

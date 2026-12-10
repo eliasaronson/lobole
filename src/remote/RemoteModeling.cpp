@@ -1016,9 +1016,10 @@ static constexpr MethodDoc ModelingMethods[] = {
      remote::NeedsPart | remote::NotInBatch,
      remote::Returns<PrintSplitAnswer>()},
     {"update_derived",
-     "Retake a Derived feature's snapshot from its source part (one undo "
-     "step): {feature_id} or {index}, or {all: true} for every linked "
-     "Derived of the active part, as ONE undo step. Refuses a source that "
+     "Retake a Derived feature's snapshot, or a hole-pattern copy's, from its "
+     "source part (one undo step): {feature_id} or {index}, or {all: true} "
+     "for every linked Derived and pattern copy of the active part, as ONE "
+     "undo step. Refuses a source that "
      "is not in the project, a broken link, or a cycle. Returns {updated: "
      "[ids taken], skipped?: [\"<name>: <why>\"], regen, digest}. A copy "
      "that follows its source (`follow`, the default) is retaken at the "
@@ -1027,7 +1028,8 @@ static constexpr MethodDoc ModelingMethods[] = {
      "all, feature_id, index", remote::NeedsPart,
      remote::Returns<DerivedUpdated>()},
     {"set_derived_follow",
-     "Turn a Derived feature's `follow` on or off (one undo step): "
+     "Turn a Derived feature's, or a hole-pattern copy's, `follow` on or off "
+     "(one undo step): "
      "{feature_id, follow: bool}. A copy that follows is retaken at the "
      "gates (docs/modeling/derived.md#copies-that-keep-up); one that does "
      "not stays as taken until update_derived, and get_state reads it "
@@ -1042,6 +1044,21 @@ static constexpr MethodDoc ModelingMethods[] = {
      "Returns {index, id, "
      "regen, digest}. Refused past a part's 50 000 features.",
      "bodies, body_names, name, occurrence, reference", remote::NeedsPart,
+     remote::Returns<FeaturePlaced>()},
+    {"derive_pattern",
+     "In an in-context edit (edit_in_context): add a COPY of a neighbour "
+     "occurrence's hole pattern on a flat face of the part being edited, "
+     "placed from where the neighbour stands: {occurrence, pattern (the "
+     "neighbour part's HolePattern id), face {feature_id, element}, name?}. "
+     "origin_mm and rotation_deg are read off the current placement and "
+     "stored as numbers, facing opposed; after that the copy is the part's "
+     "own and the assembly is never read again. Refused outside an "
+     "in-context edit, on an occurrence that is not a neighbour, a pattern "
+     "it has not, a mirrored neighbour, and a face that is not flat, not "
+     "parallel to the pattern's anchor plane (naming the angle) or not "
+     "within 0.1 mm of it (naming the gap). Returns {index, id, regen, "
+     "digest} (docs/modeling/holes-and-threads.md#a-copy-from-another-part).",
+     "face, name, occurrence, pattern", remote::NeedsPart,
      remote::Returns<FeaturePlaced>()},
     {"modify_feature",
      "Change a feature to `feature` JSON; one undo step; returns {regen} "
@@ -2471,6 +2488,16 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
           !why.empty())
         throw std::runtime_error("Derived: " + why);
     }
+    // A hole-pattern copy likewise: the handler takes the source's holes
+    // (docs/modeling/holes-and-threads.md#a-copy-from-another-part).
+    if (auto* hp = dynamic_cast<HolePatternFeature*>(feature.get());
+        hp != nullptr && hp->copy) {
+      if (const std::string why =
+              ui::PointPatternAt(state, *hp, hp->sourcePart, hp->sourcePattern);
+          !why.empty())
+        throw std::runtime_error("HolePattern copy refused: " + why +
+                                 ". The document is unchanged");
+    }
     RefuseThread(*feature);
     RefuseLargeMeshImport(*feature);
     if (const std::string why = feature->WhyIncomplete(); !why.empty()) {
@@ -2651,6 +2678,83 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
     SetRegen(resp, doc, preDigest);
     return remote::Answer(resp);
   }
+  if (m == "derive_pattern") {
+    // docs/modeling/holes-and-threads.md#a-copy-from-another-part
+    if (!state.inContext.assemblySlotId)
+      throw std::runtime_error(
+          "derive_pattern works during an in-context edit -- open the "
+          "assembly and call edit_in_context {occurrence} first; from a plain "
+          "part tab use add_feature {type: HolePattern, source: {part, "
+          "pattern}, anchor, origin_mm, rotation_deg}");
+    const uint64_t occ = p.at("occurrence").get<uint64_t>();
+    const uint64_t pattern = p.at("pattern").get<uint64_t>();
+    const json& fj = p.at("face");
+    if (!fj.is_object() || !fj.contains("feature_id") ||
+        !fj.contains("element") || !fj.at("element").is_string())
+      throw std::runtime_error("derive_pattern: face is {feature_id, element}, "
+                               "a flat face of the part being edited");
+    const ElementRef face{fj.at("feature_id").get<uint64_t>(),
+                          fj.at("element").get<std::string>()};
+    std::vector<const ui::PatternSource*> matches;
+    std::string neighbours, patterns;
+    const std::vector<ui::PatternSource> candidates =
+        ui::PatternSourceCandidates(state);
+    std::set<uint64_t> named;
+    for (const ui::PatternSource& c : candidates) {
+      if (named.insert(c.occurrenceId).second)
+        neighbours += (neighbours.empty() ? "" : ", ") + c.partName + " (" +
+                      std::to_string(c.occurrenceId) + ")";
+      if (c.occurrenceId != occ)
+        continue;
+      patterns += (patterns.empty() ? "" : ", ") + c.patternName + " (" +
+                  std::to_string(c.patternId) + " in " + c.partName + ")";
+      if (c.patternId == pattern)
+        matches.push_back(&c);
+    }
+    if (matches.empty()) {
+      if (patterns.empty())
+        throw std::runtime_error(
+            "occurrence " + std::to_string(occ) +
+            " is not a neighbour with a hole pattern of the part being "
+            "edited" +
+            (neighbours.empty()
+                 ? " (no neighbour has one)"
+                 : "; the neighbours with patterns are: " + neighbours));
+      throw std::runtime_error(
+          "occurrence " + std::to_string(occ) + " has no hole pattern " +
+          std::to_string(pattern) + "; its patterns are: " + patterns);
+    }
+    if (matches.size() > 1) {
+      std::string which;
+      for (const ui::PatternSource* c : matches)
+        which += (which.empty() ? "" : ", ") + c->partName;
+      throw std::runtime_error("pattern " + std::to_string(pattern) +
+                               " names a pattern in more than one part of "
+                               "occurrence " +
+                               std::to_string(occ) + " (" + which +
+                               "): edit in context next to the part itself");
+    }
+    if (const std::string why = readctx::CheckFeatureRoom(*doc, 1);
+        !why.empty())
+      throw std::runtime_error(why);
+    auto hp = std::make_unique<HolePatternFeature>(
+        p.value("name", matches.front()->patternName + " from " +
+                            matches.front()->partName));
+    if (const std::string why =
+            ui::PatternFromPlacement(state, *matches.front(), face, *hp);
+        !why.empty())
+      throw std::runtime_error("derive_pattern refused: " + why +
+                               ". The document is unchanged");
+    RefuseFailingDirectEdit(*doc, *hp, std::nullopt);
+    const auto preDigest = BodyDigestJson(*doc);
+    state.commands->Execute(std::make_unique<AddFeatureCommand>(std::move(hp)),
+                            *doc);
+    FeaturePlaced resp;
+    resp.index = doc->FeatureCount() - 1;
+    resp.id = doc->GetFeature(resp.index)->GetId();
+    SetRegen(resp, doc, preDigest);
+    return remote::Answer(resp);
+  }
   if (m == "modify_feature") {
     // `feature_id` as well as `index`, because an id is what everything else
     // hands you and turning one into a position cost a get_state round trip.
@@ -2725,6 +2829,26 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
     {
       const auto probe = FeatureFromJsonNamed(spec);
       RejectUnknownFeatureFields(spec, *probe);
+      // A hole-pattern copy sent without its snapshot, or naming another
+      // source than the one it holds, is taken through the project here; one
+      // sent back as get_state gave it keeps what it holds.
+      if (auto* hp = dynamic_cast<HolePatternFeature*>(probe.get());
+          hp != nullptr && hp->copy) {
+        const auto* was = dynamic_cast<const HolePatternFeature*>(feature);
+        const bool sameSource = was != nullptr && was->copy &&
+                                was->sourcePart == hp->sourcePart &&
+                                was->sourcePattern == hp->sourcePattern;
+        if (!spec.contains("snapshot") || !sameSource) {
+          if (const std::string why = ui::PointPatternAt(
+                  state, *hp, hp->sourcePart, hp->sourcePattern);
+              !why.empty())
+            throw std::runtime_error("HolePattern copy refused: " + why +
+                                     ". The document is unchanged");
+          const json taken = DocumentIO::FeatureToJson(*hp);
+          spec["snapshot"] = taken.at("snapshot");
+          spec["source_name"] = taken.at("source_name");
+        }
+      }
       RefuseThread(*probe);
       // A new file only: an import already past the limit (imported with
       // the override) keeps its other edits.

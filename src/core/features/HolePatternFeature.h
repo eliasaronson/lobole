@@ -9,6 +9,7 @@
 #include <glm/glm.hpp>
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -32,6 +33,15 @@ struct PatternHole {
 // points and the centres of its circles and arcs, as a Hole reads them) or
 // `points_mm` in the joint frame. A Hole with `pattern` drills each of its
 // holes along the joint frame's -Z.
+//
+// A COPY (docs/modeling/holes-and-threads.md#a-copy-from-another-part) has a
+// `source` -- another part's pattern -- instead of a layout: its holes and
+// thread are a snapshot of the source's, in the source's joint frame, taken
+// through the project by ui::RefreshLinks as a Derived copy is. Execute
+// reads the snapshot and never the source, laying each point into THIS
+// part's joint frame with v negated, since the two joint frames face each
+// other; a fastened, flipped mate of the two frames then puts every hole on
+// its hole of the source.
 class HolePatternFeature : public Feature {
 public:
   explicit HolePatternFeature(const std::string& name);
@@ -72,6 +82,18 @@ public:
 
   [[nodiscard]] std::string WhyIncomplete() const override;
 
+  // How a copy's anchor meets its source's: `Opposed`, two faces touching
+  // with their normals against each other (a face anchor is always this),
+  // or `Same`, both parts carrying the same joint Frame -- the copy's joint
+  // frame is then the Frame turned over about its X, so it still points out
+  // of this part.
+  enum class Facing { Opposed, Same };
+  // One hole of a copy's snapshot, in the SOURCE's joint frame.
+  struct SnapshotHole {
+    uint32_t id = 0;
+    glm::dvec2 uv{0.0};
+  };
+
   // The anchor: one of the two.
   ElementRef face;
   uint64_t frameId = 0;
@@ -85,7 +107,21 @@ public:
   std::vector<Vec2Exprs> pointExprs;
   // The fastener the joint is for ("M5"), or empty (dowels: each Hole
   // states its diameter).
+  // On a copy: the source's thread, part of the snapshot.
   std::string thread;
+
+  // The copy (stage 2). `copy` says this pattern's holes are another
+  // part's; `sourcePart` is 0 once the link is broken (the snapshot stays,
+  // frozen, as a Derived's does). `facing` is required on a Frame anchor.
+  bool copy = false;
+  uint64_t sourcePart = 0;
+  uint64_t sourcePattern = 0;
+  std::string sourceName;
+  std::optional<Facing> facing;
+  bool follow = true;
+  std::vector<SnapshotHole> snapshot;
+  // The content key of the snapshot (derived::PatternKeyOf); 0 = not taken.
+  uint64_t sourceKey = 0;
 
   // Valid after Execute. The joint frame in the part (columns X, Y, Z,
   // origin), the anchor's own frame before origin_mm and rotation_deg, and
