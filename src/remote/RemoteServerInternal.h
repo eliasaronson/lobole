@@ -74,6 +74,9 @@ struct LinkUpdate;
 // (remote::LinkUpdated, the envelope every result schema carries):
 // [{part, part_id, features, broken}]. Defined in RemoteUiActions.cpp.
 nlohmann::json LinksUpdatedAnswer(const std::vector<ui::LinkUpdate>& updates);
+// The same rows as their structs.
+std::vector<remote::LinkUpdated>
+LinksUpdatedRows(const std::vector<ui::LinkUpdate>& updates);
 // A handler that runs a gate itself, its edit being the cause (set_variable),
 // notes what it took here; the response's `links_updated` carries it beside
 // what the gate before the call took. Defined in RemoteUiActions.cpp.

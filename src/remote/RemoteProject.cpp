@@ -6,6 +6,7 @@
 #include "core/Measure.h"
 #include "core/features/ImportFeature.h"
 #include "remote/InspectionContracts.h"
+#include "remote/RemoteModeling.h"
 #include "remote/results/ProjectResults.h"
 #include "ui/AppActionsInternal.h" // SlotAssembly
 #include "ui/AssemblyActions.h"
@@ -150,18 +151,21 @@ static constexpr MethodDoc ProjectMethods[] = {
      "Read generated component ownership and a guarded revision by stable "
      "part_id, or find it by namespace/key. Modified means human edits "
      "conflict.",
-     "part_id, namespace, key"},
+     "part_id, namespace, key", remote::NoFlags,
+     remote::Returns<ComponentStatus>()},
     {"claim_component",
      "Explicitly assign generated ownership to an existing part. Requires its "
      "current revision; never steals another component's ownership. Undoable.",
-     "part_id, namespace, key, fingerprint, expected_revision"},
+     "part_id, namespace, key, fingerprint, expected_revision", remote::NoFlags,
+     remote::Returns<ComponentClaimed>()},
     {"update_component",
      "Preview or apply a validated staging part to an owned component. "
      "Preserves part/feature IDs, validates dependent assemblies, refuses "
      "human "
      "edits and stale revisions. apply defaults false. One undoable update.",
      "part_id, source_part_id, fingerprint, expected_revision, "
-     "source_revision, apply"},
+     "source_revision, apply",
+     remote::NoFlags, remote::Returns<ComponentUpdate>()},
     {"import_step",
      "The importer for EVERY 3D file, meshes included, whatever its name "
      "says: a STEP, IGES, STL, OBJ, PLY, glTF (.glb, .gltf) or BREP into "
@@ -232,7 +236,8 @@ static constexpr MethodDoc ProjectMethods[] = {
      "of each shell.",
      "allow_large_mesh, as_assembly, keep_origin, min_sides, path, "
      "placement, representation, scale, turn_deg, units, up_axis",
-     remote::NeedsPart | remote::NotInBatch},
+     remote::NeedsPart | remote::NotInBatch,
+     remote::Returns<ImportStepAnswer>()},
     {"export_step",
      "Export to STEP {path}: the active part (or {part}, from any tab), or — "
      "on an assembly tab — the assembly at its SOLVED placements. The file "
@@ -594,11 +599,79 @@ struct OffFrameImport {
 thread_local OffFrameImport* g_offFrameImport = nullptr;
 
 // What an import into a part answers, synchronous or parked.
-json ImportFeatureReply(Document& doc, size_t before, const json& preDigest,
-                        const std::optional<interchange::MeshCost>& mesh) {
-  json out = {{"bodies", doc.GetBodies().size() - before},
-              {"regen", RegenSummaryOf(doc)},
-              {"digest", DigestJson(preDigest, doc)}};
+// A generated part's stamp (Document::Generator, written by
+// claim_component and update_component), read into its struct: a key the
+// stamp lacks reads empty, as a hand-edited file may leave it.
+ComponentGenerator ComponentGeneratorOf(const json& stamp) {
+  return ComponentGenerator{stamp.value("namespace", std::string{}),
+                            stamp.value("key", std::string{}),
+                            stamp.value("fingerprint", std::string{}),
+                            stamp.value("recipe_hash", std::string{})};
+}
+
+// generated::Revision as its struct.
+ComponentRevision ComponentRevisionOf(const Document& part) {
+  return ComponentRevision{part.InstanceId(), part.Version(),
+                           generated::RecipeHash(part)};
+}
+
+// A part's ownership as component_status answers it.
+ComponentStatus ComponentStatusOf(uint64_t id, const Document& part) {
+  ComponentStatus out;
+  out.part_id = id;
+  remote::Nullable<ComponentGenerator> generator;
+  if (!part.Generator().is_null())
+    generator = ComponentGeneratorOf(part.Generator());
+  out.generator = generator;
+  out.revision = ComponentRevisionOf(part);
+  out.state = part.Generator().is_null()  ? "unowned"
+              : generated::Modified(part) ? "modified"
+                                          : "owned";
+  return out;
+}
+
+ComponentClaimed ComponentClaimedOf(uint64_t id, const Document& part) {
+  ComponentClaimed out;
+  static_cast<ComponentStatus&>(out) = ComponentStatusOf(id, part);
+  return out;
+}
+
+// The stamp claim_component writes on the part it claims.
+json ClaimStamp(const std::string& space, const std::string& key,
+                const std::string& fingerprint, const Document& part) {
+  return {{"namespace", space},
+          {"key", key},
+          {"fingerprint", fingerprint},
+          {"recipe_hash", generated::RecipeHash(part)}};
+}
+
+// claim_component's one undoable step: the stamp before and after.
+class ClaimComponentCommand : public Command {
+  json before_, after_;
+
+public:
+  ClaimComponentCommand(json before, json after)
+      : before_(std::move(before)), after_(std::move(after)) {}
+  std::string Description() const override {
+    return "Claim generated component";
+  }
+  bool Execute(Document& d) override {
+    d.SetGeneratorRaw(after_);
+    d.Regenerate();
+    return true;
+  }
+  void Undo(Document& d) override {
+    d.SetGeneratorRaw(before_);
+    d.Regenerate();
+  }
+};
+
+ImportStepAnswer
+ImportFeatureReply(Document& doc, size_t before, const json& preDigest,
+                   const std::optional<interchange::MeshCost>& mesh) {
+  ImportStepAnswer out;
+  out.bodies = doc.GetBodies().size() - before;
+  SetRegen(out, doc, preDigest);
   // Centred unless told otherwise: say by how much, as add_feature does for
   // an Import, so a caller who expected file coordinates is not left to
   // find the move by measuring.
@@ -607,30 +680,27 @@ json ImportFeatureReply(Document& doc, size_t before, const json& preDigest,
             doc.GetFeature(doc.FeatureCount() - 1));
         imp != nullptr) {
       if (imp->Shift() != glm::dvec3(0.0))
-        out["recentred_by"] =
-            json::array({imp->Shift().x, imp->Shift().y, imp->Shift().z});
-      out["up_axis"] = interchange::ToJson(imp->UpApplied());
+        out.recentred_by = Xyz(imp->Shift());
+      out.up_axis = UpAxisOf(imp->UpApplied());
       if (!imp->placement.IsIdentity()) {
-        out["placement"] = importalign::PlacementJson(imp->placement);
-        out["scale"] = imp->placement.scale;
+        out.placement = PlacementOf(imp->placement);
+        out.scale = imp->placement.scale;
       }
       // What the reader left out or sewed, in the call that did it.
       if (!imp->GetWarning().empty())
-        out["warning"] = imp->GetWarning();
+        out.warning = imp->GetWarning();
       // What a mesh became and why: `auto`'s choice, or the one asked for
       // (docs/interchange/README.md#mesh-bodies).
       if (!imp->RepresentationChosen().empty())
-        out["representation"] = {{"chosen", imp->RepresentationChosen()},
-                                 {"why", imp->RepresentationWhy()}};
+        out.representation = ImportRepresentation{imp->RepresentationChosen(),
+                                                  imp->RepresentationWhy()};
       // What a mesh became: the surfaces recognised, the polygons left
       // flat, or why it was kept as facets.
-      if (json rec = interchange::RecognitionJson(*imp, true); !rec.is_null())
-        out["recognition"] = std::move(rec);
+      out.recognition = RecognitionOf(*imp);
     }
   if (mesh)
-    out["mesh"] = {{"triangles", mesh->triangles},
-                   {"expected_s", mesh->expectedSeconds},
-                   {"limit", interchange::MeshTriangleLimit()}};
+    out.mesh = ImportMeshCost{mesh->triangles, mesh->expectedSeconds,
+                              interchange::MeshTriangleLimit()};
   return out;
 }
 
@@ -640,13 +710,14 @@ json ImportFeatureReply(Document& doc, size_t before, const json& preDigest,
 // visible only by opening each of 97 tabs: 12 were broken on the SO-101 arm
 // and the response said the import had succeeded (the regen-honesty rule,
 // for the one mutating RPC that was not keeping it).
-json ImportAssemblyReply(ui::AppState& state, size_t tabsBefore,
-                         const interchange::UpDecision& decided) {
-  json occs = json::array();
+ImportStepAnswer ImportAssemblyReply(ui::AppState& state, size_t tabsBefore,
+                                     const interchange::UpDecision& decided) {
+  ImportStepAnswer out;
+  std::vector<ImportOccurrence>& occs = out.occurrences.emplace();
   if (state.assembly)
     for (const Occurrence& o : state.assembly->GetOccurrences())
-      occs.push_back({{"id", o.id}, {"name", o.name}});
-  json failed = json::array();
+      occs.push_back({o.id, o.name});
+  std::vector<ImportFailedFeature> failed;
   size_t partTabs = 0;
   for (size_t i = tabsBefore; i < state.parts.size(); i++) {
     const Document* part = ui::PartDocById(state, state.parts[i].id);
@@ -655,17 +726,14 @@ json ImportAssemblyReply(ui::AppState& state, size_t tabsBefore,
     partTabs++;
     for (const auto& f : part->GetFeatures())
       if (!f->GetError().empty())
-        failed.push_back({{"part", state.parts[i].name},
-                          {"feature", f->GetName()},
-                          {"error", f->GetError()}});
+        failed.push_back({state.parts[i].name, f->GetName(), f->GetError()});
   }
-  json out{{"assembly_index", state.activePart},
-           {"occurrences", occs},
-           {"parts", partTabs},
-           {"ok", failed.empty()},
-           {"up_axis", interchange::ToJson(decided)}};
+  out.assembly_index = state.activePart;
+  out.parts = partTabs;
+  out.ok = failed.empty();
+  out.up_axis = UpAxisOf(decided);
   if (!failed.empty())
-    out["failed"] = failed;
+    out.failed = std::move(failed);
   return out;
 }
 
@@ -700,7 +768,8 @@ public:
       break;
     }
     if (job.kind == ui::ImportJob::Kind::Assembly) {
-      answer = ImportAssemblyReply(state, job.tabsBefore, job.decided);
+      answer = remote::Answer(
+          ImportAssemblyReply(state, job.tabsBefore, job.decided));
       return Next::Answer;
     }
     // Where it landed, the live part: no occurrence, no configuration.
@@ -708,8 +777,8 @@ public:
     if (doc == nullptr)
       throw std::runtime_error("import_step: the part it imported into was "
                                "closed before the call answered");
-    answer = ImportFeatureReply(*doc, m_slot.bodiesBefore, m_slot.preDigest,
-                                job.mesh);
+    answer = remote::Answer(ImportFeatureReply(*doc, m_slot.bodiesBefore,
+                                               m_slot.preDigest, job.mesh));
     return Next::Answer;
   }
 
@@ -936,14 +1005,6 @@ std::optional<json> HandleProjectRpc(ui::AppState& state, const std::string& m,
     if (!part)
       throw std::runtime_error("no part with stable id " + std::to_string(id));
     return *part;
-  };
-  const auto componentInfo = [&](uint64_t id, const Document& part) {
-    return json{{"part_id", id},
-                {"generator", part.Generator()},
-                {"revision", generated::Revision(part)},
-                {"state", part.Generator().is_null()  ? "unowned"
-                          : generated::Modified(part) ? "modified"
-                                                      : "owned"}};
   };
   if (m == "input_hashes") {
     ui::EnsureParts(state);
@@ -1179,12 +1240,13 @@ std::optional<json> HandleProjectRpc(ui::AppState& state, const std::string& m,
   if (m == "component_status") {
     if (p.contains("part_id")) {
       const auto id = p.at("part_id").get<uint64_t>();
-      return componentInfo(id, componentPart(id));
+      return remote::Answer(ComponentStatusOf(id, componentPart(id)));
     }
     const auto space = p.at("namespace").get<std::string>();
     const auto key = p.at("key").get<std::string>();
     ui::EnsureParts(state);
-    json found;
+    ComponentStatus found;
+    found.state = "missing";
     for (const auto& slot : state.parts) {
       auto* part = ui::PartDocById(state, slot.id);
       if (!part || !part->Generator().is_object())
@@ -1192,12 +1254,12 @@ std::optional<json> HandleProjectRpc(ui::AppState& state, const std::string& m,
       const auto& stamp = part->Generator();
       if (stamp.value("namespace", std::string{}) == space &&
           stamp.value("key", std::string{}) == key) {
-        if (!found.is_null())
+        if (found.part_id)
           throw std::runtime_error("duplicate component ownership");
-        found = componentInfo(slot.id, *part);
+        found = ComponentStatusOf(slot.id, *part);
       }
     }
-    return found.is_null() ? json{{"state", "missing"}} : found;
+    return remote::Answer(found);
   }
   if (m == "claim_component") {
     const auto id = p.at("part_id").get<uint64_t>();
@@ -1227,41 +1289,19 @@ std::optional<json> HandleProjectRpc(ui::AppState& state, const std::string& m,
         throw std::runtime_error("component ownership conflict: cannot claim "
                                  "edited or differently owned output");
       if (part.Generator().value("fingerprint", std::string{}) == fingerprint)
-        return componentInfo(id, part);
+        return remote::Answer(ComponentClaimedOf(id, part));
       throw std::runtime_error(
           "use update_component to change an existing ownership fingerprint");
     }
-    const json stamp{{"namespace", space},
-                     {"key", key},
-                     {"fingerprint", fingerprint},
-                     {"recipe_hash", generated::RecipeHash(part)}};
+    const auto stamp = ClaimStamp(space, key, fingerprint, part);
     for (size_t i = 0; i < state.parts.size(); ++i)
       if (state.parts[i].id == id) {
         ui::SetActivePart(state, i);
         break;
       }
-    class Claim : public Command {
-      json before_, after_;
-
-    public:
-      Claim(json before, json after)
-          : before_(std::move(before)), after_(std::move(after)) {}
-      std::string Description() const override {
-        return "Claim generated component";
-      }
-      bool Execute(Document& d) override {
-        d.SetGeneratorRaw(after_);
-        d.Regenerate();
-        return true;
-      }
-      void Undo(Document& d) override {
-        d.SetGeneratorRaw(before_);
-        d.Regenerate();
-      }
-    };
-    state.commands->Execute(std::make_unique<Claim>(part.Generator(), stamp),
-                            part);
-    return componentInfo(id, part);
+    state.commands->Execute(
+        std::make_unique<ClaimComponentCommand>(part.Generator(), stamp), part);
+    return remote::Answer(ComponentClaimedOf(id, part));
   }
   if (m == "update_component") {
     const auto id = p.at("part_id").get<uint64_t>();
@@ -1322,7 +1362,7 @@ std::optional<json> HandleProjectRpc(ui::AppState& state, const std::string& m,
             "staging component has invalid or empty geometry");
     // Solve copies of every dependent assembly with the candidate resolver.
     // Missing datums and broken mates fail before any target mutation.
-    json affected = json::array();
+    std::vector<uint64_t> affected;
     // The staged part stands in for every configuration of it: its
     // configured copies do not exist yet, and its active one is what the
     // import changed.
@@ -1352,39 +1392,40 @@ std::optional<json> HandleProjectRpc(ui::AppState& state, const std::string& m,
                                  slot.name);
       affected.push_back(slot.id);
     }
-    json stamp = part.Generator();
+    auto stamp = part.Generator();
     stamp["fingerprint"] = fingerprint;
     stamp["recipe_hash"] = generated::RecipeHash(source);
     const bool same =
         stamp == part.Generator() &&
         generated::RecipeHash(part) == generated::RecipeHash(source);
-    json out{{"action", same ? "reuse" : "update"},
-             {"part_id", id},
-             {"affected_assemblies", affected},
-             {"applied", false}};
+    ComponentUpdate out;
+    out.action = same ? "reuse" : "update";
+    out.part_id = id;
+    out.affected_assemblies = affected;
+    out.applied = false;
     if (!p.value("apply", false) || same)
-      return out;
+      return remote::Answer(out);
     for (size_t i = 0; i < state.parts.size(); ++i)
       if (state.parts[i].id == id) {
         ui::SetActivePart(state, i);
         break;
       }
-    const json preDigest = remote::BodyDigestJson(part);
+    const auto preDigest = remote::BodyDigestJson(part);
     if (!state.commands->Execute(
             std::make_unique<generated::UpdateCommand>(part, source, stamp),
             part))
       throw std::runtime_error("component update failed and was rolled back");
-    out["applied"] = true;
-    out["revision"] = generated::Revision(part);
-    remote::AttachRegen(out, &part, preDigest);
-    out["regen"]["executed"] = part.LastRegenStats().executed;
-    out["regen"]["cached"] = part.LastRegenStats().cached;
+    out.applied = true;
+    out.revision = ComponentRevisionOf(part);
+    SetRegen(out, part, preDigest);
+    out.regen->executed = part.LastRegenStats().executed;
+    out.regen->cached = part.LastRegenStats().cached;
     bool reused = part.GetBodies().size() == source.GetBodies().size();
     for (size_t i = 0; reused && i < part.GetBodies().size(); ++i)
       reused =
           part.GetBodies()[i].shape.SameGeometryAs(source.GetBodies()[i].shape);
-    out["geometry_reused"] = reused;
-    return out;
+    out.geometry_reused = reused;
+    return remote::Answer(out);
   }
   if (m == "new_project") {
     ui::ReplaceDocument(state, std::make_unique<Document>());
@@ -2563,7 +2604,8 @@ std::optional<json> HandleProjectRpc(ui::AppState& state, const std::string& m,
       std::string error;
       if (!ui::StartImport(state, request, &error, &g_offFrameImport->job))
         throw std::runtime_error("import_step: " + error);
-      return json::object();
+      // Parked: the answer is the job's when it lands (ImportWait).
+      return remote::Answer(ImportStepAnswer{});
     }
     if (asAssembly) {
       // Product structure → part tabs + an assembly (interchange I2).
@@ -2574,15 +2616,15 @@ std::optional<json> HandleProjectRpc(ui::AppState& state, const std::string& m,
                                     &decided)) {
         throw std::runtime_error(error);
       }
-      return ImportAssemblyReply(state, tabsBefore, decided);
+      return remote::Answer(ImportAssemblyReply(state, tabsBefore, decided));
     }
     const size_t before = doc->GetBodies().size();
-    const json preDigest = BodyDigestJson(*doc);
+    const auto preDigest = BodyDigestJson(*doc);
     std::string error;
     if (!ui::ImportAsFeature(state, path, nullptr, &error, unit, keepOrigin, up,
                              turnDeg, representation, minSides, placement))
       throw std::runtime_error(error);
-    return ImportFeatureReply(*doc, before, preDigest, mesh);
+    return remote::Answer(ImportFeatureReply(*doc, before, preDigest, mesh));
   }
   return std::nullopt;
 }

@@ -24,7 +24,24 @@ struct Request;
 // out of RemoteServer's HandleSemantic if-chain. Returns the result json if
 // `method` is one of them, std::nullopt otherwise. All act on the active part
 // document (caller guarantees non-null).
+class ImportFeature;
+namespace interchange {
+struct UpDecision;
+}
+namespace importplace {
+struct Placement;
+}
+
 namespace remote {
+
+struct ImportUpAxisRow;
+struct ImportPlacementRow;
+struct ImportRecognitionRow;
+// An import's up axis, placement and what a mesh became, as add_feature
+// and import_step answer them (results/ModelingResults.h).
+ImportUpAxisRow UpAxisOf(const interchange::UpDecision& d);
+ImportPlacementRow PlacementOf(const importplace::Placement& p);
+std::optional<ImportRecognitionRow> RecognitionOf(const ImportFeature& imp);
 
 std::optional<nlohmann::json> HandleModelingRpc(ui::AppState& state,
                                                 Document& doc,

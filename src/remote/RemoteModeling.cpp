@@ -527,6 +527,8 @@ template <class F> json MeasuredList(size_t n, const F& measured) {
   return list;
 }
 
+} // namespace
+
 // An import's up axis as interchange::ToJson writes it.
 ImportUpAxisRow UpAxisOf(const interchange::UpDecision& d) {
   return ImportUpAxisRow{interchange::ToString(d.requested),
@@ -550,6 +552,8 @@ std::optional<ImportRecognitionRow> RecognitionOf(const ImportFeature& imp) {
     return std::nullopt;
   return RecognitionRowOf(j);
 }
+
+namespace {
 
 // A feature's report (ReportJson: a worm's, wheel's, cam profile's,
 // cradle's, boolean's or snap hook's), as it writes it.

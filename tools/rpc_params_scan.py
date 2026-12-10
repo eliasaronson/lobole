@@ -387,7 +387,8 @@ def _helpers(sources):
             if COND_RE.search(body):
                 continue  # a dispatcher: its branches are scanned as methods
             e = found.setdefault(name, {"keys": set(), "opaque": False,
-                                        "calls": set(), "optional": set()})
+                                        "calls": set(), "optional": set(),
+                                        "literals": set()})
             for km in KEY_RE.finditer(body):
                 e["keys"].add(km.group(1) or km.group(2))
             for km in EXPR_PARAM_RE.finditer(body):
@@ -396,6 +397,9 @@ def _helpers(sources):
                     e["optional"].add(k)
             for km in OPT_RE.finditer(body):
                 e["optional"].add(km.group(1))
+            # The literals it compares against, as a branch's are.
+            for km in LITERAL_RE.finditer(body):
+                e["literals"].add(km.group(1))
             e["opaque"] = e["opaque"] or bool(RAW_RE.search(body))
             for callee, args, _pos in _calls(body):
                 callee = callee.split("::")[-1]
@@ -411,24 +415,27 @@ def _helpers(sources):
                              f"{table_path} -- did the op-field table move?")
         found[name]["keys"].update(table)
         found[name]["optional"].update(table)  # a field is set if present
+        found[name].setdefault("literals", set())
     return found
 
 
 def _resolve(helpers, name, seen=None):
-    """A helper's keys, opacity and optionally-read keys, following the
-    helpers it calls."""
+    """A helper's keys, opacity, optionally-read keys and literals,
+    following the helpers it calls."""
     seen = set() if seen is None else seen
     if name in seen or name not in helpers:
-        return set(), False, set()
+        return set(), False, set(), set()
     seen.add(name)
     h = helpers[name]
     keys, opaque, optional = set(h["keys"]), h["opaque"], set(h["optional"])
+    literals = set(h.get("literals", ()))
     for c in h["calls"]:
-        k, o, opt = _resolve(helpers, c, seen)
+        k, o, opt, lit = _resolve(helpers, c, seen)
         keys |= k
         opaque = opaque or o
         optional |= opt
-    return keys, opaque, optional
+        literals |= lit
+    return keys, opaque, optional, literals
 
 
 def scan_files(paths):
@@ -468,9 +475,10 @@ def scan_files(paths):
             for h in info["handoff"]:
                 h = h.split("::")[-1]
                 if h in helpers:
-                    keys, opaque, optional = _resolve(helpers, h)
+                    keys, opaque, optional, lits = _resolve(helpers, h)
                     e["keys"].update(keys)
                     e["optional"].update(optional)
+                    e["literals"].update(lits)
                     e["opaque"] = e["opaque"] or opaque
                     e["annotated"] = True
     # "optional": keys some path reads with value()/contains(), so their

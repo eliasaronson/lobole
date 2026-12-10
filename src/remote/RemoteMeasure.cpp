@@ -119,28 +119,27 @@ const Document* PathPartDoc(ui::AppState& state, const assembly::PathHit& hit) {
 
 // query_geometry's blend_measures for one edge (Measure.h: DihedralAngleAt,
 // WidthAcrossEdgeAt, ConcaveRadiusAt): what a blend there is sized against.
-nlohmann::json BlendMeasuresJson(const Body& body, int edge) {
-  nlohmann::json out = nlohmann::json::object();
+// What a blend on an edge is sized against (query_geometry's
+// blend_measures): the dihedral, and each face beside it.
+void BlendMeasuresOf(const Body& body, int edge, remote::GeometryMatch& out) {
   if (const auto theta = Measure::DihedralAngleAt(body, edge))
-    out["dihedral_deg"] = glm::degrees(*theta);
+    out.dihedral_deg = glm::degrees(*theta);
   const auto faces = Measure::FacesOfEdgeAt(body, edge);
   if (!faces)
-    return out;
-  nlohmann::json rows = nlohmann::json::array();
+    return;
+  std::vector<remote::BlendFace>& rows = out.faces.emplace();
   for (const int f : *faces) {
-    nlohmann::json row = {{"index", f}};
+    remote::BlendFace& row = rows.emplace_back();
+    row.index = f;
     if (const std::string* n = body.elementMap.NameOf(f))
-      row["element"] = *n;
+      row.element = *n;
     if (const auto w = Measure::WidthAcrossEdgeAt(body, edge, f)) {
-      row["width_mm"] = w->width;
-      row["width_ends_at"] = w->endsAt;
+      row.width_mm = w->width;
+      row.width_ends_at = w->endsAt;
     }
     if (const auto rc = Measure::ConcaveRadiusAt(body, edge, f))
-      row["concave_radius_mm"] = *rc;
-    rows.push_back(std::move(row));
+      row.concave_radius_mm = *rc;
   }
-  out["faces"] = std::move(rows);
-  return out;
 }
 } // namespace
 
@@ -838,7 +837,8 @@ static constexpr MethodDoc MeasureMethods[] = {
      "element_type, entity, expected_count, geometry_type, made_by, "
      "max_area, max_distance, max_length, max_results, min_area, "
      "min_length, near_point, normal, on_point, part, radius, radius_tol, "
-     "role, via"},
+     "role, via",
+     remote::NoFlags, remote::Returns<GeometryQueryAnswer>()},
     {"compare_geometry",
      "Boolean-diff similarity: {golden_path} (STEP/BREP reference) vs the "
      "active doc, or {a, b} bodies/occurrences. `metrics`: \"all\" (the "
@@ -865,7 +865,8 @@ static constexpr MethodDoc MeasureMethods[] = {
      "estimate did not settle "
      "(docs/inspect/README.md#the-face-by-face-integrator).",
      "a, align, b, extra_path, golden_path, materialize, metrics, "
-     "missing_path"},
+     "missing_path",
+     remote::NoFlags, remote::Returns<CompareGeometryAnswer>()},
     {"clear_geometry_delta",
      "Remove the compare_geometry materialize overlay, leaving the plain "
      "model. Harmless when there is none.",
@@ -1884,42 +1885,41 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
     const bool wantFaces = elementType == "face";
     const size_t maxResults = p.value("max_results", 50u);
     const GeometryQuery query = ParseGeometryQuery(state, listed, p, wantFaces);
-    json matches = json::array();
+    GeometryQueryAnswer out;
     const size_t count =
         RunGeometryQuery(bodies, query, only, [&](const ElementMatch& e) {
-          if (matches.size() >= maxResults)
+          if (out.matches.size() >= maxResults)
             return; // keep counting, stop listing
-          json entry = {{"body", e.body},
-                        {"index", e.index},
-                        {"kind", e.kind},
-                        {"created_by", bodies[e.body].createdBy},
-                        {wantFaces ? "centroid" : "midpoint",
-                         {e.point.x, e.point.y, e.point.z}}};
+          GeometryMatch& entry = out.matches.emplace_back();
+          entry.body = e.body;
+          entry.index = e.index;
+          entry.kind = e.kind;
+          entry.created_by = bodies[e.body].createdBy;
           if (wantFaces) {
-            entry["area_mm2"] = e.area;
-            entry["normal"] = {e.normal.x, e.normal.y, e.normal.z};
+            entry.centroid = Xyz(e.point);
+            entry.area_mm2 = e.area;
+            entry.normal = Xyz(e.normal);
           } else {
-            entry["length_mm"] = e.length;
+            entry.midpoint = Xyz(e.point);
+            entry.length_mm = e.length;
           }
           if (e.hasRadius)
-            entry["radius"] = e.radius;
+            entry.radius = e.radius;
           if (e.hasAxis)
-            entry["axis"] = {e.axis.x, e.axis.y, e.axis.z};
+            entry.axis = Xyz(e.axis);
           if (e.name != nullptr)
-            entry["element"] = *e.name;
+            entry.element = *e.name;
           if (blendMeasures && !wantFaces)
-            entry.update(BlendMeasuresJson(bodies[e.body], e.index));
-          matches.push_back(std::move(entry));
+            BlendMeasuresOf(bodies[e.body], e.index, entry);
         });
-    json out = {{"count", count},
-                {"matches", std::move(matches)},
-                {"truncated", count > maxResults}};
+    out.count = count;
+    out.truncated = count > maxResults;
     if (p.contains("expected_count")) {
       const size_t expected = p.at("expected_count").get<size_t>();
-      out["expected_count"] = expected;
-      out["ok"] = count == expected;
+      out.expected_count = expected;
+      out.ok = count == expected;
     }
-    return out;
+    return remote::Answer(out);
   }
   if (m == "compare_geometry") {
     // V4: boolean-diff similarity, the numeric "same shape?" oracle. The
@@ -2172,20 +2172,21 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
     // The overlap metrics are OMITTED in volume mode rather than reported as
     // zero: an iou of 0 means "these do not overlap at all", which is the
     // opposite of "not measured". `metrics` says which mode produced this.
-    json out = {{"metrics", metrics},
-                {"volume_ratio", volumeRatio},
-                {"center_offset", centerOffset},
-                {"bbox_iou", bboxIou},
-                {"volume_reference", c->volumeA},
-                {"volume_candidate", c->volumeB},
-                {"surface_reference", c->surfaceA},
-                {"surface_candidate", c->surfaceB},
-                {"faces", {{"reference", c->facesA}, {"candidate", c->facesB}}},
-                {"edges", {{"reference", c->edgesA}, {"candidate", c->edgesB}}},
-                {"verdicts", verdicts}};
+    CompareGeometryAnswer out;
+    out.metrics = metrics;
+    out.volume_ratio = volumeRatio;
+    out.center_offset = centerOffset;
+    out.bbox_iou = bboxIou;
+    out.volume_reference = c->volumeA;
+    out.volume_candidate = c->volumeB;
+    out.surface_reference = c->surfaceA;
+    out.surface_candidate = c->surfaceB;
+    out.faces = CompareCensus{c->facesA, c->facesB};
+    out.edges = CompareCensus{c->edgesA, c->edgesB};
+    out.verdicts = verdicts;
     // An uncertain volume says so beside the volumes it compares.
     {
-      json warnings = json::array();
+      std::vector<std::string> warnings;
       for (const auto& [who, v, vu, area, au, faces] :
            {std::tuple{"the reference", c->volumeA, c->volumeUncertaintyA,
                        c->surfaceA, c->surfaceUncertaintyA, &c->unconvergedA},
@@ -2196,16 +2197,16 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
             !w.empty())
           warnings.push_back(std::move(w));
       if (!warnings.empty())
-        out["warnings"] = std::move(warnings);
+        out.warnings = std::move(warnings);
     }
     if (wantOverlap) {
-      out["iou"] = iou;
-      out["dice"] = dice;
-      out["precision"] = precision;
-      out["recall"] = recall;
-      out["volume_common"] = c->common;
-      out["volume_missing"] = c->missing;
-      out["volume_extra"] = c->extra;
+      out.iou = iou;
+      out.dice = dice;
+      out.precision = precision;
+      out.recall = recall;
+      out.volume_common = c->common;
+      out.volume_missing = c->missing;
+      out.volume_extra = c->extra;
     }
     {
       // A boolean diff on the real B-Rep, so VERIFIED — but the claim it
@@ -2246,19 +2247,19 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
                      "metrics \"all\" for that claim";
         receipt.Add(std::move(sized));
       }
-      AttachReceipt(out, receipt);
+      out.receipt = ReceiptOf(receipt);
     }
     if (missingPath) {
       if (!CADKernel::Instance().SaveBREP(*missingPath, missingShape))
         throw std::runtime_error("cannot write " + *missingPath +
                                  " — does the parent directory exist?");
-      out["missing_path"] = *missingPath;
+      out.missing_path = *missingPath;
     }
     if (extraPath) {
       if (!CADKernel::Instance().SaveBREP(*extraPath, extraShape))
         throw std::runtime_error("cannot write " + *extraPath +
                                  " — does the parent directory exist?");
-      out["extra_path"] = *extraPath;
+      out.extra_path = *extraPath;
     }
     if (materialize) {
       snprintf(buf, sizeof buf,
@@ -2269,12 +2270,12 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
       // renderer until something asks for pixels (and this call does not),
       // and "materialized: true" over an invisible overlay is the kind of
       // half-truth that costs an agent a debugging round.
-      out["materialized"] = static_cast<bool>(state.meshRenderer);
+      out.materialized = static_cast<bool>(state.meshRenderer);
       if (!state.meshRenderer)
-        out["note"] = "delta recorded, but this instance has no renderer up "
-                      "to draw it on — a screenshot starts one and draws it";
+        out.note = "delta recorded, but this instance has no renderer up "
+                   "to draw it on — a screenshot starts one and draws it";
     }
-    return out;
+    return remote::Answer(out);
   }
   if (m == "clear_geometry_delta") {
     // The off-switch for materialize. Separate from compare_geometry because

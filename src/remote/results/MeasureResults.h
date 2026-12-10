@@ -759,4 +759,99 @@ struct GeometrySnapshot {
 };
 LOBOLE_RESULT(GeometrySnapshot, revision, body, space, elements)
 
+// --- query_geometry
+// ---------------------------------------------------------------
+
+// A face beside an edge matched with blend_measures: how wide the face is
+// across from the edge and where that width ends, and the radius of a
+// concave face there.
+struct BlendFace {
+  int index;
+  std::optional<std::string> element;
+  std::optional<double> width_mm;
+  std::optional<int> width_ends_at;
+  std::optional<double> concave_radius_mm;
+};
+LOBOLE_RESULT(BlendFace, index, element, width_mm, width_ends_at,
+              concave_radius_mm)
+
+// A matched element: a face (centroid, area_mm2, normal) or an edge
+// (midpoint, length_mm and, with blend_measures, what a blend on it is
+// sized against).
+struct GeometryMatch {
+  int body;
+  int index;
+  std::string kind;
+  uint64_t created_by;
+  std::optional<std::array<double, 3>> centroid;
+  std::optional<std::array<double, 3>> midpoint;
+  std::optional<double> area_mm2;
+  std::optional<std::array<double, 3>> normal;
+  std::optional<double> length_mm;
+  std::optional<double> radius;
+  std::optional<std::array<double, 3>> axis;
+  std::optional<std::string> element;
+  std::optional<double> dihedral_deg;
+  std::optional<std::vector<BlendFace>> faces;
+};
+LOBOLE_RESULT(GeometryMatch, body, index, kind, created_by, centroid, midpoint,
+              area_mm2, normal, length_mm, radius, axis, element, dihedral_deg,
+              faces)
+
+// query_geometry: how many matched, the first max_results of them, and,
+// with expected_count, whether the count is the one expected.
+struct GeometryQueryAnswer {
+  size_t count;
+  std::vector<GeometryMatch> matches;
+  bool truncated;
+  std::optional<size_t> expected_count;
+  std::optional<bool> ok;
+};
+LOBOLE_RESULT(GeometryQueryAnswer, count, matches, truncated, expected_count,
+              ok)
+
+// --- compare_geometry
+// -------------------------------------------------------------
+
+struct CompareCensus {
+  int reference;
+  int candidate;
+};
+LOBOLE_RESULT(CompareCensus, reference, candidate)
+
+// compare_geometry: size, placement and the face/edge census always; with
+// metrics "all" the overlap (iou, dice, precision, recall and the diff
+// volumes), absent rather than zero under metrics "volume".
+struct CompareGeometryAnswer {
+  std::string metrics;
+  double volume_ratio;
+  double center_offset;
+  double bbox_iou;
+  double volume_reference;
+  double volume_candidate;
+  double surface_reference;
+  double surface_candidate;
+  CompareCensus faces;
+  CompareCensus edges;
+  std::vector<std::string> verdicts;
+  std::optional<std::vector<std::string>> warnings;
+  std::optional<double> iou;
+  std::optional<double> dice;
+  std::optional<double> precision;
+  std::optional<double> recall;
+  std::optional<double> volume_common;
+  std::optional<double> volume_missing;
+  std::optional<double> volume_extra;
+  Receipt receipt;
+  std::optional<std::string> missing_path;
+  std::optional<std::string> extra_path;
+  std::optional<bool> materialized;
+  std::optional<std::string> note;
+};
+LOBOLE_RESULT(CompareGeometryAnswer, metrics, volume_ratio, center_offset,
+              bbox_iou, volume_reference, volume_candidate, surface_reference,
+              surface_candidate, faces, edges, verdicts, warnings, iou, dice,
+              precision, recall, volume_common, volume_missing, volume_extra,
+              receipt, missing_path, extra_path, materialized, note)
+
 } // namespace remote

@@ -6,6 +6,7 @@
 #include "remote/RpcResult.h"
 #include "remote/results/CommonResults.h"
 #include "remote/results/DispatchResults.h"
+#include "remote/results/ModelingResults.h"
 #include "remote/results/RequirementsResults.h"
 
 // What the project RPCs answer (src/remote/RemoteProject.cpp): input hashes,
@@ -496,5 +497,192 @@ struct ValidationRevision {
   std::vector<MissingReference> missing_references;
 };
 LOBOLE_RESULT(ValidationRevision, revision, missing_references)
+
+// --- generated components
+// -----------------------------------------------------
+
+// What owns a generated part: the generator's namespace and key, the
+// fingerprint of what it built, and the hash of the recipe it left.
+struct ComponentGenerator {
+  std::string namespace_;
+  std::string key;
+  std::string fingerprint;
+  std::string recipe_hash;
+};
+LOBOLE_RESULT(ComponentGenerator, namespace_, key, fingerprint, recipe_hash)
+
+// A guarded component revision (generated::Revision): claim_component and
+// update_component refuse any other.
+struct ComponentRevision {
+  uint64_t instance;
+  uint64_t version;
+  std::string recipe_hash;
+};
+LOBOLE_RESULT(ComponentRevision, instance, version, recipe_hash)
+
+// component_status: a part's ownership (unowned, owned, or modified by
+// hand since), or {state: "missing"} when nothing owns the key asked.
+struct ComponentStatus {
+  std::optional<uint64_t> part_id;
+  std::optional<remote::Nullable<ComponentGenerator>> generator;
+  std::optional<ComponentRevision> revision;
+  std::string state;
+};
+LOBOLE_RESULT(ComponentStatus, part_id, generator, revision, state)
+
+// claim_component: the part's ownership after the claim, and the
+// requirements the dispatcher attaches.
+struct ComponentClaimed : ComponentStatus {
+  std::optional<std::vector<RequirementChange>> requirements;
+};
+LOBOLE_RESULT_EXTENDS(ComponentClaimed, ComponentStatus, requirements)
+
+// update_component: the preview (reuse or update, the assemblies that stand
+// on the part) and, applied, the revision it left and what it rebuilt.
+struct ComponentUpdate : ProjectEdit {
+  std::string action;
+  uint64_t part_id;
+  std::vector<uint64_t> affected_assemblies;
+  bool applied;
+  std::optional<ComponentRevision> revision;
+  std::optional<bool> geometry_reused;
+};
+LOBOLE_RESULT_EXTENDS(ComponentUpdate, ProjectEdit, action, part_id,
+                      affected_assemblies, applied, revision, geometry_reused)
+
+// --- import_step
+// ----------------------------------------------------------------
+
+// What a mesh became and why: auto's choice, or the one asked for.
+struct ImportRepresentation {
+  std::string chosen;
+  std::string why;
+};
+LOBOLE_RESULT(ImportRepresentation, chosen, why)
+
+// A mesh read off the frame: its triangles, the time expected, the limit.
+struct ImportMeshCost {
+  size_t triangles;
+  double expected_s;
+  size_t limit;
+};
+LOBOLE_RESULT(ImportMeshCost, triangles, expected_s, limit)
+
+struct ImportOccurrence {
+  uint64_t id;
+  std::string name;
+};
+LOBOLE_RESULT(ImportOccurrence, id, name)
+
+// A part tab of an assembly import whose feature did not build.
+struct ImportFailedFeature {
+  std::string part;
+  std::string feature;
+  std::string error;
+};
+LOBOLE_RESULT(ImportFailedFeature, part, feature, error)
+
+// import_step: into the part (its bodies, regen and digest, and how the
+// file was placed) or as an assembly (its tabs and occurrences, and what
+// did not build). `up_axis` either way.
+struct ImportStepAnswer : ProjectEdit {
+  std::optional<size_t> bodies;
+  std::optional<std::array<double, 3>> recentred_by;
+  std::optional<ImportUpAxisRow> up_axis;
+  std::optional<ImportPlacementRow> placement;
+  std::optional<double> scale;
+  std::optional<std::string> warning;
+  std::optional<ImportRepresentation> representation;
+  std::optional<ImportRecognitionRow> recognition;
+  std::optional<ImportMeshCost> mesh;
+  std::optional<size_t> assembly_index;
+  std::optional<std::vector<ImportOccurrence>> occurrences;
+  std::optional<size_t> parts;
+  std::optional<bool> ok;
+  std::optional<std::vector<ImportFailedFeature>> failed;
+};
+LOBOLE_RESULT_EXTENDS(ImportStepAnswer, ProjectEdit, bodies, recentred_by,
+                      up_axis, placement, scale, warning, representation,
+                      recognition, mesh, assembly_index, occurrences, parts, ok,
+                      failed)
+
+// --- batch
+// ------------------------------------------------------------------------
+
+// A feature a folded regen warning was said of.
+struct BatchWarningFeature {
+  size_t index;
+  std::string name;
+  std::optional<std::string> face_appearance;
+};
+LOBOLE_RESULT(BatchWarningFeature, index, name, face_appearance)
+
+// A batch's regen warning: one feature's, as a regen lists it, or one text
+// said of many features folded into one row -- how many, up to ten of
+// them, and how many more.
+struct BatchRegenWarning {
+  std::optional<size_t> index;
+  std::optional<std::string> name;
+  std::string warning;
+  std::optional<std::string> face_appearance;
+  std::optional<size_t> count;
+  std::optional<std::vector<BatchWarningFeature>> features;
+  std::optional<size_t> more;
+};
+LOBOLE_RESULT(BatchRegenWarning, index, name, warning, face_appearance, count,
+              features, more)
+
+// The batch's one regeneration summary: a regen whose repeated warnings
+// are folded.
+struct BatchRegen {
+  bool ok;
+  std::vector<RegenFailed> failed;
+  std::vector<BatchRegenWarning> warnings;
+  std::optional<std::vector<RegenOwner>> owners;
+  std::optional<std::vector<RegenUnbuilt>> unbuilt;
+  std::optional<std::vector<RegenAssembly>> assemblies;
+  std::optional<size_t> executed;
+  std::optional<size_t> cached;
+};
+LOBOLE_RESULT(BatchRegen, ok, failed, warnings, owners, unbuilt, assemblies,
+              executed, cached)
+
+// One call of a batch: its answer (held to its own row, its regen and
+// digest stripped) and the id it created, or, with stop_on_error false,
+// its error.
+struct BatchCall {
+  size_t call;
+  std::string method;
+  std::optional<remote::AnyValue> id;
+  std::optional<remote::AnyValue> result;
+  std::optional<std::string> error;
+  std::optional<remote::FreeObject> diagnostic;
+};
+LOBOLE_RESULT(BatchCall, call, method, id, result, error, diagnostic)
+
+struct BatchFailure {
+  size_t call;
+  std::string method;
+  std::string error;
+  std::optional<remote::FreeObject> diagnostic;
+};
+LOBOLE_RESULT(BatchFailure, call, method, error, diagnostic)
+
+// batch: every call's answer, how many regenerations ran, the calls that
+// failed, and the geometry once -- the regen and digest against the bodies
+// before the first call -- with `expect` judged after it.
+struct BatchAnswer : Envelope {
+  size_t calls;
+  std::vector<BatchCall> results;
+  size_t regenerations;
+  std::optional<std::vector<BatchFailure>> failed;
+  std::optional<BatchRegen> regen;
+  std::optional<Digest> digest;
+  std::optional<ExpectAnswer> expect;
+  std::optional<StateRevision> revision;
+  std::optional<std::vector<RequirementChange>> requirements;
+};
+LOBOLE_RESULT_EXTENDS(BatchAnswer, Envelope, calls, results, regenerations,
+                      failed, regen, digest, expect, revision, requirements)
 
 } // namespace remote

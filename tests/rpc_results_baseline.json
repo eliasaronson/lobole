@@ -1,5 +1,5 @@
 {
- "string_rows": 13,
+ "string_rows": 7,
  "struct_rows": [
   "accept_candidates",
   "accept_pending",
@@ -87,11 +87,14 @@
   "checkpoint_create",
   "checkpoint_list",
   "checkpoint_restore",
+  "claim_component",
   "clear_geometry_delta",
   "clear_sim_storage",
   "clear_tolerance",
   "clone_project",
+  "compare_geometry",
   "compare_scan",
+  "component_status",
   "conflict_list",
   "conflict_resolve",
   "contact_report",
@@ -168,6 +171,7 @@
   "history_restore",
   "import_catalog",
   "import_sketch",
+  "import_step",
   "import_templates",
   "input_hashes",
   "insert_route_node",
@@ -246,6 +250,7 @@
   "pull",
   "push",
   "query_catalog",
+  "query_geometry",
   "read_round",
   "read_thread",
   "redo",
@@ -368,6 +373,7 @@
   "ui_items",
   "undo",
   "unlink_template",
+  "update_component",
   "update_derived",
   "update_drawing",
   "update_section",
@@ -411,6 +417,31 @@
    "why": "the region the caller gave align_import, answered as given"
   },
   {
+   "struct": "BatchCall",
+   "field": "diagnostic",
+   "why": "a failed call's refusal diagnostic, as its own method raised it (remote/RpcErrors.h): its keys are the refusal's code's"
+  },
+  {
+   "struct": "BatchCall",
+   "field": "id",
+   "why": "the id the call created, copied from its own answer's `id` as that method types it (a feature's, a mate's, an occurrence's)"
+  },
+  {
+   "struct": "BatchCall",
+   "field": "result",
+   "why": "the call's own answer, whatever its method answers: held to that method's own row by the server (remote/ReturnsCheck.h) before it is kept, its regen and digest stripped"
+  },
+  {
+   "struct": "BatchFailure",
+   "field": "diagnostic",
+   "why": "a failed call's refusal diagnostic, as its own method raised it (remote/RpcErrors.h): its keys are the refusal's code's"
+  },
+  {
+   "struct": "CamOpAdded",
+   "field": "more",
+   "why": "the operation add_cam_op made, as CamOperation.more holds it: whichever rows of the op-field table (cam::OpFieldRows) its type uses, and each one's _expr text when bound"
+  },
+  {
    "struct": "CamOperation",
    "field": "more",
    "why": "an operation's per-type fields: whichever rows of the op-field table (cam::OpFieldRows) its type uses, and each one's _expr text when bound; the keys follow the table and the type"
@@ -446,6 +477,11 @@
    "why": "a snap hook's report (SnapHookFeature::ReportJson), as add_feature answers it; to type: with add_feature's, a variant over the feature types' reports"
   },
   {
+   "struct": "MotionTrace",
+   "field": "points_mm",
+   "why": "one [x, y, z] mm per sample, or null where the sample did not solve: the row grammar has no array of a nullable (number[3]|null[])"
+  },
+  {
    "struct": "RequirementRow",
    "field": "detail",
    "why": "evidence whose shape is the measure kind's (about 30 kinds), saved in the project and read back from older files; to type: a variant over the kinds' details"
@@ -474,16 +510,6 @@
    "struct": "TemplateParam",
    "field": "example",
    "why": "a parameter's example as saved or imported: a number, a string, or an `on` reference, answered as given"
-  },
-  {
-   "struct": "CamOpAdded",
-   "field": "more",
-   "why": "the operation add_cam_op made, as CamOperation.more holds it: whichever rows of the op-field table (cam::OpFieldRows) its type uses, and each one's _expr text when bound"
-  },
-  {
-   "struct": "MotionTrace",
-   "field": "points_mm",
-   "why": "one [x, y, z] mm per sample, or null where the sample did not solve: the row grammar has no array of a nullable (number[3]|null[])"
   }
  ]
 }

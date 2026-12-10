@@ -26,6 +26,7 @@ struct ImGuiTestContext;
 namespace remote {
 class RpcParams;
 class Parking;
+struct BatchAnswer;
 }
 
 // Opt-in JSON-RPC server (newline-delimited JSON over localhost TCP) that
@@ -186,6 +187,8 @@ private:
 
   nlohmann::json HandleSemantic(const Request& request, ui::AppState& state,
                                 bool& handled, remote::RpcParams& p);
+  // batch's transaction (docs/scripting/rpc.md#batch), in RemoteDispatch.cpp.
+  remote::BatchAnswer RunBatch(ui::AppState& state, remote::RpcParams& p);
   bool QueueUiAction(const Request& request); // returns false if unknown
   static bool IsUiAction(const std::string& method);
 

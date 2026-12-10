@@ -8,6 +8,7 @@
 #include "remote/InspectionContracts.h"
 #include "remote/RemoteCatalog.h"
 #include "remote/RemoteServer.h"
+#include "remote/results/ProjectResults.h"
 #include "ui/SimRunActions.h"
 
 #include "remote/InstanceRegistry.h"
@@ -964,43 +965,46 @@ uint8_t MethodFlags(const std::string& m) {
 // Fifty cuts that each missed every body were fifty rows of one sentence. A
 // warning only one feature has keeps its row as a single call answers it
 // (docs/scripting/rpc.md#batch).
-static void FoldRepeatedWarnings(json& regen) {
+static remote::BatchRegen
+FoldRepeatedWarnings(const remote::RegenSummary& regen) {
   constexpr size_t kListed = 10;
-  if (!regen.contains("warnings") || !regen["warnings"].is_array())
-    return;
-  const json& rows = regen["warnings"];
+  remote::BatchRegen out;
+  out.ok = regen.ok;
+  out.failed = regen.failed;
+  out.owners = regen.owners;
+  out.unbuilt = regen.unbuilt;
+  out.assemblies = regen.assemblies;
+  out.executed = regen.executed;
+  out.cached = regen.cached;
   std::map<std::string, size_t> count;
-  for (const json& row : rows)
-    if (row.contains("warning") && row["warning"].is_string())
-      count[row["warning"].get<std::string>()]++;
-  json out = json::array();
+  for (const remote::RegenWarning& row : regen.warnings)
+    count[row.warning]++;
   std::map<std::string, size_t> folded; // text -> its row in `out`
-  for (const json& row : rows) {
-    const std::string text =
-        row.contains("warning") && row["warning"].is_string()
-            ? row["warning"].get<std::string>()
-            : std::string();
-    if (text.empty() || count[text] < 2) {
-      out.push_back(row);
+  for (const remote::RegenWarning& row : regen.warnings) {
+    if (row.warning.empty() || count[row.warning] < 2) {
+      out.warnings.push_back({row.index, row.name, row.warning,
+                              row.face_appearance, std::nullopt, std::nullopt,
+                              std::nullopt});
       continue;
     }
-    json feature = row;
-    feature.erase("warning");
-    const auto it = folded.find(text);
+    const remote::BatchWarningFeature feature{row.index, row.name,
+                                              row.face_appearance};
+    const auto it = folded.find(row.warning);
     if (it == folded.end()) {
-      folded[text] = out.size();
-      out.push_back({{"warning", text},
-                     {"count", count[text]},
-                     {"features", json::array({std::move(feature)})}});
+      folded[row.warning] = out.warnings.size();
+      remote::BatchRegenWarning& entry = out.warnings.emplace_back();
+      entry.warning = row.warning;
+      entry.count = count[row.warning];
+      entry.features = std::vector<remote::BatchWarningFeature>{feature};
       continue;
     }
-    json& entry = out[it->second];
-    if (entry["features"].size() < kListed)
-      entry["features"].push_back(std::move(feature));
+    remote::BatchRegenWarning& entry = out.warnings[it->second];
+    if (entry.features->size() < kListed)
+      entry.features->push_back(feature);
     else
-      entry["more"] = entry.value("more", 0) + 1;
+      entry.more = entry.more.value_or(0) + 1;
   }
-  regen["warnings"] = std::move(out);
+  return out;
 }
 
 static bool IsKnownMethod(const std::string& m) {
@@ -1827,472 +1831,8 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
   }
 
   if (m == "batch") {
-    // One transaction, one regeneration, one undo step
-    // (docs/scripting/rpc.md#batch). The gripper dogfood spent 86 calls on
-    // two parts and an assembly, each paying a full regeneration of a
-    // 200-body part; adding the features and regenerating once is the same
-    // document for a fraction of the work (Document::BulkEdit's own
-    // rationale, which had no way in from here).
-    if (m_inBatch)
-      throw std::runtime_error(
-          "batch does not nest — put the inner calls in the outer list");
-    const json& calls = p.at("calls");
-    const bool stopOnError = p.value("stop_on_error", true);
-    if (!calls.is_array())
-      throw std::runtime_error(
-          "batch 'calls' is an array of {method, params} objects");
-    if (calls.empty())
-      throw std::runtime_error("batch 'calls' is empty — nothing to run");
-
-    for (size_t i = 0; i < calls.size(); i++) {
-      if (!calls[i].is_object() || !calls[i].contains("method"))
-        throw std::runtime_error("batch call " + std::to_string(i + 1) +
-                                 " is not {method, params}");
-      const std::string sub = calls[i].at("method").get<std::string>();
-      if (sub == "batch")
-        throw std::runtime_error(
-            "batch does not nest — put the inner calls in the outer list. "
-            "The document is unchanged.");
-      // A call that draws needs the renderer up before the transaction
-      // opens, so a refusal changes nothing
-      // (docs/scripting/rpc.md#a-refused-call-changes-nothing).
-      if (MethodFlags(sub) & remote::NeedsRenderer) {
-        std::string why;
-        if (!remote::EnsureRenderer(state, &why))
-          throw remote::ContractError("batch call " + std::to_string(i + 1) +
-                                          ": " +
-                                          remote::NoRendererMessage(sub, why) +
-                                          " The batch ran nothing.",
-                                      remote::NoRendererDiagnostic(sub, why));
-      }
-      if (MethodFlags(sub) & remote::NotInBatch)
-        throw std::runtime_error(
-            "batch call " + std::to_string(i + 1) + ": '" + sub +
-            "' cannot run inside a batch: a batch rolls the document's undo "
-            "histories back on failure, and this reaches outside them (a "
-            "file, the git tree, the window, a tab, or an edit no undo "
-            "history holds). Call it on its own, before or after the batch. "
-            "The document is unchanged.");
-      if (IsUiAction(sub))
-        throw std::runtime_error(
-            "'" + sub +
-            "' is a UI action, which drives the real window through the test "
-            "engine and cannot be rolled back: call it outside the batch. The "
-            "document is unchanged.");
-      if (!IsKnownMethod(sub))
-        throw std::runtime_error("batch call " + std::to_string(i + 1) +
-                                 ": no method '" + sub +
-                                 "' (see describe). The document is "
-                                 "unchanged.");
-      // Every call's keys against its row before ANY call runs: a $ref
-      // replaces a value, never a key, so this is already the final shape.
-      // A typed call's values too, unless a $ref stands in for one: that
-      // value is only known when the call it names has run, and the call is
-      // checked again then. Not under stop_on_error: false, which reports a
-      // failed call in place and runs the rest.
-      if (calls[i].contains("params")) {
-        const json& sp = calls[i].at("params");
-        std::optional<remote::ContractError> refusal =
-            UndeclaredParamsError(sub, sp);
-        if (!refusal)
-          refusal = NulStringError(sub, sp);
-        if (!refusal && stopOnError && !ContainsRef(sp)) {
-          try {
-            ValidateRequestContract(sub, sp);
-          } catch (const remote::ContractError& e) {
-            refusal = e;
-          }
-        }
-        if (refusal) {
-          json diagnostic = refusal->diagnostic;
-          diagnostic["call"] = i + 1;
-          throw remote::ContractError("batch call " + std::to_string(i + 1) +
-                                          ": " + refusal->what() +
-                                          " The document is unchanged.",
-                                      diagnostic);
-        }
-        if (const std::string why = BatchRefusalFor(state, sub, sp);
-            !why.empty())
-          throw std::runtime_error(
-              "batch call " + std::to_string(i + 1) + ": '" + sub + "' " + why +
-              ". Call it on its own, before or after the batch. The "
-              "document is unchanged.");
-      }
-    }
-
-    // What the batch says it will produce, read and checked with the rest
-    // before anything runs (docs/scripting/rpc.md#expect).
-    std::optional<remote::Expectations> expectations;
-    if (p.contains("expect"))
-      expectations = remote::ReadExpectations(state, p.at("expect"), "batch");
-
-    // Whether a bad RESULT undoes the batch as a failed call does
-    // (docs/scripting/rpc.md#a-batch-that-undoes-itself): read with the rest,
-    // so a rollback_on the batch cannot honour is refused before it runs.
-    bool rollbackOnRegen = false;
-    bool rollbackOnExpect = false;
-    if (p.contains("rollback_on")) {
-      const json& v = p.at("rollback_on");
-      if (!v.is_string() || (v != "regen" && v != "expect" && v != "both")) {
-        remote::ContractError e(
-            "batch", "invalid_argument", "/params/rollback_on",
-            json{{"enum", {"regen", "expect", "both"}}}, v,
-            "batch: 'rollback_on' must be one of: regen, expect, both; got " +
-                v.dump() + ". The batch ran nothing.");
-        e.diagnostic["accepted"] = {"regen", "expect", "both"};
-        throw e;
-      }
-      const std::string on = v.get<std::string>();
-      rollbackOnRegen = on == "regen" || on == "both";
-      rollbackOnExpect = on == "expect" || on == "both";
-      if (rollbackOnExpect && !expectations)
-        throw remote::ContractError(
-            "batch", "missing_argument", "/params/expect", "an expect object",
-            nullptr,
-            "batch: rollback_on '" + on +
-                "' rolls the batch back on an `expect` miss, and this batch "
-                "states no `expect` {volume_mm3?, mass_g?, body_count?, "
-                "bbox_mm?, tolerance_pct}. Add one, or send rollback_on "
-                "'regen'. The batch ran nothing.");
-      if (rollbackOnRegen && !state.document)
-        throw remote::ContractError(
-            "batch", "invalid_argument", "/params/rollback_on", "a part tab",
-            on,
-            "batch: rollback_on '" + on +
-                "' judges the part's regeneration, and the active tab is "
-                "not a part. Switch to the part, or send rollback_on "
-                "'expect'. The batch ran nothing.");
-    }
-
-    // The marks a rollback rewinds to. Both are taken before anything runs:
-    // a part batch unwinds its commands, an assembly batch restores the
-    // snapshot its first mutation pushed.
-    const EditMarks marks = MarkEdits(state);
-    const size_t undoMark = marks.commandDepth;
-    // The heavy build the batch's one regeneration may ask for is the
-    // batch's (Command::CausedBuild), noted once it is one undo step.
-    const Document* batchDoc = state.document.get();
-    const uint64_t batchSerial =
-        batchDoc != nullptr ? batchDoc->PendingSerial() : 0;
-    // The batch answers geometry ONCE, for the whole: its members' digests
-    // are stripped below, and this is what the batch's own is against.
-    const json preDigest = remote::BodyDigestOf(state.document.get());
-    const size_t asmMark = marks.assemblyUndo;
-    // The features failing before the first call, by id: rollback_on
-    // 'regen' undoes the batch only for a failure it introduced, so a batch
-    // that repairs part of a broken part is not undone for what it did not
-    // break.
-    std::set<uint64_t> failingBefore;
-    if (rollbackOnRegen && batchDoc != nullptr)
-      for (const auto& f : batchDoc->GetFeatures())
-        if (!f->GetError().empty())
-          failingBefore.insert(f->GetId());
-
-    json results = json::array();
-    json failures = json::array();
-    // Each call's result by index, for {"$ref": n}. Null where a call failed
-    // or has not run; a reference into either is refused rather than
-    // resolving to nothing.
-    std::vector<json> byIndex(calls.size(), json());
-    size_t regenerations = 0;
-    std::optional<Document::BulkEdit> bulk;
-    Document* bulkDoc = nullptr;
-    const auto flush = [&] {
-      if (bulk) {
-        bulk.reset(); // the guard's release IS the regeneration
-        bulkDoc = nullptr;
-        regenerations++;
-      }
-    };
-
-    m_inBatch = true;
-    struct Guard {
-      bool& flag;
-      ~Guard() { flag = false; }
-    } guard{m_inBatch};
-
-    std::string fatal;
-    json batchLinks = json::array();
-    for (size_t i = 0; i < calls.size(); i++) {
-      const std::string sub = calls[i].at("method").get<std::string>();
-      json subParams =
-          calls[i].contains("params") ? calls[i].at("params") : json::object();
-      // {"$ref": n} anywhere in the params is the result of call n — by
-      // default its `id`, or {"$ref": n, "key": "..."} for another field.
-      // Without this a batch could not express the API's commonest pair, a
-      // sketch and the extrude that names it, and the whole verb would be
-      // limited to calls that happen not to depend on each other.
-      std::function<json(const json&)> resolveRefs =
-          [&](const json& v) -> json {
-        if (v.is_array()) {
-          json out = json::array();
-          for (const json& e : v)
-            out.push_back(resolveRefs(e));
-          return out;
-        }
-        if (!v.is_object())
-          return v;
-        if (v.contains("$ref")) {
-          const json& which = v.at("$ref");
-          if (!which.is_number_unsigned() || which.get<size_t>() == 0)
-            throw std::runtime_error(
-                "$ref takes the 1-based number of an EARLIER call in this "
-                "batch, e.g. {\"$ref\": 1}");
-          const size_t n = which.get<size_t>();
-          if (n > i)
-            throw std::runtime_error(
-                "$ref names call " + std::to_string(n) +
-                ", which has not run yet — a $ref points BACKWARD (this is "
-                "call " +
-                std::to_string(i + 1) + ")");
-          if (byIndex[n - 1].is_null())
-            throw std::runtime_error("$ref names call " + std::to_string(n) +
-                                     ", which failed, so it returned nothing");
-          const std::string key = v.value("key", std::string("id"));
-          if (!byIndex[n - 1].is_object() || !byIndex[n - 1].contains(key)) {
-            std::vector<std::string> had;
-            if (byIndex[n - 1].is_object())
-              for (auto it = byIndex[n - 1].begin(); it != byIndex[n - 1].end();
-                   ++it)
-                had.push_back(it.key());
-            throw std::runtime_error(
-                "call " + std::to_string(n) + " returned no '" + key +
-                "'; it returned: " + remote::KnownList(had));
-          }
-          return byIndex[n - 1].at(key);
-        }
-        json out = json::object();
-        for (auto it = v.begin(); it != v.end(); ++it)
-          out[it.key()] = resolveRefs(it.value());
-        return out;
-      };
-      // A primitive placed `on` a face or a datum reads that geometry when
-      // it is ADDED, not when it regenerates: deferred behind the batch's
-      // regeneration it found no face, and [Box, Cylinder on the Box's
-      // face] was refused as a batch while the same two calls one at a time
-      // built (tools/fuzz.py, the replay from nothing). It flushes first.
-      const json* subFeature = calls[i].contains("params") &&
-                                       calls[i]["params"].is_object() &&
-                                       calls[i]["params"].contains("feature")
-                                   ? &calls[i]["params"]["feature"]
-                                   : nullptr;
-      // So does a feature whose element field is a query
-      // (remote/ElementQuery.h): it is resolved on the bodies when added.
-      const bool readsGeometryNow =
-          (sub == "add_feature" && subFeature != nullptr &&
-           subFeature->is_object() && subFeature->contains("on") &&
-           (*subFeature)["on"].is_object()) ||
-          ((sub == "add_feature" || sub == "modify_feature") &&
-           subFeature != nullptr && remote::HoldsElementQuery(*subFeature));
-      if ((MethodFlags(sub) & remote::Deferrable) && state.document &&
-          !readsGeometryNow) {
-        if (bulkDoc != state.document.get()) {
-          flush();
-          bulk.emplace(*state.document);
-          bulkDoc = state.document.get();
-        }
-      } else {
-        flush();
-        // The gate before a read, as for a call made alone
-        // (docs/modeling/derived.md#copies-that-keep-up).
-        for (json& u : LinksUpdatedAnswer(ui::RefreshLinks(state)))
-          batchLinks.push_back(std::move(u));
-      }
-      try {
-        subParams = resolveRefs(subParams);
-        // Judged again with its $refs resolved, and against the document
-        // the earlier calls have made (a variable one of them added).
-        if (const std::string why = BatchRefusalFor(state, sub, subParams);
-            !why.empty())
-          throw std::runtime_error("'" + sub + "' " + why +
-                                   ". Call it on its own, before or after "
-                                   "the batch");
-        bool subHandled = false;
-        remote::RpcParams subP{subParams};
-        Request subRequest;
-        subRequest.method = sub;
-        subRequest.params = subParams;
-        const Document* subDoc = state.document.get();
-        const uint64_t subStamp = subDoc ? subDoc->SaveStamp() : 0;
-        json r = HandleSemantic(subRequest, state, subHandled, subP);
-        // A route's part is its route's to write, inside a batch too.
-        if (state.document.get() == subDoc)
-          if (const std::string why =
-                  remote::RoutePartEditRefusal(state, subDoc, subStamp);
-              !why.empty())
-            throw std::runtime_error(why);
-        if (!subHandled)
-          throw std::runtime_error(
-              "'" + sub +
-              "' is not a semantic method (it needs the GUI or a renderer) — "
-              "call it outside the batch");
-        // The same strict check the single-call path runs. Inside a
-        // transaction it is not "applied, then rejected": the batch rolls
-        // back, so a typo'd key leaves nothing behind.
-        if (auto unknown = subP.UnknownKeys(); !unknown.empty())
-          throw std::runtime_error(
-              UnknownParamError(sub, unknown, subP.SeenKeys()));
-        // Geometry is answered ONCE, by the batch's own regen. A per-call
-        // summary here would be read from a document that has not
-        // regenerated yet — the honest thing is not to send one.
-        if (r.is_object()) {
-          r.erase("regen");
-          r.erase("digest");
-        }
-        // Held to its row as the same call made alone is
-        // (remote/ReturnsCheck.h); a drift fails the call, and so rolls the
-        // batch back.
-        if (remote::returns::Active())
-          if (auto drift = remote::returns::Check(sub, r, true))
-            throw *drift;
-        byIndex[i] = r;
-        json entry{{"call", i + 1}, {"method", sub}, {"result", r}};
-        // The id the call created, beside its number, as the same call made
-        // alone answers it at its top level: a caller reads results[k].id
-        // instead of listing what it just made.
-        if (r.is_object() && r.contains("id"))
-          entry["id"] = r.at("id");
-        results.push_back(std::move(entry));
-      } catch (...) {
-        // Every exception, a kernel Standard_Failure included: one that got
-        // past this used to leave the batch's earlier calls applied, since
-        // the rollback below never ran. A handler that fell over carries
-        // `internal` in its diagnostic (remote/RpcErrors.h).
-        const remote::CaughtError caught =
-            remote::DescribeCurrentException(sub);
-        json failure{
-            {"call", i + 1}, {"method", sub}, {"error", caught.message}};
-        if (!caught.diagnostic.is_null())
-          failure["diagnostic"] = caught.diagnostic;
-        failures.push_back(failure);
-        if (stopOnError) {
-          fatal = "batch call " + std::to_string(i + 1) + " (" + sub +
-                  ") failed: " + caught.message;
-          break;
-        }
-        results.push_back(std::move(failure));
-      }
-    }
-    flush();
-
-    if (!fatal.empty()) {
-      // Roll the whole thing back: the commands this batch pushed, and the
-      // assembly state its first mutation snapshotted.
-      // ...and the drawing's and the job's: every snapshot history the
-      // calls pushed onto.
-      const std::string undone = RollBackEdits(state, marks);
-      const std::string message =
-          fatal + ". The batch was rolled back: " +
-          (undone.empty() ? std::string("nothing had changed") : undone) +
-          ", so the document is as it was before the batch. " +
-          std::to_string(calls.size() - results.size() - 1) +
-          " later call(s) did not run.";
-      if (std::any_of(failures.begin(), failures.end(),
-                      [](const json& failure) {
-                        return failure.contains("diagnostic");
-                      })) {
-        remote::ContractError error("batch", "batch_failed", "/params/calls",
-                                    "all calls valid", failures, message);
-        error.diagnostic["failures"] = failures;
-        throw error;
-      }
-      throw std::runtime_error(message);
-    }
-
-    // The result judged before it is kept: the regeneration summary and the
-    // expectation, then either a rollback (rollback_on) or one undo step.
-    json regenNow;
-    if (state.document)
-      regenNow = remote::Answer(remote::RegenSummaryOf(*state.document));
-    json expectNow;
-    if (expectations)
-      expectNow = remote::JudgeExpectations(state, *expectations);
-    json introduced = json::array();
-    if (rollbackOnRegen && state.document && state.document.get() == batchDoc &&
-        regenNow.contains("failed")) {
-      const auto& features = state.document->GetFeatures();
-      for (const json& row : regenNow.at("failed")) {
-        const size_t index = row.value("index", size_t{0});
-        if (index < features.size() &&
-            !failingBefore.contains(features[index]->GetId()))
-          introduced.push_back(row);
-      }
-    }
-    const bool expectMissed = rollbackOnExpect && expectNow.is_object() &&
-                              !expectNow.value("ok", true);
-    if (!introduced.empty() || expectMissed) {
-      json diagnostic{{"operation", "batch"},
-                      {"code", "batch_rolled_back"},
-                      {"path", "/params/rollback_on"},
-                      {"param", "rollback_on"},
-                      {"expected", p.at("rollback_on")}};
-      std::vector<std::string> why;
-      if (!introduced.empty()) {
-        diagnostic["regen"] = {{"failed", introduced}};
-        for (const json& row : introduced) {
-          std::string said =
-              "feature '" + row.value("name", std::string()) + "' (index " +
-              std::to_string(row.value("index", size_t{0})) +
-              ") failed to build: " + row.value("error", std::string());
-          if (row.contains("fits") && row["fits"].is_object()) {
-            const json& fit = row["fits"];
-            if (fit.contains("fits_mm") && fit["fits_mm"].is_number())
-              said += " (" + fit.value("param", std::string("size")) +
-                      " fits up to " +
-                      std::format("{:.6g}", fit["fits_mm"].get<double>()) +
-                      " mm)";
-          }
-          why.push_back(said);
-        }
-      }
-      if (expectMissed) {
-        diagnostic["expect"] = {{"ok", false},
-                                {"checks", expectNow.value("checks", json())}};
-        for (const json& miss : expectNow.value("expect_failed", json::array()))
-          why.push_back("expect missed: " + miss.get<std::string>());
-      }
-      diagnostic["observed"] = why;
-      const std::string undone = RollBackEdits(state, marks);
-      std::string message = "batch rolled back (rollback_on '" +
-                            p.at("rollback_on").get<std::string>() + "'): ";
-      for (size_t i = 0; i < why.size(); i++)
-        message += (i ? "; " : "") + why[i];
-      message +=
-          ". The batch was rolled back: " +
-          (undone.empty() ? std::string("nothing had changed") : undone) +
-          ", so the document is as it was before the batch.";
-      throw remote::ContractError(message, std::move(diagnostic));
-    }
-
-    // One undo step for the whole batch, and one assembly snapshot.
-    if (state.commands)
-      state.commands->CoalesceSince(
-          undoMark, "Batch of " + std::to_string(calls.size()) + " calls");
-    if (state.commands && state.document && state.document.get() == batchDoc)
-      state.commands->NoteCausedBuild(*state.document, batchSerial);
-    if (state.assemblyHistory.undo.size() > asmMark + 1) {
-      state.assemblyHistory.undo.resize(asmMark + 1);
-      state.assemblyHistory.undoStamps.resize(asmMark + 1);
-    }
-
-    json out{{"calls", calls.size()},
-             {"results", std::move(results)},
-             {"regenerations", regenerations}};
-    if (!failures.empty())
-      out["failed"] = std::move(failures);
-    if (!batchLinks.empty())
-      out["links_updated"] = std::move(batchLinks);
-    if (state.document) {
-      out["regen"] = std::move(regenNow);
-      out["digest"] = remote::DigestJson(preDigest, *state.document);
-      FoldRepeatedWarnings(out["regen"]);
-    }
-    // Judged after the last regeneration. Without rollback_on a miss leaves
-    // the batch applied: the bodies are the evidence the caller needs to see
-    // why.
-    if (expectations)
-      out["expect"] = std::move(expectNow);
-    return out;
+    const remote::BatchAnswer out = RunBatch(state, p);
+    return remote::Answer(out);
   }
 
   if (m == "describe") {
@@ -3628,6 +3168,483 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
 
   handled = false;
   return json();
+}
+
+remote::BatchAnswer RemoteServer::RunBatch(ui::AppState& state,
+                                           remote::RpcParams& p) {
+  // One transaction, one regeneration, one undo step
+  // (docs/scripting/rpc.md#batch). The gripper dogfood spent 86 calls on
+  // two parts and an assembly, each paying a full regeneration of a
+  // 200-body part; adding the features and regenerating once is the same
+  // document for a fraction of the work (Document::BulkEdit's own
+  // rationale, which had no way in from here).
+  if (m_inBatch)
+    throw std::runtime_error(
+        "batch does not nest — put the inner calls in the outer list");
+  const json& calls = p.at("calls");
+  const bool stopOnError = p.value("stop_on_error", true);
+  if (!calls.is_array())
+    throw std::runtime_error(
+        "batch 'calls' is an array of {method, params} objects");
+  if (calls.empty())
+    throw std::runtime_error("batch 'calls' is empty — nothing to run");
+
+  for (size_t i = 0; i < calls.size(); i++) {
+    if (!calls[i].is_object() || !calls[i].contains("method"))
+      throw std::runtime_error("batch call " + std::to_string(i + 1) +
+                               " is not {method, params}");
+    const std::string sub = calls[i].at("method").get<std::string>();
+    if (sub == "batch")
+      throw std::runtime_error(
+          "batch does not nest — put the inner calls in the outer list. "
+          "The document is unchanged.");
+    // A call that draws needs the renderer up before the transaction
+    // opens, so a refusal changes nothing
+    // (docs/scripting/rpc.md#a-refused-call-changes-nothing).
+    if (MethodFlags(sub) & remote::NeedsRenderer) {
+      std::string why;
+      if (!remote::EnsureRenderer(state, &why))
+        throw remote::ContractError(
+            "batch call " + std::to_string(i + 1) + ": " +
+                remote::NoRendererMessage(sub, why) + " The batch ran nothing.",
+            remote::NoRendererDiagnostic(sub, why));
+    }
+    if (MethodFlags(sub) & remote::NotInBatch)
+      throw std::runtime_error(
+          "batch call " + std::to_string(i + 1) + ": '" + sub +
+          "' cannot run inside a batch: a batch rolls the document's undo "
+          "histories back on failure, and this reaches outside them (a "
+          "file, the git tree, the window, a tab, or an edit no undo "
+          "history holds). Call it on its own, before or after the batch. "
+          "The document is unchanged.");
+    if (IsUiAction(sub))
+      throw std::runtime_error(
+          "'" + sub +
+          "' is a UI action, which drives the real window through the test "
+          "engine and cannot be rolled back: call it outside the batch. The "
+          "document is unchanged.");
+    if (!IsKnownMethod(sub))
+      throw std::runtime_error("batch call " + std::to_string(i + 1) +
+                               ": no method '" + sub +
+                               "' (see describe). The document is "
+                               "unchanged.");
+    // Every call's keys against its row before ANY call runs: a $ref
+    // replaces a value, never a key, so this is already the final shape.
+    // A typed call's values too, unless a $ref stands in for one: that
+    // value is only known when the call it names has run, and the call is
+    // checked again then. Not under stop_on_error: false, which reports a
+    // failed call in place and runs the rest.
+    if (calls[i].contains("params")) {
+      const json& sp = calls[i].at("params");
+      std::optional<remote::ContractError> refusal =
+          UndeclaredParamsError(sub, sp);
+      if (!refusal)
+        refusal = NulStringError(sub, sp);
+      if (!refusal && stopOnError && !ContainsRef(sp)) {
+        try {
+          ValidateRequestContract(sub, sp);
+        } catch (const remote::ContractError& e) {
+          refusal = e;
+        }
+      }
+      if (refusal) {
+        json diagnostic = refusal->diagnostic;
+        diagnostic["call"] = i + 1;
+        throw remote::ContractError("batch call " + std::to_string(i + 1) +
+                                        ": " + refusal->what() +
+                                        " The document is unchanged.",
+                                    diagnostic);
+      }
+      if (const std::string why = BatchRefusalFor(state, sub, sp); !why.empty())
+        throw std::runtime_error(
+            "batch call " + std::to_string(i + 1) + ": '" + sub + "' " + why +
+            ". Call it on its own, before or after the batch. The "
+            "document is unchanged.");
+    }
+  }
+
+  // What the batch says it will produce, read and checked with the rest
+  // before anything runs (docs/scripting/rpc.md#expect).
+  std::optional<remote::Expectations> expectations;
+  if (p.contains("expect"))
+    expectations = remote::ReadExpectations(state, p.at("expect"), "batch");
+
+  // Whether a bad RESULT undoes the batch as a failed call does
+  // (docs/scripting/rpc.md#a-batch-that-undoes-itself): read with the rest,
+  // so a rollback_on the batch cannot honour is refused before it runs.
+  bool rollbackOnRegen = false;
+  bool rollbackOnExpect = false;
+  if (p.contains("rollback_on")) {
+    const json& v = p.at("rollback_on");
+    if (!v.is_string() || (v != "regen" && v != "expect" && v != "both")) {
+      remote::ContractError e(
+          "batch", "invalid_argument", "/params/rollback_on",
+          json{{"enum", {"regen", "expect", "both"}}}, v,
+          "batch: 'rollback_on' must be one of: regen, expect, both; got " +
+              v.dump() + ". The batch ran nothing.");
+      e.diagnostic["accepted"] = {"regen", "expect", "both"};
+      throw e;
+    }
+    const std::string on = v.get<std::string>();
+    rollbackOnRegen = on == "regen" || on == "both";
+    rollbackOnExpect = on == "expect" || on == "both";
+    if (rollbackOnExpect && !expectations)
+      throw remote::ContractError(
+          "batch", "missing_argument", "/params/expect", "an expect object",
+          nullptr,
+          "batch: rollback_on '" + on +
+              "' rolls the batch back on an `expect` miss, and this batch "
+              "states no `expect` {volume_mm3?, mass_g?, body_count?, "
+              "bbox_mm?, tolerance_pct}. Add one, or send rollback_on "
+              "'regen'. The batch ran nothing.");
+    if (rollbackOnRegen && !state.document)
+      throw remote::ContractError(
+          "batch", "invalid_argument", "/params/rollback_on", "a part tab", on,
+          "batch: rollback_on '" + on +
+              "' judges the part's regeneration, and the active tab is "
+              "not a part. Switch to the part, or send rollback_on "
+              "'expect'. The batch ran nothing.");
+  }
+
+  // The marks a rollback rewinds to. Both are taken before anything runs:
+  // a part batch unwinds its commands, an assembly batch restores the
+  // snapshot its first mutation pushed.
+  const EditMarks marks = MarkEdits(state);
+  const size_t undoMark = marks.commandDepth;
+  // The heavy build the batch's one regeneration may ask for is the
+  // batch's (Command::CausedBuild), noted once it is one undo step.
+  const Document* batchDoc = state.document.get();
+  const uint64_t batchSerial =
+      batchDoc != nullptr ? batchDoc->PendingSerial() : 0;
+  // The batch answers geometry ONCE, for the whole: its members' digests
+  // are stripped below, and this is what the batch's own is against.
+  const json preDigest = remote::BodyDigestOf(state.document.get());
+  const size_t asmMark = marks.assemblyUndo;
+  // The features failing before the first call, by id: rollback_on
+  // 'regen' undoes the batch only for a failure it introduced, so a batch
+  // that repairs part of a broken part is not undone for what it did not
+  // break.
+  std::set<uint64_t> failingBefore;
+  if (rollbackOnRegen && batchDoc != nullptr)
+    for (const auto& f : batchDoc->GetFeatures())
+      if (!f->GetError().empty())
+        failingBefore.insert(f->GetId());
+
+  std::vector<remote::BatchCall> results;
+  std::vector<remote::BatchFailure> failed;
+  json failures = json::array();
+  // Each call's result by index, for {"$ref": n}. Null where a call failed
+  // or has not run; a reference into either is refused rather than
+  // resolving to nothing.
+  std::vector<json> byIndex(calls.size(), json());
+  size_t regenerations = 0;
+  std::optional<Document::BulkEdit> bulk;
+  Document* bulkDoc = nullptr;
+  const auto flush = [&] {
+    if (bulk) {
+      bulk.reset(); // the guard's release IS the regeneration
+      bulkDoc = nullptr;
+      regenerations++;
+    }
+  };
+
+  m_inBatch = true;
+  struct Guard {
+    bool& flag;
+    ~Guard() { flag = false; }
+  } guard{m_inBatch};
+
+  std::string fatal;
+  std::vector<remote::LinkUpdated> batchLinks;
+  for (size_t i = 0; i < calls.size(); i++) {
+    const std::string sub = calls[i].at("method").get<std::string>();
+    json subParams =
+        calls[i].contains("params") ? calls[i].at("params") : json::object();
+    // {"$ref": n} anywhere in the params is the result of call n — by
+    // default its `id`, or {"$ref": n, "key": "..."} for another field.
+    // Without this a batch could not express the API's commonest pair, a
+    // sketch and the extrude that names it, and the whole verb would be
+    // limited to calls that happen not to depend on each other.
+    std::function<json(const json&)> resolveRefs = [&](const json& v) -> json {
+      if (v.is_array()) {
+        json out = json::array();
+        for (const json& e : v)
+          out.push_back(resolveRefs(e));
+        return out;
+      }
+      if (!v.is_object())
+        return v;
+      if (v.contains("$ref")) {
+        const json& which = v.at("$ref");
+        if (!which.is_number_unsigned() || which.get<size_t>() == 0)
+          throw std::runtime_error(
+              "$ref takes the 1-based number of an EARLIER call in this "
+              "batch, e.g. {\"$ref\": 1}");
+        const size_t n = which.get<size_t>();
+        if (n > i)
+          throw std::runtime_error(
+              "$ref names call " + std::to_string(n) +
+              ", which has not run yet — a $ref points BACKWARD (this is "
+              "call " +
+              std::to_string(i + 1) + ")");
+        if (byIndex[n - 1].is_null())
+          throw std::runtime_error("$ref names call " + std::to_string(n) +
+                                   ", which failed, so it returned nothing");
+        const std::string key = v.value("key", std::string("id"));
+        if (!byIndex[n - 1].is_object() || !byIndex[n - 1].contains(key)) {
+          std::vector<std::string> had;
+          if (byIndex[n - 1].is_object())
+            for (auto it = byIndex[n - 1].begin(); it != byIndex[n - 1].end();
+                 ++it)
+              had.push_back(it.key());
+          throw std::runtime_error("call " + std::to_string(n) +
+                                   " returned no '" + key +
+                                   "'; it returned: " + remote::KnownList(had));
+        }
+        return byIndex[n - 1].at(key);
+      }
+      json out = json::object();
+      for (auto it = v.begin(); it != v.end(); ++it)
+        out[it.key()] = resolveRefs(it.value());
+      return out;
+    };
+    // A primitive placed `on` a face or a datum reads that geometry when
+    // it is ADDED, not when it regenerates: deferred behind the batch's
+    // regeneration it found no face, and [Box, Cylinder on the Box's
+    // face] was refused as a batch while the same two calls one at a time
+    // built (tools/fuzz.py, the replay from nothing). It flushes first.
+    const json* subFeature = calls[i].contains("params") &&
+                                     calls[i]["params"].is_object() &&
+                                     calls[i]["params"].contains("feature")
+                                 ? &calls[i]["params"]["feature"]
+                                 : nullptr;
+    // So does a feature whose element field is a query
+    // (remote/ElementQuery.h): it is resolved on the bodies when added.
+    const bool readsGeometryNow =
+        (sub == "add_feature" && subFeature != nullptr &&
+         subFeature->is_object() && subFeature->contains("on") &&
+         (*subFeature)["on"].is_object()) ||
+        ((sub == "add_feature" || sub == "modify_feature") &&
+         subFeature != nullptr && remote::HoldsElementQuery(*subFeature));
+    if ((MethodFlags(sub) & remote::Deferrable) && state.document &&
+        !readsGeometryNow) {
+      if (bulkDoc != state.document.get()) {
+        flush();
+        bulk.emplace(*state.document);
+        bulkDoc = state.document.get();
+      }
+    } else {
+      flush();
+      // The gate before a read, as for a call made alone
+      // (docs/modeling/derived.md#copies-that-keep-up).
+      for (remote::LinkUpdated& u : LinksUpdatedRows(ui::RefreshLinks(state)))
+        batchLinks.push_back(std::move(u));
+    }
+    try {
+      subParams = resolveRefs(subParams);
+      // Judged again with its $refs resolved, and against the document
+      // the earlier calls have made (a variable one of them added).
+      if (const std::string why = BatchRefusalFor(state, sub, subParams);
+          !why.empty())
+        throw std::runtime_error("'" + sub + "' " + why +
+                                 ". Call it on its own, before or after "
+                                 "the batch");
+      bool subHandled = false;
+      remote::RpcParams subP{subParams};
+      Request subRequest;
+      subRequest.method = sub;
+      subRequest.params = subParams;
+      const Document* subDoc = state.document.get();
+      const uint64_t subStamp = subDoc ? subDoc->SaveStamp() : 0;
+      json r = HandleSemantic(subRequest, state, subHandled, subP);
+      // A route's part is its route's to write, inside a batch too.
+      if (state.document.get() == subDoc)
+        if (const std::string why =
+                remote::RoutePartEditRefusal(state, subDoc, subStamp);
+            !why.empty())
+          throw std::runtime_error(why);
+      if (!subHandled)
+        throw std::runtime_error(
+            "'" + sub +
+            "' is not a semantic method (it needs the GUI or a renderer) — "
+            "call it outside the batch");
+      // The same strict check the single-call path runs. Inside a
+      // transaction it is not "applied, then rejected": the batch rolls
+      // back, so a typo'd key leaves nothing behind.
+      if (auto unknown = subP.UnknownKeys(); !unknown.empty())
+        throw std::runtime_error(
+            UnknownParamError(sub, unknown, subP.SeenKeys()));
+      // Geometry is answered ONCE, by the batch's own regen. A per-call
+      // summary here would be read from a document that has not
+      // regenerated yet — the honest thing is not to send one.
+      if (r.is_object()) {
+        r.erase("regen");
+        r.erase("digest");
+      }
+      // Held to its row as the same call made alone is
+      // (remote/ReturnsCheck.h); a drift fails the call, and so rolls the
+      // batch back.
+      if (remote::returns::Active())
+        if (auto drift = remote::returns::Check(sub, r, true))
+          throw *drift;
+      byIndex[i] = r;
+      remote::BatchCall entry;
+      entry.call = i + 1;
+      entry.method = sub;
+      entry.result = remote::AnyValue{r};
+      // The id the call created, beside its number, as the same call made
+      // alone answers it at its top level: a caller reads results[k].id
+      // instead of listing what it just made.
+      if (r.is_object() && r.contains("id"))
+        entry.id = remote::AnyValue{r.at("id")};
+      results.push_back(std::move(entry));
+    } catch (...) {
+      // Every exception, a kernel Standard_Failure included: one that got
+      // past this used to leave the batch's earlier calls applied, since
+      // the rollback below never ran. A handler that fell over carries
+      // `internal` in its diagnostic (remote/RpcErrors.h).
+      const remote::CaughtError caught = remote::DescribeCurrentException(sub);
+      json failure{{"call", i + 1}, {"method", sub}, {"error", caught.message}};
+      if (!caught.diagnostic.is_null())
+        failure["diagnostic"] = caught.diagnostic;
+      failures.push_back(failure);
+      remote::BatchFailure row{i + 1, sub, caught.message, std::nullopt};
+      if (!caught.diagnostic.is_null())
+        row.diagnostic = remote::FreeObject{caught.diagnostic};
+      failed.push_back(row);
+      if (stopOnError) {
+        fatal = "batch call " + std::to_string(i + 1) + " (" + sub +
+                ") failed: " + caught.message;
+        break;
+      }
+      results.push_back(remote::BatchCall{row.call, row.method, std::nullopt,
+                                          std::nullopt, row.error,
+                                          row.diagnostic});
+    }
+  }
+  flush();
+
+  if (!fatal.empty()) {
+    // Roll the whole thing back: the commands this batch pushed, and the
+    // assembly state its first mutation snapshotted.
+    // ...and the drawing's and the job's: every snapshot history the
+    // calls pushed onto.
+    const std::string undone = RollBackEdits(state, marks);
+    const std::string message =
+        fatal + ". The batch was rolled back: " +
+        (undone.empty() ? std::string("nothing had changed") : undone) +
+        ", so the document is as it was before the batch. " +
+        std::to_string(calls.size() - results.size() - 1) +
+        " later call(s) did not run.";
+    if (std::any_of(failures.begin(), failures.end(), [](const json& failure) {
+          return failure.contains("diagnostic");
+        })) {
+      remote::ContractError error("batch", "batch_failed", "/params/calls",
+                                  "all calls valid", failures, message);
+      error.diagnostic["failures"] = failures;
+      throw error;
+    }
+    throw std::runtime_error(message);
+  }
+
+  // The result judged before it is kept: the regeneration summary and the
+  // expectation, then either a rollback (rollback_on) or one undo step.
+  json regenNow;
+  std::optional<remote::RegenSummary> regenSummary;
+  if (state.document) {
+    regenSummary = remote::RegenSummaryOf(*state.document);
+    regenNow = remote::Answer(*regenSummary);
+  }
+  json expectNow;
+  std::optional<remote::ExpectAnswer> expectAnswer;
+  if (expectations) {
+    expectAnswer = remote::ExpectAnswerOf(state, *expectations);
+    expectNow = remote::Answer(*expectAnswer);
+  }
+  json introduced = json::array();
+  if (rollbackOnRegen && state.document && state.document.get() == batchDoc &&
+      regenNow.contains("failed")) {
+    const auto& features = state.document->GetFeatures();
+    for (const json& row : regenNow.at("failed")) {
+      const size_t index = row.value("index", size_t{0});
+      if (index < features.size() &&
+          !failingBefore.contains(features[index]->GetId()))
+        introduced.push_back(row);
+    }
+  }
+  const bool expectMissed =
+      rollbackOnExpect && expectNow.is_object() && !expectNow.value("ok", true);
+  if (!introduced.empty() || expectMissed) {
+    json diagnostic{{"operation", "batch"},
+                    {"code", "batch_rolled_back"},
+                    {"path", "/params/rollback_on"},
+                    {"param", "rollback_on"},
+                    {"expected", p.at("rollback_on")}};
+    std::vector<std::string> why;
+    if (!introduced.empty()) {
+      diagnostic["regen"] = {{"failed", introduced}};
+      for (const json& row : introduced) {
+        std::string said =
+            "feature '" + row.value("name", std::string()) + "' (index " +
+            std::to_string(row.value("index", size_t{0})) +
+            ") failed to build: " + row.value("error", std::string());
+        if (row.contains("fits") && row["fits"].is_object()) {
+          const json& fit = row["fits"];
+          if (fit.contains("fits_mm") && fit["fits_mm"].is_number())
+            said += " (" + fit.value("param", std::string("size")) +
+                    " fits up to " +
+                    std::format("{:.6g}", fit["fits_mm"].get<double>()) +
+                    " mm)";
+        }
+        why.push_back(said);
+      }
+    }
+    if (expectMissed) {
+      diagnostic["expect"] = {{"ok", false},
+                              {"checks", expectNow.value("checks", json())}};
+      for (const json& miss : expectNow.value("expect_failed", json::array()))
+        why.push_back("expect missed: " + miss.get<std::string>());
+    }
+    diagnostic["observed"] = why;
+    const std::string undone = RollBackEdits(state, marks);
+    std::string message = "batch rolled back (rollback_on '" +
+                          p.at("rollback_on").get<std::string>() + "'): ";
+    for (size_t i = 0; i < why.size(); i++)
+      message += (i ? "; " : "") + why[i];
+    message += ". The batch was rolled back: " +
+               (undone.empty() ? std::string("nothing had changed") : undone) +
+               ", so the document is as it was before the batch.";
+    throw remote::ContractError(message, std::move(diagnostic));
+  }
+
+  // One undo step for the whole batch, and one assembly snapshot.
+  if (state.commands)
+    state.commands->CoalesceSince(
+        undoMark, "Batch of " + std::to_string(calls.size()) + " calls");
+  if (state.commands && state.document && state.document.get() == batchDoc)
+    state.commands->NoteCausedBuild(*state.document, batchSerial);
+  if (state.assemblyHistory.undo.size() > asmMark + 1) {
+    state.assemblyHistory.undo.resize(asmMark + 1);
+    state.assemblyHistory.undoStamps.resize(asmMark + 1);
+  }
+
+  remote::BatchAnswer out;
+  out.calls = calls.size();
+  out.results = std::move(results);
+  out.regenerations = regenerations;
+  if (!failed.empty())
+    out.failed = std::move(failed);
+  if (!batchLinks.empty())
+    out.links_updated = std::move(batchLinks);
+  if (state.document) {
+    out.regen = FoldRepeatedWarnings(*regenSummary);
+    out.digest = remote::DigestOf(preDigest, *state.document);
+  }
+  // Judged after the last regeneration. Without rollback_on a miss leaves
+  // the batch applied: the bodies are the evidence the caller needs to see
+  // why.
+  out.expect = std::move(expectAnswer);
+  return out;
 }
 
 namespace remote {

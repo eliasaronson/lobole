@@ -6,6 +6,7 @@
 #include "remote/RemoteHelpers.h"
 #include "remote/RemoteParking.h"
 #include "remote/RpcParams.h"
+#include "remote/results/RequirementsResults.h"
 #include <nlohmann/json.hpp>
 
 #include <memory>
@@ -78,6 +79,8 @@ Expectations ReadExpectations(ui::AppState& state, const nlohmann::json& spec,
 // and `expect_failed` (one sentence per miss) beside them when one misses,
 // which the server lifts to the top of the message.
 nlohmann::json JudgeExpectations(ui::AppState& state, const Expectations& e);
+// The same, as its struct (batch's `expect`).
+ExpectAnswer ExpectAnswerOf(ui::AppState& state, const Expectations& e);
 
 // Every requirement's row with its state, as list_requirements answers it.
 nlohmann::json RequirementRows(ui::AppState& state);

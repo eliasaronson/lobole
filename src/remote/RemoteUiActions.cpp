@@ -100,18 +100,22 @@ void NoteLinksTaken(const std::vector<ui::LinkUpdate>& updates) {
     g_linksTaken.push_back(std::move(u));
 }
 
-json LinksUpdatedAnswer(const std::vector<ui::LinkUpdate>& updates) {
-  json out = json::array();
+std::vector<remote::LinkUpdated>
+LinksUpdatedRows(const std::vector<ui::LinkUpdate>& updates) {
+  std::vector<remote::LinkUpdated> out;
   for (const ui::LinkUpdate& u : updates) {
-    remote::LinkUpdated row;
+    remote::LinkUpdated& row = out.emplace_back();
     row.part = u.partName;
     row.part_id = u.partId;
     row.features = u.features;
     for (const ui::LinkUpdate::Broken& b : u.broken)
       row.broken.push_back({b.featureId, b.name, b.error});
-    out.push_back(remote::Answer(row));
   }
   return out;
+}
+
+json LinksUpdatedAnswer(const std::vector<ui::LinkUpdate>& updates) {
+  return remote::result::Encode(LinksUpdatedRows(updates));
 }
 
 // Driving the GUI from an RPC: item_click, viewport_drag, key_press and the
