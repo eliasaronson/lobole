@@ -2461,10 +2461,10 @@ TEST_CASE("a deliberate refusal throws std::runtime_error", "[convention]") {
       // material/kind list a struct names member by member: a miss is a
       // struct out of step with its builder (docs/scripting/rpc.md
       // #an-answer-is-a-struct)
-      "src/remote/RemoteAssembly.cpp", "src/remote/RemoteCatalog.cpp",
-      "src/remote/RemoteMeasure.cpp", "src/remote/RemoteModeling.cpp",
-      "src/remote/RemotePrint.cpp", "src/remote/RemoteSheetMetal.cpp",
-      "src/remote/RemoteTube.cpp"};
+      "src/remote/RpcResult.h", "src/remote/RemoteAssembly.cpp",
+      "src/remote/RemoteCatalog.cpp", "src/remote/RemoteMeasure.cpp",
+      "src/remote/RemoteModeling.cpp", "src/remote/RemotePrint.cpp",
+      "src/remote/RemoteSheetMetal.cpp", "src/remote/RemoteTube.cpp"};
   static const std::regex logicThrow(
       R"(throw\s+std::(logic_error|invalid_argument|out_of_range|)"
       R"(length_error|domain_error)\b)");
@@ -3233,21 +3233,68 @@ TEST_CASE("a results header holds result structs and their macros only",
       R"(namespace remote \{|\} // namespace remote|\};?|)"
       R"(struct [A-Z]\w* (: [A-Z]\w* )?\{|)"
       R"([A-Za-z_][\w:<>, ]*[\w>] \w+( = [^;{}]+)?;|)"
-      R"(LOBOLE_RESULT(_EXTENDS|_OPEN)?\([\w, ]*[,)]|)"
-      R"(\w+(, \w+)*[,)])$)");
+      R"(LOBOLE_RESULT(_EXTENDS|_OPEN)?\([\w, ]*\))$)");
+  const auto trim = [](const std::string& s) {
+    const size_t b = s.find_first_not_of(" \t\r");
+    if (b == std::string::npos)
+      return std::string{};
+    const size_t e = s.find_last_not_of(" \t\r");
+    return s.substr(b, e - b + 1);
+  };
   std::vector<std::string> offenders;
   for (const SourceFile& f : SourcesUnder("src/remote/results", ".h")) {
     std::istringstream lines(f.text);
     std::string line;
+    std::string pending;
+    int pendingLine = 0;
+    const auto check = [&](int at, const std::string& stmt) {
+      if (!std::regex_match(stmt, allowed))
+        offenders.push_back(Relative(f.path) + ":" + std::to_string(at) + ": " +
+                            stmt);
+    };
     int n = 0;
     while (std::getline(lines, line)) {
       n++;
-      const size_t b = line.find_first_not_of(' ');
-      const std::string t = b == std::string::npos ? "" : line.substr(b);
-      if (!std::regex_match(t, allowed))
-        offenders.push_back(Relative(f.path) + ":" + std::to_string(n) + ": " +
-                            t);
+      const std::string t = trim(line);
+      // clang-format wraps long member types and LOBOLE_RESULT* field lists
+      // across lines; join continuation lines until `;` or `)` while keeping
+      // comments, directives and braces line-scoped.
+      if (!pending.empty()) {
+        if (t.empty() || t.rfind("//", 0) == 0 || t.front() == '#' ||
+            t.find('{') != std::string::npos ||
+            t.find('}') != std::string::npos) {
+          check(pendingLine, pending);
+          pending.clear();
+        } else {
+          pending += " " + t;
+          const bool isMacro = pending.rfind("LOBOLE_RESULT", 0) == 0;
+          if ((isMacro && t.back() == ')') || (!isMacro && t.back() == ';')) {
+            check(pendingLine, pending);
+            pending.clear();
+          }
+          continue;
+        }
+      }
+      if (t.empty() || t.rfind("//", 0) == 0 || t.front() == '#' ||
+          t.find('{') != std::string::npos ||
+          t.find('}') != std::string::npos) {
+        check(n, t);
+      } else if (t.rfind("LOBOLE_RESULT", 0) == 0) {
+        if (t.back() == ')')
+          check(n, t);
+        else {
+          pending = t;
+          pendingLine = n;
+        }
+      } else if (t.back() == ';') {
+        check(n, t);
+      } else {
+        pending = t;
+        pendingLine = n;
+      }
     }
+    if (!pending.empty())
+      check(pendingLine, pending);
   }
   INFO([&] {
     std::string s;

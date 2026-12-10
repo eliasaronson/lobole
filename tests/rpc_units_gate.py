@@ -149,6 +149,9 @@ ALLOW_RESULT = {
     ("popup_items", "depth"),
     ("scroll_panel", "depth"),
     ("ui_items", "depth"),
+    # A bimetal's tolerance on specific curvature: a dimensionless fraction
+    # (0.04 = +/- 4 %, CADMaterials.h), not a length.
+    ("describe", "specific_curvature_tolerance"),
 }
 
 
