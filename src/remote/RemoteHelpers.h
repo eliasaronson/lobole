@@ -697,6 +697,23 @@ inline void AttachRegen(nlohmann::json& out, const Document* doc,
   out["digest"] = DigestJson(before, *doc);
 }
 
+// AttachRegen for a struct-backed answer: `out.regen` and `out.digest` (a
+// PartEdit's, or any struct with the two) of `doc`, against `before`
+// (BodyDigestJson of the document before the edit). With a null `doc` -- a
+// call on a tab with no part -- both are left as they are, which a
+// ProjectEdit's optional members leave absent.
+template <class T>
+void SetRegen(T& out, const Document* doc, const nlohmann::json& before) {
+  if (doc == nullptr)
+    return;
+  out.regen = RegenSummaryOf(*doc);
+  out.digest = DigestOf(before, *doc);
+}
+template <class T>
+void SetRegen(T& out, const Document& doc, const nlohmann::json& before) {
+  SetRegen(out, &doc, before);
+}
+
 // BodyDigestJson of `doc`, or an empty array when there is none (an assembly
 // or drawing tab): the `before` a handler reachable from any tab captures.
 inline nlohmann::json BodyDigestOf(const Document* doc) {

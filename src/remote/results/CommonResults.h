@@ -146,6 +146,60 @@ struct Digest {
 };
 LOBOLE_RESULT(Digest, bodies, delta)
 
+// --- what a mutating verb answers about the document it changed -----------
+
+// A bound as stated (req::BoundToJson): at_most / at_least carry `value`,
+// within `min` and `max`, pass none. A side is a number or the text of an
+// expression over the project's variables.
+struct RequirementBound {
+  std::string kind;
+  std::optional<std::variant<double, std::string>> value;
+  std::optional<std::variant<double, std::string>> min;
+  std::optional<std::variant<double, std::string>> max;
+};
+LOBOLE_RESULT(RequirementBound, kind, value, min, max)
+
+// An expression requirement whose state a call changed: what the dispatcher
+// attaches as `requirements` after the handler
+// (remote::RefreshExpressionRequirements), and set_table lists.
+struct RequirementChange {
+  uint64_t id;
+  std::string name;
+  std::string state;
+  std::optional<double> value;
+  std::optional<std::string> unit;
+  RequirementBound bound;
+  std::optional<double> limit;
+  std::optional<double> limit_min;
+  std::optional<double> limit_max;
+  std::optional<std::string> note;
+  std::optional<std::string> finding;
+};
+LOBOLE_RESULT(RequirementChange, id, name, state, value, unit, bound, limit,
+              limit_min, limit_max, note, finding)
+
+// A call that edits a part: the part's regeneration and digest
+// (RegenSummaryOf, DigestOf; remote::SetRegen fills both), and the
+// expression requirements the edit moved, which the dispatcher attaches
+// after the handler (remote::RefreshExpressionRequirements,
+// docs/requirements/README.md#expression).
+struct PartEdit {
+  RegenSummary regen;
+  Digest digest;
+  std::optional<std::vector<RequirementChange>> requirements;
+};
+LOBOLE_RESULT(PartEdit, regen, digest, requirements)
+
+// The same for a call that may run on a tab with no part (an assembly, a
+// drawing, a job): `regen` and `digest` are the active part's, absent when
+// there is none.
+struct ProjectEdit {
+  std::optional<RegenSummary> regen;
+  std::optional<Digest> digest;
+  std::optional<std::vector<RequirementChange>> requirements;
+};
+LOBOLE_RESULT(ProjectEdit, regen, digest, requirements)
+
 // --- the envelope: what the dispatcher adds to ANY answer ------------------
 
 // A feature a link's update broke.

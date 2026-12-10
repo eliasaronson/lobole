@@ -14,16 +14,8 @@ namespace remote {
 
 // --- a requirement ----------------------------------------------------------
 
-// A bound as stated (req::BoundToJson): at_most / at_least carry `value`,
-// within `min` and `max`, pass none. A side is a number or the text of an
-// expression over the project's variables.
-struct RequirementBound {
-  std::string kind;
-  std::optional<std::variant<double, std::string>> value;
-  std::optional<std::variant<double, std::string>> min;
-  std::optional<std::variant<double, std::string>> max;
-};
-LOBOLE_RESULT(RequirementBound, kind, value, min, max)
+// RequirementBound and RequirementChange are in CommonResults.h: every
+// mutating answer carries the changes.
 
 // A requirement and where it stands: what add_requirement, set_requirement,
 // list_requirements and check_requirements answer for one. The evidence's
@@ -73,25 +65,6 @@ struct RequirementUnsettled {
   std::string state;
 };
 LOBOLE_RESULT(RequirementUnsettled, id, name, reason, state)
-
-// An expression requirement whose state a call changed: what the dispatcher
-// attaches as `requirements` after the handler
-// (remote::RefreshExpressionRequirements), and set_table lists.
-struct RequirementChange {
-  uint64_t id;
-  std::string name;
-  std::string state;
-  std::optional<double> value;
-  std::optional<std::string> unit;
-  RequirementBound bound;
-  std::optional<double> limit;
-  std::optional<double> limit_min;
-  std::optional<double> limit_max;
-  std::optional<std::string> note;
-  std::optional<std::string> finding;
-};
-LOBOLE_RESULT(RequirementChange, id, name, state, value, unit, bound, limit,
-              limit_min, limit_max, note, finding)
 
 struct RequirementAdded {
   uint64_t id;

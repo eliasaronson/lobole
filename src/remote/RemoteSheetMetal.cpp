@@ -42,7 +42,7 @@ static constexpr MethodDoc SheetMetalMethods[] = {
      "material, gauge, bend_radius_mm, bend_radius_mm_expr, k_factor, "
      "k_factor_expr, relief, relief_width_mm, relief_width_mm_expr, "
      "relief_depth_mm, relief_depth_mm_expr, clear",
-     NeedsPart},
+     NeedsPart, remote::Returns<SetSheetRulesAnswer>()},
     {"get_sheet_metal_rules",
      "The part's sheet-metal rules, each derived field RESOLVED to the number "
      "a flange will use and labelled with where it came from, plus the "
@@ -82,7 +82,7 @@ static constexpr MethodDoc SheetMetalMethods[] = {
      "TEXT entity on a MARK layer and placed inside the blank: thirty flat "
      "blanks arrive at a welding table looking alike, and the one thing that "
      "tells them apart is the name the laser wrote while cutting them.",
-     "body, mark, part, path", NotInBatch},
+     "body, mark, part, path", NotInBatch, remote::Returns<DxfExportAnswer>()},
 };
 
 std::span<const MethodDoc> SheetMetalMethodDocs() { return SheetMetalMethods; }
@@ -202,11 +202,12 @@ bool HandleSheetMetalRpc(ui::AppState& state, Document* doc,
     // The only one here that WRITES, and it writes to the tab you are on.
     Document& active = *doc;
     if (p.value("clear", false)) {
-      const json preDigest = BodyDigestJson(active);
+      const auto preDigest = BodyDigestJson(active);
       state.commands->Execute(
           std::make_unique<SetSheetMetalRulesCommand>(std::nullopt), active);
-      out = {{"rules", nullptr}};
-      AttachRegen(out, &active, preDigest);
+      SetSheetRulesAnswer answer; // rules null: not a sheet part any more
+      SetRegen(answer, active, preDigest);
+      out = remote::Answer(answer);
       return true;
     }
     // Start from what is already set, so changing only the relief style does
@@ -251,11 +252,13 @@ bool HandleSheetMetalRpc(ui::AppState& state, Document* doc,
     if (const std::string bad = sheet::Validate(r); !bad.empty())
       throw std::runtime_error(bad);
 
-    const json preDigest = BodyDigestJson(active);
+    const auto preDigest = BodyDigestJson(active);
     state.commands->Execute(std::make_unique<SetSheetMetalRulesCommand>(r),
                             active);
-    out = {{"rules", Answer(RulesWithExprsOf(*active.SheetMetal()))}};
-    AttachRegen(out, &active, preDigest);
+    SetSheetRulesAnswer answer;
+    answer.rules = RulesWithExprsOf(*active.SheetMetal());
+    SetRegen(answer, active, preDigest);
+    out = remote::Answer(answer);
     return true;
   }
 
@@ -283,9 +286,8 @@ bool HandleSheetMetalRpc(ui::AppState& state, Document* doc,
           dxf::WriteFlatPattern(drawing, p.at("path").get<std::string>());
       if (!why.empty())
         throw std::runtime_error(why);
-      out = {{"path", p.at("path")},
-             {"bend_lines", static_cast<int>(target.bends.size())},
-             {"mark", drawing.mark}};
+      out = remote::Answer(DxfExportAnswer{p.at("path").get<std::string>(),
+                                           target.bends.size(), drawing.mark});
       return true;
     }
 

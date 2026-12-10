@@ -1,5 +1,5 @@
 {
- "string_rows": 258,
+ "string_rows": 256,
  "struct_rows": [
   "accept_candidates",
   "add_assertion",
@@ -40,6 +40,7 @@
   "debug_crash",
   "design_sweep",
   "design_sweep_result",
+  "export_dxf",
   "export_route_cut_list",
   "export_stl",
   "export_study_inp",
@@ -121,6 +122,7 @@
   "set_route",
   "set_route_wires",
   "set_scan_deviation",
+  "set_sheet_metal_rules",
   "set_table",
   "set_weld_note",
   "sketch_candidates",

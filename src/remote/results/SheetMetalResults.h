@@ -144,4 +144,22 @@ struct SheetBendsAnswer {
 };
 LOBOLE_RESULT(SheetBendsAnswer, bends, count, rules)
 
+// --- set_sheet_metal_rules ---------------------------------------------------
+
+// The rules as set, null once cleared, and the regeneration they caused.
+struct SetSheetRulesAnswer : PartEdit {
+  remote::Nullable<SheetRulesWithExprs> rules;
+};
+LOBOLE_RESULT_EXTENDS(SetSheetRulesAnswer, PartEdit, rules)
+
+// --- export_dxf ------------------------------------------------------------
+
+// The file written, its bend lines and the mark it etches.
+struct DxfExportAnswer {
+  std::string path;
+  size_t bend_lines;
+  std::string mark;
+};
+LOBOLE_RESULT(DxfExportAnswer, path, bend_lines, mark)
+
 } // namespace remote
