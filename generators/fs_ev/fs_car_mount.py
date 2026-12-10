@@ -247,16 +247,21 @@ def mount_accumulator(d, T, fr):
             continue
         lf = T[k]
         for x, y in seg_pts:
-            w = M.Tree.world(lf, (x, y, -grip))
-            M.bolt(d, w, (0, 0, -1.0), "M5", grip, std="iso7380",
-                   nut=False, length=12.0)
-            holes_floor.append(w)
+            holes_floor.append(M.Tree.world(lf, (x, y, -grip)))
+    # the holes first (a bolt is fitted to the hole it finds); the
+    # heat-set inserts drawn as a hole at the screw's diameter (a tapped
+    # Hole from under the holder cut nothing of its bottom cap: the screws
+    # read 1.7 mm3 in it)
     for part in (A.PARTS["segment24"], A.PARTS["segment23"]):
         M.drill(d, part, [((x, y, 0.0), (0, 0, 1.0), 5.0, -0.5, 9.0)
                           for x, y in seg_pts], "insert (M5)")
     for part in (A.PARTS["floor"], A.PARTS["liners"]):
         M.drill(d, part, [(w, (0, 0, 1.0), M.clearance_d("M5"), -1.0,
                            grip + 1.0) for w in holes_floor], "M5 hole")
+    d.call("set_active_part", part="Accumulator")
+    for w in holes_floor:
+        M.bolt(d, w, (0, 0, -1.0), "M5", grip, std="iso7380",
+               nut=False, length=12.0)
     rows.append({"what": "segments on the floor", "screws": len(holes_floor),
                  "size": "ISO 7380 M5x12 into heat-set inserts"})
     # the lid: ten M5x8 button heads through its flange into rivnuts
@@ -268,16 +273,19 @@ def mount_accumulator(d, T, fr):
     for y in (-100.0, 100.0):
         lid_pts.append(((A.X0, y, zs), (-1.0, 0, 0)))
         lid_pts.append(((A.X1, y, zs), (1.0, 0, 0)))
-    d.call("set_active_part", part="Accumulator")
-    for h, o in lid_pts:
-        M.bolt(d, h, o, "M5", 0.0, std="iso7380", nut=False, length=8.0)
     lid_holes = [(h, o, M.clearance_d("M5"), -A.LID_T - 0.5, 0.5)
                  for h, o in lid_pts]
+    # (the rivnuts drawn as a hole at the screw's diameter: the wall is
+    # thinner than an M5's engagement and the rivnut's barrel is not
+    # modelled, so no tapped hole stands for it)
     wall_holes = [(h, o, 5.0, -8.5, -A.LID_T - A.LID_GAP + 0.5)
                   for h, o in lid_pts]
     M.drill(d, A.PARTS["lid"], lid_holes, "M5 hole")
     for part in (A.PARTS["u"], A.PARTS["side"]):
         M.drill(d, part, wall_holes, "rivnut (M5)")
+    d.call("set_active_part", part="Accumulator")
+    for h, o in lid_pts:
+        M.bolt(d, h, o, "M5", 0.0, std="iso7380", nut=False, length=8.0)
     rows.append({"what": "lid", "screws": len(lid_pts),
                  "size": "ISO 7380 M5x8 into rivnuts"})
     # the bay's items (fs_accumulator.electrical_items), each its own
@@ -286,11 +294,13 @@ def mount_accumulator(d, T, fr):
     # a stack to a nut under the lower one, the connectors on screws from
     # inside the bay through the left wall into them
     # (a threaded hole drawn at the screw's own diameter, as round 3's
-    # rivnuts: a smaller one reads as a clash with the screw)
-    tap = {"M4": 4.0, "M5": 5.0}
+    # rivnuts: a smaller one reads as a clash with the screw). Every hole
+    # first, then the screws: a bolt is fitted to the hole it finds.
+    tap_d = {"M4": 4.0, "M5": 5.0}
     y_in = A.W_IN / 2.0
     n_items = {}
     floor_threads = []
+    screws = []                 # (head, out, size, grip, kw)
     for it in A.electrical_items():
         hold = it["hold"]
         if hold[0] == "floor":
@@ -303,15 +313,16 @@ def mount_accumulator(d, T, fr):
                 part_holes.append(((x, y, A.Z_FLOOR), (0, 0, 1.0),
                                    M.clearance_d(size), -0.5, grip + 0.5))
                 for a in it["at"]:
-                    d.call("set_active_part", part="Accumulator")
-                    M.bolt(d, (x + a[0], y + a[1], ztop), (0, 0, 1.0), size,
-                           grip, std="iso7380", nut=False,
-                           length=M.screw_length(grip, size, nut=False,
-                                                 tapped=A.FLOOR_T + 1.0),
-                           name=f"{it['part']} screw")
+                    screws.append(((x + a[0], y + a[1], ztop), (0, 0, 1.0),
+                                   size, grip, dict(
+                                       std="iso7380", nut=False,
+                                       length=M.screw_length(
+                                           grip, size, nut=False,
+                                           tapped=A.FLOOR_T + 1.0),
+                                       name=f"{it['part']} screw")))
                     floor_threads.append(((x + a[0], y + a[1], A.Z0),
-                                          (0, 0, 1.0), tap[size], -0.5,
-                                          A.FLOOR_T + 0.5))
+                                          (0, 0, 1.0), -0.5,
+                                          A.FLOOR_T + 0.5, size))
             M.drill(d, it["part"], part_holes, "foot screw hole")
         elif hold[0] == "lid":
             size = hold[1]
@@ -321,10 +332,10 @@ def mount_accumulator(d, T, fr):
             for x, y in hold[2]:
                 for dy in sorted({a[1] for a in it["at"]}):
                     pts.append((x, y + dy))
-            d.call("set_active_part", part="Accumulator")
             for x, y in pts:
-                M.bolt(d, (x, y, A.Z_TOP), (0, 0, 1.0), size, grip,
-                       std="iso4762", length=85.0, name="TSAC fan screw")
+                screws.append(((x, y, A.Z_TOP), (0, 0, 1.0), size, grip,
+                               dict(std="iso4762", length=85.0,
+                                    name="TSAC fan screw")))
             M.drill(d, A.PARTS["lid"], [((x, y, A.Z_TOP), (0, 0, 1.0),
                                          4.5, -A.LID_T - 1.0, 1.0)
                                         for x, y in pts], "fan screw hole")
@@ -333,22 +344,26 @@ def mount_accumulator(d, T, fr):
                     "corner hole")
         elif hold[0] == "wall":
             size = hold[1]
-            d.call("set_active_part", part="Accumulator")
             L = {"M4": 10.0, "M5": 12.0}[size]
             for x, z in hold[2]:
-                M.bolt(d, (x, y_in, z), (0, -1.0, 0), size, 0.0,
-                       std="iso7380", nut=False, length=L,
-                       name=f"{it['part']} screw")
+                screws.append(((x, y_in, z), (0, -1.0, 0), size, 0.0,
+                               dict(std="iso7380", nut=False, length=L,
+                                    name=f"{it['part']} screw")))
             M.drill(d, A.PARTS["side"], [((x, y_in, z), (0, 1.0, 0),
                                           M.clearance_d(size), -0.5,
                                           A.WALL_T + 0.5)
                                          for x, z in hold[2]],
                     f"{it['part']} screw hole")
-            M.drill(d, it["part"], [((x, y_in, z), (0, 1.0, 0), tap[size],
-                                     A.WALL_T - 0.5, L + 0.5)
+            M.drill(d, it["part"], [((x, y_in, z), (0, 1.0, 0),
+                                     tap_d[size], A.WALL_T - 0.5, L + 0.5)
                                     for x, z in hold[2]], "thread")
         n_items[it["part"]] = len(it["at"])
-    M.drill(d, A.PARTS["floor"], floor_threads, "rivnut")
+    M.drill(d, A.PARTS["floor"], [(c, ax, tap_d[sz], a, b)
+                                  for c, ax, a, b, sz in floor_threads],
+            "rivnut")
+    d.call("set_active_part", part="Accumulator")
+    for head, o, size, grip, kw in screws:
+        M.bolt(d, head, o, size, grip, **kw)
     rows.append({"what": "the bay's items, one part each", "items":
                  n_items, "floor_screws": len(floor_threads)})
     # the joints last: a hole cut through a face renames it, and a joint
@@ -533,22 +548,8 @@ def mount_cockpit(d, T, fr):
     import fs_safety as SF
     for nm, xs, ys, zs in SF.seat_cuts(g):
         _cut_box(d, "Seat", nm, xs, ys, zs)
-    # bolts, in the cockpit's assembly
-    d.call("set_active_part", part="Cockpit (car)")
-    for (x, y), t in zip(pedal_bolts, pedal_grip):
-        M.bolt(d, (x, y, z_top + C.TRAY_T), (0, 0, 1.0), "M6",
-               C.TRAY_T + t)
+    # the holes first: a bolt is fitted to the hole it finds
     pad = C.BRACE_PAD[2]                # the front ones through the pads
-    for x, y in front_bolts:
-        M.bolt(d, (x, y, z_top + C.TRAY_T + pad), (0, 0, 1.0), "M6",
-               C.TRAY_T + pad + 4.0)
-    for x, y in rack_bolts:
-        M.bolt(d, (x, y, zr + C.RACK_STRIP_T), (0, 0, 1.0), "M6",
-               C.RACK_STRIP_T + 4.0)
-    for x, y in seat_bolts:
-        M.bolt(d, (x, y, se["lowest_z"] + S_SEAT_T()), (0, 0, 1.0), "M6",
-               S_SEAT_T() + 4.0, std="iso7380",
-               length=M.screw_length(S_SEAT_T() + 4.0, "M6"))
     M.drill(d, "Pedal box", [((x, y, z_top), (0, 0, 1.0),
                               M.clearance_d("M6"), -1.0, C.TRAY_T + 1.0)
                              for x, y in pedal_bolts]
@@ -567,6 +568,21 @@ def mount_cockpit(d, T, fr):
                                  M.clearance_d("M6"), -1.0,
                                  b["z"][1] - b["z"][0] + 1.0)],
                 b["name"] + " hole")
+    # bolts, in the cockpit's assembly
+    d.call("set_active_part", part="Cockpit (car)")
+    for (x, y), t in zip(pedal_bolts, pedal_grip):
+        M.bolt(d, (x, y, z_top + C.TRAY_T), (0, 0, 1.0), "M6",
+               C.TRAY_T + t)
+    for x, y in front_bolts:
+        M.bolt(d, (x, y, z_top + C.TRAY_T + pad), (0, 0, 1.0), "M6",
+               C.TRAY_T + pad + 4.0)
+    for x, y in rack_bolts:
+        M.bolt(d, (x, y, zr + C.RACK_STRIP_T), (0, 0, 1.0), "M6",
+               C.RACK_STRIP_T + 4.0)
+    for x, y in seat_bolts:
+        M.bolt(d, (x, y, se["lowest_z"] + S_SEAT_T()), (0, 0, 1.0), "M6",
+               S_SEAT_T() + 4.0, std="iso7380",
+               length=M.screw_length(S_SEAT_T() + 4.0, "M6"))
     # weld them (each body on its tube)
     T2 = M.Tree(d, "Car")
     d.call("set_active_part", part=FRAME_TABS)
@@ -587,8 +603,9 @@ def mount_cockpit(d, T, fr):
     # its APPS sensors sit on that axis)
     for nm, yc, w in (("brake", C.BRAKE_Y, C.PEDAL_W),):
         half = C.PEDAL_W / 2 + 2.0 + 3.0 + 3.0       # the clevis' outer face
-        M.drill(d, "Pedal box", [((piv[0], yc, piv[1]), (0, 1.0, 0), 12.5,
-                                  -half - 1.0, half + 1.0)],
+        M.drill(d, "Pedal box", [((piv[0], yc, piv[1]), (0, 1.0, 0),
+                                  M.clearance_d("M12"), -half - 1.0,
+                                  half + 1.0)],
                 f"{nm} pivot hole")
         d.call("set_active_part", part="Cockpit (car)")
         M.bolt(d, (piv[0], yc + half, piv[1]), (0, 1.0, 0), "M12",
@@ -612,13 +629,15 @@ def mount_cockpit(d, T, fr):
             dy = -k * out_y * sp * math.sin(math.radians(30.0))
             dz = k * sp * math.cos(math.radians(30.0))
             head = (pd["mc_flange_x"] + fl[2], yc + dy, zb + dz)
-            M.bolt(d, head, (1.0, 0, 0), "M8", fl[2] + (bx[1] - bx[0]))
             mc_holes.append((head, (1.0, 0, 0), 9.0,
                              -fl[2] - (bx[1] - bx[0]) - 1.0, 1.0))
     M.drill(d, "Pedal box", bores + [h for h in mc_holes], "MC holes")
     # the cylinder part is the first one (y = mc_ys[0]); the second is its
     # mirror image (fs_controls.second_placement), its holes with it
     M.drill(d, C.MC_PART, mc_holes[:2], "flange bolt hole")
+    d.call("set_active_part", part="Cockpit (car)")
+    for head, *_ in mc_holes:
+        M.bolt(d, head, (1.0, 0, 0), "M8", fl[2] + (bx[1] - bx[0]))
     rows.append({"what": "pedals", "pivot": "M12", "mc": "4 x M8"})
     # joints
     T3 = M.Tree(d, "Car")
