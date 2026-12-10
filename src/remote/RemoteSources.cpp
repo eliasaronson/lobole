@@ -42,7 +42,7 @@ static constexpr MethodDoc SourcesMethods[] = {
      "(name, stable id or slot index) sets it on any part, else the active "
      "one.",
      "catalogue_mass_g, part, part_number, process, source, url, vendor",
-     NoFlags},
+     NoFlags, remote::Returns<PartSourceAnswer>()},
     {"get_part_source",
      "Where a part comes from (`part`: name, stable id or slot index; else "
      "the active part): `source` as declared (null when unsourced), "
@@ -69,10 +69,7 @@ static constexpr MethodDoc SourcesMethods[] = {
      "listed not_checked, never passed. `ok` only when every row passes; "
      "`failing` names the rows that do not. The `sourced` requirement "
      "reads this.",
-     "assembly", NoFlags,
-     "ok, assembly, rows[]{row, part, quantity, source, standard, vendor, "
-     "part_number, process, output, ok, why, suggest, checks}, "
-     "by_source{bought, made, unsourced}, failing"},
+     "assembly", NoFlags, remote::Returns<SourcesCheck>()},
 };
 
 std::span<const MethodDoc> SourcesMethodDocs() { return SourcesMethods; }
@@ -235,7 +232,7 @@ bool HandleSourcesRpc(ui::AppState& state, Document* doc, const std::string& m,
     if (!(part.PartSource() == next))
       CommandsOf(state, part)
           .Execute(std::make_unique<SetPartSourceCommand>(next), part);
-    out = Answer(Describe(state, part));
+    out = remote::Answer(Describe(state, part));
     return true;
   }
   if (m == "get_part_source") {
@@ -272,39 +269,32 @@ bool HandleSourcesRpc(ui::AppState& state, Document* doc, const std::string& m,
                                flat.error());
     const ui::BomTable bom = ui::ComputeBomOf(state, *flat);
     const ui::SourcesReport report = ui::CheckSources(state, bom);
-    json rows = json::array(), failing = json::array();
+    SourcesCheck answer;
+    answer.ok = report.ok;
+    answer.assembly = name;
     for (const ui::SourceRowCheck& r : report.rows) {
-      json checks = json::array();
+      SourceCheckRow& row = answer.rows.emplace_back();
+      row.row = r.row;
+      row.part = r.part;
+      row.quantity = r.quantity;
+      row.source = r.source;
+      row.standard = r.standard;
+      row.vendor = r.vendor;
+      row.part_number = r.partNumber;
+      row.process = r.process;
+      row.output = r.output;
+      row.ok = r.ok;
       for (const ui::SourceCheckItem& c : r.checks)
-        checks.push_back(
-            {{"what", c.what}, {"state", c.state}, {"why", c.why}});
-      json row = {{"row", r.row},
-                  {"part", r.part},
-                  {"quantity", r.quantity},
-                  {"source", r.source},
-                  {"standard", r.standard},
-                  {"vendor", r.vendor},
-                  {"part_number", r.partNumber},
-                  {"process", r.process},
-                  {"output", r.output},
-                  {"ok", r.ok},
-                  {"checks", checks}};
+        row.checks.push_back({c.what, c.state, c.why});
       if (!r.why.empty())
-        row["why"] = r.why;
+        row.why = r.why;
       if (!r.suggest.empty())
-        row["suggest"] = r.suggest;
+        row.suggest = r.suggest;
       if (!r.ok)
-        failing.push_back(r.part);
-      rows.push_back(std::move(row));
+        answer.failing.push_back(r.part);
     }
-    out = {{"ok", report.ok},
-           {"assembly", name},
-           {"rows", rows},
-           {"by_source",
-            {{"bought", report.bought},
-             {"made", report.made},
-             {"unsourced", report.unsourced}}},
-           {"failing", failing}};
+    answer.by_source = {report.bought, report.made, report.unsourced};
+    out = remote::Answer(answer);
     return true;
   }
   return false;

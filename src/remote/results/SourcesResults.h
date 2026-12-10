@@ -35,4 +35,49 @@ struct PartSourceAnswer {
 LOBOLE_RESULT(PartSourceAnswer, part, source, effective, designation, output,
               missing)
 
+// --- check_sources -----------------------------------------------------------
+
+// One thing checked about a row.
+struct SourceCheckItem {
+  std::string what;
+  std::string state;
+  std::string why;
+};
+LOBOLE_RESULT(SourceCheckItem, what, state, why)
+
+// One BOM row: its source, what makes it, and whether that was found.
+struct SourceCheckRow {
+  size_t row;
+  std::string part;
+  int quantity;
+  std::string source;
+  bool standard;
+  std::string vendor;
+  std::string part_number;
+  std::string process;
+  std::string output;
+  bool ok;
+  std::optional<std::string> why;
+  std::optional<std::string> suggest;
+  std::vector<SourceCheckItem> checks;
+};
+LOBOLE_RESULT(SourceCheckRow, row, part, quantity, source, standard, vendor,
+              part_number, process, output, ok, why, suggest, checks)
+
+struct SourceCounts {
+  int bought;
+  int made;
+  int unsourced;
+};
+LOBOLE_RESULT(SourceCounts, bought, made, unsourced)
+
+struct SourcesCheck {
+  bool ok;
+  std::string assembly;
+  std::vector<SourceCheckRow> rows;
+  SourceCounts by_source;
+  std::vector<std::string> failing;
+};
+LOBOLE_RESULT(SourcesCheck, ok, assembly, rows, by_source, failing)
+
 } // namespace remote

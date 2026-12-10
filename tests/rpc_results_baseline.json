@@ -1,5 +1,5 @@
 {
- "string_rows": 248,
+ "string_rows": 246,
  "struct_rows": [
   "accept_candidates",
   "add_assertion",
@@ -31,6 +31,7 @@
   "check_seat",
   "check_sheet_metal",
   "check_sim_geometry",
+  "check_sources",
   "check_study",
   "check_topology",
   "compare_scan",
@@ -123,6 +124,7 @@
   "set_hand_names",
   "set_job_fixture",
   "set_job_part",
+  "set_part_source",
   "set_print_process",
   "set_requirement",
   "set_route",
