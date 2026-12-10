@@ -217,7 +217,7 @@ place of the holes: the mating part's side of the joint. `sketch_id`,
   are the source's turned back again. A cycle is refused
   (`derived::WouldCycle` counts a pattern link as an edge), and the file
   loads and regenerates with the source absent (golden
-  `vNEXT-hole-pattern-copy`).
+  `v271-hole-pattern-copy`).
 - The source's active configuration is the one taken.
 
 **Made from where the parts stand, once.** During an in-context edit
@@ -646,4 +646,4 @@ joint refused with the gap, disk), the GUI cases
 `pattern/copy_from_a_neighbour_lands_under_it` and `defaults/hole_pattern`,
 `tests/test_drawing.cpp` (hole callouts), goldens `v36-thread-rib` and
 `v71-hole-fit`, `v140-modeled-thread`, `v149-hole-point`,
-`v270-hole-pattern` and `vNEXT-hole-pattern-copy`.
+`v270-hole-pattern` and `v271-hole-pattern-copy`.

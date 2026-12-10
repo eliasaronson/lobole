@@ -1247,9 +1247,9 @@
       "source": "tests/golden/v270-hole-pattern.json"
     },
     {
-      "design": "golden/vNEXT-hole-pattern-copy",
+      "design": "golden/v271-hole-pattern-copy",
       "kind": "golden",
-      "source": "tests/golden/vNEXT-hole-pattern-copy.json"
+      "source": "tests/golden/v271-hole-pattern-copy.json"
     },
     {
       "design": "golden/v194-edge-names-by-geometry",

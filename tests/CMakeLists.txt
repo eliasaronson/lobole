@@ -1030,7 +1030,7 @@ add_test(NAME derived_smoke
                  $<TARGET_FILE:designer>)
 set_tests_properties(derived_smoke PROPERTIES TIMEOUT 120)
 
-# A copy of another part's hole pattern (vNEXT) over the RPC: refusals, a
+# A copy of another part's hole pattern (v271) over the RPC: refusals, a
 # moved hole taken at the next gate (links_updated), the source's origin no
 # change, stale with follow off, derive_pattern in context, disk.
 add_test(NAME pattern_copy_smoke

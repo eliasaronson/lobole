@@ -2150,7 +2150,7 @@ json FeatureToJson(const Feature& feature) {
     WriteVec2Exprs(j, "origin_mm", hp->originExpr);
     WriteExpr(j, "rotation_deg", hp->rotationDeg);
     if (hp->copy) {
-      // vNEXT: a copy of another part's pattern. Its holes and thread are
+      // v271: a copy of another part's pattern. Its holes and thread are
       // the snapshot, in the SOURCE's joint frame
       // (docs/modeling/holes-and-threads.md#a-copy-from-another-part).
       j["source"] = {{"part", hp->sourcePart}, {"pattern", hp->sourcePattern}};
@@ -2990,7 +2990,7 @@ static constexpr FeatureTypeInfo kFeatureTypes[] = {
      "are refused. A Hole with `pattern` drills it; get_state's row gives "
      "`holes` [{id, position, axis}] in part coordinates (axis = the joint "
      "frame's Z) and `joint_frame`. A Pattern or Mirror of it is refused. "
-     "A COPY of another part's pattern (vNEXT) gives source {part, pattern} "
+     "A COPY of another part's pattern (v271) gives source {part, pattern} "
      "in place of the holes and thread (refused beside them): its own "
      "anchor, origin_mm and rotation_deg (both REQUIRED on a face), facing "
      "'opposed' (two faces touching; a face anchor is always this) | 'same' "
@@ -5070,7 +5070,7 @@ std::unique_ptr<Feature> FeatureFromJson(const json& j) {
     }
     hp->originExpr = ReadVec2Exprs(j, "origin_mm");
     ReadExpr(j, "rotation_deg", hp->rotationDeg);
-    // vNEXT: a copy of another part's pattern
+    // v271: a copy of another part's pattern
     // (docs/modeling/holes-and-threads.md#a-copy-from-another-part).
     if (!j.contains("source")) {
       for (const char* k : {"source_name", "facing", "follow", "snapshot"})

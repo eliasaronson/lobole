@@ -330,7 +330,7 @@ TEST_CASE("A pattern copy regenerates with its source absent and round-trips",
   CHECK(DocumentIO::FeatureToJson(*DocumentIO::FeatureFromJson(cj)) == cj);
 
   // The panel alone, read back from its own file: no tab anywhere. Written
-  // as the golden vNEXT-hole-pattern-copy with LOBOLE_WRITE_GOLDEN set.
+  // as the golden v271-hole-pattern-copy with LOBOLE_WRITE_GOLDEN set.
   const char* out = std::getenv("LOBOLE_WRITE_GOLDEN");
   const fs::path path =
       out ? fs::path(out) : fs::temp_directory_path() / "pattern-copy.json";
