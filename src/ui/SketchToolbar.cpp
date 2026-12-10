@@ -367,13 +367,13 @@ namespace {
 // tool's own.
 void DrawPatternCopyChoice(AppState& state) {
   const std::vector<PatternSource> sources = PatternSourceCandidates(state);
+  // Nothing to copy, nothing said: the window stays the layout tool's.
+  if (sources.empty())
+    return;
   const bool inContext = state.inContext.assemblySlotId != 0;
   ImGui::Separator();
   ImGui::TextDisabled(inContext ? "Or copy a neighbour's pattern:"
                                 : "Or copy another part's pattern:");
-  if (sources.empty())
-    ImGui::TextDisabled(inContext ? "(no neighbour has a hole pattern)"
-                                  : "(no other part has a hole pattern)");
   AppState::PatternCopyChoice& choice = state.patternCopy;
   for (const PatternSource& c : sources) {
     const std::string label =
