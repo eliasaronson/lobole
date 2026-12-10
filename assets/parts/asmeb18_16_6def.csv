@@ -1,0 +1,28 @@
+# Typed from ASME B18.16.6-2017, "Prevailing-Torque Locknuts (Inch Series)",
+# nylon-insert hex locknuts: Type NM (machine-screw sizes #2 to #12,
+# Table 7) and Type NE (fractional sizes 1/4 to 1 in., Table 3). Column
+# names follow iso7040def.csv: s_max and s_min are width across flats, h_max
+# and h_min total height including the nylon collar, and m_min minimum
+# wrenching (hex) height. Keyed as the ASME B18.3 screws are, by the UNC
+# thread a supplier writes ("1/4-20"); the UNF nut of a size is the same
+# nut, and is not keyed until an inch UNF screw is.
+# See docs/parts/README.md#inch-joints.
+# units: inch
+"ASMEB18.16.6def"
+"Size","s_max","s_min","h_max","h_min","m_min"
+"#2-56",0.251,0.243,0.153,0.133,0.081
+"#4-40",0.251,0.243,0.153,0.133,0.081
+"#6-32",0.313,0.305,0.188,0.168,0.103
+"#8-32",0.345,0.336,0.239,0.219,0.140
+"#10-24",0.376,0.367,0.249,0.229,0.140
+"#12-24",0.439,0.430,0.328,0.298,0.225
+"1/4-20",0.439,0.430,0.328,0.298,0.225
+"5/16-18",0.502,0.489,0.359,0.329,0.250
+"3/8-16",0.564,0.551,0.468,0.438,0.335
+"7/16-14",0.627,0.616,0.468,0.438,0.324
+"1/2-13",0.752,0.736,0.609,0.579,0.464
+"9/16-12",0.877,0.861,0.656,0.626,0.469
+"5/8-11",0.940,0.922,0.765,0.735,0.593
+"3/4-10",1.064,1.052,0.890,0.860,0.742
+"7/8-9",1.252,1.239,0.999,0.969,0.790
+"1-8",1.440,1.427,1.078,1.016,0.825

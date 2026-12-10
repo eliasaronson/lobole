@@ -54,6 +54,12 @@ const std::vector<Profile>& Table() {
       {"iso7042", "iso7042def", "ISO 7042",
        "prevailing torque hex nut (all-metal)", Kind::Nut, Head::None,
        Drive::None, "", false},
+      // Inch prevailing-torque nylon-insert lock nut (ASME B18.16.6 Type NM
+      // #2-#12, Type NE 1/4-1 in.), typed in assets/parts/asmeb18_16_6def.csv
+      // using the same h_max/s_max columns as ISO 7040.
+      {"asme_b18_16_6", "asmeb18_16_6def", "ASME B18.16.6",
+       "prevailing torque hex nut (nylon insert), inch (UNC)", Kind::Nut,
+       Head::None, Drive::None, "", false, true},
       {"iso7089", "iso7089def", "ISO 7089", "plain washer", Kind::Washer,
        Head::None, Drive::None, "", false},
   };

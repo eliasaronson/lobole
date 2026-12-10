@@ -345,8 +345,9 @@ TEST_CASE("parts: the shipped tables all load", "[parts]") {
   for (const char* standard :
        {"iso4762def", "iso4032def", "iso7089def", "iso888length", "iso4757def",
         "iso10664def", "iso14579def", "iso4017head", "iso10642def",
-        "iso7380def", "asmeb18_3def", "iso7040def", "iso7042def",
-        "clearance_hole_sizes", "tap_hole_sizes"}) {
+        "iso7380def", "asmeb18_3def", "asmeb18_2_2def", "asmeb18_16_6def",
+        "iso7040def", "iso7042def", "clearance_hole_sizes",
+        "clearance_hole_sizes_inch", "tap_hole_sizes"}) {
     INFO(standard << ": " << error);
     CHECK(parts::Load(standard, &error) != nullptr);
   }
@@ -365,8 +366,9 @@ TEST_CASE("parts: the build stages the tables where the app looks", "[parts]") {
   for (const char* standard :
        {"iso4762def", "iso4032def", "iso7089def", "iso888length", "iso4757def",
         "iso10664def", "iso14579def", "iso4017head", "iso10642def",
-        "iso7380def", "asmeb18_3def", "iso7040def", "iso7042def",
-        "clearance_hole_sizes", "tap_hole_sizes"}) {
+        "iso7380def", "asmeb18_3def", "asmeb18_2_2def", "asmeb18_16_6def",
+        "iso7040def", "iso7042def", "clearance_hole_sizes",
+        "clearance_hole_sizes_inch", "tap_hole_sizes"}) {
     INFO(standard);
     CHECK(fs::exists(staged / (std::string(standard) + ".csv")));
   }
@@ -1250,4 +1252,179 @@ TEST_CASE("parts: a 1/4-20 cap screw measures Table 1 and says its inches",
   CHECK(InchLength(0.5) == "1/2");
   CHECK(InchLength(2.0) == "2");
   CHECK(InchLength(0.3) == "0.300");
+}
+
+// --- ASME B18.16.6: inch prevailing-torque nylon-insert hex lock nuts --------
+
+TEST_CASE("parts: ASME B18.16.6 inch lock nut profile and dimensions",
+          "[parts]") {
+  const SourceTables tables;
+  const parts::Profile* byName = parts::ProfileFor("asme_b18_16_6");
+  const parts::Profile* byStem = parts::ProfileFor("asmeb18_16_6def");
+  REQUIRE(byName != nullptr);
+  REQUIRE(byStem == byName);
+  CHECK(byName->name == "asme_b18_16_6");
+  CHECK(byName->stem == "asmeb18_16_6def");
+  CHECK(byName->designation == "ASME B18.16.6");
+  CHECK(byName->kind == parts::Kind::Nut);
+  CHECK(byName->head == parts::Head::None);
+  CHECK(byName->drive == parts::Drive::None);
+  CHECK(byName->inch);
+
+  // Every UNC screw size in ASME B18.3 (including #4-40 through #10-24, where
+  // plain B18.2.2 has no entry) has a matching nylon-insert lock nut.
+  std::string error;
+  const parts::TableFile* screws = parts::Load("asmeb18_3def", &error);
+  INFO(error);
+  REQUIRE(screws != nullptr);
+  for (const std::string& screwSize : screws->tables.front().order) {
+    INFO("screwSize=" << screwSize);
+    CHECK(parts::Dimensions("asme_b18_16_6", screwSize, &error).has_value());
+  }
+
+  // Spot-check Type NM (#4-40, #10-24) and Type NE (1/4-20, 3/8-16, 7/16-14,
+  // 1-8) in mm against ASME B18.16.6 Tables 7 and 3 (inches * 25.4).
+  struct Expected {
+    const char* size;
+    double sMax, sMin, hMax, hMin, mMin;
+  };
+  for (const Expected& e : {
+           Expected{"#4-40", 0.251, 0.243, 0.153, 0.133, 0.081},
+           Expected{"#10-24", 0.376, 0.367, 0.249, 0.229, 0.140},
+           Expected{"1/4-20", 0.439, 0.430, 0.328, 0.298, 0.225},
+           Expected{"3/8-16", 0.564, 0.551, 0.468, 0.438, 0.335},
+           Expected{"7/16-14", 0.627, 0.616, 0.468, 0.438, 0.324},
+           Expected{"1-8", 1.440, 1.427, 1.078, 1.016, 0.825},
+       }) {
+    INFO(e.size);
+    const auto dims = parts::Dimensions("asme_b18_16_6", e.size, &error);
+    INFO(error);
+    REQUIRE(dims.has_value());
+    CHECK_THAT(dims->at("s_max"), WithinAbs(e.sMax * 25.4, 1e-9));
+    CHECK_THAT(dims->at("s_min"), WithinAbs(e.sMin * 25.4, 1e-9));
+    CHECK_THAT(dims->at("h_max"), WithinAbs(e.hMax * 25.4, 1e-9));
+    CHECK_THAT(dims->at("h_min"), WithinAbs(e.hMin * 25.4, 1e-9));
+    CHECK_THAT(dims->at("m_min"), WithinAbs(e.mMin * 25.4, 1e-9));
+  }
+
+  // Unstocked sizes and non-zero lengths are refused, naming what is stocked.
+  CHECK_FALSE(parts::Dimensions("asme_b18_16_6", "1/4-28", &error).has_value());
+  CHECK_THAT(error, ContainsSubstring("does not stock 1/4-28"));
+  CHECK_THAT(error, ContainsSubstring("#2-56"));
+  CHECK_THAT(error, ContainsSubstring("1-8"));
+
+  Document withLen;
+  withLen.AddFeature(
+      std::make_unique<FastenerFeature>("Nut", "asme_b18_16_6", "1/4-20", 10));
+  CHECK(withLen.GetBodies().empty());
+  CHECK_THAT(withLen.GetFeature(0)->GetError(),
+             ContainsSubstring("has no length"));
+}
+
+TEST_CASE(
+    "parts: every ASME B18.16.6 lock nut builds in mm and is taller than plain",
+    "[parts]") {
+  const SourceTables tables;
+  std::string error;
+  const parts::TableFile* lockFile = parts::Load("asmeb18_16_6def", &error);
+  INFO(error);
+  REQUIRE(lockFile != nullptr);
+  const parts::TableFile* plainFile = parts::Load("asmeb18_2_2def", &error);
+  INFO(error);
+  REQUIRE(plainFile != nullptr);
+
+  const std::vector<std::string>& sizes = lockFile->tables.front().order;
+  REQUIRE(sizes.size() == 16);
+  size_t plainMatched = 0;
+
+  for (const std::string& size : sizes) {
+    CAPTURE(size);
+    const auto dims = parts::Dimensions("asme_b18_16_6", size, &error);
+    INFO(error);
+    REQUIRE(dims.has_value());
+    const std::optional<double> nominal = parts::NominalDiameter(size);
+    REQUIRE(nominal.has_value());
+    CHECK(parts::InchNominal(size).has_value());
+
+    const double sMax = dims->at("s_max");
+    const double sMin = dims->at("s_min");
+    const double hMax = dims->at("h_max");
+    const double hMin = dims->at("h_min");
+    const double mMin = dims->at("m_min");
+    CHECK(sMax > sMin);
+    CHECK(sMin > *nominal);
+    CHECK(hMax > hMin);
+    CHECK(hMin > mMin);
+    CHECK(mMin > 0.0);
+
+    Document doc;
+    doc.AddFeature(std::make_unique<FastenerFeature>("LockNut", "asme_b18_16_6",
+                                                     size, 0.0));
+    REQUIRE(doc.GetBodies().size() == 1);
+    const Body& body = doc.GetBodies()[0];
+    REQUIRE(body.shape.IsValid());
+    CHECK(body.material == "steel");
+    CHECK(body.threadRegions.empty());
+
+    const auto* feat = dynamic_cast<const FastenerFeature*>(doc.GetFeature(0));
+    REQUIRE(feat != nullptr);
+    CHECK(feat->Designation() == "ASME B18.16.6 " + size);
+    const auto bearing = BearingOf(*feat);
+    REQUIRE(bearing.has_value());
+    CHECK_THAT(bearing->radius, WithinAbs(sMax * 0.5, 1e-9));
+
+    glm::dvec3 lo(0.0), hi(0.0);
+    body.shape.GetBoundingBox(lo, hi);
+    CHECK_THAT(std::min(hi.x - lo.x, hi.y - lo.y), WithinAbs(sMax, 1e-3));
+    CHECK_THAT(std::max(hi.x - lo.x, hi.y - lo.y),
+               WithinAbs(sMax * 2.0 / std::sqrt(3.0), 1e-3));
+    CHECK_THAT(hi.z - lo.z, WithinAbs(hMax, 1e-3));
+    CHECK_THAT(hi.z, WithinAbs(0.0, 1e-6));
+    CHECK_THAT(lo.z, WithinAbs(-hMax, 1e-3));
+
+    const double expectedVol =
+        HexArea(sMax) * hMax - kPi * (*nominal * 0.5) * (*nominal * 0.5) * hMax;
+    CHECK_THAT(body.shape.Volume(), WithinAbs(expectedVol, 0.5));
+
+    if (const auto plainDims =
+            parts::Dimensions("asme_b18_2_2", size, nullptr)) {
+      plainMatched++;
+      CHECK(hMax > plainDims->at("m"));
+      Document plainDoc;
+      plainDoc.AddFeature(std::make_unique<FastenerFeature>(
+          "Plain", "asme_b18_2_2", size, 0.0));
+      REQUIRE(plainDoc.GetBodies().size() == 1);
+      glm::dvec3 pLo(0.0), pHi(0.0);
+      plainDoc.GetBodies()[0].shape.GetBoundingBox(pLo, pHi);
+      CHECK((hi.z - lo.z) > (pHi.z - pLo.z) + 0.5);
+    }
+  }
+  // Every size in ASME B18.2.2 (1/4-20 through 1-8) was compared above.
+  CHECK(plainMatched == plainFile->tables.front().order.size());
+}
+
+TEST_CASE("parts: an ASME B18.16.6 lock nut round-trips through serialization",
+          "[parts][serialization]") {
+  const SourceTables tables;
+  Document doc;
+  doc.AddFeature(std::make_unique<FastenerFeature>("LockNut", "asme_b18_16_6",
+                                                   "1/4-20", 0.0));
+  REQUIRE(doc.GetBodies().size() == 1);
+  const double volume = doc.GetBodies()[0].shape.Volume();
+
+  const nlohmann::json j = DocumentIO::FeatureToJson(*doc.GetFeature(0));
+  CHECK(j.at("type") == "Fastener");
+  CHECK(j.at("standard") == "asme_b18_16_6");
+  CHECK(j.at("size") == "1/4-20");
+  CHECK_FALSE(j.contains("length"));
+  CHECK_FALSE(j.contains("drive"));
+
+  Document reloaded;
+  reloaded.AddFeature(DocumentIO::FeatureFromJson(j));
+  REQUIRE(reloaded.GetBodies().size() == 1);
+  CHECK_THAT(reloaded.GetBodies()[0].shape.Volume(), WithinAbs(volume, 1e-6));
+  const auto* feat =
+      dynamic_cast<const FastenerFeature*>(reloaded.GetFeature(0));
+  REQUIRE(feat != nullptr);
+  CHECK(feat->Designation() == "ASME B18.16.6 1/4-20");
 }

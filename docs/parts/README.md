@@ -24,7 +24,7 @@ is the one place the directory name is written, under `DataDir()`
 | `clearance_hole_sizes.csv` | typed from ISO 273:1979 clause 2 (fine / medium / coarse as Close / Normal / Loose), M1 to M150 | the standard's numbers |
 | `tap_hole_sizes.csv` (metric rows only), `clearance_hole_sizes_inch.csv` (inch rows #0 to 1-1/2, each drill as its diameter in inches) | bd_warehouse | Apache-2.0 |
 | `iso4014length.csv` | typed from ISO 4014:2011 Tables 1 and 2 ([partly threaded bolts](#partly-threaded-bolts)) | the standard's numbers |
-| `asmeb18_3def.csv`, `asmeb18_2_2def.csv` | typed from ASME B18.3-2012 Table 1 and ASME B18.2.2's hex nuts ([inch joints](#inch-joints)) | the standard's numbers |
+| `asmeb18_3def.csv`, `asmeb18_2_2def.csv`, `asmeb18_16_6def.csv` | typed from ASME B18.3-2012 Table 1, ASME B18.2.2's hex nuts, and ASME B18.16.6-2017 Type NM and Type NE nylon-insert lock nuts ([inch joints](#inch-joints)) | the standard's numbers |
 
 Each vendored file keeps its upstream name and content below a provenance
 header, so a re-vendor can diff; attribution is in `THIRD_PARTY.md`. A typed
@@ -89,6 +89,7 @@ standard.
 | `iso7089` | plain washer | — |
 | `asme_b18_3` | socket head cap screw, inch (UNC) | under the head |
 | `asme_b18_2_2` | hex nut, inch (UNC) | — |
+| `asme_b18_16_6` | prevailing torque hex nut, nylon insert, inch (UNC) | — |
 
 - **The standard fixes the drive.** An empty `drive` is the standard's own; a
   different one is refused naming the standard that has it (a torx socket cap
@@ -167,18 +168,25 @@ the GUI test `parts/a_fastener_is_placed_by_picking_a_rim` check it.
 ## Inch joints
 
 `asme_b18_3` is the inch hexagon socket head cap screw, #4-40 to 3/4-10
-UNC, 1/4-20 and 3/8-16 among them (the camera and tripod threads), and
-`asme_b18_2_2` the inch hex nut, 1/4-20 to 1-8. No permissively licensed
-inch table carries either, so `assets/parts/asmeb18_3def.csv` is typed from
-ASME B18.3-2012 Table 1 and `asmeb18_2_2def.csv` from ASME B18.2.2's hex
-nuts, and each says so in its header, column by column: for the screw the
-body diameter D, head diameter A (`dk_max`), head height H (`k`), socket
-size J (`s_mean`) and key engagement T (`t`), max or min as the table gives
-them; for the nut the width across flats F (`s_nom`) and thickness H (`m`),
-basic. The screw's nominal lengths are the standard's recommended series
-(1/8 in. steps to 1 in., 1/4 in. to 3-1/2, 1/2 in. to 7, 1 in. to 10); the
-per-size length range is not the standard's but a conservative envelope of
-what suppliers stock, so a length outside it is refused rather than drawn.
+UNC, 1/4-20 and 3/8-16 among them (the camera and tripod threads),
+`asme_b18_2_2` the plain inch hex nut, 1/4-20 to 1-8, and `asme_b18_16_6`
+the prevailing-torque nylon-insert inch hex lock nut (#2-56 to #12-24 Type
+NM, 1/4-20 to 1-8 Type NE). No permissively licensed inch table carries any
+of the three, so `assets/parts/asmeb18_3def.csv` is typed from ASME
+B18.3-2012 Table 1, `asmeb18_2_2def.csv` from ASME B18.2.2's hex nuts, and
+`asmeb18_16_6def.csv` from ASME B18.16.6-2017 Tables 7 and 3, and each says
+so in its header, column by column: for the screw the body diameter D, head
+diameter A (`dk_max`), head height H (`k`), socket size J (`s_mean`) and
+key engagement T (`t`), max or min as the table gives them; for the plain
+nut the width across flats F (`s_nom`) and thickness H (`m`), basic; and for
+the nylon-insert lock nut the width across flats (`s_max`, `s_min`), overall
+height including the nylon collar (`h_max`, `h_min`), and minimum wrenching
+hex height (`m_min`) — the nut builder reading `s_max` and `h_max`, as it
+does for `iso7040`. The screw's nominal lengths are the standard's recommended
+series (1/8 in. steps to 1 in., 1/4 in. to 3-1/2, 1/2 in. to 7, 1 in. to
+10); the per-size length range is not the standard's but a conservative
+envelope of what suppliers stock, so a length outside it is refused rather
+than drawn.
 
 The files are in the inches the standards print, and a `# units: inch`
 line in a header scales every value -- and the length series' keys -- to mm
@@ -186,12 +194,13 @@ once, on load (`TableFile::mmPerUnit`): nothing past the loader sees an
 inch. A size is keyed as a supplier writes it (`1/4-20`), its thread is the
 UNC one the thread table names (`1/4-20 UNC`, so a tapped 1/4-20 hole
 engages it), and the designation writes a screw's length in inches, as a
-fraction where it is one: `ASME B18.3 1/4-20 x 3/4`, `ASME B18.2.2 1/4-20`.
-An unknown size is refused naming the ones there are.
+fraction where it is one: `ASME B18.3 1/4-20 x 3/4`, `ASME B18.2.2 1/4-20`,
+`ASME B18.16.6 1/4-20`. An unknown size is refused naming the ones there are.
 
 `add_fastener {standard: "asme_b18_3", size: "1/4-20", length}` places one
 (`length` in mm: 19.05 for 3/4 in.). `fit_fastener {standard: "asme_b18_3",
-nut: "asme_b18_2_2"}` derives one from its hole: an inch screw's hole is
+nut: "asme_b18_2_2"}` (or `nut: "asme_b18_16_6"` for positive-locking joints)
+derives one from its hole: an inch screw's hole is
 read against `clearance_hole_sizes_inch.csv`, ASME B18.2.8's close, normal
 and loose drills (#0 to 1-1/2 in, from bd_warehouse, each drill written as
 its diameter), keyed by nominal size (`1/4`, `#10`), to half a thousandth
@@ -998,7 +1007,9 @@ geometry against the rows — an M6x20 ISO 4762 volume computed from head +
 shank − socket; ISO 4014's thread region over its last b, its b at each
 length band and its refusal at or under b, and its own lengths; the
 clearance table against ISO 273; an inch hole's nominal size, the inch
-fits and the B18.2.2 nut in mm; ASME B18.3's 1/4-20 row in mm, its refusal, its inch length
+fits, the B18.2.2 plain nut and the B18.16.6 nylon-insert lock nut (all
+Type NM and NE sizes scaled by 25.4 mm/in and verified taller than
+B18.2.2); ASME B18.3's 1/4-20 row in mm, its refusal, its inch length
 series and a 1/4-20 x 3/4 measured against Table 1), `tests/test_actions.cpp` (`[parts]`: one part per spec and
 the part-tab refusal, the four derivation cases, whole joints with washers and
 nut, a second pick, a thread ends a joint, a thread run on through two
@@ -1024,12 +1035,12 @@ ghost count tracks the options, place, joined, check) and
 ## Not built
 
 - Phillips/Pozidriv drives (the Phillips table is vendored but unused);
-  inch hardware beyond ASME B18.3's socket head cap screws and B18.2.2's
-  hex nuts: an inch hex bolt (ASME B18.2.1's hex cap screw, partly
-  threaded by its own LT = 2D + 1/4 rule), inch washers (B18.21.1 /
-  B18.22.1), UNF screws and nuts, machine-screw nuts below 1/4 in
-  (B18.6.3), inch sizes in the Fastener tool, and an inch clearance fit on
-  the Hole feature.
+  inch hardware beyond ASME B18.3's socket head cap screws, B18.2.2's
+  hex nuts and B18.16.6's nylon-insert lock nuts: an inch hex bolt (ASME
+  B18.2.1's hex cap screw, partly threaded by its own LT = 2D + 1/4 rule),
+  all-metal inch lock nuts, inch washers (B18.21.1 / B18.22.1), UNF screws
+  and nuts, plain machine-screw nuts below 1/4 in (B18.6.3), inch sizes in
+  the Fastener tool, and an inch clearance fit on the Hole feature.
 - Modelled helical threads on generated fasteners (their thread is
   cosmetic; a `Thread` feature on a part can model one).
 - Extrusions, motors, o-rings as generated parts; a searchable parts
