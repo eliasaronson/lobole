@@ -428,6 +428,9 @@ typed `contract`: every field, its type and its enum values.
   which dimension `length` states (a drawing dimensions to a mold line, not
   to the flat wall). Each edge records a bend on the body: radius, angle, K
   and where that K came from.
+  Edges that meet at a corner MITRE the flanges there; add "corners":
+  "closed" to carry flanges that only touch at a square corner round it
+  and mitre them shut.
 - FlatPattern (the BLANK: a sheet body laid flat): {{"type": "FlatPattern",
   "name": str, "body_id": <the sheet body's created_by>, "fixed_face"?:
   {{"feature_id": ..., "element": ...}}}} — replaces the body's shape in
@@ -461,9 +464,6 @@ typed `contract`: every field, its type and its enum values.
   away from the face)}} — where a cut-out or the outline interrupts the
   line each stretch frees its own piece: a tab cut on three sides folds
   alone. With no side, the side that frees less is chosen once and stored.
-- An EdgeFlange whose edges meet at a corner MITRES the flanges there;
-  add "corners": "closed" to carry flanges that only touch at a square
-  corner round it and mitre them shut.
 - CornerRelief (a relief wherever two bends cross): {{"type":
   "CornerRelief", "name": str, "body_id": <sheet body's created_by>,
   "style"?: "circular" (default) | "rectangular", "size"?: num (radius or
