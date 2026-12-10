@@ -283,10 +283,10 @@ the part it rides on so the suspension's studies carry it.
   in FS scores a wheel change; six M8 8.8 at ~17 kN preload hold 0.98 kN m
   by friction, 3.8x the motor's 260 N m at the wheel); the disc's bell
   carried on to a 3 mm flange on the hub's disc flange, thickened to
-  12 mm, six ISO 4762 M6x12 into it (the bell met the hub only at an
-  edge); the caliper's two M8 (ISR's 56 mm pitch) from inboard through
-  the upright's lug, M8x35; the motor clamped against the web by a 7075
-  end cap on the sleeve's end (four M5 into the motor's face; the sleeve
+  12 mm, six ISO 4762 M6x10 into it, tapped 7 mm blind (the bell met the
+  hub only at an edge); the caliper's two M8 (ISR's 56 mm pitch) from
+  inboard through the upright's lug into the caliper's tapped holes; the
+  motor clamped against the web by a 7075 end cap on the sleeve's end (four M5 into the motor's face; the sleeve
   is the T 7.3.4 shield and is not drilled); the bearings pressed into the
   upright and onto the hub.
 - **Accumulator** (EV 5.5): the container's sheets TIG-welded where they

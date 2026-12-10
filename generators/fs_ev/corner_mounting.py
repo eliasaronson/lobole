@@ -27,7 +27,8 @@ The choices (numbers from fs_corner, corner_wheel and corner_upright):
 - disc to hub: the disc's bell ended in a flange that met the hub's disc
   flange only at an edge. The hub's flange is thickened outboard to 12 mm
   (u 28-40) and the bell is carried on to a 3 mm flange lying on it:
-  six ISO 4762 M6x12 into the hub (9 mm of thread, 1.5 d).
+  six ISO 4762 M6x10 into the hub's thickened flange, tapped 7 mm blind
+  (1.2 d).
 - caliper to upright: the ISR 22-049 takes two M8 on a 56 mm pitch; they
   go in from inboard through the upright's caliper lug (u -30 to -7,
   23 mm) into the caliper's threads, 12 mm: ISO 4762 M8x35.
@@ -67,7 +68,7 @@ HUB_DISC_R = (C.BEARING["d"] / 2.0, BELL_IN - 4.0)   # 40 .. 63.875
 DISC_FLANGE_U = (L["disc_flange"][1], L["disc_flange"][1] + 8.0)   # 32-40
 BELL_FLANGE_U = (DISC_FLANGE_U[1], DISC_FLANGE_U[1] + 3.0)        # 40-43
 BELL_FLANGE_R = (HUB_DISC_R[0] + 1.0, BELL_IN)
-DISC_BOLT = ("iso4762", "M6", 12.0)
+DISC_BOLT = ("iso4762", "M6", 10.0)
 DISC_PCD = 2 * 53.0
 DISC_BOLTS = 6
 # caliper to upright
@@ -195,9 +196,12 @@ def build_geometry(d, sx, hub_holes_local):
     M.drill(d, disc, axial_holes(dp, BELL_FLANGE_U[0] - 0.5,
                                  BELL_FLANGE_U[1] + 0.5,
                                  M.clearance_d("M6")), "bell bolt hole")
-    M.drill(d, hub, axial_holes(dp, L["disc_flange"][0] - 0.5,
-                                DISC_FLANGE_U[1] + 0.5, 6.0),
-            "disc bolt thread (M6)")
+    # the disc bolts' threads, blind in the thickened flange from its
+    # outboard face (a Hole cuts the one body it starts in: the flange
+    # ring, not the hub's own flange under it), 7 of its 8 mm
+    M.tap(d, hub, [((x, y, 0.0), (0.0, 0.0, -1.0),
+                    -(DISC_FLANGE_U[1] + 0.5), -(DISC_FLANGE_U[0] + 1.0))
+                   for x, y in dp], "M6", "disc bolt thread (M6)")
     # the studs through the hub's wheel flange
     M.drill(d, hub, axial_holes(hub_holes_local, HUB_FLANGE[0] - 0.5,
                                 HUB_FLANGE[1] + 0.5, 8.4), "stud hole")
@@ -207,9 +211,9 @@ def build_geometry(d, sx, hub_holes_local):
     M.drill(d, f"upright_mach_{sx}", axial_holes(cp, LUG_U[0] - 0.5,
                                                  LUG_U[1] + 0.5, 9.0),
             "caliper bolt hole")
-    M.drill(d, f"caliper_{sx}", axial_holes(cp, LUG_U[1] - 0.5,
-                                            LUG_U[1] + CAL_TAP, 8.0),
-            "caliper thread (M8)")
+    M.tap(d, f"caliper_{sx}", [((x, y, 0.0), (0.0, 0.0, 1.0), LUG_U[1] - 0.5,
+                                LUG_U[1] + CAL_TAP) for x, y in cp], "M8",
+          "caliper thread (M8)")
 
 
 def build_cap(d):
