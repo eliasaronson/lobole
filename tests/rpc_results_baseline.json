@@ -1,5 +1,5 @@
 {
- "string_rows": 274,
+ "string_rows": 273,
  "struct_rows": [
   "accept_candidates",
   "add_assertion",
@@ -60,6 +60,7 @@
   "list_bearings",
   "list_bends",
   "list_cam_setups",
+  "list_catalogs",
   "list_drawing_dims",
   "list_drawing_geometry",
   "list_drawing_notes",

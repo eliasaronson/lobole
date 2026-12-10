@@ -3,6 +3,7 @@
 
 #include "remote/RemoteCatalog.h"
 #include "core/catalog/Catalog.h"
+#include "remote/results/CatalogResults.h"
 #include "ui/AppState.h"
 #include "ui/CatalogActions.h"
 #include <fstream>
@@ -24,10 +25,7 @@ const MethodDoc docs[] = {
     {"list_catalogs",
      "List project catalog revisions and resolution status, without private "
      "record data.",
-     "", remote::NoFlags,
-     "catalogs:{hash:string, id:string, license:string, "
-     "record_count:int, resolved:bool, revision:string, schema:string, "
-     "source:string, storage:string, units:string}[]"},
+     "", remote::NoFlags, remote::Returns<CatalogList>()},
     {"query_catalog",
      "Get a designation or a page (limit <=100) of records from a resolved "
      "catalog. Optional hash pins the expected content. Missing references "
@@ -52,6 +50,22 @@ const catalog::Json& Entry(const ui::AppState& state, const RpcParams& p) {
   if (p.contains("hash") && p.at("hash") != entry.at("hash"))
     throw std::runtime_error("catalog handle is stale: content hash differs");
   return entry;
+}
+// catalog::Summary of an installed entry, as its struct: every stored field
+// but the records, and whether they are here.
+CatalogSummary SummaryOf(const catalog::Json& e) {
+  CatalogSummary out;
+  out.hash = e.at("hash").get<std::string>();
+  out.id = e.at("id").get<std::string>();
+  out.license = e.at("license").get<std::string>();
+  out.record_count = e.at("record_count").get<int64_t>();
+  out.resolved = e.contains("records");
+  out.revision = e.at("revision").get<std::string>();
+  out.schema = e.at("schema").get<std::string>();
+  out.source = e.at("source").get<std::string>();
+  out.storage = e.at("storage").get<std::string>();
+  out.units = e.at("units").get<std::string>();
+  return out;
 }
 } // namespace
 std::span<const MethodDoc> CatalogMethodDocs() { return docs; }
@@ -83,10 +97,10 @@ std::optional<nlohmann::json> HandleCatalogRpc(ui::AppState& state,
                 {"changed", changed}};
   }
   if (m == "list_catalogs") {
-    Json entries = Json::array();
+    CatalogList list;
     for (const auto& e : state.catalogs)
-      entries.push_back(catalog::Summary(e));
-    return Json{{"catalogs", entries}};
+      list.catalogs.push_back(SummaryOf(e));
+    return remote::Answer(list);
   }
   if (m == "query_catalog") {
     const auto& e = Entry(state, p);
