@@ -5077,8 +5077,11 @@ std::optional<json> HandleSimulationRpc(ui::AppState& state, Document* doc,
     if (s->IsBeam()) {
       if (!rt->beam)
         throw std::runtime_error("study has not been run");
-      return stamp(remote::BeamResultsJson(p, *s, *rt, host.Stale(id),
-                                           m == "study_results"));
+      if (m == "study_results") {
+        // rpc-params: nodes, rotation, members
+        return stamp(remote::BeamResultsJson(*s, *rt, host.Stale(id), &p));
+      }
+      return stamp(remote::BeamResultsJson(*s, *rt, host.Stale(id), nullptr));
     }
 
     // An assembly study's answer carries its role table (S1): the reader

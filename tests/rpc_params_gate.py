@@ -35,7 +35,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 
-from rpc_params_scan import scan_files  # noqa: E402
+from rpc_params_scan import scan_files, scan_source  # noqa: E402
 from method_doc_scan import method_docs  # noqa: E402
 from rpc_contract import ContractSyntaxError, parse_column  # noqa: E402
 
@@ -100,7 +100,46 @@ def contract_problems(name, column, info):
     return out
 
 
+# The scanner's blind spots, planted: a brace, `;` or `if (` in a message
+# is not code (it once ran a branch to the end of its handler), and a helper
+# handed the params inside another call -- `remote::Answer(Helper(p))` -- is
+# a hand-off like any other.
+PLANTED = """
+json Handle(const std::string& m, const RpcParams& p) {
+  if (m == "planted_a") {
+    if (p.contains("x"))
+      throw std::runtime_error("x is not { if (m == \\"planted_b\\") ; } here");
+    return remote::Answer(PlantedHelper(p));
+  }
+  if (m == "planted_b") {
+    return remote::Answer(Other(p.at("y")));
+  }
+}
+"""
+
+
+def self_test():
+    got = scan_source(PLANTED)
+    problems = []
+    if set(got) != {"planted_a", "planted_b"}:
+        problems.append(f"planted branches read as {sorted(got)}")
+    elif got["planted_a"]["keys"] != ["x"] or got["planted_b"]["keys"] != [
+            "y"]:
+        problems.append("a message's braces moved a key to another branch: "
+                        f"{got['planted_a']['keys']}, "
+                        f"{got['planted_b']['keys']}")
+    elif got["planted_a"]["handoff"] != ["PlantedHelper"]:
+        problems.append("remote::Answer(PlantedHelper(p)) was not read as a "
+                        "hand-off to PlantedHelper: "
+                        f"{got['planted_a']['handoff']}")
+    for pr in problems:
+        print("rpc params gate: scanner self-test: " + pr)
+    return not problems
+
+
 def main():
+    if not self_test():
+        return 1
     paths = sorted(os.path.join(REMOTE, f) for f in os.listdir(REMOTE)
                    if f.startswith("Remote") and f.endswith(".cpp"))
     scanned = scan_files(paths)

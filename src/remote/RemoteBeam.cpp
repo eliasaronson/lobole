@@ -240,11 +240,11 @@ void ReadBeamLoad(const RpcParams& p, fem::Load& l, const Document& part,
     throw std::runtime_error(why);
 }
 
-json BeamResultsJson(const RpcParams& p, const fem::Study& study,
-                     const fem::StudyRuntime& rt, bool stale, bool probes) {
+json BeamResultsJson(const fem::Study& study, const fem::StudyRuntime& rt,
+                     bool stale, const RpcParams* probes) {
   const fem::beam::StudyRun& run = *rt.beam;
   const fem::beam::FrameModel& model = run.model;
-  const bool withNodes = probes && p.value("nodes", false);
+  const bool withNodes = probes && probes->value("nodes", false);
   // The probe: a least-squares rotation of points about an axis.
   struct Probe {
     std::vector<int> nodes;
@@ -252,8 +252,8 @@ json BeamResultsJson(const RpcParams& p, const fem::Study& study,
     glm::dvec3 origin{0.0}, axis{0.0};
   };
   std::optional<Probe> probe;
-  if (probes && p.contains("rotation")) {
-    const json& r = p.at("rotation");
+  if (probes && probes->contains("rotation")) {
+    const json& r = probes->at("rotation");
     if (!r.is_object() || !r.contains("points_mm") ||
         !r.contains("axis_origin_mm") || !r.contains("axis_dir"))
       throw std::runtime_error("rotation is {points_mm: [[x, y, z], ...], "
@@ -284,8 +284,8 @@ json BeamResultsJson(const RpcParams& p, const fem::Study& study,
   // them when unknown.
   std::vector<bool> asked(model.members.size(), true);
   json askedNames = nullptr;
-  if (probes && p.contains("members")) {
-    const json& ms = p.at("members");
+  if (probes && probes->contains("members")) {
+    const json& ms = probes->at("members");
     std::string known;
     for (const fem::beam::ModelMember& mm : model.members)
       known += (known.empty() ? "" : ", ") + mm.body;

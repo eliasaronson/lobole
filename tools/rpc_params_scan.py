@@ -85,8 +85,44 @@ EXTRA_RE = re.compile(r'rpc-params:\s*([a-z0-9_]+(?:\s*,\s*[a-z0-9_]+)*)\s*$',
 # argument, or by a constructor -- or `// rpc-params: none`. The annotation
 # is a claim a human makes and a reader can check; silence is not. Following
 # the helpers removed 22 of them.
-HANDOFF_RE = re.compile(r'\b([A-Za-z_][A-Za-z0-9_:]*)\s*\(([^;{}]*?)\)', re.S)
-HANDOFF_ARG_RE = re.compile(r'(?:^|,)\s*(?:const\s+)?(?:p|params)\s*(?:,|$)')
+#
+# Every call is looked at, nested ones too: `remote::Answer(Helper(p))` hands
+# the params to Helper, which a regex taking `name(args)` whole read as
+# Answer's argument list `Helper(p` and never saw.
+CALL_RE = re.compile(r'\b([A-Za-z_][A-Za-z0-9_:]*)\s*\(')
+
+
+def _calls(text):
+    """(callee, [top-level argument texts], position) for every call in
+    `text`, nested calls included. A call whose argument list crosses a `;`,
+    `{` or `}` (a lambda, a statement) is skipped, as before."""
+    for m in CALL_RE.finditer(text):
+        depth, k, n = 0, m.end() - 1, len(text)
+        args, start, ok = [], m.end(), False
+        while k < n:
+            c = text[k]
+            if c in ';{}':
+                break
+            if c in '([':
+                depth += 1
+            elif c in ')]':
+                depth -= 1
+                if depth == 0:
+                    args.append(text[start:k])
+                    ok = True
+                    break
+            elif c == ',' and depth == 1:
+                args.append(text[start:k])
+                start = k + 1
+            k += 1
+        if ok:
+            yield m.group(1), [a.strip() for a in args], m.start()
+
+
+def _hands_params(args):
+    return any(re.fullmatch(r'(?:const\s+)?(?:p|params)', a) for a in args)
+
+
 # Not a hand-off: the readers themselves, and the scanner's own idioms.
 HANDOFF_SKIP = {"if", "while", "for", "switch", "return", "need", "sizeof",
                 "ExprParam"}
@@ -112,9 +148,11 @@ def _strip(src):
             for k in range(i, j):
                 out[k] = ' '
             i = j
-        elif c == '"':
+        elif c == '"' or (c == "'" and not (i and (src[i - 1].isalnum() or
+                                                    src[i - 1] == '_'))):
+            # A literal is skipped whole (a `'"'` is not a string's start).
             j = i + 1
-            while j < n and src[j] != '"':
+            while j < n and src[j] != c:
                 j += 2 if src[j] == '\\' else 1
             i = j + 1
         else:
@@ -153,47 +191,7 @@ def scan_source(src):
             if annotated:
                 e["annotated"] = True
 
-    # Walk the file once, tracking brace depth and a stack of open method
-    # scopes. A scope opens at the `{` following a condition that mentions
-    # `m == "..."`, and closes when the depth returns below it.
-    stack = []          # [(names, depth_at_open)]
-    depth = 0
-    i, n = 0, len(bare)
-    pending = None      # names seen in a condition, awaiting its `{`
-    while i < n:
-        c = bare[i]
-        if c == '{':
-            depth += 1
-            if pending:
-                stack.append((pending, depth))
-                pending = None
-        elif c == '}':
-            while stack and stack[-1][1] == depth:
-                stack.pop()
-            depth -= 1
-        elif c == 'i' and bare.startswith('if', i) and \
-                not (i and (bare[i - 1].isalnum() or bare[i - 1] == '_')):
-            # Read the condition; if it names methods, they scope the block.
-            j = bare.find('(', i)
-            if j >= 0:
-                d, k = 0, j
-                while k < n:
-                    if bare[k] == '(':
-                        d += 1
-                    elif bare[k] == ')':
-                        d -= 1
-                        if d == 0:
-                            break
-                    k += 1
-                names = COND_RE.findall(bare[j:k + 1])
-                if names:
-                    pending = names
-                i = k
-        i += 1
-
-    # Second pass for the keys: for each match, find the innermost enclosing
-    # method scope by re-walking depths. Cheaper and clearer than threading
-    # both through one loop, and this file is 9k lines total.
+    # For each match, the innermost enclosing method scope.
     scopes = _scopes(bare)
     for mm in KEY_RE.finditer(bare):
         owner = _innermost(scopes, mm.start())
@@ -241,11 +239,10 @@ def scan_source(src):
         for k in (x.strip() for x in mm.group(1).split(",")):
             note(owner, key=k, annotated_key=k)
     # Who hands the params to a helper, and to which one.
-    for mm in HANDOFF_RE.finditer(bare):
-        callee = mm.group(1)
-        if callee in HANDOFF_SKIP or not HANDOFF_ARG_RE.search(mm.group(2)):
+    for callee, args, pos in _calls(_blank_literals(bare)):
+        if callee in HANDOFF_SKIP or not _hands_params(args):
             continue
-        owner = _innermost(scopes, mm.start())
+        owner = _innermost(scopes, pos)
         if owner:
             note(owner, handoff=callee)
     # A branch with no keys at all is a real answer (a parameterless method),
@@ -260,13 +257,37 @@ def scan_source(src):
             for k, v in out.items()}
 
 
-def _scopes(bare):
-    """[(names, start, end)] for every method scope, by brace matching."""
-    out, stack, depth = [], [], 0
-    pending = None
+def _blank_literals(bare):
+    """`bare` with the INSIDE of every string and character literal blanked,
+    offsets kept: a brace, a `;` or an `if (` in a message is not code. The
+    quotes stay, so a condition's `m == "x"` is still found in `bare` at the
+    same offsets."""
+    out = list(bare)
     i, n = 0, len(bare)
     while i < n:
         c = bare[i]
+        if c == '"' or (c == "'" and not (i and (bare[i - 1].isalnum() or
+                                                  bare[i - 1] == '_'))):
+            j = i + 1
+            while j < n and bare[j] != c and bare[j] != '\n':
+                j += 2 if bare[j] == '\\' else 1
+            for k in range(i + 1, min(j, n)):
+                out[k] = ' '
+            i = j + 1
+        else:
+            i += 1
+    return ''.join(out)
+
+
+def _scopes(bare):
+    """[(names, start, end)] for every method scope, by brace matching on
+    the code alone (literals blanked); the method names come from `bare`."""
+    code = _blank_literals(bare)
+    out, stack, depth = [], [], 0
+    pending = None
+    i, n = 0, len(code)
+    while i < n:
+        c = code[i]
         if c == '{':
             depth += 1
             if pending:
@@ -283,15 +304,15 @@ def _scopes(bare):
             # A braceless `if (m == "x") return ...;` opens no scope; it
             # must not claim the next block it happens to precede.
             pending = None
-        elif c == 'i' and bare.startswith('if', i) and \
-                not (i and (bare[i - 1].isalnum() or bare[i - 1] == '_')):
-            j = bare.find('(', i)
+        elif c == 'i' and code.startswith('if', i) and \
+                not (i and (code[i - 1].isalnum() or code[i - 1] == '_')):
+            j = code.find('(', i)
             if j >= 0:
                 d, k = 0, j
                 while k < n:
-                    if bare[k] == '(':
+                    if code[k] == '(':
                         d += 1
-                    elif bare[k] == ')':
+                    elif code[k] == ')':
                         d -= 1
                         if d == 0:
                             break
@@ -376,9 +397,9 @@ def _helpers(sources):
             for km in OPT_RE.finditer(body):
                 e["optional"].add(km.group(1))
             e["opaque"] = e["opaque"] or bool(RAW_RE.search(body))
-            for hm in HANDOFF_RE.finditer(body):
-                callee = hm.group(1).split("::")[-1]
-                if callee != name and HANDOFF_ARG_RE.search(hm.group(2)):
+            for callee, args, _pos in _calls(body):
+                callee = callee.split("::")[-1]
+                if callee != name and _hands_params(args):
                     e["calls"].add(callee)
     for name, table_path in TABLE_HELPERS.items():
         if name not in found:

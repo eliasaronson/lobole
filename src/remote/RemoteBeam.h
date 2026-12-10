@@ -37,10 +37,10 @@ void ReadBeamLoad(const RpcParams& p, fem::Load& l, const Document& part,
 // A beam study's answer: per case its members, reactions, load points (and
 // with `nodes: true` every node), the frame's joints and what was not
 // modelled, the probes `rotation` asks for, and a receipt.
-// `probes`: read `nodes` and `rotation` (study_results; run_study takes
-// neither).
-nlohmann::json BeamResultsJson(const RpcParams& p, const fem::Study& study,
+// `probes`: study_results' params, read for `nodes`, `rotation` and
+// `members`; null for run_study, which takes none of them.
+nlohmann::json BeamResultsJson(const fem::Study& study,
                                const fem::StudyRuntime& rt, bool stale,
-                               bool probes);
+                               const RpcParams* probes);
 
 } // namespace remote
