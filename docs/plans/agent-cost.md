@@ -2,7 +2,8 @@
 
 Builds on [the MCP server](../scripting/mcp.md) (its feature index and
 `help('feature/<Type>')`, its compact answers and size budget) and [the RPC
-server](../scripting/rpc.md) (`batch`, `expect`, typed results).
+server](../scripting/rpc.md) (`batch`, `expect`, typed results, [a batch that undoes
+itself](../scripting/rpc.md#a-batch-that-undoes-itself)).
 One stage waits for another plan: [joint patterns](joint-patterns.md)
 stage 1.
 
@@ -19,13 +20,10 @@ An agent pays for the surface before it asks anything, and again every turn.
   `query_geometry`, reads the answer, and copies names into the next call.
   The SDK already selects (`body.edges(circular=True, between=...)`,
   `faces(made_by=, role=)`, `python/lobole/sdk.py`), but only client-side.
-- **A batch that built the wrong thing stays applied.** `batch` rolls back
-  when a call throws. A feature that fails to build, or a missed `expect`,
-  leaves the batch in place; the agent spends a turn on `undo`.
 
 ## Shape of the fix
 
-Two changes, both in the RPC, through the typed rows and their gates
+One change in the RPC, through the typed rows and their gates
 (`rpc_results_gate`, `rpc_units_gate`, `rpc_contracts_smoke`).
 
 ### 5. Selectors inside a feature
@@ -82,45 +80,11 @@ same feature-input code (`RemoteModeling.cpp`, `SerializeFeatures.cpp`).
 - The Fillet/Chamfer, Shell and Draft rows and `WORKFLOW` step 5 show the
   query form first.
 
-### 6. A batch that undoes itself on a bad result
-
-- **`rollback_on?: 'regen' | 'expect' | 'both'`** on `batch`, off by
-  default.
-- **`regen`**: after the last regeneration, a feature failing that was not
-  failing before the first call rolls the batch back. The failing set is
-  compared by feature id against the one taken with the marks, so a batch
-  that repairs part of a broken document is not undone for what it did not
-  break.
-- **`expect`**: a miss rolls the batch back.
-- It is read with the rest before the first call. `'expect'` or `'both'`
-  without `expect` is refused, and so is `'regen'` on a tab that is not a
-  part.
-- **The existing rollback is the mechanism.** `RollBackEdits(state, marks)`
-  with the `EditMarks` the batch took before its first call; a throwing
-  call already uses the same path. The decision sits after `flush()` and
-  before `CoalesceSince`, so the handler computes the regen summary first,
-  then either rolls back or coalesces.
-- **The answer is a refusal**, since the document is as it was:
-  - code `batch_rolled_back`;
-  - the diagnostic carries the evidence that would have been in the answer:
-    `regen.failed` rows with their `fits`, or `expect.checks`;
-  - the sentence names the feature or the numbers and what was undone.
-- **Python.** `errors.py` gains the class, a `Refused`. `sdk.Batch` and
-  `App.transaction` take `rollback_on`. The MCP's "nothing was changed"
-  suffix then applies unaltered, and so does the "No sheet: nothing was
-  changed." line of [build and see](../scripting/mcp.md#build-and-see).
-- `batch`'s row is text (its results are open by nature): the parameter
-  goes in its column, and `rpc.py` and `api/rpc-surface.json` are
-  regenerated.
-
 ## Stages
-
-Each lands on its own and leaves the app whole.
 
 5. **Selectors** (item 5). After joint-patterns stage 1 lands. The
    feature index line and `help('feature/Fillet')` are where the query form
    is documented.
-6. **`rollback_on`** (item 6). Independent.
 
 ## Files
 
@@ -138,12 +102,6 @@ Each lands on its own and leaves the app whole.
   - `tests/test_element_query.cpp` (new), `tests/batch_smoke.py`,
     `tests/refused_calls_smoke.py`, `tests/rpc_results_baseline.json` only
     if a field is open.
-- **Stage 6.**
-  - `src/remote/RemoteDispatch.cpp`: the row, the read, the decision.
-  - `python/lobole/errors.py`, `python/lobole/sdk.py`.
-  - `python/lobole/rpc.py` and `api/rpc-surface.json`, regenerated.
-  - `python/lobole/mcp.py`: `INSTRUCTIONS`, the examples' hint.
-  - `tests/batch_smoke.py`, `tests/mcp_smoke.py`.
 - **Docs, as each stage lands.**
   - `docs/scripting/mcp.md`: the tool surface, format documentation,
     `execute_script`, testing.
@@ -151,9 +109,8 @@ Each lands on its own and leaves the app whole.
     feature specs.
   - `docs/modeling/README.md`: the blend features' query.
   - `docs/inspect/README.md`: `query_geometry`'s keys.
-  - `docs/scripting/sdk.md`: `Batch(rollback_on=)`.
   - `.claude/skills/lobole-design/SKILL.md`, where it describes the loop.
-  - This plan is deleted when stage 6 lands.
+  - This plan is deleted when stage 5 lands.
 
 ## Verification
 
@@ -174,22 +131,7 @@ Each through the path an agent uses.
     the regeneration count showing the flush.
   - A file whose Fillet holds a query object is refused on open.
   - `rpc_contracts_smoke` holds the four columns.
-- **`rollback_on`** (`batch_smoke`).
-  - With `'regen'`, a batch whose second feature fails to build (a fillet
-    past its size) leaves the feature count, the digest, the undo depth
-    and the saved flag as before. The refusal names the feature and carries
-    its `fits`.
-  - The same batch without the parameter stays applied, as today.
-  - A batch on a part with one failure already, which adds a good feature,
-    is not rolled back.
-  - With `'expect'`, a volume miss is undone and the message carries the
-    miss.
-  - `'expect'` without `expect` is refused before any call runs.
-  - Project-scope variables set in the batch are undone with it.
-  - `batch_rollback_gate` still passes.
-- **Suites.** `tools/test-fast.sh` on each stage. `tools/ctest -L pygui
-  -j1` for stage 6 (`mcp_smoke`). The GUI suite is not
-  affected.
+- **Suites.** `tools/test-fast.sh`. The GUI suite is not affected.
 
 ## Risks
 
@@ -200,6 +142,3 @@ Each through the path an agent uses.
 - **Extracting the matcher** from `RemoteMeasure.cpp` can change
   `list_elements` or `query_geometry` by accident. Their existing smokes
   run unchanged before the new keys are added.
-- **`rollback_on: 'regen'` costs a second regeneration** to put the
-  document back, on a long history as much as the batch itself. It is
-  opt-in.

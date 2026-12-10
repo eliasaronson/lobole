@@ -796,6 +796,8 @@ as one transaction:
   run to show it would.
 - **Guarded.** `expect_revision` on the batch is checked once, before the
   first call ([the revision guard](#the-revision-guard)).
+- **Undone on a bad result**, when asked: `rollback_on`
+  ([below](#a-batch-that-undoes-itself)).
 
 The gain is largest for edits early in a long history, where each separate
 call would rebuild everything after it; appends are already incremental.
@@ -841,7 +843,8 @@ compare the digest's numbers in a second step it can skip.
 - The answer gains `expect: {ok, checks: [{quantity, expected, measured,
   unit, deviation_pct, pass, error?}]}` (`quantity` `volume_mm3`, `mass_g`,
   `body_count` or `bbox_mm.x|y|z`). A miss leaves the batch applied, as one
-  undo step, because the model is the evidence the caller needs to see why;
+  undo step, because the model is the evidence the caller needs to see why
+  (unless the batch asked to be [undone on a miss](#a-batch-that-undoes-itself));
   the message carries `expect_failed` ([what a response
   carries](#what-a-response-carries)), one sentence per miss: "volume_mm3:
   measured 59680, expected 59824.9 (-0.24 %, tolerance 0.1 %)". A number
@@ -859,6 +862,54 @@ names its part) takes it too. `batch_smoke` holds a hit, a miss of each
 kind with the bodies kept and one undo removing them, the malformed ones
 refused before any call runs, and `check_expect` reading the number a
 `volume` requirement reads.
+
+### A batch that undoes itself
+
+A feature that fails to build and a missed `expect` are answers, not failed
+calls, so by default they leave the batch applied and the caller spends a
+turn on `undo`. `batch {calls, rollback_on: 'regen' | 'expect' | 'both'}`
+(off by default) makes either undo the batch as a throwing call does:
+
+- **`regen`**: after the last regeneration, a feature failing that was not
+  failing before the first call. The failing set is taken by feature id with
+  the rollback's marks and compared after, so a batch on a part that was
+  already broken, or that repairs part of it, is not undone for what it did
+  not break. A heavy feature still building off the frame is not a failure.
+- **`expect`**: a miss of the batch's [`expect`](#expect). **`both`**:
+  either.
+- **Read with the rest, before the first call.** `'expect'` or `'both'`
+  without `expect` is refused (`missing_argument`, `/params/expect`), and so
+  is `'regen'` or `'both'` on a tab that is not a part (`invalid_argument`);
+  any other value is refused naming the three.
+- **The mechanism is the existing rollback.** The decision sits after the
+  last flush and before the calls are coalesced into one undo step: the
+  handler takes the regeneration summary and judges the `expect`, then
+  either calls `RollBackEdits(state, marks)` with the `EditMarks` taken
+  before the first call -- the part's commands, the project's variables and
+  tables, every snapshot history, the saved flag -- or coalesces. Putting
+  the document back costs a second regeneration, which is why it is opt-in.
+- **The answer is a refusal**, since the document is as it was: code
+  `batch_rolled_back`, path `/params/rollback_on`, `observed` the sentences,
+  and the evidence the answer would have carried: `regen: {failed}`, the
+  rows of the features the batch broke with their `fits`, and/or `expect:
+  {ok, checks}`. The sentence names each feature or number and what was
+  undone:
+
+  ```
+  batch rolled back (rollback_on 'regen'): feature 'Round' (index 2) failed
+  to build: fillet radius 4 mm does not fit ... (radius fits up to 1.99 mm).
+  The batch was rolled back: 1 edit(s) undone and the project variables
+  restored, so the document is as it was before the batch.
+  ```
+
+The python client raises it as `lobole.BatchRolledBack`, a `Refused`
+(`.failed`, `.checks`), and the SDK's `Batch` takes it
+([sdk.md](sdk.md#errors)). `batch_smoke` holds a batch whose second feature
+fails to build and one whose project variable breaks a feature already there
+rolled back (feature list, bodies, undo history, project variables and the
+saved flag as before, the next undo the step before the batch), the same
+batch kept without the parameter, a good batch on a broken part kept, an
+`expect` miss undone with its checks, and the refusals before any call runs.
 
 ## Typed contracts
 
@@ -1163,7 +1214,10 @@ it in fields, a `diagnostic`:
 ```
 
 `code` is `missing_argument`, `unknown_argument`, `invalid_argument` (a
-type, an enum, a range or a shape), `stale_revision`, **`does_not_fit`** or
+type, an enum, a range or a shape), `stale_revision`, `batch_failed` (a
+batch's call threw; `failures` lists them), **`batch_rolled_back`** (a batch
+sent with `rollback_on` undid itself on a bad result, carrying `regen.failed`
+or `expect.checks`: [above](#a-batch-that-undoes-itself)), **`does_not_fit`** or
 `returns_contract` (not a refusal: an app checking its own answers found
 one breaking its row, [above](#the-server-checks-its-answers)),
 plus the inspection

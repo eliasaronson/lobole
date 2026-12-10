@@ -263,9 +263,11 @@ call, so a batch's footer is its final digest's, not its first call's.
   instance that cannot render, "nothing to render" when every view came
   back blank (an empty tab), a lost device's message.
 - **A call that failed has no sheet, and says so.** A refusal, a
-  rolled-back batch among them, ends "No sheet: nothing was changed." A
-  missed `expect` (the batch stays applied) ends "No sheet with an error;
-  the batch is applied: `rpc('render_sheet')` shows it." A script that
+  rolled-back batch among them (one undone by `rollback_on` too:
+  [rpc.md](rpc.md#a-batch-that-undoes-itself)), ends "No sheet: nothing was
+  changed." A missed `expect` (the batch stays applied) ends "No sheet with
+  an error; the batch is applied: `rpc('render_sheet')` shows it. Send it
+  with rollback_on: 'expect' and a miss undoes it." A script that
   exits non-zero answers `sheet: {skipped}` naming its exit status.
 - **`rpc('render_sheet')` returns the image** by the same helper, the
   answer without the temporary `path` (a `path` the caller gives is kept,
@@ -336,6 +338,7 @@ test is taken out of the prompt rather than left in untested.
 | `sheet=True` on `rpc` or `execute_script` answers one four-view image of the result; `rpc('render_sheet')` the image | `mcp_smoke` |
 | the GUI-driving RPCs need a window; headless renders, starting its renderer when first asked | `remote_smoke`, `offscreen_smoke`, `lazy_renderer_smoke` |
 | a batch given `expect` answers `expect.ok`, or an error naming each number missed with the batch applied | `batch_smoke` |
+| a batch with `rollback_on` undoes itself on a feature it broke or a missed `expect`, and the tool error says nothing was changed | `batch_smoke`, `mcp_smoke` |
 | `help('examples')` lists builds that run to their stated numbers | `agent_examples_smoke`, `mcp_smoke` |
 | `help('review-checklist')` serves the checklist | `mcp_smoke`, `packaging_smoke` |
 | `help('modeling-workflow')` serves `WORKFLOW`, and the instructions send the agent there | `mcp_smoke`, `mcp_formats_gate` |
@@ -417,7 +420,8 @@ bracket. Each is `{name, about, setup?, calls, expect, then}`: `calls` a
 `batch`, `expect` its stated result (judged by the batch,
 [rpc.md](rpc.md#expect)), `setup` the calls a batch cannot hold (making a
 tab) sent one at a time before it, and `then` a variable changed with the
-result stated after it. `help('examples')` lists them and
+result stated after it. `help('examples')` lists them (its hint adds that
+`rollback_on: 'expect'` makes a miss undo the batch) and
 `help(example=name)` returns one, ready to send; `WORKFLOW` points at them
 where it describes the loop. Each starts from a new project, so an element
 name may carry its feature's id (`2/cap1`); the `about` says so.
@@ -519,7 +523,8 @@ through the transport and holds each answer to its own row.
   `--headless` with a renderer (`renders=True`) and checks
   [build and see](#build-and-see): a batch and a script with
   `sheet=True` answer one image whose footer volume is the final one, a
-  rolled-back batch none and says so, `rpc('render_sheet')` an image, and on
+  rolled-back batch none and says so (a throwing call and a `rollback_on`
+  miss alike), `rpc('render_sheet')` an image, and on
   a second instance started `LOBOLE_RENDERER=none` the batch lands with
   `sheet.skipped` carrying the `no_renderer` text.
 - `workflow_claims_smoke` (headless) and `rpc_digest_gate` (source, no

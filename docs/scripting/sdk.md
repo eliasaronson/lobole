@@ -48,7 +48,10 @@ cannot drift from the server.
   server's `help` also serves are `lobole.mcp`'s ([mcp.md](mcp.md#served-documents)).
 - `app.transaction()` / `part.batch()` is a context manager over the `batch`
   RPC ([rpc.md](rpc.md#batch)); handles returned inside it are `$ref`s. On
-  `App` it is `transaction` because `app.batch` is the generated RPC.
+  `App` it is `transaction` because `app.batch` is the generated RPC. Both
+  take `expect=` and `rollback_on=` ('regen', 'expect' or 'both': the batch
+  undoes itself on a feature it broke or a missed `expect`, raising
+  `BatchRolledBack`; [rpc.md](rpc.md#a-batch-that-undoes-itself)).
 
 `sdk_smoke` gates the split: every documented method is reachable, nothing
 hand-written on `App` shadows a generated one, the enums are read rather than
@@ -92,6 +95,7 @@ LoboleError
 │   ├── StaleRevision, StaleSnapshot, BudgetExceeded
 │   ├── DeviceLost      the device was lost and a rebuild could not save it
 │   ├── DoesNotFit      a Fillet's or Chamfer's size does not build; .fits_mm does
+│   ├── BatchRolledBack a batch with rollback_on undid itself; .failed, .checks
 │   └── InternalError   the handler fell over; rolled back all the same
 ├── NonFiniteError      the call ran, and its answer held NaN/inf
 ├── ExpectationFailed   the call ran, and missed what its `expect` stated
@@ -132,7 +136,11 @@ must not do with either is guess:
 
 `ExpectationFailed` is a batch's or `check_expect`'s [`expect`](rpc.md#expect)
 missing: `.checks` the judged numbers, `.misses` the sentences, `.result`
-the answer. A batch is applied when it raises, as one undo step.
+the answer. A batch is applied when it raises, as one undo step -- unless
+it was sent with `rollback_on='expect'` (or `'both'`), when the miss undoes
+it and raises `BatchRolledBack` instead: a `Refused`, the document as it
+was, `.checks` the same numbers and `.failed` the regen rows of any feature
+the batch broke ([rpc.md](rpc.md#a-batch-that-undoes-itself)).
 
 `RegenFailed` is a mutating call that ran and left a feature unable to
 stand: its `regen` says `ok: false`. Nothing raises it by itself --
