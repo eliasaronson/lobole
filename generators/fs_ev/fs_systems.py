@@ -2785,13 +2785,14 @@ def safety(D, g):
         D.body(TJ, SH.rev(f"{nm} collar", (x, yo, z), (0, -1, 0),
                           [(2.0, 0.0), (8.0, 0.0), (8.0, 6.0, 1.0),
                            (2.0, 8.0)], look=jl[nm]))
-        # (its back a solder cup, 3 mm across: the lead's end lands on its
+        # (its back a solder cup, 2.4 mm across: the lead's end lands on its
         # rim -- open at the plug's 4 mm, a 3 mm GND lead ended inside it
-        # touching nothing, and its joint held nothing)
+        # touching nothing, and its joint held nothing; at the lead's own
+        # 3 mm the two met along a circle, which the sweep calls a clash)
         lb = yp + 22.0 - yo
         D.body(TJ, SH.rev(f"{nm} body", (x, yo, z), (0, 1, 0),
-                          [(2.0, 0.0), (6.0, 0.0), (6.0, lb), (1.5, lb),
-                           (1.5, lb - 5.0), (2.0, lb - 5.0)], look=SH.ZINC))
+                          [(2.0, 0.0), (6.0, 0.0), (6.0, lb), (1.2, lb),
+                           (1.2, lb - 5.0), (2.0, lb - 5.0)], look=SH.ZINC))
         D.body(TJ, {"k": "plate", "name": f"{nm} nut", "o": [x, yp, z],
                     "u": [1.0, 0.0, 0.0], "n": [0.0, 1.0, 0.0],
                     "poly": SH.hexagon(14.0), "t": 3.0,

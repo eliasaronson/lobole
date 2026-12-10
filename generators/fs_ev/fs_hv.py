@@ -1735,8 +1735,10 @@ def footwell_cover(D, g):
         # the front end (normal -x) and the rear end round the duct's mouth
         D.body(part, plate("front end", (x0 - off, y1, z0), (0, -1, 0),
                            (0, 0, 1), rect(0, y1 - y0, 0, z1 - z0), t))
-        hole = [(-a_out, -a_out), (a_out, -a_out), (a_out, a_out),
-                (-a_out, a_out)]
+        # (8 mm longer across: the duct crosses the end obliquely in plan,
+        # and a square opening at 3 mm cut into it)
+        hole = [(-a_out - 8.0, -a_out), (a_out + 8.0, -a_out),
+                (a_out + 8.0, a_out), (-a_out - 8.0, a_out)]
         D.body(part, plate("rear end", (x1 + off, y0, z0), (0, 1, 0),
                            (0, 0, 1), rect(0, y1 - y0, 0, z1 - z0), t,
                            [(mouth[1] - y0, mouth[2] - z0, 0.0,

@@ -573,6 +573,8 @@ DESIGNED = [
     (("ISO 7380 M5", "Bodywork (car)/Body panels/Floor closeout"), "a floor screw "
      "through the sheet (the clearance hole is not cut)"),
     (("ISO 7380 M5", "ISO 4032 M5"), "a body panel's screw in its weld nut"),
+    (("TS measuring point socket", "GND measuring point lead"), "the GND "
+     "lead's end soldered into the socket's solder cup"),
     (("P-clip", "hose "), "a coolant hose through its P-clip: the clip's "
      "rubber liner (the 0.6 mm between its band and the hose, not "
      "modelled) takes the hose's curve across the clip's width"),
