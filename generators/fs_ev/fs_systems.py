@@ -2380,19 +2380,26 @@ def coolant_shield(D, g):
                                   (0, 0, 1), inn, T, ihh), cuts=ihc))
             cover(f"shroud inner {side}", (0.0, Y(y_in), 0.0), (1, 0, 0),
                   (0, 0, 1), inn, mirror=False)
-        # its flanges on the shield's wall (inboard of it), an M4 through
-        # each and the wall
+        # its flanges on the shield's wall (inboard of it, 0.6 off its
+        # inner face), each parallel to the wall it lies on and an M4
+        # through it and the wall square to both: the wall runs a few
+        # degrees off x, and a bolt along y met its hole as an ellipse, so
+        # the fit found no rim on the far face to end at before the pump
         for k, (xa_, xb_) in enumerate(((sh_x0 - T - 14.0, sh_x0 - T),
                                         (sh_x1, sh_x1 + 14.0))):
             xc = (xa_ + xb_) / 2.0
-            yf_ = ywl(xc) - 0.6
-            D.body(P_, plate(f"flange {k + 1}",
-                             (xa_, yf_ if sgn > 0 else -yf_ + T, 70.0),
-                             (1, 0, 0), (0, 0, 1),
-                             rect(0.0, xb_ - xa_, 0.0, 70.0), T,
+            s_ = (ywl(xb_) - ywl(xa_)) / (xb_ - xa_)
+            # inboard normal of this side's wall, and the flange's u with
+            # u x z = n (so the plate stands from its origin inboard)
+            n_ = np.array([s_, -sgn, 0.0]) / math.hypot(s_, 1.0)
+            u_ = np.array([-n_[1], n_[0], 0.0])
+            wc = np.array([xc, Y(ywl(xc)), 0.0])     # the wall's inner face
+            fo = wc + n_ * 0.6 - u_ * 7.0
+            D.body(P_, plate(f"flange {k + 1}", (fo[0], fo[1], 70.0), u_,
+                             (0, 0, 1), rect(0.0, 14.0, 0.0, 70.0), T,
                              [(7.0, 35.0, HOLE["M4"])]))
-            D.bolt((xc, Y(yf_ - T - 0.5), 105.0), (0, sgn, 0), 2 * T + 1.6,
-                   size="M4",
+            hd = wc + n_ * (0.6 + T)
+            D.bolt((hd[0], hd[1], 105.0), -n_, 2 * T + 0.6, size="M4",
                    why=f"inverter hose shroud {side} to the coolant shield")
     # --- the wall, a sheet per stretch between the xs (built last: it
     # takes a hole for every fastener through it) ------------------------
