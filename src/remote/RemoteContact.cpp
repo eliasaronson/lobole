@@ -380,27 +380,11 @@ receipt::Receipt SweepReceipt(const SweepPlan& plan, size_t notChecked,
   return r;
 }
 
-void AttachSweepCoverage(nlohmann::json& out, const SweepPlan& plan,
-                         size_t entities, size_t maxPairs,
-                         double deadlineSeconds, size_t notChecked = 0) {
-  out["occurrences"] = entities;
-  out["pairs_checked"] = plan.exact.size();
-  out["pairs_box_cleared"] = plan.boxCleared;
-  out["elapsed_s"] = plan.elapsed;
-  const std::string truncation =
-      SweepTruncation(plan, maxPairs, deadlineSeconds, notChecked);
-  if (plan.overBudget != 0) {
-    out["truncated"] = true;
-    out["pairs_unchecked"] = plan.overBudget;
-    out["truncation"] = truncation;
-  }
-  AttachReceipt(out, SweepReceipt(plan, notChecked, truncation,
-                                  out.value("clash", false)));
-}
-
-// The same onto contact_report's struct, its `clash` already set.
-void FillSweepCoverage(ContactReport& out, const SweepPlan& plan,
-                       size_t entities, size_t maxPairs, double deadlineSeconds,
+// What a sweep checked, box-cleared and left unchecked, and its receipt,
+// onto contact_report's or interference's struct, its `clash` already set.
+template <class T>
+void FillSweepCoverage(T& out, const SweepPlan& plan, size_t entities,
+                       size_t maxPairs, double deadlineSeconds,
                        size_t notChecked) {
   out.occurrences = entities;
   out.pairs_checked = plan.exact.size();
@@ -461,8 +445,6 @@ std::vector<ContactFitRefused> FitsRefusedOf(const Measure::SetContact& c) {
   }
   return out;
 }
-json PressFitsJson(const Measure::SetContact& c) { return PressFitsOf(c); }
-json FitsRefusedJson(const Measure::SetContact& c) { return FitsRefusedOf(c); }
 
 // A snap hook's nose through the other part
 // (docs/inspect/README.md#designed-overlaps): relieved and listed, and why
@@ -532,24 +514,18 @@ template <class T> void FillOverlapSite(T& j, const Measure::SetContact& c) {
   FillOverlapPieces(j, c);
 }
 
-// The same onto `interference`'s JSON answer (its row is not a struct yet).
-void AddSnapHooks(json& j, const Measure::SetContact& c) {
-  ContactDesigned d;
-  FillSnapHooks(d, c);
-  j.update(Answer(d));
+// Where a MESH check knows an overlap is: the box region the two sides'
+// world boxes share (remote::AddOverlapBound's vocabulary).
+template <class T>
+void FillOverlapBound(T& j, const glm::dvec3& lo, const glm::dvec3& hi) {
+  j.within_min_mm = Xyz(lo);
+  j.within_max_mm = Xyz(hi);
 }
-void AddOverlapPieces(json& j, const Measure::SetContact& c) {
-  ContactOverlapSite s{};
-  FillOverlapPieces(s, c);
-  if (s.sites) {
-    j["sites"] = *s.sites;
-    j["site_count"] = *s.site_count;
-  }
-}
-void AddOverlapSite(json& j, const Measure::SetContact& c) {
-  ContactOverlapSite s{};
-  FillOverlapSite(s, c);
-  j.update(Answer(s));
+// An overlap's centre and bounds, as remote::AddOverlapSite says them.
+template <class T> void FillOverlapCentre(T& j, const Measure::SetContact& c) {
+  j.centroid_mm = Xyz(c.centroid);
+  j.bbox_min_mm = Xyz(c.overlapMin);
+  j.bbox_max_mm = Xyz(c.overlapMax);
 }
 const char* ContactState(const Measure::SetContact& c, double touchTol) {
   if (c.volume > 1e-9)
@@ -767,7 +743,8 @@ static constexpr MethodDoc ContactMethods[] = {
      "tessellation); an open mesh is refused.",
      "a?:string|int, b?:string|int, mode?:'exact'|'mesh', max_pairs?:int>=0, "
      "deadline_s?:number, touch_tol?:number, leaves?:bool, "
-     "confirm?:'exact'"},
+     "confirm?:'exact'",
+     remote::NoFlags, remote::Returns<InterferenceAnswer>()},
     {"contact_report",
      "Contact graph: connected components (len 1 = one connected "
      "structure), per-pair state/distance, near_misses (gap <= near_tol, "
@@ -917,8 +894,9 @@ thread_local OffFrameInsertion* g_offFrameInsertion = nullptr;
 // The named-pair exact answer, from the pair's bodies: `base` carries what
 // the handler already knows (the mode, the sides' names). Pure, so a worker
 // may run it on deep copies; it forgets their meshes after.
-json ExactPairAnswer(const std::vector<Body>& a, const std::vector<Body>& b,
-                     double touchTol, json base, bool copies) {
+InterferenceExact ExactPairAnswer(const std::vector<Body>& a,
+                                  const std::vector<Body>& b, double touchTol,
+                                  bool copies) {
   const auto c =
       Measure::ContactBetween(a, glm::dmat4(1.0), b, glm::dmat4(1.0));
   if (copies)
@@ -930,12 +908,40 @@ json ExactPairAnswer(const std::vector<Body>& a, const std::vector<Body>& b,
         "interference check failed — an OpenCASCADE boolean/extrema "
         "threw, usually on an invalid or empty body; run "
         "check_geometry on both sides");
-  json out = std::move(base);
-  out["clash"] = c->volume > 1e-9;
-  out["volume_mm3"] = c->volume;
-  out["distance"] = c->distance;
-  out["state"] = ContactState(*c, touchTol);
-  AddOverlapSite(out, *c);
+  InterferenceExact out{};
+  out.clash = c->volume > 1e-9;
+  out.volume_mm3 = c->volume;
+  out.distance = c->distance;
+  out.state = ContactState(*c, touchTol);
+  FillOverlapSite(out, *c);
+  return out;
+}
+
+// A named pair's answer: what the handler knows of it (`base`: the mode,
+// the sides' names) and its exact check.
+InterferenceAnswer WithExact(InterferenceAnswer out,
+                             const InterferenceExact& e) {
+  out.clash = e.clash;
+  out.volume_mm3 = e.volume_mm3;
+  out.distance = e.distance;
+  out.state = e.state;
+  if (e.press_fits)
+    out.press_fits = *e.press_fits;
+  out.engaged_thread_pairs = e.engaged_thread_pairs;
+  out.thread_engagement_volume_mm3 = e.thread_engagement_volume_mm3;
+  out.ring_grip_pairs = e.ring_grip_pairs;
+  out.ring_grip_volume_mm3 = e.ring_grip_volume_mm3;
+  out.press_fit_pairs = e.press_fit_pairs;
+  out.press_fit_volume_mm3 = e.press_fit_volume_mm3;
+  out.press_fit_refused = e.press_fit_refused;
+  out.snap_engagements = e.snap_engagements;
+  out.snap_volume_mm3 = e.snap_volume_mm3;
+  out.snap_refused = e.snap_refused;
+  out.centroid_mm = e.centroid_mm;
+  out.bbox_min_mm = e.bbox_min_mm;
+  out.bbox_max_mm = e.bbox_max_mm;
+  out.sites = e.sites;
+  out.site_count = e.site_count;
   return out;
 }
 
@@ -963,17 +969,19 @@ bool MeshesProveApart(const std::vector<Body>& a, const std::vector<Body>& b,
   return true;
 }
 
-json ExactPair(const std::vector<Body>& a, const std::vector<Body>& b,
-               double touchTol, json base, const std::string& label) {
+InterferenceAnswer ExactPair(const std::vector<Body>& a,
+                             const std::vector<Body>& b, double touchTol,
+                             InterferenceAnswer base,
+                             const std::string& label) {
   // Proven apart by the meshes, answered here: a job on deep copies costs
   // their tessellation and a frame's round trip, 0.15 s a pair, for a
   // boolean nobody runs (docs/inspect/README.md#a-pair-the-meshes-prove-apart).
   if (g_offFrame == nullptr)
-    return ExactPairAnswer(a, b, touchTol, std::move(base), false);
+    return WithExact(std::move(base), ExactPairAnswer(a, b, touchTol, false));
   if (MeshesProveApart(a, b, touchTol)) {
-    g_offFrame->answered =
-        ExactPairAnswer(a, b, touchTol, std::move(base), false);
-    return json::object(); // the parked request answers instead
+    g_offFrame->answered = Answer(
+        WithExact(std::move(base), ExactPairAnswer(a, b, touchTol, false)));
+    return InterferenceAnswer{}; // the parked request answers instead
   }
   std::vector<Body> ca, cb;
   for (const Body& x : a)
@@ -983,9 +991,9 @@ json ExactPair(const std::vector<Body>& a, const std::vector<Body>& b,
   g_offFrame->label = label;
   g_offFrame->compute = [ca = std::move(ca), cb = std::move(cb), touchTol,
                          base = std::move(base)]() {
-    return ExactPairAnswer(ca, cb, touchTol, base, true);
+    return Answer(WithExact(base, ExactPairAnswer(ca, cb, touchTol, true)));
   };
-  return json::object(); // the parked request answers instead
+  return InterferenceAnswer{}; // the parked request answers instead
 }
 
 void GatherContactBodies(ContactSweep& sw, const Document& doc) {
@@ -2595,16 +2603,16 @@ std::optional<json> HandleContactRpc(ui::AppState& state, Document* docIn,
       // both are occurrences of THIS assembly (a path into a sub-assembly
       // names an inner occurrence, whose id means nothing up here). `a`/`b`
       // keep the label they always held.
-      const auto nameSides = [&](json& j, const Target& ta, const Target& tb) {
-        j["a_name"] = ta.label;
-        j["b_name"] = tb.label;
+      const auto nameSides = [&](auto& j, const Target& ta, const Target& tb) {
+        j.a_name = ta.label;
+        j.b_name = tb.label;
         const auto top = [&](const Target& t) {
           return t.occ != nullptr &&
                  state.assembly->FindById(t.occ->id) == t.occ;
         };
         if (top(ta) && top(tb)) {
-          j["a_id"] = ta.occ->id;
-          j["b_id"] = tb.occ->id;
+          j.a_id = ta.occ->id;
+          j.b_id = tb.occ->id;
         }
       };
       auto targetOf = [&](const json& v) -> Target {
@@ -2767,7 +2775,7 @@ std::optional<json> HandleContactRpc(ui::AppState& state, Document* docIn,
         // of its chain), and what a named `interference` call takes for one:
         // a top-level occurrence's id, or the id chain into a sub-assembly.
         std::vector<std::vector<size_t>> leavesOf;
-        std::vector<json> refOf;
+        std::vector<std::variant<uint64_t, std::string>> refOf;
         {
           // A unit by its id chain from the top, and a level by its
           // parent's chain (the top: empty).
@@ -2813,7 +2821,9 @@ std::optional<json> HandleContactRpc(ui::AppState& state, Document* docIn,
                 std::string ids;
                 for (size_t k = 0; k <= d; ++k)
                   ids += (k ? "/" : "") + std::to_string(chain[k]);
-                refOf.push_back(d == 0 ? json(chain[0]) : json(ids));
+                refOf.push_back(
+                    d == 0 ? std::variant<uint64_t, std::string>(chain[0])
+                           : std::variant<uint64_t, std::string>(ids));
               }
               std::vector<Body>& into = occs[it->second].bodies;
               into.insert(into.end(), placed.begin(), placed.end());
@@ -2861,11 +2871,11 @@ std::optional<json> HandleContactRpc(ui::AppState& state, Document* docIn,
         const size_t maxPairs = p.value("max_pairs", size_t{4000});
         const double deadline = p.value("deadline_s", 20.0);
         SweepPlan plan = PlanSweep(km, kx, 0.0, maxPairs, &kg);
-        json pairs = json::array();
+        std::vector<InterferencePair> pairs;
         // Every clashing pair of LEAVES, wherever the sweep met it: a
         // flagged pair of two parts as it is, a flagged pair with a
         // sub-assembly side as its leaf_pairs.
-        json leafClashes = json::array();
+        std::vector<InterferenceLeaf> leafClashes;
         std::vector<std::pair<size_t, size_t>> leafUnits; // the same, units
         bool any = false;
         // A pair's answer. In mesh mode a hit carries no volume and no
@@ -2887,7 +2897,7 @@ std::optional<json> HandleContactRpc(ui::AppState& state, Document* docIn,
         // The pairs the exact check relieved as press fits: not clashes, so
         // not in `pairs`, and listed apart so a clean sweep still says what
         // it took to be deliberate (docs/tolerances/README.md#press-fits).
-        json pressFits = json::array();
+        std::vector<InterferencePressFit> pressFits;
         double meshing = 0.0; // seconds of the deadline the meshes took
         if (mode == "mesh") {
           // The meshes of every unit the plan pairs, before the workers:
@@ -2962,29 +2972,33 @@ std::optional<json> HandleContactRpc(ui::AppState& state, Document* docIn,
             },
             [&](size_t ki, size_t kj, const PairAnswer& a) {
               if (!a.contact.pressFits.empty()) {
-                json fit{{"a", occs[keep[ki]].label},
-                         {"b", occs[keep[kj]].label},
-                         {"fits", PressFitsJson(a.contact)},
-                         {"volume_mm3", a.contact.pressFitVolume}};
+                InterferencePressFit fit;
+                fit.a = occs[keep[ki]].label;
+                fit.b = occs[keep[kj]].label;
+                fit.fits = PressFitsOf(a.contact);
+                fit.volume_mm3 = a.contact.pressFitVolume;
                 nameSides(fit, occs[keep[ki]], occs[keep[kj]]);
                 pressFits.push_back(std::move(fit));
               }
               if (!a.clash)
                 return;
               any = true;
-              json hit{{"a", occs[keep[ki]].label},
-                       {"b", occs[keep[kj]].label},
-                       {"clash", true}};
+              InterferencePair hit;
+              hit.a = occs[keep[ki]].label;
+              hit.b = occs[keep[kj]].label;
+              hit.clash = true;
               nameSides(hit, occs[keep[ki]], occs[keep[kj]]);
               // Two units by their labels and what a named call takes.
               const auto sides = [&](size_t x, size_t y) {
-                return json{{"a", occs[x].label},
-                            {"b", occs[y].label},
-                            {"a_ref", refOf[x]},
-                            {"b_ref", refOf[y]}};
+                InterferenceLeaf leaf;
+                leaf.a = occs[x].label;
+                leaf.b = occs[y].label;
+                leaf.a_ref = refOf[x];
+                leaf.b_ref = refOf[y];
+                return leaf;
               };
-              hit["a_ref"] = refOf[keep[ki]];
-              hit["b_ref"] = refOf[keep[kj]];
+              hit.a_ref = refOf[keep[ki]];
+              hit.b_ref = refOf[keep[kj]];
               const bool resolved =
                   resolveLeaves && (leavesOf[keep[ki]].size() > 1 ||
                                     leavesOf[keep[kj]].size() > 1);
@@ -2993,42 +3007,38 @@ std::optional<json> HandleContactRpc(ui::AppState& state, Document* docIn,
                 leafUnits.emplace_back(keep[ki], keep[kj]);
               }
               if (resolved) {
-                json leaves = json::array();
+                std::vector<InterferenceLeaf> leaves;
                 for (const LeafHit& h : a.leaves) {
                   leafClashes.push_back(sides(h.a, h.b));
                   leafUnits.emplace_back(h.a, h.b);
-                  json leaf = sides(h.a, h.b);
+                  InterferenceLeaf leaf = sides(h.a, h.b);
                   if (mode == "mesh") {
-                    AddOverlapBound(leaf, glm::max(mins[h.a], mins[h.b]),
-                                    glm::min(maxs[h.a], maxs[h.b]));
+                    FillOverlapBound(leaf, glm::max(mins[h.a], mins[h.b]),
+                                     glm::min(maxs[h.a], maxs[h.b]));
                   } else {
-                    leaf["volume_mm3"] = h.contact.volume;
+                    leaf.volume_mm3 = h.contact.volume;
                     if (h.contact.overlaps) {
-                      remote::AddOverlapSite(leaf, h.contact.centroid,
-                                             h.contact.overlapMin,
-                                             h.contact.overlapMax);
-                      AddOverlapPieces(leaf, h.contact);
+                      FillOverlapCentre(leaf, h.contact);
+                      FillOverlapPieces(leaf, h.contact);
                     }
                   }
                   leaves.push_back(std::move(leaf));
                 }
-                hit["leaf_pairs"] = std::move(leaves);
-                hit["leaf_pairs_checked"] = a.leafPairsChecked;
+                hit.leaf_pairs = std::move(leaves);
+                hit.leaf_pairs_checked = a.leafPairsChecked;
               }
               if (mode == "mesh") {
-                AddOverlapBound(hit, glm::dvec3(glm::max(km[ki], km[kj])),
-                                glm::dvec3(glm::min(kx[ki], kx[kj])));
+                FillOverlapBound(hit, glm::dvec3(glm::max(km[ki], km[kj])),
+                                 glm::dvec3(glm::min(kx[ki], kx[kj])));
               } else {
-                hit["volume_mm3"] = a.contact.volume;
+                hit.volume_mm3 = a.contact.volume;
                 if (a.contact.overlaps) {
-                  remote::AddOverlapSite(hit, a.contact.centroid,
-                                         a.contact.overlapMin,
-                                         a.contact.overlapMax);
-                  AddOverlapPieces(hit, a.contact);
+                  FillOverlapCentre(hit, a.contact);
+                  FillOverlapPieces(hit, a.contact);
                 }
                 if (!a.contact.fitsRefused.empty())
-                  hit["press_fit_refused"] = FitsRefusedJson(a.contact);
-                AddSnapHooks(hit, a.contact);
+                  hit.press_fit_refused = FitsRefusedOf(a.contact);
+                FillSnapHooks(hit, a.contact);
               }
               pairs.push_back(std::move(hit));
             },
@@ -3042,10 +3052,11 @@ std::optional<json> HandleContactRpc(ui::AppState& state, Document* docIn,
         // `clashes` off this response returned an empty list on a document
         // with 1,068,565 mm3 of one panel inside another, and the gate that
         // did it passed for a whole round.
-        json out{{"clash", any},
-                 {"pairs", pairs},
-                 {"clashes", pairs},
-                 {"mode", mode}};
+        InterferenceAnswer out{};
+        out.clash = any;
+        out.pairs = pairs;
+        out.clashes = pairs;
+        out.mode = mode;
         if (confirmExact) {
           // Every mesh the pass reads is built here, on one thread: a mesh
           // written onto a shape a worker's boolean reads is the race
@@ -3065,50 +3076,52 @@ std::optional<json> HandleContactRpc(ui::AppState& state, Document* docIn,
             exact.gap.push_back(0.0);
           }
           std::map<std::string, size_t> states;
+          using Checked = std::variant<InterferenceExact, InterferenceError>;
           RunSweep(
               exact, deadline,
-              [&](size_t k, size_t) -> json {
+              [&](size_t k, size_t) -> Checked {
                 const auto& [x, y] = leafUnits[k];
                 // The named pair's answer, on the shared shapes: every
                 // query boolean is non-destructive.
                 try {
                   return ExactPairAnswer(occs[x].bodies, occs[y].bodies,
-                                         touchTol, json::object(), false);
+                                         touchTol, false);
                 } catch (const Standard_Failure& e) {
-                  return json{
-                      {"error",
-                       std::string("interference check failed: ") +
-                           (e.GetMessageString() ? e.GetMessageString()
-                                                 : "OpenCASCADE failure")}};
+                  return InterferenceError{
+                      std::string("interference check failed: ") +
+                      (e.GetMessageString() ? e.GetMessageString()
+                                            : "OpenCASCADE failure")};
                 } catch (const std::exception& e) {
-                  return json{{"error", e.what()}};
+                  return InterferenceError{e.what()};
                 }
               },
-              [&](size_t k, size_t, const json& answer) {
-                states[answer.value("state", std::string("error"))]++;
-                leafClashes[k]["exact"] = answer;
+              [&](size_t k, size_t, const Checked& answer) {
+                const auto* ok = std::get_if<InterferenceExact>(&answer);
+                states[ok != nullptr ? ok->state : std::string("error")]++;
+                leafClashes[k].exact = answer;
               },
               nullptr, nullptr, /*booleans=*/true);
-          json c{{"pairs", leafUnits.size()},
-                 {"checked", exact.exact.size()},
-                 {"states", states},
-                 {"elapsed_s", exact.elapsed}};
+          InterferenceConfirm c;
+          c.pairs = leafUnits.size();
+          c.checked = exact.exact.size();
+          c.states = states;
+          c.elapsed_s = exact.elapsed;
           if (exact.overBudget != 0)
-            c["unchecked"] = exact.overBudget; // past deadline_s
-          out["confirm"] = std::move(c);
+            c.unchecked = exact.overBudget; // past deadline_s
+          out.confirm = std::move(c);
         }
         if (resolveLeaves)
-          out["leaf_clashes"] = std::move(leafClashes);
+          out.leaf_clashes = std::move(leafClashes);
         if (mode == "mesh") {
-          out["deflection_mm"] = meshDeflection.load();
-          out["relieves"] = kMeshRelievesNothing;
+          out.deflection_mm = meshDeflection.load();
+          out.relieves = kMeshRelievesNothing;
         } else {
-          out["press_fits"] = pressFits;
+          out.press_fits = pressFits;
         }
         // This sweep declines nothing: the face budget is contact_report's,
         // where a pair of imported meshes can hang a boolean.
-        AttachSweepCoverage(out, plan, keep.size(), maxPairs, deadline);
-        return out;
+        FillSweepCoverage(out, plan, keep.size(), maxPairs, deadline, 0);
+        return remote::Answer(out);
       }
       const Target ta = targetOf(p.at("a"));
       const Target tb = targetOf(p.at("b"));
@@ -3125,12 +3138,13 @@ std::optional<json> HandleContactRpc(ui::AppState& state, Document* docIn,
         // distance, good to `tolerance_mm` (both deflections): what a
         // mesh-mode clearance requirement reads.
         const bool hit = pairMesh(ta, tb, &meshTouching);
-        json out{{"clash", hit},
-                 {"state", hit ? "clash" : meshTouching ? "touching" : "clear"},
-                 {"mode", mode},
-                 {"deflection_mm", meshDeflection.load()},
-                 {"a", ta.label},
-                 {"b", tb.label}};
+        InterferenceAnswer out{};
+        out.clash = hit;
+        out.state = hit ? "clash" : meshTouching ? "touching" : "clear";
+        out.mode = mode;
+        out.deflection_mm = meshDeflection.load();
+        out.a = ta.label;
+        out.b = tb.label;
         if (!hit) {
           double least = std::numeric_limits<double>::infinity();
           double tol = 0.0;
@@ -3150,18 +3164,22 @@ std::optional<json> HandleContactRpc(ui::AppState& state, Document* docIn,
               }
             }
           if (known && std::isfinite(least)) {
-            out["distance_mm"] = least;
-            out["tolerance_mm"] = tol;
+            out.distance_mm = least;
+            out.tolerance_mm = tol;
           }
         }
-        out["relieves"] = kMeshRelievesNothing;
+        out.relieves = kMeshRelievesNothing;
         nameSides(out, ta, tb);
-        return out;
+        return remote::Answer(out);
       }
-      json base{{"mode", mode}, {"a", ta.label}, {"b", tb.label}};
+      InterferenceAnswer base{};
+      base.mode = mode;
+      base.a = ta.label;
+      base.b = tb.label;
       nameSides(base, ta, tb);
-      return ExactPair(ta.bodies, tb.bodies, touchTol, std::move(base),
-                       ta.label + " / " + tb.label);
+      return remote::Answer(ExactPair(ta.bodies, tb.bodies, touchTol,
+                                      std::move(base),
+                                      ta.label + " / " + tb.label));
     }
     const auto& bodies = RequirePartDoc(doc, "interference").GetBodies();
     const double touchTol = p.value("touch_tol", 1e-3);
@@ -3183,17 +3201,19 @@ std::optional<json> HandleContactRpc(ui::AppState& state, Document* docIn,
       const auto ov = meshmeasure::Interference(va, vb, why);
       if (!ov)
         throw std::runtime_error("interference: " + why);
-      return json{{"clash", ov->volume > 1e-9},
-                  {"volume_mm3", ov->volume},
-                  {"distance", ov->distance},
-                  {"state", ov->volume > 1e-9          ? "overlapping"
-                            : ov->distance <= touchTol ? "touching"
-                                                       : "clear"},
-                  {"mode", "mesh"},
-                  {"tolerance_mm", ov->toleranceMm}};
+      InterferenceAnswer out{};
+      out.clash = ov->volume > 1e-9;
+      out.volume_mm3 = ov->volume;
+      out.distance = ov->distance;
+      out.state = ov->volume > 1e-9          ? "overlapping"
+                  : ov->distance <= touchTol ? "touching"
+                                             : "clear";
+      out.mode = "mesh";
+      out.tolerance_mm = ov->toleranceMm;
+      return remote::Answer(out);
     }
-    return ExactPair(va, vb, touchTol, json::object(),
-                     va[0].name + " / " + vb[0].name);
+    return remote::Answer(ExactPair(va, vb, touchTol, InterferenceAnswer{},
+                                    va[0].name + " / " + vb[0].name));
   }
   if (m == "contact_report") {
     // V1: the whole-assembly connectivity gate. Box prefilter over every

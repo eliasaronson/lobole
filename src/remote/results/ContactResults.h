@@ -110,6 +110,198 @@ LOBOLE_RESULT(ContactOverlapSite, engaged_thread_pairs,
               snap_volume_mm3, snap_refused, centroid_mm, bbox_min_mm,
               bbox_max_mm, sites, site_count)
 
+// --- interference -----------------------------------------------------------
+
+// A named pair checked exactly: whether it clashes, the overlap's volume,
+// the distance, the state, and the site with what was relieved of it.
+struct InterferenceExact {
+  bool clash;
+  double volume_mm3;
+  double distance;
+  std::string state;
+  std::optional<std::vector<ContactPressFit>> press_fits;
+  std::optional<size_t> engaged_thread_pairs;
+  std::optional<double> thread_engagement_volume_mm3;
+  std::optional<size_t> ring_grip_pairs;
+  std::optional<double> ring_grip_volume_mm3;
+  std::optional<size_t> press_fit_pairs;
+  std::optional<double> press_fit_volume_mm3;
+  std::optional<std::vector<ContactFitRefused>> press_fit_refused;
+  std::optional<std::vector<ContactSnapEngagement>> snap_engagements;
+  std::optional<double> snap_volume_mm3;
+  std::optional<std::vector<ContactSnapRefused>> snap_refused;
+  std::optional<std::array<double, 3>> centroid_mm;
+  std::optional<std::array<double, 3>> bbox_min_mm;
+  std::optional<std::array<double, 3>> bbox_max_mm;
+  std::optional<std::vector<ContactSite>> sites;
+  std::optional<size_t> site_count;
+};
+LOBOLE_RESULT(InterferenceExact, clash, volume_mm3, distance, state, press_fits,
+              engaged_thread_pairs, thread_engagement_volume_mm3,
+              ring_grip_pairs, ring_grip_volume_mm3, press_fit_pairs,
+              press_fit_volume_mm3, press_fit_refused, snap_engagements,
+              snap_volume_mm3, snap_refused, centroid_mm, bbox_min_mm,
+              bbox_max_mm, sites, site_count)
+
+// A confirm pass's pair whose exact check fell over.
+struct InterferenceError {
+  std::string error;
+};
+LOBOLE_RESULT(InterferenceError, error)
+
+// A clashing pair of LEAVES (two parts): their labels and what a named call
+// takes for each (a top-level occurrence's id, or the id chain "2/17");
+// mesh mode the box region the overlap lies in, exact mode its volume and
+// site; with confirm "exact", the pair's exact answer.
+struct InterferenceLeaf {
+  std::string a;
+  std::string b;
+  std::variant<uint64_t, std::string> a_ref;
+  std::variant<uint64_t, std::string> b_ref;
+  std::optional<std::array<double, 3>> within_min_mm;
+  std::optional<std::array<double, 3>> within_max_mm;
+  std::optional<double> volume_mm3;
+  std::optional<std::array<double, 3>> centroid_mm;
+  std::optional<std::array<double, 3>> bbox_min_mm;
+  std::optional<std::array<double, 3>> bbox_max_mm;
+  std::optional<std::vector<ContactSite>> sites;
+  std::optional<size_t> site_count;
+  std::optional<std::variant<InterferenceExact, InterferenceError>> exact;
+};
+LOBOLE_RESULT(InterferenceLeaf, a, b, a_ref, b_ref, within_min_mm,
+              within_max_mm, volume_mm3, centroid_mm, bbox_min_mm, bbox_max_mm,
+              sites, site_count, exact)
+
+// A clashing pair of the sweep's units, by label, name, id (both top-level
+// occurrences) and ref, with the leaf pairs under a sub-assembly side.
+struct InterferencePair {
+  std::string a;
+  std::string b;
+  std::string a_name;
+  std::string b_name;
+  std::optional<uint64_t> a_id;
+  std::optional<uint64_t> b_id;
+  bool clash;
+  std::variant<uint64_t, std::string> a_ref;
+  std::variant<uint64_t, std::string> b_ref;
+  std::optional<std::vector<InterferenceLeaf>> leaf_pairs;
+  std::optional<size_t> leaf_pairs_checked;
+  std::optional<std::array<double, 3>> within_min_mm;
+  std::optional<std::array<double, 3>> within_max_mm;
+  std::optional<double> volume_mm3;
+  std::optional<std::vector<ContactPressFit>> press_fits;
+  std::optional<size_t> engaged_thread_pairs;
+  std::optional<double> thread_engagement_volume_mm3;
+  std::optional<size_t> ring_grip_pairs;
+  std::optional<double> ring_grip_volume_mm3;
+  std::optional<size_t> press_fit_pairs;
+  std::optional<double> press_fit_volume_mm3;
+  std::optional<std::vector<ContactFitRefused>> press_fit_refused;
+  std::optional<std::vector<ContactSnapEngagement>> snap_engagements;
+  std::optional<double> snap_volume_mm3;
+  std::optional<std::vector<ContactSnapRefused>> snap_refused;
+  std::optional<std::array<double, 3>> centroid_mm;
+  std::optional<std::array<double, 3>> bbox_min_mm;
+  std::optional<std::array<double, 3>> bbox_max_mm;
+  std::optional<std::vector<ContactSite>> sites;
+  std::optional<size_t> site_count;
+};
+LOBOLE_RESULT(InterferencePair, a, b, a_name, b_name, a_id, b_id, clash, a_ref,
+              b_ref, leaf_pairs, leaf_pairs_checked, within_min_mm,
+              within_max_mm, volume_mm3, press_fits, engaged_thread_pairs,
+              thread_engagement_volume_mm3, ring_grip_pairs,
+              ring_grip_volume_mm3, press_fit_pairs, press_fit_volume_mm3,
+              press_fit_refused, snap_engagements, snap_volume_mm3,
+              snap_refused, centroid_mm, bbox_min_mm, bbox_max_mm, sites,
+              site_count)
+
+// A pair the sweep relieved as press fits: not a clash, listed apart.
+struct InterferencePressFit {
+  std::string a;
+  std::string b;
+  std::string a_name;
+  std::string b_name;
+  std::optional<uint64_t> a_id;
+  std::optional<uint64_t> b_id;
+  std::vector<ContactPressFit> fits;
+  double volume_mm3;
+};
+LOBOLE_RESULT(InterferencePressFit, a, b, a_name, b_name, a_id, b_id, fits,
+              volume_mm3)
+
+// A mesh sweep's leaf clashes checked exactly: how many, by state.
+struct InterferenceConfirm {
+  size_t pairs;
+  size_t checked;
+  std::map<std::string, size_t> states;
+  double elapsed_s;
+  std::optional<size_t> unchecked;
+};
+LOBOLE_RESULT(InterferenceConfirm, pairs, checked, states, elapsed_s, unchecked)
+
+// interference: a named pair (exact: its volume, distance, state and site;
+// mesh: the yes/no, the deflection and, apart, the distance) or, with no
+// pair named, the assembly sweep (its clashing pairs under both `pairs` and
+// `clashes`, the leaf clashes, the press fits, what it checked). `press_fits`
+// is a named pair's relieved fits, or the sweep's relieved pairs.
+struct InterferenceAnswer {
+  bool clash;
+  std::optional<std::string> mode;
+  std::optional<std::string> state;
+  std::optional<std::string> a;
+  std::optional<std::string> b;
+  std::optional<std::string> a_name;
+  std::optional<std::string> b_name;
+  std::optional<uint64_t> a_id;
+  std::optional<uint64_t> b_id;
+  std::optional<double> volume_mm3;
+  std::optional<double> distance;
+  std::optional<double> distance_mm;
+  std::optional<double> tolerance_mm;
+  std::optional<double> deflection_mm;
+  std::optional<std::string> relieves;
+  std::optional<std::variant<std::vector<ContactPressFit>,
+                             std::vector<InterferencePressFit>>>
+      press_fits;
+  std::optional<size_t> engaged_thread_pairs;
+  std::optional<double> thread_engagement_volume_mm3;
+  std::optional<size_t> ring_grip_pairs;
+  std::optional<double> ring_grip_volume_mm3;
+  std::optional<size_t> press_fit_pairs;
+  std::optional<double> press_fit_volume_mm3;
+  std::optional<std::vector<ContactFitRefused>> press_fit_refused;
+  std::optional<std::vector<ContactSnapEngagement>> snap_engagements;
+  std::optional<double> snap_volume_mm3;
+  std::optional<std::vector<ContactSnapRefused>> snap_refused;
+  std::optional<std::array<double, 3>> centroid_mm;
+  std::optional<std::array<double, 3>> bbox_min_mm;
+  std::optional<std::array<double, 3>> bbox_max_mm;
+  std::optional<std::vector<ContactSite>> sites;
+  std::optional<size_t> site_count;
+  std::optional<std::vector<InterferencePair>> pairs;
+  std::optional<std::vector<InterferencePair>> clashes;
+  std::optional<InterferenceConfirm> confirm;
+  std::optional<std::vector<InterferenceLeaf>> leaf_clashes;
+  std::optional<size_t> occurrences;
+  std::optional<size_t> pairs_checked;
+  std::optional<size_t> pairs_box_cleared;
+  std::optional<double> elapsed_s;
+  std::optional<bool> truncated;
+  std::optional<size_t> pairs_unchecked;
+  std::optional<std::string> truncation;
+  std::optional<Receipt> receipt;
+};
+LOBOLE_RESULT(InterferenceAnswer, clash, mode, state, a, b, a_name, b_name,
+              a_id, b_id, volume_mm3, distance, distance_mm, tolerance_mm,
+              deflection_mm, relieves, press_fits, engaged_thread_pairs,
+              thread_engagement_volume_mm3, ring_grip_pairs,
+              ring_grip_volume_mm3, press_fit_pairs, press_fit_volume_mm3,
+              press_fit_refused, snap_engagements, snap_volume_mm3,
+              snap_refused, centroid_mm, bbox_min_mm, bbox_max_mm, sites,
+              site_count, pairs, clashes, confirm, leaf_clashes, occurrences,
+              pairs_checked, pairs_box_cleared, elapsed_s, truncated,
+              pairs_unchecked, truncation, receipt)
+
 // --- contact_report ---------------------------------------------------------
 
 // A clash: solid in solid, where it is, and what was relieved of it. The

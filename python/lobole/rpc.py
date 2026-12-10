@@ -1936,6 +1936,7 @@ RESULT_SCHEMAS: dict[str, dict[str, Any]] = {
     'import_templates': {'type': 'object', 'properties': {'imported': {'type': 'array', 'items': {'type': 'string'}}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['imported'], 'additionalProperties': False},
     'input_hashes': {'type': 'object', 'properties': {'documents': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'type': {'type': 'string'}, 'input_hash': {'type': 'string'}}, 'required': ['id', 'name', 'type', 'input_hash'], 'additionalProperties': False}}, 'studies': {'type': 'array', 'items': {'type': 'object', 'properties': {'document': {'type': 'integer'}, 'simulation': {'type': 'integer'}, 'study': {'type': 'integer'}, 'name': {'type': 'string'}, 'input_hash': {'anyOf': [{'type': 'string'}, {'type': 'null'}]}, 'error': {'type': 'string'}}, 'required': ['document', 'simulation', 'study', 'name', 'input_hash'], 'additionalProperties': False}}, 'motion_studies': {'type': 'array', 'items': {'type': 'object', 'properties': {'document': {'type': 'integer'}, 'study': {'type': 'integer'}, 'name': {'type': 'string'}, 'input_hash': {'type': 'string'}}, 'required': ['document', 'study', 'name', 'input_hash'], 'additionalProperties': False}}, 'variables': {'type': 'array', 'items': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'input_hash': {'type': 'string'}}, 'required': ['name', 'input_hash'], 'additionalProperties': False}}, 'project': {'type': 'string'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['documents', 'studies', 'motion_studies', 'variables', 'project'], 'additionalProperties': False},
     'insert_route_node': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'kind': {'type': 'string'}, 'nodes': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'kind': {'type': 'string'}, 'occurrence': {'type': 'integer'}, 'name': {'type': 'string'}, 'inner_path': {'type': 'array', 'items': {'type': 'integer'}}, 'frame': {'type': 'integer'}, 'point_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'radius_mm': {'type': 'number'}, 'at_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'z': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'clip': {'type': 'boolean'}, 'offset_mm': {'type': 'number'}}, 'required': ['id', 'kind', 'occurrence'], 'additionalProperties': False}}, 'part_id': {'type': 'integer'}, 'occurrence': {'type': 'integer'}, 'configuration': {'type': 'string'}, 'diameter_mm': {'type': 'number'}, 'wall_mm': {'type': 'number'}, 'min_bend_radius_mm': {'type': 'number'}, 'length_mm': {'type': 'number'}, 'former_radius_mm': {'type': 'number'}, 'min_radius_mm': {'type': 'number'}, 'bends': {'type': 'array', 'items': {'type': 'object', 'properties': {'angle_deg': {'type': 'number'}, 'straight_before_mm': {'type': 'number'}, 'roll_deg': {'type': 'number'}}, 'required': ['angle_deg', 'straight_before_mm', 'roll_deg'], 'additionalProperties': False}}, 'checks': {'type': 'array', 'items': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'status': {'type': 'string'}, 'value': {'type': 'number'}, 'limit': {'type': 'number'}, 'note': {'type': 'string'}, 'node': {'type': 'integer'}, 'at_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'sample': {'type': 'integer'}, 't': {'type': 'number'}, 'driver_deg': {'type': 'number'}, 'driver_mm': {'type': 'number'}}, 'required': ['name', 'status', 'value', 'limit', 'note'], 'additionalProperties': False}}, 'type': {'type': 'string'}, 'section': {'type': 'object', 'properties': {'od_mm': {'type': 'number'}, 'wall_mm': {'type': 'number'}, 'min_bend_radius_mm': {'type': 'number'}, 'min_bend_ratio': {'type': 'number'}, 'former_radius_mm': {'type': 'number'}, 'kg_per_m': {'type': 'number'}, 'material': {'type': 'string'}}, 'required': ['od_mm', 'wall_mm'], 'additionalProperties': False}, 'error': {'type': 'string'}, 'length_mode': {'type': 'string'}, 'segments': {'type': 'array', 'items': {'type': 'object', 'properties': {'from': {'type': 'integer'}, 'to': {'type': 'integer'}, 'length_mm': {'type': 'number'}, 'min_radius_mm': {'type': 'number'}, 'taut_mm': {'type': 'number'}, 'reach_mm': {'type': 'number'}, 'tightest_at_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'diameter_mm': {'type': 'number'}, 'branch': {'type': 'integer'}}, 'required': ['from', 'to', 'length_mm', 'min_radius_mm', 'diameter_mm', 'branch'], 'additionalProperties': False}}, 'slack_pct': {'type': 'number'}, 'fixed_length_mm': {'type': 'number'}, 'max_unsupported_mm': {'type': 'number'}, 'clearance_mm': {'type': 'number'}, 'taut_mm': {'type': 'number'}, 'reach_mm': {'type': 'number'}, 'branches': {'type': 'array', 'items': {'type': 'object', 'properties': {'nodes': {'type': 'array', 'items': {'type': 'integer'}}, 'length_mm': {'type': 'number'}, 'diameter_mm': {'type': 'number'}, 'min_bend_radius_mm': {'type': 'number'}, 'min_radius_mm': {'type': 'number'}, 'mass_g': {'type': 'number'}, 'wires': {'type': 'array', 'items': {'type': 'string'}}}, 'required': ['nodes', 'length_mm', 'diameter_mm', 'min_bend_radius_mm', 'min_radius_mm'], 'additionalProperties': False}}, 'wires': {'type': 'array', 'items': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'from': {'type': 'integer'}, 'to': {'type': 'integer'}, 'type': {'type': 'string'}, 'colour': {'type': 'string'}, 'od_mm': {'type': 'number'}, 'gauge_mm2': {'type': 'number'}, 'kg_per_m': {'type': 'number'}, 'part_number': {'type': 'string'}, 'cut_length_mm': {'type': 'number'}, 'path': {'type': 'array', 'items': {'type': 'integer'}}}, 'required': ['name', 'from', 'to'], 'additionalProperties': False}}, 'sleeve': {'type': 'string'}, 'fill': {'type': 'number'}, 'mass_g': {'type': 'number'}, 'steered': {'type': 'array', 'items': {'type': 'object', 'properties': {'at_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'from_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'for': {'type': 'string'}, 'body': {'type': 'string'}}, 'required': ['at_mm', 'from_mm'], 'additionalProperties': False}}, 'errored_routes': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['id', 'name', 'error'], 'additionalProperties': False}}, 'node': {'type': 'integer'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['id', 'name', 'kind', 'nodes', 'part_id', 'occurrence', 'configuration', 'diameter_mm', 'wall_mm', 'min_bend_radius_mm', 'errored_routes', 'node'], 'additionalProperties': False},
+    'interference': {'type': 'object', 'properties': {'clash': {'type': 'boolean'}, 'mode': {'type': 'string'}, 'state': {'type': 'string'}, 'a': {'type': 'string'}, 'b': {'type': 'string'}, 'a_name': {'type': 'string'}, 'b_name': {'type': 'string'}, 'a_id': {'type': 'integer'}, 'b_id': {'type': 'integer'}, 'volume_mm3': {'type': 'number'}, 'distance': {'type': 'number'}, 'distance_mm': {'type': 'number'}, 'tolerance_mm': {'type': 'number'}, 'deflection_mm': {'type': 'number'}, 'relieves': {'type': 'string'}, 'press_fits': {'anyOf': [{'type': 'array', 'items': {'type': 'object', 'properties': {'fit': {'type': 'string'}, 'diameter_mm': {'type': 'number'}, 'interference_mm': {'type': 'number'}, 'max_interference_mm': {'type': 'number'}, 'engaged_length_mm': {'type': 'number'}, 'volume_mm3': {'type': 'number'}}, 'required': ['fit', 'diameter_mm', 'interference_mm', 'max_interference_mm', 'engaged_length_mm', 'volume_mm3'], 'additionalProperties': False}}, {'type': 'array', 'items': {'type': 'object', 'properties': {'a': {'type': 'string'}, 'b': {'type': 'string'}, 'a_name': {'type': 'string'}, 'b_name': {'type': 'string'}, 'a_id': {'type': 'integer'}, 'b_id': {'type': 'integer'}, 'fits': {'type': 'array', 'items': {'type': 'object', 'properties': {'fit': {'type': 'string'}, 'diameter_mm': {'type': 'number'}, 'interference_mm': {'type': 'number'}, 'max_interference_mm': {'type': 'number'}, 'engaged_length_mm': {'type': 'number'}, 'volume_mm3': {'type': 'number'}}, 'required': ['fit', 'diameter_mm', 'interference_mm', 'max_interference_mm', 'engaged_length_mm', 'volume_mm3'], 'additionalProperties': False}}, 'volume_mm3': {'type': 'number'}}, 'required': ['a', 'b', 'a_name', 'b_name', 'fits', 'volume_mm3'], 'additionalProperties': False}}]}, 'engaged_thread_pairs': {'type': 'integer'}, 'thread_engagement_volume_mm3': {'type': 'number'}, 'ring_grip_pairs': {'type': 'integer'}, 'ring_grip_volume_mm3': {'type': 'number'}, 'press_fit_pairs': {'type': 'integer'}, 'press_fit_volume_mm3': {'type': 'number'}, 'press_fit_refused': {'type': 'array', 'items': {'type': 'object', 'properties': {'fit': {'type': 'string'}, 'reason': {'type': 'string'}, 'interference_mm': {'type': 'number'}, 'max_interference_mm': {'type': 'number'}, 'excess_mm': {'type': 'number'}}, 'required': ['fit', 'reason'], 'additionalProperties': False}}, 'snap_engagements': {'type': 'array', 'items': {'type': 'object', 'properties': {'hook': {'type': 'string'}, 'hook_id': {'type': 'integer'}, 'depth_mm': {'type': 'number'}, 'undercut_mm': {'type': 'number'}, 'volume_mm3': {'type': 'number'}, 'at_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}}, 'required': ['hook', 'hook_id', 'depth_mm', 'undercut_mm', 'volume_mm3', 'at_mm'], 'additionalProperties': False}}, 'snap_volume_mm3': {'type': 'number'}, 'snap_refused': {'type': 'array', 'items': {'type': 'object', 'properties': {'hook': {'type': 'string'}, 'hook_id': {'type': 'integer'}, 'reason': {'type': 'string'}, 'volume_mm3': {'type': 'number'}}, 'required': ['hook', 'hook_id', 'reason', 'volume_mm3'], 'additionalProperties': False}}, 'centroid_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'bbox_min_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'bbox_max_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'sites': {'type': 'array', 'items': {'type': 'object', 'properties': {'volume_mm3': {'type': 'number'}, 'centroid_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'bbox_min_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'bbox_max_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}}, 'required': ['volume_mm3', 'centroid_mm', 'bbox_min_mm', 'bbox_max_mm'], 'additionalProperties': False}}, 'site_count': {'type': 'integer'}, 'pairs': {'type': 'array', 'items': {'type': 'object', 'properties': {'a': {'type': 'string'}, 'b': {'type': 'string'}, 'a_name': {'type': 'string'}, 'b_name': {'type': 'string'}, 'a_id': {'type': 'integer'}, 'b_id': {'type': 'integer'}, 'clash': {'type': 'boolean'}, 'a_ref': {'anyOf': [{'type': 'integer'}, {'type': 'string'}]}, 'b_ref': {'anyOf': [{'type': 'integer'}, {'type': 'string'}]}, 'leaf_pairs': {'type': 'array', 'items': {'type': 'object', 'properties': {'a': {'type': 'string'}, 'b': {'type': 'string'}, 'a_ref': {'anyOf': [{'type': 'integer'}, {'type': 'string'}]}, 'b_ref': {'anyOf': [{'type': 'integer'}, {'type': 'string'}]}, 'within_min_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'within_max_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'volume_mm3': {'type': 'number'}, 'centroid_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'bbox_min_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'bbox_max_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'sites': {'type': 'array', 'items': {'type': 'object', 'properties': {'volume_mm3': {'type': 'number'}, 'centroid_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'bbox_min_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'bbox_max_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}}, 'required': ['volume_mm3', 'centroid_mm', 'bbox_min_mm', 'bbox_max_mm'], 'additionalProperties': False}}, 'site_count': {'type': 'integer'}, 'exact': {'anyOf': [{'type': 'object', 'properties': {'clash': {'type': 'boolean'}, 'volume_mm3': {'type': 'number'}, 'distance': {'type': 'number'}, 'state': {'type': 'string'}, 'press_fits': {'type': 'array', 'items': {'type': 'object', 'properties': {'fit': {'type': 'string'}, 'diameter_mm': {'type': 'number'}, 'interference_mm': {'type': 'number'}, 'max_interference_mm': {'type': 'number'}, 'engaged_length_mm': {'type': 'number'}, 'volume_mm3': {'type': 'number'}}, 'required': ['fit', 'diameter_mm', 'interference_mm', 'max_interference_mm', 'engaged_length_mm', 'volume_mm3'], 'additionalProperties': False}}, 'engaged_thread_pairs': {'type': 'integer'}, 'thread_engagement_volume_mm3': {'type': 'number'}, 'ring_grip_pairs': {'type': 'integer'}, 'ring_grip_volume_mm3': {'type': 'number'}, 'press_fit_pairs': {'type': 'integer'}, 'press_fit_volume_mm3': {'type': 'number'}, 'press_fit_refused': {'type': 'array', 'items': {'type': 'object', 'properties': {'fit': {'type': 'string'}, 'reason': {'type': 'string'}, 'interference_mm': {'type': 'number'}, 'max_interference_mm': {'type': 'number'}, 'excess_mm': {'type': 'number'}}, 'required': ['fit', 'reason'], 'additionalProperties': False}}, 'snap_engagements': {'type': 'array', 'items': {'type': 'object', 'properties': {'hook': {'type': 'string'}, 'hook_id': {'type': 'integer'}, 'depth_mm': {'type': 'number'}, 'undercut_mm': {'type': 'number'}, 'volume_mm3': {'type': 'number'}, 'at_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}}, 'required': ['hook', 'hook_id', 'depth_mm', 'undercut_mm', 'volume_mm3', 'at_mm'], 'additionalProperties': False}}, 'snap_volume_mm3': {'type': 'number'}, 'snap_refused': {'type': 'array', 'items': {'type': 'object', 'properties': {'hook': {'type': 'string'}, 'hook_id': {'type': 'integer'}, 'reason': {'type': 'string'}, 'volume_mm3': {'type': 'number'}}, 'required': ['hook', 'hook_id', 'reason', 'volume_mm3'], 'additionalProperties': False}}, 'centroid_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'bbox_min_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'bbox_max_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'sites': {'type': 'array', 'items': {'type': 'object', 'properties': {'volume_mm3': {'type': 'number'}, 'centroid_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'bbox_min_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'bbox_max_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}}, 'required': ['volume_mm3', 'centroid_mm', 'bbox_min_mm', 'bbox_max_mm'], 'additionalProperties': False}}, 'site_count': {'type': 'integer'}}, 'required': ['clash', 'volume_mm3', 'distance', 'state'], 'additionalProperties': False}, {'type': 'object', 'properties': {'error': {'type': 'string'}}, 'required': ['error'], 'additionalProperties': False}]}}, 'required': ['a', 'b', 'a_ref', 'b_ref'], 'additionalProperties': False}}, 'leaf_pairs_checked': {'type': 'integer'}, 'within_min_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'within_max_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'volume_mm3': {'type': 'number'}, 'press_fits': {'type': 'array', 'items': {'type': 'object', 'properties': {'fit': {'type': 'string'}, 'diameter_mm': {'type': 'number'}, 'interference_mm': {'type': 'number'}, 'max_interference_mm': {'type': 'number'}, 'engaged_length_mm': {'type': 'number'}, 'volume_mm3': {'type': 'number'}}, 'required': ['fit', 'diameter_mm', 'interference_mm', 'max_interference_mm', 'engaged_length_mm', 'volume_mm3'], 'additionalProperties': False}}, 'engaged_thread_pairs': {'type': 'integer'}, 'thread_engagement_volume_mm3': {'type': 'number'}, 'ring_grip_pairs': {'type': 'integer'}, 'ring_grip_volume_mm3': {'type': 'number'}, 'press_fit_pairs': {'type': 'integer'}, 'press_fit_volume_mm3': {'type': 'number'}, 'press_fit_refused': {'type': 'array', 'items': {'type': 'object', 'properties': {'fit': {'type': 'string'}, 'reason': {'type': 'string'}, 'interference_mm': {'type': 'number'}, 'max_interference_mm': {'type': 'number'}, 'excess_mm': {'type': 'number'}}, 'required': ['fit', 'reason'], 'additionalProperties': False}}, 'snap_engagements': {'type': 'array', 'items': {'type': 'object', 'properties': {'hook': {'type': 'string'}, 'hook_id': {'type': 'integer'}, 'depth_mm': {'type': 'number'}, 'undercut_mm': {'type': 'number'}, 'volume_mm3': {'type': 'number'}, 'at_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}}, 'required': ['hook', 'hook_id', 'depth_mm', 'undercut_mm', 'volume_mm3', 'at_mm'], 'additionalProperties': False}}, 'snap_volume_mm3': {'type': 'number'}, 'snap_refused': {'type': 'array', 'items': {'type': 'object', 'properties': {'hook': {'type': 'string'}, 'hook_id': {'type': 'integer'}, 'reason': {'type': 'string'}, 'volume_mm3': {'type': 'number'}}, 'required': ['hook', 'hook_id', 'reason', 'volume_mm3'], 'additionalProperties': False}}, 'centroid_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'bbox_min_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'bbox_max_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'sites': {'type': 'array', 'items': {'type': 'object', 'properties': {'volume_mm3': {'type': 'number'}, 'centroid_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'bbox_min_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'bbox_max_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}}, 'required': ['volume_mm3', 'centroid_mm', 'bbox_min_mm', 'bbox_max_mm'], 'additionalProperties': False}}, 'site_count': {'type': 'integer'}}, 'required': ['a', 'b', 'a_name', 'b_name', 'clash', 'a_ref', 'b_ref'], 'additionalProperties': False}}, 'clashes': {'type': 'array', 'items': {'type': 'object', 'properties': {'a': {'type': 'string'}, 'b': {'type': 'string'}, 'a_name': {'type': 'string'}, 'b_name': {'type': 'string'}, 'a_id': {'type': 'integer'}, 'b_id': {'type': 'integer'}, 'clash': {'type': 'boolean'}, 'a_ref': {'anyOf': [{'type': 'integer'}, {'type': 'string'}]}, 'b_ref': {'anyOf': [{'type': 'integer'}, {'type': 'string'}]}, 'leaf_pairs': {'type': 'array', 'items': {'type': 'object', 'properties': {'a': {'type': 'string'}, 'b': {'type': 'string'}, 'a_ref': {'anyOf': [{'type': 'integer'}, {'type': 'string'}]}, 'b_ref': {'anyOf': [{'type': 'integer'}, {'type': 'string'}]}, 'within_min_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'within_max_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'volume_mm3': {'type': 'number'}, 'centroid_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'bbox_min_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'bbox_max_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'sites': {'type': 'array', 'items': {'type': 'object', 'properties': {'volume_mm3': {'type': 'number'}, 'centroid_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'bbox_min_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'bbox_max_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}}, 'required': ['volume_mm3', 'centroid_mm', 'bbox_min_mm', 'bbox_max_mm'], 'additionalProperties': False}}, 'site_count': {'type': 'integer'}, 'exact': {'anyOf': [{'type': 'object', 'properties': {'clash': {'type': 'boolean'}, 'volume_mm3': {'type': 'number'}, 'distance': {'type': 'number'}, 'state': {'type': 'string'}, 'press_fits': {'type': 'array', 'items': {'type': 'object', 'properties': {'fit': {'type': 'string'}, 'diameter_mm': {'type': 'number'}, 'interference_mm': {'type': 'number'}, 'max_interference_mm': {'type': 'number'}, 'engaged_length_mm': {'type': 'number'}, 'volume_mm3': {'type': 'number'}}, 'required': ['fit', 'diameter_mm', 'interference_mm', 'max_interference_mm', 'engaged_length_mm', 'volume_mm3'], 'additionalProperties': False}}, 'engaged_thread_pairs': {'type': 'integer'}, 'thread_engagement_volume_mm3': {'type': 'number'}, 'ring_grip_pairs': {'type': 'integer'}, 'ring_grip_volume_mm3': {'type': 'number'}, 'press_fit_pairs': {'type': 'integer'}, 'press_fit_volume_mm3': {'type': 'number'}, 'press_fit_refused': {'type': 'array', 'items': {'type': 'object', 'properties': {'fit': {'type': 'string'}, 'reason': {'type': 'string'}, 'interference_mm': {'type': 'number'}, 'max_interference_mm': {'type': 'number'}, 'excess_mm': {'type': 'number'}}, 'required': ['fit', 'reason'], 'additionalProperties': False}}, 'snap_engagements': {'type': 'array', 'items': {'type': 'object', 'properties': {'hook': {'type': 'string'}, 'hook_id': {'type': 'integer'}, 'depth_mm': {'type': 'number'}, 'undercut_mm': {'type': 'number'}, 'volume_mm3': {'type': 'number'}, 'at_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}}, 'required': ['hook', 'hook_id', 'depth_mm', 'undercut_mm', 'volume_mm3', 'at_mm'], 'additionalProperties': False}}, 'snap_volume_mm3': {'type': 'number'}, 'snap_refused': {'type': 'array', 'items': {'type': 'object', 'properties': {'hook': {'type': 'string'}, 'hook_id': {'type': 'integer'}, 'reason': {'type': 'string'}, 'volume_mm3': {'type': 'number'}}, 'required': ['hook', 'hook_id', 'reason', 'volume_mm3'], 'additionalProperties': False}}, 'centroid_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'bbox_min_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'bbox_max_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'sites': {'type': 'array', 'items': {'type': 'object', 'properties': {'volume_mm3': {'type': 'number'}, 'centroid_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'bbox_min_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'bbox_max_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}}, 'required': ['volume_mm3', 'centroid_mm', 'bbox_min_mm', 'bbox_max_mm'], 'additionalProperties': False}}, 'site_count': {'type': 'integer'}}, 'required': ['clash', 'volume_mm3', 'distance', 'state'], 'additionalProperties': False}, {'type': 'object', 'properties': {'error': {'type': 'string'}}, 'required': ['error'], 'additionalProperties': False}]}}, 'required': ['a', 'b', 'a_ref', 'b_ref'], 'additionalProperties': False}}, 'leaf_pairs_checked': {'type': 'integer'}, 'within_min_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'within_max_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'volume_mm3': {'type': 'number'}, 'press_fits': {'type': 'array', 'items': {'type': 'object', 'properties': {'fit': {'type': 'string'}, 'diameter_mm': {'type': 'number'}, 'interference_mm': {'type': 'number'}, 'max_interference_mm': {'type': 'number'}, 'engaged_length_mm': {'type': 'number'}, 'volume_mm3': {'type': 'number'}}, 'required': ['fit', 'diameter_mm', 'interference_mm', 'max_interference_mm', 'engaged_length_mm', 'volume_mm3'], 'additionalProperties': False}}, 'engaged_thread_pairs': {'type': 'integer'}, 'thread_engagement_volume_mm3': {'type': 'number'}, 'ring_grip_pairs': {'type': 'integer'}, 'ring_grip_volume_mm3': {'type': 'number'}, 'press_fit_pairs': {'type': 'integer'}, 'press_fit_volume_mm3': {'type': 'number'}, 'press_fit_refused': {'type': 'array', 'items': {'type': 'object', 'properties': {'fit': {'type': 'string'}, 'reason': {'type': 'string'}, 'interference_mm': {'type': 'number'}, 'max_interference_mm': {'type': 'number'}, 'excess_mm': {'type': 'number'}}, 'required': ['fit', 'reason'], 'additionalProperties': False}}, 'snap_engagements': {'type': 'array', 'items': {'type': 'object', 'properties': {'hook': {'type': 'string'}, 'hook_id': {'type': 'integer'}, 'depth_mm': {'type': 'number'}, 'undercut_mm': {'type': 'number'}, 'volume_mm3': {'type': 'number'}, 'at_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}}, 'required': ['hook', 'hook_id', 'depth_mm', 'undercut_mm', 'volume_mm3', 'at_mm'], 'additionalProperties': False}}, 'snap_volume_mm3': {'type': 'number'}, 'snap_refused': {'type': 'array', 'items': {'type': 'object', 'properties': {'hook': {'type': 'string'}, 'hook_id': {'type': 'integer'}, 'reason': {'type': 'string'}, 'volume_mm3': {'type': 'number'}}, 'required': ['hook', 'hook_id', 'reason', 'volume_mm3'], 'additionalProperties': False}}, 'centroid_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'bbox_min_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'bbox_max_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'sites': {'type': 'array', 'items': {'type': 'object', 'properties': {'volume_mm3': {'type': 'number'}, 'centroid_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'bbox_min_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'bbox_max_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}}, 'required': ['volume_mm3', 'centroid_mm', 'bbox_min_mm', 'bbox_max_mm'], 'additionalProperties': False}}, 'site_count': {'type': 'integer'}}, 'required': ['a', 'b', 'a_name', 'b_name', 'clash', 'a_ref', 'b_ref'], 'additionalProperties': False}}, 'confirm': {'type': 'object', 'properties': {'pairs': {'type': 'integer'}, 'checked': {'type': 'integer'}, 'states': {'type': 'object', 'additionalProperties': {'type': 'integer'}}, 'elapsed_s': {'type': 'number'}, 'unchecked': {'type': 'integer'}}, 'required': ['pairs', 'checked', 'states', 'elapsed_s'], 'additionalProperties': False}, 'leaf_clashes': {'type': 'array', 'items': {'type': 'object', 'properties': {'a': {'type': 'string'}, 'b': {'type': 'string'}, 'a_ref': {'anyOf': [{'type': 'integer'}, {'type': 'string'}]}, 'b_ref': {'anyOf': [{'type': 'integer'}, {'type': 'string'}]}, 'within_min_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'within_max_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'volume_mm3': {'type': 'number'}, 'centroid_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'bbox_min_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'bbox_max_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'sites': {'type': 'array', 'items': {'type': 'object', 'properties': {'volume_mm3': {'type': 'number'}, 'centroid_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'bbox_min_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'bbox_max_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}}, 'required': ['volume_mm3', 'centroid_mm', 'bbox_min_mm', 'bbox_max_mm'], 'additionalProperties': False}}, 'site_count': {'type': 'integer'}, 'exact': {'anyOf': [{'type': 'object', 'properties': {'clash': {'type': 'boolean'}, 'volume_mm3': {'type': 'number'}, 'distance': {'type': 'number'}, 'state': {'type': 'string'}, 'press_fits': {'type': 'array', 'items': {'type': 'object', 'properties': {'fit': {'type': 'string'}, 'diameter_mm': {'type': 'number'}, 'interference_mm': {'type': 'number'}, 'max_interference_mm': {'type': 'number'}, 'engaged_length_mm': {'type': 'number'}, 'volume_mm3': {'type': 'number'}}, 'required': ['fit', 'diameter_mm', 'interference_mm', 'max_interference_mm', 'engaged_length_mm', 'volume_mm3'], 'additionalProperties': False}}, 'engaged_thread_pairs': {'type': 'integer'}, 'thread_engagement_volume_mm3': {'type': 'number'}, 'ring_grip_pairs': {'type': 'integer'}, 'ring_grip_volume_mm3': {'type': 'number'}, 'press_fit_pairs': {'type': 'integer'}, 'press_fit_volume_mm3': {'type': 'number'}, 'press_fit_refused': {'type': 'array', 'items': {'type': 'object', 'properties': {'fit': {'type': 'string'}, 'reason': {'type': 'string'}, 'interference_mm': {'type': 'number'}, 'max_interference_mm': {'type': 'number'}, 'excess_mm': {'type': 'number'}}, 'required': ['fit', 'reason'], 'additionalProperties': False}}, 'snap_engagements': {'type': 'array', 'items': {'type': 'object', 'properties': {'hook': {'type': 'string'}, 'hook_id': {'type': 'integer'}, 'depth_mm': {'type': 'number'}, 'undercut_mm': {'type': 'number'}, 'volume_mm3': {'type': 'number'}, 'at_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}}, 'required': ['hook', 'hook_id', 'depth_mm', 'undercut_mm', 'volume_mm3', 'at_mm'], 'additionalProperties': False}}, 'snap_volume_mm3': {'type': 'number'}, 'snap_refused': {'type': 'array', 'items': {'type': 'object', 'properties': {'hook': {'type': 'string'}, 'hook_id': {'type': 'integer'}, 'reason': {'type': 'string'}, 'volume_mm3': {'type': 'number'}}, 'required': ['hook', 'hook_id', 'reason', 'volume_mm3'], 'additionalProperties': False}}, 'centroid_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'bbox_min_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'bbox_max_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'sites': {'type': 'array', 'items': {'type': 'object', 'properties': {'volume_mm3': {'type': 'number'}, 'centroid_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'bbox_min_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'bbox_max_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}}, 'required': ['volume_mm3', 'centroid_mm', 'bbox_min_mm', 'bbox_max_mm'], 'additionalProperties': False}}, 'site_count': {'type': 'integer'}}, 'required': ['clash', 'volume_mm3', 'distance', 'state'], 'additionalProperties': False}, {'type': 'object', 'properties': {'error': {'type': 'string'}}, 'required': ['error'], 'additionalProperties': False}]}}, 'required': ['a', 'b', 'a_ref', 'b_ref'], 'additionalProperties': False}}, 'occurrences': {'type': 'integer'}, 'pairs_checked': {'type': 'integer'}, 'pairs_box_cleared': {'type': 'integer'}, 'elapsed_s': {'type': 'number'}, 'truncated': {'type': 'boolean'}, 'pairs_unchecked': {'type': 'integer'}, 'truncation': {'type': 'string'}, 'receipt': {'type': 'object', 'properties': {'claims': {'type': 'array', 'items': {'type': 'object', 'properties': {'claim': {'type': 'string'}, 'verdict': {'type': 'string'}, 'basis': {'type': 'string'}, 'oracle': {'type': 'object', 'properties': {'id': {'type': 'string'}, 'version': {'type': 'string'}}, 'required': ['id', 'version'], 'additionalProperties': False}, 'value': {'type': 'number'}, 'unit': {'type': 'string'}, 'note': {'type': 'string'}}, 'required': ['claim', 'verdict', 'basis', 'oracle'], 'additionalProperties': False}}, 'schema': {'type': 'string'}, 'standing': {'type': 'string'}, 'summary': {'type': 'string'}}, 'required': ['claims', 'schema', 'standing', 'summary'], 'additionalProperties': False}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['clash'], 'additionalProperties': False},
     'item_click': {'type': 'object', 'properties': {'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': [], 'additionalProperties': False},
     'item_combo': {'type': 'object', 'properties': {'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': [], 'additionalProperties': False},
     'item_double_click': {'type': 'object', 'properties': {'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': [], 'additionalProperties': False},
@@ -12823,6 +12824,558 @@ InsertRouteNodeResult = TypedDict('InsertRouteNodeResult', {
     'steered': NotRequired[list[InsertRouteNodeResultSteered]],
     'errored_routes': list[InsertRouteNodeResultErroredRoutes],
     'node': int,
+})
+
+InterferenceResultPressFits1 = TypedDict('InterferenceResultPressFits1', {
+    'fit': str,
+    'diameter_mm': float,
+    'interference_mm': float,
+    'max_interference_mm': float,
+    'engaged_length_mm': float,
+    'volume_mm3': float,
+})
+
+InterferenceResultPressFits2Fits = TypedDict('InterferenceResultPressFits2Fits', {
+    'fit': str,
+    'diameter_mm': float,
+    'interference_mm': float,
+    'max_interference_mm': float,
+    'engaged_length_mm': float,
+    'volume_mm3': float,
+})
+
+InterferenceResultPressFits2 = TypedDict('InterferenceResultPressFits2', {
+    'a': str,
+    'b': str,
+    'a_name': str,
+    'b_name': str,
+    'a_id': NotRequired[int],
+    'b_id': NotRequired[int],
+    'fits': list[InterferenceResultPressFits2Fits],
+    'volume_mm3': float,
+})
+
+InterferenceResultPressFitRefused = TypedDict('InterferenceResultPressFitRefused', {
+    'fit': str,
+    'reason': str,
+    'interference_mm': NotRequired[float],
+    'max_interference_mm': NotRequired[float],
+    'excess_mm': NotRequired[float],
+})
+
+InterferenceResultSnapEngagements = TypedDict('InterferenceResultSnapEngagements', {
+    'hook': str,
+    'hook_id': int,
+    'depth_mm': float,
+    'undercut_mm': float,
+    'volume_mm3': float,
+    'at_mm': list[float],
+})
+
+InterferenceResultSnapRefused = TypedDict('InterferenceResultSnapRefused', {
+    'hook': str,
+    'hook_id': int,
+    'reason': str,
+    'volume_mm3': float,
+})
+
+InterferenceResultSites = TypedDict('InterferenceResultSites', {
+    'volume_mm3': float,
+    'centroid_mm': list[float],
+    'bbox_min_mm': list[float],
+    'bbox_max_mm': list[float],
+})
+
+InterferenceResultPairsLeafPairsSites = TypedDict('InterferenceResultPairsLeafPairsSites', {
+    'volume_mm3': float,
+    'centroid_mm': list[float],
+    'bbox_min_mm': list[float],
+    'bbox_max_mm': list[float],
+})
+
+InterferenceResultPairsLeafPairsExact1PressFits = TypedDict('InterferenceResultPairsLeafPairsExact1PressFits', {
+    'fit': str,
+    'diameter_mm': float,
+    'interference_mm': float,
+    'max_interference_mm': float,
+    'engaged_length_mm': float,
+    'volume_mm3': float,
+})
+
+InterferenceResultPairsLeafPairsExact1PressFitRefused = TypedDict('InterferenceResultPairsLeafPairsExact1PressFitRefused', {
+    'fit': str,
+    'reason': str,
+    'interference_mm': NotRequired[float],
+    'max_interference_mm': NotRequired[float],
+    'excess_mm': NotRequired[float],
+})
+
+InterferenceResultPairsLeafPairsExact1SnapEngagements = TypedDict('InterferenceResultPairsLeafPairsExact1SnapEngagements', {
+    'hook': str,
+    'hook_id': int,
+    'depth_mm': float,
+    'undercut_mm': float,
+    'volume_mm3': float,
+    'at_mm': list[float],
+})
+
+InterferenceResultPairsLeafPairsExact1SnapRefused = TypedDict('InterferenceResultPairsLeafPairsExact1SnapRefused', {
+    'hook': str,
+    'hook_id': int,
+    'reason': str,
+    'volume_mm3': float,
+})
+
+InterferenceResultPairsLeafPairsExact1Sites = TypedDict('InterferenceResultPairsLeafPairsExact1Sites', {
+    'volume_mm3': float,
+    'centroid_mm': list[float],
+    'bbox_min_mm': list[float],
+    'bbox_max_mm': list[float],
+})
+
+InterferenceResultPairsLeafPairsExact1 = TypedDict('InterferenceResultPairsLeafPairsExact1', {
+    'clash': bool,
+    'volume_mm3': float,
+    'distance': float,
+    'state': str,
+    'press_fits': NotRequired[list[InterferenceResultPairsLeafPairsExact1PressFits]],
+    'engaged_thread_pairs': NotRequired[int],
+    'thread_engagement_volume_mm3': NotRequired[float],
+    'ring_grip_pairs': NotRequired[int],
+    'ring_grip_volume_mm3': NotRequired[float],
+    'press_fit_pairs': NotRequired[int],
+    'press_fit_volume_mm3': NotRequired[float],
+    'press_fit_refused': NotRequired[list[InterferenceResultPairsLeafPairsExact1PressFitRefused]],
+    'snap_engagements': NotRequired[list[InterferenceResultPairsLeafPairsExact1SnapEngagements]],
+    'snap_volume_mm3': NotRequired[float],
+    'snap_refused': NotRequired[list[InterferenceResultPairsLeafPairsExact1SnapRefused]],
+    'centroid_mm': NotRequired[list[float]],
+    'bbox_min_mm': NotRequired[list[float]],
+    'bbox_max_mm': NotRequired[list[float]],
+    'sites': NotRequired[list[InterferenceResultPairsLeafPairsExact1Sites]],
+    'site_count': NotRequired[int],
+})
+
+InterferenceResultPairsLeafPairsExact2 = TypedDict('InterferenceResultPairsLeafPairsExact2', {
+    'error': str,
+})
+
+InterferenceResultPairsLeafPairs = TypedDict('InterferenceResultPairsLeafPairs', {
+    'a': str,
+    'b': str,
+    'a_ref': int | str,
+    'b_ref': int | str,
+    'within_min_mm': NotRequired[list[float]],
+    'within_max_mm': NotRequired[list[float]],
+    'volume_mm3': NotRequired[float],
+    'centroid_mm': NotRequired[list[float]],
+    'bbox_min_mm': NotRequired[list[float]],
+    'bbox_max_mm': NotRequired[list[float]],
+    'sites': NotRequired[list[InterferenceResultPairsLeafPairsSites]],
+    'site_count': NotRequired[int],
+    'exact': NotRequired[InterferenceResultPairsLeafPairsExact1 | InterferenceResultPairsLeafPairsExact2],
+})
+
+InterferenceResultPairsPressFits = TypedDict('InterferenceResultPairsPressFits', {
+    'fit': str,
+    'diameter_mm': float,
+    'interference_mm': float,
+    'max_interference_mm': float,
+    'engaged_length_mm': float,
+    'volume_mm3': float,
+})
+
+InterferenceResultPairsPressFitRefused = TypedDict('InterferenceResultPairsPressFitRefused', {
+    'fit': str,
+    'reason': str,
+    'interference_mm': NotRequired[float],
+    'max_interference_mm': NotRequired[float],
+    'excess_mm': NotRequired[float],
+})
+
+InterferenceResultPairsSnapEngagements = TypedDict('InterferenceResultPairsSnapEngagements', {
+    'hook': str,
+    'hook_id': int,
+    'depth_mm': float,
+    'undercut_mm': float,
+    'volume_mm3': float,
+    'at_mm': list[float],
+})
+
+InterferenceResultPairsSnapRefused = TypedDict('InterferenceResultPairsSnapRefused', {
+    'hook': str,
+    'hook_id': int,
+    'reason': str,
+    'volume_mm3': float,
+})
+
+InterferenceResultPairsSites = TypedDict('InterferenceResultPairsSites', {
+    'volume_mm3': float,
+    'centroid_mm': list[float],
+    'bbox_min_mm': list[float],
+    'bbox_max_mm': list[float],
+})
+
+InterferenceResultPairs = TypedDict('InterferenceResultPairs', {
+    'a': str,
+    'b': str,
+    'a_name': str,
+    'b_name': str,
+    'a_id': NotRequired[int],
+    'b_id': NotRequired[int],
+    'clash': bool,
+    'a_ref': int | str,
+    'b_ref': int | str,
+    'leaf_pairs': NotRequired[list[InterferenceResultPairsLeafPairs]],
+    'leaf_pairs_checked': NotRequired[int],
+    'within_min_mm': NotRequired[list[float]],
+    'within_max_mm': NotRequired[list[float]],
+    'volume_mm3': NotRequired[float],
+    'press_fits': NotRequired[list[InterferenceResultPairsPressFits]],
+    'engaged_thread_pairs': NotRequired[int],
+    'thread_engagement_volume_mm3': NotRequired[float],
+    'ring_grip_pairs': NotRequired[int],
+    'ring_grip_volume_mm3': NotRequired[float],
+    'press_fit_pairs': NotRequired[int],
+    'press_fit_volume_mm3': NotRequired[float],
+    'press_fit_refused': NotRequired[list[InterferenceResultPairsPressFitRefused]],
+    'snap_engagements': NotRequired[list[InterferenceResultPairsSnapEngagements]],
+    'snap_volume_mm3': NotRequired[float],
+    'snap_refused': NotRequired[list[InterferenceResultPairsSnapRefused]],
+    'centroid_mm': NotRequired[list[float]],
+    'bbox_min_mm': NotRequired[list[float]],
+    'bbox_max_mm': NotRequired[list[float]],
+    'sites': NotRequired[list[InterferenceResultPairsSites]],
+    'site_count': NotRequired[int],
+})
+
+InterferenceResultClashesLeafPairsSites = TypedDict('InterferenceResultClashesLeafPairsSites', {
+    'volume_mm3': float,
+    'centroid_mm': list[float],
+    'bbox_min_mm': list[float],
+    'bbox_max_mm': list[float],
+})
+
+InterferenceResultClashesLeafPairsExact1PressFits = TypedDict('InterferenceResultClashesLeafPairsExact1PressFits', {
+    'fit': str,
+    'diameter_mm': float,
+    'interference_mm': float,
+    'max_interference_mm': float,
+    'engaged_length_mm': float,
+    'volume_mm3': float,
+})
+
+InterferenceResultClashesLeafPairsExact1PressFitRefused = TypedDict('InterferenceResultClashesLeafPairsExact1PressFitRefused', {
+    'fit': str,
+    'reason': str,
+    'interference_mm': NotRequired[float],
+    'max_interference_mm': NotRequired[float],
+    'excess_mm': NotRequired[float],
+})
+
+InterferenceResultClashesLeafPairsExact1SnapEngagements = TypedDict('InterferenceResultClashesLeafPairsExact1SnapEngagements', {
+    'hook': str,
+    'hook_id': int,
+    'depth_mm': float,
+    'undercut_mm': float,
+    'volume_mm3': float,
+    'at_mm': list[float],
+})
+
+InterferenceResultClashesLeafPairsExact1SnapRefused = TypedDict('InterferenceResultClashesLeafPairsExact1SnapRefused', {
+    'hook': str,
+    'hook_id': int,
+    'reason': str,
+    'volume_mm3': float,
+})
+
+InterferenceResultClashesLeafPairsExact1Sites = TypedDict('InterferenceResultClashesLeafPairsExact1Sites', {
+    'volume_mm3': float,
+    'centroid_mm': list[float],
+    'bbox_min_mm': list[float],
+    'bbox_max_mm': list[float],
+})
+
+InterferenceResultClashesLeafPairsExact1 = TypedDict('InterferenceResultClashesLeafPairsExact1', {
+    'clash': bool,
+    'volume_mm3': float,
+    'distance': float,
+    'state': str,
+    'press_fits': NotRequired[list[InterferenceResultClashesLeafPairsExact1PressFits]],
+    'engaged_thread_pairs': NotRequired[int],
+    'thread_engagement_volume_mm3': NotRequired[float],
+    'ring_grip_pairs': NotRequired[int],
+    'ring_grip_volume_mm3': NotRequired[float],
+    'press_fit_pairs': NotRequired[int],
+    'press_fit_volume_mm3': NotRequired[float],
+    'press_fit_refused': NotRequired[list[InterferenceResultClashesLeafPairsExact1PressFitRefused]],
+    'snap_engagements': NotRequired[list[InterferenceResultClashesLeafPairsExact1SnapEngagements]],
+    'snap_volume_mm3': NotRequired[float],
+    'snap_refused': NotRequired[list[InterferenceResultClashesLeafPairsExact1SnapRefused]],
+    'centroid_mm': NotRequired[list[float]],
+    'bbox_min_mm': NotRequired[list[float]],
+    'bbox_max_mm': NotRequired[list[float]],
+    'sites': NotRequired[list[InterferenceResultClashesLeafPairsExact1Sites]],
+    'site_count': NotRequired[int],
+})
+
+InterferenceResultClashesLeafPairsExact2 = TypedDict('InterferenceResultClashesLeafPairsExact2', {
+    'error': str,
+})
+
+InterferenceResultClashesLeafPairs = TypedDict('InterferenceResultClashesLeafPairs', {
+    'a': str,
+    'b': str,
+    'a_ref': int | str,
+    'b_ref': int | str,
+    'within_min_mm': NotRequired[list[float]],
+    'within_max_mm': NotRequired[list[float]],
+    'volume_mm3': NotRequired[float],
+    'centroid_mm': NotRequired[list[float]],
+    'bbox_min_mm': NotRequired[list[float]],
+    'bbox_max_mm': NotRequired[list[float]],
+    'sites': NotRequired[list[InterferenceResultClashesLeafPairsSites]],
+    'site_count': NotRequired[int],
+    'exact': NotRequired[InterferenceResultClashesLeafPairsExact1 | InterferenceResultClashesLeafPairsExact2],
+})
+
+InterferenceResultClashesPressFits = TypedDict('InterferenceResultClashesPressFits', {
+    'fit': str,
+    'diameter_mm': float,
+    'interference_mm': float,
+    'max_interference_mm': float,
+    'engaged_length_mm': float,
+    'volume_mm3': float,
+})
+
+InterferenceResultClashesPressFitRefused = TypedDict('InterferenceResultClashesPressFitRefused', {
+    'fit': str,
+    'reason': str,
+    'interference_mm': NotRequired[float],
+    'max_interference_mm': NotRequired[float],
+    'excess_mm': NotRequired[float],
+})
+
+InterferenceResultClashesSnapEngagements = TypedDict('InterferenceResultClashesSnapEngagements', {
+    'hook': str,
+    'hook_id': int,
+    'depth_mm': float,
+    'undercut_mm': float,
+    'volume_mm3': float,
+    'at_mm': list[float],
+})
+
+InterferenceResultClashesSnapRefused = TypedDict('InterferenceResultClashesSnapRefused', {
+    'hook': str,
+    'hook_id': int,
+    'reason': str,
+    'volume_mm3': float,
+})
+
+InterferenceResultClashesSites = TypedDict('InterferenceResultClashesSites', {
+    'volume_mm3': float,
+    'centroid_mm': list[float],
+    'bbox_min_mm': list[float],
+    'bbox_max_mm': list[float],
+})
+
+InterferenceResultClashes = TypedDict('InterferenceResultClashes', {
+    'a': str,
+    'b': str,
+    'a_name': str,
+    'b_name': str,
+    'a_id': NotRequired[int],
+    'b_id': NotRequired[int],
+    'clash': bool,
+    'a_ref': int | str,
+    'b_ref': int | str,
+    'leaf_pairs': NotRequired[list[InterferenceResultClashesLeafPairs]],
+    'leaf_pairs_checked': NotRequired[int],
+    'within_min_mm': NotRequired[list[float]],
+    'within_max_mm': NotRequired[list[float]],
+    'volume_mm3': NotRequired[float],
+    'press_fits': NotRequired[list[InterferenceResultClashesPressFits]],
+    'engaged_thread_pairs': NotRequired[int],
+    'thread_engagement_volume_mm3': NotRequired[float],
+    'ring_grip_pairs': NotRequired[int],
+    'ring_grip_volume_mm3': NotRequired[float],
+    'press_fit_pairs': NotRequired[int],
+    'press_fit_volume_mm3': NotRequired[float],
+    'press_fit_refused': NotRequired[list[InterferenceResultClashesPressFitRefused]],
+    'snap_engagements': NotRequired[list[InterferenceResultClashesSnapEngagements]],
+    'snap_volume_mm3': NotRequired[float],
+    'snap_refused': NotRequired[list[InterferenceResultClashesSnapRefused]],
+    'centroid_mm': NotRequired[list[float]],
+    'bbox_min_mm': NotRequired[list[float]],
+    'bbox_max_mm': NotRequired[list[float]],
+    'sites': NotRequired[list[InterferenceResultClashesSites]],
+    'site_count': NotRequired[int],
+})
+
+InterferenceResultConfirm = TypedDict('InterferenceResultConfirm', {
+    'pairs': int,
+    'checked': int,
+    'states': dict[str, int],
+    'elapsed_s': float,
+    'unchecked': NotRequired[int],
+})
+
+InterferenceResultLeafClashesSites = TypedDict('InterferenceResultLeafClashesSites', {
+    'volume_mm3': float,
+    'centroid_mm': list[float],
+    'bbox_min_mm': list[float],
+    'bbox_max_mm': list[float],
+})
+
+InterferenceResultLeafClashesExact1PressFits = TypedDict('InterferenceResultLeafClashesExact1PressFits', {
+    'fit': str,
+    'diameter_mm': float,
+    'interference_mm': float,
+    'max_interference_mm': float,
+    'engaged_length_mm': float,
+    'volume_mm3': float,
+})
+
+InterferenceResultLeafClashesExact1PressFitRefused = TypedDict('InterferenceResultLeafClashesExact1PressFitRefused', {
+    'fit': str,
+    'reason': str,
+    'interference_mm': NotRequired[float],
+    'max_interference_mm': NotRequired[float],
+    'excess_mm': NotRequired[float],
+})
+
+InterferenceResultLeafClashesExact1SnapEngagements = TypedDict('InterferenceResultLeafClashesExact1SnapEngagements', {
+    'hook': str,
+    'hook_id': int,
+    'depth_mm': float,
+    'undercut_mm': float,
+    'volume_mm3': float,
+    'at_mm': list[float],
+})
+
+InterferenceResultLeafClashesExact1SnapRefused = TypedDict('InterferenceResultLeafClashesExact1SnapRefused', {
+    'hook': str,
+    'hook_id': int,
+    'reason': str,
+    'volume_mm3': float,
+})
+
+InterferenceResultLeafClashesExact1Sites = TypedDict('InterferenceResultLeafClashesExact1Sites', {
+    'volume_mm3': float,
+    'centroid_mm': list[float],
+    'bbox_min_mm': list[float],
+    'bbox_max_mm': list[float],
+})
+
+InterferenceResultLeafClashesExact1 = TypedDict('InterferenceResultLeafClashesExact1', {
+    'clash': bool,
+    'volume_mm3': float,
+    'distance': float,
+    'state': str,
+    'press_fits': NotRequired[list[InterferenceResultLeafClashesExact1PressFits]],
+    'engaged_thread_pairs': NotRequired[int],
+    'thread_engagement_volume_mm3': NotRequired[float],
+    'ring_grip_pairs': NotRequired[int],
+    'ring_grip_volume_mm3': NotRequired[float],
+    'press_fit_pairs': NotRequired[int],
+    'press_fit_volume_mm3': NotRequired[float],
+    'press_fit_refused': NotRequired[list[InterferenceResultLeafClashesExact1PressFitRefused]],
+    'snap_engagements': NotRequired[list[InterferenceResultLeafClashesExact1SnapEngagements]],
+    'snap_volume_mm3': NotRequired[float],
+    'snap_refused': NotRequired[list[InterferenceResultLeafClashesExact1SnapRefused]],
+    'centroid_mm': NotRequired[list[float]],
+    'bbox_min_mm': NotRequired[list[float]],
+    'bbox_max_mm': NotRequired[list[float]],
+    'sites': NotRequired[list[InterferenceResultLeafClashesExact1Sites]],
+    'site_count': NotRequired[int],
+})
+
+InterferenceResultLeafClashesExact2 = TypedDict('InterferenceResultLeafClashesExact2', {
+    'error': str,
+})
+
+InterferenceResultLeafClashes = TypedDict('InterferenceResultLeafClashes', {
+    'a': str,
+    'b': str,
+    'a_ref': int | str,
+    'b_ref': int | str,
+    'within_min_mm': NotRequired[list[float]],
+    'within_max_mm': NotRequired[list[float]],
+    'volume_mm3': NotRequired[float],
+    'centroid_mm': NotRequired[list[float]],
+    'bbox_min_mm': NotRequired[list[float]],
+    'bbox_max_mm': NotRequired[list[float]],
+    'sites': NotRequired[list[InterferenceResultLeafClashesSites]],
+    'site_count': NotRequired[int],
+    'exact': NotRequired[InterferenceResultLeafClashesExact1 | InterferenceResultLeafClashesExact2],
+})
+
+InterferenceResultReceiptClaimsOracle = TypedDict('InterferenceResultReceiptClaimsOracle', {
+    'id': str,
+    'version': str,
+})
+
+InterferenceResultReceiptClaims = TypedDict('InterferenceResultReceiptClaims', {
+    'claim': str,
+    'verdict': str,
+    'basis': str,
+    'oracle': InterferenceResultReceiptClaimsOracle,
+    'value': NotRequired[float],
+    'unit': NotRequired[str],
+    'note': NotRequired[str],
+})
+
+InterferenceResultReceipt = TypedDict('InterferenceResultReceipt', {
+    'claims': list[InterferenceResultReceiptClaims],
+    'schema': str,
+    'standing': str,
+    'summary': str,
+})
+
+InterferenceResult = TypedDict('InterferenceResult', {
+    'clash': bool,
+    'mode': NotRequired[str],
+    'state': NotRequired[str],
+    'a': NotRequired[str],
+    'b': NotRequired[str],
+    'a_name': NotRequired[str],
+    'b_name': NotRequired[str],
+    'a_id': NotRequired[int],
+    'b_id': NotRequired[int],
+    'volume_mm3': NotRequired[float],
+    'distance': NotRequired[float],
+    'distance_mm': NotRequired[float],
+    'tolerance_mm': NotRequired[float],
+    'deflection_mm': NotRequired[float],
+    'relieves': NotRequired[str],
+    'press_fits': NotRequired[list[InterferenceResultPressFits1] | list[InterferenceResultPressFits2]],
+    'engaged_thread_pairs': NotRequired[int],
+    'thread_engagement_volume_mm3': NotRequired[float],
+    'ring_grip_pairs': NotRequired[int],
+    'ring_grip_volume_mm3': NotRequired[float],
+    'press_fit_pairs': NotRequired[int],
+    'press_fit_volume_mm3': NotRequired[float],
+    'press_fit_refused': NotRequired[list[InterferenceResultPressFitRefused]],
+    'snap_engagements': NotRequired[list[InterferenceResultSnapEngagements]],
+    'snap_volume_mm3': NotRequired[float],
+    'snap_refused': NotRequired[list[InterferenceResultSnapRefused]],
+    'centroid_mm': NotRequired[list[float]],
+    'bbox_min_mm': NotRequired[list[float]],
+    'bbox_max_mm': NotRequired[list[float]],
+    'sites': NotRequired[list[InterferenceResultSites]],
+    'site_count': NotRequired[int],
+    'pairs': NotRequired[list[InterferenceResultPairs]],
+    'clashes': NotRequired[list[InterferenceResultClashes]],
+    'confirm': NotRequired[InterferenceResultConfirm],
+    'leaf_clashes': NotRequired[list[InterferenceResultLeafClashes]],
+    'occurrences': NotRequired[int],
+    'pairs_checked': NotRequired[int],
+    'pairs_box_cleared': NotRequired[int],
+    'elapsed_s': NotRequired[float],
+    'truncated': NotRequired[bool],
+    'pairs_unchecked': NotRequired[int],
+    'truncation': NotRequired[str],
+    'receipt': NotRequired[InterferenceResultReceipt],
 })
 
 ItemClickResult = TypedDict('ItemClickResult', {
@@ -25432,7 +25985,7 @@ class RpcSurface:
     def insert_route_node(self, _timeout: float | None = None, **params: Unpack[InsertRouteNodeParams]) -> InsertRouteNodeResult:
         raise NotImplementedError
 
-    def interference(self, _timeout: float | None = None, **params: Unpack[InterferenceParams]) -> dict[str, Any]:
+    def interference(self, _timeout: float | None = None, **params: Unpack[InterferenceParams]) -> InterferenceResult:
         raise NotImplementedError
 
     def item_click(self, _timeout: float | None = None, **params: Any) -> ItemClickResult:
