@@ -282,12 +282,12 @@ def bolt(d, head, out, size, grip, std, nut_std=None, washer_under_nut=False,
 def fill(d, occurrence, pattern, size, std, nut_std=None,
          washer_under_nut=False, label=None, inner_path=None):
     """A fastener in every hole of a hole pattern, in the ACTIVE assembly:
-    fit_fastener {pattern} (docs/assemblies/README.md#fasteners-in-a-
-    pattern), the head on the part `occurrence` places, each hole's stack
-    measured by the fit. A joint located by a pattern mate gets hardware
-    only. Every hole is one LOG entry, fitted; a refusal stops the build
-    (the pattern is the joint: there is no coordinate to fall back to).
-    Returns how many holes."""
+    fit_fastener {pattern}
+    (docs/assemblies/README.md#fasteners-in-a-pattern), the head on the
+    part `occurrence` places, each hole's stack measured by the fit. A
+    joint located by a pattern mate gets hardware only. Every hole is one
+    LOG entry, fitted; a refusal stops the build (the pattern is the joint:
+    there is no coordinate to fall back to). Returns how many holes."""
     asm = _active(d)
     spec = {"occurrence": occurrence, "feature_id": pattern}
     if inner_path:

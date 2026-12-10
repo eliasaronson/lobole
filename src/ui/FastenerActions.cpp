@@ -1646,8 +1646,8 @@ PatternFastenerFit FitFastenersToPattern(AppState& state,
     RimPick rp{pick.occurrence, *rim, leaf->innerIds};
     FastenerRequest hreq = req;
     FastenerFit f;
-    if (const std::optional<RimPick> far = farEndOf(h)) {
-      hreq.farEnd = *far;
+    if (const std::optional<RimPick> farRim = farEndOf(h)) {
+      hreq.farEnd = *farRim;
       f = FitOne(state, rp, hreq, /*ownStep=*/false);
       if (!f.ok)
         hreq = req;
