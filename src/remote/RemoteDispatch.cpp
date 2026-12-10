@@ -687,7 +687,9 @@ static constexpr remote::MethodDoc kServerMethods[] = {
      "shadow_map, shadows, ssao"},
     {"frame_stats",
      "Frame-time statistics over the last {window} frames (default 240): "
-     "fps, avg/p50/p95/max ms and the update|ui|wait|record|present split. "
+     "fps, avg/p50/p95/max ms and the update|ui|wait|record|present split; "
+     "idle_frames (paced by the idle throttle) and drawn_frames (drawn and "
+     "presented: an idle frame that would be the one on screen is not). "
      "{hud: true|false} toggles the overlay (off by default; also "
      "Ctrl+Shift+F). cpu_ms vs display_ms is the read: which of "
      "wait/present holds the vsync idle is driver-dependent. In --offscreen "
@@ -3107,6 +3109,10 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
             // (docs/rendering/frame-pacing.md#idle-throttle): a low fps with a
             // high idle share is the app resting, not the app slow.
             {"idle_frames", fs.idleFrames},
+            // Frames drawn and presented; an idle frame that would be the
+            // one on screen is shown again instead
+            // (docs/rendering/frame-pacing.md#an-unchanged-frame-is-not-drawn).
+            {"drawn_frames", fs.drawnFrames},
             // Who last held/restored full rate, and how long ago — "idle 0%
             // while hands-off" is undiagnosable without the waker's name.
             {"wake", state.pacerWake},

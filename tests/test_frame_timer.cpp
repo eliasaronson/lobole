@@ -191,3 +191,29 @@ TEST_CASE("frame timer: work CPU is the frame's own, averaged over the window",
   t.SetWorkCpuMs(500.0);
   CHECK_THAT(t.Snapshot(1).workCpuMs, Catch::Matchers::WithinRel(9.0, 1e-6));
 }
+
+TEST_CASE("frame timer: drawn frames are counted, a frame is drawn unless told",
+          "[frametimer]") {
+  // An idle frame equal to the one on screen is not drawn
+  // (docs/rendering/frame-pacing.md#an-unchanged-frame-is-not-drawn), and
+  // frame_stats' drawn_frames is how a test counts that.
+  FrameTimer t;
+  double clock = 0.0;
+  PushFrame(t, clock, 10.0); // never told: drawn
+  for (int i = 0; i < 3; i++) {
+    t.BeginFrame(clock);
+    t.SetDrawn(false);
+    clock += 0.01;
+    t.EndFrame(clock);
+  }
+  t.BeginFrame(clock);
+  t.SetDrawn(true);
+  clock += 0.01;
+  t.EndFrame(clock);
+  CHECK(t.Snapshot().frames == 5);
+  CHECK(t.Snapshot().drawnFrames == 2);
+  CHECK(t.Snapshot(4).drawnFrames == 1);
+  t.SetDrawn(false); // outside a frame: ignored
+  PushFrame(t, clock, 10.0);
+  CHECK(t.Snapshot(1).drawnFrames == 1);
+}

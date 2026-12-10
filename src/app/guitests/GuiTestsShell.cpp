@@ -1277,6 +1277,56 @@ void RegisterShellGuiTests(ImGuiTestEngine* engine) {
     ctx->Yield();
   };
 
+  // An idle frame equal to the one on screen is not drawn
+  // (docs/rendering/frame-pacing.md#an-unchanged-frame-is-not-drawn): a
+  // resting car cost its shadow map, SSAO chain, scene and present ten times
+  // a second, ~75 ms of GPU each under Xvfb. A COST check, by count: frames
+  // drawn while nothing changes, then a change that must draw.
+  t = IM_REGISTER_TEST(engine, "frametime", "idle_frames_are_not_drawn");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    ctx->SetRef("//##MainMenuBar");
+    s_App->document->AddFeature(std::make_unique<CylinderFeature>(
+        "Post", glm::vec3(0, 0, 0), glm::vec3(0, 0, 1), 10.0, 30.0));
+    ctx->Yield(3);
+    IM_CHECK_EQ(s_App->document->GetBodies().size(), (size_t)1);
+    // The mouse off the viewport and the panels, so no hover changes.
+    ctx->MouseMoveToPos(ImVec2(2.0f, 2.0f));
+    const auto drawnOver = [&](int frames) {
+      const size_t before = s_App->frameTimer.TotalFrames();
+      ctx->Yield(frames);
+      const size_t n = s_App->frameTimer.TotalFrames() - before;
+      return s_App->frameTimer.Snapshot(n).drawnFrames;
+    };
+    // At full rate every frame draws (the present paces the loop).
+    IM_CHECK_EQ(drawnOver(5), (size_t)5);
+
+    s_App->pacerForceEnable = true;
+    const uint64_t rested = s_App->pacerIdleFrames;
+    IM_CHECK(WaitFor(
+        ctx, "the pacer to rest",
+        [&] { return s_App->pacerIdleFrames > rested + 2; },
+        app::FramePacer::kCooldownSeconds + 5.0));
+    // Resting: the first idle frame may draw (it is the one shown after
+    // the active ones), none after it.
+    const size_t idleDrawn = drawnOver(8);
+    IM_CHECK_LE(idleDrawn, (size_t)1);
+
+    // A change to what the scene shows draws, still resting: a new colour
+    // reaches only the renderer, with no input and no document edit, which
+    // is the case the frame's key exists for.
+    IM_CHECK(!s_App->gpu.documentMeshes.empty());
+    s_App->meshRenderer->SetInstanceColor(
+        s_App->gpu.documentMeshes.front().meshId, glm::vec3(0.9f, 0.1f, 0.1f));
+    IM_CHECK_GE(drawnOver(1), (size_t)1);
+    IM_CHECK_LE(drawnOver(6), (size_t)1);
+    // ...and so does a camera that moved.
+    s_App->camera->SetDistance(s_App->camera->GetDistance() * 1.5f);
+    IM_CHECK_GE(drawnOver(2), (size_t)1);
+
+    s_App->pacerForceEnable = false;
+    ctx->Yield();
+  };
+
   // Viewport handles (docs/ui/viewport-handles.md): the three owners publish
   // into one list, so hover can say WHICH arrow is under the cursor — before
   // this, the hit test ran only on click and nothing knew until you pressed.

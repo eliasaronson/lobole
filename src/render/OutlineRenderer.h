@@ -113,6 +113,7 @@ public:
   // clock. The section planes in `view.clips` cut the edges.
   void Render(VkCommandBuffer commandBuffer, uint32_t currentFrame,
               const SceneView& view) override;
+  void HashContent(render::FrameKey& key) const override;
   // A capture (screenshot, quick render) is a picture of the camera at rest:
   // count the NEXT Render as settled, after it has noted its camera, so it
   // classifies silhouettes instead of drawing the static edges a moving
@@ -310,4 +311,6 @@ private:
   // may reference the buffers again.
   bool m_deviceIdle = false;
   void WaitDeviceIdleOnce();
+  // Bumped by every asset upload and free (see MeshRenderer::m_assetSerial).
+  uint64_t m_assetSerial = 0;
 };

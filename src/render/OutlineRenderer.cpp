@@ -725,6 +725,7 @@ uint32_t OutlineRenderer::CreateAsset(const std::vector<Vertex3D>& vertices,
 
   const uint32_t assetId = m_nextAssetId++;
   m_assets.push_back(std::move(asset));
+  m_assetSerial++;
   LOG_DEBUG("OutlineRenderer: asset {} with {} vertices, {} static edge "
             "indices, {} silhouette candidates",
             assetId, vertices.size(),
@@ -874,6 +875,41 @@ void OutlineRenderer::Render(VkCommandBuffer commandBuffer,
   }
 }
 
+void OutlineRenderer::HashContent(render::FrameKey& key) const {
+  // Render flushes an open batch, and runs a silhouette pass that is due or
+  // drops to the static edges while the camera moves: either draws edges
+  // the last frame did not, which only Render can work out.
+  if (m_assetBatch || m_settleNextRender ||
+      (m_silhouettesDirty && m_settings.mode != OutlineMode::NONE &&
+       !m_meshes.empty()))
+    key.Unique();
+  key.Pod(m_assetSerial);
+  key.Pod(m_silhouettesShown);
+  key.Pod(m_settings.mode);
+  key.Pod(m_settings.outlineColor);
+  key.Pod(m_settings.wireframeColor);
+  key.Pod(m_settings.outlineWidth);
+  key.Pod(m_settings.lineWidth);
+  key.Pod(m_settings.rasterLineWidth);
+  key.Pod(m_settings.enableDepthTest);
+  key.Pod(m_settings.enableBlending);
+  key.Pod(m_settings.liveSilhouettes);
+  key.Pod(m_meshes.size());
+  for (const auto& mesh : m_meshes) {
+    if (!mesh) {
+      key.Pod(uint32_t{0});
+      continue;
+    }
+    key.Pod(mesh->assetId);
+    key.Pod(mesh->transform);
+    key.Pod(mesh->visible);
+    // The edge list is rewritten in place (silhouettes, static edges); its
+    // version moves with each rewrite.
+    key.Pod(mesh->edgeVersion);
+    key.Pod(mesh->edgeIndices.size());
+  }
+}
+
 // Rest of utility functions (same as in MeshRenderer/RayTracingRenderer)
 
 // Placeholder implementations for interface methods
@@ -917,6 +953,7 @@ void OutlineRenderer::ReleaseAsset(uint32_t assetId) {
     m_bufferPool.DestroyBuffer(asset.vertexBuffer, asset.vertexBufferMemory);
     m_bufferPool.DestroyBuffer(asset.indexBuffer, asset.indexBufferMemory);
     m_assets[AssetSlot(assetId)].reset();
+    m_assetSerial++;
   }
 }
 
@@ -937,6 +974,7 @@ void OutlineRenderer::RemoveMesh(uint32_t meshId) {
     m_bufferPool.DestroyBuffer(asset->vertexBuffer, asset->vertexBufferMemory);
     m_bufferPool.DestroyBuffer(asset->indexBuffer, asset->indexBufferMemory);
     m_assets[AssetSlot(mesh->assetId)].reset();
+    m_assetSerial++;
   }
   for (int f = 0; f < MAX_FRAMES_IN_FLIGHT; ++f) {
     m_bufferPool.DestroyBuffer(mesh->edgeIndexBuffers[f],

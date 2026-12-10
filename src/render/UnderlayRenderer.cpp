@@ -406,6 +406,7 @@ UnderlayRenderer::GetOrCreateTexture(const std::string& asset,
   vkUpdateDescriptorSets(m_device, 1, &write, 0, nullptr);
 
   auto [ins, _] = m_textures.emplace(asset, tex);
+  m_textureSerial++;
   return &ins->second;
 }
 
@@ -487,6 +488,18 @@ void UnderlayRenderer::Render(VkCommandBuffer commandBuffer,
   }
 }
 
+void UnderlayRenderer::HashContent(render::FrameKey& key) const {
+  key.Pod(m_initialized);
+  key.Pod(m_textureSerial);
+  key.Vector(m_verts);
+  key.Pod(m_draws.size());
+  for (const DrawRec& d : m_draws) {
+    key.Pod(d.firstVertex);
+    key.Pod(d.texSet);
+    key.Pod(d.opacity);
+  }
+}
+
 void UnderlayRenderer::DestroyTexture(Texture& tex) {
   if (tex.view)
     vkDestroyImageView(m_device, tex.view, nullptr);
@@ -504,6 +517,7 @@ void UnderlayRenderer::ReleaseTextures() {
   for (auto& [name, tex] : m_textures)
     DestroyTexture(tex);
   m_textures.clear();
+  m_textureSerial++;
   if (m_texPool)
     vkResetDescriptorPool(m_device, m_texPool, 0); // frees all texture sets
   m_verts.clear();

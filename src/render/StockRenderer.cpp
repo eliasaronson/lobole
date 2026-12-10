@@ -286,6 +286,15 @@ void StockRenderer::Render(VkCommandBuffer commandBuffer, uint32_t currentFrame,
                    0, 0);
 }
 
+void StockRenderer::HashContent(render::FrameKey& key) const {
+  key.Pod(m_initialized);
+  key.Vector(m_vertices);
+  key.Vector(m_indices);
+  key.Pod(m_color);
+  key.Pod(m_model);
+  key.Pod(m_lightsLocked);
+}
+
 void StockRenderer::DestroyDynamic(DynamicBuffer& buf) {
   vkutil::DestroyBuffer(m_device, buf.buffer, buf.memory, &buf.mapped);
   buf.capacity = 0;

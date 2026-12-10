@@ -4,6 +4,7 @@
 #pragma once
 
 #include "render/ClipPlanes.h"
+#include "render/FrameKey.h"
 
 #include <glm/glm.hpp>
 #include <vulkan/vulkan.h>
@@ -72,5 +73,14 @@ public:
 
   virtual void Render(VkCommandBuffer commandBuffer, uint32_t currentFrame,
                       const SceneView& view) = 0;
+  // Everything Render() reads besides the SceneView (which the caller adds):
+  // its geometry, instances, overlays and settings. Two frames whose keys
+  // agree draw the same pixels, and an idle window does not draw the second
+  // (docs/rendering/frame-pacing.md#an-unchanged-frame-is-not-drawn). A
+  // field Render() reads that is left out here keeps a stale frame on screen
+  // until something else changes, so a renderer that gains one adds it here
+  // too; state whose next draw differs in a way this cannot express (a
+  // pending upload, a pass that runs once later) calls key.Unique().
+  virtual void HashContent(render::FrameKey& key) const = 0;
   virtual void Shutdown() = 0;
 };

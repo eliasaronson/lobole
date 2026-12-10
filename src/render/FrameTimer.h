@@ -58,6 +58,9 @@ public:
   struct Stats {
     size_t frames = 0;     // frames the window actually holds
     size_t idleFrames = 0; // of those, iterations the idle pacer slowed
+    // Of those, the frames that were drawn and presented; the rest showed
+    // the picture already on screen again (SetDrawn).
+    size_t drawnFrames = 0;
     double fps = 0.0;
     double avgMs = 0.0;
     double p50Ms = 0.0;
@@ -92,6 +95,14 @@ public:
   void SetIdlePaced(bool idle) {
     if (m_inFrame)
       m_pending.idle = idle;
+  }
+
+  // Whether this frame was drawn: an idle frame that would come out the same
+  // as the one on screen is not (app/FrameReuse.h,
+  // docs/rendering/frame-pacing.md#an-unchanged-frame-is-not-drawn).
+  void SetDrawn(bool drawn) {
+    if (m_inFrame)
+      m_pending.drawn = drawn;
   }
 
   // The main thread's CPU time over this frame's update and ui phases, read
@@ -163,6 +174,8 @@ public:
       sum += f.total;
       if (f.idle)
         s.idleFrames++;
+      if (f.drawn)
+        s.drawnFrames++;
       if (worst == nullptr || f.total > worst->total)
         worst = &f;
       for (size_t p = 0; p < kPhaseCount; p++)
@@ -189,6 +202,7 @@ private:
   struct Frame {
     float total = 0.0f;
     bool idle = false; // iteration was idle-paced (SetIdlePaced)
+    bool drawn = true; // SetDrawn
     float workCpu = 0.0f; // SetWorkCpuMs
     std::array<float, kPhaseCount> phase{};
   };

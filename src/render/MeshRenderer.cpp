@@ -578,6 +578,67 @@ void MeshRenderer::Render(VkCommandBuffer commandBuffer, uint32_t currentFrame,
   }
 }
 
+void MeshRenderer::HashContent(render::FrameKey& key) const {
+  // An open batch flushes in Render: an upload whose copy has not run.
+  if (m_assetBatch)
+    key.Unique();
+  key.Pod(m_assetSerial);
+  key.Pod(m_lightsLocked);
+  key.Pod(m_shadowsEnabled);
+  key.Pod(m_lightViewProj);
+  key.Pod(m_shadowTexelWorld);
+  key.Pod(m_shadowTexelUV);
+  key.Pod(m_aoEnabled);
+  key.Pod(m_aoInvSize);
+  // What the descriptor sets were last pointed at (RebindShadowMap,
+  // RebindAOMap): a recreated target is a new view.
+  key.Pod(m_shadowMapView);
+  key.Pod(m_aoMapView);
+  key.Pod(m_iblIrradiance);
+  key.Pod(m_iblPrefilter);
+  key.Pod(m_iblBrdf);
+  key.Pod(m_instances.size());
+  for (const auto& instance : m_instances) {
+    if (!instance) {
+      key.Pod(uint32_t{0});
+      continue;
+    }
+    key.Pod(instance->assetId);
+    key.Pod(instance->transform);
+    key.Pod(instance->baseColor);
+    key.Pod(instance->materialParams);
+    key.Pod(instance->procParams);
+    key.Vector(instance->selRanges);
+    key.Pod(instance->hoverRange);
+    key.Pod(instance->visible);
+    key.Pod(instance->ghost);
+    key.Pod(instance->runs.size());
+    for (const MeshLookRun& run : instance->runs) {
+      key.Pod(run.firstIndex);
+      key.Pod(run.indexCount);
+      key.Pod(run.own);
+      key.Pod(run.baseColor);
+      key.Pod(run.materialParams);
+      key.Pod(run.procParams);
+    }
+  }
+  // The assets by what a draw reads of them; their contents are covered by
+  // m_assetSerial, which every (re)upload moves.
+  key.Pod(m_assets.size());
+  for (const auto& asset : m_assets) {
+    if (!asset) {
+      key.Pod(uint64_t{0});
+      continue;
+    }
+    key.Pod(asset->vertices.size());
+    key.Pod(asset->indices.size());
+    key.Pod(asset->vertexBuffer);
+    key.Pod(asset->indexBuffer);
+    key.Pod(asset->bboxMin);
+    key.Pod(asset->bboxMax);
+  }
+}
+
 void MeshRenderer::SetFaceHighlight(uint32_t instanceId, uint32_t firstVertex,
                                     uint32_t count, uint32_t tint) {
   MeshInstance* instance = GetInstance(instanceId);
@@ -1060,6 +1121,7 @@ bool MeshRenderer::CreateDescriptorSets() {
 }
 
 bool MeshRenderer::CreateAssetBuffers(MeshAsset* asset) {
+  m_assetSerial++;
   if (!asset || asset->vertices.empty())
     return false;
 
@@ -1123,6 +1185,7 @@ bool MeshRenderer::CreateAssetBuffers(MeshAsset* asset) {
 }
 
 void MeshRenderer::DestroyAssetBuffers(MeshAsset* asset) {
+  m_assetSerial++;
   if (!asset)
     return;
 

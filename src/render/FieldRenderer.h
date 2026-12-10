@@ -78,6 +78,7 @@ public:
 
   void Render(VkCommandBuffer commandBuffer, uint32_t currentFrame,
               const SceneView& view) override;
+  void HashContent(render::FrameKey& key) const override;
   bool IsInitialized() const { return m_initialized; }
 
 private:

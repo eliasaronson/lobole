@@ -56,6 +56,7 @@ public:
 
   void Render(VkCommandBuffer commandBuffer, uint32_t currentFrame,
               const SceneView& view) override;
+  void HashContent(render::FrameKey& key) const override;
   bool IsInitialized() const { return m_initialized; }
 
 private:
@@ -127,6 +128,9 @@ private:
   std::map<std::string, Texture> m_textures;
   std::vector<Vertex> m_verts;  // this frame's quad vertices
   std::vector<DrawRec> m_draws; // this frame's per-image draws
+  // Bumped when a texture is made or freed: a descriptor set handle can
+  // come back for another image.
+  uint64_t m_textureSerial = 0;
 
   bool m_initialized = false;
 };

@@ -280,6 +280,19 @@ void FieldRenderer::Render(VkCommandBuffer commandBuffer, uint32_t currentFrame,
                    0, 0);
 }
 
+void FieldRenderer::HashContent(render::FrameKey& key) const {
+  key.Pod(m_initialized);
+  key.Vector(m_vertices);
+  key.Vector(m_indices);
+  key.Pod(m_deformScale);
+  key.Pod(m_style.edges);
+  key.Pod(m_style.plain);
+  key.Pod(m_style.lit);
+  key.Pod(m_style.unclipped);
+  key.Pod(m_style.reversed);
+  key.Pod(m_style.diverging);
+}
+
 void FieldRenderer::DestroyDynamic(DynamicBuffer& buf) {
   vkutil::DestroyBuffer(m_device, buf.buffer, buf.memory, &buf.mapped);
   buf.capacity = 0;

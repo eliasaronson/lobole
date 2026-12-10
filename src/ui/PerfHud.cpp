@@ -69,17 +69,21 @@ void DrawPerfHud(AppState& state) {
     ImGui::SameLine();
     const int share =
         s.frames > 0 ? static_cast<int>(100 * s.idleFrames / s.frames) : 0;
+    const int drawn =
+        s.frames > 0 ? static_cast<int>(100 * s.drawnFrames / s.frames) : 0;
     if (state.pacerWakeAgeS >= 0.0)
-      ImGui::TextDisabled("(idle %d%% · wake %s %.1fs ago)", share,
-                          state.pacerWake, state.pacerWakeAgeS);
+      ImGui::TextDisabled("(idle %d%% · drawn %d%% · wake %s %.1fs ago)", share,
+                          drawn, state.pacerWake, state.pacerWakeAgeS);
     else
-      ImGui::TextDisabled("(idle %d%%)", share);
+      ImGui::TextDisabled("(idle %d%% · drawn %d%%)", share, drawn);
     if (ImGui::IsItemHovered())
       ImGui::SetTooltip(
-          "Share of the window the idle throttle paced at ~10 fps, and the\n"
-          "signal that last held or restored full rate: input, text (caret),\n"
-          "camera (tween), job (solver/render), remote (RPC), edit "
-          "(document\nchange), off (throttle disabled).");
+          "Share of the window the idle throttle paced at ~10 fps; share of\n"
+          "it drawn (an idle frame the same as the one on screen is not,\n"
+          "though this readout changing keeps them drawn while it shows);\n"
+          "and the signal that last held or restored full rate: input, text\n"
+          "(caret), camera (tween), job (solver/render), remote (RPC), edit\n"
+          "(document change), off (throttle disabled).");
   }
   // The tail, not just the average: a drag that hitches every twentieth frame
   // has a fine average and an unusable feel.

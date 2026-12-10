@@ -460,6 +460,27 @@ void SketchRenderer::Render(VkCommandBuffer commandBuffer,
              onTopCount, 1.0f);
 }
 
+void SketchRenderer::HashContent(render::FrameKey& key) const {
+  key.Pod(m_initialized);
+  key.Vector(m_quads);
+  key.Vector(m_staticLines);
+  key.Vector(m_overlayLines);
+  key.Vector(m_gridLines);
+  key.Pod(m_gridBatches.size());
+  for (const LineBatch& b : m_gridBatches) {
+    key.Pod(b.count);
+    key.Pod(b.alpha);
+  }
+  key.Vector(m_gizmoLines);
+  key.Vector(m_primitives);
+  key.Vector(m_overlayPrims);
+  // The cached list by identity and version (SetCachedPrimitives): its
+  // owner moves the version with every rewrite.
+  key.Pod(m_cachedPrims.get());
+  key.Pod(m_cachedVersion);
+  key.Pod(m_cachedSize);
+}
+
 void SketchRenderer::DestroyDynamic(DynamicBuffer& buf) {
   vkutil::DestroyBuffer(m_device, buf.buffer, buf.memory, &buf.mapped);
   buf.capacity = 0;

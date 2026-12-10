@@ -328,6 +328,7 @@ public:
   // past them (world space: xyz = normal, w = distance; zero = none).
   void Render(VkCommandBuffer commandBuffer, uint32_t currentFrame,
               const SceneView& view) override;
+  void HashContent(render::FrameKey& key) const override;
 
   // IBL textures for the fragment shader. Must be set BEFORE Initialize()
   // (descriptor sets bind them at creation).
@@ -491,6 +492,9 @@ private:
   // See OutlineRenderer: one device wait per batch of removals, not one per
   // asset destroyed. A resync of an assembly drops every instance in a row.
   bool m_deviceIdle = false;
+  // Bumped by every asset (re)upload and free: buffers in the pool can come
+  // back under a handle a freed one had, so HashContent cannot go by handles.
+  uint64_t m_assetSerial = 0;
   void WaitDeviceIdleOnce();
   void DestroyAssetBuffers(MeshAsset* asset);
 };

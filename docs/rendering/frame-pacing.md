@@ -235,11 +235,12 @@ it never skips work inside one.
   iteration starts within 100 ms, or immediately on any OS event or posted
   wake.
 
-Every iteration that runs renders exactly as an active one does; there is no
-partial invalidation to get wrong. The 10 Hz floor means a missed activity
-signal costs at most 100 ms of staleness rather than a frozen UI, and
-background completions (jobs, git workers, autosave, the disk poll) are
-picked up without plumbing. A minimised window renders nothing but serves
+An iteration at full rate renders the whole frame. An idle-paced one
+renders it only when it would differ from the frame on screen
+([below](#an-unchanged-frame-is-not-drawn)). The 10 Hz floor means a
+missed activity signal costs at most 100 ms of staleness rather than a
+frozen UI, and background completions (jobs, git workers, autosave, the
+disk poll) are picked up without plumbing. A minimised window renders nothing but serves
 requests, background jobs and the autosave each iteration, waiting on events
 with a 50 ms timeout between them
 ([crashes and stalls](../architecture.md#crashes-and-stalls)).
@@ -289,3 +290,57 @@ undiagnosable. A resting app reads ~10 fps by design.
 The `idle_throttle` preference (default on, live) is the escape hatch. The
 GUI test `shell/idle_throttle_rests_and_input_wakes` forces the pacer on and
 checks that it rests without input and wakes on a mouse move.
+
+## An unchanged frame is not drawn
+
+An idle-paced iteration still runs the update and the interface, then
+builds the frame's KEY (`LiveFrameKey` in `main.cpp`, `render::FrameKey`):
+the view (viewport, camera, section planes), the swapchain extent and the
+clear colour, the prepass settings and targets (shadows and SSAO on or
+off, the shadow map size, the SSAO resolution, the lights locked), every
+scene renderer's content (`SceneRenderer::HashContent`: instances,
+assets, overlays, settings) and the interface's draw data (every vertex,
+index and command ImGui hands the backend, `app::HashDrawData`). When the
+key equals the key of the frame last presented (`app::FrameReuse`), the
+frame is not drawn at all: no acquire, no shadow map, no SSAO chain, no
+scene, no interface, no present. The picture on screen is the one that
+present left there, so not a pixel differs.
+
+- **Only idle-paced iterations.** At full rate the present is what paces
+  the loop, and an iteration that skipped it would spin; an active frame
+  builds no key, so it pays nothing. The first idle frame after activity
+  draws (nothing keyed is on screen yet), the ones after it do not.
+- **Never when the frame is wanted.** An iteration that ran a request, a
+  test-engine capture, and a window the system asked to repaint
+  (`glfwSetWindowRefreshCallback`: uncovered, restored) all draw. A new
+  swapchain, a rebuilt device, a rebuilt font atlas (same texture id, new
+  glyphs) and a present that failed forget the frame on screen. A remote
+  `screenshot` re-renders into its own image, as always.
+- **A renderer's key is everything its Render reads.** Buffers in the pool
+  come back under handles a freed one had, so the mesh and outline
+  renderers key their assets by a serial every (re)upload and free moves,
+  and the underlay renderer its textures. State whose next draw differs in
+  a way the key cannot express -- an open upload batch, an outline
+  silhouette pass due once the camera has settled -- calls
+  `FrameKey::Unique()`, and that frame draws. A field a renderer reads and
+  leaves out of its key would keep a stale frame on screen until something
+  else changes; that is the price of the feature, and why the frame must
+  also be idle-paced, a second signal that nothing is happening.
+- **What it saves**, the FS car resting windowed under Xvfb on the RTX 4060
+  (`frame_stats` over 10 s, process CPU from `/proc`): before, ten frames a
+  second drawn, each 14-27 ms of GPU (shadow 3-7, SSAO 3-6, main 8-14) and
+  2.5-9 ms of recording, and 35-42 % of a core; after, about two frames
+  drawn in nine idle seconds (the first idle one, and one more), an idle
+  iteration's update and interface 2-3 ms of CPU, and 14 % of a core, most
+  of it the second of full-rate frames the measuring RPCs themselves wake.
+  `frame_stats.drawn_frames` counts the frames drawn in the window, and the
+  HUD shows it as `drawn N%`.
+- The HUD's own numbers change every frame, so while it is open idle
+  frames keep drawing.
+
+The GUI test `frametime/idle_frames_are_not_drawn` holds it by count, a
+COST check (docs/ui/testing.md#tests-that-time-things): with the pacer
+forced on and resting, at most one of eight idle frames draws; a colour set
+on the renderer alone (no input, no edit) draws, and a moved camera draws.
+`tests/test_frame_reuse.cpp` holds the decision and the key, and
+`tests/render_pixel_smoke.py` that a drawn frame is unchanged.

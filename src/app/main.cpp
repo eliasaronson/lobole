@@ -6,6 +6,7 @@
 
 #include "app/CrashHandler.h"
 #include "app/FramePacer.h"
+#include "app/FrameReuse.h"
 #include "app/GpuOwners.h"
 #include "app/GuiTests.h"
 #include "app/HeadlessMain.h"
@@ -166,6 +167,12 @@ static double ThreadCpuMs() {
 // place. What is left here is the frame: the loop, its captures, its
 // swapchain recreate.
 static bool g_SwapChainRebuild = false;
+// Whether an idle frame may leave the picture on screen instead of drawing
+// it again (app/FrameReuse.h).
+static app::FrameReuse s_frameReuse;
+// The system asked for the window to be painted again (uncovered, restored):
+// what it shows may not be our last frame any more, so the next one draws.
+static bool s_windowDamaged = false;
 
 // Application objects
 static std::unique_ptr<Camera> g_Camera;
@@ -260,6 +267,40 @@ static void RecordScenePrepasses(VkCommandBuffer cb, uint32_t currentFrame,
     timer->Write(cb, currentFrame, render::GpuTimer::Point::AfterSSAO);
   // Off-toggles skip the passes entirely; the shaders won't sample the
   // (stale) maps and the image layouts stay read-only.
+}
+
+// The live frame's key (app/FrameReuse.h): everything FrameRender records --
+// the view, the prepasses' settings and targets, every scene renderer's
+// content, the clear colour and the interface -- so an idle frame equal to
+// the one on screen is not drawn
+// (docs/rendering/frame-pacing.md#an-unchanged-frame-is-not-drawn).
+static uint64_t LiveFrameKey(const ImGui_ImplVulkanH_Window* wd,
+                             const ImDrawData& drawData) {
+  render::FrameKey key;
+  const SceneView view = LiveSceneView(wd->Width, wd->Height);
+  key.Pod(view.viewport);
+  key.Pod(view.view);
+  key.Pod(view.proj);
+  key.Pod(view.clips);
+  key.Pod(wd->Width);
+  key.Pod(wd->Height);
+  key.Pod(wd->ClearValue.color.float32);
+  key.Pod(g_App.showShadows);
+  key.Pod(g_App.showAmbientOcclusion);
+  key.Pod(g_App.lightsLockedToModel);
+  if (g_ShadowRenderer) {
+    key.Pod(g_ShadowRenderer->Resolution());
+    key.Pod(g_ShadowRenderer->ShadowMapView());
+  }
+  if (g_SSAORenderer) {
+    key.Pod(g_SSAORenderer->FullResolution());
+    key.Pod(g_SSAORenderer->InvFullResolution());
+    key.Pod(g_SSAORenderer->AOView());
+  }
+  for (const SceneRenderer* r : g_Scene)
+    r->HashContent(key);
+  app::HashDrawData(drawData, key);
+  return key.Value();
 }
 
 // Where a quick render (CaptureRasterStill) draws and what it must put back:
@@ -2290,6 +2331,8 @@ static int RunWindowed(CommandLineArgs& args, int argc, char** argv) {
                               : 1.0f;
   };
   ui::ApplyTheme(s_contentScale * g_App.uiFontScale, framebufferScale(window));
+  glfwSetWindowRefreshCallback(window,
+                               [](GLFWwindow*) { s_windowDamaged = true; });
   glfwSetWindowContentScaleCallback(
       window, [](GLFWwindow*, float sx, float sy) {
         const float s = std::max(1.0f, std::max(sx, sy));
@@ -2693,6 +2736,7 @@ static int RunWindowed(CommandLineArgs& args, int argc, char** argv) {
     g_SurfaceLost = false;
     recreateFailing = false;
     g_MainWindowData.FrameIndex = 0;
+    s_frameReuse.Forget(); // a new swapchain shows nothing of ours yet
 #ifdef HAVE_TEST_ENGINE
     s_CaptureFrame = -1; // a capture renders again, on the new renderers
 #endif
@@ -2797,6 +2841,7 @@ static int RunWindowed(CommandLineArgs& args, int argc, char** argv) {
       s_pendingContentScale = 0.0f;
       g_App.fontRebuildRequested = false;
       vkDeviceWaitIdle(g_Device); // the old font texture may be in flight
+      s_frameReuse.Forget();      // same texture id, new glyphs
       ImGui_ImplVulkan_DestroyFontsTexture();
       ui::ApplyTheme(s_contentScale * g_App.uiFontScale,
                      framebufferScale(window));
@@ -2852,6 +2897,7 @@ static int RunWindowed(CommandLineArgs& args, int argc, char** argv) {
           LOG_INFO("Rendering: the swapchain is back");
         recreateFailing = false;
         g_App.swapchainImages = g_MainWindowData.ImageCount;
+        s_frameReuse.Forget(); // new images, none of them drawn
         SetupDepthBuffer(&g_MainWindowData);
         g_MainWindowData.FrameIndex = 0;
         g_SwapChainRebuild = false;
@@ -3019,13 +3065,40 @@ static int RunWindowed(CommandLineArgs& args, int argc, char** argv) {
       wd->ClearValue.color.float32[1] = clear_color.y * clear_color.w;
       wd->ClearValue.color.float32[2] = clear_color.z * clear_color.w;
       wd->ClearValue.color.float32[3] = clear_color.w;
-      FrameRender(wd, draw_data);
-      // The first frame on screen: this start did not die starting up
-      // (crash::NoteFirstFrame), which is what safe mode counts.
-      if (FramePresent(wd) && !firstFrameNoted && !args.runGuiTests) {
-        firstFrameNoted = true;
-        crash::NoteFirstFrame();
-        gpuowners::StartedDrawing(); // the driver did not die starting
+      // An idle frame that would be the one on screen is not drawn: the
+      // present left that picture there, so not a pixel differs
+      // (docs/rendering/frame-pacing.md#an-unchanged-frame-is-not-drawn).
+      // The key is built only on idle-paced iterations, so a frame at full
+      // rate pays nothing for it; never with a request run this iteration
+      // or a capture in flight, which want this frame drawn.
+      bool keyed = false;
+      uint64_t frameKey = 0;
+      bool reused = false;
+      bool capturing = false;
+#ifdef HAVE_TEST_ENGINE
+      capturing = testEngineIO.IsCapturing;
+#endif
+      if (paceIdle && remoteActivity == 0 && !capturing && !s_windowDamaged) {
+        frameKey = LiveFrameKey(wd, *draw_data);
+        keyed = true;
+        reused = s_frameReuse.Reuse(paceIdle, frameKey);
+      }
+      s_windowDamaged = false;
+      g_App.frameTimer.SetDrawn(!reused);
+      if (!reused) {
+        FrameRender(wd, draw_data);
+        // The first frame on screen: this start did not die starting up
+        // (crash::NoteFirstFrame), which is what safe mode counts.
+        const bool presented = FramePresent(wd);
+        if (presented && keyed)
+          s_frameReuse.Shown(frameKey);
+        else
+          s_frameReuse.Forget();
+        if (presented && !firstFrameNoted && !args.runGuiTests) {
+          firstFrameNoted = true;
+          crash::NoteFirstFrame();
+          gpuowners::StartedDrawing(); // the driver did not die starting
+        }
       }
       // Before the uncapped-mode sleep below: the frame is over when the
       // image is presented, not when we have finished idling.
