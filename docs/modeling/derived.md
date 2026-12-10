@@ -14,6 +14,14 @@ Code: `src/core/features/DerivedFeature.{h,cpp}` (the feature and the
 `derived::` helpers), `src/ui/DerivedActions.{h,cpp}` (the project-level verbs
 that need other documents), `src/remote/RemoteModeling.cpp` (RPCs).
 
+A [hole-pattern copy](holes-and-threads.md#a-copy-from-another-part) is the
+other kind of link: a `HolePattern` with a `source` carries a snapshot of
+another part's joint layout. Everything below about keeping up -- the
+gates, staleness, the cycle walk, the update order, `links_updated` and the
+verbs -- holds for both kinds; `derived::IsLink`, `LinkSource`,
+`LinkKeyNow`, `LinkStoredKey` and `TakeLink` are what those read, so neither
+kind has a path of its own.
+
 ## The feature
 
 `DerivedFeature` fields (JSON in `describe feature_types`):
@@ -263,7 +271,7 @@ copy reads stale, and a following copy is retaken at the next gate.
 
 Deriving from this part itself, or from a part whose derived chain reaches
 this part (`derived::WouldCycle`, naming the chain; a link copying a sketch
-is an edge like one copying a body, and the walk is made at creation and
+is an edge like one copying a body, and so is a hole-pattern copy, and the walk is made at creation and
 again at every update, since a file merged from elsewhere can carry a cycle
 whole); from a part not in the
 project; a `bodies`/`body_names` filter the source does not satisfy; a
@@ -280,8 +288,9 @@ RPC:
   body_names?, sketches?, sketch_names?, follow?, placement?, reference?}` —
   the handler takes the snapshot through the project.
 - `update_derived {feature_id | index | all: true}` -- `all` is one undo
-  step; `updated` lists what it took, `skipped` the rest with reasons.
-- `set_derived_follow {feature_id, follow}`.
+  step; `updated` lists what it took, `skipped` the rest with reasons. A
+  hole-pattern copy is taken the same way, and `all` includes them.
+- `set_derived_follow {feature_id, follow}`, for either kind.
 - `project_geometry {sketch_id, feature_id: <derived id>, element:
   "<derived id>/<sketch id>/<entity id>"}` projects a copied sketch entity
   (kind defaults to edge for one).
@@ -318,7 +327,8 @@ way); `tests/test_links.cpp` (a linked paste from another part links to
 that part's sketch, the gates carrying an edit over with undo and follow off,
 a chain A -> B -> C in one gate and transitive stale, a cycle through a
 sketch link refused at creation and update, update all as one step, the
-audit counting a planted read);
+audit counting a planted read); `tests/test_pattern_copy.cpp` (a
+hole-pattern copy through the same gates, staleness and verbs);
 `tests/derived_smoke.py` (the RPC surface end to end, headless: refusals,
 stale and update with follow off, undo, in-context placement, save/open, no clash between a
 copy and its source, no ghost curves in a drawing view; a sketch copied and
@@ -340,7 +350,10 @@ printed, is relieved against its printed cap, before and after a round trip.
 
 - Re-checking a copy's placement against the assembly after the neighbour
   moves.
-- Two-way features across parts (a hole through three parts at once).
+- Two-way features across parts. A hole through three parts at once is a
+  [hole pattern](holes-and-threads.md#hole-patterns) in one part copied into
+  the others, each drilled to it; the mate that places a part by its holes
+  is [planned](../plans/joint-patterns.md).
 - Feature templates keep their explicit **Update from template**; the gates
   could take them too, through the same function.
 - A design sweep rebuilds each part from its file and does not follow a swept

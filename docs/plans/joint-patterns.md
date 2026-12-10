@@ -61,58 +61,12 @@ read `HolePatternFeature::JointFrame` and `Holes()`.
 
 ### The copy
 
-The same feature with a `source` instead of a layout:
-
-- `source: {part, pattern}`, with `source_name`, and `follow` (default
-  true). `sketch_id`, `points_mm` and `thread` are refused beside it.
-- Its own `anchor`, `origin_mm` and `rotation_deg`, in THIS part.
-  - On a face anchor `origin_mm` and `rotation_deg` are required, refused by
-    name when absent. Where the layout lands on a large face is the design
-    decision, and no default derives from the part alone.
-  - `facing` says how this part's anchor meets the source's: `opposed` (two
-    faces touching, normals against each other) or `same` (both parts carry
-    the same joint Frame, as skeleton modelling gives them). A face anchor
-    is `opposed`. On a Frame anchor `facing` is required, and an unknown
-    value is refused naming the two.
-- `snapshot`: the source's holes as `{id, u_mm, v_mm}` in the SOURCE's joint
-  frame, its `thread`, and `source_key`.
-- **Execute reads the snapshot and never the source.** It lays the points
-  into this part's joint frame, with v negated because the two frames face
-  each other. A fastened, flipped mate of the two joint frames with zero
-  offsets then puts every hole of the copy on its hole of the source. The
-  copy is in the meeting face's frame by construction and no placement is
-  read.
-- **It crosses parts the way a Derived copy does**, through the project and
-  never through an assembly. The snapshot is taken by `ui::RefreshLinks` at
-  the gates (docs/modeling/derived.md#copies-that-keep-up).
-  - `derived::` gains the pattern link beside the body and sketch links: one
-    content key (`inputhash` over ids, points and thread), one stale rule
-    (transitive, `null` when the source is not loaded), one cycle walk
-    (`derived::WouldCycle` counts a pattern link as an edge), one update
-    order.
-  - Moving the source's `origin_mm` moves its joint frame and not the
-    points in it, so it is not a change to the copy. The panel's holes stay
-    where its drawing has them and the mate moves the panel.
-  - Moving a point, adding a hole or changing the thread makes the copy
-    stale. A following copy is retaken at the next gate, its Holes
-    regenerate, and the answer of the call that passed the gate carries
-    `links_updated` with any feature it broke.
-  - A copy with `follow: false`, or a broken link, stays as taken and reads
-    `stale` with `stale_reason` in `get_state`, `check_geometry`'s
-    `stale_derived` and the tree.
-- **Made from where the parts stand, once.** During `edit_in_context`,
-  `derive_pattern {occurrence, pattern, face, name?}` adds a copy of a
-  neighbour's pattern on a face of the edited part. It reads `origin_mm` and
-  `rotation_deg` off the current placement and stores them as numbers, as
-  `derive_occurrence` stores its placement.
-  - Refused when the face is not within `attach::kJointTouchMm` of the
-    source's anchor plane and parallel to it, naming the gap or the angle.
-  - Refused outside an in-context edit, and on an occurrence that is not a
-    neighbour.
-  - After that the copy is the part's own numbers; the assembly is never
-    read again.
-- A copy of a copy is allowed (a spacer between tab and panel); stale is
-  transitive as for Derived.
+Landed: [a copy from another part](../modeling/holes-and-threads.md#a-copy-from-another-part),
+a link like a Derived's ([derived.md](../modeling/derived.md)), with
+`derive_pattern` in an in-context edit. The pattern mate pairs a copy's
+holes with its source's by id (`HolePatternFeature::Holes()`), and its
+joint frame is the source's turned over about X when the two stand as the
+mate puts them.
 
 ### The pattern mate
 
@@ -242,13 +196,9 @@ Rows in `MethodDoc` (src/remote/RemoteModeling.cpp, RemoteAssembly.cpp).
 Every refusal above is made before the first edit
 (docs/scripting/rpc.md#a-refused-call-changes-nothing).
 
-- `add_feature` / `modify_feature {type: HolePattern, anchor, origin_mm?,
-  rotation_deg?, sketch_id | points_mm, thread?}`, or with `source: {part,
-  pattern}, facing?, follow?` (the handler takes the snapshot through the
-  project). `Hole` takes `pattern`. `describe feature_types` lists both.
-- `update_derived` and `set_derived_follow` take a pattern copy; `all`
-  includes them.
-- `derive_pattern` (NeedsPart, during `edit_in_context`).
+- Landed: `HolePattern` and its copy over `add_feature` /
+  `modify_feature`, `Hole {pattern}`, `update_derived` and
+  `set_derived_follow` on a copy, `derive_pattern`.
 - `add_mate {patterns, offset?, replace_fastener_mates?}`.
 - `set_mate {a?, b?}` with a `pattern` anchor once skeleton-modelling's
   stage 2 lands.
@@ -266,18 +216,8 @@ Every refusal above is made before the first edit
 
 - **Hole pattern** (`###tb_hole_pattern`) landed
   ([in the GUI](../modeling/holes-and-threads.md#in-the-gui)).
-- **From another part** (the tool's second mode).
-  - Lists the project's patterns by part; choose one.
-  - Pick this part's face and click where the pattern's origin lands. A
-    handle turns it. On a Frame, choose the facing.
-  - The preview shows the holes on this part.
-  - In an in-context edit the list is the neighbours' patterns, and
-    choosing one on a touching face places it from where the neighbour
-    stands (`derive_pattern`), with no click.
-- **The tree and editor.** A copy's row is tinted, amber when stale, with
-  Update from source, Follow source and Break link, as a Derived's. The
-  editor shows the source, the anchor, the origin and turn, and the Holes
-  standing on it.
+- **From another part**, the tool's second mode, and a copy's tree row
+  and editor landed ([in the GUI](../modeling/holes-and-threads.md#in-the-gui)).
 - **Fasten by pattern** (`###tb_mate_pattern`, with the mate buttons).
   - Pattern marks are drawn on every placed part while the tool is open.
   - Click a pattern on each part; add further pairs.
@@ -302,7 +242,6 @@ Each stage that adds data raises `kVersionPending`
 
 | stage | what is written | golden |
 |---|---|---|
-| 2 | `source`, `facing`, `follow`, `snapshot` | `tests/golden/vNEXT-hole-pattern-copy` (loads and regenerates with the source absent) |
 | 3 | connector `pattern` | `tests/golden/assembly/vNEXT-pattern-mate` |
 
 A reader refuses an unknown `facing`, and a `HolePattern` with both a layout
@@ -311,12 +250,8 @@ and a source, naming what is accepted.
 ## Stages
 
 Each lands on its own and leaves the app whole. Stage 1, the pattern and a
-Hole on it, has landed.
+Hole on it, and stage 2, the copy, have landed.
 
-2. **The copy.** `source` / `facing` / `follow` / snapshot, the link in
-   `derived::` and `ui::RefreshLinks`, stale and `links_updated`,
-   `update_derived` / `set_derived_follow`, `derive_pattern`, the From
-   another part mode, the tree verbs, vNEXT.
 3. **The pattern mate.** The connector anchor, `add_mate {patterns}`, the
    alignment check in the solve, assemblies re-solved after a gate,
    `list_mates`, `list_patterns`, the Fasten by pattern tool, vNEXT.
@@ -344,13 +279,6 @@ Hole on it, has landed.
 
 ## Files
 
-- **Stage 2.** src/core/features/DerivedFeature.{h,cpp} (`derived::` over
-  both link kinds), HolePatternFeature.cpp, src/core/InputHash.h,
-  src/ui/DerivedActions.{h,cpp}, src/remote/RemoteModeling.cpp
-  (`derive_pattern`, `update_derived`, `set_derived_follow`, `get_state`,
-  `check_geometry`), src/ui/FeatureTreePanel.cpp, FeatureEditor.cpp,
-  tools/rpc_contract.py; tests/test_links.cpp, tests/test_derived.cpp,
-  tests/derived_smoke.py, the golden.
 - **Stage 3.** src/core/Occurrence.h (`ConnectorAnchor::patternId`),
   src/core/AssemblySolve.{h,cpp} (`ConnectorLocalFrame`, the alignment
   check, `kPatternAlignMm`), src/core/io/SerializeAssembly.cpp,
@@ -422,16 +350,10 @@ with itself.
   - A screw placed by `add_fastener` through an undrilled plate reads
     `no_hole`; through a hole 1 mm off, `misaligned`.
   - Dragging the tab carries panel and screws.
-- **In context.** `derive_pattern` on a touching face gives a copy whose
-  holes are under the neighbour's as ghosted. A face 1 mm off is refused
-  with the gap. After moving the neighbour in the assembly, the part's
-  holes have not moved.
-- **Format.** The two remaining v270 goldens round-trip (`test_golden.cpp`,
-  `format_version_gate`); the copy's golden regenerates with no source
-  part. `rpc_units_gate.py`, `refused_calls_smoke.py` and the link audit
+- **Format.** The pattern-mate golden round-trips (`test_golden.cpp`,
+  `format_version_gate`). `rpc_units_gate.py`, `refused_calls_smoke.py` and the link audit
   (`LOBOLE_LINK_AUDIT=1`) pass.
-- **GUI suite.** `pattern/copy_from_a_neighbour_lands_under_it`,
-  `assembly/fasten_by_pattern_places_the_part`,
+- **GUI suite.** `assembly/fasten_by_pattern_places_the_part`,
   `parts/fill_the_pattern_places_every_screw`.
 - **The car.**
   - `build.fit_fastener` in `scratch/fs_ev/car.json`: "no hole rim at the

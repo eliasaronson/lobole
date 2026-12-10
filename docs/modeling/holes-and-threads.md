@@ -119,9 +119,9 @@ the diameter row is read-only, since the next regeneration would overwrite it.
 `HolePatternFeature` (`src/core/features/HolePatternFeature.{h,cpp}`), JSON
 type `HolePattern`: a joint's hole layout, drawn once in the part that owns
 the joint. Reference geometry, like a Frame — it cuts nothing; a
-[Hole on it](#a-hole-on-a-pattern) does. It is the first piece of joint
-patterns ([plan](../plans/joint-patterns.md)): the copy into a mating part
-and the mate that places a part by its holes follow it.
+[Hole on it](#a-hole-on-a-pattern) does, and a mating part carries a
+[copy of it](#a-copy-from-another-part). The mate that places a part by its
+holes follows it ([plan](../plans/joint-patterns.md)).
 
 - **Anchor.** `anchor: {face: {feature_id, element}}`, a flat face, or
   `{frame: id}`, a Frame, DatumPlane or DatumAxis (`datumframe::Find`; over
@@ -175,6 +175,69 @@ refused naming the pattern's; each part still chooses its own hole —
 clearance class, tapped, counterbore, printed. The empty-space warning
 reports a centre that meets no material.
 
+### A copy from another part
+
+The same feature with `source: {part, pattern}` (and `source_name`) in
+place of the holes: the mating part's side of the joint. `sketch_id`,
+`points_mm` and `thread` are refused beside a source.
+
+- **Its own anchor.** `anchor`, `origin_mm` and `rotation_deg` are this
+  part's: the copy stands on this part's meeting face or Frame, at numbers
+  of this part. On a face both `origin_mm` and `rotation_deg` are required,
+  refused by name when absent — where the layout lands on a large face is
+  the design's decision, and nothing derives it from the part alone.
+- **`facing`** says how this anchor meets the source's: `opposed`, two faces
+  touching with their normals against each other (a face anchor is always
+  this, and `same` on one is refused), or `same`, both parts carrying the
+  same joint Frame (as skeleton modelling gives them): the copy's joint frame
+  is then the Frame turned over about its X, so it points out of this part
+  as every joint frame does. On a Frame anchor it is required, refused
+  naming the two.
+- **`snapshot`**: the source's holes as `{id, u_mm, v_mm}` in the SOURCE's
+  joint frame, its `thread`, and `source_key`. Execute reads the snapshot
+  and never the source: each point goes into this part's joint frame with v
+  negated, because the two frames face each other. So a fastened, flipped
+  mate of the two joint frames at zero offsets puts every hole of the copy on
+  its hole of the source, with the ids paired. The copy is in the meeting
+  face's frame by construction; no placement is read. Its `thread` is the
+  source's, and a Hole on it takes it as on any pattern.
+- **It keeps up like a [Derived](derived.md#copies-that-keep-up)** —
+  `follow` (default true), the same gates, the same `links_updated`, the
+  same verbs (`update_derived`, `set_derived_follow`, Break link) and the
+  same staleness, transitive, `null` when the source is not loaded
+  (`derived::IsLink` and the link functions beside it are what the gate, the
+  cycle walk and the verbs read for both kinds). Its content key
+  (`derived::PatternKeyOf`) is over the hole ids, their points and the
+  thread: moving a point, adding a hole or changing the thread makes it
+  stale, and the next gate retakes a following copy and regenerates the
+  Holes on it. Moving the source's `origin_mm` (or its anchor) moves its
+  joint frame and not the points in it, so it is no change: the copy's holes
+  stay where its drawing has them, and the mate moves the part.
+- A copy of a copy is allowed (a spacer between tab and panel): its points
+  are the source's turned back again. A cycle is refused
+  (`derived::WouldCycle` counts a pattern link as an edge), and the file
+  loads and regenerates with the source absent (golden
+  `vNEXT-hole-pattern-copy`).
+- The source's active configuration is the one taken.
+
+**Made from where the parts stand, once.** During an in-context edit
+`derive_pattern {occurrence, pattern, face, name?}` adds a copy of a
+neighbour's pattern on a flat face of the edited part
+(`ui::PatternFromPlacement`): `origin_mm` and `rotation_deg` are read off the
+current placement and stored as numbers, `facing` opposed. Refused outside an
+in-context edit, on an occurrence that is no neighbour, a pattern it has not,
+a mirrored neighbour (its holes as placed are the mirror image of its
+pattern), and a face not parallel to the pattern's anchor plane (within
+0.5°, naming the angle) or not within `attach::kJointTouchMm` of it (naming
+the gap). After that the copy is the part's own numbers: moving the
+neighbour in the assembly moves nothing in the part.
+
+Over `add_feature` / `modify_feature` the handler takes the snapshot through
+the project (`ui::PointPatternAt`); `modify_feature` keeps the snapshot it is
+sent back with unless the source changed. `get_state`'s row carries
+`stale`, `stale_reason` and `follow` as a Derived's does, and
+`check_geometry`'s `stale_derived` lists a stale copy.
+
 ### In the GUI
 
 **Hole pattern** (`###tb_hole_pattern`, beside Hole) is the Hole tool's flow
@@ -190,6 +253,25 @@ nothing (`defaults/hole_pattern`). A pattern is drawn as a centre mark and a
 short axis per hole, with its joint frame's triad. The editor shows the
 anchor, the origin and turn, the thread, the points and the Holes standing
 on it.
+
+**From another part**, the tool's second mode: while it waits for the
+anchor pick, its window lists the project's patterns by part
+(`ui::PatternSourceCandidates`; in an in-context edit, the neighbours'),
+each with its hole count. With one chosen, the pick copies it instead of
+starting a layout (`ui::BeginPatternCopy`): on a face, the copy's origin is
+where the face was clicked, and the viewport's turn handle (an arc about the
+joint frame's Z, through the farthest hole) turns it; on a Frame row, the
+window asks for the facing and the copy fails until it is said. In an
+in-context edit the click on the touching face places the copy from where
+the neighbour stands, with nothing more to set, and a face that does not
+touch is refused with the gap or the angle. Either way the copy goes in as
+the companion and a through Hole on it is the preview — at the copy's
+thread, normal clearance, or, for a pattern with none, the diameter the
+source drills it at — and Accept adds both as one undo step. A copy's tree
+row is tinted as a Derived's, amber when stale, with Update from source,
+Follow source and Break link; its editor shows the source, the stale line,
+Follow source, Update from source, the anchor, the origin and turn, the
+facing on a Frame, the thread it carries, and the Holes standing on it.
 
 ### Printed holes
 
@@ -549,8 +631,19 @@ and a tapped hole's thread on its body),
 measured, a pattern's origin on a variable moves them, a pattern on the face
 its own holes pierce regenerates to the same holes in the frame a joint mate
 on that face stands on, a sketch layout read in the anchor's frame, a pattern
-on a Frame, the refusals, the round trip), the GUI cases
-`pattern/tool_makes_a_pattern_and_its_holes` and `defaults/hole_pattern`,
+on a Frame, the refusals, the round trip), `tests/test_pattern_copy.cpp`
+(a copy lines up with its source by construction -- bores measured, the
+parts placed as the flipped fastened mate places them -- on faces and on a
+Frame both parts carry; it regenerates with the source absent and
+round-trips; its refusals; a moved hole retaken at the gate, the source's
+origin no change, follow off stale until update, a broken link frozen; a
+copy of a copy stale while its source is behind),
+`tests/pattern_copy_smoke.py` (the RPC end to end: refusals, a moved hole
+answered as `links_updated` by the next call, stale and `update_derived`,
+`derive_pattern` in context under the neighbour's holes, a face off the
+joint refused with the gap, disk), the GUI cases
+`pattern/tool_makes_a_pattern_and_its_holes`,
+`pattern/copy_from_a_neighbour_lands_under_it` and `defaults/hole_pattern`,
 `tests/test_drawing.cpp` (hole callouts), goldens `v36-thread-rib` and
-`v71-hole-fit`, `v140-modeled-thread`, `v149-hole-point` and
-`v270-hole-pattern`.
+`v71-hole-fit`, `v140-modeled-thread`, `v149-hole-point`,
+`v270-hole-pattern` and `vNEXT-hole-pattern-copy`.

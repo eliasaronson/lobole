@@ -348,7 +348,15 @@ face it can name, or a Frame or datum plane row in the tree (a sketch with
 the preview, committed as one undo step. On a part with no flat face and no
 Frame, A opens with its refusal already said, and no pick makes anything
 (`Expect::RefusesVisibly`, `defaults/hole_pattern`;
-[holes and threads](../modeling/holes-and-threads.md#in-the-gui)).
+[holes and threads](../modeling/holes-and-threads.md#in-the-gui)). While A
+waits, the window lists other parts' patterns (the neighbours' in an
+in-context edit); with one chosen (`AppState::patternCopy`), A's pick skips
+B: it makes a copy of that pattern on the face or Frame
+(`ui::BeginPatternCopy`), its origin where the face was clicked and its
+turn on a viewport handle, or, in context, placed from where the neighbour
+stands, and goes straight to C with the copy as the companion. A face that
+cannot take it (curved, not touching the neighbour) is refused, still
+armed (`pattern/copy_from_a_neighbour_lands_under_it`).
 
 Hole matters as a feature rather than an extruded cut: its tool solid is
 built from primitives, so counterbore and countersink are expressible, and it

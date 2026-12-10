@@ -1337,6 +1337,12 @@ the flattened tree, are alpha-blended, unpickable and outline-free, and the
 context re-solves after each part regeneration so mated ghosts track live.
 Activating any other tab exits; the edits were ordinary part edits with
 ordinary undo. Referencing assembly geometry from the part is not supported.
+What the context offers is copies made once from where the parts stand,
+after which they are the part's own numbers: `derive_occurrence` (a
+[Derived](../modeling/derived.md#verbs) copy of a neighbour, placed where its
+ghost is) and `derive_pattern` (a
+[copy of a neighbour's hole pattern](../modeling/holes-and-threads.md#a-copy-from-another-part)
+on the face that touches it, its origin and turn read off the placement).
 
 ## Fasteners
 
