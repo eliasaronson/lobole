@@ -19,6 +19,7 @@ document places) -- falls back to the screw placed where the generator
 puts it (`add_fastener`), as before, and is recorded in `LOG` with why.
 """
 import os
+import re
 import sys
 
 import numpy as np
@@ -46,25 +47,46 @@ def summary():
     why = {}
     for e in LOG:
         if not e["fit"]:
-            why.setdefault(e["why"], []).append(e["asm"])
+            why.setdefault(e["why"], []).append(e)
     return {"joints": len(LOG), "fitted": len(fitted),
             "mates": sum(e.get("mates", 0) for e in fitted),
             "fallbacks": len(LOG) - len(fitted),
             "fallback_reasons": {k: {"count": len(v),
-                                     "assemblies": sorted(set(v))}
+                                     "assemblies": sorted(set(
+                                         e["asm"] for e in v)),
+                                     "joints": [_where(e) for e in v]}
                                  for k, v in sorted(why.items(),
                                                     key=lambda kv:
                                                     -len(kv[1]))}}
+
+
+def _where(e):
+    """One fallback joint, for the receipt: what it is and where its head
+    bears (the active assembly's frame, mm)."""
+    at = ",".join(f"{v:.1f}" for v in e["head"])
+    s = f"{e.get('label') or e['size']} in {e['asm']} at ({at})"
+    return s + (f": {e['detail']}" if e.get("detail") else "")
 
 
 def plates_mm(summary):
     """The parts and gaps a fit's stack crosses, less its own washers and
     nut: its `summary` ("M6x14 — grip 13.57: Plate 2, Tab 3.97, washer
     1.6, nut 6; the axis carries on ...") summed without those. The grip
-    the generator designs is that, head face to nut face."""
+    the generator designs is that, head face to nut face. A part's name
+    may hold ", " in its brackets ("Radiator fan (San Ace 140, 24 V)
+    4.5"), and a part the joint ends inside reads "Block 12 (of 20)"."""
     body = summary.split(": ", 1)[-1].split(";")[0]
+    items, depth, cur = [], 0, ""
+    for ch in body:
+        depth += {"(": 1, ")": -1}.get(ch, 0)
+        cur += ch
+        if depth == 0 and cur.endswith(", "):
+            items.append(cur[:-2])
+            cur = ""
+    items.append(cur)
     total = 0.0
-    for item in body.split(", "):
+    for item in items:
+        item = re.sub(r" \(of [0-9.]+\)$", "", item.strip())
         name, _, num = item.rpartition(" ")
         if name in ("washer", "nut"):
             continue
@@ -129,19 +151,27 @@ def _active(d):
     return by_id.get(r.get("active_id"))
 
 
-def find_rim(d, asm, head, out, size):
+def find_rim(d, asm, head, out, size, far=False):
     """The rim the head bears on: {feature_id, element, occurrence,
-    inner_path?} or (None, why)."""
+    inner_path?} or (None, why). The rim nearest the head over every leaf
+    there (a P-clip's ear and the tab under it both hold the head's
+    point: the ear's rim is the one at the head). `far`: the rim at the
+    far face of the stack instead (`head` is then that point), on the
+    part the joint ends in -- the one on the head's side of it."""
     head = np.asarray(head, float)
     out = np.asarray(out, float) / np.linalg.norm(out)
     dia = float(size.lstrip("M"))
+    win = (-0.5, 0.5) if far else (-1.5, 0.5)
     for attempt in (0, 1):
         if _SEATS.asm != asm or attempt == 1:
             _SEATS.load(d, asm)
-        unnamed = False
+        found = []
         for lf in _SEATS.leaves:
             if np.any(head < lf["lo"] - 1.0) or np.any(head > lf["hi"] + 1.0):
                 continue
+            if far and max(float((c - head) @ out) for c in
+                           _corners(lf["lo"], lf["hi"])) <= 0.5:
+                continue            # a part wholly past the joint's end
             q = lf["R"].T @ (head - lf["p"])
             ax = lf["R"].T @ out
             r = d.call("query_geometry", part=lf["part"], element_type="edge",
@@ -150,7 +180,6 @@ def find_rim(d, asm, head, out, size):
                        angle_tol_deg=AXIS_TOL_DEG,
                        near_point=[float(v) for v in q],
                        max_distance=0.8 * dia + 1.0, max_results=50)
-            best = None
             for m in r.get("matches", []):
                 v = np.array(m["midpoint"]) - q
                 rad = m.get("radius", 0.0)
@@ -160,28 +189,29 @@ def find_rim(d, asm, head, out, size):
                 # rim nearest the head (a sheet's far rim is deeper)
                 radial = v - along * ax
                 if abs(np.linalg.norm(radial) - rad) > 0.3 or \
-                        not -1.5 <= along <= 0.5 or \
+                        not win[0] <= along <= win[1] or \
                         not 0.5 * dia <= rad <= 0.75 * dia:
                     continue
-                if best is None or abs(along) < abs(best[0]):
-                    best = (along, m)
-            if best is not None:
-                m = best[1]
-                if not m.get("element"):
-                    unnamed = True
-                    continue
-                rim = {"feature_id": m["created_by"],
-                       "element": m["element"], "occurrence": lf["ids"][0]}
-                if len(lf["ids"]) > 1:
-                    rim["inner_path"] = list(lf["ids"][1:])
-                return rim, None
+                found.append((abs(along), lf, m))
+        found.sort(key=lambda f: f[0])
+        unnamed = False
+        for _, lf, m in found:
+            if not m.get("element"):
+                unnamed = True
+                continue
+            rim = {"feature_id": m["created_by"],
+                   "element": m["element"], "occurrence": lf["ids"][0]}
+            if len(lf["ids"]) > 1:
+                rim["inner_path"] = list(lf["ids"][1:])
+            return rim, None
         if unnamed:
             return None, "the rim there has no stable name"
-    return None, "no hole rim at the head"
+    return None, ("no hole rim at the joint's far end" if far
+                  else "no hole rim at the head")
 
 
 def bolt(d, head, out, size, grip, std, nut_std=None, washer_under_nut=False,
-         name=None, fallback=None):
+         name=None, fallback=None, label=None):
     """A bolted joint in the ACTIVE assembly: the head bearing at `head`
     (world, the active assembly's frame), the shank going along -out
     through `grip` mm of parts (0: into a thread or insert, no nut), `nut_std`
@@ -189,9 +219,11 @@ def bolt(d, head, out, size, grip, std, nut_std=None, washer_under_nut=False,
     `washer_under_nut`. Through fit_fastener when the hole is there and the
     fit agrees with the grip; otherwise `fallback()` (the add_fastener
     calls the joint was placed by before), and LOG says why. Returns the
-    fit's answer, or whatever `fallback` returned."""
+    fit's answer, or whatever `fallback` returned. `label` names the
+    joint in the receipt (else `name`, else its size)."""
     asm = _active(d)
-    entry = {"asm": asm, "size": size, "std": std, "grip": float(grip)}
+    entry = {"asm": asm, "size": size, "std": std, "grip": float(grip),
+             "head": [float(v) for v in head], "label": label or name}
     LOG.append(entry)
 
     def fall(why):
@@ -207,17 +239,40 @@ def bolt(d, head, out, size, grip, std, nut_std=None, washer_under_nut=False,
         params["washer_under_nut"] = bool(washer_under_nut)
     if name:
         params["name"] = name
-    try:
-        dry = d.request("fit_fastener", dict(params, dry_run=True))
-    except Exception as e:      # noqa: BLE001 - the app's refusal, recorded
-        msg = str(e)
+    def dry_run():
+        try:
+            return d.request("fit_fastener", dict(params, dry_run=True)), None
+        except Exception as e:  # noqa: BLE001 - the app's refusal, recorded
+            return None, str(e)
+    dry, msg = dry_run()
+    # the axis carries on past the joint (a nut in a fan's open corner, a
+    # wall with the box's far side behind it): end it where the generator
+    # says, at the rim on the far face of the stack (fit_fastener's
+    # `far_end`); what lies between is still the fit's to measure
+    if nut_std and grip > 0.0 and (dry is None or plates_mm(
+            dry["summary"]) > grip + GRIP_TOL_MM):
+        far, _ = find_rim(d, asm, np.asarray(head, float) -
+                          np.asarray(out, float) / np.linalg.norm(out) * grip,
+                          out, size, far=True)
+        if far is not None:
+            params["far_end"] = far
+            dry2, msg2 = dry_run()
+            if dry2 is not None:
+                dry, msg = dry2, None
+            else:
+                del params["far_end"]
+    if dry is None:
+        entry["detail"] = msg[:400]
         return fall("refused: " + msg.split(" (")[0][:160])
     if nut_std and abs(plates_mm(dry["summary"]) - grip) > GRIP_TOL_MM:
+        entry["detail"] = f"designed {grip:.2f}; fit {dry['summary']}"
         return fall("the stack in this document is not the joint's "
                     "(grip measured vs designed)")
     if not nut_std and not dry.get("blind"):
+        entry["detail"] = dry.get("summary", "")
         return fall("a nutless joint whose hole the fit finds open")
     r = d.request("fit_fastener", params)
     entry.update(fit=True, mates=len(r.get("mates") or []),
+                 far_end="far_end" in params,
                  grip_fit=dry["grip_mm"], length=r.get("length_mm"))
     return r

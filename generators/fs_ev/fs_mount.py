@@ -316,8 +316,12 @@ def bolt(d, head, out, size, grip, std="iso4017", nut=True, length=None,
             n = nr["occurrence"]
         return r["occurrence"], n, False
 
+    # the receipt names an unnamed joint by the code that states it
+    fr = sys._getframe(1)
+    where = f"{os.path.basename(fr.f_code.co_filename)}:" \
+        f"{fr.f_code.co_name}:{fr.f_lineno}"
     r = FIT.bolt(d, head, out, size, grip, std, nut_std=nstd, name=name,
-                 fallback=placed)
+                 fallback=placed, label=name or where)
     if isinstance(r, tuple):
         return r
     n = None
@@ -364,10 +368,39 @@ def drill(d, part, holes, name):
             "mode": "cut"}), name)
 
 
+def tap(d, part, holes, size, name):
+    """Tapped holes in `part` (a Hole feature with a TAPPED fit: its tap
+    drill, its thread recorded, so a screw in it engages and fit_fastener
+    ends the joint at its thread), each (centre, axis, from_mm, to_mm) in
+    the part's own frame: drilled from centre + axis*from along +axis to
+    centre + axis*to, threaded the whole way (a thread through a flange,
+    or to a blind hole's floor)."""
+    d.call("set_active_part", part=part)
+    for k, (c, ax, a, b) in enumerate(holes):
+        ax = HW.unit(ax)
+        c = np.asarray(c, float)
+        u = HW.any_x(ax)
+        o = c + ax * a
+        # the hole drills along the sketch plane's -normal
+        sk = ok(d.call("add_feature", feature={
+            "type": "Sketch", "name": f"{name} {k + 1}",
+            "plane": {"origin": [float(v) for v in o],
+                      "normal": [float(v) for v in -ax],
+                      "uAxis": [float(v) for v in u]},
+            "entities": [{"type": "circle", "center": [0.0, 0.0],
+                          "radius": 1.0}]}), name)
+        ok(d.call("add_feature", feature={
+            "type": "Hole", "name": f"{name} {k + 1}", "hole_kind": "simple",
+            "sketch_id": sk["id"], "depth": float(b - a),
+            "thread_depth": float(b - a), "drill_point_deg": 180.0,
+            "fit": {"thread": size, "kind": "tapped"}}), name)
+
+
 def clearance_d(size):
-    """ISO 273 medium clearance hole."""
+    """ISO 273 medium clearance hole (M12 its fine series' 13.0, what the
+    app's clearance table accepts: fs_systems.HOLE)."""
     return {"M4": 4.5, "M5": 5.5, "M6": 6.6, "M8": 9.0, "M10": 11.0,
-            "M12": 13.5}[size]
+            "M12": 13.0}[size]
 
 
 def ring(n, pcd, phase=0.0):
