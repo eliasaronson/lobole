@@ -204,8 +204,8 @@ def build_geometry(d, sx, hub_holes_local):
                                  BELL_FLANGE_U[1] + 0.5,
                                  M.clearance_d("M6")), "bell bolt hole")
     # the disc bolts' threads, blind in the thickened flange from its
-    # outboard face (a Hole cuts the one body it starts in: the flange
-    # ring, not the hub's own flange under it), 7 of its 8 mm
+    # outboard face, 7 of its 8 mm: the floor stays in the ring, short of
+    # the hub's own flange under it
     M.tap(d, hub, [((x, y, 0.0), (0.0, 0.0, -1.0),
                     -(DISC_FLANGE_U[1] + 0.5), -(DISC_FLANGE_U[0] + 1.0))
                    for x, y in dp], "M6", "disc bolt thread (M6)")

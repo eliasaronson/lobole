@@ -249,9 +249,7 @@ def mount_accumulator(d, T, fr):
         for x, y in seg_pts:
             holes_floor.append(M.Tree.world(lf, (x, y, -grip)))
     # the holes first (a bolt is fitted to the hole it finds); the
-    # heat-set inserts drawn as a hole at the screw's diameter (a tapped
-    # Hole from under the holder cut nothing of its bottom cap: the screws
-    # read 1.7 mm3 in it)
+    # heat-set inserts drawn as a hole at the screw's diameter
     for part in (A.PARTS["segment24"], A.PARTS["segment23"]):
         M.drill(d, part, [((x, y, 0.0), (0, 0, 1.0), 5.0, -0.5, 9.0)
                           for x, y in seg_pts], "insert (M5)")
