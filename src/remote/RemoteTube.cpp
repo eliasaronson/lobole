@@ -50,11 +50,12 @@ static constexpr MethodDoc TubeMethods[] = {
      "where the number stands), evaluated now and refused naming the key "
      "when it does not; a number alone unbinds, and a variable change "
      "re-evaluates them. It drives no geometry, so setting it rebuilds "
-     "nothing.",
+     "nothing. Answers the rules as get_tube_rules does (`min_straight` and "
+     "`tail_length` in mm), null once cleared.",
      "clear, former_radii_mm, former_radii_mm_expr, material, max_thinning, "
      "max_thinning_expr, min_straight_mm, min_straight_mm_expr, "
      "tail_length_mm, tail_length_mm_expr",
-     remote::NeedsPart | remote::NotInBatch},
+     remote::NeedsPart | remote::NotInBatch, remote::Returns<TubeRulesSet>()},
     {"get_tube_rules",
      "This part's tube rules (`min_straight` and `tail_length` in mm), with "
      "every derived value RESOLVED (so a caller "
@@ -81,9 +82,7 @@ static constexpr MethodDoc TubeMethods[] = {
      "frame is, which is a beam model's question, and whether a PANEL braces "
      "a bay, which a floor or a firewall does as surely as a diagonal. So an "
      "empty `violations` is not a claim that the frame is stiff.",
-     "part", remote::Deferrable,
-     "violations[]{kind,message,member,bend,actual,required}, "
-     "members_checked, bends_checked, not_checked"},
+     "part", remote::Deferrable, remote::Returns<TubeCheckAnswer>()},
     {"export_members",
      "Write one STEP per tube MEMBER into {dir}, each file named for its "
      "member and holding one product of the same name. That is what a tube "
@@ -93,7 +92,7 @@ static constexpr MethodDoc TubeMethods[] = {
      "`overwrite` (default false) refuses rather than replacing a file that "
      "is already there, because a directory half from one run and half from "
      "another is an order nobody can check.",
-     "dir, overwrite, part", NotInBatch},
+     "dir, overwrite, part", NotInBatch, remote::Returns<TubeMembersExport>()},
     {"export_cut_list",
      "Write the cut list to a CSV {path}: one row per distinct member with "
      "the quantity, the material and size the part declares, the CUT length "
@@ -105,13 +104,16 @@ static constexpr MethodDoc TubeMethods[] = {
      "reporting the sticks and their offcuts. There is no default stock "
      "length: a six-metre stick is a supplier's fact, not something derivable "
      "from the part, so it is asked for rather than guessed.",
-     "kerf_mm, part, path, stock_length_mm", NotInBatch},
+     "kerf_mm, part, path, stock_length_mm", NotInBatch,
+     remote::Returns<TubeCsvExport>()},
     {"export_bend_schedule",
      "Write the bend schedule to a CSV {path}: one row per BEND — member, "
      "bend number, the distance from the last one, the angle, the roll and "
      "the former. That row order is what a bender is programmed from, and it "
-     "is not the cut list's shape, which is why it is a second file.",
-     "part, path", NotInBatch},
+     "is not the cut list's shape, which is why it is a second file. "
+     "Answers {path, rows, members, bends} as export_cut_list does (whose "
+     "sticks' `size` is the tube's designation, OD x wall in mm).",
+     "part, path", NotInBatch, remote::Returns<TubeCsvExport>()},
     {"check_tube",
      "Manufacturability of every tube member in the part, each against ITS "
      "OWN stock: a size nobody rolls (so nobody can order it), a former "
@@ -123,9 +125,7 @@ static constexpr MethodDoc TubeMethods[] = {
      "what this build cannot answer — ovality and springback belong to the "
      "tooling and the machine, which it has no model of — so an empty "
      "`violations` cannot be read as 'all clear' on those.",
-     "part", remote::Deferrable,
-     "violations[]{kind,message,member,bend,actual,required}, "
-     "members_checked, bends_checked, not_checked"},
+     "part", remote::Deferrable, remote::Returns<TubeCheckAnswer>()},
 };
 
 namespace {
@@ -151,6 +151,65 @@ std::vector<tube::Member> MembersOf(const Document& doc) {
       members.push_back(m);
   }
   return members;
+}
+
+// `former_radii_mm` and `former_radii_mm_expr`: [r, ...] and/or
+// [text, ...] -- a text, or "" where the number stands -- each evaluated
+// over the part's variables and refused naming the key when it does not.
+void ReadFormerRadii(const RpcParams& p, const SymbolTable& symbols,
+                     tube::TubeRules& r) {
+  // [r, ...] and/or [text, ...]: a text, or "" where the number stands.
+  const json radii = p.value("former_radii_mm", json(nullptr));
+  const json texts = p.value("former_radii_mm_expr", json(nullptr));
+  if (!radii.is_null() && !radii.is_array())
+    throw std::runtime_error("former_radii_mm is [r, ...] in mm");
+  if (!texts.is_null() &&
+      (!texts.is_array() || (!radii.is_null() && texts.size() != radii.size())))
+    throw std::runtime_error(
+        "former_radii_mm_expr is one text per radius (\"\" where "
+        "former_radii_mm's own number stands)");
+  const size_t n = radii.is_null() ? texts.size() : radii.size();
+  r.formerRadii.assign(n, 0.0);
+  r.formerRadiiExpr.assign(n, std::string{});
+  for (size_t i = 0; i < n; i++) {
+    json one = json::object();
+    if (!radii.is_null())
+      one["r"] = radii[i];
+    if (!texts.is_null() &&
+        !(texts[i].is_string() && texts[i].get<std::string>().empty()))
+      one["r_expr"] = texts[i];
+    if (!one.contains("r") && !one.contains("r_expr"))
+      throw std::runtime_error("former_radii_mm_expr entry " +
+                               std::to_string(i) +
+                               " is \"\" and no former_radii_mm stands "
+                               "there");
+    ExprValue v{0.0};
+    ReadExprParam(one, "r", v);
+    if (v.Bound()) {
+      std::string why;
+      if (!EvaluateSlot(ExprSlot(v, ExprQuantity::Length, ""), symbols, &why))
+        throw std::runtime_error("former_radii_mm_expr '" + v.expr +
+                                 "': " + why);
+    }
+    r.formerRadii[i] = v.value;
+    r.formerRadiiExpr[i] = v.expr;
+  }
+}
+
+// check_frame's and check_tube's answer.
+TubeCheckAnswer CheckAnswerOf(const tube::CheckResult& res) {
+  TubeCheckAnswer out{.violations = {},
+                      .members_checked = res.membersChecked,
+                      .bends_checked = res.bendsChecked,
+                      .not_checked = res.notChecked};
+  for (const tube::Violation& v : res.violations)
+    out.violations.push_back({.kind = v.kind,
+                              .message = v.message,
+                              .member = v.member,
+                              .bend = v.bend,
+                              .actual = v.actual,
+                              .required = v.required});
+  return out;
 }
 
 // A CSV field, quoted only where it has to be — the rule export_bom's writer
@@ -243,7 +302,7 @@ bool HandleTubeRpc(ui::AppState& state, Document* doc, const std::string& m,
     Document& active = *doc;
     if (p.value("clear", false)) {
       active.SetTube(std::nullopt);
-      out = {{"rules", nullptr}};
+      out = remote::Answer(TubeRulesSet{});
       return true;
     }
     // Start from what is already set, so declaring a die set does not
@@ -264,53 +323,17 @@ bool HandleTubeRpc(ui::AppState& state, Document* doc, const std::string& m,
     // now and refused naming the key when it does not; a number alone
     // unbinds.
     const SymbolTable& symbols = active.Symbols();
-    if (p.contains("former_radii_mm") || p.contains("former_radii_mm_expr")) {
-      // [r, ...] and/or [text, ...]: a text, or "" where the number stands.
-      const json radii = p.value("former_radii_mm", json(nullptr));
-      const json texts = p.value("former_radii_mm_expr", json(nullptr));
-      if (!radii.is_null() && !radii.is_array())
-        throw std::runtime_error("former_radii_mm is [r, ...] in mm");
-      if (!texts.is_null() &&
-          (!texts.is_array() ||
-           (!radii.is_null() && texts.size() != radii.size())))
-        throw std::runtime_error(
-            "former_radii_mm_expr is one text per radius (\"\" where "
-            "former_radii_mm's own number stands)");
-      const size_t n = radii.is_null() ? texts.size() : radii.size();
-      r.formerRadii.assign(n, 0.0);
-      r.formerRadiiExpr.assign(n, std::string{});
-      for (size_t i = 0; i < n; i++) {
-        json one = json::object();
-        if (!radii.is_null())
-          one["r"] = radii[i];
-        if (!texts.is_null() &&
-            !(texts[i].is_string() && texts[i].get<std::string>().empty()))
-          one["r_expr"] = texts[i];
-        if (!one.contains("r") && !one.contains("r_expr"))
-          throw std::runtime_error("former_radii_mm_expr entry " +
-                                   std::to_string(i) +
-                                   " is \"\" and no former_radii_mm stands "
-                                   "there");
-        ExprValue v{0.0};
-        ReadExprParam(one, "r", v);
-        if (v.Bound()) {
-          std::string why;
-          if (!EvaluateSlot(ExprSlot(v, ExprQuantity::Length, ""), symbols,
-                            &why))
-            throw std::runtime_error("former_radii_mm_expr '" + v.expr +
-                                     "': " + why);
-        }
-        r.formerRadii[i] = v.value;
-        r.formerRadiiExpr[i] = v.expr;
-      }
-    }
+    if (p.contains("former_radii_mm") || p.contains("former_radii_mm_expr"))
+      ReadFormerRadii(p, symbols, r);
     ExprParam(p, "min_straight_mm", r.minStraight, symbols);
     ExprParam(p, "tail_length_mm", r.tailLength, symbols);
     ExprParam(p, "max_thinning", r.maxThinning, symbols);
     if (const std::string bad = tube::Validate(r); !bad.empty())
       throw std::runtime_error(bad);
     active.SetTube(r);
-    out = {{"rules", Answer(RulesOf(r))}};
+    TubeRulesSet answer;
+    answer.rules = RulesOf(r);
+    out = remote::Answer(answer);
     return true;
   }
 
@@ -412,19 +435,7 @@ bool HandleTubeRpc(ui::AppState& state, Document* doc, const std::string& m,
           "member is a Pipe swept along a Curve3D");
     }
     const tube::CheckResult res = tube::CheckFrame(frame);
-    json violations = json::array();
-    for (const tube::Violation& v : res.violations) {
-      violations.push_back({{"kind", v.kind},
-                            {"message", v.message},
-                            {"member", v.member},
-                            {"bend", v.bend},
-                            {"actual", v.actual},
-                            {"required", v.required}});
-    }
-    out = {{"violations", std::move(violations)},
-           {"members_checked", res.membersChecked},
-           {"bends_checked", res.bendsChecked},
-           {"not_checked", res.notChecked}};
+    out = remote::Answer(CheckAnswerOf(res));
     return true;
   }
 
@@ -437,19 +448,7 @@ bool HandleTubeRpc(ui::AppState& state, Document* doc, const std::string& m,
     }
     const std::vector<tube::Member> members = MembersOf(subject);
     const tube::CheckResult res = tube::Check(members, *subject.Tube());
-    json violations = json::array();
-    for (const tube::Violation& v : res.violations) {
-      violations.push_back({{"kind", v.kind},
-                            {"message", v.message},
-                            {"member", v.member},
-                            {"bend", v.bend},
-                            {"actual", v.actual},
-                            {"required", v.required}});
-    }
-    out = {{"violations", std::move(violations)},
-           {"members_checked", res.membersChecked},
-           {"bends_checked", res.bendsChecked},
-           {"not_checked", res.notChecked}};
+    out = remote::Answer(CheckAnswerOf(res));
     return true;
   }
 
@@ -509,7 +508,7 @@ bool HandleTubeRpc(ui::AppState& state, Document* doc, const std::string& m,
 
     std::error_code ec;
     std::filesystem::create_directories(dir, ec);
-    json files = json::array();
+    TubeMembersExport answer{.dir = dir, .files = {}, .count = 0};
     for (const Planned& one : plan) {
       // The product inside is named after the member too, so the file still
       // says what it is once it has been renamed or opened in another system.
@@ -519,12 +518,12 @@ bool HandleTubeRpc(ui::AppState& state, Document* doc, const std::string& m,
       std::string why;
       if (!CADKernel::Instance().SaveSTEPModel(one.path, model, &why))
         throw std::runtime_error("could not write '" + one.path + "': " + why);
-      files.push_back({{"member", one.body->name},
-                       {"file", one.safe + ".step"},
-                       {"volume_mm3", one.body->shape.Volume()}});
+      answer.files.push_back({.member = one.body->name,
+                              .file = one.safe + ".step",
+                              .volume_mm3 = one.body->shape.Volume()});
     }
-    const int count = static_cast<int>(files.size());
-    out = {{"dir", dir}, {"files", std::move(files)}, {"count", count}};
+    answer.count = static_cast<int>(answer.files.size());
+    out = remote::Answer(answer);
     return true;
   }
 
@@ -541,7 +540,10 @@ bool HandleTubeRpc(ui::AppState& state, Document* doc, const std::string& m,
     const std::string material =
         subject.Tube() ? subject.Tube()->material : std::string{};
     std::string csv;
-    json out_extra = json::object();
+    TubeCsvExport answer{.path = path,
+                         .rows = static_cast<int>(rows.size()),
+                         .members = 0,
+                         .bends = 0};
     if (m == "export_cut_list") {
       // Refused here, before the file is written: unread, it used to be
       // refused as unknown only after the CSV had landed.
@@ -583,7 +585,7 @@ bool HandleTubeRpc(ui::AppState& state, Document* doc, const std::string& m,
         }
         csv += "\n";
         csv += "size,stick,pieces,used_mm,offcut_mm\n";
-        json sticksJson = json::array();
+        auto& sticksOut = answer.sticks.emplace();
         double offcut = 0.0;
         int total = 0;
         for (auto& [size, pieces] : bySize) {
@@ -594,19 +596,18 @@ bool HandleTubeRpc(ui::AppState& state, Document* doc, const std::string& m,
             csv += Field(size) + "," + std::to_string(++n) + "," +
                    std::to_string(s.pieces.size()) + "," + Num(s.used) + "," +
                    Num(s.offcut) + "\n";
-            sticksJson.push_back({{"size", size},
-                                  {"stick", n},
-                                  {"pieces", s.pieces},
-                                  {"used_mm", s.used},
-                                  {"offcut_mm", s.offcut}});
+            sticksOut.push_back({.size = size,
+                                 .stick = n,
+                                 .pieces = s.pieces,
+                                 .used_mm = s.used,
+                                 .offcut_mm = s.offcut});
             offcut += s.offcut;
             total++;
           }
         }
-        out_extra["sticks"] = std::move(sticksJson);
-        out_extra["stock_length_mm"] = stock;
-        out_extra["sticks_needed"] = total;
-        out_extra["offcut_mm"] = offcut;
+        answer.stock_length_mm = stock;
+        answer.sticks_needed = total;
+        answer.offcut_mm = offcut;
       }
     } else {
       csv = "member,bend,distance_mm,angle_deg,roll_deg,former_radius_mm\n";
@@ -626,16 +627,11 @@ bool HandleTubeRpc(ui::AppState& state, Document* doc, const std::string& m,
     file << csv;
     if (!file)
       throw std::runtime_error("failed while writing '" + path + "'");
-    int members = 0, bends = 0;
     for (const tube::MemberRow& r : rows) {
-      members += r.quantity;
-      bends += static_cast<int>(r.bends.size()) * r.quantity;
+      answer.members += r.quantity;
+      answer.bends += static_cast<int>(r.bends.size()) * r.quantity;
     }
-    out = {{"path", path},
-           {"rows", static_cast<int>(rows.size())},
-           {"members", members},
-           {"bends", bends}};
-    out.update(out_extra);
+    out = remote::Answer(answer);
     return true;
   }
 

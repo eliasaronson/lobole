@@ -4,6 +4,7 @@
 #pragma once
 
 #include "remote/RpcResult.h"
+#include "remote/results/CommonResults.h"
 
 // What the tube-rule RPCs answer (src/remote/RemoteTube.cpp,
 // docs/tube/README.md). Result structs and their field lists only:
@@ -46,5 +47,78 @@ struct TubeRulesAnswer {
   std::optional<TubeStocked> stocked;
 };
 LOBOLE_RESULT(TubeRulesAnswer, rules, stocked)
+
+// set_tube_rules: the rules as set, null once cleared, and the expression
+// requirements the dispatcher attaches after it. The rules drive no
+// geometry, so the part is not regenerated.
+struct TubeRulesSet {
+  remote::Nullable<TubeRulesRow> rules;
+  std::optional<std::vector<RequirementChange>> requirements;
+};
+LOBOLE_RESULT(TubeRulesSet, rules, requirements)
+
+// A rule a member breaks: its bend (1-based, 0 = none) and the number
+// required against the actual one (mm, or a fraction of the wall for
+// thinning).
+struct TubeViolation {
+  std::string kind;
+  std::string message;
+  std::string member;
+  int bend;
+  double actual;
+  double required;
+};
+LOBOLE_RESULT(TubeViolation, kind, message, member, bend, actual, required)
+
+// check_frame, check_tube.
+struct TubeCheckAnswer {
+  std::vector<TubeViolation> violations;
+  int members_checked;
+  int bends_checked;
+  std::vector<std::string> not_checked;
+};
+LOBOLE_RESULT(TubeCheckAnswer, violations, members_checked, bends_checked,
+              not_checked)
+
+// One member's STEP file.
+struct TubeMemberFile {
+  std::string member;
+  std::string file;
+  double volume_mm3;
+};
+LOBOLE_RESULT(TubeMemberFile, member, file, volume_mm3)
+
+// export_members.
+struct TubeMembersExport {
+  std::string dir;
+  std::vector<TubeMemberFile> files;
+  int count;
+};
+LOBOLE_RESULT(TubeMembersExport, dir, files, count)
+
+// A stock length and the pieces cut from it, mm.
+struct TubeStick {
+  std::string size;
+  int stick;
+  std::vector<double> pieces;
+  double used_mm;
+  double offcut_mm;
+};
+LOBOLE_RESULT(TubeStick, size, stick, pieces, used_mm, offcut_mm)
+
+// export_cut_list, export_bend_schedule: the CSV written; a cut list given
+// a stock length also the sticks to buy.
+struct TubeCsvExport {
+  std::string path;
+  int rows;
+  int members;
+  int bends;
+  std::optional<std::vector<TubeStick>> sticks;
+  std::optional<double> stock_length_mm;
+  std::optional<int> sticks_needed;
+  std::optional<double> offcut_mm;
+};
+LOBOLE_RESULT(TubeCsvExport, path, rows, members, bends, sticks,
+              stock_length_mm, sticks_needed, offcut_mm)
 
 } // namespace remote
