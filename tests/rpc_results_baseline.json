@@ -1,27 +1,35 @@
 {
- "string_rows": 349,
+ "string_rows": 338,
  "struct_rows": [
+  "add_assertion",
+  "add_requirement",
   "add_route",
   "add_route_type",
   "check_assembly_sequence",
   "check_containment",
+  "check_expect",
   "check_fit",
   "check_fits",
   "check_geometry",
   "check_insertion",
   "check_print",
+  "check_requirements",
   "check_seal",
   "compare_scan",
   "contact_report",
   "contact_status",
   "curve_points",
+  "design_sweep",
+  "design_sweep_result",
   "export_route_cut_list",
   "fit_primitive",
   "get_print_process",
   "grow_faces",
   "insert_route_node",
+  "list_assertions",
   "list_elements",
   "list_print_profiles",
+  "list_requirements",
   "list_route_types",
   "list_routes",
   "list_sections",
@@ -31,14 +39,43 @@
   "print_allowance",
   "read_round",
   "read_thread",
+  "remove_requirement",
   "remove_route",
   "route_report",
   "save_print_profile",
   "set_print_process",
+  "set_requirement",
   "set_route",
   "set_route_wires",
   "set_scan_deviation",
-  "tube_schedule"
+  "tube_schedule",
+  "verify_assertions"
  ],
- "free_fields": []
+ "free_fields": [
+  {
+   "struct": "DesignSweepAnswer",
+   "field": "first_failure",
+   "why": "keyed by the caller's swept variable names (the row grammar has no map type); each value is {below?, above?: {last_ok, failed, why}}"
+  },
+  {
+   "struct": "DesignSweepResult",
+   "field": "first_failure",
+   "why": "keyed by the caller's swept variable names (the row grammar has no map type); each value is {below?, above?: {last_ok, failed, why}}"
+  },
+  {
+   "struct": "RequirementRow",
+   "field": "detail",
+   "why": "evidence whose shape is the measure kind's (about 30 kinds), saved in the project and read back from older files; to type: a variant over the kinds' details"
+  },
+  {
+   "struct": "RequirementRow",
+   "field": "measure",
+   "why": "the measure spec the caller gave add_requirement, stored and answered as given"
+  },
+  {
+   "struct": "SweepPoint",
+   "field": "values",
+   "why": "keyed by the caller's swept variable names (the row grammar has no map type)"
+  }
+ ]
 }

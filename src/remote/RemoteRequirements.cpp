@@ -14,6 +14,7 @@
 #include "remote/InputKeys.h"
 #include "remote/RemoteRouting.h"
 #include "remote/RemoteSources.h"
+#include "remote/results/RequirementsResults.h"
 #include "ui/JointTool.h"   // PrepareActiveAttachment (an attached requirement)
 #include "ui/PartSources.h" // SourcesStamp (a sourced requirement's key)
 #include "ui/SimRunActions.h"
@@ -228,26 +229,15 @@ const MethodDoc RequirementMethods[] = {
      "refused naming the accepted ones; a document, study or occurrence "
      "that does not exist is refused. Units: mm, deg, MPa, g, mm2, mm3 as the "
      "measure reports them; an expression's as its `unit` says.",
-     "bound, measure, name, source", NotInBatch,
-     "id:int, requirement:{bound:object, id:int, measure:object, "
-     "name:string, note?:string, revision:int, source?:string, "
-     "state:string, checked_at?:string, detail?:object, "
-     "evidence_revision?:int, input_hash?:string, limit?:number, "
-     "limit_max?:number, limit_min?:number, unit?:string, "
-     "value?:number}"},
+     "bound, measure, name, source", NotInBatch, Returns<RequirementAdded>()},
     {"set_requirement",
      "Edit a requirement {id, name?, source?, measure?, bound?}. Any edit "
      "bumps its revision and DROPS its evidence: a check of the old "
      "requirement says nothing about the new one, so it reads unchecked "
      "until checked again.",
-     "bound, id, measure, name, source", NotInBatch,
-     "requirement:{bound:object, id:int, measure:object, name:string, "
-     "note?:string, revision:int, source?:string, state:string, "
-     "checked_at?:string, detail?:object, evidence_revision?:int, "
-     "input_hash?:string, limit?:number, limit_max?:number, "
-     "limit_min?:number, unit?:string, value?:number}"},
+     "bound, id, measure, name, source", NotInBatch, Returns<RequirementSet>()},
     {"remove_requirement", "Remove a requirement {id}.", "id", NotInBatch,
-     "removed:int"},
+     Returns<RequirementRemoved>()},
     {"check_expect",
      "Judge the part (or the assembly) as it stands against numbers you "
      "state, without storing anything (docs/scripting/rpc.md#expect): "
@@ -262,25 +252,14 @@ const MethodDoc RequirementMethods[] = {
      "same object as `expect`, judged after its last regeneration.",
      "volume_mm3?:number>=0, mass_g?:number>=0, body_count?:int>=0, "
      "bbox_mm?:number[3], tolerance_pct?:number>=0, part?:string|int",
-     NoFlags,
-     "ok:bool, checks:{quantity:string, expected:number, "
-     "measured:number|null, unit?:string, deviation_pct?:number, "
-     "pass:bool, error?:string}[]"},
+     NoFlags, Returns<ExpectAnswer>()},
     {"list_requirements",
      "Every requirement and where it stands, WITHOUT measuring: state pass | "
      "fail (evidence for the current model and revision) | stale (the model "
      "changed since: the input hash differs) | unresolved (a reference is "
      "gone, or the measure could not be taken; never a pass) | unchecked "
      "(never checked, or edited since). Cheap: hashes, no solves.",
-     "", NoFlags,
-     "all_pass:bool, requirements:{bound:object, id:int, "
-     "measure:object, name:string, note?:string, revision:int, "
-     "source?:string, state:string, checked_at?:string, detail?:object, "
-     "evidence_revision?:int, input_hash?:string, limit?:number, "
-     "unit?:string, value?:number, limit_max?:number, "
-     "limit_min?:number}[], summary:{fail:int, pass:int, stale:int, "
-     "unchecked:int, unresolved:int}, not_converged?:{id:int, "
-     "name:string, reason:string, state:string}[]"},
+     "", NoFlags, Returns<RequirementList>()},
     {"check_requirements",
      "Check the requirements {ids?: some of them, async?, recompute?, "
      "outlive_client?}: measure each through the RPC that computes it and "
@@ -306,17 +285,7 @@ const MethodDoc RequirementMethods[] = {
      "detail. A study requirement whose study was never run is `unchecked`: "
      "not met.",
      "async, ids, outlive_client, recompute", NotInBatch,
-     "all_pass?:bool, checked?:int, receipt?:{claims:object[], "
-     "schema:string, standing:string, summary:string}, "
-     "requirements:{bound:object, checked_at?:string, detail?:object, "
-     "evidence_revision?:int, id:int, input_hash?:string, "
-     "limit?:number, measure:object, name:string, revision:int, "
-     "source?:string, state:string, unit?:string, value?:number, "
-     "limit_max?:number, limit_min?:number, note?:string}[], "
-     "reused?:int, summary:{fail:int, pass:int, stale:int, "
-     "unchecked:int, unresolved:int}, not_converged?:{id:int, "
-     "name:string, reason:string, state:string}[], checking?:int, job?:int, "
-     "kind?:string, started?:bool"},
+     Returns<RequirementsCheck>()},
     {"design_sweep",
      "Regenerate the model over ranges of its variables, on copies, and say "
      "where it stops building or meeting its requirements "
@@ -375,22 +344,13 @@ const MethodDoc RequirementMethods[] = {
      "design_sweep_result.",
      "async, corners, documents, from_requirements, max_points, "
      "outlive_client, refine, samples, study_budget_s, variables",
-     NotInBatch,
-     "base?:object, cancelled?:bool, cap:int, first_failure?:object, "
-     "job:int, kind?:string, not_swept?:object[], planned:int, "
-     "points?:object[], seconds?:number, started?:bool, "
-     "estimate_s?:number, studies?:object, study_budget_s?:number, "
-     "study_requirements?:object[], variables:object[]"},
+     NotInBatch, Returns<DesignSweepAnswer>()},
     {"design_sweep_result",
      "A design sweep's answer {job?: the sweep's job, else the last one}: "
      "what design_sweep answers once it has run (cancelled: true with the "
      "points done when it was stopped), or {running: true, fraction, "
      "label} while it runs. Refused naming the sweeps there are.",
-     "job", Deferrable,
-     "base?:object, cancelled?:bool, cap?:int, first_failure?:object, "
-     "fraction?:number, job:int, label?:string, not_swept?:object[], "
-     "planned?:int, points?:object[], running?:bool, seconds?:number, "
-     "studies?:object, variables?:object[]"},
+     "job", Deferrable, Returns<DesignSweepResult>()},
     // The declared clearances (v97) are clearance requirements now
     // (docs/requirements/README.md#clearance-assertions). These four keep
     // their words for the scripts that use them.
@@ -399,14 +359,11 @@ const MethodDoc RequirementMethods[] = {
      "occurrence ids, min_mm, mode?: mesh|exact, why?}. It is a REQUIREMENT "
      "(measure clearance, bound at_least min_mm, source why) on the active "
      "assembly; list_requirements shows it with every other one.",
-     "a, b, min_mm, mode, name, why", NotInBatch, "id:int, name:string"},
+     "a, b, min_mm, mode, name, why", NotInBatch, Returns<AssertionAdded>()},
     {"list_assertions",
      "The active assembly's clearance requirements and where each stands, "
      "WITHOUT re-checking: holds | violated | unverifiable | stale | never.",
-     "", NoFlags,
-     "assertions:{a:int, b:int, id:int, min_mm:number, mode:string, "
-     "name:string, note?:string, standing:string, why:string, "
-     "last_verdict?:string, measured_mm?:number}[]"},
+     "", NoFlags, Returns<AssertionList>()},
     {"remove_assertion", "Remove a declared clearance (a requirement) {id}.",
      "id", NotInBatch},
     {"verify_assertions",
@@ -414,12 +371,7 @@ const MethodDoc RequirementMethods[] = {
      "that one} and record the evidence. Returns a receipt: one whose "
      "occurrence no longer resolves is UNVERIFIABLE, never a pass. In mesh "
      "mode the tessellation tolerance is SUBTRACTED from the measured gap.",
-     "id", NotInBatch,
-     "assertions:{a:int, b:int, id:int, last_verdict:string, "
-     "measured_mm?:number, min_mm:number, mode:string, name:string, "
-     "standing:string, why:string, note?:string}[], "
-     "receipt:{claims:object[], schema:string, standing:string, "
-     "summary:string}"},
+     "id", NotInBatch, Returns<AssertionsVerified>()},
 };
 
 // ---- Documents --------------------------------------------------------------
@@ -948,46 +900,69 @@ std::string NoteFor(const req::Requirement& r, const std::string& st,
   return "";
 }
 
+// A bound as stated, as req::BoundToJson writes it: a side is its number or
+// its expression's text.
+RequirementBound BoundOf(const req::Bound& b) {
+  RequirementBound out;
+  out.kind = b.kind;
+  const auto side =
+      [](const ExprValue& v) -> std::variant<double, std::string> {
+    if (v.expr.empty())
+      return static_cast<double>(v);
+    return v.expr;
+  };
+  if (b.kind == "at_most" || b.kind == "at_least") {
+    out.value = side(b.value);
+  } else if (b.kind == "within") {
+    out.min = side(b.min);
+    out.max = side(b.max);
+  }
+  return out;
+}
+
 // `checking`: the row's state while its input hash is not taken yet (the
 // panel's digests off the frame); null, the state it has.
-json Row(ui::AppState& state, const req::Requirement& r,
-         const char* checking = nullptr) {
+RequirementRow RowOf(ui::AppState& state, const req::Requirement& r,
+                     const char* checking = nullptr) {
   std::string why;
   const uint64_t hash = checking ? 0 : CurrentHash(state, r, why);
   const std::string st = checking ? checking : req::StateOf(r, why, hash);
-  json j{{"id", r.id},
-         {"name", r.name},
-         {"revision", r.revision},
-         {"state", st},
-         {"measure", r.measure},
-         {"bound", req::BoundToJson(r.bound)}};
+  RequirementRow row;
+  row.id = r.id;
+  row.name = r.name;
+  row.revision = r.revision;
+  row.state = st;
+  row.measure.value = r.measure;
+  row.bound = BoundOf(r.bound);
   if (!r.source.empty())
-    j["source"] = r.source;
+    row.source = r.source;
   const std::string note = NoteFor(r, st, why);
   if (!note.empty())
-    j["note"] = note;
+    row.note = note;
   const req::Evidence& e = r.evidence;
   if (e.taken) {
-    if (e.value)
-      j["value"] = *e.value;
+    row.value = e.value;
     if (!e.unit.empty())
-      j["unit"] = e.unit;
-    if (e.limit)
-      j["limit"] = *e.limit;
-    if (e.limitMin)
-      j["limit_min"] = *e.limitMin;
-    if (e.limitMax)
-      j["limit_max"] = *e.limitMax;
+      row.unit = e.unit;
+    row.limit = e.limit;
+    row.limit_min = e.limitMin;
+    row.limit_max = e.limitMax;
     if (!e.detail.is_null() && !e.detail.empty())
-      j["detail"] = e.detail;
+      row.detail = FreeObject{e.detail};
     if (!e.checkedAt.empty())
-      j["checked_at"] = e.checkedAt;
-    j["input_hash"] = inputhash::Hex(e.inputHash);
-    j["evidence_revision"] = e.revision;
+      row.checked_at = e.checkedAt;
+    row.input_hash = inputhash::Hex(e.inputHash);
+    row.evidence_revision = e.revision;
   }
-  return j;
+  return row;
 }
 
+json Row(ui::AppState& state, const req::Requirement& r,
+         const char* checking = nullptr) {
+  return Answer(RowOf(state, r, checking));
+}
+
+// The panel's: a row may read "checking" while its digests are taken.
 json Summary(const json& rows) {
   json s{{"pass", 0},
          {"fail", 0},
@@ -1001,35 +976,65 @@ json Summary(const json& rows) {
   return s;
 }
 
+RequirementsSummary SummaryOf(const std::vector<RequirementRow>& rows) {
+  RequirementsSummary s{0, 0, 0, 0, 0};
+  for (const RequirementRow& r : rows) {
+    if (r.state == "pass")
+      s.pass++;
+    else if (r.state == "fail")
+      s.fail++;
+    else if (r.state == "stale")
+      s.stale++;
+    else if (r.state == "unresolved")
+      s.unresolved++;
+    else if (r.state == "unchecked")
+      s.unchecked++;
+  }
+  return s;
+}
+
 json RefreshExpressions(ui::AppState& state); // below, beside CheckOne
 
-json RowsJson(ui::AppState& state, const std::vector<uint64_t>* only) {
+RequirementList RowsOf(ui::AppState& state, const std::vector<uint64_t>* only) {
   // An expression requirement is measured wherever its values moved: a row
   // read here is never stale for want of a Check.
   RefreshExpressions(state);
-  json rows = json::array();
+  RequirementList out;
   for (const req::Requirement& r : state.requirements)
     if (!only || std::find(only->begin(), only->end(), r.id) != only->end())
-      rows.push_back(Row(state, r));
-  json out{{"requirements", rows}, {"summary", Summary(rows)}};
+      out.requirements.push_back(RowOf(state, r));
+  out.summary = SummaryOf(out.requirements);
   // Requirements judged on a study peak that has not settled, under their
   // own heading (docs/simulation/README.md#a-peak-that-has-settled): a
   // green row that rests on one is not hidden among the settled.
-  json unsettled = json::array();
-  for (const json& r : rows) {
-    const std::string why = req::NotConvergedText(r);
-    if (!why.empty())
-      unsettled.push_back({{"id", r.at("id")},
-                           {"name", r.at("name")},
-                           {"state", r.at("state")},
-                           {"reason", r.at("detail").at("not_converged")}});
+  std::vector<RequirementUnsettled> unsettled;
+  for (const RequirementRow& r : out.requirements) {
+    if (req::NotConvergedText(Answer(r)).empty())
+      continue;
+    unsettled.push_back({r.id, r.name,
+                         r.detail->value.at("not_converged").get<std::string>(),
+                         r.state});
   }
   if (!unsettled.empty())
-    out["not_converged"] = std::move(unsettled);
-  bool all = !rows.empty();
-  for (const json& r : rows)
-    all = all && r.at("state") == "pass";
-  out["all_pass"] = all;
+    out.not_converged = std::move(unsettled);
+  bool all = !out.requirements.empty();
+  for (const RequirementRow& r : out.requirements)
+    all = all && r.state == "pass";
+  out.all_pass = all;
+  return out;
+}
+
+json RowsJson(ui::AppState& state, const std::vector<uint64_t>* only) {
+  return Answer(RowsOf(state, only));
+}
+
+// check_requirements' answer from the rows.
+RequirementsCheck CheckOf(RequirementList list) {
+  RequirementsCheck out;
+  out.all_pass = list.all_pass;
+  out.requirements = std::move(list.requirements);
+  out.summary = list.summary;
+  out.not_converged = std::move(list.not_converged);
   return out;
 }
 
@@ -3473,8 +3478,8 @@ std::string EvidenceState(const req::Requirement& r) {
 // never waits for a Check. Answers the rows whose state that changed, in
 // the shape a mutating call answers them: {id, name, state, value?, unit?,
 // bound, limit?, note?, finding?}.
-json RefreshExpressions(ui::AppState& state) {
-  json changed = json::array();
+std::vector<RequirementChange> ChangedExpressions(ui::AppState& state) {
+  std::vector<RequirementChange> changed;
   for (req::Requirement& r : state.requirements) {
     if (r.Kind() != "expression")
       continue;
@@ -3488,23 +3493,29 @@ json RefreshExpressions(ui::AppState& state) {
     CheckOne(state, r, Ctx{});
     if (EvidenceState(r) == before)
       continue;
-    const json row = Row(state, r);
-    json out{{"id", r.id},
-             {"name", r.name},
-             {"state", row.at("state")},
-             {"bound", row.at("bound")}};
-    for (const char* k :
-         {"value", "unit", "limit", "limit_min", "limit_max", "note"})
-      if (row.contains(k))
-        out[k] = row.at(k);
+    const RequirementRow row = RowOf(state, r);
+    RequirementChange& out = changed.emplace_back();
+    out.id = r.id;
+    out.name = r.name;
+    out.state = row.state;
+    out.bound = row.bound;
+    out.value = row.value;
+    out.unit = row.unit;
+    out.limit = row.limit;
+    out.limit_min = row.limit_min;
+    out.limit_max = row.limit_max;
+    out.note = row.note;
     std::string finding;
-    for (const std::string& line : req::FindingLines(row))
+    for (const std::string& line : req::FindingLines(Answer(row)))
       finding += (finding.empty() ? "" : "; ") + line;
     if (!finding.empty())
-      out["finding"] = finding;
-    changed.push_back(std::move(out));
+      out.finding = finding;
   }
   return changed;
+}
+
+json RefreshExpressions(ui::AppState& state) {
+  return json(ChangedExpressions(state));
 }
 
 bool Current(ui::AppState& state, const req::Requirement& r) {
@@ -3514,25 +3525,23 @@ bool Current(ui::AppState& state, const req::Requirement& r) {
   return st == "pass" || st == "fail";
 }
 
-receipt::Receipt ReceiptFor(const json& rows) {
+receipt::Receipt ReceiptFor(const std::vector<RequirementRow>& rows) {
   receipt::Receipt rec;
-  for (const json& row : rows) {
-    const std::string st = row.at("state").get<std::string>();
+  for (const RequirementRow& row : rows) {
+    const std::string& st = row.state;
     const receipt::Oracle oracle{
         "designer/requirement/" +
-            row.at("measure").value("kind", std::string()),
+            row.measure.value.value("kind", std::string()),
         "1"};
-    const std::string name = row.at("name").get<std::string>();
     if (st == "pass" || st == "fail") {
-      receipt::Claim c(name, oracle,
+      receipt::Claim c(row.name, oracle,
                        st == "pass" ? receipt::Verdict::Pass
                                     : receipt::Verdict::Fail);
-      if (row.contains("value"))
-        c.value = row.at("value").get<double>();
-      c.unit = row.value("unit", std::string());
+      c.value = row.value;
+      c.unit = row.unit.value_or(std::string());
       rec.Add(std::move(c));
     } else {
-      rec.Unverifiable(name, oracle, st + ": " + row.value("note", st));
+      rec.Unverifiable(row.name, oracle, st + ": " + row.note.value_or(st));
     }
   }
   return rec;
@@ -3829,11 +3838,11 @@ public:
                                    : " (" + f->cancelReason + ")") +
           (f->error.empty() ? std::string() : ": " + f->error) +
           "; what it measured before is kept (list_requirements)");
-    json out = RowsJson(state, &m_ids);
-    out["checked"] = m_run->checked;
-    out["reused"] = m_ids.size() - std::min(m_ids.size(), m_run->checked);
-    AttachReceipt(out, ReceiptFor(out.at("requirements")));
-    answer = std::move(out);
+    RequirementsCheck out = CheckOf(RowsOf(state, &m_ids));
+    out.checked = m_run->checked;
+    out.reused = m_ids.size() - std::min(m_ids.size(), m_run->checked);
+    out.receipt = ReceiptOf(ReceiptFor(out.requirements));
+    answer = Answer(out);
     return Next::Answer;
   }
 
@@ -3867,7 +3876,14 @@ bool IsAssertionOf(const req::Requirement& r, uint64_t asmId) {
          r.bound.value.expr.empty();
 }
 
-json AssertionRow(ui::AppState& state, const req::Requirement& r) {
+// An occurrence as the measure names it: an id, or an id chain.
+std::variant<uint64_t, std::string> OccurrenceOf(const json& v) {
+  if (v.is_string())
+    return v.get<std::string>();
+  return v.get<uint64_t>();
+}
+
+AssertionRow AssertionRowOf(ui::AppState& state, const req::Requirement& r) {
   std::string why;
   const uint64_t hash = CurrentHash(state, r, why);
   const std::string st = req::StateOf(r, why, hash);
@@ -3876,25 +3892,25 @@ json AssertionRow(ui::AppState& state, const req::Requirement& r) {
                                : st == "unresolved" ? "unverifiable"
                                : st == "stale"      ? "stale"
                                                     : "never";
-  json j{{"id", r.id},
-         {"name", r.name},
-         {"a", r.measure.at("a")},
-         {"b", r.measure.at("b")},
-         {"min_mm", r.bound.value},
-         {"mode", r.measure.value("mode", std::string("mesh"))},
-         {"standing", standing}};
+  AssertionRow j;
+  j.id = r.id;
+  j.name = r.name;
+  j.a = OccurrenceOf(r.measure.at("a"));
+  j.b = OccurrenceOf(r.measure.at("b"));
+  j.min_mm = r.bound.value;
+  j.mode = r.measure.value("mode", std::string("mesh"));
+  j.standing = standing;
   if (!r.source.empty())
-    j["why"] = r.source;
+    j.why = r.source;
   if (r.evidence.taken && r.evidence.revision == r.revision) {
-    if (r.evidence.value)
-      j["measured_mm"] = *r.evidence.value;
-    j["last_verdict"] = !r.evidence.error.empty() ? "unverifiable"
-                        : r.evidence.pass         ? "holds"
-                                                  : "violated";
+    j.measured_mm = r.evidence.value;
+    j.last_verdict = !r.evidence.error.empty() ? "unverifiable"
+                     : r.evidence.pass         ? "holds"
+                                               : "violated";
   }
   const std::string note = NoteFor(r, st, why);
   if (!note.empty() && standing != "holds" && standing != "violated")
-    j["note"] = note;
+    j.note = note;
   return j;
 }
 
@@ -3916,7 +3932,7 @@ void RefuseDocumentByName(const ui::AppState& state, const json& measure) {
           " (a name repoints silently on a rename)");
 }
 
-json AddRequirement(ui::AppState& state, req::Requirement r) {
+RequirementRow AddRequirement(ui::AppState& state, req::Requirement r) {
   RefuseDocumentByName(state, r.measure);
   req::Validate(r.measure, r.bound);
   RefuseUnresolvable(state, r);
@@ -3926,7 +3942,7 @@ json AddRequirement(ui::AppState& state, req::Requirement r) {
   state.requirements.push_back(std::move(r));
   MarkRequirementsEdited(state);
   RefreshExpressions(state); // an expression is measured as it is stated
-  return Row(state, state.requirements.back());
+  return RowOf(state, state.requirements.back());
 }
 
 // ---- The design sweep (docs/requirements/README.md#design-sweep) ----------
@@ -3944,16 +3960,22 @@ struct SweepPlan {
   // and the budget the caller stated for solving them.
   std::vector<sweep::StudyMeasure> studies;
   double studyBudgetS = 0.0;
-  json studyRows = json::array();
+  std::vector<SweepStudyRequirement> studyRows;
   double estimateS = 0.0; // the last solve times the points, where known
-  json notSwept = json::array();
+  std::vector<SweepNotSwept> notSwept;
   size_t planned = 0, cap = sweep::kDefaultMaxPoints;
-  json variables = json::array(); // as resolved, for the answer
+  std::vector<SweepVariable> variables; // as resolved, for the answer
+};
+
+// A finished sweep: its answer, or why it failed.
+struct KeptSweepAnswer {
+  std::optional<DesignSweepAnswer> answer;
+  std::string error;
 };
 
 // The sweeps kept in memory: their answers by job, newest last.
 struct SweepStore {
-  std::deque<std::pair<uint64_t, json>> answers;
+  std::deque<std::pair<uint64_t, KeptSweepAnswer>> answers;
   uint64_t last = 0;
 };
 SweepStore& Sweeps() {
@@ -3967,7 +3989,7 @@ std::shared_ptr<sweep::StudyCache> SweepStudyCache() {
   return cache;
 }
 
-void KeepSweep(uint64_t job, json answer) {
+void KeepSweep(uint64_t job, KeptSweepAnswer answer) {
   SweepStore& s = Sweeps();
   s.answers.emplace_back(job, std::move(answer));
   while (s.answers.size() > 8)
@@ -4485,13 +4507,10 @@ SweepPlan PlanSweep(ui::AppState& state, const RpcParams& p) {
           copy->DropStudyResults(id);
         sm.sim = std::move(copy);
         plan.studies.push_back(std::move(sm));
-        json row{{"id", r.id},
-                 {"name", r.name},
-                 {"study", sid},
-                 {"study_name", st->name}};
+        SweepStudyRequirement row{r.id, r.name, sid, st->name, std::nullopt};
         if (const fem::StudyRuntime* rt = sim->StudyResults(sid);
             rt && rt->solveSeconds > 0.0)
-          row["last_solve_s"] = rt->solveSeconds;
+          row.last_solve_s = rt->solveSeconds;
         plan.studyRows.push_back(std::move(row));
         continue;
       }
@@ -4511,8 +4530,7 @@ SweepPlan PlanSweep(ui::AppState& state, const RpcParams& p) {
     if (why.empty())
       plan.measured.push_back(r);
     else
-      plan.notSwept.push_back(
-          {{"id", r.id}, {"name", r.name}, {"kind", kind}, {"why", why}});
+      plan.notSwept.push_back({r.id, r.name, kind, why});
   }
 
   plan.planned = sweep::PlannedCount(plan.spec);
@@ -4521,10 +4539,9 @@ SweepPlan PlanSweep(ui::AppState& state, const RpcParams& p) {
   if (!plan.studies.empty()) {
     double perPoint = 0.0;
     std::string names;
-    for (const json& row : plan.studyRows) {
-      perPoint += row.value("last_solve_s", 0.0);
-      names += (names.empty() ? "'" : ", '") +
-               row.at("study_name").get<std::string>() + "'";
+    for (const SweepStudyRequirement& row : plan.studyRows) {
+      perPoint += row.last_solve_s.value_or(0.0);
+      names += (names.empty() ? "'" : ", '") + row.study_name + "'";
     }
     plan.estimateS = perPoint * static_cast<double>(plan.planned + 1);
     if (!studyBudget)
@@ -4552,26 +4569,27 @@ SweepPlan PlanSweep(ui::AppState& state, const RpcParams& p) {
         "); fewer samples or variables, no corners, less refine, or a "
         "higher max_points");
   for (const sweep::Variable& v : plan.spec.variables) {
-    json j{{"name", v.name},
-           {"min", v.min},
-           {"max", v.max},
-           {"value", v.value},
-           {"scope", v.part == 0 ? json("project") : json(v.part)}};
+    SweepVariable j{v.name, v.min, v.max, v.value, std::string("project")};
+    if (v.part != 0)
+      j.scope = v.part;
     plan.variables.push_back(std::move(j));
   }
   return plan;
 }
 
-json PlanJson(const SweepPlan& plan) {
-  json out{{"planned", plan.planned},
-           {"cap", plan.cap},
-           {"variables", plan.variables},
-           {"not_swept", plan.notSwept}};
+// design_sweep's answer before it runs: the plan.
+DesignSweepAnswer PlanAnswer(const SweepPlan& plan) {
+  DesignSweepAnswer out;
+  out.planned = plan.planned;
+  out.cap = plan.cap;
+  out.variables = plan.variables;
+  out.not_swept = plan.notSwept;
+  out.job = 0;
   if (!plan.studies.empty()) {
-    out["study_requirements"] = plan.studyRows;
-    out["study_budget_s"] = plan.studyBudgetS;
+    out.study_requirements = plan.studyRows;
+    out.study_budget_s = plan.studyBudgetS;
     if (plan.estimateS > 0.0)
-      out["estimate_s"] = plan.estimateS;
+      out.estimate_s = plan.estimateS;
   }
   return out;
 }
@@ -4624,19 +4642,133 @@ std::filesystem::path SweepDir() {
                      counter.fetch_add(1));
 }
 
-json AnswerOf(const SweepPlan& plan, json run, double seconds, uint64_t job) {
-  if (!plan.studies.empty() && run.contains("studies")) {
-    run["studies"]["requirements"] = plan.studyRows;
-    if (plan.estimateS > 0.0)
-      run["studies"]["estimate_s"] = plan.estimateS;
+// What sweep::Run answers, read into its structs (core/DesignSweep.cpp
+// Record, MeasureOn, Run).
+template <class T> std::optional<T> OptionalOf(const json& j, const char* key) {
+  if (!j.contains(key))
+    return std::nullopt;
+  return j.at(key).get<T>();
+}
+
+remote::Nullable<double> NullableNumber(const json& v) {
+  remote::Nullable<double> out;
+  if (!v.is_null())
+    out = v.get<double>();
+  return out;
+}
+
+SweepPart SweepPartOf(const json& p) {
+  SweepPart out;
+  out.document = p.at("document").get<uint64_t>();
+  out.name = p.at("name").get<std::string>();
+  out.regen = p.at("regen").get<std::string>();
+  if (p.contains("broken")) {
+    std::vector<SweepBroken>& broken = out.broken.emplace();
+    for (const json& b : p.at("broken"))
+      broken.push_back({b.at("feature_id").get<uint64_t>(),
+                        b.at("name").get<std::string>(),
+                        b.at("error").get<std::string>()});
   }
-  run["planned"] = plan.planned;
-  run["cap"] = plan.cap;
-  run["variables"] = plan.variables;
-  run["not_swept"] = plan.notSwept;
-  run["seconds"] = seconds;
-  run["job"] = job;
-  return run;
+  if (p.contains("sketches")) {
+    std::vector<SweepSketch>& sketches = out.sketches.emplace();
+    for (const json& k : p.at("sketches"))
+      sketches.push_back({k.at("feature_id").get<uint64_t>(),
+                          k.at("name").get<std::string>(),
+                          k.at("ok").get<bool>(),
+                          k.at("dof").get<int>(), // checked: the sweep's
+                          k.at("conflicting").get<std::vector<size_t>>(),
+                          OptionalOf<std::string>(k, "why")});
+  }
+  out.volume_mm3 = NullableNumber(p.at("volume_mm3"));
+  out.mass_g = NullableNumber(p.at("mass_g"));
+  out.mass_note = OptionalOf<std::string>(p, "mass_note");
+  return out;
+}
+
+SweepReading SweepReadingOf(const json& r) {
+  SweepReading out;
+  out.id = r.at("id").get<uint64_t>();
+  out.name = r.at("name").get<std::string>();
+  out.state = r.at("state").get<std::string>();
+  out.value = OptionalOf<double>(r, "value");
+  out.unit = OptionalOf<std::string>(r, "unit");
+  out.note = OptionalOf<std::string>(r, "note");
+  out.input_hash = OptionalOf<std::string>(r, "input_hash");
+  out.reused = OptionalOf<bool>(r, "reused");
+  out.solve_s = OptionalOf<double>(r, "solve_s");
+  return out;
+}
+
+SweepPoint SweepPointOf(const json& p) {
+  SweepPoint out;
+  for (const json& part : p.at("parts"))
+    out.parts.push_back(SweepPartOf(part));
+  for (const json& r : p.at("requirements"))
+    out.requirements.push_back(SweepReadingOf(r));
+  out.ok = p.at("ok").get<bool>();
+  out.why = OptionalOf<std::vector<std::string>>(p, "why");
+  out.values.value = p.at("values");
+  return out;
+}
+
+DesignSweepAnswer AnswerOf(const SweepPlan& plan, const json& run,
+                           double seconds, uint64_t job) {
+  DesignSweepAnswer out;
+  std::vector<SweepPoint>& points = out.points.emplace();
+  for (const json& p : run.at("points"))
+    points.push_back(SweepPointOf(p));
+  remote::Nullable<SweepPoint> base;
+  if (!run.at("base").is_null())
+    base = SweepPointOf(run.at("base"));
+  out.base = std::move(base);
+  out.first_failure = FreeObject{run.at("first_failure")};
+  out.cancelled = run.at("cancelled").get<bool>();
+  if (run.contains("studies")) {
+    const json& st = run.at("studies");
+    SweepStudies studies{st.at("solved").get<size_t>(),
+                         st.at("reused").get<size_t>(),
+                         st.at("solve_seconds").get<double>(),
+                         st.at("budget_s").get<double>(),
+                         st.at("budget_spent").get<bool>(),
+                         {},
+                         std::nullopt};
+    if (!plan.studies.empty()) {
+      studies.requirements = plan.studyRows;
+      if (plan.estimateS > 0.0)
+        studies.estimate_s = plan.estimateS;
+    }
+    out.studies = std::move(studies);
+  }
+  out.planned = plan.planned;
+  out.cap = plan.cap;
+  out.variables = plan.variables;
+  out.not_swept = plan.notSwept;
+  out.seconds = seconds;
+  out.job = job;
+  return out;
+}
+
+// A synchronous sweep not parked (a caller in-process, a test): run here,
+// on copies all the same, and kept as job 0.
+DesignSweepAnswer RunSweepHere(ui::AppState& state, const SweepPlan& plan) {
+  const auto started = std::chrono::steady_clock::now();
+  const std::filesystem::path dir = SweepDir();
+  struct Cleanup {
+    std::filesystem::path dir;
+    ~Cleanup() {
+      std::error_code ec;
+      std::filesystem::remove_all(dir, ec);
+    }
+  } cleanup{dir};
+  const sweep::Inputs in = SweepInputs(state, plan, dir);
+  sweep::Progress progress;
+  const json run = sweep::Run(in, progress);
+  const double seconds =
+      std::chrono::duration<double>(std::chrono::steady_clock::now() - started)
+          .count();
+  DesignSweepAnswer out = AnswerOf(plan, run, seconds, 0);
+  KeepSweep(0, KeptSweepAnswer{out, {}});
+  return out;
 }
 
 // A sweep on its job: the walk on a thread of its own, polled from the
@@ -4696,10 +4828,11 @@ uint64_t StartSweep(ui::AppState& state, SweepPlan plan, uint64_t owner) {
                                .count();
     if (!run->error.empty()) {
       raw->error = run->error;
-      KeepSweep(raw->id, json{{"job", raw->id}, {"error", run->error}});
+      KeepSweep(raw->id, KeptSweepAnswer{std::nullopt, run->error});
     } else {
       KeepSweep(raw->id,
-                AnswerOf(run->plan, std::move(run->answer), seconds, raw->id));
+                KeptSweepAnswer{
+                    AnswerOf(run->plan, run->answer, seconds, raw->id), {}});
     }
     return true;
   };
@@ -4718,7 +4851,7 @@ uint64_t StartSweep(ui::AppState& state, SweepPlan plan, uint64_t owner) {
   return id;
 }
 
-const json* KeptSweep(uint64_t job) {
+const KeptSweepAnswer* KeptSweep(uint64_t job) {
   for (const auto& [id, answer] : Sweeps().answers)
     if (id == job)
       return &answer;
@@ -4727,15 +4860,32 @@ const json* KeptSweep(uint64_t job) {
 
 // A finished sweep's answer as design_sweep answers it: its refusal thrown
 // when it failed.
-json SweepAnswer(uint64_t job) {
-  const json* a = KeptSweep(job);
+DesignSweepAnswer SweepAnswer(uint64_t job) {
+  const KeptSweepAnswer* a = KeptSweep(job);
   if (a == nullptr)
     throw std::runtime_error("design sweep " + std::to_string(job) +
                              " has no answer kept");
-  if (a->contains("error"))
+  if (!a->answer)
     throw std::runtime_error("the design sweep (job " + std::to_string(job) +
-                             ") failed: " + a->at("error").get<std::string>());
-  return *a;
+                             ") failed: " + a->error);
+  return *a->answer;
+}
+
+// design_sweep_result's answer for a finished sweep.
+DesignSweepResult SweepResultOf(const DesignSweepAnswer& a) {
+  DesignSweepResult out;
+  out.base = a.base;
+  out.cancelled = a.cancelled;
+  out.cap = a.cap;
+  out.first_failure = a.first_failure;
+  out.job = a.job;
+  out.not_swept = a.not_swept;
+  out.planned = a.planned;
+  out.points = a.points;
+  out.seconds = a.seconds;
+  out.studies = a.studies;
+  out.variables = a.variables;
+  return out;
 }
 
 // A synchronous design_sweep, parked on its job: answered with the sweep
@@ -4751,7 +4901,7 @@ public:
                           "async", "outlive_client", "study_budget_s"})
       if (p.contains(k))
         (void)p.at(k);
-    answer = SweepAnswer(m_job);
+    answer = Answer(SweepAnswer(m_job));
     return Next::Answer;
   }
 
@@ -4760,7 +4910,7 @@ private:
 };
 
 json EnginePlan(ui::AppState& state, const json& params) {
-  return PlanJson(PlanSweep(state, RpcParams{params}));
+  return Answer(PlanAnswer(PlanSweep(state, RpcParams{params})));
 }
 
 uint64_t EngineStart(ui::AppState& state, const json& params) {
@@ -4769,8 +4919,12 @@ uint64_t EngineStart(ui::AppState& state, const json& params) {
 }
 
 json EngineResult(ui::AppState&, uint64_t job) {
-  const json* a = KeptSweep(job);
-  return a ? *a : json();
+  const KeptSweepAnswer* a = KeptSweep(job);
+  if (a == nullptr)
+    return json();
+  if (!a->answer)
+    return json{{"job", job}, {"error", a->error}};
+  return Answer(*a->answer);
 }
 
 void EngineRefresh(ui::AppState& state) {
@@ -5053,7 +5207,7 @@ Expectations ReadExpectations(ui::AppState& state, const json& spec,
   return out;
 }
 
-json JudgeExpectations(ui::AppState& state, const Expectations& x) {
+ExpectAnswer ExpectAnswerOf(ui::AppState& state, const Expectations& x) {
   const json& spec = x.spec;
   const double tol = spec.value("tolerance_pct", 0.0);
   struct Ask {
@@ -5078,8 +5232,8 @@ json JudgeExpectations(ui::AppState& state, const Expectations& x) {
                       std::string(1, "xyz"[i]),
                       spec.at("bbox_mm")[i].get<double>(), false});
 
-  json checks = json::array();
-  json missed = json::array();
+  ExpectAnswer out;
+  std::vector<std::string> missed;
   bool ok = true;
   for (const Ask& a : asks) {
     req::Requirement r;
@@ -5091,7 +5245,9 @@ json JudgeExpectations(ui::AppState& state, const Expectations& x) {
     r.bound.kind = "within";
     r.bound.min = a.expected - band;
     r.bound.max = a.expected + band;
-    json check = {{"quantity", a.quantity}, {"expected", a.expected}};
+    ExpectCheck check;
+    check.quantity = a.quantity;
+    check.expected = a.expected;
     try {
       Taken t;
       if (a.kind == "volume" || a.kind == "mass")
@@ -5103,19 +5259,18 @@ json JudgeExpectations(ui::AppState& state, const Expectations& x) {
       req::Evidence e;
       Judge(state, r, t, e);
       const double measured = *e.value;
-      check["measured"] = measured;
-      check["unit"] = e.unit;
-      check["pass"] = e.pass;
+      check.measured = measured;
+      check.unit = e.unit;
+      check.pass = e.pass;
       if (a.expected != 0.0)
-        check["deviation_pct"] =
+        check.deviation_pct =
             (measured - a.expected) / std::abs(a.expected) * 100.0;
       if (!e.pass) {
         std::string why = a.quantity + ": measured " + Number(measured) +
                           ", expected " + Number(a.expected);
         std::vector<std::string> said;
-        if (check.contains("deviation_pct"))
-          said.push_back(
-              std::format("{:+.2f} %", check["deviation_pct"].get<double>()));
+        if (check.deviation_pct)
+          said.push_back(std::format("{:+.2f} %", *check.deviation_pct));
         if (!a.exact)
           said.push_back("tolerance " + Number(tol) + " %");
         if (!said.empty())
@@ -5123,19 +5278,39 @@ json JudgeExpectations(ui::AppState& state, const Expectations& x) {
         missed.push_back(why);
       }
     } catch (const std::exception& e) {
-      check["measured"] = nullptr;
-      check["pass"] = false;
-      check["error"] = e.what();
+      check.measured.reset();
+      check.pass = false;
+      check.error = e.what();
       missed.push_back(a.quantity + ": could not be measured: " + e.what());
     }
-    ok = ok && check["pass"].get<bool>();
-    checks.push_back(std::move(check));
+    ok = ok && check.pass;
+    out.checks.push_back(std::move(check));
   }
-  json out = {{"ok", ok}, {"checks", std::move(checks)}};
+  out.ok = ok;
   if (!ok)
-    out["expect_failed"] = std::move(missed);
+    out.expect_failed = std::move(missed);
   return out;
 }
+
+json JudgeExpectations(ui::AppState& state, const Expectations& x) {
+  return Answer(ExpectAnswerOf(state, x));
+}
+
+namespace {
+
+// check_expect's params as the `expect` object batch takes.
+json ExpectSpecOf(const RpcParams& p) {
+  json spec = json::object();
+  for (const char* k : kExpectKeys)
+    if (p.contains(k))
+      spec[k] = p.at(k);
+  return spec;
+}
+
+// A verdict's bound, when a requirement does not spell it.
+req::Bound PassBound() { return req::BoundFromJson(json{{"kind", "pass"}}); }
+
+} // namespace
 
 std::span<const MethodDoc> RequirementMethodDocs() {
   return RequirementMethods;
@@ -5196,7 +5371,7 @@ std::unique_ptr<Parking> ParkRequirementsRequest(ui::AppState& state,
                                                  const json& request) {
   // A synchronous design_sweep: its job, waited on off the frame. One the
   // handler would refuse is left to it, in its own words.
-  if (m == "design_sweep" && request.is_object() &&
+  if (m == kSweepKind && request.is_object() &&
       request.value("async", json(false)) == json(false)) {
     try {
       ui::ReapBackgroundJobs(state);
@@ -5257,21 +5432,10 @@ std::optional<json> HandleRequirementsRpc(ui::AppState& state,
                                           const std::string& m,
                                           const RpcParams& p) {
   if (m == "check_expect") {
-    json spec = json::object();
-    if (p.contains("volume_mm3"))
-      spec["volume_mm3"] = p.at("volume_mm3");
-    if (p.contains("mass_g"))
-      spec["mass_g"] = p.at("mass_g");
-    if (p.contains("body_count"))
-      spec["body_count"] = p.at("body_count");
-    if (p.contains("bbox_mm"))
-      spec["bbox_mm"] = p.at("bbox_mm");
-    if (p.contains("tolerance_pct"))
-      spec["tolerance_pct"] = p.at("tolerance_pct");
-    if (p.contains("part"))
-      spec["part"] = p.at("part");
-    // rpc-returns-from: src/remote/RemoteRequirements.cpp
-    return JudgeExpectations(state, ReadExpectations(state, spec, m));
+    // rpc-params: bbox_mm, body_count, mass_g, part, tolerance_pct, volume_mm3
+    const ExpectAnswer answer =
+        ExpectAnswerOf(state, ReadExpectations(state, ExpectSpecOf(p), m));
+    return remote::Answer(answer);
   }
   if (m == "add_requirement") {
     req::Requirement r;
@@ -5289,11 +5453,13 @@ std::optional<json> HandleRequirementsRpc(ui::AppState& state,
                                  : std::string();
     if (!p.contains("bound") && !kind.empty() &&
         !req::MeasureKeys(kind).empty() && !req::IsNumericKind(kind))
-      r.bound = req::BoundFromJson(json{{"kind", "pass"}});
+      r.bound = PassBound();
     else
       r.bound = req::BoundFromJson(p.at("bound"));
-    const json row = AddRequirement(state, std::move(r));
-    return json{{"id", row.at("id")}, {"requirement", row}};
+    RequirementAdded added;
+    added.requirement = AddRequirement(state, std::move(r));
+    added.id = added.requirement.id;
+    return remote::Answer(added);
   }
   if (m == "set_requirement") {
     req::Requirement& live = NeedRequirement(state, p.at("id").get<uint64_t>());
@@ -5315,7 +5481,8 @@ std::optional<json> HandleRequirementsRpc(ui::AppState& state,
     live = std::move(r);
     MarkRequirementsEdited(state);
     RefreshExpressions(state);
-    return json{{"requirement", Row(state, live)}};
+    const RequirementSet answer{RowOf(state, live)};
+    return remote::Answer(answer);
   }
   if (m == "remove_requirement") {
     const uint64_t id = p.at("id").get<uint64_t>();
@@ -5323,14 +5490,14 @@ std::optional<json> HandleRequirementsRpc(ui::AppState& state,
     std::erase_if(state.requirements,
                   [id](const req::Requirement& r) { return r.id == id; });
     MarkRequirementsEdited(state);
-    return json{{"removed", id}};
+    const RequirementRemoved answer{id};
+    return remote::Answer(answer);
   }
   if (m == "list_requirements") {
-    // rpc-returns-from: src/remote/RemoteRequirements.cpp
-    return RowsJson(state, nullptr);
+    const RequirementList answer = RowsOf(state, nullptr);
+    return remote::Answer(answer);
   }
   if (m == "check_requirements") {
-    // rpc-returns-from: src/remote/RemoteRequirements.cpp
     ui::ReapBackgroundJobs(state);
     std::vector<uint64_t> ids;
     if (p.contains("ids")) {
@@ -5358,13 +5525,13 @@ std::optional<json> HandleRequirementsRpc(ui::AppState& state,
       uint64_t job = 0;
       StartCheck(state, todo, ids, recompute, outlive ? 0 : state.rpcConnection,
                  &job);
-      json out = RowsJson(state, &ids);
-      out["job"] = job;
-      out["kind"] = kJobKind;
-      out["started"] = true;
-      out["checking"] = todo.size();
-      out.erase("all_pass"); // not yet: the job is measuring
-      return out;
+      RequirementsCheck out = CheckOf(RowsOf(state, &ids));
+      out.job = job;
+      out.kind = kJobKind;
+      out.started = true;
+      out.checking = todo.size();
+      out.all_pass.reset(); // not yet: the job is measuring
+      return remote::Answer(out);
     }
     const int returnTo = state.activePart;
     size_t checked = 0;
@@ -5375,15 +5542,14 @@ std::optional<json> HandleRequirementsRpc(ui::AppState& state,
     }
     Restore(state, returnTo);
     LogFindings(state, ids);
-    json out = RowsJson(state, &ids);
-    out["checked"] = checked;
-    out["reused"] = ids.size() - checked;
-    AttachReceipt(out, ReceiptFor(out.at("requirements")));
-    return out;
+    RequirementsCheck out = CheckOf(RowsOf(state, &ids));
+    out.checked = checked;
+    out.reused = ids.size() - checked;
+    out.receipt = ReceiptOf(ReceiptFor(out.requirements));
+    return remote::Answer(out);
   }
 
   if (m == "design_sweep") {
-    // rpc-returns-from: src/remote/RemoteRequirements.cpp
     // rpc-params: async, corners, documents, from_requirements, max_points
     // rpc-params: outlive_client, refine, samples, study_budget_s, variables
     ui::ReapBackgroundJobs(state);
@@ -5391,45 +5557,31 @@ std::optional<json> HandleRequirementsRpc(ui::AppState& state,
     const bool async = p.value("async", false);
     const bool outlive = p.value("outlive_client", false);
     if (async) {
-      json out = PlanJson(plan);
-      out["job"] =
+      DesignSweepAnswer out = PlanAnswer(plan);
+      out.job =
           StartSweep(state, std::move(plan), outlive ? 0 : state.rpcConnection);
-      out["kind"] = kSweepKind;
-      out["started"] = true;
-      return out;
+      out.kind = kSweepKind;
+      out.started = true;
+      return remote::Answer(out);
     }
     // Not parked (a caller in-process, a test): run it here, on copies all
     // the same.
-    const auto started = std::chrono::steady_clock::now();
-    const std::filesystem::path dir = SweepDir();
-    struct Cleanup {
-      std::filesystem::path dir;
-      ~Cleanup() {
-        std::error_code ec;
-        std::filesystem::remove_all(dir, ec);
-      }
-    } cleanup{dir};
-    const sweep::Inputs in = SweepInputs(state, plan, dir);
-    sweep::Progress progress;
-    json run = sweep::Run(in, progress);
-    const double seconds = std::chrono::duration<double>(
-                               std::chrono::steady_clock::now() - started)
-                               .count();
-    json out = AnswerOf(plan, std::move(run), seconds, 0);
-    KeepSweep(0, out);
-    return out;
+    const DesignSweepAnswer out = RunSweepHere(state, plan);
+    return remote::Answer(out);
   }
   if (m == "design_sweep_result") {
-    // rpc-returns-from: src/remote/RemoteRequirements.cpp
     ui::ReapBackgroundJobs(state);
     const uint64_t job =
         p.contains("job") ? p.at("job").get<uint64_t>() : Sweeps().last;
     if (ui::BackgroundJob* j = ui::FindBackgroundJobById(state, job);
-        j != nullptr && j->kind == kSweepKind)
-      return json{{"job", job},
-                  {"running", true},
-                  {"fraction", j->fraction.load()},
-                  {"label", j->label}};
+        j != nullptr && j->kind == kSweepKind) {
+      DesignSweepResult running;
+      running.job = job;
+      running.running = true;
+      running.fraction = j->fraction.load();
+      running.label = j->label;
+      return remote::Answer(running);
+    }
     if (KeptSweep(job) == nullptr) {
       std::vector<std::string> have;
       for (const auto& [id, a] : Sweeps().answers)
@@ -5439,7 +5591,8 @@ std::optional<json> HandleRequirementsRpc(ui::AppState& state,
                                     : std::string("no design sweep has run")) +
                                "; the sweeps kept: " + KnownList(have));
     }
-    return SweepAnswer(job);
+    const DesignSweepResult answer = SweepResultOf(SweepAnswer(job));
+    return remote::Answer(answer);
   }
 
   // The declared clearances (v97), as clearance requirements.
@@ -5461,17 +5614,18 @@ std::optional<json> HandleRequirementsRpc(ui::AppState& state,
       throw std::runtime_error(
           "an assertion needs a `name` — it is what the clearance IS (\"prop "
           "tip to arm\"), and it is what a failure will be reported as");
-    const json row = AddRequirement(state, std::move(r));
-    return json{{"id", row.at("id")}, {"name", row.at("name")}};
+    const RequirementRow row = AddRequirement(state, std::move(r));
+    const AssertionAdded answer{row.id, row.name};
+    return remote::Answer(answer);
   }
   if (m == "list_assertions") {
     RequireAssembly(state);
     const uint64_t me = ActiveSlotId(state);
-    json rows = json::array();
+    AssertionList answer;
     for (const req::Requirement& r : state.requirements)
       if (IsAssertionOf(r, me))
-        rows.push_back(AssertionRow(state, r));
-    return json{{"assertions", rows}};
+        answer.assertions.push_back(AssertionRowOf(state, r));
+    return remote::Answer(answer);
   }
   if (m == "remove_assertion") {
     RequireAssembly(state);
@@ -5490,7 +5644,7 @@ std::optional<json> HandleRequirementsRpc(ui::AppState& state,
     const uint64_t me = ActiveSlotId(state);
     const bool one = p.contains("id");
     const uint64_t only = p.value("id", uint64_t{0});
-    json rows = json::array();
+    AssertionsVerified out;
     receipt::Receipt rec;
     bool found = false;
     for (req::Requirement& r : state.requirements) {
@@ -5499,20 +5653,17 @@ std::optional<json> HandleRequirementsRpc(ui::AppState& state,
       found = true;
       // Always measured now: "verify" is the act of looking again.
       CheckOne(state, r, Ctx{false, true});
-      const json row = AssertionRow(state, r);
+      AssertionRow row = AssertionRowOf(state, r);
       const receipt::Oracle oracle{
-          row.at("mode") == "mesh" ? "designer/mesh-gap" : "designer/exact-gap",
-          "1"};
-      if (row.at("standing") == "holds" || row.at("standing") == "violated") {
+          row.mode == "mesh" ? "designer/mesh-gap" : "designer/exact-gap", "1"};
+      if (row.standing == "holds" || row.standing == "violated") {
         receipt::Claim c(r.name, oracle,
-                         row.at("standing") == "holds"
-                             ? receipt::Verdict::Pass
-                             : receipt::Verdict::Fail);
+                         row.standing == "holds" ? receipt::Verdict::Pass
+                                                 : receipt::Verdict::Fail);
         // No number for a clash: its depth is not measured.
-        if (row.contains("measured_mm"))
-          c.value = row.at("measured_mm").get<double>();
+        c.value = row.measured_mm;
         c.unit = "mm";
-        c.note = row.at("mode") == "mesh"
+        c.note = row.mode == "mesh"
                      ? "off the tessellations, with the combined deflection "
                        "already subtracted"
                      : "exact, on the B-Rep";
@@ -5520,16 +5671,15 @@ std::optional<json> HandleRequirementsRpc(ui::AppState& state,
           c.note += "; the two overlap, by a depth that is not measured";
         rec.Add(std::move(c));
       } else {
-        rec.Unverifiable(r.name, oracle, row.value("note", std::string()));
+        rec.Unverifiable(r.name, oracle, row.note.value_or(std::string()));
       }
-      rows.push_back(row);
+      out.assertions.push_back(std::move(row));
     }
     if (one && !found)
       throw std::runtime_error("no declared clearance " + std::to_string(only) +
                                " on this assembly (list_assertions)");
-    json out{{"assertions", rows}};
-    AttachReceipt(out, rec);
-    return out;
+    out.receipt = ReceiptOf(rec);
+    return remote::Answer(out);
   }
   return std::nullopt;
 }
