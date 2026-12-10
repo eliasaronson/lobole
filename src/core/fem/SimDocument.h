@@ -298,6 +298,9 @@ public:
   // (SimMigration.h): stored as it is, and stale until RestampSimByInputs
   // (SimStudy.h) finds its inputs hash as they did when it was solved.
   void RestoreStudyResults(uint64_t studyId, StudyRuntime rt);
+  // Forces stored study results to re-verify their inputs in RestampSimByInputs
+  // (used when external project variables change) without moving SaveStamp().
+  void InvalidateStudyStamps() { m_settingsRevision = NewRevision(); }
   // Stamps a stored result current against these subject stamps: a reopened
   // project's whose inputs hash as they did. False when absent.
   bool

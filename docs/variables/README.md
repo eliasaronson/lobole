@@ -309,9 +309,10 @@ already named (and failed on) regenerates that part. A part not yet wired
 to the project table regenerates whatever it reads. A part that does not
 regenerate still re-evaluates its variable table (`Document::RefreshSymbols`,
 which leaves its `Version`), so an expression set on it next may name a
-variable just added. A simulation that reads a value that moved learns of
-it through its subject's regeneration, so then every part regenerates as
-before. The log says how many values moved and how many parts regenerated.
+variable just added. A simulation that reads a value that moved invalidates
+its study stamps directly (`SimDocument::InvalidateStudyStamps`, re-checked
+by `AdoptStoredSimResults`) without forcing unrelated parts to regenerate or
+move their `Version`. The log says how many values moved and how many parts regenerated.
 An assembly that places a part whose result changed is then solved again,
 open or not, so what is mated to a Frame the variable moved follows it
 ([assemblies follow their parts](../assemblies/README.md#assemblies-follow-their-parts)).

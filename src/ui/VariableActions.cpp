@@ -244,18 +244,21 @@ void SyncProjectScopeFor(AppState& state, ProjectScopeParts which) {
   const std::vector<std::string> moved =
       narrow ? MovedSymbols(before, state.projectSymbols)
              : std::vector<std::string>{};
-  // A simulation reading a moved value finds out through its subject's
-  // regeneration (its results go stale by their inputs), so then every part
-  // regenerates as before; studies are few and this is rare.
-  if (which == ProjectScopeParts::Readers)
-    for (size_t i = 0;
-         i < state.parts.size() && which != ProjectScopeParts::All; i++)
-      if (fem::SimDocument* sim = SlotSim(state, i))
+  // A simulation reading a moved value (or under a full-scope sync such as a
+  // rename or table edit) re-checks its study inputs via AdoptStoredSimResults
+  // below without forcing unrelated parts to regenerate or bump Version().
+  for (size_t i = 0; i < state.parts.size(); i++)
+    if (fem::SimDocument* sim = SlotSim(state, i)) {
+      if (which == ProjectScopeParts::All) {
+        sim->InvalidateStudyStamps();
+      } else {
         for (const std::string& name : moved)
           if (!sim->FindParameterReferences(name).empty()) {
-            which = ProjectScopeParts::All;
+            sim->InvalidateStudyStamps();
             break;
           }
+      }
+    }
   // A part reads a moved value through a variable of its own, a feature, a
   // configuration's override or its rules: whatever FindParameterReferences
   // reports, which is what refuses deleting the variable. One that is not
