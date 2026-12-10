@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 #include "remote/RemoteSources.h"
+#include "remote/results/SourcesResults.h"
 
 #include "core/AssemblySolve.h"
 #include "core/Command.h"
@@ -48,9 +49,7 @@ static constexpr MethodDoc SourcesMethods[] = {
      "`effective` bought | made | unsourced (a standard part is bought, its "
      "`designation` the part number), and for a made part the `output` "
      "found or what is `missing` (docs/assemblies/README.md#part-sources).",
-     "part", Deferrable,
-     "part:string, source:object|null, effective:string, "
-     "designation?:string, output?:string, missing?:string"},
+     "part", Deferrable, remote::Returns<PartSourceAnswer>()},
     {"check_sources",
      "Is every part of an assembly bought or made, with what makes it? "
      "(docs/assemblies/README.md#part-sources) One row per BOM row "
@@ -129,27 +128,49 @@ std::string Text(const RpcParams& p, const char* key) {
   return v.get<std::string>();
 }
 
+// A declared source as partsource::ToJson writes it; empty when unsourced.
+std::optional<PartSourceDeclared> DeclaredOf(const partsource::Source& s) {
+  PartSourceDeclared out;
+  out.kind = partsource::KindName(s.kind);
+  switch (s.kind) {
+  case partsource::Kind::Bought:
+    out.vendor = s.vendor;
+    out.part_number = s.partNumber;
+    if (!s.url.empty())
+      out.url = s.url;
+    out.catalogue_mass_g = s.catalogueMassG;
+    return out;
+  case partsource::Kind::Made:
+    out.process = partsource::ProcessName(s.process);
+    return out;
+  case partsource::Kind::Unsourced:
+    break;
+  }
+  return std::nullopt;
+}
+
 // The part's source as get_part_source and set_part_source answer it.
-json Describe(ui::AppState& state, const Document& part) {
+PartSourceAnswer Describe(ui::AppState& state, const Document& part) {
   const auto [id, name] = SlotOf(state, part);
-  json out = {{"part", name},
-              {"source", partsource::ToJson(part.PartSource())}};
+  PartSourceAnswer out;
+  out.part = name;
   const partsource::Source& s = part.PartSource();
+  out.source = DeclaredOf(s);
   std::string standard, designation;
   if (s.kind == partsource::Kind::Made) {
-    out["effective"] = "made";
+    out.effective = "made";
     const ui::FoundOutput found = ui::FindOutput(state, id, part, s.process);
     if (found.found)
-      out["output"] = found.output;
+      out.output = found.output;
     else
-      out["missing"] = found.why;
+      out.missing = found.why;
   } else if (s.kind == partsource::Kind::Bought) {
-    out["effective"] = "bought";
+    out.effective = "bought";
   } else if (ui::StandardOf(&part, standard, designation)) {
-    out["effective"] = "bought";
-    out["designation"] = designation;
+    out.effective = "bought";
+    out.designation = designation;
   } else {
-    out["effective"] = "unsourced";
+    out.effective = "unsourced";
   }
   return out;
 }
@@ -214,14 +235,14 @@ bool HandleSourcesRpc(ui::AppState& state, Document* doc, const std::string& m,
     if (!(part.PartSource() == next))
       CommandsOf(state, part)
           .Execute(std::make_unique<SetPartSourceCommand>(next), part);
-    out = Describe(state, part);
+    out = Answer(Describe(state, part));
     return true;
   }
   if (m == "get_part_source") {
     // rpc-params: part
     // rpc-returns-from: src/remote/RemoteSources.cpp
     const Document& part = PartOf(state, doc, p, "get_part_source");
-    out = Describe(state, part);
+    out = remote::Answer(Describe(state, part));
     return true;
   }
   if (m == "check_sources") {
