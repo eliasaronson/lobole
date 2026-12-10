@@ -774,10 +774,13 @@ The loop that works — follow it every time:
    each with its stated numbers: copy one rather than a fragment.
    Check `regen.warnings` (a warning = built but likely did nothing, e.g. a
    cut whose profile missed every body). mass_properties is the oracle the
-   render cannot fake (CoM, mass, inertia). THEN look: rpc('render_sheet')
-   gives four views + the kernel numbers burned into one PNG (screenshot
-   for close-ups). Do not batch-build blind, and do not trust pixels for
-   dimensions — cross-check them against the footer numbers.
+   render cannot fake (CoM, mass, inertia). THEN look: build and look in
+   one call with sheet=True on rpc (a batch too: rpc('batch', {...},
+   sheet=True)) or on execute_script, which answers with four views + the
+   kernel numbers burned into one PNG of the result; rpc('render_sheet')
+   gives the same image on its own (screenshot for close-ups). Do not
+   batch-build blind, and do not trust pixels for dimensions — cross-check
+   them against the footer numbers.
 4b. ASSEMBLIES: after placing occurrences, gate on contact_report — the
    whole structure must be ONE component (anything in its own component is
    floating in mid-air), zero clashes, zero near_misses (a 0.1-1 mm gap is
@@ -1167,7 +1170,8 @@ class _Server(MCPServer):
                     raise ToolError(
                         f"Error executing tool {name}: {cause}"
                         + _after(cause)
-                        + _format_pointer(name, arguments)) from cause
+                        + _format_pointer(name, arguments)
+                        + _no_sheet(name, arguments, cause)) from cause
                 raise
 
 
@@ -1205,6 +1209,23 @@ def _after(cause):
     if isinstance(cause, Refused):
         return " — nothing was changed, so it is safe to send again corrected."
     return ""
+
+
+def _no_sheet(name, arguments, cause):
+    """What a failed call asked for with sheet=True says last: that there
+    is no sheet, and whether the document moved
+    (docs/scripting/mcp.md#build-and-see)."""
+    if not (arguments or {}).get("sheet"):
+        return ""
+    from lobole.errors import ExpectationFailed, Refused
+    if isinstance(cause, Refused):
+        return " No sheet: nothing was changed."
+    if isinstance(cause, ExpectationFailed):
+        what = ("the script's edits are" if name == "execute_script"
+                else "the batch is")
+        return (f" No sheet with an error; {what} applied: "
+                "rpc('render_sheet') shows it.")
+    return " No sheet with an error: rpc('render_sheet') shows the part."
 
 
 def _format_pointer(name, arguments):
@@ -3189,17 +3210,83 @@ _reference("ui_action", _UI_ACTION_DOC)
        "imports, exports and the GUI-driving actions, "
        "rpc('add_mate', {...}). help('add_mate') gives its arguments and "
        "gotchas; a wrong method name answers the close matches. "
-       "precise=True answers every number in full.",
+       "precise=True answers every number in full. sheet=True adds a "
+       "four-view render_sheet image of the result after the call (a "
+       "batch: after all of it); rpc('render_sheet') returns its image.",
        more="Importing a file: rpc('import_step', {path}) reads EVERY 3D "
        "format (STEP, IGES, STL, OBJ, PLY, glTF, BREP), "
        "rpc('import_sketch', {path}) a DXF or SVG into a sketch. "
        "describe() lists the methods. Prefer this over guessing.")
 def rpc(method: str, params: dict | None = None,
-        precise: bool = False) -> dict | str:
+        precise: bool = False, sheet: bool = False) -> dict | str | tuple:
+    if method == "render_sheet":
+        return _render_sheet(params or {}, precise)
     out = _rpc(method, params)
+    if sheet:
+        return _with_sheet(out, precise)
     # Every digit, as the app sent it: what the other tools round
     # (docs/scripting/mcp.md#shorter-answers).
     return _answer(out, precise=True) if precise else out
+
+
+# ---------------------------------------------------------------------------
+# Build and see in one turn (docs/scripting/mcp.md#build-and-see)
+#
+# rpc(..., sheet=True) and execute_script(sheet=True) answer the call's
+# JSON and then one image: render_sheet's four default views of the
+# document after the whole call. The edit has happened by then, so a sheet
+# that cannot be made is never an error: the answer says why instead.
+# ---------------------------------------------------------------------------
+
+def _render_sheet(params, precise=False):
+    """rpc('render_sheet'): the app's answer and the PNG it wrote, as the
+    image an agent with no file access can see. A `path` the caller gave
+    keeps the file; otherwise it is a temporary one, removed."""
+    keep = params.get("path")
+    out = keep
+    if not keep:
+        fd, out = tempfile.mkstemp(prefix="lobole_mcp_sheet_", suffix=".png")
+        os.close(fd)
+    try:
+        r = _call("render_sheet", **dict(params, path=out))
+        with open(out, "rb") as f:
+            png = f.read()
+    finally:
+        if not keep:
+            try:
+                os.remove(out)
+            except OSError:
+                pass
+    if not keep:
+        r = {k: v for k, v in r.items() if k != "path"}
+    return (_answer(r, precise), Image(data=png, format="png"))
+
+
+def _sheet():
+    """({views, footer, warnings?}, the image) of the document as it
+    stands, or ({skipped: why}, None). Never raises."""
+    try:
+        text, image = _render_sheet({})
+    except Exception as e:  # noqa: BLE001 -- the edit stands; say why
+        return {"skipped": str(e)}, None
+    import json
+    info = json.loads(text)
+    # A tab with nothing in it draws blank views, each warned about by the
+    # app's own check of the tile; the answer says so instead of the picture.
+    blank = [w for w in info.get("warnings", []) if "single color" in w]
+    if blank and len(blank) >= len(info.get("views", [])):
+        return {"skipped": "nothing to render: every view is blank ("
+                + "; ".join(info.get("footer", [])) + ")"}, None
+    return info, image
+
+
+def _with_sheet(out, precise=False):
+    """A call's answer with `sheet` added, and the image after it."""
+    info, image = _sheet()
+    out = (dict(out, sheet=info) if isinstance(out, dict)
+           else {"result": out, "sheet": info})
+    text = _answer(out, precise)
+    return (text, image) if image is not None else text
 
 
 def _rpc(method, params):
@@ -3219,10 +3306,15 @@ def _rpc(method, params):
         # Not a hard error: the app serves RPCs this file has never heard of
         # (it is the older half of the pair). Try it, and only complain if
         # the app disagrees.
+        # The app's own error keeps its class (a refusal, a missed
+        # expect), which says whether anything changed; the hint goes only
+        # on the app's "unknown method".
         try:
             return _call(method, **(params or {}))
         except Exception as e:
-            raise RuntimeError(f"{e}{hint}") from e
+            if hint and str(e).startswith("unknown method"):
+                e.args = (f"{e}{hint}",) + e.args[1:]
+            raise
     return _call(method, **(params or {}))
 
 
@@ -3233,7 +3325,8 @@ def _rpc(method, params):
        "computed positions, build-measure-adjust. print() what matters; "
        "stdout and stderr come back. `expect` {volume_mm3?, mass_g?, "
        "body_count?, bbox_mm?, tolerance_pct, part?} judges the result "
-       "after an exit 0, and a miss is an error naming each number.",
+       "after an exit 0, and a miss is an error naming each number. "
+       "sheet=True: rpc's sheet, after an exit 0.",
        more="No imports and no port are needed (LOBOLE_PORT is set; the "
        "lobole package is importable for anything fancier). stdout and "
        "stderr are capped at 20000 chars each. Relative file paths land "
@@ -3242,7 +3335,8 @@ def _rpc(method, params):
        "powers. `expect` is judged by check_expect, and its miss carries "
        "the script's output.")
 def execute_script(script: str, timeout: float = 120.0,
-                   expect: dict | None = None) -> dict:
+                   expect: dict | None = None,
+                   sheet: bool = False) -> dict | str | tuple:
     import pathlib
     import subprocess
     _connect_if_needed()
@@ -3289,7 +3383,14 @@ def execute_script(script: str, timeout: float = 120.0,
                 + ("\nstderr:\n" + out["stderr"][-2000:]
                    if out["stderr"] else ""),
                 e.misses, out, e.checks) from None
-    return out
+    if not sheet:
+        return out
+    if proc.returncode != 0:
+        out["sheet"] = {"skipped": (
+            f"the script exited {proc.returncode}; what it changed before "
+            "that stays applied: rpc('render_sheet') shows it")}
+        return out
+    return _with_sheet(out)
 
 
 def _connect_if_needed():

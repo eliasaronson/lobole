@@ -3,8 +3,8 @@
 Builds on [the MCP server](../scripting/mcp.md) (its feature index and
 `help('feature/<Type>')`, its compact answers and size budget) and [the RPC
 server](../scripting/rpc.md) (`batch`, `expect`, typed results).
-Two stages wait for other plans: [one launch mode](one-launch-mode.md) and
-[joint patterns](joint-patterns.md) stage 1.
+One stage waits for another plan: [joint patterns](joint-patterns.md)
+stage 1.
 
 Nothing here is gated or justified by `benchmarks/`, which is unfinished
 (CLAUDE.md, "Benchmark"). Every claim below is a size, a count or a
@@ -14,11 +14,6 @@ behaviour checked by a test on the real path.
 
 An agent pays for the surface before it asks anything, and again every turn.
 
-- **Building and looking are separate turns, and looking returns no
-  picture.** `render_sheet` spans frames (`NotInBatch | NeedsRenderer`), so
-  it follows a batch as its own call. Through `rpc('render_sheet')` it
-  answers `{path, views, footer}`: an agent with only this surface gets a
-  path it cannot open, although `WORKFLOW` step 4 tells it to look.
 - **A fillet needs a lookup turn first.** `Fillet`, `Chamfer`, `Shell` and
   `Draft` take element names, so the agent calls `list_elements` or
   `query_geometry`, reads the answer, and copies names into the next call.
@@ -27,37 +22,11 @@ An agent pays for the surface before it asks anything, and again every turn.
 - **A batch that built the wrong thing stays applied.** `batch` rolls back
   when a call throws. A feature that fails to build, or a missed `expect`,
   leaves the batch in place; the agent spends a turn on `undo`.
+
 ## Shape of the fix
 
-Three changes. The first touches only `python/lobole/mcp.py`, docs and
-tests. The RPC changes go through the typed rows and their gates
+Two changes, both in the RPC, through the typed rows and their gates
 (`rpc_results_gate`, `rpc_units_gate`, `rpc_contracts_smoke`).
-
-### 4. Build and see in one turn
-
-After [one launch mode](one-launch-mode.md): the renderer then starts on
-first use, and an instance that cannot render refuses with `no_renderer`.
-
-- **`sheet: bool = False`** on the `rpc` tool and on `execute_script`.
-  There is no `batch` tool; a batch is `rpc('batch', {...}, sheet=True)`,
-  and the flag works after any method.
-- After the call returns, or the script exits 0, the server calls
-  `render_sheet` once, with the default four views, into a temporary file.
-  The answer is the call's JSON with `sheet: {views, footer, warnings?}`,
-  followed by the image as a second content block: one image, of the result
-  after the whole batch.
-- **A sheet that cannot be made is not an error**, because the edit has
-  happened and an error reads as "nothing changed". The answer carries
-  `sheet: {skipped: "<why>"}`: no renderer (the `no_renderer` refusal's
-  text), a tab with nothing to render, a lost device.
-- **A call that failed has no sheet, and says so.** A refusal or a
-  rolled-back batch ends "no sheet: nothing was changed". A missed `expect`
-  without rollback ends "no sheet with an error; the batch is applied:
-  `rpc('render_sheet')` shows it".
-- **`rpc('render_sheet')` returns the image** by the same helper, so the
-  line in `WORKFLOW` is true for an agent with no file access.
-- `WORKFLOW` step 4 names `sheet=True` as the way to build and look.
-- No RPC changes: `render_sheet` stays `NotInBatch`.
 
 ### 5. Selectors inside a feature
 
@@ -138,8 +107,8 @@ same feature-input code (`RemoteModeling.cpp`, `SerializeFeatures.cpp`).
   - the sentence names the feature or the numbers and what was undone.
 - **Python.** `errors.py` gains the class, a `Refused`. `sdk.Batch` and
   `App.transaction` take `rollback_on`. The MCP's "nothing was changed"
-  suffix then applies unaltered, and the stage-4 "no sheet" line follows
-  it.
+  suffix then applies unaltered, and so does the "No sheet: nothing was
+  changed." line of [build and see](../scripting/mcp.md#build-and-see).
 - `batch`'s row is text (its results are open by nature): the parameter
   goes in its column, and `rpc.py` and `api/rpc-surface.json` are
   regenerated.
@@ -148,20 +117,13 @@ same feature-input code (`RemoteModeling.cpp`, `SerializeFeatures.cpp`).
 
 Each lands on its own and leaves the app whole.
 
-4. **Build and see** (item 4). After one-launch-mode lands. The tools'
-   compact text answer is what lets one return text and an image together.
 5. **Selectors** (item 5). After joint-patterns stage 1 lands. The
    feature index line and `help('feature/Fillet')` are where the query form
    is documented.
-6. **`rollback_on`** (item 6). After stage 4, for the "no sheet" wording.
-   Otherwise independent.
+6. **`rollback_on`** (item 6). Independent.
 
 ## Files
 
-- **Stage 4.**
-  - `python/lobole/mcp.py`: `_sheet`, `rpc(sheet=)`,
-    `execute_script(sheet=)`, `render_sheet` through `rpc`.
-  - `tests/mcp_smoke.py`.
 - **Stage 5.**
   - `src/remote/ElementQuery.{h,cpp}` (new), `CMakeLists.txt`.
   - `src/remote/RemoteMeasure.cpp`: the two handlers call the resolver.
@@ -197,18 +159,6 @@ Each lands on its own and leaves the app whole.
 
 Each through the path an agent uses.
 
-- **Sheet** (`mcp_smoke`, which has a renderer; `renders=True` once
-  one-launch-mode has landed).
-  - `rpc('batch', {two features}, sheet=True)` returns exactly one image
-    block and a `sheet.footer` whose volume is the batch's final digest's,
-    not the first call's.
-  - `execute_script(sheet=True)` likewise.
-  - A batch whose second call throws returns an error naming the rollback
-    and "no sheet", with no image.
-  - On an instance started with `LOBOLE_RENDERER=none`, the call succeeds,
-    the edit is applied, and `sheet.skipped` carries the `no_renderer`
-    text.
-  - `rpc('render_sheet')` returns an image.
 - **Selectors** (`test_element_query.cpp`, `batch_smoke`,
   `refused_calls_smoke`).
   - On a plate with four holes, `edges: {made_by, circular: true,
@@ -238,15 +188,11 @@ Each through the path an agent uses.
   - Project-scope variables set in the batch are undone with it.
   - `batch_rollback_gate` still passes.
 - **Suites.** `tools/test-fast.sh` on each stage. `tools/ctest -L pygui
-  -j1` for stages 4 and 6 (`mcp_smoke`). The GUI suite is not
+  -j1` for stage 6 (`mcp_smoke`). The GUI suite is not
   affected.
 
 ## Risks
 
-- **Image tokens.** A sheet is one to two thousand tokens and half a
-  second or more. It is off by default, one image per call, and never sent
-  with an error. Its pixel size is the headless framebuffer's: record it in
-  mcp.md when stage 4 lands.
 - **A query resolved once is a snapshot.** The fillet then follows names,
   not the predicate: holes added later are not filleted. The answer's
   `resolved` and the stored names say so, and that is the same contract as

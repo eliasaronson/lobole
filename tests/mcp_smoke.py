@@ -61,6 +61,103 @@ def result(r):
     return r.content
 
 
+def content(r):
+    """(the answer's JSON, its image blocks) of a tool's result."""
+    expect(not r.is_error, f"the call succeeds ({r.content})")
+    return (json.loads(r.content[0].text),
+            [c for c in r.content if c.type == "image"])
+
+
+def png_of(block):
+    png = base64.b64decode(block.data)
+    expect(png[:8] == b"\x89PNG\r\n\x1a\n" and len(png) > 1000,
+           "the sheet is a real PNG")
+    return png
+
+
+def footer_cm3(sheet):
+    """The VOL the sheet's footer burns in, in cm3."""
+    import re
+    for line in sheet["footer"]:
+        m = re.search(r"VOL (\d+) CM3", line)
+        if m:
+            return int(m.group(1))
+    raise AssertionError(f"no VOL in the footer {sheet}")
+
+
+def box_call(name, x, size):
+    return {"method": "add_feature", "params": {"feature": {
+        "type": "Box", "name": name, "on": "Top", "centered": False,
+        "offset": [x, 200], "width": size, "depth": size,
+        "height": size}}}
+
+
+async def build_and_see(session, call):
+    """sheet=True: one image of the result after the whole call
+    (docs/scripting/mcp.md#build-and-see)."""
+    # A batch of two: the footer's volume is the final digest's, which
+    # the first call's (8 cm3 less) is not.
+    r, images = content(await session.call_tool("rpc", {
+        "method": "batch", "sheet": True, "params": {"calls": [
+            box_call("see a", 0, 20), box_call("see b", 30, 20)]}}))
+    total = sum(b["volume_mm3"] for b in r["digest"]["bodies"])
+    expect(len(images) == 1 and png_of(images[0])
+           and footer_cm3(r["sheet"]) == round(total / 1000)
+           and r["sheet"]["views"] == ["iso", "front", "right", "top"],
+           f"a batch with sheet=True: one image, the batch's volume "
+           f"{total} ({r['sheet']}, {len(images)} images)")
+    # execute_script, likewise.
+    r, images = content(await session.call_tool("execute_script", {
+        "sheet": True, "script": (
+            "d.call('add_feature', feature={'type': 'Box', 'name': 'see c',"
+            " 'on': 'Top', 'centered': False, 'offset': [60, 200],"
+            " 'width': 20, 'depth': 20, 'height': 20})\n")}))
+    state = await call("get_state")
+    total = sum(b["volume_mm3"] for b in state["bodies"])
+    expect(r["exit"] == 0 and len(images) == 1 and png_of(images[0])
+           and footer_cm3(r["sheet"]) == round(total / 1000),
+           f"execute_script with sheet=True: one image of the result "
+           f"({r.get('sheet')}, {len(images)} images)")
+    # A batch whose second call throws: rolled back, no image, and says so.
+    before = len(state["features"])
+    bad = await session.call_tool("rpc", {
+        "method": "batch", "sheet": True, "params": {"calls": [
+            box_call("see d", 90, 20),
+            {"method": "add_feature",
+             "params": {"feature": {"type": "NoSuchType"}}}]}})
+    text = bad.content[0].text if bad.content else ""
+    expect(bad.is_error and "rolled back" in text
+           and text.endswith("No sheet: nothing was changed.")
+           and not [c for c in bad.content if c.type == "image"]
+           and len((await call("get_state"))["features"]) == before,
+           f"a rolled-back batch has no sheet and says so ({text[-200:]})")
+    # rpc('render_sheet') returns the image itself.
+    r, images = content(await session.call_tool(
+        "rpc", {"method": "render_sheet"}))
+    expect(len(images) == 1 and png_of(images[0]) and r["footer"]
+           and "path" not in r,
+           f"rpc('render_sheet') returns its image ({r})")
+
+
+async def no_renderer(port):
+    """On an instance that renders nothing, sheet=True is not an error: the
+    edit lands and the answer says why there is no sheet."""
+    server = StdioServerParameters(
+        command=sys.executable,
+        args=["-m", "lobole.mcp", "--port", str(port)], env=dict(os.environ))
+    async with stdio_client(server) as (read, write):
+        async with ClientSession(read, write) as session:
+            await session.initialize()
+            r, images = content(await session.call_tool("rpc", {
+                "method": "batch", "sheet": True,
+                "params": {"calls": [box_call("blind", 0, 10)]}}))
+            skipped = r.get("sheet", {}).get("skipped", "")
+            expect(not images and "no_renderer" in skipped
+                   and "LOBOLE_RENDERER=none" in skipped
+                   and len(r["digest"]["bodies"]) == 1,
+                f"no renderer: applied, sheet skipped saying why ({r})")
+
+
 async def run(port):
     server = StdioServerParameters(
         command=sys.executable,
@@ -394,6 +491,8 @@ async def run(port):
                    == [256.0, 320.0, 384.0],
                    f"8 x 8 x (4 + k) each: {grid}")
 
+            await build_and_see(session, call)
+
             # A real object from photos (docs/interchange/photos.md): not a
             # tool of its own, the surface being kept small, but the script
             # that page gives, run with execute_script. The server's
@@ -461,8 +560,9 @@ def main():
     # preferences would edit the developer's real settings.json.
     env = dict(os.environ, XDG_STATE_HOME=state,
                XDG_CONFIG_HOME=os.path.join(state, "config"))
-    app = launch_app(binary, extra_args=["--hidden"], env=env,
-                     headless=False)
+    env.pop("LOBOLE_RENDERER", None)
+    app = launch_app(binary, env=env, renders=True)
+    blind = None
     try:
         # The MCP server fails fast when the app is unreachable (that is the
         # behavior an agent should see), so wait for startup here instead.
@@ -478,12 +578,19 @@ def main():
                f"the running instance announced itself ({found})")
 
         asyncio.run(run(app.port))
+
+        blind = launch_app(binary, env=dict(env, LOBOLE_RENDERER="none"))
+        Client.wait_for(blind.port).close()
+        asyncio.run(no_renderer(blind.port))
     finally:
-        app.terminate()
-        try:
-            app.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            app.kill()
+        for a in (app, blind):
+            if a is None:
+                continue
+            a.terminate()
+            try:
+                a.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                a.kill()
     return 0
 
 

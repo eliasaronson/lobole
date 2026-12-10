@@ -2124,18 +2124,15 @@ add_test(NAME packaging_smoke
          COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/packaging_smoke.py)
 set_tests_properties(packaging_smoke PROPERTIES TIMEOUT 60 SKIP_RETURN_CODE 77)
 
-# Models a bracket through the MCP server (stdio) over the same live app.
+# Models a bracket through the MCP server (stdio) over the same live app,
+# and builds and looks in one call (sheet=True), on a --headless instance
+# that starts its renderer, then on one started LOBOLE_RENDERER=none.
 # Skips (77) when the python mcp SDK is not installed.
-#
-# Through XVFB_EXEC like the other two windowed smokes: it launches the app
-# --hidden, which on a Wayland session opened a window on the developer's own
-# compositor that never received a frame callback — the app then hung before
-# answering its first RPC and this timed out at 600 s.
 add_test(NAME mcp_smoke
-         COMMAND ${XVFB_EXEC} python3 ${CMAKE_CURRENT_SOURCE_DIR}/mcp_smoke.py
+         COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/mcp_smoke.py
                  $<TARGET_FILE:designer>)
 set_tests_properties(mcp_smoke PROPERTIES LABELS "gui;pygui" TIMEOUT 600
-                     SKIP_RETURN_CODE 77)
+                     SKIP_RETURN_CODE 77 RESOURCE_LOCK gpu)
 
 add_test(NAME catalog_smoke
          COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/catalog_smoke.py

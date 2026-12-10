@@ -47,7 +47,9 @@ source so external users get the fix too.
   each in a named variable whose line says where it came from.
 - **State the requirements, check them** (`add_requirement`,
   `check_requirements`); only `pass` is met.
-- **Render and LOOK.** `render_sheet` for the whole, `screenshot` close up
+- **Render and LOOK.** `render_sheet` for the whole (through the MCP
+  tools, `sheet=True` on the build call returns it as an image),
+  `screenshot` close up
   on every system; open the PNGs with Read and compare them with photos of
   the real kind of thing. List what looks wrong before calling it done.
 - **Verify by numbers**: `mass_properties`, `contact_report`,

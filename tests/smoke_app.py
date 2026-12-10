@@ -523,7 +523,7 @@ def _spawn(binary, extra_args, env, timeout, headless, scope=None,
     if headless:
         # No display: these paths run under ctest with no X, and a stray
         # DISPLAY makes it look like the windowed path is wanted. ONLY for
-        # them — mcp_smoke launches the windowed app with --hidden under
+        # them — a smoke that launches the windowed app with --hidden under
         # Xvfb, and stripping DISPLAY there gets it "GLFW Error 65550:
         # Failed to detect any supported platform".
         e.pop("DISPLAY", None)

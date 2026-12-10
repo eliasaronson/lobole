@@ -135,7 +135,9 @@ reached with **`rpc(method, params)`** and documented by **`help(method)`**.
   answer is most of a megabyte, nearly all of it the methods' prose,
   `returns` and schemas; `describe(method)` keeps the whole row, schemas
   included, and a feature type's `contract` is in `help('feature/<Type>')`.
-- `screenshot` and `render_still` return the image inline.
+- `screenshot` and `render_still` return the image inline, and so does
+  `rpc('render_sheet')`; `sheet=True` on `rpc` and `execute_script` adds
+  one after the call ([build and see](#build-and-see)).
 - A refusal reaches the model with its text (`Error executing tool <name>:
   <the app's message>`), naming what is accepted. mcp 2 passes a tool's own
   message on only for its `ToolError` and reduces anything else to the bare
@@ -143,6 +145,9 @@ reached with **`rpc(method, params)`** and documented by **`help(method)`**.
   `lobole.errors` refusal is one), `ValueError` and `OSError` the tools raise
   into one; any other exception is a bug here and stays a logged crash.
 - A call is never sent twice ([below](#a-failed-call)).
+- An error from an RPC this file does not list keeps its class (a
+  refusal, a missed `expect`), so its tool error says whether anything
+  changed; the close matches are added only to the app's "unknown method".
 - Tool calls run one at a time, in the order they arrive. mcp 2 runs each
   request as its own task and a sync tool on a worker thread, and two calls
   sharing the one app connection from two threads would interleave their
@@ -218,7 +223,8 @@ that whether it was applied is unknown and `get_state`'s revision tells. It
 used to catch every `OSError`, which a timeout and a loss both are, and send
 the same call again on a new connection, so a slow `add_feature` landed
 twice. A refusal's tool error ends "nothing was changed, so it is safe to
-send again corrected". A refused `add_feature` or `modify_feature` then
+send again corrected" (and, asked with `sheet=True`, says there is no
+sheet: [build and see](#build-and-see)). A refused `add_feature` or `modify_feature` then
 says where the format of the type it sent is: "`help('feature/<Type>')`
 has its format" (`help('features')` for a type that does not exist).
 `client_transport_smoke` counts the sends.
@@ -240,6 +246,40 @@ for: `expect` (the keys of a batch's [`expect`](rpc.md#expect)) is judged
 by `check_expect` after it, and a miss is a tool error naming each number,
 with the script's output attached.
 
+### Build and see
+
+`sheet: bool = False` on `rpc` (any method; a batch is `rpc('batch',
+{...}, sheet=True)`) and on `execute_script` builds and looks in one turn.
+After the call returns, or the script exits 0, the server calls
+`render_sheet` once, with its default four views (iso, front, right, top),
+into a temporary file (`_sheet` in `lobole/mcp.py`). The answer is the
+call's JSON with `sheet: {views, footer, warnings?}`, followed by the image
+as a second content block: one image, of the document after the whole
+call, so a batch's footer is its final digest's, not its first call's.
+
+- **A sheet that cannot be made is not an error**, because the edit has
+  happened and an error reads as "nothing changed". The answer carries
+  `sheet: {skipped: "<why>"}`: the `no_renderer` refusal's text on an
+  instance that cannot render, "nothing to render" when every view came
+  back blank (an empty tab), a lost device's message.
+- **A call that failed has no sheet, and says so.** A refusal, a
+  rolled-back batch among them, ends "No sheet: nothing was changed." A
+  missed `expect` (the batch stays applied) ends "No sheet with an error;
+  the batch is applied: `rpc('render_sheet')` shows it." A script that
+  exits non-zero answers `sheet: {skipped}` naming its exit status.
+- **`rpc('render_sheet')` returns the image** by the same helper, the
+  answer without the temporary `path` (a `path` the caller gives is kept,
+  and named).
+- `render_sheet` stays `NotInBatch`: the sheet is this server's second
+  call, never part of the batch.
+
+**Its size.** Each tile is the viewport: on a `--headless` instance the
+fixed 1280 x 720 framebuffer, so the sheet is 2572 x 1502 px with a
+two-line footer (a part; an assembly's adds a line), about 200 KB of PNG;
+on a windowed instance the tiles are its viewport's size. A client scales
+it down (Claude's API to 1568 px on the long side, about 1,900 tokens), so
+it is off by default and one image per call.
+
 ### The workflow prompt
 
 One MCP prompt, `modeling-workflow`, teaches the loop. Most clients let
@@ -249,7 +289,8 @@ only the user invoke a prompt (in Claude Code it is the slash command
 server's `INSTRUCTIONS` send the agent there before it models. The loop:
 variables first,
 constrain fully, read each mutating response's `regen` and `digest`, verify
-with `mass_properties` and `rpc('render_sheet')`, gate assemblies on
+with `mass_properties` and then look, building and looking in one call with
+`sheet=True` ([build and see](#build-and-see)), gate assemblies on
 `contact_report`, run `check_literals` on a part built from literals (and
 `extract_variables` to name them,
 [../variables/README.md](../variables/README.md#literals-that-should-be-expressions)),
@@ -292,6 +333,7 @@ test is taken out of the prompt rather than left in untested.
 | `check_literals` names a literal equal to a variable, and a sketch or frame on a world plane where a face lies | `literals_smoke` |
 | `get_state` carries `selection` and `selection_items` | `workflow_claims_smoke` |
 | a buckling study's `buckling_factor` (and `factor_of_safety`) is its governing factor; a study requirement never checked is `unchecked` | `buckling_smoke` |
+| `sheet=True` on `rpc` or `execute_script` answers one four-view image of the result; `rpc('render_sheet')` the image | `mcp_smoke` |
 | the GUI-driving RPCs need a window; headless renders, starting its renderer when first asked | `remote_smoke`, `offscreen_smoke`, `lazy_renderer_smoke` |
 | a batch given `expect` answers `expect.ok`, or an error naming each number missed with the batch applied | `batch_smoke` |
 | `help('examples')` lists builds that run to their stated numbers | `agent_examples_smoke`, `mcp_smoke` |
@@ -465,7 +507,7 @@ through the transport and holds each answer to its own row.
   without it a syntax error in the server would pass every default run.
 - `mcp_autostart_smoke` — the autostart lifecycle (skips without the `mcp`
   SDK or a Vulkan device).
-- `mcp_smoke` (GUI) — models a dimensioned bracket end to end through the
+- `mcp_smoke` (`pygui`) — models a dimensioned bracket end to end through the
   SDK's stdio client, so the MCP layer itself is exercised, and fails when
   the prompt it is served, or `help('modeling-workflow')`, is not
   `WORKFLOW`, or the prompt names something that is
@@ -473,7 +515,13 @@ through the transport and holds each answer to its own row.
   `help('feature/<Type>')` to its row for every type, a typo to a refusal
   naming the type, a refused `add_feature` to naming the format,
   `help('<tool>')` to the tool's whole prose, and `describe()` to its
-  index form under `DESCRIBE_LIMIT`; skips without the `mcp` SDK.
+  index form under `DESCRIBE_LIMIT`; skips without the `mcp` SDK. It runs
+  `--headless` with a renderer (`renders=True`) and checks
+  [build and see](#build-and-see): a batch and a script with
+  `sheet=True` answer one image whose footer volume is the final one, a
+  rolled-back batch none and says so, `rpc('render_sheet')` an image, and on
+  a second instance started `LOBOLE_RENDERER=none` the batch lands with
+  `sheet.skipped` carrying the `no_renderer` text.
 - `workflow_claims_smoke` (headless) and `rpc_digest_gate` (source, no
   app) — the prompt's claims in the table above.
 - `packaging_smoke` — the wheel `pyproject.toml` builds, imported alone,

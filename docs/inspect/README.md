@@ -1489,7 +1489,9 @@ measure step of execute → measure → render needs no extra call.
 iso/front/right/top) into one PNG with a numeric footer — bbox, volume, mass,
 and on an assembly the `contact_report` summary — so the numbers sit in the
 same image as the pixels. `focus` frames one occurrence in every view. It
-needs a renderer: a `--headless` instance starts one for it.
+needs a renderer: a `--headless` instance starts one for it. Through the MCP
+tools it comes back as an image, on its own or with `sheet=True` after the
+build call ([build and see](../scripting/mcp.md#build-and-see)).
 
 ## Comparing against a reference
 
