@@ -12,8 +12,11 @@ the panel where it is; the tab's pattern origin moved (a get_state row sent
 back unedited but for origin_mm) moves the panel; undo puts it back; a copy
 that does not follow leaves the mate saying the holes do not line up, in the
 moving call's own `regen` and the solve's answer, until update_derived; a
-single hole, and two layouts 1.2 mm apart, are refused; the project
-round-trips through disk.
+single hole, and two layouts 1.2 mm apart, are refused; fit_fastener
+{pattern} refuses what it lists, then fills every hole with hardware only
+(no Bolted mate, `located_by` the pattern mate), the screws following a
+moved hole and riding with the panel when the tab's pattern origin moves,
+check_fasteners clean throughout; the project round-trips through disk.
 """
 import math
 import os
@@ -263,6 +266,76 @@ def main():
         expect(s["errored_mates"] == 0, s)
         holes_meet(d, tab_occ, panel_occ, (pat, copy))
 
+        # Fasteners in the pattern (fit_fastener {pattern}): refusals that
+        # change nothing, then every hole filled, the hardware only.
+        count = len(d.call("list_occurrences")["occurrences"])
+        fill = {"occurrence": panel_occ, "feature_id": copy}
+        refused(d, "fit_fastener", "not both", pattern=fill,
+                rim={"feature_id": 1, "element": "x"})
+        refused(d, "fit_fastener", "far end", pattern=fill,
+                far_end={"feature_id": 1, "element": "x"})
+        refused(d, "fit_fastener", "a joint for M5, not M6", pattern=fill,
+                size="M6")
+        refused(d, "fit_fastener", "has no key 'pattern'",
+                pattern={**fill, "pattern": copy})
+        refused(d, "fit_fastener", "'tab/One hole' has no Hole",
+                pattern={"occurrence": tab_occ, "feature_id": one})
+        refused(d, "fit_fastener", "its patterns: ",
+                pattern={"occurrence": panel_occ, "feature_id": 9999})
+        expect(len(d.call("list_occurrences")["occurrences"]) == count,
+               "a refused fit placed something")
+        dry = d.call("fit_fastener", pattern=fill, dry_run=True)
+        expect(len(dry["fits"]) == 3 and dry["located_by"] == mate
+               and dry["pattern"] == "panel/Panel holes", dry)
+        expect(len(d.call("list_occurrences")["occurrences"]) == count,
+               "a dry run placed something")
+        r = d.call("fit_fastener", pattern=fill, nut="iso4032",
+                   name="Panel screw")
+        expect(r["located_by"] == mate and len(r["fits"]) == 3, r)
+        for f in r["fits"]:
+            expect(f["mates"] == [] and f["located_by"] == mate
+                   and f["size"] == "M5" and "panel 2, tab 6, nut" in
+                   f["summary"] and len(f["placed"]) == 2, f)
+        names = {o["name"] for o in d.call("list_occurrences")["occurrences"]}
+        expect({"Panel screw 0", "Panel screw 1", "Panel screw 2"} <= names,
+               names)
+        expect(len(d.call("list_mates")["mates"]) == 1,
+               "a pattern-located joint got a Bolted mate")
+        expect(all(h["fastener"] for h in
+                   next(x for x in d.call("list_patterns")["patterns"]
+                        if x["feature"] == copy)["holes"]), "a hole is empty")
+        c = d.call("check_fasteners")
+        expect(c["ok"] and c["examined"] == 3, c)
+        refused(d, "fit_fastener", "already has a fastener", pattern=fill)
+
+        # A hole moved by the variable (the copy following again): the
+        # screw in it follows, and the check stays clean.
+        d.call("set_active_part", part="panel")
+        d.call("set_derived_follow", feature_id=copy, follow=True)
+        d.call("set_active_part", part="joint")
+        screw0 = next(o["id"] for o in d.call("list_occurrences")
+                      ["occurrences"] if o["name"] == "Panel screw 1")
+        before = position(d, screw0)
+        d.call("set_variable", name="hole_u", expression="17")
+        expect(abs(math.dist(position(d, screw0), before) - 0.8) < 1e-6,
+               (before, position(d, screw0)))
+        c = d.call("check_fasteners")
+        expect(c["ok"] and c["examined"] == 3, c)
+        # The tab's pattern origin moved: the panel and its screws ride.
+        at = position(d, panel_occ)
+        before = position(d, screw0)
+        d.call("set_active_part", part="tab")
+        t = row(d, pat)
+        t["origin_mm"] = [9, -2]
+        d.call("modify_feature", feature_id=pat, feature=t)
+        d.call("set_active_part", part="joint")
+        moved = [a - b for a, b in zip(position(d, panel_occ), at)]
+        rode = [a - b for a, b in zip(position(d, screw0), before)]
+        expect(abs(math.hypot(*moved) - 4) < 1e-6 and close(moved, rode),
+               (moved, rode))
+        c = d.call("check_fasteners")
+        expect(c["ok"] and c["examined"] == 3, c)
+
         # Through disk.
         path = os.path.join(tmp, "joint.lob")
         d.call("save_project", path=path)
@@ -273,6 +346,8 @@ def main():
         expect(m["a"]["anchor"] == {"pattern": pat} and m["holes"] == 3
                and m["status"] == "satisfied", m)
         holes_meet(d, tab_occ, panel_occ, (pat, copy))
+        c = d.call("check_fasteners")
+        expect(c["ok"] and c["examined"] == 3, c)
     finally:
         app.terminate()
 

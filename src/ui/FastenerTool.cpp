@@ -52,6 +52,45 @@ FastenerRequest RequestOf(const AppState::FastenerTool& tool, bool dryRun) {
   return r;
 }
 
+void ClearPatternOffer(AppState::FastenerTool& tool) {
+  tool.patternOccurrence = 0;
+  tool.patternInner.clear();
+  tool.patternFeature = 0;
+  tool.patternName.clear();
+  tool.patternHoles = 0;
+  tool.patternOk = false;
+  tool.patternWhy.clear();
+  tool.patternPlan.clear();
+}
+
+// Fill the pattern (docs/assemblies/README.md#fasteners-in-a-pattern): when
+// the hole picked stands on a HolePattern with a Hole on it, the whole
+// pattern dry-run, so the window can offer it and the ghost stand in every
+// hole. Without a far end only: a far end is one axis's.
+void RefreshPatternOffer(AppState& state) {
+  AppState::FastenerTool& tool = state.fastenerTool;
+  ClearPatternOffer(tool);
+  if (!tool.rimElement.IsSet() || tool.farElement.IsSet())
+    return;
+  const std::optional<PatternPick> pick =
+      PatternOfRim(state, RimPick{tool.rimOccurrence, tool.rimElement});
+  if (!pick)
+    return;
+  tool.patternOccurrence = pick->occurrence;
+  tool.patternInner = pick->innerPath;
+  tool.patternFeature = pick->featureId;
+  FastenerRequest r = RequestOf(tool, /*dryRun=*/true);
+  r.farEnd = {};
+  const PatternFastenerFit fit = FitFastenersToPattern(state, *pick, r);
+  tool.patternName = fit.label;
+  tool.patternHoles = static_cast<int>(fit.fits.size());
+  tool.patternOk = fit.ok;
+  tool.patternWhy = fit.why;
+  for (const FastenerFit& f : fit.fits)
+    tool.patternPlan.insert(tool.patternPlan.end(), f.plan.begin(),
+                            f.plan.end());
+}
+
 } // namespace
 
 void ArmFastenerRim(AppState& state) {
@@ -82,6 +121,7 @@ void OpenFastenerTool(AppState& state) {
 void CloseFastenerTool(AppState& state) {
   state.fastenerTool.open = false;
   state.fastenerTool.plan.clear(); // SyncFastenerGhost drops the instances
+  ClearPatternOffer(state.fastenerTool);
   if (state.slotPick.featureId == kFastenerToolSlot)
     state.slotPick = {};
 }
@@ -92,6 +132,7 @@ void RefreshFastenerFit(AppState& state) {
   tool.summary.clear();
   tool.why.clear();
   tool.plan.clear();
+  ClearPatternOffer(tool);
   if (!tool.rimElement.IsSet())
     return;
   const FastenerFit fit =
@@ -101,6 +142,7 @@ void RefreshFastenerFit(AppState& state) {
   tool.summary = fit.summary;
   tool.why = fit.why;
   tool.plan = fit.plan;
+  RefreshPatternOffer(state);
 }
 
 void FastenerRimPicked(AppState& state, const SelectionItem& item) {
@@ -162,14 +204,18 @@ void ClearFastenerGhost(AppState& state) {
 
 void SyncFastenerGhost(AppState& state) {
   const AppState::FastenerTool& tool = state.fastenerTool;
-  const bool wanted =
-      tool.open && tool.ok && !tool.plan.empty() && state.meshRenderer;
+  // The joint about to be placed -- in every hole of the pattern when the
+  // pick stands on one that can be filled (Fill the pattern).
+  const std::vector<PlannedPart>& plan =
+      tool.patternOk ? tool.patternPlan : tool.plan;
+  const bool wanted = tool.open && (tool.ok || tool.patternOk) &&
+                      !plan.empty() && state.meshRenderer;
   if (!wanted) {
     if (!state.gpu.fastenerGhostInstances.empty())
       ClearFastenerGhost(state);
     return;
   }
-  const std::string key = GhostKey(tool.plan);
+  const std::string key = GhostKey(plan);
   if (key == state.gpu.fastenerGhostKey)
     return; // nothing moved; the every-frame path does nothing, as designed
   ClearFastenerGhost(state);
@@ -181,7 +227,7 @@ void SyncFastenerGhost(AppState& state) {
   // near-neutral tint read as washed-out geometry rather than as a preview,
   // which is the one thing a preview must not do.
   const glm::vec3 kGhostTint(0.35f, 0.62f, 1.0f);
-  for (const PlannedPart& part : tool.plan) {
+  for (const PlannedPart& part : plan) {
     Document scratch;
     scratch.AddFeature(std::make_unique<FastenerFeature>(
         "", part.standard, part.size, part.length));
@@ -331,6 +377,17 @@ void DrawFastenerToolWindow(AppState& state) {
     ImGui::TextWrapped("%s", state.slotPick.miss.c_str());
     ImGui::PopStyleColor();
   }
+  if (tool.patternFeature != 0) {
+    if (tool.patternOk) {
+      ImGui::TextWrapped("The hole is one of %s: Fill the pattern puts this "
+                         "joint in each of its %d holes.",
+                         tool.patternName.c_str(), tool.patternHoles);
+    } else {
+      ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.95f, 0.75f, 0.25f, 1.0f));
+      ImGui::TextWrapped("Fill the pattern: %s", tool.patternWhy.c_str());
+      ImGui::PopStyleColor();
+    }
+  }
 
   ImGui::Separator();
   ImGui::BeginDisabled(!tool.ok);
@@ -354,6 +411,8 @@ void DrawFastenerToolWindow(AppState& state) {
       tool.farOccurrence = 0;
       tool.summary.clear();
       tool.ok = false;
+      tool.plan.clear();
+      ClearPatternOffer(tool);
       ArmFastenerRim(state);
     } else {
       tool.ok = false;
@@ -361,6 +420,49 @@ void DrawFastenerToolWindow(AppState& state) {
     }
   }
   ImGui::EndDisabled();
+  // Fill the pattern: offered when the hole picked stands on a hole
+  // pattern, its ghost already in every hole. Disabled saying why when one
+  // hole refuses (U10).
+  if (tool.patternFeature != 0) {
+    ImGui::SameLine();
+    ImGui::BeginDisabled(!tool.patternOk);
+    const std::string label = "Fill the pattern (" +
+                              std::to_string(tool.patternHoles) +
+                              ")###fastener_fill_pattern";
+    if (ImGui::Button(label.c_str())) {
+      FastenerRequest r = RequestOf(tool, /*dryRun=*/false);
+      r.farEnd = {};
+      const PatternFastenerFit fit = FitFastenersToPattern(
+          state,
+          PatternPick{tool.patternOccurrence, tool.patternInner,
+                      tool.patternFeature},
+          r);
+      if (fit.ok) {
+        tool.placed += static_cast<int>(fit.fits.size());
+        for (const FastenerFit& f : fit.fits)
+          tool.joined += static_cast<int>(f.mates.size());
+        tool.rimElement = {};
+        tool.rimOccurrence = 0;
+        tool.farElement = {};
+        tool.farOccurrence = 0;
+        tool.summary.clear();
+        tool.ok = false;
+        tool.plan.clear();
+        ClearPatternOffer(tool);
+        ArmFastenerRim(state);
+      } else {
+        tool.patternOk = false;
+        tool.patternWhy = fit.why;
+      }
+    }
+    ImGui::EndDisabled();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+      ImGui::SetTooltip("%s", tool.patternOk
+                                  ? ("A joint in every hole of " +
+                                     tool.patternName + ", one undo step")
+                                        .c_str()
+                                  : tool.patternWhy.c_str());
+  }
   ImGui::SameLine();
   if (ImGui::Button("Close###fastener_done"))
     CloseFastenerTool(state);

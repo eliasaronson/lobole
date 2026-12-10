@@ -2457,6 +2457,19 @@ struct AppState {
     int joined = 0;
     // What Place would put where, from the last dry run. Drives the ghost.
     std::vector<PlannedPart> plan;
+    // Fill the pattern (docs/assemblies/README.md#fasteners-in-a-pattern):
+    // the hole picked stands on a HolePattern with a Hole on it, so the tool
+    // offers every hole of it. `patternFeature` 0 = not offered. The dry run
+    // of the whole pattern -- every hole's joint, or the first refusal --
+    // and its plan, which the ghost then draws in every hole.
+    uint64_t patternOccurrence = 0;
+    std::vector<uint64_t> patternInner;
+    uint64_t patternFeature = 0;
+    std::string patternName;
+    int patternHoles = 0;
+    bool patternOk = false;
+    std::string patternWhy;
+    std::vector<PlannedPart> patternPlan;
   } fastenerTool;
 
   // The translucent preview of the joint about to be placed, and the key it

@@ -1076,8 +1076,20 @@ std::optional<glm::dmat4> SeatFrameMemo(const AttachSeat& seat,
                                     partById, asmById, why, memo);
   if (!onFace)
     return fail("its face: " + why);
-  const auto onAxis = SeatFaceFrame(seat.axis, seat.innerPath, parent, asmDoc,
-                                    partById, asmById, why, memo);
+  auto onAxis = SeatFaceFrame(seat.axis, seat.innerPath, parent, asmDoc,
+                              partById, asmById, why, memo);
+  // A bore its own feature cut in pieces ("4/p1/bore;M4" regenerating as
+  // "...;M4.0" and "...;M4.1", the cylinder's seam falling elsewhere when the
+  // hole moved): for the AXIS any piece is the same cylinder, so the first
+  // piece stands in (docs/parts/README.md#attached-and-mated). A face seat
+  // still refuses a split: its pieces are different faces.
+  for (int k = 0; !onAxis && k < 8; k++) {
+    ElementRef piece = seat.axis;
+    piece.name += "." + std::to_string(k);
+    std::string pieceWhy;
+    onAxis = SeatFaceFrame(piece, seat.innerPath, parent, asmDoc, partById,
+                           asmById, pieceWhy, memo);
+  }
   if (!onAxis)
     return fail("its axis: " + why);
   const glm::dvec3 n = glm::normalize(glm::dvec3((*onFace)[2]));

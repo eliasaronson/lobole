@@ -8,6 +8,7 @@
 #include "core/Command.h"
 #include "core/Measure.h"
 #include "core/PatternMate.h"
+#include "core/features/HoleFeature.h"
 #include "core/features/HolePatternFeature.h"
 #include "ui/AppActionsInternal.h" // PartRenderCacheStore (the resync cache)
 #include "ui/AssemblyActions.h"
@@ -4139,6 +4140,158 @@ void RegisterAssemblyGuiTests(ImGuiTestEngine* engine) {
     IM_CHECK(s_App->fastenerChecks[0].find("nut buried in") !=
              std::string::npos);
     s_App->bomWindowOpen = false; // a floating window must not outlive its test
+  };
+
+  // Fill the pattern (docs/assemblies/README.md#fasteners-in-a-pattern): a
+  // panel placed on a tab by a pattern mate, both drilled. A click on one of
+  // the panel's holes in the Fastener tool offers every hole of its pattern,
+  // the ghost joint in each, and one click places them all -- hardware only,
+  // the pattern mate locating the joint -- as one undo step.
+  t = IM_REGISTER_TEST(engine, "parts", "fill_the_pattern_places_every_screw");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    ctx->SetRef("//##MainMenuBar");
+    ctx->MenuClick("File/New");
+    ctx->Yield();
+    const auto faceFacing = [](const Document& d, const glm::dvec3& n) {
+      for (const auto& [idx, name] : d.GetBodies()[0].elementMap.names) {
+        glm::dvec3 c, nrm, u;
+        if (d.GetBodies()[0].shape.FacePlane(idx, c, nrm, u) &&
+            glm::dot(nrm, n) > 1 - 1e-9)
+          return name;
+      }
+      return std::string();
+    };
+    const auto drill = [](uint64_t pattern) {
+      auto ho =
+          std::make_unique<HoleFeature>("Holes", 0, HoleKind::Simple, 1, 1);
+      ho->patternId = pattern;
+      ho->fitKind = "normal";
+      ho->through = true;
+      return ho;
+    };
+    Document& tabDoc = *Doc();
+    tabDoc.AddFeature(std::make_unique<BoxFeature>(
+        "Tab", glm::dvec3(-30.0, -20.0, 0.0), 60.0, 40.0, 6.0));
+    tabDoc.Regenerate();
+    auto hp = std::make_unique<HolePatternFeature>("Tab holes");
+    hp->face = {tabDoc.GetFeature(0)->GetId(), faceFacing(tabDoc, {0, 0, 1})};
+    hp->points = {{-12.0, 4.0}, {12.0, 4.0}, {0.0, -9.0}};
+    hp->pointExprs.assign(3, Vec2Exprs{});
+    hp->thread = "M5";
+    tabDoc.AddFeature(std::move(hp));
+    const uint64_t pat = tabDoc.GetFeature(1)->GetId();
+    tabDoc.AddFeature(drill(pat));
+    tabDoc.Regenerate();
+    const uint64_t tabPart = s_App->parts[0].id;
+
+    ui::AddPart(*s_App, "Panel");
+    Document& panelDoc = *Doc();
+    panelDoc.AddFeature(std::make_unique<BoxFeature>(
+        "Panel", glm::dvec3(-40.0, -30.0, 0.0), 80.0, 60.0, 2.0));
+    panelDoc.Regenerate();
+    auto cp = std::make_unique<HolePatternFeature>("Panel holes");
+    cp->face = {panelDoc.GetFeature(0)->GetId(),
+                faceFacing(panelDoc, {0, 0, -1})};
+    cp->facing = HolePatternFeature::Facing::Opposed;
+    IM_CHECK(ui::PointPatternAt(*s_App, *cp, tabPart, pat).empty());
+    panelDoc.AddFeature(std::move(cp));
+    const uint64_t copy = panelDoc.GetFeature(1)->GetId();
+    panelDoc.AddFeature(drill(copy));
+    panelDoc.Regenerate();
+    const uint64_t panelPart = s_App->parts[1].id;
+
+    ui::SetActivePart(*s_App, ui::AddAssembly(*s_App, "Joint"));
+    Occurrence ot;
+    ot.name = "Tab";
+    ot.partId = tabPart;
+    ot.fixed = true;
+    const uint64_t tab = s_App->assembly->AddOccurrence(ot);
+    Occurrence op;
+    op.name = "Panel";
+    op.partId = panelPart;
+    op.position = glm::dvec3(200.0, 0.0, 0.0);
+    const uint64_t panel = s_App->assembly->AddOccurrence(op);
+    Connector ca, cb;
+    ca.occurrenceId = tab;
+    ca.anchor.patternId = pat;
+    cb.occurrenceId = panel;
+    cb.anchor.patternId = copy;
+    const std::vector<ui::PatternPair> pairs = {{ca, cb}};
+    const ui::PatternMatePlan plan = ui::PlanPatternMates(*s_App, pairs, false);
+    IM_CHECK(plan.ok);
+    IM_CHECK_EQ(
+        ui::AddPatternMates(*s_App, pairs, plan, "", 0.0, "", false).size(),
+        (size_t)1);
+    ctx->Yield(4);
+
+    // A point on the rim of the panel's hole 0, where the head goes: the
+    // panel's top, 8 mm up.
+    std::string why;
+    const std::optional<ElementRef> rimRef = ui::RimOfPatternHole(
+        *ui::PartDocById(*s_App, panelPart),
+        *dynamic_cast<const HolePatternFeature*>(
+            ui::PartDocById(*s_App, panelPart)->FindFeatureById(copy)),
+        0, &why);
+    IM_CHECK(rimRef.has_value());
+    const std::optional<Measure::RimCircle> circle = Measure::RimCircleOf(
+        ui::PartDocById(*s_App, panelPart)->GetBodies(), *rimRef);
+    IM_CHECK(circle.has_value());
+    const glm::dmat4 pw =
+        ui::OccurrenceMatrix(*s_App->assembly->FindById(panel));
+    const glm::dvec3 centre(pw * glm::dvec4(circle->centre, 1.0));
+    IM_CHECK(std::abs(centre.z - 8.0) < 1e-6);
+    const glm::vec3 rim(centre + glm::dvec3(circle->radius, 0.0, 0.0));
+    s_App->camera->StopAnimation();
+    s_App->camera->SetTarget(rim);
+    s_App->camera->SetUp(glm::vec3(0, 0, 1));
+    s_App->camera->SetPosition(rim + glm::vec3(26.0f, -26.0f, 26.0f));
+    ctx->Yield(3);
+
+    ToolbarClick(ctx, "###tb_fastener");
+    ctx->Yield(2);
+    IM_CHECK(s_App->fastenerTool.open);
+    ctx->MouseMoveToPos(WorldToWindow(rim));
+    ctx->Yield();
+    ctx->MouseClick(ImGuiMouseButton_Left);
+    ctx->Yield(3);
+    const auto& tool = s_App->fastenerTool;
+    IM_CHECK(tool.rimElement.IsSet());
+    IM_CHECK_EQ(tool.rimOccurrence, panel);
+    IM_CHECK(tool.ok);
+    // The hole is one of a pattern: offered, every hole's joint planned and
+    // ghosted -- a screw in each of three.
+    IM_CHECK_EQ(tool.patternFeature, copy);
+    IM_CHECK(tool.patternOk);
+    IM_CHECK_EQ(tool.patternHoles, 3);
+    IM_CHECK_EQ(tool.patternPlan.size(), (size_t)3);
+    ctx->Yield(2);
+    IM_CHECK_EQ(s_App->gpu.fastenerGhostInstances.size(), (size_t)3);
+    // A nut on each: the plan grows with what is ticked.
+    ctx->ItemClick("//Fastener###ToolWindow/###fastener_nut");
+    ctx->Yield(3);
+    IM_CHECK(tool.patternOk);
+    IM_CHECK_EQ(s_App->gpu.fastenerGhostInstances.size(), (size_t)6);
+
+    const size_t before = s_App->assembly->GetOccurrences().size();
+    ctx->ItemClick("//Fastener###ToolWindow/###fastener_fill_pattern");
+    ctx->Yield(4);
+    IM_CHECK_EQ(s_App->assembly->GetOccurrences().size(), before + 6);
+    // Hardware only: the pattern mate is still the only mate.
+    IM_CHECK_EQ(s_App->assembly->MateCount(), (size_t)1);
+    IM_CHECK_EQ(tool.placed, 3);
+    IM_CHECK_EQ(tool.joined, 0);
+    IM_CHECK(!tool.rimElement.IsSet());
+    IM_CHECK_EQ(tool.patternFeature, (uint64_t)0);
+    ctx->Yield(2);
+    IM_CHECK(s_App->gpu.fastenerGhostInstances.empty());
+    IM_CHECK(ui::CheckFasteners(*s_App).findings.empty());
+
+    ctx->ItemClick("//Fastener###ToolWindow/###fastener_done");
+    ctx->Yield(2);
+    // One undo takes every joint back.
+    ctx->KeyPress(ImGuiMod_Ctrl | ImGuiKey_Z);
+    ctx->Yield(3);
+    IM_CHECK_EQ(s_App->assembly->GetOccurrences().size(), before);
   };
 
   // A project variable is edited from an assembly tab, by clicking.

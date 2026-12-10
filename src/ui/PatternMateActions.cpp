@@ -64,9 +64,11 @@ int HolesOfMate(AppState& state, const Mate& m) {
   return side ? static_cast<int>(side->pattern->Holes().size()) : 0;
 }
 
+// A fastener mate fit_fastener made: by its mark, which a rename keeps
+// (an older file's "Bolted ..." names were read as the mark on load).
 bool IsBolted(const Mate& m) {
-  return m.type == MateType::Fastened && !m.joint &&
-         !assembly::IsPatternMate(m) && m.name.starts_with("Bolted");
+  return m.bolted && m.type == MateType::Fastened && !m.joint &&
+         !assembly::IsPatternMate(m);
 }
 
 } // namespace

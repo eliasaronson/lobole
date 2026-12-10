@@ -22,9 +22,11 @@
 #include "common/Logger.h"
 #include "core/AssemblySolve.h"
 #include "core/Command.h"
+#include "core/ElementOrigin.h"
 #include "core/Feature.h"
 #include "core/MassProps.h"
 #include "core/Measure.h"
+#include "core/PatternMate.h"
 #include "core/drawing/DrawingCallout.h"
 #include "core/drawing/DrawingDimension.h"
 #include "core/drawing/DrawingExport.h"
@@ -37,6 +39,7 @@
 #include "core/features/FastenerFeature.h"
 #include "core/features/FilletFeature.h"
 #include "core/features/HoleFeature.h"
+#include "core/features/HolePatternFeature.h"
 #include "core/io/Autosaver.h"
 #include "core/io/GitVault.h"
 #include "core/io/ImportAssembly.h"
@@ -53,6 +56,7 @@
 #include "render/SketchRenderer.h"
 #include "render/VulkanCommon.h"
 #include "ui/DragMath.h"
+#include "ui/PatternMateActions.h" // PlacedPatterns
 
 #include "core/features/PatternFeature.h"
 #include "core/features/RevolveFeature.h"
@@ -371,6 +375,7 @@ uint64_t JoinAcrossInterface(AppState& state, const assembly::FlatInstance& a,
   Mate mate;
   mate.type = MateType::Fastened;
   mate.name = "Bolted";
+  mate.bolted = true; // the mark, not the name (a rename keeps it)
   mate.a.occurrenceId = a.rootOccurrenceId;
   mate.a.innerPath = a.innerIds;
   mate.a.anchor.face = faceA->face;
@@ -470,8 +475,12 @@ FastenerCoversOn(AppState& state, const AssemblyDocument& assembly,
   return out;
 }
 
-FastenerFit FitFastenerToHole(AppState& state, const RimPick& rim,
-                              const FastenerRequest& request) {
+namespace {
+// FitFastenerToHole's body. `ownStep` is whether a placement takes its own
+// undo step: a lone fit does, a pattern's fits share ONE taken before the
+// first (docs/parts/README.md#placing-is-one-undo-step).
+FastenerFit FitOne(AppState& state, const RimPick& rim,
+                   const FastenerRequest& request, bool ownStep) {
   FastenerFit fit;
   const auto fail = [&](const std::string& why) -> FastenerFit {
     fit.ok = false;
@@ -1159,7 +1168,8 @@ FastenerFit FitFastenerToHole(AppState& state, const RimPick& rim,
   // The whole joint is one undo step: the screw, its washers, its nut and
   // the mates that hold the parts
   // (docs/parts/README.md#placing-is-one-undo-step).
-  SnapshotAssembly(state);
+  if (ownStep)
+    SnapshotAssembly(state);
   // The commit just walks the plan. It used to recompute the same arithmetic
   // a second time, which is how a preview and a placement come to disagree.
   for (size_t i = 0; i < fit.plan.size(); i++) {
@@ -1172,7 +1182,7 @@ FastenerFit FitFastenerToHole(AppState& state, const RimPick& rim,
                       i == 0 ? request.drive : std::string{}, part.position,
                       part.orientation, &fit.why, part.ridesOn, &loose, false);
     if (id == 0) {
-      if (fit.placed.empty()) // nothing changed: no undo step for it
+      if (fit.placed.empty() && ownStep) // nothing changed: no undo step
         DropAssemblySnapshot(state);
       return fail(fit.why);
     }
@@ -1230,6 +1240,52 @@ FastenerFit FitFastenerToHole(AppState& state, const RimPick& rim,
         continue;
       spanned.push_back(&seg);
     }
+    // ONLY HARDWARE where a pattern mate already locates the two parts by
+    // their holes (docs/assemblies/README.md#fasteners-in-a-pattern): an
+    // interface whose two leaves a pattern mate joins, with a hole of its
+    // patterns on this axis, gets no Bolted mate -- the pattern mate is the
+    // joint, and a second mate held where the parts happen to stand would
+    // only fight it. The fit names it as `locatedBy`.
+    struct Located { // copies: adding a mate below moves the mate list
+      uint64_t mate = 0;
+      Connector a, b;
+    };
+    std::vector<Located> located;
+    if (std::any_of(state.assembly->GetMates().begin(),
+                    state.assembly->GetMates().end(),
+                    [](const Mate& m) { return assembly::IsPatternMate(m); })) {
+      const std::vector<PlacedPattern> patterns = PlacedPatterns(state);
+      const auto sideOf = [&](const Connector& c) -> const PlacedPattern* {
+        for (const PlacedPattern& pp : patterns)
+          if (pp.occurrence == c.occurrenceId && pp.innerPath == c.innerPath &&
+              pp.pattern != nullptr &&
+              pp.pattern->GetId() == c.anchor.patternId)
+            return &pp;
+        return nullptr;
+      };
+      const auto onAxis = [&](const PlacedPattern& pp) {
+        if (std::abs(glm::dot(pp.axis, axis)) < std::cos(glm::radians(1.0)))
+          return false;
+        for (const PlacedPattern::Hole& h : pp.holes) {
+          const glm::dvec3 d = h.world - centre;
+          if (glm::length(d - glm::dot(d, axis) * axis) <= radius)
+            return true;
+        }
+        return false;
+      };
+      for (const Mate& m : state.assembly->GetMates()) {
+        if (!assembly::IsPatternMate(m))
+          continue;
+        const PlacedPattern* pa = sideOf(m.a);
+        const PlacedPattern* pb = sideOf(m.b);
+        if (pa != nullptr && pb != nullptr && (onAxis(*pa) || onAxis(*pb)))
+          located.push_back({m.id, m.a, m.b});
+      }
+    }
+    const auto leafIs = [](const assembly::FlatInstance& f,
+                           const Connector& c) {
+      return f.rootOccurrenceId == c.occurrenceId && f.innerIds == c.innerPath;
+    };
     for (size_t i = 0; i + 1 < spanned.size(); i++) {
       const parts::StackSegment& nearSeg = *spanned[i];
       const parts::StackSegment& next = *spanned[i + 1];
@@ -1239,6 +1295,16 @@ FastenerFit FitFastenerToHole(AppState& state, const RimPick& rim,
       const assembly::FlatInstance* b = instFor(next.occurrence);
       if (a == nullptr || b == nullptr)
         continue;
+      const auto by =
+          std::find_if(located.begin(), located.end(), [&](const Located& l) {
+            return (leafIs(*a, l.a) && leafIs(*b, l.b)) ||
+                   (leafIs(*a, l.b) && leafIs(*b, l.a));
+          });
+      if (by != located.end()) {
+        if (fit.locatedBy == 0)
+          fit.locatedBy = by->mate;
+        continue;
+      }
       if (const uint64_t id = JoinAcrossInterface(state, *a, nearSeg.exit, *b,
                                                   next.enter, centre, axis))
         fit.mates.push_back(id);
@@ -1263,6 +1329,296 @@ FastenerFit FitFastenerToHole(AppState& state, const RimPick& rim,
               ms(tPhase0, now));
   }
   return fit;
+}
+} // namespace
+
+FastenerFit FitFastenerToHole(AppState& state, const RimPick& rim,
+                              const FastenerRequest& request) {
+  return FitOne(state, rim, request, /*ownStep=*/true);
+}
+
+// ---- Fasteners in a pattern -------------------------------------------------
+// (docs/assemblies/README.md#fasteners-in-a-pattern)
+
+std::vector<ScrewLine> PlacedScrewLines(AppState& state) {
+  std::vector<ScrewLine> out;
+  if (!state.assembly)
+    return out;
+  for (const assembly::FlatInstance& leaf : FlattenActiveAssembly(state)) {
+    const FastenerFeature* f = SoleFastenerOf(leaf.part);
+    if (f == nullptr || !leaf.visible)
+      continue;
+    const std::optional<double> d = parts::NominalDiameter(f->size);
+    ScrewLine line;
+    line.occurrence = leaf.rootOccurrenceId;
+    line.name = leaf.path;
+    line.origin = glm::dvec3(leaf.world[3]);
+    line.axis = glm::normalize(glm::dvec3(leaf.world[2]));
+    line.radius = d ? *d * 0.5 : 0.5;
+    out.push_back(std::move(line));
+  }
+  return out;
+}
+
+const ScrewLine* ScrewThrough(const std::vector<ScrewLine>& lines,
+                              const glm::dvec3& at, const glm::dvec3& axis) {
+  for (const ScrewLine& s : lines) {
+    if (std::abs(glm::dot(s.axis, axis)) < std::cos(glm::radians(1.0)))
+      continue;
+    const glm::dvec3 d = at - s.origin;
+    if (glm::length(d - glm::dot(d, s.axis) * s.axis) <= s.radius)
+      return &s;
+  }
+  return nullptr;
+}
+
+namespace {
+// The Holes standing on `pattern` in `part` that regenerated.
+std::vector<const HoleFeature*> HolesOn(const Document& part,
+                                        const HolePatternFeature& pattern) {
+  std::vector<const HoleFeature*> out;
+  for (const auto& f : part.GetFeatures())
+    if (const auto* h = dynamic_cast<const HoleFeature*>(f.get());
+        h != nullptr && h->patternId == pattern.GetId() && !h->IsSuppressed())
+      out.push_back(h);
+  return out;
+}
+} // namespace
+
+std::optional<ElementRef> RimOfPatternHole(const Document& part,
+                                           const HolePatternFeature& pattern,
+                                           uint32_t holeId, std::string* why) {
+  const auto refuse = [&](std::string w) -> std::optional<ElementRef> {
+    if (why != nullptr)
+      *why = std::move(w);
+    return std::nullopt;
+  };
+  std::set<uint64_t> holes;
+  for (const HoleFeature* h : HolesOn(part, pattern))
+    holes.insert(h->GetId());
+  if (holes.empty())
+    return refuse("'" + pattern.GetName() +
+                  "' has no Hole: the part is not drilled. Add a Hole on the "
+                  "pattern (Hole {pattern: " +
+                  std::to_string(pattern.GetId()) + "})");
+  // Lowest along the joint frame's Z: the joint frame stands on the face
+  // the parts meet at, its Z out of the part, so the mouth farthest down it
+  // is the one on the far side, where the head goes.
+  const glm::dmat4 toJoint = glm::inverse(pattern.JointFrame());
+  std::optional<ElementRef> best;
+  double lowest = 0.0;
+  std::vector<CADShape::FaceSnap> snaps;
+  for (const Body& body : part.GetBodies()) {
+    if (body.reference)
+      continue;
+    for (const auto& [faceIndex, name] : body.elementMap.names) {
+      const topo::ElementOrigin o = topo::DecodeElementName(name);
+      if (!o.ok || !holes.contains(o.madeBy) || o.entity != holeId ||
+          (o.role != topo::ElementRole::Bore &&
+           o.role != topo::ElementRole::Countersink))
+        continue;
+      snaps.clear();
+      body.shape.FaceSnapPoints(faceIndex, snaps);
+      for (const CADShape::FaceSnap& sp : snaps) {
+        if (!sp.circleCenter)
+          continue;
+        const std::string* edge = body.elementMap.EdgeNameOf(sp.edgeIndex);
+        if (edge == nullptr)
+          continue;
+        const double z = (toJoint * glm::dvec4(sp.point, 1.0)).z;
+        if (best && z >= lowest - 1e-6)
+          continue;
+        best = ElementRef{body.createdBy, *edge};
+        lowest = z;
+      }
+    }
+  }
+  if (!best)
+    return refuse("hole " + std::to_string(holeId) + " of '" +
+                  pattern.GetName() +
+                  "' has no rim: the Holes on the pattern cut nothing there "
+                  "(its centre meets no material, or a later feature took "
+                  "the bore away)");
+  return best;
+}
+
+std::optional<PatternPick> PatternOfRim(AppState& state, const RimPick& rim) {
+  if (!state.assembly || !rim.element.IsSet())
+    return std::nullopt;
+  for (const assembly::FlatInstance& leaf : FlattenActiveAssembly(state)) {
+    if (leaf.part == nullptr ||
+        (rim.occurrence != 0 && leaf.rootOccurrenceId != rim.occurrence) ||
+        (!rim.innerPath.empty() && leaf.innerIds != rim.innerPath))
+      continue;
+    const std::optional<Measure::RimCircle> circle =
+        Measure::RimCircleOf(leaf.part->GetBodies(), rim.element);
+    if (!circle)
+      continue;
+    const glm::dvec3 c(circle->centre);
+    const glm::dvec3 ax = glm::normalize(glm::dvec3(circle->axis));
+    for (const auto& f : leaf.part->GetFeatures()) {
+      const auto* hp = dynamic_cast<const HolePatternFeature*>(f.get());
+      if (hp == nullptr || hp->IsSuppressed() || !hp->GetError().empty() ||
+          HolesOn(*leaf.part, *hp).empty())
+        continue;
+      const glm::dvec3 jz = glm::normalize(glm::dvec3(hp->JointFrame()[2]));
+      if (std::abs(glm::dot(jz, ax)) < std::cos(glm::radians(1.0)))
+        continue;
+      for (const PatternHole& h : hp->Holes()) {
+        const glm::dvec3 d = h.position - c;
+        if (glm::length(d - glm::dot(d, ax) * ax) < 1e-3)
+          return PatternPick{leaf.rootOccurrenceId, leaf.innerIds, hp->GetId()};
+      }
+    }
+  }
+  return std::nullopt;
+}
+
+PatternFastenerFit FitFastenersToPattern(AppState& state,
+                                         const PatternPick& pick,
+                                         const FastenerRequest& request) {
+  PatternFastenerFit out;
+  const auto fail = [&](std::string why) -> PatternFastenerFit {
+    out.ok = false;
+    out.why = std::move(why);
+    out.fits.clear();
+    out.holes.clear();
+    return out;
+  };
+  if (state.assembly == nullptr)
+    return fail("a fastener goes in an ASSEMBLY — switch to the assembly tab "
+                "and name the pattern there");
+  if (request.farEnd.element.IsSet())
+    return fail("a far end says where ONE hole's joint ends, on its axis, "
+                "and a pattern's holes stand on as many axes: fill the "
+                "pattern without one, or fit that hole from its rim");
+  const Occurrence* occ = state.assembly->FindById(pick.occurrence);
+  if (occ == nullptr)
+    return fail("occurrence " + std::to_string(pick.occurrence) +
+                " is not in this assembly");
+  const std::vector<assembly::FlatInstance> flat = FlattenActiveAssembly(state);
+  const assembly::FlatInstance* leaf = nullptr;
+  int under = 0;
+  for (const assembly::FlatInstance& f : flat)
+    if (f.rootOccurrenceId == pick.occurrence) {
+      under++;
+      if (f.innerIds == pick.innerPath)
+        leaf = &f;
+    }
+  if (leaf == nullptr)
+    return fail(pick.innerPath.empty() && under > 1
+                    ? "'" + occ->name +
+                          "' places a sub-assembly: name the part the "
+                          "pattern is on with inner_path"
+                    : "inner_path names no part placed under '" + occ->name +
+                          "'");
+  if (leaf->part == nullptr)
+    return fail("'" + leaf->path + "' has no part loaded");
+  const auto* hp = dynamic_cast<const HolePatternFeature*>(
+      leaf->part->FindFeatureById(pick.featureId));
+  if (hp == nullptr) {
+    std::string names;
+    for (const auto& f : leaf->part->GetFeatures())
+      if (dynamic_cast<const HolePatternFeature*>(f.get()) != nullptr)
+        names += (names.empty() ? "" : ", ") + f->GetName() + " (" +
+                 std::to_string(f->GetId()) + ")";
+    return fail("feature " + std::to_string(pick.featureId) +
+                " is no hole pattern of '" + leaf->path + "'" +
+                (names.empty() ? std::string(", which has none")
+                               : " -- its patterns: " + names));
+  }
+  out.label = leaf->path + "/" + hp->GetName();
+  if (hp->IsSuppressed())
+    return fail("'" + out.label + "' is suppressed");
+  if (!hp->GetError().empty())
+    return fail("'" + out.label + "' did not regenerate: " + hp->GetError());
+  if (HolesOn(*leaf->part, *hp).empty())
+    return fail("'" + out.label +
+                "' has no Hole: the part is not drilled. Add a Hole on the "
+                "pattern (Hole {pattern: " +
+                std::to_string(hp->GetId()) + "}) in its part first");
+
+  FastenerRequest req = request;
+  req.dryRun = true;
+  if (!hp->thread.empty()) {
+    if (!req.size.empty() && req.size != hp->thread)
+      return fail("'" + out.label + "' is a joint for " + hp->thread +
+                  ", not " + req.size +
+                  ": the size is the pattern's thread, so leave `size` out");
+    req.size = hp->thread;
+  }
+
+  // A hole a placed screw already runs through.
+  const std::vector<ScrewLine> screws = PlacedScrewLines(state);
+  for (const PlacedPattern& pp : PlacedPatterns(state, {pick.occurrence})) {
+    if (pp.innerPath != pick.innerPath || pp.pattern == nullptr ||
+        pp.pattern->GetId() != pick.featureId)
+      continue;
+    for (const PlacedPattern::Hole& h : pp.holes)
+      if (const ScrewLine* s = ScrewThrough(screws, h.world, pp.axis))
+        return fail("hole " + std::to_string(h.id) + " of '" + out.label +
+                    "' already has a fastener (" + s->name +
+                    "): fill the others from their rims, or delete it "
+                    "first");
+  }
+
+  // Every hole derived dry before anything is placed: one refusal refuses
+  // them all.
+  std::vector<RimPick> rims;
+  for (const PatternHole& h : hp->Holes()) {
+    std::string why;
+    const std::optional<ElementRef> rim =
+        RimOfPatternHole(*leaf->part, *hp, h.id, &why);
+    if (!rim)
+      return fail("hole " + std::to_string(h.id) + " of '" + out.label +
+                  "': " + why);
+    RimPick rp{pick.occurrence, *rim, leaf->innerIds};
+    FastenerFit f = FitOne(state, rp, req, /*ownStep=*/false);
+    if (!f.ok)
+      return fail("hole " + std::to_string(h.id) + " of '" + out.label +
+                  "': " + f.why);
+    out.holes.push_back(h.id);
+    out.fits.push_back(std::move(f));
+    rims.push_back(std::move(rp));
+  }
+  const auto isPick = [&](const Connector& c) {
+    return c.occurrenceId == pick.occurrence && c.innerPath == pick.innerPath &&
+           c.anchor.patternId == pick.featureId;
+  };
+  for (const Mate& m : state.assembly->GetMates())
+    if (assembly::IsPatternMate(m) && (isPick(m.a) || isPick(m.b))) {
+      out.locatedBy = m.id;
+      break;
+    }
+  if (request.dryRun) {
+    out.ok = true;
+    return out;
+  }
+
+  // Placed as ONE undo step: every hole's hardware and whatever mates the
+  // interfaces no pattern mate covers take.
+  SnapshotAssembly(state);
+  req.dryRun = false;
+  std::vector<FastenerFit> done;
+  for (size_t k = 0; k < rims.size(); k++) {
+    FastenerFit f = FitOne(state, rims[k], req, /*ownStep=*/false);
+    if (!f.ok) {
+      // The dry run derived this hole; a refusal now is a fault, and the
+      // joints already placed go back with the step.
+      if (done.empty() && f.placed.empty())
+        DropAssemblySnapshot(state);
+      else
+        (void)UndoAssembly(state);
+      return fail("hole " + std::to_string(out.holes[k]) + " of '" + out.label +
+                  "': " + f.why + " (nothing was placed)");
+    }
+    if (out.locatedBy == 0)
+      out.locatedBy = f.locatedBy;
+    done.push_back(std::move(f));
+  }
+  out.fits = std::move(done);
+  out.ok = true;
+  return out;
 }
 
 } // namespace ui

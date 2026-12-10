@@ -550,9 +550,13 @@ FastenerReport CheckFasteners(AppState& state) {
       continue;
     lost.insert(o.id);
     const FastenerFeature* f = SoleFastenerOf(OccurrencePartDoc(state, o));
-    out.push_back({o.id, f != nullptr ? f->Designation() : o.name,
-                   "is not in its hole: " + o.attachError +
-                       ". Re-fit it from the rim, or delete it."});
+    FastenerCheck lostOne;
+    lostOne.occurrence = o.id;
+    lostOne.part = f != nullptr ? f->Designation() : o.name;
+    lostOne.why = "is not in its hole: " + o.attachError +
+                  ". Re-fit it from the rim, or delete it.";
+    lostOne.kind = "not_in_hole";
+    out.push_back(std::move(lostOne));
   }
   const std::vector<assembly::FlatInstance> flat = FlattenActiveAssembly(state);
 
@@ -624,6 +628,7 @@ FastenerReport CheckFasteners(AppState& state) {
     if (stack.empty()) {
       finding.why = "spans nothing — there is no material on its axis, so it "
                     "is holding the two halves of the air together";
+      finding.kind = "spans_nothing";
       out.push_back(finding);
       continue;
     }
@@ -656,6 +661,93 @@ FastenerReport CheckFasteners(AppState& state) {
             return parts::ProfileFor(f->standard);
       return nullptr;
     };
+
+    // The LAYERS the shank runs through, hardware left out: a hole there
+    // whose axis is off the screw's by more than the clearance round it, or
+    // material with no hole at all. Either is a screw drawn through solid
+    // metal, which the length rules below would read as some other fault --
+    // a plate with no hole is a "blind hole" with nothing to bite
+    // (docs/parts/README.md#checking-placed-fasteners).
+    {
+      // Only the placements the probe found along the shank: a hole's
+      // wall is looked for face by face, and the axis crosses few parts.
+      const double shank = screw->length;
+      std::vector<parts::PlacedBody> layers;
+      for (size_t b = 0; b < all.size(); b++) {
+        if (owner[b] == i || SoleFastenerOf(flat[owner[b]].part) != nullptr)
+          continue;
+        const bool crossed = std::any_of(
+            stack.begin(), stack.end(), [&](const parts::StackSegment& seg) {
+              return seg.occurrence == all[b].occurrence &&
+                     seg.partId == all[b].partId && seg.enter < shank;
+            });
+        if (crossed)
+          layers.push_back(all[b]);
+      }
+      // Off its axis: by more than the radial clearance the hole leaves
+      // round this size (none in a tapped one), and a hundredth for the
+      // arithmetic.
+      constexpr double kAlignTolMm = 0.01;
+      for (const parts::BoreOnAxis& b :
+           parts::BoresOnAxis(layers, origin, axis, shank, *nominal * 0.5)) {
+        const double clearance =
+            b.tapped ? 0.0 : std::max(0.0, (b.diameter - *nominal) * 0.5);
+        if (b.offset <= clearance + kAlignTolMm)
+          continue;
+        finding.kind = "misaligned";
+        finding.layer = b.part;
+        finding.distanceMm = b.offset;
+        char off[32];
+        std::snprintf(off, sizeof off, "%.2f", b.offset);
+        char room[32];
+        std::snprintf(room, sizeof room, "%.2f", clearance);
+        finding.why = "is not on the axis of its hole in " + b.part +
+                      ": the hole (" +
+                      (b.feature.empty() ? std::string() : b.feature + ", ") +
+                      Mm(b.diameter) + " across) stands " + off +
+                      " mm off the screw's axis, " + "and an " + screw->size +
+                      " in it has " + room +
+                      " mm of radial clearance, so the shank is in the "
+                      "hole's wall. Move the hole onto the screw, or re-fit "
+                      "the screw from the rim.";
+        break;
+      }
+      if (finding.why.empty()) {
+        // No hole: material ON the axis from where the layer begins, within
+        // the shank. A floor inside the part is a blind hole's, and the
+        // length rules below judge that.
+        for (const parts::StackSegment& seg :
+             parts::TraverseAxis(layers, origin, axis, 0.0, shank)) {
+          const double overlap =
+              std::min(seg.exit, shank) - std::max(seg.enter, 0.0);
+          if (overlap <= 1e-3)
+            continue;
+          const parts::StackSegment* in = nullptr;
+          for (const parts::StackSegment& s : stack)
+            if (s.occurrence == seg.occurrence && s.partId == seg.partId &&
+                s.enter <= seg.enter + 1e-3 && s.exit >= seg.enter - 1e-3)
+              in = &s;
+          const double partEnter =
+              in != nullptr ? parts::PartEnter(stack, *in) : seg.enter;
+          if (seg.enter - partEnter > 1e-3)
+            continue;
+          finding.kind = "no_hole";
+          finding.layer = seg.part;
+          finding.overlapMm = overlap;
+          finding.why = "passes through " + seg.part +
+                        " where it has no hole: the shank runs " + Mm(overlap) +
+                        " through its material from " +
+                        Mm(std::max(seg.enter, 0.0)) +
+                        " down the axis. Drill the hole -- on the joint's "
+                        "pattern, if it has one -- or move the screw into it.";
+          break;
+        }
+      }
+      if (!finding.why.empty()) {
+        out.push_back(finding);
+        continue;
+      }
+    }
     // ITS nut: the FIRST one along the axis, and any jam nut tight against
     // it. Taking the last one found the nut of the bolt facing this one from
     // the other side of the cart — 646 mm away, past the joint, past the
@@ -712,6 +804,7 @@ FastenerReport CheckFasteners(AppState& state) {
                       "bearing on it and the joint clamps nothing. Something "
                       "moved out from under this fastener — re-fit it from "
                       "the rim.";
+        finding.kind = "nut_buried";
         break;
       }
       if (!finding.why.empty()) {
@@ -734,6 +827,7 @@ FastenerReport CheckFasteners(AppState& state) {
                       " too short: its stack is now " + Mm(grip) +
                       " and it is " + Mm(screw->length) +
                       " under the head. Re-fit it, or re-derive from the rim.";
+        finding.kind = "too_short";
         out.push_back(finding);
         continue;
       }
@@ -749,6 +843,7 @@ FastenerReport CheckFasteners(AppState& state) {
                       Mm(grip) + ", it is " + Mm(screw->length) +
                       " under the head, and a stocked " + Mm(*needed) +
                       " spans it. Re-fit it from the rim.";
+        finding.kind = "too_long";
         out.push_back(finding);
       }
       continue;
@@ -757,6 +852,7 @@ FastenerReport CheckFasteners(AppState& state) {
       finding.why = "bottoms out: the hole is " + Mm(grip) +
                     " deep and the screw is " + Mm(screw->length) +
                     " long, so it lands on the floor and clamps nothing.";
+      finding.kind = "bottoms_out";
       out.push_back(finding);
       continue;
     }
@@ -773,6 +869,7 @@ FastenerReport CheckFasteners(AppState& state) {
                       " needs " + Mm(*nominal) + " to hold, and the hole is " +
                       Mm(grip - enter) +
                       " deep. Use a longer screw, or drill and tap deeper.";
+        finding.kind = "thread_short";
         out.push_back(finding);
       }
     }

@@ -393,6 +393,14 @@ struct Mate {
   // HOLDS rather than drives (docs/assemblies/solver.md#holding-mates).
   std::optional<MateJoint> joint;
 
+  // A FASTENER MATE (vNEXT, docs/assemblies/README.md#fasteners): one that
+  // fit_fastener made across an interface its bolt spans, holding the two
+  // parts where they stood. Marked rather than recognised by its name, so a
+  // renamed one is still the one a pattern mate's conflict check replaces.
+  // A file older than the mark reads its fastened "Bolted ..." mates as
+  // these once (DocumentIO's BoltedFromNames).
+  bool bolted = false;
+
   // Transient solve status (mirrors Feature::m_error): stamped by the
   // placement pass, cleared on every solve, never serialized. Empty = ok.
   std::string error;

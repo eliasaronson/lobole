@@ -1,0 +1,514 @@
+// SPDX-FileCopyrightText: Elias Högbom Aronsson and Loböle contributors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+// Fasteners in a pattern (docs/assemblies/README.md#fasteners-in-a-pattern):
+// fit_fastener {pattern} filling every hole of a joint a pattern mate
+// locates, the hardware alone where a pattern mate holds the parts, the
+// fastener mate's mark, and check_fasteners' `no_hole` and `misaligned`.
+// Every joint is derived by the real fit from regenerated parts placed by the
+// solve, and compared with what the rim path derives on the same hole.
+
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
+
+#include "core/AssemblySolve.h"
+#include "core/Command.h"
+#include "core/Document.h"
+#include "core/PatternMate.h"
+#include "core/features/HoleFeature.h"
+#include "core/features/HolePatternFeature.h"
+#include "core/io/Serialization.h"
+#include "core/io/SerializationInternal.h" // kVersion
+#include "ui/AppState.h"
+#include "ui/AssemblyActions.h"
+#include "ui/DerivedActions.h"
+#include "ui/DocumentSlots.h"
+#include "ui/PatternMateActions.h"
+
+#include "TestIO.h"
+#include "TestPaths.h"
+
+#include <glm/gtc/quaternion.hpp>
+
+#include <algorithm>
+#include <filesystem>
+#include <fstream>
+#include <memory>
+#include <sstream>
+#include <string>
+#include <vector>
+
+using Catch::Matchers::ContainsSubstring;
+using Catch::Matchers::WithinAbs;
+namespace fs = std::filesystem;
+
+namespace {
+
+std::string FaceFacing(const Body& body, const glm::dvec3& n) {
+  for (const auto& [idx, name] : body.elementMap.names) {
+    glm::dvec3 c, nrm, u;
+    if (body.shape.FacePlane(idx, c, nrm, u) && glm::dot(nrm, n) > 1 - 1e-9)
+      return name;
+  }
+  return {};
+}
+
+uint64_t LastId(const Document& doc) {
+  return doc.GetFeature(doc.FeatureCount() - 1)->GetId();
+}
+
+std::unique_ptr<HoleFeature> ThroughHoleOn(uint64_t pattern) {
+  auto ho = std::make_unique<HoleFeature>("Holes", 0, HoleKind::Simple, 1, 1);
+  ho->patternId = pattern;
+  ho->fitKind = "normal";
+  ho->through = true;
+  return ho;
+}
+
+ui::AppState MakeState() {
+  ui::AppState state;
+  state.document = std::make_unique<Document>();
+  state.commands = std::make_unique<CommandStack>();
+  ui::EnsureParts(state, "Tab");
+  return state;
+}
+
+// A 60 x 40 x 6 tab: an M5 pattern of three holes on its top face, turned and
+// moved off the part origin, drilled through when `drill`.
+uint64_t TabWithPattern(Document& doc, bool drill = true) {
+  doc.AddFeature(
+      std::make_unique<BoxFeature>("Tab", glm::vec3(-30, -20, 0), 60, 40, 6));
+  const uint64_t box = LastId(doc);
+  auto hp = std::make_unique<HolePatternFeature>("Tab holes");
+  hp->face = {box, FaceFacing(doc.GetBodies()[0], {0, 0, 1})};
+  hp->points = {{-12, 4}, {12, 4}, {0, -9}};
+  hp->pointExprs.assign(hp->points.size(), Vec2Exprs{});
+  hp->origin[0] = 5;
+  hp->origin[1] = -2;
+  hp->rotationDeg = ExprValue(30.0);
+  hp->thread = "M5";
+  doc.AddFeature(std::move(hp));
+  const uint64_t pat = LastId(doc);
+  if (drill)
+    doc.AddFeature(ThroughHoleOn(pat));
+  REQUIRE(doc.Regenerate());
+  return pat;
+}
+
+// An 80 x 60 x 2 panel carrying a copy of the tab's pattern on its bottom
+// face, drilled through when `drill`.
+uint64_t PanelWithCopy(ui::AppState& state, uint64_t tab, uint64_t pattern,
+                       bool drill = true) {
+  Document& doc = *state.document;
+  doc.AddFeature(
+      std::make_unique<BoxFeature>("Panel", glm::vec3(-40, -30, 0), 80, 60, 2));
+  const uint64_t box = LastId(doc);
+  auto hp = std::make_unique<HolePatternFeature>("Panel holes");
+  hp->face = {box, FaceFacing(doc.GetBodies()[0], {0, 0, -1})};
+  hp->origin[0] = -7;
+  hp->origin[1] = 4;
+  hp->rotationDeg = ExprValue(70.0);
+  hp->facing = HolePatternFeature::Facing::Opposed;
+  REQUIRE(ui::PointPatternAt(state, *hp, tab, pattern).empty());
+  REQUIRE(state.commands->Execute(
+      std::make_unique<AddFeatureCommand>(std::move(hp)), doc));
+  const uint64_t copy = LastId(doc);
+  if (drill)
+    REQUIRE(state.commands->Execute(
+        std::make_unique<AddFeatureCommand>(ThroughHoleOn(copy)), doc));
+  return copy;
+}
+
+Connector On(uint64_t occ, uint64_t pattern) {
+  Connector c;
+  c.occurrenceId = occ;
+  c.anchor.patternId = pattern;
+  return c;
+}
+
+// The tab fixed at an awkward pose, the panel placed on it by a pattern mate
+// (`mate` its id, 0 when `patternMate` is false and the panel is left where
+// a first solve with the mate put it, fixed there).
+struct Rig {
+  uint64_t tab = 0, panel = 0, mate = 0;
+  uint64_t tabPattern = 0, panelPattern = 0;
+};
+Rig MakeRig(ui::AppState& state, bool patternMate = true,
+            bool drillTab = true) {
+  Rig r;
+  const uint64_t tab = state.parts[0].id;
+  r.tabPattern = TabWithPattern(*state.document, drillTab);
+  const size_t panelSlot = ui::AddPart(state, "Panel");
+  const uint64_t panel = state.parts[panelSlot].id;
+  r.panelPattern = PanelWithCopy(state, tab, r.tabPattern);
+  ui::SetActivePart(state, ui::AddAssembly(state, "Rig"));
+  AssemblyDocument& a = *state.assembly;
+  Occurrence ot;
+  ot.name = "Tab";
+  ot.partId = tab;
+  ot.fixed = true;
+  ot.position = {10, -40, 300};
+  ot.orientation = glm::angleAxis(0.7, glm::normalize(glm::dvec3(1, 2, 3)));
+  r.tab = a.AddOccurrence(ot);
+  Occurrence op;
+  op.name = "Panel";
+  op.partId = panel;
+  op.position = {500, 0, 0};
+  r.panel = a.AddOccurrence(op);
+  const std::vector<ui::PatternPair> pairs = {
+      {On(r.tab, r.tabPattern), On(r.panel, r.panelPattern)}};
+  const ui::PatternMatePlan plan = ui::PlanPatternMates(state, pairs, false);
+  REQUIRE(plan.ok);
+  const auto ids = ui::AddPatternMates(state, pairs, plan, "", 0, "", false);
+  REQUIRE(ids.size() == 1);
+  r.mate = ids[0];
+  if (!patternMate) {
+    // Where the mate put it, held there by nothing but being fixed.
+    a.RemoveMate(r.mate);
+    a.FindById(r.panel)->fixed = true;
+    r.mate = 0;
+    REQUIRE(ui::SolveActiveAssembly(state) == 0);
+  }
+  return r;
+}
+
+const HolePatternFeature& PatternOf(ui::AppState& state, uint64_t partSlotId,
+                                    uint64_t id) {
+  const Document* d = ui::PartDocById(state, partSlotId);
+  REQUIRE(d != nullptr);
+  const auto* hp =
+      dynamic_cast<const HolePatternFeature*>(d->FindFeatureById(id));
+  REQUIRE(hp != nullptr);
+  return *hp;
+}
+
+size_t Occurrences(const ui::AppState& state) {
+  return state.assembly->GetOccurrences().size();
+}
+
+} // namespace
+
+TEST_CASE("fit_fastener {pattern} fills every hole of a joint a pattern mate "
+          "locates, with the rim path's joints and no Bolted mate",
+          "[parts][pattern][assembly]") {
+  ui::AppState state = MakeState();
+  const Rig r = MakeRig(state);
+  const uint64_t panelPart = state.parts[1].id;
+  const HolePatternFeature& copy = PatternOf(state, panelPart, r.panelPattern);
+  const ui::PatternPick pick{r.panel, {}, r.panelPattern};
+
+  ui::FastenerRequest request;
+  request.dryRun = true;
+  const ui::PatternFastenerFit dry =
+      ui::FitFastenersToPattern(state, pick, request);
+  INFO(dry.why);
+  REQUIRE(dry.ok);
+  CHECK(dry.label == "Panel/Panel holes");
+  CHECK(dry.locatedBy == r.mate);
+  REQUIRE(dry.fits.size() == 3);
+  CHECK(Occurrences(state) == 2);
+
+  // Each joint is the one the rim path derives on the same hole: the head on
+  // the panel's far face, through 2 mm of panel and 6 of tab.
+  for (size_t k = 0; k < dry.fits.size(); k++) {
+    INFO("hole " << dry.holes[k]);
+    std::string why;
+    const auto rim = ui::RimOfPatternHole(*ui::PartDocById(state, panelPart),
+                                          copy, dry.holes[k], &why);
+    REQUIRE(rim);
+    const ui::FastenerFit one =
+        ui::FitFastenerToHole(state, ui::RimPick{r.panel, *rim}, request);
+    REQUIRE(one.ok);
+    CHECK(dry.fits[k].size == "M5");
+    CHECK(one.size == dry.fits[k].size);
+    CHECK_THAT(dry.fits[k].grip, WithinAbs(8.0, 1e-6));
+    CHECK(one.length == dry.fits[k].length);
+    REQUIRE(one.plan.size() == dry.fits[k].plan.size());
+    for (size_t i = 0; i < one.plan.size(); i++)
+      CHECK_THAT(
+          glm::length(one.plan[i].position - dry.fits[k].plan[i].position),
+          WithinAbs(0.0, 1e-9));
+  }
+
+  // Placed: one joint per hole, the hardware only, as ONE undo step.
+  request.dryRun = false;
+  request.nut = "iso4032";
+  const ui::PatternFastenerFit placed =
+      ui::FitFastenersToPattern(state, pick, request);
+  INFO(placed.why);
+  REQUIRE(placed.ok);
+  CHECK(placed.locatedBy == r.mate);
+  REQUIRE(placed.fits.size() == 3);
+  for (const ui::FastenerFit& f : placed.fits) {
+    CHECK(f.placed.size() == 2); // the screw and its nut
+    CHECK(f.mates.empty());
+    CHECK(f.locatedBy == r.mate);
+  }
+  CHECK(Occurrences(state) == 2 + 6);
+  CHECK(state.assembly->MateCount() == 1);
+  // Every hole now has a fastener, and the stack is right.
+  const ui::FastenerReport rep = ui::CheckFasteners(state);
+  CHECK(rep.examined == 3);
+  for (const ui::FastenerCheck& c : rep.findings)
+    FAIL_CHECK(c.kind << ": " << c.why);
+
+  // A second fill is refused for the holes that have one, and changes nothing.
+  const ui::PatternFastenerFit again =
+      ui::FitFastenersToPattern(state, pick, request);
+  CHECK_FALSE(again.ok);
+  CHECK_THAT(again.why, ContainsSubstring("already has a fastener"));
+  CHECK(Occurrences(state) == 8);
+
+  // The tab moved: the panel and every screw ride with it.
+  ui::SnapshotAssembly(state);
+  Occurrence* ot = state.assembly->FindById(r.tab);
+  ot->position = {-80, 12, 4};
+  ot->orientation = glm::angleAxis(2.1, glm::dvec3(0, 1, 0));
+  REQUIRE(ui::SolveActiveAssembly(state) == 0);
+  const ui::FastenerReport moved = ui::CheckFasteners(state);
+  CHECK(moved.examined == 3);
+  for (const ui::FastenerCheck& c : moved.findings)
+    FAIL_CHECK(c.kind << ": " << c.why);
+  REQUIRE(ui::UndoAssembly(state)); // the move
+
+  // One undo takes every joint back.
+  REQUIRE(ui::UndoAssembly(state));
+  CHECK(Occurrences(state) == 2);
+}
+
+TEST_CASE("fit_fastener {pattern} refuses before it places anything",
+          "[parts][pattern][assembly]") {
+  ui::AppState state = MakeState();
+
+  SECTION("a part not drilled") {
+    const Rig r = MakeRig(state, true, /*drillTab=*/false);
+    const ui::PatternFastenerFit f = ui::FitFastenersToPattern(
+        state, {r.tab, {}, r.tabPattern}, ui::FastenerRequest{});
+    CHECK_FALSE(f.ok);
+    CHECK_THAT(f.why, ContainsSubstring("'Tab/Tab holes' has no Hole: the "
+                                        "part is not drilled"));
+    CHECK(Occurrences(state) == 2);
+  }
+  SECTION("one hole that already has a fastener") {
+    const Rig r = MakeRig(state);
+    const HolePatternFeature& copy =
+        PatternOf(state, state.parts[1].id, r.panelPattern);
+    const auto rim = ui::RimOfPatternHole(
+        *ui::PartDocById(state, state.parts[1].id), copy, 2, nullptr);
+    REQUIRE(rim);
+    REQUIRE(ui::FitFastenerToHole(state, ui::RimPick{r.panel, *rim}, {}).ok);
+    const size_t before = Occurrences(state);
+    const ui::PatternFastenerFit f = ui::FitFastenersToPattern(
+        state, {r.panel, {}, r.panelPattern}, ui::FastenerRequest{});
+    CHECK_FALSE(f.ok);
+    CHECK_THAT(f.why, ContainsSubstring("hole 2 of 'Panel/Panel holes' "
+                                        "already has a fastener"));
+    CHECK(Occurrences(state) == before);
+  }
+  SECTION("a refusal in a hole's derivation, named by its hole") {
+    const Rig r = MakeRig(state);
+    ui::FastenerRequest bad;
+    bad.washerUnderHead = true;
+    bad.washer = "iso4032"; // a nut
+    const ui::PatternFastenerFit f =
+        ui::FitFastenersToPattern(state, {r.panel, {}, r.panelPattern}, bad);
+    CHECK_FALSE(f.ok);
+    CHECK_THAT(f.why, ContainsSubstring("hole 0 of 'Panel/Panel holes': "));
+    CHECK_THAT(f.why, ContainsSubstring("not a washer"));
+    CHECK(Occurrences(state) == 2);
+  }
+  SECTION("a size that is not the pattern's thread, and a far end") {
+    const Rig r = MakeRig(state);
+    ui::FastenerRequest m6;
+    m6.size = "M6";
+    const ui::PatternFastenerFit f =
+        ui::FitFastenersToPattern(state, {r.panel, {}, r.panelPattern}, m6);
+    CHECK_FALSE(f.ok);
+    CHECK_THAT(f.why, ContainsSubstring("a joint for M5, not M6"));
+    ui::FastenerRequest far;
+    far.farEnd.element = ElementRef{1, "x"};
+    CHECK_THAT(
+        ui::FitFastenersToPattern(state, {r.panel, {}, r.panelPattern}, far)
+            .why,
+        ContainsSubstring("far end"));
+    CHECK(Occurrences(state) == 2);
+  }
+  SECTION("a feature that is no pattern") {
+    const Rig r = MakeRig(state);
+    const ui::PatternFastenerFit f = ui::FitFastenersToPattern(
+        state, {r.panel, {}, 99999}, ui::FastenerRequest{});
+    CHECK_FALSE(f.ok);
+    CHECK_THAT(f.why, ContainsSubstring("its patterns: Panel holes"));
+  }
+}
+
+TEST_CASE("Without a pattern mate the joint is bolted as before, and a "
+          "pattern mate added later finds those mates redundant",
+          "[parts][pattern][assembly][solver]") {
+  ui::AppState state = MakeState();
+  const Rig r = MakeRig(state, /*patternMate=*/false);
+  const ui::PatternFastenerFit placed = ui::FitFastenersToPattern(
+      state, {r.panel, {}, r.panelPattern}, ui::FastenerRequest{});
+  INFO(placed.why);
+  REQUIRE(placed.ok);
+  CHECK(placed.locatedBy == 0);
+  std::vector<uint64_t> bolted;
+  for (const ui::FastenerFit& f : placed.fits) {
+    REQUIRE(f.mates.size() == 1);
+    const Mate* m = state.assembly->FindMateById(f.mates[0]);
+    REQUIRE(m != nullptr);
+    CHECK(m->bolted);
+    bolted.push_back(m->id);
+  }
+  // Renamed, a fastener mate is still one.
+  state.assembly->FindMateById(bolted[0])->name = "Panel screw";
+
+  state.assembly->FindById(r.panel)->fixed = false;
+  const std::vector<ui::PatternPair> pairs = {
+      {On(r.tab, r.tabPattern), On(r.panel, r.panelPattern)}};
+  const ui::PatternMatePlan plan = ui::PlanPatternMates(state, pairs, false);
+  INFO(plan.why);
+  REQUIRE(plan.ok); // consistent: they stay
+  CHECK(plan.conflicting.empty());
+  const auto ids = ui::AddPatternMates(state, pairs, plan, "", 0, "", false);
+  REQUIRE(ids.size() == 1);
+  const assembly::SolveReport rep = ui::SolveActiveAssemblyReport(state);
+  CHECK(rep.erroredMates == 0);
+  // The pattern mate places the panel, and the Bolted mates it now covers
+  // are redundant, whichever is judged the extra one.
+  const auto redundant = [&](uint64_t id) {
+    return std::count(rep.redundantMates.begin(), rep.redundantMates.end(),
+                      id) == 1;
+  };
+  int extra = 0;
+  for (uint64_t id : bolted)
+    extra += redundant(id) ? 1 : 0;
+  extra += redundant(ids[0]) ? 1 : 0;
+  CHECK(extra == 3);
+}
+
+TEST_CASE("The rim path gives a pattern-located interface no Bolted mate",
+          "[parts][pattern][assembly]") {
+  ui::AppState state = MakeState();
+  const Rig r = MakeRig(state);
+  const HolePatternFeature& tabPattern =
+      PatternOf(state, state.parts[0].id, r.tabPattern);
+  // From the tab's side this time: the head under the tab.
+  const auto rim = ui::RimOfPatternHole(
+      *ui::PartDocById(state, state.parts[0].id), tabPattern, 1, nullptr);
+  REQUIRE(rim);
+  const ui::FastenerFit f =
+      ui::FitFastenerToHole(state, ui::RimPick{r.tab, *rim}, {});
+  INFO(f.why);
+  REQUIRE(f.ok);
+  CHECK_THAT(f.grip, WithinAbs(8.0, 1e-6));
+  CHECK(f.mates.empty());
+  CHECK(f.locatedBy == r.mate);
+  CHECK(state.assembly->MateCount() == 1);
+  // A Fill the pattern offer for that rim names the tab's pattern.
+  const auto offer = ui::PatternOfRim(state, ui::RimPick{r.tab, *rim});
+  REQUIRE(offer);
+  CHECK(offer->featureId == r.tabPattern);
+  CHECK(offer->occurrence == r.tab);
+}
+
+TEST_CASE("check_fasteners finds a screw through a plate with no hole, and "
+          "through a hole off its axis",
+          "[parts][pattern][assembly]") {
+  ui::AppState state = MakeState();
+  const Rig r = MakeRig(state);
+  // A screw fitted from the panel's hole 0, its joint judged first.
+  const HolePatternFeature& copy =
+      PatternOf(state, state.parts[1].id, r.panelPattern);
+  const auto rim = ui::RimOfPatternHole(
+      *ui::PartDocById(state, state.parts[1].id), copy, 0, nullptr);
+  REQUIRE(rim);
+  const ui::FastenerFit f =
+      ui::FitFastenerToHole(state, ui::RimPick{r.panel, *rim}, {});
+  REQUIRE(f.ok);
+  REQUIRE(ui::CheckFasteners(state).findings.empty());
+  const Occurrence* screw = state.assembly->FindById(f.occurrence);
+  REQUIRE(screw != nullptr);
+  const glm::dvec3 at = screw->position;
+  const glm::dquat turn = screw->orientation;
+  const glm::dvec3 x = turn * glm::dvec3(1, 0, 0);
+  REQUIRE(ui::UndoAssembly(state));
+
+  const auto findingOf = [&](const ui::FastenerReport& rep) {
+    REQUIRE(rep.findings.size() == 1);
+    return rep.findings.front();
+  };
+
+  SECTION("a hole 1 mm off") {
+    std::string error;
+    const uint64_t id = ui::AddFastener(state, "iso4762", "M5", 8.0, "",
+                                        at + x * 1.0, turn, &error);
+    REQUIRE(id != 0);
+    const ui::FastenerCheck c = findingOf(ui::CheckFasteners(state));
+    INFO(c.why);
+    CHECK(c.kind == "misaligned");
+    REQUIRE(c.distanceMm);
+    CHECK_THAT(*c.distanceMm, WithinAbs(1.0, 1e-6));
+    CHECK((c.layer == "Panel" || c.layer == "Tab"));
+    CHECK_THAT(c.why, ContainsSubstring("1.00 mm off"));
+  }
+  SECTION("no hole at all") {
+    // 15 mm along the joint, clear of every hole of the pattern.
+    std::string error;
+    const uint64_t id = ui::AddFastener(state, "iso4762", "M5", 8.0, "",
+                                        at + x * 12.0, turn, &error);
+    REQUIRE(id != 0);
+    const ui::FastenerReport rep = ui::CheckFasteners(state);
+    const ui::FastenerCheck c = findingOf(rep);
+    INFO(c.why);
+    CHECK(c.kind == "no_hole");
+    CHECK(c.layer == "Panel");
+    REQUIRE(c.overlapMm);
+    CHECK_THAT(*c.overlapMm, WithinAbs(2.0, 1e-6));
+  }
+}
+
+TEST_CASE("A fastener mate is marked, saved, and read from an older file's "
+          "name once",
+          "[parts][assembly][golden]") {
+  const fs::path golden = fs::path(TestSourceDir()) / "tests" / "golden" /
+                          "assembly" / "vNEXT-bolted-mate.json";
+  auto doc = testio::LoadAssembly(golden.string());
+  REQUIRE(doc != nullptr);
+  REQUIRE(doc->MateCount() == 2);
+  // The mark stands, whatever the mate is called...
+  CHECK(doc->GetMates()[0].bolted);
+  CHECK(doc->GetMates()[0].name == "Clamp screw 1");
+  // ... and in a file that has the mark, a name is only a name.
+  CHECK_FALSE(doc->GetMates()[1].bolted);
+  CHECK(DocumentIO::MateToJson(doc->GetMates()[0]).at("bolted") == true);
+  CHECK_FALSE(DocumentIO::MateToJson(doc->GetMates()[1]).contains("bolted"));
+
+  // The same file one version older: its "Bolted" mate is read as marked.
+  std::ostringstream text;
+  text << std::ifstream(golden).rdbuf();
+  nlohmann::json older = nlohmann::json::parse(text.str());
+  older["version"] = kVersionNEXT - 1;
+  older["mates"][0].erase("bolted");
+  const fs::path tmp = fs::temp_directory_path() / "lobole-bolted-older.json";
+  {
+    std::ofstream out(tmp);
+    out << older.dump(2);
+  }
+  auto old = testio::LoadAssembly(tmp.string());
+  fs::remove(tmp);
+  REQUIRE(old != nullptr);
+  CHECK_FALSE(old->GetMates()[0].bolted); // "Clamp screw 1" was never one
+  CHECK(old->GetMates()[1].bolted);       // "Bolted" was fit_fastener's
+
+  // A joint or a pattern mate marked as a fastener mate is refused.
+  nlohmann::json joint = DocumentIO::MateToJson(doc->GetMates()[0]);
+  joint["mate_type"] = "revolute";
+  CHECK_THROWS_WITH(DocumentIO::MateFromJson(joint),
+                    ContainsSubstring("not fastened"));
+  nlohmann::json notBool = DocumentIO::MateToJson(doc->GetMates()[0]);
+  notBool["bolted"] = "yes";
+  CHECK_THROWS_WITH(DocumentIO::MateFromJson(notBool),
+                    ContainsSubstring("true or false"));
+}

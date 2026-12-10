@@ -6,7 +6,13 @@
 #include "cad/CADKernel.h"
 #include "core/Measure.h"
 
+#include <BRepAdaptor_Surface.hxx>
 #include <BRepClass3d_SolidClassifier.hxx>
+#include <Standard_Failure.hxx>
+#include <TopExp_Explorer.hxx>
+#include <TopoDS.hxx>
+#include <TopoDS_Face.hxx>
+#include <gp_Cylinder.hxx>
 
 #include <BRepIntCurveSurface_Inter.hxx>
 #include <TopoDS_Shape.hxx>
@@ -16,7 +22,9 @@
 #include <optional>
 
 #include <algorithm>
+#include <cmath>
 #include <glm/gtc/matrix_inverse.hpp>
+#include <map>
 
 namespace parts {
 
@@ -460,6 +468,142 @@ double PartEnter(const std::vector<StackSegment>& stack,
       }
   }
   return enter;
+}
+
+namespace {
+
+// A cylindrical face in the body's own space: a point on its axis, the
+// axis, its radius, the face's span along the axis from the point, and how
+// far round it goes (radians).
+struct Cyl {
+  glm::dvec3 point{0.0}, axis{0.0, 0.0, 1.0};
+  double radius = 0.0, v0 = 0.0, v1 = 0.0;
+  double turn = 0.0;
+};
+std::optional<Cyl> CylinderOf(const TopoDS_Face& face) {
+  try {
+    const BRepAdaptor_Surface s(face);
+    if (s.GetType() != GeomAbs_Cylinder)
+      return std::nullopt;
+    const gp_Cylinder c = s.Cylinder();
+    Cyl out;
+    out.turn = std::abs(s.LastUParameter() - s.FirstUParameter());
+    const gp_Pnt o = c.Location();
+    const gp_Dir d = c.Axis().Direction();
+    out.point = {o.X(), o.Y(), o.Z()};
+    out.axis = {d.X(), d.Y(), d.Z()};
+    out.radius = c.Radius();
+    out.v0 = std::min(s.FirstVParameter(), s.LastVParameter());
+    out.v1 = std::max(s.FirstVParameter(), s.LastVParameter());
+    return out;
+  } catch (const Standard_Failure&) {
+    return std::nullopt;
+  }
+}
+
+} // namespace
+
+std::vector<BoreOnAxis> BoresOnAxis(const std::vector<PlacedBody>& placed,
+                                    const glm::dvec3& origin,
+                                    const glm::dvec3& direction, double maxDist,
+                                    double reach) {
+  std::vector<BoreOnAxis> out;
+  const double len = glm::length(direction);
+  if (len < 1e-12)
+    return out;
+  const glm::dvec3 axis = direction / len;
+  const double square = std::cos(glm::radians(1.0));
+  for (const PlacedBody& p : placed) {
+    if (p.body == nullptr || !p.body->shape.IsValid())
+      continue;
+    // Which faces a Hole drilled, and its mark: the feature to name, and
+    // whether it is tapped.
+    std::map<int, const HoleMark*> marks;
+    for (const HoleMark& h : p.body->holes)
+      if (const std::optional<int> idx =
+              p.body->elementMap.Resolve(h.bore.name))
+        marks[*idx] = &h;
+    // Every cylinder of the body, a face at a time; a hole's wall may be
+    // two half faces, so how far round is summed over the faces on one
+    // axis at one radius.
+    struct Wall {
+      Cyl c;
+      const HoleMark* mark = nullptr;
+    };
+    std::vector<Wall> walls;
+    int index = 0;
+    for (TopExp_Explorer ex(p.body->shape.GetShape(), TopAbs_FACE); ex.More();
+         ex.Next(), index++)
+      if (std::optional<Cyl> c = CylinderOf(TopoDS::Face(ex.Current()))) {
+        const auto mark = marks.find(index);
+        walls.push_back({*c, mark == marks.end() ? nullptr : mark->second});
+      }
+    const auto sameLine = [](const Cyl& x, const Cyl& y) {
+      if (std::abs(x.radius - y.radius) > 1e-6 ||
+          std::abs(std::abs(glm::dot(x.axis, y.axis)) - 1.0) > 1e-9)
+        return false;
+      const glm::dvec3 d = y.point - x.point;
+      return glm::length(d - glm::dot(d, x.axis) * x.axis) < 1e-6;
+    };
+    for (size_t w = 0; w < walls.size(); w++) {
+      const Cyl& c = walls[w].c;
+      const HoleMark* h = walls[w].mark;
+      const glm::dvec3 a =
+          glm::normalize(glm::dvec3(p.world * glm::dvec4(c.axis, 0.0)));
+      if (std::abs(glm::dot(a, axis)) < square)
+        continue;
+      const glm::dvec3 e0(p.world * glm::dvec4(c.point + c.axis * c.v0, 1.0));
+      const glm::dvec3 e1(p.world * glm::dvec4(c.point + c.axis * c.v1, 1.0));
+      const double t0 = glm::dot(e0 - origin, axis);
+      const double t1 = glm::dot(e1 - origin, axis);
+      const double enter = std::min(t0, t1), exit = std::max(t0, t1);
+      if (exit <= 1e-3 || enter >= maxDist - 1e-3)
+        continue;
+      // The wall's axis against the screw's, at the middle of the span both
+      // share: a hole a degree out of square is off by different amounts at
+      // its two ends.
+      const double mid = 0.5 * (std::max(enter, 0.0) + std::min(exit, maxDist));
+      const glm::dvec3 on = origin + axis * mid;
+      const glm::dvec3 m = e0 + a * glm::dot(on - e0, a);
+      const double offset = glm::length(on - m);
+      if (offset > c.radius + reach)
+        continue;
+      if (h == nullptr) {
+        // No Hole drilled it: a hole only if it goes all the way round (a
+        // slot's half-round end, a fillet do not) with the material outside
+        // it -- its axis in air, where a boss's or a shaft's is in metal.
+        double turn = 0.0;
+        bool first = true;
+        for (size_t o = 0; o < walls.size(); o++)
+          if (walls[o].mark == nullptr && sameLine(c, walls[o].c)) {
+            if (o < w)
+              first = false; // judged with an earlier face of it
+            turn += walls[o].c.turn;
+          }
+        if (!first || turn < 2.0 * M_PI - 1e-6)
+          continue;
+        const glm::dvec3 centre = c.point + c.axis * (0.5 * (c.v0 + c.v1));
+        if (p.body->shape.ContainsPoint(centre))
+          continue;
+      }
+      BoreOnAxis b;
+      b.part = p.part;
+      b.partId = p.partId;
+      b.occurrence = p.occurrence;
+      b.feature = h != nullptr ? h->feature : std::string();
+      b.diameter = 2.0 * c.radius;
+      b.tapped = h != nullptr && !h->thread.empty();
+      b.offset = offset;
+      b.enter = enter;
+      b.exit = exit;
+      out.push_back(std::move(b));
+    }
+  }
+  std::sort(out.begin(), out.end(),
+            [](const BoreOnAxis& x, const BoreOnAxis& y) {
+              return x.enter < y.enter;
+            });
+  return out;
 }
 
 } // namespace parts

@@ -3,6 +3,7 @@
 
 #include "core/io/Serialization.h"
 #include "core/PartSource.h"
+#include "core/PatternMate.h" // IsPatternMate (BoltedFromNames)
 #include "core/drawing/ViewProjection.h"
 #include "core/features/ImportFeature.h"
 #include "core/io/DrawingFingerprint.h"
@@ -1699,6 +1700,19 @@ void PrintsFrom(AssemblyDocument& asmDoc, int version) {
   }
 }
 
+// A file older than the fastener-mate mark (vNEXT) said which mates
+// fit_fastener made only by their name, "Bolted": read once here, as the
+// mark (docs/assemblies/README.md#fasteners). A newer file's name is a
+// label, and a renamed fastener mate keeps its mark.
+void BoltedFromNames(AssemblyDocument& asmDoc, int version) {
+  if (version >= kVersionNEXT)
+    return;
+  for (Mate& m : asmDoc.GetMates())
+    if (m.type == MateType::Fastened && !m.joint &&
+        !assembly::IsPatternMate(m) && m.name.starts_with("Bolted"))
+      m.bolted = true;
+}
+
 void CheckAssemblyEnvelope(const json& j) {
   CheckEnvelope(j, "assembly");
   readctx::RefuseUnknownKeys(j, kAssemblyEnvelopeKeys, "assembly");
@@ -1859,6 +1873,7 @@ std::unique_ptr<AssemblyDocument> LoadAssemblyDir(const std::string& dirPath,
       asmDoc->SetUnits(UnitsFromEnvelope(index)); // v64
     });
     PrintsFrom(*asmDoc, index.value("version", 0));
+    BoltedFromNames(*asmDoc, index.value("version", 0));
 
     LOG_INFO("Loaded assembly ({} occurrences, {} mates) from {}",
              asmDoc->OccurrenceCount(), asmDoc->MateCount(), dirPath);
@@ -2252,6 +2267,7 @@ LoadAssemblyImpl(const std::string& path, std::string* error) {
             asmDoc->SetSequence(AssemblySequenceFromJson(j.at("sequence")));
           asmDoc->SetUnits(UnitsFromEnvelope(j)); // v64
           PrintsFrom(*asmDoc, j.value("version", 0));
+          BoltedFromNames(*asmDoc, j.value("version", 0));
           LOG_INFO("Loaded assembly ({} occurrences, {} mates) from {}",
                    asmDoc->OccurrenceCount(), asmDoc->MateCount(), path);
           return asmDoc;

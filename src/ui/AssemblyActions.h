@@ -13,6 +13,8 @@
 
 #include <optional>
 
+class HolePatternFeature;
+
 // Assembly editing: occurrences, mates, the drag gizmo,
 // exploded views, the BOM, and STEP/CAD import.
 //
@@ -355,6 +357,16 @@ struct FastenerCheck {
   uint64_t occurrence = 0;
   std::string part; // the designation
   std::string why;  // decision-complete
+  // What kind of finding (docs/parts/README.md#checking-placed-fasteners):
+  // not_in_hole, spans_nothing, nut_buried, too_short, too_long,
+  // bottoms_out, thread_short, no_hole, misaligned.
+  std::string kind;
+  // no_hole and misaligned: the layer (a placed part's path), and the
+  // shank's run through its material without a hole, or how far the hole's
+  // axis is off the screw's, mm.
+  std::string layer;
+  std::optional<double> overlapMm;
+  std::optional<double> distanceMm;
 };
 
 // Findings AND how many screws produced them. Empty findings over zero screws
@@ -510,6 +522,10 @@ struct FastenerFit {
   // stack the first already joined adds its own (redundant but consistent;
   // docs/assemblies/solver.md#closing-loops).
   std::vector<uint64_t> mates;
+  // The pattern mate that already locates an interface the bolt spans
+  // (docs/assemblies/README.md#fasteners-in-a-pattern): that interface got
+  // no Bolted mate, the hardware only. 0 when none does.
+  uint64_t locatedBy = 0;
   // What was placed but could not be tied to its hole: a piece that rides
   // its part at a fixed offset will not follow the hole if the part changes
   // (docs/parts/README.md#attached-and-mated), and the fit says so.
@@ -582,6 +598,71 @@ struct FastenerRequest {
 // too short, and it looks exactly right in the viewport.
 FastenerFit FitFastenerToHole(AppState& state, const RimPick& rim,
                               const FastenerRequest& request);
+
+// ---- Fasteners in a pattern
+// (docs/assemblies/README.md#fasteners-in-a-pattern)
+
+// A hole pattern as an assembly places it: the top-level occurrence, the
+// path down to the leaf (FlatInstance::innerIds), and the HolePattern.
+struct PatternPick {
+  uint64_t occurrence = 0;
+  std::vector<uint64_t> innerPath;
+  uint64_t featureId = 0;
+};
+
+// The rim a fastener in hole `holeId` of `pattern` takes: the mouth of the
+// Hole drilled on the pattern on the side AWAY from the joint frame -- the
+// circular edge of its bore (a countersink's, on a countersunk hole) whose
+// centre lies lowest along the joint frame's Z. Found from the faces the
+// Holes name by the pattern's hole ids (`<hole>/p<id>/bore`). In the part's
+// own frame. Nullopt with `why`: the pattern has no Hole on it ("'Panel
+// holes' has no Hole: the part is not drilled"), or that hole cut nothing.
+std::optional<ElementRef> RimOfPatternHole(const Document& part,
+                                           const HolePatternFeature& pattern,
+                                           uint32_t holeId, std::string* why);
+
+// What fit_fastener {pattern} did or would do: one joint per hole, in the
+// pattern's hole order.
+struct PatternFastenerFit {
+  bool ok = false;
+  std::string why;   // the first refusal, naming the hole; nothing placed
+  std::string label; // "Panel/Panel holes"
+  std::vector<uint32_t> holes;
+  std::vector<FastenerFit> fits; // each the rim path's answer
+  uint64_t locatedBy = 0;        // the pattern mate on the joint, else 0
+};
+
+// Fills every hole of a pattern: each hole's joint derived from its rim
+// (RimOfPatternHole) as FitFastenerToHole derives one, with `request.size`
+// the pattern's thread (a different size is refused). Every hole is derived
+// dry first; one refusal refuses the call, naming the hole. Refused too for
+// a pattern with no Hole on it in that part and for a hole a placed screw
+// already runs through. Placed, the joints are ONE undo step. `request`'s
+// far end is refused: it names one axis.
+PatternFastenerFit FitFastenersToPattern(AppState& state,
+                                         const PatternPick& pattern,
+                                         const FastenerRequest& request);
+
+// The fasteners placed in the active assembly, as lines: each visible
+// fastener leaf's axis (its frame's Z through its origin) and its thread's
+// radius. What list_patterns' `fastener` and fit_fastener {pattern}'s
+// refusal of a filled hole read.
+struct ScrewLine {
+  uint64_t occurrence = 0;
+  std::string name;
+  glm::dvec3 origin{0.0}, axis{0.0, 0.0, 1.0};
+  double radius = 0.5;
+};
+std::vector<ScrewLine> PlacedScrewLines(AppState& state);
+// The first of `lines` whose axis runs through `at` along `axis` (within a
+// degree, and within its radius of the point); null when none does.
+const ScrewLine* ScrewThrough(const std::vector<ScrewLine>& lines,
+                              const glm::dvec3& at, const glm::dvec3& axis);
+
+// The pattern a picked rim's hole stands on: a HolePattern of the leaf's
+// part, with a Hole on it, one of whose holes lies on the rim's axis. What
+// the Fastener tool offers Fill the pattern for.
+std::optional<PatternPick> PatternOfRim(AppState& state, const RimPick& rim);
 
 uint64_t MaterializeImportedPart(AppState& state,
                                  const interchange::PlannedPart& part,

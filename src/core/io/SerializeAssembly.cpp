@@ -8,6 +8,7 @@
 #include "core/InputHash.h"
 #include "core/MotionStudy.h"
 #include "core/Occurrence.h"
+#include "core/PatternMate.h" // IsPatternMate
 #include "core/RouteSolve.h"
 
 #include <nlohmann/json.hpp>
@@ -534,6 +535,8 @@ json MateToJson(const Mate& m) {
     j["limits"] = std::move(limits);
   if (m.joint) // v269
     j["joint"] = MateJointToJson(*m.joint);
+  if (m.bolted) // vNEXT: a fastener mate fit_fastener made
+    j["bolted"] = true;
   return j;
 }
 
@@ -543,7 +546,7 @@ Mate MateFromJson(const json& j) {
                              {"type", "id", "name", "mate_type", "a", "b",
                               "flipped", "rotation", "rotation_expr", "offset",
                               "offset_expr", "dx", "dx_expr", "dy", "dy_expr",
-                              "ball_rotation", "limits", "joint"},
+                              "ball_rotation", "limits", "joint", "bolted"},
                              "mate");
   Mate m;
   m.id = j.at("id").get<uint64_t>();
@@ -609,6 +612,24 @@ Mate MateFromJson(const json& j) {
   if (j.contains("joint")) { // v269
     m.joint = MateJointFromJson(j.at("joint"));
     CheckJointMate(m);
+  }
+  if (j.contains("bolted")) { // vNEXT
+    const json& b = j.at("bolted");
+    if (!b.is_boolean())
+      throw std::runtime_error("mate `bolted` is true or false, not " +
+                               b.dump());
+    m.bolted = b.get<bool>();
+    // A fastener mate holds two parts where a bolt found them: fastened,
+    // on faces. A joint or a pattern mate marked as one would be replaced
+    // by a pattern mate's conflict check as if fit_fastener had made it.
+    if (m.bolted &&
+        (m.type != MateType::Fastened || m.joint || assembly::IsPatternMate(m)))
+      throw std::runtime_error("mate `bolted` marks a fastened mate "
+                               "fit_fastener made; this one is " +
+                               std::string(m.joint ? "a joint"
+                                           : m.type != MateType::Fastened
+                                               ? "not fastened"
+                                               : "a pattern mate"));
   }
   return m;
 }

@@ -57,6 +57,7 @@ add_executable(designer_tests
     test_hole_pattern.cpp
     test_pattern_copy.cpp
     test_pattern_mate.cpp
+    test_pattern_fastener.cpp
     test_fits.cpp
     test_tolerances.cpp
     test_press_fits.cpp

@@ -2262,6 +2262,87 @@ class Part(_Tab):
         f.update(kw)
         return self._feature(f)
 
+    # --- joint patterns (docs/modeling/holes-and-threads.md#hole-patterns) -
+    def hole_pattern(self, on, points=None, sketch=None, thread=None,
+                     origin=(0, 0), rotation_deg=0, name="Hole pattern",
+                     drill=None) -> Feature:
+        """A joint's hole layout, drawn once in the part that owns the
+        joint: on `on` (a flat Face, a Frame or DatumPlane, or a frame's
+        name), its holes `points` [(u, v), ...] in mm in the joint frame or
+        the points of `sketch`, `origin` and `rotation_deg` placing the
+        joint frame on the anchor, `thread` ("M5") the fastener it is for.
+        It cuts nothing; `drill` drills it -- a fit kind ("normal", "close",
+        "loose", "tapped") on a pattern with a thread, or a diameter in mm
+        -- through, with a Hole on the pattern, returned as `.hole`.
+
+        The mating part takes `copy_pattern(this, ...)`, an assembly places
+        it with `asm.fasten_by_pattern` and fills it with
+        `asm.fill_pattern` (docs/assemblies/README.md#pattern-mates)."""
+        if (points is None) == (sketch is None):
+            raise SdkError("hole_pattern: give `points` [(u, v), ...] in the "
+                           "joint frame, or `sketch` -- one of them")
+        f = {"type": "HolePattern", "name": name,
+             "anchor": _pattern_anchor(on)}
+        if points is not None:
+            f["points_mm"] = [[_mm(u, "points"), _mm(v, "points")]
+                              for u, v in points]
+        else:
+            f["sketch_id"] = ref_of(sketch)
+        f["origin_mm"] = [_mm(origin[0], "origin"), _mm(origin[1], "origin")]
+        f["rotation_deg"] = _mm(rotation_deg, "rotation_deg")
+        if thread:
+            f["thread"] = thread
+        feat = self._feature(f)
+        if drill is not None:
+            feat.hole = self._drill_pattern(feat, drill, name)
+        return feat
+
+    def copy_pattern(self, source, anchor, origin=(0, 0), rotation_deg=0,
+                     facing=None, follow=True, name=None,
+                     drill=None) -> Feature:
+        """The mating part's side of a joint: a copy of `source` -- a
+        pattern Feature of another Part (or a (part, pattern) pair) -- on
+        this part's `anchor` (its meeting Face, or a Frame), at this part's
+        own `origin` and `rotation_deg`. It keeps up with its source like a
+        Derived. `facing` is "opposed" (two faces touching; a face anchor's
+        only one) or "same" (both parts on the same joint Frame), required
+        on a Frame. `drill` drills it as hole_pattern's does
+        (docs/modeling/holes-and-threads.md#a-copy-from-another-part)."""
+        if isinstance(source, tuple) and len(source) == 2:
+            src_part, src = source
+        elif isinstance(source, Feature):
+            src_part, src = source.part, source
+        else:
+            raise SdkError("copy_pattern: `source` is the pattern Feature "
+                           "another part's hole_pattern returned, or a "
+                           f"(part, pattern) pair, not {source!r}")
+        part_id = src_part.id if isinstance(src_part, _Tab) else src_part
+        f = {"type": "HolePattern",
+             "name": name or f"{getattr(src, 'name', None) or 'Pattern'} "
+                             "(copy)",
+             "anchor": _pattern_anchor(anchor),
+             "origin_mm": [_mm(origin[0], "origin"),
+                           _mm(origin[1], "origin")],
+             "rotation_deg": _mm(rotation_deg, "rotation_deg"),
+             "source": {"part": part_id, "pattern": ref_of(src)}}
+        if facing is not None:
+            f["facing"] = facing
+        if not follow:
+            f["follow"] = False
+        feat = self._feature(f)
+        if drill is not None:
+            feat.hole = self._drill_pattern(feat, drill, f["name"])
+        return feat
+
+    def _drill_pattern(self, pattern, drill, name) -> Feature:
+        h = {"type": "Hole", "name": f"{name} holes" if name else "Holes",
+             "pattern": ref_of(pattern), "through": True}
+        if isinstance(drill, str):
+            h["fit"] = {"kind": drill}
+        else:
+            _dim(h, "diameter", drill)
+        return self._feature(h)
+
     # --- templates (docs/modeling/templates.md) ---------------------------
     def save_template(self, name, features, literals=None, strings=None,
                       rename=None, comments=None, comment="", replace=False,
@@ -3413,6 +3494,50 @@ class Asm(_Tab):
             ref["inner_path"] = occurrence.inner_path
         return self.app.fit_fastener(rim=ref, standard=standard, **kw)
 
+    def fasten_by_pattern(self, pairs, offset=None,
+                          replace_fastener_mates=False,
+                          name=None) -> dict[str, Any]:
+        """Place parts by their holes: one pattern mate per pair, each pair
+        ((occurrence, pattern), (occurrence, pattern)) -- the second side's
+        part is the one placed. A pattern is the Feature hole_pattern or
+        copy_pattern returned, its id or its name; an InnerOccurrence
+        reaches into a sub-assembly. Refused, naming the hole, when the
+        layouts do not line up (docs/assemblies/README.md#pattern-mates)."""
+        self.activate()
+        if isinstance(pairs, tuple):
+            pairs = [pairs]
+
+        def side(spec):
+            if not (isinstance(spec, tuple) and len(spec) == 2):
+                raise SdkError("fasten_by_pattern: each side is (occurrence, "
+                               f"pattern), not {spec!r}")
+            occ, pat = spec
+            out = _pattern_side(occ)
+            out["pattern"] = pat if isinstance(pat, str) else ref_of(pat)
+            return out
+        kw: dict[str, Any] = {}
+        if offset is not None:
+            _dim(kw, "offset", offset)
+        if replace_fastener_mates:
+            kw["replace_fastener_mates"] = True
+        if name:
+            kw["name"] = name
+        return self.app.add_mate(
+            patterns=[{"a": side(a), "b": side(b)} for a, b in pairs], **kw)
+
+    def fill_pattern(self, occurrence, pattern, standard="iso4762",
+                     **kw) -> dict[str, Any]:
+        """A fastener in every hole of `pattern` (its Feature or id) where
+        `occurrence` places it, the head on that part: fit_fastener
+        {pattern}, every hole derived first and one refusal refusing all;
+        where a pattern mate locates the joint the screws are hardware
+        only. `nut`, `washer_under_head`, `dry_run`, `name` pass through
+        (docs/assemblies/README.md#fasteners-in-a-pattern)."""
+        self.activate()
+        spec = _pattern_side(occurrence)
+        spec["feature_id"] = ref_of(pattern)
+        return self.app.fit_fastener(pattern=spec, standard=standard, **kw)
+
     def motion(self, driver, **kw) -> dict[str, Any]:
         """A motion study on this assembly (v87). `configuration=` names the
         assembly configuration it runs under (v128): an id, 0 for the base,
@@ -3839,6 +3964,35 @@ def _dim(feature, key, value):
         feature[ekey] = value
     elif value is not None:
         feature[key] = float(value)
+
+
+def _mm(v, what):
+    """A plain number for a key that takes no expression here: a Param would
+    lose its formula, and a string is not a number."""
+    if isinstance(v, (Param, str)):
+        raise SdkError(f"{what}: pass a number here -- an expression goes in "
+                       "through add_feature with the key's `_expr` text")
+    return float(v)
+
+
+def _pattern_anchor(on):
+    """A hole pattern's anchor: a flat Face, or a Frame / DatumPlane (or a
+    frame's name)."""
+    if isinstance(on, Face):
+        return {"face": dict(on.ref)}
+    if isinstance(on, str):
+        return {"frame": on}
+    if isinstance(on, (Frame, DatumPlane)):
+        return {"frame": on.id if on.id is not None else on.name}
+    raise SdkError("a hole pattern stands on a flat Face, a Frame or a "
+                   f"DatumPlane, not {on!r}")
+
+
+def _pattern_side(occ):
+    """{occurrence, inner_path?} for a pattern on `occ`."""
+    if isinstance(occ, InnerOccurrence):
+        return {"occurrence": occ.root.id, "inner_path": occ.inner_path}
+    return {"occurrence": occ if isinstance(occ, (int, str)) else occ.id}
 
 
 def _on(on):

@@ -402,10 +402,12 @@ TEST_CASE("add_mate {patterns}' plan refuses before anything is made",
     const auto [copy, holeB] = PanelWithCopy(state, tab, pat);
     (void)holeB;
     const Rig r = MakeRig(state, tab, panel);
-    // A Bolted mate holding the panel where it lies, 500 mm away.
+    // A Bolted mate holding the panel where it lies, 500 mm away -- renamed:
+    // it is recognised by its mark, not its name.
     Mate bolted;
     bolted.type = MateType::Fastened;
-    bolted.name = "Bolted";
+    bolted.name = "Clamp screws";
+    bolted.bolted = true;
     bolted.a.occurrenceId = r.tab;
     bolted.a.anchor.origin = true;
     bolted.b.occurrenceId = r.panel;
@@ -419,8 +421,8 @@ TEST_CASE("add_mate {patterns}' plan refuses before anything is made",
     const ui::PatternMatePlan refused =
         ui::PlanPatternMates(state, pairs, false);
     CHECK_FALSE(refused.ok);
-    CHECK_THAT(refused.why,
-               ContainsSubstring("Bolted (" + std::to_string(boltedId) + ")"));
+    CHECK_THAT(refused.why, ContainsSubstring("Clamp screws (" +
+                                              std::to_string(boltedId) + ")"));
     CHECK_THAT(refused.why, ContainsSubstring("replace_fastener_mates"));
     CHECK(state.assembly->MateCount() == 1);
     const ui::PatternMatePlan replaced =

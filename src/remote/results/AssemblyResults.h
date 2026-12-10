@@ -206,11 +206,13 @@ struct MateFields {
   // pairs, and how far the worst is off when its layouts do not line up.
   std::optional<int> holes;
   std::optional<double> misaligned_mm;
+  // A fastener mate fit_fastener made (true; absent otherwise).
+  std::optional<bool> bolted;
 };
 LOBOLE_RESULT(MateFields, a, b, flipped, id, name, offset, rotation,
               rotation_deg, type, held, error, residual_mm, dx, dy,
               ball_rotation, suppressed, limits, rotation_deg_expr, offset_expr,
-              dx_expr, dy_expr, joint, holes, misaligned_mm)
+              dx_expr, dy_expr, joint, holes, misaligned_mm, bolted)
 
 // A mate as list_mates lists it, with its status.
 struct MateRow : MateFields {
@@ -443,8 +445,13 @@ struct FastenerFinding {
   uint64_t occurrence;
   std::string part;
   std::string why;
+  std::string kind;
+  std::optional<std::string> layer;
+  std::optional<double> overlap_mm;
+  std::optional<double> distance_mm;
 };
-LOBOLE_RESULT(FastenerFinding, occurrence, part, why)
+LOBOLE_RESULT(FastenerFinding, occurrence, part, why, kind, layer, overlap_mm,
+              distance_mm)
 
 struct FastenerCheckAnswer {
   size_t examined;
@@ -1132,8 +1139,10 @@ struct RelationEdited : RelationRow {
 LOBOLE_RESULT_EXTENDS(RelationEdited, RelationRow, planets, warnings,
                       requirements)
 
-// fit_fastener: the screw derived from its hole and what was placed with it.
-struct FastenerFitted : ProjectEdit {
+// One joint of a fastener fit: what the rim path answers, and each row of
+// the pattern path's `fits` (docs/assemblies/README.md#fasteners-in-a-pattern)
+// with the pattern's `hole` it fills.
+struct FastenerJoint {
   uint64_t occurrence;
   std::string size;
   std::string clearance;
@@ -1145,10 +1154,35 @@ struct FastenerFitted : ProjectEdit {
   std::vector<std::string> parts;
   std::vector<uint64_t> mates;
   std::vector<std::string> warnings;
+  std::optional<uint64_t> hole;
+  std::optional<uint64_t> located_by;
+};
+LOBOLE_RESULT(FastenerJoint, occurrence, size, clearance, grip_mm, length_mm,
+              blind, summary, placed, parts, mates, warnings, hole, located_by)
+
+// fit_fastener: on the rim path one joint's keys at the top level; on the
+// pattern path `fits` (one joint per hole) and none of them. `located_by` is
+// the pattern mate that locates the joint, whose interfaces got no Bolted
+// mate.
+struct FastenerFitted : ProjectEdit {
+  std::optional<uint64_t> occurrence;
+  std::optional<std::string> size;
+  std::optional<std::string> clearance;
+  std::optional<double> grip_mm;
+  std::optional<double> length_mm;
+  std::optional<bool> blind;
+  std::optional<std::string> summary;
+  std::optional<std::vector<uint64_t>> placed;
+  std::optional<std::vector<std::string>> parts;
+  std::optional<std::vector<uint64_t>> mates;
+  std::optional<std::vector<std::string>> warnings;
+  std::optional<std::vector<FastenerJoint>> fits;
+  std::optional<std::string> pattern;
+  std::optional<uint64_t> located_by;
 };
 LOBOLE_RESULT_EXTENDS(FastenerFitted, ProjectEdit, occurrence, size, clearance,
                       grip_mm, length_mm, blind, summary, placed, parts, mates,
-                      warnings)
+                      warnings, fits, pattern, located_by)
 
 // --- the bill of materials ---------------------------------------------------
 

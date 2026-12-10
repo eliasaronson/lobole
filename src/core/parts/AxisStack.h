@@ -144,4 +144,26 @@ SegmentAt(const std::vector<StackSegment>& stack, double distance);
 [[nodiscard]] double PartEnter(const std::vector<StackSegment>& stack,
                                const StackSegment& seg);
 
+// A hole whose wall stands on a screw's axis, as `check_fasteners`'
+// `misaligned` finding reads it
+// (docs/parts/README.md#checking-placed-fasteners): a bore a Hole drilled
+// (the body's HoleMark), or any cylindrical wall with the material outside
+// it that goes all the way round (a slot's half-round end is not one);
+// parallel to the axis within 1 degree, crossing (0, maxDist) along it, its
+// own axis within its radius plus `reach` of the screw's -- close enough
+// that the shank runs into the hole or into its wall.
+struct BoreOnAxis {
+  std::string part; // the placement's path, as a StackSegment names it
+  uint64_t partId = 0;
+  uint64_t occurrence = 0;
+  std::string feature;            // the Hole; empty for a hole no Hole drilled
+  double diameter = 0.0;          // the wall's, as modelled
+  bool tapped = false;            // a Hole's tapped fit
+  double offset = 0.0;            // mm between the bore's axis and the screw's
+  double enter = 0.0, exit = 0.0; // the bore's span along the screw's axis
+};
+[[nodiscard]] std::vector<BoreOnAxis>
+BoresOnAxis(const std::vector<PlacedBody>& placed, const glm::dvec3& origin,
+            const glm::dvec3& direction, double maxDist, double reach);
+
 } // namespace parts

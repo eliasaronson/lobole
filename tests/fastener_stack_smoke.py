@@ -191,6 +191,36 @@ def main():
         expect(not fit["blind"], f"clear all the way through: {fit}")
         expect(findings(a) == [],
                f"a derived through joint is not a defect: {findings(a)}")
+        # The mate the bolt made is MARKED a fastener mate, and a rename
+        # keeps the mark (docs/assemblies/README.md#fasteners).
+        expect(len(fit["mates"]) == 1, fit)
+        made = fit["mates"][0]
+        a.set_mate(id=made, name="Upper to lower")
+        row = next(m for m in a.list_mates()["mates"] if m["id"] == made)
+        expect(row.get("bolted") is True and row["name"] == "Upper to lower",
+               row)
+        expect(all("bolted" not in m for m in a.list_mates()["mates"]
+                   if m["id"] != made), "the hand mate reads bolted")
+
+        # ---- A screw 1 mm off its holes, and one through no hole ---------
+        def clear_screws():
+            for o in a.list_occurrences()["occurrences"]:
+                if "ISO" in o["name"]:
+                    a.remove_occurrence(id=o["id"])
+        clear_screws()
+        a.add_fastener(standard="iso4762", size="M10", length=40.0,
+                       position=[1, 0, 40], orientation=[1, 0, 0, 0])
+        rows = a.check_fasteners()["findings"]
+        expect(len(rows) == 1 and rows[0]["kind"] == "misaligned"
+               and abs(rows[0]["distance_mm"] - 1.0) < 1e-6
+               and rows[0]["layer"] == "upper", rows)
+        clear_screws()
+        a.add_fastener(standard="iso4762", size="M10", length=40.0,
+                       position=[25, 0, 40], orientation=[1, 0, 0, 0])
+        rows = a.check_fasteners()["findings"]
+        expect(len(rows) == 1 and rows[0]["kind"] == "no_hole"
+               and rows[0]["layer"] == "upper"
+               and abs(rows[0]["overlap_mm"] - 20.0) < 1e-6, rows)
 
         # ---- ...and a through screw that does NOT span is still caught ---
         for o in a.list_occurrences()["occurrences"]:

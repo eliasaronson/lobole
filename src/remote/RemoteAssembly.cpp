@@ -427,7 +427,9 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "PATTERN MATE (docs/assemblies/README.md#pattern-mates) has `pattern` "
      "(the HolePattern id) on each connector's anchor, `holes` (how many it "
      "pairs) and, when its layouts do not line up, `misaligned_mm` (the "
-     "worst hole's distance).",
+     "worst hole's distance). A fastener mate fit_fastener made carries "
+     "`bolted: true` (docs/assemblies/README.md#fasteners), whatever it is "
+     "named.",
      "", remote::NoFlags, remote::Returns<MateList>()},
     {"list_patterns",
      "Every hole pattern the active assembly places "
@@ -770,9 +772,25 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "listed in "
      "`warnings`. `name` names the screw's occurrence, and its nut and "
      "washers \"<name> nut\" and \"<name> washer\" (the BOM rows stay "
-     "the designations).",
-     "drive, dry_run, far_end, name, nut, rim, size, standard, washer, "
-     "washer_under_head, washer_under_nut",
+     "the designations). Each fastener mate carries `bolted` in list_mates. "
+     "An interface whose two parts a PATTERN MATE joins, with a hole of its "
+     "patterns on the axis, gets NO fastener mate: the pattern mate locates "
+     "the joint and is named as `located_by`, and the screw is hardware "
+     "only. In place of `rim`, `pattern` {occurrence (id or name), "
+     "inner_path?, feature_id (the HolePattern; list_patterns lists them)} "
+     "FILLS EVERY HOLE of a hole pattern "
+     "(docs/assemblies/README.md#fasteners-in-a-pattern): the head goes on "
+     "that part, each hole's rim the mouth of the Hole drilled on the "
+     "pattern on the side away from its joint frame, the size the pattern's "
+     "`thread` (a different `size` is refused). Every hole is derived dry "
+     "first and one refusal refuses the call naming the hole, nothing "
+     "placed; refused too for a pattern with no Hole on it in that part, "
+     "for a hole a placed screw already runs through, and with `far_end`. "
+     "Placed as one undo step, it answers `pattern` (its path), `fits` "
+     "[{hole, ...the rim path's keys}] and `located_by`; `name` names hole "
+     "k's screw \"<name> k\".",
+     "drive, dry_run, far_end, name, nut, pattern, rim, size, standard, "
+     "washer, washer_under_head, washer_under_nut",
      remote::NotInBatch, remote::Returns<FastenerFitted>()},
     {"bom",
      "Bill of materials (aggregated part counts, masses): one row per (part, "
@@ -831,7 +849,15 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "findings over ZERO screws and over forty-two used to read alike, and a "
      "screw whose standard this build cannot size is not judged rather than "
      "passed. The receipt is unverifiable when nothing was examined and never "
-     "verified while any screw was skipped.",
+     "verified while any screw was skipped. Each finding says its `kind`: "
+     "not_in_hole, spans_nothing, nut_buried, too_short, too_long, "
+     "bottoms_out, thread_short, and two that judge the HOLES it runs "
+     "through (docs/parts/README.md#checking-placed-fasteners): `no_hole`, "
+     "the shank passing through a layer's material where it has no hole "
+     "(`layer`, `overlap_mm` of material), and `misaligned`, a hole on the "
+     "axis (a Hole's bore, or any round hole's wall) whose own axis is off "
+     "the screw's by more than the radial clearance it leaves round that "
+     "size (`layer`, `distance_mm`).",
      "", remote::NoFlags, remote::Returns<FastenerCheckAnswer>()},
     {"check_attachment",
      "What HOLDS each part to the ground "
@@ -2787,6 +2813,8 @@ MateAdded AddJointMateRpc(ui::AppState& state, const RpcParams& p) {
 // A pattern mate's own keys (docs/assemblies/README.md#pattern-mates): the
 // holes it pairs, and the worst one's distance when they do not line up.
 void PatternFieldsOf(ui::AppState& state, const Mate& m, MateFields& out) {
+  if (m.bolted) // a fastener mate (docs/assemblies/README.md#fasteners)
+    out.bolted = true;
   if (!assembly::IsPatternMate(m) || !state.assembly)
     return;
   if (const auto side = assembly::ResolveConnectorPattern(
@@ -3038,29 +3066,9 @@ PatternList PatternListOf(ui::AppState& state, const RpcParams& p) {
   const std::vector<ui::PlacedPattern> placed = ui::PlacedPatterns(state, only);
   // The screws placed, as lines: a hole has a fastener when one's axis runs
   // through its centre along the pattern's axis.
-  struct Screw {
-    glm::dvec3 origin, axis;
-    double radius;
-  };
-  std::vector<Screw> screws;
-  for (const assembly::FlatInstance& leaf : ui::FlattenActiveAssembly(state)) {
-    const FastenerFeature* f = SoleFastenerOf(leaf.part);
-    if (f == nullptr || !leaf.visible)
-      continue;
-    const std::optional<double> d = parts::NominalDiameter(f->size);
-    screws.push_back({glm::dvec3(leaf.world[3]),
-                      glm::normalize(glm::dvec3(leaf.world[2])),
-                      d ? *d * 0.5 : 0.5});
-  }
+  const std::vector<ui::ScrewLine> screws = ui::PlacedScrewLines(state);
   const auto filled = [&](const glm::dvec3& at, const glm::dvec3& axis) {
-    for (const Screw& s : screws) {
-      if (std::abs(glm::dot(s.axis, axis)) < std::cos(glm::radians(1.0)))
-        continue;
-      const glm::dvec3 d = at - s.origin;
-      if (glm::length(d - glm::dot(d, s.axis) * s.axis) <= s.radius)
-        return true;
-    }
-    return false;
+    return ui::ScrewThrough(screws, at, axis) != nullptr;
   };
   PatternList out;
   for (const ui::PlacedPattern& pp : placed) {
@@ -3433,17 +3441,17 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
   }
   if (m == "fit_fastener") {
     const auto placedName = PlacedName(p);
-    ui::RimPick rim;
-    const auto& r = p.at("rim");
-    std::tie(rim.element.featureId, rim.element.name) =
-        remote::ElementParam(r, "rim");
-    // Optional, and only optional because a part placed ONCE has nothing to
-    // disambiguate. Placed twice, the same element name is on both, and
-    // leaving it out is refused rather than resolved to whichever comes
-    // first (docs/parts/README.md).
-    rim.occurrence = r.value("occurrence", uint64_t{0});
-    if (r.contains("inner_path")) // a leaf inside a sub-assembly
-      rim.innerPath = r.at("inner_path").get<std::vector<uint64_t>>();
+    // One hole's rim, or every hole of a pattern
+    // (docs/assemblies/README.md#fasteners-in-a-pattern) -- exactly one.
+    const bool byPattern = p.contains("pattern");
+    if (byPattern == p.contains("rim"))
+      throw std::runtime_error(
+          byPattern ? "fit_fastener takes `rim` (one hole) or `pattern` "
+                      "(every hole of a hole pattern), not both"
+                    : "fit_fastener needs `rim` {feature_id, element, "
+                      "occurrence?} -- the hole's rim -- or `pattern` "
+                      "{occurrence, inner_path?, feature_id} to fill every "
+                      "hole of a hole pattern");
     ui::FastenerRequest request;
     request.standard = p.value("standard", std::string("iso4762"));
     request.drive = p.value("drive", std::string{});
@@ -3462,32 +3470,128 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
             e.at("inner_path").get<std::vector<uint64_t>>();
     }
     request.dryRun = p.value("dry_run", false);
+    const auto jointOf = [](const ui::FastenerFit& fit) {
+      FastenerJoint j;
+      j.occurrence = fit.occurrence;
+      j.size = fit.size;
+      j.clearance = fit.clearance;
+      j.grip_mm = fit.grip;
+      j.length_mm = fit.length;
+      j.blind = fit.blind;
+      j.summary = fit.summary;
+      j.placed = fit.placed;
+      j.parts = fit.parts;
+      j.mates = fit.mates;
+      j.warnings = fit.warnings;
+      if (fit.locatedBy != 0)
+        j.located_by = fit.locatedBy;
+      return j;
+    };
+    const auto nameJoint = [&](const ui::FastenerFit& fit,
+                               const std::string& name) {
+      for (size_t i = 0; i < fit.placed.size(); i++)
+        NamePlaced(state, fit.placed[i],
+                   i == 0 ? name
+                          : CompanionName(name, i < fit.parts.size()
+                                                    ? fit.parts[i]
+                                                    : std::string{}));
+    };
+    if (byPattern) {
+      const json& pj = p.at("pattern");
+      if (!pj.is_object())
+        throw std::runtime_error("fit_fastener `pattern` is {occurrence, "
+                                 "inner_path?, feature_id}, not " +
+                                 pj.dump());
+      for (auto it = pj.begin(); it != pj.end(); ++it)
+        if (it.key() != "occurrence" && it.key() != "inner_path" &&
+            it.key() != "feature_id")
+          throw std::runtime_error("fit_fastener `pattern` has no key '" +
+                                   it.key() +
+                                   "': it takes occurrence, inner_path and "
+                                   "feature_id");
+      if (!state.assembly)
+        throw std::runtime_error(
+            "a fastener goes in an ASSEMBLY -- switch tabs with "
+            "set_active_part (see list_parts)");
+      if (!pj.contains("occurrence") || !pj.contains("feature_id") ||
+          !pj.at("feature_id").is_number_unsigned())
+        throw std::runtime_error(
+            "fit_fastener `pattern` needs `occurrence` (the placement the "
+            "pattern is on, an id or a name) and `feature_id` (the "
+            "HolePattern's id in its part; list_patterns lists both)");
+      ui::PatternPick pick;
+      const json& oj = pj.at("occurrence");
+      const Occurrence* o = nullptr;
+      if (oj.is_number_unsigned())
+        o = state.assembly->FindById(oj.get<uint64_t>());
+      else if (oj.is_string())
+        o = UniqueNamed(
+            state.assembly->GetOccurrences(), oj.get<std::string>(),
+            "occurrence",
+            [](const Occurrence& x) -> const std::string& { return x.name; },
+            [](const Occurrence& x) { return x.id; });
+      if (o == nullptr)
+        throw std::runtime_error("fit_fastener: occurrence " + oj.dump() +
+                                 " names nothing in this assembly. "
+                                 "Occurrences: " +
+                                 OccurrenceCandidates(*state.assembly));
+      pick.occurrence = o->id;
+      if (pj.contains("inner_path"))
+        pick.innerPath = pj.at("inner_path").get<std::vector<uint64_t>>();
+      pick.featureId = pj.at("feature_id").get<uint64_t>();
+      const ui::PatternFastenerFit pf =
+          ui::FitFastenersToPattern(state, pick, request);
+      if (!pf.ok)
+        throw std::runtime_error(pf.why);
+      FastenerFitted out;
+      out.pattern = pf.label;
+      std::vector<FastenerJoint> rows;
+      for (size_t k = 0; k < pf.fits.size(); k++) {
+        if (placedName && !pf.fits[k].placed.empty())
+          nameJoint(pf.fits[k],
+                    *placedName + " " + std::to_string(pf.holes[k]));
+        FastenerJoint j = jointOf(pf.fits[k]);
+        j.hole = pf.holes[k];
+        rows.push_back(std::move(j));
+      }
+      out.fits = std::move(rows);
+      if (pf.locatedBy != 0)
+        out.located_by = pf.locatedBy;
+      return remote::Answer(out);
+    }
+    ui::RimPick rim;
+    const auto& r = p.at("rim");
+    std::tie(rim.element.featureId, rim.element.name) =
+        remote::ElementParam(r, "rim");
+    // Optional, and only optional because a part placed ONCE has nothing to
+    // disambiguate. Placed twice, the same element name is on both, and
+    // leaving it out is refused rather than resolved to whichever comes
+    // first (docs/parts/README.md).
+    rim.occurrence = r.value("occurrence", uint64_t{0});
+    if (r.contains("inner_path")) // a leaf inside a sub-assembly
+      rim.innerPath = r.at("inner_path").get<std::vector<uint64_t>>();
     const ui::FastenerFit fit = ui::FitFastenerToHole(state, rim, request);
     if (!fit.ok)
       throw std::runtime_error(fit.why);
     if (placedName)
-      for (size_t i = 0; i < fit.placed.size(); i++)
-        NamePlaced(state, fit.placed[i],
-                   i == 0 ? *placedName
-                          : CompanionName(*placedName, i < fit.parts.size()
-                                                           ? fit.parts[i]
-                                                           : std::string{}));
+      nameJoint(fit, *placedName);
+    const FastenerJoint j = jointOf(fit);
     FastenerFitted out;
-    out.occurrence = fit.occurrence;
-    out.size = fit.size;
-    out.clearance = fit.clearance;
-    out.grip_mm = fit.grip;
-    out.length_mm = fit.length;
-    out.blind = fit.blind;
-    out.summary = fit.summary;
-    out.placed = fit.placed;
-    out.parts = fit.parts;
+    out.occurrence = j.occurrence;
+    out.size = j.size;
+    out.clearance = j.clearance;
+    out.grip_mm = j.grip_mm;
+    out.length_mm = j.length_mm;
+    out.blind = j.blind;
+    out.summary = j.summary;
+    out.placed = j.placed;
+    out.parts = j.parts;
     // The joint, not the hardware: the mates that now hold the clamped parts
     // to each other, one per interface the bolt spans. EMPTY when they were
-    // already held — the second bolt through one bracket adds nothing, and
-    // saying so is how a caller tells that from a failure to make one.
-    out.mates = fit.mates;
-    out.warnings = fit.warnings;
+    // already held -- by a pattern mate (`located_by`), or nothing to hold.
+    out.mates = j.mates;
+    out.warnings = j.warnings;
+    out.located_by = j.located_by;
     return remote::Answer(out);
   }
   if (m == "add_fastener") {
@@ -6358,8 +6462,14 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
           "one, so switch tabs with set_active_part (see list_parts)");
     const ui::FastenerReport rep = ui::CheckFasteners(state);
     FastenerCheckAnswer out;
-    for (const ui::FastenerCheck& c : rep.findings)
-      out.findings.push_back(FastenerFinding{c.occurrence, c.part, c.why});
+    for (const ui::FastenerCheck& c : rep.findings) {
+      FastenerFinding f{c.occurrence, c.part, c.why, c.kind};
+      if (!c.layer.empty())
+        f.layer = c.layer;
+      f.overlap_mm = c.overlapMm;
+      f.distance_mm = c.distanceMm;
+      out.findings.push_back(std::move(f));
+    }
     out.ok = out.findings.empty();
     out.examined = rep.examined;
     out.skipped = rep.skipped;
