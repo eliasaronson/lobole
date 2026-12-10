@@ -306,6 +306,9 @@ which leaves its `Version`), so an expression set on it next may name a
 variable just added. A simulation that reads a value that moved learns of
 it through its subject's regeneration, so then every part regenerates as
 before. The log says how many values moved and how many parts regenerated.
+An assembly that places a part whose result changed is then solved again,
+open or not, so what is mated to a Frame the variable moved follows it
+([assemblies follow their parts](../assemblies/README.md#assemblies-follow-their-parts)).
 
 Every other change to the table regenerates every part: a rename (it
 rewrites the parts' expressions), a table, an undo, an open.

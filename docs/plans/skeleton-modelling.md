@@ -66,38 +66,30 @@ Each item is one the pre-study hit; the numbers are its.
    pickup A toward pickup B" cannot be written. 5 mm up at the front
    pickup tilts the wishbone's pivot axis 1.22°; its housings, bolt rooms
    and blades, and both sides of the revolute, keep the old axis.
-2. **An assembly does not follow a connector that moved.**
-   `SyncProjectScope` re-solves an assembly only when its own expressions
-   changed (`assembly::EvaluateExprs`, src/ui/VariableActions.cpp:114). A
-   variable that moves a Frame a mate names leaves the occurrence where it
-   was until the next `solve_assembly`, tab activation or assembly edit, in
-   the window and offscreen. Reproduction: a variable `px`, part A with a
-   Frame at `[px, 0, 0]`, part B fastened to it in an assembly; `px = 25`
-   leaves B at 0 until `solve_assembly` puts it at 25.
-3. **A mate's connectors cannot be changed in place.** `set_mate` edits
+2. **A mate's connectors cannot be changed in place.** `set_mate` edits
    numbers only; re-anchoring is remove and add, a new id. The wishbone's
    revolute is named by two relations, three motion studies and five
    configurations, so it could not be moved onto the skeleton (the
    pre-study put the chassis-side Frame on the variables instead). Every
    mate the generator made with literal offsets from a part's origin (the
    bearings, the clevis hardware) is the same case.
-4. **A part of nothing but datums is a BOM row.** The body-less `Skeleton`
+3. **A part of nothing but datums is a BOM row.** The body-less `Skeleton`
    placed in the assembly is listed: quantity 1, unsourced, 0 g. Its
    Frames are not drawn in the assembly.
-5. **One moved node rebuilds the whole frame part.** Binding the first path
+4. **One moved node rebuilds the whole frame part.** Binding the first path
    of the car's `Frame` part (97 paths, 97 pipes, 92 copes) to a variable
    and moving it costs 12-20 s wall, 14-22 s CPU per edit. Under
    `tools/profile.sh --app` 87% of the main thread is `CopeFeature::Execute`
    (13% of it the volume check, `CADShape::Volume`): the chain hash
    (docs/modeling/README.md:67) re-runs every cope after feature 1.
-6. **The window pays for every part on a variable edit.** `SyncProjectScope`
+5. **The window pays for every part on a variable edit.** `SyncProjectScope`
    ends by forcing a full renderer resync (`syncedDocumentVersion =
    UINT64_MAX`): an edit that changed two bodies re-meshed all 92 parts of
    the corner (1.8 s wall, 7.9 s CPU), and an edit of a variable nothing
    reads re-meshed all 500 parts (2192 bodies) of the car, 4.5-5.5 s on 8
    threads. The same edit marks every part dirty, and autosave rewrites
    all 450.
-7. **The generator replaces projects.** Feature ids are what mates, routes
+6. **The generator replaces projects.** Feature ids are what mates, routes
    and Derived filters name; a rebuilt skeleton would dangle every one.
 
 Two observations to settle in stage 4 rather than gaps of their own: a
@@ -162,12 +154,12 @@ Format: vNEXT (`Frame.kind: through`, point references).
 
 ### Stage 2: assemblies follow their parts
 
-- `SyncProjectScope` re-solves every assembly that places, directly or
-  through a sub-assembly (`assembly::Flatten`'s parts), a part whose
-  document version moved in that sync, beside the ones whose own values
-  moved; its routes re-sync as they do now. The answer's `regen` names an
-  assembly the solve left with errored or held-apart mates, as a part's
-  broken features are named (CLAUDE.md, "Refuse, don't substitute").
+An assembly already follows a part a variable changed
+(docs/assemblies/README.md#assemblies-follow-their-parts). Left:
+
+- The answer's `regen` names an assembly the follow-up solve left with
+  errored or held-apart mates, as a part's broken features are named
+  (CLAUDE.md, "Refuse, don't substitute").
 - `set_mate {a?, b?}` replaces a mate's connectors in place, keeping its
   id, so relations, motion studies and configurations that name it keep
   resolving; a connector that does not resolve is refused naming what the
@@ -265,11 +257,10 @@ Each area then lands by itself and leaves the others baked:
   rows), src/ui/FeatureEditor.cpp; tests/test_frame.cpp, test_curve3d.cpp,
   test_datum.cpp, tests/frame_smoke.py; docs/modeling/README.md,
   docs/versioning/format.md.
-- Stage 2: src/ui/VariableActions.cpp, src/core/AssemblySolve.{h,cpp}
-  (`Flatten`'s parts), src/remote/RemoteAssembly.cpp (`set_mate` and its
-  row), src/ui/AssemblyActions.cpp; tests/test_variables.cpp,
-  tests/test_assembly.cpp, an assembly smoke; docs/variables/README.md,
-  docs/assemblies/README.md.
+- Stage 2: src/remote/RemoteAssembly.cpp (`set_mate` and its row),
+  src/remote/RemoteProject.cpp (`set_variable`'s `regen`),
+  src/ui/AssemblyActions.cpp; tests/test_assembly.cpp,
+  tests/regen_honesty_smoke.py; docs/assemblies/README.md.
 - Stage 3: src/core/Document.{h,cpp}, src/core/io/Serialization.cpp,
   src/ui/Bom.cpp, src/ui/PartSources.cpp, src/ui/RendererSync.cpp,
   src/ui/SourcePanel.cpp, src/ui/ViewActions.cpp,
@@ -299,7 +290,7 @@ Each area then lands by itself and leaves the others baked:
   fixed set of points 5 mm by `set_variable`; every part the record says
   depends on it has a new digest or is on `--stale`'s list, no other part
   changed, every occurrence mated to a moved Frame moved without a
-  `solve_assembly` (stage 2), the call's own `regen` names anything it
+  `solve_assembly`, the call's own `regen` names anything it (stage 2)
   broke, joint mates off their tubes answer `held_apart`; set it back and
   every digest returns. The GUI path once per area: the same point through
   the Variables panel and, after stage 5, dragged.
@@ -314,8 +305,7 @@ Each area then lands by itself and leaves the others baked:
   the time of its members and their copes, an unread variable re-meshes
   nothing, and the `bench.py` workload holds both against its own history.
 - **App features.** Stage 1: a Frame through two Frames follows either; a
-  bent path through Frames re-bends; collinear points refused. Stage 2: the
-  two-part reproduction above moves B on the `set_variable`; `set_mate`
+  bent path through Frames re-bends; collinear points refused. Stage 2: `set_mate`
   re-anchors a mate a relation names and the relation still drives it; a
   connector that does not resolve is refused with nothing changed. Stage 3:
   a reference part weighs nothing, is no BOM row, clashes with nothing, is

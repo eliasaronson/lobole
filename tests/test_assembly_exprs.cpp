@@ -15,6 +15,7 @@
 #include "core/Command.h"
 #include "core/Document.h"
 #include "core/Occurrence.h"
+#include "core/features/FrameFeature.h"
 #include "core/fem/SimDocument.h"
 #include "core/io/Serialization.h"
 #include "ui/AppActionsInternal.h" // SlotDoc
@@ -680,4 +681,65 @@ TEST_CASE("Every number an assembly writes is a slot or says why it is not",
     back.push_back({slot.Path(), slot.Expr()});
   });
   CHECK(back == sentinels);
+}
+
+// An assembly follows the parts it places
+// (docs/assemblies/README.md#assemblies-follow-their-parts): a variable that
+// moves a part's Frame moves what a mate fastens to it, whether the
+// assembly is the open tab or not, without a solve_assembly.
+TEST_CASE("An assembly follows a Frame a project variable moved",
+          "[variables][assembly]") {
+  ui::AppState state;
+  state.document = std::make_unique<Document>();
+  state.commands = std::make_unique<CommandStack>();
+  ui::EnsureParts(state);
+  REQUIRE(ui::SetProjectVariable(state, "px", "0", ""));
+  const uint64_t partA = state.parts.at(0).id;
+  auto frame = std::make_unique<FrameFeature>("Seat");
+  frame->originExpr[0] = "px";
+  state.document->AddFeature(std::move(frame));
+  REQUIRE(state.document->Regenerate());
+  const uint64_t frameId = state.document->GetFeature(0)->GetId();
+  const size_t slotB = ui::AddPart(state, "B");
+  const uint64_t partB = state.parts.at(slotB).id;
+  const size_t asmSlot = ui::AddAssembly(state, "Rig");
+
+  AssemblyDocument& a = *state.assembly;
+  Occurrence oa;
+  oa.name = "A";
+  oa.partId = partA;
+  oa.fixed = true;
+  const uint64_t occA = a.AddOccurrence(oa);
+  Occurrence ob;
+  ob.name = "B";
+  ob.partId = partB;
+  const uint64_t occB = a.AddOccurrence(ob);
+  Mate m;
+  m.type = MateType::Fastened;
+  m.a.occurrenceId = occA;
+  m.a.anchor.frameId = frameId;
+  m.b = Origin(occB);
+  m.flipped = false;
+  a.AddMate(m);
+  REQUIRE(ui::SolveActiveAssembly(state) == 0);
+  CHECK_THAT(a.FindById(occB)->position.x, WithinAbs(0.0, 1e-6));
+
+  SECTION("the assembly open") {
+    REQUIRE(ui::SetProjectVariable(state, "px", "25", ""));
+    CHECK_THAT(state.assembly->FindById(occB)->position.x,
+               WithinAbs(25.0, 1e-6));
+    // Its stamps say it is current: activating it again solves nothing.
+    CHECK_FALSE(ui::AssemblyPartsStale(state));
+  }
+  SECTION("the assembly on another tab") {
+    ui::SetActivePart(state, slotB);
+    REQUIRE(ui::SetProjectVariable(state, "px", "25", ""));
+    const AssemblyDocument* behind = ui::SlotAssembly(state, asmSlot);
+    REQUIRE(behind != nullptr);
+    CHECK_THAT(behind->FindById(occB)->position.x, WithinAbs(25.0, 1e-6));
+    // And undo puts it back.
+    REQUIRE(ui::UndoProjectVars(state));
+    CHECK_THAT(ui::SlotAssembly(state, asmSlot)->FindById(occB)->position.x,
+               WithinAbs(0.0, 1e-6));
+  }
 }

@@ -16,6 +16,8 @@
 
 #include "imgui.h" // IsAnyItemActive (the undo guard coalesces a drag)         // JobBodies / JobRenderVersion (a job tab)
 #include <chrono>
+#include <functional>
+#include <map>
 #include <utility>
 
 #include "cad/CADMaterials.h"
@@ -189,6 +191,9 @@ void SyncProjectScopeFor(AppState& state, ProjectScopeParts which) {
     return false;
   };
   size_t regenerated = 0, parts = 0;
+  // The parts whose result the regeneration changed, by slot id: their chain
+  // hash moved. An assembly placing one follows it below.
+  std::set<uint64_t> changed;
   for (size_t i = 0; i < state.parts.size(); i++) {
     if (Document* d = SlotDoc(state, i)) {
       parts++;
@@ -196,8 +201,11 @@ void SyncProjectScopeFor(AppState& state, ProjectScopeParts which) {
       d->SetProjectSymbols(&state.projectSymbols);
       d->SetProjectParameters(&state.projectParameters);
       if (regenerate) {
+        const size_t tip = d->TipChainHash();
         d->Regenerate();
         regenerated++;
+        if (d->TipChainHash() != tip)
+          changed.insert(state.parts[i].id);
       } else {
         d->RefreshSymbols(); // a new variable is still one it may name
       }
@@ -208,24 +216,72 @@ void SyncProjectScopeFor(AppState& state, ProjectScopeParts which) {
              "them and regenerated",
              moved.size(), regenerated, parts);
   // Every assembly reads the project's variables
-  // (docs/assemblies/README.md#numbers-that-are-expressions): one whose
-  // values moved, or whose problems changed, is solved again where they
-  // now put it. The parts above regenerated first, so the solve sees them.
-  for (size_t i = 0; i < state.parts.size(); i++) {
+  // (docs/assemblies/README.md#numbers-that-are-expressions), and places
+  // parts that may have just moved: one whose values moved, or whose
+  // problems changed, or that places -- directly or through a sub-assembly
+  // -- a part the regeneration above changed, is solved again where they
+  // now put it (docs/assemblies/README.md#assemblies-follow-their-parts).
+  // A Frame a mate names moves with the variable that places it, and what
+  // is fastened to it follows. Sub-assemblies solve first, and one that
+  // solved counts as changed for an assembly placing it.
+  const assembly::AssemblyResolver asmById = AssemblyResolverFor(state);
+  const assembly::PartResolver partById = PartResolverFor(state);
+  std::vector<std::pair<int, size_t>> byDepth; // (nesting depth, slot index)
+  {
+    std::map<uint64_t, int> depthOf;
+    const std::function<int(const AssemblyDocument&, int)> depth =
+        [&](const AssemblyDocument& a, int level) -> int {
+      int deepest = 0;
+      if (level > 8) // a cycle or a runaway: Flatten refuses it elsewhere
+        return deepest;
+      for (const Occurrence& occ : a.GetOccurrences())
+        if (occ.refKind == OccurrenceRef::Assembly)
+          if (const AssemblyDocument* sub = asmById(occ.partId)) {
+            auto it = depthOf.find(occ.partId);
+            const int d =
+                it != depthOf.end() ? it->second : depth(*sub, level + 1);
+            depthOf[occ.partId] = d;
+            deepest = std::max(deepest, d + 1);
+          }
+      return deepest;
+    };
+    for (size_t i = 0; i < state.parts.size(); i++)
+      if (const AssemblyDocument* a = SlotAssembly(state, i))
+        byDepth.push_back({depth(*a, 0), i});
+    std::stable_sort(
+        byDepth.begin(), byDepth.end(),
+        [](const auto& x, const auto& y) { return x.first < y.first; });
+  }
+  size_t followed = 0;
+  for (const auto& [level, i] : byDepth) {
     AssemblyDocument* a = SlotAssembly(state, i);
-    if (a == nullptr || !assembly::EvaluateExprs(*a, state.projectSymbols))
+    const bool exprsMoved = assembly::EvaluateExprs(*a, state.projectSymbols);
+    bool follows = false;
+    if (!exprsMoved && !changed.empty())
+      for (const auto& [slotId, version] :
+           assembly::SubtreeVersions(*a, partById, asmById))
+        if (changed.contains(slotId)) {
+          follows = true;
+          break;
+        }
+    if (!exprsMoved && !follows)
       continue;
+    followed += follows ? 1 : 0;
     if (a == state.assembly.get()) {
       (void)SolveActiveAssemblyReport(state);
     } else {
-      (void)assembly::Solve(*a, PartResolverFor(state),
-                            AssemblyResolverFor(state));
+      (void)assembly::Solve(*a, partById, asmById);
       a->BumpVersion();
-      // Its routes follow the placements the variable moved.
+      // Its routes follow the placements that moved.
       if (!a->GetRoutes().empty())
         (void)SyncRoutes(state, *a, state.parts[i].id);
     }
+    changed.insert(state.parts[i].id);
   }
+  if (followed > 0)
+    LOG_INFO("project variables: {} assembly(ies) solved again to follow the "
+             "parts they place",
+             followed);
   // Every job and drawing reads them too (docs/cam/README.md and
   // docs/drawings/README.md, #numbers-that-are-expressions). A job whose
   // values moved is edited -- unsaved, its verdict no longer current -- and

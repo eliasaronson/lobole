@@ -399,8 +399,9 @@ Units on the wire: `add_mate` and `set_mate` take a mate's angle as
 `rotation`, in radians, beside it. `offset`, `dx`, `dy` are mm.
 
 **Re-solve triggers**, all through `ui::SolveActiveAssembly`: any mate or
-occurrence edit, opening a project, activating an assembly tab whose parts
-changed (`AssemblyPartsStale` compares per-document version stamps taken at
+occurrence edit, opening a project, a project-variable edit that changed a
+part it places ([below](#assemblies-follow-their-parts)), activating an
+assembly tab whose parts changed (`AssemblyPartsStale` compares per-document version stamps taken at
 the last solve, so this works headless too), and every part regeneration
 while editing in context. A mated, non-fixed occurrence's own transform is
 overwritten by the next solve. A solve that moves no occurrence bumps only
@@ -409,6 +410,29 @@ save stamp: opening a project and reading an assembly tab -- the stamps are
 one map, so every switch between assemblies re-solves -- left the project
 unsaved, and the next `--fresh` stage refused to replace it
 (`tests/import_store_smoke.py` opens, reads and asserts it saved).
+
+### Assemblies follow their parts
+
+A project variable can move what a mate names: a part's Frame at
+`[px, 0, 0]`, a hole a variable sizes, a face it offsets. Every assembly
+that places a part the variable changed is solved again in the same edit,
+open or not, so what is fastened to that Frame follows without a
+`solve_assembly` or a tab switch. `ui::SyncProjectScope`
+(`src/ui/VariableActions.cpp`) notes each part whose regeneration changed
+its result -- its `Document::TipChainHash`, the regeneration cache's key for
+the whole feature list, moved; a part regenerated to the same answer
+changes nothing -- and solves each assembly whose tree places one, directly
+or through a sub-assembly (`assembly::SubtreeVersions`), beside those whose
+own expressions moved ([numbers that are expressions](#numbers-that-are-expressions)).
+Sub-assemblies are solved first, deepest first, and one that was solved
+counts as changed for the assemblies placing it. The open assembly is solved
+through `SolveActiveAssemblyReport`, so its stamps are current and showing
+it solves nothing more; one on another tab is solved in place and its routes
+follow, as for its own values. The log says how many assemblies followed.
+An open does not count: the parts it regenerates come out as they were
+saved, so their hashes do not move. `tests/test_assembly_exprs.cpp` ("An
+assembly follows a Frame a project variable moved") holds both cases and
+the undo.
 
 ### Mate limits
 
@@ -592,7 +616,8 @@ the variable it could not find, and an RPC that sets one is refused.
 
 **Recompute.** `ui::SyncProjectScope` regenerates the parts, then runs
 `assembly::EvaluateExprs` on every open assembly and re-solves one whose
-values or problems changed. A text that does not evaluate keeps its last
+values or problems changed, or that places a part the regeneration changed
+([assemblies follow their parts](#assemblies-follow-their-parts)). A text that does not evaluate keeps its last
 good value. A mate whose values then cannot stand -- a range upside down,
 a value outside its range, a range that excludes where the mate stands --
 keeps **all** its last good values and carries the reason as
