@@ -93,6 +93,9 @@ uint64_t SourceConfiguration(ui::AppState& state, uint64_t sourceId,
   return id;
 }
 
+// `configuration` left out: the source's active one.
+const nlohmann::json kNoConfiguration;
+
 constexpr MethodDoc kCamMethods[] = {
     {"list_machines",
      "Your machines, from ~/.config/lobole/machines/*.json: each {name, "
@@ -118,10 +121,14 @@ constexpr MethodDoc kCamMethods[] = {
      "with an unknown post (naming the accepted ones), or with a name that "
      "would share a file with a different name. Open jobs are not changed: a "
      "setup keeps the copy it was set up on, and list_cam_setups reports "
-     "`machine_match` so a script can see that it now differs.",
-     "machine", remote::NotInBatch},
+     "`machine_match` so a script can see that it now differs. Answers the "
+     "machine as stored, as list_machines lists it: a tool's diameter, "
+     "collar_diameter, shank_diameter, flute_length, "
+     "overall_length, neck_diameter and neck_length and the travel are mm, "
+     "feed_plunge and rapid_feed mm/min, tip_angle degrees.",
+     "machine", remote::NotInBatch, remote::Returns<CamMachine>()},
     {"delete_machine", "Remove a machine from the store {name}.", "name",
-     remote::NotInBatch},
+     remote::NotInBatch, remote::Returns<CamMachineDeleted>()},
     {"machine_part",
      "Make a JOB for a part and switch to it {part?: id or name (default: the "
      "open part), name?, configuration?: which of the part's configurations "
@@ -136,7 +143,8 @@ constexpr MethodDoc kCamMethods[] = {
      "closed mesh body is cut by the surface passes (surface_parallel, "
      "surface_waterline) and refused by every other op; an open mesh is "
      "refused here (docs/cam/setup.md#mesh-bodies).",
-     "configuration, name, part", remote::NotInBatch},
+     "configuration, name, part", remote::NotInBatch,
+     remote::Returns<CamJobMade>()},
     {"add_job_part",
      "Add a part to the open job {part: id or name, configuration?: name or "
      "id} -- another thing this job cuts, in that configuration of it (v135; "
@@ -145,7 +153,8 @@ constexpr MethodDoc kCamMethods[] = {
      "brackets out of one sheet expressible; before v73 a setup could only "
      "ever be about one part. A closed mesh body is a part the surface passes "
      "cut; an open one is refused (docs/cam/setup.md#mesh-bodies).",
-     "configuration, job, part"},
+     "configuration, job, part", remote::NoFlags,
+     remote::Returns<CamJobPartAdded>()},
     {"set_job_part",
      "Change which configuration of its source a job part is cut in {id, "
      "configuration: name or id; null, 0 or \"\" = the source's active one}. "
@@ -161,7 +170,7 @@ constexpr MethodDoc kCamMethods[] = {
      "target that named it goes with it -- a target on a part the job no "
      "longer holds would resolve against whatever body answered to the same "
      "element name, which is the wrong part, cut for real.",
-     "id, job"},
+     "id, job", remote::NoFlags, remote::Returns<CamJobPartRemoved>()},
     {"list_job_parts",
      "The parts this job cuts {job?}: per part `id`, `source` (the document "
      "id), `name`, `configuration` (+ `configuration_name`), `missing` (its "
@@ -183,9 +192,7 @@ constexpr MethodDoc kCamMethods[] = {
      "not while you drag: a sheet is laid out THROUGH states like these. The "
      "refusal lands again at cam_toolpath and cam_post, where the mistake "
      "becomes G-code.",
-     "job, setup", remote::NoFlags,
-     "setups[]{setup,name,placements,refusal?,warnings?}, "
-     "receipt{schema,standing,summary,claims}"},
+     "job, setup", remote::NoFlags, remote::Returns<CamLayout>()},
     {"set_job_placement",
      "Where a part sits in the stock {setup, part, pos?: [x,y], rot_z?, "
      "enabled?, lay_face_up?: {feature_id, element}}. Position and spin are "
@@ -197,7 +204,8 @@ constexpr MethodDoc kCamMethods[] = {
      "a baffle on its face beside a rail on its edge. It says nothing about "
      "the machine: no A word is posted.",
      "enabled, job, lay_face_up, part, pos, rot_z, setup, pos_expr, "
-     "rot_z_expr"},
+     "rot_z_expr",
+     remote::NoFlags, remote::Returns<CamPlacementSet>()},
     {"add_job_fixture",
      "Put a FIXTURE in a setup {setup, part: id or name | box: [x,y,z] mm, "
      "side?: -x|+x|-y|+y|centre|top, pos?: [x,y,z] mm in setup space, "
@@ -234,7 +242,8 @@ constexpr MethodDoc kCamMethods[] = {
      remote::NoFlags, remote::Returns<CamFixtureChanged>()},
     {"remove_job_fixture",
      "Take a fixture off a setup {setup, fixture: id}. Safe Z is re-derived.",
-     "fixture, job, setup"},
+     "fixture, job, setup", remote::NoFlags,
+     remote::Returns<CamFixtureRemoved>()},
     {"add_cam_setup",
      "Add a milling setup {name?, post?: mach3|linuxcnc|grbl, safe_z?}; "
      "returns "
@@ -243,8 +252,14 @@ constexpr MethodDoc kCamMethods[] = {
      "rapid height clear of the stock, because the default 5 mm is inside "
      "most of them. `machine` puts one of your machines (list_machines) on "
      "it -- post, arcs, rotary axis, work area, rapid -- and the setup "
-     "EMBEDS a copy, so the job file opens anywhere.",
-     "job, machine, name, post, safe_z, safe_z_expr"},
+     "EMBEDS a copy, so the job file opens anywhere. Answers the setup's id, "
+     "name, post, safe_z (mm), `machine` (that copy: a tool's diameter, "
+     "collar_diameter, shank_diameter, flute_length, "
+     "overall_length, neck_diameter and neck_length and the travel are mm, "
+     "feed_plunge and rapid_feed mm/min, tip_angle degrees) and "
+     "machine_match.",
+     "job, machine, name, post, safe_z, safe_z_expr", remote::NoFlags,
+     remote::Returns<CamSetupAdded>()},
     {"list_cam_setups",
      "Every setup: id, name, post, safe_z, origin (Z zero), reach_offset "
      "([x,y] mm, where the bed is on the sheet), top_face (the "
@@ -370,7 +385,8 @@ constexpr MethodDoc kCamMethods[] = {
      "call is idempotent. flip turns the fixture over for the second side. "
      "rotation_a is the MACHINE's rotary index and needs has_rotary_axis: "
      "an index without it is REFUSED, because the part would be machined as "
-     "if turned while the file never turns it. Without it no file can carry "
+     "though turned while the file never turns it. Without it no file can "
+     "carry "
      "an A word. "
      "`reach_offset` is WHERE THE BED IS ON THE SHEET, in mm from the "
      "default window: centred on the stock along an axis where the stock "
@@ -389,8 +405,10 @@ constexpr MethodDoc kCamMethods[] = {
      "chuck, fit_arcs, flip, grip_mm, has_rotary_axis, held_in, holding, id, "
      "lay_face_up, machine, name, order, origin_at, post, reach_offset, "
      "rotary, rotation_a, safe_z, split_output, job, stock, tailstock, "
-     "tool, grip_mm_expr, reach_offset_expr, rotation_a_expr, safe_z_expr"},
-    {"remove_cam_setup", "Delete a setup {id} and its operations.", "id, job"},
+     "tool, grip_mm_expr, reach_offset_expr, rotation_a_expr, safe_z_expr",
+     remote::NoFlags, remote::Returns<CamEdited>()},
+    {"remove_cam_setup", "Delete a setup {id} and its operations.", "id, job",
+     remote::NoFlags, remote::Returns<CamJobEdit>()},
     {"add_cam_op",
      "Add an operation. Every length here is MILLIMETRES — top_z, bottom_z, "
      "stepdown, peck, finish_stock, stock_to_leave and edge_size — "
@@ -506,7 +524,8 @@ constexpr MethodDoc kCamMethods[] = {
      "index_a_deg_expr, lead_mm_expr, passes_expr, peck_expr, "
      "sample_step_mm_expr, stepdown_expr, stepover_expr, "
      "stock_to_leave_expr, top_z_expr, width_mm_expr, "
-     "z_step_mm_expr"},
+     "z_step_mm_expr",
+     remote::NoFlags, remote::Returns<CamOpAdded>()},
     {"set_cam_op",
      "Change an operation {id, …the add_cam_op fields, whose lengths — "
      "stepdown, edge_size and the rest — are MILLIMETRES, while stepover is a "
@@ -532,15 +551,17 @@ constexpr MethodDoc kCamMethods[] = {
      "index_a_deg_expr, lead_mm_expr, passes_expr, peck_expr, "
      "sample_step_mm_expr, stepdown_expr, stepover_expr, "
      "stock_to_leave_expr, top_z_expr, width_mm_expr, "
-     "z_step_mm_expr"},
+     "z_step_mm_expr",
+     remote::NoFlags, remote::Returns<CamEdited>()},
     {"move_cam_op",
      "Move an operation to a position {id, to} (0-based) and return the "
      "setup's new order. Operation order IS the cutting sequence — the "
      "generator and the post both walk it — so it decides what is roughed "
      "before what is finished, and where the tool changes and their M0 "
      "pauses fall.",
-     "id, job, to"},
-    {"remove_cam_op", "Delete an operation {id}.", "id, job"},
+     "id, job, to", remote::NoFlags, remote::Returns<CamOpOrder>()},
+    {"remove_cam_op", "Delete an operation {id}.", "id, job", remote::NoFlags,
+     remote::Returns<CamJobEdit>()},
     {"cam_derive_op",
      "What {setup, type, tool?, target?: {feature_id, element}} would produce "
      "WITHOUT adding it: the derived operation, or why that pick cannot make "
@@ -549,7 +570,8 @@ constexpr MethodDoc kCamMethods[] = {
      "by rubbing. The dry run behind add_cam_op's derivation, and its lengths "
      "are "
      "the same MILLIMETRES — stepdown, edge_size and the rest — and stepover "
-     "is the same FRACTION of the tool diameter.",
+     "is the same FRACTION of the tool diameter; a tabs' width and height "
+     "are mm too.",
      "bottom_z, climb, corner_relief, cut_angle_deg, cutter_comp, depth_mm, "
      "edge_size, "
      "enabled, finish_stock, finish_tool, index_a_deg, lead_arcs, lead_mm, "
@@ -563,7 +585,8 @@ constexpr MethodDoc kCamMethods[] = {
      "index_a_deg_expr, lead_mm_expr, passes_expr, peck_expr, "
      "sample_step_mm_expr, stepdown_expr, stepover_expr, "
      "stock_to_leave_expr, top_z_expr, width_mm_expr, "
-     "z_step_mm_expr"},
+     "z_step_mm_expr",
+     remote::NoFlags, remote::Returns<CamOpDerived>()},
     {"cam_toolpath",
      "Generate toolpaths for a setup {setup, async?} without writing a file: "
      "per operation, the move count, cut length (mm, the tool TIP's path: "
@@ -587,7 +610,8 @@ constexpr MethodDoc kCamMethods[] = {
      "job and answers {pending, queued_passes, job: \"cam\"} at once; "
      "watch `background_jobs` until none of kind cam remains, then call "
      "again without `async` for the list.",
-     "async, job, path, post, setup"},
+     "async, job, path, post, setup", remote::NoFlags,
+     remote::Returns<CamToolpaths>()},
     {"cam_verify",
      "Simulate the POSTED G-code for a setup {setup, resolution?: the height "
      "map's cell size in mm, echoed as resolution_mm} and compare "
@@ -642,6 +666,9 @@ constexpr MethodDoc kCamMethods[] = {
      "holding_collisions (with worst_holding_depth_mm/_x/_line, "
      "worst_holding: chuck|tailstock, and holding_defaults naming the sizes "
      "the machine did not state -- moves into what holds a rotary setup), "
+     "outside_travel (how many moves leave the machine's travel, a count, "
+     "with outside_travel_axis, outside_travel_overshoot_mm and "
+     "first_outside_line), "
      "below_stock_mm, tabs, reliefs, grooves, groove_shallow_mm, "
      "narrow_grooves, threads, ok, complete, cuts_nothing, says}. `threads` "
      "judges every milled thread on its own terms, since a height map cannot "
@@ -699,7 +726,7 @@ constexpr MethodDoc kCamMethods[] = {
      "Leftover in several tiny regions is the inside corners a round cutter "
      "cannot reach and is CORRECT; one large region is a missing operation. "
      "`leftover_biggest` lists where, largest first.",
-     "job, resolution, setup"},
+     "job, resolution, setup", remote::NoFlags, remote::Returns<CamVerify>()},
     {"cam_simulate",
      "Play the POSTED file through a block of stock and report what has come "
      "off at a point in it {setup?, at?: 0..1 along the path or \"end\", "
@@ -719,7 +746,8 @@ constexpr MethodDoc kCamMethods[] = {
      "if they are not current -- waiting for their passes off the frame, as "
      "cam_toolpath does -- and leaves the app SHOWING the simulation "
      "(screenshot it, or `close` to put the model back).",
-     "at, close, job, play, resolution, setup"},
+     "at, close, job, play, resolution, setup", remote::NoFlags,
+     remote::Returns<CamSimulation>()},
     {"cam_post",
      "Write the G-code for a setup {job?, setup, path, post?}. Pass `job` "
      "unless you are sure which tab is in front: this writes a FILE, and the "
@@ -738,7 +766,7 @@ constexpr MethodDoc kCamMethods[] = {
      "complete and starting by loading its tool; `files` names every one. "
      "Waits for its passes off the frame, as cam_toolpath does; a cancelled "
      "pass refuses the call and writes nothing.",
-     "job, path, post, setup"},
+     "job, path, post, setup", remote::NoFlags, remote::Returns<CamPost>()},
     {"export_setup_sheet",
      "Write a setup's SETUP SHEET {job?, setup, path (a .pdf), program?, "
      "picture?: bool, default true}: the printable page that goes to the "
@@ -761,7 +789,8 @@ constexpr MethodDoc kCamMethods[] = {
      "not post. Returns {path, program, picture, cycle_minutes, tools, "
      "operations, warnings}. Writes a file; waits for its passes off the "
      "frame, as cam_post does.",
-     "job, path, picture, program, setup", remote::NotInBatch},
+     "job, path, picture, program, setup", remote::NotInBatch,
+     remote::Returns<CamSetupSheet>()},
 };
 
 cam::Side SideFrom(const std::string& s) {
@@ -1084,51 +1113,15 @@ json ToolJson(const cam::Tool& t) {
 // the op's own, and its tool's -- so the problem is said where it is made,
 // not first when somebody posts the file. A disabled op cuts nothing and is
 // asked again when it is enabled.
-json ReachWarnings(const cam::Setup& setup, const cam::Operation& op) {
-  json out = json::array();
+std::vector<std::string> ReachWarnings(const cam::Setup& setup,
+                                       const cam::Operation& op) {
+  std::vector<std::string> out;
   for (const cam::Reach& r : cam::ReachChecks(setup, op)) {
     if (r.level == cam::Reach::Level::Collides)
       throw std::runtime_error(r.text);
     out.push_back(r.text);
   }
   return out;
-}
-
-json OpJson(const cam::Operation& op) {
-  json j = {
-      {"id", op.id},           {"name", op.name},  {"type", TypeName(op.type)},
-      {"tool", op.toolNumber}, {"top_z", op.topZ}, {"bottom_z", op.bottomZ}};
-  // Everything else is what this TYPE uses, from the op-field table
-  // (CamOpFields.h), so what comes back out is exactly what set_cam_op will
-  // take in. It used to be hand-kept lists that disagreed with the panel's
-  // and the serializer's: `stepover` was reported for edge_round ALONE, so a
-  // pocket's stepover was settable and unreadable, while `peck` and
-  // `lead_arcs` were reported for every type including the ones that never
-  // read them. `side` is reported for the clearing types too: a pocket built
-  // over the RPC once kept the struct's Outside default INVISIBLY.
-  for (const cam::OpFieldRow& row : cam::OpFieldRows())
-    if (!(row.flags & cam::kOpFieldByHand) && cam::OpTypeHasRow(op.type, row))
-      j[row.key] = cam::OpFieldJson(row, op);
-  if (cam::OpTypeHas(op.type, cam::OpField::Finish)) {
-    j["finish_tool"] = op.finishTool;
-    j["finish_stock"] = op.finishStock;
-  }
-  if (cam::OpTypeHas(op.type, cam::OpField::Tabs) && op.tabCount > 0)
-    j["tabs"] = {{"count", op.tabCount},
-                 {"width", op.tabWidth},
-                 {"height", op.tabHeight}};
-  if (!op.targets.empty()) {
-    j["targets"] = json::array();
-    for (const cam::Target& t : op.targets) {
-      json tj = {{"feature_id", t.ref.featureId}, {"element", t.ref.name}};
-      if (t.jobPartId != 0)
-        tj["part"] = t.jobPartId;
-      j["targets"].push_back(std::move(tj));
-    }
-  }
-  cam::VisitOpExprs(const_cast<cam::Operation&>(op),
-                    [&](const ExprSlot& slot) { WriteSlotText(j, slot); });
-  return j;
 }
 
 } // namespace
@@ -1385,7 +1378,7 @@ remote::CamTool CamToolOf(const cam::Tool& t) {
   return r;
 }
 
-// An operation, as OpJson answers it: the fields every type has typed, the
+// An operation, as add_cam_op answers it: the fields every type has typed, the
 // ones its type uses (and their texts) in `more`.
 remote::CamOperation CamOperationOf(const cam::Operation& op) {
   remote::CamOperation r{.id = op.id,
@@ -1428,6 +1421,29 @@ remote::CamOperation CamOperationOf(const cam::Operation& op) {
     }
   }
   return r;
+}
+
+// add_cam_op's answer: the operation as CamOperationOf lists it, and
+// whether its depths were derived.
+remote::CamOpAdded CamOpAddedOf(const cam::Operation& op, bool derived) {
+  const remote::CamOperation o = CamOperationOf(op);
+  return remote::CamOpAdded{.id = o.id,
+                            .name = o.name,
+                            .type = o.type,
+                            .tool = o.tool,
+                            .top_z = o.top_z,
+                            .bottom_z = o.bottom_z,
+                            .derived = derived,
+                            .finish_tool = o.finish_tool,
+                            .finish_stock = o.finish_stock,
+                            .tabs = o.tabs,
+                            .targets = o.targets,
+                            .top_z_expr = o.top_z_expr,
+                            .bottom_z_expr = o.bottom_z_expr,
+                            .finish_stock_expr = o.finish_stock_expr,
+                            .warnings = {},
+                            .requirements = {},
+                            .more = o.more};
 }
 
 // A fixture, as FixtureJson answers it.
@@ -1651,10 +1667,12 @@ void ComputeVerify(VerifyRun& w) {
 }
 
 // Step three: the answer, in the same sentences the panel shows.
-json VerifyAnswer(ui::AppState& state, const VerifyRun& w) {
+remote::CamVerify VerifyAnswer(ui::AppState& state, const VerifyRun& w) {
   const cam::Verdict& v = w.verdict;
   const double res = w.res;
   const double tol = res * 1.5; // one cell of quantisation, plus slack
+  const auto xy = [](const glm::dvec2& p) { return std::array{p.x, p.y}; };
+  remote::CamVerify out{};
   // The same sentences the panel shows. A verdict that reads as a row of
   // numbers over the RPC and as English in the GUI is two verdicts, and the
   // agent gets the worse one.
@@ -1662,18 +1680,17 @@ json VerifyAnswer(ui::AppState& state, const VerifyRun& w) {
   for (const cam::Operation& op : w.setup.operations)
     breaksAnEdge |=
         op.enabled && cam::OpTypeHas(op.type, cam::OpField::EdgeSize);
-  json says = json::array();
+  std::vector<std::string>& says = out.says;
   // What was not cut because its operation produced nothing, FIRST: a
   // setup whose only operation failed verified "ok" -- true, nothing in an
   // empty file is dangerous -- with "cuts nothing" the only hint why.
-  json failedOps = json::array();
   for (const cam::Toolpath& tp : w.paths)
     if (!tp.error.empty()) {
       std::string name;
       for (const cam::Operation& op : w.setup.operations)
         if (op.id == tp.operationId)
           name = op.name;
-      failedOps.push_back({{"op", tp.operationId}, {"error", tp.error}});
+      out.failed_ops.push_back({.op = tp.operationId, .error = tp.error});
       says.push_back("Operation " + std::to_string(tp.operationId) + " '" +
                      name +
                      "' produced no toolpath and is not in the "
@@ -1692,240 +1709,209 @@ json VerifyAnswer(ui::AppState& state, const VerifyRun& w) {
     says.push_back(line->text);
   // A fixture whose part is gone was not checked, and says so: the same
   // words the panel shows.
-  json notChecked = json::array();
   for (const std::string& name : w.missingFixtures) {
     const std::string line = "fixture \"" + name + "\" -- its part is gone";
-    notChecked.push_back(line);
+    out.not_checked.push_back(line);
     says.push_back("Not checked: " + line);
   }
   if (v.fixturesSkippedRotary)
-    notChecked.push_back("fixtures, on a rotary setup");
-  json biggest = json::array();
+    out.not_checked.push_back("fixtures, on a rotary setup");
   for (const cam::Verdict::Region& r : v.biggest) {
-    json rj{
-        {"at", {r.at.x, r.at.y}}, {"area_mm2", r.area}, {"depth_mm", r.depth}};
+    remote::CamLeftoverRegion rj{
+        .at = xy(r.at), .area_mm2 = r.area, .depth_mm = r.depth};
     if (v.rotary) {
-      rj["end_face"] = r.endFace;
-      rj["ring"] = r.ring;
-      rj["span_deg"] = r.spanDeg;
+      rj.end_face = r.endFace;
+      rj.ring = r.ring;
+      rj.span_deg = r.spanDeg;
     }
-    biggest.push_back(std::move(rj));
+    out.leftover_biggest.push_back(std::move(rj));
   }
-  json otherCuts = json::array();
   for (const cam::Verdict::OtherCut& c : v.leftoverOtherSetups)
-    otherCuts.push_back(
-        {{"setup", c.setup}, {"name", c.name}, {"area_mm2", c.area}});
-  json out = json{
-      {"leftover_other_setups", otherCuts},
-      {"other_setups_not_checked", v.otherSetupsNotChecked},
-      {"max_gouge_mm", v.maxGouge},
-      {"max_leftover_mm", v.maxLeftover},
-      // Past the bottom of the stock: the spoilboard, not the part.
-      // Separate from the gouge because every through cut does it
-      // on purpose, and conflating them called correct G-code scrap.
-      {"below_stock_mm", v.belowStock},
-      {"below_stock_at", {v.belowStockAt.x, v.belowStockAt.y}},
-      {"gouge_at", {v.gougeAt.x, v.gougeAt.y}},
-      {"leftover_at", {v.leftoverAt.x, v.leftoverAt.y}},
-      // How MUCH is left over, and in how many places: corner radii
-      // a cutter cannot reach are several tiny regions, a forgotten
-      // operation is one big one, and the deepest-point number
-      // alone reads the same for both.
-      {"leftover_area_mm2", v.leftoverArea},
-      {"leftover_regions", v.leftoverRegions},
-      {"leftover_biggest", biggest},
-      {"rapids_through_stock", v.rapidsThroughStock},
-      {"worst_rapid_depth_mm", v.worstRapidDepth},
-      {"worst_rapid_at", {v.worstRapidAt.x, v.worstRapidAt.y}},
-      {"worst_rapid_line", v.worstRapidLine},
-      // Which STOCK MODEL answered. True means the file's A moved, so
-      // it was checked against a rotary blank r(x, theta) and the
-      // second number in every `*_at` pair is an ANGLE IN DEGREES,
-      // not a Y. A pair of doubles cannot say that and a caller
-      // reading an angle as a coordinate would be quietly wrong.
-      {"rotary", v.rotary},
-      {"file_errors", v.fileErrors},
-      {"first_file_error", v.firstFileError},
-      {"file_warnings", v.fileWarnings},
-      {"first_file_warning", v.firstFileWarning},
-      // The ops under cutter compensation in the controller: checked as
-      // programmed, i.e. with no wear in the tool table
-      // (docs/cam/post.md#cutter-compensation).
-      {"cutter_comp", v.compensatedOps},
-      // Cutting that bit deeper than its op's passes take
-      // (docs/cam/simulation.md#bite), as a full-width equivalent.
-      {"over_bites", v.overBites},
-      {"worst_bite_mm", v.worstBite},
-      {"worst_bite_allowed_mm", v.worstBiteAllowed},
-      {"worst_bite_at", {v.worstBiteAt.x, v.worstBiteAt.y}},
-      {"worst_bite_line", v.worstBiteLine},
-      {"worst_bite_op", v.worstBiteOp},
-      {"bite_by_op",
-       [&] {
-         json a = json::array();
-         for (const auto& [op, b] : v.biteByOp)
-           a.push_back(
-               {{"op", op}, {"max_mm", b.first}, {"allowed_mm", b.second}});
-         return a;
-       }()},
-      // The chuck and the tailstock of a setup held in the rotary:
-      // docs/cam/rotary.md#chuck-and-tailstock.
-      {"holding_collisions", v.holdingCollisions},
-      {"worst_holding_depth_mm", v.worstHoldingDepth},
-      {"worst_holding_x", v.worstHoldingX},
-      {"worst_holding_line", v.worstHoldingLine},
-      {"worst_holding", v.worstHoldingWhat},
-      {"holding_defaults", v.holdingDefaults},
-      // A shank wider than the cutter driven into a wall:
-      // docs/cam/simulation.md#shank-collisions.
-      {"shank_collisions", v.shankCollisions},
-      {"worst_shank_depth_mm", v.worstShankDepth},
-      {"worst_shank_at", {v.worstShankAt.x, v.worstShankAt.y}},
-      {"worst_shank_line", v.worstShankLine},
-      {"holder_collisions", v.holderCollisions},
-      {"worst_holder_depth_mm", v.worstHolderDepth},
-      {"worst_holder_at", {v.worstHolderAt.x, v.worstHolderAt.y}},
-      {"worst_holder_line", v.worstHolderLine},
-      // The cutter or the holder into a fixture (a clamp, a vise):
-      // docs/cam/simulation.md#fixture-collisions.
-      {"fixture_collisions", v.fixtureCollisions},
-      {"fixtures_checked", v.fixturesChecked},
-      {"worst_fixture_depth_mm", v.worstFixtureDepth},
-      {"worst_fixture_at", {v.worstFixtureAt.x, v.worstFixtureAt.y}},
-      {"worst_fixture_line", v.worstFixtureLine},
-      {"worst_fixture", v.worstFixtureName},
-      {"worst_fixture_by", v.worstFixtureByHolder ? "holder" : "cutter"},
-      {"not_checked", notChecked},
-      // Moves the machine cannot reach. A verdict field nothing
-      // reports is the same silence this check exists to end.
-      {"outside_travel", v.outsideTravel},
-      {"outside_travel_axis", std::string(1, v.outsideAxis)},
-      {"outside_travel_overshoot_mm", v.worstOvershoot},
-      {"first_outside_line", v.firstOutsideLine},
-      {"z_span_over_mm", v.zSpanOver},
-      {"z_deepest_line", v.zDeepestLine},
-      {"z_highest_line", v.zHighestLine},
-      {"first_bad_line", v.firstBadLine},
-      {"resolution_mm", res},
-      {"cells", v.cells},
-      {"failed_ops", failedOps},
-      {"says", says},
-      // Tabs the program left ON PURPOSE. Reported rather than
-      // silently subtracted: four is a job to sign off, none where
-      // four were asked for is a job to look at.
-      {"tabs", v.tabs},
-      {"reliefs", v.reliefs},
-      {"grooves", v.grooves},
-      {"groove_shallow_mm", v.grooveShallow},
-      {"narrow_grooves", v.narrowGrooves},
-      // Two questions. `ok` is the one that is never in doubt:
-      // nothing here scraps the part or breaks the tool. `complete`
-      // is softer — a height map sees material, not what holds it.
-      // Tabs and offcuts do not count against it
-      // (docs/cam/simulation.md#tabs-and-offcuts).
-      {"ok", v.Safe(tol)},
-      {"complete", v.Complete(tol)},
-      {"cuts_nothing", v.CutsNothing()}};
+    out.leftover_other_setups.push_back(
+        {.setup = c.setup, .name = c.name, .area_mm2 = c.area});
+  out.other_setups_not_checked = v.otherSetupsNotChecked;
+  out.max_gouge_mm = v.maxGouge;
+  out.max_leftover_mm = v.maxLeftover;
+  // Past the bottom of the stock: the spoilboard, not the part. Separate
+  // from the gouge because every through cut does it on purpose, and
+  // conflating them called correct G-code scrap.
+  out.below_stock_mm = v.belowStock;
+  out.below_stock_at = xy(v.belowStockAt);
+  out.gouge_at = xy(v.gougeAt);
+  out.leftover_at = xy(v.leftoverAt);
+  // How MUCH is left over, and in how many places: corner radii a cutter
+  // cannot reach are several tiny regions, a forgotten operation is one big
+  // one, and the deepest-point number alone reads the same for both.
+  out.leftover_area_mm2 = v.leftoverArea;
+  out.leftover_regions = v.leftoverRegions;
+  out.rapids_through_stock = v.rapidsThroughStock;
+  out.worst_rapid_depth_mm = v.worstRapidDepth;
+  out.worst_rapid_at = xy(v.worstRapidAt);
+  out.worst_rapid_line = v.worstRapidLine;
+  // Which STOCK MODEL answered. True means the file's A moved, so it was
+  // checked against a rotary blank r(x, theta) and the second number in
+  // every `*_at` pair is an ANGLE IN DEGREES, not a Y. A pair of doubles
+  // cannot say that and a caller reading an angle as a coordinate would be
+  // quietly wrong.
+  out.rotary = v.rotary;
+  out.file_errors = v.fileErrors;
+  out.first_file_error = v.firstFileError;
+  out.file_warnings = v.fileWarnings;
+  out.first_file_warning = v.firstFileWarning;
+  // The ops under cutter compensation in the controller: checked as
+  // programmed, i.e. with no wear in the tool table
+  // (docs/cam/post.md#cutter-compensation).
+  out.cutter_comp = v.compensatedOps;
+  // Cutting that bit deeper than its op's passes take
+  // (docs/cam/simulation.md#bite), as a full-width equivalent.
+  out.over_bites = v.overBites;
+  out.worst_bite_mm = v.worstBite;
+  out.worst_bite_allowed_mm = v.worstBiteAllowed;
+  out.worst_bite_at = xy(v.worstBiteAt);
+  out.worst_bite_line = v.worstBiteLine;
+  out.worst_bite_op = v.worstBiteOp;
+  for (const auto& [op, b] : v.biteByOp)
+    out.bite_by_op.push_back(
+        {.op = op, .max_mm = b.first, .allowed_mm = b.second});
+  // The chuck and the tailstock of a setup held in the rotary:
+  // docs/cam/rotary.md#chuck-and-tailstock.
+  out.holding_collisions = v.holdingCollisions;
+  out.worst_holding_depth_mm = v.worstHoldingDepth;
+  out.worst_holding_x = v.worstHoldingX;
+  out.worst_holding_line = v.worstHoldingLine;
+  out.worst_holding = v.worstHoldingWhat;
+  out.holding_defaults = v.holdingDefaults;
+  // A shank wider than the cutter driven into a wall:
+  // docs/cam/simulation.md#shank-collisions.
+  out.shank_collisions = v.shankCollisions;
+  out.worst_shank_depth_mm = v.worstShankDepth;
+  out.worst_shank_at = xy(v.worstShankAt);
+  out.worst_shank_line = v.worstShankLine;
+  out.holder_collisions = v.holderCollisions;
+  out.worst_holder_depth_mm = v.worstHolderDepth;
+  out.worst_holder_at = xy(v.worstHolderAt);
+  out.worst_holder_line = v.worstHolderLine;
+  // The cutter or the holder into a fixture (a clamp, a vise):
+  // docs/cam/simulation.md#fixture-collisions.
+  out.fixture_collisions = v.fixtureCollisions;
+  out.fixtures_checked = v.fixturesChecked;
+  out.worst_fixture_depth_mm = v.worstFixtureDepth;
+  out.worst_fixture_at = xy(v.worstFixtureAt);
+  out.worst_fixture_line = v.worstFixtureLine;
+  out.worst_fixture = v.worstFixtureName;
+  out.worst_fixture_by = v.worstFixtureByHolder ? "holder" : "cutter";
+  // Moves the machine cannot reach. A verdict field nothing reports is the
+  // same silence this check exists to end.
+  out.outside_travel = v.outsideTravel;
+  out.outside_travel_axis = std::string(1, v.outsideAxis);
+  out.outside_travel_overshoot_mm = v.worstOvershoot;
+  out.first_outside_line = v.firstOutsideLine;
+  out.z_span_over_mm = v.zSpanOver;
+  out.z_deepest_line = v.zDeepestLine;
+  out.z_highest_line = v.zHighestLine;
+  out.first_bad_line = v.firstBadLine;
+  out.resolution_mm = res;
+  out.cells = v.cells;
+  // Tabs the program left ON PURPOSE. Reported rather than silently
+  // subtracted: four is a job to sign off, none where four were asked for
+  // is a job to look at.
+  out.tabs = v.tabs;
+  out.reliefs = v.reliefs;
+  out.grooves = v.grooves;
+  out.groove_shallow_mm = v.grooveShallow;
+  out.narrow_grooves = v.narrowGrooves;
+  // Two questions. `ok` is the one that is never in doubt: nothing here
+  // scraps the part or breaks the tool. `complete` is softer — a height map
+  // sees material, not what holds it. Tabs and offcuts do not count against
+  // it (docs/cam/simulation.md#tabs-and-offcuts).
+  out.ok = v.Safe(tol);
+  out.complete = v.Complete(tol);
+  out.cuts_nothing = v.CutsNothing();
   // Every milled thread, judged on its own terms
   // (docs/cam/simulation.md#threads): a height map cannot see a flank that
   // faces sideways, so these are read from the file's helix.
   if (!v.threads.empty()) {
-    json threads = json::array();
+    auto& threads = out.threads.emplace();
     for (const cam::ThreadVerdict& t : v.threads) {
-      json tj = {{"op", t.op},
-                 {"designation", t.designation},
-                 {"class", t.threadClass},
-                 {"class_stated", t.classStated},
-                 {"internal", t.internal},
-                 {"judged", t.judged}};
+      remote::CamThreadVerdict tj{.op = t.op,
+                                  .designation = t.designation,
+                                  .class_ = t.threadClass,
+                                  .class_stated = t.classStated,
+                                  .internal = t.internal,
+                                  .judged = t.judged};
       if (!t.judged) {
-        tj["why"] = t.why;
+        tj.why = t.why;
       } else {
-        tj["pitch_mm"] = t.pitch;
-        tj["pitch_measured_mm"] = t.pitchMeasured;
-        tj["hand"] = t.rightHand ? "right" : "left";
-        tj["hand_measured"] = t.handMeasured ? "right" : "left";
-        tj["pitch_diameter_band_mm"] = {t.pdMin, t.pdMax};
-        tj["pitch_diameter_mm"] = t.pdReached;
-        tj["in_band"] = t.InBand();
-        tj["passes"] = t.passes;
-        tj["span_mm"] = {t.zLo, t.zHi};
-        tj["full_thread_mm"] = {std::max(t.fullFrom, t.zLo),
-                                std::min(t.fullTo, t.zHi)};
-        tj["short_mm"] = t.shortMm;
-        tj["floor_limited"] = t.floorLimited;
-        tj["bore_standing_mm"] = t.boreStanding;
-        tj["neck_clearance_mm"] = t.neckClearance;
-        tj["ok"] = t.Safe(tol);
-        tj["good"] = t.Good(tol);
+        tj.pitch_mm = t.pitch;
+        tj.pitch_measured_mm = t.pitchMeasured;
+        tj.hand = t.rightHand ? "right" : "left";
+        tj.hand_measured = t.handMeasured ? "right" : "left";
+        tj.pitch_diameter_band_mm = std::array{t.pdMin, t.pdMax};
+        tj.pitch_diameter_mm = t.pdReached;
+        tj.in_band = t.InBand();
+        tj.passes = t.passes;
+        tj.span_mm = std::array{t.zLo, t.zHi};
+        tj.full_thread_mm =
+            std::array{std::max(t.fullFrom, t.zLo), std::min(t.fullTo, t.zHi)};
+        tj.short_mm = t.shortMm;
+        tj.floor_limited = t.floorLimited;
+        tj.bore_standing_mm = t.boreStanding;
+        tj.neck_clearance_mm = t.neckClearance;
+        tj.ok = t.Safe(tol);
+        tj.good = t.Good(tol);
       }
       threads.push_back(std::move(tj));
     }
-    out["threads"] = std::move(threads);
   }
   // Every toleranced wall against its band
   // (docs/cam/simulation.md#tolerance-bands).
-  {
-    json fits = json::array();
-    for (const cam::FitVerdict& f : v.fits) {
-      json fj = {{"ops", f.ops},
-                 {"kind", f.depth ? "distance" : "size"},
-                 {"internal", f.internal},
-                 {"class", f.label},
-                 {"centre", {f.centre.x, f.centre.y}},
-                 {"nominal_mm", f.nominal},
-                 {"band_mm", {f.min, f.max}},
-                 {"aim_mm", f.aim},
-                 {"judged", f.judged}};
-      if (f.judged) {
-        fj["cut_mm"] = f.cut;
-        fj["in_band"] = f.InBand();
-        fj["scrap"] = f.Scrap();
-      } else {
-        fj["why"] = f.why;
-      }
-      if (f.depth)
-        fj["reference_z"] = f.refZ;
-      fits.push_back(std::move(fj));
+  for (const cam::FitVerdict& f : v.fits) {
+    remote::CamFitVerdict fj{.ops = f.ops,
+                             .kind = f.depth ? "distance" : "size",
+                             .internal = f.internal,
+                             .class_ = f.label,
+                             .centre = xy(f.centre),
+                             .nominal_mm = f.nominal,
+                             .band_mm = {f.min, f.max},
+                             .aim_mm = f.aim,
+                             .judged = f.judged};
+    if (f.judged) {
+      fj.cut_mm = f.cut;
+      fj.in_band = f.InBand();
+      fj.scrap = f.Scrap();
+    } else {
+      fj.why = f.why;
     }
-    out["fits"] = std::move(fits);
+    if (f.depth)
+      fj.reference_z = f.refZ;
+    out.fits.push_back(std::move(fj));
   }
   // Pieces cut free and offcut not counted as leftover
   // (docs/cam/simulation.md#tabs-and-offcuts).
-  {
-    json free = json::array();
-    for (const cam::Verdict::CutFree& c : v.cutFree)
-      free.push_back(
-          {{"at", {c.at.x, c.at.y}}, {"area_mm2", c.area}, {"part", c.part}});
-    out["cut_free"] = std::move(free);
-    out["offcut_area_mm2"] = v.offcutArea;
-  }
+  for (const cam::Verdict::CutFree& c : v.cutFree)
+    out.cut_free.push_back(
+        {.at = xy(c.at), .area_mm2 = c.area, .part = c.part});
+  out.offcut_area_mm2 = v.offcutArea;
   // The holes and threads nothing in the job cuts
   // (docs/cam/simulation.md#what-the-job-does-not-cut).
-  {
-    json uncut = json::array();
-    for (const cam::UncutFeature& u : v.uncut)
-      uncut.push_back(
-          {{"kind",
-            u.kind == cam::UncutFeature::Kind::Hole ? "hole" : "thread"},
-           {"job_part", u.jobPartId},
-           {"feature_id", u.featureId},
-           {"feature", u.feature},
-           {"face",
-            {{"feature_id", u.face.featureId}, {"element", u.face.name}}},
-           {"what", u.what},
-           {"at", {u.at.x, u.at.y, u.at.z}}});
-    out["uncut"] = std::move(uncut);
-  }
+  for (const cam::UncutFeature& u : v.uncut)
+    out.uncut.push_back(
+        {.kind = u.kind == cam::UncutFeature::Kind::Hole ? "hole" : "thread",
+         .job_part = u.jobPartId,
+         .feature_id = u.featureId,
+         .feature = u.feature,
+         .face = {.feature_id = u.face.featureId, .element = u.face.name},
+         .what = u.what,
+         .at = remote::Xyz(u.at)});
   // The typical scallop, where the worst cell is an end face no rotary
   // pass can reach. Rotary only: the height map does not compute it, and
   // a zero here would read as a measurement.
   if (v.rotary) {
-    out["leftover_p95_mm"] = v.leftoverP95;
-    out["leftover_surface_max_mm"] = v.leftoverSurfaceMax;
-    out["leftover_surface_at"] = {v.leftoverSurfaceAt.x, v.leftoverSurfaceAt.y};
-    out["leftover_surface_p99_mm"] = v.leftoverSurfaceP99;
-    out["leftover_end_face_area_mm2"] = v.leftoverEndFaceArea;
+    out.leftover_p95_mm = v.leftoverP95;
+    out.leftover_surface_max_mm = v.leftoverSurfaceMax;
+    out.leftover_surface_at = xy(v.leftoverSurfaceAt);
+    out.leftover_surface_p99_mm = v.leftoverSurfaceP99;
+    out.leftover_end_face_area_mm2 = v.leftoverEndFaceArea;
   }
   {
     // A simulated cut on a height map at `resolution_mm`, not the B-Rep —
@@ -1958,7 +1944,7 @@ json VerifyAnswer(ui::AppState& state, const VerifyRun& w) {
     done.unit = "mm";
     done.note = note;
     receipt.Add(std::move(done));
-    AttachReceipt(out, receipt);
+    out.receipt = ReceiptOf(receipt);
   }
   return out;
 }
@@ -1987,6 +1973,299 @@ static void RefuseOpenMeshPart(ui::AppState& state, uint64_t sourceId,
     if (const std::string why = cam::OpenMeshRefusal(src->GetBodies());
         !why.empty())
       throw std::runtime_error(std::string(method) + ": " + why);
+}
+
+// cam_toolpath's answer, and the report cam_post carries beside its file:
+// per operation its toolpath, the setup's totals, and every warning about
+// it -- a typed depth under the stock top, a target skipped, the machine's
+// reach, parts too close, the chip load.
+// A pick that names nothing: a targetless derive.
+const nlohmann::json kNoTarget = nlohmann::json::object();
+
+// An operation as add_cam_op would make it and cam_derive_op says it would:
+// derived from its pick where no depth was typed, the fields stated applied
+// over that, and what its tools' reach and the derivation had to say. Reads
+// the op's every field (ApplyOpFields, which the params scanner follows).
+// `dryRun`: cam_derive_op, which always derives.
+struct OpDraft {
+  cam::Operation op;
+  bool derive = false;
+  std::vector<std::string> warnings;
+};
+static OpDraft DraftOp(ui::AppState& state, cam::JobDocument& job,
+                       cam::Setup& setup, const RpcParams& params,
+                       bool dryRun) {
+  const ExprArgs ex(params, OpExprKeys(), state.projectSymbols, kJobScope);
+  const RpcParams& p = ex.Params();
+  cam::Operation op;
+  op.toolNumber = setup.tools.empty() ? 1 : setup.tools.front().number;
+  // A thread is milled with a thread mill: without a `tool`, the setup's
+  // first one rather than its first tool of any kind.
+  if (!p.contains("tool") &&
+      p.value("type", std::string()) ==
+          cam::OpTypeNameOrThrow(cam::OpType::ThreadMill))
+    for (const cam::Tool& t : setup.tools)
+      if (t.type == cam::ToolType::ThreadMill) {
+        op.toolNumber = t.number;
+        break;
+      }
+  if (p.contains("tool"))
+    op.toolNumber = IntParam(p.at("tool"), "tool");
+  // Derive when no depth was typed. This is the door the GUI's verbs go
+  // through (cam::DeriveOperation), and until now it was GUI-only: a script
+  // had to supply top_z/bottom_z by hand, which is exactly the failure mode
+  // the panel stopped allowing. An agent should not have a worse interface
+  // than a person.
+  const bool derive = dryRun || !p.contains("top_z") || !p.contains("bottom_z");
+  std::vector<std::string> notes; // what the derivation had to say
+  if (derive) {
+    const cam::OpType type = TypeFrom(p.value("type", std::string("profile")));
+    ElementRef target;
+    const json& tj = p.contains("target") ? p.at("target")
+                     : p.contains("targets") && !p.at("targets").empty()
+                         ? p.at("targets").at(0)
+                         : kNoTarget;
+    target.featureId = tj.value("feature_id", uint64_t{0});
+    target.name = tj.value("element", std::string());
+    // A targetless derive is a real request -- "face the stock", "cut the
+    // outline" -- and it is refused further down, in its own words. Only a
+    // target that names something has to name a part.
+    std::string why;
+    const cam::Target picked =
+        ui::TargetFor(state, target, tj.value("part", uint64_t{0}), &why);
+    if (target.IsSet() && picked.jobPartId == 0)
+      throw std::runtime_error(why);
+    // An op cut at several indices is derived where its first target is
+    // cut (cam::IndexFrameFor), not in the setup's own frame.
+    // An engraving's pick is a sketch's curves, resolved from the part
+    // documents (docs/cam/operations.md#engrave).
+    const std::vector<cam::SketchCurves> curves =
+        ui::JobSketchCurves(state, setup, {picked});
+    const cam::Setup frame =
+        cam::IndexFrameFor(setup, ui::JobBodies(state), type, picked,
+                           p.contains("index_a_deg")
+                               ? p.at("index_a_deg").get<std::vector<double>>()
+                               : std::vector<double>{},
+                           curves);
+    const cam::DerivedOp derived = cam::DeriveOperation(
+        frame, ui::JobBodies(state), type, picked, op.toolNumber,
+        cam::EarlierSetups(job.GetSetups(), setup.id), curves);
+    if (!derived.ok)
+      throw std::runtime_error(derived.why);
+    for (const std::string& n : derived.notes)
+      notes.push_back(n);
+    const int tool = op.toolNumber;
+    op = derived.op;
+    op.toolNumber = tool;
+  }
+  // Anything stated explicitly still wins — the derivation is a starting
+  // point, not a cage. (To force a strategy on a derived operation, set it
+  // afterwards with set_cam_op.)
+  ApplyOpFields(state, setup, op, p, /*keepType=*/derive);
+  BindOpSlots(ex, op);
+  // The derivation read the first target in the setup's own frame; a
+  // derived top is the top of what the earlier setups left over ALL of
+  // them, and for an op cut at several indices, in each angle's frame.
+  if (derive && !p.contains("top_z") &&
+      (op.targets.size() > 1 || cam::CutAtIndices(op)) &&
+      cam::TopFromStock(op.type)) {
+    glm::dvec3 lo(0.0), hi(0.0);
+    if (cam::StockBounds(setup, ui::JobBodies(state), lo, hi)) {
+      const double top = cam::StockTopOver(
+          setup, cam::EarlierSetups(job.GetSetups(), setup.id),
+          ui::JobBodies(state), op, hi.z);
+      if (top > op.bottomZ)
+        op.topZ = top;
+    }
+  }
+  // A clearing operation clears INSIDE its boundary; the struct's Outside
+  // default is a profile's notion and means "nothing to cut" here.
+  if (!p.contains("side") && !derive &&
+      cam::OpTypeHas(op.type, cam::OpField::ClearsInside))
+    op.side = cam::Side::Inside;
+  if (op.name.empty())
+    op.name = std::string(TypeName(op.type)) + " " +
+              std::to_string(setup.operations.size() + 1);
+  OpDraft out{.op = op, .derive = derive, .warnings = ReachWarnings(setup, op)};
+  for (const std::string& n : notes)
+    out.warnings.push_back(n);
+  return out;
+}
+
+static remote::CamToolpaths
+ToolpathReportOf(ui::AppState& state, const cam::JobDocument& job,
+                 const cam::Setup& setup,
+                 const std::vector<cam::Toolpath>& paths) {
+  // An explicit top_z below the stock top means every entry RAPID passes
+  // through material — the verifier catches it later as "rapid through
+  // material at line N", which names neither the op nor the height. Say
+  // it here, where the fix is one field on one op. (The derivation uses
+  // the stock top; only typed depths can get this wrong.)
+  std::vector<std::string> warnings;
+  glm::dvec3 stockLo(0.0), stockHi(0.0);
+  if (cam::StockBounds(setup, ui::JobBodies(state), stockLo, stockHi)) {
+    const auto zfmt = [](double v) {
+      char buf[32];
+      std::snprintf(buf, sizeof buf, "%.4g", v);
+      return std::string(buf);
+    };
+    // A PHYSICAL tolerance. This was 1e-6 mm -- a nanometre -- against a
+    // bound derived from float32 geometry, whose error on a 25 mm part is
+    // about 2 nm, so a top_z typed to exactly the stock top tripped it and
+    // the message then read "top_z 25 is below the stock top (Z25)" because
+    // %.4g prints the difference it is complaining about as nothing. A
+    // micron is still a thousand times finer than any router cares about
+    // (docs/cam/README.md#invariants).
+    constexpr double kTopSlack = 1e-3;
+    // The stock top AS IT STANDS when each op runs: a face op before it in
+    // the cutting order has already taken the top down to its own bottom.
+    // Against the untouched top, every op after a skim that starts at the
+    // part's top -- an edge break, most -- was warned about rapids through
+    // stock that was no longer there.
+    double top = stockHi.z;
+    // And as the job's EARLIER setups leave it: over an indexed op after a
+    // turning, the top is the turned part's, not the bar's.
+    const std::vector<const cam::Setup*> earlier =
+        cam::EarlierSetups(job.GetSetups(), setup.id);
+    for (const size_t i : cam::CuttingOrder(setup)) {
+      const cam::Operation& op = setup.operations[i];
+      if (!op.enabled)
+        continue;
+      const double here =
+          earlier.empty() ? top
+                          : cam::StockTopOver(setup, earlier,
+                                              ui::JobBodies(state), op, top);
+      // An engraving's top is the surface its sketch lies on, not a
+      // choice: typing it higher changes nothing, so the remedy is the
+      // stock's (docs/cam/operations.md#engrave).
+      if (op.type == cam::OpType::Engrave && op.topZ < here - kTopSlack)
+        warnings.push_back(
+            "op " + std::to_string(op.id) + " '" + op.name +
+            "': the surface it engraves is Z" + zfmt(op.topZ) + ", " +
+            zfmt(here - op.topZ) + " mm under the stock top (Z" + zfmt(here) +
+            ") -- the hops between its strokes pass through that stock; "
+            "face it down to the surface in an operation before this "
+            "one");
+      // A thread mill enters down its bore at the elevator, a rapid only
+      // to the stock top (docs/cam/operations.md#thread-mill): its top_z is
+      // the helix's, and whether the bore is open is the verifier's
+      // bore_standing_mm.
+      else if (op.type != cam::OpType::ThreadMill && op.topZ < here - kTopSlack)
+        warnings.push_back(
+            "op " + std::to_string(op.id) + " '" + op.name + "': top_z " +
+            zfmt(op.topZ) + " is " + zfmt(here - op.topZ) +
+            " mm below the stock top (Z" + zfmt(here) +
+            (here < stockHi.z - kTopSlack
+                 ? (here < top - kTopSlack ? ", as the earlier setups "
+                                             "leave it over this op"
+                                           : ", as the face op before it "
+                                             "leaves it")
+                 : "") +
+            ") — entry rapids will pass through stock; raise top_z or "
+            "leave it out to derive");
+      if (op.type == cam::OpType::Face)
+        top = std::min(top, op.bottomZ.value);
+    }
+  }
+
+  std::vector<remote::CamOpPath> ops;
+  double totalCut = 0.0;
+  double totalClipped = 0.0;
+  double lowest = 0.0;
+  int failed = 0;
+  for (const cam::Toolpath& tp : paths) {
+    remote::CamOpPath oj{.operation = tp.operationId,
+                         .tool = tp.toolNumber,
+                         .moves = tp.moves.size(),
+                         .cut_length_mm = tp.CutLength(),
+                         .min_z = tp.MinZ()};
+    if (!tp.error.empty()) {
+      oj.error = tp.error;
+      failed++;
+    }
+    // Cut by a different strategy than the type names — adaptive falling
+    // back to concentric clearing. Reported, because feeds are chosen for a
+    // strategy.
+    if (!tp.strategy.empty())
+      oj.strategy = tp.strategy;
+    // What this operation lost, and why. Both used to be visible only in
+    // the panel's verdict or in cam_verify — which a caller has to know to
+    // poll for — while the mutating call that made the file said nothing.
+    if (!tp.skipped.empty()) {
+      oj.skipped = tp.skipped;
+      for (const std::string& why : tp.skipped)
+        warnings.push_back("op " + std::to_string(tp.operationId) + " '" +
+                           OpName(setup, tp.operationId) + "': " + why);
+    }
+    if (tp.clippedMm > 0.0) {
+      oj.clipped_mm = tp.clippedMm;
+      totalClipped += tp.clippedMm;
+    }
+    if (tp.holdingClippedMm > 0.0)
+      oj.holding_clipped_mm = tp.holdingClippedMm;
+    totalCut += tp.CutLength();
+    lowest = std::min(lowest, tp.MinZ());
+    ops.push_back(std::move(oj));
+  }
+  // The machine's own lines of the verdict, through the SAME helper the
+  // panel uses (cam::MachineLines) so the two cannot disagree: what the
+  // spindle cannot reach, and how much cutting the clip left out.
+  for (const cam::VerdictLine& line :
+       cam::MachineLines(setup, ui::JobBodies(state), &paths))
+    warnings.push_back(line.text);
+  // ...and the sheet's own: parts too close together for the cutter that
+  // goes between them. check_layout says the same thing, and this is where
+  // it is unavoidable.
+  for (const std::string& line :
+       cam::LayoutWarnings(setup, ui::JobBodies(state)))
+    warnings.push_back(line);
+  // Does this cutter, at these numbers, actually cut? The app has the
+  // diameter, the flutes, the feed, the spindle and the body's material,
+  // and used to say nothing while a job posted at a third of the chip load
+  // it needed.
+  // `unchecked` is the other half: an empty answer used to mean both
+  // "fine" and "nobody looked", which are not the same answer.
+  const cam::FeedReport feeds = cam::FeedsFor(setup, ui::JobBodies(state));
+  remote::CamFeeds feedsOut;
+  if (!feeds.findings.empty()) {
+    auto& list = feedsOut.findings.emplace();
+    for (const cam::Finding& f : feeds.findings) {
+      warnings.push_back(f.text);
+      remote::CamFeedFinding fj{
+          .tool = f.tool, .source = f.source, .says = f.text};
+      // The arithmetic beside the sentence, so a caller can compare
+      // numbers rather than parse prose -- and argue with the limit.
+      if (f.measured > 0.0) {
+        fj.chipload_mm_per_tooth = f.measured;
+        fj.band_min = f.bandMin;
+        fj.band_max = f.bandMax;
+      }
+      list.push_back(std::move(fj));
+    }
+  }
+  // `unchecked` gets its OWN channel and stays OUT of `warnings`. Both
+  // halves have to be visible -- an empty answer must not read as "fine" --
+  // but they are different claims: a warning says something is wrong with
+  // this job, and this says nobody looked. Conflating them makes every job
+  // on an unlabelled body warn, and a verdict that cries wolf is one people
+  // learn to scroll past (which is the lesson the chip-load wording already
+  // cost us). The panel shows it as its own line; `feeds.unchecked` is
+  // where a script reads it.
+  if (!feeds.unchecked.empty())
+    feedsOut.unchecked = feeds.unchecked;
+
+  remote::CamToolpaths out;
+  out.operations = std::move(ops);
+  out.cut_length_mm = totalCut;
+  out.min_z = lowest;
+  out.failed = failed;
+  if (totalClipped > 0.0)
+    out.clipped_mm = totalClipped;
+  if (!warnings.empty())
+    out.warnings = std::move(warnings);
+  if (feedsOut.findings || feedsOut.unchecked)
+    out.feeds = std::move(feedsOut);
+  return out;
 }
 
 std::optional<json> HandleCamRpc(ui::AppState& state, Document* doc,
@@ -2029,7 +2308,7 @@ std::optional<json> HandleCamRpc(ui::AppState& state, Document* doc,
     }
     const uint64_t cfg =
         SourceConfiguration(state, sourceId, sourceName,
-                            p.value("configuration", nlohmann::json(nullptr)));
+                            p.value("configuration", kNoConfiguration));
     RefuseOpenMeshPart(state, sourceId, "machine_part");
     const size_t tab =
         ui::CreateJobForPart(state, sourceId, p.value("name", std::string()));
@@ -2041,12 +2320,14 @@ std::optional<json> HandleCamRpc(ui::AppState& state, Document* doc,
       made->GetParts()[0].configuration = cfg;
       made->BumpVersion();
     }
-    return json{{"id", state.parts[tab].id},
-                {"name", state.parts[tab].name},
-                {"part", json{{"id", made->GetParts()[0].id},
-                              {"source", sourceId},
-                              {"name", sourceName},
-                              {"configuration", cfg}}}};
+    remote::CamJobMade out;
+    out.id = state.parts[tab].id;
+    out.name = state.parts[tab].name;
+    out.part = remote::CamJobPartRef{.id = made->GetParts()[0].id,
+                                     .source = sourceId,
+                                     .name = sourceName,
+                                     .configuration = cfg};
+    return remote::Answer(out);
   }
 
   if (m == "list_machines") {
@@ -2060,13 +2341,14 @@ std::optional<json> HandleCamRpc(ui::AppState& state, Document* doc,
     std::string error;
     if (!ui::SaveMachine(state, mc, &error))
       throw std::runtime_error(error);
-    return DocumentIO::MachineToJson(mc);
+    return remote::Answer(CamMachineOf(mc));
   }
   if (m == "delete_machine") {
     std::string error;
     if (!ui::DeleteMachine(state, p.at("name").get<std::string>(), &error))
       throw std::runtime_error(error);
-    return json{{"deleted", p.at("name").get<std::string>()}};
+    return remote::Answer(
+        remote::CamMachineDeleted{.deleted = p.at("name").get<std::string>()});
   }
 
   // Which job, before anything asks what the active one holds.
@@ -2107,17 +2389,19 @@ std::optional<json> HandleCamRpc(ui::AppState& state, Document* doc,
                                " in this project; list_parts shows them");
     const uint64_t cfg =
         SourceConfiguration(state, sourceId, sourceName,
-                            p.value("configuration", nlohmann::json(nullptr)));
+                            p.value("configuration", kNoConfiguration));
     // A closed mesh body is a part the surface passes cut; an open one has
     // no inside (docs/cam/setup.md#mesh-bodies).
     RefuseOpenMeshPart(state, sourceId, "add_job_part");
     const uint64_t id = job->AddPart(sourceId, sourceName);
     job->FindPart(id)->configuration = cfg;
     job->BumpVersion();
-    return json{{"id", id},
-                {"source", sourceId},
-                {"name", sourceName},
-                {"configuration", cfg}};
+    remote::CamJobPartAdded out;
+    out.id = id;
+    out.source = sourceId;
+    out.name = sourceName;
+    out.configuration = cfg;
+    return remote::Answer(out);
   }
 
   if (m == "set_job_part") {
@@ -2158,7 +2442,9 @@ std::optional<json> HandleCamRpc(ui::AppState& state, Document* doc,
                                "; list_job_parts shows the ones that exist");
     job->BumpVersion();
     ui::RefreshCamToolpaths(state);
-    return json{{"removed", id}};
+    remote::CamJobPartRemoved out;
+    out.removed = id;
+    return remote::Answer(out);
   }
 
   if (m == "list_job_parts") {
@@ -2214,48 +2500,50 @@ std::optional<json> HandleCamRpc(ui::AppState& state, Document* doc,
     // `job` is read in the preamble, before the active job is looked up --
     // one place for every branch, and invisible to the scanner from here.
     // rpc-params: job
-    json out = json::array();
+    remote::CamLayout out;
     size_t placements = 0, outside = 0, refusals = 0;
     for (cam::Setup& setup : job->GetSetups()) {
       if (p.contains("setup") && setup.id != p.at("setup").get<uint64_t>())
         continue;
       const std::vector<Body>& bodies = ui::JobBodies(state);
-      json fits = json::array();
+      remote::CamLayoutSetup sj{.setup = setup.id,
+                                .name = setup.name,
+                                .placements = {},
+                                .refusal = {},
+                                .warnings = {}};
       const std::vector<cam::PlacementFit> checked =
           cam::CheckPlacements(setup, bodies);
       placements += checked.size();
       for (const cam::PlacementFit& f : checked) {
         if (f.fit != cam::Fit::Inside)
           outside++;
-        json fj = {{"placement", f.placementId},
-                   {"part", f.jobPartId},
-                   {"fit", f.fit == cam::Fit::Inside ? "inside"
-                           : f.fit == cam::Fit::PartlyOutside
-                               ? "partly_outside"
-                               : "fully_outside"}};
+        remote::CamLayoutFit fj{
+            .placement = f.placementId,
+            .part = f.jobPartId,
+            .fit = f.fit == cam::Fit::Inside          ? "inside"
+                   : f.fit == cam::Fit::PartlyOutside ? "partly_outside"
+                                                      : "fully_outside",
+            .overlaps = {},
+            // Where the material is, in setup space --
+            // the box this check had to measure to answer
+            // `fit` at all. A caller laying a sheet out
+            // wants exactly this and had to reconstruct
+            // it one part at a time.
+            .box = {.min = remote::Xyz(f.lo), .max = remote::Xyz(f.hi)}};
         if (!f.overlaps.empty())
-          fj["overlaps"] = f.overlaps;
-        // Where the material is, in setup space -- the box this check had to
-        // measure to answer `fit` at all. A caller laying a sheet out wants
-        // exactly this and had to reconstruct it one part at a time.
-        fj["box"] = {{"min", {f.lo.x, f.lo.y, f.lo.z}},
-                     {"max", {f.hi.x, f.hi.y, f.hi.z}}};
-        fits.push_back(std::move(fj));
+          fj.overlaps = f.overlaps;
+        sj.placements.push_back(std::move(fj));
       }
-      json sj = {{"setup", setup.id},
-                 {"name", setup.name},
-                 {"placements", std::move(fits)}};
       const std::string why = cam::PlacementRefusal(setup, bodies);
       if (!why.empty())
-        sj["refusal"] = why;
+        sj.refusal = why;
       const std::vector<std::string> warn = cam::LayoutWarnings(setup, bodies);
       if (!warn.empty())
-        sj["warnings"] = warn;
-      out.push_back(std::move(sj));
+        sj.warnings = warn;
+      out.setups.push_back(std::move(sj));
       if (!why.empty())
         refusals++;
     }
-    json result{{"setups", std::move(out)}};
     {
       // A job with no setups, or a setup with nothing placed in it, has
       // nothing to lay out badly. Reporting that as a clean layout is the
@@ -2280,9 +2568,9 @@ std::optional<json> HandleCamRpc(ui::AppState& state, Document* doc,
                  std::to_string(refusals) + " setup(s) refused";
         receipt.Add(std::move(c));
       }
-      AttachReceipt(result, receipt);
+      out.receipt = ReceiptOf(receipt);
     }
-    return result;
+    return remote::Answer(out);
   }
 
   if (m == "set_job_placement") {
@@ -2337,19 +2625,24 @@ std::optional<json> HandleCamRpc(ui::AppState& state, Document* doc,
     job->BumpVersion();
     (void)cam::RecomputeOrigin(setup, ui::JobBodies(state));
     ui::RefreshCamToolpaths(state);
-    json out = {
-        {"setup", setup.id},       {"part", partId},
-        {"id", place->id},         {"pos", {place->pos.x, place->pos.y}},
-        {"rot_z", place->rotZdeg}, {"enabled", place->enabled}};
+    remote::CamPlacementSet out;
+    out.setup = setup.id;
+    out.part = partId;
+    out.id = place->id;
+    out.pos = {place->pos.x, place->pos.y};
+    out.rot_z = place->rotZdeg.value;
+    out.enabled = place->enabled;
     // How this part ends up clamped, and whether that is its OWN answer or
     // the setup's. Reported because `lay_face_up` is the one field here whose
     // effect cannot be read back off the numbers you sent.
     const glm::dquat f = cam::FixtureFrame(setup, partId);
-    out["frame"] = {f.x, f.y, f.z, f.w};
-    out["clamped_per_part"] = place->frame.has_value();
-    WriteVec2Exprs(out, "pos", place->posExpr);
-    WriteExprText(out, "rot_z", place->rotZdeg.expr);
-    return out;
+    out.frame = {f.x, f.y, f.z, f.w};
+    out.clamped_per_part = place->frame.has_value();
+    if (AnyBound(place->posExpr))
+      out.pos_expr = place->posExpr;
+    if (!place->rotZdeg.expr.empty())
+      out.rot_z_expr = place->rotZdeg.expr;
+    return remote::Answer(out);
   }
 
   if (m == "add_job_fixture") {
@@ -2542,7 +2835,11 @@ std::optional<json> HandleCamRpc(ui::AppState& state, Document* doc,
     std::erase_if(setup.fixtures,
                   [id](const cam::Fixture& f) { return f.id == id; });
     ui::CamFixturesChanged(state, setup);
-    return json{{"removed", id}, {"setup", setup.id}, {"safe_z", setup.safeZ}};
+    remote::CamFixtureRemoved out;
+    out.removed = id;
+    out.setup = setup.id;
+    out.safe_z = setup.safeZ.value;
+    return remote::Answer(out);
   }
 
   if (m == "add_cam_setup") {
@@ -2590,17 +2887,17 @@ std::optional<json> HandleCamRpc(ui::AppState& state, Document* doc,
     if (safeZ)
       setup.safeZ = *safeZ;
     ex.Bind("safe_z", setup.safeZ.expr);
-    json texts = json::object();
-    WriteExprText(texts, "safe_z", setup.safeZ.expr);
-    json out{{"id", setup.id},
-             {"name", setup.name},
-             {"post", setup.machine.post},
-             {"machine", DocumentIO::MachineToJson(setup.machine)},
-             {"machine_match",
-              MatchName(cam::MatchMachine(state.machines, setup.machine))},
-             {"safe_z", setup.safeZ}};
-    out.update(texts);
-    return out;
+    remote::CamSetupAdded out;
+    out.id = setup.id;
+    out.name = setup.name;
+    out.post = setup.machine.post;
+    out.machine = CamMachineOf(setup.machine);
+    out.machine_match =
+        MatchName(cam::MatchMachine(state.machines, setup.machine));
+    out.safe_z = setup.safeZ.value;
+    if (!setup.safeZ.expr.empty())
+      out.safe_z_expr = setup.safeZ.expr;
+    return remote::Answer(out);
   }
 
   if (m == "list_cam_setups") {
@@ -2758,7 +3055,8 @@ std::optional<json> HandleCamRpc(ui::AppState& state, Document* doc,
         throw std::runtime_error(
             "rotation_a needs a machine with a 4th axis: set has_rotary_axis "
             "as well, or name a machine that has one. Without it the part "
-            "would be MACHINED as if turned and the file would never turn it");
+            "would be MACHINED as though turned and the file would never turn "
+            "it");
       setup.rotationA = a;
     }
     // Where the part is held, and by what
@@ -3048,14 +3346,14 @@ std::optional<json> HandleCamRpc(ui::AppState& state, Document* doc,
       // Every op this tool cuts, against the tool as it is about to be: a
       // shorter flute or a wider shank can make an existing op uncuttable,
       // and that is refused here, naming the op, rather than found at post.
-      json warnings = json::array();
+      std::vector<std::string> warnings;
       for (const cam::Operation& op : setup.operations) {
         if (op.toolNumber != number && op.finishTool != number)
           continue;
         cam::Setup trial;
         trial.tools = {next};
-        for (const json& w : ReachWarnings(trial, op))
-          warnings.push_back(w);
+        for (std::string& w : ReachWarnings(trial, op))
+          warnings.push_back(std::move(w));
       }
       if (existing != nullptr)
         *existing = next;
@@ -3066,13 +3364,16 @@ std::optional<json> HandleCamRpc(ui::AppState& state, Document* doc,
           BindSetupSlots(ex, setup, "tools/" + std::to_string(k) + "/",
                          "tool/");
       BindSetupSlots(ex, setup, "", "");
-      json out{{"id", setup.id}};
+      remote::CamEdited out;
+      out.id = setup.id;
       if (!warnings.empty())
-        out["warnings"] = warnings;
-      return out;
+        out.warnings = std::move(warnings);
+      return remote::Answer(out);
     }
     BindSetupSlots(ex, setup, "", "");
-    return json{{"id", setup.id}};
+    remote::CamEdited out;
+    out.id = setup.id;
+    return remote::Answer(out);
   }
 
   if (m == "remove_cam_setup") {
@@ -3082,12 +3383,10 @@ std::optional<json> HandleCamRpc(ui::AppState& state, Document* doc,
     const uint64_t id = p.at("id").get<uint64_t>();
     if (!job->RemoveSetup(id))
       throw std::runtime_error("no CAM setup with id " + std::to_string(id));
-    return json::object();
+    return remote::Answer(remote::CamJobEdit{});
   }
 
-  if (m == "add_cam_op" || m == "cam_derive_op") {
-    // `job` is read in the preamble, before the active job is looked up --
-    // one place for every branch, and invisible to the scanner from here.
+  if (m == "add_cam_op") {
     // rpc-params: job
     // Every field of an operation that is not depth or pick is read inside
     // ApplyOpFields, which tools/rpc_params_scan.py FOLLOWS: its own reads
@@ -3097,116 +3396,33 @@ std::optional<json> HandleCamRpc(ui::AppState& state, Document* doc,
     // rpc-params: edge_size_expr, finish_stock_expr, cut_angle_deg_expr
     // rpc-params: sample_step_mm_expr, z_step_mm_expr, lead_mm_expr
     // rpc-params: index_a_deg_expr, width_mm_expr, depth_mm_expr, passes_expr
-    const ExprArgs ex(p, OpExprKeys(), state.projectSymbols, kJobScope);
-    const RpcParams& p = ex.Params();
     cam::Setup& setup = RequireSetup(*job, p.at("setup").get<uint64_t>());
-    cam::Operation op;
-    op.toolNumber = setup.tools.empty() ? 1 : setup.tools.front().number;
-    // A thread is milled with a thread mill: without a `tool`, the setup's
-    // first one rather than its first tool of any kind.
-    if (!p.contains("tool") &&
-        p.value("type", std::string()) ==
-            cam::OpTypeNameOrThrow(cam::OpType::ThreadMill))
-      for (const cam::Tool& t : setup.tools)
-        if (t.type == cam::ToolType::ThreadMill) {
-          op.toolNumber = t.number;
-          break;
-        }
-    if (p.contains("tool"))
-      op.toolNumber = IntParam(p.at("tool"), "tool");
-    // Derive when no depth was typed. This is the door the GUI's verbs go
-    // through (cam::DeriveOperation), and until now it was GUI-only: a script
-    // had to supply top_z/bottom_z by hand, which is exactly the failure mode
-    // the panel stopped allowing. An agent should not have a worse interface
-    // than a person.
-    const bool derive =
-        m == "cam_derive_op" || !p.contains("top_z") || !p.contains("bottom_z");
-    json notes = json::array(); // what the derivation had to say
-    if (derive) {
-      const cam::OpType type =
-          TypeFrom(p.value("type", std::string("profile")));
-      ElementRef target;
-      const json& tj = p.contains("target") ? p.at("target")
-                       : p.contains("targets") && !p.at("targets").empty()
-                           ? p.at("targets").at(0)
-                           : json::object();
-      target.featureId = tj.value("feature_id", uint64_t{0});
-      target.name = tj.value("element", std::string());
-      // A targetless derive is a real request -- "face the stock", "cut the
-      // outline" -- and it is refused further down, in its own words. Only a
-      // target that names something has to name a part.
-      std::string why;
-      const cam::Target picked =
-          ui::TargetFor(state, target, tj.value("part", uint64_t{0}), &why);
-      if (target.IsSet() && picked.jobPartId == 0)
-        throw std::runtime_error(why);
-      // An op cut at several indices is derived where its first target is
-      // cut (cam::IndexFrameFor), not in the setup's own frame.
-      // An engraving's pick is a sketch's curves, resolved from the part
-      // documents (docs/cam/operations.md#engrave).
-      const std::vector<cam::SketchCurves> curves =
-          ui::JobSketchCurves(state, setup, {picked});
-      const cam::Setup frame = cam::IndexFrameFor(
-          setup, ui::JobBodies(state), type, picked,
-          p.contains("index_a_deg")
-              ? p.at("index_a_deg").get<std::vector<double>>()
-              : std::vector<double>{},
-          curves);
-      const cam::DerivedOp derived = cam::DeriveOperation(
-          frame, ui::JobBodies(state), type, picked, op.toolNumber,
-          cam::EarlierSetups(job->GetSetups(), setup.id), curves);
-      if (!derived.ok)
-        throw std::runtime_error(derived.why);
-      for (const std::string& n : derived.notes)
-        notes.push_back(n);
-      const int tool = op.toolNumber;
-      op = derived.op;
-      op.toolNumber = tool;
-    }
-    // Anything stated explicitly still wins — the derivation is a starting
-    // point, not a cage. (To force a strategy on a derived operation, set it
-    // afterwards with set_cam_op.)
-    ApplyOpFields(state, setup, op, p, /*keepType=*/derive);
-    BindOpSlots(ex, op);
-    // The derivation read the first target in the setup's own frame; a
-    // derived top is the top of what the earlier setups left over ALL of
-    // them, and for an op cut at several indices, in each angle's frame.
-    if (derive && !p.contains("top_z") &&
-        (op.targets.size() > 1 || cam::CutAtIndices(op)) &&
-        cam::TopFromStock(op.type)) {
-      glm::dvec3 lo(0.0), hi(0.0);
-      if (cam::StockBounds(setup, ui::JobBodies(state), lo, hi)) {
-        const double top = cam::StockTopOver(
-            setup, cam::EarlierSetups(job->GetSetups(), setup.id),
-            ui::JobBodies(state), op, hi.z);
-        if (top > op.bottomZ)
-          op.topZ = top;
-      }
-    }
-    // A clearing operation clears INSIDE its boundary; the struct's Outside
-    // default is a profile's notion and means "nothing to cut" here.
-    if (!p.contains("side") && !derive &&
-        cam::OpTypeHas(op.type, cam::OpField::ClearsInside))
-      op.side = cam::Side::Inside;
-    if (op.name.empty())
-      op.name = std::string(TypeName(op.type)) + " " +
-                std::to_string(setup.operations.size() + 1);
-    json warnings = ReachWarnings(setup, op);
-    for (const json& n : notes)
-      warnings.push_back(n);
-    if (m == "cam_derive_op") {
-      json out{{"derived", derive}, {"operation", OpJson(op)}};
-      if (!warnings.empty())
-        out["warnings"] = warnings;
-      return out;
-    }
-    op.id = job->AllocateId();
-    setup.operations.push_back(op);
-    json out = OpJson(op);
-    out["derived"] = derive;
-    if (!warnings.empty())
-      out["warnings"] = warnings;
-    return out;
+    OpDraft d = DraftOp(state, *job, setup, p, /*dryRun=*/false);
+    d.op.id = job->AllocateId();
+    setup.operations.push_back(d.op);
+    remote::CamOpAdded out = CamOpAddedOf(d.op, d.derive);
+    if (!d.warnings.empty())
+      out.warnings = std::move(d.warnings);
+    return remote::Answer(out);
+  }
+
+  if (m == "cam_derive_op") {
+    // rpc-params: job
+    // Every field of an operation that is not depth or pick is read inside
+    // ApplyOpFields, which tools/rpc_params_scan.py FOLLOWS: its own reads
+    // plus every key of the op-field table, and each number's `_expr`.
+    // rpc-params: top_z_expr, bottom_z_expr, stepdown_expr, stepover_expr
+    // rpc-params: stock_to_leave_expr, drilled_bores_expr, peck_expr
+    // rpc-params: edge_size_expr, finish_stock_expr, cut_angle_deg_expr
+    // rpc-params: sample_step_mm_expr, z_step_mm_expr, lead_mm_expr
+    // rpc-params: index_a_deg_expr, width_mm_expr, depth_mm_expr, passes_expr
+    cam::Setup& setup = RequireSetup(*job, p.at("setup").get<uint64_t>());
+    OpDraft d = DraftOp(state, *job, setup, p, /*dryRun=*/true);
+    remote::CamOpDerived dry{
+        .derived = d.derive, .operation = CamOperationOf(d.op), .warnings = {}};
+    if (!d.warnings.empty())
+      dry.warnings = std::move(d.warnings);
+    return remote::Answer(dry);
   }
 
   if (m == "set_cam_op") {
@@ -3229,12 +3445,13 @@ std::optional<json> HandleCamRpc(ui::AppState& state, Document* doc,
     cam::Operation next = *op;
     ApplyOpFields(state, *setup, next, p);
     BindOpSlots(ex, next);
-    const json warnings = ReachWarnings(*setup, next);
+    std::vector<std::string> warnings = ReachWarnings(*setup, next);
     *op = next;
-    json out{{"id", op->id}};
+    remote::CamEdited out;
+    out.id = op->id;
     if (!warnings.empty())
-      out["warnings"] = warnings;
-    return out;
+      out.warnings = std::move(warnings);
+    return remote::Answer(out);
   }
 
   if (m == "move_cam_op") {
@@ -3251,10 +3468,10 @@ std::optional<json> HandleCamRpc(ui::AppState& state, Document* doc,
                                      " is past the end — this " + "setup has " +
                                      std::to_string(setup.operations.size()) +
                                      " operations");
-          json order = json::array();
+          remote::CamOpOrder out;
           for (const cam::Operation& o : setup.operations)
-            order.push_back(o.id);
-          return json{{"order", order}};
+            out.order.push_back(o.id);
+          return remote::Answer(out);
         }
     throw std::runtime_error("no CAM operation with that id");
   }
@@ -3269,7 +3486,7 @@ std::optional<json> HandleCamRpc(ui::AppState& state, Document* doc,
       for (auto it = ops.begin(); it != ops.end(); ++it) {
         if (it->id == id) {
           ops.erase(it);
-          return json::object();
+          return remote::Answer(remote::CamJobEdit{});
         }
       }
     }
@@ -3288,7 +3505,7 @@ std::optional<json> HandleCamRpc(ui::AppState& state, Document* doc,
     // gave up (docs/cam/README.md#requests-that-wait).
     const std::shared_ptr<VerifyRun> w = PrepareVerify(state, *job, p);
     ComputeVerify(*w);
-    return VerifyAnswer(state, *w);
+    return remote::Answer(VerifyAnswer(state, *w));
   }
   if (m == "cam_simulate") {
     // `job` is read in the preamble, before the active job is looked up --
@@ -3301,7 +3518,7 @@ std::optional<json> HandleCamRpc(ui::AppState& state, Document* doc,
       // method has no such parameter at all.
       (void)p.value("setup", uint64_t{0});
       ui::EndCamPlayback(state);
-      return json{{"open", false}};
+      return remote::Answer(remote::CamSimulation{.open = false});
     }
     const cam::Setup& setup =
         RequireSetup(*job, p.contains("setup") ? p.at("setup").get<uint64_t>()
@@ -3355,57 +3572,58 @@ std::optional<json> HandleCamRpc(ui::AppState& state, Document* doc,
 
     const cam::GMove* move = tl.MoveAt(state.camCursor);
     const glm::dvec3 pos = tl.PositionAt(state.camCursor);
-    json out{{"open", true},
-             {"playing", state.camPlaying},
-             {"at", tl.totalDistance > 1e-9
-                        ? tl.DistanceAt(state.camCursor) / tl.totalDistance
-                        : 0.0},
-             {"distance_mm", tl.DistanceAt(state.camCursor)},
-             {"total_mm", tl.totalDistance},
-             {"cutting_minutes", tl.MinutesAt(state.camCursor)},
-             // From whichever stock is armed: a rotary program is carved
-             // into a radius field, and reading the (empty) height map would
-             // report nothing removed while the part turned.
-             {"removed_mm3", state.camTimeline.rotary
-                                 ? state.camRotarySim.RemovedVolume()
-                                 : state.camStockSim.RemovedVolume()},
-             {"rotary", state.camTimeline.rotary},
-             {"a_deg", state.camTimeline.AngleAt(state.camCursor)},
-             {"resolution_mm", state.camSimRes},
-             // What the stock started from: the earlier setups whose cut it
-             // was seeded with (empty = the fresh stock), and any that could
-             // not be read.
-             {"starts_from", state.camPlaybackSeededFrom},
-             // What the playback cannot show: the ops the controller
-             // compensates are played as programmed, with no wear
-             // (docs/cam/post.md#cutter-compensation).
-             {"cutter_comp",
-              [&] {
-                json ops = json::array();
-                for (const cam::Toolpath& tp : state.camToolpaths)
-                  if (!tp.comps.empty() && tp.error.empty())
-                    ops.push_back(tp.operationId);
-                return ops;
-              }()},
-             {"segments", tl.Segments()},
-             {"position", {pos.x, pos.y, pos.z}}};
+    remote::CamSimulation out{.open = true};
+    out.playing = state.camPlaying;
+    out.at = tl.totalDistance > 1e-9
+                 ? tl.DistanceAt(state.camCursor) / tl.totalDistance
+                 : 0.0;
+    out.distance_mm = tl.DistanceAt(state.camCursor);
+    out.total_mm = tl.totalDistance;
+    out.cutting_minutes = tl.MinutesAt(state.camCursor);
+    // From whichever stock is armed: a rotary program is carved into a
+    // radius field, and reading the (empty) height map would report nothing
+    // removed while the part turned.
+    out.removed_mm3 = state.camTimeline.rotary
+                          ? state.camRotarySim.RemovedVolume()
+                          : state.camStockSim.RemovedVolume();
+    out.rotary = state.camTimeline.rotary;
+    out.a_deg = state.camTimeline.AngleAt(state.camCursor);
+    out.resolution_mm = state.camSimRes;
+    // What the stock started from: the earlier setups whose cut it was
+    // seeded with (empty = the fresh stock), and any that could not be read.
+    out.starts_from = state.camPlaybackSeededFrom;
+    // What the playback cannot show: the ops the controller compensates are
+    // played as programmed, with no wear
+    // (docs/cam/post.md#cutter-compensation).
+    auto& comp = out.cutter_comp.emplace();
+    for (const cam::Toolpath& tp : state.camToolpaths)
+      if (!tp.comps.empty() && tp.error.empty())
+        comp.push_back(tp.operationId);
+    out.segments = tl.Segments();
+    out.position = remote::Xyz(pos);
     if (!state.camPlaybackNotSeeded.empty())
-      out["earlier_setups_not_read"] = state.camPlaybackNotSeeded;
+      out.earlier_setups_not_read = state.camPlaybackNotSeeded;
     if (move != nullptr) {
-      out["operation"] = move->op;
-      out["tool"] = move->tool;
-      out["line"] = move->line;
-      out["rapid"] = move->rapid;
+      out.operation = move->op;
+      out.tool = move->tool;
+      out.line = move->line;
+      out.rapid = move->rapid;
       if (move->feed > 1e-9)
-        out["feed_mm_min"] = move->feed;
+        out.feed_mm_min = move->feed;
       for (const cam::Operation& op : setup.operations)
         if (op.id == move->op)
-          out["operation_name"] = op.name;
+          out.operation_name = op.name;
     }
-    return out;
+    return remote::Answer(out);
   }
 
   if (m == "cam_toolpath") {
+    // `job` is read in the preamble, before the active job is looked up --
+    // one place for every branch, and invisible to the scanner from here.
+    // rpc-params: job
+    // `path` and `post` are cam_post's, which shares this row's parameters
+    // so a call written for one is not refused by the other.
+    // rpc-params: path, post
     // The asynchronous form, in its own branch so `async` is cam_toolpath's
     // key and not cam_post's (rpc_params_gate). Without it, fall through to
     // the shared synchronous handler below.
@@ -3427,9 +3645,19 @@ std::optional<json> HandleCamRpc(ui::AppState& state, Document* doc,
           state.camOutlineQueue.size() + (state.camOutlineInFlight ? 1 : 0) +
           state.camAdaptiveQueue.size() + (state.camAdaptiveInFlight ? 1 : 0) +
           state.camSurfaceQueue.size() + (state.camSurfaceInFlight ? 1 : 0);
-      return json{
-          {"pending", pending}, {"queued_passes", queued}, {"job", "cam"}};
+      remote::CamToolpaths out;
+      out.pending = pending;
+      out.queued_passes = queued;
+      out.job = "cam";
+      return remote::Answer(out);
     }
+    // Synchronous, the default: a script that calls cam_toolpath then
+    // cam_post gets the same file it always did. The pass in flight (if the
+    // panel started one) is joined rather than recomputed.
+    const cam::Setup& setup = RequireSetup(*job, p.at("setup").get<uint64_t>());
+    const std::vector<cam::Toolpath> paths =
+        ui::GenerateCamToolpathsNow(state, setup);
+    return remote::Answer(ToolpathReportOf(state, *job, setup, paths));
   }
 
   if (m == "export_setup_sheet") {
@@ -3450,208 +3678,30 @@ std::optional<json> HandleCamRpc(ui::AppState& state, Document* doc,
     if (!ui::ExportSetupSheet(state, setup.id, paths, path, program, picture,
                               result, &error))
       throw std::runtime_error(error);
-    return json{{"path", path},
-                {"program", result.program},
-                {"picture", result.picture},
-                {"cycle_minutes", result.cycleMinutes},
-                {"tools", result.tools},
-                {"operations", result.operations},
-                {"warnings", result.warnings}};
+    return remote::Answer(
+        remote::CamSetupSheet{.path = path,
+                              .program = result.program,
+                              .picture = result.picture,
+                              .cycle_minutes = result.cycleMinutes,
+                              .tools = result.tools,
+                              .operations = result.operations,
+                              .warnings = result.warnings});
   }
 
-  if (m == "cam_toolpath" || m == "cam_post") {
+  if (m == "cam_post") {
     // `job` is read in the preamble, before the active job is looked up --
     // one place for every branch, and invisible to the scanner from here.
     // rpc-params: job
     const cam::Setup& setup = RequireSetup(*job, p.at("setup").get<uint64_t>());
-    // Synchronous, the default: a script that calls cam_toolpath then
-    // cam_post gets the same file it always did. The pass in flight (if the
-    // panel started one) is joined rather than recomputed.
+    // The pass in flight (if the panel started one) is joined rather than
+    // recomputed.
     const std::vector<cam::Toolpath> paths =
         ui::GenerateCamToolpathsNow(state, setup);
-
-    // An explicit top_z below the stock top means every entry RAPID passes
-    // through material — the verifier catches it later as "rapid through
-    // material at line N", which names neither the op nor the height. Say
-    // it here, where the fix is one field on one op. (The derivation uses
-    // the stock top; only typed depths can get this wrong.)
-    json warnings = json::array();
-    glm::dvec3 stockLo(0.0), stockHi(0.0);
-    if (cam::StockBounds(setup, ui::JobBodies(state), stockLo, stockHi)) {
-      const auto zfmt = [](double v) {
-        char buf[32];
-        std::snprintf(buf, sizeof buf, "%.4g", v);
-        return std::string(buf);
-      };
-      // A PHYSICAL tolerance. This was 1e-6 mm -- a nanometre -- against a
-      // bound derived from float32 geometry, whose error on a 25 mm part is
-      // about 2 nm, so a top_z typed to exactly the stock top tripped it and
-      // the message then read "top_z 25 is below the stock top (Z25)" because
-      // %.4g prints the difference it is complaining about as nothing. A
-      // micron is still a thousand times finer than any router cares about
-      // (docs/cam/README.md#invariants).
-      constexpr double kTopSlack = 1e-3;
-      // The stock top AS IT STANDS when each op runs: a face op before it in
-      // the cutting order has already taken the top down to its own bottom.
-      // Against the untouched top, every op after a skim that starts at the
-      // part's top -- an edge break, most -- was warned about rapids through
-      // stock that was no longer there.
-      double top = stockHi.z;
-      // And as the job's EARLIER setups leave it: over an indexed op after a
-      // turning, the top is the turned part's, not the bar's.
-      const std::vector<const cam::Setup*> earlier =
-          cam::EarlierSetups(job->GetSetups(), setup.id);
-      for (const size_t i : cam::CuttingOrder(setup)) {
-        const cam::Operation& op = setup.operations[i];
-        if (!op.enabled)
-          continue;
-        const double here =
-            earlier.empty() ? top
-                            : cam::StockTopOver(setup, earlier,
-                                                ui::JobBodies(state), op, top);
-        // An engraving's top is the surface its sketch lies on, not a
-        // choice: typing it higher changes nothing, so the remedy is the
-        // stock's (docs/cam/operations.md#engrave).
-        if (op.type == cam::OpType::Engrave && op.topZ < here - kTopSlack)
-          warnings.push_back(
-              "op " + std::to_string(op.id) + " '" + op.name +
-              "': the surface it engraves is Z" + zfmt(op.topZ) + ", " +
-              zfmt(here - op.topZ) + " mm under the stock top (Z" + zfmt(here) +
-              ") -- the hops between its strokes pass through that stock; "
-              "face it down to the surface in an operation before this "
-              "one");
-        // A thread mill enters down its bore at the elevator, a rapid only
-        // to the stock top (docs/cam/operations.md#thread-mill): its top_z is
-        // the helix's, and whether the bore is open is the verifier's
-        // bore_standing_mm.
-        else if (op.type != cam::OpType::ThreadMill &&
-                 op.topZ < here - kTopSlack)
-          warnings.push_back(
-              "op " + std::to_string(op.id) + " '" + op.name + "': top_z " +
-              zfmt(op.topZ) + " is " + zfmt(here - op.topZ) +
-              " mm below the stock top (Z" + zfmt(here) +
-              (here < stockHi.z - kTopSlack
-                   ? (here < top - kTopSlack ? ", as the earlier setups "
-                                               "leave it over this op"
-                                             : ", as the face op before it "
-                                               "leaves it")
-                   : "") +
-              ") — entry rapids will pass through stock; raise top_z or "
-              "leave it out to derive");
-        if (op.type == cam::OpType::Face)
-          top = std::min(top, op.bottomZ.value);
-      }
-    }
-
-    json ops = json::array();
-    json toolpathExtra = json::object();
-    double totalCut = 0.0;
-    double totalClipped = 0.0;
-    double lowest = 0.0;
-    int failed = 0;
-    for (const cam::Toolpath& tp : paths) {
-      json oj = {{"operation", tp.operationId},
-                 {"tool", tp.toolNumber},
-                 {"moves", tp.moves.size()},
-                 {"cut_length_mm", tp.CutLength()},
-                 {"min_z", tp.MinZ()}};
-      if (!tp.error.empty()) {
-        oj["error"] = tp.error;
-        failed++;
-      }
-      // Cut by a different strategy than the type names — adaptive falling
-      // back to concentric clearing. Reported, because feeds are chosen for a
-      // strategy.
-      if (!tp.strategy.empty())
-        oj["strategy"] = tp.strategy;
-      // What this operation lost, and why. Both used to be visible only in
-      // the panel's verdict or in cam_verify — which a caller has to know to
-      // poll for — while the mutating call that made the file said nothing.
-      if (!tp.skipped.empty()) {
-        oj["skipped"] = tp.skipped;
-        for (const std::string& why : tp.skipped)
-          warnings.push_back("op " + std::to_string(tp.operationId) + " '" +
-                             OpName(setup, tp.operationId) + "': " + why);
-      }
-      if (tp.clippedMm > 0.0) {
-        oj["clipped_mm"] = tp.clippedMm;
-        totalClipped += tp.clippedMm;
-      }
-      if (tp.holdingClippedMm > 0.0)
-        oj["holding_clipped_mm"] = tp.holdingClippedMm;
-      totalCut += tp.CutLength();
-      lowest = std::min(lowest, tp.MinZ());
-      ops.push_back(std::move(oj));
-    }
-    // The machine's own lines of the verdict, through the SAME helper the
-    // panel uses (cam::MachineLines) so the two cannot disagree: what the
-    // spindle cannot reach, and how much cutting the clip left out.
-    for (const cam::VerdictLine& line :
-         cam::MachineLines(setup, ui::JobBodies(state), &paths))
-      warnings.push_back(line.text);
-    // ...and the sheet's own: parts too close together for the cutter that
-    // goes between them. check_layout says the same thing, and this is where
-    // it is unavoidable.
-    for (const std::string& line :
-         cam::LayoutWarnings(setup, ui::JobBodies(state)))
-      warnings.push_back(line);
-    // Does this cutter, at these numbers, actually cut? The app has the
-    // diameter, the flutes, the feed, the spindle and the body's material,
-    // and used to say nothing while a job posted at a third of the chip load
-    // it needed.
-    // `unchecked` is the other half: an empty answer used to mean both
-    // "fine" and "nobody looked", which are not the same answer.
-    const cam::FeedReport feeds = cam::FeedsFor(setup, ui::JobBodies(state));
-    json feedsOut = json::object();
-    if (!feeds.findings.empty()) {
-      json list = json::array();
-      for (const cam::Finding& f : feeds.findings) {
-        warnings.push_back(f.text);
-        json fj = {{"tool", f.tool}, {"source", f.source}, {"says", f.text}};
-        // The arithmetic beside the sentence, so a caller can compare
-        // numbers rather than parse prose -- and argue with the limit.
-        if (f.measured > 0.0) {
-          fj["chipload_mm_per_tooth"] = f.measured;
-          fj["band_min"] = f.bandMin;
-          fj["band_max"] = f.bandMax;
-        }
-        list.push_back(std::move(fj));
-      }
-      feedsOut["findings"] = std::move(list);
-    }
-    // `unchecked` gets its OWN channel and stays OUT of `warnings`. Both
-    // halves have to be visible -- an empty answer must not read as "fine" --
-    // but they are different claims: a warning says something is wrong with
-    // this job, and this says nobody looked. Conflating them makes every job
-    // on an unlabelled body warn, and a verdict that cries wolf is one people
-    // learn to scroll past (which is the lesson the chip-load wording already
-    // cost us). The panel shows it as its own line; `feeds.unchecked` is
-    // where a script reads it.
-    if (!feeds.unchecked.empty())
-      feedsOut["unchecked"] = feeds.unchecked;
-    if (!feedsOut.empty())
-      toolpathExtra["feeds"] = std::move(feedsOut);
-
-    // (Braceless on purpose: rpc_gate_smoke's handler extractor keys on
-    // `if (m == "...") {`, and a braced inner dispatch would shadow this
-    // handler's body with just the return block.)
-    json toolpathOut{{"operations", ops},
-                     {"cut_length_mm", totalCut},
-                     {"min_z", lowest},
-                     {"failed", failed}};
-    if (totalClipped > 0.0)
-      toolpathOut["clipped_mm"] = totalClipped;
-    if (!warnings.empty())
-      toolpathOut["warnings"] = warnings;
-    for (auto& [k, v] : toolpathExtra.items())
-      toolpathOut[k] = v;
-    if (m == "cam_toolpath")
-      return toolpathOut;
-
+    remote::CamToolpaths report = ToolpathReportOf(state, *job, setup, paths);
     const std::string post = p.value("post", setup.machine.post);
     std::string gcode, error;
     const std::string path = p.at("path").get<std::string>();
-    json files = json::array();
+    std::vector<remote::CamPostFile> files;
     if (setup.splitOutput) {
       // One file per tool (R2): `path` is the base, and every file written
       // is named in the answer -- a script that reads only `path` would
@@ -3669,7 +3719,7 @@ std::optional<json> HandleCamRpc(ui::AppState& state, Document* doc,
                 .string();
         if (!DocumentIO::WriteTextAtomic(one, f.gcode, &error))
           throw std::runtime_error("could not write " + one + ": " + error);
-        files.push_back({{"tool", f.tool}, {"path", one}});
+        files.push_back({.tool = f.tool, .path = one});
         gcode += f.gcode;
       }
     } else {
@@ -3683,29 +3733,27 @@ std::optional<json> HandleCamRpc(ui::AppState& state, Document* doc,
     for (const char c : gcode)
       if (c == '\n')
         lines++;
-    json postOut{{"path", path},
-                 {"files", files},
-                 {"post", post},
-                 {"lines", lines},
-                 {"operations", ops},
-                 {"cut_length_mm", totalCut},
-                 // The panel's cycle time, which the RPC never had: a turning
-                 // cut is timed the way the controller reads its scaled F,
-                 // capped moves included (CamGcode.h).
-                 {"cutting_minutes", cam::CuttingMinutes(setup, paths)},
-                 {"min_z", lowest},
-                 // Surfaced, not buried: a job posted with a failed op is a
-                 // part that comes off the machine unfinished.
-                 {"failed", failed}};
-    if (totalClipped > 0.0)
-      postOut["clipped_mm"] = totalClipped;
-    for (auto& [k, v] : toolpathExtra.items())
-      postOut[k] = v;
-    // cam_post never carried these at all, so the one call that WRITES the
-    // file was the one that said least about it.
-    if (!warnings.empty())
-      postOut["warnings"] = warnings;
-    return postOut;
+    remote::CamPost out{
+        .path = path,
+        .files = std::move(files),
+        .post = post,
+        .lines = lines,
+        .operations = std::move(*report.operations),
+        .cut_length_mm = *report.cut_length_mm,
+        // The panel's cycle time, which the RPC never had: a turning cut is
+        // timed the way the controller reads its scaled F, capped moves
+        // included (CamGcode.h).
+        .cutting_minutes = cam::CuttingMinutes(setup, paths),
+        .min_z = *report.min_z,
+        // Surfaced, not buried: a job posted with a failed op is a part
+        // that comes off the machine unfinished.
+        .failed = *report.failed,
+        .clipped_mm = report.clipped_mm,
+        // cam_post never carried these at all, so the one call that WRITES
+        // the file was the one that said least about it.
+        .warnings = report.warnings,
+        .feeds = report.feeds};
+    return remote::Answer(out);
   }
 
   return std::nullopt;
@@ -3732,7 +3780,8 @@ bool PassesOwed(ui::AppState& state, const std::string& m, const RpcParams& p) {
   if (job == nullptr)
     throw std::runtime_error("no job");
   std::vector<const cam::Setup*> read;
-  if (m == "cam_simulate") {
+  const bool simulate = m == "cam_simulate";
+  if (simulate) {
     const uint64_t id = p.contains("setup") ? p.at("setup").get<uint64_t>()
                                             : state.camActiveSetup;
     const cam::Setup& setup = RequireSetup(*job, id);
@@ -3838,7 +3887,7 @@ public:
             "cam-verify) before it answered -- call cam_verify again");
       if (!m_verify->error.empty())
         throw std::runtime_error(m_verify->error);
-      answer = VerifyAnswer(state, *m_verify);
+      answer = remote::Answer(VerifyAnswer(state, *m_verify));
       return Next::Answer;
     }
     if (m_reading) {
@@ -3910,14 +3959,15 @@ ParkCamRequest(ui::AppState& state, const std::string& m, const RpcParams& p) {
     // nothing: neither waits.
     if (m == "cam_toolpath" && p.value("async", false))
       return nullptr;
-    if (m == "cam_simulate" && p.value("close", false))
+    const bool simulate = m == "cam_simulate";
+    if (simulate && p.value("close", false))
       return nullptr;
     auto wait = std::make_unique<CamWait>(m);
     // Ready means every pass cached AND the worker idle: the synchronous
     // handler joins every "cam" job, so a pass cutting for somebody else
     // would stall it just the same.
     if (!PassesOwed(state, m, p) && !ui::CamPassesBusy(state)) {
-      if (m == "cam_simulate") {
+      if (simulate) {
         if (!SimulateStartReading(state, p))
           return nullptr;
         wait->Reading();

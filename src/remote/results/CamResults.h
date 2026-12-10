@@ -4,6 +4,7 @@
 #pragma once
 
 #include "remote/RpcResult.h"
+#include "remote/results/CommonResults.h"
 
 // What the CAM RPCs answer (src/remote/RemoteCam.cpp, docs/cam/README.md).
 // Result structs and their field lists only: tools/rpc_results_scan.py reads
@@ -364,5 +365,524 @@ struct CamSetups {
   std::vector<CamSetupRow> setups;
 };
 LOBOLE_RESULT(CamSetups, setups)
+
+// --- the edits ------------------------------------------------------------
+// A call that changes the job (or makes one) carries the expression
+// requirements it moved, which the dispatcher attaches after the handler
+// (remote::RefreshExpressionRequirements). A job has no part to regenerate.
+
+struct CamJobEdit {
+  std::optional<std::vector<RequirementChange>> requirements;
+};
+LOBOLE_RESULT(CamJobEdit, requirements)
+
+// delete_machine: the machine's name.
+struct CamMachineDeleted {
+  std::string deleted;
+};
+LOBOLE_RESULT(CamMachineDeleted, deleted)
+
+// A job part as it was added: its id, its source document and the
+// configuration it is cut in (0 = the source's active one).
+struct CamJobPartRef {
+  uint64_t id;
+  uint64_t source;
+  std::string name;
+  uint64_t configuration;
+};
+LOBOLE_RESULT(CamJobPartRef, id, source, name, configuration)
+
+// machine_part: the job's tab and the part it holds.
+struct CamJobMade : CamJobEdit {
+  uint64_t id;
+  std::string name;
+  CamJobPartRef part;
+};
+LOBOLE_RESULT_EXTENDS(CamJobMade, CamJobEdit, id, name, part)
+
+// add_job_part: the job part made.
+struct CamJobPartAdded : CamJobEdit {
+  uint64_t id;
+  uint64_t source;
+  std::string name;
+  uint64_t configuration;
+};
+LOBOLE_RESULT_EXTENDS(CamJobPartAdded, CamJobEdit, id, source, name,
+                      configuration)
+
+// remove_job_part: the job part's id.
+struct CamJobPartRemoved : CamJobEdit {
+  uint64_t removed;
+};
+LOBOLE_RESULT_EXTENDS(CamJobPartRemoved, CamJobEdit, removed)
+
+// set_job_placement: the placement as it now stands, and how the part ends
+// up clamped (`clamped_per_part`: its own frame, not the setup's).
+struct CamPlacementSet : CamJobEdit {
+  uint64_t setup;
+  uint64_t part;
+  uint64_t id;
+  std::array<double, 2> pos;
+  double rot_z;
+  bool enabled;
+  std::array<double, 4> frame;
+  bool clamped_per_part;
+  std::optional<std::array<std::string, 2>> pos_expr;
+  std::optional<std::string> rot_z_expr;
+};
+LOBOLE_RESULT_EXTENDS(CamPlacementSet, CamJobEdit, setup, part, id, pos, rot_z,
+                      enabled, frame, clamped_per_part, pos_expr, rot_z_expr)
+
+// remove_job_fixture: the fixture's id, its setup and the safe Z re-derived.
+struct CamFixtureRemoved : CamJobEdit {
+  uint64_t removed;
+  uint64_t setup;
+  double safe_z;
+};
+LOBOLE_RESULT_EXTENDS(CamFixtureRemoved, CamJobEdit, removed, setup, safe_z)
+
+// add_cam_setup: the setup made, the machine copy it embeds and the safe Z
+// derived for it.
+struct CamSetupAdded : CamJobEdit {
+  uint64_t id;
+  std::string name;
+  std::string post;
+  CamMachine machine;
+  std::string machine_match;
+  double safe_z;
+  std::optional<std::string> safe_z_expr;
+};
+LOBOLE_RESULT_EXTENDS(CamSetupAdded, CamJobEdit, id, name, post, machine,
+                      machine_match, safe_z, safe_z_expr)
+
+// set_cam_setup, set_cam_op: what was changed, and what its tools' reach
+// had to say when it is not a refusal.
+struct CamEdited : CamJobEdit {
+  uint64_t id;
+  std::optional<std::vector<std::string>> warnings;
+};
+LOBOLE_RESULT_EXTENDS(CamEdited, CamJobEdit, id, warnings)
+
+// add_cam_op: the operation as CamOperation lists it, whether its depths
+// were derived, and the derivation's and the reach's notes.
+struct CamOpAdded {
+  uint64_t id;
+  std::string name;
+  std::string type;
+  int tool;
+  double top_z;
+  double bottom_z;
+  bool derived;
+  std::optional<int> finish_tool;
+  std::optional<double> finish_stock;
+  std::optional<CamOpTabs> tabs;
+  std::optional<std::vector<CamOpTarget>> targets;
+  std::optional<std::string> top_z_expr;
+  std::optional<std::string> bottom_z_expr;
+  std::optional<std::string> finish_stock_expr;
+  std::optional<std::vector<std::string>> warnings;
+  std::optional<std::vector<RequirementChange>> requirements;
+  remote::FreeObject more;
+};
+LOBOLE_RESULT_OPEN(CamOpAdded, id, name, type, tool, top_z, bottom_z, derived,
+                   finish_tool, finish_stock, tabs, targets, top_z_expr,
+                   bottom_z_expr, finish_stock_expr, warnings, requirements)
+
+// cam_derive_op: what add_cam_op would make, without making it.
+struct CamOpDerived {
+  bool derived;
+  CamOperation operation;
+  std::optional<std::vector<std::string>> warnings;
+};
+LOBOLE_RESULT(CamOpDerived, derived, operation, warnings)
+
+// move_cam_op: the setup's operations in their new order.
+struct CamOpOrder : CamJobEdit {
+  std::vector<uint64_t> order;
+};
+LOBOLE_RESULT_EXTENDS(CamOpOrder, CamJobEdit, order)
+
+// --- check_layout ---------------------------------------------------------
+
+// One placement against its stock: inside, partly_outside or fully_outside,
+// the placements it runs into, and its box in setup space.
+struct CamLayoutFit {
+  uint64_t placement;
+  uint64_t part;
+  std::string fit;
+  std::optional<std::vector<uint64_t>> overlaps;
+  CamBox box;
+};
+LOBOLE_RESULT(CamLayoutFit, placement, part, fit, overlaps, box)
+
+struct CamLayoutSetup {
+  uint64_t setup;
+  std::string name;
+  std::vector<CamLayoutFit> placements;
+  std::optional<std::string> refusal;
+  std::optional<std::vector<std::string>> warnings;
+};
+LOBOLE_RESULT(CamLayoutSetup, setup, name, placements, refusal, warnings)
+
+struct CamLayout {
+  std::vector<CamLayoutSetup> setups;
+  Receipt receipt;
+};
+LOBOLE_RESULT(CamLayout, setups, receipt)
+
+// --- cam_toolpath, cam_post -------------------------------------------------
+
+// One operation's toolpath: its moves, cut length and lowest Z (mm), the
+// error when it produced nothing, and what it lost.
+struct CamOpPath {
+  uint64_t operation;
+  int tool;
+  size_t moves;
+  double cut_length_mm;
+  double min_z;
+  std::optional<std::string> error;
+  std::optional<std::string> strategy;
+  std::optional<std::vector<std::string>> skipped;
+  std::optional<double> clipped_mm;
+  std::optional<double> holding_clipped_mm;
+};
+LOBOLE_RESULT(CamOpPath, operation, tool, moves, cut_length_mm, min_z, error,
+              strategy, skipped, clipped_mm, holding_clipped_mm)
+
+// A chip-load finding: the sentence, its source, and the arithmetic when
+// there is some (mm per tooth against the band).
+struct CamFeedFinding {
+  int tool;
+  std::string source;
+  std::string says;
+  std::optional<double> chipload_mm_per_tooth;
+  std::optional<double> band_min;
+  std::optional<double> band_max;
+};
+LOBOLE_RESULT(CamFeedFinding, tool, source, says, chipload_mm_per_tooth,
+              band_min, band_max)
+
+struct CamFeeds {
+  std::optional<std::vector<CamFeedFinding>> findings;
+  std::optional<std::vector<std::string>> unchecked;
+};
+LOBOLE_RESULT(CamFeeds, findings, unchecked)
+
+// cam_toolpath: per operation its toolpath, and the setup's totals; with
+// `async`, only what is still owed (pending, queued_passes, job).
+struct CamToolpaths {
+  std::optional<size_t> pending;
+  std::optional<size_t> queued_passes;
+  std::optional<std::string> job;
+  std::optional<std::vector<CamOpPath>> operations;
+  std::optional<double> cut_length_mm;
+  std::optional<double> min_z;
+  std::optional<int> failed;
+  std::optional<double> clipped_mm;
+  std::optional<std::vector<std::string>> warnings;
+  std::optional<CamFeeds> feeds;
+};
+LOBOLE_RESULT(CamToolpaths, pending, queued_passes, job, operations,
+              cut_length_mm, min_z, failed, clipped_mm, warnings, feeds)
+
+// A file of a split program: one per tool.
+struct CamPostFile {
+  int tool;
+  std::string path;
+};
+LOBOLE_RESULT(CamPostFile, tool, path)
+
+// cam_post: the file written (or the files, one per tool), and the
+// toolpaths' report beside it.
+struct CamPost {
+  std::string path;
+  std::vector<CamPostFile> files;
+  std::string post;
+  size_t lines;
+  std::vector<CamOpPath> operations;
+  double cut_length_mm;
+  double cutting_minutes;
+  double min_z;
+  int failed;
+  std::optional<double> clipped_mm;
+  std::optional<std::vector<std::string>> warnings;
+  std::optional<CamFeeds> feeds;
+};
+LOBOLE_RESULT(CamPost, path, files, post, lines, operations, cut_length_mm,
+              cutting_minutes, min_z, failed, clipped_mm, warnings, feeds)
+
+// export_setup_sheet: the sheet written.
+struct CamSetupSheet {
+  std::string path;
+  std::string program;
+  bool picture;
+  double cycle_minutes;
+  size_t tools;
+  size_t operations;
+  std::vector<std::string> warnings;
+};
+LOBOLE_RESULT(CamSetupSheet, path, program, picture, cycle_minutes, tools,
+              operations, warnings)
+
+// --- cam_simulate ---------------------------------------------------------
+
+// The playback: where its cursor is and what has come off; `close` answers
+// `open` alone.
+struct CamSimulation {
+  bool open;
+  std::optional<bool> playing;
+  std::optional<double> at;
+  std::optional<double> distance_mm;
+  std::optional<double> total_mm;
+  std::optional<double> cutting_minutes;
+  std::optional<double> removed_mm3;
+  std::optional<bool> rotary;
+  std::optional<double> a_deg;
+  std::optional<double> resolution_mm;
+  std::optional<std::vector<std::string>> starts_from;
+  std::optional<std::vector<uint64_t>> cutter_comp;
+  std::optional<size_t> segments;
+  std::optional<std::array<double, 3>> position;
+  std::optional<std::vector<std::string>> earlier_setups_not_read;
+  std::optional<uint64_t> operation;
+  std::optional<int> tool;
+  std::optional<int> line;
+  std::optional<bool> rapid;
+  std::optional<double> feed_mm_min;
+  std::optional<std::string> operation_name;
+};
+LOBOLE_RESULT(CamSimulation, open, playing, at, distance_mm, total_mm,
+              cutting_minutes, removed_mm3, rotary, a_deg, resolution_mm,
+              starts_from, cutter_comp, segments, position,
+              earlier_setups_not_read, operation, tool, line, rapid,
+              feed_mm_min, operation_name)
+
+// --- cam_verify -----------------------------------------------------------
+
+// Material another setup of the job removes, mm^2.
+struct CamOtherCut {
+  uint64_t setup;
+  std::string name;
+  double area_mm2;
+};
+LOBOLE_RESULT(CamOtherCut, setup, name, area_mm2)
+
+// A region left standing, largest first; on a rotary setup also whether it
+// is on an end face, how far round it reaches and whether it is a ring.
+struct CamLeftoverRegion {
+  std::array<double, 2> at;
+  double area_mm2;
+  double depth_mm;
+  std::optional<bool> end_face;
+  std::optional<bool> ring;
+  std::optional<double> span_deg;
+};
+LOBOLE_RESULT(CamLeftoverRegion, at, area_mm2, depth_mm, end_face, ring,
+              span_deg)
+
+// How deep an op's cutting bit, against what its passes allow (mm).
+struct CamBite {
+  uint64_t op;
+  double max_mm;
+  double allowed_mm;
+};
+LOBOLE_RESULT(CamBite, op, max_mm, allowed_mm)
+
+struct CamFailedOp {
+  uint64_t op;
+  std::string error;
+};
+LOBOLE_RESULT(CamFailedOp, op, error)
+
+// A milled thread judged from the file's helix; the measurements only when
+// it was judged, `why` when not.
+struct CamThreadVerdict {
+  uint64_t op;
+  std::string designation;
+  std::string class_;
+  bool class_stated;
+  bool internal;
+  bool judged;
+  std::optional<std::string> why;
+  std::optional<double> pitch_mm;
+  std::optional<double> pitch_measured_mm;
+  std::optional<std::string> hand;
+  std::optional<std::string> hand_measured;
+  std::optional<std::array<double, 2>> pitch_diameter_band_mm;
+  std::optional<double> pitch_diameter_mm;
+  std::optional<bool> in_band;
+  std::optional<int> passes;
+  std::optional<std::array<double, 2>> span_mm;
+  std::optional<std::array<double, 2>> full_thread_mm;
+  std::optional<double> short_mm;
+  std::optional<bool> floor_limited;
+  std::optional<double> bore_standing_mm;
+  std::optional<double> neck_clearance_mm;
+  std::optional<bool> ok;
+  std::optional<bool> good;
+};
+LOBOLE_RESULT(CamThreadVerdict, op, designation, class_, class_stated, internal,
+              judged, why, pitch_mm, pitch_measured_mm, hand, hand_measured,
+              pitch_diameter_band_mm, pitch_diameter_mm, in_band, passes,
+              span_mm, full_thread_mm, short_mm, floor_limited,
+              bore_standing_mm, neck_clearance_mm, ok, good)
+
+// A toleranced wall (kind size) or distance from a reference face (kind
+// distance) against its band, mm.
+struct CamFitVerdict {
+  std::vector<uint64_t> ops;
+  std::string kind;
+  bool internal;
+  std::string class_;
+  std::array<double, 2> centre;
+  double nominal_mm;
+  std::array<double, 2> band_mm;
+  double aim_mm;
+  bool judged;
+  std::optional<double> cut_mm;
+  std::optional<bool> in_band;
+  std::optional<bool> scrap;
+  std::optional<std::string> why;
+  std::optional<double> reference_z;
+};
+LOBOLE_RESULT(CamFitVerdict, ops, kind, internal, class_, centre, nominal_mm,
+              band_mm, aim_mm, judged, cut_mm, in_band, scrap, why, reference_z)
+
+// A piece through cuts part from everything holding it (mm^2).
+struct CamCutFree {
+  std::array<double, 2> at;
+  double area_mm2;
+  bool part;
+};
+LOBOLE_RESULT(CamCutFree, at, area_mm2, part)
+
+// A face by its feature and stable name.
+struct CamFaceRef {
+  uint64_t feature_id;
+  std::string element;
+};
+LOBOLE_RESULT(CamFaceRef, feature_id, element)
+
+// A hole or thread of the job's parts nothing in the job cuts.
+struct CamUncut {
+  std::string kind;
+  uint64_t job_part;
+  uint64_t feature_id;
+  std::string feature;
+  CamFaceRef face;
+  std::string what;
+  std::array<double, 3> at;
+};
+LOBOLE_RESULT(CamUncut, kind, job_part, feature_id, feature, face, what, at)
+
+// cam_verify: the posted file simulated against the model.
+struct CamVerify {
+  std::vector<CamOtherCut> leftover_other_setups;
+  std::vector<std::string> other_setups_not_checked;
+  double max_gouge_mm;
+  double max_leftover_mm;
+  double below_stock_mm;
+  std::array<double, 2> below_stock_at;
+  std::array<double, 2> gouge_at;
+  std::array<double, 2> leftover_at;
+  double leftover_area_mm2;
+  int leftover_regions;
+  std::vector<CamLeftoverRegion> leftover_biggest;
+  int rapids_through_stock;
+  double worst_rapid_depth_mm;
+  std::array<double, 2> worst_rapid_at;
+  int worst_rapid_line;
+  bool rotary;
+  int file_errors;
+  std::string first_file_error;
+  int file_warnings;
+  std::string first_file_warning;
+  std::vector<uint64_t> cutter_comp;
+  int over_bites;
+  double worst_bite_mm;
+  double worst_bite_allowed_mm;
+  std::array<double, 2> worst_bite_at;
+  int worst_bite_line;
+  uint64_t worst_bite_op;
+  std::vector<CamBite> bite_by_op;
+  int holding_collisions;
+  double worst_holding_depth_mm;
+  double worst_holding_x;
+  int worst_holding_line;
+  std::string worst_holding;
+  std::vector<std::string> holding_defaults;
+  int shank_collisions;
+  double worst_shank_depth_mm;
+  std::array<double, 2> worst_shank_at;
+  int worst_shank_line;
+  int holder_collisions;
+  double worst_holder_depth_mm;
+  std::array<double, 2> worst_holder_at;
+  int worst_holder_line;
+  int fixture_collisions;
+  int fixtures_checked;
+  double worst_fixture_depth_mm;
+  std::array<double, 2> worst_fixture_at;
+  int worst_fixture_line;
+  std::string worst_fixture;
+  std::string worst_fixture_by;
+  std::vector<std::string> not_checked;
+  int outside_travel;
+  std::string outside_travel_axis;
+  double outside_travel_overshoot_mm;
+  int first_outside_line;
+  double z_span_over_mm;
+  int z_deepest_line;
+  int z_highest_line;
+  int first_bad_line;
+  double resolution_mm;
+  size_t cells;
+  std::vector<CamFailedOp> failed_ops;
+  std::vector<std::string> says;
+  int tabs;
+  int reliefs;
+  int grooves;
+  double groove_shallow_mm;
+  int narrow_grooves;
+  bool ok;
+  bool complete;
+  bool cuts_nothing;
+  std::optional<std::vector<CamThreadVerdict>> threads;
+  std::vector<CamFitVerdict> fits;
+  std::vector<CamCutFree> cut_free;
+  double offcut_area_mm2;
+  std::vector<CamUncut> uncut;
+  std::optional<double> leftover_p95_mm;
+  std::optional<double> leftover_surface_max_mm;
+  std::optional<std::array<double, 2>> leftover_surface_at;
+  std::optional<double> leftover_surface_p99_mm;
+  std::optional<double> leftover_end_face_area_mm2;
+  Receipt receipt;
+};
+// clang-format off
+LOBOLE_RESULT(CamVerify, leftover_other_setups, other_setups_not_checked,
+              max_gouge_mm, max_leftover_mm, below_stock_mm, below_stock_at,
+              gouge_at, leftover_at, leftover_area_mm2, leftover_regions,
+              leftover_biggest, rapids_through_stock, worst_rapid_depth_mm,
+              worst_rapid_at, worst_rapid_line, rotary, file_errors,
+              first_file_error, file_warnings, first_file_warning, cutter_comp,
+              over_bites, worst_bite_mm, worst_bite_allowed_mm, worst_bite_at,
+              worst_bite_line, worst_bite_op, bite_by_op, holding_collisions,
+              worst_holding_depth_mm, worst_holding_x, worst_holding_line,
+              worst_holding, holding_defaults, shank_collisions,
+              worst_shank_depth_mm, worst_shank_at, worst_shank_line,
+              holder_collisions, worst_holder_depth_mm, worst_holder_at,
+              worst_holder_line, fixture_collisions, fixtures_checked,
+              worst_fixture_depth_mm, worst_fixture_at, worst_fixture_line,
+              worst_fixture, worst_fixture_by, not_checked, outside_travel,
+              outside_travel_axis, outside_travel_overshoot_mm,
+              first_outside_line, z_span_over_mm, z_deepest_line,
+              z_highest_line, first_bad_line, resolution_mm, cells, failed_ops,
+              says, tabs, reliefs, grooves, groove_shallow_mm, narrow_grooves,
+              ok, complete, cuts_nothing, threads, fits, cut_free,
+              offcut_area_mm2, uncut, leftover_p95_mm, leftover_surface_max_mm,
+              leftover_surface_at, leftover_surface_p99_mm,
+              leftover_end_face_area_mm2, receipt)
+// clang-format on
 
 } // namespace remote
