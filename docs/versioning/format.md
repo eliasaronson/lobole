@@ -411,6 +411,7 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
+| vNEXT | A `Frame` of kind `through` {`origin`, `toward`, `beside`?, each a point, with `origin_expr`, `toward_expr`, `beside_expr` for a typed one}: Z from origin toward, X to beside's side; and a datum's point -- a `Curve3D`'s `points`, a `DatumAxis`'s two, a `DatumPlane`'s three, a through Frame's -- may be `{frame: id}` in place of `[x, y, z]`, that Frame's origin ([datums on datums](../modeling/README.md#datums-on-datums)). A frame name in place of the id, frame 0, another key beside `frame`, an expression text on a point on a frame, a through Frame without `origin` or `toward` or with another kind's keys are refused; an older build refuses the kind and the point. Golden `vNEXT-frame-through` |
 
 ## Paths in a project
 

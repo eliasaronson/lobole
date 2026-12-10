@@ -495,6 +495,28 @@ World FramePlacement(const Document& doc, const FrameFeature& fr, int depth) {
       w.exprDriven = w.exprDriven || !e.empty();
     return w;
   }
+  if (fr.kind == FrameKind::Through) {
+    // Wherever its points are: typed ones, or Frames placed in the world.
+    w.world = true;
+    std::vector<const DatumPoint*> points = {&fr.throughOrigin, &fr.toward};
+    if (fr.beside)
+      points.push_back(&*fr.beside);
+    for (const DatumPoint* p : points) {
+      if (p->frameId == 0) {
+        w.exprDriven = w.exprDriven || AnyBound(p->expr);
+        continue;
+      }
+      const auto* on =
+          dynamic_cast<const FrameFeature*>(doc.FindFeatureById(p->frameId));
+      if (on == nullptr || depth >= 32)
+        return World{};
+      const World pw = FramePlacement(doc, *on, depth + 1);
+      if (!pw.world)
+        return World{};
+      w.exprDriven = w.exprDriven || pw.exprDriven;
+    }
+    return w;
+  }
   // Offset: wherever its parent is, moved by its own numbers.
   const auto* parent =
       dynamic_cast<const FrameFeature*>(doc.FindFeatureById(fr.parentId));

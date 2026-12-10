@@ -973,6 +973,29 @@ void AssertMatchesExpect(const Document& doc, const nlohmann::json& expect,
       }
     CHECK(got == expect.at("frame_routes"));
   }
+  // vNEXT: datums on datums (docs/modeling/README.md#datums-on-datums). A
+  // through Frame resolves where its points put it, and a point read as
+  // something else -- the frame id lost, a stale coordinate kept -- moves
+  // the frame; the golden states each frame's origin and axes.
+  if (expect.contains("frames")) {
+    for (const auto& [name, want] : expect.at("frames").items()) {
+      INFO("frame " << name);
+      const FrameFeature* fr = nullptr;
+      for (const auto& f : doc.GetFeatures())
+        if (f->GetName() == name)
+          fr = dynamic_cast<const FrameFeature*>(f.get());
+      REQUIRE(fr != nullptr);
+      CHECK(fr->GetError().empty());
+      const auto near = [](const glm::dvec3& got, const nlohmann::json& w) {
+        for (int k = 0; k < 3; k++)
+          CHECK_THAT(got[k],
+                     Catch::Matchers::WithinAbs(w.at(k).get<double>(), 1e-9));
+      };
+      near(fr->Origin(), want.at("origin"));
+      near(fr->ZAxis(), want.at("z"));
+      near(fr->XAxis(), want.at("x"));
+    }
+  }
   // v160: the project's requirements a lone part carries, read back as
   // the requirements they are (docs/requirements/README.md#saved-form).
   {

@@ -4,6 +4,7 @@
 #include "core/features/DatumAxisFeature.h"
 
 #include "common/Logger.h"
+#include "core/features/FrameFeature.h"
 
 #include <glm/geometric.hpp>
 
@@ -32,11 +33,24 @@ bool DatumAxisFeature::Execute(RegenContext& ctx) {
     m_dir = glm::dvec3(0.0, 0.0, 1.0);
     return true;
   case DatumAxisKind::TwoPoints: {
-    const glm::dvec3 d = p1 - p0;
-    if (glm::dot(d, d) < 1e-12) {
-      SetError("the two points are coincident");
+    glm::dvec3* p[2] = {&p0, &p1};
+    for (size_t i = 0; i < 2; i++) {
+      std::string why;
+      if (pFrame[i] != 0 && !frame::PointOnFrame(ctx, pFrame[i], *p[i], why)) {
+        SetError("point " + std::to_string(i + 1) + ": " + why);
+        return false;
+      }
+    }
+    if (std::string why = frame::WhyDegenerate(
+            {p0, p1},
+            {frame::PointLabel("point 1", pFrame[0], p0, nullptr, &ctx),
+             frame::PointLabel("point 2", pFrame[1], p1, nullptr, &ctx)},
+            false);
+        !why.empty()) {
+      SetError(why);
       return false;
     }
+    const glm::dvec3 d = p1 - p0;
     m_origin = p0;
     m_dir = glm::normalize(d);
     return true;
@@ -83,4 +97,24 @@ bool DatumAxisFeature::Execute(RegenContext& ctx) {
   }
   }
   return false;
+}
+
+std::string DatumAxisFeature::WhyRefusedOn(const std::vector<Body>& input,
+                                           const Document& doc) const {
+  (void)input;
+  if (kind != DatumAxisKind::TwoPoints)
+    return {};
+  const auto copy = frame::EvaluatedCopy(*this, doc);
+  const auto& self = static_cast<const DatumAxisFeature&>(*copy);
+  glm::dvec3 p[2] = {self.p0, self.p1};
+  std::vector<std::string> labels;
+  for (size_t i = 0; i < 2; i++) {
+    std::string why;
+    if (pFrame[i] != 0 &&
+        !frame::PointOnFrame(doc, *this, pFrame[i], p[i], why))
+      return "point " + std::to_string(i + 1) + ": " + why;
+    labels.push_back(frame::PointLabel("point " + std::to_string(i + 1),
+                                       pFrame[i], p[i], &doc));
+  }
+  return frame::WhyDegenerate({p[0], p[1]}, labels, false);
 }

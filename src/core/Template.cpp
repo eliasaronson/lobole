@@ -45,12 +45,13 @@ bool EndsWith(const std::string& s, const std::string& tail) {
 // The keys whose integer value is the id of another feature of the same
 // history, and the keys holding a list of them. A key this list misses is
 // caught where it matters: FromFeatures expands what it saved and compares
-// the references (VisitFeatureRefs) with the originals'.
+// the references (VisitFeatureRefs) with the originals'. `frame`: a datum's
+// point on a Frame, a cope's or a hole pattern's frame.
 const std::set<std::string> kIdKeys = {
-    "feature_id", "sketch_id",     "path_id",   "parent_id",
-    "guide_id",   "unfold_id",     "tool_id",   "target_id",
-    "source_id",  "profile_id",    "plane_ref", "datum_id",
-    "member_id",  "datum_axis_id", "body_id",   "source_sketch_id"};
+    "feature_id",       "sketch_id", "path_id",   "parent_id",     "guide_id",
+    "unfold_id",        "tool_id",   "target_id", "source_id",     "profile_id",
+    "plane_ref",        "datum_id",  "member_id", "datum_axis_id", "body_id",
+    "source_sketch_id", "frame"};
 const std::set<std::string> kIdListKeys = {"sketch_ids", "against", "mitre",
                                            "bends"};
 

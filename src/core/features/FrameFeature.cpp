@@ -3,6 +3,7 @@
 
 #include "core/features/FrameFeature.h"
 
+#include "core/Document.h"
 #include "core/FrameMath.h"
 #include "core/Measure.h"
 
@@ -29,7 +30,158 @@ std::string BodyProducers(const std::vector<Body>& bodies) {
   return s.empty() ? "none" : s;
 }
 
+// "12 (hp_a), 14 (hp_b)": the Frames among `features[0, end)`, for a
+// refusal that names what a point could stand on.
+std::string FramesAmong(const std::vector<std::unique_ptr<Feature>>& features,
+                        size_t end) {
+  std::string s;
+  for (size_t i = 0; i < end && i < features.size(); i++)
+    if (dynamic_cast<const FrameFeature*>(features[i].get()) != nullptr &&
+        !features[i]->IsSuppressed()) {
+      if (!s.empty())
+        s += ", ";
+      s += std::to_string(features[i]->GetId()) + " (" +
+           features[i]->GetName() + ")";
+    }
+  return s.empty() ? std::string("none") : s;
+}
+
+std::string Coords(const glm::dvec3& p) {
+  const auto num = [](double v) {
+    std::string t = std::to_string(std::round(v * 1e4) / 1e4);
+    t.erase(t.find_last_not_of('0') + 1);
+    if (!t.empty() && t.back() == '.')
+      t.pop_back();
+    return t == "-0" ? std::string("0") : t;
+  };
+  return "(" + num(p.x) + ", " + num(p.y) + ", " + num(p.z) + ")";
+}
+
 } // namespace
+
+bool frame::PointOnFrame(const RegenContext& ctx, uint64_t frameId,
+                         glm::dvec3& out, std::string& why) {
+  const Feature* f = ctx.FindById(frameId);
+  const auto* fr = dynamic_cast<const FrameFeature*>(f);
+  if (fr == nullptr) {
+    why = "frame " + std::to_string(frameId) + " is " +
+          (f != nullptr ? "a " + f->TypeName() + " ('" + f->GetName() + "')"
+                        : std::string("not an earlier Frame of this part")) +
+          "; a point stands on an earlier Frame: " +
+          FramesAmong(ctx.features, ctx.currentIndex);
+    return false;
+  }
+  if (!fr->GetError().empty()) {
+    why = "frame '" + fr->GetName() + "' did not resolve: " + fr->GetError();
+    return false;
+  }
+  out = fr->Origin();
+  return true;
+}
+
+bool frame::PointOnFrame(const Document& doc, const Feature& self,
+                         uint64_t frameId, glm::dvec3& out, std::string& why) {
+  const auto& features = doc.GetFeatures();
+  size_t end = features.size();
+  if (self.GetId() != 0)
+    for (size_t i = 0; i < features.size(); i++)
+      if (features[i]->GetId() == self.GetId()) {
+        end = i;
+        break;
+      }
+  size_t at = 0;
+  const Feature* f = doc.FindFeatureById(frameId, &at);
+  const auto* fr = dynamic_cast<const FrameFeature*>(f);
+  if (fr == nullptr || at >= end || fr->IsSuppressed()) {
+    std::string what;
+    if (f == nullptr)
+      what = "frame " + std::to_string(frameId) + " is no feature of this part";
+    else if (fr == nullptr)
+      what = "feature " + std::to_string(frameId) + " ('" + f->GetName() +
+             "') is a " + f->TypeName() + ", not a Frame";
+    else if (fr->IsSuppressed())
+      what = "frame '" + fr->GetName() + "' is suppressed";
+    else
+      what = "frame '" + fr->GetName() + "' comes after this feature";
+    why = what +
+          "; a point stands on an earlier Frame: " + FramesAmong(features, end);
+    return false;
+  }
+  if (!fr->GetError().empty()) {
+    why = "frame '" + fr->GetName() + "' did not resolve: " + fr->GetError();
+    return false;
+  }
+  out = fr->Origin();
+  return true;
+}
+
+std::unique_ptr<Feature> frame::EvaluatedCopy(const Feature& f,
+                                              const Document& doc) {
+  std::unique_ptr<Feature> copy = f.Clone();
+  copy->VisitExprs([&](const ExprSlot& slot) {
+    (void)EvaluateSlot(slot, doc.Symbols()); // a failure is Execute's to say
+  });
+  return copy;
+}
+
+std::string frame::PointLabel(const std::string& role, uint64_t frameId,
+                              const glm::dvec3& at, const Document* doc,
+                              const RegenContext* ctx) {
+  if (frameId == 0)
+    return role + " " + Coords(at);
+  const Feature* f = ctx != nullptr   ? ctx->FindById(frameId)
+                     : doc != nullptr ? doc->FindFeatureById(frameId)
+                                      : nullptr;
+  return role + " (frame " +
+         (f != nullptr ? "'" + f->GetName() + "'" : std::to_string(frameId)) +
+         " at " + Coords(at) + ")";
+}
+
+std::string frame::WhyDegenerate(const std::vector<glm::dvec3>& points,
+                                 const std::vector<std::string>& labels,
+                                 bool collinear) {
+  constexpr double kTol = 1e-6; // mm
+  for (size_t i = 0; i < points.size(); i++)
+    for (size_t k = i + 1; k < points.size(); k++)
+      if (glm::length(points[k] - points[i]) < kTol)
+        return labels[i] + " and " + labels[k] + " coincide";
+  if (collinear && points.size() == 3) {
+    // The third point's distance from the line through the first two.
+    const glm::dvec3 d = glm::normalize(points[1] - points[0]);
+    if (glm::length(glm::cross(d, points[2] - points[0])) < kTol)
+      return labels[0] + ", " + labels[1] + " and " + labels[2] +
+             " are on one line";
+  }
+  return {};
+}
+
+std::string FrameFeature::WhyRefusedOn(const std::vector<Body>& input,
+                                       const Document& doc) const {
+  (void)input;
+  if (kind != FrameKind::Through)
+    return {};
+  const auto copy = frame::EvaluatedCopy(*this, doc);
+  const auto& self = static_cast<const FrameFeature&>(*copy);
+  std::vector<glm::dvec3> pts;
+  std::vector<std::string> labels;
+  const auto add = [&](const char* role, const DatumPoint& p) -> std::string {
+    glm::dvec3 at = p.at;
+    std::string why;
+    if (p.frameId != 0 && !frame::PointOnFrame(doc, *this, p.frameId, at, why))
+      return std::string(role) + ": " + why;
+    pts.push_back(at);
+    labels.push_back(frame::PointLabel(role, p.frameId, at, &doc));
+    return {};
+  };
+  if (std::string why = add("origin", self.throughOrigin); !why.empty())
+    return why;
+  if (std::string why = add("toward", self.toward); !why.empty())
+    return why;
+  if (self.beside)
+    if (std::string why = add("beside", *self.beside); !why.empty())
+      return why;
+  return frame::WhyDegenerate(pts, labels, /*collinear=*/true);
+}
 
 FrameFeature::FrameFeature(const std::string& name, FrameKind kind)
     : kind(kind) {
@@ -224,6 +376,35 @@ bool FrameFeature::Execute(RegenContext& ctx) {
     // down a chain of offsets.
     m_frame =
         frame::Build(glm::dvec3(m[3]), glm::dvec3(m[0]), glm::dvec3(m[2]));
+    return true;
+  }
+  case FrameKind::Through: {
+    // Each point from its Frame, written back so get_state and the editor
+    // show where it resolved; then the same checks as a refusal.
+    std::vector<glm::dvec3> pts;
+    std::vector<std::string> labels;
+    const auto resolve = [&](const char* role, DatumPoint& p) {
+      std::string why;
+      if (p.frameId != 0 && !frame::PointOnFrame(ctx, p.frameId, p.at, why)) {
+        SetError(std::string(role) + ": " + why);
+        return false;
+      }
+      pts.push_back(p.at);
+      labels.push_back(frame::PointLabel(role, p.frameId, p.at, nullptr, &ctx));
+      return true;
+    };
+    if (!resolve("origin", throughOrigin) || !resolve("toward", toward) ||
+        (beside && !resolve("beside", *beside)))
+      return false;
+    if (std::string why = frame::WhyDegenerate(pts, labels, true);
+        !why.empty()) {
+      SetError(why);
+      return false;
+    }
+    const glm::dvec3 z = toward.at - throughOrigin.at;
+    const glm::dvec3 x =
+        beside ? beside->at - throughOrigin.at : glm::dvec3(0.0);
+    m_frame = frame::Build(throughOrigin.at, x, z);
     return true;
   }
   }

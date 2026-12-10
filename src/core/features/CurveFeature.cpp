@@ -2,10 +2,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 #include "core/features/CurveFeature.h"
+
 #include "core/BentPath.h"
 #include "core/HelicalSweep.h"
 #include "core/ModelSpace.h"
 #include "core/RouteHermite.h"
+#include "core/features/FrameFeature.h"
 
 #include "common/Logger.h"
 #include "core/Angles.h"
@@ -324,8 +326,9 @@ void CurveFeature::VisitExprs(const ExprVisitor& visit) {
   // FitSpline, ControlPoly, BentPath, Hermite: their points.
   pointsExpr.resize(points.size());
   for (size_t i = 0; i < points.size(); i++)
-    VisitVec3Exprs(visit, points[i], pointsExpr[i], ExprQuantity::Length,
-                   "points/" + std::to_string(i));
+    if (PointFrame(i) == 0) // a point on a Frame has no numbers of its own
+      VisitVec3Exprs(visit, points[i], pointsExpr[i], ExprQuantity::Length,
+                     "points/" + std::to_string(i));
   if (kind == Curve3DKind::ControlPoly)
     visit({degree, "degree"});
   if (kind == Curve3DKind::BentPath)
@@ -342,6 +345,12 @@ glm::dvec3 HelixReference(const glm::dvec3& axis) {
 }
 
 std::string CurveFeature::WhyIncomplete() const {
+  // Where a Frame puts a point is known only against the document: checked
+  // there (WhyRefusedOn) and by Execute.
+  if (kind != Curve3DKind::Helix &&
+      std::any_of(pointFrames.begin(), pointFrames.end(),
+                  [](uint64_t id) { return id != 0; }))
+    return {};
   if (kind == Curve3DKind::Hermite) {
     double length = 0.0;
     std::string why;
@@ -359,12 +368,49 @@ std::string CurveFeature::WhyIncomplete() const {
   return {};
 }
 
+std::string CurveFeature::WhyRefusedOn(const std::vector<Body>& input,
+                                       const Document& doc) const {
+  (void)input;
+  if (kind == Curve3DKind::Helix || pointFrames.empty())
+    return {};
+  if (pointFrames.size() != points.size())
+    return "one frame entry per point (" + std::to_string(points.size()) +
+           "), not " + std::to_string(pointFrames.size());
+  const auto copy = frame::EvaluatedCopy(*this, doc);
+  CurveFeature resolved(static_cast<const CurveFeature&>(*copy));
+  for (size_t i = 0; i < points.size(); i++) {
+    std::string why;
+    if (pointFrames[i] != 0 && !frame::PointOnFrame(doc, *this, pointFrames[i],
+                                                    resolved.points[i], why))
+      return "point " + std::to_string(i) + ": " + why;
+  }
+  resolved.pointFrames.clear();
+  return resolved.WhyIncomplete();
+}
+
 bool CurveFeature::Execute(RegenContext& ctx) {
-  (void)ctx;
   m_polyline.clear();
   m_edgeShape = CADShape();
   m_bends.clear();
   m_length = 0.0;
+
+  // A point on a Frame is that Frame's origin, written into `points` so
+  // everything that reads them (the polyline, the bends, get_state) sees it.
+  if (kind != Curve3DKind::Helix && !pointFrames.empty()) {
+    if (pointFrames.size() != points.size()) {
+      SetError("one frame entry per point (" + std::to_string(points.size()) +
+               "), not " + std::to_string(pointFrames.size()));
+      return false;
+    }
+    for (size_t i = 0; i < points.size(); i++) {
+      std::string why;
+      if (pointFrames[i] != 0 &&
+          !frame::PointOnFrame(ctx, pointFrames[i], points[i], why)) {
+        SetError("point " + std::to_string(i) + ": " + why);
+        return false;
+      }
+    }
+  }
 
   // Outside the model space (core/ModelSpace.h) a curve is refused by name,
   // as a sketch is: a point at 2^53 mm made a sweep along it take seconds.

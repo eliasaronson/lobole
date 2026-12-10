@@ -189,6 +189,7 @@ add_executable(designer_tests
     test_design_sweep.cpp
     test_variables.cpp
     test_datum.cpp
+    test_datum_points.cpp
     test_primitives.cpp
     test_frame.cpp
     test_meshcollide.cpp

@@ -986,6 +986,8 @@ const char* FrameKindToString(FrameKind kind) {
     return "from_element";
   case FrameKind::Offset:
     return "offset";
+  case FrameKind::Through:
+    return "through";
   }
   return "explicit";
 }
@@ -997,9 +999,60 @@ FrameKind FrameKindFromString(const std::string& s) {
     return FrameKind::FromElement;
   if (s == "offset")
     return FrameKind::Offset;
+  if (s == "through") // vNEXT
+    return FrameKind::Through;
   throw std::runtime_error("unknown Frame kind '" + s +
                            "' (expected one of: explicit, from_element, "
-                           "offset)");
+                           "offset, through)");
+}
+
+// A datum's point (vNEXT; docs/modeling/README.md#datums-on-datums):
+// [x, y, z], or {frame: id}, a Frame of the part whose origin it is.
+json DatumPointJson(uint64_t frameId, const glm::dvec3& at) {
+  if (frameId != 0)
+    return {{"frame", frameId}};
+  return Vec3ToJson(at);
+}
+
+void ReadDatumPoint(const json& j, const std::string& what, uint64_t& frameId,
+                    glm::dvec3& at) {
+  frameId = 0;
+  if (!j.is_object()) {
+    at = Vec3FromJson(j);
+    return;
+  }
+  readctx::RefuseUnknownKeys(j, {"frame"}, what);
+  if (!j.contains("frame"))
+    throw std::runtime_error(what + " is [x, y, z] or {frame: id}, not " +
+                             j.dump());
+  if (j.at("frame").is_string())
+    throw std::runtime_error(what + " frame '" +
+                             j.at("frame").get<std::string>() +
+                             "' is a name; a document stores the frame's id");
+  frameId = IdField(j, "frame", true);
+  if (frameId == 0)
+    throw std::runtime_error(what + " frame 0 is no frame");
+}
+
+// The expression texts of points some of which stand on a Frame: those have
+// none, so a text there is refused rather than dropped by the next save.
+void RefuseFramePointExprs(const std::vector<uint64_t>& frames,
+                           const std::vector<Vec3Exprs>& texts,
+                           const std::string& what) {
+  for (size_t i = 0; i < frames.size() && i < texts.size(); i++)
+    if (frames[i] != 0 && AnyBound(texts[i]))
+      throw std::runtime_error(what + " " + std::to_string(i) +
+                               " stands on a frame and takes no expression "
+                               "(\"\" for each coordinate)");
+}
+
+// Texts as written: none for a point on a Frame.
+std::vector<Vec3Exprs> TextsOffFrames(std::vector<Vec3Exprs> texts,
+                                      const std::vector<uint64_t>& frames) {
+  for (size_t i = 0; i < frames.size() && i < texts.size(); i++)
+    if (frames[i] != 0)
+      texts[i] = {};
+  return texts;
 }
 
 const char* DatumAxisKindToString(DatumAxisKind kind) {
@@ -1713,9 +1766,13 @@ json FeatureToJson(const Feature& feature) {
       WriteExprText(j, "angle", dp->angleDeg.expr);
       break;
     case DatumPlaneKind::ThroughPoints:
-      j["points"] = {Vec3ToJson(dp->p0), Vec3ToJson(dp->p1),
-                     Vec3ToJson(dp->p2)};
-      WritePointExprs(j, "points", {dp->pExpr[0], dp->pExpr[1], dp->pExpr[2]});
+      j["points"] = {DatumPointJson(dp->pFrame[0], dp->p0),
+                     DatumPointJson(dp->pFrame[1], dp->p1),
+                     DatumPointJson(dp->pFrame[2], dp->p2)};
+      WritePointExprs(
+          j, "points",
+          TextsOffFrames({dp->pExpr[0], dp->pExpr[1], dp->pExpr[2]},
+                         {dp->pFrame[0], dp->pFrame[1], dp->pFrame[2]}));
       break;
     case DatumPlaneKind::FromFit:
       j["fit"] = FitRefToJson(dp->fit);
@@ -1737,8 +1794,11 @@ json FeatureToJson(const Feature& feature) {
     j["kind"] = DatumAxisKindToString(da->kind);
     switch (da->kind) {
     case DatumAxisKind::TwoPoints:
-      j["points"] = {Vec3ToJson(da->p0), Vec3ToJson(da->p1)};
-      WritePointExprs(j, "points", {da->pExpr[0], da->pExpr[1]});
+      j["points"] = {DatumPointJson(da->pFrame[0], da->p0),
+                     DatumPointJson(da->pFrame[1], da->p1)};
+      WritePointExprs(j, "points",
+                      TextsOffFrames({da->pExpr[0], da->pExpr[1]},
+                                     {da->pFrame[0], da->pFrame[1]}));
       break;
     case DatumAxisKind::SketchLine:
       j["sketch_id"] = da->sketchId;
@@ -1789,6 +1849,18 @@ json FeatureToJson(const Feature& feature) {
                               fr->rotationExpr[2]};
       break;
     }
+    case FrameKind::Through: { // vNEXT
+      const auto point = [&](const char* key, const DatumPoint& p) {
+        j[key] = DatumPointJson(p.frameId, p.at);
+        if (p.frameId == 0)
+          WriteVec3Exprs(j, key, p.expr);
+      };
+      point("origin", fr->throughOrigin);
+      point("toward", fr->toward);
+      if (fr->beside)
+        point("beside", *fr->beside);
+      break;
+    }
     }
     if (fr->route) { // v260: what a route passing through it reads
       json rb = json::object();
@@ -1806,10 +1878,11 @@ json FeatureToJson(const Feature& feature) {
     case Curve3DKind::ControlPoly:
     case Curve3DKind::BentPath: {
       json pts = json::array();
-      for (const glm::dvec3& p : cv->points)
-        pts.push_back(Vec3ToJson(p));
+      for (size_t i = 0; i < cv->points.size(); i++)
+        pts.push_back(DatumPointJson(cv->PointFrame(i), cv->points[i]));
       j["points"] = std::move(pts);
-      WritePointExprs(j, "points", cv->pointsExpr); // v222
+      WritePointExprs(j, "points",
+                      TextsOffFrames(cv->pointsExpr, cv->pointFrames)); // v222
       if (cv->kind == Curve3DKind::ControlPoly)
         WriteExpr(j, "degree", cv->degree);
       if (cv->kind == Curve3DKind::BentPath) {
@@ -1821,12 +1894,13 @@ json FeatureToJson(const Feature& feature) {
     }
     case Curve3DKind::Hermite: { // v261: a flexible route's centreline
       json pts = json::array(), tans = json::array();
-      for (const glm::dvec3& p : cv->points)
-        pts.push_back(Vec3ToJson(p));
+      for (size_t i = 0; i < cv->points.size(); i++)
+        pts.push_back(DatumPointJson(cv->PointFrame(i), cv->points[i]));
       for (const glm::dvec3& t : cv->tangents)
         tans.push_back(Vec3ToJson(t));
       j["points"] = std::move(pts);
-      WritePointExprs(j, "points", cv->pointsExpr);
+      WritePointExprs(j, "points",
+                      TextsOffFrames(cv->pointsExpr, cv->pointFrames));
       j["tangents"] = std::move(tans);
       break;
     }
@@ -2774,7 +2848,11 @@ static constexpr FeatureTypeInfo kFeatureTypes[] = {
      "base_plane: xy|xz|yz or parent_id; offset: offset (+_expr), flip?; "
      "angled: axis {kind: x|y|z|sketch_line|datum_axis|custom}, the same as "
      "Revolve's, angle_deg (+_expr); through_points: points [[x,y,z] x3] "
-     "(mm); from_fit: fit {body_id (the feature whose body it fits), "
+     "(mm), each point [x,y,z] or {frame: <id of an earlier Frame of the "
+     "part, or its name>} -- that Frame's origin, followed as it moves "
+     "(docs/modeling/README.md#datums-on-datums); collinear or coincident "
+     "points are refused naming them; from_fit: fit {body_id (the feature "
+     "whose body it fits), "
      "point_mm [x,y,z] on it, kind: plane, tolerance_mm? (default the "
      "scan's own noise)} -- a plane refitted to the triangles round the "
      "point every regeneration, so it follows a re-scan "
@@ -2798,7 +2876,9 @@ static constexpr FeatureTypeInfo kFeatureTypes[] = {
      "angle_expr?:string, mode?:'new_body'|'add'|'cut', reversed?:bool, "
      "symmetric?:bool, regions?:any[]"},
     {"DatumAxis", 1,
-     "kind: two_points (points [[x,y,z] x2] mm)|sketch_line (sketch_id, "
+     "kind: two_points (points [[x,y,z] x2] mm, each [x,y,z] or {frame: "
+     "<an earlier Frame's id or name>}, its origin, followed as it moves; "
+     "coincident points are refused)|sketch_line (sketch_id, "
      "entity_id)|global_x|global_y|global_z|from_fit (fit {body_id, point_mm "
      "[x,y,z], kind: cylinder|cone|torus, tolerance_mm?}: the axis of the "
      "cylinder, cone or torus refitted round the point every regeneration "
@@ -2811,7 +2891,8 @@ static constexpr FeatureTypeInfo kFeatureTypes[] = {
      "entity_id?:int>=0, "
      "fit?:object"},
     {"Frame", 86,
-     "kind: explicit|from_element|offset — a NAMED datum frame (origin + "
+     "kind: explicit|from_element|offset|through — a NAMED datum frame "
+     "(origin + "
      "axes) that mates anchor to by name ({occurrence, frame: <id|name>}) "
      "and `frame` reports. explicit: origin [x,y,z] (+origin_expr "
      "[sx,sy,sz]), z_axis, x_axis. from_element: elements [{feature_id, "
@@ -2820,19 +2901,29 @@ static constexpr FeatureTypeInfo kFeatureTypes[] = {
      "circle (centre of the pattern, X toward the first hole); flip? "
      "negates Z. offset: parent_id (a Frame; 0 = the part origin), offset "
      "[x,y,z] (+offset_expr), rotation_deg [rx,ry,rz] (+rotation_expr), "
-     "applied as parent · T · Rx · Ry · Rz. route? {bore_mm, stub_mm?, "
+     "applied as parent · T · Rx · Ry · Rz. through: origin, toward and "
+     "beside?, each a POINT -- [x,y,z] (+<key>_expr [sx,sy,sz]) or {frame: "
+     "<an earlier Frame's id or name>}, that Frame's origin: Z aims from "
+     "origin at toward, X toward beside's side of the XZ plane (without "
+     "beside, a fixed perpendicular); it follows any of them as they move. "
+     "Coincident or collinear points are refused naming them "
+     "(docs/modeling/README.md#datums-on-datums). route? {bore_mm, stub_mm?, "
      "internal_mm?}, each with its _expr: what a route passing through it "
      "reads -- the hole the "
      "run goes through, the straight it keeps before it may bend, the "
      "length inside a connector (docs/assemblies/routing.md#route-points)",
-     "kind:'explicit'|'from_element'|'offset', origin?:number[], "
-     "origin_expr?:string[], z_axis?:number[], x_axis?:number[], "
+     "kind:'explicit'|'from_element'|'offset'|'through', "
+     "origin?:number[]|object, origin_expr?:string[], toward?:number[]|object, "
+     "toward_expr?:string[], beside?:number[]|object, beside_expr?:string[], "
+     "z_axis?:number[], x_axis?:number[], "
      "elements?:object[], parent_id?:int>=0, offset?:number[], "
      "offset_expr?:string[], rotation_deg?:number[], flip?:bool, "
      "route?:object"},
     {"Curve3D", 42,
      "kind: fit_spline|control_poly|bent_path|hermite|helix; points "
-     "[[x,y,z]...], "
+     "[[x,y,z]...], each point [x,y,z] or {frame: <an earlier Frame's id or "
+     "name>}, that Frame's origin, followed as it moves "
+     "(docs/modeling/README.md#datums-on-datums), "
      "degree?, closed?; bent_path: points are the CORNERS in order and "
      "radius (+_expr) is REQUIRED — the former the tube is bent round, to "
      "its centreline, built line-arc-line; helix: origin, axis, radius "
@@ -3256,7 +3347,8 @@ std::unique_ptr<Feature> FeatureFromJson(const json& j) {
             {"Frame",
              {"kind", "origin", "origin_expr", "z_axis", "x_axis", "elements",
               "flip", "parent_id", "offset", "offset_expr", "rotation_deg",
-              "rotation_expr", "route"}},
+              "rotation_expr", "toward", "toward_expr", "beside", "beside_expr",
+              "route"}},
             {"Curve3D",
              {"kind", "points", "points_expr", "degree", "degree_expr",
               "closed", "radius", "radius_expr", "origin", "origin_expr",
@@ -4225,10 +4317,14 @@ std::unique_ptr<Feature> FeatureFromJson(const json& j) {
       break;
     case DatumPlaneKind::ThroughPoints: {
       const json& pts = j.at("points");
-      dp->p0 = Vec3FromJson(pts.at(0));
-      dp->p1 = Vec3FromJson(pts.at(1));
-      dp->p2 = Vec3FromJson(pts.at(2));
+      RequireArrayOf(pts, 3, "three points, each [x, y, z] or {frame: id}");
+      glm::dvec3* p[3] = {&dp->p0, &dp->p1, &dp->p2};
+      for (size_t i = 0; i < 3; i++)
+        ReadDatumPoint(pts.at(i), "DatumPlane point " + std::to_string(i),
+                       dp->pFrame[i], *p[i]);
       const auto t = ReadPointExprs(j, "points", 3); // v222
+      RefuseFramePointExprs({dp->pFrame[0], dp->pFrame[1], dp->pFrame[2]}, t,
+                            "DatumPlane point");
       dp->pExpr = {t[0], t[1], t[2]};
       break;
     }
@@ -4255,9 +4351,12 @@ std::unique_ptr<Feature> FeatureFromJson(const json& j) {
     switch (da->kind) {
     case DatumAxisKind::TwoPoints: {
       const json& pts = j.at("points");
-      da->p0 = Vec3FromJson(pts.at(0));
-      da->p1 = Vec3FromJson(pts.at(1));
+      RequireArrayOf(pts, 2, "two points, each [x, y, z] or {frame: id}");
+      ReadDatumPoint(pts.at(0), "DatumAxis point 0", da->pFrame[0], da->p0);
+      ReadDatumPoint(pts.at(1), "DatumAxis point 1", da->pFrame[1], da->p1);
       const auto t = ReadPointExprs(j, "points", 2); // v222
+      RefuseFramePointExprs({da->pFrame[0], da->pFrame[1]}, t,
+                            "DatumAxis point");
       da->pExpr = {t[0], t[1]};
       break;
     }
@@ -4332,6 +4431,38 @@ std::unique_ptr<Feature> FeatureFromJson(const json& j) {
       triple("rotation_deg", fr->rotationDeg, /*required=*/false);
       exprTriple("rotation_expr", fr->rotationExpr);
       break;
+    case FrameKind::Through: { // vNEXT
+      for (const char* key :
+           {"z_axis", "x_axis", "elements", "flip", "parent_id", "offset",
+            "offset_expr", "rotation_deg", "rotation_expr"})
+        if (j.contains(key))
+          throw std::runtime_error(std::string("Frame '") + name +
+                                   "' of kind through takes no `" + key +
+                                   "`: origin, toward and beside? are its "
+                                   "points");
+      const auto point = [&](const char* key, DatumPoint& p) {
+        ReadDatumPoint(j.at(key), std::string("Frame '") + name + "' " + key,
+                       p.frameId, p.at);
+        p.expr = ReadVec3Exprs(j, key);
+        if (p.frameId != 0 && AnyBound(p.expr))
+          throw std::runtime_error(std::string("Frame '") + name + "' " + key +
+                                   " stands on a frame and takes no " + key +
+                                   "_expr");
+      };
+      for (const char* key : {"origin", "toward"})
+        if (!j.contains(key))
+          throw std::runtime_error(std::string("Frame '") + name +
+                                   "' of kind through needs " + key +
+                                   ": [x, y, z] or {frame: id}");
+      point("origin", fr->throughOrigin);
+      point("toward", fr->toward);
+      if (j.contains("beside"))
+        point("beside", fr->beside.emplace());
+      else if (j.contains("beside_expr"))
+        throw std::runtime_error(std::string("Frame '") + name +
+                                 "': beside_expr without beside");
+      break;
+    }
     }
     if (j.contains("route")) { // v260
       const json& rb = j.at("route");
@@ -4397,13 +4528,31 @@ std::unique_ptr<Feature> FeatureFromJson(const json& j) {
                                    j.at("kind").dump() + " takes no `" + key +
                                    "`");
     }
+    // Each point [x, y, z] or {frame: id} (vNEXT).
+    const auto readPoints = [&] {
+      std::vector<uint64_t> frames;
+      for (const auto& pj : j.value("points", json::array())) {
+        glm::dvec3 at(0.0);
+        uint64_t frameId = 0;
+        ReadDatumPoint(pj,
+                       "Curve3D '" + name + "' point " +
+                           std::to_string(cv->points.size()),
+                       frameId, at);
+        cv->points.push_back(at);
+        frames.push_back(frameId);
+      }
+      cv->pointsExpr = ReadPointExprs(j, "points", cv->points.size());
+      RefuseFramePointExprs(frames, cv->pointsExpr,
+                            "Curve3D '" + name + "' point");
+      if (std::any_of(frames.begin(), frames.end(),
+                      [](uint64_t id) { return id != 0; }))
+        cv->pointFrames = std::move(frames);
+    };
     switch (cv->kind) {
     case Curve3DKind::FitSpline:
     case Curve3DKind::ControlPoly:
     case Curve3DKind::BentPath:
-      for (const auto& pj : j.value("points", json::array()))
-        cv->points.push_back(Vec3FromJson(pj));
-      cv->pointsExpr = ReadPointExprs(j, "points", cv->points.size());
+      readPoints();
       cv->degree = 3;
       ReadExpr(j, "degree", cv->degree);
       cv->closed = j.value("closed", false);
@@ -4413,9 +4562,7 @@ std::unique_ptr<Feature> FeatureFromJson(const json& j) {
       }
       break;
     case Curve3DKind::Hermite: {
-      for (const auto& pj : j.value("points", json::array()))
-        cv->points.push_back(Vec3FromJson(pj));
-      cv->pointsExpr = ReadPointExprs(j, "points", cv->points.size());
+      readPoints();
       for (const auto& tj : j.value("tangents", json::array()))
         cv->tangents.push_back(Vec3FromJson(tj));
       if (cv->points.size() < 2 ||

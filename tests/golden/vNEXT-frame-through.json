@@ -1,0 +1,34 @@
+{
+  "format": "designer-document",
+  "version": 272,
+  "parameters": [
+    {"name": "lift", "expression": "5", "comment": "the front pickup's rise"}
+  ],
+  "features": [
+    {"type": "Frame", "name": "hp_front", "id": 1, "kind": "explicit",
+     "origin": [0.0, 0.0, 0.0], "origin_expr": ["", "", "lift"],
+     "z_axis": [0.0, 0.0, 1.0], "x_axis": [1.0, 0.0, 0.0]},
+    {"type": "Frame", "name": "hp_rear", "id": 2, "kind": "explicit",
+     "origin": [200.0, 0.0, 0.0],
+     "z_axis": [0.0, 0.0, 1.0], "x_axis": [1.0, 0.0, 0.0]},
+    {"type": "Frame", "name": "pivot", "id": 3, "kind": "through",
+     "origin": {"frame": 1}, "toward": {"frame": 2},
+     "beside": [0.0, 100.0, 0.0], "beside_expr": ["", "", "lift"]},
+    {"type": "DatumAxis", "name": "pivot axis", "id": 4, "kind": "two_points",
+     "points": [{"frame": 1}, {"frame": 2}]},
+    {"type": "DatumPlane", "name": "wishbone plane", "id": 5,
+     "kind": "through_points",
+     "points": [{"frame": 1}, {"frame": 2}, [100.0, 300.0, 0.0]]},
+    {"type": "Sketch", "name": "Housing", "id": 6, "plane_ref": 3,
+     "plane": {"origin": [0, 0, 0], "normal": [0, 0, 1], "uAxis": [1, 0, 0]},
+     "entities": [{"type": "circle", "id": 1, "center": [0, 0], "radius": 10}],
+     "constraints": []},
+    {"type": "Extrude", "name": "Housing", "id": 7, "sketch_id": 6,
+     "distance": 30.0, "mode": "new_body"},
+    {"type": "Curve3D", "name": "Leg", "id": 8, "kind": "bent_path",
+     "points": [{"frame": 2}, [200.0, 100.0, 0.0], [100.0, 300.0, 0.0]],
+     "radius": 30.0},
+    {"type": "Pipe", "name": "Leg", "id": 9, "path_id": 8,
+     "outer_diameter": 20.0, "wall_thickness": 2.0}
+  ]
+}

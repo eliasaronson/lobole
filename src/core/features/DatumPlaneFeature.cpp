@@ -5,6 +5,7 @@
 
 #include "common/Logger.h"
 #include "core/features/DatumAxisFeature.h"
+#include "core/features/FrameFeature.h"
 #include "core/features/SketchFeature.h"
 
 #include <glm/gtc/matrix_transform.hpp>
@@ -144,6 +145,22 @@ bool DatumPlaneFeature::Execute(RegenContext& ctx) {
     return true;
   }
   case DatumPlaneKind::ThroughPoints: {
+    glm::dvec3* p[3] = {&p0, &p1, &p2};
+    std::vector<std::string> labels;
+    for (size_t i = 0; i < 3; i++) {
+      std::string why;
+      if (pFrame[i] != 0 && !frame::PointOnFrame(ctx, pFrame[i], *p[i], why)) {
+        SetError("point " + std::to_string(i + 1) + ": " + why);
+        return false;
+      }
+      labels.push_back(frame::PointLabel("point " + std::to_string(i + 1),
+                                         pFrame[i], *p[i], nullptr, &ctx));
+    }
+    if (std::string why = frame::WhyDegenerate({p0, p1, p2}, labels, true);
+        !why.empty()) {
+      SetError(why);
+      return false;
+    }
     const glm::dvec3 n = glm::cross(p1 - p0, p2 - p0);
     if (glm::dot(n, n) < 1e-12) {
       SetError("the three points are collinear");
@@ -178,4 +195,24 @@ bool DatumPlaneFeature::Execute(RegenContext& ctx) {
   }
   }
   return false;
+}
+
+std::string DatumPlaneFeature::WhyRefusedOn(const std::vector<Body>& input,
+                                            const Document& doc) const {
+  (void)input;
+  if (kind != DatumPlaneKind::ThroughPoints)
+    return {};
+  const auto copy = frame::EvaluatedCopy(*this, doc);
+  const auto& self = static_cast<const DatumPlaneFeature&>(*copy);
+  glm::dvec3 p[3] = {self.p0, self.p1, self.p2};
+  std::vector<std::string> labels;
+  for (size_t i = 0; i < 3; i++) {
+    std::string why;
+    if (pFrame[i] != 0 &&
+        !frame::PointOnFrame(doc, *this, pFrame[i], p[i], why))
+      return "point " + std::to_string(i + 1) + ": " + why;
+    labels.push_back(frame::PointLabel("point " + std::to_string(i + 1),
+                                       pFrame[i], p[i], &doc));
+  }
+  return frame::WhyDegenerate({p[0], p[1], p[2]}, labels, true);
 }

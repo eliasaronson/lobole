@@ -47,7 +47,15 @@ public:
     visit(parentId); // the plane this one is offset/angled from
     VisitRefs(axis, visit);
     visit(fit.bodyFeatureId); // FromFit: the body's feature
+    if (kind == DatumPlaneKind::ThroughPoints) // a point on a Frame
+      for (uint64_t id : pFrame)
+        visit(id);
   }
+
+  // ThroughPoints: a point on a Frame that is not an earlier one of the
+  // part, or points that coincide or are collinear, are refused naming them.
+  [[nodiscard]] std::string WhyRefusedOn(const std::vector<Body>& input,
+                                         const Document& doc) const override;
 
   [[nodiscard]] bool IsDatum() const override { return true; }
 
@@ -58,9 +66,11 @@ public:
       VisitAxisExprs(axis, visit, "axis");
     }
     if (kind == DatumPlaneKind::ThroughPoints) {
-      VisitVec3Exprs(visit, p0, pExpr[0], ExprQuantity::Length, "points/0");
-      VisitVec3Exprs(visit, p1, pExpr[1], ExprQuantity::Length, "points/1");
-      VisitVec3Exprs(visit, p2, pExpr[2], ExprQuantity::Length, "points/2");
+      glm::dvec3* p[3] = {&p0, &p1, &p2};
+      for (size_t i = 0; i < 3; i++)
+        if (pFrame[i] == 0)
+          VisitVec3Exprs(visit, *p[i], pExpr[i], ExprQuantity::Length,
+                         "points/" + std::to_string(i));
     }
   }
 
@@ -85,6 +95,10 @@ public:
   // ThroughPoints: three non-collinear world-space points.
   glm::dvec3 p0{0.0}, p1{1.0, 0.0, 0.0}, p2{0.0, 1.0, 0.0};
   std::array<Vec3Exprs, 3> pExpr; // their texts
+  // A point that is a Frame's origin (its id; 0 = the point as typed).
+  // Execute writes the Frame's origin into it
+  // (docs/modeling/README.md#datums-on-datums).
+  std::array<uint64_t, 3> pFrame{};
 
   // FromFit: the body, the seed point and the kind (plane only).
   meshfit::FitRef fit;

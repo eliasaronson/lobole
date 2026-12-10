@@ -94,8 +94,18 @@ public:
   // (docs/tube/README.md#members-and-their-paths).
   [[nodiscard]] std::string WhyIncomplete() const override;
 
-  // Names no other feature: a 3D curve is its own points.
-  void VisitFeatureRefs(const RefVisitor&) const override {}
+  // Names the Frames its points stand on, and nothing else.
+  void VisitFeatureRefs(const RefVisitor& visit) const override {
+    if (kind != Curve3DKind::Helix)
+      for (uint64_t id : pointFrames)
+        visit(id);
+  }
+
+  // A point on a Frame that is not an earlier one of the part is refused
+  // naming the Frames there are; a bent path is checked at the points its
+  // Frames put it.
+  [[nodiscard]] std::string WhyRefusedOn(const std::vector<Body>& input,
+                                         const Document& doc) const override;
 
   [[nodiscard]] bool IsDatum() const override { return true; }
   void VisitExprs(const ExprVisitor& visit) override;
@@ -115,6 +125,13 @@ public:
   std::vector<glm::dvec3> points;
   // Each point's coordinates' texts, "" for a number; as many as the points.
   std::vector<Vec3Exprs> pointsExpr;
+  // A point that is a Frame's origin: its id, 0 for the point as typed;
+  // empty when none is, else as many as the points. Execute writes the
+  // Frame's origin into `points` (docs/modeling/README.md#datums-on-datums).
+  std::vector<uint64_t> pointFrames;
+  [[nodiscard]] uint64_t PointFrame(size_t i) const {
+    return i < pointFrames.size() ? pointFrames[i] : 0;
+  }
   ExprInt degree{3};   // ControlPoly effective degree (clamped to points-1)
   bool closed = false; // FitSpline periodic (ControlPoly ignores in v1)
   // Hermite: two per piece, its start and end tangent, scaled (mm).

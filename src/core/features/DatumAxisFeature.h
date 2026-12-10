@@ -48,14 +48,25 @@ public:
   void VisitFeatureRefs(const RefVisitor& visit) const override {
     visit(sketchId);          // SketchLine kind; 0 for the base axes
     visit(fit.bodyFeatureId); // FromFit: the body's feature
+    if (kind == DatumAxisKind::TwoPoints) { // a point on a Frame
+      visit(pFrame[0]);
+      visit(pFrame[1]);
+    }
   }
+
+  // TwoPoints: a point on a Frame that is not an earlier one of the part,
+  // or two points that coincide, is refused naming them.
+  [[nodiscard]] std::string WhyRefusedOn(const std::vector<Body>& input,
+                                         const Document& doc) const override;
 
   [[nodiscard]] bool IsDatum() const override { return true; }
 
   void VisitExprs(const ExprVisitor& visit) override {
     if (kind == DatumAxisKind::TwoPoints) {
-      VisitVec3Exprs(visit, p0, pExpr[0], ExprQuantity::Length, "points/0");
-      VisitVec3Exprs(visit, p1, pExpr[1], ExprQuantity::Length, "points/1");
+      if (pFrame[0] == 0)
+        VisitVec3Exprs(visit, p0, pExpr[0], ExprQuantity::Length, "points/0");
+      if (pFrame[1] == 0)
+        VisitVec3Exprs(visit, p1, pExpr[1], ExprQuantity::Length, "points/1");
     }
   }
 
@@ -65,6 +76,10 @@ public:
   DatumAxisKind kind = DatumAxisKind::TwoPoints;
   glm::dvec3 p0{0.0}, p1{1.0, 0.0, 0.0};    // TwoPoints (world space)
   std::array<Vec3Exprs, 2> pExpr;           // their texts
+  // TwoPoints: a point that is a Frame's origin (its id; 0 = p0/p1 as
+  // typed). Execute writes the Frame's origin into p0/p1
+  // (docs/modeling/README.md#datums-on-datums).
+  std::array<uint64_t, 2> pFrame{};
   uint64_t sketchId = 0;                    // SketchLine: sketch feature id
   uint32_t entityId = 0;                    // SketchLine: stable entity id
   // FromFit: the body, the seed point and the kind (cylinder or cone).
