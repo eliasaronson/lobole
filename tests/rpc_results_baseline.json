@@ -1,5 +1,5 @@
 {
- "string_rows": 264,
+ "string_rows": 258,
  "struct_rows": [
   "accept_candidates",
   "add_assertion",
@@ -35,7 +35,9 @@
   "compare_scan",
   "contact_report",
   "contact_status",
+  "crash_reports",
   "curve_points",
+  "debug_crash",
   "design_sweep",
   "design_sweep_result",
   "export_route_cut_list",
@@ -47,10 +49,13 @@
   "fit_retaining_ring",
   "fit_rod_end",
   "get_assembly_sequence",
+  "get_keymap",
   "get_part_source",
   "get_print_process",
   "get_print_settings",
+  "get_settings",
   "get_sheet_metal_rules",
+  "get_state",
   "get_tube_rules",
   "get_units",
   "grow_faces",
@@ -77,6 +82,7 @@
   "list_mates",
   "list_motion_studies",
   "list_occurrences",
+  "list_parts",
   "list_print_profiles",
   "list_relations",
   "list_requirements",
@@ -142,6 +148,11 @@
    "why": "keyed by the caller's swept variable names (the row grammar has no map type); each value is {below?, above?: {last_ok, failed, why}}"
   },
   {
+   "struct": "GetSettingsAnswer",
+   "field": "keys",
+   "why": "the user's keymap overrides, command id to chord, as set_keybinding stored them (the row grammar has no map type)"
+  },
+  {
    "struct": "RequirementRow",
    "field": "detail",
    "why": "evidence whose shape is the measure kind's (about 30 kinds), saved in the project and read back from older files; to type: a variant over the kinds' details"
@@ -160,6 +171,11 @@
    "struct": "SketchImportAnswer",
    "field": "not_imported",
    "why": "counts keyed by the file's own entity names: an INSERT's attribute run counts each record under its own type (ImportDxf.cpp), so any DXF entity name can appear"
+  },
+  {
+   "struct": "StateFeature",
+   "field": "more",
+   "why": "a feature's per-type parameters from DocumentIO::FeatureToJson (dozens of types), plus a gear's, cam's or snap hook's report and a fitted datum's fit; to type: a variant by feature type"
   },
   {
    "struct": "StudyFixRow",

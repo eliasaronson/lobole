@@ -68,6 +68,7 @@
 #include "remote/RpcContract.h"
 #include "remote/RpcErrors.h"
 #include "remote/RpcParams.h"
+#include "remote/results/DispatchResults.h"
 #include "ui/TemplateActions.h"
 
 #include "core/fem/Calculix.h" // FindCalculix, for ping's features
@@ -455,13 +456,7 @@ static constexpr remote::MethodDoc kServerMethods[] = {
      "on software rendering (renderer-fallback.json, the failure it "
      "recorded), else null. Read-only, and "
      "nothing is ever sent anywhere.",
-     "", remote::Deferrable,
-     "folder:string, last_startup_failure:{path:string, text:string}|null, "
-     "renderer_fallback:{path:string, text:string}|null, "
-     "reports:{autosaves:string[], build:string, "
-     "crashed:bool, mode:string, os:string, path:string, "
-     "project:string, reason:string, started:string, stem:string, "
-     "version:string}[]"},
+     "", remote::Deferrable, remote::Returns<remote::CrashReportsAnswer>()},
     {"debug_crash",
      "Crash this process on purpose, to test crash reports end to end after "
      "edits have been made (--crash-test crashes before there are any): "
@@ -479,7 +474,7 @@ static constexpr remote::MethodDoc kServerMethods[] = {
      "LOBOLE_ALLOW_DEBUG_CRASH=1 in its environment.",
      "kind:'segv'|'abort'|'exception'|'system_fault'|'system_probe'|"
      "'heap_corruption'",
-     remote::NotInBatch, "unreadable:bool"},
+     remote::NotInBatch, remote::Returns<remote::DebugCrashAnswer>()},
     {"debug_fault",
      "Fail on purpose, the ways a handler can, so the tests that judge a "
      "failure can be shown to see it (tests/hostile_params_smoke.py "
@@ -584,20 +579,7 @@ static constexpr remote::MethodDoc kServerMethods[] = {
      "regeneration fitted "
      "(fit_primitive's reply).",
      "part?:string|int", remote::NoFlags,
-     "bodies:{bbox_max:number[], bbox_min:number[], created_by:int, "
-     "material:string, name:string, volume_mm3:number, reference?:bool, "
-     "mesh?:int, mesh_body?:object, face_appearance?:object[], "
-     "appearance?:object}[], "
-     "camera:{aspect:number, distance:number, fov_deg:number, "
-     "position:number[], target:number[]}, can_redo:bool, "
-     "can_undo:bool, features:object[], pending_feature_id:int, "
-     "regen:{cached:int, executed:int, failed:object[], ok:bool, "
-     "warnings:object[], unbuilt?:object[]}, revision:{instance:int, "
-     "part_id:int, "
-     "session:string, version:int}, rollback:int, selected_feature:int, "
-     "selection:{mesh:int, face:int, normal:number[], "
-     "center:number[]}|null, selection_items:{kind:string, id?:int, "
-     "path?:int[], element?:object}[], view_rollback:int"},
+     remote::Returns<remote::GetStateAnswer>()},
     {"undo",
      "Undo one step (assembly snapshot history on an assembly tab). On a "
      "part tab the answer carries the bodies' `digest` (as add_feature's: "
@@ -704,20 +686,7 @@ static constexpr remote::MethodDoc kServerMethods[] = {
      "GPU idle enough to drop its clocks.",
      "hud, renders, reset, window", remote::NeedsRenderer},
     {"get_settings", "Read the user preferences (docs/ui/settings.md).", "",
-     remote::NoFlags,
-     "autosave_interval:number, calculix_path:string, converge_auto_s:number, "
-     "devices:string[], "
-     "git_user_email:string, git_user_name:string, gpu_device:string, "
-     "idle_throttle:bool, keys:object, lock_lights_to_model:bool, "
-     "mesh_representation:string, "
-     "nav_invert_wheel:bool, nav_orbit:string[], nav_orbit_centre:string, "
-     "nav_orbit_speed:number, "
-     "nav_pan:string[], nav_pan_speed:number, nav_preset:string, "
-     "nav_roll:string[], nav_zoom:string[], nav_zoom_speed:number, "
-     "path:string, settings_format:int, shadow_map:int, shadows:bool, "
-     "ssao:string, terminal_panel:bool, ui_font_scale:number, "
-     "window:{h:int, maximized:bool, w:int, x:int, y:int}, "
-     "zoom_to_cursor:bool"},
+     remote::NoFlags, remote::Returns<remote::GetSettingsAnswer>()},
     {"set_settings",
      "Change user preferences {key: value, ...}; persists (in safe mode, "
      "for the session only: settings.json is not written). A gpu_device "
@@ -737,12 +706,7 @@ static constexpr remote::MethodDoc kServerMethods[] = {
      "{context: \"sketch\"} narrows it. A context binding SHADOWS a global "
      "one with the same chord — that is how N is Coincident while sketching "
      "and align-to-face everywhere else.",
-     "context", remote::NoFlags,
-     "active:string, bindings:{chord:string, context:string, "
-     "custom:bool, default:string, id:string, label:string, "
-     "section:string, alt?:string, hidden?:bool}[], "
-     "conflicts:{context:string, chord:string, commands:string[]}[], "
-     "contexts:string[]"},
+     "context", remote::NoFlags, remote::Returns<remote::GetKeymapAnswer>()},
     {"set_keybinding",
      "Rebind one command: {command: \"part.fillet\", chord: \"Shift+B\"}. "
      "An empty chord unbinds it; {reset: true} restores the default. "
@@ -759,9 +723,7 @@ static constexpr remote::MethodDoc kServerMethods[] = {
      "sweep that filed 'everything list_parts returned and nothing else "
      "claimed' into a Fasteners folder put the engine and the carburettor "
      "there. Filter on `type` unless you mean all five.",
-     "", remote::NoFlags,
-     "active:int, active_id:int, parts:{id:int, index:int, name:string, "
-     "type:string, folder?:string}[], folders?:string[]"},
+     "", remote::NoFlags, remote::Returns<remote::ListPartsAnswer>()},
     {"rename_part", "Rename a part.", "new_name:string, part:string|int",
      remote::NotInBatch},
     {"menu_click", "Drive a menu item by path, e.g. \"Edit/Undo\".", "path",
@@ -1415,6 +1377,216 @@ std::unique_ptr<Parking> ParkSettingsRequest(ui::AppState& state,
   return std::make_unique<SettingsParking>(
       ApplySettingsRequest(state, params.raw()));
 }
+} // namespace remote
+
+// --- the answers of the typed rows above (results/DispatchResults.h) -------
+namespace remote {
+namespace {
+
+// A struct read back from JSON a core function built: every field of its
+// type, recursively. `lenient` skips a required key the JSON lacks (the
+// common part of an open row, filled further by the caller).
+template <class T> void ReadBack(const json& j, T& v, bool lenient = false) {
+  using result::IsArray;
+  using result::IsNullable;
+  using result::IsResult;
+  using result::IsVector;
+  if constexpr (std::is_same_v<T, bool> || std::is_arithmetic_v<T> ||
+                std::is_same_v<T, std::string>) {
+    v = j.get<T>();
+  } else if constexpr (std::is_same_v<T, FreeObject> ||
+                       std::is_same_v<T, AnyValue>) {
+    v.value = j;
+  } else if constexpr (IsNullable<T>::value) {
+    if (j.is_null()) {
+      v.reset();
+    } else {
+      typename T::value_type x{};
+      ReadBack(j, x);
+      v = std::move(x);
+    }
+  } else if constexpr (IsVector<T>::value) {
+    v.clear();
+    for (const json& e : j)
+      ReadBack(e, v.emplace_back());
+  } else if constexpr (IsArray<T>::value) {
+    for (size_t k = 0; k < v.size(); ++k)
+      ReadBack(j.at(k), v[k]);
+  } else if constexpr (IsResult<T>::value) {
+    std::apply(
+        [&](const auto&... f) {
+          (
+              [&] {
+                auto& m = v.*(f.member);
+                using M = std::decay_t<decltype(m)>;
+                const std::string key(f.name);
+                if constexpr (result::IsOptional<M>::value) {
+                  if (j.contains(key)) {
+                    typename M::value_type x{};
+                    ReadBack(j.at(key), x);
+                    m = std::move(x);
+                  } else {
+                    m.reset();
+                  }
+                } else if (!lenient || j.contains(key)) {
+                  ReadBack(j.at(key), m);
+                }
+              }(),
+              ...);
+        },
+        LoboleResultFields(&v));
+  } else {
+    static_assert(sizeof(T) == 0, "not a result type");
+  }
+}
+
+// ReadBack, then refused unless the struct says exactly what the JSON did:
+// a key the core function writes that the struct has no member for fails
+// the call that answers it rather than going missing from the wire.
+template <class T> T ReadBackExact(const json& j, const char* what) {
+  T v{};
+  ReadBack(j, v);
+  const json back = Answer(v);
+  if (back != j) {
+    std::string extra;
+    for (auto it = j.begin(); it != j.end(); ++it)
+      if (!back.contains(it.key()) || back.at(it.key()) != it.value())
+        extra += (extra.empty() ? "" : ", ") + it.key();
+    throw std::logic_error(std::string(what) +
+                           ": the answer's struct does not carry what the "
+                           "core wrote (" +
+                           extra + "): add the member");
+  }
+  return v;
+}
+
+// A state-dir file and its text, when it exists (crash_reports).
+std::optional<CrashFileText> StateFileText(const std::filesystem::path& f) {
+  std::error_code ec;
+  if (!std::filesystem::exists(f, ec))
+    return std::nullopt;
+  std::ifstream in(f, std::ios::binary);
+  return CrashFileText{f.string(),
+                       std::string((std::istreambuf_iterator<char>(in)),
+                                   std::istreambuf_iterator<char>())};
+}
+
+// A visual override, each part only when it is set.
+StateLook StateLookOf(const Appearance& look) {
+  StateLook out;
+  if (look.color)
+    out.color = Xyz(*look.color);
+  if (look.roughness)
+    out.roughness = *look.roughness;
+  if (look.metallic)
+    out.metallic = *look.metallic;
+  return out;
+}
+
+// One feature of get_state: what its serializer wrote (the keys every
+// feature has, typed; its type's own in `more`), then what get_state adds.
+StateFeature StateFeatureOf(ui::AppState& state, Document& doc, size_t i) {
+  const Feature& feature = *doc.GetFeature(i);
+  StateFeature f;
+  f.more.value = DocumentIO::FeatureToJson(feature);
+  ReadBack(f.more.value, f, /*lenient=*/true);
+  f.index = i;
+  // Regeneration errors, so remote callers see WHY a feature contributed
+  // nothing instead of silently reading stale bodies.
+  if (!feature.GetError().empty()) {
+    f.error = feature.GetError();
+    // Failure downstream of another failure — usually collateral; fix
+    // the first red feature first.
+    if (feature.ErrorAfterEarlierFailure())
+      f.after_earlier_failure = true;
+  }
+  // Not built: a heavy feature building off the frame, its build
+  // cancelled, or waiting behind one
+  // (docs/ui/long-operations.md#heavy-features).
+  if (const char* b = BuildStateName(doc.BuildStateOf(feature.GetId())))
+    f.build = b;
+  // Non-fatal advisory (e.g. a cut that intersected nothing): the feature
+  // built a valid result, but likely not the intended one.
+  if (!feature.GetWarning().empty())
+    f.warning = feature.GetWarning();
+  // Face appearances whose face is gone (v164): kept, and said.
+  if (!feature.UnresolvedFaceLooks().empty())
+    f.face_appearance_unresolved = feature.UnresolvedFaceLooks();
+  // A datum fitted to a body says what the last regeneration fitted
+  // (docs/modeling/README.md#datums-on-a-scan): fit_primitive's reply, kept
+  // by the feature as JSON -- a per-type key, in the open part.
+  if (const auto* dp = dynamic_cast<const DatumPlaneFeature*>(&feature);
+      dp != nullptr && dp->FitReport().is_object())
+    f.more.value["fitted"] = dp->FitReport();
+  if (const auto* da = dynamic_cast<const DatumAxisFeature*>(&feature);
+      da != nullptr && da->FitReport().is_object())
+    f.more.value["fitted"] = da->FitReport();
+  // A Derived copy says whether its source has moved (v84): true/false,
+  // or null when the source is not loaded — unknown is not fresh.
+  if (auto* d = dynamic_cast<const DerivedFeature*>(&feature)) {
+    std::string why;
+    const std::optional<bool> stale = ui::DerivedStale(state, *d, &doc, &why);
+    Nullable<bool> known;
+    known = stale;
+    f.stale = known;
+    if (stale == std::optional<bool>{true} && !why.empty())
+      f.stale_reason = why; // transitive: names the part behind
+    f.follow = d->follow;
+  }
+  // A template instance says whether the library has moved on from the
+  // definition it expands (true/false, or null when the library has no
+  // template by its name), and which features it expanded into
+  // (docs/modeling/templates.md#rpcs). The definition itself is in the
+  // row already; it is what the instance builds.
+  if (auto* tf = dynamic_cast<const TemplateFeature*>(&feature)) {
+    Nullable<bool> changed;
+    changed = ui::TemplateChanged(state, *tf);
+    f.template_changed = changed;
+    ReadBack(tf->ExpandedRows(), f.expanded.emplace());
+  }
+  // A worm, a wheel, a cam profile or a snap hook says what it built: a
+  // report of its own shape per type, in the open part.
+  json report;
+  if (auto* w = dynamic_cast<const WormFeature*>(&feature))
+    report = w->ReportJson();
+  if (auto* w = dynamic_cast<const WormWheelFeature*>(&feature))
+    report = w->ReportJson();
+  if (auto* c = dynamic_cast<const CamProfileFeature*>(&feature))
+    report = c->ReportJson();
+  if (auto* h = dynamic_cast<const SnapHookFeature*>(&feature))
+    report = h->ReportJson();
+  if (!report.is_null())
+    f.more.value["report"] = std::move(report);
+  // What a mesh import became: counts only here; the import's own
+  // reply lists every surface.
+  if (auto* imp = dynamic_cast<const ImportFeature*>(&feature))
+    if (json rec = interchange::RecognitionJson(*imp, false); !rec.is_null())
+      f.recognition =
+          ReadBackExact<StateRecognition>(rec, "get_state recognition");
+  return f;
+}
+
+// The revision of the part get_state describes, null when it has no slot.
+Nullable<StateRevision> StateRevisionOf(const ui::AppState& state,
+                                        const Document* doc) {
+  Nullable<StateRevision> out;
+  if (const uint64_t id = PartSlotIdOf(state, doc))
+    out = ReadBackExact<StateRevision>(PartRevision(*doc, id),
+                                       "get_state revision");
+  return out;
+}
+
+// The whole settings struct, read back from settings::ToJson, so the
+// answer follows the settings table (core/io/Settings.cpp kFields): a row
+// the struct has no member for refuses the call, naming it.
+GetSettingsAnswer SettingsAnswerOf(const ui::AppState& state) {
+  json j = settings::ToJson(state.settings);
+  j["path"] = settings::ConfigPath();
+  j["devices"] = state.gpuDevices; // what gpu_device may be set to
+  return ReadBackExact<GetSettingsAnswer>(j, "get_settings");
+}
+
+} // namespace
 } // namespace remote
 
 json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
@@ -2129,51 +2301,29 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
   }
   if (m == "crash_reports") {
     const std::filesystem::path stateDir = RuntimePaths::UserStateDir();
-    json reports = json::array();
+    remote::CrashReportsAnswer out;
+    out.folder = crash::ReportsDir(stateDir).string();
     for (const crash::Report& r : crash::ListReports(stateDir))
-      reports.push_back({{"path", r.dir.string()},
-                         {"stem", r.stem},
-                         {"started", r.started},
-                         {"reason", r.reason},
-                         {"crashed", r.crashed},
-                         {"mode", r.mode},
-                         {"version", r.version},
-                         {"build", r.build},
-                         {"os", r.os},
-                         {"project", r.project},
-                         {"autosaves", r.autosaves}});
+      out.reports.push_back({.autosaves = r.autosaves,
+                             .build = r.build,
+                             .crashed = r.crashed,
+                             .mode = r.mode,
+                             .os = r.os,
+                             .path = r.dir.string(),
+                             .project = r.project,
+                             .reason = r.reason,
+                             .started = r.started,
+                             .stem = r.stem,
+                             .version = r.version});
     // The last start that found no renderer is not a crash and has no
     // folder: it said why in this file (app/StartupReport.h).
-    json startupFailure = nullptr;
-    {
-      const std::filesystem::path f = stateDir / "last-startup-failure.txt";
-      std::error_code ec;
-      if (std::filesystem::exists(f, ec)) {
-        std::ifstream in(f, std::ios::binary);
-        startupFailure = {
-            {"path", f.string()},
-            {"text", std::string((std::istreambuf_iterator<char>(in)),
-                                 std::istreambuf_iterator<char>())}};
-      }
-    }
+    out.last_startup_failure =
+        remote::StateFileText(stateDir / "last-startup-failure.txt");
     // A start that restarted on software rendering recorded why
     // (docs/rendering/README.md#the-device-ladder).
-    json rendererFallback = nullptr;
-    {
-      const std::filesystem::path f = stateDir / "renderer-fallback.json";
-      std::error_code ec;
-      if (std::filesystem::exists(f, ec)) {
-        std::ifstream in(f, std::ios::binary);
-        rendererFallback = {
-            {"path", f.string()},
-            {"text", std::string((std::istreambuf_iterator<char>(in)),
-                                 std::istreambuf_iterator<char>())}};
-      }
-    }
-    return json{{"folder", crash::ReportsDir(stateDir).string()},
-                {"reports", reports},
-                {"last_startup_failure", startupFailure},
-                {"renderer_fallback", rendererFallback}};
+    out.renderer_fallback =
+        remote::StateFileText(stateDir / "renderer-fallback.json");
+    return remote::Answer(out);
   }
   if (m == "debug_crash") {
     const std::string kind = p.at("kind").get<std::string>();
@@ -2204,7 +2354,9 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
       if (!ok)
         throw std::runtime_error("debug_crash: system_probe is refused: " +
                                  why + ". Nothing was done.");
-      return json{{"unreadable", unreadable}};
+      remote::DebugCrashAnswer out;
+      out.unreadable = unreadable;
+      return remote::Answer(out);
     }
     if (heap) {
       std::string why;
@@ -2338,99 +2490,9 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
                            : "not a part") +
           ", which has no feature list — pass `part` to read one (see "
           "list_parts), or switch to a part tab");
-    json features = json::array();
-    for (size_t i = 0; i < stateDoc->FeatureCount(); i++) {
-      json f = DocumentIO::FeatureToJson(*stateDoc->GetFeature(i));
-      f["index"] = i;
-      // Regeneration errors, so remote callers see WHY a feature contributed
-      // nothing instead of silently reading stale bodies.
-      if (!stateDoc->GetFeature(i)->GetError().empty()) {
-        f["error"] = stateDoc->GetFeature(i)->GetError();
-        // Failure downstream of another failure — usually collateral; fix
-        // the first red feature first.
-        if (stateDoc->GetFeature(i)->ErrorAfterEarlierFailure()) {
-          f["after_earlier_failure"] = true;
-        }
-      }
-      // Not built: a heavy feature building off the frame, its build
-      // cancelled, or waiting behind one
-      // (docs/ui/long-operations.md#heavy-features).
-      if (const char* b = remote::BuildStateName(
-              stateDoc->BuildStateOf(stateDoc->GetFeature(i)->GetId())))
-        f["build"] = b;
-      // Non-fatal advisory (e.g. a cut that intersected nothing): the feature
-      // built a valid result, but likely not the intended one.
-      if (!stateDoc->GetFeature(i)->GetWarning().empty()) {
-        f["warning"] = stateDoc->GetFeature(i)->GetWarning();
-      }
-      // Face appearances whose face is gone (v164): kept, and said.
-      if (!stateDoc->GetFeature(i)->UnresolvedFaceLooks().empty())
-        f["face_appearance_unresolved"] =
-            stateDoc->GetFeature(i)->UnresolvedFaceLooks();
-      // A datum fitted to a body says what the last regeneration fitted
-      // (docs/modeling/README.md#datums-on-a-scan): fit_primitive's reply.
-      if (const auto* dp =
-              dynamic_cast<const DatumPlaneFeature*>(stateDoc->GetFeature(i));
-          dp != nullptr && dp->FitReport().is_object())
-        f["fitted"] = dp->FitReport();
-      if (const auto* da =
-              dynamic_cast<const DatumAxisFeature*>(stateDoc->GetFeature(i));
-          da != nullptr && da->FitReport().is_object())
-        f["fitted"] = da->FitReport();
-      // A Derived copy says whether its source has moved (v84): true/false,
-      // or null when the source is not loaded — unknown is not fresh.
-      if (auto* d =
-              dynamic_cast<const DerivedFeature*>(stateDoc->GetFeature(i))) {
-        std::string why;
-        const std::optional<bool> stale =
-            ui::DerivedStale(state, *d, stateDoc, &why);
-        f["stale"] = stale.has_value() ? json(*stale) : json(nullptr);
-        if (stale == std::optional<bool>{true} && !why.empty())
-          f["stale_reason"] = why; // transitive: names the part behind
-        f["follow"] = d->follow;
-      }
-      // A template instance says whether the library has moved on from the
-      // definition it expands (true/false, or null when the library has no
-      // template by its name), and which features it expanded into
-      // (docs/modeling/templates.md#rpcs). The definition itself is in the
-      // row already; it is what the instance builds.
-      if (auto* tf =
-              dynamic_cast<const TemplateFeature*>(stateDoc->GetFeature(i))) {
-        const std::optional<bool> changed = ui::TemplateChanged(state, *tf);
-        f["template_changed"] =
-            changed.has_value() ? json(*changed) : json(nullptr);
-        f["expanded"] = tf->ExpandedRows();
-      }
-      // A worm or a wheel says what it built: the sizes that follow from
-      // its blank, the lead angle and whether the pair self-locks.
-      if (auto* w = dynamic_cast<const WormFeature*>(stateDoc->GetFeature(i)))
-        if (json rep = w->ReportJson(); !rep.is_null())
-          f["report"] = rep;
-      if (auto* w =
-              dynamic_cast<const WormWheelFeature*>(stateDoc->GetFeature(i)))
-        if (json rep = w->ReportJson(); !rep.is_null())
-          f["report"] = rep;
-      // A cam profile says what it cut: the pressure angle, the radii, how
-      // closely its curve fits the envelope, and what it derived.
-      if (auto* c =
-              dynamic_cast<const CamProfileFeature*>(stateDoc->GetFeature(i)))
-        if (json rep = c->ReportJson(); !rep.is_null())
-          f["report"] = rep;
-      // A snap hook says what it built and what that does to its root.
-      if (auto* h =
-              dynamic_cast<const SnapHookFeature*>(stateDoc->GetFeature(i)))
-        if (json rep = h->ReportJson(); !rep.is_null())
-          f["report"] = rep;
-      // What a mesh import became: counts only here; the import's own
-      // reply lists every surface.
-      if (auto* imp =
-              dynamic_cast<const ImportFeature*>(stateDoc->GetFeature(i)))
-        if (json rec = interchange::RecognitionJson(*imp, false);
-            !rec.is_null())
-          f["recognition"] = std::move(rec);
-      features.push_back(f);
-    }
-    json bodies = json::array();
+    remote::GetStateAnswer out;
+    for (size_t i = 0; i < stateDoc->FeatureCount(); i++)
+      out.features.push_back(remote::StateFeatureOf(state, *stateDoc, i));
     // A windowed instance projects every frame regardless, so pulling it
     // here is version-gated to nothing — and it closes the narrow window
     // where an RPC edit is answered before the frame that would have
@@ -2461,45 +2523,37 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
       // integer. The SDK reads it after each extrude to return the body it
       // made, so a cylinder head paid 341 ms a time, 161 times, for 55 s of
       // full surface analysis it never looked at.
-      json entry = {
-          {"name", body.name},           {"volume_mm3", body.shape.Volume()},
-          {"material", body.material},   {"created_by", body.createdBy},
-          {"bbox_min", Vec3ToJson(min)}, {"bbox_max", Vec3ToJson(max)}};
+      remote::StateBody& entry = out.bodies.emplace_back();
+      entry.name = body.name;
+      entry.volume_mm3 = body.shape.Volume();
+      entry.material = body.material;
+      entry.created_by = body.createdBy;
+      entry.bbox_min = remote::Xyz(min);
+      entry.bbox_max = remote::Xyz(max);
       if (body.reference) // a Derived ghost: drawn on, weighed as nothing
-        entry["reference"] = true;
+        entry.reference = true;
       // A mesh body: its triangles' volume when they close, and what it is
       // (docs/interchange/README.md#mesh-bodies).
       if (body.IsMesh()) {
         const bool closed = body.mesh->Closed();
-        entry["volume_mm3"] = closed ? body.mesh->Volume() : 0.0;
-        entry["mesh_body"] = {{"triangles", body.mesh->triangles.size()},
-                              {"closed", closed}};
+        entry.volume_mm3 = closed ? body.mesh->Volume() : 0.0;
+        entry.mesh_body =
+            remote::StateMeshBody{body.mesh->triangles.size(), closed};
       }
-      if (body.appearance.Any()) { // v54 visual override, set_appearance
-        json a = json::object();
-        if (body.appearance.color)
-          a["color"] = Vec3ToJson(*body.appearance.color);
-        if (body.appearance.roughness)
-          a["roughness"] = *body.appearance.roughness;
-        if (body.appearance.metallic)
-          a["metallic"] = *body.appearance.metallic;
-        entry["appearance"] = std::move(a);
-      }
+      if (body.appearance.Any()) // v54 visual override, set_appearance
+        entry.appearance = remote::StateLookOf(body.appearance);
       // Its painted faces (v164), each with the face index it resolved to
       // this regeneration — the index select_face and list_elements use.
       if (!body.faceAppearances.empty()) {
-        json faces = json::array();
+        auto& faces = entry.face_appearance.emplace();
         for (const auto& [index, fa] : body.faceAppearances) {
-          json a = {{"element", fa.element}, {"face", index}};
-          if (fa.look.color)
-            a["color"] = Vec3ToJson(*fa.look.color);
-          if (fa.look.roughness)
-            a["roughness"] = *fa.look.roughness;
-          if (fa.look.metallic)
-            a["metallic"] = *fa.look.metallic;
-          faces.push_back(std::move(a));
+          const remote::StateLook look = remote::StateLookOf(fa.look);
+          faces.push_back({.element = fa.element,
+                           .face = index,
+                           .color = look.color,
+                           .roughness = look.roughness,
+                           .metallic = look.metallic});
         }
-        entry["face_appearance"] = std::move(faces);
       }
       // Render/picking mesh id (used by select_face); ids change on
       // regeneration, so always read them fresh from here. OMITTED rather
@@ -2508,30 +2562,22 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
       // so an index would read back a plausible id for superseded geometry —
       // select_face would then pick a real face that is not this one. An
       // absent key is a loud failure; a wrong id is a silent one.
-      if (renderMeshesCurrent && i < state.gpu.documentMeshes.size()) {
-        entry["mesh"] = state.gpu.documentMeshes[i].meshId;
-      }
-      bodies.push_back(entry);
+      if (renderMeshesCurrent && i < state.gpu.documentMeshes.size())
+        entry.mesh = state.gpu.documentMeshes[i].meshId;
     }
     // Legacy single-face block, now derived from the Selection (not the
     // FaceSelector mirror, which only updates when a frame runs — RPC
     // batches would read stale state).
-    json selection = nullptr;
     if (const ui::SelectionItem* it =
             state.selection.First(ui::SelectionItem::Kind::Face)) {
       uint32_t mesh = 0, face = 0;
-      if (state.faceSelector && ui::ResolveFaceItem(state, *it, mesh, face)) {
-        selection = {
-            {"mesh", mesh},
-            {"face", face},
-            {"normal",
-             Vec3ToJson(state.faceSelector->GetFaceNormal(mesh, face))},
-            {"center",
-             Vec3ToJson(state.faceSelector->GetFaceCenter(mesh, face))}};
-      }
+      if (state.faceSelector && ui::ResolveFaceItem(state, *it, mesh, face))
+        out.selection = remote::StateSelection{
+            mesh, face,
+            remote::Xyz(state.faceSelector->GetFaceNormal(mesh, face)),
+            remote::Xyz(state.faceSelector->GetFaceCenter(mesh, face))};
     }
     // The typed Selection (U1): every item, stable refs only.
-    json selectionItems = json::array();
     for (const ui::SelectionItem& it : state.selection.items) {
       const char* kind =
           it.kind == ui::SelectionItem::Kind::Face          ? "face"
@@ -2551,61 +2597,48 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
           : it.kind == ui::SelectionItem::Kind::SimStudy    ? "sim_study"
           : it.kind == ui::SelectionItem::Kind::SimLoad     ? "sim_load"
                                                             : "sketch_region";
-      json entry = {{"kind", kind}};
+      remote::StateSelectionItem& entry = out.selection_items.emplace_back();
+      entry.kind = kind;
       if (it.id != 0)
-        entry["id"] = it.id;
+        entry.id = it.id;
       // A moving part of a flexible placement: id is the placement, path
       // the part inside it (docs/assemblies/README.md#flexible-sub-assemblies).
       if (it.kind == ui::SelectionItem::Kind::Occurrence &&
           !it.innerPath.empty())
-        entry["path"] = it.innerPath;
+        entry.path = it.innerPath;
       if (!it.element.name.empty())
-        entry["element"] = {{"feature_id", it.element.featureId},
-                            {"name", it.element.name}};
-      selectionItems.push_back(entry);
+        entry.element =
+            remote::StateElement{it.element.featureId, it.element.name};
     }
-    return {{"features", features},
-            {"bodies", bodies},
-            {"selection", selection},
-            {"selection_items", selectionItems},
-            {"selected_feature", ui::SelectedFeatureIndexOrMinus1(state)},
-            {"camera",
-             // `fov` (VERTICAL, degrees) and `aspect` are here so a caller
-             // can reproduce the projection and check its own framing.
-             // Without them the block said where the camera is and not what
-             // it sees, and a script could not tell a fitted view from a
-             // cropped one (docs/rendering/still-render.md#framing).
-             {{"position", Vec3ToJson(state.camera->GetPosition())},
-              {"target", Vec3ToJson(state.camera->GetTarget())},
-              {"distance", state.camera->GetDistance()},
-              {"fov_deg", state.camera->GetFOV()},
-              {"aspect", state.camera->GetAspectRatio()}}},
-            {"can_undo", ui::CanGlobalUndo(state)},
-            {"can_redo", ui::CanGlobalRedo(state)},
-            {"rollback", stateDoc->Rollback()},
-            // A GUI sketch edit hides everything built from the open sketch.
-            // Reported alongside the bar, and always (-1 = off, like
-            // `rollback`), because the alternative is an agent reading a body
-            // list that is short by a feature with no field saying why — the
-            // same honesty rule the regen summary answers to.
-            {"view_rollback", stateDoc->ViewRollback()},
-            {"regen",
-             [&] {
-               json r = remote::RegenSummaryOf(*stateDoc);
-               r["executed"] = stateDoc->LastRegenStats().executed;
-               r["cached"] = stateDoc->LastRegenStats().cached;
-               return r;
-             }()},
-            // What a guarded write names as `expect_revision`
-            // (docs/scripting/rpc.md#the-revision-guard): the revision of
-            // the part this state describes.
-            {"revision",
-             [&]() -> json {
-               if (const uint64_t id = PartSlotIdOf(state, stateDoc))
-                 return remote::PartRevision(*stateDoc, id);
-               return nullptr;
-             }()},
-            {"pending_feature_id", state.pendingFeatureId}};
+    out.selected_feature = ui::SelectedFeatureIndexOrMinus1(state);
+    // `fov` (VERTICAL, degrees) and `aspect` are here so a caller can
+    // reproduce the projection and check its own framing. Without them the
+    // block said where the camera is and not what it sees, and a script
+    // could not tell a fitted view from a cropped one
+    // (docs/rendering/still-render.md#framing).
+    out.camera = {.aspect = state.camera->GetAspectRatio(),
+                  .distance = state.camera->GetDistance(),
+                  .fov_deg = state.camera->GetFOV(),
+                  .position = remote::Xyz(state.camera->GetPosition()),
+                  .target = remote::Xyz(state.camera->GetTarget())};
+    out.can_undo = ui::CanGlobalUndo(state);
+    out.can_redo = ui::CanGlobalRedo(state);
+    out.rollback = stateDoc->Rollback();
+    // A GUI sketch edit hides everything built from the open sketch.
+    // Reported alongside the bar, and always (-1 = off, like `rollback`),
+    // because the alternative is an agent reading a body list that is short
+    // by a feature with no field saying why — the same honesty rule the
+    // regen summary answers to.
+    out.view_rollback = stateDoc->ViewRollback();
+    out.regen = remote::RegenSummaryOf(*stateDoc);
+    out.regen.executed = stateDoc->LastRegenStats().executed;
+    out.regen.cached = stateDoc->LastRegenStats().cached;
+    // What a guarded write names as `expect_revision`
+    // (docs/scripting/rpc.md#the-revision-guard): the revision of the part
+    // this state describes.
+    out.revision = remote::StateRevisionOf(state, stateDoc);
+    out.pending_feature_id = state.pendingFeatureId;
+    return remote::Answer(out);
   }
   if (m == "rt_build") {
     // SyncRayTracingScene reads the raster sync's tessellation cache when it
@@ -2877,7 +2910,7 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
   if (m == "list_parts") {
     // Multi-document project (assemblies A1/A2): the tabs and which is active.
     ui::EnsureParts(state);
-    json arr = json::array();
+    remote::ListPartsAnswer out;
     for (size_t i = 0; i < state.parts.size(); i++) {
       // A CAM job is its own kind of document and says so. It used to fall
       // through to "part", so a client filtering for parts was handed a job
@@ -2890,13 +2923,13 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
           : state.parts[i].kind == ui::DocKind::Job        ? "job"
           : state.parts[i].kind == ui::DocKind::Simulation ? "simulation"
                                                            : "part";
-      json entry = {{"name", state.parts[i].name},
-                    {"index", i},
-                    {"id", state.parts[i].id},
-                    {"type", type}};
+      remote::PartTabRow& entry = out.parts.emplace_back();
+      entry.name = state.parts[i].name;
+      entry.index = i;
+      entry.id = state.parts[i].id;
+      entry.type = type;
       if (!state.parts[i].folder.empty())
-        entry["folder"] = state.parts[i].folder;
-      arr.push_back(std::move(entry));
+        entry.folder = state.parts[i].folder;
     }
     // `active` is the INDEX (what it has always been); `active_id` is the
     // same tab's stable id, which is what every other call and every client
@@ -2904,16 +2937,15 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
     // the list to be cross-referenced by hand, and a client caching the
     // active tab had no way to check itself
     // (generators/README.md#single-cylinder-and-air-cooled-engines).
-    json out = {{"parts", arr},
-                {"active", state.activePart},
-                {"active_id",
-                 state.activePart >= 0 &&
-                         state.activePart < static_cast<int>(state.parts.size())
-                     ? state.parts[state.activePart].id
-                     : 0}};
+    out.active = state.activePart;
+    out.active_id =
+        state.activePart >= 0 &&
+                state.activePart < static_cast<int>(state.parts.size())
+            ? state.parts[state.activePart].id
+            : 0;
     if (!state.tabFolders.empty()) // tab-bar folder registry (may hold empty)
-      out["folders"] = state.tabFolders;
-    return out;
+      out.folders = state.tabFolders;
+    return remote::Answer(out);
   }
   if (m == "add_part") {
     // A duplicate name is refused (names address tabs); the DEFAULT skips
@@ -3142,10 +3174,7 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
     // human stay on the same interface, and every setting is testable
     // headlessly.
     // rpc-returns-from: src/core/io/Settings.cpp
-    json j = settings::ToJson(state.settings);
-    j["path"] = settings::ConfigPath();
-    j["devices"] = state.gpuDevices; // what gpu_device may be set to
-    return j;
+    return remote::Answer(remote::SettingsAnswerOf(state));
   }
   if (m == "set_settings") {
     // rpc-params: opaque
@@ -3164,35 +3193,31 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
       if (!known)
         throw std::runtime_error("unknown context: " + want);
     }
-    json bindings = json::array();
+    remote::GetKeymapAnswer out;
     for (const keymap::Binding& b : keymap::Defaults()) {
       if (filtered && want != keymap::ContextName(b.ctx))
         continue;
-      json row{{"id", b.id},
-               {"context", keymap::ContextName(b.ctx)},
-               {"section", b.section},
-               {"label", b.label},
-               {"chord", keys.Text(b.id)},
-               {"default", b.chord},
-               {"custom", !keys.IsDefault(b.id)}};
+      remote::KeymapBinding& row = out.bindings.emplace_back();
+      row.id = b.id;
+      row.context = keymap::ContextName(b.ctx);
+      row.section = b.section;
+      row.label = b.label;
+      row.chord = keys.Text(b.id);
+      row.default_ = b.chord;
+      row.custom = !keys.IsDefault(b.id);
       if (const keymap::Chord alt = keys.Alt(b.id))
-        row["alt"] = keymap::FormatChord(alt);
+        row.alt = keymap::FormatChord(alt);
       if (b.hidden)
-        row["hidden"] = true;
-      bindings.push_back(row);
+        row.hidden = true;
     }
-    json conflicts = json::array();
     for (const keymap::Conflict& c : keys.Conflicts())
-      conflicts.push_back({{"context", keymap::ContextName(c.ctx)},
-                           {"chord", keymap::FormatChord(c.chord)},
-                           {"commands", json::array({c.a, c.b})}});
-    json contexts = json::array();
+      out.conflicts.push_back({.context = keymap::ContextName(c.ctx),
+                               .chord = keymap::FormatChord(c.chord),
+                               .commands = {c.a, c.b}});
     for (keymap::Context c : keymap::AllContexts())
-      contexts.push_back(keymap::ContextName(c));
-    return json{{"contexts", contexts},
-                {"bindings", bindings},
-                {"active", keymap::ContextName(ui::ActiveContext(state))},
-                {"conflicts", conflicts}};
+      out.contexts.push_back(keymap::ContextName(c));
+    out.active = keymap::ContextName(ui::ActiveContext(state));
+    return remote::Answer(out);
   }
   if (m == "set_keybinding") {
     const std::string command = p.at("command").get<std::string>();
