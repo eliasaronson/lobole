@@ -198,6 +198,7 @@ const Binding kDefaults[] = {
     {"part.fillet", Context::Part, "Fillet edges", "Modify", "B"},
     {"part.chamfer", Context::Part, "Chamfer edges", "Modify", "C"},
     {"part.hole", Context::Part, "Hole", "Modify", "H"},
+    {"part.hole_pattern", Context::Part, "Hole pattern", "Modify", ""},
     {"part.thread", Context::Part, "Thread (cosmetic)", "Modify", "T"},
     {"part.worm", Context::Part, "Worm (cut into a cylindrical blank)",
      "Modify", ""},

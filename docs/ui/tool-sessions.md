@@ -340,6 +340,16 @@ C --Accept--> committed         (one undo step)
   does not set the purpose, which is what makes `purpose == Hole` proof that
   the session created its own sketch.
 
+The **Hole pattern** tool (`###tb_hole_pattern`) is the same staging with
+`SketchPurpose::HolePattern` (`IsHolePurpose` covers both): A accepts a flat
+face it can name, or a Frame or datum plane row in the tree (a sketch with
+`planeRef` on it), and refuses a base plane, still armed; C adds the
+`HolePattern` as the preview's companion and a through `Hole {pattern}` as
+the preview, committed as one undo step. On a part with no flat face and no
+Frame, A opens with its refusal already said, and no pick makes anything
+(`Expect::RefusesVisibly`, `defaults/hole_pattern`;
+[holes and threads](../modeling/holes-and-threads.md#in-the-gui)).
+
 Hole matters as a feature rather than an extruded cut: its tool solid is
 built from primitives, so counterbore and countersink are expressible, and it
 stamps its id into every element it creates, which drawing hole callouts

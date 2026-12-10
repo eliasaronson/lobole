@@ -690,6 +690,9 @@ void DrawModelToolbar(AppState& state) {
   btn("###tb_fillet", "part.fillet", "Fillet edges");
   btn("###tb_chamfer", "part.chamfer", "Chamfer edges");
   btn("###tb_hole", "part.hole", "Hole: pick a flat face, click the centres");
+  btn("###tb_hole_pattern", "part.hole_pattern",
+      "Hole pattern: a joint's holes on a flat face or a Frame, and a Hole "
+      "on them");
   btn("###tb_shell", "part.shell", "Shell (hollow a body; pick faces to open)");
   static int detailTool = 0;
   CommandGroup(
@@ -906,7 +909,7 @@ void DrawSketchModeToolbar(AppState& state) {
   // resolves against the armed tool, then the selection, then the session —
   // so it is deliberately not in the keymap and its hint stays a literal
   // (docs/ui/keybindings.md).
-  const bool holeSession = edit.purpose == SketchPurpose::Hole;
+  const bool holeSession = IsHolePurpose(edit.purpose);
   if (ToolButton(ICON_FA_CHECK "###tb_sk_finish",
                  holeSession ? "Hole options (Enter) - Esc cancels the hole"
                              : "Finish sketch (Esc)")) {

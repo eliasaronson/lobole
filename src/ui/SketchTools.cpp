@@ -11,6 +11,7 @@
 #include "common/Logger.h"
 #include "core/Expression.h"
 #include "core/features/DatumPlaneFeature.h"
+#include "core/features/FrameFeature.h"
 #include "core/features/SketchFeature.h"
 #include "core/io/ReadContext.h" // CheckFeatureRoom
 #include "core/io/Serialization.h"
@@ -674,7 +675,7 @@ static uint64_t BeginSketch(AppState& state, std::unique_ptr<SketchFeature> sk,
   state.sketchEdit.activeSketchId = id;
   // Applied AFTER the reset above — a caller cannot set these beforehand.
   state.sketchEdit.purpose = purpose;
-  if (purpose == SketchPurpose::Hole)
+  if (IsHolePurpose(purpose))
     state.sketchEdit.tool = SketchTool::Point; // the session's only job
   state.measure = MeasureState{}; // sketch mode replaces the measure tool
   SelectFeature(state, id);
@@ -768,8 +769,8 @@ bool ExactFacePlane(const AppState& state, uint32_t meshId, uint32_t faceIndex,
                               uAxis);
 }
 
-bool BeginHoleSketchOnFace(AppState& state, uint32_t meshId,
-                           uint32_t faceIndex) {
+bool BeginHoleSketchOnFace(AppState& state, uint32_t meshId, uint32_t faceIndex,
+                           SketchPurpose purpose) {
   // The B-Rep planarity gate: FacePlane fails on curved faces and hands back
   // the exact frame for planar ones.
   glm::dvec3 origin, normal, uAxis;
@@ -777,12 +778,27 @@ bool BeginHoleSketchOnFace(AppState& state, uint32_t meshId,
     return false;
   const SketchPlane plane(origin, normal, uAxis);
   const int n = static_cast<int>(state.document->FeatureCount()) + 1;
-  const std::string name = "Hole points " + std::to_string(n);
+  const std::string name =
+      (purpose == SketchPurpose::HolePattern ? "Pattern points "
+                                             : "Hole points ") +
+      std::to_string(n);
   if (auto ref = FaceElementRef(state, meshId, faceIndex))
-    BeginSketchOnFace(state, *ref, plane, name, SketchPurpose::Hole);
+    BeginSketchOnFace(state, *ref, plane, name, purpose);
+  else if (purpose == SketchPurpose::HolePattern)
+    return false; // a pattern stands on a face it can name
   else
-    BeginSketchOnPlane(state, plane, name, SketchPurpose::Hole);
+    BeginSketchOnPlane(state, plane, name, purpose);
   return true;
+}
+
+uint64_t BeginSketchOnFrame(AppState& state, const FrameFeature& frame,
+                            const std::string& name, SketchPurpose purpose) {
+  // The frame's XY plane, X as u, tracked through planeRef as a primitive
+  // standing on a Frame is (SketchFeature::Execute).
+  const SketchPlane plane(frame.Origin(), frame.ZAxis(), frame.XAxis());
+  auto sketch = std::make_unique<SketchFeature>(name, plane);
+  sketch->planeRef = frame.GetId();
+  return BeginSketch(state, std::move(sketch), plane, name, purpose);
 }
 
 // Re-points an existing sketch's faceRef at a new face, as one undoable edit.

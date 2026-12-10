@@ -446,9 +446,13 @@ ToolPrompt SketchToolPrompt(const SketchEditState& edit,
   // A Hole session owns the prompt while placing centres, so the user is
   // told how the session ENDS (Enter/✓) — the Point tool's own prompt does
   // not mention that. Other tools inside the session keep theirs.
-  if (edit.purpose == SketchPurpose::Hole &&
+  if (IsHolePurpose(edit.purpose) &&
       (edit.tool == T::Point || edit.tool == T::Select)) {
-    set("Hole", 2, 3, "click the hole centres - Enter for the hole options");
+    if (edit.purpose == SketchPurpose::HolePattern)
+      set("Hole pattern", 2, 3,
+          "click the hole centres - Enter for the thread and the holes");
+    else
+      set("Hole", 2, 3, "click the hole centres - Enter for the hole options");
     return p;
   }
   // For 3-click tools (arcs / ellipse), the current step from the pending

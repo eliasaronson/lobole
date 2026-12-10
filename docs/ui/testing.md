@@ -542,6 +542,7 @@ feature appeared.
 | Pipe / 3D curve | `###tb_pipe`, `###tb_curve3d` | `curves/pipe_along_helix_makes_body`, `curves/create_helix_from_menu` |
 | Fillet / Chamfer | `###tb_fillet`, `###tb_chamfer` | `fillet/fillet_body_edge_via_click`, `chamfer/edge_via_click_makes_a_chamfer` |
 | Hole | `###tb_hole`, `###tb_sk_hole` | `hole/*` |
+| Hole pattern | `###tb_hole_pattern` | `pattern/tool_makes_a_pattern_and_its_holes`, `defaults/hole_pattern` |
 | Shell | `###tb_shell` | `shell/open_face_pick_hollows_the_box` |
 | Draft | `###tb_draft` | `draft/face_pick_names_the_body` |
 | Delete Face | `###tb_delete_face` | `direct/delete_preselected_bore`, `direct/add_the_feature_takes_the_floor`, `direct/refused_delete_names_the_face`, `direct/pick_faces_repairs_a_dangling_ref` |

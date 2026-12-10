@@ -25,6 +25,8 @@
 #include "core/features/FlatPatternFeature.h"
 #include "core/features/FoldFeature.h"
 #include "core/features/HemFeature.h"
+#include "core/features/HoleFeature.h"
+#include "core/features/HolePatternFeature.h"
 #include "core/features/ImportFeature.h"
 #include "core/features/JogFeature.h"
 #include "core/features/MoveFaceFeature.h"
@@ -1743,6 +1745,98 @@ void RegisterModelingGuiTests(ImGuiTestEngine* engine) {
     IM_CHECK(std::abs(Doc()->GetBodies()[0].shape.Volume() - solid) < 1e-6);
   };
 
+  // The Hole pattern tool, clicks only: pick the face, click two centres,
+  // Enter, Accept. One step adds the pattern and a Hole on it drilled for the
+  // pattern's thread, its bores where the centres were clicked, and one
+  // Ctrl+Z takes both back out (docs/modeling/holes-and-threads.md#in-the-gui).
+  t = IM_REGISTER_TEST(engine, "pattern", "tool_makes_a_pattern_and_its_holes");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    ctx->SetRef("//##MainMenuBar");
+    AddFixtureBox(ctx);
+    ctx->Yield();
+    const double solid = Doc()->GetBodies()[0].shape.Volume();
+    glm::dvec3 lo(0.0), hi(0.0);
+    Doc()->GetBodies()[0].shape.GetBoundingBox(lo, hi);
+    const glm::vec3 top((lo.x + hi.x) * 0.5f, hi.y, (lo.z + hi.z) * 0.5f);
+    s_App->camera->StopAnimation();
+    s_App->camera->SetTarget(top);
+    s_App->camera->SetUp(glm::vec3(0, 0, -1));
+    s_App->camera->SetPosition(top + glm::vec3(0, 10, 0));
+    ctx->Yield(2);
+
+    ToolbarClick(ctx, "###tb_hole_pattern");
+    ctx->Yield();
+    IM_CHECK(s_App->sketchEdit.pickingPlane);
+    IM_CHECK(s_App->sketchEdit.purpose == ui::SketchPurpose::HolePattern);
+    IM_CHECK(s_App->sketchEdit.actionMsg.empty()); // a face to stand on
+    ctx->MouseMoveToPos(WorldToWindow(top));
+    ctx->MouseClick(ImGuiMouseButton_Left);
+    ctx->Yield();
+    IM_CHECK(s_App->sketchEdit.IsEditing());
+    IM_CHECK(s_App->sketchEdit.purpose == ui::SketchPurpose::HolePattern);
+    const size_t withSketch = Doc()->FeatureCount();
+
+    const glm::vec3 a = top + glm::vec3(-0.35f, 0.0f, 0.3f);
+    const glm::vec3 b = top + glm::vec3(0.35f, 0.0f, -0.3f);
+    ctx->MouseMoveToPos(WorldToWindow(a));
+    ctx->MouseClick(ImGuiMouseButton_Left);
+    ctx->Yield();
+    ctx->MouseMoveToPos(WorldToWindow(b));
+    ctx->MouseClick(ImGuiMouseButton_Left);
+    ctx->Yield();
+    ctx->KeyPress(ImGuiKey_Enter);
+    ctx->Yield(3);
+    IM_CHECK(!s_App->sketchEdit.IsEditing());
+    IM_CHECK(ui::HasPendingFeature(*s_App));
+    {
+      const ImGuiTestItemInfo accept =
+          ctx->ItemInfo("//###ToolWindow/###tw_accept");
+      IM_CHECK((accept.ItemFlags & ImGuiItemFlags_Disabled) == 0);
+    }
+    ui::AcceptPendingFeature(*s_App);
+    ctx->Yield();
+
+    IM_CHECK_EQ(Doc()->FeatureCount(), withSketch + 2);
+    const auto* pat = dynamic_cast<const HolePatternFeature*>(
+        Doc()->GetFeature(Doc()->FeatureCount() - 2));
+    const auto* hole = dynamic_cast<const HoleFeature*>(
+        Doc()->GetFeature(Doc()->FeatureCount() - 1));
+    IM_CHECK(pat != nullptr && hole != nullptr);
+    IM_CHECK(pat->face.IsSet());
+    IM_CHECK(!pat->thread.empty());
+    IM_CHECK(hole->patternId == pat->GetId());
+    IM_CHECK(hole->FitThread() == pat->thread);
+    IM_CHECK(hole->GetError().empty());
+    IM_CHECK_EQ(pat->Holes().size(), static_cast<size_t>(2));
+    IM_CHECK(Doc()->GetBodies()[0].shape.Volume() < solid - 1e-6);
+    // Each hole is a point of the sketch the tool made, where it was
+    // clicked -- give or take the snap the click took (an inference to the
+    // face's centre lines, a few pixels).
+    const auto* sk = dynamic_cast<const SketchFeature*>(
+        Doc()->FindFeatureById(pat->sketchId));
+    IM_CHECK(sk != nullptr);
+    for (const PatternHole& h : pat->Holes()) {
+      bool onPoint = false;
+      for (const sketch::Entity& e : sk->entities)
+        if (const auto* pt = std::get_if<sketch::Point>(&e))
+          onPoint =
+              onPoint ||
+              (pt->id == h.id &&
+               glm::length(sk->plane.PlaneToWorld(pt->p) - h.position) < 1e-9);
+      IM_CHECK(onPoint);
+      const double da =
+          glm::length(glm::vec2(h.position.x - a.x, h.position.z - a.z));
+      const double db =
+          glm::length(glm::vec2(h.position.x - b.x, h.position.z - b.z));
+      IM_CHECK(std::min(da, db) < 0.25);
+    }
+
+    ctx->MenuClick("Edit/Undo"); // one step for the pattern and its Hole
+    ctx->Yield();
+    IM_CHECK_EQ(Doc()->FeatureCount(), withSketch);
+    IM_CHECK(std::abs(Doc()->GetBodies()[0].shape.Volume() - solid) < 1e-6);
+  };
+
   // Select-first is the house convention: with a planar face already picked,
   // the tool skips straight to placing centres.
   t = IM_REGISTER_TEST(engine, "hole", "preselected_face_skips_pick");
@@ -1791,6 +1885,25 @@ void RegisterModelingGuiTests(ImGuiTestEngine* engine) {
       if (tc->expect == Expect::ArmsAPick) {
         // Not a preview at all: the tool asks for a face/plane first.
         IM_CHECK(s_App->sketchEdit.pickingPlane);
+        ctx->KeyPress(ImGuiKey_Escape);
+        ctx->Yield(2);
+        return;
+      }
+      if (tc->expect == Expect::RefusesVisibly) {
+        // Nothing to act on: no preview, the document as it was, and the
+        // tool's prompt says why. Even the base plane, which every part
+        // has, is refused and nothing is made.
+        IM_CHECK(!ui::HasPendingFeature(*s_App));
+        IM_CHECK(!s_App->sketchEdit.actionMsg.empty());
+        IM_CHECK(!s_App->sketchEdit.IsEditing());
+        if (s_App->sketchEdit.pickingPlane) {
+          ctx->ItemClick((std::string("//##DockHost/**/") +
+                          SketchPlane::StandardPlaneName(PlaneType::XY))
+                             .c_str());
+          ctx->Yield(2);
+          IM_CHECK(!s_App->sketchEdit.IsEditing());
+        }
+        IM_CHECK(ui::FingerprintOf(*Doc()) == before);
         ctx->KeyPress(ImGuiKey_Escape);
         ctx->Yield(2);
         return;
@@ -1854,7 +1967,8 @@ void RegisterModelingGuiTests(ImGuiTestEngine* engine) {
   // here at the other (docs/ui/tool-sessions.md#defaults-and-refusals).
   for (const ToolCase& tc : kToolCases) {
     if (tc.expect == Expect::ArmsAPick ||
-        tc.expect == Expect::RefusesUntilPicked)
+        tc.expect == Expect::RefusesUntilPicked ||
+        tc.expect == Expect::RefusesVisibly)
       continue;
     t = IM_REGISTER_TEST(engine, "defaults_scale", tc.name);
     t->TestFunc = [](ImGuiTestContext* ctx) {

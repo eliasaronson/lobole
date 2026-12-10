@@ -24,10 +24,11 @@
 #include "core/features/DerivedFeature.h"
 #include "core/features/ExtrudeFeature.h"
 #include "core/features/FilletFeature.h"
+#include "core/features/FrameFeature.h"
 #include "core/features/SketchFeature.h"
 #include "core/io/Serialization.h"
 #include "render/Camera.h"
-#include "ui/FeatureEditor.h"     // ArmSlot (blend edge re-pick)
+#include "ui/FeatureEditor.h" // ArmSlot (blend edge re-pick)
 #include "ui/Icons.h"
 #include "ui/ListSelection.h"     // ListRowClicked / DeleteSelection
 #include "ui/PrimitiveTool.h"     // a plane row answers the primitive pick
@@ -133,6 +134,7 @@ const char* FeatureIcon(const std::string& type) {
       {"CamProfile", "part.cam_profile"},
       {"SnapHook", "part.snap_hook"},
       {"Hole", "part.hole"},
+      {"HolePattern", "part.hole_pattern"},
       {"Shell", "part.shell"},
       {"Draft", "part.draft"},
       {"DeleteFace", "part.delete_face"},
@@ -240,6 +242,12 @@ void DrawFeatureTreePanel(AppState& state) {
           on.world = static_cast<PlaneType>(i);
           if (std::string why = BeginPlacedOn(state, on); !why.empty())
             state.sketchEdit.actionMsg = why; // still armed
+        } else if (armedForPlane &&
+                   state.sketchEdit.purpose == SketchPurpose::HolePattern) {
+          // No joint shares a base plane: still armed, and it says why.
+          state.sketchEdit.actionMsg =
+              "Hole pattern: a base plane is no anchor - pick a flat face, "
+              "or a Frame in the tree.";
         } else if (armedForPlane) {
           const SketchPurpose purpose = state.sketchEdit.purpose;
           state.sketchEdit.pickingPlane = false;
@@ -448,6 +456,16 @@ void DrawFeatureTreePanel(AppState& state) {
           on.featureId = datum->GetId();
           if (std::string why = BeginPlacedOn(state, on); !why.empty())
             state.sketchEdit.actionMsg = why;
+        } else if (state.sketchEdit.pickingPlane &&
+                   state.sketchEdit.purpose == SketchPurpose::HolePattern &&
+                   dynamic_cast<FrameFeature*>(feature) != nullptr) {
+          // A Frame row is the Hole pattern tool's anchor: the centres are
+          // clicked on its XY plane.
+          state.sketchEdit.pickingPlane = false;
+          const int n = static_cast<int>(doc->FeatureCount()) + 1;
+          BeginSketchOnFrame(state, *dynamic_cast<FrameFeature*>(feature),
+                             "Pattern points " + std::to_string(n),
+                             SketchPurpose::HolePattern);
         } else if (datum && state.sketchEdit.pickingPlane) {
           // A datum row IS the pick while one is armed, exactly as the base
           // planes are (U10) — a named plane in the tree beats hunting its

@@ -150,7 +150,12 @@ using ViewportDrag = mousenav::Action;
 // Primitive = not a sketch session at all: the Box / Cylinder / Sphere tool
 // borrows the plane pick, and a pick starts its preview
 // (AppState::primitive, ui/PrimitiveTool.h) instead of a sketch.
-enum class SketchPurpose { Freeform, Hole, Primitive, Template };
+enum class SketchPurpose { Freeform, Hole, Primitive, Template, HolePattern };
+// A centre-placing session: the Hole tool's, or the Hole pattern tool's
+// (docs/modeling/holes-and-threads.md#in-the-gui).
+inline bool IsHolePurpose(SketchPurpose p) {
+  return p == SketchPurpose::Hole || p == SketchPurpose::HolePattern;
+}
 
 enum class SketchTool {
   Select,

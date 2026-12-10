@@ -51,6 +51,7 @@ constexpr std::array kIcons = std::to_array<CommandIconEntry>({
     {"part.chamfer", ICON_DS_CHAMFER},
     {"part.rib", ICON_DS_RIB},
     {"part.hole", ICON_FA_BULLSEYE},
+    {"part.hole_pattern", ICON_FA_BRAILLE},
     {"part.thread", ICON_DS_THREAD},
     {"part.delete_face", ICON_FA_ERASER},
     {"part.offset_face", ICON_FA_EXPAND},

@@ -43,6 +43,7 @@
 #include "core/features/FrameFeature.h"
 #include "core/features/HemFeature.h"
 #include "core/features/HoleFeature.h"
+#include "core/features/HolePatternFeature.h"
 #include "core/features/JogFeature.h"
 #include "core/features/LoftFeature.h"
 #include "core/features/MoveFaceFeature.h"
@@ -2890,7 +2891,49 @@ void DrawFeatureParamWidgets(AppState& state, Feature& feature, size_t index,
     // lookup would refuse — and picking one DERIVES the diameter, which is why
     // the diameter row goes read-only rather than staying an editable number
     // that the next regeneration would silently overwrite.
-    {
+    // On a pattern with a thread, the pattern says what the joint is for
+    // and the hole how it is drilled for it: the thread is the pattern's
+    // (chosen here while the Hole pattern tool's pattern is still pending)
+    // and the Fit is the hole's (docs/modeling/holes-and-threads.md
+    // #a-hole-on-a-pattern).
+    auto* onPattern = dynamic_cast<HolePatternFeature*>(
+        ho->patternId != 0 ? state.document->FindFeatureById(ho->patternId)
+                           : nullptr);
+    if (onPattern != nullptr && !onPattern->thread.empty()) {
+      const bool pendingPattern =
+          !commit && state.pendingCompanionId == onPattern->GetId();
+      if (pendingPattern) {
+        static std::vector<std::string> threads;
+        if (threads.empty())
+          threads = parts::ClearanceSizes(nullptr);
+        std::vector<const char*> items;
+        int pick = 0;
+        for (size_t i = 0; i < threads.size(); i++) {
+          items.push_back(threads[i].c_str());
+          if (threads[i] == onPattern->thread)
+            pick = static_cast<int>(i);
+        }
+        if (!items.empty() && LabeledCombo("Thread", &pick, items.data(),
+                                           static_cast<int>(items.size()))) {
+          onPattern->thread = threads[static_cast<size_t>(pick)];
+          state.document->Regenerate();
+        }
+      } else {
+        LeftLabel("Thread");
+        ImGui::Text("%s (pattern '%s')", onPattern->thread.c_str(),
+                    onPattern->GetName().c_str());
+      }
+      const char* fits[] = {"close", "normal", "loose", "tapped"};
+      int f = 1;
+      for (int i = 0; i < 4; i++)
+        if (ho->fitKind == fits[i])
+          f = i;
+      if (LabeledCombo("Fit", &f, fits, 4)) {
+        nlohmann::json before = DocumentIO::FeatureToJson(*ho);
+        ho->fitKind = fits[f];
+        CommitDiscrete(state, feature, before, index, commit);
+      }
+    } else {
       static std::vector<std::string> sizes; // the table is immutable
       if (sizes.empty()) {
         sizes.push_back("(plain diameter)");
@@ -2926,10 +2969,10 @@ void DrawFeatureParamWidgets(AppState& state, Feature& feature, size_t index,
         }
       }
     }
-    ImGui::BeginDisabled(!ho->fitThread.empty());
+    ImGui::BeginDisabled(!ho->FitThread().empty());
     ExprDim(state, feature, index, commit, "Diameter", ho->diameter);
     ImGui::EndDisabled();
-    if (!ho->fitThread.empty() &&
+    if (!ho->FitThread().empty() &&
         ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
       ImGui::SetTooltip("Derived from the fit — set 'Drilled for' back to a "
                         "plain diameter to type one");
@@ -2963,11 +3006,11 @@ void DrawFeatureParamWidgets(AppState& state, Feature& feature, size_t index,
         ImGui::SetTooltip("The point's included angle at the floor; 0 "
                           "derives it (now %.0f: %s), 180 is flat",
                           ho->PointAngleUsed(),
-                          ho->fitThread.empty()
+                          ho->FitThread().empty()
                               ? "a plain diameter keeps a flat floor"
                               : "a jobber drill's, as a fit's drill is");
     }
-    if (ho->fitKind == "tapped" && !ho->fitThread.empty()) {
+    if (ho->fitKind == "tapped" && !ho->FitThread().empty()) {
       ExprDim(state, feature, index, commit, "Thread depth", ho->threadDepth);
       if (ImGui::IsItemHovered())
         ImGui::SetTooltip("How deep it is threaded from the mouth; 0 derives "
@@ -2984,7 +3027,13 @@ void DrawFeatureParamWidgets(AppState& state, Feature& feature, size_t index,
       ExprDim(state, feature, index, commit, "C'sink dia", ho->csDiameter);
       ExprDim(state, feature, index, commit, "C'sink depth", ho->csDepth);
     }
-    if (Feature* src = state.document->FindFeatureById(ho->sketchId)) {
+    if (ho->patternId != 0) {
+      if (onPattern != nullptr)
+        ImGui::Text("Pattern: %s (%zu holes)", onPattern->GetName().c_str(),
+                    onPattern->Holes().size());
+      else
+        ImGui::TextColored(ImVec4(0.9f, 0.4f, 0.4f, 1.0f), "Pattern: missing");
+    } else if (Feature* src = state.document->FindFeatureById(ho->sketchId)) {
       // The centre count is the confirmation the user wants right here: it
       // says how many holes this feature will drill.
       size_t centres = 0;
@@ -3139,6 +3188,67 @@ void DrawFeatureParamWidgets(AppState& state, Feature& feature, size_t index,
     DrawCamProfileRows(state, feature, index, commit);
   } else if (dynamic_cast<SnapHookFeature*>(&feature) != nullptr) {
     DrawSnapHookRows(state, feature, index, commit);
+  } else if (auto* hp = dynamic_cast<HolePatternFeature*>(&feature)) {
+    // A joint's layout (docs/modeling/holes-and-threads.md#hole-patterns):
+    // what it stands on, where on it, and the holes.
+    LeftLabel("Anchor");
+    if (hp->frameId != 0) {
+      const Feature* fr = state.document->FindFeatureById(hp->frameId);
+      ImGui::Text("%s", fr != nullptr ? fr->GetName().c_str() : "(missing)");
+    } else {
+      ImGui::Text("%s",
+                  hp->face.name.empty() ? "(none)" : hp->face.name.c_str());
+    }
+    ExprDim(state, feature, index, commit, "Origin U", hp->originExpr[0],
+            hp->origin[0], -1e9);
+    ExprDim(state, feature, index, commit, "Origin V", hp->originExpr[1],
+            hp->origin[1], -1e9);
+    ExprDim(state, feature, index, commit, "Turn (deg)", hp->rotationDeg,
+            -360.0);
+    {
+      static std::vector<std::string> threads;
+      if (threads.empty()) {
+        threads.push_back("(none: each hole states its size)");
+        for (const std::string& sz : parts::ClearanceSizes(nullptr))
+          threads.push_back(sz);
+      }
+      std::vector<const char*> items;
+      int pick = 0;
+      for (size_t i = 0; i < threads.size(); i++) {
+        items.push_back(threads[i].c_str());
+        if (i > 0 && threads[i] == hp->thread)
+          pick = static_cast<int>(i);
+      }
+      if (LabeledCombo("Thread", &pick, items.data(),
+                       static_cast<int>(items.size()))) {
+        nlohmann::json before = DocumentIO::FeatureToJson(*hp);
+        hp->thread = pick == 0 ? std::string{} : threads[pick];
+        CommitDiscrete(state, feature, before, index, commit);
+      }
+    }
+    if (hp->sketchId != 0) {
+      const Feature* sk = state.document->FindFeatureById(hp->sketchId);
+      ImGui::Text("Centres: %s (%zu holes)",
+                  sk != nullptr ? sk->GetName().c_str() : "(missing)",
+                  hp->Holes().size());
+    } else {
+      hp->pointExprs.resize(hp->points.size());
+      for (size_t i = 0; i < hp->points.size(); i++) {
+        ImGui::PushID(static_cast<int>(i));
+        const std::string u = "Hole " + std::to_string(i) + " u";
+        const std::string v = "Hole " + std::to_string(i) + " v";
+        ExprDim(state, feature, index, commit, u.c_str(), hp->pointExprs[i][0],
+                hp->points[i].x, -1e9);
+        ExprDim(state, feature, index, commit, v.c_str(), hp->pointExprs[i][1],
+                hp->points[i].y, -1e9);
+        ImGui::PopID();
+      }
+    }
+    // The Holes standing on it.
+    for (const auto& f : state.document->GetFeatures())
+      if (const auto* h = dynamic_cast<const HoleFeature*>(f.get());
+          h != nullptr && h->patternId == hp->GetId())
+        ImGui::TextDisabled("Drilled by %s", h->GetName().c_str());
   } else if (auto* th = dynamic_cast<ThreadFeature*>(&feature)) {
     // Designation combo: the ISO series + Custom (manual pitch).
     const auto& series = threads::All();

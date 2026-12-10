@@ -201,6 +201,20 @@ bool HandleSketchViewport(AppState& state, const glm::vec2& mousePos,
           // armed with an explanation rather than making a bad sketch.
           if (!BeginHoleSketchOnFace(state, hit.meshId, hit.faceIndex))
             edit.actionMsg = "Hole: that face is curved - pick a flat one.";
+        } else if (edit.purpose == SketchPurpose::HolePattern &&
+                   (hit.hit || datumId == 0)) {
+          // A pattern stands on a flat face it can name, a Frame or a datum
+          // plane -- never a base plane, which no joint shares
+          // (docs/modeling/holes-and-threads.md#in-the-gui).
+          if (!hit.hit) {
+            if (plane >= 0)
+              edit.actionMsg = "Hole pattern: a base plane is no anchor - "
+                               "pick a flat face, or a Frame in the tree.";
+          } else if (!BeginHoleSketchOnFace(state, hit.meshId, hit.faceIndex,
+                                            SketchPurpose::HolePattern)) {
+            edit.actionMsg = "Hole pattern: that face is curved - pick a "
+                             "flat one, or a Frame in the tree.";
+          }
         } else if (hit.hit) {
           // The B-rep face's own frame when it is planar (a plane baked from
           // the render mesh is a float approximation of it); the mesh's
@@ -315,7 +329,7 @@ bool HandleSketchViewport(AppState& state, const glm::vec2& mousePos,
       edit.selectedConstraint = -1; // deselect the constraint first
     } else if (!edit.selected.empty()) {
       edit.selected.clear();
-    } else if (edit.purpose == SketchPurpose::Hole) {
+    } else if (IsHolePurpose(edit.purpose)) {
       CancelHoleSession(state); // discards the sketch if nothing was drawn
     } else {
       edit = SketchEditState{}; // leave sketch edit
@@ -326,7 +340,7 @@ bool HandleSketchViewport(AppState& state, const glm::vec2& mousePos,
   // Enter ends centre placement and opens the hole options — the ✓ button's
   // keyboard twin. Guarded like the Escape ladder: a live value field owns
   // the key. (Sketch mode has no other global Enter binding.)
-  if (edit.purpose == SketchPurpose::Hole && !ImGui::GetIO().WantTextInput &&
+  if (IsHolePurpose(edit.purpose) && !ImGui::GetIO().WantTextInput &&
       edit.editingDim < 0 && !edit.dimOnCreateOpen &&
       ImGui::IsKeyPressed(ImGuiKey_Enter, /*repeat=*/false)) {
     BeginSketchHole(state);

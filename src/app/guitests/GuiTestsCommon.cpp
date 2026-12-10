@@ -672,7 +672,7 @@ bool WaitForStudyResult(ImGuiTestContext* ctx, uint64_t studyId) {
   return false;
 }
 
-const ToolCase kToolCases[47] = {
+const ToolCase kToolCases[48] = {
     // The primitives stand on something: each arms a face/plane pick, and
     // the Top plane of an empty part is enough for its defaults.
     {"box", "###tb_box", Needs::Nothing, Expect::PickThenChanges},
@@ -730,6 +730,10 @@ const ToolCase kToolCases[47] = {
     {"snap_hook", "###tb_snap_hook", Needs::Body, Expect::RefusesUntilPicked},
     {"rib", "###tb_rib", Needs::BodyAndOpenSketch, Expect::Changes},
     {"hole", "###tb_hole", Needs::Body, Expect::ArmsAPick},
+    // A pattern stands on a flat face or a Frame, and an empty part has
+    // neither: the tool says so where its pick would be.
+    {"hole_pattern", "###tb_hole_pattern", Needs::Nothing,
+     Expect::RefusesVisibly},
     {"new_sketch", "###tb_new_sketch", Needs::Nothing, Expect::ArmsAPick},
     // Sheet metal. The base flange thickens the profile by the document's
     // gauge, so with stock declared it changes the model on its defaults.

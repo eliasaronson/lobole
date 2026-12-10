@@ -14,6 +14,7 @@
 
 class SketchFeature;
 class DatumPlaneFeature;
+class FrameFeature;
 struct LineVertex3D;
 
 namespace ui {
@@ -73,8 +74,13 @@ uint64_t BeginSketchOnFace(AppState& state, const ElementRef& ref,
 // (CADShape::FacePlane) — FaceSelector's normal is a tessellation average,
 // which would happily build a tangent plane on a cylinder. On success the
 // session is SketchPurpose::Hole with the Point tool armed.
-bool BeginHoleSketchOnFace(AppState& state, uint32_t meshId,
-                           uint32_t faceIndex);
+// `purpose` HolePattern starts the Hole pattern tool's session, which
+// needs a face it can name (false otherwise).
+bool BeginHoleSketchOnFace(AppState& state, uint32_t meshId, uint32_t faceIndex,
+                           SketchPurpose purpose = SketchPurpose::Hole);
+// A sketch on a Frame's XY plane (X as u), tracking it through planeRef.
+uint64_t BeginSketchOnFrame(AppState& state, const FrameFeature& frame,
+                            const std::string& name, SketchPurpose purpose);
 
 // Re-points an existing face-attached sketch at another face (one undoable
 // edit). Backs the "Reattach face…" flow.

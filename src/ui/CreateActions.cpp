@@ -24,6 +24,7 @@
 #include "common/Logger.h"
 #include "core/AssemblySolve.h"
 #include "core/Command.h"
+#include "core/DatumFrame.h"
 #include "core/ElementHistory.h" // topo::ResolveEdgeOnBody (blend edge picks)
 #include "core/Expression.h"
 #include "core/Feature.h"
@@ -1194,6 +1195,54 @@ void StartHoleTool(AppState& state) {
   state.sketchEdit = SketchEditState{}; // reset FIRST, then arm
   state.sketchEdit.pickingPlane = true;
   state.sketchEdit.purpose = SketchPurpose::Hole;
+  state.sketchEdit.actionMsg = refusal;
+}
+
+// The Hole pattern tool (docs/modeling/holes-and-threads.md#in-the-gui): the
+// Hole tool's flow, standing on an anchor. A flat face picked in the
+// viewport, or a Frame or DatumPlane row in the tree, opens the centre
+// session on it; Enter makes the pattern and a Hole on it. A part with no
+// flat face and no Frame has nothing to stand a pattern on: the tool says
+// so where its pick would be, and nothing changes.
+void StartHolePatternTool(AppState& state) {
+  if (!state.document)
+    return;
+  bool anchor = false;
+  for (const auto& f : state.document->GetFeatures())
+    anchor =
+        anchor || (datumframe::IsAnchor(*f) &&
+                   dynamic_cast<const DatumAxisFeature*>(f.get()) == nullptr);
+  for (const Body& b : state.document->GetBodies()) {
+    if (anchor || b.reference || !b.shape.IsValid())
+      break;
+    for (const auto& [idx, name] : b.elementMap.names) {
+      (void)name;
+      glm::dvec3 c, n, u;
+      if (b.shape.FacePlane(idx, c, n, u)) {
+        anchor = true;
+        break;
+      }
+    }
+  }
+  std::string refusal;
+  if (!anchor) {
+    refusal = "Hole pattern: this part has no flat face and no Frame to stand "
+              "a pattern on - model the part, or add a Frame, first.";
+  } else if (const SelectionItem* item =
+                 state.selection.First(SelectionItem::Kind::Face)) {
+    // Select-first, as the Hole tool: a picked flat face is the anchor.
+    uint32_t meshId = 0, faceIndex = 0;
+    if (ResolveFaceItem(state, *item, meshId, faceIndex)) {
+      if (BeginHoleSketchOnFace(state, meshId, faceIndex,
+                                SketchPurpose::HolePattern))
+        return;
+      refusal = "Hole pattern: that face is curved - pick a flat one, or a "
+                "Frame in the tree.";
+    }
+  }
+  state.sketchEdit = SketchEditState{};
+  state.sketchEdit.pickingPlane = true;
+  state.sketchEdit.purpose = SketchPurpose::HolePattern;
   state.sketchEdit.actionMsg = refusal;
 }
 

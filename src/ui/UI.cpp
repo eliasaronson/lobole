@@ -140,6 +140,9 @@ void DrawModelToolPrompt(AppState& state) {
   if (prompt == nullptr && state.sketchEdit.pickingPlane) {
     prompt = state.sketchEdit.purpose == SketchPurpose::Hole
                  ? "Hole (Step 1/3): click the flat face to drill into"
+             : state.sketchEdit.purpose == SketchPurpose::HolePattern
+                 ? "Hole pattern (Step 1/3): click the flat face the joint's "
+                   "holes go through, or a Frame in the tree"
              : state.sketchEdit.purpose == SketchPurpose::Template
                  ? "Insert template: click a flat face or a plane to stand "
                    "it on"

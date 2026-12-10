@@ -160,6 +160,9 @@ TEST_CASE("every command ships bound, or is on the list", "[keymap]") {
       // A model is compared with its scan once it is built, from the
       // toolbar.
       "part.compare_scan",
+      // A joint's hole layout, drawn a few times a part beside the Hole
+      // (H), which every hole still is.
+      "part.hole_pattern",
       "view.reset_layout",
       "view.controls_help",
       // The sketch "more constraints" flyout: a constraint used once a month

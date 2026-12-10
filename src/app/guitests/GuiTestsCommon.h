@@ -248,6 +248,7 @@ enum class Expect {
   ArmsAPick,          // not a preview: the tool asks for a face/plane first
   PickThenChanges,    // asks for a face/plane; given the Top plane, Changes
   HarmlessNoOp,       // accepting cleanly changes nothing, and that is correct
+  RefusesVisibly,     // nothing to act on: the tool says why, nothing changes
 };
 struct ToolCase {
   const char* name; // test name = the id without "###tb_"
@@ -255,7 +256,7 @@ struct ToolCase {
   Needs needs;
   Expect expect;
 };
-extern const ToolCase kToolCases[47];
+extern const ToolCase kToolCases[48];
 const ToolCase* FindToolCase(const char* testName);
 
 // A file under tests/fixtures/ in the source tree ("images/checker16x12.png").

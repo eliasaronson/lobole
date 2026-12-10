@@ -522,6 +522,8 @@ const std::vector<Command>& Table() {
     add("part.fillet", IdleBody, [](AppState& s) { CreateFillet(s); });
     add("part.chamfer", IdleBody, [](AppState& s) { CreateChamfer(s); });
     add("part.hole", IdleBody, [](AppState& s) { StartHoleTool(s); });
+    add("part.hole_pattern", Idle,
+        [](AppState& s) { StartHolePatternTool(s); });
     add("part.thread", IdleBody, [](AppState& s) { CreateThread(s); });
     add("part.worm", IdleBody, [](AppState& s) { CreateWorm(s); });
     add("part.worm_wheel", IdleBody, [](AppState& s) { CreateWormWheel(s); });

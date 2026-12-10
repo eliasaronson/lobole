@@ -218,6 +218,10 @@ void StartNewSketch(AppState& state);
 // centres into a Hole preview. A single planar face already selected skips
 // the pick. No-op without a body (there would be nothing to cut).
 void StartHoleTool(AppState& state);
+// The Hole pattern tool: a flat face or a Frame, the centres clicked on it,
+// then a HolePattern and a Hole on it; refused visibly on a part with no
+// flat face and no Frame.
+void StartHolePatternTool(AppState& state);
 
 // The features in [0, beforeIndex) that produce a body (primitives, imports,
 // extrude/revolve in NewBody mode, and earlier booleans), as {featureId,

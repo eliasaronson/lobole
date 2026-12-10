@@ -36,6 +36,7 @@
 #include "core/features/ExtrudeFeature.h"
 #include "core/features/FilletFeature.h"
 #include "core/features/FrameFeature.h"
+#include "core/features/HolePatternFeature.h"
 #include "core/fem/FemTopo.h"
 #include "core/io/Autosaver.h"
 #include "core/io/GitVault.h"
@@ -454,7 +455,47 @@ float FrameTriadLength(AppState& state) {
   return 0.5f * DatumHalfExtent(state);
 }
 
+// A hole pattern (docs/modeling/holes-and-threads.md#in-the-gui): a centre
+// mark and a short axis out of the part per hole, and its joint frame's
+// triad -- the joint's layout, drawn whether or not datums are shown.
+static void AppendHolePatternLines(AppState& state,
+                                   std::vector<LineVertex3D>& lines) {
+  const float len = FrameTriadLength(state);
+  for (size_t i = 0; i < state.document->FeatureCount(); i++) {
+    auto* hp = dynamic_cast<HolePatternFeature*>(state.document->GetFeature(i));
+    if (!hp || !hp->GetError().empty() || hp->IsSuppressed())
+      continue;
+    const bool emphasized = hp->GetId() == state.pendingFeatureId ||
+                            hp->GetId() == state.pendingCompanionId ||
+                            hp->GetId() == SelectedFeatureId(state);
+    const float k = emphasized ? 1.4f : 1.0f;
+    const glm::dmat4& m = hp->JointFrame();
+    const glm::vec3 x(m[0]), y(m[1]), z(m[2]), o(m[3]);
+    const glm::vec3 tints[3] = {glm::vec3(0.90f, 0.30f, 0.30f),
+                                glm::vec3(0.35f, 0.85f, 0.35f),
+                                glm::vec3(0.35f, 0.55f, 1.00f)};
+    const glm::vec3 axes[3] = {x, y, z};
+    for (int a = 0; a < 3; a++) {
+      lines.push_back(LineVertex(o, tints[a] * k));
+      lines.push_back(LineVertex(o + axes[a] * len, tints[a] * k));
+    }
+    const glm::vec3 mark = glm::vec3(1.0f, 0.75f, 0.30f) * k;
+    const float r = 0.25f * len;
+    for (const PatternHole& h : hp->Holes()) {
+      const glm::vec3 c(h.position);
+      lines.push_back(LineVertex(c - x * r, mark));
+      lines.push_back(LineVertex(c + x * r, mark));
+      lines.push_back(LineVertex(c - y * r, mark));
+      lines.push_back(LineVertex(c + y * r, mark));
+      lines.push_back(LineVertex(c - z * r, mark));
+      lines.push_back(LineVertex(c + z * (2.0f * r), mark));
+    }
+  }
+}
+
 void AppendFrameLines(AppState& state, std::vector<LineVertex3D>& lines) {
+  if (state.document)
+    AppendHolePatternLines(state, lines);
   if (!state.document || !DatumPlanesVisible(state))
     return;
   const float len = FrameTriadLength(state);

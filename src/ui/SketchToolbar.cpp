@@ -7,9 +7,11 @@
 
 #include "core/features/ExtrudeFeature.h"
 #include "core/features/HoleFeature.h"
+#include "core/features/HolePatternFeature.h"
 #include "core/features/RevolveFeature.h"
 #include "core/features/SketchFeature.h"
 #include "core/io/Serialization.h" // DocumentIO (break-link commit)
+#include "core/parts/FastenerTable.h"
 #include "core/sketch/SketchProfile.h"
 #include "core/sketch/SketchSolver.h"
 #include "core/sketch/SketchText.h"
@@ -364,6 +366,7 @@ void DrawSketchToolWindow(AppState& state) {
 
   if (edit.pickingPlane) {
     const bool hole = edit.purpose == SketchPurpose::Hole;
+    const bool pattern = edit.purpose == SketchPurpose::HolePattern;
     const bool tmpl = edit.purpose == SketchPurpose::Template;
     const bool prim = edit.purpose == SketchPurpose::Primitive || tmpl;
     const std::string primPrompt =
@@ -372,18 +375,22 @@ void DrawSketchToolWindow(AppState& state) {
              : std::string("Pick a flat face or a plane for the ") +
                    primitive::KindName(state.primitive.kind) +
                    " to stand on. (Esc to cancel)";
-    BeginToolWindowFrame(state, hole   ? "Hole"
-                                : tmpl ? "Insert template"
+    BeginToolWindowFrame(state, hole      ? "Hole"
+                                : pattern ? "Hole pattern"
+                                : tmpl    ? "Insert template"
                                 : prim
                                     ? primitive::KindName(state.primitive.kind)
                                     : "New Sketch");
     ImGui::TextWrapped(
         "%s",
-        hole   ? "Step 1 of 3 - pick the FLAT face to drill into. (Esc to "
-                 "cancel)"
-        : prim ? primPrompt.c_str()
+        hole      ? "Step 1 of 3 - pick the FLAT face to drill into. (Esc to "
+                    "cancel)"
+        : pattern ? "Step 1 of 3 - pick the FLAT face the joint's holes go "
+                    "through, or a Frame or datum plane in the tree. (Esc to "
+                    "cancel)"
+        : prim    ? primPrompt.c_str()
                : "Pick a plane or a model face to sketch on. (Esc to cancel)");
-    if (prim && !edit.actionMsg.empty()) {
+    if ((prim || pattern) && !edit.actionMsg.empty()) {
       ImGui::PushTextWrapPos(0.0f);
       ImGui::TextColored(ImVec4(0.85f, 0.75f, 0.40f, 1.0f), "%s",
                          edit.actionMsg.c_str());
@@ -429,17 +436,22 @@ void DrawSketchToolWindow(AppState& state) {
     // A Hole session gets a window of its own while placing centres — but
     // only when no per-tool session owns the window, so switching to e.g.
     // Pattern (to array the centres) still shows Pattern's options.
-    if (edit.purpose == SketchPurpose::Hole) {
+    if (IsHolePurpose(edit.purpose)) {
+      const bool pattern = edit.purpose == SketchPurpose::HolePattern;
       size_t centres = 0;
       for (const sketch::Entity& e : sketch->entities)
         if (std::get_if<sketch::Point>(&e) != nullptr)
           centres++;
-      BeginToolWindowFrame(state, "Hole");
-      ImGui::TextWrapped("Step 2 of 3 - click the hole centres on the face.");
+      BeginToolWindowFrame(state, pattern ? "Hole pattern" : "Hole");
+      ImGui::TextWrapped(pattern
+                             ? "Step 2 of 3 - click the joint's hole centres."
+                             : "Step 2 of 3 - click the hole centres on the "
+                               "face.");
       ImGui::Text("Centres: %zu", centres);
       bool toOptions = false, cancel = false;
       ImGui::BeginDisabled(centres == 0);
-      if (ImGui::Button("Hole options (Enter)"))
+      if (ImGui::Button(pattern ? "Thread and holes (Enter)###hole_options"
+                                : "Hole options (Enter)###hole_options"))
         toOptions = true;
       ImGui::EndDisabled();
       ImGui::SameLine();
@@ -1128,6 +1140,46 @@ size_t HolePointCount(const SketchFeature& sketch) {
 }
 } // namespace
 
+namespace {
+// The Hole pattern tool's last step
+// (docs/modeling/holes-and-threads.md#in-the-gui): the pattern on the
+// sketch's anchor (its face, or the Frame or datum plane it is on) goes in
+// as the pending companion, and a through Hole on it is the preview, its
+// fit the pattern's thread at a normal clearance. The thread is derived
+// from the face, never a literal: the clearance table's size whose normal
+// hole is nearest the Hole tool's own first diameter. Accept commits both
+// as one step.
+void BeginHolePatternPreview(AppState& state, const SketchFeature& sketch,
+                             uint64_t sketchId, double dia) {
+  auto hp = std::make_unique<HolePatternFeature>(
+      "Hole pattern " + std::to_string(state.document->FeatureCount() + 1));
+  if (sketch.faceRef.IsSet())
+    hp->face = sketch.faceRef;
+  else
+    hp->frameId = sketch.planeRef;
+  hp->sketchId = sketchId;
+  double best = 1e300;
+  for (const std::string& sz : parts::ClearanceSizes(nullptr))
+    if (const auto d =
+            parts::HoleDiameter(sz, parts::Fit::Normal, 0.0, nullptr);
+        d && std::abs(*d - dia) < best) {
+      best = std::abs(*d - dia);
+      hp->thread = sz;
+    }
+  state.document->AddFeature(std::move(hp));
+  const uint64_t patternId =
+      state.document->GetFeature(state.document->FeatureCount() - 1)->GetId();
+  auto hole = std::make_unique<HoleFeature>(
+      "Hole " + std::to_string(state.document->FeatureCount() + 1), 0,
+      HoleKind::Simple, dia, dia * 2.0);
+  hole->patternId = patternId;
+  hole->fitKind = "normal";
+  hole->through = true;
+  BeginPreviewFeature(state, std::move(hole));
+  state.pendingCompanionId = patternId;
+}
+} // namespace
+
 bool CanBeginSketchHole(const AppState& state) {
   const auto* sk = dynamic_cast<const SketchFeature*>(
       state.document
@@ -1148,8 +1200,13 @@ void BeginSketchHole(AppState& state) {
   }
   const int n = static_cast<int>(state.document->FeatureCount()) + 1;
   const uint64_t sketchId = edit.activeSketchId;
+  const bool pattern = edit.purpose == SketchPurpose::HolePattern;
   edit = SketchEditState{}; // exit sketch mode so the preview + dialog show
   const double dia = DefaultHoleDiameter(*sketch);
+  if (pattern) {
+    BeginHolePatternPreview(state, *sketch, sketchId, dia);
+    return;
+  }
   // Blind depth follows the diameter (2x is an ordinary tapped depth) so it
   // is derived too — it only shows once "Through all" is unticked.
   auto hole = std::make_unique<HoleFeature>(
