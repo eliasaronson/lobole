@@ -2163,7 +2163,7 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
     if (!only.empty())
       return remote::Answer(out);
     out.inspection_contract = remote::DescribeInspectionContract{
-        remote::InspectionContracts()["version"].get<int>(),
+        remote::InspectionContracts()["version"].get<int>(), // checked: ours
         std::string(remote::kInspectionContractHash),
         remote::InspectionContracts()["dialect"].get<std::string>()};
     auto& featureTypes = out.feature_types.emplace();
