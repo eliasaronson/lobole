@@ -1,0 +1,540 @@
+// SPDX-FileCopyrightText: Elias Högbom Aronsson and Loböle contributors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+#pragma once
+
+#include "remote/RpcResult.h"
+#include "remote/results/CommonResults.h"
+
+// What the contact RPCs answer (src/remote/RemoteContact.cpp,
+// docs/inspect/README.md): contact_report and contact_status,
+// check_insertion, check_assembly_sequence, check_seal and
+// check_containment. Result structs and their field lists only:
+// tools/rpc_results_scan.py reads this file.
+namespace remote {
+
+// --- designed overlaps (docs/inspect/README.md#designed-overlaps) ----------
+
+// A press fit the size bands allow, relieved rather than a clash
+// (docs/tolerances/README.md#press-fits).
+struct ContactPressFit {
+  std::string fit;
+  double diameter_mm;
+  double interference_mm;
+  double max_interference_mm;
+  double engaged_length_mm;
+  double volume_mm3;
+};
+LOBOLE_RESULT(ContactPressFit, fit, diameter_mm, interference_mm,
+              max_interference_mm, engaged_length_mm, volume_mm3)
+
+// A round overlap beside a banded face that is not a fit, and why.
+struct ContactFitRefused {
+  std::string fit;
+  std::string reason;
+  std::optional<double> interference_mm;
+  std::optional<double> max_interference_mm;
+  std::optional<double> excess_mm;
+};
+LOBOLE_RESULT(ContactFitRefused, fit, reason, interference_mm,
+              max_interference_mm, excess_mm)
+
+// A snap hook's nose through the other part, relieved.
+struct ContactSnapEngagement {
+  std::string hook;
+  uint64_t hook_id;
+  double depth_mm;
+  double undercut_mm;
+  double volume_mm3;
+  std::array<double, 3> at_mm;
+};
+LOBOLE_RESULT(ContactSnapEngagement, hook, hook_id, depth_mm, undercut_mm,
+              volume_mm3, at_mm)
+
+// What is left beside a snap hook's nose: still a clash, and why.
+struct ContactSnapRefused {
+  std::string hook;
+  uint64_t hook_id;
+  std::string reason;
+  double volume_mm3;
+};
+LOBOLE_RESULT(ContactSnapRefused, hook, hook_id, reason, volume_mm3)
+
+// One piece of an overlap in several pieces apart.
+struct ContactSite {
+  double volume_mm3;
+  std::array<double, 3> centroid_mm;
+  std::array<double, 3> bbox_min_mm;
+  std::array<double, 3> bbox_max_mm;
+};
+LOBOLE_RESULT(ContactSite, volume_mm3, centroid_mm, bbox_min_mm, bbox_max_mm)
+
+// The designed overlaps relieved from a pair, and why one was not: what
+// the `interference` answer carries beside its own keys.
+struct ContactDesigned {
+  std::optional<std::vector<ContactPressFit>> press_fits;
+  std::optional<double> press_fit_volume_mm3;
+  std::optional<std::vector<ContactFitRefused>> press_fit_refused;
+  std::optional<std::vector<ContactSnapEngagement>> snap_engagements;
+  std::optional<double> snap_volume_mm3;
+  std::optional<std::vector<ContactSnapRefused>> snap_refused;
+};
+LOBOLE_RESULT(ContactDesigned, press_fits, press_fit_volume_mm3,
+              press_fit_refused, snap_engagements, snap_volume_mm3,
+              snap_refused)
+
+// An overlap's site and what was relieved of it, as `interference` and a
+// contact_report clash carry it.
+struct ContactOverlapSite {
+  size_t engaged_thread_pairs;
+  double thread_engagement_volume_mm3;
+  size_t ring_grip_pairs;
+  double ring_grip_volume_mm3;
+  size_t press_fit_pairs;
+  std::optional<std::vector<ContactPressFit>> press_fits;
+  std::optional<double> press_fit_volume_mm3;
+  std::optional<std::vector<ContactFitRefused>> press_fit_refused;
+  std::optional<std::vector<ContactSnapEngagement>> snap_engagements;
+  std::optional<double> snap_volume_mm3;
+  std::optional<std::vector<ContactSnapRefused>> snap_refused;
+  std::optional<std::array<double, 3>> centroid_mm;
+  std::optional<std::array<double, 3>> bbox_min_mm;
+  std::optional<std::array<double, 3>> bbox_max_mm;
+  std::optional<std::vector<ContactSite>> sites;
+  std::optional<size_t> site_count;
+};
+LOBOLE_RESULT(ContactOverlapSite, engaged_thread_pairs,
+              thread_engagement_volume_mm3, ring_grip_pairs,
+              ring_grip_volume_mm3, press_fit_pairs, press_fits,
+              press_fit_volume_mm3, press_fit_refused, snap_engagements,
+              snap_volume_mm3, snap_refused, centroid_mm, bbox_min_mm,
+              bbox_max_mm, sites, site_count)
+
+// --- contact_report ---------------------------------------------------------
+
+// A clash: solid in solid, where it is, and what was relieved of it. The
+// ids are an assembly's occurrences' (absent on a part's bodies). A clash
+// always has its site: an overlap's volume is what makes it one.
+struct ContactClash {
+  std::string a;
+  std::optional<uint64_t> a_id;
+  std::string b;
+  std::optional<uint64_t> b_id;
+  std::array<double, 3> bbox_max_mm;
+  std::array<double, 3> bbox_min_mm;
+  std::array<double, 3> centroid_mm;
+  size_t engaged_thread_pairs;
+  size_t press_fit_pairs;
+  std::optional<std::vector<ContactFitRefused>> press_fit_refused;
+  std::optional<std::vector<ContactSnapEngagement>> snap_engagements;
+  std::optional<double> snap_volume_mm3;
+  std::optional<std::vector<ContactSnapRefused>> snap_refused;
+  size_t ring_grip_pairs;
+  double ring_grip_volume_mm3;
+  std::optional<size_t> site_count;
+  std::optional<std::vector<ContactSite>> sites;
+  double thread_engagement_volume_mm3;
+  double volume_mm3;
+  std::optional<std::vector<ContactPressFit>> press_fits;
+  std::optional<double> press_fit_volume_mm3;
+};
+LOBOLE_RESULT(ContactClash, a, a_id, b, b_id, bbox_max_mm, bbox_min_mm,
+              centroid_mm, engaged_thread_pairs, press_fit_pairs,
+              press_fit_refused, snap_engagements, snap_volume_mm3,
+              snap_refused, ring_grip_pairs, ring_grip_volume_mm3, site_count,
+              sites, thread_engagement_volume_mm3, volume_mm3, press_fits,
+              press_fit_volume_mm3)
+
+// A pair apart by no more than near_tol.
+struct ContactNearMiss {
+  std::string a;
+  std::optional<uint64_t> a_id;
+  std::string b;
+  std::optional<uint64_t> b_id;
+  double distance;
+};
+LOBOLE_RESULT(ContactNearMiss, a, a_id, b, b_id, distance)
+
+// A pair the sweep checked: its state, and what was relieved of it.
+struct ContactPair {
+  std::string a;
+  std::optional<uint64_t> a_id;
+  std::string b;
+  std::optional<uint64_t> b_id;
+  double distance;
+  std::optional<double> press_fit_volume_mm3;
+  std::optional<std::vector<ContactPressFit>> press_fits;
+  std::string state;
+  double volume_mm3;
+  std::optional<std::vector<ContactFitRefused>> press_fit_refused;
+  std::optional<std::vector<ContactSnapEngagement>> snap_engagements;
+  std::optional<double> snap_volume_mm3;
+  std::optional<std::vector<ContactSnapRefused>> snap_refused;
+  std::optional<std::string> checked;
+};
+LOBOLE_RESULT(ContactPair, a, a_id, b, b_id, distance, press_fit_volume_mm3,
+              press_fits, state, volume_mm3, press_fit_refused,
+              snap_engagements, snap_volume_mm3, snap_refused, checked)
+
+// A pair carrying press fits, with them.
+struct ContactFitPair {
+  std::string a;
+  std::optional<uint64_t> a_id;
+  std::string b;
+  std::optional<uint64_t> b_id;
+  std::vector<ContactPressFit> fits;
+  double volume_mm3;
+};
+LOBOLE_RESULT(ContactFitPair, a, a_id, b, b_id, fits, volume_mm3)
+
+// Two touching occurrences no mate joins.
+struct ContactUnmated {
+  std::string a;
+  std::string b;
+};
+LOBOLE_RESULT(ContactUnmated, a, b)
+
+// A mate whose two sides do not touch.
+struct ContactUnrealized {
+  uint64_t id;
+  std::string mate;
+};
+LOBOLE_RESULT(ContactUnrealized, id, mate)
+
+// A pair too heavy to check exactly, not started.
+struct ContactNotChecked {
+  std::string a;
+  std::string b;
+  size_t faces;
+  std::string why;
+  std::optional<uint64_t> a_id;
+  std::optional<uint64_t> b_id;
+};
+LOBOLE_RESULT(ContactNotChecked, a, b, faces, why, a_id, b_id)
+
+// A finished contact report: what the synchronous call answers, and what
+// contact_status hands back of an async one.
+struct ContactReport {
+  bool clash;
+  std::vector<ContactClash> clashes;
+  std::vector<std::vector<std::string>> components;
+  bool connected;
+  double elapsed_s;
+  std::string mode;
+  std::vector<ContactNearMiss> near_misses;
+  double near_tol;
+  std::optional<size_t> occurrences;
+  std::vector<ContactPair> pairs;
+  size_t pairs_box_cleared;
+  size_t pairs_checked;
+  std::vector<ContactFitPair> press_fits;
+  Receipt receipt;
+  double touch_tol;
+  std::optional<std::vector<ContactUnmated>> unmated_contacts;
+  std::optional<std::vector<ContactUnrealized>> unrealized_mates;
+  std::optional<size_t> bodies;
+  std::optional<std::string> scope;
+  std::optional<size_t> pairs_unchecked;
+  std::optional<bool> truncated;
+  std::optional<std::string> truncation;
+  std::optional<double> deflection_mm;
+  std::optional<size_t> mesh_cleared;
+  std::optional<std::vector<ContactNotChecked>> not_checked;
+  std::optional<std::vector<std::string>> skipped;
+};
+LOBOLE_RESULT(ContactReport, clash, clashes, components, connected, elapsed_s,
+              mode, near_misses, near_tol, occurrences, pairs,
+              pairs_box_cleared, pairs_checked, press_fits, receipt, touch_tol,
+              unmated_contacts, unrealized_mates, bodies, scope,
+              pairs_unchecked, truncated, truncation, deflection_mm,
+              mesh_cleared, not_checked, skipped)
+
+// contact_report: the report, or -- {async: true} -- the job it started.
+struct ContactReportAnswer {
+  std::optional<bool> clash;
+  std::optional<std::vector<ContactClash>> clashes;
+  std::optional<std::vector<std::vector<std::string>>> components;
+  std::optional<bool> connected;
+  std::optional<double> elapsed_s;
+  std::optional<std::string> mode;
+  std::optional<std::vector<ContactNearMiss>> near_misses;
+  std::optional<double> near_tol;
+  std::optional<size_t> occurrences;
+  std::optional<std::vector<ContactPair>> pairs;
+  std::optional<size_t> pairs_box_cleared;
+  std::optional<size_t> pairs_checked;
+  std::optional<std::vector<ContactFitPair>> press_fits;
+  std::optional<Receipt> receipt;
+  std::optional<double> touch_tol;
+  std::optional<std::vector<ContactUnmated>> unmated_contacts;
+  std::optional<std::vector<ContactUnrealized>> unrealized_mates;
+  std::optional<size_t> bodies;
+  std::optional<std::string> scope;
+  std::optional<size_t> pairs_unchecked;
+  std::optional<bool> truncated;
+  std::optional<std::string> truncation;
+  std::optional<double> deflection_mm;
+  std::optional<size_t> mesh_cleared;
+  std::optional<uint64_t> job;
+  std::optional<std::string> kind;
+  std::optional<bool> outlives_client;
+  std::optional<bool> running;
+  std::optional<bool> started;
+  std::optional<std::vector<ContactNotChecked>> not_checked;
+  std::optional<std::vector<std::string>> skipped;
+};
+LOBOLE_RESULT(ContactReportAnswer, clash, clashes, components, connected,
+              elapsed_s, mode, near_misses, near_tol, occurrences, pairs,
+              pairs_box_cleared, pairs_checked, press_fits, receipt, touch_tol,
+              unmated_contacts, unrealized_mates, bodies, scope,
+              pairs_unchecked, truncated, truncation, deflection_mm,
+              mesh_cleared, job, kind, outlives_client, running, started,
+              not_checked, skipped)
+
+// contact_status: an async report's progress while it runs, how it ended
+// and its report once it has.
+struct ContactStatus {
+  std::optional<bool> cancel_requested;
+  std::optional<bool> cancellable;
+  std::optional<double> elapsed_seconds;
+  std::optional<remote::Nullable<double>> fraction;
+  uint64_t job;
+  std::string kind;
+  std::optional<std::string> label;
+  std::optional<bool> outlives_client;
+  bool running;
+  std::optional<std::string> outcome;
+  std::optional<double> seconds;
+  std::optional<std::string> error;
+  std::optional<std::string> cancel_reason;
+  std::optional<ContactReport> report;
+};
+LOBOLE_RESULT(ContactStatus, cancel_requested, cancellable, elapsed_seconds,
+              fraction, job, kind, label, outlives_client, running, outcome,
+              seconds, error, cancel_reason, report)
+
+// --- check_insertion
+// ----------------------------------------------------------
+
+// One entry side and orientation tried.
+struct InsertionTryRow {
+  std::string entry;
+  double rotation_deg;
+  bool seats;
+  bool complete;
+  bool pass;
+  double interfering_mm;
+  double excess_mm;
+  double deeper_mm;
+};
+LOBOLE_RESULT(InsertionTryRow, entry, rotation_deg, seats, complete, pass,
+              interfering_mm, excess_mm, deeper_mm)
+
+// The sections each side was cut into.
+struct InsertionBands {
+  int moving;
+  int fixed;
+};
+LOBOLE_RESULT(InsertionBands, moving, fixed)
+
+// Where the time went.
+struct InsertionSeconds {
+  double sections;
+  double pairs;
+  double confirm;
+};
+LOBOLE_RESULT(InsertionSeconds, sections, pairs, confirm)
+
+// The one exact boolean that confirms the sections' reading.
+struct InsertionConfirmRow {
+  double at_mm;
+  bool expected_overlap;
+  bool expected_gap;
+  bool overlaps;
+  double volume_mm3;
+  remote::Nullable<double> gap_mm;
+  bool agrees;
+};
+LOBOLE_RESULT(InsertionConfirmRow, at_mm, expected_overlap, expected_gap,
+              overlaps, volume_mm3, gap_mm, agrees)
+
+struct InsertionAnswer {
+  bool pass;
+  std::string entry;
+  double rotation_deg;
+  double travel_mm;
+  double interfering_mm;
+  double press_mm;
+  double excess_mm;
+  double lead_in_mm;
+  double from_mm;
+  double deeper_mm;
+  double worst_depth_mm;
+  double worst_volume_mm3;
+  double step_mm;
+  int samples;
+  double allowance_mm;
+  std::array<double, 3> axis_point_mm;
+  std::array<double, 3> axis_dir;
+  std::string axis_from;
+  std::vector<InsertionTryRow> tries;
+  double slice_mm;
+  InsertionBands bands;
+  int pairs_read;
+  InsertionSeconds seconds;
+  remote::Nullable<InsertionConfirmRow> confirm;
+};
+LOBOLE_RESULT(InsertionAnswer, pass, entry, rotation_deg, travel_mm,
+              interfering_mm, press_mm, excess_mm, lead_in_mm, from_mm,
+              deeper_mm, worst_depth_mm, worst_volume_mm3, step_mm, samples,
+              allowance_mm, axis_point_mm, axis_dir, axis_from, tries, slice_mm,
+              bands, pairs_read, seconds, confirm)
+
+// --- check_assembly_sequence ------------------------------------------------
+
+// A mate value a pose step sets.
+struct SequencePosed {
+  std::string mate;
+  std::optional<double> rotation_deg;
+  std::optional<double> offset_mm;
+};
+LOBOLE_RESULT(SequencePosed, mate, rotation_deg, offset_mm)
+
+// The path a step goes home along.
+struct SequencePath {
+  std::string from;
+  std::array<double, 3> origin_mm;
+  bool either_way;
+  std::optional<std::array<double, 3>> moves;
+};
+LOBOLE_RESULT(SequencePath, from, origin_mm, either_way, moves)
+
+// Solids the sections' cache moved, and cut.
+struct SequenceSolids {
+  int reused;
+  int cut;
+};
+LOBOLE_RESULT(SequenceSolids, reused, cut)
+
+// A modelled thread pair judged by fit, not slid.
+struct SequenceThread {
+  std::string moving;
+  std::string fixed;
+  bool fits;
+  double engaged_mm;
+};
+LOBOLE_RESULT(SequenceThread, moving, fixed, fits, engaged_mm)
+
+// One step: a pose (pose, moved), the base, or a placing step slid home --
+// its insertion's numbers, or the error that stopped it.
+struct SequenceStepRow {
+  size_t step;
+  std::optional<std::vector<SequencePosed>> pose;
+  std::optional<std::vector<std::string>> moved;
+  bool pass;
+  std::optional<std::string> note;
+  std::optional<uint64_t> occurrence;
+  std::optional<std::vector<uint64_t>> occurrences;
+  std::optional<std::string> name;
+  std::optional<int> at_pose;
+  std::optional<std::vector<std::string>> against;
+  std::optional<bool> base;
+  std::optional<double> seconds;
+  std::optional<SequencePath> path;
+  std::optional<std::string> error;
+  std::optional<SequenceSolids> solids;
+  std::optional<std::string> worst_against;
+  std::optional<double> rotation_deg;
+  std::optional<double> travel_mm;
+  std::optional<double> interfering_mm;
+  std::optional<double> press_mm;
+  std::optional<double> excess_mm;
+  std::optional<double> deeper_mm;
+  std::optional<double> from_mm;
+  std::optional<double> worst_depth_mm;
+  std::optional<double> lead_in_mm;
+  std::optional<remote::Nullable<InsertionConfirmRow>> confirm;
+  std::optional<int> samples;
+  std::optional<InsertionSeconds> phases;
+  std::optional<InsertionBands> bands;
+  std::optional<int> pairs_read;
+  std::optional<std::vector<SequenceThread>> threads;
+};
+LOBOLE_RESULT(SequenceStepRow, step, pose, moved, pass, note, occurrence,
+              occurrences, name, at_pose, against, base, seconds, path, error,
+              solids, worst_against, rotation_deg, travel_mm, interfering_mm,
+              press_mm, excess_mm, deeper_mm, from_mm, worst_depth_mm,
+              lead_in_mm, confirm, samples, phases, bands, pairs_read, threads)
+
+// The sections' cache over the whole check, in solids.
+struct SequenceSections {
+  int reused;
+  int cut;
+  int evicted;
+};
+LOBOLE_RESULT(SequenceSections, reused, cut, evicted)
+
+struct SequenceAnswer {
+  bool pass;
+  double allowance_mm;
+  std::vector<SequenceStepRow> steps;
+  std::vector<std::string> missing;
+  double seconds;
+  SequenceSections sections;
+  std::optional<bool> reused;
+};
+LOBOLE_RESULT(SequenceAnswer, pass, allowance_mm, steps, missing, seconds,
+              sections, reused)
+
+// --- check_seal
+// ---------------------------------------------------------------
+
+// A closed ring of contact round the axis.
+struct SealRingRow {
+  double least_width_mm;
+  double at_deg;
+  double least_interference_mm;
+  double radius_mm;
+  std::array<double, 3> centre_mm;
+};
+LOBOLE_RESULT(SealRingRow, least_width_mm, at_deg, least_interference_mm,
+              radius_mm, centre_mm)
+
+// An arc with no contact at all: a notch.
+struct SealArcRow {
+  double from_deg;
+  double to_deg;
+};
+LOBOLE_RESULT(SealArcRow, from_deg, to_deg)
+
+struct SealAnswer {
+  bool sealed;
+  double least_width_mm;
+  std::vector<SealRingRow> rings;
+  std::vector<SealArcRow> open;
+  std::array<double, 3> axis_point_mm;
+  std::array<double, 3> axis_dir;
+  std::string axis_from;
+  int samples;
+  double touch_tol_mm;
+  double contact_area_mm2;
+  double overlap_volume_mm3;
+  std::optional<std::string> note;
+};
+LOBOLE_RESULT(SealAnswer, sealed, least_width_mm, rings, open, axis_point_mm,
+              axis_dir, axis_from, samples, touch_tol_mm, contact_area_mm2,
+              overlap_volume_mm3, note)
+
+// --- check_containment ------------------------------------------------------
+
+struct ContainmentAnswer {
+  bool inside;
+  double protrusion_mm;
+  double outside_volume_mm3;
+  std::optional<std::array<double, 3>> worst_at_mm;
+  size_t points;
+};
+LOBOLE_RESULT(ContainmentAnswer, inside, protrusion_mm, outside_volume_mm3,
+              worst_at_mm, points)
+
+} // namespace remote

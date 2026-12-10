@@ -28,6 +28,7 @@
 #include "remote/RemoteInspectionInternal.h"
 #include "remote/RemoteRequirements.h"
 #include "remote/RemoteScanCompare.h"
+#include "remote/results/ContactResults.h"
 #include "render/ClipPlanes.h"
 #include "ui/AppState.h"
 
@@ -329,19 +330,14 @@ SweepPlan PlanSweep(const std::vector<glm::dvec3>& mins,
 // to reach the receipt: a sweep that skipped two 54k-face bodies and reports
 // `verified` is the false pass this receipt exists to make impossible, and the
 // list is built by the caller AFTER this function used to run.
-void AttachSweepCoverage(nlohmann::json& out, const SweepPlan& plan,
-                         size_t entities, size_t maxPairs,
-                         double deadlineSeconds, size_t notChecked = 0) {
-  out["occurrences"] = entities;
-  out["pairs_checked"] = plan.exact.size();
-  out["pairs_box_cleared"] = plan.boxCleared;
-  out["elapsed_s"] = plan.elapsed;
+std::string SweepTruncation(const SweepPlan& plan, size_t maxPairs,
+                            double deadlineSeconds, size_t notChecked) {
   std::string truncation;
   if (notChecked != 0)
     truncation = std::to_string(notChecked) +
                  " pair(s) were too heavy to check exactly and were NOT "
                  "started (see not_checked). ";
-  if (plan.overBudget != 0) {
+  if (plan.overBudget != 0)
     truncation +=
         "checked the " + std::to_string(plan.exact.size()) +
         " closest pairs, then stopped (max_pairs " + std::to_string(maxPairs) +
@@ -352,19 +348,18 @@ void AttachSweepCoverage(nlohmann::json& out, const SweepPlan& plan,
         std::to_string(plan.overBudgetGap) +
         " mm apart. Raise the limits, name a pair {a, b}, or sweep a smaller "
         "assembly.";
-    out["truncated"] = true;
-    out["pairs_unchecked"] = plan.overBudget;
-    out["truncation"] = truncation;
-  }
+  return truncation;
+}
 
-  // The same facts as a RECEIPT (core/Receipt.h). The fields above have been
-  // honest for a long time, but a caller has to know to read `truncated`
-  // before believing `clash: false` — and the drone round's "EMPTY exact
-  // clash sweep" is what that costs. `standing` makes it unmissable: a
-  // truncated sweep is UNVERIFIED, not clean.
+// The same facts as a RECEIPT (core/Receipt.h). The coverage fields have
+// been honest for a long time, but a caller has to know to read `truncated`
+// before believing `clash: false` — and the drone round's "EMPTY exact
+// clash sweep" is what that costs. `standing` makes it unmissable: a
+// truncated sweep is UNVERIFIED, not clean.
+receipt::Receipt SweepReceipt(const SweepPlan& plan, size_t notChecked,
+                              const std::string& truncation, bool foundClash) {
   receipt::Receipt r;
   const receipt::Oracle oracle{"designer/exact-clash", "1"};
-  const bool foundClash = out.value("clash", false);
   if (plan.overBudget != 0 || notChecked != 0) {
     r.Unverifiable(foundClash ? "no pair interferes (a clash was already "
                                 "found, and the sweep did not finish)"
@@ -382,7 +377,44 @@ void AttachSweepCoverage(nlohmann::json& out, const SweepPlan& plan,
              " more were cleared by bounding box";
     r.Add(std::move(c));
   }
-  AttachReceipt(out, r);
+  return r;
+}
+
+void AttachSweepCoverage(nlohmann::json& out, const SweepPlan& plan,
+                         size_t entities, size_t maxPairs,
+                         double deadlineSeconds, size_t notChecked = 0) {
+  out["occurrences"] = entities;
+  out["pairs_checked"] = plan.exact.size();
+  out["pairs_box_cleared"] = plan.boxCleared;
+  out["elapsed_s"] = plan.elapsed;
+  const std::string truncation =
+      SweepTruncation(plan, maxPairs, deadlineSeconds, notChecked);
+  if (plan.overBudget != 0) {
+    out["truncated"] = true;
+    out["pairs_unchecked"] = plan.overBudget;
+    out["truncation"] = truncation;
+  }
+  AttachReceipt(out, SweepReceipt(plan, notChecked, truncation,
+                                  out.value("clash", false)));
+}
+
+// The same onto contact_report's struct, its `clash` already set.
+void FillSweepCoverage(ContactReport& out, const SweepPlan& plan,
+                       size_t entities, size_t maxPairs, double deadlineSeconds,
+                       size_t notChecked) {
+  out.occurrences = entities;
+  out.pairs_checked = plan.exact.size();
+  out.pairs_box_cleared = plan.boxCleared;
+  out.elapsed_s = plan.elapsed;
+  const std::string truncation =
+      SweepTruncation(plan, maxPairs, deadlineSeconds, notChecked);
+  if (plan.overBudget != 0) {
+    out.truncated = true;
+    out.pairs_unchecked = plan.overBudget;
+    out.truncation = truncation;
+  }
+  out.receipt =
+      ReceiptOf(SweepReceipt(plan, notChecked, truncation, out.clash));
 }
 
 // WHERE an overlap is, for anything that reports one. A pair name and a
@@ -403,97 +435,121 @@ constexpr const char* kMeshRelievesNothing =
 // The press fits a contact check relieved, and the round overlaps it would
 // not (docs/tolerances/README.md#press-fits): a fit is not a clash, and a
 // clash next to a banded face says why it is not a fit.
-json PressFitsJson(const Measure::SetContact& c) {
-  json out = json::array();
+std::vector<ContactPressFit> PressFitsOf(const Measure::SetContact& c) {
+  std::vector<ContactPressFit> out;
   for (const Measure::SetContact::PressFit& f : c.pressFits)
-    out.push_back({{"fit", f.fit},
-                   {"diameter_mm", f.diameter},
-                   {"interference_mm", f.interference},
-                   {"max_interference_mm", f.maxInterference},
-                   {"engaged_length_mm", f.length},
-                   {"volume_mm3", f.volume}});
+    out.push_back({.fit = f.fit,
+                   .diameter_mm = f.diameter,
+                   .interference_mm = f.interference,
+                   .max_interference_mm = f.maxInterference,
+                   .engaged_length_mm = f.length,
+                   .volume_mm3 = f.volume});
   return out;
 }
-json FitsRefusedJson(const Measure::SetContact& c) {
-  json out = json::array();
+std::vector<ContactFitRefused> FitsRefusedOf(const Measure::SetContact& c) {
+  std::vector<ContactFitRefused> out;
   for (const Measure::SetContact::FitRefused& f : c.fitsRefused) {
-    json r{{"fit", f.fit}, {"reason", f.reason}};
+    ContactFitRefused& r = out.emplace_back();
+    r.fit = f.fit;
+    r.reason = f.reason;
     if (f.maxInterference != 0.0 || f.interference != 0.0) {
-      r["interference_mm"] = f.interference;
-      r["max_interference_mm"] = f.maxInterference;
+      r.interference_mm = f.interference;
+      r.max_interference_mm = f.maxInterference;
     }
     if (f.excess > 0.0)
-      r["excess_mm"] = f.excess;
-    out.push_back(std::move(r));
+      r.excess_mm = f.excess;
   }
   return out;
 }
+json PressFitsJson(const Measure::SetContact& c) { return PressFitsOf(c); }
+json FitsRefusedJson(const Measure::SetContact& c) { return FitsRefusedOf(c); }
+
 // A snap hook's nose through the other part
 // (docs/inspect/README.md#designed-overlaps): relieved and listed, and why
-// an overlap left beside one is not. Omitted when there is neither.
-void AddSnapHooks(json& j, const Measure::SetContact& c) {
+// an overlap left beside one is not. Omitted when there is neither. Onto
+// any answer struct carrying the snap fields.
+template <class T> void FillSnapHooks(T& j, const Measure::SetContact& c) {
   if (!c.snapEngagements.empty()) {
-    json snaps = json::array();
+    auto& snaps = j.snap_engagements.emplace();
     for (const Measure::SetContact::SnapEngagement& e : c.snapEngagements)
-      snaps.push_back({{"hook", e.hook},
-                       {"hook_id", e.hookId},
-                       {"depth_mm", e.depth},
-                       {"undercut_mm", e.undercut},
-                       {"volume_mm3", e.volume},
-                       {"at_mm", {e.at.x, e.at.y, e.at.z}}});
-    j["snap_engagements"] = std::move(snaps);
-    j["snap_volume_mm3"] = c.snapVolume;
+      snaps.push_back({.hook = e.hook,
+                       .hook_id = e.hookId,
+                       .depth_mm = e.depth,
+                       .undercut_mm = e.undercut,
+                       .volume_mm3 = e.volume,
+                       .at_mm = Xyz(e.at)});
+    j.snap_volume_mm3 = c.snapVolume;
   }
   if (!c.snapsRefused.empty()) {
-    json refused = json::array();
+    auto& refused = j.snap_refused.emplace();
     for (const Measure::SetContact::SnapRefused& r : c.snapsRefused)
-      refused.push_back({{"hook", r.hook},
-                         {"hook_id", r.hookId},
-                         {"reason", r.reason},
-                         {"volume_mm3", r.volume}});
-    j["snap_refused"] = std::move(refused);
+      refused.push_back({.hook = r.hook,
+                         .hook_id = r.hookId,
+                         .reason = r.reason,
+                         .volume_mm3 = r.volume});
   }
 }
 
 // Onto a pair's entry: what was relieved as a press fit, and why a round
 // overlap was not. Omitted when there is neither.
-void AddPressFits(json& j, const Measure::SetContact& c) {
+template <class T> void FillPressFits(T& j, const Measure::SetContact& c) {
   if (!c.pressFits.empty()) {
-    j["press_fits"] = PressFitsJson(c);
-    j["press_fit_volume_mm3"] = c.pressFitVolume;
+    j.press_fits = PressFitsOf(c);
+    j.press_fit_volume_mm3 = c.pressFitVolume;
   }
   if (!c.fitsRefused.empty())
-    j["press_fit_refused"] = FitsRefusedJson(c);
-  AddSnapHooks(j, c);
+    j.press_fit_refused = FitsRefusedOf(c);
+  FillSnapHooks(j, c);
 }
 
 // The overlap's pieces, largest first, when there is more than one: the
 // centroid over pieces apart lies between them.
-void AddOverlapPieces(json& j, const Measure::SetContact& c) {
+template <class T> void FillOverlapPieces(T& j, const Measure::SetContact& c) {
   if (c.siteCount < 2)
     return;
-  json sites = json::array();
+  auto& sites = j.sites.emplace();
   for (const Measure::SetContact::Site& st : c.sites)
-    sites.push_back(
-        {{"volume_mm3", st.volume},
-         {"centroid_mm", {st.centroid.x, st.centroid.y, st.centroid.z}},
-         {"bbox_min_mm", {st.lo.x, st.lo.y, st.lo.z}},
-         {"bbox_max_mm", {st.hi.x, st.hi.y, st.hi.z}}});
-  j["sites"] = std::move(sites);
-  j["site_count"] = c.siteCount;
+    sites.push_back({.volume_mm3 = st.volume,
+                     .centroid_mm = Xyz(st.centroid),
+                     .bbox_min_mm = Xyz(st.lo),
+                     .bbox_max_mm = Xyz(st.hi)});
+  j.site_count = c.siteCount;
 }
 
-void AddOverlapSite(json& j, const Measure::SetContact& c) {
-  j["engaged_thread_pairs"] = c.engagedThreadPairs;
-  j["thread_engagement_volume_mm3"] = c.threadEngagementVolume;
-  j["ring_grip_pairs"] = c.ringGripPairs;
-  j["ring_grip_volume_mm3"] = c.ringGripVolume;
-  j["press_fit_pairs"] = c.pressFits.size();
-  AddPressFits(j, c);
+template <class T> void FillOverlapSite(T& j, const Measure::SetContact& c) {
+  j.engaged_thread_pairs = c.engagedThreadPairs;
+  j.thread_engagement_volume_mm3 = c.threadEngagementVolume;
+  j.ring_grip_pairs = c.ringGripPairs;
+  j.ring_grip_volume_mm3 = c.ringGripVolume;
+  j.press_fit_pairs = c.pressFits.size();
+  FillPressFits(j, c);
   if (!c.overlaps)
     return;
-  remote::AddOverlapSite(j, c.centroid, c.overlapMin, c.overlapMax);
-  AddOverlapPieces(j, c);
+  // WHERE, in the vocabulary remote::AddOverlapSite speaks.
+  j.centroid_mm = Xyz(c.centroid);
+  j.bbox_min_mm = Xyz(c.overlapMin);
+  j.bbox_max_mm = Xyz(c.overlapMax);
+  FillOverlapPieces(j, c);
+}
+
+// The same onto `interference`'s JSON answer (its row is not a struct yet).
+void AddSnapHooks(json& j, const Measure::SetContact& c) {
+  ContactDesigned d;
+  FillSnapHooks(d, c);
+  j.update(Answer(d));
+}
+void AddOverlapPieces(json& j, const Measure::SetContact& c) {
+  ContactOverlapSite s{};
+  FillOverlapPieces(s, c);
+  if (s.sites) {
+    j["sites"] = *s.sites;
+    j["site_count"] = *s.site_count;
+  }
+}
+void AddOverlapSite(json& j, const Measure::SetContact& c) {
+  ContactOverlapSite s{};
+  FillOverlapSite(s, c);
+  j.update(Answer(s));
 }
 const char* ContactState(const Measure::SetContact& c, double touchTol) {
   if (c.volume > 1e-9)
@@ -556,16 +612,7 @@ static constexpr MethodDoc ContactMethods[] = {
      "a:int|string, b:int|string, entry:'positive'|'negative'|'either', "
      "mate?:int|string, axis?:object, allowance_mm?:number, samples?:int, "
      "rotations?:int, lead_in_mm?:number",
-     remote::NoFlags,
-     "pass:bool, entry:string, rotation_deg:number, travel_mm:number, "
-     "interfering_mm:number, press_mm:number, excess_mm:number, "
-     "lead_in_mm:number, from_mm:number, deeper_mm:number, "
-     "worst_depth_mm:number, "
-     "worst_volume_mm3:number, step_mm:number, samples:int, "
-     "allowance_mm:number, axis_point_mm:number[], axis_dir:number[], "
-     "axis_from:string, tries:object[], slice_mm:number, "
-     "bands:{moving:int, fixed:int}, pairs_read:int, seconds:{sections:"
-     "number, pairs:number, confirm:number}, confirm:object"},
+     remote::NoFlags, remote::Returns<InsertionAnswer>()},
     {"check_assembly_sequence",
      "Check the active assembly's sequence "
      "(docs/assemblies/README.md#assembly-sequences; set_assembly_sequence "
@@ -590,9 +637,7 @@ static constexpr MethodDoc ContactMethods[] = {
      "requirement, Play) is answered from it, `reused: true` and the "
      "timings those of the run it kept. Runs as an assembly_sequence job, "
      "off the frame.",
-     "", remote::NoFlags,
-     "pass:bool, allowance_mm:number, steps:object[], missing:string[], "
-     "seconds:number, sections:object, reused?:bool"},
+     "", remote::NoFlags, remote::Returns<SequenceAnswer>()},
     {"check_seal",
      "Whether two occurrences' contact SEALS (docs/inspect/README.md#seals) "
      "{a, b: occurrence ids or names, or paths into a sub-assembly "
@@ -613,10 +658,7 @@ static constexpr MethodDoc ContactMethods[] = {
      "do not touch. Runs on the frame: seconds on modelled threads. The "
      "requirement kind `seal` bounds least_width_mm.",
      "a:int|string, b:int|string", remote::NoFlags,
-     "sealed:bool, least_width_mm:number, rings:object[], open:object[], "
-     "axis_point_mm:number[], axis_dir:number[], axis_from:string, "
-     "samples:int, touch_tol_mm:number, contact_area_mm2:number, "
-     "overlap_volume_mm3:number, note?:string"},
+     remote::Returns<SealAnswer>()},
     {"check_containment",
      "Whether occurrence a lies inside occurrence b, an ALLOWED volume "
      "(docs/inspect/README.md#containment) {a, b: occurrence ids or names, "
@@ -630,8 +672,7 @@ static constexpr MethodDoc ContactMethods[] = {
      "wall is inside. Refused when b has no solid. Runs on the frame. The "
      "requirement kind `contained_in` bounds protrusion_mm.",
      "a:int|string, b:int|string", remote::NoFlags,
-     "inside:bool, protrusion_mm:number, outside_volume_mm3:number, "
-     "worst_at_mm?:number[], points:int"},
+     remote::Returns<ContainmentAnswer>()},
     {"interference",
      "Pairwise check between bodies or occurrences: {clash, volume_mm3, "
      "distance, "
@@ -767,46 +808,17 @@ static constexpr MethodDoc ContactMethods[] = {
      "that started it closes, unless `outlive_client: true`.",
      "async, deadline_s, exact_face_budget, max_pairs, mode, near_tol, "
      "outlive_client, touch_tol",
-     remote::NoFlags,
-     "clash?:bool, clashes?:{a:string, a_id:int, b:string, b_id:int, "
-     "bbox_max_mm:number[], bbox_min_mm:number[], centroid_mm:number[], "
-     "engaged_thread_pairs:int, press_fit_pairs:int, "
-     "press_fit_refused?:object[], snap_engagements?:object[], "
-     "snap_volume_mm3?:number, snap_refused?:object[], ring_grip_pairs:int, "
-     "ring_grip_volume_mm3:number, site_count?:int, sites?:object[], "
-     "thread_engagement_volume_mm3:number, "
-     "volume_mm3:number}[], components?:string[][], connected?:bool, "
-     "elapsed_s?:number, mode?:string, near_misses?:{a:string, "
-     "a_id:int, b:string, b_id:int, distance:number}[], "
-     "near_tol?:number, occurrences?:int, pairs?:{a:string, a_id?:int, "
-     "b:string, b_id?:int, distance:number, press_fit_volume_mm3?:number, "
-     "press_fits?:object[], state:string, volume_mm3:number, "
-     "press_fit_refused?:object[], snap_engagements?:object[], "
-     "snap_volume_mm3?:number, snap_refused?:object[], checked?:string}[], "
-     "pairs_box_cleared?:int, pairs_checked?:int, "
-     "press_fits?:{a:string, a_id:int, b:string, b_id:int, "
-     "fits:object[], volume_mm3:number}[], receipt?:{claims:object[], "
-     "schema:string, standing:string, summary:string}, "
-     "touch_tol?:number, unmated_contacts?:{a:string, b:string}[], "
-     "unrealized_mates?:{id:int, mate:string}[], bodies?:int, "
-     "scope?:string, pairs_unchecked?:int, truncated?:bool, "
-     "truncation?:string, deflection_mm?:number, mesh_cleared?:int, "
-     "job?:int, kind?:string, outlives_client?:bool, running?:bool, "
-     "started?:bool, not_checked?:any"},
+     remote::NoFlags, remote::Returns<ContactReportAnswer>()},
     {"contact_status",
      "An async contact_report by its `job` id, from any tab: {job, kind, "
      "label, running: true, fraction, elapsed_seconds, cancellable, "
      "cancel_requested, outlives_client} while it runs; {running: false, "
      "outcome (done|cancelled|failed), seconds, error?, cancel_reason?, "
      "report?} once it has ended, `report` being exactly what the "
-     "synchronous call would have answered (a cancelled run keeps none). "
+     "synchronous call would have answered (a cancelled run keeps none; "
+     "its distance, near_tol and touch_tol in millimetres). "
      "An id that names no contact job is refused, naming those there are.",
-     "job", remote::NoFlags,
-     "cancel_requested?:bool, cancellable?:bool, "
-     "elapsed_seconds?:number, fraction?:number, job:int, kind:string, "
-     "label?:string, outlives_client?:bool, running:bool, "
-     "outcome?:string, seconds?:number, error?:string, "
-     "cancel_reason?:string, report?:object"},
+     "job", remote::NoFlags, remote::Returns<ContactStatus>()},
 };
 std::span<const MethodDoc> ContactMethodDocs() { return ContactMethods; }
 
@@ -836,7 +848,7 @@ struct ContactSweep {
   bool bodiesScope = false;
   bool mesh = false; // mode: "mesh" — screen on triangles first
   std::vector<ContactEnt> ents;
-  json skipped = json::array();
+  std::vector<std::string> skipped;
   double touchTol = 1e-3, nearTol = 1.0, deadline = 20.0;
   size_t maxPairs = 4000, faceBudget = 20000;
   // For the intended-vs-realized diff (assembly scope, mates present).
@@ -1062,8 +1074,8 @@ bool MeshCrosses(const ContactEnt& a, const ContactEnt& b, double& deflection) {
   return false;
 }
 
-json RunContactSweep(ContactSweep& sw, const std::atomic<bool>* cancel,
-                     std::atomic<double>* fraction) {
+ContactReport RunContactSweep(ContactSweep& sw, const std::atomic<bool>* cancel,
+                              std::atomic<double>* fraction) {
   std::vector<ContactEnt>& ents = sw.ents;
   // Every mesh built HERE, one thread, before the workers start: building
   // one writes a triangulation onto the shape, and the workers' extrema read
@@ -1085,8 +1097,7 @@ json RunContactSweep(ContactSweep& sw, const std::atomic<bool>* cancel,
   const std::function<size_t(size_t)> find = [&](size_t i) -> size_t {
     return parent[i] == i ? i : parent[i] = find(parent[i]);
   };
-  json pairs = json::array(), nearMisses = json::array(),
-       clashes = json::array(), pressFits = json::array();
+  ContactReport out{};
   std::set<std::pair<uint64_t, uint64_t>> touchingIds;
   // Closest first, and bounded: on a 253-occurrence arm this is 31,878
   // pairs, and the ones sharing a PCB all pass the box test.
@@ -1102,7 +1113,7 @@ json RunContactSweep(ContactSweep& sw, const std::atomic<bool>* cancel,
   // documented sweep past ten minutes with a deadline_s of 20 set. So the
   // heavy pairs are not started, and the report says which -- a sweep that
   // quietly never returns is worse than one that says what it did not check.
-  json tooHeavy = json::array();
+  std::vector<ContactNotChecked> tooHeavy;
   const auto heavy = [&](size_t i, size_t j) {
     return sw.faceBudget > 0 && ents[i].faces + ents[j].faces > sw.faceBudget;
   };
@@ -1159,47 +1170,48 @@ json RunContactSweep(ContactSweep& sw, const std::atomic<bool>* cancel,
         return r;
       },
       [&](size_t i, size_t j, const PairResult& r) {
-        const auto sides = [&](json& o) {
-          // The ids as well as the names: sixteen occurrences answer to
-          // "ISO 4762 M3x10", and a reported pair that cannot say WHICH
-          // one sends a caller hunting through list_occurrences.
+        // The ids as well as the names: sixteen occurrences answer to
+        // "ISO 4762 M3x10", and a reported pair that cannot say WHICH one
+        // sends a caller hunting through list_occurrences.
+        const auto sides = [&](auto& o) {
+          o.a = ents[i].name;
+          o.b = ents[j].name;
           if (!sw.bodiesScope) {
-            o["a_id"] = ents[i].id;
-            o["b_id"] = ents[j].id;
+            o.a_id = ents[i].id;
+            o.b_id = ents[j].id;
           }
         };
         if (r.apart)
           return;
         if (!r.contact) {
           if (heavy(i, j)) {
-            json h{{"a", ents[i].name},
-                   {"b", ents[j].name},
-                   {"faces", ents[i].faces + ents[j].faces},
-                   {"why", "an exact boolean between these two would not "
-                           "finish inside any deadline; measure them with "
-                           "mode 'mesh', or raise exact_face_budget"}};
+            ContactNotChecked h{};
             sides(h);
+            h.faces = ents[i].faces + ents[j].faces;
+            h.why = "an exact boolean between these two would not finish "
+                    "inside any deadline; measure them with mode 'mesh', or "
+                    "raise exact_face_budget";
             tooHeavy.push_back(std::move(h));
           }
           return;
         }
         const Measure::SetContact& c = *r.contact;
         const char* st = ContactState(c, sw.touchTol);
-        json pair{{"a", ents[i].name}, {"b", ents[j].name}};
+        ContactPair pair{};
         sides(pair);
-        pair["state"] = st;
-        pair["distance"] = c.distance;
-        pair["volume_mm3"] = c.volume;
+        pair.state = st;
+        pair.distance = c.distance;
+        pair.volume_mm3 = c.volume;
         if (sw.mesh)
-          pair["checked"] = r.screened ? "distance" : "boolean";
-        AddPressFits(pair, c);
-        pairs.push_back(std::move(pair));
+          pair.checked = r.screened ? "distance" : "boolean";
+        FillPressFits(pair, c);
+        out.pairs.push_back(std::move(pair));
         if (!c.pressFits.empty()) {
-          json fit{{"a", ents[i].name}, {"b", ents[j].name}};
+          ContactFitPair fit{};
           sides(fit);
-          fit["fits"] = PressFitsJson(c);
-          fit["volume_mm3"] = c.pressFitVolume;
-          pressFits.push_back(std::move(fit));
+          fit.fits = PressFitsOf(c);
+          fit.volume_mm3 = c.pressFitVolume;
+          out.press_fits.push_back(std::move(fit));
         }
         if (std::string_view(st) != "clear") {
           parent[find(i)] = find(j);
@@ -1207,16 +1219,16 @@ json RunContactSweep(ContactSweep& sw, const std::atomic<bool>* cancel,
                               std::max(ents[i].id, ents[j].id)});
         }
         if (std::string_view(st) == "clash") {
-          json clash{{"a", ents[i].name}, {"b", ents[j].name}};
+          ContactClash clash{};
           sides(clash);
-          clash["volume_mm3"] = c.volume;
-          AddOverlapSite(clash, c);
-          clashes.push_back(std::move(clash));
+          clash.volume_mm3 = c.volume;
+          FillOverlapSite(clash, c);
+          out.clashes.push_back(std::move(clash));
         } else if (c.distance > sw.touchTol && c.distance <= sw.nearTol) {
-          json miss{{"a", ents[i].name}, {"b", ents[j].name}};
+          ContactNearMiss miss{};
           sides(miss);
-          miss["distance"] = c.distance;
-          nearMisses.push_back(std::move(miss));
+          miss.distance = c.distance;
+          out.near_misses.push_back(std::move(miss));
         }
       },
       cancel, fraction, /*booleans=*/!sw.mesh);
@@ -1229,51 +1241,46 @@ json RunContactSweep(ContactSweep& sw, const std::atomic<bool>* cancel,
     componentList.push_back(std::move(names));
   std::sort(componentList.begin(), componentList.end(),
             [](const auto& a, const auto& b) { return a.size() > b.size(); });
-  json out = {{"connected", componentList.size() <= 1},
-              {"components", componentList},
-              {"pairs", pairs},
-              {"near_misses", nearMisses},
-              {"clashes", clashes},
-              {"clash", !clashes.empty()},
-              {"press_fits", pressFits},
-              {"touch_tol", sw.touchTol},
-              {"near_tol", sw.nearTol},
-              {"mode", sw.mesh ? "mesh" : "exact"}};
+  out.connected = componentList.size() <= 1;
+  out.components = std::move(componentList);
+  out.clash = !out.clashes.empty();
+  out.touch_tol = sw.touchTol;
+  out.near_tol = sw.nearTol;
+  out.mode = sw.mesh ? "mesh" : "exact";
   if (sw.mesh) {
-    out["mesh_cleared"] = screened.load();
-    out["deflection_mm"] = deflection.load();
+    out.mesh_cleared = screened.load();
+    out.deflection_mm = deflection.load();
   }
-  AttachSweepCoverage(out, plan, ents.size(), sw.maxPairs, sw.deadline,
-                      tooHeavy.size());
+  FillSweepCoverage(out, plan, ents.size(), sw.maxPairs, sw.deadline,
+                    tooHeavy.size());
   if (sw.bodiesScope) {
-    out.erase("occurrences");
-    out["scope"] = "bodies";
-    out["bodies"] = ents.size();
+    out.occurrences.reset();
+    out.scope = "bodies";
+    out.bodies = ents.size();
   }
   if (!sw.skipped.empty())
-    out["skipped"] = sw.skipped;
+    out.skipped = sw.skipped;
   if (!tooHeavy.empty())
-    out["not_checked"] = tooHeavy;
+    out.not_checked = std::move(tooHeavy);
   // Intended vs realized: only meaningful when the assembly HAS mates — in
   // a fixed-occurrence assembly every touching pair is "unmated".
   if (!sw.bodiesScope && !sw.mates.empty()) {
-    json unrealized = json::array(), unmated = json::array();
+    auto& unrealized = out.unrealized_mates.emplace();
+    auto& unmated = out.unmated_contacts.emplace();
     std::set<std::pair<uint64_t, uint64_t>> mated;
     for (const ContactSweep::MateRef& mt : sw.mates) {
       const auto key =
           std::make_pair(std::min(mt.a, mt.b), std::max(mt.a, mt.b));
       mated.insert(key);
       if (touchingIds.find(key) == touchingIds.end())
-        unrealized.push_back({{"mate", mt.name}, {"id", mt.id}});
+        unrealized.push_back({.id = mt.id, .mate = mt.name});
     }
     for (const auto& [ia, ib] : touchingIds)
       if (mated.find({ia, ib}) == mated.end()) {
         const auto a = sw.occNames.find(ia), b = sw.occNames.find(ib);
         if (a != sw.occNames.end() && b != sw.occNames.end())
-          unmated.push_back({{"a", a->second}, {"b", b->second}});
+          unmated.push_back({.a = a->second, .b = b->second});
       }
-    out["unrealized_mates"] = unrealized;
-    out["unmated_contacts"] = unmated;
   }
   // An async run meshed its own copies; their cache entries go with them
   // (collide::Forget says why).
@@ -1284,13 +1291,104 @@ json RunContactSweep(ContactSweep& sw, const std::atomic<bool>* cancel,
   return out;
 }
 
+// contact_report's answer for a finished report: the same keys, each one
+// the row's optional.
+ContactReportAnswer ContactAnswerOf(const ContactReport& r) {
+  ContactReportAnswer a;
+  a.clash = r.clash;
+  a.clashes = r.clashes;
+  a.components = r.components;
+  a.connected = r.connected;
+  a.elapsed_s = r.elapsed_s;
+  a.mode = r.mode;
+  a.near_misses = r.near_misses;
+  a.near_tol = r.near_tol;
+  a.occurrences = r.occurrences;
+  a.pairs = r.pairs;
+  a.pairs_box_cleared = r.pairs_box_cleared;
+  a.pairs_checked = r.pairs_checked;
+  a.press_fits = r.press_fits;
+  a.receipt = r.receipt;
+  a.touch_tol = r.touch_tol;
+  a.unmated_contacts = r.unmated_contacts;
+  a.unrealized_mates = r.unrealized_mates;
+  a.bodies = r.bodies;
+  a.scope = r.scope;
+  a.pairs_unchecked = r.pairs_unchecked;
+  a.truncated = r.truncated;
+  a.truncation = r.truncation;
+  a.deflection_mm = r.deflection_mm;
+  a.mesh_cleared = r.mesh_cleared;
+  a.not_checked = r.not_checked;
+  a.skipped = r.skipped;
+  return a;
+}
+
+// A result struct read back from the JSON it wrote (remote::Answer): how
+// contact_status hands back a report AppState::contactReports keeps as
+// JSON. Every field of the struct's type is read; a key the struct does
+// not have is not looked at.
+template <class T> void ReadBack(const json& j, T& v) {
+  using result::IsArray;
+  using result::IsNullable;
+  using result::IsResult;
+  using result::IsVector;
+  if constexpr (std::is_same_v<T, bool> || std::is_arithmetic_v<T> ||
+                std::is_same_v<T, std::string>) {
+    v = j.get<T>();
+  } else if constexpr (std::is_same_v<T, FreeObject> ||
+                       std::is_same_v<T, AnyValue>) {
+    v.value = j;
+  } else if constexpr (IsNullable<T>::value) {
+    if (j.is_null()) {
+      v.reset();
+    } else {
+      typename T::value_type x{};
+      ReadBack(j, x);
+      v = std::move(x);
+    }
+  } else if constexpr (IsVector<T>::value) {
+    v.clear();
+    for (const json& e : j)
+      ReadBack(e, v.emplace_back());
+  } else if constexpr (IsArray<T>::value) {
+    for (size_t k = 0; k < v.size(); ++k)
+      ReadBack(j.at(k), v[k]);
+  } else if constexpr (IsResult<T>::value) {
+    std::apply(
+        [&](const auto&... f) {
+          (
+              [&] {
+                auto& m = v.*(f.member);
+                using M = std::decay_t<decltype(m)>;
+                const std::string key(f.name);
+                if constexpr (result::IsOptional<M>::value) {
+                  if (j.contains(key)) {
+                    typename M::value_type x{};
+                    ReadBack(j.at(key), x);
+                    m = std::move(x);
+                  } else {
+                    m.reset();
+                  }
+                } else {
+                  ReadBack(j.at(key), m);
+                }
+              }(),
+              ...);
+        },
+        LoboleResultFields(&v));
+  } else {
+    static_assert(sizeof(T) == 0, "not a result type");
+  }
+}
+
 // An async contact_report: the sweep on a `contact` job. The report lands in
 // AppState::contactReports by job id for contact_status to hand back.
 uint64_t StartContactJob(ui::AppState& state, std::shared_ptr<ContactSweep> sw,
                          uint64_t owner) {
   struct Run {
     std::shared_ptr<ContactSweep> sweep;
-    json report;
+    std::optional<ContactReport> report;
   };
   auto run = std::make_shared<Run>();
   run->sweep = std::move(sw);
@@ -1319,8 +1417,10 @@ uint64_t StartContactJob(ui::AppState& state, std::shared_ptr<ContactSweep> sw,
   bg->finish = [run, raw](ui::AppState& s) {
     // A cancelled run's report is a prefix nobody asked for: it ends as
     // `cancelled` (the registry records it) and keeps nothing.
-    if (!raw->cancel.load() && !run->report.is_null()) {
-      s.contactReports[raw->id] = std::move(run->report);
+    // Kept as its JSON (contact_status reads it back into the struct).
+    if (!raw->cancel.load() && run->report) {
+      s.contactReports[raw->id] = Answer(*run->report);
+      run->report.reset();
       // The last few, as finishedJobs keeps: a status asked just after the
       // end answers, and a session of async reports does not grow forever.
       while (s.contactReports.size() > 8)
@@ -1660,56 +1760,64 @@ InsertionCall ReadInsertionCall(ui::AppState& state, const json& p,
   return c;
 }
 
+namespace {
+
+InsertionAnswer InsertionOf(const Measure::InsertionReport& r,
+                            const std::string& axisFrom) {
+  const Measure::InsertionTry& b = r.best;
+  InsertionAnswer out{};
+  for (const Measure::InsertionTry& t : r.tries)
+    out.tries.push_back({.entry = EntryName(t.positive),
+                         .rotation_deg = t.rotationDeg,
+                         .seats = t.seats,
+                         .complete = t.complete,
+                         .pass = t.pass,
+                         .interfering_mm = t.interferingMm,
+                         .excess_mm = t.excessMm,
+                         .deeper_mm = t.deeperMm});
+  out.pass = r.pass;
+  out.entry = EntryName(b.positive);
+  out.rotation_deg = b.rotationDeg;
+  out.travel_mm = b.travelMm;
+  out.interfering_mm = b.interferingMm;
+  out.press_mm = b.pressMm;
+  out.excess_mm = b.excessMm;
+  out.lead_in_mm = r.leadInMm;
+  out.from_mm = b.fromMm;
+  out.deeper_mm = b.deeperMm;
+  out.worst_depth_mm = b.worstDepthMm;
+  out.worst_volume_mm3 = b.worstVolumeMm3;
+  out.step_mm = r.stepMm;
+  out.samples = r.samples;
+  out.allowance_mm = r.allowanceMm;
+  out.axis_point_mm = Xyz(r.axisPoint);
+  out.axis_dir = Xyz(r.axisDir);
+  out.axis_from = axisFrom;
+  out.slice_mm = r.sliceMm;
+  out.bands = {.moving = r.bandsMoving, .fixed = r.bandsFixed};
+  out.pairs_read = r.pairsRead;
+  out.seconds = {.sections = r.sectionsSeconds,
+                 .pairs = r.pairsSeconds,
+                 .confirm = r.confirmSeconds};
+  if (r.confirm.ran) {
+    InsertionConfirmRow& c = out.confirm.emplace();
+    c.at_mm = r.confirm.atMm;
+    c.expected_overlap = r.confirm.expectedOverlap;
+    c.expected_gap = r.confirm.expectedGap;
+    c.overlaps = r.confirm.overlaps;
+    c.volume_mm3 = r.confirm.volumeMm3;
+    if (r.confirm.gapMm >= 0.0)
+      c.gap_mm.emplace(r.confirm.gapMm);
+    c.agrees = r.confirm.agrees;
+  }
+  return out;
+}
+
+} // namespace
+
 json InsertionJson(const Measure::InsertionReport& r,
                    const std::string& axisFrom) {
-  const Measure::InsertionTry& b = r.best;
-  json tries = json::array();
-  for (const Measure::InsertionTry& t : r.tries)
-    tries.push_back({{"entry", EntryName(t.positive)},
-                     {"rotation_deg", t.rotationDeg},
-                     {"seats", t.seats},
-                     {"complete", t.complete},
-                     {"pass", t.pass},
-                     {"interfering_mm", t.interferingMm},
-                     {"excess_mm", t.excessMm},
-                     {"deeper_mm", t.deeperMm}});
-  return {{"pass", r.pass},
-          {"entry", EntryName(b.positive)},
-          {"rotation_deg", b.rotationDeg},
-          {"travel_mm", b.travelMm},
-          {"interfering_mm", b.interferingMm},
-          {"press_mm", b.pressMm},
-          {"excess_mm", b.excessMm},
-          {"lead_in_mm", r.leadInMm},
-          {"from_mm", b.fromMm},
-          {"deeper_mm", b.deeperMm},
-          {"worst_depth_mm", b.worstDepthMm},
-          {"worst_volume_mm3", b.worstVolumeMm3},
-          {"step_mm", r.stepMm},
-          {"samples", r.samples},
-          {"allowance_mm", r.allowanceMm},
-          {"axis_point_mm", {r.axisPoint.x, r.axisPoint.y, r.axisPoint.z}},
-          {"axis_dir", {r.axisDir.x, r.axisDir.y, r.axisDir.z}},
-          {"axis_from", axisFrom},
-          {"tries", tries},
-          {"slice_mm", r.sliceMm},
-          {"bands", {{"moving", r.bandsMoving}, {"fixed", r.bandsFixed}}},
-          {"pairs_read", r.pairsRead},
-          {"seconds",
-           {{"sections", r.sectionsSeconds},
-            {"pairs", r.pairsSeconds},
-            {"confirm", r.confirmSeconds}}},
-          {"confirm",
-           r.confirm.ran
-               ? json{{"at_mm", r.confirm.atMm},
-                      {"expected_overlap", r.confirm.expectedOverlap},
-                      {"expected_gap", r.confirm.expectedGap},
-                      {"overlaps", r.confirm.overlaps},
-                      {"volume_mm3", r.confirm.volumeMm3},
-                      {"gap_mm", r.confirm.gapMm >= 0.0 ? json(r.confirm.gapMm)
-                                                        : json(nullptr)},
-                      {"agrees", r.confirm.agrees}}
-               : json(nullptr)}};
+  return Answer(InsertionOf(r, axisFrom));
 }
 
 std::string NoMatterWhy(ui::AppState& state,
@@ -1777,11 +1885,11 @@ struct SequenceCheck {
     std::vector<uint64_t> occurrences; // empty: a pose
     std::vector<std::string> names;
     std::string name, note;
-    int pose = 0;                   // the pose it is checked at: 0 as placed
-    json posed;                     // a pose step's values, as answered
-    std::vector<std::string> moved; // a pose step: what it moved
-    std::vector<size_t> before;     // the placing steps before it
-    bool base = false;              // nothing placed before it
+    int pose = 0;                     // the pose it is checked at: 0 as placed
+    std::vector<SequencePosed> posed; // a pose step's values, answered
+    std::vector<std::string> moved;   // a pose step: what it moved
+    std::vector<size_t> before;       // the placing steps before it
+    bool base = false;                // nothing placed before it
     glm::dvec3 point{0.0}, moves{0.0, 0.0, 1.0};
     bool eitherWay = false; // the path's line only: both ways tried
     std::string pathFrom;
@@ -1909,7 +2017,7 @@ std::shared_ptr<const SequenceCheck> ReadSequenceCheck(ui::AppState& state) {
       };
       std::vector<Leg> legs;
       int strides = 1;
-      json posed = json::array();
+      std::vector<SequencePosed> posed;
       for (const SequencePose& p : st.pose) {
         Mate* m = doc.FindMateById(p.mateId);
         if (m == nullptr)
@@ -1934,8 +2042,9 @@ std::shared_ptr<const SequenceCheck> ReadSequenceCheck(ui::AppState& state) {
                                         std::abs(to - from) /
                                         (rot ? glm::radians(10.0) : 2.0))));
         legs.push_back({m, p.dof, from, to});
-        posed.push_back(
-            {{"mate", m->name}, {rot ? "rotation_deg" : "offset_mm", p.value}});
+        SequencePosed& set = posed.emplace_back();
+        set.mate = m->name;
+        (rot ? set.rotation_deg : set.offset_mm) = p.value.value;
       }
       std::map<uint64_t, glm::dmat4> was;
       for (const Occurrence& o : doc.GetOccurrences())
@@ -2153,7 +2262,7 @@ namespace {
 // Written and read on whichever thread runs the check.
 struct KeptSequenceAnswers {
   std::mutex mutex;
-  inputhash::Store<json> store{8};
+  inputhash::Store<SequenceAnswer> store{8};
 };
 
 KeptSequenceAnswers& KeptAnswers() {
@@ -2161,42 +2270,49 @@ KeptSequenceAnswers& KeptAnswers() {
   return kept;
 }
 
-json ComputeSequenceCheck(const SequenceCheck& c,
-                          const std::atomic<bool>& cancel,
-                          std::atomic<double>& fraction);
+SequenceAnswer ComputeSequenceCheck(const SequenceCheck& c,
+                                    const std::atomic<bool>& cancel,
+                                    std::atomic<double>& fraction);
 
-} // namespace
-
-json RunSequenceCheck(const SequenceCheck& c, const std::atomic<bool>& cancel,
-                      std::atomic<double>& fraction) {
+// RunSequenceCheck's answer as its struct: check_assembly_sequence's.
+SequenceAnswer SequenceCheckOf(const SequenceCheck& c,
+                               const std::atomic<bool>& cancel,
+                               std::atomic<double>& fraction) {
   KeptSequenceAnswers& kept = KeptAnswers();
   if (c.key != 0) {
-    std::shared_ptr<const json> hit;
+    std::shared_ptr<const SequenceAnswer> hit;
     {
       std::lock_guard lock(kept.mutex);
       hit = kept.store.Find(c.key);
     }
     if (hit) {
-      json r = *hit;
-      r["reused"] = true;
+      SequenceAnswer r = *hit;
+      r.reused = true;
       fraction.store(1.0);
       return r;
     }
   }
-  json r = ComputeSequenceCheck(c, cancel, fraction);
+  SequenceAnswer r = ComputeSequenceCheck(c, cancel, fraction);
   if (c.key != 0 && !cancel.load()) {
     std::lock_guard lock(kept.mutex);
-    kept.store.Put(c.key, std::make_shared<const json>(r));
+    kept.store.Put(c.key, std::make_shared<const SequenceAnswer>(r));
   }
   return r;
 }
 
+} // namespace
+
+json RunSequenceCheck(const SequenceCheck& c, const std::atomic<bool>& cancel,
+                      std::atomic<double>& fraction) {
+  return Answer(SequenceCheckOf(c, cancel, fraction));
+}
+
 namespace {
 
-json ComputeSequenceCheck(const SequenceCheck& c,
-                          const std::atomic<bool>& cancel,
-                          std::atomic<double>& fraction) {
-  json steps = json::array();
+SequenceAnswer ComputeSequenceCheck(const SequenceCheck& c,
+                                    const std::atomic<bool>& cancel,
+                                    std::atomic<double>& fraction) {
+  SequenceAnswer out{};
   bool pass = c.missing.empty();
   const auto piece = [&](int pose,
                          uint64_t occ) -> const SequenceCheck::Piece& {
@@ -2210,26 +2326,27 @@ json ComputeSequenceCheck(const SequenceCheck& c,
     if (cancel.load())
       throw std::runtime_error("check_assembly_sequence: cancelled");
     const SequenceCheck::Step& s = c.steps[i];
-    json row{{"step", i + 1}};
+    SequenceStepRow row{};
+    row.step = i + 1;
     if (s.occurrences.empty()) {
-      row["pose"] = s.posed;
-      row["moved"] = s.moved;
-      row["pass"] = true;
+      row.pose = s.posed;
+      row.moved = s.moved;
+      row.pass = true;
       if (!s.note.empty())
-        row["note"] = s.note;
-      steps.push_back(std::move(row));
+        row.note = s.note;
+      out.steps.push_back(std::move(row));
       continue;
     }
     if (s.occurrences.size() == 1)
-      row["occurrence"] = s.occurrences[0];
+      row.occurrence = s.occurrences[0];
     else
-      row["occurrences"] = s.occurrences;
-    row["name"] = s.name;
+      row.occurrences = s.occurrences;
+    row.name = s.name;
     if (s.pose != 0)
-      row["at_pose"] = s.pose;
+      row.at_pose = s.pose;
     if (!s.note.empty())
-      row["note"] = s.note;
-    json against = json::array();
+      row.note = s.note;
+    std::vector<std::string>& against = row.against.emplace();
     std::vector<Body> fixed, moving;
     std::vector<std::string> nameOf; // fixed body -> its occurrence
     Measure::InsertionOptions opt = s.opt;
@@ -2247,11 +2364,10 @@ json ComputeSequenceCheck(const SequenceCheck& c,
         }
       }
     }
-    row["against"] = against;
     if (s.base) {
-      row["pass"] = true;
-      row["base"] = true;
-      steps.push_back(std::move(row));
+      row.pass = true;
+      row.base = true;
+      out.steps.push_back(std::move(row));
       continue;
     }
     for (uint64_t id : s.occurrences) {
@@ -2271,99 +2387,123 @@ json ComputeSequenceCheck(const SequenceCheck& c,
     const auto r =
         Measure::Insertion(moving, glm::dmat4(1.0), fixed, glm::dmat4(1.0),
                            s.point, -s.moves, opt, &cancel, &inner);
-    row["seconds"] =
+    row.seconds =
         std::chrono::duration<double>(std::chrono::steady_clock::now() - t0)
             .count();
-    row["path"] = {{"from", s.pathFrom},
-                   {"origin_mm", {s.point.x, s.point.y, s.point.z}},
-                   {"either_way", s.eitherWay}};
+    SequencePath& path = row.path.emplace();
+    path.from = s.pathFrom;
+    path.origin_mm = Xyz(s.point);
+    path.either_way = s.eitherWay;
     if (!r) {
-      row["pass"] = false;
-      row["error"] = r.error();
+      row.pass = false;
+      row.error = r.error();
       pass = false;
     } else {
-      json d = InsertionJson(*r, s.pathFrom);
-      const glm::dvec3 moved = r->best.positive ? s.moves : -s.moves;
-      row["path"]["moves"] = {moved.x, moved.y, moved.z};
-      row["pass"] = r->pass;
-      row["solids"] = {{"reused", r->solidsReused}, {"cut", r->solidsCut}};
+      const InsertionAnswer d = InsertionOf(*r, s.pathFrom);
+      path.moves = Xyz(r->best.positive ? s.moves : -s.moves);
+      row.pass = r->pass;
+      row.solids = {.reused = r->solidsReused, .cut = r->solidsCut};
       // What it meets worst on the way: the occurrence to look at.
       if (r->best.worstFixedBody >= 0 &&
           static_cast<size_t>(r->best.worstFixedBody) < nameOf.size())
-        row["worst_against"] =
-            nameOf[static_cast<size_t>(r->best.worstFixedBody)];
-      for (const char* k :
-           {"rotation_deg", "travel_mm", "interfering_mm", "press_mm",
-            "excess_mm", "deeper_mm", "from_mm", "worst_depth_mm", "lead_in_mm",
-            "confirm", "samples", "seconds", "bands", "pairs_read"})
-        row[k == std::string("seconds") ? "phases" : k] = d[k];
+        row.worst_against = nameOf[static_cast<size_t>(r->best.worstFixedBody)];
+      row.rotation_deg = d.rotation_deg;
+      row.travel_mm = d.travel_mm;
+      row.interfering_mm = d.interfering_mm;
+      row.press_mm = d.press_mm;
+      row.excess_mm = d.excess_mm;
+      row.deeper_mm = d.deeper_mm;
+      row.from_mm = d.from_mm;
+      row.worst_depth_mm = d.worst_depth_mm;
+      row.lead_in_mm = d.lead_in_mm;
+      row.confirm = d.confirm;
+      row.samples = d.samples;
+      row.phases = d.seconds;
+      row.bands = d.bands;
+      row.pairs_read = d.pairs_read;
       if (!r->threads.empty()) {
-        json th = json::array();
+        std::vector<SequenceThread>& th = row.threads.emplace();
         for (const Measure::InsertionThread& t : r->threads)
-          th.push_back({{"moving", t.moving},
-                        {"fixed", t.fixed},
-                        {"fits", t.fits},
-                        {"engaged_mm", t.engagedMm}});
-        row["threads"] = th;
+          th.push_back({.moving = t.moving,
+                        .fixed = t.fixed,
+                        .fits = t.fits,
+                        .engaged_mm = t.engagedMm});
       }
       pass = pass && r->pass;
     }
-    steps.push_back(std::move(row));
+    out.steps.push_back(std::move(row));
     fraction.store(static_cast<double>(i + 1) / c.steps.size());
   }
-  return {{"pass", pass},
-          {"allowance_mm", c.allowanceMm},
-          {"steps", steps},
-          {"missing", c.missing},
-          {"seconds", std::chrono::duration<double>(
-                          std::chrono::steady_clock::now() - started)
-                          .count()},
-          {"sections",
-           {{"reused", cache.stats.reused},
-            {"cut", cache.stats.cut},
-            {"evicted", cache.stats.evicted}}}};
+  out.pass = pass;
+  out.allowance_mm = c.allowanceMm;
+  out.missing = c.missing;
+  out.seconds =
+      std::chrono::duration<double>(std::chrono::steady_clock::now() - started)
+          .count();
+  out.sections = {.reused = cache.stats.reused,
+                  .cut = cache.stats.cut,
+                  .evicted = cache.stats.evicted};
+  return out;
+}
+
+} // namespace
+
+namespace {
+
+ContainmentAnswer ContainmentOf(const Measure::ContainmentReport& r) {
+  ContainmentAnswer out{};
+  out.inside = r.inside;
+  out.protrusion_mm = r.protrusionMm;
+  out.outside_volume_mm3 = r.outsideVolumeMm3;
+  out.points = r.points;
+  if (!r.inside)
+    out.worst_at_mm = Xyz(r.worstAt);
+  return out;
+}
+
+SealAnswer SealOf(const Measure::SealReport& r) {
+  SealAnswer out{};
+  for (const Measure::SealRing& g : r.rings)
+    out.rings.push_back({.least_width_mm = g.leastWidthMm,
+                         .at_deg = g.atDeg,
+                         .least_interference_mm = g.leastInterferenceMm,
+                         .radius_mm = g.radiusMm,
+                         .centre_mm = Xyz(g.centre)});
+  for (const Measure::SealArc& a : r.open)
+    out.open.push_back({.from_deg = a.fromDeg, .to_deg = a.toDeg});
+  out.sealed = !r.rings.empty();
+  out.least_width_mm = r.rings.empty() ? 0.0 : r.rings[0].leastWidthMm;
+  out.axis_point_mm = Xyz(r.axisPoint);
+  out.axis_dir = Xyz(r.axisDir);
+  out.axis_from = r.axisFrom;
+  out.samples = r.samples;
+  out.touch_tol_mm = r.touchTolMm;
+  out.contact_area_mm2 = r.contactAreaMm2;
+  out.overlap_volume_mm3 = r.overlapVolumeMm3;
+  if (r.roundButOpen)
+    out.note = "contact all the way round, but no path round comes back "
+               "to where it started: a helix (a thread) is not a seal";
+  return out;
+}
+
+// check_insertion's parameters other than its sides, in the form the
+// shared reader (ReadInsertionCall, which the requirement uses too) reads.
+json InsertionQuery(const RpcParams& p, const std::string& entry) {
+  json q = {{"entry", entry}};
+  for (const char* key :
+       {"mate", "axis", "allowance_mm", "samples", "rotations", "lead_in_mm"})
+    if (p.contains(key))
+      q[key] = p.at(key);
+  return q;
 }
 
 } // namespace
 
 json ContainmentJson(const Measure::ContainmentReport& r) {
-  json j{{"inside", r.inside},
-         {"protrusion_mm", r.protrusionMm},
-         {"outside_volume_mm3", r.outsideVolumeMm3},
-         {"points", r.points}};
-  if (!r.inside)
-    j["worst_at_mm"] = {r.worstAt.x, r.worstAt.y, r.worstAt.z};
-  return j;
+  return Answer(ContainmentOf(r));
 }
 
-json SealJson(const Measure::SealReport& r) {
-  json rings = json::array();
-  for (const Measure::SealRing& g : r.rings)
-    rings.push_back({{"least_width_mm", g.leastWidthMm},
-                     {"at_deg", g.atDeg},
-                     {"least_interference_mm", g.leastInterferenceMm},
-                     {"radius_mm", g.radiusMm},
-                     {"centre_mm", {g.centre.x, g.centre.y, g.centre.z}}});
-  json open = json::array();
-  for (const Measure::SealArc& a : r.open)
-    open.push_back({{"from_deg", a.fromDeg}, {"to_deg", a.toDeg}});
-  json out = {
-      {"sealed", !r.rings.empty()},
-      {"least_width_mm", r.rings.empty() ? 0.0 : r.rings[0].leastWidthMm},
-      {"rings", rings},
-      {"open", open},
-      {"axis_point_mm", {r.axisPoint.x, r.axisPoint.y, r.axisPoint.z}},
-      {"axis_dir", {r.axisDir.x, r.axisDir.y, r.axisDir.z}},
-      {"axis_from", r.axisFrom},
-      {"samples", r.samples},
-      {"touch_tol_mm", r.touchTolMm},
-      {"contact_area_mm2", r.contactAreaMm2},
-      {"overlap_volume_mm3", r.overlapVolumeMm3}};
-  if (r.roundButOpen)
-    out["note"] = "contact all the way round, but no path round comes back "
-                  "to where it started: a helix (a thread) is not a seal";
-  return out;
-}
+json SealJson(const Measure::SealReport& r) { return Answer(SealOf(r)); }
 
 // Contact between bodies and occurrences: interference, contact_report and
 // contact_status, check_insertion, check_assembly_sequence, check_seal and
@@ -2387,20 +2527,8 @@ std::optional<json> HandleContactRpc(ui::AppState& state, Document* docIn,
     if (entry != "positive" && entry != "negative" && entry != "either")
       throw std::runtime_error("check_insertion: unknown entry '" + entry +
                                "' (accepted: positive, negative, either)");
-    json q = {{"entry", entry}};
-    if (p.contains("mate"))
-      q["mate"] = p.at("mate");
-    if (p.contains("axis"))
-      q["axis"] = p.at("axis");
-    if (p.contains("allowance_mm"))
-      q["allowance_mm"] = p.at("allowance_mm");
-    if (p.contains("samples"))
-      q["samples"] = p.at("samples");
-    if (p.contains("rotations"))
-      q["rotations"] = p.at("rotations");
-    if (p.contains("lead_in_mm"))
-      q["lead_in_mm"] = p.at("lead_in_mm");
-    const InsertionCall call = ReadInsertionCall(state, q, a, b);
+    const InsertionCall call =
+        ReadInsertionCall(state, InsertionQuery(p, entry), a, b);
     for (const std::vector<uint64_t>& side : {a, b})
       if (const std::string why = NoMatterWhy(state, side); !why.empty())
         throw std::runtime_error("check_insertion: " + why);
@@ -2424,7 +2552,7 @@ std::optional<json> HandleContactRpc(ui::AppState& state, Document* docIn,
         throw std::runtime_error("check_insertion: cancelled");
       if (!r)
         throw std::runtime_error("check_insertion: " + r.error());
-      return InsertionJson(*r, call.axisFrom);
+      return InsertionOf(*r, call.axisFrom);
     };
     if (g_offFrameInsertion != nullptr) {
       const auto nameOf = [&](const std::vector<uint64_t>& side) {
@@ -2433,12 +2561,18 @@ std::optional<json> HandleContactRpc(ui::AppState& state, Document* docIn,
         return o ? o->name : ChainText(side);
       };
       g_offFrameInsertion->label = nameOf(a) + " onto " + nameOf(b);
-      g_offFrameInsertion->compute = std::move(compute);
-      return json::object(); // the parked request answers instead
+      g_offFrameInsertion->compute =
+          [compute = std::move(compute)](const std::atomic<bool>& cancel,
+                                         std::atomic<double>& fraction) {
+            return Answer(compute(cancel, fraction));
+          };
+      // The parked request answers instead: this one is never sent.
+      return remote::Answer(InsertionAnswer{});
     }
     std::atomic<bool> never{false};
     std::atomic<double> fraction{0.0};
-    return compute(never, fraction);
+    const InsertionAnswer out = compute(never, fraction);
+    return remote::Answer(out);
   }
   if (m == "check_assembly_sequence") {
     // rpc-params:
@@ -2447,21 +2581,22 @@ std::optional<json> HandleContactRpc(ui::AppState& state, Document* docIn,
       throw std::runtime_error("check_assembly_sequence runs on an assembly "
                                "tab (set_active_part)");
     auto check = ReadSequenceCheck(state);
-    auto compute = [check](const std::atomic<bool>& cancel,
-                           std::atomic<double>& fraction) {
-      return RunSequenceCheck(*check, cancel, fraction);
-    };
     if (g_offFrameInsertion != nullptr) {
       g_offFrameInsertion->kind = "assembly_sequence";
       g_offFrameInsertion->label = "Assembly sequence (" +
                                    std::to_string(check->steps.size()) +
                                    " steps)";
-      g_offFrameInsertion->compute = std::move(compute);
-      return json::object(); // the parked request answers instead
+      g_offFrameInsertion->compute = [check](const std::atomic<bool>& cancel,
+                                             std::atomic<double>& fraction) {
+        return RunSequenceCheck(*check, cancel, fraction);
+      };
+      // The parked request answers instead: this one is never sent.
+      return remote::Answer(SequenceAnswer{});
     }
     std::atomic<bool> never{false};
     std::atomic<double> fraction{0.0};
-    return compute(never, fraction);
+    const SequenceAnswer out = SequenceCheckOf(*check, never, fraction);
+    return remote::Answer(out);
   }
   if (m == "check_seal") {
     // rpc-params: a, b
@@ -2477,7 +2612,7 @@ std::optional<json> HandleContactRpc(ui::AppState& state, Document* docIn,
     const auto r = Measure::Seal(A, glm::dmat4(1.0), B, glm::dmat4(1.0));
     if (!r)
       throw std::runtime_error("check_seal: " + r.error());
-    return SealJson(*r);
+    return remote::Answer(SealOf(*r));
   }
   if (m == "check_containment") {
     // rpc-params: a, b
@@ -2494,7 +2629,7 @@ std::optional<json> HandleContactRpc(ui::AppState& state, Document* docIn,
                                         ui::OccurrenceChainBodies(state, b));
     if (!r)
       throw std::runtime_error("check_containment: " + r.error());
-    return ContainmentJson(*r);
+    return remote::Answer(ContainmentOf(*r));
   }
   if (m == "interference") {
     // Clash detection (inspection I4). Part tab: two bodies interfere when
@@ -3163,14 +3298,16 @@ std::optional<json> HandleContactRpc(ui::AppState& state, Document* docIn,
     else
       GatherContactOccurrences(*sw, state);
     if (!async)
-      return RunContactSweep(*sw, nullptr, nullptr);
+      return remote::Answer(
+          ContactAnswerOf(RunContactSweep(*sw, nullptr, nullptr)));
     const uint64_t owner = outlive ? 0 : state.rpcConnection;
-    const uint64_t job = StartContactJob(state, sw, owner);
-    return json{{"started", true},
-                {"running", true},
-                {"job", job},
-                {"kind", "contact"},
-                {"outlives_client", owner == 0}};
+    ContactReportAnswer handle;
+    handle.started = true;
+    handle.running = true;
+    handle.job = StartContactJob(state, sw, owner);
+    handle.kind = "contact";
+    handle.outlives_client = owner == 0;
+    return remote::Answer(handle);
   }
   if (m == "contact_status") {
     // An async contact_report by its job id, from any tab: how far it is
@@ -3184,36 +3321,40 @@ std::optional<json> HandleContactRpc(ui::AppState& state, Document* docIn,
                                  "' job, not a contact report -- "
                                  "background_jobs lists it");
       const double fraction = j->fraction.load();
-      return json{
-          {"job", id},
-          {"kind", "contact"},
-          {"label", j->label},
-          {"running", true},
-          {"fraction", fraction >= 0.0 ? json(fraction) : json(nullptr)},
-          {"elapsed_seconds", std::chrono::duration<double>(
-                                  std::chrono::steady_clock::now() - j->started)
-                                  .count()},
-          {"cancellable", j->cancellable},
-          {"cancel_requested", j->cancel.load()},
-          {"outlives_client", j->owner == 0}};
+      ContactStatus out{};
+      out.job = id;
+      out.kind = "contact";
+      out.label = j->label;
+      out.running = true;
+      out.fraction.emplace(); // null while the share is not known
+      if (fraction >= 0.0)
+        out.fraction->emplace(fraction);
+      out.elapsed_seconds = std::chrono::duration<double>(
+                                std::chrono::steady_clock::now() - j->started)
+                                .count();
+      out.cancellable = j->cancellable;
+      out.cancel_requested = j->cancel.load();
+      out.outlives_client = j->owner == 0;
+      return remote::Answer(out);
     }
     if (const ui::FinishedJob* f = ui::FinishedJobById(state, id)) {
       if (f->kind != "contact")
         throw std::runtime_error("job " + std::to_string(id) + " is a '" +
                                  f->kind + "' job, not a contact report");
-      json out{{"job", id},
-               {"kind", "contact"},
-               {"running", false},
-               {"outcome", f->outcome},
-               {"seconds", f->seconds}};
+      ContactStatus out{};
+      out.job = id;
+      out.kind = "contact";
+      out.running = false;
+      out.outcome = f->outcome;
+      out.seconds = f->seconds;
       if (!f->error.empty())
-        out["error"] = f->error;
+        out.error = f->error;
       if (!f->cancelReason.empty())
-        out["cancel_reason"] = f->cancelReason;
+        out.cancel_reason = f->cancelReason;
       if (const auto it = state.contactReports.find(id);
           it != state.contactReports.end())
-        out["report"] = it->second;
-      return out;
+        ReadBack(it->second, out.report.emplace());
+      return remote::Answer(out);
     }
     std::string known;
     for (const ui::BackgroundJobInfo& j : ui::ListBackgroundJobs(state))

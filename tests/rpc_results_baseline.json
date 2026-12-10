@@ -1,11 +1,17 @@
 {
- "string_rows": 368,
+ "string_rows": 362,
  "struct_rows": [
   "add_route",
   "add_route_type",
+  "check_assembly_sequence",
+  "check_containment",
   "check_fit",
   "check_fits",
+  "check_insertion",
   "check_print",
+  "check_seal",
+  "contact_report",
+  "contact_status",
   "export_route_cut_list",
   "get_print_process",
   "insert_route_node",
