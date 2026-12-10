@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: Elias Högbom Aronsson and Loböle contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 """Stage 0 of docs/plans/skeleton-modelling.md: how far the app as it is
 carries a skeleton, on one front corner and at car scale.
 
