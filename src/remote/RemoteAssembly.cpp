@@ -3778,8 +3778,12 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
       NamePlaced(state, placed.outer, *placedName);
       NamePlaced(state, placed.inner, *placedName + " inner ring");
     }
-    return remote::Answer(
-        SwivelPlaced{placed.inner, placed.mate, placed.outer, placed.part});
+    SwivelPlaced out;
+    out.inner = placed.inner;
+    out.mate = placed.mate;
+    out.occurrence = placed.outer;
+    out.part = placed.part;
+    return remote::Answer(out);
   }
   if (m == "fit_rod_end") {
     const auto placedName = PlacedName(p);

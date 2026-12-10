@@ -603,14 +603,14 @@ struct SphericalBearingList {
 LOBOLE_RESULT(SphericalBearingList, bearings, source)
 
 // add_spherical_bearing, add_rod_end: the outer, the ball and the mate
-// between them.
-struct SwivelPlaced {
+// between them, and the requirements the dispatcher attaches.
+struct SwivelPlaced : ProjectEdit {
   uint64_t inner;
   uint64_t mate;
   uint64_t occurrence;
   std::string part;
 };
-LOBOLE_RESULT(SwivelPlaced, inner, mate, occurrence, part)
+LOBOLE_RESULT_EXTENDS(SwivelPlaced, ProjectEdit, inner, mate, occurrence, part)
 
 struct RodEndListRow {
   double B_mm;
