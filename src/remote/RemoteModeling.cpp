@@ -477,7 +477,7 @@ std::optional<ImportRecognitionRow> RecognitionOf(const ImportFeature& imp) {
   ImportRecognitionRow out;
   out.representation = j.at("representation").get<std::string>();
   if (j.contains("min_sides"))
-    out.min_sides = j.at("min_sides").get<int>();
+    out.min_sides = j.at("min_sides").get<int>(); // checked: ours
   if (!j.contains("bodies"))
     return out;
   std::vector<RecognizedBodyRow>& bodies = out.bodies.emplace();
@@ -491,7 +491,7 @@ std::optional<ImportRecognitionRow> RecognitionOf(const ImportFeature& imp) {
                   "recognition round");
       RecognizedRound& r = rows.emplace_back();
       r.centre_mm = Xyz3(c.at("centre_mm"));
-      r.sides = c.at("sides").get<int>();
+      r.sides = c.at("sides").get<int>(); // checked: ours
       r.sagitta_mm = c.at("sagitta_mm").get<double>();
       for (const auto& [key, member] :
            {std::pair{"radius_mm", &RecognizedRound::radius_mm},
@@ -529,9 +529,10 @@ std::optional<ImportRecognitionRow> RecognitionOf(const ImportFeature& imp) {
     for (const json& q : b.at("polygonal")) {
       RequireKeys(q, {"sides", "circumradius_mm", "centre_mm", "axis"},
                   "recognition polygon");
-      row.polygonal.push_back(RecognizedPolygon{
-          q.at("sides").get<int>(), q.at("circumradius_mm").get<double>(),
-          Xyz3(q.at("centre_mm")), Xyz3(q.at("axis"))});
+      const int sides = q.at("sides").get<int>(); // checked: ours
+      row.polygonal.push_back(
+          RecognizedPolygon{sides, q.at("circumradius_mm").get<double>(),
+                            Xyz3(q.at("centre_mm")), Xyz3(q.at("axis"))});
     }
   }
   return out;
