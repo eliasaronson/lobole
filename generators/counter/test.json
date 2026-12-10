@@ -13,7 +13,7 @@
     "negative control, the stacked layout: stacking fail",
     "counter: 8 shells"
   ],
-  "instance": "headless",
+  "renders": false,
   "budget_s": 600,
   "readme": {
     "runs": "`print_coupon.py --seed` and `--record --z-gap-layers 2` (K5's measured air), then `counter/build.py --no-render --profile \"K5 PLA on P1S\"`: every `check_print` item of the plate (stacking and `bed_fit` included) and its print job, the negative controls (the old stacked layout among them), both counting studies with their readings, every lock both ways",

@@ -71,7 +71,7 @@ to be smaller.
 
 The main window remembers its size and position in `settings.json`; a first
 run takes 80 % of the monitor's work area, and a saved rect no current
-monitor can show is dropped (`FitToMonitors`). `--hidden`, `--offscreen` and
+monitor can show is dropped (`FitToMonitors`). `--hidden`, `--headless` and
 GUI-test runs always use 1280 × 720, because layout tests assert what fits at
 that size. The window title is the project name, `*` when dirty.
 

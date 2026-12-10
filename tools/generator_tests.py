@@ -29,13 +29,15 @@ A test.json holds:
                 is a run that stopped early
     own_log     (optional) a log the generator writes itself, read for the
                 markers too
-    instance    headless | offscreen (it takes screenshots or renders)
+    renders     true when it takes screenshots or renders: its --headless
+                instance starts the renderer at launch (and its ctest holds
+                the gpu); false runs with LOBOLE_RENDERER=none
     env         (optional) extra environment for the generator
     budget_s    killed past it; ctest's TIMEOUT is a minute more
-    readme      {runs, measured}: the table's "runs" cell (the instance kind
-                is added) and "measured alone"
+    readme      {runs, measured}: the table's "runs" cell ("renders" is
+                added when it does) and "measured alone"
 
-A key it does not know, a missing one or an unknown instance kind is
+A key it does not know, a missing one or a `renders` that is not a bool is
 refused, naming what is accepted: a typo'd budget must not run unbounded.
 """
 import argparse
@@ -50,10 +52,9 @@ README = os.path.join(GEN, "README.md")
 BEGIN = "<!-- generator-tests: made by tools/generator_tests.py -->"
 END = "<!-- generator-tests: end -->"
 
-REQUIRED = ("order", "why", "steps", "markers", "instance", "budget_s",
+REQUIRED = ("order", "why", "steps", "markers", "renders", "budget_s",
             "readme")
 OPTIONAL = ("own_log", "env")
-INSTANCES = ("headless", "offscreen")
 
 
 def _refuse(path, why):
@@ -70,9 +71,8 @@ def _check(path, t):
     missing = [k for k in REQUIRED if k not in t]
     if missing:
         _refuse(path, f"missing {missing}")
-    if t["instance"] not in INSTANCES:
-        _refuse(path, f"instance '{t['instance']}' (accepted: "
-                f"{', '.join(INSTANCES)})")
+    if not isinstance(t["renders"], bool):
+        _refuse(path, f"renders is {t['renders']!r} (accepted: true, false)")
     if not (isinstance(t["budget_s"], int) and t["budget_s"] > 0):
         _refuse(path, f"budget_s {t['budget_s']!r} is not a whole number "
                 "of seconds over 0")
@@ -136,7 +136,8 @@ def table(tests):
     rows = ["| test | runs | measured alone | budget |", "|---|---|---|---|"]
     for name, t in tests.items():
         rows.append(f"| `generator_{name}` | {t['readme']['runs']} "
-                    f"({t['instance']}) | {t['readme']['measured']} | "
+                    f"{' (renders)' if t['renders'] else ''} | "
+                    f"{t['readme']['measured']} | "
                     f"{t['budget_s']} s |")
     return "\n".join(rows) + "\n"
 

@@ -301,9 +301,9 @@ class Client:
     def instances():
         """Running instances that announced themselves, newest first.
 
-        Each is {"pid", "port", "mode": "gui"|"headless"|"offscreen",
-        "started"}. The open project is not here — it changes while the
-        instance runs; `ping` reports it. The app
+        Each is {"pid", "port", "mode": "gui"|"headless", "started"} (an
+        older build's "offscreen" instance reads as headless). The open
+        project is not here — it changes while the instance runs; `ping` reports it. The app
         writes one file per open remote port under
         $XDG_STATE_HOME/lobole/instances (see src/remote/InstanceRegistry.h);
         a crash leaves the file behind, so the pid is the truth. Entries whose
@@ -336,6 +336,8 @@ class Client:
                 except OSError:
                     pass
                 continue
+            if info.get("mode") == "offscreen":
+                info["mode"] = "headless"  # an older build's announcement
             found.append(info)
         return sorted(found, key=lambda i: i.get("started", 0), reverse=True)
 

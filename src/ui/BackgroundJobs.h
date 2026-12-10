@@ -28,8 +28,8 @@
 //
 // So whether a background operation can finish is not a property of which
 // panel is open. `PollBackgroundJobs` is called once per iteration by each of
-// the app's three loops — the windowed frame loop, the `--offscreen` frame
-// loop, and the `--headless` pump — and nowhere else.
+// the app's two loops — the windowed frame loop and the `--headless` loop —
+// and nowhere else.
 //
 // The RPC layer keeps its own poll calls: a handler must apply a finished
 // result BEFORE it answers a question about it, and a client that asks

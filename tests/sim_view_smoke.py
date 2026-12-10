@@ -94,8 +94,7 @@ def main():
     env = dict(os.environ, XDG_STATE_HOME=scratch,
                XDG_CONFIG_HOME=os.path.join(scratch, "config"))
     try:
-        app = launch_app(binary, extra_args=["--offscreen"], env=env,
-                         headless=False)
+        app = launch_app(binary, env=env, renders=True)
     except RuntimeError as e:
         if "no usable Vulkan device" in str(e) or "VkResult" in str(e):
             print(f"sim_view_smoke: no usable Vulkan device ({e}) — skipping")

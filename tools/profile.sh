@@ -27,7 +27,6 @@
 #   tools/profile.sh --test '[cam]'            # a Catch2 selection
 #   tools/profile.sh --app scratch/build_x.py  # the app, driven by a script
 #   tools/profile.sh --app x.py --gui          # ... windowed, under Xvfb
-#   tools/profile.sh --app x.py --offscreen    # ... the offscreen renderer
 #   tools/profile.sh -- build/lobole --headless --remote 8901
 #
 # Options:
@@ -43,8 +42,8 @@
 #   --keep       do not delete a previous run's data first
 #   --gui        with --app: the WINDOWED app (--hidden) under Xvfb, so the
 #                frame loop -- the first frame, a sync, a present -- is in the
-#                profile; the default --headless instance has no frame at all
-#   --offscreen  with --app: the offscreen renderer (drawn when asked)
+#                profile; the default --headless instance has no frame at
+#                all, and renders only when the script asks for pixels
 #
 # Reading the output: the report is inclusive-by-caller (`perf report -g`), so
 # start at the top of the flat list for "what burns cycles" and follow the call
@@ -71,7 +70,6 @@ while [ $# -gt 0 ]; do
     --out)  OUT="${2:?}";  shift 2 ;;
     --keep) KEEP=1; shift ;;
     --gui) INSTANCE=gui; shift ;;
-    --offscreen) INSTANCE=offscreen; shift ;;
     --) MODE=cmd; shift; break ;;
     -h|--help) sed -n '2,42p' "$0"; exit 0 ;;
     *) echo "profile: unknown option $1 (try --help)" >&2; exit 2 ;;
@@ -182,7 +180,6 @@ if [ "$MODE" = app ]; then
   LAUNCH=()
   APP_FLAG=(--headless)
   case "$INSTANCE" in
-    offscreen) APP_FLAG=(--offscreen) ;;
     gui)
       XVFB_RUN="$("$ROOT/tools/xvfb-run-path")" || {
         echo "profile: --gui needs xvfb-run (tools/xvfb-run-path found none)" >&2

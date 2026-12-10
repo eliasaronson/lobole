@@ -44,9 +44,11 @@ noise gets ignored.
 
 Every workload runs in an instance of its own, launched by
 `tests/smoke_app.py` — the launcher every smoke uses — as
-`build/lobole --headless` (or `--offscreen` for a render workload)
-`--remote 0 --autosave 0`, wrapped in `systemd-run --user --scope -p
-MemoryMax=8G`:
+`build/lobole --headless --remote 0 --autosave 0` (with
+`LOBOLE_RENDERER=none` for a workload that draws nothing, the renderer
+started at launch through `renderer_start` for one that does, and neither
+for the startup rows, which launch as an instance nobody configured does),
+wrapped in `systemd-run --user --scope -p MemoryMax=8G`:
 
 - **A scope per instance.** The cap keeps one workload from taking the
   machine, and the scope's `memory.peak` is that workload's peak, recorded
@@ -54,7 +56,8 @@ MemoryMax=8G`:
   `run` refuses, and `--no-scope` runs without the cap or the peak and says
   so in the record (`scope: null`). The startup workloads launch without
   one, since creating the scope is a round trip to the user manager that
-  would be timed as the app's startup.
+  would be timed as the app's startup; their `memory_peak_bytes` is the
+  process's own peak resident set (`VmHWM`) instead.
 - **Pinned to the P-cores.** On a hybrid CPU a run that wanders onto
   E-cores is a different measurement, so the instance's affinity is set to
   `/sys/devices/cpu_core/cpus` (every CPU on a machine that is not hybrid;
@@ -93,13 +96,14 @@ what has regressed before or what a user waits on.
 
 | workload | timed body | asserts |
 |---|---|---|
-| `startup/headless`, `startup/offscreen` | launch to the first `ping` | the instance kind |
+| `startup/headless` | launch to the first `ping`, no `LOBOLE_RENDERER` | the instance is headless with its renderer `not_started` |
+| `first-render/gpu`, `first-render/software` | launch with `LOBOLE_RENDERER=hardware` / `software` to the first `screenshot` answered: the renderer's bring-up plus one capture | the PNG was written |
 | `open/baked/<fixture>` | `open_project` of a copy baked by this build | `rebuilt_parts` is 0 |
 | `open/rebuild/<fixture>` | `open_project` of a copy with every part's `geometry/` removed | every part that had geometry rebuilt, reason "no saved geometry" |
 | `history/om615-head` | on the cylinder head, evaluated once untimed: rollback to the start and back, the second Extrude's distance edited (a value no repeat used), undo, redo | the edit executes; `regen.executed == 0` after the return, the undo and the redo |
 | `boolean/plate-holes` | one `batch`: a plate with a 20 × 20 Hole pattern (one point sketch) beside a plate of 400 separate Cylinder cuts | the hole count of each plate, from `list_elements` |
 | `step/import/<file>`, `step/export/<file>` | `import_step`; `export_step` of what came in | a body count, the same every repeat; the export reads back to as many bodies |
-| `render/first-capture/<fixture>` | in a fresh `--offscreen` instance each repeat: open, then the first `screenshot`, which projects the scene lazily | a "… synced" line was logged |
+| `render/first-capture/<fixture>` | in a fresh `--headless` instance with its renderer up, each repeat: open, then the first `screenshot`, which projects the scene lazily | a "… synced" line was logged |
 | `render/passes/<fixture>` | `frame_stats {renders: N}`, after an untimed `{reset}` | GPU pass times present |
 | `assembly/engine` | `solve_assembly`, then the no-pair `interference` sweep with no deadline | no errored mate, no clash, the sweep not truncated |
 | `motion/hinge-swing` | `run_motion_study {recompute}` of the hinge box's 0-180° swing | clean, as the saved result is |
@@ -116,7 +120,8 @@ chassis. The STEP files are named by path — the OCCT sample
 `linkrods.step` and the KiCad mirror's `USB3stacked.STEP`, both outside the
 repository — and recorded with their content hash, so a compare refuses
 across a changed file. A workload whose input is missing (a STEP file not on
-this machine, a renderer `--offscreen` cannot start) is reported as skipped,
+this machine, no renderer to be had for a workload that draws) is reported
+as skipped,
 with the reason; it is never swapped for another input.
 
 A workload whose assertion fails still records its times, and `compare`
@@ -197,8 +202,8 @@ app stopped reporting is recorded as missing (`null`), never as zero.
 ## The machine is part of the result
 
 Each record stores a host key — CPU model, P- and E-CPU counts, RAM, and
-the GPU an `--offscreen` instance names in `ping` (probed once a boot and
-cached) — with the commit and whether the tree is dirty, `CMAKE_BUILD_TYPE`
+the GPU a `--headless` instance names in `ping` once `renderer_start` has
+brought its renderer up (probed once a boot and cached) — with the commit and whether the tree is dirty, `CMAKE_BUILD_TYPE`
 from the binary's build directory, the binary's mtime, the CPU governors, AC
 power, the CPUs it was pinned to, the other lobole instances running, the
 load average and a one-second sample of busy CPUs before the run, and per
@@ -307,8 +312,8 @@ beside the numbers.
 `run --profile WORKLOAD` writes the workload's setup and one timed body as
 a driver script that reads `LOBOLE_PORT`, then runs `tools/profile.sh --app
 <driver>`, so a regression `compare` found is one command from a call graph.
-`profile.sh --app` launches `--headless` by default; `--offscreen` profiles
-the offscreen renderer and `--gui` the windowed app, hidden, under an Xvfb
+`profile.sh --app` launches `--headless`, which renders when the driver asks
+for pixels; `--gui` profiles the windowed app, hidden, under an Xvfb
 of its own (perf inside it, so the X server stays out of the profile) --
 the only one with a frame loop, so the only one that shows what a frame
 waits on. `--stack N` sets how many bytes of stack perf copies per sample
@@ -455,7 +460,7 @@ busy baseline and one of another build type (whichever this binary is not:
 a fixed "Debug" was build-asan's own type), `run` refuse an unknown
 workload, and a missing input skip naming its path. It never asserts a
 duration, and it writes nothing of the user's: its history, and the GPU
-cache it seeds so that it launches no `--offscreen` instance, are in a
+cache it seeds so that it starts no renderer, are in a
 private directory. Where there is no systemd user manager it passes
 `--no-scope`.
 

@@ -278,6 +278,7 @@
   "rename_variable",
   "render_sheet",
   "render_still",
+  "renderer_start",
   "reset_layout",
   "route_report",
   "rt_build",

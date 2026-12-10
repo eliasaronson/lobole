@@ -24,7 +24,7 @@ and tailstock's sizes; [rotary.md](rotary.md#chuck-and-tailstock)) and
 beside `settings.json` — a list of structs does not belong in the scalar
 settings table. `DocumentIO::LoadMachines/SaveMachine/DeleteMachine` own the
 store; `ui::ReloadMachines` mirrors it into `state.machines` at startup (the
-GUI, `--offscreen` and `--headless` all load it) and after every write.
+GUI and `--headless` both load it) and after every write.
 `headless-preview.sh` copies the store into its scratch config so a preview
 sees the shop's machines without being able to edit them.
 
@@ -440,7 +440,8 @@ describes a program that does not exist. It says:
 - a picture: the job tab showing this setup from the iso view, framed for the
   page, through the quick still (`captureRaster`) — the part where it sits in
   the stock, the fixtures ghosted; the camera and the shown setup are put
-  back. Under `--headless` there is no renderer and the sheet says so;
+  back. A `--headless` instance starts its renderer for it; where none can
+  be had the sheet says so, and why;
 - a plan from above in the program's coordinates: the stock dashed, the part's
   section halfway up, each fixture's footprint, and the zero marked with X+
   and Y+, which the picture cannot show;

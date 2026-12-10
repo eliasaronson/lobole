@@ -8,7 +8,7 @@
     "GLB: ",
     "render: .*exterior_drive_end"
   ],
-  "instance": "offscreen",
+  "renders": true,
   "budget_s": 180,
   "readme": {
     "runs": "`pes_pump.py --no-still`: the build, the standing sweep, the four studies and their measured strokes, order and turns",

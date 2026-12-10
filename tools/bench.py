@@ -129,8 +129,9 @@ def _gpu_cache():
 
 
 def probe_gpu(binary, scoped):
-    """The GPU name an --offscreen instance reports in `ping`, cached per
-    boot (it costs a launch). "" when offscreen cannot start, with why."""
+    """The GPU name a --headless instance reports in `ping` once
+    renderer_start has brought its renderer up, cached per boot (it costs a
+    launch). "" when no renderer can be had, with why."""
     boot = (_read("/proc/sys/kernel/random/boot_id") or "").strip()
     try:
         with open(_gpu_cache()) as f:
@@ -141,7 +142,7 @@ def probe_gpu(binary, scoped):
         pass
     gpu, why = "", ""
     try:
-        with launch(binary, "offscreen", scoped, None, "gpu") as app:
+        with launch(binary, "renders", scoped, None, "gpu") as app:
             gpu = app.client.call("ping").get("gpu", "") or ""
     except Exception as e:  # noqa: BLE001 -- the reason is the answer
         why = str(e).strip().splitlines()[0] if str(e).strip() else repr(e)
@@ -326,7 +327,10 @@ def launch(binary, kind, scoped, cpus, what, env=None):
     config and state directory (so no preference of the user's changes a
     number, and nothing lands in their recent list or recovery copies),
     `--autosave 0`, dead with this process, and here in a scope of its
-    own with an 8 GB cap, pinned to `cpus`."""
+    own with an 8 GB cap, pinned to `cpus`. `kind` "headless" runs with
+    LOBOLE_RENDERER=none; "renders" starts the renderer at launch
+    (renderer_start); "lazy" leaves the renderer to the first pixel call, as
+    an instance nobody configured does."""
     global _seq
     _seq += 1
     scope = None
@@ -335,13 +339,23 @@ def launch(binary, kind, scoped, cpus, what, env=None):
             unit=f"lobole-bench-{os.getpid()}-{_seq}-{_slug(what)[:40]}")
     e = dict(os.environ)
     e.update(env or {})
+    if kind == "lazy":
+        e.setdefault("LOBOLE_RENDERER", "")  # named: smoke_app leaves it
+    elif kind == "headless":
+        e["LOBOLE_RENDERER"] = "none"
     with smoke_app.launch(binary, extra_args=("--autosave", "0"), env=e,
-                          timeout=120.0,
-                          headless=True if kind == "headless" else kind,
+                          timeout=120.0, renders=kind == "renders",
                           scope=scope, cpus=cpus, archive=False) as app:
         app.client.sock.settimeout(CALL_TIMEOUT_S)
         app.scope = scope
         yield app
+
+
+def _vm_hwm(pid):
+    """The process's peak resident set (VmHWM), in bytes, or None: the
+    memory a launch held at its most, without a scope to read it from."""
+    m = re.search(r"VmHWM:\s*(\d+) kB", _read(f"/proc/{pid}/status") or "")
+    return int(m.group(1)) * 1024 if m else None
 
 
 def memory_peak(app):
@@ -405,7 +419,8 @@ def build_fixture(fx, binary, scoped):
                        + [p for p in os.environ.get("PYTHONPATH", "").split(
                            os.pathsep) if p]),
                    **fx.decl.get("env", {}))
-        with launch(binary, fx.decl["instance"], scoped, None,
+        with launch(binary, "renders" if fx.decl["renders"] else "headless",
+                    scoped, None,
                     f"fixture-{fx.name}") as app:
             cmd, markers, own_log = W.fixture_command(fx, app.port, out,
                                                       sys.executable)
@@ -579,23 +594,33 @@ class Ctx:
         self.state["copy"] = dst
         return dst
 
-    def launch_timed(self, kind):
+    def launch_timed(self, kind, env=None, then=None, phase="launch_to_ping"):
         """For the startup workloads: launch an instance of `kind`, timed
-        from the launch to the first `ping` answered, and stop it."""
+        from the launch to the first `ping` answered -- or, with `then`, to
+        `then(client)` returning as well (the first screenshot) -- and stop
+        it. `env` is added to the runner's. Each launch's peak resident set
+        goes into the result's memory_peak_bytes."""
         r = self.runner
+        e = dict(r.env)
+        e.update(env or {})
         t0 = time.perf_counter()
         # No scope: systemd-run's round trip to the user manager would be
         # timed as the app's startup. The launch is brief and needs no cap.
-        with launch(r.binary, kind, False, r.cpus, self.wl.name,
-                    r.env) as app:
+        with launch(r.binary, kind, False, r.cpus, self.wl.name, e) as app:
             ping = app.client.call("ping")
+            if then is not None:
+                then(app)
             dt = time.perf_counter() - t0
+            rss = _vm_hwm(app.proc.pid)
             self.cpus_seen.add(allowed_cpus(app.proc.pid))
             if self.foreign:
                 self.foreign.instance(app.proc.pid)
         if self.sample is not None:
             self.sample["total"] += dt
-            self.sample["phases"]["launch_to_ping"] = round(dt, 6)
+            self.sample["phases"][phase] = round(dt, 6)
+        if rss is not None:
+            # The result's memory_peak_bytes, beside a scoped run's.
+            self.__dict__.setdefault("launch_peaks", []).append(rss)
         return ping
 
 
@@ -639,8 +664,8 @@ class Runner:
         for path in wl.inputs:
             if not os.path.exists(os.path.expanduser(path)):
                 return f"input missing: {path}"
-        if wl.kind == "offscreen" and self.gpu_why:
-            return f"--offscreen cannot start here: {self.gpu_why}"
+        if needs_renderer(wl) and self.gpu_why:
+            return f"no renderer can be had here: {self.gpu_why}"
         return None
 
     def instance(self, ctx, wl):
@@ -739,6 +764,7 @@ class Runner:
         res.update(_summarize(samples))
         res["load_after"] = round(load1(), 2)
         res["foreign_load"] = round(ctx.foreign.load(), 2)
+        peaks += getattr(ctx, "launch_peaks", [])
         peaks = [p for p in peaks if p is not None]
         res["memory_peak_bytes"] = max(peaks) if peaks else None
         res["cpus"] = sorted(cpus_seen)
@@ -767,8 +793,17 @@ def workdir(what):
     return tempfile.mkdtemp(prefix=f"lobole-bench-{os.getpid()}-{what}-")
 
 
+def needs_renderer(wl):
+    """Whether a workload draws: an instance launched with its renderer, or
+    one of the first-render rows that bring it up."""
+    return wl.kind == "renders" or wl.name.startswith("first-render/")
+
+
 def wl_mode(kind):
-    return {"headless": "headless", "offscreen": "offscreen"}[kind]
+    """ping's mode for a workload kind: every kind is a --headless instance,
+    with or without its renderer."""
+    return {"headless": "headless", "renders": "headless",
+            "lazy": "headless"}[kind]
 
 
 def sha256_file(path):
@@ -912,7 +947,7 @@ def cmd_run(args):
         machine = machine_state(pinned)
         say(f"host {host['key']}"
             + ("" if cache else " (GPU not probed yet: a run launches "
-               "--offscreen once to name it)"))
+               "an instance and starts its renderer once to name it)"))
         b = build_info(args.binary)
         say(f"binary {args.binary}: {b['build_type']}, "
             f"{b['commit'][:10]}{' (dirty)' if b['dirty'] else ''}")
@@ -1159,7 +1194,7 @@ def cmd_ab(args):
             + "); the alternation spreads it over both sides")
     runners = [Runner(b, scoped, pinned, args.scale, args.repeats)
                for b in bins]
-    if any(wl.kind == "offscreen" for wl in rows):
+    if any(needs_renderer(wl) for wl in rows):
         _, why = probe_gpu(bins[0], scoped)
         for r in runners:
             r.gpu_why = why
@@ -1296,12 +1331,11 @@ def cmd_profile(args, rows):
     skip = Runner(args.binary, False, None, args.scale, 1).skip_reason(wl)
     if skip:
         raise Refusal(f"{wl.name} would be skipped: {skip}")
-    if wl.launches or wl.kind not in ("headless", "offscreen"):
-        flag = "--offscreen" if wl.kind == "offscreen" else "--headless"
+    if wl.launches or wl.kind not in ("headless", "renders"):
         say(f"profile: {wl.name} needs its own launch"
             ", which tools/profile.sh --app does not make for it. "
             "Profile the instance yourself:\n"
-            f"  tools/profile.sh -- {args.binary} {flag} --remote "
+            f"  tools/profile.sh -- {args.binary} --headless --remote "
             "$(tools/scratch_port.py) --autosave 0 --exit-with-parent\n"
             f"and drive it with the workload's body from "
             "tools/bench_workloads.py.")
@@ -1317,8 +1351,6 @@ def cmd_profile(args, rows):
                    os.path.join(ROOT, "tests")]))
     say(f"profile: driver {driver}")
     cmd = [os.path.join(HERE, "profile.sh"), "--app", driver]
-    if wl.kind == "offscreen":
-        cmd.append("--offscreen")
     say("profile: " + shlex.join(cmd))
     return subprocess.call(cmd)
 

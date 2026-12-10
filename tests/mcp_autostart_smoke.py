@@ -2,13 +2,14 @@
 # SPDX-FileCopyrightText: Elias Högbom Aronsson and Loböle contributors
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-"""The MCP server's autostart: nothing running → spawn --offscreen, attach,
+"""The MCP server's autostart: nothing running → spawn --headless, attach,
 and the child dies with the server.
 
 The contract worth pinning is the lifecycle, not the modeling (offscreen_smoke
-owns that): discovery finding nothing spawns `--offscreen --remote 0`, the
+owns that): discovery finding nothing spawns `--headless --remote 0`, the
 port comes from the child's own registry announcement (no port race), ping
-reports mode offscreen, and _stop_autostarted() leaves no process and no
+reports mode headless with its renderer not started (nothing has asked for
+pixels), and _stop_autostarted() leaves no process and no
 registry entry behind — an orphan sitting on a port forever is the failure
 the old autostart rejection named.
 
@@ -17,8 +18,8 @@ AppImage's runtime and `flatpak run` do: the instance announces the CHILD's
 pid, and autostart once waited for the wrapper's until it gave up and killed
 it.
 
-Skips (77) without the python mcp SDK (stock CI) or a usable Vulkan device
-(the spawned child dies; its log reaches the error message we key on).
+Skips (77) without the python mcp SDK (stock CI). It needs no Vulkan device:
+the child starts its renderer only when something asks for pixels.
 """
 import os
 import stat
@@ -63,7 +64,9 @@ def main():
 
     d = Client.wait_for(port)
     pong = d.request("ping")
-    assert pong["mode"] == "offscreen", f"autostart is offscreen ({pong})"
+    assert pong["mode"] == "headless", f"autostart is headless ({pong})"
+    assert pong["renderer"]["state"] == "not_started", \
+        f"and paid for no renderer ({pong['renderer']})"
     assert pong["port"] == port, f"attached where it announced ({pong})"
     d.close()
 
@@ -86,7 +89,7 @@ def main():
     d = Client.wait_for(wport)
     pong = d.request("ping")
     d.close()
-    assert pong["mode"] == "offscreen", f"wrapped autostart ({pong})"
+    assert pong["mode"] == "headless", f"wrapped autostart ({pong})"
     app_pid = [int(i["pid"]) for i in Client.instances()
                if int(i["port"]) == wport]
     assert app_pid and app_pid[0] != wchild.pid, \

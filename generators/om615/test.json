@@ -7,7 +7,7 @@
   "markers": [
     "preview passed; motion NOT checked"
   ],
-  "instance": "headless",
+  "renders": false,
   "budget_s": 420,
   "readme": {
     "runs": "`om615.py --stage preview`",

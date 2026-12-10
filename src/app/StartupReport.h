@@ -131,8 +131,10 @@ private:
 // --- the environment ------------------------------------------------------
 
 // LOBOLE_RENDERER: which rung of the device ladder to use. Unset or empty is
-// automatic; anything but `software` or `hardware` is refused, naming them.
-enum class RendererChoice { Automatic, Software, Hardware };
+// automatic; `none` empties the ladder (a --headless instance then refuses
+// every pixel call and loads no driver; the window refuses it at start);
+// anything but `software`, `hardware` or `none` is refused, naming them.
+enum class RendererChoice { Automatic, Software, Hardware, None };
 [[nodiscard]] bool RendererChoiceFromString(std::string_view text,
                                             RendererChoice* out,
                                             std::string* error);
@@ -156,6 +158,11 @@ enum class RendererChoice { Automatic, Software, Hardware };
 //   software_restart       the software restart fails device creation on
 //                          every rung, so a start whose first try failed
 //                          ends at the report naming both
+//   instance               the first vkCreateInstance fails, as with no
+//                          driver at all (a --headless bring-up then retries
+//                          in software, in the same process)
+//   instance_crash         the process aborts creating the first instance,
+//                          as a driver that crashes does
 // The first three fail the first start only: the software restart
 // (--software-fallback) runs without them.
 struct Fault {
@@ -165,7 +172,9 @@ struct Fault {
     Swapchain,
     RendererInit,
     Rebuild,
-    SoftwareRestart
+    SoftwareRestart,
+    Instance,
+    InstanceCrash
   };
   Kind kind = Kind::None;
   std::string renderer; // RendererInit only

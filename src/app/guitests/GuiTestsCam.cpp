@@ -2852,7 +2852,7 @@ void RegisterCamGuiTests(ImGuiTestEngine* engine) {
     // correctly aimed — sat right where it belonged. Every draw is now handed
     // its rectangle (render/SceneRenderer.h); this checks the stock's last.
     //
-    // Only a WINDOWED run can catch it. Under --offscreen there are no panels,
+    // Only a WINDOWED run can catch it. Under --headless there are no panels,
     // so the sub-region is the whole framebuffer and the bug is invisible,
     // which is exactly how it got past a screenshot review.
     const ImGuiIO& vpIo = ImGui::GetIO();

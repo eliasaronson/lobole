@@ -576,8 +576,14 @@ bool SetupSheetOf(AppState& state, const cam::Setup& setup,
 bool SetupSheetPicture(AppState& state, const cam::Setup& setup,
                        cam::SetupSheet& sheet) {
   if (!state.captureRaster || state.camera == nullptr) {
-    sheet.imageCaption = "No picture: this instance has no renderer "
-                         "(--headless).";
+    sheet.imageCaption = "No picture: this instance has no renderer.";
+    return false;
+  }
+  // A --headless instance starts its renderer for the picture; where none
+  // can be had the sheet says so, and why.
+  if (std::string why; state.startRenderer && !state.startRenderer(&why)) {
+    sheet.imageCaption =
+        "No picture: this instance has no renderer (" + why + ")";
     return false;
   }
   // The job tab showing THIS setup, from the iso view, framed for the

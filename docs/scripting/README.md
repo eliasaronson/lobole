@@ -38,7 +38,7 @@ Pages:
 - [../inspect/README.md](../inspect/README.md) — the inspection RPCs an agent
   verifies its work with.
 
-## Instances: GUI, offscreen, headless
+## Instances: GUI and headless
 
 `--remote <port>` serves the RPC on 127.0.0.1 (`0` lets the OS choose; the
 port is logged and announced). `--remote-bind-all` serves on 0.0.0.0 instead;
@@ -48,23 +48,36 @@ container with a namespaced network only.
 | mode | flags | renderer | `ui_action` | use |
 |---|---|---|---|---|
 | gui | `--remote <port>` | yes | yes, when built with the ImGui Test Engine | the human's instance; GUI tests |
-| offscreen | `--offscreen --remote <port>` | yes (Vulkan, no window, no display server) | no | agents and CI that need pictures |
-| headless | `--headless --remote <port>` | none | no | pure document engine; CI without a GPU |
+| headless | `--headless --remote <port>` | started the first time something asks for pixels (Vulkan, no window, no display server) | no | agents, CI and containers |
 
-What a mode cannot do is refused naming the reason and the remedy: a
-screenshot under `--headless` says to start without it or with `--offscreen`;
-a UI action under `--offscreen` says there is no GUI to drive; a GUI build
+A `--headless` instance costs nothing for a renderer until a call needs
+pixels (`screenshot`, `render_sheet`, `render_still`, `select_face`,
+`orient_to_face`, `frame_stats`, `set_render_options`, `rt_build`, a motion
+video, a setup sheet's picture), which brings it up on the best device the
+[ladder](../rendering/README.md#the-device-ladder) finds, a GPU or else
+Mesa's lavapipe. `ping`'s `renderer.state` says which: `not_started`,
+`ready`, `unavailable` (with `renderer.unavailable` saying why) or `lost`.
+`renderer_start` asks for it without drawing — how a launcher learns "will
+this instance render". Where no renderer can be had, or under
+`LOBOLE_RENDERER=none`, a pixel call is refused with diagnostic code
+`no_renderer`, saying what failed and what to install, and every other call
+answers ([rendering](../rendering/README.md#starting-the-renderer-when-first-asked)).
+
+What a mode cannot do is refused naming the reason and the remedy: a UI
+action under `--headless` says there is no GUI to drive; a GUI build
 configured with `-DENABLE_TEST_ENGINE=OFF` says the UI tier needs the test
-engine. `--offscreen` conflicts with `--headless`, `--hidden` and
-`--gui-tests` and requires `--remote`; each conflict is refused at argument
-parsing rather than resolved by precedence. `--hidden` is refused on Wayland,
+engine. `--headless` conflicts with `--hidden` and `--gui-tests` and
+requires `--remote`; each conflict is refused at argument parsing rather
+than resolved by precedence. `--offscreen`, which built the renderer at
+start and ended at exit 3 without one, is refused (exit 2): `--headless`
+renders. `--hidden` is refused on Wayland,
 where a window never shown is never given a frame and its first present
 would wait forever ([crashes and stalls](../architecture.md#crashes-and-stalls)).
 
 An instance a program starts for its own use should die with that program:
 `--exit-with-parent`, or `LOBOLE_EXIT_WITH_PARENT=<launcher pid>`, has the
 kernel send it SIGTERM when its parent exits — SIGKILL included, where no
-cleanup code runs — and the headless and offscreen loops stop cleanly on it.
+cleanup code runs — and the headless loop stops cleanly on it.
 The variable names the launcher, so an instance whose launcher died before
 it started exits at once too; a value that is not a pid is refused, and so
 is 1 (an orphan's parent reads 1, so it would arm nothing a launcher could
@@ -72,7 +85,7 @@ own -- a launcher that IS PID 1 leaves the variable unset). Linux
 (`prctl(PR_SET_PDEATHSIG)`) and macOS (a `kqueue` watch on the parent) only;
 `tests/smoke_app.py` and the MCP server's autostart set it.
 
-An offscreen instance has no panels, so the viewport is the whole
+A headless instance has no panels, so the viewport is the whole
 framebuffer, and it projects the document into the renderers only when
 something looks (see CLAUDE.md, "Driving / screenshotting the running app").
 `tools/headless-preview.sh --start <port>` starts one in the background with
@@ -89,7 +102,8 @@ instance itself was started with.
 
 Every instance that opens a remote port writes
 `$XDG_STATE_HOME/lobole/instances/<port>.json` —
-`{app, pid, port, mode: gui|headless|offscreen, started}` — and removes it
+`{app, pid, port, mode: gui|headless, started}` (an older build's
+`offscreen` reads as `headless`) — and removes it
 when the port closes (`src/remote/InstanceRegistry.h`). A crash leaves the
 file behind, so the pid is the truth: readers skip entries whose process is
 gone and delete them. The app's own reader (`remote::LiveInstances`) also
@@ -275,8 +289,9 @@ Headless, on the default `ctest -LE gui` path:
   `packaging_smoke` — the wheel builds, carries every module, `py.typed`
   and every document `help()` serves (no plan), and each module imports
   from it alone.
-- `offscreen_smoke` — the offscreen renderer over RPC (skips without a
-  Vulkan device).
+- `offscreen_smoke` — a `--headless` instance's renderer over RPC (skips
+  without a Vulkan device); `lazy_renderer_smoke` — that it is started only
+  when something asks for pixels, and costs nothing before.
 - `port_claims_smoke` — an instance with its own `XDG_STATE_HOME` claims
   its port with its pid, `scratch_port.py` will not hand out a port a live
   claim holds (bound or not) and drops a dead pid's, and the claim goes with

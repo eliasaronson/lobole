@@ -350,7 +350,16 @@ static void CreateInstance(std::vector<const char*> instance_extensions) {
 
     create_info.enabledExtensionCount = (uint32_t)instance_extensions.size();
     create_info.ppEnabledExtensionNames = instance_extensions.data();
-    err = vkCreateInstance(&create_info, g_Allocator, &g_Instance);
+    // LOBOLE_FAULT=instance_crash: a driver that takes the process with it
+    // while the instance is made (graphics-attempt.json says "instance").
+    if (Faulted(startup::Fault::Kind::InstanceCrash)) {
+      LOG_ERROR("LOBOLE_FAULT=instance_crash: aborting in vkCreateInstance");
+      std::fflush(nullptr);
+      std::abort();
+    }
+    err = Faulted(startup::Fault::Kind::Instance)
+              ? VK_ERROR_INCOMPATIBLE_DRIVER
+              : vkCreateInstance(&create_info, g_Allocator, &g_Instance);
     CheckStartup(startup::step::kInstance, err,
                  err == VK_ERROR_INCOMPATIBLE_DRIVER
                      ? "No Vulkan driver loaded: the loader found no driver "
@@ -936,7 +945,7 @@ void SetupDepthBuffer(ImGui_ImplVulkanH_Window* wd) {
   }
 }
 
-// The --offscreen twin of SetupDepthBuffer's render pass (above): identical
+// The --headless twin of SetupDepthBuffer's render pass (above): identical
 // attachment shape, formats, samples and subpass dependency — the renderers'
 // pipelines are built against THIS pass, and CaptureScreenshot builds its
 // framebuffer against it, so the two definitions never have to be compatible
@@ -1317,7 +1326,7 @@ ImGui_ImplVulkan_InitInfo ImGuiInitInfo() {
 }
 
 // What the scene renderers are built against: the window's render pass, or
-// --offscreen's.
+// --headless's.
 VkRenderPass ScenePass() {
   return s_start.window != nullptr ? g_MainWindowData.RenderPass
                                    : g_OffscreenPass;
@@ -2009,6 +2018,28 @@ Outcome AtFrameBoundary(ui::AppState& app, const Boundary& b, double now) {
   ui::AppState::RendererStatus& r = app.renderer;
   if (r.backstop)
     return Outcome::Nothing;
+  // A --headless instance with no renderer yet: nothing to rebuild. A
+  // changed gpu_device, or "try this device again", clears a bring-up that
+  // failed, so the next pixel call tries once more (EnsureStarted).
+  if (r.state != "ready") {
+    if (app.settings.gpuDevice != r.appliedPreference ||
+        !app.gpuRetry.empty()) {
+      if (r.state == "unavailable" &&
+          g_RendererChoice != startup::RendererChoice::None) {
+        LOG_INFO("Rendering: the renderer will be tried again when next "
+                 "asked ({})",
+                 app.gpuRetry.empty() ? "gpu_device changed" : "gpu_retry");
+        r.state = "not_started";
+        r.unavailableStep.clear();
+        r.unavailableResult.clear();
+        r.unavailableReason.clear();
+        r.tried.clear();
+      }
+      r.appliedPreference = app.settings.gpuDevice;
+      app.gpuRetry.clear();
+    }
+    return Outcome::Nothing;
+  }
   if (r.lost) {
     // A device that dies again on its first frames is not one another
     // rebuild will save.

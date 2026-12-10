@@ -14,7 +14,7 @@
     "negative control, the same hook standing up: flex fail",
     "snap_box: done"
   ],
-  "instance": "headless",
+  "renders": false,
   "budget_s": 60,
   "readme": {
     "runs": "`print_coupon.py --seed`, then `snap_box/build.py --profile \"K5 PLA on P1S\"`: the hook sized by the SnapHook, every `check_print` item on the plate and `flex` on the lid, the print job, the lid closing exactly with its nose through the lug, and both controls",

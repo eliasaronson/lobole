@@ -62,7 +62,7 @@ fine.
 
 ### Autostart
 
-With nothing running, the server spawns `lobole --offscreen --remote 0`,
+With nothing running, the server spawns `lobole --headless --remote 0`,
 waits for the child to announce its kernel-chosen port under its pid, or a
 pid it started (an AppImage's runtime and `flatpak run` run the app as their
 own child), attaches to it, and kills it when the server exits. The binary is
@@ -73,8 +73,9 @@ safe:
 
 - It triggers only when discovery finds nothing — a pinned port or any live
   instance always wins.
-- The child is offscreen: there is no window to stand beside the user's own,
-  and it still renders.
+- The child is headless: there is no window to stand beside the user's own,
+  and it still renders, starting its renderer the first time a tool asks
+  for pixels (so a session that only models never loads a driver).
 - The child gets a scratch `XDG_CONFIG_HOME` seeded with the real
   `settings.json` and `machines/` directory by name — never the whole
   directory, which may hold other credentials — so `set_settings` cannot
@@ -224,7 +225,7 @@ test is taken out of the prompt rather than left in untested.
 | `check_literals` names a literal equal to a variable, and a sketch or frame on a world plane where a face lies | `literals_smoke` |
 | `get_state` carries `selection` and `selection_items` | `workflow_claims_smoke` |
 | a buckling study's `buckling_factor` (and `factor_of_safety`) is its governing factor; a study requirement never checked is `unchecked` | `buckling_smoke` |
-| the GUI-driving RPCs need a window; offscreen renders | `remote_smoke`, `offscreen_smoke` |
+| the GUI-driving RPCs need a window; headless renders, starting its renderer when first asked | `remote_smoke`, `offscreen_smoke`, `lazy_renderer_smoke` |
 | a batch given `expect` answers `expect.ok`, or an error naming each number missed with the batch applied | `batch_smoke` |
 | `help('examples')` lists builds that run to their stated numbers | `agent_examples_smoke`, `mcp_smoke` |
 | `help('review-checklist')` serves the checklist | `mcp_smoke`, `packaging_smoke` |

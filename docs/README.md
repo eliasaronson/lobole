@@ -33,7 +33,7 @@ sits beside it only where the README would be too long.
 | [assemblies](assemblies/README.md) | occurrences, mates, relations, sub-assemblies |
 | [cam](cam/README.md) | milling toolpaths, posting, verification, simulation |
 | [ui](ui/README.md) | selection, tools, panels, preferences, the GUI suite |
-| [rendering](rendering/README.md) | the renderers, offscreen mode, stills |
+| [rendering](rendering/README.md) | the renderers, headless mode, stills |
 | [versioning](versioning/README.md) | the file format, autosave, checkpoints, git |
 | [interchange](interchange/README.md) | import and export |
 | [packaging](packaging/README.md) | building for other machines |

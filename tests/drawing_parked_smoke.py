@@ -4,8 +4,8 @@
 
 """Integration test: a drawing request waits for its projection off the frame.
 
-On an --offscreen instance (a frame loop, unlike --headless, where the
-handlers project inline), a part carrying a helical spring -- seconds of
+On a --headless instance with no renderer (LOBOLE_RENDERER=none: a
+drawing's projection needs none), a part carrying a helical spring -- seconds of
 exact hidden-line removal a view -- and a sheet of it:
 
   - update_drawing is PARKED while its view projects on a `drawing` job:
@@ -17,8 +17,7 @@ exact hidden-line removal a view -- and a sheet of it:
   - update_drawing {async: true} answers at once with the job's id, and the
     views land on their own.
 
-docs/drawings/README.md#requests-that-wait. Skips (77) where there is no
-Vulkan device at all.
+docs/drawings/README.md#requests-that-wait.
 
 Usage: drawing_parked_smoke.py <path-to-designer-binary>
 """
@@ -87,7 +86,7 @@ def main():
     env["XDG_STATE_HOME"] = tmp
     env["XDG_CONFIG_HOME"] = os.path.join(tmp, "config")
     try:
-        app = launch_app(binary, env=env, headless="offscreen")
+        app = launch_app(binary, env=env)
     except RuntimeError as e:
         if "no usable Vulkan device" in str(e) or "VkResult" in str(e):
             print(f"SKIP: no usable Vulkan device here ({e})")
@@ -95,7 +94,7 @@ def main():
         raise
     try:
         d = Client.wait_for(app.port)
-        expect(d.call("ping")["mode"] == "offscreen", "an offscreen instance")
+        expect(d.call("ping")["mode"] == "headless", "a headless instance")
         d.call("new_project")
         d.call("add_part", name="spring")
         helix = d.call("add_feature", feature={

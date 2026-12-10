@@ -735,6 +735,28 @@ inline std::string DeviceLostMessage(const std::string& method,
          "), so nothing renders until Loböle restarts. The document is "
          "intact and every method that does not draw still answers.";
 }
+// The refusal of a NeedsRenderer method when there is no renderer to be had
+// (a --headless instance whose bring-up failed, or LOBOLE_RENDERER=none),
+// and its diagnostic, code `no_renderer`. `why` says what failed and what to
+// install (gpuowners::EnsureStarted).
+inline std::string NoRendererMessage(const std::string& method,
+                                     const std::string& why) {
+  return method + " is refused: no_renderer — " + why +
+         " The document is intact and every method that does not draw "
+         "still answers.";
+}
+inline nlohmann::json NoRendererDiagnostic(const std::string& method,
+                                           const std::string& why) {
+  return {{"operation", method},
+          {"code", "no_renderer"},
+          {"path", ""},
+          {"expected", "a renderer (a Vulkan device, or Mesa's lavapipe)"},
+          {"observed", why}};
+}
+// Bring the renderer up for a NeedsRenderer method (state.startRenderer);
+// true when there is one. Defined in RemoteDispatch.cpp.
+bool EnsureRenderer(ui::AppState& state, std::string* why);
+
 inline nlohmann::json DeviceLostDiagnostic(const std::string& method,
                                            const std::string& reason) {
   return {{"operation", method},

@@ -97,7 +97,7 @@ instead); `--scenes` puts it back.
 ## The film scenes
 
 `strandbeest` is not a window recording: `tools/demo/film.sh` opens a
-saved project in its own offscreen instance (a scratch port, under an 8 GB
+saved project in its own headless instance (a scratch port, under an 8 GB
 memory cap, stopped when the script exits) and films its assembly sequence
 with `export_assembly_video` at 3840x2160 (`--draft`: 1920x1080), through
 the generator's own `film_sequence` so the camera is the one the

@@ -209,7 +209,7 @@ ImGuiKeyChord ParseChord(const std::string& text, std::string* error) {
 }
 
 // The 3D viewport's screen rect, snapshotted every tick in ProcessPending.
-// Zero size = no renderer (--headless) or not drawn yet; callers fall back to
+// Zero size = no window (--headless) or not drawn yet; callers fall back to
 // the whole window.
 ImVec2 s_ViewportPos(0.0f, 0.0f);
 ImVec2 s_ViewportSize(0.0f, 0.0f);
@@ -1310,6 +1310,21 @@ size_t RemoteServer::ProcessPending(ui::AppState& state) {
                                request.method, state.renderer.lostReason)}});
       continue;
     }
+    // A --headless instance brings its renderer up the first time a method
+    // that draws is asked for, before a request is queued or a capture
+    // handshake staged; when none can be had the call is refused here
+    // (docs/rendering/README.md#starting-the-renderer-when-first-asked).
+    if (remote::MethodFlagsOf(request.method) & remote::NeedsRenderer) {
+      std::string why;
+      if (!remote::EnsureRenderer(state, &why)) {
+        Send(request.client,
+             {{"id", request.id},
+              {"error", remote::NoRendererMessage(request.method, why)},
+              {"diagnostic",
+               remote::NoRendererDiagnostic(request.method, why)}});
+        continue;
+      }
+    }
 
     // Routes solving or parts meshing off the frame: a call that would wait
     // for them on the main thread waits parked, before anything of it runs
@@ -1349,9 +1364,7 @@ size_t RemoteServer::ProcessPending(ui::AppState& state) {
     // a synchronous requirements check on its job, an import_step on the
     // import job, an align_import best_fit on its align job. A
     // `batch` never parks -- its calls run inside HandleSemantic, one
-    // transaction -- and neither does a request coming back from parking. Nor
-    // does a drawing request on --headless, where no frame is held and the
-    // synchronous handler is the simpler answer.
+    // transaction -- and neither does a request coming back from parking.
     if (!request.resumed) {
       auto parked = std::make_shared<Parked>();
       parked->request = std::move(request);
@@ -1377,7 +1390,7 @@ size_t RemoteServer::ProcessPending(ui::AppState& state) {
         if (!parked->wait)
           parked->wait = remote::ParkCamRequest(state, parked->request.method,
                                                 *parked->params);
-        if (!parked->wait && m_mode != RemoteMode::Headless)
+        if (!parked->wait)
           parked->wait = remote::ParkDrawingRequest(
               state, parked->request.method, *parked->params);
         if (!parked->wait)
@@ -1638,20 +1651,13 @@ size_t RemoteServer::ProcessPending(ui::AppState& state) {
         continue;
       }
       if (request.method == "screenshot") {
-        if (!CaptureAvailable()) {
-          RespondError(request.client, request.id,
-                       "screenshot requires a rendered frame — start "
-                       "lobole without --headless (--offscreen renders "
-                       "without a window)");
-          continue;
-        }
-        // Drawing sheets are drawn by the GUI layer, which the offscreen
+        // Drawing sheets are drawn by the GUI layer, which the headless
         // capture deliberately excludes — returning the empty frame here
         // cost a real session an eyeball round on five blank PNGs.
-        if (m_mode == RemoteMode::Offscreen && state.drawing) {
+        if (m_mode == RemoteMode::Headless && state.drawing) {
           RespondError(request.client, request.id,
                        "a drawing sheet renders in the GUI layer, which "
-                       "--offscreen does not draw — export_drawing writes "
+                       "--headless does not draw — export_drawing writes "
                        "the sheet as SVG/PDF, or screenshot from a windowed "
                        "instance");
           continue;
@@ -1679,13 +1685,6 @@ size_t RemoteServer::ProcessPending(ui::AppState& state) {
       if (request.method == "render_sheet") {
         // V3: stage a multi-view sheet job; the ProcessPending pump captures
         // one view per frame and composites when all tiles are in.
-        if (!CaptureAvailable()) {
-          RespondError(request.client, request.id,
-                       "render_sheet requires a rendered frame — start "
-                       "lobole without --headless (--offscreen renders "
-                       "without a window)");
-          continue;
-        }
         const std::string outPath =
             request.params.at("path").get<std::string>();
         std::vector<std::string> views = {"iso", "front", "right", "top"};
@@ -1774,22 +1773,21 @@ size_t RemoteServer::ProcessPending(ui::AppState& state) {
         return activity + parkedActivity();
       }
       if (!UiActionsAvailable() && IsUiAction(request.method)) {
-        // Three different reasons, three different remedies: nothing to
-        // click (no GUI running), no GUI at all (--offscreen renders but
-        // draws no interface), or nothing to click WITH (this build has no
-        // test engine). Saying which is the difference between "run it
-        // differently" and "build it differently".
+        // Two different reasons, two different remedies: no GUI at all
+        // (--headless renders but draws no interface), or nothing to click
+        // WITH (this build has no test engine). Saying which is the
+        // difference between "run it differently" and "build it
+        // differently".
         RespondError(
             request.client, request.id,
-            m_mode == RemoteMode::Offscreen
-                ? "UI actions are unavailable in --offscreen — there is no "
-                  "GUI to drive. The semantic RPCs and renders all work."
-            : m_mode == RemoteMode::Gui
-                ? "UI actions need the ImGui Test Engine, and this build was "
+            m_mode == RemoteMode::Headless
+                ? "UI actions are unavailable in --headless — there is no "
+                  "GUI to drive. The semantic RPCs and renders all work; "
+                  "ui_action needs a window (tools/headless-preview.sh "
+                  "--gui)."
+                : "UI actions need the ImGui Test Engine, and this build was "
                   "configured with -DENABLE_TEST_ENGINE=OFF. The semantic "
-                  "RPCs (add_feature, measure, screenshot, …) all work."
-                : "UI actions are unavailable in --headless — start lobole "
-                  "without it");
+                  "RPCs (add_feature, measure, screenshot, …) all work.");
         continue;
       }
       if (QueueUiAction(request)) {

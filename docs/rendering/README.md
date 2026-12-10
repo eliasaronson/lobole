@@ -21,7 +21,7 @@ Topic pages:
 | what | where |
 |---|---|
 | Vulkan instance/device, the device ladder, swapchain, render pass, construction and teardown of every renderer (the owner table), the rebuild in place and its backstop | `src/app/GpuOwners.{h,cpp}` |
-| frame loop (and its lost state), swapchain recreate, `--offscreen` loop, screenshot and quick-render capture | `src/app/main.cpp` |
+| frame loop (and its lost state), swapchain recreate, the `--headless` loop and its renderer's start (`gpuowners::EnsureStarted`), screenshot and quick-render capture | `src/app/main.cpp` |
 | the ladder's order, the startup failure's words and native box, the restart | `src/app/StartupReport.{h,cpp}` |
 | shared Vulkan helpers (`vkutil::CreateBuffer`, `CreateReadbackBuffer`, `LoadShaderModule`, single-time commands, allocation count) | `src/render/VulkanCommon.{h,cpp}` |
 | the per-frame contract | `src/render/SceneRenderer.h` |
@@ -62,10 +62,12 @@ spec's lost state belongs to the logical device and the physical one is
 usually fine. A rung that fails is logged with its
 result (`Rendering: NVIDIA …: VK_ERROR_INITIALIZATION_FAILED at device
 creation; trying the next device`), taken down, and the next tried; when no
-rung holds, start-up ends with exit code 3 and the report of
-[When the renderer cannot start](../architecture.md#when-the-renderer-cannot-start).
-The ladder never drops to `--offscreen` or `--headless` by itself; the
-report offers them.
+rung holds, the window's start ends with exit code 3 and the report of
+[When the renderer cannot start](../architecture.md#when-the-renderer-cannot-start),
+and a `--headless` instance refuses the call that asked for pixels as
+`no_renderer` and serves on ([starting the renderer when first
+asked](#starting-the-renderer-when-first-asked)). The window never drops to
+`--headless` by itself; the report offers it.
 
 Landing below the first rung is a **fallback**, and so are [the software
 restart](#software-rendering-when-the-gpu-will-not) and a [skipped
@@ -77,7 +79,9 @@ renderer`, the reason and what to do in its tooltip; clicking it opens the
 modal again), rows in Help ▸ About (`Fallback`, `Skipped`, `What to do`),
 and `ping`'s `renderer` (`{device, type, software, driver, fallback,
 reason, forced, restarted, skipped, ray_tracing, missing, lost,
-lost_reason, rebuilds, last_rebuild}`). What to do is
+lost_reason, rebuilds, last_rebuild}`, with `state` and `unavailable`
+beside them: [starting the renderer when first
+asked](#starting-the-renderer-when-first-asked)). What to do is
 `startup::FallbackAdvice`, chosen by the failed step from the rows the
 startup report's tips hold: the driver and the Vulkan loader by
 distribution, 3D acceleration in a virtual machine, the loader variable
@@ -91,8 +95,10 @@ is no modal. A preference that cannot be honoured is said in the log and in
 Preferences, as before.
 
 `LOBOLE_RENDERER=software` keeps only the software rungs and
-`LOBOLE_RENDERER=hardware` only the others; any other value is refused at
-start (exit 2), naming those two. The software rung is the host's own Mesa
+`LOBOLE_RENDERER=hardware` only the others; `none` empties the ladder, so a
+`--headless` instance refuses every pixel call naming the variable and
+loads no driver, and the window refuses it at start (exit 2); any other
+value is refused at start (exit 2), naming the three. The software rung is the host's own Mesa
 — the same lavapipe the CI GUI suite runs on — except in the GUI AppImage,
 which carries lavapipe of its own and adds it to the host's drivers
 ([packaging](../packaging/README.md#the-gui-appimage)); every other package
@@ -106,8 +112,8 @@ catches and lavapipe is among the devices the loader lists. A broken
 implicit layer or a stale `VK_ICD_FILENAMES` fails `vkCreateInstance`, or
 leaves the loader listing nothing, above the ladder; a hardware device that
 creates and presents but cannot build the mesh pipeline fails below it. So
-`EndStartup` (`src/app/main.cpp`) **restarts on software** instead of
-reporting (`startup::ShouldRestartInSoftware`) when all of these hold:
+the window's `EndStartup` (`src/app/main.cpp`) **restarts on software**
+instead of reporting (`startup::ShouldRestartInSoftware`) when all of these hold:
 
 - the step is one software rendering can cure (`startup::SoftwareCures`):
   "create the Vulkan instance", "find a graphics device", "create the
@@ -136,8 +142,10 @@ exit does, and re-executes itself (`startup::Relaunch`: `execv`, the same
 pid, so a launcher watching it keeps watching) with its arguments plus
 `--software-fallback`, in an environment where `VK_DRIVER_FILES` and
 `VK_ICD_FILENAMES` are that one manifest, `VK_ADD_DRIVER_FILES` is unset and
-`VK_LOADER_LAYERS_DISABLE=~implicit~`. The window and `--offscreen` both do
-it; `--headless` has no renderer to restart. The restart keeps only the
+`VK_LOADER_LAYERS_DISABLE=~implicit~`. Only the window does it: a
+`--headless` instance holds a document when its renderer starts, and an
+`execv` would drop it, so its bring-up retries in the same process instead
+([below](#starting-the-renderer-when-first-asked)). The restart keeps only the
 software rungs, `renderer.restarted` is true, `reason` is the first start's
 failure and `forced` is empty (nobody asked); `crash_reports` answers the
 record as `renderer_fallback`. A `StartupError` in the restart goes to the
@@ -154,12 +162,14 @@ A segfault in the loader or a driver is a crash, not a `StartupError`. So
 before the instance and before each rung the start writes
 `<state>/graphics-attempt.json` (the stage, `instance` or `device` with the
 device's name and driver version, the build and the pid); it is removed at
-the first frame (offscreen: once the build held), on a `StartupError` and
-on a clean exit. A window or `--offscreen` start that finds one left by a
-process that is gone knows where it died:
+the first frame (`--headless`: once its bring-up held), on a
+`StartupError` and on a clean exit. A window's start, or a `--headless`
+bring-up, that finds one left by a process that is gone knows where it
+died:
 
-- at `instance`: it restarts on software as above, the failure reading "The
-  last start died while it created it";
+- at `instance`: the window restarts on software as above, and a
+  `--headless` bring-up goes straight to the software rung in process, the
+  failure reading "The last start died while it created it";
 - on a device: that device goes into `<state>/graphics.json`'s skip list
   under its name, driver version and this build, and the ladder leaves it
   out (`startup::Device::skipped`) until the driver or the build changes,
@@ -168,7 +178,8 @@ process that is gone knows where it died:
   skipped) takes it off and rebuilds onto it in place when it is now the
   first rung. `renderer.skipped` lists it, `{device, driver, why}`.
 
-Neither file is read under `--headless` or `--gui-tests`. Safe mode counts
+Neither file is read under `--gui-tests`, nor by a `--headless` instance
+before something asks it for pixels. Safe mode counts
 early deaths as before ([safe mode](../ui/settings.md#safe-mode)); the skip
 list changes the device, safe mode the settings.
 
@@ -183,8 +194,8 @@ A renderer whose `Initialize` fails is **named**: it is dropped (every user
 of its pointer checks for null, and `RegisterSceneRenderers` skips it), and
 listed in `renderer.missing`, the `Renderers missing` menu-bar notice and
 About. The mesh renderer is the picture, so its failure ends start-up like a
-device that cannot be created — which the software restart then tries to
-cure. The log line `Selected GPU: …` names the device either way.
+device that cannot be created — which the software restart (or a
+`--headless` bring-up's retry) then tries to cure. The log line `Selected GPU: …` names the device either way.
 
 ## A lost device
 
@@ -228,7 +239,7 @@ again within 60 s of the last rebuild (`startup::JudgeLoss`). Then
   terminal on stderr, there is no box: the message goes to stderr and the
   app serves on until its window is closed.
 
-`--offscreen` has no window to restart: it saves the work, writes the
+`--headless` has no window to restart: it saves the work, writes the
 report, and serves on with every capture refused; `ping` says
 `renderer.lost`. `VK_ERROR_SURFACE_LOST_KHR` is not a loss: the surface is
 made again (`RebuildSurface`) and the swapchain rebuilt on it. A swapchain
@@ -242,7 +253,9 @@ marks the device lost as the frame loop would (`ui::InjectDeviceLoss`);
 `LOBOLE_FAULT=rebuild` fails the rebuild's device creation on every rung.
 `tests/device_loss_smoke.py` reaches the backstop both ways -- a second
 loss inside the window, and the fault -- and checks the autosave, the
-refusals, the report and the restart, windowed and offscreen.
+refusals, the report and the restart, windowed and `--headless`; and that a
+`--headless` instance refuses the fault before anything has rendered, since
+there is no device to lose.
 
 ## Rebuilding the device
 
@@ -258,7 +271,7 @@ answering `VK_ERROR_DEVICE_LOST` means the physical device is lost too.
 `kRows` in `src/app/GpuOwners.cpp`, `{name, mode, rung, create, destroy}` in
 creation order: the logical device with its queue and pools; the window's
 surface, swapchain, depth and MSAA images and depth render pass, or
-`--offscreen`'s render pass; ImGui's backends; `IBLTextures`;
+`--headless`'s render pass; ImGui's backends; `IBLTextures`;
 `ShadowRenderer`; `GpuTimer`; `SSAORenderer`; the six scene renderers;
 `FaceSelector` (no Vulkan handle, but its pick data is keyed on mesh ids);
 `RayTracingRenderer`; the sky's maps. `gpuowners::Build` walks it forward
@@ -287,8 +300,9 @@ initialise, a slow frame or a watchdog stall.
 
 **At a frame boundary**, `gpuowners::AtFrameBoundary`, called by the
 windowed loop after the previous present and before `glfwPollEvents` and
-`ImGui_ImplVulkan_NewFrame`, and by the `--offscreen` tick before its
-requests. A loss seen inside a frame only sets the flag; that frame's ImGui
+`ImGui_ImplVulkan_NewFrame`, and by the `--headless` tick before its
+requests (a no-op until its renderer is up, beyond clearing a failed
+bring-up when `gpu_device` changes or `gpu_retry` asks). A loss seen inside a frame only sets the flag; that frame's ImGui
 CPU side finishes and nothing is submitted. Remote requests wait in the
 queue meanwhile (`RemoteServer::ProcessPending` holds it while
 `renderer.lost` and not the backstop), so a caller never sees `device_lost`
@@ -330,7 +344,7 @@ fastener and bearing ghosts and their keys, the field overlay's hidden
 bodies and key, the CAM stock's drawn revision and age and the cutter's
 instance, the ray-traced scene's bounds. `ForgetGpuProjection` is
 `state.gpu = {}`; the document is then projected again the way it always is
--- the windowed loop on its next frame, `--offscreen` lazily, because
+-- the windowed loop on its next frame, `--headless` lazily, because
 `RenderMeshesCurrent` answers false. Underlay textures, the CAM stock mesh
 and the FEM field are rebuilt from their CPU sources by the same stamps; the
 render-quality targets (shadow-map size, SSAO tier) and the lights by the
@@ -417,7 +431,7 @@ so none can draw with one left behind by another draw, and a render path
 that does not build a view does not compile. `main.cpp` builds them —
 `LiveSceneView` for the windowed frame and every capture of it (the remote
 screenshot, the test engine's capture, `captureViewport`), the whole
-1280x720 for `--offscreen`, and the capture's own size and aspect from
+1280x720 for `--headless`, and the capture's own size and aspect from
 `AimRenderersAt` for a quick still or a motion video's frames — and each
 block hands the same view to the prepasses and to every scene renderer:
 
@@ -442,7 +456,7 @@ renderers:
   and the stock stand in front of the mesh they replace, the outline goes
   over the solids it traces, reference images go under the sketch lines
   drawn on them. Every render block (the windowed frame, the windowed
-  screenshot, the offscreen capture) loops over this list.
+  screenshot, the headless capture) loops over this list.
 - **`kRows`**, [the owner table](#rebuilding-the-device): one row per
   renderer, its construction and its teardown, for both modes. The table is
   walked back before the device is destroyed, so no renderer outlives it;
@@ -458,7 +472,7 @@ SceneRenderer` is missing from either. The gate exists because a renderer
 missing from the render loop never draws, and one missing from teardown
 crashes at exit, or outlives a rebuild holding the old device's handles.
 (A renderer drawn full-window at the wrong scale and offset — invisible
-under `--offscreen`, where the 3D viewport *is* the whole framebuffer — is
+under `--headless`, where the 3D viewport *is* the whole framebuffer — is
 what the `SceneView` argument closed: it used to be a viewport set on each
 renderer from a list, and the FEM field and the CAM stock each shipped
 missing from it.)
@@ -946,20 +960,21 @@ by manifold's triangulator, in the plane, with no boolean; the other active
 planes do not trim it. An open mesh gets no cap, and `list_sections` names
 it in `uncapped`.
 
-## Offscreen mode and lazy projection
+## Headless mode and lazy projection
 
-`--offscreen` runs the real renderer — materials, shadows, SSAO, the path
-tracer when the device has it — with no window, no surface and no display
-server. **It has no panels, so the 3D viewport is the whole framebuffer**;
-anything that assumes full-window draws correctly here and wrong in the app,
-and needs a windowed GUI test. `--headless` has no renderer at all.
+`--headless` serves the remote with no window, no surface and no display
+server, and runs the real renderer — materials, shadows, SSAO, the path
+tracer when the device has it — once something has asked for pixels
+([below](#starting-the-renderer-when-first-asked)). **It has no panels, so
+the 3D viewport is the whole framebuffer**; anything that assumes
+full-window draws correctly here and wrong in the app, and needs a windowed
+GUI test.
 
-Offscreen, the tick projects nothing into the renderers. Projection is
-O(every body) — it removes and re-adds all of them, and a single-parameter
-edit re-runs the feature tree so every body comes back as a new shape — so
-doing it per edit makes every RPC pay for a picture nobody asked for.
-Everything that reads the projection pulls it first through
-`ui::SyncRenderersToDocument`:
+The tick projects nothing into the renderers. Projection is O(every body) —
+it removes and re-adds all of them, and a single-parameter edit re-runs the
+feature tree so every body comes back as a new shape — so doing it per edit
+makes every RPC pay for a picture nobody asked for. Everything that reads
+the projection pulls it first through `ui::SyncRenderersToDocument`:
 
 - a capture (`screenshot`, each `render_sheet` tile, a quick still, a
   `frame_stats {renders}` burst) — `SyncOffscreenScene` in `main.cpp`, which
@@ -976,17 +991,80 @@ loop draws every frame, so it projects every frame.
 still has the right *length*, so a body index yields a plausible mesh id of
 superseded geometry. Ask `ui::RenderMeshesCurrent()`. `get_state` does not
 pull (it is the hot poll) and reports `bodies[].mesh` only while the
-projection is current, omitting it otherwise. To pick a face after an edit
-use the stable element name (`list_elements` → `select_face {element}`),
-which pulls for itself.
+projection is current, omitting it otherwise — and before the renderer is
+up at all. To pick a face after an edit use the stable element name
+(`list_elements` → `select_face {element}`), which pulls for itself.
 
-`tests/offscreen_smoke.py` counts the app's own `Document synced` log lines:
-edits with nothing looking produce none, the next capture exactly one, of the
-current document; a second phase pins the omitted `bodies[].mesh`.
+`tests/lazy_renderer_smoke.py` counts the app's own `Document synced` log
+lines: edits with nothing looking produce none, the next capture exactly
+one, of the current document; a second phase pins the omitted
+`bodies[].mesh`.
 
 A new scene renderer is wired in its `kRows` row and
 `RegisterSceneRenderers()` (`app/GpuOwners.cpp`) and nowhere else, for both
 modes.
+
+### Starting the renderer when first asked
+
+A `--headless` instance starts with no Vulkan instance at all: it starts as
+fast, holds as little memory and runs in a container with no device as an
+instance that cannot render (`ping`'s `renderer.state` is `not_started`).
+The first call that needs pixels brings the renderer up through
+`gpuowners::EnsureStarted` (defined in `main.cpp`, beside the start path it
+reuses; `tests/test_conventions.cpp` holds it to being the only caller of
+`gpuowners::Build` outside `RunWindowed`). Main thread only, synchronous, and
+in this order:
+
+1. every dirty document autosaved (`FlushAutosaveNow`, as a rebuild does):
+   the session holds a document now, and a driver that crashes takes the
+   process with it. The `graphics-attempt.json` record is written as at any
+   start, so the next bring-up skips that device
+   ([above](#a-driver-that-crashed-at-start));
+2. the start path: `PrepareGraphicsStart`, `gpuowners::Build`,
+   `AfterGraphicsStart`, `StartedDrawing`, `RefreshCrashModules`. `Build`
+   points the projection at the new renderers, so the next look projects
+   the whole document;
+3. **never an `execv`**: where the window would restart on software, a
+   failure software rendering cures (`startup::ShouldRestartInSoftware`)
+   gets one retry in this process, with the restart's environment
+   (`VK_DRIVER_FILES` the manifest `FindSoftwareDriver` found,
+   `VK_LOADER_LAYERS_DISABLE=~implicit~`) and the software rungs only. The
+   loader reads its variables again at every `vkCreateInstance`
+   (`startup_failure_smoke` proves it with no driver at all, then
+   lavapipe). `renderer.restarted` and `fallback` say so, with the first
+   failure as the `reason`; `LOBOLE_SOFTWARE_DRIVER=none` turns the retry
+   off. A second failure is the refusal.
+
+A failure is remembered: `renderer.state` becomes `unavailable`, with
+`renderer.unavailable` `{step, result, tried, reason}`, and every later
+pixel call is refused from that without trying again, until
+`set_settings {gpu_device}` changes or `{gpu_retry}` asks (the next frame
+boundary then clears it). The refusal follows `device_lost`'s
+(`remote::NoRendererMessage`/`NoRendererDiagnostic`): code `no_renderer`,
+`observed` the failure, and the message says what to install
+(`startup::FallbackAdvice`). `LOBOLE_RENDERER=none` is refused the same way
+without loading anything. Once up the renderer stays up until exit, and from
+there the mode is the window's without a window: `AtFrameBoundary` rebuilds
+a lost device, the backstop refuses as `device_lost`.
+
+Who calls it: the dispatcher's `NeedsRenderer` gate, at both places
+`device_lost` is checked (`RemoteUiActions.cpp` before a request is queued
+or a capture handshake staged, `RemoteDispatch.cpp` before a handler runs),
+through `state.startRenderer`; a `batch` is scanned for `NeedsRenderer`
+calls before its transaction opens, so a refusal changes nothing; the
+installed thunks `captureRaster`, `beginFrameCapture` and `renderBurst`
+(the setup sheet's picture, a motion video, a quick render); and
+`renderer_start`, which answers `ping`'s `renderer` and is how a launcher, a
+benchmark or a test asks "will this instance render" without drawing.
+`ping`, `get_state`, `get_settings` and `measure {show}` never start it:
+`get_settings.devices` is empty until it is up. The bring-up runs under the
+watchdog label "starting the renderer (first asked)", since on lavapipe or
+under ASan it takes seconds.
+
+`tests/lazy_renderer_smoke.py` holds the cost: after edits, `get_state`,
+`measure`, an export and a save the state is `not_started` and the log has
+no `Rendering:` line, and launch-to-ping CPU time and `VmRSS` match a
+`LOBOLE_RENDERER=none` launch within the noise of repeated pairs.
 
 ## Screenshots
 
@@ -1014,7 +1092,8 @@ why the wait sits where every capture passes through.
 
 | method | what |
 |---|---|
-| `screenshot {path, view?, fit?}` | the rendered viewport to a PNG; needs a renderer |
+| `screenshot {path, view?, fit?}` | the rendered viewport to a PNG; starts a `--headless` instance's renderer |
+| `renderer_start` | start the renderer if it is not up; answers `ping`'s `renderer`, refused as `no_renderer` when none can be had |
 | `render_sheet {path, views?, focus?}` | one PNG of up to six tiled named views with a numeric footer |
 | `render_still {...}` | a quick or path-traced still ([still-render.md](still-render.md)) |
 | `rt_build` | build the ray-tracing acceleration structures (`ok`, `geometry_count`, `has_tlas`) |
@@ -1051,26 +1130,31 @@ renderer, and by looking at the pictures.
   from behind reads the same mean luminance camera-relative (within 3%), is
   lit looking straight down, and reads clearly different with Lock lights to
   model on: the setting reaches the renderers.
-- **`tests/offscreen_smoke.py`** — lazy projection, offscreen GPU timing, a
+- **`tests/lazy_renderer_smoke.py`** — nothing paid until the first pixel
+  call, then one projection; **`tests/offscreen_smoke.py`** — a `--headless`
+  instance with its renderer up: GPU pass timing, the captures, a
   deterministic traced PNG.
 - `render_quick_smoke`, `render_still_reach_smoke`, `render_glass_smoke`
   ([still-render.md](still-render.md)).
 - `remote_smoke` — the windowed screenshot path, the idle throttle's RPC
   wake, and the spare swapchain image.
 - **`tests/startup_failure_smoke.py`** — the device ladder through
-  `LOBOLE_FAULT=device_create|swapchain|renderer_init:<name>` (honoured only
-  with `LOBOLE_ALLOW_DEBUG_CRASH=1`): landing on the next device with
-  `ping`'s fallback and reason, a missing renderer named, the mesh
-  renderer's failure restarting on software, `LOBOLE_RENDERER=software`
-  with its path-traced still refused by name; the software restart (no
-  driver with lavapipe named: the same pid, `restarted`, no report; a
-  failed restart: one report naming both, two process starts), a stale
-  attempt at `instance` or on a device, `gpu_retry`, and the attempt file
-  kept by a crash and removed by a start that draws; **`tests/device_loss_smoke.py`** — the
+  `LOBOLE_FAULT=device_create|swapchain|renderer_init:<name>|instance|instance_crash`
+  (honoured only with `LOBOLE_ALLOW_DEBUG_CRASH=1`): landing on the next
+  device with `ping`'s fallback and reason, a missing renderer named, the
+  mesh renderer's failure retried on software, `LOBOLE_RENDERER=software`
+  with its path-traced still refused by name; a `--headless` bring-up with
+  no driver (refused as `no_renderer`, remembered, the session serving on),
+  its in-process software retry (no driver with lavapipe named, a failed
+  instance: one process, `restarted`, the document intact; a failed retry:
+  refused naming both), a driver crash in the bring-up whose document the
+  next start recovers from its unsaved slot, a stale attempt at `instance`
+  or on a device, `gpu_retry`; and in the window, the exit-3 report and
+  safe mode; **`tests/device_loss_smoke.py`** — the
   backstop, above. The fallback modal is the GUI test
   `app/renderer_fallback_and_safe_mode_say_so`.
 - **A rebuild in place**: `tests/device_rebuild_smoke.py` (ctest
-  `device_rebuild_smoke` offscreen, with no gui label so the sanitized suite
+  `device_rebuild_smoke` `--headless`, with no gui label so the sanitized suite
   runs it, and `device_rebuild_windowed_smoke`): an edit, `debug_fault
   device_lost`, then `screenshot`, `select_face` and a quick `render_still`
   answer with no `device_lost` seen, `ping` counts the rebuild, and

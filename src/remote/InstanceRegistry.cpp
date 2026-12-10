@@ -194,6 +194,10 @@ std::vector<InstanceInfo> LiveInstances() {
           static_cast<int>(whole("pid", 1, std::numeric_limits<int>::max()));
       info.port = static_cast<uint16_t>(whole("port", 1, 65535));
       info.mode = j.value("mode", std::string("headless"));
+      // An instance an older build announced in its offscreen mode, which
+      // is --headless now.
+      if (info.mode == "offscreen")
+        info.mode = "headless";
       info.started =
           j.contains("started")
               ? whole("started", 0, std::numeric_limits<int64_t>::max())

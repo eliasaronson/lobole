@@ -499,7 +499,8 @@ listed under File > Open Recent > Unsaved work.
 never-saved work is not offered to the person: before, every headless
 session an agent ran left a "1 document" row in that menu. The record is a
 one-word sidecar beside the slot, `unsaved-<instance>.autosave.kind`
-(`windowed`, `hidden`, `headless`, `offscreen` or `gui-tests`;
+(`windowed`, `hidden`, `headless` or `gui-tests`, and an older build's
+`offscreen`;
 `Autosaver::SetInstanceKind`, set by `main()` from the same flags that pick
 the session mode), written temp + rename after every write into the slot
 (`Autosaver::NoteSlotKind`). A sidecar rather than a field in the slot,
@@ -578,7 +579,7 @@ When it does not:
 - a crash: the crash notice offers the report's copy instead;
 - closing the window: the person chose to leave (and was asked about
   unsaved changes), so there is no note;
-- `--headless`, `--offscreen`, `--hidden` and `--gui-tests` runs: they leave
+- `--headless`, `--hidden` and `--gui-tests` runs: they leave
   no note when stopped and take none when started. A hidden window is an
   agent's or a test's, and every instance on the machine shares the state
   dir -- its work is no one's to be offered to the person at their app. Nor

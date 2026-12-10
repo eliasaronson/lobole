@@ -220,10 +220,11 @@ def main():
         d.call("set_drawing_view", id=v, hidden=[keep])
         d.call("update_drawing")
         expect(sources() == {ground}, f"hidden by feature id: {sources()}")
-        # A still of a drawing tab names the tab, not "no geometry".
-        refused(d, "render_still", "the active tab 'two-dwg' is a drawing",
-                path=os.path.join(tmp, "still.png"))
-        refused(d, "render_still", "set_active_part", mode="quick",
+        # This instance renders nothing (LOBOLE_RENDERER=none), so a still
+        # is refused as no_renderer before its handler looks at the tab;
+        # that a still of a drawing tab names the tab, not "no geometry",
+        # is offscreen_smoke's, where there is a renderer.
+        refused(d, "render_still", "no_renderer",
                 path=os.path.join(tmp, "still.png"))
         print("drawing_sheet_smoke: OK")
     finally:

@@ -2,41 +2,50 @@
 # SPDX-FileCopyrightText: Elias Högbom Aronsson and Loböle contributors
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-"""A start that cannot draw says why, and the starts after it cope
-(app/StartupReport.h, docs/architecture.md#when-the-renderer-cannot-start).
+"""A renderer that cannot start says why, and what comes after it copes
+(app/StartupReport.h, docs/architecture.md#when-the-renderer-cannot-start,
+docs/rendering/README.md#starting-the-renderer-when-first-asked).
 
 All in one scratch XDG_STATE_HOME / XDG_CONFIG_HOME, shared by the launches
 below and by nothing else, with LOBOLE_NO_DIALOG=1 (smoke_app's default) so
-no box waits for a click:
+no box waits for a click. Every --headless case runs with no LOBOLE_RENDERER
+and asks renderer_start itself:
 
   1. no Vulkan driver at all (VK_ICD_FILENAMES=/nonexistent) and no
-     software restart (LOBOLE_SOFTWARE_DRIVER=none): exit 3, the step and
-     VK_ERROR_INCOMPATIBLE_DRIVER on stderr and in last-startup-failure.txt,
-     no crash report, no marker left; the next start's crash_reports names
-     it. With LOBOLE_RENDERER=hardware instead: exit 3 too;
+     software retry (LOBOLE_SOFTWARE_DRIVER=none): renderer_start is refused
+     as no_renderer naming the step and VK_ERROR_INCOMPATIBLE_DRIVER, ping
+     says unavailable and why, the session serves on (modelling answers),
+     no crash report; a second pixel call is refused without trying again.
+     LOBOLE_RENDERER=hardware: refused too. LOBOLE_SOFTWARE_DRIVER=lvp is
+     refused at start naming both accepted forms;
   1b. the same with the host's lavapipe manifest in LOBOLE_SOFTWARE_DRIVER:
-     the start restarts itself on software rendering (the same pid), and
-     ping says restarted, fallback and the instance failure; no failure
-     file, no crash report. LOBOLE_FAULT=software_restart fails the restart
-     too: exit 3, one report naming both, two process starts (no loop);
-     a stale graphics-attempt.json naming `instance` makes the next start
-     the restart; one naming the first device, on a machine with two, leaves
-     that device out until set_settings {gpu_retry}; --crash-test leaves the
-     attempt file, a start that draws removes it;
-  2. LOBOLE_RENDERER=gpu is refused naming software and hardware (exit 2);
-  3. LOBOLE_FAULT=device_create: with two devices the start lands on the
-     second and ping says fallback and why; with one it ends at exit 3,
-     naming the attempt. Without LOBOLE_ALLOW_DEBUG_CRASH=1 it is refused;
-  4. LOBOLE_FAULT=renderer_init:outline: the start goes on, ping names the
-     renderer missing; renderer_init:mesh fails the first start only, which
-     restarts on software rendering naming the mesh renderer;
+     the bring-up retries on software in the same process (one process
+     start), and ping says restarted, fallback and the instance failure.
+     LOBOLE_FAULT=software_restart fails the retry too: refused, naming
+     both. LOBOLE_FAULT=instance: the retry lands on software, the pid is
+     unchanged and the document made before it is intact. instance_crash:
+     the process dies in the bring-up, and the next start recovers the
+     document from its unsaved slot. A stale graphics-attempt.json naming
+     `instance` sends the next bring-up straight to software; one naming the
+     first device, on a machine with two, leaves that device out until
+     set_settings {gpu_retry}; a bring-up removes the attempt file;
+  2. LOBOLE_RENDERER=gpu is refused naming software, hardware and none
+     (exit 2);
+  3. LOBOLE_FAULT=device_create: with two devices the bring-up lands on the
+     second and ping says fallback and why; with one it retries on
+     software. Without LOBOLE_ALLOW_DEBUG_CRASH=1 it is refused;
+  4. LOBOLE_FAULT=renderer_init:outline: the bring-up goes on, ping names
+     the renderer missing; renderer_init:mesh retries on software naming the
+     mesh renderer, and with no software retry is refused naming it;
   5. LOBOLE_RENDERER=software: ping says software (no fallback), and the
      path-traced still is refused by name while the quick one renders;
-  6. needs a display (tools/xvfb-exec.sh): LOBOLE_FAULT=swapchain lands on
-     the next device or ends at exit 3 naming the swapchain; then two
-     windowed starts that crash before their first frame (--crash-test) make
-     the third start safe mode, which leaves settings.json and imgui.ini
-     byte for byte as they were, and says the startup failure of (1) once.
+  6. needs a display (tools/xvfb-exec.sh): the WINDOW with no driver ends at
+     exit 3, the step and the result in last-startup-failure.txt, which the
+     next start's crash_reports names; LOBOLE_FAULT=swapchain lands on the
+     next device or ends at exit 3 naming the swapchain; then two windowed
+     starts that crash before their first frame (--crash-test) make the
+     third start safe mode, which leaves settings.json and imgui.ini byte
+     for byte as they were, and says the startup failure once.
 
 Usage: startup_failure_smoke.py <path-to-designer-binary>
 """
@@ -105,11 +114,32 @@ def process_starts(state_dir):
     return n
 
 
-def software_restart_cases(binary, scratch, base, headless_env, offscreen):
+def refused(app, method="renderer_start", **params):
+    """The refusal of a pixel call, or None when it was accepted."""
+    try:
+        app.client.call(method, **params)
+        return None
+    except Exception as e:  # noqa: BLE001 - a refusal, or the app died
+        return str(e)
+
+
+def lazy(base, **extra):
+    """An environment for a --headless instance that starts its renderer
+    when asked: LOBOLE_RENDERER named (empty), so smoke_app leaves it."""
+    return dict(base, LOBOLE_RENDERER="", **extra)
+
+
+def box(app, name="B"):
+    app.client.call("add_feature", feature={
+        "type": "Box", "name": name, "on": "Top",
+        "width": 10, "depth": 10, "height": 10})
+
+
+def software_retry_cases(binary, scratch, base):
     lvp = software_manifest()
     if not lvp:
         print("  skip: no lavapipe manifest on this machine: the software "
-              "restart has nothing to restart on")
+              "retry has nothing to retry on")
         return
     n = [0]
 
@@ -124,63 +154,95 @@ def software_restart_cases(binary, scratch, base, headless_env, offscreen):
                      LOBOLE_SOFTWARE_DRIVER=lvp)
     state, env = fresh()
     with launch(binary, extra_args=["--autosave", "0"],
-                env=dict(env, **no_driver), headless="offscreen") as app:
-        ping = app.client.call("ping")
-        r = ping["renderer"]
-        expect(r["software"] and r["fallback"] and r["restarted"] and
-               r["forced"] == "" and
+                env=lazy(env, **no_driver)) as app:
+        r = app.client.call("renderer_start")
+        expect(r["state"] == "ready" and r["software"] and r["fallback"] and
+               r["restarted"] and r["forced"] == "" and
                "create the Vulkan instance" in r["reason"],
-               f"no driver, lavapipe named: restarted on {r['device']} "
-               f"({r['reason']})")
-        expect(ping["pid"] == app.proc.pid,
-               "the restart is the launched process (execv keeps the pid)")
+               f"no driver, lavapipe named: retried on {r['device']} in "
+               f"process ({r['reason']})")
+        expect(app.client.call("ping")["pid"] == app.proc.pid,
+               "the same process: a bring-up never re-executes")
         cr = app.client.call("crash_reports")
         expect(cr["reports"] == [], "no crash report")
-        expect(cr["last_startup_failure"] is None,
-               "no last-startup-failure.txt: the start did not end")
-        expect(cr["renderer_fallback"] and
-               "create the Vulkan instance" in cr["renderer_fallback"]["text"],
-               "crash_reports answers the recorded failure")
-    expect(process_starts(state) == 2,
-           f"two process starts in the logs ({process_starts(state)})")
+    expect(process_starts(state) == 1,
+           f"one process start in the logs ({process_starts(state)})")
 
-    # The restart fails too: one report, both failures, no third start.
+    # The retry fails too: refused, naming both.
     state, env = fresh()
-    code, said = run(binary, offscreen,
-                     dict(env, **no_driver, LOBOLE_ALLOW_DEBUG_CRASH="1",
-                          LOBOLE_FAULT="software_restart",
-                          DISPLAY="", WAYLAND_DISPLAY=""))
-    failure = os.path.join(state, "lobole", "last-startup-failure.txt")
-    text = read(failure) if os.path.exists(failure) else ""
-    expect(code == 3, f"software_restart: exit 3 ({code})")
-    expect("could not create the Vulkan instance" in text and
-           "Software rendering was tried next, and it failed too: could "
-           "not create the graphics device" in text,
-           "one report, leading with the first failure, naming both")
-    expect(process_starts(state) == 2,
-           f"exactly two process starts, no loop ({process_starts(state)})")
-    expect(not os.path.exists(os.path.join(state, "lobole",
-                                           "renderer-fallback.json")),
-           "the record is folded into the report")
+    with launch(binary, extra_args=["--autosave", "0"],
+                env=lazy(env, **no_driver, LOBOLE_ALLOW_DEBUG_CRASH="1",
+                         LOBOLE_FAULT="software_restart")) as app:
+        said = refused(app) or ""
+        expect("no_renderer" in said and
+               "could not create the Vulkan instance" in said and
+               "Software rendering failed too: could not create the "
+               "graphics device" in said,
+               f"software_restart: refused, naming both ({said[:300]})")
+        expect(app.client.call("ping")["renderer"]["state"] == "unavailable",
+               "and remembered")
+    expect(process_starts(state) == 1,
+           f"exactly one process start, no loop ({process_starts(state)})")
 
-    # A start that died creating the instance: the next is the restart.
+    # A bring-up whose instance fails retries in software, in place, with
+    # the document as it was.
+    state, env = fresh()
+    with launch(binary, extra_args=["--autosave", "0"],
+                env=lazy(env, LOBOLE_ALLOW_DEBUG_CRASH="1",
+                         LOBOLE_FAULT="instance",
+                         LOBOLE_SOFTWARE_DRIVER=lvp)) as app:
+        box(app, "Kept")
+        r = app.client.call("renderer_start")
+        expect(r["software"] and r["fallback"] and
+               "create the Vulkan instance" in r["reason"],
+               f"instance fault: the retry landed on software ({r['device']})")
+        ping = app.client.call("ping")
+        names = [f["name"] for f in app.client.call("get_state")["features"]]
+        expect(ping["pid"] == app.proc.pid and "Kept" in names,
+               "same pid, the document intact")
+
+    # A driver that crashes in the bring-up: the document was saved first,
+    # and the next start finds it in its unsaved slot.
+    state, env = fresh()
+    crash_env = lazy(env, LOBOLE_ALLOW_DEBUG_CRASH="1",
+                     LOBOLE_FAULT="instance_crash")
+    with launch(binary, extra_args=["--autosave", "3600"],
+                env=crash_env) as app:
+        box(app, "Survivor")
+        refused(app)  # the process dies answering it
+        app.proc.wait(timeout=30)
+        expect(app.proc.returncode != 0,
+               f"instance_crash: the bring-up died ({app.proc.returncode})")
+    with launch(binary, extra_args=["--autosave", "0"],
+                env=dict(env, XDG_STATE_HOME=state)) as app:
+        slots = app.client.call("autosave_status")["unsaved_slots"]
+        expect(slots, f"the crashed session left its work ({slots})")
+        app.client.call("open_project", path=slots[0]["path"])
+        names = [f["name"] for f in app.client.call("get_state")["features"]]
+        expect("Survivor" in names,
+               f"and the document is recovered from it ({names})")
+        reports = app.client.call("crash_reports")["reports"]
+        expect(reports, "the crash left a report")
+
+    # A start that died creating the instance: the next bring-up goes
+    # straight to software.
     state, env = fresh()
     os.makedirs(os.path.join(state, "lobole"))
     attempt = os.path.join(state, "lobole", "graphics-attempt.json")
     with open(attempt, "w") as f:
         json.dump({"stage": "instance", "pid": 0}, f)
     with launch(binary, extra_args=["--autosave", "0"],
-                env=dict(env, LOBOLE_SOFTWARE_DRIVER=lvp),
-                headless="offscreen") as app:
-        r = app.client.call("ping")["renderer"]
-        expect(r["restarted"] and "create the Vulkan instance" in r["reason"],
-               f"a stale attempt at `instance` restarts on software "
+                env=lazy(env, LOBOLE_SOFTWARE_DRIVER=lvp)) as app:
+        r = app.client.call("renderer_start")
+        expect(r["restarted"] and r["software"] and
+               "create the Vulkan instance" in r["reason"],
+               f"a stale attempt at `instance` goes to software "
                f"({r['reason']})")
 
     # A start that died on a device: left out, until tried again.
     state, env = fresh()
     with launch(binary, extra_args=["--autosave", "0"], env=dict(env),
-                headless="offscreen") as app:
+                renders=True) as app:
         first = app.client.call("ping")["renderer"]
         devices = app.client.call("get_settings")["devices"]
     if len(devices) < 2 or first["software"]:
@@ -192,7 +254,7 @@ def software_restart_cases(binary, scratch, base, headless_env, offscreen):
             json.dump({"stage": "device", "device": first["device"],
                        "driver": first["driver"], "pid": 0}, f)
         with launch(binary, extra_args=["--autosave", "0"], env=dict(env),
-                    headless="offscreen") as app:
+                    renders=True) as app:
             r = app.client.call("ping")["renderer"]
             expect([d["device"] for d in r["skipped"]] == [first["device"]]
                    and r["device"] != first["device"] and r["fallback"],
@@ -213,22 +275,21 @@ def software_restart_cases(binary, scratch, base, headless_env, offscreen):
         expect(json.load(open(graphics))["skipped"] == [],
                "and graphics.json no longer lists it")
 
-    # --crash-test leaves the attempt; a start that draws removes it.
+    # A bring-up removes a dead start's attempt file.
     state, env = fresh()
     os.makedirs(os.path.join(state, "lobole"), exist_ok=True)
     attempt = os.path.join(state, "lobole", "graphics-attempt.json")
     with open(attempt, "w") as f:
         json.dump({"stage": "device", "device": "No Such GPU",
                    "driver": "1", "pid": 0}, f)
-    code, _ = run(binary, offscreen + ["--crash-test"],
-                  dict(env, DISPLAY="", WAYLAND_DISPLAY=""))
-    expect((code < 0 or code > 128) and os.path.exists(attempt),
-           f"--crash-test crashed ({code}) and left the attempt file")
-    with launch(binary, extra_args=["--autosave", "0"], env=dict(env),
-                headless="offscreen") as app:
+    with launch(binary, extra_args=["--autosave", "0"], env=dict(env)) as app:
         app.client.call("ping")
+        expect(os.path.exists(attempt),
+               "an instance that has not started its renderer leaves it")
+    with launch(binary, extra_args=["--autosave", "0"], env=dict(env),
+                renders=True) as app:
         expect(not os.path.exists(attempt),
-               "a start whose renderer is up removes it")
+               "a bring-up that held removes it")
 
 
 def main():
@@ -246,15 +307,142 @@ def main():
     headless_env = dict(base)
     headless_env.pop("DISPLAY", None)
     headless_env.pop("WAYLAND_DISPLAY", None)
-    offscreen = ["--offscreen", "--remote", "0", "--autosave", "0"]
     failure_file = os.path.join(lobole_state, "last-startup-failure.txt")
     try:
         # 1 -------------------------------------------------------------
-        env = dict(headless_env, VK_ICD_FILENAMES="/nonexistent",
+        no_driver = dict(VK_ICD_FILENAMES="/nonexistent",
+                         VK_DRIVER_FILES="/nonexistent",
+                         LOBOLE_SOFTWARE_DRIVER="none")
+        with launch(binary, extra_args=["--autosave", "0"],
+                    env=lazy(base, **no_driver)) as app:
+            said = refused(app) or ""
+            expect("no_renderer" in said and
+                   "could not create the Vulkan instance" in said and
+                   "VK_ERROR_INCOMPATIBLE_DRIVER" in said,
+                   "no driver: refused as no_renderer, naming the step and "
+                   "the result")
+            r = app.client.call("ping")["renderer"]
+            expect(r["state"] == "unavailable" and
+                   r["unavailable"]["result"] == "VK_ERROR_INCOMPATIBLE_DRIVER",
+                   f"ping says unavailable and why ({r['unavailable']})")
+            box(app)
+            expect(len(app.client.call("get_state")["bodies"]) == 1,
+                   "and the session serves on: modelling answers")
+            log_before = app.log().count("Rendering: starting the renderer")
+            again = refused(app, "screenshot",
+                            path=os.path.join(scratch, "x.png")) or ""
+            expect("no_renderer" in again and
+                   app.log().count("Rendering: starting the renderer")
+                   == log_before,
+                   "a second pixel call is refused without trying again")
+            cr = app.client.call("crash_reports")
+            expect(cr["reports"] == [], "no crash report")
+        expect(not os.path.exists(failure_file),
+               "no last-startup-failure.txt: the instance did not end")
+        hard = dict(no_driver, LOBOLE_RENDERER="hardware")
+        hard.pop("LOBOLE_SOFTWARE_DRIVER")
+        with launch(binary, extra_args=["--autosave", "0"],
+                    env=dict(base, **hard)) as app:
+            said = refused(app) or ""
+            expect("no_renderer" in said and
+                   "create the Vulkan instance" in said,
+                   "LOBOLE_RENDERER=hardware: no software retry, refused")
+        code, said = run(binary, ["--headless", "--remote", "0"],
+                         dict(headless_env, LOBOLE_SOFTWARE_DRIVER="lvp"))
+        expect(code == 2 and "none" in said and "manifest" in said,
+               f"LOBOLE_SOFTWARE_DRIVER=lvp refused naming both ({code})")
+
+        # 1b ------------------------------------------------------------
+        software_retry_cases(binary, scratch, base)
+
+        # 2 -------------------------------------------------------------
+        code, said = run(binary, ["--headless", "--remote", "0"],
+                         dict(headless_env, LOBOLE_RENDERER="gpu"))
+        expect(code == 2 and "software" in said and "hardware" in said and
+               "none" in said,
+               f"LOBOLE_RENDERER=gpu refused naming all three ({code})")
+
+        # 3 -------------------------------------------------------------
+        code, said = run(binary, ["--headless", "--remote", "0"],
+                         dict(headless_env, LOBOLE_FAULT="device_create"))
+        expect(code == 2 and "LOBOLE_ALLOW_DEBUG_CRASH=1" in said,
+               "LOBOLE_FAULT without LOBOLE_ALLOW_DEBUG_CRASH is refused")
+        faulty = dict(base, LOBOLE_ALLOW_DEBUG_CRASH="1")
+        with launch(binary, extra_args=["--autosave", "0"],
+                    env=dict(faulty, LOBOLE_FAULT="device_create"),
+                    renders=True) as app:
+            renderer = app.client.call("ping")["renderer"]
+            # Two devices: the next rung. One (CI's lavapipe): the software
+            # retry, which the fault does not follow.
+            expect(renderer["fallback"] and
+                   "VK_ERROR_INITIALIZATION_FAILED at device creation"
+                   in renderer["reason"],
+                   f"device_create: landed on {renderer['device']}"
+                   f"{' (retried)' if renderer['restarted'] else ''}, "
+                   f"fallback because {renderer['reason']}")
+
+        # 4 -------------------------------------------------------------
+        with launch(binary, extra_args=["--autosave", "0"],
+                    env=dict(faulty, LOBOLE_FAULT="renderer_init:outline"),
+                    renders=True) as app:
+            renderer = app.client.call("ping")["renderer"]
+            expect(renderer["missing"] == ["outline"],
+                   f"a renderer that failed is named ({renderer['missing']})")
+            shot = os.path.join(scratch, "no-outline.png")
+            box(app)
+            app.client.call("screenshot", path=shot, view="iso")
+            expect(os.path.getsize(shot) > 0, "and the rest still draws")
+        if software_manifest():
+            with launch(binary, extra_args=["--autosave", "0"],
+                        env=dict(faulty, LOBOLE_FAULT="renderer_init:mesh"),
+                        renders=True) as app:
+                renderer = app.client.call("ping")["renderer"]
+                expect(renderer["restarted"] and renderer["software"] and
+                       "initialise the mesh renderer" in renderer["reason"],
+                       "no mesh renderer: retried on software, naming it "
+                       f"({renderer['reason']})")
+        with launch(binary, extra_args=["--autosave", "0"],
+                    env=lazy(faulty, LOBOLE_SOFTWARE_DRIVER="none",
+                             LOBOLE_FAULT="renderer_init:mesh")) as app:
+            said = refused(app) or ""
+            expect("no_renderer" in said and
+                   "initialise the mesh renderer" in said,
+                   "no mesh renderer and no retry: refused, naming it")
+
+        # 5 -------------------------------------------------------------
+        with launch(binary, extra_args=["--autosave", "0"],
+                    env=dict(base, LOBOLE_RENDERER="software"),
+                    renders=True) as app:
+            renderer = app.client.call("ping")["renderer"]
+            expect(renderer["software"] and renderer["type"] == "software"
+                   and not renderer["fallback"] and
+                   renderer["forced"] == "software",
+                   f"LOBOLE_RENDERER=software draws on {renderer['device']}"
+                   ", not called a fallback")
+            expect(not renderer["ray_tracing"], "with no path tracer")
+            box(app)
+            r = app.client.call("render_still", width=32, height=24,
+                                samples=1, fit=True,
+                                path=os.path.join(scratch, "rt.png"))
+            expect(not r["ok"] and "software device" in r["error"],
+                   f"the path-traced still says why ({r['error']})")
+            quick = os.path.join(scratch, "quick.png")
+            r = app.client.call("render_still", mode="quick", width=32,
+                                height=24, fit=True, path=quick)
+            expect(r["ok"] and os.path.getsize(quick) > 0,
+                   "the quick still renders")
+
+        # 6 -------------------------------------------------------------
+        if not os.environ.get("DISPLAY"):
+            print("  skip: the windowed half needs a display "
+                  "(tools/xvfb-exec.sh)")
+            return
+        windowed = ["--hidden", "--remote", "0", "--autosave", "0"]
+        env = dict(base, VK_ICD_FILENAMES="/nonexistent",
                    VK_DRIVER_FILES="/nonexistent",
                    LOBOLE_SOFTWARE_DRIVER="none")
-        code, said = run(binary, offscreen, env)
-        expect(code == 3, f"no driver: exit 3 ({code})")
+        code, said = run(binary, windowed, env)
+        expect(code == 3, f"windowed, no driver: exit 3 ({code})")
         expect("could not create the Vulkan instance" in said and
                "VK_ERROR_INCOMPATIBLE_DRIVER" in said,
                "stderr names the step and the result")
@@ -266,132 +454,11 @@ def main():
         crashes = os.path.join(lobole_state, "crashes")
         expect(not os.path.isdir(crashes) or not os.listdir(crashes),
                "no crash report: a start that said why has not crashed")
-        sessions = os.path.join(lobole_state, "sessions")
-        expect(not [n for n in os.listdir(sessions) if n.endswith(".json")],
-               "and its session marker is gone, as a clean exit's is")
         with launch(binary, extra_args=["--autosave", "0"],
                     env=dict(base)) as app:
-            r = app.client.call("crash_reports")
-            expect(r["reports"] == [], "the next start collects no crash")
-            lsf = r["last_startup_failure"]
+            lsf = app.client.call("crash_reports")["last_startup_failure"]
             expect(lsf and "could not create the Vulkan instance" in lsf["text"],
-                   "crash_reports names the startup failure")
-        hard = dict(env, LOBOLE_RENDERER="hardware")
-        hard.pop("LOBOLE_SOFTWARE_DRIVER")
-        code, said = run(binary, offscreen, hard)
-        expect(code == 3 and "create the Vulkan instance" in said,
-               f"LOBOLE_RENDERER=hardware: no restart, exit 3 ({code})")
-        code, said = run(binary, ["--headless", "--remote", "0"],
-                         dict(headless_env, LOBOLE_SOFTWARE_DRIVER="lvp"))
-        expect(code == 2 and "none" in said and "manifest" in said,
-               f"LOBOLE_SOFTWARE_DRIVER=lvp refused naming both ({code})")
-
-        # 1b ------------------------------------------------------------
-        software_restart_cases(binary, scratch, base, headless_env,
-                               offscreen)
-
-        # 2 -------------------------------------------------------------
-        code, said = run(binary, ["--headless", "--remote", "0"],
-                         dict(headless_env, LOBOLE_RENDERER="gpu"))
-        expect(code == 2 and "software" in said and "hardware" in said,
-               f"LOBOLE_RENDERER=gpu refused naming both ({code})")
-
-        # 3 -------------------------------------------------------------
-        code, said = run(binary, offscreen,
-                         dict(headless_env, LOBOLE_FAULT="device_create"))
-        expect(code == 2 and "LOBOLE_ALLOW_DEBUG_CRASH=1" in said,
-               "LOBOLE_FAULT without LOBOLE_ALLOW_DEBUG_CRASH is refused")
-        faulty = dict(base, LOBOLE_ALLOW_DEBUG_CRASH="1")
-        faulty_headless = dict(headless_env, LOBOLE_ALLOW_DEBUG_CRASH="1")
-        try:
-            with launch(binary, extra_args=["--autosave", "0"],
-                        env=dict(faulty, LOBOLE_FAULT="device_create"),
-                        headless="offscreen") as app:
-                ping = app.client.call("ping")
-                renderer = ping["renderer"]
-                # Two devices: the next rung. One (CI's lavapipe): the
-                # software restart, which the fault does not follow.
-                expect(renderer["fallback"] and
-                       "VK_ERROR_INITIALIZATION_FAILED at device creation"
-                       in renderer["reason"],
-                       f"device_create: landed on {renderer['device']}"
-                       f"{' (restarted)' if renderer['restarted'] else ''}, "
-                       f"fallback because {renderer['reason']}")
-                expect(not renderer["reason"].startswith(renderer["device"]),
-                       "on a device other than the one that failed")
-        except RuntimeError as e:
-            # One device only (CI's lavapipe): the ladder has no next rung.
-            msg = str(e)
-            expect("exit=3" in msg and "Tried, in order" in msg and
-                   "at device creation" in msg,
-                   "device_create on a one-device machine: exit 3, naming the "
-                   "attempt")
-
-        # 4 -------------------------------------------------------------
-        with launch(binary, extra_args=["--autosave", "0"],
-                    env=dict(faulty, LOBOLE_FAULT="renderer_init:outline"),
-                    headless="offscreen") as app:
-            renderer = app.client.call("ping")["renderer"]
-            expect(renderer["missing"] == ["outline"],
-                   f"a renderer that failed is named ({renderer['missing']})")
-            shot = os.path.join(scratch, "no-outline.png")
-            app.client.call("add_feature", feature={
-                "type": "Box", "name": "B", "on": "Top",
-                "width": 10, "depth": 10, "height": 10})
-            app.client.call("screenshot", path=shot, view="iso")
-            expect(os.path.getsize(shot) > 0, "and the rest still draws")
-        if software_manifest():
-            with launch(binary, extra_args=["--autosave", "0"],
-                        env=dict(faulty, LOBOLE_FAULT="renderer_init:mesh"),
-                        headless="offscreen") as app:
-                renderer = app.client.call("ping")["renderer"]
-                expect(renderer["restarted"] and renderer["software"] and
-                       "initialise the mesh renderer" in renderer["reason"],
-                       "no mesh renderer: restarted on software, naming it "
-                       f"({renderer['reason']})")
-        code, said = run(binary, offscreen,
-                         dict(faulty_headless, LOBOLE_SOFTWARE_DRIVER="none",
-                              LOBOLE_FAULT="renderer_init:mesh"))
-        expect(code == 3 and "initialise the mesh renderer" in said,
-               f"no mesh renderer and no restart: exit 3 ({code})")
-
-        # 5 -------------------------------------------------------------
-        try:
-            with launch(binary, extra_args=["--autosave", "0"],
-                        env=dict(base, LOBOLE_RENDERER="software"),
-                        headless="offscreen") as app:
-                renderer = app.client.call("ping")["renderer"]
-                expect(renderer["software"] and renderer["type"] == "software"
-                       and not renderer["fallback"] and
-                       renderer["forced"] == "software",
-                       f"LOBOLE_RENDERER=software draws on {renderer['device']}"
-                       ", not called a fallback")
-                expect(not renderer["ray_tracing"], "with no path tracer")
-                app.client.call("add_feature", feature={
-                    "type": "Box", "name": "B", "on": "Top",
-                    "width": 10, "depth": 10, "height": 10})
-                r = app.client.call("render_still", width=32, height=24,
-                                    samples=1, fit=True,
-                                    path=os.path.join(scratch, "rt.png"))
-                expect(not r["ok"] and "software device" in r["error"],
-                       f"the path-traced still says why ({r['error']})")
-                quick = os.path.join(scratch, "quick.png")
-                r = app.client.call("render_still", mode="quick", width=32,
-                                    height=24, fit=True, path=quick)
-                expect(r["ok"] and os.path.getsize(quick) > 0,
-                       "the quick still renders")
-        except RuntimeError as e:
-            if "exit=3" in str(e) and "no software device" in str(e):
-                print("  skip: no software Vulkan device on this machine")
-            else:
-                raise
-
-        # 6 -------------------------------------------------------------
-        if not os.environ.get("DISPLAY"):
-            print("  skip: the windowed half needs a display "
-                  "(tools/xvfb-exec.sh)")
-            return
-        windowed = ["--hidden", "--remote", "0", "--autosave", "0"]
+                   "the next start's crash_reports names the startup failure")
         # The box itself, through a stand-in `zenity` that records what it
         # was asked and "clicks" OK; then with no box tool at all and no
         # session bus, where the chain must end at the text file, not hang.

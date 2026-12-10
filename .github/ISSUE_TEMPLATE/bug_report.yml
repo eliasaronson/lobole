@@ -53,7 +53,10 @@ body:
         Start the app with `--remote <port>` (or `--headless --remote <port>`)
         and paste `PYTHONPATH=python python3 -m lobole.client <port> ping`
         (from the checkout). It lists the
-        version and which optional features the build has.
+        version and which optional features the build has. For a rendering
+        bug, take one screenshot first: a `--headless` instance starts its
+        renderer only when something asks for pixels, and `renderer` then
+        names the device (or, with `state: unavailable`, why there is none).
       render: json
   - type: textarea
     id: log

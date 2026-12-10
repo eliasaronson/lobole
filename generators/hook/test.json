@@ -8,7 +8,7 @@
     "mesh: the prediction moved",
     "hook: done"
   ],
-  "instance": "headless",
+  "renders": false,
   "budget_s": 60,
   "readme": {
     "runs": "`hook/build.py`: both prints checked on the bed, the study at two meshes read for both orientations, the test card",

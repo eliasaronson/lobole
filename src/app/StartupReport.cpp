@@ -92,8 +92,8 @@ std::string Tips(const Failure& f) {
   tip("Start with default settings and the default layout, opening no "
       "file: lobole --safe-mode");
   tip("Without a window, the scripting interface still works: lobole "
-      "--offscreen --remote 0 renders, lobole --headless --remote 0 does not "
-      "need a GPU at all.");
+      "--headless --remote 0 needs no GPU until something asks it for a "
+      "picture.");
   return o.str();
 }
 
@@ -510,10 +510,15 @@ bool RendererChoiceFromString(std::string_view text, RendererChoice* out,
     *out = RendererChoice::Hardware;
     return true;
   }
+  if (text == "none") {
+    *out = RendererChoice::None;
+    return true;
+  }
   if (error)
     *error = "LOBOLE_RENDERER is '" + std::string(text) +
-             "'; it takes software (a CPU device such as Mesa's lavapipe) or "
-             "hardware (never one), and unset chooses";
+             "'; it takes software (a CPU device such as Mesa's lavapipe), "
+             "hardware (never one) or none (no renderer: a --headless "
+             "instance refuses every pixel call), and unset chooses";
   return false;
 }
 
@@ -539,7 +544,8 @@ bool FaultFromString(std::string_view text, bool allowed, Fault* out,
   if (text.empty())
     return true;
   std::string accepted =
-      "device_create, swapchain, rebuild, software_restart, renderer_init:<";
+      "device_create, swapchain, rebuild, software_restart, instance, "
+      "instance_crash, renderer_init:<";
   for (size_t i = 0; i < std::size(kFaultRenderers); i++)
     accepted += (i ? "|" : "") + std::string(kFaultRenderers[i]);
   accepted += ">";
@@ -566,6 +572,14 @@ bool FaultFromString(std::string_view text, bool allowed, Fault* out,
     out->kind = Fault::Kind::SoftwareRestart;
     return true;
   }
+  if (text == "instance") {
+    out->kind = Fault::Kind::Instance;
+    return true;
+  }
+  if (text == "instance_crash") {
+    out->kind = Fault::Kind::InstanceCrash;
+    return true;
+  }
   constexpr std::string_view kInit = "renderer_init:";
   if (text.substr(0, kInit.size()) == kInit) {
     const std::string_view name = text.substr(kInit.size());
@@ -588,9 +602,9 @@ std::vector<int> DeviceLadder(const std::vector<Device>& devices,
   std::vector<std::string> names;
   std::vector<int> scores;
   for (const Device& d : devices) {
-    const bool wanted =
-        !d.skipped && (choice == RendererChoice::Automatic ||
-                       (choice == RendererChoice::Software) == d.cpu);
+    const bool wanted = !d.skipped && choice != RendererChoice::None &&
+                        (choice == RendererChoice::Automatic ||
+                         (choice == RendererChoice::Software) == d.cpu);
     names.push_back(d.name);
     scores.push_back(wanted ? d.score : -1);
   }

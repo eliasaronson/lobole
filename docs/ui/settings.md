@@ -186,8 +186,7 @@ window drew"), where the user's own files are, and offers two ways out:
 starts again on the defaults. A `Safe mode` notice sits at the right of the
 menu bar, `ping` answers `safe_mode: true`, and the path-traced still says
 it is off in safe mode. Never under `--gui-tests`, which already run on
-defaults, and refused with `--headless` and `--offscreen`, which have no
-layout.
+defaults, and refused with `--headless`, which has no layout.
 
 ## The window
 

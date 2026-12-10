@@ -234,8 +234,7 @@ def main():
     # is an environment, not a defect -- offscreen_smoke's precedent, same
     # condition, same 77.
     try:
-        app = launch_app(binary, extra_args=["--offscreen"], env=env,
-                         headless=False)
+        app = launch_app(binary, env=env, renders=True)
     except RuntimeError as e:
         if "no usable Vulkan device" in str(e) or "VkResult" in str(e):
             msg = f"no usable Vulkan device here ({e})"

@@ -5,7 +5,7 @@
 """A lost graphics device is rebuilt in place, and the session goes on
 (docs/rendering/README.md#rebuilding-the-device).
 
-In --offscreen and in the windowed app (--hidden, on the display
+In --headless and in the windowed app (--hidden, on the display
 tools/xvfb-exec.sh gives), each launched by smoke_app in its own scratch
 XDG_STATE_HOME (a rebuild autosaves) with LOBOLE_ALLOW_DEBUG_CRASH=1:
 
@@ -25,7 +25,7 @@ XDG_STATE_HOME (a rebuild autosaves) with LOBOLE_ALLOW_DEBUG_CRASH=1:
 DEV_WATCH_VALIDATE=1 does; docs/rendering/gpu-debugging.md) and fails on any
 validation error in the app's log.
 
-Usage: device_rebuild_smoke.py <designer> [offscreen|windowed|both]
+Usage: device_rebuild_smoke.py <designer> [headless|windowed|both]
                                [--validate]
 """
 import os
@@ -88,7 +88,8 @@ def one(binary, mode, validate):
         extra.append("--hidden")
     try:
         ctx = launch(binary, extra_args=extra, env=env, timeout=120,
-                     headless=False if mode == "windowed" else "offscreen")
+                     headless=mode != "windowed",
+                renders=mode != "windowed")
         app = ctx.__enter__()
     except RuntimeError as e:
         # No ICD is an environment, not a defect (offscreen_smoke's rule).
@@ -209,8 +210,8 @@ def main():
     validate = "--validate" in sys.argv
     binary = args[0]
     which = args[1] if len(args) > 1 else "both"
-    if which in ("offscreen", "both"):
-        one(binary, "offscreen", validate)
+    if which in ("headless", "both"):
+        one(binary, "headless", validate)
     if which in ("windowed", "both"):
         if os.environ.get("DISPLAY"):
             one(binary, "windowed", validate)

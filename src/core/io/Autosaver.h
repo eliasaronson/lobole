@@ -50,7 +50,8 @@ public:
 
   // What kind of instance this process is, recorded beside every unsaved
   // slot it writes (`unsaved-<tag>.autosave.kind`, one word): "windowed"
-  // for the person's visible app; "hidden", "headless", "offscreen" or
+  // for the person's visible app; "hidden", "headless" (an older build's
+  // "offscreen" too) or
   // "gui-tests" for an agent's or a test's. "" (the default, and a process
   // that never says) writes no record. Set by main() before the session
   // begins (docs/versioning/README.md#every-instance-has-its-own-unsaved-slot).

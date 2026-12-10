@@ -516,7 +516,20 @@ LOBOLE_RESULT(RendererRebuild, reason, from, to, ms)
 
 // The device the app renders on, as ping and set_settings {gpu_device}
 // report it (docs/rendering/README.md#the-device).
+// Why there is no renderer: the step that failed, its result and the rungs
+// tried (renderer.state "unavailable").
+struct RendererUnavailable {
+  std::string step;
+  std::string result;
+  std::vector<std::string> tried;
+  std::string reason;
+};
+LOBOLE_RESULT(RendererUnavailable, step, result, tried, reason)
+
+// `state` is not_started, ready, unavailable or lost.
 struct RendererStatusRow {
+  std::string state;
+  remote::Nullable<RendererUnavailable> unavailable;
   std::string device;
   std::string type;
   bool software;
@@ -533,9 +546,9 @@ struct RendererStatusRow {
   int rebuilds;
   remote::Nullable<RendererRebuild> last_rebuild;
 };
-LOBOLE_RESULT(RendererStatusRow, device, type, software, driver, fallback,
-              reason, forced, restarted, skipped, ray_tracing, missing, lost,
-              lost_reason, rebuilds, last_rebuild)
+LOBOLE_RESULT(RendererStatusRow, state, unavailable, device, type, software,
+              driver, fallback, reason, forced, restarted, skipped, ray_tracing,
+              missing, lost, lost_reason, rebuilds, last_rebuild)
 
 struct PingCalculix {
   std::string path;

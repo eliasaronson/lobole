@@ -2,7 +2,8 @@
 # SPDX-FileCopyrightText: Elias Högbom Aronsson and Loböle contributors
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-"""Integration test: drive `lobole --headless --remote` — no window, no
+"""Integration test: drive `lobole --headless --remote` under
+LOBOLE_RENDERER=none (smoke_app's default) — no renderer, no window, no
 GPU, no display server (DISPLAY is stripped to prove it).
 
 Covers the document/geometry RPC surface headless: the S1 bracket with
@@ -485,25 +486,29 @@ def main():
         expect(len(d.call("get_state")["bodies"]) == 1, "first client still ok")
         d2.close()
 
-        phase("Every GUI-dependent method degrades with its specific error")
-        # Every GUI-dependent method degrades with its specific error
-        # "a rendered frame", not "the GUI": with -DENABLE_TEST_ENGINE=OFF a
-        # windowed build has no test engine and still screenshots fine, so the
-        # two capabilities are named separately (docs/scripting/mcp.md#the-tool-surface).
-        expect_error(d, "screenshot", "requires a rendered frame",
+        phase("Every pixel method is refused as no_renderer, the GUI ones "
+              "as needing a window")
+        # A method that draws is refused by its code, naming the variable
+        # that asked for no renderer; a GUI-driving one says it needs a
+        # window -- two capabilities, named separately
+        # (docs/scripting/mcp.md#the-tool-surface).
+        expect_error(d, "screenshot", "no_renderer", path="/tmp/x.png")
+        expect_error(d, "screenshot", "LOBOLE_RENDERER=none",
                      path="/tmp/x.png")
         expect_error(d, "menu_click", "unavailable in --headless",
                      path="Edit/Undo")
         expect_error(d, "viewport_drag", "unavailable in --headless")
         expect_error(d, "key_press", "unavailable in --headless",
                      chord="Ctrl+Z")
-        expect_error(d, "select_face", "unavailable in --headless",
-                     mesh=0, face=0)
-        expect_error(d, "orient_to_face", "unavailable in --headless")
-        r = d.call("render_still", width=8, height=8, samples=1,
-                   path=os.path.join(tmp, "no.png"))
-        expect(not r["ok"] and "not available" in r["error"],
-               "render_still reports unavailable")
+        expect_error(d, "select_face", "no_renderer", mesh=0, face=0)
+        expect_error(d, "orient_to_face", "no_renderer")
+        expect_error(d, "render_still", "no_renderer", width=8, height=8,
+                     samples=1, path=os.path.join(tmp, "no.png"))
+        expect_error(d, "renderer_start", "no_renderer")
+        r = d.call("ping")["renderer"]
+        expect(r["state"] == "unavailable" and r["unavailable"] and
+               "LOBOLE_RENDERER=none" in r["unavailable"]["reason"],
+               f"ping says why there is no renderer ({r})")
 
         # Rib (v36): an open profile above a box grows a stiffener down to it
         # — the generic add_feature path carries the new type.

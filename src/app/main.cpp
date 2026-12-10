@@ -9,7 +9,6 @@
 #include "app/FrameReuse.h"
 #include "app/GpuOwners.h"
 #include "app/GuiTests.h"
-#include "app/HeadlessMain.h"
 #include "app/ParentWatch.h"
 #include "app/StartupReport.h"
 #include "app/StopSignal.h"
@@ -31,6 +30,7 @@
 #include "imgui_te_engine.h"
 #include "imgui_te_internal.h" // TestsAll, for --gui-test-shuffle
 #endif
+#include "remote/RemoteHelpers.h"
 #include "remote/RemoteServer.h"
 #include "render/Camera.h"
 #include "render/FieldRenderer.h"
@@ -914,12 +914,10 @@ void printUsage(const char* programName) {
                "triangle limit\n                       (see "
                "docs/interchange/README.md#what-a-mesh-costs)"
             << std::endl;
-  std::cout << "  --headless           No window/GPU: serve --remote with the "
-               "document engine only"
-            << std::endl;
-  std::cout << "  --offscreen          No window/display, real renderer: "
-               "serve --remote with renders\n                       "
-               "(needs a Vulkan device; ui_action needs a window)"
+  std::cout << "  --headless           No window or display: serve --remote. "
+               "The renderer starts\n                       the first time "
+               "something asks for pixels (needs a Vulkan\n                  "
+               "     device or Mesa's lavapipe; ui_action needs a window)"
             << std::endl;
   std::cout << "  --autosave <sec>     Autosave interval in seconds "
                "(default 60, 0 = off)"
@@ -927,7 +925,7 @@ void printUsage(const char* programName) {
   std::cout << "  --record <file>      Record the --remote session's semantic "
                "requests as replayable JSONL"
             << std::endl;
-  std::cout << "  --hidden             Never show the window (offscreen "
+  std::cout << "  --hidden             Never show the window (windowed "
                "--remote sessions, e.g. automated tests; X11 only, refused "
                "on Wayland)"
             << std::endl;
@@ -954,8 +952,10 @@ void printUsage(const char* programName) {
                "  devices only)"
             << std::endl;
   std::cout << "Environment:\n"
-               "  LOBOLE_RENDERER=software|hardware  Which kind of graphics "
-               "device to use\n"
+               "  LOBOLE_RENDERER=software|hardware|none  Which kind of "
+               "graphics device to use\n"
+               "                       (none: --headless only, every pixel "
+               "call is refused)\n"
                "  LOBOLE_SOFTWARE_DRIVER=<manifest>|none  The software driver "
                "a start that\n"
                "                       cannot get a hardware renderer "
@@ -1004,7 +1004,7 @@ struct CommandLineArgs {
   // the app on the developer's own scaled display. 0 = the display's.
   float uiScale = 0.0f;
   bool headless = false;
-  bool offscreen = false;
+  bool offscreen = false; // refused: --headless renders (main)
   bool hidden = false;
   bool exitWithParent = false; // app/ParentWatch.h
   // 0 is BOTH "not asked for" and, once asked for, "let the OS choose" —
@@ -1268,17 +1268,18 @@ static void RecordWindowGeometry(GLFWwindow* w) {
   g_App.settingsDirtyAt = ImGui::GetCurrentContext() ? ImGui::GetTime() : 0.0;
 }
 
-// --offscreen: RunHeadless's document engine and remote server, plus a real
-// Vulkan renderer with no window, no surface and no display server — Vulkan
-// only needs a display to PRESENT, and this mode never presents. It serves
-// the path-traced still (render_still), the quick raster still, and the
-// raster capture handshake (screenshot, and render_sheet's tiles through it),
-// which the offscreen tick fulfils into an offscreen framebuffer.
+// --headless: the document engine and remote server, with no window, no
+// surface and no display server, and a real Vulkan renderer brought up the
+// first time something asks for pixels (gpuowners::EnsureStarted) — Vulkan
+// only needs a display to PRESENT, and this mode never presents. Once up it
+// serves the path-traced still (render_still), the quick raster still, and
+// the raster capture handshake (screenshot, and render_sheet's tiles
+// through it), which the tick fulfils into an offscreen framebuffer
+// (docs/rendering/README.md#headless-mode-and-lazy-projection).
 //
-// Lives here rather than beside RunHeadless because the frame it fulfils
-// captures in -- the capture paths, RecordScenePrepasses -- is this
-// translation unit's; the device and renderers are the owner table's
-// (app/GpuOwners.h), as the window's are.
+// Lives here because the frame it fulfils captures in -- the capture paths,
+// RecordScenePrepasses -- is this translation unit's; the device and
+// renderers are the owner table's (app/GpuOwners.h), as the window's are.
 
 // What the backstop does at once, in any mode: the work saved for recovery, and
 // a report folder. Returns the report's folder, or empty.
@@ -1296,7 +1297,7 @@ static std::string DeviceLostRefusal() {
          g_App.renderer.lostReason + "); nothing renders until Loböle restarts";
 }
 
-// Everything that has to be true of the renderers before --offscreen draws:
+// Everything that has to be true of the renderers before --headless draws:
 // the document->renderer projection, plus the render-quality targets and the
 // deform scale, which only matter to a frame. (The section planes ride in
 // each draw's SceneView.)
@@ -1323,33 +1324,40 @@ static void SyncOffscreenScene() {
     g_FieldRenderer->SetDeformScale(g_App.simulation.deformScale);
 }
 
-static void PrepareGraphicsStart(gpuowners::Start& start, bool guiTests);
+static void PrepareGraphicsStart(gpuowners::Start& start, bool guiTests,
+                                 bool* softwareFirst = nullptr);
 static void AfterGraphicsStart();
 
-static int RunOffscreen(const CommandLineArgs& args) {
-  LOG_INFO("Offscreen mode: real renderer, no window or display server");
+static int RunHeadless(const CommandLineArgs& args) {
+  LOG_INFO("Headless mode: no window or display server; the renderer starts "
+           "when first asked");
+  // The smokes' slow-job worst case: a job they read while it runs is
+  // still there a moment later (hostile_params_smoke --self-test).
+  ui::SetTestJobLatency(args.guiTestJobLatencyMs / 1000.0);
 
-  // The owner table (app/GpuOwners.h): the device and the raster stack at
-  // the fixed 1280x720 the hidden/gui-test carve-out also uses (a
-  // host-derived size would make captures depend on whose machine rendered
-  // them), against --offscreen's own render pass. The GPU timer is why this
-  // mode is worth measuring in: with no swapchain there is no image to wait
-  // for, so the main pass reports shading and nothing else
+  // No Vulkan here yet: the owner table (app/GpuOwners.h) is built the
+  // first time something asks for pixels (gpuowners::EnsureStarted), at the
+  // fixed 1280x720 the hidden/gui-test carve-out also uses (a host-derived
+  // size would make captures depend on whose machine rendered them),
+  // against this mode's own render pass. Until then the instance costs what
+  // one that cannot render costs
+  // (docs/rendering/README.md#starting-the-renderer-when-first-asked). The
+  // GPU timer is why this mode is worth measuring in once it is up: with no
+  // swapchain there is no image to wait for, so the main pass reports
+  // shading and nothing else
   // (docs/rendering/frame-pacing.md#measuring-a-pass-offscreen).
-  {
-    gpuowners::Start start;
-    start.app = &g_App;
-    PrepareGraphicsStart(start, /*guiTests=*/false);
-    gpuowners::Build(start);
-  }
-  AfterGraphicsStart();
-  // No frame to wait for here: the build held, so no driver died starting.
-  gpuowners::StartedDrawing();
-  RefreshCrashModules(); // the Vulkan driver is loaded now
+  g_App.renderer.state = "not_started";
+  g_App.renderer.appliedPreference = g_App.settings.gpuDevice;
+  g_App.startRenderer = [](std::string* why) {
+    return gpuowners::EnsureStarted(g_App, why);
+  };
+  // LOBOLE_RENDERER=none: no renderer by request, said from the first ping
+  // (and loading nothing).
+  if (g_RendererChoice == startup::RendererChoice::None)
+    gpuowners::EnsureStarted(g_App, nullptr);
 
-  // Same defaults as the GUI and RunHeadless, so view/fit_view/get_state
-  // agree across modes and a GUI session opening the same project sees the
-  // same framing.
+  // Same defaults as the GUI, so view/fit_view/get_state agree across modes and
+  // a GUI session opening the same project sees the same framing.
   g_Camera = std::make_unique<Camera>();
   g_Camera->SetPosition(Camera::DefaultIsometricPosition());
   g_Camera->SetTarget(glm::vec3(0.0f, 0.0f, 0.0f));
@@ -1400,12 +1408,15 @@ static int RunOffscreen(const CommandLineArgs& args) {
   // glfwPostEmptyEvent without glfwInit would be the bug). The 2 ms poll
   // below is the pacing.
   if (!server.Start(static_cast<uint16_t>(args.remotePort),
-                    RemoteMode::Offscreen, args.remoteBindAll)) {
-    LOG_ERROR("Offscreen: cannot listen on port {} — exiting", args.remotePort);
-    return 1;
+                    RemoteMode::Headless, args.remoteBindAll)) {
+    LOG_ERROR("Headless: cannot listen on port {} — exiting", args.remotePort);
+    return 1; // CI must fail fast, not hang serving nothing
   }
+  // With `--remote 0` the kernel chose; say which, so a launcher reading this
+  // process's output learns the port without racing for it. The instance
+  // registry carries the same number for anyone who missed the line.
   if (args.remotePort == 0)
-    LOG_INFO("Offscreen: remote port {}", server.Port());
+    LOG_INFO("Headless: remote port {}", server.Port());
   if (!args.recordPath.empty() && !server.StartRecording(args.recordPath)) {
     return 1;
   }
@@ -1416,6 +1427,9 @@ static int RunOffscreen(const CommandLineArgs& args) {
   // nothing here has to wait for a camera animation or produce a file.
   g_App.renderBurst = [&](size_t count) -> size_t {
     if (count == 0)
+      return 0;
+    std::string why;
+    if (!gpuowners::EnsureStarted(g_App, &why))
       return 0;
     SyncOffscreenScene();
     const SceneView view = OffscreenSceneView();
@@ -1490,11 +1504,17 @@ static int RunOffscreen(const CommandLineArgs& args) {
   g_App.captureRaster = [&](const ui::AppState::RasterStill& req,
                             ui::RasterFrame* out, std::string* error,
                             std::string* warning) {
+    if (!gpuowners::EnsureStarted(g_App, error))
+      return false;
     SyncOffscreenScene();
     return CaptureRasterStill(offscreenTarget(), req, out, error, warning);
   };
   // A motion video's frames: the same target, streamed.
-  g_App.beginFrameCapture = [&](uint32_t w, uint32_t h, std::string* error) {
+  g_App.beginFrameCapture =
+      [&](uint32_t w, uint32_t h,
+          std::string* error) -> std::unique_ptr<ui::FrameCapture> {
+    if (!gpuowners::EnsureStarted(g_App, error))
+      return nullptr;
     SyncOffscreenScene();
     return BeginFrameCapture(offscreenTarget(), w, h, error);
   };
@@ -1535,7 +1555,7 @@ static int RunOffscreen(const CommandLineArgs& args) {
       lossHandled = true;
       int autosaved = 0;
       SaveWorkAfterDeviceLoss(&autosaved);
-      LOG_ERROR("Offscreen: the graphics device was lost; serving on without "
+      LOG_ERROR("Headless: the graphics device was lost; serving on without "
                 "renders (every capture is refused as device_lost)");
     }
     if (g_App.gpuStatsReset) {
@@ -1569,7 +1589,14 @@ static int RunOffscreen(const CommandLineArgs& args) {
       animatingSince = -1.0;
     }
     std::string shotPath;
-    if (g_App.renderer.lost) {
+    if (g_App.renderer.state != "ready") {
+      // The gate brings the renderer up before a capture is staged, so a
+      // capture with none is one whose bring-up failed: refused.
+      if (server.WantsScreenshot(shotPath))
+        server.ScreenshotDone(
+            false, remote::NoRendererMessage("screenshot",
+                                             g_App.renderer.unavailableReason));
+    } else if (g_App.renderer.lost) {
       // Lost and about to be rebuilt: the capture waits for the new
       // renderers at the next boundary. Lost for good: refused.
       if (g_App.renderer.backstop && server.WantsScreenshot(shotPath))
@@ -1637,7 +1664,7 @@ static int RunOffscreen(const CommandLineArgs& args) {
     server.WaitForRequest(std::chrono::milliseconds(2));
   }
 
-  LOG_INFO("Offscreen: stop requested, shutting down");
+  LOG_INFO("Headless: stop requested, shutting down");
   server.Stop();
   // Clean exit with nothing unsaved: drop the sidecar. Dirty exits keep it.
   if (g_App.document && !ui::ProjectDirty(g_App)) {
@@ -1762,7 +1789,8 @@ static void RestartInSoftware(const startup::Failure& f,
 // that died on a device puts that device on the skip list
 // (docs/rendering/README.md#a-driver-that-crashed-at-start). Never under
 // --gui-tests, whose state an earlier run must not decide.
-static void PrepareGraphicsStart(gpuowners::Start& start, bool guiTests) {
+static void PrepareGraphicsStart(gpuowners::Start& start, bool guiTests,
+                                 bool* softwareFirst) {
   namespace fs = std::filesystem;
   start.softwareRestart = g_SoftwareRestart;
   const fs::path stateDir = RuntimePaths::UserStateDir();
@@ -1787,8 +1815,14 @@ static void PrepareGraphicsStart(gpuowners::Start& start, bool guiTests) {
                "Vulkan loader, a layer or a driver.";
     const fs::path manifest = startup::FindSoftwareDriver(g_SoftwareDriver);
     if (startup::ShouldRestartInSoftware(f, g_SoftwareRestart, g_RendererChoice,
-                                         manifest))
-      RestartInSoftware(f, manifest);
+                                         manifest)) {
+      // A bring-up in a running instance never re-executes: it goes to the
+      // software rung itself (gpuowners::EnsureStarted).
+      if (softwareFirst != nullptr)
+        *softwareFirst = true;
+      else
+        RestartInSoftware(f, manifest);
+    }
     return;
   }
   std::vector<startup::SkippedDevice> skipped =
@@ -1822,6 +1856,156 @@ static void AfterGraphicsStart() {
   std::error_code ec;
   std::filesystem::remove(
       startup::FallbackRecordFile(RuntimePaths::UserStateDir()), ec);
+}
+
+// --headless's renderer, started the first time something asks for pixels
+// (app/GpuOwners.h; docs/rendering/README.md
+// #starting-the-renderer-when-first-asked). Here rather than in
+// GpuOwners.cpp because the start path it reuses -- the attempt file, the
+// skip list, the software-driver choice, the crash modules -- is this
+// translation unit's, as it is the window's.
+namespace {
+// Remembered: later calls are refused from this without trying again.
+void MarkRendererUnavailable(ui::AppState& app, const startup::Failure& f,
+                             const std::string& why, bool asked = false) {
+  ui::AppState::RendererStatus& r = app.renderer;
+  r.state = "unavailable";
+  r.unavailableStep = f.step;
+  r.unavailableResult = f.result.empty() ? f.detail : f.result;
+  r.tried = f.attempts;
+  r.unavailableReason = why;
+  if (asked) // LOBOLE_RENDERER=none: nothing failed
+    LOG_INFO("Rendering: no renderer: {}", why);
+  else
+    LOG_ERROR("Rendering: no renderer: {}", why);
+}
+} // namespace
+
+bool gpuowners::EnsureStarted(ui::AppState& app, std::string* why) {
+  namespace fs = std::filesystem;
+  ui::AppState::RendererStatus& r = app.renderer;
+  std::string scratch;
+  if (why == nullptr)
+    why = &scratch;
+  if (r.state == "ready")
+    return true;
+  if (r.state == "unavailable") {
+    *why = r.unavailableReason;
+    return false;
+  }
+  if (g_RendererChoice == startup::RendererChoice::None) {
+    startup::Failure f;
+    f.step = startup::step::kNoDevice;
+    f.detail = "LOBOLE_RENDERER=none";
+    MarkRendererUnavailable(
+        app, f,
+        "this instance renders nothing by request (LOBOLE_RENDERER=none); "
+        "unset it, or set it to software or hardware, and start again.",
+        /*asked=*/true);
+    *why = r.unavailableReason;
+    return false;
+  }
+
+  const auto t0 = std::chrono::steady_clock::now();
+  const watchdog::Label label("starting the renderer (first asked)");
+  LOG_INFO("Rendering: starting the renderer, first asked for pixels");
+  // A driver that crashes takes the process with it, and the session holds
+  // a document now: saved first, as a rebuild saves it.
+  const int autosaved = gpuowners::FlushAutosaveNow(app);
+  if (autosaved > 0)
+    LOG_INFO("Rendering: {} document(s) autosaved before the renderer starts",
+             autosaved);
+
+  gpuowners::Start start;
+  start.app = &app;
+  bool softwareFirst = false;
+  PrepareGraphicsStart(start, /*guiTests=*/false, &softwareFirst);
+  const auto attempt = [&]() -> std::optional<startup::Failure> {
+    try {
+      gpuowners::Build(start);
+      return std::nullopt;
+    } catch (const startup::StartupError& e) {
+      gpuowners::Teardown(); // what was half made, and the instance
+      return e.failure();
+    }
+  };
+  std::optional<startup::Failure> first;
+  if (softwareFirst) {
+    first.emplace();
+    first->step = startup::step::kInstance;
+    first->detail = "The last start died while it created it: a crash in the "
+                    "Vulkan loader, a layer or a driver.";
+  } else {
+    first = attempt();
+  }
+  std::optional<startup::Failure> failed = first;
+  const fs::path manifest = startup::FindSoftwareDriver(g_SoftwareDriver);
+  if (first && startup::ShouldRestartInSoftware(*first, /*restart=*/false,
+                                                g_RendererChoice, manifest)) {
+    // The software restart's environment and rungs, in this process: the
+    // loader reads its variables again at every vkCreateInstance.
+    LOG_WARN("Rendering: {}; trying software rendering ({})",
+             startup::FailureReason(*first), manifest.string());
+    startup::FallbackRecord record;
+    record.failure = *first;
+    record.manifest = manifest.string();
+    record.build = startup::BuildId();
+    record.environment = startup::LoaderEnvironment();
+    startup::SetSoftwareEnvironment(manifest);
+    g_RendererChoice = startup::RendererChoice::Software;
+    if (g_Fault.kind == startup::Fault::Kind::DeviceCreate ||
+        g_Fault.kind == startup::Fault::Kind::Swapchain ||
+        g_Fault.kind == startup::Fault::Kind::RendererInit)
+      g_Fault = {};
+    start.softwareRestart = true;
+    start.restartedFrom = record;
+    failed = attempt();
+    if (failed)
+      failed->softwareAttempt =
+          startup::FailureReason(*failed) + " (" + manifest.string() + ")";
+    if (failed) {
+      // The report leads with the first failure, as the restart's does.
+      startup::Failure f = *first;
+      f.softwareAttempt = failed->softwareAttempt;
+      f.attempts.insert(f.attempts.end(), failed->attempts.begin(),
+                        failed->attempts.end());
+      failed = f;
+    }
+  } else if (first && !manifest.empty() &&
+             startup::SoftwareCures(first->step)) {
+    LOG_INFO("Rendering: no retry on software rendering ({})",
+             g_RendererChoice != startup::RendererChoice::Automatic
+                 ? "LOBOLE_RENDERER is set"
+                 : "the software device failed through a clean loader");
+  }
+  if (failed) {
+    std::string text = "this instance could not start a renderer: " +
+                       startup::FailureReason(*failed) + ".";
+    if (!failed->softwareAttempt.empty())
+      text +=
+          " Software rendering failed too: " + failed->softwareAttempt + ".";
+    else if (manifest.empty() &&
+             g_SoftwareDriver.kind != startup::SoftwareDriverChoice::Kind::None)
+      text += " No software driver (Mesa's lavapipe) was found to try.";
+    const std::string advice =
+        startup::FallbackAdvice(*failed, startup::LoaderEnvironment());
+    if (!advice.empty())
+      text += " What to do:\n" + advice;
+    MarkRendererUnavailable(app, *failed, text);
+    *why = r.unavailableReason;
+    return false;
+  }
+  AfterGraphicsStart();
+  gpuowners::StartedDrawing(); // the build held: no driver died starting
+  RefreshCrashModules();       // the Vulkan driver is loaded now
+  // Build pointed the projection at the new renderers
+  // (ui::ForgetGpuProjection): the next look projects the whole document.
+  r.state = "ready";
+  LOG_INFO("Rendering: the renderer is up on {} in {:.0f} ms", r.device,
+           std::chrono::duration<double, std::milli>(
+               std::chrono::steady_clock::now() - t0)
+               .count());
+  return true;
 }
 
 int main(int argc, char** argv) {
@@ -1897,9 +2081,27 @@ int main(int argc, char** argv) {
   }
   // Safe mode is the WINDOW on defaults; the other modes have no layout, and
   // the GUI tests already run on defaults. Refused rather than ignored.
-  if (args.safeMode && (args.headless || args.offscreen || args.runGuiTests)) {
+  // --offscreen promised a renderer at start or exit 3; an alias would
+  // quietly stop keeping that promise, so it is refused, naming the mode
+  // that replaced it.
+  if (args.offscreen) {
+    std::cerr << "Error: --offscreen is gone: --headless renders, starting "
+                 "the renderer when first asked"
+              << std::endl;
+    return 2;
+  }
+  // LOBOLE_RENDERER=none empties the ladder, which leaves a window nothing
+  // to draw with: only --headless takes it.
+  if (g_RendererChoice == startup::RendererChoice::None && !args.headless) {
+    std::cerr << "Error: LOBOLE_RENDERER=none renders nothing, which only "
+                 "--headless can run with; the window needs a renderer "
+                 "(unset it, or set software or hardware)"
+              << std::endl;
+    return 2;
+  }
+  if (args.safeMode && (args.headless || args.runGuiTests)) {
     std::cerr << "Error: --safe-mode starts the window on defaults; it does "
-                 "not run with --headless, --offscreen or --gui-tests"
+                 "not run with --headless or --gui-tests"
               << std::endl;
     return 2;
   }
@@ -1941,13 +2143,12 @@ int main(int argc, char** argv) {
   // an earlier run left must not decide what a test sees (their marker is
   // still made, so a crashing suite leaves its report).
   const char* sessionMode = args.runGuiTests ? "gui-tests"
-                            : args.offscreen ? "offscreen"
                             : args.headless  ? "headless"
                                              : "windowed";
   struct SessionEnd {
     ~SessionEnd() { crash::EndSession(); } // a clean exit leaves no marker
   } sessionEnd;
-  const bool windowed = !args.runGuiTests && !args.headless && !args.offscreen;
+  const bool windowed = !args.runGuiTests && !args.headless;
   // The person's own window: a stop leaves a note naming its unsaved work,
   // and a start offers what a stopped one left
   // (docs/versioning/README.md#a-stop-offers-unsaved-work-back). Not a
@@ -2069,58 +2270,30 @@ int main(int argc, char** argv) {
   // overriding --hidden once left a windowed test running headless for weeks
   // (CLAUDE.md), so a flag pair that cannot both hold is an error, not a
   // ranking. Checked before either mode branch can win.
-  if (args.offscreen) {
-    if (args.headless) {
-      std::cerr << "Error: --offscreen cannot run with --headless "
-                   "(offscreen IS headless plus a renderer — pick one)"
-                << std::endl;
-      return 2;
-    }
+  // --headless: the document engine and the remote server, and a renderer
+  // only when something asks for pixels. Must branch before any windowing
+  // call — this path runs with no display server, and with no GPU at all
+  // until a pixel call (CI).
+  if (args.headless) {
     if (args.hidden) {
-      std::cerr << "Error: --offscreen cannot run with --hidden "
-                   "(offscreen has no window to hide)"
+      std::cerr << "Error: --headless cannot run with --hidden (it has no "
+                   "window to hide)"
                 << std::endl;
       return 2;
     }
     if (args.runGuiTests) {
-      std::cerr << "Error: --gui-tests cannot run with --offscreen "
-                   "(the tests drive a windowed GUI)"
+      std::cerr << "Error: --gui-tests cannot run with --headless (the tests "
+                   "drive a windowed GUI)"
                 << std::endl;
       return 2;
     }
-    if (!args.remoteRequested) {
-      std::cerr << "Error: --offscreen requires --remote <port> (there is "
-                   "nothing else to serve; --remote 0 picks one)"
-                << std::endl;
-      return 2;
-    }
-    try {
-      return RunOffscreen(args);
-    } catch (const startup::StartupError& e) {
-      EndStartup(e, /*windowed=*/false);
-    }
-  }
-
-  // Headless: document engine + remote server, no GLFW/Vulkan/ImGui at all.
-  // Must branch before any windowing call — this path runs with no display
-  // server and no GPU (CI).
-  if (args.headless) {
     if (!args.remoteRequested) {
       std::cerr << "Error: --headless requires --remote <port> (there is "
                    "nothing else to serve; --remote 0 picks one)"
                 << std::endl;
       return 2;
     }
-    if (args.runGuiTests) {
-      std::cerr << "Error: --gui-tests cannot run with --headless" << std::endl;
-      return 2;
-    }
-    // The smokes' slow-job worst case: a job they read while it runs is
-    // still there a moment later (hostile_params_smoke --self-test).
-    ui::SetTestJobLatency(args.guiTestJobLatencyMs / 1000.0);
-    return RunHeadless(args.remotePort, args.fileToLoad, args.autosaveSeconds,
-                       args.recordPath, args.remoteBindAll,
-                       args.allowLargeMesh);
+    return RunHeadless(args);
   }
 
   try {
@@ -2217,7 +2390,7 @@ static int RunWindowed(CommandLineArgs& args, int argc, char** argv) {
   if (args.hidden && OnWayland()) {
     std::cerr << "Error: --hidden cannot run on Wayland: a compositor sends "
                  "no frames to a window it never shows, so the first present "
-                 "would wait forever. Use --offscreen (a renderer with no "
+                 "would wait forever. Use --headless (a renderer with no "
                  "window), or run under X11 (unset WAYLAND_DISPLAY; Xvfb, as "
                  "tools/xvfb-exec.sh does)"
               << std::endl;
@@ -2606,12 +2779,12 @@ static int RunWindowed(CommandLineArgs& args, int argc, char** argv) {
   // one of the few GLFW calls documented thread-safe.
   remoteServer.SetWakeCallback([] { glfwPostEmptyEvent(); });
   if (args.remoteRequested) {
-    // Fail fast on a taken port, as the headless path does (HeadlessMain.cpp).
+    // Fail fast on a taken port, as the headless path does (RunHeadless).
     // This path ignored the result, so `--hidden --remote <taken>` — how every
     // preview instance and dev-watch starts — came up looking healthy and
     // served nothing, and the client just timed out with no reason given.
-    // This path always has a renderer (that is what distinguishes it from
-    // HeadlessMain), so screenshots work; whether the GUI can be DRIVEN is
+    // This path always has a renderer (a --headless instance starts its own
+    // when first asked), so screenshots work; whether the GUI can be DRIVEN is
     // the separate question SetTestEngine answers.
     if (!remoteServer.Start(static_cast<uint16_t>(args.remotePort),
                             RemoteMode::Gui, args.remoteBindAll)) {
@@ -2915,7 +3088,7 @@ static int RunWindowed(CommandLineArgs& args, int argc, char** argv) {
       if (std::string shot; remoteServer.WantsScreenshot(shot))
         remoteServer.ScreenshotDone(
             false, "the window is minimised, so nothing is drawn until it is "
-                   "restored (an --offscreen instance draws with no window)");
+                   "restored (a --headless instance draws with no window)");
       ui::PollBackgroundJobs(g_App);
       ui::AutosaveProject(g_App, autosaver, glfwGetTime());
       glfwWaitEventsTimeout(0.05);

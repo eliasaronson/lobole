@@ -2372,8 +2372,8 @@ def main():
     ap.add_argument("--video", action="store_true",
                     help="film stage 1's assembly sequence going together "
                          "to stage1_sequence.mp4 beside the card "
-                         "(export_assembly_video; needs an instance with a "
-                         "renderer, not --headless, and ffmpeg)")
+                         "(export_assembly_video; needs an instance that "
+                         "can start a renderer, and ffmpeg)")
     args = ap.parse_args()
     if args.pairs < 1:
         raise SystemExit("strandbeest: --pairs is 1 or more")
@@ -2386,11 +2386,12 @@ def main():
     d = connect(args.port)
     if args.video:
         # Refused before anything is built, not an hour in.
-        ping = d.call("ping")
-        if not ping.get("gpu"):
+        try:
+            d.call("renderer_start")
+        except Exception as e:  # noqa: BLE001 - its words are the reason
             raise SystemExit("strandbeest: --video films with the renderer, "
-                             "and this instance has none (--headless); "
-                             "start one with tools/headless-preview.sh")
+                             f"and this instance cannot start one: {e}")
+        ping = d.call("ping")
         if not ping.get("features", {}).get("ffmpeg"):
             raise SystemExit("strandbeest: --video encodes with ffmpeg, "
                              "which is not on the instance's PATH")

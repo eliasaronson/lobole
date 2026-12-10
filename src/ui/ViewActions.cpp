@@ -793,18 +793,20 @@ void StartFitWarm(AppState& state, std::vector<CADShape> missing,
 void FitCameraOnOpen(AppState& state) {
   if (!state.camera)
     return;
-  // Under --headless nothing draws (no renderer installs a capture), so no
-  // framing is ever looked at: the cheap boxes do. Bounding every body
+  // Where nothing can draw (no capture installed, or a --headless instance
+  // whose renderer cannot be had: LOBOLE_RENDERER=none, a failed bring-up),
+  // no framing is ever looked at: the cheap boxes do. Bounding every body
   // exactly held the FS car's open 4-8 s on the frame for nobody
   // (docs/assemblies/README.md#opening-a-big-assembly).
-  if (state.window == nullptr && !state.captureRaster &&
-      !state.beginFrameCapture) {
+  if (state.window == nullptr &&
+      ((!state.captureRaster && !state.beginFrameCapture) ||
+       state.renderer.state == "unavailable")) {
     glm::vec3 lo, hi;
     if (VisibleSceneBounds(state, lo, hi, /*tight=*/false))
       FitCameraToBox(state, lo, hi);
     return;
   }
-  // Windowed only: a frame there waits on the fit, while an offscreen
+  // Windowed only: a frame there waits on the fit, while a headless
   // capture or a script reads the framing the open left, which must be the
   // exact one (render_pixel_smoke, a still's framing).
   std::vector<CADShape> missing;

@@ -76,8 +76,7 @@ def main():
     strip = os.path.join(scratch, "strip.png")
     write_png(strip, 16, 4, (255, 0, 0))
 
-    app = launch_app(binary, extra_args=["--offscreen"], env=env,
-                     headless=False)
+    app = launch_app(binary, env=env, renders=True)
     try:
         d = Client(app.port, timeout=300)
         d.request("new_project", {})

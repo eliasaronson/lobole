@@ -2,7 +2,9 @@
 # SPDX-FileCopyrightText: Elias Högbom Aronsson and Loböle contributors
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-"""--offscreen: a real Vulkan renderer with no window and no display server.
+"""--headless with its renderer up: a real Vulkan renderer with no window
+and no display server. (Its start when first asked, and the lazy projection,
+are tests/lazy_renderer_smoke.py's.)
 
 The claim this suite exists to pin: an agent on a machine with only the
 installed binary — no repo, no Xvfb, no X at all — gets renders. So DISPLAY
@@ -43,7 +45,7 @@ def expect(condition, message):
 def expect_error(d, method, fragment, **params):
     try:
         d.call(method, **params)
-        raise AssertionError(f"{method} must refuse in --offscreen")
+        raise AssertionError(f"{method} must refuse in --headless")
     except RuntimeError as e:
         expect(fragment in str(e),
                f"{method} refusal names '{fragment}': {e}")
@@ -60,7 +62,7 @@ def main():
 
     phase("boots with no display")
     try:
-        app = launch_app(binary, env=env, headless="offscreen")
+        app = launch_app(binary, env=env, renders=True)
     except RuntimeError as e:
         # No ICD is an environment, not a defect. The app names the condition
         # on its own exit path; VkResult is the raw-abort fallback.
@@ -72,18 +74,20 @@ def main():
         d = Client.wait_for(app.port)
         pong = d.call("ping")
         expect(pong["ok"], "ping answers")
-        expect(pong["mode"] == "offscreen", f"ping mode is offscreen ({pong})")
+        expect(pong["mode"] == "headless", f"ping mode is headless ({pong})")
+        expect(pong["renderer"]["state"] == "ready",
+               f"renders=True started the renderer ({pong['renderer']})")
         expect(pong["ui_actions"] is False,
                f"no test engine without a window ({pong})")
         expect(pong["port"] == app.port, f"ping names its port ({pong})")
 
-        phase("instance registry announces offscreen")
+        phase("instance registry announces headless")
         entry = os.path.join(tmp, "lobole", "instances", f"{app.port}.json")
         expect(os.path.exists(entry), f"registry file exists ({entry})")
         with open(entry) as f:
             info = json.load(f)
-        expect(info.get("mode") == "offscreen",
-               f"registry mode is offscreen ({info})")
+        expect(info.get("mode") == "headless",
+               f"registry mode is headless ({info})")
 
         phase("the document engine is intact")
         r = box(d, (0, 0, 0), (20, 30, 40), "Box 1")
@@ -97,59 +101,10 @@ def main():
         r = box(d, (20, 0, 0), (20, 12, 40), "Box 2")
         expect(r.get("regen", {}).get("ok"), f"step regenerates ({r})")
 
-        phase("the projection is LAZY: edits nobody looks at cost nothing")
-        # The mode draws only when asked, so the document->renderer
-        # projection (tessellate + upload EVERY body, which on a 200-body
-        # part is seconds) must not run on the tick after an edit. Read the
-        # app's own sync log rather than a timing, which would be a flake.
-        def syncs():
-            return app.log().count("Document synced")
-
-        def feature_count():
-            return len(d.call("get_state")["features"])
-
-        before = syncs()
-        first_lazy = feature_count()
-        for i in range(5):
-            box(d, (0, 0, 60 + i * 30), (10, 10, 10), f"Lazy {i}")
-        time.sleep(0.5)  # several ticks: an eager loop would have projected
-        expect(syncs() == before,
-               f"5 edits with nothing looking projected nothing "
-               f"({syncs() - before} syncs)")
-        # ...and the deferred work still happens, once, when something looks.
-        d.request("screenshot", {"path": os.path.join(tmp, "lazy.png")})
-        expect(syncs() == before + 1,
-               f"the capture projects exactly once ({syncs() - before})")
-        # The capture is of the CURRENT document, not the last projected one:
-        # every box added above has to be in the count it drew.
-        expect(f"{5 + 2} bodies" in app.log().rsplit("Document synced", 1)[-1],
-               "the projection the capture forced is the current document")
-        # The five (each a datum plane, a sketch and an extrude), after
-        # Box 1 and Box 2; last first, so nothing is left naming a deleted one.
-        for i in reversed(range(first_lazy, feature_count())):
-            d.call("delete_feature", index=i)
-        time.sleep(0.2)
-
-        phase("a stale projection reports no render id rather than a wrong one")
-        # get_state is the hot poll and does NOT force a projection, so after
-        # an edit the volatile bodies[].mesh id would describe superseded
-        # geometry. It is omitted instead: absent is loud, wrong is silent.
-        probe_first = feature_count()
-        box(d, (0, 0, 200), (10, 10, 10), "Stale probe")
-        bodies = d.call("get_state")["bodies"]
-        expect(all("mesh" not in b for b in bodies),
-               f"no render ids while the projection is behind ({bodies})")
-        for i in reversed(range(probe_first, feature_count())):
-            d.call("delete_feature", index=i)
-        d.request("screenshot", {"path": os.path.join(tmp, "current.png")})
-        bodies = d.call("get_state")["bodies"]
-        expect(all("mesh" in b for b in bodies),
-               f"render ids are back once something has drawn ({bodies})")
-
         phase("GUI-driving refusals survive, naming the mode")
-        expect_error(d, "menu_click", "offscreen", path="Edit/Undo")
-        expect_error(d, "key_press", "offscreen", chord="Ctrl+Z")
-        expect_error(d, "viewport_drag", "offscreen")
+        expect_error(d, "menu_click", "--headless", path="Edit/Undo")
+        expect_error(d, "key_press", "--headless", chord="Ctrl+Z")
+        expect_error(d, "viewport_drag", "--headless")
 
         phase("frame_stats: per-pass GPU time, which is what this mode is for")
         # No frame loop here, so no fps and no CPU phase split — and this is
@@ -165,7 +120,7 @@ def main():
         for i in range(4):
             d.request("screenshot", {"path": os.path.join(tmp, f"fs{i}.png")})
         fs = d.request("frame_stats")
-        expect(fs["mode"] == "offscreen", f"mode named ({fs})")
+        expect(fs["mode"] == "headless", f"mode named ({fs})")
         expect("fps" not in fs and "phases_ms" not in fs,
                f"no frame numbers where there is no frame loop ({fs})")
         expect(fs["renders"] >= 4, f"one sample per capture ({fs})")
@@ -218,7 +173,7 @@ def main():
         bytes2 = open(shot2, "rb").read()
         expect(bytes1 != bytes2,
                "shadows+AO off changes the capture (options are not "
-               "silently ignored offscreen)")
+               "silently ignored without a window)")
         d.call("set_render_options", shadows=True, ssao="half")
 
         phase("select_face picks against real render meshes")
@@ -266,15 +221,26 @@ def main():
             except ImportError:
                 print("      (pillow not installed; flat-frame check skipped)")
 
-        phase("drawing tabs refuse offscreen screenshots, naming the remedy")
+        phase("drawing tabs refuse headless screenshots, naming the remedy")
         # Sheets are ImGui-drawn; the offscreen capture is scene-only, and
         # returning the empty frame cost a session five blank PNGs.
         d.call("create_drawing", name="dwg")
         try:
             d.request("screenshot", {"path": os.path.join(tmp, "dwg.png")})
-            raise AssertionError("offscreen drawing screenshot must refuse")
+            raise AssertionError("headless drawing screenshot must refuse")
         except RuntimeError as e:
             expect("export_drawing" in str(e), f"names the remedy ({e})")
+        # A still of a drawing tab names the tab, not "no geometry".
+        for mode, needle in ((None, "the active tab 'dwg' is a drawing"),
+                             ("quick", "set_active_part")):
+            params = {"path": os.path.join(tmp, "still.png")}
+            if mode:
+                params["mode"] = mode
+            try:
+                d.request("render_still", params)
+                raise AssertionError("a still of a drawing tab must refuse")
+            except RuntimeError as e:
+                expect(needle in str(e), f"render_still names {needle!r}: {e}")
         d.call("set_active_part", name="Part 1")  # back for the face phase
 
         phase("orient_to_face is ungated on the assembly tab")
@@ -286,6 +252,17 @@ def main():
         # part gate's misleading "switch to a part tab".
         d.call("select_face", element=face_name)
         d.call("add_assembly", name="Asm")
+        # An empty assembly renders nothing but the environment: refused,
+        # naming the real problem (and never as part-only). Where there is a
+        # path tracer to refuse it.
+        if rt.get("has_tlas"):
+            try:
+                d.call("render_still", path=os.path.join(tmp, "empty.png"))
+                raise AssertionError("render_still on an empty assembly "
+                                     "should error")
+            except RuntimeError as e:
+                expect("no occurrences" in str(e),
+                       f"names the real problem: {e}")
         try:
             d.call("orient_to_face")
             raise AssertionError(

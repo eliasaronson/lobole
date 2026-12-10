@@ -198,8 +198,6 @@ const char* ModeName(RemoteMode mode) {
     return "gui";
   case RemoteMode::Headless:
     return "headless";
-  case RemoteMode::Offscreen:
-    return "offscreen";
   }
   return "headless"; // unreachable; the safe answer is the capability floor
 }

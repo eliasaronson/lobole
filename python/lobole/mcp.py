@@ -12,8 +12,9 @@ Design: docs/scripting/mcp.md. Register this server with an MCP client:
 
 No port needed: running instances announce themselves and the server attaches
 (several running → it asks; pin with --port or $LOBOLE_PORT, flag wins).
-With NOTHING running it autostarts `lobole --offscreen --remote 0` — a real
-renderer, no window — and kills it on exit; disable with --no-autostart or
+With NOTHING running it autostarts `lobole --headless --remote 0` — no
+window, a real renderer started when something first asks for pixels — and
+kills it on exit; disable with --no-autostart or
 LOBOLE_AUTOSTART=0. Requires the official MCP Python SDK (`mcp` on PyPI,
 `python3Packages.mcp` on nixpkgs).
 """
@@ -824,8 +825,10 @@ representation is "facets"); a DXF or SVG goes into a sketch with rpc('import_sk
 `selection_items`) BEFORE acting — that is what the user means. When it is
 empty, say so and ask; never guess which face or feature was meant.
 
-No display session of your own? Start `lobole --offscreen --remote 0` —
-a real renderer with no window or display server: screenshot, render_still,
+No display session of your own? Start `lobole --headless --remote 0` — no
+window or display server, and a real renderer started the first time
+something asks for pixels (a GPU, else Mesa's lavapipe; refused as
+no_renderer where neither is installed): screenshot, render_still,
 set_render_options, rpc('render_sheet') and rpc('select_face') all work (the
 GUI-driving RPCs, rpc('menu_click'), rpc('key_press') and the rest, do not —
 they need a window, e.g. `tools/headless-preview.sh --gui <scratch-port>`
@@ -1205,7 +1208,7 @@ def _start_hint():
 
 # The instance this server spawned, if any. Autostart triggers ONLY when
 # discovery finds nothing running (a pinned port never autostarts), spawns
-# --offscreen (no window to shadow the user's document, and renders — the two
+# --headless (no window to shadow the user's document, and renders — the two
 # objections the old autostart rejection rested on), and the child dies with
 # this process. Off switch: --no-autostart / LOBOLE_AUTOSTART=0.
 _autostarted = None
@@ -1255,7 +1258,7 @@ def _stop_autostarted():
 
 
 def _autostart():
-    """Spawn `--offscreen --remote 0`; return its announced port, or None
+    """Spawn `--headless --remote 0`; return its announced port, or None
     when no Loböle is installed here (the caller then refuses, naming what
     was probed). A spawn that dies or never announces raises with the app's
     own words — an agent must see WHY, not a generic timeout."""
@@ -1306,7 +1309,7 @@ def _autostart():
         env["LOBOLE_EXIT_WITH_PARENT"] = str(os.getpid())
     log_path = os.path.join(scratch, "app.log")
     with open(log_path, "w") as log:
-        proc = subprocess.Popen(argv + ["--offscreen", "--remote", "0"],
+        proc = subprocess.Popen(argv + ["--headless", "--remote", "0"],
                                 stdout=log, stderr=subprocess.STDOUT, env=env)
     _autostarted = proc
     atexit.register(_stop_autostarted)
@@ -1317,7 +1320,7 @@ def _autostart():
         for info in _running_instances():
             if _descends_from(int(info.get("pid", 0)), proc.pid):
                 print(f"lobole-mcp: autostarted `{' '.join(argv)} "
-                      f"--offscreen` on port {info['port']} (it dies with "
+                      f"--headless` on port {info['port']} (it dies with "
                       "this server; disable with --no-autostart)",
                       file=sys.stderr)
                 return int(info["port"])
@@ -1329,7 +1332,7 @@ def _autostart():
         said = ""
     _stop_autostarted()
     raise RuntimeError(
-        f"autostart failed: `{' '.join(argv)} --offscreen --remote 0` "
+        f"autostart failed: `{' '.join(argv)} --headless --remote 0` "
         + (f"exited {proc.poll()}" if proc.poll() is not None
            else "never announced a port")
         + (". It said:\n" + said if said else ""))
@@ -1365,8 +1368,8 @@ def _resolve_port():
                 f"{DEFAULT_PORT}`.")
         raise RuntimeError(
             f"No running Loböle found (autostart is off). Start one with:  "
-            f"{cmd} --remote {DEFAULT_PORT}   (add --offscreen for no window "
-            "with renders, or --headless for the document engine alone). If "
+            f"{cmd} --remote {DEFAULT_PORT}   (add --headless for no window: "
+            "it renders when asked). If "
             "it is already running, it is on a build older than instance "
             "discovery: pass --port/LOBOLE_PORT.")
     listed = ", ".join(
@@ -2359,7 +2362,9 @@ _reference("history_restore", "Put the WHOLE project back to a version (hash, ta
 @mcp.tool(description="Capture the viewport as a PNG and return the image — "
           "look at it. Optional view (front|back|left|right|top|bottom|iso) "
           "orients + fits first; iso for shape checks, axis views for "
-          "dimensional ones. Optional path also keeps the file on disk.")
+          "dimensional ones. Optional path also keeps the file on disk. A "
+          "--headless instance starts its renderer for the first one; "
+          "refused as no_renderer where no renderer can be had.")
 def screenshot(view: str = "", path: str = "",
                fit: bool | None = None) -> Image:
     out = path or os.path.join(tempfile.gettempdir(), "lobole_mcp_shot.png")
@@ -2399,8 +2404,8 @@ _reference("set_settings", "Change user preferences, e.g. "
           "read). shadows: key-light shadow map on/off. ssao: 'off'|'half'|"
           "'full' — ambient occlusion off, half-res (default) or full-res. "
           "shadow_map: 1024|2048 texels. Useful for A/B-ing renders via "
-          "screenshot. Needs a rendering instance — gui or --offscreen; "
-          "errors under --headless.")
+          "screenshot. Starts a --headless instance's renderer; refused as "
+          "no_renderer where none can be had.")
 def set_render_options(shadows: bool | None = None, ssao: str | None = None,
                        shadow_map: int | None = None) -> dict:
     return _call("set_render_options", **_given(

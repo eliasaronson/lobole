@@ -37,7 +37,7 @@ Includes are relative to `src/` (`#include "core/Document.h"`).
 | `src/render/` | the Vulkan renderers, `VulkanCommon` (the shared buffer/memory/shader helpers), camera, screenshot, IBL |
 | `src/ui/` | `AppState` and the actions layer, one file per subject (below), plus the panels |
 | `src/remote/` | the JSON-RPC server: one `Remote<Domain>.cpp` per domain plus the dispatcher (below) |
-| `src/app/` | entry points: `main.cpp` (window, frame loop, captures), `GpuOwners.cpp` (the Vulkan device and every renderer, as one table of owners, and its rebuild in place), `HeadlessMain.cpp`, `CrashHandler.cpp`, and the ImGui Test Engine GUI suite under `app/guitests/`, one file per domain |
+| `src/app/` | entry points: `main.cpp` (window, frame loop, the `--headless` loop and its renderer's start when first asked, captures), `GpuOwners.cpp` (the Vulkan device and every renderer, as one table of owners, and its rebuild in place), `CrashHandler.cpp`, and the ImGui Test Engine GUI suite under `app/guitests/`, one file per domain |
 | `src/femgpu/` | the Vulkan-compute topology solver |
 | `src/shaders/` | GLSL, compiled to SPIR-V at build time |
 
@@ -68,7 +68,7 @@ stays GPU-free.
 |---|---|---|
 | `designer_core` | `core/`, `cad/`, `common/`, `remote/InstanceRegistry.cpp` | the unit-testable target; carries OpenCASCADE, PlaneGCS, Eigen/Spectra, Netgen (via `fem_mesher`), and the vendored static Clipper2 and manifold (mesh booleans and the level set; `core/mesh/MeshBoolean.cpp` and `core/mesh/Field.cpp` are its callers), and `src/thirdparty`'s miniply and cgltf (the PLY and glTF readers, `core/mesh/ScanReaders.cpp`) |
 | `designer_app` | `ui/`, `render/`, `remote/`, the GUI suite, ImGui | everything the app is except its entry points, so `designer_tests` can link the actions layer |
-| `designer` | `main.cpp`, `GpuOwners.cpp`, `HeadlessMain.cpp`, `CrashHandler.cpp` | links `designer_app`, `designer_core` and (when built) `fem_gpu` |
+| `designer` | `main.cpp`, `GpuOwners.cpp`, `CrashHandler.cpp` | links `designer_app`, `designer_core` and (when built) `fem_gpu` |
 | `fem_gpu` | `src/femgpu/` | Vulkan compute; `LOBOLE_ENABLE_FEM_GPU` |
 | `designer_tests`, `femgpu_tests` | Catch2 | see [Tests](#tests) |
 
@@ -344,7 +344,8 @@ includers. Helpers shared between the action files live in
 `AppActionsInternal.h`, which only they include.
 
 **No renderer seam.** Every renderer pointer in `AppState` is null-checked,
-because `--headless` runs the whole app without renderers. A test constructs
+because `--headless` runs the whole app without renderers until something
+asks it for pixels. A test constructs
 an `AppState`, leaves the pointers null, and the sync paths no-op exactly as
 they do headless. The one thing a test must not do is call an ImGui function:
 `designer_tests` links ImGui through `designer_app`, so a call without a
@@ -360,8 +361,8 @@ calling `ImGui::IsAnyItemActive()`.
 topology optimization, git sync, CAM toolpath passes, verification and the
 playback's starting stock, motion studies, the offline render) has a worker and a `Poll…` that applies its result on the
 main thread. `ui::PollBackgroundJobs` (`ui/BackgroundJobs.h`) is called once
-per iteration by each of the three loops — windowed, `--offscreen` and
-`--headless` — and never from a panel, so whether an operation can finish
+per iteration by each of the two loops — windowed and `--headless` — and
+never from a panel, so whether an operation can finish
 does not depend on which panel is drawn (`test_conventions.cpp` gates it).
 RPC handlers keep their own poll so they answer from a finished result.
 
@@ -553,10 +554,14 @@ by the same name drift apart without any test noticing:
 ## App modes
 
 - **Windowed** (`designer`): the GUI.
-- **`--offscreen`**: the real renderer with no window and no display server;
-  it has no panels, so the viewport is the whole framebuffer.
-- **`--headless`** (`HeadlessMain.cpp`): no renderer at all; non-visual RPC
-  work.
+- **`--headless`** (`RunHeadless`, `main.cpp`): no window and no display
+  server. It starts with no Vulkan at all and brings the real renderer up
+  the first time something asks for pixels
+  ([rendering](rendering/README.md#starting-the-renderer-when-first-asked));
+  it has no panels, so the viewport is the whole framebuffer. Where no
+  renderer can be had (a container with no device, `LOBOLE_RENDERER=none`)
+  a pixel call is refused as `no_renderer` and everything else answers.
+  `--offscreen`, which built the renderer at start, is refused (exit 2).
 - `--remote <port>` serves JSON-RPC (`--remote 0` binds a kernel-chosen
   port); every instance announces itself in
   `~/.local/state/lobole/instances/<port>.json`. `ping` reports the port,
@@ -574,7 +579,7 @@ handler deletes the session marker first: a stop is not a crash -- or, for
 a visible window, renames it to a stop note, so the next start can offer the
 never-saved work: [a stop offers unsaved work
 back](versioning/README.md#a-stop-offers-unsaved-work-back)).
-`--headless` and `--offscreen` stop cleanly, and within a bound
+`--headless` stops cleanly, and within a bound
 (`src/app/StopSignal.{h,cpp}`). The handler sets a flag the loop reads once an
 iteration; on its own that never ended a main thread inside one long call
 (an `add_feature` that builds a 100k-face mesh, a boolean in an RPC), and
@@ -722,8 +727,8 @@ second's.
   windowed start to offer that session's unsaved work
   ([versioning](versioning/README.md#a-stop-offers-unsaved-work-back)). On
   Windows a console control handler does the same for
-  Ctrl+C, Ctrl+Break, the console closing, logoff and shutdown: headless and
-  offscreen are asked to stop (their `SIGINT` handler) and end the session
+  Ctrl+C, Ctrl+Break, the console closing, logoff and shutdown: headless is
+  asked to stop (their `SIGINT` handler) and end the session
   the ordinary way, and the windowed app deletes (or renames) the marker and
   ends.
   `TerminateProcess` cannot be caught, so there a session that ended without
@@ -798,7 +803,7 @@ second's.
   ([rendering](rendering/README.md#a-lost-device)).
 - **A stall** — the main thread not coming round its loop — is reported by
   the frame watchdog (`src/common/Watchdog.{h,cpp}`). Each loop (windowed,
-  `--offscreen`, `--headless`) beats it once per iteration; a monitor thread
+  `--headless`) beats it once per iteration; a monitor thread
   that sees no beat for 3 s logs `main thread stalled 3.0 s (in <label>)`,
   the main thread's stack, and later `main thread resumed after N s`, once
   per stall. The label says what was running when that is known: the RPC
@@ -820,7 +825,7 @@ second's.
   remote is silent meanwhile — and the label is what names it, where the
   stack alone said `wl_display_dispatch_queue`. A window that is never
   shown would wait forever, so `--hidden` is refused on Wayland at start-up
-  (exit 2), naming `--offscreen` and X11. A window MINIMISED on X11 or
+  (exit 2), naming `--headless` and X11. A window MINIMISED on X11 or
   Windows, which GLFW reports, draws nothing but still serves: requests,
   background jobs and the autosave run on each iteration, and a
   `screenshot` is refused saying the window is minimised. That branch used
@@ -852,9 +857,12 @@ second's.
 
 ### When the renderer cannot start
 
-A start that cannot get a window and a renderer says why, in words, where
-a desktop launch — which has no terminal — can read it, and exits; it does
-not abort:
+A windowed start that cannot get a window and a renderer says why, in
+words, where a desktop launch — which has no terminal — can read it, and
+exits; it does not abort. (A `--headless` instance does not exit: the same
+`StartupError` from its bring-up becomes a `no_renderer` refusal of the
+call that asked, remembered for the session,
+[rendering](rendering/README.md#starting-the-renderer-when-first-asked).)
 
 - **A startup failure is a value.** Every startup Vulkan call goes through
   `CheckStartup(step, VkResult)` (`src/app/GpuOwners.cpp`), which throws a
@@ -877,7 +885,7 @@ not abort:
   the driver and the Vulkan loader by distribution (`libvulkan1` +
   `mesa-vulkan-drivers`, `vulkan-loader`, `vulkan-icd-loader`), 3D
   acceleration in a VM, `LOBOLE_RENDERER=software`, `--safe-mode`, and
-  `--offscreen` / `--headless` for the scripting surface without a window,
+  `--headless` for the scripting surface without a window,
   with a link to
   [packaging's troubleshooting](packaging/README.md#when-it-will-not-start).
 - **The user sees it.** A windowed start whose stderr is not a terminal
@@ -890,7 +898,8 @@ not abort:
   every native box (this one and the lost device's): `tests/smoke_app.py`,
   `tools/xvfb-exec.sh`, `tools/gui-tests-xvfb.sh`,
   `tools/headless-preview.sh` and the CI workflows set it, and
-  `--gui-tests` sets it for itself. `--offscreen` never shows one.
+  `--gui-tests` sets it for itself. `--headless` never shows one: its
+  renderer's failure is a `no_renderer` refusal, not an exit.
 - **The next start says it once.** A windowed start finding
   `last-startup-failure.txt` newer than `last-good-start` shows it in a
   modal ("Loböle could not start last time"); `crash_reports` answers it as

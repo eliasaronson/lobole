@@ -21,7 +21,7 @@
     "drawing bird cam: .*check_drawing clean",
     "woodcutter: every check passed"
   ],
-  "instance": "headless",
+  "renders": false,
   "budget_s": 600,
   "readme": {
     "runs": "`woodcutter/build.py --no-render` on the seeded P1S profile: the base radii searched against CamProfile's pressure angle, every part checked as it prints, the pegged box, bushings and crank, the mechanism with both contact followers and their lever loops, the assembly sequence, the crank turn and the chop (mesh, every press relieved), `check_followers` over both, every requirement, the negative controls (a short dwell, a small base, two guides off the cam), the FEM of the loaded parts, held where pressed and each settling as it states, and their statics (a child's lean breaking the handle's pin first), and the print plate's `check_print`, the bill of materials, and the drawings (the assembly with an exploded view and balloons, a sheet per cam), each `check_drawing` clean",

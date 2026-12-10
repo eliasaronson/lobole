@@ -1489,7 +1489,7 @@ measure step of execute → measure → render needs no extra call.
 iso/front/right/top) into one PNG with a numeric footer — bbox, volume, mass,
 and on an assembly the `contact_report` summary — so the numbers sit in the
 same image as the pixels. `focus` frames one occurrence in every view. It
-needs a renderer (GUI or `--offscreen`).
+needs a renderer: a `--headless` instance starts one for it.
 
 ## Comparing against a reference
 

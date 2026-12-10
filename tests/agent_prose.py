@@ -44,6 +44,8 @@ VOCABULARY: dict[str, dict[str, str]] = {
                             "(add_requirement)",
         "buckling_factor": "a study_result requirement's quantity "
                            "(add_requirement)",
+        "no_renderer": "a refusal's diagnostic code "
+                       "(docs/scripting/rpc.md#structured-errors)",
     },
     "FEATURE_FORMATS": {
         "corrected_frenet": "a Sweep's default frame (src/core/features)",

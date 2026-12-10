@@ -66,8 +66,8 @@ TEST_CASE("An instance announces itself and withdraws", "[remote][registry]") {
   REQUIRE(live.size() == 1);
   CHECK(live[0].port == 8901);
   CHECK(live[0].pid == static_cast<int>(::getpid()));
-  // gui / headless / offscreen is the capability split a caller acts on:
-  // whether renders exist, and whether there is a GUI to drive.
+  // gui / headless is the capability split a caller acts on: whether there
+  // is a GUI to drive.
   CHECK(live[0].mode == "gui");
 
   remote::WithdrawInstance(8901);
@@ -81,6 +81,9 @@ TEST_CASE("Two instances are both discoverable", "[remote][registry]") {
   REQUIRE(remote::AnnounceInstance(8903, "offscreen"));
   auto live = remote::LiveInstances();
   REQUIRE(live.size() == 2);
+  // An older build's offscreen instance reads as what it is now: headless.
+  for (const auto& i : live)
+    CHECK(i.mode == (i.port == 8903 ? "headless" : "gui"));
   // Ambiguity has to reach the client — attaching to the wrong window would
   // answer questions about a document the user is not looking at.
   CHECK(((live[0].port == 8902 && live[1].port == 8903) ||

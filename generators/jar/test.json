@@ -12,7 +12,7 @@
     "control, a notched skirt: open at .* fails, as it must",
     "jar: done"
   ],
-  "instance": "headless",
+  "renders": false,
   "budget_s": 400,
   "readme": {
     "runs": "`jar/build.py --no-render`: the three parts with modelled threads, the thread's phase found by interference, the squeeze measured twice, both seals as requirements, the lid and gasket screwed on as an `assembly_sequence` requirement, the unscrewing study, the four negative controls and the STLs",

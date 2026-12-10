@@ -67,7 +67,7 @@ def launch(binary, tmp):
     env["XDG_STATE_HOME"] = tmp
     env["XDG_CONFIG_HOME"] = os.path.join(tmp, "config")
     return launch_app(binary, extra_args=["--autosave", "0"], env=env,
-                      headless="offscreen")
+                      renders=True)
 
 
 def build(d, path):

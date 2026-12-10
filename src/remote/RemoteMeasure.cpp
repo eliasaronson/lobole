@@ -2690,13 +2690,13 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
                c->missing, c->extra);
       ui::SetGeometryDelta(state, missingShape, extraShape, buf);
       // Say whether it will actually be SEEN: a --headless instance has no
-      // renderer, and "materialized: true" over an invisible overlay is the
-      // kind of half-truth that costs an agent a debugging round.
+      // renderer until something asks for pixels (and this call does not),
+      // and "materialized: true" over an invisible overlay is the kind of
+      // half-truth that costs an agent a debugging round.
       out["materialized"] = static_cast<bool>(state.meshRenderer);
       if (!state.meshRenderer)
-        out["note"] = "delta recorded, but this instance has no renderer to "
-                      "draw it on — run under tools/headless-preview.sh to "
-                      "screenshot it";
+        out["note"] = "delta recorded, but this instance has no renderer up "
+                      "to draw it on — a screenshot starts one and draws it";
     }
     return out;
   }

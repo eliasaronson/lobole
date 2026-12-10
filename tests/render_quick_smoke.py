@@ -234,8 +234,7 @@ def main():
     env["XDG_STATE_HOME"] = os.path.join(scratch, "state")
     env["XDG_CONFIG_HOME"] = os.path.join(scratch, "config")
 
-    app = launch_app(binary, extra_args=["--offscreen"], env=env,
-                     headless=False)
+    app = launch_app(binary, env=env, renders=True)
     try:
         d = Client(app.port, timeout=300)
         d.request("new_project", {})

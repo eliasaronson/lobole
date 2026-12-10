@@ -9,7 +9,7 @@
     "(?m)^done$"
   ],
   "own_log": "{out}/pantilt/run_all.log",
-  "instance": "offscreen",
+  "renders": true,
   "env": {
     "PANTILT_SAMPLES": "6"
   },

@@ -2933,7 +2933,7 @@ struct AppState {
   int remotePort = 0;
   std::function<int()> ensureRemotePort;
   // Render the scene N times back to back, measuring each, and report how
-  // many ran. Installed by main.cpp in --offscreen ONLY, where there is no
+  // many ran. Installed by main.cpp in --headless ONLY, where there is no
   // swapchain to wait on and no window to be covered — the one place a PASS
   // can be timed for what it shades. Null elsewhere, and frame_stats says so
   // rather than pretending
@@ -2949,8 +2949,8 @@ struct AppState {
   // QUICK render (docs/rendering/still-render.md#quick-mode): the scene as the
   // viewport rasterizes it — materials, lights, shadow map, SSAO, outlines —
   // captured k x the requested size, without the overlays drawn on top of
-  // the model. Installed by main.cpp in the windowed and --offscreen loops
-  // (only they own the renderers); null under --headless. Synchronous, main
+  // the model. Installed by main.cpp in the windowed and --headless loops
+  // (the headless one starts the renderer first). Synchronous, main
   // thread, a few hundred ms; averaging the frame down and writing the PNG is
   // DownsampleToPng's, which the Render dialog runs on a worker
   // (docs/rendering/still-render.md#the-dialog). `supersample` is lowered, and
@@ -2971,7 +2971,7 @@ struct AppState {
   // (FrameCapture above): every renderer and setting the viewport draws the
   // model with — MSAA, shadow map, SSAO, outlines at their widths — and none
   // of the overlays (sketches, datums, gizmos, handles, selection, panels).
-  // Installed next to captureRaster; null under --headless.
+  // Installed next to captureRaster.
   std::function<std::unique_ptr<FrameCapture>(uint32_t width, uint32_t height,
                                               std::string* error)>
       beginFrameCapture;
@@ -2982,6 +2982,12 @@ struct AppState {
   std::function<bool(std::vector<uint8_t>* rgb, uint32_t* width,
                      uint32_t* height)>
       captureViewport;
+  // Bring the renderer up if it is not (gpuowners::EnsureStarted): true when
+  // there is one, else false with the reason a refusal says. Installed by
+  // the --headless loop, which starts with no Vulkan at all; null in the
+  // window, whose renderer was built before the first request. Main thread
+  // only (docs/rendering/README.md#starting-the-renderer-when-first-asked).
+  std::function<bool(std::string* why)> startRenderer;
 
   // Frame-time accounting
   // (docs/rendering/frame-pacing.md#the-frame-time-instrument). Always measured
@@ -3022,7 +3028,7 @@ struct AppState {
   // belongs in the instrument because it is INVISIBLE otherwise and it decides
   // the frame rate: two images with FIFO quantises every overrun to a whole
   // refresh period (docs/rendering/frame-pacing.md#swapchain-and-present). 0 =
-  // no swapchain (headless, offscreen), which frame_stats reports rather than
+  // no swapchain (headless), which frame_stats reports rather than
   // guessing.
   uint32_t swapchainImages = 0;
   std::string presentMode; // "fifo" | "mailbox" | "immediate" | ...
@@ -3320,7 +3326,21 @@ struct AppState {
   // app/GpuOwners.cpp after every build; ping
   // reports it as `renderer`, Help > About and the menu bar's notices show it.
   struct RendererStatus {
-    std::string device; // == gpuName; empty under --headless
+    // Whether there is a renderer at all (ping's renderer.state, with `lost`
+    // beside it): "ready" (the window, and a --headless instance once
+    // something asked for pixels), "not_started" (a --headless instance
+    // nobody has asked yet: no Vulkan instance, no driver loaded) or
+    // "unavailable" (it was asked and no rung held, or LOBOLE_RENDERER=none;
+    // every pixel call is refused as no_renderer from here without trying
+    // again until set_settings {gpu_device} or {gpu_retry} clears it).
+    // gpuowners::EnsureStarted moves it (docs/rendering/README.md
+    // #starting-the-renderer-when-first-asked).
+    std::string state = "ready";
+    // Why it is unavailable: the step that failed, its result, the rungs
+    // tried, and the whole sentence a refusal says.
+    std::string unavailableStep, unavailableResult, unavailableReason;
+    std::vector<std::string> tried;
+    std::string device; // == gpuName; empty until the renderer is up
     // "discrete", "integrated", "virtual", "software" (a CPU device:
     // lavapipe, llvmpipe) or "other".
     std::string type;

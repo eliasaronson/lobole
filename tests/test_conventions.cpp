@@ -976,6 +976,113 @@ TEST_CASE("a device rebuild has exactly the two triggers", "[convention]") {
             .empty());
 }
 
+TEST_CASE("only EnsureStarted builds the renderer outside the window",
+          "[convention]") {
+  // --headless starts with no Vulkan and brings the renderer up the first
+  // time something asks for pixels, through gpuowners::EnsureStarted alone
+  // (docs/rendering/README.md#starting-the-renderer-when-first-asked): the
+  // autosave before a driver loads, the attempt file, the in-process retry
+  // and the remembered failure are all there. A second Build call would skip
+  // them -- a driver crash with an unsaved document, an execv that drops it.
+  std::vector<std::string> calls;
+  const std::regex build(R"(\bgpuowners::Build\s*\()");
+  for (const char* dir : {"src/app", "src/ui", "src/remote"})
+    for (const std::string ext : {".cpp", ".h"})
+      for (const SourceFile& f : SourcesUnder(dir, ext)) {
+        const std::string text = CodeOnly(f.text);
+        for (std::sregex_iterator it(text.begin(), text.end(), build), end;
+             it != end; ++it) {
+          const size_t at = static_cast<size_t>(it->position());
+          // The function the call sits in: the last definition above it.
+          const std::regex def(
+              R"(\n(?:static )?(?:int|bool|void) ([A-Za-z_:]+)\()");
+          std::string in;
+          const std::string before = text.substr(0, at);
+          for (std::sregex_iterator d(before.begin(), before.end(), def), e;
+               d != e; ++d)
+            in = (*d)[1];
+          calls.push_back(Relative(f.path) + ": " + in);
+        }
+      }
+  std::sort(calls.begin(), calls.end());
+  CHECK(calls ==
+        std::vector<std::string>{"src/app/main.cpp: RunWindowed",
+                                 "src/app/main.cpp: gpuowners::EnsureStarted"});
+}
+
+TEST_CASE("no source says --offscreen outside its refusal", "[convention]") {
+  // --offscreen promised a renderer at start or exit 3; --headless renders,
+  // starting the renderer when first asked, and --offscreen is refused at
+  // exit 2. A mention anywhere else is a launcher, a text or a comment
+  // still describing the mode that went.
+  for (const char* dir : {"src", "python", "tools", "generators"})
+    for (const std::string ext : {".cpp", ".h", ".py", ".sh", ".json"}) {
+      const fs::path root = fs::path(TestSourceDir()) / dir;
+      for (const auto& e : fs::recursive_directory_iterator(root)) {
+        if (!e.is_regular_file() || e.path().extension() != ext ||
+            e.path().string().find("thirdparty") != std::string::npos)
+          continue;
+        std::ifstream in(e.path());
+        std::stringstream ss;
+        ss << in.rdbuf();
+        const std::string text = ss.str();
+        size_t n = 0;
+        for (size_t at = text.find("--offscreen"); at != std::string::npos;
+             at = text.find("--offscreen", at + 1))
+          n++;
+        const std::string rel = Relative(e.path());
+        // main.cpp: the parser's flag, and the refusal (its comment and
+        // its text).
+        const size_t allowed = rel == "src/app/main.cpp" ? 3 : 0;
+        if (n != allowed)
+          FAIL_CHECK(rel << " says --offscreen " << n << " time(s) (allowed "
+                         << allowed << "): --headless is the mode now");
+      }
+    }
+}
+
+TEST_CASE("a smoke that renders holds the gpu and skips without one",
+          "[convention]") {
+  // smoke_app.launch(..., renders=True) asks renderer_start, and raises
+  // NoRendererError (skip 77) where no device can be had: its ctest needs
+  // SKIP_RETURN_CODE 77, or a container with no ICD fails it, and
+  // RESOURCE_LOCK gpu, or two of them contend for one device.
+  std::ifstream cm(fs::path(TestSourceDir()) / "tests" / "CMakeLists.txt");
+  std::stringstream ss;
+  ss << cm.rdbuf();
+  const std::string cmake = ss.str();
+  size_t checked = 0;
+  for (const SourceFile& f : SourcesUnder("tests", ".py")) {
+    if (f.text.find("renders=True") == std::string::npos)
+      continue;
+    const std::string file = f.path.filename().string();
+    const std::regex addTest(
+        "add_test\\(NAME ([A-Za-z0-9_]+)[^)]*?" +
+        std::regex_replace(file, std::regex("\\."), "\\.") + "[^)]*\\)");
+    for (std::sregex_iterator it(cmake.begin(), cmake.end(), addTest), end;
+         it != end; ++it) {
+      const std::string name = (*it)[1];
+      const std::regex props("set_tests_properties\\(" + name +
+                             "\\s+PROPERTIES([^)]*)\\)");
+      std::smatch m;
+      if (!std::regex_search(cmake, m, props)) {
+        FAIL_CHECK(name << " (" << file
+                        << ") renders and has no set_tests_properties");
+        continue;
+      }
+      const std::string p = m[1];
+      checked++;
+      if (p.find("RESOURCE_LOCK gpu") == std::string::npos)
+        FAIL_CHECK(name << " (" << file
+                        << ") renders without RESOURCE_LOCK gpu");
+      if (p.find("SKIP_RETURN_CODE 77") == std::string::npos)
+        FAIL_CHECK(name << " (" << file
+                        << ") renders without SKIP_RETURN_CODE 77");
+    }
+  }
+  CHECK(checked > 0);
+}
+
 TEST_CASE("every id a renderer holds is in AppState::GpuProjection",
           "[convention]") {
   // A rebuilt device makes new renderers that hold none of what the old
@@ -1061,8 +1168,7 @@ TEST_CASE("conventions: this binary is not older than the source",
       // rebuilds, and the check would pass anyway — so excluding it
       // unconditionally costs no coverage.
       const std::string rel = Relative(e.path());
-      if (rel == "src/app/main.cpp" || rel == "src/app/HeadlessMain.cpp" ||
-          rel == "src/app/CrashHandler.cpp" ||
+      if (rel == "src/app/main.cpp" || rel == "src/app/CrashHandler.cpp" ||
           rel == "src/common/SanitizerDefaults.cpp")
         continue;
       const auto at = fs::last_write_time(e.path());

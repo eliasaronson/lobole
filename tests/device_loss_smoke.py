@@ -11,7 +11,7 @@ not enough: a SECOND `debug_fault {kind: "device_lost"}` within 60 s of the
 rebuild (a device that dies again on its first frames), and a rebuild that
 fails (LOBOLE_FAULT=rebuild fails its device creation on every rung). In the
 windowed app (--hidden, on the display tools/xvfb-exec.sh gives) and in
---offscreen, each in its own scratch XDG_STATE_HOME (the autosave and the
+--headless, each in its own scratch XDG_STATE_HOME (the autosave and the
 report are the point) with LOBOLE_NO_DIALOG=1 so the Restart / Quit box is
 not shown:
 
@@ -78,7 +78,8 @@ def one(binary, mode, how):
     if mode == "windowed":
         extra.append("--hidden")
     with launch(binary, extra_args=extra, env=env,
-                headless=False if mode == "windowed" else "offscreen") as app:
+                headless=mode != "windowed",
+                renders=mode != "windowed") as app:
         d = app.client
         state = os.path.join(app.tmp, "state", "lobole")
         d.call("add_feature", feature={
@@ -203,10 +204,29 @@ def restart(binary):
         d.close()
 
 
+def nothing_to_lose(binary):
+    """debug_fault device_lost before anything rendered: a --headless
+    instance has no device yet, so the fault is refused, naming why, and
+    no renderer is started for it."""
+    env = dict(os.environ, LOBOLE_ALLOW_DEBUG_CRASH="1", LOBOLE_RENDERER="")
+    env.pop("XDG_STATE_HOME", None)
+    env.pop("XDG_CONFIG_HOME", None)
+    with launch(binary, extra_args=["--autosave", "0"], env=env) as app:
+        try:
+            app.client.call("debug_fault", kind="device_lost")
+            expect(False, "debug_fault device_lost before a render refuses")
+        except RuntimeError as e:
+            expect("nothing to lose" in str(e),
+                   f"a loss before any render is refused ({e})")
+        expect(app.client.call("ping")["renderer"]["state"] == "not_started",
+               "and it started no renderer")
+
+
 def main():
     binary = sys.argv[1]
-    one(binary, "offscreen", "twice")
-    one(binary, "offscreen", "fault")
+    nothing_to_lose(binary)
+    one(binary, "headless", "twice")
+    one(binary, "headless", "fault")
     if os.environ.get("DISPLAY"):
         one(binary, "windowed", "twice")
         one(binary, "windowed", "fault")

@@ -1156,8 +1156,10 @@ std::string PathTracerRefusal(const AppState& state) {
   if (state.rayTracer && state.rayTracer->IsInitialized())
     return {};
   if (state.renderer.device.empty() && state.gpuName.empty())
-    return "ray tracing is not available: this instance has no renderer "
-           "(--headless)";
+    return "ray tracing is not available: this instance has no renderer" +
+           (state.renderer.unavailableReason.empty()
+                ? std::string()
+                : " (" + state.renderer.unavailableReason + ")");
   const std::string device =
       state.renderer.device.empty() ? state.gpuName : state.renderer.device;
   if (state.safeMode.active)

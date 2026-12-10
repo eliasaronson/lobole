@@ -180,8 +180,7 @@ def scratch_env(root):
 def main():
     binary = sys.argv[1]
     root = tempfile.mkdtemp(prefix="designer_asm_video_")
-    app = launch_app(binary, extra_args=["--offscreen"],
-                     env=scratch_env(root), headless=False)
+    app = launch_app(binary, env=scratch_env(root), renders=True)
     try:
         d = connect(app.port)
         d.call("new_project")

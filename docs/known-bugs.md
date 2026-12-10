@@ -323,7 +323,7 @@ strip cannot give to a sphere of R262.
 
 - **Symptom:** on the macOS CI runner ("Apple Paravirtual device", through
   MoltenVK) `frame_stats` reports `gpu.supported: true` with samples taken
-  and every pass at 0.0 ms. `offscreen_smoke` and the GUI test
+  and every pass at 0.0 ms. `offscreen_smoke` (a `--headless` instance rendering) and the GUI test
   `frametime/frame_stats_measure_hud_stays_hidden` fail there on exactly
   that; both steps are `continue-on-error` in ci.yml. Everything else that
   touches the device passes: the femgpu suite, the light rig, the device

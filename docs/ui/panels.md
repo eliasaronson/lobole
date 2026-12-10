@@ -488,7 +488,7 @@ explicit vector), and its magnitude starts at the part's own weight. A body
 still on the default material (which has no stiffness data, deliberately) is
 flagged in the study's and the subject's settings before Run, with the
 material combo in place (`###material_<body creator id>`). A load's row
-shows its value, a force's direction on hover. The `--offscreen` instance builds no overlays, so a study's
+shows its value, a force's direction on hover. A `--headless` instance builds no overlays, so a study's
 picture needs a windowed instance.
 
 The window's reports are lists whose rows frame their place: the **Mesh

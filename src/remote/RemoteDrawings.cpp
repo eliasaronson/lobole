@@ -197,7 +197,7 @@ static constexpr MethodDoc DrawingMethods[] = {
      "(docs/drawings/README.md#saved-projections): a view whose inputs "
      "hash as they did is installed with no HLR, and one only moved on the "
      "sheet is assembled again; only the rest project."
-     " On a windowed or --offscreen instance the call waits for its projection "
+     " The call waits for its projection "
      "without holding the frame: it projects on a `drawing` job "
      "(background_jobs) and the answer comes when the views land; "
      "cancel_background_job {kind: \"drawing\"} refuses it."
@@ -262,7 +262,7 @@ static constexpr MethodDoc DrawingMethods[] = {
      "Export the drawing to SVG or PDF by extension {path}. The views are "
      "brought up to date first: a stale or half-projected sheet is never "
      "written."
-     " On a windowed or --offscreen instance the call waits for its projection "
+     " The call waits for its projection "
      "without holding the frame: it projects on a `drawing` job "
      "(background_jobs) and the answer comes when the views land; "
      "cancel_background_job {kind: \"drawing\"} refuses it.",

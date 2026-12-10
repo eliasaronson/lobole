@@ -39,7 +39,7 @@ TEST_CASE("The failure text names the step, the result, the log and the way "
   CHECK(Has(text, "/state/logs/20260101-000000-1.log"));
   CHECK(Has(text, "/state/last-startup-failure.txt"));
   CHECK(Has(text, "--safe-mode"));
-  CHECK(Has(text, "--offscreen"));
+  CHECK(!Has(text, "--offscreen"));
   CHECK(Has(text, "--headless"));
   CHECK(Has(text, "Graphics devices found: none."));
   // The driver step says what to install.
@@ -83,7 +83,8 @@ TEST_CASE("VkResult names, never the number alone", "[startup]") {
   CHECK(startup::VkResultName(-777) == "VkResult -777");
 }
 
-TEST_CASE("LOBOLE_RENDERER takes software or hardware, and refuses the rest",
+TEST_CASE("LOBOLE_RENDERER takes software, hardware or none, and refuses the "
+          "rest",
           "[startup]") {
   startup::RendererChoice c = startup::RendererChoice::Hardware;
   std::string error;
@@ -93,11 +94,14 @@ TEST_CASE("LOBOLE_RENDERER takes software or hardware, and refuses the rest",
   CHECK(c == startup::RendererChoice::Software);
   CHECK(startup::RendererChoiceFromString("hardware", &c, &error));
   CHECK(c == startup::RendererChoice::Hardware);
-  for (const char* bad : {"lavapipe", "Software", "gpu", "1"}) {
+  CHECK(startup::RendererChoiceFromString("none", &c, &error));
+  CHECK(c == startup::RendererChoice::None);
+  for (const char* bad : {"lavapipe", "Software", "gpu", "1", "None"}) {
     error.clear();
     CHECK_FALSE(startup::RendererChoiceFromString(bad, &c, &error));
     CHECK(Has(error, "software"));
     CHECK(Has(error, "hardware"));
+    CHECK(Has(error, "none"));
     CHECK(Has(error, bad));
   }
 }
@@ -165,6 +169,8 @@ TEST_CASE("The device ladder: the choice first, hardware next, software last",
         std::vector<int>{0});
   CHECK(startup::DeviceLadder(devices, "", RendererChoice::Hardware) ==
         std::vector<int>{2, 1});
+  // none: no rung at all, whatever is preferred.
+  CHECK(startup::DeviceLadder(devices, "arc", RendererChoice::None).empty());
   // A preference for a software device is honoured, and is then not a
   // fallback (it is the first rung).
   CHECK(startup::DeviceLadder(devices, "llvmpipe", RendererChoice::Automatic)

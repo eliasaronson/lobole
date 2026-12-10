@@ -48,8 +48,7 @@ def main():
     env["XDG_CONFIG_HOME"] = os.path.join(scratch, "config")
 
     # --offscreen: a real renderer (and a real RT pipeline) with no window.
-    app = launch_app(binary, extra_args=["--offscreen"], env=env,
-                     headless=False)
+    app = launch_app(binary, env=env, renders=True)
     try:
         d = Client(app.port, timeout=600)
         d.request("new_project", {})

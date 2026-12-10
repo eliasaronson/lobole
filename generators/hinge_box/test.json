@@ -8,7 +8,7 @@
     "motion, lid 0 -> 180 .*: clean to 180",
     "hinge_box: 2 shells"
   ],
-  "instance": "headless",
+  "renders": false,
   "budget_s": 60,
   "readme": {
     "runs": "`hinge_box/build.py`: the plate's every `check_print` item, stacking included, the swing 0-180° and both negative controls",

@@ -600,6 +600,16 @@ kind is broken.
 - `tests/render_pixel_smoke.py` re-renders a fixed scene and diffs it byte
   for byte against a per-GPU baseline; run it after touching the renderers or
   `RendererSync.cpp`.
+- A smoke launches its app through `tests/smoke_app.py`, `--headless` by
+  default, with `LOBOLE_RENDERER=none` unless its env names the variable: it
+  cannot pay for a device, and a pixel call is refused as `no_renderer`. A
+  smoke that draws passes `renders=True`, which leaves the variable unset
+  and asks `renderer_start` once the app listens; where no renderer can be
+  had that raises `NoRendererError`, which an uncaught one turns into exit
+  77, a skip. Its ctest carries `SKIP_RETURN_CODE 77` and `RESOURCE_LOCK
+  gpu` (`test_conventions.cpp` holds every `renders=True` smoke to both).
+  The first rendering call's timeout, not the launch's, takes
+  `SANITIZED_LAUNCH_SLOWDOWN`: that is where the renderer starts.
 - Every app a smoke launches (`tests/smoke_app.py`) and every generator test
   checks its own answers against their rows' typed `returns`
   (`LOBOLE_STRICT_RETURNS=1`), a batch's calls and parked answers included,
@@ -607,7 +617,7 @@ kind is broken.
   any suite, then `tools/rpc-returns-coverage.py <dir>`, says how much of
   the surface the suite answered and which optional fields nothing carried
   ([rpc.md](../scripting/rpc.md#the-server-checks-its-answers)).
-- `--offscreen` instances have no panels and build no overlays, so anything
+- `--headless` instances have no panels and build no overlays, so anything
   drawn over the viewport by the UI (handles, glyphs, sketch annotations)
   needs a windowed instance (`tools/headless-preview.sh --gui`) or a GUI
   test.

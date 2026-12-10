@@ -178,8 +178,7 @@ def main():
         stop(bare)
 
     print("offscreen instance:", flush=True)
-    app_proc = launch_app(binary, extra_args=["--offscreen"],
-                          env=scratch_env(root), headless=False)
+    app_proc = launch_app(binary, env=scratch_env(root), renders=True)
     try:
         a = connect(app_proc.port)
         expect(a.ping()["features"]["ffmpeg"] is have_ffmpeg,

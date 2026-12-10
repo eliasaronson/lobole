@@ -12,7 +12,7 @@
 // frame — cost a GPU, an Xvfb display and a place in the 80-second GUI suite.
 //
 // It needs NO renderer stub and no abstract interface. Every renderer pointer
-// in AppState is already null-checked, because HeadlessMain.cpp runs the whole
+// in AppState is already null-checked, because --headless runs the whole
 // application that way. So a test constructs an AppState, leaves those
 // pointers null, and calls the real function: the sync paths no-op exactly as
 // they do headless, and the logic under test runs for real against a real
@@ -2916,7 +2916,7 @@ TEST_CASE(
 // Long operations off the frame (docs/ui/long-operations.md#the-registry)
 //
 // The registry is polled by the loop and nowhere else; here the loop is the
-// test, calling PollBackgroundJobs the way HeadlessMain.cpp does. Headless,
+// test, calling PollBackgroundJobs the way the --headless loop does. Headless,
 // because whether a job finishes has nothing to do with a widget.
 // ---------------------------------------------------------------------------
 
@@ -3745,7 +3745,7 @@ TEST_CASE("a primitive drag snaps to the face's centre and edges",
 // ---------------------------------------------------------------------------
 // Drawing projection off the frame
 // (docs/drawings/README.md#projection-off-the-frame): the `drawing` job's
-// headless twins, pumping the registry as HeadlessMain does.
+// headless twins, pumping the registry as the --headless loop does.
 // ---------------------------------------------------------------------------
 
 namespace {

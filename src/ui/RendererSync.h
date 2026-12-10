@@ -123,7 +123,7 @@ void FinishTessellationJobs(AppState& state);
 // so calling it when nothing changed is a handful of branches — which is what
 // lets a caller that cannot know whether it is needed simply call it.
 //
-// It exists for --offscreen, which draws only when asked and therefore runs
+// It exists for --headless, which draws only when asked and therefore runs
 // this LAZILY: the tick does not project, and everything that reads what the
 // projection produces — a capture, and the RPCs that resolve an element to a
 // render mesh — calls this first. The saving is not small: on a 200-body part

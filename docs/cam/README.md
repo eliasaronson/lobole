@@ -443,7 +443,7 @@ concentrically. `src/core/cam/` compiles with `-Werror=switch`, so an
   `rpc_units_gate.py`, the params gate; `tests/cam_parked_smoke.py`, the
   requests that wait off the frame ([above](#requests-that-wait)).
 - GUI: `src/app/guitests/GuiTestsCam.cpp` (the `cam/*` cases), which run
-  windowed — `--offscreen` has no panels, so something drawn at the wrong
+  windowed — `--headless` has no panels, so something drawn at the wrong
   scale or offset looks right there.
 - `-DENABLE_CAM=OFF` is built and tested by CI.
 

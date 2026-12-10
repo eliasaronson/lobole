@@ -26,7 +26,7 @@
     "negative control, the bracket under its yield",
     "tea_alarm: every check passed"
   ],
-  "instance": "headless",
+  "renders": false,
   "budget_s": 1200,
   "readme": {
     "runs": "`tea_alarm/build.py --no-render` on the seeded P1S profile: the strip check (steel/brass bonded under a uniform thermal load against Timoshenko, in-house and on CalculiX, and its control), the bimetal refused a structural study, the ramp's statics and the ball, the strip's budget, the trigger at the knob's mark and across its range, the contact relation refused for a sliding pusher, the frame rod as a fin at both films and on CalculiX, the block's margin picking its material, the clip's grip and the clip on the vessel by contact, the chime against Euler-Bernoulli, check_print, the plate, the bill and the drawings, and the side cases (a PETG latch's snap-through and a steel bracket past yield, each with its control)",

@@ -20,14 +20,14 @@
 //   $XDG_STATE_HOME/lobole/instances/<port>.json
 //   (%LOCALAPPDATA%\Lobole\state\instances\<port>.json on Windows)
 //     { "app": "lobole", "pid": …, "port": …,
-//       "mode": "gui"|"headless"|"offscreen", "started": <unix seconds> }
+//       "mode": "gui"|"headless", "started": <unix seconds> }
 //
 // and removes it when the port closes. A crash leaves the file behind, so a
 // reader must treat the pid as the truth (`kill(pid, 0)`) and every writer
 // sweeps dead entries on startup. `mode` is the capability split a client
 // actually cares about: "gui" has a renderer and a test engine (screenshots
-// and ui_action work), "offscreen" has a renderer and no GUI to drive,
-// "headless" has neither.
+// and ui_action work), "headless" has no GUI to drive and starts a renderer
+// when first asked for pixels (ping's renderer.state says whether it has).
 //
 // Deliberately NOT here: the open project and whether it has unsaved changes.
 // Those change constantly, and a file rewritten on every edit is a worse
@@ -37,7 +37,7 @@ namespace remote {
 struct InstanceInfo {
   int pid = 0;
   uint16_t port = 0;
-  std::string mode; // "gui" | "headless" | "offscreen"
+  std::string mode; // "gui" | "headless" (a stored "offscreen" reads headless)
   int64_t started = 0;
 };
 

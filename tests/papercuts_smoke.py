@@ -117,21 +117,16 @@ def main():
         # --- render_still on an assembly tab ------------------------------
         # It used to refuse as "part-only", which was never true of the RT
         # scene sync — that walks every visible occurrence at its solved
-        # placement. What must still fail is a tab with nothing in it, which
-        # otherwise "succeeds" with a picture of the environment alone.
-        # (Headless has no renderer at all, so that is the error here; the
-        # rendering itself is exercised where there is a GPU.)
-        r = d.call("render_still", path=os.path.join(tmp, "x.png"))
-        expect(not r["ok"] and "part-only" not in r.get("error", ""),
-               f"an assembly is no longer refused as part-only "
-               f"(headless has no renderer: {r.get('error', '')})")
-        d.call("add_assembly", name="Empty rig")
+        # placement. This instance renders nothing (LOBOLE_RENDERER=none), so
+        # the refusal is no_renderer, and never part-only. That an EMPTY
+        # assembly is refused for having no occurrences is checked where
+        # there is a renderer (offscreen_smoke).
         try:
-            d.call("render_still", path=os.path.join(tmp, "y.png"))
-            raise AssertionError("render_still on an empty assembly should "
-                                 "error")
+            d.call("render_still", path=os.path.join(tmp, "x.png"))
+            raise AssertionError("render_still with no renderer should error")
         except RuntimeError as e:
-            expect("no occurrences" in str(e), f"names the real problem: {e}")
+            expect("part-only" not in str(e) and "no_renderer" in str(e),
+                   f"an assembly is no longer refused as part-only: {e}")
 
         print("papercuts_smoke: all checks passed")
         return 0

@@ -53,8 +53,9 @@ struct Session {
 // Starts this process's session under `stateDir`: opens the session log
 // (logfile::Open), creates the marker — version, build, mode, OS, log path,
 // project — and holds its lock until EndSession. `mode` is "windowed",
-// "offscreen", "headless" or "gui-tests". Nullopt when the marker cannot be
-// made, and the app runs on without crash reports (said in the log).
+// "headless" or "gui-tests" (an older build wrote "offscreen"). Nullopt when
+// the marker cannot be made, and the app runs on without crash reports (said in
+// the log).
 std::optional<Session> BeginSession(const std::filesystem::path& stateDir,
                                     std::string_view mode);
 // The session BeginSession started, or null.

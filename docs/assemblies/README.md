@@ -905,7 +905,8 @@ the capture, the encoder and the job are one, and only the poses differ
   extension disagrees with `format`, `png` given a file rather than a folder,
   an odd width or height for mp4/webm (4:2:0 colour), fewer than two frames,
   a study that cannot pose (`why_not`) or whose run of its poses does not
-  solve, no renderer (`--headless`), and a
+  solve, no renderer to be had (a `--headless` instance refuses it as
+  `no_renderer`), and a
   missing ffmpeg — "export_motion_video format mp4 needs ffmpeg on PATH;
   install it, or use format png". `ping`'s `features.ffmpeg` says whether it
   is there, so a test or an agent can gate on it. When ffmpeg itself fails,
@@ -930,7 +931,7 @@ the capture, the encoder and the job are one, and only the poses differ
   handles, selection or hover tints, panels), from the current camera at
   `width` x `height`. It is NOT supersampled: a 2x capture averaged down drew
   the outlines lighter and the ambient occlusion at four times the pixels,
-  which is the picture the app does not show. Offscreen, a frame on a sample
+  which is the picture the app does not show. Headless, a frame on a sample
   is the screenshot of the assembly posed there, pixel for pixel
   (`motion_video_smoke`); windowed, it is the viewport re-rendered as the
   frame loop draws it, apart from the SSAO noise tiling from another origin
@@ -1560,7 +1561,7 @@ What opening an assembly costs, measured on the Formula Student car (9
 sub-assemblies, 2009 placements of 317 part bodies, baked geometry; RTX
 4060, under other load, so each figure is a range):
 
-| | offscreen | windowed |
+| | headless | windowed |
 |---|---|---|
 | `open_project` | 1.1-1.4 s | 0.38-0.46 s (1.32-1.65 s before the fit left the frame) |
 | first projection | 2.0 s (the first capture) | no frame waits: the parts appear over 2-4 s |
@@ -1599,9 +1600,11 @@ sub-assemblies, 2009 placements of 317 part bodies, baked geometry; RTX
   Measured windowed under Xvfb, three opens each, the machine otherwise
   busy (load 3-6): `open_project` 1.32-1.65 s before, 0.38-0.46 s after;
   the slowest ping in the 8 s after it 0.10-0.15 s before, 0.08-0.11 s
-  after. Offscreen keeps the fit on the open: a capture reads the framing
-  the open left, which must be the exact one. Under `--headless` nothing
-  draws, so the open frames on the cheap boxes and bounds nothing: the
+  after. Headless keeps the fit on the open: a capture reads the framing
+  the open left, which must be the exact one. Where nothing can draw (a
+  `--headless` instance under `LOBOLE_RENDERER=none`, or whose renderer
+  could not be started) the open frames on the cheap boxes and bounds
+  nothing: the
   exact fit held the FS car's open on the frame 4 s on an idle machine
   (7.6 s loaded), for no image. A
   worker's box is `ExactBoxUnmemoized`, the same face-by-face bound
@@ -1613,8 +1616,8 @@ sub-assemblies, 2009 placements of 317 part bodies, baked geometry; RTX
   and uploads it into pooled buffer memory
   ([rendering](../rendering/README.md#buffer-memory)); a device allocation
   per buffer was 10-22 s of driver time, and the windowed first frames a
-  6.5 s stall more. Offscreen this runs at the first capture
-  ([lazy projection](../rendering/README.md#offscreen-mode-and-lazy-projection)),
+  6.5 s stall more. Headless this runs at the first capture
+  ([lazy projection](../rendering/README.md#headless-mode-and-lazy-projection)),
   and waits for every part: a capture shows the whole assembly.
 - **Windowed, the tessellation is a job.** A frame's sync
   (`SyncDocumentRenderers(state, ProjectionWait::Frame)`) whose missing
@@ -1689,7 +1692,7 @@ sub-assemblies, 2009 placements of 317 part bodies, baked geometry; RTX
 The attachment check, requirement and clash checks and autosave do not run
 on an open. `tests/open_big_assembly_smoke.py` opens a generated assembly of
 the same shape (240 torus parts, 600 placements, sub-assemblies) in a fresh
-offscreen instance and holds the first capture's device allocations and
+headless instance with its renderer up and holds the first capture's device allocations and
 main-thread CPU (cost) and `open_project`'s wall clock (responsiveness,
 under `host_load`). The GUI test `assembly/a_big_assemblys_parts_land_as_they_mesh`
 drives the job on a small assembly (threshold one body): the starting frame

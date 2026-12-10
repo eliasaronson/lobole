@@ -840,11 +840,21 @@ def control_guides(d, s, proc):
 
 # ---- renders --------------------------------------------------------------------------
 
-def renders(d, s, out, turn, offscreen):
+
+def can_render(d):
+    """Whether this instance renders: renderer_start brings a --headless
+    one's renderer up, and refuses as no_renderer where none can be had."""
+    try:
+        d.call("renderer_start")
+        return True
+    except Exception:  # noqa: BLE001 - the refusal says why; no is the answer
+        return False
+
+def renders(d, s, out, turn, can):
     """Quick stills at three crank angles: at rest (axe on the log), the
     bird pecking, the axe at the top just before the drop."""
-    if not offscreen:
-        return {"skipped": "headless: no renderer"}
+    if not can:
+        return {"skipped": "no renderer can be had on this instance"}
     W, st = s["width"], s["stage"]
     target = [W / 2.0, 0.0, st * 0.75]
     shots = {}
@@ -922,9 +932,9 @@ def main():
         last[0] = now
 
     d = connect(args.port)
-    if args.film and d.call("ping").get("mode") == "headless":
-        fail("--film needs a renderer: a headless instance has none "
-             "(tools/headless-preview.sh --start PORT)")
+    if args.film and not can_render(d):
+        fail("--film needs a renderer, and this instance cannot start one "
+             "(renderer_start says why)")
     if args.fresh:
         fresh_project(d)
     proc = {"profile": args.profile}
@@ -1142,8 +1152,8 @@ def main():
               for k in F.LEANED if k != "handle_pin"))
     d.call("set_active_part", part=ASM)
     stage("FEM")
-    offscreen = not d.call("ping").get("headless", False)
-    shots = {} if args.no_render else renders(d, s, out, turn, offscreen)
+    shots = ({} if args.no_render else
+             renders(d, s, out, turn, can_render(d)))
     d.call("save_project", path=str(out / "woodcutter.lob"))
     stage("renders and save")
     plates, job, sliced = {}, None, None

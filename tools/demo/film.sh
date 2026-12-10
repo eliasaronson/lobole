@@ -17,7 +17,7 @@
 # It films the saved stage 1 of a generator run (tools/demo/README.md):
 #   python3 generators/strandbeest/build.py --port PORT --stage 1 \
 #       --no-controls --out scratch/strandbeest-film
-# Its own offscreen instance on a scratch port, under a memory cap, stopped
+# Its own headless instance on a scratch port, under a memory cap, stopped
 # when the script exits; the project is opened from a copy.
 set -euo pipefail
 

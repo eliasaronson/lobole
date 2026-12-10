@@ -10,12 +10,13 @@
 # so an assistant — or you, via `python3 -m lobole.client` — can always drive and
 # screenshot the CURRENT build without you restarting anything.
 #
-# Why a windowed instance and not --headless: --headless has no renderer, so it
-# cannot take screenshots. The app must own a real swapchain, which means it has
-# to run in your display session (not a sandboxed background process).
+# Why a windowed instance and not --headless: --headless has no window, so it
+# shows you nothing and draws no panels. The app must own a real swapchain,
+# which means it has to run in your display session (not a sandboxed
+# background process).
 #
 # For an AGENT/CI instance that renders + screenshots WITHOUT your display
-# session, use tools/headless-preview.sh (runs `--offscreen` on a scratch
+# session, use tools/headless-preview.sh (runs `--headless` on a scratch
 # port — no Xvfb; `--gui` for the windowed-under-Xvfb shape when ui_action is
 # needed). Convention: this dev-watch on 8799 is MAIN (the build you review);
 # headless-preview instances use other ports so they never collide.

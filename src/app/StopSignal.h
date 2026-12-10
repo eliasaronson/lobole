@@ -3,8 +3,8 @@
 
 #pragma once
 
-// SIGTERM and SIGINT for the modes that stop cleanly, --headless and
-// --offscreen (docs/architecture.md#stopping). The handler only sets a flag,
+// SIGTERM and SIGINT for the mode that stops cleanly, --headless
+// (docs/architecture.md#stopping). The handler only sets a flag,
 // which the loop reads once an iteration; a main thread inside one long call
 // (a boolean in an RPC, a batch's import) never reads it, and the shutdown
 // after the loop joins every background job, which a worker inside an

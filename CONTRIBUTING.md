@@ -70,7 +70,8 @@ larger companies pay). The flag costs you `--gui-tests` and the remote
 Two suites, and both matter:
 
 ```
-# Headless: unit tests + python integration smokes. No GPU, no display.
+# Headless: unit tests + python integration smokes. No display; the
+# smokes that render take the GPU (or lavapipe) and skip without one.
 tools/ctest -LE gui -j$(nproc)    # ctest under build/'s lock, in nix
 
 # GUI: the real app on a virtual display, driving its own widgets.
@@ -219,7 +220,8 @@ These are the ones a newcomer trips over. Most have a test behind them.
 
 ```
 build/lobole --remote 8437              # windowed
-build/lobole --headless --remote 8437   # no GPU, no display: full modeling
+build/lobole --headless --remote 8437   # no window: full modeling, and
+                                        # renders when something asks
 ```
 
 Then drive it from Python:

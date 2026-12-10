@@ -1037,7 +1037,6 @@ set(app_sources
     src/render/VulkanCommon.cpp
     src/render/GpuTimer.cpp
     src/app/CrashHandler.cpp
-    src/app/HeadlessMain.cpp
     src/app/ParentWatch.cpp
     src/app/StopSignal.cpp
     src/render/IBLTextures.cpp
@@ -1295,15 +1294,14 @@ endif()
 # abstract renderer interface.
 #
 # No renderer seam is needed, and none was added: the actions layer already
-# null-checks every renderer pointer (HeadlessMain.cpp runs the whole app that
-# way), so a test constructs an AppState, leaves the pointers null, and the
+# null-checks every renderer pointer (a --headless instance runs the whole
+# app that way until something asks for pixels), so a test constructs an AppState, leaves the pointers null, and the
 # sync functions no-op exactly as they do headless.
 set(app_lib_sources ${app_sources})
 list(REMOVE_ITEM app_lib_sources
      src/app/main.cpp
      src/app/GpuOwners.cpp
-     src/app/HeadlessMain.cpp
-     src/app/CrashHandler.cpp
+      src/app/CrashHandler.cpp
      src/app/ParentWatch.cpp
      src/app/StopSignal.cpp)
 add_library(designer_app STATIC
@@ -1404,7 +1402,6 @@ endif()
 add_executable(designer ${SANITIZER_DEFAULTS_SRC}
     src/app/main.cpp
     src/app/GpuOwners.cpp
-    src/app/HeadlessMain.cpp
     src/app/CrashHandler.cpp
     src/app/ParentWatch.cpp
     src/app/StopSignal.cpp)

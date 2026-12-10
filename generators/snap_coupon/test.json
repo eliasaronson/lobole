@@ -14,7 +14,7 @@
     "snap_coupon: done",
     "recorded in 'K5 PLA on P1S': snap_coupon .* in the layer plane 2.2 %, across the layers 1.5 %"
   ],
-  "instance": "headless",
+  "renders": false,
   "budget_s": 240,
   "readme": {
     "runs": "`print_coupon.py --seed`, then `snap_coupon/build.py --profile \"K5 PLA on P1S\"` (the hook's study at two meshes, eighteen hooks and the gauge through `check_print`, the plate's `bed_fit` and print job, the card) and its `--record`",

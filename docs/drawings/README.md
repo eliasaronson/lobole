@@ -433,8 +433,8 @@ inline (`drawingDeferProjection` off, the `camDeferPasses` precedent);
 
 ### Requests that wait
 
-The drawing RPCs still answer with complete results, but on a windowed or
-`--offscreen` instance they are **parked** while the projection runs on the
+The drawing RPCs still answer with complete results, but they are
+**parked** while the projection runs on the
 worker (`remote::ParkDrawingRequest`, the CAM requests' mechanism,
 [architecture.md](../architecture.md#requests-that-wait)): the frame keeps drawing and other
 connections are answered.

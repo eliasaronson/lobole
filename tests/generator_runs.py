@@ -52,16 +52,16 @@ import generator_tests  # noqa: E402
 PY = sys.executable
 
 
-# name -> (builder, instance kind, extra environment), from each
+# name -> (builder, whether it renders, extra environment), from each
 # generator's own generators/<name>/test.json (tools/generator_tests.py). The
-# offscreen ones take screenshots or renders, which a --headless instance
-# refuses.
+# ones that render take screenshots or stills: their instance starts its
+# renderer at launch, and the rest run with LOBOLE_RENDERER=none.
 def _runs():
     runs = {}
     for name, t in generator_tests.load().items():
         runs[name] = ((lambda port, out, t=t:
                        generator_tests.command(t, port, out, PY)),
-                      True if t["instance"] == "headless" else "offscreen",
+                      t["renders"],
                       dict(t.get("env", {})))
     return runs
 
@@ -100,7 +100,7 @@ def main():
         sys.exit(f"usage: {sys.argv[0]} BINARY {{{','.join(RUNS)}}} "
                  "BUDGET_S")
     binary, name, budget = sys.argv[1], sys.argv[2], float(sys.argv[3])
-    build, kind, extra = RUNS[name]
+    build, renders, extra = RUNS[name]
     # Before the app is launched: it and the generator inherit this.
     fast = fast_cores()
     if fast and os.environ.get("LOBOLE_GENERATOR_CORES") != "all":
@@ -110,7 +110,7 @@ def main():
     out = tempfile.mkdtemp(prefix=f"designer-gen-{name}-")
     env = dict(os.environ, LOBOLE_SCRATCH=out, PYTHONUNBUFFERED="1",
                **extra)
-    with launch(binary, headless=kind) as app:
+    with launch(binary, renders=renders) as app:
         cmd, markers, own_log = build(app.port, out)
         log = os.path.join(out, f"{name}.log")
 

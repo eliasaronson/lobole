@@ -21,7 +21,7 @@ once per frame in the GUI and once per tick headless, so a handler always
 runs against a coherent document. Screenshots, `render_sheet` and UI actions
 span frames; while one is in flight every later request waits behind it.
 A CAM request whose passes are not cut yet, a drawing request whose
-views are projecting (windowed or `--offscreen`), and an exact
+views are projecting (either mode), and an exact
 `interference` of two named sides (any mode) are PARKED instead: only
 its own connection's later requests wait behind it
 ([architecture.md](../architecture.md#requests-that-wait)).
@@ -1170,7 +1170,12 @@ plus the inspection
 methods' own (`stale_snapshot`, `budget_exceeded`, …), `device_lost` (a
 method that draws, once the graphics device is lost and a rebuild in place
 could not save it -- while one is being rebuilt requests wait instead:
-[rendering](../rendering/README.md#a-lost-device)), and **`internal`**:
+[rendering](../rendering/README.md#a-lost-device)), `no_renderer` (a method
+that draws, on a `--headless` instance whose renderer could not be started
+or under `LOBOLE_RENDERER=none`; `observed` says what failed, and a `batch`
+holding one is refused before it runs anything:
+[rendering](../rendering/README.md#starting-the-renderer-when-first-asked)),
+and **`internal`**:
 the handler fell over rather than refused. That is any exception that is not
 a `std::runtime_error` (which every deliberate refusal throws) or nlohmann's
 `type_error` and `parse_error`: `std::logic_error` and its `out_of_range` and

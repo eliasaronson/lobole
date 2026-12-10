@@ -405,9 +405,15 @@ static constexpr remote::MethodDoc kServerMethods[] = {
      "process's id, so "
      "a launcher can tell its own instance from one already on the port. `gpu` "
      "is the device that answers "
-     "renders — empty under --headless, which has no renderer. `renderer` "
-     "says how start-up got to it "
-     "(docs/rendering/README.md#the-device-ladder): {device, type "
+     "renders — empty until the renderer is up (a --headless instance "
+     "starts it the first time something asks for pixels, or renderer_start "
+     "does). `renderer` says whether there is one and how start-up got to "
+     "it (docs/rendering/README.md#the-device-ladder): {state "
+     "(not_started|ready|unavailable|lost: --headless starts not_started; "
+     "unavailable once its bring-up failed or under LOBOLE_RENDERER=none, "
+     "when every method that draws is refused as no_renderer; lost at the "
+     "backstop), unavailable ({step, result, tried, reason}, or null), "
+     "device, type "
      "(discrete|integrated|virtual|software|other), "
      "software, driver (its driver version), fallback (a better device "
      "here was tried and failed, was skipped, or this is the software "
@@ -605,7 +611,8 @@ static constexpr remote::MethodDoc kServerMethods[] = {
      "windows; docs/ui/README.md#viewport). `width` and `height` (PIXELS, both "
      "together) frame it for a picture of that size instead — which is what "
      "`render_still` renders at, and a fit solved for the viewport crops a "
-     "still whose aspect is narrower. Offscreen there is no window, so the "
+     "still whose aspect is narrower. Under --headless there is no window, so "
+     "the "
      "viewport's own aspect is whatever the framebuffer happens to be: pass "
      "the size you are about to render.",
      "height, width", remote::NoFlags, remote::Returns<remote::Done>()},
@@ -619,19 +626,23 @@ static constexpr remote::MethodDoc kServerMethods[] = {
      "direction, distance, eye, target, up", remote::NoFlags,
      remote::Returns<remote::SetCameraAnswer>()},
     {"orient_to_face",
-     "Look straight at the selected face. Refused as device_lost once the "
-     "graphics device is lost.",
+     "Look straight at the selected face. Draws: starts a --headless "
+     "instance's renderer, refused as no_renderer when none can be had and "
+     "as device_lost once the graphics device is lost.",
      "", remote::NeedsRenderer, remote::Returns<remote::Done>()},
     {"select_face",
      "Select a face by {mesh, face} or stable {element}/{feature_id, "
-     "element}; returns normal/center. Refused as device_lost once the "
-     "graphics device is lost.",
+     "element}; returns normal/center. Picks through the render meshes: "
+     "starts a --headless instance's renderer, refused as no_renderer when "
+     "none can be had and as device_lost once the graphics device is lost.",
      "element, face, mesh", remote::NeedsPart | remote::NeedsRenderer,
      remote::Returns<remote::SelectFaceAnswer>()},
     {"screenshot",
-     "Write the rendered viewport to {path} (needs a renderer "
-     "— not available under --headless; refused with diagnostic code "
-     "device_lost once the graphics device is lost).",
+     "Write the rendered viewport to {path}. A --headless instance starts "
+     "its renderer for the first one (a GPU, else Mesa's lavapipe) and draws "
+     "the 3D viewport alone, full frame; refused with diagnostic code "
+     "no_renderer when no renderer can be had (ping's renderer.unavailable "
+     "says why) and device_lost once the graphics device is lost.",
      "fit, path, view", remote::NotInBatch | remote::NeedsRenderer,
      remote::Returns<remote::ScreenshotAnswer>()},
     {"render_sheet",
@@ -639,7 +650,8 @@ static constexpr remote::MethodDoc kServerMethods[] = {
      "{views}) with a numeric footer — bbox, mass, volume, and on an "
      "assembly the contact_report summary. {focus: occurrence name|id} "
      "frames that one occurrence large in every view (close-ups without "
-     "camera math). Needs a renderer.",
+     "camera math). Draws: starts a --headless instance's renderer, refused "
+     "as no_renderer when none can be had.",
      "focus, path, views", remote::NotInBatch | remote::NeedsRenderer,
      remote::Returns<remote::RenderSheetAnswer>()},
     {"render_still",
@@ -655,7 +667,7 @@ static constexpr remote::MethodDoc kServerMethods[] = {
      "model for THIS picture's aspect "
      "first: the still projects at width/height, while a plain `fit_view` "
      "solves for the viewport, so fit-then-render crops whenever the two "
-     "differ — and offscreen the viewport is whatever the framebuffer "
+     "differ — and under --headless the viewport is whatever the framebuffer "
      "happens to be. `mode`: path (default, the path tracer) or quick — the "
      "model as the VIEWPORT draws it (materials, lights, shadow map, SSAO, "
      "outlines; no sketches, gizmos or selection tints) at this size in "
@@ -667,8 +679,9 @@ static constexpr remote::MethodDoc kServerMethods[] = {
      "backdrop are refused in quick mode. The path tracer needs a GPU with "
      "ray tracing: on a software device (ping's renderer.software) or in "
      "safe mode it answers ok: false with the reason, and mode: quick still "
-     "works; once the graphics device is lost both are refused as "
-     "device_lost.",
+     "works. A --headless instance starts its renderer for it; with none to "
+     "be had both are refused as no_renderer, and once the graphics device "
+     "is lost as device_lost.",
      "backdrop, fit, ground, height, line_weight, mode, outlines, path, "
      "samples, seed, sun_azimuth_deg, sun_elevation_deg, supersample, width",
      remote::NotInBatch | remote::NeedsRenderer,
@@ -676,8 +689,17 @@ static constexpr remote::MethodDoc kServerMethods[] = {
     {"rt_build", "Build ray-tracing acceleration structures.", "",
      remote::NeedsRenderer, remote::Returns<remote::RtBuildAnswer>()},
     {"set_render_options", "Toggle shadows/SSAO/quality options.",
-     "shadow_map, shadows, ssao", remote::NoFlags,
+     "shadow_map, shadows, ssao", remote::NeedsRenderer,
      remote::Returns<remote::RenderOptionsAnswer>()},
+    {"renderer_start",
+     "Start the renderer if it is not up, and say how it went: answers "
+     "ping's `renderer` object (state ready). A --headless instance starts "
+     "with no renderer and brings one up the first time something asks for "
+     "pixels; this is how a launcher, a benchmark or a test asks \"will this "
+     "instance render\" without drawing. Refused as no_renderer when no "
+     "device holds (renderer.unavailable says why) or LOBOLE_RENDERER=none "
+     "(docs/rendering/README.md#starting-the-renderer-when-first-asked).",
+     "", remote::NeedsRenderer, remote::Returns<remote::RendererStatusRow>()},
     {"frame_stats",
      "Frame-time statistics over the last {window} frames (default 240): "
      "fps, avg/p50/p95/max ms and the update|ui|wait|record|present split; "
@@ -685,20 +707,25 @@ static constexpr remote::MethodDoc kServerMethods[] = {
      "presented: an idle frame that would be the one on screen is not). "
      "{hud: true|false} toggles the overlay (off by default; also "
      "Ctrl+Shift+F). cpu_ms vs display_ms is the read: which of "
-     "wait/present holds the vsync idle is driver-dependent. In --offscreen "
+     "wait/present holds the vsync idle is driver-dependent. In --headless "
      "there is no frame loop, so it reports the PER-PASS GPU time of the "
      "renders taken so far (one sample per screenshot) and no frame numbers "
      "— which is where to measure a shader, since a windowed frame's `main` "
-     "includes the wait for the swapchain image. --headless has no renderer "
-     "and refuses. {reset:true} clears the GPU pass samples so the next "
-     "renders are measured on their own; in --offscreen {renders:N} draws N "
+     "includes the wait for the swapchain image; it starts the renderer, and "
+     "is refused as no_renderer when none can be had. {reset:true} clears "
+     "the GPU pass samples so the next "
+     "renders are measured on their own; in --headless {renders:N} draws N "
      "frames back to back (saving nothing) and reports THOSE — which is how "
      "to measure a pass, since the encode between saved captures leaves the "
      "GPU idle enough to drop its clocks.",
      "hud, renders, reset, window", remote::NeedsRenderer,
      remote::Returns<remote::FrameStatsAnswer>()},
-    {"get_settings", "Read the user preferences (docs/ui/settings.md).", "",
-     remote::NoFlags, remote::Returns<remote::GetSettingsAnswer>()},
+    {"get_settings",
+     "Read the user preferences (docs/ui/settings.md). `devices` (the "
+     "graphics devices this machine offers) is empty on a --headless "
+     "instance until its renderer is up: reading the preferences never "
+     "starts it.",
+     "", remote::NoFlags, remote::Returns<remote::GetSettingsAnswer>()},
     {"set_settings",
      "Change user preferences {key: value, ...}; persists (in safe mode, "
      "for the session only: settings.json is not written). A gpu_device "
@@ -1345,6 +1372,10 @@ json FaultInOccScope() {
 RendererStatusRow RendererStatusOf(const ui::AppState& state) {
   const ui::AppState::RendererStatus& r = state.renderer;
   RendererStatusRow out;
+  out.state = r.lost && r.backstop ? "lost" : r.state;
+  if (r.state == "unavailable")
+    out.unavailable = RendererUnavailable{
+        r.unavailableStep, r.unavailableResult, r.tried, r.unavailableReason};
   for (const auto& d : r.skipped)
     out.skipped.push_back({d.device, d.driver, d.why});
   if (r.rebuilds > 0)
@@ -1385,6 +1416,10 @@ static std::string TakeGpuRetry(const ui::AppState& state, json& raw) {
   if (!v.is_string())
     throw std::runtime_error("gpu_retry must be a device name; " + accepted);
   const std::string name = v.get<std::string>();
+  // A --headless bring-up that failed: any name tries the renderer again
+  // when it is next asked for (gpuowners::AtFrameBoundary).
+  if (state.renderer.state == "unavailable")
+    return name.empty() ? std::string("renderer") : name;
   for (const auto& d : state.renderer.skipped)
     if (d.device == name)
       return name;
@@ -1770,6 +1805,16 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
     throw remote::ContractError(
         remote::DeviceLostMessage(m, state.renderer.lostReason),
         remote::DeviceLostDiagnostic(m, state.renderer.lostReason));
+  // A --headless instance starts its renderer here, the first time a method
+  // that draws runs (docs/rendering/README.md
+  // #starting-the-renderer-when-first-asked); when none can be had it is
+  // refused by its code, as a lost one is.
+  if (MethodFlags(m) & remote::NeedsRenderer) {
+    std::string why;
+    if (!remote::EnsureRenderer(state, &why))
+      throw remote::ContractError(remote::NoRendererMessage(m, why),
+                                  remote::NoRendererDiagnostic(m, why));
+  }
 
   if (!doc && (MethodFlags(m) & remote::NeedsPart)) {
     // Named, every kind: the fall-through used to read "the active document
@@ -1810,6 +1855,18 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
         throw std::runtime_error(
             "batch does not nest — put the inner calls in the outer list. "
             "The document is unchanged.");
+      // A call that draws needs the renderer up before the transaction
+      // opens, so a refusal changes nothing
+      // (docs/scripting/rpc.md#a-refused-call-changes-nothing).
+      if (MethodFlags(sub) & remote::NeedsRenderer) {
+        std::string why;
+        if (!remote::EnsureRenderer(state, &why))
+          throw remote::ContractError("batch call " + std::to_string(i + 1) +
+                                          ": " +
+                                          remote::NoRendererMessage(sub, why) +
+                                          " The batch ran nothing.",
+                                      remote::NoRendererDiagnostic(sub, why));
+      }
       if (MethodFlags(sub) & remote::NotInBatch)
         throw std::runtime_error(
             "batch call " + std::to_string(i + 1) + ": '" + sub +
@@ -2253,6 +2310,10 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
     }
   }
 
+  if (m == "renderer_start") {
+    // The NeedsRenderer gate above started it, or refused.
+    return remote::Answer(remote::RendererStatusOf(state));
+  }
   if (m == "ping") {
     // Enough for a client to say WHICH instance it just attached to, live
     // rather than from a file: the port, whether this build can screenshot,
@@ -2416,8 +2477,10 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
       // the device in place, or reaches the backstop
       // (docs/rendering/README.md#rebuilding-the-device).
       if (state.renderer.device.empty())
-        throw std::runtime_error("debug_fault device_lost needs a renderer: "
-                                 "this instance is --headless");
+        throw std::runtime_error(
+            "debug_fault device_lost needs a renderer, and this instance has "
+            "not started one (renderer.state " +
+            state.renderer.state + "): there is nothing to lose");
       ui::InjectDeviceLoss(state, "debug_fault");
       return {{"lost", true}, {"lost_reason", state.renderer.lostReason}};
     }
@@ -2496,7 +2559,7 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
     // here is version-gated to nothing — and it closes the narrow window
     // where an RPC edit is answered before the frame that would have
     // projected it, which would make `mesh` blink out of a GUI session's
-    // get_state. --offscreen must NOT be pulled here: this is the hot poll,
+    // get_state. --headless must NOT be pulled here: this is the hot poll,
     // and forcing the projection there is exactly what made an edit on a
     // 200-body part cost seconds.
     if (m_mode == RemoteMode::Gui)
@@ -2556,7 +2619,7 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
       }
       // Render/picking mesh id (used by select_face); ids change on
       // regeneration, so always read them fresh from here. OMITTED rather
-      // than guessed when the projection is behind the document (--offscreen
+      // than guessed when the projection is behind the document (--headless
       // projects lazily): the list is still the right LENGTH after an edit,
       // so an index would read back a plausible id for superseded geometry —
       // select_face would then pick a real face that is not this one. An
@@ -2686,7 +2749,7 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
               "line_weight its edges). Drop it, or use mode: path");
       if (!state.captureRaster)
         throw std::runtime_error(
-            "a quick render needs a renderer: this instance is --headless");
+            "a quick render needs a renderer, and this instance has none");
       ui::AppState::RasterStill req;
       req.width = p.value("width", 1920u);
       req.height = p.value("height", 1080u);
@@ -2768,8 +2831,8 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
     // the camera the caller set is the camera they get — but asking for it
     // is the only way a script can frame correctly, because the still
     // projects at width/height while `fit_view` alone solves for the
-    // viewport, which offscreen is whatever the framebuffer happens to be
-    // (docs/rendering/still-render.md#framing). Read here, applied once the
+    // viewport, which under --headless is whatever the framebuffer happens to
+    // be (docs/rendering/still-render.md#framing). Read here, applied once the
     // keys below have all passed: a refused render leaves the camera alone.
     const bool fit = p.value("fit", false);
     // Edges over the traced image. On by default because the viewport draws
@@ -3050,7 +3113,7 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
     }
     const size_t window = p.value("window", render::FrameTimer::kHistory);
     const render::FrameTimer::Stats fs = state.frameTimer.Snapshot(window);
-    if (m_mode == RemoteMode::Offscreen) {
+    if (m_mode == RemoteMode::Headless) {
       // No frame loop here — this mode draws only when asked — so there is no
       // fps, no phase split and none of them are reported as zero, which
       // would read as "infinitely fast" to anything that plots it. What IS
@@ -3075,11 +3138,11 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
       }
       if (state.gpuStats.samples == 0)
         throw std::runtime_error(
-            "nothing rendered yet in --offscreen: pass {renders: N} to draw "
+            "nothing rendered yet in --headless: pass {renders: N} to draw "
             "N frames and measure them, or take a screenshot (each one is a "
             "sample), then ask again");
       remote::FrameStatsAnswer out;
-      out.mode = "offscreen";
+      out.mode = "headless";
       out.renders = state.gpuStats.samples;
       remote::FrameGpu& gpu = out.gpu.emplace(remote::FrameGpuOf(state));
       // Read THESE when measuring: the first render after a state change
@@ -3097,10 +3160,7 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
     }
     if (fs.frames == 0)
       throw std::runtime_error(
-          m_mode == RemoteMode::Gui
-              ? "no frames measured yet (the window may be minimised)"
-              : "no frame loop under --headless: run the GUI (or "
-                "tools/headless-preview.sh --gui) to measure frame time");
+          "no frames measured yet (the window may be minimised)");
     // The conclusion, not just the ingredients: which of wait/present holds
     // the vsync idle is a driver detail, so a caller reading one of them
     // alone would draw the wrong one.
@@ -3241,9 +3301,9 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
     // Viewport render quality (S3): shadows on/off, SSAO off|half|full,
     // shadow-map size. Session state; the main loop applies target
     // recreation. With no params this just reads the current state.
-    if (!state.meshRenderer)
-      throw std::runtime_error(
-          "render options need a renderer — unavailable in --headless");
+    if (!state.meshRenderer) // the NeedsRenderer gate started it, or refused
+      throw std::runtime_error("render options need a renderer, and this "
+                               "instance has none");
     if (p.contains("shadows"))
       state.showShadows = p.at("shadows").get<bool>();
     if (p.contains("shadow_map")) {
@@ -3272,8 +3332,8 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
   if (m == "select_face") {
     if (!state.faceSelector || !state.meshRenderer)
       throw std::runtime_error(
-          "face selection needs render meshes — unavailable in --headless");
-    // --offscreen projects the document into the renderers only when
+          "face selection needs render meshes, and this instance has none");
+    // --headless projects the document into the renderers only when
     // something reads it (ui::SyncRenderersToDocument). This is one of those
     // readers: without it, every id below belongs to the geometry as it was
     // before the last edit — a face that resolves, and is the wrong face.
@@ -3432,7 +3492,7 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
   if (m == "orient_to_face") {
     if (!state.faceSelector)
       throw std::runtime_error(
-          "face selection needs render meshes — unavailable in --headless");
+          "face selection needs render meshes, and this instance has none");
     ui::SyncRenderersToDocument(state); // resolves through documentMeshes
     const ui::SelectionItem* it =
         state.selection.First(ui::SelectionItem::Kind::Face);
@@ -3450,6 +3510,12 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
 
 namespace remote {
 uint8_t MethodFlagsOf(const std::string& method) { return MethodFlags(method); }
+
+bool EnsureRenderer(ui::AppState& state, std::string* why) {
+  if (!state.startRenderer) // the window: built before the first request
+    return true;
+  return state.startRenderer(why);
+}
 
 bool MayAttachRequirements(const std::string& method) {
   const MethodDoc* d = FindMethod(method);

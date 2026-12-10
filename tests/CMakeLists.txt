@@ -541,18 +541,28 @@ add_test(NAME render_ao_smoke
 set_tests_properties(render_ao_smoke PROPERTIES LABELS "gui;pygui" TIMEOUT 300
                      SKIP_RETURN_CODE 77)
 
-# Drives lobole --headless --remote: no window, GPU, or display server
-# needed, so no gui label — this one runs on CI.
+# Drives lobole --headless --remote under LOBOLE_RENDERER=none: no window,
+# GPU, or display server needed, so no gui label — this one runs on CI.
 add_test(NAME headless_smoke
          COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/headless_smoke.py
                  $<TARGET_FILE:designer>)
 set_tests_properties(headless_smoke PROPERTIES LABELS slow TIMEOUT 300)
 
-# Drives lobole --offscreen --remote: a real Vulkan renderer with NO window
-# and NO display server (the test strips DISPLAY to prove it). Needs an ICD,
-# not a display — the femgpu precedent — so it skips (77) in a container and
-# runs wherever a device exists. RESOURCE_LOCK serializes it against the
-# other GPU tests.
+# --headless starts its renderer the first time something asks for pixels:
+# nothing is paid until then (no Vulkan instance, the same CPU and memory as
+# LOBOLE_RENDERER=none), and the first screenshot brings it up and projects
+# once (docs/rendering/README.md#starting-the-renderer-when-first-asked).
+add_test(NAME lazy_renderer_smoke
+         COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/lazy_renderer_smoke.py
+                 $<TARGET_FILE:designer>)
+set_tests_properties(lazy_renderer_smoke PROPERTIES LABELS slow TIMEOUT 300
+                     SKIP_RETURN_CODE 77 RESOURCE_LOCK gpu)
+
+# Drives lobole --headless --remote with its renderer up: a real Vulkan
+# renderer with NO window and NO display server (the test strips DISPLAY to
+# prove it). Needs an ICD, not a display — the femgpu precedent — so it skips
+# (77) in a container and runs wherever a device exists. RESOURCE_LOCK
+# serializes it against the other GPU tests.
 add_test(NAME offscreen_smoke
          COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/offscreen_smoke.py
                  $<TARGET_FILE:designer>)
@@ -565,7 +575,7 @@ set_tests_properties(offscreen_smoke PROPERTIES LABELS slow TIMEOUT 300
 # 240 torus parts in 600 placements
 # (docs/rendering/README.md#buffer-memory), and the device allocations and
 # BLAS-build submits of a path-traced still of it
-# (docs/rendering/still-render.md#building-the-scene). Offscreen; skips (77)
+# (docs/rendering/still-render.md#building-the-scene). It renders; skips (77)
 # without a Vulkan device.
 add_test(NAME open_big_assembly_smoke
          COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/open_big_assembly_smoke.py
@@ -582,10 +592,10 @@ set_tests_properties(render_light_rig_smoke PROPERTIES LABELS slow TIMEOUT 300
                      SKIP_RETURN_CODE 77 RESOURCE_LOCK gpu)
 
 # The MCP server's autostart lifecycle: nothing running → it spawns
-# --offscreen and the child dies with it. Skips (77) without the mcp SDK or
+# --headless and the child dies with it. Skips (77) without the mcp SDK or
 # a Vulkan device. Finds the binary itself (build/lobole beside tools/),
 # so no $<TARGET_FILE> — which is the point: it tests the server's own probe.
-# Pixel regression on the offscreen renderer. Its baseline is keyed to the
+# Pixel regression on the headless renderer. Its baseline is keyed to the
 # DEVICE that produced it (ping reports it), so this skips rather than fails
 # where no baseline matches — which is every developer machine until someone
 # records one, and is the only honest answer for a check whose subject is not
@@ -596,7 +606,7 @@ add_test(NAME render_pixel_smoke
          COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/render_pixel_smoke.py
                  $<TARGET_FILE:designer>)
 set_tests_properties(render_pixel_smoke PROPERTIES LABELS slow TIMEOUT 300
-                     SKIP_RETURN_CODE 77)
+                     SKIP_RETURN_CODE 77 RESOURCE_LOCK gpu)
 # ...and across a device rebuild in place: the scene before and after it
 # byte-identical to each other and to the baseline
 # (docs/rendering/README.md#rebuilding-the-device).
@@ -613,24 +623,32 @@ set_tests_properties(mcp_autostart_smoke PROPERTIES TIMEOUT 120
 
 # Mode flags must conflict loudly, never win by precedence: --headless once
 # silently overrode the --hidden a test passed, and the test spent weeks
-# testing nothing (CLAUDE.md). All four exit at argument parsing, before any
-# window or GPU exists, so they run anywhere.
-add_test(NAME offscreen_conflicts_headless
-         COMMAND $<TARGET_FILE:designer> --offscreen --headless --remote 0)
-set_tests_properties(offscreen_conflicts_headless PROPERTIES
-    PASS_REGULAR_EXPRESSION "--offscreen cannot run with --headless")
-add_test(NAME offscreen_conflicts_hidden
-         COMMAND $<TARGET_FILE:designer> --offscreen --hidden --remote 0)
-set_tests_properties(offscreen_conflicts_hidden PROPERTIES
-    PASS_REGULAR_EXPRESSION "--offscreen cannot run with --hidden")
-add_test(NAME offscreen_conflicts_guitests
-         COMMAND $<TARGET_FILE:designer> --offscreen --gui-tests --remote 0)
-set_tests_properties(offscreen_conflicts_guitests PROPERTIES
-    PASS_REGULAR_EXPRESSION "--gui-tests cannot run with --offscreen")
-add_test(NAME offscreen_requires_remote
-         COMMAND $<TARGET_FILE:designer> --offscreen)
-set_tests_properties(offscreen_requires_remote PROPERTIES
-    PASS_REGULAR_EXPRESSION "--offscreen requires --remote")
+# testing nothing (CLAUDE.md). All exit at argument parsing, before any
+# window or GPU exists, so they run anywhere. --offscreen promised a renderer
+# at start or exit 3, so it is refused rather than aliased: --headless
+# renders, starting the renderer when first asked.
+add_test(NAME offscreen_refused
+         COMMAND $<TARGET_FILE:designer> --offscreen --remote 0)
+set_tests_properties(offscreen_refused PROPERTIES
+    PASS_REGULAR_EXPRESSION "--offscreen is gone: --headless renders")
+add_test(NAME headless_conflicts_hidden
+         COMMAND $<TARGET_FILE:designer> --headless --hidden --remote 0)
+set_tests_properties(headless_conflicts_hidden PROPERTIES
+    PASS_REGULAR_EXPRESSION "--headless cannot run with --hidden")
+add_test(NAME headless_conflicts_guitests
+         COMMAND $<TARGET_FILE:designer> --headless --gui-tests --remote 0)
+set_tests_properties(headless_conflicts_guitests PROPERTIES
+    PASS_REGULAR_EXPRESSION "--gui-tests cannot run with --headless")
+add_test(NAME headless_requires_remote
+         COMMAND $<TARGET_FILE:designer> --headless)
+set_tests_properties(headless_requires_remote PROPERTIES
+    PASS_REGULAR_EXPRESSION "--headless requires --remote")
+# LOBOLE_RENDERER=none leaves a window nothing to draw with.
+add_test(NAME renderer_none_refused_windowed
+         COMMAND ${CMAKE_COMMAND} -E env LOBOLE_RENDERER=none
+                 $<TARGET_FILE:designer> --hidden --remote 0)
+set_tests_properties(renderer_none_refused_windowed PROPERTIES
+    PASS_REGULAR_EXPRESSION "LOBOLE_RENDERER=none renders nothing")
 
 # The part gate vs the handlers it gates: two lists that must agree, and
 # until 2026-08-23 nothing checked that they did.
@@ -1437,7 +1455,8 @@ add_test(NAME render_still_reach_smoke
                  ${CMAKE_CURRENT_SOURCE_DIR}/render_still_reach_smoke.py
                  $<TARGET_FILE:designer>)
 set_tests_properties(render_still_reach_smoke PROPERTIES LABELS "gui;pygui"
-                     TIMEOUT 300 SKIP_RETURN_CODE 77)
+                     TIMEOUT 300 SKIP_RETURN_CODE 77
+                     RESOURCE_LOCK gpu)
 
 # Glass is see-through in a still: a red block behind a pane shows red
 # through `glass` and not through `steel` (docs/rendering/materials.md#glass).
@@ -1445,7 +1464,8 @@ add_test(NAME render_glass_smoke
          COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/render_glass_smoke.py
                  $<TARGET_FILE:designer>)
 set_tests_properties(render_glass_smoke PROPERTIES LABELS "gui;pygui"
-                     TIMEOUT 300 SKIP_RETURN_CODE 77)
+                     TIMEOUT 300 SKIP_RETURN_CODE 77
+                     RESOURCE_LOCK gpu)
 
 # The outdoor sky behind and over a still: blue above the horizon, ground
 # below, the sun reported, the refusals (docs/rendering/still-render.md#the-sky).
@@ -1453,7 +1473,8 @@ add_test(NAME render_sky_smoke
          COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/render_sky_smoke.py
                  $<TARGET_FILE:designer>)
 set_tests_properties(render_sky_smoke PROPERTIES LABELS "gui;pygui"
-                     TIMEOUT 300 SKIP_RETURN_CODE 77)
+                     TIMEOUT 300 SKIP_RETURN_CODE 77
+                     RESOURCE_LOCK gpu)
 
 # A show-always underlay is in a quick still with no sketch in edit, and not
 # without the flag (docs/sketching/README.md#reference-images-underlays). A
@@ -1462,7 +1483,8 @@ add_test(NAME underlay_show_always_smoke
          COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/underlay_show_always_smoke.py
                  $<TARGET_FILE:designer>)
 set_tests_properties(underlay_show_always_smoke PROPERTIES LABELS "gui;pygui"
-                     TIMEOUT 300)
+                     TIMEOUT 300 SKIP_RETURN_CODE 77
+                     RESOURCE_LOCK gpu)
 
 # The frame watchdog: a stalled main thread is logged with its label and a
 # symbolized stack, and the app carries on (docs/architecture.md#crashes-and-stalls).
@@ -1496,13 +1518,14 @@ add_test(NAME startup_failure_smoke
                  ${CMAKE_CURRENT_SOURCE_DIR}/startup_failure_smoke.py
                  $<TARGET_FILE:designer>)
 set_tests_properties(startup_failure_smoke PROPERTIES LABELS "gui;pygui"
-                     TIMEOUT 300)
+                     TIMEOUT 300 SKIP_RETURN_CODE 77
+                     RESOURCE_LOCK gpu)
 
 # The backstop: a lost device a rebuild cannot save (a second loss within 60 s
 # of a rebuild, or LOBOLE_FAULT=rebuild) is a state: the work autosaved at
 # once, a report, every drawing method refused as device_lost, the rest
 # answering, and Restart (docs/rendering/README.md#a-lost-device), windowed
-# and offscreen.
+# and --headless.
 # A stop with never-saved work offers it back at the next windowed start,
 # and opening it comes up untitled and dirty
 # (docs/versioning/README.md#a-stop-offers-unsaved-work-back). The windowed
@@ -1529,17 +1552,17 @@ add_test(NAME device_loss_smoke
                  ${CMAKE_CURRENT_SOURCE_DIR}/device_loss_smoke.py
                  $<TARGET_FILE:designer>)
 set_tests_properties(device_loss_smoke PROPERTIES LABELS "gui;pygui"
-                     TIMEOUT 300)
+                     TIMEOUT 300 SKIP_RETURN_CODE 77 RESOURCE_LOCK gpu)
 
 # A lost device is rebuilt in place and the session goes on: screenshot,
 # select_face and a quick still answer on the new device, ping counts the
 # rebuild, and set_settings {gpu_device} answers with where it landed
-# (docs/rendering/README.md#rebuilding-the-device). The offscreen half carries
-# no gui label, so the headless and sanitized suites run it; it skips (77)
-# without a Vulkan device, like offscreen_smoke.
+# (docs/rendering/README.md#rebuilding-the-device). The --headless half
+# carries no gui label, so the headless and sanitized suites run it; it skips
+# (77) without a Vulkan device, like offscreen_smoke.
 add_test(NAME device_rebuild_smoke
          COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/device_rebuild_smoke.py
-                 $<TARGET_FILE:designer> offscreen)
+                 $<TARGET_FILE:designer> headless)
 set_tests_properties(device_rebuild_smoke PROPERTIES TIMEOUT 300
                      SKIP_RETURN_CODE 77 RESOURCE_LOCK gpu)
 add_test(NAME device_rebuild_windowed_smoke
@@ -1572,7 +1595,8 @@ add_test(NAME render_quick_smoke
          COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/render_quick_smoke.py
                  $<TARGET_FILE:designer>)
 set_tests_properties(render_quick_smoke PROPERTIES LABELS "gui;pygui"
-                     TIMEOUT 300)
+                     TIMEOUT 300 SKIP_RETURN_CODE 77
+                     RESOURCE_LOCK gpu)
 
 # A motion study filmed (docs/assemblies/README.md#motion-video): png frames,
 # and gif/mp4/webm through ffmpeg read back by ffprobe; the refusals,
@@ -1581,7 +1605,7 @@ set_tests_properties(render_quick_smoke PROPERTIES LABELS "gui;pygui"
 # has no ffmpeg — shell.nix installs it, so a nix build never skips.
 # A drawing request waits for its projection off the frame: parked, in a
 # batch, cancelled, async (docs/drawings/README.md#requests-that-wait).
-# --offscreen, because --headless projects inline.
+# --headless with no renderer: a drawing's projection needs none.
 add_test(NAME drawing_parked_smoke
          COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/drawing_parked_smoke.py
                  $<TARGET_FILE:designer>)
@@ -1592,7 +1616,8 @@ add_test(NAME motion_video_smoke
          COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/motion_video_smoke.py
                  $<TARGET_FILE:designer>)
 set_tests_properties(motion_video_smoke PROPERTIES LABELS "gui;pygui"
-                     TIMEOUT 300 SKIP_RETURN_CODE 77)
+                     TIMEOUT 300 SKIP_RETURN_CODE 77
+                     RESOURCE_LOCK gpu)
 
 # An assembly sequence filmed (docs/assemblies/README.md
 # #playing-and-filming-a-sequence): the parts appear in order and travel
@@ -1601,7 +1626,8 @@ add_test(NAME assembly_video_smoke
          COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/assembly_video_smoke.py
                  $<TARGET_FILE:designer>)
 set_tests_properties(assembly_video_smoke PROPERTIES LABELS "gui;pygui"
-                     TIMEOUT 300)
+                     TIMEOUT 300 SKIP_RETURN_CODE 77
+                     RESOURCE_LOCK gpu)
 
 add_test(NAME visual_export_smoke
          COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/visual_export_smoke.py
@@ -1797,7 +1823,7 @@ set_tests_properties(sim_mesh_smoke PROPERTIES TIMEOUT 300
                      SKIP_RETURN_CODE 77)
 # ...and the pictures: element edges, the quality colours, a section made of
 # whole elements, the over colour under a range clamp and the markers, each
-# read off a screenshot's pixels. --offscreen: a real renderer, no window.
+# read off a screenshot's pixels. --headless: a real renderer, no window.
 # Self-skips (77) without a Vulkan device, Netgen or pillow.
 add_test(NAME sim_view_smoke
          COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/sim_view_smoke.py
@@ -1994,7 +2020,7 @@ set_tests_properties(generators_smoke PROPERTIES LABELS slow TIMEOUT 300)
 
 # The big generators as tests (generators/README.md#the-big-generators-as-tests):
 # each one's cheapest checking stage from nothing, against its own instance.
-# Minutes each, and a GPU for the offscreen ones, so they run only when asked
+# Minutes each, and a GPU for the ones that render, so they run only when asked
 # for: CONFIGURATIONS keeps every plain ctest -- the headless suite, CI, the
 # nix sandbox's check -- from seeing them at all, and
 #   ctest -C generators -L generators
@@ -2025,6 +2051,13 @@ foreach(gen_test ${gen_tests})
   set_tests_properties(generator_${gen} PROPERTIES
                        LABELS "generators;slow" TIMEOUT ${gen_timeout}
                        ENVIRONMENT "LOBOLE_STRICT_RETURNS=1")
+  # One that renders starts its renderer at launch: it holds the device, and
+  # skips (77) where there is none (tests/smoke_app.py, renders=True).
+  string(JSON gen_renders ERROR_VARIABLE gen_error GET "${gen_json}" renders)
+  if(gen_renders STREQUAL "ON")
+    set_tests_properties(generator_${gen} PROPERTIES RESOURCE_LOCK gpu
+                         SKIP_RETURN_CODE 77)
+  endif()
 endforeach()
 
 # The FEM reference cases (docs/simulation/README.md#reference-cases):

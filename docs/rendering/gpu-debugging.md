@@ -85,8 +85,8 @@ What to look at, in order:
    screenshot cannot.
 4. **Viewport and scissor**, whenever something is offset rather than wrong.
    The 3D viewport is a SUB-RECT of the window in the real app and the WHOLE
-   framebuffer under `--offscreen`, so a full-window assumption is invisible
-   offscreen and wrong in the app. Capture the *windowed* build for these.
+   framebuffer under `--headless`, so a full-window assumption is invisible
+   there and wrong in the app. Capture the *windowed* build for these.
 
 A capture is a **single frame**. A bug that needs two frames to appear — a
 stale attachment, two frames in flight sharing a resource — looks like "this

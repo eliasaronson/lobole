@@ -178,7 +178,7 @@ lobole-remote 8437 get_state          # from pip install lobole
 ## Testing
 
 ```
-tools/ctest -LE gui -j$(nproc)    # headless: no GPU, no display
+tools/ctest -LE gui -j$(nproc)    # headless: no display (render smokes skip without a GPU)
 ./tools/gui-tests-xvfb.sh         # the GUI suite on a virtual display
 ```
 
@@ -198,7 +198,7 @@ claude mcp add lobole -- lobole-mcp
 Scripts drive a live session over JSON-RPC (localhost only, opt-in):
 
 ```
-./lobole --remote 8437     # or --headless --remote 8437, with no GPU
+./lobole --remote 8437     # or --headless --remote 8437: no window, renders when asked
 export PYTHONPATH=$PWD/python
 python3 -m lobole.client 8437 get_state
 python3 -m lobole.client 8437 add_feature \

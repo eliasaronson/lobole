@@ -1952,8 +1952,8 @@ class _Tab:
 
     def render(self, path: _P, view="iso") -> _P:
         """Screenshot this part or assembly on its own, fitted. Needs a
-        renderer, so an `--offscreen` instance (a `--headless` one refuses,
-        saying so).
+        renderer: a `--headless` instance starts one for it, and refuses as
+        no_renderer where none can be had.
 
         Here because looking is what caught the defect none of the other
         checks could: four bolt bosses hanging off a deck flange, one solid

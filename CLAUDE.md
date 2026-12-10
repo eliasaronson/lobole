@@ -256,7 +256,9 @@ overwritten.
 
 ## Driving / screenshotting the running app
 
-The app must own a real renderer to screenshot; true `--headless` has none.
+There is one mode without a window, `--headless`: it starts with no Vulkan
+at all and brings the renderer up the first time something asks for pixels
+(docs/rendering/README.md#starting-the-renderer-when-first-asked).
 - **The human's instance is `dev-watch.sh`, and the REGISTRY says which port** —
   `~/.local/state/lobole/instances/*.json`, or `Client.instances()`; a port
   number written in a doc goes stale while the registry cannot. It is a
@@ -268,19 +270,20 @@ The app must own a real renderer to screenshot; true `--headless` has none.
   still looks like their app.
 - **Agents/CI get their OWN instance**: `./tools/headless-preview.sh --start
   <scratch-port>` backgrounds it, waits until it answers, and prints the pid;
-  `--stop <port>` kills it by the pid it announced. **Never sleep for it** — an
-  offscreen instance is drivable in about a SECOND, renderers and all.
-  Without `--start` the plain form serves in the foreground.
-  It runs `--offscreen` — the real renderer (full materials/shadows/SSAO) with
+  `--stop <port>` kills it by the pid it announced. **Never sleep for it** — a
+  headless instance is drivable in about a SECOND; its first screenshot
+  starts the renderer (a GPU, else lavapipe; `renderer_start` asks without
+  drawing). Without `--start` the plain form serves in the foreground.
+  It runs `--headless` — the real renderer (full materials/shadows/SSAO) with
   no window, no Xvfb, no display server. **It has NO PANELS, so the 3D
   viewport is the whole framebuffer** — anything that draws full-window looks
   perfect here while being scaled and offset in the real app, so that bug is
-  invisible offscreen and needs a windowed GUI test
+  invisible headless and needs a windowed GUI test
   (`cam/simulation_plays_and_gives_it_back` asserts it). It projects the
   document into the renderers only when something LOOKS (a capture, or an RPC
   that resolves an element to a mesh), so `get_state` omits `bodies[].mesh`
   while the projection is behind rather than reporting the previous edit's id
-  (docs/rendering/README.md#offscreen-mode-and-lazy-projection). A new scene renderer
+  (docs/rendering/README.md#headless-mode-and-lazy-projection). A new scene renderer
   is a row in `kRows` plus `RegisterSceneRenderers()`, both in
   src/app/GpuOwners.cpp, and nowhere else; `test_conventions.cpp` fails if
   either is missing (docs/rendering/README.md#scene-renderers).
@@ -292,7 +295,10 @@ The app must own a real renderer to screenshot; true `--headless` has none.
   unclaimed, and never the human's). One-shot:
   `headless-preview.sh --render PROJECT OUT.png <port>`. Only `ui_action`
   needs a GUI: `headless-preview.sh --gui <port>` (windowed under Xvfb).
-- **Non-visual checks need no GPU**: `build/lobole --headless --remote <port>`.
+- **Non-visual checks need no GPU**: `build/lobole --headless --remote <port>`
+  loads no driver until a pixel call; `LOBOLE_RENDERER=none` makes it refuse
+  those (`no_renderer`) instead — what the smokes launch with unless they
+  pass `renders=True` (tests/smoke_app.py).
 - **Don't guess ports**: every instance announces itself in
   `~/.local/state/lobole/instances/<port>.json` (`Client.instances()` in
   the python client). `ping` reports the port, the open project, whether it is

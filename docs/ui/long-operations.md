@@ -35,9 +35,9 @@ cancelled or failed -- and keeps the last 64 in `AppState::finishedJobs`).
 **One poll site.** `ui::PollBackgroundJobs` (`PumpRenderJob`, then
 `ReapBackgroundJobs`, then `ui::RefreshRequirementsInPlace`, which measures
 the [expression requirements](../requirements/README.md#expression) whose
-values moved -- not a job, and here for the same reason) is called once per iteration by each of the app's three
-loops: the windowed frame loop and the `--offscreen` loop in
-`src/app/main.cpp`, and the `--headless` pump in `src/app/HeadlessMain.cpp`.
+values moved -- not a job, and here for the same reason) is called once per
+iteration by each of the app's two loops in `src/app/main.cpp`: the windowed
+frame loop and the `--headless` loop.
 Where a job is reaped is therefore not a property of which panel is open: a
 push completes with the History panel closed, and a solve lands after leaving
 Simulation mode. A `finish` may start a successor (that is how a queue of
@@ -130,7 +130,7 @@ solver) cannot stop mid-pass: cancelling abandons whatever is queued and lets
 the pass in flight finish, and a finished pass's result is kept because it was
 paid for. The registry entry joins its thread on destruction, so closing the
 app or a tab mid-pass blocks for the remainder of one pass, not the whole
-operation. A `SIGTERM` to `--headless` or `--offscreen` does not wait on it
+operation. A `SIGTERM` to `--headless` does not wait on it
 past a few seconds ([stopping](../architecture.md#stopping)).
 
 ## CAM: toolpath passes
@@ -239,7 +239,7 @@ pick; `cam/adaptive_clears_off_the_frame`, `cam/surfacing_runs_off_the_frame`
 and `cam/a_profile_is_cut_off_the_frame` turn it back on and assert the
 generate returns at once and no frame is held while the passes run. Headless
 twins in `tests/test_actions.cpp` and `tests/test_cam.cpp` pump the registry
-as `HeadlessMain` does and check landing, cache hits, keep-previous, settle
+as the `--headless` loop does and check landing, cache hits, keep-previous, settle
 and cancel against a synchronous generate.
 
 Not deferred: Pocket's and Face's per-pass `SectionLoops` and the section
@@ -270,8 +270,8 @@ the worker, or the inline path -- reads the store first
   land whole (a temporary, then a rename); a torn or foreign file is a miss
   and is removed.
 - **Opened by the app, not by the core.** `ui::OpenCamSurfaceStore` at
-  startup, windowed, offscreen and headless alike -- not under the GUI suite,
-  which runs on defaults. An offscreen or headless instance does not isolate
+  startup, windowed and headless alike -- not under the GUI suite,
+  which runs on defaults. A headless instance does not isolate
   `XDG_CACHE_HOME`, so a test that reaches the store builds its own on a
   scratch directory (`tests/test_cam_surface_store.cpp`).
 
@@ -448,8 +448,8 @@ with the drawing when the hash matches, else cuts and projects; the
 after a tab switch writes the stashed tab). The run takes the projection
 and cut caches for its life and gives them back when it ends. Cancel keeps
 the views that landed. On the pan/tilt head's sheet, switching to the tab
-held the frame for 43.7 s (23 s offscreen, the reopen another 23 s); on an
-offscreen instance the switch now answers in 40 ms, the main thread is
+held the frame for 43.7 s (23 s headless, the reopen another 23 s); on a
+headless instance the switch now answers in 40 ms, the main thread is
 never held more than 37 ms while the three views project for 23 s on the
 worker, and a reopen installs the saved projections with no HLR, landed
 0.5 s after the open. `UpdateDrawingRendersNow` is the waiting form,

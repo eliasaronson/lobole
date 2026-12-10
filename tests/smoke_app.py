@@ -119,15 +119,32 @@ class Scope:
 
 
 
-# kExitNoRenderer (src/app/StartupReport.h): the app could not create a
-# renderer and said why. A smoke that needs a device skips on it (77).
-# Matching the message instead broke when the message was rewritten: the
-# offscreen smokes FAILED in a container without an ICD, where they skip.
+# kExitNoRenderer (src/app/StartupReport.h): a WINDOWED app could not
+# create a renderer and said why. A smoke that needs a device skips on it
+# (77). Matching the message instead broke when the message was rewritten.
 EXIT_NO_RENDERER = 3
 
 
 class NoRendererError(RuntimeError):
-    """The app exited with kExitNoRenderer before it listened."""
+    """No renderer can be had: a windowed app exited with kExitNoRenderer
+    before it listened, or a --headless one launched with renders=True
+    refused renderer_start as no_renderer. A smoke that needs a device skips
+    on it (77)."""
+
+
+def _skip_without_renderer(previous):
+    """A NoRendererError nobody caught ends the smoke as a skip (77): no
+    device here is an environment, not a defect."""
+    def hook(exc_type, exc, tb):
+        if issubclass(exc_type, NoRendererError):
+            print(f"SKIP: {exc}", file=sys.stderr, flush=True)
+            sys.stderr.flush()
+            os._exit(77)
+        previous(exc_type, exc, tb)
+    return hook
+
+
+sys.excepthook = _skip_without_renderer(sys.excepthook)
 
 def cgroup_dir(pid):
     """The cgroup v2 directory a process lives in, or None."""
@@ -228,7 +245,7 @@ class AppProcess:
 
 
 def launch_app(binary, extra_args=(), env=None, timeout=30.0, headless=True,
-               scope=None, cpus=None):
+               scope=None, cpus=None, renders=False):
     """Start the app on a kernel-chosen port; returns an AppProcess.
 
     Also installs an excepthook that prints the app's log before an uncaught
@@ -238,8 +255,10 @@ def launch_app(binary, extra_args=(), env=None, timeout=30.0, headless=True,
     (fem_smoke, for months) showed an assertion and nothing about why.
     """
     proc, port, log_path, tmp = _spawn(binary, extra_args, env, timeout,
-                                       headless, scope, cpus)
+                                       headless, scope, cpus, renders)
     app = AppProcess(proc, port, log_path, tmp)
+    if renders:
+        _start_renderer(binary, proc, port, log_path, tmp)
 
     previous = sys.excepthook
 
@@ -256,7 +275,7 @@ def launch_app(binary, extra_args=(), env=None, timeout=30.0, headless=True,
 
 @contextlib.contextmanager
 def launch(binary, extra_args=(), env=None, timeout=30.0, headless=True,
-           scope=None, cpus=None, archive=True):
+           scope=None, cpus=None, archive=True, renders=False):
     """Start `binary`, wait for it to name its port, yield a LaunchedApp.
 
     Raises RuntimeError with the app's own log attached if it never reports a
@@ -266,7 +285,9 @@ def launch(binary, extra_args=(), env=None, timeout=30.0, headless=True,
     (tools/bench.py) and must write nothing under the user's state.
     """
     proc, port, log_path, tmp = _spawn(binary, extra_args, env, timeout,
-                                       headless, scope, cpus)
+                                       headless, scope, cpus, renders)
+    if renders:
+        _start_renderer(binary, proc, port, log_path, tmp)
     app = LaunchedApp(proc, port, log_path, tmp)
     try:
         yield app
@@ -400,11 +421,13 @@ def _sweep_orphaned_scratch():
             shutil.rmtree(path, ignore_errors=True)
 
 
-# How many times longer than a normal build's a sanitized one takes to name
-# its port: an --offscreen start under ASan is 15 s alone against 0.6 s (a
-# Vulkan driver's initialiser grows a buffer by realloc, which ASan always
-# copies), and past the 30 s guard in a loaded sanitized suite. The build
-# tree beside the binary says which it is.
+# How many times longer than a normal build's a sanitized one takes to bring
+# its renderer up: a renderer's start under ASan is 15 s alone against 0.6 s
+# (a Vulkan driver's initialiser grows a buffer by realloc, which ASan always
+# copies), and past the 30 s guard in a loaded sanitized suite. A launch
+# pays it where the renderer starts: the first rendering call
+# (_start_renderer), or the launch itself for the window. The build tree
+# beside the binary says which it is.
 SANITIZED_LAUNCH_SLOWDOWN = 4.0
 
 
@@ -435,15 +458,43 @@ def check_cost(binary, cond, msg, expect):
         return
     expect(cond, msg)
 
+# How long the first rendering call may take on a normal build: a cold
+# driver, lavapipe compiling its pipelines, a loaded machine.
+RENDERER_START_TIMEOUT = 60.0
+
+
+def _start_renderer(binary, proc, port, log_path, tmp):
+    """renders=True: ask renderer_start, raising NoRendererError where no
+    renderer can be had (the smoke skips, 77)."""
+    from lobole.client import Client
+    timeout = RENDERER_START_TIMEOUT
+    if sanitized(binary):
+        timeout *= SANITIZED_LAUNCH_SLOWDOWN
+    c = Client.wait_for(port)
+    try:
+        c.request("renderer_start", {}, timeout=timeout)
+    except RuntimeError as e:
+        if "no_renderer" not in str(e):
+            raise
+        with contextlib.suppress(Exception):
+            proc.kill()
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise NoRendererError(f"no usable Vulkan device: {e}") from None
+    finally:
+        with contextlib.suppress(Exception):
+            c.close()
+
+
 def _spawn(binary, extra_args, env, timeout, headless, scope=None,
-           cpus=None):
+           cpus=None, renders=False):
     """Launch, wait for the app to name its port, return (proc, port, log, tmp).
 
-    `headless` is a tri-state: True runs --headless, False the windowed app,
-    and the string "offscreen" runs --offscreen (real renderer, no window) —
-    which, like headless, must work with no display server at all. `scope`
-    (a Scope) runs it in a systemd scope of its own, `cpus` (a set of CPU
-    numbers) pins it there.
+    `headless` True runs --headless, False the windowed app. A --headless
+    launch with `renders` False sets LOBOLE_RENDERER=none unless the
+    caller's env names it, so it cannot pay for a device; `renders` True
+    leaves it unset, and the launcher asks renderer_start once the app
+    listens. `scope` (a Scope) runs it in a systemd scope of its own, `cpus`
+    (a set of CPU numbers) pins it there.
     """
     # The pid named below must be the parent the kernel watches, and that is
     # the forking THREAD: a worker thread that returns would take the app
@@ -464,6 +515,11 @@ def _spawn(binary, extra_args, env, timeout, headless, scope=None,
         e["LOBOLE_EXIT_WITH_PARENT"] = str(os.getpid())
     else:
         e.pop("LOBOLE_EXIT_WITH_PARENT", None)
+    if headless and not renders and "LOBOLE_RENDERER" not in (
+            env if env is not None else {}):
+        e["LOBOLE_RENDERER"] = "none"
+    elif renders and env is None:
+        e.pop("LOBOLE_RENDERER", None)
     if headless:
         # No display: these paths run under ctest with no X, and a stray
         # DISPLAY makes it look like the windowed path is wanted. ONLY for
@@ -496,9 +552,7 @@ def _spawn(binary, extra_args, env, timeout, headless, scope=None,
 
     log_path = os.path.join(tmp, "app.log")
     cmd = [binary]
-    if headless == "offscreen":
-        cmd.append("--offscreen")
-    elif headless:
+    if headless:
         cmd.append("--headless")
     cmd += ["--remote", "0", *extra_args]
     if scope is not None:
@@ -516,7 +570,7 @@ def _spawn(binary, extra_args, env, timeout, headless, scope=None,
           file=sys.stderr)
 
     port = None
-    if sanitized(binary):
+    if sanitized(binary) and not headless:
         timeout *= SANITIZED_LAUNCH_SLOWDOWN
     deadline = time.time() + timeout
     while time.time() < deadline:

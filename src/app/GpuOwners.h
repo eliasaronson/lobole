@@ -68,7 +68,7 @@ extern ImGui_ImplVulkanH_Window g_MainWindowData;
 extern uint32_t g_MinImageCount;
 extern bool g_DisableVSync; // GUI tests: uncapped present
 extern VkSampleCountFlagBits g_MSAASamples;
-// --offscreen's render pass, which its renderers are built against.
+// --headless's render pass, which its renderers are built against.
 extern VkRenderPass g_OffscreenPass;
 inline constexpr uint32_t kOffscreenWidth = 1280, kOffscreenHeight = 720;
 inline constexpr VkFormat kOffscreenFormat = VK_FORMAT_B8G8R8A8_UNORM;
@@ -117,7 +117,7 @@ IBLTextures* SkyEnvironment(double azimuthDeg, double elevationDeg);
 namespace gpuowners {
 
 // What a build needs that the table does not own: the window (null =
-// --offscreen), the instance extensions GLFW asks for, safe mode (no ray
+// --headless), the instance extensions GLFW asks for, safe mode (no ray
 // tracing), and the state the renderers are announced in.
 struct Start {
   GLFWwindow* window = nullptr;
@@ -148,6 +148,19 @@ void Teardown();
 // The first frame is out (offscreen: the build held): the start did not die
 // in the driver, so its graphics-attempt.json goes.
 void StartedDrawing();
+
+// --headless's renderer, brought up the first time something asks for
+// pixels (docs/rendering/README.md#starting-the-renderer-when-first-asked):
+// an autosave, then the start path (Build and what follows it), with one
+// in-process retry on the software rung where software rendering cures the
+// failure -- never an execv, which would drop the open document. True when
+// the renderer is up; false with `why` when it could not be, and that is
+// remembered in app.renderer (state "unavailable"), so later calls are
+// refused without trying again. Main thread only, where every RPC handler
+// and the tick run. Defined in main.cpp beside the start path it reuses;
+// tests/test_conventions.cpp holds it to being the only caller of Build
+// outside RunWindowed.
+bool EnsureStarted(ui::AppState& app, std::string* why);
 
 // The ImGui backend's row creates nothing outside a frame boundary, and
 // main.cpp's frame loop is where that is. These are the hooks the boundary

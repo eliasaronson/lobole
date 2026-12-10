@@ -412,7 +412,8 @@ static constexpr MethodDoc ProjectMethods[] = {
      "is none), and `unsaved_slots`: every never-saved session's work no "
      "running instance owns, newest first. Each is {path, tag, "
      "modified_unix, documents, kind, offered}: `kind` the instance that "
-     "wrote it (windowed, hidden, headless, offscreen, gui-tests; null for "
+     "wrote it (windowed, hidden, headless, gui-tests, or an older "
+     "build's offscreen; null for "
      "a slot with no record), and `offered` whether File > Open Recent > "
      "Unsaved work lists it (a windowed instance's, or one with no record). "
      "open_project on a `path` opens that work untitled and dirty.",

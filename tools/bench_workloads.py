@@ -140,7 +140,7 @@ def _declared():
                    "--port", "{port}", "--out", "{out}/chassis",
                    "--save", "{out}/chassis/chassis.lob"]],
         "markers": ["project saved to"],
-        "instance": "headless",
+        "renders": False,
         "budget_s": 900,
     })
     from_test("clock", "clock/clock.lob", "big")
@@ -204,7 +204,9 @@ def cam_moves(client, results):
 class Workload:
     name: str
     doc: str
-    kind: str                       # headless | offscreen
+    # headless (LOBOLE_RENDERER=none), renders (the renderer started at
+    # launch) or lazy (left to the first pixel call): all --headless.
+    kind: str
     body: Callable
     setup: Callable = lambda ctx: None
     reset: Optional[Callable] = None
@@ -225,14 +227,43 @@ def _new_project(ctx):
 
 # startup ------------------------------------------------------------------
 
-def _startup(kind):
+def _startup():
+    # "lazy": no LOBOLE_RENDERER, as an instance nobody configured runs --
+    # and what an older build's --headless accepts, so `ab` against one
+    # compares the same launch.
     def body(ctx):
-        ping = ctx.launch_timed(kind)
-        ctx.expect(ping.get("mode") == kind,
-                   f"the instance launched is {ping.get('mode')}, not {kind}")
+        ping = ctx.launch_timed("lazy")
+        ctx.expect(ping.get("mode") == "headless",
+                   f"the instance launched is {ping.get('mode')}, not "
+                   "headless")
+        state = (ping.get("renderer") or {}).get("state", "not_started")
+        ctx.expect(state == "not_started",
+                   f"the renderer is {state} at the first ping: nothing "
+                   "asked for pixels")
     return Workload(
-        f"startup/{kind}", f"launch --{kind} to the first ping answered",
-        kind, body, launches=True, estimate_s=10, setup_s=0)
+        "startup/headless", "launch --headless to the first ping answered "
+        "(no renderer started)", "lazy", body, launches=True, estimate_s=10,
+        setup_s=0)
+
+
+def _first_render(which):
+    # Launch to the first screenshot answered: the renderer's bring-up on
+    # the first rung LOBOLE_RENDERER leaves (a GPU, or lavapipe), plus one
+    # capture of an empty part.
+    renderer = {"gpu": "hardware", "software": "software"}[which]
+
+    def body(ctx):
+        shot = os.path.join(ctx.work, "first.png")
+        ctx.launch_timed(
+            "lazy", env={"LOBOLE_RENDERER": renderer},
+            then=lambda app: app.client.request(
+                "screenshot", {"path": shot}, timeout=180),
+            phase="launch_to_first_screenshot")
+        ctx.expect(os.path.exists(shot), "the first screenshot was written")
+    return Workload(
+        f"first-render/{which}", "launch --headless with "
+        f"LOBOLE_RENDERER={renderer} to the first screenshot answered",
+        "lazy", body, launches=True, estimate_s=20, setup_s=0)
 
 
 # open -----------------------------------------------------------------------
@@ -516,8 +547,9 @@ def _first_capture(fx):
 
     return Workload(
         f"render/first-capture/{fx}",
-        f"open {fx} in a fresh --offscreen instance, then the first "
-        "screenshot, which projects the scene", "offscreen", body, setup,
+        f"open {fx} in a fresh --headless instance with its renderer up, "
+        "then the first screenshot, which projects the scene", "renders",
+        body, setup,
         fixture=fx, fresh_instance=True, set=FIXTURES[fx].set,
         estimate_s=60, setup_s=10)
 
@@ -542,7 +574,7 @@ def _passes(fx):
 
     return Workload(
         f"render/passes/{fx}", f"frame_stats renders on {fx}: the GPU "
-        "pass split", "offscreen", body, setup, fixture=fx,
+        "pass split", "renders", body, setup, fixture=fx,
         set=FIXTURES[fx].set, estimate_s=20, setup_s=10)
 
 
@@ -760,7 +792,7 @@ def _mesh_rows():
             f"mesh/render-sync/figurine-{label}",
             f"the first screenshot after importing the {label} figure, "
             "which projects it into the renderers (tessellation, outline "
-            "adjacency, picker)", "offscreen", sync_body, sync_setup,
+            "adjacency, picker)", "renders", sync_body, sync_setup,
             reset=sync_setup, repeats=reps, set="mesh",
             estimate_s=10 if not heavy else 3600, setup_s=10))
 
@@ -803,7 +835,7 @@ def _mesh_rows():
         rows.append(Workload(
             f"mesh/section/figurine-{label}",
             f"a section through the {label} figure's body: the clip and its "
-            "cap drawn, and the section's area", "offscreen", section_body,
+            "cap drawn, and the section's area", "renders", section_body,
             section_setup, reset=section_reset, repeats=reps, set="mesh",
             estimate_s=10 if not heavy else 1800,
             setup_s=10 if not heavy else 3600))
@@ -813,7 +845,7 @@ def _mesh_rows():
 # the table -----------------------------------------------------------------
 
 def _all():
-    rows = [_startup("headless"), _startup("offscreen")]
+    rows = [_startup(), _first_render("gpu"), _first_render("software")]
     for fx in FIXTURES:
         rows.append(_open_baked(fx))
     for fx in FIXTURES:

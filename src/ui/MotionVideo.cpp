@@ -502,7 +502,7 @@ bool PlanVideoFile(AppState& state, const MotionVideoRequest& req,
   }
   if (!state.beginFrameCapture)
     return fail("a video is captured with the renderer, and this instance "
-                "has none (--headless); run it --offscreen or windowed");
+                "has none");
   *plan = std::move(p);
   return true;
 }

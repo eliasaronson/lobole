@@ -123,7 +123,7 @@ Windowed replies carry `frames`, `total_frames`, `fps`, `avg_ms`, `p50_ms`,
 `p95_ms`, `max_ms`, `phases_ms`, `cpu_ms`, `display_ms`, `idle_frames`,
 `wake`, `wake_age_s`, `worst_phases_ms`, `worst_idle`,
 `swapchain{images, present_mode}`, `gpu{…}` and `hud`. `--headless` has no
-frame loop and refuses.
+frame loop: it reports per-pass GPU time instead ([below](#measuring-a-pass-offscreen)).
 
 ### GPU timestamps
 
@@ -153,14 +153,15 @@ Reading them:
 - **`main` absorbs the display stall.** The submit waits at
   `COLOR_ATTACHMENT_OUTPUT`, so the GPU's wait for the swapchain image falls
   inside the main-pass interval. In a display-bound (or occluded) window,
-  `main` reports time it did not spend shading. Measure passes offscreen.
+  `main` reports time it did not spend shading. Measure passes headless.
 
 ### Measuring a pass offscreen
 
-`--offscreen` has no swapchain, no window to cover and no UI over the scene,
+`--headless` has no swapchain, no window to cover and no UI over the scene,
 so it is where per-pass numbers are clean. `GpuTimer` runs there on one slot
 (index 0), bracketing each capture through the capture's prepass and scene
-callbacks. `frame_stats` offscreen returns `{mode, renders, gpu{…}, note}` —
+callbacks. `frame_stats` there returns `{mode: "headless", renders, gpu{…},
+note}` —
 the `gpu` block plus `*_p50_ms` medians over a 120-sample ring — and **no**
 fps or phase numbers, since there is no frame loop and a zero would read as
 infinitely fast.
@@ -171,8 +172,8 @@ infinitely fast.
   (pipelines build on first use, and clocks ramp). This is the way to measure
   a pass: saving a PNG between captures leaves the GPU idle long enough to
   drop its clocks, and the numbers then describe the idle floor. The burst is
-  `AppState::renderBurst`, installed only by `RunOffscreen`; the other modes
-  say they cannot.
+  `AppState::renderBurst`, installed only by `RunHeadless`, which starts the
+  renderer first; the window says it cannot.
 - Read `*_p50_ms`: the first render after a state change carries first-use
   work.
 
@@ -270,8 +271,7 @@ lands. `ProcessPending`'s count includes an async job still in flight
 progress. `remote_smoke` ("Idle throttle wakes on RPC") asserts N pings
 against an idle app finish in far less than N x 100 ms.
 
-`--headless` and `--offscreen` have no window to post an event to. Their
-loops wait in `RemoteServer::WaitForRequest(2 ms)` between passes, which
+`--headless` has no window to post an event to. Its loop waits in `RemoteServer::WaitForRequest(2 ms)` between passes, which
 returns as soon as a request has arrived since the last wait, so background
 jobs and autosave keep a 2 ms cadence and an RPC waits for none of it. A
 plain 2 ms sleep there put its whole length on every round trip: 2.1 ms a

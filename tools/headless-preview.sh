@@ -5,9 +5,11 @@
 # headless-preview — a Designer instance that renders WITHOUT a visible window
 # or your display session, for agents and CI to drive + screenshot themselves.
 #
-# Default is `lobole --offscreen`: a real Vulkan renderer with no window and
-# no display server at all — screenshot, render_still, render_sheet, render
-# options and face selection all work, no Xvfb involved. The one thing it
+# Default is `lobole --headless`: no window and no display server at all,
+# and a real Vulkan renderer started the first time something asks for
+# pixels — screenshot, render_still, render_sheet, render options and face
+# selection all work, no Xvfb involved; --start returns at the first ping,
+# before any renderer is paid for. The one thing it
 # cannot do is DRIVE the GUI (ui_action needs an interface to click), so
 # `--gui` keeps the old shape: the windowed app, invisible, under Xvfb.
 #
@@ -202,7 +204,7 @@ if [ "${1:-}" = "--stop" ]; then
   exit 0
 fi
 
-# --start <port>: the same offscreen instance, BACKGROUNDED, waited for, and
+# --start <port>: the same headless instance, BACKGROUNDED, waited for, and
 # announced. Without it every caller writes `nohup ... &` followed by a sleep,
 # and the sleep is always a guess -- one dogfooding round spent six and a half
 # minutes sleeping 16 s at a time past an instance that is drivable in about
@@ -215,9 +217,9 @@ if [ "${1:-}" = "--start" ]; then
   # not installed; both leave the app parented to init, which is what --stop
   # (and the instance registry it reads) already assumes.
   if command -v setsid >/dev/null; then
-    setsid "$BIN" --offscreen --remote "$PORT" >"$LOG" 2>&1 </dev/null &
+    setsid "$BIN" --headless --remote "$PORT" >"$LOG" 2>&1 </dev/null &
   else
-    nohup "$BIN" --offscreen --remote "$PORT" >"$LOG" 2>&1 </dev/null &
+    nohup "$BIN" --headless --remote "$PORT" >"$LOG" 2>&1 </dev/null &
   fi
   # setsid and nohup both exec in place here (a background job is not a
   # process-group leader), so $! is the app itself.
@@ -233,8 +235,8 @@ fi
 
 if [ "${1:-}" = "--render" ]; then
   PROJECT="$2"; OUT="$3"; PORT="${4:-8798}"
-  # One-shot: serve offscreen, drive, tear down. The app dies with the trap.
-  "$BIN" --offscreen --remote "$PORT" &
+  # One-shot: serve headless, drive, tear down. The app dies with the trap.
+  "$BIN" --headless --remote "$PORT" &
   APP=$!
   trap 'kill "$APP" 2>/dev/null || true' EXIT
   wait_ready "$PORT" "$APP"
@@ -262,5 +264,5 @@ if [ "${1:-}" = "--gui" ]; then
 fi
 
 PORT="${1:-8798}"
-echo "headless-preview: starting offscreen instance on --remote $PORT (no display server)"
-exec "$BIN" --offscreen --remote "$PORT"
+echo "headless-preview: starting headless instance on --remote $PORT (no display server; it renders when asked)"
+exec "$BIN" --headless --remote "$PORT"

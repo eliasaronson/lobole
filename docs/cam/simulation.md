@@ -621,7 +621,7 @@ nothing is generated. Playback:
 - is a session, not a mode, with one exit (`EndCamPlayback`) that restores
   everything — a GUI test asserts nothing is left behind;
 - wakes the frame pacer while playing;
-- uses a steady clock, not ImGui's, so an offscreen instance can play.
+- uses a steady clock, not ImGui's, so a headless instance can play.
 
 The overlay colours that land on the workpiece (`kDoneColor`, `kAheadCut`,
 `kGhostLine`) are calibrated against the stock's brightness; they are the
@@ -655,6 +655,6 @@ other setups' memo hits and misses as it should. The hidden
 names a directory holding `chess.lob` and the posted files) times the parts
 of a check on a job on disk. The GUI cases
 `cam/simulation_plays_and_gives_it_back`, `cam/simulate_says_why_at_the_click`
-and `cam/a_rotary_part_turns_as_it_plays` run windowed, because an offscreen
+and `cam/a_rotary_part_turns_as_it_plays` run windowed, because a headless
 instance has no panels and a renderer drawing into the wrong sub-region looks
 right there. `tests/render_pixel_smoke.py` covers the renderers.

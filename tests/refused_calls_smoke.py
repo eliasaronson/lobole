@@ -1011,6 +1011,16 @@ def main():
                   {"feature": dict(too_big, radius_expr="1000"),
                    "fit": "reduce"},
                   needle="which a number would overwrite", tab=part["name"])
+            # A batch with a call that draws, on an instance with no
+            # renderer (smoke_app's LOBOLE_RENDERER=none): refused whole,
+            # before the transaction opens, so the edit before it never
+            # lands (docs/scripting/rpc.md#a-refused-call-changes-nothing).
+            check("a pixel call in a batch, no renderer", "batch",
+                  {"calls": [{"method": "add_feature",
+                              "params": {"feature": too_big}},
+                             {"method": "select_face",
+                              "params": {"mesh": 0, "face": 0}}]},
+                  needle="no_renderer", tab=part["name"])
             check("fit reduce in a batch", "batch",
                   {"calls": [{"method": "add_feature",
                               "params": {"feature": too_big,

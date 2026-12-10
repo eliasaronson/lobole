@@ -289,6 +289,7 @@
   "rename_variable": ["name", "new_name", "scope"],
   "render_sheet": ["focus", "path", "views"],
   "render_still": ["backdrop", "fit", "ground", "height", "line_weight", "mode", "outlines", "path", "samples", "seed", "sun_azimuth_deg", "sun_elevation_deg", "supersample", "width"],
+  "renderer_start": [],
   "reset_layout": [],
   "route_report": ["centreline", "clearance_to", "route", "study"],
   "rt_build": [],

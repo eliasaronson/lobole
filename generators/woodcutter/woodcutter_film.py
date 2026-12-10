@@ -304,8 +304,10 @@ def main():
         fail(f"no {receipt}: run build.py first")
     s = json.loads(receipt.read_text())["sizes"]
     d = connect(args.port)
-    if d.call("ping").get("mode") == "headless":
-        fail("a headless instance has no renderer to film with")
+    try:
+        d.call("renderer_start")
+    except Exception as e:  # noqa: BLE001 - its words are the reason
+        fail(f"this instance has no renderer to film with: {e}")
     d.call("open_project", path=str(out / "woodcutter.lob"))
     res = films(d, s, out)
     d.call("save_project", path=str(out / "woodcutter.lob"))

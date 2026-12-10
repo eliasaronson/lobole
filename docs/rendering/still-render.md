@@ -48,14 +48,14 @@ mode and in the dialog; "no geometry to render" is kept for a part that is
 genuinely empty, and an assembly with no occurrences says that.
 
 The RPC is synchronous. It pulls the renderer projection first
-([README.md#offscreen-mode-and-lazy-projection](README.md#offscreen-mode-and-lazy-projection)),
-so it works on a `--offscreen` instance.
+([README.md#headless-mode-and-lazy-projection](README.md#headless-mode-and-lazy-projection)),
+so it works on a `--headless` instance, which starts its renderer for it.
 
 ## Framing
 
 `fit_view` frames the geometry for the *viewport's* aspect; a still projects
 at `width / height`. When the still is narrower than the viewport, a
-fit-then-render crops — and offscreen the viewport aspect is whatever the
+fit-then-render crops — and headless the viewport aspect is whatever the
 framebuffer happens to be. So:
 
 - `render_still {fit: true}` fits at the still's own size before rendering;
@@ -236,7 +236,8 @@ tinted. See [materials.md#glass](materials.md#glass).
 ## Quick mode
 
 `AppState::captureRaster` (a `RasterStill` request) is installed by
-`main.cpp` in both the windowed and the `--offscreen` loop — a capability
+`main.cpp` in both the windowed and the `--headless` loop (which starts the
+renderer first) — a capability
 only `main.cpp` can provide, reachable from `ui/` and `remote/`.
 `CaptureRasterStill`:
 
@@ -251,7 +252,7 @@ only `main.cpp` can provide, reachable from `ui/` and `remote/`.
    ([sketching](../sketching/README.md#reference-images-underlays)), by
    `ui::SyncUnderlays` in `AimRenderersAt` — never the edited sketch's own,
    since a capture draws no sketch. That call is also what fills the
-   renderer offscreen, where no frame loop runs. A motion video's frames
+   renderer headless, where no frame loop runs. A motion video's frames
    take the same path;
 4. restores every size it changed, so the next frame is the frame it would
    have been.
@@ -316,7 +317,7 @@ The still's radiance and G-buffer readbacks use host-cached memory
 
 ## Tests
 
-- `tests/render_quick_smoke.py` — on an `--offscreen` instance: a quick
+- `tests/render_quick_smoke.py` — on a `--headless` instance: a quick
   still of exactly the requested size, not one colour, in seconds; a
   path-tracer parameter in quick mode is refused naming it, as are bad
   `line_weight` and `outlines` values; the viewport's own screenshot is

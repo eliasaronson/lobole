@@ -104,7 +104,8 @@ def main():
         for k in bench.INJECTED:
             env.pop(k, None)
         history = os.path.join(tmp, "history.jsonl")
-        # A run names the GPU from an --offscreen instance's ping, cached a
+        # A run names the GPU from a --headless instance's ping (its renderer
+        # started for it), cached a
         # boot; seeding the cache keeps this test headless (no device).
         cache = os.path.join(tmp, "cache", "lobole", "bench")
         os.makedirs(cache)

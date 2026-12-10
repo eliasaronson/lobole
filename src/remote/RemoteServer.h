@@ -41,10 +41,10 @@ class Parking;
 // registry so a client learns it before trying.
 //   Gui       — windowed frame loop; renders, screenshots, and (per build)
 //               the ImGui test engine.
-//   Headless  — document engine only; no renderer of any kind.
-//   Offscreen — real renderer with no window or display server; renders
-//               work, there is no GUI to drive.
-enum class RemoteMode { Gui, Headless, Offscreen };
+//   Headless  — no window or display server; a real renderer brought up the
+//               first time something asks for pixels
+//               (gpuowners::EnsureStarted), and no GUI to drive.
+enum class RemoteMode { Gui, Headless };
 
 class RemoteServer {
 public:
@@ -90,7 +90,7 @@ public:
   void SetWakeCallback(std::function<void()> wake) { m_wake = std::move(wake); }
 
   // The same notification for a loop with no window to post an event to
-  // (--headless, --offscreen): sleeps up to `most`, returning as soon as a
+  // (--headless): sleeps up to `most`, returning as soon as a
   // request has arrived since the last call. A fixed sleep there put its
   // whole length on every RPC's round trip -- ~2 ms a call, ~13 000 calls in
   // refused_calls_smoke -- and a loaded machine stretches every sleep.
@@ -194,13 +194,10 @@ private:
   std::atomic<bool> m_running{false};
   RemoteMode m_mode = RemoteMode::Headless;
   // Something outside this class fulfils the screenshot/sheet handshake
-  // (WantsScreenshot/ScreenshotDone): the windowed frame loop in Gui, the
-  // offscreen tick in Offscreen, nothing in Headless. Gating on this is what
-  // keeps a capture request from wedging the queue in a mode where nothing
-  // ever answers it: accepting one sets m_screenshotPending and
-  // ProcessPending then queues every later request behind a capture that
-  // would never come.
-  bool CaptureAvailable() const { return m_mode != RemoteMode::Headless; }
+  // (WantsScreenshot/ScreenshotDone) in both modes: the windowed frame loop,
+  // or the headless tick once its renderer is up. A capture is staged only
+  // after the NeedsRenderer gate brought the renderer up, so none waits for
+  // a renderer that never comes.
   uint16_t m_port = 0;
   int m_listenFd = -1;
 

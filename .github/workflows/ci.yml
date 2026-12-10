@@ -133,14 +133,15 @@ jobs:
           total=${line#*/}; total=${total%% passed}
           [ "$ok" = "$total" ] || exit 1
 
-      # --offscreen: real renderer, no window, no display server — so no
-      # xvfb-run here, deliberately: needing one would be the regression this
-      # step exists to catch. Same lavapipe ICD as above; lavapipe emulates
-      # ray query on the CPU, so even the render_still assertions run.
-      # VK_DRIVER_FILES comes from the discovery step above, through
-      # GITHUB_ENV — one answer for both steps.
-      - name: Offscreen smoke (software Vulkan, NO Xvfb)
-        run: ctest --test-dir build -R offscreen_smoke --output-on-failure
+      # --headless with its renderer started when first asked: a real
+      # renderer, no window, no display server — so no xvfb-run here,
+      # deliberately: needing one would be the regression this step exists to
+      # catch. Same lavapipe ICD as above; lavapipe emulates ray query on the
+      # CPU, so even the render_still assertions run. VK_DRIVER_FILES comes
+      # from the discovery step above, through GITHUB_ENV — one answer for
+      # both steps.
+      - name: Headless render smokes (software Vulkan, NO Xvfb)
+        run: ctest --test-dir build -R '^(offscreen_smoke|lazy_renderer_smoke)$' --output-on-failure
 
       # Pixel regression, and the one place it can be a real gate. lavapipe is
       # bit-reproducible for a fixed scene and camera (measured: three separate
