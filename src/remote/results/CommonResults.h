@@ -203,7 +203,9 @@ LOBOLE_RESULT(ProjectEdit, regen, digest, requirements)
 // A call that answers no keys, `{}`: it ran, and its effect is read
 // elsewhere (fit_view, a UI action, a removal with no part to regenerate).
 // The row's text is `{}`, a closed object with nothing in it.
-struct Done {};
+struct Done {
+  // No fields: the answer is `{}`.
+};
 LOBOLE_RESULT(Done)
 
 // --- the envelope: what the dispatcher adds to ANY answer ------------------
