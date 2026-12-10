@@ -3,6 +3,7 @@
 
 #include "remote/RemotePrintFit.h"
 #include "remote/InspectionContracts.h"
+#include "remote/results/PrintFitResults.h"
 
 #include "cad/CADKernel.h"
 #include "core/AssemblySolve.h"
@@ -143,34 +144,7 @@ static constexpr MethodDoc PrintFitMethods[] = {
      "max_bridge_mm?:number>0, min_gap_mm?:number>0, "
      "stl_deflection_mm?:number>0, min_air_mm?:number>0, "
      "max_slender_ratio?:number>0, flex?:object[]",
-     remote::NoFlags,
-     "bed:{contact_area_mm2:number, lowest_mm:number, on_bed:string[], "
-     "status:string, tol_mm:number}, bed_fit:{note:string, status:string, "
-     "bed_mm?:number[], exclude_mm?:number[][], extent_mm?:number[], "
-     "intrusions?:{body:string, footprint_mm:number[], off_bed?:bool, "
-     "overlap_mm2?:number, zone?:int, zone_mm?:number[]}[], "
-     "profile?:string, shortfall_mm?:number[]}, bodies:{body:int, "
-     "lowest_mm:number, name:string, solids:int, watertight:bool}[], "
-     "bridges:{area_mm2:number, faces:object[], limit_from:string, "
-     "limit_mm:number, note:string, status:string, "
-     "worst_span_mm:number, source?:string}, "
-     "chords:{deflection_from:string, deflection_mm:number, "
-     "limit_mm:number, note:string, status:string}, "
-     "clearance:{note:string, pairs:object[], pruned:int, "
-     "required_from:string, required_mm:number, status:string, "
-     "tolerance_mm:number, min_mm?:number}, direction:number[], "
-     "ok:bool, overhang:{allowance_mm2:number, area_mm2:number, "
-     "faces:object[], limit_deg:number, limit_from:string, note:string, "
-     "status:string, worst_deg:number, source?:string, worst?:object}, "
-     "process:string|null, receipt:{claims:object[], schema:string, "
-     "standing:string, summary:string}, shells:{expected:int, "
-     "joined:string[][], pieces:int, split:any[], status:string, "
-     "watertight:bool}, stacking:{lifted:object[], limit_from:string, "
-     "limit_mm:number, note:string, pairs:object[], pieces:int, "
-     "samples:int, status:string, tolerance_mm:number, source?:string}, "
-     "slender:{limit:number, limit_from:string, note:string, over:int, "
-     "pieces:object[], sections:int, status:string, source?:string}, "
-     "flex:{members:object[], note:string, over:int, status:string}"},
+     remote::NoFlags, remote::Returns<CheckPrintAnswer>()},
     {"check_fit",
      "ISO 286 limits and fits. {hole:{class:\"H7\"}} alone gives that "
      "class's band; adding {shaft:{class:\"g6\"}} gives the fit between "
@@ -199,14 +173,7 @@ static constexpr MethodDoc PrintFitMethods[] = {
      "A side with no face may say {print: {process, material}} to ask before "
      "there is a model.",
      "hole, intent, part, shaft, size", remote::NoFlags,
-     "hole:{class:string, it:number, it_grade:int, lower:number, "
-     "max:number, min:number, upper:number}, print?:{hole?:object, "
-     "shaft?:object}, print_notes?:string[], size:number, "
-     "size_from:string, measured?:{hole?:number, shaft?:number}, "
-     "intent?:string, intent_ok?:bool, kind?:string, "
-     "max_clearance?:number, min_clearance?:number, note?:string, "
-     "shaft?:{class:string, it:number, it_grade:int, lower:number, "
-     "max:number, min:number, upper:number}"},
+     remote::Returns<CheckFitAnswer>()},
     {"list_print_profiles",
      "Your print profiles, from ~/.config/lobole/print_profiles/*.json "
      "(docs/tolerances/README.md#print-profiles): each a named copy of an "
@@ -233,19 +200,7 @@ static constexpr MethodDoc PrintFitMethods[] = {
      "part names one (set_print_process {profile}) and EMBEDS a copy. "
      "`defaults` are the built-in tables, read-only, that a new profile "
      "starts from (get_print_process's `tables`).",
-     "", remote::NoFlags,
-     "defaults:{conditions:string, material:string, "
-     "min_reliable_thread_mm:number, process:string, "
-     "repeatability_mm:number, repeatability_source:string, "
-     "rows:object[]}[], dir:string, profiles:{material:string, "
-     "name:string, process:string, rows:object[], "
-     "stl_deflection_mm:number, stl_deflection_stated:bool, "
-     "layer_height_mm?:number, z_gap_mm?:number, bed_mm?:number[], "
-     "bed_exclude_mm?:number[][], line_width_mm?:number, "
-     "slender_ratio?:number, slender_ratio_source?:string, "
-     "snap_strain_in_layer_pct?:number, "
-     "snap_strain_across_layers_pct?:number, snap_strain_source?:string, "
-     "conditions?:string}[]"},
+     "", remote::NoFlags, remote::Returns<PrintProfiles>()},
     {"save_print_profile",
      "Write a print profile to your store {profile: {name, process, "
      "material, conditions?, stl_deflection_mm?, layer_height_mm?, "
@@ -280,15 +235,7 @@ static constexpr MethodDoc PrintFitMethods[] = {
      "would share a file with another. Open parts keep their copy; "
      "get_print_process then reports `match: differs`.",
      "from_part, part, profile", remote::NotInBatch,
-     "conditions?:string, material:string, name:string, process:string, "
-     "rows:{allowance_mm:number, from_mm:number, kind:string, "
-     "source?:string, to_mm?:number}[], stl_deflection_mm:number, "
-     "stl_deflection_stated:bool, layer_height_mm?:number, "
-     "z_gap_mm?:number, bed_mm?:number[], bed_exclude_mm?:number[][], "
-     "line_width_mm?:number, "
-     "slender_ratio?:number, slender_ratio_source?:string, "
-     "snap_strain_in_layer_pct?:number, "
-     "snap_strain_across_layers_pct?:number, snap_strain_source?:string"},
+     remote::Returns<PrintProfileRow>()},
     {"delete_print_profile",
      "Remove a print profile from your store {name}. A part printed with it "
      "keeps its copy and reports `match: missing`.",
@@ -317,14 +264,7 @@ static constexpr MethodDoc PrintFitMethods[] = {
      "at. `part` (name, stable id or slot index) sets it on any part, not "
      "only the active one, in that part's undo history.",
      "clear, material, part, process, profile", remote::NoFlags,
-     "print:{material:string, process:string, stl_deflection_mm:number, "
-     "match?:string, profile?:string, conditions?:string, "
-     "rows?:object[], layer_height_mm?:number, z_gap_mm?:number, "
-     "bed_mm?:number[], bed_exclude_mm?:number[][], line_width_mm?:number, "
-     "slender_ratio?:number, slender_ratio_source?:string, "
-     "snap_strain_in_layer_pct?:number, "
-     "snap_strain_across_layers_pct?:number, snap_strain_source?:string}, "
-     "threads:object[], confirm?:string"},
+     remote::Returns<SetPrintProcessAnswer>()},
     {"get_print_process",
      "This part's print process (null when it is not printed; a thread's "
      "`pitch` in mm) and the whole "
@@ -340,24 +280,7 @@ static constexpr MethodDoc PrintFitMethods[] = {
      "uses yours, save_print_profile {from_part} keeps the part's) or "
      "missing. `stl_deflection_mm` is what export_stl meshes it at. A "
      "printed part also lists its Threads with what to model for each.",
-     "part", remote::Deferrable,
-     "confirm:string, print:{material:string, process:string, "
-     "stl_deflection_mm:number, match?:string, profile?:string, "
-     "conditions?:string, rows?:object[], layer_height_mm?:number, "
-     "z_gap_mm?:number, bed_mm?:number[], bed_exclude_mm?:number[][], "
-     "line_width_mm?:number, "
-     "slender_ratio?:number, slender_ratio_source?:string, "
-     "snap_strain_in_layer_pct?:number, "
-     "snap_strain_across_layers_pct?:number, snap_strain_source?:string}|null, "
-     "tables:{conditions:string, "
-     "material:string, min_reliable_thread_mm:number, process:string, "
-     "repeatability_mm:number, repeatability_source:string, "
-     "rows:object[]}[], threads?:{allowance_mm:number, confirm:string, "
-     "designation:string, failed?:string, feature_id:int, known:bool, "
-     "model_face?:number, model_major?:number, modeled:bool, "
-     "modelled_major:number, name:string, notes:string[], pitch:number, "
-     "prints_major:number, sentence:string, side:string, "
-     "want_major?:number}[]"},
+     "part", remote::Deferrable, remote::Returns<GetPrintProcessAnswer>()},
     {"print_allowance",
      "What to MODEL for one printed diameter (a thread's `pitch` in mm): "
      "{kind: hole|shaft|"
@@ -383,13 +306,7 @@ static constexpr MethodDoc PrintFitMethods[] = {
      "accepted.",
      "designation, kind, material, part, process, profile, size_mm, "
      "stl_deflection_mm",
-     remote::Deferrable,
-     "allowance_mm:number, basic_mm:number, confirm:string, "
-     "designation?:string, kind:string, material:string, "
-     "model_mm:number, pitch?:number, process:string, source:string, "
-     "stl_chord_loss_mm:number, stl_deflection_mm:number, "
-     "stl_note:string, profile?:string, note?:string, from?:string, "
-     "interference_side_mm?:number"},
+     remote::Deferrable, remote::Returns<PrintAllowanceAnswer>()},
     {"set_tolerance",
      "Record what a face's SIZE is allowed to vary by: {feature_id, element, "
      "class: \"H7\"} — or {lower, upper} in mm for limits no class "
@@ -429,14 +346,7 @@ static constexpr MethodDoc PrintFitMethods[] = {
      "or the distance between the two faces. A ref whose element no longer "
      "resolves is listed `resolved: false` rather than dropped: the intent "
      "outlives the topology that carried it.",
-     "part", remote::NoFlags,
-     "tolerances:{class?:string, element:string, feature_id:int, "
-     "id:int, kind:string, max:number, min:number, nominal:number, "
-     "resolved:bool, b?:object, comment?:string, lower?:number, "
-     "upper?:number, lower_expr?:string, upper_expr?:string, printed?:string, "
-     "press_mm?:number, "
-     "tolerance_mm?:number, side?:string, press_from?:string, "
-     "error?:string}[]"},
+     "part", remote::NoFlags, remote::Returns<ToleranceList>()},
     {"clear_tolerance",
      "Remove one tolerance by {id}, from the active part or `part` (name, "
      "stable id or slot index).",
@@ -474,131 +384,158 @@ static constexpr MethodDoc PrintFitMethods[] = {
      "part is at the size it prints (its model carries the allowance) and "
      "carries `print` with what to model; one modelled at the bare size is "
      "unverified as two basic sizes, and the reason says what to model.",
-     "", remote::NoFlags,
-     "failed:int, fits:{hole?:object, kind?:string, mate:int, "
-     "mate_name:string, mate_type:string, max_clearance?:number, "
-     "min_clearance?:number, note?:string, shaft?:object, size?:number, "
-     "status:string, reason?:string}[], passed:int, "
-     "receipt:{claims:object[], schema:string, standing:string, "
-     "summary:string}, reported:int, status:string, unverified:int, "
-     "warned:int"},
+     "", remote::NoFlags, remote::Returns<CheckFitsAnswer>()},
 };
 std::span<const MethodDoc> PrintFitMethodDocs() { return PrintFitMethods; }
 
 // A printed side of a fit on the wire
 // (docs/tolerances/README.md#printed-parts).
-json PrintedDiameterJson(const ui::PrintedDiameter& d, const std::string& cls) {
-  json j{{"process", d.process.process},
-         {"material", d.process.material},
-         {"kind", d.hole ? "bore" : "shaft"},
-         {"basic", d.basic},
-         {"allowance_mm", d.allowance},
-         {"model", d.model},
-         {"sentence", d.Sentence(cls)},
-         {"source", d.source},
-         {"confirm", printfit::ConfirmNote(d.source)}};
+PrintedDiameterRow PrintedDiameterOf(const ui::PrintedDiameter& d,
+                                     const std::string& cls) {
+  PrintedDiameterRow j;
+  j.process = d.process.process;
+  j.material = d.process.material;
+  j.kind = d.hole ? "bore" : "shaft";
+  j.basic = d.basic;
+  j.allowance_mm = d.allowance;
+  j.model = d.model;
+  j.sentence = d.Sentence(cls);
+  j.source = d.source;
+  j.confirm = printfit::ConfirmNote(d.source);
   if (d.modelled) {
-    j["modelled"] = *d.modelled;
-    j["prints"] = d.Prints();
-    j["compensated"] = d.Compensated();
+    j.modelled = *d.modelled;
+    j.prints = d.Prints();
+    j.compensated = d.Compensated();
   }
   if (!d.bandNote.empty())
-    j["band_note"] = d.bandNote;
+    j.band_note = d.bandNote;
+  return j;
+}
+
+json PrintedDiameterJson(const ui::PrintedDiameter& d, const std::string& cls) {
+  return Answer(PrintedDiameterOf(d, cls));
+}
+
+PrintedThreadRow PrintedThreadOf(const ui::PrintedThread& t) {
+  PrintedThreadRow j;
+  j.feature_id = t.featureId;
+  j.name = t.name;
+  j.designation = t.designation;
+  j.side = t.external ? "external" : "internal";
+  j.modeled = t.modeled;
+  j.known = t.known;
+  j.pitch = t.pitch;
+  j.allowance_mm = t.allowance;
+  j.modelled_major = t.modelledMajor;
+  j.prints_major = t.printsMajor;
+  j.notes = t.notes;
+  j.sentence = t.Sentence();
+  j.confirm = printfit::ConfirmNote(t.source);
+  if (!t.failed.empty())
+    j.failed = t.failed;
+  if (t.known) {
+    j.want_major = t.wantMajor;
+    j.model_major = t.modelMajor;
+    j.model_face = t.modelFace;
+  }
   return j;
 }
 
 json PrintedThreadJson(const ui::PrintedThread& t) {
-  json j{{"feature_id", t.featureId},
-         {"name", t.name},
-         {"designation", t.designation},
-         {"side", t.external ? "external" : "internal"},
-         {"modeled", t.modeled},
-         {"known", t.known},
-         {"pitch", t.pitch},
-         {"allowance_mm", t.allowance},
-         {"modelled_major", t.modelledMajor},
-         {"prints_major", t.printsMajor},
-         {"notes", t.notes},
-         {"sentence", t.Sentence()},
-         {"confirm", printfit::ConfirmNote(t.source)}};
-  if (!t.failed.empty())
-    j["failed"] = t.failed;
-  if (t.known) {
-    j["want_major"] = t.wantMajor;
-    j["model_major"] = t.modelMajor;
-    j["model_face"] = t.modelFace;
-  }
-  return j;
+  return Answer(PrintedThreadOf(t));
 }
 
 namespace {
 
-json PrintTablesJson() {
-  json tables = json::array();
+std::vector<PrintTable> PrintTablesOf() {
+  std::vector<PrintTable> tables;
   for (const printfit::Table& t : printfit::Tables()) {
-    json rows = json::array();
+    PrintTable& out = tables.emplace_back();
     for (const printfit::Row& r : t.rows) {
-      json row{{"kind", printfit::PrintedName(r.kind)},
-               {"from_mm", r.fromMm},
-               {"allowance_mm", r.allowanceMm},
-               {"source", r.source}};
-      row["to_mm"] = r.toMm >= 1e8 ? json(nullptr) : json(r.toMm);
-      rows.push_back(std::move(row));
+      PrintTableRow& row = out.rows.emplace_back();
+      row.kind = printfit::PrintedName(r.kind);
+      row.from_mm = r.fromMm;
+      row.allowance_mm = r.allowanceMm;
+      row.source = r.source;
+      if (r.toMm < 1e8)
+        row.to_mm.emplace(r.toMm);
     }
     const printfit::Process pr{t.process, t.material};
-    tables.push_back(
-        {{"process", t.process},
-         {"material", t.material},
-         {"conditions", t.conditions},
-         {"repeatability_mm", printfit::ProcessRepeatabilityMm(pr)},
-         {"repeatability_source", printfit::ProcessRepeatabilitySource(pr)},
-         {"min_reliable_thread_mm", printfit::MinReliableThreadMm(pr)},
-         {"rows", std::move(rows)}});
+    out.process = t.process;
+    out.material = t.material;
+    out.conditions = t.conditions;
+    out.repeatability_mm = printfit::ProcessRepeatabilityMm(pr);
+    out.repeatability_source = printfit::ProcessRepeatabilitySource(pr);
+    out.min_reliable_thread_mm = printfit::MinReliableThreadMm(pr);
   }
   return tables;
 }
 
-// A print process on the wire: the pair, and with a profile its name, the
-// embedded copy's rows and how it stands against the store.
-json ProcessJson(const ui::AppState& state,
-                 const std::optional<printfit::Process>& p) {
-  if (!p)
-    return nullptr;
-  json j{{"process", p->process}, {"material", p->material}};
-  if (p->profile) {
-    j["profile"] = p->profile->name;
-    j["match"] = printfit::ProfileMatchName(
-        printfit::MatchProfile(state.printProfiles, *p));
-    if (!p->profile->table.conditions.empty())
-      j["conditions"] = p->profile->table.conditions;
-    json rows = json::array();
-    for (const printfit::Row& r : p->profile->table.rows)
-      rows.push_back(DocumentIO::PrintRowToJson(r));
-    j["rows"] = std::move(rows);
-    if (p->profile->layerHeightMm > 0.0)
-      j["layer_height_mm"] = p->profile->layerHeightMm;
-    if (p->profile->zGapMm > 0.0)
-      j["z_gap_mm"] = p->profile->zGapMm;
-    if (p->profile->bedMm)
-      j["bed_mm"] = *p->profile->bedMm;
-    if (!p->profile->bedExcludeMm.empty()) // v181
-      j["bed_exclude_mm"] = p->profile->bedExcludeMm;
-    if (p->profile->lineWidthMm > 0.0) // v181
-      j["line_width_mm"] = p->profile->lineWidthMm;
-    if (p->profile->slenderRatio > 0.0) { // v185
-      j["slender_ratio"] = p->profile->slenderRatio;
-      j["slender_ratio_source"] = p->profile->slenderSource;
-    }
-    // v237
-    if (p->profile->snapStrainInLayerPct > 0.0)
-      j["snap_strain_in_layer_pct"] = p->profile->snapStrainInLayerPct;
-    if (p->profile->snapStrainAcrossLayersPct > 0.0)
-      j["snap_strain_across_layers_pct"] =
-          p->profile->snapStrainAcrossLayersPct;
-    if (!p->profile->snapStrainSource.empty())
-      j["snap_strain_source"] = p->profile->snapStrainSource;
+// A profile's row as DocumentIO::PrintRowToJson writes it: "and up" is no
+// `to_mm`, and an empty source none.
+PrintRow PrintRowOf(const printfit::Row& r) {
+  PrintRow j;
+  j.kind = printfit::PrintedName(r.kind);
+  j.from_mm = r.fromMm;
+  j.allowance_mm = r.allowanceMm;
+  if (r.toMm < printfit::kAboveMm)
+    j.to_mm = r.toMm;
+  if (!r.source.empty())
+    j.source = r.source;
+  return j;
+}
+
+// What a profile states beyond its pair and rows, each only when stated:
+// the one list the profile and a part's process both carry.
+template <class Row>
+void FillProfileSettings(Row& j, const printfit::Profile& pr) {
+  if (!pr.table.conditions.empty())
+    j.conditions = pr.table.conditions;
+  if (pr.layerHeightMm > 0.0)
+    j.layer_height_mm = pr.layerHeightMm;
+  if (pr.zGapMm > 0.0)
+    j.z_gap_mm = pr.zGapMm;
+  if (pr.bedMm)
+    j.bed_mm = *pr.bedMm;
+  if (!pr.bedExcludeMm.empty()) // v181
+    j.bed_exclude_mm = pr.bedExcludeMm;
+  if (pr.lineWidthMm > 0.0) // v181
+    j.line_width_mm = pr.lineWidthMm;
+  if (pr.slenderRatio > 0.0) { // v185
+    j.slender_ratio = pr.slenderRatio;
+    j.slender_ratio_source = pr.slenderSource;
   }
-  j["stl_deflection_mm"] = printfit::StlDeflectionMm(*p);
+  // v237
+  if (pr.snapStrainInLayerPct > 0.0)
+    j.snap_strain_in_layer_pct = pr.snapStrainInLayerPct;
+  if (pr.snapStrainAcrossLayersPct > 0.0)
+    j.snap_strain_across_layers_pct = pr.snapStrainAcrossLayersPct;
+  if (!pr.snapStrainSource.empty())
+    j.snap_strain_source = pr.snapStrainSource;
+}
+
+// A print process on the wire: the pair, and with a profile its name, the
+// embedded copy's rows and how it stands against the store. Null when the
+// part is not printed.
+remote::Nullable<PrintProcessRow>
+ProcessOf(const ui::AppState& state,
+          const std::optional<printfit::Process>& p) {
+  if (!p)
+    return std::nullopt;
+  PrintProcessRow j;
+  j.process = p->process;
+  j.material = p->material;
+  if (p->profile) {
+    j.profile = p->profile->name;
+    j.match = printfit::ProfileMatchName(
+        printfit::MatchProfile(state.printProfiles, *p));
+    std::vector<PrintRow> rows;
+    for (const printfit::Row& r : p->profile->table.rows)
+      rows.push_back(PrintRowOf(r));
+    j.rows = std::move(rows);
+    FillProfileSettings(j, *p->profile);
+  }
+  j.stl_deflection_mm = printfit::StlDeflectionMm(*p);
   return j;
 }
 
@@ -671,21 +608,423 @@ void AddPressBand(json& out, const fitband::PrintedBand& pb) {
     out["press_from"] = "the built-in default: the profile has no press row";
 }
 
-json PrintProfileWire(const ui::AppState& state, const printfit::Profile& pr) {
-  json j = DocumentIO::PrintProfileToJson(pr);
-  j["stl_deflection_mm"] = printfit::StlDeflectionMm(printfit::FromProfile(pr));
-  j["stl_deflection_stated"] = pr.stlDeflectionMm > 0.0;
-  (void)state;
+// The same band on a listed tolerance.
+void AddPressBand(ToleranceRow& out, const fitband::PrintedBand& pb) {
+  out.printed = "press";
+  out.press_mm = pb.band.pressMm;
+  out.tolerance_mm = pb.band.toleranceMm;
+  out.min = pb.band.basicMm + pb.band.lowerMm;
+  out.max = pb.band.basicMm + pb.band.upperMm;
+  out.side = pb.bore ? "bore" : "pin";
+  if (pb.band.builtinFallback)
+    out.press_from = "the built-in default: the profile has no press row";
+}
+
+// A profile as DocumentIO::PrintProfileToJson writes it, with the chord
+// deviation an export takes and whether the profile states it.
+PrintProfileRow PrintProfileOf(const printfit::Profile& pr) {
+  PrintProfileRow j;
+  j.name = pr.name;
+  j.process = pr.table.process;
+  j.material = pr.table.material;
+  FillProfileSettings(j, pr);
+  for (const printfit::Row& r : pr.table.rows)
+    j.rows.push_back(PrintRowOf(r));
+  j.stl_deflection_mm = printfit::StlDeflectionMm(printfit::FromProfile(pr));
+  j.stl_deflection_stated = pr.stlDeflectionMm > 0.0;
   return j;
 }
 
+// save_print_profile's `profile`, read: without rows it starts as the
+// built-in table of its pair, the defaults to correct.
+printfit::Profile ProfileFromParam(const json& given) {
+  json pj = given;
+  if (!pj.is_object())
+    throw std::runtime_error("save_print_profile: `profile` is an object");
+  if (!pj.contains("rows")) {
+    const printfit::Table* base =
+        printfit::FindBuiltin(pj.value("process", std::string()),
+                              pj.value("material", std::string()));
+    if (base != nullptr) {
+      json rows = json::array();
+      for (const printfit::Row& r : base->rows)
+        rows.push_back(DocumentIO::PrintRowToJson(r));
+      pj["rows"] = std::move(rows);
+      if (!pj.contains("conditions"))
+        pj["conditions"] = base->conditions;
+    }
+  }
+  try {
+    return DocumentIO::PrintProfileFromJson(pj);
+  } catch (const std::exception& e) {
+    throw std::runtime_error(std::string("save_print_profile: ") + e.what());
+  }
+}
+
+// check_print's `flex`: members declared to bend
+// (docs/tolerances/README.md#flex), each read whole before any is taken.
+std::vector<ui::PrintCheckAsk::Flex> FlexFromParam(const Document& part,
+                                                   const json& fl) {
+  std::vector<ui::PrintCheckAsk::Flex> out;
+  const char* shape =
+      "check_print: `flex` lists members that are meant to bend, each "
+      "{member: a name, body: one of the part's bodies as `bodies` "
+      "names them, axis: [x, y, z] from its root along the beam, bends: "
+      "[x, y, z] the way it bends, root_strain_pct: its root strain at "
+      "its designed deflection, design_factor?: 1 or more}";
+  if (!fl.is_array())
+    throw std::runtime_error(shape);
+  for (const json& f : fl) {
+    if (!f.is_object())
+      throw std::runtime_error(shape);
+    for (auto it = f.begin(); it != f.end(); ++it)
+      if (it.key() != "member" && it.key() != "body" && it.key() != "axis" &&
+          it.key() != "bends" && it.key() != "root_strain_pct" &&
+          it.key() != "design_factor")
+        throw std::runtime_error("check_print: a flex member has no key '" +
+                                 it.key() +
+                                 "' (accepted: member, body, axis, bends, "
+                                 "root_strain_pct, design_factor)");
+    const auto dir = [&](const char* key) {
+      if (!f.contains(key) || !f.at(key).is_array() || f.at(key).size() != 3 ||
+          !f.at(key)[0].is_number() || !f.at(key)[1].is_number() ||
+          !f.at(key)[2].is_number())
+        throw std::runtime_error(shape);
+      const glm::dvec3 v(f.at(key)[0].get<double>(), f.at(key)[1].get<double>(),
+                         f.at(key)[2].get<double>());
+      if (!(glm::length(v) > 1e-9))
+        throw std::runtime_error(std::string("check_print: a flex "
+                                             "member's `") +
+                                 key + "` " + f.at(key).dump() +
+                                 " has no direction");
+      return glm::normalize(v);
+    };
+    ui::PrintCheckAsk::Flex m;
+    if (!f.contains("member") || !f.at("member").is_string() ||
+        !f.contains("body") || !f.contains("root_strain_pct") ||
+        !f.at("root_strain_pct").is_number())
+      throw std::runtime_error(shape);
+    m.name = f.at("member").get<std::string>();
+    const std::set<uint64_t> body =
+        ResolvePartBodies(part, json::array({f.at("body")}), "flex body");
+    m.body = *body.begin();
+    m.axis = dir("axis");
+    m.bends = dir("bends");
+    if (std::abs(glm::dot(m.axis, m.bends)) > 1e-6)
+      throw std::runtime_error(
+          "check_print: flex member '" + m.name +
+          "' bends along its own axis: `bends` is square to `axis`");
+    m.rootStrainPct = f.at("root_strain_pct").get<double>();
+    if (!std::isfinite(m.rootStrainPct) || !(m.rootStrainPct > 0.0))
+      throw std::runtime_error("check_print: flex member '" + m.name +
+                               "' needs a root_strain_pct over 0");
+    if (f.contains("design_factor")) {
+      if (!f.at("design_factor").is_number() ||
+          !(f.at("design_factor").get<double>() >= 1.0))
+        throw std::runtime_error("check_print: flex member '" + m.name +
+                                 "' has a design_factor under 1");
+      m.designFactor = f.at("design_factor").get<double>();
+    }
+    out.push_back(std::move(m));
+  }
+  return out;
+}
+
+// check_print's answer from the run: every item, and the receipt over them.
+CheckPrintAnswer CheckPrintOf(const Document& part,
+                              const ui::PrintCheckRun& run) {
+  const printcheck::Report& r = run.report;
+  const auto& all = part.GetBodies();
+  const auto bodyName = [&](int i) {
+    return all[static_cast<size_t>(run.bodyIndex[static_cast<size_t>(i)])].name;
+  };
+  const auto where = [&](const printcheck::Where& w) {
+    const Body& b =
+        all[static_cast<size_t>(run.bodyIndex[static_cast<size_t>(w.body)])];
+    PrintWhere out;
+    out.body = run.bodyIndex[static_cast<size_t>(w.body)];
+    out.name = b.name;
+    out.face = w.face;
+    out.point_mm = Xyz(w.point);
+    if (const std::string* n = b.elementMap.NameOf(w.face))
+      out.element = PrintElementRef{b.createdBy, *n};
+    return out;
+  };
+  const auto names = [&](const std::vector<int>& v) {
+    std::vector<std::string> out;
+    for (int i : v)
+      out.push_back(bodyName(i));
+    return out;
+  };
+  constexpr size_t kListed = 20;
+  const auto status = [](printcheck::Status s) {
+    return std::string(printcheck::StatusName(s));
+  };
+
+  CheckPrintAnswer out;
+  out.ok = r.Ok();
+  if (!run.process.empty())
+    out.process = run.process;
+  out.direction = Xyz(run.options.up);
+  for (size_t i = 0; i < r.bodies.size(); ++i)
+    out.bodies.push_back({run.bodyIndex[i], r.bodies[i].lowestMm,
+                          bodyName(static_cast<int>(i)), r.bodies[i].solids,
+                          r.bodies[i].watertight});
+  out.bed = {r.bed.contactAreaMm2, r.bed.lowestMm, names(r.bed.onBed),
+             status(r.bed.status), r.bed.tolMm};
+
+  PrintShells& sh = out.shells;
+  sh.status = status(r.shells.status);
+  sh.pieces = r.shells.pieces;
+  sh.expected = r.shells.expected;
+  sh.watertight = r.shells.watertight;
+  for (const auto& g : r.shells.joined)
+    sh.joined.push_back(names(g));
+  sh.split = names(r.shells.split);
+
+  PrintOverhang& oh = out.overhang;
+  for (size_t i = 0; i < r.overhang.faces.size() && i < kListed; ++i) {
+    OverhangFace f;
+    static_cast<PrintWhere&>(f) = where(r.overhang.faces[i].where);
+    f.worst_deg = r.overhang.faces[i].worstDeg;
+    f.area_mm2 = r.overhang.faces[i].areaMm2;
+    oh.faces.push_back(std::move(f));
+  }
+  oh.status = status(r.overhang.status);
+  oh.limit_deg = r.overhang.limitDeg;
+  oh.limit_from = run.overhangFrom;
+  oh.allowance_mm2 = r.overhang.allowanceMm2;
+  oh.area_mm2 = r.overhang.areaMm2;
+  oh.worst_deg = r.overhang.worstDeg;
+  oh.note = r.overhang.note;
+  if (r.overhang.worst)
+    oh.worst = where(*r.overhang.worst);
+  if (!run.overhangSource.empty())
+    oh.source = run.overhangSource;
+
+  PrintBridges& br = out.bridges;
+  for (size_t i = 0; i < r.bridges.faces.size() && i < kListed; ++i) {
+    BridgeFace f;
+    static_cast<PrintWhere&>(f) = where(r.bridges.faces[i].where);
+    f.span_mm = r.bridges.faces[i].spanMm;
+    f.area_mm2 = r.bridges.faces[i].areaMm2;
+    f.height_mm = r.bridges.faces[i].heightMm;
+    br.faces.push_back(std::move(f));
+  }
+  br.status = status(r.bridges.status);
+  br.limit_mm = r.bridges.limitMm;
+  br.limit_from = run.bridgeFrom;
+  br.worst_span_mm = r.bridges.worstSpanMm;
+  br.area_mm2 = r.bridges.areaMm2;
+  br.note = r.bridges.note;
+  if (!run.bridgeSource.empty())
+    br.source = run.bridgeSource;
+
+  PrintClearance& cl = out.clearance;
+  for (size_t i = 0; i < r.clearance.pairs.size() && i < kListed; ++i) {
+    const printcheck::Pair& pr = r.clearance.pairs[i];
+    cl.pairs.push_back({bodyName(pr.a), bodyName(pr.b), pr.solidA, pr.solidB,
+                        pr.distanceMm, pr.overlap});
+  }
+  cl.status = status(r.clearance.status);
+  cl.required_mm = r.clearance.requiredMm;
+  cl.required_from = run.gapFrom;
+  cl.tolerance_mm = r.clearance.toleranceMm;
+  cl.pruned = r.clearance.pruned;
+  cl.note = r.clearance.note;
+  cl.min_mm = r.clearance.minMm;
+
+  out.chords = {run.deflectionFrom, r.chords.deflectionMm, r.chords.limitMm,
+                r.chords.note, status(r.chords.status)};
+
+  const printcheck::Stacking& st = r.stacking;
+  const auto piece = [&](int pc) {
+    return names(st.pieces.at(static_cast<size_t>(pc)).bodies);
+  };
+  PrintStacking& sk = out.stacking;
+  for (size_t i = 0; i < st.lifted.size() && i < kListed; ++i) {
+    LiftedPiece l;
+    l.piece = piece(st.lifted[i].piece);
+    l.height_mm = st.lifted[i].heightMm;
+    if (st.lifted[i].where.body >= 0)
+      l.where = where(st.lifted[i].where);
+    sk.lifted.push_back(std::move(l));
+  }
+  for (size_t i = 0; i < st.pairs.size() && i < kListed; ++i)
+    sk.pairs.push_back({piece(st.pairs[i].above), piece(st.pairs[i].below),
+                        st.pairs[i].areaMm2, st.pairs[i].minAirMm,
+                        where(st.pairs[i].where)});
+  sk.status = status(st.status);
+  sk.limit_mm = st.limitMm;
+  sk.limit_from = run.airFrom;
+  sk.tolerance_mm = st.toleranceMm;
+  sk.pieces = static_cast<int>(st.pieces.size());
+  sk.samples = st.samples;
+  sk.note = st.note;
+  if (!run.airSource.empty())
+    sk.source = run.airSource;
+
+  {
+    // The slender item: every piece standing, the worst first.
+    const printcheck::Slender& sl = r.slender;
+    const auto finite = [](double v) {
+      return std::isfinite(v) ? remote::Nullable<double>(v)
+                              : remote::Nullable<double>();
+    };
+    PrintSlender& so = out.slender;
+    for (size_t i = 0; i < sl.pieces.size() && i < kListed; ++i) {
+      const printcheck::SlenderPiece& sp = sl.pieces[i];
+      SlenderPieceRow e;
+      e.piece = names(sp.bodies);
+      e.height_mm = sp.heightMm;
+      e.footprint_mm = sp.footprintMm;
+      e.brim_mm = sp.brimMm;
+      e.ratio = finite(sp.ratio);
+      e.worst_ratio = finite(sp.worstRatio);
+      e.over = sp.worstRatio > sl.limit + 1e-9;
+      e.brim_holds = sp.brimHolds;
+      e.where = where(sp.where);
+      if (sp.footprintMm <= 0.0)
+        e.on_edge = true;
+      if (sp.neck)
+        e.neck = SlenderNeck{sp.neck->atMm, sp.neck->widthMm, sp.neck->aboveMm,
+                             sp.neck->ratio};
+      so.pieces.push_back(std::move(e));
+    }
+    int over = 0;
+    for (const printcheck::SlenderPiece& sp : sl.pieces)
+      over += sp.worstRatio > sl.limit + 1e-9 ? 1 : 0;
+    so.status = status(sl.status);
+    so.limit = sl.limit;
+    so.limit_from = run.slenderFrom;
+    so.over = over;
+    so.sections = sl.sections;
+    so.note = sl.note;
+    if (!run.slenderSource.empty())
+      so.source = run.slenderSource;
+  }
+  {
+    // The flex item: every member declared to bend, the worst first.
+    const printcheck::Flex& fx = r.flex;
+    PrintFlex& fo = out.flex;
+    for (size_t i = 0; i < fx.members.size() && i < kListed; ++i) {
+      const printcheck::FlexResult& m = fx.members[i];
+      FlexMemberRow e;
+      e.member = m.name;
+      e.body = bodyName(m.body);
+      e.flex_plane = m.flexPlane;
+      e.root_stress_mpa = m.rootStressMPa;
+      e.across_share = m.acrossShare;
+      e.across_layers_mpa = m.acrossMPa;
+      e.over = m.over;
+      e.where = where(m.where);
+      if (m.limitMPa > 0.0)
+        e.limit_mpa = m.limitMPa;
+      fo.members.push_back(std::move(e));
+    }
+    int over = 0;
+    for (const printcheck::FlexResult& m : fx.members)
+      over += m.over ? 1 : 0;
+    fo.status = status(fx.status);
+    fo.over = over;
+    fo.note = fx.note;
+  }
+  {
+    const printcheck::BedFit& f = r.bedFit;
+    PrintBedFit& bf = out.bed_fit;
+    bf.status = status(f.status);
+    bf.note = f.note;
+    if (f.status != printcheck::Status::Skipped) {
+      bf.bed_mm = Xyz(f.bedMm);
+      bf.extent_mm = Xyz(f.extentMm);
+      bf.shortfall_mm = Xyz(f.shortfallMm);
+    }
+    // v181: keep-out zones make the fit positional; each piece that is
+    // off the bed or in a zone, named.
+    if (f.positional) {
+      bf.exclude_mm = f.zonesMm;
+      std::vector<BedIntrusionRow> bad;
+      for (const printcheck::BedIntrusion& in : f.intrusions) {
+        BedIntrusionRow e;
+        e.body = bodyName(in.body);
+        e.footprint_mm = {in.minMm.x, in.minMm.y, in.maxMm.x, in.maxMm.y};
+        if (in.zone >= 0) {
+          e.zone = in.zone;
+          e.zone_mm = f.zonesMm[static_cast<size_t>(in.zone)];
+          e.overlap_mm2 = in.overlapMm2;
+        } else {
+          e.off_bed = true;
+        }
+        bad.push_back(std::move(e));
+      }
+      bf.intrusions = std::move(bad);
+    }
+    // The profile, whenever the part has one: a skip with a profile is a
+    // bed nobody stated, without one there is no printer at all.
+    if (part.PrintProcess() && part.PrintProcess()->profile)
+      bf.profile = part.PrintProcess()->profile->name;
+  }
+  receipt::Receipt rc;
+  const receipt::Oracle oracle{"designer/print_check", "1"};
+  const auto claim = [&](const std::string& what, printcheck::Status s,
+                         double value, const char* unit,
+                         const std::string& note) {
+    if (s == printcheck::Status::Skipped) {
+      rc.Unverifiable(what, oracle, note);
+      return;
+    }
+    receipt::Claim c(what, oracle,
+                     s == printcheck::Status::Pass ? receipt::Verdict::Pass
+                                                   : receipt::Verdict::Fail);
+    // A piece that stands on an edge has no ratio (its footprint has no
+    // width): the claim then carries no number, where it carried an
+    // infinite one that made the whole answer unreadable.
+    if (std::isfinite(value))
+      c.value = value;
+    c.unit = unit;
+    c.note = note;
+    rc.Add(std::move(c));
+  };
+  claim("the part stands on the bed", r.bed.status, r.bed.lowestMm, "mm",
+        "its lowest point along the print direction");
+  claim("one piece per body", r.shells.status, r.shells.pieces, "pieces",
+        "bodies within 1 µm of each other print as one");
+  claim("no overhang past the limit", r.overhang.status, r.overhang.areaMm2,
+        "mm2", r.overhang.note);
+  claim("every bridge within the limit", r.bridges.status,
+        r.bridges.worstSpanMm, "mm", r.bridges.note);
+  claim("the bodies keep the gap", r.clearance.status,
+        r.clearance.minMm.value_or(0.0), "mm", r.clearance.note);
+  claim("the STL chords keep the gap", r.chords.status, r.chords.deflectionMm,
+        "mm", r.chords.note);
+  claim("every piece on the bed, with air over the others", st.status,
+        st.pairs.empty() ? st.limitMm : st.pairs.front().minAirMm, "mm",
+        st.note);
+  // Claimed only where there is a printer to fit: without a profile's
+  // bed there is no such claim to make, and bed_fit says why it skipped.
+  if (r.bedFit.status != printcheck::Status::Skipped) {
+    const glm::dvec3& sf = r.bedFit.shortfallMm;
+    claim("the plate fits the printer's bed", r.bedFit.status,
+          std::max({sf.x, sf.y, sf.z}), "mm", r.bedFit.note);
+  }
+  claim("no piece stands too slender", r.slender.status,
+        r.slender.pieces.empty() ? 0.0 : r.slender.pieces.front().worstRatio,
+        "ratio", r.slender.note);
+  // Claimed only where something was declared to bend.
+  if (r.flex.status != printcheck::Status::Skipped)
+    claim("no member that bends is stressed across its layers", r.flex.status,
+          r.flex.members.front().acrossMPa, "MPa", r.flex.note);
+  out.receipt = ReceiptOf(rc);
+  return out;
+}
+
 // Every thread a printed part carries, reported.
-json PrintedThreadsJson(const Document& part) {
-  json out = json::array();
+std::vector<PrintedThreadRow> PrintedThreadsOf(const Document& part) {
+  std::vector<PrintedThreadRow> out;
   for (size_t i = 0; i < part.FeatureCount(); i++)
     if (const auto* th = dynamic_cast<const ThreadFeature*>(part.GetFeature(i)))
       if (const auto r = ui::PrintedThreadFor(part, *th))
-        out.push_back(PrintedThreadJson(*r));
+        out.push_back(PrintedThreadOf(*r));
   return out;
 }
 
@@ -699,13 +1038,13 @@ std::optional<json> HandlePrintFitRpc(ui::AppState& state, Document* docIn,
                                       const RpcParams& p) {
   Document* doc = docIn;
   if (m == "list_print_profiles") {
-    json out = json::array();
+    PrintProfiles out;
     for (const printfit::Profile& pr : state.printProfiles)
-      out.push_back(PrintProfileWire(state, pr));
+      out.profiles.push_back(PrintProfileOf(pr));
     // The built-in tables beside them: the defaults a profile starts from.
-    return json{{"profiles", std::move(out)},
-                {"defaults", PrintTablesJson()},
-                {"dir", ui::PrintProfileDir()}};
+    out.defaults = PrintTablesOf();
+    out.dir = ui::PrintProfileDir();
+    return remote::Answer(out);
   }
   if (m == "save_print_profile") {
     // The user's own table (docs/tolerances/README.md#print-profiles):
@@ -734,36 +1073,14 @@ std::optional<json> HandlePrintFitRpc(ui::AppState& state, Document* docIn,
             ") — there is no copy to save; pass `profile`");
       pr = *part.PrintProcess()->profile;
     } else {
-      json pj = p.at("profile");
-      if (!pj.is_object())
-        throw std::runtime_error("save_print_profile: `profile` is an object");
-      // No rows: the built-in table of its pair, the defaults to correct.
-      if (!pj.contains("rows")) {
-        const printfit::Table* base =
-            printfit::FindBuiltin(pj.value("process", std::string()),
-                                  pj.value("material", std::string()));
-        if (base != nullptr) {
-          json rows = json::array();
-          for (const printfit::Row& r : base->rows)
-            rows.push_back(DocumentIO::PrintRowToJson(r));
-          pj["rows"] = std::move(rows);
-          if (!pj.contains("conditions"))
-            pj["conditions"] = base->conditions;
-        }
-      }
-      try {
-        pr = DocumentIO::PrintProfileFromJson(pj);
-      } catch (const std::exception& e) {
-        throw std::runtime_error(std::string("save_print_profile: ") +
-                                 e.what());
-      }
+      pr = ProfileFromParam(p.at("profile"));
     }
     std::string error;
     if (!ui::SavePrintProfile(state, pr, &error))
       throw std::runtime_error("save_print_profile: " + error);
     // Open parts are not changed: a part keeps the copy it was modelled
     // with, and get_print_process says when it now differs.
-    return PrintProfileWire(state, pr);
+    return remote::Answer(PrintProfileOf(pr));
   }
   if (m == "delete_print_profile") {
     std::string error;
@@ -804,8 +1121,8 @@ std::optional<json> HandlePrintFitRpc(ui::AppState& state, Document* docIn,
     if (!same)
       CommandsFor(state, part)
           .Execute(std::make_unique<SetPrintProcessCommand>(next), part);
-    return json{{"print", ProcessJson(state, part.PrintProcess())},
-                {"threads", PrintedThreadsJson(part)}};
+    return remote::Answer(SetPrintProcessAnswer{
+        ProcessOf(state, part.PrintProcess()), PrintedThreadsOf(part)});
   }
   if (m == "check_print") {
     // The one printability check (docs/tolerances/README.md#checking-a-print):
@@ -863,73 +1180,8 @@ std::optional<json> HandlePrintFitRpc(ui::AppState& state, Document* docIn,
         number("min_air_mm", p.contains("min_air_mm"), 1e-9, 1e12,
                "the vertical air in mm a face needs over another piece, "
                "more than 0");
-    if (p.contains("flex")) {
-      // Members declared to bend (docs/tolerances/README.md#flex): each
-      // read whole before any is taken.
-      const json& fl = p.at("flex");
-      const char* shape =
-          "check_print: `flex` lists members that are meant to bend, each "
-          "{member: a name, body: one of the part's bodies as `bodies` "
-          "names them, axis: [x, y, z] from its root along the beam, bends: "
-          "[x, y, z] the way it bends, root_strain_pct: its root strain at "
-          "its designed deflection, design_factor?: 1 or more}";
-      if (!fl.is_array())
-        throw std::runtime_error(shape);
-      for (const json& f : fl) {
-        if (!f.is_object())
-          throw std::runtime_error(shape);
-        for (auto it = f.begin(); it != f.end(); ++it)
-          if (it.key() != "member" && it.key() != "body" &&
-              it.key() != "axis" && it.key() != "bends" &&
-              it.key() != "root_strain_pct" && it.key() != "design_factor")
-            throw std::runtime_error("check_print: a flex member has no key '" +
-                                     it.key() +
-                                     "' (accepted: member, body, axis, bends, "
-                                     "root_strain_pct, design_factor)");
-        const auto dir = [&](const char* key) {
-          if (!f.contains(key) || !f.at(key).is_array() ||
-              f.at(key).size() != 3 || !f.at(key)[0].is_number() ||
-              !f.at(key)[1].is_number() || !f.at(key)[2].is_number())
-            throw std::runtime_error(shape);
-          const glm::dvec3 v(f.at(key)[0].get<double>(),
-                             f.at(key)[1].get<double>(),
-                             f.at(key)[2].get<double>());
-          if (!(glm::length(v) > 1e-9))
-            throw std::runtime_error(std::string("check_print: a flex "
-                                                 "member's `") +
-                                     key + "` " + f.at(key).dump() +
-                                     " has no direction");
-          return glm::normalize(v);
-        };
-        ui::PrintCheckAsk::Flex m;
-        if (!f.contains("member") || !f.at("member").is_string() ||
-            !f.contains("body") || !f.contains("root_strain_pct") ||
-            !f.at("root_strain_pct").is_number())
-          throw std::runtime_error(shape);
-        m.name = f.at("member").get<std::string>();
-        const std::set<uint64_t> body =
-            ResolvePartBodies(part, json::array({f.at("body")}), "flex body");
-        m.body = *body.begin();
-        m.axis = dir("axis");
-        m.bends = dir("bends");
-        if (std::abs(glm::dot(m.axis, m.bends)) > 1e-6)
-          throw std::runtime_error(
-              "check_print: flex member '" + m.name +
-              "' bends along its own axis: `bends` is square to `axis`");
-        m.rootStrainPct = f.at("root_strain_pct").get<double>();
-        if (!std::isfinite(m.rootStrainPct) || !(m.rootStrainPct > 0.0))
-          throw std::runtime_error("check_print: flex member '" + m.name +
-                                   "' needs a root_strain_pct over 0");
-        if (f.contains("design_factor")) {
-          if (!f.at("design_factor").is_number() ||
-              !(f.at("design_factor").get<double>() >= 1.0))
-            throw std::runtime_error("check_print: flex member '" + m.name +
-                                     "' has a design_factor under 1");
-          m.designFactor = f.at("design_factor").get<double>();
-        }
-        ask.flex.push_back(std::move(m));
-      }
-    }
+    if (p.contains("flex"))
+      ask.flex = FlexFromParam(part, p.at("flex"));
     ask.slenderRatio =
         number("max_slender_ratio", p.contains("max_slender_ratio"), 1e-9, 1e12,
                "the tallest a piece stands over the least width it stands "
@@ -937,325 +1189,19 @@ std::optional<json> HandlePrintFitRpc(ui::AppState& state, Document* docIn,
 
     const ui::PrintCheckRun run =
         ui::RunPrintCheck(state, part, only ? &*only : nullptr, ask);
-    const printcheck::Report& r = run.report;
-    const auto& all = part.GetBodies();
-    const auto bodyName = [&](int i) {
-      return all[static_cast<size_t>(run.bodyIndex[static_cast<size_t>(i)])]
-          .name;
-    };
-    const auto vec = [](const glm::dvec3& v) {
-      return json::array({v.x, v.y, v.z});
-    };
-    const auto where = [&](const printcheck::Where& w) {
-      const Body& b =
-          all[static_cast<size_t>(run.bodyIndex[static_cast<size_t>(w.body)])];
-      json out{{"body", run.bodyIndex[static_cast<size_t>(w.body)]},
-               {"name", b.name},
-               {"face", w.face},
-               {"point_mm", vec(w.point)}};
-      if (const std::string* n = b.elementMap.NameOf(w.face))
-        out["element"] = {{"feature_id", b.createdBy}, {"name", *n}};
-      return out;
-    };
-    const auto names = [&](const std::vector<int>& v) {
-      json out = json::array();
-      for (int i : v)
-        out.push_back(bodyName(i));
-      return out;
-    };
-    constexpr size_t kListed = 20;
-    const auto status = [](printcheck::Status s) {
-      return printcheck::StatusName(s);
-    };
-
-    json bodies = json::array();
-    for (size_t i = 0; i < r.bodies.size(); ++i)
-      bodies.push_back({{"body", run.bodyIndex[i]},
-                        {"name", bodyName(static_cast<int>(i))},
-                        {"solids", r.bodies[i].solids},
-                        {"watertight", r.bodies[i].watertight},
-                        {"lowest_mm", r.bodies[i].lowestMm}});
-    json joined = json::array();
-    for (const auto& g : r.shells.joined)
-      joined.push_back(names(g));
-    json overFaces = json::array();
-    for (size_t i = 0; i < r.overhang.faces.size() && i < kListed; ++i) {
-      json f = where(r.overhang.faces[i].where);
-      f["worst_deg"] = r.overhang.faces[i].worstDeg;
-      f["area_mm2"] = r.overhang.faces[i].areaMm2;
-      overFaces.push_back(std::move(f));
-    }
-    json overhang{{"status", status(r.overhang.status)},
-                  {"limit_deg", r.overhang.limitDeg},
-                  {"limit_from", run.overhangFrom},
-                  {"allowance_mm2", r.overhang.allowanceMm2},
-                  {"area_mm2", r.overhang.areaMm2},
-                  {"worst_deg", r.overhang.worstDeg},
-                  {"faces", std::move(overFaces)},
-                  {"note", r.overhang.note}};
-    if (r.overhang.worst)
-      overhang["worst"] = where(*r.overhang.worst);
-    if (!run.overhangSource.empty())
-      overhang["source"] = run.overhangSource;
-    json bridgeFaces = json::array();
-    for (size_t i = 0; i < r.bridges.faces.size() && i < kListed; ++i) {
-      json f = where(r.bridges.faces[i].where);
-      f["span_mm"] = r.bridges.faces[i].spanMm;
-      f["area_mm2"] = r.bridges.faces[i].areaMm2;
-      f["height_mm"] = r.bridges.faces[i].heightMm;
-      bridgeFaces.push_back(std::move(f));
-    }
-    json bridges{{"status", status(r.bridges.status)},
-                 {"limit_mm", r.bridges.limitMm},
-                 {"limit_from", run.bridgeFrom},
-                 {"worst_span_mm", r.bridges.worstSpanMm},
-                 {"area_mm2", r.bridges.areaMm2},
-                 {"faces", std::move(bridgeFaces)},
-                 {"note", r.bridges.note}};
-    if (!run.bridgeSource.empty())
-      bridges["source"] = run.bridgeSource;
-    json pairs = json::array();
-    for (size_t i = 0; i < r.clearance.pairs.size() && i < kListed; ++i) {
-      const printcheck::Pair& pr = r.clearance.pairs[i];
-      pairs.push_back({{"a", bodyName(pr.a)},
-                       {"b", bodyName(pr.b)},
-                       {"solid_a", pr.solidA},
-                       {"solid_b", pr.solidB},
-                       {"distance_mm", pr.distanceMm},
-                       {"overlap", pr.overlap}});
-    }
-    json clearance{{"status", status(r.clearance.status)},
-                   {"required_mm", r.clearance.requiredMm},
-                   {"required_from", run.gapFrom},
-                   {"tolerance_mm", r.clearance.toleranceMm},
-                   {"pairs", std::move(pairs)},
-                   {"pruned", r.clearance.pruned},
-                   {"note", r.clearance.note}};
-    if (r.clearance.minMm)
-      clearance["min_mm"] = *r.clearance.minMm;
-    const printcheck::Stacking& st = r.stacking;
-    const auto piece = [&](int pc) {
-      return names(st.pieces.at(static_cast<size_t>(pc)).bodies);
-    };
-    json lifted = json::array();
-    for (size_t i = 0; i < st.lifted.size() && i < kListed; ++i) {
-      json l{{"piece", piece(st.lifted[i].piece)},
-             {"height_mm", st.lifted[i].heightMm}};
-      if (st.lifted[i].where.body >= 0)
-        l["where"] = where(st.lifted[i].where);
-      lifted.push_back(std::move(l));
-    }
-    json stackPairs = json::array();
-    for (size_t i = 0; i < st.pairs.size() && i < kListed; ++i)
-      stackPairs.push_back({{"above", piece(st.pairs[i].above)},
-                            {"below", piece(st.pairs[i].below)},
-                            {"area_mm2", st.pairs[i].areaMm2},
-                            {"min_air_mm", st.pairs[i].minAirMm},
-                            {"where", where(st.pairs[i].where)}});
-    json stacking{{"status", status(st.status)},
-                  {"limit_mm", st.limitMm},
-                  {"limit_from", run.airFrom},
-                  {"tolerance_mm", st.toleranceMm},
-                  {"pieces", static_cast<int>(st.pieces.size())},
-                  {"lifted", std::move(lifted)},
-                  {"pairs", std::move(stackPairs)},
-                  {"samples", st.samples},
-                  {"note", st.note}};
-    if (!run.airSource.empty())
-      stacking["source"] = run.airSource;
-    json out{
-        {"ok", r.Ok()},
-        {"process", run.process.empty() ? json(nullptr) : json(run.process)},
-        {"direction", vec(run.options.up)},
-        {"bodies", std::move(bodies)},
-        {"bed",
-         {{"status", status(r.bed.status)},
-          {"lowest_mm", r.bed.lowestMm},
-          {"tol_mm", r.bed.tolMm},
-          {"contact_area_mm2", r.bed.contactAreaMm2},
-          {"on_bed", names(r.bed.onBed)}}},
-        {"shells",
-         {{"status", status(r.shells.status)},
-          {"pieces", r.shells.pieces},
-          {"expected", r.shells.expected},
-          {"watertight", r.shells.watertight},
-          {"joined", std::move(joined)},
-          {"split", names(r.shells.split)}}},
-        {"overhang", std::move(overhang)},
-        {"bridges", std::move(bridges)},
-        {"clearance", std::move(clearance)},
-        {"chords",
-         {{"status", status(r.chords.status)},
-          {"deflection_mm", r.chords.deflectionMm},
-          {"deflection_from", run.deflectionFrom},
-          {"limit_mm", r.chords.limitMm},
-          {"note", r.chords.note}}},
-        {"stacking", std::move(stacking)}};
-    {
-      // The slender item: every piece standing, the worst first.
-      const printcheck::Slender& sl = r.slender;
-      const auto finite = [](double v) {
-        return std::isfinite(v) ? json(v) : json(nullptr);
-      };
-      json slPieces = json::array();
-      for (size_t i = 0; i < sl.pieces.size() && i < kListed; ++i) {
-        const printcheck::SlenderPiece& sp = sl.pieces[i];
-        json e{{"piece", names(sp.bodies)},
-               {"height_mm", sp.heightMm},
-               {"footprint_mm", sp.footprintMm},
-               {"brim_mm", sp.brimMm},
-               {"ratio", finite(sp.ratio)},
-               {"worst_ratio", finite(sp.worstRatio)},
-               {"over", sp.worstRatio > sl.limit + 1e-9},
-               {"brim_holds", sp.brimHolds},
-               {"where", where(sp.where)}};
-        if (sp.footprintMm <= 0.0)
-          e["on_edge"] = true;
-        if (sp.neck)
-          e["neck"] = {{"at_mm", sp.neck->atMm},
-                       {"width_mm", sp.neck->widthMm},
-                       {"above_mm", sp.neck->aboveMm},
-                       {"ratio", sp.neck->ratio}};
-        slPieces.push_back(std::move(e));
-      }
-      int over = 0;
-      for (const printcheck::SlenderPiece& sp : sl.pieces)
-        over += sp.worstRatio > sl.limit + 1e-9 ? 1 : 0;
-      json slender{{"status", status(sl.status)},
-                   {"limit", sl.limit},
-                   {"limit_from", run.slenderFrom},
-                   {"pieces", std::move(slPieces)},
-                   {"over", over},
-                   {"sections", sl.sections},
-                   {"note", sl.note}};
-      if (!run.slenderSource.empty())
-        slender["source"] = run.slenderSource;
-      out["slender"] = std::move(slender);
-    }
-    {
-      // The flex item: every member declared to bend, the worst first.
-      const printcheck::Flex& fx = r.flex;
-      json members = json::array();
-      for (size_t i = 0; i < fx.members.size() && i < kListed; ++i) {
-        const printcheck::FlexResult& m = fx.members[i];
-        json e{{"member", m.name},
-               {"body", bodyName(m.body)},
-               {"flex_plane", m.flexPlane},
-               {"root_stress_mpa", m.rootStressMPa},
-               {"across_share", m.acrossShare},
-               {"across_layers_mpa", m.acrossMPa},
-               {"over", m.over},
-               {"where", where(m.where)}};
-        if (m.limitMPa > 0.0)
-          e["limit_mpa"] = m.limitMPa;
-        members.push_back(std::move(e));
-      }
-      int over = 0;
-      for (const printcheck::FlexResult& m : fx.members)
-        over += m.over ? 1 : 0;
-      out["flex"] = {{"status", status(fx.status)},
-                     {"members", std::move(members)},
-                     {"over", over},
-                     {"note", fx.note}};
-    }
-    {
-      const printcheck::BedFit& f = r.bedFit;
-      json bedFit{{"status", status(f.status)}, {"note", f.note}};
-      if (f.status != printcheck::Status::Skipped) {
-        bedFit["bed_mm"] = vec(f.bedMm);
-        bedFit["extent_mm"] = vec(f.extentMm);
-        bedFit["shortfall_mm"] = vec(f.shortfallMm);
-      }
-      // v181: keep-out zones make the fit positional; each piece that is
-      // off the bed or in a zone, named.
-      if (f.positional) {
-        bedFit["exclude_mm"] = f.zonesMm;
-        json bad = json::array();
-        for (const printcheck::BedIntrusion& in : f.intrusions) {
-          json e{{"body", bodyName(in.body)},
-                 {"footprint_mm",
-                  {in.minMm.x, in.minMm.y, in.maxMm.x, in.maxMm.y}}};
-          if (in.zone >= 0) {
-            e["zone"] = in.zone;
-            e["zone_mm"] = f.zonesMm[static_cast<size_t>(in.zone)];
-            e["overlap_mm2"] = in.overlapMm2;
-          } else {
-            e["off_bed"] = true;
-          }
-          bad.push_back(std::move(e));
-        }
-        bedFit["intrusions"] = std::move(bad);
-      }
-      // The profile, whenever the part has one: a skip with a profile is a
-      // bed nobody stated, without one there is no printer at all.
-      if (part.PrintProcess() && part.PrintProcess()->profile)
-        bedFit["profile"] = part.PrintProcess()->profile->name;
-      out["bed_fit"] = std::move(bedFit);
-    }
-
-    receipt::Receipt rc;
-    const receipt::Oracle oracle{"designer/print_check", "1"};
-    const auto claim = [&](const std::string& what, printcheck::Status s,
-                           double value, const char* unit,
-                           const std::string& note) {
-      if (s == printcheck::Status::Skipped) {
-        rc.Unverifiable(what, oracle, note);
-        return;
-      }
-      receipt::Claim c(what, oracle,
-                       s == printcheck::Status::Pass ? receipt::Verdict::Pass
-                                                     : receipt::Verdict::Fail);
-      // A piece that stands on an edge has no ratio (its footprint has no
-      // width): the claim then carries no number, where it carried an
-      // infinite one that made the whole answer unreadable.
-      if (std::isfinite(value))
-        c.value = value;
-      c.unit = unit;
-      c.note = note;
-      rc.Add(std::move(c));
-    };
-    claim("the part stands on the bed", r.bed.status, r.bed.lowestMm, "mm",
-          "its lowest point along the print direction");
-    claim("one piece per body", r.shells.status, r.shells.pieces, "pieces",
-          "bodies within 1 µm of each other print as one");
-    claim("no overhang past the limit", r.overhang.status, r.overhang.areaMm2,
-          "mm2", r.overhang.note);
-    claim("every bridge within the limit", r.bridges.status,
-          r.bridges.worstSpanMm, "mm", r.bridges.note);
-    claim("the bodies keep the gap", r.clearance.status,
-          r.clearance.minMm.value_or(0.0), "mm", r.clearance.note);
-    claim("the STL chords keep the gap", r.chords.status, r.chords.deflectionMm,
-          "mm", r.chords.note);
-    claim("every piece on the bed, with air over the others", st.status,
-          st.pairs.empty() ? st.limitMm : st.pairs.front().minAirMm, "mm",
-          st.note);
-    // Claimed only where there is a printer to fit: without a profile's
-    // bed there is no such claim to make, and bed_fit says why it skipped.
-    if (r.bedFit.status != printcheck::Status::Skipped) {
-      const glm::dvec3& sf = r.bedFit.shortfallMm;
-      claim("the plate fits the printer's bed", r.bedFit.status,
-            std::max({sf.x, sf.y, sf.z}), "mm", r.bedFit.note);
-    }
-    claim("no piece stands too slender", r.slender.status,
-          r.slender.pieces.empty() ? 0.0 : r.slender.pieces.front().worstRatio,
-          "ratio", r.slender.note);
-    // Claimed only where something was declared to bend.
-    if (r.flex.status != printcheck::Status::Skipped)
-      claim("no member that bends is stressed across its layers", r.flex.status,
-            r.flex.members.front().acrossMPa, "MPa", r.flex.note);
-    AttachReceipt(out, rc);
-    return out;
+    return remote::Answer(CheckPrintOf(part, run));
   }
   if (m == "get_print_process") {
     const Document& part = p.contains("part")
                                ? *ResolvePartParam(state, p.at("part"))
                                : RequirePartDoc(doc, "get_print_process");
-    json out{{"print", ProcessJson(state, part.PrintProcess())},
-             {"tables", PrintTablesJson()},
-             {"confirm", printfit::ConfirmNote()}};
+    GetPrintProcessAnswer out;
+    out.print = ProcessOf(state, part.PrintProcess());
+    out.tables = PrintTablesOf();
+    out.confirm = printfit::ConfirmNote();
     if (part.PrintProcess())
-      out["threads"] = PrintedThreadsJson(part);
-    return out;
+      out.threads = PrintedThreadsOf(part);
+    return remote::Answer(out);
   }
   if (m == "print_allowance") {
     // One printed diameter: what to MODEL for it. The process is the part's,
@@ -1291,7 +1237,7 @@ std::optional<json> HandlePrintFitRpc(ui::AppState& state, Document* docIn,
     const bool thread = *kind == printfit::Printed::InternalThread ||
                         *kind == printfit::Printed::ExternalThread;
     double basic = 0.0;
-    json out;
+    PrintAllowanceAnswer out;
     if (p.contains("designation")) {
       if (!thread)
         throw std::runtime_error(
@@ -1312,8 +1258,8 @@ std::optional<json> HandlePrintFitRpc(ui::AppState& state, Document* docIn,
                                "major as `size_mm`"
                          : why));
       basic = res->standard.majorDia;
-      out["designation"] = res->standard.designation;
-      out["pitch"] = res->standard.pitch;
+      out.designation = res->standard.designation;
+      out.pitch = res->standard.pitch;
     } else if (p.contains("size_mm")) {
       basic = p.at("size_mm").get<double>();
     } else {
@@ -1330,45 +1276,44 @@ std::optional<json> HandlePrintFitRpc(ui::AppState& state, Document* docIn,
     const double deflection =
         p.value("stl_deflection_mm", printed > 0.0 ? printed : 0.1);
     if (proc->profile)
-      out["profile"] = proc->profile->name;
-    out.update(json{{"process", proc->process},
-                    {"material", proc->material},
-                    {"kind", kindName},
-                    {"basic_mm", a->basicMm},
-                    {"allowance_mm", a->allowanceMm},
-                    {"model_mm", a->modelMm},
-                    {"source", a->row->source},
-                    {"confirm", printfit::ConfirmNote(a->row->source)},
-                    {"stl_deflection_mm", deflection},
-                    {"stl_chord_loss_mm", printfit::ChordLossMm(deflection)},
-                    {"stl_note",
-                     "an STL's chords sit inside a round surface by up to its "
-                     "deflection, so a hole's diameter can come out up to "
-                     "twice that small (a shaft's that large). The table "
-                     "came through somebody's export: export the parts and "
-                     "the print_coupon at the same deflection and the coupon "
-                     "calibrates both"}});
+      out.profile = proc->profile->name;
+    out.process = proc->process;
+    out.material = proc->material;
+    out.kind = kindName;
+    out.basic_mm = a->basicMm;
+    out.allowance_mm = a->allowanceMm;
+    out.model_mm = a->modelMm;
+    out.source = a->row->source;
+    out.confirm = printfit::ConfirmNote(a->row->source);
+    out.stl_deflection_mm = deflection;
+    out.stl_chord_loss_mm = printfit::ChordLossMm(deflection);
+    out.stl_note = "an STL's chords sit inside a round surface by up to its "
+                   "deflection, so a hole's diameter can come out up to "
+                   "twice that small (a shaft's that large). The table "
+                   "came through somebody's export: export the parts and "
+                   "the print_coupon at the same deflection and the coupon "
+                   "calibrates both";
     if (*kind == printfit::Printed::Press) {
-      out["interference_side_mm"] = -a->allowanceMm / 2.0;
-      out["from"] = a->builtinFallback ? "builtin"
-                    : proc->profile    ? "profile"
-                                       : "builtin";
+      out.interference_side_mm = -a->allowanceMm / 2.0;
+      out.from = a->builtinFallback ? "builtin"
+                 : proc->profile    ? "profile"
+                                    : "builtin";
       if (a->builtinFallback)
-        out["note"] = "profile '" + proc->profile->name +
-                      "' has no press row: this is the built-in " +
-                      proc->process + " " + proc->material +
-                      " default -- print the coupon's press row and keep "
-                      "its answer (print_coupon.py --record --press-side)";
+        out.note = "profile '" + proc->profile->name +
+                   "' has no press row: this is the built-in " + proc->process +
+                   " " + proc->material +
+                   " default -- print the coupon's press row and keep "
+                   "its answer (print_coupon.py --record --press-side)";
     }
     if (thread) {
       const double floor = printfit::MinReliableThreadMm(*proc);
       if (floor > 0.0 && basic < floor)
-        out["note"] = "printed threads are unreliable below this size in " +
-                      proc->process +
-                      " (community practice) — tap a plain bore or use a "
-                      "heat-set insert";
+        out.note = "printed threads are unreliable below this size in " +
+                   proc->process +
+                   " (community practice) — tap a plain bore or use a "
+                   "heat-set insert";
     }
-    return out;
+    return remote::Answer(out);
   }
   if (m == "check_fit") {
     // ISO 286 limits and fits (docs/tolerances/README.md#checks). Two jobs in
@@ -1554,53 +1499,48 @@ std::optional<json> HandlePrintFitRpc(ui::AppState& state, Document* docIn,
     }
 
     const auto band = [&](const fits::Band& b, const std::string& cls) {
-      return json{{"class", cls},       {"lower", b.lower},
-                  {"upper", b.upper},   {"min", b.Min(size)},
-                  {"max", b.Max(size)}, {"it_grade", b.grade},
-                  {"it", b.it}};
+      return FitBand{cls,         b.it,        b.grade, b.lower,
+                     b.Max(size), b.Min(size), b.upper};
     };
 
-    json out{{"size", size}, {"size_from", sizeFrom}};
-    if (holeMeasured || shaftMeasured) {
-      json measured = json::object();
-      if (holeMeasured)
-        measured["hole"] = *holeMeasured;
-      if (shaftMeasured)
-        measured["shaft"] = *shaftMeasured;
-      out["measured"] = std::move(measured);
-    }
+    CheckFitAnswer out;
+    out.size = size;
+    out.size_from = sizeFrom;
+    if (holeMeasured || shaftMeasured)
+      out.measured = FitMeasured{holeMeasured, shaftMeasured};
 
     // What to MODEL, per printed side, at the basic size decided above.
     {
-      json print = json::object();
-      json sentences = json::array();
-      const auto printedSide = [&](const std::optional<printfit::Process>& pr,
-                                   bool hole, const std::string& cls,
-                                   const std::optional<double>& measured,
-                                   const char* key) {
-        if (!pr)
-          return;
-        std::string why;
-        const auto d =
-            ui::PrintedForBasic(*pr, hole, size, measured, cls, &why);
-        if (!d)
-          throw std::runtime_error(std::string("check_fit: ") + key + ": " +
-                                   why);
-        print[key] = PrintedDiameterJson(*d, cls);
-        sentences.push_back(d->Sentence(cls));
-        // A part printed with a profile that is not the store's says so:
-        // the answer is from the part's own copy
-        // (docs/tolerances/README.md#print-profiles).
-        if (const std::string note = ProfileMatchNote(state, *pr);
-            !note.empty())
-          sentences.push_back(note);
-      };
-      printedSide(holeProc, true, holeCls, holeMeasured, "hole");
+      FitPrintSides print;
+      std::vector<std::string> sentences;
+      const auto printedSide =
+          [&](const std::optional<printfit::Process>& pr, bool hole,
+              const std::string& cls, const std::optional<double>& measured,
+              const char* key, std::optional<PrintedDiameterRow>& into) {
+            if (!pr)
+              return;
+            std::string why;
+            const auto d =
+                ui::PrintedForBasic(*pr, hole, size, measured, cls, &why);
+            if (!d)
+              throw std::runtime_error(std::string("check_fit: ") + key + ": " +
+                                       why);
+            into = PrintedDiameterOf(*d, cls);
+            sentences.push_back(d->Sentence(cls));
+            // A part printed with a profile that is not the store's says so:
+            // the answer is from the part's own copy
+            // (docs/tolerances/README.md#print-profiles).
+            if (const std::string note = ProfileMatchNote(state, *pr);
+                !note.empty())
+              sentences.push_back(note);
+          };
+      printedSide(holeProc, true, holeCls, holeMeasured, "hole", print.hole);
       if (hasShaft)
-        printedSide(shaftProc, false, shaftCls, shaftMeasured, "shaft");
-      if (!print.empty()) {
-        out["print"] = std::move(print);
-        out["print_notes"] = std::move(sentences);
+        printedSide(shaftProc, false, shaftCls, shaftMeasured, "shaft",
+                    print.shaft);
+      if (print.hole || print.shaft) {
+        out.print = std::move(print);
+        out.print_notes = std::move(sentences);
       }
     }
 
@@ -1609,20 +1549,20 @@ std::optional<json> HandlePrintFitRpc(ui::AppState& state, Document* docIn,
       const auto b = fits::Limits(size, holeCls, &why);
       if (!b)
         throw std::runtime_error("check_fit: " + why);
-      out["hole"] = band(*b, holeCls);
-      return out;
+      out.hole = band(*b, holeCls);
+      return remote::Answer(out);
     }
 
     const auto pair = fits::Fit(size, holeCls, shaftCls, &why);
     if (!pair)
       throw std::runtime_error("check_fit: " + why);
-    out["hole"] = band(pair->hole, holeCls);
-    out["shaft"] = band(pair->shaft, shaftCls);
-    out["kind"] = fits::FitKindName(pair->kind);
-    out["min_clearance"] = pair->minClearance;
-    out["max_clearance"] = pair->maxClearance;
-    out["note"] = "worst case over two independent bands; form, position and "
-                  "surface finish are not evaluated";
+    out.hole = band(pair->hole, holeCls);
+    out.shaft = band(pair->shaft, shaftCls);
+    out.kind = fits::FitKindName(pair->kind);
+    out.min_clearance = pair->minClearance;
+    out.max_clearance = pair->maxClearance;
+    out.note = "worst case over two independent bands; form, position and "
+               "surface finish are not evaluated";
     if (p.contains("intent")) {
       const std::string intent = p.at("intent").get<std::string>();
       const auto want = fits::FitKindFromName(intent);
@@ -1630,10 +1570,10 @@ std::optional<json> HandlePrintFitRpc(ui::AppState& state, Document* docIn,
         throw std::runtime_error(
             "check_fit: unknown intent '" + intent +
             "'. Accepted: clearance, transition, interference.");
-      out["intent"] = intent;
-      out["intent_ok"] = *want == pair->kind;
+      out.intent = intent;
+      out.intent_ok = *want == pair->kind;
     }
-    return out;
+    return remote::Answer(out);
   }
   if (m == "set_tolerance") {
     // What a face's SIZE is allowed to vary by, or — with `b` — what the
@@ -1796,16 +1736,17 @@ std::optional<json> HandlePrintFitRpc(ui::AppState& state, Document* docIn,
     const Document& part = p.contains("part")
                                ? *ResolvePartParam(state, p.at("part"))
                                : RequirePartDoc(doc, "list_tolerances");
-    json list = json::array();
+    ToleranceList list;
     for (const Tolerance& t : part.GetTolerances()) {
-      json e{{"id", t.id},
-             {"feature_id", t.ref.featureId},
-             {"element", t.ref.name},
-             {"kind", t.IsDistance() ? "distance" : "size"}};
+      ToleranceRow& e = list.tolerances.emplace_back();
+      e.id = t.id;
+      e.feature_id = t.ref.featureId;
+      e.element = t.ref.name;
+      e.kind = t.IsDistance() ? "distance" : "size";
       if (!t.comment.empty())
-        e["comment"] = t.comment;
+        e.comment = t.comment;
       if (t.IsDistance())
-        e["b"] = {{"feature_id", t.ref2.featureId}, {"element", t.ref2.name}};
+        e.b = ToleranceFaceRef{t.ref2.featureId, t.ref2.name};
       // A size resolves to a radius; a distance resolves to an extrema
       // between two faces, and either can stop resolving on its own.
       const auto el = Measure::Describe(part.GetBodies(), t.ref);
@@ -1821,43 +1762,44 @@ std::optional<json> HandlePrintFitRpc(ui::AppState& state, Document* docIn,
       // Kept, not dropped: a tolerance whose face an upstream edit renamed is
       // still what somebody decided about this part, and saying so is more
       // use than quietly having fewer tolerances than yesterday.
-      e["resolved"] = measured.has_value();
+      e.resolved = measured.has_value();
       if (t.printedPress) {
-        e["printed"] = "press";
+        e.printed = "press";
       } else if (t.isoClass.empty()) {
-        e["lower"] = t.lower;
-        e["upper"] = t.upper;
-        WriteExprText(e, "lower", t.lower.expr);
-        WriteExprText(e, "upper", t.upper.expr);
+        e.lower = t.lower.value;
+        e.upper = t.upper.value;
+        if (!t.lower.expr.empty())
+          e.lower_expr = t.lower.expr;
+        if (!t.upper.expr.empty())
+          e.upper_expr = t.upper.expr;
       } else {
-        e["class"] = t.isoClass;
+        e.class_ = t.isoClass;
       }
       if (measured && t.printedPress) {
-        e["nominal"] = *measured;
+        e.nominal = *measured;
         std::string why;
         if (const auto pb = fitband::PrintedPressBand(part, t.ref, &why))
           AddPressBand(e, *pb);
         else
-          e["error"] = why;
+          e.error = why;
       } else if (measured) {
         const double nominal = *measured;
-        e["nominal"] = nominal;
+        e.nominal = nominal;
         if (t.isoClass.empty()) {
-          e["min"] = nominal + t.lower;
-          e["max"] = nominal + t.upper;
+          e.min = nominal + t.lower;
+          e.max = nominal + t.upper;
         } else {
           std::string why;
           if (const auto b = fits::Limits(nominal, t.isoClass, &why)) {
-            e["min"] = b->Min(nominal);
-            e["max"] = b->Max(nominal);
+            e.min = b->Min(nominal);
+            e.max = b->Max(nominal);
           } else {
-            e["error"] = why;
+            e.error = why;
           }
         }
       }
-      list.push_back(std::move(e));
     }
-    return json{{"tolerances", std::move(list)}};
+    return remote::Answer(list);
   }
   if (m == "clear_tolerance") {
     Document& part = PartToEdit(state, doc, p, "clear_tolerance");
@@ -1922,35 +1864,34 @@ std::optional<json> HandlePrintFitRpc(ui::AppState& state, Document* docIn,
       throw std::runtime_error(
           "check_fits needs an assembly tab — a fit is between two placed "
           "parts, and only an assembly says which faces meet");
-    json entries = json::array();
+    CheckFitsAnswer out;
+    std::vector<MateFitRow>& entries = out.fits;
     int verified = 0, unverified = 0, failed = 0, warned = 0, reported = 0;
     for (const ui::FitCheck& c : ui::CheckFits(state)) {
-      json e{{"mate", c.mateId},
-             {"mate_name", c.mateName},
-             {"mate_type", c.mateType},
-             {"status", c.status}};
+      MateFitRow& e = entries.emplace_back();
+      e.mate = c.mateId;
+      e.mate_name = c.mateName;
+      e.mate_type = c.mateType;
+      e.status = c.status;
       if (!c.reason.empty())
-        e["reason"] = c.reason;
+        e.reason = c.reason;
       if (c.computed) {
-        e["size"] = c.size;
-        e["hole"] = {{"occurrence", c.holeOccurrence},
-                     {"class", c.holeClass},
-                     {"min", c.holeMin},
-                     {"max", c.holeMax}};
-        e["shaft"] = {{"occurrence", c.shaftOccurrence},
-                      {"class", c.shaftClass},
-                      {"min", c.shaftMin},
-                      {"max", c.shaftMax}};
+        e.size = c.size;
+        FitSideRow hole{c.holeOccurrence, c.holeClass, c.holeMin, c.holeMax,
+                        std::nullopt};
+        FitSideRow shaft{c.shaftOccurrence, c.shaftClass, c.shaftMin,
+                         c.shaftMax, std::nullopt};
         if (c.holePrint)
-          e["hole"]["print"] = PrintedDiameterJson(*c.holePrint, c.holeClass);
+          hole.print = PrintedDiameterOf(*c.holePrint, c.holeClass);
         if (c.shaftPrint)
-          e["shaft"]["print"] =
-              PrintedDiameterJson(*c.shaftPrint, c.shaftClass);
-        e["kind"] = c.kind;
-        e["min_clearance"] = c.minClearance;
-        e["max_clearance"] = c.maxClearance;
-        e["note"] = "worst case over two independent bands; form, position "
-                    "and surface finish are not evaluated";
+          shaft.print = PrintedDiameterOf(*c.shaftPrint, c.shaftClass);
+        e.hole = std::move(hole);
+        e.shaft = std::move(shaft);
+        e.kind = c.kind;
+        e.min_clearance = c.minClearance;
+        e.max_clearance = c.maxClearance;
+        e.note = "worst case over two independent bands; form, position "
+                 "and surface finish are not evaluated";
       }
       if (c.status == "pass")
         verified++;
@@ -1962,7 +1903,6 @@ std::optional<json> HandlePrintFitRpc(ui::AppState& state, Document* docIn,
         reported++;
       else
         unverified++;
-      entries.push_back(std::move(e));
     }
     // Never a green badge over unknowns: unverified outranks pass.
     const std::string status = failed            ? "fail"
@@ -1971,10 +1911,12 @@ std::optional<json> HandlePrintFitRpc(ui::AppState& state, Document* docIn,
                                : verified        ? "pass"
                                : entries.empty() ? "none"
                                                  : "reported";
-    json out{{"fits", std::move(entries)}, {"status", status},
-             {"passed", verified},         {"warned", warned},
-             {"failed", failed},           {"reported", reported},
-             {"unverified", unverified}};
+    out.status = status;
+    out.passed = verified;
+    out.warned = warned;
+    out.failed = failed;
+    out.reported = reported;
+    out.unverified = unverified;
     {
       // The tolerances round arrived at this receipt's rule on its own — its
       // doc row says "anything not fully answerable is `unverified` WITH the
@@ -2014,9 +1956,9 @@ std::optional<json> HandlePrintFitRpc(ui::AppState& state, Document* docIn,
                   " fit(s) could not be computed; each says why in its own "
                   "entry");
       }
-      AttachReceipt(out, receipt);
+      out.receipt = ReceiptOf(receipt);
     }
-    return out;
+    return remote::Answer(out);
   }
   return std::nullopt;
 }
