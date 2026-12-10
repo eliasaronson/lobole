@@ -13,6 +13,8 @@
 
 #include <Standard_Failure.hxx>
 
+#include <map>
+
 #include "core/Configuration.h"
 #include "core/Document.h"
 #include "core/cam/CamFeeds.h"
@@ -26,6 +28,7 @@
 #include "core/io/Serialization.h"
 #include "remote/ExprArgs.h"
 #include "remote/RemoteHelpers.h" // UniqueNamed
+#include "remote/results/CamResults.h"
 #include "ui/AppState.h"
 #include "ui/AssemblyActions.h" // PartDocById
 #include "ui/BackgroundJob.h"
@@ -98,10 +101,7 @@ constexpr MethodDoc kCamMethods[] = {
      "rotary?, holding?, tools}. A setup names one and EMBEDS a copy of it; "
      "set_cam_setup "
      "{machine} puts one on a setup.",
-     "", remote::NoFlags,
-     "dir:string, machines:{name:string, post:string, travel?:object, "
-     "fit_arcs?:bool, has_rotary_axis?:bool, rapid_feed?:number, "
-     "a_max_deg_min?:number, tools?:object[], *}[]"},
+     "", remote::NoFlags, remote::Returns<CamMachines>()},
     {"save_machine",
      "Write a machine to the store {machine: {name, post?, travel?: {min: "
      "[x,y,z], max: [x,y,z]}, fit_arcs?, has_rotary_axis?, rapid_feed?, "
@@ -155,7 +155,7 @@ constexpr MethodDoc kCamMethods[] = {
      "re-clamp does, and `moved` says how many operations' depths did -- the "
      "same action as the CAM panel's Parts row > Configuration.",
      "configuration, id, job", remote::NoFlags,
-     "configuration:int, id:int, moved:int, configuration_name?:string"},
+     remote::Returns<CamJobPartConfigured>()},
     {"remove_job_part",
      "Drop a part from the job {id}. Every placement and every operation "
      "target that named it goes with it -- a target on a part the job no "
@@ -169,10 +169,7 @@ constexpr MethodDoc kCamMethods[] = {
      "with `why`, never substituted) and `placements`, each {setup, id, pos, "
      "rot_z, enabled, frame, clamped_per_part}. The id is what an operation "
      "target and a placement name.",
-     "job", remote::NoFlags,
-     "parts:{configuration:int, configuration_name?:string, id:int, "
-     "missing:bool, name:string, placements:any[], source:int, "
-     "why?:string}[]"},
+     "job", remote::NoFlags, remote::Returns<CamJobParts>()},
     {"check_layout",
      "How the parts are arranged in the stock {job?, setup?}. Per placement: "
      "`fit` -- `inside`, `partly_outside` (hanging over an edge) or "
@@ -217,10 +214,7 @@ constexpr MethodDoc kCamMethods[] = {
      "Z is re-derived to clear it. A part the job CUTS is refused.",
      "box, job, name, part, pos, rot_z, setup, side, box_expr, pos_expr, "
      "rot_z_expr",
-     remote::NoFlags,
-     "box?:number[], enabled:bool, id:int, name:string, pos:number[], "
-     "rot_z:number, safe_z:number, setup:int, part?:int, box_expr?:string[], "
-     "pos_expr?:string[], rot_z_expr?:string"},
+     remote::NoFlags, remote::Returns<CamFixtureAdded>()},
     {"set_job_fixture",
      "Move or change a fixture {setup, fixture: id, pos?: [x,y,z] mm in "
      "setup space, side?: -x|+x|-y|+y|centre|top (re-derive against the "
@@ -237,13 +231,7 @@ constexpr MethodDoc kCamMethods[] = {
      "re-derived.",
      "box, enabled, fixture, job, name, pos, rot_z, seat, setup, side, "
      "box_expr, pos_expr, rot_z_expr",
-     remote::NoFlags,
-     "enabled:bool, id:int, name:string, part?:int, pos:number[], "
-     "rot_z:number, safe_z:number, setup:int, seat?:{along_mm:number, "
-     "edge:string, element:string, feature_id:int, over_mm:number, "
-     "spin_deg:number, along_mm_expr?:string, over_mm_expr?:string, "
-     "spin_deg_expr?:string}, box?:number[], box_expr?:string[], "
-     "pos_expr?:string[], rot_z_expr?:string"},
+     remote::NoFlags, remote::Returns<CamFixtureChanged>()},
     {"remove_job_fixture",
      "Take a fixture off a setup {setup, fixture: id}. Safe Z is re-derived.",
      "fixture, job, setup"},
@@ -269,17 +257,13 @@ constexpr MethodDoc kCamMethods[] = {
      "operations, fixtures (what holds the stock: {id, part or box, name, "
      "pos, rot_z, enabled}), and the stock box derived from the model — in "
      "SETUP space, "
-     "so a setup that lays the part flat reports the box the machine sees.",
-     "job", remote::NoFlags,
-     "setups:{chuck:int, fit_arcs:bool, fixtures:object[], "
-     "frame:number[], grip_mm:number, has_rotary_axis:bool, "
-     "held_in:string, id:int, machine:object, machine_match:string, "
-     "name:string, operations:object[], order:string, origin:number[], "
-     "origin_at:string, post:string, reach_offset:number[], "
-     "rotation_a:number, safe_z:number, split_output:bool, "
-     "stock?:object, tailstock:int, tools:object[], top_face?:object, "
-     "grip_mm_expr?:string, reach_offset_expr?:string[], "
-     "rotation_a_expr?:string, safe_z_expr?:string}[]"},
+     "so a setup that lays the part flat reports the box the machine sees. "
+     "Units: a tool's diameter, collar_diameter, neck_diameter, "
+     "shank_diameter, flute_length, neck_length and overall_length, the "
+     "stock's margin, bottom_margin and size, a fixture box's width and "
+     "height, and the machine's travel are mm; feed_plunge and rapid_feed "
+     "mm/min; tip_angle degrees.",
+     "job", remote::NoFlags, remote::Returns<CamSetups>()},
     {"set_cam_setup",
      "Change a setup {id, name?, machine?: name, post?, safe_z?, "
      "lay_face_up?: {feature_id, "
@@ -1230,6 +1214,310 @@ const char* MatchName(cam::MachineMatch match) {
   }
   return "unnamed";
 }
+
+// ---- the answers' parts, as result structs (results/CamResults.h) ---------
+
+// Every bound number's text in a setup, by its path ("tools/0/diameter",
+// "stock/margin/1"): what AnswerSetupTexts puts beside each number.
+using SlotTexts = std::map<std::string, std::string>;
+SlotTexts TextsOf(const cam::Setup& setup) {
+  SlotTexts out;
+  cam::VisitSetupExprs(const_cast<cam::Setup&>(setup),
+                       [&](const std::string&, const ExprSlot& slot) {
+                         if (slot.Bound())
+                           out[slot.Path()] = slot.Expr();
+                       });
+  return out;
+}
+std::optional<std::string> TextAt(const SlotTexts& texts,
+                                  const std::string& path) {
+  if (const auto it = texts.find(path); it != texts.end())
+    return it->second;
+  return std::nullopt;
+}
+// An array's texts, "" where an entry is a literal; absent when none is
+// bound (WriteSlotText's rule).
+template <size_t N>
+std::optional<std::array<std::string, N>> TextsAt(const SlotTexts& texts,
+                                                  const std::string& path) {
+  std::array<std::string, N> out;
+  bool any = false;
+  for (size_t k = 0; k < N; k++)
+    if (auto t = TextAt(texts, path + "/" + std::to_string(k))) {
+      out[k] = *t;
+      any = true;
+    }
+  if (!any)
+    return std::nullopt;
+  return out;
+}
+template <size_t N>
+std::optional<std::vector<std::string>>
+VectorOf(const std::optional<std::array<std::string, N>>& a) {
+  if (!a)
+    return std::nullopt;
+  return std::vector<std::string>(a->begin(), a->end());
+}
+
+// A machine library's tool, as DocumentIO::ToolToJson writes it.
+remote::CamMachineTool CamMachineToolOf(const cam::Tool& t) {
+  remote::CamMachineTool r{.number = t.number,
+                           .name = t.name,
+                           .diameter = t.diameter.value,
+                           .flutes = t.flutes.value,
+                           .flute_length = t.fluteLength.value,
+                           .feed_cut = t.feedCut.value,
+                           .feed_plunge = t.feedPlunge.value,
+                           .spindle_rpm = t.spindleRpm.value};
+  if (t.type != cam::ToolType::Flat) {
+    r.tool_type = cam::ToolTypeName(t.type);
+    r.tip_angle = t.tipAngleDeg.value;
+  }
+  if (t.chiploadMin > 0.0 || t.chiploadMax > 0.0 || t.chiploadMin.Bound() ||
+      t.chiploadMax.Bound()) {
+    r.chipload_min = t.chiploadMin.value;
+    r.chipload_max = t.chiploadMax.value;
+  }
+  if (t.overallLength > 0.0 || t.collarDiameter > 0.0 ||
+      t.overallLength.Bound() || t.collarDiameter.Bound()) {
+    r.overall_length = t.overallLength.value;
+    r.collar_diameter = t.collarDiameter.value;
+  }
+  if (t.shankDiameter > 0.0 || t.shankDiameter.Bound())
+    r.shank_diameter = t.shankDiameter.value;
+  if (t.type == cam::ToolType::ThreadMill) {
+    r.tip_flat = t.tipFlat.value;
+    r.neck_diameter = t.neckDiameter.value;
+    r.neck_length = t.neckLength.value;
+  }
+  return r;
+}
+
+// A machine, as DocumentIO::MachineToJson writes it: what is not stated is
+// left out.
+remote::CamMachine CamMachineOf(const cam::Machine& m) {
+  remote::CamMachine r{.name = m.name, .post = m.post};
+  if (m.travelMax != m.travelMin)
+    r.travel = remote::CamBox{.min = remote::Xyz(m.travelMin),
+                              .max = remote::Xyz(m.travelMax)};
+  if (!m.fitArcs)
+    r.fit_arcs = false;
+  if (m.hasRotaryAxis)
+    r.has_rotary_axis = true;
+  if (m.rapidFeed != 0.0)
+    r.rapid_feed = m.rapidFeed;
+  if (m.rotaryMaxFeed != 0.0)
+    r.a_max_deg_min = m.rotaryMaxFeed;
+  if (m.rotary.Stated())
+    r.rotary = remote::CamRotaryMount{
+        .along = std::string(1, m.rotary.along),
+        .chuck_end = m.rotary.chuckEnd < 0 ? "-" : "+",
+        .word = std::string(1, m.rotary.word),
+        .top_moves = std::string(m.rotary.topSign < 0 ? "-" : "+") +
+                     std::string(1, m.rotary.topAxis)};
+  if (m.holding != cam::RotaryHolding{}) {
+    remote::CamRotaryHolding h;
+    const auto put = [](std::optional<double>& at, double v) {
+      if (v != 0.0)
+        at = v;
+    };
+    put(h.chuck_diameter_mm, m.holding.chuckDiameter);
+    put(h.grip_mm, m.holding.gripLength);
+    if (m.holding.hasTailstock)
+      h.tailstock = true;
+    put(h.centre_length_mm, m.holding.centreLength);
+    put(h.centre_diameter_mm, m.holding.centreDiameter);
+    put(h.tailstock_body_diameter_mm, m.holding.tailBodyDiameter);
+    put(h.clearance_mm, m.holding.clearance);
+    r.holding = h;
+  }
+  if (!m.library.empty()) {
+    r.tools.emplace();
+    for (const cam::Tool& t : m.library)
+      r.tools->push_back(CamMachineToolOf(t));
+  }
+  return r;
+}
+
+// A setup's tool, as ToolJson answers it.
+remote::CamTool CamToolOf(const cam::Tool& t) {
+  remote::CamTool r{.number = t.number,
+                    .name = t.name,
+                    .diameter = t.diameter.value,
+                    .tool_type = cam::ToolTypeName(t.type),
+                    .tip_angle = t.tipAngleDeg.value,
+                    .flutes = t.flutes.value,
+                    .flute_length = t.fluteLength.value,
+                    .overall_length = t.overallLength.value,
+                    .collar_diameter = t.collarDiameter.value,
+                    .shank_diameter = t.shankDiameter.value,
+                    .feed_cut = t.feedCut.value,
+                    .feed_plunge = t.feedPlunge.value,
+                    .spindle_rpm = t.spindleRpm.value,
+                    .chipload_min = t.chiploadMin.value,
+                    .chipload_max = t.chiploadMax.value};
+  if (t.type == cam::ToolType::ThreadMill) {
+    r.tip_flat = t.tipFlat.value;
+    r.neck_diameter = t.neckDiameter.value;
+    r.neck_length = t.neckLength.value;
+  }
+  cam::Setup one; // the tool's texts, at its keys
+  one.tools = {t};
+  const SlotTexts texts = TextsOf(one);
+  const auto text = [&](const char* key) {
+    return TextAt(texts, std::string("tools/0/") + key);
+  };
+  r.diameter_expr = text("diameter");
+  r.tip_angle_expr = text("tip_angle");
+  r.flutes_expr = text("flutes");
+  r.flute_length_expr = text("flute_length");
+  r.overall_length_expr = text("overall_length");
+  r.collar_diameter_expr = text("collar_diameter");
+  r.shank_diameter_expr = text("shank_diameter");
+  r.feed_cut_expr = text("feed_cut");
+  r.feed_plunge_expr = text("feed_plunge");
+  r.spindle_rpm_expr = text("spindle_rpm");
+  r.chipload_min_expr = text("chipload_min");
+  r.chipload_max_expr = text("chipload_max");
+  r.tip_flat_expr = text("tip_flat");
+  r.neck_diameter_expr = text("neck_diameter");
+  r.neck_length_expr = text("neck_length");
+  return r;
+}
+
+// An operation, as OpJson answers it: the fields every type has typed, the
+// ones its type uses (and their texts) in `more`.
+remote::CamOperation CamOperationOf(const cam::Operation& op) {
+  remote::CamOperation r{.id = op.id,
+                         .name = op.name,
+                         .type = TypeName(op.type),
+                         .tool = op.toolNumber,
+                         .top_z = op.topZ.value,
+                         .bottom_z = op.bottomZ.value};
+  for (const cam::OpFieldRow& row : cam::OpFieldRows())
+    if (!(row.flags & cam::kOpFieldByHand) && cam::OpTypeHasRow(op.type, row))
+      r.more.value[row.key] = cam::OpFieldJson(row, op);
+  SlotTexts texts;
+  cam::VisitOpExprs(const_cast<cam::Operation&>(op), [&](const ExprSlot& slot) {
+    if (slot.Bound())
+      texts[slot.Path()] = slot.Expr();
+    WriteSlotText(r.more.value, slot); // only where `more` holds the number
+  });
+  r.top_z_expr = TextAt(texts, "top_z");
+  r.bottom_z_expr = TextAt(texts, "bottom_z");
+  if (cam::OpTypeHas(op.type, cam::OpField::Finish)) {
+    r.finish_tool = op.finishTool;
+    r.finish_stock = op.finishStock.value;
+    r.finish_stock_expr = TextAt(texts, "finish_stock");
+  }
+  if (cam::OpTypeHas(op.type, cam::OpField::Tabs) && op.tabCount > 0)
+    r.tabs = remote::CamOpTabs{.count = op.tabCount.value,
+                               .width = op.tabWidth.value,
+                               .height = op.tabHeight.value,
+                               .count_expr = TextAt(texts, "tabs/count"),
+                               .width_expr = TextAt(texts, "tabs/width"),
+                               .height_expr = TextAt(texts, "tabs/height")};
+  if (!op.targets.empty()) {
+    r.targets.emplace();
+    for (const cam::Target& t : op.targets) {
+      remote::CamOpTarget tr{.feature_id = t.ref.featureId,
+                             .element = t.ref.name};
+      if (t.jobPartId != 0)
+        tr.part = t.jobPartId;
+      r.targets->push_back(std::move(tr));
+    }
+  }
+  return r;
+}
+
+// A fixture, as FixtureJson answers it.
+remote::CamFixture CamFixtureOf(const cam::Fixture& f) {
+  remote::CamFixture r{.id = f.id,
+                       .name = f.name,
+                       .pos = remote::Xyz(f.pos),
+                       .rot_z = f.rotZdeg.value,
+                       .enabled = f.enabled};
+  if (f.IsBox())
+    r.box = remote::Xyz(f.box);
+  else
+    r.part = f.sourceDocId;
+  cam::Setup one; // the fixture's texts, at its keys
+  one.fixtures = {f};
+  const SlotTexts texts = TextsOf(one);
+  if (f.seat)
+    r.seat = remote::CamFixtureSeat{
+        .along_mm = f.seat->alongMm.value,
+        .edge = cam::StockEdgeName(f.seat->edge),
+        .element = f.seat->face.name,
+        .feature_id = f.seat->face.featureId,
+        .over_mm = f.seat->overMm.value,
+        .spin_deg = f.seat->spinDeg.value,
+        .along_mm_expr = TextAt(texts, "fixtures/0/seat/along_mm"),
+        .over_mm_expr = TextAt(texts, "fixtures/0/seat/over_mm"),
+        .spin_deg_expr = TextAt(texts, "fixtures/0/seat/spin_deg")};
+  if (r.box)
+    r.box_expr = TextsAt<3>(texts, "fixtures/0/box");
+  r.pos_expr = TextsAt<3>(texts, "fixtures/0/pos");
+  r.rot_z_expr = TextAt(texts, "fixtures/0/rot_z");
+  return r;
+}
+std::vector<double> VectorOf(const std::array<double, 3>& a) {
+  return {a.begin(), a.end()};
+}
+std::optional<std::vector<double>>
+VectorOf(const std::optional<std::array<double, 3>>& a) {
+  if (!a)
+    return std::nullopt;
+  return VectorOf(*a);
+}
+
+// add_job_fixture's and set_job_fixture's answers: the fixture, its setup
+// and the safe Z re-derived for it.
+remote::CamFixtureAdded CamFixtureAddedOf(const cam::Fixture& f,
+                                          const cam::Setup& setup) {
+  const remote::CamFixture x = CamFixtureOf(f);
+  return remote::CamFixtureAdded{.box = VectorOf(x.box),
+                                 .enabled = x.enabled,
+                                 .id = x.id,
+                                 .name = x.name,
+                                 .pos = VectorOf(x.pos),
+                                 .rot_z = x.rot_z,
+                                 .safe_z = setup.safeZ.value,
+                                 .setup = setup.id,
+                                 .part = x.part,
+                                 .box_expr = VectorOf(x.box_expr),
+                                 .pos_expr = VectorOf(x.pos_expr),
+                                 .rot_z_expr = x.rot_z_expr};
+}
+remote::CamFixtureChanged CamFixtureChangedOf(const cam::Fixture& f,
+                                              const cam::Setup& setup) {
+  const remote::CamFixture x = CamFixtureOf(f);
+  return remote::CamFixtureChanged{.enabled = x.enabled,
+                                   .id = x.id,
+                                   .name = x.name,
+                                   .part = x.part,
+                                   .pos = VectorOf(x.pos),
+                                   .rot_z = x.rot_z,
+                                   .safe_z = setup.safeZ.value,
+                                   .setup = setup.id,
+                                   .seat = x.seat,
+                                   .box = VectorOf(x.box),
+                                   .box_expr = VectorOf(x.box_expr),
+                                   .pos_expr = VectorOf(x.pos_expr),
+                                   .rot_z_expr = x.rot_z_expr};
+}
+
+const char* OriginAtName(cam::OriginAt at) {
+  return at == cam::OriginAt::StockCentre ? "stock_centre"
+         : at == cam::OriginAt::ModelMin  ? "model_min"
+         : at == cam::OriginAt::StockMax  ? "stock_max"
+                                          : "stock_min";
+}
+const char* OrderName(cam::OrderOutputBy order) {
+  return order == cam::OrderOutputBy::Tool   ? "tool"
+         : order == cam::OrderOutputBy::Part ? "part"
+                                             : "authored";
+}
 // `job` (name or id) switches to that job tab first. Every verb that acts on
 // a job takes it: without one they act on whichever job happens to be in
 // front, which is how `check_drawing` once judged the wrong sheet and
@@ -1762,10 +2050,10 @@ std::optional<json> HandleCamRpc(ui::AppState& state, Document* doc,
   }
 
   if (m == "list_machines") {
-    json out = json::array();
+    remote::CamMachines out{.dir = ui::MachineDir(), .machines = {}};
     for (const cam::Machine& mc : state.machines)
-      out.push_back(DocumentIO::MachineToJson(mc));
-    return json{{"machines", out}, {"dir", ui::MachineDir()}};
+      out.machines.push_back(CamMachineOf(mc));
+    return remote::Answer(out);
   }
   if (m == "save_machine") {
     const cam::Machine mc = DocumentIO::MachineFromJson(p.at("machine"));
@@ -1851,12 +2139,13 @@ std::optional<json> HandleCamRpc(ui::AppState& state, Document* doc,
     int moved = 0;
     if (!ui::SetJobPartConfiguration(state, id, cfg, &why, &moved))
       throw std::runtime_error(why);
-    json out{{"id", id}, {"configuration", cfg}, {"moved", moved}};
+    remote::CamJobPartConfigured out{
+        .configuration = cfg, .id = id, .moved = moved};
     if (cfg != 0)
       if (const Document* src = ui::JobSourceDocument(state, part->sourceDocId))
         if (const Configuration* c = src->FindConfiguration(cfg))
-          out["configuration_name"] = c->name;
-    return out;
+          out.configuration_name = c->name;
+    return remote::Answer(out);
   }
 
   if (m == "remove_job_part") {
@@ -1876,45 +2165,49 @@ std::optional<json> HandleCamRpc(ui::AppState& state, Document* doc,
     // `job` is read in the preamble, before the active job is looked up --
     // one place for every branch, and invisible to the scanner from here.
     // rpc-params: job
-    json out = json::array();
+    remote::CamJobParts out;
     for (const cam::JobPart& part : job->GetParts()) {
-      json pj = {{"id", part.id},
-                 {"source", part.sourceDocId},
-                 {"name", part.name},
-                 {"configuration", part.configuration}};
+      remote::CamJobPartRow pj{.configuration = part.configuration,
+                               .id = part.id,
+                               .missing = false,
+                               .name = part.name,
+                               .placements = {},
+                               .source = part.sourceDocId};
       if (part.configuration != 0)
         if (const Document* src =
                 ui::JobSourceDocument(state, part.sourceDocId))
           if (const Configuration* c =
                   src->FindConfiguration(part.configuration))
-            pj["configuration_name"] = c->name;
+            pj.configuration_name = c->name;
       // A source that is gone -- or no longer builds in the configuration
       // the job cuts -- is REPORTED, never substituted: the job cannot cut
       // what it cannot find, and saying nothing here is how a job posts an
       // empty file and looks fine doing it.
       std::string why;
-      pj["missing"] = ui::JobPartDocument(state, part, &why) == nullptr;
-      if (pj["missing"])
-        pj["why"] = why;
-      json places = json::array();
+      pj.missing = ui::JobPartDocument(state, part, &why) == nullptr;
+      if (pj.missing)
+        pj.why = why;
       for (const cam::Setup& setup : job->GetSetups())
         for (const cam::Placement& pl : setup.placements)
           if (pl.jobPartId == part.id) {
             const glm::dquat f = cam::FixtureFrame(setup, part.id);
-            places.push_back(json{{"setup", setup.id},
-                                  {"id", pl.id},
-                                  {"pos", {pl.pos.x, pl.pos.y}},
-                                  {"rot_z", pl.rotZdeg},
-                                  {"enabled", pl.enabled},
-                                  {"frame", {f.x, f.y, f.z, f.w}},
-                                  {"clamped_per_part", pl.frame.has_value()}});
-            WriteVec2Exprs(places.back(), "pos", pl.posExpr);
-            WriteExprText(places.back(), "rot_z", pl.rotZdeg.expr);
+            remote::CamJobPlacement place{.setup = setup.id,
+                                          .id = pl.id,
+                                          .pos = {pl.pos.x, pl.pos.y},
+                                          .rot_z = pl.rotZdeg.value,
+                                          .enabled = pl.enabled,
+                                          .frame = {f.x, f.y, f.z, f.w},
+                                          .clamped_per_part =
+                                              pl.frame.has_value()};
+            if (AnyBound(pl.posExpr))
+              place.pos_expr = pl.posExpr;
+            if (pl.rotZdeg.Bound())
+              place.rot_z_expr = pl.rotZdeg.expr;
+            pj.placements.push_back(std::move(place));
           }
-      pj["placements"] = std::move(places);
-      out.push_back(std::move(pj));
+      out.parts.push_back(std::move(pj));
     }
-    return json{{"parts", std::move(out)}};
+    return remote::Answer(out);
   }
 
   if (m == "check_layout") {
@@ -2126,10 +2419,8 @@ std::optional<json> HandleCamRpc(ui::AppState& state, Document* doc,
     ex.Bind("rot_z", f.rotZdeg.expr);
     setup.fixtures.push_back(f);
     ui::CamFixturesChanged(state, setup);
-    json out = FixtureJson(f);
-    out["setup"] = setup.id;
-    out["safe_z"] = setup.safeZ;
-    return out;
+    const remote::CamFixtureAdded out = CamFixtureAddedOf(f, setup);
+    return remote::Answer(out);
   }
 
   if (m == "set_job_fixture") {
@@ -2239,10 +2530,8 @@ std::optional<json> HandleCamRpc(ui::AppState& state, Document* doc,
                                    *side, f.pos))
       throw std::runtime_error("no stock, or no fixture solid, to place by");
     ui::CamFixturesChanged(state, setup);
-    json out = FixtureJson(f);
-    out["setup"] = setup.id;
-    out["safe_z"] = setup.safeZ;
-    return out;
+    const remote::CamFixtureChanged out = CamFixtureChangedOf(f, setup);
+    return remote::Answer(out);
   }
 
   if (m == "remove_job_fixture") {
@@ -2318,92 +2607,88 @@ std::optional<json> HandleCamRpc(ui::AppState& state, Document* doc,
     // `job` is read in the preamble, before the active job is looked up --
     // one place for every branch, and invisible to the scanner from here.
     // rpc-params: job
-    json out = json::array();
+    remote::CamSetups out;
     for (const cam::Setup& setup : job->GetSetups()) {
-      json sj = {{"id", setup.id},
-                 {"name", setup.name},
-                 {"post", setup.machine.post},
-                 {"safe_z", setup.safeZ},
-                 {"rotation_a", setup.rotationA},
-                 {"has_rotary_axis", setup.machine.hasRotaryAxis},
-                 {"held_in", cam::HeldInRotary(setup) ? "rotary" : "bed"},
-                 {"grip_mm", setup.gripLength},
-                 {"tailstock", setup.tailstock},
-                 {"chuck", setup.chuck},
-                 // How the part is CLAMPED, as [x, y, z, w]. Identity = as
-                 // modelled. A script that reads a toolpath without this
-                 // cannot tell which way up the part was cut.
-                 {"frame",
-                  {setup.frame.x, setup.frame.y, setup.frame.z, setup.frame.w}},
-                 // Z zero, and the face it was taken from. The panel shows
-                 // both; a script could not see either.
-                 {"origin", {setup.origin.x, setup.origin.y, setup.origin.z}},
-                 {"origin_at",
-                  setup.originAt == cam::OriginAt::StockCentre ? "stock_centre"
-                  : setup.originAt == cam::OriginAt::ModelMin  ? "model_min"
-                  : setup.originAt == cam::OriginAt::StockMax  ? "stock_max"
-                                                               : "stock_min"},
-                 {"reach_offset", {setup.reachOffset.x, setup.reachOffset.y}},
-                 {"fit_arcs", setup.machine.fitArcs},
-                 {"machine", DocumentIO::MachineToJson(setup.machine)},
-                 // How the embedded copy stands against the store, by name:
-                 // unnamed | global | differs | missing.
-                 {"machine_match",
-                  MatchName(cam::MatchMachine(state.machines, setup.machine))},
-                 {"split_output", setup.splitOutput},
-                 {"order", setup.order == cam::OrderOutputBy::Tool ? "tool"
-                           : setup.order == cam::OrderOutputBy::Part
-                               ? "part"
-                               : "authored"}};
-      // The stock: what was ASKED for, and the box it resolves to.
-      //
-      // The BOX was already reported. What was not, and what a caller cannot
-      // otherwise discover, is the request behind it -- the mode, the typed
-      // size, the placement and the margins. So `set_cam_setup {stock: ...}`
-      // could be called and never read back, and a fixed size that did not
-      // take looked exactly like one that did. Same asymmetry Phase 0 closed
-      // for op fields, on the field that decides how much material you buy
-      // and where the work origin sits.
-      //
-      // One place, not two: this used to be assembled here and then
-      // overwritten by a narrower copy forty lines further down.
-      json stock = {
-          {"mode",
-           setup.stock.mode == cam::StockMode::Fixed ? "fixed" : "relative"},
-          {"margin",
-           {setup.stock.margin.x, setup.stock.margin.y, setup.stock.margin.z}},
-          {"bottom_margin", setup.stock.bottomMargin},
-          {"size",
-           {setup.stock.size.x, setup.stock.size.y, setup.stock.size.z}},
-          {"place",
-           {setup.stock.place.x, setup.stock.place.y, setup.stock.place.z}}};
+      const SlotTexts texts = TextsOf(setup);
+      remote::CamSetupRow sj{
+          .chuck = setup.chuck,
+          .fit_arcs = setup.machine.fitArcs,
+          .fixtures = {},
+          // How the part is CLAMPED, as [x, y, z, w]. Identity = as
+          // modelled. A script that reads a toolpath without this cannot
+          // tell which way up the part was cut.
+          .frame = {setup.frame.x, setup.frame.y, setup.frame.z, setup.frame.w},
+          .grip_mm = setup.gripLength.value,
+          .has_rotary_axis = setup.machine.hasRotaryAxis,
+          .held_in = cam::HeldInRotary(setup) ? "rotary" : "bed",
+          .id = setup.id,
+          .machine = CamMachineOf(setup.machine),
+          // How the embedded copy stands against the store, by name:
+          // unnamed | global | differs | missing.
+          .machine_match =
+              MatchName(cam::MatchMachine(state.machines, setup.machine)),
+          .name = setup.name,
+          .operations = {},
+          .order = OrderName(setup.order),
+          // Z zero, and the face it was taken from. The panel shows both; a
+          // script could not see either.
+          .origin = {setup.origin.x, setup.origin.y, setup.origin.z},
+          .origin_at = OriginAtName(setup.originAt),
+          .post = setup.machine.post,
+          .reach_offset = {setup.reachOffset.x, setup.reachOffset.y},
+          .rotation_a = setup.rotationA.value,
+          .safe_z = setup.safeZ.value,
+          .split_output = setup.splitOutput,
+          // The stock: what was ASKED for, and the box it resolves to.
+          //
+          // The BOX was already reported. What was not, and what a caller
+          // cannot otherwise discover, is the request behind it -- the mode,
+          // the typed size, the placement and the margins. So
+          // `set_cam_setup {stock: ...}` could be called and never read
+          // back, and a fixed size that did not take looked exactly like one
+          // that did.
+          .stock = {.mode = setup.stock.mode == cam::StockMode::Fixed
+                                ? "fixed"
+                                : "relative",
+                    .margin = remote::Xyz(setup.stock.margin),
+                    .bottom_margin = setup.stock.bottomMargin.value,
+                    .size = remote::Xyz(setup.stock.size),
+                    .place = remote::Xyz(setup.stock.place),
+                    .box = std::nullopt,
+                    .refusal = std::nullopt,
+                    .margin_expr = TextsAt<3>(texts, "stock/margin"),
+                    .bottom_margin_expr = TextAt(texts, "stock/bottom_margin"),
+                    .size_expr = TextsAt<3>(texts, "stock/size"),
+                    .place_expr = TextsAt<3>(texts, "stock/place")},
+          .tailstock = setup.tailstock,
+          .tools = {},
+          .top_face = std::nullopt,
+          .grip_mm_expr = TextAt(texts, "grip_mm"),
+          .reach_offset_expr = VectorOf(TextsAt<2>(texts, "reach_offset")),
+          .rotation_a_expr = TextAt(texts, "rotation_a"),
+          .safe_z_expr = TextAt(texts, "safe_z")};
       glm::dvec3 slo(0.0), shi(0.0);
       if (cam::StockBounds(setup, ui::JobBodies(state), slo, shi))
-        stock["box"] = {{"min", {slo.x, slo.y, slo.z}},
-                        {"max", {shi.x, shi.y, shi.z}}};
+        sj.stock.box =
+            remote::CamBox{.min = remote::Xyz(slo), .max = remote::Xyz(shi)};
       if (const std::string why =
               cam::StockRefusal(setup, ui::JobBodies(state));
           !why.empty())
-        stock["refusal"] = why;
-      sj["stock"] = std::move(stock);
-
+        sj.stock.refusal = why;
       if (setup.topFace.IsSet())
-        sj["top_face"] = {{"feature_id", setup.topFace.ref.featureId},
-                          {"element", setup.topFace.ref.name},
-                          {"part", setup.topFace.jobPartId}};
-      sj["tools"] = json::array();
+        sj.top_face =
+            remote::CamTopFace{.feature_id = setup.topFace.ref.featureId,
+                               .element = setup.topFace.ref.name,
+                               .part = setup.topFace.jobPartId};
       for (const cam::Tool& t : setup.tools)
-        sj["tools"].push_back(ToolJson(t));
-      sj["operations"] = json::array();
+        sj.tools.push_back(CamToolOf(t));
       for (const cam::Operation& op : setup.operations)
-        sj["operations"].push_back(OpJson(op));
-      sj["fixtures"] = json::array();
+        sj.operations.push_back(CamOperationOf(op));
       for (const cam::Fixture& f : setup.fixtures)
-        sj["fixtures"].push_back(FixtureJson(f));
-      AnswerSetupTexts(sj, setup);
-      out.push_back(std::move(sj));
+        sj.fixtures.push_back(CamFixtureOf(f));
+      out.setups.push_back(std::move(sj));
     }
-    return json{{"setups", out}};
+    return remote::Answer(out);
   }
 
   if (m == "set_cam_setup") {

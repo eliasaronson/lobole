@@ -1,7 +1,8 @@
 {
- "string_rows": 327,
+ "string_rows": 321,
  "struct_rows": [
   "add_assertion",
+  "add_job_fixture",
   "add_requirement",
   "add_route",
   "add_route_type",
@@ -32,7 +33,10 @@
   "grow_faces",
   "insert_route_node",
   "list_assertions",
+  "list_cam_setups",
   "list_elements",
+  "list_job_parts",
+  "list_machines",
   "list_motion_studies",
   "list_print_profiles",
   "list_requirements",
@@ -53,6 +57,8 @@
   "route_report",
   "sample_study",
   "save_print_profile",
+  "set_job_fixture",
+  "set_job_part",
   "set_print_process",
   "set_requirement",
   "set_route",
@@ -63,6 +69,11 @@
   "verify_assertions"
  ],
  "free_fields": [
+  {
+   "struct": "CamOperation",
+   "field": "more",
+   "why": "an operation's per-type fields: whichever rows of the op-field table (cam::OpFieldRows) its type uses, and each one's _expr text when bound; the keys follow the table and the type"
+  },
   {
    "struct": "DesignSweepAnswer",
    "field": "first_failure",
