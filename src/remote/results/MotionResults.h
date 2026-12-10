@@ -4,6 +4,8 @@
 #pragma once
 
 #include "remote/RpcResult.h"
+#include "remote/results/AssemblyResults.h"
+#include "remote/results/CommonResults.h"
 
 // What the motion-study RPCs answer (src/remote/RemoteMotion.cpp,
 // docs/assemblies/motion.md). Result structs and their field lists only:
@@ -269,5 +271,409 @@ struct MotionValueAnswer {
 };
 LOBOLE_RESULT(MotionValueAnswer, study, driver_unit, x_unit, y_unit, x_range,
               y_range, samples, take, at, value, unit, sample, at_driver)
+
+// --- the study edits ---------------------------------------------------------
+
+// add_motion_study, set_motion_study: the study as list_motion_studies lists
+// it, without what only the list says.
+struct MotionStudyEdited {
+  bool check_clash;
+  std::string clash_mode;
+  std::string driver_dof;
+  uint64_t driver_mate;
+  std::optional<std::vector<uint64_t>> driver_path;
+  double from;
+  uint64_t id;
+  int max_refine;
+  std::string name;
+  int samples;
+  double to;
+  std::string type;
+  std::string unit;
+  std::optional<double> clash_deflection_mm;
+  std::optional<uint64_t> configuration;
+  std::optional<std::string> why_not;
+  std::optional<std::string> from_expr;
+  std::optional<std::string> to_expr;
+  std::optional<std::string> samples_expr;
+  std::optional<std::string> clash_deflection_mm_expr;
+  std::optional<std::vector<RequirementChange>> requirements;
+};
+LOBOLE_RESULT(MotionStudyEdited, check_clash, clash_mode, driver_dof,
+              driver_mate, driver_path, from, id, max_refine, name, samples, to,
+              type, unit, clash_deflection_mm, configuration, why_not,
+              from_expr, to_expr, samples_expr, clash_deflection_mm_expr,
+              requirements)
+
+// remove_motion_study: the study's id.
+struct MotionStudyRemoved {
+  uint64_t removed;
+  std::optional<std::vector<RequirementChange>> requirements;
+};
+LOBOLE_RESULT(MotionStudyRemoved, removed, requirements)
+
+// --- a run's result
+// ------------------------------------------------------------ A side inside a
+// flexible placement also says its path, [placement, occurrence]: `a`/`b` stay
+// the top-level ids.
+
+// Two occurrences that met: appeared, or touching on the surface only.
+struct MotionPair {
+  uint64_t a;
+  uint64_t b;
+  std::string a_name;
+  std::string b_name;
+  std::optional<std::array<uint64_t, 2>> a_path;
+  std::optional<std::array<uint64_t, 2>> b_path;
+};
+LOBOLE_RESULT(MotionPair, a, b, a_name, b_name, a_path, b_path)
+
+// A pair whose exact contact could not be computed, and why.
+struct MotionUnknownContact {
+  uint64_t a;
+  uint64_t b;
+  std::string a_name;
+  std::string b_name;
+  std::string reason;
+  std::optional<std::array<uint64_t, 2>> a_path;
+  std::optional<std::array<uint64_t, 2>> b_path;
+};
+LOBOLE_RESULT(MotionUnknownContact, a, b, a_name, b_name, reason, a_path,
+              b_path)
+
+// A clash: an exact check's volume and site, a mesh check's region that
+// holds it (within_*).
+struct MotionClash {
+  uint64_t a;
+  uint64_t b;
+  std::string a_name;
+  std::string b_name;
+  bool rigid;
+  std::optional<std::array<uint64_t, 2>> a_path;
+  std::optional<std::array<uint64_t, 2>> b_path;
+  std::optional<double> volume_mm3;
+  std::optional<std::array<double, 3>> centroid_mm;
+  std::optional<std::array<double, 3>> bbox_min_mm;
+  std::optional<std::array<double, 3>> bbox_max_mm;
+  std::optional<std::array<double, 3>> within_min_mm;
+  std::optional<std::array<double, 3>> within_max_mm;
+};
+LOBOLE_RESULT(MotionClash, a, b, a_name, b_name, rigid, a_path, b_path,
+              volume_mm3, centroid_mm, bbox_min_mm, bbox_max_mm, within_min_mm,
+              within_max_mm)
+
+// A free joint that jumped between branches at the finest step: the joint's
+// move and the move expected in its own unit (_deg or _mm), the driver's
+// value and step in the driver's.
+struct MotionBranchJump {
+  uint64_t mate;
+  std::string name;
+  std::string dof;
+  std::optional<double> jump_deg;
+  std::optional<double> jump_mm;
+  std::optional<double> expected_deg;
+  std::optional<double> expected_mm;
+  std::optional<double> at_deg;
+  std::optional<double> at_mm;
+  std::optional<double> step_deg;
+  std::optional<double> step_mm;
+  std::optional<std::vector<uint64_t>> path;
+};
+LOBOLE_RESULT(MotionBranchJump, mate, name, dof, jump_deg, jump_mm,
+              expected_deg, expected_mm, at_deg, at_mm, step_deg, step_mm, path)
+
+// An occurrence's pose at a sample (position mm, orientation [x, y, z, w]):
+// a top-level one by `occurrence`, one inside a flexible placement by
+// `path`.
+struct MotionPose {
+  std::optional<uint64_t> occurrence;
+  std::optional<std::array<uint64_t, 2>> path;
+  std::array<double, 3> position;
+  std::array<double, 4> orientation;
+  std::optional<bool> mirrored;
+};
+LOBOLE_RESULT(MotionPose, occurrence, path, position, orientation, mirrored)
+
+// A mate's value at a sample: its rotation in degrees, its offset in mm.
+struct MotionMateValue {
+  uint64_t mate;
+  std::string name;
+  std::optional<std::vector<uint64_t>> path;
+  std::optional<double> rotation_deg;
+  std::optional<double> offset;
+};
+LOBOLE_RESULT(MotionMateValue, mate, name, path, rotation_deg, offset)
+
+struct MotionSample {
+  size_t index;
+  double t;
+  double value;
+  bool solved;
+  int errored_mates;
+  double residual_mm;
+  std::vector<MotionClash> clashes;
+  size_t joints_held_apart;
+  std::vector<uint64_t> held_apart;
+  std::optional<bool> refined;
+  std::optional<MotionBranchJump> branch_jump;
+  std::vector<MotionPair> touching;
+  std::vector<MotionUnknownContact> unknown_contacts;
+  std::optional<std::vector<MotionPose>> poses;
+  std::optional<std::vector<MotionMateValue>> mates;
+};
+LOBOLE_RESULT(MotionSample, index, t, value, solved, errored_mates, residual_mm,
+              clashes, joints_held_apart, held_apart, refined, branch_jump,
+              touching, unknown_contacts, poses, mates)
+
+// Why a run ended before its last sample: a follower at its limit (the
+// limit in the mate's unit, where it stopped in the driver's).
+struct MotionLimitStop {
+  std::string reason;
+  uint64_t mate;
+  std::string name;
+  std::string value;
+  size_t sample;
+  std::string text;
+  std::optional<std::vector<uint64_t>> path;
+  std::optional<double> limit_deg;
+  std::optional<double> limit_mm;
+  std::optional<double> at_deg;
+  std::optional<double> at_mm;
+};
+LOBOLE_RESULT(MotionLimitStop, reason, mate, name, value, sample, text, path,
+              limit_deg, limit_mm, at_deg, at_mm)
+
+// A press fit an exact check relieved, once per pair.
+struct MotionPressFit {
+  uint64_t a;
+  uint64_t b;
+  std::string a_name;
+  std::string b_name;
+  std::string fit;
+  double interference_mm;
+  double max_interference_mm;
+  double volume_mm3;
+  std::optional<std::array<uint64_t, 2>> a_path;
+  std::optional<std::array<uint64_t, 2>> b_path;
+};
+LOBOLE_RESULT(MotionPressFit, a, b, a_name, b_name, fit, interference_mm,
+              max_interference_mm, volume_mm3, a_path, b_path)
+
+// A snap hook's nose through another part, once per pair and hook.
+struct MotionSnapEngagement {
+  uint64_t a;
+  uint64_t b;
+  std::string a_name;
+  std::string b_name;
+  std::string hook;
+  uint64_t hook_id;
+  double max_depth_mm;
+  double undercut_mm;
+  size_t first_sample;
+  size_t last_sample;
+  bool engaged_at_end;
+  std::optional<std::array<uint64_t, 2>> a_path;
+  std::optional<std::array<uint64_t, 2>> b_path;
+};
+LOBOLE_RESULT(MotionSnapEngagement, a, b, a_name, b_name, hook, hook_id,
+              max_depth_mm, undercut_mm, first_sample, last_sample,
+              engaged_at_end, a_path, b_path)
+
+// A traced point: where it was at every sample (`points_mm`, [x, y, z] mm or
+// null where the sample did not solve) and its extent over the solved ones
+// (null when none did).
+struct MotionTrace {
+  std::string name;
+  std::optional<uint64_t> occurrence;
+  std::optional<std::array<uint64_t, 2>> path;
+  std::array<double, 3> point_mm;
+  remote::AnyValue points_mm;
+  size_t unsolved_samples;
+  remote::Nullable<std::array<double, 3>> min_mm;
+  remote::Nullable<std::array<double, 3>> max_mm;
+  remote::Nullable<std::array<double, 3>> extent_mm;
+};
+LOBOLE_RESULT(MotionTrace, name, occurrence, path, point_mm, points_mm,
+              unsolved_samples, min_mm, max_mm, extent_mm)
+
+// A run's result: every sample, what turning changed, and the verdict.
+struct MotionResult {
+  bool clean;
+  size_t seated_contacts;
+  std::vector<MotionPair> appeared;
+  std::vector<MotionSample> samples;
+  size_t worst_sample;
+  size_t pairs_checked;
+  size_t pairs_cached;
+  size_t pairs_repeated;
+  size_t pairs_executed;
+  size_t pairs_unknown;
+  std::string collision_status;
+  size_t pairs_rigid;
+  size_t pairs_rigid_checked;
+  remote::Nullable<int> rigid_checked_at_sample;
+  std::vector<MotionClash> rigid_clashes;
+  double seconds;
+  size_t refined_samples;
+  size_t branch_jumps;
+  int64_t samples_with_joints_held_apart;
+  std::string unit;
+  std::string table;
+  std::optional<double> deflection_mm;
+  std::optional<MotionLimitStop> stopped_by;
+  std::optional<std::vector<MotionPressFit>> press_fits;
+  std::optional<std::vector<MotionSnapEngagement>> snap_engagements;
+  std::optional<std::string> relieves;
+  std::optional<bool> cancelled;
+  std::optional<std::string> error;
+  std::optional<std::string> input_hash;
+  Receipt receipt;
+  std::optional<std::vector<MotionTrace>> trace;
+  std::optional<bool> last_clean;
+};
+LOBOLE_RESULT(MotionResult, clean, seated_contacts, appeared, samples,
+              worst_sample, pairs_checked, pairs_cached, pairs_repeated,
+              pairs_executed, pairs_unknown, collision_status, pairs_rigid,
+              pairs_rigid_checked, rigid_checked_at_sample, rigid_clashes,
+              seconds, refined_samples, branch_jumps,
+              samples_with_joints_held_apart, unit, table, deflection_mm,
+              stopped_by, press_fits, snap_engagements, relieves, cancelled,
+              error, input_hash, receipt, trace, last_clean)
+
+// run_motion_study: the result as MotionResult has it, with whether it was
+// reused and where the assembly was left; with `async`, only whether a job
+// started (or a stored run stands for it).
+struct MotionRun {
+  std::optional<bool> started;
+  std::optional<bool> running;
+  std::optional<uint64_t> job;
+  std::optional<std::string> kind;
+  std::optional<bool> outlives_client;
+  std::optional<bool> reused;
+  std::optional<bool> clean;
+  std::optional<size_t> seated_contacts;
+  std::optional<std::vector<MotionPair>> appeared;
+  std::optional<std::vector<MotionSample>> samples;
+  std::optional<size_t> worst_sample;
+  std::optional<size_t> pairs_checked;
+  std::optional<size_t> pairs_cached;
+  std::optional<size_t> pairs_repeated;
+  std::optional<size_t> pairs_executed;
+  std::optional<size_t> pairs_unknown;
+  std::optional<std::string> collision_status;
+  std::optional<size_t> pairs_rigid;
+  std::optional<size_t> pairs_rigid_checked;
+  std::optional<remote::Nullable<int>> rigid_checked_at_sample;
+  std::optional<std::vector<MotionClash>> rigid_clashes;
+  std::optional<double> seconds;
+  std::optional<size_t> refined_samples;
+  std::optional<size_t> branch_jumps;
+  std::optional<int64_t> samples_with_joints_held_apart;
+  std::optional<std::string> unit;
+  std::optional<std::string> table;
+  std::optional<double> deflection_mm;
+  std::optional<MotionLimitStop> stopped_by;
+  std::optional<std::vector<MotionPressFit>> press_fits;
+  std::optional<std::vector<MotionSnapEngagement>> snap_engagements;
+  std::optional<std::string> relieves;
+  std::optional<bool> cancelled;
+  std::optional<std::string> error;
+  std::optional<std::string> input_hash;
+  std::optional<Receipt> receipt;
+  std::optional<std::vector<MotionTrace>> trace;
+  std::optional<int> left_at;
+  std::optional<double> left_at_value;
+  std::optional<uint64_t> left_solves;
+  std::optional<std::vector<RequirementChange>> requirements;
+};
+LOBOLE_RESULT(MotionRun, started, running, job, kind, outlives_client, reused,
+              clean, seated_contacts, appeared, samples, worst_sample,
+              pairs_checked, pairs_cached, pairs_repeated, pairs_executed,
+              pairs_unknown, collision_status, pairs_rigid, pairs_rigid_checked,
+              rigid_checked_at_sample, rigid_clashes, seconds, refined_samples,
+              branch_jumps, samples_with_joints_held_apart, unit, table,
+              deflection_mm, stopped_by, press_fits, snap_engagements, relieves,
+              cancelled, error, input_hash, receipt, trace, left_at,
+              left_at_value, left_solves, requirements)
+
+// motion_status: the run in progress, and the stored result.
+struct MotionStatus {
+  bool running;
+  std::optional<uint64_t> job;
+  std::optional<double> fraction;
+  std::optional<MotionResult> result;
+  std::optional<bool> stale;
+  bool has_result;
+};
+LOBOLE_RESULT(MotionStatus, running, job, fraction, result, stale, has_result)
+
+// set_motion_pose: where the driver now is, and what the solve left
+// errored (errored_routes and failing_routes put beside it by the
+// dispatcher, RemoteUiActions.cpp).
+struct MotionPoseSet {
+  double t;
+  double value;
+  std::string unit;
+  int errored_mates;
+  std::optional<std::vector<ErroredRoute>> errored_routes;
+  std::optional<std::vector<AssemblyFailingRoute>> failing_routes;
+  std::optional<std::vector<RequirementChange>> requirements;
+};
+LOBOLE_RESULT(MotionPoseSet, t, value, unit, errored_mates, errored_routes,
+              failing_routes, requirements)
+
+// export_motion: the GLB written.
+struct MotionGlbExport {
+  std::string path;
+  size_t nodes;
+  size_t frames;
+};
+LOBOLE_RESULT(MotionGlbExport, path, nodes, frames)
+
+// export_motion_video, export_assembly_video: the film planned (async, with
+// `started` and `job`) or written (`bytes`, `seconds`). `frames` is null
+// until a sequence's check has run; `quality` null for png.
+struct MotionVideo {
+  std::string path;
+  std::string format;
+  remote::Nullable<int> frames;
+  int width;
+  int height;
+  double fps;
+  remote::Nullable<std::string> quality;
+  std::optional<bool> started;
+  std::optional<std::string> job;
+  std::optional<uint64_t> bytes;
+  std::optional<double> seconds;
+  std::optional<std::vector<std::string>> warnings;
+};
+LOBOLE_RESULT(MotionVideo, path, format, frames, width, height, fps, quality,
+              started, job, bytes, seconds, warnings)
+
+// The last video export to finish.
+struct MotionVideoLast {
+  bool ok;
+  std::string path;
+  std::string format;
+  int frames;
+  int width;
+  int height;
+  double fps;
+  uint64_t bytes;
+  double seconds;
+  std::optional<std::string> error;
+  std::optional<bool> cancelled;
+  std::optional<std::vector<std::string>> warnings;
+};
+LOBOLE_RESULT(MotionVideoLast, ok, path, format, frames, width, height, fps,
+              bytes, seconds, error, cancelled, warnings)
+
+// motion_video_status.
+struct MotionVideoStatus {
+  bool running;
+  std::optional<double> fraction;
+  std::optional<MotionVideoLast> last;
+};
+LOBOLE_RESULT(MotionVideoStatus, running, fraction, last)
 
 } // namespace remote

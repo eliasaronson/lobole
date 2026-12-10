@@ -95,7 +95,8 @@ constexpr MethodDoc MotionMethods[] = {
      "answers each beside its number.",
      "check_clash, clash_deflection_mm, clash_mode, configuration, dof, "
      "driver, driver_path, from, max_refine, name, samples, to, from_expr, "
-     "to_expr, samples_expr, clash_deflection_mm_expr"},
+     "to_expr, samples_expr, clash_deflection_mm_expr",
+     remote::NoFlags, remote::Returns<MotionStudyEdited>()},
     {"set_motion_study",
      "Edit a study {study, name?, from?, to?, samples?, check_clash?, "
      "clash_mode?, clash_deflection_mm? (mm, null = derived per body "
@@ -106,8 +107,10 @@ constexpr MethodDoc MotionMethods[] = {
      "takes them; a number alone unbinds.",
      "check_clash, clash_deflection_mm, clash_mode, configuration, from, "
      "max_refine, name, samples, study, to, from_expr, to_expr, "
-     "samples_expr, clash_deflection_mm_expr"},
-    {"remove_motion_study", "Remove a study by id.", "study"},
+     "samples_expr, clash_deflection_mm_expr",
+     remote::NoFlags, remote::Returns<MotionStudyEdited>()},
+    {"remove_motion_study", "Remove a study by id.", "study", remote::NoFlags,
+     remote::Returns<MotionStudyRemoved>()},
     {"list_motion_studies",
      "Every study, with whether it has a result and whether one is running.",
      "", remote::NoFlags, remote::Returns<MotionStudyList>()},
@@ -232,13 +235,16 @@ constexpr MethodDoc MotionMethods[] = {
      "motion_status {study, trace} once it lands).",
      "study:int>=0, async?:bool, include_poses?:bool, leave_at?:string|int, "
      "leave_at_deg?:number, leave_at_mm?:number, outlive_client?:bool, "
-     "recompute?:bool, trace?:object[]"},
+     "recompute?:bool, trace?:object[]",
+     remote::NoFlags, remote::Returns<MotionRun>()},
     {"motion_status",
      "{study}: whether a run of THIS study is in progress (with its `job` "
      "id and `fraction` while it is), and the stored result if one has "
      "landed (the same shape run_motion_study returns, `trace` included "
-     "when asked: {study, trace}).",
-     "include_poses, study, trace"},
+     "when asked: {study, trace}; with include_poses a sample's mates give "
+     "rotation_deg and offset, mm).",
+     "include_poses, study, trace", remote::NoFlags,
+     remote::Returns<MotionStatus>()},
     {"check_followers",
      "Whether each follower stays on its cam, over a motion study's STORED "
      "run (run_motion_study first; a stale or missing run is refused) "
@@ -322,7 +328,7 @@ constexpr MethodDoc MotionMethods[] = {
      "step, like the explode slider — a scrub is a look, not an edit — "
      "EXCEPT that a study naming a configuration first activates it (an "
      "undo step), since its poses only exist under it.",
-     "study, t", remote::NotInBatch},
+     "study, t", remote::NotInBatch, remote::Returns<MotionPoseSet>()},
     {"export_motion",
      "Write the run as a GLB with a glTF animation {study, path}: one node "
      "per occurrence (and per moving occurrence inside a flexible "
@@ -330,7 +336,7 @@ constexpr MethodDoc MotionMethods[] = {
      "24 frames per second, in METRES and Y-up as glTF defines (one root "
      "node carries both). Refuses without a run, and refuses when any "
      "sample is unsolved.",
-     "path, study"},
+     "path, study", remote::NoFlags, remote::Returns<MotionGlbExport>()},
     {"export_motion_video",
      "Film the study: {study, path, format?, width?, height?, fps?, frames?, "
      "quality?, async?}. It plays as the Motion window's Play does — the "
@@ -358,7 +364,8 @@ constexpr MethodDoc MotionMethods[] = {
      "`highlight` are export_assembly_video's and are refused here.",
      "async, format, fps, frames, height, highlight, path, quality, speed, "
      "study, width",
-     remote::NotInBatch | remote::NeedsRenderer},
+     remote::NotInBatch | remote::NeedsRenderer,
+     remote::Returns<MotionVideo>()},
     {"export_assembly_video",
      "Film the assembly SEQUENCE going together: {path, format?, width?, "
      "height?, fps?, frames?, quality?, speed?, highlight?, async?}, the "
@@ -387,12 +394,13 @@ constexpr MethodDoc MotionMethods[] = {
      "move with the parts they cut.",
      "async, format, fps, frames, height, highlight, path, quality, speed, "
      "width",
-     remote::NotInBatch | remote::NeedsRenderer},
+     remote::NotInBatch | remote::NeedsRenderer,
+     remote::Returns<MotionVideo>()},
     {"motion_video_status",
      "The video export in progress, if any ({running, fraction}), and the "
      "last one to finish (`last`: the same shape export_motion_video answers, "
      "plus ok and error).",
-     ""},
+     "", remote::NoFlags, remote::Returns<MotionVideoStatus>()},
 };
 
 // `clash_deflection_mm`: a positive number of mm, or null to derive it per
@@ -512,41 +520,74 @@ MotionStudyRow MotionStudyRowOf(ui::AppState& state,
   return j;
 }
 
-// add_motion_study's and set_motion_study's answer (their rows are text):
-// the study without the list's `has_result` and `running`.
-json StudyJson(ui::AppState& state, const AssemblyDocument& asmDoc,
-               const MotionStudy& s) {
-  json j = remote::Answer(MotionStudyRowOf(state, asmDoc, s));
-  j.erase("has_result");
-  j.erase("running");
-  return j;
+// add_motion_study's and set_motion_study's answer: the study without the
+// list's `has_result` and `running`.
+MotionStudyEdited StudyEditedOf(ui::AppState& state,
+                                const AssemblyDocument& asmDoc,
+                                const MotionStudy& s) {
+  const MotionStudyRow r = MotionStudyRowOf(state, asmDoc, s);
+  return MotionStudyEdited{.check_clash = r.check_clash,
+                           .clash_mode = r.clash_mode,
+                           .driver_dof = r.driver_dof,
+                           .driver_mate = r.driver_mate,
+                           .driver_path = r.driver_path,
+                           .from = r.from,
+                           .id = r.id,
+                           .max_refine = r.max_refine,
+                           .name = r.name,
+                           .samples = r.samples,
+                           .to = r.to,
+                           .type = r.type,
+                           .unit = r.unit,
+                           .clash_deflection_mm = r.clash_deflection_mm,
+                           .configuration = r.configuration,
+                           .why_not = r.why_not,
+                           .from_expr = r.from_expr,
+                           .to_expr = r.to_expr,
+                           .samples_expr = r.samples_expr,
+                           .clash_deflection_mm_expr =
+                               r.clash_deflection_mm_expr,
+                           .requirements = {}};
 }
 
-// One clash, in the vocabulary `interference` and `contact_report` use.
 // A side inside a flexible placement (v129) also says its path, {root,
 // occurrence}: `a`/`b` stay the top-level ids every caller keys on.
-void AddSidePaths(json& j, uint64_t a, uint64_t aInner, uint64_t b,
-                  uint64_t bInner) {
-  if (aInner != 0)
-    j["a_path"] = {a, aInner};
-  if (bInner != 0)
-    j["b_path"] = {b, bInner};
+std::optional<std::array<uint64_t, 2>> SidePath(uint64_t top, uint64_t inner) {
+  if (inner == 0)
+    return std::nullopt;
+  return std::array<uint64_t, 2>{top, inner};
 }
 
-json ClashJson(const motion::Clash& c) {
-  json j{{"a", c.a},
-         {"b", c.b},
-         {"a_name", c.aName},
-         {"b_name", c.bName},
-         {"rigid", c.rigid}};
-  AddSidePaths(j, c.a, c.aInner, c.b, c.bInner);
-  // An exact check knows how much and where; a mesh one only knows THAT, and
-  // says where it COULD be rather than a zero that reads like a measurement.
+// A pair of occurrences, in the vocabulary `interference` and
+// `contact_report` use.
+template <class T> MotionPair PairOf(const T& c) {
+  return MotionPair{.a = c.a,
+                    .b = c.b,
+                    .a_name = c.aName,
+                    .b_name = c.bName,
+                    .a_path = SidePath(c.a, c.aInner),
+                    .b_path = SidePath(c.b, c.bInner)};
+}
+
+// One clash. An exact check knows how much and where; a mesh one only
+// knows THAT, and says where it COULD be rather than a zero that reads like
+// a measurement.
+MotionClash ClashOf(const motion::Clash& c) {
+  MotionClash j{.a = c.a,
+                .b = c.b,
+                .a_name = c.aName,
+                .b_name = c.bName,
+                .rigid = c.rigid,
+                .a_path = SidePath(c.a, c.aInner),
+                .b_path = SidePath(c.b, c.bInner)};
   if (c.known) {
-    j["volume_mm3"] = c.volume;
-    AddOverlapSite(j, c.centroid, c.bboxMin, c.bboxMax);
+    j.volume_mm3 = c.volume;
+    j.centroid_mm = remote::Xyz(c.centroid);
+    j.bbox_min_mm = remote::Xyz(c.bboxMin);
+    j.bbox_max_mm = remote::Xyz(c.bboxMax);
   } else {
-    AddOverlapBound(j, c.withinMin, c.withinMax);
+    j.within_min_mm = remote::Xyz(c.withinMin);
+    j.within_max_mm = remote::Xyz(c.withinMax);
   }
   return j;
 }
@@ -619,116 +660,116 @@ std::vector<motion::TracePoint> ReadTrace(const AssemblyDocument& asmDoc,
 
 // Each traced path: a point per sample (null where it did not solve) and its
 // extent over the solved ones.
-json TraceJson(const std::vector<motion::TracePoint>& points,
-               const std::vector<motion::TracePath>& paths) {
-  json out = json::array();
-  const auto vec = [](const glm::dvec3& v) { return json{v.x, v.y, v.z}; };
+std::vector<MotionTrace> TracesOf(const std::vector<motion::TracePoint>& points,
+                                  const std::vector<motion::TracePath>& paths) {
+  std::vector<MotionTrace> out;
   for (size_t i = 0; i < paths.size(); i++) {
     const motion::TracePath& t = paths[i];
     const motion::TracePoint& p = points[i];
-    json pts = json::array();
+    // Null where the sample did not solve: the row grammar has no array of
+    // a nullable, so the list is open data (rpc_results_baseline.json).
+    nlohmann::json pts = nlohmann::json::array();
     for (const auto& q : t.points)
-      pts.push_back(q ? vec(*q) : json(nullptr));
-    json j{{"name", t.name},
-           {"point_mm", vec(p.pointMm)},
-           {"points_mm", std::move(pts)},
-           {"unsolved_samples", t.unsolved}};
+      pts.push_back(q ? nlohmann::json(remote::Xyz(*q))
+                      : nlohmann::json(nullptr));
+    MotionTrace j{.name = t.name,
+                  .occurrence = {},
+                  .path = {},
+                  .point_mm = remote::Xyz(p.pointMm),
+                  .points_mm = {std::move(pts)},
+                  .unsolved_samples = t.unsolved,
+                  .min_mm = {},
+                  .max_mm = {},
+                  .extent_mm = {}};
     if (p.inner != 0)
-      j["path"] = {p.occurrence, p.inner};
+      j.path = std::array<uint64_t, 2>{p.occurrence, p.inner};
     else
-      j["occurrence"] = p.occurrence;
+      j.occurrence = p.occurrence;
     if (t.any) {
-      j["min_mm"] = vec(t.min);
-      j["max_mm"] = vec(t.max);
-      j["extent_mm"] = vec(t.max - t.min);
-    } else {
-      j["min_mm"] = nullptr;
-      j["max_mm"] = nullptr;
-      j["extent_mm"] = nullptr;
+      j.min_mm = remote::Xyz(t.min);
+      j.max_mm = remote::Xyz(t.max);
+      j.extent_mm = remote::Xyz(t.max - t.min);
     }
     out.push_back(std::move(j));
   }
   return out;
 }
 
-json TraceResultJson(const std::vector<motion::TracePoint>& points,
-                     const motion::Result& r) {
+std::vector<MotionTrace>
+TraceResultOf(const std::vector<motion::TracePoint>& points,
+              const motion::Result& r) {
   std::vector<motion::TracePath> paths;
   std::string why;
   if (!motion::TracePoints(r, points, &paths, &why))
     throw std::runtime_error(why);
-  return TraceJson(points, paths);
+  return TracesOf(points, paths);
 }
 
-json ResultJson(const AssemblyDocument& asmDoc, const motion::Result& r,
-                const MotionStudy& s, bool includePoses) {
-  json samples = json::array();
+MotionResult ResultOf(const AssemblyDocument& asmDoc, const motion::Result& r,
+                      const MotionStudy& s, bool includePoses) {
+  MotionResult out{};
   const bool rot = s.driverDof == MateDof::Rotation;
   for (size_t i = 0; i < r.samples.size(); i++) {
     const motion::Sample& sm = r.samples[i];
-    json clashes = json::array();
+    MotionSample sj{.index = i,
+                    .t = sm.t,
+                    .value = rot ? angles::ToDegrees(sm.value) : sm.value,
+                    .solved = sm.solved,
+                    .errored_mates = sm.erroredMates,
+                    .residual_mm = sm.residualMm,
+                    .clashes = {},
+                    // Joint mates the motion pulled apart: a check, like a
+                    // clash (docs/assemblies/solver.md#holding-mates).
+                    .joints_held_apart = sm.heldApart.size(),
+                    .held_apart = sm.heldApart};
     for (const motion::Clash& c : sm.clashes)
-      clashes.push_back(ClashJson(c));
-    json sj{{"index", i},
-            {"t", sm.t},
-            {"value", rot ? angles::ToDegrees(sm.value) : sm.value},
-            {"solved", sm.solved},
-            {"errored_mates", sm.erroredMates},
-            {"residual_mm", sm.residualMm},
-            {"clashes", clashes},
-            // Joint mates the motion pulled apart: a check, like a clash
-            // (docs/assemblies/solver.md#holding-mates).
-            {"joints_held_apart", sm.heldApart.size()},
-            {"held_apart", sm.heldApart}};
+      sj.clashes.push_back(ClashOf(c));
     if (sm.refined)
-      sj["refined"] = true;
+      sj.refined = true;
     if (const auto& b = sm.branchJump) {
       const auto shown = [&](double v, bool r) {
         return r ? angles::ToDegrees(v) : v;
       };
-      json bj{{"mate", b->mate},
-              {"name", b->name},
-              {"dof", b->rotation ? "rotation" : "offset"}};
-      const char* unit = b->rotation ? "_deg" : "_mm";
-      bj[std::string("jump") + unit] = shown(b->jump, b->rotation);
-      bj[std::string("expected") + unit] = shown(b->expected, b->rotation);
-      bj[rot ? "at_deg" : "at_mm"] = shown(b->atValue, rot);
-      bj[rot ? "step_deg" : "step_mm"] = shown(b->stepValue, rot);
+      MotionBranchJump bj{.mate = b->mate,
+                          .name = b->name,
+                          .dof = b->rotation ? "rotation" : "offset"};
+      (b->rotation ? bj.jump_deg : bj.jump_mm) = shown(b->jump, b->rotation);
+      (b->rotation ? bj.expected_deg : bj.expected_mm) =
+          shown(b->expected, b->rotation);
+      (rot ? bj.at_deg : bj.at_mm) = shown(b->atValue, rot);
+      (rot ? bj.step_deg : bj.step_mm) = shown(b->stepValue, rot);
       if (!b->path.empty())
-        bj["path"] = b->path;
-      sj["branch_jump"] = std::move(bj);
+        bj.path = b->path;
+      sj.branch_jump = std::move(bj);
     }
     // A mesh check's pairs that met on the surface only: seated, not
     // clashing (docs/inspect/README.md#touching-is-not-a-clash).
-    sj["touching"] = json::array();
-    for (const motion::Touch& t : sm.touching) {
-      json tj{{"a", t.a}, {"b", t.b}, {"a_name", t.aName}, {"b_name", t.bName}};
-      AddSidePaths(tj, t.a, t.aInner, t.b, t.bInner);
-      sj["touching"].push_back(std::move(tj));
-    }
-    sj["unknown_contacts"] = json::array();
-    for (const auto& c : sm.unknownContacts) {
-      json uj{{"a", c.a},
-              {"b", c.b},
-              {"a_name", c.aName},
-              {"b_name", c.bName},
-              {"reason", c.reason}};
-      AddSidePaths(uj, c.a, c.aInner, c.b, c.bInner);
-      sj["unknown_contacts"].push_back(std::move(uj));
-    }
+    for (const motion::Touch& t : sm.touching)
+      sj.touching.push_back(PairOf(t));
+    for (const auto& c : sm.unknownContacts)
+      sj.unknown_contacts.push_back(
+          MotionUnknownContact{.a = c.a,
+                               .b = c.b,
+                               .a_name = c.aName,
+                               .b_name = c.bName,
+                               .reason = c.reason,
+                               .a_path = SidePath(c.a, c.aInner),
+                               .b_path = SidePath(c.b, c.bInner)});
     if (includePoses) {
-      json poses = json::array();
+      auto& poses = sj.poses.emplace();
       for (const auto& [occId, m] : sm.worlds) {
         const glm::dquat q = glm::normalize(glm::quat_cast(glm::dmat3(m)));
-        json pose{{"occurrence", occId},
-                  {"position", {m[3].x, m[3].y, m[3].z}},
-                  {"orientation", {q.x, q.y, q.z, q.w}}};
+        MotionPose pose{.occurrence = occId,
+                        .path = {},
+                        .position = {m[3].x, m[3].y, m[3].z},
+                        .orientation = {q.x, q.y, q.z, q.w},
+                        .mirrored = {}};
         // A mirrored occurrence's bodies are its part's reflected in the
         // part's own XZ plane before this rigid placement
         // (docs/assemblies/README.md#mirrored-occurrences): said, so a
         // caller placing its geometry from the pose need not look it up.
         if (const Occurrence* o = asmDoc.FindById(occId); o && o->mirror)
-          pose["mirrored"] = true;
+          pose.mirrored = true;
         poses.push_back(std::move(pose));
       }
       // Inside a flexible placement (v129): each moving occurrence by its
@@ -737,25 +778,26 @@ json ResultJson(const AssemblyDocument& asmDoc, const motion::Result& r,
       for (const motion::Sample::LeafWorld& l : sm.leaves) {
         const glm::dmat4& m = l.world;
         const glm::dquat q = glm::normalize(glm::quat_cast(glm::dmat3(m)));
-        poses.push_back({{"path", {l.root, l.occurrence}},
-                         {"position", {m[3].x, m[3].y, m[3].z}},
-                         {"orientation", {q.x, q.y, q.z, q.w}}});
+        poses.push_back(
+            MotionPose{.occurrence = {},
+                       .path = std::array<uint64_t, 2>{l.root, l.occurrence},
+                       .position = {m[3].x, m[3].y, m[3].z},
+                       .orientation = {q.x, q.y, q.z, q.w},
+                       .mirrored = {}});
       }
-      sj["poses"] = poses;
-      json mates = json::array();
+      auto& mates = sj.mates.emplace();
       for (const motion::Sample::MateValue& v : sm.mates) {
-        json mj{{"mate", v.mate}, {"name", v.name}};
+        MotionMateValue mj{.mate = v.mate, .name = v.name};
         if (!v.path.empty())
-          mj["path"] = v.path; // a mate of that placement's sub-assembly
+          mj.path = v.path; // a mate of that placement's sub-assembly
         if (v.turns)
-          mj["rotation_deg"] = angles::ToDegrees(v.rotation);
+          mj.rotation_deg = angles::ToDegrees(v.rotation);
         if (v.slides)
-          mj["offset"] = v.offset;
+          mj.offset = v.offset;
         mates.push_back(std::move(mj));
       }
-      sj["mates"] = std::move(mates);
     }
-    samples.push_back(sj);
+    out.samples.push_back(std::move(sj));
   }
   // What TURNING changed. A mesh sweep called touching a clash, and at rest
   // a propeller touches its motor, its nut and four screws -- so a study of
@@ -779,125 +821,115 @@ json ResultJson(const AssemblyDocument& asmDoc, const motion::Result& r,
     for (const motion::Clash& c : r.samples.front().clashes)
       if (!c.rigid)
         seated.insert(pairKey(c));
-  json rigidClashes = json::array();
   for (const motion::Sample& sm : r.samples)
     for (const motion::Clash& c : sm.clashes)
       if (c.rigid)
-        rigidClashes.push_back(ClashJson(c));
+        out.rigid_clashes.push_back(ClashOf(c));
   std::set<std::pair<Side, Side>> appeared;
-  json appearedJson = json::array();
   for (const motion::Sample& sm : r.samples)
     for (const motion::Clash& c : sm.clashes) {
       const auto key = pairKey(c);
       if (c.rigid || seated.count(key) || !appeared.insert(key).second)
         continue;
-      json aj{{"a", c.a}, {"b", c.b}, {"a_name", c.aName}, {"b_name", c.bName}};
-      AddSidePaths(aj, c.a, c.aInner, c.b, c.bInner);
-      appearedJson.push_back(std::move(aj));
+      out.appeared.push_back(PairOf(c));
     }
-  json out{
-      {"clean", r.clean && r.checkedClashes && !r.cancelled && r.error.empty()},
-      {"seated_contacts", seated.size()},
-      {"appeared", appearedJson},
-      {"samples", samples},
-      {"worst_sample", r.worstSample},
-      {"pairs_checked", r.pairsChecked},
-      {"pairs_cached", r.pairsCached},
-      {"pairs_repeated", r.pairsRepeated},
-      {"pairs_executed", r.pairsChecked - r.pairsCached - r.pairsRepeated},
-      {"pairs_unknown", r.pairsUnknown},
-      {"collision_status", !r.error.empty()    ? "error"
-                           : !r.checkedClashes ? "not_checked"
-                           : r.cancelled       ? "incomplete"
-                           : r.pairsUnknown    ? "unverified"
-                           : r.clean           ? "passed"
-                                               : "failed"},
-      {"pairs_rigid", r.pairsRigid},
-      {"pairs_rigid_checked", r.pairsRigidChecked},
-      {"rigid_checked_at_sample",
-       r.rigidCheckedAt >= 0 ? json(r.rigidCheckedAt) : json(nullptr)},
-      {"rigid_clashes", rigidClashes},
-      {"seconds", r.seconds},
-      {"refined_samples", r.refinedSamples},
-      {"branch_jumps", r.branchJumps},
-      {"samples_with_joints_held_apart",
-       std::count_if(
-           r.samples.begin(), r.samples.end(),
-           [](const motion::Sample& sm) { return !sm.heldApart.empty(); })},
-      {"unit", rot ? "deg" : "mm"},
-      {"table", motion::Table(r, s)}};
+  out.clean = r.clean && r.checkedClashes && !r.cancelled && r.error.empty();
+  out.seated_contacts = seated.size();
+  out.worst_sample = r.worstSample;
+  out.pairs_checked = r.pairsChecked;
+  out.pairs_cached = r.pairsCached;
+  out.pairs_repeated = r.pairsRepeated;
+  out.pairs_executed = r.pairsChecked - r.pairsCached - r.pairsRepeated;
+  out.pairs_unknown = r.pairsUnknown;
+  out.collision_status = !r.error.empty()    ? "error"
+                         : !r.checkedClashes ? "not_checked"
+                         : r.cancelled       ? "incomplete"
+                         : r.pairsUnknown    ? "unverified"
+                         : r.clean           ? "passed"
+                                             : "failed";
+  out.pairs_rigid = r.pairsRigid;
+  out.pairs_rigid_checked = r.pairsRigidChecked;
+  if (r.rigidCheckedAt >= 0)
+    out.rigid_checked_at_sample = r.rigidCheckedAt;
+  out.seconds = r.seconds;
+  out.refined_samples = r.refinedSamples;
+  out.branch_jumps = r.branchJumps;
+  out.samples_with_joints_held_apart = std::count_if(
+      r.samples.begin(), r.samples.end(),
+      [](const motion::Sample& sm) { return !sm.heldApart.empty(); });
+  out.unit = rot ? "deg" : "mm";
+  out.table = motion::Table(r, s);
   if (s.clashMode == "mesh" && s.checkClash)
-    out["deflection_mm"] = r.deflectionMm;
+    out.deflection_mm = r.deflectionMm;
   // Why the run ended before its last sample, when it did
   // (docs/assemblies/README.md#mate-limits): a follower at its limit.
   if (r.stoppedBy) {
     const motion::Result::LimitStop& l = *r.stoppedBy;
     const bool deg =
         l.value == RangedValue::Rotation || l.value == RangedValue::Cone;
-    json st{{"reason", "limit"},  {"mate", l.mate},
-            {"name", l.name},     {"value", assembly::RangedValueName(l.value)},
-            {"sample", l.sample}, {"text", motion::LimitStopText(l, rot)}};
+    MotionLimitStop st{.reason = "limit",
+                       .mate = l.mate,
+                       .name = l.name,
+                       .value = assembly::RangedValueName(l.value),
+                       .sample = l.sample,
+                       .text = motion::LimitStopText(l, rot)};
     if (!l.path.empty())
-      st["path"] = l.path;
+      st.path = l.path;
     if (deg)
-      st["limit_deg"] = angles::ToDegrees(l.bound);
+      st.limit_deg = angles::ToDegrees(l.bound);
     else
-      st["limit_mm"] = l.bound;
+      st.limit_mm = l.bound;
     if (rot)
-      st["at_deg"] = angles::ToDegrees(l.atValue);
+      st.at_deg = angles::ToDegrees(l.atValue);
     else
-      st["at_mm"] = l.atValue;
-    out["stopped_by"] = std::move(st);
+      st.at_mm = l.atValue;
+    out.stopped_by = std::move(st);
   }
   // The press fits an exact check relieved, once per pair: not clashes, and
   // listed so a clean run still says what it took to be deliberate
   // (docs/tolerances/README.md#press-fits). A mesh check relieves none.
   if (s.checkClash) {
-    json fits = json::array();
-    for (const motion::PressFit& f : r.pressFits) {
-      json fj{{"a", f.a},
-              {"b", f.b},
-              {"a_name", f.aName},
-              {"b_name", f.bName},
-              {"fit", f.fit},
-              {"interference_mm", f.interference},
-              {"max_interference_mm", f.maxInterference},
-              {"volume_mm3", f.volume}};
-      AddSidePaths(fj, f.a, f.aInner, f.b, f.bInner);
-      fits.push_back(std::move(fj));
-    }
-    out["press_fits"] = std::move(fits);
+    auto& fits = out.press_fits.emplace();
+    for (const motion::PressFit& f : r.pressFits)
+      fits.push_back(MotionPressFit{.a = f.a,
+                                    .b = f.b,
+                                    .a_name = f.aName,
+                                    .b_name = f.bName,
+                                    .fit = f.fit,
+                                    .interference_mm = f.interference,
+                                    .max_interference_mm = f.maxInterference,
+                                    .volume_mm3 = f.volume,
+                                    .a_path = SidePath(f.a, f.aInner),
+                                    .b_path = SidePath(f.b, f.bInner)});
     // A snap hook's nose through another part, once per pair and hook
     // (docs/inspect/README.md#designed-overlaps).
-    json snaps = json::array();
-    for (const motion::SnapEngaged& e : r.snapEngagements) {
-      json ej{{"a", e.a},
-              {"b", e.b},
-              {"a_name", e.aName},
-              {"b_name", e.bName},
-              {"hook", e.hook},
-              {"hook_id", e.hookId},
-              {"max_depth_mm", e.maxDepth},
-              {"undercut_mm", e.undercut},
-              {"first_sample", e.firstSample},
-              {"last_sample", e.lastSample},
-              {"engaged_at_end", e.engagedAtEnd}};
-      AddSidePaths(ej, e.a, e.aInner, e.b, e.bInner);
-      snaps.push_back(std::move(ej));
-    }
-    out["snap_engagements"] = std::move(snaps);
+    auto& snaps = out.snap_engagements.emplace();
+    for (const motion::SnapEngaged& e : r.snapEngagements)
+      snaps.push_back(MotionSnapEngagement{.a = e.a,
+                                           .b = e.b,
+                                           .a_name = e.aName,
+                                           .b_name = e.bName,
+                                           .hook = e.hook,
+                                           .hook_id = e.hookId,
+                                           .max_depth_mm = e.maxDepth,
+                                           .undercut_mm = e.undercut,
+                                           .first_sample = e.firstSample,
+                                           .last_sample = e.lastSample,
+                                           .engaged_at_end = e.engagedAtEnd,
+                                           .a_path = SidePath(e.a, e.aInner),
+                                           .b_path = SidePath(e.b, e.bInner)});
     if (s.clashMode == "mesh")
-      out["relieves"] = "nothing: a mesh check sees an engaged thread, a ring "
-                        "in its groove, a press fit and a snap hook's nose as "
-                        "the overlap they are, except on a rigid pair, which "
-                        "is checked exactly";
+      out.relieves = "nothing: a mesh check sees an engaged thread, a ring "
+                     "in its groove, a press fit and a snap hook's nose as "
+                     "the overlap they are, except on a rigid pair, which "
+                     "is checked exactly";
   }
   if (r.cancelled)
-    out["cancelled"] = true;
+    out.cancelled = true;
   if (!r.error.empty())
-    out["error"] = r.error;
+    out.error = r.error;
   if (r.inputHash != 0)
-    out["input_hash"] = inputhash::Hex(r.inputHash);
+    out.input_hash = inputhash::Hex(r.inputHash);
 
   // The receipt (core/Receipt.h). This handler had the discipline first and
   // alone — `collision_status` has told error / not_checked / incomplete /
@@ -927,8 +959,9 @@ json ResultJson(const AssemblyDocument& asmDoc, const motion::Result& r,
           "(check_clash false), so nothing looked for contact");
     } else if (r.cancelled) {
       receipt.Unverifiable(claim, oracle,
-                           "cancelled after " + std::to_string(samples.size()) +
-                               " of " + std::to_string(s.samples) +
+                           "cancelled after " +
+                               std::to_string(out.samples.size()) + " of " +
+                               std::to_string(s.samples) +
                                " samples — the poses not reached were not "
                                "checked");
     } else if (r.pairsUnknown) {
@@ -942,11 +975,11 @@ json ResultJson(const AssemblyDocument& asmDoc, const motion::Result& r,
       // A mesh sweep answers off the tessellations. It is the right question
       // for "are there millimetres" and it is not the B-Rep, so it says so.
       c.basis = receipt::Basis::Verified;
-      c.value = static_cast<double>(appearedJson.size());
+      c.value = static_cast<double>(out.appeared.size());
       c.unit = "new contacts";
       c.note = std::to_string(r.pairsChecked) + " pair checks over " +
-               std::to_string(samples.size()) + " samples, " +
-               std::to_string(rigidClashes.size()) +
+               std::to_string(out.samples.size()) + " samples, " +
+               std::to_string(out.rigid_clashes.size()) +
                " standing clashes between rigid pairs (checked once, "
                "exactly)" +
                (s.clashMode == "mesh"
@@ -955,7 +988,7 @@ json ResultJson(const AssemblyDocument& asmDoc, const motion::Result& r,
                     : ", exact on the B-Rep");
       receipt.Add(std::move(c));
     }
-    AttachReceipt(out, receipt);
+    out.receipt = ReceiptOf(receipt);
   }
   return out;
 }
@@ -970,8 +1003,13 @@ json ResultJson(const AssemblyDocument& asmDoc, const motion::Result& r,
 // refusal of the pose it should end on used to arrive after it.
 void CheckLeaveAtValue(const MotionStudy& s, const RpcParams& p);
 
-json LeaveAtValue(ui::AppState& state, const MotionStudy& s,
-                  const motion::Result& r, const RpcParams& p) {
+// The sample it left the assembly at, and the value asked.
+struct LeftAt {
+  int sample = 0;
+  double value = 0.0;
+};
+LeftAt LeaveAtValue(ui::AppState& state, const MotionStudy& s,
+                    const motion::Result& r, const RpcParams& p) {
   CheckLeaveAtValue(s, p);
   const bool rot = s.driverDof == MateDof::Rotation;
   const char* want = rot ? "leave_at_deg" : "leave_at_mm";
@@ -988,7 +1026,7 @@ json LeaveAtValue(ui::AppState& state, const MotionStudy& s,
   if (!ui::ApplyMotionSample(state, s.id, r, static_cast<size_t>(nearest),
                              &value, &err))
     throw std::runtime_error(err);
-  return json{{"left_at", nearest}, {"left_at_value", wire}};
+  return LeftAt{nearest, wire};
 }
 
 void CheckLeaveAtValue(const MotionStudy& s, const RpcParams& p) {
@@ -1573,6 +1611,60 @@ json CheckFollowers(ui::AppState& state, uint64_t studyId,
       CheckFollowersOf(state, studyId, relationIds, speedRpm, maxPressureDeg));
 }
 
+// run_motion_study's synchronous answer: the result, every key of it.
+MotionRun RunOf(MotionResult&& r) {
+  MotionRun out;
+  out.clean = r.clean;
+  out.seated_contacts = r.seated_contacts;
+  out.appeared = std::move(r.appeared);
+  out.samples = std::move(r.samples);
+  out.worst_sample = r.worst_sample;
+  out.pairs_checked = r.pairs_checked;
+  out.pairs_cached = r.pairs_cached;
+  out.pairs_repeated = r.pairs_repeated;
+  out.pairs_executed = r.pairs_executed;
+  out.pairs_unknown = r.pairs_unknown;
+  out.collision_status = std::move(r.collision_status);
+  out.pairs_rigid = r.pairs_rigid;
+  out.pairs_rigid_checked = r.pairs_rigid_checked;
+  out.rigid_checked_at_sample = r.rigid_checked_at_sample;
+  out.rigid_clashes = std::move(r.rigid_clashes);
+  out.seconds = r.seconds;
+  out.refined_samples = r.refined_samples;
+  out.branch_jumps = r.branch_jumps;
+  out.samples_with_joints_held_apart = r.samples_with_joints_held_apart;
+  out.unit = std::move(r.unit);
+  out.table = std::move(r.table);
+  out.deflection_mm = r.deflection_mm;
+  out.stopped_by = std::move(r.stopped_by);
+  out.press_fits = std::move(r.press_fits);
+  out.snap_engagements = std::move(r.snap_engagements);
+  out.relieves = std::move(r.relieves);
+  out.cancelled = r.cancelled;
+  out.error = std::move(r.error);
+  out.input_hash = std::move(r.input_hash);
+  out.receipt = std::move(r.receipt);
+  out.trace = std::move(r.trace);
+  return out;
+}
+
+// A video as planned: a sequence's length is known once its check has run,
+// and a png has no quality.
+MotionVideo VideoOf(const ui::MotionVideoPlan& pl) {
+  MotionVideo out{.path = pl.path,
+                  .format = pl.format,
+                  .frames = {},
+                  .width = static_cast<int>(pl.width),
+                  .height = static_cast<int>(pl.height),
+                  .fps = pl.fps,
+                  .quality = {}};
+  if (pl.frames > 0)
+    out.frames = pl.frames;
+  if (pl.format != "png")
+    out.quality = pl.quality;
+  return out;
+}
+
 std::optional<json> HandleMotionRpc(ui::AppState& state, const std::string& m,
                                     const RpcParams& p) {
   if (m == "add_motion_study") {
@@ -1670,7 +1762,8 @@ std::optional<json> HandleMotionRpc(ui::AppState& state, const std::string& m,
     BindMotion(ex, s, state.projectSymbols);
     ui::SnapshotAssembly(state);
     const uint64_t id = asmDoc.AddMotionStudy(std::move(s));
-    return StudyJson(state, asmDoc, *asmDoc.FindMotionStudyById(id));
+    return remote::Answer(
+        StudyEditedOf(state, asmDoc, *asmDoc.FindMotionStudyById(id)));
   }
   if (m == "set_motion_study") {
     // rpc-params: from_expr, to_expr, samples_expr, clash_deflection_mm_expr
@@ -1727,7 +1820,7 @@ std::optional<json> HandleMotionRpc(ui::AppState& state, const std::string& m,
     live = s;
     asmDoc.BumpVersion();
     ui::DropMotionResult(state, live.id); // it described the old definition
-    return StudyJson(state, asmDoc, live);
+    return remote::Answer(StudyEditedOf(state, asmDoc, live));
   }
   if (m == "remove_motion_study") {
     AssemblyDocument& asmDoc = NeedAssembly(state);
@@ -1736,7 +1829,8 @@ std::optional<json> HandleMotionRpc(ui::AppState& state, const std::string& m,
     ui::SnapshotAssembly(state);
     asmDoc.RemoveMotionStudy(id);
     ui::DropMotionResult(state, id);
-    return json{{"removed", id}};
+    return remote::Answer(
+        MotionStudyRemoved{.removed = id, .requirements = {}});
   }
   if (m == "list_motion_studies") {
     AssemblyDocument& asmDoc = NeedAssembly(state);
@@ -1799,30 +1893,31 @@ std::optional<json> HandleMotionRpc(ui::AppState& state, const std::string& m,
       std::string err;
       if (!ui::StartMotionRun(state, s.id, &err, nullptr, &start))
         throw std::runtime_error(err);
+      MotionRun out;
+      out.kind = "motion";
       if (start.reused) {
-        json out{{"started", false},
-                 {"running", false},
-                 {"reused", true},
-                 {"kind", "motion"}};
+        out.started = false;
+        out.running = false;
+        out.reused = true;
         if (const motion::Result* r = ui::MotionResultFor(state, s.id))
-          out["input_hash"] = inputhash::Hex(r->inputHash);
-        return out;
+          out.input_hash = inputhash::Hex(r->inputHash);
+        return remote::Answer(out);
       }
-      return json{{"started", true},
-                  {"running", true},
-                  {"job", start.jobId},
-                  {"kind", "motion"},
-                  {"outlives_client", start.owner == 0}};
+      out.started = true;
+      out.running = true;
+      out.job = start.jobId;
+      out.outlives_client = start.owner == 0;
+      return remote::Answer(out);
     }
     const motion::Result r = ui::RunMotionNow(state, s.id, &start);
     if (!r.error.empty())
       throw std::runtime_error(r.error);
-    json out = ResultJson(NeedAssembly(state), r, s, includePoses);
-    out["reused"] = start.reused;
+    MotionRun out = RunOf(ResultOf(NeedAssembly(state), r, s, includePoses));
+    out.reused = start.reused;
     // Traced before anything is left anywhere: a point the run cannot trace
     // is refused with the assembly still where it was.
     if (!trace.empty())
-      out["trace"] = TraceResultJson(trace, r);
+      out.trace = TraceResultOf(trace, r);
     // A run happens on a COPY, so the assembly is left exactly where it was
     // -- which means nothing about the far end of the travel can be measured
     // afterwards. `leave_at` poses the live assembly at one of the run's
@@ -1830,8 +1925,11 @@ std::optional<json> HandleMotionRpc(ui::AppState& state, const std::string& m,
     // written in and solved ONCE, so it arrives on the branch the run found
     // without walking the travel again.
     const uint64_t solvesBefore = assembly::SolveCount();
-    if (atValue)
-      out.update(LeaveAtValue(state, s, r, p));
+    if (atValue) {
+      const LeftAt left = LeaveAtValue(state, s, r, p);
+      out.left_at = left.sample;
+      out.left_at_value = left.value;
+    }
     if (p.contains("leave_at") && !atValue) {
       const json& at = p.at("leave_at");
       const int n = static_cast<int>(r.samples.size());
@@ -1858,11 +1956,11 @@ std::optional<json> HandleMotionRpc(ui::AppState& state, const std::string& m,
       if (!ui::ApplyMotionSample(state, s.id, r, static_cast<size_t>(idx),
                                  nullptr, &err))
         throw std::runtime_error(err);
-      out["left_at"] = idx;
+      out.left_at = idx;
     }
     if (p.contains("leave_at") || atValue)
-      out["left_solves"] = assembly::SolveCount() - solvesBefore;
-    return out;
+      out.left_solves = assembly::SolveCount() - solvesBefore;
+    return remote::Answer(out);
   }
   if (m == "motion_value") {
     // rpc-params: study, reading, against, take, at
@@ -1938,26 +2036,26 @@ std::optional<json> HandleMotionRpc(ui::AppState& state, const std::string& m,
     ui::BackgroundJob* job = ui::FindBackgroundJob(state, "motion");
     if (job != nullptr && job->studyId != s.id)
       job = nullptr;
-    json out{{"running", job != nullptr}};
+    MotionStatus out{.running = job != nullptr, .has_result = false};
     if (job != nullptr) {
-      out["job"] = job->id;
-      out["fraction"] = job->fraction.load();
+      out.job = job->id;
+      out.fraction = job->fraction.load();
     }
     if (const motion::Result* r = ui::MotionResultFor(state, s.id)) {
-      out["result"] = ResultJson(asmDoc, *r, s, includePoses);
+      MotionResult& result =
+          out.result.emplace(ResultOf(asmDoc, *r, s, includePoses));
       if (!trace.empty())
-        out["result"]["trace"] = TraceResultJson(trace, *r);
-      out["stale"] = ui::MotionResultStale(state, s.id);
-      if (out["stale"].get<bool>()) {
-        out["result"]["last_clean"] = r->clean;
-        out["result"]["clean"] = false;
-        out["result"]["collision_status"] = "stale";
+        result.trace = TraceResultOf(trace, *r);
+      const bool stale = ui::MotionResultStale(state, s.id);
+      out.stale = stale;
+      if (stale) {
+        result.last_clean = r->clean;
+        result.clean = false;
+        result.collision_status = "stale";
       }
-      out["has_result"] = true;
-    } else {
-      out["has_result"] = false;
+      out.has_result = true;
     }
-    return out;
+    return remote::Answer(out);
   }
   if (m == "set_motion_pose") {
     AssemblyDocument& asmDoc = NeedAssembly(state);
@@ -1970,15 +2068,14 @@ std::optional<json> HandleMotionRpc(ui::AppState& state, const std::string& m,
       throw std::runtime_error(err);
     const bool rot = s.driverDof == MateDof::Rotation;
     const double value = motion::ValueAt(s, t);
-    json out{{"t", t},
-             {"value", rot ? angles::ToDegrees(value) : value},
-             {"unit", rot ? "deg" : "mm"}};
-    int errored = 0;
+    MotionPoseSet out{.t = t,
+                      .value = rot ? angles::ToDegrees(value) : value,
+                      .unit = rot ? "deg" : "mm",
+                      .errored_mates = 0};
     for (const Mate& mm : asmDoc.GetMates())
       if (MateErrored(mm))
-        errored++;
-    out["errored_mates"] = errored;
-    return out;
+        out.errored_mates++;
+    return remote::Answer(out);
   }
   if (m == "export_motion") {
     AssemblyDocument& asmDoc = NeedAssembly(state);
@@ -1988,7 +2085,8 @@ std::optional<json> HandleMotionRpc(ui::AppState& state, const std::string& m,
     size_t nodes = 0, frames = 0;
     if (!ui::ExportMotionGlb(state, s.id, path, &err, &nodes, &frames))
       throw std::runtime_error(err);
-    return json{{"path", path}, {"nodes", nodes}, {"frames", frames}};
+    return remote::Answer(
+        MotionGlbExport{.path = path, .nodes = nodes, .frames = frames});
   }
   if (m == "export_motion_video" || m == "export_assembly_video") {
     // One request and one job for both (docs/assemblies/README.md
@@ -2050,22 +2148,11 @@ std::optional<json> HandleMotionRpc(ui::AppState& state, const std::string& m,
     if (!(sequence ? ui::StartAssemblyVideo(state, req, &err, &plan)
                    : ui::StartMotionVideo(state, req, &err, &plan)))
       throw std::runtime_error(err);
-    const auto planJson = [](const ui::MotionVideoPlan& pl) {
-      return json{
-          {"path", pl.path},
-          {"format", pl.format},
-          // A sequence's length is known once its check has run.
-          {"frames", pl.frames > 0 ? json(pl.frames) : json(nullptr)},
-          {"width", pl.width},
-          {"height", pl.height},
-          {"fps", pl.fps},
-          {"quality", pl.format == "png" ? json(nullptr) : json(pl.quality)}};
-    };
     if (async) {
-      json out = planJson(plan);
-      out["started"] = true;
-      out["job"] = "motion-video";
-      return out;
+      MotionVideo out = VideoOf(plan);
+      out.started = true;
+      out.job = "motion-video";
+      return remote::Answer(out);
     }
     ui::JoinBackgroundJobs(state, "motion-video");
     const auto last = state.motionVideoLast;
@@ -2073,39 +2160,39 @@ std::optional<json> HandleMotionRpc(ui::AppState& state, const std::string& m,
       throw std::runtime_error("the export ended without an outcome");
     if (!last->ok)
       throw std::runtime_error(m + ": " + last->error);
-    json out = planJson(last->plan);
-    out["bytes"] = last->bytes;
-    out["seconds"] = last->seconds;
+    MotionVideo out = VideoOf(last->plan);
+    out.bytes = last->bytes;
+    out.seconds = last->seconds;
     if (!last->warnings.empty())
-      out["warnings"] = last->warnings;
-    return out;
+      out.warnings = last->warnings;
+    return remote::Answer(out);
   }
   if (m == "motion_video_status") {
     ui::ReapBackgroundJobs(state);
-    json out{{"running", false}};
+    MotionVideoStatus out{.running = false};
     if (ui::BackgroundJob* job = ui::FindBackgroundJob(state, "motion-video")) {
-      out["running"] = true;
-      out["fraction"] = job->fraction.load();
+      out.running = true;
+      out.fraction = job->fraction.load();
     }
     if (const auto last = state.motionVideoLast) {
-      json l{{"ok", last->ok},
-             {"path", last->plan.path},
-             {"format", last->plan.format},
-             {"frames", last->framesWritten},
-             {"width", last->plan.width},
-             {"height", last->plan.height},
-             {"fps", last->plan.fps},
-             {"bytes", last->bytes},
-             {"seconds", last->seconds}};
+      MotionVideoLast l{.ok = last->ok,
+                        .path = last->plan.path,
+                        .format = last->plan.format,
+                        .frames = last->framesWritten,
+                        .width = static_cast<int>(last->plan.width),
+                        .height = static_cast<int>(last->plan.height),
+                        .fps = last->plan.fps,
+                        .bytes = last->bytes,
+                        .seconds = last->seconds};
       if (!last->error.empty())
-        l["error"] = last->error;
+        l.error = last->error;
       if (last->cancelled)
-        l["cancelled"] = true;
+        l.cancelled = true;
       if (!last->warnings.empty())
-        l["warnings"] = last->warnings;
-      out["last"] = std::move(l);
+        l.warnings = last->warnings;
+      out.last = std::move(l);
     }
-    return out;
+    return remote::Answer(out);
   }
   return std::nullopt;
 }

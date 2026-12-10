@@ -1,5 +1,5 @@
 {
- "string_rows": 41,
+ "string_rows": 31,
  "struct_rows": [
   "accept_candidates",
   "accept_pending",
@@ -24,6 +24,7 @@
   "add_keep_out",
   "add_load",
   "add_mate",
+  "add_motion_study",
   "add_occurrence",
   "add_part",
   "add_reference_image",
@@ -112,10 +113,13 @@
   "edit_in_context",
   "enter_simulation",
   "exit_simulation",
+  "export_assembly_video",
   "export_bom",
   "export_brep",
   "export_drawing",
   "export_dxf",
+  "export_motion",
+  "export_motion_video",
   "export_route_cut_list",
   "export_setup_sheet",
   "export_step",
@@ -207,7 +211,9 @@
   "min_radius",
   "mirror",
   "modify_feature",
+  "motion_status",
   "motion_value",
+  "motion_video_status",
   "move_cam_op",
   "move_to_folder",
   "new_project",
@@ -245,6 +251,7 @@
   "remove_keep_out",
   "remove_load",
   "remove_mate",
+  "remove_motion_study",
   "remove_occurrence",
   "remove_refinement",
   "remove_relation",
@@ -260,6 +267,7 @@
   "reset_layout",
   "route_report",
   "rt_build",
+  "run_motion_study",
   "sample_study",
   "save_machine",
   "save_print_profile",
@@ -296,6 +304,8 @@
   "set_mate",
   "set_material",
   "set_mesh_display",
+  "set_motion_pose",
+  "set_motion_study",
   "set_occurrence_configuration",
   "set_occurrence_fixed",
   "set_occurrence_flexible",
@@ -488,6 +498,11 @@
    "struct": "CamOpAdded",
    "field": "more",
    "why": "the operation add_cam_op made, as CamOperation.more holds it: whichever rows of the op-field table (cam::OpFieldRows) its type uses, and each one's _expr text when bound"
+  },
+  {
+   "struct": "MotionTrace",
+   "field": "points_mm",
+   "why": "one [x, y, z] mm per sample, or null where the sample did not solve: the row grammar has no array of a nullable (number[3]|null[])"
   }
  ]
 }
