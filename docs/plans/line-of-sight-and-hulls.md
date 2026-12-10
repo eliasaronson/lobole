@@ -142,7 +142,7 @@ reference body: an envelope.
 volume `b` with no change: the RPE is the hull of a Derived copy of the
 frame's primary tubes, in a part of its own, placed in the car. That part
 must not weigh, clash or be bought; the reference part of
-[skeleton modelling, stage 3](skeleton-modelling.md#stage-3-reference-parts-and-reference-imports)
+[skeleton modelling, stage 3](skeleton-modelling.md#stage-3-reference-parts)
 is that, and until it lands the envelope sits in the rules assembly beside
 the car, as the aero stage's boxes do. `Measure::Containment` gains one
 path: against a body the hull feature made, the reach of `a` is the
