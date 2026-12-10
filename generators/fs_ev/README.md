@@ -294,10 +294,17 @@ the part it rides on so the suspension's studies carry it.
   bracket on its frame tab with an M8 8.8 (fs_accumulator's hand checks);
   each segment screwed down through the floor into heat-set inserts in its
   holder's bottom cap (four ISO 7380 M5 at interstitial points, 6 mm from
-  the nearest bore: the stage's EV 5.5.8 cases put both vertical senses
-  on the floor); the lid on ten M5 into rivnuts in the walls; the liners
-  and the AIRs' FR4 box bonded to the floor (the box stood 2 mm off it);
-  the fans on four M4 through the lid; the HV connector on two M5 through
+  the nearest bore, each insert's thread a tapped hole 9 mm deep: the
+  stage's EV 5.5.8 cases put both vertical senses on the floor); the lid
+  on ten M5 into closed-end rivnuts in the walls (a barrel 3 mm proud of
+  the wall's inside, through the compartments' liners; the front pair
+  outboard of the fan stacks, which stand 2.45 mm off the front wall);
+  the liners and the AIRs' FR4 box bonded to the floor (the box stood 2 mm
+  off it); each fan by its flanges (`fs_accumulator.FAN_FLANGE`: a flange
+  at each face, the corners open between): the top fan's to the lid, the
+  lower fan's top flange to the top fan's bottom one, an ISO 4762 M4 and
+  its nut in the open corner each (one M4 through the lid and both fans
+  was 85 mm, past the 40 an M4 is made to); the HV connector on two M5 through
   the wall; the maintenance plugs clipped on their segments (they hung
   1.5 mm over them).
 - **Cockpit**: the pedal tray, the rack's strip and the seat bolted down
@@ -2827,8 +2834,11 @@ where the air is coolest.
   Each is its own part with its source (`fs_accumulator.electrical_items`;
   until round 4 they were one part of several vendors' envelopes, no BOM
   row's one purchase), held on its own: the floor items on screws through
-  their feet into rivnuts in the floor, the fans on M4 through the lid and
-  both fans of a stack to a nut, the connectors on screws from inside
+  their feet (a board's PCB and its M4 spacers) into closed-end rivnuts
+  in the floor (`fs_accumulator.RIVNUT`: a 3.26 mm floor is thinner than
+  an M4's or M5's 1 d of thread, the barrel under it carries the rest), the
+  top fan of a stack on M4 through the lid and the lower one to it,
+  flange to flange, the connectors on screws from inside
   through the wall, the indicator by its panel nut. Part numbers marked
   `_verified: False` in their sources are to confirm with the vendor.
 - **Maintenance plugs**: seven (Amphenol SurLok Plus pairs), one part

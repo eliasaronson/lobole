@@ -266,6 +266,10 @@ FAN_X = (XW0 + WALL_T + (BAY - 92.0) / 2.0,
          XW0 + WALL_T + (BAY + 92.0) / 2.0)
 FAN_Y = [-100.0, 100.0]                   # the stacks' centres across
 FAN_HOLE = 88.0        # the lid's opening over each fan (a guard over it)
+FAN_FLANGE = 4.5       # the frame's flange at each face, its corner holes
+#                        through it and the corners open between the two
+#                        (ESTIMATED, as fs_systems.FAN_FLANGE)
+FAN_PITCH = 82.5       # the corner holes' pitch (the catalogue's drawing)
 # --- the bay's bought (and one made) parts: one part per purchase --------
 # Until round 4 these were two parts, "TSAC electrical envelopes" (fans,
 # AIRs, fuse, precharge, AMS master, IMD, connectors) and "TSAC
@@ -286,6 +290,21 @@ FAN_HOLE = 88.0        # the lid's opening over each fan (a guard over it)
 XA = XW0 + WALL_T        # the bay's inside, front (the U's front wall)
 XB = X_PART              # and rear (the partition's front face)
 FOOT_T = 3.0             # an item's mounting feet
+# a board (the IMD, the AMS master) on four M4 spacers, the screw through
+# the PCB and its spacer into the floor's rivnut
+BOARD_SPACER = (8.0, 3.0)   # an M4 spacer's diameter and height
+PCB_T = 1.6
+# closed-end blind rivnuts (steel, countersunk head flush with the sheet):
+# the barrel's diameter (the hole the sheet takes), how far it stands past
+# the sheet's far face, and the thread's depth from the near face. In the
+# floor (3.26 mm) and the walls (4.1 mm) a sheet alone is thinner than an
+# M4/M5's 1 d of thread (fit_fastener refuses it); the barrel gives the
+# rest. A wall's barrel stands 3 mm into the box, so the front pair of
+# the lid's screws sits outboard of the fan stacks (2.45 mm off the front
+# wall)
+RIVNUT = {"M4": {"od": 6.0}, "M5": {"od": 7.0}}
+RIVNUT_FLOOR = {"proud": 4.0, "thread": FLOOR_T + 3.0}
+RIVNUT_WALL = {"proud": 3.0, "thread": WALL_T + 2.0}
 AIR_BOX = ((XA + 3.0, XB - 3.0), (-170.0, 60.0),
            (Z_FLOOR, FAN_Z[0] - 6.0))   # the AIRs' FR4 enclosure, bonded
 #                                         on the floor (it stood 2 mm off it)
@@ -368,7 +387,9 @@ def electrical_items():
         "mass_g": 52.0, "why": "the IMD (EV 6.3)",
         "boxes": [("board (envelope)", (XA + 4.0, XA + 64.0), (62.0, 198.0),
                    (Z_FLOOR, Z_FLOOR + 15.0))],
-        "at": [(0.0, 0.0, 0.0)]}
+        "at": [(0.0, 0.0, 0.0)],
+        # the screws' heads on the PCB (its spacers under it)
+        "seat_z": Z_FLOOR + BOARD_SPACER[1] + PCB_T}
     imd["hold"] = ("floor", "M4", [(XA + 4.0 + 5.0, 62.0 + 5.0),
                                    (XA + 64.0 - 5.0, 62.0 + 5.0),
                                    (XA + 4.0 + 5.0, 198.0 - 5.0),
@@ -383,9 +404,12 @@ def electrical_items():
         "why": "the AMS master (EV 5.8), the segments' slaves on isoSPI",
         "boxes": [("board (envelope)", (XA + 68.0, XB - 4.0), (64.0, 194.0),
                    (Z_FLOOR, Z_FLOOR + 20.0))],
-        "at": [(0.0, 0.0, 0.0)]}
-    ams["hold"] = ("floor", "M4", [(XA + 72.0, 69.0), (XB - 8.0, 69.0),
-                                   (XA + 72.0, 189.0), (XB - 8.0, 189.0)])
+        "at": [(0.0, 0.0, 0.0)],
+        "seat_z": Z_FLOOR + BOARD_SPACER[1] + PCB_T}
+    # on its spacers, 5 mm in from the board's corners (they stood 1 mm
+    # off the screws, at 4)
+    ams["hold"] = ("floor", "M4", [(XA + 73.0, 69.0), (XB - 9.0, 69.0),
+                                   (XA + 73.0, 189.0), (XB - 9.0, 189.0)])
     # the AMS's TS current sensor (EV 5.8.3, in the TSAC: EV 5.8.2):
     # Isabellenhuette's IVT-S on the DC- lead, standing on its edge on a
     # foot in the strip between the AIR box and the right wall
@@ -420,8 +444,9 @@ def electrical_items():
                    (fz0, fz0 + fh))],
         "at": [(0.0, dy, dz) for dy in (0.0, FAN_Y[1] - FAN_Y[0])
                for dz in (0.0, fh)],
-        "hold": ("lid", "M4", [((FAN_X[0] + FAN_X[1]) / 2.0 + sx * 41.25,
-                                FAN_Y[0] + sy * 41.25)
+        "hold": ("lid", "M4", [((FAN_X[0] + FAN_X[1]) / 2.0 +
+                                sx * FAN_PITCH / 2.0,
+                                FAN_Y[0] + sy * FAN_PITCH / 2.0)
                                for sx in (-1, 1) for sy in (-1, 1)])})
     # on the left wall's outside, facing outboard (EV 5.5.19)
     hz = (Z_FLOOR + 40.0, Z_FLOOR + 90.0)
@@ -1600,22 +1625,26 @@ def _item_shape(d, it):
                  (y0, y0 + 1.5), (zs[0] + 9.0, zs[1]))
     elif nm.startswith(("TSAC IMD", "TSAC AMS master")):
         xs, ys, zs = bx["board (envelope)"]
-        f = _box(d, "PCB", xs, ys, (zs[0] + 3.0, zs[0] + 4.6))
+        sd, sh = BOARD_SPACER
+        f = _box(d, "PCB", xs, ys, (zs[0] + sh, zs[0] + sh + PCB_T))
         _look(d, f, GREEN_PCB, 0.45)
         for k, (fx, fy) in enumerate(((0.25, 0.3), (0.7, 0.35),
                                       (0.45, 0.7))):
             x0 = xs[0] + fx * (xs[1] - xs[0])
             y0 = ys[0] + fy * (ys[1] - ys[0])
             _rbox(d, f"part {k + 1}", (x0 - 8.0, x0 + 8.0),
-                  (y0 - 10.0, y0 + 10.0), (zs[0] + 4.6, zs[1] - 1.0), 1.5)
+                  (y0 - 10.0, y0 + 10.0), (zs[0] + sh + PCB_T, zs[1] - 1.0),
+                  1.5)
+        # (inboard of the rear screws' heads: it stood over two of them)
         _rbox(d, "connector", (xs[0] + 4.0, xs[1] - 4.0),
-              (ys[1] - 14.0, ys[1] - 2.0), (zs[0] + 4.6, zs[1]), 1.0)
+              (ys[1] - 22.0, ys[1] - 10.0), (zs[0] + sh + PCB_T, zs[1]),
+              1.0)
         for (px, py) in ((xs[0] + 5.0, ys[0] + 5.0), (xs[1] - 5.0,
                                                        ys[0] + 5.0),
                          (xs[0] + 5.0, ys[1] - 5.0), (xs[1] - 5.0,
                                                        ys[1] - 5.0)):
             f = _cyl(d, f"standoff {px:.0f} {py:.0f}", (px, py), "z",
-                     zs[0], zs[0] + 3.0, 3.0)
+                     zs[0], zs[0] + sh, sd / 2.0)
             _look(d, f, ZINC_, 0.3, 1.0)
     elif nm.startswith("TSAC fan"):
         xs, ys, zs = bx["fan (envelope)"]
@@ -1623,9 +1652,19 @@ def _item_shape(d, it):
         import _lib as L
         pts = [((xs[0], ys[0]), 5.0), ((xs[1], ys[0]), 5.0),
                ((xs[1], ys[1]), 5.0), ((xs[0], ys[1]), 5.0)]
+        # the frame as moulded: a flange at each face with the corner
+        # holes, the venturi's wall between and the corners open (a screw
+        # holds a flange each, its nut in the corner: a solid 38 mm block
+        # took one M4 through two fans, 85 mm, longer than one is made)
+        corners = [{"type": "circle", "center": [float(hx), float(hy)],
+                    "radius": 2.25} for hx, hy in it["hold"][2]]
         ents = L.rounded(pts) + [{"type": "circle", "center": [cx, cy],
-                                  "radius": 44.0}]
-        _extrude(d, "frame", _plane_z(zs[0]), ents, zs[1] - zs[0])
+                                  "radius": 44.0}] + corners
+        _extrude(d, "inlet flange", _plane_z(zs[0]), ents, FAN_FLANGE)
+        _extrude(d, "outlet flange", _plane_z(zs[1] - FAN_FLANGE), ents,
+                 FAN_FLANGE)
+        _cyl(d, "venturi", (cx, cy), "z", zs[0] + FAN_FLANGE,
+             zs[1] - FAN_FLANGE, 46.0, 44.0)
         _cyl(d, "hub", (cx, cy), "z", zs[0] + 2.0, zs[1] - 2.0, 19.0)
         for k, (ux, uy) in enumerate(((1, 0), (0, 1), (-1, 0), (0, -1))):
             x0, x1 = sorted((cx + ux * 19.0, cx + ux * 44.0)) if ux else \

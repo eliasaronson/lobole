@@ -205,6 +205,37 @@ def weld_touching_pairs(d, T, paths, kind, prefix, rows):
     return n
 
 
+def rivnuts(d, part, pts, size, sheet_t, dims, name):
+    """Closed-end blind rivnuts in a sheet of `part`, each (c, ax) in the
+    part's frame: c on the sheet's near face (the one the screw comes
+    from), ax into it. The sheet takes the barrel's hole; the barrel is a
+    body of the sheet's part from the near face to dims["proud"] past the
+    far one, tapped dims["thread"] deep from the near face (a thread runs
+    on across abutting bodies of one part, so the screw holds in both)."""
+    import fs_accumulator as A
+    od = A.RIVNUT[size]["od"]
+    if not pts:
+        return
+    M.drill(d, part, [(c, ax, od, -0.5, sheet_t + 0.5) for c, ax in pts],
+            f"{name} hole")
+    for k, (c, ax) in enumerate(pts):
+        ax = np.asarray(ax, float) / np.linalg.norm(ax)
+        c = np.asarray(c, float)
+        sk = M.ok(d.call("add_feature", feature={
+            "type": "Sketch", "name": f"{name} {k + 1}",
+            "plane": {"origin": [float(v) for v in c],
+                      "normal": [float(v) for v in ax],
+                      "uAxis": [float(v) for v in M.HW.any_x(ax)]},
+            "entities": [{"type": "circle", "center": [0.0, 0.0],
+                          "radius": od / 2.0}]}), name)
+        M.ok(d.call("add_feature", feature={
+            "type": "Extrude", "name": f"{name} {k + 1}",
+            "sketch_id": sk["id"], "distance": sheet_t + dims["proud"],
+            "mode": "new_body"}), name)
+    M.tap(d, part, [(c, ax, -0.5, dims["thread"]) for c, ax in pts], size,
+          f"{name} thread")
+
+
 def mount_accumulator(d, T, fr):
     """The accumulator (EV 5.5): a TIG-welded 5052 box (every wall to the
     floor and to the walls it meets), its gussets welded to the brackets
@@ -213,8 +244,9 @@ def mount_accumulator(d, T, fr):
     checks tab_stress and the bolt-group loads); the segments screwed down
     through the floor into heat-set inserts in their holders' bottom caps
     (4 x M5 each: the floor carries both vertical senses in the stage's
-    EV 5.5.8 cases); the lid on ten M5 into rivnuts in the walls; the
-    liners bonded; the fans screwed through the lid; the connectors
+    EV 5.5.8 cases); the lid on ten M5 into closed-end rivnuts in the
+    walls; the liners bonded; the top fan of each stack screwed to the
+    lid by its flange, the lower one to it; the connectors
     through the wall; the AIRs' FR4 box bonded to the floor; the
     maintenance plugs clipped on their segments."""
     import fs_accumulator as A
@@ -248,11 +280,13 @@ def mount_accumulator(d, T, fr):
         lf = T[k]
         for x, y in seg_pts:
             holes_floor.append(M.Tree.world(lf, (x, y, -grip)))
-    # the holes first (a bolt is fitted to the hole it finds); the
-    # heat-set inserts drawn as a hole at the screw's diameter
+    # the holes first (a bolt is fitted to the hole it finds); each
+    # heat-set insert's thread a tapped hole in the holder's bottom cap,
+    # 9 mm deep (a plain hole at the screw's diameter held nothing, and
+    # fit_fastener read it as a hole that did not go through)
     for part in (A.PARTS["segment24"], A.PARTS["segment23"]):
-        M.drill(d, part, [((x, y, 0.0), (0, 0, 1.0), 5.0, -0.5, 9.0)
-                          for x, y in seg_pts], "insert (M5)")
+        M.tap(d, part, [((x, y, 0.0), (0, 0, 1.0), -0.5, 9.0)
+                        for x, y in seg_pts], "M5", "insert (M5)")
     for part in (A.PARTS["floor"], A.PARTS["liners"]):
         M.drill(d, part, [(w, (0, 0, 1.0), M.clearance_d("M5"), -1.0,
                            grip + 1.0) for w in holes_floor], "M5 hole")
@@ -268,32 +302,48 @@ def mount_accumulator(d, T, fr):
     for x in (A.XW0 + 40.0, (A.XW0 + A.XW1) / 2.0, A.XW1 - 40.0):
         for s in (1.0, -1.0):
             lid_pts.append(((x, s * A.YL, zs), (0, s, 0.0)))
-    for y in (-100.0, 100.0):
-        lid_pts.append(((A.X0, y, zs), (-1.0, 0, 0)))
-        lid_pts.append(((A.X1, y, zs), (1.0, 0, 0)))
+    # the front pair outboard of the fan stacks (A.RIVNUT_WALL: a rivnut
+    # at y +-100 stood into the fans' frames), the rear pair as before
+    y_front = A.FAN_Y[1] + 46.0 + A.RIVNUT["M5"]["od"] / 2.0 + 5.0
+    for y in (-1.0, 1.0):
+        lid_pts.append(((A.X0, y * y_front, zs), (-1.0, 0, 0)))
+        lid_pts.append(((A.X1, y * 100.0, zs), (1.0, 0, 0)))
     lid_holes = [(h, o, M.clearance_d("M5"), -A.LID_T - 0.5, 0.5)
                  for h, o in lid_pts]
-    # (the rivnuts drawn as a hole at the screw's diameter: the wall is
-    # thinner than an M5's engagement and the rivnut's barrel is not
-    # modelled, so no tapped hole stands for it)
-    wall_holes = [(h, o, 5.0, -8.5, -A.LID_T - A.LID_GAP + 0.5)
-                  for h, o in lid_pts]
     M.drill(d, A.PARTS["lid"], lid_holes, "M5 hole")
-    for part in (A.PARTS["u"], A.PARTS["side"]):
-        M.drill(d, part, wall_holes, "rivnut (M5)")
+    # each into a closed-end rivnut in its wall (the left wall's on +y,
+    # the U's the rest), through the liner where a compartment's is on it
+    off = A.LID_T + A.LID_GAP
+    walls = {A.PARTS["u"]: [], A.PARTS["side"]: []}
+    liner = []
+    for h, o in lid_pts:
+        o_ = np.asarray(o, float)
+        c = np.asarray(h, float) - o_ * off       # the wall's outer face
+        walls[A.PARTS["side"] if o_[1] > 0.5 else A.PARTS["u"]].append(
+            (c, -o_))
+        if c[0] > A.X_PART:
+            liner.append((c, -o_))
+    for part, pts in walls.items():
+        rivnuts(d, part, pts, "M5", A.WALL_T, A.RIVNUT_WALL, "lid rivnut")
+    M.drill(d, A.PARTS["liners"],
+            [(c, ax, A.RIVNUT["M5"]["od"] + 1.0, A.WALL_T - 0.5,
+              A.WALL_T + A.RIVNUT_WALL["proud"] + 0.5) for c, ax in liner],
+            "lid rivnut clearance")
     d.call("set_active_part", part="Accumulator")
     for h, o in lid_pts:
-        M.bolt(d, h, o, "M5", 0.0, std="iso7380", nut=False, length=8.0)
+        M.bolt(d, h, o, "M5", 0.0, std="iso7380", nut=False,
+               length=12.0, name="TSAC lid screw")
     rows.append({"what": "lid", "screws": len(lid_pts),
-                 "size": "ISO 7380 M5x8 into rivnuts"})
+                 "size": "ISO 7380 M5 into closed-end rivnuts"})
     # the bay's items (fs_accumulator.electrical_items), each its own
     # part: the floor items on screws through their feet (or boards) into
-    # rivnuts in the floor, the fans on M4 through the lid and both fans of
-    # a stack to a nut under the lower one, the connectors on screws from
-    # inside the bay through the left wall into them
-    # (a threaded hole drawn at the screw's own diameter, as round 3's
-    # rivnuts: a smaller one reads as a clash with the screw). Every hole
-    # first, then the screws: a bolt is fitted to the hole it finds.
+    # rivnuts in the floor, the fans by their flanges (the top one to the
+    # lid, the lower one to it), the connectors on screws from
+    # inside the bay through the left wall into them (a threaded hole
+    # drawn at the screw's own diameter). The floor's rivnuts are
+    # closed-end blind ones, a barrel under the floor tapped from above
+    # (A.RIVNUT). Every hole first, then the screws: a bolt is fitted to
+    # the hole it finds.
     tap_d = {"M4": 4.0, "M5": 5.0}
     y_in = A.W_IN / 2.0
     n_items = {}
@@ -305,8 +355,11 @@ def mount_accumulator(d, T, fr):
             size = hold[1]
             part_holes = []
             for x, y in hold[2]:
-                ztop = max(z[1] for _, xs, ys, z in it["boxes"]
-                           if xs[0] <= x <= xs[1] and ys[0] <= y <= ys[1])
+                # the head on the item's seat (a board's PCB), else on top
+                # of what stands at the screw (a foot)
+                ztop = it.get("seat_z") or max(
+                    z[1] for _, xs, ys, z in it["boxes"]
+                    if xs[0] <= x <= xs[1] and ys[0] <= y <= ys[1])
                 grip = ztop - A.Z_FLOOR
                 part_holes.append(((x, y, A.Z_FLOOR), (0, 0, 1.0),
                                    M.clearance_d(size), -0.5, grip + 0.5))
@@ -316,30 +369,39 @@ def mount_accumulator(d, T, fr):
                                        std="iso7380", nut=False,
                                        length=M.screw_length(
                                            grip, size, nut=False,
-                                           tapped=A.FLOOR_T + 1.0),
+                                           tapped=A.RIVNUT_FLOOR["thread"]
+                                           - 1.0),
                                        name=f"{it['part']} screw")))
-                    floor_threads.append(((x + a[0], y + a[1], A.Z0),
-                                          (0, 0, 1.0), -0.5,
-                                          A.FLOOR_T + 0.5, size))
+                    floor_threads.append(((x + a[0], y + a[1], A.Z_FLOOR),
+                                          size))
             M.drill(d, it["part"], part_holes, "foot screw hole")
         elif hold[0] == "lid":
+            # each fan held by a flange (its corner holes are its own,
+            # A.FAN_FLANGE): the top fan's upper flange to the lid, an M4
+            # down through the lid, the 1 mm under it and the flange, its
+            # nut in the fan's open corner; the lower fan's upper flange to
+            # the top fan's lower one, an M4 through the two from the top
+            # fan's corner, its nut in the lower fan's
             size = hold[1]
             fh = A.FAN["size_mm"][2]
-            grip = A.Z_TOP - A.FAN_Z[0]          # lid, its 1 mm, two fans
+            ff = A.FAN_FLANGE
             pts = []
             for x, y in hold[2]:
                 for dy in sorted({a[1] for a in it["at"]}):
                     pts.append((x, y + dy))
+            z_mid = A.FAN_Z[0] + fh                # where the two fans meet
             for x, y in pts:
-                screws.append(((x, y, A.Z_TOP), (0, 0, 1.0), size, grip,
-                               dict(std="iso4762", length=85.0,
-                                    name="TSAC fan screw")))
+                screws.append(((x, y, A.Z_TOP), (0, 0, 1.0), size,
+                               A.Z_TOP - (A.FAN_Z[1] - ff),
+                               dict(std="iso4762",
+                                    name="TSAC fan screw (lid)")))
+            for x, y in pts:
+                screws.append(((x, y, z_mid + ff), (0, 0, 1.0), size,
+                               2.0 * ff, dict(std="iso4762",
+                                              name="TSAC fan screw (stack)")))
             M.drill(d, A.PARTS["lid"], [((x, y, A.Z_TOP), (0, 0, 1.0),
                                          4.5, -A.LID_T - 1.0, 1.0)
                                         for x, y in pts], "fan screw hole")
-            M.drill(d, it["part"], [((x, y, A.FAN_Z[0]), (0, 0, 1.0), 4.5,
-                                     -0.5, fh + 0.5) for x, y in hold[2]],
-                    "corner hole")
         elif hold[0] == "wall":
             size = hold[1]
             L = {"M4": 10.0, "M5": 12.0}[size]
@@ -356,9 +418,10 @@ def mount_accumulator(d, T, fr):
                                      tap_d[size], A.WALL_T - 0.5, L + 0.5)
                                     for x, z in hold[2]], "thread")
         n_items[it["part"]] = len(it["at"])
-    M.drill(d, A.PARTS["floor"], [(c, ax, tap_d[sz], a, b)
-                                  for c, ax, a, b, sz in floor_threads],
-            "rivnut")
+    for sz in sorted({sz for _, sz in floor_threads}):
+        rivnuts(d, A.PARTS["floor"], [(c, (0, 0, -1.0)) for c, s_ in
+                                      floor_threads if s_ == sz],
+                sz, A.FLOOR_T, A.RIVNUT_FLOOR, f"floor rivnut ({sz})")
     d.call("set_active_part", part="Accumulator")
     for head, o, size, grip, kw in screws:
         M.bolt(d, head, o, size, grip, **kw)
