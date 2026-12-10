@@ -50,8 +50,9 @@ static constexpr MethodDoc ConfigurationMethods[] = {
     {"add_configuration",
      "Add a configuration to the active part (parameter overrides + feature "
      "suppression) or assembly (occurrence suppression).",
-     "name?:string"},
-    {"remove_configuration", "Remove a configuration by `id`.", "id"},
+     "name?:string", remote::NoFlags, remote::Returns<ConfigurationAdded>()},
+    {"remove_configuration", "Remove a configuration by `id`.", "id",
+     remote::NoFlags, remote::Returns<ProjectEdit>()},
     {"list_configurations",
      "List configurations and the active one - of the active tab, or of "
      "`part` (id or name) from any tab. An assembly's mate_overrides give "
@@ -77,12 +78,13 @@ static constexpr MethodDoc ConfigurationMethods[] = {
      "id, name, parameter_overrides, suppressed_features, "
      "unsuppressed_features, "
      "suppressed_occurrences, suppressed_mates, suppressed_relations, "
-     "mate_overrides"},
+     "mate_overrides",
+     remote::NoFlags, remote::Returns<ConfigurationEdited>()},
     {"set_active_configuration",
      "Activate a configuration (0 = base) and regenerate (part) or re-solve "
      "(assembly). An expression requirement the change moves answers in "
      "`requirements` (docs/requirements/README.md#expression).",
-     "id?:int>=0"},
+     "id?:int>=0", remote::NoFlags, remote::Returns<ConfigurationActivated>()},
 };
 ConfigurationList ListConfigurationsOf(const Document& doc) {
   ConfigurationList list;
@@ -108,25 +110,29 @@ bool HandleConfigurationRpc(ui::AppState& state, Document& doc,
                             const std::string& m, const RpcParams& p,
                             json& out) {
   if (m == "add_configuration") {
-    const json preDigest = BodyDigestJson(doc);
+    const auto preDigest = BodyDigestJson(doc);
     auto cmd = std::make_unique<AddConfigurationCommand>(
         p.value("name", std::string{}));
     AddConfigurationCommand* raw = cmd.get();
     state.commands->Execute(std::move(cmd), doc);
     const Configuration* c = doc.FindConfiguration(raw->ConfigurationId());
-    out = {{"id", c->id}, {"name", c->name}};
-    AttachRegen(out, &doc, preDigest);
+    ConfigurationAdded answer;
+    answer.id = c->id;
+    answer.name = c->name;
+    SetRegen(answer, doc, preDigest);
+    out = remote::Answer(answer);
     return true;
   }
   if (m == "remove_configuration") {
     const uint64_t id = p.at("id").get<uint64_t>();
     if (!doc.FindConfiguration(id))
       throw std::runtime_error("no such configuration");
-    const json preDigest = BodyDigestJson(doc);
+    const auto preDigest = BodyDigestJson(doc);
     state.commands->Execute(std::make_unique<RemoveConfigurationCommand>(id),
                             doc);
-    out = json::object();
-    AttachRegen(out, &doc, preDigest);
+    ProjectEdit answer;
+    SetRegen(answer, doc, preDigest);
+    out = remote::Answer(answer);
     return true;
   }
   if (m == "list_configurations") {
@@ -151,7 +157,7 @@ bool HandleConfigurationRpc(ui::AppState& state, Document& doc,
     const Configuration* cur = doc.FindConfiguration(id);
     if (!cur)
       throw std::runtime_error("no such configuration");
-    json before = DocumentIO::ConfigurationToJson(*cur);
+    auto before = DocumentIO::ConfigurationToJson(*cur);
     Configuration copy = *cur;
     if (p.contains("name"))
       copy.name = p.at("name").get<std::string>();
@@ -168,23 +174,25 @@ bool HandleConfigurationRpc(ui::AppState& state, Document& doc,
     if (p.contains("unsuppressed_features"))
       copy.unsuppressedFeatures =
           p.at("unsuppressed_features").get<std::vector<uint64_t>>();
-    json after = DocumentIO::ConfigurationToJson(copy);
-    const json preDigest = BodyDigestJson(doc);
+    auto after = DocumentIO::ConfigurationToJson(copy);
+    const auto preDigest = BodyDigestJson(doc);
     state.commands->Execute(
         std::make_unique<ModifyConfigurationCommand>(
             "Edit configuration", std::move(before), std::move(after)),
         doc);
-    out = {{"id", id}};
     // Editing the ACTIVE configuration re-applies it, so an override that
     // breaks a feature breaks it here, not on the next activation.
-    AttachRegen(out, &doc, preDigest);
+    ConfigurationEdited answer;
+    answer.id = id;
+    SetRegen(answer, doc, preDigest);
+    out = remote::Answer(answer);
     return true;
   }
   if (m == "set_active_configuration") {
     const uint64_t id = p.value("id", uint64_t{0});
     if (id != 0 && !doc.FindConfiguration(id))
       throw std::runtime_error("no such configuration");
-    const json preDigest = BodyDigestJson(doc);
+    const auto preDigest = BodyDigestJson(doc);
     state.commands->Execute(std::make_unique<SetActiveConfigurationCommand>(id),
                             doc);
     // Echo the resulting geometry so a headless caller sees the effect.
@@ -199,13 +207,14 @@ bool HandleConfigurationRpc(ui::AppState& state, Document& doc,
     // plausible volume. On a 20 mm box whose fillet failed, `volumes` read
     // 8000.0, i.e. the UNFILLETED box, so the response looked healthy while
     // the model was broken.
-    json vols = json::array();
+    ConfigurationActivated answer;
+    answer.active = doc.ActiveConfiguration();
+    answer.bodies = doc.GetBodies().size();
+    auto& volumes = answer.volumes.emplace();
     for (const Body& b : doc.GetBodies())
-      vols.push_back(b.shape.Volume());
-    out = {{"active", doc.ActiveConfiguration()},
-           {"bodies", doc.GetBodies().size()},
-           {"volumes", vols}};
-    AttachRegen(out, &doc, preDigest);
+      volumes.push_back(b.shape.Volume());
+    SetRegen(answer, doc, preDigest);
+    out = remote::Answer(answer);
     return true;
   }
   return false;
@@ -218,7 +227,10 @@ bool HandleAssemblyConfigurationRpc(ui::AppState& state, AssemblyDocument& asm_,
     ui::SnapshotAssembly(state);
     const Configuration& c =
         asm_.AddConfiguration(p.value("name", std::string{}));
-    out = {{"id", c.id}, {"name", c.name}};
+    ConfigurationAdded answer;
+    answer.id = c.id;
+    answer.name = c.name;
+    out = remote::Answer(answer);
     return true;
   }
   if (m == "remove_configuration") {
@@ -230,7 +242,7 @@ bool HandleAssemblyConfigurationRpc(ui::AppState& state, AssemblyDocument& asm_,
     asm_.RemoveConfiguration(id);
     if (wasActive) // back to base: its mates and relations are all in again
       ui::SolveActiveAssembly(state);
-    out = json::object();
+    out = remote::Answer(ProjectEdit{});
     return true;
   }
   if (m == "list_configurations") {
@@ -382,7 +394,9 @@ bool HandleAssemblyConfigurationRpc(ui::AppState& state, AssemblyDocument& asm_,
     ui::SnapshotAssembly(state);
     *c = std::move(next);
     asm_.BumpVersion();
-    out = {{"id", id}};
+    ConfigurationEdited answer;
+    answer.id = id;
+    out = remote::Answer(answer);
     // Editing the ACTIVE configuration re-applies it, as a part's regenerates.
     if (asm_.ActiveConfiguration() == id)
       ui::SolveActiveAssembly(state);
@@ -401,8 +415,10 @@ bool HandleAssemblyConfigurationRpc(ui::AppState& state, AssemblyDocument& asm_,
     for (const Occurrence& o : asm_.GetOccurrences())
       if (o.visible && !asm_.OccurrenceSuppressed(o.id))
         ++visible;
-    out = {{"active", asm_.ActiveConfiguration()},
-           {"visible_occurrences", visible}};
+    ConfigurationActivated answer;
+    answer.active = asm_.ActiveConfiguration();
+    answer.visible_occurrences = visible;
+    out = remote::Answer(answer);
     return true;
   }
   return false;

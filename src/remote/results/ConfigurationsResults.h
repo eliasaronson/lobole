@@ -4,6 +4,7 @@
 #pragma once
 
 #include "remote/RpcResult.h"
+#include "remote/results/CommonResults.h"
 
 // What the configuration RPCs answer (src/remote/RemoteConfigurations.cpp,
 // docs/configurations/README.md). Result structs and their field lists only:
@@ -52,5 +53,33 @@ struct ConfigurationList {
   std::vector<ConfigurationRow> configurations;
 };
 LOBOLE_RESULT(ConfigurationList, active, configurations)
+
+// --- the edits ---------------------------------------------------------------
+// On a part each carries the part's regen and digest; an assembly's has
+// neither (it re-solves instead).
+
+// add_configuration: the new configuration.
+struct ConfigurationAdded : ProjectEdit {
+  uint64_t id;
+  std::string name;
+};
+LOBOLE_RESULT_EXTENDS(ConfigurationAdded, ProjectEdit, id, name)
+
+// set_configuration: the configuration edited.
+struct ConfigurationEdited : ProjectEdit {
+  uint64_t id;
+};
+LOBOLE_RESULT_EXTENDS(ConfigurationEdited, ProjectEdit, id)
+
+// set_active_configuration: the one now active (0 = base); a part's bodies
+// and each one's volume, an assembly's visible occurrences.
+struct ConfigurationActivated : ProjectEdit {
+  uint64_t active;
+  std::optional<size_t> bodies;
+  std::optional<std::vector<double>> volumes;
+  std::optional<int> visible_occurrences;
+};
+LOBOLE_RESULT_EXTENDS(ConfigurationActivated, ProjectEdit, active, bodies,
+                      volumes, visible_occurrences)
 
 } // namespace remote
