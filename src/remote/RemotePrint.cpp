@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 #include "remote/RemotePrint.h"
+#include "remote/AnswerReadBack.h"
 
 #include "cad/CADMaterials.h"
 #include "core/Command.h"
@@ -237,109 +238,20 @@ printset::Settings GivenSettings(const RpcParams& p,
                : DocumentIO::PrintSettingsFromJson(given, "set_print_settings");
 }
 
-// ui::BuildPrintJob's summary as its struct. Every key is the builder's, so
-// one this does not know is drift in our own code, said loudly rather than
-// dropped.
-[[noreturn]] void UnknownKey(const char* where, const std::string& key) {
-  throw std::logic_error(std::string("export_print_job's ") + where + " key '" +
-                         key + "' has no field in its struct");
-}
-PrintJobObject PrintJobObjectOf(const json& j) {
-  PrintJobObject o{};
-  for (const auto& [k, v] : j.items()) {
-    if (k == "name")
-      o.name = v.get<std::string>();
-    else if (k == "body")
-      o.body = v.get<std::string>();
-    else if (k == "created_by")
-      o.created_by = v.get<uint64_t>();
-    else if (k == "settings")
-      o.settings = PrintSettingsOf(
-          DocumentIO::PrintSettingsFromJson(v, "export_print_job"));
-    else if (k == "described")
-      o.described = v.get<std::string>();
-    else if (k == "slicer")
-      o.slicer.value = v;
-    else if (k == "triangles")
-      o.triangles = v.get<size_t>();
-    else if (k == "mesh_note")
-      o.mesh_note = v.get<std::string>();
-    else if (k == "source_part")
-      o.source_part = v.get<std::string>();
-    else
-      UnknownKey("object", k);
-  }
-  return o;
-}
-PrintJobPlate PrintJobPlateOf(const json& j) {
-  PrintJobPlate pl{};
-  for (const auto& [k, v] : j.items()) {
-    if (k == "name")
-      pl.name = v.get<std::string>();
-    else if (k == "part")
-      pl.part = v.get<std::string>();
-    else if (k == "objects")
-      for (const json& o : v)
-        pl.objects.push_back(PrintJobObjectOf(o));
-    else if (k == "slicer_origin_mm")
-      pl.slicer_origin_mm = v.get<std::array<double, 2>>();
-    else if (k == "bed_fit")
-      for (const auto& [fk, fv] : v.items()) {
-        if (fk == "status")
-          pl.bed_fit.status = fv.get<std::string>();
-        else if (fk == "extent_mm")
-          pl.bed_fit.extent_mm = fv.get<std::array<double, 3>>();
-        else if (fk == "bed_mm")
-          pl.bed_fit.bed_mm = fv.get<std::array<double, 3>>();
-        else if (fk == "exclude_mm")
-          pl.bed_fit.exclude_mm = fv.get<std::vector<std::array<double, 4>>>();
-        else
-          UnknownKey("bed_fit", fk);
-      }
-    else
-      UnknownKey("plate", k);
-  }
-  return pl;
-}
-PrintJobExport PrintJobExportOf(const json& j, const std::string& path) {
-  PrintJobExport out{};
-  out.path = path;
-  for (const auto& [k, v] : j.items()) {
-    if (k == "name")
-      out.name = v.get<std::string>();
-    else if (k == "form")
-      out.form = v.get<std::string>();
-    else if (k == "filament")
-      out.filament = v.get<std::string>();
-    else if (k == "filament_type")
-      out.filament_type = v.get<std::string>();
-    else if (k == "profile")
-      out.profile = v.get<std::string>();
-    else if (k == "layer_height_mm")
-      out.layer_height_mm = v.get<double>();
-    else if (k == "bed_mm")
-      out.bed_mm = v.get<std::array<double, 3>>();
-    else if (k == "plates")
-      for (const json& pl : v)
-        out.plates.push_back(PrintJobPlateOf(pl));
-    else if (k == "note")
-      out.note = v.get<std::string>();
-    else if (k == "slicer_config")
-      out.slicer_config =
-          PrintSlicerConfig{.printer = v.at("printer").get<std::string>(),
-                            .process = v.at("process").get<std::string>(),
-                            .filament = v.at("filament").get<std::string>()};
-    else if (k == "bed_exclude_mm")
-      out.bed_exclude_mm = v.get<std::vector<std::array<double, 4>>>();
-    else if (k == "notes")
-      out.notes = v.get<std::vector<std::string>>();
-    else
-      UnknownKey("summary", k);
-  }
-  return out;
+// ui::BuildPrintJob's summary as its struct, strictly: every key is the
+// builder's, so one this does not know is drift in our own code, said
+// loudly rather than dropped.
+PrintJobExport PrintJobExportOf(const json& summary, const std::string& path) {
+  json j = summary;
+  j["path"] = path;
+  return ReadBackStrict<PrintJobExport>(j, "export_print_job's summary");
 }
 
 } // namespace
+
+json readback::PrintJobSummary(const json& summary, const std::string& path) {
+  return Answer(PrintJobExportOf(summary, path));
+}
 
 std::span<const MethodDoc> PrintMethodDocs() { return PrintMethods; }
 

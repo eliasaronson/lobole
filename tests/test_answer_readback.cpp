@@ -15,6 +15,9 @@
 #include "mesh_fixtures.h"
 
 #include "core/Attachment.h"
+#include "core/Command.h"
+#include "core/Feature.h"
+#include "core/PrintAllowance.h"
 #include "core/SheetMetal.h"
 #include "core/catalog/Catalog.h"
 #include "core/features/BearingFeature.h"
@@ -27,8 +30,14 @@
 #include "remote/RemoteAssembly.h"
 #include "remote/RemoteHelpers.h"
 #include "remote/results/AssemblyResults.h"
+#include "remote/results/CatalogResults.h"
 #include "remote/results/DispatchResults.h"
+#include "remote/results/ModelingResults.h"
+#include "remote/results/PrintResults.h"
+#include "ui/AppState.h"
 #include "ui/BearingActions.h"
+#include "ui/DocumentSlots.h"
+#include "ui/PrintJobActions.h"
 #include "ui/RetainingRingActions.h"
 
 #include <glm/gtc/matrix_transform.hpp>
@@ -38,6 +47,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <map>
 #include <set>
 #include <string>
 #include <tuple>
@@ -672,4 +682,264 @@ TEST_CASE("get_state's recognition and revision answer their structs",
   REQUIRE_NOTHROW(revision = remote::readback::StateRevision(
                       remote::PartRevision(part, 7)));
   CHECK(revision.at("part_id") == 7);
+}
+
+// --- an import's recognition, a catalog record, a print job ---------------
+
+TEST_CASE("An import's recognition answers its struct with every list",
+          "[remote][contract][mesh_recognition]") {
+  std::set<std::string> reached;
+  // One fixture per kind of surface the recogniser lists: holes
+  // (cylinders), a countersink and prisms (cones, polygonal), a dome
+  // (spheres, an axis off vertical), rounded corners (tori).
+  for (const fixtures::Part& part :
+       {fixtures::Plate(), fixtures::Bracket(), fixtures::ObliqueAndDome(),
+        fixtures::RoundedCorners()}) {
+    INFO(part.name);
+    const auto stl = fixtures::WriteStl(part, 0.0214, 0.26, "readback-list");
+    for (const mesh::Representation rep :
+         {mesh::Representation::Recognize, mesh::Representation::Mesh}) {
+      Document doc;
+      auto imp = std::make_unique<ImportFeature>("download", stl.string());
+      imp->keepOrigin = true;
+      imp->upAxis = interchange::UpAxis::None;
+      imp->representation = rep;
+      doc.AddFeature(std::move(imp));
+      const auto* f = dynamic_cast<const ImportFeature*>(doc.GetFeature(0));
+      REQUIRE(f != nullptr);
+      const json rec = interchange::RecognitionJson(*f, true);
+      INFO(rec.dump(2));
+      json answer;
+      REQUIRE_NOTHROW(answer = remote::readback::ImportRecognition(rec));
+      CHECK(answer == rec);
+      JsonPaths(answer, "", reached);
+    }
+    std::filesystem::remove(stl);
+  }
+  std::set<std::string> declared =
+      StructPaths<remote::ImportRecognitionRow>("");
+  // `demoted` and `fell_back` are get_state's case too (the counts test
+  // above reaches fell_back on an open mesh, demoted on none); a radius of
+  // each kind is the kind's own key.
+  declared.erase("bodies[].demoted");
+  declared.erase("bodies[].fell_back");
+  // One struct (RecognizedRound) holds every kind's round; each kind
+  // writes its own of the optional keys, so the others are no branch.
+  const std::map<std::string, std::set<std::string>> own = {
+      {"cylinders", {"radius_mm", "axis"}},
+      {"cones", {"half_angle_deg", "axis"}},
+      {"spheres", {"radius_mm"}},
+      {"tori", {"major_radius_mm", "minor_radius_mm", "axis"}}};
+  for (const auto& [kind, keys] : own)
+    for (const char* key : {"radius_mm", "major_radius_mm", "minor_radius_mm",
+                            "axis", "half_angle_deg"})
+      if (!keys.count(key))
+        declared.erase("bodies[]." + kind + "[]." + key);
+  CHECK(Unreached(declared, reached) == std::set<std::string>{});
+  CHECK_THROWS_AS(remote::readback::ImportRecognition(
+                      {{"representation", "mesh"}, {"undeclared", 1}}),
+                  std::logic_error);
+}
+
+TEST_CASE("A catalog record answers its struct with every field",
+          "[remote][contract][catalog]") {
+  const json options = {
+      {"id", "readback"},     {"revision", "1"}, {"source", "test fixture"},
+      {"license", "CC0-1.0"}, {"units", "mm"},   {"storage", "embedded"}};
+  // Every column catalog::Normalize knows, and one it does not.
+  const json rows = json::array({{{"designation", "B-25"},
+                                  {"bore_diameter", 25},
+                                  {"outer_diameter", 52},
+                                  {"width", 15},
+                                  {"shaft_min", 24.99},
+                                  {"shaft_max", 25.01},
+                                  {"housing_min", 51.99},
+                                  {"housing_max", 52.02},
+                                  {"shoulder_min", 30},
+                                  {"shoulder_max", 31},
+                                  {"fillet_radius_max", 1},
+                                  {"step_reference", "b25.step"},
+                                  {"colour", "blue"}},
+                                 {{"designation", "B-30"},
+                                  {"bore_diameter", 30},
+                                  {"outer_diameter", 62},
+                                  {"width", 16}}});
+  const json entry = catalog::Preview(rows.dump(), "json", options);
+  std::set<std::string> reached;
+  for (const json& r : entry.at("records")) {
+    INFO(r.dump(2));
+    json answer;
+    REQUIRE_NOTHROW(answer = remote::readback::CatalogRecord(r));
+    CHECK(answer == r);
+    JsonPaths(answer, "", reached);
+  }
+  CHECK(Unreached(StructPaths<remote::CatalogRecord>(""), reached) ==
+        std::set<std::string>{});
+  json extra = entry.at("records")[0];
+  extra["undeclared"] = 1;
+  CHECK_THROWS_AS(remote::readback::CatalogRecord(extra), std::logic_error);
+}
+
+TEST_CASE("export_print_job's summary answers its struct on every branch",
+          "[remote][contract][print]") {
+  ui::AppState state;
+  state.document = std::make_unique<Document>();
+  state.commands = std::make_unique<CommandStack>();
+  ui::EnsureParts(state);
+  auto profile = printfit::ProfileFromBuiltin("Readback P1S", "fdm", "pla");
+  REQUIRE(profile);
+  profile->layerHeightMm = 0.2;
+  profile->bedMm = std::array<double, 3>{256.0, 256.0, 250.0};
+  const auto part = [&](const std::string& name, bool zones) {
+    const size_t tab = ui::AddPart(state, name);
+    ui::SetActivePart(state, tab);
+    state.document->AddFeature(std::make_unique<BoxFeature>(
+        "Block", glm::dvec3(60.0, 60.0, 0.0), 10.0, 10.0, 10.0));
+    REQUIRE(state.document->Regenerate());
+    printfit::Profile p = *profile;
+    if (zones)
+      p.bedExcludeMm = {{0.0, 0.0, 18.0, 28.0}};
+    state.document->SetPrintProcess(printfit::FromProfile(p));
+    if (zones) { // every print setting set, on the part
+      printset::PartSettings ps;
+      ps.part.walls = 3;
+      ps.part.topLayers = 4;
+      ps.part.bottomLayers = 4;
+      ps.part.infillPct = 20.0;
+      ps.part.infill = printset::Infill::Gyroid;
+      ps.part.supports = false;
+      ps.part.brim = printset::Brim::Outer;
+      ps.part.direction = glm::dvec3(0.0, 0.0, 1.0);
+      state.document->SetPrintSettings(ps);
+    }
+    return state.document.get();
+  };
+  Document* plain = part("plain", false);
+  Document* zoned = part("zoned", true);
+  // A project config with every key a project needs, its layer another
+  // than the profile's (a note, not a refusal).
+  const json config = {
+      {"printer_settings_id", "Bambu Lab P1S 0.4 nozzle"},
+      {"print_settings_id", "0.20mm Standard @BBL X1C"},
+      {"filament_settings_id", {"Bambu PLA Basic @BBL P1S 0.4 nozzle"}},
+      {"nozzle_diameter", {"0.4"}},
+      {"printable_height", "250"},
+      {"printable_area", {"0x0", "256x0", "256x256", "0x256"}},
+      {"bed_exclude_area", {"0x0", "18x0", "18x28", "0x28"}},
+      {"filament_type", {"PLA"}},
+      {"layer_height", "0.3"}};
+  std::set<std::string> reached;
+  const auto read = [&](Document* doc, const std::optional<json>& cfg) {
+    const auto built =
+        ui::BuildPrintJob(state, {ui::JobPlateAsk{doc, "plate"}}, cfg, "job");
+    INFO((built ? std::string() : built.error()));
+    REQUIRE(built);
+    INFO(built->summary.dump(2));
+    json answer;
+    REQUIRE_NOTHROW(answer = remote::readback::PrintJobSummary(built->summary,
+                                                               "/tmp/job.3mf"));
+    json expect = built->summary;
+    expect["path"] = "/tmp/job.3mf";
+    CHECK(answer == expect);
+    JsonPaths(answer, "", reached);
+  };
+  read(plain, std::nullopt);
+  read(zoned, config);
+  std::set<std::string> declared = StructPaths<remote::PrintJobExport>("");
+  // A mesh body's note and a Derived copy's source part: export_print_job
+  // over a scan and a copy, which tests/print_job_smoke.py drives under the
+  // strict server.
+  for (const char* p :
+       {"plates[].objects[].mesh_note", "plates[].objects[].source_part"})
+    declared.erase(p);
+  CHECK(Unreached(declared, reached) == std::set<std::string>{});
+  CHECK_THROWS_AS(remote::readback::PrintJobSummary(
+                      json{{"name", "j"}, {"undeclared", 1}}, "/tmp/x.3mf"),
+                  std::logic_error);
+}
+
+// --- the decoder itself -----------------------------------------------------
+
+namespace readback_planted {
+struct Inner {
+  int n;
+  std::optional<std::string> note;
+};
+LOBOLE_RESULT(Inner, n, note)
+struct Outer {
+  bool ok;
+  uint64_t id;
+  double x_mm;
+  std::array<double, 2> pair;
+  std::vector<Inner> rows;
+  remote::Nullable<Inner> maybe;
+  std::variant<Inner, std::string> either;
+};
+LOBOLE_RESULT(Outer, ok, id, x_mm, pair, rows, maybe, either)
+struct Open {
+  std::string kind;
+  remote::FreeObject more;
+};
+LOBOLE_RESULT_OPEN(Open, kind)
+} // namespace readback_planted
+
+TEST_CASE("The read-back decoder refuses every way JSON can miss its struct",
+          "[rpc][results]") {
+  using readback_planted::Open;
+  using readback_planted::Outer;
+  const json good = {{"ok", true},
+                     {"id", 7},
+                     {"x_mm", 1.5},
+                     {"pair", {1.0, 2.0}},
+                     {"rows", {{{"n", 1}}, {{"n", 2}, {"note", "two"}}}},
+                     {"maybe", nullptr},
+                     {"either", "text"}};
+  Outer v{};
+  REQUIRE_NOTHROW(v = remote::ReadBackStrict<Outer>(good, "planted"));
+  CHECK(remote::Answer(v) == good);
+  CHECK(std::holds_alternative<std::string>(v.either));
+  json inner = good;
+  inner["either"] = {{"n", 3}};
+  inner["maybe"] = {{"n", 4}};
+  REQUIRE_NOTHROW(v = remote::ReadBackStrict<Outer>(inner, "planted"));
+  CHECK(std::holds_alternative<readback_planted::Inner>(v.either));
+  CHECK(v.maybe.has_value());
+
+  // Each mutation of the good answer is refused, naming the place.
+  const auto refused = [&](const char* what, auto mutate) {
+    INFO(what);
+    json j = good;
+    mutate(j);
+    CHECK_THROWS_AS(remote::ReadBackStrict<Outer>(j, "planted"),
+                    std::logic_error);
+  };
+  refused("an unknown key", [](json& j) { j["undeclared"] = 1; });
+  refused("an unknown nested key",
+          [](json& j) { j["rows"][0]["undeclared"] = 1; });
+  refused("a required key missing", [](json& j) { j.erase("x_mm"); });
+  refused("a nested required key missing",
+          [](json& j) { j["rows"][1].erase("n"); });
+  refused("a bool as a number", [](json& j) { j["ok"] = 1; });
+  refused("a fraction as an integer", [](json& j) { j["id"] = 1.5; });
+  refused("a negative as unsigned", [](json& j) { j["id"] = -1; });
+  refused("a string as a number", [](json& j) { j["x_mm"] = "1"; });
+  refused("an array of the wrong length",
+          [](json& j) { j["pair"] = {1.0, 2.0, 3.0}; });
+  refused("an object as an array", [](json& j) { j["rows"] = json::object(); });
+  refused("a scalar as a struct", [](json& j) { j["maybe"] = 3; });
+  refused("no alternative of a variant", [](json& j) { j["either"] = 3; });
+  refused("an optional key as null",
+          [](json& j) { j["rows"][1]["note"] = nullptr; });
+
+  // An open struct keeps what it does not list; a partial read fills what
+  // the JSON has and leaves the rest.
+  const json open = {{"kind", "k"}, {"extra", {1, 2}}};
+  CHECK(remote::Answer(remote::ReadBackStrict<Open>(open, "open")) == open);
+  Outer partial{};
+  partial.x_mm = 9.0;
+  remote::ReadBackPartial(json{{"ok", true}, {"other", 1}}, partial);
+  CHECK(partial.ok);
+  CHECK(partial.x_mm == 9.0);
+  CHECK_THROWS_AS(remote::ReadBackPartial(json{{"ok", 1}}, partial),
+                  std::logic_error);
 }

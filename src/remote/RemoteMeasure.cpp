@@ -1521,16 +1521,7 @@ const json kSnapshotFields = json::array({"center", "radius"});
 // A part's revision (remote::PartRevision) read into its struct; a key the
 // struct lacks is drift from PartRevision, and throws.
 StateRevision RevisionOf(const json& j) {
-  for (const auto& [key, value] : j.items()) {
-    (void)value;
-    if (key != "instance" && key != "part_id" && key != "session" &&
-        key != "version")
-      throw std::logic_error("PartRevision wrote '" + key +
-                             "', which StateRevision lacks");
-  }
-  return StateRevision{
-      j.at("instance").get<uint64_t>(), j.at("part_id").get<uint64_t>(),
-      j.at("session").get<std::string>(), j.at("version").get<uint64_t>()};
+  return ReadBackStrict<StateRevision>(j, "revision");
 }
 
 } // namespace

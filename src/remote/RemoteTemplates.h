@@ -10,6 +10,7 @@
 
 #include "remote/RemoteHelpers.h"
 #include "remote/RpcParams.h"
+#include "remote/results/ModelingResults.h"
 #include <nlohmann/json.hpp>
 
 #include <optional>
@@ -30,8 +31,10 @@ std::optional<nlohmann::json> HandleTemplateRpc(ui::AppState& state,
 // add_feature's Template branch: the request names a template of the
 // library and gives every value; refused naming what is accepted, and an
 // instance that does not build is taken back out and its error refused.
-nlohmann::json AddTemplateFeature(ui::AppState& state, Document& doc,
-                                  const nlohmann::json& feature);
+// The answer: the instance's index and id and the features it expanded
+// into, with the regen and digest against the document before it.
+FeatureAdded AddTemplateFeature(ui::AppState& state, Document& doc,
+                                const nlohmann::json& feature);
 
 std::span<const MethodDoc> TemplateMethodDocs();
 

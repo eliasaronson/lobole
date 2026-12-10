@@ -1324,64 +1324,6 @@ ContactReportAnswer ContactAnswerOf(const ContactReport& r) {
   return a;
 }
 
-// A result struct read back from the JSON it wrote (remote::Answer): how
-// contact_status hands back a report AppState::contactReports keeps as
-// JSON. Every field of the struct's type is read; a key the struct does
-// not have is not looked at.
-template <class T> void ReadBack(const json& j, T& v) {
-  using result::IsArray;
-  using result::IsNullable;
-  using result::IsResult;
-  using result::IsVector;
-  if constexpr (std::is_same_v<T, bool> || std::is_arithmetic_v<T> ||
-                std::is_same_v<T, std::string>) {
-    v = j.get<T>();
-  } else if constexpr (std::is_same_v<T, FreeObject> ||
-                       std::is_same_v<T, AnyValue>) {
-    v.value = j;
-  } else if constexpr (IsNullable<T>::value) {
-    if (j.is_null()) {
-      v.reset();
-    } else {
-      typename T::value_type x{};
-      ReadBack(j, x);
-      v = std::move(x);
-    }
-  } else if constexpr (IsVector<T>::value) {
-    v.clear();
-    for (const json& e : j)
-      ReadBack(e, v.emplace_back());
-  } else if constexpr (IsArray<T>::value) {
-    for (size_t k = 0; k < v.size(); ++k)
-      ReadBack(j.at(k), v[k]);
-  } else if constexpr (IsResult<T>::value) {
-    std::apply(
-        [&](const auto&... f) {
-          (
-              [&] {
-                auto& m = v.*(f.member);
-                using M = std::decay_t<decltype(m)>;
-                const std::string key(f.name);
-                if constexpr (result::IsOptional<M>::value) {
-                  if (j.contains(key)) {
-                    typename M::value_type x{};
-                    ReadBack(j.at(key), x);
-                    m = std::move(x);
-                  } else {
-                    m.reset();
-                  }
-                } else {
-                  ReadBack(j.at(key), m);
-                }
-              }(),
-              ...);
-        },
-        LoboleResultFields(&v));
-  } else {
-    static_assert(sizeof(T) == 0, "not a result type");
-  }
-}
-
 // An async contact_report: the sweep on a `contact` job. The report lands in
 // AppState::contactReports by job id for contact_status to hand back.
 uint64_t StartContactJob(ui::AppState& state, std::shared_ptr<ContactSweep> sw,
@@ -3353,7 +3295,10 @@ std::optional<json> HandleContactRpc(ui::AppState& state, Document* docIn,
         out.cancel_reason = f->cancelReason;
       if (const auto it = state.contactReports.find(id);
           it != state.contactReports.end())
-        ReadBack(it->second, out.report.emplace());
+        // Kept as the JSON its struct wrote (remote::Answer), so a strict
+        // read of it cannot fail but on a bug here.
+        out.report = ReadBackStrict<decltype(out.report)::value_type>(
+            it->second, "contact_status report");
       return remote::Answer(out);
     }
     std::string known;

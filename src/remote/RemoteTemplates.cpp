@@ -221,7 +221,8 @@ uint64_t InstanceId(ui::AppState& state, const RpcParams& p) {
 
 std::span<const MethodDoc> TemplateMethodDocs() { return TemplateMethods; }
 
-json AddTemplateFeature(ui::AppState& state, Document& doc, const json& fj) {
+FeatureAdded AddTemplateFeature(ui::AppState& state, Document& doc,
+                                const json& fj) {
   static const std::set<std::string> kKeys = {"type",       "name", "template",
                                               "parameters", "on",   "material"};
   for (auto it = fj.begin(); it != fj.end(); ++it)
@@ -240,16 +241,18 @@ json AddTemplateFeature(ui::AppState& state, Document& doc, const json& fj) {
   const size_t index = ui::PlaceTemplateInstance(state, std::move(tf));
   const auto* placed =
       dynamic_cast<const TemplateFeature*>(doc.GetFeature(index));
-  json features = placed->ExpandedRows();
-  json ids = json::array();
-  for (const json& f : features)
-    ids.push_back(f.at("id"));
-  return json{{"index", index},
-              {"id", placed->GetId()},
-              {"ids", std::move(ids)},
-              {"features", std::move(features)},
-              {"regen", RegenSummaryOf(doc)},
-              {"digest", DigestJson(preDigest, doc)}};
+  FeatureAdded out;
+  out.index = index;
+  out.id = placed->GetId();
+  // TemplateFeature::ExpandedRows, strictly (get_state lists them the same).
+  const auto& rows =
+      out.features.emplace(ReadBackStrict<std::vector<StateExpandedRow>>(
+          placed->ExpandedRows(), "the expanded features"));
+  std::vector<uint64_t>& ids = out.ids.emplace();
+  for (const StateExpandedRow& f : rows)
+    ids.push_back(f.id);
+  SetRegen(out, doc, preDigest);
+  return out;
 }
 
 std::optional<json> HandleTemplateRpc(ui::AppState& state, const std::string& m,

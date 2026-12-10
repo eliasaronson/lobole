@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 #include "remote/RemoteModeling.h"
+#include "remote/AnswerReadBack.h"
 
 #include "core/features/ImportFeature.h"
 #include "remote/ElementQuery.h"
@@ -540,86 +541,14 @@ ImportPlacementRow PlacementOf(const importplace::Placement& p) {
 
 // interchange::RecognitionJson's answer, read into its struct. Strict: a
 // key the struct does not hold is drift from that builder, and throws.
-void RequireKeys(const json& j, std::initializer_list<const char*> keys,
-                 const char* where) {
-  for (const auto& [key, value] : j.items()) {
-    (void)value;
-    if (std::none_of(keys.begin(), keys.end(),
-                     [&](const char* k) { return key == k; }))
-      throw std::logic_error(std::string(where) + ": RecognitionJson wrote '" +
-                             key + "', which ImportRecognitionRow lacks");
-  }
-}
-std::array<double, 3> Xyz3(const json& a) {
-  return {a.at(0).get<double>(), a.at(1).get<double>(), a.at(2).get<double>()};
+ImportRecognitionRow RecognitionRowOf(const json& j) {
+  return ReadBackStrict<ImportRecognitionRow>(j, "recognition");
 }
 std::optional<ImportRecognitionRow> RecognitionOf(const ImportFeature& imp) {
   const json j = interchange::RecognitionJson(imp, true);
   if (j.is_null())
     return std::nullopt;
-  RequireKeys(j, {"representation", "min_sides", "bodies"}, "recognition");
-  ImportRecognitionRow out;
-  out.representation = j.at("representation").get<std::string>();
-  if (j.contains("min_sides"))
-    out.min_sides = j.at("min_sides").get<int>(); // checked: ours
-  if (!j.contains("bodies"))
-    return out;
-  std::vector<RecognizedBodyRow>& bodies = out.bodies.emplace();
-  const auto rounds = [](const json& list) {
-    std::vector<RecognizedRound> rows;
-    for (const json& c : list) {
-      RequireKeys(c,
-                  {"centre_mm", "sides", "sagitta_mm", "radius_mm",
-                   "major_radius_mm", "minor_radius_mm", "axis",
-                   "half_angle_deg"},
-                  "recognition round");
-      RecognizedRound& r = rows.emplace_back();
-      r.centre_mm = Xyz3(c.at("centre_mm"));
-      r.sides = c.at("sides").get<int>(); // checked: ours
-      r.sagitta_mm = c.at("sagitta_mm").get<double>();
-      for (const auto& [key, member] :
-           {std::pair{"radius_mm", &RecognizedRound::radius_mm},
-            std::pair{"major_radius_mm", &RecognizedRound::major_radius_mm},
-            std::pair{"minor_radius_mm", &RecognizedRound::minor_radius_mm},
-            std::pair{"half_angle_deg", &RecognizedRound::half_angle_deg}})
-        if (c.contains(key))
-          r.*member = c.at(key).get<double>();
-      if (c.contains("axis"))
-        r.axis = Xyz3(c.at("axis"));
-    }
-    return rows;
-  };
-  for (const json& b : j.at("bodies")) {
-    RequireKeys(b,
-                {"body", "summary", "triangles", "planes", "facets_left",
-                 "tolerance_mm", "demoted", "fell_back", "cylinders", "cones",
-                 "spheres", "tori", "polygonal"},
-                "recognition body");
-    RecognizedBodyRow& row = bodies.emplace_back();
-    row.body = b.at("body").get<std::string>();
-    row.summary = b.at("summary").get<std::string>();
-    row.triangles = b.at("triangles").get<size_t>();
-    row.planes = b.at("planes").get<size_t>();
-    row.facets_left = b.at("facets_left").get<size_t>();
-    row.tolerance_mm = b.at("tolerance_mm").get<double>();
-    if (b.contains("demoted"))
-      row.demoted = b.at("demoted").get<size_t>();
-    if (b.contains("fell_back"))
-      row.fell_back = b.at("fell_back").get<std::string>();
-    row.cylinders = rounds(b.at("cylinders"));
-    row.cones = rounds(b.at("cones"));
-    row.spheres = rounds(b.at("spheres"));
-    row.tori = rounds(b.at("tori"));
-    for (const json& q : b.at("polygonal")) {
-      RequireKeys(q, {"sides", "circumradius_mm", "centre_mm", "axis"},
-                  "recognition polygon");
-      const int sides = q.at("sides").get<int>(); // checked: ours
-      row.polygonal.push_back(
-          RecognizedPolygon{sides, q.at("circumradius_mm").get<double>(),
-                            Xyz3(q.at("centre_mm")), Xyz3(q.at("axis"))});
-    }
-  }
-  return out;
+  return RecognitionRowOf(j);
 }
 
 // A feature's report (ReportJson: a worm's, wheel's, cam profile's,
@@ -880,34 +809,6 @@ FeatureAdded AddPrimitive(ui::AppState& state, Document& doc, const json& fj) {
   return out;
 }
 
-// A template instance placed (AddTemplateFeature, RemoteTemplates.cpp): its
-// index, id and the features it expanded into, read from that answer; the
-// regen and digest are taken here, against the document before it, as
-// AddTemplateFeature takes them.
-FeatureAdded TemplateAddedOf(ui::AppState& state, Document& doc,
-                             const json& fj) {
-  const json preDigest = BodyDigestJson(doc);
-  const json placed = AddTemplateFeature(state, doc, fj);
-  for (const auto& [key, value] : placed.items()) {
-    (void)value;
-    if (key != "index" && key != "id" && key != "ids" && key != "features" &&
-        key != "regen" && key != "digest")
-      throw std::logic_error("AddTemplateFeature answered '" + key +
-                             "', which FeatureAdded lacks");
-  }
-  FeatureAdded out;
-  out.index = placed.at("index").get<size_t>();
-  out.id = placed.at("id").get<uint64_t>();
-  out.ids = placed.at("ids").get<std::vector<uint64_t>>();
-  std::vector<StateExpandedRow>& rows = out.features.emplace();
-  for (const json& f : placed.at("features"))
-    rows.push_back(StateExpandedRow{f.at("id").get<uint64_t>(),
-                                    f.at("type").get<std::string>(),
-                                    f.at("name").get<std::string>()});
-  SetRegen(out, doc, preDigest);
-  return out;
-}
-
 // modify_feature cannot turn anything into a stored primitive either.
 void RefusePrimitiveSpec(const json& fj) {
   if (!fj.is_object())
@@ -939,6 +840,10 @@ std::string FeatureCandidates(Document& doc, bool sketchesOnly) {
   return KnownList(known);
 }
 } // namespace
+
+json readback::ImportRecognition(const json& recognition) {
+  return Answer(RecognitionRowOf(recognition));
+}
 
 // Modeling / feature-tree RPCs (select_feature..list_variables) carved out of
 // RemoteServer::HandleSemantic. All act on the active part document.
@@ -2539,7 +2444,7 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
     // A template instance names a template of the project's library and
     // gives every value (docs/modeling/templates.md#rpcs).
     if (fj.is_object() && fj.value("type", std::string{}) == "Template")
-      return remote::Answer(TemplateAddedOf(state, *doc, fj));
+      return remote::Answer(AddTemplateFeature(state, *doc, fj));
     // A Derived's configuration may be NAMED ("pawn"); the feature stores
     // the id, which survives a rename. An unknown name is refused with the
     // ones the source has, never read as "whichever is active".

@@ -3158,87 +3158,8 @@ private:
 } // namespace
 
 namespace {
-// A struct read back from the JSON a builder outside this module makes
-// (ui::CheckSeat, and fit_bearing's other ring, which is CheckSeat's rows):
-// every member of the struct's type read, a required one missing or a key
-// the struct does not have REFUSED, so the struct answers exactly what the
-// builder wrote and a key added there cannot be dropped here unseen.
-template <class T>
-void ReadAnswer(const json& j, T& v, const std::string& where) {
-  using result::IsArray;
-  using result::IsNullable;
-  using result::IsResult;
-  using result::IsVector;
-  if constexpr (std::is_same_v<T, bool> || std::is_same_v<T, std::string>) {
-    v = j.get<T>();
-  } else if constexpr (std::is_integral_v<T>) {
-    if (!j.is_number_integer())
-      throw std::logic_error(where + ": " + j.dump() + " is not an integer");
-    v = j.get<T>();
-  } else if constexpr (std::is_floating_point_v<T>) {
-    v = j.get<T>();
-  } else if constexpr (IsNullable<T>::value) {
-    if (j.is_null()) {
-      v.reset();
-    } else {
-      typename T::value_type x{};
-      ReadAnswer(j, x, where);
-      v = std::move(x);
-    }
-  } else if constexpr (IsVector<T>::value) {
-    v.clear();
-    for (const json& e : j)
-      ReadAnswer(e, v.emplace_back(), where);
-  } else if constexpr (IsArray<T>::value) {
-    if (!j.is_array() || j.size() != v.size())
-      throw std::logic_error(where + ": " + j.dump() + " is not " +
-                             std::to_string(v.size()) + " values");
-    for (size_t k = 0; k < v.size(); ++k)
-      ReadAnswer(j.at(k), v[k], where);
-  } else if constexpr (IsResult<T>::value) {
-    if (!j.is_object())
-      throw std::logic_error(where + ": " + j.dump() + " is not an object");
-    std::set<std::string> known;
-    std::apply(
-        [&](const auto&... f) {
-          (
-              [&] {
-                auto& m = v.*(f.member);
-                using M = std::decay_t<decltype(m)>;
-                const std::string key(f.name);
-                known.insert(key);
-                if constexpr (result::IsOptional<M>::value) {
-                  if (j.contains(key)) {
-                    typename M::value_type x{};
-                    ReadAnswer(j.at(key), x, where + "." + key);
-                    m = std::move(x);
-                  } else {
-                    m.reset();
-                  }
-                } else {
-                  if (!j.contains(key))
-                    throw std::logic_error(where + ": no `" + key + "`");
-                  ReadAnswer(j.at(key), m, where + "." + key);
-                }
-              }(),
-              ...);
-        },
-        LoboleResultFields(&v));
-    for (auto it = j.begin(); it != j.end(); ++it)
-      if (!known.count(it.key()))
-        throw std::logic_error(where + ": `" + it.key() +
-                               "` is not a field of its struct");
-  } else {
-    static_assert(sizeof(T) == 0, "not a result type");
-  }
-}
-} // namespace
-
-namespace {
 remote::SeatCheck SeatCheckOf(const json& checkSeat) {
-  remote::SeatCheck out;
-  ReadAnswer(checkSeat, out, "check_seat");
-  return out;
+  return ReadBackStrict<remote::SeatCheck>(checkSeat, "check_seat");
 }
 } // namespace
 
@@ -3247,9 +3168,8 @@ json readback::SeatCheck(const json& checkSeat) {
 }
 
 json readback::BearingOtherRing(const json& otherRing) {
-  remote::BearingOtherRing out;
-  ReadAnswer(otherRing, out, "fit_bearing other_ring");
-  return Answer(out);
+  return Answer(ReadBackStrict<remote::BearingOtherRing>(
+      otherRing, "fit_bearing other_ring"));
 }
 
 std::unique_ptr<Parking> ParkAssemblyRequest(ui::AppState& state,
@@ -3931,7 +3851,9 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
     out.summary = fit.summary;
     out.occurrence = fit.occurrence;
     out.mate = fit.mate;
-    ReadAnswer(fit.otherRing, out.other_ring, "fit_bearing other_ring");
+    if (!fit.otherRing.is_null())
+      out.other_ring = ReadBackStrict<remote::BearingOtherRing>(
+          fit.otherRing, "fit_bearing other_ring");
     out.other_mate = fit.otherMate;
     return remote::Answer(out);
   }

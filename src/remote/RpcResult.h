@@ -9,6 +9,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <set>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -297,6 +299,176 @@ template <class T> nlohmann::json Answer(const T& row) {
   nlohmann::json j;
   result::ToJson(j, row);
   return j;
+}
+
+// --- reading an answer back --------------------------------------------------
+//
+// A struct filled from JSON something else built: a JSON builder in ui/ or
+// core/ with other callers, or an answer kept as JSON (contact_status'
+// stored report). The one decoder, so every read-back means the same thing
+// (docs/scripting/rpc.md#an-answer-is-a-struct):
+//
+//   ReadBackStrict<T>(j, where)  every key of `j` a member, every required
+//                                member present, every value of its
+//                                member's JSON type, and the struct, written
+//                                again, equal to `j`. Anything else throws
+//                                std::logic_error naming `where` and the
+//                                path: drift from our own code fails loudly
+//                                rather than going missing from the wire, so
+//                                each caller is driven over every branch of
+//                                its source by tests/test_answer_readback.cpp.
+//   ReadBackPartial(j, v)        the members `j` has, into `v`; a key `v`
+//                                has no member for is left alone (the typed
+//                                part of an open row, whose other keys go in
+//                                `more`). A value of the wrong type throws.
+//
+// A variant member takes the first alternative that reads strictly.
+namespace result {
+
+enum class ReadMode { Strict, Partial };
+
+[[noreturn]] inline void ReadBackFail(const std::string& where,
+                                      const std::string& why) {
+  throw std::logic_error(where + ": " + why);
+}
+
+template <class T>
+void ReadBackInto(const nlohmann::json& j, T& v, ReadMode mode,
+                  const std::string& where) {
+  const auto need = [&](bool ok, const char* what) {
+    if (!ok)
+      ReadBackFail(where, j.dump() + " is not " + what);
+  };
+  if constexpr (std::is_same_v<T, bool>) {
+    need(j.is_boolean(), "a bool");
+    v = j.get<bool>();
+  } else if constexpr (std::is_integral_v<T>) {
+    need(j.is_number_integer(), "an integer");
+    if constexpr (std::is_unsigned_v<T>)
+      need(j.is_number_unsigned() || j.get<int64_t>() >= 0,
+           "a non-negative integer");
+    v = j.get<T>();
+  } else if constexpr (std::is_floating_point_v<T>) {
+    need(j.is_number(), "a number");
+    v = j.get<T>();
+  } else if constexpr (std::is_same_v<T, std::string>) {
+    need(j.is_string(), "a string");
+    v = j.get<std::string>();
+  } else if constexpr (std::is_same_v<T, FreeObject>) {
+    need(j.is_object(), "an object");
+    v.value = j;
+  } else if constexpr (std::is_same_v<T, AnyValue>) {
+    v.value = j;
+  } else if constexpr (IsNullable<T>::value) {
+    if (j.is_null()) {
+      v.reset();
+    } else {
+      typename T::value_type x{};
+      ReadBackInto(j, x, mode, where);
+      v = std::move(x);
+    }
+  } else if constexpr (IsVector<T>::value) {
+    need(j.is_array(), "an array");
+    v.clear();
+    for (size_t k = 0; k < j.size(); ++k)
+      ReadBackInto(j[k], v.emplace_back(), mode,
+                   where + "[" + std::to_string(k) + "]");
+  } else if constexpr (IsArray<T>::value) {
+    need(j.is_array() && j.size() == v.size(),
+         (std::to_string(v.size()) + " values").c_str());
+    for (size_t k = 0; k < v.size(); ++k)
+      ReadBackInto(j[k], v[k], mode, where + "[" + std::to_string(k) + "]");
+  } else if constexpr (IsVariant<T>::value) {
+    bool read = false;
+    std::string tried;
+    [&]<class... A>(std::type_identity<std::variant<A...>>) {
+      (
+          [&] {
+            if (read)
+              return;
+            try {
+              A x{};
+              ReadBackInto(j, x, ReadMode::Strict, where);
+              v = std::move(x);
+              read = true;
+            } catch (const std::logic_error& e) {
+              tried += std::string(tried.empty() ? "" : "; ") + e.what();
+            }
+          }(),
+          ...);
+    }(std::type_identity<T>{});
+    if (!read)
+      ReadBackFail(where, "no alternative of " + TypeText<T>() + " reads it (" +
+                              tried + ")");
+  } else if constexpr (IsResult<T>::value) {
+    need(j.is_object(), "an object");
+    std::set<std::string> known;
+    std::apply(
+        [&](const auto&... f) {
+          (
+              [&] {
+                auto& m = v.*(f.member);
+                using M = std::decay_t<decltype(m)>;
+                const std::string key(f.name);
+                known.insert(key);
+                const std::string at = where + "." + key;
+                if constexpr (IsOptional<M>::value) {
+                  if (j.contains(key)) {
+                    typename M::value_type x{};
+                    ReadBackInto(j.at(key), x, mode, at);
+                    m = std::move(x);
+                  } else if (mode == ReadMode::Strict) {
+                    m.reset();
+                  }
+                } else if (j.contains(key)) {
+                  ReadBackInto(j.at(key), m, mode, at);
+                } else if (mode == ReadMode::Strict) {
+                  ReadBackFail(where, "no `" + key + "`, which is required");
+                }
+              }(),
+              ...);
+        },
+        LoboleResultFields(&v));
+    if (mode == ReadMode::Strict) {
+      if constexpr (IsOpen<T>()) {
+        v.more.value = nlohmann::json::object();
+        for (auto it = j.begin(); it != j.end(); ++it)
+          if (!known.count(it.key()))
+            v.more.value[it.key()] = it.value();
+      } else {
+        for (auto it = j.begin(); it != j.end(); ++it)
+          if (!known.count(it.key()))
+            ReadBackFail(where, "`" + it.key() +
+                                    "` is not a field of its struct: add "
+                                    "the member");
+      }
+    }
+  } else {
+    static_assert(sizeof(T) == 0,
+                  "not a result type: see the table in remote/RpcResult.h");
+  }
+}
+
+} // namespace result
+
+template <class T>
+T ReadBackStrict(const nlohmann::json& j, const std::string& where) {
+  static_assert(result::IsResult<T>::value || result::IsVector<T>::value,
+                "ReadBackStrict reads a struct declared with LOBOLE_RESULT");
+  T v{};
+  result::ReadBackInto(j, v, result::ReadMode::Strict, where);
+  const nlohmann::json back = result::Encode(v);
+  if (back != j)
+    result::ReadBackFail(where, "the struct does not write back what was read "
+                                "(" +
+                                    j.dump() + " became " + back.dump() + ")");
+  return v;
+}
+
+template <class T> void ReadBackPartial(const nlohmann::json& j, T& v) {
+  static_assert(result::IsResult<T>::value,
+                "ReadBackPartial reads a struct declared with LOBOLE_RESULT");
+  result::ReadBackInto(j, v, result::ReadMode::Partial, "answer");
 }
 
 // A glm-free point for a result: `std::array<double, 3>`.

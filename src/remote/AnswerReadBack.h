@@ -5,6 +5,8 @@
 
 #include <nlohmann/json.hpp>
 
+#include <string>
+
 namespace ui {
 struct AppState;
 }
@@ -17,7 +19,8 @@ struct AppState;
 // (docs/scripting/rpc.md#an-answer-is-a-struct), so every path that can
 // throw is driven by a test: tests/test_answer_readback.cpp runs each of
 // these over every branch of its source, iterating the source's own table
-// where there is one. Each is what its handler answers, as JSON.
+// where there is one. Each is what its handler answers, as JSON, and each
+// reads with remote::ReadBackStrict (RpcResult.h).
 namespace remote::readback {
 
 // check_seat: ui::CheckSeat's report into SeatCheck, strictly -- a key the
@@ -41,6 +44,19 @@ nlohmann::json StateRevision(const nlohmann::json& revision);
 // material with no member throws (RemoteTube.cpp, RemoteSheetMetal.cpp).
 nlohmann::json TubeStock();
 nlohmann::json SheetStock();
+
+// query_catalog's and preview_catalog's records: catalog::Normalize's
+// record into CatalogRecord (RemoteCatalog.cpp).
+nlohmann::json CatalogRecord(const nlohmann::json& record);
+
+// export_print_job: ui::BuildPrintJob's summary, with the path, into
+// PrintJobExport (RemotePrint.cpp).
+nlohmann::json PrintJobSummary(const nlohmann::json& summary,
+                               const std::string& path);
+
+// add_feature's and import_step's `recognition`: interchange::RecognitionJson
+// with its lists, into ImportRecognitionRow (RemoteModeling.cpp).
+nlohmann::json ImportRecognition(const nlohmann::json& recognition);
 
 // check_attachment's mates and holds counted by kind into one member per
 // kind (a kind with none throws) go through remote::AttachmentJson

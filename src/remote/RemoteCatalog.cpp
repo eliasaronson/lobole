@@ -3,6 +3,7 @@
 
 #include "remote/RemoteCatalog.h"
 #include "core/catalog/Catalog.h"
+#include "remote/AnswerReadBack.h"
 #include "remote/results/CatalogResults.h"
 #include "ui/AppState.h"
 #include "ui/CatalogActions.h"
@@ -83,39 +84,7 @@ CatalogSummary SummaryOf(const catalog::Json& e) {
 // so one this does not know is drift in our own code, said loudly rather
 // than dropped.
 CatalogRecord RecordOf(const catalog::Json& r) {
-  CatalogRecord out;
-  for (const auto& [key, v] : r.items()) {
-    if (key == "designation")
-      out.designation = v.get<std::string>();
-    else if (key == "bore_diameter")
-      out.bore_diameter = v.get<double>();
-    else if (key == "outer_diameter")
-      out.outer_diameter = v.get<double>();
-    else if (key == "width")
-      out.width = v.get<double>();
-    else if (key == "shaft_min")
-      out.shaft_min = v.get<double>();
-    else if (key == "shaft_max")
-      out.shaft_max = v.get<double>();
-    else if (key == "housing_min")
-      out.housing_min = v.get<double>();
-    else if (key == "housing_max")
-      out.housing_max = v.get<double>();
-    else if (key == "shoulder_min")
-      out.shoulder_min = v.get<double>();
-    else if (key == "shoulder_max")
-      out.shoulder_max = v.get<double>();
-    else if (key == "fillet_radius_max")
-      out.fillet_radius_max = v.get<double>();
-    else if (key == "step_reference")
-      out.step_reference = v.get<std::string>();
-    else if (key == "unsupported_fields")
-      out.unsupported_fields = v.get<std::vector<std::string>>();
-    else
-      throw std::logic_error("catalog record key '" + key +
-                             "' has no field in CatalogRecord");
-  }
-  return out;
+  return ReadBackStrict<CatalogRecord>(r, "catalog record");
 }
 // catalog::SeatRequirements, as its struct.
 CatalogRequirements RequirementsOf(const catalog::Json& j) {
@@ -141,6 +110,9 @@ CatalogRequirements RequirementsOf(const catalog::Json& j) {
   return out;
 }
 } // namespace
+nlohmann::json readback::CatalogRecord(const nlohmann::json& record) {
+  return Answer(RecordOf(record));
+}
 std::span<const MethodDoc> CatalogMethodDocs() { return docs; }
 std::optional<nlohmann::json> HandleCatalogRpc(ui::AppState& state,
                                                const std::string& m,

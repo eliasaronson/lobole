@@ -1243,82 +1243,6 @@ static void CheckExpectedRevision(ui::AppState& state, const std::string& m,
 
 namespace remote {
 namespace {
-// A struct read back from JSON a core function built: every field of its
-// type, recursively. `lenient` skips a required key the JSON lacks (the
-// common part of an open row, filled further by the caller).
-template <class T> void ReadBack(const json& j, T& v, bool lenient = false) {
-  using result::IsArray;
-  using result::IsNullable;
-  using result::IsResult;
-  using result::IsVector;
-  if constexpr (std::is_same_v<T, bool> || std::is_arithmetic_v<T> ||
-                std::is_same_v<T, std::string>) {
-    v = j.get<T>();
-  } else if constexpr (std::is_same_v<T, FreeObject> ||
-                       std::is_same_v<T, AnyValue>) {
-    v.value = j;
-  } else if constexpr (IsNullable<T>::value) {
-    if (j.is_null()) {
-      v.reset();
-    } else {
-      typename T::value_type x{};
-      ReadBack(j, x);
-      v = std::move(x);
-    }
-  } else if constexpr (IsVector<T>::value) {
-    v.clear();
-    for (const json& e : j)
-      ReadBack(e, v.emplace_back());
-  } else if constexpr (IsArray<T>::value) {
-    for (size_t k = 0; k < v.size(); ++k)
-      ReadBack(j.at(k), v[k]);
-  } else if constexpr (IsResult<T>::value) {
-    std::apply(
-        [&](const auto&... f) {
-          (
-              [&] {
-                auto& m = v.*(f.member);
-                using M = std::decay_t<decltype(m)>;
-                const std::string key(f.name);
-                if constexpr (result::IsOptional<M>::value) {
-                  if (j.contains(key)) {
-                    typename M::value_type x{};
-                    ReadBack(j.at(key), x);
-                    m = std::move(x);
-                  } else {
-                    m.reset();
-                  }
-                } else if (!lenient || j.contains(key)) {
-                  ReadBack(j.at(key), m);
-                }
-              }(),
-              ...);
-        },
-        LoboleResultFields(&v));
-  } else {
-    static_assert(sizeof(T) == 0, "not a result type");
-  }
-}
-
-// ReadBack, then refused unless the struct says exactly what the JSON did:
-// a key the core function writes that the struct has no member for fails
-// the call that answers it rather than going missing from the wire.
-template <class T> T ReadBackExact(const json& j, const char* what) {
-  T v{};
-  ReadBack(j, v);
-  const json back = Answer(v);
-  if (back != j) {
-    std::string extra;
-    for (auto it = j.begin(); it != j.end(); ++it)
-      if (!back.contains(it.key()) || back.at(it.key()) != it.value())
-        extra += (extra.empty() ? "" : ", ") + it.key();
-    throw std::logic_error(std::string(what) +
-                           ": the answer's struct does not carry what the "
-                           "core wrote (" +
-                           extra + "): add the member");
-  }
-  return v;
-}
 
 // An exception nothing can catch: thrown from a noexcept function, so the
 // runtime goes straight to std::terminate.
@@ -1462,7 +1386,7 @@ SetSettingsAnswer ApplySettingsRequest(ui::AppState& state, const json& rawIn) {
   if (!retry.empty())
     state.gpuRetry = retry; // the next frame boundary acts on it
   SetSettingsAnswer out;
-  static_cast<SettingsValues&>(out) = ReadBackExact<SettingsValues>(
+  static_cast<SettingsValues&>(out) = ReadBackStrict<SettingsValues>(
       settings::ToJson(state.settings), "set_settings");
   return out;
 }
@@ -1554,7 +1478,7 @@ StateFeature StateFeatureOf(ui::AppState& state, Document& doc, size_t i) {
   const Feature& feature = *doc.GetFeature(i);
   StateFeature f;
   f.more.value = DocumentIO::FeatureToJson(feature);
-  ReadBack(f.more.value, f, /*lenient=*/true);
+  ReadBackPartial(f.more.value, f);
   f.index = i;
   // Regeneration errors, so remote callers see WHY a feature contributed
   // nothing instead of silently reading stale bodies.
@@ -1610,7 +1534,8 @@ StateFeature StateFeatureOf(ui::AppState& state, Document& doc, size_t i) {
     Nullable<bool> changed;
     changed = ui::TemplateChanged(state, *tf);
     f.template_changed = changed;
-    ReadBack(tf->ExpandedRows(), f.expanded.emplace());
+    f.expanded = ReadBackStrict<std::vector<StateExpandedRow>>(
+        tf->ExpandedRows(), "get_state expanded");
   }
   // A hole pattern's holes and joint frame, in the part
   // (docs/modeling/holes-and-threads.md#hole-patterns): what a copy, a mate
@@ -1646,7 +1571,7 @@ StateFeature StateFeatureOf(ui::AppState& state, Document& doc, size_t i) {
   if (auto* imp = dynamic_cast<const ImportFeature*>(&feature))
     if (json rec = interchange::RecognitionJson(*imp, false); !rec.is_null())
       f.recognition =
-          ReadBackExact<StateRecognition>(rec, "get_state recognition");
+          ReadBackStrict<StateRecognition>(rec, "get_state recognition");
   return f;
 }
 
@@ -1655,8 +1580,8 @@ Nullable<StateRevision> StateRevisionOf(const ui::AppState& state,
                                         const Document* doc) {
   Nullable<StateRevision> out;
   if (const uint64_t id = PartSlotIdOf(state, doc))
-    out = ReadBackExact<StateRevision>(PartRevision(*doc, id),
-                                       "get_state revision");
+    out = ReadBackStrict<StateRevision>(PartRevision(*doc, id),
+                                        "get_state revision");
   return out;
 }
 
@@ -1740,7 +1665,7 @@ void StepOf(const ui::AppState& state, StepAnswer& out, const json& before) {
   out.feature_count = doc->FeatureCount();
   if (const uint64_t id = PartSlotIdOf(state, doc))
     out.revision =
-        ReadBackExact<StateRevision>(PartRevision(*doc, id), "undo revision");
+        ReadBackStrict<StateRevision>(PartRevision(*doc, id), "undo revision");
 }
 
 // The whole settings struct, read back from settings::ToJson, so the
@@ -1750,7 +1675,7 @@ GetSettingsAnswer SettingsAnswerOf(const ui::AppState& state) {
   json j = settings::ToJson(state.settings);
   j["path"] = settings::ConfigPath();
   j["devices"] = state.gpuDevices; // what gpu_device may be set to
-  return ReadBackExact<GetSettingsAnswer>(j, "get_settings");
+  return ReadBackStrict<GetSettingsAnswer>(j, "get_settings");
 }
 
 } // namespace
@@ -1833,12 +1758,12 @@ void RefuseReportedKeys(const json& spec) {
           "(docs/scripting/rpc.md#a-row-sent-back)");
 }
 json readback::StateRecognition(const json& recognition) {
-  return Answer(ReadBackExact<remote::StateRecognition>(
+  return Answer(ReadBackStrict<remote::StateRecognition>(
       recognition, "get_state recognition"));
 }
 json readback::StateRevision(const json& revision) {
   return Answer(
-      ReadBackExact<remote::StateRevision>(revision, "get_state revision"));
+      ReadBackStrict<remote::StateRevision>(revision, "get_state revision"));
 }
 
 } // namespace remote
