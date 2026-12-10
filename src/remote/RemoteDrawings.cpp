@@ -28,6 +28,7 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <variant>
 #include <vector>
 
 using nlohmann::json;
@@ -39,11 +40,16 @@ namespace remote {
 // describe: one row per `m ==` branch below — extend together.
 static constexpr MethodDoc DrawingMethods[] = {
     {"create_drawing",
-     "Add a drawing document (sheet size, title block) to the project.",
-     "name?:string, sheet?:object", remote::NotInBatch},
+     "Add a drawing document (sheet size, title block) to the project. "
+     "Answers {index, name, id, size}: `size` the paper's name (\"A3\"), "
+     "not a measure in mm.",
+     "name?:string, sheet?:object", remote::NotInBatch,
+     remote::Returns<DrawingCreated>()},
     {"set_drawing_sheet",
-     "Edit the active drawing's sheet {size?, landscape?, title_block?}.",
-     "landscape, size, title_block"},
+     "Edit the active drawing's sheet {size?, landscape?, title_block?}. "
+     "Answers the paper: `size` its name, `extent` [width, height] in mm.",
+     "landscape, size, title_block", remote::NoFlags,
+     remote::Returns<DrawingSheetSet>()},
     {"list_drawings", "List drawing documents.", "", remote::NoFlags,
      remote::Returns<DrawingListAnswer>()},
     {"set_drawing_view",
@@ -96,7 +102,8 @@ static constexpr MethodDoc DrawingMethods[] = {
      "on a windowed instance, the call waiting for it (see update_drawing).",
      "base_view, configuration, detail, exploded_view, hidden, id, name, "
      "position, quality, rotation_deg, scale, section, show_hidden, "
-     "position_expr, rotation_deg_expr, scale_expr"},
+     "position_expr, rotation_deg_expr, scale_expr",
+     remote::NoFlags, remote::Returns<DrawingViewSet>()},
     {"check_drawing",
      "Validate sheet layout: views vs border/title block, overlaps, dim "
      "placement, dangling/stale {update?}. {drawing?} (name or id) checks "
@@ -160,11 +167,12 @@ static constexpr MethodDoc DrawingMethods[] = {
      "it was.",
      "base_view, configuration, detail, drawing, dry_run, exploded_view, "
      "hidden, name, orientation, position, quality, rotation_deg, scale, "
-     "section, source, position_expr, rotation_deg_expr, scale_expr"},
+     "section, source, position_expr, rotation_deg_expr, scale_expr",
+     remote::NoFlags, remote::Returns<DrawingViewAdded>()},
     {"remove_drawing_view",
      "Remove a view by id (and its dimensions and saved projection). Nothing "
      "projects; it waits for a projection in flight to land first.",
-     "id"},
+     "id", remote::NoFlags, remote::Returns<ProjectEdit>()},
     {"list_drawing_views",
      "List views with placement and scale, each with what its projection "
      "COST: `cost.by_occurrence` names the occupants that carried it, "
@@ -196,7 +204,8 @@ static constexpr MethodDoc DrawingMethods[] = {
      " `async: true` answers at once with the views as they are (each "
      "projecting one marked `projecting`) and `job_id`, for a client that "
      "would rather poll background_jobs.",
-     "async, budget_s, drawing"},
+     "async, budget_s, drawing", remote::NoFlags,
+     remote::Returns<DrawingUpdated>()},
     {"list_drawing_geometry",
      "Projected 2D curves of a view (for picking/dimensioning): `center`, "
      "`radius`, `p1`/`p2` in the view plane, mm at model scale.",
@@ -220,8 +229,10 @@ static constexpr MethodDoc DrawingMethods[] = {
      "(docs/drawings/README.md#dry-runs) plus `issues`, the rows check_drawing "
      "would gain because of it, and adds nothing: no undo step, the sheet as "
      "it was.",
-     "dry_run, kind, offset, refs, view"},
-    {"remove_drawing_dim", "Remove a dimension by id.", "id"},
+     "dry_run, kind, offset, refs, view", remote::NoFlags,
+     remote::Returns<DrawingDimAdded>()},
+    {"remove_drawing_dim", "Remove a dimension by id.", "id", remote::NoFlags,
+     remote::Returns<ProjectEdit>()},
     {"list_drawing_dims", "List dimensions with values.", "", remote::NoFlags,
      remote::Returns<DrawingDimsAnswer>()},
     {"add_harness_view",
@@ -255,7 +266,7 @@ static constexpr MethodDoc DrawingMethods[] = {
      "without holding the frame: it projects on a `drawing` job "
      "(background_jobs) and the answer comes when the views land; "
      "cancel_background_job {kind: \"drawing\"} refuses it.",
-     "path:string", remote::NotInBatch},
+     "path:string", remote::NotInBatch, remote::Returns<DrawingExported>()},
     {"add_drawing_note",
      "Add a text note ({{expression}} resolves project variables, or "
      "source-part variables with view) {text, position: [x,y] sheet mm, view?, "
@@ -295,7 +306,8 @@ static constexpr MethodDoc DrawingMethods[] = {
      "(docs/drawings/README.md#dry-runs) plus `issues`, the rows check_drawing "
      "would gain because of it, and adds nothing: no undo step, the sheet as "
      "it was.",
-     "dim, dry_run, fcf, position, ref, style, table, text, view"},
+     "dim, dry_run, fcf, position, ref, style, table, text, view",
+     remote::NoFlags, remote::Returns<DrawingNoteAdded>()},
     {"layout_balloons",
      "Balloon every row of the sheet's parts list round the given views "
      "{views: [ids]} (docs/drawings/README.md#balloon-layout): each row on "
@@ -340,7 +352,7 @@ static constexpr MethodDoc DrawingMethods[] = {
     {"remove_drawing_note",
      "Remove a note by id. A datum a feature control frame names is refused, "
      "naming the frame: remove or change the frame first.",
-     "id"},
+     "id", remote::NoFlags, remote::Returns<ProjectEdit>()},
     {"list_drawing_notes", "List notes with leader state and table kind.", "",
      remote::NoFlags, remote::Returns<DrawingNotesAnswer>()},
 };
@@ -1133,12 +1145,14 @@ struct SyncProjection {
 };
 
 // update_drawing's answer, from the views as they are now.
-json UpdateDrawingAnswer(ui::AppState& state) {
-  json views = json::array();
+DrawingUpdated UpdateDrawingAnswer(ui::AppState& state) {
+  DrawingUpdated out;
   for (const DrawingView& view : state.drawing->GetViews()) {
-    json vj = {{"id", view.id}, {"name", view.name}};
+    DrawingViewUpdate& vj = out.views.emplace_back();
+    vj.id = view.id;
+    vj.name = view.name;
     if (ui::DrawingViewProjecting(state, view.id))
-      vj["projecting"] = true;
+      vj.projecting = true;
     const auto it = state.drawingRenders.find(view.id);
     if (it != state.drawingRenders.end()) {
       int vis = 0, hid = 0, outline = 0;
@@ -1153,21 +1167,19 @@ json UpdateDrawingAnswer(ui::AppState& state) {
         if (c.kind == drawing::CurveKind::Outline)
           ++outline;
       }
-      vj["curves"] = it->second.curves.size();
-      vj["visible"] = vis;
-      vj["hidden"] = hid;
-      vj["silhouettes"] = outline;
-      vj["bend_lines"] = bends;
-      vj["has_geometry"] = it->second.hasGeometry;
+      vj.curves = it->second.curves.size();
+      vj.visible = vis;
+      vj.hidden = hid;
+      vj.silhouettes = outline;
+      vj.bend_lines = bends;
+      vj.has_geometry = it->second.hasGeometry;
       if (!it->second.error.empty())
-        vj["error"] = it->second.error;
+        vj.error = it->second.error;
     }
-    views.push_back(vj);
   }
-  json out{{"views", views}};
   if (const ui::BackgroundJob* job = ui::FindBackgroundJob(state, "drawing")) {
-    out["job"] = "drawing";
-    out["job_id"] = job->id;
+    out.job = "drawing";
+    out.job_id = job->id;
   }
   return out;
 }
@@ -1214,14 +1226,13 @@ DrawingCheckAnswer CheckDrawingAnswer(ui::AppState& state) {
 // export_drawing's answer: the file written (`update` brings the views up to
 // date first, waiting), and the layout report, so a script cannot miss a
 // broken sheet.
-json ExportDrawingAnswer(ui::AppState& state, const std::string& path,
-                         bool update) {
+DrawingExported ExportDrawingAnswer(ui::AppState& state,
+                                    const std::string& path, bool update) {
   std::string err;
   if (!ui::ExportActiveDrawing(state, path, &err, update))
     throw std::runtime_error(err);
-  return json{{"path", path},
-              {"views", state.drawing->ViewCount()},
-              {"issues", DrawingIssuesJson(state)}};
+  return DrawingExported{path, state.drawing->ViewCount(),
+                         DrawingIssuesOf(state)};
 }
 
 // A request waiting on the drawing's projection
@@ -1270,13 +1281,13 @@ public:
     if (m_method == "update_drawing") {
       (void)p.contains("budget_s");
       (void)p.contains("async");
-      answer = UpdateDrawingAnswer(state);
+      answer = Answer(UpdateDrawingAnswer(state));
     } else if (m_method == "check_drawing") {
       (void)p.contains("update");
       answer = Answer(CheckDrawingAnswer(state));
     } else {
-      answer = ExportDrawingAnswer(state, p.at("path").get<std::string>(),
-                                   /*update=*/false);
+      answer = Answer(ExportDrawingAnswer(
+          state, p.at("path").get<std::string>(), /*update=*/false));
     }
     return Next::Answer;
   }
@@ -1394,8 +1405,31 @@ bool g_inDryRun = false;
 // history, and the renders of what the call added. The answer is the call's
 // own, less the id it would have taken, plus `issues`: the rows
 // check_drawing (on the renders as they are) gains because of it.
-json DryRunDrawingAdd(ui::AppState& state, const std::string& m,
-                      const RpcParams& p) {
+// Where a note attached to a dimension stands when no position is given.
+const json kSheetOrigin = json::array({0.0, 0.0});
+
+// set_drawing_sheet's edit, in ApplySheetJson's shape.
+json SheetEditOf(const RpcParams& p) {
+  json sj = json::object();
+  for (const char* key : {"size", "landscape", "title_block"})
+    if (p.contains(key))
+      sj[key] = p.at(key);
+  return sj;
+}
+
+// The answer the call made for real gave, kept by the branch for the dry
+// run to return.
+std::variant<std::monostate, DrawingViewAdded, DrawingNoteAdded,
+             DrawingDimAdded>
+    g_dryRunAnswer;
+template <class T> void KeepForDryRun(const T& answer) {
+  if (g_inDryRun)
+    g_dryRunAnswer = answer;
+}
+
+template <class T>
+T DryRunDrawingAdd(ui::AppState& state, const std::string& m,
+                   const RpcParams& p) {
   if (p.contains("drawing"))
     SelectDrawing(state, p);
   if (!state.drawing)
@@ -1424,16 +1458,19 @@ json DryRunDrawingAdd(ui::AppState& state, const std::string& m,
     if (dropped)
       ui::ReassembleDrawingViews(state);
   };
-  json out;
-  json issuesAfter;
+  T out;
+  std::vector<DrawingIssueRow> issuesAfter;
   g_inDryRun = true;
+  g_dryRunAnswer = std::monostate{};
   try {
-    out = *HandleDrawingRpc(state, m, p);
+    (void)HandleDrawingRpc(state, m, p);
+    out = std::get<T>(g_dryRunAnswer);
     // A view the call adds unprojected is projected here, so what it would
     // overlap is known; the renders go with the restore.
-    if (m == "add_drawing_view" && out.value("needs_update", false))
-      ui::UpdateDrawingRendersNow(state);
-    issuesAfter = DrawingIssuesJson(state);
+    if constexpr (std::is_same_v<T, DrawingViewAdded>)
+      if (out.needs_update)
+        ui::UpdateDrawingRendersNow(state);
+    issuesAfter = DrawingIssuesOf(state);
   } catch (...) {
     g_inDryRun = false;
     restore();
@@ -1441,14 +1478,15 @@ json DryRunDrawingAdd(ui::AppState& state, const std::string& m,
   }
   g_inDryRun = false;
   restore();
-  json issues = json::array();
-  for (const json& issue : issuesAfter)
-    if (std::find(issuesBefore.begin(), issuesBefore.end(), issue) ==
+  std::vector<DrawingIssueRow>& issues = out.issues.emplace();
+  for (const DrawingIssueRow& issue : issuesAfter) {
+    const json row = Answer(issue);
+    if (std::find(issuesBefore.begin(), issuesBefore.end(), row) ==
         issuesBefore.end())
       issues.push_back(issue);
-  out.erase("id");
-  out["dry_run"] = true;
-  out["issues"] = std::move(issues);
+  }
+  out.id.reset();
+  out.dry_run = true;
   return out;
 }
 
@@ -1483,10 +1521,12 @@ std::optional<json> HandleDrawingRpc(ui::AppState& state, const std::string& m,
       ApplySheetJson(state.drawing->GetSheet(), p.at("sheet"));
       state.drawing->BumpVersion();
     }
-    return json{{"index", idx},
-                {"name", name},
-                {"id", state.parts[idx].id},
-                {"size", SheetSizeToString(state.drawing->GetSheet().size)}};
+    DrawingCreated out;
+    out.index = idx;
+    out.name = name;
+    out.id = state.parts[idx].id;
+    out.size = SheetSizeToString(state.drawing->GetSheet().size);
+    return remote::Answer(out);
   }
   if (m == "set_drawing_sheet") {
     // Edit the active drawing's sheet after creation (was GUI-only). params:
@@ -1500,20 +1540,16 @@ std::optional<json> HandleDrawingRpc(ui::AppState& state, const std::string& m,
           "title_block is an object of strings: {project?, document?, "
           "author?, date?, notes?}");
     ui::SnapshotDrawing(state);
-    json sj = json::object();
-    if (p.contains("size"))
-      sj["size"] = p.at("size");
-    if (p.contains("landscape"))
-      sj["landscape"] = p.at("landscape");
-    if (p.contains("title_block"))
-      sj["title_block"] = p.at("title_block");
-    ApplySheetJson(state.drawing->GetSheet(), sj);
+    // rpc-params: size, landscape, title_block
+    ApplySheetJson(state.drawing->GetSheet(), SheetEditOf(p));
     state.drawing->BumpVersion();
     state.sheetView.scale = 0.0; // refit the 2D camera to the new paper
     const SheetChrome chrome = ChromeOf(state.drawing->GetSheet());
-    return json{{"size", SheetSizeToString(state.drawing->GetSheet().size)},
-                {"landscape", state.drawing->GetSheet().landscape},
-                {"extent", {chrome.extent.x, chrome.extent.y}}};
+    DrawingSheetSet out;
+    out.size = SheetSizeToString(state.drawing->GetSheet().size);
+    out.landscape = state.drawing->GetSheet().landscape;
+    out.extent = {chrome.extent.x, chrome.extent.y};
+    return remote::Answer(out);
   }
   if (m == "list_drawings") {
     ui::EnsureParts(state);
@@ -1535,8 +1571,11 @@ std::optional<json> HandleDrawingRpc(ui::AppState& state, const std::string& m,
     return remote::Answer(out);
   }
   if (m == "add_drawing_view") {
-    if (p.value("dry_run", false) && !g_inDryRun)
-      return DryRunDrawingAdd(state, m, p);
+    if (p.value("dry_run", false) && !g_inDryRun) {
+      const DrawingViewAdded dry =
+          DryRunDrawingAdd<DrawingViewAdded>(state, m, p);
+      return remote::Answer(dry);
+    }
     // `drawing` (name or id) switches to that drawing tab first — the doc
     // has always described it, and the handler used to refuse the key.
     // rpc-params: scale_expr, position_expr, rotation_deg_expr
@@ -1578,11 +1617,13 @@ std::optional<json> HandleDrawingRpc(ui::AppState& state, const std::string& m,
       v.name = p.value("name", "detail " + v.detail.label);
       BindView(ex, v);
       ui::SnapshotDrawing(state);
-      const uint64_t id = state.drawing->AddView(v);
-      return json{{"id", id},
-                  {"source_id", v.sourceDocId},
-                  {"label", v.detail.label},
-                  {"needs_update", true}};
+      DrawingViewAdded out;
+      out.id = state.drawing->AddView(v);
+      out.source_id = v.sourceDocId;
+      out.label = v.detail.label;
+      out.needs_update = true;
+      KeepForDryRun(out);
+      return remote::Answer(out);
     }
     bool autoPlace = false;
     DrawingView v = AddViewFromParams(state, p, autoPlace);
@@ -1598,36 +1639,40 @@ std::optional<json> HandleDrawingRpc(ui::AppState& state, const std::string& m,
       // took seconds names the occurrence that carried it (W3's "an assembly
       // view is 66-86 s and looked like a hang" was only half the problem:
       // the other half is not knowing which part to leave out).
-      json resp{{"id", id},
-                {"source_id", sourceId},
-                {"needs_update", false},
-                {"auto_placed", true}};
+      DrawingViewAdded resp;
+      resp.id = id;
+      resp.source_id = sourceId;
+      resp.needs_update = false;
+      resp.auto_placed = true;
       if (const DrawingView* placed = state.drawing->FindView(id)) {
-        resp["scale"] = placed->scale;
-        resp["position"] = {placed->position.x, placed->position.y};
+        resp.scale = placed->scale;
+        resp.position =
+            std::array<double, 2>{placed->position.x, placed->position.y};
       }
       const auto placed = state.drawingRenders.find(id);
       if (placed != state.drawingRenders.end()) {
         const DrawingView* added = state.drawing->FindView(id);
         if (added != nullptr) {
-          resp["cost_ms"] = placed->second.updateMs + placed->second.hideMs;
-          resp["by_occurrence"] =
-              CostBySourceJson(state, *added, placed->second);
+          resp.cost_ms = placed->second.updateMs + placed->second.hideMs;
+          resp.by_occurrence = CostBySourceOf(state, *added, placed->second);
           if (const auto warn = SlowViewWarning(state, *added, placed->second))
-            resp["warnings"] = json::array({*warn});
+            resp.warnings = std::vector<std::string>{*warn};
         }
       }
-      return resp;
+      KeepForDryRun(resp);
+      return remote::Answer(resp);
     }
     ui::SnapshotDrawing(state);
-    const uint64_t id = state.drawing->AddView(v);
+    DrawingViewAdded resp;
+    resp.id = state.drawing->AddView(v);
     // Projection is explicit (design §2, the FEM rule): the view is added now;
     // call update_drawing to project it.
-    return json{{"id", id},
-                {"source_id", sourceId},
-                {"needs_update", true},
-                {"scale", v.scale},
-                {"position", {v.position.x, v.position.y}}};
+    resp.source_id = sourceId;
+    resp.needs_update = true;
+    resp.scale = v.scale;
+    resp.position = std::array<double, 2>{v.position.x, v.position.y};
+    KeepForDryRun(resp);
+    return remote::Answer(resp);
   }
   if (m == "remove_drawing_view") {
     if (!state.drawing)
@@ -1639,7 +1684,7 @@ std::optional<json> HandleDrawingRpc(ui::AppState& state, const std::string& m,
       throw std::runtime_error("no such view");
     }
     ui::ReassembleDrawingViews(state); // drop the removed view's geometry
-    return json::object();
+    return remote::Answer(ProjectEdit{});
   }
   if (m == "set_drawing_view") {
     // rpc-params: scale_expr, position_expr, rotation_deg_expr
@@ -1671,22 +1716,23 @@ std::optional<json> HandleDrawingRpc(ui::AppState& state, const std::string& m,
     ui::ReassembleDrawingViews(state);
 
     const ui::FoldedPosition folded = ui::DrawingFoldedPosition(state, *view);
-    json out = {{"id", view->id},
-                {"position", {view->position.x, view->position.y}},
-                {"effective_position", {folded.pos.x, folded.pos.y}}};
-    json axes = json::array();
+    DrawingViewSet out;
+    out.id = view->id;
+    out.position = {view->position.x, view->position.y};
+    out.effective_position = {folded.pos.x, folded.pos.y};
+    std::vector<std::string> axes;
     if (folded.xLocked)
       axes.push_back("x");
     if (folded.yLocked)
       axes.push_back("y");
     if (!axes.empty()) {
-      out["folded_axes"] = axes;
+      out.folded_axes = axes;
       if (p.contains("position") && (folded.pos.x != view->position.x ||
                                      folded.pos.y != view->position.y))
-        out["note"] = "a folded child's shared axis follows its base view; "
-                      "the overridden coordinate was ignored";
+        out.note = "a folded child's shared axis follows its base view; "
+                   "the overridden coordinate was ignored";
     }
-    return out;
+    return remote::Answer(out);
   }
   if (m == "check_drawing") {
     if (p.contains("drawing"))
@@ -1714,13 +1760,13 @@ std::optional<json> HandleDrawingRpc(ui::AppState& state, const std::string& m,
     if (p.value("async", false)) {
       SyncProjection deferred(state, /*defer=*/true);
       ui::RequestDrawingUpdate(state, p.value("budget_s", 0.0));
-      return UpdateDrawingAnswer(state);
+      return remote::Answer(UpdateDrawingAnswer(state));
     }
     // `budget_s` bounds the whole update. Without one it runs to completion,
     // which on a model carrying a swept surface can be a minute a view and
     // looks exactly like a hang.
     ui::UpdateDrawingRendersNow(state, p.value("budget_s", 0.0));
-    return UpdateDrawingAnswer(state);
+    return remote::Answer(UpdateDrawingAnswer(state));
   }
   if (m == "list_drawing_views") {
     if (!state.drawing)
@@ -1733,8 +1779,11 @@ std::optional<json> HandleDrawingRpc(ui::AppState& state, const std::string& m,
   if (m == "add_drawing_note") {
     // A dry run comes back through this branch for its keys.
     // rpc-params: none
-    if (p.value("dry_run", false) && !g_inDryRun)
-      return DryRunDrawingAdd(state, m, p);
+    if (p.value("dry_run", false) && !g_inDryRun) {
+      const DrawingNoteAdded dry =
+          DryRunDrawingAdd<DrawingNoteAdded>(state, m, p);
+      return remote::Answer(dry);
+    }
     const ExprArgs ex(p, {"fcf/tolerance_mm"}, state.projectSymbols,
                       kDrawingScope);
     const RpcParams& p = ex.Params();
@@ -1803,9 +1852,9 @@ std::optional<json> HandleDrawingRpc(ui::AppState& state, const std::string& m,
       throw std::runtime_error(std::string("a ") + NoteStyleToString(style) +
                                " points at geometry: give it `view` and "
                                "`ref`");
-    const json pos = p.contains("position") || attachDim == 0
-                         ? p.at("position")
-                         : json::array({0.0, 0.0});
+    const auto& pos = p.contains("position") || attachDim == 0
+                          ? p.at("position")
+                          : kSheetOrigin;
     if (!pos.is_array() || pos.size() != 2 || !pos.at(0).is_number() ||
         !pos.at(1).is_number())
       throw std::runtime_error("position is [x, y] in sheet mm");
@@ -1843,8 +1892,11 @@ std::optional<json> HandleDrawingRpc(ui::AppState& state, const std::string& m,
       throw std::runtime_error(why);
     const auto resolved = ui::ResolveDrawingNote(state, n);
     ui::SnapshotDrawing(state);
-    return json{{"id", state.drawing->AddNote(std::move(n))},
-                {"text", resolved.text}};
+    DrawingNoteAdded out;
+    out.id = state.drawing->AddNote(std::move(n));
+    out.text = resolved.text;
+    KeepForDryRun(out);
+    return remote::Answer(out);
   }
   if (m == "remove_drawing_note") {
     if (!state.drawing)
@@ -1864,7 +1916,7 @@ std::optional<json> HandleDrawingRpc(ui::AppState& state, const std::string& m,
     ui::SnapshotDrawing(state);
     if (!state.drawing->RemoveNote(p.at("id").get<uint64_t>()))
       throw std::runtime_error("no note with that id");
-    return json::object();
+    return remote::Answer(ProjectEdit{});
   }
   if (m == "list_drawing_notes") {
     if (!state.drawing)
@@ -2076,8 +2128,8 @@ std::optional<json> HandleDrawingRpc(ui::AppState& state, const std::string& m,
   if (m == "export_drawing") {
     if (!state.drawing)
       throw std::runtime_error("the active document is not a drawing");
-    return ExportDrawingAnswer(state, p.at("path").get<std::string>(),
-                               /*update=*/true);
+    return remote::Answer(ExportDrawingAnswer(
+        state, p.at("path").get<std::string>(), /*update=*/true));
   }
   if (m == "list_drawing_geometry") {
     // Discovery for dimensioning: the distinct source edges/silhouettes of a
@@ -2174,8 +2226,11 @@ std::optional<json> HandleDrawingRpc(ui::AppState& state, const std::string& m,
   if (m == "add_drawing_dim") {
     // A dry run comes back through this branch for its keys.
     // rpc-params: none
-    if (p.value("dry_run", false) && !g_inDryRun)
-      return DryRunDrawingAdd(state, m, p);
+    if (p.value("dry_run", false) && !g_inDryRun) {
+      const DrawingDimAdded dry =
+          DryRunDrawingAdd<DrawingDimAdded>(state, m, p);
+      return remote::Answer(dry);
+    }
     if (!state.drawing)
       throw std::runtime_error("the active document is not a drawing");
     const uint64_t viewId = p.at("view").get<uint64_t>();
@@ -2234,11 +2289,14 @@ std::optional<json> HandleDrawingRpc(ui::AppState& state, const std::string& m,
     // Echo the resolved value now (the view is already projected).
     const drawing::ResolvedDim rd =
         ui::ResolveDrawingDim(state, *state.drawing->FindDim(id));
-    return json{{"id", id},
-                {"resolved", rd.resolved},
-                {"value", rd.value},
-                {"text", rd.text},
-                {"offset", {dim.labelOffset.x, dim.labelOffset.y}}};
+    DrawingDimAdded out;
+    out.id = id;
+    out.resolved = rd.resolved;
+    out.value = rd.value;
+    out.text = rd.text;
+    out.offset = {dim.labelOffset.x, dim.labelOffset.y};
+    KeepForDryRun(out);
+    return remote::Answer(out);
   }
   if (m == "remove_drawing_dim") {
     if (!state.drawing)
@@ -2248,7 +2306,7 @@ std::optional<json> HandleDrawingRpc(ui::AppState& state, const std::string& m,
       state.drawingHistory.undo.pop_back();
       throw std::runtime_error("no such dimension");
     }
-    return json::object();
+    return remote::Answer(ProjectEdit{});
   }
   if (m == "list_drawing_dims") {
     if (!state.drawing)

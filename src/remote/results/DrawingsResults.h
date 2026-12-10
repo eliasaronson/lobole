@@ -306,4 +306,113 @@ struct DrawingNotesAnswer {
 };
 LOBOLE_RESULT(DrawingNotesAnswer, notes)
 
+// --- the edits ---------------------------------------------------------------
+// A drawing has no part to regenerate: an edit's ProjectEdit carries the
+// expression requirements it moved, which the dispatcher attaches.
+
+// create_drawing: the tab made, and its paper.
+struct DrawingCreated : ProjectEdit {
+  size_t index;
+  std::string name;
+  uint64_t id;
+  std::string size;
+};
+LOBOLE_RESULT_EXTENDS(DrawingCreated, ProjectEdit, index, name, id, size)
+
+// set_drawing_sheet: the paper as it now is; extent [w, h] in sheet mm.
+struct DrawingSheetSet : ProjectEdit {
+  std::string size;
+  bool landscape;
+  std::array<double, 2> extent;
+};
+LOBOLE_RESULT_EXTENDS(DrawingSheetSet, ProjectEdit, size, landscape, extent)
+
+// add_drawing_view: the view (no id on a dry run, which says so and lists
+// the check_drawing rows it would add), where it went and what it cost.
+struct DrawingViewAdded : ProjectEdit {
+  std::optional<uint64_t> id;
+  uint64_t source_id;
+  bool needs_update;
+  std::optional<std::string> label;
+  std::optional<bool> auto_placed;
+  std::optional<double> scale;
+  std::optional<std::array<double, 2>> position;
+  std::optional<double> cost_ms;
+  std::optional<std::vector<DrawingViewCostShare>> by_occurrence;
+  std::optional<std::vector<std::string>> warnings;
+  std::optional<bool> dry_run;
+  std::optional<std::vector<DrawingIssueRow>> issues;
+};
+LOBOLE_RESULT_EXTENDS(DrawingViewAdded, ProjectEdit, id, source_id,
+                      needs_update, label, auto_placed, scale, position,
+                      cost_ms, by_occurrence, warnings, dry_run, issues)
+
+// set_drawing_view: where the view stands, and where a folded child's
+// shared axis puts it.
+struct DrawingViewSet : ProjectEdit {
+  uint64_t id;
+  std::array<double, 2> position;
+  std::array<double, 2> effective_position;
+  std::optional<std::vector<std::string>> folded_axes;
+  std::optional<std::string> note;
+};
+LOBOLE_RESULT_EXTENDS(DrawingViewSet, ProjectEdit, id, position,
+                      effective_position, folded_axes, note)
+
+// add_drawing_note: the note and its text resolved; a dry run as above.
+struct DrawingNoteAdded : ProjectEdit {
+  std::optional<uint64_t> id;
+  std::string text;
+  std::optional<bool> dry_run;
+  std::optional<std::vector<DrawingIssueRow>> issues;
+};
+LOBOLE_RESULT_EXTENDS(DrawingNoteAdded, ProjectEdit, id, text, dry_run, issues)
+
+// add_drawing_dim: the dimension and its value resolved; a dry run as above.
+struct DrawingDimAdded : ProjectEdit {
+  std::optional<uint64_t> id;
+  bool resolved;
+  double value;
+  std::string text;
+  std::array<double, 2> offset;
+  std::optional<bool> dry_run;
+  std::optional<std::vector<DrawingIssueRow>> issues;
+};
+LOBOLE_RESULT_EXTENDS(DrawingDimAdded, ProjectEdit, id, resolved, value, text,
+                      offset, dry_run, issues)
+
+// --- update_drawing, export_drawing ------------------------------------------
+
+// A view as the update left it: its curves by kind once it has projected.
+struct DrawingViewUpdate {
+  uint64_t id;
+  std::string name;
+  std::optional<bool> projecting;
+  std::optional<size_t> curves;
+  std::optional<int> visible;
+  std::optional<int> hidden;
+  std::optional<int> silhouettes;
+  std::optional<int> bend_lines;
+  std::optional<bool> has_geometry;
+  std::optional<std::string> error;
+};
+LOBOLE_RESULT(DrawingViewUpdate, id, name, projecting, curves, visible, hidden,
+              silhouettes, bend_lines, has_geometry, error)
+
+// update_drawing: every view; the `drawing` job when one is projecting.
+struct DrawingUpdated {
+  std::vector<DrawingViewUpdate> views;
+  std::optional<std::string> job;
+  std::optional<uint64_t> job_id;
+};
+LOBOLE_RESULT(DrawingUpdated, views, job, job_id)
+
+// export_drawing: the file, its views, and check_drawing's rows.
+struct DrawingExported {
+  std::string path;
+  size_t views;
+  std::vector<DrawingIssueRow> issues;
+};
+LOBOLE_RESULT(DrawingExported, path, views, issues)
+
 } // namespace remote
