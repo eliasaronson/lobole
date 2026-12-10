@@ -574,15 +574,19 @@ its G-code and then answered "unknown parameter '_timeout'". So:
   writing either; `set_reference_image` edits a copy of the image.
 - **An edit that refuses is rolled back.** While a semantic handler runs,
   `ProcessPending` holds marks on the histories (`EditMarks`: the active
-  part's command stack, the assembly's, drawing's and job's snapshot
-  stacks, every other part tab's stashed command stack — an edit that names
-  its `part` lands there — and the project scope's cross-tab history of
-  variables, tables and templates, redo included). The part's commands and
-  the project's edits unwind together, newest first by the action clock
-  both are stamped from. If the handler throws — a type error on its fifth key, a check
-  after the edit it guards — or a key it was sent went unread, everything
-  pushed since the marks is undone, dropped from redo, and the project's
-  saved state is put back — every tab saved before the call, since a
+  part's command stack, the assembly's, drawing's, job's and simulation's
+  snapshot stacks, every other part tab's stashed command stack and
+  simulation — an edit that names its `part` lands there — and the project
+  scope's cross-tab history of variables, tables and templates). The part's
+  commands and the project's edits unwind together, newest first by the
+  action clock both are stamped from. If the handler throws — a type error
+  on its fifth key, a check after the edit it guards — or a key it was sent
+  went unread, everything pushed since the marks is undone and each
+  history's redo is put back as it stood: the call's first edit cleared
+  redo, as any new edit does, so the marks keep it (a command stack holds
+  the entries it clears while a `CommandStack::RedoMark` is alive; a
+  snapshot history's redo is copied). The project's saved state is put
+  back too — every tab saved before the call, since a
   project edit regenerates them all; the refusal says so ("The call was
   rolled back (1 edit(s) undone and the project variables restored), so the
   document is as it was."). `batch` uses the same marks. It covers what goes
@@ -793,7 +797,9 @@ as one transaction:
   switches, the project.json writes, the document setters outside a
   command, the motion poses, the git writes — and fails a method that
   reaches one without the flag or the per-call check; it plants one each
-  run to show it would.
+  run to show it would. It also fails a history `EditMarks` marks by its
+  undo depth without keeping its redo, or a redo `RollBackEdits` never puts
+  back.
 - **Guarded.** `expect_revision` on the batch is checked once, before the
   first call ([the revision guard](#the-revision-guard)).
 - **Undone on a bad result**, when asked: `rollback_on`
@@ -906,8 +912,10 @@ The python client raises it as `lobole.BatchRolledBack`, a `Refused`
 (`.failed`, `.checks`), and the SDK's `Batch` takes it
 ([sdk.md](sdk.md#errors)). `batch_smoke` holds a batch whose second feature
 fails to build and one whose project variable breaks a feature already there
-rolled back (feature list, bodies, undo history, project variables and the
-saved flag as before, the next undo the step before the batch), the same
+rolled back (feature list, bodies, `can_undo` and `can_redo`, project
+variables and the saved flag as before, the next undo the step before the
+batch, and redo still bringing back the step undone before the batch with
+the same digest — after a thrown call too), the same
 batch kept without the parameter, a good batch on a broken part kept, an
 `expect` miss undone with its checks, and the refusals before any call runs.
 
