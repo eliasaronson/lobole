@@ -177,8 +177,8 @@ struct MateJointRow {
 };
 LOBOLE_RESULT(MateJointRow, kind, weld)
 
-// A mate as list_mates lists it; `type` is its kind.
-struct MateRow {
+// A mate as the calls that make or edit one answer it; `type` is its kind.
+struct MateFields {
   MateConnector a;
   MateConnector b;
   bool flipped;
@@ -187,7 +187,6 @@ struct MateRow {
   double offset;
   double rotation;
   double rotation_deg;
-  std::string status;
   std::string type;
   std::optional<MateHeld> held;
   std::optional<std::string> error;
@@ -203,10 +202,16 @@ struct MateRow {
   std::optional<std::string> dy_expr;
   std::optional<MateJointRow> joint;
 };
-LOBOLE_RESULT(MateRow, a, b, flipped, id, name, offset, rotation, rotation_deg,
-              status, type, held, error, residual_mm, dx, dy, ball_rotation,
-              suppressed, limits, rotation_deg_expr, offset_expr, dx_expr,
-              dy_expr, joint)
+LOBOLE_RESULT(MateFields, a, b, flipped, id, name, offset, rotation,
+              rotation_deg, type, held, error, residual_mm, dx, dy,
+              ball_rotation, suppressed, limits, rotation_deg_expr, offset_expr,
+              dx_expr, dy_expr, joint)
+
+// A mate as list_mates lists it, with its status.
+struct MateRow : MateFields {
+  std::string status;
+};
+LOBOLE_RESULT_EXTENDS(MateRow, MateFields, status)
 
 struct MateList {
   std::vector<MateRow> mates;
@@ -533,11 +538,13 @@ LOBOLE_RESULT(AttachmentCheck, ok, ground, checked, held, floating, refused,
 
 // --- standard parts: bearings, swivels, rod ends, retaining rings ----------
 
-struct PartPlaced {
+// add_bearing, add_fastener, add_retaining_ring: the occurrence placed and
+// its name.
+struct PartPlaced : ProjectEdit {
   uint64_t occurrence;
   std::string part;
 };
-LOBOLE_RESULT(PartPlaced, occurrence, part)
+LOBOLE_RESULT_EXTENDS(PartPlaced, ProjectEdit, occurrence, part)
 
 // A deep-groove or angular-contact bearing, with the supplier's abutment
 // limits (null where the catalogue prints none).
@@ -909,5 +916,331 @@ struct AssemblySequenceAnswer {
   std::optional<std::string> allowance_mm_expr;
 };
 LOBOLE_RESULT(AssemblySequenceAnswer, steps, allowance_mm, allowance_mm_expr)
+
+// --- the edits ---------------------------------------------------------------
+// An assembly edit has no part to regenerate: its ProjectEdit carries the
+// expression requirements it moved, which the dispatcher attaches after the
+// handler, and no regen or digest. errored_routes and failing_routes beside
+// an errored_mates are the dispatcher's too (RemoteUiActions.cpp).
+
+// add_occurrence: what was placed; a flexible one's solve, a mirror copy's
+// hand and transform.
+struct OccurrenceAdded : ProjectEdit {
+  uint64_t id;
+  uint64_t part_id;
+  std::string ref_kind;
+  std::optional<bool> mirror;
+  std::optional<OccurrenceTransform> transform;
+  std::optional<bool> flexible;
+  std::optional<int> errored_mates;
+  std::optional<std::vector<ErroredRoute>> errored_routes;
+  std::optional<std::vector<AssemblyFailingRoute>> failing_routes;
+};
+LOBOLE_RESULT_EXTENDS(OccurrenceAdded, ProjectEdit, id, part_id, ref_kind,
+                      mirror, transform, flexible, errored_mates,
+                      errored_routes, failing_routes)
+
+// What the solve an occurrence edit ran left: the joint mates it pulled
+// apart, the mates a move was kept in, a flexible placement's row.
+struct OccurrenceSolve {
+  int errored_mates;
+  std::optional<std::vector<ErroredRoute>> errored_routes;
+  std::optional<std::vector<AssemblyFailingRoute>> failing_routes;
+  std::optional<std::vector<uint64_t>> held_apart;
+  std::optional<std::vector<uint64_t>> kept_in_mates;
+  std::optional<FlexibleRow> flexible;
+};
+LOBOLE_RESULT(OccurrenceSolve, errored_mates, errored_routes, failing_routes,
+              held_apart, kept_in_mates, flexible)
+
+// set_occurrence_*, rename_occurrence: the occurrence as the file writes it,
+// and the solve when the edit ran one.
+struct OccurrenceEdited : OccurrenceRow {
+  std::optional<OccurrenceSolve> solve;
+  std::optional<std::vector<RequirementChange>> requirements;
+};
+LOBOLE_RESULT_EXTENDS(OccurrenceEdited, OccurrenceRow, solve, requirements)
+
+// select_occurrence, select_mate: the id now selected, 0 for none.
+struct SelectedAnswer {
+  uint64_t selected;
+};
+LOBOLE_RESULT(SelectedAnswer, selected)
+
+// A mate the last solve left errored, or a joint mate it found held apart.
+struct MateProblem {
+  uint64_t id;
+  std::string name;
+  std::string error;
+};
+LOBOLE_RESULT(MateProblem, id, name, error)
+
+// The face pair a joint mate joins where the parts touch.
+struct JointFaces {
+  AsmElementRef a;
+  AsmElementRef b;
+  double contact_mm2;
+};
+LOBOLE_RESULT(JointFaces, a, b, contact_mm2)
+
+// One mate of a joint made with `all`, one per touching face pair.
+struct JointMateMade {
+  uint64_t id;
+  double gap_mm;
+  AsmElementRef a;
+  AsmElementRef b;
+};
+LOBOLE_RESULT(JointMateMade, id, gap_mm, a, b)
+
+// A limit a solve held a loop against, or found a value past.
+struct LimitHeld {
+  uint64_t mate;
+  std::string name;
+  std::string value;
+  bool held;
+  std::optional<std::vector<uint64_t>> path;
+  std::optional<double> limit_deg;
+  std::optional<double> at_deg;
+  std::optional<double> limit_mm;
+  std::optional<double> at_mm;
+};
+LOBOLE_RESULT(LimitHeld, mate, name, value, held, path, limit_deg, at_deg,
+              limit_mm, at_mm)
+
+// add_mate: the mate made (a joint's: its kind, the gap and faces it
+// joined), and the solve's errored and held-apart mates.
+struct MateAdded : MateFields {
+  int errored_mates;
+  std::optional<std::vector<ErroredRoute>> errored_routes;
+  std::optional<std::vector<AssemblyFailingRoute>> failing_routes;
+  std::optional<std::vector<MateProblem>> errored;
+  std::optional<std::vector<MateProblem>> held_apart;
+  std::optional<std::string> kind;
+  std::optional<double> gap_mm;
+  std::optional<JointFaces> faces;
+  std::optional<std::vector<JointMateMade>> joints;
+  std::optional<std::vector<RequirementChange>> requirements;
+};
+LOBOLE_RESULT_EXTENDS(MateAdded, MateFields, errored_mates, errored_routes,
+                      failing_routes, errored, held_apart, kind, gap_mm, faces,
+                      joints, requirements)
+
+// set_mate: the mate as edited; with a `path`, this placement's pose of the
+// mate inside it (id, path, name, its rotation and offset, the solve's
+// errored_mates) and none of the mate's own keys.
+struct MateSet {
+  std::optional<MateConnector> a;
+  std::optional<MateConnector> b;
+  std::optional<bool> flipped;
+  uint64_t id;
+  std::string name;
+  std::optional<double> offset;
+  std::optional<double> rotation;
+  std::optional<double> rotation_deg;
+  std::optional<std::string> type;
+  std::optional<std::string> status;
+  std::optional<std::string> error;
+  std::optional<double> dx;
+  std::optional<double> dy;
+  std::optional<std::array<double, 4>> ball_rotation;
+  std::optional<MateLimits> limits;
+  std::optional<std::string> rotation_deg_expr;
+  std::optional<std::string> offset_expr;
+  std::optional<std::string> dx_expr;
+  std::optional<std::string> dy_expr;
+  std::optional<MateJointRow> joint;
+  std::optional<std::vector<uint64_t>> path;
+  std::optional<int> errored_mates;
+  std::optional<std::vector<ErroredRoute>> errored_routes;
+  std::optional<std::vector<AssemblyFailingRoute>> failing_routes;
+  std::optional<std::vector<LimitHeld>> limits_held;
+  std::optional<std::vector<RequirementChange>> requirements;
+};
+LOBOLE_RESULT(MateSet, a, b, flipped, id, name, offset, rotation, rotation_deg,
+              type, status, error, dx, dy, ball_rotation, limits,
+              rotation_deg_expr, offset_expr, dx_expr, dy_expr, joint, path,
+              errored_mates, errored_routes, failing_routes, limits_held,
+              requirements)
+
+// add_relation, set_relation: the relation as the file writes it, with its
+// error and held member; an epicyclic with stepped planets lists the
+// planets' relations, and add_relation its warnings.
+struct RelationEdited : RelationRow {
+  std::optional<std::vector<RelationRow>> planets;
+  std::optional<std::vector<std::string>> warnings;
+  std::optional<std::vector<RequirementChange>> requirements;
+};
+LOBOLE_RESULT_EXTENDS(RelationEdited, RelationRow, planets, warnings,
+                      requirements)
+
+// fit_fastener: the screw derived from its hole and what was placed with it.
+struct FastenerFitted : ProjectEdit {
+  uint64_t occurrence;
+  std::string size;
+  std::string clearance;
+  double grip_mm;
+  double length_mm;
+  bool blind;
+  std::string summary;
+  std::vector<uint64_t> placed;
+  std::vector<std::string> parts;
+  std::vector<uint64_t> mates;
+  std::vector<std::string> warnings;
+};
+LOBOLE_RESULT_EXTENDS(FastenerFitted, ProjectEdit, occurrence, size, clearance,
+                      grip_mm, length_mm, blind, summary, placed, parts, mates,
+                      warnings)
+
+// --- the bill of materials ---------------------------------------------------
+
+struct BomLaidUp {
+  std::vector<std::string> bodies;
+  std::string simulation;
+};
+LOBOLE_RESULT(BomLaidUp, bodies, simulation)
+
+// What a printed part weighs as it prints, or why that is not known.
+struct BomPrinted {
+  std::optional<double> unit_mass_g;
+  std::optional<double> total_mass_g;
+  std::optional<std::string> why;
+};
+LOBOLE_RESULT(BomPrinted, unit_mass_g, total_mass_g, why)
+
+struct BomPlate {
+  std::string plate;
+  int pieces;
+};
+LOBOLE_RESULT(BomPlate, plate, pieces)
+
+// One row: a (part, configuration, material, hand) placed.
+struct BomLine {
+  uint64_t part_id;
+  std::string part;
+  std::string configuration;
+  uint64_t configuration_id;
+  std::string hand;
+  int quantity;
+  std::string material;
+  std::string standard;
+  std::string designation;
+  double unit_volume;
+  remote::Nullable<double> unit_mass_g;
+  remote::Nullable<double> total_mass_g;
+  std::optional<std::vector<std::string>> overridden;
+  std::optional<BomLaidUp> laid_up;
+  remote::Nullable<BomPrinted> printed;
+  std::vector<BomPlate> plates;
+  std::optional<int> pair;
+  std::string source;
+  std::string vendor;
+  std::string part_number;
+  std::string process;
+  std::string output;
+  std::optional<std::string> url;
+  std::optional<double> catalogue_mass_g;
+  std::optional<double> length_mm;
+};
+LOBOLE_RESULT(BomLine, part_id, part, configuration, configuration_id, hand,
+              quantity, material, standard, designation, unit_volume,
+              unit_mass_g, total_mass_g, overridden, laid_up, printed, plates,
+              pair, source, vendor, part_number, process, output, url,
+              catalogue_mass_g, length_mm)
+
+struct BomBySource {
+  size_t bought;
+  size_t made;
+  size_t unsourced;
+};
+LOBOLE_RESULT(BomBySource, bought, made, unsourced)
+
+struct BomTotal {
+  remote::Nullable<double> mass_g;
+  remote::Nullable<double> made_mass_g;
+};
+LOBOLE_RESULT(BomTotal, mass_g, made_mass_g)
+
+// A loom's wire as bought: one type, colour and part number's cut lengths.
+struct BomWire {
+  std::string type;
+  std::optional<double> gauge_mm2;
+  double od_mm;
+  std::string colour;
+  std::string part_number;
+  int wires;
+  double length_mm;
+  double mass_g;
+  std::vector<std::string> routes;
+};
+LOBOLE_RESULT(BomWire, type, gauge_mm2, od_mm, colour, part_number, wires,
+              length_mm, mass_g, routes)
+
+struct BomWeldment {
+  std::vector<std::string> parts;
+};
+LOBOLE_RESULT(BomWeldment, parts)
+
+struct BomAnswer {
+  std::vector<BomLine> rows;
+  BomBySource by_source;
+  BomTotal total;
+  std::optional<std::vector<std::string>> warnings;
+  std::optional<std::vector<BomWire>> wires;
+  std::optional<std::vector<BomWeldment>> weldments;
+};
+LOBOLE_RESULT(BomAnswer, rows, by_source, total, warnings, wires, weldments)
+
+struct BomExported {
+  std::string path;
+  size_t rows;
+};
+LOBOLE_RESULT(BomExported, path, rows)
+
+// --- tabs and exploded views -------------------------------------------------
+
+// set_active_part: the tab now active.
+struct ActiveTabAnswer {
+  int active;
+};
+LOBOLE_RESULT(ActiveTabAnswer, active)
+
+// delete_part: the tab now active.
+struct PartDeleted : ProjectEdit {
+  int active;
+};
+LOBOLE_RESULT_EXTENDS(PartDeleted, ProjectEdit, active)
+
+// edit_in_context: the part's tab, the assembly's and the occurrence edited.
+struct InContextAnswer {
+  int active;
+  uint64_t assembly_slot;
+  uint64_t occurrence;
+};
+LOBOLE_RESULT(InContextAnswer, active, assembly_slot, occurrence)
+
+// add_exploded_view: the new view's id.
+struct ExplodedViewAdded : ProjectEdit {
+  uint64_t id;
+};
+LOBOLE_RESULT_EXTENDS(ExplodedViewAdded, ProjectEdit, id)
+
+// set_explode_step: the view as the file writes it.
+struct ExplodedViewEdited : ExplodedViewRow {
+  std::optional<std::vector<RequirementChange>> requirements;
+};
+LOBOLE_RESULT_EXTENDS(ExplodedViewEdited, ExplodedViewRow, requirements)
+
+// auto_explode: the view, and its id again as `view` (possibly just made).
+struct AutoExplodeAnswer : ExplodedViewEdited {
+  uint64_t view;
+};
+LOBOLE_RESULT_EXTENDS(AutoExplodeAnswer, ExplodedViewEdited, view)
+
+// set_explode: the view applied (0 for none) and how far.
+struct ExplodeDisplayAnswer {
+  uint64_t active;
+  double factor;
+};
+LOBOLE_RESULT(ExplodeDisplayAnswer, active, factor)
 
 } // namespace remote

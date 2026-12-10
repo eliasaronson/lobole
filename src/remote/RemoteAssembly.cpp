@@ -72,11 +72,13 @@ namespace remote {
 static constexpr MethodDoc AssemblyMethods[] = {
     {"set_active_part",
      "Switch the active tab {part: name|id|index} (legacy: name, index).",
-     "part?:string|int, name?:string|int, index?:int>=0", remote::NotInBatch},
+     "part?:string|int, name?:string|int, index?:int>=0", remote::NotInBatch,
+     remote::Returns<ActiveTabAnswer>()},
     {"delete_part",
      "Delete a part/assembly/drawing tab {part: name|id|index} (legacy: "
      "index); refused while any assembly places it.",
-     "part?:string|int, index?:int>=0", remote::NotInBatch},
+     "part?:string|int, index?:int>=0", remote::NotInBatch,
+     remote::Returns<PartDeleted>()},
     {"add_occurrence",
      "Place a part OR another assembly in the active assembly {part: name or "
      "slot id of either, transform?}. Returns {id, part_id, ref_kind}; a "
@@ -107,10 +109,11 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "set_occurrence_in_bom).",
      "part?:string|int, name?:string, transform?:object, visible?:bool, "
      "fixed?:bool, configuration?:string|int|null, material?:string|null, "
-     "flexible?:bool, mirror_of?:object, in_bom?:bool"},
+     "flexible?:bool, mirror_of?:object, in_bom?:bool",
+     remote::NoFlags, remote::Returns<OccurrenceAdded>()},
     {"remove_occurrence",
      "Remove an occurrence. Takes `occurrence` as well as `id`.",
-     "id, occurrence"},
+     "id, occurrence", remote::NoFlags, remote::Returns<ProjectEdit>()},
     {"list_occurrences",
      "List occurrences with transforms, state and ref_kind (part|assembly) "
      "(a rider's `attach_offset` in mm, `attach_rotation` a quaternion "
@@ -145,13 +148,23 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "mates that took it "
      "(docs/assemblies/README.md#a-placement-keeps-its-free-dofs), and "
      "`solve.held_apart` the joint mates the move pulled apart "
-     "(docs/assemblies/solver.md#holding-mates).",
-     "id?:int>=0, occurrence?:int>=0, transform:object"},
+     "(docs/assemblies/solver.md#holding-mates)."
+     " Answers the occurrence as list_occurrences lists it (transform.position "
+     "and attach_offset in mm, orientation, attach_rotation and an inner "
+     "ball_rotation quaternions [x,y,z,w], an inner mate's rotation in radians "
+     "and offset in mm).",
+     "id?:int>=0, occurrence?:int>=0, transform:object", remote::NoFlags,
+     remote::Returns<OccurrenceEdited>()},
     {"set_occurrence_visible",
      "Show/hide an occurrence. Takes `occurrence` as well as `id` — its "
      "neighbours here spell that argument `occurrence`, and one method "
-     "spelling it differently is a refusal in the middle of a loop.",
-     "id, occurrence, visible"},
+     "spelling it differently is a refusal in the middle of a loop."
+     " Answers the occurrence as list_occurrences lists it (transform.position "
+     "and attach_offset in mm, orientation, attach_rotation and an inner "
+     "ball_rotation quaternions [x,y,z,w], an inner mate's rotation in radians "
+     "and offset in mm).",
+     "id, occurrence, visible", remote::NoFlags,
+     remote::Returns<OccurrenceEdited>()},
     {"set_occurrence_flexible",
      "Make a placed SUB-ASSEMBLY flexible or rigid {occurrence, flexible} "
      "(docs/assemblies/README.md#flexible-sub-assemblies). Flexible: its "
@@ -166,8 +179,13 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "freewheel or a click, one that places something flexible itself, or "
      "when this assembly is itself placed flexibly — only one level moves. "
      "Rigid again drops the poses it kept. Answers the occurrence and "
-     "`solve` {errored_mates, flexible: the solve_assembly row}.",
-     "flexible, id, occurrence"},
+     "`solve` {errored_mates, flexible: the solve_assembly row}."
+     " Answers the occurrence as list_occurrences lists it (transform.position "
+     "and attach_offset in mm, orientation, attach_rotation and an inner "
+     "ball_rotation quaternions [x,y,z,w], an inner mate's rotation in radians "
+     "and offset in mm).",
+     "flexible, id, occurrence", remote::NoFlags,
+     remote::Returns<OccurrenceEdited>()},
     {"set_occurrence_in_bom",
      "Keep an occurrence in or out of the bill of materials {occurrence, "
      "in_bom}. Out (false): a stand-in that is no part of the product -- a "
@@ -177,22 +195,42 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "of gravity), clashes, attaches and renders. On a sub-assembly it takes "
      "everything inside out. The BOM's total is then the product's mass, "
      "less than the assembly's (docs/assemblies/README.md#not-in-the-bom). "
-     "Takes `occurrence` as well as `id`.",
-     "id, in_bom, occurrence"},
+     "Takes `occurrence` as well as `id`."
+     " Answers the occurrence as list_occurrences lists it (transform.position "
+     "and attach_offset in mm, orientation, attach_rotation and an inner "
+     "ball_rotation quaternions [x,y,z,w], an inner mate's rotation in radians "
+     "and offset in mm).",
+     "id, in_bom, occurrence", remote::NoFlags,
+     remote::Returns<OccurrenceEdited>()},
     {"set_occurrence_fixed",
      "Fix/free an occurrence for the solver. Takes `occurrence` as well as "
-     "`id`.",
-     "fixed, id, occurrence"},
+     "`id`."
+     " Answers the occurrence as list_occurrences lists it (transform.position "
+     "and attach_offset in mm, orientation, attach_rotation and an inner "
+     "ball_rotation quaternions [x,y,z,w], an inner mate's rotation in radians "
+     "and offset in mm).",
+     "fixed, id, occurrence", remote::NoFlags,
+     remote::Returns<OccurrenceEdited>()},
     {"rename_occurrence",
-     "Rename an occurrence. Takes `occurrence` as well as `id`.",
-     "id, name, occurrence"},
+     "Rename an occurrence. Takes `occurrence` as well as `id`."
+     " Answers the occurrence as list_occurrences lists it (transform.position "
+     "and attach_offset in mm, orientation, attach_rotation and an inner "
+     "ball_rotation quaternions [x,y,z,w], an inner mate's rotation in radians "
+     "and offset in mm).",
+     "id, name, occurrence", remote::NoFlags,
+     remote::Returns<OccurrenceEdited>()},
     {"set_occurrence_material",
      "What this placement of a part is made of {id, material: slug | \"\" "
      "for the part's own}: every body of it, for mass, the BOM and how it "
      "draws. One piece part placed in maple and in walnut is one part. A "
      "sub-assembly placement is refused (set its parts'); an unknown slug is "
-     "refused, naming the known ones.",
-     "id, material, occurrence"},
+     "refused, naming the known ones."
+     " Answers the occurrence as list_occurrences lists it (transform.position "
+     "and attach_offset in mm, orientation, attach_rotation and an inner "
+     "ball_rotation quaternions [x,y,z,w], an inner mate's rotation in radians "
+     "and offset in mm).",
+     "id, material, occurrence", remote::NoFlags,
+     remote::Returns<OccurrenceEdited>()},
     {"set_occurrence_configuration",
      "Choose which configuration of the placed part or sub-assembly this "
      "occurrence uses {id, configuration: name|id|null}; null = that "
@@ -201,12 +239,17 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "mated and listed in the BOM as that configuration; one it does not "
      "build in is refused, saying which feature fails. A part placement, "
      "or a FLEXIBLE one (which runs its mechanism under the configuration), "
-     "is re-solved.",
-     "configuration, id, occurrence"},
+     "is re-solved."
+     " Answers the occurrence as list_occurrences lists it (transform.position "
+     "and attach_offset in mm, orientation, attach_rotation and an inner "
+     "ball_rotation quaternions [x,y,z,w], an inner mate's rotation in radians "
+     "and offset in mm).",
+     "configuration, id, occurrence", remote::NoFlags,
+     remote::Returns<OccurrenceEdited>()},
     {"select_occurrence",
      "Select an occurrence in the UI; nothing (or 0) clears it. Takes "
      "`occurrence` as well as `id`.",
-     "id, occurrence"},
+     "id, occurrence", remote::NoFlags, remote::Returns<SelectedAnswer>()},
     {"add_mate",
      "Add a mate {type: fastened|revolute|slider|cylindrical|planar|ball, "
      "a, b: connectors}. A connector is {occurrence: id|name, frame: <Frame "
@@ -286,7 +329,8 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "dx_expr?:string, dy_expr?:string, rotation_range_deg_expr?:string[2], "
      "offset_range_mm_expr?:string[2], dx_range_mm_expr?:string[2], "
      "dy_range_mm_expr?:string[2], cone_deg_expr?:string, joint?:object, "
-     "all?:bool"},
+     "all?:bool",
+     remote::NoFlags, remote::Returns<MateAdded>()},
     {"set_mate",
      "Edit a mate's parameters, and the way to POSE a mechanism: turn a "
      "revolute or cylindrical mate with `rotation_deg` (degrees), slide it "
@@ -323,7 +367,9 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "makes it a plain mate again "
      "(docs/assemblies/README.md#joints-and-attachment); a fastened mate's "
      "pose is read again off where the parts stand, so nothing moves. Made "
-     "a joint, its sides must be faces within 0.1 mm.",
+     "a joint, its sides must be faces within 0.1 mm. Answers the mate as "
+     "list_mates lists it (`rotation` in radians beside rotation_deg, "
+     "`offset` in mm).",
      "id:int>=0, path?:int[]|null, name?:string, flipped?:bool, "
      "rotation_deg?:number, offset?:number, dx?:number, "
      "dy?:number, ball_rotation?:number[4], "
@@ -333,8 +379,10 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "dx_expr?:string, dy_expr?:string, rotation_range_deg_expr?:string[2], "
      "offset_range_mm_expr?:string[2], dx_range_mm_expr?:string[2], "
      "dy_range_mm_expr?:string[2], cone_deg_expr?:string, "
-     "joint?:object|null"},
-    {"remove_mate", "Remove a mate by id.", "id:int>=0"},
+     "joint?:object|null",
+     remote::NoFlags, remote::Returns<MateSet>()},
+    {"remove_mate", "Remove a mate by id.", "id:int>=0", remote::NoFlags,
+     remote::Returns<ProjectEdit>()},
     {"list_mates",
      "List mates with `status` (satisfied | error | suppressed, and for a "
      "JOINT mate holding | held_apart) and the "
@@ -509,7 +557,8 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "phase, pitch, pitch_radius, ratio, "
      "rise, rise_deg, start_deg, starts, teeth_a, teeth_b, type, "
      "ratio_expr, phase_expr, constant_expr, start_deg_expr, step_deg_expr, "
-     "step_mm_expr, duration_deg_expr, period_deg_expr, lift_expr"},
+     "step_mm_expr, duration_deg_expr, period_deg_expr, lift_expr",
+     remote::NoFlags, remote::Returns<RelationEdited>()},
     {"set_relation",
      "Edit a relation's {ratio?, phase?, name?} by {id}; a freewheel's "
      "{lead?} too (b's unit, radians), which moves b onto a's drive line "
@@ -528,13 +577,17 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "a turning b), constant_expr (degrees) and start_deg_expr bind those "
      "to the project's variables "
      "(docs/assemblies/README.md#numbers-that-are-expressions); a number "
-     "alone unbinds.",
+     "alone unbinds. Answers the relation as list_relations lists it (a "
+     "cam's `lift` [[angle_deg, lift]] with the lift in mm), without its "
+     "contact table.",
      "cam_body, constant, follower_body, id, internal, lead, name, phase, "
      "ratio, ratio_deg_per_mm, ratio_mm_per_deg, start_deg, teeth_a, "
      "teeth_b, teeth_planet, teeth_planet_ring, teeth_planet_sun, "
      "teeth_ring, teeth_sun, toward, ratio_expr, phase_expr, constant_expr, "
-     "start_deg_expr"},
-    {"remove_relation", "Remove a relation by id.", "id"},
+     "start_deg_expr",
+     remote::NoFlags, remote::Returns<RelationEdited>()},
+    {"remove_relation", "Remove a relation by id.", "id", remote::NoFlags,
+     remote::Returns<ProjectEdit>()},
     {"list_relations",
      "List relations with status/errors. A relation over several mates "
      "(linear_n, epicyclic, planet) lists `terms` and `constant` in place "
@@ -554,7 +607,8 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "[{at_deg, height_mm | height_deg}], bridges_deg: [[from, to]] (a's "
      "ranges where the follower touches at two points, bridging a hollow)}.",
      "", remote::NoFlags, remote::Returns<RelationList>()},
-    {"select_mate", "Select a mate in the UI.", "id"},
+    {"select_mate", "Select a mate in the UI.", "id", remote::NoFlags,
+     remote::Returns<SelectedAnswer>()},
     {"solve_assembly",
      "Run the mate solver. Returns every mate with a `status` (satisfied | "
      "redundant | error, and for a JOINT mate holding | held_apart: "
@@ -614,7 +668,7 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "bolt\"; the BOM row stays the designation); without it the "
      "occurrence is the designation, like every other of its size.",
      "drive, length, name, orientation, position, size, standard",
-     remote::NotInBatch},
+     remote::NotInBatch, remote::Returns<PartPlaced>()},
     {"fit_fastener",
      "Derive a fastener from a picked hole RIM and place it "
      "(docs/parts/README.md). `rim` is a circular EDGE — the one the head sits "
@@ -673,11 +727,13 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "the designations).",
      "drive, dry_run, far_end, name, nut, rim, size, standard, washer, "
      "washer_under_head, washer_under_nut",
-     remote::NotInBatch},
+     remote::NotInBatch, remote::Returns<FastenerFitted>()},
     {"bom",
      "Bill of materials (aggregated part counts, masses): one row per (part, "
      "configuration, material) placed, carrying `configuration` (its name; "
-     "\"\" = the part's active one) and `configuration_id`. A row generated "
+     "\"\" = the part's active one) and `configuration_id`, `unit_volume` "
+     "(mm^3, one of it) and `unit_mass_g` / `total_mass_g` (null when a "
+     "body has no density). A row generated "
      "from a standard carries {standard, designation} — the two fields a "
      "purchase order needs — and a modelled part leaves them empty, so a "
      "filter on either splits bought from made. A printed part's row "
@@ -714,7 +770,7 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "wires, length_mm, mass_g, routes}]: each wire type, colour and part "
      "number's cut lengths summed, the spool usage "
      "(docs/assemblies/routing.md#the-bom).",
-     ""},
+     "", remote::NoFlags, remote::Returns<BomAnswer>()},
     {"check_fasteners",
      "Every placed fastener re-derived against the stack it is IN, and what "
      "is wrong with it (docs/parts/README.md). A length derived from other "
@@ -900,7 +956,7 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "told. `name` names the occurrence (the BOM row stays the "
      "designation).",
      "name, orientation, position, size, standard", remote::NotInBatch,
-     "occurrence, part"},
+     remote::Returns<PartPlaced>()},
     {"fit_retaining_ring",
      "Put the retaining ring a GROOVE takes into it "
      "(docs/parts/README.md#a-ring-in-its-groove). `groove` is {feature_id, "
@@ -1017,12 +1073,14 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "(the printed parts holding Derived copies of it: \"plate 1 x16\"). "
      "The total row's printed column is the whole as made: printed rows "
      "printed, the rest solid.",
-     "path"},
+     "path", remote::NoFlags, remote::Returns<BomExported>()},
     {"edit_in_context",
      "Enter in-context editing of a part within the assembly.", "occurrence",
-     remote::NotInBatch},
-    {"add_exploded_view", "Add an exploded view.", "name"},
-    {"remove_exploded_view", "Remove an exploded view.", "id"},
+     remote::NotInBatch, remote::Returns<InContextAnswer>()},
+    {"add_exploded_view", "Add an exploded view.", "name", remote::NoFlags,
+     remote::Returns<ExplodedViewAdded>()},
+    {"remove_exploded_view", "Remove an exploded view.", "id", remote::NoFlags,
+     remote::Returns<ProjectEdit>()},
     {"list_exploded_views", "List exploded views.", "", remote::NoFlags,
      remote::Returns<ExplodedViewList>()},
     {"set_explode_step",
@@ -1035,15 +1093,17 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "unit's step; refused for a rigid placement, whose parts explode as one "
      "block. offset_expr ([x, y, z] texts, \"\" for a number of offset) "
      "binds the step to the project's variables.",
-     "occurrence, offset, offset_expr, path, view"},
+     "occurrence, offset, offset_expr, path, view", remote::NoFlags,
+     remote::Returns<ExplodedViewEdited>()},
     {"auto_explode",
      "Generate explode steps automatically (creates and "
-     "activates a view when none is given).",
-     "view"},
+     "activates a view when none is given). Answers the view, each step's "
+     "`offset` [x, y, z] in mm, and its id as `view`.",
+     "view", remote::NoFlags, remote::Returns<AutoExplodeAnswer>()},
     {"set_explode",
      "Set the live explode factor (0..1); auto-activates the only view, "
      "errors if ambiguous. view: 0 deactivates.",
-     "factor, view"},
+     "factor, view", remote::NoFlags, remote::Returns<ExplodeDisplayAnswer>()},
     {"set_assembly_sequence",
      "State the order the active assembly goes together in, and how "
      "(docs/assemblies/README.md#assembly-sequences): {steps: [{occurrence: "
@@ -1162,6 +1222,31 @@ OccurrenceRow OccurrenceRowOf(const Occurrence& o) {
     }
   }
   return j;
+}
+
+// An occurrence edit's answer: the occurrence as the file writes it.
+OccurrenceEdited OccurrenceEditedOf(const Occurrence& o) {
+  OccurrenceEdited out;
+  static_cast<OccurrenceRow&>(out) = OccurrenceRowOf(o);
+  return out;
+}
+
+// An exploded view as the file writes it (DocumentIO::ExplodedViewToJson).
+ExplodedViewRow ExplodedViewRowOf(const ExplodedView& v) {
+  ExplodedViewRow row;
+  row.type = "ExplodedView";
+  row.id = v.id;
+  row.name = v.name;
+  for (const ExplodeStep& st : v.steps) {
+    ExplodeStepRow& step = row.steps.emplace_back();
+    step.occurrence = st.occurrenceId;
+    step.offset = Xyz(st.offset);
+    if (AnyBound(st.offsetExpr))
+      step.offset_expr = st.offsetExpr;
+    if (!st.path.empty())
+      step.path = st.path;
+  }
+  return row;
 }
 
 AssemblySequenceAnswer AssemblySequenceOf(const AssemblyDocument& a) {
@@ -1466,6 +1551,9 @@ std::string OccurrenceMaterial(const Occurrence& occ, const json& m) {
   return slug;
 }
 
+// `configuration` not given: the placed document's active one.
+const json kNoConfiguration;
+
 uint64_t PlacedConfiguration(ui::AppState& state, OccurrenceRef kind,
                              uint64_t docId, const std::string& label,
                              const json& c) {
@@ -1707,25 +1795,25 @@ void CheckRelationsInRange(const AssemblyDocument& doc, const Mate& edited,
 
 // The limits a solve held a loop against, or found a value past: what a
 // call that moved the mechanism says in its own answer.
-json LimitsJson(const assembly::SolveReport& rep) {
-  json out = json::array();
+std::vector<LimitHeld> LimitsOf(const assembly::SolveReport& rep) {
+  std::vector<LimitHeld> out;
   for (const assembly::SolveReport::Limit& l : rep.limits) {
     const bool deg =
         l.value == RangedValue::Rotation || l.value == RangedValue::Cone;
-    json row{{"mate", l.mate},
-             {"name", l.name},
-             {"value", assembly::RangedValueName(l.value)},
-             {"held", l.loop}};
+    LimitHeld& row = out.emplace_back();
+    row.mate = l.mate;
+    row.name = l.name;
+    row.value = assembly::RangedValueName(l.value);
+    row.held = l.loop;
     if (!l.path.empty())
-      row["path"] = l.path;
+      row.path = l.path;
     if (deg) {
-      row["limit_deg"] = angles::ToDegrees(l.bound);
-      row["at_deg"] = angles::ToDegrees(l.at);
+      row.limit_deg = angles::ToDegrees(l.bound);
+      row.at_deg = angles::ToDegrees(l.at);
     } else {
-      row["limit_mm"] = l.bound;
-      row["at_mm"] = l.at;
+      row.limit_mm = l.bound;
+      row.at_mm = l.at;
     }
-    out.push_back(std::move(row));
   }
   return out;
 }
@@ -1793,10 +1881,9 @@ MateConnector ConnectorOf(const Connector& c) {
   return j;
 }
 
-// A mate as list_mates lists it, its status from no solve (list_mates'
-// word; a caller that solved says its own).
-MateRow MateRowOf(const Mate& m) {
-  MateRow j;
+// A mate as the calls that make or edit one answer it, without a status.
+MateFields MateFieldsOf(const Mate& m) {
+  MateFields j;
   j.id = m.id;
   j.name = m.name;
   // On the wire `type` is the mate KIND — the word add_mate(type=…) takes.
@@ -1838,15 +1925,41 @@ MateRow MateRowOf(const Mate& m) {
         wr.both_sides = true;
     }
   }
+  return j;
+}
+
+// A mate as list_mates lists it, its status from no solve (list_mates'
+// word; a caller that solved says its own).
+MateRow MateRowOf(const Mate& m) {
+  MateRow j;
+  static_cast<MateFields&>(j) = MateFieldsOf(m);
   j.status = MateStatus(m, {});
   return j;
 }
 
-// The same row without a status, for the calls that answer a mate they
-// made or edited.
-json MateJson(const Mate& m) {
-  json j = Answer(MateRowOf(m));
-  j.erase("status");
+// set_mate's answer from the mate it edited: every key of the mate, none
+// of list_mates' own (held, suppressed, residual_mm, status).
+MateSet MateSetOf(const Mate& m) {
+  const MateFields f = MateFieldsOf(m);
+  MateSet j;
+  j.a = f.a;
+  j.b = f.b;
+  j.flipped = f.flipped;
+  j.id = f.id;
+  j.name = f.name;
+  j.offset = f.offset;
+  j.rotation = f.rotation;
+  j.rotation_deg = f.rotation_deg;
+  j.type = f.type;
+  j.dx = f.dx;
+  j.dy = f.dy;
+  j.ball_rotation = f.ball_rotation;
+  j.limits = f.limits;
+  j.rotation_deg_expr = f.rotation_deg_expr;
+  j.offset_expr = f.offset_expr;
+  j.dx_expr = f.dx_expr;
+  j.dy_expr = f.dy_expr;
+  j.joint = f.joint;
   return j;
 }
 
@@ -1988,14 +2101,6 @@ double LinearRatioFromUnit(const Relation& r, double v) {
   return r.dofA == MateDof::Rotation ? v / angles::ToRadians(1.0)
                                      : angles::ToRadians(v);
 }
-// The reply's ratio in the unit it was stated in, beside the solve's.
-void AddLinearUnitRatio(json& j, const Relation& r) {
-  if (r.kind != RelationKind::Linear || r.dofA == r.dofB)
-    return;
-  j[LinearRatioKey(r)] = r.dofA == MateDof::Rotation
-                             ? r.ratio * angles::ToRadians(1.0)
-                             : r.ratio / angles::ToRadians(1.0);
-}
 
 int TeethFromRequest(const json& j, const std::string& key) {
   const double z = j.get<double>();
@@ -2073,13 +2178,16 @@ std::vector<FlexibleRow> FlexibleRowsOf(ui::AppState& state,
   return rows;
 }
 
-// The same rows as JSON, for the occurrence edits that answer a flexible
-// placement's in their `solve`.
-json FlexibleRows(ui::AppState& state, const assembly::SolveReport& rep) {
-  json rows = json::array();
-  for (const FlexibleRow& row : FlexibleRowsOf(state, rep))
-    rows.push_back(Answer(row));
-  return rows;
+// The row of one flexible placement, for the occurrence edits that answer
+// it in their `solve`.
+std::optional<FlexibleRow> FlexibleRowOf(ui::AppState& state,
+                                         const assembly::SolveReport& rep,
+                                         uint64_t occurrence) {
+  std::optional<FlexibleRow> found;
+  for (FlexibleRow& row : FlexibleRowsOf(state, rep))
+    if (row.occurrence == occurrence)
+      found = std::move(row);
+  return found;
 }
 
 namespace {
@@ -2263,6 +2371,15 @@ RelationRow RelationRowOf(const Relation& r) {
   if (r.kind == RelationKind::Contact && r.contactModel)
     j.contact = ContactTableOf(*r.contactModel);
   return j;
+}
+
+// add_relation's and set_relation's answer: the relation as list_relations
+// lists it, without the contact table it fills.
+RelationEdited RelationEditedOf(const Relation& r) {
+  RelationEdited out;
+  static_cast<RelationRow&>(out) = RelationRowOf(r);
+  out.contact.reset();
+  return out;
 }
 } // namespace
 
@@ -2466,33 +2583,39 @@ json AttachmentJson(const attach::Report& rep) {
 
 namespace {
 
-json FaceJson(const ElementRef& f) {
-  return json{{"feature_id", f.featureId}, {"element", f.name}};
+AsmElementRef FaceRefOf(const ElementRef& f) {
+  return AsmElementRef{f.featureId, f.name};
 }
 
 // The mates the last solve left errored, and the joints it found held
 // apart: what a mutating call answers about the assembly it changed.
-void SolveNews(const AssemblyDocument& a, int errored, json& out) {
-  out["errored_mates"] = errored;
+void SolveNews(const AssemblyDocument& a, int errored, MateAdded& out) {
+  out.errored_mates = errored;
   if (errored > 0) {
-    json list = json::array();
+    std::vector<MateProblem>& list = out.errored.emplace();
     for (const Mate& mm : a.GetMates())
       if (MateErrored(mm))
-        list.push_back({{"id", mm.id}, {"name", mm.name}, {"error", mm.error}});
-    out["errored"] = std::move(list);
+        list.push_back(MateProblem{mm.id, mm.name, mm.error});
   }
-  json apart = json::array();
+  std::vector<MateProblem> apart;
   for (const Mate& mm : a.GetMates())
     if (mm.hold == HoldState::HeldApart)
-      apart.push_back({{"id", mm.id}, {"name", mm.name}, {"error", mm.error}});
+      apart.push_back(MateProblem{mm.id, mm.name, mm.error});
   if (!apart.empty())
-    out["held_apart"] = std::move(apart);
+    out.held_apart = std::move(apart);
+}
+
+// The answer for a mate just added: the mate, without a status.
+MateAdded MateAddedOf(const Mate& m) {
+  MateAdded out;
+  static_cast<MateFields&>(out) = MateFieldsOf(m);
+  return out;
 }
 
 // add_mate {joint} (docs/assemblies/README.md#joints-and-attachment): a face
 // on each side, or none to join where the parts touch; the pose read off
 // where they stand. Everything is checked before the first mate is added.
-json AddJointMateRpc(ui::AppState& state, const RpcParams& p) {
+MateAdded AddJointMateRpc(ui::AppState& state, const RpcParams& p) {
   // A joint mate's numbers are where its parts stand.
   for (const char* key : {"rotation_deg",
                           "offset",
@@ -2591,28 +2714,25 @@ json AddJointMateRpc(ui::AppState& state, const RpcParams& p) {
   if (ids.empty())
     throw std::runtime_error("add_mate {joint}: " + why);
   const AssemblyDocument& a = *state.assembly;
-  json out = MateJson(*a.FindMateById(ids.front()));
-  out["kind"] = DocumentIO::JointKindToString(asked.joint->kind);
-  out["gap_mm"] = gaps.front();
+  MateAdded out = MateAddedOf(*a.FindMateById(ids.front()));
+  out.kind = DocumentIO::JointKindToString(asked.joint->kind);
+  out.gap_mm = gaps.front();
   if (found)
-    out["faces"] = {{"a", FaceJson(found->a)},
-                    {"b", FaceJson(found->b)},
-                    {"contact_mm2", found->contactMm2}};
+    out.faces =
+        JointFaces{FaceRefOf(found->a), FaceRefOf(found->b), found->contactMm2};
   if (all) {
-    json joints = json::array();
+    std::vector<JointMateMade>& joints = out.joints.emplace();
     for (size_t k = 0; k < ids.size(); k++)
-      joints.push_back(json{{"id", ids[k]},
-                            {"gap_mm", gaps[k]},
-                            {"a", FaceJson(mates[k].a.anchor.face)},
-                            {"b", FaceJson(mates[k].b.anchor.face)}});
-    out["joints"] = std::move(joints);
+      joints.push_back(JointMateMade{ids[k], gaps[k],
+                                     FaceRefOf(mates[k].a.anchor.face),
+                                     FaceRefOf(mates[k].b.anchor.face)});
   }
   int errored = 0;
   for (const Mate& mm : a.GetMates())
     errored += MateErrored(mm) ? 1 : 0;
   SolveNews(a, errored, out);
   if (const Mate* mm = a.FindMateById(ids.front()); mm && !mm->error.empty())
-    out["error"] = mm->error;
+    out.error = mm->error;
   return out;
 }
 
@@ -2969,22 +3089,23 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
                           : CompanionName(*placedName, i < fit.parts.size()
                                                            ? fit.parts[i]
                                                            : std::string{}));
-    return json{{"occurrence", fit.occurrence},
-                {"size", fit.size},
-                {"clearance", fit.clearance},
-                {"grip_mm", fit.grip},
-                {"length_mm", fit.length},
-                {"blind", fit.blind},
-                {"summary", fit.summary},
-                {"placed", fit.placed},
-                {"parts", fit.parts},
-                // The joint, not the hardware: the mates that now hold the
-                // clamped parts to each other, one per interface the bolt
-                // spans. EMPTY when they were already held — the second bolt
-                // through one bracket adds nothing, and saying so is how a
-                // caller tells that from a failure to make one.
-                {"mates", fit.mates},
-                {"warnings", fit.warnings}};
+    FastenerFitted out;
+    out.occurrence = fit.occurrence;
+    out.size = fit.size;
+    out.clearance = fit.clearance;
+    out.grip_mm = fit.grip;
+    out.length_mm = fit.length;
+    out.blind = fit.blind;
+    out.summary = fit.summary;
+    out.placed = fit.placed;
+    out.parts = fit.parts;
+    // The joint, not the hardware: the mates that now hold the clamped parts
+    // to each other, one per interface the bolt spans. EMPTY when they were
+    // already held — the second bolt through one bracket adds nothing, and
+    // saying so is how a caller tells that from a failure to make one.
+    out.mates = fit.mates;
+    out.warnings = fit.warnings;
+    return remote::Answer(out);
   }
   if (m == "add_fastener") {
     const auto placedName = PlacedName(p);
@@ -3007,7 +3128,10 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
     for (const Occurrence& o : state.assembly->GetOccurrences())
       if (o.id == id)
         placed = o.name;
-    return json{{"occurrence", id}, {"part", placed}};
+    PartPlaced out;
+    out.occurrence = id;
+    out.part = placed;
+    return remote::Answer(out);
   }
   if (m == "add_bearing") {
     const auto placedName = PlacedName(p);
@@ -3027,7 +3151,7 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
       NamePlaced(state, id, *placedName);
     const Occurrence* placed = state.assembly->FindById(id);
     return remote::Answer(
-        PartPlaced{id, placed != nullptr ? placed->name : std::string{}});
+        PartPlaced{{}, id, placed != nullptr ? placed->name : std::string{}});
   }
   if (m == "list_bearings") {
     std::string why;
@@ -3221,8 +3345,10 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
     if (placedName)
       NamePlaced(state, id, *placedName);
     const Occurrence* placed = state.assembly->FindById(id);
-    return json{{"occurrence", id},
-                {"part", placed != nullptr ? placed->name : std::string{}}};
+    PartPlaced out;
+    out.occurrence = id;
+    out.part = placed != nullptr ? placed->name : std::string{};
+    return remote::Answer(out);
   }
   if (m == "list_retaining_rings") {
     const std::string name = p.at("standard").get<std::string>();
@@ -3411,14 +3537,15 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
       Occurrence* placed = state.assembly->FindById(id);
       placed->visible = visible;
       placed->fixed = fixed;
-      json out{
-          {"id", id},
-          {"part_id", placed->partId},
-          {"ref_kind",
-           placed->refKind == OccurrenceRef::Assembly ? "assembly" : "part"},
-          {"mirror", placed->mirror},
-          {"transform", DocumentIO::OccurrenceToJson(*placed)["transform"]}};
-      return out;
+      OccurrenceAdded out;
+      out.id = id;
+      out.part_id = placed->partId;
+      out.ref_kind =
+          placed->refKind == OccurrenceRef::Assembly ? "assembly" : "part";
+      out.mirror = placed->mirror;
+      // The file's transform (DocumentIO::OccurrenceToJson).
+      out.transform = OccurrenceRowOf(*placed).transform;
+      return remote::Answer(out);
     }
     if (!p.contains("part"))
       throw std::runtime_error(
@@ -3493,23 +3620,26 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
                                ui::AssemblyResolverFor(state), &why))
         throw std::runtime_error("cannot place '" + refName + "' here: " + why);
     }
-    const json identityTransform = {{"position", {0.0, 0.0, 0.0}},
-                                    {"orientation", {0.0, 0.0, 0.0, 1.0}}};
     // Build one occurrence-JSON and reuse the loader (id is reassigned on add).
-    Occurrence occ = DocumentIO::OccurrenceFromJson(
-        {{"id", 0},
-         {"name", p.value("name", refName)},
-         {"part_id", refId},
-         {"ref_kind", refKind == OccurrenceRef::Assembly ? "assembly" : "part"},
-         {"part_version", nullptr},
-         {"transform",
-          NormalizeTransform(p.value("transform", identityTransform))},
-         {"visible", p.value("visible", true)},
-         {"fixed", p.value("fixed", false)}});
+    Occurrence occ = [&] {
+      const json identityTransform = {{"position", {0.0, 0.0, 0.0}},
+                                      {"orientation", {0.0, 0.0, 0.0, 1.0}}};
+      return DocumentIO::OccurrenceFromJson(
+          {{"id", 0},
+           {"name", p.value("name", refName)},
+           {"part_id", refId},
+           {"ref_kind",
+            refKind == OccurrenceRef::Assembly ? "assembly" : "part"},
+           {"part_version", nullptr},
+           {"transform",
+            NormalizeTransform(p.value("transform", identityTransform))},
+           {"visible", p.value("visible", true)},
+           {"fixed", p.value("fixed", false)}});
+    }();
     // Placed in a configuration of what it places; a part's has to build.
     occ.configurationId =
         PlacedConfiguration(state, refKind, refId, refName,
-                            p.value("configuration", json(nullptr)));
+                            p.value("configuration", kNoConfiguration));
     if (occ.configurationId != 0 && refKind == OccurrenceRef::Part) {
       std::string bad;
       if (ui::ConfiguredPartDocument(state, refId, occ.configurationId, &bad) ==
@@ -3538,15 +3668,15 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
       ex.Bind("transform/position", occ.positionExpr[k], k);
     ui::SnapshotAssembly(state);
     const uint64_t id = state.assembly->AddOccurrence(occ);
-    json out{
-        {"id", id},
-        {"part_id", refId},
-        {"ref_kind", refKind == OccurrenceRef::Assembly ? "assembly" : "part"}};
+    OccurrenceAdded out;
+    out.id = id;
+    out.part_id = refId;
+    out.ref_kind = refKind == OccurrenceRef::Assembly ? "assembly" : "part";
     if (occ.flexible) {
-      out["flexible"] = true;
-      out["errored_mates"] = ui::SolveActiveAssembly(state);
+      out.flexible = true;
+      out.errored_mates = ui::SolveActiveAssembly(state);
     }
-    return out;
+    return remote::Answer(out);
   }
   if (m == "remove_occurrence") {
     if (!state.assembly)
@@ -3574,7 +3704,7 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
           "no occurrence with id " + std::to_string(gone) +
           ". Occurrences: " + OccurrenceCandidates(*state.assembly));
     }
-    return json::object();
+    return remote::Answer(ProjectEdit{});
   }
   if (m == "list_occurrences") {
     if (!state.assembly)
@@ -3704,7 +3834,8 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
               state, occId,
               mj.is_null() ? std::string() : mj.get<std::string>(), &why))
         throw std::runtime_error(why);
-      return DocumentIO::OccurrenceToJson(*state.assembly->FindById(occId));
+      return remote::Answer(
+          OccurrenceEditedOf(*state.assembly->FindById(occId)));
     }
     // The panel's "In BOM" checkbox is this same action.
     if (m == "set_occurrence_in_bom") {
@@ -3715,7 +3846,8 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
       if (!ui::SetOccurrenceInBom(state, occId, p.at("in_bom").get<bool>(),
                                   &why))
         throw std::runtime_error(why);
-      return DocumentIO::OccurrenceToJson(*state.assembly->FindById(occId));
+      return remote::Answer(
+          OccurrenceEditedOf(*state.assembly->FindById(occId)));
     }
     if (m == "set_occurrence_flexible" || m == "set_occurrence_configuration") {
       std::string why;
@@ -3732,22 +3864,20 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
         // document's active one.
         const uint64_t cfgId =
             PlacedConfiguration(state, occ->refKind, occ->partId, occ->name,
-                                p.value("configuration", json(nullptr)));
+                                p.value("configuration", kNoConfiguration));
         if (!ui::SetOccurrenceConfiguration(state, occId, cfgId, &why, &rep,
                                             &solved))
           throw std::runtime_error(why);
       }
       occ = state.assembly->FindById(occId);
-      json out = DocumentIO::OccurrenceToJson(*occ);
+      OccurrenceEdited out = OccurrenceEditedOf(*occ);
       if (solved) {
-        json regen{{"errored_mates", rep.erroredMates}};
+        OccurrenceSolve& solve = out.solve.emplace();
+        solve.errored_mates = rep.erroredMates;
         if (occ->flexible)
-          for (const json& row : FlexibleRows(state, rep))
-            if (row.at("occurrence").get<uint64_t>() == occ->id)
-              regen["flexible"] = row;
-        out["solve"] = std::move(regen);
+          solve.flexible = FlexibleRowOf(state, rep, occ->id);
       }
-      return out;
+      return remote::Answer(out);
     }
     // A refused call changes nothing: the hand is checked before the
     // snapshot.
@@ -3774,7 +3904,7 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
       // document. Moving a part along one axis is the common case, and the
       // occurrence's current pose is the only sensible default for the half
       // the caller did not mention.
-      const json t = NormalizeTransform(p.at("transform"));
+      const auto t = NormalizeTransform(p.at("transform"));
       if (t.contains("position")) {
         const glm::dvec3 at =
             remote::Vec3Param(t.at("position"), "transform.position");
@@ -3819,7 +3949,7 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
     state.assembly->BumpVersion();
     // Moving/grounding an occurrence can shift what the mates solve to (a fixed
     // anchor moved, or a mated occurrence was nudged and must be re-placed).
-    json regen;
+    std::optional<OccurrenceSolve> solve;
     // A placement set by hand stays where it was put in what its mates leave
     // free: a swivel's ball turned about its bore is not turned back by the
     // ball mate's stored rotation
@@ -3829,23 +3959,20 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
       kept = ui::KeepFreeDofsOfPlacement(state, occId);
     if (m == "set_occurrence_transform" || m == "set_occurrence_fixed") {
       const assembly::SolveReport rep = ui::SolveActiveAssemblyReport(state);
-      regen = json{{"errored_mates", rep.erroredMates}};
+      solve.emplace().errored_mates = rep.erroredMates;
       // A joint the move pulled apart (docs/assemblies/solver.md
       // #holding-mates): said here, not left for a solve to find.
       if (!rep.heldApartMates.empty())
-        regen["held_apart"] = rep.heldApartMates;
+        solve->held_apart = rep.heldApartMates;
       if (m == "set_occurrence_transform")
-        regen["kept_in_mates"] = kept;
+        solve->kept_in_mates = kept;
       if (occ->flexible)
-        for (const json& row : FlexibleRows(state, rep))
-          if (row.at("occurrence").get<uint64_t>() == occ->id)
-            regen["flexible"] = row;
+        solve->flexible = FlexibleRowOf(state, rep, occ->id);
     }
     occ = state.assembly->FindById(occId);
-    json out = DocumentIO::OccurrenceToJson(*occ);
-    if (!regen.is_null())
-      out["solve"] = std::move(regen);
-    return out;
+    OccurrenceEdited out = OccurrenceEditedOf(*occ);
+    out.solve = std::move(solve);
+    return remote::Answer(out);
   }
   // ---- Mates (A3) ---------------------------------------------------------
   // A connector spec is {occurrence, origin:true} or
@@ -3861,13 +3988,13 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
     // rpc-params: dx_range_mm_expr, dy_range_mm_expr, cone_deg_expr
     // rpc-params: joint, all
     if (p.contains("joint") && !p.at("joint").is_null())
-      return AddJointMateRpc(state, p);
+      return remote::Answer(AddJointMateRpc(state, p));
     if (p.contains("all"))
       throw std::runtime_error("add_mate `all` joins each touching face pair "
                                "of a JOINT: it goes with `joint`");
     const ExprArgs ex(p, kMateExprKeys, state.projectSymbols);
     const RpcParams& p = ex.Params();
-    auto connToJson = [&state](const json& c) -> json {
+    auto connToJson = [&state](const json& c) {
       json anchor;
       const Occurrence* o = nullptr;
       if (state.assembly != nullptr && c.contains("occurrence")) {
@@ -4004,23 +4131,25 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
         out["inner_path"] = c.at("inner_path");
       return out;
     };
-    json mateJson = {
-        {"id", 0},
-        {"name", p.value("name", std::string{"Mate"})},
-        {"mate_type", p.value("type", std::string{"fastened"})},
-        {"a", connToJson(p.at("a"))},
-        {"b", connToJson(p.at("b"))},
-        {"flipped", p.value("flipped", true)},
-        {"rotation", MateRotationRadians(p.contains("rotation_deg"),
-                                         p.value("rotation_deg", 0.0), 0.0)},
-        {"offset", p.value("offset", 0.0)}};
-    if (p.contains("dx"))
-      mateJson["dx"] = p.at("dx"); // planar
-    if (p.contains("dy"))
-      mateJson["dy"] = p.at("dy"); // planar
-    if (p.contains("ball_rotation"))
-      mateJson["ball_rotation"] = p.at("ball_rotation");
-    Mate mate = DocumentIO::MateFromJson(mateJson);
+    Mate mate = [&] {
+      json mateJson = {
+          {"id", 0},
+          {"name", p.value("name", std::string{"Mate"})},
+          {"mate_type", p.value("type", std::string{"fastened"})},
+          {"a", connToJson(p.at("a"))},
+          {"b", connToJson(p.at("b"))},
+          {"flipped", p.value("flipped", true)},
+          {"rotation", MateRotationRadians(p.contains("rotation_deg"),
+                                           p.value("rotation_deg", 0.0), 0.0)},
+          {"offset", p.value("offset", 0.0)}};
+      if (p.contains("dx"))
+        mateJson["dx"] = p.at("dx"); // planar
+      if (p.contains("dy"))
+        mateJson["dy"] = p.at("dy"); // planar
+      if (p.contains("ball_rotation"))
+        mateJson["ball_rotation"] = p.at("ball_rotation");
+      return DocumentIO::MateFromJson(mateJson);
+    }();
     // Limits (docs/assemblies/README.md#mate-limits), checked against the
     // starting values given here before anything is added.
     // rpc-params: rotation_range_deg, offset_range_mm, dx_range_mm
@@ -4075,15 +4204,15 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
     // matters now that `derive` decides some of these numbers — the reply is
     // where a caller reads what the app chose, and it should not have to
     // convert radians to know.
-    json out = MateJson(*state.assembly->FindMateById(id));
+    MateAdded out = MateAddedOf(*state.assembly->FindMateById(id));
     // errored_mates is the GLOBAL count after the re-solve (an earlier
     // broken mate keeps it non-zero even when THIS mate is fine) — name the
     // actual offenders so a script never has to guess which one failed.
     SolveNews(*state.assembly, errored, out);
     if (const Mate* mm = state.assembly->FindMateById(id);
         mm && !mm->error.empty())
-      out["error"] = mm->error;
-    return out;
+      out.error = mm->error;
+    return remote::Answer(out);
   }
   if (m == "set_mate" && p.contains("path") && !p.at("path").is_null() &&
       !p.at("path").empty()) {
@@ -4153,22 +4282,26 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
       }
     const assembly::SolveReport rep = ui::SolveActiveAssemblyReport(
         state, assembly::Driven{mate->id, dof, path});
-    json out{{"id", mate->id}, {"path", path}, {"name", mate->name}};
+    MateSet out;
+    out.id = mate->id;
+    out.path = path;
+    out.name = mate->name;
     const Occurrence* after = state.assembly->FindById(path.front());
     if (const InnerMateDof* d = after->FindInnerMateDof(mate->id)) {
-      out["rotation"] = d->rotation.value;
-      out["rotation_deg"] = d->rotation.Degrees();
-      WriteExprText(out, "rotation_deg", d->rotation.expr);
-      WriteExpr(out, "offset", d->offset);
+      out.rotation = d->rotation.value;
+      out.rotation_deg = d->rotation.Degrees();
+      out.rotation_deg_expr = ExprTextOf(d->rotation.expr);
+      out.offset = d->offset.value;
+      out.offset_expr = ExprTextOf(d->offset.expr);
     }
-    out["errored_mates"] = rep.erroredMates;
+    out.errored_mates = rep.erroredMates;
     if (!rep.limits.empty())
-      out["limits_held"] = LimitsJson(rep);
+      out.limits_held = LimitsOf(rep);
     for (const assembly::SolveReport::InnerMate& im : rep.innerMates)
       if (im.occurrence == path.front() && im.mate == mate->id &&
           !im.error.empty())
-        out["error"] = im.error;
-    return out;
+        out.error = im.error;
+    return remote::Answer(out);
   }
   if (m == "set_mate") {
     // The branch above takes a non-empty `path`; this one an empty one.
@@ -4291,16 +4424,16 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
         state,
         {mate->id, p.contains("offset") ? MateDof::Offset : MateDof::Rotation});
     mate = state.assembly->FindMateById(edited.id);
-    json out = MateJson(*mate);
+    MateSet out = MateSetOf(*mate);
     if (!mate->error.empty())
-      out["error"] = mate->error;
+      out.error = mate->error;
     if (mate->hold == HoldState::HeldApart)
-      out["status"] = "held_apart";
+      out.status = "held_apart";
     // A loop held against a limit says so here, in the call that moved it:
     // which mate, which limit, and where it stands.
     if (!rep.limits.empty())
-      out["limits_held"] = LimitsJson(rep);
-    return out;
+      out.limits_held = LimitsOf(rep);
+    return remote::Answer(out);
   }
   if (m == "remove_mate") {
     if (!state.assembly)
@@ -4313,7 +4446,7 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
       throw std::runtime_error("no such mate");
     }
     ui::SolveActiveAssembly(state); // freed occurrences keep their last pose
-    return json::object();
+    return remote::Answer(ProjectEdit{});
   }
   if (m == "list_mates") {
     if (!state.assembly)
@@ -4460,7 +4593,7 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
                     "): leave teeth out, it is that count");
               zp = given;
             }
-            json bare = pj;
+            auto bare = pj;
             bare.erase("teeth");
             bare.erase("constant");
             Relation planet = assembly::MakePlanet(
@@ -4505,7 +4638,7 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
                                      "own");
       // Gears share an axis direction: a member more than 5 degrees off the
       // first one's is named, as a gear pair's skew axles are.
-      json warnings = json::array();
+      std::vector<std::string> warnings;
       if (r.kind != RelationKind::LinearN) {
         std::optional<glm::dvec3> axis;
         for (const Relation& each : made)
@@ -4536,25 +4669,17 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
       for (Relation& each : made)
         ids.push_back(state.assembly->AddRelation(std::move(each)));
       ui::SolveActiveAssembly(state);
-      const auto withStatus = [&](uint64_t id) {
-        const Relation* rel = state.assembly->FindRelationById(id);
-        json rj = DocumentIO::RelationToJson(*rel);
-        if (!rel->error.empty())
-          rj["error"] = rel->error;
-        if (!rel->held.empty())
-          rj["held"] = rel->held;
-        return rj;
-      };
-      json out = withStatus(ids[0]);
+      RelationEdited out =
+          RelationEditedOf(*state.assembly->FindRelationById(ids[0]));
       if (ids.size() > 1) {
-        json planets = json::array();
+        std::vector<RelationRow>& planets = out.planets.emplace();
         for (size_t i = 1; i < ids.size(); i++)
-          planets.push_back(withStatus(ids[i]));
-        out["planets"] = std::move(planets);
+          planets.push_back(
+              RelationEditedOf(*state.assembly->FindRelationById(ids[i])));
       }
       if (!warnings.empty())
-        out["warnings"] = warnings;
-      return out;
+        out.warnings = warnings;
+      return remote::Answer(out);
     }
     r.mateA = p.at("a").get<uint64_t>();
     r.mateB = p.at("b").get<uint64_t>();
@@ -5186,7 +5311,7 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
     // pinion's axis is never a rack (the first demo did exactly that, and
     // read as "the pinion moves up"), so it is refused; gears on skew axes
     // are unusual but real (bevel, crossed helical), so those get a warning.
-    json warnings = json::array();
+    std::vector<std::string> warnings;
     {
       const auto fa = ui::MateConnectorWorldAt(state, r.mateAPath, a->a);
       const auto fb = ui::MateConnectorWorldAt(state, r.mateBPath, b->a);
@@ -5255,15 +5380,13 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
     ui::SnapshotAssembly(state);
     const uint64_t id = state.assembly->AddRelation(std::move(r));
     ui::SolveActiveAssembly(state);
-    json out =
-        DocumentIO::RelationToJson(*state.assembly->FindRelationById(id));
-    AddLinearUnitRatio(out, *state.assembly->FindRelationById(id));
-    if (const Relation* made = state.assembly->FindRelationById(id);
-        made != nullptr && !made->error.empty())
-      out["error"] = made->error;
+    RelationEdited out =
+        RelationEditedOf(*state.assembly->FindRelationById(id));
+    // This branch has always left the held member out.
+    out.held.reset();
     if (!warnings.empty())
-      out["warnings"] = warnings;
-    return out;
+      out.warnings = warnings;
+    return remote::Answer(out);
   }
   if (m == "set_relation") {
     if (!state.assembly)
@@ -5468,13 +5591,7 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
     }
     state.assembly->BumpVersion();
     ui::SolveActiveAssembly(state);
-    json out = DocumentIO::RelationToJson(*r);
-    AddLinearUnitRatio(out, *r);
-    if (!r->error.empty())
-      out["error"] = r->error;
-    if (!r->held.empty())
-      out["held"] = r->held;
-    return out;
+    return remote::Answer(RelationEditedOf(*r));
   }
   if (m == "remove_relation") {
     if (!state.assembly)
@@ -5487,7 +5604,7 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
       throw std::runtime_error("no such relation");
     }
     ui::SolveActiveAssembly(state);
-    return json::object();
+    return remote::Answer(ProjectEdit{});
   }
   if (m == "list_relations") {
     if (!state.assembly)
@@ -5508,7 +5625,7 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
     if (id && !state.assembly->FindMateById(id))
       throw std::runtime_error("no such mate");
     ui::SelectMate(state, id);
-    return json{{"selected", id}};
+    return remote::Answer(SelectedAnswer{id});
   }
   if (m == "select_occurrence") {
     if (!state.assembly)
@@ -5525,7 +5642,7 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
           "no occurrence with id " + std::to_string(id) +
           ". Occurrences: " + OccurrenceCandidates(*state.assembly));
     ui::SelectOccurrence(state, id); // highlights + shows the drag gizmo
-    return json{{"selected", id}};
+    return remote::Answer(SelectedAnswer{id});
   }
   if (m == "solve_assembly") {
     if (!state.assembly)
@@ -5636,8 +5753,9 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
     ui::SnapshotAssembly(state);
     ExplodedView v;
     v.name = p.value("name", std::string{"Exploded"});
-    const uint64_t id = state.assembly->AddExplodedView(std::move(v));
-    return json{{"id", id}};
+    ExplodedViewAdded out;
+    out.id = state.assembly->AddExplodedView(std::move(v));
+    return remote::Answer(out);
   }
   if (m == "remove_exploded_view") {
     if (!state.assembly)
@@ -5653,7 +5771,7 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
       state.gpu.syncedDocumentVersion = UINT64_MAX;
     }
     state.assembly->BumpVersion();
-    return json::object();
+    return remote::Answer(ProjectEdit{});
   }
   if (m == "list_exploded_views") {
     if (!state.assembly)
@@ -5661,21 +5779,8 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
           "the active document is not an assembly — switch tabs with "
           "set_active_part (see list_parts)");
     ExplodedViewList out;
-    for (const ExplodedView& v : state.assembly->GetExplodedViews()) {
-      ExplodedViewRow& row = out.views.emplace_back();
-      row.type = "ExplodedView";
-      row.id = v.id;
-      row.name = v.name;
-      for (const ExplodeStep& st : v.steps) {
-        ExplodeStepRow& step = row.steps.emplace_back();
-        step.occurrence = st.occurrenceId;
-        step.offset = Xyz(st.offset);
-        if (AnyBound(st.offsetExpr))
-          step.offset_expr = st.offsetExpr;
-        if (!st.path.empty())
-          step.path = st.path;
-      }
-    }
+    for (const ExplodedView& v : state.assembly->GetExplodedViews())
+      out.views.push_back(ExplodedViewRowOf(v));
     out.active = state.activeExplodedView;
     out.factor = state.explodeFactor;
     return remote::Answer(out);
@@ -5748,7 +5853,9 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
     for (int k = 0; k < 3; k++)
       ex.Bind("offset", step->offsetExpr[k], k);
     state.assembly->BumpVersion(); // resyncs when this view is active
-    return DocumentIO::ExplodedViewToJson(*v);
+    ExplodedViewEdited out;
+    static_cast<ExplodedViewRow&>(out) = ExplodedViewRowOf(*v);
+    return remote::Answer(out);
   }
   if (m == "auto_explode") {
     // params: {view?} — radial seed from the assembly centroid (snapshots).
@@ -5780,10 +5887,11 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
     // the silent-nothing trap.
     if (created)
       state.activeExplodedView = id;
-    json out = DocumentIO::ExplodedViewToJson(
-        *state.assembly->FindExplodedViewById(id));
-    out["view"] = id; // the (possibly just-created) view id
-    return out;
+    AutoExplodeAnswer out;
+    static_cast<ExplodedViewRow&>(out) =
+        ExplodedViewRowOf(*state.assembly->FindExplodedViewById(id));
+    out.view = id; // the (possibly just-created) view id
+    return remote::Answer(out);
   }
   if (m == "set_explode") {
     // Display state (transient, never saved): which view is applied and how
@@ -5818,8 +5926,8 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
     }
     state.gpu.syncedDocumentVersion =
         UINT64_MAX; // display change: force resync
-    return json{{"active", state.activeExplodedView},
-                {"factor", state.explodeFactor}};
+    return remote::Answer(
+        ExplodeDisplayAnswer{state.activeExplodedView, state.explodeFactor});
   }
   if (m == "check_attachment") {
     // rpc-params: ground, occurrences
@@ -5895,94 +6003,83 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
           "the active document is not an assembly — switch tabs with "
           "set_active_part (see list_parts)");
     const ui::BomTable bom = ui::ComputeBom(state);
-    json rows = json::array();
+    BomAnswer out;
     for (const ui::BomRow& r : bom.rows) {
-      json row = {{"part_id", r.partId},
-                  {"part", r.partName},
-                  {"configuration", r.configuration},
-                  {"configuration_id", r.configurationId},
-                  {"hand", r.mirrored ? "mirrored" : "as_modelled"},
-                  {"quantity", r.quantity},
-                  {"material", r.material},
-                  {"standard", r.standard},
-                  {"designation", r.designation},
-                  {"unit_volume", r.unitVolume}};
-      row["unit_mass_g"] = r.massKnown ? json(r.unitMassG) : json(nullptr);
-      row["total_mass_g"] =
-          r.massKnown ? json(r.unitMassG * r.quantity) : json(nullptr);
+      BomLine& row = out.rows.emplace_back();
+      row.part_id = r.partId;
+      row.part = r.partName;
+      row.configuration = r.configuration;
+      row.configuration_id = r.configurationId;
+      row.hand = r.mirrored ? "mirrored" : "as_modelled";
+      row.quantity = r.quantity;
+      row.material = r.material;
+      row.standard = r.standard;
+      row.designation = r.designation;
+      row.unit_volume = r.unitVolume;
+      if (r.massKnown) {
+        row.unit_mass_g = r.unitMassG;
+        row.total_mass_g = r.unitMassG * r.quantity;
+      }
       // The bodies whose mass is an override, not their material's.
       if (!r.overridden.empty())
-        row["overridden"] = r.overridden;
+        row.overridden = r.overridden;
       // The bodies weighed as laid up, by a simulation's laminate.
       if (!r.laidUp.empty())
-        row["laid_up"] = {{"bodies", r.laidUp}, {"simulation", r.laidUpIn}};
+        row.laid_up = BomLaidUp{r.laidUp, r.laidUpIn};
       // A printed part: what one weighs as it prints, or why that is not
       // known; null for a part not printed. And the plates it prints on.
-      if (r.printed)
-        row["printed"] =
-            r.printedKnown
-                ? json{{"unit_mass_g", r.unitPrintedMassG},
-                       {"total_mass_g", r.unitPrintedMassG * r.quantity}}
-                : json{{"why", r.printedWhy}};
-      else
-        row["printed"] = nullptr;
-      json plates = json::array();
+      if (r.printed) {
+        BomPrinted& printed = row.printed.emplace();
+        if (r.printedKnown) {
+          printed.unit_mass_g = r.unitPrintedMassG;
+          printed.total_mass_g = r.unitPrintedMassG * r.quantity;
+        } else {
+          printed.why = r.printedWhy;
+        }
+      }
       for (const auto& [name, n] : r.plates)
-        plates.push_back({{"plate", name}, {"pieces", n}});
-      row["plates"] = plates;
+        row.plates.push_back(BomPlate{name, n});
       if (r.pair >= 0)
-        row["pair"] = r.pair;
+        row.pair = r.pair;
       // Where it comes from (docs/assemblies/README.md#part-sources).
-      row["source"] = r.source;
-      row["vendor"] = r.vendor;
-      row["part_number"] = r.partNumber;
-      row["process"] = r.process;
-      row["output"] = r.output;
+      row.source = r.source;
+      row.vendor = r.vendor;
+      row.part_number = r.partNumber;
+      row.process = r.process;
+      row.output = r.output;
       if (!r.url.empty())
-        row["url"] = r.url;
-      if (r.catalogueMassG)
-        row["catalogue_mass_g"] = *r.catalogueMassG;
-      if (r.lengthMm)
-        row["length_mm"] = *r.lengthMm;
-      rows.push_back(row);
+        row.url = r.url;
+      row.catalogue_mass_g = r.catalogueMassG;
+      row.length_mm = r.lengthMm;
     }
-    std::map<std::string, size_t> counted = {
-        {"bought", 0}, {"made", 0}, {"unsourced", 0}};
+    out.by_source = BomBySource{0, 0, 0};
     for (const ui::BomRow& r : bom.rows)
-      counted[r.source]++;
-    const json bySource = counted;
-    json out = {
-        {"rows", rows},
-        {"by_source", bySource},
-        {"total",
-         {{"mass_g", bom.massKnown ? json(bom.totalMassG) : json(nullptr)},
-          {"made_mass_g",
-           bom.madeMassKnown ? json(bom.totalMadeMassG) : json(nullptr)}}}};
+      ++(r.source == "bought" ? out.by_source.bought
+         : r.source == "made" ? out.by_source.made
+                              : out.by_source.unsourced);
+    if (bom.massKnown)
+      out.total.mass_g = bom.totalMassG;
+    if (bom.madeMassKnown)
+      out.total.made_mass_g = bom.totalMadeMassG;
     if (!bom.warnings.empty())
-      out["warnings"] = bom.warnings; // V2: WHY a mass went null
+      out.warnings = bom.warnings; // V2: WHY a mass went null
     // A loom's wires as bought: the spool usage per type, colour, number.
     if (!bom.wires.empty()) {
-      json wires = json::array();
-      for (const ui::BomWireSpool& w : bom.wires) {
-        json wj{{"type", w.type},     {"od_mm", w.odMm},
-                {"colour", w.colour}, {"part_number", w.partNumber},
-                {"wires", w.wires},   {"length_mm", w.lengthMm},
-                {"mass_g", w.massG},  {"routes", w.routes}};
-        if (w.gaugeMm2)
-          wj["gauge_mm2"] = *w.gaugeMm2;
-        wires.push_back(std::move(wj));
-      }
-      out["wires"] = std::move(wires);
+      std::vector<BomWire>& wires = out.wires.emplace();
+      for (const ui::BomWireSpool& w : bom.wires)
+        wires.push_back(BomWire{w.type, w.gaugeMm2, w.odMm, w.colour,
+                                w.partNumber, w.wires, w.lengthMm, w.massG,
+                                w.routes});
     }
     // The pieces welds and brazes make one of
     // (docs/assemblies/README.md#joints-and-attachment): the parts are still
     // rows above, each bought or made; a weldment is what leaves the welder.
-    json weldments = json::array();
+    std::vector<BomWeldment> weldments;
     for (const std::vector<std::string>& piece : ui::ActiveWeldments(state))
-      weldments.push_back({{"parts", piece}});
+      weldments.push_back(BomWeldment{piece});
     if (!weldments.empty())
-      out["weldments"] = std::move(weldments);
-    return out;
+      out.weldments = std::move(weldments);
+    return remote::Answer(out);
   }
   if (m == "set_hand_names") {
     Document* part = remote::ResolvePartParam(state, p.at("part"));
@@ -6021,7 +6118,7 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
       throw std::runtime_error("cannot write " + path +
                                " — does the parent directory exist?");
     out << ui::BomToCsv(bom);
-    return json{{"path", path}, {"rows", bom.rows.size()}};
+    return remote::Answer(BomExported{path, bom.rows.size()});
   }
   if (m == "set_active_part") {
     // {part: name|id|index} through the ONE resolver rename_part uses —
@@ -6048,7 +6145,7 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
           "also work); list_parts shows every tab");
     }
     ui::SetActivePart(state, slot);
-    return json{{"active", state.activePart}};
+    return remote::Answer(ActiveTabAnswer{state.activePart});
   }
   if (m == "edit_in_context") {
     // In-context editing (A4): activates the occurrence's part tab with the
@@ -6067,9 +6164,9 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
           "occurrence of it as modelled, and the mirrored one follows");
     if (!ui::EnterInContextEdit(state, p.at("occurrence").get<uint64_t>()))
       throw std::runtime_error("no such occurrence (or its part is missing)");
-    return json{{"active", state.activePart},
-                {"assembly_slot", state.inContext.assemblySlotId},
-                {"occurrence", state.inContext.occurrenceId}};
+    return remote::Answer(InContextAnswer{state.activePart,
+                                          state.inContext.assemblySlotId,
+                                          state.inContext.occurrenceId});
   }
   if (m == "delete_part") {
     // One way of naming the tab: a second went unread and was refused as
@@ -6090,7 +6187,9 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
     std::string why;
     if (!ui::DeletePart(state, slot, &why))
       throw std::runtime_error(why.empty() ? "cannot delete that tab" : why);
-    return json{{"active", state.activePart}};
+    PartDeleted out;
+    out.active = state.activePart;
+    return remote::Answer(out);
   }
   return std::nullopt;
 }

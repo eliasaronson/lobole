@@ -1,22 +1,30 @@
 {
- "string_rows": 168,
+ "string_rows": 137,
  "struct_rows": [
   "accept_candidates",
   "add_assembly",
   "add_assertion",
   "add_bearing",
   "add_configuration",
+  "add_exploded_view",
+  "add_fastener",
   "add_harness_view",
   "add_job_fixture",
+  "add_mate",
+  "add_occurrence",
   "add_part",
+  "add_relation",
   "add_requirement",
+  "add_retaining_ring",
   "add_rod_end",
   "add_route",
   "add_route_type",
   "add_spherical_bearing",
+  "auto_explode",
   "autosave_now",
   "autosave_status",
   "background_jobs",
+  "bom",
   "branch_create",
   "branch_list",
   "branch_merge",
@@ -57,6 +65,7 @@
   "create_folder",
   "curve_points",
   "debug_crash",
+  "delete_part",
   "delete_table",
   "delete_template",
   "delete_variable",
@@ -64,6 +73,8 @@
   "design_sweep",
   "design_sweep_result",
   "dissolve_folder",
+  "edit_in_context",
+  "export_bom",
   "export_brep",
   "export_dxf",
   "export_route_cut_list",
@@ -75,6 +86,7 @@
   "extract_variables",
   "fetch",
   "fit_bearing",
+  "fit_fastener",
   "fit_primitive",
   "fit_retaining_ring",
   "fit_rod_end",
@@ -166,9 +178,14 @@
   "remote_list",
   "remote_remove",
   "remove_configuration",
+  "remove_exploded_view",
+  "remove_mate",
+  "remove_occurrence",
+  "remove_relation",
   "remove_requirement",
   "remove_route",
   "rename_folder",
+  "rename_occurrence",
   "rename_part",
   "rename_variable",
   "render_sheet",
@@ -184,16 +201,30 @@
   "scroll_panel",
   "section_fit",
   "select_face",
+  "select_mate",
+  "select_occurrence",
   "set_active_configuration",
+  "set_active_part",
   "set_assembly_sequence",
   "set_camera",
   "set_configuration",
+  "set_explode",
+  "set_explode_step",
   "set_hand_names",
   "set_job_fixture",
   "set_job_part",
   "set_keybinding",
+  "set_mate",
+  "set_occurrence_configuration",
+  "set_occurrence_fixed",
+  "set_occurrence_flexible",
+  "set_occurrence_in_bom",
+  "set_occurrence_material",
+  "set_occurrence_transform",
+  "set_occurrence_visible",
   "set_part_source",
   "set_print_process",
+  "set_relation",
   "set_render_options",
   "set_requirement",
   "set_route",
@@ -228,6 +259,31 @@
    "why": "an operation's per-type fields: whichever rows of the op-field table (cam::OpFieldRows) its type uses, and each one's _expr text when bound; the keys follow the table and the type"
   },
   {
+   "struct": "DescribeAnswer",
+   "field": "constraint_value_units",
+   "why": "keyed by sketch constraint kind (remote::ConstraintValueUnits), each value the unit its number is in; the grammar has no map type"
+  },
+  {
+   "struct": "DescribeAnswer",
+   "field": "materials",
+   "why": "keyed by material slug (CADMaterials::MaterialLibrary::AllSlugs), each value that material's properties, a key only when it has the property; the grammar has no map type"
+  },
+  {
+   "struct": "DescribeMethod",
+   "field": "request_schema",
+   "why": "a JSON Schema document (draft 2020-12), made from the row's grammar: its own language, not an answer's keys"
+  },
+  {
+   "struct": "DescribeMethod",
+   "field": "result_schema",
+   "why": "a JSON Schema document (draft 2020-12), made from the row's grammar: its own language, not an answer's keys (an inspection method's, from InspectionContracts)"
+  },
+  {
+   "struct": "DescribeMethod",
+   "field": "returns_schema",
+   "why": "a JSON Schema document (draft 2020-12), made from the row's grammar: its own language, not an answer's keys"
+  },
+  {
    "struct": "DesignSweepAnswer",
    "field": "first_failure",
    "why": "keyed by the caller's swept variable names (the row grammar has no map type); each value is {below?, above?: {last_ok, failed, why}}"
@@ -238,11 +294,6 @@
    "why": "keyed by the caller's swept variable names (the row grammar has no map type); each value is {below?, above?: {last_ok, failed, why}}"
   },
   {
-   "struct": "SettingsValues",
-   "field": "keys",
-   "why": "the user's keymap overrides, command id to chord, as set_keybinding stored them (the row grammar has no map type)"
-  },
-  {
    "struct": "RequirementRow",
    "field": "detail",
    "why": "evidence whose shape is the measure kind's (about 30 kinds), saved in the project and read back from older files; to type: a variant over the kinds' details"
@@ -251,6 +302,11 @@
    "struct": "RequirementRow",
    "field": "measure",
    "why": "the measure spec the caller gave add_requirement, stored and answered as given"
+  },
+  {
+   "struct": "SettingsValues",
+   "field": "keys",
+   "why": "the user's keymap overrides, command id to chord, as set_keybinding stored them (the row grammar has no map type)"
   },
   {
    "struct": "SimLayup",
@@ -286,31 +342,6 @@
    "struct": "TemplateParam",
    "field": "example",
    "why": "a parameter's example as saved or imported: a number, a string, or an `on` reference, answered as given"
-  },
-  {
-   "struct": "DescribeAnswer",
-   "field": "constraint_value_units",
-   "why": "keyed by sketch constraint kind (remote::ConstraintValueUnits), each value the unit its number is in; the grammar has no map type"
-  },
-  {
-   "struct": "DescribeAnswer",
-   "field": "materials",
-   "why": "keyed by material slug (CADMaterials::MaterialLibrary::AllSlugs), each value that material's properties, a key only when it has the property; the grammar has no map type"
-  },
-  {
-   "struct": "DescribeMethod",
-   "field": "request_schema",
-   "why": "a JSON Schema document (draft 2020-12), made from the row's grammar: its own language, not an answer's keys"
-  },
-  {
-   "struct": "DescribeMethod",
-   "field": "returns_schema",
-   "why": "a JSON Schema document (draft 2020-12), made from the row's grammar: its own language, not an answer's keys"
-  },
-  {
-   "struct": "DescribeMethod",
-   "field": "result_schema",
-   "why": "a JSON Schema document (draft 2020-12), made from the row's grammar: its own language, not an answer's keys (an inspection method's, from InspectionContracts)"
   }
  ]
 }
