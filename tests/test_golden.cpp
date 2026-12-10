@@ -973,7 +973,7 @@ void AssertMatchesExpect(const Document& doc, const nlohmann::json& expect,
       }
     CHECK(got == expect.at("frame_routes"));
   }
-  // vNEXT: datums on datums (docs/modeling/README.md#datums-on-datums). A
+  // v272: datums on datums (docs/modeling/README.md#datums-on-datums). A
   // through Frame resolves where its points put it, and a point read as
   // something else -- the frame id lost, a stale coordinate kept -- moves
   // the frame; the golden states each frame's origin and axes.

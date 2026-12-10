@@ -999,14 +999,14 @@ FrameKind FrameKindFromString(const std::string& s) {
     return FrameKind::FromElement;
   if (s == "offset")
     return FrameKind::Offset;
-  if (s == "through") // vNEXT
+  if (s == "through") // v272
     return FrameKind::Through;
   throw std::runtime_error("unknown Frame kind '" + s +
                            "' (expected one of: explicit, from_element, "
                            "offset, through)");
 }
 
-// A datum's point (vNEXT; docs/modeling/README.md#datums-on-datums):
+// A datum's point (v272; docs/modeling/README.md#datums-on-datums):
 // [x, y, z], or {frame: id}, a Frame of the part whose origin it is.
 json DatumPointJson(uint64_t frameId, const glm::dvec3& at) {
   if (frameId != 0)
@@ -1849,7 +1849,7 @@ json FeatureToJson(const Feature& feature) {
                               fr->rotationExpr[2]};
       break;
     }
-    case FrameKind::Through: { // vNEXT
+    case FrameKind::Through: { // v272
       const auto point = [&](const char* key, const DatumPoint& p) {
         j[key] = DatumPointJson(p.frameId, p.at);
         if (p.frameId == 0)
@@ -4431,7 +4431,7 @@ std::unique_ptr<Feature> FeatureFromJson(const json& j) {
       triple("rotation_deg", fr->rotationDeg, /*required=*/false);
       exprTriple("rotation_expr", fr->rotationExpr);
       break;
-    case FrameKind::Through: { // vNEXT
+    case FrameKind::Through: { // v272
       for (const char* key :
            {"z_axis", "x_axis", "elements", "flip", "parent_id", "offset",
             "offset_expr", "rotation_deg", "rotation_expr"})
@@ -4528,7 +4528,7 @@ std::unique_ptr<Feature> FeatureFromJson(const json& j) {
                                    j.at("kind").dump() + " takes no `" + key +
                                    "`");
     }
-    // Each point [x, y, z] or {frame: id} (vNEXT).
+    // Each point [x, y, z] or {frame: id} (v272).
     const auto readPoints = [&] {
       std::vector<uint64_t> frames;
       for (const auto& pj : j.value("points", json::array())) {

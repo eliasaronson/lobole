@@ -323,7 +323,7 @@ Code: `DatumPoint`, `frame::PointOnFrame` and `frame::WhyDegenerate` in
 `SerializeFeatures.cpp` (`DatumPointJson`, `ReadDatumPoint`); the RPC's
 name lookup is `ResolveDatumPointFrames` (`RemoteModeling.cpp`). Tests:
 `tests/test_datum_points.cpp`, `tests/frame_smoke.py`; golden
-`vNEXT-frame-through`.
+`v272-frame-through`.
 
 ### Extrude
 

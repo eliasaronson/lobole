@@ -1252,9 +1252,9 @@
       "source": "tests/golden/v271-hole-pattern-copy.json"
     },
     {
-      "design": "golden/vNEXT-frame-through",
+      "design": "golden/v272-frame-through",
       "kind": "golden",
-      "source": "tests/golden/vNEXT-frame-through.json"
+      "source": "tests/golden/v272-frame-through.json"
     },
     {
       "design": "golden/v194-edge-names-by-geometry",

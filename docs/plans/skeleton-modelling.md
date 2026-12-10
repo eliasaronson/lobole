@@ -290,8 +290,8 @@ Each area then lands by itself and leaves the others baked:
   re-anchors a mate a relation names and the relation still drives it; a
   connector that does not resolve is refused with nothing changed. Stage 3:
   a reference part weighs nothing, is no BOM row, clashes with nothing, is
-  absent from a still and present in the viewport. A vNEXT golden for the
-  format change (`vNEXT-reference-part`) with their rows in format.md's pending table.
+  absent from a still and present in the viewport. A v272 golden for the
+  format change (`v272-reference-part`) with their rows in format.md's pending table.
 - `tools/test-fast.sh`, `tools/ctest -L 'sketch|solver|assembly|tube'`,
   the GUI suite, `tools/ctest -L pygui -j1`, the action matrix, and the
   fs_ev generator.
