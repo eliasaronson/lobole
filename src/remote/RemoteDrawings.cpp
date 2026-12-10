@@ -12,6 +12,7 @@
 #include "remote/ExprArgs.h"
 #include "remote/RemoteHelpers.h"
 #include "remote/RemoteProject.h"
+#include "remote/results/DrawingsResults.h"
 #include "ui/AppState.h"
 #include "ui/AssemblyActions.h" // PartDocById / AssemblyDocById (view cost)
 #include "ui/BackgroundJobs.h"
@@ -44,7 +45,7 @@ static constexpr MethodDoc DrawingMethods[] = {
      "Edit the active drawing's sheet {size?, landscape?, title_block?}.",
      "landscape, size, title_block"},
     {"list_drawings", "List drawing documents.", "", remote::NoFlags,
-     "drawings:{dims:int, id:int, index:int, name:string, views:int}[]"},
+     remote::Returns<DrawingListAnswer>()},
     {"set_drawing_view",
      "Edit a view {id, position?, scale?, name?, "
      "show_hidden?, quality?, base_view?, configuration?, rotation_deg?}; "
@@ -104,11 +105,7 @@ static constexpr MethodDoc DrawingMethods[] = {
      "views up to date first, waiting for their projection as update_drawing "
      "does; a dimension or note on a view still projecting is `pending`, "
      "never `dangling_dim`.",
-     "drawing, update", remote::NoFlags,
-     "dims:int, issues:{detail:string, kind:string, view?:int, "
-     "other_view?:int, dim?:int, note?:int}[], ok:bool, "
-     "receipt:{claims:object[], schema:string, standing:string, "
-     "summary:string}, views:int"},
+     "drawing, update", remote::NoFlags, remote::Returns<DrawingCheckAnswer>()},
     {"add_drawing_view",
      "Add an HLR view of a part/assembly {drawing, source, orientation, "
      "scale, position, configuration?, rotation_deg?}. `rotation_deg` turns "
@@ -175,15 +172,7 @@ static constexpr MethodDoc DrawingMethods[] = {
      "normalised — a pair's time counts for both of its members, because "
      "leaving out either avoids it. A cached re-projection reports zero, "
      "which is what it spent.",
-     "", remote::NoFlags,
-     "views:{base_view:int, bbox:number[][]|null, bend_lines?:int, "
-     "configuration:int, cost?:object, curves:int, has_geometry:bool, "
-     "hidden:any[], id:int, name:string, orientation:string, "
-     "position:number[], quality:string, scale:number, "
-     "show_hidden:bool, source_id:int, stale:bool, section?:object, "
-     "detail?:object, exploded_view?:int, warnings?:string[], "
-     "error?:string, rotation_deg?:number, scale_expr?:string, "
-     "position_expr?:string[], rotation_deg_expr?:string}[]"},
+     "", remote::NoFlags, remote::Returns<DrawingViewsAnswer>()},
     {"update_drawing",
      "Re-project all views from current geometry. {drawing?} names the sheet. "
      "`budget_s` bounds the WHOLE "
@@ -211,11 +200,7 @@ static constexpr MethodDoc DrawingMethods[] = {
     {"list_drawing_geometry",
      "Projected 2D curves of a view (for picking/dimensioning): `center`, "
      "`radius`, `p1`/`p2` in the view plane, mm at model scale.",
-     "view", remote::NoFlags,
-     "geometry:{bbox?:number[][], kind:string, p1?:number[], "
-     "p2?:number[], ref:object, source_feature?:object, source_id:int, "
-     "type:string, visible:bool, center?:number[], closed?:bool, "
-     "radius?:number}[]"},
+     "view", remote::NoFlags, remote::Returns<DrawingGeometryAnswer>()},
     {"add_drawing_dim",
      "Add a driven dimension between picked view geometry {view, kind, refs: "
      "[{edge | sil_face: {feature_id, element}, end?: 1 | 2, extreme?, "
@@ -238,8 +223,7 @@ static constexpr MethodDoc DrawingMethods[] = {
      "dry_run, kind, offset, refs, view"},
     {"remove_drawing_dim", "Remove a dimension by id.", "id"},
     {"list_drawing_dims", "List dimensions with values.", "", remote::NoFlags,
-     "dims:{id:int, kind:string, resolved:bool, text:string, "
-     "value:number, view:int}[]"},
+     remote::Returns<DrawingDimsAnswer>()},
     {"add_harness_view",
      "Add a flattened HARNESS view (docs/drawings/README.md#harness-views): "
      "route `route` (id or name) of assembly `source` (name or id; omitted, "
@@ -262,9 +246,7 @@ static constexpr MethodDoc DrawingMethods[] = {
      "drawing?:int|string, source?:int|string, route:int|string, "
      "root:int|string, scale?:number>0, position?:number[2], tables?:bool, "
      "name?:string",
-     remote::NoFlags,
-     "bbox:number[4], id:int, position:number[2], root:int, scale:number, "
-     "spools?:int, wires?:int"},
+     remote::NoFlags, remote::Returns<DrawingHarnessAnswer>()},
     {"export_drawing",
      "Export the drawing to SVG or PDF by extension {path}. The views are "
      "brought up to date first: a stale or half-projected sheet is never "
@@ -326,9 +308,7 @@ static constexpr MethodDoc DrawingMethods[] = {
      "the model moves. One undo step. Needs an assembly view (a parts list "
      "note numbers them when there is one). The views are brought up to "
      "date first, waiting for their projection as update_drawing does.",
-     "views", remote::NoFlags,
-     "crossings:int, placed:{item:int, note:int, occurrence:int, "
-     "part:string, position:number[], view:int}[], unplaced:any[]"},
+     "views", remote::NoFlags, remote::Returns<DrawingBalloonsAnswer>()},
     {"layout_weld_notes",
      "A weld note (ISO 2553 symbol) for every weld joint of the views' "
      "assembly {views: [ids]} (docs/drawings/README.md#weld-notes): each on "
@@ -344,9 +324,7 @@ static constexpr MethodDoc DrawingMethods[] = {
      "notes already on those views are replaced; a joint a view hides "
      "(set_weld_note shown: false) is left off. One undo step; the views "
      "are brought up to date first.",
-     "views", remote::NoFlags,
-     "placed:{joint:int[], note:int, position:number[], text:string, "
-     "view:int}[], unplaced:string[]"},
+     "views", remote::NoFlags, remote::Returns<DrawingWeldLayoutAnswer>()},
     {"set_weld_note",
      "Hide or show one joint's weld note on a view {view, joint, shown} "
      "(docs/drawings/README.md#weld-notes); `joint` is the joint mate's id, "
@@ -358,16 +336,13 @@ static constexpr MethodDoc DrawingMethods[] = {
      "weld of the view's assembly, or, shown, when the view draws none of "
      "its toe line. One undo step.",
      "joint, shown, view", remote::NoFlags,
-     "placed:object[], hidden_welds:int[][]"},
+     remote::Returns<DrawingWeldNoteAnswer>()},
     {"remove_drawing_note",
      "Remove a note by id. A datum a feature control frame names is refused, "
      "naming the frame: remove or change the frame first.",
      "id"},
     {"list_drawing_notes", "List notes with leader state and table kind.", "",
-     remote::NoFlags,
-     "notes:{error:string, id:int, leader_resolved:bool, pos:number[], "
-     "resolved:bool, resolved_text:string, style:string, table:string, "
-     "text:string, view:int, fcf?:object, dim?:int, joint?:int[]}[]"},
+     remote::NoFlags, remote::Returns<DrawingNotesAnswer>()},
 };
 std::span<const MethodDoc> DrawingMethodDocs() { return DrawingMethods; }
 
@@ -544,18 +519,22 @@ FeatureControlFrame ParseFcf(const json& fj) {
   return f;
 }
 
-json FcfJson(const FeatureControlFrame& f) {
-  return {{"symbol", GeoSymbolToString(f.symbol)},
-          {"tolerance_mm", f.tolerance},
-          {"diameter", f.diameterZone},
-          {"modifier", MaterialModifierToString(f.modifier)},
-          {"datums", f.datums}};
+DrawingFcf DrawingFcfOf(const FeatureControlFrame& f) {
+  DrawingFcf out;
+  out.symbol = GeoSymbolToString(f.symbol);
+  out.tolerance_mm = f.tolerance.value;
+  out.diameter = f.diameterZone;
+  out.modifier = MaterialModifierToString(f.modifier);
+  out.datums = f.datums;
+  if (!f.tolerance.expr.empty())
+    out.tolerance_mm_expr = f.tolerance.expr;
+  return out;
 }
 
 // The layout report shared by check_drawing and export_drawing: resolve
 // every dim, compute per-view staleness, run the validator. Reads only
 // derived state (plus the document) — never mutates or snapshots.
-json DrawingIssuesJson(ui::AppState& state) {
+std::vector<DrawingIssueRow> DrawingIssuesOf(ui::AppState& state) {
   std::vector<drawing::ResolvedDim> dims;
   for (const DrawingDim& dim : state.drawing->GetDims())
     dims.push_back(ui::ResolveDrawingDim(state, dim));
@@ -569,10 +548,12 @@ json DrawingIssuesJson(ui::AppState& state) {
   std::vector<drawing::ResolvedNote> notes;
   for (const auto& note : state.drawing->GetNotes())
     notes.push_back(ui::ResolveDrawingNote(state, note));
-  json arr = json::array();
+  std::vector<DrawingIssueRow> arr;
   for (const drawing::DrawingIssue& i : drawing::ValidateDrawing(
            *state.drawing, state.drawingRenders, dims, stale, notes)) {
-    json ij = {{"kind", i.kind}, {"detail", i.detail}};
+    DrawingIssueRow ij;
+    ij.kind = i.kind;
+    ij.detail = i.detail;
     // On a view still projecting, a dimension with nothing to stand on yet
     // is PENDING, not dangling, and the view is not unprojected: it is on
     // its way (docs/drawings/README.md#projection-off-the-frame).
@@ -587,21 +568,27 @@ json DrawingIssuesJson(ui::AppState& state) {
     if (onView != 0 && ui::DrawingViewProjecting(state, onView) &&
         (i.kind == "dangling_dim" || i.kind == "unprojected_view" ||
          i.kind == "stale_view")) {
-      ij["kind"] = "pending";
-      ij["detail"] = "view " + std::to_string(onView) +
-                     " is still projecting; this is checked once it lands";
+      ij.kind = "pending";
+      ij.detail = "view " + std::to_string(onView) +
+                  " is still projecting; this is checked once it lands";
     }
     if (i.viewId)
-      ij["view"] = i.viewId;
+      ij.view = i.viewId;
     if (i.otherViewId)
-      ij["other_view"] = i.otherViewId;
+      ij.other_view = i.otherViewId;
     if (i.noteId)
-      ij["note"] = i.noteId;
+      ij.note = i.noteId;
     if (i.dimId)
-      ij["dim"] = i.dimId;
+      ij.dim = i.dimId;
     arr.push_back(std::move(ij));
   }
   return arr;
+}
+
+// The same rows as JSON, for the answers that are not structs yet
+// (export_drawing, a dry run's `issues`).
+json DrawingIssuesJson(ui::AppState& state) {
+  return result::Encode(DrawingIssuesOf(state));
 }
 
 } // namespace
@@ -959,25 +946,34 @@ DrawingView SetViewFromParams(ui::AppState& state, const DrawingView& view,
 // Shares OVERLAP and are not normalised: a pair's cost counts for both of its
 // members, because leaving out either one avoids that pair. Normalising them
 // into a pie would be a tidier lie.
-json CostBySourceJson(ui::AppState& state, const DrawingView& view,
-                      const drawing::SheetView& sheet) {
-  json arr = json::array();
+std::vector<DrawingViewCostShare>
+CostBySourceOf(ui::AppState& state, const DrawingView& view,
+               const drawing::SheetView& sheet) {
+  std::vector<DrawingViewCostShare> arr;
   Document* part = ui::PartDocById(state, view.sourceDocId);
   const AssemblyDocument* asmDoc = ui::AssemblyDocById(state, view.sourceDocId);
   for (const auto& cost : sheet.costBySource) {
-    json entry = {{"id", cost.sourceId}, {"ms", cost.ms}};
+    DrawingViewCostShare entry;
+    entry.id = cost.sourceId;
+    entry.ms = cost.ms;
     if (asmDoc != nullptr) {
       if (const Occurrence* occ = asmDoc->FindById(cost.sourceId))
-        entry["name"] = occ->name;
+        entry.name = occ->name;
     } else if (part != nullptr) {
       for (size_t i = 0; i < part->FeatureCount(); i++)
         if (const Feature* f = part->GetFeature(i);
             f && f->GetId() == cost.sourceId)
-          entry["name"] = f->GetName();
+          entry.name = f->GetName();
     }
     arr.push_back(std::move(entry));
   }
   return arr;
+}
+
+// The same, as JSON, for add_drawing_view's answer (not a struct yet).
+json CostBySourceJson(ui::AppState& state, const DrawingView& view,
+                      const drawing::SheetView& sheet) {
+  return result::Encode(CostBySourceOf(state, view, sheet));
 }
 
 // "This view took 18 s and one occurrence was 88% of it" — with the name and
@@ -994,10 +990,11 @@ std::optional<std::string> SlowViewWarning(ui::AppState& state,
   const auto& top = sheet.costBySource.front(); // sorted by cost
   if (top.ms < total * 0.5)
     return std::nullopt; // spread across the model: nothing to single out
-  const json named = CostBySourceJson(state, view, sheet);
-  std::string name = named.empty() || !named.front().contains("name")
+  const std::vector<DrawingViewCostShare> named =
+      CostBySourceOf(state, view, sheet);
+  std::string name = named.empty() || !named.front().name
                          ? std::to_string(top.sourceId)
-                         : named.front().at("name").get<std::string>();
+                         : *named.front().name;
   char buf[256];
   snprintf(buf, sizeof buf,
            "this view cost %.1f s and '%s' accounts for %.0f%% of it — "
@@ -1005,6 +1002,117 @@ std::optional<std::string> SlowViewWarning(ui::AppState& state,
            "projects the whole view polygonally",
            total / 1000.0, name.c_str(), 100.0 * top.ms / total);
   return std::string(buf);
+}
+
+// An expression's text on a list_drawing_views row, where WriteSlotText puts
+// it in a view's JSON: `<key>_expr` beside the number it drives, a list with
+// "" for the literal entries when the number is a list.
+void ViewSlotText(DrawingViewRow& row, const ExprSlot& slot) {
+  if (!slot.Bound())
+    return;
+  const std::string& path = slot.Path();
+  const auto entry = [&](std::optional<std::vector<std::string>>& texts,
+                         size_t n, char k) {
+    if (!texts)
+      texts.emplace(n);
+    texts->at(static_cast<size_t>(k - '0')) = slot.Expr();
+  };
+  if (path == "scale")
+    row.scale_expr = slot.Expr();
+  else if (path.starts_with("position/") && path.size() == 10)
+    entry(row.position_expr, 2, path.back());
+  else if (path == "rotation_deg" && row.rotation_deg)
+    row.rotation_deg_expr = slot.Expr();
+  else if (path.starts_with("section/point/") && row.section)
+    entry(row.section->point_expr, 3, path.back());
+  else if (path.starts_with("detail/center/") && row.detail)
+    entry(row.detail->center_expr, 3, path.back());
+  else if (path == "detail/radius_mm" && row.detail)
+    row.detail->radius_mm_expr = slot.Expr();
+}
+
+// One list_drawing_views row: the view, its projection's state and what the
+// projection cost.
+DrawingViewRow DrawingViewRowOf(ui::AppState& state, const DrawingView& view) {
+  DrawingViewRow vj;
+  vj.id = view.id;
+  vj.name = view.name;
+  vj.source_id = view.sourceDocId;
+  vj.orientation = ViewOrientationToString(view.orientation);
+  vj.scale = view.scale.value;
+  vj.base_view = view.baseViewId;
+  vj.position = {view.position.x, view.position.y};
+  vj.show_hidden = view.showHidden;
+  vj.quality = view.quality;
+  vj.hidden = view.hidden;
+  vj.configuration = view.configuration;
+  if (view.explodedView != 0)
+    vj.exploded_view = view.explodedView;
+  if (view.harness.on)
+    vj.harness = DrawingViewHarness{view.harness.route, view.harness.root};
+  if (view.section.on) {
+    DrawingViewSection section;
+    section.point = Xyz(view.section.point);
+    section.label = view.section.label;
+    vj.section = section;
+  }
+  if (view.detail.on) {
+    DrawingViewDetail detail;
+    detail.view = view.detail.parentViewId;
+    detail.center = Xyz(view.detail.center);
+    detail.radius_mm = view.detail.radius.value;
+    detail.label = view.detail.label;
+    vj.detail = detail;
+  }
+  if (view.rotationDeg != 0.0 || view.rotationDeg.Bound())
+    vj.rotation_deg = view.rotationDeg.value;
+  drawing::VisitViewExprs(
+      const_cast<DrawingView&>(view),
+      [&](const ExprSlot& slot) { ViewSlotText(vj, slot); });
+  const auto it = state.drawingRenders.find(view.id);
+  if (it == state.drawingRenders.end()) {
+    vj.curves = 0;
+    vj.has_geometry = false;
+    vj.stale = true; // never projected
+    return vj;       // bbox null
+  }
+  const drawing::SheetView& sv = it->second;
+  vj.curves = sv.curves.size();
+  vj.bend_lines = CountBends(sv);
+  vj.has_geometry = sv.hasGeometry;
+  vj.stale = ui::DrawingSourceVersion(state, view.sourceDocId) !=
+             sv.solvedSourceVersion;
+  // Sheet-mm bounds of the projected geometry — the rect check_drawing
+  // judges and set_drawing_view layouts against.
+  if (sv.hasGeometry)
+    vj.bbox = std::vector<std::vector<double>>{{sv.bboxMin.x, sv.bboxMin.y},
+                                               {sv.bboxMax.x, sv.bboxMax.y}};
+  // What the projection COST, so "this sheet is slow" is a number rather
+  // than a stopwatch. A view holds no geometry until something projects it,
+  // and the bill is all HLR (W3).
+  if (const auto warn = SlowViewWarning(state, view, sv))
+    vj.warnings = std::vector<std::string>{*warn};
+  const auto& stats = sv.projectionStats;
+  DrawingViewCost cost;
+  cost.outline_ms = sv.updateMs;
+  cost.hide_ms = sv.hideMs;
+  cost.hlr_edges = sv.dsEdges;
+  cost.bodies = sv.bodies;
+  cost.self_ms = stats.selfMs;
+  cost.pair_ms = stats.pairMs;
+  cost.self_calls = stats.selfCalls;
+  cost.pair_calls = stats.pairCalls;
+  cost.self_hits = stats.selfHits;
+  cost.pair_hits = stats.pairHits;
+  cost.projection_hit = stats.projectionHit;
+  cost.cache_bytes = stats.cacheBytes;
+  // WHICH occupants cost that, by name: the bill is rarely spread evenly
+  // and `hidden` acts on names.
+  cost.by_occurrence = CostBySourceOf(state, view, sv);
+  vj.cost = cost;
+  if (!sv.error.empty())
+    vj.error = sv.error;
+  return vj;
 }
 } // namespace
 
@@ -1065,12 +1173,13 @@ json UpdateDrawingAnswer(ui::AppState& state) {
 }
 
 // check_drawing's answer, judging the views as they are now.
-json CheckDrawingAnswer(ui::AppState& state) {
-  const json issues = DrawingIssuesJson(state);
-  json out{{"ok", issues.empty()},
-           {"issues", issues},
-           {"views", state.drawing->ViewCount()},
-           {"dims", state.drawing->DimCount()}};
+DrawingCheckAnswer CheckDrawingAnswer(ui::AppState& state) {
+  DrawingCheckAnswer out;
+  out.issues = DrawingIssuesOf(state);
+  const std::vector<DrawingIssueRow>& issues = out.issues;
+  out.ok = issues.empty();
+  out.views = state.drawing->ViewCount();
+  out.dims = state.drawing->DimCount();
   // A sheet with no views passes every check there is. That is the "valid
   // over nothing" shape again (core/Receipt.h): `ok: true` is true and it is
   // not a drawing anyone can build from.
@@ -1098,7 +1207,7 @@ json CheckDrawingAnswer(ui::AppState& state) {
                            "no dimensions on this sheet, so nothing here says "
                            "how big anything is");
   }
-  AttachReceipt(out, receipt);
+  out.receipt = ReceiptOf(receipt);
   return out;
 }
 
@@ -1164,7 +1273,7 @@ public:
       answer = UpdateDrawingAnswer(state);
     } else if (m_method == "check_drawing") {
       (void)p.contains("update");
-      answer = CheckDrawingAnswer(state);
+      answer = Answer(CheckDrawingAnswer(state));
     } else {
       answer = ExportDrawingAnswer(state, p.at("path").get<std::string>(),
                                    /*update=*/false);
@@ -1296,7 +1405,7 @@ json DryRunDrawingAdd(ui::AppState& state, const std::string& m,
   std::set<uint64_t> rendered;
   for (const auto& [id, view] : state.drawingRenders)
     rendered.insert(id);
-  const json issuesBefore = CheckDrawingAnswer(state).at("issues");
+  const json issuesBefore = DrawingIssuesJson(state);
   const auto restore = [&] {
     *state.drawing = before;
     state.drawingHistory = history;
@@ -1324,7 +1433,7 @@ json DryRunDrawingAdd(ui::AppState& state, const std::string& m,
     // overlap is known; the renders go with the restore.
     if (m == "add_drawing_view" && out.value("needs_update", false))
       ui::UpdateDrawingRendersNow(state);
-    issuesAfter = CheckDrawingAnswer(state).at("issues");
+    issuesAfter = DrawingIssuesJson(state);
   } catch (...) {
     g_inDryRun = false;
     restore();
@@ -1408,7 +1517,7 @@ std::optional<json> HandleDrawingRpc(ui::AppState& state, const std::string& m,
   }
   if (m == "list_drawings") {
     ui::EnsureParts(state);
-    json arr = json::array();
+    DrawingListAnswer out;
     for (size_t i = 0; i < state.parts.size(); i++) {
       if (state.parts[i].kind != ui::DocKind::Drawing)
         continue;
@@ -1416,13 +1525,14 @@ std::optional<json> HandleDrawingRpc(ui::AppState& state, const std::string& m,
       const DrawingDocument* dwg = static_cast<int>(i) == state.activePart
                                        ? state.drawing.get()
                                        : state.parts[i].drawing.get();
-      arr.push_back({{"name", state.parts[i].name},
-                     {"index", i},
-                     {"id", state.parts[i].id},
-                     {"views", dwg ? dwg->ViewCount() : 0},
-                     {"dims", dwg ? dwg->DimCount() : 0}});
+      DrawingSheetRow& row = out.drawings.emplace_back();
+      row.name = state.parts[i].name;
+      row.index = i;
+      row.id = state.parts[i].id;
+      row.views = dwg ? dwg->ViewCount() : 0;
+      row.dims = dwg ? dwg->DimCount() : 0;
     }
-    return json{{"drawings", arr}};
+    return remote::Answer(out);
   }
   if (m == "add_drawing_view") {
     if (p.value("dry_run", false) && !g_inDryRun)
@@ -1592,7 +1702,7 @@ std::optional<json> HandleDrawingRpc(ui::AppState& state, const std::string& m,
       ui::UpdateDrawingRendersNow(state);
     // Built by CheckDrawingAnswer, which a parked request answers with too.
     // rpc-returns-from: src/remote/RemoteDrawings.cpp
-    return CheckDrawingAnswer(state);
+    return remote::Answer(CheckDrawingAnswer(state));
   }
   if (m == "update_drawing") {
     if (p.contains("drawing"))
@@ -1615,89 +1725,10 @@ std::optional<json> HandleDrawingRpc(ui::AppState& state, const std::string& m,
   if (m == "list_drawing_views") {
     if (!state.drawing)
       throw std::runtime_error("the active document is not a drawing");
-    json arr = json::array();
-    for (const DrawingView& view : state.drawing->GetViews()) {
-      json vj = {{"id", view.id},
-                 {"name", view.name},
-                 {"source_id", view.sourceDocId},
-                 {"orientation", ViewOrientationToString(view.orientation)},
-                 {"scale", view.scale},
-                 {"base_view", view.baseViewId},
-                 {"position", {view.position.x, view.position.y}},
-                 {"show_hidden", view.showHidden},
-                 {"quality", view.quality},
-                 {"hidden", view.hidden},
-                 {"configuration", view.configuration}};
-      if (view.explodedView != 0)
-        vj["exploded_view"] = view.explodedView;
-      if (view.harness.on)
-        vj["harness"] = {{"route", view.harness.route},
-                         {"root", view.harness.root}};
-      if (view.section.on)
-        vj["section"] = {{"point",
-                          {view.section.point.x, view.section.point.y,
-                           view.section.point.z}},
-                         {"label", view.section.label}};
-      if (view.detail.on)
-        vj["detail"] = {{"view", view.detail.parentViewId},
-                        {"center",
-                         {view.detail.center.x, view.detail.center.y,
-                          view.detail.center.z}},
-                        {"radius_mm", view.detail.radius},
-                        {"label", view.detail.label}};
-      if (view.rotationDeg != 0.0 || view.rotationDeg.Bound())
-        vj["rotation_deg"] = view.rotationDeg;
-      drawing::VisitViewExprs(
-          const_cast<DrawingView&>(view),
-          [&](const ExprSlot& slot) { WriteSlotText(vj, slot); });
-      const auto it = state.drawingRenders.find(view.id);
-      if (it != state.drawingRenders.end()) {
-        vj["curves"] = it->second.curves.size();
-        vj["bend_lines"] = CountBends(it->second);
-        vj["has_geometry"] = it->second.hasGeometry;
-        vj["stale"] = ui::DrawingSourceVersion(state, view.sourceDocId) !=
-                      it->second.solvedSourceVersion;
-        // Sheet-mm bounds of the projected geometry — the rect check_drawing
-        // judges and set_drawing_view layouts against.
-        vj["bbox"] = it->second.hasGeometry
-                         ? json{{it->second.bboxMin.x, it->second.bboxMin.y},
-                                {it->second.bboxMax.x, it->second.bboxMax.y}}
-                         : json(nullptr);
-        // What the projection COST, so "this sheet is slow" is a number
-        // rather than a stopwatch. A view holds no geometry until something
-        // projects it, and the bill is all HLR (W3).
-        {
-          const auto& stats = it->second.projectionStats;
-          if (const auto warn = SlowViewWarning(state, view, it->second))
-            vj["warnings"] = json::array({*warn});
-          vj["cost"] = {
-              {"outline_ms", it->second.updateMs},
-              {"hide_ms", it->second.hideMs},
-              {"hlr_edges", it->second.dsEdges},
-              {"bodies", it->second.bodies},
-              {"self_ms", stats.selfMs},
-              {"pair_ms", stats.pairMs},
-              {"self_calls", stats.selfCalls},
-              {"pair_calls", stats.pairCalls},
-              {"self_hits", stats.selfHits},
-              {"pair_hits", stats.pairHits},
-              {"projection_hit", stats.projectionHit},
-              {"cache_bytes", stats.cacheBytes},
-              // WHICH occupants cost that, by name: the bill is
-              // rarely spread evenly and `hidden` acts on names.
-              {"by_occurrence", CostBySourceJson(state, view, it->second)}};
-        }
-        if (!it->second.error.empty())
-          vj["error"] = it->second.error;
-      } else {
-        vj["curves"] = 0;
-        vj["has_geometry"] = false;
-        vj["stale"] = true; // never projected
-        vj["bbox"] = nullptr;
-      }
-      arr.push_back(vj);
-    }
-    return json{{"views", arr}};
+    DrawingViewsAnswer out;
+    for (const DrawingView& view : state.drawing->GetViews())
+      out.views.push_back(DrawingViewRowOf(state, view));
+    return remote::Answer(out);
   }
   if (m == "add_drawing_note") {
     // A dry run comes back through this branch for its keys.
@@ -1838,30 +1869,30 @@ std::optional<json> HandleDrawingRpc(ui::AppState& state, const std::string& m,
   if (m == "list_drawing_notes") {
     if (!state.drawing)
       throw std::runtime_error("the active document is not a drawing");
-    json arr = json::array();
+    DrawingNotesAnswer out;
     for (const DrawingNote& n : state.drawing->GetNotes()) {
       const auto rn = ui::ResolveDrawingNote(state, n);
-      arr.push_back({{"id", n.id},
-                     {"text", n.text},
-                     {"resolved_text", rn.text},
-                     {"resolved", rn.resolved},
-                     {"error", rn.error},
-                     {"pos", {n.pos.x, n.pos.y}},
-                     {"view", n.viewId},
-                     {"table", NoteTableToString(n.table)},
-                     {"style", NoteStyleToString(n.style)},
-                     {"leader_resolved", rn.hasLeader}});
+      DrawingNoteRow& row = out.notes.emplace_back();
+      row.id = n.id;
+      row.text = n.text;
+      row.resolved_text = rn.text;
+      row.resolved = rn.resolved;
+      row.error = rn.error;
+      row.pos = {n.pos.x, n.pos.y};
+      row.view = n.viewId;
+      row.table = NoteTableToString(n.table);
+      row.style = NoteStyleToString(n.style);
+      row.leader_resolved = rn.hasLeader;
       if (n.style == NoteStyle::Fcf) {
-        arr.back()["fcf"] = FcfJson(n.fcf);
-        WriteExprText(arr.back()["fcf"], "tolerance_mm", n.fcf.tolerance.expr);
+        row.fcf = DrawingFcfOf(n.fcf);
         if (n.attachDim != 0)
-          arr.back()["dim"] = n.attachDim;
-        arr.back()["pos"] = {rn.pos.x, rn.pos.y}; // where it stands
+          row.dim = n.attachDim;
+        row.pos = {rn.pos.x, rn.pos.y}; // where it stands
       }
       if (n.style == NoteStyle::Weld)
-        arr.back()["joint"] = n.joint;
+        row.joint = n.joint;
     }
-    return json{{"notes", arr}};
+    return remote::Answer(out);
   }
   if (m == "layout_weld_notes") {
     if (!state.drawing)
@@ -1876,14 +1907,17 @@ std::optional<json> HandleDrawingRpc(ui::AppState& state, const std::string& m,
     std::string err;
     if (!ui::LayoutDrawingWeldNotes(state, views, report, &err))
       throw std::runtime_error(err);
-    json placed = json::array();
-    for (const auto& w : report.placed)
-      placed.push_back({{"note", w.note},
-                        {"view", w.view},
-                        {"joint", w.joint},
-                        {"text", w.text},
-                        {"position", {w.position.x, w.position.y}}});
-    return json{{"placed", placed}, {"unplaced", report.unplaced}};
+    DrawingWeldLayoutAnswer out;
+    for (const auto& w : report.placed) {
+      DrawingWeldPlacedOnView& row = out.placed.emplace_back();
+      row.note = w.note;
+      row.view = w.view;
+      row.joint = w.joint;
+      row.text = w.text;
+      row.position = {w.position.x, w.position.y};
+    }
+    out.unplaced = report.unplaced;
+    return remote::Answer(out);
   }
   if (m == "set_weld_note") {
     if (!state.drawing)
@@ -1910,16 +1944,17 @@ std::optional<json> HandleDrawingRpc(ui::AppState& state, const std::string& m,
     if (!ui::SetWeldNoteShown(state, view, joint, p.at("shown").get<bool>(),
                               &report, &why))
       throw std::runtime_error(why);
-    json placed = json::array();
-    for (const auto& w : report.placed)
-      placed.push_back({{"note", w.note},
-                        {"joint", w.joint},
-                        {"text", w.text},
-                        {"position", {w.position.x, w.position.y}}});
-    const DrawingView* dv = state.drawing->FindView(view);
-    return json{{"placed", placed},
-                {"hidden_welds",
-                 dv ? dv->hiddenWelds : std::vector<std::vector<uint64_t>>{}}};
+    DrawingWeldNoteAnswer out;
+    for (const auto& w : report.placed) {
+      DrawingWeldPlaced& row = out.placed.emplace_back();
+      row.note = w.note;
+      row.joint = w.joint;
+      row.text = w.text;
+      row.position = {w.position.x, w.position.y};
+    }
+    if (const DrawingView* dv = state.drawing->FindView(view))
+      out.hidden_welds = dv->hiddenWelds;
+    return remote::Answer(out);
   }
   if (m == "layout_balloons") {
     if (!state.drawing)
@@ -1934,17 +1969,19 @@ std::optional<json> HandleDrawingRpc(ui::AppState& state, const std::string& m,
     std::string err;
     if (!ui::LayoutDrawingBalloons(state, views, report, &err))
       throw std::runtime_error(err);
-    json placed = json::array();
-    for (const auto& b : report.placed)
-      placed.push_back({{"note", b.note},
-                        {"item", b.item},
-                        {"part", b.part},
-                        {"view", b.view},
-                        {"occurrence", b.occurrence},
-                        {"position", {b.position.x, b.position.y}}});
-    return json{{"placed", placed},
-                {"unplaced", report.unplaced},
-                {"crossings", report.crossings}};
+    DrawingBalloonsAnswer out;
+    for (const auto& b : report.placed) {
+      DrawingBalloonPlaced& row = out.placed.emplace_back();
+      row.note = b.note;
+      row.item = b.item;
+      row.part = b.part;
+      row.view = b.view;
+      row.occurrence = b.occurrence;
+      row.position = {b.position.x, b.position.y};
+    }
+    out.unplaced = report.unplaced;
+    out.crossings = report.crossings;
+    return remote::Answer(out);
   }
   if (m == "add_harness_view") {
     // Everything is read and checked before a tab is switched or the sheet
@@ -2024,16 +2061,17 @@ std::optional<json> HandleDrawingRpc(ui::AppState& state, const std::string& m,
     std::string why;
     if (ui::AddHarnessView(state, req, placed, &why) == 0)
       throw std::runtime_error("add_harness_view: " + why);
-    json out{{"id", placed.view},
-             {"root", placed.root},
-             {"scale", placed.scale},
-             {"position", {placed.position.x, placed.position.y}},
-             {"bbox", {placed.lo.x, placed.lo.y, placed.hi.x, placed.hi.y}}};
+    DrawingHarnessAnswer out;
+    out.id = placed.view;
+    out.root = placed.root;
+    out.scale = placed.scale;
+    out.position = {placed.position.x, placed.position.y};
+    out.bbox = {placed.lo.x, placed.lo.y, placed.hi.x, placed.hi.y};
     if (placed.wires != 0) {
-      out["wires"] = placed.wires;
-      out["spools"] = placed.spools;
+      out.wires = placed.wires;
+      out.spools = placed.spools;
     }
-    return out;
+    return remote::Answer(out);
   }
   if (m == "export_drawing") {
     if (!state.drawing)
@@ -2058,7 +2096,8 @@ std::optional<json> HandleDrawingRpc(ui::AppState& state, const std::string& m,
     const Document* srcDoc = nullptr;
     if (const DrawingView* view = state.drawing->FindView(viewId))
       srcDoc = ui::DrawingSourceDocument(state, view->sourceDocId);
-    json edges = json::array();
+    DrawingGeometryAnswer out;
+    std::vector<DrawingGeometryRow>& edges = out.geometry;
     std::map<std::string, size_t> seen; // key -> index into `edges`
     for (const drawing::SheetCurve& c : it->second.curves) {
       const bool isEdge = c.edge.IsSet();
@@ -2068,17 +2107,19 @@ std::optional<json> HandleDrawingRpc(ui::AppState& state, const std::string& m,
       const std::string key = std::to_string(c.sourceId) + "|" +
                               (isEdge ? "e|" : "s|") +
                               std::to_string(ref.featureId) + "|" + ref.name;
-      const auto fillGeometry = [&](json& e) {
-        e["visible"] = c.visible;
+      // Sets what this segment says and leaves the rest as it was: a
+      // representative replaced keeps the keys only the old one had.
+      const auto fillGeometry = [&](DrawingGeometryRow& e) {
+        e.visible = c.visible;
         if (c.conicRadius > 0.0) {
-          e["type"] = "circle";
-          e["center"] = {c.conicCenter.x, c.conicCenter.y};
-          e["radius"] = c.conicRadius;
-          e["closed"] = c.closed; // full circle (bore) vs arc (fillet)
+          e.type = "circle";
+          e.center = std::vector<double>{c.conicCenter.x, c.conicCenter.y};
+          e.radius = c.conicRadius;
+          e.closed = c.closed; // full circle (bore) vs arc (fillet)
         } else if (c.points.size() >= 2) {
-          e["type"] = c.curveType == 0 ? "line" : "curve";
-          e["p1"] = {c.points.front().x, c.points.front().y};
-          e["p2"] = {c.points.back().x, c.points.back().y};
+          e.type = c.curveType == 0 ? "line" : "curve";
+          e.p1 = std::vector<double>{c.points.front().x, c.points.front().y};
+          e.p2 = std::vector<double>{c.points.back().x, c.points.back().y};
           // Where the curve reaches, for a ref's `extreme`: a curved
           // outline's top is neither p1 nor p2.
           glm::dvec2 lo(1e30), hi(-1e30);
@@ -2086,28 +2127,28 @@ std::optional<json> HandleDrawingRpc(ui::AppState& state, const std::string& m,
             lo = glm::min(lo, q);
             hi = glm::max(hi, q);
           }
-          e["bbox"] = {{lo.x, lo.y}, {hi.x, hi.y}};
+          e.bbox = std::vector<std::vector<double>>{{lo.x, lo.y}, {hi.x, hi.y}};
         }
       };
       const auto found = seen.find(key);
       if (found != seen.end()) {
-        json& e = edges[found->second];
+        DrawingGeometryRow& e = edges[found->second];
         // A later full-sweep segment upgrades `closed`; a visible segment
         // replaces a hidden representative's geometry.
-        if (c.conicRadius > 0.0 && c.closed && e.contains("closed"))
-          e["closed"] = true;
-        if (!e.value("visible", true) && c.visible) {
-          const bool wasClosed = e.value("closed", false);
+        if (c.conicRadius > 0.0 && c.closed && e.closed)
+          e.closed = true;
+        if (!e.visible && c.visible) {
+          const bool wasClosed = e.closed.value_or(false);
           fillGeometry(e);
-          if (e.contains("closed"))
-            e["closed"] = e["closed"].get<bool>() || wasClosed;
+          if (e.closed)
+            e.closed = *e.closed || wasClosed;
         }
         continue;
       }
-      json e = {
-          {"kind", isEdge ? "edge" : "silhouette"},
-          {"source_id", c.sourceId},
-          {"ref", {{"feature_id", ref.featureId}, {"element", ref.name}}}};
+      DrawingGeometryRow e;
+      e.kind = isEdge ? "edge" : "silhouette";
+      e.source_id = c.sourceId;
+      e.ref = DrawingGeometryRef{ref.featureId, ref.name};
       // Which feature made THIS element (part sources only): the MappedName
       // encodes it (a hole's rim mentions the Hole feature id), which beats
       // ref.featureId — that is the body's creator, i.e. "Extrude" for every
@@ -2121,14 +2162,14 @@ std::optional<json> HandleDrawingRpc(ui::AppState& state, const std::string& m,
         if (!maker)
           maker = const_cast<Document*>(srcDoc)->FindFeatureById(ref.featureId);
         if (maker)
-          e["source_feature"] = {{"type", maker->TypeName()},
-                                 {"name", maker->GetName()}};
+          e.source_feature =
+              DrawingGeometryMaker{maker->TypeName(), maker->GetName()};
       }
       fillGeometry(e);
       seen.emplace(key, edges.size());
       edges.push_back(std::move(e));
     }
-    return json{{"geometry", edges}};
+    return remote::Answer(out);
   }
   if (m == "add_drawing_dim") {
     // A dry run comes back through this branch for its keys.
@@ -2212,17 +2253,18 @@ std::optional<json> HandleDrawingRpc(ui::AppState& state, const std::string& m,
   if (m == "list_drawing_dims") {
     if (!state.drawing)
       throw std::runtime_error("the active document is not a drawing");
-    json arr = json::array();
+    DrawingDimsAnswer out;
     for (const DrawingDim& dim : state.drawing->GetDims()) {
       const drawing::ResolvedDim rd = ui::ResolveDrawingDim(state, dim);
-      arr.push_back({{"id", dim.id},
-                     {"kind", DrawingDimKindToString(dim.kind)},
-                     {"view", dim.viewId},
-                     {"resolved", rd.resolved},
-                     {"value", rd.value},
-                     {"text", rd.text}});
+      DrawingDimRow& row = out.dims.emplace_back();
+      row.id = dim.id;
+      row.kind = DrawingDimKindToString(dim.kind);
+      row.view = dim.viewId;
+      row.resolved = rd.resolved;
+      row.value = rd.value;
+      row.text = rd.text;
     }
-    return json{{"dims", arr}};
+    return remote::Answer(out);
   }
   return std::nullopt;
 }
