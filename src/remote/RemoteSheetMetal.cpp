@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 #include "remote/RemoteSheetMetal.h"
+#include "remote/results/SheetMetalResults.h"
 
 #include "core/Angles.h"
 #include "core/Command.h"
@@ -46,14 +47,7 @@ static constexpr MethodDoc SheetMetalMethods[] = {
      "a flange will use and labelled with where it came from, plus the "
      "materials and gauges this build carries. `rules` is null when the part "
      "is not sheet metal.",
-     "part", Deferrable,
-     "relief_styles:string[], rules:{bend_radius_mm:number, "
-     "bend_radius_mm_expr?:string, k_factor_expr?:string, "
-     "relief_width_mm_expr?:string, relief_depth_mm_expr?:string, "
-     "bend_radius_source:string, gauge:string, k_factor:number, "
-     "k_factor_source:string, material:string, "
-     "min_bend_radius_mm:number, relief:string, relief_depth_mm:number, "
-     "relief_width_mm:number, thickness_mm:number}|null, stock:object"},
+     "part", Deferrable, remote::Returns<SheetRulesAnswer>()},
     {"check_sheet_metal",
      "Can a brake actually make this? Every finding names the element and the "
      "required-versus-actual number: a bend tighter than the material takes "
@@ -62,10 +56,7 @@ static constexpr MethodDoc SheetMetalMethods[] = {
      "line stopping inside a panel with nothing to relieve it, a hole near "
      "enough to a bend to draw into an oval. `not_checked` says what this "
      "build cannot answer, so a clean verdict is never mistaken for one.",
-     "body, part", Deferrable,
-     "bends_checked:int, holes_checked:int, not_checked:string[], "
-     "ok:bool, violations:{actual_mm:number, bend:int, element?:object, "
-     "kind:string, message:string, required_mm:number}[]"},
+     "body, part", Deferrable, remote::Returns<SheetCheckAnswer>()},
     {"list_bends",
      "Every bend of a sheet body, as DATA: its inside radius against the "
      "material's minimum (`below_minimum` is the DFM verdict, and a HEM is "
@@ -77,17 +68,7 @@ static constexpr MethodDoc SheetMetalMethods[] = {
      "and no direction is claimed. The rules the part was built under come "
      "back beside them, so a bend audit is ONE call instead of three plus a "
      "drawing note's text.",
-     "part, body, side", Deferrable,
-     "bends:{angle_deg:number, axis:number[], axis_origin:number[], "
-     "below_minimum:bool, body:int, crushed:bool, feature_id:int, "
-     "flat:bool, folds?:string|null, index:int, k_factor:number, "
-     "k_source:string, min_radius_mm:number, radius_mm:number, "
-     "width_mm:number, allowance_mm?:number}[], count:int, "
-     "rules:{bend_radius_mm:number, bend_radius_source:string, "
-     "gauge:string, k_factor:number, k_factor_source:string, "
-     "material:string, min_bend_radius_mm:number, relief:string, "
-     "relief_depth_mm:number, relief_width_mm:number, "
-     "thickness_mm:number}"},
+     "part, body, side", Deferrable, remote::Returns<SheetBendsAnswer>()},
     {"export_dxf",
      "Write a sheet body's FLAT PATTERN to a DXF a shop can cut: R12 ASCII, "
      "millimetres ($INSUNITS 4), outline and holes on CUT, bend lines on "
@@ -111,54 +92,103 @@ namespace {
 // number a flange will actually use. A caller that sees only `bend_radius: 0`
 // cannot tell "unset" from "zero", and the resolved column is what makes the
 // derivation inspectable rather than a surprise at the brake.
-json RulesJson(const sheet::SheetMetalRules& r) {
+SheetRules RulesOf(const sheet::SheetMetalRules& r) {
   const double radius = r.EffectiveBendRadius();
-  return {{"material", r.material},
-          {"gauge", r.gauge},
-          {"thickness_mm", r.thickness},
-          {"bend_radius_mm", radius},
-          {"bend_radius_source", r.bendRadius > 0.0 ? "set" : "table:minimum"},
-          {"min_bend_radius_mm", sheet::MinBendRadius(r.material, r.thickness)},
-          {"k_factor", r.EffectiveKFactor(radius)},
-          {"k_factor_source", r.KSource(radius)},
-          {"relief", sheet::ReliefStyleName(r.reliefStyle)},
-          {"relief_width_mm", r.EffectiveReliefWidth()},
-          {"relief_depth_mm", r.EffectiveReliefDepth(radius)}};
+  SheetRules out;
+  out.material = r.material;
+  out.gauge = r.gauge;
+  out.thickness_mm = r.thickness;
+  out.bend_radius_mm = radius;
+  out.bend_radius_source = r.bendRadius > 0.0 ? "set" : "table:minimum";
+  out.min_bend_radius_mm = sheet::MinBendRadius(r.material, r.thickness);
+  out.k_factor = r.EffectiveKFactor(radius);
+  out.k_factor_source = r.KSource(radius);
+  out.relief = sheet::ReliefStyleName(r.reliefStyle);
+  out.relief_width_mm = r.EffectiveReliefWidth();
+  out.relief_depth_mm = r.EffectiveReliefDepth(radius);
+  return out;
+}
+
+std::optional<std::string> ExprTextOf(const std::string& expr) {
+  if (expr.empty())
+    return std::nullopt;
+  return expr;
 }
 
 // The same, with each text beside the number it drives
 // (docs/sheetmetal/README.md#rules-that-are-expressions).
-json RulesJsonWithExprs(const sheet::SheetMetalRules& r) {
-  json j = RulesJson(r);
-  WriteExprText(j, "bend_radius_mm", r.bendRadius.expr);
-  WriteExprText(j, "k_factor", r.kFactor.expr);
-  WriteExprText(j, "relief_width_mm", r.reliefWidth.expr);
-  WriteExprText(j, "relief_depth_mm", r.reliefDepth.expr);
-  return j;
+SheetRulesWithExprs RulesWithExprsOf(const sheet::SheetMetalRules& r) {
+  const SheetRules b = RulesOf(r);
+  SheetRulesWithExprs out;
+  out.bend_radius_mm = b.bend_radius_mm;
+  out.bend_radius_mm_expr = ExprTextOf(r.bendRadius.expr);
+  out.k_factor_expr = ExprTextOf(r.kFactor.expr);
+  out.relief_width_mm_expr = ExprTextOf(r.reliefWidth.expr);
+  out.relief_depth_mm_expr = ExprTextOf(r.reliefDepth.expr);
+  out.bend_radius_source = b.bend_radius_source;
+  out.gauge = b.gauge;
+  out.k_factor = b.k_factor;
+  out.k_factor_source = b.k_factor_source;
+  out.material = b.material;
+  out.min_bend_radius_mm = b.min_bend_radius_mm;
+  out.relief = b.relief;
+  out.relief_depth_mm = b.relief_depth_mm;
+  out.relief_width_mm = b.relief_width_mm;
+  out.thickness_mm = b.thickness_mm;
+  return out;
 }
 
 // Every material and its stocked designations — the list IS the scope, so a
 // picker built from it cannot offer a row set_sheet_metal_rules would refuse.
-json StockJson() {
-  json materials = json::object();
+// A material with no member in SheetStock is refused, not left out.
+SheetStock StockOf() {
+  SheetStock out;
   for (const sheet::Gauge& g : sheet::GaugeTable()) {
-    if (!materials.contains(g.material))
-      materials[g.material] = json::array();
-    materials[g.material].push_back(
-        {{"gauge", g.designation}, {"thickness_mm", g.thickness}});
+    std::vector<SheetGauge>* rows =
+        g.material == "aluminum_6061_t6"  ? &out.aluminum_6061_t6
+        : g.material == "steel"           ? &out.steel
+        : g.material == "stainless_steel" ? &out.stainless_steel
+        : g.material == "brass"           ? &out.brass
+        : g.material == "copper"          ? &out.copper
+                                          : nullptr;
+    if (rows == nullptr)
+      throw std::logic_error("sheet material '" + g.material +
+                             "' has no member in SheetStock "
+                             "(src/remote/results/SheetMetalResults.h)");
+    rows->push_back({g.designation, g.thickness});
   }
-  return materials;
+  return out;
 }
 
 // From the enum, not a literal list: a style added to one and not the other
 // is a picker offering what the parser refuses, or the reverse.
-json ReliefStylesJson() {
-  json arr = json::array();
+std::vector<std::string> ReliefStyles() {
+  std::vector<std::string> out;
   for (const sheet::ReliefStyle s :
        {sheet::ReliefStyle::None, sheet::ReliefStyle::Rectangular,
         sheet::ReliefStyle::Obround, sheet::ReliefStyle::Tear})
-    arr.push_back(sheet::ReliefStyleName(s));
-  return arr;
+    out.push_back(sheet::ReliefStyleName(s));
+  return out;
+}
+
+SheetCheckAnswer CheckOf(const sheet::CheckResult& r) {
+  SheetCheckAnswer out;
+  for (const sheet::Violation& v : r.violations) {
+    SheetViolation& row = out.violations.emplace_back();
+    row.kind = v.kind;
+    row.message = v.message;
+    row.actual_mm = v.actual;
+    row.required_mm = v.required;
+    if (v.bend != 0)
+      row.bend = v.bend;
+    if (!v.element.name.empty())
+      row.element = SheetElement{v.element.featureId, v.element.name};
+  }
+  out.ok = r.violations.empty();
+  out.bends_checked = r.bendsChecked;
+  out.holes_checked = r.holesChecked;
+  out.not_checked = r.notChecked;
+  return out;
 }
 
 } // namespace
@@ -221,7 +251,7 @@ bool HandleSheetMetalRpc(ui::AppState& state, Document* doc,
     const json preDigest = BodyDigestJson(active);
     state.commands->Execute(std::make_unique<SetSheetMetalRulesCommand>(r),
                             active);
-    out = {{"rules", RulesJsonWithExprs(*active.SheetMetal())}};
+    out = {{"rules", Answer(RulesWithExprsOf(*active.SheetMetal()))}};
     AttachRegen(out, &active, preDigest);
     return true;
   }
@@ -256,25 +286,7 @@ bool HandleSheetMetalRpc(ui::AppState& state, Document* doc,
       return true;
     }
 
-    const sheet::CheckResult r = sheet::Check(target, *src.SheetMetal());
-    json violations = json::array();
-    for (const sheet::Violation& v : r.violations) {
-      json j = {{"kind", v.kind},
-                {"message", v.message},
-                {"actual_mm", v.actual},
-                {"required_mm", v.required}};
-      if (v.bend != 0)
-        j["bend"] = v.bend;
-      if (!v.element.name.empty())
-        j["element"] = {{"feature_id", v.element.featureId},
-                        {"element", v.element.name}};
-      violations.push_back(std::move(j));
-    }
-    out = {{"ok", r.violations.empty()},
-           {"violations", std::move(violations)},
-           {"bends_checked", r.bendsChecked},
-           {"holes_checked", r.holesChecked},
-           {"not_checked", r.notChecked}};
+    out = remote::Answer(CheckOf(sheet::Check(target, *src.SheetMetal())));
     return true;
   }
 
@@ -304,7 +316,7 @@ bool HandleSheetMetalRpc(ui::AppState& state, Document* doc,
     const sheet::SheetMetalRules& rules = *src.SheetMetal();
     const double minimum =
         sheet::MinBendRadius(rules.material, rules.thickness);
-    json bends = json::array();
+    SheetBendsAnswer answer;
     int index = 0;
     for (size_t b = 0; b < bodies.size(); b++) {
       if (only && b != *only)
@@ -312,41 +324,39 @@ bool HandleSheetMetalRpc(ui::AppState& state, Document* doc,
       if (bodies[b].reference)
         continue;
       for (const BendRegion& bend : bodies[b].bends) {
-        json j = {
-            {"index", ++index},
-            {"body", static_cast<int>(b)},
-            {"feature_id", bend.featureId},
-            {"angle_deg", angles::ToDegrees(bend.angle)},
-            {"radius_mm", bend.radius},
-            {"min_radius_mm", minimum},
-            // A hem is crushed flat, not bent round a die: its radius
-            // is the gap its return leaves and is MEANT to be under
-            // what the material takes.
-            {"crushed", bend.crushed},
-            {"below_minimum", !bend.crushed && bend.radius < minimum - 1e-9},
-            {"width_mm", bend.width},
-            {"k_factor", bend.kFactor},
-            {"k_source", bend.kSource},
-            {"flat", bend.flat},
-            {"axis", {bend.axisDir.x, bend.axisDir.y, bend.axisDir.z}},
-            {"axis_origin",
-             {bend.axisOrigin.x, bend.axisOrigin.y, bend.axisOrigin.z}}};
+        SheetBend& row = answer.bends.emplace_back();
+        row.index = ++index;
+        row.body = static_cast<int>(b);
+        row.feature_id = bend.featureId;
+        row.angle_deg = angles::ToDegrees(bend.angle);
+        row.radius_mm = bend.radius;
+        row.min_radius_mm = minimum;
+        // A hem is crushed flat, not bent round a die: its radius is the gap
+        // its return leaves and is MEANT to be under what the material takes.
+        row.crushed = bend.crushed;
+        row.below_minimum = !bend.crushed && bend.radius < minimum - 1e-9;
+        row.width_mm = bend.width;
+        row.k_factor = bend.kFactor;
+        row.k_source = bend.kSource;
+        row.flat = bend.flat;
+        row.axis = Xyz(bend.axisDir);
+        row.axis_origin = Xyz(bend.axisOrigin);
         // Only once the part has been laid flat: the allowance is what the
         // unfolder worked out, not something the fold recorded.
         if (bend.allowance > 0.0)
-          j["allowance_mm"] = bend.allowance;
+          row.allowance_mm = bend.allowance;
         if (side) {
+          remote::Nullable<std::string>& folds = row.folds.emplace();
           if (sheet::SquareTo(bend, *side))
-            j["folds"] = sheet::FoldsToward(bend, *side) ? "up" : "down";
-          else
-            j["folds"] = nullptr; // not square to that side: no answer to give
+            folds =
+                std::string(sheet::FoldsToward(bend, *side) ? "up" : "down");
+          // else null: not square to that side, no answer to give
         }
-        bends.push_back(std::move(j));
       }
     }
-    out = {{"bends", std::move(bends)},
-           {"count", index},
-           {"rules", RulesJson(rules)}};
+    answer.count = index;
+    answer.rules = RulesOf(rules);
+    out = remote::Answer(answer);
     return true;
   }
 
@@ -354,10 +364,12 @@ bool HandleSheetMetalRpc(ui::AppState& state, Document* doc,
     // Read-only, so it answers about any part rather than only the active tab
     // (docs/scripting/rpc.md#reads-name-their-part).
     const Document& src = SubjectPart(state, doc, p);
-    out = {{"rules", src.SheetMetal() ? RulesJsonWithExprs(*src.SheetMetal())
-                                      : json(nullptr)},
-           {"stock", StockJson()},
-           {"relief_styles", ReliefStylesJson()}};
+    SheetRulesAnswer answer;
+    if (src.SheetMetal())
+      answer.rules = RulesWithExprsOf(*src.SheetMetal());
+    answer.stock = StockOf();
+    answer.relief_styles = ReliefStyles();
+    out = remote::Answer(answer);
     return true;
   }
 
