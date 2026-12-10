@@ -397,7 +397,8 @@ static constexpr remote::MethodDoc kServerMethods[] = {
      "regen.warnings, rows with the same warning text are folded into one, "
      "{warning, count, features: [{index, name}], more?}.",
      "calls:object[], stop_on_error?:bool, expect_revision?:revision, "
-     "expect?:object, rollback_on?:'regen'|'expect'|'both'"},
+     "expect?:object, rollback_on?:'regen'|'expect'|'both'",
+     remote::NoFlags, remote::Returns<remote::BatchAnswer>()},
     {"describe",
      "This endpoint: methods (each with the parameter keys it accepts, and "
      "a request_schema where the row is typed), "
