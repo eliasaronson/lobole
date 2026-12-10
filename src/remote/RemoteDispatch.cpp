@@ -985,7 +985,8 @@ static bool ContainsRef(const json& v) {
 // stands in for is judged when its call runs, with the value resolved.
 // tests/batch_rollback_gate.py reads the methods named here as covered.
 static std::string BatchRefusalFor(const ui::AppState& state,
-                                   const std::string& m, const json& params) {
+                                   const std::string& method,
+                                   const json& params) {
   if (!params.is_object())
     return {};
   const ui::PartSlot* active =
@@ -1024,11 +1025,11 @@ static std::string BatchRefusalFor(const ui::AppState& state,
   };
   // Every verb of the CAM and drawing modules that takes the tab it acts on.
   for (const remote::MethodDoc& row : remote::CamMethodDocs())
-    if (m == row.name)
+    if (method == row.name)
       return declares(row, "job") ? otherTab("job", ui::DocKind::Job, "job")
                                   : std::string();
   for (const remote::MethodDoc& row : remote::DrawingMethodDocs())
-    if (m == row.name)
+    if (method == row.name)
       return declares(row, "drawing")
                  ? otherTab("drawing", ui::DocKind::Drawing, "drawing")
                  : std::string();
@@ -1036,7 +1037,8 @@ static std::string BatchRefusalFor(const ui::AppState& state,
   const bool applies = params.contains("apply") &&
                        params.at("apply").is_boolean() &&
                        params.at("apply").get<bool>();
-  if (m == "claim_component" || (m == "update_component" && applies)) {
+  if (method == "claim_component" ||
+      (method == "update_component" && applies)) {
     if (!params.contains("part_id") ||
         !params.at("part_id").is_number_integer())
       return {};
@@ -1051,12 +1053,13 @@ static std::string BatchRefusalFor(const ui::AppState& state,
   // that has none) or show one (the display calls, which bring it forward,
   // and exit_simulation, which goes back to its subject).
   {
-    const bool display = m == "enter_simulation" || m == "set_result_display" ||
-                         m == "set_mesh_display";
-    if (m == "exit_simulation" && state.sim)
+    const bool display = method == "enter_simulation" ||
+                         method == "set_result_display" ||
+                         method == "set_mesh_display";
+    if (method == "exit_simulation" && state.sim)
       return "leaves the simulation tab for its subject's, and a batch's "
              "rollback cannot switch back";
-    if ((display || m == "add_study") && !ContainsRef(params)) {
+    if ((display || method == "add_study") && !ContainsRef(params)) {
       // rpc-params: simulation
       const uint64_t front = ui::ActiveSimSlotId(state);
       uint64_t named = 0;
@@ -1073,14 +1076,14 @@ static std::string BatchRefusalFor(const ui::AppState& state,
                "switch to it, and a batch's rollback cannot switch back";
       // rpc-params: subject
       const ui::PartSlot* target = active;
-      if (m == "add_study" && params.contains("subject"))
+      if (method == "add_study" && params.contains("subject"))
         for (const ui::PartSlot& slot : state.parts)
           if ((params.at("subject").is_string() &&
                slot.name == params.at("subject").get<std::string>()) ||
               (params.at("subject").is_number_unsigned() &&
                slot.id == params.at("subject").get<uint64_t>()))
             target = &slot;
-      if (m == "add_study" && named == 0 &&
+      if (method == "add_study" && named == 0 &&
           (front == 0 || params.contains("subject")) && target != nullptr &&
           !params.contains("simulation") &&
           ui::SimulationSlotsFor(state, target->id).empty())
@@ -1093,7 +1096,7 @@ static std::string BatchRefusalFor(const ui::AppState& state,
   // A run is made on a copy; `leave_at` then poses the live assembly at one
   // of its samples, writing placements and mate values with no snapshot,
   // as set_motion_pose does.
-  if (m == "run_motion_study")
+  if (method == "run_motion_study")
     for (const char* key : {"leave_at", "leave_at_deg", "leave_at_mm"})
       if (params.contains(key))
         return "is given `" + std::string(key) +
@@ -1102,7 +1105,7 @@ static std::string BatchRefusalFor(const ui::AppState& state,
   // A part variable's rename rewrites the requirements reading it outside
   // the part's command; a project variable's is a project-history entry,
   // which the rollback unwinds. The scope is decided as the handler does.
-  if (m == "rename_variable") {
+  if (method == "rename_variable") {
     if (ContainsRef(params) || !params.contains("name") ||
         !params.at("name").is_string())
       return {};
