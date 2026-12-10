@@ -55,6 +55,13 @@ RIM = W.RIM
 # wheel to centre
 SHELL_FLANGE_T = 3.175          # each Keizer half's flange (0.125 in, their STEP)
 RIM_STACK = (W.JOINT_U[0] - SHELL_FLANGE_T, W.JOINT_U[1] + SHELL_FLANGE_T)
+# M6, placed where stated (fs_fit's fallback): Keizer's drawings call the
+# holes 0.281 in, ASME B18.2.8's 1/4 in normal clearance, which
+# fit_fastener now fits with an ASME B18.3 1/4-20 and an ASME B18.2.2 nut;
+# but their STEP, which is what the shells are modelled from, drills them
+# 0.3125 in (7.937 mm), no clearance for anything, so the fit refuses it.
+# And T 10.2.1 wants a lock nut, which the app has no inch one of (ASME
+# B18.16.6). Both before the rim bolt can be its 1/4 in one.
 RIM_BOLT = ("iso4762", "M6", 20.0)
 # centre to hub
 HUB_BOLT = ("iso4017", "M8", 25.0)
