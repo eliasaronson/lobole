@@ -1,5 +1,5 @@
 {
- "string_rows": 273,
+ "string_rows": 271,
  "struct_rows": [
   "accept_candidates",
   "add_assertion",
@@ -84,6 +84,7 @@
   "list_simulations",
   "list_spherical_bearings",
   "list_studies",
+  "list_templates",
   "list_tolerances",
   "mass_properties",
   "min_radius",
@@ -97,6 +98,7 @@
   "route_report",
   "sample_study",
   "save_print_profile",
+  "save_template",
   "section_fit",
   "set_assembly_sequence",
   "set_hand_names",
@@ -161,6 +163,16 @@
    "struct": "SweepPoint",
    "field": "values",
    "why": "keyed by the caller's swept variable names (the row grammar has no map type)"
+  },
+  {
+   "struct": "TemplateDefinition",
+   "field": "features",
+   "why": "each a feature's own JSON as the document wrote it (any type), with local ids and nulls where bindings go, answered as saved"
+  },
+  {
+   "struct": "TemplateParam",
+   "field": "example",
+   "why": "a parameter's example as saved or imported: a number, a string, or an `on` reference, answered as given"
   }
  ]
 }

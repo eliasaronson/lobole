@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 #include "remote/RemoteTemplates.h"
+#include "remote/results/TemplatesResults.h"
 
 #include "core/Document.h"
 #include "core/Template.h"
@@ -39,21 +40,14 @@ constexpr MethodDoc TemplateMethods[] = {
      "variables.",
      "comment, comments, dry_run, feature_ids, literals, name, rename, "
      "replace, strings",
-     remote::NeedsPart,
-     "suggestions?:{literals:any[], references:string[], "
-     "variables:string[]}, template:{features:object[], name:string, "
-     "parameters:object[], revision:int, comment?:string}, "
-     "instances_marked?:{feature_id:int, name:string, part:string, "
-     "part_id:int, revision:int, template_changed:bool}[]"},
+     remote::NeedsPart, remote::Returns<SaveTemplateAnswer>()},
     {"list_templates",
      "The project's feature templates {name?, definition?}: each one's "
      "parameters (name, kind, the example it was saved with), features and "
      "every instance in the project with `template_changed` (true when the "
      "library's template is not the one it expands: update_template_instances "
      "follows it). definition: true adds the saved JSON.",
-     "definition, name", remote::NoFlags,
-     "templates:{features:object[], instances:object[], name:string, "
-     "parameters:object[], revision:int}[]"},
+     "definition, name", remote::NoFlags, remote::Returns<TemplateList>()},
     {"delete_template",
      "Remove a template from the library {name}. Its instances keep the "
      "definitions they carry and read as no longer in the library. One undo "
@@ -87,40 +81,64 @@ constexpr MethodDoc TemplateMethods[] = {
      "path, replace", remote::NotInBatch},
 };
 
-json Summary(const tmpl::Template& t) {
-  json params = json::array();
+std::vector<TemplateParam> ParamsOf(const tmpl::Template& t) {
+  std::vector<TemplateParam> out;
   for (const tmpl::Param& p : t.params) {
-    json pj = {{"name", p.name},
-               {"kind", tmpl::ParamKindName(p.kind)},
-               {"example", p.example}};
+    TemplateParam& row = out.emplace_back();
+    row.name = p.name;
+    row.kind = tmpl::ParamKindName(p.kind);
+    row.example = AnyValue{p.example};
     if (!p.comment.empty())
-      pj["comment"] = p.comment;
+      row.comment = p.comment;
     if (!p.choices.empty())
-      pj["choices"] = p.choices;
-    params.push_back(std::move(pj));
+      row.choices = p.choices;
   }
-  json features = json::array();
-  for (const json& f : t.features)
-    features.push_back({{"id", f.value("id", uint64_t{0})},
-                        {"type", f.value("type", std::string{})},
-                        {"name", f.value("name", std::string{})}});
-  json out = {{"name", t.name},
-              {"revision", t.revision},
-              {"parameters", std::move(params)},
-              {"features", std::move(features)}};
-  if (!t.comment.empty())
-    out["comment"] = t.comment;
   return out;
 }
 
-json InstanceJson(const ui::TemplateInstanceRef& r) {
-  return {{"part", r.part},
-          {"part_id", r.partId},
-          {"feature_id", r.featureId},
-          {"name", r.feature},
-          {"revision", r.revision},
-          {"template_changed",
-           r.changed.has_value() ? json(*r.changed) : json(nullptr)}};
+std::vector<TemplateFeatureRow> FeaturesOf(const tmpl::Template& t) {
+  std::vector<TemplateFeatureRow> out;
+  for (const json& f : t.features)
+    out.push_back({f.value("id", uint64_t{0}), f.value("type", std::string{}),
+                   f.value("name", std::string{})});
+  return out;
+}
+
+TemplateSummary Summary(const tmpl::Template& t) {
+  TemplateSummary out;
+  out.name = t.name;
+  out.revision = t.revision;
+  out.parameters = ParamsOf(t);
+  out.features = FeaturesOf(t);
+  if (!t.comment.empty())
+    out.comment = t.comment;
+  return out;
+}
+
+// The saved JSON as tmpl::ToJson writes it.
+TemplateDefinition DefinitionOf(const tmpl::Template& t) {
+  TemplateDefinition out;
+  out.name = t.name;
+  out.revision = t.revision;
+  if (!t.comment.empty())
+    out.comment = t.comment;
+  out.parameters = ParamsOf(t);
+  for (const json& f : t.features)
+    out.features.push_back(FreeObject{f});
+  for (const tmpl::Binding& b : t.bindings)
+    out.bindings.push_back({b.feature, b.path, b.param});
+  return out;
+}
+
+TemplateInstanceRow InstanceOf(const ui::TemplateInstanceRef& r) {
+  TemplateInstanceRow out;
+  out.part = r.part;
+  out.part_id = r.partId;
+  out.feature_id = r.featureId;
+  out.name = r.feature;
+  out.revision = r.revision;
+  out.template_changed = r.changed;
+  return out;
 }
 
 tmpl::SaveSpec SpecFrom(const RpcParams& p) {
@@ -165,19 +183,14 @@ tmpl::SaveSpec SpecFrom(const RpcParams& p) {
   return spec;
 }
 
-json SuggestionsJson(const tmpl::Suggestions& s) {
-  json lits = json::array();
+TemplateSuggestions SuggestionsOf(const tmpl::Suggestions& s) {
+  TemplateSuggestions out;
   for (const tmpl::Candidate& c : s.literals)
-    lits.push_back({{"feature_id", c.featureId},
-                    {"feature", c.feature},
-                    {"path", c.path},
-                    {"label", c.label},
-                    {"kind", tmpl::ParamKindName(c.kind)},
-                    {"value", c.value},
-                    {"suggested", c.suggested}});
-  return {{"variables", s.variables},
-          {"literals", std::move(lits)},
-          {"references", s.references}};
+    out.literals.push_back({c.featureId, c.feature, c.path, c.label,
+                            tmpl::ParamKindName(c.kind), c.value, c.suggested});
+  out.variables = s.variables;
+  out.references = s.references;
+  return out;
 }
 
 // The instance a call names in the active part: feature_id or index.
@@ -237,23 +250,25 @@ std::optional<json> HandleTemplateRpc(ui::AppState& state, const std::string& m,
     if (!state.document)
       throw std::runtime_error("save_template: open a part");
     const tmpl::SaveSpec spec = SpecFrom(p);
+    SaveTemplateAnswer answer;
     if (p.value("dry_run", false)) {
-      json out = {{"suggestions", SuggestionsJson(tmpl::Suggest(
-                                      *state.document, spec.featureIds))}};
+      answer.suggestions =
+          SuggestionsOf(tmpl::Suggest(*state.document, spec.featureIds));
       try {
-        out["template"] = Summary(tmpl::FromFeatures(*state.document, spec));
+        answer.template_ = Summary(tmpl::FromFeatures(*state.document, spec));
       } catch (const std::exception& e) {
-        out["error"] = e.what();
+        answer.error = e.what();
       }
-      return out;
+      return remote::Answer(answer);
     }
     std::vector<ui::TemplateInstanceRef> marked;
     const tmpl::Template& t =
         ui::SaveTemplate(state, spec, p.value("replace", false), &marked);
-    json m2 = json::array();
+    answer.template_ = Summary(t);
+    auto& rows = answer.instances_marked.emplace();
     for (const ui::TemplateInstanceRef& r : marked)
-      m2.push_back(InstanceJson(r));
-    return json{{"template", Summary(t)}, {"instances_marked", std::move(m2)}};
+      rows.push_back(InstanceOf(r));
+    return remote::Answer(answer);
   }
   if (m == "list_templates") {
     const std::string name = p.value("name", std::string{});
@@ -262,21 +277,24 @@ std::optional<json> HandleTemplateRpc(ui::AppState& state, const std::string& m,
           "no template named '" + name + "' (the library has: " +
           tmpl::LibraryNames(state.projectTemplates) + ")");
     const bool definition = p.value("definition", false);
-    json out = json::array();
+    TemplateList list;
     for (const tmpl::Template& t : state.projectTemplates) {
       if (!name.empty() && t.name != name)
         continue;
-      json tj = Summary(t);
-      json inst = json::array();
+      TemplateListRow& row = list.templates.emplace_back();
+      row.name = t.name;
+      row.revision = t.revision;
+      row.parameters = ParamsOf(t);
+      row.features = FeaturesOf(t);
+      if (!t.comment.empty())
+        row.comment = t.comment;
       for (const ui::TemplateInstanceRef& r :
            ui::TemplateInstances(state, t.name))
-        inst.push_back(InstanceJson(r));
-      tj["instances"] = std::move(inst);
+        row.instances.push_back(InstanceOf(r));
       if (definition)
-        tj["definition"] = tmpl::ToJson(t);
-      out.push_back(std::move(tj));
+        row.definition = DefinitionOf(t);
     }
-    return json{{"templates", std::move(out)}};
+    return remote::Answer(list);
   }
   if (m == "delete_template") {
     if (const std::string why =
