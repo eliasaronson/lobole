@@ -1,11 +1,13 @@
 {
- "string_rows": 321,
+ "string_rows": 313,
  "struct_rows": [
+  "accept_candidates",
   "add_assertion",
   "add_job_fixture",
   "add_requirement",
   "add_route",
   "add_route_type",
+  "build_feature",
   "check_assembly_sequence",
   "check_containment",
   "check_expect",
@@ -31,6 +33,7 @@
   "fit_primitive",
   "get_print_process",
   "grow_faces",
+  "import_sketch",
   "insert_route_node",
   "list_assertions",
   "list_cam_setups",
@@ -50,6 +53,7 @@
   "min_radius",
   "motion_value",
   "print_allowance",
+  "project_section",
   "read_round",
   "read_thread",
   "remove_requirement",
@@ -57,6 +61,7 @@
   "route_report",
   "sample_study",
   "save_print_profile",
+  "section_fit",
   "set_job_fixture",
   "set_job_part",
   "set_print_process",
@@ -64,7 +69,10 @@
   "set_route",
   "set_route_wires",
   "set_scan_deviation",
+  "sketch_candidates",
+  "split_for_printing",
   "topo_to_body",
+  "trace_section",
   "tube_schedule",
   "verify_assertions"
  ],
@@ -98,6 +106,11 @@
    "struct": "SimLayup",
    "field": "materials",
    "why": "keyed by the ply material names the caller chose when setting the layup, answered as set (the row grammar has no map type)"
+  },
+  {
+   "struct": "SketchImportAnswer",
+   "field": "not_imported",
+   "why": "counts keyed by the file's own entity names: an INSERT's attribute run counts each record under its own type (ImportDxf.cpp), so any DXF entity name can appear"
   },
   {
    "struct": "StudyFixRow",

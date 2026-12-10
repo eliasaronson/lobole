@@ -52,6 +52,7 @@
 #include "remote/RemoteProject.h"  // RequireFreshTabName
 #include "remote/RemoteTemplates.h"
 #include "remote/RpcContract.h"
+#include "remote/results/ModelingResults.h"
 #include "ui/AppState.h"
 #include "ui/AssemblyActions.h" // PartDocById
 #include "ui/BackgroundJobs.h"
@@ -802,10 +803,7 @@ static constexpr MethodDoc ModelingMethods[] = {
      "path:string, sketch_id?:int>=0, plane?:any, units?:string, "
      "layers?:string[], construction_layers?:string[], keep_origin?:bool",
      remote::NeedsPart | remote::NotInBatch,
-     "sketch_id:int, entity_ids:int[], imported:object, "
-     "not_imported:object, units:{unit:string, source:string}, "
-     "recentred_by?:number[], open_ends:number[][], notes?:string[], "
-     "regen:object, digest:object"},
+     remote::Returns<SketchImportAnswer>()},
     {"split_for_printing",
      "Cut a body into pieces that fit a printer's bed, each piece its own "
      "part {bed_mm: [x, y, z], body?, part?, cuts?: [{axis: x|y|z, at_mm}], "
@@ -827,11 +825,7 @@ static constexpr MethodDoc ModelingMethods[] = {
      "(docs/topopt/README.md#split-for-printing).",
      "body, bed_mm, cuts, dry_run, part, prefix",
      remote::NeedsPart | remote::NotInBatch,
-     "automatic:bool, bed_mm:number[], body:string, cuts:{at_mm:number, "
-     "axis:string}[], fits_whole:bool, part:string, "
-     "pieces:{bbox_max:number[], bbox_min:number[], fits:bool, "
-     "index:int, material:string, orientation:object, size_mm:number[], "
-     "solids:int, volume_mm3:number, part?:string, part_id?:int}[]"},
+     remote::Returns<PrintSplitAnswer>()},
     {"update_derived",
      "Retake a Derived feature's snapshot from its source part (one undo "
      "step): {feature_id} or {index}, or {all: true} for every linked "
@@ -1026,7 +1020,7 @@ static constexpr MethodDoc ModelingMethods[] = {
      "Refused for a feature that is built, building or waiting behind "
      "another, saying which.",
      "feature_id:int>=0", remote::NeedsPart | remote::Deferrable,
-     "digest:object, regen:object"},
+     remote::Returns<BuildFeatureAnswer>()},
     {"delete_feature",
      "Delete a feature by `feature_id` (`id` is the older spelling) or "
      "`index`; one undo step; returns {regen}.",
@@ -1078,10 +1072,7 @@ static constexpr MethodDoc ModelingMethods[] = {
      "over it.",
      "sketch_id:int>=1, bodies?:any[], tolerance_mm?:number>0, "
      "fit?:string, detail?:number",
-     remote::NeedsPart,
-     "external_index:int, gen_ids:int[], tolerance_mm:number, "
-     "deviation_mm:number, chains:int, open_chains:int, fit:string, "
-     "detail?:number, pieces?:object[], regen:object, digest:object"},
+     remote::NeedsPart, remote::Returns<ProjectSectionAnswer>()},
     {"trace_section",
      "Trace a sketch's section (`section`: its external_index, as "
      "project_section returned it) as REAL lines and arcs: the pieces fit "
@@ -1098,8 +1089,7 @@ static constexpr MethodDoc ModelingMethods[] = {
      "a sketch with no section, a `section` that is not one of its "
      "sections, a detail outside 0 to 1, a section with no cut.",
      "sketch_id:int>=1, section:int>=0, detail?:number", remote::NeedsPart,
-     "section:int, ids:int[], pieces:object[], coincident:int, "
-     "deviation_mm:number, regen:object, digest:object"},
+     remote::Returns<TraceSectionAnswer>()},
     {"section_fit",
      "How far a sketch's current section cut stands from each entity "
      "traced over it (docs/sketching/README.md#tracing-a-section): per "
@@ -1111,7 +1101,8 @@ static constexpr MethodDoc ModelingMethods[] = {
      "(its chain's own scatter), on_cut (the pieces fit's own three tests "
      "still pass)}. A traced entity whose section was removed is not "
      "listed. Read-only. Refused for a sketch with no section.",
-     "sketch_id:int>=1", remote::NeedsPart, "entities:object[]"},
+     "sketch_id:int>=1", remote::NeedsPart,
+     remote::Returns<SectionFitAnswer>()},
     {"sketch_candidates",
      "What the geometry traced over a sketch's section nearly is "
      "(docs/sketching/README.md#relations-the-scan-supports): each traced "
@@ -1131,10 +1122,7 @@ static constexpr MethodDoc ModelingMethods[] = {
      "listed. Read-only. Refused for a sketch with no section, or nothing "
      "traced over it (trace_section).",
      "sketch_id:int>=1, max_sigmas?:number>0", remote::NeedsPart,
-     "candidates:{key:string, kind:string, entities:int[], datum?:string, "
-     "off_mm?:number, off_deg?:number, sigma_mm?:any, sigma_deg?:any, "
-     "sigmas:number, measured_mm?:number, measured_deg?:number, "
-     "nominal_mm?:number, nominal_deg?:number}[]"},
+     remote::Returns<SketchCandidatesAnswer>()},
     {"accept_candidates",
      "Add sketch_candidates' rows as ordinary constraints and driving "
      "dimensions (each at its nominal), relations before sizes and each "
@@ -1151,9 +1139,7 @@ static constexpr MethodDoc ModelingMethods[] = {
      "digest}.",
      "sketch_id:int>=1, max_sigmas?:number>0, max_move_mm?:number>0, "
      "only?:string[]",
-     remote::NeedsPart,
-     "accepted:object[], left:object[], section_fit:object[], regen:object, "
-     "digest:object"},
+     remote::NeedsPart, remote::Returns<AcceptCandidatesAnswer>()},
     {"add_reference_image",
      "Attach an image underlay to a sketch from an image file (`path`: PNG, "
      "JPEG or BMP, up to 16384 px a side; anything else is refused). "
@@ -1344,11 +1330,11 @@ static constexpr MethodDoc ModelingMethods[] = {
      "degrees for an angle.",
      "apply, feature_ids, fields, merge_equal, prefix, reuse, scope",
      remote::NoFlags,
-     "applied:bool, left_alone:{feature:string, feature_id:int, "
-     "field:string, label:string, reason:string, value:number}[], "
-     "scope:string, variables:{existing:bool, expression:string, "
-     "name:string, quantity:string, uses:object[], value:number}[], "
-     "digest?:object, regen?:object"},
+     "applied:bool, left_alone:{feature:string, feature_id:int, field:string, "
+     "label:string, reason:string, value:number}[], scope:string, "
+     "variables:{existing:bool, expression:string, name:string, "
+     "quantity:string, uses:object[], value:number}[], digest?:object, "
+     "regen?:object"},
     // NOTE: list_variables is documented and handled in RemoteProject.cpp,
     // where the handler is. A second row here made `describe` list the
     // method TWICE — the convention is one row per `m ==` branch, and this
@@ -1370,30 +1356,32 @@ double SectionDetail(const json& d, const std::string& method) {
 
 // section_fit's rows: how far the current cut stands from each traced
 // entity (docs/sketching/README.md#tracing-a-section).
-json SectionFitJson(const SketchFeature& sk) {
-  json rows = json::array();
+std::vector<SectionFitRow> SectionFitRows(const SketchFeature& sk) {
+  std::vector<SectionFitRow> rows;
   for (const sketch::TracedMiss& t : sketch::SectionFitReport(sk)) {
     const size_t idx = sk.IndexOfEntity(t.from.entity);
     const sketch::Entity& e = sk.entities[idx];
-    json r = {{"id", t.from.entity},
-              {"kind", std::holds_alternative<sketch::Line>(e)     ? "line"
-                       : std::holds_alternative<sketch::Circle>(e) ? "circle"
-                                                                   : "arc"},
-              {"section", t.from.section},
-              {"chain", t.from.chain},
-              {"from", t.from.from},
-              {"to", t.from.to},
-              {"cut", t.cut},
-              {"noise_mm", t.noiseMm}};
+    SectionFitRow r;
+    r.id = t.from.entity;
+    r.kind = std::holds_alternative<sketch::Line>(e)     ? "line"
+             : std::holds_alternative<sketch::Circle>(e) ? "circle"
+                                                         : "arc";
+    r.section = t.from.section;
+    r.chain = t.from.chain;
+    r.from = t.from.from;
+    r.to = t.from.to;
+    r.cut = t.cut;
+    r.noise_mm = t.noiseMm;
     if (t.cut) {
-      r["points"] = t.miss.points;
-      r["sigma_mm"] = t.miss.sigmaMm;
-      r["mean_mm"] = t.miss.meanMm;
-      r["stretch_mm"] = t.miss.stretchMm;
-      r["stretch_at"] = {t.miss.stretchAt.x, t.miss.stretchAt.y};
-      r["on_cut"] = t.miss.explained;
+      r.points = t.miss.points;
+      r.sigma_mm = t.miss.sigmaMm;
+      r.mean_mm = t.miss.meanMm;
+      r.stretch_mm = t.miss.stretchMm;
+      r.stretch_at =
+          std::array<double, 2>{t.miss.stretchAt.x, t.miss.stretchAt.y};
+      r.on_cut = t.miss.explained;
     } else {
-      r["on_cut"] = false;
+      r.on_cut = false;
     }
     rows.push_back(std::move(r));
   }
@@ -1438,73 +1426,124 @@ double PositiveParam(const json& v, const std::string& m, const char* key) {
 // One candidate as sketch_candidates and accept_candidates list it
 // (docs/sketching/README.md#relations-the-scan-supports): its quantity's
 // unit is in each key, a datum it names by name.
-json CandidateJson(const sketch::Candidate& c) {
-  const char* u = c.degrees ? "_deg" : "_mm";
-  json ents = json::array();
-  json row = {{"key", c.key}, {"kind", sketch::ToString(c.kind)}};
+SketchCandidate CandidateOf(const sketch::Candidate& c) {
+  SketchCandidate row;
+  row.key = c.key;
+  row.kind = sketch::ToString(c.kind);
   for (uint32_t id : c.entities) {
     if (id == sketch::kAxisX)
-      row["datum"] = "x_axis";
+      row.datum = "x_axis";
     else if (id == sketch::kAxisY)
-      row["datum"] = "y_axis";
+      row.datum = "y_axis";
     else if (id == sketch::kOrigin)
-      row["datum"] = "origin";
+      row.datum = "origin";
     else
-      ents.push_back(id);
+      row.entities.push_back(id);
   }
-  row["entities"] = std::move(ents);
-  row[std::string("off") + u] = c.off;
-  row[std::string("sigma") + u] =
-      std::isfinite(c.sigma) ? json(c.sigma) : json(nullptr);
-  row["sigmas"] = c.sigmas;
+  remote::Nullable<double> sigma;
+  if (std::isfinite(c.sigma))
+    sigma = c.sigma;
+  if (c.degrees) {
+    row.off_deg = c.off;
+    row.sigma_deg = sigma;
+  } else {
+    row.off_mm = c.off;
+    row.sigma_mm = sigma;
+  }
+  row.sigmas = c.sigmas;
   if (sketch::IsSize(c.kind)) {
-    row[std::string("measured") + u] = c.measured;
-    row[std::string("nominal") + u] = c.nominal;
+    (c.degrees ? row.measured_deg : row.measured_mm) = c.measured;
+    (c.degrees ? row.nominal_deg : row.nominal_mm) = c.nominal;
   }
   return row;
 }
 
 // One piece of a pieces fit, drawn as entity `id` of `sk`
-// (docs/sketching/README.md#the-pieces-fit).
-json PieceJson(const SketchFeature& sk, uint32_t id,
-               const sketch::PieceFit& p) {
+// (docs/sketching/README.md#the-pieces-fit). A sigma the fit could not give
+// is null; `centre_sigma_mm`'s two go as they are, which a non-finite one
+// writes as null too (nlohmann dumps NaN and infinity as null).
+// A candidate tried, as accept_candidates lists it.
+SketchCandidateOutcome CandidateOutcomeOf(const sketch::CandidateOutcome& oc) {
+  SketchCandidateOutcome r;
+  static_cast<SketchCandidate&>(r) = CandidateOf(oc.candidate);
+  r.move_mm = oc.moveMm;
+  if (!oc.reason.empty())
+    r.reason = oc.reason;
+  return r;
+}
+
+// import_sketch's `imported`: the entities made, by sketch entity type
+// (ui::ImportSketch counts them by EntityKind's names).
+SketchImportCounts SketchImportCountsOf(const std::map<std::string, int>& by) {
+  SketchImportCounts out;
+  const std::pair<const char*, std::optional<int> SketchImportCounts::*>
+      kinds[] = {{"point", &SketchImportCounts::point},
+                 {"line", &SketchImportCounts::line},
+                 {"circle", &SketchImportCounts::circle},
+                 {"arc", &SketchImportCounts::arc},
+                 {"ellipse", &SketchImportCounts::ellipse},
+                 {"ellipse_arc", &SketchImportCounts::ellipse_arc},
+                 {"spline", &SketchImportCounts::spline},
+                 {"text", &SketchImportCounts::text}};
+  // These are every name EntityKind (ui/ImportActions.cpp) gives.
+  for (const auto& [name, n] : by)
+    for (const auto& [k, member] : kinds)
+      if (name == k)
+        out.*member = n;
+  return out;
+}
+
+// import_sketch's `not_imported`: counted by the file's own entity names.
+FreeObject SketchImportKindsOf(const std::map<std::string, int>& by) {
+  FreeObject out;
+  for (const auto& [name, n] : by)
+    out.value[name] = n;
+  return out;
+}
+
+SectionPiece PieceOf(const SketchFeature& sk, uint32_t id,
+                     const sketch::PieceFit& p) {
   const auto finite = [](double v) {
-    return std::isfinite(v) ? json(v) : json(nullptr);
+    remote::Nullable<double> out;
+    if (std::isfinite(v))
+      out = v;
+    return out;
   };
-  json j = {{"id", id},
-            {"kind", p.arc ? "arc" : "line"},
-            {"chain", p.chain},
-            {"from", p.from},
-            {"to", p.to},
-            {"points", p.points},
-            {"sigma_mm", p.sigmaMm},
-            {"stretch_mm", p.stretchMm}};
+  SectionPiece j;
+  j.id = id;
+  j.kind = p.arc ? "arc" : "line";
+  j.chain = p.chain;
+  j.from = p.from;
+  j.to = p.to;
+  j.points = p.points;
+  j.sigma_mm = p.sigmaMm;
+  j.stretch_mm = p.stretchMm;
   const size_t idx = sk.IndexOfEntity(id);
   const sketch::Entity* e =
       idx < sk.entities.size() ? &sk.entities[idx] : nullptr;
   if (p.arc) {
     if (e != nullptr) {
       if (const auto* a = std::get_if<sketch::Arc>(e)) {
-        j["radius_mm"] = a->radius;
-        j["centre_mm"] = {a->center.x, a->center.y};
+        j.radius_mm = a->radius;
+        j.centre_mm = std::array<double, 2>{a->center.x, a->center.y};
       } else if (const auto* c = std::get_if<sketch::Circle>(e)) {
-        j["kind"] = "circle";
-        j["radius_mm"] = c->radius;
-        j["centre_mm"] = {c->center.x, c->center.y};
+        j.kind = "circle";
+        j.radius_mm = c->radius;
+        j.centre_mm = std::array<double, 2>{c->center.x, c->center.y};
       }
     }
-    j["radius_sigma_mm"] = finite(p.radiusSigmaMm);
+    j.radius_sigma_mm = finite(p.radiusSigmaMm);
     if (p.heldTangent != 0)
-      j["held_tangent"] = p.heldTangent;
-    j["centre_sigma_mm"] = {finite(p.centreSigmaMm.x),
-                            finite(p.centreSigmaMm.y)};
+      j.held_tangent = p.heldTangent;
+    j.centre_sigma_mm =
+        std::array<double, 2>{p.centreSigmaMm.x, p.centreSigmaMm.y};
   } else {
     if (e != nullptr)
       if (const auto* l = std::get_if<sketch::Line>(e))
-        j["angle_deg"] =
+        j.angle_deg =
             angles::ToDegrees(std::atan2(l->b.y - l->a.y, l->b.x - l->a.x));
-    j["angle_sigma_deg"] = finite(angles::ToDegrees(p.angleSigma));
-    j["offset_sigma_mm"] = finite(p.offsetSigmaMm);
+    j.angle_sigma_deg = finite(angles::ToDegrees(p.angleSigma));
+    j.offset_sigma_mm = finite(p.offsetSigmaMm);
   }
   return j;
 }
@@ -1579,19 +1618,10 @@ std::unique_ptr<Feature> FeatureFromJsonNamed(const nlohmann::json& j) {
 
 namespace {
 
-json LiteralFieldJson(uint64_t featureId, const std::string& feature,
-                      const literals::Field& f) {
-  return {{"feature_id", featureId},
-          {"feature", feature},
-          {"field", f.path},
-          {"label", f.label},
-          {"value", f.value},
-          {"quantity", literals::QuantityName(f.quantity)}};
-}
-
 // check_literals
 // (docs/variables/README.md#literals-that-should-be-expressions).
-json CheckLiterals(ui::AppState& state, Document& active, const RpcParams& p) {
+CheckLiteralsAnswer CheckLiterals(ui::AppState& state, Document& active,
+                                  const RpcParams& p) {
   size_t slot = static_cast<size_t>(state.activePart);
   if (p.contains("part"))
     slot = ResolveSlotIndex(state, p.at("part"));
@@ -1604,33 +1634,40 @@ json CheckLiterals(ui::AppState& state, Document& active, const RpcParams& p) {
     throw std::runtime_error("check_literals: part '" + state.parts[slot].name +
                              "' is not loaded");
   const literals::Report report = ui::LintDocument(state, *doc);
-  json lits = json::array();
+  CheckLiteralsAnswer out;
   for (const literals::LiteralFinding& f : report.literals) {
-    json j = LiteralFieldJson(f.featureId, f.feature, f.field);
-    j["variables"] = f.variables;
-    lits.push_back(std::move(j));
+    LiteralRow j;
+    j.feature_id = f.featureId;
+    j.feature = f.feature;
+    j.field = f.field.path;
+    j.label = f.field.label;
+    j.value = f.field.value;
+    j.quantity = literals::QuantityName(f.field.quantity);
+    j.variables = f.variables;
+    out.literals.push_back(std::move(j));
   }
-  json places = json::array();
-  for (const literals::PlacementFinding& f : report.placements)
-    places.push_back(
-        {{"feature_id", f.featureId},
-         {"feature", f.feature},
-         {"on", f.on},
-         {"origin", {f.origin.x, f.origin.y, f.origin.z}},
-         {"normal", {f.normal.x, f.normal.y, f.normal.z}},
-         {"face", {{"feature_id", f.face.featureId}, {"element", f.face.name}}},
-         {"face_made_by", f.faceMadeBy},
-         {"face_feature", f.faceFeature}});
-  return {{"part", state.parts[slot].name},
-          {"literals", std::move(lits)},
-          {"placements", std::move(places)},
-          {"checked",
-           {{"fields", report.fieldsChecked},
-            {"placements", report.placementsChecked}}}};
+  for (const literals::PlacementFinding& f : report.placements) {
+    LiteralPlacementRow j;
+    j.feature_id = f.featureId;
+    j.feature = f.feature;
+    j.on = f.on;
+    j.origin = Xyz(f.origin);
+    j.normal = Xyz(f.normal);
+    j.face.feature_id = f.face.featureId;
+    j.face.element = f.face.name;
+    j.face_made_by = f.faceMadeBy;
+    j.face_feature = f.faceFeature;
+    out.placements.push_back(std::move(j));
+  }
+  out.part = state.parts[slot].name;
+  out.checked.fields = report.fieldsChecked;
+  out.checked.placements = report.placementsChecked;
+  return out;
 }
 
 // extract_variables (docs/variables/README.md#extracting-variables).
-json ExtractVariables(ui::AppState& state, Document& doc, const RpcParams& p) {
+ExtractVariablesAnswer ExtractVariables(ui::AppState& state, Document& doc,
+                                        const RpcParams& p) {
   literals::ExtractOptions options;
   if (p.contains("feature_ids")) {
     const json& ids = p.at("feature_ids");
@@ -1659,38 +1696,38 @@ json ExtractVariables(ui::AppState& state, Document& doc, const RpcParams& p) {
 
   const literals::ExtractPlan plan =
       ui::PlanExtractVariables(state, std::move(options));
-  json vars = json::array();
+  ExtractVariablesAnswer out;
   for (const literals::Proposal& pr : plan.proposals) {
-    json uses = json::array();
+    ExtractedVariable v;
     for (const literals::Use& u : pr.uses) {
-      json j = LiteralFieldJson(u.featureId, u.feature, u.field);
-      j.erase("value");
-      j.erase("quantity");
-      j["expression"] = u.expression;
-      uses.push_back(std::move(j));
+      ExtractedUse j;
+      j.feature_id = u.featureId;
+      j.feature = u.feature;
+      j.field = u.field.path;
+      j.label = u.field.label;
+      j.expression = u.expression;
+      v.uses.push_back(std::move(j));
     }
-    vars.push_back({{"name", pr.name},
-                    {"expression", pr.expression},
-                    {"value", pr.value},
-                    {"quantity", literals::QuantityName(pr.quantity)},
-                    {"existing", pr.existing},
-                    {"uses", std::move(uses)}});
+    v.name = pr.name;
+    v.expression = pr.expression;
+    v.value = pr.value;
+    v.quantity = literals::QuantityName(pr.quantity);
+    v.existing = pr.existing;
+    out.variables.push_back(std::move(v));
   }
-  json left = json::array();
   for (const literals::LeftAlone& l : plan.leftAlone) {
-    json j = {{"feature_id", l.featureId},
-              {"feature", l.feature},
-              {"field", l.path},
-              {"label", l.label},
-              {"reason", l.reason}};
+    LeftAloneRow j;
+    j.feature_id = l.featureId;
+    j.feature = l.feature;
+    j.field = l.path;
+    j.label = l.label;
+    j.reason = l.reason;
     if (l.hasValue)
-      j["value"] = l.value;
-    left.push_back(std::move(j));
+      j.value = l.value;
+    out.left_alone.push_back(std::move(j));
   }
-  json out = {{"applied", false},
-              {"scope", scope},
-              {"variables", std::move(vars)},
-              {"left_alone", std::move(left)}};
+  out.applied = false;
+  out.scope = scope;
   if (!apply)
     return out;
   const json preDigest = BodyDigestJson(doc);
@@ -1698,15 +1735,15 @@ json ExtractVariables(ui::AppState& state, Document& doc, const RpcParams& p) {
           ui::ApplyExtractVariables(state, plan, scope == "project");
       !why.empty())
     throw std::runtime_error("extract_variables: " + why);
-  out["applied"] = !plan.proposals.empty();
-  out["regen"] = RegenSummaryOf(doc);
-  out["digest"] = DigestJson(preDigest, doc);
+  out.applied = !plan.proposals.empty();
+  out.regen = RegenSummaryOf(doc);
+  out.digest = DigestOf(preDigest, doc);
   return out;
 }
 
 // split_for_printing (docs/topopt/README.md#split-for-printing).
-json SplitForPrinting(ui::AppState& state, Document& active,
-                      const RpcParams& p) {
+PrintSplitAnswer SplitForPrinting(ui::AppState& state, Document& active,
+                                  const RpcParams& p) {
   // The source part: the active one, or one named.
   size_t srcSlot = state.activePart;
   if (p.contains("part"))
@@ -1801,34 +1838,32 @@ json SplitForPrinting(ui::AppState& state, Document& active,
     return json::array({v.x, v.y, v.z});
   };
   static const char* kAxis[3] = {"x", "y", "z"};
-  json pieces = json::array();
+  PrintSplitAnswer out;
   std::vector<std::string> partNames;
   for (size_t i = 0; i < plan->pieces.size(); ++i) {
     const printsplit::Piece& pc = plan->pieces[i];
     partNames.push_back(prefix + "_" + std::to_string(i + 1));
-    pieces.push_back({{"index", i},
-                      {"size_mm", vec(pc.Size())},
-                      {"bbox_min", vec(pc.min)},
-                      {"bbox_max", vec(pc.max)},
-                      {"volume_mm3", pc.volume},
-                      {"solids", pc.solids},
-                      {"fits", pc.fits},
-                      {"material", body->material},
-                      {"orientation",
-                       {{"bed_x", kAxis[pc.orientation[0]]},
-                        {"bed_y", kAxis[pc.orientation[1]]},
-                        {"up", kAxis[pc.orientation[2]]}}}});
+    PrintSplitPiece piece;
+    piece.index = i;
+    piece.size_mm = Xyz(pc.Size());
+    piece.bbox_min = Xyz(pc.min);
+    piece.bbox_max = Xyz(pc.max);
+    piece.volume_mm3 = pc.volume;
+    piece.solids = pc.solids;
+    piece.fits = pc.fits;
+    piece.material = body->material;
+    piece.orientation.bed_x = kAxis[pc.orientation[0]];
+    piece.orientation.bed_y = kAxis[pc.orientation[1]];
+    piece.orientation.up = kAxis[pc.orientation[2]];
+    out.pieces.push_back(std::move(piece));
   }
-  json cuts = json::array();
   for (const printsplit::Cut& c : plan->cuts)
-    cuts.push_back({{"axis", kAxis[c.axis]}, {"at_mm", c.at}});
-  json out{{"part", srcName},
-           {"body", body->name},
-           {"bed_mm", vec(bed)},
-           {"automatic", plan->automatic},
-           {"fits_whole", plan->fitsWhole},
-           {"cuts", std::move(cuts)},
-           {"pieces", std::move(pieces)}};
+    out.cuts.push_back(PrintSplitCut{c.at, kAxis[c.axis]});
+  out.part = srcName;
+  out.body = body->name;
+  out.bed_mm = Xyz(bed);
+  out.automatic = plan->automatic;
+  out.fits_whole = plan->fitsWhole;
   if (dryRun)
     return out;
 
@@ -1880,8 +1915,8 @@ json SplitForPrinting(ui::AppState& state, Document& active,
       const printsplit::Piece& pc = planned[i];
       const size_t slot = ui::AddPart(state, partNames[i]);
       made.push_back(state.parts[slot].id);
-      out["pieces"][i]["part"] = partNames[i];
-      out["pieces"][i]["part_id"] = state.parts[slot].id;
+      out.pieces[i].part = partNames[i];
+      out.pieces[i].part_id = state.parts[slot].id;
       const uint64_t derived = add({{"type", "Derived"},
                                     {"name", bodyName},
                                     {"source_part", srcId},
@@ -2087,14 +2122,17 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
                                       const RpcParams& p) {
   Document* doc = &document;
   if (m == "split_for_printing") {
-    return SplitForPrinting(state, document, p);
+    const PrintSplitAnswer out = SplitForPrinting(state, document, p);
+    return remote::Answer(out);
   }
   if (m == "check_literals") {
     // rpc-returns-from: src/remote/RemoteModeling.cpp
-    return CheckLiterals(state, document, p);
+    const CheckLiteralsAnswer out = CheckLiterals(state, document, p);
+    return remote::Answer(out);
   }
   if (m == "extract_variables") {
-    return ExtractVariables(state, document, p);
+    const ExtractVariablesAnswer out = ExtractVariables(state, document, p);
+    return remote::Answer(out);
   }
   if (m == "select_feature") {
     // Select a feature by index or feature_id (-1 / 0 clears). Drives the
@@ -2144,24 +2182,25 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
       req.constructionLayers =
           p.at("construction_layers").get<std::vector<std::string>>();
     req.keepOrigin = p.value("keep_origin", false);
-    const json preDigest = BodyDigestJson(*doc);
+    const auto preDigest = BodyDigestJson(*doc);
     const ui::SketchImportResult r = ui::ImportSketch(state, req);
-    json ends = json::array();
+    SketchImportAnswer out;
+    out.sketch_id = r.sketchId;
+    out.entity_ids.assign(r.entityIds.begin(), r.entityIds.end());
+    out.imported = SketchImportCountsOf(r.imported);
+    out.not_imported = SketchImportKindsOf(r.notImported);
+    out.units.unit = r.unit;
+    out.units.source = r.unitSource;
     for (const glm::dvec2& e : r.openEnds)
-      ends.push_back({e.x, e.y});
-    json out = {{"sketch_id", r.sketchId},
-                {"entity_ids", r.entityIds},
-                {"imported", r.imported},
-                {"not_imported", r.notImported},
-                {"units", {{"unit", r.unit}, {"source", r.unitSource}}},
-                {"open_ends", ends},
-                {"regen", RegenSummaryOf(*doc)},
-                {"digest", DigestJson(preDigest, *doc)}};
+      out.open_ends.push_back({e.x, e.y});
+    out.regen = RegenSummaryOf(*doc);
+    out.digest = DigestOf(preDigest, *doc);
     if (r.recentred)
-      out["recentred_by"] = {r.recentredBy.x, r.recentredBy.y};
+      out.recentred_by =
+          std::array<double, 2>{r.recentredBy.x, r.recentredBy.y};
     if (!r.notes.empty())
-      out["notes"] = r.notes;
-    return out;
+      out.notes = r.notes;
+    return remote::Answer(out);
   }
   if (m == "add_feature") {
     json fj = p.at("feature");
@@ -3161,10 +3200,12 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
     case Document::BuildState::Cancelled:
       break;
     }
-    const json preDigest = BodyDigestJson(*doc);
+    const auto preDigest = BodyDigestJson(*doc);
     doc->RequestBuild(id);
-    return json{{"regen", RegenSummaryOf(*doc)},
-                {"digest", DigestJson(preDigest, *doc)}};
+    BuildFeatureAnswer out;
+    out.regen = RegenSummaryOf(*doc);
+    out.digest = DigestOf(preDigest, *doc);
+    return remote::Answer(out);
   }
   if (m == "delete_feature") {
     const json preDigest = BodyDigestJson(*doc);
@@ -3305,7 +3346,7 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
           ResolvePartBodies(*doc, p.at("bodies"), "bodies");
       bodies.assign(chosen.begin(), chosen.end());
     }
-    json before = DocumentIO::FeatureToJson(*sk);
+    const auto before = DocumentIO::FeatureToJson(*sk);
     const size_t ei = sk->AddSectionGeometry(bodies, toleranceMm, fit);
     sk->external[ei].detail = detail;
     doc->Regenerate();
@@ -3316,27 +3357,28 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
       throw std::runtime_error("project_section: " + err);
     }
     const sketch::ExternalGeom& ext = sk->external[ei];
-    json resp = {{"external_index", ei},
-                 {"gen_ids", ext.genIds},
-                 {"tolerance_mm", ext.usedToleranceMm},
-                 {"deviation_mm", ext.deviationMm},
-                 {"chains", ext.sectionChains},
-                 {"open_chains", ext.sectionOpen},
-                 {"fit", sketch::ToString(ext.fit)}};
+    ProjectSectionAnswer resp;
+    resp.external_index = ei;
+    resp.gen_ids.assign(ext.genIds.begin(), ext.genIds.end());
+    resp.tolerance_mm = ext.usedToleranceMm;
+    resp.deviation_mm = ext.deviationMm;
+    resp.chains = ext.sectionChains;
+    resp.open_chains = ext.sectionOpen;
+    resp.fit = sketch::ToString(ext.fit);
     if (ext.fit == sketch::SectionFit::Pieces) {
-      resp["detail"] = ext.detail;
-      json pieces = json::array();
+      resp.detail = ext.detail;
+      std::vector<SectionPiece> pieces;
       for (size_t k = 0; k < ext.pieces.size() && k < ext.genIds.size(); k++)
-        pieces.push_back(PieceJson(*sk, ext.genIds[k], ext.pieces[k]));
-      resp["pieces"] = std::move(pieces);
+        pieces.push_back(PieceOf(*sk, ext.genIds[k], ext.pieces[k]));
+      resp.pieces = std::move(pieces);
     }
-    json after = DocumentIO::FeatureToJson(*sk);
-    const json preDigest = BodyDigestJson(*doc);
+    const auto after = DocumentIO::FeatureToJson(*sk);
+    const auto preDigest = BodyDigestJson(*doc);
     state.commands->Execute(
         std::make_unique<ModifyFeatureCommand>(index, before, after), *doc);
-    resp["regen"] = RegenSummaryOf(*doc);
-    resp["digest"] = DigestJson(preDigest, *doc);
-    return resp;
+    resp.regen = RegenSummaryOf(*doc);
+    resp.digest = DigestOf(preDigest, *doc);
+    return remote::Answer(resp);
   }
   if (m == "section_fit") {
     // How far the cut stands from each traced entity
@@ -3357,8 +3399,9 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
     if (sections.empty())
       throw std::runtime_error(m + ": sketch " + std::to_string(sketchId) +
                                " has no section (project_section draws one)");
-    json rows = SectionFitJson(*sk);
-    return json{{"entities", std::move(rows)}};
+    SectionFitAnswer out;
+    out.entities = SectionFitRows(*sk);
+    return remote::Answer(out);
   }
   if (m == "sketch_candidates") {
     // What the traced geometry nearly is
@@ -3368,11 +3411,11 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
     double maxSigmas = 3.0;
     if (p.contains("max_sigmas"))
       maxSigmas = PositiveParam(p.at("max_sigmas"), m, "max_sigmas");
-    json rows = json::array();
+    SketchCandidatesAnswer out;
     for (const sketch::Candidate& c :
          sketch::FindCandidates(*sk, {maxSigmas, doc->Units().length}))
-      rows.push_back(CandidateJson(c));
-    return json{{"candidates", std::move(rows)}};
+      out.candidates.push_back(CandidateOf(c));
+    return remote::Answer(out);
   }
   if (m == "accept_candidates") {
     // Accepting them (docs/sketching/README.md#accepting-them). Every
@@ -3402,7 +3445,7 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
         o.only.push_back(k.get<std::string>());
       }
     }
-    json before = DocumentIO::FeatureToJson(*sk);
+    const auto before = DocumentIO::FeatureToJson(*sk);
     // On a copy: a refused call leaves the sketch as it was.
     SketchFeature work = *sk;
     const sketch::AcceptResult res = sketch::AcceptCandidates(work, o);
@@ -3423,28 +3466,19 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
     sk->constraints = work.constraints;
     sk->RegenerateDerived();
     doc->Regenerate();
-    const auto outcome = [](const sketch::CandidateOutcome& oc) {
-      json r = CandidateJson(oc.candidate);
-      r["move_mm"] = oc.moveMm;
-      if (!oc.reason.empty())
-        r["reason"] = oc.reason;
-      return r;
-    };
-    json acc = json::array(), left = json::array();
+    AcceptCandidatesAnswer resp;
     for (const auto& oc : res.accepted)
-      acc.push_back(outcome(oc));
+      resp.accepted.push_back(CandidateOutcomeOf(oc));
     for (const auto& oc : res.left)
-      left.push_back(outcome(oc));
-    json resp = {{"accepted", std::move(acc)},
-                 {"left", std::move(left)},
-                 {"section_fit", SectionFitJson(*sk)}};
-    json after = DocumentIO::FeatureToJson(*sk);
-    const json preDigest = BodyDigestJson(*doc);
+      resp.left.push_back(CandidateOutcomeOf(oc));
+    resp.section_fit = SectionFitRows(*sk);
+    const auto after = DocumentIO::FeatureToJson(*sk);
+    const auto preDigest = BodyDigestJson(*doc);
     state.commands->Execute(
         std::make_unique<ModifyFeatureCommand>(index, before, after), *doc);
-    resp["regen"] = RegenSummaryOf(*doc);
-    resp["digest"] = DigestJson(preDigest, *doc);
-    return resp;
+    resp.regen = RegenSummaryOf(*doc);
+    resp.digest = DigestOf(preDigest, *doc);
+    return remote::Answer(resp);
   }
   if (m == "trace_section") {
     // Real geometry over a section, and how far the cut stands from it
@@ -3488,7 +3522,7 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
                                (sk->GetError().empty()
                                     ? std::string()
                                     : " (the sketch: " + sk->GetError() + ")"));
-    json before = DocumentIO::FeatureToJson(*sk);
+    const auto before = DocumentIO::FeatureToJson(*sk);
     const sketch::TraceResult tr = sketch::TraceSection(*sk, ei, detail);
     if (!tr.error.empty()) // refused before anything was added
       throw std::runtime_error("trace_section: " + tr.error);
@@ -3498,21 +3532,20 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
       solver.WriteBack(sk->entities);
     sk->RegenerateDerived();
     doc->Regenerate();
-    json pieces = json::array();
+    TraceSectionAnswer resp;
     for (size_t k = 0; k < tr.ids.size(); k++)
-      pieces.push_back(PieceJson(*sk, tr.ids[k], tr.pieces[k]));
-    json resp = {{"section", ei},
-                 {"ids", tr.ids},
-                 {"pieces", std::move(pieces)},
-                 {"coincident", tr.coincident},
-                 {"deviation_mm", tr.deviation}};
-    json after = DocumentIO::FeatureToJson(*sk);
-    const json preDigest = BodyDigestJson(*doc);
+      resp.pieces.push_back(PieceOf(*sk, tr.ids[k], tr.pieces[k]));
+    resp.section = ei;
+    resp.ids.assign(tr.ids.begin(), tr.ids.end());
+    resp.coincident = tr.coincident;
+    resp.deviation_mm = tr.deviation;
+    const auto after = DocumentIO::FeatureToJson(*sk);
+    const auto preDigest = BodyDigestJson(*doc);
     state.commands->Execute(
         std::make_unique<ModifyFeatureCommand>(index, before, after), *doc);
-    resp["regen"] = RegenSummaryOf(*doc);
-    resp["digest"] = DigestJson(preDigest, *doc);
-    return resp;
+    resp.regen = RegenSummaryOf(*doc);
+    resp.digest = DigestOf(preDigest, *doc);
+    return remote::Answer(resp);
   }
   if (m == "add_constraint" || m == "add_constraints") {
     // Append one constraint (add_constraint: {sketch_id, kind, refs, value?/
