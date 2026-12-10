@@ -1,0 +1,140 @@
+// SPDX-FileCopyrightText: Elias Högbom Aronsson and Loböle contributors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+#pragma once
+
+#include "remote/RpcResult.h"
+
+// The shapes many methods answer, and what the dispatcher puts on any
+// answer (docs/scripting/rpc.md#typed-results). Result structs and their
+// field lists only: tools/rpc_results_scan.py reads this file.
+namespace remote {
+
+// --- a receipt (core/Receipt.h): every verdict's -------------------------
+
+struct ReceiptOracle {
+  std::string id;
+  std::string version;
+};
+LOBOLE_RESULT(ReceiptOracle, id, version)
+
+struct ReceiptClaim {
+  std::string claim;
+  std::string verdict;
+  std::string basis;
+  ReceiptOracle oracle;
+  std::optional<double> value;
+  std::optional<std::string> unit;
+  std::optional<std::string> note;
+};
+LOBOLE_RESULT(ReceiptClaim, claim, verdict, basis, oracle, value, unit, note)
+
+struct Receipt {
+  std::vector<ReceiptClaim> claims;
+  std::string schema;
+  std::string standing;
+  std::string summary;
+};
+LOBOLE_RESULT(Receipt, claims, schema, standing, summary)
+
+// --- the regeneration summary: every mutating verb's `regen` --------------
+
+// A size that does not fit, and the one that does.
+struct FitHintRow {
+  std::string param;
+  double asked_mm;
+  remote::Nullable<double> fits_mm;
+  std::string basis;
+  std::optional<double> fails_mm;
+  std::optional<std::string> element;
+  std::optional<bool> stopped;
+};
+LOBOLE_RESULT(FitHintRow, param, asked_mm, fits_mm, basis, fails_mm, element,
+              stopped)
+
+struct RegenFailed {
+  size_t index;
+  std::string name;
+  std::string error;
+  std::optional<bool> after_earlier_failure;
+  std::optional<bool> kernel_fault;
+  std::optional<FitHintRow> fits;
+};
+LOBOLE_RESULT(RegenFailed, index, name, error, after_earlier_failure,
+              kernel_fault, fits)
+
+struct RegenWarning {
+  size_t index;
+  std::string name;
+  std::string warning;
+  std::optional<std::string> face_appearance;
+};
+LOBOLE_RESULT(RegenWarning, index, name, warning, face_appearance)
+
+// A number outside the features whose expression does not stand.
+struct RegenOwner {
+  std::string owner;
+  std::string error;
+};
+LOBOLE_RESULT(RegenOwner, owner, error)
+
+struct RegenUnbuilt {
+  size_t index;
+  std::string name;
+  std::string state;
+};
+LOBOLE_RESULT(RegenUnbuilt, index, name, state)
+
+// An assembly's route the edit broke (remote::AttachBrokenRoutes).
+struct RegenAssemblyFailed {
+  std::string owner;
+  uint64_t id;
+  std::string error;
+};
+LOBOLE_RESULT(RegenAssemblyFailed, owner, id, error)
+
+struct RegenAssembly {
+  std::string assembly;
+  std::vector<RegenAssemblyFailed> failed;
+};
+LOBOLE_RESULT(RegenAssembly, assembly, failed)
+
+struct RegenSummary {
+  bool ok;
+  std::vector<RegenFailed> failed;
+  std::vector<RegenWarning> warnings;
+  std::optional<std::vector<RegenOwner>> owners;
+  std::optional<std::vector<RegenUnbuilt>> unbuilt;
+  std::optional<std::vector<RegenAssembly>> assemblies;
+};
+LOBOLE_RESULT(RegenSummary, ok, failed, warnings, owners, unbuilt, assemblies)
+
+// --- the envelope: what the dispatcher adds to ANY answer ------------------
+
+// A feature a link's update broke.
+struct LinkBroken {
+  uint64_t feature_id;
+  std::string name;
+  std::string error;
+};
+LOBOLE_RESULT(LinkBroken, feature_id, name, error)
+
+// One part whose following copies the gate before the call brought up to
+// date (docs/modeling/derived.md#reporting).
+struct LinkUpdated {
+  std::string part;
+  uint64_t part_id;
+  std::vector<uint64_t> features;
+  std::vector<LinkBroken> broken;
+};
+LOBOLE_RESULT(LinkUpdated, part, part_id, features, broken)
+
+// Every result schema carries these beside its row's keys, typed row or
+// struct (RpcContract.cpp ResultSchema, tools/rpc_contract.py
+// result_schema).
+struct Envelope {
+  std::optional<std::vector<LinkUpdated>> links_updated;
+};
+LOBOLE_RESULT(Envelope, links_updated)
+
+} // namespace remote

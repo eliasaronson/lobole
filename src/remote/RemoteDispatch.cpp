@@ -1680,7 +1680,7 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
         flush();
         // The gate before a read, as for a call made alone
         // (docs/modeling/derived.md#copies-that-keep-up).
-        for (json& u : ui::LinksUpdatedJson(ui::RefreshLinks(state)))
+        for (json& u : LinksUpdatedAnswer(ui::RefreshLinks(state)))
           batchLinks.push_back(std::move(u));
       }
       try {
@@ -1848,8 +1848,8 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
         // and check_* method and gated by tests/rpc_returns_gate.py; absent
         // elsewhere, where the answer is the `regen` summary the prose
         // already describes.
-        if (d.returns != nullptr && *d.returns != '\0')
-          entry["returns"] = d.returns;
+        if (!d.returns.Empty())
+          entry["returns"] = std::string(d.returns.Text());
         entry["since"] = d.since;
         // A typed method's request contract
         // (docs/scripting/rpc.md#typed-contracts), and an inspection
@@ -2591,7 +2591,7 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
             {"view_rollback", stateDoc->ViewRollback()},
             {"regen",
              [&] {
-               json r = remote::RegenSummaryJson(*stateDoc);
+               json r = remote::RegenSummaryOf(*stateDoc);
                r["executed"] = stateDoc->LastRegenStats().executed;
                r["cached"] = stateDoc->LastRegenStats().cached;
                return r;
@@ -3448,11 +3448,11 @@ uint8_t MethodFlagsOf(const std::string& method) { return MethodFlags(method); }
 
 bool MayAttachRequirements(const std::string& method) {
   const MethodDoc* d = FindMethod(method);
-  if (d == nullptr || d->returns == nullptr || d->returns[0] == '\0')
+  if (d == nullptr || d->returns.Empty())
     return true;
   // A typed answer is closed: it carries `requirements` only when its row
-  // says so.
-  return std::string(d->returns).find("requirements") != std::string::npos;
+  // says so (a struct-backed row: when the struct has the field).
+  return d->returns.Names("requirements");
 }
 } // namespace remote
 

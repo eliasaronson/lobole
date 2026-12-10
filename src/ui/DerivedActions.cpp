@@ -724,21 +724,6 @@ std::vector<LinkUpdate> RefreshLinks(AppState& state, bool notice) {
   return out;
 }
 
-nlohmann::json LinksUpdatedJson(const std::vector<LinkUpdate>& updates) {
-  nlohmann::json out = nlohmann::json::array();
-  for (const LinkUpdate& u : updates) {
-    nlohmann::json broken = nlohmann::json::array();
-    for (const LinkUpdate::Broken& b : u.broken)
-      broken.push_back(
-          {{"feature_id", b.featureId}, {"name", b.name}, {"error", b.error}});
-    out.push_back({{"part", u.partName},
-                   {"part_id", u.partId},
-                   {"features", u.features},
-                   {"broken", std::move(broken)}});
-  }
-  return out;
-}
-
 std::string LinksNoticeText(AppState& state,
                             const std::vector<LinkUpdate>& updates) {
   std::string text;

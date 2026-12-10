@@ -548,7 +548,7 @@ public:
   // The face overrides whose element name resolved to no face of any body
   // this feature created, at the last regeneration. Transient: stamped by
   // Document::Regenerate with the appearance, and reported in every
-  // regeneration summary (remote::RegenSummaryJson) and in get_state.
+  // regeneration summary (remote::RegenSummaryOf) and in get_state.
   const std::vector<std::string>& UnresolvedFaceLooks() const {
     return m_unresolvedFaceLooks;
   }

@@ -3,6 +3,8 @@
 
 #include "remote/RpcContract.h"
 
+#include "remote/results/CommonResults.h"
+
 #include <cctype>
 #include <cstdlib>
 #include <stdexcept>
@@ -514,24 +516,27 @@ std::optional<ResultContract> ParseResultColumn(std::string_view column) {
   return c;
 }
 
+// The envelope's fields (remote::Envelope, results/CommonResults.h): what
+// the dispatcher puts on any answer, so on every result schema.
+static const ResultContract& EnvelopeContract() {
+  static const ResultContract c =
+      *ParseResultColumn(remote::result::Column<remote::Envelope>());
+  return c;
+}
+
 nlohmann::json LinksUpdatedSchema() {
-  return {
-      {"type", "array"},
-      {"items",
-       {{"type", "object"},
-        {"properties",
-         {{"part", {{"type", "string"}}},
-          {"part_id", {{"type", "integer"}}},
-          {"features", {{"type", "array"}, {"items", {{"type", "integer"}}}}},
-          {"broken", {{"type", "array"}, {"items", {{"type", "object"}}}}}}},
-        {"required", {"part", "part_id", "features", "broken"}},
-        {"additionalProperties", false}}}};
+  return ResultObjectSchema(EnvelopeContract().fields,
+                            false)["properties"]["links_updated"];
 }
 
 nlohmann::json ResultSchema(const ResultContract& contract) {
   nlohmann::json out = ResultObjectSchema(contract.fields, contract.open);
-  if (!out["properties"].contains("links_updated"))
-    out["properties"]["links_updated"] = LinksUpdatedSchema();
+  const nlohmann::json envelope =
+      ResultObjectSchema(EnvelopeContract().fields, false);
+  for (auto it = envelope["properties"].begin();
+       it != envelope["properties"].end(); ++it)
+    if (!out["properties"].contains(it.key()))
+      out["properties"][it.key()] = it.value();
   return out;
 }
 

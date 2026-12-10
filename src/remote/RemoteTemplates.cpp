@@ -227,7 +227,7 @@ json AddTemplateFeature(ui::AppState& state, Document& doc, const json& fj) {
               {"id", placed->GetId()},
               {"ids", std::move(ids)},
               {"features", std::move(features)},
-              {"regen", RegenSummaryJson(doc)},
+              {"regen", RegenSummaryOf(doc)},
               {"digest", DigestJson(preDigest, doc)}};
 }
 
@@ -314,7 +314,7 @@ std::optional<json> HandleTemplateRpc(ui::AppState& state, const std::string& m,
       updated.push_back(id);
     }
     return json{{"updated", std::move(updated)},
-                {"regen", RegenSummaryJson(doc)},
+                {"regen", RegenSummaryOf(doc)},
                 {"digest", DigestJson(preDigest, doc)}};
   }
   if (m == "unlink_template") {
@@ -328,7 +328,7 @@ std::optional<json> HandleTemplateRpc(ui::AppState& state, const std::string& m,
         !why.empty())
       throw std::runtime_error(why);
     return json{{"features", ids},
-                {"regen", RegenSummaryJson(doc)},
+                {"regen", RegenSummaryOf(doc)},
                 {"digest", DigestJson(preDigest, doc)}};
   }
   if (m == "export_templates") {

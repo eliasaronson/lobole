@@ -151,6 +151,10 @@ def main():
                 f"{name}: no `returns` — a caller has to guess the shape, and "
                 f"guessing wrong is a KeyError somewhere else, not a refusal")
             continue
+        # A struct-backed row (remote::Returns<T>()) is its handler's by
+        # construction; tests/rpc_results_gate.py holds the handler to it.
+        if docs[name].get("struct"):
+            continue
         seen = emitted.get(name)
         if not seen:
             continue  # the scanner could not read this branch; presence only

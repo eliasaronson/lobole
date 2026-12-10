@@ -16,6 +16,10 @@ unit it is in.
 import re
 
 ROW_RE = re.compile(r'\{\s*"([a-z0-9_]+)"\s*,')
+# A struct-backed `returns` (src/remote/RpcResult.h): the row names its
+# answer's struct, whose text tools/rpc_results_scan.py makes.
+RETURNS_STRUCT_RE = re.compile(
+    r'^\s*(?:remote::)?Returns\s*<\s*([A-Za-z_]\w*)\s*>\s*\(\s*\)\s*$')
 TABLE_RE = re.compile(r'MethodDoc\s+\w+\[\]\s*=\s*\{(.*?)\n\};', re.S)
 
 
@@ -68,7 +72,10 @@ def method_docs(paths):
 
     `returns` is the fifth field where a row carries one, else "" — the
     response contract, which only the read family is required to state
-    (tests/rpc_returns_gate.py). `flags` is the fourth as written, the
+    (tests/rpc_returns_gate.py). A row whose fifth field is
+    `remote::Returns<T>()` gets T's text, as the binary makes it
+    (tools/rpc_results_scan.py), and `struct` names T; every reader sees
+    `returns` as the string it always was. `flags` is the fourth as written, the
     names it ORs together (`remote::` dropped), so `"NotInBatch" in flags`
     asks what the dispatcher asks (tests/batch_rollback_gate.py).
     """
@@ -95,6 +102,13 @@ def method_docs(paths):
                 fields = split_fields(row)
                 doc = literal(fields[1]) if len(fields) > 1 else ""
                 rets = literal(fields[4]) if len(fields) > 4 else ""
+                struct = None
+                sm = (RETURNS_STRUCT_RE.match(fields[4])
+                      if len(fields) > 4 else None)
+                if sm:
+                    from rpc_results_scan import column
+                    struct = sm.group(1)
+                    rets = column(struct)
                 flags = (set(re.findall(r'(?:remote::)?([A-Za-z]+)',
                                         fields[3]))
                          if len(fields) > 3 else set())
@@ -105,7 +119,7 @@ def method_docs(paths):
                     out[nm.group(1)] = {"doc": doc, "params": None,
                                         "flags": flags,
                                         "returns": rets, "since": since,
-                                        "file": path}
+                                        "struct": struct, "file": path}
                     continue
                 ps = literal(fields[2])
                 out[nm.group(1)] = {
@@ -116,6 +130,7 @@ def method_docs(paths):
                     "column": ps,
                     "flags": flags,
                     "returns": rets,
+                    "struct": struct,
                     "since": since,
                     "file": path,
                 }

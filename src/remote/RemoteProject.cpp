@@ -597,7 +597,7 @@ thread_local OffFrameImport* g_offFrameImport = nullptr;
 json ImportFeatureReply(Document& doc, size_t before, const json& preDigest,
                         const std::optional<interchange::MeshCost>& mesh) {
   json out = {{"bodies", doc.GetBodies().size() - before},
-              {"regen", RegenSummaryJson(doc)},
+              {"regen", RegenSummaryOf(doc)},
               {"digest", DigestJson(preDigest, doc)}};
   // Centred unless told otherwise: say by how much, as add_feature does for
   // an Import, so a caller who expected file coordinates is not left to

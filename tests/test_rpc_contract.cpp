@@ -298,7 +298,7 @@ TEST_CASE("every typed returns row parses, and the check holds it",
     for (const remote::MethodDoc& d : table) {
       INFO(d.name);
       std::optional<contract::ResultContract> c;
-      REQUIRE_NOTHROW(c = contract::ParseResultColumn(d.returns));
+      REQUIRE_NOTHROW(c = contract::ParseResultColumn(d.returns.Text()));
       if (!c)
         continue;
       typed++;

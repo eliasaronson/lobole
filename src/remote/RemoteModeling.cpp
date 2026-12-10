@@ -626,7 +626,7 @@ json AddPrimitive(ui::AppState& state, Document& doc, const json& fj) {
   return json{{"index", index},
               {"id", added.solidId},
               {"ids", json::array({added.solidId, added.sketchId})},
-              {"regen", RegenSummaryJson(doc)},
+              {"regen", RegenSummaryOf(doc)},
               {"digest", DigestJson(preDigest, doc)}};
 }
 
@@ -1699,7 +1699,7 @@ json ExtractVariables(ui::AppState& state, Document& doc, const RpcParams& p) {
       !why.empty())
     throw std::runtime_error("extract_variables: " + why);
   out["applied"] = !plan.proposals.empty();
-  out["regen"] = RegenSummaryJson(doc);
+  out["regen"] = RegenSummaryOf(doc);
   out["digest"] = DigestJson(preDigest, doc);
   return out;
 }
@@ -2155,7 +2155,7 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
                 {"not_imported", r.notImported},
                 {"units", {{"unit", r.unit}, {"source", r.unitSource}}},
                 {"open_ends", ends},
-                {"regen", RegenSummaryJson(*doc)},
+                {"regen", RegenSummaryOf(*doc)},
                 {"digest", DigestJson(preDigest, *doc)}};
     if (r.recentred)
       out["recentred_by"] = {r.recentredBy.x, r.recentredBy.y};
@@ -2309,7 +2309,7 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
     if (auto* th = dynamic_cast<const ThreadFeature*>(doc->GetFeature(index)))
       if (const auto r = ui::PrintedThreadFor(*doc, *th))
         resp["print"] = PrintedThreadJson(*r);
-    resp["regen"] = RegenSummaryJson(*doc);
+    resp["regen"] = RegenSummaryOf(*doc);
     resp["digest"] = DigestJson(preDigest, *doc);
     if (!reduced.is_null())
       resp["reduced"] = std::move(reduced);
@@ -2327,7 +2327,7 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
       if (ids.empty() && !skipped.empty())
         throw std::runtime_error(skipped.front());
       json resp = {{"updated", ids},
-                   {"regen", RegenSummaryJson(*doc)},
+                   {"regen", RegenSummaryOf(*doc)},
                    {"digest", DigestJson(preDigest, *doc)}};
       if (!skipped.empty())
         resp["skipped"] = skipped;
@@ -2351,7 +2351,7 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
       throw std::runtime_error(why);
     updated.push_back(id);
     return json{{"updated", std::move(updated)},
-                {"regen", RegenSummaryJson(*doc)},
+                {"regen", RegenSummaryOf(*doc)},
                 {"digest", DigestJson(preDigest, *doc)}};
   }
   if (m == "set_derived_follow") {
@@ -2363,7 +2363,7 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
     if (const std::string why = ui::SetDerivedFollow(state, id, follow);
         !why.empty())
       throw std::runtime_error(why);
-    return json{{"regen", RegenSummaryJson(*doc)},
+    return json{{"regen", RegenSummaryOf(*doc)},
                 {"digest", DigestJson(preDigest, *doc)}};
   }
   if (m == "derive_occurrence") {
@@ -2410,7 +2410,7 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
     const size_t index = doc->FeatureCount() - 1;
     return json{{"index", index},
                 {"id", doc->GetFeature(index)->GetId()},
-                {"regen", RegenSummaryJson(*doc)},
+                {"regen", RegenSummaryOf(*doc)},
                 {"digest", DigestJson(preDigest, *doc)}};
   }
   if (m == "modify_feature") {
@@ -2590,7 +2590,7 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
           "document is unchanged (its regeneration failed where the original "
           "succeeded). Check the JSON against describe feature_types[].params");
     }
-    json resp{{"regen", RegenSummaryJson(*doc)},
+    json resp{{"regen", RegenSummaryOf(*doc)},
               {"digest", DigestJson(preDigest, *doc)}};
     if (auto* th = dynamic_cast<const ThreadFeature*>(doc->GetFeature(index)))
       if (const auto r = ui::PrintedThreadFor(*doc, *th))
@@ -2829,7 +2829,7 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
       resp["placement"] = importalign::PlacementJson(aligned.placement);
       resp["scale"] = aligned.placement.scale;
       resp["fit"] = aligned.report;
-      resp["regen"] = RegenSummaryJson(*target);
+      resp["regen"] = RegenSummaryOf(*target);
       resp["digest"] = DigestJson(preDigest, *target);
       return resp;
     };
@@ -3135,7 +3135,7 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
     json after = DocumentIO::FeatureToJson(*f);
     state.commands->Execute(
         std::make_unique<ModifyFeatureCommand>(index, before, after), *doc);
-    return json{{"regen", RegenSummaryJson(*doc)},
+    return json{{"regen", RegenSummaryOf(*doc)},
                 {"digest", DigestJson(preDigest, *doc)}};
   }
   if (m == "build_feature") {
@@ -3163,7 +3163,7 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
     }
     const json preDigest = BodyDigestJson(*doc);
     doc->RequestBuild(id);
-    return json{{"regen", RegenSummaryJson(*doc)},
+    return json{{"regen", RegenSummaryOf(*doc)},
                 {"digest", DigestJson(preDigest, *doc)}};
   }
   if (m == "delete_feature") {
@@ -3198,7 +3198,7 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
                                           "get_state lists features with "
                                           "their indices"));
     }
-    return json{{"regen", RegenSummaryJson(*doc)},
+    return json{{"regen", RegenSummaryOf(*doc)},
                 {"digest", DigestJson(preDigest, *doc)}};
   }
   if (m == "project_geometry") {
@@ -3252,7 +3252,7 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
     const json preDigest = BodyDigestJson(*doc);
     state.commands->Execute(
         std::make_unique<ModifyFeatureCommand>(index, before, after), *doc);
-    resp["regen"] = RegenSummaryJson(*doc);
+    resp["regen"] = RegenSummaryOf(*doc);
     resp["digest"] = DigestJson(preDigest, *doc);
     return resp;
   }
@@ -3334,7 +3334,7 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
     const json preDigest = BodyDigestJson(*doc);
     state.commands->Execute(
         std::make_unique<ModifyFeatureCommand>(index, before, after), *doc);
-    resp["regen"] = RegenSummaryJson(*doc);
+    resp["regen"] = RegenSummaryOf(*doc);
     resp["digest"] = DigestJson(preDigest, *doc);
     return resp;
   }
@@ -3442,7 +3442,7 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
     const json preDigest = BodyDigestJson(*doc);
     state.commands->Execute(
         std::make_unique<ModifyFeatureCommand>(index, before, after), *doc);
-    resp["regen"] = RegenSummaryJson(*doc);
+    resp["regen"] = RegenSummaryOf(*doc);
     resp["digest"] = DigestJson(preDigest, *doc);
     return resp;
   }
@@ -3510,7 +3510,7 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
     const json preDigest = BodyDigestJson(*doc);
     state.commands->Execute(
         std::make_unique<ModifyFeatureCommand>(index, before, after), *doc);
-    resp["regen"] = RegenSummaryJson(*doc);
+    resp["regen"] = RegenSummaryOf(*doc);
     resp["digest"] = DigestJson(preDigest, *doc);
     return resp;
   }
@@ -3707,7 +3707,7 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
         std::make_unique<ModifyFeatureCommand>(index, before, after), *doc);
     json resp{{"added", adds.size()},
               {"dof", verdict.after.dof},
-              {"regen", RegenSummaryJson(*doc)},
+              {"regen", RegenSummaryOf(*doc)},
               {"digest", DigestJson(preDigest, *doc)}};
     // A driven dimension answers what it measures, in its kind's unit (mm;
     // radians for an angle), read from the solved geometry.
@@ -3824,7 +3824,7 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
     return json{{"entity_ids", ids},
                 {"dropped", CutDropsJson(report.dropped)},
                 {"dof", solved.dof},
-                {"regen", RegenSummaryJson(*doc)},
+                {"regen", RegenSummaryOf(*doc)},
                 {"digest", DigestJson(preDigest, *doc)}};
   }
   if (m == "mirror" || m == "fillet" || m == "pattern" || m == "offset") {
@@ -3963,7 +3963,7 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
     const json preDigest = BodyDigestJson(*doc);
     state.commands->Execute(
         std::make_unique<ModifyFeatureCommand>(index, before, after), *doc);
-    result["regen"] = RegenSummaryJson(*doc);
+    result["regen"] = RegenSummaryOf(*doc);
     result["digest"] = DigestJson(preDigest, *doc);
     return result;
   }
@@ -4149,7 +4149,7 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
     const json preDigest = BodyDigestJson(*doc);
     state.commands->Execute(
         std::make_unique<ModifyFeatureCommand>(index, before, after), *doc);
-    result["regen"] = RegenSummaryJson(*doc);
+    result["regen"] = RegenSummaryOf(*doc);
     result["digest"] = DigestJson(preDigest, *doc);
     return result;
   }
@@ -4179,7 +4179,7 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
     state.commands->Execute(
         std::make_unique<ModifyFeatureCommand>(index, before, after), *doc);
     return json{{"dropped_constraints", dropped},
-                {"regen", RegenSummaryJson(*doc)},
+                {"regen", RegenSummaryOf(*doc)},
                 {"digest", DigestJson(preDigest, *doc)}};
   }
   return std::nullopt;

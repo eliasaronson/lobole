@@ -389,12 +389,19 @@ def check_returns_schemas(raw):
     docs = method_docs(sorted(str(p) for p in (ROOT / 'src/remote').glob(
         'Remote*.cpp')))
     cam = raw.call('ping').get('features', {}).get('cam', True)
-    typed = 0
+    typed = structs = 0
     for name, row in docs.items():
         if not cam and row['file'].endswith('RemoteCam.cpp'):
             continue
         parsed = parse_result_column(row['returns'])
         entry = raw.call('describe', method=name)['methods'][0]
+        if row.get('struct'):
+            # The two readings of a result struct: the macro's, in the
+            # binary, and tools/rpc_results_scan.py's, which the SDK and
+            # the gates are made from.
+            assert entry.get('returns') == row['returns'], (
+                name, row['struct'], entry.get('returns'), row['returns'])
+            structs += 1
         if parsed is None:
             assert 'returns_schema' not in entry, name
             continue
@@ -402,7 +409,34 @@ def check_returns_schemas(raw):
         assert entry.get('returns_schema') == mine, (name, mine, entry)
         assert rpc.RESULT_SCHEMAS[name] == mine, name
         typed += 1
-    print(f'returns: {typed} typed rows read alike by the server and Python')
+    print(f'returns: {typed} typed rows read alike by the server and Python, '
+          f'{structs} of them struct-backed')
+    check_results_scanner()
+
+
+def check_results_scanner():
+    """rpc_results_scan refuses a header outside the subset it reads,
+    naming the line."""
+    from rpc_results_scan import ResultSyntaxError, Results
+    planted = {
+        'a function': 'namespace remote {\nint Helper() { return 1; }\n}\n',
+        'a type off the table': 'namespace remote {\nstruct A {\n  float x;'
+                                '\n};\nLOBOLE_RESULT(A, x)\n}\n',
+        'a member left out': 'namespace remote {\nstruct A {\n  int x;\n'
+                             '  int y;\n};\nLOBOLE_RESULT(A, x)\n}\n',
+    }
+    with tempfile.TemporaryDirectory() as tmp:
+        for what, text in planted.items():
+            path = os.path.join(tmp, 'PlantedResults.h')
+            with open(path, 'w') as f:
+                f.write(text)
+            try:
+                Results([path])
+            except ResultSyntaxError as e:
+                assert 'PlantedResults.h' in str(e) or 'A' in str(e), e
+                continue
+            raise AssertionError(f'the scanner read {what}')
+    print(f'results scanner: refuses {len(planted)} planted headers')
 
 
 def check_returns_check(binary, tmp):

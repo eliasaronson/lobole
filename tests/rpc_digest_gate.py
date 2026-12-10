@@ -82,7 +82,7 @@ def audit(sources):
 PLANT = '''
 bool HandlePlanted(const std::string& m, json& out) {
   if (m == "planted_regen_only") {
-    out = json{{"regen", RegenSummaryJson(*doc)}};
+    out = json{{"regen", RegenSummaryOf(*doc)}};
     return true;
   }
   return false;

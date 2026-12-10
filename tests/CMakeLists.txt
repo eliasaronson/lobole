@@ -1612,6 +1612,14 @@ add_test(NAME rpc_returns_gate
          COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/rpc_returns_gate.py)
 set_tests_properties(rpc_returns_gate PROPERTIES TIMEOUT 60)
 
+# A misspelt result field, or a required one left out, does not build
+# (docs/scripting/rpc.md#an-answer-is-a-struct).
+add_test(NAME rpc_results_compile_gate
+         COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/rpc_results_compile_gate.py
+                 ${CMAKE_CXX_COMPILER}
+                 "$<TARGET_PROPERTY:nlohmann_json::nlohmann_json,INTERFACE_INCLUDE_DIRECTORIES>")
+set_tests_properties(rpc_results_compile_gate PROPERTIES TIMEOUT 120)
+
 # A handler that answers `regen` answers `digest` beside it, so the workflow
 # prompt's "every mutating call returns a digest" stays true of a new one.
 # Reads the source; no app.

@@ -87,6 +87,20 @@ using nlohmann::json;
 
 #include "remote/RemoteServerInternal.h"
 
+json LinksUpdatedAnswer(const std::vector<ui::LinkUpdate>& updates) {
+  json out = json::array();
+  for (const ui::LinkUpdate& u : updates) {
+    remote::LinkUpdated row;
+    row.part = u.partName;
+    row.part_id = u.partId;
+    row.features = u.features;
+    for (const ui::LinkUpdate::Broken& b : u.broken)
+      row.broken.push_back({b.featureId, b.name, b.error});
+    out.push_back(remote::Answer(row));
+  }
+  return out;
+}
+
 // Driving the GUI from an RPC: item_click, viewport_drag, key_press and the
 // rest. They cannot run where the other RPCs run -- ImGui state is only
 // coherent inside the frame -- so they are queued here and drained by the
@@ -856,7 +870,7 @@ public:
     answer = std::move(m_result);
     if (answer.is_object()) {
       if (answer.contains("regen")) {
-        json regen = remote::RegenSummaryJson(*doc);
+        json regen = remote::RegenSummaryOf(*doc);
         for (const char* k : {"executed", "cached"})
           if (answer["regen"].is_object() && answer["regen"].contains(k))
             regen[k] = k == std::string("executed")
@@ -1280,7 +1294,7 @@ size_t RemoteServer::ProcessPending(ui::AppState& state) {
       if (!took.empty()) {
         if (!request.linksUpdated.is_array())
           request.linksUpdated = json::array();
-        for (json& u : ui::LinksUpdatedJson(took))
+        for (json& u : LinksUpdatedAnswer(took))
           request.linksUpdated.push_back(std::move(u));
       }
     }

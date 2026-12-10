@@ -3100,3 +3100,40 @@ TEST_CASE("the mirror reflection is applied only to geometry",
   }());
   CHECK(offenders.empty());
 }
+
+TEST_CASE("a results header holds result structs and their macros only",
+          "[convention]") {
+  // src/remote/results/*.h are read by tools/rpc_results_scan.py, without a
+  // build, to make the rows' `returns` for the SDK and the gates
+  // (docs/scripting/rpc.md#an-answer-is-a-struct); a function or a helper
+  // type there is something the scanner cannot read, and the header is
+  // included by its module alone so that a field edit rebuilds one .cpp.
+  const std::regex allowed(
+      R"(^(|//.*|#pragma once|#include "remote/[A-Za-z/]+\.h"|)"
+      R"(namespace remote \{|\} // namespace remote|\};?|)"
+      R"(struct [A-Z]\w* (: [A-Z]\w* )?\{|)"
+      R"([A-Za-z_][\w:<>, ]*[\w>] \w+( = [^;{}]+)?;|)"
+      R"(LOBOLE_RESULT(_EXTENDS|_OPEN)?\([\w, ]*[,)]|)"
+      R"(\w+(, \w+)*[,)])$)");
+  std::vector<std::string> offenders;
+  for (const SourceFile& f : SourcesUnder("src/remote/results", ".h")) {
+    std::istringstream lines(f.text);
+    std::string line;
+    int n = 0;
+    while (std::getline(lines, line)) {
+      n++;
+      const size_t b = line.find_first_not_of(' ');
+      const std::string t = b == std::string::npos ? "" : line.substr(b);
+      if (!std::regex_match(t, allowed))
+        offenders.push_back(Relative(f.path) + ":" + std::to_string(n) + ": " +
+                            t);
+    }
+  }
+  INFO([&] {
+    std::string s;
+    for (const std::string& o : offenders)
+      s += "  " + o + "\n";
+    return s;
+  }());
+  CHECK(offenders.empty());
+}

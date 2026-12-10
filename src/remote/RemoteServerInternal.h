@@ -66,6 +66,14 @@ UndeclaredParamsError(const std::string& method, const nlohmann::json& params);
 namespace remote {
 struct MethodDoc;
 }
+namespace ui {
+struct LinkUpdate;
+}
+
+// The answer's `links_updated` rows for what a gate did
+// (remote::LinkUpdated, the envelope every result schema carries):
+// [{part, part_id, features, broken}]. Defined in RemoteUiActions.cpp.
+nlohmann::json LinksUpdatedAnswer(const std::vector<ui::LinkUpdate>& updates);
 
 // Every module's MethodDoc table, in describe's order: the one list of them.
 std::span<const std::span<const remote::MethodDoc>> AllMethodTables();

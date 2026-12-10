@@ -133,8 +133,6 @@ struct LinkUpdate {
 // a CAM generate. When `notice` is set and anything was updated, the menu
 // bar says so (AppState::linksNotice).
 std::vector<LinkUpdate> RefreshLinks(AppState& state, bool notice = true);
-// The RPC's `links_updated`: [{part, part_id, features, broken}].
-nlohmann::json LinksUpdatedJson(const std::vector<LinkUpdate>& updates);
 // "Bracket updated from Plate: Hole 2 failed" -- one line for them all.
 std::string LinksNoticeText(AppState& state,
                             const std::vector<LinkUpdate>& updates);

@@ -222,7 +222,7 @@ drops ([reader fuzzing](versioning/README.md#reader-fuzzing)).
 
 A call that can leave a feature broken returns the regeneration summary as
 `regen: {ok, failed[], warnings[]}` in **its own** response
-(`remote::RegenSummaryJson`, `remote::AttachRegen` in
+(`remote::RegenSummaryOf`, `remote::AttachRegen` in
 `src/remote/RemoteHelpers.h`), so a script learns of the failure from the
 call that caused it rather than from a `get_state` it would have to know to
 poll. That includes undo/redo, configuration switches, variable edits,

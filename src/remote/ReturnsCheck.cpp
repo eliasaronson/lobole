@@ -45,10 +45,12 @@ const std::map<std::string, json>& Schemas() {
     std::map<std::string, json> out;
     for (const auto& table : AllMethodTables())
       for (const remote::MethodDoc& d : table) {
-        if (d.returns == nullptr || d.returns[0] == '\0')
+        if (d.returns.Empty())
           continue;
+        // A struct-backed row's text is its struct's (remote/RpcResult.h),
+        // so the check reads what the handler is compiled against.
         try {
-          if (auto c = remote::contract::ParseResultColumn(d.returns))
+          if (auto c = remote::contract::ParseResultColumn(d.returns.Text()))
             out[d.name] = remote::contract::ResultSchema(*c);
         } catch (const std::invalid_argument& e) {
           throw std::logic_error(std::string("MethodDoc row '") + d.name +

@@ -1,0 +1,345 @@
+// SPDX-FileCopyrightText: Elias Högbom Aronsson and Loböle contributors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+#pragma once
+
+#include <nlohmann/json.hpp>
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <tuple>
+#include <type_traits>
+#include <utility>
+#include <variant>
+#include <vector>
+
+// An RPC's answer as a struct (docs/scripting/rpc.md#typed-results). The
+// struct is declared once, in src/remote/results/<Area>Results.h, with a
+// field list beside it:
+//
+//   struct RouteSegment {
+//     int from;
+//     int to;
+//     double length_mm;
+//     std::optional<double> slack_pct;
+//   };
+//   LOBOLE_RESULT(RouteSegment, from, to, length_mm, slack_pct)
+//
+// and the macro makes both halves of what used to be written twice by hand:
+// the JSON the handler answers (`to_json`, so `remote::Answer(row)` or any
+// nlohmann conversion), and the row's `returns` text in the grammar
+// RpcContract.h reads (`from:int, to:int, length_mm:number,
+// slack_pct?:number`). A field the struct does not have does not compile,
+// and a required field is always on the wire, because it is a member and not
+// a key written under a condition.
+//
+//   int, int64_t, uint64_t, size_t     int
+//   double                             number
+//   bool, std::string                  bool, string
+//   std::optional<T> (a member)        key?:T, the key absent when empty
+//   remote::Nullable<T>                T|null, the key always present
+//   std::vector<T>, std::array<T, N>   T[], T[N]
+//   a struct with LOBOLE_RESULT        {...}
+//   std::variant<A, B>                 A|B
+//   remote::FreeObject, AnyValue       object, any (open data, named in
+//                                      tests/rpc_results_gate.py's list)
+//
+// A member is named as its JSON key; a key that is a C++ keyword (`class`,
+// `default`) is spelt with a trailing underscore, which the macro drops.
+// The order of the field list is the order of the row's text (the wire is
+// an nlohmann object, whose keys sort anyway).
+//
+// tools/rpc_results_scan.py reads the same headers without a build, for the
+// generated SDK and the gates; rpc_contracts_smoke holds the two readings
+// equal. A macro rather than reflection because the macOS build is Apple
+// clang; when it has reflection, the macro's body becomes one and no
+// struct changes.
+namespace remote {
+
+// An object whose keys are data: what a caller supplied and gets back as
+// given. Every field of this type is listed, with why, in
+// tests/rpc_results_baseline.json.
+struct FreeObject {
+  nlohmann::json value = nlohmann::json::object();
+};
+// A value of any JSON type, listed the same way.
+struct AnyValue {
+  nlohmann::json value;
+};
+
+// A key always present, null when empty: `T|null`.
+template <class T> struct Nullable : std::optional<T> {
+  using std::optional<T>::optional;
+  using std::optional<T>::operator=;
+};
+
+namespace result {
+
+template <class C, class M> struct Field {
+  std::string_view name;
+  M C::* member;
+};
+
+// The JSON key a member names: a trailing underscore dropped (`class_`).
+constexpr std::string_view KeyOf(std::string_view member) {
+  if (member.size() > 1 && member.back() == '_')
+    member.remove_suffix(1);
+  return member;
+}
+
+template <class C, class M>
+constexpr Field<C, M> MakeField(std::string_view member, M C::* p) {
+  return {KeyOf(member), p};
+}
+
+template <class T> struct IsOptional : std::false_type {};
+template <class T> struct IsOptional<std::optional<T>> : std::true_type {};
+template <class T> struct IsNullable : std::false_type {};
+template <class T> struct IsNullable<Nullable<T>> : std::true_type {};
+template <class T> struct IsVector : std::false_type {};
+template <class T, class A>
+struct IsVector<std::vector<T, A>> : std::true_type {};
+template <class T> struct IsArray : std::false_type {};
+template <class T, size_t N>
+struct IsArray<std::array<T, N>> : std::true_type {};
+template <class T> struct IsVariant : std::false_type {};
+template <class... T> struct IsVariant<std::variant<T...>> : std::true_type {};
+
+// A struct with LOBOLE_RESULT: its field list is found by ADL.
+template <class T, class = void> struct IsResult : std::false_type {};
+template <class T>
+struct IsResult<T, std::void_t<decltype(LoboleResultFields(
+                       static_cast<const T*>(nullptr)))>> : std::true_type {};
+
+template <class T> constexpr bool IsUnion() {
+  return IsVariant<T>::value || IsNullable<T>::value;
+}
+
+template <class T> nlohmann::json Encode(const T& v);
+
+template <class B> auto BaseFields() {
+  if constexpr (std::is_void_v<B>)
+    return std::tuple<>{};
+  else
+    return LoboleResultFields(static_cast<const B*>(nullptr));
+}
+
+template <class T> constexpr bool IsOpen() {
+  return LoboleResultOpen(static_cast<const T*>(nullptr));
+}
+
+template <class T> void ToJson(nlohmann::json& j, const T& v) {
+  j = nlohmann::json::object();
+  std::apply(
+      [&](const auto&... f) {
+        (
+            [&] {
+              const auto& m = v.*(f.member);
+              using M = std::decay_t<decltype(m)>;
+              if constexpr (IsOptional<M>::value) {
+                if (m)
+                  j[std::string(f.name)] = Encode(*m);
+              } else {
+                j[std::string(f.name)] = Encode(m);
+              }
+            }(),
+            ...);
+      },
+      LoboleResultFields(&v));
+  if constexpr (IsOpen<T>())
+    for (auto it = v.more.value.begin(); it != v.more.value.end(); ++it)
+      if (!j.contains(it.key()))
+        j[it.key()] = it.value();
+}
+
+template <class T> nlohmann::json Encode(const T& v) {
+  if constexpr (std::is_same_v<T, bool> || std::is_arithmetic_v<T> ||
+                std::is_same_v<T, std::string>) {
+    return nlohmann::json(v);
+  } else if constexpr (std::is_same_v<T, FreeObject> ||
+                       std::is_same_v<T, AnyValue>) {
+    return v.value;
+  } else if constexpr (IsNullable<T>::value) {
+    return v ? Encode(*v) : nlohmann::json(nullptr);
+  } else if constexpr (IsVector<T>::value || IsArray<T>::value) {
+    nlohmann::json a = nlohmann::json::array();
+    for (const auto& x : v)
+      a.push_back(Encode(x));
+    return a;
+  } else if constexpr (IsVariant<T>::value) {
+    return std::visit([](const auto& x) { return Encode(x); }, v);
+  } else if constexpr (IsResult<T>::value) {
+    nlohmann::json j;
+    ToJson(j, v);
+    return j;
+  } else {
+    static_assert(sizeof(T) == 0,
+                  "not a result type: see the table in remote/RpcResult.h");
+  }
+}
+
+template <class T> std::string Column();
+
+// A member type in the row grammar.
+template <class T> std::string TypeText() {
+  if constexpr (std::is_same_v<T, bool>) {
+    return "bool";
+  } else if constexpr (std::is_integral_v<T>) {
+    return "int";
+  } else if constexpr (std::is_floating_point_v<T>) {
+    return "number";
+  } else if constexpr (std::is_same_v<T, std::string>) {
+    return "string";
+  } else if constexpr (std::is_same_v<T, FreeObject>) {
+    return "object";
+  } else if constexpr (std::is_same_v<T, AnyValue>) {
+    return "any";
+  } else if constexpr (IsNullable<T>::value) {
+    static_assert(!IsUnion<typename T::value_type>(),
+                  "a Nullable of a union: write the union with its null");
+    return TypeText<typename T::value_type>() + "|null";
+  } else if constexpr (IsVector<T>::value) {
+    static_assert(!IsUnion<typename T::value_type>(),
+                  "the row grammar has no array of a union (A|B[] is an A "
+                  "or an array of B)");
+    return TypeText<typename T::value_type>() + "[]";
+  } else if constexpr (IsArray<T>::value) {
+    static_assert(!IsUnion<typename T::value_type>(),
+                  "the row grammar has no array of a union");
+    return TypeText<typename T::value_type>() + "[" +
+           std::to_string(std::tuple_size_v<T>) + "]";
+  } else if constexpr (IsVariant<T>::value) {
+    return []<class... A>(std::type_identity<std::variant<A...>>) {
+      std::string s;
+      ((s += (s.empty() ? "" : "|") + TypeText<A>()), ...);
+      return s;
+    }(std::type_identity<T>{});
+  } else if constexpr (IsResult<T>::value) {
+    return "{" + Column<T>() + "}";
+  } else {
+    static_assert(sizeof(T) == 0,
+                  "not a result type: see the table in remote/RpcResult.h");
+  }
+}
+
+// The struct's `returns` text: `key:type, key?:type`, `, *` when open.
+template <class T> std::string Column() {
+  std::string out;
+  std::apply(
+      [&](const auto&... f) {
+        (
+            [&] {
+              using M =
+                  std::decay_t<decltype(std::declval<const T&>().*(f.member))>;
+              if (!out.empty())
+                out += ", ";
+              out += f.name;
+              if constexpr (IsOptional<M>::value) {
+                static_assert(!IsOptional<typename M::value_type>::value);
+                out += "?:" + TypeText<typename M::value_type>();
+              } else {
+                out += ":" + TypeText<M>();
+              }
+            }(),
+            ...);
+      },
+      LoboleResultFields(static_cast<const T*>(nullptr)));
+  if constexpr (IsOpen<T>())
+    out += out.empty() ? "*" : ", *";
+  return out;
+}
+
+template <class T> bool HasField(std::string_view key) {
+  return std::apply([&](const auto&... f) { return ((f.name == key) || ...); },
+                    LoboleResultFields(static_cast<const T*>(nullptr)));
+}
+
+template <class T> const std::string& CachedColumn() {
+  static const std::string text = Column<T>();
+  return text;
+}
+
+} // namespace result
+
+// What a MethodDoc row's `returns` holds for a struct-backed row.
+struct ResultShape {
+  const std::string& (*column)();
+  bool (*has)(std::string_view key);
+};
+
+template <class T>
+inline constexpr ResultShape kResultShape{&result::CachedColumn<T>,
+                                          &result::HasField<T>};
+
+// The handler's answer: the struct, as JSON.
+template <class T> nlohmann::json Answer(const T& row) {
+  static_assert(result::IsResult<T>::value,
+                "remote::Answer takes a struct declared with LOBOLE_RESULT");
+  nlohmann::json j;
+  result::ToJson(j, row);
+  return j;
+}
+
+// A glm-free point for a result: `std::array<double, 3>`.
+template <class V> std::array<double, 3> Xyz(const V& v) {
+  return {static_cast<double>(v.x), static_cast<double>(v.y),
+          static_cast<double>(v.z)};
+}
+
+} // namespace remote
+
+// --- the field-list macro ---------------------------------------------------
+
+#define LOBOLE_PP_PARENS ()
+#define LOBOLE_PP_EXPAND(...)                                                  \
+  LOBOLE_PP_EXPAND4(                                                           \
+      LOBOLE_PP_EXPAND4(LOBOLE_PP_EXPAND4(LOBOLE_PP_EXPAND4(__VA_ARGS__))))
+#define LOBOLE_PP_EXPAND4(...)                                                 \
+  LOBOLE_PP_EXPAND3(                                                           \
+      LOBOLE_PP_EXPAND3(LOBOLE_PP_EXPAND3(LOBOLE_PP_EXPAND3(__VA_ARGS__))))
+#define LOBOLE_PP_EXPAND3(...)                                                 \
+  LOBOLE_PP_EXPAND2(                                                           \
+      LOBOLE_PP_EXPAND2(LOBOLE_PP_EXPAND2(LOBOLE_PP_EXPAND2(__VA_ARGS__))))
+#define LOBOLE_PP_EXPAND2(...)                                                 \
+  LOBOLE_PP_EXPAND1(                                                           \
+      LOBOLE_PP_EXPAND1(LOBOLE_PP_EXPAND1(LOBOLE_PP_EXPAND1(__VA_ARGS__))))
+#define LOBOLE_PP_EXPAND1(...) __VA_ARGS__
+// F(ctx, x) for each x: up to 256 fields.
+#define LOBOLE_PP_FOR_EACH(F, ctx, ...)                                        \
+  __VA_OPT__(LOBOLE_PP_EXPAND(LOBOLE_PP_FOR_EACH_1(F, ctx, __VA_ARGS__)))
+#define LOBOLE_PP_FOR_EACH_1(F, ctx, x, ...)                                   \
+  F(ctx, x)                                                                    \
+  __VA_OPT__(LOBOLE_PP_FOR_EACH_AGAIN LOBOLE_PP_PARENS(F, ctx, __VA_ARGS__))
+#define LOBOLE_PP_FOR_EACH_AGAIN() LOBOLE_PP_FOR_EACH_1
+
+#define LOBOLE_RESULT_FIELD_(T, m)                                             \
+  std::make_tuple(::remote::result::MakeField(#m, &T::m)),
+
+#define LOBOLE_RESULT_BODY_(T, BASE, OPEN, ...)                                \
+  [[maybe_unused]] inline auto LoboleResultFields(const T*) {                  \
+    return std::tuple_cat(::remote::result::BaseFields<BASE>(),                \
+                          LOBOLE_PP_FOR_EACH(LOBOLE_RESULT_FIELD_, T,          \
+                                             __VA_ARGS__) std::tuple<>{});     \
+  }                                                                            \
+  [[maybe_unused]] constexpr bool LoboleResultOpen(const T*) { return OPEN; }  \
+  [[maybe_unused]] inline void to_json(nlohmann::json& j, const T& v) {        \
+    ::remote::result::ToJson(j, v);                                            \
+  }
+
+// A result struct: its fields, in the row's order.
+#define LOBOLE_RESULT(T, ...) LOBOLE_RESULT_BODY_(T, void, false, __VA_ARGS__)
+
+// A struct deriving from another result: the base's fields first, then its
+// own (`insert_route_node` is the route with `node`).
+#define LOBOLE_RESULT_EXTENDS(T, BASE, ...)                                    \
+  LOBOLE_RESULT_BODY_(T, BASE, false, __VA_ARGS__)
+
+// The one `{..., *}` shape: an object carrying more keys than it lists.
+// The struct holds them in a `remote::FreeObject more;` member, not in the
+// field list, whose keys go on the wire beside the listed ones.
+#define LOBOLE_RESULT_OPEN(T, ...)                                             \
+  LOBOLE_RESULT_BODY_(T, void, true, __VA_ARGS__)

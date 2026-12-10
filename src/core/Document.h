@@ -50,7 +50,7 @@ struct OldStudies; // core/fem/FemSolver.h
 // A number of the part outside its features -- the sheet-metal rules, the
 // tube rules, a tolerance's limits -- whose expression did not evaluate, or
 // gave a value its owner cannot take: the owner keeps its last good value,
-// and every mutating call's `regen` says so (remote::RegenSummaryJson).
+// and every mutating call's `regen` says so (remote::RegenSummaryOf).
 struct DocumentExprProblem {
   std::string owner; // "sheet-metal rules", "tolerance 12"
   std::string error;

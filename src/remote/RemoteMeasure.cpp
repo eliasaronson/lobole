@@ -3059,7 +3059,7 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
                       {"free_edges", r.freeEdges},
                       {"reasons", r.reasons}});
     }
-    json featureErrors = RegenSummaryJson(part)["failed"];
+    json featureErrors = Answer(RegenSummaryOf(part))["failed"];
     const bool ok = allValid && featureErrors.empty();
     const size_t errorCount = featureErrors.size();
     json out = {{"valid", allValid},

@@ -10,6 +10,8 @@
 #include "core/Receipt.h"
 #include "core/mesh/TriMesh.h"
 #include "remote/RpcParams.h"
+#include "remote/RpcResult.h"
+#include "remote/results/CommonResults.h"
 
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
@@ -22,6 +24,7 @@
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -72,6 +75,42 @@ namespace remote {
 // (docs/scripting/rpc.md#the-revision-guard).
 [[nodiscard]] nlohmann::json PartRevision(const Document& part,
                                           uint64_t partId);
+
+// A MethodDoc row's `returns`: a struct (`remote::Returns<RouteAnswer>()`,
+// remote/RpcResult.h), or -- a row not converted yet -- the text itself.
+// Either way `Text()` is the column in the grammar of
+// docs/scripting/rpc.md#typed-results, which describe publishes and the
+// server's own check parses; a struct's text is made from its members, so
+// it cannot drift from what the handler answers
+// (docs/scripting/rpc.md#an-answer-is-a-struct).
+struct ReturnsColumn {
+  const char* text = "";
+  const ResultShape* shape = nullptr;
+
+  constexpr ReturnsColumn() = default;
+  constexpr ReturnsColumn(const char* t) : text(t) {}
+  constexpr ReturnsColumn(const ResultShape* s) : shape(s) {}
+
+  std::string_view Text() const {
+    if (shape != nullptr)
+      return shape->column();
+    return text != nullptr ? std::string_view(text) : std::string_view();
+  }
+  bool StructBacked() const { return shape != nullptr; }
+  bool Empty() const { return Text().empty(); }
+  // Whether the answer may carry top-level `key`: the struct's field, or
+  // -- a string row -- the key's name anywhere in the text.
+  bool Names(std::string_view key) const {
+    if (shape != nullptr)
+      return shape->has(key);
+    return Text().find(key) != std::string_view::npos;
+  }
+};
+
+// The `returns` of a row whose answer is the struct T.
+template <class T> constexpr ReturnsColumn Returns() {
+  return ReturnsColumn(&kResultShape<T>);
+}
 
 // One entry per RPC method for the describe endpoint. Each domain module
 // keeps a static table ADJACENT to its dispatch if-chain (the drift defense:
@@ -136,7 +175,11 @@ struct MethodDoc {
   // agent PARSES rather than merely calls — and gated by
   // `tests/rpc_returns_gate.py`. A mutating verb's answer is its `regen`
   // summary and its row says so already, so most rows leave this empty.
-  const char* returns = "";
+  //
+  // A converted row names its answer's struct instead
+  // (`remote::Returns<T>()`), and tests/rpc_results_gate.py holds its
+  // handler to answering that struct and nothing else.
+  ReturnsColumn returns = {};
 
   // The `kApiVersion` (remote/ApiVersion.h) this method arrived in, which
   // describe publishes as `since`. A row added after the first published
@@ -183,30 +226,28 @@ enum MethodFlag : uint8_t {
 // `standing` is the roll-up and `summary` says it in words, because a caller
 // who reads neither the claims nor the flags still sees UNVERIFIED in the one
 // field they do read.
-inline nlohmann::json ReceiptJson(const receipt::Receipt& r) {
-  nlohmann::json claims = nlohmann::json::array();
+inline Receipt ReceiptOf(const receipt::Receipt& r) {
+  Receipt out;
   for (const receipt::Claim& c : r.Claims()) {
-    nlohmann::json j = {
-        {"claim", c.name},
-        {"verdict", receipt::ToString(c.verdict)},
-        {"basis", receipt::ToString(c.basis)},
-        {"oracle", {{"id", c.oracle.id}, {"version", c.oracle.version}}}};
-    if (c.value)
-      j["value"] = *c.value;
+    ReceiptClaim& j = out.claims.emplace_back();
+    j.claim = c.name;
+    j.verdict = receipt::ToString(c.verdict);
+    j.basis = receipt::ToString(c.basis);
+    j.oracle = {c.oracle.id, c.oracle.version};
+    j.value = c.value;
     if (!c.unit.empty())
-      j["unit"] = c.unit;
+      j.unit = c.unit;
     if (!c.note.empty())
-      j["note"] = c.note;
-    claims.push_back(std::move(j));
+      j.note = c.note;
   }
-  return {{"schema", receipt::kSchema},
-          {"standing", receipt::ToString(r.Roll())},
-          {"summary", receipt::Summary(r)},
-          {"claims", std::move(claims)}};
+  out.schema = receipt::kSchema;
+  out.standing = receipt::ToString(r.Roll());
+  out.summary = receipt::Summary(r);
+  return out;
 }
 
 inline void AttachReceipt(nlohmann::json& out, const receipt::Receipt& r) {
-  out["receipt"] = ReceiptJson(r);
+  out["receipt"] = Answer(ReceiptOf(r));
 }
 
 // `n` numbers out of a parameter, refused with what it was when it is not:
@@ -551,89 +592,83 @@ inline const char* BuildStateName(Document::BuildState s) {
 // A FitHint as `regen.failed[].fits` and the refusal's diagnostic carry it:
 // {param, asked_mm, fits_mm (null: nothing built), fails_mm?, basis,
 // element?, stopped?}.
-inline nlohmann::json FitHintJson(const FitHint& h) {
-  nlohmann::json j = {{"param", h.param},
-                      {"asked_mm", h.askedMm},
-                      {"fits_mm", nullptr},
-                      {"basis", h.basis}};
-  if (h.fitsMm)
-    j["fits_mm"] = *h.fitsMm;
-  if (h.failsMm)
-    j["fails_mm"] = *h.failsMm;
+inline FitHintRow FitHintOf(const FitHint& h) {
+  FitHintRow j;
+  j.param = h.param;
+  j.asked_mm = h.askedMm;
+  j.basis = h.basis;
+  j.fits_mm = h.fitsMm;
+  j.fails_mm = h.failsMm;
   if (!h.element.empty())
-    j["element"] = h.element;
+    j.element = h.element;
   if (h.stopped)
-    j["stopped"] = true;
+    j.stopped = true;
   return j;
 }
+inline nlohmann::json FitHintJson(const FitHint& h) {
+  return Answer(FitHintOf(h));
+}
 
-inline nlohmann::json RegenSummaryJson(const Document& doc) {
-  nlohmann::json failed = nlohmann::json::array();
-  nlohmann::json warnings = nlohmann::json::array();
+inline RegenSummary RegenSummaryOf(const Document& doc) {
+  RegenSummary out;
   const auto& features = doc.GetFeatures();
   for (size_t i = 0; i < features.size(); i++) {
     const Feature* f = features[i].get();
-    if (!f->GetWarning().empty()) {
-      warnings.push_back(
-          {{"index", i}, {"name", f->GetName()}, {"warning", f->GetWarning()}});
-    }
+    if (!f->GetWarning().empty())
+      out.warnings.push_back({i, f->GetName(), f->GetWarning(), {}});
     // A face appearance whose face is gone (v164): the feature built fine,
     // but a face the caller painted is no longer painted — said here, in the
     // response to the edit that lost it, not left for a get_state poll.
     for (const std::string& name : f->UnresolvedFaceLooks())
-      warnings.push_back(
-          {{"index", i},
-           {"name", f->GetName()},
-           {"warning", "face appearance on '" + name +
-                           "' names no face of its body any more; it is "
-                           "kept, unpainted — clear it with set_appearance "
-                           "{feature_id, element} or repaint another face"},
-           {"face_appearance", name}});
+      out.warnings.push_back(
+          {i, f->GetName(),
+           "face appearance on '" + name +
+               "' names no face of its body any more; it is "
+               "kept, unpainted — clear it with set_appearance "
+               "{feature_id, element} or repaint another face",
+           name});
     if (f->GetError().empty())
       continue;
-    nlohmann::json entry = {
-        {"index", i}, {"name", f->GetName()}, {"error", f->GetError()}};
+    RegenFailed& entry = out.failed.emplace_back();
+    entry.index = i;
+    entry.name = f->GetName();
+    entry.error = f->GetError();
     if (f->ErrorAfterEarlierFailure())
-      entry["after_earlier_failure"] = true;
+      entry.after_earlier_failure = true;
     // The error was a fault the kernel's signal scope caught: the process
     // went on, but save and restart
     // (docs/modeling/README.md#a-caught-kernel-fault).
     if (doc.KernelFaulted(f->GetId()))
-      entry["kernel_fault"] = true;
+      entry.kernel_fault = true;
     // A size that does not fit, and the one that does
     // (docs/scripting/rpc.md#what-a-response-carries).
     if (const auto& fit = f->GetFitHint())
-      entry["fits"] = FitHintJson(*fit);
-    failed.push_back(std::move(entry));
+      entry.fits = FitHintOf(*fit);
   }
   // A heavy feature building off the frame, or whose build was cancelled,
   // and every feature after it: not built, so not ok -- the bodies are those
   // before it (docs/ui/long-operations.md#heavy-features).
-  nlohmann::json unbuilt = nlohmann::json::array();
+  std::vector<RegenUnbuilt> unbuilt;
   if (doc.HasUnbuilt())
     for (size_t i = 0; i < features.size(); i++) {
       const char* state =
           BuildStateName(doc.BuildStateOf(features[i]->GetId()));
       if (state == nullptr)
         continue;
-      unbuilt.push_back(
-          {{"index", i}, {"name", features[i]->GetName()}, {"state", state}});
+      unbuilt.push_back({i, features[i]->GetName(), state});
     }
   // The part's numbers outside its features -- the sheet-metal and tube
   // rules, a tolerance's limits -- whose expressions do not stand: each keeps
   // its last good value, and the call that caused it says so
   // (docs/variables/README.md#numbers-that-are-expressions).
-  nlohmann::json owners = nlohmann::json::array();
+  std::vector<RegenOwner> owners;
   for (const DocumentExprProblem& pr : doc.ExprProblems())
-    owners.push_back({{"owner", pr.owner}, {"error", pr.error}});
-  nlohmann::json out = {
-      {"ok", failed.empty() && unbuilt.empty() && owners.empty()},
-      {"failed", std::move(failed)},
-      {"warnings", std::move(warnings)}};
+    owners.push_back({pr.owner, pr.error});
+  out.ok = out.failed.empty() && unbuilt.empty() && owners.empty();
   if (!owners.empty())
-    out["owners"] = std::move(owners);
+    out.owners = std::move(owners);
   if (!unbuilt.empty())
-    out["unbuilt"] = std::move(unbuilt);
+    out.unbuilt = std::move(unbuilt);
   return out;
 }
 
@@ -641,7 +676,7 @@ inline void AttachRegen(nlohmann::json& out, const Document* doc,
                         const nlohmann::json& before) {
   if (doc == nullptr)
     return;
-  out["regen"] = RegenSummaryJson(*doc);
+  out["regen"] = Answer(RegenSummaryOf(*doc));
   out["digest"] = DigestJson(before, *doc);
 }
 
