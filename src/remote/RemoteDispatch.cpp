@@ -670,7 +670,8 @@ static constexpr remote::MethodDoc kServerMethods[] = {
      "device_lost.",
      "backdrop, fit, ground, height, line_weight, mode, outlines, path, "
      "samples, seed, sun_azimuth_deg, sun_elevation_deg, supersample, width",
-     remote::NotInBatch | remote::NeedsRenderer},
+     remote::NotInBatch | remote::NeedsRenderer,
+     remote::Returns<remote::RenderStillAnswer>()},
     {"rt_build", "Build ray-tracing acceleration structures.", "",
      remote::NeedsRenderer, remote::Returns<remote::RtBuildAnswer>()},
     {"set_render_options", "Toggle shadows/SSAO/quality options.",
