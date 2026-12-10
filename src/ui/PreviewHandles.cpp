@@ -15,6 +15,8 @@
 #include "core/features/ExtrudeFeature.h"
 #include "core/features/FilletFeature.h"
 #include "core/features/FoldFeature.h"
+#include "core/features/HoleFeature.h"
+#include "core/features/HolePatternFeature.h"
 #include "core/features/MoveFaceFeature.h"
 #include "core/features/OffsetFaceFeature.h"
 #include "core/features/RevolveFeature.h"
@@ -120,8 +122,9 @@ enum class HandleParam : int {
   MoveX,     // Move Face's translation, one arrow per axis
   MoveY,
   MoveZ,
-  FoldAngle, // a fold's sweep, degrees, on an arc about its bend
-  HookTurn,  // a snap hook's `toward`, degrees about its face's normal
+  FoldAngle,   // a fold's sweep, degrees, on an arc about its bend
+  HookTurn,    // a snap hook's `toward`, degrees about its face's normal
+  PatternTurn, // a pending hole-pattern copy's rotation_deg, about its Z
 };
 
 // What one of the pending feature's handles looks like this frame.
@@ -151,6 +154,22 @@ double HookTurnDeg(const SnapHookFeature& sh) {
   return glm::degrees(
       std::atan2(glm::dot(glm::cross(zero, sh.report.toward), axis),
                  glm::dot(zero, sh.report.toward)));
+}
+
+// The Hole pattern tool's pending pattern COPY under the pending Hole
+// (docs/modeling/holes-and-threads.md#in-the-gui): the companion the Hole
+// stands on, while it is a copy whose turn is a number.
+HolePatternFeature* PendingPatternCopy(AppState& state, const Feature& f) {
+  const auto* ho = dynamic_cast<const HoleFeature*>(&f);
+  if (ho == nullptr || ho->patternId == 0 ||
+      ho->patternId != state.pendingCompanionId || !state.document)
+    return nullptr;
+  auto* hp = dynamic_cast<HolePatternFeature*>(
+      state.document->FindFeatureById(ho->patternId));
+  return hp != nullptr && hp->copy && hp->rotationDeg.expr.empty() &&
+                 hp->GetError().empty()
+             ? hp
+             : nullptr;
 }
 
 // The sketch a feature extrudes/revolves, resolved by stable id.
@@ -247,6 +266,26 @@ bool ComputeHandleSpecs(AppState& state, std::vector<HandleSpec>& out) {
   if (auto* ext = dynamic_cast<ExtrudeFeature*>(f)) {
     ExtrudeHandleSpecs(state, doc, *ext, out);
     return !out.empty();
+  }
+
+  // A pattern copy turned on its face: an arc about its joint Z through
+  // its farthest hole.
+  if (const HolePatternFeature* hp = PendingPatternCopy(state, *f)) {
+    const glm::dmat4& j = hp->JointFrame();
+    double reach = 0.0;
+    for (const PatternHole& h : hp->Holes())
+      reach = std::max(reach, glm::length(h.uv));
+    HandleSpec spec;
+    spec.param = HandleParam::PatternTurn;
+    spec.rotate = true;
+    spec.degrees = true;
+    spec.anchor = glm::vec3(glm::dvec3(j[3]));
+    spec.dir = glm::normalize(glm::vec3(glm::dvec3(j[2])));
+    spec.arcRadius =
+        std::max(static_cast<float>(reach), 0.35f * GizmoScale(state));
+    spec.value = hp->rotationDeg;
+    out.push_back(spec);
+    return true;
   }
 
   if (auto* fil = dynamic_cast<FilletFeature*>(f)) {
@@ -486,7 +525,12 @@ void ApplyHandleValue(AppState& state, Feature& f, HandleParam param,
   auto* mv = dynamic_cast<MoveFaceFeature*>(&f);
   auto* fo = dynamic_cast<FoldFeature*>(&f);
   auto* sh = dynamic_cast<SnapHookFeature*>(&f);
-  if (sh && param == HandleParam::HookTurn) {
+  if (param == HandleParam::PatternTurn) {
+    HolePatternFeature* hp = PendingPatternCopy(state, f);
+    if (hp == nullptr)
+      return;
+    hp->rotationDeg = ExprValue(std::remainder(v, 360.0));
+  } else if (sh && param == HandleParam::HookTurn) {
     // The angle back to a direction in the face.
     const glm::dvec3 axis = sh->report.axis;
     const glm::dvec3 zero = HookTurnZero(axis);
@@ -560,7 +604,12 @@ bool FoldSideClick(AppState& state, const Ray& ray) {
   return true;
 }
 
-double CurrentHandleValue(const Feature& f, HandleParam param) {
+double CurrentHandleValue(AppState& state, const Feature& f,
+                          HandleParam param) {
+  if (param == HandleParam::PatternTurn) {
+    const HolePatternFeature* hp = PendingPatternCopy(state, f);
+    return hp != nullptr ? hp->rotationDeg.value : 0.0;
+  }
   if (auto* ext = dynamic_cast<const ExtrudeFeature*>(&f))
     return param == HandleParam::Distance2 ? ext->distance2
            : param == HandleParam::Twist   ? ext->twistDeg
@@ -746,7 +795,8 @@ bool HandlePreviewHandleInput(AppState& state, const Ray& ray, bool clicked,
     // not near a round one is left exactly where the drag put it.
     const bool deg =
         param == HandleParam::Angle || param == HandleParam::Twist ||
-        param == HandleParam::FoldAngle || param == HandleParam::HookTurn;
+        param == HandleParam::FoldAngle || param == HandleParam::HookTurn ||
+        param == HandleParam::PatternTurn;
     const bool snap = !ImGui::GetIO().KeyCtrl;
     v = deg ? SnapAngleDeg(v, snap) : SnapLength(v, snap);
     // ...and whatever survives that still reads at display precision.
@@ -807,7 +857,7 @@ bool HandlePreviewHandleInput(AppState& state, const Ray& ray, bool clicked,
   } else {
     Feature* f = ResolvePendingFeature(state);
     h.featureId = f->GetId();
-    h.startValue = CurrentHandleValue(*f, spec.param);
+    h.startValue = CurrentHandleValue(state, *f, spec.param);
   }
   return true; // consumed: don't also run picking on this click
 }

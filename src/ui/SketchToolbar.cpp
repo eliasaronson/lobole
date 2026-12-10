@@ -16,6 +16,7 @@
 #include "core/sketch/SketchSolver.h"
 #include "core/sketch/SketchText.h"
 #include "ui/CreateActions.h"
+#include "ui/DerivedActions.h" // PatternSourceCandidates
 #include "ui/ExprInput.h" // expression-capable numeric fields
 #include "ui/FileDialogs.h"
 #include "ui/ImportActions.h"
@@ -358,6 +359,53 @@ void DrawImageSession(AppState& state, SketchFeature& sketch) {
 
 } // namespace
 
+namespace {
+// The Hole pattern tool's second mode, "From another part"
+// (docs/modeling/holes-and-threads.md#in-the-gui): the project's patterns by
+// part -- in an in-context edit, the neighbours' -- one row each. Choosing
+// one makes the next anchor pick a copy of it instead of a layout of the
+// tool's own.
+void DrawPatternCopyChoice(AppState& state) {
+  const std::vector<PatternSource> sources = PatternSourceCandidates(state);
+  const bool inContext = state.inContext.assemblySlotId != 0;
+  ImGui::Separator();
+  ImGui::TextDisabled(inContext ? "Or copy a neighbour's pattern:"
+                                : "Or copy another part's pattern:");
+  if (sources.empty())
+    ImGui::TextDisabled(inContext ? "(no neighbour has a hole pattern)"
+                                  : "(no other part has a hole pattern)");
+  AppState::PatternCopyChoice& choice = state.patternCopy;
+  for (const PatternSource& c : sources) {
+    const std::string label =
+        c.partName + " / " + c.patternName + " (" + std::to_string(c.holes) +
+        (c.holes == 1 ? " hole)" : " holes)") + "###pattern_src_" +
+        std::to_string(c.slotId) + "_" + std::to_string(c.patternId) + "_" +
+        std::to_string(c.occurrenceId);
+    const bool chosen = choice.slotId == c.slotId &&
+                        choice.patternId == c.patternId &&
+                        choice.occurrenceId == c.occurrenceId;
+    if (ImGui::Selectable(label.c_str(), chosen)) {
+      if (chosen)
+        choice = {};
+      else
+        choice = {c.slotId, c.patternId, c.occurrenceId};
+      state.sketchEdit.actionMsg.clear();
+    }
+  }
+  if (choice.patternId != 0) {
+    ImGui::PushTextWrapPos(0.0f);
+    ImGui::TextUnformatted(
+        choice.occurrenceId != 0
+            ? "Pick the face of this part that touches it: the copy lands "
+              "where the neighbour stands."
+            : "Pick the face of this part the copy lands on - where you "
+              "click is its origin, and the handle turns it - or a Frame in "
+              "the tree.");
+    ImGui::PopTextWrapPos();
+  }
+}
+} // namespace
+
 // The active sketch tool's session in the floating Tool window (U8a). Only
 // tools with options/Apply/collected targets get a window — plain drawing
 // tools are fully served by the staged prompt pill.
@@ -390,14 +438,18 @@ void DrawSketchToolWindow(AppState& state) {
                     "cancel)"
         : prim    ? primPrompt.c_str()
                : "Pick a plane or a model face to sketch on. (Esc to cancel)");
+    if (pattern)
+      DrawPatternCopyChoice(state);
     if ((prim || pattern) && !edit.actionMsg.empty()) {
       ImGui::PushTextWrapPos(0.0f);
       ImGui::TextColored(ImVec4(0.85f, 0.75f, 0.40f, 1.0f), "%s",
                          edit.actionMsg.c_str());
       ImGui::PopTextWrapPos();
     }
-    if (ImGui::Button("Cancel"))
+    if (ImGui::Button("Cancel")) {
       edit = SketchEditState{};
+      state.patternCopy = {};
+    }
     ImGui::End();
     return;
   }

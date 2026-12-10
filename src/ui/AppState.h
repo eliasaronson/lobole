@@ -1917,6 +1917,15 @@ struct AppState {
   // primitive's sketch, the Extrude or Revolve of which is the pending
   // feature. 0 = none.
   uint64_t pendingCompanionId = 0;
+  // The Hole pattern tool's "From another part" choice
+  // (docs/modeling/holes-and-threads.md#in-the-gui): the pattern of another
+  // part (or, in context, of a neighbour occurrence) the next anchor pick
+  // copies. `patternId` 0 = the tool draws its own layout.
+  struct PatternCopyChoice {
+    uint64_t slotId = 0;
+    uint64_t patternId = 0;
+    uint64_t occurrenceId = 0;
+  } patternCopy;
   // The size a scan under the model gave the pending tool's first pick
   // (a Fillet's or Chamfer's from BlendFromScan, a Thread's from
   // ThreadFromScan), so its window can say where the number came from while

@@ -6,6 +6,8 @@
 #include "cad/NonDestructiveBoolean.h"
 #include "common/ChildProcess.h" // CurrentPid
 #include "core/Angles.h"
+#include "core/Command.h"
+#include "core/DatumFrame.h"
 #include "core/ElementHistory.h"
 #include "core/HeavyBuild.h"
 #include "core/ImportAlign.h"
@@ -42,6 +44,7 @@
 #include "render/Camera.h"
 #include "render/FieldRenderer.h"
 #include "ui/AlignTool.h"
+#include "ui/AssemblyActions.h" // EnterInContextEdit, OccurrenceMatrix
 #include "ui/Commands.h"
 #include "ui/DocumentSlots.h"
 #include "ui/DrawingActions.h"
@@ -1835,6 +1838,140 @@ void RegisterModelingGuiTests(ImGuiTestEngine* engine) {
     ctx->Yield();
     IM_CHECK_EQ(Doc()->FeatureCount(), withSketch);
     IM_CHECK(std::abs(Doc()->GetBodies()[0].shape.Volume() - solid) < 1e-6);
+  };
+
+  // The Hole pattern tool's "From another part" mode in an in-context edit
+  // (docs/modeling/holes-and-threads.md#in-the-gui): the neighbour's pattern
+  // chosen in the tool's list, the touching face clicked, Accept -- and the
+  // copy's holes, placed where the panel stands, are under the tab's; the
+  // Hole on it cuts the panel, and one Ctrl+Z takes both back out.
+  t = IM_REGISTER_TEST(engine, "pattern",
+                       "copy_from_a_neighbour_lands_under_it");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    ctx->SetRef("//##MainMenuBar");
+    ctx->MenuClick("File/New");
+    ctx->Yield();
+    const auto faceFacing = [](const Body& b, const glm::dvec3& n) {
+      for (const auto& [idx, name] : b.elementMap.names) {
+        glm::dvec3 c, nrm, u;
+        if (b.shape.FacePlane(idx, c, nrm, u) && glm::dot(nrm, n) > 1 - 1e-9)
+          return std::make_pair(idx, name);
+      }
+      return std::make_pair(-1, std::string());
+    };
+    const glm::dvec3 up(0, 0, 1);
+
+    // The tab: a box with a pattern on its top face and a Hole on it.
+    const size_t tabIdx = ui::AddPart(*s_App, "Tab");
+    ui::SetActivePart(*s_App, static_cast<int>(tabIdx));
+    ctx->Yield(2);
+    AddFixtureBox(ctx);
+    const uint64_t tabSlot = s_App->parts[tabIdx].id;
+    const Body& tabBody = Doc()->GetBodies()[0];
+    const auto [topIdx, topName] = faceFacing(tabBody, up);
+    IM_CHECK(topIdx >= 0);
+    glm::dvec3 lo(0.0), hi(0.0);
+    tabBody.shape.GetBoundingBox(lo, hi);
+    const auto joint = datumframe::JointFaceFrame(tabBody.shape, topIdx);
+    IM_CHECK(joint.has_value());
+    const glm::dvec3 mid((lo.x + hi.x) / 2, (lo.y + hi.y) / 2, hi.z);
+    const glm::dvec3 o(glm::inverse(*joint) * glm::dvec4(mid, 1.0));
+    auto hp = std::make_unique<HolePatternFeature>("Tab holes");
+    hp->face = {tabBody.createdBy, topName};
+    hp->origin[0] = o.x;
+    hp->origin[1] = o.y;
+    hp->points = {{-0.4, 0.2}, {0.4, 0.2}, {0.0, -0.5}};
+    hp->pointExprs.assign(3, Vec2Exprs{});
+    s_App->commands->Execute(std::make_unique<AddFeatureCommand>(std::move(hp)),
+                             *Doc());
+    const uint64_t pat = Doc()->GetFeature(Doc()->FeatureCount() - 1)->GetId();
+    auto drill = std::make_unique<HoleFeature>("Tab bores", 0, HoleKind::Simple,
+                                               0.15, 0.3);
+    drill->patternId = pat;
+    drill->through = true;
+    s_App->commands->Execute(
+        std::make_unique<AddFeatureCommand>(std::move(drill)), *Doc());
+    IM_CHECK(Doc()->GetFeature(Doc()->FeatureCount() - 1)->GetError().empty());
+    std::vector<glm::dvec3> tabHoles;
+    for (const PatternHole& h :
+         dynamic_cast<const HolePatternFeature*>(Doc()->FindFeatureById(pat))
+             ->Holes())
+      tabHoles.push_back(h.position);
+
+    // The panel: the same box, standing on the tab in the assembly.
+    ui::SetActivePart(*s_App, 0);
+    ctx->Yield(2);
+    AddFixtureBox(ctx);
+    const uint64_t panelSlot = s_App->parts[0].id;
+    const double solid = Doc()->GetBodies()[0].shape.Volume();
+    const size_t asmIdx = ui::AddAssembly(*s_App, "Rig");
+    ui::SetActivePart(*s_App, static_cast<int>(asmIdx));
+    ctx->Yield(2);
+    Occurrence tabOcc;
+    tabOcc.name = "Tab";
+    tabOcc.partId = tabSlot;
+    tabOcc.fixed = true;
+    const uint64_t tabId = s_App->assembly->AddOccurrence(tabOcc);
+    Occurrence panelOcc;
+    panelOcc.name = "Panel";
+    panelOcc.partId = panelSlot;
+    panelOcc.position = glm::dvec3(0.1, 0.05, hi.z - lo.z);
+    const uint64_t panelId = s_App->assembly->AddOccurrence(panelOcc);
+    const glm::dmat4 panelAt = ui::OccurrenceMatrix(panelOcc);
+    ctx->Yield(2);
+    IM_CHECK(ui::EnterInContextEdit(*s_App, panelId));
+    ctx->Yield(3);
+    IM_CHECK(s_App->parts[s_App->activePart].id == panelSlot);
+    const size_t before = Doc()->FeatureCount();
+
+    ToolbarClick(ctx, "###tb_hole_pattern");
+    ctx->Yield();
+    IM_CHECK(s_App->sketchEdit.pickingPlane);
+    const std::string row = "//###ToolWindow/###pattern_src_" +
+                            std::to_string(tabSlot) + "_" +
+                            std::to_string(pat) + "_" + std::to_string(tabId);
+    IM_CHECK(ctx->ItemExists(row.c_str()));
+    ctx->ItemClick(row.c_str());
+    ctx->Yield();
+    IM_CHECK(s_App->patternCopy.patternId == pat);
+
+    // The panel's bottom face, from below: the tab between is a ghost,
+    // which the pick passes through.
+    glm::dvec3 plo(0.0), phi(0.0);
+    Doc()->GetBodies()[0].shape.GetBoundingBox(plo, phi);
+    const glm::vec3 bottom((plo.x + phi.x) / 2, (plo.y + phi.y) / 2, plo.z);
+    s_App->camera->StopAnimation();
+    s_App->camera->SetTarget(bottom);
+    s_App->camera->SetUp(glm::vec3(0, 1, 0));
+    s_App->camera->SetPosition(bottom - glm::vec3(0, 0, 12));
+    ctx->Yield(2);
+    ctx->MouseMoveToPos(WorldToWindow(bottom));
+    ctx->MouseClick(ImGuiMouseButton_Left);
+    ctx->Yield(3);
+    IM_CHECK_STR_EQ(s_App->sketchEdit.actionMsg.c_str(), "");
+    IM_CHECK(ui::HasPendingFeature(*s_App));
+    ui::AcceptPendingFeature(*s_App);
+    ctx->Yield(2);
+
+    IM_CHECK_EQ(Doc()->FeatureCount(), before + 2);
+    const auto* copy = dynamic_cast<const HolePatternFeature*>(
+        Doc()->GetFeature(Doc()->FeatureCount() - 2));
+    const auto* hole = dynamic_cast<const HoleFeature*>(
+        Doc()->GetFeature(Doc()->FeatureCount() - 1));
+    IM_CHECK(copy != nullptr && hole != nullptr);
+    IM_CHECK(copy->copy && copy->sourcePart == tabSlot);
+    IM_CHECK(hole->patternId == copy->GetId());
+    IM_CHECK(hole->GetError().empty());
+    IM_CHECK_EQ(copy->Holes().size(), tabHoles.size());
+    for (size_t i = 0; i < tabHoles.size(); i++) {
+      const glm::dvec3 w(panelAt * glm::dvec4(copy->Holes()[i].position, 1.0));
+      IM_CHECK_LT(glm::distance(w, tabHoles[i]), 1e-6);
+    }
+    IM_CHECK(Doc()->GetBodies()[0].shape.Volume() < solid - 1e-6);
+
+    ctx->MenuClick("Edit/Undo"); // one step for the copy and its Hole
+    ctx->Yield();
+    IM_CHECK_EQ(Doc()->FeatureCount(), before);
   };
 
   // Select-first is the house convention: with a planar face already picked,

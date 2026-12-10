@@ -1207,6 +1207,8 @@ void StartHoleTool(AppState& state) {
 void StartHolePatternTool(AppState& state) {
   if (!state.document)
     return;
+  state.patternCopy = {}; // the tool draws its own layout until told
+
   bool anchor = false;
   for (const auto& f : state.document->GetFeatures())
     anchor =

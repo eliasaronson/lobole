@@ -1951,6 +1951,51 @@ void SlotPickClicked(AppState& state, const SelectionItem& item,
 // per candidate — a combo gathers with an empty label and cannot be gated —
 // plus the reference flag. Choosing a source TAKES the snapshot, so the
 // preview shows the copy at once and Accept has something to commit.
+// A hole-pattern copy's source (docs/modeling/holes-and-threads.md
+// #a-copy-from-another-part): what it copies, whether it is behind, Follow
+// source and Update from source, as a Derived's editor has them.
+void DrawPatternCopySource(AppState& state, HolePatternFeature& hp,
+                           size_t index, bool commit) {
+  const Document* srcDoc = nullptr;
+  for (const PartSlot& slot : state.parts)
+    if (slot.id == hp.sourcePart)
+      srcDoc = slot.doc ? slot.doc.get() : state.document.get();
+  const Feature* srcPat =
+      srcDoc != nullptr ? srcDoc->FindFeatureById(hp.sourcePattern) : nullptr;
+  if (hp.sourcePart == 0)
+    ImGui::TextDisabled("Copy of %s (unlinked)", hp.sourceName.c_str());
+  else
+    ImGui::Text("Copy of %s / %s", hp.sourceName.c_str(),
+                srcPat != nullptr ? srcPat->GetName().c_str() : "(missing)");
+  if (hp.sourcePart == 0)
+    return;
+  std::string staleWhy;
+  const std::optional<bool> stale =
+      DerivedStale(state, hp, state.document.get(), &staleWhy);
+  if (!stale.has_value()) {
+    ImGui::TextDisabled("(source not loaded; freshness unknown)");
+  } else if (*stale) {
+    ImGui::PushTextWrapPos(0.0f);
+    ImGui::TextColored(
+        ImVec4(0.95f, 0.75f, 0.25f, 1.0f), "%s",
+        (ICON_FA_TRIANGLE_EXCLAMATION " Stale: " +
+         (staleWhy.empty() ? std::string("the source has changed") : staleWhy))
+            .c_str());
+    ImGui::PopTextWrapPos();
+  }
+  HandleEdit(state, hp,
+             ImGui::Checkbox("Follow source###pattern_follow", &hp.follow),
+             index, commit);
+  if (ImGui::IsItemHovered())
+    ImGui::SetTooltip("Kept up with the source on its own: retaken when a "
+                      "tab is shown, before a save or an export. Off, it "
+                      "stays as taken until Update from source.");
+  if (commit && ImGui::Button("Update from source###pattern_update")) {
+    if (const std::string why = UpdateDerived(state, hp.GetId()); !why.empty())
+      state.sketchEdit.actionMsg = why;
+  }
+}
+
 void DrawDerivedParams(AppState& state, DerivedFeature& d, size_t index,
                        bool commit) {
   if (d.sourcePart == 0) {
@@ -2899,9 +2944,42 @@ void DrawFeatureParamWidgets(AppState& state, Feature& feature, size_t index,
     auto* onPattern = dynamic_cast<HolePatternFeature*>(
         ho->patternId != 0 ? state.document->FindFeatureById(ho->patternId)
                            : nullptr);
+    // A pattern COPY still pending under the Hole tool's preview
+    // (docs/modeling/holes-and-threads.md#in-the-gui): where it lands and
+    // how it turns, edited in place as the viewport's turn handle does, and
+    // on a Frame the facing, which nothing assumes.
+    if (onPattern != nullptr && onPattern->copy && !commit &&
+        state.pendingCompanionId == onPattern->GetId()) {
+      ImGui::TextDisabled("Copy of %s", onPattern->sourceName.c_str());
+      bool moved = false;
+      LeftLabel("Origin");
+      moved |= ImGui::DragScalarN("##pattern_copy_origin", ImGuiDataType_Double,
+                                  onPattern->origin, 2, 0.1f);
+      double turn = onPattern->rotationDeg.value;
+      LeftLabel("Turn (deg)");
+      if (ImGui::DragScalar("##pattern_copy_turn", ImGuiDataType_Double, &turn,
+                            0.5f)) {
+        onPattern->rotationDeg = ExprValue(turn);
+        moved = true;
+      }
+      if (onPattern->frameId != 0) {
+        const char* facings[] = {"(choose)", "opposed", "same"};
+        int pick = !onPattern->facing                                       ? 0
+                   : *onPattern->facing == HolePatternFeature::Facing::Same ? 2
+                                                                            : 1;
+        if (LabeledCombo("Facing", &pick, facings, 3) && pick != 0) {
+          onPattern->facing = pick == 2 ? HolePatternFeature::Facing::Same
+                                        : HolePatternFeature::Facing::Opposed;
+          moved = true;
+        }
+      }
+      if (moved)
+        state.document->Regenerate();
+    }
     if (onPattern != nullptr && !onPattern->thread.empty()) {
       const bool pendingPattern =
-          !commit && state.pendingCompanionId == onPattern->GetId();
+          !commit && !onPattern->copy &&
+          state.pendingCompanionId == onPattern->GetId();
       if (pendingPattern) {
         static std::vector<std::string> threads;
         if (threads.empty())
@@ -3190,7 +3268,10 @@ void DrawFeatureParamWidgets(AppState& state, Feature& feature, size_t index,
     DrawSnapHookRows(state, feature, index, commit);
   } else if (auto* hp = dynamic_cast<HolePatternFeature*>(&feature)) {
     // A joint's layout (docs/modeling/holes-and-threads.md#hole-patterns):
-    // what it stands on, where on it, and the holes.
+    // what it stands on, where on it, and the holes. A copy's source first
+    // (docs/modeling/holes-and-threads.md#a-copy-from-another-part).
+    if (hp->copy)
+      DrawPatternCopySource(state, *hp, index, commit);
     LeftLabel("Anchor");
     if (hp->frameId != 0) {
       const Feature* fr = state.document->FindFeatureById(hp->frameId);
@@ -3205,7 +3286,32 @@ void DrawFeatureParamWidgets(AppState& state, Feature& feature, size_t index,
             hp->origin[1], -1e9);
     ExprDim(state, feature, index, commit, "Turn (deg)", hp->rotationDeg,
             -360.0);
-    {
+    if (hp->copy && hp->frameId != 0) {
+      // How this part's Frame meets the source's: no default, the copy
+      // fails until it is said (docs/modeling/holes-and-threads.md
+      // #a-copy-from-another-part).
+      const char* facings[] = {"(choose)", "opposed", "same"};
+      int pick = !hp->facing                                       ? 0
+                 : *hp->facing == HolePatternFeature::Facing::Same ? 2
+                                                                   : 1;
+      if (LabeledCombo("Facing", &pick, facings, 3) && pick != 0) {
+        nlohmann::json before = DocumentIO::FeatureToJson(*hp);
+        hp->facing = pick == 2 ? HolePatternFeature::Facing::Same
+                               : HolePatternFeature::Facing::Opposed;
+        CommitDiscrete(state, feature, before, index, commit);
+      }
+      if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("opposed: the Frame's Z points out of this part, "
+                          "toward the source. same: both parts carry this "
+                          "Frame, as skeleton modelling gives them.");
+    }
+    if (hp->copy) {
+      LeftLabel("Thread");
+      ImGui::Text("%s (from '%s')",
+                  hp->thread.empty() ? "none" : hp->thread.c_str(),
+                  hp->sourceName.c_str());
+      ImGui::Text("Holes: %zu", hp->Holes().size());
+    } else {
       static std::vector<std::string> threads;
       if (threads.empty()) {
         threads.push_back("(none: each hole states its size)");
@@ -3226,7 +3332,9 @@ void DrawFeatureParamWidgets(AppState& state, Feature& feature, size_t index,
         CommitDiscrete(state, feature, before, index, commit);
       }
     }
-    if (hp->sketchId != 0) {
+    if (hp->copy) {
+      // its holes are the source's
+    } else if (hp->sketchId != 0) {
       const Feature* sk = state.document->FindFeatureById(hp->sketchId);
       ImGui::Text("Centres: %s (%zu holes)",
                   sk != nullptr ? sk->GetName().c_str() : "(missing)",

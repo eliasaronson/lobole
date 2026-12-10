@@ -388,13 +388,15 @@ void DrawFeatureTreePanel(AppState& state) {
       // A warning (built, but a likely-unintended no-op) tints amber — only
       // when the feature is neither broken nor dimmed, so error/dim win.
       const bool warned = !dimmed && !errored && !feature->GetWarning().empty();
-      // A Derived copy whose source has moved wears the warning tint (it
-      // built fine, but it is behind); a fresh one the linked-copy blue, so
-      // "this is another part's geometry" reads at a glance.
+      // A Derived copy, or a hole-pattern copy, whose source has moved wears
+      // the warning tint (it built fine, but it is behind); a fresh one the
+      // linked-copy blue, so "this is another part's geometry" reads at a
+      // glance.
       auto* derivedFeat = dynamic_cast<DerivedFeature*>(feature);
+      const bool isLink = derived::IsLink(*feature);
       const bool derivedStale =
-          derivedFeat != nullptr && !dimmed && !errored &&
-          DerivedStale(state, *derivedFeat) == std::optional<bool>{true};
+          isLink && !dimmed && !errored &&
+          DerivedStale(state, *feature) == std::optional<bool>{true};
       // A template instance whose library template has changed reads the
       // same way: it built, from the revision it records
       // (docs/modeling/templates.md#revisions).
@@ -406,7 +408,7 @@ void DrawFeatureTreePanel(AppState& state) {
         ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.92f, 0.35f, 0.35f, 1.0f));
       else if (warned || derivedStale || templateChanged)
         ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.95f, 0.75f, 0.25f, 1.0f));
-      else if (derivedFeat != nullptr && !dimmed)
+      else if (isLink && !dimmed)
         ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.60f, 0.75f, 0.95f, 1.0f));
       else if (dimmed)
         ImGui::PushStyleColor(ImGuiCol_Text,
@@ -460,12 +462,21 @@ void DrawFeatureTreePanel(AppState& state) {
                    state.sketchEdit.purpose == SketchPurpose::HolePattern &&
                    dynamic_cast<FrameFeature*>(feature) != nullptr) {
           // A Frame row is the Hole pattern tool's anchor: the centres are
-          // clicked on its XY plane.
-          state.sketchEdit.pickingPlane = false;
-          const int n = static_cast<int>(doc->FeatureCount()) + 1;
-          BeginSketchOnFrame(state, *dynamic_cast<FrameFeature*>(feature),
-                             "Pattern points " + std::to_string(n),
-                             SketchPurpose::HolePattern);
+          // clicked on its XY plane -- or, from another part, the chosen
+          // pattern is copied onto it.
+          if (state.patternCopy.patternId != 0) {
+            // Features are added at the end; the rows drawn stay valid.
+            if (const std::string why =
+                    BeginPatternCopy(state, nullptr, nullptr, feature->GetId());
+                !why.empty())
+              state.sketchEdit.actionMsg = why;
+          } else {
+            state.sketchEdit.pickingPlane = false;
+            const int n = static_cast<int>(doc->FeatureCount()) + 1;
+            BeginSketchOnFrame(state, *dynamic_cast<FrameFeature*>(feature),
+                               "Pattern points " + std::to_string(n),
+                               SketchPurpose::HolePattern);
+          }
         } else if (datum && state.sketchEdit.pickingPlane) {
           // A datum row IS the pick while one is armed, exactly as the base
           // planes are (U10) — a named plane in the tree beats hunting its
@@ -555,14 +566,15 @@ void DrawFeatureTreePanel(AppState& state) {
         if (ImGui::IsItemHovered())
           ImGui::SetTooltip("Stale: '%s' has changed since this copy was "
                             "taken. Right-click > Update from source.",
-                            derivedFeat->sourceName.c_str());
-      } else if (derivedFeat != nullptr && !dimmed) {
+                            derived::LinkSourceName(*feature).c_str());
+      } else if (isLink && !dimmed) {
         ImGui::PopStyleColor();
         if (ImGui::IsItemHovered())
           ImGui::SetTooltip("%s copy of '%s'",
-                            derivedFeat->reference ? "Reference (ghost)"
-                                                   : "Solid",
-                            derivedFeat->sourceName.c_str());
+                            derivedFeat == nullptr   ? "Hole-pattern"
+                            : derivedFeat->reference ? "Reference (ghost)"
+                                                     : "Solid",
+                            derived::LinkSourceName(*feature).c_str());
       } else if (dimmed && unbuilt && !suppressed && !rolledPast) {
         ImGui::PopStyleColor();
         if (ImGui::IsItemHovered())
@@ -609,11 +621,12 @@ void DrawFeatureTreePanel(AppState& state) {
           state.commands->PushApplied(
               std::make_unique<ModifyFeatureCommand>(i, before, after));
         }
-        // A Derived copy's verbs (docs/modeling/derived.md): retake the
-        // snapshot (one undo step), or freeze it as an unlinked body.
-        // Both replace the feature object (a ModifyFeatureCommand), so
-        // `feature` is dangling afterwards: leave the row like Delete does.
-        if (derivedFeat != nullptr && derivedFeat->sourcePart != 0) {
+        // A Derived copy's verbs (docs/modeling/derived.md), and a
+        // hole-pattern copy's: retake the snapshot (one undo step), or
+        // freeze it as an unlinked copy. Both replace the feature object (a
+        // ModifyFeatureCommand), so `feature` is dangling afterwards: leave
+        // the row like Delete does.
+        if (isLink && derived::LinkSource(*feature) != 0) {
           bool replaced = false;
           if (ImGui::MenuItem("Update from source###feat_derived_update")) {
             if (const std::string why = UpdateDerived(state, feature->GetId());
@@ -621,7 +634,7 @@ void DrawFeatureTreePanel(AppState& state) {
               state.sketchEdit.actionMsg = why;
             replaced = true;
           }
-          const bool following = derivedFeat->follow;
+          const bool following = derived::LinkFollows(*feature);
           if (ImGui::MenuItem("Follow source###feat_derived_follow", nullptr,
                               following)) {
             if (const std::string why =

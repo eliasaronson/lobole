@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 #include "ui/SketchInteraction.h"
+#include "ui/DerivedActions.h" // BeginPatternCopy
 #include "ui/Overlays.h"
 #include "ui/SelectionPipeline.h"
 #include "ui/SketchInteractionInternal.h"
@@ -210,6 +211,18 @@ bool HandleSketchViewport(AppState& state, const glm::vec2& mousePos,
             if (plane >= 0)
               edit.actionMsg = "Hole pattern: a base plane is no anchor - "
                                "pick a flat face, or a Frame in the tree.";
+          } else if (state.patternCopy.patternId != 0) {
+            // From another part: the chosen pattern copied onto this face,
+            // its origin where it was clicked.
+            const auto ref = FaceElementRef(state, hit.meshId, hit.faceIndex);
+            const glm::dvec3 at(hit.point);
+            const std::string why =
+                ref ? BeginPatternCopy(state, &*ref, &at, 0)
+                    : "Hole pattern: that face has no name to stand a copy "
+                      "on - pick another, or a Frame in the tree.";
+            if (!why.empty())
+              edit.actionMsg = why;
+            return true; // `edit` was reset on success
           } else if (!BeginHoleSketchOnFace(state, hit.meshId, hit.faceIndex,
                                             SketchPurpose::HolePattern)) {
             edit.actionMsg = "Hole pattern: that face is curved - pick a "

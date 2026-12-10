@@ -201,4 +201,18 @@ std::vector<PatternSource> PatternSourceCandidates(AppState& state);
                                                const ElementRef& face,
                                                HolePatternFeature& out);
 
+// The Hole pattern tool's "From another part" mode
+// (docs/modeling/holes-and-threads.md#in-the-gui). The pattern chosen in its
+// list (AppState::patternCopy) copied onto `face`, its origin where the face
+// was clicked (`clicked`, in the part), or -- in an in-context edit -- placed
+// from where the neighbour stands with no click; or onto Frame `frameId`,
+// whose facing the editor then asks for. The copy goes in as the pending
+// companion and a through Hole on it is the preview, as the tool's own
+// layout does; Accept commits both as one step. Returns the refusal (the
+// tool stays armed and says it) or empty.
+[[nodiscard]] std::string BeginPatternCopy(AppState& state,
+                                           const ElementRef* face,
+                                           const glm::dvec3* clicked,
+                                           uint64_t frameId);
+
 } // namespace ui

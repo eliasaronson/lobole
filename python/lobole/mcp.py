@@ -276,7 +276,14 @@ FEATURE_ROWS: list[tuple[tuple[str, ...], str]] = [
   the anchor) or "points_mm": [[u, v], ...] in the joint frame
   (+"points_mm_expr"), "thread"?: "M5"}}. get_state's row gives `holes`
   [{{id, position, axis}}] and `joint_frame`; drill it with a Hole whose
-  "pattern" is its id (docs/modeling/holes-and-threads.md#hole-patterns)."""),
+  "pattern" is its id (docs/modeling/holes-and-threads.md#hole-patterns).
+  A COPY of another part's pattern, for the mating part: "source":
+  {{"part": <part id>, "pattern": <its HolePattern id>}} in place of the
+  holes and thread, its own "anchor", "origin_mm" and "rotation_deg" (both
+  required on a face), "facing": "opposed" | "same" (required on a Frame);
+  it follows its source like a Derived. In an in-context edit,
+  rpc('derive_pattern', {{occurrence, pattern, face}}) places one from where
+  the neighbour stands (docs/modeling/holes-and-threads.md#a-copy-from-another-part)."""),
     (("Sweep",), f"""- Sweep (sweep a closed profile sketch along an open path):
   {{"type": "Sweep", "name": str, "profile_id": <sketch feature id>,
   "path_id": <sketch OR Curve3D feature id>, "guide_id"?: <sketch/Curve3D —

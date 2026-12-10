@@ -10,6 +10,7 @@
 #include "core/Command.h"
 #include "core/DatumFrame.h"
 #include "core/Document.h"
+#include "core/features/HoleFeature.h"
 #include "core/features/SketchFeature.h"
 #include "core/io/ReadContext.h"
 #include "core/io/Serialization.h"
@@ -727,6 +728,111 @@ std::string PatternFromPlacement(AppState& state, const PatternSource& source,
       !why.empty())
     return why;
   out = std::move(trial);
+  return {};
+}
+
+std::string BeginPatternCopy(AppState& state, const ElementRef* face,
+                             const glm::dvec3* clicked, uint64_t frameId) {
+  if (!state.document)
+    return "no active part";
+  const AppState::PatternCopyChoice choice = state.patternCopy;
+  const PatternSource* source = nullptr;
+  const std::vector<PatternSource> candidates = PatternSourceCandidates(state);
+  for (const PatternSource& c : candidates)
+    if (c.slotId == choice.slotId && c.patternId == choice.patternId &&
+        c.occurrenceId == choice.occurrenceId)
+      source = &c;
+  if (source == nullptr)
+    return "Hole pattern: the pattern chosen to copy is gone - choose one "
+           "again.";
+  auto hp = std::make_unique<HolePatternFeature>(source->patternName +
+                                                 " from " + source->partName);
+  if (face != nullptr && source->occurrenceId != 0) {
+    // In context: where the neighbour stands says where the holes go.
+    if (std::string why = PatternFromPlacement(state, *source, *face, *hp);
+        !why.empty())
+      return "Hole pattern: " + why + ".";
+  } else if (face != nullptr) {
+    hp->face = *face;
+    hp->facing = HolePatternFeature::Facing::Opposed;
+    // The origin where the face was clicked, in the face's joint frame.
+    for (const Body& b : state.document->GetBodies()) {
+      if (b.createdBy != face->featureId)
+        continue;
+      const auto idx = assembly::FollowedFace(b.elementMap, face->name);
+      if (!idx)
+        continue;
+      bool planar = false;
+      const auto frame = datumframe::JointFaceFrame(b.shape, *idx, &planar);
+      if (!frame || !planar)
+        return "Hole pattern: that face is curved - pick a flat one, or a "
+               "Frame in the tree.";
+      if (clicked != nullptr) {
+        const glm::dvec3 local =
+            glm::dvec3(glm::inverse(*frame) * glm::dvec4(*clicked, 1.0));
+        hp->origin[0] = local.x;
+        hp->origin[1] = local.y;
+      }
+      break;
+    }
+    if (std::string why =
+            PointPatternAt(state, *hp, source->slotId, source->patternId);
+        !why.empty())
+      return "Hole pattern: " + why + ".";
+  } else if (frameId != 0) {
+    hp->frameId = frameId; // facing: the editor asks, nothing assumes one
+    if (std::string why =
+            PointPatternAt(state, *hp, source->slotId, source->patternId);
+        !why.empty())
+      return "Hole pattern: " + why + ".";
+  } else {
+    return "Hole pattern: pick the face of this part the copy lands on, or a "
+           "Frame in the tree.";
+  }
+  // The Hole that drills it: the pattern's thread at a normal clearance; a
+  // pattern with no thread (dowels) takes the diameter the source drilled it
+  // at, else a quarter of its closest spacing, else a quarter of this
+  // part's thinnest extent -- each read off what it acts on.
+  double dia = 0.0;
+  if (hp->thread.empty()) {
+    if (const Document* src = RawPart(state, source->slotId))
+      for (const auto& f : src->GetFeatures())
+        if (const auto* h = dynamic_cast<const HoleFeature*>(f.get());
+            h != nullptr && h->patternId == source->patternId)
+          dia = h->diameter.value;
+    if (dia <= 0.0) {
+      double closest = 0.0;
+      for (size_t i = 0; i < hp->snapshot.size(); i++)
+        for (size_t j = i + 1; j < hp->snapshot.size(); j++) {
+          const double d = glm::length(hp->snapshot[i].uv - hp->snapshot[j].uv);
+          closest = closest == 0.0 ? d : std::min(closest, d);
+        }
+      dia = closest / 4.0;
+    }
+    if (dia <= 0.0)
+      for (const Body& b : state.document->GetBodies())
+        if (!b.reference && b.shape.IsValid()) {
+          glm::dvec3 lo, hi;
+          b.shape.GetBoundingBox(lo, hi);
+          const glm::dvec3 ext = hi - lo;
+          dia = std::min({ext.x, ext.y, ext.z}) / 4.0;
+          break;
+        }
+  }
+  state.sketchEdit = SketchEditState{};
+  state.patternCopy = {};
+  state.document->AddFeature(std::move(hp));
+  const uint64_t patternId =
+      state.document->GetFeature(state.document->FeatureCount() - 1)->GetId();
+  auto hole = std::make_unique<HoleFeature>(
+      "Hole " + std::to_string(state.document->FeatureCount() + 1), 0,
+      HoleKind::Simple, std::max(dia, 1e-3), std::max(dia, 1e-3) * 2.0);
+  hole->patternId = patternId;
+  hole->through = true;
+  if (dia <= 0.0)
+    hole->fitKind = "normal"; // the copy's thread at a normal clearance
+  BeginPreviewFeature(state, std::move(hole));
+  state.pendingCompanionId = patternId;
   return {};
 }
 
