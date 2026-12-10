@@ -156,10 +156,12 @@ def main():
         shutil.which("ffprobe") is not None
 
     # --- ffmpeg missing: refused by name, never substituted -----------------
-    # A --headless instance: the ffmpeg check comes before the renderer's,
-    # so the refusal is the one a real user without ffmpeg would read.
+    # An instance with its renderer, as a user's would be: the call that
+    # draws is let through the renderer gate, and the ffmpeg check is the
+    # refusal a real user without ffmpeg would read.
     print("instance without ffmpeg on PATH:", flush=True)
-    bare = launch_app(binary, env=without_ffmpeg(scratch_env(root)))
+    bare = launch_app(binary, env=without_ffmpeg(scratch_env(root)),
+                      renders=True)
     try:
         b = connect(bare.port)
         expect(b.ping()["features"]["ffmpeg"] is False,
@@ -177,7 +179,7 @@ def main():
     finally:
         stop(bare)
 
-    print("offscreen instance:", flush=True)
+    print("instance with a renderer:", flush=True)
     app_proc = launch_app(binary, env=scratch_env(root), renders=True)
     try:
         a = connect(app_proc.port)
