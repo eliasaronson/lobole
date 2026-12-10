@@ -72,6 +72,7 @@ add_executable(designer_tests
     test_crash_reports.cpp
     test_thread_stack.cpp
     test_rpc_contract.cpp
+    test_rpc_results.cpp
     test_rpc_errors.cpp
     test_screen_space_mapping.cpp
     test_recent_projects.cpp
@@ -1105,6 +1106,12 @@ add_test(NAME route_part_ids_smoke
          COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/route_part_ids_smoke.py
                  $<TARGET_FILE:designer>)
 set_tests_properties(route_part_ids_smoke PROPERTIES LABELS "route"
+                     TIMEOUT 120)
+
+add_test(NAME route_results_smoke
+         COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/route_results_smoke.py
+                 $<TARGET_FILE:designer>)
+set_tests_properties(route_results_smoke PROPERTIES LABELS "route"
                      TIMEOUT 120)
 
 add_test(NAME requirements_smoke

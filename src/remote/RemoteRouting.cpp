@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 #include "remote/RemoteRouting.h"
+#include "remote/results/RoutingResults.h"
 
 #include "cad/CADMaterials.h"
 #include "core/Angles.h"
@@ -89,17 +90,7 @@ static constexpr MethodDoc RoutingMethods[] = {
      "max_unsupported_mm?:number>0, clearance_mm?:number>=0, "
      "segments?:any[], wires?:object[], "
      "sleeve?:string, fill?:number>0",
-     NotInBatch,
-     "id:int, name:string, kind:string, nodes:object[], part_id:int, "
-     "occurrence:int, configuration:string, diameter_mm:number, "
-     "wall_mm:number, min_bend_radius_mm:number, length_mm?:number, "
-     "former_radius_mm?:number, min_radius_mm?:number, bends?:object[], "
-     "checks?:object[], type?:string, section?:object, error?:string, "
-     "length_mode?:string, segments?:object[], slack_pct?:number, "
-     "fixed_length_mm?:number, max_unsupported_mm?:number, "
-     "clearance_mm?:number, taut_mm?:number, reach_mm?:number, "
-     "branches?:object[], wires?:object[], sleeve?:string, fill?:number, "
-     "mass_g?:number, steered?:object[], errored_routes:object[]"},
+     NotInBatch, Returns<RouteAnswer>()},
     {"set_route",
      "Change route `route` (id or name): any of add_route's fields. "
      "`nodes` replaces the whole list; `type`, or any section number, "
@@ -118,17 +109,7 @@ static constexpr MethodDoc RoutingMethods[] = {
      "max_unsupported_mm?:number>0, clearance_mm?:number>=0, "
      "segments?:any[], wires?:object[], "
      "sleeve?:string, fill?:number>0",
-     NoFlags,
-     "id:int, name:string, kind:string, nodes:object[], part_id:int, "
-     "occurrence:int, configuration:string, diameter_mm:number, "
-     "wall_mm:number, min_bend_radius_mm:number, length_mm?:number, "
-     "former_radius_mm?:number, min_radius_mm?:number, bends?:object[], "
-     "checks?:object[], type?:string, section?:object, error?:string, "
-     "length_mode?:string, segments?:object[], slack_pct?:number, "
-     "fixed_length_mm?:number, max_unsupported_mm?:number, "
-     "clearance_mm?:number, taut_mm?:number, reach_mm?:number, "
-     "branches?:object[], wires?:object[], sleeve?:string, fill?:number, "
-     "mass_g?:number, steered?:object[], errored_routes:object[]"},
+     NoFlags, Returns<RouteAnswer>()},
     {"set_route_wires",
      "Set the wires of cable route `route` (id or name): `wires` "
      "[{name, from, to, type? | od_mm + kg_per_m (+ gauge_mm2?), colour?, "
@@ -146,18 +127,14 @@ static constexpr MethodDoc RoutingMethods[] = {
      "`wires` (each with its cut_length_mm: its path's segments plus each "
      "end frame's internal_mm, and its `path`).",
      "route:int|string, wires:object[], sleeve?:string, fill?:number>0",
-     NoFlags,
-     "id:int, name:string, kind:string, nodes:object[], wires:object[], "
-     "branches?:object[], segments?:object[], length_mm?:number, "
-     "mass_g?:number, checks?:object[], error?:string, "
-     "errored_routes:object[]"},
+     NoFlags, Returns<RouteAnswer>()},
     {"export_route_cut_list",
      "Write route `route`'s wire cut list to a CSV `path`: one row per wire "
      "(wire,from,to,type,gauge_mm2,od_mm,colour,part_number,cut_length_mm), "
      "the cut length its path through the tree plus each end frame's "
      "internal_mm, as route_report gives it -- the cut list beside the BOM, "
      "as export_cut_list is a tube frame's.",
-     "route:int|string, path:string", NotInBatch, "path:string, rows:int"},
+     "route:int|string, path:string", NotInBatch, Returns<RouteCutList>()},
     {"insert_route_node",
      "Insert a node into route `route` (id or name): `node` in add_route's "
      "node form ({stop: ...} or {via: ...}, name?), after the node whose id "
@@ -169,11 +146,7 @@ static constexpr MethodDoc RoutingMethods[] = {
      "the route would not build. Returns the route with `node`, the new "
      "node's id.",
      "route:int|string, node:object, after?:int", NoFlags,
-     "id:int, name:string, kind:string, nodes:object[], node:int, "
-     "part_id:int, occurrence:int, configuration:string, "
-     "diameter_mm:number, wall_mm:number, min_bend_radius_mm:number, "
-     "length_mm?:number, checks?:object[], segments?:object[], "
-     "length_mode?:string, error?:string, errored_routes:object[]"},
+     Returns<RouteNodeInserted>()},
     {"route_report",
      "The checks of the active assembly's routes, or of `route` (id or "
      "name), where their parts stand now: per route `pass` (every check "
@@ -212,20 +185,12 @@ static constexpr MethodDoc RoutingMethods[] = {
      "`moves` and `held_length_mm`.",
      "route?:int|string, study?:int, centreline?:bool, "
      "clearance_to?:any[]",
-     Deferrable,
-     "routes:{id:int, name:string, kind:string, pass:bool, "
-     "checks:object[], length_mm?:number, length_mode?:string, "
-     "taut_mm?:number, reach_mm?:number, segments?:object[], "
-     "configuration:string, error?:string, wires?:object[], "
-     "branches?:object[], mass_g?:number, clearance_mm?:number, "
-     "nearest?:object[], centreline?:object[], study?:int, held?:string, "
-     "held_length_mm?:number, moves?:bool, poses?:object[]}[], "
-     "pass:bool, study?:object, errored_routes:object[]"},
+     Deferrable, Returns<RouteReport>()},
     {"remove_route",
      "Remove route `route` (id or name), with its part and that part's "
      "placement. One undo step brings all three back. Not in a batch: it "
      "deletes a tab.",
-     "route:int|string", NotInBatch, "removed:int"},
+     "route:int|string", NotInBatch, Returns<RouteRemoved>()},
     {"list_routes",
      "The active assembly's routes, each as add_route answers it: kind, "
      "section (type or stated), nodes with where they stand (at_mm, a "
@@ -235,18 +200,7 @@ static constexpr MethodDoc RoutingMethods[] = {
      "note}, part_id and occurrence, `configuration` (the one the run was "
      "taken in), and `error` when it does not build where its parts now "
      "stand (its part keeps the last good run).",
-     "", Deferrable,
-     "routes:{id:int, name:string, kind:string, nodes:object[], "
-     "part_id:int, occurrence:int, configuration:string, "
-     "diameter_mm:number, wall_mm:number, min_bend_radius_mm:number, "
-     "length_mm?:number, former_radius_mm?:number, min_radius_mm?:number, "
-     "bends?:object[], checks?:object[], type?:string, section?:object, "
-     "error?:string, length_mode?:string, segments?:object[], "
-     "slack_pct?:number, fixed_length_mm?:number, "
-     "max_unsupported_mm?:number, clearance_mm?:number, taut_mm?:number, "
-     "reach_mm?:number, branches?:object[], wires?:object[], "
-     "sleeve?:string, fill?:number, mass_g?:number, "
-     "steered?:object[]}[], errored_routes:object[]"},
+     "", Deferrable, Returns<RouteList>()},
     {"list_route_types",
      "The route-type library (docs/assemblies/routing.md#route-types): the "
      "built-in entries, each with the datasheet it came from (`source`, "
@@ -258,11 +212,7 @@ static constexpr MethodDoc RoutingMethods[] = {
      "`fits_bore_mm` to the entries whose outside diameter passes a bore of "
      "that size.",
      "kind?:@route_type_kinds, fits_bore_mm?:number>0", Deferrable,
-     "types:{name:string, kind:string, od_mm:number, wall_mm?:number, "
-     "min_bend_radius_mm?:number, min_bend_ratio?:number, "
-     "kg_per_m?:number, former_radius_mm?:number, material?:string, "
-     "colour?:string, source?:string, gauge_mm2?:number, built_in:bool, "
-     "verified:bool}[]"},
+     Returns<RouteTypes>()},
     {"add_route_type",
      "Add a route type to the project's library (saved in project.json, "
      "undone like a variable): name, kind, od_mm, wall_mm (hose and "
@@ -282,7 +232,7 @@ static constexpr MethodDoc RoutingMethods[] = {
      "min_bend_ratio?:number>0, kg_per_m?:number>0, material?:string, "
      "colour?:string, former_radius_mm?:number>0, source?:string, "
      "verified?:bool, replace?:bool",
-     NotInBatch, "name:string, types:int"},
+     NotInBatch, Returns<RouteTypeAdded>()},
 };
 
 std::span<const MethodDoc> RoutingMethodDocs() { return RoutingMethods; }
@@ -299,8 +249,6 @@ std::string Fmt(double v) {
   std::snprintf(buf, sizeof buf, "%.4g", v);
   return buf;
 }
-
-json Vec(const glm::dvec3& v) { return json::array({v.x, v.y, v.z}); }
 
 AssemblyDocument& ActiveAssembly(ui::AppState& state) {
   if (!state.assembly)
@@ -660,224 +608,254 @@ const Route& RouteArg(const AssemblyDocument& a, const json& v) {
   return *r;
 }
 
-json CheckJson(const route::Check& c) {
-  json j{{"name", c.name},
-         {"status", c.status},
-         {"value", c.value},
-         {"limit", c.limit},
-         {"note", c.note}};
+// The assembly's routes that do not build where their parts stand.
+std::vector<ErroredRoute> ErroredRoutesOf(const ui::AppState& state) {
+  std::vector<ErroredRoute> out;
+  if (state.assembly)
+    for (const Route& r : state.assembly->GetRoutes())
+      if (!r.error.empty())
+        out.push_back({r.id, r.name, r.error});
+  return out;
+}
+
+RouteCheck CheckOf(const route::Check& c) {
+  RouteCheck j;
+  j.name = c.name;
+  j.status = c.status;
+  j.value = c.value;
+  j.limit = c.limit;
+  j.note = c.note;
   if (c.node != 0)
-    j["node"] = c.node;
+    j.node = c.node;
   if (c.where)
-    j["at_mm"] = Vec(*c.where);
+    j.at_mm = Xyz(*c.where);
   if (c.sample >= 0)
-    j["sample"] = c.sample;
+    j.sample = c.sample;
   return j;
 }
 
-json RouteJson(ui::AppState& state, const AssemblyDocument& a, const Route& r) {
-  json j{{"id", r.id},
-         {"name", r.name},
-         {"kind", route::KindName(r.kind)},
-         {"part_id", r.partId},
-         {"occurrence", r.occurrenceId}};
+RouteRow RouteRowOf(ui::AppState& state, const AssemblyDocument& a,
+                    const Route& r) {
+  RouteRow j;
+  j.id = r.id;
+  j.name = r.name;
+  j.kind = route::KindName(r.kind);
+  j.part_id = r.partId;
+  j.occurrence = r.occurrenceId;
   const Configuration* cfg = a.ActiveConfig();
-  j["configuration"] = cfg != nullptr ? cfg->name : std::string("base");
+  j.configuration = cfg != nullptr ? cfg->name : std::string("base");
   std::string why;
   if (const auto s = route::ResolveSection(r, state.projectRouteTypes, &why)) {
-    j["diameter_mm"] = s->odMm;
-    j["wall_mm"] = s->wallMm;
-    j["min_bend_radius_mm"] = s->minBendRadiusMm;
+    j.diameter_mm = s->odMm;
+    j.wall_mm = s->wallMm;
+    j.min_bend_radius_mm = s->minBendRadiusMm;
   } else {
-    j["diameter_mm"] = r.section.odMm;
-    j["wall_mm"] = r.section.wallMm;
-    j["min_bend_radius_mm"] = r.section.minBendRadiusMm.value_or(0.0);
+    j.diameter_mm = r.section.odMm;
+    j.wall_mm = r.section.wallMm;
+    j.min_bend_radius_mm = r.section.minBendRadiusMm.value_or(0.0);
   }
   if (!r.type.empty()) {
-    j["type"] = r.type;
+    j.type = r.type;
   } else {
-    json sec{{"od_mm", r.section.odMm}, {"wall_mm", r.section.wallMm}};
-    if (r.section.minBendRadiusMm)
-      sec["min_bend_radius_mm"] = *r.section.minBendRadiusMm;
-    if (r.section.minBendRatio)
-      sec["min_bend_ratio"] = *r.section.minBendRatio;
-    if (r.section.formerRadiusMm)
-      sec["former_radius_mm"] = *r.section.formerRadiusMm;
-    if (r.section.kgPerM)
-      sec["kg_per_m"] = *r.section.kgPerM;
+    RouteSectionRow sec;
+    sec.od_mm = r.section.odMm;
+    sec.wall_mm = r.section.wallMm;
+    sec.min_bend_radius_mm = r.section.minBendRadiusMm;
+    sec.min_bend_ratio = r.section.minBendRatio;
+    sec.former_radius_mm = r.section.formerRadiusMm;
+    sec.kg_per_m = r.section.kgPerM;
     if (!r.section.material.empty())
-      sec["material"] = r.section.material;
-    j["section"] = std::move(sec);
+      sec.material = r.section.material;
+    j.section = std::move(sec);
   }
-  json nodes = json::array();
   for (const RouteNode& n : r.nodes) {
-    json nj{{"id", n.id},
-            {"kind", n.kind == RouteNodeKind::Stop ? "stop" : "via"},
-            {"occurrence", n.at.occurrenceId}};
+    RouteNodeRow& nj = j.nodes.emplace_back();
+    nj.id = n.id;
+    nj.kind = n.kind == RouteNodeKind::Stop ? "stop" : "via";
+    nj.occurrence = n.at.occurrenceId;
     if (!n.name.empty())
-      nj["name"] = n.name;
+      nj.name = n.name;
     if (!n.at.innerPath.empty())
-      nj["inner_path"] = n.at.innerPath;
+      nj.inner_path = n.at.innerPath;
     if (n.kind == RouteNodeKind::Stop)
-      nj["frame"] = n.at.anchor.frameId;
+      nj.frame = n.at.anchor.frameId;
     else
-      nj["point_mm"] = Vec(n.pointMm);
+      nj.point_mm = Xyz(n.pointMm);
     if (n.radiusMm > 0.0)
-      nj["radius_mm"] = n.radiusMm;
+      nj.radius_mm = n.radiusMm;
     if (r.solved)
       for (const route::SolvedNode& sn : r.solved->nodes)
         if (sn.id == n.id) {
-          nj["at_mm"] = Vec(sn.at);
+          nj.at_mm = Xyz(sn.at);
           if (sn.z)
-            nj["z"] = Vec(*sn.z);
+            nj.z = Xyz(*sn.z);
           if (sn.clip)
-            nj["clip"] = true;
+            nj.clip = true;
           if (sn.soft)
-            nj["offset_mm"] = sn.offsetMm;
+            nj.offset_mm = sn.offsetMm;
         }
-    nodes.push_back(std::move(nj));
   }
-  j["nodes"] = std::move(nodes);
-  if (r.slackPct)
-    j["slack_pct"] = *r.slackPct;
-  if (r.fixedLengthMm)
-    j["fixed_length_mm"] = *r.fixedLengthMm;
-  if (r.maxUnsupportedMm)
-    j["max_unsupported_mm"] = *r.maxUnsupportedMm;
-  if (r.clearanceMm)
-    j["clearance_mm"] = *r.clearanceMm;
+  j.slack_pct = r.slackPct;
+  j.fixed_length_mm = r.fixedLengthMm;
+  j.max_unsupported_mm = r.maxUnsupportedMm;
+  j.clearance_mm = r.clearanceMm;
   if (!r.sleeve.empty())
-    j["sleeve"] = r.sleeve;
-  if (r.fill)
-    j["fill"] = *r.fill;
+    j.sleeve = r.sleeve;
+  j.fill = r.fill;
   if (!r.wires.empty()) {
-    json wires = json::array();
+    std::vector<RouteWireRow> wires;
     for (size_t i = 0; i < r.wires.size(); i++) {
       const RouteWire& w = r.wires[i];
-      json wj{{"name", w.name}, {"from", w.from}, {"to", w.to}};
+      RouteWireRow& wj = wires.emplace_back();
+      wj.name = w.name;
+      wj.from = w.from;
+      wj.to = w.to;
       if (!w.type.empty())
-        wj["type"] = w.type;
+        wj.type = w.type;
       if (!w.colour.empty())
-        wj["colour"] = w.colour;
+        wj.colour = w.colour;
       // its numbers and its cut, as solved (a type's when it names one)
       if (r.solved && i < r.solved->section.wires.size() &&
           i < r.solved->wireRuns.size()) {
         const route::ResolvedWire& rw = r.solved->section.wires[i];
-        wj["od_mm"] = rw.odMm;
-        if (rw.gaugeMm2)
-          wj["gauge_mm2"] = *rw.gaugeMm2;
-        wj["kg_per_m"] = rw.kgPerM;
+        wj.od_mm = rw.odMm;
+        wj.gauge_mm2 = rw.gaugeMm2;
+        wj.kg_per_m = rw.kgPerM;
         if (!rw.partNumber.empty())
-          wj["part_number"] = rw.partNumber;
-        wj["cut_length_mm"] = r.solved->wireRuns[i].cutLengthMm;
-        wj["path"] = r.solved->wireRuns[i].path;
+          wj.part_number = rw.partNumber;
+        wj.cut_length_mm = r.solved->wireRuns[i].cutLengthMm;
+        wj.path = r.solved->wireRuns[i].path;
       } else {
         if (w.odMm > 0.0)
-          wj["od_mm"] = w.odMm;
-        if (w.gaugeMm2)
-          wj["gauge_mm2"] = *w.gaugeMm2;
-        if (w.kgPerM)
-          wj["kg_per_m"] = *w.kgPerM;
+          wj.od_mm = w.odMm;
+        wj.gauge_mm2 = w.gaugeMm2;
+        wj.kg_per_m = w.kgPerM;
         if (!w.partNumber.empty())
-          wj["part_number"] = w.partNumber;
+          wj.part_number = w.partNumber;
       }
-      wires.push_back(std::move(wj));
     }
-    j["wires"] = std::move(wires);
+    j.wires = std::move(wires);
   }
   if (r.solved) {
     const route::Solved& s = *r.solved;
-    j["length_mm"] = s.lengthMm;
-    j["length_mode"] = s.lengthMode;
+    j.length_mm = s.lengthMm;
+    j.length_mode = s.lengthMode;
     if (s.reachMm > 0.0) {
       // a chain: the run taut, and the shortest keeping its radius
-      j["taut_mm"] = s.tautMm;
-      j["reach_mm"] = s.reachMm;
+      j.taut_mm = s.tautMm;
+      j.reach_mm = s.reachMm;
     }
     if (r.kind == RouteKind::Rigid)
-      j["former_radius_mm"] = s.formerRadiusMm;
-    j["min_radius_mm"] = s.minRadiusMm;
-    json segs = json::array();
+      j.former_radius_mm = s.formerRadiusMm;
+    j.min_radius_mm = s.minRadiusMm;
+    std::vector<RouteSegment> segs;
     for (const route::Solved::Segment& g : s.segments) {
-      json sj{{"from", g.from},
-              {"to", g.to},
-              {"length_mm", g.lengthMm},
-              {"min_radius_mm", g.minRadiusMm}};
+      RouteSegment& sj = segs.emplace_back();
+      sj.from = g.from;
+      sj.to = g.to;
+      sj.length_mm = g.lengthMm;
+      sj.min_radius_mm = g.minRadiusMm;
       if (r.kind != RouteKind::Rigid) {
-        sj["taut_mm"] = g.tautMm;
-        sj["reach_mm"] = g.reachMm;
+        sj.taut_mm = g.tautMm;
+        sj.reach_mm = g.reachMm;
       }
       if (g.tightestAt)
-        sj["tightest_at_mm"] = Vec(*g.tightestAt);
-      sj["diameter_mm"] = g.diameterMm;
-      sj["branch"] = g.branch;
-      segs.push_back(std::move(sj));
+        sj.tightest_at_mm = Xyz(*g.tightestAt);
+      sj.diameter_mm = g.diameterMm;
+      sj.branch = g.branch;
     }
-    j["segments"] = std::move(segs);
+    j.segments = std::move(segs);
     // a tree's branches (a chain is one): each its diameter and bend
     if (s.branches.size() > 1 || s.section.Loom()) {
-      json brs = json::array();
+      std::vector<RouteBranch> brs;
       double mass = 0.0;
       bool massKnown = true;
       for (const route::Solved::Branch& b : s.branches) {
-        json bj{{"nodes", b.nodes},
-                {"length_mm", b.lengthMm},
-                {"diameter_mm", b.diameterMm},
-                {"min_bend_radius_mm", b.minBendRadiusMm},
-                {"min_radius_mm", b.minRadiusMm}};
+        RouteBranch& bj = brs.emplace_back();
+        bj.nodes = b.nodes;
+        bj.length_mm = b.lengthMm;
+        bj.diameter_mm = b.diameterMm;
+        bj.min_bend_radius_mm = b.minBendRadiusMm;
+        bj.min_radius_mm = b.minRadiusMm;
         if (b.massG) {
-          bj["mass_g"] = *b.massG;
+          bj.mass_g = *b.massG;
           mass += *b.massG;
         } else {
           massKnown = false;
         }
-        json names = json::array();
+        std::vector<std::string> names;
         for (const size_t w : b.wires)
           names.push_back(s.section.wires[w].name);
         if (!names.empty())
-          bj["wires"] = std::move(names);
-        brs.push_back(std::move(bj));
+          bj.wires = std::move(names);
       }
-      j["branches"] = std::move(brs);
+      j.branches = std::move(brs);
       if (massKnown)
-        j["mass_g"] = mass;
+        j.mass_g = mass;
     }
-    json bends = json::array();
+    std::vector<RouteBend> bends;
     for (const route::Solved::Bend& b : s.bends)
-      bends.push_back({{"angle_deg", b.angleDeg},
-                       {"straight_before_mm", b.straightBeforeMm},
-                       {"roll_deg", b.rollDeg}});
-    j["bends"] = std::move(bends);
-    json checks = json::array();
+      bends.push_back({b.angleDeg, b.straightBeforeMm, b.rollDeg});
+    j.bends = std::move(bends);
+    std::vector<RouteCheck> checks;
     for (const route::Check& c : s.checks)
-      checks.push_back(CheckJson(c));
-    j["checks"] = std::move(checks);
+      checks.push_back(CheckOf(c));
+    j.checks = std::move(checks);
     // where the solve steered the run off a body to keep its clearance
     if (!s.steered.empty()) {
-      json st = json::array();
+      std::vector<RouteSteered> st;
       for (const route::Solved::Steered& p : s.steered) {
-        json e = {{"at_mm", Vec(p.at)}, {"from_mm", Vec(p.from)}};
+        RouteSteered& e = st.emplace_back();
+        e.at_mm = Xyz(p.at);
+        e.from_mm = Xyz(p.from);
         // a point steered off a body names it; one that opened a bend
         // tighter than the section allows says so
         if (p.body.empty())
-          e["for"] = "bend_radius";
+          e.for_ = "bend_radius";
         else
-          e["body"] = p.body;
-        st.push_back(std::move(e));
+          e.body = p.body;
       }
-      j["steered"] = std::move(st);
+      j.steered = std::move(st);
     }
   }
   if (!r.error.empty())
-    j["error"] = r.error;
+    j.error = r.error;
   return j;
 }
 
-json TypeRow(const route::RouteType& t) {
-  json j = route::TypeToJson(t);
-  j["built_in"] = t.builtIn;
-  j["verified"] = t.verified;
+// A library entry as list_route_types lists it (route::TypeToJson's keys,
+// with built_in and verified always said).
+RouteTypeRow TypeRowOf(const route::RouteType& t) {
+  RouteTypeRow j;
+  j.name = t.name;
+  j.kind = route::TypeKindName(t);
+  j.od_mm = t.odMm;
+  if (t.role == route::TypeRole::Sleeve ||
+      (t.role == route::TypeRole::Run && t.kind != RouteKind::Cable))
+    j.wall_mm = t.wallMm;
+  j.gauge_mm2 = t.gaugeMm2;
+  j.min_bend_radius_mm = t.minBendRadiusMm;
+  j.min_bend_ratio = t.minBendRatio;
+  j.kg_per_m = t.kgPerM;
+  j.former_radius_mm = t.formerRadiusMm;
+  if (!t.material.empty())
+    j.material = t.material;
+  if (!t.colour.empty())
+    j.colour = t.colour;
+  if (!t.source.empty())
+    j.source = t.source;
+  j.built_in = t.builtIn;
+  j.verified = t.verified;
   return j;
+}
+
+// The route as add_route, set_route and set_route_wires answer it.
+RouteAnswer RouteAnswerOf(ui::AppState& state, uint64_t id) {
+  RouteAnswer out;
+  static_cast<RouteRow&>(out) =
+      RouteRowOf(state, *state.assembly, *state.assembly->FindRouteById(id));
+  out.errored_routes = ErroredRoutesOf(state);
+  return out;
 }
 
 } // namespace
@@ -892,7 +870,7 @@ json FailingRoutesJson(const ui::AppState& state) {
     json rows = json::array();
     for (const route::Check& c : r.solved->checks)
       if (c.status == "fail")
-        rows.push_back(CheckJson(c));
+        rows.push_back(Answer(CheckOf(c)));
     if (!rows.empty())
       out.push_back({{"id", r.id}, {"name", r.name}, {"checks", rows}});
   }
@@ -903,9 +881,8 @@ json ErroredRoutesJson(const ui::AppState& state) {
   if (!state.assembly || state.assembly->GetRoutes().empty())
     return nullptr;
   json out = json::array();
-  for (const Route& r : state.assembly->GetRoutes())
-    if (!r.error.empty())
-      out.push_back({{"id", r.id}, {"name", r.name}, {"error", r.error}});
+  for (const ErroredRoute& e : ErroredRoutesOf(state))
+    out.push_back(Answer(e));
   return out;
 }
 
@@ -956,7 +933,9 @@ void AttachBrokenRoutes(ui::AppState& state, const Document& part, json& out) {
   out["regen"]["ok"] = false;
 }
 
-json RouteReportJson(ui::AppState& state, const json& params) {
+namespace {
+
+RouteReport RouteReportOf(ui::AppState& state, const json& params) {
   const RpcParams p(params);
   {
     AssemblyDocument& a = ActiveAssembly(state);
@@ -1020,11 +999,11 @@ json RouteReportJson(ui::AppState& state, const json& params) {
             study->name + "' did not solve, so the routes there are unknown");
     }
     const bool turns = study && study->driverDof == MateDof::Rotation;
-    const auto driverKey = [&](json& j, double v) {
+    const auto driverKey = [&](auto& j, double v) {
       if (turns)
-        j["driver_deg"] = angles::ToDegrees(v);
+        j.driver_deg = angles::ToDegrees(v);
       else
-        j["driver_mm"] = v;
+        j.driver_mm = v;
     };
     std::vector<route::RouteMotion> motions;
     if (run != nullptr) {
@@ -1039,29 +1018,35 @@ json RouteReportJson(ui::AppState& state, const json& params) {
       motions = route::OverMotion(in);
     }
     std::optional<route::Neighbours> around;
-    json rows = json::array();
+    RouteReport out;
     bool all = true;
     for (size_t k = 0; k < which.size(); k++) {
       const Route* r = which[k];
-      json full = RouteJson(state, a, *r);
-      json row{{"id", r->id},
-               {"name", r->name},
-               {"kind", full["kind"]},
-               {"configuration", full["configuration"]}};
-      for (const char* key :
-           {"length_mm", "length_mode", "taut_mm", "reach_mm", "segments",
-            "error", "wires", "branches", "mass_g", "clearance_mm"})
-        if (full.contains(key))
-          row[key] = full[key];
+      RouteRow full = RouteRowOf(state, a, *r);
+      RouteReportRow& row = out.routes.emplace_back();
+      row.id = r->id;
+      row.name = r->name;
+      row.kind = full.kind;
+      row.configuration = full.configuration;
+      row.length_mm = full.length_mm;
+      row.length_mode = full.length_mode;
+      row.taut_mm = full.taut_mm;
+      row.reach_mm = full.reach_mm;
+      row.segments = std::move(full.segments);
+      row.error = full.error;
+      row.wires = std::move(full.wires);
+      row.branches = std::move(full.branches);
+      row.mass_g = full.mass_g;
+      row.clearance_mm = full.clearance_mm;
       bool pass = r->error.empty() && r->solved != nullptr;
-      json checks = json::array();
+      std::vector<RouteCheck>& checks = row.checks;
       if (run == nullptr) {
         if (r->solved)
           for (const route::Check& c : r->solved->checks) {
             if (c.name == "clearance")
               continue; // measured below, against `clearance_to`'s bodies
             pass = pass && c.status != "fail";
-            checks.push_back(CheckJson(c));
+            checks.push_back(CheckOf(c));
           }
         // the clearance it declares, where its parts stand now: the solve's
         // own measure (route::Field::Worst), narrowed to `clearance_to`'s
@@ -1084,86 +1069,85 @@ json RouteReportJson(ui::AppState& state, const json& params) {
             const route::Check c =
                 route::ClearanceCheck(*r, g, *r->clearanceMm, horizon);
             pass = pass && c.status != "fail";
-            checks.push_back(CheckJson(c));
-            json nj = json::array();
+            checks.push_back(CheckOf(c));
+            std::vector<RouteNearest> nj;
             for (const route::Neighbours::Gap& x : nearest)
-              nj.push_back({{"body", x.body},
-                            {"gap_mm", x.gapMm},
-                            {"at_mm", Vec(x.at)},
-                            {"inside", x.inside}});
-            row["nearest"] = std::move(nj);
+              nj.push_back({x.body, x.gapMm, Xyz(x.at), x.inside});
+            row.nearest = std::move(nj);
           }
         }
       } else {
         const route::RouteMotion& mo = motions[k];
-        row["study"] = study->id;
+        row.study = study->id;
         if (!mo.error.empty()) {
           pass = false;
-          row["error"] = mo.error;
+          row.error = mo.error;
         } else {
-          row["held"] = mo.held;
-          row["held_length_mm"] = mo.heldLengthMm;
-          row["moves"] = mo.moves;
+          row.held = mo.held;
+          row.held_length_mm = mo.heldLengthMm;
+          row.moves = mo.moves;
           for (const route::Check& c : mo.checks) {
             pass = pass && c.status != "fail";
-            json cj = CheckJson(c);
+            RouteCheck cj = CheckOf(c);
             if (c.sample >= 0 &&
                 static_cast<size_t>(c.sample) < run->samples.size()) {
-              cj["t"] = run->samples[c.sample].t;
+              cj.t = run->samples[c.sample].t;
               driverKey(cj, run->samples[c.sample].value);
             }
             checks.push_back(std::move(cj));
           }
-          json poses = json::array();
+          std::vector<RoutePose> poses;
           for (const route::PoseRow& pr : mo.poses) {
-            json pj{{"sample", pr.index}, {"t", pr.t}, {"built", pr.built}};
+            RoutePose& pj = poses.emplace_back();
+            pj.sample = pr.index;
+            pj.t = pr.t;
+            pj.built = pr.built;
             driverKey(pj, pr.driver);
             if (!pr.error.empty())
-              pj["error"] = pr.error;
+              pj.error = pr.error;
             if (pr.built) {
-              pj["length_mm"] = pr.lengthMm;
-              pj["min_radius_mm"] = pr.minRadiusMm;
+              pj.length_mm = pr.lengthMm;
+              pj.min_radius_mm = pr.minRadiusMm;
             }
             if (pr.reachMm > 0.0) {
-              pj["taut_mm"] = pr.tautMm;
-              pj["reach_mm"] = pr.reachMm;
+              pj.taut_mm = pr.tautMm;
+              pj.reach_mm = pr.reachMm;
             }
             if (pr.clearanceMm) {
-              pj["clearance_mm"] = *pr.clearanceMm;
-              pj["nearest"] = pr.nearest;
+              pj.clearance_mm = *pr.clearanceMm;
+              pj.nearest = pr.nearest;
             }
             if (pr.steered > 0)
-              pj["steered"] = pr.steered;
-            poses.push_back(std::move(pj));
+              pj.steered = pr.steered;
           }
-          row["poses"] = std::move(poses);
+          row.poses = std::move(poses);
         }
       }
       if (centreline && r->solved) {
-        json cl = json::array();
+        std::vector<RouteCentreline> cl;
         for (const route::Solved::Branch& b : r->solved->branches) {
-          json pts = json::array();
+          RouteCentreline& c = cl.emplace_back();
+          c.nodes = b.nodes;
           for (const glm::dvec3& q : b.samples)
-            pts.push_back(Vec(q));
-          cl.push_back({{"nodes", b.nodes}, {"points_mm", std::move(pts)}});
+            c.points_mm.push_back(Xyz(q));
         }
-        row["centreline"] = std::move(cl);
+        row.centreline = std::move(cl);
       }
-      row["pass"] = pass;
-      row["checks"] = std::move(checks);
+      row.pass = pass;
       all = all && pass;
-      rows.push_back(std::move(row));
     }
-    json out{{"routes", rows}, {"pass", all}};
+    out.pass = all;
     if (study)
-      out["study"] = {{"id", study->id},
-                      {"name", study->name},
-                      {"samples", run->samples.size()}};
-    out["errored_routes"] = ErroredRoutesJson(state);
-    if (out["errored_routes"].is_null())
-      out["errored_routes"] = json::array();
+      out.study = RouteReportStudy{study->id, study->name, run->samples.size()};
+    out.errored_routes = ErroredRoutesOf(state);
     return out;
   }
+}
+
+} // namespace
+
+json RouteReportJson(ui::AppState& state, const json& params) {
+  return Answer(RouteReportOf(state, params));
 }
 
 std::optional<json> HandleRoutingRpc(ui::AppState& state, const std::string& m,
@@ -1179,7 +1163,7 @@ std::optional<json> HandleRoutingRpc(ui::AppState& state, const std::string& m,
     std::optional<double> bore;
     if (p.contains("fits_bore_mm"))
       bore = p.at("fits_bore_mm").get<double>();
-    json rows = json::array();
+    RouteTypes out;
     for (const std::vector<route::RouteType>* list :
          {&route::BuiltInTypes(),
           const_cast<const std::vector<route::RouteType>*>(
@@ -1189,9 +1173,9 @@ std::optional<json> HandleRoutingRpc(ui::AppState& state, const std::string& m,
           continue;
         if (bore && t.odMm > *bore + 1e-9)
           continue;
-        rows.push_back(TypeRow(t));
+        out.types.push_back(TypeRowOf(t));
       }
-    return json{{"types", rows}};
+    return remote::Answer(out);
   }
   if (m == "add_route_type") {
     route::RouteType t;
@@ -1250,20 +1234,16 @@ std::optional<json> HandleRoutingRpc(ui::AppState& state, const std::string& m,
       (void)ui::SyncRoutes(
           state, *state.assembly,
           state.parts[static_cast<size_t>(state.activePart)].id);
-    return json{{"name", t.name},
-                {"types", route::BuiltInTypes().size() +
-                              state.projectRouteTypes.size()}};
+    return remote::Answer(RouteTypeAdded{
+        t.name, route::BuiltInTypes().size() + state.projectRouteTypes.size()});
   }
   if (m == "list_routes") {
     AssemblyDocument& a = ActiveAssembly(state);
-    json rows = json::array();
+    RouteList out;
     for (const Route& r : a.GetRoutes())
-      rows.push_back(RouteJson(state, a, r));
-    json out{{"routes", rows}};
-    out["errored_routes"] = ErroredRoutesJson(state);
-    if (out["errored_routes"].is_null())
-      out["errored_routes"] = json::array();
-    return out;
+      out.routes.push_back(RouteRowOf(state, a, r));
+    out.errored_routes = ErroredRoutesOf(state);
+    return remote::Answer(out);
   }
   if (m == "add_route") {
     AssemblyDocument& a = ActiveAssembly(state);
@@ -1275,10 +1255,7 @@ std::optional<json> HandleRoutingRpc(ui::AppState& state, const std::string& m,
     const uint64_t id = ui::AddRoute(state, std::move(r), &why);
     if (id == 0)
       throw std::runtime_error("add_route: " + why);
-    json out =
-        RouteJson(state, *state.assembly, *state.assembly->FindRouteById(id));
-    out["errored_routes"] = ErroredRoutesJson(state);
-    return out;
+    return remote::Answer(RouteAnswerOf(state, id));
   }
   if (m == "set_route") {
     AssemblyDocument& a = ActiveAssembly(state);
@@ -1294,10 +1271,7 @@ std::optional<json> HandleRoutingRpc(ui::AppState& state, const std::string& m,
     std::string why;
     if (!ui::SetRoute(state, id, std::move(r), &why))
       throw std::runtime_error("set_route: " + why);
-    json out =
-        RouteJson(state, *state.assembly, *state.assembly->FindRouteById(id));
-    out["errored_routes"] = ErroredRoutesJson(state);
-    return out;
+    return remote::Answer(RouteAnswerOf(state, id));
   }
   if (m == "set_route_wires") {
     AssemblyDocument& a = ActiveAssembly(state);
@@ -1321,10 +1295,7 @@ std::optional<json> HandleRoutingRpc(ui::AppState& state, const std::string& m,
     std::string why;
     if (!ui::SetRoute(state, id, std::move(r), &why))
       throw std::runtime_error("set_route_wires: " + why);
-    json out =
-        RouteJson(state, *state.assembly, *state.assembly->FindRouteById(id));
-    out["errored_routes"] = ErroredRoutesJson(state);
-    return out;
+    return remote::Answer(RouteAnswerOf(state, id));
   }
   if (m == "export_route_cut_list") {
     AssemblyDocument& a = ActiveAssembly(state);
@@ -1369,8 +1340,8 @@ std::optional<json> HandleRoutingRpc(ui::AppState& state, const std::string& m,
     if (!file)
       throw std::runtime_error("export_route_cut_list: failed while writing '" +
                                path + "'");
-    return json{{"path", path},
-                {"rows", static_cast<int>(s.section.wires.size())}};
+    return remote::Answer(
+        RouteCutList{path, static_cast<int>(s.section.wires.size())});
   }
   if (m == "insert_route_node") {
     AssemblyDocument& a = ActiveAssembly(state);
@@ -1385,17 +1356,16 @@ std::optional<json> HandleRoutingRpc(ui::AppState& state, const std::string& m,
         ui::InsertRouteNode(state, id, std::move(node), after, &why);
     if (nid == 0)
       throw std::runtime_error("insert_route_node: " + why);
-    json out =
-        RouteJson(state, *state.assembly, *state.assembly->FindRouteById(id));
-    out["node"] = nid;
-    out["errored_routes"] = ErroredRoutesJson(state);
-    return out;
+    RouteNodeInserted out;
+    static_cast<RouteAnswer&>(out) = RouteAnswerOf(state, id);
+    out.node = nid;
+    return remote::Answer(out);
   }
   if (m == "route_report") {
     // rpc-params: route, study, centreline, clearance_to
     for (const char* k : {"route", "study", "centreline", "clearance_to"})
       (void)p.contains(k); // read by RouteReportJson, from the same params
-    return RouteReportJson(state, p.raw_view());
+    return remote::Answer(RouteReportOf(state, p.raw_view()));
   }
   if (m == "remove_route") {
     AssemblyDocument& a = ActiveAssembly(state);
@@ -1403,7 +1373,7 @@ std::optional<json> HandleRoutingRpc(ui::AppState& state, const std::string& m,
     std::string why;
     if (!ui::RemoveRoute(state, id, &why))
       throw std::runtime_error("remove_route: " + why);
-    return json{{"removed", id}};
+    return remote::Answer(RouteRemoved{id});
   }
   return std::nullopt;
 }

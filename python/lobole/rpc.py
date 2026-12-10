@@ -1729,7 +1729,7 @@ RESULT_SCHEMAS: dict[str, dict[str, Any]] = {
     'add_job_fixture': {'type': 'object', 'properties': {'box': {'type': 'array', 'items': {'type': 'number'}}, 'enabled': {'type': 'boolean'}, 'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'pos': {'type': 'array', 'items': {'type': 'number'}}, 'rot_z': {'type': 'number'}, 'safe_z': {'type': 'number'}, 'setup': {'type': 'integer'}, 'part': {'type': 'integer'}, 'box_expr': {'type': 'array', 'items': {'type': 'string'}}, 'pos_expr': {'type': 'array', 'items': {'type': 'string'}}, 'rot_z_expr': {'type': 'string'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['enabled', 'id', 'name', 'pos', 'rot_z', 'safe_z', 'setup'], 'additionalProperties': False},
     'add_requirement': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'requirement': {'type': 'object', 'properties': {'bound': {'type': 'object'}, 'id': {'type': 'integer'}, 'measure': {'type': 'object'}, 'name': {'type': 'string'}, 'note': {'type': 'string'}, 'revision': {'type': 'integer'}, 'source': {'type': 'string'}, 'state': {'type': 'string'}, 'checked_at': {'type': 'string'}, 'detail': {'type': 'object'}, 'evidence_revision': {'type': 'integer'}, 'input_hash': {'type': 'string'}, 'limit': {'type': 'number'}, 'limit_max': {'type': 'number'}, 'limit_min': {'type': 'number'}, 'unit': {'type': 'string'}, 'value': {'type': 'number'}}, 'required': ['bound', 'id', 'measure', 'name', 'revision', 'state'], 'additionalProperties': False}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['id', 'requirement'], 'additionalProperties': False},
     'add_rod_end': {'type': 'object', 'properties': {'inner': {'type': 'integer'}, 'mate': {'type': 'integer'}, 'occurrence': {'type': 'integer'}, 'part': {'type': 'string'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['inner', 'mate', 'occurrence', 'part'], 'additionalProperties': False},
-    'add_route': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'kind': {'type': 'string'}, 'nodes': {'type': 'array', 'items': {'type': 'object'}}, 'part_id': {'type': 'integer'}, 'occurrence': {'type': 'integer'}, 'configuration': {'type': 'string'}, 'diameter_mm': {'type': 'number'}, 'wall_mm': {'type': 'number'}, 'min_bend_radius_mm': {'type': 'number'}, 'length_mm': {'type': 'number'}, 'former_radius_mm': {'type': 'number'}, 'min_radius_mm': {'type': 'number'}, 'bends': {'type': 'array', 'items': {'type': 'object'}}, 'checks': {'type': 'array', 'items': {'type': 'object'}}, 'type': {'type': 'string'}, 'section': {'type': 'object'}, 'error': {'type': 'string'}, 'length_mode': {'type': 'string'}, 'segments': {'type': 'array', 'items': {'type': 'object'}}, 'slack_pct': {'type': 'number'}, 'fixed_length_mm': {'type': 'number'}, 'max_unsupported_mm': {'type': 'number'}, 'clearance_mm': {'type': 'number'}, 'taut_mm': {'type': 'number'}, 'reach_mm': {'type': 'number'}, 'branches': {'type': 'array', 'items': {'type': 'object'}}, 'wires': {'type': 'array', 'items': {'type': 'object'}}, 'sleeve': {'type': 'string'}, 'fill': {'type': 'number'}, 'mass_g': {'type': 'number'}, 'steered': {'type': 'array', 'items': {'type': 'object'}}, 'errored_routes': {'type': 'array', 'items': {'type': 'object'}}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['id', 'name', 'kind', 'nodes', 'part_id', 'occurrence', 'configuration', 'diameter_mm', 'wall_mm', 'min_bend_radius_mm', 'errored_routes'], 'additionalProperties': False},
+    'add_route': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'kind': {'type': 'string'}, 'nodes': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'kind': {'type': 'string'}, 'occurrence': {'type': 'integer'}, 'name': {'type': 'string'}, 'inner_path': {'type': 'array', 'items': {'type': 'integer'}}, 'frame': {'type': 'integer'}, 'point_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'radius_mm': {'type': 'number'}, 'at_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'z': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'clip': {'type': 'boolean'}, 'offset_mm': {'type': 'number'}}, 'required': ['id', 'kind', 'occurrence'], 'additionalProperties': False}}, 'part_id': {'type': 'integer'}, 'occurrence': {'type': 'integer'}, 'configuration': {'type': 'string'}, 'diameter_mm': {'type': 'number'}, 'wall_mm': {'type': 'number'}, 'min_bend_radius_mm': {'type': 'number'}, 'length_mm': {'type': 'number'}, 'former_radius_mm': {'type': 'number'}, 'min_radius_mm': {'type': 'number'}, 'bends': {'type': 'array', 'items': {'type': 'object', 'properties': {'angle_deg': {'type': 'number'}, 'straight_before_mm': {'type': 'number'}, 'roll_deg': {'type': 'number'}}, 'required': ['angle_deg', 'straight_before_mm', 'roll_deg'], 'additionalProperties': False}}, 'checks': {'type': 'array', 'items': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'status': {'type': 'string'}, 'value': {'type': 'number'}, 'limit': {'type': 'number'}, 'note': {'type': 'string'}, 'node': {'type': 'integer'}, 'at_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'sample': {'type': 'integer'}, 't': {'type': 'number'}, 'driver_deg': {'type': 'number'}, 'driver_mm': {'type': 'number'}}, 'required': ['name', 'status', 'value', 'limit', 'note'], 'additionalProperties': False}}, 'type': {'type': 'string'}, 'section': {'type': 'object', 'properties': {'od_mm': {'type': 'number'}, 'wall_mm': {'type': 'number'}, 'min_bend_radius_mm': {'type': 'number'}, 'min_bend_ratio': {'type': 'number'}, 'former_radius_mm': {'type': 'number'}, 'kg_per_m': {'type': 'number'}, 'material': {'type': 'string'}}, 'required': ['od_mm', 'wall_mm'], 'additionalProperties': False}, 'error': {'type': 'string'}, 'length_mode': {'type': 'string'}, 'segments': {'type': 'array', 'items': {'type': 'object', 'properties': {'from': {'type': 'integer'}, 'to': {'type': 'integer'}, 'length_mm': {'type': 'number'}, 'min_radius_mm': {'type': 'number'}, 'taut_mm': {'type': 'number'}, 'reach_mm': {'type': 'number'}, 'tightest_at_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'diameter_mm': {'type': 'number'}, 'branch': {'type': 'integer'}}, 'required': ['from', 'to', 'length_mm', 'min_radius_mm', 'diameter_mm', 'branch'], 'additionalProperties': False}}, 'slack_pct': {'type': 'number'}, 'fixed_length_mm': {'type': 'number'}, 'max_unsupported_mm': {'type': 'number'}, 'clearance_mm': {'type': 'number'}, 'taut_mm': {'type': 'number'}, 'reach_mm': {'type': 'number'}, 'branches': {'type': 'array', 'items': {'type': 'object', 'properties': {'nodes': {'type': 'array', 'items': {'type': 'integer'}}, 'length_mm': {'type': 'number'}, 'diameter_mm': {'type': 'number'}, 'min_bend_radius_mm': {'type': 'number'}, 'min_radius_mm': {'type': 'number'}, 'mass_g': {'type': 'number'}, 'wires': {'type': 'array', 'items': {'type': 'string'}}}, 'required': ['nodes', 'length_mm', 'diameter_mm', 'min_bend_radius_mm', 'min_radius_mm'], 'additionalProperties': False}}, 'wires': {'type': 'array', 'items': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'from': {'type': 'integer'}, 'to': {'type': 'integer'}, 'type': {'type': 'string'}, 'colour': {'type': 'string'}, 'od_mm': {'type': 'number'}, 'gauge_mm2': {'type': 'number'}, 'kg_per_m': {'type': 'number'}, 'part_number': {'type': 'string'}, 'cut_length_mm': {'type': 'number'}, 'path': {'type': 'array', 'items': {'type': 'integer'}}}, 'required': ['name', 'from', 'to'], 'additionalProperties': False}}, 'sleeve': {'type': 'string'}, 'fill': {'type': 'number'}, 'mass_g': {'type': 'number'}, 'steered': {'type': 'array', 'items': {'type': 'object', 'properties': {'at_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'from_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'for': {'type': 'string'}, 'body': {'type': 'string'}}, 'required': ['at_mm', 'from_mm'], 'additionalProperties': False}}, 'errored_routes': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['id', 'name', 'error'], 'additionalProperties': False}}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['id', 'name', 'kind', 'nodes', 'part_id', 'occurrence', 'configuration', 'diameter_mm', 'wall_mm', 'min_bend_radius_mm', 'errored_routes'], 'additionalProperties': False},
     'add_route_type': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'types': {'type': 'integer'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['name', 'types'], 'additionalProperties': False},
     'add_spherical_bearing': {'type': 'object', 'properties': {'inner': {'type': 'integer'}, 'mate': {'type': 'integer'}, 'occurrence': {'type': 'integer'}, 'part': {'type': 'string'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['inner', 'mate', 'occurrence', 'part'], 'additionalProperties': False},
     'build_feature': {'type': 'object', 'properties': {'digest': {'type': 'object'}, 'regen': {'type': 'object'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['digest', 'regen'], 'additionalProperties': False},
@@ -1783,7 +1783,7 @@ RESULT_SCHEMAS: dict[str, dict[str, Any]] = {
     'grow_faces': {'type': 'object', 'properties': {'faces': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'element': {'type': 'string'}}, 'required': ['feature_id', 'element'], 'additionalProperties': False}}, 'added': {'type': 'array', 'items': {'type': 'string'}}, 'host_normal': {'anyOf': [{'type': 'array', 'items': {'type': 'number'}}, {'type': 'null'}]}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['faces', 'added', 'host_normal'], 'additionalProperties': False},
     'import_sketch': {'type': 'object', 'properties': {'sketch_id': {'type': 'integer'}, 'entity_ids': {'type': 'array', 'items': {'type': 'integer'}}, 'imported': {'type': 'object'}, 'not_imported': {'type': 'object'}, 'units': {'type': 'object', 'properties': {'unit': {'type': 'string'}, 'source': {'type': 'string'}}, 'required': ['unit', 'source'], 'additionalProperties': False}, 'recentred_by': {'type': 'array', 'items': {'type': 'number'}}, 'open_ends': {'type': 'array', 'items': {'type': 'array', 'items': {'type': 'number'}}}, 'notes': {'type': 'array', 'items': {'type': 'string'}}, 'regen': {'type': 'object'}, 'digest': {'type': 'object'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['sketch_id', 'entity_ids', 'imported', 'not_imported', 'units', 'open_ends', 'regen', 'digest'], 'additionalProperties': False},
     'input_hashes': {'type': 'object', 'properties': {'documents': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'type': {'type': 'string'}, 'input_hash': {'type': 'string'}}, 'required': ['id', 'name', 'type', 'input_hash'], 'additionalProperties': False}}, 'studies': {'type': 'array', 'items': {'type': 'object', 'properties': {'document': {'type': 'integer'}, 'simulation': {'type': 'integer'}, 'study': {'type': 'integer'}, 'name': {'type': 'string'}, 'input_hash': {'anyOf': [{'type': 'string'}, {'type': 'null'}]}, 'error': {'type': 'string'}}, 'required': ['document', 'simulation', 'study', 'name', 'input_hash'], 'additionalProperties': False}}, 'motion_studies': {'type': 'array', 'items': {'type': 'object', 'properties': {'document': {'type': 'integer'}, 'study': {'type': 'integer'}, 'name': {'type': 'string'}, 'input_hash': {'type': 'string'}}, 'required': ['document', 'study', 'name', 'input_hash'], 'additionalProperties': False}}, 'variables': {'type': 'array', 'items': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'input_hash': {'type': 'string'}}, 'required': ['name', 'input_hash'], 'additionalProperties': False}}, 'project': {'type': 'string'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['documents', 'studies', 'motion_studies', 'variables', 'project'], 'additionalProperties': False},
-    'insert_route_node': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'kind': {'type': 'string'}, 'nodes': {'type': 'array', 'items': {'type': 'object'}}, 'node': {'type': 'integer'}, 'part_id': {'type': 'integer'}, 'occurrence': {'type': 'integer'}, 'configuration': {'type': 'string'}, 'diameter_mm': {'type': 'number'}, 'wall_mm': {'type': 'number'}, 'min_bend_radius_mm': {'type': 'number'}, 'length_mm': {'type': 'number'}, 'checks': {'type': 'array', 'items': {'type': 'object'}}, 'segments': {'type': 'array', 'items': {'type': 'object'}}, 'length_mode': {'type': 'string'}, 'error': {'type': 'string'}, 'errored_routes': {'type': 'array', 'items': {'type': 'object'}}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['id', 'name', 'kind', 'nodes', 'node', 'part_id', 'occurrence', 'configuration', 'diameter_mm', 'wall_mm', 'min_bend_radius_mm', 'errored_routes'], 'additionalProperties': False},
+    'insert_route_node': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'kind': {'type': 'string'}, 'nodes': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'kind': {'type': 'string'}, 'occurrence': {'type': 'integer'}, 'name': {'type': 'string'}, 'inner_path': {'type': 'array', 'items': {'type': 'integer'}}, 'frame': {'type': 'integer'}, 'point_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'radius_mm': {'type': 'number'}, 'at_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'z': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'clip': {'type': 'boolean'}, 'offset_mm': {'type': 'number'}}, 'required': ['id', 'kind', 'occurrence'], 'additionalProperties': False}}, 'part_id': {'type': 'integer'}, 'occurrence': {'type': 'integer'}, 'configuration': {'type': 'string'}, 'diameter_mm': {'type': 'number'}, 'wall_mm': {'type': 'number'}, 'min_bend_radius_mm': {'type': 'number'}, 'length_mm': {'type': 'number'}, 'former_radius_mm': {'type': 'number'}, 'min_radius_mm': {'type': 'number'}, 'bends': {'type': 'array', 'items': {'type': 'object', 'properties': {'angle_deg': {'type': 'number'}, 'straight_before_mm': {'type': 'number'}, 'roll_deg': {'type': 'number'}}, 'required': ['angle_deg', 'straight_before_mm', 'roll_deg'], 'additionalProperties': False}}, 'checks': {'type': 'array', 'items': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'status': {'type': 'string'}, 'value': {'type': 'number'}, 'limit': {'type': 'number'}, 'note': {'type': 'string'}, 'node': {'type': 'integer'}, 'at_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'sample': {'type': 'integer'}, 't': {'type': 'number'}, 'driver_deg': {'type': 'number'}, 'driver_mm': {'type': 'number'}}, 'required': ['name', 'status', 'value', 'limit', 'note'], 'additionalProperties': False}}, 'type': {'type': 'string'}, 'section': {'type': 'object', 'properties': {'od_mm': {'type': 'number'}, 'wall_mm': {'type': 'number'}, 'min_bend_radius_mm': {'type': 'number'}, 'min_bend_ratio': {'type': 'number'}, 'former_radius_mm': {'type': 'number'}, 'kg_per_m': {'type': 'number'}, 'material': {'type': 'string'}}, 'required': ['od_mm', 'wall_mm'], 'additionalProperties': False}, 'error': {'type': 'string'}, 'length_mode': {'type': 'string'}, 'segments': {'type': 'array', 'items': {'type': 'object', 'properties': {'from': {'type': 'integer'}, 'to': {'type': 'integer'}, 'length_mm': {'type': 'number'}, 'min_radius_mm': {'type': 'number'}, 'taut_mm': {'type': 'number'}, 'reach_mm': {'type': 'number'}, 'tightest_at_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'diameter_mm': {'type': 'number'}, 'branch': {'type': 'integer'}}, 'required': ['from', 'to', 'length_mm', 'min_radius_mm', 'diameter_mm', 'branch'], 'additionalProperties': False}}, 'slack_pct': {'type': 'number'}, 'fixed_length_mm': {'type': 'number'}, 'max_unsupported_mm': {'type': 'number'}, 'clearance_mm': {'type': 'number'}, 'taut_mm': {'type': 'number'}, 'reach_mm': {'type': 'number'}, 'branches': {'type': 'array', 'items': {'type': 'object', 'properties': {'nodes': {'type': 'array', 'items': {'type': 'integer'}}, 'length_mm': {'type': 'number'}, 'diameter_mm': {'type': 'number'}, 'min_bend_radius_mm': {'type': 'number'}, 'min_radius_mm': {'type': 'number'}, 'mass_g': {'type': 'number'}, 'wires': {'type': 'array', 'items': {'type': 'string'}}}, 'required': ['nodes', 'length_mm', 'diameter_mm', 'min_bend_radius_mm', 'min_radius_mm'], 'additionalProperties': False}}, 'wires': {'type': 'array', 'items': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'from': {'type': 'integer'}, 'to': {'type': 'integer'}, 'type': {'type': 'string'}, 'colour': {'type': 'string'}, 'od_mm': {'type': 'number'}, 'gauge_mm2': {'type': 'number'}, 'kg_per_m': {'type': 'number'}, 'part_number': {'type': 'string'}, 'cut_length_mm': {'type': 'number'}, 'path': {'type': 'array', 'items': {'type': 'integer'}}}, 'required': ['name', 'from', 'to'], 'additionalProperties': False}}, 'sleeve': {'type': 'string'}, 'fill': {'type': 'number'}, 'mass_g': {'type': 'number'}, 'steered': {'type': 'array', 'items': {'type': 'object', 'properties': {'at_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'from_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'for': {'type': 'string'}, 'body': {'type': 'string'}}, 'required': ['at_mm', 'from_mm'], 'additionalProperties': False}}, 'errored_routes': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['id', 'name', 'error'], 'additionalProperties': False}}, 'node': {'type': 'integer'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['id', 'name', 'kind', 'nodes', 'part_id', 'occurrence', 'configuration', 'diameter_mm', 'wall_mm', 'min_bend_radius_mm', 'errored_routes', 'node'], 'additionalProperties': False},
     'layout_balloons': {'type': 'object', 'properties': {'crossings': {'type': 'integer'}, 'placed': {'type': 'array', 'items': {'type': 'object', 'properties': {'item': {'type': 'integer'}, 'note': {'type': 'integer'}, 'occurrence': {'type': 'integer'}, 'part': {'type': 'string'}, 'position': {'type': 'array', 'items': {'type': 'number'}}, 'view': {'type': 'integer'}}, 'required': ['item', 'note', 'occurrence', 'part', 'position', 'view'], 'additionalProperties': False}}, 'unplaced': {'type': 'array', 'items': {}}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['crossings', 'placed', 'unplaced'], 'additionalProperties': False},
     'layout_weld_notes': {'type': 'object', 'properties': {'placed': {'type': 'array', 'items': {'type': 'object', 'properties': {'joint': {'type': 'array', 'items': {'type': 'integer'}}, 'note': {'type': 'integer'}, 'position': {'type': 'array', 'items': {'type': 'number'}}, 'text': {'type': 'string'}, 'view': {'type': 'integer'}}, 'required': ['joint', 'note', 'position', 'text', 'view'], 'additionalProperties': False}}, 'unplaced': {'type': 'array', 'items': {'type': 'string'}}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['placed', 'unplaced'], 'additionalProperties': False},
     'list_assertions': {'type': 'object', 'properties': {'assertions': {'type': 'array', 'items': {'type': 'object', 'properties': {'a': {'type': 'integer'}, 'b': {'type': 'integer'}, 'id': {'type': 'integer'}, 'min_mm': {'type': 'number'}, 'mode': {'type': 'string'}, 'name': {'type': 'string'}, 'note': {'type': 'string'}, 'standing': {'type': 'string'}, 'why': {'type': 'string'}, 'last_verdict': {'type': 'string'}, 'measured_mm': {'type': 'number'}}, 'required': ['a', 'b', 'id', 'min_mm', 'mode', 'name', 'standing', 'why'], 'additionalProperties': False}}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['assertions'], 'additionalProperties': False},
@@ -1811,7 +1811,7 @@ RESULT_SCHEMAS: dict[str, dict[str, Any]] = {
     'list_retaining_rings': {'type': 'object', 'properties': {'rings': {'type': 'array', 'items': {'type': 'object', 'properties': {'a_mm': {'type': 'number'}, 'b_mm': {'type': 'number'}, 'd3_mm': {'type': 'number'}, 'd5_mm': {'type': 'number'}, 'designation': {'type': 'string'}, 'groove': {'type': 'object'}, 's_mm': {'type': 'number'}, 'size_mm': {'type': 'number'}}, 'required': ['a_mm', 'b_mm', 'd3_mm', 'd5_mm', 'designation', 'groove', 's_mm', 'size_mm'], 'additionalProperties': False}}, 'source': {'type': 'string'}, 'standard': {'type': 'string'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['rings', 'source', 'standard'], 'additionalProperties': False},
     'list_rod_ends': {'type': 'object', 'properties': {'rod_ends': {'type': 'array', 'items': {'type': 'object', 'properties': {'B_mm': {'type': 'number'}, 'C1_mm': {'type': 'number'}, 'alpha_deg': {'type': 'number'}, 'd2_mm': {'type': 'number'}, 'd_mm': {'type': 'number'}, 'designation': {'type': 'string'}, 'dk_mm': {'type': 'number'}, 'h_mm': {'type': 'number'}, 'male': {'type': 'boolean'}, 'mass_kg': {'type': 'number'}, 'right_hand': {'type': 'boolean'}, 'series': {'type': 'string'}, 'thread': {'type': 'string'}, 'thread_length_mm': {'type': 'number'}}, 'required': ['B_mm', 'C1_mm', 'alpha_deg', 'd2_mm', 'd_mm', 'designation', 'dk_mm', 'h_mm', 'male', 'mass_kg', 'right_hand', 'series', 'thread', 'thread_length_mm'], 'additionalProperties': False}}, 'source': {'type': 'string'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['rod_ends', 'source'], 'additionalProperties': False},
     'list_route_types': {'type': 'object', 'properties': {'types': {'type': 'array', 'items': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'kind': {'type': 'string'}, 'od_mm': {'type': 'number'}, 'wall_mm': {'type': 'number'}, 'min_bend_radius_mm': {'type': 'number'}, 'min_bend_ratio': {'type': 'number'}, 'kg_per_m': {'type': 'number'}, 'former_radius_mm': {'type': 'number'}, 'material': {'type': 'string'}, 'colour': {'type': 'string'}, 'source': {'type': 'string'}, 'gauge_mm2': {'type': 'number'}, 'built_in': {'type': 'boolean'}, 'verified': {'type': 'boolean'}}, 'required': ['name', 'kind', 'od_mm', 'built_in', 'verified'], 'additionalProperties': False}}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['types'], 'additionalProperties': False},
-    'list_routes': {'type': 'object', 'properties': {'routes': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'kind': {'type': 'string'}, 'nodes': {'type': 'array', 'items': {'type': 'object'}}, 'part_id': {'type': 'integer'}, 'occurrence': {'type': 'integer'}, 'configuration': {'type': 'string'}, 'diameter_mm': {'type': 'number'}, 'wall_mm': {'type': 'number'}, 'min_bend_radius_mm': {'type': 'number'}, 'length_mm': {'type': 'number'}, 'former_radius_mm': {'type': 'number'}, 'min_radius_mm': {'type': 'number'}, 'bends': {'type': 'array', 'items': {'type': 'object'}}, 'checks': {'type': 'array', 'items': {'type': 'object'}}, 'type': {'type': 'string'}, 'section': {'type': 'object'}, 'error': {'type': 'string'}, 'length_mode': {'type': 'string'}, 'segments': {'type': 'array', 'items': {'type': 'object'}}, 'slack_pct': {'type': 'number'}, 'fixed_length_mm': {'type': 'number'}, 'max_unsupported_mm': {'type': 'number'}, 'clearance_mm': {'type': 'number'}, 'taut_mm': {'type': 'number'}, 'reach_mm': {'type': 'number'}, 'branches': {'type': 'array', 'items': {'type': 'object'}}, 'wires': {'type': 'array', 'items': {'type': 'object'}}, 'sleeve': {'type': 'string'}, 'fill': {'type': 'number'}, 'mass_g': {'type': 'number'}, 'steered': {'type': 'array', 'items': {'type': 'object'}}}, 'required': ['id', 'name', 'kind', 'nodes', 'part_id', 'occurrence', 'configuration', 'diameter_mm', 'wall_mm', 'min_bend_radius_mm'], 'additionalProperties': False}}, 'errored_routes': {'type': 'array', 'items': {'type': 'object'}}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['routes', 'errored_routes'], 'additionalProperties': False},
+    'list_routes': {'type': 'object', 'properties': {'routes': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'kind': {'type': 'string'}, 'nodes': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'kind': {'type': 'string'}, 'occurrence': {'type': 'integer'}, 'name': {'type': 'string'}, 'inner_path': {'type': 'array', 'items': {'type': 'integer'}}, 'frame': {'type': 'integer'}, 'point_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'radius_mm': {'type': 'number'}, 'at_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'z': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'clip': {'type': 'boolean'}, 'offset_mm': {'type': 'number'}}, 'required': ['id', 'kind', 'occurrence'], 'additionalProperties': False}}, 'part_id': {'type': 'integer'}, 'occurrence': {'type': 'integer'}, 'configuration': {'type': 'string'}, 'diameter_mm': {'type': 'number'}, 'wall_mm': {'type': 'number'}, 'min_bend_radius_mm': {'type': 'number'}, 'length_mm': {'type': 'number'}, 'former_radius_mm': {'type': 'number'}, 'min_radius_mm': {'type': 'number'}, 'bends': {'type': 'array', 'items': {'type': 'object', 'properties': {'angle_deg': {'type': 'number'}, 'straight_before_mm': {'type': 'number'}, 'roll_deg': {'type': 'number'}}, 'required': ['angle_deg', 'straight_before_mm', 'roll_deg'], 'additionalProperties': False}}, 'checks': {'type': 'array', 'items': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'status': {'type': 'string'}, 'value': {'type': 'number'}, 'limit': {'type': 'number'}, 'note': {'type': 'string'}, 'node': {'type': 'integer'}, 'at_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'sample': {'type': 'integer'}, 't': {'type': 'number'}, 'driver_deg': {'type': 'number'}, 'driver_mm': {'type': 'number'}}, 'required': ['name', 'status', 'value', 'limit', 'note'], 'additionalProperties': False}}, 'type': {'type': 'string'}, 'section': {'type': 'object', 'properties': {'od_mm': {'type': 'number'}, 'wall_mm': {'type': 'number'}, 'min_bend_radius_mm': {'type': 'number'}, 'min_bend_ratio': {'type': 'number'}, 'former_radius_mm': {'type': 'number'}, 'kg_per_m': {'type': 'number'}, 'material': {'type': 'string'}}, 'required': ['od_mm', 'wall_mm'], 'additionalProperties': False}, 'error': {'type': 'string'}, 'length_mode': {'type': 'string'}, 'segments': {'type': 'array', 'items': {'type': 'object', 'properties': {'from': {'type': 'integer'}, 'to': {'type': 'integer'}, 'length_mm': {'type': 'number'}, 'min_radius_mm': {'type': 'number'}, 'taut_mm': {'type': 'number'}, 'reach_mm': {'type': 'number'}, 'tightest_at_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'diameter_mm': {'type': 'number'}, 'branch': {'type': 'integer'}}, 'required': ['from', 'to', 'length_mm', 'min_radius_mm', 'diameter_mm', 'branch'], 'additionalProperties': False}}, 'slack_pct': {'type': 'number'}, 'fixed_length_mm': {'type': 'number'}, 'max_unsupported_mm': {'type': 'number'}, 'clearance_mm': {'type': 'number'}, 'taut_mm': {'type': 'number'}, 'reach_mm': {'type': 'number'}, 'branches': {'type': 'array', 'items': {'type': 'object', 'properties': {'nodes': {'type': 'array', 'items': {'type': 'integer'}}, 'length_mm': {'type': 'number'}, 'diameter_mm': {'type': 'number'}, 'min_bend_radius_mm': {'type': 'number'}, 'min_radius_mm': {'type': 'number'}, 'mass_g': {'type': 'number'}, 'wires': {'type': 'array', 'items': {'type': 'string'}}}, 'required': ['nodes', 'length_mm', 'diameter_mm', 'min_bend_radius_mm', 'min_radius_mm'], 'additionalProperties': False}}, 'wires': {'type': 'array', 'items': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'from': {'type': 'integer'}, 'to': {'type': 'integer'}, 'type': {'type': 'string'}, 'colour': {'type': 'string'}, 'od_mm': {'type': 'number'}, 'gauge_mm2': {'type': 'number'}, 'kg_per_m': {'type': 'number'}, 'part_number': {'type': 'string'}, 'cut_length_mm': {'type': 'number'}, 'path': {'type': 'array', 'items': {'type': 'integer'}}}, 'required': ['name', 'from', 'to'], 'additionalProperties': False}}, 'sleeve': {'type': 'string'}, 'fill': {'type': 'number'}, 'mass_g': {'type': 'number'}, 'steered': {'type': 'array', 'items': {'type': 'object', 'properties': {'at_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'from_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'for': {'type': 'string'}, 'body': {'type': 'string'}}, 'required': ['at_mm', 'from_mm'], 'additionalProperties': False}}}, 'required': ['id', 'name', 'kind', 'nodes', 'part_id', 'occurrence', 'configuration', 'diameter_mm', 'wall_mm', 'min_bend_radius_mm'], 'additionalProperties': False}}, 'errored_routes': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['id', 'name', 'error'], 'additionalProperties': False}}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['routes', 'errored_routes'], 'additionalProperties': False},
     'list_sections': {'type': 'object', 'properties': {'sections': {'type': 'array', 'items': {'type': 'object', 'properties': {'d': {'type': 'number'}, 'id': {'type': 'integer'}, 'normal': {'type': 'array', 'items': {'type': 'number'}}, 'offset': {'type': 'number'}, 'reverse': {'type': 'boolean'}, 'source': {'type': 'object'}, 'tilt_u': {'type': 'number'}, 'tilt_v': {'type': 'number'}, 'uncapped': {'type': 'array', 'items': {'type': 'string'}}, 'uncapped_why': {'type': 'string'}, 'visible': {'type': 'boolean'}}, 'required': ['d', 'id', 'normal', 'offset', 'reverse', 'source', 'tilt_u', 'tilt_v', 'visible'], 'additionalProperties': False}}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['sections'], 'additionalProperties': False},
     'list_simulations': {'type': 'object', 'properties': {'simulations': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'active': {'type': 'boolean'}, 'subject': {'type': 'object', 'properties': {'type': {'type': 'string'}, 'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'present': {'type': 'boolean'}}, 'required': ['type', 'id', 'name', 'present'], 'additionalProperties': False}, 'configuration': {'type': 'integer'}, 'configuration_name': {'type': 'string'}, 'mesh_size_mm': {'type': 'number'}, 'mesh_size_mm_expr': {'type': 'string'}, 'participants': {'type': 'array', 'items': {'type': 'object', 'properties': {'occurrence': {'type': 'integer'}, 'name': {'type': 'string'}, 'role': {'type': 'string'}, 'friction': {'type': 'number'}, 'mesh_size': {'type': 'number'}}, 'required': ['occurrence', 'name', 'role'], 'additionalProperties': False}}, 'studies': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'type': {'type': 'string'}, 'shares_mesh': {'type': 'boolean'}}, 'required': ['id', 'name', 'type', 'shares_mesh'], 'additionalProperties': False}}, 'stored': {'type': 'object', 'properties': {'results': {'type': 'integer'}, 'meshes': {'type': 'integer'}}, 'required': ['results', 'meshes'], 'additionalProperties': False}, 'geometry': {'type': 'object', 'properties': {'suppressed': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature': {'type': 'integer'}, 'name': {'type': 'string'}, 'part': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}}, 'required': ['id', 'name'], 'additionalProperties': False}}, 'required': ['feature', 'name'], 'additionalProperties': False}}, 'symmetry': {'anyOf': [{'type': 'object', 'properties': {'flip': {'type': 'boolean'}, 'datum': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}}, 'required': ['id', 'name'], 'additionalProperties': False}, 'face': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'element': {'type': 'string'}}, 'required': ['feature_id', 'element'], 'additionalProperties': False}}, 'required': ['flip'], 'additionalProperties': False}, {'type': 'null'}]}, 'shells': {'type': 'array', 'items': {'type': 'object', 'properties': {'body': {'type': 'string'}, 'faces': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'element': {'type': 'string'}}, 'required': ['feature_id', 'element'], 'additionalProperties': False}}, 'thickness_mm': {'type': 'number'}, 'thickness_mm_expr': {'type': 'string'}, 'measured': {'type': 'boolean'}, 'smooth': {'type': 'boolean'}, 'layup': {'type': 'object'}, 'tie': {'type': 'array', 'items': {'type': 'string'}}, 'resolved': {'type': 'object'}, 'error': {'type': 'string'}}, 'required': ['faces', 'measured'], 'additionalProperties': False}}}, 'required': ['suppressed', 'symmetry', 'shells'], 'additionalProperties': False}}, 'required': ['id', 'name', 'active', 'subject', 'configuration', 'mesh_size_mm', 'studies', 'stored', 'geometry'], 'additionalProperties': False}}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['simulations'], 'additionalProperties': False},
     'list_spherical_bearings': {'type': 'object', 'properties': {'bearings': {'type': 'array', 'items': {'type': 'object', 'properties': {'B_mm': {'type': 'number'}, 'C_mm': {'type': 'number'}, 'D_mm': {'type': 'number'}, 'alpha_deg': {'type': 'number'}, 'd_mm': {'type': 'number'}, 'designation': {'type': 'string'}, 'dk_mm': {'type': 'number'}, 'mass_kg': {'type': 'number'}, 'r1_min_mm': {'type': 'number'}, 'r2_min_mm': {'type': 'number'}}, 'required': ['B_mm', 'C_mm', 'D_mm', 'alpha_deg', 'd_mm', 'designation', 'dk_mm', 'mass_kg', 'r1_min_mm', 'r2_min_mm'], 'additionalProperties': False}}, 'source': {'type': 'string'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['bearings', 'source'], 'additionalProperties': False},
@@ -1829,7 +1829,7 @@ RESULT_SCHEMAS: dict[str, dict[str, Any]] = {
     'read_thread': {'type': 'object', 'properties': {'pitch_mm': {'type': 'number'}, 'pitch_sigma_mm': {'type': 'number'}, 'major_diameter_mm': {'type': 'number'}, 'minor_diameter_mm': {'type': 'number'}, 'flank_deg': {'type': 'number'}, 'hand': {'type': 'string'}, 'internal': {'type': 'boolean'}, 'windows_agree': {'type': 'integer'}, 'windows': {'type': 'integer'}, 'phase_share': {'type': 'number'}, 'nearest': {'type': 'string'}, 'nearest_major_mm': {'type': 'number'}, 'nearest_pitch_mm': {'type': 'number'}, 'axis_point_mm': {'type': 'array', 'items': {'type': 'number'}}, 'axis_dir': {'type': 'array', 'items': {'type': 'number'}}, 'length_mm': {'type': 'number'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['pitch_mm', 'pitch_sigma_mm', 'major_diameter_mm', 'minor_diameter_mm', 'flank_deg', 'hand', 'internal', 'windows_agree', 'windows', 'phase_share', 'nearest', 'nearest_major_mm', 'nearest_pitch_mm', 'axis_point_mm', 'axis_dir', 'length_mm'], 'additionalProperties': False},
     'remove_requirement': {'type': 'object', 'properties': {'removed': {'type': 'integer'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['removed'], 'additionalProperties': False},
     'remove_route': {'type': 'object', 'properties': {'removed': {'type': 'integer'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['removed'], 'additionalProperties': False},
-    'route_report': {'type': 'object', 'properties': {'routes': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'kind': {'type': 'string'}, 'pass': {'type': 'boolean'}, 'checks': {'type': 'array', 'items': {'type': 'object'}}, 'length_mm': {'type': 'number'}, 'length_mode': {'type': 'string'}, 'taut_mm': {'type': 'number'}, 'reach_mm': {'type': 'number'}, 'segments': {'type': 'array', 'items': {'type': 'object'}}, 'configuration': {'type': 'string'}, 'error': {'type': 'string'}, 'wires': {'type': 'array', 'items': {'type': 'object'}}, 'branches': {'type': 'array', 'items': {'type': 'object'}}, 'mass_g': {'type': 'number'}, 'clearance_mm': {'type': 'number'}, 'nearest': {'type': 'array', 'items': {'type': 'object'}}, 'centreline': {'type': 'array', 'items': {'type': 'object'}}, 'study': {'type': 'integer'}, 'held': {'type': 'string'}, 'held_length_mm': {'type': 'number'}, 'moves': {'type': 'boolean'}, 'poses': {'type': 'array', 'items': {'type': 'object'}}}, 'required': ['id', 'name', 'kind', 'pass', 'checks', 'configuration'], 'additionalProperties': False}}, 'pass': {'type': 'boolean'}, 'study': {'type': 'object'}, 'errored_routes': {'type': 'array', 'items': {'type': 'object'}}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['routes', 'pass', 'errored_routes'], 'additionalProperties': False},
+    'route_report': {'type': 'object', 'properties': {'routes': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'kind': {'type': 'string'}, 'pass': {'type': 'boolean'}, 'checks': {'type': 'array', 'items': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'status': {'type': 'string'}, 'value': {'type': 'number'}, 'limit': {'type': 'number'}, 'note': {'type': 'string'}, 'node': {'type': 'integer'}, 'at_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'sample': {'type': 'integer'}, 't': {'type': 'number'}, 'driver_deg': {'type': 'number'}, 'driver_mm': {'type': 'number'}}, 'required': ['name', 'status', 'value', 'limit', 'note'], 'additionalProperties': False}}, 'length_mm': {'type': 'number'}, 'length_mode': {'type': 'string'}, 'taut_mm': {'type': 'number'}, 'reach_mm': {'type': 'number'}, 'segments': {'type': 'array', 'items': {'type': 'object', 'properties': {'from': {'type': 'integer'}, 'to': {'type': 'integer'}, 'length_mm': {'type': 'number'}, 'min_radius_mm': {'type': 'number'}, 'taut_mm': {'type': 'number'}, 'reach_mm': {'type': 'number'}, 'tightest_at_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'diameter_mm': {'type': 'number'}, 'branch': {'type': 'integer'}}, 'required': ['from', 'to', 'length_mm', 'min_radius_mm', 'diameter_mm', 'branch'], 'additionalProperties': False}}, 'configuration': {'type': 'string'}, 'error': {'type': 'string'}, 'wires': {'type': 'array', 'items': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'from': {'type': 'integer'}, 'to': {'type': 'integer'}, 'type': {'type': 'string'}, 'colour': {'type': 'string'}, 'od_mm': {'type': 'number'}, 'gauge_mm2': {'type': 'number'}, 'kg_per_m': {'type': 'number'}, 'part_number': {'type': 'string'}, 'cut_length_mm': {'type': 'number'}, 'path': {'type': 'array', 'items': {'type': 'integer'}}}, 'required': ['name', 'from', 'to'], 'additionalProperties': False}}, 'branches': {'type': 'array', 'items': {'type': 'object', 'properties': {'nodes': {'type': 'array', 'items': {'type': 'integer'}}, 'length_mm': {'type': 'number'}, 'diameter_mm': {'type': 'number'}, 'min_bend_radius_mm': {'type': 'number'}, 'min_radius_mm': {'type': 'number'}, 'mass_g': {'type': 'number'}, 'wires': {'type': 'array', 'items': {'type': 'string'}}}, 'required': ['nodes', 'length_mm', 'diameter_mm', 'min_bend_radius_mm', 'min_radius_mm'], 'additionalProperties': False}}, 'mass_g': {'type': 'number'}, 'clearance_mm': {'type': 'number'}, 'nearest': {'type': 'array', 'items': {'type': 'object', 'properties': {'body': {'type': 'string'}, 'gap_mm': {'type': 'number'}, 'at_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'inside': {'type': 'boolean'}}, 'required': ['body', 'gap_mm', 'at_mm', 'inside'], 'additionalProperties': False}}, 'centreline': {'type': 'array', 'items': {'type': 'object', 'properties': {'nodes': {'type': 'array', 'items': {'type': 'integer'}}, 'points_mm': {'type': 'array', 'items': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}}}, 'required': ['nodes', 'points_mm'], 'additionalProperties': False}}, 'study': {'type': 'integer'}, 'held': {'type': 'string'}, 'held_length_mm': {'type': 'number'}, 'moves': {'type': 'boolean'}, 'poses': {'type': 'array', 'items': {'type': 'object', 'properties': {'sample': {'type': 'integer'}, 't': {'type': 'number'}, 'built': {'type': 'boolean'}, 'driver_deg': {'type': 'number'}, 'driver_mm': {'type': 'number'}, 'error': {'type': 'string'}, 'length_mm': {'type': 'number'}, 'min_radius_mm': {'type': 'number'}, 'taut_mm': {'type': 'number'}, 'reach_mm': {'type': 'number'}, 'clearance_mm': {'type': 'number'}, 'nearest': {'type': 'string'}, 'steered': {'type': 'integer'}}, 'required': ['sample', 't', 'built'], 'additionalProperties': False}}}, 'required': ['id', 'name', 'kind', 'pass', 'checks', 'configuration'], 'additionalProperties': False}}, 'pass': {'type': 'boolean'}, 'study': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'samples': {'type': 'integer'}}, 'required': ['id', 'name', 'samples'], 'additionalProperties': False}, 'errored_routes': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['id', 'name', 'error'], 'additionalProperties': False}}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['routes', 'pass', 'errored_routes'], 'additionalProperties': False},
     'sample_study': {'type': 'object', 'properties': {'body': {'type': 'string'}, 'displacement_mm': {'type': 'array', 'items': {'type': 'number'}}, 'distance_mm': {'type': 'number'}, 'element': {'type': 'integer'}, 'inside': {'type': 'boolean'}, 'node_at_mm': {'type': 'array', 'items': {'type': 'number'}}, 'plastic_strain': {'type': 'number'}, 'stress_mpa': {'type': 'array', 'items': {'type': 'number'}}, 'temperature_c': {'type': 'number'}, 'von_mises_mpa': {'type': 'number'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['body', 'displacement_mm', 'distance_mm', 'inside', 'node_at_mm', 'stress_mpa', 'von_mises_mpa'], 'additionalProperties': False},
     'save_print_profile': {'type': 'object', 'properties': {'conditions': {'type': 'string'}, 'material': {'type': 'string'}, 'name': {'type': 'string'}, 'process': {'type': 'string'}, 'rows': {'type': 'array', 'items': {'type': 'object', 'properties': {'allowance_mm': {'type': 'number'}, 'from_mm': {'type': 'number'}, 'kind': {'type': 'string'}, 'source': {'type': 'string'}, 'to_mm': {'type': 'number'}}, 'required': ['allowance_mm', 'from_mm', 'kind'], 'additionalProperties': False}}, 'stl_deflection_mm': {'type': 'number'}, 'stl_deflection_stated': {'type': 'boolean'}, 'layer_height_mm': {'type': 'number'}, 'z_gap_mm': {'type': 'number'}, 'bed_mm': {'type': 'array', 'items': {'type': 'number'}}, 'bed_exclude_mm': {'type': 'array', 'items': {'type': 'array', 'items': {'type': 'number'}}}, 'line_width_mm': {'type': 'number'}, 'slender_ratio': {'type': 'number'}, 'slender_ratio_source': {'type': 'string'}, 'snap_strain_in_layer_pct': {'type': 'number'}, 'snap_strain_across_layers_pct': {'type': 'number'}, 'snap_strain_source': {'type': 'string'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['material', 'name', 'process', 'rows', 'stl_deflection_mm', 'stl_deflection_stated'], 'additionalProperties': False},
     'save_template': {'type': 'object', 'properties': {'suggestions': {'type': 'object', 'properties': {'literals': {'type': 'array', 'items': {}}, 'references': {'type': 'array', 'items': {'type': 'string'}}, 'variables': {'type': 'array', 'items': {'type': 'string'}}}, 'required': ['literals', 'references', 'variables'], 'additionalProperties': False}, 'template': {'type': 'object', 'properties': {'features': {'type': 'array', 'items': {'type': 'object'}}, 'name': {'type': 'string'}, 'parameters': {'type': 'array', 'items': {'type': 'object'}}, 'revision': {'type': 'integer'}, 'comment': {'type': 'string'}}, 'required': ['features', 'name', 'parameters', 'revision'], 'additionalProperties': False}, 'instances_marked': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'revision': {'type': 'integer'}, 'template_changed': {'type': 'boolean'}}, 'required': ['feature_id', 'name', 'part', 'part_id', 'revision', 'template_changed'], 'additionalProperties': False}}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['template'], 'additionalProperties': False},
@@ -1840,8 +1840,8 @@ RESULT_SCHEMAS: dict[str, dict[str, Any]] = {
     'set_job_part': {'type': 'object', 'properties': {'configuration': {'type': 'integer'}, 'id': {'type': 'integer'}, 'moved': {'type': 'integer'}, 'configuration_name': {'type': 'string'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['configuration', 'id', 'moved'], 'additionalProperties': False},
     'set_print_process': {'type': 'object', 'properties': {'print': {'type': 'object', 'properties': {'material': {'type': 'string'}, 'process': {'type': 'string'}, 'stl_deflection_mm': {'type': 'number'}, 'match': {'type': 'string'}, 'profile': {'type': 'string'}, 'conditions': {'type': 'string'}, 'rows': {'type': 'array', 'items': {'type': 'object'}}, 'layer_height_mm': {'type': 'number'}, 'z_gap_mm': {'type': 'number'}, 'bed_mm': {'type': 'array', 'items': {'type': 'number'}}, 'bed_exclude_mm': {'type': 'array', 'items': {'type': 'array', 'items': {'type': 'number'}}}, 'line_width_mm': {'type': 'number'}, 'slender_ratio': {'type': 'number'}, 'slender_ratio_source': {'type': 'string'}, 'snap_strain_in_layer_pct': {'type': 'number'}, 'snap_strain_across_layers_pct': {'type': 'number'}, 'snap_strain_source': {'type': 'string'}}, 'required': ['material', 'process', 'stl_deflection_mm'], 'additionalProperties': False}, 'threads': {'type': 'array', 'items': {'type': 'object'}}, 'confirm': {'type': 'string'}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['print', 'threads'], 'additionalProperties': False},
     'set_requirement': {'type': 'object', 'properties': {'requirement': {'type': 'object', 'properties': {'bound': {'type': 'object'}, 'id': {'type': 'integer'}, 'measure': {'type': 'object'}, 'name': {'type': 'string'}, 'note': {'type': 'string'}, 'revision': {'type': 'integer'}, 'source': {'type': 'string'}, 'state': {'type': 'string'}, 'checked_at': {'type': 'string'}, 'detail': {'type': 'object'}, 'evidence_revision': {'type': 'integer'}, 'input_hash': {'type': 'string'}, 'limit': {'type': 'number'}, 'limit_max': {'type': 'number'}, 'limit_min': {'type': 'number'}, 'unit': {'type': 'string'}, 'value': {'type': 'number'}}, 'required': ['bound', 'id', 'measure', 'name', 'revision', 'state'], 'additionalProperties': False}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['requirement'], 'additionalProperties': False},
-    'set_route': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'kind': {'type': 'string'}, 'nodes': {'type': 'array', 'items': {'type': 'object'}}, 'part_id': {'type': 'integer'}, 'occurrence': {'type': 'integer'}, 'configuration': {'type': 'string'}, 'diameter_mm': {'type': 'number'}, 'wall_mm': {'type': 'number'}, 'min_bend_radius_mm': {'type': 'number'}, 'length_mm': {'type': 'number'}, 'former_radius_mm': {'type': 'number'}, 'min_radius_mm': {'type': 'number'}, 'bends': {'type': 'array', 'items': {'type': 'object'}}, 'checks': {'type': 'array', 'items': {'type': 'object'}}, 'type': {'type': 'string'}, 'section': {'type': 'object'}, 'error': {'type': 'string'}, 'length_mode': {'type': 'string'}, 'segments': {'type': 'array', 'items': {'type': 'object'}}, 'slack_pct': {'type': 'number'}, 'fixed_length_mm': {'type': 'number'}, 'max_unsupported_mm': {'type': 'number'}, 'clearance_mm': {'type': 'number'}, 'taut_mm': {'type': 'number'}, 'reach_mm': {'type': 'number'}, 'branches': {'type': 'array', 'items': {'type': 'object'}}, 'wires': {'type': 'array', 'items': {'type': 'object'}}, 'sleeve': {'type': 'string'}, 'fill': {'type': 'number'}, 'mass_g': {'type': 'number'}, 'steered': {'type': 'array', 'items': {'type': 'object'}}, 'errored_routes': {'type': 'array', 'items': {'type': 'object'}}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['id', 'name', 'kind', 'nodes', 'part_id', 'occurrence', 'configuration', 'diameter_mm', 'wall_mm', 'min_bend_radius_mm', 'errored_routes'], 'additionalProperties': False},
-    'set_route_wires': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'kind': {'type': 'string'}, 'nodes': {'type': 'array', 'items': {'type': 'object'}}, 'wires': {'type': 'array', 'items': {'type': 'object'}}, 'branches': {'type': 'array', 'items': {'type': 'object'}}, 'segments': {'type': 'array', 'items': {'type': 'object'}}, 'length_mm': {'type': 'number'}, 'mass_g': {'type': 'number'}, 'checks': {'type': 'array', 'items': {'type': 'object'}}, 'error': {'type': 'string'}, 'errored_routes': {'type': 'array', 'items': {'type': 'object'}}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['id', 'name', 'kind', 'nodes', 'wires', 'errored_routes'], 'additionalProperties': False},
+    'set_route': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'kind': {'type': 'string'}, 'nodes': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'kind': {'type': 'string'}, 'occurrence': {'type': 'integer'}, 'name': {'type': 'string'}, 'inner_path': {'type': 'array', 'items': {'type': 'integer'}}, 'frame': {'type': 'integer'}, 'point_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'radius_mm': {'type': 'number'}, 'at_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'z': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'clip': {'type': 'boolean'}, 'offset_mm': {'type': 'number'}}, 'required': ['id', 'kind', 'occurrence'], 'additionalProperties': False}}, 'part_id': {'type': 'integer'}, 'occurrence': {'type': 'integer'}, 'configuration': {'type': 'string'}, 'diameter_mm': {'type': 'number'}, 'wall_mm': {'type': 'number'}, 'min_bend_radius_mm': {'type': 'number'}, 'length_mm': {'type': 'number'}, 'former_radius_mm': {'type': 'number'}, 'min_radius_mm': {'type': 'number'}, 'bends': {'type': 'array', 'items': {'type': 'object', 'properties': {'angle_deg': {'type': 'number'}, 'straight_before_mm': {'type': 'number'}, 'roll_deg': {'type': 'number'}}, 'required': ['angle_deg', 'straight_before_mm', 'roll_deg'], 'additionalProperties': False}}, 'checks': {'type': 'array', 'items': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'status': {'type': 'string'}, 'value': {'type': 'number'}, 'limit': {'type': 'number'}, 'note': {'type': 'string'}, 'node': {'type': 'integer'}, 'at_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'sample': {'type': 'integer'}, 't': {'type': 'number'}, 'driver_deg': {'type': 'number'}, 'driver_mm': {'type': 'number'}}, 'required': ['name', 'status', 'value', 'limit', 'note'], 'additionalProperties': False}}, 'type': {'type': 'string'}, 'section': {'type': 'object', 'properties': {'od_mm': {'type': 'number'}, 'wall_mm': {'type': 'number'}, 'min_bend_radius_mm': {'type': 'number'}, 'min_bend_ratio': {'type': 'number'}, 'former_radius_mm': {'type': 'number'}, 'kg_per_m': {'type': 'number'}, 'material': {'type': 'string'}}, 'required': ['od_mm', 'wall_mm'], 'additionalProperties': False}, 'error': {'type': 'string'}, 'length_mode': {'type': 'string'}, 'segments': {'type': 'array', 'items': {'type': 'object', 'properties': {'from': {'type': 'integer'}, 'to': {'type': 'integer'}, 'length_mm': {'type': 'number'}, 'min_radius_mm': {'type': 'number'}, 'taut_mm': {'type': 'number'}, 'reach_mm': {'type': 'number'}, 'tightest_at_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'diameter_mm': {'type': 'number'}, 'branch': {'type': 'integer'}}, 'required': ['from', 'to', 'length_mm', 'min_radius_mm', 'diameter_mm', 'branch'], 'additionalProperties': False}}, 'slack_pct': {'type': 'number'}, 'fixed_length_mm': {'type': 'number'}, 'max_unsupported_mm': {'type': 'number'}, 'clearance_mm': {'type': 'number'}, 'taut_mm': {'type': 'number'}, 'reach_mm': {'type': 'number'}, 'branches': {'type': 'array', 'items': {'type': 'object', 'properties': {'nodes': {'type': 'array', 'items': {'type': 'integer'}}, 'length_mm': {'type': 'number'}, 'diameter_mm': {'type': 'number'}, 'min_bend_radius_mm': {'type': 'number'}, 'min_radius_mm': {'type': 'number'}, 'mass_g': {'type': 'number'}, 'wires': {'type': 'array', 'items': {'type': 'string'}}}, 'required': ['nodes', 'length_mm', 'diameter_mm', 'min_bend_radius_mm', 'min_radius_mm'], 'additionalProperties': False}}, 'wires': {'type': 'array', 'items': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'from': {'type': 'integer'}, 'to': {'type': 'integer'}, 'type': {'type': 'string'}, 'colour': {'type': 'string'}, 'od_mm': {'type': 'number'}, 'gauge_mm2': {'type': 'number'}, 'kg_per_m': {'type': 'number'}, 'part_number': {'type': 'string'}, 'cut_length_mm': {'type': 'number'}, 'path': {'type': 'array', 'items': {'type': 'integer'}}}, 'required': ['name', 'from', 'to'], 'additionalProperties': False}}, 'sleeve': {'type': 'string'}, 'fill': {'type': 'number'}, 'mass_g': {'type': 'number'}, 'steered': {'type': 'array', 'items': {'type': 'object', 'properties': {'at_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'from_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'for': {'type': 'string'}, 'body': {'type': 'string'}}, 'required': ['at_mm', 'from_mm'], 'additionalProperties': False}}, 'errored_routes': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['id', 'name', 'error'], 'additionalProperties': False}}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['id', 'name', 'kind', 'nodes', 'part_id', 'occurrence', 'configuration', 'diameter_mm', 'wall_mm', 'min_bend_radius_mm', 'errored_routes'], 'additionalProperties': False},
+    'set_route_wires': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'kind': {'type': 'string'}, 'nodes': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'kind': {'type': 'string'}, 'occurrence': {'type': 'integer'}, 'name': {'type': 'string'}, 'inner_path': {'type': 'array', 'items': {'type': 'integer'}}, 'frame': {'type': 'integer'}, 'point_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'radius_mm': {'type': 'number'}, 'at_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'z': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'clip': {'type': 'boolean'}, 'offset_mm': {'type': 'number'}}, 'required': ['id', 'kind', 'occurrence'], 'additionalProperties': False}}, 'part_id': {'type': 'integer'}, 'occurrence': {'type': 'integer'}, 'configuration': {'type': 'string'}, 'diameter_mm': {'type': 'number'}, 'wall_mm': {'type': 'number'}, 'min_bend_radius_mm': {'type': 'number'}, 'length_mm': {'type': 'number'}, 'former_radius_mm': {'type': 'number'}, 'min_radius_mm': {'type': 'number'}, 'bends': {'type': 'array', 'items': {'type': 'object', 'properties': {'angle_deg': {'type': 'number'}, 'straight_before_mm': {'type': 'number'}, 'roll_deg': {'type': 'number'}}, 'required': ['angle_deg', 'straight_before_mm', 'roll_deg'], 'additionalProperties': False}}, 'checks': {'type': 'array', 'items': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'status': {'type': 'string'}, 'value': {'type': 'number'}, 'limit': {'type': 'number'}, 'note': {'type': 'string'}, 'node': {'type': 'integer'}, 'at_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'sample': {'type': 'integer'}, 't': {'type': 'number'}, 'driver_deg': {'type': 'number'}, 'driver_mm': {'type': 'number'}}, 'required': ['name', 'status', 'value', 'limit', 'note'], 'additionalProperties': False}}, 'type': {'type': 'string'}, 'section': {'type': 'object', 'properties': {'od_mm': {'type': 'number'}, 'wall_mm': {'type': 'number'}, 'min_bend_radius_mm': {'type': 'number'}, 'min_bend_ratio': {'type': 'number'}, 'former_radius_mm': {'type': 'number'}, 'kg_per_m': {'type': 'number'}, 'material': {'type': 'string'}}, 'required': ['od_mm', 'wall_mm'], 'additionalProperties': False}, 'error': {'type': 'string'}, 'length_mode': {'type': 'string'}, 'segments': {'type': 'array', 'items': {'type': 'object', 'properties': {'from': {'type': 'integer'}, 'to': {'type': 'integer'}, 'length_mm': {'type': 'number'}, 'min_radius_mm': {'type': 'number'}, 'taut_mm': {'type': 'number'}, 'reach_mm': {'type': 'number'}, 'tightest_at_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'diameter_mm': {'type': 'number'}, 'branch': {'type': 'integer'}}, 'required': ['from', 'to', 'length_mm', 'min_radius_mm', 'diameter_mm', 'branch'], 'additionalProperties': False}}, 'slack_pct': {'type': 'number'}, 'fixed_length_mm': {'type': 'number'}, 'max_unsupported_mm': {'type': 'number'}, 'clearance_mm': {'type': 'number'}, 'taut_mm': {'type': 'number'}, 'reach_mm': {'type': 'number'}, 'branches': {'type': 'array', 'items': {'type': 'object', 'properties': {'nodes': {'type': 'array', 'items': {'type': 'integer'}}, 'length_mm': {'type': 'number'}, 'diameter_mm': {'type': 'number'}, 'min_bend_radius_mm': {'type': 'number'}, 'min_radius_mm': {'type': 'number'}, 'mass_g': {'type': 'number'}, 'wires': {'type': 'array', 'items': {'type': 'string'}}}, 'required': ['nodes', 'length_mm', 'diameter_mm', 'min_bend_radius_mm', 'min_radius_mm'], 'additionalProperties': False}}, 'wires': {'type': 'array', 'items': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'from': {'type': 'integer'}, 'to': {'type': 'integer'}, 'type': {'type': 'string'}, 'colour': {'type': 'string'}, 'od_mm': {'type': 'number'}, 'gauge_mm2': {'type': 'number'}, 'kg_per_m': {'type': 'number'}, 'part_number': {'type': 'string'}, 'cut_length_mm': {'type': 'number'}, 'path': {'type': 'array', 'items': {'type': 'integer'}}}, 'required': ['name', 'from', 'to'], 'additionalProperties': False}}, 'sleeve': {'type': 'string'}, 'fill': {'type': 'number'}, 'mass_g': {'type': 'number'}, 'steered': {'type': 'array', 'items': {'type': 'object', 'properties': {'at_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'from_mm': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'for': {'type': 'string'}, 'body': {'type': 'string'}}, 'required': ['at_mm', 'from_mm'], 'additionalProperties': False}}, 'errored_routes': {'type': 'array', 'items': {'type': 'object', 'properties': {'id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['id', 'name', 'error'], 'additionalProperties': False}}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['id', 'name', 'kind', 'nodes', 'part_id', 'occurrence', 'configuration', 'diameter_mm', 'wall_mm', 'min_bend_radius_mm', 'errored_routes'], 'additionalProperties': False},
     'set_scan_deviation': {'type': 'object', 'properties': {'shown': {'type': 'boolean'}, 'cleared': {'type': 'boolean'}, 'scan': {'type': 'object'}, 'body': {'type': 'object'}, 'tolerance_mm': {'type': 'number'}, 'tolerance_from': {'type': 'string'}, 'noise_mm': {'type': 'number'}, 'floor_mm': {'type': 'number'}, 'within': {'type': 'number'}, 'mean_mm': {'type': 'number'}, 'rms_mm': {'type': 'number'}, 'p95_mm': {'type': 'number'}, 'min_mm': {'type': 'number'}, 'max_mm': {'type': 'number'}, 'no_scan': {'type': 'number'}, 'unmatched': {'type': 'number'}, 'opposed': {'type': 'number'}, 'reach_mm': {'type': 'number'}, 'hotspot_count': {'type': 'integer'}, 'feature_count': {'type': 'integer'}, 'hotspots': {'type': 'array', 'items': {'type': 'object'}}, 'box_mm': {'type': 'object', 'properties': {'min': {'type': 'array', 'items': {'type': 'number'}}, 'max': {'type': 'array', 'items': {'type': 'number'}}}, 'required': ['min', 'max'], 'additionalProperties': False}, 'box_share': {'type': 'number'}, 'receipt': {'type': 'object', 'properties': {'claims': {'type': 'array', 'items': {'type': 'object'}}, 'schema': {'type': 'string'}, 'standing': {'type': 'string'}, 'summary': {'type': 'string'}}, 'required': ['claims', 'schema', 'standing', 'summary'], 'additionalProperties': False}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': [], 'additionalProperties': False},
     'set_table': {'type': 'object', 'properties': {'digest': {'type': 'object'}, 'regen': {'type': 'object', 'properties': {'failed': {'type': 'array', 'items': {}}, 'ok': {'type': 'boolean'}, 'warnings': {'type': 'array', 'items': {}}, 'unbuilt': {'type': 'array', 'items': {}}}, 'required': ['failed', 'ok', 'warnings'], 'additionalProperties': False}, 'requirements': {'type': 'array', 'items': {'type': 'object'}}, 'table': {'type': 'object', 'properties': {'columns': {'type': 'array', 'items': {'type': 'string'}}, 'name': {'type': 'string'}, 'rows': {'type': 'array', 'items': {'type': 'object'}}, 'comment': {'type': 'string'}}, 'required': ['columns', 'name', 'rows'], 'additionalProperties': False}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['digest', 'regen', 'table'], 'additionalProperties': False},
     'set_weld_note': {'type': 'object', 'properties': {'placed': {'type': 'array', 'items': {'type': 'object'}}, 'hidden_welds': {'type': 'array', 'items': {'type': 'array', 'items': {'type': 'integer'}}}, 'links_updated': {'type': 'array', 'items': {'type': 'object', 'properties': {'part': {'type': 'string'}, 'part_id': {'type': 'integer'}, 'features': {'type': 'array', 'items': {'type': 'integer'}}, 'broken': {'type': 'array', 'items': {'type': 'object', 'properties': {'feature_id': {'type': 'integer'}, 'name': {'type': 'string'}, 'error': {'type': 'string'}}, 'required': ['feature_id', 'name', 'error'], 'additionalProperties': False}}}, 'required': ['part', 'part_id', 'features', 'broken'], 'additionalProperties': False}}}, 'required': ['placed', 'hidden_welds'], 'additionalProperties': False},
@@ -1930,11 +1930,105 @@ AddRodEndResult = TypedDict('AddRodEndResult', {
     'part': str,
 })
 
+AddRouteResultNodes = TypedDict('AddRouteResultNodes', {
+    'id': int,
+    'kind': str,
+    'occurrence': int,
+    'name': NotRequired[str],
+    'inner_path': NotRequired[list[int]],
+    'frame': NotRequired[int],
+    'point_mm': NotRequired[list[float]],
+    'radius_mm': NotRequired[float],
+    'at_mm': NotRequired[list[float]],
+    'z': NotRequired[list[float]],
+    'clip': NotRequired[bool],
+    'offset_mm': NotRequired[float],
+})
+
+AddRouteResultBends = TypedDict('AddRouteResultBends', {
+    'angle_deg': float,
+    'straight_before_mm': float,
+    'roll_deg': float,
+})
+
+AddRouteResultChecks = TypedDict('AddRouteResultChecks', {
+    'name': str,
+    'status': str,
+    'value': float,
+    'limit': float,
+    'note': str,
+    'node': NotRequired[int],
+    'at_mm': NotRequired[list[float]],
+    'sample': NotRequired[int],
+    't': NotRequired[float],
+    'driver_deg': NotRequired[float],
+    'driver_mm': NotRequired[float],
+})
+
+AddRouteResultSection = TypedDict('AddRouteResultSection', {
+    'od_mm': float,
+    'wall_mm': float,
+    'min_bend_radius_mm': NotRequired[float],
+    'min_bend_ratio': NotRequired[float],
+    'former_radius_mm': NotRequired[float],
+    'kg_per_m': NotRequired[float],
+    'material': NotRequired[str],
+})
+
+AddRouteResultSegments = TypedDict('AddRouteResultSegments', {
+    'from': int,
+    'to': int,
+    'length_mm': float,
+    'min_radius_mm': float,
+    'taut_mm': NotRequired[float],
+    'reach_mm': NotRequired[float],
+    'tightest_at_mm': NotRequired[list[float]],
+    'diameter_mm': float,
+    'branch': int,
+})
+
+AddRouteResultBranches = TypedDict('AddRouteResultBranches', {
+    'nodes': list[int],
+    'length_mm': float,
+    'diameter_mm': float,
+    'min_bend_radius_mm': float,
+    'min_radius_mm': float,
+    'mass_g': NotRequired[float],
+    'wires': NotRequired[list[str]],
+})
+
+AddRouteResultWires = TypedDict('AddRouteResultWires', {
+    'name': str,
+    'from': int,
+    'to': int,
+    'type': NotRequired[str],
+    'colour': NotRequired[str],
+    'od_mm': NotRequired[float],
+    'gauge_mm2': NotRequired[float],
+    'kg_per_m': NotRequired[float],
+    'part_number': NotRequired[str],
+    'cut_length_mm': NotRequired[float],
+    'path': NotRequired[list[int]],
+})
+
+AddRouteResultSteered = TypedDict('AddRouteResultSteered', {
+    'at_mm': list[float],
+    'from_mm': list[float],
+    'for': NotRequired[str],
+    'body': NotRequired[str],
+})
+
+AddRouteResultErroredRoutes = TypedDict('AddRouteResultErroredRoutes', {
+    'id': int,
+    'name': str,
+    'error': str,
+})
+
 AddRouteResult = TypedDict('AddRouteResult', {
     'id': int,
     'name': str,
     'kind': str,
-    'nodes': list[dict[str, Any]],
+    'nodes': list[AddRouteResultNodes],
     'part_id': int,
     'occurrence': int,
     'configuration': str,
@@ -1944,26 +2038,26 @@ AddRouteResult = TypedDict('AddRouteResult', {
     'length_mm': NotRequired[float],
     'former_radius_mm': NotRequired[float],
     'min_radius_mm': NotRequired[float],
-    'bends': NotRequired[list[dict[str, Any]]],
-    'checks': NotRequired[list[dict[str, Any]]],
+    'bends': NotRequired[list[AddRouteResultBends]],
+    'checks': NotRequired[list[AddRouteResultChecks]],
     'type': NotRequired[str],
-    'section': NotRequired[dict[str, Any]],
+    'section': NotRequired[AddRouteResultSection],
     'error': NotRequired[str],
     'length_mode': NotRequired[str],
-    'segments': NotRequired[list[dict[str, Any]]],
+    'segments': NotRequired[list[AddRouteResultSegments]],
     'slack_pct': NotRequired[float],
     'fixed_length_mm': NotRequired[float],
     'max_unsupported_mm': NotRequired[float],
     'clearance_mm': NotRequired[float],
     'taut_mm': NotRequired[float],
     'reach_mm': NotRequired[float],
-    'branches': NotRequired[list[dict[str, Any]]],
-    'wires': NotRequired[list[dict[str, Any]]],
+    'branches': NotRequired[list[AddRouteResultBranches]],
+    'wires': NotRequired[list[AddRouteResultWires]],
     'sleeve': NotRequired[str],
     'fill': NotRequired[float],
     'mass_g': NotRequired[float],
-    'steered': NotRequired[list[dict[str, Any]]],
-    'errored_routes': list[dict[str, Any]],
+    'steered': NotRequired[list[AddRouteResultSteered]],
+    'errored_routes': list[AddRouteResultErroredRoutes],
 })
 
 AddRouteTypeResult = TypedDict('AddRouteTypeResult', {
@@ -3395,12 +3489,105 @@ InputHashesResult = TypedDict('InputHashesResult', {
     'project': str,
 })
 
+InsertRouteNodeResultNodes = TypedDict('InsertRouteNodeResultNodes', {
+    'id': int,
+    'kind': str,
+    'occurrence': int,
+    'name': NotRequired[str],
+    'inner_path': NotRequired[list[int]],
+    'frame': NotRequired[int],
+    'point_mm': NotRequired[list[float]],
+    'radius_mm': NotRequired[float],
+    'at_mm': NotRequired[list[float]],
+    'z': NotRequired[list[float]],
+    'clip': NotRequired[bool],
+    'offset_mm': NotRequired[float],
+})
+
+InsertRouteNodeResultBends = TypedDict('InsertRouteNodeResultBends', {
+    'angle_deg': float,
+    'straight_before_mm': float,
+    'roll_deg': float,
+})
+
+InsertRouteNodeResultChecks = TypedDict('InsertRouteNodeResultChecks', {
+    'name': str,
+    'status': str,
+    'value': float,
+    'limit': float,
+    'note': str,
+    'node': NotRequired[int],
+    'at_mm': NotRequired[list[float]],
+    'sample': NotRequired[int],
+    't': NotRequired[float],
+    'driver_deg': NotRequired[float],
+    'driver_mm': NotRequired[float],
+})
+
+InsertRouteNodeResultSection = TypedDict('InsertRouteNodeResultSection', {
+    'od_mm': float,
+    'wall_mm': float,
+    'min_bend_radius_mm': NotRequired[float],
+    'min_bend_ratio': NotRequired[float],
+    'former_radius_mm': NotRequired[float],
+    'kg_per_m': NotRequired[float],
+    'material': NotRequired[str],
+})
+
+InsertRouteNodeResultSegments = TypedDict('InsertRouteNodeResultSegments', {
+    'from': int,
+    'to': int,
+    'length_mm': float,
+    'min_radius_mm': float,
+    'taut_mm': NotRequired[float],
+    'reach_mm': NotRequired[float],
+    'tightest_at_mm': NotRequired[list[float]],
+    'diameter_mm': float,
+    'branch': int,
+})
+
+InsertRouteNodeResultBranches = TypedDict('InsertRouteNodeResultBranches', {
+    'nodes': list[int],
+    'length_mm': float,
+    'diameter_mm': float,
+    'min_bend_radius_mm': float,
+    'min_radius_mm': float,
+    'mass_g': NotRequired[float],
+    'wires': NotRequired[list[str]],
+})
+
+InsertRouteNodeResultWires = TypedDict('InsertRouteNodeResultWires', {
+    'name': str,
+    'from': int,
+    'to': int,
+    'type': NotRequired[str],
+    'colour': NotRequired[str],
+    'od_mm': NotRequired[float],
+    'gauge_mm2': NotRequired[float],
+    'kg_per_m': NotRequired[float],
+    'part_number': NotRequired[str],
+    'cut_length_mm': NotRequired[float],
+    'path': NotRequired[list[int]],
+})
+
+InsertRouteNodeResultSteered = TypedDict('InsertRouteNodeResultSteered', {
+    'at_mm': list[float],
+    'from_mm': list[float],
+    'for': NotRequired[str],
+    'body': NotRequired[str],
+})
+
+InsertRouteNodeResultErroredRoutes = TypedDict('InsertRouteNodeResultErroredRoutes', {
+    'id': int,
+    'name': str,
+    'error': str,
+})
+
 InsertRouteNodeResult = TypedDict('InsertRouteNodeResult', {
     'id': int,
     'name': str,
     'kind': str,
-    'nodes': list[dict[str, Any]],
-    'node': int,
+    'nodes': list[InsertRouteNodeResultNodes],
     'part_id': int,
     'occurrence': int,
     'configuration': str,
@@ -3408,11 +3595,29 @@ InsertRouteNodeResult = TypedDict('InsertRouteNodeResult', {
     'wall_mm': float,
     'min_bend_radius_mm': float,
     'length_mm': NotRequired[float],
-    'checks': NotRequired[list[dict[str, Any]]],
-    'segments': NotRequired[list[dict[str, Any]]],
-    'length_mode': NotRequired[str],
+    'former_radius_mm': NotRequired[float],
+    'min_radius_mm': NotRequired[float],
+    'bends': NotRequired[list[InsertRouteNodeResultBends]],
+    'checks': NotRequired[list[InsertRouteNodeResultChecks]],
+    'type': NotRequired[str],
+    'section': NotRequired[InsertRouteNodeResultSection],
     'error': NotRequired[str],
-    'errored_routes': list[dict[str, Any]],
+    'length_mode': NotRequired[str],
+    'segments': NotRequired[list[InsertRouteNodeResultSegments]],
+    'slack_pct': NotRequired[float],
+    'fixed_length_mm': NotRequired[float],
+    'max_unsupported_mm': NotRequired[float],
+    'clearance_mm': NotRequired[float],
+    'taut_mm': NotRequired[float],
+    'reach_mm': NotRequired[float],
+    'branches': NotRequired[list[InsertRouteNodeResultBranches]],
+    'wires': NotRequired[list[InsertRouteNodeResultWires]],
+    'sleeve': NotRequired[str],
+    'fill': NotRequired[float],
+    'mass_g': NotRequired[float],
+    'steered': NotRequired[list[InsertRouteNodeResultSteered]],
+    'errored_routes': list[InsertRouteNodeResultErroredRoutes],
+    'node': int,
 })
 
 LayoutBalloonsResultPlaced = TypedDict('LayoutBalloonsResultPlaced', {
@@ -4052,11 +4257,99 @@ ListRouteTypesResult = TypedDict('ListRouteTypesResult', {
     'types': list[ListRouteTypesResultTypes],
 })
 
+ListRoutesResultRoutesNodes = TypedDict('ListRoutesResultRoutesNodes', {
+    'id': int,
+    'kind': str,
+    'occurrence': int,
+    'name': NotRequired[str],
+    'inner_path': NotRequired[list[int]],
+    'frame': NotRequired[int],
+    'point_mm': NotRequired[list[float]],
+    'radius_mm': NotRequired[float],
+    'at_mm': NotRequired[list[float]],
+    'z': NotRequired[list[float]],
+    'clip': NotRequired[bool],
+    'offset_mm': NotRequired[float],
+})
+
+ListRoutesResultRoutesBends = TypedDict('ListRoutesResultRoutesBends', {
+    'angle_deg': float,
+    'straight_before_mm': float,
+    'roll_deg': float,
+})
+
+ListRoutesResultRoutesChecks = TypedDict('ListRoutesResultRoutesChecks', {
+    'name': str,
+    'status': str,
+    'value': float,
+    'limit': float,
+    'note': str,
+    'node': NotRequired[int],
+    'at_mm': NotRequired[list[float]],
+    'sample': NotRequired[int],
+    't': NotRequired[float],
+    'driver_deg': NotRequired[float],
+    'driver_mm': NotRequired[float],
+})
+
+ListRoutesResultRoutesSection = TypedDict('ListRoutesResultRoutesSection', {
+    'od_mm': float,
+    'wall_mm': float,
+    'min_bend_radius_mm': NotRequired[float],
+    'min_bend_ratio': NotRequired[float],
+    'former_radius_mm': NotRequired[float],
+    'kg_per_m': NotRequired[float],
+    'material': NotRequired[str],
+})
+
+ListRoutesResultRoutesSegments = TypedDict('ListRoutesResultRoutesSegments', {
+    'from': int,
+    'to': int,
+    'length_mm': float,
+    'min_radius_mm': float,
+    'taut_mm': NotRequired[float],
+    'reach_mm': NotRequired[float],
+    'tightest_at_mm': NotRequired[list[float]],
+    'diameter_mm': float,
+    'branch': int,
+})
+
+ListRoutesResultRoutesBranches = TypedDict('ListRoutesResultRoutesBranches', {
+    'nodes': list[int],
+    'length_mm': float,
+    'diameter_mm': float,
+    'min_bend_radius_mm': float,
+    'min_radius_mm': float,
+    'mass_g': NotRequired[float],
+    'wires': NotRequired[list[str]],
+})
+
+ListRoutesResultRoutesWires = TypedDict('ListRoutesResultRoutesWires', {
+    'name': str,
+    'from': int,
+    'to': int,
+    'type': NotRequired[str],
+    'colour': NotRequired[str],
+    'od_mm': NotRequired[float],
+    'gauge_mm2': NotRequired[float],
+    'kg_per_m': NotRequired[float],
+    'part_number': NotRequired[str],
+    'cut_length_mm': NotRequired[float],
+    'path': NotRequired[list[int]],
+})
+
+ListRoutesResultRoutesSteered = TypedDict('ListRoutesResultRoutesSteered', {
+    'at_mm': list[float],
+    'from_mm': list[float],
+    'for': NotRequired[str],
+    'body': NotRequired[str],
+})
+
 ListRoutesResultRoutes = TypedDict('ListRoutesResultRoutes', {
     'id': int,
     'name': str,
     'kind': str,
-    'nodes': list[dict[str, Any]],
+    'nodes': list[ListRoutesResultRoutesNodes],
     'part_id': int,
     'occurrence': int,
     'configuration': str,
@@ -4066,30 +4359,36 @@ ListRoutesResultRoutes = TypedDict('ListRoutesResultRoutes', {
     'length_mm': NotRequired[float],
     'former_radius_mm': NotRequired[float],
     'min_radius_mm': NotRequired[float],
-    'bends': NotRequired[list[dict[str, Any]]],
-    'checks': NotRequired[list[dict[str, Any]]],
+    'bends': NotRequired[list[ListRoutesResultRoutesBends]],
+    'checks': NotRequired[list[ListRoutesResultRoutesChecks]],
     'type': NotRequired[str],
-    'section': NotRequired[dict[str, Any]],
+    'section': NotRequired[ListRoutesResultRoutesSection],
     'error': NotRequired[str],
     'length_mode': NotRequired[str],
-    'segments': NotRequired[list[dict[str, Any]]],
+    'segments': NotRequired[list[ListRoutesResultRoutesSegments]],
     'slack_pct': NotRequired[float],
     'fixed_length_mm': NotRequired[float],
     'max_unsupported_mm': NotRequired[float],
     'clearance_mm': NotRequired[float],
     'taut_mm': NotRequired[float],
     'reach_mm': NotRequired[float],
-    'branches': NotRequired[list[dict[str, Any]]],
-    'wires': NotRequired[list[dict[str, Any]]],
+    'branches': NotRequired[list[ListRoutesResultRoutesBranches]],
+    'wires': NotRequired[list[ListRoutesResultRoutesWires]],
     'sleeve': NotRequired[str],
     'fill': NotRequired[float],
     'mass_g': NotRequired[float],
-    'steered': NotRequired[list[dict[str, Any]]],
+    'steered': NotRequired[list[ListRoutesResultRoutesSteered]],
+})
+
+ListRoutesResultErroredRoutes = TypedDict('ListRoutesResultErroredRoutes', {
+    'id': int,
+    'name': str,
+    'error': str,
 })
 
 ListRoutesResult = TypedDict('ListRoutesResult', {
     'routes': list[ListRoutesResultRoutes],
-    'errored_routes': list[dict[str, Any]],
+    'errored_routes': list[ListRoutesResultErroredRoutes],
 })
 
 ListSectionsResultSections = TypedDict('ListSectionsResultSections', {
@@ -4510,37 +4809,127 @@ RemoveRouteResult = TypedDict('RemoveRouteResult', {
     'removed': int,
 })
 
+RouteReportResultRoutesChecks = TypedDict('RouteReportResultRoutesChecks', {
+    'name': str,
+    'status': str,
+    'value': float,
+    'limit': float,
+    'note': str,
+    'node': NotRequired[int],
+    'at_mm': NotRequired[list[float]],
+    'sample': NotRequired[int],
+    't': NotRequired[float],
+    'driver_deg': NotRequired[float],
+    'driver_mm': NotRequired[float],
+})
+
+RouteReportResultRoutesSegments = TypedDict('RouteReportResultRoutesSegments', {
+    'from': int,
+    'to': int,
+    'length_mm': float,
+    'min_radius_mm': float,
+    'taut_mm': NotRequired[float],
+    'reach_mm': NotRequired[float],
+    'tightest_at_mm': NotRequired[list[float]],
+    'diameter_mm': float,
+    'branch': int,
+})
+
+RouteReportResultRoutesWires = TypedDict('RouteReportResultRoutesWires', {
+    'name': str,
+    'from': int,
+    'to': int,
+    'type': NotRequired[str],
+    'colour': NotRequired[str],
+    'od_mm': NotRequired[float],
+    'gauge_mm2': NotRequired[float],
+    'kg_per_m': NotRequired[float],
+    'part_number': NotRequired[str],
+    'cut_length_mm': NotRequired[float],
+    'path': NotRequired[list[int]],
+})
+
+RouteReportResultRoutesBranches = TypedDict('RouteReportResultRoutesBranches', {
+    'nodes': list[int],
+    'length_mm': float,
+    'diameter_mm': float,
+    'min_bend_radius_mm': float,
+    'min_radius_mm': float,
+    'mass_g': NotRequired[float],
+    'wires': NotRequired[list[str]],
+})
+
+RouteReportResultRoutesNearest = TypedDict('RouteReportResultRoutesNearest', {
+    'body': str,
+    'gap_mm': float,
+    'at_mm': list[float],
+    'inside': bool,
+})
+
+RouteReportResultRoutesCentreline = TypedDict('RouteReportResultRoutesCentreline', {
+    'nodes': list[int],
+    'points_mm': list[list[float]],
+})
+
+RouteReportResultRoutesPoses = TypedDict('RouteReportResultRoutesPoses', {
+    'sample': int,
+    't': float,
+    'built': bool,
+    'driver_deg': NotRequired[float],
+    'driver_mm': NotRequired[float],
+    'error': NotRequired[str],
+    'length_mm': NotRequired[float],
+    'min_radius_mm': NotRequired[float],
+    'taut_mm': NotRequired[float],
+    'reach_mm': NotRequired[float],
+    'clearance_mm': NotRequired[float],
+    'nearest': NotRequired[str],
+    'steered': NotRequired[int],
+})
+
 RouteReportResultRoutes = TypedDict('RouteReportResultRoutes', {
     'id': int,
     'name': str,
     'kind': str,
     'pass': bool,
-    'checks': list[dict[str, Any]],
+    'checks': list[RouteReportResultRoutesChecks],
     'length_mm': NotRequired[float],
     'length_mode': NotRequired[str],
     'taut_mm': NotRequired[float],
     'reach_mm': NotRequired[float],
-    'segments': NotRequired[list[dict[str, Any]]],
+    'segments': NotRequired[list[RouteReportResultRoutesSegments]],
     'configuration': str,
     'error': NotRequired[str],
-    'wires': NotRequired[list[dict[str, Any]]],
-    'branches': NotRequired[list[dict[str, Any]]],
+    'wires': NotRequired[list[RouteReportResultRoutesWires]],
+    'branches': NotRequired[list[RouteReportResultRoutesBranches]],
     'mass_g': NotRequired[float],
     'clearance_mm': NotRequired[float],
-    'nearest': NotRequired[list[dict[str, Any]]],
-    'centreline': NotRequired[list[dict[str, Any]]],
+    'nearest': NotRequired[list[RouteReportResultRoutesNearest]],
+    'centreline': NotRequired[list[RouteReportResultRoutesCentreline]],
     'study': NotRequired[int],
     'held': NotRequired[str],
     'held_length_mm': NotRequired[float],
     'moves': NotRequired[bool],
-    'poses': NotRequired[list[dict[str, Any]]],
+    'poses': NotRequired[list[RouteReportResultRoutesPoses]],
+})
+
+RouteReportResultStudy = TypedDict('RouteReportResultStudy', {
+    'id': int,
+    'name': str,
+    'samples': int,
+})
+
+RouteReportResultErroredRoutes = TypedDict('RouteReportResultErroredRoutes', {
+    'id': int,
+    'name': str,
+    'error': str,
 })
 
 RouteReportResult = TypedDict('RouteReportResult', {
     'routes': list[RouteReportResultRoutes],
     'pass': bool,
-    'study': NotRequired[dict[str, Any]],
-    'errored_routes': list[dict[str, Any]],
+    'study': NotRequired[RouteReportResultStudy],
+    'errored_routes': list[RouteReportResultErroredRoutes],
 })
 
 SampleStudyResult = TypedDict('SampleStudyResult', {
@@ -4714,11 +5103,105 @@ SetRequirementResult = TypedDict('SetRequirementResult', {
     'requirement': SetRequirementResultRequirement,
 })
 
+SetRouteResultNodes = TypedDict('SetRouteResultNodes', {
+    'id': int,
+    'kind': str,
+    'occurrence': int,
+    'name': NotRequired[str],
+    'inner_path': NotRequired[list[int]],
+    'frame': NotRequired[int],
+    'point_mm': NotRequired[list[float]],
+    'radius_mm': NotRequired[float],
+    'at_mm': NotRequired[list[float]],
+    'z': NotRequired[list[float]],
+    'clip': NotRequired[bool],
+    'offset_mm': NotRequired[float],
+})
+
+SetRouteResultBends = TypedDict('SetRouteResultBends', {
+    'angle_deg': float,
+    'straight_before_mm': float,
+    'roll_deg': float,
+})
+
+SetRouteResultChecks = TypedDict('SetRouteResultChecks', {
+    'name': str,
+    'status': str,
+    'value': float,
+    'limit': float,
+    'note': str,
+    'node': NotRequired[int],
+    'at_mm': NotRequired[list[float]],
+    'sample': NotRequired[int],
+    't': NotRequired[float],
+    'driver_deg': NotRequired[float],
+    'driver_mm': NotRequired[float],
+})
+
+SetRouteResultSection = TypedDict('SetRouteResultSection', {
+    'od_mm': float,
+    'wall_mm': float,
+    'min_bend_radius_mm': NotRequired[float],
+    'min_bend_ratio': NotRequired[float],
+    'former_radius_mm': NotRequired[float],
+    'kg_per_m': NotRequired[float],
+    'material': NotRequired[str],
+})
+
+SetRouteResultSegments = TypedDict('SetRouteResultSegments', {
+    'from': int,
+    'to': int,
+    'length_mm': float,
+    'min_radius_mm': float,
+    'taut_mm': NotRequired[float],
+    'reach_mm': NotRequired[float],
+    'tightest_at_mm': NotRequired[list[float]],
+    'diameter_mm': float,
+    'branch': int,
+})
+
+SetRouteResultBranches = TypedDict('SetRouteResultBranches', {
+    'nodes': list[int],
+    'length_mm': float,
+    'diameter_mm': float,
+    'min_bend_radius_mm': float,
+    'min_radius_mm': float,
+    'mass_g': NotRequired[float],
+    'wires': NotRequired[list[str]],
+})
+
+SetRouteResultWires = TypedDict('SetRouteResultWires', {
+    'name': str,
+    'from': int,
+    'to': int,
+    'type': NotRequired[str],
+    'colour': NotRequired[str],
+    'od_mm': NotRequired[float],
+    'gauge_mm2': NotRequired[float],
+    'kg_per_m': NotRequired[float],
+    'part_number': NotRequired[str],
+    'cut_length_mm': NotRequired[float],
+    'path': NotRequired[list[int]],
+})
+
+SetRouteResultSteered = TypedDict('SetRouteResultSteered', {
+    'at_mm': list[float],
+    'from_mm': list[float],
+    'for': NotRequired[str],
+    'body': NotRequired[str],
+})
+
+SetRouteResultErroredRoutes = TypedDict('SetRouteResultErroredRoutes', {
+    'id': int,
+    'name': str,
+    'error': str,
+})
+
 SetRouteResult = TypedDict('SetRouteResult', {
     'id': int,
     'name': str,
     'kind': str,
-    'nodes': list[dict[str, Any]],
+    'nodes': list[SetRouteResultNodes],
     'part_id': int,
     'occurrence': int,
     'configuration': str,
@@ -4728,41 +5211,156 @@ SetRouteResult = TypedDict('SetRouteResult', {
     'length_mm': NotRequired[float],
     'former_radius_mm': NotRequired[float],
     'min_radius_mm': NotRequired[float],
-    'bends': NotRequired[list[dict[str, Any]]],
-    'checks': NotRequired[list[dict[str, Any]]],
+    'bends': NotRequired[list[SetRouteResultBends]],
+    'checks': NotRequired[list[SetRouteResultChecks]],
     'type': NotRequired[str],
-    'section': NotRequired[dict[str, Any]],
+    'section': NotRequired[SetRouteResultSection],
     'error': NotRequired[str],
     'length_mode': NotRequired[str],
-    'segments': NotRequired[list[dict[str, Any]]],
+    'segments': NotRequired[list[SetRouteResultSegments]],
     'slack_pct': NotRequired[float],
     'fixed_length_mm': NotRequired[float],
     'max_unsupported_mm': NotRequired[float],
     'clearance_mm': NotRequired[float],
     'taut_mm': NotRequired[float],
     'reach_mm': NotRequired[float],
-    'branches': NotRequired[list[dict[str, Any]]],
-    'wires': NotRequired[list[dict[str, Any]]],
+    'branches': NotRequired[list[SetRouteResultBranches]],
+    'wires': NotRequired[list[SetRouteResultWires]],
     'sleeve': NotRequired[str],
     'fill': NotRequired[float],
     'mass_g': NotRequired[float],
-    'steered': NotRequired[list[dict[str, Any]]],
-    'errored_routes': list[dict[str, Any]],
+    'steered': NotRequired[list[SetRouteResultSteered]],
+    'errored_routes': list[SetRouteResultErroredRoutes],
+})
+
+SetRouteWiresResultNodes = TypedDict('SetRouteWiresResultNodes', {
+    'id': int,
+    'kind': str,
+    'occurrence': int,
+    'name': NotRequired[str],
+    'inner_path': NotRequired[list[int]],
+    'frame': NotRequired[int],
+    'point_mm': NotRequired[list[float]],
+    'radius_mm': NotRequired[float],
+    'at_mm': NotRequired[list[float]],
+    'z': NotRequired[list[float]],
+    'clip': NotRequired[bool],
+    'offset_mm': NotRequired[float],
+})
+
+SetRouteWiresResultBends = TypedDict('SetRouteWiresResultBends', {
+    'angle_deg': float,
+    'straight_before_mm': float,
+    'roll_deg': float,
+})
+
+SetRouteWiresResultChecks = TypedDict('SetRouteWiresResultChecks', {
+    'name': str,
+    'status': str,
+    'value': float,
+    'limit': float,
+    'note': str,
+    'node': NotRequired[int],
+    'at_mm': NotRequired[list[float]],
+    'sample': NotRequired[int],
+    't': NotRequired[float],
+    'driver_deg': NotRequired[float],
+    'driver_mm': NotRequired[float],
+})
+
+SetRouteWiresResultSection = TypedDict('SetRouteWiresResultSection', {
+    'od_mm': float,
+    'wall_mm': float,
+    'min_bend_radius_mm': NotRequired[float],
+    'min_bend_ratio': NotRequired[float],
+    'former_radius_mm': NotRequired[float],
+    'kg_per_m': NotRequired[float],
+    'material': NotRequired[str],
+})
+
+SetRouteWiresResultSegments = TypedDict('SetRouteWiresResultSegments', {
+    'from': int,
+    'to': int,
+    'length_mm': float,
+    'min_radius_mm': float,
+    'taut_mm': NotRequired[float],
+    'reach_mm': NotRequired[float],
+    'tightest_at_mm': NotRequired[list[float]],
+    'diameter_mm': float,
+    'branch': int,
+})
+
+SetRouteWiresResultBranches = TypedDict('SetRouteWiresResultBranches', {
+    'nodes': list[int],
+    'length_mm': float,
+    'diameter_mm': float,
+    'min_bend_radius_mm': float,
+    'min_radius_mm': float,
+    'mass_g': NotRequired[float],
+    'wires': NotRequired[list[str]],
+})
+
+SetRouteWiresResultWires = TypedDict('SetRouteWiresResultWires', {
+    'name': str,
+    'from': int,
+    'to': int,
+    'type': NotRequired[str],
+    'colour': NotRequired[str],
+    'od_mm': NotRequired[float],
+    'gauge_mm2': NotRequired[float],
+    'kg_per_m': NotRequired[float],
+    'part_number': NotRequired[str],
+    'cut_length_mm': NotRequired[float],
+    'path': NotRequired[list[int]],
+})
+
+SetRouteWiresResultSteered = TypedDict('SetRouteWiresResultSteered', {
+    'at_mm': list[float],
+    'from_mm': list[float],
+    'for': NotRequired[str],
+    'body': NotRequired[str],
+})
+
+SetRouteWiresResultErroredRoutes = TypedDict('SetRouteWiresResultErroredRoutes', {
+    'id': int,
+    'name': str,
+    'error': str,
 })
 
 SetRouteWiresResult = TypedDict('SetRouteWiresResult', {
     'id': int,
     'name': str,
     'kind': str,
-    'nodes': list[dict[str, Any]],
-    'wires': list[dict[str, Any]],
-    'branches': NotRequired[list[dict[str, Any]]],
-    'segments': NotRequired[list[dict[str, Any]]],
+    'nodes': list[SetRouteWiresResultNodes],
+    'part_id': int,
+    'occurrence': int,
+    'configuration': str,
+    'diameter_mm': float,
+    'wall_mm': float,
+    'min_bend_radius_mm': float,
     'length_mm': NotRequired[float],
-    'mass_g': NotRequired[float],
-    'checks': NotRequired[list[dict[str, Any]]],
+    'former_radius_mm': NotRequired[float],
+    'min_radius_mm': NotRequired[float],
+    'bends': NotRequired[list[SetRouteWiresResultBends]],
+    'checks': NotRequired[list[SetRouteWiresResultChecks]],
+    'type': NotRequired[str],
+    'section': NotRequired[SetRouteWiresResultSection],
     'error': NotRequired[str],
-    'errored_routes': list[dict[str, Any]],
+    'length_mode': NotRequired[str],
+    'segments': NotRequired[list[SetRouteWiresResultSegments]],
+    'slack_pct': NotRequired[float],
+    'fixed_length_mm': NotRequired[float],
+    'max_unsupported_mm': NotRequired[float],
+    'clearance_mm': NotRequired[float],
+    'taut_mm': NotRequired[float],
+    'reach_mm': NotRequired[float],
+    'branches': NotRequired[list[SetRouteWiresResultBranches]],
+    'wires': NotRequired[list[SetRouteWiresResultWires]],
+    'sleeve': NotRequired[str],
+    'fill': NotRequired[float],
+    'mass_g': NotRequired[float],
+    'steered': NotRequired[list[SetRouteWiresResultSteered]],
+    'errored_routes': list[SetRouteWiresResultErroredRoutes],
 })
 
 SetScanDeviationResultBoxMm = TypedDict('SetScanDeviationResultBoxMm', {
