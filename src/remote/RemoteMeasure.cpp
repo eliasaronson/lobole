@@ -841,18 +841,20 @@ static constexpr MethodDoc MeasureMethods[] = {
      "mate connector with the same spec uses, so a script positions "
      "against it and never transcribes a coordinate.",
      "part?:string|int, frame?:string|int, feature_id?:int>=0, "
-     "element?:string, occurrence?:string|int"},
+     "element?:string, occurrence?:string|int",
+     remote::NoFlags, remote::Returns<FrameAnswer>()},
     {"geometry_snapshot",
      "Immutable, bounded edge measurements in part coordinates. Requires a "
      "stable part_id and body index; never switches tabs. fields defaults to "
      "center,radius (`radius` and `length_mm` in mm, `center`/`midpoint` "
      "positions in mm); circular filters circles and arcs. max_elements bounds "
      "the edges scanned, before analysis. Revision is process/document scoped.",
-     "part_id, body, circular, fields, max_elements"},
+     "part_id, body, circular, fields, max_elements", remote::NoFlags,
+     remote::Returns<GeometrySnapshot>()},
     {"validate_snapshot",
      "Check a geometry snapshot revision. Stale snapshots raise a structured "
      "error; this does not refresh or silently resolve old measurements.",
-     "revision"},
+     "revision", remote::NoFlags, remote::Returns<SnapshotValid>()},
     {"list_elements",
      "Stable face/edge names per body (the toponaming handles "
      "measure/fillet/mates use), with a face's `area_mm2`, an edge's "
@@ -1023,7 +1025,7 @@ static constexpr MethodDoc MeasureMethods[] = {
     {"clear_geometry_delta",
      "Remove the compare_geometry materialize overlay, leaving the plain "
      "model. Harmless when there is none.",
-     ""},
+     "", remote::NoFlags, remote::Returns<GeometryDeltaCleared>()},
     {"compare_scan",
      "How far a body is from a scan "
      "(docs/inspect/README.md#how-far-a-body-is-from-a-scan); changes "
@@ -1124,7 +1126,8 @@ static constexpr MethodDoc MeasureMethods[] = {
      "unit vector used), extent_mm (along it), across_mm (in the plane at "
      "right angles)}; a zero direction or one along the normal is refused.",
      "base_plane, bodies, direction, enclosed, loops, normal, offset, origin, "
-     "part, regions"},
+     "part, regions",
+     remote::NoFlags, remote::Returns<SectionAnswer>()},
     {"set_section",
      "Enable/disable the live section clip {base_plane: xy|xz|yz, offset?, "
      "reverse?}. Works on part AND assembly tabs, with filled cut caps on "
@@ -1137,7 +1140,8 @@ static constexpr MethodDoc MeasureMethods[] = {
      "Shorthand for one cut — add_section/update_section address several, "
      "and cut on a datum plane (plane_id) or tilted (tilt_u/tilt_v) for a "
      "plane that is not a base plane.",
-     "add, base_plane, enabled, offset, reverse", remote::NotInBatch},
+     "add, base_plane, enabled, offset, reverse", remote::NotInBatch,
+     remote::Returns<SectionSet>()},
     {"add_section",
      "Add a section cut and return its id {base_plane: xy|xz|yz, plane_id? "
      "(a datum plane), offset?, tilt_u?, tilt_v? (degrees), reverse?}. Up to "
@@ -1145,7 +1149,7 @@ static constexpr MethodDoc MeasureMethods[] = {
      "keeps the half opposite the plane's normal (below: z <= offset for "
      "xy, y <= for xz, x <= for yz) and reverse keeps the other half.",
      "base_plane, id, offset, plane_id, reverse, tilt_u, tilt_v, visible",
-     remote::NotInBatch},
+     remote::NotInBatch, remote::Returns<SectionPlaced>()},
     {"list_sections",
      "Every section cut: id, source (base plane / datum / face, with "
      "resolved:false when a named datum/face is gone — such a cut stops "
@@ -1159,9 +1163,9 @@ static constexpr MethodDoc MeasureMethods[] = {
      "opposite the normal, true the half it points into), visible?}. Only "
      "the fields present are touched.",
      "base_plane, id, offset, plane_id, reverse, tilt_u, tilt_v, visible",
-     remote::NotInBatch},
+     remote::NotInBatch, remote::Returns<SectionPlaced>()},
     {"remove_section", "Remove one cut {id}, or all of them with {all: true}.",
-     "all, id", remote::NotInBatch},
+     "all, id", remote::NotInBatch, remote::Returns<Done>()},
     {"grow_faces",
      "The faces of the one feature some picked faces belong to {faces: "
      "[{feature_id, element}]} on one body -- the GUI's 'Add the feature' "
@@ -1664,6 +1668,28 @@ MinRadiusRow MinRadiusOf(const partmeasure::RadiusReading& r) {
 // section cuts, snapshots, curves, tube schedules, min_radius, and reading a
 // round, a thread or a primitive off a scan (compare_scan itself is
 // RemoteScanCompare.cpp). `docIn` is null on an assembly/drawing tab.
+namespace {
+
+// geometry_snapshot's fields when the call names none.
+const json kSnapshotFields = json::array({"center", "radius"});
+
+// A part's revision (remote::PartRevision) read into its struct; a key the
+// struct lacks is drift from PartRevision, and throws.
+StateRevision RevisionOf(const json& j) {
+  for (const auto& [key, value] : j.items()) {
+    (void)value;
+    if (key != "instance" && key != "part_id" && key != "session" &&
+        key != "version")
+      throw std::logic_error("PartRevision wrote '" + key +
+                             "', which StateRevision lacks");
+  }
+  return StateRevision{
+      j.at("instance").get<uint64_t>(), j.at("part_id").get<uint64_t>(),
+      j.at("session").get<std::string>(), j.at("version").get<uint64_t>()};
+}
+
+} // namespace
+
 std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
                                      const std::string& m, const RpcParams& p) {
   Document* doc = docIn;
@@ -1678,7 +1704,7 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
     // own description and here, and never had them.)
     if (!p.value("enabled", true)) {
       ui::ClearSections(state);
-      return json::object();
+      return remote::Answer(SectionSet{});
     }
     if (p.contains("base_plane")) {
       const int basePlane =
@@ -1707,10 +1733,12 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
       char keeps[64];
       std::snprintf(keeps, sizeof keeps, "%c %s %.6g", axis,
                     sec->reverse ? ">=" : "<=", double(sec->offset));
-      return json{{"id", id},
-                  {"offset", sec->offset},
-                  {"reverse", sec->reverse},
-                  {"keeps", keeps}};
+      SectionSet out;
+      out.id = id;
+      out.offset = sec->offset;
+      out.reverse = sec->reverse;
+      out.keeps = std::string(keeps);
+      return remote::Answer(out);
     }
     throw std::runtime_error(
         "set_section wants base_plane (\"xy\"|\"xz\"|\"yz\") with an "
@@ -1784,14 +1812,16 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
     if (visible)
       sec->visible = *visible;
     const glm::vec4 plane = ui::SectionPlaneOf(state, *sec);
-    return json{{"id", sec->id},
-                {"offset", sec->offset},
-                {"tilt_u", sec->tiltU},
-                {"tilt_v", sec->tiltV},
-                {"reverse", sec->reverse},
-                {"visible", sec->visible},
-                {"normal", {plane.x, plane.y, plane.z}},
-                {"d", plane.w}};
+    SectionPlaced out;
+    out.id = sec->id;
+    out.offset = sec->offset;
+    out.tilt_u = sec->tiltU;
+    out.tilt_v = sec->tiltV;
+    out.reverse = sec->reverse;
+    out.visible = sec->visible;
+    out.normal = Xyz(plane);
+    out.d = plane.w;
+    return remote::Answer(out);
   }
   if (m == "list_sections") {
     SectionList answer;
@@ -1843,14 +1873,14 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
   if (m == "remove_section") {
     if (p.value("all", false)) {
       ui::ClearSections(state);
-      return json::object();
+      return remote::Answer(Done{});
     }
     const uint64_t id = p.at("id").get<uint64_t>();
     if (ui::FindSection(state, id) == nullptr)
       throw std::runtime_error("no section with that id; list_sections shows "
                                "the ones that exist");
     ui::RemoveSection(state, id);
-    return json::object();
+    return remote::Answer(Done{});
   }
   if (m == "section") {
     // Cross-section area where a plane cuts through all bodies (I3). Plane:
@@ -1984,7 +2014,8 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
     // read (core/PartMeasures.h).
     const partmeasure::Section cut = partmeasure::SectionOf(
         *bodies, origin, normal, p.value("enclosed", false));
-    json out{{"area_mm2", cut.area}};
+    SectionAnswer out;
+    out.area_mm2 = cut.area;
     // An open mesh body's cut runs out at its holes and encloses nothing:
     // named, and not in the area (docs/inspect/README.md#mesh-bodies).
     if (std::any_of(bodies->begin(), bodies->end(),
@@ -1992,39 +2023,38 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
       const meshmeasure::Cut mc =
           meshmeasure::Section(*bodies, origin, normal, false);
       if (!mc.openBodies.empty()) {
-        out["open_meshes"] = mc.openBodies;
-        out["open_meshes_note"] =
+        out.open_meshes = mc.openBodies;
+        out.open_meshes_note =
             "an open mesh's cut does not close, so it encloses no area and "
             "is not counted; close its holes in MeshLab, Blender or the "
             "scanning app to measure it";
       }
     }
     if (derived)
-      out["offset"] = usedOffset; // say where it chose to cut
+      out.offset = usedOffset; // say where it chose to cut
     // How big the cut is: the smallest rectangle round its loops, in the
     // plane's own axes, and along a direction when one was given
     // (docs/inspect/README.md#extents).
     if (const auto ext =
             Measure::SectionExtentsOf(*bodies, origin, normal, direction)) {
-      const auto v3 = [](const glm::dvec3& v) { return json{v.x, v.y, v.z}; };
-      json e{{"length_mm", ext->length},     {"width_mm", ext->width},
-             {"angle_deg", ext->angleDeg},   {"long_axis", v3(ext->longAxis)},
-             {"center_mm", v3(ext->center)}, {"u_axis", v3(ext->u)},
-             {"v_axis", v3(ext->v)},         {"chord_mm", ext->chordMm}};
+      SectionExtentsRow& e = out.extents.emplace();
+      e.length_mm = ext->length;
+      e.width_mm = ext->width;
+      e.angle_deg = ext->angleDeg;
+      e.long_axis = Xyz(ext->longAxis);
+      e.center_mm = Xyz(ext->center);
+      e.u_axis = Xyz(ext->u);
+      e.v_axis = Xyz(ext->v);
+      e.chord_mm = ext->chordMm;
       if (ext->along)
-        e["along"] = {{"direction", v3(ext->along->direction)},
-                      {"extent_mm", ext->along->extent},
-                      {"across_mm", ext->along->across}};
-      out["extents"] = std::move(e);
-    } else {
-      out["extents"] = nullptr; // the plane cuts nothing
-    }
+        e.along = SectionAlong{Xyz(ext->along->direction), ext->along->extent,
+                               ext->along->across};
+    } // else null: the plane cuts nothing
     // The area the cut RINGS, not the area it crosses: the floor inside the
     // walls, the bore in the plate (docs/inspect/README.md#enclosed-area).
-    if (cut.enclosed)
-      out["enclosed_area_mm2"] = *cut.enclosed;
+    out.enclosed_area_mm2 = cut.enclosed;
     if (!cut.enclosedNote.empty())
-      out["enclosed_note"] = cut.enclosedNote;
+      out.enclosed_note = cut.enclosedNote;
     // The ISLANDS the cut crosses, biggest first. Off by default because the
     // total is what most callers want and this costs a second boolean.
     // `loops` asks for the islands' outlines, so it asks for the islands:
@@ -2035,34 +2065,32 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
           Measure::CrossSectionRegions(*bodies, origin, normal, withLoops);
       if (!regions)
         throw std::runtime_error("section regions failed — see the log");
-      json arr = json::array();
+      std::vector<SectionRegionRow>& arr = out.regions.emplace();
       for (const Measure::SectionRegion& r : *regions) {
-        json one{{"area_mm2", r.area},
-                 {"centroid", {r.centroid.x, r.centroid.y, r.centroid.z}}};
+        SectionRegionRow& one = arr.emplace_back();
+        one.area_mm2 = r.area;
+        one.centroid = Xyz(r.centroid);
         if (withLoops) {
-          json loops = json::array();
+          std::vector<SectionLoopRow>& loops = one.loops.emplace();
           for (const Measure::SectionLoop& l : r.loops) {
-            json segs = json::array();
+            SectionLoopRow& loop = loops.emplace_back();
+            loop.outer = l.outer;
             for (const Measure::SectionSegment& sg : l.segments) {
-              json j{{"kind", sg.kind},
-                     {"from", {sg.from.x, sg.from.y, sg.from.z}},
-                     {"to", {sg.to.x, sg.to.y, sg.to.z}}};
+              SectionSegmentRow& j = loop.segments.emplace_back();
+              j.kind = sg.kind;
+              j.from = Xyz(sg.from);
+              j.to = Xyz(sg.to);
               if (sg.kind == "arc") {
-                j["center"] = {sg.center.x, sg.center.y, sg.center.z};
-                j["radius"] = sg.radius;
+                j.center = Xyz(sg.center);
+                j.radius = sg.radius;
               }
-              segs.push_back(std::move(j));
             }
-            loops.push_back({{"outer", l.outer}, {"segments", segs}});
           }
-          one["loops"] = loops;
         }
-        arr.push_back(std::move(one));
       }
-      out["regions"] = arr;
-      out["region_count"] = arr.size();
+      out.region_count = arr.size();
     }
-    return out;
+    return remote::Answer(out);
   }
   if (m == "min_radius") {
     // rpc-params: part, bodies, facing, away_from, within_deg
@@ -2644,7 +2672,7 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
     // an agent that wants the plain model back should not have to run a
     // comparison to get it.
     ui::ClearGeometryDelta(state);
-    return json{{"cleared", true}};
+    return remote::Answer(GeometryDeltaCleared{true});
   }
   if (m == "mass_properties") {
     // Volume, surface area, center of mass, and inertia (about the CoM) per
@@ -3760,20 +3788,18 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
     return out;
   }
   if (m == "frame") {
-    const auto v3 = [](const glm::dvec3& v) { return json{v.x, v.y, v.z}; };
     const auto frameJson = [&](const glm::dmat4& mtx, const char* space,
                                const std::string& source) {
-      json out{{"origin", v3(frame::Origin(mtx))},
-               {"x", v3(frame::XAxis(mtx))},
-               {"y", v3(frame::YAxis(mtx))},
-               {"z", v3(frame::ZAxis(mtx))},
-               {"space", space},
-               {"source", source}};
-      json m = json::array();
+      FrameAnswer out;
+      out.origin = Xyz(frame::Origin(mtx));
+      out.x = Xyz(frame::XAxis(mtx));
+      out.y = Xyz(frame::YAxis(mtx));
+      out.z = Xyz(frame::ZAxis(mtx));
+      out.space = space;
+      out.source = source;
       for (int c = 0; c < 4; c++)
         for (int r = 0; r < 4; r++)
-          m.push_back(mtx[c][r]);
-      out["matrix"] = std::move(m);
+          out.matrix[static_cast<size_t>(c * 4 + r)] = mtx[c][r];
       return out;
     };
     // The frame in a PART's own space: a named Frame, an element, or the
@@ -3897,16 +3923,17 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
           local = hand::MirroredFrame(local);
         source = inner + " on " + label + (mirrored ? " (mirrored)" : "");
       }
-      json out = frameJson(world * local, "world", source);
-      out["occurrence"] = label;
-      return out;
+      FrameAnswer out = frameJson(world * local, "world", source);
+      out.occurrence = label;
+      return remote::Answer(out);
     }
     const Document& part = p.contains("part")
                                ? *ResolvePartParam(state, p.at("part"))
                                : RequirePartDoc(doc, "frame");
     std::string source;
     const glm::dmat4 local = localFrame(part, source);
-    return frameJson(local, "part", source);
+    const FrameAnswer out = frameJson(local, "part", source);
+    return remote::Answer(out);
   }
   const auto snapshotRevision = PartRevision;
   if (m == "validate_snapshot") {
@@ -3921,7 +3948,7 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
     if (previous != revision)
       throw ContractError(m, "stale_snapshot", "/params/revision", revision,
                           previous);
-    return json{{"valid", true}, {"revision", revision}};
+    return remote::Answer(SnapshotValid{true, RevisionOf(revision)});
   }
   if (m == "geometry_snapshot") {
     // Main-thread dispatch makes revision capture and measurement atomic.
@@ -3944,11 +3971,14 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
                           {{"edges_to_scan", body.elementMap.edgeNames.size()}},
                           budget);
     const bool circular = p.value("circular", false);
-    const auto fields = p.value("fields", json::array({"center", "radius"}));
+    const auto fields = p.value("fields", kSnapshotFields);
     const auto wants = [&](const char* field) {
       return std::find(fields.begin(), fields.end(), field) != fields.end();
     };
-    json elements = json::array();
+    GeometrySnapshot out;
+    out.revision = RevisionOf(revision);
+    out.body = bodyIndex;
+    out.space = "part";
     for (const auto& [index, name] : body.elementMap.edgeNames) {
       const auto edge = Measure::DescribeEdgeAt(body, index);
       if (!edge)
@@ -3957,29 +3987,26 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
       if (circular && edge->kind != "circle" && edge->kind != "arc")
         continue;
       const ElementRef ref{body.createdBy, name};
-      json entry{{"index", index},
-                 {"kind", edge->kind},
-                 {"ref", {{"feature_id", body.createdBy}, {"element", name}}}};
+      SnapshotElement entry;
+      entry.index = index;
+      entry.kind = edge->kind;
+      entry.ref = SnapshotElementRef{body.createdBy, name};
       if (wants("radius") && edge->hasRadius)
-        entry["radius"] = edge->radius;
+        entry.radius = edge->radius;
       if (wants("length_mm"))
-        entry["length_mm"] = edge->length;
+        entry.length_mm = edge->length;
       if (wants("midpoint"))
-        entry["midpoint"] = {edge->midpoint.x, edge->midpoint.y,
-                             edge->midpoint.z};
+        entry.midpoint = Xyz(edge->midpoint);
       if (wants("center")) {
         const auto center = Measure::CentreOf(bodies, ref);
         if (!center)
           throw ContractError(m, "unresolved_element", "/params/body",
                               "edge center", name);
-        entry["center"] = {center->x, center->y, center->z};
+        entry.center = Xyz(*center);
       }
-      elements.push_back(std::move(entry));
+      out.elements.push_back(std::move(entry));
     }
-    return json{{"revision", revision},
-                {"body", bodyIndex},
-                {"space", "part"},
-                {"elements", std::move(elements)}};
+    return remote::Answer(out);
   }
   if (m == "curve_points") {
     const Document& src = SubjectPart(state, doc, p);

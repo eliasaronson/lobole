@@ -5,6 +5,7 @@
 
 #include "remote/RpcResult.h"
 #include "remote/results/CommonResults.h"
+#include "remote/results/DispatchResults.h"
 #include "remote/results/PrintResults.h"
 
 // What the measurement RPCs answer (src/remote/RemoteMeasure.cpp and
@@ -609,5 +610,148 @@ struct GrownFaces {
   remote::Nullable<std::array<double, 3>> host_normal;
 };
 LOBOLE_RESULT(GrownFaces, faces, added, host_normal)
+
+// --- sections: the viewport's cuts and `section` ----------------------------
+
+// set_section: the cut made and which half it keeps; nothing when it
+// cleared them.
+struct SectionSet {
+  std::optional<uint64_t> id;
+  std::optional<double> offset;
+  std::optional<bool> reverse;
+  std::optional<std::string> keeps;
+};
+LOBOLE_RESULT(SectionSet, id, offset, reverse, keeps)
+
+// add_section, update_section: the cut as it now stands, and its plane
+// (n . x = d).
+struct SectionPlaced {
+  uint64_t id;
+  double offset;
+  double tilt_u;
+  double tilt_v;
+  bool reverse;
+  bool visible;
+  std::array<double, 3> normal;
+  double d;
+};
+LOBOLE_RESULT(SectionPlaced, id, offset, tilt_u, tilt_v, reverse, visible,
+              normal, d)
+
+struct SectionAlong {
+  std::array<double, 3> direction;
+  double extent_mm;
+  double across_mm;
+};
+LOBOLE_RESULT(SectionAlong, direction, extent_mm, across_mm)
+
+// The smallest rectangle round the cut, in the plane's axes.
+struct SectionExtentsRow {
+  double length_mm;
+  double width_mm;
+  double angle_deg;
+  std::array<double, 3> long_axis;
+  std::array<double, 3> center_mm;
+  std::array<double, 3> u_axis;
+  std::array<double, 3> v_axis;
+  double chord_mm;
+  std::optional<SectionAlong> along;
+};
+LOBOLE_RESULT(SectionExtentsRow, length_mm, width_mm, angle_deg, long_axis,
+              center_mm, u_axis, v_axis, chord_mm, along)
+
+struct SectionSegmentRow {
+  std::string kind;
+  std::array<double, 3> from;
+  std::array<double, 3> to;
+  std::optional<std::array<double, 3>> center;
+  std::optional<double> radius;
+};
+LOBOLE_RESULT(SectionSegmentRow, kind, from, to, center, radius)
+
+struct SectionLoopRow {
+  bool outer;
+  std::vector<SectionSegmentRow> segments;
+};
+LOBOLE_RESULT(SectionLoopRow, outer, segments)
+
+struct SectionRegionRow {
+  double area_mm2;
+  std::array<double, 3> centroid;
+  std::optional<std::vector<SectionLoopRow>> loops;
+};
+LOBOLE_RESULT(SectionRegionRow, area_mm2, centroid, loops)
+
+// section: the cut's area, its extents (null when it cuts nothing), what it
+// rings, and its islands when asked.
+struct SectionAnswer {
+  double area_mm2;
+  std::optional<std::vector<std::string>> open_meshes;
+  std::optional<std::string> open_meshes_note;
+  std::optional<double> offset;
+  remote::Nullable<SectionExtentsRow> extents;
+  std::optional<double> enclosed_area_mm2;
+  std::optional<std::string> enclosed_note;
+  std::optional<std::vector<SectionRegionRow>> regions;
+  std::optional<size_t> region_count;
+};
+LOBOLE_RESULT(SectionAnswer, area_mm2, open_meshes, open_meshes_note, offset,
+              extents, enclosed_area_mm2, enclosed_note, regions, region_count)
+
+// --- frames and snapshots ----------------------------------------------------
+
+// frame: a frame's origin and axes, and its matrix (column-major).
+struct FrameAnswer {
+  std::array<double, 3> origin;
+  std::array<double, 3> x;
+  std::array<double, 3> y;
+  std::array<double, 3> z;
+  std::string space;
+  std::string source;
+  std::array<double, 16> matrix;
+  std::optional<std::string> occurrence;
+};
+LOBOLE_RESULT(FrameAnswer, origin, x, y, z, space, source, matrix, occurrence)
+
+// clear_geometry_delta.
+struct GeometryDeltaCleared {
+  bool cleared;
+};
+LOBOLE_RESULT(GeometryDeltaCleared, cleared)
+
+// validate_snapshot: the revision still stands.
+struct SnapshotValid {
+  bool valid;
+  StateRevision revision;
+};
+LOBOLE_RESULT(SnapshotValid, valid, revision)
+
+struct SnapshotElementRef {
+  uint64_t feature_id;
+  std::string element;
+};
+LOBOLE_RESULT(SnapshotElementRef, feature_id, element)
+
+// An edge of the body, measured as asked.
+struct SnapshotElement {
+  int index;
+  std::string kind;
+  SnapshotElementRef ref;
+  std::optional<double> radius;
+  std::optional<double> length_mm;
+  std::optional<std::array<double, 3>> midpoint;
+  std::optional<std::array<double, 3>> center;
+};
+LOBOLE_RESULT(SnapshotElement, index, kind, ref, radius, length_mm, midpoint,
+              center)
+
+// geometry_snapshot: one body's edges, at a revision.
+struct GeometrySnapshot {
+  StateRevision revision;
+  size_t body;
+  std::string space;
+  std::vector<SnapshotElement> elements;
+};
+LOBOLE_RESULT(GeometrySnapshot, revision, body, space, elements)
 
 } // namespace remote
