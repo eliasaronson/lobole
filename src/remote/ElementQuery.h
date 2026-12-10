@@ -7,13 +7,16 @@
 // list_elements' maker filter and query_geometry's matcher, in one place so
 // the two cannot disagree.
 
+#include "core/ElementMap.h"
 #include "core/ElementOrigin.h"
 #include "remote/RpcParams.h"
 
 #include <glm/glm.hpp>
 
+#include <array>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <set>
 #include <string>
@@ -56,7 +59,18 @@ struct ElementFilter {
 ElementFilter ParseElementFilter(ui::AppState& state, Document* listed,
                                  const RpcParams& p);
 
-// query_geometry's geometric predicates.
+struct GeometryQuery;
+
+// One side of an edge query's `between`: faces by name, or a face query.
+struct BetweenSide {
+  std::vector<std::string> names;
+  std::shared_ptr<GeometryQuery> query;
+  std::optional<size_t> expectedCount; // the side query's, when it gave one
+};
+
+// The element query (docs/inspect/README.md#query-geometry): what made the
+// element (`maker`), what it is, where it is, and for an edge, the faces it
+// joins.
 struct GeometryQuery {
   bool faces = true;
   std::string geometryType;
@@ -65,9 +79,14 @@ struct GeometryQuery {
   std::optional<glm::dvec3> normal, axis, nearPoint, onPoint;
   double maxDistance = 1e30;
   std::optional<double> radius, minArea, maxArea, minLength, maxLength;
+  ElementFilter maker;   // an element without a stable name fails it
+  bool circular = false; // an edge that is a circle or an arc
+  std::optional<std::array<BetweenSide, 2>> between;
 };
 
-GeometryQuery ParseGeometryQuery(const RpcParams& p, bool faces);
+// `listed` as for ParseElementFilter: where made_by and via name features.
+GeometryQuery ParseGeometryQuery(ui::AppState& state, Document* listed,
+                                 const RpcParams& p, bool faces);
 
 // One element a query matched, described.
 struct ElementMatch {
@@ -85,5 +104,29 @@ struct ElementMatch {
 size_t RunGeometryQuery(const std::vector<Body>& bodies, const GeometryQuery& q,
                         int onlyBody,
                         const std::function<void(const ElementMatch&)>& visit);
+
+// The keys a query object may carry where it stands for an element list
+// (an element field of a feature, a side of `between`): the accepted set a
+// refusal names.
+extern const char* const kElementQueryKeys[];
+
+// The element field of a feature type that takes a query in place of its
+// list -- Fillet/Chamfer `edges`, Shell `open_faces`, Draft `faces` -- or
+// nullptr; `faces` says which kind of element it lists.
+const char* ElementQueryField(const std::string& type, bool* faces = nullptr);
+
+// True when `spec` is such a feature with a query object in that field.
+bool HoldsElementQuery(const nlohmann::json& spec);
+
+// The query in `spec`'s element field resolved against `bodies` (the
+// feature's input) to the stable names it matches, all on one body; the
+// field is replaced by [{feature_id, element}]. Refused when the query
+// carries a key it does not accept, lacks expected_count, matches another
+// count than that (naming what it found), matches on more than one body, or
+// matches an element with no stable name. `doc` is where made_by and via
+// name features.
+std::vector<ElementRef> ResolveElementQuery(ui::AppState& state, Document& doc,
+                                            const std::vector<Body>& bodies,
+                                            nlohmann::json& spec);
 
 } // namespace remote

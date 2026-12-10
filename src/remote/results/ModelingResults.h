@@ -420,6 +420,21 @@ struct ImportRecognitionRow {
 };
 LOBOLE_RESULT(ImportRecognitionRow, representation, min_sides, bodies)
 
+// add_feature, modify_feature: what a query in an element field chose
+// (docs/modeling/README.md#selecting-by-query) -- the names stored.
+struct ResolvedElement {
+  uint64_t feature_id;
+  std::string element;
+};
+LOBOLE_RESULT(ResolvedElement, feature_id, element)
+
+struct ElementsResolved {
+  std::string field;
+  size_t count;
+  std::vector<ResolvedElement> elements;
+};
+LOBOLE_RESULT(ElementsResolved, field, count, elements)
+
 // add_feature: where the feature landed, and what it says about itself --
 // a primitive's or a template's features, a sketch's entity ids, an
 // import's placement and recognition, a thread's print, a report.
@@ -438,18 +453,22 @@ struct FeatureAdded : GuardedPartEdit {
   std::optional<remote::FreeObject> report;
   std::optional<PrintedThreadRow> print;
   std::optional<FitReduced> reduced;
+  std::optional<ElementsResolved> resolved;
 };
 LOBOLE_RESULT_EXTENDS(FeatureAdded, GuardedPartEdit, index, id, ids, features,
                       followed, entity_ids, recentred_by, up_axis, placement,
-                      scale, recognition, report, print, reduced)
+                      scale, recognition, report, print, reduced, resolved)
 
-// modify_feature: a thread's print, a snap hook's report, a reduced size.
+// modify_feature: a thread's print, a snap hook's report, a reduced size,
+// what a query chose.
 struct FeatureModified : GuardedPartEdit {
   std::optional<PrintedThreadRow> print;
   std::optional<remote::FreeObject> report;
   std::optional<FitReduced> reduced;
+  std::optional<ElementsResolved> resolved;
 };
-LOBOLE_RESULT_EXTENDS(FeatureModified, GuardedPartEdit, print, report, reduced)
+LOBOLE_RESULT_EXTENDS(FeatureModified, GuardedPartEdit, print, report, reduced,
+                      resolved)
 
 // set_material: with no body named, how many features it set.
 struct MaterialSet : GuardedPartEdit {

@@ -2973,17 +2973,21 @@ static constexpr FeatureTypeInfo kFeatureTypes[] = {
      "base_plane?:'xy'|'xz'|'yz', offset?:number, offset_expr?:string, "
      "face?:object"},
     {"Refine", 47, "body_id (heals/simplifies the B-Rep)", "body_id:int>=0"},
-    {"Fillet", 17, "edges [{feature_id, element}], radius (+_expr)",
-     "edges:object[], radius?:number, radius_expr?:string"},
+    {"Fillet", 17,
+     "edges [{feature_id, element}] or ONE query {made_by, circular, ..., "
+     "expected_count} resolved to names when added, radius (+_expr)",
+     "edges:object[]|object, radius?:number, radius_expr?:string"},
     {"Chamfer", 17,
-     "edges [{feature_id, element}], radius (+_expr) = "
-     "setback distance",
-     "edges:object[], radius?:number, radius_expr?:string"},
+     "edges [{feature_id, element}] or ONE query {..., expected_count} "
+     "resolved to names when added, radius (+_expr) = setback distance",
+     "edges:object[]|object, radius?:number, radius_expr?:string"},
     {"Shell", 20,
-     "body_id (the body's created_by), open_faces [{feature_id, element}], "
+     "body_id (the body's created_by), open_faces [{feature_id, element}] "
+     "or ONE face query {made_by, role: end_cap, ..., expected_count} "
+     "resolved to names when added, "
      "thickness (+_expr) mm — the wall, grown inward",
      "body_id:int>=0, thickness?:number, thickness_expr?:string, "
-     "open_faces?:object[]"},
+     "open_faces?:object[]|object"},
     {"Loft", 20,
      "sketch_ids [id...] (section order; each section's outer loop -- one "
      "with an inner loop is refused), mode, path_id? (a spine the sections "
@@ -3129,9 +3133,10 @@ static constexpr FeatureTypeInfo kFeatureTypes[] = {
      "or trimmed along their own surfaces to meet it",
      "body_id:int>=0, face:object, target:object"},
     {"Draft", 22,
-     "faces [{feature_id, element}], angle_deg (+_expr), "
+     "faces [{feature_id, element}] or ONE face query {..., "
+     "expected_count} resolved to names when added, angle_deg (+_expr), "
      "neutral_plane, body_id?",
-     "faces:object[], angle_deg?:number, angle_expr?:string, "
+     "faces:object[]|object, angle_deg?:number, angle_expr?:string, "
      "neutral_plane?:string, body_id?:int>=0"},
     {"Cope", 119,
      "member_id (the member being cut); against: [ids whose SIDE it lands "
@@ -3462,6 +3467,19 @@ std::unique_ptr<Feature> FeatureFromJson(const json& j) {
     accepted.insert(accepted.end(), it->second.begin(), it->second.end());
     readctx::RefuseUnknownKeys(j, accepted, type);
   }
+  // An element field holding a query object: add_feature resolves one to
+  // the names it matches before the spec gets here
+  // (docs/modeling/README.md#selecting-by-query), so a file or a spec that
+  // still holds one has skipped that step.
+  const auto RefuseElementQuery = [](const json& fj, const std::string& t,
+                                     const char* field) {
+    if (fj.contains(field) && fj.at(field).is_object())
+      throw std::runtime_error(
+          t + "." + field +
+          " holds a query: a query is resolved by add_feature or "
+          "modify_feature; a stored feature names its elements "
+          "[{feature_id, element}]");
+  };
   // {feature_id, element}: a face, an edge, a fixed face.
   const auto refKeys = [](const json& rj, std::string_view what) {
     readctx::RefuseUnknownKeys(rj, {"feature_id", "element"}, what);
@@ -4654,6 +4672,7 @@ std::unique_ptr<Feature> FeatureFromJson(const json& j) {
   } else if (type == "Refine") { // v47
     out = std::make_unique<RefineFeature>(name, IdField(j, "body_id", true));
   } else if (type == "Fillet" || type == "Chamfer") { // v17
+    RefuseElementQuery(j, type, "edges");
     std::vector<ElementRef> refs;
     for (const auto& ej : j.value("edges", json::array())) {
       refKeys(ej, "edge");
@@ -4831,6 +4850,7 @@ std::unique_ptr<Feature> FeatureFromJson(const json& j) {
       nc->regions = j["regions"].get<std::vector<std::vector<uint32_t>>>();
     out = std::move(nc);
   } else if (type == "Shell") { // v20
+    RefuseElementQuery(j, type, "open_faces");
     std::vector<ElementRef> faces;
     for (const auto& ej : j.value("open_faces", json::array())) {
       refKeys(ej, "open face");
@@ -5453,6 +5473,7 @@ std::unique_ptr<Feature> FeatureFromJson(const json& j) {
     rp->fingerprints = std::move(prints);
     out = std::move(rp);
   } else if (type == "Draft") { // v22
+    RefuseElementQuery(j, type, "faces");
     std::vector<ElementRef> refs;
     for (const auto& ej : j.value("faces", json::array())) {
       refKeys(ej, "face");

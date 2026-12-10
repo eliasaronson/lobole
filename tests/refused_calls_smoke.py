@@ -950,6 +950,27 @@ def main():
                                "radius": 0.5}},
                   needle=f"reference it as {{feature_id: "
                          f"{plate['created_by']}}}", tab=part["name"])
+            # An element query whose count is not the one stated, one
+            # without a count, and one with a key it does not take: refused
+            # naming what matched / the accepted keys, nothing changed
+            # (docs/modeling/README.md#selecting-by-query).
+            check("a fillet query matching another count", "add_feature",
+                  {"feature": {"type": "Fillet", "name": "ByQuery",
+                               "radius": 0.5,
+                               "edges": {"body": 0, "geometry_type": "line",
+                                         "expected_count": 1}}},
+                  needle="and expected_count is 1", tab=part["name"])
+            check("a fillet query without a count", "add_feature",
+                  {"feature": {"type": "Fillet", "name": "ByQuery",
+                               "radius": 0.5,
+                               "edges": {"geometry_type": "line"}}},
+                  needle="needs expected_count", tab=part["name"])
+            check("a fillet query with an unknown key", "add_feature",
+                  {"feature": {"type": "Fillet", "name": "ByQuery",
+                               "radius": 0.5,
+                               "edges": {"made_bye": rounded,
+                                         "expected_count": 1}}},
+                  needle="takes no 'made_bye'", tab=part["name"])
             check("pattern of a fillet", "add_feature",
                   {"feature": {"type": "Pattern", "name": "Row",
                                "kind": "linear", "source_id": rounded,

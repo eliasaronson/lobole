@@ -4,6 +4,7 @@
 #include "core/features/ImportFeature.h"
 #include "remote/AnswerReadBack.h"
 #include "remote/ApiVersion.h"
+#include "remote/ElementQuery.h"
 #include "remote/InspectionContracts.h"
 #include "remote/RemoteCatalog.h"
 #include "remote/RemoteServer.h"
@@ -2087,10 +2088,14 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
                                        calls[i]["params"].contains("feature")
                                    ? &calls[i]["params"]["feature"]
                                    : nullptr;
+      // So does a feature whose element field is a query
+      // (remote/ElementQuery.h): it is resolved on the bodies when added.
       const bool readsGeometryNow =
-          sub == "add_feature" && subFeature != nullptr &&
-          subFeature->is_object() && subFeature->contains("on") &&
-          (*subFeature)["on"].is_object();
+          (sub == "add_feature" && subFeature != nullptr &&
+           subFeature->is_object() && subFeature->contains("on") &&
+           (*subFeature)["on"].is_object()) ||
+          ((sub == "add_feature" || sub == "modify_feature") &&
+           subFeature != nullptr && remote::HoldsElementQuery(*subFeature));
       if ((MethodFlags(sub) & remote::Deferrable) && state.document &&
           !readsGeometryNow) {
         if (bulkDoc != state.document.get()) {

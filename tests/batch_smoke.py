@@ -706,6 +706,54 @@ def main():
                "and a refused $ref leaves nothing behind")
         d.call("set_active_part", part=first_part)
 
+        # ---- A Fillet selecting its edges by query, in the batch -------
+        # The query reads the bodies when the Fillet is ADDED, so it flushes
+        # the pending regeneration first, as a query call does
+        # (docs/modeling/README.md#selecting-by-query).
+        def holed_plate(count):
+            return [
+                {"method": "add_feature", "params": {"feature": {
+                    "type": "Sketch", "name": "Holed", "plane": plane(),
+                    "entities": [{"type": "rect", "c1": [100, -15],
+                                  "c2": [140, 15]}] + [
+                        {"type": "circle", "center": [x, y], "radius": 2}
+                        for x in (108, 132) for y in (-8, 8)]}}},
+                {"method": "add_feature", "params": {"feature": {
+                    "type": "Extrude", "name": "HoledPlate",
+                    "sketch_id": {"$ref": 1}, "distance": 5,
+                    "mode": "new_body"}}},
+                {"method": "add_feature", "params": {"feature": {
+                    "type": "Fillet", "name": "Rims", "radius": 0.5,
+                    "edges": {"made_by": {"$ref": 2}, "circular": True,
+                              "expected_count": count}}}}]
+
+        r = d.call("batch", calls=holed_plate(8))
+        expect("failed" not in r and r["regen"]["ok"],
+               f"a sketch, an extrude and a Fillet by query build: {r}")
+        resolved = r["results"][2]["result"]["resolved"]
+        expect(resolved["count"] == 8 and len(resolved["elements"]) == 8,
+               f"the Fillet says the eight rims it chose: {resolved}")
+        # One: the flush the Fillet forced. Deferred behind the batch, its
+        # query would have found no plate and been refused; the Fillet,
+        # not deferrable once it reads geometry, builds at once.
+        expect(r["regenerations"] == 1,
+               f"the query flushed the extrude before it: "
+               f"{r['regenerations']}")
+        stored = next(f for f in d.call("get_state")["features"]
+                      if f["name"] == "Rims")
+        expect(isinstance(stored["edges"], list) and len(stored["edges"]) == 8,
+               f"the stored Fillet names eight edges: {stored['edges']}")
+        d.call("undo")
+        expect(len(d.call("get_state")["features"]) == len(before),
+               "and it undoes as one step")
+        # A count the query does not meet fails its call: the batch rolls
+        # back, the sketch and the extrude with it.
+        err = refused(d, "batch", ["expected_count is 4", "rolled back"],
+                      calls=holed_plate(4))
+        print(f"  a query's count missed in a batch: {err[:120]}...")
+        expect(len(d.call("get_state")["features"]) == len(before),
+               "nothing of that batch is left")
+
         # ---- A query inside a batch sees CURRENT geometry ---------------
         # The deferral is not allowed to answer from stale bodies: a
         # non-deferrable call flushes the pending regeneration first.

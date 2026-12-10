@@ -58,6 +58,19 @@ typed `contract`: every field, its type and its enum values."""
 # One row per feature type, or per family of types sharing a format, in
 # the order FEATURE_FORMATS gives them: help('feature/<Type>') answers
 # the row holding the type (docs/scripting/mcp.md#format-documentation).
+
+# The query an element field takes in place of its list (Fillet/Chamfer
+# edges, Shell open_faces, Draft faces): docs/modeling/README.md#selecting-by-query.
+ELEMENT_QUERY = """  An element field takes ONE query object in place of its list,
+  resolved when the feature is added to the names it matches (stored;
+  the answer's `resolved` lists them): query_geometry's keys -- body,
+  made_by, role, entity, via, geometry_type, circular (circle or arc),
+  radius + radius_tol, normal / axis + angle_tol_deg, min_/max_length,
+  min_/max_area, between: [a, b] (edges joining a face of a to one of b,
+  each a face name, a list or a face query) -- and expected_count,
+  REQUIRED: another count is refused naming what matched. Try a query
+  with query_geometry first."""
+
 FEATURE_ROWS: list[tuple[tuple[str, ...], str]] = [
     (("Box", "Cylinder", "Sphere"), f"""- Box / Cylinder / Sphere — a primitive is for a solid a sketch would make
   identically (a plain spacer, a pin, a plate), never a stand-in for a part
@@ -247,15 +260,21 @@ FEATURE_ROWS: list[tuple[tuple[str, ...], str]] = [
             hints it was fitted with"""),
     (("Fillet", "Chamfer"), f"""- Fillet / Chamfer (3D, on B-Rep edges): {{"type": "Fillet"|"Chamfer",
   "name": str, "radius": num, "radius_expr"?: str,
-  "edges": [{{"feature_id": <the body's created_by feature id>,
-  "element": <stable edge name>}}, ...]}} — all edges must belong to one
-  body. Discover edge names + created_by with the list_elements tool."""),
+  "edges": {{"made_by": <feature id or name>, "circular": true,
+  "expected_count": 8}}}} -- a query, or the list it resolves to:
+  [{{"feature_id": <the body's created_by feature id>, "element": <stable
+  edge name>}}, ...] — all edges on one body. The top rim of a slab:
+  "edges": {{"between": [<top face name>, {{"made_by": <slab id>, "role":
+  "side"}}], "expected_count": 4}}.
+{ELEMENT_QUERY}"""),
     (("Draft",), f"""- Draft (taper faces by an angle for mould release): {{"type": "Draft",
   "name": str, "body_id": <the body's created_by feature id>,
   "angle_deg": num, "angle_expr"?: str, "neutral_plane": "xy"|"xz"|"yz"
   (the pull direction is this plane's normal), "faces": [{{"feature_id":
-  <same body>, "element": <side-face name from list_elements>}}, ...]}} —
-  faces perpendicular to the pull can't be tapered (pick side faces)."""),
+  <same body>, "element": <side-face name from list_elements>}}, ...]}}
+  or one face query, {{"made_by": <id>, "role": "side", "expected_count":
+  4}}, keys as help('feature/Fillet') — faces perpendicular to the pull
+  can't be tapered (pick side faces)."""),
     (("Hole",), f"""- Hole (drill holes at a sketch's Point entities and at its circles' centres
   — so external geometry of another body's hole edge places a hole with no
   coordinate copied — cut into the bodies below along the sketch plane's
@@ -409,8 +428,10 @@ FEATURE_ROWS: list[tuple[tuple[str, ...], str]] = [
     (("Shell",), f"""- Shell (hollow a body into a wall): {{"type": "Shell", "name": str,
   "body_id": <the body's created_by feature id>, "thickness": num,
   "thickness_expr"?: str, "open_faces": [{{"feature_id": <same body>,
-  "element": <stable face name from list_elements>}}, ...]}} — at least one
-  open face is required (the faces removed to hollow through)."""),
+  "element": <stable face name from list_elements>}}, ...]}} or one face
+  query, {{"made_by": <id>, "role": "end_cap", "expected_count": 1}}
+  (keys as help('feature/Fillet')) — at least one open face is required
+  (the faces removed to hollow through)."""),
     (("DeleteFace", "OffsetFace", "MoveFace", "ReplaceFace"), f"""- Direct edit — change a body's faces where they are, the way an imported
   part (no history) is changed. Each takes faces on ONE body:
   {{"feature_id": <the body's created_by>, "element": <face name from
@@ -674,7 +695,8 @@ FEATURE_INDEX = """Feature types, by family:
   Box / Cylinder / Sphere (a primitive placed on a face or a plane).
 - Reference: DatumPlane, DatumAxis, Frame (a named frame mates anchor
   to), Curve3D (a 3D path), HolePattern (a joint's hole layout).
-- On a body: Fillet / Chamfer (edges), Draft, Shell, Hole (at a sketch's
+- On a body: Fillet / Chamfer (edges: names, or ONE query with
+  expected_count), Draft, Shell (faces, the same), Hole (at a sketch's
   points), Thread, Pattern (mirror, linear, circular copies), Split,
   Refine.
 - Direct edits of faces (an imported body too): DeleteFace, OffsetFace,
@@ -815,11 +837,15 @@ The loop that works — follow it every time:
    A product is a tree of sub-assemblies named for its systems, not a flat
    list of parts. The full pre-delivery list: help('review-checklist') (one
    RPC per box, plus a symptom->cause->fix table for the classic traps).
-5. For 3D fillets/chamfers: list_elements to get stable edge names, then
-   add_feature with type Fillet/Chamfer referencing them
-   (help('feature/Fillet') has the format). To FIND geometry
-   (or assert it): query_geometry takes declarative predicates —
-   geometry_type/normal/axis/radius±tol/area/near_point — and an
+5. For 3D fillets/chamfers, select the edges IN the feature: {"type":
+   "Fillet", "radius": 1, "edges": {"made_by": 7, "circular": true,
+   "expected_count": 8}} -- resolved to stable names when added (the
+   answer's `resolved`), refused naming what matched when the count is
+   off; Shell's open_faces and Draft's faces take a face query the same
+   way (help('feature/Fillet') has the keys). The list form, names from
+   list_elements, still works. To FIND geometry (or assert it):
+   query_geometry takes the same object -- geometry_type/normal/axis/
+   radius±tol/area/near_point, made_by/role, circular, between -- and an
    expected_count that turns the query into a one-call assertion
    ("exactly 4 Ø6 bores with axis Z" -> ok true/false).
 6. Iterate. A wrong step is one undo away — prefer undo over compensating

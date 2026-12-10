@@ -399,6 +399,23 @@ def check_faces_by_maker(app):
     expect(len(rim) == 4 and all(abs(e.midpoint.z - 20.0) < 1e-6
                                  for e in rim),
            f"the top's four outer edges: {[e.name for e in rim]}")
+    # The SDK selects on the client, query_geometry in the app -- the
+    # object a Fillet's edges take in place of a list: one query, one set
+    # (docs/modeling/README.md#selecting-by-query).
+    q = app.call("query_geometry", part=part.id, element_type="edge",
+                 between=[plate.feature.end_cap().name,
+                          [w.name for w in plate.feature.walls()]],
+                 expected_count=4)
+    expect(q["ok"] and {m["element"] for m in q["matches"]}
+           == {e.name for e in rim},
+           f"between: the SDK's rim is query_geometry's: {q['matches']}")
+    rims = part.body().edges(made_by=h, circular=True)
+    q = app.call("query_geometry", part=part.id, element_type="edge",
+                 made_by=h.id, circular=True, expected_count=len(rims))
+    expect(rims and q["ok"] and {m["element"] for m in q["matches"]}
+           == {e.name for e in rims},
+           f"made_by + circular: the SDK's {[e.name for e in rims]} is "
+           f"query_geometry's {q['matches']}")
     part.chamfer(rim, 1.0, name="Top edge")
     part.check()
 

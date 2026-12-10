@@ -4,6 +4,7 @@
 #include "remote/RemoteModeling.h"
 
 #include "core/features/ImportFeature.h"
+#include "remote/ElementQuery.h"
 #include "remote/ExprArgs.h"
 #include "ui/SelectionPipeline.h"
 
@@ -752,6 +753,45 @@ void RefuseOnInput(const Document& doc, const Feature& f,
                              ". The document is unchanged");
 }
 
+// An element field given as ONE query (remote/ElementQuery.h) in place of
+// its list -- a Fillet's `edges`, a Shell's `open_faces`, a Draft's `faces`
+// -- replaced by the names it matches on the feature's input, before the
+// spec is parsed: the stored feature holds names, and so do get_state and
+// the file (docs/modeling/README.md#selecting-by-query). `replacing` is
+// the index modify_feature replaces, whose input is the bodies before it.
+std::optional<ElementsResolved>
+ResolveQueryField(ui::AppState& state, Document& doc, json& spec,
+                  std::optional<size_t> replacing) {
+  if (!HoldsElementQuery(spec))
+    return std::nullopt;
+  const std::string type = spec.at("type").get<std::string>();
+  if (doc.HasUnbuilt())
+    throw std::runtime_error(
+        type + ": a query reads the bodies, and a feature is still building "
+               "off the frame -- call again when its job has landed. The "
+               "document is unchanged");
+  static const std::vector<Body> kNone;
+  const std::vector<Body>* input = nullptr;
+  if (!replacing)
+    input = &doc.GetBodies();
+  else if (*replacing == 0)
+    input = &kNone;
+  else
+    input = doc.CachedBodiesAfter(*replacing - 1);
+  if (input == nullptr)
+    throw std::runtime_error(
+        type + ": a query reads the bodies before the feature, and they are "
+               "not built (the feature lies past the rollback bar, or after "
+               "one that failed) -- name the elements instead. The document "
+               "is unchanged");
+  ElementsResolved out;
+  out.field = ElementQueryField(type);
+  for (const ElementRef& r : ResolveElementQuery(state, doc, *input, spec))
+    out.elements.push_back({r.featureId, r.name});
+  out.count = out.elements.size();
+  return out;
+}
+
 // V2 strict inputs: the feature dialect used to IGNORE unknown fields — a
 // Box with mode:"add" was accepted and the mode silently dropped (the dock
 // dogfooding round's silent-failure class). Rather than maintain a per-type
@@ -999,7 +1039,15 @@ static constexpr MethodDoc ModelingMethods[] = {
      "created_by; a blend whose edges start no blend; a Draft face square "
      "to the pull; a Shell wall that breaks through an open face; a Pattern "
      "or Mirror of a feature that made no body "
-     "(docs/modeling/README.md#refused-on-the-bodies). An element named "
+     "(docs/modeling/README.md#refused-on-the-bodies). A Fillet's or "
+     "Chamfer's `edges`, a Shell's `open_faces` and a Draft's `faces` take "
+     "ONE query object in place of the list -- {made_by, circular: true, "
+     "expected_count: 8}, query_geometry's keys, expected_count required -- "
+     "resolved on the bodies to the stable names it matches, which are what "
+     "is stored, and answered `resolved` {field, count, elements: "
+     "[{feature_id, element}]}; another count, a match with no stable name "
+     "or one on two bodies is refused naming what it found "
+     "(docs/modeling/README.md#selecting-by-query). An element named "
      "before a later feature modified it (a handle read before a fillet "
      "on its rim) is followed to the ONE element it became, `followed` "
      "[{feature_id, from, to}] saying so; one a later feature split, or "
@@ -1137,7 +1185,10 @@ static constexpr MethodDoc ModelingMethods[] = {
      "\"reduce\", stored at that size and answered `reduced`, as "
      "add_feature -- and so is a feature the "
      "bodies before it cannot take, as add_feature says "
-     "(docs/modeling/README.md#refused-on-the-bodies).",
+     "(docs/modeling/README.md#refused-on-the-bodies). An element query in "
+     "place of a Fillet's, Chamfer's, Shell's or Draft's list is resolved "
+     "on the bodies BEFORE the feature, as add_feature does, and answered "
+     "`resolved`.",
      "feature:object, feature_id?:int>=0, index?:int>=0, fit?:string, "
      "expect_revision?:revision",
      remote::NeedsPart | remote::Deferrable,
@@ -2517,6 +2568,8 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
             ")");
       fj["configuration"] = id;
     }
+    const std::optional<ElementsResolved> resolved =
+        ResolveQueryField(state, *doc, fj, std::nullopt);
     ImportRepresentationDefault(state, fj);
     ResolveHolePatternFrame(*doc, fj);
     ResolveDatumPointFrames(*doc, fj);
@@ -2628,6 +2681,7 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
         resp.print = PrintedThreadOf(*r);
     SetRegen(resp, doc, preDigest);
     resp.reduced = reduced;
+    resp.resolved = resolved;
     return remote::Answer(resp);
   }
   if (m == "update_derived") {
@@ -2871,6 +2925,8 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
         if (!spec.contains(key) && held.contains(key))
           spec[key] = held.at(key);
     }
+    const std::optional<ElementsResolved> resolved =
+        ResolveQueryField(state, *doc, spec, index);
     ResolveHolePatternFrame(*doc, spec);
     ResolveDatumPointFrames(*doc, spec);
     std::optional<FitReduced> reduced;
@@ -3014,6 +3070,7 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
     if (auto* h = dynamic_cast<const SnapHookFeature*>(doc->GetFeature(index)))
       resp.report = ReportOf(h->ReportJson());
     resp.reduced = reduced;
+    resp.resolved = resolved;
     return remote::Answer(resp);
   }
   if (m == "align_import") {

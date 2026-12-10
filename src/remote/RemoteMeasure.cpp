@@ -811,8 +811,18 @@ static constexpr MethodDoc MeasureMethods[] = {
      "centroid / midpoint within it), on_point [x,y,z] mm (+max_distance, "
      "default 1e-3 mm: the element ITSELF passes within it — a full circle "
      "by any point on it; not with near_point); "
+     "made_by (a feature id or name), role, entity and via filter by what "
+     "MADE the element, as list_elements does (an element with no stable "
+     "name passes none of them); circular true keeps an edge that is a "
+     "circle or an arc; between [a, b] keeps an edge joining a face of side "
+     "a to a face of side b, each side a face name, a list of them or a "
+     "face query (its own expected_count checked). "
      "expected_count makes the result carry ok true/false. Covers UNNAMED "
-     "elements too; matches carry stable names where they exist. Every "
+     "elements too; matches carry stable names where they exist. The same "
+     "object, without part, element_type, max_results and blend_measures, "
+     "is what a Fillet's or Chamfer's edges, a Shell's open_faces and a "
+     "Draft's faces take in place of their list "
+     "(docs/modeling/README.md#selecting-by-query). Every "
      "measure here is MILLIMETRES — radius, radius_tol, max_distance, "
      "min_length, max_length — with areas in mm2 (min_area, max_area) and "
      "angle_tol_deg in degrees, as its name says. blend_measures true gives "
@@ -823,10 +833,11 @@ static constexpr MethodDoc MeasureMethods[] = {
      "before its boundary, on a plane or a ruling), width_ends_at? (the "
      "edge index it ends at), concave_radius_mm? (its least radius of "
      "curvature toward a round)}.",
-     "angle_tol_deg, axis, blend_measures, body, element_type, "
-     "expected_count, geometry_type, max_area, max_distance, max_length, "
-     "max_results, min_area, min_length, near_point, normal, on_point, part, "
-     "radius, radius_tol"},
+     "angle_tol_deg, axis, between, blend_measures, body, circular, "
+     "element_type, entity, expected_count, geometry_type, made_by, "
+     "max_area, max_distance, max_length, max_results, min_area, "
+     "min_length, near_point, normal, on_point, part, radius, radius_tol, "
+     "role, via"},
     {"compare_geometry",
      "Boolean-diff similarity: {golden_path} (STEP/BREP reference) vs the "
      "active doc, or {a, b} bodies/occurrences. `metrics`: \"all\" (the "
@@ -1964,11 +1975,14 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
     // params: {part?, body?, element_type?: face|edge, geometry_type?,
     // normal? + angle_tol_deg?, axis? + angle_tol_deg?, radius? +
     // radius_tol?, min_area?/max_area?, min_length?/max_length?,
-    // near_point? | on_point? + max_distance?, expected_count?,
-    // max_results? (50)}
-    const auto& bodies =
-        p.contains("part") ? ResolvePartParam(state, p.at("part"))->GetBodies()
-                           : RequirePartDoc(doc, "query_geometry").GetBodies();
+    // near_point? | on_point? + max_distance?, made_by?, role?, entity?,
+    // via?, circular?, between? (edges), expected_count?, max_results? (50)}
+    // -- the object a Fillet's `edges` takes in place of its list
+    // (remote/ElementQuery.h), so a query is tried here before it is used.
+    Document* listed = p.contains("part")
+                           ? ResolvePartParam(state, p.at("part"))
+                           : &RequirePartDoc(doc, "query_geometry");
+    const auto& bodies = listed->GetBodies();
     const int only = p.value("body", -1);
     if (only >= static_cast<int>(bodies.size()))
       throw std::runtime_error(IndexError("body", p.value("body", -1),
@@ -1980,7 +1994,7 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
       throw std::runtime_error("element_type must be face or edge");
     const bool wantFaces = elementType == "face";
     const size_t maxResults = p.value("max_results", 50u);
-    const GeometryQuery query = ParseGeometryQuery(p, wantFaces);
+    const GeometryQuery query = ParseGeometryQuery(state, listed, p, wantFaces);
     json matches = json::array();
     const size_t count =
         RunGeometryQuery(bodies, query, only, [&](const ElementMatch& e) {

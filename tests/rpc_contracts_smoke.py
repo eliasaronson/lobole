@@ -331,6 +331,13 @@ def check_feature_contracts(raw):
     types = {t["type"]: t for t in raw.call("describe")["feature_types"]}
     expected = generate_rpc_contracts.feature_contracts()
     assert set(types) == set(expected), set(types) ^ set(expected)
+    # The four element fields that take a query in place of their list
+    # (docs/modeling/README.md#selecting-by-query).
+    for name, field in (("Fillet", "edges"), ("Chamfer", "edges"),
+                        ("Shell", "open_faces"), ("Draft", "faces")):
+        assert (f"{field}:object[]|object" in types[name]["contract"]
+                or f"{field}?:object[]|object" in types[name]["contract"]), (
+            name, types[name]["contract"])
     before = len(raw.call("get_state")["features"])
     faults = 0
     for name, row in types.items():
