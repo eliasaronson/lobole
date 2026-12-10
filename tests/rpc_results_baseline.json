@@ -1,5 +1,5 @@
 {
- "string_rows": 172,
+ "string_rows": 171,
  "struct_rows": [
   "accept_candidates",
   "add_assembly",
@@ -212,6 +212,7 @@
   "undo",
   "unlink_template",
   "update_template_instances",
+  "validation_revision",
   "verify_assertions",
   "view",
   "viewport_click",

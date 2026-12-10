@@ -121,7 +121,7 @@ static constexpr MethodDoc ProjectMethods[] = {
      "Session revision of all model tabs, plus unresolved occurrence "
      "references. "
      "Use before/after staged validation; any mismatch makes the report stale.",
-     ""},
+     "", remote::NoFlags, remote::Returns<remote::ValidationRevision>()},
     {"input_hashes",
      "The input hash of each document, FEM study, motion study and project "
      "variable named -- {documents?: [id], studies?: [{document, study}], "
@@ -870,6 +870,25 @@ UnsavedSlotRow UnsavedSlotOf(const Autosaver::UnsavedSlot& slot) {
   return out;
 }
 
+// validation_revision's hash of what an assembly's solve reads: its
+// occurrences, active configuration, configurations, mates, relations and
+// motion studies, as the file writes them.
+std::string AssemblyRecipeHash(const AssemblyDocument& assembly) {
+  json recipe = json::array();
+  for (const auto& occurrence : assembly.GetOccurrences())
+    recipe.push_back(DocumentIO::OccurrenceToJson(occurrence));
+  recipe.push_back({{"active_configuration", assembly.ActiveConfiguration()}});
+  for (const auto& config : assembly.GetConfigurations())
+    recipe.push_back(DocumentIO::ConfigurationToJson(config));
+  for (const auto& mate : assembly.GetMates())
+    recipe.push_back(DocumentIO::MateToJson(mate));
+  for (const auto& relation : assembly.GetRelations())
+    recipe.push_back(DocumentIO::RelationToJson(relation));
+  for (const auto& study : assembly.GetMotionStudies())
+    recipe.push_back(DocumentIO::MotionStudyToJson(study));
+  return catalog::Sha256(recipe.dump());
+}
+
 // The `before` of a call that replaced the document: nothing.
 const json& NothingBefore() {
   static const json none = json::array();
@@ -1116,38 +1135,26 @@ std::optional<json> HandleProjectRpc(ui::AppState& state, const std::string& m,
   }
   if (m == "validation_revision") {
     ui::EnsureParts(state);
-    json rows = json::array(), missing = json::array();
+    ValidationRevision out;
     for (const auto& slot : state.parts) {
       if (const auto* part = ui::PartDocById(state, slot.id)) {
-        rows.push_back({{"id", slot.id},
-                        {"instance", part->InstanceId()},
-                        {"version", part->Version()}});
+        ValidationRevisionRow& row = out.revision.emplace_back();
+        row.id = slot.id;
+        row.instance = part->InstanceId();
+        row.version = part->Version();
       } else if (const auto* assembly = ui::AssemblyDocById(state, slot.id)) {
-        json recipe = json::array();
-        for (const auto& occurrence : assembly->GetOccurrences()) {
-          recipe.push_back(DocumentIO::OccurrenceToJson(occurrence));
+        for (const auto& occurrence : assembly->GetOccurrences())
           // the live part: whether it exists at all
           if (!ui::PartDocById(state, occurrence.partId) &&
               !ui::AssemblyDocById(state, occurrence.partId))
-            missing.push_back(
-                {{"assembly", slot.id}, {"occurrence", occurrence.id}});
-        }
-        recipe.push_back(
-            {{"active_configuration", assembly->ActiveConfiguration()}});
-        for (const auto& config : assembly->GetConfigurations())
-          recipe.push_back(DocumentIO::ConfigurationToJson(config));
-        for (const auto& mate : assembly->GetMates())
-          recipe.push_back(DocumentIO::MateToJson(mate));
-        for (const auto& relation : assembly->GetRelations())
-          recipe.push_back(DocumentIO::RelationToJson(relation));
-        for (const auto& study : assembly->GetMotionStudies())
-          recipe.push_back(DocumentIO::MotionStudyToJson(study));
-        rows.push_back({{"id", slot.id},
-                        {"instance", reinterpret_cast<uintptr_t>(assembly)},
-                        {"recipe", catalog::Sha256(recipe.dump())}});
+            out.missing_references.push_back({slot.id, occurrence.id});
+        ValidationRevisionRow& row = out.revision.emplace_back();
+        row.id = slot.id;
+        row.instance = reinterpret_cast<uintptr_t>(assembly);
+        row.recipe = AssemblyRecipeHash(*assembly);
       }
     }
-    return json{{"revision", rows}, {"missing_references", missing}};
+    return remote::Answer(out);
   }
   if (m == "component_status") {
     if (p.contains("part_id")) {

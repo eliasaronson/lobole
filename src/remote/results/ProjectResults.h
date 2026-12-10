@@ -472,4 +472,29 @@ struct FolderDissolved {
 };
 LOBOLE_RESULT(FolderDissolved, folder, moved_to_top_level, folders)
 
+// --- validation_revision ----------------------------------------------------
+
+// A document's revision: a part's instance and version, an assembly's
+// instance and the hash of everything its solve reads.
+struct ValidationRevisionRow {
+  uint64_t id;
+  uint64_t instance;
+  std::optional<uint64_t> version;
+  std::optional<std::string> recipe;
+};
+LOBOLE_RESULT(ValidationRevisionRow, id, instance, version, recipe)
+
+// An occurrence whose part is in no tab.
+struct MissingReference {
+  uint64_t assembly;
+  uint64_t occurrence;
+};
+LOBOLE_RESULT(MissingReference, assembly, occurrence)
+
+struct ValidationRevision {
+  std::vector<ValidationRevisionRow> revision;
+  std::vector<MissingReference> missing_references;
+};
+LOBOLE_RESULT(ValidationRevision, revision, missing_references)
+
 } // namespace remote
