@@ -873,6 +873,8 @@ IMPORTING a file: rpc('import_step', {path}) is the importer for every 3D
 format, STL, OBJ, PLY and glTF meshes included, despite its name (an STL's
 planes, cylinders, cones and spheres come back as true faces unless
 representation is "facets"); a DXF or SVG goes into a sketch with rpc('import_sketch').
+An organic body (a grip, a handle, a figure) is a mesh modeller's work:
+help('organic-shapes') says how to bring one in and cut its interfaces here.
 
 "This", "here", "the selected": read get_state's `selection` (and
 `selection_items`) BEFORE acting — that is what the user means. When it is
@@ -1186,7 +1188,8 @@ INSTRUCTIONS = ("Tools for driving a running Loböle CAD instance. Before "
     "n-th call's id. Every 3D file (STEP, IGES, STL, OBJ, PLY, glTF, BREP) "
     "comes in with rpc('import_step', {'path': ...}), a DXF or SVG into a "
     "sketch with rpc('import_sketch'); a REAL object as a mesh at true size "
-    "from phone photos: help('docs/interchange/photos.md'). help() serves "
+    "from phone photos: help('docs/interchange/photos.md'); an organic "
+    "shape from a mesh modeller: help('organic-shapes'). help() serves "
     "every documentation page a text here cites, #section and all, and "
     "help('examples') lists complete builds with their stated results. "
     "Numbers in answers are rounded to 6 significant figures (at least 4 "
@@ -3325,7 +3328,8 @@ def instances() -> dict:
 
 # Short names for the documents the prompt sends an agent to.
 DOC_TOPICS = {"review-checklist": "docs/inspect/review-checklist.md",
-              "design-guide": "docs/modeling/design-realism.md"}
+              "design-guide": "docs/modeling/design-realism.md",
+              "organic-shapes": "docs/interchange/sculta.md"}
 
 # help('modeling-workflow') answers WORKFLOW, the text the prompt of that
 # name serves: most clients let only the USER invoke a prompt (Claude
@@ -3335,7 +3339,8 @@ WORKFLOW_TOPIC = "modeling-workflow"
 # The served documents written for an agent to follow, rather than as
 # reference: held to the method tables with every other agent-facing text.
 AGENT_DOCS = ("docs/inspect/review-checklist.md",
-              "docs/modeling/design-realism.md")
+              "docs/modeling/design-realism.md",
+              "docs/interchange/sculta.md")
 
 
 def _docs_root():

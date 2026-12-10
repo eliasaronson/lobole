@@ -692,6 +692,15 @@ add_test(NAME import_store_smoke
                  $<TARGET_FILE:designer>)
 set_tests_properties(import_store_smoke PROPERTIES TIMEOUT 300)
 
+# Files a mesh modeller wrote (tests/fixtures/import/sculta/, made by
+# Sculta) import as docs/interchange/sculta.md says: the STEP exact and
+# where its script put it, the glTF the same box, the organic STL a mesh
+# body; and help('organic-shapes') serves the page.
+add_test(NAME sculta_import_smoke
+         COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/sculta_import_smoke.py
+                 $<TARGET_FILE:designer>)
+set_tests_properties(sculta_import_smoke PROPERTIES TIMEOUT 120)
+
 # A heavy feature builds off the frame: the call waits for it and answers
 # with the part as built, a cancel of an edit rolls it back, a cancelled
 # rebuild is reported not built and build_feature builds it

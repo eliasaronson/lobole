@@ -274,7 +274,9 @@ is sent to [designing a real thing](../modeling/design-realism.md)
 (`help('design-guide')`): real shapes, hollow fluid parts with hoses on
 their fittings, nothing floating (`check_attachment`), systems as
 sub-assemblies, honest mass, every load direction, and a critical look at
-renders.
+renders. An organic body is sent to
+[a mesh modeller beside the app](../interchange/sculta.md)
+(`help('organic-shapes')`); the instructions say so too.
 Changing it changes what the benchmark measures.
 
 What it tells an agent it can rely on is held by a test. A claim with no
@@ -296,6 +298,7 @@ test is taken out of the prompt rather than left in untested.
 | `help('review-checklist')` serves the checklist | `mcp_smoke`, `packaging_smoke` |
 | `help('modeling-workflow')` serves `WORKFLOW`, and the instructions send the agent there | `mcp_smoke`, `mcp_formats_gate` |
 | `help('design-guide')` serves the design guide | `mcp_smoke`, `mcp_formats_gate` |
+| an organic body comes from a mesh modeller, `help('organic-shapes')` says how | `sculta_import_smoke`, `mcp_formats_gate` |
 | `check_attachment` lists every part nothing holds to the ground | `attachment_smoke` |
 | every name it uses is an announced tool or a registered RPC | `mcp_formats_gate`, `mcp_smoke` |
 
@@ -348,7 +351,8 @@ serves them: `help('docs/simulation/README.md#buckling')` returns that
 section (from its heading to the next of the same level), the path alone
 the whole page, `help('review-checklist')` the checklist and
 `help('design-guide')` [designing a real thing](../modeling/design-realism.md)
-by their short names (`DOC_TOPICS`). `help()` with no argument lists every served document.
+and `help('organic-shapes')` [organic shapes from a mesh
+modeller](../interchange/sculta.md) by their short names (`DOC_TOPICS`). `help()` with no argument lists every served document.
 They are every area document under `docs/`, the plans left out, shipped in
 the wheel as package data (`pyproject.toml` maps `lobole._docs` to `docs/`;
 in the checkout they are read where they are), and `packaging_smoke` holds
@@ -358,7 +362,7 @@ the wheel to carrying each one and `help` to reading the wheel's.
 `help()` does not serve, or whose `#anchor` names no heading there (the
 anchor rule is the `[docs]` convention test's); a served document's own
 relative links count as its citations. The served documents an agent is
-sent to follow (`AGENT_DOCS`: the checklist and the design guide) are scanned for names with the
+sent to follow (`AGENT_DOCS`: the checklist, the design guide and the organic-shapes page) are scanned for names with the
 other texts; the rest are reference pages written for this repo's
 developers, full of test and GUI ids, and are held to their citations only.
 

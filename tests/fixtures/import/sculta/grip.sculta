@@ -1,0 +1,6 @@
+units("mm")
+grip = cyl(15, 60, z0=0)
+  | subsurf(1, crease=true)
+  | deform("twist", axis=z, angle=90)
+  | deform("bend", axis=z, angle=30)
+  | decimate(0.25)

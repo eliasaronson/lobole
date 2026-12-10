@@ -520,6 +520,15 @@ hull: never smaller than the object in soft light, 1 to 3 mm larger across,
 its top not the object's, hollows filled. [photos.md](photos.md) is how to
 take the photos, what the reply says, how it works and what it measured.
 
+## Organic shapes from a mesh modeller
+
+A grip, a handle or a figure is cheaper modelled in a mesh modeller and
+imported than built from sketches. [sculta.md](sculta.md) is the recipe for
+one, Sculta (a separate project; files cross, no code does): what belongs on
+which side, exporting STEP where the shape allows and STL where it does
+not, `keep_origin`, what a mesh body takes, and cutting the interfaces after
+the Import. The MCP server serves it as `help('organic-shapes')`.
+
 ## IGES
 
 `CADKernel::LoadIGESStructured` reads through `IGESCAFControl_Reader` (name,
@@ -1374,6 +1383,7 @@ committed yet: which public corpora to pin is still to choose.
 | `tests/test_import_align.cpp` `[align]` | a placement's angles read back; composing an alignment is the matrix product; a mesh body and a B-Rep placed (moved vertices, volume, face names kept); the keys written, read and refused; floor on a tilted box as a mesh and as facets, then scaled by a known edge with the floor kept; three points; principal axes; the rim of an open scan on z = 0 with the figure standing; each refusal |
 | `tests/test_mesh_register.cpp` `[register]` | [laying a scan onto a body](#laying-a-scan-onto-a-body): a bracket, a near-cube with one blind hole, a scan of half the bracket and a thin plate, each tilted off the axes, laid back from six seeded random rigid motions to within 0.015 mm and 0.01° of the motion applied (the noise is 0.05 mm); the plate's closest other attitude is it on its back, scored several times worse; a box (its own half turn) says so in its `note` and lands on one of its symmetries; an exact copy of a coarse CAD mesh (few triangles, sharp edges) laid to 1e-6 mm; the scale never changes; three pairs, and in a line refused; a region; a cancel; a datum fitted before a re-scan refits after it, its seed unmoved; `[slow]` a 500k-triangle scan under its CPU budget |
 | `tests/golden/v213-import-placement.json` | `placement` and `scale` round-trip |
+| `tests/sculta_import_smoke.py` | [organic shapes](sculta.md#the-fixtures-measured): the files in `tests/fixtures/import/sculta/`, which Sculta wrote: the STEP exact at its script's coordinates with `keep_origin` and a Fillet on its hole rims, `recentred_by` without; the glTF the same box; the organic STL a closed mesh body of its box, a Fillet refused naming it, a bore subtracted by a mesh `Boolean`, as `facets` cut by a bore |
 | `tests/photo_sheet_gate.py`, `tests/photo_carve_smoke.py` | [photos to a reference mesh](photos.md#tests): the sheet is to scale; rendered photographs of a known block carve to its size, a lamp's shadow is warned about, the refusals |
 | GUI `align/a_floor_picked_on_a_scan_is_one_undo_step` | the tool waits for a pick with Accept disabled, a click on the face previews it on the floor, Accept is one undo step and Undo puts it back; principal previews with no pick and Cancel puts it back |
 | GUI `align/a_best_fit_runs_off_the_frame` | Best fit arms the onto pick with Accept disabled; a click on the other body runs the fit as an `align` job and lands a preview standing on it, saying the box is its own turn; Accept is one undo step and Undo puts it back |

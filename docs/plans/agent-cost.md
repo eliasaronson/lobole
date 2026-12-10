@@ -1,9 +1,8 @@
 # What an agent turn costs
 
 Builds on [the MCP server](../scripting/mcp.md) (its feature index and
-`help('feature/<Type>')`, its compact answers and size budget), [the RPC
-server](../scripting/rpc.md) (`batch`, `expect`, typed results) and
-[interchange](../interchange/README.md).
+`help('feature/<Type>')`, its compact answers and size budget) and [the RPC
+server](../scripting/rpc.md) (`batch`, `expect`, typed results).
 Two stages wait for other plans: [one launch mode](one-launch-mode.md) and
 [joint patterns](joint-patterns.md) stage 1.
 
@@ -28,39 +27,11 @@ An agent pays for the surface before it asks anything, and again every turn.
 - **A batch that built the wrong thing stays applied.** `batch` rolls back
   when a call throws. A feature that fails to build, or a missed `expect`,
   leaves the batch in place; the agent spends a turn on `undo`.
-- **Organic shapes are not what a B-Rep history is for**, and nothing tells
-  an agent that a mesh modeller beside the app is the cheaper route. Sculta
-  (a separate GPL-3.0 project) exports STEP, STL and GLB that the importer
-  already reads: a mechanical part as exact B-Rep (a fillet on a hole rim
-  builds), an organic one as a closed mesh body.
-
 ## Shape of the fix
 
-Four changes. The first touches only `python/lobole/mcp.py`, docs and
+Three changes. The first touches only `python/lobole/mcp.py`, docs and
 tests. The RPC changes go through the typed rows and their gates
 (`rpc_results_gate`, `rpc_units_gate`, `rpc_contracts_smoke`).
-
-### 3. Sculta for organic shapes
-
-Side by side only: files cross, no code does.
-
-- **A recipe page**, a new page in `docs/interchange/` (`sculta.md`), served by `help()` like
-  every area document, with the short name `help('organic-shapes')`
-  (`DOC_TOPICS`). It says:
-  - what belongs on which side (the organic body in Sculta; every hole,
-    seat, thread and mating face in Loböle);
-  - declare `units("mm")` there and export STEP where the shape allows
-    (exact faces, carries its unit);
-  - `import_step {path, keep_origin: true}`, because an import is centred
-    on its box otherwise;
-  - an STL carries no unit (`units`), a GLB is metres by its format;
-  - a mesh body is measured, sectioned, checked and exported, and refuses a
-    B-Rep fillet by name;
-  - cut the interfaces with features after the Import.
-  - It links to Sculta's own documentation for its language and copies none
-    of it.
-- **One sentence** in `INSTRUCTIONS` and one in `WORKFLOW`'s import
-  paragraph point at the page.
 
 ### 4. Build and see in one turn
 
@@ -177,8 +148,6 @@ same feature-input code (`RemoteModeling.cpp`, `SerializeFeatures.cpp`).
 
 Each lands on its own and leaves the app whole.
 
-3. **Sculta** (item 3). No dependency; `mcp_formats_gate`'s budget counts
-   the sentence added to `INSTRUCTIONS`.
 4. **Build and see** (item 4). After one-launch-mode lands. The tools'
    compact text answer is what lets one return text and an image together.
 5. **Selectors** (item 5). After joint-patterns stage 1 lands. The
@@ -189,14 +158,6 @@ Each lands on its own and leaves the app whole.
 
 ## Files
 
-- **Stage 3.**
-  - the new page in `docs/interchange/` (`sculta.md`); `docs/interchange/README.md` (a
-    link).
-  - `python/lobole/mcp.py`: `DOC_TOPICS`, `AGENT_DOCS`, the two sentences.
-  - `tests/agent_prose.py`: the page's vocabulary.
-  - `tests/fixtures/import/sculta/` (new): two small files Sculta wrote,
-    with the script that made them beside them as text.
-  - An import smoke (below).
 - **Stage 4.**
   - `python/lobole/mcp.py`: `_sheet`, `rpc(sheet=)`,
     `execute_script(sheet=)`, `render_sheet` through `rpc`.
@@ -236,15 +197,6 @@ Each lands on its own and leaves the app whole.
 
 Each through the path an agent uses.
 
-- **Sculta** (a headless import smoke on the committed fixtures).
-  - The STEP imports with `keep_origin: true` at the coordinates its
-    script states, and a Fillet on its hole rim builds.
-  - Without `keep_origin` the answer carries `recentred_by`.
-  - The organic STL arrives as a closed mesh body with the stated box, and
-    a Fillet on it is refused naming the mesh body.
-  - A glTF fixture has the size the page claims.
-  - `help('organic-shapes')` returns the page, and every name on it exists
-    (`agent_prose`).
 - **Sheet** (`mcp_smoke`, which has a renderer; `renders=True` once
   one-launch-mode has landed).
   - `rpc('batch', {two features}, sheet=True)` returns exactly one image
@@ -305,6 +257,3 @@ Each through the path an agent uses.
 - **`rollback_on: 'regen'` costs a second regeneration** to put the
   document back, on a long history as much as the batch itself. It is
   opt-in.
-- **Sculta moves.** The page describes files and import parameters, which
-  are ours. The fixtures are committed outputs, so no test needs Sculta
-  installed.
