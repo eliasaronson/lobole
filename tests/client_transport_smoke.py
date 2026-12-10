@@ -118,9 +118,11 @@ def timed_out():
                in str(e) and e.method == "run_slowly",
                f"the timeout says not to send it again: {e}")
     # The same client's next call is answered with ITS answer: the late
-    # one, which arrives first, is skipped.
-    expect(d.call("ping") == {"done": "ping"}, "the next call is answered")
-    expect(server.seen == ["run_slowly", "ping"] and
+    # one, which arrives first, is skipped. A method no row declares, so
+    # the strict client holds the stand-in's answer to no contract.
+    expect(d.call("stand_in_next") == {"done": "stand_in_next"},
+           "the next call is answered")
+    expect(server.seen == ["run_slowly", "stand_in_next"] and
            server.connections == 1,
            f"sent once, on the one connection: {server.seen}")
     d.close()
