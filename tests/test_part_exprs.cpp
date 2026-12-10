@@ -407,6 +407,8 @@ const std::vector<std::pair<std::string, std::string>> kNotBindable = {
     {"*/sketch_id", "an id"},
     {"Hole/pattern", "an id: the HolePattern it stands on"},
     {"HolePattern/anchor/**", "the face or frame it stands on: ids"},
+    {"HolePattern/source/**", "the part and pattern it copies: ids"},
+    {"HolePattern/snapshot/**", "the copy taken: derived outputs"},
     {"*/source_id", "an id"},
     {"*/member_id", "an id"},
     {"*/from/**", "an id and a name"},

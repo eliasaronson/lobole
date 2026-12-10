@@ -1212,6 +1212,7 @@ TEST_CASE("every feature reference is reported by VisitFeatureRefs",
       "sketches",            // Derived: sketch ids in the SOURCE document
       "sourceSketch",        // Derived: ditto, per copied sketch
       "sourceKey",           // Derived: a content key, not an id at all
+      "sourcePattern",       // HolePattern copy: a feature of the SOURCE part
       "key",                 // derived::Taken: the same content key
       "planeRefSketch",      // Sketch: a SOURCE sketch id, within the
                              // Derived its planeRef names (reported)

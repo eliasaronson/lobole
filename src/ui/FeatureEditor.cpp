@@ -2952,13 +2952,12 @@ void DrawFeatureParamWidgets(AppState& state, Feature& feature, size_t index,
         state.pendingCompanionId == onPattern->GetId()) {
       ImGui::TextDisabled("Copy of %s", onPattern->sourceName.c_str());
       bool moved = false;
-      LeftLabel("Origin");
-      moved |= ImGui::DragScalarN("##pattern_copy_origin", ImGuiDataType_Double,
-                                  onPattern->origin, 2, 0.1f);
+      moved |= ExprDragFloat2(state, "Origin##pattern_copy_origin",
+                              onPattern->origin, 0.1f);
       double turn = onPattern->rotationDeg.value;
       LeftLabel("Turn (deg)");
-      if (ImGui::DragScalar("##pattern_copy_turn", ImGuiDataType_Double, &turn,
-                            0.5f)) {
+      if (ExprDragDouble(state, "##pattern_copy_turn", &turn, 0.5f, -360.0,
+                         360.0, "%.2f")) {
         onPattern->rotationDeg = ExprValue(turn);
         moved = true;
       }
