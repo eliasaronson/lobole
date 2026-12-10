@@ -47,14 +47,18 @@ the world origin), {"kind": "sketch_line", "sketch_id": <feature id>,
 {"kind": "custom", "origin": [x,y,z], "direction": [x,y,z]} (mm; any axis,
 written out: the one for a turned feature off the origin)."""
 
-FEATURE_FORMATS = f"""Feature JSON formats (field: value type; ? = optional):
+FEATURE_HEAD = f"""Feature JSON formats (field: value type; ? = optional):
 
 A dimension "x" below takes an "x_expr"?: str twin -- an expression over
 the document's variables that drives it on every regeneration (the literal
 is then only its last value). describe's feature_types carry each type's
-typed `contract`: every field, its type and its enum values.
+typed `contract`: every field, its type and its enum values."""
 
-- Box / Cylinder / Sphere — a primitive is for a solid a sketch would make
+# One row per feature type, or per family of types sharing a format, in
+# the order FEATURE_FORMATS gives them: help('feature/<Type>') answers
+# the row holding the type (docs/scripting/mcp.md#format-documentation).
+FEATURE_ROWS: list[tuple[tuple[str, ...], str]] = [
+    (("Box", "Cylinder", "Sphere"), f"""- Box / Cylinder / Sphere — a primitive is for a solid a sketch would make
   identically (a plain spacer, a pin, a plate), never a stand-in for a part
   with a real shape, and is always placed ON something; it is stored as a
   dimensioned Sketch on that thing plus an Extrude (Sphere: a Revolve), one
@@ -71,8 +75,8 @@ typed `contract`: every field, its type and its enum values.
   {{"type": "Cylinder", "name": str, "on": <on>, "diameter"?: num (or
     "radius"), "height"?: num, "offset"?: [u,v], "mode"?, "reversed"?}}
   {{"type": "Sphere", "name": str, "on": <on>, "diameter"?: num (or
-    "radius"), "offset"?: [u,v] (its centre, ON the plane), "mode"?}}
-- Sketch: {{"type": "Sketch", "name": str,
+    "radius"), "offset"?: [u,v] (its centre, ON the plane), "mode"?}}"""),
+    (("Sketch",), f"""- Sketch: {{"type": "Sketch", "name": str,
   "plane": {{"origin": [x,y,z], "normal": [x,y,z], "uAxis": [x,y,z]}},
   "plane_ref"?: <the id of a DatumPlane, another Sketch or a Frame (its XY
   plane, X as u) — follows it instead of baking>,
@@ -126,8 +130,8 @@ typed `contract`: every field, its type and its enum values.
   profiles).
   Do NOT send entity ids — the app assigns them; add_feature returns the
   new feature's id as "id", plus "entity_ids" in list order (except rect
-  expansions — see above). Use those ids for constraints and ops.
-- Extrude: {{"type": "Extrude", "name": str, "sketch_id": <feature id>,
+  expansions — see above). Use those ids for constraints and ops."""),
+    (("Extrude",), f"""- Extrude: {{"type": "Extrude", "name": str, "sketch_id": <feature id>,
   "distance": num, "distance_expr"?: str, "reversed"?: bool,
   "mode": "new_body"|"add"|"cut",
   "end_mode"?: "symmetric" (centered on the plane) | "two_sided"
@@ -153,17 +157,17 @@ typed `contract`: every field, its type and its enum values.
   nested loops become holes, islands become solids again.
   "regions"?: [[entity ids]] — extrude only the listed regions, each named
   by its OUTER loop's boundary entity ids (holes inside a chosen region cut
-  automatically). Absent = every region. Also on Revolve.
-- Revolve: {{"type": "Revolve", "name": str, "sketch_id": <feature id>,
+  automatically). Absent = every region. Also on Revolve."""),
+    (("Revolve",), f"""- Revolve: {{"type": "Revolve", "name": str, "sketch_id": <feature id>,
   "axis": <axis ref>, "angle_deg"?: num (default 360), "angle_expr"?: str,
-  "symmetric"?: bool, "reversed"?: bool, "mode": "new_body"|"add"|"cut"}}
-- Boolean: {{"type": "Boolean", "name": str, "target_id": <feature id>,
+  "symmetric"?: bool, "reversed"?: bool, "mode": "new_body"|"add"|"cut"}}"""),
+    (("Boolean",), f"""- Boolean: {{"type": "Boolean", "name": str, "target_id": <feature id>,
   "tool_id": <feature id>, "op": "union"|"subtract"|"intersect"}}
   A mesh operand (an imported mesh body, a Cradle's result) runs on
   triangles: both must be closed; a B-Rep operand is tessellated at a
   deflection derived from its size (the reply's report says it), and the
-  result is a mesh body.
-- Cradle: {{"type": "Cradle", "name": str, "target_id": <the block's
+  result is a mesh body."""),
+    (("Cradle",), f"""- Cradle: {{"type": "Cradle", "name": str, "target_id": <the block's
   feature id>, "tool_id": <the scan's>, "clearance_mm"?: number (unset = the
   print process's gap a side; refused without a process),
   "direction"?: [x, y, z] (the way the object moves in, default [0, 0, -1]),
@@ -172,8 +176,8 @@ typed `contract`: every field, its type and its enum values.
   clearance)}} — a holder shaped to a scan, which may be open. The block
   becomes a mesh body, so do fillets and bosses BEFORE it. Builds off the
   frame; refused past its cost budget naming the resolution or triangle
-  count that fits; the reply's report gives the resolution and deviation.
-- Pattern: {{"type": "Pattern", "name": str,
+  count that fits; the reply's report gives the resolution and deviation."""),
+    (("Pattern",), f"""- Pattern: {{"type": "Pattern", "name": str,
   "kind": "mirror"|"linear"|"circular", "source_id": <feature id>, ...}}
   source either CREATES a new body (Box, Revolve, a new-body Extrude, ...) —
   the bodies are replicated — or is a cut or add Extrude or a Hole, whose
@@ -183,8 +187,8 @@ typed `contract`: every field, its type and its enum values.
   linear: "axis": <axis ref>, "count": int, "count_expr"?: str,
           "spacing": num, "spacing_expr"?: str
   circular: "axis": <axis ref>, "count": int, "count_expr"?: str,
-            "angle_deg": num, "angle_expr"?: str
-- DatumPlane: {{"type": "DatumPlane", "name": str,
+            "angle_deg": num, "angle_expr"?: str"""),
+    (("DatumPlane",), f"""- DatumPlane: {{"type": "DatumPlane", "name": str,
   "kind": "offset"|"angled"|"through_points"|"from_fit", ...}}
   offset/angled parent: "parent_id"?: <DatumPlane id> or
   "base_plane": "xy"|"xz"|"yz" (Z is up: xy = Top, xz = Front, yz = Right)
@@ -197,8 +201,8 @@ typed `contract`: every field, its type and its enum values.
             {{"min_mm", "max_mm"}}}} — a plane fitted
             to a SCAN's triangles round the point, refitted every
             regeneration so it follows a re-scan (preview with
-            rpc('fit_primitive', ...)); sketch on it, mate to it, measure it
-- Frame (a NAMED datum frame — origin + axes — that a mate anchors to by
+            rpc('fit_primitive', ...)); sketch on it, mate to it, measure it"""),
+    (("Frame",), f"""- Frame (a NAMED datum frame — origin + axes — that a mate anchors to by
   name and the `frame` query reports; the way to position without
   transcribing a coordinate): {{"type": "Frame", "name": str, "kind":
   "explicit"|"from_element"|"offset", ...}}
@@ -219,8 +223,8 @@ typed `contract`: every field, its type and its enum values.
   Mate to one with add_mate a/b = {{"occurrence": <id|name>,
   "frame": <Frame id or name>}}; then moving the geometry the frame was
   built from moves the mate with it. "frame" may name a DatumPlane or
-  DatumAxis too: how a scan, which has no faces, is mated.
-- DatumAxis: {{"type": "DatumAxis", "name": str, "kind":
+  DatumAxis too: how a scan, which has no faces, is mated."""),
+    (("DatumAxis",), f"""- DatumAxis: {{"type": "DatumAxis", "name": str, "kind":
   "two_points"|"sketch_line"|"global_x"|"global_y"|"global_z"|"from_fit",
   ...}}
   two_points: "points": [[x,y,z],[x,y,z]]
@@ -230,19 +234,19 @@ typed `contract`: every field, its type and its enum values.
             "radius_mm"?: [min, max] (a cylinder), "axis"? +
             "axis_tolerance_deg"?, "within"?}} — the axis of a scan's bore,
             boss or cone, refitted every regeneration, steered by the
-            hints it was fitted with
-- Fillet / Chamfer (3D, on B-Rep edges): {{"type": "Fillet"|"Chamfer",
+            hints it was fitted with"""),
+    (("Fillet", "Chamfer"), f"""- Fillet / Chamfer (3D, on B-Rep edges): {{"type": "Fillet"|"Chamfer",
   "name": str, "radius": num, "radius_expr"?: str,
   "edges": [{{"feature_id": <the body's created_by feature id>,
   "element": <stable edge name>}}, ...]}} — all edges must belong to one
-  body. Discover edge names + created_by with the list_elements tool.
-- Draft (taper faces by an angle for mould release): {{"type": "Draft",
+  body. Discover edge names + created_by with the list_elements tool."""),
+    (("Draft",), f"""- Draft (taper faces by an angle for mould release): {{"type": "Draft",
   "name": str, "body_id": <the body's created_by feature id>,
   "angle_deg": num, "angle_expr"?: str, "neutral_plane": "xy"|"xz"|"yz"
   (the pull direction is this plane's normal), "faces": [{{"feature_id":
   <same body>, "element": <side-face name from list_elements>}}, ...]}} —
-  faces perpendicular to the pull can't be tapered (pick side faces).
-- Hole (drill holes at a sketch's Point entities and at its circles' centres
+  faces perpendicular to the pull can't be tapered (pick side faces)."""),
+    (("Hole",), f"""- Hole (drill holes at a sketch's Point entities and at its circles' centres
   — so external geometry of another body's hole edge places a hole with no
   coordinate copied — cut into the bodies below along the sketch plane's
   -normal): {{"type": "Hole", "name": str,
@@ -262,8 +266,8 @@ typed `contract`: every field, its type and its enum values.
   bolt hole; put the point sketch on the face you drill from.
   In place of "sketch_id", "pattern": <a HolePattern's id> drills each of
   its holes along its joint frame's -Z; with a pattern thread, "fit":
-  {{"kind": ...}} takes it (a different fit.thread is refused).
-- HolePattern (a joint's hole layout, reference geometry that cuts
+  {{"kind": ...}} takes it (a different fit.thread is refused)."""),
+    (("HolePattern",), f"""- HolePattern (a joint's hole layout, reference geometry that cuts
   nothing): {{"type": "HolePattern", "name": str, "anchor": {{"face":
   {{"feature_id", "element"}}}} (a FLAT face; Z out of the part) or
   {{"frame": <Frame/DatumPlane/DatumAxis id or name>}}, "origin_mm"?: [u, v],
@@ -271,21 +275,21 @@ typed `contract`: every field, its type and its enum values.
   the anchor) or "points_mm": [[u, v], ...] in the joint frame
   (+"points_mm_expr"), "thread"?: "M5"}}. get_state's row gives `holes`
   [{{id, position, axis}}] and `joint_frame`; drill it with a Hole whose
-  "pattern" is its id (docs/modeling/holes-and-threads.md#hole-patterns).
-- Sweep (sweep a closed profile sketch along an open path):
+  "pattern" is its id (docs/modeling/holes-and-threads.md#hole-patterns)."""),
+    (("Sweep",), f"""- Sweep (sweep a closed profile sketch along an open path):
   {{"type": "Sweep", "name": str, "profile_id": <sketch feature id>,
   "path_id": <sketch OR Curve3D feature id>, "guide_id"?: <sketch/Curve3D —
   a guide curve shaping the section along the way>,
   "frame"?: "corrected_frenet" (default) | "frenet" | "fixed",
   "mode": "new_body"|"add"|"cut"}} — put the profile at the path's start, on
   a plane perpendicular to the path (e.g. profile on XY, path on XZ/YZ from
-  the origin). Path = one open chain of lines/arcs (not closed).
-- Loft (skin a solid through 2+ profile sketches): {{"type": "Loft",
+  the origin). Path = one open chain of lines/arcs (not closed)."""),
+    (("Loft",), f"""- Loft (skin a solid through 2+ profile sketches): {{"type": "Loft",
   "name": str, "sketch_ids": [<feature id>, <feature id>, ...],
   "path_id"?: <spine curve>, "guide_id"?: <guide curve>,
   "mode": "new_body"|"add"|"cut"}} — each sketch's outer profile is a
-  section, in order; put the sketches on datum planes at different heights.
-- Curve3D (a 3D curve for sweep/pipe/loft paths): {{"type": "Curve3D",
+  section, in order; put the sketches on datum planes at different heights."""),
+    (("Curve3D",), f"""- Curve3D (a 3D curve for sweep/pipe/loft paths): {{"type": "Curve3D",
   "name": str, "kind": "fit_spline"|"control_poly"|"bent_path"|"hermite"|"helix",
   ...}}
   fit_spline/control_poly: "points": [[x,y,z], ...], "degree"?: int,
@@ -302,12 +306,12 @@ typed `contract`: every field, its type and its enum values.
   "turns": num (each with "_expr" twins), "left_handed"?: bool,
   "start_deg"?: num (+"_expr") — where it starts round the axis, right-handed
   from a reference: +X for a +Z axis, -X for -Z, +Z for +X or +Y, -Z for
-  -X or -Y
-- Pipe (tube along a path, no profile sketch needed): {{"type": "Pipe",
+  -X or -Y"""),
+    (("Pipe",), f"""- Pipe (tube along a path, no profile sketch needed): {{"type": "Pipe",
   "name": str, "path_id": <sketch/Curve3D id>, "outer_diameter": num,
   "wall_thickness": num (0 = solid rod), "outer_diameter_expr"?/
-  "wall_thickness_expr"?: str, "mode": "new_body"|"add"|"cut"}}
-- Cope (cut a frame member to fit what it MEETS, leaving those standing):
+  "wall_thickness_expr"?: str, "mode": "new_body"|"add"|"cut"}}"""),
+    (("Cope",), f"""- Cope (cut a frame member to fit what it MEETS, leaving those standing):
   {{"type": "Cope", "name": str, "member_id": <the member's Pipe id>,
   "against": [<ids whose SIDE it lands on — a fishmouth>], "mitre":
   [<ids it meets END TO END — cut on the plane bisecting the two, which is
@@ -321,18 +325,18 @@ typed `contract`: every field, its type and its enum values.
   coping with one needs a throwaway copy of the neighbour per joint, and
   every throwaway is a tube in the cut list nobody ordered. One Cope per
   member handles all of its joints. A cope that removes nothing is REFUSED:
-  the two do not meet, so there is no joint there to cut
-- Rib (thicken an open sketch chain into a web up to the body):
+  the two do not meet, so there is no joint there to cut"""),
+    (("Rib",), f"""- Rib (thicken an open sketch chain into a web up to the body):
   {{"type": "Rib", "name": str, "sketch_id": <open-profile sketch id>,
   "thickness": num, "thickness_expr"?: str, "flip"?: bool,
-  "body_id"?: <target body's created_by id>}}
-- Worm (a ZA worm cut into a cylindrical blank; its outside is the tip):
+  "body_id"?: <target body's created_by id>}}"""),
+    (("Worm",), f"""- Worm (a ZA worm cut into a cylindrical blank; its outside is the tip):
   {{"type": "Worm", "name": str, "face": {{"feature_id", "element"}},
   "module"?: num (mm, axial; omitted = tip dia / 12), "starts"?: int,
   "pressure_angle_deg"?: num (20), "hand"?: "right"|"left",
   "backlash"?: num (mm axial, half off each flank), "length"?: num (mm)}}
-  — the response's "report" gives the lead angle and self-locking.
-- CamProfile (a disc cam, the mechanism, cut from a follower motion):
+  — the response's "report" gives the lead angle and self-locking."""),
+    (("CamProfile",), f"""- CamProfile (a disc cam, the mechanism, cut from a follower motion):
   {{"type": "CamProfile", "name": str, "face"?: {{"feature_id", "element"}}
   (a shaft's or hub's cylindrical outside: axis, base radius and width) |
   "frame"?: <Frame feature id> (then base_radius_mm and width_mm are
@@ -348,8 +352,8 @@ typed `contract`: every field, its type and its enum values.
   "body"?: "new"|"add"}} — omitted motion = a cycloidal lobe rising half the
   base radius; undercut is refused naming the base radius that clears it;
   "report" gives the pressure angle, radii and fit deviation. A cam relation
-  reads it with add_relation type "cam" {{profile: {{part, feature}}}}.
-- WormWheel (hobbed from a cylindrical blank; the rim is the face and its
+  reads it with add_relation type "cam" {{profile: {{part, feature}}}}."""),
+    (("WormWheel",), f"""- WormWheel (hobbed from a cylindrical blank; the rim is the face and its
   length the face width): {{"type": "WormWheel", "name": str, "face":
   {{"feature_id", "element"}}, "teeth"?: int (40), "module"?: num (mm;
   omitted = rim dia / (teeth + 3)), "starts"?: int, "worm_diameter"?: num
@@ -357,8 +361,8 @@ typed `contract`: every field, its type and its enum values.
   "pressure_angle_deg"?: num, "hand"?: "right"|"left"}} — "report" gives
   the centre distance to mount the worm at. Couple the pair with
   add_relation type "worm" {{a: worm mate, b: wheel mate, starts, teeth,
-  hand}}, not "gear": its sign depends on the hand and the side.
-- Thread (cosmetic or modeled thread on a cylindrical face):
+  hand}}, not "gear": its sign depends on the hand and the side."""),
+    (("Thread",), f"""- Thread (cosmetic or modeled thread on a cylindrical face):
   {{"type": "Thread", "name": str, "face": {{"feature_id", "element"}},
   "designation"?: str (ISO "M8"/"M8x1" or unified "3/8-16 UNC", "#10-32
   UNF", optionally with a class suffix "-6g"/"-2B"; a series the tables
@@ -375,20 +379,20 @@ typed `contract`: every field, its type and its enum values.
   CAM job mills: rpc('add_cam_op', {{type: "thread_mill", target: the
   threaded face}}) with a thread_mill tool reads the size, pitch, hand,
   side and class from it (a Hole with a tapped fit carries one too), and
-  cam_verify's `threads` judges the result.
-- Split (cut a body in two, keeping chosen sides): {{"type": "Split",
+  cam_verify's `threads` judges the result."""),
+    (("Split",), f"""- Split (cut a body in two, keeping chosen sides): {{"type": "Split",
   "name": str, "body_id": <created_by id>, "knife"?: "plane" (default) |
   "face", plane: "datum_id"?: <DatumPlane id> or "base_plane":
   "xy"|"xz"|"yz" + "offset"/"offset_expr", face: "face": {{"feature_id",
-  "element"}}, "keep"?: which sides}}
-- Refine (heal/simplify a body's B-Rep — merge split faces):
-  {{"type": "Refine", "name": str, "body_id": <created_by id>}}
-- Shell (hollow a body into a wall): {{"type": "Shell", "name": str,
+  "element"}}, "keep"?: which sides}}"""),
+    (("Refine",), f"""- Refine (heal/simplify a body's B-Rep — merge split faces):
+  {{"type": "Refine", "name": str, "body_id": <created_by id>}}"""),
+    (("Shell",), f"""- Shell (hollow a body into a wall): {{"type": "Shell", "name": str,
   "body_id": <the body's created_by feature id>, "thickness": num,
   "thickness_expr"?: str, "open_faces": [{{"feature_id": <same body>,
   "element": <stable face name from list_elements>}}, ...]}} — at least one
-  open face is required (the faces removed to hollow through).
-- Direct edit — change a body's faces where they are, the way an imported
+  open face is required (the faces removed to hollow through)."""),
+    (("DeleteFace", "OffsetFace", "MoveFace", "ReplaceFace"), f"""- Direct edit — change a body's faces where they are, the way an imported
   part (no history) is changed. Each takes faces on ONE body:
   {{"feature_id": <the body's created_by>, "element": <face name from
   list_elements>}}, and a call whose edit cannot build is REFUSED with the
@@ -408,14 +412,14 @@ typed `contract`: every field, its type and its enum values.
   {{...}}, "target": {{"kind": "plane", "base_plane": "xy"|"xz"|"yz"}} |
   {{"kind": "plane", "datum_id": id}} | {{"kind": "sketch", "sketch_id":
   id}} | {{"kind": "face", "face": {{...}}}}}} — the face put onto the
-  target, its neighbours extended or trimmed to meet it.
-- BaseFlange (the first wall of a SHEET part): {{"type": "BaseFlange",
+  target, its neighbours extended or trimmed to meet it."""),
+    (("BaseFlange",), f"""- BaseFlange (the first wall of a SHEET part): {{"type": "BaseFlange",
   "name": str, "sketch_id": <a closed-profile sketch>, "reversed"?: bool,
   "regions"?: [[entity ids]]}} — the profile thickened by the document's
   sheet-metal thickness, so it takes none of its own. Call
   set_sheet_metal_rules (material + gauge) first or it REFUSES: a blank is
-  cut from one sheet, so a flange has no thickness to guess.
-- EdgeFlange (bend a wall up from a sheet edge): {{"type": "EdgeFlange",
+  cut from one sheet, so a flange has no thickness to guess."""),
+    (("EdgeFlange",), f"""- EdgeFlange (bend a wall up from a sheet edge): {{"type": "EdgeFlange",
   "name": str, "edges": [{{"feature_id": <the sheet body's created_by>,
   "element": <stable STRAIGHT edge name from list_elements>}}, ...],
   "length": num, "length_expr"?: str, "angle_deg": num (default 90),
@@ -430,15 +434,15 @@ typed `contract`: every field, its type and its enum values.
   and where that K came from.
   Edges that meet at a corner MITRE the flanges there; add "corners":
   "closed" to carry flanges that only touch at a square corner round it
-  and mitre them shut.
-- FlatPattern (the BLANK: a sheet body laid flat): {{"type": "FlatPattern",
+  and mitre them shut."""),
+    (("FlatPattern",), f"""- FlatPattern (the BLANK: a sheet body laid flat): {{"type": "FlatPattern",
   "name": str, "body_id": <the sheet body's created_by>, "fixed_face"?:
   {{"feature_id": ..., "element": ...}}}} — replaces the body's shape in
   place, so author it SUPPRESSED and put its id in a configuration's
   `unsuppressed_features` to switch between folded and flat. It must sit
   AFTER every feature that reshapes the sheet, since it flattens from the
-  bends those features recorded; flattening a blank twice is refused.
-- Hem (fold a sheet edge right back on itself): {{"type": "Hem", "name":
+  bends those features recorded; flattening a blank twice is refused."""),
+    (("Hem",), f"""- Hem (fold a sheet edge right back on itself): {{"type": "Hem", "name":
   str, "edges": [{{"feature_id": ..., "element": <straight panel edge>}}],
   "length": num (the return), "length_expr"?: str, "kind"?: "closed"
   (default) | "open", "gap"?: num (open only; omitted = one thickness),
@@ -446,14 +450,14 @@ typed `contract`: every field, its type and its enum values.
   from the ends of the picked edge}} — exempt from the minimum bend radius
   (a hem is crushed). As with EdgeFlange, which of a rim's two edges you
   pick decides which way it folds; and on a pan, inset the hem or it meets
-  the wall beside it at the corner and the part flattens from no blank.
-- Jog (step a panel up along a line): {{"type": "Jog", "name": str,
+  the wall beside it at the corner and the part flattens from no blank."""),
+    (("Jog",), f"""- Jog (step a panel up along a line): {{"type": "Jog", "name": str,
   "sketch_id": <a sketch holding ONE line drawn on the panel face>,
   "height": num (face to face), "height_expr"?: str, "angle_deg"?: num
   (0 < a <= 90, default 90), "flip"?: bool (which side is carried)}} — the
   bends run the full panel width; a height under (2R + t)(1 - cos a) is
-  refused.
-- Fold (turn the sheet on one side of a line drawn on a panel): {{"type":
+  refused."""),
+    (("Fold",), f"""- Fold (turn the sheet on one side of a line drawn on a panel): {{"type":
   "Fold", "name": str, "sketch_id": <a sketch holding ONE line drawn on the
   panel face>, "angle_deg"?: num (0 < a <= 180, default 90),
   "angle_deg_expr"?: str, "radius_mm"?: num (omitted = the rules' bend
@@ -463,26 +467,26 @@ typed `contract`: every field, its type and its enum values.
   in the sketch's plane on the side that turns), "reverse"?: bool (fold
   away from the face)}} — where a cut-out or the outline interrupts the
   line each stretch frees its own piece: a tab cut on three sides folds
-  alone. With no side, the side that frees less is chosen once and stored.
-- CornerRelief (a relief wherever two bends cross): {{"type":
+  alone. With no side, the side that frees less is chosen once and stored."""),
+    (("CornerRelief",), f"""- CornerRelief (a relief wherever two bends cross): {{"type":
   "CornerRelief", "name": str, "body_id": <sheet body's created_by>,
   "style"?: "circular" (default) | "rectangular", "size"?: num (radius or
   half-side; omitted = bend radius + thickness)}} — every such corner of
-  the body; three bends at one corner, or a non-square corner, is refused.
-- NormalCut (a cut through SHEET, square to the metal wherever it lands):
+  the body; three bends at one corner, or a non-square corner, is refused."""),
+    (("NormalCut",), f"""- NormalCut (a cut through SHEET, square to the metal wherever it lands):
   {{"type": "NormalCut", "name": str, "sketch_id": <closed profile>,
   "body_id"?: <sheet body>, "regions"?: [...]}} — use it instead of an
   Extrude cut on sheet metal: an extrude cut through a bend comes out
-  slanted to the metal. Sketch it where it sees only the face to cut.
-- Unfold (lay sheet bends flat so the next features cut in the flat):
+  slanted to the metal. Sketch it where it sees only the face to cut."""),
+    (("Unfold",), f"""- Unfold (lay sheet bends flat so the next features cut in the flat):
   {{"type": "Unfold", "name": str, "body_id": <the sheet body's
   created_by>, "fixed_face"?: {{"feature_id": ..., "element": ...}},
   "bends"?: [<ids of the EdgeFlange features whose bends to unfold>]}}
-  — omit `bends` for all of them.
-- Refold (fold an Unfold's bends back up): {{"type": "Refold", "name": str,
+  — omit `bends` for all of them."""),
+    (("Refold",), f"""- Refold (fold an Unfold's bends back up): {{"type": "Refold", "name": str,
   "unfold_id": <the Unfold's id>}} — through-cuts made in between are
-  wrapped onto the bend; a partial-depth cut across a crease is refused.
-- Import (STEP, IGES, STL, OBJ, PLY, glTF, BREP): {{"type": "Import",
+  wrapped onto the bend; a partial-depth cut across a crease is refused."""),
+    (("Import",), f"""- Import (STEP, IGES, STL, OBJ, PLY, glTF, BREP): {{"type": "Import",
   "name": str, "path": str, "units"?: "mm"|"cm"|"m"|"in" (what an STL, OBJ,
   PLY or BREP was drawn in; refused on STEP and IGES, which declare their
   own, and on glTF, which is metres),
@@ -510,8 +514,8 @@ typed `contract`: every field, its type and its enum values.
   the reply's
   `up_axis` says what was applied and why, and `recognition` what an STL
   was found to be. A DXF or SVG goes into a sketch with
-  rpc('import_sketch', ...).
-- Derived (a copy of another part's bodies or sketches, to draw on):
+  rpc('import_sketch', ...)."""),
+    (("Derived",), f"""- Derived (a copy of another part's bodies or sketches, to draw on):
   {{"type": "Derived", "name": str, "source_part": <part slot id from
   list_parts>, "configuration"?: <the source's configuration, id or
   name> (absent = its active one), "bodies"?: [<created_by ids>] and/or
@@ -525,8 +529,8 @@ typed `contract`: every field, its type and its enum values.
   part)}} — a sketch here stands on a copied sketch with "plane_ref":
   <its id>, and rpc('project_geometry', {{sketch_id, feature_id, element:
   "<derived id>/<sketch id>/<entity id>"}}) projects its entities;
-  `get_state` says when a copy is stale.
-- Template (one instance of a feature template from the project's
+  `get_state` says when a copy is stale."""),
+    (("Template",), f"""- Template (one instance of a feature template from the project's
   library — a composite saved once, e.g. a bearing seat, placed as ONE
   feature that expands into its features at every regeneration):
   {{"type": "Template", "template": <name from list_templates>,
@@ -541,8 +545,8 @@ typed `contract`: every field, its type and its enum values.
   own, so a later feature references them like any face. `get_state`
   says `template_changed` when the library moved on —
   `update_template_instances` follows; `unlink_template` makes plain
-  features (docs/modeling/templates.md).
-- Fastener (a standard screw, nut or washer read from its ISO table — every
+  features (docs/modeling/templates.md)."""),
+    (("Fastener",), f"""- Fastener (a standard screw, nut or washer read from its ISO table — every
   dimension but these comes from the standard): {{"type": "Fastener",
   "name": str, "standard": "iso4762"|"iso14579"|"iso4017"|"iso4014"
   (partly threaded hex head bolt)|"iso10642"|"iso7380" (screws) | "asme_b18_3" (inch socket head cap screw, "size" a
@@ -553,16 +557,16 @@ typed `contract`: every field, its type and its enum values.
   countersunk screw; omit for a nut or a washer), "length_expr"?: str,
   "drive"?: str (omit for the drive the standard is made with)}} — in an
   ASSEMBLY, prefer the `add_fastener`/`fit_fastener` RPCs, which derive all
-  of this from the hole you pick (docs/parts/README.md).
-- Bearing (an ISO 15 ball bearing — d, D, B and the chamfer come from the
+  of this from the hole you pick (docs/parts/README.md)."""),
+    (("Bearing",), f"""- Bearing (an ISO 15 ball bearing — d, D, B and the chamfer come from the
   standard): {{"type": "Bearing", "name": str, "designation": str
   (deep-groove 618/619/60/62/63, bores 3 to 100 mm: "6200", "608",
   "61814"; angular-contact 718/70/72, bores 10 to 100, angle written:
   "7208 B" 40°, "7008 AC" 25°, "71816 C" 15°; anything else is refused
   naming what is carried)}} — in an ASSEMBLY, prefer `fit_bearing`, which
   reads the size off the shaft or bore you pick and mates it there
-  (docs/parts/README.md#bearings).
-- RodEnd, SphericalBearing, SphericalInnerRing (a rod end's housing, a
+  (docs/parts/README.md#bearings)."""),
+    (("RodEnd", "SphericalBearing", "SphericalInnerRing"), f"""- RodEnd, SphericalBearing, SphericalInnerRing (a rod end's housing, a
   spherical plain bearing's outer ring, and the ball of either — SKF's
   catalogue rows, ISO 12240-4 and -1): {{"type": "RodEnd", "name": str,
   "designation": str ("SIKAC 8 M"; an L in the prefix is left-hand,
@@ -574,16 +578,16 @@ typed `contract`: every field, its type and its enum values.
   catalogue's tilt angle (mate the ball's bore to the pin), or
   `fit_rod_end {{thread}}` to screw one into a tapped hole;
   `list_rod_ends` / `list_spherical_bearings` answer the tables
-  (docs/parts/README.md#spherical-plain-bearings-and-rod-ends).
-- RetainingRing (a DIN 471/472 circlip — thickness and free diameter come
+  (docs/parts/README.md#spherical-plain-bearings-and-rod-ends)."""),
+    (("RetainingRing",), f"""- RetainingRing (a DIN 471/472 circlip — thickness and free diameter come
   from the table): {{"type": "RetainingRing", "name": str, "standard":
   "din471" (external, a shaft, sizes 3-56) | "din472" (internal, a bore,
   sizes 8-72), "size": num (the nominal shaft or bore diameter, mm)}} — in
   an ASSEMBLY, `fit_retaining_ring {{groove}}` puts the ring a groove
   takes into it, seated on the groove's faces so it follows the groove
   (`add_retaining_ring` places one where told); `list_retaining_rings`
-  answers the table, its groove dimensions included.
-- RetainingRingGroove (the groove a ring sits in, cut in a part):
+  answers the table, its groove dimensions included."""),
+    (("RetainingRingGroove",), f"""- RetainingRingGroove (the groove a ring sits in, cut in a part):
   {{"type": "RetainingRingGroove", "name": str, "face": {{"feature_id",
   "element"}} (a CYLINDRICAL face: a shaft takes din471, a bore din472),
   "from": {{"feature_id", "element"}} (a circular edge at ONE END of that
@@ -594,8 +598,8 @@ typed `contract`: every field, its type and its enum values.
   groove's diameter and width come from the table for the face's
   diameter; it is REFUSED when the face is not a carried size, the groove
   runs off the face, or less than the table's edge distance n is left past
-  it (docs/parts/README.md#the-groove).
-- SnapHook (a cantilever snap hook fused onto a flat face):
+  it (docs/parts/README.md#the-groove)."""),
+    (("SnapHook",), f"""- SnapHook (a cantilever snap hook fused onto a flat face):
   {{"type": "SnapHook", "name": str, "face": {{"feature_id", "element"}}
   (a FLAT face of the body it grows from), "toward": [x, y, z] (the way
   the nose points, IN the face's plane; the hook bends away from it),
@@ -619,9 +623,10 @@ typed `contract`: every field, its type and its enum values.
   insertion and removal forces (removal null: the catch locks) and the
   tip's slope. Faces <id>/root_fillet_front, /root_fillet_back, /catch,
   /land, /ramp, /tip, /flank_front|back|left|right
-  (docs/modeling/README.md#snap-hook).
+  (docs/modeling/README.md#snap-hook)."""),
+]
 
-Call the `describe` tool for the authoritative method/type/enum lists.
+FEATURE_TAIL = f"""Call the `describe` tool for the authoritative method/type/enum lists.
 
 {AXIS_REF}
 
@@ -634,6 +639,11 @@ drawing's numbers take <key>_expr the same way over the PROJECT's variables
 (set_cam_setup tool {{diameter_expr}}, add_cam_op stepdown_expr,
 add_drawing_view scale_expr / position_expr ...); a variable edit that leaves
 one unable to stand says so in its own regen (jobs / drawings)."""
+
+# The whole text, as it was one constant: what the gates read.
+FEATURE_FORMATS = (FEATURE_HEAD + "\n\n"
+                   + "\n".join(text for _, text in FEATURE_ROWS)
+                   + "\n\n" + FEATURE_TAIL)
 
 # Datum references usable anywhere a constraint ref names an entity.
 DATUM_ORIGIN = 0xFFFFFF00  # sketch origin point (0,0)
