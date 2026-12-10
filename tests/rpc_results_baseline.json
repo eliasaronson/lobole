@@ -1,5 +1,5 @@
 {
- "string_rows": 169,
+ "string_rows": 168,
  "struct_rows": [
   "accept_candidates",
   "add_assembly",
@@ -60,6 +60,7 @@
   "delete_table",
   "delete_template",
   "delete_variable",
+  "describe",
   "design_sweep",
   "design_sweep_result",
   "dissolve_folder",
@@ -285,6 +286,31 @@
    "struct": "TemplateParam",
    "field": "example",
    "why": "a parameter's example as saved or imported: a number, a string, or an `on` reference, answered as given"
+  },
+  {
+   "struct": "DescribeAnswer",
+   "field": "constraint_value_units",
+   "why": "keyed by sketch constraint kind (remote::ConstraintValueUnits), each value the unit its number is in; the grammar has no map type"
+  },
+  {
+   "struct": "DescribeAnswer",
+   "field": "materials",
+   "why": "keyed by material slug (CADMaterials::MaterialLibrary::AllSlugs), each value that material's properties, a key only when it has the property; the grammar has no map type"
+  },
+  {
+   "struct": "DescribeMethod",
+   "field": "request_schema",
+   "why": "a JSON Schema document (draft 2020-12), made from the row's grammar: its own language, not an answer's keys"
+  },
+  {
+   "struct": "DescribeMethod",
+   "field": "returns_schema",
+   "why": "a JSON Schema document (draft 2020-12), made from the row's grammar: its own language, not an answer's keys"
+  },
+  {
+   "struct": "DescribeMethod",
+   "field": "result_schema",
+   "why": "a JSON Schema document (draft 2020-12), made from the row's grammar: its own language, not an answer's keys (an inspection method's, from InspectionContracts)"
   }
  ]
 }

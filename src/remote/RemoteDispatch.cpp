@@ -395,7 +395,8 @@ static constexpr remote::MethodDoc kServerMethods[] = {
      "feature/entity/constraint types, enums, and the document format "
      "version. {method} narrows the answer to that method's row alone "
      "(no type tables); an unknown method is refused naming close matches.",
-     "method?:string"},
+     "method?:string", remote::NoFlags,
+     remote::Returns<remote::DescribeAnswer>()},
     {"ping",
      "Liveness check; returns {ok, app, port, pid, mode, ui_actions, "
      "project, dirty, gpu, renderer, safe_mode, occ, features, "
@@ -1596,6 +1597,53 @@ Nullable<StateRevision> StateRevisionOf(const ui::AppState& state,
   return out;
 }
 
+// describe's `materials`: each slug's properties, the ones it has.
+remote::FreeObject MaterialsObject() {
+  json out = json::object();
+  for (const std::string& slug : CADMaterials::MaterialLibrary::AllSlugs()) {
+    const auto& mp = CADMaterials::MaterialLibrary::GetMaterial(
+        CADMaterials::MaterialLibrary::MaterialTypeFromString(slug));
+    json j{{"name", mp.name}};
+    const auto put = [&](const char* key, double v) {
+      if (v > 0.0)
+        j[key] = v;
+    };
+    put("density_kg_m3", mp.density);
+    put("young_gpa", mp.youngGPa);
+    put("poisson", mp.poisson);
+    put("yield_mpa", mp.yieldMPa);
+    put("ultimate_mpa", mp.ultimateMPa);
+    put("interlayer_mpa", mp.interlayerMPa);
+    if (mp.yieldStrainPct > 0.0) {
+      j["yield_strain_pct"] = mp.yieldStrainPct;
+      j["yield_strain_source"] = mp.yieldStrainBasis;
+    }
+    put("conductivity_w_mk", mp.conductivityWmK);
+    put("expansion_per_k", mp.expansionPerK);
+    if (!std::isnan(mp.serviceMaxC))
+      j["service_max_c"] = mp.serviceMaxC;
+    // A thermostatic bimetal's maker's constants
+    // (docs/simulation/README.md#material-data).
+    if (mp.specificCurvaturePerK > 0.0)
+      j["bimetal"] = {
+          {"specific_curvature_per_k", mp.specificCurvaturePerK},
+          {"specific_curvature_tolerance", mp.specificCurvatureTolerance},
+          {"specific_deflection_per_k", mp.specificDeflectionPerK},
+          {"linear_from_c", mp.linearFromC},
+          {"linear_to_c", mp.linearToC}};
+    out[slug] = std::move(j);
+  }
+  return remote::FreeObject{std::move(out)};
+}
+
+// describe's `constraint_value_units`: each constraint kind's unit.
+remote::FreeObject ConstraintValueUnitsObject() {
+  json u = json::object();
+  for (const auto& [kind, unit] : remote::ConstraintValueUnits())
+    u[kind] = unit;
+  return remote::FreeObject{std::move(u)};
+}
+
 // frame_stats' phase split, by render::FramePhase.
 FramePhases FramePhasesOf(const std::array<double, render::kPhaseCount>& ms) {
   static_assert(render::kPhaseCount == 5,
@@ -2065,162 +2113,84 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
     // at all, so the whole 195-method surface came back every time — and
     // still without saying what any of them takes.
     const std::string only = p.value("method", std::string{});
-    json methods = json::array();
+    remote::DescribeAnswer out;
+    out.app = "lobole";
+    out.api_version = remote::kApiVersion;
+    out.document_format_version = DocumentIO::DocumentFormatVersion();
     const auto addDocs = [&](std::span<const remote::MethodDoc> docs) {
       for (const auto& d : docs) {
         if (!only.empty() && only != d.name)
           continue;
-        json entry = {
-            {"name", d.name},
-            {"doc", d.doc},
-            {"requires_part_doc", (d.flags & remote::NeedsPart) != 0}};
+        remote::DescribeMethod& entry = out.methods.emplace_back();
+        entry.name = d.name;
+        entry.doc = d.doc;
+        entry.requires_part_doc = (d.flags & remote::NeedsPart) != 0;
         // "" = takes nothing; "*" = a free-form spec read opaquely, where
         // the strict unknown-key check is off and prose is the only guide.
         const std::string ps = d.params ? d.params : "";
-        if (ps == "*") {
-          entry["params_free_form"] = true;
-        } else {
-          // The names alone, typed row or not: the types are in
-          // `request_schema` below.
-          entry["params"] = remote::contract::ParamNames(ps);
-        }
-        // What comes BACK. Kept as the row wrote it — `bodies[]{name,
-        // volume}`, `total{mass_g}`, `optional?` — because the nesting is
-        // the half a caller gets wrong, and flattening it to a key list
-        // would throw away exactly that. Required of every list_*, get_*
-        // and check_* method and gated by tests/rpc_returns_gate.py; absent
-        // elsewhere, where the answer is the `regen` summary the prose
-        // already describes.
+        if (ps == "*")
+          entry.params_free_form = true;
+        else // the names alone; the types are in `request_schema`
+          entry.params = remote::contract::ParamNames(ps);
+        // What comes BACK, as the row states it: its nesting is the half a
+        // caller gets wrong (tests/rpc_returns_gate.py).
         if (!d.returns.Empty())
-          entry["returns"] = std::string(d.returns.Text());
-        entry["since"] = d.since;
+          entry.returns = std::string(d.returns.Text());
+        entry.since = d.since;
         // A typed method's request contract
         // (docs/scripting/rpc.md#typed-contracts), and an inspection
         // method's result schema too.
         if (const json* schema = RequestSchemaOf(d.name))
-          entry["request_schema"] = *schema;
+          entry.request_schema = remote::AnyValue{*schema};
         // Narrowed to the method, the schema its answer is held to
         // (remote/ReturnsCheck.h): rpc_contracts_smoke holds it equal to
         // the Python reading the SDK is generated from.
         if (!only.empty())
           if (const json* schema = remote::returns::ReturnsSchemaOf(d.name))
-            entry["returns_schema"] = *schema;
+            entry.returns_schema = remote::AnyValue{*schema};
         const auto& contracts = remote::InspectionContracts().at("methods");
         if (contracts.contains(d.name))
-          entry["result_schema"] = contracts[d.name]["result"];
-        methods.push_back(std::move(entry));
+          entry.result_schema = remote::AnyValue{contracts[d.name]["result"]};
       }
     };
     const auto tables = AllMethodTables();
     for (const auto& t : tables)
       addDocs(t);
-    if (!only.empty() && methods.empty())
+    if (!only.empty() && out.methods.empty())
       throw std::runtime_error(UnknownMethodError(only));
-    // Narrowed: that method's row, and not the catalogue around it. The
-    // type tables below are several times the size of any one row, and a
-    // caller asking about add_mate wants add_mate — the dogfood's
-    // describe(method=...) read as "the filter is ignored" because the
-    // one row came back buried under every feature type and enum.
+    // Narrowed: that method's row, and not the catalogue around it. A
+    // caller asking about add_mate wants add_mate, not every feature type.
     if (!only.empty())
-      return json{
-          {"app", "lobole"},
-          {"api_version", remote::kApiVersion},
-          {"document_format_version", DocumentIO::DocumentFormatVersion()},
-          {"methods", std::move(methods)}};
-    json featureTypes = json::array();
+      return remote::Answer(out);
+    out.inspection_contract = remote::DescribeInspectionContract{
+        remote::InspectionContracts()["version"].get<int>(),
+        std::string(remote::kInspectionContractHash),
+        remote::InspectionContracts()["dialect"].get<std::string>()};
+    auto& featureTypes = out.feature_types.emplace();
     for (const auto& ft : DocumentIO::FeatureTypes())
-      featureTypes.push_back({{"type", ft.type},
-                              {"since_version", ft.sinceVersion},
-                              {"params", ft.params},
-                              {"contract", FeatureContractColumn(ft)}});
-    // Same shape as feature_types: an entity type that names no fields is a
-    // type an agent can see and cannot use.
-    json entityTypes = json::array();
+      featureTypes.push_back(
+          {ft.type, ft.sinceVersion, ft.params, FeatureContractColumn(ft)});
+    auto& entityTypes = out.sketch_entity_types.emplace();
     for (const auto& et : DocumentIO::SketchEntityTypes())
-      entityTypes.push_back({{"type", et.type},
-                             {"since_version", et.sinceVersion},
-                             {"params", et.params}});
-    return json{
-        {"app", "lobole"},
-        {"api_version", remote::kApiVersion},
-        {"inspection_contract",
-         {{"version", remote::InspectionContracts()["version"]},
-          {"hash", std::string(remote::kInspectionContractHash)},
-          {"dialect", remote::InspectionContracts()["dialect"]}}},
-        {"document_format_version", DocumentIO::DocumentFormatVersion()},
-        {"methods", std::move(methods)},
-        {"feature_types", std::move(featureTypes)},
-        {"sketch_entity_types", std::move(entityTypes)},
-        {"constraint_kinds", remote::ConstraintKindNames()},
-        // The assembly vocabulary, from the parser's own tables. Without
-        // `relation_kinds` here, a caller reading this endpoint to find out
-        // what the app can do sees six mate types and concludes that coupled
-        // DOFs -- gears, rack and pinion, a screw -- are not supported.
-        {"mate_types", ContractVocabulary("mate_types")->values},
-        {"relation_kinds", ContractVocabulary("relation_kinds")->values},
-        // What add_mate {joint: {kind}} takes
-        // (docs/assemblies/README.md#joints-and-attachment).
-        {"joint_kinds", DocumentIO::JointKindNames()},
-        {"route_kinds", ContractVocabulary("route_kinds")->values},
-        {"route_type_kinds", ContractVocabulary("route_type_kinds")->values},
-        {"constraint_value_units",
-         [] {
-           json u = json::object();
-           for (const auto& [kind, unit] : remote::ConstraintValueUnits())
-             u[kind] = unit;
-           return u;
-         }()},
-        {"extrude_modes", {"new_body", "add", "cut"}},
-        {"extrude_end_modes",
-         {"blind", "symmetric", "two_sided", "up_to_face", "through_all"}},
-        {"drawing_dim_kinds", DrawingDimKindNames()},
-        {"axis_kinds", {"x", "y", "z", "sketch_line", "datum_axis", "custom"}},
-        {"material_slugs", ContractVocabulary("material_slugs")->values},
-        // What each material IS to a study, so a caller sizing a part can
-        // read the allowable it will be checked against: a field the
-        // library does not know (0 there) is left out, never written as 0.
-        {"materials",
-         [] {
-           json out = json::object();
-           for (const std::string& slug :
-                CADMaterials::MaterialLibrary::AllSlugs()) {
-             const auto& mp = CADMaterials::MaterialLibrary::GetMaterial(
-                 CADMaterials::MaterialLibrary::MaterialTypeFromString(slug));
-             json j{{"name", mp.name}};
-             const auto put = [&](const char* key, double v) {
-               if (v > 0.0)
-                 j[key] = v;
-             };
-             put("density_kg_m3", mp.density);
-             put("young_gpa", mp.youngGPa);
-             put("poisson", mp.poisson);
-             put("yield_mpa", mp.yieldMPa);
-             put("ultimate_mpa", mp.ultimateMPa);
-             put("interlayer_mpa", mp.interlayerMPa);
-             if (mp.yieldStrainPct > 0.0) {
-               j["yield_strain_pct"] = mp.yieldStrainPct;
-               j["yield_strain_source"] = mp.yieldStrainBasis;
-             }
-             put("conductivity_w_mk", mp.conductivityWmK);
-             put("expansion_per_k", mp.expansionPerK);
-             if (!std::isnan(mp.serviceMaxC))
-               j["service_max_c"] = mp.serviceMaxC;
-             // A thermostatic bimetal's maker's constants
-             // (docs/simulation/README.md#material-data).
-             if (mp.specificCurvaturePerK > 0.0)
-               j["bimetal"] = {
-                   {"specific_curvature_per_k", mp.specificCurvaturePerK},
-                   {"specific_curvature_tolerance",
-                    mp.specificCurvatureTolerance},
-                   {"specific_deflection_per_k", mp.specificDeflectionPerK},
-                   {"linear_from_c", mp.linearFromC},
-                   {"linear_to_c", mp.linearToC}};
-             out[slug] = std::move(j);
-           }
-           return out;
-         }()},
-        // The named camera views (`view`, `screenshot`, drawings).
-        {"views", ContractVocabulary("views")->values}};
+      entityTypes.push_back({et.type, et.sinceVersion, et.params});
+    out.constraint_kinds = remote::ConstraintKindNames();
+    out.mate_types = ContractVocabulary("mate_types")->values;
+    out.relation_kinds = ContractVocabulary("relation_kinds")->values;
+    out.joint_kinds = DocumentIO::JointKindNames();
+    out.route_kinds = ContractVocabulary("route_kinds")->values;
+    out.route_type_kinds = ContractVocabulary("route_type_kinds")->values;
+    out.constraint_value_units = remote::ConstraintValueUnitsObject();
+    out.extrude_modes = std::vector<std::string>{"new_body", "add", "cut"};
+    out.extrude_end_modes = std::vector<std::string>{
+        "blind", "symmetric", "two_sided", "up_to_face", "through_all"};
+    const std::vector<const char*> dimKinds = DrawingDimKindNames();
+    out.drawing_dim_kinds.emplace(dimKinds.begin(), dimKinds.end());
+    out.axis_kinds = std::vector<std::string>{
+        "x", "y", "z", "sketch_line", "datum_axis", "custom"};
+    out.material_slugs = ContractVocabulary("material_slugs")->values;
+    out.materials = remote::MaterialsObject();
+    out.views = ContractVocabulary("views")->values;
+    return remote::Answer(out);
   }
 
   // Doc-level-object RPCs carved into their own module (decision 7). The

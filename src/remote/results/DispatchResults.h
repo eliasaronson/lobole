@@ -732,4 +732,78 @@ struct RenderSheetAnswer {
 };
 LOBOLE_RESULT(RenderSheetAnswer, path, views, footer, warnings)
 
+// --- describe
+// -----------------------------------------------------------------
+
+// One RPC as its MethodDoc row states it. The schemas are JSON Schema
+// documents, made from the row's grammar.
+struct DescribeMethod {
+  std::string name;
+  std::string doc;
+  bool requires_part_doc;
+  std::optional<bool> params_free_form;
+  std::optional<std::vector<std::string>> params;
+  std::optional<std::string> returns;
+  int since;
+  std::optional<remote::AnyValue> request_schema;
+  std::optional<remote::AnyValue> returns_schema;
+  std::optional<remote::AnyValue> result_schema;
+};
+LOBOLE_RESULT(DescribeMethod, name, doc, requires_part_doc, params_free_form,
+              params, returns, since, request_schema, returns_schema,
+              result_schema)
+
+struct DescribeInspectionContract {
+  int version;
+  std::string hash;
+  std::string dialect;
+};
+LOBOLE_RESULT(DescribeInspectionContract, version, hash, dialect)
+
+struct DescribeFeatureType {
+  std::string type;
+  int since_version;
+  std::string params;
+  std::string contract;
+};
+LOBOLE_RESULT(DescribeFeatureType, type, since_version, params, contract)
+
+struct DescribeEntityType {
+  std::string type;
+  int since_version;
+  std::string params;
+};
+LOBOLE_RESULT(DescribeEntityType, type, since_version, params)
+
+// The methods; without `method`, also every vocabulary a call takes.
+struct DescribeAnswer {
+  std::string app;
+  int api_version;
+  int document_format_version;
+  std::vector<DescribeMethod> methods;
+  std::optional<DescribeInspectionContract> inspection_contract;
+  std::optional<std::vector<DescribeFeatureType>> feature_types;
+  std::optional<std::vector<DescribeEntityType>> sketch_entity_types;
+  std::optional<std::vector<std::string>> constraint_kinds;
+  std::optional<std::vector<std::string>> mate_types;
+  std::optional<std::vector<std::string>> relation_kinds;
+  std::optional<std::vector<std::string>> joint_kinds;
+  std::optional<std::vector<std::string>> route_kinds;
+  std::optional<std::vector<std::string>> route_type_kinds;
+  std::optional<remote::FreeObject> constraint_value_units;
+  std::optional<std::vector<std::string>> extrude_modes;
+  std::optional<std::vector<std::string>> extrude_end_modes;
+  std::optional<std::vector<std::string>> drawing_dim_kinds;
+  std::optional<std::vector<std::string>> axis_kinds;
+  std::optional<std::vector<std::string>> material_slugs;
+  std::optional<remote::FreeObject> materials;
+  std::optional<std::vector<std::string>> views;
+};
+LOBOLE_RESULT(DescribeAnswer, app, api_version, document_format_version,
+              methods, inspection_contract, feature_types, sketch_entity_types,
+              constraint_kinds, mate_types, relation_kinds, joint_kinds,
+              route_kinds, route_type_kinds, constraint_value_units,
+              extrude_modes, extrude_end_modes, drawing_dim_kinds, axis_kinds,
+              material_slugs, materials, views)
+
 } // namespace remote
