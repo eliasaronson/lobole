@@ -19,6 +19,12 @@ namespace remote {
 
 namespace {
 
+// What update_template_instances adds when given no `parameters`.
+const json& NoParameters() {
+  static const json none = json::object();
+  return none;
+}
+
 constexpr MethodDoc TemplateMethods[] = {
     {"save_template",
      "Save features of the ACTIVE part as a feature template in the "
@@ -61,24 +67,26 @@ constexpr MethodDoc TemplateMethods[] = {
      "kept keeps its id, so its faces keep their names. One undo step each. "
      "Never automatic: an instance reads template_changed until this runs. "
      "Returns {updated: [ids], regen, digest}.",
-     "all, feature_id, index, parameters, template", remote::NeedsPart},
+     "all, feature_id, index, parameters, template", remote::NeedsPart,
+     remote::Returns<TemplatesUpdated>()},
     {"unlink_template",
      "Turn a Template instance of the ACTIVE part into the plain features it "
      "expands {feature_id | index}: the same ids, so every face keeps its "
      "name and every reference to one still resolves, each expression "
      "reading the document's variables the instance read. One undo step. "
      "Returns {features: [ids], regen, digest}.",
-     "feature_id, index", remote::NeedsPart},
+     "feature_id, index", remote::NeedsPart,
+     remote::Returns<TemplateUnlinked>()},
     {"export_templates",
      "Write the library's templates (all, or `names`) to a file {path, "
      "names?} (\"designer-templates\" JSON) to carry them to another project.",
-     "names, path", remote::NotInBatch},
+     "names, path", remote::NotInBatch, remote::Returns<TemplatesExported>()},
     {"import_templates",
      "Read a templates file into the library {path, replace?}. A name the "
      "library has is refused unless replace, which makes it that template's "
      "next revision (its instances then read template_changed). One undo "
      "step with the project variables.",
-     "path, replace", remote::NotInBatch},
+     "path, replace", remote::NotInBatch, remote::Returns<TemplatesImported>()},
 };
 
 std::vector<TemplateParam> ParamsOf(const tmpl::Template& t) {
@@ -307,7 +315,8 @@ std::optional<json> HandleTemplateRpc(ui::AppState& state, const std::string& m,
     if (!state.document)
       throw std::runtime_error("update_template_instances: open a part");
     Document& doc = *state.document;
-    const json extra = p.value("parameters", json::object());
+    const auto& extra =
+        p.contains("parameters") ? p.at("parameters") : NoParameters();
     std::vector<uint64_t> ids;
     if (p.value("all", false) || p.contains("template")) {
       const std::string only = p.value("template", std::string{});
@@ -322,32 +331,30 @@ std::optional<json> HandleTemplateRpc(ui::AppState& state, const std::string& m,
     } else {
       ids.push_back(InstanceId(state, p));
     }
-    const json preDigest = BodyDigestJson(doc);
-    json updated = json::array();
+    const auto preDigest = BodyDigestJson(doc);
+    TemplatesUpdated answer;
     // rpc-params: feature_id, index
     for (uint64_t id : ids) {
       if (const std::string why = ui::UpdateTemplateInstance(state, id, extra);
           !why.empty())
         throw std::runtime_error(why);
-      updated.push_back(id);
+      answer.updated.push_back(id);
     }
-    return json{{"updated", std::move(updated)},
-                {"regen", RegenSummaryOf(doc)},
-                {"digest", DigestJson(preDigest, doc)}};
+    SetRegen(answer, doc, preDigest);
+    return remote::Answer(answer);
   }
   if (m == "unlink_template") {
     if (!state.document)
       throw std::runtime_error("unlink_template: open a part");
     Document& doc = *state.document;
     const uint64_t id = InstanceId(state, p);
-    const json preDigest = BodyDigestJson(doc);
-    std::vector<uint64_t> ids;
-    if (const std::string why = ui::UnlinkTemplate(state, id, &ids);
+    const auto preDigest = BodyDigestJson(doc);
+    TemplateUnlinked answer;
+    if (const std::string why = ui::UnlinkTemplate(state, id, &answer.features);
         !why.empty())
       throw std::runtime_error(why);
-    return json{{"features", ids},
-                {"regen", RegenSummaryOf(doc)},
-                {"digest", DigestJson(preDigest, doc)}};
+    SetRegen(answer, doc, preDigest);
+    return remote::Answer(answer);
   }
   if (m == "export_templates") {
     const std::string path = p.at("path").get<std::string>();
@@ -357,7 +364,7 @@ std::optional<json> HandleTemplateRpc(ui::AppState& state, const std::string& m,
             &written);
         !why.empty())
       throw std::runtime_error(why);
-    return json{{"path", path}, {"templates", written}};
+    return remote::Answer(TemplatesExported{path, written});
   }
   if (m == "import_templates") {
     std::vector<std::string> imported;
@@ -366,7 +373,7 @@ std::optional<json> HandleTemplateRpc(ui::AppState& state, const std::string& m,
                                 p.value("replace", false), &imported);
         !why.empty())
       throw std::runtime_error(why);
-    return json{{"imported", imported}};
+    return remote::Answer(TemplatesImported{imported});
   }
   return std::nullopt;
 }

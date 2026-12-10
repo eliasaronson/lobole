@@ -4,6 +4,7 @@
 #pragma once
 
 #include "remote/RpcResult.h"
+#include "remote/results/CommonResults.h"
 
 // What the feature-template RPCs answer (src/remote/RemoteTemplates.cpp,
 // docs/modeling/templates.md). Result structs and their field lists only:
@@ -126,5 +127,33 @@ struct TemplateList {
   std::vector<TemplateListRow> templates;
 };
 LOBOLE_RESULT(TemplateList, templates)
+
+// --- update_template_instances, unlink_template -----------------------------
+
+// The instances moved to the library's revision.
+struct TemplatesUpdated : PartEdit {
+  std::vector<uint64_t> updated;
+};
+LOBOLE_RESULT_EXTENDS(TemplatesUpdated, PartEdit, updated)
+
+// The plain features an instance became, with the ids it had.
+struct TemplateUnlinked : PartEdit {
+  std::vector<uint64_t> features;
+};
+LOBOLE_RESULT_EXTENDS(TemplateUnlinked, PartEdit, features)
+
+// --- export_templates, import_templates
+// ---------------------------------------
+
+struct TemplatesExported {
+  std::string path;
+  std::vector<std::string> templates;
+};
+LOBOLE_RESULT(TemplatesExported, path, templates)
+
+struct TemplatesImported {
+  std::vector<std::string> imported;
+};
+LOBOLE_RESULT(TemplatesImported, imported)
 
 } // namespace remote

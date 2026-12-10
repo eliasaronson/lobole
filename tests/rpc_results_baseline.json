@@ -1,5 +1,5 @@
 {
- "string_rows": 252,
+ "string_rows": 248,
  "struct_rows": [
   "accept_candidates",
   "add_assertion",
@@ -45,6 +45,7 @@
   "export_route_cut_list",
   "export_stl",
   "export_study_inp",
+  "export_templates",
   "extract_variables",
   "fit_bearing",
   "fit_primitive",
@@ -62,6 +63,7 @@
   "get_units",
   "grow_faces",
   "import_sketch",
+  "import_templates",
   "input_hashes",
   "insert_route_node",
   "layout_balloons",
@@ -135,6 +137,8 @@
   "topo_to_body",
   "trace_section",
   "tube_schedule",
+  "unlink_template",
+  "update_template_instances",
   "verify_assertions"
  ],
  "free_fields": [
