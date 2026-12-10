@@ -495,4 +495,385 @@ struct TopoBodyAnswer {
 LOBOLE_RESULT(TopoBodyAnswer, part, part_id, path, threshold, triangles, valid,
               volume_mm3, watertight)
 
+// --- the edits ---------------------------------------------------------------
+// A study edit changes the simulation, never a part: no regen or digest, and
+// the expression requirements the call moved, which the dispatcher attaches
+// after the handler.
+
+struct SimEdit {
+  std::optional<std::vector<RequirementChange>> requirements;
+};
+LOBOLE_RESULT(SimEdit, requirements)
+
+// add_simulation, set_simulation: the simulation as list_simulations lists it.
+struct SimulationEdited : SimulationRow {
+  std::optional<std::vector<RequirementChange>> requirements;
+};
+LOBOLE_RESULT_EXTENDS(SimulationEdited, SimulationRow, requirements)
+
+// set_sim_geometry: the simulation's geometry step as it now stands.
+struct SimGeometryEdited : SimEdit {
+  SimGeometryRow geometry;
+};
+LOBOLE_RESULT_EXTENDS(SimGeometryEdited, SimEdit, geometry)
+
+// add_study: the new study and whose it is; `model` only for a beam study,
+// `material` when one was stated.
+struct StudyAdded : SimEdit {
+  uint64_t id;
+  std::string name;
+  std::string type;
+  SimNamedRef subject;
+  std::optional<std::string> model;
+  std::optional<StudyMaterialRow> material;
+};
+LOBOLE_RESULT_EXTENDS(StudyAdded, SimEdit, id, name, type, subject, model,
+                      material)
+
+// set_study: on an assembly whose participants it set, the other studies
+// that share the table.
+struct StudyEdited : SimEdit {
+  std::optional<std::vector<uint64_t>> participants_shared_with;
+};
+LOBOLE_RESULT_EXTENDS(StudyEdited, SimEdit, participants_shared_with)
+
+// add_load: the new load's id.
+struct StudyLoadAdded : SimEdit {
+  uint64_t id;
+};
+LOBOLE_RESULT_EXTENDS(StudyLoadAdded, SimEdit, id)
+
+// add_keep_out: the new keep-out's index in the study's list.
+struct StudyKeepOutAdded : SimEdit {
+  size_t index;
+};
+LOBOLE_RESULT_EXTENDS(StudyKeepOutAdded, SimEdit, index)
+
+// --- the display -------------------------------------------------------------
+
+// enter_simulation: whether the mode is on, and the study in front.
+struct SimulationShown {
+  bool active;
+  uint64_t study;
+};
+LOBOLE_RESULT(SimulationShown, active, study)
+
+// set_mesh_display: the view drawn, and whether the mesh is stale.
+struct SimMeshDisplay {
+  std::string view;
+  bool stale;
+};
+LOBOLE_RESULT(SimMeshDisplay, view, stale)
+
+// set_result_display: the overlay as it now stands; a clamp of the colour
+// range is null when off, and `unit` is the field's where it has one.
+struct SimResultDisplay {
+  std::string field;
+  std::string surface;
+  double deform_scale;
+  int mode;
+  int case_;
+  double threshold;
+  bool markers;
+  bool mirror;
+  remote::Nullable<double> range_min;
+  remote::Nullable<double> range_max;
+  std::optional<std::string> unit;
+};
+LOBOLE_RESULT(SimResultDisplay, field, surface, deform_scale, mode, case_,
+              threshold, markers, mirror, range_min, range_max, unit)
+
+// set_topo_ghost: the study whose shape guide is drawn, and whether it is.
+struct TopoGhost {
+  uint64_t study;
+  bool on;
+};
+LOBOLE_RESULT(TopoGhost, study, on)
+
+// --- the mesh ----------------------------------------------------------------
+
+// The meshing estimate, before or beside the mesh.
+struct SimMeshEstimateBrief {
+  int64_t tets;
+  int64_t nodes;
+  uint64_t bytes;
+};
+LOBOLE_RESULT(SimMeshEstimateBrief, tets, nodes, bytes)
+
+struct SimMeshEstimate : SimMeshEstimateBrief {
+  double mean_wall_mm;
+  std::optional<double> thinnest_wall_mm;
+  std::optional<double> wall_size_mm;
+  std::optional<SimMeshEstimateBrief> from_surface;
+  std::optional<uint64_t> available_bytes;
+};
+LOBOLE_RESULT_EXTENDS(SimMeshEstimate, SimMeshEstimateBrief, mean_wall_mm,
+                      thinnest_wall_mm, wall_size_mm, from_surface,
+                      available_bytes)
+
+struct SimMeshWorstElement {
+  int element;
+  double quality;
+  double shape;
+  double scaled_jacobian;
+  double size_mm;
+  std::array<double, 3> at;
+};
+LOBOLE_RESULT(SimMeshWorstElement, element, quality, shape, scaled_jacobian,
+              size_mm, at)
+
+struct SimMeshSizes {
+  double min;
+  double mean;
+  double max;
+};
+LOBOLE_RESULT(SimMeshSizes, min, mean, max)
+
+struct SimMeshThinWall {
+  std::string face_a;
+  std::string face_b;
+  double thickness_mm;
+  size_t elements;
+  std::array<double, 3> at;
+};
+LOBOLE_RESULT(SimMeshThinWall, face_a, face_b, thickness_mm, elements, at)
+
+struct SimMeshRefinementMiss {
+  std::string face;
+  double asked_mm;
+  double got_mm;
+  std::string why;
+};
+LOBOLE_RESULT(SimMeshRefinementMiss, face, asked_mm, got_mm, why)
+
+struct SimMeshVolume {
+  double mesh_mm3;
+  double body_mm3;
+  double apart_mm3;
+  double allowed_mm3;
+};
+LOBOLE_RESULT(SimMeshVolume, mesh_mm3, body_mm3, apart_mm3, allowed_mm3)
+
+struct SimMeshInterface {
+  int member_a;
+  int member_b;
+  size_t shared_faces;
+  std::array<double, 3> at;
+};
+LOBOLE_RESULT(SimMeshInterface, member_a, member_b, shared_faces, at)
+
+// A body's mesh report; the members and their interfaces only for a body
+// meshed as several members.
+struct SimMeshBodyReport {
+  double worst_quality;
+  std::vector<SimMeshWorstElement> worst_elements;
+  SimMeshSizes size_mm;
+  size_t boundary_triangles;
+  size_t straightened_nodes;
+  std::vector<SimMeshThinWall> thin_walls;
+  std::vector<SimMeshRefinementMiss> refinement_misses;
+  std::optional<SimMeshVolume> volume;
+  std::optional<SimMeshEstimate> estimate;
+  std::optional<int> members;
+  std::optional<std::vector<SimMeshInterface>> interfaces;
+  std::optional<size_t> unshared_nodes;
+  std::optional<std::vector<int>> loose_members;
+};
+LOBOLE_RESULT(SimMeshBodyReport, worst_quality, worst_elements, size_mm,
+              boundary_triangles, straightened_nodes, thin_walls,
+              refinement_misses, volume, estimate, members, interfaces,
+              unshared_nodes, loose_members)
+
+struct SimMeshBody {
+  std::string body;
+  size_t nodes;
+  size_t elements;
+  double worst_quality;
+  SimMeshBodyReport report;
+};
+LOBOLE_RESULT(SimMeshBody, body, nodes, elements, worst_quality, report)
+
+// A row the mesh panel lists, with the place to frame where it has one.
+struct SimMeshFinding {
+  std::string level;
+  std::string code;
+  std::string text;
+  std::string body;
+  std::optional<std::array<double, 3>> at;
+  std::optional<double> radius_mm;
+};
+LOBOLE_RESULT(SimMeshFinding, level, code, text, body, at, radius_mm)
+
+// A kept mesh (docs/simulation/README.md#the-mesh-report); `error` when the
+// meshing failed (study_status's).
+struct StudyMeshReport {
+  std::vector<SimMeshBody> bodies;
+  std::vector<SimMeshFinding> findings;
+  double seconds;
+  bool stale;
+  std::optional<std::string> error;
+};
+LOBOLE_RESULT(StudyMeshReport, bodies, findings, seconds, stale, error)
+
+// mesh_study: the job started (`async`), or the mesh made and kept.
+struct StudyMeshAnswer {
+  std::optional<bool> started;
+  std::optional<bool> running;
+  std::optional<uint64_t> job;
+  std::optional<std::string> kind;
+  std::optional<bool> outlives_client;
+  std::optional<std::vector<SimMeshBody>> bodies;
+  std::optional<std::vector<SimMeshFinding>> findings;
+  std::optional<double> seconds;
+  std::optional<bool> stale;
+};
+LOBOLE_RESULT(StudyMeshAnswer, started, running, job, kind, outlives_client,
+              bodies, findings, seconds, stale)
+
+// --- a study's job -----------------------------------------------------------
+
+// What the meshing was estimated at before Netgen started.
+struct StudyMeshingEstimate {
+  int64_t tets;
+  uint64_t bytes;
+};
+LOBOLE_RESULT(StudyMeshingEstimate, tets, bytes)
+
+// study_status: a job by its id (running: how far; ended: how), or a study's
+// run -- meshing, solving, optimising -- or, idle, its stored result and its
+// last mesh.
+struct StudyStatus {
+  bool running;
+  std::optional<uint64_t> job;
+  std::optional<std::string> kind;
+  std::optional<uint64_t> study;
+  std::optional<std::string> label;
+  std::optional<double> elapsed_seconds;
+  std::optional<bool> cancellable;
+  std::optional<bool> cancel_requested;
+  std::optional<bool> outlives_client;
+  std::optional<remote::Nullable<double>> fraction;
+  std::optional<std::string> outcome;
+  std::optional<double> seconds;
+  std::optional<std::string> error;
+  std::optional<std::string> cancel_reason;
+  std::optional<bool> meshing;
+  std::optional<StudyMeshingEstimate> estimate;
+  std::optional<std::string> solver;
+  std::optional<uint64_t> memory_estimate_bytes;
+  std::optional<double> load_fraction;
+  std::optional<int> iterations;
+  std::optional<std::string> gpu_declined;
+  std::optional<int> iteration;
+  std::optional<int> max_iterations;
+  std::optional<double> compliance;
+  std::optional<double> max_change;
+  std::optional<double> volume_fraction;
+  std::optional<bool> has_results;
+  std::optional<bool> converged;
+  std::optional<bool> cancelled;
+  std::optional<double> solve_seconds;
+  std::optional<bool> stale;
+  std::optional<std::string> input_hash;
+  std::optional<StudyMeshReport> mesh;
+};
+LOBOLE_RESULT(StudyStatus, running, job, kind, study, label, elapsed_seconds,
+              cancellable, cancel_requested, outlives_client, fraction, outcome,
+              seconds, error, cancel_reason, meshing, estimate, solver,
+              memory_estimate_bytes, load_fraction, iterations, gpu_declined,
+              iteration, max_iterations, compliance, max_change,
+              volume_fraction, has_results, converged, cancelled, solve_seconds,
+              stale, input_hash, mesh)
+
+// cancel_study: whether a job was asked to stop, and which.
+struct StudyCancelled {
+  bool cancelled;
+  std::optional<uint64_t> job;
+  std::optional<std::string> kind;
+  std::optional<uint64_t> study;
+};
+LOBOLE_RESULT(StudyCancelled, cancelled, job, kind, study)
+
+// --- the exports and probes --------------------------------------------------
+
+// export_study_result: the .vtu written, and the fields it carries.
+struct StudyVtuExport {
+  std::string path;
+  size_t points;
+  size_t cells;
+  std::string cell_type;
+  std::vector<std::string> point_data;
+  std::vector<std::string> cell_data;
+  size_t bytes;
+};
+LOBOLE_RESULT(StudyVtuExport, path, points, cells, cell_type, point_data,
+              cell_data, bytes)
+
+// export_topo_stl: the STL written, and whether it is closed.
+struct TopoStlExport {
+  std::string path;
+  double threshold;
+  size_t triangles;
+  size_t boundary_edges;
+  bool watertight;
+};
+LOBOLE_RESULT(TopoStlExport, path, threshold, triangles, boundary_edges,
+              watertight)
+
+// probe_study: how one face moved as a rigid body, and its stress and strain
+// (each where the result has it; `strain_unavailable` says why it has none).
+// `case` is null on a study of one case.
+struct StudyProbe {
+  std::string face;
+  std::string body;
+  remote::Nullable<std::string> case_;
+  int nodes;
+  double area_mm2;
+  std::array<double, 3> centroid_mm;
+  std::array<double, 3> translation_mm;
+  double translation_magnitude_mm;
+  bool rotation_determined;
+  double rms_residual_mm;
+  std::optional<double> von_mises_max_mpa;
+  std::optional<std::array<double, 3>> von_mises_max_at_mm;
+  std::optional<double> von_mises_mean_mpa;
+  std::optional<double> principal_max_mpa;
+  std::optional<std::array<double, 3>> principal_max_at_mm;
+  std::optional<double> principal_mean_mpa;
+  std::optional<std::array<double, 3>> layer_normal;
+  std::optional<double> across_layers_max_mpa;
+  std::optional<std::array<double, 3>> across_layers_max_at_mm;
+  std::optional<double> across_layers_mean_mpa;
+  std::optional<std::string> strain_unavailable;
+  std::optional<double> principal_strain_max_pct;
+  std::optional<std::array<double, 3>> principal_strain_max_at_mm;
+  std::optional<double> principal_strain_mean_pct;
+  std::optional<double> across_layers_strain_max_pct;
+  std::optional<std::array<double, 3>> across_layers_strain_max_at_mm;
+  std::optional<double> across_layers_strain_mean_pct;
+  std::optional<std::array<double, 3>> rotation_rad;
+  std::optional<double> rotation_magnitude_deg;
+  std::optional<double> plastic_strain_max;
+  std::optional<std::array<double, 3>> plastic_strain_max_at_mm;
+  std::optional<double> plastic_strain_mean;
+  std::optional<std::array<double, 3>> residual_translation_mm;
+  std::optional<std::array<double, 3>> residual_rotation_rad;
+  std::optional<std::array<double, 3>> at_mm;
+  std::optional<std::array<double, 3>> displacement_at_mm;
+};
+LOBOLE_RESULT(StudyProbe, face, body, case_, nodes, area_mm2, centroid_mm,
+              translation_mm, translation_magnitude_mm, rotation_determined,
+              rms_residual_mm, von_mises_max_mpa, von_mises_max_at_mm,
+              von_mises_mean_mpa, principal_max_mpa, principal_max_at_mm,
+              principal_mean_mpa, layer_normal, across_layers_max_mpa,
+              across_layers_max_at_mm, across_layers_mean_mpa,
+              strain_unavailable, principal_strain_max_pct,
+              principal_strain_max_at_mm, principal_strain_mean_pct,
+              across_layers_strain_max_pct, across_layers_strain_max_at_mm,
+              across_layers_strain_mean_pct, rotation_rad,
+              rotation_magnitude_deg, plastic_strain_max,
+              plastic_strain_max_at_mm, plastic_strain_mean,
+              residual_translation_mm, residual_rotation_rad, at_mm,
+              displacement_at_mm)
+
 } // namespace remote
