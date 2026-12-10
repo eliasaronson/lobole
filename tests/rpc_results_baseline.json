@@ -1,0 +1,16 @@
+{
+ "string_rows": 377,
+ "struct_rows": [
+  "add_route",
+  "add_route_type",
+  "export_route_cut_list",
+  "insert_route_node",
+  "list_route_types",
+  "list_routes",
+  "remove_route",
+  "route_report",
+  "set_route",
+  "set_route_wires"
+ ],
+ "free_fields": []
+}

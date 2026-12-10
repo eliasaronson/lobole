@@ -1619,6 +1619,12 @@ add_test(NAME rpc_returns_gate
          COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/rpc_returns_gate.py)
 set_tests_properties(rpc_returns_gate PROPERTIES TIMEOUT 60)
 
+# A struct-backed row's handler answers its struct (remote::Answer), no row
+# goes back to a string, and open data is listed with why
+# (docs/scripting/rpc.md#an-answer-is-a-struct).
+add_test(NAME rpc_results_gate
+         COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/rpc_results_gate.py)
+set_tests_properties(rpc_results_gate PROPERTIES TIMEOUT 60)
 # A misspelt result field, or a required one left out, does not build
 # (docs/scripting/rpc.md#an-answer-is-a-struct).
 add_test(NAME rpc_results_compile_gate
