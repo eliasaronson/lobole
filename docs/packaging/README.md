@@ -7,9 +7,9 @@ ninja …"`) are in the repository's `CLAUDE.md` and `CONTRIBUTING.md`.
 | channel | who it is for | recipe | GUI |
 |---|---|---|---|
 | Nix flake | Nix and NixOS users | `flake.nix` | yes |
-| Container image | CI, servers, agents | `flake.nix` `dockerHeadless` | no |
+| Container image | CI, servers, agents | `flake.nix` `dockerHeadless` | no window; renders on lavapipe or a GPU passed in |
 | GUI AppImage | desktop users on glibc 2.35 or newer | `packaging/appimage/` | yes |
-| `nix bundle` AppImage | headless use on any distro | `nix bundle --bundler github:ralismark/nix-appimage .#default` | no |
+| `nix bundle` AppImage | headless use on any distro | `nix bundle --bundler github:ralismark/nix-appimage .#lobole-rendering` | no window; renders on the lavapipe it carries |
 | Flatpak | desktop users on any distro | `packaging/flatpak/`, `tools/flatpak-build.sh` | yes |
 | Windows | Windows users | `packaging/windows/` (cross-compiled on Linux) | yes |
 | macOS app | Apple Silicon Macs on macOS 26 or newer | [`packaging/macos/`](#the-macos-app) | yes |
@@ -18,7 +18,10 @@ The Vulkan driver (ICD) is the host's on every channel but macOS, which has
 no system Vulkan: [the app](#the-macos-app) carries MoltenVK and the loader.
 Every channel needs a working Vulkan driver for the GUI, except the GUI
 AppImage, which carries Mesa's lavapipe for a host that has none
-([The GUI AppImage](#the-gui-appimage)).
+([The GUI AppImage](#the-gui-appimage)). A `--headless` instance needs one
+only once something asks it for pixels; the container image and the
+headless AppImage carry nixpkgs Mesa's Vulkan drivers for that
+([The container image](#the-container-image)).
 
 A release is built from one tag by `.github/workflows/release.yml`, which
 publishes both AppImages, the Ubuntu `.deb`, the Windows zip and
@@ -52,12 +55,17 @@ the absence of a literal anywhere else.
 On the tag, `release.yml` refuses a tag that is not `v` + `VERSION` or whose
 metainfo release is missing or has no notes. It then builds, in parallel:
 
-- the headless AppImage from the flake (`nix bundle`, the bundler pinned by
-  revision);
+- the headless AppImage from the flake (`nix bundle` of
+  `.#lobole-rendering`, the bundler pinned by revision);
 - the GUI AppImage in `ubuntu:22.04` ([The GUI AppImage](#the-gui-appimage)),
   then run in fresh Ubuntu 22.04, Ubuntu 24.04, Debian 13 and Fedora images,
   windowed as well as headless;
 - the container image (`.#dockerHeadless`);
+
+each Linux artifact's smoke (`tools/release-smoke.py --screenshot
+--expect-software`) also takes one screenshot, which starts the renderer,
+and holds `ping.renderer` to `not_started` before it and a software device
+after it;
 - the Windows portable zip and installer, cross-built against the flake's
   nixpkgs (`NIX_PATH` is pinned to it, rather than a channel);
 - the Ubuntu 26.04 `.deb` ([The Debian package](#the-debian-package)),
@@ -219,7 +227,8 @@ is what to read first; by what it names:
   writes neither, and two such crashes in a row start it by themselves
   (docs/ui/settings.md#safe-mode).
 - **No window needed?** `lobole --headless --remote 0` serves the scripting
-  surface with no GPU at all; `--offscreen` renders without a window.
+  surface with no window, and needs a GPU (or Mesa's lavapipe) only when
+  something asks it for a picture.
 
 Landing on a lesser device than the best one present is not a failure: the
 app says so once, keeps a notice in the menu bar, and Help ▸ About names the
@@ -256,8 +265,15 @@ and the fonts are vendored in-tree.
   `nix/netgen-lean.nix`: built without MPI, Python and its GUI, which Loböle
   never uses and which would otherwise pull numpy and a Fortran compiler into
   the runtime closure through metadata references.
+- `packages.x86_64-linux.lobole-rendering`: `lobole` wrapped so the loader
+  also reads nixpkgs Mesa's Vulkan drivers (`VK_ADD_DRIVER_FILES`: lavapipe,
+  radv, anv), found by glob at build time because their file names move
+  between Mesa releases. The headless AppImage and the image are built from
+  it; the default package is not, since on NixOS `/run/opengl-driver` is the
+  right driver set.
 - `packages.x86_64-linux.dockerHeadless`: a layered OCI image running
-  `lobole --headless --remote 8437 --remote-bind-all`. The RPC server is
+  `lobole --headless --remote 8437 --remote-bind-all`
+  ([The container image](#the-container-image)). The RPC server is
   unauthenticated and loopback-only by default; `--remote-bind-all` is right
   inside a container's namespaced network, and the port should not be
   published to a network you do not trust. A release tag builds it, smokes
@@ -300,7 +316,41 @@ Patching OpenCASCADE means nixpkgs' binary cache no longer has it: the first
 On NixOS the loader finds the host driver through `/run/opengl-driver`.
 Elsewhere a Nix-built Vulkan app cannot see the system's driver, so the
 window needs [nixGL](https://github.com/nix-community/nixGL)
-(`nixGL lobole`); headless runs anywhere.
+(`nixGL lobole`); headless runs anywhere, and `.#lobole-rendering` renders
+there on lavapipe.
+
+### The container image
+
+`nix build .#dockerHeadless && docker load < result` makes
+`lobole-headless:latest`: `--headless --remote 8437 --remote-bind-all`, the
+app's runtime closure, busybox and the TLS roots, no Python. It renders
+when asked: the first screenshot brings the renderer up
+([rendering](../rendering/README.md#starting-the-renderer-when-first-asked))
+on the best device it can see, and `ping.renderer` names it, so a client
+can tell a GPU from lavapipe.
+
+```
+docker run --rm -p 8437:8437 lobole-headless:latest                    # lavapipe (CPU)
+docker run --rm -p 8437:8437 --device /dev/dri lobole-headless:latest  # AMD or Intel GPU (radv, anv)
+docker run --rm -p 8437:8437 --gpus all \
+  -e NVIDIA_DRIVER_CAPABILITIES=graphics,compute lobole-headless:latest # NVIDIA GPU
+```
+
+It carries all of nixpkgs Mesa's Vulkan drivers (lavapipe, radv and anv come
+from the same package), so an AMD or Intel GPU passed in with `--device
+/dev/dri` is found by its own manifest, and the device pick prefers a real
+GPU to lavapipe. NVIDIA's driver is not in Mesa: the NVIDIA container
+toolkit mounts the host's driver into the container under
+`/usr/lib/x86_64-linux-gnu`, its manifest under `/usr/share/vulkan/icd.d`
+or `/etc/vulkan/icd.d`, where a Nix-built loader never looks. The image's
+entry point is a small wrapper (`imageEntry` in `flake.nix`) that adds
+those manifest directories to `VK_ADD_DRIVER_FILES` and the library
+directory to `LD_LIBRARY_PATH` when they exist, and changes nothing when
+they do not; the image holds no other `/usr/lib`, so that path can only load
+what the toolkit mounted. The GPU also serves the FEM and
+topology-optimisation compute paths, which use the same device. CI has no
+GPU, so the release checks only the lavapipe case; the GPU cases are checked
+by hand on a machine that has one.
 
 **The binary cache** is `eliasaronson.cachix.org`, which the flake's
 `nixConfig` names: Nix asks before using it, or `--accept-flake-config`
@@ -477,9 +527,12 @@ update. The headless AppImage is a Nix bundle and carries none.
 
 ## The headless AppImage
 
-`nix bundle --bundler github:ralismark/nix-appimage .#default` closure-packs
-the flake's package into a self-contained AppImage. It runs `--headless`,
-`--remote` and the document engine on any distro. **It cannot run the
+`nix bundle --bundler github:ralismark/nix-appimage .#lobole-rendering`
+closure-packs the flake's package, with nixpkgs Mesa's Vulkan drivers
+([The container image](#the-container-image)), into a self-contained
+AppImage. It runs `--headless`, `--remote` and the document engine on any
+distro, and renders when asked on the lavapipe it carries: it could never
+load a host driver, so lavapipe is its only renderer. **It cannot run the
 windowed GUI, on any distro**: a Vulkan app and the host GPU driver must
 share one glibc in one process, and the bundle carries its own newer glibc.
 With the bundle's glibc in charge the host driver's `.so` cannot be found;

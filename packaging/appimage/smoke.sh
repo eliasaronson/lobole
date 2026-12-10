@@ -11,7 +11,10 @@
 # the Vulkan loader with Mesa's lavapipe, X11, fontconfig, D-Bus) and Xvfb,
 # with whichever package manager the image has, then:
 #   - tools/release-smoke.py: it starts, models with OpenCASCADE, solves a
-#     sketch, finds the ccx it carries and solves a study on it (--calculix);
+#     sketch, finds the ccx it carries and solves a study on it (--calculix),
+#     and its --headless instance starts a renderer for one screenshot, on
+#     a software device (--screenshot --expect-software: no container has a
+#     GPU), which ping names;
 #   - a GUI test (app/boots_and_renders) in a window on Xvfb: the host's
 #     Vulkan driver loads into the bundled app and renders, which is what
 #     the nix bundle could not do;
@@ -101,8 +104,11 @@ if ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))'; then
 fi
 
 export APPIMAGE_EXTRACT_AND_RUN=1
+shots="${LOBOLE_SMOKE_LOG_DIR:-/tmp}"
+mkdir -p "$shots"
 "$python" "$repo/tools/release-smoke.py" --port 8437 --version "$version" \
-  --calculix -- "$appimage"
+  --calculix --screenshot "$shots/headless-$lane.png" --expect-software \
+  -- "$appimage"
 
 Xvfb :99 -screen 0 1600x1000x24 &
 xvfb=$!

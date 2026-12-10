@@ -75,12 +75,13 @@ jobs:
         run: nix build .#default -L
 
       # Headless only: the bundle carries its own glibc, which the host's GPU
-      # driver cannot share (docs/packaging/README.md#the-headless-appimage).
+      # driver cannot share (docs/packaging/README.md#the-headless-appimage);
+      # it renders on the lavapipe it carries (.#lobole-rendering).
       - name: Bundle the headless AppImage
         run: |
           nix bundle \
             --bundler github:ralismark/nix-appimage/7946addbc0d97e358a6d7aefe5e82310f0fe6b18 \
-            .#default -o appimage
+            .#lobole-rendering -o appimage
           cp -L appimage "lobole-${{ needs.check.outputs.version }}-x86_64-headless.AppImage"
           chmod +x lobole-*.AppImage
 
@@ -92,8 +93,10 @@ jobs:
           if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
             sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           fi
+          mkdir -p smoke-logs
           python3 tools/release-smoke.py --port 8437 \
             --version "${{ needs.check.outputs.version }}" \
+            --screenshot smoke-logs/appimage.png --expect-software \
             -- "./lobole-${{ needs.check.outputs.version }}-x86_64-headless.AppImage"
 
       - name: Build the container image
@@ -102,8 +105,13 @@ jobs:
       - name: Smoke the container image
         run: |
           docker load < image.tar.gz
-          docker run -d --rm --name lobole -p 8437:8437 lobole-headless:latest
-          python3 tools/release-smoke.py --attach --port 8437
+          # The screenshot is written by the app, inside the container: the
+          # directory is mounted at the same path on both sides.
+          mkdir -p "$PWD/smoke-logs"
+          docker run -d --rm --name lobole -p 8437:8437 \
+            -v "$PWD/smoke-logs:$PWD/smoke-logs" lobole-headless:latest
+          python3 tools/release-smoke.py --attach --port 8437 \
+            --screenshot "$PWD/smoke-logs/image.png" --expect-software
           docker rm -f lobole
 
       - name: The container's output

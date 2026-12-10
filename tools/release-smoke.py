@@ -42,6 +42,15 @@ tracing off; that a part built, saved and opened again is in `get_state`;
 and writes a screenshot of it to SHOT.png
 (docs/packaging/README.md#the-gui-appimage).
 
+`--screenshot SHOT.png` (every Linux artifact: the headless AppImage, the
+container image, the GUI AppImage's headless pass) takes one screenshot of
+the modelled box after the modelling checks: `ping.renderer` is
+`not_started` before it -- nothing so far asked for pixels -- and `ready`
+on a named device after it, and the PNG is a picture
+(docs/rendering/README.md#starting-the-renderer-when-first-asked).
+`--expect-software` also requires that device to be a software one (no
+container or CI runner has a GPU).
+
 `--system-faults` (Windows, run by packaging/windows/smoke.sh) checks the
 crash handler with faults in the system's own code, on a worker thread,
 through `debug_crash` (docs/architecture.md#crashes-and-stalls):
@@ -483,6 +492,29 @@ def check_software_device(cmd, port, timeout, shot):
           f"opened a saved part and wrote {shot}")
 
 
+def check_screenshot(port, shot, expect_software):
+    """One screenshot, which starts a --headless instance's renderer: the
+    renderer before and after it, and the picture."""
+    c = Client(port)
+    before = c.call("ping").get("renderer", {})
+    if before.get("state", "not_started") != "not_started":
+        sys.exit(f"FAIL: the renderer was started before anything asked for "
+                 f"pixels: {before}")
+    c.call("screenshot", path=os.path.abspath(shot), view="iso", fit=True)
+    after = c.call("ping").get("renderer", {})
+    if after.get("state") != "ready" or not after.get("device"):
+        sys.exit(f"FAIL: the screenshot did not leave a renderer up: {after}")
+    if expect_software and not after.get("software"):
+        sys.exit(f"FAIL: expected a software device here, got {after}")
+    data = pathlib.Path(shot).read_bytes()
+    if not data.startswith(b"\x89PNG") or len(data) < 4096:
+        sys.exit(f"FAIL: the screenshot is not a picture ({len(data)} bytes)")
+    c.close()
+    return (f"{after['device']} ({after.get('type', '?')}"
+            f"{', restarted' if after.get('restarted') else ''}), "
+            f"wrote {shot}")
+
+
 def main():
     ap = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n")[0])
     ap.add_argument("--port", type=int, default=8437)
@@ -506,6 +538,13 @@ def main():
                     help="no hardware device here: a window must render on "
                          "a software device and say so; its screenshot goes "
                          "to SHOT, instead of the modeling checks")
+    ap.add_argument("--screenshot", metavar="SHOT",
+                    help="after the modelling checks, take one screenshot "
+                         "to SHOT: the renderer starts for it and ping says "
+                         "on which device")
+    ap.add_argument("--expect-software", action="store_true",
+                    help="with --screenshot: the device must be a software "
+                         "one (no GPU here)")
     ap.add_argument("--self-test", action="store_true",
                     help="check stop() against a stand-in launcher that "
                          "runs the app as its child, and exit")
@@ -556,6 +595,9 @@ def main():
         check_models(args.port)
         solver = (check_calculix(args.port, args.cmd[:-1])
                   if args.calculix else None)
+        shot = (check_screenshot(args.port, args.screenshot,
+                                 args.expect_software)
+                if args.screenshot else None)
     finally:
         if proc is not None:
             stop(proc)
@@ -563,6 +605,8 @@ def main():
           f"answers, models a box and solves a sketch")
     if solver:
         print(f"release-smoke: CalculiX: {solver}")
+    if shot:
+        print(f"release-smoke: renders on {shot}")
 
 
 if __name__ == "__main__":

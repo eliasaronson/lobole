@@ -148,6 +148,57 @@
         };
       };
 
+      # The app with a renderer of its own: nixpkgs Mesa's Vulkan drivers
+      # handed to the loader in VK_ADD_DRIVER_FILES. lavapipe renders on the
+      # CPU wherever there is no GPU (docs/rendering/README.md
+      # #starting-the-renderer-when-first-asked), and radv and anv, from the
+      # same package, find an AMD or Intel GPU passed in (`--device
+      # /dev/dri`); the device pick prefers a real GPU to lavapipe. A
+      # Nix-built loader never reads the host's /usr/share/vulkan, so the
+      # bundle and the image could not render at all without this. The
+      # manifests are found by glob at build time: their names move between
+      # Mesa releases (lvp_icd.x86_64.json became lvp_icd.json; ci.yml has
+      # the same note). The default package is not wrapped: on NixOS the
+      # host's /run/opengl-driver is the right driver set.
+      loboleRendering = pkgs.runCommand "lobole-rendering-${lobole.version}" {
+        nativeBuildInputs = [ pkgs.makeWrapper ];
+        meta = lobole.meta;
+      } ''
+        shopt -s nullglob
+        icd=${pkgs.mesa}/share/vulkan/icd.d
+        lvp=( $icd/lvp_icd*.json )
+        if [ ''${#lvp[@]} -eq 0 ]; then
+          echo "no lavapipe manifest under $icd:"; ls "$icd"; exit 1
+        fi
+        drivers=( "''${lvp[@]}" $icd/radeon_icd*.json $icd/intel_icd*.json )
+        mkdir -p $out/bin
+        ln -s ${lobole}/share $out/share
+        makeWrapper ${lobole}/bin/lobole $out/bin/lobole \
+          --prefix VK_ADD_DRIVER_FILES : "$(IFS=:; echo "''${drivers[*]}")"
+      '';
+
+      # The image's entry point. The NVIDIA container toolkit (`--gpus all`,
+      # NVIDIA_DRIVER_CAPABILITIES=graphics,compute) mounts the host's
+      # driver under /usr/lib/x86_64-linux-gnu and its manifest under
+      # /usr/share/vulkan/icd.d or /etc/vulkan/icd.d, where a Nix-built
+      # loader never looks: those are added to VK_ADD_DRIVER_FILES and the
+      # library directory to LD_LIBRARY_PATH when they exist, and nothing
+      # changes when they do not. The image holds no other /usr/lib, so that
+      # path can only load what the toolkit mounted.
+      imageEntry = pkgs.writeShellScript "lobole-image-entry" ''
+        for dir in /usr/share/vulkan/icd.d /etc/vulkan/icd.d; do
+          for f in "$dir"/*.json; do
+            [ -e "$f" ] || continue
+            VK_ADD_DRIVER_FILES="''${VK_ADD_DRIVER_FILES:+$VK_ADD_DRIVER_FILES:}$f"
+          done
+        done
+        if [ -d /usr/lib/x86_64-linux-gnu ]; then
+          LD_LIBRARY_PATH="/usr/lib/x86_64-linux-gnu''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+        fi
+        export VK_ADD_DRIVER_FILES LD_LIBRARY_PATH
+        exec ${loboleRendering}/bin/lobole "$@"
+      '';
+
       loboleHeadlessChecks = lobole.overrideAttrs (old: {
         pname = "lobole-headless-checks";
         cmakeFlags = [ "-DCMAKE_BUILD_RPATH_USE_ORIGIN=ON" "-DLOBOLE_BUILD_TESTS=ON" ];
@@ -169,13 +220,17 @@
       packages.${system} = {
         default = lobole;
         lobole = lobole;
+        # What `nix bundle` makes the headless AppImage from, and the image
+        # runs: the app with Mesa's Vulkan drivers (above).
+        lobole-rendering = loboleRendering;
 
         # A headless image: the document engine and its JSON-RPC surface with
-        # no GPU, no display server and no desktop stack. That is the whole
-        # application minus the viewport — modelling, measurement, FEM,
-        # drawings, import/export — which is what CI, batch jobs and agents
-        # actually drive. A GUI image would need the host's GPU drivers
-        # inside it; use Nix or the Flatpak for that.
+        # no window, no display server and no desktop stack, rendering when
+        # asked -- on lavapipe, or on a GPU passed in (docs/packaging/
+        # README.md#the-container-image). That is the whole application
+        # minus the window — modelling, measurement, FEM, drawings,
+        # import/export, screenshots and stills — which is what CI, batch
+        # jobs and agents actually drive.
         #
         # Build and run:
         #   nix build .#dockerHeadless && docker load < result
@@ -194,7 +249,7 @@
           # OpenCASCADE and Netgen.
           maxLayers = 100;
           contents = [
-            lobole
+            loboleRendering
             pkgs.cacert  # TLS roots, for anything that reaches out
             pkgs.busybox # a shell, so `docker exec` is useful
           ];
@@ -206,14 +261,14 @@
           # GUI, so numpy and gfortran are not in it (the closure measured
           # 503 MiB there, against 1.8 GiB with stock netgen).
           config = {
-            Entrypoint = [ "${lobole}/bin/lobole" ];
+            Entrypoint = [ "${imageEntry}" ];
             Cmd = [ "--headless" "--remote" "8437" "--remote-bind-all" ];
             ExposedPorts = { "8437/tcp" = { }; };
             WorkingDir = "/work";
             Labels = {
               "org.opencontainers.image.title" = "Loböle (headless)";
               "org.opencontainers.image.description" =
-                "Parametric B-Rep CAD engine with a JSON-RPC interface; no GUI.";
+                "Parametric B-Rep CAD engine with a JSON-RPC interface; no GUI, renders when asked.";
               "org.opencontainers.image.licenses" = "AGPL-3.0-or-later";
               "org.opencontainers.image.source" =
                 "https://github.com/eliasaronson/lobole";
