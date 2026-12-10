@@ -3827,7 +3827,7 @@ static uint64_t ActiveSaveStamp(const ui::AppState& state) {
   return 0;
 }
 
-EditMarks MarkEdits(const ui::AppState& state) {
+EditMarks MarkEdits(const ui::AppState& state, bool forRollback) {
   EditMarks marks;
   marks.activePart = state.activePart;
   marks.activeStamp = ActiveSaveStamp(state);
@@ -3844,6 +3844,18 @@ EditMarks MarkEdits(const ui::AppState& state) {
   marks.sim = state.sim.get();
   marks.simUndo = state.simHistory.undo.size();
   marks.projectVarUndo = state.projectVarHistory.undo.size();
+  if (!forRollback)
+    return marks;
+  if (state.commands)
+    marks.commandRedo = state.commands->MarkRedo();
+  marks.assemblyRedo = state.assemblyHistory.redo;
+  marks.assemblyRedoStamps = state.assemblyHistory.redoStamps;
+  marks.drawingRedo = state.drawingHistory.redo;
+  marks.drawingRedoStamps = state.drawingHistory.redoStamps;
+  marks.jobRedo = state.jobHistory.redo;
+  marks.jobRedoStamps = state.jobHistory.redoStamps;
+  marks.simRedo = state.simHistory.redo;
+  marks.simRedoStamps = state.simHistory.redoStamps;
   marks.projectVarRedo = state.projectVarHistory.redo;
   auto& mutableState = const_cast<ui::AppState&>(state);
   for (size_t i = 0; i < state.parts.size(); i++)
@@ -3856,14 +3868,17 @@ EditMarks MarkEdits(const ui::AppState& state) {
       marks.stashedSims.push_back(
           {slot.id, slot.sim.get(), slot.simHistory.undo.size(),
            slot.sim->Version(),
-           std::make_shared<const fem::SimDocument>(*slot.sim)});
+           std::make_shared<const fem::SimDocument>(*slot.sim),
+           slot.simHistory.redo, slot.simHistory.redoStamps});
     }
   for (size_t i = 0; i < state.parts.size(); i++)
     if (static_cast<int>(i) != state.activePart && state.parts[i].doc) {
       const ui::PartSlot& slot = state.parts[i];
       marks.stashedStacks.push_back(
           {slot.id, slot.doc.get(), slot.commands.get(),
-           slot.commands ? slot.commands->UndoDepth() : 0});
+           slot.commands ? slot.commands->UndoDepth() : 0,
+           slot.commands ? slot.commands->MarkRedo()
+                         : CommandStack::RedoMark{}});
     }
   return marks;
 }
@@ -3909,6 +3924,10 @@ std::string RollBackEdits(ui::AppState& state, const EditMarks& marks) {
   } else if (partMarked) {
     undone = state.commands->RollbackSince(marks.commandDepth, *state.document);
   }
+  // The redo the call's first edit cleared. Only where the stack is back at
+  // its mark: a call that undid below it moved entries the mark never saw.
+  if (partMarked && state.commands->UndoDepth() == marks.commandDepth)
+    state.commands->RestoreRedo(marks.commandRedo);
   if (undone > 0)
     what.push_back(std::to_string(undone) + " edit(s) undone");
   if (varsUndone > 0)
@@ -3931,6 +3950,8 @@ std::string RollBackEdits(ui::AppState& state, const EditMarks& marks) {
                          "' undone");
           restoredSlots.push_back(slot.id);
         }
+        if (m.commands && slot.commands->UndoDepth() == depth)
+          slot.commands->RestoreRedo(m.redo);
       }
   }
   // A simulation edited behind the active tab: its document as marked, and
@@ -3949,6 +3970,8 @@ std::string RollBackEdits(ui::AppState& state, const EditMarks& marks) {
           h.undo.resize(m.undo);
         if (h.undoStamps.size() > m.undo)
           h.undoStamps.resize(m.undo);
+        h.redo = m.redo;
+        h.redoStamps = m.redoStamps;
         what.push_back("'" + slot.name + "' restored");
         restoredSlots.push_back(slot.id);
       }
@@ -3966,50 +3989,56 @@ std::string RollBackEdits(ui::AppState& state, const EditMarks& marks) {
       state.parts[i].lastSavedVersion = ui::SlotVersion(state, i);
   }
   // The snapshot histories: every edit pushed its pre-edit copy, so undoing
-  // back to the mark and dropping the redo entries that made restores
-  // exactly the state before the call.
-  if (state.assembly && state.assembly.get() == marks.assembly &&
-      state.assemblyHistory.undo.size() > marks.assemblyUndo) {
-    size_t n = 0;
-    while (state.assemblyHistory.undo.size() > marks.assemblyUndo &&
-           ui::UndoAssembly(state))
-      n++;
-    auto& h = state.assemblyHistory;
-    h.redo.resize(h.redo.size() - std::min(n, h.redo.size()));
-    h.redoStamps.resize(h.redoStamps.size() - std::min(n, h.redoStamps.size()));
-    ui::SolveActiveAssembly(state);
-    what.push_back("the assembly restored");
+  // back to the mark restores exactly the state before the call; the redo
+  // the call's first edit cleared then goes back as marked, in place of the
+  // entries the undo moved onto it.
+  const auto putRedoBack = [](auto& h, size_t undoMark, const auto& redo,
+                              const std::vector<uint64_t>& stamps) {
+    if (h.undo.size() != undoMark)
+      return;
+    h.redo = redo;
+    h.redoStamps = stamps;
+  };
+  if (state.assembly && state.assembly.get() == marks.assembly) {
+    if (state.assemblyHistory.undo.size() > marks.assemblyUndo) {
+      while (state.assemblyHistory.undo.size() > marks.assemblyUndo &&
+             ui::UndoAssembly(state)) {
+      }
+      ui::SolveActiveAssembly(state);
+      what.push_back("the assembly restored");
+    }
+    putRedoBack(state.assemblyHistory, marks.assemblyUndo, marks.assemblyRedo,
+                marks.assemblyRedoStamps);
   }
-  if (state.drawing && state.drawing.get() == marks.drawing &&
-      state.drawingHistory.undo.size() > marks.drawingUndo) {
-    size_t n = 0;
-    while (state.drawingHistory.undo.size() > marks.drawingUndo &&
-           ui::UndoDrawing(state))
-      n++;
-    auto& h = state.drawingHistory;
-    h.redo.resize(h.redo.size() - std::min(n, h.redo.size()));
-    h.redoStamps.resize(h.redoStamps.size() - std::min(n, h.redoStamps.size()));
-    what.push_back("the drawing restored");
+  if (state.drawing && state.drawing.get() == marks.drawing) {
+    if (state.drawingHistory.undo.size() > marks.drawingUndo) {
+      while (state.drawingHistory.undo.size() > marks.drawingUndo &&
+             ui::UndoDrawing(state)) {
+      }
+      what.push_back("the drawing restored");
+    }
+    putRedoBack(state.drawingHistory, marks.drawingUndo, marks.drawingRedo,
+                marks.drawingRedoStamps);
   }
-  if (state.job && state.job.get() == marks.job &&
-      state.jobHistory.undo.size() > marks.jobUndo) {
-    size_t n = 0;
-    while (state.jobHistory.undo.size() > marks.jobUndo && ui::UndoJob(state))
-      n++;
-    auto& h = state.jobHistory;
-    h.redo.resize(h.redo.size() - std::min(n, h.redo.size()));
-    h.redoStamps.resize(h.redoStamps.size() - std::min(n, h.redoStamps.size()));
-    what.push_back("the job restored");
+  if (state.job && state.job.get() == marks.job) {
+    if (state.jobHistory.undo.size() > marks.jobUndo) {
+      while (state.jobHistory.undo.size() > marks.jobUndo &&
+             ui::UndoJob(state)) {
+      }
+      what.push_back("the job restored");
+    }
+    putRedoBack(state.jobHistory, marks.jobUndo, marks.jobRedo,
+                marks.jobRedoStamps);
   }
-  if (state.sim && state.sim.get() == marks.sim &&
-      state.simHistory.undo.size() > marks.simUndo) {
-    size_t n = 0;
-    while (state.simHistory.undo.size() > marks.simUndo && ui::UndoSim(state))
-      n++;
-    auto& h = state.simHistory;
-    h.redo.resize(h.redo.size() - std::min(n, h.redo.size()));
-    h.redoStamps.resize(h.redoStamps.size() - std::min(n, h.redoStamps.size()));
-    what.push_back("the simulation restored");
+  if (state.sim && state.sim.get() == marks.sim) {
+    if (state.simHistory.undo.size() > marks.simUndo) {
+      while (state.simHistory.undo.size() > marks.simUndo &&
+             ui::UndoSim(state)) {
+      }
+      what.push_back("the simulation restored");
+    }
+    putRedoBack(state.simHistory, marks.simUndo, marks.simRedo,
+                marks.simRedoStamps);
   }
   // Saved before the call and restored now: saved still. The restore moved
   // the stamp on, and without this a refused call would leave the project

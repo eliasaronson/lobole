@@ -1108,8 +1108,10 @@ struct RpcEditWatch {
   const ui::AppState& state;
   EditMarks before;
   explicit RpcEditWatch(const ui::AppState& s)
-      : state(s), before(MarkEdits(s)) {}
-  ~RpcEditWatch() { g_lastRpcEdited = !SameEdits(before, MarkEdits(state)); }
+      : state(s), before(MarkEdits(s, false)) {}
+  ~RpcEditWatch() {
+    g_lastRpcEdited = !SameEdits(before, MarkEdits(state, false));
+  }
 };
 
 } // namespace

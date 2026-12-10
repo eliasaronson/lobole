@@ -332,8 +332,70 @@ def planted(sources, rows):
     return sources, rows
 
 
+HEADER = os.path.join(REMOTE, "RemoteServerInternal.h")
+DISPATCH = os.path.join(REMOTE, "RemoteDispatch.cpp")
+
+
+def block(text, opener):
+    """The braces-balanced body that starts at `opener`, or ""."""
+    at = text.find(opener)
+    if at < 0:
+        return ""
+    brace = text.index("{", at)
+    return text[brace:body_end(text, brace) + 1]
+
+
+def redo_audit(header, dispatch):
+    """Every history EditMarks marks by its undo depth keeps its redo as
+    well, and RollBackEdits puts it back: the first edit a call makes clears
+    redo, as any new edit does, so a rollback that only undid the call's own
+    steps left the user's redo gone -- a refused call that changed the
+    history (docs/scripting/rpc.md#a-refused-call-changes-nothing)."""
+    marks = block(header, "struct EditMarks {")
+    rollback = block(dispatch, "std::string RollBackEdits(")
+    if not marks or not rollback:
+        return ["EditMarks or RollBackEdits not found: the redo audit is "
+                "reading the wrong files"]
+    problems = []
+    nested = re.findall(r'struct\s+(\w+)\s*\{([^{}]*)\}', marks)
+    top = re.sub(r'struct\s+\w+\s*\{[^{}]*\}', "", marks)
+    for name in re.findall(r'\bsize_t\s+([a-z]\w*?)(?:Undo|Depth)\s*=',
+                           top):
+        if not re.search(r'\b' + name + r'Redo\b', top):
+            problems.append(f"EditMarks marks {name}'s undo depth but not "
+                            f"its redo: add {name}Redo, and put it back in "
+                            f"RollBackEdits")
+        elif not re.search(r'\bmarks\.' + name + r'Redo\b', rollback):
+            problems.append(f"RollBackEdits never puts marks.{name}Redo "
+                            f"back")
+    for struct, body in nested:
+        if re.search(r'\bsize_t\s+(?:depth|undo)\b', body):
+            if not re.search(r'\bredo\b', body):
+                problems.append(f"EditMarks::{struct} marks an undo depth "
+                                f"but not its redo")
+            elif not re.search(r'\bm\.redo\b', rollback):
+                problems.append(f"RollBackEdits never puts a "
+                                f"{struct}'s redo back")
+    return problems
+
+
 def main():
     sources, rows = load()
+    with open(HEADER) as f:
+        header = f.read()
+    with open(DISPATCH) as f:
+        dispatch = f.read()
+    if not redo_audit(header.replace("assemblyRedo;", "assemblyKept;"),
+                      dispatch):
+        print("batch_rollback_gate: a history marked without its redo was "
+              "NOT found -- the redo audit is blind")
+        return 1
+    redo = redo_audit(header, dispatch)
+    if redo:
+        print(f"batch_rollback_gate: {len(redo)} problem(s):")
+        for p in redo:
+            print("  " + p)
+        return 1
     control = audit(*planted(sources, rows))
     if not any("planted_tab_hop" in p for p in control):
         print("batch_rollback_gate: the planted tab switch was NOT found -- "
@@ -347,7 +409,7 @@ def main():
         return 1
     flagged = sorted(m for m, r in rows.items() if "NotInBatch" in r["flags"])
     print(f"batch_rollback_gate: ok ({len(flagged)} methods NotInBatch, the "
-          f"planted tab switch found)")
+          f"planted tab switch found, every marked history keeps its redo)")
     return 0
 
 

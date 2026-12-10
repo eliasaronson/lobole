@@ -408,6 +408,21 @@ public:
   // failed batch leaving nothing half-applied. Returns how many it undid.
   size_t RollbackSince(size_t depth, Document& doc);
 
+  // Where the redo stack stood, so a refused call can put it back: the
+  // first edit a call makes clears redo, as any new edit does, and a
+  // rollback that only undid the call's commands left the user's redo gone
+  // (docs/scripting/rpc.md#a-refused-call-changes-nothing). While a mark is
+  // alive the entries an edit clears are kept aside, not destroyed.
+  struct RedoMark {
+    std::vector<const Command*> redo;
+    std::shared_ptr<void> hold;
+  };
+  RedoMark MarkRedo() const;
+  // Puts the redo stack back as `mark` saw it, dropping whatever was pushed
+  // onto it since. False, with nothing changed, when an entry the mark saw
+  // is gone (redone since, and discarded by the rollback that undid it).
+  bool RestoreRedo(const RedoMark& mark);
+
   bool CanUndo() const { return !m_undo.empty(); }
   bool CanRedo() const { return !m_redo.empty(); }
   void Undo(Document& doc);
@@ -427,6 +442,13 @@ public:
   std::string RedoDescription() const;
 
 private:
+  // What a new edit does to redo: clears it, into m_clearedRedo while a
+  // RedoMark holds it.
+  void ClearRedo();
+
   std::vector<std::unique_ptr<Command>> m_undo;
   std::vector<std::unique_ptr<Command>> m_redo;
+  // Emptied when a mark starts a new hold: no mark alive can name them.
+  mutable std::vector<std::unique_ptr<Command>> m_clearedRedo;
+  mutable std::weak_ptr<void> m_redoHold;
 };

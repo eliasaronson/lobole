@@ -107,18 +107,33 @@ nlohmann::json ActivePartRevision(ui::AppState& state);
 // snapshot histories of an assembly, a drawing and a CAM job. A refusal
 // leaves the document as it was; without this, a handler that checked one
 // thing after changing another left the change behind under an error.
+//
+// And each one's redo: the first edit a call makes clears redo, as any new
+// edit does, so a rollback that only took the call's own steps back left
+// the user's redo gone. The marks keep it (the command stack holds what it
+// clears while its RedoMark lives; the snapshot histories are copied) and
+// the rollback puts it back.
 struct EditMarks {
   const void* document = nullptr;
   const void* commands = nullptr;
   size_t commandDepth = 0;
+  CommandStack::RedoMark commandRedo;
   const void* assembly = nullptr;
   size_t assemblyUndo = 0;
+  std::vector<AssemblyDocument> assemblyRedo;
+  std::vector<uint64_t> assemblyRedoStamps;
   const void* drawing = nullptr;
   size_t drawingUndo = 0;
+  std::vector<DrawingDocument> drawingRedo;
+  std::vector<uint64_t> drawingRedoStamps;
   const void* job = nullptr;
   size_t jobUndo = 0;
+  std::vector<cam::JobDocument> jobRedo;
+  std::vector<uint64_t> jobRedoStamps;
   const void* sim = nullptr;
   size_t simUndo = 0;
+  std::vector<fem::SimDocument> simRedo;
+  std::vector<uint64_t> simRedoStamps;
   // The project scope (variables, tables, templates): one cross-tab history,
   // whichever tab is active. Its redo is kept whole, because the first edit
   // a call makes clears it and a rollback has to put it back.
@@ -136,6 +151,7 @@ struct EditMarks {
     const void* document = nullptr;
     const void* commands = nullptr;
     size_t depth = 0;
+    CommandStack::RedoMark redo;
   };
   std::vector<StashedStack> stashedStacks;
   // The simulation tabs behind the active one, which an RPC edits without
@@ -147,6 +163,8 @@ struct EditMarks {
     size_t undo = 0;
     uint64_t version = 0;
     std::shared_ptr<const fem::SimDocument> before;
+    std::vector<fem::SimDocument> redo;
+    std::vector<uint64_t> redoStamps;
   };
   std::vector<StashedSim> stashedSims;
   // Whether the active tab was saved as it stood: a rollback restores the
@@ -156,11 +174,15 @@ struct EditMarks {
   uint64_t activeStamp = 0;
   uint64_t lastSaved = 0;
 };
-EditMarks MarkEdits(const ui::AppState& state);
+// `forRollback` false takes only what tells whether a call edited anything
+// (the depths, the tabs, the stamps): no redo, no copies, for a mark that
+// is only compared.
+EditMarks MarkEdits(const ui::AppState& state, bool forRollback = true);
 
 // Undo everything pushed since `marks` on the tab that is still the one
-// marked, and drop it from redo. Returns what was taken back, in words ("2
-// edit(s) undone and the job restored"), or "" when nothing had changed.
+// marked, and put every history's redo back as it was. Returns what was taken
+// back, in words ("2 edit(s) undone and the job restored"), or "" when nothing
+// had changed.
 std::string RollBackEdits(ui::AppState& state, const EditMarks& marks);
 
 // A parameter of the wrong TYPE, said the way a refusal says things: which

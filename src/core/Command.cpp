@@ -450,7 +450,7 @@ bool CommandStack::Execute(std::unique_ptr<Command> command, Document& doc) {
   if (doc.PendingBuild() != nullptr && doc.PendingSerial() != serialBefore)
     command->SetCausedBuild(doc.PendingSerial());
   m_undo.push_back(std::move(command));
-  m_redo.clear();
+  ClearRedo();
   return true;
 }
 
@@ -458,7 +458,7 @@ void CommandStack::PushApplied(std::unique_ptr<Command> command) {
   LOG_INFO("edit: {}", command->Description());
   command->SetStamp(NextActionStamp());
   m_undo.push_back(std::move(command));
-  m_redo.clear();
+  ClearRedo();
 }
 
 void CommandStack::Undo(Document& doc) {
@@ -481,6 +481,58 @@ void CommandStack::Redo(Document& doc) {
   doc.MarkEdited();
   m_undo.push_back(std::move(m_redo.back()));
   m_redo.pop_back();
+}
+
+void CommandStack::ClearRedo() {
+  if (m_redoHold.expired()) {
+    m_clearedRedo.clear();
+  } else {
+    for (auto& command : m_redo)
+      m_clearedRedo.push_back(std::move(command));
+  }
+  m_redo.clear();
+}
+
+CommandStack::RedoMark CommandStack::MarkRedo() const {
+  RedoMark mark;
+  mark.redo.reserve(m_redo.size());
+  for (const auto& command : m_redo)
+    mark.redo.push_back(command.get());
+  mark.hold = m_redoHold.lock();
+  if (!mark.hold) {
+    m_clearedRedo.clear();
+    mark.hold = std::make_shared<int>(0);
+    m_redoHold = mark.hold;
+  }
+  return mark;
+}
+
+bool CommandStack::RestoreRedo(const RedoMark& mark) {
+  // Where each entry the mark saw is now: still on redo, or cleared aside.
+  const auto find = [](std::vector<std::unique_ptr<Command>>& in,
+                       const Command* c) {
+    return std::find_if(in.begin(), in.end(),
+                        [c](const auto& p) { return p.get() == c; });
+  };
+  for (const Command* c : mark.redo)
+    if (find(m_redo, c) == m_redo.end() &&
+        find(m_clearedRedo, c) == m_clearedRedo.end())
+      return false;
+  std::vector<std::unique_ptr<Command>> redo;
+  redo.reserve(mark.redo.size());
+  for (const Command* c : mark.redo) {
+    auto it = find(m_redo, c);
+    if (it != m_redo.end()) {
+      redo.push_back(std::move(*it));
+      m_redo.erase(it);
+    } else {
+      it = find(m_clearedRedo, c);
+      redo.push_back(std::move(*it));
+      m_clearedRedo.erase(it);
+    }
+  }
+  m_redo = std::move(redo);
+  return true;
 }
 
 std::string CommandStack::UndoDescription() const {

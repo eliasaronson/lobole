@@ -150,7 +150,9 @@ def rollback_on(d, tmp):
     """rollback_on undoes a batch whose RESULT is bad, as a throwing call
     does (docs/scripting/rpc.md#a-batch-that-undoes-itself): a feature the
     batch broke, or a missed expect. The document -- its features, bodies,
-    undo history, project variables and saved flag -- is as it was; without
+    undo AND redo history, project variables and saved flag -- is as it
+    was (the first edit a batch makes clears redo, as any edit does, and
+    the rollback puts it back); without
     the parameter the same batch stays applied; a failure the part already
     had does not count; and what it cannot honour is refused before any
     call runs."""
@@ -167,13 +169,19 @@ def rollback_on(d, tmp):
         "type": "Fillet", "name": "Round", "radius": 4.0,
         "edges": [{"feature_id": base,
                    "element": q["matches"][0]["element"]}]})
+    # A step waiting on redo, which every rollback below must leave there.
+    spare = d.call("add_feature", feature={
+        "type": "Box", "name": "Spare", "on": "Top", "centered": False,
+        "offset": [0, 30], "width": 3, "depth": 3, "height": 3})
+    with_spare = [f["name"] for f in d.call("get_state")["features"]]
+    d.call("undo")
     d.call("save_project", path=os.path.join(tmp, "rollbacks.lob"))
 
     def world():
         st = d.call("get_state")
         return ([f["name"] for f in st["features"]],
                 sorted(round(b["volume_mm3"], 3) for b in st["bodies"]),
-                st["can_undo"],
+                st["can_undo"], st["can_redo"],
                 {v["name"]: v["expression"]
                  for v in d.call("list_variables")["variables"]
                  if v["scope"] == "project"})
@@ -191,7 +199,22 @@ def rollback_on(d, tmp):
         "name": "rb_leak", "expression": "3"}}
 
     before = world()
+    expect(before[3], "the undone Spare waits on redo")
     volume = sum(before[1])
+
+    def redo_is_spare(after):
+        """Redo still brings back exactly the Spare that was undone."""
+        r = d.call("redo")
+        expect(world()[0] == with_spare,
+               f"redo after {after} brings the Spare back: {r} {world()}")
+        expect(r["digest"]["bodies"] == spare["digest"]["bodies"],
+               f"...as the same geometry: {r['digest']} vs "
+               f"{spare['digest']}")
+        d.call("undo")
+        expect(world() == before, f"and undo takes it again: {world()}")
+        # A redo and its undo move the version on: saved again, so the
+        # saved flag the next rollback must keep is the project's own.
+        d.call("save_project", path=os.path.join(tmp, "rollbacks.lob"))
     # The batch's second feature fails to build.
     try:
         d.call("batch", calls=[good, nothing, leak], rollback_on="regen")
@@ -204,9 +227,16 @@ def rollback_on(d, tmp):
         expect([f["name"] for f in e.failed] == ["Nothing"] and not e.checks,
                f"the diagnostic carries the row: {e.diagnostic}")
     expect(world() == before,
-           f"the features, bodies, undo history and project variables are "
-           f"as they were: {world()} vs {before}")
+           f"the features, bodies, undo and redo history and project "
+           f"variables are as they were: {world()} vs {before}")
     expect(not d.call("ping")["dirty"], "and the project still reads saved")
+    redo_is_spare("rollback_on 'regen'")
+
+    # The same for a batch refused because a call threw.
+    refused(d, "batch", ["rolled back"], calls=[good, leak, {
+        "method": "delete_feature", "params": {"feature_id": 999999}}])
+    expect(world() == before, f"a thrown call: {world()} vs {before}")
+    redo_is_spare("a thrown call")
 
     # A project variable that breaks a feature already there: the variable
     # is undone with the rest, and the row carries the size that fits.
@@ -220,6 +250,7 @@ def rollback_on(d, tmp):
                f"the row carries its fits: {e.diagnostic}")
     expect(world() == before, f"rb_h is 5 again: {world()} vs {before}")
     expect(not d.call("ping")["dirty"], "and the project still reads saved")
+    redo_is_spare("a project variable rolled back")
     # The next undo is the Round's own: the rollback left no step behind.
     u = d.call("undo")
     expect(world()[0] == [n for n in before[0] if n != "Round"],
@@ -750,10 +781,18 @@ def main():
         expect(not d.call("ping")["dirty"],
                "a saved project reads saved after the rollback")
         # The history is as it was: the redo the batch's first edit cleared
-        # is back, and the rollback left no undo step of its own behind.
+        # is back -- the part's (the Slab batch undone above, which global
+        # redo takes first, its stamp the older) and the project's -- and
+        # the rollback left no undo step of its own behind.
+        d.call("redo")
+        names = [f["name"] for f in d.call("get_state")["features"]]
+        expect("Slab" in names and "Slab2" in names
+               and "later" not in project_scope()[0],
+               f"redo still restores the Slab batch first: {names} "
+               f"{project_scope()}")
         d.call("redo")
         expect(project_scope()[0].get("later") == "7",
-               f"redo still restores `later`: {project_scope()}")
+               f"and then `later`: {project_scope()}")
         d.call("undo")
         d.call("undo")
         expect("keep" not in project_scope()[0],
