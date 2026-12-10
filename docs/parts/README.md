@@ -259,7 +259,11 @@ inch screw: its nut and washer toggles place the metric ones.
   gasket or a defect, and saying so is what makes the second visible.
 - **Where the joint ends** is `parts::JointEnd`, shared with
   `check_fasteners` so the two agree: a blind floor, the end of a tapped
-  thread the screw engages (`ThreadEndAlong`), or a caller's bound — the
+  thread the screw engages (`ThreadEndAlong`: the nearest thread, carried
+  on through the regions of the same thread in the same placement that it
+  runs into, because a tapped Hole through two bodies of a part threads each
+  body's piece of the bore as its own region, and the first piece's end is
+  the face of the next body), or a caller's bound — the
   optional second pick, or (when checking) the joint's own nut, the first nut
   along the axis and any jam nut against it. A gap longer than the longest
   screw of that size is made in also ends it, at its near side: past it is
@@ -957,7 +961,8 @@ clearance table against ISO 273; an inch hole's nominal size, the inch
 fits and the B18.2.2 nut in mm; ASME B18.3's 1/4-20 row in mm, its refusal, its inch length
 series and a 1/4-20 x 3/4 measured against Table 1), `tests/test_actions.cpp` (`[parts]`: one part per spec and
 the part-tab refusal, the four derivation cases, whole joints with washers and
-nut, a second pick, a thread ends a joint, countersunk screws, a bolt mates
+nut, a second pick, a thread ends a joint, a thread run on through two
+bodies of a part, countersunk screws, a bolt mates
 the parts, riders, a rim on two placements, pieces following holes that
 move — a plate thickened and thinned, bores moved, a pre-v157 rider seated on
 its first solve, a suppressed hole's error, a 13.5 mm hole fitted as an

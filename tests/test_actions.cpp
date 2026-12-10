@@ -49,6 +49,7 @@
 #include "ui/StudyPanel.h"        // SimulationLoadLabel
 #include "ui/ViewActions.h"
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
@@ -1695,6 +1696,95 @@ TEST_CASE("A thread ends a joint the way a nut does",
   CHECK(fit.summary.find("carries on into Far") != std::string::npos);
 
   // And the check, which stores nothing and re-derives all of it, agrees.
+  const ui::FastenerReport report = ui::CheckFasteners(state);
+  for (const ui::FastenerCheck& finding : report.findings)
+    INFO(finding.part << ": " << finding.why);
+  CHECK(report.examined == 1);
+  CHECK(report.findings.empty());
+}
+
+TEST_CASE("A thread that runs on into the next body of its part is one thread",
+          "[actions][parts][thread][hole]") {
+  // A tapped Hole drilled through one body of a part into the next (a hub's
+  // bolting ring on its flange) threads the bore in both, one region a body.
+  // The joint ended at the FIRST region's end: the ring's bottom face, which
+  // is the flange's top, so the screw stopped exactly on the flange and
+  // fit_fastener read "there is no hole on this axis in Hub" about the hole
+  // it was threading into
+  // (docs/parts/README.md#deriving-a-fastener-from-a-hole). And a hole
+  // drilled exactly through the ring, its floor the flange's face, is a
+  // blind hole in the hub, not "no hole".
+  const double depth = GENERATE(10.0, 8.0); // into the flange; to its face
+  INFO("drilled " << depth);
+  ui::AppState state;
+  state.document = std::make_unique<Document>();
+  state.commands = std::make_unique<CommandStack>();
+  ui::EnsureParts(state);
+
+  const DrilledPlate cover = MakePlate(state, "Cover", 3.0, 6.6, -1.0, 0.0);
+  {
+    const size_t tab = ui::AddPart(state, "Hub");
+    ui::SetActivePart(state, tab);
+    Document& doc = *state.document;
+    const auto slab = [&](const char* name, float z, double t) {
+      auto sk = std::make_unique<SketchFeature>(
+          name, SketchPlane(glm::vec3(0, 0, z), glm::vec3(0, 0, 1),
+                            glm::vec3(1, 0, 0)));
+      sk->AddRectangle({-20, -20}, {20, 20});
+      doc.AddFeature(std::move(sk));
+      doc.AddFeature(std::make_unique<ExtrudeFeature>(
+          name, doc.GetFeature(doc.FeatureCount() - 1)->GetId(), t,
+          ExtrudeMode::NewBody));
+    };
+    slab("Flange", 0.0f, 4.0); // z 0..4
+    slab("Ring", 4.0f, 8.0);   // z 4..12, its own body on the flange
+    auto centre = std::make_unique<SketchFeature>(
+        "Centre", SketchPlane(glm::vec3(0, 0, 12), glm::vec3(0, 0, 1),
+                              glm::vec3(1, 0, 0)));
+    centre->AddEntity(sketch::Point{{0, 0}, 1});
+    doc.AddFeature(std::move(centre));
+    auto hole = std::make_unique<HoleFeature>(
+        "Tapping", doc.GetFeature(doc.FeatureCount() - 1)->GetId(),
+        HoleKind::Simple, 5.0, depth);
+    hole->fitThread = "M6";
+    hole->fitKind = "tapped";
+    hole->threadDepth = depth; // threaded to the floor
+    hole->pointAngleDeg = 180.0;
+    doc.AddFeature(std::move(hole));
+    doc.Regenerate();
+    INFO(doc.GetFeature(doc.FeatureCount() - 1)->GetError());
+    REQUIRE(doc.GetFeature(doc.FeatureCount() - 1)->GetError().empty());
+    REQUIRE(doc.GetBodies().size() == 2);
+    // The ring's bore and, drilled into it, the flange's.
+    CHECK(doc.GetBodies()[1].threadRegions.size() == 1);
+    CHECK(doc.GetBodies()[0].threadRegions.size() == (depth > 8.0 ? 1 : 0));
+  }
+
+  ui::SetActivePart(state, ui::AddAssembly(state, "Hub rig"));
+  const auto place = [&](const char* part, float z) {
+    Occurrence occ;
+    occ.partId = ui::PartIdByName(state, part);
+    occ.name = part;
+    occ.position = glm::vec3(0.0f, 0.0f, z);
+    return state.assembly->AddOccurrence(occ);
+  };
+  const uint64_t coverOcc = place("Cover", 12.0f); // z 12..15
+  place("Hub", 0.0f);
+
+  ui::FastenerRequest req;
+  req.dryRun = true;
+  const ui::FastenerFit fit =
+      ui::FitFastenerToHole(state, ui::RimPick{coverOcc, cover.topRim}, req);
+  INFO(fit.why << " / " << fit.summary);
+  REQUIRE(fit.ok);
+  CHECK(fit.blind);
+  // The cover's 3 and the thread, down to the floor.
+  CHECK_THAT(fit.grip, WithinAbs(3.0 + depth, 1e-3));
+
+  // The check, which re-derives the joint, agrees with the screw it made.
+  req.dryRun = false;
+  REQUIRE(ui::FitFastenerToHole(state, ui::RimPick{coverOcc, cover.topRim}, req)
+              .ok);
   const ui::FastenerReport report = ui::CheckFasteners(state);
   for (const ui::FastenerCheck& finding : report.findings)
     INFO(finding.part << ": " << finding.why);

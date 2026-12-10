@@ -985,7 +985,9 @@ FastenerFit FitFastenerToHole(AppState& state, const RimPick& rim,
     // misalignment, and it is worth separating from a blind hole: told "the
     // hole is 0 mm deep" a person goes looking for a drilling depth, when what
     // is wrong is that two holes do not line up.
-    const double into = blocked - blocking->enter;
+    // Into the PART, not the body it stops in (parts::PartEnter).
+    const double partEnter = parts::PartEnter(stack, *blocking);
+    const double into = blocked - partEnter;
     if (into < 1e-3)
       return fail("there is no hole on this axis in " + blocking->part +
                   " — the axis meets its face " + Mm(blocked) +
@@ -1068,7 +1070,7 @@ FastenerFit FitFastenerToHole(AppState& state, const RimPick& rim,
                   Mm(engagement) + " of thread an " + fit.size +
                   " needs to hold. Drill deeper, or use a smaller size.");
     length = parts::SnapLengthDown(request.standard, fit.size, fit.grip, &why);
-    if (length && *length < underHead + blocking->enter + engagement - 1e-3)
+    if (length && *length < underHead + partEnter + engagement - 1e-3)
       return fail("no stocked " + fit.size + " length reaches " +
                   blocking->part + " with " + Mm(engagement) +
                   " of thread engagement; the longest fitting screw is " +

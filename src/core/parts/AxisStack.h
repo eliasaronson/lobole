@@ -134,4 +134,14 @@ struct JointExtent {
 [[nodiscard]] const StackSegment*
 SegmentAt(const std::vector<StackSegment>& stack, double distance);
 
+// Where the material `seg` is part of begins: `seg.enter`, carried back
+// through the segments of the same placement that abut it. A part of several
+// bodies is one segment a body -- a hub's bolting ring and the flange under
+// it -- and a screw threaded through the ring into the flange is that many
+// millimetres into the HUB, not the 2 it reaches into the flange; a hole
+// whose floor is the flange's face is a blind hole in the hub, not "no hole
+// on this axis" (docs/parts/README.md#deriving-a-fastener-from-a-hole).
+[[nodiscard]] double PartEnter(const std::vector<StackSegment>& stack,
+                               const StackSegment& seg);
+
 } // namespace parts

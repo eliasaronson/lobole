@@ -764,12 +764,14 @@ FastenerReport CheckFasteners(AppState& state) {
     // holds a derivation to (~1x the nominal diameter), asked of the screw
     // that is actually there.
     if (const parts::StackSegment* threads = parts::SegmentAt(stack, grip)) {
-      const double engaged = screw->length - threads->enter;
+      // Into the part, through every body of it (parts::PartEnter).
+      const double enter = parts::PartEnter(stack, *threads);
+      const double engaged = screw->length - enter;
       if (engaged < *nominal - 1e-3) {
         finding.why = "has only " + Mm(std::max(engaged, 0.0)) +
                       " of thread in " + threads->part + ": an " + screw->size +
                       " needs " + Mm(*nominal) + " to hold, and the hole is " +
-                      Mm(grip - threads->enter) +
+                      Mm(grip - enter) +
                       " deep. Use a longer screw, or drill and tap deeper.";
         out.push_back(finding);
       }

@@ -312,7 +312,13 @@ double ThreadEndAlong(const std::vector<PlacedBody>& placed,
   if (len < 1e-12)
     return 0.0;
   const glm::dvec3 axis = dir / len;
-  double first = 0.0;
+  // Every coaxial thread of that designation on the line, as the span of the
+  // axis it covers, and the placement it is in.
+  struct Run {
+    double from = 0.0, to = 0.0;
+    uint64_t occurrence = 0, partId = 0;
+  };
+  std::vector<Run> runs;
   for (const PlacedBody& p : placed) {
     if (p.body == nullptr)
       continue;
@@ -330,14 +336,38 @@ double ThreadEndAlong(const std::vector<PlacedBody>& placed,
         continue;
       const double other =
           at + (glm::dot(span.axis, axis) > 0 ? span.length : -span.length);
-      const double end = std::max(at, other);
-      if (end <= 1e-6)
+      if (std::max(at, other) <= 1e-6)
         continue; // behind the head
-      if (first <= 0.0 || end < first)
-        first = end;
+      runs.push_back(
+          {std::min(at, other), std::max(at, other), p.occurrence, p.partId});
     }
   }
-  return first;
+  if (runs.empty())
+    return 0.0;
+  // The nearest thread's end...
+  const Run* first = &runs.front();
+  for (const Run& r : runs)
+    if (r.to < first->to)
+      first = &r;
+  // ...carried on through the rest of the SAME thread: a tapped Hole through
+  // several bodies of a part threads each body's piece of its bore as a
+  // region of its own (docs/modeling/holes-and-threads.md#hole). Stopping at
+  // the first piece's end put the joint's end on the face between two
+  // bodies, and the screw read as meeting the second one's face with "no
+  // hole on this axis" (docs/parts/README.md#deriving-a-fastener-from-a-hole).
+  // Only within one placement: two parts' threads that happen to meet are
+  // two joints.
+  double end = first->to;
+  for (bool grew = true; grew;) {
+    grew = false;
+    for (const Run& r : runs)
+      if (r.occurrence == first->occurrence && r.partId == first->partId &&
+          r.from <= end + 1e-3 && r.to > end + 1e-9) {
+        end = r.to;
+        grew = true;
+      }
+  }
+  return end;
 }
 
 JointExtent JointEnd(const std::vector<StackSegment>& stack,
@@ -415,6 +445,21 @@ const StackSegment* SegmentAt(const std::vector<StackSegment>& stack,
     if (distance >= seg.enter - 1e-6 && distance <= seg.exit + 1e-6)
       found = &seg;
   return found;
+}
+
+double PartEnter(const std::vector<StackSegment>& stack,
+                 const StackSegment& seg) {
+  double enter = seg.enter;
+  for (bool grew = true; grew;) {
+    grew = false;
+    for (const StackSegment& s : stack)
+      if (s.partId == seg.partId && s.occurrence == seg.occurrence &&
+          s.enter < enter - 1e-9 && s.exit >= enter - 1e-3) {
+        enter = s.enter;
+        grew = true;
+      }
+  }
+  return enter;
 }
 
 } // namespace parts
