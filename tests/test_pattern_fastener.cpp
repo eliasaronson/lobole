@@ -277,6 +277,64 @@ TEST_CASE("fit_fastener {pattern} fills every hole of a joint a pattern mate "
   CHECK(Occurrences(state) == 2);
 }
 
+TEST_CASE("A nutted joint a pattern mate locates ends at the far face of the "
+          "mated part, though its axis carries on into another",
+          "[parts][pattern][assembly]") {
+  ui::AppState state = MakeState();
+  const Rig r = MakeRig(state);
+  // A solid plate 14 mm under the tab, square across every hole's axis and
+  // in no pattern: the axis carries on into it, so read off the axis alone
+  // the joint was a blind hole in it and the nut was refused.
+  size_t rig = 0;
+  for (size_t i = 0; i < state.parts.size(); i++)
+    if (state.parts[i].name == "Rig")
+      rig = i;
+  const size_t plateSlot = ui::AddPart(state, "Plate"); // and active
+  state.document->AddFeature(std::make_unique<BoxFeature>(
+      "Plate", glm::vec3(-40, -30, -30), 80, 60, 10));
+  REQUIRE(state.document->Regenerate());
+  ui::SetActivePart(state, rig);
+  AssemblyDocument& a = *state.assembly;
+  const Occurrence* ot = a.FindById(r.tab);
+  Occurrence op;
+  op.name = "Plate";
+  op.partId = state.parts[plateSlot].id;
+  op.fixed = true;
+  op.position = ot->position;
+  op.orientation = ot->orientation;
+  a.AddOccurrence(op);
+  REQUIRE(ui::SolveActiveAssembly(state) == 0);
+
+  const ui::PatternPick pick{r.panel, {}, r.panelPattern};
+  ui::FastenerRequest request;
+  request.nut = "iso4032";
+  const ui::PatternFastenerFit placed =
+      ui::FitFastenersToPattern(state, pick, request);
+  INFO(placed.why);
+  REQUIRE(placed.ok);
+  REQUIRE(placed.fits.size() == 3);
+  // Each joint is the one the same rig without the plate gives: the panel
+  // and the tab clamped, the nut on the tab's far face.
+  ui::AppState bare = MakeState();
+  const Rig rb = MakeRig(bare);
+  request.dryRun = true;
+  const ui::PatternFastenerFit alone = ui::FitFastenersToPattern(
+      bare, ui::PatternPick{rb.panel, {}, rb.panelPattern}, request);
+  REQUIRE(alone.ok);
+  REQUIRE(alone.fits.size() == 3);
+  for (size_t k = 0; k < placed.fits.size(); k++) {
+    const ui::FastenerFit& f = placed.fits[k];
+    CHECK_FALSE(f.blind);
+    CHECK_THAT(f.grip, WithinAbs(alone.fits[k].grip, 1e-6));
+    CHECK(f.length == alone.fits[k].length);
+    CHECK(f.placed.size() == 2); // the screw and its nut
+  }
+  const ui::FastenerReport rep = ui::CheckFasteners(state);
+  CHECK(rep.examined == 3);
+  for (const ui::FastenerCheck& c : rep.findings)
+    FAIL_CHECK(c.kind << ": " << c.why);
+}
+
 TEST_CASE("fit_fastener {pattern} refuses before it places anything",
           "[parts][pattern][assembly]") {
   ui::AppState state = MakeState();

@@ -1562,9 +1562,80 @@ PatternFastenerFit FitFastenersToPattern(AppState& state,
                     "first");
   }
 
+  // The parts the joint clamps are the ones the pattern mates join: from
+  // this pattern, the pattern mated to it, the one mated to THAT (a spacer
+  // between panel and tab), in order. A nutted joint ends at the far face of
+  // the last of them, as a far-end pick would say: read off the axis alone,
+  // a tab screw whose line carries on into a panel 28 mm further down read
+  // as a blind hole, and its nut was refused.
+  std::vector<PlacedPattern> chain;
+  if (!request.nut.empty()) {
+    const std::vector<PlacedPattern> placed = PlacedPatterns(state);
+    uint64_t curOcc = pick.occurrence, curPat = pick.featureId;
+    std::vector<uint64_t> curInner = pick.innerPath;
+    std::set<uint64_t> usedMates;
+    for (bool grew = true; grew;) {
+      grew = false;
+      for (const Mate& m : state.assembly->GetMates()) {
+        if (!assembly::IsPatternMate(m) || usedMates.contains(m.id))
+          continue;
+        const auto on = [&](const Connector& c) {
+          return c.occurrenceId == curOcc && c.innerPath == curInner &&
+                 c.anchor.patternId == curPat;
+        };
+        const Connector* other = on(m.a) ? &m.b : on(m.b) ? &m.a : nullptr;
+        if (other == nullptr)
+          continue;
+        usedMates.insert(m.id);
+        for (const PlacedPattern& pp : placed)
+          if (pp.occurrence == other->occurrenceId &&
+              pp.innerPath == other->innerPath && pp.pattern != nullptr &&
+              pp.pattern->GetId() == other->anchor.patternId)
+            chain.push_back(pp);
+        curOcc = other->occurrenceId;
+        curInner = other->innerPath;
+        curPat = other->anchor.patternId;
+        grew = true;
+        break;
+      }
+    }
+  }
+  glm::dmat4 leafWorld(1.0);
+  for (const assembly::FlatInstance& f : flat)
+    if (&f == leaf)
+      leafWorld = f.world;
+  // The far end of hole `h`'s joint: the rim of the last chained pattern's
+  // hole on its axis, on the side away from that pattern's joint frame.
+  const auto farEndOf = [&](const PatternHole& h) -> std::optional<RimPick> {
+    const glm::dvec3 at = glm::dvec3(leafWorld * glm::dvec4(h.position, 1.0));
+    const glm::dvec3 ax = glm::normalize(glm::dvec3(
+        leafWorld * glm::dvec4(glm::dvec3(hp->JointFrame()[2]), 0.0)));
+    for (auto it = chain.rbegin(); it != chain.rend(); ++it) {
+      for (const PlacedPattern::Hole& ph : it->holes) {
+        const glm::dvec3 d = ph.world - at;
+        if (glm::length(d - glm::dot(d, ax) * ax) > 0.1)
+          continue;
+        const assembly::FlatInstance* pl = nullptr;
+        for (const assembly::FlatInstance& f : flat)
+          if (f.rootOccurrenceId == it->occurrence &&
+              f.innerIds == it->innerPath)
+            pl = &f;
+        if (pl == nullptr || pl->part == nullptr)
+          break;
+        std::string ignored;
+        if (const std::optional<ElementRef> r =
+                RimOfPatternHole(*pl->part, *it->pattern, ph.id, &ignored))
+          return RimPick{it->occurrence, *r, it->innerPath};
+        break;
+      }
+    }
+    return std::nullopt;
+  };
+
   // Every hole derived dry before anything is placed: one refusal refuses
   // them all.
   std::vector<RimPick> rims;
+  std::vector<FastenerRequest> reqs;
   for (const PatternHole& h : hp->Holes()) {
     std::string why;
     const std::optional<ElementRef> rim =
@@ -1573,13 +1644,23 @@ PatternFastenerFit FitFastenersToPattern(AppState& state,
       return fail("hole " + std::to_string(h.id) + " of '" + out.label +
                   "': " + why);
     RimPick rp{pick.occurrence, *rim, leaf->innerIds};
-    FastenerFit f = FitOne(state, rp, req, /*ownStep=*/false);
+    FastenerRequest hreq = req;
+    FastenerFit f;
+    if (const std::optional<RimPick> far = farEndOf(h)) {
+      hreq.farEnd = *far;
+      f = FitOne(state, rp, hreq, /*ownStep=*/false);
+      if (!f.ok)
+        hreq = req;
+    }
+    if (!hreq.farEnd.element.IsSet())
+      f = FitOne(state, rp, hreq, /*ownStep=*/false);
     if (!f.ok)
       return fail("hole " + std::to_string(h.id) + " of '" + out.label +
                   "': " + f.why);
     out.holes.push_back(h.id);
     out.fits.push_back(std::move(f));
     rims.push_back(std::move(rp));
+    reqs.push_back(std::move(hreq));
   }
   const auto isPick = [&](const Connector& c) {
     return c.occurrenceId == pick.occurrence && c.innerPath == pick.innerPath &&
@@ -1598,10 +1679,10 @@ PatternFastenerFit FitFastenersToPattern(AppState& state,
   // Placed as ONE undo step: every hole's hardware and whatever mates the
   // interfaces no pattern mate covers take.
   SnapshotAssembly(state);
-  req.dryRun = false;
   std::vector<FastenerFit> done;
   for (size_t k = 0; k < rims.size(); k++) {
-    FastenerFit f = FitOne(state, rims[k], req, /*ownStep=*/false);
+    reqs[k].dryRun = false;
+    FastenerFit f = FitOne(state, rims[k], reqs[k], /*ownStep=*/false);
     if (!f.ok) {
       // The dry run derived this hole; a refusal now is a fault, and the
       // joints already placed go back with the step.

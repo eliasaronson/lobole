@@ -1520,6 +1520,14 @@ Holes name by the pattern's hole ids (`ui::RimOfPatternHole`) -- and each
 joint is the one the rim path derives from it, with the pattern's `thread`
 as `size` (checked against the hole as ever; another `size` is refused).
 
+- **Where a nutted joint ends.** The parts a joint clamps are the ones the
+  pattern mates join along its axis: this pattern, the pattern mated to it,
+  the one mated to that (a spacer between panel and tab), in order. With a
+  `nut`, each hole's joint ends at the far rim of the last of them -- what a
+  `far_end` pick says on the rim path -- so an axis that carries on into
+  another part past the joint (a tab screw's line meeting a panel 28 mm
+  further down) no longer reads as a blind hole with its nut refused. A hole
+  whose derivation fails so ended is derived without it, as before.
 - Every hole is derived dry first; one refusal refuses the call naming the
   hole ("hole 2 of 'Panel/Panel holes': ..."), and nothing is placed.
 - Refused for a pattern with no Hole on it in that part ("'Tab/Tab holes'
@@ -1552,8 +1560,9 @@ drill=...)`, `part.copy_pattern(source, anchor, ...)`,
 (docs/scripting/sdk.md).
 
 `tests/test_pattern_fastener.cpp` fills a pattern and compares each joint
-with the rim path's on the same hole, refuses each case above with nothing
-placed, gives a pattern-located interface no fastener mate on both paths,
+with the rim path's on the same hole, ends a nutted joint at the mated
+part's far face with a plate on the axis past it, refuses each case above
+with nothing placed, gives a pattern-located interface no fastener mate on both paths,
 finds fastener mates redundant under a pattern mate added later, judges
 `no_hole` and `misaligned`, and reads the mark from the golden and from an
 older file's name; `tests/joint_pattern_smoke.py` fills one over the RPC
