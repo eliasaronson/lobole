@@ -17,6 +17,9 @@
 #include "core/Attachment.h"
 #include "core/Command.h"
 #include "core/Feature.h"
+#include "core/MeasureRadius.h"
+#include "core/MeshFit.h"
+#include "core/PartMeasures.h"
 #include "core/PrintAllowance.h"
 #include "core/SheetMetal.h"
 #include "core/catalog/Catalog.h"
@@ -32,6 +35,7 @@
 #include "remote/results/AssemblyResults.h"
 #include "remote/results/CatalogResults.h"
 #include "remote/results/DispatchResults.h"
+#include "remote/results/MeasureResults.h"
 #include "remote/results/ModelingResults.h"
 #include "remote/results/PrintResults.h"
 #include "ui/AppState.h"
@@ -856,6 +860,83 @@ TEST_CASE("export_print_job's summary answers its struct on every branch",
   CHECK_THROWS_AS(remote::readback::PrintJobSummary(
                       json{{"name", "j"}, {"undeclared", 1}}, "/tmp/x.3mf"),
                   std::logic_error);
+}
+
+// --- fit_primitive, min_radius ----------------------------------------------
+
+TEST_CASE("fit_primitive answers its struct for every kind and branch",
+          "[remote][contract][fit]") {
+  std::set<std::string> reached;
+  for (const mesh::Kind kind :
+       {mesh::Kind::Plane, mesh::Kind::Cylinder, mesh::Kind::Cone,
+        mesh::Kind::Sphere, mesh::Kind::Torus}) {
+    for (const bool variant : {false, true}) {
+      INFO(mesh::KindName(kind) << (variant ? " (the other branches)" : ""));
+      meshfit::Result r;
+      r.region.fit.ok = true;
+      r.region.fit.kind = kind;
+      r.region.fit.radius = 5.0;
+      r.region.fit.minor = 1.0;
+      r.region.fit.halfAngle = 0.3;
+      r.region.triangles = {0, 1, 2};
+      r.region.area = 12.0;
+      r.region.used = 9;
+      r.region.length = 20.0;
+      r.region.extent = {10.0, 4.0};
+      r.region.concave = variant;
+      // A partial arc warns; a whole one does not.
+      r.region.arc = variant ? 0.5 : 6.0;
+      r.body = "Body";
+      r.toleranceMm = 0.05;
+      r.clipSigma = variant ? 0 : 2; // 0 is "all"
+      r.seedsTried = variant ? 3 : 1;
+      r.chosen = variant;
+      if (variant)
+        r.tried = {meshfit::Candidate{kind, true, 12.0, 0.01, "", false},
+                   meshfit::Candidate{mesh::Kind::Torus, false, 0.0, 0.0,
+                                      "no torus there", false}};
+      json answer;
+      REQUIRE_NOTHROW(answer = remote::readback::FitPrimitive(r, 42));
+      json expect = meshfit::ResultJson(r);
+      expect["feature_id"] = 42;
+      CHECK(answer == expect);
+      JsonPaths(answer, "", reached);
+    }
+  }
+  CHECK(Unreached(StructPaths<remote::FitPrimitiveRow>(""), reached) ==
+        std::set<std::string>{});
+}
+
+TEST_CASE("min_radius answers its struct on every branch",
+          "[remote][contract][inspect]") {
+  std::set<std::string> reached;
+  const auto read = [&](const partmeasure::RadiusReading& r) {
+    INFO(r.detail.dump(2));
+    json answer;
+    REQUIRE_NOTHROW(answer = remote::readback::MinRadius(r));
+    JsonPaths(answer, "", reached);
+  };
+  Document box;
+  box.AddFeature(
+      std::make_unique<BoxFeature>("Box", glm::dvec3(0.0), 20.0, 20.0, 20.0));
+  REQUIRE(box.Regenerate());
+  read(partmeasure::MinRadius(box, json::object())); // a sharp edge
+  // Nothing convex faces that way.
+  read(partmeasure::MinRadius(
+      box, json{{"facing", {1.0, 1.0, 1.0}}, {"within_deg", 1.0}}));
+  // With covers: the edges they cover are counted.
+  const std::vector<std::vector<Measure::RadiusCover>> covers(
+      box.GetBodies().size());
+  read(partmeasure::MinRadius(box, json::object(), &covers));
+  Document ball;
+  ball.AddFeature(
+      std::make_unique<SphereFeature>("Ball", glm::dvec3(0.0), 8.0));
+  REQUIRE(ball.Regenerate());
+  read(partmeasure::MinRadius(ball, json::object())); // a convex face
+  std::set<std::string> declared = StructPaths<remote::MinRadiusRow>("");
+  // `fasteners` is the handler's own, beside the reading.
+  declared.erase("fasteners");
+  CHECK(Unreached(declared, reached) == std::set<std::string>{});
 }
 
 // --- the decoder itself -----------------------------------------------------

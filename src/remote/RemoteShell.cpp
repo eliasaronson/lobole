@@ -23,21 +23,19 @@ std::string FaceName(const Document* part, int body, int face) {
   return n ? *n : std::string{};
 }
 
-json LeftOutJson(const std::vector<fem::StudyBodyResult::Shell::LeftOut>& l,
-                 double modelled, double body) {
-  json out = json::array();
-  double area = 0.0;
+std::vector<SimShellLeftOut>
+LeftOutRows(const std::vector<fem::StudyBodyResult::Shell::LeftOut>& l) {
+  std::vector<SimShellLeftOut> out;
   for (const auto& lo : l) {
-    json j = {{"face", lo.face}, {"area_mm2", lo.areaMm2}};
+    SimShellLeftOut& r = out.emplace_back();
+    r.face = lo.face;
+    r.area_mm2 = lo.areaMm2;
     if (!lo.element.empty())
-      j["element"] = lo.element;
+      r.element = lo.element;
     if (!lo.feature.empty())
-      j["feature"] = lo.feature;
-    j["continues"] = lo.continues;
-    out.push_back(std::move(j));
-    area += lo.areaMm2;
+      r.feature = lo.feature;
+    r.continues = lo.continues;
   }
-  (void)area;
   return out;
 }
 
@@ -90,28 +88,26 @@ LeftOutNote(const std::vector<fem::StudyBodyResult::Shell::LeftOut>& l,
 
 } // namespace
 
-json ShellPlanJson(const Document& part, const fem::ResolvedShell& r) {
-  json faces = json::array();
+SimShellPlan ShellPlanOf(const Document& part, const fem::ResolvedShell& r) {
+  SimShellPlan out;
+  out.body = part.GetBodies()[r.bodyIndex].name;
   for (size_t i = 0; i < r.plan.faces.size(); ++i) {
-    json f = {{"face", r.plan.faces[i]}, {"thickness_mm", r.plan.thickness[i]}};
+    SimShellPlanFace& f = out.faces.emplace_back();
+    f.face = r.plan.faces[i];
+    f.thickness_mm = r.plan.thickness[i];
     if (i < r.plan.overFill.size() && r.plan.overFill[i] > 0.0)
-      f["over_fill"] = r.plan.overFill[i];
+      f.over_fill = r.plan.overFill[i];
     const std::string n = FaceName(&part, r.bodyIndex, r.plan.faces[i]);
     if (!n.empty())
-      f["element"] = n;
-    faces.push_back(std::move(f));
+      f.element = n;
   }
-  const std::string note =
-      LeftOutNote(r.plan.leftOut, r.plan.modelledVolumeMm3,
-                  r.plan.bodyVolumeMm3, r.plan.filledVolumeMm3);
-  return {{"body", part.GetBodies()[r.bodyIndex].name},
-          {"faces", std::move(faces)},
-          {"modelled_volume_mm3", r.plan.modelledVolumeMm3},
-          {"body_volume_mm3", r.plan.bodyVolumeMm3},
-          {"filled_volume_mm3", r.plan.filledVolumeMm3},
-          {"left_out", LeftOutJson(r.plan.leftOut, r.plan.modelledVolumeMm3,
-                                   r.plan.bodyVolumeMm3)},
-          {"note", note}};
+  out.modelled_volume_mm3 = r.plan.modelledVolumeMm3;
+  out.body_volume_mm3 = r.plan.bodyVolumeMm3;
+  out.filled_volume_mm3 = r.plan.filledVolumeMm3;
+  out.left_out = LeftOutRows(r.plan.leftOut);
+  out.note = LeftOutNote(r.plan.leftOut, r.plan.modelledVolumeMm3,
+                         r.plan.bodyVolumeMm3, r.plan.filledVolumeMm3);
+  return out;
 }
 
 json ShellBodyJson(const Document* part, const fem::StudyBodyResult& b, int k) {
@@ -130,8 +126,7 @@ json ShellBodyJson(const Document* part, const fem::StudyBodyResult& b, int k) {
       {"faces", std::move(faces)},
       {"modelled_volume_mm3", s.modelledVolumeMm3},
       {"body_volume_mm3", s.bodyVolumeMm3},
-      {"left_out",
-       LeftOutJson(s.leftOut, s.modelledVolumeMm3, s.bodyVolumeMm3)},
+      {"left_out", result::Encode(LeftOutRows(s.leftOut))},
       {"note", LeftOutNote(s.leftOut, s.modelledVolumeMm3, s.bodyVolumeMm3)}};
   // Each surface's peak: the top is the side the faces were picked on.
   const fem::FemResults& r = b.Case(k);

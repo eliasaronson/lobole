@@ -449,6 +449,33 @@ void ReadBackInto(const nlohmann::json& j, T& v, ReadMode mode,
   }
 }
 
+// JSON equality as a read-back means it: a number equal to the same number
+// of another JSON type (3 and 3.0), and NaN to NaN (written as null, and
+// read back as itself).
+inline bool SameJson(const nlohmann::json& a, const nlohmann::json& b) {
+  if (a.is_number() && b.is_number()) {
+    const double x = a.get<double>(), y = b.get<double>();
+    return a == b || (x != x && y != y);
+  }
+  if (a.is_object() && b.is_object()) {
+    if (a.size() != b.size())
+      return false;
+    for (auto it = a.begin(); it != a.end(); ++it)
+      if (!b.contains(it.key()) || !SameJson(it.value(), b.at(it.key())))
+        return false;
+    return true;
+  }
+  if (a.is_array() && b.is_array()) {
+    if (a.size() != b.size())
+      return false;
+    for (size_t k = 0; k < a.size(); ++k)
+      if (!SameJson(a[k], b[k]))
+        return false;
+    return true;
+  }
+  return a == b;
+}
+
 } // namespace result
 
 template <class T>
@@ -458,7 +485,7 @@ T ReadBackStrict(const nlohmann::json& j, const std::string& where) {
   T v{};
   result::ReadBackInto(j, v, result::ReadMode::Strict, where);
   const nlohmann::json back = result::Encode(v);
-  if (back != j)
+  if (!result::SameJson(back, j))
     result::ReadBackFail(where, "the struct does not write back what was read "
                                 "(" +
                                     j.dump() + " became " + back.dump() + ")");

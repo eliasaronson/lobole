@@ -17,6 +17,7 @@
 #include "core/mesh/Deviation.h"
 #include "core/mesh/Segment.h"
 #include "core/mesh/TriMesh.h"
+#include "remote/AnswerReadBack.h"
 
 #include <BRepPrimAPI_MakeBox.hxx>
 #include <catch2/catch_test_macros.hpp>
@@ -195,6 +196,11 @@ TEST_CASE("compare_scan: a face raised and a face sunk are the two hotspots",
   CHECK(got.reply.at("hotspots").size() == 2);
   CHECK(got.reply.at("hotspots")[0].at("face").get<int>() ==
         in.faces[top.face].face);
+  // compare_scan answers this reply through its struct, strictly
+  // (remote/AnswerReadBack.h): hotspots on named faces.
+  nlohmann::json answer;
+  REQUIRE_NOTHROW(answer = remote::readback::ScanComparison(got));
+  CHECK(answer.at("hotspots") == got.reply.at("hotspots"));
   CHECK(got.receipt.Roll() == receipt::Standing::Failed);
 }
 
@@ -366,6 +372,8 @@ TEST_CASE("compare_scan over a box ignores a lump outside it and says what "
   REQUIRE(got.reply.contains("box_share"));
   CHECK(got.reply["box_share"].get<double>() == d.regionShare);
   CHECK(got.reply["box_mm"]["max"][0].get<double>() == 4.0);
+  // And over a box (remote/AnswerReadBack.h).
+  REQUIRE_NOTHROW(remote::readback::ScanComparison(got));
   bool says = false;
   for (const receipt::Claim& c : got.receipt.Claims())
     says =

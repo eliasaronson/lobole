@@ -7,6 +7,8 @@
 // a shell of the geometry step resolves to, and a shell body's part of a
 // study's answer. The handlers stay in RemoteSimulation.cpp.
 
+#include "remote/results/SimulationResults.h"
+
 #include <nlohmann/json.hpp>
 
 class Document;
@@ -20,7 +22,7 @@ namespace remote {
 
 // A resolved shell: its body, its faces with their walls, the volume they
 // model against the body's, and the faces it leaves out.
-nlohmann::json ShellPlanJson(const Document& part, const fem::ResolvedShell& r);
+SimShellPlan ShellPlanOf(const Document& part, const fem::ResolvedShell& r);
 
 // A shell body's model and its surfaces' peaks for case `k` (-1: the
 // result's own): elements, faces and walls, what is left out, and the

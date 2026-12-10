@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 #include "remote/RemoteScanCompare.h"
+#include "remote/AnswerReadBack.h"
 
 #include "core/Document.h"
 #include "core/ScanCompare.h"
@@ -51,59 +52,12 @@ uint64_t FeatureId(const json& v, const char* key, const char* what) {
   return v.get<uint64_t>();
 }
 
-// compare_scan's answer: scancompare::ReplyJson's keys, key for key (keep
-// the two together), and the receipt.
-ScanComparison ScanComparisonOf(const scancompare::Input& in,
-                                const scancompare::Outcome& outcome) {
-  const mesh::Deviation& d = outcome.deviation;
-  ScanComparison out;
-  out.scan = {in.request.scanId, in.scanName, in.scan->positions.size()};
-  out.body = {in.request.bodyId, in.bodyName};
-  out.tolerance_mm = d.toleranceMm;
-  out.tolerance_from = d.toleranceFrom;
-  out.noise_mm = d.noiseMm;
-  out.floor_mm = d.chordMm;
-  out.within = d.within;
-  out.mean_mm = d.meanMm;
-  out.rms_mm = d.rmsMm;
-  out.p95_mm = d.p95Mm;
-  out.min_mm = d.minMm;
-  out.max_mm = d.maxMm;
-  out.no_scan = d.noScan;
-  out.unmatched = d.unmatched;
-  out.opposed = d.opposed;
-  out.reach_mm = d.reachMm;
-  if (in.request.box) {
-    out.box_mm = ScanBox{Xyz(in.request.box->lo), Xyz(in.request.box->hi)};
-    out.box_share = d.regionShare;
-  }
-  size_t features = 0;
-  for (const mesh::DeviationHotspot& h : d.hotspots)
-    features += h.feature ? 1 : 0;
-  out.hotspot_count = d.hotspots.size();
-  out.feature_count = features;
-  for (size_t i = 0; i < d.hotspots.size() && i < scancompare::kReplyHotspots;
-       i++) {
-    const mesh::DeviationHotspot& h = d.hotspots[i];
-    ScanHotspot& j = out.hotspots.emplace_back();
-    j.at_mm = Xyz(h.atMm);
-    j.depth_mm = h.depthMm;
-    j.area_mm2 = h.areaMm2;
-    j.kind = h.feature ? "feature" : "texture";
-    j.vertices = h.vertices;
-    j.box_mm = {Xyz(h.lo), Xyz(h.hi)};
-    if (h.face != mesh::kNone && h.face < in.faces.size()) {
-      const scancompare::FaceRef& f = in.faces[h.face];
-      j.body_index = f.body;
-      if (f.face >= 0) {
-        j.face = f.face;
-        if (!f.element.empty())
-          j.element = ScanHotspotElement{in.request.bodyId, f.element};
-      }
-    }
-  }
-  out.receipt = ReceiptOf(outcome.receipt);
-  return out;
+// compare_scan's answer: scancompare::ReplyJson (the reply the scan tool
+// shows too) and the receipt, read strictly.
+ScanComparison ScanComparisonOf(const scancompare::Outcome& outcome) {
+  json j = outcome.reply;
+  j["receipt"] = Answer(ReceiptOf(outcome.receipt));
+  return ReadBackStrict<ScanComparison>(j, "compare_scan");
 }
 
 // set_scan_deviation's answer when it shows the map: compare_scan's, with
@@ -137,6 +91,10 @@ ScanDeviationShown ShownOf(const ScanComparison& c) {
 }
 
 } // namespace
+
+json readback::ScanComparison(const scancompare::Outcome& outcome) {
+  return Answer(ScanComparisonOf(outcome));
+}
 
 namespace {
 
@@ -199,7 +157,7 @@ ScanComparison CompareScanOrPark(ui::AppState& state, Document* doc,
               const std::shared_ptr<const scancompare::Outcome>& outcome) {
         if (outcome->deviation.cancelled)
           throw std::runtime_error(m + ": cancelled; nothing was shown");
-        ScanComparison reply = ScanComparisonOf(*input, *outcome);
+        ScanComparison reply = ScanComparisonOf(*outcome);
         if (show) {
           if (s.document.get() != target || target->Version() != version)
             throw std::runtime_error(

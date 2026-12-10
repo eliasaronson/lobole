@@ -1108,39 +1108,6 @@ void ApplySimSettings(fem::SimDocument& sim, SimSettings set) {
 // The geometry step as list_simulations and set_sim_geometry answer it:
 // each suppressed feature by id and name (and its part on an assembly), the
 // symmetry plane.
-// A shell plan as remote::ShellPlanJson writes it, read into its struct
-// (the JSON builder and its note live in RemoteShell.cpp, which other
-// answers share).
-SimShellPlan ShellPlanOf(const json& j) {
-  SimShellPlan out;
-  out.body = j.at("body").get<std::string>();
-  for (const json& f : j.at("faces")) {
-    SimShellPlanFace face;
-    face.face = f.at("face").get<int>(); // checked: ours
-    face.thickness_mm = f.at("thickness_mm").get<double>();
-    if (f.contains("over_fill"))
-      face.over_fill = f.at("over_fill").get<double>();
-    if (f.contains("element"))
-      face.element = f.at("element").get<std::string>();
-    out.faces.push_back(std::move(face));
-  }
-  out.modelled_volume_mm3 = j.at("modelled_volume_mm3").get<double>();
-  out.body_volume_mm3 = j.at("body_volume_mm3").get<double>();
-  out.filled_volume_mm3 = j.at("filled_volume_mm3").get<double>();
-  for (const json& l : j.at("left_out")) {
-    SimShellLeftOut lo;
-    lo.face = l.at("face").get<int>(); // checked: ours
-    lo.area_mm2 = l.at("area_mm2").get<double>();
-    if (l.contains("element"))
-      lo.element = l.at("element").get<std::string>();
-    if (l.contains("feature"))
-      lo.feature = l.at("feature").get<std::string>();
-    lo.continues = l.at("continues").get<bool>();
-    out.left_out.push_back(std::move(lo));
-  }
-  out.note = j.at("note").get<std::string>();
-  return out;
-}
 
 // A shell's laminate as DocumentIO::LayupToJson writes it; the materials
 // keyed by their names.
@@ -1227,7 +1194,7 @@ SimGeometryRow SimGeometryOf(ui::AppState& state, const fem::SimDocument& sim) {
             rs.regions.end())
           mine = &rs;
     if (mine != nullptr)
-      row.resolved = ShellPlanOf(remote::ShellPlanJson(*subject, *mine));
+      row.resolved = remote::ShellPlanOf(*subject, *mine);
     else if (!why.empty())
       row.error = why;
     out.shells.push_back(std::move(row));

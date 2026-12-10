@@ -98,7 +98,7 @@ struct SimLayup {
 };
 LOBOLE_RESULT(SimLayup, reference_direction, materials, plies)
 
-// A face of the planned shell and its wall (remote::ShellPlanJson).
+// A face of the planned shell and its wall (remote::ShellPlanOf).
 struct SimShellPlanFace {
   int face;
   double thickness_mm;

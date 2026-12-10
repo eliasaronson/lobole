@@ -5,10 +5,20 @@
 
 #include <nlohmann/json.hpp>
 
+#include <cstdint>
 #include <string>
 
 namespace ui {
 struct AppState;
+}
+namespace meshfit {
+struct Result;
+}
+namespace partmeasure {
+struct RadiusReading;
+}
+namespace scancompare {
+struct Outcome;
 }
 
 // The answers whose struct is filled from something built outside it -- a
@@ -57,6 +67,18 @@ nlohmann::json PrintJobSummary(const nlohmann::json& summary,
 // add_feature's and import_step's `recognition`: interchange::RecognitionJson
 // with its lists, into ImportRecognitionRow (RemoteModeling.cpp).
 nlohmann::json ImportRecognition(const nlohmann::json& recognition);
+
+// fit_primitive: meshfit::ResultJson (which a fitted datum keeps too) with
+// the feature fitted, into FitPrimitiveRow (RemoteMeasure.cpp).
+nlohmann::json FitPrimitive(const meshfit::Result& result, uint64_t featureId);
+
+// min_radius: partmeasure::MinRadius's detail and radius into MinRadiusRow
+// (RemoteMeasure.cpp).
+nlohmann::json MinRadius(const partmeasure::RadiusReading& reading);
+
+// compare_scan: scancompare::ReplyJson and the receipt into ScanComparison
+// (RemoteScanCompare.cpp).
+nlohmann::json ScanComparison(const scancompare::Outcome& outcome);
 
 // check_attachment's mates and holds counted by kind into one member per
 // kind (a kind with none throws) go through remote::AttachmentJson

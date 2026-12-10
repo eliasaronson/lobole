@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 #include "remote/RemoteMeasure.h"
+#include "remote/AnswerReadBack.h"
 #include "remote/ElementQuery.h"
 #include "remote/InspectionContracts.h"
 #include "remote/RemotePrint.h"
@@ -1370,97 +1371,12 @@ mesh::FitHints FitHintsParam(const RpcParams& p) {
   return meshfit::HintsFromJson(hints, "");
 }
 
-// fit_primitive's answer, but its feature_id: what meshfit::ResultJson
-// writes, key for key (keep the two together).
-FitPrimitiveRow FitPrimitiveOf(const meshfit::Result& r) {
-  const mesh::FitResult& f = r.region.fit;
-  FitPrimitiveRow j;
-  j.kind = mesh::KindName(f.kind);
-  switch (f.kind) {
-  case mesh::Kind::Plane:
-    j.origin_mm = Xyz(f.origin);
-    j.normal = Xyz(f.axis);
-    break;
-  case mesh::Kind::Cylinder:
-    j.origin_mm = Xyz(f.origin);
-    j.axis = Xyz(meshfit::CanonicalAxis(f));
-    j.radius_mm = f.radius;
-    break;
-  case mesh::Kind::Cone:
-    j.apex_mm = Xyz(f.origin);
-    j.axis = Xyz(f.axis);
-    j.half_angle_deg = angles::ToDegrees(f.halfAngle);
-    break;
-  case mesh::Kind::Sphere:
-    j.centre_mm = Xyz(f.origin);
-    j.radius_mm = f.radius;
-    break;
-  case mesh::Kind::Torus:
-    j.centre_mm = Xyz(f.origin);
-    j.axis = Xyz(meshfit::CanonicalAxis(f));
-    j.major_radius_mm = f.radius;
-    j.minor_radius_mm = f.minor;
-    j.concave = r.region.concave;
-    break;
-  }
-  j.rms_mm = f.rms;
-  j.max_mm = f.max;
-  const mesh::Region& g = r.region;
-  j.sigma_mm = g.sigma;
-  j.form_mm = g.residualHi - g.residualLo;
-  j.used = g.used;
-  if (r.clipSigma == 0)
-    j.clip_sigma = std::string("all");
-  else
-    j.clip_sigma = r.clipSigma;
-  std::vector<std::string> warnings;
-  if (f.kind == mesh::Kind::Cylinder || f.kind == mesh::Kind::Sphere) {
-    j.diameter_min_mm = 2.0 * (f.radius + g.residualLo);
-    j.diameter_max_mm = 2.0 * (f.radius + g.residualHi);
-    const double arc = angles::ToDegrees(g.arc);
-    j.arc_deg = arc;
-    if (arc < meshfit::kPartialArcDeg) {
-      const auto mm = [](double v) {
-        char buf[48];
-        std::snprintf(buf, sizeof buf, "%.4g", v);
-        return std::string(buf);
-      };
-      warnings.push_back("the fit covers " + mm(arc) + " deg of arc, under " +
-                         mm(meshfit::kPartialArcDeg) +
-                         ": a radius from a partial arc is the least "
-                         "certain size there is -- fit more of the surface, "
-                         "or give radius_mm");
-    }
-  }
-  if (f.kind == mesh::Kind::Cylinder)
-    j.length_mm = g.length;
-  if (f.kind == mesh::Kind::Plane)
-    j.extent_mm = std::array<double, 2>{g.extent.x, g.extent.y};
-  if (!warnings.empty())
-    j.warnings = std::move(warnings);
-  if (r.seedsTried > 1)
-    j.seeds_tried = r.seedsTried;
-  j.tolerance_mm = r.toleranceMm;
-  j.triangles = r.region.triangles.size();
-  j.area_mm2 = r.region.area;
-  j.body = r.body;
-  j.seed_distance_mm = r.seedDistanceMm;
-  if (r.chosen) {
-    std::vector<FitTried> tried;
-    for (const meshfit::Candidate& c : r.tried) {
-      FitTried& t = tried.emplace_back();
-      t.kind = mesh::KindName(c.kind);
-      t.fitted = c.ok;
-      if (c.ok) {
-        t.area_mm2 = c.areaMm2;
-        t.rms_mm = c.rmsMm;
-      } else {
-        t.why = c.why;
-      }
-    }
-    j.tried = std::move(tried);
-  }
-  return j;
+// fit_primitive's answer: meshfit::ResultJson (which a fitted datum keeps
+// too) and the feature fitted, read strictly.
+FitPrimitiveRow FitPrimitiveOf(const meshfit::Result& r, uint64_t featureId) {
+  json j = meshfit::ResultJson(r);
+  j["feature_id"] = featureId;
+  return ReadBackStrict<FitPrimitiveRow>(j, "fit_primitive");
 }
 
 // min_radius's measure, as partmeasure::MinRadius reads it.
@@ -1473,37 +1389,12 @@ json MinRadiusQuery(const RpcParams& p) {
 }
 
 // min_radius's answer: the reading's detail (partmeasure::MinRadius), and
-// its radius unless nothing convex faced the way asked.
+// its radius unless nothing convex faced the way asked, read strictly.
 MinRadiusRow MinRadiusOf(const partmeasure::RadiusReading& r) {
-  const json& d = r.detail;
-  const auto xyz = [](const json& v) {
-    return std::array<double, 3>{v[0].get<double>(), v[1].get<double>(),
-                                 v[2].get<double>()};
-  };
-  MinRadiusRow out;
-  out.faces = d.at("faces").get<size_t>();
-  out.edges = d.at("edges").get<size_t>();
-  if (d.contains("covered_edges"))
-    out.covered_edges = d.at("covered_edges").get<size_t>();
-  if (d.contains("none")) {
-    out.none = d.at("none").get<bool>();
-    out.why = d.at("why").get<std::string>();
-    return out;
-  }
-  out.radius_mm = r.value;
-  out.sharp = d.at("sharp").get<bool>();
-  out.at_mm = xyz(d.at("at_mm"));
-  out.normal = xyz(d.at("normal"));
-  out.body = d.at("body").get<std::string>();
-  if (d.contains("face_index"))
-    out.face_index = d.at("face_index").get<int>(); // checked: ours
-  if (d.contains("edge_index"))
-    out.edge_index = d.at("edge_index").get<int>(); // checked: ours
-  if (d.contains("element"))
-    out.element =
-        MinRadiusElement{d.at("element").at("feature_id").get<uint64_t>(),
-                         d.at("element").at("element").get<std::string>()};
-  return out;
+  json j = r.detail;
+  if (!j.contains("none"))
+    j["radius_mm"] = r.value;
+  return ReadBackStrict<MinRadiusRow>(j, "min_radius");
 }
 
 } // namespace
@@ -1525,6 +1416,13 @@ StateRevision RevisionOf(const json& j) {
 }
 
 } // namespace
+
+json readback::FitPrimitive(const meshfit::Result& result, uint64_t featureId) {
+  return Answer(FitPrimitiveOf(result, featureId));
+}
+json readback::MinRadius(const partmeasure::RadiusReading& reading) {
+  return Answer(MinRadiusOf(reading));
+}
 
 std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
                                      const std::string& m, const RpcParams& p) {
@@ -3039,9 +2937,7 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
     std::string error;
     if (!meshfit::Fit(bodies, request, result, error))
       throw std::runtime_error("fit_primitive: " + error);
-    FitPrimitiveRow answer = FitPrimitiveOf(result);
-    answer.feature_id = fid;
-    return remote::Answer(answer);
+    return remote::Answer(FitPrimitiveOf(result, fid));
   }
   if (m == "measure") {
     // A datum on either side: measured as the plane or line it is.
