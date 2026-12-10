@@ -547,8 +547,9 @@ def harness(D, g):
     bx = [hx - LAP_BOLT_DX, hx + LAP_BOLT_DX]
     D.body(BS, FS.plate("lap pad", (hx - px / 2, EYE_Y - py / 2, zs),
                         (1, 0, 0), (0, 1, 0), FS.rect(0, px, 0, py),
-                        LAP_PAD_T, [(x_ - hx + px / 2, py / 2, 8.0)
-                                    for x_ in bx]))
+                        LAP_PAD_T, taps=[(x_ - hx + px / 2, py / 2, "M8",
+                                          LAP_PAD_T - 1.0) for x_ in bx]))
+    # (tapped blind, 1 mm short of the saddle under the pad)
     # the saddle under it, coped round the seat cross's top half (welded
     # along both flanks and round both faces' arcs: fs_joints)
     sc_ = FS.member(g, "Seat cross")

@@ -91,9 +91,10 @@ def rev(name, a, w, prof, e=None, look=None):
     return b
 
 
-def rplate(name, o, u, v, poly, t, radii=0.0, holes=(), look=None):
+def rplate(name, o, u, v, poly, t, radii=0.0, holes=(), look=None,
+           taps=()):
     """fs_systems.plate with its outline's corners rounded: `radii` one
-    radius for every corner or one per vertex."""
+    radius for every corner or one per vertex; `taps` as plate's."""
     u, v = unit(u), unit(v)
     n = unit(np.cross(u, v))
     rr = [float(radii)] * len(poly) if np.isscalar(radii) else \
@@ -105,6 +106,10 @@ def rplate(name, o, u, v, poly, t, radii=0.0, holes=(), look=None):
                    if len(h) == 3],
          "loops": [[(float(a), float(c)) for a, c in h[3]] for h in holes
                    if len(h) == 4]}
+    if taps:
+        b["taps"] = [(float(h[0]), float(h[1]), str(h[2]),
+                      None if len(h) < 4 or h[3] is None else float(h[3]),
+                      len(h) > 4 and h[4] == "near") for h in taps]
     if look:
         b["look"] = look
     return b

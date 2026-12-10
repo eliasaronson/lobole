@@ -38,7 +38,10 @@ WELD_GAP = 0.08       # a tab's face off its tube: the weld bridges it
 TAB_T = 3.0           # weld-on tab, steel, unless stated
 TAB_W = 24.0          # its width along the tube
 SHIELD_T = 1.0        # the coolant shield's sheet (T 7.2.3: coolant_shield)
-HOLE = {"M4": 4.5, "M5": 5.5, "M6": 6.6, "M8": 9.0, "M12": 13.5}   # ISO 273 medium
+# ISO 273 medium, but M12 from its fine series (13.0): the app's clearance
+# table (bd_warehouse's) reads 13 / 14 / 15 for M12 where ISO 273 has
+# 13 / 13.5 / 14.5, so fit_fastener refuses a 13.5 hole as no M12 clearance
+HOLE = {"M4": 4.5, "M5": 5.5, "M6": 6.6, "M8": 9.0, "M12": 13.0}
 # the lock nuts' heights (susp_hardware.lock_nut: ISO 7042 from M5, ISO
 # 7040 at M4; T 10.2.2), and the plain nut's where a fastener is not
 # critical (NUT_H_PLAIN: the LV units on their plate)
@@ -313,18 +316,26 @@ def box(name, x, y, z):
             "y": tuple(map(float, y)), "z": tuple(map(float, z))}
 
 
-def plate(name, o, u, v, poly, t, holes=()):
+def plate(name, o, u, v, poly, t, holes=(), taps=()):
     """A plate: `poly` (a, b) = o + a u + b v, extruded t along n = u x v;
-    holes (a, b, d)."""
+    holes (a, b, d); taps (a, b, size[, depth[, "near"]]): a hole tapped
+    from its far face (o + n t; "near": from o) `depth` deep, through when
+    None (a Hole feature with a tapped fit: its tap drill and its thread,
+    which a screw engages and fit_fastener ends its joint at)."""
     u, v = unit(u), unit(v)
     n = unit(np.cross(u, v))
-    return {"k": "plate", "name": name, "o": [float(c) for c in o],
-            "u": [float(c) for c in u], "n": [float(c) for c in n],
-            "poly": [(float(a), float(b)) for a, b in poly], "t": float(t),
-            "holes": [(float(h[0]), float(h[1]), float(h[2])) for h in holes
-                      if len(h) == 3],
-            "loops": [[(float(a), float(b)) for a, b in h[3]] for h in holes
-                      if len(h) == 4]}
+    b = {"k": "plate", "name": name, "o": [float(c) for c in o],
+         "u": [float(c) for c in u], "n": [float(c) for c in n],
+         "poly": [(float(a), float(b)) for a, b in poly], "t": float(t),
+         "holes": [(float(h[0]), float(h[1]), float(h[2])) for h in holes
+                   if len(h) == 3],
+         "loops": [[(float(a), float(b)) for a, b in h[3]] for h in holes
+                   if len(h) == 4]}
+    if taps:
+        b["taps"] = [(float(h[0]), float(h[1]), str(h[2]),
+                      None if len(h) < 4 or h[3] is None else float(h[3]),
+                      len(h) > 4 and h[4] == "near") for h in taps]
+    return b
 
 
 def slot(cu, cv, lu, lv, n=24):
@@ -564,12 +575,13 @@ def ts_bay(D, g):
         mass_g=INV["mass_g"])
     pl, pw, ph = INV["plate"]
     yc = 99.5
-    th = [(xs, ys, 5.0) for xs, ys, d_ in holes if d_ == HOLE["M5"]
-          and ys > 0]
+    # the plate's M5 threads, tapped 12 deep from its underside (the
+    # screws come up through the floor into them)
+    th = [(xs, ys) for xs, ys, d_ in holes if d_ == HOLE["M5"] and ys > 0]
     D.body(I, plate("cold plate", (INV_X[0], yc - pw / 2, zf), (1, 0, 0),
                     (0, 1, 0), rect(0, pl, 0, pw), ph,
-                    [(xs - INV_X[0], ys - (yc - pw / 2), d) for xs, ys, d
-                     in th]))
+                    taps=[(xs - INV_X[0], ys - (yc - pw / 2), "M5", 12.0,
+                           "near") for xs, ys in th]))
     D.parts[I]["bodies"][-1]["mass_g"] = 2000.0
     D.parts[I]["bodies"][-1]["look"] = SH.ALU
     # the two inverters on the plate, as AMK's drawing and product view
@@ -1084,6 +1096,7 @@ RAD = {"x": (410.0, 464.0), "core_x": (412.0, 462.0), "y": (290.0, 444.0),
 # CORE scales to it: cooling() re-runs it), the end tanks ESTIMATED 26 mm
 # (20 until the realism round: too low for the 3/4 in outlet's tail)
 FAN = {"x": (512.0, 550.0), "y": (297.0, 437.0), "z": (136.0, 276.0)}
+FAN_FLANGE = 4.5     # a 140 x 38 frame's corner flanges (ESTIMATED)
 # the hoses: silicone (Samco-class, 4 mm wall; the 1/4 in vent line 3 mm),
 # their bore and outside, kg/m of hose (1.2 g/cm3) and of water inside
 HOSE = {
@@ -1341,12 +1354,14 @@ def cooling(D, g):
     for zz in (rz0 + tk / 2, rz1 - tk / 2):
         for yy in (ry0 + 50.0, ry1 - 50.0):
             sh.append((yy, zz))
+    # each tank's rear face tapped M5 10 deep for the shroud's screws
+    # (bosses welded inside the tank: the envelope is solid)
     for nm, z0 in (("bottom tank", rz0), ("top tank", rz1 - tk)):
-        hs = [(yy - ry0, zz - z0, 5.0) for yy, zz in sh
+        hs = [(yy - ry0, zz - z0, "M5", 10.0) for yy, zz in sh
               if z0 <= zz <= z0 + tk]
         D.body(R, SH.rplate(nm, (rx0, ry0, z0), (0, 1, 0), (0, 0, 1),
                             rect(0, ry1 - ry0, 0, tk), rx1 - rx0, 7.0,
-                            holes=hs, look=SH.ALU))
+                            taps=hs, look=SH.ALU))
     # the hose tails welded on the tanks' rear faces
     p_in = np.array([rx1, ry1 - 14.0, rz1 - tk / 2])
     p_out = np.array([rx1, ry0 + 30.0, rz0 + 11.0])  # low: its hose
@@ -1438,12 +1453,22 @@ def cooling(D, g):
         "flanges, the hub on its four struts, seven blades"), mirror=True,
         mass_g=630.0)
     fyc, fzc = fc
-    D.body(FN, SH.rplate("frame", (fx0, FAN["y"][0], FAN["z"][0]),
-                         (0, 1, 0), (0, 0, 1), rect(0, 140.0, 0, 140.0),
-                         fx1 - fx0, 6.0,
-                         holes=[(a - FAN["y"][0], b - FAN["z"][0],
-                                 HOLE["M4"]) for a, b in fh]
-                         + [(70.0, 70.0, 134.0)], look=SH.BLACK))
+    # the frame as moulded: a flange at each face with the corner holes
+    # and the venturi's wall between, the corners open (a screw holds a
+    # flange each, its nut in the corner: a solid 38 mm block took one
+    # screw through the lot, longer than an M4 is made)
+    for nm_, x_ in (("inlet flange", fx0), ("outlet flange",
+                                            fx1 - FAN_FLANGE)):
+        D.body(FN, SH.rplate(nm_, (x_, FAN["y"][0], FAN["z"][0]),
+                             (0, 1, 0), (0, 0, 1), rect(0, 140.0, 0, 140.0),
+                             FAN_FLANGE, 6.0,
+                             holes=[(a - FAN["y"][0], b - FAN["z"][0],
+                                     HOLE["M4"]) for a, b in fh]
+                             + [(70.0, 70.0, 134.0)], look=SH.BLACK))
+    D.body(FN, SH.rev("venturi", (fx0 + FAN_FLANGE, fyc, fzc), (1, 0, 0),
+                      [(67.0, 0.0), (70.0, 0.0),
+                       (70.0, fx1 - fx0 - 2 * FAN_FLANGE),
+                       (67.0, fx1 - fx0 - 2 * FAN_FLANGE)], look=SH.BLACK))
     D.body(FN, SH.rev("hub", (fx0 + 2.0, fyc, fzc), (1, 0, 0),
                       [(0.0, 0.0), (29.0, 0.0, 2.0), (29.0, 34.0, 2.0),
                        (0.0, 34.0)], look=SH.BLACK))
@@ -1483,8 +1508,12 @@ def cooling(D, g):
                           (70.0, 70.0), 64.0, GUARD["radiator_hole"],
                           GUARD["radiator_pitch"])))
     for yy, zz in fh:
-        D.bolt((fx1 + gt, yy, zz), (-1, 0, 0), (fx1 - fx0) + 3.0 + gt,
-               size="M4", both=True, why="fan and its guard to its shroud")
+        D.bolt((fx1 + gt, yy, zz), (-1, 0, 0), gt + FAN_FLANGE,
+               size="M4", both=True, why="the guard to the fan's outlet "
+               "flange (its nut in the frame's open corner)")
+        D.bolt((fx0 - 3.0, yy, zz), (1, 0, 0), 3.0 + FAN_FLANGE,
+               size="M4", both=True, why="the fan's inlet flange to the "
+               "shroud's rear plate (in from inside the shroud)")
     # --- the pump: Davies Craig EBP40 24 V on a clamp bracket ------------
     P = "Coolant pump (Davies Craig EBP40 24 V)"
     D.part(P, "aluminum_6061_t6", bought(
@@ -1525,8 +1554,8 @@ def cooling(D, g):
     D.body(PB, SH.rplate("foot", (min(hx) - 12.0, yf, zf0), (0, 0, 1),
                          (1, 0, 0), rect(0, zf1 - zf0, 0, max(hx) - min(hx)
                                          + 24.0), FT_T, 4.0,
-                         holes=[(z - zf0, x - min(hx) + 12.0, 5.0)
-                                for x, z in zip(hx, hz)]))
+                         taps=[(z - zf0, x - min(hx) + 12.0, "M5", 10.0,
+                                "near") for x, z in zip(hx, hz)]))
     rc, Lc = 32.0, 100.0              # the can
     rh, Lh = 41.0, 30.0               # the head
     ya = yf + FT_T + 4.0 + rc         # the pump's axis (its head, dia
@@ -1573,15 +1602,22 @@ def cooling(D, g):
     yf = float(tb["o"][1]) + SHIELD["tab_gap"] + SHIELD_T
     hz = [float(h[2]) for h in tb["holes"]]
     hx = [float(h[0]) for h in tb["holes"]]
+    # the plate tapped blind (the tank's wall stands on its far face, so
+    # the thread stops short of it): 8 thick for an M5x12's 6.5 mm of
+    # thread through the tab, the gap and the shield (6 took an M5x10
+    # with 4.5)
+    HT_PLATE_T = 8.0
     D.body(HT, SH.rplate("plate", (min(hx) - 10.0, yf, min(hz) - 35.0),
                          (0, 0, 1), (1, 0, 0),
-                         rect(0, 45.0, 0, max(hx) - min(hx) + 20.0), 6.0,
-                         4.0, holes=[(z - min(hz) + 35.0, x - min(hx) + 10.0,
-                                      5.0) for x, z in zip(hx, hz)]))
+                         rect(0, 45.0, 0, max(hx) - min(hx) + 20.0),
+                         HT_PLATE_T, 4.0,
+                         taps=[(z - min(hz) + 35.0, x - min(hx) + 10.0,
+                                "M5", HT_PLATE_T - 0.8, "near")
+                               for x, z in zip(hx, hz)]))
     tcx = (min(hx) + max(hx)) / 2.0
     R_, T_ = 30.0, 1.5
     tz0, tz1 = min(hz) - 70.0, min(hz) + 8.0
-    ty = yf + 6.0 + R_
+    ty = yf + HT_PLATE_T + R_
     rb = 3.0                         # the outlet's bore, through the floor
     rn_o, rn_i, nh = 12.0, 10.5, 20.0   # the filler neck
     D.body(HT, SH.rev("tank", (tcx, ty, tz0), (0, 0, 1),
@@ -1607,7 +1643,7 @@ def cooling(D, g):
     for h in tb["holes"]:
         D.bolt((h[0], yf - SHIELD_T - SHIELD["tab_gap"] - tb["t"], h[2]),
                (0, 1, 0), tb["t"] + SHIELD_T + SHIELD["tab_gap"], nut=False,
-               length=10, both=True,
+               length=12, both=True,
                why="header tank to its tab through the coolant shield "
                "(tapped plate)")
     # catch can (T 7.2.6/7.2.8): behind the firewall, under the shoulder
@@ -2955,20 +2991,31 @@ def safety(D, g):
     D.body(TL, SH.rplate("foot", (lc[0] - 17.0, lc[1] - 17.0, z0), (1, 0, 0),
                          (0, 1, 0), rect(0.0, 34.0, 0.0, 34.0), foot_h,
                          17.0 - 0.01,
-                         holes=[(x_ - lc[0] + 17.0, y_ - lc[1] + 17.0, 4.0)
-                                for x_, y_ in scr] + [(17.0, 17.0, 9.0)],
+                         holes=[(x_ - lc[0] + 17.0, y_ - lc[1] + 17.0,
+                                 HOLE["M4"]) for x_, y_ in scr]
+                         + [(17.0, 17.0, 9.0)],
                          look=SH.BLACK))
     zl = z0 + foot_h
+    # the lens a tube (1.5 mm wall), the LED board and the inserts' two
+    # bosses inside it: each boss 6 tall on the foot, its M4 insert's
+    # thread 5 deep from below (the screws come up through the shelf and
+    # the foot)
     D.body(TL, SH.rev("lens", (lc[0], lc[1], zl), (0, 0, 1),
-                      [(0.0, 0.0), (lens_r, 0.0), (lens_r, lens_h),
-                       (0.0, lens_h)], look=SH.LENS_CLEAR))
+                      [(lens_r - 1.5, 0.0), (lens_r, 0.0), (lens_r, lens_h),
+                       (lens_r - 1.5, lens_h)], look=SH.LENS_CLEAR))
+    for k, (x_, y_) in enumerate(scr):
+        D.body(TL, SH.rplate(f"insert boss {k + 1}", (x_ - 4.0, y_ - 4.0, zl),
+                             (1, 0, 0), (0, 1, 0), rect(0.0, 8.0, 0.0, 8.0),
+                             6.0, 4.0 - 0.01,
+                             taps=[(4.0, 4.0, "M4", 5.0, "near")],
+                             look=SH.BLACK))
     D.body(TL, SH.rev("cap", (lc[0], lc[1], zl + lens_h), (0, 0, 1),
                       [(0.0, 0.0), (lens_r, 0.0), (lens_r, cap_h - 1.5, 1.5),
                        (0.0, cap_h)], look=SH.BLACK))
     for x_, y_ in scr:
         D.bolt((x_, y_, z0 - ARM_T), (0, 0, 1), ARM_T, nut=False, size="M4",
-               length=8, why="TSAL's foot on its arm (heat-set inserts in "
-               "the foot's two bosses inside the lens)")
+               length=12, why="TSAL's foot on its arm (heat-set inserts "
+               "in the two bosses inside the lens)")
     zc = zl + lens_h / 2.0
     out["tsal"] = {"centre": [lc[0], lc[1], zc], "r": lens_r, "axis": "z",
                    "half_h": lens_h / 2.0,
@@ -3148,8 +3195,8 @@ def dash(D, g, st):
         return o + ey * a_ + v * b_ + n * c_
     D.body(DSP, SH.rplate("case", at(0, 0, 0), ey, v,
                           [(0, 0), (dw, 0), (dw, dh), (0, dh)], dd - 3.0,
-                          radii=9.0, holes=[(dw / 2 + y, dh + a_ + 6.0, 4.0)
-                                            for y, a_ in ins],
+                          radii=9.0, taps=[(dw / 2 + y, dh + a_ + 6.0, "M4",
+                                            8.0, "near") for y, a_ in ins],
                           look=SH.SATIN_BLACK))
     sw, sh_ = K.DISPLAY["screen"]
     D.body(DSP, SH.rplate("bezel", at(0, 0, dd - 3.0), ey, v,
@@ -3325,10 +3372,11 @@ def dash(D, g, st):
     ey_ = np.array([0.0, 1.0, 0.0])
     D.body(QRP, SH.rplate("flange", o + es * a0, ey_, vv_,
                           SH.circle_poly(32.0, 48), 7.0,
-                          0.0, holes=[(C.QR_PCD / 2 * math.cos(a),
-                                       C.QR_PCD / 2 * math.sin(a), 6.0)
-                                      for a in C.QR_BOLT_ANGLES]
-                          + [(0.0, 0.0, 24.0)], look=SH.ANOD_RED))
+                          0.0, holes=[(0.0, 0.0, 24.0)],
+                          taps=[(C.QR_PCD / 2 * math.cos(a),
+                                 C.QR_PCD / 2 * math.sin(a), "M6", None,
+                                 "near") for a in C.QR_BOLT_ANGLES],
+                          look=SH.ANOD_RED))
     D.body(QRP, SH.rev("quick release", o + es * (a0 + 7.0), es,
                        [(10.0, 0.0), (21.0, 0.0), (21.0, 17.0),
                         (28.0, 18.0, 1.5), (28.0, 33.0, 1.5), (19.0, 34.0),
@@ -3435,22 +3483,25 @@ def wheel_parts(D, W, u1, t, bearing_at):
         "box is its shape", verified=False), mass_g=8.0)
     br = PD["bracket"]
     sw = PD["switch"]
-    def back_rect(name, s, a_rng, b_rng, h, r, holes=()):
+    def back_rect(name, s, a_rng, b_rng, h, r, holes=(), taps=()):
         """A rounded rectangle on the plane s, a_rng x b_rng, standing h
-        toward +s (away from the driver): u = a, v = -b (n = +s)."""
+        toward +s (away from the driver): u = a, v = -b (n = +s); taps
+        (a, b, size) tapped blind from the plane s."""
         a0_, a1_ = sorted(a_rng)
         b0_, b1_ = b_rng
         return SH.rplate(name, P(a0_, b1_, s), ea, -eb,
                          [(0, 0), (a1_ - a0_, 0), (a1_ - a0_, b1_ - b0_),
                           (0, b1_ - b0_)], h, radii=r,
                          holes=[(ha - a0_, b1_ - hb, dd)
-                                for ha, hb, dd in holes])
+                                for ha, hb, dd in holes],
+                         taps=[(ha - a0_, b1_ - hb, sz, min(8.0, h - 1.0),
+                                "near") for ha, hb, sz in taps])
     for nm, sg, why in FW.PADDLES:
         ac = sg * sum(br["a"]) / 2.0
         D.body(PB, back_rect(f"bracket {nm}", back,
                              (sg * br["a"][0], sg * br["a"][1]), br["b"],
                              PD["s"] - back, 3.0,
-                             [(ac, bb, 4.0) for bb in PD["screws_b"]]))
+                             taps=[(ac, bb, "M4") for bb in PD["screws_b"]]))
         D.body(PBL, back_rect(nm, PD["s"], (sg * PD["a"][0],
                                              sg * PD["a"][1]), PD["b"],
                               PD["t"], PD["r"]))
@@ -4049,8 +4100,9 @@ def clips(D, g):
             ("TS duct front L", "SIS upper L", (600.0, 520.0), True,
              40.0, None, 1.0),
             # (at 1262 its screw met an undertray tab under the rail, at
-            # 1300 its tab the rear floor's front diagonal)
-            ("phase cable rear L", "Rear lower rail L", (1275.0,), True,
+            # 1300 its tab the rear floor's front diagonal; at 1275 its
+            # nut's corner was 0.3 mm3 into the hose clip's tab at 1290)
+            ("phase cable rear L", "Rear lower rail L", (1272.0,), True,
              12.0, None, 1.0),
             ("hose to the rear motor", "Rear lower rail L", (1290.0,),
              True, 16.5, None, 1.0),

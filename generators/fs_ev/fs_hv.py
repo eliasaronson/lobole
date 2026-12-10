@@ -227,6 +227,10 @@ def rating_walk():
 # with nothing over it but the main hoop's braces 200 mm up.
 JB = {"x": (1380.0, 1570.0), "y": (-105.0, 105.0), "z0": 384.0,
       "floor": 2.0, "wall": 1.5, "h": 90.0, "lid": 2.0, "flange": (3.0, 12.0)}
+# a closed-end M5 rivnut (steel, the box's mass by its part): its barrel's
+# diameter (the hole it sits in), its length from the flange's top, the
+# thread's depth from its mouth
+RIVNUT = {"od": 7.0, "l": 10.0, "thread": 8.0}
 JB_BOX = "TS junction box"
 JB_LID = "TS junction box lid"
 HVD_REC = "HVD receptacle (Amphenol Mini MSD F 000 F)"
@@ -480,11 +484,25 @@ def junction_box(D, g, info):
              (y0 + wt + fl_w, y1 - wt - fl_w)),
             ("flange rear", (x1 - wt - fl_w, x1 - wt),
              (y0 + wt + fl_w, y1 - wt - fl_w))):
-        hs = [(a - xs[0], b_ - ys[0], 5.0) for a, b_ in lid_screws
+        # (each screw's rivnut in a 7 mm hole: below)
+        hs = [(a - xs[0], b_ - ys[0], RIVNUT["od"]) for a, b_ in lid_screws
               if xs[0] < a < xs[1] and ys[0] < b_ < ys[1]]
         D.body(JB_BOX, plate(nm, (xs[0], ys[0], zt - fl_t), (1, 0, 0),
                              (0, 1, 0), rect(0, xs[1] - xs[0], 0,
                                              ys[1] - ys[0]), fl_t, hs))
+    # the lid's rivnuts (closed-end M5): each a barrel through the
+    # flange's hole and on under it, its thread blind from the top
+    for k, (a, b_) in enumerate(lid_screws):
+        L_ = RIVNUT["l"]
+        D.body(JB_BOX, SH.rplate(f"lid rivnut {k + 1}",
+                                 (a - RIVNUT["od"] / 2.0,
+                                  b_ - RIVNUT["od"] / 2.0, zt - L_),
+                                 (1, 0, 0), (0, 1, 0),
+                                 rect(0, RIVNUT["od"], 0, RIVNUT["od"]), L_,
+                                 RIVNUT["od"] / 2.0 - 0.01,
+                                 taps=[(RIVNUT["od"] / 2.0, RIVNUT["od"] / 2.0,
+                                        "M5", RIVNUT["thread"])],
+                                 look=SH.ZINC))
     # --- the lid with the HVD receptacle's opening -------------------------
     fx, fy = HVD["flange"]
     hx_, hy_ = HVD["holes"]
@@ -508,7 +526,7 @@ def junction_box(D, g, info):
     zl = zt + JB["lid"]
     for a, b_ in lid_screws:
         D.bolt((a, b_, zl), (0, 0, -1), JB["lid"] + fl_t, nut=False,
-               std="iso7380", length=8, why="junction box lid into the "
+               std="iso7380", length=10, why="junction box lid into the "
                "flange's rivnuts")
     # the receptacle: its flange on the lid (with its 1.5 mm gasket), its
     # body through the opening, its two M6 studs under it

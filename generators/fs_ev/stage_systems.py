@@ -116,6 +116,29 @@ def build_body(d, b):
             add(d, {"type": "Extrude", "name": f"{b['name']} notch {k_ + 1}",
                     "sketch_id": sk, "distance": float(b["t"]) + 1.0,
                     "mode": "cut", "end_mode": "blind"})
+        # tapped holes: drilled from just off the face the screw enters
+        # (a Hole drills along its sketch's -normal), threaded the whole
+        # depth (fs_systems.plate)
+        for k_, (a_, c_, sz, dp, near) in enumerate(b.get("taps") or []):
+            t_ = float(b["t"])
+            o_ = np.asarray(b["o"], float) + \
+                (n * -0.5 if near else n * (t_ + 0.5))
+            nn = -n if near else n
+            # (the near face's sketch looks the other way: its v flips, so
+            # the hole's b is mirrored with it)
+            sk = add(d, {"type": "Sketch",
+                         "name": f"{b['name']} tap {k_ + 1}",
+                         "plane": {"origin": [float(c) for c in o_],
+                                   "normal": [float(c) for c in nn],
+                                   "uAxis": b["u"]},
+                         "entities": [_circle((a_, -c_ if near else c_),
+                                              2.0)]})
+            depth = (t_ + 1.0) if dp is None else dp + 0.5
+            add(d, {"type": "Hole", "name": f"{b['name']} {sz} tap {k_ + 1}",
+                    "hole_kind": "simple", "sketch_id": sk,
+                    "depth": depth, "thread_depth": depth,
+                    "drill_point_deg": 180.0,
+                    "fit": {"thread": sz, "kind": "tapped"}})
         return fid
     if k == "frustum":
         # a loft from its front rectangle to its base (both centred on
@@ -406,7 +429,7 @@ def place_fasteners(d, D, gname):
         FIT.bolt(d, f["head"], -np.array(f["axis"]), f["size"], f["grip"],
                  f["std"], nut_std=nut_standard(f),
                  washer_under_nut=bool(f["washer"] and f["nut"]),
-                 fallback=placed)
+                 fallback=placed, label=f.get("why") or None)
 
 
 def build_systems(d, D, log=print):
@@ -880,7 +903,7 @@ def make_routes(d, D, built, top, systems_path):
 def accelerator_pivot(d, D):
     """The accelerator's pivot (after fs_car_mount, which bolts the brake
     pedal and leaves the throttle to the systems): the pedal box's two
-    throttle clevises drilled 12.5 and an M12 8.8 bolt with its nyloc
+    throttle clevises drilled 13 (M12 close) and an M12 8.8 bolt with its nyloc
     through them and the pedal, in `Systems (car)`."""
     import fs_mount as M
     p = D.get("accel_pivot")
@@ -888,8 +911,8 @@ def accelerator_pivot(d, D):
         return None
     c = (p["x"], p["y"], p["z"])
     h = p["half"]
-    M.drill(d, "Pedal box", [(c, (0, 1.0, 0), 12.5, -h - 1.0, h + 1.0)],
-            "throttle pivot hole")
+    M.drill(d, "Pedal box", [(c, (0, 1.0, 0), M.clearance_d("M12"),
+                              -h - 1.0, h + 1.0)], "throttle pivot hole")
     d.call("set_active_part", part=folder_name("Dash and driver controls"))
     M.bolt(d, (p["x"], p["y"] - h, p["z"]), (0, -1.0, 0), "M12", 2 * h)
     return {"bolt": "M12 8.8", "grip_mm": 2 * h}
