@@ -441,7 +441,7 @@ static constexpr remote::MethodDoc kServerMethods[] = {
      "that has since been rebuilt on disk: it will keep serving the OLD "
      "code, which is indistinguishable from a missing feature or a "
      "regression unless you ask.",
-     ""},
+     "", remote::NoFlags, remote::Returns<remote::PingAnswer>()},
     {"crash_reports",
      "The crash reports on this machine, newest first: one folder each under "
      "the state dir's crashes/, made at start-up from a session that ended "
@@ -556,13 +556,13 @@ static constexpr remote::MethodDoc kServerMethods[] = {
      "nothing is running. Not the "
      "CAM "
      "job document -- that is list_job_parts.",
-     ""},
+     "", remote::NoFlags, remote::Returns<remote::BackgroundJobsAnswer>()},
     {"cancel_background_job",
      "Ask every job of {kind} to stop; returns {asked}. A job with no "
      "interruption points (a `cam` pass) finishes the piece it is on and "
      "starts nothing further; the answer says `cancellable: false` for it. "
      "Refuses a kind that is not running, naming what is.",
-     "kind"},
+     "kind", remote::NoFlags, remote::Returns<remote::CancelJobAnswer>()},
     {"get_state",
      "Full snapshot: features (with errors), bodies (volume_mm3, the bbox "
      "measured off the surfaces, as mass_properties'), "
@@ -614,16 +614,18 @@ static constexpr remote::MethodDoc kServerMethods[] = {
      "`distance` and every point here are model MILLIMETRES. `up` sets "
      "the roll, so it is refused within 1 degree of the view direction "
      "(eye to target), where it would fix none.",
-     "direction, distance, eye, target, up"},
+     "direction, distance, eye, target, up", remote::NoFlags,
+     remote::Returns<remote::SetCameraAnswer>()},
     {"orient_to_face",
      "Look straight at the selected face. Refused as device_lost once the "
      "graphics device is lost.",
-     "", remote::NeedsRenderer},
+     "", remote::NeedsRenderer, remote::Returns<remote::Done>()},
     {"select_face",
      "Select a face by {mesh, face} or stable {element}/{feature_id, "
      "element}; returns normal/center. Refused as device_lost once the "
      "graphics device is lost.",
-     "element, face, mesh", remote::NeedsPart | remote::NeedsRenderer},
+     "element, face, mesh", remote::NeedsPart | remote::NeedsRenderer,
+     remote::Returns<remote::SelectFaceAnswer>()},
     {"screenshot",
      "Write the rendered viewport to {path} (needs a renderer "
      "— not available under --headless; refused with diagnostic code "
@@ -667,9 +669,10 @@ static constexpr remote::MethodDoc kServerMethods[] = {
      "samples, seed, sun_azimuth_deg, sun_elevation_deg, supersample, width",
      remote::NotInBatch | remote::NeedsRenderer},
     {"rt_build", "Build ray-tracing acceleration structures.", "",
-     remote::NeedsRenderer},
+     remote::NeedsRenderer, remote::Returns<remote::RtBuildAnswer>()},
     {"set_render_options", "Toggle shadows/SSAO/quality options.",
-     "shadow_map, shadows, ssao"},
+     "shadow_map, shadows, ssao", remote::NoFlags,
+     remote::Returns<remote::RenderOptionsAnswer>()},
     {"frame_stats",
      "Frame-time statistics over the last {window} frames (default 240): "
      "fps, avg/p50/p95/max ms and the update|ui|wait|record|present split; "
@@ -687,7 +690,8 @@ static constexpr remote::MethodDoc kServerMethods[] = {
      "frames back to back (saving nothing) and reports THOSE — which is how "
      "to measure a pass, since the encode between saved captures leaves the "
      "GPU idle enough to drop its clocks.",
-     "hud, renders, reset, window", remote::NeedsRenderer},
+     "hud, renders, reset, window", remote::NeedsRenderer,
+     remote::Returns<remote::FrameStatsAnswer>()},
     {"get_settings", "Read the user preferences (docs/ui/settings.md).", "",
      remote::NoFlags, remote::Returns<remote::GetSettingsAnswer>()},
     {"set_settings",
@@ -702,7 +706,7 @@ static constexpr remote::MethodDoc kServerMethods[] = {
      "crashed a start) and rebuilds onto it when the ladder now puts it "
      "first, answering the same way; a device that is not skipped is "
      "refused, naming those that are.",
-     "*", remote::NotInBatch},
+     "*", remote::NotInBatch, remote::Returns<remote::SetSettingsAnswer>()},
     {"get_keymap",
      "The keyboard bindings (docs/ui/keybindings.md): every command with "
      "its context, label, current chord and default, plus any conflicts. "
@@ -714,8 +718,10 @@ static constexpr remote::MethodDoc kServerMethods[] = {
      "Rebind one command: {command: \"part.fillet\", chord: \"Shift+B\"}. "
      "An empty chord unbinds it; {reset: true} restores the default. "
      "Persists. Escape/Enter/Delete/arrows are fixed and have no command.",
-     "chord, command, reset", remote::NotInBatch},
-    {"reset_layout", "Reset the dock layout.", "", remote::NotInBatch},
+     "chord, command, reset", remote::NotInBatch,
+     remote::Returns<remote::KeybindingAnswer>()},
+    {"reset_layout", "Reset the dock layout.", "", remote::NotInBatch,
+     remote::Returns<remote::Done>()},
     {"add_part", "Add a new empty part tab.", "name?:string",
      remote::NotInBatch, remote::Returns<remote::TabAnswer>()},
     {"add_assembly", "Add an assembly tab.", "name?:string", remote::NotInBatch,
@@ -1198,203 +1204,6 @@ static void CheckExpectedRevision(ui::AppState& state, const std::string& m,
 
 namespace remote {
 namespace {
-// An exception nothing can catch: thrown from a noexcept function, so the
-// runtime goes straight to std::terminate.
-[[gnu::noinline]] void ThrowPastEveryCatch() noexcept {
-  std::rethrow_exception(std::make_exception_ptr(
-      std::runtime_error("debug_crash: an exception nothing catches")));
-}
-} // namespace
-
-// debug_crash's payload. Its own function, never inlined, so a report's
-// stack names it (tests/crash_report_smoke.py looks for it).
-enum class DebugCrashKind {
-  Segv,
-  Abort,
-  Exception,
-  SystemFault,
-  HeapCorruption
-};
-[[gnu::noinline]] [[noreturn]] void DebugCrash(DebugCrashKind kind) {
-  LOG_WARN("debug_crash: crashing on purpose");
-  if (kind == DebugCrashKind::Segv) {
-    volatile int* p = nullptr;
-    *p = 1; // NOLINT: the point
-  } else if (kind == DebugCrashKind::Exception) {
-    ThrowPastEveryCatch();
-  } else if (kind == DebugCrashKind::SystemFault) {
-    // On a thread of its own: on Windows a worker's next frame up is
-    // mcfgthread's, which is what lost this kind of crash's report.
-    std::thread(platform::FaultInSystemCopy).join();
-  } else if (kind == DebugCrashKind::HeapCorruption) {
-    platform::CorruptHeapUnderLock();
-  }
-  std::abort();
-}
-
-// debug_fault occ_fault: a null write inside an OCC signal scope, which must
-// come back as that call's failure, on this thread and on one of its own
-// (cad/OccSignals.h: on Windows the two reach different handlers).
-[[gnu::noinline]] void NullWrite() {
-  // The pointer itself volatile: a null constant is undefined behaviour the
-  // compiler may assume away, and mingw's GCC dropped the whole call.
-  volatile int* volatile p = nullptr;
-  *p = 1; // NOLINT: the point
-}
-json FaultInOccScope() {
-  const auto fault = [] {
-    return occsig::RunCatchingOccSignals([] { NullWrite(); })
-        .value_or("(returned: the fault did not happen)");
-  };
-  json out{{"this_thread", fault()}};
-  std::string worker;
-  std::thread([&] { worker = fault(); }).join();
-  out["worker_thread"] = worker;
-  return out;
-}
-
-// ping's `renderer`, which set_settings {gpu_device} answers with too.
-json RendererJson(const ui::AppState& state) {
-  const ui::AppState::RendererStatus& r = state.renderer;
-  json skipped = json::array();
-  for (const auto& d : r.skipped)
-    skipped.push_back(
-        {{"device", d.device}, {"driver", d.driver}, {"why", d.why}});
-  json last = nullptr;
-  if (r.rebuilds > 0)
-    last = {{"reason", r.lastRebuildReason},
-            {"from", r.lastRebuildFrom},
-            {"to", r.lastRebuildTo},
-            {"ms", r.lastRebuildMs}};
-  return {{"device", r.device},
-          {"type", r.type},
-          {"software", r.software},
-          {"driver", r.driver},
-          {"fallback", r.fallback},
-          {"reason", r.reason},
-          {"forced", r.forced},
-          {"restarted", r.restarted},
-          {"skipped", skipped},
-          {"ray_tracing", r.rayTracing},
-          {"missing", r.missing},
-          // `lost` is the lost STATE: a loss being rebuilt is not one, and no
-          // request is answered while it is (the queue waits).
-          {"lost", r.lost && r.backstop},
-          {"lost_reason", r.lost ? r.lostReason : std::string()},
-          {"rebuilds", r.rebuilds},
-          {"last_rebuild", last}};
-}
-
-// set_settings {gpu_retry: device}: "Try this device again", which is not a
-// preference and is not saved. Taken out of `raw` and checked: a device that
-// is not on the skip list is refused, naming those that are.
-static std::string TakeGpuRetry(const ui::AppState& state, json& raw) {
-  if (!raw.is_object() || !raw.contains("gpu_retry"))
-    return {};
-  const json v = raw["gpu_retry"];
-  raw.erase("gpu_retry");
-  std::string skipped;
-  for (const auto& d : state.renderer.skipped)
-    skipped += (skipped.empty() ? "'" : ", '") + d.device + "'";
-  const std::string accepted = skipped.empty()
-                                   ? "no device is skipped on this start"
-                                   : "it takes a skipped device: " + skipped;
-  if (!v.is_string())
-    throw std::runtime_error("gpu_retry must be a device name; " + accepted);
-  const std::string name = v.get<std::string>();
-  for (const auto& d : state.renderer.skipped)
-    if (d.device == name)
-      return name;
-  throw std::runtime_error("gpu_retry is '" + name + "'; " + accepted);
-}
-
-// set_settings, applied: validated first, so a rejected value leaves
-// nothing half-applied, and saved before it is applied.
-json ApplySettingsRequest(ui::AppState& state, const json& rawIn) {
-  const settings::Settings before = state.settings;
-  json raw = rawIn;
-  const std::string retry = TakeGpuRetry(state, raw);
-  std::string error;
-  if (!settings::ApplyJson(state.settings, raw, &error))
-    throw std::runtime_error(error);
-  // Persist NOW rather than arming the window's debounce: that debounce is
-  // pumped by the GUI main loop, which a --headless instance does not run,
-  // so a scripted change would apply and then never reach the file. And
-  // BEFORE applying: a save that fails is refused, and a refused call
-  // leaves the preferences as they were, not changed for this session only.
-  if (!settings::Save(state.settings, state.settingsSaved, &error)) {
-    state.settings = before;
-    throw std::runtime_error("could not save settings: " + error);
-  }
-  ui::ApplySettings(state);
-  // The font atlas is rebuilt between frames, on request: ApplySettings
-  // only moves the number, so a scripted font size changed nothing on
-  // screen until something else asked.
-  if (before.uiFontScale != state.settings.uiFontScale)
-    state.fontRebuildRequested = true;
-  state.settingsSaved = state.settings;
-  state.settingsDirtyAt = -1.0;
-  if (!retry.empty())
-    state.gpuRetry = retry; // the next frame boundary acts on it
-  return settings::ToJson(state.settings);
-}
-
-namespace {
-// set_settings {gpu_device} on an instance that renders: applied at once,
-// and answered once the frame boundary has acted on it -- rebuilt onto the
-// device the ladder now puts first, found it is the same device, or (a
-// rebuild that failed) reached the backstop
-// (docs/rendering/README.md#rebuilding-the-device).
-class SettingsParking final : public Parking {
-public:
-  explicit SettingsParking(json answer) : m_answer(std::move(answer)) {}
-  Next Poll(ui::AppState& state, const RpcParams& params,
-            json& answer) override {
-    (void)params.raw(); // every key was read when it was applied
-    const ui::AppState::RendererStatus& r = state.renderer;
-    if (!r.backstop &&
-        (r.appliedPreference != state.settings.gpuDevice ||
-         r.preferenceWaiting || r.lost || !state.gpuRetry.empty()))
-      return Next::Wait;
-    answer = m_answer;
-    answer["renderer"] = RendererJson(state);
-    return Next::Answer;
-  }
-
-private:
-  json m_answer;
-};
-} // namespace
-
-std::unique_ptr<Parking> ParkSettingsRequest(ui::AppState& state,
-                                             const std::string& method,
-                                             RpcParams& params) {
-  if (method != "set_settings" || state.renderer.device.empty() ||
-      !params.raw().is_object() ||
-      !(params.raw().contains("gpu_device") ||
-        params.raw().contains("gpu_retry")))
-    return nullptr;
-  // A value the handler would refuse is left to it: nothing parks, nothing
-  // changes, and the refusal is its.
-  settings::Settings probe = state.settings;
-  std::string error;
-  json raw = params.raw();
-  try {
-    (void)TakeGpuRetry(state, raw);
-  } catch (const std::exception&) {
-    return nullptr;
-  }
-  if (!settings::ApplyJson(probe, raw, &error))
-    return nullptr;
-  return std::make_unique<SettingsParking>(
-      ApplySettingsRequest(state, params.raw()));
-}
-} // namespace remote
-
-// --- the answers of the typed rows above (results/DispatchResults.h) -------
-namespace remote {
-namespace {
-
 // A struct read back from JSON a core function built: every field of its
 // type, recursively. `lenient` skips a required key the JSON lacks (the
 // common part of an open row, filled further by the caller).
@@ -1471,6 +1280,203 @@ template <class T> T ReadBackExact(const json& j, const char* what) {
   }
   return v;
 }
+
+// An exception nothing can catch: thrown from a noexcept function, so the
+// runtime goes straight to std::terminate.
+[[gnu::noinline]] void ThrowPastEveryCatch() noexcept {
+  std::rethrow_exception(std::make_exception_ptr(
+      std::runtime_error("debug_crash: an exception nothing catches")));
+}
+} // namespace
+
+// debug_crash's payload. Its own function, never inlined, so a report's
+// stack names it (tests/crash_report_smoke.py looks for it).
+enum class DebugCrashKind {
+  Segv,
+  Abort,
+  Exception,
+  SystemFault,
+  HeapCorruption
+};
+[[gnu::noinline]] [[noreturn]] void DebugCrash(DebugCrashKind kind) {
+  LOG_WARN("debug_crash: crashing on purpose");
+  if (kind == DebugCrashKind::Segv) {
+    volatile int* p = nullptr;
+    *p = 1; // NOLINT: the point
+  } else if (kind == DebugCrashKind::Exception) {
+    ThrowPastEveryCatch();
+  } else if (kind == DebugCrashKind::SystemFault) {
+    // On a thread of its own: on Windows a worker's next frame up is
+    // mcfgthread's, which is what lost this kind of crash's report.
+    std::thread(platform::FaultInSystemCopy).join();
+  } else if (kind == DebugCrashKind::HeapCorruption) {
+    platform::CorruptHeapUnderLock();
+  }
+  std::abort();
+}
+
+// debug_fault occ_fault: a null write inside an OCC signal scope, which must
+// come back as that call's failure, on this thread and on one of its own
+// (cad/OccSignals.h: on Windows the two reach different handlers).
+[[gnu::noinline]] void NullWrite() {
+  // The pointer itself volatile: a null constant is undefined behaviour the
+  // compiler may assume away, and mingw's GCC dropped the whole call.
+  volatile int* volatile p = nullptr;
+  *p = 1; // NOLINT: the point
+}
+json FaultInOccScope() {
+  const auto fault = [] {
+    return occsig::RunCatchingOccSignals([] { NullWrite(); })
+        .value_or("(returned: the fault did not happen)");
+  };
+  json out{{"this_thread", fault()}};
+  std::string worker;
+  std::thread([&] { worker = fault(); }).join();
+  out["worker_thread"] = worker;
+  return out;
+}
+
+// ping's `renderer`, which set_settings {gpu_device} answers with too.
+RendererStatusRow RendererStatusOf(const ui::AppState& state) {
+  const ui::AppState::RendererStatus& r = state.renderer;
+  RendererStatusRow out;
+  for (const auto& d : r.skipped)
+    out.skipped.push_back({d.device, d.driver, d.why});
+  if (r.rebuilds > 0)
+    out.last_rebuild = RendererRebuild{r.lastRebuildReason, r.lastRebuildFrom,
+                                       r.lastRebuildTo, r.lastRebuildMs};
+  out.device = r.device;
+  out.type = r.type;
+  out.software = r.software;
+  out.driver = r.driver;
+  out.fallback = r.fallback;
+  out.reason = r.reason;
+  out.forced = r.forced;
+  out.restarted = r.restarted;
+  out.ray_tracing = r.rayTracing;
+  out.missing = r.missing;
+  // `lost` is the lost STATE: a loss being rebuilt is not one, and no
+  // request is answered while it is (the queue waits).
+  out.lost = r.lost && r.backstop;
+  out.lost_reason = r.lost ? r.lostReason : std::string();
+  out.rebuilds = r.rebuilds;
+  return out;
+}
+
+// set_settings {gpu_retry: device}: "Try this device again", which is not a
+// preference and is not saved. Taken out of `raw` and checked: a device that
+// is not on the skip list is refused, naming those that are.
+static std::string TakeGpuRetry(const ui::AppState& state, json& raw) {
+  if (!raw.is_object() || !raw.contains("gpu_retry"))
+    return {};
+  const json v = raw["gpu_retry"];
+  raw.erase("gpu_retry");
+  std::string skipped;
+  for (const auto& d : state.renderer.skipped)
+    skipped += (skipped.empty() ? "'" : ", '") + d.device + "'";
+  const std::string accepted = skipped.empty()
+                                   ? "no device is skipped on this start"
+                                   : "it takes a skipped device: " + skipped;
+  if (!v.is_string())
+    throw std::runtime_error("gpu_retry must be a device name; " + accepted);
+  const std::string name = v.get<std::string>();
+  for (const auto& d : state.renderer.skipped)
+    if (d.device == name)
+      return name;
+  throw std::runtime_error("gpu_retry is '" + name + "'; " + accepted);
+}
+
+// set_settings, applied: validated first, so a rejected value leaves
+// nothing half-applied, and saved before it is applied.
+SetSettingsAnswer ApplySettingsRequest(ui::AppState& state, const json& rawIn) {
+  const settings::Settings before = state.settings;
+  json raw = rawIn;
+  const std::string retry = TakeGpuRetry(state, raw);
+  std::string error;
+  if (!settings::ApplyJson(state.settings, raw, &error))
+    throw std::runtime_error(error);
+  // Persist NOW rather than arming the window's debounce: that debounce is
+  // pumped by the GUI main loop, which a --headless instance does not run,
+  // so a scripted change would apply and then never reach the file. And
+  // BEFORE applying: a save that fails is refused, and a refused call
+  // leaves the preferences as they were, not changed for this session only.
+  if (!settings::Save(state.settings, state.settingsSaved, &error)) {
+    state.settings = before;
+    throw std::runtime_error("could not save settings: " + error);
+  }
+  ui::ApplySettings(state);
+  // The font atlas is rebuilt between frames, on request: ApplySettings
+  // only moves the number, so a scripted font size changed nothing on
+  // screen until something else asked.
+  if (before.uiFontScale != state.settings.uiFontScale)
+    state.fontRebuildRequested = true;
+  state.settingsSaved = state.settings;
+  state.settingsDirtyAt = -1.0;
+  if (!retry.empty())
+    state.gpuRetry = retry; // the next frame boundary acts on it
+  SetSettingsAnswer out;
+  static_cast<SettingsValues&>(out) = ReadBackExact<SettingsValues>(
+      settings::ToJson(state.settings), "set_settings");
+  return out;
+}
+
+namespace {
+// set_settings {gpu_device} on an instance that renders: applied at once,
+// and answered once the frame boundary has acted on it -- rebuilt onto the
+// device the ladder now puts first, found it is the same device, or (a
+// rebuild that failed) reached the backstop
+// (docs/rendering/README.md#rebuilding-the-device).
+class SettingsParking final : public Parking {
+public:
+  explicit SettingsParking(SetSettingsAnswer answer)
+      : m_answer(std::move(answer)) {}
+  Next Poll(ui::AppState& state, const RpcParams& params,
+            json& answer) override {
+    (void)params.raw(); // every key was read when it was applied
+    const ui::AppState::RendererStatus& r = state.renderer;
+    if (!r.backstop &&
+        (r.appliedPreference != state.settings.gpuDevice ||
+         r.preferenceWaiting || r.lost || !state.gpuRetry.empty()))
+      return Next::Wait;
+    SetSettingsAnswer out = m_answer;
+    out.renderer = RendererStatusOf(state);
+    answer = Answer(out);
+    return Next::Answer;
+  }
+
+private:
+  SetSettingsAnswer m_answer;
+};
+} // namespace
+
+std::unique_ptr<Parking> ParkSettingsRequest(ui::AppState& state,
+                                             const std::string& method,
+                                             RpcParams& params) {
+  if (method != "set_settings" || state.renderer.device.empty() ||
+      !params.raw().is_object() ||
+      !(params.raw().contains("gpu_device") ||
+        params.raw().contains("gpu_retry")))
+    return nullptr;
+  // A value the handler would refuse is left to it: nothing parks, nothing
+  // changes, and the refusal is its.
+  settings::Settings probe = state.settings;
+  std::string error;
+  json raw = params.raw();
+  try {
+    (void)TakeGpuRetry(state, raw);
+  } catch (const std::exception&) {
+    return nullptr;
+  }
+  if (!settings::ApplyJson(probe, raw, &error))
+    return nullptr;
+  return std::make_unique<SettingsParking>(
+      ApplySettingsRequest(state, params.raw()));
+}
+} // namespace remote
+
+// --- the answers of the typed rows above (results/DispatchResults.h) -------
+namespace remote {
+namespace {
 
 // A state-dir file and its text, when it exists (crash_reports).
 std::optional<CrashFileText> StateFileText(const std::filesystem::path& f) {
@@ -1585,6 +1591,29 @@ Nullable<StateRevision> StateRevisionOf(const ui::AppState& state,
   if (const uint64_t id = PartSlotIdOf(state, doc))
     out = ReadBackExact<StateRevision>(PartRevision(*doc, id),
                                        "get_state revision");
+  return out;
+}
+
+// frame_stats' phase split, by render::FramePhase.
+FramePhases FramePhasesOf(const std::array<double, render::kPhaseCount>& ms) {
+  static_assert(render::kPhaseCount == 5,
+                "a frame phase was added: give FramePhases its member "
+                "(results/DispatchResults.h)");
+  using render::FramePhase;
+  const auto at = [&](FramePhase p) { return ms[static_cast<size_t>(p)]; };
+  return {at(FramePhase::Update), at(FramePhase::BuildUI), at(FramePhase::Wait),
+          at(FramePhase::Record), at(FramePhase::Present)};
+}
+
+// frame_stats' per-pass GPU time.
+FrameGpu FrameGpuOf(const ui::AppState& state) {
+  FrameGpu out;
+  out.supported = state.gpuStats.supported;
+  out.samples = state.gpuStats.samples;
+  out.shadow_ms = state.gpuStats.shadowMs;
+  out.ssao_ms = state.gpuStats.ssaoMs;
+  out.main_ms = state.gpuStats.mainMs;
+  out.total_ms = state.gpuStats.totalMs;
   return out;
 }
 
@@ -2241,101 +2270,47 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
     // silently attaches to the wrong window is the failure this prevents.
     const std::string project =
         state.projectPath.empty() ? std::string{} : state.projectPath;
-    return {{"ok", true},
-            {"app", "lobole"},
-            {"port", m_port},
-            // Which PROCESS: two launches handed the same port cannot tell
-            // their own instance from one already listening there by the
-            // port alone (tools/headless-preview.sh --start checks this).
-            {"pid", remote::CurrentPid()},
-            {"mode", ModeName(m_mode)},
-            {"ui_actions", UiActionsAvailable()},
-            {"project", project},
-            {"dirty", ui::ProjectDirty(state)},
-            // Which GPU answers is the first thing worth knowing about a
-            // rendering bug, and until now it existed only in the log and in
-            // Help > About — both out of reach of the caller writing the
-            // report. It is also what lets a pixel baseline be keyed to the
-            // device that produced it (tests/render_pixel_smoke.py).
-            {"gpu", state.gpuName},
-            // How start-up got to that device, and whether it still draws
-            // (docs/rendering/README.md#the-device-ladder): a fallback, a
-            // software device, a renderer missing, a lost device are each
-            // the first thing to know about a picture that looks wrong.
-            {"renderer", remote::RendererJson(state)},
-            {"safe_mode", state.safeMode.active},
-            // Which OpenCASCADE answers, for the same reason: the kernel
-            // behind a wrong Boolean is the first question about it, and a
-            // distro build links whatever that distro ships (Ubuntu 24.04:
-            // 7.6.3). tests/fuzz_seeds_smoke.py keys its expectations on it.
-            {"occ", OCC_VERSION_COMPLETE},
-            // Which of our kernel patches it carries (nix/patches/): apt's
-            // OpenCASCADE has none, and still hangs on the fillet one fixes.
-            {"occ_patches", occpatch::List()},
-            // Faults inside OpenCASCADE this process caught and went on
-            // from (occsig::FaultCount): above zero, its heap may hold what
-            // a wild write left, and a save and a restart are worth it.
-            {"kernel_faults", occsig::FaultCount()},
-            // What this BUILD contains. Optional subsystems are compile-time
-            // (`cmake -DENABLE_CAM=OFF`), so a method can be absent for a
-            // reason that has nothing to do with the document or the tab, and
-            // "unknown method: list_machines" gives a caller no way to tell
-            // the two apart. A test or an agent gates on this rather than
-            // guessing from a failure.
-            {"features",
-             {{"cam",
+    remote::PingAnswer out;
+    out.ok = true;
+    out.app = "lobole";
+    out.port = m_port;
+    out.pid = remote::CurrentPid();
+    out.mode = ModeName(m_mode);
+    out.ui_actions = UiActionsAvailable();
+    out.project = project;
+    out.dirty = ui::ProjectDirty(state);
+    out.gpu = state.gpuName;
+    out.renderer = remote::RendererStatusOf(state);
+    out.safe_mode = state.safeMode.active;
+    out.occ = OCC_VERSION_COMPLETE;
+    out.occ_patches = occpatch::List();
+    out.kernel_faults = occsig::FaultCount();
 #ifdef HAVE_CAM
-               true
+    out.features.cam = true;
 #else
-               false
+    out.features.cam = false;
 #endif
-              },
-              {"cam_adaptive",
 #ifdef HAVE_CAM_ADAPTIVE
-               true
+    out.features.cam_adaptive = true;
 #else
-               false
+    out.features.cam_adaptive = false;
 #endif
-              },
-              {"fem",
 #ifdef HAVE_FEM_SOLVER
-               true
+    out.features.fem = true;
 #else
-               false
+    out.features.fem = false;
 #endif
-              },
-              {"mesher",
 #ifdef HAVE_NETGEN
-               true
+    out.features.mesher = true;
 #else
-               false
+    out.features.mesher = false;
 #endif
-              },
-              // Not compiled in: an external program on PATH, looked for
-              // now, which export_motion_video needs for mp4/webm/gif.
-              {"ffmpeg", !ui::FfmpegPath().empty()},
-              // The CalculiX a study set to it would run now
-              // (docs/simulation/README.md#calculix), or null.
-              {"calculix",
-               [&]() -> json {
-                 const auto ccx =
-                     fem::FindCalculix(state.settings.calculixPath, nullptr);
-                 if (!ccx)
-                   return nullptr;
-                 return json{{"path", ccx->path}, {"version", ccx->Version()}};
-               }()}}},
-            // Whether this instance is still running the binary that is on
-            // disk. A rebuild REPLACES the file; a process already running
-            // keeps the old inode, serves happily, and answers questions
-            // about a build nobody can look at any more. That cost this
-            // project two diagnosis detours in one day — once concluding a
-            // feature that had just been added did not work, because the
-            // instance answering had been started before it was.
-            //
-            // Linux makes it a one-liner: /proc/self/exe still resolves, and
-            // the kernel appends " (deleted)" when the file it named is gone.
-            // No build stamp to keep in step with anything.
-            {"binary_replaced", BinaryReplaced()}};
+    out.features.ffmpeg = !ui::FfmpegPath().empty();
+    if (const auto ccx =
+            fem::FindCalculix(state.settings.calculixPath, nullptr))
+      out.features.calculix = remote::PingCalculix{ccx->path, ccx->Version()};
+    out.binary_replaced = BinaryReplaced();
+    return remote::Answer(out);
   }
   if (m == "crash_reports") {
     const std::filesystem::path stateDir = RuntimePaths::UserStateDir();
@@ -2476,15 +2451,11 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
     return json{{"declared", true}, {"undeclared", true}};
   }
   if (m == "background_jobs") {
-    json jobs = json::array();
+    remote::BackgroundJobsAnswer out;
     for (const ui::BackgroundJobInfo& j : ui::ListBackgroundJobs(state))
-      jobs.push_back({{"id", j.id},
-                      {"kind", j.kind},
-                      {"label", j.label},
-                      {"fraction", j.fraction},
-                      {"cancellable", j.cancellable},
-                      {"elapsed_seconds", j.elapsedSeconds}});
-    return json{{"jobs", jobs}};
+      out.jobs.push_back(
+          {j.id, j.kind, j.label, j.fraction, j.cancellable, j.elapsedSeconds});
+    return remote::Answer(out);
   }
   if (m == "cancel_background_job") {
     const std::string kind = p.at("kind").get<std::string>();
@@ -2506,7 +2477,7 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
     for (const ui::BackgroundJobInfo& j : ui::ListBackgroundJobs(state))
       if (j.kind == kind)
         cancellable |= j.cancellable;
-    return json{{"asked", asked}, {"cancellable", cancellable}};
+    return remote::Answer(remote::CancelJobAnswer{asked, cancellable});
   }
   if (m == "get_state") {
     // Another part, read without activating it. `doc` is the active tab's;
@@ -2686,10 +2657,11 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
     // Build the ray-tracing acceleration structures from the current document.
     // Verification hook for the offline-render work (R4).
     bool ok = ui::SyncRayTracingScene(state);
-    return {{"ok", ok},
-            {"geometry_count",
-             state.rayTracer ? state.rayTracer->GeometryCount() : 0},
-            {"has_tlas", state.rayTracer && state.rayTracer->HasTLAS()}};
+    return remote::Answer(remote::RtBuildAnswer{
+        ok,
+        state.rayTracer ? static_cast<size_t>(state.rayTracer->GeometryCount())
+                        : size_t{0},
+        state.rayTracer && state.rayTracer->HasTLAS()});
   }
   if (m == "render_still") {
     // Assemblies render too: SyncRayTracingScene walks every visible
@@ -2760,22 +2732,23 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
       const bool ok = state.captureRaster(req, &frame, &error, &warning) &&
                       DownsampleToPng(frame.rgb, frame.width, frame.height,
                                       frame.factor, req.path, &error);
-      json result = {{"ok", ok},
-                     {"mode", "quick"},
-                     {"path", req.path},
-                     {"width", req.width},
-                     {"height", req.height},
-                     {"supersample", req.supersample},
-                     {"outlines", req.outlines},
-                     {"error", error},
-                     {"seconds", std::chrono::duration<double>(
-                                     std::chrono::steady_clock::now() - t0)
-                                     .count()}};
+      remote::RenderStillAnswer result;
+      result.ok = ok;
+      result.mode = "quick";
+      result.path = req.path;
+      result.width = req.width;
+      result.height = req.height;
+      result.supersample = req.supersample;
+      result.outlines = req.outlines;
+      result.error = error;
+      result.seconds =
+          std::chrono::duration<double>(std::chrono::steady_clock::now() - t0)
+              .count();
       if (req.outlines && frame.lineWeight > 0.0f)
-        result["line_weight"] = frame.lineWeight;
+        result.line_weight = frame.lineWeight;
       if (!warning.empty())
-        result["warnings"] = json::array({warning});
-      return result;
+        result.warnings = std::vector<std::string>{warning};
+      return remote::Answer(result);
     }
     if (p.contains("line_weight"))
       throw std::runtime_error(
@@ -2866,25 +2839,26 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
     bool ok = ui::RenderStillBlocking(state, width, height, samples, path, seed,
                                       ground, &error, &warning, &background,
                                       outlines);
-    json result = {{"ok", ok},
-                   {"path", path},
-                   {"width", width},
-                   {"height", height},
-                   {"samples", samples},
-                   {"error", error},
-                   {"backdrop", backdrop}};
+    remote::RenderStillAnswer result;
+    result.ok = ok;
+    result.path = path;
+    result.width = width;
+    result.height = height;
+    result.samples = samples;
+    result.error = error;
+    result.backdrop = backdrop;
     // The sun the sky was lit by, derived or not: a default the caller did
     // not choose is still one they should be able to read back.
     if (background.backdrop == StillBackdrop::Sky && background.sunAzimuthDeg &&
         background.sunElevationDeg)
-      result["sun"] = {{"azimuth_deg", *background.sunAzimuthDeg},
-                       {"elevation_deg", *background.sunElevationDeg}};
+      result.sun = remote::StillSun{*background.sunAzimuthDeg,
+                                    *background.sunElevationDeg};
     // The postcondition a screenshot already carries: saying "ok" about a
     // picture of nothing is the confident wrong answer this codebase keeps
     // paying for.
     if (ok && !warning.empty())
-      result["warnings"] = json::array({warning});
-    return result;
+      result.warnings = std::vector<std::string>{warning};
+    return remote::Answer(result);
   }
   // Part-document domain modules (disjoint method sets; order doesn't matter).
   if (doc) {
@@ -3079,8 +3053,10 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
       // in the same batch of requests would otherwise be handed the very
       // samples it just discarded.
       state.gpuStats = {};
-      return {{"reset", true},
-              {"note", "GPU pass samples cleared; render again, then ask"}};
+      remote::FrameStatsAnswer out;
+      out.reset = true;
+      out.note = "GPU pass samples cleared; render again, then ask";
+      return remote::Answer(out);
     }
     const size_t window = p.value("window", render::FrameTimer::kHistory);
     const render::FrameTimer::Stats fs = state.frameTimer.Snapshot(window);
@@ -3112,27 +3088,22 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
             "nothing rendered yet in --offscreen: pass {renders: N} to draw "
             "N frames and measure them, or take a screenshot (each one is a "
             "sample), then ask again");
-      return {{"mode", "offscreen"},
-              {"renders", state.gpuStats.samples},
-              {"gpu",
-               {{"supported", state.gpuStats.supported},
-                {"samples", state.gpuStats.samples},
-                {"shadow_ms", state.gpuStats.shadowMs},
-                {"ssao_ms", state.gpuStats.ssaoMs},
-                {"main_ms", state.gpuStats.mainMs},
-                {"total_ms", state.gpuStats.totalMs},
-                // Read THESE when measuring: the first render after a state
-                // change carries first-use work, and one outlier in six
-                // renders moved a 0.05 ms pass to 2.47.
-                {"shadow_p50_ms", state.gpuStats.shadowP50Ms},
-                {"ssao_p50_ms", state.gpuStats.ssaoP50Ms},
-                {"main_p50_ms", state.gpuStats.mainP50Ms},
-                {"total_p50_ms", state.gpuStats.totalP50Ms}}},
-              {"note",
-               "per-pass GPU time over the last renders; no frame loop, so "
-               "no fps or CPU phase split. `main` is the scene alone (no "
-               "interface is drawn) and carries no swapchain wait, which a "
-               "windowed frame's does."}};
+      remote::FrameStatsAnswer out;
+      out.mode = "offscreen";
+      out.renders = state.gpuStats.samples;
+      remote::FrameGpu& gpu = out.gpu.emplace(remote::FrameGpuOf(state));
+      // Read THESE when measuring: the first render after a state change
+      // carries first-use work, and one outlier in six renders moved a
+      // 0.05 ms pass to 2.47.
+      gpu.shadow_p50_ms = state.gpuStats.shadowP50Ms;
+      gpu.ssao_p50_ms = state.gpuStats.ssaoP50Ms;
+      gpu.main_p50_ms = state.gpuStats.mainP50Ms;
+      gpu.total_p50_ms = state.gpuStats.totalP50Ms;
+      out.note = "per-pass GPU time over the last renders; no frame loop, so "
+                 "no fps or CPU phase split. `main` is the scene alone (no "
+                 "interface is drawn) and carries no swapchain wait, which a "
+                 "windowed frame's does.";
+      return remote::Answer(out);
     }
     if (fs.frames == 0)
       throw std::runtime_error(
@@ -3140,62 +3111,50 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
               ? "no frames measured yet (the window may be minimised)"
               : "no frame loop under --headless: run the GUI (or "
                 "tools/headless-preview.sh --gui) to measure frame time");
-    json phases = json::object();
-    json worstPhases = json::object();
-    for (size_t i = 0; i < render::kPhaseCount; i++) {
-      const char* name = render::PhaseName(static_cast<render::FramePhase>(i));
-      phases[name] = fs.phaseMs[i];
-      worstPhases[name] = fs.worstPhaseMs[i];
-    }
     // The conclusion, not just the ingredients: which of wait/present holds
     // the vsync idle is a driver detail, so a caller reading one of them
     // alone would draw the wrong one.
     const double display =
         fs.phaseMs[static_cast<size_t>(render::FramePhase::Wait)] +
         fs.phaseMs[static_cast<size_t>(render::FramePhase::Present)];
-    return {{"frames", fs.frames},
-            {"total_frames", state.frameTimer.TotalFrames()},
-            {"fps", fs.fps},
-            {"avg_ms", fs.avgMs},
-            {"p50_ms", fs.p50Ms},
-            {"p95_ms", fs.p95Ms},
-            {"max_ms", fs.maxMs},
-            {"phases_ms", phases},
-            {"cpu_ms", fs.avgMs - display},
-            {"display_ms", display},
-            // Iterations the idle throttle paced
-            // (docs/rendering/frame-pacing.md#idle-throttle): a low fps with a
-            // high idle share is the app resting, not the app slow.
-            {"idle_frames", fs.idleFrames},
-            // Frames drawn and presented; an idle frame that would be the
-            // one on screen is shown again instead
-            // (docs/rendering/frame-pacing.md#an-unchanged-frame-is-not-drawn).
-            {"drawn_frames", fs.drawnFrames},
-            // Who last held/restored full rate, and how long ago — "idle 0%
-            // while hands-off" is undiagnosable without the waker's name.
-            {"wake", state.pacerWake},
-            {"wake_age_s", state.pacerWakeAgeS},
-            // The worst frame's own phase split (its total is max_ms): which
-            // phase held the hitch the averages dilute away.
-            {"worst_phases_ms", worstPhases},
-            {"worst_idle", fs.worstIdle},
-            // Which PASS the GPU spends its time on — the number the CPU
-            // split cannot see. supported:false names the reason (a queue
-            // with no timestamp support) instead of omitting the key.
-            {"gpu",
-             {{"supported", state.gpuStats.supported},
-              {"samples", state.gpuStats.samples},
-              {"shadow_ms", state.gpuStats.shadowMs},
-              {"ssao_ms", state.gpuStats.ssaoMs},
-              {"main_ms", state.gpuStats.mainMs},
-              {"total_ms", state.gpuStats.totalMs}}},
-            // The display half's own shape. A present time that is a MULTIPLE
-            // of the refresh period with `images` at 2 is the FIFO cliff, not
-            // a slow GPU — and nothing else in the app can be asked about it.
-            {"swapchain",
-             {{"images", state.swapchainImages},
-              {"present_mode", state.presentMode}}},
-            {"hud", state.perfHudOpen}};
+    remote::FrameStatsAnswer out;
+    out.frames = fs.frames;
+    out.total_frames = state.frameTimer.TotalFrames();
+    out.fps = fs.fps;
+    out.avg_ms = fs.avgMs;
+    out.p50_ms = fs.p50Ms;
+    out.p95_ms = fs.p95Ms;
+    out.max_ms = fs.maxMs;
+    out.phases_ms = remote::FramePhasesOf(fs.phaseMs);
+    out.cpu_ms = fs.avgMs - display;
+    out.display_ms = display;
+    // Iterations the idle throttle paced
+    // (docs/rendering/frame-pacing.md#idle-throttle): a low fps with a high
+    // idle share is the app resting, not the app slow.
+    out.idle_frames = fs.idleFrames;
+    // Frames drawn and presented; an idle frame that would be the one on
+    // screen is shown again instead
+    // (docs/rendering/frame-pacing.md#an-unchanged-frame-is-not-drawn).
+    out.drawn_frames = fs.drawnFrames;
+    // Who last held/restored full rate, and how long ago — "idle 0% while
+    // hands-off" is undiagnosable without the waker's name.
+    out.wake = state.pacerWake;
+    out.wake_age_s = state.pacerWakeAgeS;
+    // The worst frame's own phase split (its total is max_ms): which phase
+    // held the hitch the averages dilute away.
+    out.worst_phases_ms = remote::FramePhasesOf(fs.worstPhaseMs);
+    out.worst_idle = fs.worstIdle;
+    // Which PASS the GPU spends its time on — the number the CPU split
+    // cannot see. supported:false names the reason (a queue with no
+    // timestamp support) instead of omitting the key.
+    out.gpu = remote::FrameGpuOf(state);
+    // The display half's own shape. A present time that is a MULTIPLE of the
+    // refresh period with `images` at 2 is the FIFO cliff, not a slow GPU —
+    // and nothing else in the app can be asked about it.
+    out.swapchain =
+        remote::FrameSwapchain{state.swapchainImages, state.presentMode};
+    out.hud = state.perfHudOpen;
+    return remote::Answer(out);
   }
   if (m == "get_settings") {
     // The whole struct, not one method per setting: the assistant and the
@@ -3207,7 +3166,7 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
   if (m == "set_settings") {
     // rpc-params: opaque
     // Not parked: --headless, or no gpu_device in it (ParkSettingsRequest).
-    return remote::ApplySettingsRequest(state, p.raw());
+    return remote::Answer(remote::ApplySettingsRequest(state, p.raw()));
   }
   if (m == "get_keymap") {
     const keymap::Keymap& keys = state.settings.keys;
@@ -3285,9 +3244,8 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
       throw std::runtime_error("could not save settings: " + error);
     }
     state.settingsSaved = state.settings;
-    return json{{"command", command},
-                {"chord", keys.Text(command)},
-                {"custom", !keys.IsDefault(command)}};
+    return remote::Answer(remote::KeybindingAnswer{command, keys.Text(command),
+                                                   !keys.IsDefault(command)});
   }
   if (m == "set_render_options") {
     // Viewport render quality (S3): shadows on/off, SSAO off|half|full,
@@ -3315,11 +3273,11 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
         throw std::runtime_error("ssao must be off, half or full");
       }
     }
-    return {{"shadows", state.showShadows},
-            {"ssao", !state.showAmbientOcclusion
-                         ? "off"
-                         : (state.ssaoFullRes ? "full" : "half")},
-            {"shadow_map", state.shadowMapSize}};
+    return remote::Answer(remote::RenderOptionsAnswer{
+        state.showShadows,
+        !state.showAmbientOcclusion ? "off"
+                                    : (state.ssaoFullRes ? "full" : "half"),
+        state.shadowMapSize});
   }
   if (m == "select_face") {
     if (!state.faceSelector || !state.meshRenderer)
@@ -3371,9 +3329,9 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
         throw std::runtime_error("face has no stable name");
       state.selection.Replace({ui::SelectionItem::Kind::Face, 0, *ref});
     }
-    return {
-        {"normal", Vec3ToJson(state.faceSelector->GetFaceNormal(mesh, face))},
-        {"center", Vec3ToJson(state.faceSelector->GetFaceCenter(mesh, face))}};
+    return remote::Answer(remote::SelectFaceAnswer{
+        remote::Xyz(state.faceSelector->GetFaceNormal(mesh, face)),
+        remote::Xyz(state.faceSelector->GetFaceCenter(mesh, face))});
   }
   if (m == "set_camera") {
     // Direct camera control (the view/fit RPCs only snap to standard views):
@@ -3471,15 +3429,15 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
       cam.SetMaxDistance(std::max(20.0f * distance, 1000.0f));
       cam.SetDistance(distance);
     }
-    return {{"position", Vec3ToJson(cam.GetPosition())},
-            {"target", Vec3ToJson(cam.GetTarget())},
-            {"distance", cam.GetDistance()}};
+    return remote::Answer(remote::SetCameraAnswer{
+        remote::Xyz(cam.GetPosition()), remote::Xyz(cam.GetTarget()),
+        cam.GetDistance()});
   }
   if (m == "reset_layout") {
     // Rebuild the default dock layout (panels re-docked to their edges) — the
     // recovery for a wedged imgui.ini state, without restarting the app.
     state.buildDefaultDockLayout = true;
-    return json::object();
+    return remote::Answer(remote::Done{});
   }
   if (m == "orient_to_face") {
     if (!state.faceSelector)
@@ -3493,7 +3451,7 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
       throw std::runtime_error("no face selected");
     state.camera->AlignToFace(state.faceSelector->GetFaceCenter(mesh, face),
                               state.faceSelector->GetFaceNormal(mesh, face));
-    return json::object();
+    return remote::Answer(remote::Done{});
   }
 
   handled = false;

@@ -257,15 +257,14 @@ LOBOLE_RESULT(SettingsWindow, h, maximized, w, x, y)
 
 // settings::ToJson's keys: one member per row of the settings table
 // (core/io/Settings.cpp kFields), plus the format marker, the keymap's
-// overrides and the window -- and the path and the GPU list get_settings
-// adds. The handler reads the struct back from settings::ToJson and refuses
-// a key it has no member for, so a row added to the table without one fails
-// the first get_settings rather than going missing.
-struct GetSettingsAnswer {
+// overrides and the window. get_settings and set_settings read it back from
+// settings::ToJson and refuse a key it has no member for, so a row added to
+// the table without one fails tests/test_answer_readback.cpp, which runs
+// every row, rather than going missing.
+struct SettingsValues {
   double autosave_interval;
   std::string calculix_path;
   double converge_auto_s;
-  std::vector<std::string> devices;
   std::string git_user_email;
   std::string git_user_name;
   std::string gpu_device;
@@ -283,7 +282,6 @@ struct GetSettingsAnswer {
   std::vector<std::string> nav_roll;
   std::vector<std::string> nav_zoom;
   double nav_zoom_speed;
-  std::string path;
   int settings_format;
   int shadow_map;
   bool shadows;
@@ -293,14 +291,21 @@ struct GetSettingsAnswer {
   SettingsWindow window;
   bool zoom_to_cursor;
 };
-LOBOLE_RESULT(GetSettingsAnswer, autosave_interval, calculix_path,
-              converge_auto_s, devices, git_user_email, git_user_name,
-              gpu_device, idle_throttle, keys, lock_lights_to_model,
-              mesh_representation, nav_invert_wheel, nav_orbit,
-              nav_orbit_centre, nav_orbit_speed, nav_pan, nav_pan_speed,
-              nav_preset, nav_roll, nav_zoom, nav_zoom_speed, path,
+LOBOLE_RESULT(SettingsValues, autosave_interval, calculix_path, converge_auto_s,
+              git_user_email, git_user_name, gpu_device, idle_throttle, keys,
+              lock_lights_to_model, mesh_representation, nav_invert_wheel,
+              nav_orbit, nav_orbit_centre, nav_orbit_speed, nav_pan,
+              nav_pan_speed, nav_preset, nav_roll, nav_zoom, nav_zoom_speed,
               settings_format, shadow_map, shadows, ssao, terminal_panel,
               ui_font_scale, window, zoom_to_cursor)
+
+// get_settings: the values, where they are saved, and the GPUs gpu_device
+// may name.
+struct GetSettingsAnswer : SettingsValues {
+  std::string path;
+  std::vector<std::string> devices;
+};
+LOBOLE_RESULT_EXTENDS(GetSettingsAnswer, SettingsValues, path, devices)
 
 // --- get_keymap ---------------------------------------------------------
 
@@ -442,5 +447,259 @@ struct UiItemsAnswer {
   std::vector<UiItem> items;
 };
 LOBOLE_RESULT(UiItemsAnswer, items)
+
+// --- background jobs ---------------------------------------------------------
+
+struct BackgroundJobRow {
+  uint64_t id;
+  std::string kind;
+  std::string label;
+  double fraction;
+  bool cancellable;
+  double elapsed_seconds;
+};
+LOBOLE_RESULT(BackgroundJobRow, id, kind, label, fraction, cancellable,
+              elapsed_seconds)
+
+struct BackgroundJobsAnswer {
+  std::vector<BackgroundJobRow> jobs;
+};
+LOBOLE_RESULT(BackgroundJobsAnswer, jobs)
+
+// cancel_background_job: how many were asked to stop, and whether any of
+// the kind still running can be.
+struct CancelJobAnswer {
+  size_t asked;
+  bool cancellable;
+};
+LOBOLE_RESULT(CancelJobAnswer, asked, cancellable)
+
+// --- the renderer, ping
+// -------------------------------------------------------
+
+// A device the start skipped, and why.
+struct RendererSkipped {
+  std::string device;
+  std::string driver;
+  std::string why;
+};
+LOBOLE_RESULT(RendererSkipped, device, driver, why)
+
+struct RendererRebuild {
+  std::string reason;
+  std::string from;
+  std::string to;
+  double ms;
+};
+LOBOLE_RESULT(RendererRebuild, reason, from, to, ms)
+
+// The device the app renders on, as ping and set_settings {gpu_device}
+// report it (docs/rendering/README.md#the-device).
+struct RendererStatusRow {
+  std::string device;
+  std::string type;
+  bool software;
+  std::string driver;
+  bool fallback;
+  std::string reason;
+  std::string forced;
+  bool restarted;
+  std::vector<RendererSkipped> skipped;
+  bool ray_tracing;
+  std::vector<std::string> missing;
+  bool lost;
+  std::string lost_reason;
+  int rebuilds;
+  remote::Nullable<RendererRebuild> last_rebuild;
+};
+LOBOLE_RESULT(RendererStatusRow, device, type, software, driver, fallback,
+              reason, forced, restarted, skipped, ray_tracing, missing, lost,
+              lost_reason, rebuilds, last_rebuild)
+
+struct PingCalculix {
+  std::string path;
+  std::string version;
+};
+LOBOLE_RESULT(PingCalculix, path, version)
+
+// The optional subsystems this build has.
+struct PingFeatures {
+  bool cam;
+  bool cam_adaptive;
+  bool fem;
+  bool mesher;
+  bool ffmpeg;
+  remote::Nullable<PingCalculix> calculix;
+};
+LOBOLE_RESULT(PingFeatures, cam, cam_adaptive, fem, mesher, ffmpeg, calculix)
+
+struct PingAnswer {
+  bool ok;
+  std::string app;
+  int port;
+  int64_t pid;
+  std::string mode;
+  bool ui_actions;
+  std::string project;
+  bool dirty;
+  std::string gpu;
+  RendererStatusRow renderer;
+  bool safe_mode;
+  std::string occ;
+  std::string occ_patches;
+  int kernel_faults;
+  PingFeatures features;
+  bool binary_replaced;
+};
+LOBOLE_RESULT(PingAnswer, ok, app, port, pid, mode, ui_actions, project, dirty,
+              gpu, renderer, safe_mode, occ, occ_patches, kernel_faults,
+              features, binary_replaced)
+
+// --- settings, keys, render options
+// --------------------------------------------
+
+// set_settings: the settings as saved (settings::ToJson, the settings
+// table's rows, read back as get_settings is), and, when the call moved the
+// GPU device, the renderer once the frame boundary acted on it.
+struct SetSettingsAnswer : SettingsValues {
+  std::optional<RendererStatusRow> renderer;
+};
+LOBOLE_RESULT_EXTENDS(SetSettingsAnswer, SettingsValues, renderer)
+
+struct KeybindingAnswer {
+  std::string command;
+  std::string chord;
+  bool custom;
+};
+LOBOLE_RESULT(KeybindingAnswer, command, chord, custom)
+
+struct RenderOptionsAnswer {
+  bool shadows;
+  std::string ssao;
+  int shadow_map;
+};
+LOBOLE_RESULT(RenderOptionsAnswer, shadows, ssao, shadow_map)
+
+// --- the camera and the selection
+// ---------------------------------------------
+
+struct SetCameraAnswer {
+  std::array<double, 3> position;
+  std::array<double, 3> target;
+  double distance;
+};
+LOBOLE_RESULT(SetCameraAnswer, position, target, distance)
+
+struct SelectFaceAnswer {
+  std::array<double, 3> normal;
+  std::array<double, 3> center;
+};
+LOBOLE_RESULT(SelectFaceAnswer, normal, center)
+
+// rt_build: whether the ray-tracing structures were built.
+struct RtBuildAnswer {
+  bool ok;
+  size_t geometry_count;
+  bool has_tlas;
+};
+LOBOLE_RESULT(RtBuildAnswer, ok, geometry_count, has_tlas)
+
+// --- frame_stats
+// ----------------------------------------------------------------
+
+// The frame's time by phase (render::FramePhase).
+struct FramePhases {
+  double update;
+  double ui;
+  double wait;
+  double record;
+  double present;
+};
+LOBOLE_RESULT(FramePhases, update, ui, wait, record, present)
+
+// Per-pass GPU time; the p50s only offscreen, where each capture is a sample.
+struct FrameGpu {
+  bool supported;
+  size_t samples;
+  double shadow_ms;
+  double ssao_ms;
+  double main_ms;
+  double total_ms;
+  std::optional<double> shadow_p50_ms;
+  std::optional<double> ssao_p50_ms;
+  std::optional<double> main_p50_ms;
+  std::optional<double> total_p50_ms;
+};
+LOBOLE_RESULT(FrameGpu, supported, samples, shadow_ms, ssao_ms, main_ms,
+              total_ms, shadow_p50_ms, ssao_p50_ms, main_p50_ms, total_p50_ms)
+
+struct FrameSwapchain {
+  uint64_t images;
+  std::string present_mode;
+};
+LOBOLE_RESULT(FrameSwapchain, images, present_mode)
+
+// Three answers in one: {reset, note} after a reset; offscreen {mode,
+// renders, gpu, note}; a windowed frame loop's measurement, the rest.
+struct FrameStatsAnswer {
+  std::optional<bool> reset;
+  std::optional<std::string> note;
+  std::optional<std::string> mode;
+  std::optional<size_t> renders;
+  std::optional<FrameGpu> gpu;
+  std::optional<size_t> frames;
+  std::optional<uint64_t> total_frames;
+  std::optional<double> fps;
+  std::optional<double> avg_ms;
+  std::optional<double> p50_ms;
+  std::optional<double> p95_ms;
+  std::optional<double> max_ms;
+  std::optional<FramePhases> phases_ms;
+  std::optional<double> cpu_ms;
+  std::optional<double> display_ms;
+  std::optional<size_t> idle_frames;
+  std::optional<size_t> drawn_frames;
+  std::optional<std::string> wake;
+  std::optional<double> wake_age_s;
+  std::optional<FramePhases> worst_phases_ms;
+  std::optional<bool> worst_idle;
+  std::optional<FrameSwapchain> swapchain;
+  std::optional<bool> hud;
+};
+LOBOLE_RESULT(FrameStatsAnswer, reset, note, mode, renders, gpu, frames,
+              total_frames, fps, avg_ms, p50_ms, p95_ms, max_ms, phases_ms,
+              cpu_ms, display_ms, idle_frames, drawn_frames, wake, wake_age_s,
+              worst_phases_ms, worst_idle, swapchain, hud)
+
+// --- render_still ----------------------------------------------------------
+
+struct StillSun {
+  double azimuth_deg;
+  double elevation_deg;
+};
+LOBOLE_RESULT(StillSun, azimuth_deg, elevation_deg)
+
+// The picture written, or `error`. A quick render (what the viewport draws)
+// carries mode, supersample, outlines, seconds and the line weight it drew;
+// a traced one samples, the backdrop and the sun the sky was lit by.
+struct RenderStillAnswer {
+  bool ok;
+  std::string path;
+  uint64_t width;
+  uint64_t height;
+  std::string error;
+  std::optional<std::string> mode;
+  std::optional<uint64_t> supersample;
+  std::optional<bool> outlines;
+  std::optional<double> seconds;
+  std::optional<double> line_weight;
+  std::optional<uint64_t> samples;
+  std::optional<std::string> backdrop;
+  std::optional<StillSun> sun;
+  std::optional<std::vector<std::string>> warnings;
+};
+LOBOLE_RESULT(RenderStillAnswer, ok, path, width, height, error, mode,
+              supersample, outlines, seconds, line_weight, samples, backdrop,
+              sun, warnings)
 
 } // namespace remote
