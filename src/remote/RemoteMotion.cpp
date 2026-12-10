@@ -19,6 +19,7 @@
 #include "core/features/CamProfileFeature.h"
 #include "core/io/Serialization.h"
 #include "remote/RemotePrint.h"
+#include "remote/results/MotionResults.h"
 #include "ui/AppState.h"
 #include "ui/AssemblyActions.h"
 #include "ui/BackgroundJobs.h"
@@ -109,16 +110,7 @@ constexpr MethodDoc MotionMethods[] = {
     {"remove_motion_study", "Remove a study by id.", "study"},
     {"list_motion_studies",
      "Every study, with whether it has a result and whether one is running.",
-     "", remote::NoFlags,
-     "studies:{check_clash:bool, clash_mode:string, driver_dof:string, "
-     "driver_mate:int, driver_path?:int[], from:number, has_result:bool, "
-     "id:int, max_refine:int, name:string, running:bool, samples:int, "
-     "to:number, "
-     "type:string, "
-     "unit:string, clean?:bool, collision_checked?:bool, stale?:bool, "
-     "clash_deflection_mm?:number, configuration?:int, "
-     "why_not?:string, from_expr?:string, to_expr?:string, "
-     "samples_expr?:string, clash_deflection_mm_expr?:string}[]"},
+     "", remote::NoFlags, remote::Returns<MotionStudyList>()},
     {"run_motion_study",
      "Run it: {study, async?, include_poses?, leave_at?, leave_at_deg?, "
      "leave_at_mm?, recompute?, outlive_client?}. A run whose INPUTS hash "
@@ -289,9 +281,7 @@ constexpr MethodDoc MotionMethods[] = {
      "summed over the relations, at the samples every one has a force.",
      "study:int>=0, relations?:int[], speed_rpm?:number>0, "
      "max_pressure_angle_deg?:number>0",
-     remote::NoFlags,
-     "study:int, speed_rpm?:number, relations:object[], "
-     "driver_torque?:{per_sample:object[], max:object|null}"},
+     remote::NoFlags, remote::Returns<FollowerCheckAnswer>()},
     {"motion_value",
      "A geometric reading at every sample of a motion study's STORED run "
      "(run_motion_study first; a stale or missing run is refused), and one "
@@ -325,11 +315,7 @@ constexpr MethodDoc MotionMethods[] = {
      "`motion_value` holds one.",
      "study:int>=0, reading:object, against?:object, "
      "take?:string, at?:number",
-     remote::NoFlags,
-     "study:int, driver_unit:string, x_unit:string, y_unit:string, "
-     "x_range:number[2], y_range:number[2], samples:object[], "
-     "take?:string, at?:number, value?:number, unit?:string, sample?:int, "
-     "at_driver?:number"},
+     remote::NoFlags, remote::Returns<MotionValueAnswer>()},
     {"set_motion_pose",
      "Scrub: drive the study's mate to {t} (0..1 along the range) and "
      "re-solve, so the viewport and every query show that pose. No undo "
@@ -481,20 +467,58 @@ void BindMotion(const ExprArgs& ex, MotionStudy& s, const SymbolTable& sym) {
     throw std::runtime_error("samples must be at least 2");
 }
 
-json StudyJson(ui::AppState& state, const AssemblyDocument& asmDoc,
-               const MotionStudy& s) {
-  json j = DocumentIO::MotionStudyToJson(s);
+// A study as list_motion_studies lists it, without what only the list
+// says (`has_result`, `running`, and the result's `stale`, `clean` and
+// `collision_checked`), which the caller fills. The definition's keys are
+// DocumentIO::MotionStudyToJson's.
+MotionStudyRow MotionStudyRowOf(ui::AppState& state,
+                                const AssemblyDocument& asmDoc,
+                                const MotionStudy& s) {
+  MotionStudyRow j{};
+  j.type = "MotionStudy";
+  j.id = s.id;
+  j.name = s.name;
+  j.driver_mate = s.driverMate;
+  j.driver_dof = DocumentIO::MateDofToString(s.driverDof);
+  if (!s.driverPath.empty())
+    j.driver_path = s.driverPath; // v129
+  if (s.from.Bound())
+    j.from_expr = s.from.expr;
+  if (s.to.Bound())
+    j.to_expr = s.to.expr;
+  j.samples = s.samples.value;
+  if (!s.samples.expr.empty())
+    j.samples_expr = s.samples.expr;
+  j.check_clash = s.checkClash;
+  j.clash_mode = s.clashMode;
+  if (s.clashDeflectionMm > 0.0 || s.clashDeflectionMm.Bound()) { // v167
+    j.clash_deflection_mm = s.clashDeflectionMm.value;
+    if (s.clashDeflectionMm.Bound())
+      j.clash_deflection_mm_expr = s.clashDeflectionMm.expr;
+  }
+  if (s.configuration)
+    j.configuration = *s.configuration; // v128; 0 = the base
   const bool rot = s.driverDof == MateDof::Rotation;
   // The document stores the DOF's own unit; the surface speaks degrees for
   // a rotation. Both are shown so nobody has to remember which this is.
-  j["unit"] = rot ? "deg" : "mm";
-  j["from"] = rot ? angles::ToDegrees(s.from) : s.from.value;
-  j["to"] = rot ? angles::ToDegrees(s.to) : s.to.value;
-  j["max_refine"] = s.maxRefine;
+  j.unit = rot ? "deg" : "mm";
+  j.from = rot ? angles::ToDegrees(s.from) : s.from.value;
+  j.to = rot ? angles::ToDegrees(s.to) : s.to.value;
+  j.max_refine = s.maxRefine;
   const std::string why =
       motion::WhyNot(asmDoc, s, ui::AssemblyResolverFor(state));
   if (!why.empty())
-    j["why_not"] = why;
+    j.why_not = why;
+  return j;
+}
+
+// add_motion_study's and set_motion_study's answer (their rows are text):
+// the study without the list's `has_result` and `running`.
+json StudyJson(ui::AppState& state, const AssemblyDocument& asmDoc,
+               const MotionStudy& s) {
+  json j = remote::Answer(MotionStudyRowOf(state, asmDoc, s));
+  j.erase("has_result");
+  j.erase("running");
   return j;
 }
 
@@ -1105,10 +1129,9 @@ OwnMass MassOf(ui::AppState& state, const Occurrence& o) {
 // moves with it — the follower and what it carries through mate loops —
 // from the assembly solved with b pinned and the contact relation left
 // out, at a few values of b across its travel.
-std::function<follower::MassAt(double)> MassFunction(ui::AppState& state,
-                                                     const Relation& r,
-                                                     const contact::Model& m,
-                                                     json* moving) {
+std::function<follower::MassAt(double)>
+MassFunction(ui::AppState& state, const Relation& r, const contact::Model& m,
+             std::vector<FollowerMovingRow>* moving) {
   AssemblyDocument copy = *state.assembly;
   copy.RemoveRelation(r.id);
   const auto parts = ui::PartResolverFor(state);
@@ -1203,11 +1226,10 @@ std::function<follower::MassAt(double)> MassFunction(ui::AppState& state,
     nodes.push_back({q, M, Q});
   }
   if (moving) {
-    *moving = json::array();
+    moving->clear();
     for (uint64_t id : moved)
-      (*moving).push_back({{"occurrence", id},
-                           {"name", copy.FindById(id)->name},
-                           {"mass_g", masses.at(id).g}});
+      moving->push_back(
+          FollowerMovingRow{id, copy.FindById(id)->name, masses.at(id).g});
   }
   return [nodes, unit](double q) {
     follower::MassAt out;
@@ -1240,8 +1262,9 @@ glm::dmat4 WorldAt(const AssemblyDocument& asmDoc, const motion::Sample& smp,
   return o ? o->Rigid() : glm::dmat4(1.0);
 }
 
-json RangesJson(const std::vector<follower::Range>& rs) {
-  json out = json::array();
+std::vector<std::array<double, 2>>
+RangesOf(const std::vector<follower::Range>& rs) {
+  std::vector<std::array<double, 2>> out;
   for (const follower::Range& r : rs)
     out.push_back({r.fromDeg, r.toDeg});
   return out;
@@ -1251,10 +1274,10 @@ json RangesJson(const std::vector<follower::Range>& rs) {
 
 std::span<const MethodDoc> MotionMethodDocs() { return MotionMethods; }
 
-json CheckFollowers(ui::AppState& state, uint64_t studyId,
-                    const std::vector<uint64_t>& relationIds,
-                    std::optional<double> speedRpm,
-                    std::optional<double> maxPressureDeg) {
+FollowerCheckAnswer CheckFollowersOf(ui::AppState& state, uint64_t studyId,
+                                     const std::vector<uint64_t>& relationIds,
+                                     std::optional<double> speedRpm,
+                                     std::optional<double> maxPressureDeg) {
   AssemblyDocument& asmDoc = NeedAssembly(state);
   const MotionStudy* study = asmDoc.FindMotionStudyById(studyId);
   if (!study)
@@ -1289,9 +1312,10 @@ json CheckFollowers(ui::AppState& state, uint64_t studyId,
     throw std::runtime_error(
         "check_followers: this assembly has no contact relation (add_relation "
         "type contact)");
-  json out{{"study", studyId}, {"relations", json::array()}};
+  FollowerCheckAnswer out;
+  out.study = studyId;
   if (speedRpm)
-    out["speed_rpm"] = *speedRpm;
+    out.speed_rpm = *speedRpm;
   std::map<size_t, std::vector<double>> driverTorque; // N mm, by sample
   for (const Relation* r : rels) {
     if (!r->error.empty() || !r->contactModel)
@@ -1301,7 +1325,10 @@ json CheckFollowers(ui::AppState& state, uint64_t studyId,
     const contact::Model& m = *r->contactModel;
     const bool turn = m.turn;
     const double unit = turn ? angles::kDegPerRad : 1.0;
-    const std::string sfx = turn ? "_deg" : "_mm";
+    // A turning follower's keys are `_deg`, a sliding one's `_mm`.
+    const auto bySfx = [turn](std::optional<double>& mm,
+                              std::optional<double>& deg,
+                              double v) { (turn ? deg : mm) = v; };
     follower::Input in;
     in.model = &m;
     in.speedRpm = speedRpm;
@@ -1377,7 +1404,7 @@ json CheckFollowers(ui::AppState& state, uint64_t studyId,
       d.frameInCamPart = cp->report.frame;
       in.designed = d;
     }
-    json moving;
+    std::vector<FollowerMovingRow> moving;
     in.mass = MassFunction(state, *r, m, &moving);
     const follower::Report rep = follower::Check(in);
 
@@ -1385,33 +1412,37 @@ json CheckFollowers(ui::AppState& state, uint64_t studyId,
     std::string why;
     const auto levels = follower::Levels(m, &why);
     double worstClash = 0.0, worstGap = 0.0;
-    json failures = json::array(), studyClashes = json::array();
+    FollowerRelationRow rj{};
     bool touching = !levels.empty();
-    json perSample = json::array();
     for (const follower::Sample& smp : in.samples) {
       const follower::Across x = follower::AcrossWidth(m, levels, smp.a, smp.b);
       worstClash = std::max(worstClash, x.clash);
       worstGap = std::max(worstGap, x.gap);
       if (!x.ok) {
         touching = false;
-        if (failures.size() < 12)
-          failures.push_back({{"sample", smp.index},
-                              {"clash" + sfx, x.clash * unit},
-                              {"gap" + sfx, x.gap * unit},
-                              {"across_mm", x.atZ}});
+        if (rj.failures.size() < 12) {
+          FollowerFailure f{};
+          f.sample = smp.index;
+          bySfx(f.clash_mm, f.clash_deg, x.clash * unit);
+          bySfx(f.gap_mm, f.gap_deg, x.gap * unit);
+          f.across_mm = x.atZ;
+          rj.failures.push_back(f);
+        }
       }
       for (const motion::Clash& c : run->samples[smp.index].clashes)
         if ((c.a == m.cam && c.b == m.follower) ||
             (c.a == m.follower && c.b == m.cam)) {
-          studyClashes.push_back(smp.index);
+          rj.study_clashes.push_back(smp.index);
           touching = false;
         }
-      json ps{{"sample", smp.index}, {"cam_deg", angles::ToDegrees(smp.a)}};
+      FollowerSampleRow ps{};
+      ps.sample = smp.index;
+      ps.cam_deg = angles::ToDegrees(smp.a);
       for (const follower::SampleOut& so : rep.samples)
         if (so.index == smp.index) {
-          ps["pressure_angle_deg"] = so.pressureDeg;
+          ps.pressure_angle_deg = so.pressureDeg;
           if (rep.deviationKnown)
-            ps["deviation" + sfx] = so.deviation * unit;
+            bySfx(ps.deviation_mm, ps.deviation_deg, so.deviation * unit);
           if (so.forceKnown) {
             const auto& sm = run->samples[smp.index];
             const glm::dmat4 plane =
@@ -1424,126 +1455,122 @@ json CheckFollowers(ui::AppState& state, uint64_t studyId,
             const glm::dvec3 atCam(camInv * glm::dvec4(at, 1.0));
             const glm::dvec3 onCamPart(camInv * glm::dvec4(onCam, 0.0));
             const double drv = so.camTorque / in.driverPerCam * 1e3;
-            ps["contact_force_n"] = so.forceN;
-            ps[turn ? "force_along_follower_n_m" : "force_along_follower_n"] =
+            ps.contact_force_n = so.forceN;
+            (turn ? ps.force_along_follower_n_m : ps.force_along_follower_n) =
                 so.forceB;
-            ps["cam_torque_n_mm"] = so.camTorque * 1e3;
-            ps["driver_torque_n_mm"] = drv;
-            ps["contact_mm"] = {at.x, at.y, at.z};
-            ps["force_on_cam_n"] = {onCam.x, onCam.y, onCam.z};
-            ps["in_cam_part"] = {
-                {"contact_mm", {atCam.x, atCam.y, atCam.z}},
-                {"force_on_cam_n", {onCamPart.x, onCamPart.y, onCamPart.z}}};
+            ps.cam_torque_n_mm = so.camTorque * 1e3;
+            ps.driver_torque_n_mm = drv;
+            ps.contact_mm = remote::Xyz(at);
+            ps.force_on_cam_n = remote::Xyz(onCam);
+            ps.in_cam_part =
+                FollowerInCamPart{remote::Xyz(atCam), remote::Xyz(onCamPart)};
             driverTorque[smp.index].push_back(drv);
           }
         }
-      perSample.push_back(std::move(ps));
+      rj.per_sample.push_back(std::move(ps));
     }
-    json rj{{"relation", r->id},
-            {"cam", m.cam},
-            {"follower", m.follower},
-            {"samples", in.samples.size()},
-            {"samples_in_drops", rep.inDrop},
-            {"touching", touching},
-            {"clash" + sfx, worstClash * unit},
-            {"gap" + sfx, worstGap * unit},
-            {"tolerance_mm", m.tolerance},
-            {"failures", failures},
-            {"study_clashes", studyClashes},
-            {"per_sample", perSample}};
+    rj.relation = r->id;
+    rj.cam = m.cam;
+    rj.follower = m.follower;
+    rj.samples = in.samples.size();
+    rj.samples_in_drops = rep.inDrop;
+    rj.touching = touching;
+    bySfx(rj.clash_mm, rj.clash_deg, worstClash * unit);
+    bySfx(rj.gap_mm, rj.gap_deg, worstGap * unit);
+    rj.tolerance_mm = m.tolerance;
     if (levels.empty())
-      rj["touching_why"] = "the cuts across the width failed: " + why;
-    json pa{{"max_deg", rep.maxPressureDeg},
-            {"at_cam_deg", rep.maxPressureAtDeg}};
+      rj.touching_why = "the cuts across the width failed: " + why;
+    rj.pressure_angle.max_deg = rep.maxPressureDeg;
+    rj.pressure_angle.at_cam_deg = rep.maxPressureAtDeg;
     if (maxPressureDeg) {
-      pa["limit_deg"] = *maxPressureDeg;
-      pa["ok"] = *rep.pressureOk;
+      rj.pressure_angle.limit_deg = *maxPressureDeg;
+      rj.pressure_angle.ok = *rep.pressureOk;
     } else {
-      pa["ok"] = "unchecked";
+      rj.pressure_angle.ok = std::string("unchecked");
     }
-    rj["pressure_angle"] = pa;
-    rj["curvature"] = {{"min_cam_convex_mm", rep.minCamConvex},
-                       {"min_cam_concave_mm", rep.minCamConcave},
-                       {"follower_radius_mm", rep.followerRadius},
-                       {"bridges_deg", RangesJson(rep.bridges)}};
+    rj.curvature = FollowerCurvature{rep.minCamConvex, rep.minCamConcave,
+                                     rep.followerRadius, RangesOf(rep.bridges)};
     if (rep.deviationKnown) {
-      rj["deviation" + sfx] = rep.deviation * unit;
-      rj["deviation_at_cam_deg"] = rep.deviationAtDeg;
-      rj["fit_deviation_mm"] = rep.fitDeviation;
-      rj["mate_zero" + sfx] = rep.mateZero * unit;
+      bySfx(rj.deviation_mm, rj.deviation_deg, rep.deviation * unit);
+      rj.deviation_at_cam_deg = rep.deviationAtDeg;
+      rj.fit_deviation_mm = rep.fitDeviation;
+      bySfx(rj.mate_zero_mm, rj.mate_zero_deg, rep.mateZero * unit);
     }
-    json g{
-        {"held", rep.notHeld.empty()},
-        {"not_held_deg", RangesJson(rep.notHeld)},
-        {"liftoff_rpm", rep.liftoffRpm ? json(*rep.liftoffRpm) : json(nullptr)},
-        {"liftoff_cam_rpm",
-         rep.liftoffCamRpm ? json(*rep.liftoffCamRpm) : json(nullptr)},
-        {"liftoff_at_cam_deg", rep.liftoffAtDeg},
-        {"driver_per_cam", in.driverPerCam},
-        {"moving", moving}};
-    json drops = json::array();
+    FollowerGravity& g = rj.gravity;
+    g.held = rep.notHeld.empty();
+    g.not_held_deg = RangesOf(rep.notHeld);
+    g.liftoff_rpm = rep.liftoffRpm;
+    g.liftoff_cam_rpm = rep.liftoffCamRpm;
+    g.liftoff_at_cam_deg = rep.liftoffAtDeg;
+    g.driver_per_cam = in.driverPerCam;
+    g.moving = std::move(moving);
     for (const follower::DropOut& d : rep.drops) {
-      json dj{{"jams", d.jams},
-              {"at_cam_deg", d.atDeg},
-              {"height" + sfx, d.height * unit},
-              {"fall_s", d.fallS},
-              {"dwell_deg", d.dwellDeg},
-              {"drop_rpm", d.dropRpm}};
+      FollowerDrop dj{};
+      dj.jams = d.jams;
+      dj.at_cam_deg = d.atDeg;
+      bySfx(dj.height_mm, dj.height_deg, d.height * unit);
+      dj.fall_s = d.fallS;
+      dj.dwell_deg = d.dwellDeg;
+      dj.drop_rpm = d.dropRpm;
       if (d.turnDeg) {
-        dj["turn_deg"] = *d.turnDeg;
-        dj["lands"] = *d.lands;
+        dj.turn_deg = *d.turnDeg;
+        dj.lands = *d.lands;
       }
-      drops.push_back(std::move(dj));
+      g.drops.push_back(dj);
     }
-    g["drops"] = drops;
-    rj["gravity"] = g;
     if (rep.holdsAtSpeed)
-      rj["holds_at_speed"] = *rep.holdsAtSpeed;
+      rj.holds_at_speed = *rep.holdsAtSpeed;
     if (speedRpm) {
-      size_t known = 0;
+      FollowerForces f{};
+      f.speed_rpm = *speedRpm;
       for (const follower::SampleOut& so : rep.samples)
-        known += so.forceKnown ? 1 : 0;
-      json f{{"speed_rpm", *speedRpm}, {"samples_known", known}};
-      const auto worst = [&](int k, const char* key, double v) {
-        if (k < 0)
-          return;
+        f.samples_known += so.forceKnown ? 1 : 0;
+      const auto worst = [&](int k, double v) {
         const follower::SampleOut& so = rep.samples[k];
-        f[key] = {{"value", v}, {"sample", so.index}, {"cam_deg", so.camDeg}};
+        return FollowerWorst{v, so.index, so.camDeg};
       };
       if (rep.maxForceAt >= 0)
-        worst(rep.maxForceAt, "max_contact_force_n",
-              rep.samples[rep.maxForceAt].forceN);
+        f.max_contact_force_n =
+            worst(rep.maxForceAt, rep.samples[rep.maxForceAt].forceN);
       if (rep.maxTorqueAt >= 0)
-        worst(rep.maxTorqueAt, "max_driver_torque_n_mm",
-              rep.samples[rep.maxTorqueAt].camTorque / in.driverPerCam * 1e3);
-      rj["forces"] = f;
+        f.max_driver_torque_n_mm =
+            worst(rep.maxTorqueAt, rep.samples[rep.maxTorqueAt].camTorque /
+                                       in.driverPerCam * 1e3);
+      rj.forces = f;
     } else {
-      rj["forces"] = {{"checked", false},
-                      {"why", "a contact force needs speed_rpm"}};
+      rj.forces =
+          FollowerForcesUnchecked{false, "a contact force needs speed_rpm"};
     }
-    out["relations"].push_back(std::move(rj));
+    out.relations.push_back(std::move(rj));
   }
   // What the driver must put in at each sample: every relation's torque
   // summed, at the samples where all of them have one.
   if (speedRpm) {
-    json per = json::array();
+    FollowerDriverTorque dt;
     double worst = -1.0;
-    json at = nullptr;
     for (const auto& [idx, ts] : driverTorque) {
       if (ts.size() != rels.size())
         continue;
       double sum = 0.0;
       for (double t : ts)
         sum += t;
-      per.push_back({{"sample", idx}, {"driver_torque_n_mm", sum}});
+      dt.per_sample.push_back(FollowerDriverTorqueSample{idx, sum});
       if (std::abs(sum) > worst) {
         worst = std::abs(sum);
-        at = {{"sample", idx}, {"driver_torque_n_mm", sum}};
+        dt.max = FollowerDriverTorqueSample{idx, sum};
       }
     }
-    out["driver_torque"] = {{"per_sample", per}, {"max", at}};
+    out.driver_torque = std::move(dt);
   }
   return out;
+}
+
+json CheckFollowers(ui::AppState& state, uint64_t studyId,
+                    const std::vector<uint64_t>& relationIds,
+                    std::optional<double> speedRpm,
+                    std::optional<double> maxPressureDeg) {
+  return remote::Answer(
+      CheckFollowersOf(state, studyId, relationIds, speedRpm, maxPressureDeg));
 }
 
 std::optional<json> HandleMotionRpc(ui::AppState& state, const std::string& m,
@@ -1713,22 +1740,23 @@ std::optional<json> HandleMotionRpc(ui::AppState& state, const std::string& m,
   }
   if (m == "list_motion_studies") {
     AssemblyDocument& asmDoc = NeedAssembly(state);
-    json out = json::array();
+    MotionStudyList out;
     const ui::BackgroundJob* job = ui::FindBackgroundJob(state, "motion");
     for (const MotionStudy& s : asmDoc.GetMotionStudies()) {
       const bool running = job != nullptr && job->studyId == s.id;
-      json j = StudyJson(state, asmDoc, s);
+      MotionStudyRow j = MotionStudyRowOf(state, asmDoc, s);
       const motion::Result* r = ui::MotionResultFor(state, s.id);
-      j["has_result"] = r != nullptr;
+      j.has_result = r != nullptr;
       if (r) {
-        j["stale"] = ui::MotionResultStale(state, s.id);
-        j["clean"] = r->clean && r->checkedClashes && !j["stale"].get<bool>();
-        j["collision_checked"] = r->checkedClashes;
+        const bool stale = ui::MotionResultStale(state, s.id);
+        j.stale = stale;
+        j.clean = r->clean && r->checkedClashes && !stale;
+        j.collision_checked = r->checkedClashes;
       }
-      j["running"] = running;
-      out.push_back(j);
+      j.running = running;
+      out.studies.push_back(std::move(j));
     }
-    return json{{"studies", out}};
+    return remote::Answer(out);
   }
   if (m == "run_motion_study") {
     AssemblyDocument& asmDoc = NeedAssembly(state);
@@ -1860,25 +1888,32 @@ std::optional<json> HandleMotionRpc(ui::AppState& state, const std::string& m,
     const motionvalue::Series series =
         motionvalue::Evaluate(asmDoc, ui::PartResolverFor(state),
                               ui::AssemblyResolverFor(state), s, *run, spec);
-    json out = motionvalue::SeriesJson(series);
-    out["study"] = s.id;
+    // The curve, as motionvalue::SeriesJson says it.
+    MotionValueAnswer out;
+    out.driver_unit = series.driverUnit;
+    out.x_unit = series.xUnit;
+    out.y_unit = series.yUnit;
+    for (size_t i = 0; i < series.y.size(); i++)
+      out.samples.push_back(
+          MotionValueSample{series.driver[i], series.x[i], series.y[i]});
+    out.study = s.id;
     const auto range = [](const std::vector<double>& v) {
-      return json::array({*std::min_element(v.begin(), v.end()),
-                          *std::max_element(v.begin(), v.end())});
+      return std::array<double, 2>{*std::min_element(v.begin(), v.end()),
+                                   *std::max_element(v.begin(), v.end())};
     };
-    out["x_range"] = range(series.x);
-    out["y_range"] = range(series.y);
+    out.x_range = range(series.x);
+    out.y_range = range(series.y);
     if (spec.take) {
       const motionvalue::Value v = motionvalue::TakeOf(series, spec);
-      out["take"] = p.at("take");
+      out.take = p.at("take").get<std::string>();
       if (spec.at)
-        out["at"] = *spec.at;
-      out["value"] = v.value;
-      out["unit"] = v.unit;
-      out["sample"] = v.sample;
-      out["at_driver"] = series.driver[v.sample];
+        out.at = *spec.at;
+      out.value = v.value;
+      out.unit = v.unit;
+      out.sample = v.sample;
+      out.at_driver = series.driver[v.sample];
     }
-    return out;
+    return remote::Answer(out);
   }
   if (m == "check_followers") {
     // rpc-params: study, relations, speed_rpm, max_pressure_angle_deg
@@ -1891,8 +1926,8 @@ std::optional<json> HandleMotionRpc(ui::AppState& state, const std::string& m,
       speed = p.at("speed_rpm").get<double>();
     if (p.contains("max_pressure_angle_deg"))
       limit = p.at("max_pressure_angle_deg").get<double>();
-    return CheckFollowers(state, p.at("study").get<uint64_t>(), rels, speed,
-                          limit);
+    return remote::Answer(CheckFollowersOf(state, p.at("study").get<uint64_t>(),
+                                           rels, speed, limit));
   }
   if (m == "motion_status") {
     AssemblyDocument& asmDoc = NeedAssembly(state);

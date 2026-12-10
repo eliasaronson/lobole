@@ -1,5 +1,5 @@
 {
- "string_rows": 330,
+ "string_rows": 327,
  "struct_rows": [
   "add_assertion",
   "add_requirement",
@@ -10,6 +10,7 @@
   "check_expect",
   "check_fit",
   "check_fits",
+  "check_followers",
   "check_geometry",
   "check_insertion",
   "check_print",
@@ -32,6 +33,7 @@
   "insert_route_node",
   "list_assertions",
   "list_elements",
+  "list_motion_studies",
   "list_print_profiles",
   "list_requirements",
   "list_route_types",
@@ -42,6 +44,7 @@
   "list_tolerances",
   "mass_properties",
   "min_radius",
+  "motion_value",
   "print_allowance",
   "read_round",
   "read_thread",
