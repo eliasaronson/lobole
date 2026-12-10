@@ -5,8 +5,8 @@
 """A copy of another part's hole pattern over the RPC, headless
 (docs/modeling/holes-and-threads.md#a-copy-from-another-part): a tab's
 pattern copied onto a panel's face; the refusals in words; a hole moved in
-the tab carried over by the next call that reads geometry, answering
-`links_updated`; the tab's origin moved is no change; a copy that does not
+the tab carried over by the set_variable that moved it, answering
+`links_updated` in the moving edit's own answer; the tab's origin moved is no change; a copy that does not
 follow reads stale until update_derived; derive_pattern in an in-context
 edit puts the copy's holes under the neighbour's, refuses a face off the
 joint naming the gap, and is not moved by the assembly afterwards; the
@@ -132,16 +132,19 @@ def main():
         expect(abs(vol - (9600 - 3 * math.pi * 2.75 ** 2 * 2)) < 1e-3,
                f"three M5 normal bores through the panel: {vol}")
 
-        # A hole moved in the tab: the next call that reads the panel takes
-        # it, and says so. Hole 1 moves 3 mm along the copy's u.
+        # A hole moved in the tab: the edit, being the cause, takes the
+        # copy and says so; the next call that reads the panel has nothing
+        # left to take. Hole 1 moves 3 mm along the copy's u.
         d.call("set_active_part", part="tab")
-        d.call("set_variable", name="hole_u", expression="15", scope="part")
-        out = d.call("export_step", part="panel",
-                     path=os.path.join(tmp, "panel.step"))
+        out = d.call("set_variable", name="hole_u", expression="15",
+                     scope="part")
         took = out.get("links_updated", [])
         expect([u["part"] for u in took] == ["panel"]
                and took[0]["features"] == [copy] and took[0]["broken"] == [],
-               f"export_step did not take the copy first: {out}")
+               f"set_variable did not take the copy: {out}")
+        out = d.call("export_step", part="panel",
+                     path=os.path.join(tmp, "panel.step"))
+        expect(not out.get("links_updated"), out)
         d.call("set_active_part", part="panel")
         c = row(d, copy)
         after = holes(c)

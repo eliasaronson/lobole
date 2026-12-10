@@ -89,6 +89,17 @@ using nlohmann::json;
 
 #include "remote/RemoteServerInternal.h"
 
+namespace {
+// What a handler's own gate took (NoteLinksTaken), answered beside what the
+// gate before the call took.
+json g_linksTaken = json::array();
+} // namespace
+
+void NoteLinksTaken(const std::vector<ui::LinkUpdate>& updates) {
+  for (json& u : LinksUpdatedAnswer(updates))
+    g_linksTaken.push_back(std::move(u));
+}
+
 json LinksUpdatedAnswer(const std::vector<ui::LinkUpdate>& updates) {
   json out = json::array();
   for (const ui::LinkUpdate& u : updates) {
@@ -1495,7 +1506,15 @@ size_t RemoteServer::ProcessPending(ui::AppState& state) {
             request.trials < remote::kTrialBuilds &&
             (request.method == "add_feature" ||
              request.method == "modify_feature"));
+        g_linksTaken = json::array();
         result = HandleSemantic(request, state, handled, params);
+        if (!g_linksTaken.empty()) {
+          if (!request.linksUpdated.is_array())
+            request.linksUpdated = json::array();
+          for (json& u : g_linksTaken)
+            request.linksUpdated.push_back(std::move(u));
+          g_linksTaken = json::array();
+        }
       } catch (const remote::HeavyTrialNeeded& need) {
         // Thrown before the handler's first edit; nothing to take back, but
         // the marks are dropped the way a refusal drops them.

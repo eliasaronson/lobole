@@ -148,7 +148,11 @@ held back, and said where it happened. The RPC that passed the gate carries
 `links_updated: [{part, part_id, features, broken: [{feature_id, name,
 error}]}]` beside its own `regen` -- any answer may carry it
 (`tools/rpc_contract.py` adds it to every typed result) -- and a `batch`
-collects them. The GUI shows one notice in the menu bar ("Gasket updated from
+collects them. A `set_variable` runs the gate itself once its edit has
+regenerated -- the edit is the cause -- so the copies of what it moved are
+taken in its own answer, before the assemblies placing them are solved
+([assemblies follow their parts](../assemblies/README.md#assemblies-follow-their-parts));
+the gate before the next call finds nothing left. The GUI shows one notice in the menu bar ("Gasket updated from
 Plate: On outline failed", `AppState::linksNotice`). `stale` is transitive in
 `get_state` (with `stale_reason` and `follow`), `check_geometry`'s
 `stale_derived` and the tree.
@@ -352,8 +356,10 @@ printed, is relieved against its printed cap, before and after a round trip.
   moves.
 - Two-way features across parts. A hole through three parts at once is a
   [hole pattern](holes-and-threads.md#hole-patterns) in one part copied into
-  the others, each drilled to it; the mate that places a part by its holes
-  is [planned](../plans/joint-patterns.md).
+  the others, each drilled to it, and a
+  [pattern mate](../assemblies/README.md#pattern-mates) places each part by
+  its holes; fasteners filling a pattern are
+  [planned](../plans/joint-patterns.md).
 - Feature templates keep their explicit **Update from template**; the gates
   could take them too, through the same function.
 - A design sweep rebuilds each part from its file and does not follow a swept

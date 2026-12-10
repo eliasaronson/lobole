@@ -17,6 +17,7 @@
 #include "ui/AssemblyActions.h"
 #include "ui/PreviewFeature.h"
 #include "ui/SketchInteraction.h" // BeginPreparedSketch
+#include "ui/VariableActions.h"   // SolveAssembliesPlacing
 
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
@@ -918,7 +919,8 @@ std::string DerivedSketchBefore(AppState& state, uint64_t sourcePart,
 
 // ---- The gate ---------------------------------------------------------------
 
-std::vector<LinkUpdate> RefreshLinks(AppState& state, bool notice) {
+std::vector<LinkUpdate> RefreshLinks(AppState& state, bool notice,
+                                     bool follow) {
   std::vector<LinkUpdate> out;
   const Quiet quiet;
   // The parts and the links between them: P depends on S when P has a
@@ -1021,6 +1023,19 @@ std::vector<LinkUpdate> RefreshLinks(AppState& state, bool notice) {
                  ? std::string()
                  : ", " + std::to_string(update.broken.size()) + " broken");
     out.push_back(std::move(update));
+  }
+  // An assembly placing a part the gate updated follows it, as it follows
+  // a variable edit (docs/assemblies/README.md#assemblies-follow-their-parts):
+  // a pattern copy that moved its holes moves the part a pattern mate places.
+  if (follow && !out.empty()) {
+    std::set<uint64_t> changed;
+    for (const LinkUpdate& u : out)
+      changed.insert(u.partId);
+    const size_t followed = SolveAssembliesPlacing(state, std::move(changed));
+    if (followed > 0)
+      LOG_INFO("links: {} assembly(ies) solved again to follow the parts "
+               "the gate updated",
+               followed);
   }
   if (notice && !out.empty()) {
     state.linksNotice = LinksNoticeText(state, out);

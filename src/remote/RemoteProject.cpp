@@ -39,10 +39,12 @@
 #include "remote/InputKeys.h"
 #include "remote/RemoteHelpers.h"
 #include "remote/RemoteParking.h"
+#include "remote/RemoteServerInternal.h"
 #include "ui/AppState.h"
 #include "ui/AssemblyActions.h"
 #include "ui/BackgroundJobs.h"
 #include "ui/ConflictsPanel.h"
+#include "ui/DerivedActions.h"
 #include "ui/DocumentSlots.h"
 #include "ui/HistoryPanel.h"
 #include "ui/ImportActions.h"
@@ -759,6 +761,23 @@ ProjectExprProblems ProjectExprProblemsOf(ui::AppState& state) {
       std::vector<RegenAssemblyFailed> failed;
       for (const AssemblyExprProblem& pr : a->ExprProblems())
         failed.push_back({pr.owner, pr.id, pr.error});
+      // And the mates the follow-up solve left errored or held apart
+      // (docs/assemblies/README.md#assemblies-follow-their-parts): a part
+      // moved under a mate is said in the answer of the call that moved
+      // it, as a broken feature is.
+      for (const Mate& m : a->GetMates()) {
+        if (m.error.empty())
+          continue;
+        const std::string owner =
+            "mate " +
+            (m.name.empty() ? std::to_string(m.id) : "'" + m.name + "'");
+        const bool listed = std::any_of(
+            failed.begin(), failed.end(), [&](const RegenAssemblyFailed& f) {
+              return f.id == m.id && f.owner == owner;
+            });
+        if (!listed)
+          failed.push_back({owner, m.id, m.error});
+      }
       if (!failed.empty())
         out.assemblies.push_back({state.parts[i].name, std::move(failed)});
     }
@@ -1691,6 +1710,7 @@ std::optional<json> HandleProjectRpc(ui::AppState& state, const std::string& m,
         comment = prior->comment;
     }
     const auto preDigest = BodyDigestOf(doc);
+    const size_t tipBefore = doc != nullptr ? doc->TipChainHash() : 0;
     if (partScope) {
       if (!state.commands->Execute(
               std::make_unique<SetVariableCommand>(name, expression, comment),
@@ -1698,6 +1718,30 @@ std::optional<json> HandleProjectRpc(ui::AppState& state, const std::string& m,
         throw std::runtime_error("invalid variable name: " + name);
     } else if (!ui::SetProjectVariable(state, name, expression, comment)) {
       throw std::runtime_error("invalid variable name: " + name);
+    }
+    // A part-scope edit that changed the part moves what the assemblies
+    // place (docs/assemblies/README.md#assemblies-follow-their-parts), as a
+    // project variable's does; then the links that copy what moved are
+    // taken here, the edit being their cause, and answered as
+    // `links_updated` (docs/modeling/derived.md#reporting). Not inside a
+    // batch, whose regeneration is deferred and whose gate runs before
+    // each read.
+    // A project variable's edit ran its gate in SyncProjectScope, before
+    // solving the assemblies; a part-scope one runs it here, then solves
+    // what places the part and what the gate updated, in that order, so no
+    // solve reads a copy behind its source.
+    NoteLinksTaken(ui::TakeScopeLinkUpdates());
+    if (partScope && !doc->InBulkEdit()) {
+      const std::vector<ui::LinkUpdate> links =
+          ui::RefreshLinks(state, /*notice=*/true, /*follow=*/false);
+      std::set<uint64_t> changed;
+      for (const ui::LinkUpdate& u : links)
+        changed.insert(u.partId);
+      if (doc->TipChainHash() != tipBefore)
+        changed.insert(state.parts[static_cast<size_t>(state.activePart)].id);
+      if (!changed.empty())
+        (void)ui::SolveAssembliesPlacing(state, std::move(changed));
+      NoteLinksTaken(links);
     }
     const Parameter* param = partScope ? doc->FindParameter(name)
                                        : ui::FindProjectParameter(state, name);

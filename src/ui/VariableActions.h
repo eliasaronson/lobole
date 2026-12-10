@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include <set>
+
 #include "cad/MeshExport.h" // MeshExport::Item
 #include "core/AssemblySolve.h"
 #include "core/ElementMap.h"               // ElementRef
@@ -34,10 +36,31 @@ struct Ray;          // defined in FaceSelector.h
 
 namespace ui {
 
+struct LinkUpdate; // ui/DerivedActions.h
+
 // Re-evaluate the project table into state.projectSymbols and regenerate every
 // part against it (wiring each slot's Document to the project symbols first).
 // Call after any project-var edit or structural change (open/new/add part).
 void SyncProjectScope(AppState& state);
+
+// Solves again every assembly that places, directly or through a
+// sub-assembly, a part whose slot id is in `changed`
+// (docs/assemblies/README.md#assemblies-follow-their-parts), deepest first,
+// one that solved counting as changed for those placing it. With `exprs`
+// each assembly's expressions are evaluated first and one whose values
+// moved is solved too (a project-variable edit). The open assembly is
+// solved through SolveActiveAssemblyReport; one on another tab in place,
+// its routes following. What SyncProjectScope runs after a variable edit
+// and RefreshLinks after a gate updated a part. Returns how many assemblies
+// were solved to follow a part.
+size_t SolveAssembliesPlacing(AppState& state, std::set<uint64_t> changed,
+                              bool exprs = false);
+
+// What the gate a project-variable edit ran took (SyncProjectScope runs it
+// once the parts have regenerated, before the assemblies placing them are
+// solved, so no solve reads a copy behind its source), handed to the caller
+// that answers for the edit and cleared.
+std::vector<LinkUpdate> TakeScopeLinkUpdates();
 
 // Project-variable edits, undoable across tabs (projectVarHistory + regen-all).
 // Set returns false only for an invalid name. Remove is refused (returns false,

@@ -3,6 +3,7 @@
 
 #include "ui/VariableActions.h"
 #include "ui/CatalogActions.h"
+#include "ui/DerivedActions.h" // RefreshLinks
 #include "ui/DocumentSlots.h"
 #include "ui/DrawingActions.h" // RequestDrawingUpdate
 #include "ui/RendererSync.h"
@@ -17,6 +18,7 @@
 #include "imgui.h" // IsAnyItemActive (the undo guard coalesces a drag)         // JobBodies / JobRenderVersion (a job tab)
 #include <chrono>
 #include <functional>
+#include <iterator>
 #include <map>
 #include <utility>
 
@@ -114,6 +116,82 @@ namespace ui {
 // ---- Project-wide variables (Phase V) -------------------------------------
 
 namespace {
+std::vector<LinkUpdate>& ScopeLinks() {
+  static std::vector<LinkUpdate> links;
+  return links;
+}
+} // namespace
+
+std::vector<LinkUpdate> TakeScopeLinkUpdates() {
+  std::vector<LinkUpdate> out = std::move(ScopeLinks());
+  ScopeLinks().clear();
+  return out;
+}
+
+size_t SolveAssembliesPlacing(AppState& state, std::set<uint64_t> changed,
+                              bool exprs) {
+  // A Frame a mate names moves with whatever placed it, and what is fastened
+  // to it follows. Sub-assemblies solve first, and one that solved counts as
+  // changed for an assembly placing it.
+  const assembly::AssemblyResolver asmById = AssemblyResolverFor(state);
+  const assembly::PartResolver partById = PartResolverFor(state);
+  std::vector<std::pair<int, size_t>> byDepth; // (nesting depth, slot index)
+  {
+    std::map<uint64_t, int> depthOf;
+    const std::function<int(const AssemblyDocument&, int)> depth =
+        [&](const AssemblyDocument& a, int level) -> int {
+      int deepest = 0;
+      if (level > 8) // a cycle or a runaway: Flatten refuses it elsewhere
+        return deepest;
+      for (const Occurrence& occ : a.GetOccurrences())
+        if (occ.refKind == OccurrenceRef::Assembly)
+          if (const AssemblyDocument* sub = asmById(occ.partId)) {
+            auto it = depthOf.find(occ.partId);
+            const int d =
+                it != depthOf.end() ? it->second : depth(*sub, level + 1);
+            depthOf[occ.partId] = d;
+            deepest = std::max(deepest, d + 1);
+          }
+      return deepest;
+    };
+    for (size_t i = 0; i < state.parts.size(); i++)
+      if (const AssemblyDocument* a = SlotAssembly(state, i))
+        byDepth.push_back({depth(*a, 0), i});
+    std::stable_sort(
+        byDepth.begin(), byDepth.end(),
+        [](const auto& x, const auto& y) { return x.first < y.first; });
+  }
+  size_t followed = 0;
+  for (const auto& [level, i] : byDepth) {
+    AssemblyDocument* a = SlotAssembly(state, i);
+    const bool exprsMoved =
+        exprs && assembly::EvaluateExprs(*a, state.projectSymbols);
+    bool follows = false;
+    if (!exprsMoved && !changed.empty())
+      for (const auto& [slotId, version] :
+           assembly::SubtreeVersions(*a, partById, asmById))
+        if (changed.contains(slotId)) {
+          follows = true;
+          break;
+        }
+    if (!exprsMoved && !follows)
+      continue;
+    followed += follows ? 1 : 0;
+    if (a == state.assembly.get()) {
+      (void)SolveActiveAssemblyReport(state);
+    } else {
+      (void)assembly::Solve(*a, partById, asmById);
+      a->BumpVersion();
+      // Its routes follow the placements that moved.
+      if (!a->GetRoutes().empty())
+        (void)SyncRoutes(state, *a, state.parts[i].id);
+    }
+    changed.insert(state.parts[i].id);
+  }
+  return followed;
+}
+
+namespace {
 
 // Which parts a project-scope sync regenerates.
 enum class ProjectScopeParts {
@@ -149,6 +227,7 @@ std::vector<std::string> MovedSymbols(const SymbolTable& before,
 }
 
 void SyncProjectScopeFor(AppState& state, ProjectScopeParts which) {
+  ScopeLinks().clear(); // what THIS edit's gate takes
   const bool narrow = which == ProjectScopeParts::Readers;
   // Re-evaluate the project table (project vars may reference each other — the
   // shared topo-sort orders them), then regenerate the parts against it. A
@@ -218,66 +297,24 @@ void SyncProjectScopeFor(AppState& state, ProjectScopeParts which) {
   // Every assembly reads the project's variables
   // (docs/assemblies/README.md#numbers-that-are-expressions), and places
   // parts that may have just moved: one whose values moved, or whose
-  // problems changed, or that places -- directly or through a sub-assembly
-  // -- a part the regeneration above changed, is solved again where they
-  // now put it (docs/assemblies/README.md#assemblies-follow-their-parts).
-  // A Frame a mate names moves with the variable that places it, and what
-  // is fastened to it follows. Sub-assemblies solve first, and one that
-  // solved counts as changed for an assembly placing it.
-  const assembly::AssemblyResolver asmById = AssemblyResolverFor(state);
-  const assembly::PartResolver partById = PartResolverFor(state);
-  std::vector<std::pair<int, size_t>> byDepth; // (nesting depth, slot index)
-  {
-    std::map<uint64_t, int> depthOf;
-    const std::function<int(const AssemblyDocument&, int)> depth =
-        [&](const AssemblyDocument& a, int level) -> int {
-      int deepest = 0;
-      if (level > 8) // a cycle or a runaway: Flatten refuses it elsewhere
-        return deepest;
-      for (const Occurrence& occ : a.GetOccurrences())
-        if (occ.refKind == OccurrenceRef::Assembly)
-          if (const AssemblyDocument* sub = asmById(occ.partId)) {
-            auto it = depthOf.find(occ.partId);
-            const int d =
-                it != depthOf.end() ? it->second : depth(*sub, level + 1);
-            depthOf[occ.partId] = d;
-            deepest = std::max(deepest, d + 1);
-          }
-      return deepest;
-    };
-    for (size_t i = 0; i < state.parts.size(); i++)
-      if (const AssemblyDocument* a = SlotAssembly(state, i))
-        byDepth.push_back({depth(*a, 0), i});
-    std::stable_sort(
-        byDepth.begin(), byDepth.end(),
-        [](const auto& x, const auto& y) { return x.first < y.first; });
+  // problems changed, or that places a part the regeneration above changed,
+  // is solved again where they now put it
+  // (docs/assemblies/README.md#assemblies-follow-their-parts).
+  // The links that copy what moved are taken first -- the edit is their
+  // cause -- so no solve below reads a copy behind its source
+  // (docs/modeling/derived.md#copies-that-keep-up). Not inside a batch,
+  // whose own gate runs before each read.
+  if (!(state.document && state.document->InBulkEdit())) {
+    std::vector<LinkUpdate> took =
+        RefreshLinks(state, /*notice=*/true, /*follow=*/false);
+    for (const LinkUpdate& u : took)
+      changed.insert(u.partId);
+    ScopeLinks().insert(ScopeLinks().end(),
+                        std::make_move_iterator(took.begin()),
+                        std::make_move_iterator(took.end()));
   }
-  size_t followed = 0;
-  for (const auto& [level, i] : byDepth) {
-    AssemblyDocument* a = SlotAssembly(state, i);
-    const bool exprsMoved = assembly::EvaluateExprs(*a, state.projectSymbols);
-    bool follows = false;
-    if (!exprsMoved && !changed.empty())
-      for (const auto& [slotId, version] :
-           assembly::SubtreeVersions(*a, partById, asmById))
-        if (changed.contains(slotId)) {
-          follows = true;
-          break;
-        }
-    if (!exprsMoved && !follows)
-      continue;
-    followed += follows ? 1 : 0;
-    if (a == state.assembly.get()) {
-      (void)SolveActiveAssemblyReport(state);
-    } else {
-      (void)assembly::Solve(*a, partById, asmById);
-      a->BumpVersion();
-      // Its routes follow the placements that moved.
-      if (!a->GetRoutes().empty())
-        (void)SyncRoutes(state, *a, state.parts[i].id);
-    }
-    changed.insert(state.parts[i].id);
-  }
+  const size_t followed = SolveAssembliesPlacing(state, std::move(changed),
+                                                 /*exprs=*/true);
   if (followed > 0)
     LOG_INFO("project variables: {} assembly(ies) solved again to follow the "
              "parts they place",

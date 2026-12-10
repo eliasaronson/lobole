@@ -132,8 +132,11 @@ struct LinkUpdate {
 // Called when a tab is shown or a project opened, before an RPC that reads
 // geometry, and before a save, an export, a requirements check, a sweep and
 // a CAM generate. When `notice` is set and anything was updated, the menu
-// bar says so (AppState::linksNotice).
-std::vector<LinkUpdate> RefreshLinks(AppState& state, bool notice = true);
+// bar says so (AppState::linksNotice). Every assembly placing a part it
+// updated is solved again (SolveAssembliesPlacing) unless `follow` is off,
+// for a caller that solves them itself with what else it changed.
+std::vector<LinkUpdate> RefreshLinks(AppState& state, bool notice = true,
+                                     bool follow = true);
 // "Bracket updated from Plate: Hole 2 failed" -- one line for them all.
 std::string LinksNoticeText(AppState& state,
                             const std::vector<LinkUpdate>& updates);

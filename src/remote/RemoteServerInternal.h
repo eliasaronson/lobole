@@ -74,6 +74,22 @@ struct LinkUpdate;
 // (remote::LinkUpdated, the envelope every result schema carries):
 // [{part, part_id, features, broken}]. Defined in RemoteUiActions.cpp.
 nlohmann::json LinksUpdatedAnswer(const std::vector<ui::LinkUpdate>& updates);
+// A handler that runs a gate itself, its edit being the cause (set_variable),
+// notes what it took here; the response's `links_updated` carries it beside
+// what the gate before the call took. Defined in RemoteUiActions.cpp.
+void NoteLinksTaken(const std::vector<ui::LinkUpdate>& updates);
+
+// What get_state REPORTS of a feature (DocumentIO::kFeatureReportedKeys) in a
+// spec sent back to modify_feature (docs/scripting/rpc.md#a-row-sent-back):
+// each one equal to what feature `index` of `doc` reports now is dropped from
+// `spec`; one that differs is refused naming the field that moves it.
+// Defined in RemoteDispatch.cpp.
+namespace remote {
+void TakeReportedEcho(ui::AppState& state, Document& doc, size_t index,
+                      nlohmann::json& spec);
+// add_feature's: a reported key on a new feature is refused, naming it.
+void RefuseReportedKeys(const nlohmann::json& spec);
+} // namespace remote
 
 // Every module's MethodDoc table, in describe's order: the one list of them.
 std::span<const std::span<const remote::MethodDoc>> AllMethodTables();
