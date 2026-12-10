@@ -2354,7 +2354,8 @@ TEST_CASE("a deliberate refusal throws std::runtime_error", "[convention]") {
       // material/kind list a struct names member by member: a miss is a
       // struct out of step with its builder (docs/scripting/rpc.md
       // #an-answer-is-a-struct)
-      "src/remote/RemoteAssembly.cpp", "src/remote/RemoteSheetMetal.cpp",
+      "src/remote/RemoteAssembly.cpp", "src/remote/RemoteMeasure.cpp",
+      "src/remote/RemoteModeling.cpp", "src/remote/RemoteSheetMetal.cpp",
       "src/remote/RemoteTube.cpp"};
   static const std::regex logicThrow(
       R"(throw\s+std::(logic_error|invalid_argument|out_of_range|)"
