@@ -182,11 +182,14 @@ What builds and tests here run on, and why each piece is the shape it is.
 The numbers were measured on this 22-core, 30 GB machine.
 
 - **Memory, not cores, limits parallel work.** A compiler takes 0.6 to
-  1.8 GB. Four agent worktrees building at one job per core got the OOM
-  killer to take 58 compilers and then the agent host. So memory is what
-  heavy work WAITS for (`tools/cpu-claims.sh`). Every build and suite
+  5.3 GB (GCC 16 peaks at 3–5 GB on template-heavy RPC/readback translation
+  units, where `earlyoom` `-m10 -s10` on zram sends `SIGTERM` / `"Terminated
+  signal"` if overcommitted). Four agent worktrees building at one job per core
+  got the OOM killer to take 58 compilers and then the agent host. So memory is
+  what heavy work WAITS for (`tools/cpu-claims.sh`). Every build and suite
   claims, before it starts, its job count and the memory those jobs may take
-  (about 1.5 GB a compile, 700 MB a test that starts the app), named by what
+  (about 2.5 GB a compile via `LOBOLE_COMPILER_MB`, 700 MB a test that starts
+  the app), named by what
   it is. `tools/build-jobs` divides a budget: the smaller of what is free
   now (all real use, claimed or not) and what the other claims leave of the
   total, each less the person's reserve (4 GB, `LOBOLE_MEM_RESERVE_MB` or

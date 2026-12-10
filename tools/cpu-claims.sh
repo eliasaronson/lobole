@@ -35,6 +35,11 @@
 # idle most of the time, and what they use is already out of what is free.
 
 _cpu_claims_dir="${LOBOLE_CLAIMS_DIR:-/tmp/lobole-cpu-claims-$(id -u)}"
+# Default MB budgeted per compiler (`cc1plus`): GCC 16 reaches 2.9-5.3 GB
+# VmRSS on template-heavy RPC/readback translation units, and earlyoom (-m10
+# -s10 on zram swap) sends SIGTERM ("Terminated signal") to cc1plus if a
+# 1.5 GB budget overcommits parallel compiles.
+LOBOLE_COMPILER_MB="${LOBOLE_COMPILER_MB:-2560}"
 
 cpu_claim() { # jobs [mem_mb] [what...] -- claimed for this shell ($$)
   # No EXIT trap (it would replace the caller's): a claim lasts exactly as

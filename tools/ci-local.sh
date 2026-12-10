@@ -164,7 +164,7 @@ lanes_dir="$root/.ci-local/lanes"
 # worktree puts the same load on the same deadline-based tests as a second
 # lane in this one. The same pattern as gui-tests-xvfb.sh's GPU lock.
 suite_lock=/tmp/lobole-ci-local-suite.lock
-# Compilers from free memory, not cores (tools/build-jobs, ~1.5 GB each): at
+# Compilers from free memory, not cores (tools/build-jobs, ~2.5 GB each): at
 # one per core the containers' builds took the host's memory.
 jobs="$("$root/tools/build-jobs")"
 

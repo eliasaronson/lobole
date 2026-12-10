@@ -54,9 +54,10 @@ fi
 # while it runs (tools/cpu-claims.sh).
 # shellcheck source=cpu-claims.sh
 . "$root/tools/cpu-claims.sh"
-# Its CPUs and the memory its compilers may take (about 1.5 GB each), so a
-# build or suite started next sizes itself, or waits, around this one.
-cpu_claim "$jobs" $((jobs * 1536)) "build $dir"
+# Its CPUs and the memory its compilers may take (about 2.5 GB each by default,
+# $LOBOLE_COMPILER_MB), so a build or suite started next sizes itself, or waits,
+# around this one.
+cpu_claim "$jobs" $((jobs * LOBOLE_COMPILER_MB)) "build $dir"
 status=0
 "$root/tools/nix-run" "ninja -C '$dir' -j$jobs ${targets[*]:-}" > "$log" 2>&1 || status=$?
 grep -E 'FAILED|error:|Terminated signal' "$log" | head -40 || true

@@ -81,13 +81,13 @@ fi
 # suite slower and differently (watchdog_smoke failed in every Debug tree).
 BUILD_TYPE="$(sed -n 's/^CMAKE_BUILD_TYPE:[A-Z]*=//p' "$MAIN/build/CMakeCache.txt" 2>/dev/null)"
 BUILD_TYPE="${BUILD_TYPE:-Release}"
-# Memory, not cores, is what runs out: about 1.5 GB a compiler. Four
-# worktrees at one job per core got the machine's OOM killer to take the
-# agent host itself.
+# Memory, not cores, is what runs out: about 2.5 GB a compiler
+# ($LOBOLE_COMPILER_MB). Four worktrees at one job per core got the machine's
+# OOM killer to take the agent host itself.
 JOBS="$("$ROOT/tools/build-jobs")"
 # shellcheck source=cpu-claims.sh
 . "$ROOT/tools/cpu-claims.sh"
-cpu_claim "$JOBS" $((JOBS * 1536)) "worktree-build $ROOT"
+cpu_claim "$JOBS" $((JOBS * LOBOLE_COMPILER_MB)) "worktree-build $ROOT"
 
 # A tree on another environment's store paths shares nothing with this one
 # in ccache (the -isystem path is in every hash). This tree's own is put back

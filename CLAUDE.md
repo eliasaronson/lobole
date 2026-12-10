@@ -38,8 +38,9 @@ On macOS there is no nix: `tools/nix-run` applies `tools/macos-env.sh` instead,
 so the same scripts work (docs/packaging/README.md#macos).
 
 That pair is the inner loop. **`-j` comes from free memory, not cores**
-(`tools/build-jobs`, ~1.5 GB a compiler): at one job per core, parallel
-builds got the OOM killer to take the agent host itself. `tools/build.sh`
+(`tools/build-jobs`, ~2.5 GB a compiler): at one job per core, parallel
+builds got the OOM killer to take the agent host itself (and at 1.5 GB, `earlyoom`
+sent `SIGTERM` / `Terminated signal` to `cc1plus` on template-heavy TUs). `tools/build.sh`
 also holds `build/`'s lock exclusively, as `tools/merge-branch.sh` does before
 it changes the tree: a merge that lands mid-build links objects that saw two
 versions of a header. A suite holds it SHARED — **run ctest only through
