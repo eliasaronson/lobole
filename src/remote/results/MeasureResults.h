@@ -854,4 +854,76 @@ LOBOLE_RESULT(CompareGeometryAnswer, metrics, volume_ratio, center_offset,
               precision, recall, volume_common, volume_missing, volume_extra,
               receipt, missing_path, extra_path, materialized, note)
 
+// --- measure
+// ----------------------------------------------------------------------
+
+// A point given on a body (point_mm), snapped onto its surface: where, how
+// far it moved, and that distance signed (negative inside the material).
+struct MeasureSnap {
+  std::array<double, 3> point_mm;
+  double moved_mm;
+  bool inside;
+  double signed_mm;
+};
+LOBOLE_RESULT(MeasureSnap, point_mm, moved_mm, inside, signed_mm)
+
+// measure: a thing's own measure (an element's area or length, shape kind
+// and radius; a solid's or a mesh body's volume, area and size; a datum),
+// or between two things the distance, closest points and signed delta,
+// whether they clash, and the angle -- the keys of what was measured, the
+// others absent.
+struct MeasureAnswer {
+  std::optional<std::string> kind;
+  std::optional<std::string> shape;
+  std::optional<std::string> name;
+  std::optional<double> area_mm2;
+  std::optional<double> length_mm;
+  std::optional<double> radius;
+  std::optional<double> diameter;
+  std::optional<std::array<double, 3>> axis;
+  std::optional<remote::Nullable<double>> volume_mm3;
+  std::optional<double> surface_area_mm2;
+  std::optional<std::array<double, 3>> size;
+  std::optional<size_t> solids;
+  std::optional<size_t> triangles;
+  std::optional<size_t> components;
+  std::optional<bool> closed;
+  std::optional<size_t> boundary_loops;
+  std::optional<std::string> volume_refused;
+  std::optional<double> longest_loop_mm;
+  std::optional<std::string> datum;
+  std::optional<std::array<double, 3>> origin_mm;
+  std::optional<std::array<double, 3>> normal;
+  std::optional<std::array<double, 3>> direction;
+  std::optional<double> distance;
+  std::optional<std::string> distance_kind;
+  std::optional<std::array<double, 3>> point_a;
+  std::optional<std::array<double, 3>> point_b;
+  std::optional<std::array<double, 3>> delta;
+  std::optional<double> signed_mm;
+  std::optional<std::string> mode;
+  std::optional<double> deflection_mm;
+  std::optional<double> tolerance_mm;
+  std::optional<bool> within;
+  std::optional<double> within_mm;
+  std::optional<double> overlap_volume_mm3;
+  std::optional<bool> clash;
+  std::optional<double> angle;
+  std::optional<double> angle_deg;
+  std::optional<double> acute;
+  std::optional<bool> parallel;
+  std::optional<bool> perpendicular;
+  std::optional<std::string> basis;
+  std::optional<MeasureSnap> snapped_a;
+  std::optional<MeasureSnap> snapped_b;
+};
+LOBOLE_RESULT(MeasureAnswer, kind, shape, name, area_mm2, length_mm, radius,
+              diameter, axis, volume_mm3, surface_area_mm2, size, solids,
+              triangles, components, closed, boundary_loops, volume_refused,
+              longest_loop_mm, datum, origin_mm, normal, direction, distance,
+              distance_kind, point_a, point_b, delta, signed_mm, mode,
+              deflection_mm, tolerance_mm, within, within_mm,
+              overlap_volume_mm3, clash, angle, angle_deg, acute, parallel,
+              perpendicular, basis, snapped_a, snapped_b)
+
 } // namespace remote

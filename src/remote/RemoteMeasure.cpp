@@ -652,7 +652,8 @@ static constexpr MethodDoc MeasureMethods[] = {
      "a B-Rep side's tessellation only.",
      "a:object, b?:object, kind?:'distance'|'angle'|'both', "
      "distance_kind?:string, mode?:'exact'|'mesh', within_mm?:number, "
-     "part?:string|int"},
+     "part?:string|int",
+     remote::NoFlags, remote::Returns<MeasureAnswer>()},
     {"frame",
      "The frame of a thing — origin, unit x/y/z, and a column-major 4x4 "
      "`matrix` — in PART space on a part tab, or in WORLD space with "
@@ -1245,13 +1246,14 @@ DatumSide ResolveDatumSide(const Document& doc, const json& r,
           "against a datum is not measured yet");
 }
 
-json MeasureDatums(const Document& doc, const RpcParams& p) {
+MeasureAnswer MeasureDatums(const Document& doc, const RpcParams& p) {
   const DatumSide a = ResolveDatumSide(doc, p.at("a"), "a");
   const auto describe = [](const DatumSide& d) {
-    json j{{"datum", d.label},
-           {"kind", d.plane ? "plane" : "axis"},
-           {"origin_mm", Vec(d.origin)}};
-    j[d.plane ? "normal" : "direction"] = Vec(d.dir);
+    MeasureAnswer j;
+    j.datum = d.label;
+    j.kind = d.plane ? "plane" : "axis";
+    j.origin_mm = Xyz(d.origin);
+    (d.plane ? j.normal : j.direction) = Xyz(d.dir);
     return j;
   };
   if (!p.contains("b")) {
@@ -1275,7 +1277,7 @@ json MeasureDatums(const Document& doc, const RpcParams& p) {
                              "a line have no farthest point");
   if (p.contains("mode") && p.at("mode") != json("exact"))
     throw std::runtime_error("measure: a datum is exact (mode: exact)");
-  json out;
+  MeasureAnswer out;
   if (a.point || b.point) {
     if (kind != "distance")
       throw std::runtime_error("measure: a point has no direction to take "
@@ -1286,13 +1288,13 @@ json MeasureDatums(const Document& doc, const RpcParams& p) {
     const glm::dvec3 on = d.plane ? q - glm::dot(w, d.dir) * d.dir
                                   : d.origin + glm::dot(w, d.dir) * d.dir;
     const glm::dvec3 pa = a.point ? q : on, pb = a.point ? on : q;
-    out = {{"distance", glm::distance(pa, pb)},
-           {"distance_kind", "minimum"},
-           {"point_a", Vec(pa)},
-           {"point_b", Vec(pb)},
-           {"delta", Vec(pb - pa)}};
+    out.distance = glm::distance(pa, pb);
+    out.distance_kind = "minimum";
+    out.point_a = Xyz(pa);
+    out.point_b = Xyz(pb);
+    out.delta = Xyz(pb - pa);
     if (d.plane) // on the normal's side or not
-      out["signed_mm"] = glm::dot(w, d.dir) * (a.point ? -1.0 : 1.0);
+      out.signed_mm = glm::dot(w, d.dir) * (a.point ? -1.0 : 1.0);
     return out;
   }
   // Two datums. An axis's sense is arbitrary (a cylinder's has none), so
@@ -1347,17 +1349,17 @@ json MeasureDatums(const Document& doc, const RpcParams& p) {
     pb = a.plane ? onLine : onPlane;
   }
   if (kind != "angle") {
-    out["distance"] = glm::distance(pa, pb);
-    out["distance_kind"] = "minimum";
-    out["point_a"] = Vec(pa);
-    out["point_b"] = Vec(pb);
-    out["delta"] = Vec(pb - pa);
+    out.distance = glm::distance(pa, pb);
+    out.distance_kind = "minimum";
+    out.point_a = Xyz(pa);
+    out.point_b = Xyz(pb);
+    out.delta = Xyz(pb - pa);
   }
   if (kind != "distance") {
-    out["angle_deg"] = angle;
-    out["basis"] = basis;
+    out.angle_deg = angle;
+    out.basis = basis;
   }
-  out["parallel"] = parallel;
+  out.parallel = parallel;
   return out;
 }
 
@@ -2957,7 +2959,7 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
         throw std::runtime_error(
             "measure: within_mm is a distance in mm, 0 or more (got " +
             w.dump() + ")");
-      if (!p.contains("mode") || p.at("mode") != json("mesh"))
+      if (!p.contains("mode") || p.at("mode") != "mesh")
         throw std::runtime_error(
             "measure: within_mm is a mesh-mode question -- whether the "
             "triangles of a and b come within it, the walk stopping at the "
@@ -2976,7 +2978,7 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
       const Document* dd = p.contains("part")
                                ? ResolvePartParam(state, p.at("part"))
                                : &RequirePartDoc(doc, "measure");
-      return MeasureDatums(*dd, p);
+      return remote::Answer(MeasureDatums(*dd, p));
     }
     // What ONE side of a measurement names. Each of `a` and `b` carries its
     // own {part} / {occurrence}, so a measurement can span two parts or two
@@ -2997,7 +2999,7 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
       // {feature_id, point_mm}: a point on a body, snapped onto its surface
       // (docs/inspect/README.md#mesh-bodies).
       std::optional<glm::dvec3> point;
-      json snapped;
+      MeasureSnap snapped{};
     };
     auto resolveSide = [&](const json& r, const char* which) {
       auto side = std::make_unique<Side>();
@@ -3105,14 +3107,13 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
           throw std::runtime_error(std::string("measure: ") + which + ": " +
                                    why);
         side->point = snap->point;
-        side->snapped = {
-            {"point_mm", {snap->point.x, snap->point.y, snap->point.z}},
-            {"moved_mm", snap->moved}};
+        side->snapped.point_mm = Xyz(snap->point);
+        side->snapped.moved_mm = snap->moved;
         // Inside the material, the distance it moved is a DEPTH: signed_mm
         // is negative there, so a point buried in a body never reads as
         // clear of it (docs/inspect/README.md#mesh-bodies).
-        side->snapped["inside"] = snap->inside;
-        side->snapped["signed_mm"] = snap->inside ? -snap->moved : snap->moved;
+        side->snapped.inside = snap->inside;
+        side->snapped.signed_mm = snap->inside ? -snap->moved : snap->moved;
       }
       return side;
     };
@@ -3143,8 +3144,7 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
               "measure: a point or a mesh body measures a DISTANCE: a mesh "
               "has no face to take an angle against, and a point has no "
               "direction (kind: distance)");
-        if (p.contains("distance_kind") &&
-            p.at("distance_kind") != json("minimum"))
+        if (p.contains("distance_kind") && p.at("distance_kind") != "minimum")
           throw std::runtime_error(
               "measure: a point or a mesh body measures the minimum "
               "distance (distance_kind: minimum)");
@@ -3170,19 +3170,20 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
           pb = gap->pointB;
           tolerance = gap->toleranceMm;
         }
-        json out{{"distance", glm::distance(pa, pb)},
-                 {"distance_kind", "minimum"},
-                 {"point_a", {pa.x, pa.y, pa.z}},
-                 {"point_b", {pb.x, pb.y, pb.z}},
-                 {"delta", {pb.x - pa.x, pb.y - pa.y, pb.z - pa.z}},
-                 // A mesh's triangles are its geometry: the only tolerance is
-                 // a B-Rep side's tessellation.
-                 {"tolerance_mm", tolerance}};
+        MeasureAnswer out;
+        out.distance = glm::distance(pa, pb);
+        out.distance_kind = "minimum";
+        out.point_a = Xyz(pa);
+        out.point_b = Xyz(pb);
+        out.delta = Xyz(pb - pa);
+        // A mesh's triangles are its geometry: the only tolerance is a
+        // B-Rep side's tessellation.
+        out.tolerance_mm = tolerance;
         if (sideA->point)
-          out["snapped_a"] = sideA->snapped;
+          out.snapped_a = sideA->snapped;
         if (sideB->point)
-          out["snapped_b"] = sideB->snapped;
-        return out;
+          out.snapped_b = sideB->snapped;
+        return remote::Answer(out);
       }
       // What to measure between them. Refused, never substituted: a request
       // for an angle answered with a distance is plausible and wrong, and a
@@ -3205,7 +3206,7 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
                                    "'. Accepted: " + names + ".");
         }
       }
-      json out;
+      MeasureAnswer out;
       // `mode: mesh` answers the minimum distance from the TRIANGLES, with
       // the deflection it was decided to — the same bargain `interference`
       // offers, for the same reason. An exact distance between two solids
@@ -3242,43 +3243,43 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
           // false PROVES the exact surfaces further apart than within_mm;
           // true says the triangles come within within_mm + tolerance_mm,
           // so they may.
-          out["within"] = reach.within;
-          out["within_mm"] = *withinMm;
-          out["distance_kind"] = Measure::ToString(dk);
-          out["mode"] = mode;
-          out["deflection_mm"] = reach.deflection;
-          out["tolerance_mm"] = reach.tolerance;
-          return out;
+          out.within = reach.within;
+          out.within_mm = *withinMm;
+          out.distance_kind = Measure::ToString(dk);
+          out.mode = mode;
+          out.deflection_mm = reach.deflection;
+          out.tolerance_mm = reach.tolerance;
+          return remote::Answer(out);
         }
         const collide::Gap gap = Measure::MeshGap(ta, tb);
         if (!gap.known)
           throw std::runtime_error(
               "measure: one of these has no triangles to measure — an empty "
               "body, or one whose tessellation failed");
-        out["distance"] = gap.distance;
-        out["distance_kind"] = Measure::ToString(dk);
-        out["mode"] = mode;
-        out["deflection_mm"] = gap.deflection;
+        out.distance = gap.distance;
+        out.distance_kind = Measure::ToString(dk);
+        out.mode = mode;
+        out.deflection_mm = gap.deflection;
         // What the answer is bounded by, which is the SUM of the two
         // meshes' deflections and not the coarser one: each tessellation
         // can be off by its own, in opposite directions. A caller asking
         // whether there is 2 mm of clearance subtracts THIS.
-        out["tolerance_mm"] = gap.tolerance;
-        out["clash"] = gap.distance <= 0.0;
-        return out;
+        out.tolerance_mm = gap.tolerance;
+        out.clash = gap.distance <= 0.0;
+        return remote::Answer(out);
       }
       if (kind != "angle") {
         const auto d = Measure::DistanceBetween(ta, tb, dk);
         if (!d)
           throw std::runtime_error("measure: an element did not resolve");
-        out["distance"] = d->distance;
-        out["distance_kind"] = Measure::ToString(dk);
-        out["point_a"] = {d->pointA.x, d->pointA.y, d->pointA.z};
-        out["point_b"] = {d->pointB.x, d->pointB.y, d->pointB.z};
+        out.distance = d->distance;
+        out.distance_kind = Measure::ToString(dk);
+        out.point_a = Xyz(d->pointA);
+        out.point_b = Xyz(d->pointB);
         // SIGNED, b - a. Which way it is matters: 40 mm in +X and 40 mm in
         // -X are a part and its mirror image.
         const glm::dvec3 delta = d->pointB - d->pointA;
-        out["delta"] = {delta.x, delta.y, delta.z};
+        out.delta = Xyz(delta);
         // Two WHOLE shapes that interpenetrate are 0 apart, which is true
         // and the least useful available fact. Say whether they clash.
         // The minimum just measured is passed on: two shapes measurably
@@ -3286,8 +3287,8 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
         const double apart =
             dk == Measure::DistanceKind::Minimum ? d->distance : -1.0;
         if (const auto ov = Measure::OverlapBetween(ta, tb, apart)) {
-          out["overlap_volume_mm3"] = ov->volume;
-          out["clash"] = ov->volume > 0.0;
+          out.overlap_volume_mm3 = ov->volume;
+          out.clash = ov->volume > 0.0;
         }
       }
       if (kind != "distance") {
@@ -3313,21 +3314,25 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
               "circle, cylinder, cone or torus does; a sphere or a spline "
               "does not.");
         }
-        out["angle"] = ang->degrees;
-        out["acute"] = ang->acute;
-        out["parallel"] = ang->parallel;
-        out["perpendicular"] = ang->perpendicular;
-        out["basis"] = ang->basis;
+        out.angle = ang->degrees;
+        out.acute = ang->acute;
+        out.parallel = ang->parallel;
+        out.perpendicular = ang->perpendicular;
+        out.basis = ang->basis;
       }
-      return out;
+      return remote::Answer(out);
     }
     if (p.contains("kind") || p.contains("distance_kind")) {
       throw std::runtime_error(
           "measure: `kind` and `distance_kind` choose what to measure BETWEEN "
           "two things — pass `b` as well, or drop them for a's own measure.");
     }
-    if (sideA->point)
-      return json{{"kind", "point"}, {"snapped_a", sideA->snapped}};
+    if (sideA->point) {
+      MeasureAnswer out;
+      out.kind = "point";
+      out.snapped_a = sideA->snapped;
+      return remote::Answer(out);
+    }
     // A mesh body on its own: what its triangles are, and its volume only
     // when they close (docs/inspect/README.md#mesh-bodies).
     if (ta.Whole() && meshmeasure::HasMesh(ta)) {
@@ -3343,23 +3348,25 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
             "statistics; a set mixing mesh and B-Rep bodies has no one "
             "volume to give");
       const meshmeasure::Stats s = meshmeasure::Describe(*meshes[0]->mesh);
-      json out{{"kind", "mesh"},
-               {"name", meshes[0]->name},
-               {"triangles", s.triangles},
-               {"components", s.components},
-               {"closed", s.closed},
-               {"surface_area_mm2", s.area},
-               {"size", {s.hi.x - s.lo.x, s.hi.y - s.lo.y, s.hi.z - s.lo.z}},
-               {"boundary_loops", s.loops.size()}};
+      MeasureAnswer out;
+      out.kind = "mesh";
+      out.name = meshes[0]->name;
+      out.triangles = s.triangles;
+      out.components = s.components;
+      out.closed = s.closed;
+      out.surface_area_mm2 = s.area;
+      out.size = Xyz(s.hi - s.lo);
+      out.boundary_loops = s.loops.size();
+      remote::Nullable<double> volume;
       if (s.volume) {
-        out["volume_mm3"] = *s.volume;
+        volume = *s.volume;
       } else {
-        out["volume_mm3"] = nullptr;
-        out["volume_refused"] = meshmeasure::OpenWhy(s);
+        out.volume_refused = meshmeasure::OpenWhy(s);
         if (!s.loops.empty())
-          out["longest_loop_mm"] = s.loops.front();
+          out.longest_loop_mm = s.loops.front();
       }
-      return out;
+      out.volume_mm3 = volume;
+      return remote::Answer(out);
     }
     // A WHOLE body or occurrence on its own reports what a part HAS.
     if (ta.Whole()) {
@@ -3367,35 +3374,41 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
       if (!d)
         throw std::runtime_error("measure: that body or occurrence did not "
                                  "resolve to any geometry");
-      return json{{"kind", "solid"},
-                  {"volume_mm3", d->volume},
-                  {"surface_area_mm2", d->surfaceArea},
-                  {"size", {d->size.x, d->size.y, d->size.z}},
-                  {"solids", d->solids}};
+      MeasureAnswer out;
+      out.kind = "solid";
+      remote::Nullable<double> volume;
+      volume = d->volume;
+      out.volume_mm3 = volume;
+      out.surface_area_mm2 = d->surfaceArea;
+      out.size = Xyz(d->size);
+      out.solids = d->solids;
+      return remote::Answer(out);
     }
 
     const auto e = Measure::Describe(*ta.bodies, ta.ref);
     if (!e)
       throw std::runtime_error("measure: element did not resolve");
-    json out = {{"kind", e->kind}, {"shape", e->shape}};
+    MeasureAnswer out;
+    out.kind = e->kind;
+    out.shape = e->shape;
     if (e->kind == "face")
-      out["area_mm2"] = e->area;
+      out.area_mm2 = e->area;
     else
-      out["length_mm"] = e->length;
+      out.length_mm = e->length;
     // A radius wherever one is defined: a circular/arc edge, and now a
     // cylinder/sphere/torus FACE too — `query_geometry` has returned the
     // face radius all along off the same classification, so an agent could
     // read a bore's diameter and the person clicking that bore could not.
     if (e->hasRadius) {
-      out["radius"] = e->radius;
-      out["diameter"] = e->radius * 2.0;
+      out.radius = e->radius;
+      out.diameter = e->radius * 2.0;
     }
     if (e->hasAxis)
-      out["axis"] = {e->axis.x, e->axis.y, e->axis.z};
+      out.axis = Xyz(e->axis);
     // How a person would name it, so a caller reporting a measurement can
     // say "the top face" instead of "1/face3".
-    out["name"] = Measure::HumanName(*ta.bodies, ta.ref, state.ActiveUnits());
-    return out;
+    out.name = Measure::HumanName(*ta.bodies, ta.ref, state.ActiveUnits());
+    return remote::Answer(out);
   }
   if (m == "frame") {
     const auto frameJson = [&](const glm::dmat4& mtx, const char* space,
