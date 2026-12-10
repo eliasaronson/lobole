@@ -1978,6 +1978,16 @@ add_test(NAME mcp_formats_gate
                  $<TARGET_FILE:designer>)
 set_tests_properties(mcp_formats_gate PROPERTIES TIMEOUT 120)
 
+# The MCP answers' rounding (_short) on fixed cases, and through a real
+# stdio session that it shortens a mass_properties answer without changing
+# a number past six figures, and that a feature or an occurrence transform
+# read through the tools and sent back unedited moves nothing. HEADLESS;
+# the transport half skips without the mcp SDK.
+add_test(NAME mcp_short_gate
+         COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/mcp_short_gate.py
+                 $<TARGET_FILE:designer>)
+set_tests_properties(mcp_short_gate PROPERTIES TIMEOUT 120)
+
 # A failed transport says what is safe, and nothing is sent twice: a
 # timeout, a loss mid-call and a stale socket, against a stand-in server
 # that counts what it is sent (docs/scripting/sdk.md#errors). No app.

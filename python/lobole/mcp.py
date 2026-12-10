@@ -1188,7 +1188,11 @@ INSTRUCTIONS = ("Tools for driving a running Loböle CAD instance. Before "
     "sketch with rpc('import_sketch'); a REAL object as a mesh at true size "
     "from phone photos: help('docs/interchange/photos.md'). help() serves "
     "every documentation page a text here cites, #section and all, and "
-    "help('examples') lists complete builds with their stated results.")
+    "help('examples') lists complete builds with their stated results. "
+    "Numbers in answers are rounded to 6 significant figures (at least 4 "
+    "decimals), except values read back to edit (get_state's features, "
+    "transforms, matrices); rpc(method, params, precise=True) answers in "
+    "full.")
 
 def _after(cause):
     """What a failed call's text says last: whether sending it again is
@@ -1222,13 +1226,127 @@ _TOOL_DESC: dict[str, str] = {}
 _TOOL_HELP: dict[str, str] = {}
 
 
+# ---------------------------------------------------------------------------
+# Shorter answers (docs/scripting/mcp.md#shorter-answers)
+#
+# A tool's answer reaches the model as compact JSON text, its floats cut to
+# what a reader of them needs. Only here: the RPC, the SDK and
+# execute_script's own client keep every digit, and rpc(..., precise=True)
+# answers in full.
+# ---------------------------------------------------------------------------
+
+# Keys whose value is handed back to be edited and sent again, so is never
+# rounded: a read-modify-write through the tools must not move the model.
+# Each is a compound value a read answers and a write method takes whole
+# (src/remote/results/ against the write methods' parameters):
+_EXACT_KEYS = frozenset({
+    "features",           # get_state's feature specs -> modify_feature
+    "transform",          # an occurrence's -> set_occurrence_transform
+    "matrix",             # frame's -> a placement
+    "nodes", "segments", "wires",            # list_routes -> set_route
+    "mate_overrides",     # list_configurations -> set_configuration
+    "steps",              # get_assembly_sequence -> set_assembly_sequence
+    "load_cases", "thermal_load", "participants",   # list_studies -> set_study
+    "shells",             # set_sim_geometry's own
+    "rows",               # list_tables -> set_table
+    "table", "lift", "terms",               # list_relations -> add_relation
+    "rotation_range_deg", "offset_range_mm", "dx_range_mm", "dy_range_mm",
+    "ball_rotation",      # list_mates -> set_mate
+    "from", "to",         # list_motion_studies -> set_motion_study
+    "tabs",               # a CAM op's -> set_cam_op
+    "stock", "holding", "reach_offset", "machine",  # -> set_cam_setup
+    "box", "pos", "seat",  # a job's fixtures and placements -> set_job_*
+    "detail", "section", "position",        # list_drawing_views -> set_drawing_view
+    "origin", "at",       # a reference image's -> set_reference_image
+    "former_radii_mm",    # get_tube_rules -> set_tube_rules
+    "color",              # an appearance -> set_appearance
+    "bound",              # a requirement's -> set_requirement
+})
+
+
+def _round(x):
+    """6 significant figures and never fewer than 4 decimals: a coordinate
+    past a metre cut to 6 figures would be off by more than on_point's
+    1e-3 mm. Below 1e-12 is 0."""
+    import math
+    if not math.isfinite(x):
+        return x
+    if abs(x) < 1e-12:
+        return 0.0
+    digits = max(4, 5 - math.floor(math.log10(abs(x))))
+    return round(x, digits) + 0.0  # + 0.0: no -0.0
+
+
+def _numbers(value):
+    """Every number in an array of numbers (a vector, a matrix), or None
+    when `value` holds anything else."""
+    out = []
+    for v in value:
+        if isinstance(v, bool):
+            return None
+        if isinstance(v, (int, float)):
+            out.append(v)
+        elif isinstance(v, list):
+            inner = _numbers(v)
+            if inner is None:
+                return None
+            out += inner
+        else:
+            return None
+    return out
+
+
+def _snapped(value, floor):
+    """An array of numbers with each float below `floor` made 0.0."""
+    return [_snapped(v, floor) if isinstance(v, list) else
+            (0.0 if isinstance(v, float) and abs(v) < floor else _short(v))
+            for v in value]
+
+
+def _short(value):
+    """`value` with its floats rounded (_round); ints, bools and strings
+    untouched, and the _EXACT_KEYS values whole. Inside an array of
+    numbers an entry below 1e-9 of the largest is 0.0: the 4e-16 beside a
+    50 that is numerical noise."""
+    if isinstance(value, float):
+        return _round(value)
+    if isinstance(value, dict):
+        return {k: (v if k in _EXACT_KEYS else _short(v))
+                for k, v in value.items()}
+    if isinstance(value, list):
+        numbers = _numbers(value)
+        if numbers:
+            top = max(abs(n) for n in numbers)
+            return _snapped(value, top * 1e-9)
+        return [_short(v) for v in value]
+    return value
+
+
+def _answer(out, precise=False):
+    """A tool's answer as the model reads it: compact JSON text."""
+    import json
+    return json.dumps(out if precise else _short(out),
+                      separators=(",", ":"), ensure_ascii=False)
+
+
 def _tool(description, more=""):
-    """@mcp.tool, keeping the description and its longer prose for help()."""
+    """@mcp.tool, keeping the description and its longer prose for help(),
+    and answering a dict as compact JSON text (_answer). Registered
+    unstructured, so the SDK neither indents the answer nor publishes an
+    output schema per tool."""
+    import functools
+
     def register(f):
         _TOOL_DESC[f.__name__] = description
         if more:
             _TOOL_HELP[f.__name__] = more
-        return mcp.tool(description=description)(f)
+
+        @functools.wraps(f)
+        def answer(*args, **kwargs):
+            out = f(*args, **kwargs)
+            return _answer(out) if isinstance(out, (dict, list)) else out
+        mcp.tool(description=description, structured_output=False)(answer)
+        return f
     return register
 
 
@@ -3067,12 +3185,21 @@ _reference("ui_action", _UI_ACTION_DOC)
        "configurations, sketch constraints, patterns, checkpoints, "
        "imports, exports and the GUI-driving actions, "
        "rpc('add_mate', {...}). help('add_mate') gives its arguments and "
-       "gotchas; a wrong method name answers the close matches.",
+       "gotchas; a wrong method name answers the close matches. "
+       "precise=True answers every number in full.",
        more="Importing a file: rpc('import_step', {path}) reads EVERY 3D "
        "format (STEP, IGES, STL, OBJ, PLY, glTF, BREP), "
        "rpc('import_sketch', {path}) a DXF or SVG into a sketch. "
        "describe() lists the methods. Prefer this over guessing.")
-def rpc(method: str, params: dict | None = None) -> dict:
+def rpc(method: str, params: dict | None = None,
+        precise: bool = False) -> dict | str:
+    out = _rpc(method, params)
+    # Every digit, as the app sent it: what the other tools round
+    # (docs/scripting/mcp.md#shorter-answers).
+    return _answer(out, precise=True) if precise else out
+
+
+def _rpc(method, params):
     # Straight to the app: its row is the contract, its defaults the only
     # ones. Python wrappers in front of it kept a hand-copied subset of each
     # method's keys and drifted from them — set_material without body_name,

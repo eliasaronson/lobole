@@ -36,9 +36,9 @@ import lobole.mcp  # noqa: E402
 
 
 
-# describe() through the tool: the index form measured 151469 characters
-# (an agent pays for it once; the whole answer was 825238).
-DESCRIBE_LIMIT = 160000
+# describe() through the tool: the index form, as compact text, measured
+# 113957 characters; the whole answer, indented, was 825238. Plus 5%.
+DESCRIBE_LIMIT = 120000
 
 
 def expect(condition, message):
@@ -299,6 +299,19 @@ async def run(port):
             ys = [p for e in ents for p in (e["a"][1], e["b"][1])]
             expect(abs(max(xs) - min(xs) - 40.0) < 1e-4, "solved width 40")
             expect(abs(max(ys) - min(ys) - 20.0) < 1e-4, "solved height 20")
+
+            # Answers are compact JSON text, unstructured, numbers rounded
+            # (docs/scripting/mcp.md#shorter-answers); precise=True is the
+            # app's answer whole.
+            raw = await session.call_tool("get_state", {})
+            expect(raw.structured_content is None and "\n" not in
+                   raw.content[0].text and '":' in raw.content[0].text,
+                   f"get_state answers compact text ({raw.content[0].text[:80]})")
+            whole = await call("rpc", method="get_state", params={},
+                               precise=True)
+            expect(whole["features"] == json.loads(
+                raw.content[0].text)["features"],
+                "the features get_state hands back are exact")
 
             pad = await call("add_feature", feature={
                 "type": "Extrude", "name": "Pad", "sketch_id": sk_id,

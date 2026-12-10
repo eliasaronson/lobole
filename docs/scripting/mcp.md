@@ -157,6 +157,42 @@ up front small; the `rpc-only` benchmark arm measures that trade
 questions: `mode` says whether a rendered frame exists, `ui_actions` whether
 this build can drive its GUI.
 
+### Shorter answers
+
+A tool answers compact JSON text (`_answer`: `separators=(",", ":")`),
+registered unstructured, so the SDK neither indents it (mcp 2 writes a
+dict with `indent=2`, a vector as three lines) nor publishes an output
+schema per tool. Its floats go through `_short` first:
+
+- a Python `float` keeps 6 significant figures and never fewer than 4
+  decimals (`59824.93712` is `59824.9371`, `0.70710678118` is
+  `0.707107`): a coordinate past a metre cut to 6 figures would be off by
+  more than `on_point`'s 1e-3 mm default;
+- `|x| < 1e-12` is `0.0`, and inside an array of numbers (a vector, a
+  matrix) so is an entry below 1e-9 of the largest: the `4.3e-16` beside a
+  `50` is noise. That also zeroes a true value nine orders below its
+  largest sibling, which `precise` shows;
+- ints (ids, counts, revisions), bools and strings (expressions, hashes,
+  names) pass through;
+- what is handed back to be edited and sent again is exact: the values of
+  `_EXACT_KEYS`, every compound value a read answers that a write method
+  takes whole (`get_state`'s `features`, an occurrence's `transform`, a
+  frame's `matrix`, a route's `nodes`, a configuration's
+  `mate_overrides`, ...; the list in `lobole/mcp.py` says which write each
+  feeds). Otherwise a read-modify-write through the tools would move the
+  model. A new write method that takes back what a read answered needs its
+  key there, and a round trip in `mcp_short_gate`.
+
+`rpc(method, params, precise=True)` answers every digit. Only this layer
+rounds: the RPC, the SDK, `execute_script`'s own client and the verdict
+RPCs (`interference`, `check_geometry`, a batch's `expect`), which judge in
+the app on unrounded numbers, are unchanged. `INSTRUCTIONS` says so in one
+sentence. A `mass_properties` answer on one body went from 3262 characters
+(indented, every digit) to about 1100. A client that read only
+`structuredContent` would now see nothing; none is known, `mcp_smoke`'s
+reader takes either, and Claude Code reads the text (checked by hand with
+`claude -p` against a scratch instance).
+
 ### The size budget
 
 The instructions and the tool list load into every session before the
@@ -197,7 +233,9 @@ scratch `cwd`, and `timeout` (default 120 s) bounds long solves. This is the
 path for building a part with loops or computed arguments — one round trip
 instead of a tool call per step — for an agent that has no shell of its own.
 It is the same trust domain as `rpc`: the same instance, the same powers,
-gated by the MCP host's tool approval. A script that exits 0 is not thereby one that built what it was
+gated by the MCP host's tool approval. The script's client is the app's
+own, so its numbers are never rounded ([shorter answers](#shorter-answers)).
+A script that exits 0 is not thereby one that built what it was
 for: `expect` (the keys of a batch's [`expect`](rpc.md#expect)) is judged
 by `check_expect` after it, and a miss is a tool error naming each number,
 with the script's output attached.
@@ -380,6 +418,12 @@ runtime by `describe`; `lobole/mcp.py` carries the prose:
   ones.
 - `MATERIAL_SLUGS`, the slugs `set_material`'s prose lists.
 
+The cost of a format moves from every session to the sessions that use the
+type: an agent that sends a first `add_feature` without reading the format
+fails more often. The index, a refusal that names `help('feature/<Type>')`
+([a failed call](#a-failed-call)), the several-types form and the worked
+examples are what meet it.
+
 `mcp_formats_gate` (headless, on the default path) fails when a feature
 type, sketch entity type or material slug in `describe` is missing from the
 prose, when a field in a type's typed contract
@@ -401,6 +445,12 @@ through the transport and holds each answer to its own row.
   and `#anchor` being one `help()` serves, no `help()` topic named as a
   method or a tool, and the schemas' portability, headless (each with a
   planted case).
+- `mcp_short_gate` (headless) — `_short` on fixed cases, and through a
+  stdio session: a `mass_properties` answer shorter and within six figures
+  of `precise=True`'s, and a feature read with `get_state` and an
+  occurrence transform read with `list_occurrences`, each sent back
+  unedited, leaving the document as it was
+  ([shorter answers](#shorter-answers)).
 - `client_transport_smoke` — a timeout, a loss mid-call and a stale socket
   against a stand-in server that counts what it is sent
   ([a failed call](#a-failed-call)).
