@@ -626,7 +626,7 @@ TEST_CASE("A second pattern mate into one rigid cluster is judged in closed "
 TEST_CASE("The pattern-mate golden loads and writes its pattern anchors",
           "[assembly][pattern][golden]") {
   const fs::path golden = fs::path(TestSourceDir()) / "tests" / "golden" /
-                          "assembly" / "vNEXT-pattern-mate.json";
+                          "assembly" / "v273-pattern-mate.json";
   auto doc = testio::LoadAssembly(golden.string());
   REQUIRE(doc != nullptr);
   REQUIRE(doc->MateCount() == 2);

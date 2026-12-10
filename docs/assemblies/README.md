@@ -2095,7 +2095,7 @@ one.
   `test_pattern_mate.cpp` (`-L pattern`: [pattern mates](#pattern-mates),
   bores measured where the solve put them, the refusals, a stale copy, a
   gate followed, two pattern mates into one cluster; golden
-  `assembly/vNEXT-pattern-mate.json`),
+  `assembly/v273-pattern-mate.json`),
   `test_solver_clusters.cpp` (`-L clusters`: rigid clusters -- a bolted
   frame's closing mates judged in closed form, the mechanisms on it
   closing, the split at anchors, the big frame's time -- and joint mates: one places the part nothing else does,

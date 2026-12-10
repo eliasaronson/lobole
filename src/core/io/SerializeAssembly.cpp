@@ -377,7 +377,7 @@ json ConnectorToJson(const Connector& c) {
   // every existing mate serializes byte-identically.
   if (!c.innerPath.empty())
     j["inner_path"] = c.innerPath;
-  if (c.anchor.patternId != 0) { // vNEXT: a hole pattern of the part
+  if (c.anchor.patternId != 0) { // v273: a hole pattern of the part
     j["anchor"] = {{"pattern", c.anchor.patternId}};
   } else if (c.anchor.frameId != 0) { // v86: a named Frame of the part
     j["anchor"] = {{"frame", c.anchor.frameId}};
@@ -427,7 +427,7 @@ Connector ConnectorFromJson(const json& j) {
     throw std::runtime_error("mate anchor " + a.dump().substr(0, 120) +
                              ": a frame, a pattern, the origin, or a face "
                              "with its snaps -- one of them");
-  if (a.contains("pattern")) { // vNEXT
+  if (a.contains("pattern")) { // v273
     c.anchor.patternId = a.at("pattern").get<uint64_t>();
     if (c.anchor.patternId == 0)
       throw std::runtime_error("mate anchor pattern is a hole pattern's "

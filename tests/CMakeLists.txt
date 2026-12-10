@@ -1042,7 +1042,7 @@ add_test(NAME pattern_copy_smoke
 set_tests_properties(pattern_copy_smoke PROPERTIES TIMEOUT 120
                      LABELS "hole;pattern;links")
 
-# A part placed by its holes (pattern mates, vNEXT): add_mate {patterns}'
+# A part placed by its holes (pattern mates, v273): add_mate {patterns}'
 # refusals, the placement measured in list_patterns, a hole moved by a
 # project variable (links_updated, the panel stays), the source's origin
 # moved (the panel follows), a stale copy named in the moving call's regen,
