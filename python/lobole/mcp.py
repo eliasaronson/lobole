@@ -34,7 +34,8 @@ from lobole.client import Client  # noqa: E402
 from lobole.errors import ConnectionLost  # noqa: E402
 
 # ---------------------------------------------------------------------------
-# Format reference, embedded into tool descriptions. Source of truth:
+# Format reference, served by help('feature/<Type>') one row at a time
+# (add_feature's description carries FEATURE_INDEX). Source of truth:
 # src/core/io/SerializeFeatures.cpp (FeatureFromJson / EntityFromJson) and
 # RemoteModeling.cpp (ConstraintKindTable). The describe RPC serves the
 # authoritative type lists; mcp_formats_gate cross-checks this text against it, so
@@ -645,6 +646,46 @@ FEATURE_FORMATS = (FEATURE_HEAD + "\n\n"
                    + "\n".join(text for _, text in FEATURE_ROWS)
                    + "\n\n" + FEATURE_TAIL)
 
+# help('features'), and the index add_feature's description carries in
+# place of the formats themselves: every type, a few words each. The gate
+# holds it to describe's feature types.
+FEATURES_TOPIC = "features"
+FEATURE_INDEX = """Feature types, by family:
+- Sketch and solids: Sketch (2D entities and constraints on a plane, a
+  face or a datum), Extrude, Revolve, Sweep, Loft, Pipe, Rib, Boolean;
+  Box / Cylinder / Sphere (a primitive placed on a face or a plane).
+- Reference: DatumPlane, DatumAxis, Frame (a named frame mates anchor
+  to), Curve3D (a 3D path), HolePattern (a joint's hole layout).
+- On a body: Fillet / Chamfer (edges), Draft, Shell, Hole (at a sketch's
+  points), Thread, Pattern (mirror, linear, circular copies), Split,
+  Refine.
+- Direct edits of faces (an imported body too): DeleteFace, OffsetFace,
+  MoveFace, ReplaceFace.
+- Sheet metal: BaseFlange, EdgeFlange, Hem, Jog, Fold, CornerRelief,
+  NormalCut, Unfold, Refold, FlatPattern.
+- Mechanisms and frames: Worm, WormWheel, CamProfile, SnapHook, Cope (a
+  frame member cut to what it meets), Cradle (a holder shaped to a scan).
+- Standard parts from their tables: Fastener, Bearing, RodEnd /
+  SphericalBearing / SphericalInnerRing, RetainingRing,
+  RetainingRingGroove.
+- From elsewhere: Import (STEP, IGES, STL, OBJ, PLY, glTF, BREP), Derived
+  (another part's bodies or sketches), Template (a saved composite).
+The format of a type: help('feature/<Type>'), several in one call:
+help('feature/Sketch,Extrude,Fillet')."""
+
+
+def feature_row(type_name):
+    """The FEATURE_ROWS text holding `type_name`, or None."""
+    for types, text in FEATURE_ROWS:
+        if type_name in types:
+            return text
+    return None
+
+
+def feature_types():
+    """Every type FEATURE_ROWS documents, in its order."""
+    return [t for types, _ in FEATURE_ROWS for t in types]
+
 # Datum references usable anywhere a constraint ref names an entity.
 DATUM_ORIGIN = 0xFFFFFF00  # sketch origin point (0,0)
 DATUM_AXIS_X = 0xFFFFFF01  # sketch X axis (the +U direction)
@@ -714,10 +755,11 @@ The loop that works — follow it every time:
    part. They are always placed `on` something (a face, a plane, a Frame) —
    never at a world position.
 3. Extrude/Revolve referencing the sketch by the id add_feature returned.
-   Never guess ids — read them from tool results or get_state. Unsure of a
-   feature's JSON dialect? describe lists feature_types[].params (field
-   names, axis conventions); unknown fields ERROR instead of vanishing, so
-   trust the error text — it names the accepted vocabulary.
+   Never guess ids — read them from tool results or get_state. Read a
+   type's format before its first use: help('feature/<Type>'), several in
+   one call (help('feature/Sketch,Extrude,Fillet')); help('features')
+   lists the types. Unknown fields ERROR instead of vanishing, so trust
+   the error text — it names the accepted vocabulary.
 4. VERIFY after every mutating step — the order is EXECUTE, MEASURE, then
    RENDER. Measure first: every call that rebuilds the part answers `regen`
    and a `digest` (per-body volume_mm3/bbox/solid-count plus a delta:
@@ -753,7 +795,8 @@ The loop that works — follow it every time:
    list of parts. The full pre-delivery list: help('review-checklist') (one
    RPC per box, plus a symptom->cause->fix table for the classic traps).
 5. For 3D fillets/chamfers: list_elements to get stable edge names, then
-   add_feature with type Fillet/Chamfer referencing them. To FIND geometry
+   add_feature with type Fillet/Chamfer referencing them
+   (help('feature/Fillet') has the format). To FIND geometry
    (or assert it): query_geometry takes declarative predicates —
    geometry_type/normal/axis/radius±tol/area/near_point — and an
    expected_count that turns the query into a one-call assertion
@@ -1121,7 +1164,8 @@ class _Server(MCPServer):
                 if isinstance(cause, (RuntimeError, ValueError, OSError)):
                     raise ToolError(
                         f"Error executing tool {name}: {cause}"
-                        + _after(cause)) from cause
+                        + _after(cause)
+                        + _format_pointer(name, arguments)) from cause
                 raise
 
 
@@ -1133,25 +1177,18 @@ INSTRUCTIONS = ("Tools for driving a running Loböle CAD instance. Before "
     "product help('design-guide'). The listed tools are the "
     "conversational surface; EVERY other RPC (assemblies, drawings, studies, "
     "configurations, sketch constraints, imports and exports, raw GUI "
-    "actions) is reached "
-    "with rpc('<method>', {...}) and documented by help('<method>'). For building "
-    "a part with loops or computed arguments, execute_script (a python "
-    "snippet with the client pre-bound as `d`) beats a tool call per step. "
-    "For many edits at once, rpc('batch', {'calls': [...]}) runs them as ONE "
-    "transaction — one regeneration, one undo step, and a rollback if any "
-    "call fails; {'$ref': n} inside a call's params is the n-th call's id, "
-    "so a sketch and the extrude that names it go in one batch. A file is "
-    "imported with rpc('import_step', {'path': ...}) whatever its 3D format "
-    "(STEP, IGES, STL, OBJ, PLY, glTF, BREP; an STL's holes and flats "
-    "recognised as "
-    "true faces), and a DXF or SVG into a sketch with rpc('import_sketch'). "
-    "A REAL object comes in as a reference mesh at true size from phone "
-    "photos of it on a printed sheet: help('docs/interchange/photos.md') "
-    "has the script to run with execute_script and what the mesh can be "
-    "trusted for. "
-    "Every documentation page a text here cites is served by help() with "
-    "its path, #section and all, and help('examples') lists complete builds "
-    "with their stated results.")
+    "actions) is reached with rpc('<method>', {...}) and documented by "
+    "help('<method>'). For a part built with loops or computed arguments, "
+    "execute_script (python with the client pre-bound as `d`) beats a tool "
+    "call per step. For many edits at once, rpc('batch', {'calls': [...]}) "
+    "runs them as ONE transaction — one regeneration, one undo step, and a "
+    "rollback if any call fails; {'$ref': n} inside a call's params is the "
+    "n-th call's id. Every 3D file (STEP, IGES, STL, OBJ, PLY, glTF, BREP) "
+    "comes in with rpc('import_step', {'path': ...}), a DXF or SVG into a "
+    "sketch with rpc('import_sketch'); a REAL object as a mesh at true size "
+    "from phone photos: help('docs/interchange/photos.md'). help() serves "
+    "every documentation page a text here cites, #section and all, and "
+    "help('examples') lists complete builds with their stated results.")
 
 def _after(cause):
     """What a failed call's text says last: whether sending it again is
@@ -1163,7 +1200,42 @@ def _after(cause):
     return ""
 
 
+def _format_pointer(name, arguments):
+    """What a refused add_feature or modify_feature says last: where the
+    format of the type it sent is (docs/scripting/mcp.md#format-documentation)."""
+    if name not in ("add_feature", "modify_feature"):
+        return ""
+    feature = (arguments or {}).get("feature")
+    sent = feature.get("type") if isinstance(feature, dict) else None
+    if isinstance(sent, str) and feature_row(sent) is not None:
+        return f" help('feature/{sent}') has its format."
+    return (f" help('{FEATURES_TOPIC}') lists the feature types; "
+            "help('feature/<Type>') has a type's format.")
+
+
 mcp = _Server("lobole", instructions=INSTRUCTIONS)
+
+# A tool's description says what it is for, what comes back and the one
+# trap; the rest of its prose is _TOOL_HELP[name], which help('<tool>')
+# returns after the description (docs/scripting/mcp.md#the-tool-surface).
+_TOOL_DESC: dict[str, str] = {}
+_TOOL_HELP: dict[str, str] = {}
+
+
+def _tool(description, more=""):
+    """@mcp.tool, keeping the description and its longer prose for help()."""
+    def register(f):
+        _TOOL_DESC[f.__name__] = description
+        if more:
+            _TOOL_HELP[f.__name__] = more
+        return mcp.tool(description=description)(f)
+    return register
+
+
+def tool_prose(name):
+    """Everything this server says about one of its tools."""
+    return (_TOOL_DESC.get(name, "") + ("\n\n" + _TOOL_HELP[name]
+                                        if name in _TOOL_HELP else ""))
 
 _client = None
 # An EXPLICIT port (flag or env) is an instruction, not a guess: it pins the
@@ -1405,6 +1477,7 @@ def _connect():
         _attached = _client.call("ping")
     except Exception:
         _attached = {"port": port}  # older build: no enriched ping
+    _feature_cache.clear()  # another instance may be another build
 
 
 def attached_to():
@@ -1512,31 +1585,83 @@ _EXPOSED = {
     "instances", "execute_script",
 }
 
-@mcp.tool(description="API introspection — call this FIRST to learn the "
-          "surface. Top-level keys: methods (name + one-line doc + the "
-          "`params` keys it accepts + requires_part_doc), feature_types and "
-          "sketch_entity_types (each with a `params` string naming every "
-          "field AND its unit), constraint_kinds, constraint_value_units "
-          "(what the number beside each dimensional kind means), "
-          "mate_types, relation_kinds, "
-          "extrude_modes, extrude_end_modes, axis_kinds, material_slugs, "
-          "drawing_dim_kinds, inspection_contract, "
-          "document_format_version. Pass `method` to get just that one "
-          "instead of every method — the params list is what to read before "
-          "guessing a key name, since an unrecognised key is REFUSED, not "
-          "ignored. A method with params_free_form: true reads its params "
-          "object opaquely, so the prose is the only guide there. The "
-          "authoritative companion to the format prose in this server's "
-          "tool descriptions.")
+def _first_sentence(doc, cap=120):
+    """A method's doc to its first sentence, and never past `cap`."""
+    import re
+    m = re.search(r"[.!?](?=\s|$)", doc)
+    out = doc[:m.end()] if m else doc
+    if len(out) > cap:
+        out = out[:cap].rsplit(" ", 1)[0] + " …"
+    return out
+
+
+def describe_index(desc):
+    """describe() as the tool answers it: each method's name, first
+    sentence and parameter keys, and every type and enum table as the app
+    gives it but the feature types' contracts. The full answer is most of
+    a megabyte, nearly all of it the methods' prose, `returns` and
+    schemas, which describe(method) still has
+    (docs/scripting/mcp.md#the-tool-surface)."""
+    out = dict(desc)
+    methods = []
+    for row in desc.get("methods", []):
+        short = {"name": row["name"],
+                 "doc": _first_sentence(row.get("doc", ""))}
+        if row.get("params_free_form"):
+            short["params_free_form"] = True
+        elif row.get("params"):
+            short["params"] = row["params"]
+        if row.get("requires_part_doc"):
+            short["requires_part_doc"] = True
+        methods.append(short)
+    out["methods"] = methods
+    # A feature type's fields in words; its typed contract is in
+    # help('feature/<Type>') beside its format.
+    out["feature_types"] = [{"type": ft["type"], "params": ft.get("params", "")}
+                            for ft in desc.get("feature_types", [])]
+    out["index"] = ("each method's doc cut to its first sentence; "
+                    "describe(method) is the whole row with its request and "
+                    "result schemas, help('<method>') its prose, "
+                    "help('feature/<Type>') a feature type's format and "
+                    "contract")
+    return out
+
+
+@_tool("The app's own tables: every method (name, one-line doc, the "
+       "`params` keys it accepts), feature_types and "
+       "sketch_entity_types (each field and its unit), and the enums "
+       "(constraint_kinds, mate_types, material_slugs, ...). With no "
+       "argument it is the index; describe(method) is that method's whole "
+       "row, request and result schemas included -- read it before "
+       "guessing a key, since an unrecognised key is REFUSED, not ignored.",
+       more="Top-level keys: methods (name + doc + the `params` keys it "
+       "accepts + requires_part_doc), feature_types and "
+       "sketch_entity_types (each with a `params` string naming every "
+       "field AND its unit, and its typed `contract`), constraint_kinds, "
+       "constraint_value_units (what the number beside each dimensional "
+       "kind means), mate_types, relation_kinds, extrude_modes, "
+       "extrude_end_modes, axis_kinds, material_slugs, drawing_dim_kinds, "
+       "inspection_contract, document_format_version. The index form "
+       "(no `method`) cuts each method's doc to its first sentence and "
+       "leaves out `returns`, request_schema and result_schema, which "
+       "together are most of a megabyte (describe(method) has them), and "
+       "the feature types' `contract` (help('feature/<Type>') has it). A "
+       "method with params_free_form: true reads its params object "
+       "opaquely, so the prose (help('<method>')) is the only guide "
+       "there. A feature type's format in prose is "
+       "help('feature/<Type>').")
 def describe(method: str = "") -> dict:
-    out = _call("describe", **({"method": method} if method else {}))
+    if method:
+        out = _call("describe", method=method)
+    else:
+        out = describe_index(_call("describe"))
     # Which instance answered. Everything below describes an app; this says
     # WHICH app, so a session cannot quietly be about the wrong window.
     out["attached"] = attached_to()
     return out
 
 
-@mcp.tool(description="Full document state: features (with ids and per-type "
+@_tool("Full document state: features (with ids and per-type "
           "fields, plus 'error' if regeneration failed and 'warning' for a "
           "valid-but-likely-unintended no-op such as a cut that removed no "
           "material), bodies (name, volume_mm3, bbox_min/bbox_max, material, and "
@@ -1547,7 +1672,7 @@ def get_state(part: str | int | None = None) -> dict:
     return _call("get_state", **_given(part=part))
 
 
-@mcp.tool(description="List variables: name, expression, evaluated value, "
+@_tool("List variables: name, expression, evaluated value, "
           "scope ('project' = shared by every part, or 'part' = the active "
           "document's local scope, which shadows a same-named project var), "
           "comment, and error if the expression fails to evaluate. Project "
@@ -1556,17 +1681,17 @@ def list_variables() -> dict:
     return _call("list_variables")
 
 
-@mcp.tool(description="Toggle the viewport SECTION VIEW — a clipping plane "
-          "that cuts the model open so you can see inside (screenshot to "
-          "view it). enabled=False clears it. Plane by base_plane "
-          "('xy'|'xz'|'yz' — anything else is refused) + offset in mm. Works "
-          "on part AND assembly tabs, with filled cut caps on both. For an "
-          "off-axis plane use rpc('add_section', {plane_id | tilt_u, "
-          "tilt_v}). The default keeps the half BELOW the plane (z <= "
-          "offset for xy, y <= for xz, x <= for yz); reverse=True keeps "
-          "the half above, and the answer's `keeps` says which. View the "
-          "cut from the removed side. (This is the visual cut; use "
-          "`section` for the cross-section AREA.)")
+@_tool("Toggle the viewport SECTION VIEW: a clipping plane that cuts "
+       "the model open to see inside (screenshot to view it); "
+       "enabled=False clears it. Plane by base_plane ('xy'|'xz'|'yz') + "
+       "offset in mm. The default keeps the half BELOW the plane; "
+       "reverse=True keeps the half above, and the answer's `keeps` says "
+       "which. (The cross-section AREA is rpc('section').)",
+       more="Works on part AND assembly tabs, with filled cut caps on "
+       "both. Any other base_plane is refused. For an off-axis plane use "
+       "rpc('add_section', {plane_id | tilt_u, tilt_v}). Below means z "
+       "<= offset for xy, y <= for xz, x <= for yz. View the cut from "
+       "the removed side.")
 def set_section(enabled: bool = True, base_plane: str | None = None,
                 offset: float | None = None, reverse: bool | None = None,
                 add: bool | None = None) -> dict:
@@ -1611,31 +1736,33 @@ _reference("interference", "Interference (clash) check: returns {clash: bool, "
           "mating — clash checks matter most in assemblies.")
 
 
-@mcp.tool(description="Mass properties per body (and a document total): "
-          "volume_mm3, surface_area_mm2, center_of_mass_mm, inertia matrix (about the "
-          "CoM), density and mass_g (grams, assuming model units are mm; "
-          "null when the body has no material assigned). The geometry "
-          "oracle — verify against the brief with this, not just volume. "
-          "Optional body index restricts to one body. On an ASSEMBLY tab "
-          "(no body arg) it aggregates every visible, non-suppressed "
-          "occurrence in WORLD space: `occurrences` lists per-part rows "
-          "(volume_mm3, world center_of_mass_mm, mass_g, mass_from: printed | "
-          "solid) and `total` is the combined solid mass/volume/world CoM; "
-          "when an occurrence's part is printed, `total.printed` weighs the "
-          "assembly as built (printed parts printed, inertia_g_mm2). A "
-          "part's body row carries volume_uncertainty_mm3 and "
-          "area_uncertainty_mm2 where they are not zero; `warnings` names a "
-          "body whose figure may be off by more than 1e-9 of it. Each "
-          "body and the total also carry `obox_mm` {size (largest first), "
-          "axes, center, axes_from}: a box along the body's OWN principal "
-          "axes, so a part or a scan lying at an angle reads its own "
-          "length.")
+@_tool("Mass properties per body and a document total: volume_mm3, "
+       "surface_area_mm2, center_of_mass_mm, inertia (about the CoM), "
+       "density and mass_g (null without a material), and `obox_mm`, a "
+       "box along the body's own principal axes. The geometry oracle -- "
+       "verify against the brief with this, not just volume. On an "
+       "ASSEMBLY tab it aggregates the occurrences in world space "
+       "(help('mass_properties')).",
+       more="mass_g is grams, assuming model units are mm. Optional body "
+       "index restricts to one body. On an ASSEMBLY tab (no body arg) it "
+       "aggregates every visible, non-suppressed occurrence in WORLD "
+       "space: `occurrences` lists per-part rows (volume_mm3, world "
+       "center_of_mass_mm, mass_g, mass_from: printed | solid) and "
+       "`total` is the combined solid mass/volume/world CoM; when an "
+       "occurrence's part is printed, `total.printed` weighs the "
+       "assembly as built (printed parts printed, inertia_g_mm2). A "
+       "part's body row carries volume_uncertainty_mm3 and "
+       "area_uncertainty_mm2 where they are not zero; `warnings` names a "
+       "body whose figure may be off by more than 1e-9 of it. Each body "
+       "and the total carry `obox_mm` {size (largest first), axes, "
+       "center, axes_from}: a part or a scan lying at an angle reads its "
+       "own length.")
 def mass_properties(body: int | None = None,
                     part: str | int | None = None) -> dict:
     return _call("mass_properties", **_given(body=body, part=part))
 
 
-@mcp.tool(description="Did the model build? Returns {ok, valid, body_count, "
+@_tool("Did the model build? Returns {ok, valid, body_count, "
           "feature_errors, bodies:[{body, name, valid, bad_faces, bad_edges, "
           "bad_wires, reasons}]}. `ok` is the probe you want: every existing "
           "body is a valid B-Rep AND no feature errored. `valid` is only the "
@@ -1696,18 +1823,19 @@ _reference("fit_primitive", "Fit a plane, cylinder, cone or sphere to a "
           "(add_mate frame: <datum>) or measure it ({datum: id}).")
 
 
-@mcp.tool(description="Measure geometry over stable element names (from "
-          "list_elements). With `a` only: that element's own measure — a "
-          "face's area or an edge's length. With `a` and `b`: the minimum "
-          "distance between the two elements (faces or edges). Each ref is "
-          "{feature_id, element}. Optional `part` (slot name or stable id) "
-          "measures against that part WITHOUT switching the active tab — "
-          "works from an assembly tab too. A ref may also be {datum: <DatumPlane "
-          "or DatumAxis id|name>} (a scan's fitted datums), against another "
-          "datum (angle_deg, distance) or a bare {point_mm}. With mode "
-          "'mesh', `within_mm` asks only whether two whole shapes may come "
-          "within it (`within`, no distance), much sooner. Verify "
-          "dimensions with this instead of trusting your inputs.")
+@_tool("Measure geometry over stable element names (from "
+       "list_elements), each ref {feature_id, element}: `a` alone is "
+       "that face's area or edge's length; `a` and `b` the minimum "
+       "distance between them. Verify dimensions with this instead of "
+       "trusting your inputs. help('measure') has datums, points, mesh "
+       "mode and `part`.",
+       more="Optional `part` (slot name or stable id) measures against "
+       "that part WITHOUT switching the active tab -- works from an "
+       "assembly tab too. A ref may also be {datum: <DatumPlane or "
+       "DatumAxis id|name>} (a scan's fitted datums), against another "
+       "datum (angle_deg, distance) or a bare {point_mm}. With mode "
+       "'mesh', `within_mm` asks only whether two whole shapes may come "
+       "within it (`within`, no distance), much sooner.")
 def measure(a: dict, b: dict | None = None, kind: str | None = None,
             distance_kind: str | None = None, mode: str | None = None,
             within_mm: float | None = None,
@@ -1717,36 +1845,36 @@ def measure(a: dict, b: dict | None = None, kind: str | None = None,
         within_mm=within_mm, part=part))
 
 
-@mcp.tool(description="Stable element names (topological naming) for each "
-          "body's faces and edges, plus the body's created_by feature id. "
-          "Every face and edge says what MADE it: `made_by` (a feature id) "
-          "and `role` -- start_cap | end_cap (a cut's floor) | side (swept "
-          "from sketch `entity`) | generated (a fillet's or chamfer's face) "
-          "| bore | bottom | counterbore | counterbore_floor | countersink "
-          "| point | roof (a Hole's) | outside | inner_side | outer_side | "
-          "shield (a "
-          "bearing's) | positional (a feature that names by index) | "
-          "boundary | pole | seam; `instance` for a pattern copy, `derived` "
-          "for one that came in through a Derived feature. ASK for faces "
-          "by what made them rather than by geometry: made_by (feature id "
-          "or name; a pattern means its copies), role (also floor = "
-          "end_cap, walls = side), entity, and via (a Derived feature: "
-          "made_by then names a feature of its SOURCE part) -- 'the "
-          "pocket's floor' is made_by='Pocket', role='floor'. A filter that "
-          "matches nothing answers `why`. Every face also carries kind, "
-          "`area_mm2`, `centroid` and outward `normal`; every edge kind, "
-          "`length_mm`, "
-          "`midpoint`, radius when circular, and the names of the `faces` "
-          "it joins -- the edges where a top meets its walls are the ones "
-          "joining one of each. This is how Fillet/Chamfer "
-          "edge refs are built: edges: [{feature_id: <created_by>, element: "
-          "<edge name>}]. Names survive upstream edits; re-query after "
-          "changing the feature history. Optional body index restricts to "
-          "one body; optional `part` (slot name or stable id) reads another "
-          "part WITHOUT switching the active tab — works from an assembly "
-          "tab too — and with it `configuration` (name or id) lists the part "
-          "as it is in that configuration: what a placement or a job part "
-          "in it is made of.")
+@_tool("Stable element names (topological naming) for each "
+       "body's faces and edges, plus the body's created_by feature id: "
+       "how Fillet/Chamfer edge refs are built, edges: [{feature_id: "
+       "<created_by>, element: <edge name>}]. ASK for faces by what made "
+       "them -- made_by (feature id or name), role (floor, walls, bore, "
+       "...), entity, via -- rather than reading every face; a filter "
+       "that matches nothing answers `why`. Names survive upstream edits; "
+       "re-query after changing the history. help('list_elements') has "
+       "every role and key.",
+       more="Every face and edge says what MADE it: `made_by` (a feature "
+       "id) and `role` -- start_cap | end_cap (a cut's floor) | side "
+       "(swept from sketch `entity`) | generated (a fillet's or chamfer's "
+       "face) | bore | bottom | counterbore | counterbore_floor | "
+       "countersink | point | roof (a Hole's) | outside | inner_side | "
+       "outer_side | shield (a bearing's) | positional (a feature that "
+       "names by index) | boundary | pole | seam; `instance` for a "
+       "pattern copy, `derived` for one that came in through a Derived "
+       "feature. Filters: made_by (a pattern means its copies), role "
+       "(also floor = end_cap, walls = side), entity, and via (a Derived "
+       "feature: made_by then names a feature of its SOURCE part) -- 'the "
+       "pocket's floor' is made_by='Pocket', role='floor'. Every face "
+       "also carries kind, `area_mm2`, `centroid` and outward `normal`; "
+       "every edge kind, `length_mm`, `midpoint`, radius when circular, "
+       "and the names of the `faces` it joins -- the edges where a top "
+       "meets its walls are the ones joining one of each. Optional body "
+       "index restricts to one body; optional `part` (slot name or "
+       "stable id) reads another part WITHOUT switching the active tab "
+       "-- works from an assembly tab too -- and with it `configuration` "
+       "(name or id) lists the part as it is in that configuration: what "
+       "a placement or a job part in it is made of.")
 def list_elements(body: int | None = None, part: str | int | None = None,
                   configuration: str | int | None = None,
                   made_by: str | int | None = None, role: str | None = None,
@@ -1762,7 +1890,7 @@ def list_elements(body: int | None = None, part: str | int | None = None,
 # Model
 # ---------------------------------------------------------------------------
 
-@mcp.tool(description="Append a feature to the history and regenerate. "
+@_tool("Append a feature to the history and regenerate. "
           "Returns {index, id, entity_ids?, regen} — reference the feature by "
           "this id (e.g. Extrude.sketch_id), and sketch entities by "
           "entity_ids (in the order you sent them; each rect expands to 4 "
@@ -1775,16 +1903,16 @@ def list_elements(body: int | None = None, part: str | int | None = None,
           "refused with the size that does (diagnostic does_not_fit, "
           "fits.fits_mm); fit=\"reduce\" builds that size instead, stores "
           "it, and answers reduced {param, asked_mm, built_mm, basis}.\n\n"
-          + FEATURE_FORMATS)
+          + FEATURE_INDEX)
 def add_feature(feature: dict, fit: str | None = None,
                 expect_revision: dict | None = None) -> dict:
     return _call("add_feature", feature=feature,
                  **_given(fit=fit, expect_revision=expect_revision))
 
 
-@mcp.tool(description="Replace the feature at a history index with new "
-          "feature JSON (same formats as add_feature; keep the same type and "
-          "id). Regenerates. Get indices from get_state. fit=\"reduce\" as "
+@_tool("Replace the feature at a history index with new "
+          "feature JSON (same formats as add_feature: help('feature/<Type>'); "
+          "keep the same type and id). Regenerates. Get indices from get_state. fit=\"reduce\" as "
           "add_feature's.")
 def modify_feature(feature: dict, feature_id: int | None = None,
                    index: int | None = None, fit: str | None = None,
@@ -1794,7 +1922,7 @@ def modify_feature(feature: dict, feature_id: int | None = None,
         expect_revision=expect_revision))
 
 
-@mcp.tool(description="Delete the feature at a history index. Later features "
+@_tool("Delete the feature at a history index. Later features "
           "referencing it will fail to regenerate — check get_state after.")
 def delete_feature(feature_id: int | None = None, index: int | None = None,
                    expect_revision: dict | None = None) -> dict:
@@ -1918,16 +2046,16 @@ _reference("delete_reference_image", "Remove a sketch reference image by image_i
 # Variables
 # ---------------------------------------------------------------------------
 
-@mcp.tool(description="Create or redefine a variable. expression is a string "
-          "over numbers and other variables ('40', 'width / 2'). scope defaults "
-          "to 'project' — a PROJECT-WIDE variable shared by every part, so one "
-          "'bore' drives axle + wheel + fork together; pass scope='part' to "
-          "write the active document's local scope instead (it shadows a "
-          "same-named project var). Redefining regenerates every "
-          "expression-driven feature in every part; one undo step. Returns the "
-          "evaluated value + scope (and error if it fails), and the active "
-          "part's regen and digest. Name every driving "
-          "dimension of the design — parameters first.")
+@_tool("Create or redefine a variable. expression is a string over "
+       "numbers and other variables ('40', 'width / 2'). scope defaults "
+       "to 'project' -- shared by every part, so one 'bore' drives axle, "
+       "wheel and fork; scope='part' writes the active document's local "
+       "scope (it shadows a same-named project var). One undo step; "
+       "returns the evaluated value and scope (and error), and the "
+       "active part's regen and digest.",
+       more="Redefining regenerates every expression-driven feature in "
+       "every part. Name every driving dimension of the design -- "
+       "parameters first.")
 def set_variable(name: str, expression: str, comment: str = "",
                  scope: str = "project") -> dict:
     params = {"name": name, "expression": expression, "scope": scope}
@@ -2010,7 +2138,7 @@ _reference("set_rollback", "Move the rollback bar: regeneration executes only "
           "get_state.rollback shows the position.")
 
 
-@mcp.tool(description="Undo the last document edit. Prefer this over "
+@_tool("Undo the last document edit. Prefer this over "
           "compensating edits when a step went wrong. On a part tab the "
           "answer carries the bodies' digest, feature_count and revision, "
           "so what it gave back needs no get_state.")
@@ -2021,13 +2149,13 @@ def undo() -> dict:
 _reference("redo", "Redo the last undone edit.")
 
 
-@mcp.tool(description="Replace the document with an empty one. Not undoable "
+@_tool("Replace the document with an empty one. Not undoable "
           "— save first if the current model matters.")
 def new_project() -> dict:
     return _call("new_project")
 
 
-@mcp.tool(description="Load a Loböle project (.json) from a path, "
+@_tool("Load a Loböle project (.json) from a path, "
           "replacing the current document. A damaged file is refused, "
           "naming it; `dropped` lists what the load kept going past (a file "
           "the index does not list; a saved result that does not read, "
@@ -2037,17 +2165,17 @@ def open_project(path: str) -> dict:
     return _call("open_project", path=path)
 
 
-@mcp.tool(description="Save the document. A .lob path (the default "
-          "format) is a project DIRECTORY, git-backed: every save commits "
-          "with `message`. A .json path is the single-file interchange "
-          "form. A .dsgn (the extension before the rename) is read, never "
-          "written: saving the project opened from one writes the .lob "
-          "beside it with its history, and the reply's `path` says where. "
-          "A save back over a project whose open_project reported a "
-          "drop that is not derived is refused, naming it; "
-          "overwrite_lossy: true saves anyway and the reply's `warning` "
-          "says what was lost. A save to another path is never refused "
-          "for it.")
+@_tool("Save the document. A .lob path (the default format) is a "
+       "project DIRECTORY, git-backed: every save commits with "
+       "`message`; a .json path is the single-file interchange form. A "
+       "save back over a project whose open_project reported a drop that "
+       "is not derived is refused, naming it (overwrite_lossy: true saves "
+       "anyway).",
+       more="A .dsgn (the extension before the rename) is read, never "
+       "written: saving the project opened from one writes the .lob "
+       "beside it with its history, and the reply's `path` says where. "
+       "With overwrite_lossy the reply's `warning` says what was lost. A "
+       "save to another path is never refused for it.")
 def save_project(path: str, message: str = "save",
                  force: bool | None = None,
                  overwrite_lossy: bool | None = None) -> dict:
@@ -2055,7 +2183,7 @@ def save_project(path: str, message: str = "save",
                  **_given(force=force, overwrite_lossy=overwrite_lossy))
 
 
-@mcp.tool(description="Export to STEP, the exact B-Rep other CAD opens. "
+@_tool("Export to STEP, the exact B-Rep other CAD opens. "
           "The active part (or `part`, from any tab), or the active "
           "assembly at its solved placements. The file keeps names, "
           "colours and structure: each (part, configuration, material) is "
@@ -2068,7 +2196,7 @@ def export_step(path: str, body: int | None = None,
     return _call("export_step", path=path, **_given(body=body, part=part))
 
 
-@mcp.tool(description="Export to binary STL (re-meshed at "
+@_tool("Export to binary STL (re-meshed at "
           "`stl_deflection_mm`, the chord deviation, smaller = finer). Whole document fuses to one solid, or one body "
           "by index. STL is how a part gets 3D-printed. The reply reports "
           "the source shape's watertightness ({watertight, shells, "
@@ -2369,7 +2497,7 @@ _reference("history_restore", "Put the WHOLE project back to a version (hash, ta
 # View & verify
 # ---------------------------------------------------------------------------
 
-@mcp.tool(description="Capture the viewport as a PNG and return the image — "
+@_tool("Capture the viewport as a PNG and return the image — "
           "look at it. Optional view (front|back|left|right|top|bottom|iso) "
           "orients + fits first; iso for shape checks, axis views for "
           "dimensional ones. Optional path also keeps the file on disk. A "
@@ -2382,7 +2510,7 @@ def screenshot(view: str = "", path: str = "",
     return Image(path=out)
 
 
-@mcp.tool(description="Snap the camera to a standard view "
+@_tool("Snap the camera to a standard view "
           "(front|back|left|right|top|bottom|iso); fit=true (default) frames "
           "the whole model. Instant — safe to screenshot right after.")
 def view(name: str, fit: bool = True) -> dict:
@@ -2409,7 +2537,7 @@ _reference("set_settings", "Change user preferences, e.g. "
           "is immediate.")
 
 
-@mcp.tool(description="Viewport render-quality options; all fields optional, "
+@_tool("Viewport render-quality options; all fields optional, "
           "returns the resulting state (call with no arguments to just "
           "read). shadows: key-light shadow map on/off. ssao: 'off'|'half'|"
           "'full' — ambient occlusion off, half-res (default) or full-res. "
@@ -2429,7 +2557,7 @@ _reference("select_face", "Select a B-Rep face. Preferred: by STABLE element nam
           "center. Follow with orient_to_face to look straight at it.")
 
 
-@mcp.tool(description="Direct camera control (view/fit only snap to standard "
+@_tool("Direct camera control (view/fit only snap to standard "
           "views): optional target [x,y,z], direction [x,y,z] (unit offset "
           "from target toward the camera), up [x,y,z], and distance (mm, "
           "zoom). Each field optional, applied in that order. `up` sets "
@@ -2452,22 +2580,24 @@ _reference("orient_to_face", "Orient the camera to look squarely at the selected
           "face (select_face first).")
 
 
-@mcp.tool(description="A rendered still of the model, returned as an image. "
-          "Works on part AND assembly tabs. Frame with view/fit_view first. "
-          "mode='quick' (the default) is the model as the VIEWPORT draws it "
-          "— materials, lights, shadows, ambient occlusion, outlines, without "
-          "sketches, gizmos or selection — in about a second, supersampled "
-          "`supersample` (1-4) times; outlines=False drops the edge lines and "
-          "line_weight (0.25-4 px of the output image) thickens them (quick "
-          "only). mode='path' is the offline path tracer "
-          "(needs a ray-tracing GPU; the app freezes for the duration): "
-          "samples=64 is a fast preview, 512+ presentation quality, ground "
-          "adds a shadow-catcher plane. backdrop (path only): 'studio' (a "
-          "neutral sweep), 'environment' (the studio HDRI) or 'sky' (an "
-          "outdoor sky that also lights the model, its sun the key light; "
-          "sun_azimuth_deg CCW from +X and sun_elevation_deg place the sun, "
-          "defaults derived from the camera and 40). Optional path also "
-          "keeps the PNG.")
+@_tool("A rendered still of the model, returned as an image; part AND "
+       "assembly tabs. Frame with view/fit_view first. mode='quick' (the "
+       "default) is the model as the viewport draws it, in about a "
+       "second; mode='path' is the offline path tracer (needs a "
+       "ray-tracing GPU; the app freezes for the duration). "
+       "help('render_still') has the options.",
+       more="mode='quick': materials, lights, shadows, ambient "
+       "occlusion, outlines, without sketches, gizmos or selection, "
+       "supersampled `supersample` (1-4) times; outlines=False drops the "
+       "edge lines and line_weight (0.25-4 px of the output image) "
+       "thickens them (quick only). mode='path': samples=64 is a fast "
+       "preview, 512+ presentation quality, ground adds a "
+       "shadow-catcher plane. backdrop (path only): 'studio' (a neutral "
+       "sweep), 'environment' (the studio HDRI) or 'sky' (an outdoor sky "
+       "that also lights the model, its sun the key light; "
+       "sun_azimuth_deg CCW from +X and sun_elevation_deg place the sun, "
+       "defaults derived from the camera and 40). Optional path also "
+       "keeps the PNG.")
 def render_still(width: int = 1920, height: int = 1080, mode: str = "quick",
                  supersample: int = 2, samples: int = 512, seed: int = 1,
                  ground: bool = True, outlines: bool = True,
@@ -2932,17 +3062,16 @@ _reference("ui_action", _UI_ACTION_DOC)
 # Meta: reach everything, and read the manual for it
 # ---------------------------------------------------------------------------
 
-@mcp.tool(description="Call any Loböle RPC by name — the whole API, not "
-          "just the tools listed here. Assemblies, drawings, studies, "
-          "configurations, sketch constraints, patterns, checkpoints, "
-          "exports and the GUI-driving actions are all reached this way: "
-          "rpc('add_mate', {...}). Use describe() for the method list and "
-          "help('add_mate') for its arguments and gotchas. Importing a "
-          "file: rpc('import_step', {path}) reads EVERY 3D format (STEP, "
-          "IGES, STL, OBJ, PLY, glTF, BREP), rpc('import_sketch', {path}) a "
-          "DXF or SVG "
-          "into a sketch. Prefer this over "
-          "guessing; a wrong method name returns the list of close matches.")
+@_tool("Call any Loböle RPC by name -- the whole API, not just the "
+       "tools listed here: assemblies, drawings, studies, "
+       "configurations, sketch constraints, patterns, checkpoints, "
+       "imports, exports and the GUI-driving actions, "
+       "rpc('add_mate', {...}). help('add_mate') gives its arguments and "
+       "gotchas; a wrong method name answers the close matches.",
+       more="Importing a file: rpc('import_step', {path}) reads EVERY 3D "
+       "format (STEP, IGES, STL, OBJ, PLY, glTF, BREP), "
+       "rpc('import_sketch', {path}) a DXF or SVG into a sketch. "
+       "describe() lists the methods. Prefer this over guessing.")
 def rpc(method: str, params: dict | None = None) -> dict:
     # Straight to the app: its row is the contract, its defaults the only
     # ones. Python wrappers in front of it kept a hand-copied subset of each
@@ -2967,22 +3096,21 @@ def rpc(method: str, params: dict | None = None) -> dict:
     return _call(method, **(params or {}))
 
 
-@mcp.tool(description="Run a python script against the attached instance — "
-          "the loop-and-computed-args path: ONE round trip for work that "
-          "would be dozens of tool calls (feature patterns with computed "
-          "positions, build-measure-adjust loops, batch queries). The "
-          "script runs in a subprocess with `d` PRE-BOUND to a connected "
-          "lobole.client.Client: call d.request(method, params) "
-          "/ d.call(method, **params) directly — no imports, no port "
-          "(LOBOLE_PORT is set; the lobole package is importable "
-          "for anything fancier). print() what matters: stdout/stderr come "
-          "back (capped at 20000 chars each). Relative file paths land in "
-          "the returned cwd, a scratch directory. Same trust domain as the "
-          "rpc tool — it drives the same instance with the same powers. "
-          "`expect` {volume_mm3?, mass_g?, body_count?, bbox_mm?, "
-          "tolerance_pct, part?} is what the script should have built: "
-          "after a script that exits 0 it is judged by check_expect, and a "
-          "miss is an error naming each number, with the script's output.")
+@_tool("Run a python script against the attached instance, with `d` "
+       "PRE-BOUND to a connected lobole.client.Client "
+       "(d.request(method, params), d.call(method, **params)): ONE round "
+       "trip for work that would be dozens of tool calls -- loops, "
+       "computed positions, build-measure-adjust. print() what matters; "
+       "stdout and stderr come back. `expect` {volume_mm3?, mass_g?, "
+       "body_count?, bbox_mm?, tolerance_pct, part?} judges the result "
+       "after an exit 0, and a miss is an error naming each number.",
+       more="No imports and no port are needed (LOBOLE_PORT is set; the "
+       "lobole package is importable for anything fancier). stdout and "
+       "stderr are capped at 20000 chars each. Relative file paths land "
+       "in the returned cwd, a scratch directory. Same trust domain as "
+       "the rpc tool -- it drives the same instance with the same "
+       "powers. `expect` is judged by check_expect, and its miss carries "
+       "the script's output.")
 def execute_script(script: str, timeout: float = 120.0,
                    expect: dict | None = None) -> dict:
     import pathlib
@@ -3040,7 +3168,7 @@ def _connect_if_needed():
         _connect()
 
 
-@mcp.tool(description="Which Loböle instances are running, and which one "
+@_tool("Which Loböle instances are running, and which one "
           "these tools are talking to. Instances announce themselves when "
           "they open a remote port, so no port has to be guessed. Use this "
           "when a call reports several instances (set LOBOLE_PORT to "
@@ -3180,18 +3308,14 @@ def _document(ask):
             + (f"#{anchor}" if anchor else ""), "text": text}
 
 
-@mcp.tool(description="Documentation for one RPC: what it does, its "
-          "arguments, and the traps. Call with no argument for the index of "
-          "everything reachable through rpc(), the documents it serves and "
-          "the worked examples. help('modeling-workflow') returns how to "
-          "model here (read it first); help('review-checklist') or "
-          "help('design-guide') (or the path of any "
-          "document a text cites, #anchor and all) returns that document; "
-          "help('examples') lists complete builds with their stated "
-          "results, and help(example=name) returns one, ready to send. "
-          "This is the prose that used "
-          "to be preloaded as 118 tool descriptions — same words, fetched "
-          "when they matter.")
+@_tool("Documentation: help('add_mate') for one RPC or tool (what it "
+       "does, its arguments, the traps); help('feature/Fillet') for a "
+       "feature type's format (several: 'feature/Sketch,Extrude'), "
+       "help('features') for the list; help('modeling-workflow') for how "
+       "to model here (read it first); help('examples') for complete "
+       "builds, help(example=name) for one ready to send; "
+       "help('review-checklist'), help('design-guide') or any docs/ path "
+       "a text cites, #anchor and all. No argument: the index.")
 def help(method: str = "", example: str = "") -> dict:
     if example:
         if method:
@@ -3204,6 +3328,10 @@ def help(method: str = "", example: str = "") -> dict:
                         "as rpc('batch', {calls, expect}), then its `then`."}
     if method == WORKFLOW_TOPIC:
         return {"document": WORKFLOW_TOPIC, "text": WORKFLOW}
+    if method == FEATURES_TOPIC:
+        return {"index": FEATURE_INDEX, "types": feature_types()}
+    if method.startswith("feature/"):
+        return _feature_help(method[len("feature/"):])
     if method in DOC_TOPICS or method.startswith("docs/"):
         return _document(method)
     if not method:
@@ -3215,6 +3343,8 @@ def help(method: str = "", example: str = "") -> dict:
                     "STEP, IGES, STL, OBJ, PLY, glTF, BREP": "import_step",
                     "DXF, SVG (into a sketch)": "import_sketch"},
                 "workflow": f"help('{WORKFLOW_TOPIC}')",
+                "features": f"help('{FEATURES_TOPIC}') lists the feature "
+                            "types, help('feature/<Type>') has one's format",
                 "documents": {"topics": DOC_TOPICS,
                               "served": served_documents()},
                 "examples": [e["name"] for e in EXAMPLES],
@@ -3223,17 +3353,16 @@ def help(method: str = "", example: str = "") -> dict:
                         "help('docs/simulation/README.md#buckling') for a "
                         "document's section; help('examples') for builds "
                         "that run."}
-    if method in _EXPOSED and method not in _REFERENCE:
-        return {"method": method,
-                "doc": "Exposed directly as the MCP tool of the same "
-                       "name — see its tool description."}
     # The lookup is lobole.client.method_help, which the python client's
     # help() also is: the app's describe row (parameters, their types, what
     # comes back), with this server's longer prose in place of the row's
-    # one-liner where it keeps some.
+    # one-liner where it keeps some. A tool's prose is its description and
+    # the rest of what it says (_TOOL_HELP); a tool of this server's own
+    # (rpc, help, execute_script, instances) has no row, only that prose.
     from lobole.client import method_help
     from lobole.errors import Refused
     reference = {name: {"doc": e["doc"]} for name, e in _REFERENCE.items()}
+    reference.update({name: {"doc": tool_prose(name)} for name in _TOOL_DESC})
     try:
         out = method_help(_call, method, reference)
     except Refused as e:
@@ -3242,6 +3371,54 @@ def help(method: str = "", example: str = "") -> dict:
         out["source"] = ("the app's describe row; reach it with "
                          f"rpc('{method}', {{...}})")
     return out
+
+# The app's feature types, read once per attached instance: their `params`
+# and `contract` go beside the prose row in help('feature/<Type>').
+_feature_cache: dict = {}
+
+
+def _app_feature_types():
+    _connect_if_needed()
+    key = ((_attached or {}).get("port"), (_attached or {}).get("pid"))
+    if key not in _feature_cache:
+        _feature_cache.clear()
+        _feature_cache[key] = {ft["type"]: ft
+                               for ft in _call("describe")["feature_types"]}
+    return _feature_cache[key]
+
+
+def _feature_help(ask):
+    """help('feature/<Type>[,<Type>...]'): each type's format row, its
+    params and contract from the app, and the text every row shares (the
+    `_expr` rule, axis references, expressions) once."""
+    import difflib
+    names = [n.strip() for n in ask.split(",") if n.strip()]
+    if not names:
+        raise ValueError(f"help('feature/<Type>') names a type, e.g. "
+                         f"help('feature/Extrude'); help('{FEATURES_TOPIC}') "
+                         "lists them")
+    known = feature_types()
+    for n in names:
+        if feature_row(n) is None:
+            near = [k for k in known if k.lower() == n.lower()]
+            near += [k for k in difflib.get_close_matches(n, known, n=3)
+                     if k not in near]
+            raise ValueError(
+                f"no feature type {n!r}"
+                + (f"; close: {', '.join(near)}" if near else "")
+                + f". help('{FEATURES_TOPIC}') lists every type.")
+    app = _app_feature_types()
+    shared = FEATURE_HEAD + "\n\n" + FEATURE_TAIL
+    entries = [{"type": n, "format": feature_row(n),
+                "params": app.get(n, {}).get("params"),
+                "contract": app.get(n, {}).get("contract")} for n in names]
+    if len(entries) == 1:
+        one = entries[0]
+        return {"type": one["type"], "format": one["format"],
+                "shared": shared, "params": one["params"],
+                "contract": one["contract"]}
+    return {"types": entries, "shared": shared}
+
 
 @mcp.prompt(name="modeling-workflow",
             description="How to model a part in Loböle with these tools")

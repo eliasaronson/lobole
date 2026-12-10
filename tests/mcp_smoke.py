@@ -31,7 +31,14 @@ except ImportError:
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from smoke_app import launch_app  # noqa: E402
 import agent_prose  # noqa: E402
+import lobole.client  # noqa: E402
+import lobole.mcp  # noqa: E402
 
+
+
+# describe() through the tool: the index form measured 151469 characters
+# (an agent pays for it once; the whole answer was 825238).
+DESCRIBE_LIMIT = 160000
 
 
 def expect(condition, message):
@@ -84,9 +91,18 @@ async def run(port):
             expect(names <= set(index["exposed_as_tools"]),
                    "help() lists every announced tool "
                    f"({sorted(names - set(index['exposed_as_tools']))})")
-            ex = result(await session.call_tool("help",
-                                                {"method": "execute_script"}))
-            expect("tool" in ex["doc"], "help('execute_script') answers")
+            # help('<tool>') is the tool's whole prose: its description
+            # and what moved out of it (_TOOL_HELP), for every tool.
+            for t in tools:
+                prose = result(await session.call_tool("help",
+                                                       {"method": t.name}))
+                expect(prose["doc"].startswith(t.description)
+                       and len(prose["doc"]) >= len(t.description),
+                       f"help('{t.name}') carries its description")
+                if t.name in lobole.mcp._TOOL_HELP:
+                    expect(lobole.mcp._TOOL_HELP[t.name] in prose["doc"],
+                           f"help('{t.name}') carries what moved out of "
+                           "the description")
             expect("add_mate" in index["methods"], "help indexes add_mate")
             doc = result(await session.call_tool("help", {"method":
                                                           "add_mate"}))
@@ -106,12 +122,72 @@ async def run(port):
             async def call(tool, /, **args):
                 return result(await session.call_tool(tool, args))
 
+            # The formats are fetched, not preloaded
+            # (docs/scripting/mcp.md#format-documentation): add_feature's
+            # description is the index, and help('feature/<Type>') answers
+            # the row holding the type exactly.
+            fillet_row = lobole.mcp.feature_row("Fillet")
+            add_desc = next(t.description for t in tools
+                            if t.name == "add_feature")
+            expect(fillet_row not in add_desc
+                   and "help('feature/<Type>')" in add_desc,
+                   "add_feature's description is the index, not the formats")
+            fh = await call("help", method="feature/Fillet")
+            expect(fh["format"] == fillet_row and fh["type"] == "Fillet"
+                   and "radius" in fh["contract"] and fh["params"]
+                   and lobole.mcp.AXIS_REF in fh["shared"],
+                   f"help('feature/Fillet') is its row ({list(fh)})")
+            try:
+                await call("help", method="feature/Filet")
+                raise AssertionError("help('feature/Filet') answered")
+            except RuntimeError as e:
+                expect("Fillet" in str(e), f"a typo names the type ({e})")
+            index = await call("help", method="features")
+            expect(index["index"] == lobole.mcp.FEATURE_INDEX,
+                   "help('features') is the index")
+            # Every type the app accepts, in one call: each answers the
+            # one row holding it, and that row is part of the whole text.
+            app_types = [ft["type"] for ft in
+                         lobole.client.Client(port).call(
+                             "describe")["feature_types"]]
+            many = await call("help", method="feature/" + ",".join(app_types))
+            expect([e["type"] for e in many["types"]] == app_types,
+                   "help('feature/A,B,...') answers each type")
+            for e in many["types"]:
+                expect(e["format"] in lobole.mcp.FEATURE_FORMATS
+                       and f'"{e["type"]}"' in e["format"],
+                       f"{e['type']}'s row is its own and in the whole text")
+            # A refused add_feature points at the format of what it sent.
+            bad = await session.call_tool("add_feature", {"feature": {
+                "type": "Extrude", "name": "x", "sketch_id": 9999,
+                "distnace": 3}})
+            expect(bad.is_error and "help('feature/Extrude')"
+                   in bad.content[0].text,
+                   f"a refusal names the format ({bad.content[0].text})")
+
             # Drift gate: every feature type the app accepts must be
             # documented in FEATURE_FORMATS (the standing rule from
             # docs/scripting/mcp.md#format-documentation, enforced). `describe` is the app-side
             # truth; the module constant is the MCP-side prose.
-            import lobole.mcp
-            desc = await call("describe")
+            # describe() through the tool is the index form: no schemas,
+            # each doc one sentence, and a size an agent can afford.
+            # describe(method) keeps the whole row.
+            listed_desc = await session.call_tool("describe", {})
+            size = sum(len(c.text) for c in listed_desc.content
+                       if c.type == "text")
+            expect(size < DESCRIBE_LIMIT,
+                   f"describe() is {size} characters (limit "
+                   f"{DESCRIBE_LIMIT})")
+            idx = result(listed_desc)
+            expect(not any("request_schema" in r or "returns" in r
+                           for r in idx["methods"]),
+                   "describe() leaves the schemas to describe(method)")
+            mate = (await call("describe", method="add_mate"))["methods"][0]
+            expect("request_schema" in mate,
+                   "describe('add_mate') carries its schemas")
+            # The prose checks need every name the app publishes: the whole
+            # answer, from the app.
+            desc = lobole.client.Client(port).call("describe")
             # Narrowed describe: its RPC parameter is named `method`, which
             # collided with _call's own first argument the first time an
             # agent used it (positional-only `/` is the fix). Pin it.
@@ -148,7 +224,8 @@ async def run(port):
             unknown = agent_prose.unknown_names(
                 text, desc, names, agent_prose.VOCABULARY["WORKFLOW"],
                 topics=set(lobole.mcp.DOC_TOPICS)
-                | {"examples", lobole.mcp.WORKFLOW_TOPIC})
+                | {"examples", lobole.mcp.WORKFLOW_TOPIC,
+                   lobole.mcp.FEATURES_TOPIC})
             expect(not unknown,
                    f"the served prompt names no such tool or RPC: {unknown}")
 

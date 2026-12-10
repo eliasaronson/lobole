@@ -123,6 +123,18 @@ reached with **`rpc(method, params)`** and documented by **`help(method)`**.
 - An announced tool in front of an RPC takes exactly that RPC's keys and
   passes only the ones given, so every default is the app's;
   `mcp_formats_gate` holds each tool's signature to its row.
+- A tool's description says what it is for, what comes back and the one
+  trap. The rest of its prose is `_TOOL_HELP[name]` (the `_tool`
+  decorator's `more`), which `help('<tool>')` returns after the
+  description, beside the app's row for a tool in front of an RPC.
+  `add_feature`'s description carries `FEATURE_INDEX`, every feature type
+  in a few words, not the formats ([format documentation](#format-documentation)).
+- `describe()` through the tool is the index form (`describe_index`):
+  each method's name, its doc cut to the first sentence, its parameter
+  keys, the feature types' `params`, and every enum table. The app's whole
+  answer is most of a megabyte, nearly all of it the methods' prose,
+  `returns` and schemas; `describe(method)` keeps the whole row, schemas
+  included, and a feature type's `contract` is in `help('feature/<Type>')`.
 - `screenshot` and `render_still` return the image inline.
 - A refusal reaches the model with its text (`Error executing tool <name>:
   <the app's message>`), naming what is accepted. mcp 2 passes a tool's own
@@ -145,6 +157,18 @@ up front small; the `rpc-only` benchmark arm measures that trade
 questions: `mode` says whether a rendered frame exists, `ui_actions` whether
 this build can drive its GUI.
 
+### The size budget
+
+The instructions and the tool list load into every session before the
+agent asks anything, so `mcp_formats_gate` measures them: the server's
+`INSTRUCTIONS` plus every announced tool as `tools/list` serializes it
+(name, description, input schema), and each tool alone, against
+`BUDGET_TOTAL` and `BUDGET_TOOL`. With the SDK it measures the real list;
+without it, the descriptions. The limits sit at what the slimmed list
+measured plus 5%, and the failure says where a long text belongs:
+`_TOOL_HELP` for a tool, `FEATURE_ROWS` for a feature type. Each run plants
+an oversized description and fails unless the budget catches it.
+
 ### A failed call
 
 `_call` sends each call once. It reconnects and sends again only when the
@@ -158,7 +182,10 @@ that whether it was applied is unknown and `get_state`'s revision tells. It
 used to catch every `OSError`, which a timeout and a loss both are, and send
 the same call again on a new connection, so a slow `add_feature` landed
 twice. A refusal's tool error ends "nothing was changed, so it is safe to
-send again corrected". `client_transport_smoke` counts the sends.
+send again corrected". A refused `add_feature` or `modify_feature` then
+says where the format of the type it sent is: "`help('feature/<Type>')`
+has its format" (`help('features')` for a type that does not exist).
+`client_transport_smoke` counts the sends.
 
 ### `execute_script`
 
@@ -245,8 +272,8 @@ An agent on this surface reads prose, and copies the names in it. Every
 text it reads is held to the method tables by `tests/agent_prose.py`, run
 over all of them by `mcp_formats_gate` (headless, the default path):
 `WORKFLOW`, the server's `INSTRUCTIONS`, `FEATURE_FORMATS`,
-`CONSTRAINT_FORMATS`, every announced tool's description, every
-`_reference` text `help()` serves, every `describe` row's prose, and the
+`FEATURE_INDEX`, `CONSTRAINT_FORMATS`, every announced tool's description
+and its `_TOOL_HELP`, every `_reference` text `help()` serves, every `describe` row's prose, and the
 served documents an agent is sent to follow ([below](#served-documents)).
 
 `unknown_names(text, describe, tools, vocabulary)` returns what nothing
@@ -259,10 +286,12 @@ registers:
   word of that text's entry in `VOCABULARY`, which says where each comes
   from; an `x_expr` counts as the twin of `x`;
 - whatever `rpc('x')` or `help('x')` names that is not a method, a tool or
-  a `help()` topic (a document's short name, `examples`);
+  a `help()` topic (a document's short name, `examples`, `features`);
+- a type in `help('feature/A,B')` that `describe` does not list;
 - a key in `rpc('m', {a, b})`'s braces that `m`'s row does not take.
 
-The prompt texts (`WORKFLOW`, `INSTRUCTIONS`, the two format texts) are
+The prompt texts (`WORKFLOW`, `INSTRUCTIONS`, the format texts and the
+feature index) are
 held to that alone. The rest describe what a call answers, which `describe`
 publishes only where a row states `returns`, so for them a word the app's or
 the package's source writes as a quoted literal (`"peak_at"`) counts as
@@ -330,21 +359,44 @@ themselves on a planted array.
 ## Format documentation
 
 An agent can only use `add_feature` if the feature, entity and constraint
-dialects are in front of it. `FEATURE_FORMATS` and `MATERIAL_SLUGS` in
-`lobole/mcp.py` carry them as prose in the tool descriptions; the source of
-truth is `SerializeFeatures.cpp` (`FeatureFromJson`, `EntityFromJson`), served
-at runtime by `describe`. `mcp_formats_gate` (headless, on the default path)
-fails when a feature type, sketch entity type or material slug in `describe`
-is missing from the prose, and when a field in a type's typed contract
+dialects are in front of it when it needs them. The source of truth is
+`SerializeFeatures.cpp` (`FeatureFromJson`, `EntityFromJson`), served at
+runtime by `describe`; `lobole/mcp.py` carries the prose:
+
+- `FEATURE_ROWS`, one `(types, text)` row per feature type or family of
+  types sharing a format (`Box`/`Cylinder`/`Sphere`, `Fillet`/`Chamfer`,
+  the four direct edits, `RodEnd`/`SphericalBearing`/`SphericalInnerRing`),
+  between `FEATURE_HEAD` (the `_expr` rule) and `FEATURE_TAIL` (axis
+  references, expressions). `FEATURE_FORMATS` is their join, the one text
+  the gates read.
+- `FEATURE_INDEX`, in `add_feature`'s description and answered by
+  `help('features')`: every type by family, a few words each. The formats
+  themselves are not in the tool list, which every session loads.
+- `help('feature/<Type>')` answers `{type, format, shared, params,
+  contract}`: the row, the head and tail, and the type's `params` and typed
+  `contract` from `describe`, read once per attached instance. Several
+  types go in one call, `help('feature/Sketch,Extrude,Fillet')`, answering
+  `{types: [...], shared}`. An unknown type is refused naming the close
+  ones.
+- `MATERIAL_SLUGS`, the slugs `set_material`'s prose lists.
+
+`mcp_formats_gate` (headless, on the default path) fails when a feature
+type, sketch entity type or material slug in `describe` is missing from the
+prose, when a field in a type's typed contract
 ([rpc.md](rpc.md#typed-feature-specs)) is not named in it (an `x_expr` twin
 by its `x`, which the prose states once; the keys a spec only carries back
-from `get_state` are exempt), so a new feature type or field needs its row
-and its prose.
+from `get_state` are exempt), when a type is in no row, in two, or missing
+from the index, when a row documents a type the app does not have, and when
+the join of head, rows and tail is not `FEATURE_FORMATS`. A new feature
+type or field needs its row and its prose. `mcp_smoke` asks for every type
+through the transport and holds each answer to its own row.
 
 ## Testing
 
-- `mcp_formats_gate` — the prose against `describe`, each announced
-  tool's signature against its RPC's row, every agent-facing text's names
+- `mcp_formats_gate` — the prose against `describe`, the format rows
+  ([above](#format-documentation)), the size budget
+  ([the size budget](#the-size-budget)), each announced tool having
+  `help()` prose, each announced tool's signature against its RPC's row, every agent-facing text's names
   ([above](#every-text-names-only-what-exists)), every cited `docs/` path
   and `#anchor` being one `help()` serves, no `help()` topic named as a
   method or a tool, and the schemas' portability, headless (each with a
@@ -363,7 +415,11 @@ and its prose.
   SDK's stdio client, so the MCP layer itself is exercised, and fails when
   the prompt it is served, or `help('modeling-workflow')`, is not
   `WORKFLOW`, or the prompt names something that is
-  neither a tool nor an RPC; skips without the `mcp` SDK.
+  neither a tool nor an RPC. Through the transport it also holds
+  `help('feature/<Type>')` to its row for every type, a typo to a refusal
+  naming the type, a refused `add_feature` to naming the format,
+  `help('<tool>')` to the tool's whole prose, and `describe()` to its
+  index form under `DESCRIBE_LIMIT`; skips without the `mcp` SDK.
 - `workflow_claims_smoke` (headless) and `rpc_digest_gate` (source, no
   app) — the prompt's claims in the table above.
 - `packaging_smoke` — the wheel `pyproject.toml` builds, imported alone,

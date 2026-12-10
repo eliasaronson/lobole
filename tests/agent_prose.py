@@ -80,7 +80,7 @@ VOCABULARY: dict[str, dict[str, str]] = {
 # The texts whose every word is checked against describe alone: what the
 # client is told before it asks anything.
 STRICT = ("WORKFLOW", "instructions", "FEATURE_FORMATS",
-          "CONSTRAINT_FORMATS")
+          "FEATURE_INDEX", "CONSTRAINT_FORMATS")
 
 
 def known_names(desc):
@@ -132,6 +132,7 @@ def source_literals(paths):
 
 _WORD = re.compile(r"\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b")
 _CALLED = re.compile(r"\b(?:rpc|help)\(\s*['\"]([A-Za-z0-9_]+)['\"]")
+_FEATURE_HELP = re.compile(r"\bhelp\(\s*['\"]feature/([A-Za-z0-9_,\s]+)['\"]")
 _CALL_KEYS = re.compile(r"\brpc\(\s*['\"]([a-z0-9_]+)['\"]\s*,\s*\{")
 _PATH = re.compile(r"[\w.-]*/[\w./#-]+|\b[\w-]+\.(?:py|md|json|lob|step|"
                    r"stl|png|cpp|h|3mf|dproj|txt|csv)\b")
@@ -201,6 +202,13 @@ def unknown_names(text, desc, tools, vocabulary=None, known=None,
     # method or a tool.
     unknown |= {c for c in _CALLED.findall(stripped)
                 if c not in rows and c not in tools and c not in topics}
+    # help('feature/A,B') names feature types: each must be one describe
+    # lists (`<Type>`, the placeholder, does not match). Read before the
+    # paths are stripped, since `feature/X` looks like one.
+    types = {ft["type"] for ft in desc.get("feature_types", [])}
+    for m in _FEATURE_HELP.finditer(text):
+        unknown |= {"feature/" + t.strip() for t in m.group(1).split(",")
+                    if t.strip() and t.strip() not in types}
     # rpc('m', {a, b}) names m's keys: each must be one m takes.
     for m in _CALL_KEYS.finditer(stripped):
         row = rows.get(m.group(1))
@@ -229,6 +237,11 @@ def agent_texts(m, desc, tools):
         out["tool:" + name] = description or ""
     for name, entry in m._REFERENCE.items():
         out["reference:" + name] = entry["doc"]
+    # What help('<tool>') says past a tool's description.
+    for name, more in getattr(m, "_TOOL_HELP", {}).items():
+        out["toolhelp:" + name] = more
+    if hasattr(m, "FEATURE_INDEX"):
+        out["FEATURE_INDEX"] = m.FEATURE_INDEX
     for row in desc["methods"]:
         out["row:" + row["name"]] = row["doc"]
     for path in getattr(m, "AGENT_DOCS", ()):

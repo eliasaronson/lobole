@@ -94,6 +94,81 @@ def announced_tools(m):
             for t in anyio.run(m.mcp.list_tools)}
 
 
+# What the tool list may cost a client before it asks anything: the
+# server's instructions plus every announced tool as tools/list serializes
+# it (name, description, input schema), and each tool alone. Set at what
+# the slimmed list measured plus 5% (docs/scripting/mcp.md#the-size-budget).
+# The list loads into every session; a long text belongs in help() --
+# _TOOL_HELP for a tool, FEATURE_ROWS for a feature type -- not here.
+BUDGET_TOTAL = 24400  # 23218 measured
+BUDGET_TOOL = 2700  # add_feature, 2551 measured
+
+
+def tool_sizes(m):
+    """({tool: characters}, how measured): the serialized tool as the SDK
+    lists it where the SDK is installed, else its description alone."""
+    announced = getattr(type(m.mcp), "announced", None)
+    if announced is not None:
+        return ({n: len(d or "") for n, d in announced.items()},
+                "descriptions only (the mcp SDK is not installed)")
+    import anyio
+    import json
+    return ({t.name: len(json.dumps(t.model_dump(mode="json",
+                                                 exclude_none=True,
+                                                 by_alias=True),
+                                    ensure_ascii=False))
+             for t in anyio.run(m.mcp.list_tools)}, "the serialized tool list")
+
+
+def budget_problems(instructions, sizes):
+    """The instructions plus the tool list over BUDGET_TOTAL, or any one
+    tool over BUDGET_TOOL."""
+    out = []
+    total = len(instructions) + sum(sizes.values())
+    if total > BUDGET_TOTAL:
+        out.append(f"the instructions plus the tool list are {total} "
+                   f"characters, over the budget of {BUDGET_TOTAL}: move "
+                   "the long text to help() (_TOOL_HELP, FEATURE_ROWS)")
+    for name, n in sorted(sizes.items()):
+        if n > BUDGET_TOOL:
+            out.append(f"tool {name} is {n} characters, over the per-tool "
+                       f"budget of {BUDGET_TOOL}: its description says what "
+                       "it is for, what comes back and the one trap; the "
+                       "rest goes in _TOOL_HELP['" + name + "']")
+    return out
+
+
+def feature_row_problems(m, desc, has_cam):
+    """The format rows split right: their join is FEATURE_FORMATS, every
+    feature type the app accepts is in exactly one row and in the index,
+    and no row documents a type the app does not have."""
+    out = []
+    joined = (m.FEATURE_HEAD + "\n\n"
+              + "\n".join(text for _, text in m.FEATURE_ROWS)
+              + "\n\n" + m.FEATURE_TAIL)
+    if joined != m.FEATURE_FORMATS:
+        out.append("FEATURE_HEAD + FEATURE_ROWS + FEATURE_TAIL is not "
+                   "FEATURE_FORMATS")
+    import re
+    index_words = set(re.findall(r"[A-Za-z0-9]+", m.FEATURE_INDEX))
+    app_types = {ft["type"] for ft in desc["feature_types"]}
+    for t in sorted(app_types):
+        rows = [text for types, text in m.FEATURE_ROWS if t in types]
+        if len(rows) != 1:
+            out.append(f"feature type {t} is in {len(rows)} FEATURE_ROWS "
+                       "rows, not one")
+        elif rows[0] not in m.FEATURE_FORMATS:
+            out.append(f"feature type {t}'s row is not in FEATURE_FORMATS")
+        if t not in index_words:
+            out.append(f"feature type {t} is not in FEATURE_INDEX")
+    if has_cam:
+        stale = sorted(set(m.feature_types()) - app_types)
+        if stale:
+            out.append(f"FEATURE_ROWS documents types the app does not "
+                       f"have: {', '.join(stale)}")
+    return out
+
+
 def schema_problems(schema, where):
     """A `type` that is an array, or an `enum` beside one: what some model
     vendors refuse a whole tool list over. Alternatives are written `anyOf`
@@ -138,7 +213,8 @@ def prose_problems(m, desc, tools):
     literals = agent_prose.source_literals(source_files())
     texts = agent_prose.agent_texts(
         m, desc, {n: d for n, (d, _) in tools.items()})
-    topics = set(m.DOC_TOPICS) | {"examples", m.WORKFLOW_TOPIC} | {
+    topics = set(m.DOC_TOPICS) | {"examples", m.WORKFLOW_TOPIC,
+                                  m.FEATURES_TOPIC} | {
         e["name"] for e in m.EXAMPLES}
     # The workflow is reachable by the model itself: a prompt only the user
     # can invoke in most clients, so the instructions send it to help().
@@ -175,8 +251,10 @@ def prose_problems(m, desc, tools):
     # One of each kind of text, with a planted call, a planted word and a
     # planted key of a real method: each must come back.
     plant = (" Call rpc('make_it_so') on the frobnicated_widget, then "
-             "rpc('add_requirement', {name, colour_key}).")
-    want = ["add_requirement.colour_key", "frobnicated_widget", "make_it_so"]
+             "rpc('add_requirement', {name, colour_key}); "
+             "help('feature/Extrude,Gizmo') has the format.")
+    want = ["add_requirement.colour_key", "feature/Gizmo",
+            "frobnicated_widget", "make_it_so"]
     kinds = {}
     for name in texts:
         kinds.setdefault(name.split(":", 1)[0], name)
@@ -213,7 +291,7 @@ def main():
             app.kill()
 
     m = load_mcp_constants()
-    problems = []
+    problems = feature_row_problems(m, desc, has_cam)
     for ft in desc["feature_types"]:
         if f'"type": "{ft["type"]}"' not in m.FEATURE_FORMATS and \
            f'"{ft["type"]}"' not in m.FEATURE_FORMATS:
@@ -280,6 +358,19 @@ def main():
                             "serve")
     # Every text an agent reads names only what exists.
     tools = announced_tools(m)
+    # help('<tool>') has prose for every tool the server announces, and
+    # help() lists it.
+    for name in sorted(tools):
+        if name not in m._EXPOSED or not m.tool_prose(name).strip():
+            problems.append(f"tool {name} has no help('{name}') prose")
+    # The budget, and a plant it must catch: a gate that passes an
+    # oversized description measures nothing.
+    sizes, measured = tool_sizes(m)
+    problems += budget_problems(m.INSTRUCTIONS, sizes)
+    planted = dict(sizes, help=sizes.get("help", 0) + BUDGET_TOTAL)
+    if len(budget_problems(m.INSTRUCTIONS, planted)) < 2:
+        problems.append("the size budget does not see a planted oversized "
+                        "description")
     # The prose describes the whole app. A build without CAM registers none
     # of the CAM methods it names, so that build has no table to hold it to;
     # the full build's run of this gate is the one that checks it.
@@ -308,6 +399,10 @@ def main():
         for p in problems:
             print("  " + p)
         return 1
+    print(f"mcp formats gate: tool list {len(m.INSTRUCTIONS)} + "
+          f"{sum(sizes.values())} characters (budget {BUDGET_TOTAL}), the "
+          f"largest tool {max(sizes.values())} (budget {BUDGET_TOOL}), "
+          f"measured as {measured}")
     print(f"mcp formats gate: {len(desc['feature_types'])} feature types, "
           f"{len(desc['sketch_entity_types'])} entity types and "
           f"{len(app_slugs)} material slugs all documented; {text_count} "
