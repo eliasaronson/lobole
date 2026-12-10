@@ -1778,6 +1778,10 @@ void RegisterModelingGuiTests(ImGuiTestEngine* engine) {
     IM_CHECK(s_App->sketchEdit.IsEditing());
     IM_CHECK(s_App->sketchEdit.purpose == ui::SketchPurpose::HolePattern);
     const size_t withSketch = Doc()->FeatureCount();
+    // Entering the sketch turns the view onto it: the centres are placed
+    // through the view it ends in, not one a slow frame left half way.
+    s_App->camera->FinishAnimation();
+    ctx->Yield(2);
 
     const glm::vec3 a = top + glm::vec3(-0.35f, 0.0f, 0.3f);
     const glm::vec3 b = top + glm::vec3(0.35f, 0.0f, -0.3f);
