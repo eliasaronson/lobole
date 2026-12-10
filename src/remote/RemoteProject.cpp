@@ -6,6 +6,7 @@
 #include "core/Measure.h"
 #include "core/features/ImportFeature.h"
 #include "remote/InspectionContracts.h"
+#include "remote/results/ProjectResults.h"
 #include "ui/AppActionsInternal.h" // SlotAssembly
 #include "ui/AssemblyActions.h"
 #include "ui/StepExport.h"
@@ -141,13 +142,7 @@ static constexpr MethodDoc ProjectMethods[] = {
      "does not exist is refused, naming those that do.",
      "documents?:int[], studies?:object[], motion_studies?:object[], "
      "variables?:string[]",
-     NoFlags,
-     "documents:{id:int, name:string, type:string, input_hash:string}[], "
-     "studies:{document:int, simulation:int, study:int, name:string, "
-     "input_hash:string|null, error?:string}[], "
-     "motion_studies:{document:int, study:int, name:string, "
-     "input_hash:string}[], variables:{name:string, input_hash:string}[], "
-     "project:string"},
+     NoFlags, remote::Returns<InputHashesAnswer>()},
     {"component_status",
      "Read generated component ownership and a guarded revision by stable "
      "part_id, or find it by namespace/key. Modified means human edits "
@@ -269,10 +264,7 @@ static constexpr MethodDoc ProjectMethods[] = {
      "re-meshed: `mesh_bodies` and `mesh_note` say so "
      "(docs/interchange/README.md#mesh-bodies).",
      "body, path, stl_deflection_mm", remote::NotInBatch,
-     "bodies:int, deflection_from:string, deflection_mm:number, "
-     "free_edges:int, path:string, shells:int, watertight:bool, "
-     "chord_share?:number, smallest_gap_side_mm?:number, warning?:string, "
-     "mesh_bodies?:int, mesh_note?:string"},
+     remote::Returns<ExportStlAnswer>()},
     {"export_brep",
      "Export to BREP {path}: the exact solid, so no `deflection` (that is "
      "export_stl's tessellation tolerance).",
@@ -330,9 +322,7 @@ static constexpr MethodDoc ProjectMethods[] = {
      "comment?:string",
      remote::Deferrable},
     {"list_variables", "Project variables and the active part's local ones.",
-     "", remote::NoFlags,
-     "variables:{comment?:string, expression:string, name:string, "
-     "scope:string, value:number, error?:string}[]"},
+     "", remote::NoFlags, remote::Returns<VariableList>()},
     {"set_table",
      "Add or replace a PROJECT table {name, columns: [names], rows, "
      "comment?} (docs/variables/README.md#tables), read in any expression "
@@ -346,16 +336,11 @@ static constexpr MethodDoc ProjectMethods[] = {
      "refused saying what is wrong, never stored as a different one. An "
      "expression requirement the edit moves answers in `requirements`.",
      "columns, comment, name, rows", remote::Deferrable,
-     "digest:object, regen:{failed:any[], ok:bool, warnings:any[], "
-     "unbuilt?:any[]}, "
-     "requirements?:object[], table:{columns:string[], name:string, "
-     "rows:object[], comment?:string}"},
+     remote::Returns<SetTableAnswer>()},
     {"list_tables",
      "The project's tables {name?}: every one, or the one named (refused "
      "naming the tables there are).",
-     "name", remote::NoFlags,
-     "tables:{columns:string[], name:string, rows:object[], "
-     "comment?:string}[]"},
+     "name", remote::NoFlags, remote::Returns<TableList>()},
     {"delete_table",
      "Delete a project table {name}; refused while any expression reads it "
      "(a variable, a feature or a requirement, naming them), or when there "
@@ -368,7 +353,7 @@ static constexpr MethodDoc ProjectMethods[] = {
      "an unrecognised one is refused, naming what is accepted.",
      "angle, length, mass", remote::NotInBatch},
     {"get_units", "The active document's display units.", "", remote::NoFlags,
-     "angle:string, length:string, mass:string"},
+     remote::Returns<UnitsAnswer>()},
     {"rename_variable",
      "Rename a variable {name, new_name, scope?}, rewriting "
      "every referencing expression, a requirement's included.",
@@ -742,55 +727,109 @@ std::unique_ptr<Parking> ParkImportRequest(ui::AppState& state,
 }
 
 namespace {
-// What a variable edit did to the assemblies, in its own answer
-// (docs/assemblies/README.md#numbers-that-are-expressions): each assembly
-// whose expressions do not stand, and why. Silent when every one does.
-void AttachProjectRegen(ui::AppState& state, json& out) {
-  json rows = json::array();
+// What a project-scope edit did to the assemblies, jobs and drawings
+// (docs/assemblies/README.md#numbers-that-are-expressions): each whose
+// expressions do not stand, and why.
+struct ProjectExprProblems {
+  std::vector<RegenAssembly> assemblies;
+  std::vector<ProjectRegenJob> jobs;
+  std::vector<ProjectRegenDrawing> drawings;
+  bool Empty() const {
+    return assemblies.empty() && jobs.empty() && drawings.empty();
+  }
+};
+
+ProjectExprProblems ProjectExprProblemsOf(ui::AppState& state) {
+  ProjectExprProblems out;
   for (size_t i = 0; i < state.parts.size(); i++)
     if (const AssemblyDocument* a = ui::SlotAssembly(state, i)) {
-      json failed = json::array();
+      std::vector<RegenAssemblyFailed> failed;
       for (const AssemblyExprProblem& pr : a->ExprProblems())
-        failed.push_back(
-            {{"owner", pr.owner}, {"id", pr.id}, {"error", pr.error}});
+        failed.push_back({pr.owner, pr.id, pr.error});
       if (!failed.empty())
-        rows.push_back(
-            {{"assembly", state.parts[i].name}, {"failed", std::move(failed)}});
+        out.assemblies.push_back({state.parts[i].name, std::move(failed)});
     }
   // A job's and a drawing's the same way (docs/cam/README.md,
   // docs/drawings/README.md, #numbers-that-are-expressions).
-  json jobs = json::array(), drawings = json::array();
   for (size_t i = 0; i < state.parts.size(); i++) {
     if (const cam::JobDocument* j = ui::SlotJob(state, i)) {
-      json failed = json::array();
+      std::vector<ProjectRegenJobFailed> failed;
       for (const cam::JobExprProblem& pr : j->ExprProblems())
-        failed.push_back({{"owner", pr.owner}, {"error", pr.error}});
+        failed.push_back({pr.owner, pr.error});
       if (!failed.empty())
-        jobs.push_back(
-            {{"job", state.parts[i].name}, {"failed", std::move(failed)}});
+        out.jobs.push_back({state.parts[i].name, std::move(failed)});
     }
     if (const DrawingDocument* d = ui::SlotDrawing(state, i)) {
-      json failed = json::array();
+      std::vector<RegenAssemblyFailed> failed;
       for (const DrawingExprProblem& pr : d->ExprProblems())
-        failed.push_back(
-            {{"owner", pr.owner}, {"id", pr.id}, {"error", pr.error}});
+        failed.push_back({pr.owner, pr.id, pr.error});
       if (!failed.empty())
-        drawings.push_back(
-            {{"drawing", state.parts[i].name}, {"failed", std::move(failed)}});
+        out.drawings.push_back({state.parts[i].name, std::move(failed)});
     }
   }
-  if (rows.empty() && jobs.empty() && drawings.empty())
+  return out;
+}
+
+// Adds them to `regen` (a bare ok one when the edit had no part to
+// regenerate), which is then not ok. Silent when every one stands.
+void AddProjectRegen(ui::AppState& state,
+                     std::optional<ProjectRegenSummary>& regen) {
+  ProjectExprProblems pr = ProjectExprProblemsOf(state);
+  if (pr.Empty())
+    return;
+  if (!regen)
+    regen.emplace().ok = true;
+  if (!pr.assemblies.empty())
+    regen->assemblies = std::move(pr.assemblies);
+  if (!pr.jobs.empty())
+    regen->jobs = std::move(pr.jobs);
+  if (!pr.drawings.empty())
+    regen->drawings = std::move(pr.drawings);
+  regen->ok = false;
+}
+
+// The same, on an answer built as JSON.
+void AttachProjectRegen(ui::AppState& state, json& out) {
+  const ProjectExprProblems pr = ProjectExprProblemsOf(state);
+  if (pr.Empty())
     return;
   if (!out.contains("regen"))
     out["regen"] = {
         {"ok", true}, {"failed", json::array()}, {"warnings", json::array()}};
-  if (!rows.empty())
-    out["regen"]["assemblies"] = std::move(rows);
-  if (!jobs.empty())
-    out["regen"]["jobs"] = std::move(jobs);
-  if (!drawings.empty())
-    out["regen"]["drawings"] = std::move(drawings);
+  if (!pr.assemblies.empty())
+    out["regen"]["assemblies"] = pr.assemblies;
+  if (!pr.jobs.empty())
+    out["regen"]["jobs"] = pr.jobs;
+  if (!pr.drawings.empty())
+    out["regen"]["drawings"] = pr.drawings;
   out["regen"]["ok"] = false;
+}
+
+// A list parameter, or an empty list when it is left out.
+const json& ListParam(const RpcParams& p, const char* key) {
+  static const json kEmpty = json::array();
+  return p.contains(key) ? p.at(key) : kEmpty;
+}
+
+// A table as lookuptable::ToJson writes it, whose keys it reads back: a key
+// that is a number's one spelling is that number, any other its text.
+LookupTableDef TableOf(const lookuptable::Table& t) {
+  LookupTableDef out;
+  out.name = t.name;
+  out.columns = t.columns;
+  if (!t.comment.empty())
+    out.comment = t.comment;
+  const json stored = lookuptable::ToJson(t);
+  for (size_t i = 0; i < t.rows.size(); i++) {
+    LookupTableRow& row = out.rows.emplace_back();
+    const json& key = stored.at("rows").at(i).at("key");
+    if (key.is_number())
+      row.key = key.get<double>();
+    else
+      row.key = key.get<std::string>();
+    row.values = t.rows[i].values;
+  }
+  return out;
 }
 } // namespace
 
@@ -989,46 +1028,37 @@ std::optional<json> HandleProjectRpc(ui::AppState& state, const std::string& m,
         vars.push_back(name);
       }
 
-    json out{{"documents", json::array()},
-             {"studies", json::array()},
-             {"motion_studies", json::array()},
-             {"variables", json::array()}};
+    InputHashesAnswer out;
     for (size_t slot : docs)
-      out["documents"].push_back(
-          {{"id", state.parts[slot].id},
-           {"name", state.parts[slot].name},
-           {"type", typeOf(state.parts[slot].kind)},
-           {"input_hash", inputhash::Hex(DocumentKey(state, slot))}});
+      out.documents.push_back({state.parts[slot].id, state.parts[slot].name,
+                               typeOf(state.parts[slot].kind),
+                               inputhash::Hex(DocumentKey(state, slot))});
     for (const FemRef& f : fems) {
       const fem::SimDocument* sim = ui::SlotSim(state, f.sim);
       const fem::Study* st = sim->FindStudy(f.study);
       const uint64_t key = ui::SimStudyInputHash(state, *sim, f.study);
-      json row{
-          {"document", state.parts[f.subject].id},
-          {"simulation", state.parts[f.sim].id},
-          {"study", f.study},
-          {"name", st->name},
-          {"input_hash", key == 0 ? json(nullptr) : json(inputhash::Hex(key))}};
-      if (key == 0)
-        row["error"] = "a run of it would be refused, so it has no input "
-                       "hash (run_study says why)";
-      out["studies"].push_back(std::move(row));
+      InputHashStudy& row = out.studies.emplace_back();
+      row.document = state.parts[f.subject].id;
+      row.simulation = state.parts[f.sim].id;
+      row.study = f.study;
+      row.name = st->name;
+      if (key != 0)
+        row.input_hash = inputhash::Hex(key);
+      else
+        row.error = "a run of it would be refused, so it has no input "
+                    "hash (run_study says why)";
     }
     for (const MotionRef& r : motions) {
       const AssemblyDocument& a = *ui::SlotAssembly(state, r.slot);
       const MotionStudy& ms = *a.FindMotionStudyById(r.study);
-      out["motion_studies"].push_back(
-          {{"document", state.parts[r.slot].id},
-           {"study", ms.id},
-           {"name", ms.name},
-           {"input_hash", inputhash::Hex(MotionStudyKey(state, a, ms))}});
+      out.motion_studies.push_back(
+          {state.parts[r.slot].id, ms.id, ms.name,
+           inputhash::Hex(MotionStudyKey(state, a, ms))});
     }
     for (const std::string& name : vars)
-      out["variables"].push_back(
-          {{"name", name},
-           {"input_hash", inputhash::Hex(VariableKey(state, name))}});
-    out["project"] = inputhash::Hex(ProjectKey(state));
-    return out;
+      out.variables.push_back({name, inputhash::Hex(VariableKey(state, name))});
+    out.project = inputhash::Hex(ProjectKey(state));
+    return remote::Answer(out);
   }
   if (m == "validation_revision") {
     ui::EnsureParts(state);
@@ -1582,9 +1612,11 @@ std::optional<json> HandleProjectRpc(ui::AppState& state, const std::string& m,
       else
         doc->SetUnits(sys); // saved, no version: moves the save stamp
     }
-    return json{{"length", units::ToString(sys.length)},
-                {"mass", units::ToString(sys.mass)},
-                {"angle", units::ToString(sys.angle)}};
+    UnitsAnswer out;
+    out.length = units::ToString(sys.length);
+    out.mass = units::ToString(sys.mass);
+    out.angle = units::ToString(sys.angle);
+    return remote::Answer(out);
   }
 
   if (m == "set_variable") {
@@ -1738,7 +1770,8 @@ std::optional<json> HandleProjectRpc(ui::AppState& state, const std::string& m,
                                  c.dump());
       t.columns.push_back(c.get<std::string>());
     }
-    for (const json& rj : p.value("rows", json::array())) {
+    // rpc-params: rows
+    for (const json& rj : ListParam(p, "rows")) {
       if (!rj.is_object() || !rj.contains("key"))
         throw std::runtime_error(
             "set_table: a row is {key, values: [...]} or {key, <column>: "
@@ -1786,13 +1819,17 @@ std::optional<json> HandleProjectRpc(ui::AppState& state, const std::string& m,
       }
       t.rows.push_back(std::move(row));
     }
-    const json preDigest = BodyDigestOf(doc);
+    const auto preDigest = BodyDigestOf(doc);
     if (const std::string why = ui::SetProjectTable(state, t); !why.empty())
       throw std::runtime_error("set_table: " + why);
-    json out = {{"table", lookuptable::ToJson(t)}};
-    AttachRegen(out, doc, preDigest);
-    AttachProjectRegen(state, out);
-    return out;
+    SetTableAnswer out;
+    out.table = TableOf(t);
+    if (doc != nullptr) {
+      static_cast<RegenSummary&>(out.regen.emplace()) = RegenSummaryOf(*doc);
+      out.digest = DigestOf(preDigest, *doc);
+    }
+    AddProjectRegen(state, out.regen);
+    return remote::Answer(out);
   }
   if (m == "list_tables") {
     if (p.contains("name")) {
@@ -1808,9 +1845,12 @@ std::optional<json> HandleProjectRpc(ui::AppState& state, const std::string& m,
             (names.empty() ? std::string("this project has no tables")
                            : "the tables are " + names));
       }
-      return json{{"tables", json::array({lookuptable::ToJson(*t)})}};
+      return remote::Answer(TableList{{TableOf(*t)}});
     }
-    return json{{"tables", lookuptable::ToJson(state.projectTables)}};
+    TableList list;
+    for (const lookuptable::Table& t : state.projectTables)
+      list.tables.push_back(TableOf(t));
+    return remote::Answer(list);
   }
   if (m == "delete_table") {
     const json preDigest = BodyDigestOf(state.document.get());
@@ -1826,24 +1866,24 @@ std::optional<json> HandleProjectRpc(ui::AppState& state, const std::string& m,
   if (m == "list_variables") {
     // Both scopes, each tagged. Project variables first (the default scope),
     // then the active part's local variables. params: none.
-    json variables = json::array();
+    VariableList list;
     const auto emit = [&](const Parameter& param, const char* scope) {
-      json entry = {{"name", param.name},
-                    {"expression", param.expression},
-                    {"value", param.value},
-                    {"scope", scope}};
+      VariableRow& row = list.variables.emplace_back();
+      row.name = param.name;
+      row.expression = param.expression;
+      row.value = param.value;
+      row.scope = scope;
       if (!param.comment.empty())
-        entry["comment"] = param.comment;
+        row.comment = param.comment;
       if (!param.error.empty())
-        entry["error"] = param.error;
-      variables.push_back(entry);
+        row.error = param.error;
     };
     for (const Parameter& param : state.projectParameters)
       emit(param, "project");
     if (state.document)
       for (const Parameter& param : state.document->GetParameters())
         emit(param, "part");
-    return json{{"variables", variables}};
+    return remote::Answer(list);
   }
 
   if (m == "remote_list") {
@@ -2144,71 +2184,76 @@ std::optional<json> HandleProjectRpc(ui::AppState& state, const std::string& m,
                          : ui::ExportAssemblyStl(state, path, asked);
       if (!r)
         throw std::runtime_error(r.error());
-      json out{{"path", path},
-               {"bodies", r->bodies},
-               {"watertight", r->shells.watertight},
-               {"shells", r->shells.shells},
-               {"free_edges", r->shells.freeEdges},
-               {"deflection_mm", r->deflectionMm},
-               {"deflection_from", r->deflectionFrom}};
+      ExportStlAnswer out;
+      out.path = path;
+      out.bodies = r->bodies;
+      out.watertight = r->shells.watertight;
+      out.shells = r->shells.shells;
+      out.free_edges = r->shells.freeEdges;
+      out.deflection_mm = r->deflectionMm;
+      out.deflection_from = r->deflectionFrom;
       if (r->smallestGapSideMm > 0.0) {
-        out["smallest_gap_side_mm"] = r->smallestGapSideMm;
-        out["chord_share"] = r->chordShare;
+        out.smallest_gap_side_mm = r->smallestGapSideMm;
+        out.chord_share = r->chordShare;
       }
       if (!r->warning.empty())
-        out["warning"] = r->warning;
+        out.warning = r->warning;
       if (r->meshBodies > 0) {
-        out["mesh_bodies"] = r->meshBodies;
-        out["mesh_note"] = "mesh bodies were written as their own "
-                           "triangles, not re-meshed: deflection_mm did not "
-                           "apply to them";
+        out.mesh_bodies = r->meshBodies;
+        out.mesh_note = "mesh bodies were written as their own "
+                        "triangles, not re-meshed: deflection_mm did not "
+                        "apply to them";
       }
-      return out;
+      return remote::Answer(out);
     }
-    // Derived reference bodies are other parts' geometry: never exported.
-    // `body` indexes the document's body list as get_state reports it.
-    std::vector<Body> bodies;
-    for (const Body& b : doc->GetBodies())
-      if (!b.reference)
-        bodies.push_back(b);
-    if (bodies.empty())
-      throw std::runtime_error(
-          doc->GetBodies().empty()
-              ? "no bodies to export"
-              : "only reference bodies (derived ghosts); nothing to export");
-    const int only = bodyIndex;
-    if (only >= static_cast<int>(bodies.size()))
-      throw std::runtime_error("body index out of range");
-    // BREP is single-shape; a whole-document export of several bodies fuses
-    // them (the usual CAD behavior) so one file holds the whole part.
-    // A mesh body is written as its triangulation, which BREP keeps whole
-    // (docs/interchange/README.md#mesh-bodies), beside the fused B-Rep.
-    CADShape shape;
-    std::vector<CADShape> shapes, meshes;
-    for (int i = 0; i < static_cast<int>(bodies.size()); i++) {
-      if (only >= 0 && i != only)
-        continue;
-      if (bodies[i].IsMesh())
-        meshes.push_back(cad::TriangulationShape(*bodies[i].mesh));
-      else
-        shapes.push_back(bodies[i].shape);
+    // BREP: the remaining verb, in a scope of its own so that its answer is
+    // no other verb's.
+    if (m == "export_brep") {
+      // Derived reference bodies are other parts' geometry: never exported.
+      // `body` indexes the document's body list as get_state reports it.
+      std::vector<Body> bodies;
+      for (const Body& b : doc->GetBodies())
+        if (!b.reference)
+          bodies.push_back(b);
+      if (bodies.empty())
+        throw std::runtime_error(
+            doc->GetBodies().empty()
+                ? "no bodies to export"
+                : "only reference bodies (derived ghosts); nothing to export");
+      const int only = bodyIndex;
+      if (only >= static_cast<int>(bodies.size()))
+        throw std::runtime_error("body index out of range");
+      // BREP is single-shape; a whole-document export of several bodies fuses
+      // them (the usual CAD behavior) so one file holds the whole part.
+      // A mesh body is written as its triangulation, which BREP keeps whole
+      // (docs/interchange/README.md#mesh-bodies), beside the fused B-Rep.
+      CADShape shape;
+      std::vector<CADShape> shapes, meshes;
+      for (int i = 0; i < static_cast<int>(bodies.size()); i++) {
+        if (only >= 0 && i != only)
+          continue;
+        if (bodies[i].IsMesh())
+          meshes.push_back(cad::TriangulationShape(*bodies[i].mesh));
+        else
+          shapes.push_back(bodies[i].shape);
+      }
+      if (shapes.size() == 1)
+        shape = shapes.front();
+      else if (!shapes.empty())
+        shape = CADShape::UnionOf(shapes);
+      if (!meshes.empty()) {
+        if (shape.IsValid())
+          meshes.insert(meshes.begin(), shape);
+        shape = CADShape::CompoundOf(meshes);
+      }
+      if (!CADKernel::Instance().SaveBREP(path, shape))
+        throw std::runtime_error(
+            "export_brep: OpenCASCADE could not write " + path +
+            " (BRepTools::Write failed: the disk full or the file not "
+            "writable, or a shape it cannot write -- run check_geometry)");
+      return json{{"path", path},
+                  {"bodies", only < 0 ? bodies.size() : size_t{1}}};
     }
-    if (shapes.size() == 1)
-      shape = shapes.front();
-    else if (!shapes.empty())
-      shape = CADShape::UnionOf(shapes);
-    if (!meshes.empty()) {
-      if (shape.IsValid())
-        meshes.insert(meshes.begin(), shape);
-      shape = CADShape::CompoundOf(meshes);
-    }
-    if (!CADKernel::Instance().SaveBREP(path, shape))
-      throw std::runtime_error(
-          "export_brep: OpenCASCADE could not write " + path +
-          " (BRepTools::Write failed: the disk full or the file not "
-          "writable, or a shape it cannot write -- run check_geometry)");
-    return json{{"path", path},
-                {"bodies", only < 0 ? bodies.size() : size_t{1}}};
   }
   if (m == "export_visual") {
     // Visual-mesh export (interchange X2): glTF (.glb/.gltf), OBJ, or PLY,
