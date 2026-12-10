@@ -304,8 +304,10 @@ The app must own a real renderer to screenshot; true `--headless` has none.
 ## Parallel work in git worktrees
 
 Worth it only for genuinely **file-disjoint** work (different subsystems);
-overlapping edits just move the cost to merge. **Start worktree agents two at
-a time**: memory runs out before cores do. A docs-only change needs no
+overlapping edits just move the cost to merge. **Up to four worktree agents
+at a time**: memory runs out before cores do, so builds and suites wait their
+turn for it (docs/architecture.md#the-development-loop); an agent must not
+start worktrees of its own. A docs-only change needs no
 worktree; it goes in main after the code has merged. Setup:
 ```
 git worktree add ../lobole-wtX -b wtX   &&   (cd ../lobole-wtX && tools/worktree-build.sh)

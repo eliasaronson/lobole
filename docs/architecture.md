@@ -183,9 +183,22 @@ The numbers were measured on this 22-core, 30 GB machine.
 
 - **Memory, not cores, limits parallel work.** A compiler takes 0.6 to
   1.8 GB. Four agent worktrees building at one job per core got the OOM
-  killer to take 58 compilers and then the agent host. `tools/build-jobs`
-  sizes `-j` from free memory (about 1.5 GB a compile, 700 MB a test that
-  starts the app), and worktree agents start two at a time.
+  killer to take 58 compilers and then the agent host. So memory is what
+  heavy work WAITS for (`tools/cpu-claims.sh`). Every build and suite
+  claims, before it starts, its job count and the memory those jobs may take
+  (about 1.5 GB a compile, 700 MB a test that starts the app), named by what
+  it is. `tools/build-jobs` divides a budget: the smaller of what is free
+  now (all real use, claimed or not) and what the other claims leave of the
+  total, each less the person's reserve (4 GB, `LOBOLE_MEM_RESERVE_MB` or
+  `~/.config/lobole-dev/memory-reserve-mb`). Below two jobs' worth it waits,
+  saying for how much and who holds it, rather than starting at `-j1` and
+  crawling beside the others; `tools/ctest` does the same and runs no more
+  tests than the budget holds. A claim lasts as long as its pid (a zombie's
+  is gone), and a wait gives up after `LOBOLE_MEM_WAIT_S` (1800 s), so a
+  leaked claim cannot stop every build; `LOBOLE_MEM_WAIT=0` skips it.
+  Long-lived app instances claim nothing: they idle, and what they use is
+  already out of what is free. With builds taking turns, up to four
+  worktree agents run at once (`tests/memory_claims_smoke.py`).
 - **One way to build, and one to test, under a lock**
   (`tools/build-lock.sh`). `tools/build.sh` builds with an exclusive `flock`
   on the build directory. `tools/merge-branch.sh` takes the same lock before

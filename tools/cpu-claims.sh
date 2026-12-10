@@ -19,35 +19,132 @@
 # tools/gui-tests-xvfb.sh claim what they run.
 #
 # A claim is a file named for the claiming shell's pid, holding its job
-# count, in one directory per user under /tmp. A claim whose pid is gone is
-# ignored and removed, so a SIGKILLed suite leaks nothing that counts. Not a
-# jobserver: nothing waits for a token, it only sizes -j at the start.
+# count, the memory it may take (MB) and what it is, in one directory per
+# user under /tmp. A claim whose pid is gone is ignored and removed, so a
+# SIGKILLed suite leaks nothing that counts.
+#
+# Memory is the one thing work WAITS for (docs/architecture.md#the-development-loop):
+#   mem_budget_mb            # MB a new build or suite may take now
+#   mem_wait 3072 "a build"  # wait until the budget holds 3072 MB
+# Started at -j1 on a full machine, a build crawled beside the others and
+# all of them were slow; waiting its turn, it starts at a proper -j. The
+# budget is the smaller of what is free now (all real use, claimed or not:
+# the person's own programs, app instances) and what the claims leave of
+# the total (a build that started a second ago and has not grown yet), each
+# less the person's reserve. Long-lived app instances claim nothing: they
+# idle most of the time, and what they use is already out of what is free.
 
-_cpu_claims_dir="/tmp/lobole-cpu-claims-$(id -u)"
+_cpu_claims_dir="${LOBOLE_CLAIMS_DIR:-/tmp/lobole-cpu-claims-$(id -u)}"
 
-cpu_claim() { # jobs -- claimed for this shell ($$) until it exits
+cpu_claim() { # jobs [mem_mb] [what...] -- claimed for this shell ($$)
   # No EXIT trap (it would replace the caller's): a claim lasts exactly as
   # long as its pid, and the next reader removes it once the pid is gone.
+  local jobs="$1" mem="${2:-0}"
+  shift
+  [ $# -gt 0 ] && shift
   mkdir -p "$_cpu_claims_dir" 2>/dev/null || return 0
-  echo "$1" > "$_cpu_claims_dir/$$" 2>/dev/null || true
+  echo "$jobs $mem ${*:-$(basename "$0")}" > "$_cpu_claims_dir/$$" \
+    2>/dev/null || true
 }
 
-cpu_claimed_by_others() {
-  local f pid n total=0
+# Every other live claim, one line each: "pid jobs mem_mb what...".
+_live_claims() {
+  local f pid line
   for f in "$_cpu_claims_dir"/*; do
     [ -f "$f" ] || continue
     pid="${f##*/}"
     [ "$pid" = "$$" ] && continue
     case "$pid" in *[!0-9]*) continue ;; esac
-    if ! kill -0 "$pid" 2>/dev/null; then
+    # Gone, or a zombie its parent has not reaped yet (kill -0 still
+    # answers for one, and it holds nothing): a claim of the past.
+    if ! kill -0 "$pid" 2>/dev/null ||
+      { [ -r "/proc/$pid/stat" ] &&
+        [ "$(sed 's/.*) //; s/ .*//' "/proc/$pid/stat" 2>/dev/null)" = Z ]; }; then
       rm -f "$f"
       continue
     fi
-    n="$(cat "$f" 2>/dev/null)"
+    line="$(head -1 "$f" 2>/dev/null)" || continue
+    echo "$pid $line"
+  done
+}
+
+cpu_claimed_by_others() {
+  local pid n mem what total=0
+  while read -r pid n mem what; do
     case "$n" in '' | *[!0-9]*) continue ;; esac
     total=$((total + n))
-  done
+  done < <(_live_claims)
   echo "$total"
+}
+
+mem_claimed_by_others() { # MB
+  local pid n mem what total=0
+  while read -r pid n mem what; do
+    case "$mem" in '' | *[!0-9]*) continue ;; esac
+    total=$((total + mem))
+  done < <(_live_claims)
+  echo "$total"
+}
+
+mem_reserve_mb() { # what stays free for the person at the machine
+  local reserve_file reserve_mb
+  reserve_file="${XDG_CONFIG_HOME:-$HOME/.config}/lobole-dev/memory-reserve-mb"
+  reserve_mb="${LOBOLE_MEM_RESERVE_MB:-}"
+  if [ -z "$reserve_mb" ] && [ -r "$reserve_file" ]; then
+    reserve_mb="$(tr -dc '0-9' < "$reserve_file")"
+  fi
+  case "$reserve_mb" in '' | *[!0-9]*) reserve_mb=4096 ;; esac
+  echo "$reserve_mb"
+}
+
+_mem_kb() { # "available_kb total_kb"
+  if [ "$(uname -s)" = Darwin ]; then
+    local page free_pages
+    page="$(sysctl -n hw.pagesize)"
+    free_pages="$(vm_stat | awk '/Pages (free|inactive|speculative|purgeable)/ {gsub(/\./, "", $NF); n += $NF} END {print n}')"
+    echo "$((free_pages * page / 1024)) $(($(sysctl -n hw.memsize) / 1024))"
+  else
+    awk '/MemAvailable/ {a = $2} /MemTotal/ {t = $2} END {print a, t}' \
+      /proc/meminfo
+  fi
+}
+
+mem_budget_mb() { # MB a new build or suite may take now (may be negative)
+  local avail_kb total_kb reserve now left
+  read -r avail_kb total_kb < <(_mem_kb)
+  reserve="$(mem_reserve_mb)"
+  now=$((avail_kb / 1024 - reserve))
+  left=$((total_kb / 1024 - reserve - $(mem_claimed_by_others)))
+  if [ "$now" -lt "$left" ]; then echo "$now"; else echo "$left"; fi
+}
+
+# Waits until the budget holds `need` MB. Says what it waits for (each
+# claim, by what it is) when it starts and once a minute. Never forever:
+# after $LOBOLE_MEM_WAIT_S (1800) it goes ahead and says so, so a claim
+# that leaks past its pid's check cannot stop every build on the machine.
+# LOBOLE_MEM_WAIT=0 does not wait at all.
+mem_wait() { # need_mb [who]
+  local need="$1" who="${2:-$(basename "$0")}" budget waited=0 told=-60
+  local limit="${LOBOLE_MEM_WAIT_S:-1800}" step="${LOBOLE_MEM_WAIT_STEP_S:-5}"
+  [ "${LOBOLE_MEM_WAIT:-1}" = 0 ] && return 0
+  while :; do
+    budget="$(mem_budget_mb)"
+    [ "$budget" -ge "$need" ] && return 0
+    if [ "$waited" -ge "$limit" ]; then
+      echo "$who: waited ${waited} s for ${need} MB; starting with ${budget} MB" >&2
+      return 0
+    fi
+    if [ $((waited - told)) -ge 60 ]; then
+      told=$waited
+      echo "$who: waiting for memory: needs ${need} MB, the budget holds ${budget} MB" \
+        "(reserve $(mem_reserve_mb) MB; LOBOLE_MEM_WAIT=0 skips the wait). Claimed by:" >&2
+      _live_claims | while read -r pid n mem what; do
+        echo "  $what (pid $pid): ${mem:-0} MB, -j${n}" >&2
+      done
+    fi
+    sleep "$step"
+    waited=$((waited + step))
+  done
 }
 
 busy_cpus() { # ncpus -- busy over one second, from /proc/stat

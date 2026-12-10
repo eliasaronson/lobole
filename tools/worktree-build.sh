@@ -85,6 +85,9 @@ BUILD_TYPE="${BUILD_TYPE:-Release}"
 # worktrees at one job per core got the machine's OOM killer to take the
 # agent host itself.
 JOBS="$("$ROOT/tools/build-jobs")"
+# shellcheck source=cpu-claims.sh
+. "$ROOT/tools/cpu-claims.sh"
+cpu_claim "$JOBS" $((JOBS * 1536)) "worktree-build $ROOT"
 
 # A tree on another environment's store paths shares nothing with this one
 # in ccache (the -isystem path is in every hash). This tree's own is put back

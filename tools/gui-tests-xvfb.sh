@@ -257,7 +257,7 @@ if [ "$SHARDS" = auto ]; then
   [ "$SHARDS" -gt "$mem" ] && SHARDS=$mem
   echo "shards: $SHARDS ($free CPUs free, memory for $mem; -j N to choose)"
 fi
-cpu_claim "$SHARDS"
+cpu_claim "$SHARDS" $((SHARDS * 700)) "GUI suite"
 # It refuses a partition the engine's filter would read as running a test
 # twice or not at all, naming the tests (docs/ui/testing.md#running-them).
 if ! python3 "$ROOT/tools/gui_shard.py" --list "$WORK/list" --times "$TIMES" \

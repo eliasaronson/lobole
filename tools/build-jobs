@@ -15,34 +15,31 @@
 # quarter of the memory's count: three worktree builds at -j8 beside two
 # generators and a GUI suite took 70 s a compile against 10-17 s.
 #
+# Below two jobs' worth it waits for memory (tools/cpu-claims.sh mem_wait),
+# and the memory it divides is what the other builds' and suites' CLAIMS
+# leave, not only what is free this second.
+#
 # And not out of ALL the free memory: dividing every MemAvailable byte among
 # compilers left the person at the machine nothing for their own work. A
 # reserve stays free -- 4 GB, or the MB in $LOBOLE_MEM_RESERVE_MB, or in
 # ~/.config/lobole-dev/memory-reserve-mb for a lasting choice (raise it
 # before a video call; 0 gives everything back to the builds).
 set -euo pipefail
-per_mb="${1:-1536}"
-reserve_file="${XDG_CONFIG_HOME:-$HOME/.config}/lobole-dev/memory-reserve-mb"
-reserve_mb="${LOBOLE_MEM_RESERVE_MB:-}"
-if [ -z "$reserve_mb" ] && [ -r "$reserve_file" ]; then
-  reserve_mb="$(tr -dc '0-9' < "$reserve_file")"
-fi
-case "$reserve_mb" in '' | *[!0-9]*) reserve_mb=4096 ;; esac
-if [ "$(uname -s)" = Darwin ]; then
-  page_bytes="$(sysctl -n hw.pagesize)"
-  free_pages="$(vm_stat | awk '/Pages (free|inactive|speculative|purgeable)/ {gsub(/\./, "", $NF); n += $NF} END {print n}')"
-  avail_kb=$(( free_pages * page_bytes / 1024 ))
-  cores="$(sysctl -n hw.ncpu)"
-else
-  avail_kb="$(awk '/MemAvailable/ {print $2}' /proc/meminfo)"
-  cores="$(nproc)"
-fi
-avail_kb=$(( avail_kb - reserve_mb * 1024 ))
-jobs=$(( avail_kb / (per_mb * 1024) ))
-[ "$jobs" -lt 1 ] && jobs=1
-[ "$jobs" -gt "$cores" ] && jobs="$cores"
 # shellcheck source=cpu-claims.sh
 . "$(dirname "${BASH_SOURCE[0]}")/cpu-claims.sh"
+per_mb="${1:-1536}"
+if [ "$(uname -s)" = Darwin ]; then cores="$(sysctl -n hw.ncpu)"; else cores="$(nproc)"; fi
+# Below two jobs' worth of memory it WAITS rather than starting at -j1 and
+# crawling beside the others (tools/cpu-claims.sh mem_wait); the budget it
+# then divides counts the memory other builds and suites have claimed, not
+# only what is free this second.
+min_jobs="${LOBOLE_MIN_JOBS:-2}"
+[ "$min_jobs" -gt "$cores" ] && min_jobs="$cores"
+mem_wait $((min_jobs * per_mb)) "build-jobs"
+budget="$(mem_budget_mb)"
+jobs=$(( budget / per_mb ))
+[ "$jobs" -lt 1 ] && jobs=1
+[ "$jobs" -gt "$cores" ] && jobs="$cores"
 left=$(( cores - $(cpu_claimed_by_others) ))
 floor=$(( (jobs + 3) / 4 ))
 [ "$left" -lt "$floor" ] && left=$floor
