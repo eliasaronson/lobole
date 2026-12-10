@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 #include "remote/RemoteTube.h"
+#include "remote/results/TubeResults.h"
 
 #include "cad/CADKernel.h"
 #include "core/Document.h"
@@ -61,12 +62,7 @@ static constexpr MethodDoc TubeMethods[] = {
      "where that number came from. With no rules set it answers null and "
      "lists what IS stocked, so a picker built from it cannot offer a size "
      "set_tube_rules would refuse.",
-     "part", remote::Deferrable,
-     "rules:{material:string, max_thinning:number, "
-     "former_radii_mm:number[], min_straight:number|string, "
-     "tail_length:number|string, former_radii_mm_expr?:string[], "
-     "min_straight_expr?:string, tail_length_expr?:string, "
-     "max_thinning_expr?:string}|null, stocked?:object"},
+     "part", remote::Deferrable, remote::Returns<TubeRulesAnswer>()},
     {"check_frame",
      "Is this frame a TRUSS, and can its nodes be built? On the member "
      "graph: a member welded to nothing at one end (a lever, and a space "
@@ -183,33 +179,57 @@ std::string Join(const std::vector<std::string>& v) {
   return out;
 }
 
-json SizesJson(const std::string& material) {
-  json arr = json::array();
-  for (const std::string& s : tube::SizesFor(material))
-    arr.push_back(s);
-  return arr;
+// What is stocked, per material: a material with no member here is refused
+// rather than left out of the answer.
+TubeStocked StockedOf() {
+  TubeStocked out;
+  for (const std::string& mat : tube::Materials()) {
+    std::vector<std::string>* sizes =
+        mat == "steel"                   ? &out.steel
+        : mat == "steel_4130_normalized" ? &out.steel_4130_normalized
+        : mat == "stainless_steel"       ? &out.stainless_steel
+        : mat == "aluminum_6061_t6"      ? &out.aluminum_6061_t6
+        : mat == "titanium"              ? &out.titanium
+                                         : nullptr;
+    if (sizes == nullptr)
+      throw std::logic_error("tube material '" + mat +
+                             "' has no member in TubeStocked "
+                             "(src/remote/results/TubeResults.h)");
+    *sizes = tube::SizesFor(mat);
+  }
+  return out;
 }
 
-json RulesJson(const tube::TubeRules& r) {
-  json j = {{"material", r.material},
-            {"max_thinning", r.EffectiveMaxThinning()}};
-  j["former_radii_mm"] = r.formerRadii; // empty = any radius
+TubeRulesRow RulesOf(const tube::TubeRules& r) {
+  TubeRulesRow out;
+  out.material = r.material;
+  out.max_thinning = r.EffectiveMaxThinning();
+  out.former_radii_mm = r.formerRadii; // empty = any radius
   // Each text beside the number it drives
   // (docs/tube/README.md#rules-that-are-expressions).
-  WriteExprTexts(j, "former_radii_mm", r.formerRadiiExpr);
-  WriteExprText(j, "min_straight", r.minStraight.expr);
-  WriteExprText(j, "tail_length", r.tailLength.expr);
-  WriteExprText(j, "max_thinning", r.maxThinning.expr);
+  for (const std::string& t : r.formerRadiiExpr)
+    if (!t.empty()) {
+      out.former_radii_mm_expr = r.formerRadiiExpr;
+      break;
+    }
+  if (!r.minStraight.expr.empty())
+    out.min_straight_expr = r.minStraight.expr;
+  if (!r.tailLength.expr.empty())
+    out.tail_length_expr = r.tailLength.expr;
+  if (!r.maxThinning.expr.empty())
+    out.max_thinning_expr = r.maxThinning.expr;
   // The straight a clamp needs and the tail a bender grips are multiples of
   // the MEMBER's diameter, so they are reported as the rule rather than as a
   // number that would be wrong for every member but one.
-  j["min_straight"] = r.minStraight > 0.0
-                          ? json(r.minStraight.value)
-                          : json("2 x the member's outer diameter");
-  j["tail_length"] = r.tailLength > 0.0
-                         ? json(r.tailLength.value)
-                         : json("1.5 x the member's outer diameter");
-  return j;
+  if (r.minStraight > 0.0)
+    out.min_straight = r.minStraight.value;
+  else
+    out.min_straight = std::string("2 x the member's outer diameter");
+  if (r.tailLength > 0.0)
+    out.tail_length = r.tailLength.value;
+  else
+    out.tail_length = std::string("1.5 x the member's outer diameter");
+  return out;
 }
 
 } // namespace
@@ -287,20 +307,18 @@ bool HandleTubeRpc(ui::AppState& state, Document* doc, const std::string& m,
     if (const std::string bad = tube::Validate(r); !bad.empty())
       throw std::runtime_error(bad);
     active.SetTube(r);
-    out = {{"rules", RulesJson(r)}};
+    out = {{"rules", Answer(RulesOf(r))}};
     return true;
   }
 
   if (m == "get_tube_rules") {
     const Document& subject = SubjectPart(state, doc, p);
-    if (!subject.Tube()) {
-      json materials = json::object();
-      for (const std::string& mat : tube::Materials())
-        materials[mat] = SizesJson(mat);
-      out = {{"rules", nullptr}, {"stocked", std::move(materials)}};
-      return true;
-    }
-    out = {{"rules", RulesJson(*subject.Tube())}};
+    TubeRulesAnswer answer;
+    if (!subject.Tube())
+      answer.stocked = StockedOf();
+    else
+      answer.rules = RulesOf(*subject.Tube());
+    out = remote::Answer(answer);
     return true;
   }
 

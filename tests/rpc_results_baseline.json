@@ -1,5 +1,5 @@
 {
- "string_rows": 278,
+ "string_rows": 277,
  "struct_rows": [
   "accept_candidates",
   "add_assertion",
@@ -48,6 +48,7 @@
   "get_part_source",
   "get_print_process",
   "get_print_settings",
+  "get_tube_rules",
   "grow_faces",
   "import_sketch",
   "insert_route_node",
