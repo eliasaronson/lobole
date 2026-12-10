@@ -2637,24 +2637,32 @@ def build_body_panels(d, DB, set_material=None):
 
 def place_fasteners(d, DB):
     """Each panel's screws and weld nuts into the ACTIVE assembly (ISO 7380
-    M5 button heads, ISO 4032 M5 nuts). Returns how many of each."""
+    M5 button heads, ISO 4032 M5 nuts), each through fit_fastener where its
+    hole agrees (fs_fit.bolt), else placed where it is stated. Returns how
+    many."""
+    import fs_fit as FIT
     import susp_hardware as HW
     n = 0
     items = list(DB["panels"].items()) + floor_items(DB)
     for nm, p in items:
         for head, out, nut, length in fastener_poses(
                 p, floor=nm.startswith(FLOOR_PART)):
-            r = d.call("add_fastener", standard="iso7380", size="M5",
-                       length=float(length),
-                       position=[float(v) for v in head],
-                       orientation=HW.quat_z(-np.asarray(out)))
-            if r.get("error"):
-                raise SystemExit(f"{nm} screw: {r}")
-            r = d.call("add_fastener", standard="iso4032", size="M5",
-                       position=[float(v) for v in nut],
-                       orientation=HW.quat_z(np.asarray(out)))
-            if r.get("error"):
-                raise SystemExit(f"{nm} nut: {r}")
+            def placed(nm=nm, head=head, out=out, nut=nut, length=length):
+                r = d.call("add_fastener", standard="iso7380", size="M5",
+                           length=float(length),
+                           position=[float(v) for v in head],
+                           orientation=HW.quat_z(-np.asarray(out)))
+                if r.get("error"):
+                    raise SystemExit(f"{nm} screw: {r}")
+                r = d.call("add_fastener", standard="iso4032", size="M5",
+                           position=[float(v) for v in nut],
+                           orientation=HW.quat_z(np.asarray(out)))
+                if r.get("error"):
+                    raise SystemExit(f"{nm} nut: {r}")
+            grip = float(np.linalg.norm(np.asarray(nut, float) -
+                                        np.asarray(head, float)))
+            FIT.bolt(d, head, out, "M5", grip, "iso7380", nut_std="iso4032",
+                     fallback=placed)
             n += 1
     return n
 

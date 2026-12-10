@@ -18,7 +18,8 @@ project, after fs_car has assembled it (fs_car_mount.mount_car):
 - `add_joint`: the one place a joint is authored (every caller's
   add_joint goes through it), in the lowest sub-assembly holding both
   sides;
-- `bolt`: a screw and its nut (ISO 4017/4762/7380 + 4032) on an axis;
+- `bolt`: a screw and its nut (ISO 4017/4762/7380 + 4032) on an axis,
+  through fit_fastener where the hole agrees (fs_fit);
 - `drill`: a through hole in a part, in the part's own frame.
 """
 import math
@@ -31,6 +32,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 import fs_car_mass as KM          # noqa: E402
+import fs_fit as FIT              # noqa: E402
 import susp_hardware as HW        # noqa: E402
 
 JOINT_TOUCH_MM = 0.1     # attach::kJointTouchMm: what add_joint accepts
@@ -289,24 +291,40 @@ def bolt(d, head, out, size, grip, std="iso4017", nut=True, length=None,
     along -out through `grip` mm of material, and its nut on the far face.
     `name` names the occurrences where they are placed (the BOM row stays
     the designation): the screw `name`, its nut "<name> nut".
-    Returns (screw occurrence, nut occurrence or None)."""
+    Through fit_fastener where the hole is there and agrees (fs_fit.bolt:
+    the parts it clamps are then mated to each other); otherwise placed
+    where it is stated, as add_fastener did.
+    Returns (screw occurrence, nut occurrence or None, fitted)."""
     out = HW.unit(out)
     head = np.asarray(head, float)
     L = length or (HW.bolt_length(grip, size, nut) if std == "iso4017"
                    else screw_length(grip, size, nut))
     kw = {"name": name} if name else {}
-    r = ok(d.call("add_fastener", standard=std, size=size, length=float(L),
-                  position=[float(v) for v in head],
-                  orientation=HW.quat_z(-out), **kw), f"{std} {size}")
+    nstd = HW.lock_nut(size, head - out * grip)[0] if nut else None
+
+    def placed():
+        r = ok(d.call("add_fastener", standard=std, size=size,
+                      length=float(L),
+                      position=[float(v) for v in head],
+                      orientation=HW.quat_z(-out), **kw), f"{std} {size}")
+        n = None
+        if nut:
+            kn = {"name": f"{name} nut"} if name else {}
+            nr = ok(d.call("add_fastener", standard=nstd, size=size,
+                           position=[float(v) for v in head - out * grip],
+                           orientation=HW.quat_z(out), **kn), f"nut {size}")
+            n = nr["occurrence"]
+        return r["occurrence"], n, False
+
+    r = FIT.bolt(d, head, out, size, grip, std, nut_std=nstd, name=name,
+                 fallback=placed)
+    if isinstance(r, tuple):
+        return r
     n = None
-    if nut:
-        kn = {"name": f"{name} nut"} if name else {}
-        nstd, _ = HW.lock_nut(size, head - out * grip)
-        nr = ok(d.call("add_fastener", standard=nstd, size=size,
-                       position=[float(v) for v in head - out * grip],
-                       orientation=HW.quat_z(out), **kn), f"nut {size}")
-        n = nr["occurrence"]
-    return r["occurrence"], n
+    for oid, part in zip(r.get("placed") or [], r.get("parts") or []):
+        if oid != r["occurrence"] and not part.startswith("ISO 7089"):
+            n = oid
+    return r["occurrence"], n, True
 
 
 ISO4762_L = (8, 10, 12, 16, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 80)

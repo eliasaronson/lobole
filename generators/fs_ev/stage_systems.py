@@ -38,6 +38,7 @@ sys.path.insert(0, os.path.join(ROOT, "python"))
 
 import fs_spec as S                  # noqa: E402
 import fs_mount as FM                # noqa: E402
+import fs_fit as FIT                 # noqa: E402
 import fs_folders as FF  # noqa: E402
 import fs_systems as SY              # noqa: E402
 import fs_shapes as SH               # noqa: E402
@@ -352,38 +353,60 @@ def folder_name(gname):
     return f"Systems: {gname}"
 
 
-def fastener_calls(D, gname):
-    """The add_fastener calls for the screws, washers and nuts of one
-    system."""
+def nut_standard(f):
+    """The nut of a recorded fastener, or None."""
+    if not f["nut"]:
+        return None
+    pn = np.array(f["head"]) + np.array(f["axis"]) * f["grip"]
+    return f.get("nut_std") or HW.lock_nut(f["size"], pn)[0]
+
+
+def calls_of(f):
+    """The add_fastener calls that place one recorded fastener where it is
+    stated: its screw, the washer and nut behind."""
     calls = []
+    ax = np.array(f["axis"])
+    head = np.array(f["head"])
+    calls.append({"method": "add_fastener", "params": {
+        "standard": f["std"], "size": f["size"],
+        "length": f["length"], "position": f["head"],
+        "orientation": HW.quat_z(ax)}})
+    if f["washer"] and f["nut"]:
+        pw = head + ax * f["grip"]
+        calls.append({"method": "add_fastener", "params": {
+            "standard": "iso7089", "size": f["size"],
+            "position": [float(v) for v in pw],
+            "orientation": HW.quat_z(-ax)}})
+        pn = pw + ax * SY.WASHER_T[f["size"]]
+    elif f["nut"]:
+        pn = head + ax * f["grip"]
+    else:
+        pn = None
+    if pn is not None:
+        calls.append({"method": "add_fastener", "params": {
+            "standard": nut_standard(f), "size": f["size"],
+            "position": [float(v) for v in pn],
+            "orientation": HW.quat_z(-ax)}})
+    return calls
+
+
+def place_fasteners(d, D, gname):
+    """One system's fasteners into the ACTIVE assembly, each through
+    fit_fastener where its hole agrees (fs_fit.bolt: the parts it clamps
+    are then mated to each other), else placed where it is stated."""
     for f in D["fasteners"]:
         if f.get("group") != gname:
             continue
-        ax = np.array(f["axis"])
-        head = np.array(f["head"])
-        calls.append({"method": "add_fastener", "params": {
-            "standard": f["std"], "size": f["size"],
-            "length": f["length"], "position": f["head"],
-            "orientation": HW.quat_z(ax)}})
-        if f["washer"] and f["nut"]:
-            pw = head + ax * f["grip"]
-            calls.append({"method": "add_fastener", "params": {
-                "standard": "iso7089", "size": f["size"],
-                "position": [float(v) for v in pw],
-                "orientation": HW.quat_z(-ax)}})
-            pn = pw + ax * SY.WASHER_T[f["size"]]
-        elif f["nut"]:
-            pn = head + ax * f["grip"]
-        else:
-            pn = None
-        if pn is not None:
-            calls.append({"method": "add_fastener", "params": {
-                "standard": f.get("nut_std") or HW.lock_nut(f["size"],
-                                                             pn)[0],
-                "size": f["size"],
-                "position": [float(v) for v in pn],
-                "orientation": HW.quat_z(-ax)}})
-    return calls
+
+        def placed(f=f):
+            for c in calls_of(f):     # add_fastener runs outside a batch
+                r = d.call("add_fastener", **c["params"])
+                if isinstance(r, dict) and r.get("error"):
+                    raise SystemExit(f"fasteners: {r}")
+        FIT.bolt(d, f["head"], -np.array(f["axis"]), f["size"], f["grip"],
+                 f["std"], nut_std=nut_standard(f),
+                 washer_under_nut=bool(f["washer"] and f["nut"]),
+                 fallback=placed)
 
 
 def build_systems(d, D, log=print):
@@ -429,11 +452,7 @@ def build_systems(d, D, log=print):
                                          "orientation": [0, 0, 0, 1],
                                          "mirror": True}), p["name"] + " R")
                 occ[p["name"] + " (R)"] = [gname, r["id"]]
-        calls = fastener_calls(D, gname)
-        for c in calls:            # add_fastener runs outside a batch
-            r = d.call("add_fastener", **c["params"])
-            if isinstance(r, dict) and r.get("error"):
-                raise SystemExit(f"fasteners: {r}")
+        place_fasteners(d, D, gname)
     d.call("add_assembly", name=ASM)
     d.call("set_active_part", part=ASM)
     for gname in groups:

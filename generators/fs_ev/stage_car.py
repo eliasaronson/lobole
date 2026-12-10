@@ -38,6 +38,7 @@ import fs_spec as S              # noqa: E402
 import fs_folders as FF  # noqa: E402
 import fs_car as K               # noqa: E402
 import fs_car_mass as KM          # noqa: E402
+import fs_fit as FIT              # noqa: E402
 import fs_rules as R            # noqa: E402
 from lobole.client import Client  # noqa: E402
 
@@ -971,6 +972,9 @@ def main():
     rec.r["input_key"] = key
     if args.rebuild or old.get("key") != key or not os.path.exists(PROJECT):
         build(d, rec)
+        # the bolted joints: how many went through fit_fastener (and the
+        # mates that hold what they clamp), and why the rest did not
+        rec.r["build"]["fit_fastener"] = FIT.summary()
         os.makedirs(os.path.dirname(KEYFILE), exist_ok=True)
         json.dump({"key": key, "gearbox_kg":
                    rec.r["build"]["gearbox"]["kg_per_corner"],

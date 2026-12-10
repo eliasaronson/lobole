@@ -479,13 +479,16 @@ def mount_axle(d, axle):
                     ref, (head[0], head[1], nut_u))
             grip = 0.0 if nu is None else float(np.linalg.norm(h - nu))
             d.call("set_active_part", part=asm)
-            sc, nt = M.bolt(d, h, o, size, grip, std=std,
-                            nut=nu is not None, length=length,
-                            name=f"{what} {s}")
+            sc, nt, fitted = M.bolt(d, h, o, size, grip, std=std,
+                                    nut=nu is not None, length=length,
+                                    name=f"{what} {s}")
             part_occ = occ[f"{rides}_{s}"]
-            _fasten(d, f"{what} {s} {n}", part_occ, sc)
-            if nt:
-                _fasten(d, f"{what} nut {s} {n}", part_occ, nt)
+            # a fitted joint's pieces ride their holes, and the parts it
+            # clamps are mated: only one placed by hand needs its mates
+            if not fitted:
+                _fasten(d, f"{what} {s} {n}", part_occ, sc)
+                if nt:
+                    _fasten(d, f"{what} nut {s} {n}", part_occ, nt)
             n += 1
     rows = [{"axle": axle, "fasteners": n}]
     # the bearings pressed in, the end caps clamped on the sleeves' ends

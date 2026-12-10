@@ -182,6 +182,9 @@ def run(d, g_gear, clock, axles=("front", "rear")):
         t0 = time.time()
         out[axle]["fastening"] = CMT.mount_axle(d, axle)
         clock(f"corner {axle}: fastened (corner_mounting)", t0)
+    # the bolted joints through fit_fastener, and why the rest are not
+    import fs_fit as FIT
+    out["fit_fastener"] = FIT.summary()
     # T 2.8.3 / T 2.6.4: the whole corner, both sides, against everything
     # that moves relative to it, the rack stop to stop at the travel's ends
     # (corner_motion; requirements only, nothing placed or moved)

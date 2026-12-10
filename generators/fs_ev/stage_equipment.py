@@ -231,10 +231,7 @@ def build(d, EQD, log=print):
                                      "mirror": True})
                 r = ok(d.call("add_occurrence", **a2), p["name"] + " R")
                 occ[p["name"] + " (R)"] = [gname, r["id"]]
-        for c in SY.fastener_calls(EQD, gname):
-            r = d.call("add_fastener", **c["params"])
-            if isinstance(r, dict) and r.get("error"):
-                raise SystemExit(f"fasteners: {r}")
+        SY.place_fasteners(d, EQD, gname)
     d.call("add_assembly", name=TOP)
     d.call("set_active_part", part=TOP)
     for gname in EQ.GROUPS:
@@ -556,6 +553,7 @@ def main():
                new_name="scratch")
         built = build(d, EQD)
         rec.r["build_errors"] = list(SY.BUILD_ERRORS)
+        rec.r["fit_fastener"] = SY.FIT.summary()
     with rec.step("joints"):
         jr = make_joints(d, EQD, built)
         rec.r["joints"] = {"made": sum(1 for r in jr if not r.get("error")),
