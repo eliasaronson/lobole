@@ -140,7 +140,7 @@ own client and every smoke keep full precision and nothing typed changes.
 
 Side by side only: files cross, no code does.
 
-- **A recipe page**, `docs/interchange/sculta.md`, served by `help()` like
+- **A recipe page**, a new page in `docs/interchange/` (`sculta.md`), served by `help()` like
   every area document, with the short name `help('organic-shapes')`
   (`DOC_TOPICS`). It says:
   - what belongs on which side (the organic body in Sculta; every hole,
@@ -304,7 +304,7 @@ Each lands on its own and leaves the app whole.
   - `tests/mcp_short_gate.py` (new, headless) and `tests/CMakeLists.txt`.
   - `tests/mcp_smoke.py`.
 - **Stage 3.**
-  - `docs/interchange/sculta.md` (new); `docs/interchange/README.md` (a
+  - the new page in `docs/interchange/` (`sculta.md`); `docs/interchange/README.md` (a
     link).
   - `python/lobole/mcp.py`: `DOC_TOPICS`, `AGENT_DOCS`, the two sentences.
   - `tests/agent_prose.py`: the page's vocabulary.
