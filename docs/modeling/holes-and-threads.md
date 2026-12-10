@@ -222,7 +222,12 @@ place of the holes: the mating part's side of the joint. `sketch_id`,
   (`derived::WouldCycle` counts a pattern link as an edge), and the file
   loads and regenerates with the source absent (golden
   `v271-hole-pattern-copy`).
-- The source's active configuration is the one taken.
+- The source's active configuration is the one taken. A pattern that
+  differs per configuration would need the `configuration` field a Derived
+  has; it is not built.
+- **On a curved skin** the pattern stands on a Frame (a body panel's, in
+  the panel's plane): the holes are drilled along the Frame's Z, and the
+  pattern mate's face contact is the Frames', not checked against the skin.
 
 **Made from where the parts stand, once.** During an in-context edit
 `derive_pattern {occurrence, pattern, face, name?}` adds a copy of a

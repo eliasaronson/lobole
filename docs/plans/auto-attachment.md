@@ -239,10 +239,10 @@ study's interface forces and does not change one.
 6. The generator: generators/fs_ev/fs_mount.py shrinks to the calls above;
    fs_car_mount.py, stage_systems.py (`make_joints`, `weld_tabs`),
    fs_bodywork.py (`fasteners`), susp_hardware.py (`bolt_stack`,
-   `bolt_length`). Removing `fs_mount.drill`, `fs_systems._sheet_bolt_holes`
-   and the hand-laid panel holes is the joint-patterns plan's stage 5
-   ([joint-patterns.md](joint-patterns.md#stages)); this stage keeps the
-   welds and the point resolver.
+   `bolt_length`). The body panels, the cockpit's tabs, the firewall and
+   the undertray already join by hole patterns
+   ([fasteners in a pattern](../assemblies/README.md#fasteners-in-a-pattern));
+   this stage keeps the welds and the point resolver.
 
 ## Stages
 

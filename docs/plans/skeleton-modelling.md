@@ -149,7 +149,8 @@ An assembly already follows a part a variable changed
 - The answer's `regen` names an assembly the follow-up solve left with
   errored or held-apart mates, as a part's broken features are named
   (CLAUDE.md, "Refuse, don't substitute").
-- `set_mate {a?, b?}` replaces a mate's connectors in place, keeping its
+- `set_mate {a?, b?}` replaces a mate's connectors in place (a `pattern`
+  anchor among them, docs/assemblies/README.md#pattern-mates), keeping its
   id, so relations, motion studies and configurations that name it keep
   resolving; a connector that does not resolve is refused naming what the
   occurrence's part has, and nothing changes. One undo step.

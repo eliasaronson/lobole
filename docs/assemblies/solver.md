@@ -168,7 +168,12 @@ hole patterns' joint frames, and the placement pass treats it as any
 fastened mate: it places a side and joins the rigid cluster, and a second
 one into the same cluster -- a panel on two brackets -- or a fastener
 (`bolted`) mate on the same joint is judged in closed form above, `redundant` or `loop does not
-close (off by 0.500 mm)`. What is its own is one check after write-back
+close (off by 0.500 mm)`. That needs the brackets to be one rigid cluster
+already: a panel on tabs placed by moving mates puts its second pattern mate
+into the loop pass instead, so weld or fasten the tabs first. A pattern mate
+between two placements that are both fixed -- a frame tab and a part bolted
+to it, each in a fixed sub-assembly of the car -- places nothing and is the
+same closed-form check. What is its own is one check after write-back
 (`assembly::CheckPatternMates`, src/core/PatternMate.cpp): each pattern mate
 whose connectors resolved has its two layouts compared again, b's holes
 turned over about X onto a's joint frame ([u, v] to [u, -v]), a mirrored
