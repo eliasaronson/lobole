@@ -1467,7 +1467,8 @@ cavity cases (`tests/fuzz/cases/rebuild-139.jsonl`) still refuse.
   `expected_count: 1` picks an element from a fact of the drawing, which is
   how the [reference parts](../modeling/reference-parts.md) pick every edge
   and face. The two point filters read one `max_distance` two ways, so both
-  at once are refused.
+  at once are refused. It also filters by what made an element and by the
+  faces an edge joins: [query geometry](#query-geometry).
 - `grow_faces {faces}` — the faces of the one hole, boss or pocket the
   given faces belong to, with the names it `added` and the `host_normal` of
   the face it sits in; refused, saying why, when no inner loop bounds them.
@@ -1477,6 +1478,30 @@ cavity cases (`tests/fuzz/cases/rebuild-139.jsonl`) still refuse.
   exactly the frame a mate connector with the same spec uses.
 - `geometry_snapshot` / `validate_snapshot` — frozen, revision-bound edge
   measurements ([../scripting/sdk.md](../scripting/sdk.md#measurement-snapshots)).
+
+### Query geometry
+
+`query_geometry` and `list_elements` select through one resolver,
+`src/remote/ElementQuery.{h,cpp}`, so the two cannot disagree. Beside the
+geometric filters above, `query_geometry` takes list_elements' maker
+filter -- `made_by` (a feature id or name; a pattern means its copies, a
+template instance what it expanded into), `role` (`floor` = `end_cap`,
+`walls` = `side`), `entity`, `via` (a Derived feature: `made_by` then names
+a feature of its source part) -- read off the element's stable name, so an
+element with no name passes none of them. `circular: true` keeps an edge
+that is a circle or an arc: whether a rim is one circle or two half arcs is
+a detail of the file it came from. `between: [a, b]` keeps an edge joining
+a face of side `a` to a different face of side `b`, each side a face name, a
+list of them, or a face query on the same body (its own `expected_count`
+checked): the top rim of a slab is `between: ["2/cap1", {made_by: 2, role:
+"side", geometry_type: "plane"}]`. `circular` and `between` on a face query
+are refused rather than ignored.
+
+The same object, without `part`, `element_type`, `max_results` and
+`blend_measures`, is what a Fillet's edges, a Shell's open faces and a
+Draft's faces take in place of their list, with `expected_count` required
+there ([selecting by query](../modeling/README.md#selecting-by-query)): a
+query is tried here before it is used.
 
 ## Mutating responses and pictures
 

@@ -297,7 +297,10 @@ with `mass_properties` and then look, building and looking in one call with
 `extract_variables` to name them,
 [../variables/README.md](../variables/README.md#literals-that-should-be-expressions)),
 read `get_state`'s selection before acting on "this" or "the selected" and
-ask rather than guess when it is empty, state what the design is for as
+ask rather than guess when it is empty, select a blend's edges (a Shell's
+or a Draft's faces) by one query inside the feature, with its
+`expected_count`, rather than a lookup turn first
+([selecting by query](../modeling/README.md#selecting-by-query)), state what the design is for as
 [requirements](../requirements/README.md) and check them before delivering
 (only `pass` is met), give a part that carries a load a static study of each
 way it is loaded and a [buckling](../simulation/README.md#buckling) study of
@@ -339,6 +342,7 @@ test is taken out of the prompt rather than left in untested.
 | the GUI-driving RPCs need a window; headless renders, starting its renderer when first asked | `remote_smoke`, `offscreen_smoke`, `lazy_renderer_smoke` |
 | a batch given `expect` answers `expect.ok`, or an error naming each number missed with the batch applied | `batch_smoke` |
 | a batch with `rollback_on` undoes itself on a feature it broke or a missed `expect`, and the tool error says nothing was changed | `batch_smoke`, `mcp_smoke` |
+| a Fillet's edges (a Shell's, a Draft's faces) take one query with `expected_count`, resolved to the names stored; another count is refused naming what matched, nothing changed; a query in a batch sees the geometry before it | `test_element_query`, `batch_smoke`, `refused_calls_smoke` |
 | `help('examples')` lists builds that run to their stated numbers | `agent_examples_smoke`, `mcp_smoke` |
 | `help('review-checklist')` serves the checklist | `mcp_smoke`, `packaging_smoke` |
 | `help('modeling-workflow')` serves `WORKFLOW`, and the instructions send the agent there | `mcp_smoke`, `mcp_formats_gate` |
@@ -462,7 +466,11 @@ runtime by `describe`; `lobole/mcp.py` carries the prose:
   themselves are not in the tool list, which every session loads.
 - `help('feature/<Type>')` answers `{type, format, shared, params,
   contract}`: the row, the head and tail, and the type's `params` and typed
-  `contract` from `describe`, read once per attached instance. Several
+  `contract` from `describe`, read once per attached instance. The
+  Fillet/Chamfer row carries `ELEMENT_QUERY`, the keys of the query a
+  blend's edges take in place of their list; the Shell and Draft rows show
+  a face query and point there
+  ([selecting by query](../modeling/README.md#selecting-by-query)). Several
   types go in one call, `help('feature/Sketch,Extrude,Fillet')`, answering
   `{types: [...], shared}`. An unknown type is refused naming the close
   ones.

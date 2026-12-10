@@ -21,7 +21,10 @@ specifics.
   box. Over MCP: `help('review-checklist')`.
 - The workflow: `WORKFLOW` in `python/lobole/mcp.py`, over MCP
   `help('modeling-workflow')`. Variables first, constrain fully, read every
-  `regen` and `digest`, verify by numbers before pictures.
+  `regen` and `digest`, verify by numbers before pictures. A blend's edges
+  (a Shell's, a Draft's faces) are selected IN the feature by one query
+  with `expected_count`, not looked up first
+  (`docs/modeling/README.md#selecting-by-query`).
 - `generators/README.md` -- the conventions every generator keeps (refuse
   to save what is unchecked, `check_geometry` verified, `asm.check()`,
   place by mates between named frames, dimensions carry their provenance).

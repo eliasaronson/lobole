@@ -709,7 +709,12 @@ as one transaction:
   the geometry as it was before the batch. So does an `add_feature` of a
   primitive placed `on` a face or a datum, which reads that geometry when
   it is added: a Box and a Cylinder on its face build in one batch as they
-  do one call at a time. `regenerations` in the response counts the flushes.
+  do one call at a time. So does an `add_feature` or `modify_feature` whose
+  Fillet, Chamfer, Shell or Draft selects its elements by query
+  ([selecting by query](../modeling/README.md#selecting-by-query)): a
+  sketch, its extrude and a Fillet of the extrude's rims go in one batch,
+  and a count the query misses fails its call and rolls the batch back.
+  `regenerations` in the response counts the flushes.
 - **One undo step.** The calls' commands are coalesced into one ("Batch of N
   calls"); on an assembly tab, one snapshot. A project-scope edit
   (`set_variable` at project scope, `set_table`) stays its own step on the
@@ -1211,6 +1216,13 @@ before it is sent, with the server's diagnostic. `rpc_contracts_smoke`
 refuses an unknown field, a wrong type, an enum miss and a missing field of
 every type, alike from the server and the SDK, and holds `describe`'s
 column equal to the generator's.
+
+Four fields are a union: a Fillet's or Chamfer's `edges`, a Shell's
+`open_faces` and a Draft's `faces` are `object[]|object`, the element list
+or one query that `add_feature` and `modify_feature` resolve to it before
+the spec is parsed, answering `resolved` {field, count, elements}
+([selecting by query](../modeling/README.md#selecting-by-query)). The
+file reader refuses the object form: a stored feature names its elements.
 
 ### Structured errors
 

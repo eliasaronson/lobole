@@ -1675,6 +1675,51 @@ sizes: a file can hold any of them, and OpenCASCADE's loft crashes on a
 sketch at 2⁶⁴ mm. A Shell is also refused at a wall of half the body's
 thinnest extent or more, which leaves no cavity.
 
+## Selecting by query
+
+A Fillet's or Chamfer's `edges`, a Shell's `open_faces` and a Draft's
+`faces` take either the element list, `[{feature_id, element}]`, or ONE
+query object, so a blend needs no lookup turn before it:
+
+```
+{"type": "Fillet", "radius": 1,
+ "edges": {"made_by": 7, "circular": true, "expected_count": 8}}
+```
+
+The keys are [query_geometry's](../inspect/README.md#query-geometry), from
+one resolver (`src/remote/ElementQuery.{h,cpp}`): `body` (an index),
+`made_by`, `role`, `entity`, `via`; `geometry_type`, `circular` (a circle
+or an arc, for an edge); `radius` with `radius_tol`, `normal` or `axis`
+with `angle_tol_deg`, `min_length`/`max_length`, `min_area`/`max_area`,
+`near_point` or `on_point` with `max_distance`; `between: [a, b]` for edges,
+each side a face name, a list of them or a face query; and
+`expected_count`, which is REQUIRED. A query that matched twelve edges
+where four were meant would build, look right and be wrong, so another
+count is refused naming the count and the names it found (twelve of them,
+then how many more), and the corrected call needs no lookup. A match with
+no stable name is refused naming it (its body, index, kind and position):
+the feature could not follow it. So is a match on two bodies (a blend
+works on one: say `body`) and a key the query does not take, naming the
+accepted ones. A Shell, or a Draft with `body_id`, looks only at that body.
+
+`add_feature` resolves the query on the tip's bodies and `modify_feature`
+on the bodies before the feature (`Document::CachedBodiesAfter`), and both
+replace it with the names it matched before the spec is parsed, as a
+Derived's named configuration becomes its id. The stored feature,
+`get_state` and the file hold names; the format does not move, and the
+file reader refuses a query object in those fields ("a stored feature names
+its elements"). The answer says what was chosen: `resolved {field, count,
+elements: [{feature_id, element}]}`.
+
+A query resolved once is a snapshot: the fillet then follows its names, not
+the predicate, so holes added later are not filleted -- the same contract
+as picking in the GUI, and `resolved` says which were taken.
+
+Inside a `batch` a feature carrying a query reads geometry when it is
+added, so it flushes the pending regeneration first, as a primitive placed
+`on` a face does (`readsGeometryNow`, `src/remote/RemoteDispatch.cpp`); a
+count it misses fails its call and the batch rolls back.
+
 ## Refused on the bodies
 
 `add_feature`, `modify_feature` and the GUI's Accept refuse, with the
@@ -2630,7 +2675,9 @@ step; a Boolean, pattern or Split's body continues its source's material:
 `read_round` and `read_thread` ([reading a round](#reading-a-round-off-a-scan)
 and [a thread](#reading-a-thread-off-a-scan) off a scan)
 (`src/remote/RemoteMeasure.cpp`). A direct edit that would not build is
-refused by `add_feature` and `modify_feature` ([Direct edit](#direct-edit)). `get_state` lists each
+refused by `add_feature` and `modify_feature` ([Direct edit](#direct-edit)); an element
+query in a blend's, Shell's or Draft's field is resolved by both
+([selecting by query](#selecting-by-query)). `get_state` lists each
 feature with its error, warning, `suppressed` and, for a Derived, `stale`.
 
 ## GUI
