@@ -78,7 +78,7 @@ static constexpr MethodDoc ProjectMethods[] = {
      "unsaved changes included — a script that resets between phases means "
      "exactly that, so it is not gated, and `ping` is how a caller checks "
      "which instance and which project it is talking to first.",
-     "", remote::NotInBatch},
+     "", remote::NotInBatch, remote::Returns<remote::ProjectReopened>()},
     {"open_project",
      "Open a project {path} (.lob directory, .json file, or a .dsgn -- the "
      "extension before the rename, still read). Returns "
@@ -97,7 +97,8 @@ static constexpr MethodDoc ProjectMethods[] = {
      "with a `warning` naming the first; empty when every part built. "
      "building_features[] {part, feature, feature_id}, when present: "
      "features still building off the frame (get_state's `build`).",
-     "path:string", remote::NotInBatch},
+     "path:string", remote::NotInBatch,
+     remote::Returns<remote::OpenProjectAnswer>()},
     {"save_project",
      "Save the project to {path, message?, force?, overwrite_lossy?}. "
      "`path` ends in .lob (a folder, versioned with git) or .json (one "
@@ -115,7 +116,7 @@ static constexpr MethodDoc ProjectMethods[] = {
      "saves anyway and its reply carries `warning` listing what was lost. "
      "A save to any other path is never refused for it.",
      "path:string, message?:string, force?:bool, overwrite_lossy?:bool",
-     remote::NotInBatch},
+     remote::NotInBatch, remote::Returns<remote::SaveProjectAnswer>()},
     {"validation_revision",
      "Session revision of all model tabs, plus unresolved occurrence "
      "references. "
@@ -241,7 +242,8 @@ static constexpr MethodDoc ProjectMethods[] = {
      "exports one body of a part. Replies {bodies} (part) or {shapes} "
      "(assembly) — placed body shapes — plus {products} and {instances}. "
      "No `deflection`: STEP is exact, so it is refused.",
-     "path:string, part?:string|int, body?:int", remote::NotInBatch},
+     "path:string, part?:string|int, body?:int", remote::NotInBatch,
+     remote::Returns<remote::StepExportAnswer>()},
     {"export_stl",
      "Export to STL {path, stl_deflection_mm?, body?}. On an ASSEMBLY tab "
      "it writes every visible placed body at its solved placement, as "
@@ -268,7 +270,8 @@ static constexpr MethodDoc ProjectMethods[] = {
     {"export_brep",
      "Export to BREP {path}: the exact solid, so no `deflection` (that is "
      "export_stl's tessellation tolerance).",
-     "body, path", remote::NeedsPart | remote::NotInBatch},
+     "body, path", remote::NeedsPart | remote::NotInBatch,
+     remote::Returns<remote::BrepExportAnswer>()},
     {"export_visual",
      "Export a visual-quality mesh (glTF/OBJ by extension) of "
      "the part or whole assembly. glTF is written in METRES and Y-up, as "
@@ -277,41 +280,47 @@ static constexpr MethodDoc ProjectMethods[] = {
      "more triangles; default 0.1); STEP and BREP are exact solids and "
      "ignore it. Answers {path, items, document, kind}: which tab it "
      "wrote (the active one) and whether it is a part or an assembly.",
-     "deflection_mm, path", remote::NotInBatch},
+     "deflection_mm, path", remote::NotInBatch,
+     remote::Returns<remote::VisualExportAnswer>()},
     {"checkpoint_create",
      "Name the current state of the whole project a version {name}.", "name",
-     remote::NotInBatch},
-    {"checkpoint_list", "List named versions.", ""},
+     remote::NotInBatch, remote::Returns<remote::CheckpointCreated>()},
+    {"checkpoint_list", "List named versions.", "", remote::NoFlags,
+     remote::Returns<remote::CheckpointList>()},
     {"checkpoint_restore", "Put the project back to a named version {name}.",
-     "name", remote::NotInBatch},
-    {"history_log", "List the project's versions (every save).", "limit"},
+     "name", remote::NotInBatch, remote::Returns<remote::ProjectEdit>()},
+    {"history_log", "List the project's versions (every save).", "limit",
+     remote::NoFlags, remote::Returns<remote::HistoryLog>()},
     {"history_restore", "Put the project back to a version {commit}.", "commit",
-     remote::NotInBatch},
+     remote::NotInBatch, remote::Returns<remote::ProjectEdit>()},
     {"branch_list", "List separate lines of work, and which one is current.",
-     ""},
+     "", remote::NoFlags, remote::Returns<remote::BranchList>()},
     {"branch_create", "Start a separate line of work {name, switch?:true}.",
-     "name, switch", remote::NotInBatch},
+     "name, switch", remote::NotInBatch,
+     remote::Returns<remote::BranchAnswer>()},
     {"branch_switch", "Move to a separate line of work {name}.", "name",
-     remote::NotInBatch},
+     remote::NotInBatch, remote::Returns<remote::BranchAnswer>()},
     {"branch_merge",
      "Bring {name} into the current line of work. A "
      "'conflicted' status is an outcome, not an error.",
-     "name", remote::NotInBatch},
+     "name", remote::NotInBatch, remote::Returns<remote::MergeAnswer>()},
     {"conflict_list",
      "What two merged versions disagree about, in document "
      "terms — including the duplicate ids git merges "
      "cleanly and never reports.",
-     ""},
+     "", remote::NoFlags, remote::Returns<remote::ConflictList>()},
     {"conflict_resolve",
      "Resolve one conflict {path, take: mine|theirs|auto, field?}. 'auto' is "
      "the union merge for an order, a rebuild for derived geometry, and a "
      "renumber for a duplicate id.",
-     "field, path, take", remote::NotInBatch},
+     "field, path, take", remote::NotInBatch,
+     remote::Returns<remote::ConflictResolved>()},
     {"merge_finish",
      "Verify the merged project LOADS AND REGENERATES, then "
      "keep it. Refuses with {broken} when it does not.",
-     "", remote::NotInBatch},
-    {"merge_abort", "Throw an in-progress merge away.", "", remote::NotInBatch},
+     "", remote::NotInBatch, remote::Returns<remote::ProjectReopened>()},
+    {"merge_abort", "Throw an in-progress merge away.", "", remote::NotInBatch,
+     remote::Returns<remote::ProjectReopened>()},
     {"set_variable",
      "Add or redefine a variable {name, expression, comment?, "
      "scope: project|part}; returns value, the active part's regen and "
@@ -320,7 +329,7 @@ static constexpr MethodDoc ProjectMethods[] = {
      "(docs/requirements/README.md#expression).",
      "name:string, expression:string|number, scope?:'project'|'part', "
      "comment?:string",
-     remote::Deferrable},
+     remote::Deferrable, remote::Returns<remote::SetVariableAnswer>()},
     {"list_variables", "Project variables and the active part's local ones.",
      "", remote::NoFlags, remote::Returns<VariableList>()},
     {"set_table",
@@ -345,53 +354,57 @@ static constexpr MethodDoc ProjectMethods[] = {
      "Delete a project table {name}; refused while any expression reads it "
      "(a variable, a feature or a requirement, naming them), or when there "
      "is no such table (naming the ones there are).",
-     "name", remote::Deferrable},
+     "name", remote::Deferrable, remote::Returns<remote::VariableEdit>()},
     {"set_units",
      "The units the ACTIVE document is READ in {length?: mm|cm|m|in, mass?: "
      "g|kg|lb, angle?: deg|rad}. Display only — storage is always mm/g/deg, "
      "so this cannot move a vertex. Omitted keys keep their current value; "
      "an unrecognised one is refused, naming what is accepted.",
-     "angle, length, mass", remote::NotInBatch},
+     "angle, length, mass", remote::NotInBatch,
+     remote::Returns<remote::UnitsAnswer>()},
     {"get_units", "The active document's display units.", "", remote::NoFlags,
      remote::Returns<UnitsAnswer>()},
     {"rename_variable",
      "Rename a variable {name, new_name, scope?}, rewriting "
      "every referencing expression, a requirement's included.",
-     "name, new_name, scope", remote::Deferrable},
+     "name, new_name, scope", remote::Deferrable,
+     remote::Returns<remote::VariableEdit>()},
     {"delete_variable",
      "Delete a variable {name, scope?}; refused while "
      "referenced (by a feature, a variable or a requirement), naming what "
      "reads it.",
-     "name, scope", remote::Deferrable},
+     "name, scope", remote::Deferrable,
+     remote::Returns<remote::VariableEdit>()},
     {"remote_list",
      "The project's remotes, and how far ahead/behind this "
      "branch is.",
-     ""},
+     "", remote::NoFlags, remote::Returns<remote::RemoteList>()},
     {"remote_add",
      "Give the project a remote {name?:origin, url}. A shared "
      "project stops committing built geometry.",
-     "name, url", remote::NotInBatch},
-    {"remote_remove", "Forget a remote {name}.", "name", remote::NotInBatch},
+     "name, url", remote::NotInBatch, remote::Returns<remote::Done>()},
+    {"remote_remove", "Forget a remote {name}.", "name", remote::NotInBatch,
+     remote::Returns<remote::Done>()},
     {"fetch",
      "Bring down refs from {remote?:origin} without touching the "
      "working tree.",
-     "remote", remote::NotInBatch},
+     "remote", remote::NotInBatch, remote::Returns<remote::FetchAnswer>()},
     {"pull",
      "Fetch {remote?:origin} and merge it in. A 'conflicted' status "
      "is an outcome — see conflict_list. It is also the status of a merge "
      "git calls clean that leaves a project which does not load (both sides "
      "minted the same id); `open_error` then carries the loader's message.",
-     "remote", remote::NotInBatch},
+     "remote", remote::NotInBatch, remote::Returns<remote::MergeAnswer>()},
     {"push",
      "Send this branch to {remote?:origin}. 'rejected' means someone "
      "else pushed first; pull, then push again.",
-     "remote", remote::NotInBatch},
+     "remote", remote::NotInBatch, remote::Returns<remote::PushAnswer>()},
     {"clone_project", "Clone {url} into {path} and open it.", "path, url",
-     remote::NotInBatch},
+     remote::NotInBatch, remote::Returns<remote::CloneAnswer>()},
     {"autosave_now",
      "Autosave every dirty document immediately, ignoring "
      "the interval; returns how many were written.",
-     "", remote::NotInBatch},
+     "", remote::NotInBatch, remote::Returns<remote::AutosaveNow>()},
     {"autosave_status",
      "Which documents have autosaved work waiting to be "
      "recovered. Also `unsaved_offer`: the never-saved work a stopped "
@@ -403,30 +416,32 @@ static constexpr MethodDoc ProjectMethods[] = {
      "a slot with no record), and `offered` whether File > Open Recent > "
      "Unsaved work lists it (a windowed instance's, or one with no record). "
      "open_project on a `path` opens that work untitled and dirty.",
-     ""},
+     "", remote::NoFlags, remote::Returns<remote::AutosaveStatus>()},
     {"project_changed_on_disk",
      "Has anything else written to the project since it was opened or last "
      "saved? (a terminal command, another editor, a second instance)",
-     ""},
+     "", remote::NoFlags, remote::Returns<remote::ChangedOnDisk>()},
     {"create_folder",
      "Create a bottom-tab-bar folder {folder}, empty. Display grouping only "
      "— ids, references and storage are unaffected. Idempotent.",
-     "folder", remote::NotInBatch},
+     "folder", remote::NotInBatch, remote::Returns<remote::FolderCreated>()},
     {"move_to_folder",
      "Put tabs in a folder: {part, folder}. `part` is a name/id/index or an "
      "ARRAY of them (parts, assemblies and drawings alike); folder \"\" "
      "moves them back to the top level. The folder must already exist, so a "
      "typo is an error instead of a new folder.",
-     "folder, part", remote::NotInBatch},
+     "folder, part", remote::NotInBatch,
+     remote::Returns<remote::FolderMoved>()},
     {"rename_folder",
      "Rename folder {folder} to {new_name}, members and "
      "all. Renaming onto an existing folder MERGES them "
      "(reported as merged:true).",
-     "folder, new_name", remote::NotInBatch},
+     "folder, new_name", remote::NotInBatch,
+     remote::Returns<remote::FolderRenamed>()},
     {"dissolve_folder",
      "Remove folder {folder}; its tabs return to the top level. Documents "
      "are never deleted with their folder — see delete_part for that.",
-     "folder", remote::NotInBatch},
+     "folder", remote::NotInBatch, remote::Returns<remote::FolderDissolved>()},
 };
 std::span<const MethodDoc> ProjectMethodDocs() { return ProjectMethods; }
 
@@ -498,11 +513,8 @@ namespace {
 
 // The tab-bar folder registry as JSON, appended to every folder RPC's reply.
 // A caller that just changed the set should not have to ask what it is now.
-json FolderList(const ui::AppState& state) {
-  json arr = json::array();
-  for (const std::string& f : state.tabFolders)
-    arr.push_back(f);
-  return arr;
+std::vector<std::string> FolderList(const ui::AppState& state) {
+  return state.tabFolders;
 }
 
 bool FolderExists(const ui::AppState& state, const std::string& folder) {
@@ -788,6 +800,17 @@ void AddProjectRegen(ui::AppState& state,
   regen->ok = false;
 }
 
+// A variable or table edit's regen and digest: the active part's against
+// `before`, and every assembly, job and drawing it broke.
+void SetProjectRegen(ui::AppState& state, VariableEdit& out,
+                     const Document* doc, const json& before) {
+  if (doc != nullptr) {
+    static_cast<RegenSummary&>(out.regen.emplace()) = RegenSummaryOf(*doc);
+    out.digest = DigestOf(before, *doc);
+  }
+  AddProjectRegen(state, out.regen);
+}
+
 // The same, on an answer built as JSON.
 void AttachProjectRegen(ui::AppState& state, json& out) {
   const ProjectExprProblems pr = ProjectExprProblemsOf(state);
@@ -830,6 +853,37 @@ LookupTableDef TableOf(const lookuptable::Table& t) {
     row.values = t.rows[i].values;
   }
   return out;
+}
+} // namespace
+
+namespace {
+// An unsaved session's autosave slot, as autosave_status lists it.
+UnsavedSlotRow UnsavedSlotOf(const Autosaver::UnsavedSlot& slot) {
+  UnsavedSlotRow out;
+  out.path = slot.path;
+  out.tag = slot.tag;
+  out.modified_unix = slot.modifiedUnix;
+  out.documents = slot.documents;
+  if (!slot.kind.empty())
+    out.kind = slot.kind;
+  out.offered = Autosaver::OfferedToPerson(slot);
+  return out;
+}
+
+// The `before` of a call that replaced the document: nothing.
+const json& NothingBefore() {
+  static const json none = json::array();
+  return none;
+}
+
+// What a merge that would not finish broke, for its refusal: `: [...]`.
+std::string BreakageText(const ui::AppState& state) {
+  json broken = json::array();
+  for (const ProjectMerge::Breakage& b : state.conflictsBreakage)
+    broken.push_back({{"document", b.document},
+                      {"document_kind", b.documentKind},
+                      {"reason", b.reason}});
+  return broken.empty() ? std::string() : ": " + broken.dump();
 }
 } // namespace
 
@@ -1312,7 +1366,7 @@ std::optional<json> HandleProjectRpc(ui::AppState& state, const std::string& m,
     ui::ClearSections(state); // a new project starts uncut
     ui::EnsureParts(state, "Part 1");
     ui::MarkProjectOpened(state, "");
-    return json::object();
+    return remote::Answer(ProjectReopened{});
   }
   if (m == "save_project") {
     // params: {path, message?, force?} — message becomes the git commit
@@ -1347,15 +1401,15 @@ std::optional<json> HandleProjectRpc(ui::AppState& state, const std::string& m,
     // Also clears the autosave sidecar and commits git-backed projects.
     // A .dsgn's project went to the .lob beside it, which is now the project.
     ui::MarkProjectSaved(state, path, message);
-    json out = json::object();
-    out["path"] = state.projectPath;
+    SaveProjectAnswer out;
+    out.path = state.projectPath;
     if (state.projectPath != path)
-      out["migrated_from"] = path;
+      out.migrated_from = path;
     if (losing)
-      out["warning"] = "saved over what the open could not keep, which is "
-                       "now gone from " +
-                       state.projectPath + ":\n" + lost;
-    return out;
+      out.warning = "saved over what the open could not keep, which is "
+                    "now gone from " +
+                    state.projectPath + ":\n" + lost;
+    return remote::Answer(out);
   }
   if (m == "open_project") {
     // autosave_available: a sidecar newer than this file exists (crash
@@ -1372,23 +1426,17 @@ std::optional<json> HandleProjectRpc(ui::AppState& state, const std::string& m,
     // open with a silent success and nothing to poll.
     // Where it autosaves NOW: an unsaved slot opens untitled
     // (state.projectPath ""), into this instance's own slot.
-    json out = {{"autosave_available", autosaveAvailable},
-                {"autosave_path", Autosaver::SidecarPath(state.projectPath)}};
+    OpenProjectAnswer out;
+    out.autosave_available = autosaveAvailable;
+    out.autosave_path = Autosaver::SidecarPath(state.projectPath);
     if (state.projectPath.empty())
-      out["unsaved_work"] = true;
-    // Parts whose baked geometry could not be used and were rebuilt, and
-    // why: the difference between a 0.04 s open and a 20 s one, and what a
-    // save would fix (docs/ui/long-operations.md#opening-a-project).
-    out["rebuilt_parts"] = state.openRebuiltParts;
+      out.unsaved_work = true;
+    out.rebuilt_parts = state.openRebuiltParts;
     if (!state.openRebuildReason.empty())
-      out["rebuild_reason"] = state.openRebuildReason;
-    // What the load kept going past (docs/versioning/README.md#a-lossy-load),
-    // said in ITS OWN reply rather than left for a later call to find.
-    out["dropped"] = state.openDrops.ToJson();
-    // Every feature, in EVERY part, that the open left failed: a part whose
-    // Import's source was gone opened with no bodies, and the reply said
-    // nothing because only the active tab's `regen` was attached.
-    json failed = json::array(), building = json::array();
+      out.rebuild_reason = state.openRebuildReason;
+    for (const readctx::Drop& d : state.openDrops.drops)
+      out.dropped.push_back({d.path, d.pointer, d.reason, d.derived});
+    std::vector<OpenBuildingFeature> building;
     ui::EnsureParts(state);
     for (size_t i = 0; i < state.parts.size(); i++) {
       const Document* d = ui::SlotDoc(state, i);
@@ -1396,31 +1444,22 @@ std::optional<json> HandleProjectRpc(ui::AppState& state, const std::string& m,
         continue;
       for (const auto& f : d->GetFeatures()) {
         if (!f->GetError().empty())
-          failed.push_back({{"part", state.parts[i].name},
-                            {"feature", f->GetName()},
-                            {"feature_id", f->GetId()},
-                            {"error", f->GetError()}});
-        // Still building off the frame (a cold read of a big import): not
-        // failed, not built either, and said so.
+          out.failed_features.push_back(
+              {state.parts[i].name, f->GetName(), f->GetId(), f->GetError()});
         if (d->BuildStateOf(f->GetId()) == Document::BuildState::Building)
-          building.push_back({{"part", state.parts[i].name},
-                              {"feature", f->GetName()},
-                              {"feature_id", f->GetId()}});
+          building.push_back({state.parts[i].name, f->GetName(), f->GetId()});
       }
     }
-    out["failed_features"] = failed;
     if (!building.empty())
-      out["building_features"] = building;
-    if (!failed.empty())
-      out["warning"] =
-          std::to_string(failed.size()) + " feature(s) failed to build: " +
-          failed[0]["part"].get<std::string>() + " / " +
-          failed[0]["feature"].get<std::string>() + ": " +
-          failed[0]["error"].get<std::string>() +
+      out.building_features = std::move(building);
+    if (const auto& failed = out.failed_features; !failed.empty())
+      out.warning =
+          std::to_string(failed.size()) +
+          " feature(s) failed to build: " + failed[0].part + " / " +
+          failed[0].feature + ": " + failed[0].error +
           (failed.size() > 1 ? " (failed_features lists every one)" : "");
-    // Another document entirely: every body it holds is new to the caller.
-    AttachRegen(out, state.document.get(), json::array());
-    return out;
+    SetRegen(out, state.document.get(), NothingBefore());
+    return remote::Answer(out);
   }
   if (m == "checkpoint_create") {
     // A checkpoint is a NAMED VERSION of the whole project (F6): save, then
@@ -1432,7 +1471,10 @@ std::optional<json> HandleProjectRpc(ui::AppState& state, const std::string& m,
     if (ui::CanVersionProject(state)) {
       if (!ui::NameCurrentVersion(state, name, &error))
         throw std::runtime_error(error);
-      return json{{"name", name}, {"ref", GitVault::TagRef(name)}};
+      CheckpointCreated out;
+      out.name = name;
+      out.ref = GitVault::TagRef(name);
+      return remote::Answer(out);
     }
     // No git: fall back to F4's file snapshot, which is part-only — say so
     // rather than pretending the whole project was captured.
@@ -1441,24 +1483,25 @@ std::optional<json> HandleProjectRpc(ui::AppState& state, const std::string& m,
                                "would version the whole project, is missing)");
     if (!Checkpoints::Create(*doc, state.projectPath, name, &error))
       throw std::runtime_error(error);
-    return json{{"name", name},
-                {"path", Checkpoints::PathOf(state.projectPath, name)},
-                {"part_only", true}};
+    CheckpointCreated out;
+    out.name = name;
+    out.path = Checkpoints::PathOf(state.projectPath, name);
+    out.part_only = true;
+    return remote::Answer(out);
   }
   if (m == "checkpoint_list") {
-    json list = json::array();
+    CheckpointList out;
     if (ui::ProjectHasHistory(state)) {
       for (const auto& e : GitVault::Log(state.projectPath, 200))
         if (e.named)
-          list.push_back({{"name", e.subject},
-                          {"ref", e.tagRef}, // READ, not recomputed (F9 C5)
-                          {"modified_unix", e.unixTime}});
+          out.checkpoints.push_back({e.subject,
+                                     e.tagRef, // READ, not recomputed (F9 C5)
+                                     e.unixTime});
     } else {
       for (const auto& info : Checkpoints::List(state.projectPath))
-        list.push_back(
-            {{"name", info.name}, {"modified_unix", info.modifiedUnix}});
+        out.checkpoints.push_back({info.name, std::nullopt, info.modifiedUnix});
     }
-    return json{{"checkpoints", list}};
+    return remote::Answer(out);
   }
   if (m == "checkpoint_restore") {
     const std::string name = p.at("name").get<std::string>();
@@ -1479,12 +1522,12 @@ std::optional<json> HandleProjectRpc(ui::AppState& state, const std::string& m,
       if (ref.empty() || !ui::RestoreVersion(state, ref, name, &error))
         throw std::runtime_error(error.empty() ? "no such version: " + name
                                                : error);
-      return json::object();
+      return remote::Answer(ProjectEdit{}); // reopened: no regen of its own
     }
     const std::string path = Checkpoints::PathOf(state.projectPath, name);
     if (path.empty())
       throw std::runtime_error("no such checkpoint: " + name);
-    const json preDigest = BodyDigestOf(state.document.get());
+    const auto preDigest = BodyDigestOf(state.document.get());
     // Becomes the live part: a heavy feature builds off the frame.
     const Document::BuildOffFrameScope offFrame;
     auto loaded = DocumentIO::Load(path);
@@ -1496,19 +1539,16 @@ std::optional<json> HandleProjectRpc(ui::AppState& state, const std::string& m,
     ui::AdoptPartFile(state, std::move(*loaded));
     ui::FitCameraToDocument(state);
     ui::MarkProjectRecovered(state, state.projectPath);
-    json out = json::object();
-    AttachRegen(out, state.document.get(), preDigest);
-    return out;
+    ProjectEdit out;
+    SetRegen(out, state.document.get(), preDigest);
+    return remote::Answer(out);
   }
   if (m == "history_log") {
     // Git history of a directory project (F5). params: {limit?: 20}
-    json entries = json::array();
+    HistoryLog out;
     for (const auto& e : GitVault::Log(state.projectPath, p.value("limit", 20)))
-      entries.push_back({{"hash", e.hash},
-                         {"subject", e.subject},
-                         {"unix", e.unixTime},
-                         {"named", e.named}});
-    return json{{"log", entries}};
+      out.log.push_back({e.hash, e.subject, e.unixTime, e.named});
+    return remote::Answer(out);
   }
   if (m == "history_restore") {
     // Put the WHOLE project back to a revision and reopen it; the restore is
@@ -1518,16 +1558,16 @@ std::optional<json> HandleProjectRpc(ui::AppState& state, const std::string& m,
     // params: {commit} (hash, tag like "cp/v1", or any git rev)
     const std::string commit = p.at("commit").get<std::string>();
     std::string error;
-    const json preDigest = BodyDigestOf(state.document.get());
+    const auto preDigest = BodyDigestOf(state.document.get());
     if (!ui::RestoreVersion(state, commit, commit, &error))
       throw std::runtime_error(error);
-    json out = json::object();
-    AttachRegen(out, state.document.get(), preDigest);
-    return out;
+    ProjectEdit out;
+    SetRegen(out, state.document.get(), preDigest);
+    return remote::Answer(out);
   }
   if (m == "project_changed_on_disk") {
-    return json{{"changed", ui::ProjectChangedOnDisk(state)},
-                {"path", state.projectPath}};
+    return remote::Answer(
+        ChangedOnDisk{ui::ProjectChangedOnDisk(state), state.projectPath});
   }
   if (m == "autosave_now") {
     // Testing and scripting: the interval is a wall clock, and a test should
@@ -1536,32 +1576,21 @@ std::optional<json> HandleProjectRpc(ui::AppState& state, const std::string& m,
     Autosaver immediate(0.001);
     immediate.Prime(0.0);
     const int written = ui::AutosaveProject(state, immediate, 1.0);
-    return json{{"documents", written}};
+    return remote::Answer(AutosaveNow{written});
   }
   if (m == "autosave_status") {
-    json docs = json::array();
+    AutosaveStatus out;
     for (const std::string& rel :
          Autosaver::RecoverableDocuments(state.projectPath))
-      docs.push_back(rel);
-    const auto slotJson = [](const Autosaver::UnsavedSlot& slot) {
-      return json{{"path", slot.path},
-                  {"tag", slot.tag},
-                  {"modified_unix", slot.modifiedUnix},
-                  {"documents", slot.documents},
-                  {"kind", slot.kind.empty() ? json(nullptr) : json(slot.kind)},
-                  {"offered", Autosaver::OfferedToPerson(slot)}};
-    };
-    json slots = json::array();
+      out.documents.push_back(rel);
     for (const Autosaver::UnsavedSlot& slot : Autosaver::OrphanUnsavedSlots(
              Autosaver::StateDir(),
              crash::LiveSessionStems(Autosaver::StateDir())))
-      slots.push_back(slotJson(slot));
-    const auto& offer = crash::PendingUnsavedOffer();
-    return json{
-        {"documents", docs},
-        {"single_file", Autosaver::HasNewerAutosave(state.projectPath)},
-        {"unsaved_offer", offer ? slotJson(offer->slot) : json(nullptr)},
-        {"unsaved_slots", slots}};
+      out.unsaved_slots.push_back(UnsavedSlotOf(slot));
+    out.single_file = Autosaver::HasNewerAutosave(state.projectPath);
+    if (const auto& offer = crash::PendingUnsavedOffer())
+      out.unsaved_offer = UnsavedSlotOf(offer->slot);
+    return remote::Answer(out);
   }
   // --- Variables (moved here from RemoteModeling 2026-08-22) -------------
   //
@@ -1653,7 +1682,7 @@ std::optional<json> HandleProjectRpc(ui::AppState& state, const std::string& m,
       if (prior)
         comment = prior->comment;
     }
-    const json preDigest = BodyDigestOf(doc);
+    const auto preDigest = BodyDigestOf(doc);
     if (partScope) {
       if (!state.commands->Execute(
               std::make_unique<SetVariableCommand>(name, expression, comment),
@@ -1664,20 +1693,21 @@ std::optional<json> HandleProjectRpc(ui::AppState& state, const std::string& m,
     }
     const Parameter* param = partScope ? doc->FindParameter(name)
                                        : ui::FindProjectParameter(state, name);
-    json result = {{"value", param->value}, {"scope", scope}};
+    SetVariableAnswer result;
+    result.value = param->value;
+    result.scope = scope;
     if (!param->error.empty())
-      result["error"] = param->error;
+      result.error = param->error;
     // No active part on an assembly or drawing tab: nothing to report.
-    AttachRegen(result, doc, preDigest);
-    AttachProjectRegen(state, result);
-    return result;
+    SetProjectRegen(state, result, doc, preDigest);
+    return remote::Answer(result);
   }
   if (m == "delete_variable") {
     // Refused while referenced, reporting what references it. A project
     // variable's references span every part. params: {name, scope?}. scope
     // auto-detects (project first, then the active part's local) when omitted.
     const std::string name = p.at("name").get<std::string>();
-    const json preDigest = BodyDigestOf(state.document.get());
+    const auto preDigest = BodyDigestOf(state.document.get());
     const bool haveProject = ui::FindProjectParameter(state, name) != nullptr;
     const bool haveLocal =
         doc != nullptr && doc->FindParameter(name) != nullptr;
@@ -1697,10 +1727,9 @@ std::optional<json> HandleProjectRpc(ui::AppState& state, const std::string& m,
           msg += " " + r + ";";
         throw std::runtime_error(msg);
       }
-      json out = json::object();
-      AttachRegen(out, state.document.get(), preDigest);
-      AttachProjectRegen(state, out);
-      return out;
+      VariableEdit out;
+      SetProjectRegen(state, out, state.document.get(), preDigest);
+      return remote::Answer(out);
     }
     if (!haveProject)
       throw std::runtime_error("no such variable: " + name);
@@ -1711,10 +1740,9 @@ std::optional<json> HandleProjectRpc(ui::AppState& state, const std::string& m,
         msg += " " + r + ";";
       throw std::runtime_error(msg);
     }
-    json out = json::object();
-    AttachRegen(out, state.document.get(), preDigest);
-    AttachProjectRegen(state, out);
-    return out;
+    VariableEdit out;
+    SetProjectRegen(state, out, state.document.get(), preDigest);
+    return remote::Answer(out);
   }
   if (m == "rename_variable") {
     // Renames + rewrites every referencing expression (a project rename spans
@@ -1722,7 +1750,7 @@ std::optional<json> HandleProjectRpc(ui::AppState& state, const std::string& m,
     // delete_variable.
     const std::string name = p.at("name").get<std::string>();
     const std::string newName = p.at("new_name").get<std::string>();
-    const json preDigest = BodyDigestOf(state.document.get());
+    const auto preDigest = BodyDigestOf(state.document.get());
     const bool haveProject = ui::FindProjectParameter(state, name) != nullptr;
     const bool haveLocal =
         doc != nullptr && doc->FindParameter(name) != nullptr;
@@ -1738,10 +1766,9 @@ std::optional<json> HandleProjectRpc(ui::AppState& state, const std::string& m,
             "'. Either the source does not exist, the new name is not a "
             "valid identifier, or it is already taken — list_variables "
             "shows what exists in each scope");
-      json out = json::object();
-      AttachRegen(out, state.document.get(), preDigest);
-      AttachProjectRegen(state, out);
-      return out;
+      VariableEdit out;
+      SetProjectRegen(state, out, state.document.get(), preDigest);
+      return remote::Answer(out);
     }
     if (!ui::RenameProjectVariable(state, name, newName))
       throw std::runtime_error(
@@ -1749,10 +1776,9 @@ std::optional<json> HandleProjectRpc(ui::AppState& state, const std::string& m,
           "'. Either the source does not exist, the new name is not a "
           "valid identifier, or it is already taken — list_variables "
           "shows what exists in each scope");
-    json out = json::object();
-    AttachRegen(out, state.document.get(), preDigest);
-    AttachProjectRegen(state, out);
-    return out;
+    VariableEdit out;
+    SetProjectRegen(state, out, state.document.get(), preDigest);
+    return remote::Answer(out);
   }
   if (m == "set_table") {
     // A project table (docs/variables/README.md#tables). Rows come as
@@ -1853,15 +1879,14 @@ std::optional<json> HandleProjectRpc(ui::AppState& state, const std::string& m,
     return remote::Answer(list);
   }
   if (m == "delete_table") {
-    const json preDigest = BodyDigestOf(state.document.get());
+    const auto preDigest = BodyDigestOf(state.document.get());
     if (const std::string why =
             ui::RemoveProjectTable(state, p.at("name").get<std::string>());
         !why.empty())
       throw std::runtime_error("delete_table: " + why);
-    json out = json::object();
-    AttachRegen(out, state.document.get(), preDigest);
-    AttachProjectRegen(state, out);
-    return out;
+    VariableEdit out;
+    SetProjectRegen(state, out, state.document.get(), preDigest);
+    return remote::Answer(out);
   }
   if (m == "list_variables") {
     // Both scopes, each tagged. Project variables first (the default scope),
@@ -1887,29 +1912,29 @@ std::optional<json> HandleProjectRpc(ui::AppState& state, const std::string& m,
   }
 
   if (m == "remote_list") {
-    json list = json::array();
+    RemoteList out;
     for (const auto& r : GitVault::Remotes(state.projectPath))
-      list.push_back({{"name", r.name}, {"url", r.url}});
+      out.remotes.push_back({r.name, r.url});
     const auto d = GitVault::AheadBehind(state.projectPath);
-    return json{{"remotes", list},
-                {"upstream", GitVault::Upstream(state.projectPath)},
-                {"has_upstream", d.hasUpstream},
-                {"ahead", d.ahead},
-                {"behind", d.behind}};
+    out.upstream = GitVault::Upstream(state.projectPath);
+    out.has_upstream = d.hasUpstream;
+    out.ahead = d.ahead;
+    out.behind = d.behind;
+    return remote::Answer(out);
   }
   if (m == "remote_add") {
     std::string error;
     if (!ui::AddProjectRemote(state, p.value("name", "origin"),
                               p.at("url").get<std::string>(), &error))
       throw std::runtime_error(error);
-    return json::object();
+    return remote::Answer(Done{});
   }
   if (m == "remote_remove") {
     std::string error;
     if (!GitVault::RemoveRemote(state.projectPath,
                                 p.at("name").get<std::string>(), &error))
       throw std::runtime_error(error);
-    return json::object();
+    return remote::Answer(Done{});
   }
   if (m == "fetch") {
     // Synchronous here on purpose: the RPC has no frame to keep drawing, and
@@ -1920,7 +1945,7 @@ std::optional<json> HandleProjectRpc(ui::AppState& state, const std::string& m,
                          &error))
       throw std::runtime_error(error);
     const auto d = GitVault::AheadBehind(state.projectPath);
-    return json{{"ahead", d.ahead}, {"behind", d.behind}};
+    return remote::Answer(FetchAnswer{d.ahead, d.behind});
   }
   if (m == "pull") {
     const std::string remote = p.value("remote", "origin");
@@ -1949,16 +1974,20 @@ std::optional<json> HandleProjectRpc(ui::AppState& state, const std::string& m,
       const auto report = ProjectMerge::Scan(state.projectPath);
       if (report.conflicts.empty())
         throw std::runtime_error(openError);
-      return json{{"status", "conflicted"},
-                  {"conflicts", report.conflicts.size()},
-                  {"needs_decision", report.NeedsDecision()},
-                  {"open_error", openError}};
+      MergeAnswer out;
+      out.status = "conflicted";
+      out.conflicts = report.conflicts.size();
+      out.needs_decision = report.NeedsDecision();
+      out.open_error = openError;
+      return remote::Answer(out);
     }
     ui::InvalidateConflicts(state);
     const auto report = ProjectMerge::Scan(state.projectPath);
-    return json{{"status", kStatusName[static_cast<int>(status)]},
-                {"conflicts", report.conflicts.size()},
-                {"needs_decision", report.NeedsDecision()}};
+    MergeAnswer out;
+    out.status = kStatusName[static_cast<int>(status)];
+    out.conflicts = report.conflicts.size();
+    out.needs_decision = report.NeedsDecision();
+    return remote::Answer(out);
   }
   if (m == "push") {
     const std::string remote = p.value("remote", "origin");
@@ -1971,9 +2000,8 @@ std::optional<json> HandleProjectRpc(ui::AppState& state, const std::string& m,
       throw std::runtime_error(error);
     if (result == GitVault::PushResult::Rejected)
       throw std::runtime_error(error + " — pull, then push again");
-    return json{{"status", result == GitVault::PushResult::UpToDate
-                               ? "up_to_date"
-                               : "pushed"}};
+    return remote::Answer(PushAnswer{
+        result == GitVault::PushResult::UpToDate ? "up_to_date" : "pushed"});
   }
   if (m == "clone_project") {
     const std::string path = p.at("path").get<std::string>();
@@ -1983,16 +2011,17 @@ std::optional<json> HandleProjectRpc(ui::AppState& state, const std::string& m,
     if (!ui::OpenProject(state, path, &error))
       throw std::runtime_error(error);
     ui::MarkProjectOpened(state, path);
-    json out = {{"path", path}};
-    AttachRegen(out, state.document.get(), json::array());
-    return out;
+    CloneAnswer out;
+    out.path = path;
+    SetRegen(out, state.document.get(), NothingBefore());
+    return remote::Answer(out);
   }
   if (m == "branch_list") {
-    json names = json::array();
+    BranchList out;
     for (const std::string& branch : GitVault::Branches(state.projectPath))
-      names.push_back(branch);
-    return json{{"branches", names},
-                {"current", GitVault::CurrentBranch(state.projectPath)}};
+      out.branches.push_back(branch);
+    out.current = GitVault::CurrentBranch(state.projectPath);
+    return remote::Answer(out);
   }
   if (m == "branch_create") {
     const std::string name = p.at("name").get<std::string>();
@@ -2000,14 +2029,18 @@ std::optional<json> HandleProjectRpc(ui::AppState& state, const std::string& m,
     if (!GitVault::CreateBranch(state.projectPath, name,
                                 p.value("switch", true), &error))
       throw std::runtime_error(error);
-    return json{{"current", GitVault::CurrentBranch(state.projectPath)}};
+    BranchAnswer out;
+    out.current = GitVault::CurrentBranch(state.projectPath);
+    return remote::Answer(out);
   }
   if (m == "branch_switch") {
     const std::string name = p.at("name").get<std::string>();
     std::string error;
     if (!ui::SwitchToBranch(state, name, &error))
       throw std::runtime_error(error);
-    return json{{"current", GitVault::CurrentBranch(state.projectPath)}};
+    BranchAnswer out;
+    out.current = GitVault::CurrentBranch(state.projectPath);
+    return remote::Answer(out);
   }
   if (m == "branch_merge") {
     const std::string name = p.at("name").get<std::string>();
@@ -2027,38 +2060,36 @@ std::optional<json> HandleProjectRpc(ui::AppState& state, const std::string& m,
         throw std::runtime_error(error);
     }
     const auto report = ProjectMerge::Scan(state.projectPath);
-    return json{{"status", kStatusName[static_cast<int>(status)]},
-                {"conflicts", report.conflicts.size()},
-                {"needs_decision", report.NeedsDecision()}};
+    MergeAnswer out;
+    out.status = kStatusName[static_cast<int>(status)];
+    out.conflicts = report.conflicts.size();
+    out.needs_decision = report.NeedsDecision();
+    return remote::Answer(out);
   }
   if (m == "conflict_list") {
     const auto report = ProjectMerge::Scan(state.projectPath);
     static constexpr const char* kKindName[] = {
         "item", "order", "duplicate_id", "project", "derived", "other"};
-    json list = json::array();
+    ConflictList out;
+    out.in_merge = report.inMerge;
+    out.needs_decision = report.NeedsDecision();
     for (const ProjectMerge::Conflict& c : report.conflicts) {
-      json fields = json::array();
+      ConflictRow& row = out.conflicts.emplace_back();
+      row.kind = kKindName[static_cast<int>(c.kind)];
+      row.path = c.path;
+      row.document = c.document;
+      row.document_kind = c.documentKind;
+      row.item_kind = c.itemKind;
+      row.name = c.name;
+      row.id = c.id;
+      row.summary = c.summary;
+      row.auto_resolvable = c.autoResolvable;
+      row.mine_deleted = c.oursDeleted;
+      row.theirs_deleted = c.theirsDeleted;
       for (const ProjectMerge::FieldDiff& f : c.fields)
-        fields.push_back({{"field", f.field},
-                          {"mine", f.ours},
-                          {"theirs", f.theirs},
-                          {"base", f.base}});
-      list.push_back({{"kind", kKindName[static_cast<int>(c.kind)]},
-                      {"path", c.path},
-                      {"document", c.document},
-                      {"document_kind", c.documentKind},
-                      {"item_kind", c.itemKind},
-                      {"name", c.name},
-                      {"id", c.id},
-                      {"summary", c.summary},
-                      {"auto_resolvable", c.autoResolvable},
-                      {"mine_deleted", c.oursDeleted},
-                      {"theirs_deleted", c.theirsDeleted},
-                      {"fields", fields}});
+        row.fields.push_back({f.field, f.ours, f.theirs, f.base});
     }
-    return json{{"in_merge", report.inMerge},
-                {"conflicts", list},
-                {"needs_decision", report.NeedsDecision()}};
+    return remote::Answer(out);
   }
   if (m == "conflict_resolve") {
     const std::string path = p.at("path").get<std::string>();
@@ -2094,28 +2125,21 @@ std::optional<json> HandleProjectRpc(ui::AppState& state, const std::string& m,
       throw std::runtime_error(error);
     ui::InvalidateConflicts(state);
     const auto after = ProjectMerge::Scan(state.projectPath);
-    return json{{"needs_decision", after.NeedsDecision()}};
+    return remote::Answer(ConflictResolved{after.NeedsDecision()});
   }
   if (m == "merge_finish") {
     std::string error;
-    if (!ui::FinishMerge(state, &error)) {
-      json broken = json::array();
-      for (const ProjectMerge::Breakage& b : state.conflictsBreakage)
-        broken.push_back({{"document", b.document},
-                          {"document_kind", b.documentKind},
-                          {"reason", b.reason}});
-      // The bar is "the project works", so a failure has to say what broke
-      // rather than leave a tree that opens to an error tomorrow.
-      throw std::runtime_error(error +
-                               (broken.empty() ? "" : ": " + broken.dump()));
-    }
-    return json::object();
+    // The bar is "the project works", so a failure has to say what broke
+    // rather than leave a tree that opens to an error tomorrow.
+    if (!ui::FinishMerge(state, &error))
+      throw std::runtime_error(error + BreakageText(state));
+    return remote::Answer(ProjectReopened{});
   }
   if (m == "merge_abort") {
     std::string error;
     if (!ui::AbandonMerge(state, &error))
       throw std::runtime_error(error);
-    return json::object();
+    return remote::Answer(ProjectReopened{});
   }
   if (m == "export_step" || m == "export_stl" || m == "export_brep") {
     // Export the whole document (all bodies) or one body (by index) to
@@ -2149,13 +2173,14 @@ std::optional<json> HandleProjectRpc(ui::AppState& state, const std::string& m,
           ui::ExportStep(state, onAssembly ? nullptr : target, bodyIndex, path);
       if (!counts)
         throw std::runtime_error(counts.error());
-      json out{{"path", path},
-               {"products", counts->products},
-               {"instances", counts->instances}};
+      StepExportAnswer out;
+      out.path = path;
+      out.products = counts->products;
+      out.instances = counts->instances;
       // `bodies` for a part, `shapes` for an assembly: the counts each reply
       // has always carried, so a caller reading either keeps working.
-      out[onAssembly ? "shapes" : "bodies"] = counts->bodies;
-      return out;
+      (onAssembly ? out.shapes : out.bodies) = counts->bodies;
+      return remote::Answer(out);
     }
     // STL: the one helper File > Export calls too
     // (docs/tolerances/README.md#exporting-a-printed-part). With no
@@ -2251,8 +2276,8 @@ std::optional<json> HandleProjectRpc(ui::AppState& state, const std::string& m,
             "export_brep: OpenCASCADE could not write " + path +
             " (BRepTools::Write failed: the disk full or the file not "
             "writable, or a shape it cannot write -- run check_geometry)");
-      return json{{"path", path},
-                  {"bodies", only < 0 ? bodies.size() : size_t{1}}};
+      return remote::Answer(
+          BrepExportAnswer{path, only < 0 ? bodies.size() : size_t{1}});
     }
   }
   if (m == "export_visual") {
@@ -2274,14 +2299,16 @@ std::optional<json> HandleProjectRpc(ui::AppState& state, const std::string& m,
       throw std::runtime_error(err);
     // Which tab it wrote: the active one, which a project opens on and an
     // agent may not have chosen (a car exported without its driver, unseen).
-    json out{{"path", path}, {"items", items.size()}};
+    VisualExportAnswer out;
+    out.path = path;
+    out.items = items.size();
     if (state.activePart >= 0 &&
         state.activePart < static_cast<int>(state.parts.size())) {
       const auto& slot = state.parts[state.activePart];
-      out["document"] = slot.name;
-      out["kind"] = slot.kind == ui::DocKind::Assembly ? "assembly" : "part";
+      out.document = slot.name;
+      out.kind = slot.kind == ui::DocKind::Assembly ? "assembly" : "part";
     }
-    return out;
+    return remote::Answer(out);
   }
   if (m == "create_folder") {
     const std::string folder = p.at("folder").get<std::string>();
@@ -2289,9 +2316,7 @@ std::optional<json> HandleProjectRpc(ui::AppState& state, const std::string& m,
       throw std::runtime_error("folder must be a non-empty name");
     const bool existed = FolderExists(state, folder);
     ui::CreateFolder(state, folder);
-    return json{{"folder", folder},
-                {"created", !existed},
-                {"folders", FolderList(state)}};
+    return remote::Answer(FolderCreated{folder, !existed, FolderList(state)});
   }
   if (m == "move_to_folder") {
     // "" is the one legal empty folder: it means the top level, which is
@@ -2299,10 +2324,10 @@ std::optional<json> HandleProjectRpc(ui::AppState& state, const std::string& m,
     const std::string folder = p.at("folder").get<std::string>();
     if (!folder.empty())
       RequireFolder(state, folder, "folder");
-    const json& sel = p.at("part");
     // One tab or many: a 100-part STEP import is the case that needs this,
     // and one call per tab would be the whole reason to skip organising it.
-    std::vector<json> targets;
+    const auto& sel = p.at("part");
+    std::vector<nlohmann::json> targets;
     if (sel.is_array())
       targets.assign(sel.begin(), sel.end());
     else
@@ -2314,15 +2339,14 @@ std::optional<json> HandleProjectRpc(ui::AppState& state, const std::string& m,
     std::vector<size_t> slots;
     for (const json& one : targets)
       slots.push_back(ResolveSlotIndex(state, one));
-    json moved = json::array();
+    FolderMoved out;
+    out.folder = folder;
     for (size_t slot : slots) {
       ui::MoveToFolder(state, slot, folder);
-      moved.push_back({{"index", slot},
-                       {"name", state.parts[slot].name},
-                       {"id", state.parts[slot].id}});
+      out.moved.push_back({slot, state.parts[slot].name, state.parts[slot].id});
     }
-    return json{
-        {"folder", folder}, {"moved", moved}, {"folders", FolderList(state)}};
+    out.folders = FolderList(state);
+    return remote::Answer(out);
   }
   if (m == "rename_folder") {
     const std::string from = p.at("folder").get<std::string>();
@@ -2335,24 +2359,20 @@ std::optional<json> HandleProjectRpc(ui::AppState& state, const std::string& m,
     // so say which of the two happened.
     const bool merged = to != from && FolderExists(state, to);
     ui::RenameFolder(state, from, to);
-    return json{{"folder", to},
-                {"renamed_from", from},
-                {"merged", merged},
-                {"folders", FolderList(state)}};
+    return remote::Answer(FolderRenamed{to, from, merged, FolderList(state)});
   }
   if (m == "dissolve_folder") {
     const std::string folder = p.at("folder").get<std::string>();
     RequireFolder(state, folder, "folder");
-    json freed = json::array();
+    FolderDissolved out;
+    out.folder = folder;
     for (size_t i = 0; i < state.parts.size(); i++)
       if (state.parts[i].folder == folder)
-        freed.push_back({{"index", i},
-                         {"name", state.parts[i].name},
-                         {"id", state.parts[i].id}});
+        out.moved_to_top_level.push_back(
+            {i, state.parts[i].name, state.parts[i].id});
     ui::DissolveFolder(state, folder);
-    return json{{"folder", folder},
-                {"moved_to_top_level", freed},
-                {"folders", FolderList(state)}};
+    out.folders = FolderList(state);
+    return remote::Answer(out);
   }
   if (m == "import_step") {
     // Every parameter is checked before anything is read or created: a
