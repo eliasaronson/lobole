@@ -5,109 +5,106 @@
 An answer declared as a struct cannot drift from its handler
 ([an answer is a struct](../scripting/rpc.md#an-answer-is-a-struct)): the
 row's text, the server's check and the SDK's types are made from the one
-declaration, and `rpc_results_gate` holds the handler to answering it. The
-routing and inspection modules are converted (38 rows). The other 349 rows
-are still text, written a second time beside a handler that builds ad-hoc
-`nlohmann::json`, and are held to their handlers only on the paths a strict
-test reaches:
+declaration, and `rpc_results_gate` holds the handler to answering it. Every
+row that carried a typed `returns` column is now struct-backed (129), except
+`debug_returns`, whose job is to answer a key its row lacks. The other 257
+rows are held to nothing:
 
-- 92 typed text rows, whose nested `object`/`any` fields are shapes nobody
-  wrote down (a mate's `limits`, a requirement's `bound`, a component's
-  generator stamp, `get_settings`' keys, a study's samples);
 - 5 prose rows (`add_retaining_ring`, `check_layout`, `check_sources`,
-  `check_frame`, `check_tube`) and 252 empty ones, held to nothing.
+  `check_frame`, `check_tube`);
+- 252 empty ones, mostly mutating verbs (45 `set_*`, 26 `add_*`, 20
+  `remove_*`, 18 `export_*`, 9 `delete_*`) whose answer is a
+  `RegenSummary` and a `Digest` plus an id or a path, and the UI actions.
 
-Converting the inspection rows found a drift in most files: a key the
-handler writes under a condition the row lacked (`contact_report`'s
-`skipped`, `mass_properties`' `skipped`), a key the row called required
-that the handler leaves out (`list_tolerances`' `nominal`, `tube_schedule`'s
-`outer_diameter_mm`), a value that can be null (`set_print_process`'
-`print`, `check_insertion`'s `confirm`), a key nobody writes
-(`set_print_process`' `confirm`). The remaining typed rows will hold as many.
+Converting the typed rows found a drift in nearly every module -- a key the
+handler writes that the row lacked, a required key it leaves out, a value
+that can be null -- each named in its commit. The untyped rows have never
+been checked at all.
+
+Converting them also left a few shapes open or copied that a later pass
+should close:
+
+- **No map type.** The row grammar and `RpcResult.h` have no `{string: T}`,
+  so objects keyed by names the caller chose are `FreeObject`:
+  `SweepPoint.values` and the sweeps' `first_failure` (whose values are a
+  regular `{below?, above?}`), `SimLayup.materials`,
+  `GetSettingsAnswer.keys`, `SketchImportAnswer.not_imported`. Two fixed
+  material maps (`TubeStocked`, `SheetStock`) are spelt one member per
+  material and refuse a material they lack.
+- **Open data that is not the caller's.** `RequirementRow.detail` (per
+  measure kind, about 30), `StudyFixRow.params` (the fix method's request)
+  and `StateFeature.more` (a feature's per-type keys, a gear's or cam's
+  report) are listed in `tests/rpc_results_baseline.json` as open, each
+  with what typing it needs: a variant by kind.
+- **Three read-back decoders.** Answers built as JSON elsewhere are read
+  into their structs by local decoders: `ReadBack` in `RemoteContact.cpp`
+  (contact_status' stored report), `ReadAnswer` in `RemoteAssembly.cpp`
+  (strict: refuses an unknown key; `ui::CheckSeat`'s answer) and
+  `ReadBack`/`ReadBackExact` in `RemoteDispatch.cpp` (get_settings from the
+  settings table, get_state's revision and recognition). One belongs in
+  `RpcResult.h` beside `Answer`, with `std::variant`.
+- **Copies to fold.** Struct builders that copy a JSON builder because the
+  JSON one has other callers: `FitPrimitiveOf` (`meshfit::ResultJson`),
+  `ScanComparisonOf` (`scancompare::ReplyJson`), `MinRadiusOf`
+  (`partmeasure::RadiusReading::detail`), `ShellPlanOf`
+  (`remote::ShellPlanJson`), and `ui::CheckSeat` / fit_bearing's other ring
+  (`ui/BearingActions.cpp`), read back as above. The JSON builders become
+  the structs' callers or go.
 
 ## The shape of the fix
 
-Each remaining row is converted as the routing and inspection rows were: a
-struct per answer in `src/remote/results/<Area>Results.h`, its nested parts
-structs too (a `std::variant` of structs where the shape differs by kind,
-one struct of optional fields where the kinds mostly share them), the row
-`remote::Returns<T>()`, the handler `return remote::Answer(row)`. Field
-order follows the row, so `python/lobole/rpc.py` changes only where an
-`object` became a type or a drift was found, and the commit names each
-drift. The wire answer does not change: where the handler and its row
-disagree the handler is followed, unless it answers what it did not do.
-`FreeObject`/`AnyValue` stay for data a caller supplied and gets back as
-given, each listed with why in `tests/rpc_results_baseline.json`, which
-each converting commit lowers (`tests/rpc_results_gate.py --update`).
+Each remaining row is converted as the typed ones were: a struct per answer
+in its module's `src/remote/results/<Area>Results.h`, the row
+`remote::Returns<T>()`, the handler `return remote::Answer(row)`, the wire
+answer unchanged. A mutating verb's struct holds `RegenSummary regen` and
+`Digest digest` (`RegenSummaryOf`, `DigestOf`, `CommonResults.h`); most
+are that plus an id, so the struct is drafted from
+`tools/rpc-returns-coverage.py --drafts` on a suite's log. The baseline
+(`tests/rpc_results_gate.py --update`) falls with each commit.
 
-Also to build on the way:
-
-- **Shared shapes become one struct when their second user converts.**
-  `Receipt` and `RegenSummary` are in `CommonResults.h` already; the
-  mate, relation, requirement (`RequirementRow`, four rows), study and
-  print-profile rows join them. `get_state` adds `executed`/`cached` to
-  `regen`, which become `RegenSummary` fields when `RemoteDispatch.cpp`
-  converts.
-- **Copies to fold.** Four inspection answers are built from a core
-  function's JSON copied key for key into a struct builder, because the
-  core function has other callers: `PrintedBodyMassOf`
-  (`RemoteMeasure.cpp`) beside `remote::PrintedMassJson`
-  (`RemotePrint.cpp`, which `RemoteMotion.cpp` calls), `FitPrimitiveOf`
-  beside `meshfit::ResultJson`, `ScanComparisonOf` beside
-  `scancompare::ReplyJson`, `MinRadiusOf` reading
-  `partmeasure::RadiusReading::detail`. When `RemotePrint.cpp` converts,
-  `MassPrintedBody` moves to a shared header and `PrintedMassJson` answers
-  it; the core JSON builders go when nothing else calls them.
-- **Reading a struct back.** `contact_status` hands back a report
-  `AppState::contactReports` keeps as JSON, read into `ContactReport` by a
-  local decoder (`ReadBack` in `RemoteContact.cpp`). That decoder belongs
-  in `RpcResult.h` beside `Answer`, with `std::variant`, once a second
-  module needs one -- or the map holds the struct.
-- **`Nullable<T> x = value`** is ambiguous under GCC (the converting
-  constructor against the inherited `optional::operator=`), so converted
-  code writes `.emplace(v)`. `Nullable` gains an `operator=(const T&)`
-  with the next edit to `RpcResult.h`.
-- **The coverage report fails a typed row no test answers.**
-  `tools/rpc-returns-coverage.py --check` does so once stage 3 lands, and
-  `tools/merge-branch.sh --full` runs it.
-- **Nested types reach the SDK.** Every converted row's TypedDict tree nests
-  as its structs do; a test runs a type checker on a script reading a
-  misspelt nested key (`route["segments"][0]["lenght_mm"]`) and expects it
-  flagged.
+Then the string form of `returns` goes: `MethodDoc::returns` holds only a
+`ResultShape`, `ParseResultColumn` reads only the struct's text,
+`rpc_returns_gate`'s check that a row's keys appear in the handler goes,
+and `rpc.py` names shared TypedDicts after their struct (a deliberate SDK
+change, made once). `debug_returns` keeps its undeclared key through an
+open struct of its own, kept out of `rpc_contracts_smoke`'s schema
+comparison.
 
 ## Files
 
-- Every `src/remote/Remote*.cpp` with a table, in stage order, and its
-  `src/remote/results/<Area>Results.h`.
-- `src/remote/RpcResult.h` (`Nullable`, the read-back),
-  `src/remote/results/CommonResults.h`, `src/remote/RemoteHelpers.h`.
-- `tools/rpc-returns-coverage.py`, `tools/generate_rpc_contracts.py`
-  (stage 4), `tools/rpc_contract.py`, `src/remote/RpcContract.cpp`,
-  `tests/rpc_returns_gate.py` (stage 4), `tests/rpc_results_baseline.json`.
+- Every `src/remote/Remote*.cpp` with an untyped row, and its results
+  header.
+- `src/remote/RpcResult.h` (the read-back, a map type if one is added),
+  `src/remote/RemoteHelpers.h` (`ReturnsColumn`), `src/remote/RpcContract.cpp`,
+  `src/remote/ReturnsCheck.cpp`.
+- `tools/rpc-returns-coverage.py` (`--check` failing a typed row no test
+  answers), `tools/generate_rpc_contracts.py`, `tools/rpc_contract.py`,
+  `tools/rpc_results_scan.py`, `tests/rpc_returns_gate.py`,
+  `tests/rpc_results_baseline.json`, `tests/rpc_contracts_smoke.py`.
 
 ## Stages
 
 | # | what | agent-days |
 |---|---|---|
-| 2b | `RemoteAssembly.cpp` (21) and `RemoteRequirements.cpp` (11): mates, relations, `RequirementRow` | 1.5 |
-| 2c | `RemoteSimulation.cpp` (8), `RemoteMotion.cpp` (3), `RemoteCam.cpp` (6); a study's samples as a variant by study kind | 1.5 |
-| 2d | `RemoteModeling.cpp` (10), `RemoteDrawings.cpp` (10), `RemoteDispatch.cpp` (7, with `get_state` and `get_settings`), `RemoteProject.cpp` (6), the seven small modules (10: SheetMetal 3, Templates 2, Catalog, Configurations, Print, Sources, Tube) | 1.5 |
-| 3 | The 5 prose rows and the 252 empty ones, module by module, each struct drafted from `rpc-returns-coverage.py --drafts`: mostly `RegenSummary` plus an id or a path (45 `set_*`, 26 `add_*`, 20 `remove_*`, 18 `export_*`), and the UI-action answers | 4.5 |
-| 4 | Every row struct-backed: the string form of `returns`, `ParseResultColumn` and `rpc_returns_gate`'s truthfulness half go; shared TypedDicts in `rpc.py`, named after their struct | 1 |
+| 3 | The 5 prose rows and the 252 empty ones, module by module, each struct drafted from `rpc-returns-coverage.py --drafts`, and the UI-action answers | 4.5 |
+| 3b | The read-back decoder into `RpcResult.h`; the copies above folded; a map type, if the grammar takes one, for the name-keyed objects | 1 |
+| 4 | Every row struct-backed: the string form of `returns`, `ParseResultColumn`'s text path and `rpc_returns_gate`'s truthfulness half go; shared TypedDicts in `rpc.py`, named after their struct | 1 |
 
-Stages 2b to 2d touch one module's `.cpp` and one results header each, so
-two can run in worktrees at once; only the regenerated `rpc.py` and the
-baseline count conflict, and both are remade, not merged.
+Stage 3 touches one module's `.cpp` and one results header per commit, so
+modules convert in parallel; only `rpc.py` and the baseline conflict, and
+both are remade, not merged.
 
 ## Verification
 
-- Per conversion: `rpc.py` changes only where an `object` became a type or
-  a named drift; the module's strict smokes pass (the server checks every
-  answer against its struct's text), and a new smoke drives each row a
-  suite did not reach.
-- `rpc_results_gate`, `rpc_contracts_smoke` and `rpc_results_compile_gate`
-  pass; after stage 3 `rpc-returns-coverage.py --check` passes on the pygui
-  suite's log; after stage 4 the baseline's free-field list holds only
-  open data, each with its reason.
+- Per conversion: `rpc.py` changes only where a type appeared or a named
+  drift was corrected; the module's strict smokes pass (the server checks
+  every answer against its struct's text).
+- After stage 3 a typed row no test answers is a failing line in
+  `rpc-returns-coverage.py --check` on the pygui suite's log, run by
+  `tools/merge-branch.sh --full`; a type checker run on a script reading a
+  misspelt nested key (`route["segments"][0]["lenght_mm"]`) flags it.
+- `rpc_results_gate`, `rpc_contracts_smoke`, `rpc_results_compile_gate`
+  and `inspection_typing_gate` pass; after stage 4 the baseline's
+  free-field list holds only data the caller supplied, each with its reason.
 - The headless suite, the strict smokes, `tools/ctest -L pygui -j1` and
   `tools/ctest -C generators -L generators -j2` pass.

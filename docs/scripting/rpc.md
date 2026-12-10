@@ -1005,10 +1005,20 @@ does not build, a required one is always on the wire, and the `describe`
 text, the server's check and the SDK's types are all made from the same
 declaration. Shapes several methods share are one struct: a route
 (`RouteRow`) for `add_route`, `set_route`, `set_route_wires`,
-`insert_route_node` and `list_routes`; `Receipt`, `RegenSummary` and
-`Envelope` in `results/CommonResults.h`. `Envelope` is what the dispatcher
-puts on any answer -- `links_updated` -- and every result schema carries
-its fields, a text row's too.
+`insert_route_node` and `list_routes`; a mate (`MateRow`), a relation
+(`RelationRow`) and a requirement (`RequirementRow`) wherever they are
+listed; `Receipt`, `RegenSummary`, `Digest` and `Envelope` in
+`results/CommonResults.h` (a mutating answer holds its `regen` and
+`digest` as members, from `RegenSummaryOf` and `DigestOf`). `Envelope` is
+what the dispatcher puts on any answer -- `links_updated` -- and every
+result schema carries its fields, a text row's too. Every row that had a
+typed text column is struct-backed now; the untyped rows follow
+([the plan](../plans/typed-rpc-results.md)).
+
+A field whose data is open -- what a caller supplied and gets back as
+given, or keys a caller named (the grammar has no map type) -- is a
+`FreeObject`/`AnyValue`, listed with why in
+`tests/rpc_results_baseline.json`.
 
 Everything made from the rows is made without a build, so
 `tools/rpc_results_scan.py` reads the headers as the macro does (they hold
