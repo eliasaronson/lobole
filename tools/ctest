@@ -112,42 +112,46 @@ for ((i = 0; i < ${#rest[@]}; i++)); do
       ;;
   esac
 done
-if [ "$jobs_at" -ge 0 ] && [ "${jobs:-1}" -gt 1 ] &&
-  [ "${LOBOLE_CTEST_JOBS:-}" != "asked" ] && [ -r /proc/stat ]; then
-  cpus="$(nproc)"
-  free="$(free_cpus)"
-  # A floor of a quarter of what was asked: past that the suite would
-  # crawl for a load that may be gone in a minute, and on a machine
-  # whose other work alone fills it, fewer jobs of ours buy little.
-  floor=$(((jobs + 3) / 4))
-  [ "$free" -ge "$floor" ] || free=$floor
-  if [ "$free" -lt "$jobs" ]; then
-    echo "ctest: -j$jobs -> -j$free: $((cpus - free)) of $cpus CPUs are busy" \
-      "or claimed by other builds and suites (LOBOLE_CTEST_JOBS=asked keeps -j$jobs)" >&2
-    rest[jobs_at]="-j$free"
-    jobs=$free
-  fi
-fi
-# Memory too: a test that starts the app takes about 700 MB
-# ($LOBOLE_CLAIM_MB_PER_JOB). Below two of those it waits its turn, and it
-# runs no more jobs than the memory budget holds (tools/cpu-claims.sh).
 per_job_mb="${LOBOLE_CLAIM_MB_PER_JOB:-700}"
-if [ "$jobs_at" -ge 0 ] && [ "${LOBOLE_CTEST_JOBS:-}" != "asked" ]; then
-  want=${jobs:-1}
-  [ "$want" -gt 2 ] && want=2
-  mem_wait $((want * per_job_mb)) "ctest"
-  fit=$(($(mem_budget_mb) / per_job_mb))
-  [ "$fit" -lt 1 ] && fit=1
-  if [ "${jobs:-1}" -gt "$fit" ]; then
-    echo "ctest: -j$jobs -> -j$fit: the memory budget holds $fit tests" \
-      "(LOBOLE_CTEST_JOBS=asked keeps -j$jobs)" >&2
-    rest[jobs_at]="-j$fit"
-    jobs=$fit
+if [ "$jobs_at" -ge 0 ]; then
+  _claim_lock
+  if [ "${jobs:-1}" -gt 1 ] && [ "${LOBOLE_CTEST_JOBS:-}" != "asked" ] &&
+    [ -r /proc/stat ]; then
+    cpus="$(nproc)"
+    free="$(free_cpus)"
+    # A floor of a quarter of what was asked: past that the suite would
+    # crawl for a load that may be gone in a minute, and on a machine
+    # whose other work alone fills it, fewer jobs of ours buy little.
+    floor=$(((jobs + 3) / 4))
+    [ "$free" -ge "$floor" ] || free=$floor
+    if [ "$free" -lt "$jobs" ]; then
+      echo "ctest: -j$jobs -> -j$free: $((cpus - free)) of $cpus CPUs are busy" \
+        "or claimed by other builds and suites (LOBOLE_CTEST_JOBS=asked keeps -j$jobs)" >&2
+      rest[jobs_at]="-j$free"
+      jobs=$free
+    fi
   fi
+  # Memory too: a test that starts the app takes about 700 MB
+  # ($LOBOLE_CLAIM_MB_PER_JOB). Below two of those it waits its turn, and it
+  # runs no more jobs than the memory budget holds (tools/cpu-claims.sh).
+  if [ "${LOBOLE_CTEST_JOBS:-}" != "asked" ]; then
+    want=${jobs:-1}
+    [ "$want" -gt 2 ] && want=2
+    mem_wait $((want * per_job_mb)) "ctest"
+    fit=$(($(mem_budget_mb) / per_job_mb))
+    [ "$fit" -lt 1 ] && fit=1
+    if [ "${jobs:-1}" -gt "$fit" ]; then
+      echo "ctest: -j$jobs -> -j$fit: the memory budget holds $fit tests" \
+        "(LOBOLE_CTEST_JOBS=asked keeps -j$jobs)" >&2
+      rest[jobs_at]="-j$fit"
+      jobs=$fit
+    fi
+  fi
+  # What this run holds, so a suite or build started a second later sizes
+  # itself around it rather than around an idle machine.
+  cpu_claim "${jobs:-1}" $((${jobs:-1} * per_job_mb)) "ctest $dir"
+  _claim_unlock
 fi
-# What this run holds, so a suite or build started a second later sizes
-# itself around it rather than around an idle machine.
-[ "$jobs_at" -ge 0 ] && cpu_claim "${jobs:-1}" $((${jobs:-1} * per_job_mb)) "ctest $dir"
 quoted=" --test-dir $(printf '%q' "$dir")"
 for a in ${rest[@]+"${rest[@]}"}; do quoted+=" $(printf '%q' "$a")"; done
 # A run that passes on a committed tree is stamped with that tree and the

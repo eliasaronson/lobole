@@ -29,20 +29,5 @@ set -euo pipefail
 # shellcheck source=cpu-claims.sh
 . "$(dirname "${BASH_SOURCE[0]}")/cpu-claims.sh"
 per_mb="${1:-$LOBOLE_COMPILER_MB}"
-if [ "$(uname -s)" = Darwin ]; then cores="$(sysctl -n hw.ncpu)"; else cores="$(nproc)"; fi
-# Below two jobs' worth of memory it WAITS rather than starting at -j1 and
-# crawling beside the others (tools/cpu-claims.sh mem_wait); the budget it
-# then divides counts the memory other builds and suites have claimed, not
-# only what is free this second.
-min_jobs="${LOBOLE_MIN_JOBS:-2}"
-[ "$min_jobs" -gt "$cores" ] && min_jobs="$cores"
-mem_wait $((min_jobs * per_mb)) "build-jobs"
-budget="$(mem_budget_mb)"
-jobs=$(( budget / per_mb ))
-[ "$jobs" -lt 1 ] && jobs=1
-[ "$jobs" -gt "$cores" ] && jobs="$cores"
-left=$(( cores - $(cpu_claimed_by_others) ))
-floor=$(( (jobs + 3) / 4 ))
-[ "$left" -lt "$floor" ] && left=$floor
-[ "$jobs" -gt "$left" ] && jobs=$left
-echo "$jobs"
+_jobs_for_memory "$per_mb" "build-jobs"
+echo "$CLAIMED_JOBS"

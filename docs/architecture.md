@@ -190,7 +190,9 @@ The numbers were measured on this 22-core, 30 GB machine.
   claims, before it starts, its job count and the memory those jobs may take
   (about 2.5 GB a compile via `LOBOLE_COMPILER_MB`, 700 MB a test that starts
   the app), named by what
-  it is. `tools/build-jobs` divides a budget: the smaller of what is free
+  it is. `tools/cpu-claims.sh` (`claim_jobs`, serialized under `.claim.lock` so
+  concurrent starts cannot double-claim free RAM) divides a budget: the smaller
+  of what is free
   now (all real use, claimed or not) and what the other claims leave of the
   total, each less the person's reserve (4 GB, `LOBOLE_MEM_RESERVE_MB` or
   `~/.config/lobole-dev/memory-reserve-mb`). Below two jobs' worth it waits,

@@ -83,11 +83,12 @@ BUILD_TYPE="$(sed -n 's/^CMAKE_BUILD_TYPE:[A-Z]*=//p' "$MAIN/build/CMakeCache.tx
 BUILD_TYPE="${BUILD_TYPE:-Release}"
 # Memory, not cores, is what runs out: about 2.5 GB a compiler
 # ($LOBOLE_COMPILER_MB). Four worktrees at one job per core got the machine's
-# OOM killer to take the agent host itself.
-JOBS="$("$ROOT/tools/build-jobs")"
+# OOM killer to take the agent host itself. Wait and claim atomically so
+# worktrees created back-to-back do not claim the same free memory.
 # shellcheck source=cpu-claims.sh
 . "$ROOT/tools/cpu-claims.sh"
-cpu_claim "$JOBS" $((JOBS * LOBOLE_COMPILER_MB)) "worktree-build $ROOT"
+claim_jobs "$LOBOLE_COMPILER_MB" "worktree-build $ROOT"
+JOBS="$CLAIMED_JOBS"
 
 # A tree on another environment's store paths shares nothing with this one
 # in ccache (the -isystem path is in every hash). This tree's own is put back

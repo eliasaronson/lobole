@@ -30,7 +30,6 @@ if [ ${#targets[@]} -eq 0 ] && [ "$(basename "$dir")" = build ]; then
   grep -q '^build femgpu_tests: phony' "$dir/build.ninja" &&
     targets+=(femgpu_tests)
 fi
-jobs="$("$root/tools/build-jobs")"
 log="$(mktemp)"
 trap 'rm -f "$log"' EXIT
 # shellcheck source=build-lock.sh
@@ -50,14 +49,12 @@ if ! stale="$("$root/tools/fix-stale-nix-cache.sh" --check "$dir" 2>&1)"; then
   "$root/tools/fix-stale-nix-cache.sh" --check "$dir" >/dev/null 2>&1 ||
     echo "build: $dir still names other store paths after a reconfigure; building anyway" >&2
 fi
-# What this build holds, for the job counts other suites and builds pick
-# while it runs (tools/cpu-claims.sh).
+# What this build holds, waited and claimed atomically under .claim.lock so
+# parallel builds in other worktrees queue by memory (tools/cpu-claims.sh).
 # shellcheck source=cpu-claims.sh
 . "$root/tools/cpu-claims.sh"
-# Its CPUs and the memory its compilers may take (about 2.5 GB each by default,
-# $LOBOLE_COMPILER_MB), so a build or suite started next sizes itself, or waits,
-# around this one.
-cpu_claim "$jobs" $((jobs * LOBOLE_COMPILER_MB)) "build $dir"
+claim_jobs "$LOBOLE_COMPILER_MB" "build $dir"
+jobs="$CLAIMED_JOBS"
 status=0
 "$root/tools/nix-run" "ninja -C '$dir' -j$jobs ${targets[*]:-}" > "$log" 2>&1 || status=$?
 grep -E 'FAILED|error:|Terminated signal' "$log" | head -40 || true

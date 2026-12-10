@@ -152,6 +152,56 @@ mem_wait() { # need_mb [who]
   done
 }
 
+_claim_locked=0
+_claim_lock() {
+  mkdir -p "$_cpu_claims_dir" 2>/dev/null || return 0
+  command -v flock >/dev/null 2>&1 || return 0
+  exec 8>"$_cpu_claims_dir/.claim.lock"
+  flock 8
+  _claim_locked=1
+}
+_claim_unlock() {
+  if [ "$_claim_locked" = 1 ]; then
+    exec 8>&-
+    _claim_locked=0
+  fi
+}
+
+_jobs_for_memory() { # per_mb [who] -- sets CLAIMED_JOBS (after mem_wait)
+  local per_mb="$1" who="${2:-$(basename "$0")}"
+  local cores min_jobs budget jobs left floor
+  if [ "$(uname -s)" = Darwin ]; then
+    cores="$(sysctl -n hw.ncpu)"
+  else
+    cores="$(nproc)"
+  fi
+  min_jobs="${LOBOLE_MIN_JOBS:-2}"
+  [ "$min_jobs" -gt "$cores" ] && min_jobs="$cores"
+  mem_wait $((min_jobs * per_mb)) "$who"
+  budget="$(mem_budget_mb)"
+  jobs=$((budget / per_mb))
+  [ "$jobs" -lt 1 ] && jobs=1
+  [ "$jobs" -gt "$cores" ] && jobs="$cores"
+  left=$((cores - $(cpu_claimed_by_others)))
+  floor=$(((jobs + 3) / 4))
+  [ "$left" -lt "$floor" ] && left=$floor
+  [ "$jobs" -gt "$left" ] && jobs=$left
+  CLAIMED_JOBS="$jobs"
+}
+
+# Atomically wait for memory, size jobs, and write this shell's claim so
+# concurrent builds cannot read the same free RAM and overcommit before either
+# writes its claim file. Sets CLAIMED_JOBS.
+claim_jobs() { # per_mb [what...]
+  local per_mb="$1"
+  shift || true
+  local what="${*:-$(basename "$0")}"
+  _claim_lock
+  _jobs_for_memory "$per_mb" "$what"
+  cpu_claim "$CLAIMED_JOBS" $((CLAIMED_JOBS * per_mb)) "$what"
+  _claim_unlock
+}
+
 busy_cpus() { # ncpus -- busy over one second, from /proc/stat
   local a b
   [ -r /proc/stat ] || return 1

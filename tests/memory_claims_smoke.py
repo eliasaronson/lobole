@@ -36,6 +36,14 @@ def total_mb():
     fail("no MemTotal in /proc/meminfo")
 
 
+def avail_mb():
+    with open("/proc/meminfo") as f:
+        for line in f:
+            if line.startswith("MemAvailable:"):
+                return int(line.split()[1]) // 1024
+    fail("no MemAvailable in /proc/meminfo")
+
+
 def build_jobs(claims, **env):
     e = dict(os.environ, LOBOLE_CLAIMS_DIR=str(claims),
              LOBOLE_MEM_RESERVE_MB="0", LOBOLE_MEM_WAIT_STEP_S="1")
@@ -114,8 +122,41 @@ def main():
         finally:
             holder.kill()
             holder.wait()
+
+        # Two processes running claim_jobs at the same instant serialize under
+        # .claim.lock: a holder leaves `cap` MB of RAM budget (well below real
+        # MemAvailable so this passes even beside other builds), and each child
+        # needs `slice_mb > cap / 2`, so the second must wait for the first.
+        cap = max(600, min(avail_mb() // 2, 4096))
+        slice_mb = cap * 2 // 3
+        holder = subprocess.Popen(["sleep", "60"])
+        try:
+            claim(claims, holder.pid, total_mb() - cap, "background cap")
+            e = dict(os.environ, LOBOLE_CLAIMS_DIR=str(claims),
+                     LOBOLE_MEM_RESERVE_MB="0", LOBOLE_MEM_WAIT_STEP_S="1",
+                     LOBOLE_MIN_JOBS="1", LOBOLE_MEM_WAIT_S="60")
+            e.pop("LOBOLE_MEM_WAIT", None)
+            cmd = (f". '{ROOT}/tools/cpu-claims.sh' && "
+                   f"claim_jobs {slice_mb} concurrent && sleep 3")
+            t0 = time.monotonic()
+            p1 = subprocess.Popen(["bash", "-c", cmd], env=e, text=True,
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            p2 = subprocess.Popen(["bash", "-c", cmd], env=e, text=True,
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            _, err1 = p1.communicate(timeout=60)
+            _, err2 = p2.communicate(timeout=60)
+            took = time.monotonic() - t0
+            if p1.returncode != 0 or p2.returncode != 0:
+                fail(f"concurrent claim_jobs failed: {err1!r} {err2!r}")
+            if "waiting for memory" not in err1 + err2 or took < 5.0:
+                fail(f"concurrent claim_jobs did not serialize ({took:.1f} s): "
+                     f"err1={err1!r} err2={err2!r}")
+        finally:
+            holder.kill()
+            holder.wait()
     print("memory_claims_smoke: ok (a claimed machine waits, an ended "
-          "build releases it, a dead claim counts for nothing)")
+          "build releases it, a dead claim counts for nothing, concurrent "
+          "claims serialize)")
 
 
 if __name__ == "__main__":
