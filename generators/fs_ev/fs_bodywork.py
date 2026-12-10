@@ -2527,7 +2527,8 @@ def build_panel(d, name, p, thick=PANEL_T, rounds=True):
 
 def build_tabs(d, p, name):
     """A panel's tabs in the active part (steel): each a 2 mm plate under
-    the panel with the screw's 5.5 mm hole, and, where its tube sits
+    the panel (its screw's hole is the panel's pattern's: tab_pattern),
+    and, where its tube sits
     deeper than that, a 2 mm web standing on the tube's top line up to
     the plate (a solid block the gap's thickness weighed 1.2 kg for the
     car's 50 tabs)."""
@@ -2539,11 +2540,7 @@ def build_tabs(d, p, name):
         t0 = min(TAB_T_MIN, f["tab_t"] - WELD_GAP) if on_tube else TAB_T_MIN
         sk = _sketch(d, f"{name} tab {i + 1}", pl.sketch_plane(-t0),
                      [_line(f["tab"][k], f["tab"][(k + 1) % 4])
-                      for k in range(4)]
-                     + [{"type": "circle",
-                         "center": [float(f["screw_st"][0]),
-                                    float(f["screw_st"][1])],
-                         "radius": 2.75}])
+                      for k in range(4)])
         _extrude(d, f"{name} tab {i + 1} ({f['member']})", sk, t0)
         if on_tube and f["tab_t"] - WELD_GAP > t0 + 0.05:
             # the web: along the tube's line (the tab's near edge is 5 mm
@@ -2559,23 +2556,6 @@ def build_tabs(d, p, name):
                          pl.sketch_plane(-hw),
                          [_line(web[k], web[(k + 1) % 4]) for k in range(4)])
             _extrude(d, f"{name} tab {i + 1} web", sk, hw - t0)
-
-
-def fastener_poses(p, floor=False):
-    """(screw head point, its outward direction, nut point, length) per
-    fastener: the head on the panel's outer face, the nut on the tab's
-    back."""
-    pl = p["plane"]
-    t = FLOOR_T if floor else PANEL_T
-    out = []
-    for f in p.get("fasteners", []):
-        s, tt = f["screw_st"]
-        head = pl.at(s, tt, t)
-        on_tube = f["gap_mm"] >= TAB_T_MIN - 0.1
-        t0 = min(TAB_T_MIN, f["tab_t"] - WELD_GAP) if on_tube else TAB_T_MIN
-        nut = pl.at(s, tt, -t0)
-        out.append((head, pl.n, nut, f["length"]))
-    return out
 
 
 PANEL_PREFIX = ("Side panel", "Slant panel", "Top panel", "Cockpit surround",
@@ -2608,9 +2588,67 @@ def panel_kg(volume_mm3):
     return volume_mm3 / PANEL_T * panel_layup_kg_m2() * 1e-6
 
 
+def joint_items(DB):
+    """Every sheet the tabs hold, as (name, panel, part): the panels and
+    the floor closeout's sheets (the footwell's a body of FLOOR_PART)."""
+    return [(nm, p, nm) for nm, p in DB["panels"].items()] + \
+        [(nm, p, FLOOR_PART) for nm, p in floor_items(DB)]
+
+
+def _joint_frame(d, name, pl):
+    """A Frame in the panel's plane, on its inner face: X the plane's u,
+    Z its outward normal, so a point's (x, y) is the panel's (s, t)."""
+    r = _add(d, {"type": "Frame", "name": name, "kind": "explicit",
+                 "origin": [float(c) for c in pl.o],
+                 "z_axis": [float(c) for c in pl.n],
+                 "x_axis": [float(c) for c in pl.u]}, name)
+    return r
+
+
+def tab_pattern(d, nm, p):
+    """The joint of one sheet and its tabs, in the ACTIVE part (the tabs):
+    a Frame in the sheet's plane, the tab screws' points on it as an M5
+    HolePattern (docs/modeling/holes-and-threads.md#hole-patterns), and
+    the tabs drilled on it at the normal clearance, TAB_T_MIN + 1 deep
+    (blind: a through hole would go on through the tabs of the panel
+    opposite). Returns the pattern's id."""
+    fr = _joint_frame(d, f"{nm} joint", p["plane"])
+    pat = _add(d, {"type": "HolePattern", "name": f"{nm} tab screws",
+                   "anchor": {"frame": fr},
+                   "points_mm": [[float(f["screw_st"][0]),
+                                  float(f["screw_st"][1])]
+                                 for f in p["fasteners"]],
+                   "origin_mm": [0.0, 0.0], "rotation_deg": 0.0,
+                   "thread": "M5"}, f"{nm} tab screws")
+    _add(d, {"type": "Hole", "name": f"{nm} tab screw holes",
+             "pattern": pat, "fit": {"kind": "normal"},
+             "depth": TAB_T_MIN + 1.0}, f"{nm} tab holes")
+    return pat
+
+
+def panel_pattern(d, nm, p, tabs_part, source):
+    """The sheet's side of its joint, in the ACTIVE part: the same Frame
+    (the panel is drawn in the car's frame, as the tabs are), a copy of
+    the tabs' pattern on it (`facing: same`: both parts carry the joint's
+    Frame), drilled through at the normal M5 clearance. Returns the
+    copy's id."""
+    fr = _joint_frame(d, f"{nm} joint", p["plane"])
+    pat = _add(d, {"type": "HolePattern", "name": f"{nm} screws",
+                   "anchor": {"frame": fr}, "facing": "same",
+                   "origin_mm": [0.0, 0.0], "rotation_deg": 0.0,
+                   "source": {"part": tabs_part, "pattern": source}},
+               f"{nm} screws")
+    _add(d, {"type": "Hole", "name": f"{nm} screw holes", "pattern": pat,
+             "fit": {"kind": "normal"}, "through": True}, f"{nm} holes")
+    return pat
+
+
 def build_body_panels(d, DB, set_material=None):
     """The panels, the floor closeout and the tabs, a part each (the tabs
-    all in one). Returns {part: build report}."""
+    all in one), and each sheet's joint with its tabs: a pattern in the
+    tabs part, its copy in the sheet (tab_pattern, panel_pattern).
+    Returns {part: build report}; DB["patterns"] = {sheet: (part,
+    pattern id, copy id)}."""
     rep = {}
     for nm, p in DB["panels"].items():
         d.call("add_part", name=nm)
@@ -2625,8 +2663,19 @@ def build_body_panels(d, DB, set_material=None):
                     rounds=False)
     d.call("add_part", name=TABS_PART)
     d.call("set_active_part", part=TABS_PART)
-    for nm, p in list(DB["panels"].items()) + floor_items(DB):
+    for nm, p, _ in joint_items(DB):
         build_tabs(d, p, nm)
+    src = {nm: tab_pattern(d, nm, p) for nm, p, _ in joint_items(DB)
+           if p.get("fasteners")}
+    tabs_id = {q["name"]: q["id"] for q in
+               d.call("list_parts")["parts"]}[TABS_PART]
+    DB["patterns"] = {}
+    for nm, p, part in joint_items(DB):
+        if nm not in src:
+            continue
+        d.call("set_active_part", part=part)
+        DB["patterns"][nm] = (part, src[nm],
+                              panel_pattern(d, nm, p, tabs_id, src[nm]))
     if set_material:
         for nm in DB["panels"]:
             set_material(d, nm, PANEL_MATERIAL)
@@ -2636,34 +2685,33 @@ def build_body_panels(d, DB, set_material=None):
 
 
 def place_fasteners(d, DB):
-    """Each panel's screws and weld nuts into the ACTIVE assembly (ISO 7380
-    M5 button heads, ISO 4032 M5 nuts), each through fit_fastener where its
-    hole agrees (fs_fit.bolt), else placed where it is stated. Returns how
-    many."""
+    """Each sheet placed on its tabs and screwed to them, in the ACTIVE
+    assembly (which holds the tabs and the sheets, as occurrences named
+    after their parts): the sheet's occurrence freed, an `add_mate
+    {patterns}` of its copy on the tabs' pattern (the floor's two sheets
+    in one call: one part), and an ISO 7380 M5 button head with an ISO
+    4032 M5 weld nut in every hole (fs_fit.fill: fit_fastener {pattern}).
+    Returns how many screws."""
     import fs_fit as FIT
-    import susp_hardware as HW
+    occ = {o["name"]: o["id"] for o in
+           d.call("list_occurrences")["occurrences"]}
+    tabs = occ[TABS_PART]
+    by_part = {}
+    for nm, (part, src, cp) in DB["patterns"].items():
+        by_part.setdefault(part, []).append((nm, src, cp))
     n = 0
-    items = list(DB["panels"].items()) + floor_items(DB)
-    for nm, p in items:
-        for head, out, nut, length in fastener_poses(
-                p, floor=nm.startswith(FLOOR_PART)):
-            def placed(nm=nm, head=head, out=out, nut=nut, length=length):
-                r = d.call("add_fastener", standard="iso7380", size="M5",
-                           length=float(length),
-                           position=[float(v) for v in head],
-                           orientation=HW.quat_z(-np.asarray(out)))
-                if r.get("error"):
-                    raise SystemExit(f"{nm} screw: {r}")
-                r = d.call("add_fastener", standard="iso4032", size="M5",
-                           position=[float(v) for v in nut],
-                           orientation=HW.quat_z(np.asarray(out)))
-                if r.get("error"):
-                    raise SystemExit(f"{nm} nut: {r}")
-            grip = float(np.linalg.norm(np.asarray(nut, float) -
-                                        np.asarray(head, float)))
-            FIT.bolt(d, head, out, "M5", grip, "iso7380", nut_std="iso4032",
-                     fallback=placed)
-            n += 1
+    for part, js in by_part.items():
+        d.call("set_occurrence_fixed", id=occ[part], fixed=False)
+        r = d.request("add_mate", {"patterns": [
+            {"a": {"occurrence": tabs, "pattern": src},
+             "b": {"occurrence": occ[part], "pattern": cp}}
+            for _, src, cp in js], "name": f"{part} on its tabs"})
+        bad = [q for q in r.get("patterns", []) if q.get("error")]
+        if bad:
+            raise SystemExit(f"{part} on its tabs: {bad}")
+        for nm, _, cp in js:
+            n += FIT.fill(d, occ[part], cp, "M5", "iso7380",
+                          nut_std="iso4032", label=f"{nm} tab screw")
     return n
 
 

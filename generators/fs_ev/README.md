@@ -135,7 +135,7 @@ views (the rear wing's 4 s), the BOM 5 s.
 | `fs_brakes.py` | the brake lines: hard lines, unions, the rear tee, the flex hoses from the frame's unions to a union in each motor end cap's ear, and the hard line on each corner from there into the caliper; fs_systems data (their check over the travel and the lock is `stage_systems.routes_over_motion`) |
 | `fs_safety.py` | the IA (sized by hand) and its AIP, the six-point harness and its anchors, the seat's cuts for it, the rear jacking bar and the push bar's eyes; fs_systems data |
 | `fs_joints.py` | the frame's bolted joints (spigots: T 3.16.1's 30 kN in any direction as capacity, T 3.16.3/3.16.4's fasteners), the harness's anchors (T 4.5.2, 4.5.3) and the head restraint's plate at its corners (T 5.7.3), by hand; stage_frame reports them |
-| `fs_fit.py` | every bolted joint through `fit_fastener` (the hole's rim nearest the stated head over every part there, dry-run, placed when it agrees with the designed grip, so the parts it clamps are mated where they stand; where the axis carries on past the joint -- a nut in a fan's open corner, a box's far wall behind its front -- the fit is ended at the rim on the stack's far face, `far_end`), else placed as stated with `add_fastener`; the corner, car and equipment receipts' `fit_fastener` count the joints fitted, their mates and why the rest were not, each fallback joint named with where its head bears. A part's own thread is a tapped hole (`fs_mount.tap`, `fs_systems.plate(taps=...)`: a Hole with a tapped fit, which ends the joint at its thread); a Hole drills every body down its axis, so a thread meant to stop inside one body is drilled short of the next. The suspension's pivot bolts stay `add_fastener` with their own mates: a fit's fixed mates through a rod end would lock the mechanism |
+| `fs_fit.py` | every bolted joint through `fit_fastener` (the hole's rim nearest the stated head over every part there, dry-run, placed when it agrees with the designed grip, so the parts it clamps are mated where they stand; where the axis carries on past the joint -- a nut in a fan's open corner, a box's far wall behind its front -- the fit is ended at the rim on the stack's far face, `far_end`), else placed as stated with `add_fastener`; the corner, car and equipment receipts' `fit_fastener` count the joints fitted, their mates and why the rest were not, each fallback joint named with where its head bears. A part's own thread is a tapped hole (`fs_mount.tap`, `fs_systems.plate(taps=...)`: a Hole with a tapped fit, which ends the joint at its thread); a Hole drills every body down its axis, so a thread meant to stop inside one body is drilled short of the next. The suspension's pivot bolts stay `add_fastener` with their own mates: a fit's fixed mates through a rod end would lock the mechanism. A joint drawn once is a hole pattern: `fill` fills one (`fit_fastener {pattern}`), and `pattern_joint` draws a joint in the part that owns it (a Frame at the face the parts meet, an M-size HolePattern, drilled), copies it into the mating part (`facing: same`), mates the two by `add_mate {patterns}` in the lowest document holding both and fills it there -- the cockpit's pedal tray, rack strip and seat on their frame tabs, in the car (the body panels' own patterns are `fs_bodywork`'s). Those joints have no coordinate fallback: a refusal stops the build |
 | `fs_cov2.py` | the coverage round's rows from the systems' layout (no app): the TSAL (one lamp, hard-wired), the BOTS and the springs, the guards, the sound, the wheel's outline, the footwell's covers, the padding, the RPE and the surface envelope (T 1.1.18), the hoops' plates, the plain water's lines to the driver; stage_systems reports them |
 | `fs_dynamics.py` | the springs, the bars and the dampers' clicks (`SETUP`, chosen by `--solve` from Hyperco's and Öhlins' catalogues) against ride frequency, platform, roll gradient, load transfer distribution, damping and balance targets; `check()` on the car as measured (no app); stage_car reports it ([Dynamics](#dynamics)) |
 | `fs_tilt.py` | T 2.9.3 / IN 7: the tilt table with the tallest driver, the fluids full and the roll the springs, bars and tires allow (no app); stage_car reports it |
@@ -308,7 +308,10 @@ the part it rides on so the suspension's studies carry it.
   the wall; the maintenance plugs clipped on their segments (they hung
   1.5 mm over them).
 - **Cockpit**: the pedal tray, the rack's strip and the seat bolted down
-  onto tabs (M6); the brake pedal on an M12 pivot bolt through the
+  onto tabs (M6), each joint a hole pattern on the frame tabs part copied
+  into the part and mated and filled in the car (`fs_fit.pattern_joint`;
+  the rack strip's right tab had stood 30 mm aft of the strip, its rail's
+  y negated twice); the brake pedal on an M12 pivot bolt through the
   clevises (the modelled shaft suppressed); the master cylinders on their
   flanges' two M8 (Tilton's 2.25 in pattern), the bracket bored for their
   bodies (they ran through it); the column's support plate welded to the
@@ -702,10 +705,20 @@ would otherwise face.
   farthest-point spread at least 170 mm apart, clear of the openings, the
   other panels and 30 mm of every frame node (the tube ends' copes);
   0.52 kg of tabs. The floor is screwed the same way ahead of the
-  undertray and clamped by the undertray's mounts behind. The panels'
-  clearance holes are not cut (a hole's rim under a screw head is no edge a
-  pedestrian reaches, and cut it would read 0 in `min_radius`): the car's
-  clash sweep lists the screws through the panels as designed.
+  undertray and clamped by the undertray's mounts behind. Each panel's
+  joint is drawn once (`fs_bodywork.tab_pattern`): in the tabs part a
+  Frame in the panel's plane carries an M5 HolePattern of the screws'
+  points, the tabs drilled on it (normal clearance, blind: a through hole
+  would carry on into the tabs opposite); the panel carries the same Frame
+  and a copy of the pattern (`facing: same`), drilled through
+  (`panel_pattern`). The panel is not fixed: `add_mate {patterns}` in the
+  assembly that holds it and the tabs places it by its holes, and
+  `fit_fastener {pattern}` fills every hole with its screw and weld nut
+  (`place_fasteners`, `fs_fit.fill`), so a tab point moved moves the
+  panel's hole and its screw with it. The car's clash sweep checks the
+  screws in their holes; T 2.4.1's outer-edge radius is measured with
+  `min_radius {covered_in}` (a rim under a button head is no edge a
+  pedestrian reaches).
 - **Rules, the app's**: per panel, `min_radius` >= 1 mm on its outer edges
   (within 60 deg of its outward normal: the inner face's edges lie against
   the frame) and >= 3 mm forward-facing (within 30 deg of -x): all read

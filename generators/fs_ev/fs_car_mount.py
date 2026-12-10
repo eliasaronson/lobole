@@ -588,7 +588,7 @@ def mount_cockpit(d, T, fr):
     rack_bolts = []
     for side, s in (("L", 1.0), ("R", -1.0)):
         xy, _ = add_tab(d, g, tabs, f"rack strip tab {side}",
-                        f"Lower rail {side}", (xr, s * rail_y(g, side, xr),
+                        f"Lower rail {side}", (xr, rail_y(g, side, xr),
                                                55.0), (0.0, -s, 0.0), zr, +1,
                         along=24.0)
         rack_bolts.append(xy)
@@ -609,41 +609,32 @@ def mount_cockpit(d, T, fr):
     import fs_safety as SF
     for nm, xs, ys, zs in SF.seat_cuts(g):
         _cut_box(d, "Seat", nm, xs, ys, zs)
-    # the holes first: a bolt is fitted to the hole it finds
+    # the bolted joints: each drawn once on its tabs (a hole pattern in the
+    # frame tabs part, on a Frame at the face the part rests on), copied
+    # into the part, the part's pattern mated to the tabs' in the car (the
+    # lowest document holding both) and every hole filled there
+    # (fs_fit.pattern_joint): the tabs are the frame's document's, the
+    # parts the cockpit's
     pad = C.BRACE_PAD[2]                # the front ones through the pads
-    M.drill(d, "Pedal box", [((x, y, z_top), (0, 0, 1.0),
-                              M.clearance_d("M6"), -1.0, C.TRAY_T + 1.0)
-                             for x, y in pedal_bolts]
-            + [((x, y, z_top), (0, 0, 1.0), M.clearance_d("M6"), -1.0,
-                C.TRAY_T + pad + 1.0) for x, y in front_bolts],
-            "tray bolt hole")
-    M.drill(d, "Rack mount", [((x, y, zr), (0, 0, 1.0), M.clearance_d("M6"),
-                               -1.0, C.RACK_STRIP_T + 1.0)
-                              for x, y in rack_bolts], "strip bolt hole")
-    M.drill(d, "Seat", [((x, y, se["lowest_z"]), (0, 0, 1.0),
-                         M.clearance_d("M6"), -1.0, S_SEAT_T() + 1.0)
-                        for x, y in seat_bolts], "seat bolt hole")
-    for b in tabs:
-        x, y = b["bolt_xy"]
-        M.drill(d, FRAME_TABS, [((x, y, b["z"][0]), (0, 0, 1.0),
-                                 M.clearance_d("M6"), -1.0,
-                                 b["z"][1] - b["z"][0] + 1.0)],
-                b["name"] + " hole")
-    # bolts, in the cockpit's assembly
-    d.call("set_active_part", part="Cockpit (car)")
-    for (x, y), t in zip(pedal_bolts, pedal_grip):
-        M.bolt(d, (x, y, z_top + C.TRAY_T), (0, 0, 1.0), "M6",
-               C.TRAY_T + t)
-    for x, y in front_bolts:
-        M.bolt(d, (x, y, z_top + C.TRAY_T + pad), (0, 0, 1.0), "M6",
-               C.TRAY_T + pad + 4.0)
-    for x, y in rack_bolts:
-        M.bolt(d, (x, y, zr + C.RACK_STRIP_T), (0, 0, 1.0), "M6",
-               C.RACK_STRIP_T + 4.0)
-    for x, y in seat_bolts:
-        M.bolt(d, (x, y, se["lowest_z"] + S_SEAT_T()), (0, 0, 1.0), "M6",
-               S_SEAT_T() + 4.0, std="iso7380",
-               length=M.screw_length(S_SEAT_T() + 4.0, "M6"))
+    import fs_fit as FIT
+    import susp_hardware as HW
+    nut = HW.lock_nut("M6")[0]
+    tab_t = {b["name"]: b["z"][1] - b["z"][0] for b in tabs}
+    deep = max(tab_t.values()) + 1.0
+
+    def joint(name, part, z_face, xys, mate_depth, std="iso4017"):
+        FIT.pattern_joint(
+            d, "Car", name, FRAME_TABS, part, (0.0, 0.0, z_face),
+            (0.0, 0.0, 1.0), (1.0, 0.0, 0.0), xys, "M6", std,
+            nut_std=nut, owner_depth=deep, mate_depth=mate_depth)
+    joint("pedal box tray on its tabs", "Pedal box", z_top, pedal_bolts,
+          C.TRAY_T + 1.0)
+    joint("pedal box tray front on its tabs", "Pedal box", z_top,
+          front_bolts, C.TRAY_T + pad + 1.0)
+    joint("rack strip on its tabs", "Rack mount", zr, rack_bolts,
+          C.RACK_STRIP_T + 1.0)
+    joint("seat on its tabs", "Seat", se["lowest_z"], seat_bolts,
+          S_SEAT_T() + 1.0, std="iso7380")
     # weld them (each body on its tube)
     T2 = M.Tree(d, "Car")
     d.call("set_active_part", part=FRAME_TABS)
@@ -1025,6 +1016,9 @@ def mount_body_aero(d, T, fr, P):
                     fixed=True), p_["name"])
     for h, o, size, grip, std, L in WBD["bolts"]:
         M.bolt(d, h, o, size, grip, std=std, length=L)
+    # (the firewall stays on its drilled holes: the stand-offs at the main
+    # hoop's legs put their screws 2.7 mm from the sheet's edge, a rim no
+    # head seats on whole -- fit_fastener {pattern} refuses it)
     d.call("set_active_part", part="Cockpit (car)")
     for h, depth in P["firewall"]:
         M.bolt(d, h, (1.0, 0, 0), "M5", 0.0, std="iso7380", nut=False,
@@ -1034,6 +1028,9 @@ def mount_body_aero(d, T, fr, P):
     for n in P["nose"]:
         M.bolt(d, n["head"], n["out"], "M5", 0.0, std="iso7380", nut=False,
                length=10.0)
+    # (the undertray stays on its drilled holes: its 5 mm sandwich holds
+    # 2.2 mm of an M6 thread where the screw meets it, and a pattern fill
+    # refuses that; the insert it stands for is not modelled)
     for h in ut_heads:
         M.bolt(d, h, (0, 0, 1.0), "M6", 0.0, std="iso7380", nut=False,
                length=10.0)

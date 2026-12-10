@@ -841,10 +841,10 @@ def main():
             "fastener": "a 2-12 mm steel tab welded to the tube under the "
             "panel, an M5 weld nut (ISO 4032 as its envelope) on its back, "
             "an ISO 7380 M5 button head through the panel: the panels come "
-            "off from outside with one hex key. The clearance holes in the "
-            "panels are not cut (a hole's rim under a screw head is no edge "
-            "a pedestrian reaches, and cut it would read 0 in min_radius); "
-            "the tabs' are"}
+            "off from outside with one hex key. Each panel and its tabs "
+            "are drilled on one hole pattern (the tabs' in the tabs part, "
+            "a copy in the panel), and the panel is placed by it "
+            "(fs_bodywork.place_fasteners)"}
 
     with rec.step("reference bodies (rule volumes, frame near the wings)"):
         refs = build_refs(d, g, rec)
@@ -873,7 +873,15 @@ def main():
                    fixed=True, transform={"position": [0.0, 0.0, -10.0]})
         occ["lowered"] = r["id"]
         rec.r["negative_control_raise_mm"] = raise_mm
+        # the panels on their tabs by their hole patterns, with their
+        # screws, in an assembly of their own (as the car's "Bodywork:
+        # panels"): this one's rule volumes stand on the screws' axes
+        d.call("add_assembly", name="Bodywork: panels")
+        d.call("set_active_part", part="Bodywork: panels")
+        for pn in B.body_parts(DB):
+            ok(d.call("add_occurrence", part=pn, name=pn, fixed=True), pn)
         rec.r["panels"]["fasteners_placed"] = B.place_fasteners(d, DB)
+        d.call("set_active_part", part="Aero in the car")
         pid = {p["name"]: p["id"] for p in d.call("list_parts")["parts"]}
         doc = pid["Aero in the car"]
         reqs = []
@@ -938,10 +946,9 @@ def main():
         # containment, and their fit
         at_least = lambda v: {"kind": "at_least", "value": v}  # noqa: E731
         for pn, p in DB["panels"].items():
-            n = [round(float(v), 4) for v in p["plane"].n]
-            req_m(f"T 2.4.1 {pn}: its outer edges >= 1 mm", {
-                "kind": "min_radius", "document": pid[pn], "facing": n,
-                "within_deg": 60.0}, at_least(B.EDGE_OTHER), "T 2.4.1")
+            # (its outer edges >= 1 mm: measured below, with the screw
+            # heads' rims covered -- the requirement kind does not take
+            # `covered_in`, docs/inspect/README.md#covered-by-fasteners)
             req_m(f"T 2.4.1 {pn}: forward-facing edges >= 3 mm", {
                 "kind": "min_radius", "document": pid[pn],
                 "facing": [-1.0, 0.0, 0.0], "within_deg": 30.0},
@@ -1003,6 +1010,22 @@ def main():
                         "value": r.get("value"), "expect": q["expect"],
                         "as_expected": st == q["expect"]})
             print(f"   {st!s:8s} {r.get('value')!s:>12.12s}  {q['name']}")
+        # T 2.4.1's outer edges, a panel's screw holes drilled: a hole's
+        # rim under a button head is no edge a pedestrian reaches, so the
+        # app's min_radius leaves out what the assembly's fasteners cover
+        for pn, p in DB["panels"].items():
+            n = [round(float(v), 4) for v in p["plane"].n]
+            r = d.call("min_radius", part=pn, facing=n, within_deg=60.0,
+                       covered_in="Bodywork: panels")
+            v = r.get("radius_mm")
+            st = "pass" if v is not None and v >= B.EDGE_OTHER else "fail"
+            name = (f"T 2.4.1 {pn}: its outer edges >= 1 mm (the screw "
+                    "heads' rims covered)")
+            out.append({"name": name, "rule": "T 2.4.1", "state": st,
+                        "value": v, "expect": "pass",
+                        "as_expected": st == "pass",
+                        "covered_edges": r.get("covered_edges")})
+            print(f"   {st!s:8s} {v!s:>12.12s}  {name}")
         rec.r["requirements"] = out
 
     def got(name_part):

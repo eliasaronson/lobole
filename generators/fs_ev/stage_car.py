@@ -558,21 +558,8 @@ DESIGNED = [
      "and rests on the pedals: a stand-in mass, not a fit check"),
     (("TSAC box", "TSAC mounts"), "the brackets bolted to the container's "
      "walls"),
-    # the body panels' screws: the clearance holes in the panels are not
-    # cut (fs_bodywork.fastener_poses), so each shank runs through its
-    # panel; and it threads into its weld nut
-    (("ISO 7380 M5", "Bodywork (car)/Body panels/Side panel"), "a body panel's screw "
-     "through its panel (the clearance hole is not cut)"),
-    (("ISO 7380 M5", "Bodywork (car)/Body panels/Slant panel"), "a body panel's screw "
-     "through its panel (the clearance hole is not cut)"),
-    (("ISO 7380 M5", "Bodywork (car)/Body panels/Top panel"), "a body panel's screw "
-     "through its panel (the clearance hole is not cut)"),
-    (("ISO 7380 M5", "Bodywork (car)/Body panels/Cockpit surround"), "a body panel's "
-     "screw through its panel (the clearance hole is not cut)"),
-    (("ISO 7380 M5", "Bodywork (car)/Body panels/TS cover"), "a body panel's screw "
-     "through its panel (the clearance hole is not cut)"),
-    (("ISO 7380 M5", "Bodywork (car)/Body panels/Floor closeout"), "a floor screw "
-     "through the sheet (the clearance hole is not cut)"),
+    # (the body panels' screws run in their panels' clearance holes, drilled
+    # on the tabs' patterns: fs_bodywork.panel_pattern; the sweep checks them)
     (("ISO 7380 M5", "ISO 4032 M5"), "a body panel's screw in its weld nut"),
     (("TS measuring point socket", "GND measuring point lead"), "the GND "
      "lead's end soldered into the socket's solder cup"),

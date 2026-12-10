@@ -49,6 +49,7 @@ def summary():
         if not e["fit"]:
             why.setdefault(e["why"], []).append(e)
     return {"joints": len(LOG), "fitted": len(fitted),
+            "by_pattern": sum(1 for e in fitted if e.get("pattern")),
             "mates": sum(e.get("mates", 0) for e in fitted),
             "fallbacks": len(LOG) - len(fitted),
             "fallback_reasons": {k: {"count": len(v),
@@ -276,3 +277,154 @@ def bolt(d, head, out, size, grip, std, nut_std=None, washer_under_nut=False,
                  far_end="far_end" in params,
                  grip_fit=dry["grip_mm"], length=r.get("length_mm"))
     return r
+
+
+def fill(d, occurrence, pattern, size, std, nut_std=None,
+         washer_under_nut=False, label=None, inner_path=None):
+    """A fastener in every hole of a hole pattern, in the ACTIVE assembly:
+    fit_fastener {pattern} (docs/assemblies/README.md#fasteners-in-a-
+    pattern), the head on the part `occurrence` places, each hole's stack
+    measured by the fit. A joint located by a pattern mate gets hardware
+    only. Every hole is one LOG entry, fitted; a refusal stops the build
+    (the pattern is the joint: there is no coordinate to fall back to).
+    Returns how many holes."""
+    asm = _active(d)
+    spec = {"occurrence": occurrence, "feature_id": pattern}
+    if inner_path:
+        spec["inner_path"] = list(inner_path)
+    params = {"pattern": spec, "standard": std}
+    if nut_std:
+        params["nut"] = nut_std
+        params["washer_under_nut"] = bool(washer_under_nut)
+    try:
+        r = d.request("fit_fastener", params)
+    except Exception as e:  # noqa: BLE001 - the app's refusal, said
+        raise SystemExit(f"{label or size}: fit_fastener {{pattern}} "
+                         f"refused: {e}")
+    for f in r.get("fits") or []:
+        LOG.append({"asm": asm, "size": size, "std": std, "fit": True,
+                    "pattern": True, "label": label,
+                    "head": [float(v) for v in f.get("head", [0, 0, 0])]
+                    if isinstance(f.get("head"), list) else [0.0] * 3,
+                    "mates": len(f.get("mates") or []),
+                    "grip": float(f.get("grip_mm") or 0.0)})
+    return len(r.get("fits") or [])
+
+
+def _leaf(d, asm, part, under=None):
+    """The one leaf of `asm` placing `part` (under the top-level
+    occurrence path prefix `under`, a part name chain, when given):
+    its id chain, rotation and position in `asm`'s frame."""
+    if _SEATS.asm != asm:
+        _SEATS.load(d, asm)
+    hits = [lf for lf in _SEATS.leaves if lf["part"] == part and
+            float(np.linalg.det(lf["R"])) > 0.0]
+    if len(hits) != 1:
+        _SEATS.load(d, asm)
+        hits = [lf for lf in _SEATS.leaves if lf["part"] == part and
+                float(np.linalg.det(lf["R"])) > 0.0]
+    if len(hits) != 1:
+        raise SystemExit(f"{part}: {len(hits)} unmirrored placements in "
+                         f"{asm} (a joint pattern needs one)")
+    return hits[0]
+
+
+def _side(lf):
+    s = {"occurrence": lf["ids"][0]}
+    if len(lf["ids"]) > 1:
+        s["inner_path"] = list(lf["ids"][1:])
+    return s
+
+
+def _add(d, part, feat):
+    d.call("set_active_part", part=part)
+    r = d.call("add_feature", feature=feat)
+    if not isinstance(r, dict) or r.get("error") or \
+            (r.get("regen") or {}).get("failed"):
+        raise SystemExit(f"{part} / {feat.get('name')}: {r}")
+    return r["id"]
+
+
+def _drill(fit):
+    """A Hole's sizing from `fit`: a fit kind ("normal", "tapped"), or a
+    diameter in mm."""
+    return {"fit": {"kind": fit}} if isinstance(fit, str) else \
+        {"diameter": float(fit)}
+
+
+def pattern_joint(d, asm, name, owner, mate, origin, z, x, points, size,
+                  std, nut_std=None, washer_under_nut=False,
+                  owner_fit="normal", mate_fit="normal", owner_depth=None,
+                  mate_depth=None, head="mate", between=()):
+    """A bolted joint drawn once (docs/plans' joint patterns, landed:
+    docs/modeling/holes-and-threads.md#hole-patterns): in part `owner` a
+    Frame at `origin` (the face the two parts meet at, in `asm`'s frame)
+    with Z `z` out of the owner towards the mate and X `x`, an M`size`
+    HolePattern of `points` [(u, v)] on it, drilled; in part `mate` the
+    same Frame and a copy of the pattern on it (`facing: same`), drilled;
+    in the ACTIVE assembly `asm` (the lowest document holding both) a
+    pattern mate of the two, and fit_fastener {pattern} in every hole with
+    the head on `head` ("mate" or "owner"). `*_fit` a Hole fit kind or a
+    diameter, `*_depth` a blind depth (None: through). `between`: the
+    parts the screw also passes [(part, fit, depth)], each with its copy
+    and its own pattern mate to the owner. Each part's Frame
+    is taken into its own coordinates by where `asm` places it. Returns
+    how many holes."""
+    o, z, x = (np.asarray(v, float) for v in (origin, z, x))
+    z = z / np.linalg.norm(z)
+    x = x - (x @ z) * z
+    x = x / np.linalg.norm(x)
+    lo, lm = _leaf(d, asm, owner), _leaf(d, asm, mate)
+    ids = {p["name"]: p["id"] for p in d.call("list_parts")["parts"]}
+
+    def frame(lf, part):
+        R, p = lf["R"], lf["p"]
+        return _add(d, part, {
+            "type": "Frame", "name": f"{name} joint", "kind": "explicit",
+            "origin": [float(v) for v in R.T @ (o - p)],
+            "z_axis": [float(v) for v in R.T @ z],
+            "x_axis": [float(v) for v in R.T @ x]})
+
+    def hole(part, pat, fit, depth):
+        h = {"type": "Hole", "name": f"{name} holes", "pattern": pat}
+        h.update(_drill(fit))
+        if depth is None:
+            h["through"] = True
+        else:
+            h["depth"] = float(depth)
+        _add(d, part, h)
+    src = _add(d, owner, {
+        "type": "HolePattern", "name": name, "anchor":
+        {"frame": frame(lo, owner)}, "origin_mm": [0.0, 0.0],
+        "rotation_deg": 0.0, "thread": size,
+        "points_mm": [[float(u), float(v)] for u, v in points]})
+    hole(owner, src, owner_fit, owner_depth)
+    cp = _add(d, mate, {
+        "type": "HolePattern", "name": f"{name} (copy)", "anchor":
+        {"frame": frame(lm, mate)}, "facing": "same",
+        "origin_mm": [0.0, 0.0], "rotation_deg": 0.0,
+        "source": {"part": ids[owner], "pattern": src}})
+    hole(mate, cp, mate_fit, mate_depth)
+    pairs = [(lm, cp)]
+    for part, fit, depth in between:
+        lb = _leaf(d, asm, part)
+        bp = _add(d, part, {
+            "type": "HolePattern", "name": f"{name} (copy)", "anchor":
+            {"frame": frame(lb, part)}, "facing": "same",
+            "origin_mm": [0.0, 0.0], "rotation_deg": 0.0,
+            "source": {"part": ids[owner], "pattern": src}})
+        hole(part, bp, fit, depth)
+        pairs.append((lb, bp))
+    d.call("set_active_part", part=asm)
+    for lb, bp in pairs:
+        r = d.request("add_mate", {"patterns": [{
+            "a": dict(_side(lo), pattern=src),
+            "b": dict(_side(lb), pattern=bp)}], "name": name})
+        bad = [q for q in r.get("patterns", []) if q.get("error")]
+        if bad:
+            raise SystemExit(f"{name}: {bad}")
+    lf, pat = (lm, cp) if head == "mate" else (lo, src)
+    s = _side(lf)
+    return fill(d, s["occurrence"], pat, size, std, nut_std=nut_std,
+                washer_under_nut=washer_under_nut, label=name,
+                inner_path=s.get("inner_path"))
