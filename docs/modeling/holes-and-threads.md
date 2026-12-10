@@ -18,6 +18,14 @@ face, cosmetic by default; a modelled one cuts the real helical groove.
 - **Kinds** (`hole_kind`): `simple`, `counterbore` (`cb_diameter`, `cb_depth`),
   `countersink` (`cs_diameter`, `cs_depth`). `depth`, or `through` to pierce
   every body below. `diameter` and `depth` are expressions.
+- **Every body down the axis.** The hole drills from its sketch plane along
+  the axis into every body it meets, to its depth or through all, whether it
+  starts on a face, inside a body or in the air above one, and whichever
+  body that is: a tapped hole through a hub's bolting ring into the flange
+  under it bores both, and one started 0.5 mm under a holder cuts the
+  holder. Each body keeps its own piece of the bore, named and marked as the
+  Hole's. A hole that meets no material is the empty-space warning below,
+  not a quiet no-op.
 - **Fit** (`fit: {thread, kind, pitch?}`, kinds `close|normal|loose|tapped`):
   when present, `diameter` is **derived** in `Execute` from the vendored tables
   (`parts::HoleDiameter`, `src/core/parts/FastenerTable.{h,cpp}`) — a
@@ -43,7 +51,7 @@ face, cosmetic by default; a modelled one cuts the real helical groove.
   from it is refused. A clearance fit for a unified size is refused: the
   clearance table is metric.
 - **A tapped fit threads the bore.** `RecordTapping` adds an internal thread
-  region on every bore the hole cut, so a screw in it engages rather than
+  region on every piece of bore the hole cut, so a screw in it engages rather than
   reading as interference (see [Thread engagement](#thread-engagement)), and a
   fastener joint ends at the end of that thread. It also writes the thread on
   the body (a `ThreadMark`: the table's thread at the fit's pitch,
@@ -67,9 +75,14 @@ face, cosmetic by default; a modelled one cuts the real helical groove.
   tap (ISO 8830 / DIN 2197 form C, 2-3 threads) -- an M6 drilled 12 deep is
   threaded 9; a through hole is threaded through. A hole too shallow to
   leave a pitch of full thread above that is threaded to its floor and
-  warns. The Hole's `ThreadRegion` and `ThreadMark` carry the length, so a
-  screw that runs past the thread clashes, the callout states the thread's
-  depth before the drill's, and a thread mill stops there.
+  warns. The depth is measured from the hole's start, its sketch plane
+  (the mouth when it starts on the face). The Hole's `ThreadRegion` and
+  `ThreadMark` carry the length, so a screw that runs past the thread
+  clashes, the callout states the thread's depth before the drill's, and a
+  thread mill stops there. Through several bodies each body's region is its
+  share of the one thread, from where its piece of the bore begins to where
+  the thread ends, and a piece wholly past the end is drilled, not
+  threaded.
 - **On the body.** Every bore a Hole cut is written on its body as a
   `HoleMark` (the bore, the Hole's id and name, diameter, depth, through,
   the point it has, a tapped fit's thread), transient like a `ThreadMark`
@@ -501,7 +514,12 @@ choice -- a tapped Hole drills the tap maker's 6.8 for M8 where `TapDrill`
 says 6.75, and a check that took only one of them left every tapped Hole's
 bore unrelieved), coaxial axes,
 and an overlap of at least the larger of each side's `minimum_engagement` and
-one pitch. Anything else — an unknown designation, a stale face, a wrong axis,
+one pitch. The overlap is the screw's with the whole THREAD, carried on
+through the coaxial regions of the same thread on that side it runs into
+(`ThreadRun`): a tapped Hole through several bodies leaves one region a body,
+and a body thinner than a pitch (a 0.3 mm copper plate over the holder it is
+tapped through with) is engaged by the thread it is a piece of, not refused
+as too little on its own. Anything else — an unknown designation, a stale face, a wrong axis,
 diameter or pitch, too little overlap — gets no relief, and any other
 intersection between the same two bodies is still a collision. Interference
 reports expose `engaged_thread_pairs` and `thread_engagement_volume_mm3`. Mesh
@@ -513,7 +531,9 @@ collision is geometric only and applies no relief.
 empty-space warning, a blind tapped hole's point and thread depth by volume
 and on its body, stated values saved and loaded, the refusals), `tests/test_thread.cpp` (metric and unified table
 lookups and their refusals, cosmetic volume unchanged, bad faces, engagement
-relief, a tapped hole is threaded and takes a unified thread, modelled
+relief, a tapped hole is threaded and takes a unified thread, a tapped
+hole started in the air through a thin plate into a block bores and threads
+both as one thread and relieves a screw in both, modelled
 threads: an M8 in either hand by the Pappus volume and by following the
 groove, a shoulder left whole and left one face with no stray edges and
 its other faces' names kept, a 3/8-16 UNC-2B in a tapped wall, a failure

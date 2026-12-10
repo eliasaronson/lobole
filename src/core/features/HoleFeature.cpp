@@ -43,6 +43,7 @@
 
 #include <algorithm>
 #include <map>
+#include <optional>
 #include <variant>
 #include <vector>
 
@@ -180,6 +181,34 @@ CADShape TeardropBore(const glm::dvec3& c, const glm::dvec3& axis,
   } catch (const Standard_Failure&) {
     return CADShape();
   }
+}
+
+// How far down a hole, from its start `c` along `axis`, the bore face at
+// `index` of `body` begins: the near end of its cylinder's span. Empty when
+// the face is not a cylinder.
+std::optional<double> BoreStartAlong(const Body& body, int index,
+                                     const glm::dvec3& c,
+                                     const glm::dvec3& axis) {
+  // Indexed as the element map is (Measure's FaceAt): the explorer's order.
+  TopoDS_Shape face;
+  int i = 0;
+  for (TopExp_Explorer ex(body.shape.GetShape(), TopAbs_FACE); ex.More();
+       ex.Next(), ++i)
+    if (i == index) {
+      face = ex.Current();
+      break;
+    }
+  if (face.IsNull())
+    return std::nullopt;
+  BRepAdaptor_Surface s(TopoDS::Face(face));
+  if (s.GetType() != GeomAbs_Cylinder)
+    return std::nullopt;
+  const gp_Ax1 ax = s.Cylinder().Axis();
+  const glm::dvec3 at(ax.Location().X(), ax.Location().Y(), ax.Location().Z());
+  const glm::dvec3 dir(ax.Direction().X(), ax.Direction().Y(),
+                       ax.Direction().Z());
+  const auto along = [&](double v) { return glm::dot(at + dir * v - c, axis); };
+  return std::min(along(s.FirstVParameter()), along(s.LastVParameter()));
 }
 
 } // namespace
@@ -628,7 +657,7 @@ bool HoleFeature::Execute(RegenContext& ctx) {
     return false;
   }
   if (tapped) {
-    RecordTapping(ctx.bodies);
+    RecordTapping(ctx.bodies, centers, entities, axis);
     if (!through && threadDepth == 0.0 && ThreadDepthUsed() == 0.0)
       SetWarning("this tapped hole is too shallow for a tap's lead (" +
                  std::to_string(static_cast<int>(kTapLeadPitches)) +
@@ -683,10 +712,22 @@ void HoleFeature::RecordHoles(std::vector<Body>& bodies) const {
 //
 // Every bore this feature cut, by its own name prefix and its radius — a
 // counterbore or a countersink on the same hole is a different radius and is
-// not a thread. The region runs the thread's depth from the mouth
-// (ThreadDepthUsed; 0, the whole bore, when through), and carries no
+// not a thread. The thread runs ThreadDepthUsed from the hole's START (its
+// sketch plane, which is the mouth when it starts on a face; 0, the whole
+// bore, when through or too shallow for a tap's lead), and carries no
 // minimum engagement, so the standard's pitch stands.
-void HoleFeature::RecordTapping(std::vector<Body>& bodies) const {
+//
+// A hole drills every body down its axis, so one bore can be several faces
+// on several bodies: a hub's bolting ring and the flange under it, a copper
+// plate over a holder's cap. Each region is that body's share of the ONE
+// thread -- from where its piece of the bore begins to where the thread
+// ends -- and a piece wholly past the thread's end is not threaded at all.
+// Measured from each piece's own start instead, the flange's 3 mm under a
+// ring tapped 8 deep read as threaded 8 more, down to the floor.
+void HoleFeature::RecordTapping(std::vector<Body>& bodies,
+                                const std::vector<glm::dvec3>& centers,
+                                const std::vector<uint32_t>& entities,
+                                const glm::dvec3& axis) const {
   // What the tap cuts, for whatever reads the bodies (the CAM thread mill):
   // the table's thread at the fit's pitch, right-handed, no class stated.
   const std::optional<threads::Standard> table = threads::Lookup(FitThread());
@@ -698,23 +739,37 @@ void HoleFeature::RecordTapping(std::vector<Body>& bodies) const {
                   fitPitch.value);
     designation = buf;
   }
-  // As deep as it is threaded, from the mouth: a blind hole's tap leaves its
-  // lead short of the floor (ThreadDepthUsed); 0 is the whole bore.
-  const double length = ThreadDepthUsed();
+  // Where the thread ends, from the hole's start; 0 is the whole bore.
+  const double threadEnd = ThreadDepthUsed();
   for (Body& body : bodies) {
     if (body.reference || !body.shape.IsValid())
       continue;
     for (const auto& [index, name] : body.elementMap.names) {
       const topo::ElementOrigin o = topo::DecodeElementName(name);
-      if (o.ok && o.derived.empty() && o.madeBy == GetId() &&
-          o.role == topo::ElementRole::Bore) {
-        body.threadRegions.push_back({ElementRef{body.createdBy, name},
-                                      FitThread(), length, 0.0, false});
-        if (pitch > 0.0)
-          body.threads.push_back({ElementRef{body.createdBy, name}, GetId(),
-                                  designation, table ? table->majorDia : 0.0,
-                                  pitch, "", true, false, length, false});
+      if (!o.ok || !o.derived.empty() || o.madeBy != GetId() ||
+          o.role != topo::ElementRole::Bore)
+        continue;
+      double length = 0.0;
+      if (threadEnd > 0.0) {
+        // How far down the hole this piece of the bore begins.
+        const auto site = std::find(entities.begin(), entities.end(), o.entity);
+        const std::optional<double> begins =
+            site == entities.end()
+                ? std::nullopt
+                : BoreStartAlong(body, index,
+                                 centers[size_t(site - entities.begin())],
+                                 axis);
+        const double from = begins.value_or(0.0);
+        if (from >= threadEnd - 1e-6)
+          continue; // past the thread's end: drilled, not tapped
+        length = threadEnd - from;
       }
+      body.threadRegions.push_back(
+          {ElementRef{body.createdBy, name}, FitThread(), length, 0.0, false});
+      if (pitch > 0.0)
+        body.threads.push_back({ElementRef{body.createdBy, name}, GetId(),
+                                designation, table ? table->majorDia : 0.0,
+                                pitch, "", true, false, length, false});
     }
   }
 }

@@ -323,6 +323,88 @@ TEST_CASE("a hole drilled FOR a thread is threaded", "[thread][hole]") {
   CHECK(clash->volume > 1.0);
 }
 
+TEST_CASE("a tapped hole through several bodies threads them as one",
+          "[thread][hole]") {
+  // A tapped Hole drills every body down its axis, whichever it starts in or
+  // above, and each body keeps its own piece of the bore. The thread is
+  // still ONE thread: measured from the hole's start, not from where each
+  // piece begins, and engaged as one, so a body thinner than a pitch (the
+  // copper plate in a battery holder's recess, 0.3 mm over the holder's
+  // cap) is relieved like the rest of it. Read per body, that plate's 0.3 mm
+  // of thread was under a pitch of engagement, and the screw through it read
+  // 1.7 mm3 of clash -- which looked like a hole that had not been cut
+  // (docs/modeling/holes-and-threads.md#hole).
+  auto doc = std::make_unique<Document>();
+  const auto slab = [&](const char* name, float z, double t) {
+    auto sk = std::make_unique<SketchFeature>(
+        name, SketchPlane(glm::vec3(0, 0, z), glm::vec3(0, 0, 1),
+                          glm::vec3(1, 0, 0)));
+    sk->AddRectangle({-20, -20}, {20, 20});
+    doc->AddFeature(std::move(sk));
+    doc->AddFeature(std::make_unique<ExtrudeFeature>(
+        name, doc->GetFeature(doc->FeatureCount() - 1)->GetId(), t,
+        ExtrudeMode::NewBody));
+  };
+  slab("Cap", 0.0f, 20.0);   // z 0..20
+  slab("Plate", 20.0f, 0.3); // z 20..20.3
+  // Started in the air, 0.5 mm above the plate.
+  auto centre = std::make_unique<SketchFeature>(
+      "Centre", SketchPlane(glm::vec3(0, 0, 20.8), glm::vec3(0, 0, 1),
+                            glm::vec3(1, 0, 0)));
+  centre->AddEntity(sketch::Point{{0, 0}, 1});
+  doc->AddFeature(std::move(centre));
+  auto hole = std::make_unique<HoleFeature>(
+      "Tapping", doc->GetFeature(doc->FeatureCount() - 1)->GetId(),
+      HoleKind::Simple, 5.0, 12.0);
+  hole->fitThread = "M6";
+  hole->fitKind = "tapped";
+  doc->AddFeature(std::move(hole));
+  doc->Regenerate();
+  const Feature& drilled = *doc->GetFeature(doc->FeatureCount() - 1);
+  INFO(drilled.GetError() << " / " << drilled.GetWarning());
+  REQUIRE(drilled.GetError().empty());
+  CHECK(drilled.GetWarning().empty());
+  REQUIRE(doc->GetBodies().size() == 2);
+  const Body& cap = doc->GetBodies()[0];
+  const Body& plate = doc->GetBodies()[1];
+  // Both drilled: the tap drill's 5 mm through the plate, and 11.2 mm into
+  // the cap (the hole's 12 less the 0.8 above the cap) with the jobber
+  // drill's 118-degree point under it.
+  const double bore = M_PI * 2.5 * 2.5;
+  const double point = 2.5 / std::tan(59.0 * M_PI / 180.0);
+  CHECK_THAT(plate.shape.Volume(), WithinAbs(40 * 40 * 0.3 - bore * 0.3, 1e-3));
+  CHECK_THAT(cap.shape.Volume(),
+             WithinAbs(40 * 40 * 20 - bore * (11.2 + point / 3), 1e-2));
+  REQUIRE(plate.threadRegions.size() == 1);
+  REQUIRE(cap.threadRegions.size() == 1);
+  // The tap's lead leaves the last three pitches: threaded 9 of the 12 from
+  // the hole's start, so 8.2 of the cap's piece, which begins 0.8 down.
+  CHECK_THAT(cap.threadRegions[0].length, WithinAbs(8.2, 1e-6));
+
+  // An M6 screw in it, down to 0.1 short of where the thread ends.
+  Body screw;
+  screw.shape = CADShape(BRepPrimAPI_MakeCylinder(
+                             gp_Ax2(gp_Pnt(0, 0, 11.9), gp_Dir(0, 0, 1)), 3, 10)
+                             .Shape());
+  {
+    int i = 0;
+    for (TopExp_Explorer ex(screw.shape.GetShape(), TopAbs_FACE); ex.More();
+         ex.Next(), ++i) {
+      BRepAdaptor_Surface surface(TopoDS::Face(ex.Current()));
+      if (surface.GetType() == GeomAbs_Cylinder) {
+        screw.elementMap.names[i] = "shank";
+        screw.threadRegions.push_back({{1, "shank"}, "M6", 0, 0, true});
+      }
+    }
+    REQUIRE(screw.threadRegions.size() == 1);
+  }
+  const auto engaged = Measure::ContactBetween({cap, plate}, glm::mat4(1),
+                                               {screw}, glm::mat4(1), false);
+  REQUIRE(engaged.has_value());
+  CHECK(engaged->volume < 1e-6);
+  CHECK(engaged->engagedThreadPairs == 2);
+}
+
 // --- unified tables (docs/modeling/holes-and-threads.md#thread-standards) ---
 
 TEST_CASE("unified thread table lookups", "[thread]") {

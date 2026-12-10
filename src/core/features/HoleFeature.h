@@ -50,7 +50,13 @@ public:
   // A hole drilled for a thread IS threaded: `fit.kind == "tapped"` records
   // the internal thread on every bore it cut, so a screw in it engages
   // rather than clashes. Nothing else wrote one but a `Thread` feature.
-  void RecordTapping(std::vector<Body>& bodies) const;
+  // The thread's depth is measured from the hole's start (`centers`, down
+  // `axis`), so a bore that runs on through several bodies carries in each
+  // only the part of the thread that lies in it.
+  void RecordTapping(std::vector<Body>& bodies,
+                     const std::vector<glm::dvec3>& centers,
+                     const std::vector<uint32_t>& entities,
+                     const glm::dvec3& axis) const;
   // Every bore it cut, as a HoleMark on its body: what CAM reads of a
   // hole's point and thread, and of a hole no operation cuts.
   void RecordHoles(std::vector<Body>& bodies) const;

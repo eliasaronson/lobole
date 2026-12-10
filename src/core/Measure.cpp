@@ -844,9 +844,54 @@ ThreadSpans(const Body& body, const TopLoc_Location& loc) {
   return out;
 }
 
+// The span `[lo, hi]` of `in` along `ext`'s axis, in `ext`'s frame, carried
+// on through every thread of `side` it runs into: the same thread, coaxial,
+// abutting or overlapping. A tapped Hole through several bodies of a part
+// gives each body its own region of one thread
+// (docs/modeling/holes-and-threads.md#hole), and a screw is engaged by the
+// thread, not by each body's share of it: a 0.3 mm copper plate over the
+// holder it is tapped through with is under a pitch on its own.
+static std::pair<double, double>
+ThreadRun(const Measure::ThreadSpan& ext, const Measure::ThreadSpan& in,
+          const std::vector<Measure::ThreadSpan>& side) {
+  const auto along = [&](const Measure::ThreadSpan& t)
+      -> std::optional<std::pair<double, double>> {
+    const double dot = glm::dot(ext.axis, t.axis);
+    if (std::abs(std::abs(dot) - 1) > 1e-7)
+      return std::nullopt;
+    const auto delta = t.start - ext.start;
+    const double at = glm::dot(delta, ext.axis);
+    if (glm::length(delta - at * ext.axis) > 1e-4)
+      return std::nullopt;
+    const double end = at + dot * t.length;
+    return std::make_pair(std::min(at, end), std::max(at, end));
+  };
+  std::pair<double, double> run = along(in).value_or(std::make_pair(0.0, 0.0));
+  for (bool grew = true; grew;) {
+    grew = false;
+    for (const auto& t : side) {
+      if (t.external || t.spec.majorDia != in.spec.majorDia ||
+          t.spec.pitch != in.spec.pitch || t.rightHand != in.rightHand)
+        continue;
+      const auto r = along(t);
+      if (!r || r->second < run.first - 1e-3 || r->first > run.second + 1e-3)
+        continue;
+      if (r->first < run.first - 1e-9 || r->second > run.second + 1e-9) {
+        run = {std::min(run.first, r->first), std::max(run.second, r->second)};
+        grew = true;
+      }
+    }
+  }
+  return run;
+}
+
+// `allA` and `allB` are every thread of the two sides, of which `a` and `b`
+// are one body's each: what a thread runs on into (ThreadRun).
 static TopoDS_Shape RemoveThreadEngagement(
     TopoDS_Shape overlap, const std::vector<Measure::ThreadSpan>& a,
-    const std::vector<Measure::ThreadSpan>& b, size_t& engaged) {
+    const std::vector<Measure::ThreadSpan>& b,
+    const std::vector<Measure::ThreadSpan>& allA,
+    const std::vector<Measure::ThreadSpan>& allB, size_t& engaged) {
   for (const auto& x : a)
     for (const auto& y : b) {
       if (x.external == y.external || x.spec.majorDia != y.spec.majorDia ||
@@ -869,7 +914,12 @@ static TopoDS_Shape RemoveThreadEngagement(
       const double end = at + dot * in.length;
       const double lo = std::max(0.0, std::min(at, end));
       const double hi = std::min(ext.length, std::max(at, end));
-      if (hi - lo + 1e-5 < std::max(ext.minimum, in.minimum))
+      if (hi <= lo)
+        continue;
+      // Engaged by the whole thread this region is a piece of.
+      const auto run = ThreadRun(ext, in, x.external ? allB : allA);
+      if (std::min(ext.length, run.second) - std::max(0.0, run.first) + 1e-5 <
+          std::max(ext.minimum, in.minimum))
         continue;
       const auto start = ext.start + lo * ext.axis;
       const auto tool = BRepPrimAPI_MakeCylinder(
@@ -1765,6 +1815,12 @@ std::optional<SetContact> ContactImpl(const std::vector<Body>& bodiesA,
     std::vector<Placed> pb = place(bodiesB, lb);
     if (pa.empty() || pb.empty())
       return std::nullopt;
+    // Every thread of each side, for what one body's runs on into.
+    std::vector<Measure::ThreadSpan> threadsA, threadsB;
+    for (const Placed& p : pa)
+      threadsA.insert(threadsA.end(), p.threads.begin(), p.threads.end());
+    for (const Placed& p : pb)
+      threadsB.insert(threadsB.end(), p.threads.begin(), p.threads.end());
 
     // Volume pass: only box-overlapping pairs can intersect (same pruning
     // rationale as InterferenceVolume — a boolean is thousands of box tests).
@@ -1846,7 +1902,7 @@ std::optional<SetContact> ContactImpl(const std::vector<Body>& bodiesA,
           return std::nullopt;
         const auto threaded =
             RemoveThreadEngagement(common.Shape(), pa[i].threads, pb[j].threads,
-                                   out.engagedThreadPairs);
+                                   threadsA, threadsB, out.engagedThreadPairs);
         if (!pa[i].threads.empty() && !pb[j].threads.empty())
           out.threadEngagementVolume +=
               std::max(0.0, VolumeOf(common.Shape()) - VolumeOf(threaded));
