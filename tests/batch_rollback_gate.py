@@ -63,7 +63,9 @@ SINKS = [
                 r'\b(?:state|s)\s*\.\s*tabFolders\s*(?:\.\s*(?:push_back|'
                 r'emplace_back|erase|insert|clear)\b|=[^=])|'
                 r'std::erase\s*\(\s*(?:state|s)\s*\.\s*tabFolders|'
-                r'\.folder\s*(?:=[^=]|\.clear\s*\()')),
+                # a tab's folder -- not a result struct's `folder` field
+                r'\b(?:parts\s*\[[^\]]*\]|slot|ps)\s*\.\s*folder\s*'
+                r'(?:=[^=]|\.clear\s*\()')),
     ("edits the section cuts, which are saved in project.json with no "
      "undo",
      re.compile(r'\b(?:state|s)\s*\.\s*sections\s*\.\s*(?:push_back|'

@@ -2547,7 +2547,8 @@ class Part(_Tab):
                                 name=name)
 
     def frames(self) -> list[dict[str, Any]]:
-        return [f for f in self.state()["features"] if f["type"] == "Frame"]
+        return [dict(f) for f in self.state()["features"]
+                if f["type"] == "Frame"]
 
     def get_frame(self, name) -> Frame:
         return Frame.from_query(self, self.app.frame(frame=name), name=name)

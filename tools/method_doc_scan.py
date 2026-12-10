@@ -19,7 +19,8 @@ ROW_RE = re.compile(r'\{\s*"([a-z0-9_]+)"\s*,')
 # A struct-backed `returns` (src/remote/RpcResult.h): the row names its
 # answer's struct, whose text tools/rpc_results_scan.py makes.
 RETURNS_STRUCT_RE = re.compile(
-    r'^\s*(?:remote::)?Returns\s*<\s*([A-Za-z_]\w*)\s*>\s*\(\s*\)\s*$')
+    r'^\s*(?:remote::)?Returns\s*<\s*(?:remote::)?([A-Za-z_]\w*)\s*>'
+    r'\s*\(\s*\)\s*$')
 TABLE_RE = re.compile(r'MethodDoc\s+\w+\[\]\s*=\s*\{(.*?)\n\};', re.S)
 
 

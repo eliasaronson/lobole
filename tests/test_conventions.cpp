@@ -2349,7 +2349,13 @@ TEST_CASE("a deliberate refusal throws std::runtime_error", "[convention]") {
   const std::set<std::string> internalOnly = {
       "src/core/Handedness.h", "src/core/cam/CamNames.cpp",
       "src/remote/RpcContract.cpp", "src/remote/RemoteDispatch.cpp",
-      "src/remote/ReturnsCheck.cpp"};
+      "src/remote/ReturnsCheck.cpp",
+      // an answer built as JSON elsewhere read into its result struct, or a
+      // material/kind list a struct names member by member: a miss is a
+      // struct out of step with its builder (docs/scripting/rpc.md
+      // #an-answer-is-a-struct)
+      "src/remote/RemoteAssembly.cpp", "src/remote/RemoteSheetMetal.cpp",
+      "src/remote/RemoteTube.cpp"};
   static const std::regex logicThrow(
       R"(throw\s+std::(logic_error|invalid_argument|out_of_range|)"
       R"(length_error|domain_error)\b)");

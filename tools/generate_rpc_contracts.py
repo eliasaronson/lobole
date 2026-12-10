@@ -91,9 +91,14 @@ def _result_classes(cls, parsed, out):
     fields = []
     for e in parsed["entries"]:
         types = []
+        # A union of object literals (a std::variant of structs) names one
+        # class per alternative.
+        literals = [a for a in e["alts"] if a["kind"] == "object_lit"]
         for a in e["alts"]:
             if a["kind"] == "object_lit":
                 sub = cls + title(e["name"])
+                if len(literals) > 1:
+                    sub += str(literals.index(a) + 1)
                 _result_classes(sub, a, out)
                 t = sub
                 if a.get("array"):
