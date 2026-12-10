@@ -480,35 +480,37 @@ inline std::string IndexError(const char* what, long long given, size_t count,
 // edit actually did: net volume change, bodies added, bodies removed. A
 // zero-delta add/cut or a body that silently split into two lumps is visible
 // in the same call that caused it.
-inline nlohmann::json BodyDigestJson(const Document& doc) {
-  nlohmann::json arr = nlohmann::json::array();
+inline std::vector<DigestBody> BodyDigestOf(const Document& doc) {
+  std::vector<DigestBody> out;
   for (const Body& b : doc.GetBodies()) {
     glm::dvec3 mn(0.0), mx(0.0);
     // The MEASURED box, as get_state's: memoized on the shape, so each
     // body pays it once per regeneration (BodyBounds, get_state).
     BodyBounds(b, mn, mx, /*tight=*/true);
+    DigestBody& d = out.emplace_back();
+    d.name = b.name;
+    d.created_by = b.createdBy;
+    d.bbox_min = Xyz(mn);
+    d.bbox_max = Xyz(mx);
     if (b.IsMesh()) {
       // A mesh body (docs/interchange/README.md#mesh-bodies): its triangles'
       // volume when they close, 0 when they do not -- and it says which.
       const bool closed = b.mesh->Closed();
-      arr.push_back(
-          {{"name", b.name},
-           {"created_by", b.createdBy},
-           {"volume_mm3", closed ? b.mesh->Volume() : 0.0},
-           {"bbox_min", Vec3ToJson(mn)},
-           {"bbox_max", Vec3ToJson(mx)},
-           {"solids", 0},
-           {"mesh",
-            {{"triangles", b.mesh->triangles.size()}, {"closed", closed}}}});
+      d.volume_mm3 = closed ? b.mesh->Volume() : 0.0;
+      d.solids = 0;
+      d.mesh = DigestMesh{b.mesh->triangles.size(), closed};
       continue;
     }
-    arr.push_back({{"name", b.name},
-                   {"created_by", b.createdBy},
-                   {"volume_mm3", b.shape.Volume()},
-                   {"bbox_min", Vec3ToJson(mn)},
-                   {"bbox_max", Vec3ToJson(mx)},
-                   {"solids", b.shape.SolidCount()}});
+    d.volume_mm3 = b.shape.Volume();
+    d.solids = b.shape.SolidCount();
   }
+  return out;
+}
+
+inline nlohmann::json BodyDigestJson(const Document& doc) {
+  nlohmann::json arr = nlohmann::json::array();
+  for (const DigestBody& d : BodyDigestOf(doc))
+    arr.push_back(Answer(d));
   return arr;
 }
 
@@ -538,6 +540,21 @@ inline nlohmann::json DigestDeltaJson(const nlohmann::json& before,
   return {{"volume_mm3", total(after) - total(before)},
           {"added", std::move(added)},
           {"removed", std::move(removed)}};
+}
+
+// The digest as a struct-backed answer carries it: the bodies now, and the
+// delta against `before` (BodyDigestJson of the document before the edit).
+inline Digest DigestOf(const nlohmann::json& before, const Document& doc) {
+  Digest out;
+  out.bodies = BodyDigestOf(doc);
+  nlohmann::json after = nlohmann::json::array();
+  for (const DigestBody& d : out.bodies)
+    after.push_back(Answer(d));
+  const nlohmann::json delta = DigestDeltaJson(before, after);
+  out.delta.volume_mm3 = delta.at("volume_mm3").get<double>();
+  out.delta.added = delta.at("added").get<std::vector<std::string>>();
+  out.delta.removed = delta.at("removed").get<std::vector<std::string>>();
+  return out;
 }
 
 // Digest + delta in the shape mutating handlers attach: capture

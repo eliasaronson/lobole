@@ -75,6 +75,16 @@ struct AnyValue {
 template <class T> struct Nullable : std::optional<T> {
   using std::optional<T>::optional;
   using std::optional<T>::operator=;
+  // `x = value` and `x = other_optional`, unambiguous (the converting
+  // constructor otherwise competes with optional's own assignments).
+  Nullable& operator=(const T& v) {
+    this->emplace(v);
+    return *this;
+  }
+  Nullable& operator=(const std::optional<T>& v) {
+    std::optional<T>::operator=(v);
+    return *this;
+  }
 };
 
 namespace result {

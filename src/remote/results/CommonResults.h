@@ -106,8 +106,45 @@ struct RegenSummary {
   std::optional<std::vector<RegenOwner>> owners;
   std::optional<std::vector<RegenUnbuilt>> unbuilt;
   std::optional<std::vector<RegenAssembly>> assemblies;
+  // get_state's: the features the last regeneration ran and took cached.
+  std::optional<size_t> executed;
+  std::optional<size_t> cached;
 };
-LOBOLE_RESULT(RegenSummary, ok, failed, warnings, owners, unbuilt, assemblies)
+LOBOLE_RESULT(RegenSummary, ok, failed, warnings, owners, unbuilt, assemblies,
+              executed, cached)
+
+// --- the digest: what a mutating verb built, beside its regen ------------
+
+struct DigestMesh {
+  size_t triangles;
+  bool closed;
+};
+LOBOLE_RESULT(DigestMesh, triangles, closed)
+
+struct DigestBody {
+  std::string name;
+  uint64_t created_by;
+  double volume_mm3;
+  std::array<double, 3> bbox_min;
+  std::array<double, 3> bbox_max;
+  int solids;
+  std::optional<DigestMesh> mesh;
+};
+LOBOLE_RESULT(DigestBody, name, created_by, volume_mm3, bbox_min, bbox_max,
+              solids, mesh)
+
+struct DigestDelta {
+  double volume_mm3;
+  std::vector<std::string> added;
+  std::vector<std::string> removed;
+};
+LOBOLE_RESULT(DigestDelta, volume_mm3, added, removed)
+
+struct Digest {
+  std::vector<DigestBody> bodies;
+  DigestDelta delta;
+};
+LOBOLE_RESULT(Digest, bodies, delta)
 
 // --- the envelope: what the dispatcher adds to ANY answer ------------------
 
