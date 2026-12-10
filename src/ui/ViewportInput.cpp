@@ -7,6 +7,7 @@
 #include "ui/DrawingPanel.h"
 #include "ui/FitTool.h"
 #include "ui/ListSelection.h"
+#include "ui/PatternMateActions.h"
 #include "ui/RouteTool.h"
 #include "ui/ScanCompareTool.h"
 #include "ui/SimulationActions.h"
@@ -446,8 +447,9 @@ void HandleViewportInput(AppState& state) {
   if (ImGui::IsKeyPressed(ImGuiKey_Delete) && !ImGui::GetIO().WantTextInput &&
       !state.slotPick.Active() && !state.mateTool.active &&
       !state.fastenerTool.open && !state.bearingTool.open &&
-      !state.jointTool.open && !RouteToolOpen(state) &&
-      !state.sketchEdit.IsEditing() && state.editFeatureId == 0) {
+      !state.jointTool.open && !PatternMateToolOpen(state) &&
+      !RouteToolOpen(state) && !state.sketchEdit.IsEditing() &&
+      state.editFeatureId == 0) {
     DeleteSelection(state);
   }
 

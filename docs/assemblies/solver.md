@@ -24,6 +24,7 @@ stored, so a part edit moves the connector with the geometry.
 |---|---|
 | `origin: true` | the part's coordinate frame |
 | `frame: <id>` | a named Frame feature of the part — the mate as designed (a bolt-circle centre, a shaft axis, a pivot axis through two hardpoint Frames: [datums on datums](../modeling/README.md#datums-on-datums)) — or a DatumPlane (origin, X, normal as Z) or DatumAxis (origin, direction as Z, X the world's X laid square to it), which is how a scan is mated ([datums on a scan](../modeling/README.md#datums-on-a-scan)). An errored one refuses the mate. |
+| `pattern: <id>` | a [hole pattern](../modeling/holes-and-threads.md#hole-patterns) of the part: its joint frame (`HolePatternFeature::JointFrame`, Z out of the part), resolved like a Frame by `assembly::ResolveConnectorPattern` and handed back mirrored and made proper on a mirrored leaf. A suppressed or errored pattern refuses the mate, naming it. A pattern on both sides is a [pattern mate](#pattern-mates). |
 | `face: {feature_id, element}` planar | origin at the face centroid, Z the outward normal, X a deterministic in-plane axis (`CADShape::FacePlane`) |
 | … cylindrical | Z the axis, origin the face centroid projected onto the axis, X the cylinder's **seam** (`CADShape::FaceAxis`; see below) |
 | … conical | Z the axis, origin the apex, X the cone's seam |
@@ -159,6 +160,27 @@ Before this a bolt pattern's every extra bolt was a cut whose six rows and
 all-tree-walk columns entered one Jacobian with every mechanism on the same
 frame; a 20 x 20 bolted frame with eight four-bars (`[slow]`, "A big bolted
 frame: what the clusters save") is the measure.
+
+### Pattern mates
+
+A [pattern mate](README.md#pattern-mates) is a fastened, flipped mate of two
+hole patterns' joint frames, and the placement pass treats it as any
+fastened mate: it places a side and joins the rigid cluster, and a second
+one into the same cluster -- a panel on two brackets -- or a `Bolted` mate on
+the same joint is judged in closed form above, `redundant` or `loop does not
+close (off by 0.500 mm)`. What is its own is one check after write-back
+(`assembly::CheckPatternMates`, src/core/PatternMate.cpp): each pattern mate
+whose connectors resolved has its two layouts compared again, b's holes
+turned over about X onto a's joint frame ([u, v] to [u, -v]), a mirrored
+leaf's as placed (u negated), paired by id when one pattern is a copy of the
+other and by nearest otherwise (`ComparePatterns`). The comparison is closed
+form and independent of placement. A hole more than `kPatternAlignMm`
+(0.05 mm) from its partner stamps the mate's error, `holes do not line up:
+hole 1 is 1.20 mm off`, with `('Panel/Panel holes' is behind 'Tab/Tab
+holes')` when a copy's snapshot is behind its source, and the distance as
+the mate's transient `misalignedMm` (`misaligned_mm` in `list_mates`). The
+placement stands, as for a loop that does not close, and the mate counts in
+`errored_mates`.
 
 ### Holding mates
 

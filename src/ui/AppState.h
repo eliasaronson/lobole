@@ -88,6 +88,7 @@ struct TopoJob;   // ui/TopoJob.h
 struct StudyJob;  // ui/TopoJob.h
 struct MeshJob;   // ui/TopoJob.h
 struct RouteSession; // ui/RouteTool.h
+struct PatternMateTool; // ui/PatternMateActions.h
 class DiskPoller; // ui/DiskPoller.h
 
 // Per-part tessellation + GPU asset cache; see AppState::partRenderCache.
@@ -2512,6 +2513,11 @@ struct AppState {
   // can change without rebuilding everything that includes this header;
   // made on first use (RouteSessionOf).
   std::shared_ptr<RouteSession> routeSession;
+
+  // The Fasten by pattern tool (ui/PatternMateActions.h,
+  // docs/assemblies/README.md#pattern-mates): null while it has never been
+  // opened, behind a pointer as the route session is.
+  std::shared_ptr<PatternMateTool> patternMateTool;
 
   // The last "Check attachment" answer (docs/assemblies/README.md
   // #joints-and-attachment): each TOP-LEVEL occurrence holding a floating

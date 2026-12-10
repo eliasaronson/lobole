@@ -120,8 +120,11 @@ the diameter row is read-only, since the next regeneration would overwrite it.
 type `HolePattern`: a joint's hole layout, drawn once in the part that owns
 the joint. Reference geometry, like a Frame — it cuts nothing; a
 [Hole on it](#a-hole-on-a-pattern) does, and a mating part carries a
-[copy of it](#a-copy-from-another-part). The mate that places a part by its
-holes follows it ([plan](../plans/joint-patterns.md)).
+[copy of it](#a-copy-from-another-part). A
+[pattern mate](../assemblies/README.md#pattern-mates) places a part by its
+holes: two patterns' joint frames brought face to face, the layouts checked
+to line up; filling the holes with fasteners follows it
+([plan](../plans/joint-patterns.md)).
 
 - **Anchor.** `anchor: {face: {feature_id, element}}`, a flat face, or
   `{frame: id}`, a Frame, DatumPlane or DatumAxis (`datumframe::Find`; over

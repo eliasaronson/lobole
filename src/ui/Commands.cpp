@@ -32,6 +32,7 @@
 #include "ui/JobActions.h"
 #include "ui/JointTool.h"
 #include "ui/MeasureActions.h"
+#include "ui/PatternMateActions.h"
 #include "ui/PreviewFeature.h"
 #include "ui/ProjectActions.h"
 #include "ui/ScanCompareTool.h"
@@ -767,6 +768,17 @@ const std::vector<Command>& Table() {
     mate("assembly.mate_cylindrical", MateType::Cylindrical);
     mate("assembly.mate_planar", MateType::Planar);
     mate("assembly.mate_ball", MateType::Ball);
+    // docs/assemblies/README.md#pattern-mates: two hole patterns brought
+    // together place a part by its holes.
+    add(
+        "assembly.mate_pattern",
+        [](AppState& s) { return s.assembly != nullptr; },
+        [](AppState& s) {
+          if (PatternMateToolOpen(s))
+            ClosePatternMateTool(s);
+          else
+            OpenPatternMateTool(s);
+        });
     // Standard parts (docs/parts/README.md). Enabled on any assembly tab,
     // including an empty one: opening it with nothing to pick is not a
     // mistake to prevent, it is the tool asking for its one input, and the

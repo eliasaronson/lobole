@@ -214,10 +214,11 @@ def check_sdk(raw):
     assert type(client) is type(server) is InvalidArgument, (
         type(client), type(server))
     # And each preflight code raises its class, as the server's would.
-    for params, cls in ((dict(a={}, b={}, typo=1), UnknownArgument),
-                        (dict(b={}), MissingArgument)):
+    for method, params, cls in (
+            ('add_mate', dict(a={}, b={}, typo=1), UnknownArgument),
+            ('remove_mate', dict(), MissingArgument)):
         try:
-            app.add_mate(**params)
+            getattr(app, method)(**params)
             raise AssertionError(f'the SDK sent {params}')
         except cls as e:
             assert e.code == cls.CODE, e.diagnostic

@@ -362,6 +362,9 @@ const Binding kDefaults[] = {
      "Cylindrical mate (spin + slide)", "Mates", "4"},
     {"assembly.mate_planar", Context::Assembly, "Planar mate", "Mates", "5"},
     {"assembly.mate_ball", Context::Assembly, "Ball mate", "Mates", "6"},
+    // docs/assemblies/README.md#pattern-mates: a part placed by its holes.
+    {"assembly.mate_pattern", Context::Assembly,
+     "Fasten by pattern (place a part by its holes)", "Mates", ""},
     // Standard parts. "F" for fastener; the mate verbs own 1-6.
     {"assembly.fastener", Context::Assembly, "Fastener (pick a hole's rim)",
      "Standard parts", "F"},

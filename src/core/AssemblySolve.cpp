@@ -6,6 +6,7 @@
 #include "core/ContactFollower.h"
 #include "core/ElementHistory.h"
 #include "core/Handedness.h"
+#include "core/PatternMate.h"
 #include "core/features/BearingFeature.h"
 #include "core/features/CamProfileFeature.h"
 #include "core/features/FastenerFeature.h"
@@ -767,6 +768,17 @@ ConnectorLocalFrame(const Connector& c, const AssemblyDocument& asmDoc,
   const Occurrence* occ = asmDoc.FindById(c.occurrenceId);
   if (!occ)
     return fail("its occurrence no longer exists");
+
+  // A hole pattern's joint frame (docs/assemblies/README.md#pattern-mates):
+  // resolved by id against the leaf's part like a Frame; a suppressed or
+  // errored pattern refuses the mate, naming it.
+  if (c.anchor.patternId != 0) {
+    const auto side =
+        ResolveConnectorPattern(c, asmDoc, partById, asmById, whyNot);
+    if (!side)
+      return std::nullopt;
+    return PlacedJointFrame(*side);
+  }
 
   // A5/v57: walk into the sub-assembly to the part the anchor means, keeping
   // the transform from the UNIT's frame down to that part. Everything below
@@ -2159,6 +2171,7 @@ static SolveReport SolveCore(AssemblyDocument& asmDoc,
     Mate& mate = asmDoc.GetMates()[i];
     mate.error.clear();
     mate.residualMm = 0.0;
+    mate.misalignedMm = 0.0;
     // Out of the active configuration (v101): it sits out like an unusable
     // mate, without an error — so does one touching a hidden occurrence.
     if (asmDoc.MateSuppressed(mate.id))
@@ -2836,6 +2849,17 @@ static SolveReport SolveCore(AssemblyDocument& asmDoc,
       report.placed++;
     o.position = pos;
     o.orientation = rot;
+  }
+
+  // Each pattern mate's two layouts compared again, closed form
+  // (docs/assemblies/solver.md#pattern-mates): one that does not line up
+  // says so on the mate, and the placement stands, as for a loop that does
+  // not close.
+  {
+    std::vector<bool> usable(frames.size());
+    for (size_t i = 0; i < frames.size(); i++)
+      usable[i] = frames[i].usable;
+    report.erroredMates += CheckPatternMates(asmDoc, partById, asmById, usable);
   }
 
   // Riders last: their parents have just been placed, and an attachment is a

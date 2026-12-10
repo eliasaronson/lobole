@@ -6,7 +6,7 @@ from lobole.sdk import App
 
 def mistakes(app: App) -> None:
     app.add_mate(a={}, b={}, rotation_deg="90")  # type-error
-    app.add_mate(b={})  # type-error
+    app.add_mate(a={}, b={}, replace_fastener_mates="yes")  # type-error
     app.add_mate(a={}, b={}, derive="exact")  # type-error
     app.remove_mate(id="3")  # type-error
     app.get_state(prat="Bracket")  # type-error

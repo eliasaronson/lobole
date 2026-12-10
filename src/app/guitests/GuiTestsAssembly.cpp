@@ -7,13 +7,17 @@
 #include "core/Angles.h"
 #include "core/Command.h"
 #include "core/Measure.h"
+#include "core/PatternMate.h"
+#include "core/features/HolePatternFeature.h"
 #include "ui/AppActionsInternal.h" // PartRenderCacheStore (the resync cache)
 #include "ui/AssemblyActions.h"
 #include "ui/BackgroundJobs.h"
 #include "ui/CreateActions.h"
+#include "ui/DerivedActions.h" // PointPatternAt
 #include "ui/DocumentSlots.h"
 #include "ui/JointTool.h"
 #include "ui/MotionActions.h"
+#include "ui/PatternMateActions.h"
 #include "ui/ProjectActions.h" // SaveProject, OpenProject
 #include "ui/RendererSync.h"   // ProjectionPending, SyncRenderersToDocument
 #include "ui/SelectionPipeline.h"
@@ -3782,6 +3786,143 @@ void RegisterAssemblyGuiTests(ImGuiTestEngine* engine) {
     ctx->Yield(3);
     IM_CHECK(JointMates().empty());
     s_App->jointTool.touching = false; // the next test opens in face mode
+  };
+
+  // A part placed by its holes (docs/assemblies/README.md#pattern-mates): a
+  // tab with a two-hole pattern, a panel carrying a copy of it, standing
+  // 200 mm away. Fasten by pattern: a click on each part names its pattern,
+  // and Add places the panel with every hole of it on its hole of the tab.
+  t = IM_REGISTER_TEST(engine, "assembly", "fasten_by_pattern_places_the_part");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    ctx->SetRef("//##MainMenuBar");
+    ctx->MenuClick("File/New");
+    ctx->Yield();
+    const auto faceFacing = [](const Document& d, const glm::dvec3& n) {
+      for (const auto& [idx, name] : d.GetBodies()[0].elementMap.names) {
+        glm::dvec3 c, nrm, u;
+        if (d.GetBodies()[0].shape.FacePlane(idx, c, nrm, u) &&
+            glm::dot(nrm, n) > 1 - 1e-9)
+          return name;
+      }
+      return std::string();
+    };
+    Document& tabDoc = *Doc();
+    tabDoc.AddFeature(std::make_unique<BoxFeature>(
+        "Tab", glm::dvec3(-30.0, -20.0, 0.0), 60.0, 40.0, 6.0));
+    tabDoc.Regenerate();
+    const uint64_t box = tabDoc.GetFeature(0)->GetId();
+    auto hp = std::make_unique<HolePatternFeature>("Tab holes");
+    hp->face = {box, faceFacing(tabDoc, {0, 0, 1})};
+    hp->points = {{-12.0, 4.0}, {12.0, 4.0}};
+    hp->pointExprs.assign(2, Vec2Exprs{});
+    hp->thread = "M5";
+    tabDoc.AddFeature(std::move(hp));
+    tabDoc.Regenerate();
+    const uint64_t pat = tabDoc.GetFeature(1)->GetId();
+    const uint64_t tabPart = s_App->parts[0].id;
+
+    ui::AddPart(*s_App, "Panel");
+    Document& panelDoc = *Doc();
+    panelDoc.AddFeature(std::make_unique<BoxFeature>(
+        "Panel", glm::dvec3(-40.0, -30.0, 0.0), 80.0, 60.0, 2.0));
+    panelDoc.Regenerate();
+    auto cp = std::make_unique<HolePatternFeature>("Panel holes");
+    cp->face = {panelDoc.GetFeature(0)->GetId(),
+                faceFacing(panelDoc, {0, 0, -1})};
+    cp->origin[0] = 3.0;
+    cp->rotationDeg = ExprValue(40.0);
+    cp->facing = HolePatternFeature::Facing::Opposed;
+    IM_CHECK(ui::PointPatternAt(*s_App, *cp, tabPart, pat).empty());
+    panelDoc.AddFeature(std::move(cp));
+    panelDoc.Regenerate();
+    const uint64_t copy = panelDoc.GetFeature(1)->GetId();
+    const uint64_t panelPart = s_App->parts[1].id;
+
+    ui::SetActivePart(*s_App, ui::AddAssembly(*s_App, "Joint"));
+    Occurrence ot;
+    ot.name = "Tab";
+    ot.partId = tabPart;
+    ot.fixed = true;
+    const uint64_t tab = s_App->assembly->AddOccurrence(ot);
+    Occurrence op;
+    op.name = "Panel";
+    op.partId = panelPart;
+    op.position = glm::dvec3(200.0, 0.0, 0.0);
+    const uint64_t panel = s_App->assembly->AddOccurrence(op);
+    ctx->Yield(4);
+    s_App->camera->StopAnimation();
+    s_App->camera->SetTarget(glm::vec3(100.0f, 0.0f, 0.0f));
+    s_App->camera->SetUp(glm::vec3(0, 0, 1));
+    s_App->camera->SetPosition(glm::vec3(100.0f, -260.0f, 260.0f));
+    ctx->Yield(3);
+
+    ToolbarClick(ctx, "###tb_mate_pattern");
+    ctx->Yield(2);
+    IM_CHECK(ui::PatternMateToolOpen(*s_App));
+    IM_CHECK_EQ(s_App->slotPick.featureId, ui::kPatternMateToolSlot);
+    {
+      const ImGuiTestItemInfo add =
+          ctx->ItemInfo("//Fasten by pattern###ToolWindow/###pmate_add");
+      IM_CHECK((add.ItemFlags & ImGuiItemFlags_Disabled) != 0);
+    }
+    const auto pick = [&](const glm::vec3& at) {
+      ctx->MouseMoveToPos(WorldToWindow(at));
+      ctx->Yield();
+      ctx->MouseClick(ImGuiMouseButton_Left);
+      ctx->Yield(3);
+    };
+    // The panel first (the part to place), then the tab it goes on.
+    pick(glm::vec3(200.0f, 0.0f, 2.0f));
+    const ui::PatternMateTool& tool = ui::PatternMateToolOf(*s_App);
+    IM_CHECK(tool.haveA);
+    IM_CHECK_EQ(tool.pending.a.occurrenceId, panel);
+    IM_CHECK_EQ(tool.pending.a.anchor.patternId, copy);
+    pick(glm::vec3(0.0f, 0.0f, 6.0f));
+    IM_CHECK(tool.haveB);
+    IM_CHECK_EQ(tool.pending.b.occurrenceId, tab);
+    IM_CHECK_EQ(tool.pending.b.anchor.patternId, pat);
+    IM_CHECK(tool.why.empty());
+    ctx->ItemClick("//Fasten by pattern###ToolWindow/###pmate_add");
+    ctx->Yield(3);
+
+    IM_CHECK_EQ(s_App->assembly->MateCount(), (size_t)1);
+    const Mate m = s_App->assembly->GetMates().front();
+    IM_CHECK(assembly::IsPatternMate(m));
+    IM_CHECK(m.error.empty());
+    IM_CHECK_EQ(tool.added, 1);
+    // Every hole of the panel on its hole of the tab, as the two stand.
+    const auto worldHoles = [&](uint64_t occ, uint64_t feature) {
+      Connector c;
+      c.occurrenceId = occ;
+      c.anchor.patternId = feature;
+      const auto side = assembly::ResolveConnectorPattern(
+          c, *s_App->assembly, ui::PartResolverFor(*s_App),
+          ui::AssemblyResolverFor(*s_App));
+      std::map<uint32_t, glm::dvec3> out;
+      if (!side)
+        return out;
+      const glm::dmat4 at = s_App->assembly->FindById(occ)->Rigid();
+      for (const PatternHole& h : side->pattern->Holes())
+        out[h.id] = glm::dvec3(at * glm::dvec4(h.position, 1.0));
+      return out;
+    };
+    const auto a = worldHoles(tab, pat);
+    const auto b = worldHoles(panel, copy);
+    IM_CHECK_EQ(a.size(), (size_t)2);
+    IM_CHECK_EQ(b.size(), (size_t)2);
+    for (const auto& [id, p] : a)
+      IM_CHECK(b.contains(id) && glm::length(b.at(id) - p) < 1e-6);
+    // The Model panel lists it, with its hole count.
+    IM_CHECK(ctx->ItemExists(
+        ("//###Model/###mate_row_" + std::to_string(m.id)).c_str()));
+    ctx->ItemClick("//Fasten by pattern###ToolWindow/###pmate_done");
+    ctx->Yield(2);
+    IM_CHECK(!ui::PatternMateToolOpen(*s_App));
+
+    // One undo step takes it back.
+    ctx->KeyPress(ImGuiMod_Ctrl | ImGuiKey_Z);
+    ctx->Yield(3);
+    IM_CHECK_EQ(s_App->assembly->MateCount(), (size_t)0);
   };
 
   // A fastener is placed by clicking a hole's rim (docs/parts/README.md).

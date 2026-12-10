@@ -70,73 +70,12 @@ mate puts them.
 
 ### The pattern mate
 
-A connector anchor takes `pattern: <feature id>`
-(`ConnectorAnchor::patternId`); its frame is the pattern's joint frame,
-resolved from the part at solve time like `frame: <id>`
-(`assembly::ConnectorLocalFrame`). An errored or suppressed pattern errors
-the mate naming it. A mate whose two anchors are patterns is a pattern mate.
-It is an ordinary **fastened** mate, `flipped`, rotation 0: face contact and
-every hole axis concentric in one alignment. `offset` stays available for a
-gasket or shim.
-
-**Adding one.** `add_mate {patterns: [{a: {occurrence, inner_path?, pattern},
-b: {...}}, ...], offset?}` makes one mate per pair, in one undo step and one
-solve. A list because a part is often located by holes in several parts (a
-panel on two brackets). All of the following are read and checked before the
-first mate is made:
-
-- **Layouts must match.** A pair is refused when the two layouts, compared
-  in their joint frames, differ: another hole count, or a hole more than
-  `assembly::kPatternAlignMm` (0.05 mm) from its partner. The refusal names
-  the hole and the distance, and says so when one side is a stale copy.
-- **Linked or not.** Two patterns need not be linked: a pattern drawn to
-  match a bought part's holes mates if it matches. Holes pair by id when one
-  pattern is a copy of the other, by nearest position otherwise.
-- **Two holes.** Refused when the part would be located by ONE hole in all
-  (the pairs named plus the pattern mates it already has): one hole fixes a
-  point and not the turn about it. The refusal says to name a second pair or
-  use a revolute mate on the hole.
-- **Existing fastener mates.** Refused when `Bolted` mates already hold the
-  same two leaves somewhere the patterns would not put them, naming the
-  mates and the distance. `replace_fastener_mates: true` removes those in
-  the same undo step. Consistent ones stay.
-- The other numbers a mate takes (`rotation_deg`, `dx`, `dy`, limits,
-  `derive`, `joint`) are refused with `patterns`. A pair within one
-  top-level placement is refused naming the document it belongs to, as for
-  a joint mate.
-
-**In the solve** (`assembly::Solve`) nothing is new in the placement pass:
-
-- A pattern mate places a side and joins the rigid cluster like any fastened
-  mate.
-- A second pattern mate into the same cluster, or a `Bolted` mate on the
-  same interface, is judged in closed form
-  (docs/assemblies/solver.md#rigid-clusters): `redundant`, or `loop does not
-  close (off by N mm)` when the second bracket is not where the panel's
-  second pattern is.
-- One check is added after write-back: each pattern mate's layouts are
-  compared again (closed form, independent of placement). A mismatch stamps
-  the mate's `error`: `holes do not line up: hole 3 is 1.20 mm off
-  ('Panel/Tab holes' is behind 'Tabs/Panel L')`. The placement stands, as
-  for a loop that does not close.
-- A mirrored occurrence compares its layout as placed.
-
-**Following.** A gate that updated a part re-solves the assemblies placing
-it. `ui::RefreshLinks` calls the function `ui::SyncProjectScope` uses for a
-variable edit, factored out of src/ui/VariableActions.cpp. A mate the solve
-left errored is named in the `regen` of the call that caused it. That is
-skeleton-modelling's stage 2 item, done here for this path if that stage has
-not landed.
-
-**Reading.** `list_mates` reports `pattern` on each connector, `holes` (the
-count) and `misaligned_mm` when it does not line up. `list_patterns
-{occurrences?}` lists, for the active assembly, each placed pattern (path,
-part, feature, holes in the assembly's frame, thread), its source or copies,
-the pattern mate on it, and for each hole whether a fastener is in it. The
-tools below and a generator both read it.
-
-A pattern mate PLACES; it does not hold. `check_attachment` still credits
-the screws, so a panel placed by its pattern with no screws reads floating.
+Landed: [pattern mates](../assemblies/README.md#pattern-mates) --
+`add_mate {patterns}` and its refusals, the check after write-back
+([solver.md](../assemblies/solver.md#pattern-mates)), assemblies following
+a gate, `list_mates`' and `list_patterns`' keys, the Fasten by pattern tool.
+Stage 4 reads `list_patterns` (each hole's `fastener`) and the pattern mate
+on a pattern.
 
 ### Fasteners in aligned patterns
 
@@ -198,19 +137,16 @@ Every refusal above is made before the first edit
 
 - Landed: `HolePattern` and its copy over `add_feature` /
   `modify_feature`, `Hole {pattern}`, `update_derived` and
-  `set_derived_follow` on a copy, `derive_pattern`.
-- `add_mate {patterns, offset?, replace_fastener_mates?}`.
+  `set_derived_follow` on a copy, `derive_pattern`; `add_mate {patterns}`,
+  `list_mates`' pattern keys, `list_patterns`.
 - `set_mate {a?, b?}` with a `pattern` anchor once skeleton-modelling's
   stage 2 lands.
-- `list_mates` and `list_patterns` as above.
 - `fit_fastener {pattern}` (stays `NotInBatch`); `check_fasteners` findings.
 - SDK (python/lobole/sdk.py): `part.hole_pattern(...)`,
   `part.copy_pattern(source, anchor=...)`, `asm.fasten_by_pattern(pairs)`,
   `asm.fill_pattern(...)`. `rpc.py` and `api/rpc-surface.json` are
   regenerated.
-- Units: `origin_mm`, `points_mm`, `rotation_deg`, `misaligned_mm`;
-  `offset` is `add_mate`'s existing mm parameter. `tests/rpc_units_gate.py`
-  covers the new rows.
+- `tests/rpc_units_gate.py` covers the new rows.
 
 ### GUI
 
@@ -218,43 +154,15 @@ Every refusal above is made before the first edit
   ([in the GUI](../modeling/holes-and-threads.md#in-the-gui)).
 - **From another part**, the tool's second mode, and a copy's tree row
   and editor landed ([in the GUI](../modeling/holes-and-threads.md#in-the-gui)).
-- **Fasten by pattern** (`###tb_mate_pattern`, with the mate buttons).
-  - Pattern marks are drawn on every placed part while the tool is open.
-  - Click a pattern on each part; add further pairs.
-  - The window lists the pairs, the hole count and what is wrong (the
-    layouts differ and by how much, one hole in all, a stale copy).
-  - Add is disabled with the reason until the pairs are valid.
-  - When the second part has no pattern and the two parts stand in contact,
-    **Copy the pattern into <part>** makes the copy from the placement and
-    then the mate. That is two undo steps: one on the part, one on the
-    assembly.
+- **Fasten by pattern** (`###tb_mate_pattern`) landed
+  ([pattern mates](../assemblies/README.md#pattern-mates)).
 - **Fastener tool.** A click on a hole of a pattern offers **Fill the
   pattern**, with the ghost stack in every hole.
-- **Model panel.** A pattern mate has its own glyph and the hole count in
-  the row's tail; a broken-link glyph and the distance in the tooltip when
-  it does not line up.
-
-### Format
-
-Each stage that adds data raises `kVersionPending`
-(src/core/io/SerializationInternal.h) and adds a row to format.md's
-*Pending changes*.
-
-| stage | what is written | golden |
-|---|---|---|
-| 3 | connector `pattern` | `tests/golden/assembly/vNEXT-pattern-mate` |
-
-A reader refuses an unknown `facing`, and a `HolePattern` with both a layout
-and a source, naming what is accepted.
-
 ## Stages
 
 Each lands on its own and leaves the app whole. Stage 1, the pattern and a
-Hole on it, and stage 2, the copy, have landed.
+Hole on it, stage 2, the copy, and stage 3, the pattern mate, have landed.
 
-3. **The pattern mate.** The connector anchor, `add_mate {patterns}`, the
-   alignment check in the solve, assemblies re-solved after a gate,
-   `list_mates`, `list_patterns`, the Fasten by pattern tool, vNEXT.
 4. **Fasteners.** `fit_fastener {pattern}`, no `Bolted` mate under a pattern
    mate, `check_fasteners` `no_hole` and `misaligned`, Fill the pattern, the
    SDK verbs, and the edits to auto-attachment.md.
@@ -279,18 +187,6 @@ Hole on it, and stage 2, the copy, have landed.
 
 ## Files
 
-- **Stage 3.** src/core/Occurrence.h (`ConnectorAnchor::patternId`),
-  src/core/AssemblySolve.{h,cpp} (`ConnectorLocalFrame`, the alignment
-  check, `kPatternAlignMm`), src/core/io/SerializeAssembly.cpp,
-  src/ui/MateActions.cpp, AssemblyActions.{h,cpp} (`PlacedPatterns`, the
-  plan the RPC and the tool share), src/ui/VariableActions.cpp and
-  DerivedActions.cpp (assemblies follow a gate),
-  src/remote/RemoteAssembly.cpp, src/remote/results/AssemblyResults.h,
-  src/ui/Toolbar.cpp, OccurrencePanel.cpp, SceneOverlays.cpp;
-  tests/test_assembly_solve.cpp, test_solver_clusters.cpp,
-  tests/test_assembly_exprs.cpp, tests/joint_pattern_smoke.py (new),
-  tests/refused_calls_smoke.py, tests/regen_honesty_smoke.py,
-  src/app/guitests/GuiTestsAssembly.cpp, the golden.
 - **Stage 4.** src/ui/FastenerActions.cpp, AssemblyActions.h
   (`FastenerRequest`, `FastenerFit`, `RimOfPatternHole`),
   src/core/parts/AxisStack.{h,cpp} (a layer's hole axis against the
@@ -313,32 +209,10 @@ Every test drives the real pipeline (features regenerated, links taken at a
 gate, the assembly solved, the answer read back). None compares a formula
 with itself.
 
-- **The copy lines up by construction.** Two plates, each modelled at its
-  own origin and orientation. B copies A's pattern onto its face and both
-  are drilled. After `add_mate {patterns}`, every bore axis of B is
-  collinear with its bore of A as placed (measured), for `opposed` on faces
-  and for `same` on Frames, and for a mirrored occurrence.
-- **Move the pattern and both follow** (`joint_pattern_smoke.py`, a tab and
-  a panel).
-  - `set_variable` on a hole's coordinate in the tab. With no other call,
-    the answer carries `links_updated` naming the panel, the panel's bore
-    has moved in the panel's frame by the same amount, the assembly's
-    placement is unchanged, the axes still coincide and `check_fasteners`
-    is clean.
-  - Move the tab's `origin_mm` instead. The panel's holes do not move in
-    the panel, its occurrence moves by that amount, and the screws ride
-    with it.
-  - Undo returns every digest.
-- **A misaligned pattern is refused or reported.**
-  - `add_mate {patterns}` between layouts 1.2 mm apart is refused naming
-    the hole and the distance, and `list_mates` is unchanged.
-  - With `follow: false`, moving the source's hole leaves the copy `stale`.
-    The solve's answer and the moving call's own `regen` name the mate with
-    `holes do not line up ... 1.20 mm`, the placement stands, and
-    `update_derived` clears it.
-  - Two brackets and a panel with a pattern on each: moving one bracket
-    0.5 mm answers `loop does not close (off by 0.500 mm)` on its mate.
-  - One hole in all is refused.
+- **Placement by holes** landed with stage 3
+  (`tests/test_pattern_mate.cpp`, `tests/joint_pattern_smoke.py`). Stage 4
+  adds to the smoke: the screws ride with the panel when the tab's
+  `origin_mm` moves, and `check_fasteners` is clean after a hole moves.
 - **Fasteners.**
   - `fit_fastener {pattern}` on the aligned pair places one joint per hole,
     with `mates` empty and `located_by` set. Length, seats and hardware
@@ -350,11 +224,9 @@ with itself.
   - A screw placed by `add_fastener` through an undrilled plate reads
     `no_hole`; through a hole 1 mm off, `misaligned`.
   - Dragging the tab carries panel and screws.
-- **Format.** The pattern-mate golden round-trips (`test_golden.cpp`,
-  `format_version_gate`). `rpc_units_gate.py`, `refused_calls_smoke.py` and the link audit
-  (`LOBOLE_LINK_AUDIT=1`) pass.
-- **GUI suite.** `assembly/fasten_by_pattern_places_the_part`,
-  `parts/fill_the_pattern_places_every_screw`.
+- **RPC gates.** `rpc_units_gate.py`, `refused_calls_smoke.py` and the
+  link audit (`LOBOLE_LINK_AUDIT=1`) pass.
+- **GUI suite.** `parts/fill_the_pattern_places_every_screw`.
 - **The car.**
   - `build.fit_fastener` in `scratch/fs_ev/car.json`: "no hole rim at the
     head" and the not-lined-up reasons at zero for the joints given

@@ -108,6 +108,10 @@ enum class PickSlot : int {
   // A joint's two faces (docs/assemblies/README.md#joints-and-attachment).
   JointFaceA,
   JointFaceB,
+  // The Fasten by pattern tool's two parts, of the pair being made
+  // (docs/assemblies/README.md#pattern-mates).
+  PatternPartA,
+  PatternPartB,
 };
 
 // SlotPickState.featureId sentinel for the mate session's connector slots —
@@ -147,6 +151,10 @@ inline constexpr uint64_t kFitToolSlot = ~6ull;
 // document, between two occurrences' faces. SlotPickClicked routes these to
 // JointFacePicked.
 inline constexpr uint64_t kJointToolSlot = ~7ull;
+// And the Fasten by pattern tool (ui/PatternMateActions.h): a click on a
+// part names the side whose pattern is paired. SlotPickClicked routes these
+// to PatternMatePartPicked.
+inline constexpr uint64_t kPatternMateToolSlot = ~8ull;
 
 // --- the tool-session registry ----------------------------------------------
 //

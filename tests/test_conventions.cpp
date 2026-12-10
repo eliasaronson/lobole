@@ -3194,9 +3194,11 @@ TEST_CASE("the mirror reflection is applied only to geometry",
   // Document::Mirrored reflects a part's bodies; hand::MirroredFrame a
   // connector's frame; AddMirrorCopy composes it to place a copy and
   // decomposes the (proper) product at once through DecomposeRigid.
-  const std::set<std::string> allowed = {"src/core/Handedness.h",
-                                         "src/core/Document.cpp",
-                                         "src/ui/FlexibleActions.cpp"};
+  // PatternMate.cpp puts a pattern's holes where a mirrored leaf's bores
+  // stand (assembly::HandedPoint), which is geometry.
+  const std::set<std::string> allowed = {
+      "src/core/Handedness.h", "src/core/Document.cpp",
+      "src/ui/FlexibleActions.cpp", "src/core/PatternMate.cpp"};
   // And no file keeps a write-back of its own: DecomposeRigid refuses a
   // reflection, a local copy would not.
   const std::regex localDecompose(R"(\bvoid\s+Decompose\s*\()");

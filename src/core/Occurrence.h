@@ -231,6 +231,12 @@ struct ConnectorAnchor {
   // instead of the centroid of whatever face is nearest. When set, `origin`
   // and `face` are ignored.
   uint64_t frameId = 0;
+  // A HolePattern of the part (docs/assemblies/README.md#pattern-mates): its
+  // joint frame (HolePatternFeature::JointFrame), resolved at solve time like
+  // `frameId`. A mate with a pattern on both sides is a PATTERN MATE, whose
+  // two layouts the solve compares after placing (assembly::ComparePatterns).
+  // When set, `origin`, `face` and `frameId` are ignored.
+  uint64_t patternId = 0;
 
   // What `face`, `snapEdge` and `snapEdge2` were when picked, when each is
   // an imported file's own element (v201;
@@ -404,6 +410,10 @@ struct Mate {
   // Transient too: when this mate closes a loop that did not close, ITS OWN
   // closure error in mm (0 otherwise) — the number its `error` quotes.
   double residualMm = 0.0;
+  // Transient too: a pattern mate whose two layouts do not line up, its
+  // worst hole's distance in mm (0 otherwise; docs/assemblies/solver.md
+  // #pattern-mates), which its `error` quotes.
+  double misalignedMm = 0.0;
 };
 
 // Whether a mate's last solve left it in error. A joint held apart carries

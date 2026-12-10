@@ -384,7 +384,7 @@ top-level.
 A mate joins two **connector frames**, one on each occurrence, with one mate
 type: fastened, revolute, slider, cylindrical, planar or ball. The frame is
 derived from the part at solve time (a face, a named Frame feature or datum,
-or the part origin), never stored, so a part edit that moves a hole moves the bolt mated to
+a [hole pattern](#pattern-mates), or the part origin), never stored, so a part edit that moves a hole moves the bolt mated to
 it. The mate stores its DOF values, so a file re-solves to identical
 placements.
 
@@ -399,8 +399,9 @@ Units on the wire: `add_mate` and `set_mate` take a mate's angle as
 `rotation`, in radians, beside it. `offset`, `dx`, `dy` are mm.
 
 **Re-solve triggers**, all through `ui::SolveActiveAssembly`: any mate or
-occurrence edit, opening a project, a project-variable edit that changed a
-part it places ([below](#assemblies-follow-their-parts)), activating an
+occurrence edit, opening a project, a project-variable edit, a part-scope
+`set_variable` or a gate's link update that changed a part it places
+([below](#assemblies-follow-their-parts)), activating an
 assembly tab whose parts changed (`AssemblyPartsStale` compares per-document version stamps taken at
 the last solve, so this works headless too), and every part regeneration
 while editing in context. A mated, non-fixed occurrence's own transform is
@@ -433,6 +434,116 @@ An open does not count: the parts it regenerates come out as they were
 saved, so their hashes do not move. `tests/test_assembly_exprs.cpp` ("An
 assembly follows a Frame a project variable moved") holds both cases and
 the undo.
+
+The same function, `ui::SolveAssembliesPlacing`, runs after a gate
+(`ui::RefreshLinks`, [derived.md](../modeling/derived.md#copies-that-keep-up))
+updates a part -- a hole-pattern copy that took its source's moved hole
+moves the part a [pattern mate](#pattern-mates) places -- and after a
+part-scope `set_variable` that changed its part. `set_variable` runs the
+gate itself once the edit has regenerated, its cause, and answers what it
+took as `links_updated` (not inside a `batch`, whose own gate runs before
+each read).
+
+The answer's `regen` names what the follow-up solve left wrong: every mate
+of an assembly carrying an error -- a loop that does not close, holes that
+no longer line up, a joint held apart -- is a row of `regen.assemblies`
+(`{assembly, failed: [{owner: "mate 'Pattern'", id, error}]}`) beside the
+expression problems, and `regen.ok` is false, as for a part's broken
+feature (`ProjectExprProblemsOf`, src/remote/RemoteProject.cpp).
+
+### Pattern mates
+
+A real assembly is located by its holes. A **pattern mate** places a part
+that way: a mate whose two connectors stand on
+[hole patterns](../modeling/holes-and-threads.md#hole-patterns)
+(`ConnectorAnchor::patternId`, written `anchor: {pattern: id}`), one on
+each part. Each anchor's frame is its pattern's joint frame, resolved from
+the part at solve time like a Frame (`assembly::ResolveConnectorPattern`,
+src/core/PatternMate.cpp); a suppressed or errored pattern errors the mate
+naming it. The mate is an ordinary fastened, flipped one with rotation 0:
+the two joint frames face to face, every hole on its hole. `offset` (mm)
+stands it off for a gasket or a shim.
+
+`add_mate {patterns: [{a: {occurrence, inner_path?, pattern}, b: {...}},
+...], offset?, replace_fastener_mates?, name?}` makes one mate per pair, in
+one undo step and one solve -- a list, because a panel is often located by
+the holes of two brackets. A pattern is named by id or by name. Everything
+is checked before the first mate is made (`ui::PlanPatternMates`,
+src/ui/PatternMateActions.cpp, which the GUI tool shares):
+
+- **The layouts must match.** The two layouts are compared in their joint
+  frames, b's turned over about X onto a's (`assembly::ComparePatterns`):
+  another hole count, or a hole more than `assembly::kPatternAlignMm`
+  (0.05 mm) from its partner, refuses the pair naming the hole and the
+  distance ("hole 1 is 1.20 mm off"). A copy that is behind its source says
+  so ("'Panel/Panel holes' is behind 'Tab/Tab holes'") and that
+  `update_derived` takes it.
+- **Linked or not.** A pattern drawn to match a bought part's holes mates if
+  it matches. Holes pair by id when one pattern is a copy of the other, by
+  nearest position (both ways round) otherwise.
+- **Two holes.** One hole fixes a point and not the turn about it: refused
+  when the part located (b's, unless b is fixed and a is not) would be
+  located by one hole in all, counting the pairs named and the pattern mates
+  it already has; the refusal says to name a second pair or use a revolute
+  mate on the hole.
+- **Existing fastener mates.** A `Bolted` mate (`fit_fastener`'s) on the
+  same two leaves that holds them somewhere the pattern would not put them
+  -- its relative placement against the pattern mate's, measured at b's
+  holes, more than 0.05 mm apart -- refuses the call naming it and the
+  distance. `replace_fastener_mates: true` removes those in the same undo
+  step (answered as `replaced`); consistent ones stay, and the solve finds
+  them redundant.
+- `a`/`b`, `rotation_deg`, `dx`, `dy`, `ball_rotation`, `flipped`, limits,
+  `derive`, `joint` and a type other than fastened are refused with
+  `patterns`; a pair within one top-level placement is refused as a joint
+  mate's is (`ui::SamePlacementRefusal`). A connector `pattern` given to a
+  plain `add_mate` is refused pointing at `patterns`, so every pattern mate
+  passes these checks.
+
+The answer is the first mate as `add_mate` answers one, plus `patterns`
+[{id, holes, error?}] and `replaced`. In the solve nothing is new in the
+placement pass: a pattern mate places a side and joins the rigid cluster,
+and a second one into the same cluster, or a `Bolted` mate on the same
+joint, is judged in closed form -- `redundant`, or `loop does not close
+(off by 0.500 mm)` when the second bracket is not where the panel's second
+pattern is ([solver.md](solver.md#pattern-mates)). After write-back each
+pattern mate's layouts are compared again; one that no longer lines up
+carries `holes do not line up: hole 1 is 1.20 mm off ('Panel/Panel holes'
+is behind 'Tab/Tab holes')` and the placement stands. A mirrored occurrence
+compares its layout as placed (u negated).
+
+`list_mates` reports `pattern` on each connector's anchor, `holes` (the
+count) and `misaligned_mm` when the layouts do not line up. `list_patterns
+{occurrences?}` lists each pattern the active assembly places: `path`,
+`occurrence` and `inner_path`, `part` and `part_name`, `feature` and
+`name`, its `holes` in the assembly's frame each with `fastener` (a placed
+screw's axis runs through it), `axis`, `thread`, a copy's `source`, its
+`copies` in the project's parts, the pattern `mate` on it, and `error`.
+
+A pattern mate PLACES; it does not hold: `check_attachment` credits the
+screws, so a panel placed by its pattern with no screws reads floating.
+
+**In the GUI**, **Fasten by pattern** (`###tb_mate_pattern`, beside the mate
+buttons, its own glyph) draws a ring at every hole of every placed pattern
+while it is open. A click on a part names its side (the pattern on the
+clicked face, else its first), or the window's two lists choose one; further
+pairs are added with Add another pair. The window says how many holes line
+up or what is wrong, and Add is disabled saying it. When the second part has
+no pattern and the two stand in contact, **Copy the pattern into <part>**
+makes the copy on the face where they touch, from where they stand
+(`ui::PatternFromPlacement`, on the part's tab), and then the mate: two undo
+steps, the part's and the assembly's. In the Model panel a pattern mate has
+the Fasten by pattern glyph and its hole count in the row's tail, and a broken-link
+glyph with the distance in the tooltip when its holes do not line up.
+
+`tests/test_pattern_mate.cpp` places a copy's part and measures every bore
+on its bore (an offset, a mirrored occurrence), refuses each case above,
+names a copy left behind and clears it with `update_derived`, follows a gate
+that updated the copy, and judges a second pattern mate into one rigid
+cluster redundant, then a loop that does not close;
+`tests/joint_pattern_smoke.py` drives it over the RPC (`links_updated` and
+`regen` on the moving `set_variable`, a get_state row sent back, disk); the
+GUI test `assembly/fasten_by_pattern_places_the_part` clicks it.
 
 ### Mate limits
 
@@ -1892,8 +2003,9 @@ In `src/remote/RemoteAssembly.cpp` and `src/remote/RemoteMotion.cpp`; the
   `configuration` and `material` too, and `mirror_of`; `transform.mirror`
   and `set_hand_names` are the [mirrored occurrences](#mirrored-occurrences).
 - Mates: `add_mate` (`derive: twist|pose` reads a fastened mate's numbers
-  off the current placement; `joint` makes a joint mate), `set_mate`,
-  `remove_mate`, `list_mates`,
+  off the current placement; `joint` makes a joint mate; `patterns` makes
+  [pattern mates](#pattern-mates)), `set_mate`,
+  `remove_mate`, `list_mates`, `list_patterns`,
   `select_mate`, `solve_assembly`. On the wire a mate's `type` is its kind
   (`revolute`, `slider`, …), the word `add_mate` takes; the file stores the
   same kind as `mate_type` ([format](../versioning/format.md)).
@@ -1932,6 +2044,7 @@ one.
 |---|---|
 | `src/core/Occurrence.{h,cpp}` | the model: occurrences, connectors, mates, relations, views, studies, the clearance assertions an old file carries; `CamLift` |
 | `src/core/AssemblySolve.{h,cpp}` | connector frames, relation propagation, the placement pass, attachments, `Flatten`, `ResolvePath`, `WouldCycle`, `SubtreeVersions`, `MassProperties` |
+| `src/core/PatternMate.{h,cpp}` | [pattern mates](#pattern-mates): a pattern connector resolved (`ResolveConnectorPattern`), two layouts compared (`ComparePatterns`, `kPatternAlignMm`), the check after write-back (`CheckPatternMates`) |
 | `src/core/AssemblyFlexible.cpp` | flexible sub-assemblies: `ExpandFlexible`, `CollapseFlexible`, `FlexibleRefusal`, mates named `{path, mate}` |
 | `src/core/AssemblyLoopSolve.{h,cpp}` | the loop solve (its bounded step); `MateAdjustFor`, `DeriveMateDofs` |
 | `src/core/Attachment.{h,cpp}` | the attachment graph: joint mates, screws, seats and seated mates credited against the geometry; ground; `Weldments`; `JointMates` (every joint mate of the tree, by path) |
@@ -1943,6 +2056,7 @@ one.
 | `src/core/io/SerializeAssembly.cpp`, `Serialization.cpp` | JSON and the directory layout |
 | `src/ui/AssemblyActions.{h,cpp}` | solve/undo/selection glue, staleness, in-context entry, explode |
 | `src/ui/MateActions.cpp`, `GizmoInput.cpp`, `OccurrencePanel.cpp`, `Bom.cpp`, `MotionActions.cpp`, `MotionVideo.cpp`, `FastenerActions.cpp` | GUI tools |
+| `src/ui/PatternMateActions.{h,cpp}` | `PlacedPatterns`, `PlanPatternMates` and `AddPatternMates` (what `add_mate {patterns}` and the tool share), the Fasten by pattern tool and its marks |
 | `src/ui/JointTool.{h,cpp}` | the Joint tool window, `AddJointMates` (what the RPC and the tool add through), the panel's attachment check and its marks, the BOM's weldments |
 | `src/ui/SequencePlayback.{h,cpp}` | a sequence's timeline resolved from its check, played (the Motion window's section) and filmed |
 | `src/ui/FlexibleActions.{h,cpp}` | flexible placements from the panel and the RPC alike: Flexible, the configuration, inner mates as choices, a moving part as a selection |
@@ -1978,6 +2092,10 @@ one.
   the cost on 402 bolted leaves, a weld's weld and its refusals, a v269
   file with `joints` refused; goldens `assembly/v250-joints.json`,
   `assembly/v254-joint-weld.json`, `assembly/v269-joint-mates.json`),
+  `test_pattern_mate.cpp` (`-L pattern`: [pattern mates](#pattern-mates),
+  bores measured where the solve put them, the refusals, a stale copy, a
+  gate followed, two pattern mates into one cluster; golden
+  `assembly/vNEXT-pattern-mate.json`),
   `test_solver_clusters.cpp` (`-L clusters`: rigid clusters -- a bolted
   frame's closing mates judged in closed form, the mechanisms on it
   closing, the split at anchors, the big frame's time -- and joint mates: one places the part nothing else does,

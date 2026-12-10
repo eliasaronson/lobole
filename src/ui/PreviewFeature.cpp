@@ -35,6 +35,7 @@
 #include "ui/FeatureEditor.h"
 #include "ui/JointTool.h"
 #include "ui/MeasureActions.h"
+#include "ui/PatternMateActions.h"
 #include "ui/PrimitiveTool.h"
 #include "ui/SketchToolbar.h" // DrawSketchToolWindow (U8a)
 #include "ui/Theme.h"         // ElevatedWindowBorder, DrawWindowShadow
@@ -696,6 +697,9 @@ void DrawToolWindow(AppState& state) {
     else if (state.jointTool.open)
       DrawJointToolWindow(
           state); // docs/assemblies/README.md#joints-and-attachment
+    else if (PatternMateToolOpen(state))
+      DrawPatternMateToolWindow(
+          state); // docs/assemblies/README.md#pattern-mates
     else if (RouteToolOpen(state))
       DrawRouteToolWindow(state); // docs/assemblies/routing.md#in-the-gui
     else if (state.assembly &&

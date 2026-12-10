@@ -382,6 +382,7 @@ void CollapseFlexible(const FlexibleExpansion& ex, AssemblyDocument& parent,
       ApplyDof(m, DofOf(e));
       m.error = e.error;
       m.residualMm = e.residualMm;
+      m.misalignedMm = e.misalignedMm;
       m.hold = e.hold;
       m.derivePose = e.derivePose;
     }

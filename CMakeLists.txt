@@ -465,6 +465,7 @@ set(core_sources
     src/core/AssemblyExprs.cpp
     src/core/AssemblyRelations.cpp
     src/core/AssemblySolve.cpp
+    src/core/PatternMate.cpp
     src/core/AssemblyLoopSolve.cpp
     src/core/drawing/DrawingProjection.cpp
     src/core/drawing/ViewProjection.cpp
@@ -1104,6 +1105,7 @@ set(app_sources
     src/ui/SketchToolbar.cpp
     src/ui/BearingTool.cpp
     src/ui/JointTool.cpp
+    src/ui/PatternMateActions.cpp
     src/ui/FastenerTool.cpp
     src/ui/DerivedActions.cpp
     src/ui/TemplateActions.cpp

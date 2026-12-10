@@ -13,6 +13,7 @@
 #include "ui/FitTool.h"
 #include "ui/ImportActions.h" // ImportReferrers
 #include "ui/JointTool.h"
+#include "ui/PatternMateActions.h"
 #include "ui/TemplateActions.h"
 #include "ui/ToleranceActions.h" // PrintedThreadFor
 #include <functional>
@@ -1967,6 +1968,11 @@ const ToolSession kToolSessions[] = {
        return s.assembly != nullptr && s.jointTool.open;
      },
      [](AppState& s, const SelectionItem& i) { JointFacePicked(s, i); }},
+    {kPatternMateToolSlot,
+     [](const AppState& s) {
+       return s.assembly != nullptr && PatternMateToolOpen(s);
+     },
+     [](AppState& s, const SelectionItem& i) { PatternMatePartPicked(s, i); }},
     {kAlignToolSlot,
      [](const AppState& s) {
        return s.document != nullptr && s.alignTool.open &&

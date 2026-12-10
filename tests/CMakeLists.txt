@@ -56,6 +56,7 @@ add_executable(designer_tests
     test_snap_hook.cpp
     test_hole_pattern.cpp
     test_pattern_copy.cpp
+    test_pattern_mate.cpp
     test_fits.cpp
     test_tolerances.cpp
     test_press_fits.cpp
@@ -1033,13 +1034,24 @@ add_test(NAME derived_smoke
 set_tests_properties(derived_smoke PROPERTIES TIMEOUT 120)
 
 # A copy of another part's hole pattern (v271) over the RPC: refusals, a
-# moved hole taken at the next gate (links_updated), the source's origin no
+# moved hole taken by the edit that moved it (links_updated), the source's origin no
 # change, stale with follow off, derive_pattern in context, disk.
 add_test(NAME pattern_copy_smoke
          COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/pattern_copy_smoke.py
                  $<TARGET_FILE:designer>)
 set_tests_properties(pattern_copy_smoke PROPERTIES TIMEOUT 120
                      LABELS "hole;pattern;links")
+
+# A part placed by its holes (pattern mates, vNEXT): add_mate {patterns}'
+# refusals, the placement measured in list_patterns, a hole moved by a
+# project variable (links_updated, the panel stays), the source's origin
+# moved (the panel follows), a stale copy named in the moving call's regen,
+# disk.
+add_test(NAME joint_pattern_smoke
+         COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/joint_pattern_smoke.py
+                 $<TARGET_FILE:designer>)
+set_tests_properties(joint_pattern_smoke PROPERTIES TIMEOUT 120
+                     LABELS "assembly;pattern;links")
 
 # Feature templates (v161): a seat saved from one part, placed twice on
 # another over the RPC -- refusals that change nothing, an upstream edit,

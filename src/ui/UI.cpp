@@ -7,6 +7,7 @@
 #include "ui/DrawingPanel.h"
 #include "ui/OccurrencePanel.h"
 #include "ui/Overlays.h"
+#include "ui/PatternMateActions.h"
 #include "ui/RouteTool.h"
 #include "ui/SimulationActions.h"
 #include "ui/StudyPanel.h"
@@ -1148,6 +1149,9 @@ void DrawUI(AppState& state) {
     // The selected mate's limits: at its axis, usually inside the parts it
     // joins (a hinge pin in its knuckle), so drawn through them.
     AppendMateLimitOverlay(state, gizmo);
+    // Every placed hole pattern while Fasten by pattern is open
+    // (docs/assemblies/README.md#pattern-mates), through the parts.
+    AppendPatternMarks(state, gizmo);
     AppendStudyMarker(state, gizmo); // FEM peak-field cross (no-depth channel)
 
     // CAM's decision-time drawings (docs/cam/gui.md#what-the-viewport-draws):

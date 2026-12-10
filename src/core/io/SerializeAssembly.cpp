@@ -377,7 +377,9 @@ json ConnectorToJson(const Connector& c) {
   // every existing mate serializes byte-identically.
   if (!c.innerPath.empty())
     j["inner_path"] = c.innerPath;
-  if (c.anchor.frameId != 0) { // v86: a named Frame of the part
+  if (c.anchor.patternId != 0) { // vNEXT: a hole pattern of the part
+    j["anchor"] = {{"pattern", c.anchor.patternId}};
+  } else if (c.anchor.frameId != 0) { // v86: a named Frame of the part
     j["anchor"] = {{"frame", c.anchor.frameId}};
   } else if (c.anchor.origin) {
     j["anchor"] = {{"origin", true}};
@@ -412,17 +414,25 @@ Connector ConnectorFromJson(const json& j) {
     c.innerPath = j.at("inner_path").get<std::vector<uint64_t>>();
   const json& a = j.at("anchor");
   readctx::RefuseUnknownKeys(
-      a, {"frame", "origin", "face", "snap_edge", "snap_edge2"}, "mate anchor");
-  // An anchor is ONE of a frame, the origin or a face (with its snaps):
-  // the others beside it would be read past and dropped on save.
-  if ((a.contains("frame") && (a.contains("origin") || a.contains("face"))) ||
+      a, {"frame", "pattern", "origin", "face", "snap_edge", "snap_edge2"},
+      "mate anchor");
+  // An anchor is ONE of a frame, a pattern, the origin or a face (with its
+  // snaps): the others beside it would be read past and dropped on save.
+  if ((a.contains("pattern") &&
+       (a.contains("frame") || a.contains("origin") || a.contains("face"))) ||
+      (a.contains("frame") && (a.contains("origin") || a.contains("face"))) ||
       (a.contains("origin") && a.contains("face")) ||
       (!a.contains("face") &&
        (a.contains("snap_edge") || a.contains("snap_edge2"))))
     throw std::runtime_error("mate anchor " + a.dump().substr(0, 120) +
-                             ": a frame, the origin, or a face with its "
-                             "snaps -- one of them");
-  if (a.contains("frame")) { // v86
+                             ": a frame, a pattern, the origin, or a face "
+                             "with its snaps -- one of them");
+  if (a.contains("pattern")) { // vNEXT
+    c.anchor.patternId = a.at("pattern").get<uint64_t>();
+    if (c.anchor.patternId == 0)
+      throw std::runtime_error("mate anchor pattern is a hole pattern's "
+                               "feature id, not 0");
+  } else if (a.contains("frame")) { // v86
     c.anchor.frameId = a.at("frame").get<uint64_t>();
   } else if (a.value("origin", false)) {
     c.anchor.origin = true;
@@ -468,11 +478,12 @@ void CheckJointMate(const Mate& m) {
   if (!m.joint)
     return;
   for (const Connector* c : {&m.a, &m.b})
-    if (c->anchor.origin || c->anchor.frameId != 0 || !c->anchor.face.IsSet())
+    if (c->anchor.origin || c->anchor.frameId != 0 ||
+        c->anchor.patternId != 0 || !c->anchor.face.IsSet())
       throw std::runtime_error(
           "joint mate " + std::to_string(m.id) +
-          ": each side names a FACE (a joint joins material), not an origin "
-          "or a frame");
+          ": each side names a FACE (a joint joins material), not an origin, "
+          "a frame or a pattern");
   if (m.type != MateType::Fastened &&
       (m.joint->kind == JointKind::Weld || m.joint->kind == JointKind::Braze ||
        m.joint->kind == JointKind::Bond))

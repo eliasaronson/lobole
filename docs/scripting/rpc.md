@@ -422,6 +422,22 @@ its material came back on the Default, and the beam study that followed was
 refused for want of the steel's stiffness. Naming the key still changes it;
 the call that set it (`set_material` with `""`) puts it back to the default. `test_body_material.cpp` holds it.
 
+### A row sent back
+
+A feature read with `get_state`, changed and sent back to `modify_feature`
+is the ordinary way to edit one, so what `get_state` adds around and beside
+a feature's spec must not refuse it. Its envelope (`index`, `error`, ...;
+`kFeatureEnvelopeKeys`) is dropped. What it REPORTS of a feature
+(`kFeatureReportedKeys`: a hole pattern's `holes` and `joint_frame`, a
+link's `stale` and `stale_reason`) is computed and never taken, so it is
+compared instead (`remote::TakeReportedEcho`, src/remote/RemoteDispatch.cpp):
+sent back equal to what the feature reports now (numbers within 1e-6), it is
+dropped; changed, the call is refused naming the field that moves it --
+dropping a changed `holes` would answer an edit that did nothing as if it
+had worked. On `add_feature` a reported key is refused: a new feature has
+nothing to report yet. `tests/joint_pattern_smoke.py` sends a pattern's row
+back unchanged, changed, and to `add_feature`.
+
 ## What a response carries
 
 - **`regen`** on every mutating response: `{ok, failed[], warnings[]}`
@@ -1198,7 +1214,8 @@ type's `contract`. The dispatcher holds `params.feature` to it in
 `ValidateRequestContract`, by path (`/params/feature/end_mode`), before
 anything is built, after dropping what `get_state` stamps around a spec
 (`kFeatureEnvelopeKeys`, so a read-modify-write of a `get_state` entry stays
-valid). A primitive carrying its old world-coordinate keys
+valid) and what it reports of the feature, which the handler compares
+([a row sent back](#a-row-sent-back)). A primitive carrying its old world-coordinate keys
 (`kPrimitiveRetiredKeys`) is left to the primitive parser, which refuses
 each by name pointing at `on`. `RejectUnknownFeatureFields` stays behind it
 for a spec that arrives another way, reading its keys from the same column.

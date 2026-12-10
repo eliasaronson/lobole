@@ -412,6 +412,7 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
+| vNEXT | A mate connector's anchor may be `{pattern: id}`, a `HolePattern` of the part, whose joint frame it stands on; a mate with a pattern on both sides is a pattern mate ([pattern mates](../assemblies/README.md#pattern-mates)). A pattern beside a frame, the origin or a face, a pattern of 0, and a pattern on a joint mate are refused; an older build refuses the key. Golden `vNEXT-pattern-mate` (assembly) |
 
 ## Paths in a project
 

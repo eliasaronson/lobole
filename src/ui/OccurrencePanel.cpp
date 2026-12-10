@@ -8,6 +8,8 @@
 #include "core/AssemblySolve.h"
 #include "core/ContactFollower.h"
 #include "core/Measure.h"
+#include "core/PatternMate.h"
+#include "core/features/HolePatternFeature.h"
 #include "core/fem/SimDocument.h"
 #include "ui/AppActionsInternal.h" // SlotSim (a simulation lays a part up)
 #include "ui/AssemblyActions.h"
@@ -408,9 +410,17 @@ void DrawMatesSection(AppState& state) {
     // or held apart (its faces pulled off each other: a check, not an error).
     const bool apart = mate.hold == HoldState::HeldApart;
     const bool failed = MateErrored(mate);
-    row.glyph = failed       ? ICON_FA_TRIANGLE_EXCLAMATION
+    // A pattern mate (docs/assemblies/README.md#pattern-mates) has its own
+    // glyph and its hole count in the tail; one whose holes do not line up
+    // a broken link, the distance in the tooltip.
+    const bool pattern = assembly::IsPatternMate(mate);
+    const bool misaligned =
+        pattern && mate.error.starts_with("holes do not line up");
+    row.glyph = misaligned   ? ICON_FA_LINK_SLASH
+                : failed     ? ICON_FA_TRIANGLE_EXCLAMATION
                 : apart      ? ICON_FA_LINK_SLASH
                 : mate.joint ? ICON_FA_FIRE_FLAME_SIMPLE
+                : pattern    ? CommandIcon("assembly.mate_pattern")
                              : MateGlyph(mate.type);
     if (failed)
       row.glyphColor = ImVec4(0.95f, 0.5f, 0.4f, 1.0f);
@@ -431,14 +441,20 @@ void DrawMatesSection(AppState& state) {
                        : std::string(", ") + MateTypeLabel(mate.type))
             : std::string(MateTypeLabel(mate.type));
     row.tail = kind;
+    if (pattern) {
+      const auto side = assembly::ResolveConnectorPattern(
+          mate.a, asmDoc, PartResolverFor(state), AssemblyResolverFor(state));
+      row.tail = side ? std::to_string(side->pattern->Holes().size()) + " holes"
+                      : std::string("pattern");
+    }
     const char* verdict =
         !mate.joint ? ""
         : apart     ? "\nheld apart"
         : mate.hold == HoldState::Holding || mate.hold == HoldState::Placed
             ? "\nholding"
             : "";
-    row.tooltip = joins + " (" + kind + (mate.joint ? " joint" : "") + ")" +
-                  verdict +
+    row.tooltip = joins + " (" + (pattern ? std::string("pattern") : kind) +
+                  (mate.joint ? " joint" : "") + ")" + verdict +
                   (!mate.error.empty() ? "\n" + mate.error : std::string()) +
                   "\nDouble-click to edit";
     row.menuId = "###mate_ctx_" + mid;
@@ -1821,12 +1837,16 @@ void DrawMateToolWindow(AppState& state) {
     if (!have || c.occurrenceId == 0)
       return "";
     std::string s = OccurrenceLabel(state, asmDoc, c.occurrenceId);
-    if (c.anchor.frameId != 0) { // v86: the mate as designed, by name
-      std::string fname = "frame " + std::to_string(c.anchor.frameId);
+    if (c.anchor.frameId != 0 || c.anchor.patternId != 0) {
+      // v86: the mate as designed, by name; or a hole pattern's frame.
+      const uint64_t id =
+          c.anchor.patternId != 0 ? c.anchor.patternId : c.anchor.frameId;
+      std::string fname = (c.anchor.patternId != 0 ? "pattern " : "frame ") +
+                          std::to_string(id);
       if (const Occurrence* o = asmDoc.FindById(c.occurrenceId))
         if (const Document* part = OccurrencePartDoc(state, *o))
           for (const auto& f : part->GetFeatures())
-            if (f->GetId() == c.anchor.frameId)
+            if (f->GetId() == id)
               fname = f->GetName();
       s += " @ " + fname;
     } else if (c.anchor.snapEdge.IsSet())

@@ -121,12 +121,13 @@ LOBOLE_RESULT(MateAnchorRef, feature_id, element, fingerprint)
 // One of a named Frame, the part's origin, or a face with its snaps.
 struct MateAnchor {
   std::optional<uint64_t> frame;
+  std::optional<uint64_t> pattern;
   std::optional<bool> origin;
   std::optional<MateAnchorRef> face;
   std::optional<MateAnchorRef> snap_edge;
   std::optional<MateAnchorRef> snap_edge2;
 };
-LOBOLE_RESULT(MateAnchor, frame, origin, face, snap_edge, snap_edge2)
+LOBOLE_RESULT(MateAnchor, frame, pattern, origin, face, snap_edge, snap_edge2)
 
 struct MateConnector {
   uint64_t occurrence;
@@ -201,11 +202,15 @@ struct MateFields {
   std::optional<std::string> dx_expr;
   std::optional<std::string> dy_expr;
   std::optional<MateJointRow> joint;
+  // A pattern mate (docs/assemblies/README.md#pattern-mates): the holes it
+  // pairs, and how far the worst is off when its layouts do not line up.
+  std::optional<int> holes;
+  std::optional<double> misaligned_mm;
 };
 LOBOLE_RESULT(MateFields, a, b, flipped, id, name, offset, rotation,
               rotation_deg, type, held, error, residual_mm, dx, dy,
               ball_rotation, suppressed, limits, rotation_deg_expr, offset_expr,
-              dx_expr, dy_expr, joint)
+              dx_expr, dy_expr, joint, holes, misaligned_mm)
 
 // A mate as list_mates lists it, with its status.
 struct MateRow : MateFields {
@@ -992,6 +997,14 @@ struct JointMateMade {
 };
 LOBOLE_RESULT(JointMateMade, id, gap_mm, a, b)
 
+// One mate of add_mate {patterns}, one per pair, in the pairs' order.
+struct PatternMateMade {
+  uint64_t id;
+  int holes;
+  std::optional<std::string> error;
+};
+LOBOLE_RESULT(PatternMateMade, id, holes, error)
+
 // A limit a solve held a loop against, or found a value past.
 struct LimitHeld {
   uint64_t mate;
@@ -1020,10 +1033,56 @@ struct MateAdded : MateFields {
   std::optional<JointFaces> faces;
   std::optional<std::vector<JointMateMade>> joints;
   std::optional<std::vector<RequirementChange>> requirements;
+  std::optional<std::vector<PatternMateMade>> patterns;
+  std::optional<std::vector<uint64_t>> replaced;
 };
 LOBOLE_RESULT_EXTENDS(MateAdded, MateFields, errored_mates, errored_routes,
                       failing_routes, errored, held_apart, kind, gap_mm, faces,
-                      joints, requirements)
+                      joints, requirements, patterns, replaced)
+
+// --- placed hole patterns (list_patterns) ----------------------------------
+
+// One hole of a placed pattern, in the assembly's frame.
+struct PlacedPatternHole {
+  uint64_t id;
+  std::array<double, 3> position;
+  bool fastener;
+};
+LOBOLE_RESULT(PlacedPatternHole, id, position, fastener)
+
+// Another pattern of the project, by its part and feature.
+struct PatternRef {
+  uint64_t part;
+  std::string part_name;
+  uint64_t pattern;
+  std::string name;
+};
+LOBOLE_RESULT(PatternRef, part, part_name, pattern, name)
+
+// A hole pattern as the active assembly places it.
+struct PlacedPatternRow {
+  std::string path;
+  uint64_t occurrence;
+  std::optional<std::vector<uint64_t>> inner_path;
+  uint64_t part;
+  std::string part_name;
+  uint64_t feature;
+  std::string name;
+  std::vector<PlacedPatternHole> holes;
+  std::array<double, 3> axis;
+  std::optional<std::string> thread;
+  std::optional<PatternRef> source;
+  std::optional<std::vector<PatternRef>> copies;
+  std::optional<uint64_t> mate;
+  std::optional<std::string> error;
+};
+LOBOLE_RESULT(PlacedPatternRow, path, occurrence, inner_path, part, part_name,
+              feature, name, holes, axis, thread, source, copies, mate, error)
+
+struct PatternList {
+  std::vector<PlacedPatternRow> patterns;
+};
+LOBOLE_RESULT(PatternList, patterns)
 
 // set_mate: the mate as edited; with a `path`, this placement's pose of the
 // mate inside it (id, path, name, its rotation and offset, the solve's

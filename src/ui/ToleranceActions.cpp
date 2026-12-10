@@ -310,10 +310,13 @@ std::vector<FitCheck> CheckFits(AppState& state) {
       }
       pd = OccurrencePartDoc(state, *inner);
     }
-    if (c.anchor.frameId != 0 || c.anchor.origin || !c.anchor.face.IsSet()) {
+    if (c.anchor.frameId != 0 || c.anchor.patternId != 0 || c.anchor.origin ||
+        !c.anchor.face.IsSet()) {
       side.reason = std::string(which) + " (" + side.occurrence +
                     ") is mated on a " +
-                    (c.anchor.frameId != 0 ? "datum frame" : "part origin") +
+                    (c.anchor.patternId != 0 ? "hole pattern"
+                     : c.anchor.frameId != 0 ? "datum frame"
+                                             : "part origin") +
                     ", not a face — there is no surface to give a size";
       return side;
     }

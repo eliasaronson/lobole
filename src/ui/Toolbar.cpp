@@ -24,6 +24,7 @@
 #include "ui/FileDialogs.h"
 #include "ui/Icons.h"
 #include "ui/JointTool.h"
+#include "ui/PatternMateActions.h"
 #include "ui/Placement.h"
 #include "ui/PreviewFeature.h"
 #include "ui/RendererSync.h"
@@ -1307,6 +1308,11 @@ void DrawAssemblyToolbar(AppState& state) {
           "Planar mate (slide in a plane)", MateType::Planar);
   mateBtn("###tb_mate_ball", "assembly.mate_ball", "Ball mate (free rotation)",
           MateType::Ball);
+  // A part placed by its holes (docs/assemblies/README.md#pattern-mates).
+  CommandButton(state, "###tb_mate_pattern", "assembly.mate_pattern",
+                "Fasten by pattern (place a part by its holes: pick a hole "
+                "pattern on each part)",
+                PatternMateToolOpen(state));
   Divider();
   // A standard part is placed the way a mate is made: pick geometry, and the
   // numbers derive from it (docs/parts/README.md).

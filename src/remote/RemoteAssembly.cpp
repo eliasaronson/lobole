@@ -31,12 +31,17 @@
 #include "ui/DocumentSlots.h"
 #include "ui/SelectionPipeline.h"
 
+#include "core/PatternMate.h"
+#include "core/features/FastenerFeature.h"
+#include "core/features/HolePatternFeature.h"
+#include "core/parts/FastenerTable.h"
 #include "ui/AppState.h"
 #include "ui/AssemblyActions.h"
 #include "ui/BearingActions.h"
 #include "ui/DrawingActions.h" // ConfiguredPartDocument
 #include "ui/FlexibleActions.h"
 #include "ui/JointTool.h"
+#include "ui/PatternMateActions.h"
 #include "ui/RetainingRingActions.h"
 #include "ui/RouteActions.h"
 #include "ui/SphericalActions.h"
@@ -319,8 +324,27 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "`holding` or `held_apart` (its faces apart, both sides named: not an "
      "error, answered in `held_apart`). A weld or a braze makes the pair a "
      "weldment in `bom`, and check_attachment credits every joint whose "
-     "faces touch.",
-     "type?:@mate_types, a:object, b:object, name?:string, flipped?:bool, "
+     "faces touch. "
+     "PATTERN MATES (docs/assemblies/README.md#pattern-mates): `patterns` "
+     "[{a: {occurrence, pattern: HolePattern id|name, inner_path?}, b: "
+     "{...}}, ...] in place of a and b places a part BY ITS HOLES: one "
+     "fastened, flipped mate per pair, the two joint frames face to face, "
+     "one undo step and one solve; `offset` (mm, a gasket or shim) is the "
+     "one number taken. Refused before anything is made: two layouts that "
+     "differ (another count, or a hole more than 0.05 mm from its partner, "
+     "naming the hole and the distance, and saying so when one side is a "
+     "stale copy) -- linked or not: a copy pairs by hole id, other patterns "
+     "by nearest; a part located by ONE hole in all (with the pattern mates "
+     "it has); Bolted mates already holding the two parts where the "
+     "patterns would not put them, naming them and the distance, unless "
+     "replace_fastener_mates: true, which removes them in the same step "
+     "(consistent ones stay); rotation_deg, dx, dy, limits, derive, joint, "
+     "flipped. The answer adds `patterns` [{id, holes, error?}] and "
+     "`replaced`. A pattern mate PLACES; it does not hold "
+     "(check_attachment credits the screws). The solve compares the "
+     "layouts again: one that no longer lines up carries `holes do not "
+     "line up: hole 3 is 1.20 mm off` (the placement stands).",
+     "type?:@mate_types, a?:object, b?:object, name?:string, flipped?:bool, "
      "rotation_deg?:number, offset?:number, dx?:number, "
      "dy?:number, ball_rotation?:number[4], derive?:'twist'|'pose', "
      "rotation_range_deg?:number[2]|null, offset_range_mm?:number[2]|null, "
@@ -329,7 +353,7 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "dx_expr?:string, dy_expr?:string, rotation_range_deg_expr?:string[2], "
      "offset_range_mm_expr?:string[2], dx_range_mm_expr?:string[2], "
      "dy_range_mm_expr?:string[2], cone_deg_expr?:string, joint?:object, "
-     "all?:bool",
+     "all?:bool, patterns?:object[], replace_fastener_mates?:bool",
      remote::NoFlags, remote::Returns<MateAdded>()},
     {"set_mate",
      "Edit a mate's parameters, and the way to POSE a mechanism: turn a "
@@ -399,8 +423,24 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "offset_range_mm?, dx_range_mm?, dy_range_mm?, cone_deg?} "
      "(docs/assemblies/README.md#mate-limits). A number bound to the "
      "variables carries its text beside it: rotation_deg_expr, offset_expr, "
-     "dx_expr, dy_expr, and in `limits` rotation_range_deg_expr etc.",
+     "dx_expr, dy_expr, and in `limits` rotation_range_deg_expr etc. A "
+     "PATTERN MATE (docs/assemblies/README.md#pattern-mates) has `pattern` "
+     "(the HolePattern id) on each connector's anchor, `holes` (how many it "
+     "pairs) and, when its layouts do not line up, `misaligned_mm` (the "
+     "worst hole's distance).",
      "", remote::NoFlags, remote::Returns<MateList>()},
+    {"list_patterns",
+     "Every hole pattern the active assembly places "
+     "(docs/assemblies/README.md#pattern-mates): `path` and `occurrence` "
+     "(+ inner_path) of the part it is on, `part`/`part_name`, `feature` "
+     "and `name`, `holes` [{id, position (mm, in the assembly's frame), "
+     "fastener (a placed screw's axis runs through it)}], `axis` (the joint "
+     "frame's Z there, out of the part), `thread`, a copy's `source` "
+     "{part, part_name, pattern, name}, its `copies` in the project's "
+     "parts, the pattern `mate` on it, and `error` when it did not "
+     "regenerate. `occurrences` [id|name] lists only the patterns under "
+     "those top-level occurrences.",
+     "occurrences?:any[]", remote::NoFlags, remote::Returns<PatternList>()},
     {"add_relation",
      "Couple two mates' degrees of freedom {type: "
      "gear|chain|rack|screw|linear|cam|freewheel|click|worm|intermittent|"
@@ -1871,7 +1911,9 @@ MateConnector ConnectorOf(const Connector& c) {
   j.occurrence = c.occurrenceId;
   if (!c.innerPath.empty())
     j.inner_path = c.innerPath;
-  if (c.anchor.frameId != 0) {
+  if (c.anchor.patternId != 0) {
+    j.anchor.pattern = c.anchor.patternId;
+  } else if (c.anchor.frameId != 0) {
     j.anchor.frame = c.anchor.frameId;
   } else if (c.anchor.origin) {
     j.anchor.origin = true;
@@ -2739,6 +2781,341 @@ MateAdded AddJointMateRpc(ui::AppState& state, const RpcParams& p) {
   SolveNews(a, errored, out);
   if (const Mate* mm = a.FindMateById(ids.front()); mm && !mm->error.empty())
     out.error = mm->error;
+  return out;
+}
+
+// A pattern mate's own keys (docs/assemblies/README.md#pattern-mates): the
+// holes it pairs, and the worst one's distance when they do not line up.
+void PatternFieldsOf(ui::AppState& state, const Mate& m, MateFields& out) {
+  if (!assembly::IsPatternMate(m) || !state.assembly)
+    return;
+  if (const auto side = assembly::ResolveConnectorPattern(
+          m.a, *state.assembly, ui::PartResolverFor(state),
+          ui::AssemblyResolverFor(state)))
+    out.holes = static_cast<int>(side->pattern->Holes().size());
+  if (m.misalignedMm > 0.0)
+    out.misaligned_mm = m.misalignedMm;
+}
+
+// The part a connector's leaf places: the occurrence's, or the one its
+// inner path walks down to. Refused naming what is wrong with the path.
+const Document* LeafPartOf(ui::AppState& state, const Occurrence& o,
+                           const std::vector<uint64_t>& innerPath,
+                           const std::string& side) {
+  uint64_t partId = o.partId;
+  if (!innerPath.empty()) {
+    const AssemblyDocument* sub = ui::AssemblyDocById(state, o.partId);
+    const Occurrence* inner = nullptr;
+    for (const uint64_t id : innerPath) {
+      if (sub == nullptr)
+        throw std::runtime_error(side + ": inner_path goes deeper than the "
+                                        "sub-assembly does");
+      inner = sub->FindById(id);
+      if (inner == nullptr)
+        throw std::runtime_error(side + ": inner_path names occurrence " +
+                                 std::to_string(id) +
+                                 ", which is not inside '" + o.name + "'");
+      sub = inner->refKind == OccurrenceRef::Assembly
+                ? ui::AssemblyDocById(state, inner->partId)
+                : nullptr;
+    }
+    partId = inner->partId;
+    if (inner->refKind == OccurrenceRef::Assembly)
+      throw std::runtime_error(side +
+                               ": inner_path ends at the sub-assembly "
+                               "'" +
+                               inner->name +
+                               "', which has no hole patterns of its own");
+  } else if (o.refKind == OccurrenceRef::Assembly) {
+    throw std::runtime_error(side + ": '" + o.name +
+                             "' is a sub-assembly, which has no hole "
+                             "patterns of its own: add inner_path down to the "
+                             "part whose pattern you mean");
+  }
+  const Document* part = ui::PartDocById(state, partId);
+  if (part == nullptr)
+    throw std::runtime_error(side + ": the part of '" + o.name +
+                             "' is not loaded");
+  return part;
+}
+
+// One side of a pair of add_mate {patterns}: {occurrence: id|name,
+// inner_path?, pattern: id|name}, its pattern resolved to an id here.
+Connector PatternSideFrom(ui::AppState& state, const json& c,
+                          const std::string& side) {
+  if (!c.is_object())
+    throw std::runtime_error(side + " is {occurrence: id|name, pattern: "
+                                    "id|name, inner_path?}");
+  for (auto it = c.begin(); it != c.end(); ++it)
+    if (it.key() != "occurrence" && it.key() != "pattern" &&
+        it.key() != "inner_path")
+      throw std::runtime_error(side + ": unknown key '" + it.key() +
+                               "' (accepted: occurrence, pattern, "
+                               "inner_path)");
+  if (!c.contains("occurrence") || !c.contains("pattern"))
+    throw std::runtime_error(side + " needs `occurrence` (id or name -- see "
+                                    "list_occurrences) and `pattern` (a "
+                                    "HolePattern's id or name -- see "
+                                    "list_patterns)");
+  const AssemblyDocument& a = *state.assembly;
+  const Occurrence* o = nullptr;
+  if (c.at("occurrence").is_number_unsigned())
+    o = a.FindById(c.at("occurrence").get<uint64_t>());
+  else if (c.at("occurrence").is_string())
+    o = UniqueNamed(
+        a.GetOccurrences(), c.at("occurrence").get<std::string>(), "occurrence",
+        [](const Occurrence& x) -> const std::string& { return x.name; },
+        [](const Occurrence& x) { return x.id; });
+  if (o == nullptr)
+    throw std::runtime_error(side + ": occurrence " +
+                             c.at("occurrence").dump() +
+                             " names nothing in this assembly. Occurrences: " +
+                             OccurrenceCandidates(a));
+  Connector out;
+  out.occurrenceId = o->id;
+  if (c.contains("inner_path")) {
+    if (!c.at("inner_path").is_array())
+      throw std::runtime_error(side + ": inner_path is a list of occurrence "
+                                      "ids");
+    out.innerPath = c.at("inner_path").get<std::vector<uint64_t>>();
+  }
+  const Document* part = LeafPartOf(state, *o, out.innerPath, side);
+  const json& pv = c.at("pattern");
+  std::string there;
+  const HolePatternFeature* hit = nullptr;
+  int named = 0;
+  for (const auto& f : part->GetFeatures()) {
+    const auto* hp = dynamic_cast<const HolePatternFeature*>(f.get());
+    if (hp == nullptr)
+      continue;
+    there += (there.empty() ? "" : ", ") + std::to_string(hp->GetId()) + " (" +
+             hp->GetName() + ")";
+    if ((pv.is_number_unsigned() && pv.get<uint64_t>() == hp->GetId()) ||
+        (pv.is_string() && pv.get<std::string>() == hp->GetName())) {
+      hit = hp;
+      named++;
+    }
+  }
+  if (named > 1)
+    throw std::runtime_error(side + ": " + pv.dump() +
+                             " names several hole patterns of its part; give "
+                             "the id: " +
+                             there);
+  if (hit == nullptr)
+    throw std::runtime_error(
+        side + ": no hole pattern " + pv.dump() + " on the part of '" +
+        o->name + "'; there: " + (there.empty() ? std::string("none") : there));
+  out.anchor.patternId = hit->GetId();
+  return out;
+}
+
+// add_mate {patterns} (docs/assemblies/README.md#pattern-mates): one
+// fastened, flipped mate of the two joint frames per pair, every refusal
+// made before the first.
+MateAdded AddPatternMateRpc(ui::AppState& state, const RpcParams& p) {
+  for (const char* key : {"a",
+                          "b",
+                          "rotation_deg",
+                          "dx",
+                          "dy",
+                          "ball_rotation",
+                          "flipped",
+                          "derive",
+                          "joint",
+                          "all",
+                          "rotation_range_deg",
+                          "offset_range_mm",
+                          "dx_range_mm",
+                          "dy_range_mm",
+                          "cone_deg",
+                          "rotation_deg_expr",
+                          "dx_expr",
+                          "dy_expr",
+                          "rotation_range_deg_expr",
+                          "offset_range_mm_expr",
+                          "dx_range_mm_expr",
+                          "dy_range_mm_expr",
+                          "cone_deg_expr"})
+    if (p.contains(key))
+      throw std::runtime_error(
+          std::string("add_mate {patterns}: `") + key +
+          "` is not taken with patterns -- a pattern mate is fastened and "
+          "flipped, its two joint frames face to face with every hole on "
+          "its hole; `offset` (a gasket or shim) is the one number it takes");
+  if (p.contains("type") &&
+      !(p.at("type").is_string() && p.at("type") == "fastened"))
+    throw std::runtime_error("add_mate {patterns}: a pattern mate is "
+                             "fastened; got type " +
+                             p.at("type").dump());
+  if (p.contains("name") && !p.at("name").is_string())
+    throw std::runtime_error("add_mate `name` is a string");
+  if (p.contains("replace_fastener_mates") &&
+      !p.at("replace_fastener_mates").is_boolean())
+    throw std::runtime_error("add_mate `replace_fastener_mates` is true or "
+                             "false");
+  const json& list = p.at("patterns");
+  if (!list.is_array() || list.empty())
+    throw std::runtime_error("add_mate `patterns` is a non-empty list of "
+                             "pairs {a: {occurrence, pattern, inner_path?}, "
+                             "b: {...}}");
+  std::vector<ui::PatternPair> pairs;
+  for (size_t k = 0; k < list.size(); k++) {
+    const json& pr = list[k];
+    const std::string at = "patterns[" + std::to_string(k) + "]";
+    if (!pr.is_object() || !pr.contains("a") || !pr.contains("b"))
+      throw std::runtime_error(at + " is {a: {occurrence, pattern, "
+                                    "inner_path?}, b: {...}}");
+    for (auto it = pr.begin(); it != pr.end(); ++it)
+      if (it.key() != "a" && it.key() != "b")
+        throw std::runtime_error(at + ": unknown key '" + it.key() +
+                                 "' (accepted: a, b)");
+    pairs.push_back({PatternSideFrom(state, pr.at("a"), at + ".a"),
+                     PatternSideFrom(state, pr.at("b"), at + ".b")});
+  }
+  const ExprArgs ex(p, {"offset"}, state.projectSymbols);
+  const double offset = ex.Params().value("offset", 0.0);
+  const std::string offsetExpr = ex.Text("offset");
+  const bool replace = p.value("replace_fastener_mates", false);
+  const ui::PatternMatePlan plan =
+      ui::PlanPatternMates(state, pairs, replace, offset);
+  if (!plan.ok)
+    throw std::runtime_error("add_mate {patterns}: " + plan.why);
+  const std::vector<uint64_t> ids =
+      ui::AddPatternMates(state, pairs, plan, p.value("name", std::string{}),
+                          offset, offsetExpr, replace);
+  if (ids.empty())
+    throw std::runtime_error("add_mate {patterns}: nothing was added");
+  const AssemblyDocument& a = *state.assembly;
+  const Mate& first = *a.FindMateById(ids.front());
+  MateAdded out = MateAddedOf(first);
+  PatternFieldsOf(state, first, out);
+  std::vector<PatternMateMade>& made = out.patterns.emplace();
+  for (size_t k = 0; k < ids.size(); k++) {
+    const Mate* mm = a.FindMateById(ids[k]);
+    PatternMateMade row{ids[k], plan.holes[k], std::nullopt};
+    if (mm != nullptr && !mm->error.empty())
+      row.error = mm->error;
+    made.push_back(std::move(row));
+  }
+  if (replace && !plan.conflicting.empty())
+    out.replaced = plan.conflicting;
+  int errored = 0;
+  for (const Mate& mm : a.GetMates())
+    errored += MateErrored(mm) ? 1 : 0;
+  SolveNews(a, errored, out);
+  if (!first.error.empty())
+    out.error = first.error;
+  return out;
+}
+
+// list_patterns (docs/assemblies/README.md#pattern-mates): every hole
+// pattern the active assembly places, in its frame.
+PatternList PatternListOf(ui::AppState& state, const RpcParams& p) {
+  std::vector<uint64_t> only;
+  if (p.contains("occurrences")) {
+    const json& v = p.at("occurrences");
+    if (!v.is_array())
+      throw std::runtime_error("list_patterns `occurrences` is a list of "
+                               "top-level occurrence ids or names");
+    for (const json& e : v) {
+      const Occurrence* o = nullptr;
+      if (e.is_number_unsigned())
+        o = state.assembly->FindById(e.get<uint64_t>());
+      else if (e.is_string())
+        o = UniqueNamed(
+            state.assembly->GetOccurrences(), e.get<std::string>(),
+            "occurrence",
+            [](const Occurrence& x) -> const std::string& { return x.name; },
+            [](const Occurrence& x) { return x.id; });
+      if (o == nullptr)
+        throw std::runtime_error("list_patterns: occurrence " + e.dump() +
+                                 " names nothing in this assembly. "
+                                 "Occurrences: " +
+                                 OccurrenceCandidates(*state.assembly));
+      only.push_back(o->id);
+    }
+  }
+  const std::vector<ui::PlacedPattern> placed = ui::PlacedPatterns(state, only);
+  // The screws placed, as lines: a hole has a fastener when one's axis runs
+  // through its centre along the pattern's axis.
+  struct Screw {
+    glm::dvec3 origin, axis;
+    double radius;
+  };
+  std::vector<Screw> screws;
+  for (const assembly::FlatInstance& leaf : ui::FlattenActiveAssembly(state)) {
+    const FastenerFeature* f = SoleFastenerOf(leaf.part);
+    if (f == nullptr || !leaf.visible)
+      continue;
+    const std::optional<double> d = parts::NominalDiameter(f->size);
+    screws.push_back({glm::dvec3(leaf.world[3]),
+                      glm::normalize(glm::dvec3(leaf.world[2])),
+                      d ? *d * 0.5 : 0.5});
+  }
+  const auto filled = [&](const glm::dvec3& at, const glm::dvec3& axis) {
+    for (const Screw& s : screws) {
+      if (std::abs(glm::dot(s.axis, axis)) < std::cos(glm::radians(1.0)))
+        continue;
+      const glm::dvec3 d = at - s.origin;
+      if (glm::length(d - glm::dot(d, s.axis) * s.axis) <= s.radius)
+        return true;
+    }
+    return false;
+  };
+  PatternList out;
+  for (const ui::PlacedPattern& pp : placed) {
+    PlacedPatternRow row;
+    row.path = pp.path;
+    row.occurrence = pp.occurrence;
+    if (!pp.innerPath.empty())
+      row.inner_path = pp.innerPath;
+    row.part = pp.partId;
+    row.part_name = pp.partName;
+    row.feature = pp.pattern->GetId();
+    row.name = pp.pattern->GetName();
+    for (const ui::PlacedPattern::Hole& h : pp.holes)
+      row.holes.push_back(
+          PlacedPatternHole{h.id, Xyz(h.world), filled(h.world, pp.axis)});
+    row.axis = Xyz(pp.axis);
+    if (!pp.pattern->thread.empty())
+      row.thread = pp.pattern->thread;
+    if (!pp.error.empty())
+      row.error = pp.error;
+    if (pp.pattern->copy && pp.pattern->sourcePart != 0) {
+      PatternRef src;
+      src.part = pp.pattern->sourcePart;
+      src.part_name = pp.pattern->sourceName;
+      src.pattern = pp.pattern->sourcePattern;
+      if (const Document* sd = ui::PartDocById(state, src.part))
+        if (const Feature* sf = sd->FindFeatureById(src.pattern))
+          src.name = sf->GetName();
+      row.source = std::move(src);
+    }
+    // Its copies, in every part of the project.
+    std::vector<PatternRef> copies;
+    for (const ui::PartSlot& slot : state.parts) {
+      if (slot.kind != ui::DocKind::Part)
+        continue;
+      const Document* d = ui::PartDocById(state, slot.id);
+      if (d == nullptr)
+        continue;
+      for (const auto& f : d->GetFeatures())
+        if (const auto* hp = dynamic_cast<const HolePatternFeature*>(f.get());
+            hp != nullptr && hp->copy && hp->sourcePart == pp.partId &&
+            hp->sourcePattern == pp.pattern->GetId())
+          copies.push_back({slot.id, slot.name, hp->GetId(), hp->GetName()});
+    }
+    if (!copies.empty())
+      row.copies = std::move(copies);
+    for (const Mate& m : state.assembly->GetMates())
+      if (assembly::IsPatternMate(m))
+        for (const Connector* c : {&m.a, &m.b})
+          if (c->occurrenceId == pp.occurrence &&
+              c->innerPath == pp.innerPath &&
+              c->anchor.patternId == pp.pattern->GetId())
+            row.mate = m.id;
+    out.patterns.push_back(std::move(row));
+  }
   return out;
 }
 
@@ -3993,8 +4370,23 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
     // rpc-params: rotation_range_deg_expr, offset_range_mm_expr
     // rpc-params: dx_range_mm_expr, dy_range_mm_expr, cone_deg_expr
     // rpc-params: joint, all
-    if (p.contains("joint") && !p.at("joint").is_null())
+    // rpc-params: patterns, replace_fastener_mates
+    if (p.contains("joint") && !p.at("joint").is_null()) {
+      if (p.contains("patterns"))
+        throw std::runtime_error("add_mate takes `joint` or `patterns`, not "
+                                 "both: a pattern mate places a part by its "
+                                 "holes, a joint says what holds it");
       return remote::Answer(AddJointMateRpc(state, p));
+    }
+    if (p.contains("patterns"))
+      return remote::Answer(AddPatternMateRpc(state, p));
+    if (p.contains("replace_fastener_mates"))
+      throw std::runtime_error("add_mate `replace_fastener_mates` goes with "
+                               "`patterns`");
+    if (!p.contains("a") || !p.contains("b"))
+      throw std::runtime_error(
+          "add_mate needs `a` and `b` (a connector on each occurrence), or "
+          "`patterns` (pairs of hole patterns), or `joint` with its sides");
     if (p.contains("all"))
       throw std::runtime_error("add_mate `all` joins each touching face pair "
                                "of a JOINT: it goes with `joint`");
@@ -4040,6 +4432,11 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
               "whose face you mean — list_occurrences on that tab), mate it "
               "by origin, or open that assembly and mate the part there");
       }
+      if (c.contains("pattern"))
+        throw std::runtime_error(
+            "a connector on a hole pattern is made with add_mate {patterns: "
+            "[{a: {occurrence, pattern}, b: {occurrence, pattern}}]}, which "
+            "checks that the two layouts line up");
       if (c.contains("frame")) {
         // v86: a named Frame of the occurrence's part — the mate as
         // designed. A name is resolved HERE against that part's history so
@@ -4454,6 +4851,14 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
     ui::SolveActiveAssembly(state); // freed occurrences keep their last pose
     return remote::Answer(ProjectEdit{});
   }
+  if (m == "list_patterns") {
+    if (!state.assembly)
+      throw std::runtime_error(
+          "the active document is not an assembly -- switch tabs with "
+          "set_active_part (see list_parts)");
+    // rpc-params: occurrences
+    return remote::Answer(PatternListOf(state, p));
+  }
   if (m == "list_mates") {
     if (!state.assembly)
       throw std::runtime_error(
@@ -4465,6 +4870,7 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
       // "redundant" is not knowable here: a mate is either carrying an
       // error from the last solve, or it is satisfied.
       MateRow& mj = out.mates.emplace_back(MateRowOf(mate));
+      PatternFieldsOf(state, mate, mj);
       if (!mate.error.empty())
         mj.error = mate.error;
       if (mate.residualMm > 0.0) // a loop this mate closes did not close
