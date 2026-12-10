@@ -144,6 +144,7 @@ views (the rear wing's 4 s), the BOM 5 s.
 | `fs_wheel.py` | the steering wheel's layout: its D plate, grips, buttons, rotary, paddles and connector, and its swept reach against the round rim the frame was drawn for |
 | `fs_wing_brace.py` | the rear wing's crossed stays, and the lateral load case both wings are checked under (the aero stage's studies) |
 | `closeups.py` | close-up renders of each subsystem (`scratch/fs_ev/<prefix>_<view>.png`), to look at against photographs |
+| `prestudy_skeleton.py` | how far the app carries a skeleton today: one front wishbone rebuilt on hardpoint variables in a copy of `corner_on_suspension.lob`, a pickup moved over RPC and in the Variables panel, and the floor and ceiling of a variable edit on a copy of `car.lob`; writes `scratch/fs_ev/prestudy-skeleton.md` ([skeleton modelling](../../docs/plans/skeleton-modelling.md)) |
 | `mount_views.py` | a close-up of every suspension tab on the frame, from the joints themselves (`scratch/fs_ev/<prefix>_<corner>_<joint>.png`) |
 | `fs_folders.py` | the bottom tab bar's folders: every stage files its tabs by subsystem before it saves ([Folders](#folders)) |
 | `fs_systems_calc.py` | the numbers that chose them: the motors' and inverters' losses on the lap model's endurance lap, the cooling circuit through endurance, the pump against the loop, the LV budget, the cables' masses; no app |
