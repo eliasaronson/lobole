@@ -1,10 +1,23 @@
 # One launch mode: what is left
 
-`--headless` starts its renderer when first asked, `--offscreen` is
-refused, and the container image and the headless AppImage carry Mesa's
-Vulkan drivers (docs/rendering/README.md#starting-the-renderer-when-first-asked,
-docs/packaging/README.md#the-container-image). What is left is the
-checking that needs a machine CI does not have.
+`--headless` starts its renderer when first asked and `--offscreen` is
+refused (docs/rendering/README.md#starting-the-renderer-when-first-asked).
+What is left is the packaging half and the checking that needs a machine
+CI does not have.
+
+## The packaging commit
+
+The container image and the `nix bundle` headless AppImage built from
+`.#lobole-rendering`, which carries Mesa's Vulkan drivers (lavapipe, radv,
+anv), the image's entry wrapper for the NVIDIA container toolkit, the
+`release.yml` and `packaging/appimage/smoke.sh` edits and
+`tools/release-smoke.py --screenshot --expect-software` are written, on
+branch `wtlaunch-pkg` (one commit on top of the launch-mode work), and have
+never run. Before it lands: `nix build .#dockerHeadless` and the bundle on a
+quiet machine (an uncached build of the whole app: at three jobs beside
+other work the OOM killer took it), the image's size against today's, and
+`tools/ci-local.sh --appimage` with the smoke change. Its docs (a "The
+container image" section in docs/packaging/README.md) come with it.
 
 ## The image on a GPU
 
