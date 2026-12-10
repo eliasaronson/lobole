@@ -533,4 +533,4 @@ on a Frame, the refusals, the round trip), the GUI cases
 `pattern/tool_makes_a_pattern_and_its_holes` and `defaults/hole_pattern`,
 `tests/test_drawing.cpp` (hole callouts), goldens `v36-thread-rib` and
 `v71-hole-fit`, `v140-modeled-thread`, `v149-hole-point` and
-`vNEXT-hole-pattern`.
+`v270-hole-pattern`.

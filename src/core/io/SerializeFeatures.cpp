@@ -2954,7 +2954,7 @@ static constexpr FeatureTypeInfo kFeatureTypes[] = {
      "drill_point_deg_expr?:string, thread_depth?:number, "
      "thread_depth_expr?:string, fit?:object, "
      "printed?:'round'|'teardrop'|'teardrop_flat'"},
-    {"HolePattern", kVersionNEXT,
+    {"HolePattern", 270,
      "a joint's hole layout, reference geometry that cuts nothing "
      "(docs/modeling/holes-and-threads.md#hole-patterns): anchor {face: "
      "{feature_id, element}} (a FLAT face; its joint frame is a joint "
@@ -4941,7 +4941,7 @@ std::unique_ptr<Feature> FeatureFromJson(const json& j) {
     };
     refuseOther("cb_", HoleKind::Counterbore, "counterbore");
     refuseOther("cs_", HoleKind::Countersink, "countersink");
-    // The centres: a sketch's, or a HolePattern's (vNEXT). One of the two.
+    // The centres: a sketch's, or a HolePattern's (v270). One of the two.
     if (j.contains("sketch_id") && j.contains("pattern"))
       throw std::runtime_error("a Hole stands on a sketch_id or a pattern, "
                                "not both");
@@ -5000,7 +5000,7 @@ std::unique_ptr<Feature> FeatureFromJson(const json& j) {
       ho->printed = *printed;
     }
     out = std::move(ho);
-  } else if (type == "HolePattern") { // vNEXT
+  } else if (type == "HolePattern") { // v270
     auto hp = std::make_unique<HolePatternFeature>(name);
     const json& anchor = j.at("anchor");
     if (!anchor.is_object())

@@ -426,7 +426,7 @@ with itself.
   holes are under the neighbour's as ghosted. A face 1 mm off is refused
   with the gap. After moving the neighbour in the assembly, the part's
   holes have not moved.
-- **Format.** The two remaining vNEXT goldens round-trip (`test_golden.cpp`,
+- **Format.** The two remaining v270 goldens round-trip (`test_golden.cpp`,
   `format_version_gate`); the copy's golden regenerates with no source
   part. `rpc_units_gate.py`, `refused_calls_smoke.py` and the link audit
   (`LOBOLE_LINK_AUDIT=1`) pass.

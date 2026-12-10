@@ -1242,9 +1242,9 @@
       "source": "tests/golden/v241-insertion-axis.json"
     },
     {
-      "design": "golden/vNEXT-hole-pattern",
+      "design": "golden/v270-hole-pattern",
       "kind": "golden",
-      "source": "tests/golden/vNEXT-hole-pattern.json"
+      "source": "tests/golden/v270-hole-pattern.json"
     },
     {
       "design": "golden/v194-edge-names-by-geometry",
