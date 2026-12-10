@@ -54,6 +54,7 @@ add_executable(designer_tests
     test_spherical.cpp
     test_retaining_rings.cpp
     test_snap_hook.cpp
+    test_hole_pattern.cpp
     test_fits.cpp
     test_tolerances.cpp
     test_press_fits.cpp

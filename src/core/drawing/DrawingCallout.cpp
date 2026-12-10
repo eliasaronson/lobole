@@ -132,7 +132,7 @@ std::string FormatHoleCallout(const HoleFeature& hole,
   // A CLEARANCE hole keeps its diameter, because that IS what gets drilled,
   // and states the intent after it.
   const auto len = [&](double mm) { return core::FormatLength(mm, units); };
-  const bool named = !hole.fitThread.empty() && !hole.fitKind.empty();
+  const bool named = !hole.FitThread().empty() && !hole.fitKind.empty();
   const bool tapped = named && hole.fitKind == "tapped";
   std::string out;
   if (tapped && thread != nullptr && !thread->designation.empty()) {
@@ -150,7 +150,7 @@ std::string FormatHoleCallout(const HoleFeature& hole,
     return out;
   }
   if (tapped) {
-    out = hole.fitThread;
+    out = hole.FitThread();
     // Printed only when the document stated one: "M6" alone means the coarse
     // pitch everywhere in engineering, and spelling it out invites the reader
     // to wonder what was meant by the one that says nothing.
@@ -178,7 +178,7 @@ std::string FormatHoleCallout(const HoleFeature& hole,
     std::string kind = hole.fitKind;
     for (char& c : kind)
       c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
-    out += ", " + hole.fitThread + " " + kind + " CLEARANCE";
+    out += ", " + hole.FitThread() + " " + kind + " CLEARANCE";
   }
   return out;
 }

@@ -409,6 +409,7 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
+| vNEXT | A feature type `HolePattern` {anchor {face {feature_id, element}} or {frame: id}, origin_mm [u, v] (+`origin_mm_expr`), rotation_deg (+`_expr`), one of sketch_id or points_mm [[u, v], ...] (+`points_mm_expr`), thread?}: a joint's hole layout, reference geometry ([hole patterns](../modeling/holes-and-threads.md#hole-patterns)); and a `Hole`'s `pattern` (a HolePattern's id) in place of `sketch_id`, whose `fit` may then be `{kind}` alone, taking the pattern's thread. An older build refuses the unknown type and the unknown key; an anchor with both or neither, a pattern with both a sketch_id and points_mm or neither, and a Hole with both or neither of sketch_id and pattern are refused naming what is accepted. Golden `vNEXT-hole-pattern` |
 
 ## Paths in a project
 

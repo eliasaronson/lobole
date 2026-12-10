@@ -155,7 +155,7 @@ holds a spec to ([typed feature specs](../scripting/rpc.md#typed-feature-specs))
 | `Split` | a body by a face, a datum or an offset base plane |
 | `Refine` | merges coplanar faces and boolean seams |
 | `Rib` | see [Rib](#rib) |
-| `Hole`, `Thread` | see [holes-and-threads.md](holes-and-threads.md) |
+| `Hole`, `HolePattern`, `Thread` | see [holes-and-threads.md](holes-and-threads.md) |
 | `Worm`, `WormWheel` | see [worm-gears.md](worm-gears.md) |
 | `CamProfile` | see [cam-profiles.md](cam-profiles.md) |
 | `Curve3D`, `Sweep`, `Loft`, `Pipe` | see [3D curves, sweep, loft and pipe](#3d-curves-sweep-loft-and-pipe) |

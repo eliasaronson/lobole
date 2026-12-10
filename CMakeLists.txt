@@ -608,6 +608,7 @@ set(core_sources
     src/core/features/PipeFeature.cpp
     src/core/features/CopeFeature.cpp
     src/core/features/HoleFeature.cpp
+    src/core/features/HolePatternFeature.cpp
     src/core/features/DraftFeature.cpp
     src/core/features/DatumAxisFeature.cpp
     src/core/features/CurveFeature.cpp

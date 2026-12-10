@@ -259,6 +259,18 @@ typed `contract`: every field, its type and its enum values.
   its roof pointed at 45 degrees up the part's print direction, or flat
   at the process's bridge)}} — far cleaner than a construction circle + cut-extrude per
   bolt hole; put the point sketch on the face you drill from.
+  In place of "sketch_id", "pattern": <a HolePattern's id> drills each of
+  its holes along its joint frame's -Z; with a pattern thread, "fit":
+  {{"kind": ...}} takes it (a different fit.thread is refused).
+- HolePattern (a joint's hole layout, reference geometry that cuts
+  nothing): {{"type": "HolePattern", "name": str, "anchor": {{"face":
+  {{"feature_id", "element"}}}} (a FLAT face; Z out of the part) or
+  {{"frame": <Frame/DatumPlane/DatumAxis id or name>}}, "origin_mm"?: [u, v],
+  "rotation_deg"?: num (each +_expr), then ONE of "sketch_id" (a sketch on
+  the anchor) or "points_mm": [[u, v], ...] in the joint frame
+  (+"points_mm_expr"), "thread"?: "M5"}}. get_state's row gives `holes`
+  [{{id, position, axis}}] and `joint_frame`; drill it with a Hole whose
+  "pattern" is its id (docs/modeling/holes-and-threads.md#hole-patterns).
 - Sweep (sweep a closed profile sketch along an open path):
   {{"type": "Sweep", "name": str, "profile_id": <sketch feature id>,
   "path_id": <sketch OR Curve3D feature id>, "guide_id"?: <sketch/Curve3D —

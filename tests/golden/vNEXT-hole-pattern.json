@@ -1,0 +1,376 @@
+{
+  "features": [
+    {
+      "constraints": [
+        {
+          "a": [
+            107674794,
+            1
+          ],
+          "b": [
+            1034676685,
+            0
+          ],
+          "kind": "coincident",
+          "value": 0.0
+        },
+        {
+          "a": [
+            1034676685,
+            1
+          ],
+          "b": [
+            3917612184,
+            0
+          ],
+          "kind": "coincident",
+          "value": 0.0
+        },
+        {
+          "a": [
+            3917612184,
+            1
+          ],
+          "b": [
+            186153273,
+            0
+          ],
+          "kind": "coincident",
+          "value": 0.0
+        },
+        {
+          "a": [
+            186153273,
+            1
+          ],
+          "b": [
+            107674794,
+            0
+          ],
+          "kind": "coincident",
+          "value": 0.0
+        },
+        {
+          "a": [
+            107674794,
+            0
+          ],
+          "b": [
+            0,
+            0
+          ],
+          "kind": "horizontal",
+          "value": 0.0
+        },
+        {
+          "a": [
+            3917612184,
+            0
+          ],
+          "b": [
+            0,
+            0
+          ],
+          "kind": "horizontal",
+          "value": 0.0
+        },
+        {
+          "a": [
+            1034676685,
+            0
+          ],
+          "b": [
+            0,
+            0
+          ],
+          "kind": "vertical",
+          "value": 0.0
+        },
+        {
+          "a": [
+            186153273,
+            0
+          ],
+          "b": [
+            0,
+            0
+          ],
+          "kind": "vertical",
+          "value": 0.0
+        },
+        {
+          "a": [
+            107674794,
+            0
+          ],
+          "b": [
+            3917612184,
+            0
+          ],
+          "c": [
+            2383786132,
+            0
+          ],
+          "kind": "symmetric",
+          "value": 0.0
+        },
+        {
+          "a": [
+            4294967040,
+            0
+          ],
+          "b": [
+            2383786132,
+            0
+          ],
+          "kind": "distance_x",
+          "value": 0.0
+        },
+        {
+          "a": [
+            4294967040,
+            0
+          ],
+          "b": [
+            2383786132,
+            0
+          ],
+          "kind": "distance_y",
+          "value": 0.0
+        },
+        {
+          "a": [
+            107674794,
+            0
+          ],
+          "b": [
+            107674794,
+            1
+          ],
+          "kind": "distance_x",
+          "value": 60.0
+        },
+        {
+          "a": [
+            1034676685,
+            0
+          ],
+          "b": [
+            1034676685,
+            1
+          ],
+          "kind": "distance_y",
+          "value": 40.0
+        }
+      ],
+      "entities": [
+        {
+          "a": [
+            -30.0,
+            -20.0
+          ],
+          "b": [
+            30.0,
+            -20.0
+          ],
+          "id": 107674794,
+          "type": "line"
+        },
+        {
+          "a": [
+            30.0,
+            -20.0
+          ],
+          "b": [
+            30.0,
+            20.0
+          ],
+          "id": 1034676685,
+          "type": "line"
+        },
+        {
+          "a": [
+            30.0,
+            20.0
+          ],
+          "b": [
+            -30.0,
+            20.0
+          ],
+          "id": 3917612184,
+          "type": "line"
+        },
+        {
+          "a": [
+            -30.0,
+            20.0
+          ],
+          "b": [
+            -30.0,
+            -20.0
+          ],
+          "id": 186153273,
+          "type": "line"
+        },
+        {
+          "id": 2383786132,
+          "p": [
+            0.0,
+            0.0
+          ],
+          "type": "point"
+        }
+      ],
+      "id": 1,
+      "name": "Plate sketch",
+      "plane": {
+        "normal": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "origin": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "uAxis": [
+          1.0,
+          0.0,
+          0.0
+        ]
+      },
+      "type": "Sketch"
+    },
+    {
+      "distance": 6.0,
+      "id": 2,
+      "mode": "new_body",
+      "name": "Plate",
+      "reversed": false,
+      "sketch_id": 1,
+      "type": "Extrude"
+    },
+    {
+      "anchor": {
+        "face": {
+          "element": "2/cap1",
+          "feature_id": 2
+        }
+      },
+      "id": 3,
+      "name": "Tab joint",
+      "origin_mm": [
+        5.0,
+        -2.0
+      ],
+      "points_mm": [
+        [
+          -12.0,
+          0.0
+        ],
+        [
+          8.0,
+          0.0
+        ],
+        [
+          0.0,
+          10.0
+        ]
+      ],
+      "points_mm_expr": [
+        [
+          "",
+          ""
+        ],
+        [
+          "pitch / 2",
+          ""
+        ],
+        [
+          "",
+          ""
+        ]
+      ],
+      "rotation_deg": 15.0,
+      "thread": "M5",
+      "type": "HolePattern"
+    },
+    {
+      "cb_depth": 2.0,
+      "cb_diameter": 8.0,
+      "depth": 1.0,
+      "diameter": 5.5,
+      "fit": {
+        "kind": "normal"
+      },
+      "hole_kind": "counterbore",
+      "id": 4,
+      "name": "Clearance",
+      "pattern": 3,
+      "through": true,
+      "type": "Hole"
+    },
+    {
+      "id": 5,
+      "kind": "explicit",
+      "name": "Side",
+      "origin": [
+        0.0,
+        -20.0,
+        3.0
+      ],
+      "type": "Frame",
+      "x_axis": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "z_axis": [
+        0.0,
+        -1.0,
+        0.0
+      ]
+    },
+    {
+      "anchor": {
+        "frame": 5
+      },
+      "id": 6,
+      "name": "Dowels",
+      "origin_mm": [
+        0.0,
+        0.0
+      ],
+      "points_mm": [
+        [
+          -15.0,
+          0.0
+        ],
+        [
+          15.0,
+          0.0
+        ]
+      ],
+      "rotation_deg": 0.0,
+      "type": "HolePattern"
+    },
+    {
+      "depth": 8.0,
+      "diameter": 3.0,
+      "hole_kind": "simple",
+      "id": 7,
+      "name": "Dowel holes",
+      "pattern": 6,
+      "type": "Hole"
+    }
+  ],
+  "format": "designer-document",
+  "parameters": [
+    {
+      "expression": "16",
+      "name": "pitch"
+    }
+  ],
+  "version": 270
+}

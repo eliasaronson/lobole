@@ -649,8 +649,8 @@ FastenerFit FitFastenerToHole(AppState& state, const RimPick& rim,
   const HoleFeature* drilled =
       drawing::FindHoleForRef(*chosen->inst->part, rim.element.name, radius);
   bool tapped = false;
-  if (drilled != nullptr && !drilled->fitThread.empty()) {
-    fit.size = drilled->fitThread;
+  if (drilled != nullptr && !drilled->FitThread().empty()) {
+    fit.size = drilled->FitThread();
     fit.clearance = drilled->fitKind;
     tapped = drilled->fitKind == "tapped";
   } else if (!request.size.empty()) {
@@ -1043,7 +1043,7 @@ FastenerFit FitFastenerToHole(AppState& state, const RimPick& rim,
         for (const auto& feature : inst.part->GetFeatures()) {
           const auto* h = dynamic_cast<const HoleFeature*>(feature.get());
           if (h == nullptr ||
-              (h->fitThread != fit.size && h->fitThread != threadName))
+              (h->FitThread() != fit.size && h->FitThread() != threadName))
             continue;
           biteIn = h;
           if (h->fitKind == "tapped")
@@ -1053,10 +1053,11 @@ FastenerFit FitFastenerToHole(AppState& state, const RimPick& rim,
           break;
       }
     }
-    if (biteIn != nullptr && !biteIn->fitThread.empty() &&
+    if (biteIn != nullptr && !biteIn->FitThread().empty() &&
         biteIn->fitKind != "tapped")
       return fail("the blind hole in " + blocking->part + " is a " +
-                  biteIn->fitKind + " CLEARANCE hole for " + biteIn->fitThread +
+                  biteIn->fitKind + " CLEARANCE hole for " +
+                  biteIn->FitThread() +
                   ", not a tapped one — a machine screw has nothing to bite "
                   "in it. Tap it, or put a nut on the far side.");
     const double engagement = *parts::NominalDiameter(fit.size); // ~1x d

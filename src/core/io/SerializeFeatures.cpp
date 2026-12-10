@@ -31,6 +31,7 @@
 #include "core/features/FrameFeature.h"
 #include "core/features/HemFeature.h"
 #include "core/features/HoleFeature.h"
+#include "core/features/HolePatternFeature.h"
 #include "core/features/JogFeature.h"
 #include "core/features/LoftFeature.h"
 #include "core/features/MoveFaceFeature.h"
@@ -2138,16 +2139,52 @@ json FeatureToJson(const Feature& feature) {
     WriteExprText(j, "worm_diameter", ww->wormDiameter.expr);
     WriteExpr(j, "pressure_angle_deg", ww->pressureDeg);
     j["hand"] = ww->rightHanded ? "right" : "left";
+  } else if (auto* hp = dynamic_cast<const HolePatternFeature*>(&feature)) {
+    if (hp->frameId != 0)
+      j["anchor"] = {{"frame", hp->frameId}};
+    else
+      j["anchor"] = {
+          {"face",
+           {{"feature_id", hp->face.featureId}, {"element", hp->face.name}}}};
+    j["origin_mm"] = {hp->origin[0], hp->origin[1]};
+    WriteVec2Exprs(j, "origin_mm", hp->originExpr);
+    WriteExpr(j, "rotation_deg", hp->rotationDeg);
+    if (hp->sketchId != 0) {
+      j["sketch_id"] = hp->sketchId;
+    } else {
+      json pts = json::array();
+      json texts = json::array();
+      bool bound = false;
+      for (size_t i = 0; i < hp->points.size(); i++) {
+        pts.push_back({hp->points[i].x, hp->points[i].y});
+        const Vec2Exprs t =
+            i < hp->pointExprs.size() ? hp->pointExprs[i] : Vec2Exprs{};
+        bound = bound || AnyBound(t);
+        texts.push_back({t[0], t[1]});
+      }
+      j["points_mm"] = std::move(pts);
+      if (bound)
+        j["points_mm_expr"] = std::move(texts);
+    }
+    if (!hp->thread.empty())
+      j["thread"] = hp->thread;
   } else if (auto* ho = dynamic_cast<const HoleFeature*>(&feature)) {
-    j["sketch_id"] = ho->sketchId;
+    if (ho->patternId != 0)
+      j["pattern"] = ho->patternId;
+    else
+      j["sketch_id"] = ho->sketchId;
     j["hole_kind"] = HoleKindToString(ho->kind);
     // The diameter is written either way — it is what the kernel cut, and a
     // reader that knows nothing about fits still gets a correct hole. When a
     // fit is recorded it is ALSO the thing that derives it on the next
     // regeneration, so the two cannot drift.
     WriteExpr(j, "diameter", ho->diameter);
-    if (!ho->fitThread.empty()) {
-      nlohmann::json fit = {{"thread", ho->fitThread}, {"kind", ho->fitKind}};
+    // On a pattern, `fit: {kind}` takes the pattern's thread.
+    if (!ho->fitThread.empty() ||
+        (ho->patternId != 0 && !ho->fitKind.empty())) {
+      nlohmann::json fit = {{"kind", ho->fitKind}};
+      if (!ho->fitThread.empty())
+        fit["thread"] = ho->fitThread;
       if (ho->fitPitch > 0.0)
         fit["pitch"] = ho->fitPitch.value; // omitted = the coarse pitch
       WriteExprText(fit, "pitch", ho->fitPitch.expr);
@@ -2885,12 +2922,16 @@ static constexpr FeatureTypeInfo kFeatureTypes[] = {
     {"Hole", 21,
      "hole_kind: simple|counterbore|countersink, sketch_id (centres: its "
      "points and its circles' centres, so a projected hole edge places a hole; "
-     "drills along -plane normal), diameter (+_expr), depth (+_expr), "
+     "drills along -plane normal) or pattern (a HolePattern's id: drills "
+     "each of its holes along its joint frame's -Z, its faces named by the "
+     "pattern's hole ids; one of the two), diameter (+_expr), depth (+_expr), "
      "through?, cb_diameter?, cb_depth?, cs_diameter?, cs_depth?; "
      "fit?: {thread: \"M6\", kind: close|normal|loose|tapped, pitch?} — what "
      "the hole is FOR, which DERIVES the diameter (6.6 for an M6 normal "
      "clearance, 5.0 tapped) and is what a drawing callout and a fastener "
-     "check read. A TAPPED fit also threads the bore it cuts, so a screw in "
+     "check read; on a pattern with a thread, fit: {kind} takes the "
+     "pattern's thread and a different fit.thread is refused. A TAPPED fit "
+     "also threads the bore it cuts, so a screw in "
      "it engages instead of reading as interference "
      "(docs/modeling/holes-and-threads.md#hole); drill_point_deg? (a blind "
      "floor's point, included angle 30-180; absent = 118 with a fit, a "
@@ -2903,7 +2944,7 @@ static constexpr FeatureTypeInfo kFeatureTypes[] = {
      "refused on an unprinted part, on a hole within 45 degrees of the "
      "print direction, and with a countersink; "
      "docs/modeling/holes-and-threads.md#printed-holes)",
-     "sketch_id:int>=0, "
+     "sketch_id?:int>=0, pattern?:int>=0, "
      "hole_kind?:'simple'|'counterbore'|'countersink', "
      "diameter?:number, diameter_expr?:string, depth?:number, "
      "depth_expr?:string, through?:bool, cb_diameter?:number, "
@@ -2913,6 +2954,25 @@ static constexpr FeatureTypeInfo kFeatureTypes[] = {
      "drill_point_deg_expr?:string, thread_depth?:number, "
      "thread_depth_expr?:string, fit?:object, "
      "printed?:'round'|'teardrop'|'teardrop_flat'"},
+    {"HolePattern", kVersionNEXT,
+     "a joint's hole layout, reference geometry that cuts nothing "
+     "(docs/modeling/holes-and-threads.md#hole-patterns): anchor {face: "
+     "{feature_id, element}} (a FLAT face; its joint frame is a joint "
+     "mate's on that face: the part origin projected onto it, X the face's "
+     "in-plane axis, Z out of the part) or {frame: id or name} (a Frame, "
+     "DatumPlane or DatumAxis, its own axes); origin_mm? [u, v] and "
+     "rotation_deg? (each +_expr) move and turn the pattern on the anchor; "
+     "the holes, one of: sketch_id (a sketch ON the anchor: its points and "
+     "its circles' and arcs' centres, ids the entities') or points_mm [[u, "
+     "v], ...] in the joint frame (+points_mm_expr [[su, sv], ...]; ids "
+     "0, 1, ...); thread? (\"M5\": the fastener the joint is for, refused "
+     "when the clearance table lacks it). Two centres on one point, or none, "
+     "are refused. A Hole with `pattern` drills it; get_state's row gives "
+     "`holes` [{id, position, axis}] in part coordinates (axis = the joint "
+     "frame's Z) and `joint_frame`. A Pattern or Mirror of it is refused",
+     "anchor:object, origin_mm?:number[], origin_mm_expr?:string[], "
+     "rotation_deg?:number, rotation_deg_expr?:string, sketch_id?:int>=0, "
+     "points_mm?:any[], points_mm_expr?:any[], thread?:string"},
     {"DeleteFace", 192,
      "body_id (the body's created_by), faces [{feature_id, element}] on it: "
      "removed, and the gap healed by extending the faces around it (a hole "
@@ -3226,8 +3286,13 @@ std::unique_ptr<Feature> FeatureFromJson(const json& j) {
              {"face", "module", "module_expr", "teeth", "teeth_expr", "starts",
               "starts_expr", "worm_diameter", "worm_diameter_expr",
               "pressure_angle_deg", "pressure_angle_deg_expr", "hand"}},
+            {"HolePattern",
+             {"anchor", "origin_mm", "origin_mm_expr", "rotation_deg",
+              "rotation_deg_expr", "sketch_id", "points_mm", "points_mm_expr",
+              "thread"}},
             {"Hole",
              {"sketch_id",
+              "pattern",
               "hole_kind",
               "diameter",
               "diameter_expr",
@@ -4876,9 +4941,17 @@ std::unique_ptr<Feature> FeatureFromJson(const json& j) {
     };
     refuseOther("cb_", HoleKind::Counterbore, "counterbore");
     refuseOther("cs_", HoleKind::Countersink, "countersink");
-    auto ho = std::make_unique<HoleFeature>(name, IdField(j, "sketch_id", true),
-                                            kind, j.value("diameter", 1.0),
-                                            j.value("depth", 1.0));
+    // The centres: a sketch's, or a HolePattern's (vNEXT). One of the two.
+    if (j.contains("sketch_id") && j.contains("pattern"))
+      throw std::runtime_error("a Hole stands on a sketch_id or a pattern, "
+                               "not both");
+    if (!j.contains("sketch_id") && !j.contains("pattern"))
+      throw std::runtime_error("a Hole names its centres: sketch_id (a "
+                               "sketch) or pattern (a HolePattern)");
+    auto ho = std::make_unique<HoleFeature>(
+        name, IdField(j, "sketch_id", false), kind, j.value("diameter", 1.0),
+        j.value("depth", 1.0));
+    ho->patternId = IdField(j, "pattern", false);
     ho->diameter.expr = ReadExprText(j, "diameter");
     ho->depth.expr = ReadExprText(j, "depth");
     ho->through = j.value("through", false);
@@ -4890,9 +4963,13 @@ std::unique_ptr<Feature> FeatureFromJson(const json& j) {
       const auto& fit = j.at("fit");
       readctx::RefuseUnknownKeys(fit, {"thread", "kind", "pitch", "pitch_expr"},
                                  "fit");
-      // A fit is written with its thread; one without is not written back.
-      if (fit.value("thread", std::string{}).empty())
+      // A fit is written with its thread; one without is not written back
+      // -- except on a pattern, whose thread it then takes.
+      if (fit.value("thread", std::string{}).empty() && ho->patternId == 0)
         throw std::runtime_error("a hole's fit names its thread");
+      if (ho->patternId != 0 && !fit.contains("kind"))
+        throw std::runtime_error("a hole's fit on a pattern names its kind: "
+                                 "close, normal, loose or tapped");
       ho->fitThread = fit.value("thread", std::string{});
       ho->fitKind = fit.value("kind", std::string("normal"));
       ho->fitPitch = fit.value("pitch", 0.0);
@@ -4923,6 +5000,88 @@ std::unique_ptr<Feature> FeatureFromJson(const json& j) {
       ho->printed = *printed;
     }
     out = std::move(ho);
+  } else if (type == "HolePattern") { // vNEXT
+    auto hp = std::make_unique<HolePatternFeature>(name);
+    const json& anchor = j.at("anchor");
+    if (!anchor.is_object())
+      throw std::runtime_error("HolePattern anchor is {face: {feature_id, "
+                               "element}} or {frame: id}");
+    readctx::RefuseUnknownKeys(anchor, {"face", "frame"}, "HolePattern anchor");
+    if (anchor.contains("face") == anchor.contains("frame"))
+      throw std::runtime_error("HolePattern anchor is ONE of {face: "
+                               "{feature_id, element}} or {frame: id}");
+    if (anchor.contains("face")) {
+      const json& fj = anchor.at("face");
+      readctx::RefuseUnknownKeys(fj, {"feature_id", "element"},
+                                 "HolePattern anchor face");
+      hp->face = {IdField(fj, "feature_id", true),
+                  fj.at("element").get<std::string>()};
+    } else {
+      if (anchor.at("frame").is_string())
+        throw std::runtime_error(
+            "HolePattern anchor frame '" +
+            anchor.at("frame").get<std::string>() +
+            "' is a name; a document stores the frame's id");
+      hp->frameId = IdField(anchor, "frame", true);
+      if (hp->frameId == 0)
+        throw std::runtime_error("HolePattern anchor frame 0 is no frame");
+    }
+    if (j.contains("origin_mm")) {
+      const json& o = j.at("origin_mm");
+      if (!o.is_array() || o.size() != 2 || !o[0].is_number() ||
+          !o[1].is_number())
+        throw std::runtime_error("HolePattern origin_mm is [u, v] in mm");
+      hp->origin[0] = o[0].get<double>();
+      hp->origin[1] = o[1].get<double>();
+    }
+    hp->originExpr = ReadVec2Exprs(j, "origin_mm");
+    ReadExpr(j, "rotation_deg", hp->rotationDeg);
+    if (j.contains("sketch_id") && j.contains("points_mm"))
+      throw std::runtime_error("HolePattern's holes are a sketch_id or "
+                               "points_mm, not both");
+    if (!j.contains("sketch_id") && !j.contains("points_mm"))
+      throw std::runtime_error("HolePattern names its holes: sketch_id (a "
+                               "sketch on the anchor) or points_mm [[u, v], "
+                               "...]");
+    hp->sketchId = IdField(j, "sketch_id", false);
+    if (j.contains("sketch_id") && hp->sketchId == 0)
+      throw std::runtime_error("HolePattern sketch_id 0 is no sketch");
+    if (j.contains("points_mm")) {
+      const json& pts = j.at("points_mm");
+      if (!pts.is_array())
+        throw std::runtime_error("HolePattern points_mm is [[u, v], ...] in "
+                                 "mm");
+      for (const json& p : pts) {
+        if (!p.is_array() || p.size() != 2 || !p[0].is_number() ||
+            !p[1].is_number())
+          throw std::runtime_error("HolePattern points_mm entry " + p.dump() +
+                                   " is not [u, v] in mm");
+        hp->points.push_back({p[0].get<double>(), p[1].get<double>()});
+      }
+      hp->pointExprs.assign(hp->points.size(), Vec2Exprs{});
+      if (j.contains("points_mm_expr")) {
+        const json& t = j.at("points_mm_expr");
+        if (!t.is_array() || t.size() != hp->points.size())
+          throw std::runtime_error(
+              "HolePattern points_mm_expr is one [su, sv] "
+              "per point of points_mm, \"\" for a literal");
+        for (size_t i = 0; i < t.size(); i++) {
+          if (!t[i].is_array() || t[i].size() != 2)
+            throw std::runtime_error("HolePattern points_mm_expr entry " +
+                                     t[i].dump() + " is not [su, sv]");
+          for (int k = 0; k < 2; k++)
+            hp->pointExprs[i][k] = ExprTextFromJson(t[i][k], "points_mm_expr");
+        }
+      }
+    }
+    if (j.contains("thread")) {
+      if (!j.at("thread").is_string() ||
+          j.at("thread").get<std::string>().empty())
+        throw std::runtime_error("HolePattern thread is a size the clearance "
+                                 "table carries (\"M5\"), or left out");
+      hp->thread = j.at("thread").get<std::string>();
+    }
+    out = std::move(hp);
   } else if (type == "DeleteFace") { // v192
     auto del = std::make_unique<DeleteFaceFeature>(
         name, IdField(j, "body_id", true), std::vector<ElementRef>{});

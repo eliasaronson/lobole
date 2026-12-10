@@ -405,6 +405,8 @@ const std::vector<std::pair<std::string, std::string>> kNotBindable = {
      "a record of where a traced entity came from: ids and point indices"},
     // Ids and references.
     {"*/sketch_id", "an id"},
+    {"Hole/pattern", "an id: the HolePattern it stands on"},
+    {"HolePattern/anchor/**", "the face or frame it stands on: ids"},
     {"*/source_id", "an id"},
     {"*/member_id", "an id"},
     {"*/from/**", "an id and a name"},

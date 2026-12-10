@@ -30,7 +30,7 @@ stored, so a part edit moves the connector with the geometry.
 | … spherical | origin the centre, Z world +Z |
 | `snap_edge` (with a face) | origin moved to that edge's characteristic point — a circular edge's centre, else its midpoint; the face still gives Z. An edge that no longer resolves errors the connector rather than leaving the origin at the face's centroid, a different point |
 | `snap_edge` + `snap_edge2` | origin at the vertex the two edges share (a corner). A corner has no persistent name of its own, but two named edges do; when they share none or more than one vertex, the origin falls back to `snap_edge`'s own point rather than guess. |
-| a **joint** mate's face | Z and X as above, the origin on the face's SURFACE rather than at its centroid: the part origin projected onto a plane, or onto a cylinder's axis (a cone's apex and a sphere's centre already are), and a face with no frame of its own (a torus, a B-spline) the part's origin; the face followed through later modifications as a seat's is ([holding mates](#holding-mates)) |
+| a **joint** mate's face | Z and X as above, the origin on the face's SURFACE rather than at its centroid: the part origin projected onto a plane, or onto a cylinder's axis (a cone's apex and a sphere's centre already are), and a face with no frame of its own (a torus, a B-spline) the part's origin; the face followed through later modifications as a seat's is ([holding mates](#holding-mates)). One function, `datumframe::JointFaceFrame`, which a [hole pattern](../modeling/holes-and-threads.md#hole-patterns)'s face anchor shares, so a part placed by its holes and held by a joint never disagree |
 
 Faces and edges are toponaming `ElementRef`s
 ([../modeling/README.md](../modeling/README.md)). A face that no

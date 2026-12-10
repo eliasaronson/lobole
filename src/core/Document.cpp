@@ -1679,7 +1679,9 @@ static bool PrintDrivesGeometry(const Feature& f) {
   // A printed hole is refused without a process, and its flat is the
   // process's bridge.
   return hole != nullptr &&
-         ((!hole->fitThread.empty() && hole->fitKind != "tapped") ||
+         (((!hole->fitThread.empty() ||
+            (hole->patternId != 0 && !hole->fitKind.empty())) &&
+           hole->fitKind != "tapped") ||
           hole->printed != HolePrinted::Round);
 }
 

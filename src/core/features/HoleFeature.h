@@ -56,7 +56,8 @@ public:
   void RecordHoles(std::vector<Body>& bodies) const;
 
   void VisitFeatureRefs(const RefVisitor& visit) const override {
-    visit(sketchId); // the hole-centre sketch
+    visit(sketchId);  // the hole-centre sketch
+    visit(patternId); // or the HolePattern it stands on
   }
 
   // What a Pattern of this hole repeats: the drilled tool, cut at each
@@ -71,7 +72,7 @@ public:
     visit({depth, ExprQuantity::Length, "depth"});
     visit({threadDepth, ExprQuantity::Length, "thread_depth"});
     visit({pointAngleDeg, ExprQuantity::Angle, "drill_point_deg"});
-    if (!fitThread.empty())
+    if (!fitThread.empty() || (patternId != 0 && !fitKind.empty()))
       visit({fitPitch, ExprQuantity::Length, "fit/pitch"});
     if (kind == HoleKind::Counterbore) {
       visit({cbDiameter, ExprQuantity::Length, "cb_diameter"});
@@ -82,13 +83,25 @@ public:
     }
   }
 
+  // The thread the hole is drilled for: `fitThread`, else -- a Hole on a
+  // HolePattern with a thread, given `fit: {kind}` -- the pattern's, as its
+  // last Execute read it. Empty for a plain diameter.
+  [[nodiscard]] const std::string& FitThread() const {
+    return fitThread.empty() ? m_patternThread : fitThread;
+  }
+
   // The drill point at a blind floor and how deep a tapped fit is threaded,
   // as cut: the stated value, or the one derived when it is 0
   // (docs/modeling/holes-and-threads.md#hole). Valid after Execute.
   [[nodiscard]] double PointAngleUsed() const;
   [[nodiscard]] double ThreadDepthUsed() const;
 
+  // Where the holes are: the centres of a sketch, or the holes of a
+  // HolePattern (docs/modeling/holes-and-threads.md#a-hole-on-a-pattern),
+  // drilled along its joint frame's -Z and named by its hole ids. One of the
+  // two.
   uint64_t sketchId = 0;
+  uint64_t patternId = 0;
   HoleKind kind = HoleKind::Simple;
   ExprValue diameter{1.0};
 
@@ -104,6 +117,7 @@ public:
   // depends on it (M6 coarse taps to 5.0, M6 fine to 5.25). 0 means the
   // coarse pitch, read out of the vendored standard rather than assumed.
   std::string fitThread; // "M6"; empty = a plain diameter, as before
+                         // (or, on a pattern with a thread, the pattern's)
   std::string fitKind;   // close | normal | loose | tapped
   ExprValue fitPitch{0.0}; // mm; 0 = coarse, and only read when tapped
   ExprValue depth{1.0};  // bore depth; `through` overrides it
@@ -138,6 +152,9 @@ public:
   ExprValue csDepth{0.5};
 
 private:
+  // The pattern's thread a `fit: {kind}` took at the last Execute.
+  std::string m_patternThread;
+
   void NameByRole(const CADShape& tool, const std::vector<glm::dvec3>& centers,
                   const std::vector<uint32_t>& entities, const glm::dvec3& axis,
                   double boreDepth, ElementMap& out) const;

@@ -53,51 +53,11 @@ own frame as on its drawing, and no part reads assembly geometry
 
 ### The pattern (`HolePattern`, a part feature)
 
-Reference geometry, like a Frame: it cuts nothing.
-
-- `anchor`: `{face: {feature_id, element}}` (a planar face; any other is
-  refused naming what the face is) or `{frame: id}` (a Frame, DatumPlane or
-  DatumAxis through `datumframe::Find`, refused with the part's anchors
-  listed). `origin_mm: [u, v]` and `rotation_deg` move and turn the pattern
-  on the anchor; both take expressions.
-- **The joint frame** is what everything else reads. Its origin is the
-  pattern's origin and its Z points out of this part toward the mating
-  part.
-  - A face anchor uses the frame a joint mate's connector stands on
-    (docs/assemblies/solver.md#connector-frames): the part origin projected
-    onto the plane, X from `CADShape::FacePlane`, the face followed through
-    later modifications by `assembly::FollowedFace`. Drilling the pattern's
-    own holes through the face therefore does not move it.
-  - A Frame anchor uses the Frame's own axes.
-- **The layout**, exactly one of:
-  - `sketch_id`: a sketch on the anchor; its points and the centres of its
-    circles and arcs, as a Hole reads them.
-  - `points_mm: [[u, v], ...]`: in the joint frame, each coordinate an
-    expression.
-  Each hole has a stable id (the sketch entity's id, or its index in
-  `points_mm`), which is how the two sides of a joint name the same hole.
-  Two centres closer than 1e-6 mm, or none, is refused.
-- `thread` (optional, "M5"): the fastener the joint is for, refused when the
-  vendored tables do not carry it. A pattern without one (dowels) leaves its
-  holes to state diameters.
-- **A `Hole` stands on a pattern.** `Hole` takes `pattern: <feature id>` in
-  place of `sketch_id`; both or neither is refused. It drills each centre
-  along the joint frame's -Z, into this part, through every body below as
-  today. So one pattern spans several coplanar bodies, such as the car's
-  tabs, which are one part with a body per tab.
-  - With a pattern that has a `thread`, `fit: {kind}` takes that thread; a
-    different `fit.thread` is refused naming the pattern's.
-  - Each part chooses its own hole on the shared layout: clearance class,
-    tapped, counterbore, printed.
-  - The hole's faces are named by the pattern's hole ids.
-  - The existing empty-space warning reports a centre that meets no
-    material.
-- `VisitFeatureRefs` names the anchor and the sketch; `VisitExprs` names
-  `origin_mm`, `rotation_deg` and the points. Order, deletion and variables
-  work as for any feature. A Pattern or Mirror feature of a `HolePattern` is
-  refused: the layout is the pattern's own points.
-- `get_state`'s feature row carries `holes: [{id, position, axis}]` in part
-  coordinates, and `thread`.
+Landed: [hole patterns](../modeling/holes-and-threads.md#hole-patterns) and
+[a Hole on a pattern](../modeling/holes-and-threads.md#a-hole-on-a-pattern).
+The joint frame of a face anchor is `datumframe::JointFaceFrame`, the
+function a joint mate's connector uses; the copy and the pattern mate below
+read `HolePatternFeature::JointFrame` and `Holes()`.
 
 ### The copy
 
@@ -304,15 +264,8 @@ Every refusal above is made before the first edit
 
 ### GUI
 
-- **Hole pattern** (`###tb_hole_pattern`, beside Hole, in the part tab).
-  - Pick a flat face or a Frame and click the centres, as the Hole tool
-    does; it makes the sketch.
-  - Choose the thread from the clearance table's sizes.
-  - Accept adds the pattern and a Hole on it, whose fit comes from the
-    thread.
-  - With no flat face and no Frame it refuses visibly (`defaults/hole_pattern`).
-  - The pattern is drawn as a centre mark and axis per hole, with its joint
-    frame's triad.
+- **Hole pattern** (`###tb_hole_pattern`) landed
+  ([in the GUI](../modeling/holes-and-threads.md#in-the-gui)).
 - **From another part** (the tool's second mode).
   - Lists the project's patterns by part; choose one.
   - Pick this part's face and click where the pattern's origin lands. A
@@ -349,7 +302,6 @@ Each stage that adds data raises `kVersionPending`
 
 | stage | what is written | golden |
 |---|---|---|
-| 1 | `HolePattern`, `Hole.pattern` | `tests/golden/vNEXT-hole-pattern` |
 | 2 | `source`, `facing`, `follow`, `snapshot` | `tests/golden/vNEXT-hole-pattern-copy` (loads and regenerates with the source absent) |
 | 3 | connector `pattern` | `tests/golden/assembly/vNEXT-pattern-mate` |
 
@@ -358,10 +310,9 @@ and a source, naming what is accepted.
 
 ## Stages
 
-Each lands on its own and leaves the app whole.
+Each lands on its own and leaves the app whole. Stage 1, the pattern and a
+Hole on it, has landed.
 
-1. **The pattern and a Hole on it.** The feature, its joint frame, `Hole
-   {pattern}`, the Hole pattern tool, `get_state` rows, vNEXT.
 2. **The copy.** `source` / `facing` / `follow` / snapshot, the link in
    `derived::` and `ui::RefreshLinks`, stale and `links_updated`,
    `update_derived` / `set_derived_follow`, `derive_pattern`, the From
@@ -393,18 +344,6 @@ Each lands on its own and leaves the app whole.
 
 ## Files
 
-- **Stage 1.**
-  - Core: src/core/features/HolePatternFeature.{h,cpp} (new),
-    HoleFeature.{h,cpp}, PatternFeature.cpp (the refusal),
-    src/core/DatumFrame.{h,cpp} and src/core/AssemblySolve.{h,cpp} (the
-    joint-face frame shared with the joint mate's connector),
-    src/core/io/SerializeFeatures.cpp, SerializationInternal.h.
-  - RPC and GUI: src/remote/RemoteModeling.cpp, src/ui/CreateActions.cpp,
-    FeatureEditor.cpp, Toolbar.cpp, SceneOverlays.cpp,
-    src/core/drawing/DrawingCallout.cpp (`FindHoleForRef` for a hole on a
-    pattern).
-  - Tests: tests/test_hole.cpp, tests/test_hole_pattern.cpp (new), the
-    `defaults/*` GUI suite, the golden.
 - **Stage 2.** src/core/features/DerivedFeature.{h,cpp} (`derived::` over
   both link kinds), HolePatternFeature.cpp, src/core/InputHash.h,
   src/ui/DerivedActions.{h,cpp}, src/remote/RemoteModeling.cpp
@@ -446,12 +385,6 @@ Every test drives the real pipeline (features regenerated, links taken at a
 gate, the assembly solved, the answer read back). None compares a formula
 with itself.
 
-- **A pattern and its holes** (`test_hole_pattern.cpp`).
-  - A Hole on a pattern cuts where `measure` finds the bores.
-  - `origin_mm` on a variable moves them.
-  - A pattern on a face its own holes pierce regenerates to the same holes.
-  - A non-planar face, both `sketch_id` and `points_mm`, and a `fit.thread`
-    against the pattern's are each refused.
 - **The copy lines up by construction.** Two plates, each modelled at its
   own origin and orientation. B copies A's pattern onto its face and both
   are drilled. After `add_mate {patterns}`, every bore axis of B is
@@ -493,13 +426,11 @@ with itself.
   holes are under the neighbour's as ghosted. A face 1 mm off is refused
   with the gap. After moving the neighbour in the assembly, the part's
   holes have not moved.
-- **Format.** The three vNEXT goldens round-trip (`test_golden.cpp`,
+- **Format.** The two remaining vNEXT goldens round-trip (`test_golden.cpp`,
   `format_version_gate`); the copy's golden regenerates with no source
   part. `rpc_units_gate.py`, `refused_calls_smoke.py` and the link audit
   (`LOBOLE_LINK_AUDIT=1`) pass.
-- **GUI suite.** `defaults/hole_pattern`,
-  `pattern/tool_makes_a_pattern_and_its_holes`,
-  `pattern/copy_from_a_neighbour_lands_under_it`,
+- **GUI suite.** `pattern/copy_from_a_neighbour_lands_under_it`,
   `assembly/fasten_by_pattern_places_the_part`,
   `parts/fill_the_pattern_places_every_screw`.
 - **The car.**
@@ -518,15 +449,6 @@ with itself.
 
 ## Risks
 
-- **Two frames that must agree.** The joint frame of a face anchor and a
-  joint mate's connector frame have to be one function. If they drift, a
-  panel placed by pattern and welded by a joint reads `held_apart`. Stage 1
-  factors the frame out of `ConnectorLocalFrame` rather than writing it
-  twice, and a test mates one face both ways.
-- **A face anchor that splits.** A later feature that splits the meeting
-  face leaves no one face to follow. The pattern errors naming the feature,
-  as a joint does; a Frame anchor is the way through and the message says
-  so.
 - **Curved panels.** The pattern needs a plane. On a curved skin it stands
   on a Frame, the holes are drilled along the Frame's Z, and the mate's
   face contact is the Frames' and is not checked against the skin.

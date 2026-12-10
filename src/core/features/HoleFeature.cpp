@@ -19,6 +19,7 @@
 #include "core/BodyMode.h"
 #include "core/ElementHistory.h"
 #include "core/ElementOrigin.h"
+#include "core/features/HolePatternFeature.h"
 #include "core/features/SketchFeature.h"
 
 #include <BRepAdaptor_Surface.hxx>
@@ -208,17 +209,17 @@ const char* HolePrintedNames() { return "round, teardrop, teardrop_flat"; }
 double HoleFeature::PointAngleUsed() const {
   if (pointAngleDeg > 0.0)
     return pointAngleDeg;
-  return fitThread.empty() ? 180.0 : kJobberPointDeg;
+  return FitThread().empty() ? 180.0 : kJobberPointDeg;
 }
 
 double HoleFeature::ThreadDepthUsed() const {
-  if (fitKind != "tapped" || fitThread.empty())
+  if (fitKind != "tapped" || FitThread().empty())
     return 0.0;
   if (threadDepth > 0.0)
     return threadDepth;
   if (through)
     return 0.0; // the whole bore
-  const double pitch = FitPitch(fitThread, fitPitch);
+  const double pitch = FitPitch(FitThread(), fitPitch);
   // Too shallow for a tap's lead: threaded to the floor, and Execute says so.
   return depth - kTapLeadPitches * pitch >= pitch
              ? depth - kTapLeadPitches * pitch
@@ -230,25 +231,71 @@ bool HoleFeature::Execute(RegenContext& ctx) {
   m_unpointed.clear();
   m_roofUp = glm::dvec3(0.0);
   m_toolMap = {};
-  const auto* sk = dynamic_cast<const SketchFeature*>(ctx.FindById(sketchId));
-  if (!sk) {
-    SetError(
-        "hole needs a sketch of points or circles (missing or suppressed)");
+  m_patternThread.clear();
+  // The centres: a sketch's, or a HolePattern's holes
+  // (docs/modeling/holes-and-threads.md#a-hole-on-a-pattern).
+  if (sketchId != 0 && patternId != 0) {
+    SetError("a hole stands on a sketch (sketch_id) or a hole pattern "
+             "(pattern), not both");
     return false;
   }
-  // A sketch that failed this regeneration still holds its last plane and
-  // profile; building from those puts the feature where the reference used
-  // to be (a rib on a plane 9e15 mm out spun a boolean for minutes).
-  if (!sk->GetError().empty()) {
-    SetError("hole sketch '" + sk->GetName() + "' failed: " + sk->GetError());
-    return false;
+  const SketchFeature* sk = nullptr;
+  const HolePatternFeature* pat = nullptr;
+  if (patternId != 0) {
+    pat = dynamic_cast<const HolePatternFeature*>(ctx.FindById(patternId));
+    if (pat == nullptr) {
+      SetError("the hole's pattern (feature " + std::to_string(patternId) +
+               ") is not a HolePattern before it, or is suppressed");
+      return false;
+    }
+    if (!pat->GetError().empty()) {
+      SetError("hole pattern '" + pat->GetName() +
+               "' failed: " + pat->GetError());
+      return false;
+    }
+    // The pattern says what the joint is for; the hole says how it is
+    // drilled for it.
+    if (!pat->thread.empty() && !fitThread.empty() &&
+        fitThread != pat->thread) {
+      SetError("fit.thread \"" + fitThread +
+               "\" is not the thread of hole "
+               "pattern '" +
+               pat->GetName() + "', which is " + pat->thread +
+               ": give fit {kind} and the hole takes the pattern's");
+      return false;
+    }
+    if (fitThread.empty() && !fitKind.empty()) {
+      if (pat->thread.empty()) {
+        SetError("fit {kind: " + fitKind +
+                 "} takes its thread from the "
+                 "pattern, and hole pattern '" +
+                 pat->GetName() +
+                 "' has none: give fit.thread, or the pattern a thread");
+        return false;
+      }
+      m_patternThread = pat->thread;
+    }
+  } else {
+    sk = dynamic_cast<const SketchFeature*>(ctx.FindById(sketchId));
+    if (!sk) {
+      SetError(
+          "hole needs a sketch of points or circles (missing or suppressed)");
+      return false;
+    }
+    // A sketch that failed this regeneration still holds its last plane and
+    // profile; building from those puts the feature where the reference used
+    // to be (a rib on a plane 9e15 mm out spun a boolean for minutes).
+    if (!sk->GetError().empty()) {
+      SetError("hole sketch '" + sk->GetName() + "' failed: " + sk->GetError());
+      return false;
+    }
   }
   // A recorded fit DERIVES the diameter
   // (docs/modeling/holes-and-threads.md#hole). Done here rather than at the
   // call site so it survives everything that rebuilds a feature — undo, a
   // reload, a configuration override, an expression on the thread — instead of
   // being a number somebody typed once from a table and never re-derived.
-  if (!fitThread.empty()) {
+  if (!FitThread().empty()) {
     const std::optional<parts::Fit> fit = parts::FitFromName(fitKind);
     if (!fit) {
       SetError("\"" + fitKind +
@@ -258,7 +305,7 @@ bool HoleFeature::Execute(RegenContext& ctx) {
     }
     std::string why;
     const std::optional<double> bore =
-        parts::HoleDiameter(fitThread, *fit, fitPitch, &why);
+        parts::HoleDiameter(FitThread(), *fit, fitPitch, &why);
     if (!bore) {
       SetError(why);
       return false;
@@ -298,7 +345,7 @@ bool HoleFeature::Execute(RegenContext& ctx) {
              std::to_string(pointAngleDeg));
     return false;
   }
-  const bool tapped = fitKind == "tapped" && !fitThread.empty();
+  const bool tapped = fitKind == "tapped" && !FitThread().empty();
   if (threadDepth != 0.0 && !tapped) {
     SetError("thread_depth is how deep a TAPPED hole is threaded, and this "
              "hole has no tapped fit -- give it fit {thread, kind: tapped}, "
@@ -321,29 +368,39 @@ bool HoleFeature::Execute(RegenContext& ctx) {
   // source split in two (the camera PCB's) projects as two half-arcs, and a
   // cylinder projected along its axis as two circles.
   std::vector<glm::dvec3> centers;
-  std::vector<uint32_t> entities; // the sketch entity each centre came from
-  const auto add = [&](const glm::dvec2& uv, uint32_t entity) {
-    const glm::dvec3 w = sk->plane.PlaneToWorld(uv);
-    for (const glm::dvec3& c : centers)
-      if (glm::length(c - w) < 1e-4)
-        return;
-    centers.push_back(w);
-    entities.push_back(entity);
-  };
-  for (const auto& e : sk->entities) {
-    if (const auto* p = std::get_if<sketch::Point>(&e))
-      add(p->p, p->id);
-    else if (const auto* c = std::get_if<sketch::Circle>(&e))
-      add(c->center, c->id);
-    else if (const auto* a = std::get_if<sketch::Arc>(&e))
-      add(a->center, a->id);
+  // The sketch entity each centre came from, or the pattern's hole id.
+  std::vector<uint32_t> entities;
+  glm::dvec3 axis(0.0); // drill into the material
+  if (pat != nullptr) {
+    for (const PatternHole& h : pat->Holes()) {
+      centers.push_back(h.position);
+      entities.push_back(h.id);
+    }
+    axis = pat->DrillAxis();
+  } else {
+    const auto add = [&](const glm::dvec2& uv, uint32_t entity) {
+      const glm::dvec3 w = sk->plane.PlaneToWorld(uv);
+      for (const glm::dvec3& c : centers)
+        if (glm::length(c - w) < 1e-4)
+          return;
+      centers.push_back(w);
+      entities.push_back(entity);
+    };
+    for (const auto& e : sk->entities) {
+      if (const auto* p = std::get_if<sketch::Point>(&e))
+        add(p->p, p->id);
+      else if (const auto* c = std::get_if<sketch::Circle>(&e))
+        add(c->center, c->id);
+      else if (const auto* a = std::get_if<sketch::Arc>(&e))
+        add(a->center, a->id);
+    }
+    axis = -sk->plane.GetNormal();
   }
   if (centers.empty()) {
     SetError("hole sketch has no points or circles to place holes at");
     return false;
   }
 
-  const glm::dvec3 axis = -sk->plane.GetNormal(); // drill into the material
   const double r = diameter / 2.0;
 
   // A printed hole's roof
@@ -554,8 +611,11 @@ bool HoleFeature::Execute(RegenContext& ctx) {
                  std::to_string(centers.size()) +
                  " hole centres drill empty space and remove nothing: " +
                  Join(empty, 4) +
-                 ". A sketch's coordinates are measured FROM its plane "
-                 "origin (world = origin + u*U + v*V).");
+                 (pat != nullptr
+                      ? ". A pattern's points are in its joint frame, "
+                        "measured from its origin on the anchor"
+                      : ". A sketch's coordinates are measured FROM its "
+                        "plane origin (world = origin + u*U + v*V)."));
   }
 
   ElementMap toolMap;
@@ -583,7 +643,7 @@ bool HoleFeature::Execute(RegenContext& ctx) {
 // What CAM reads of every bore this feature cut (HoleMark): by its own name
 // prefix and role, the way RecordTapping finds them.
 void HoleFeature::RecordHoles(std::vector<Body>& bodies) const {
-  const bool tapped = fitKind == "tapped" && !fitThread.empty();
+  const bool tapped = fitKind == "tapped" && !FitThread().empty();
   for (Body& body : bodies) {
     if (body.reference || !body.shape.IsValid())
       continue;
@@ -603,7 +663,7 @@ void HoleFeature::RecordHoles(std::vector<Body>& bodies) const {
                                  o.entity) != m_unpointed.end()
                 ? 180.0
                 : PointAngleUsed();
-        h.thread = tapped ? fitThread : std::string{};
+        h.thread = tapped ? FitThread() : std::string{};
         body.holes.push_back(std::move(h));
       }
     }
@@ -629,12 +689,13 @@ void HoleFeature::RecordHoles(std::vector<Body>& bodies) const {
 void HoleFeature::RecordTapping(std::vector<Body>& bodies) const {
   // What the tap cuts, for whatever reads the bodies (the CAM thread mill):
   // the table's thread at the fit's pitch, right-handed, no class stated.
-  const std::optional<threads::Standard> table = threads::Lookup(fitThread);
+  const std::optional<threads::Standard> table = threads::Lookup(FitThread());
   const double pitch = fitPitch > 0.0 ? fitPitch : (table ? table->pitch : 0.0);
-  std::string designation = table ? table->designation : fitThread;
+  std::string designation = table ? table->designation : FitThread();
   if (table && fitPitch > 0.0 && std::abs(fitPitch - table->pitch) > 1e-9) {
     char buf[64];
-    std::snprintf(buf, sizeof buf, "%sx%g", fitThread.c_str(), fitPitch.value);
+    std::snprintf(buf, sizeof buf, "%sx%g", FitThread().c_str(),
+                  fitPitch.value);
     designation = buf;
   }
   // As deep as it is threaded, from the mouth: a blind hole's tap leaves its
@@ -647,8 +708,8 @@ void HoleFeature::RecordTapping(std::vector<Body>& bodies) const {
       const topo::ElementOrigin o = topo::DecodeElementName(name);
       if (o.ok && o.derived.empty() && o.madeBy == GetId() &&
           o.role == topo::ElementRole::Bore) {
-        body.threadRegions.push_back(
-            {ElementRef{body.createdBy, name}, fitThread, length, 0.0, false});
+        body.threadRegions.push_back({ElementRef{body.createdBy, name},
+                                      FitThread(), length, 0.0, false});
         if (pitch > 0.0)
           body.threads.push_back({ElementRef{body.createdBy, name}, GetId(),
                                   designation, table ? table->majorDia : 0.0,

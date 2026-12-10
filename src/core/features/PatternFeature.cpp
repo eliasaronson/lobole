@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 #include "core/features/PatternFeature.h"
+
 #include "core/Document.h"
+#include "core/features/HolePatternFeature.h"
 
 #include "core/ModelSpace.h"
 
@@ -191,14 +193,32 @@ bool PatternFeature::PatternInRange(int n) {
   return true;
 }
 
+// A Pattern or Mirror of a HolePattern is refused
+// (docs/modeling/holes-and-threads.md#hole-patterns): its layout is the
+// pattern's own points, which the two sides of a joint name by id, and a
+// repeated or mirrored copy would be holes no id names.
+static std::string HolePatternRefusal(PatternKind kind, const Feature& src) {
+  if (dynamic_cast<const HolePatternFeature*>(&src) == nullptr)
+    return {};
+  return std::string("cannot ") +
+         (kind == PatternKind::Mirror ? "mirror" : "pattern") +
+         " hole pattern '" + src.GetName() + "' (" +
+         std::to_string(src.GetId()) +
+         "): its layout is its own points -- add the holes to it "
+         "(points_mm or its sketch), or pattern the Hole drilled on it";
+}
+
 std::string PatternFeature::WhyRefusedOn(const std::vector<Body>& input,
                                          const Document& doc) const {
   if (sourceId == 0)
     return {};
+  const Feature* src = doc.FindFeatureById(sourceId);
+  if (src != nullptr)
+    if (std::string why = HolePatternRefusal(kind, *src); !why.empty())
+      return why;
   for (const Body& b : input)
     if (b.createdBy == sourceId)
       return {};
-  const Feature* src = doc.FindFeatureById(sourceId);
   if (src != nullptr && src->ToolShape() != nullptr &&
       src->ToolShape()->IsValid())
     return {};
@@ -241,6 +261,12 @@ bool PatternFeature::Execute(RegenContext& ctx) {
   // holes used to refuse "source body not found", pushing every repeated
   // hole into one multi-loop sketch; so did a ring of teeth added to a
   // pinion face, which went in as one extrude per tooth.
+  // A hole pattern's layout is its own points: never repeated or mirrored.
+  if (const Feature* seed = ctx.FindById(sourceId))
+    if (std::string why = HolePatternRefusal(kind, *seed); !why.empty()) {
+      SetError(why);
+      return false;
+    }
   const Feature* src = instances.empty() ? ctx.FindById(sourceId) : nullptr;
   const CADShape* tool = src != nullptr ? src->ToolShape() : nullptr;
   // Nothing to repeat is the first thing wrong with a pattern, whatever its

@@ -158,6 +158,25 @@ struct StateRecognition {
 };
 LOBOLE_RESULT(StateRecognition, representation, min_sides, bodies)
 
+// A HolePattern's hole in get_state (docs/modeling/holes-and-threads.md
+// #hole-patterns): its stable id, where it is in the part, and the joint
+// frame's Z, out of the part (a Hole on it drills along -axis).
+struct StateHole {
+  uint64_t id;
+  std::array<double, 3> position;
+  std::array<double, 3> axis;
+};
+LOBOLE_RESULT(StateHole, id, position, axis)
+
+// A HolePattern's joint frame in the part: origin and axes.
+struct StateJointFrame {
+  std::array<double, 3> origin;
+  std::array<double, 3> x;
+  std::array<double, 3> y;
+  std::array<double, 3> z;
+};
+LOBOLE_RESULT(StateJointFrame, origin, x, y, z)
+
 // A feature row: the keys every feature's serializer writes, then what
 // get_state adds. The rest -- each feature type's own parameters
 // (DocumentIO::FeatureToJson, one shape per type), a worm's, wheel's, cam
@@ -184,13 +203,15 @@ struct StateFeature {
   std::optional<remote::Nullable<bool>> template_changed;
   std::optional<std::vector<StateExpandedRow>> expanded;
   std::optional<StateRecognition> recognition;
+  std::optional<std::vector<StateHole>> holes;
+  std::optional<StateJointFrame> joint_frame;
   remote::FreeObject more;
 };
 LOBOLE_RESULT_OPEN(StateFeature, type, name, id, material, mass_override,
                    appearance, face_appearance, suppressed, index, error,
                    after_earlier_failure, build, warning,
                    face_appearance_unresolved, stale, stale_reason, follow,
-                   template_changed, expanded, recognition)
+                   template_changed, expanded, recognition, holes, joint_frame)
 
 // What a guarded write names as expect_revision (remote::PartRevision).
 struct StateRevision {

@@ -11,6 +11,7 @@
 #include "cad/FaceSelector.h"
 #include "core/Angles.h"
 #include "core/Command.h"
+#include "core/DatumFrame.h"
 #include "core/Document.h"
 #include "core/ElementHistory.h"
 #include "core/ElementOrigin.h"
@@ -27,6 +28,8 @@
 #include "core/features/DeleteFaceFeature.h"
 #include "core/features/DerivedFeature.h"
 #include "core/features/FilletFeature.h"
+#include "core/features/HoleFeature.h"
+#include "core/features/HolePatternFeature.h"
 #include "core/features/MoveFaceFeature.h"
 #include "core/features/OffsetFaceFeature.h"
 #include "core/features/ReplaceFaceFeature.h"
@@ -244,9 +247,40 @@ bool IsDirectEdit(const Feature& f) {
 // is refused with the size that does, in a `diagnostic` of code does_not_fit
 // (docs/scripting/rpc.md#structured-errors), where it used to be committed
 // as a feature that could only fail.
+//
+// A HolePattern and a Hole on one are tried the same way: a pattern on a
+// face that is not flat, a sketch off its anchor, two holes on one centre,
+// a thread the table lacks, a hole's fit.thread against its pattern's --
+// each refused with its own words, the document unchanged
+// (docs/modeling/holes-and-threads.md#hole-patterns).
 bool TriedOnACopy(const Feature& f) {
+  if (const auto* ho = dynamic_cast<const HoleFeature*>(&f))
+    return ho->patternId != 0;
   return IsDirectEdit(f) || dynamic_cast<const FilletFeature*>(&f) != nullptr ||
-         dynamic_cast<const ShellFeature*>(&f) != nullptr;
+         dynamic_cast<const ShellFeature*>(&f) != nullptr ||
+         dynamic_cast<const HolePatternFeature*>(&f) != nullptr;
+}
+
+// A HolePattern's `anchor: {frame}` may name the frame; the feature stores
+// its id. A name or id that is no Frame, DatumPlane or DatumAxis of the part
+// is refused listing the ones it has (datumframe::Find).
+void ResolveHolePatternFrame(const Document& doc, json& fj) {
+  if (!fj.is_object() || fj.value("type", std::string{}) != "HolePattern" ||
+      !fj.contains("anchor") || !fj.at("anchor").is_object() ||
+      !fj.at("anchor").contains("frame"))
+    return;
+  json& frame = fj["anchor"]["frame"];
+  if (!frame.is_string() && !frame.is_number_integer())
+    return; // the reader refuses it in its own words
+  std::string anchors;
+  const Feature* fr = datumframe::Find(doc, frame, anchors);
+  if (fr == nullptr)
+    throw std::runtime_error(
+        "HolePattern refused: anchor frame " + frame.dump() +
+        " is not a Frame, DatumPlane or DatumAxis of this part; it has: " +
+        (anchors.empty() ? std::string("none") : anchors) +
+        ". The document is unchanged");
+  frame = fr->GetId();
 }
 
 // True when the edit was tried and built; false when it was not tried.
@@ -2419,6 +2453,7 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
       fj["configuration"] = id;
     }
     ImportRepresentationDefault(state, fj);
+    ResolveHolePatternFrame(*doc, fj);
     const std::vector<FollowedName> followed = FollowModifiedNames(*doc, fj);
     auto feature = FeatureFromJsonNamed(fj);
     RejectUnknownFeatureFields(fj, *feature);
@@ -2683,6 +2718,7 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
         if (!spec.contains(key) && held.contains(key))
           spec[key] = held.at(key);
     }
+    ResolveHolePatternFrame(*doc, spec);
     std::optional<FitReduced> reduced;
     // Build a throwaway from the request first: validates the JSON AND lets
     // the round-trip unknown-field check run before anything is committed.

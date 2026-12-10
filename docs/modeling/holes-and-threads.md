@@ -101,6 +101,83 @@ editor's **Drilled for** combo lists the clearance table's own sizes (so it
 cannot offer a size the lookup would refuse) and a **Fit** combo; under a fit
 the diameter row is read-only, since the next regeneration would overwrite it.
 
+## Hole patterns
+
+`HolePatternFeature` (`src/core/features/HolePatternFeature.{h,cpp}`), JSON
+type `HolePattern`: a joint's hole layout, drawn once in the part that owns
+the joint. Reference geometry, like a Frame — it cuts nothing; a
+[Hole on it](#a-hole-on-a-pattern) does. It is the first piece of joint
+patterns ([plan](../plans/joint-patterns.md)): the copy into a mating part
+and the mate that places a part by its holes follow it.
+
+- **Anchor.** `anchor: {face: {feature_id, element}}`, a flat face, or
+  `{frame: id}`, a Frame, DatumPlane or DatumAxis (`datumframe::Find`; over
+  the RPC the frame may be named, and a name or id that is none of those is
+  refused listing the part's). A face that is not flat is refused naming
+  what it is ("is cylindrical"); one a later feature split is refused
+  saying to anchor on a Frame; a mesh body's face is refused.
+- **The joint frame** is what everything reads. On a face it is the frame a
+  joint mate's connector stands on (`datumframe::JointFaceFrame`, the one
+  function `assembly::ConnectorLocalFrame` uses for a joint): the part
+  origin projected onto the plane, X the face's in-plane axis
+  (`CADShape::FacePlane`), Z its outward normal, out of the part — so
+  drilling the pattern's own holes through the face, which moves its
+  centroid, does not move the frame. The face is followed through later
+  modifications (`assembly::FollowedFace`). On a Frame it is the Frame's own
+  axes. `origin_mm: [u, v]` moves it on the anchor and `rotation_deg` turns
+  it about Z; each takes an expression.
+- **The holes**, exactly one of:
+  - `sketch_id`: a sketch **on** the anchor (its plane parallel to the
+    anchor and in it; refused with the angle or the gap otherwise). Its
+    points and the centres of its circles and arcs, as a Hole reads them,
+    each hole's id the entity's. They are read in the anchor's frame and
+    move with `origin_mm` and `rotation_deg`, as points do.
+  - `points_mm: [[u, v], ...]` in the joint frame, each coordinate with its
+    `points_mm_expr` text; the ids are the indices.
+  Ids are how the two sides of a joint will name the same hole. Two centres
+  closer than 1e-6 mm, or none, are refused.
+- `thread` (optional, `"M5"`): the fastener the joint is for, refused when
+  the clearance table lacks it. Without one (dowels) each Hole states its
+  diameter.
+- A Pattern or Mirror of a HolePattern is refused (`PatternFeature`): its
+  layout is its own points. Pattern the Hole drilled on it instead.
+- It is a datum (`IsDatum`), executed on a baked open too.
+- `get_state`'s row carries `holes: [{id, position, axis}]` in part
+  coordinates (`axis` the joint frame's Z) and `joint_frame: {origin, x, y,
+  z}`; `thread` is in the feature's own keys.
+- Over `add_feature` and `modify_feature` a pattern, and a Hole on one, is
+  built on a copy first: one that fails is refused with its own error, the
+  document unchanged.
+
+### A hole on a pattern
+
+`Hole {pattern: <id>}` in place of `sketch_id` (both, or neither, is
+refused) drills each hole of the pattern along the joint frame's −Z, into
+the part, through every body below as any Hole does — so one pattern spans
+several coplanar bodies. Its faces are named by the pattern's hole ids
+(`<hole>/p<id>/bore`). On a pattern with a thread, `fit: {kind}` takes the
+pattern's thread (`HoleFeature::FitThread`, what the callout, the fastener
+derivation and the print allowance read), and a different `fit.thread` is
+refused naming the pattern's; each part still chooses its own hole —
+clearance class, tapped, counterbore, printed. The empty-space warning
+reports a centre that meets no material.
+
+### In the GUI
+
+**Hole pattern** (`###tb_hole_pattern`, beside Hole) is the Hole tool's flow
+on an anchor: pick a flat face in the viewport, or a Frame or datum plane in
+the tree (a base plane is refused — no joint shares one), click the centres
+on it (the tool makes the sketch), and Enter. The pattern goes in as the
+preview's companion and a through Hole on it is the preview; the window
+offers the thread from the clearance table's sizes — derived at first as the
+size whose normal clearance is nearest the Hole tool's own first diameter —
+and the hole's fit. Accept adds both as one undo step. On a part with no
+flat face and no Frame the tool refuses where its pick would be and changes
+nothing (`defaults/hole_pattern`). A pattern is drawn as a centre mark and a
+short axis per hole, with its joint frame's triad. The editor shows the
+anchor, the origin and turn, the thread, the points and the Holes standing
+on it.
+
 ### Printed holes
 
 A hole across the print direction prints its roof as a ceiling that sags.
@@ -448,5 +525,12 @@ row that has it, a pitch read from the row when absent),
 `tests/test_cam_thread.cpp` (the pitch-diameter bands against the tables,
 and a tapped hole's thread on its body),
 `tests/test_derived.cpp` (a hole on a projected derived hole edge),
+`tests/test_hole_pattern.cpp` (a Hole on a pattern cuts where its bores are
+measured, a pattern's origin on a variable moves them, a pattern on the face
+its own holes pierce regenerates to the same holes in the frame a joint mate
+on that face stands on, a sketch layout read in the anchor's frame, a pattern
+on a Frame, the refusals, the round trip), the GUI cases
+`pattern/tool_makes_a_pattern_and_its_holes` and `defaults/hole_pattern`,
 `tests/test_drawing.cpp` (hole callouts), goldens `v36-thread-rib` and
-`v71-hole-fit`, `v140-modeled-thread` and `v149-hole-point`.
+`v71-hole-fit`, `v140-modeled-thread`, `v149-hole-point` and
+`vNEXT-hole-pattern`.

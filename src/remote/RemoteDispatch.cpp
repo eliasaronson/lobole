@@ -34,6 +34,7 @@
 #include "core/features/DatumAxisFeature.h"
 #include "core/features/DatumPlaneFeature.h"
 #include "core/features/DerivedFeature.h"
+#include "core/features/HolePatternFeature.h"
 #include "core/features/SketchFeature.h"
 #include "core/features/SnapHookFeature.h"
 #include "core/features/WormFeature.h"
@@ -1565,6 +1566,22 @@ StateFeature StateFeatureOf(ui::AppState& state, Document& doc, size_t i) {
     changed = ui::TemplateChanged(state, *tf);
     f.template_changed = changed;
     ReadBack(tf->ExpandedRows(), f.expanded.emplace());
+  }
+  // A hole pattern's holes and joint frame, in the part
+  // (docs/modeling/holes-and-threads.md#hole-patterns): what a copy, a mate
+  // and a script read of it.
+  if (auto* hp = dynamic_cast<const HolePatternFeature*>(&feature);
+      hp != nullptr && hp->GetError().empty()) {
+    const glm::dmat4& m = hp->JointFrame();
+    const auto v = [](const glm::dvec3& p) {
+      return std::array<double, 3>{p.x, p.y, p.z};
+    };
+    const glm::dvec3 z(m[2]);
+    auto& holes = f.holes.emplace();
+    for (const PatternHole& h : hp->Holes())
+      holes.push_back({h.id, v(h.position), v(z)});
+    f.joint_frame = StateJointFrame{v(glm::dvec3(m[3])), v(glm::dvec3(m[0])),
+                                    v(glm::dvec3(m[1])), v(z)};
   }
   // A worm, a wheel, a cam profile or a snap hook says what it built: a
   // report of its own shape per type, in the open part.
