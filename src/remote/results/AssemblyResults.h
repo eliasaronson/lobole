@@ -1,0 +1,913 @@
+// SPDX-FileCopyrightText: Elias Högbom Aronsson and Loböle contributors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+#pragma once
+
+#include "remote/RpcResult.h"
+#include "remote/results/CommonResults.h"
+#include "remote/results/RoutingResults.h"
+
+// What the assembly RPCs answer (src/remote/RemoteAssembly.cpp,
+// docs/assemblies/README.md). Result structs and their field lists only:
+// tools/rpc_results_scan.py reads this file.
+namespace remote {
+
+// A face or an axis of a part, by name.
+struct AsmElementRef {
+  uint64_t feature_id;
+  std::string element;
+};
+LOBOLE_RESULT(AsmElementRef, feature_id, element)
+
+// --- an occurrence (list_occurrences) -------------------------------------
+
+struct OccurrenceTransform {
+  std::array<double, 3> position;
+  std::array<double, 4> orientation;
+  std::optional<std::array<std::string, 3>> position_expr;
+  std::optional<bool> mirror;
+};
+LOBOLE_RESULT(OccurrenceTransform, position, orientation, position_expr, mirror)
+
+// The faces a rider is seated on (docs/parts/README.md#attached-and-mated).
+struct OccurrenceSeat {
+  AsmElementRef face;
+  AsmElementRef axis;
+  std::optional<std::vector<uint64_t>> inner_path;
+};
+LOBOLE_RESULT(OccurrenceSeat, face, axis, inner_path)
+
+// Where a flexible placement holds one of its sub-assembly's occurrences.
+struct OccurrenceInnerPose {
+  uint64_t occurrence;
+  std::array<double, 3> position;
+  std::array<double, 4> orientation;
+};
+LOBOLE_RESULT(OccurrenceInnerPose, occurrence, position, orientation)
+
+// A flexible placement's pose of one of its sub-assembly's mates: the
+// rotation in radians, its text in degrees.
+struct OccurrenceInnerMateDof {
+  uint64_t mate;
+  double rotation;
+  std::optional<std::string> rotation_expr;
+  double offset;
+  std::optional<std::string> offset_expr;
+  std::optional<double> dx;
+  std::optional<double> dy;
+  std::optional<std::array<double, 4>> ball_rotation;
+};
+LOBOLE_RESULT(OccurrenceInnerMateDof, mate, rotation, rotation_expr, offset,
+              offset_expr, dx, dy, ball_rotation)
+
+struct OccurrenceRow {
+  uint64_t configuration_id;
+  bool fixed;
+  uint64_t id;
+  std::string name;
+  uint64_t part_id;
+  remote::Nullable<std::string> part_version;
+  std::string ref_kind;
+  OccurrenceTransform transform;
+  std::string type;
+  bool visible;
+  std::optional<std::array<double, 3>> bbox_max;
+  std::optional<std::array<double, 3>> bbox_min;
+  std::optional<std::array<double, 3>> attach_offset;
+  std::optional<std::array<double, 4>> attach_rotation;
+  std::optional<OccurrenceSeat> attach_seat;
+  std::optional<uint64_t> attached_to;
+  std::optional<bool> flexible;
+  std::optional<bool> in_bom;
+  std::optional<std::vector<OccurrenceInnerMateDof>> inner_mate_dofs;
+  std::optional<std::vector<OccurrenceInnerPose>> inner_poses;
+  std::optional<int> leaf_count;
+  std::optional<std::vector<std::string>> leaves;
+  std::optional<std::string> material;
+  std::optional<std::string> attach_error;
+  std::optional<std::string> attach_warning;
+};
+LOBOLE_RESULT(OccurrenceRow, configuration_id, fixed, id, name, part_id,
+              part_version, ref_kind, transform, type, visible, bbox_max,
+              bbox_min, attach_offset, attach_rotation, attach_seat,
+              attached_to, flexible, in_bom, inner_mate_dofs, inner_poses,
+              leaf_count, leaves, material, attach_error, attach_warning)
+
+struct OccurrenceList {
+  std::vector<OccurrenceRow> occurrences;
+};
+LOBOLE_RESULT(OccurrenceList, occurrences)
+
+// --- a mate (list_mates) ---------------------------------------------------
+
+// What a named face or edge measured when it was picked (v201): a face's
+// area, an edge's length.
+struct AsmElementPrint {
+  std::string element;
+  std::string shape;
+  std::optional<double> area_mm2;
+  std::optional<double> length_mm;
+  std::array<double, 3> centroid_mm;
+};
+LOBOLE_RESULT(AsmElementPrint, element, shape, area_mm2, length_mm, centroid_mm)
+
+struct MateAnchorRef {
+  uint64_t feature_id;
+  std::string element;
+  std::optional<AsmElementPrint> fingerprint;
+};
+LOBOLE_RESULT(MateAnchorRef, feature_id, element, fingerprint)
+
+// One of a named Frame, the part's origin, or a face with its snaps.
+struct MateAnchor {
+  std::optional<uint64_t> frame;
+  std::optional<bool> origin;
+  std::optional<MateAnchorRef> face;
+  std::optional<MateAnchorRef> snap_edge;
+  std::optional<MateAnchorRef> snap_edge2;
+};
+LOBOLE_RESULT(MateAnchor, frame, origin, face, snap_edge, snap_edge2)
+
+struct MateConnector {
+  uint64_t occurrence;
+  std::optional<std::vector<uint64_t>> inner_path;
+  MateAnchor anchor;
+};
+LOBOLE_RESULT(MateConnector, occurrence, inner_path, anchor)
+
+// The active configuration's held values.
+struct MateHeld {
+  std::optional<double> rotation;
+  std::optional<double> rotation_deg;
+  std::optional<double> offset;
+};
+LOBOLE_RESULT(MateHeld, rotation, rotation_deg, offset)
+
+// docs/assemblies/README.md#mate-limits: [min, max] in degrees or mm, each
+// end's text beside it ("" for a number).
+struct MateLimits {
+  std::optional<std::array<double, 2>> rotation_range_deg;
+  std::optional<std::array<std::string, 2>> rotation_range_deg_expr;
+  std::optional<std::array<double, 2>> offset_range_mm;
+  std::optional<std::array<std::string, 2>> offset_range_mm_expr;
+  std::optional<std::array<double, 2>> dx_range_mm;
+  std::optional<std::array<std::string, 2>> dx_range_mm_expr;
+  std::optional<std::array<double, 2>> dy_range_mm;
+  std::optional<std::array<std::string, 2>> dy_range_mm_expr;
+  std::optional<double> cone_deg;
+  std::optional<std::string> cone_deg_expr;
+};
+LOBOLE_RESULT(MateLimits, rotation_range_deg, rotation_range_deg_expr,
+              offset_range_mm, offset_range_mm_expr, dx_range_mm,
+              dx_range_mm_expr, dy_range_mm, dy_range_mm_expr, cone_deg,
+              cone_deg_expr)
+
+struct MateWeld {
+  std::optional<std::string> form;
+  std::optional<double> a_mm;
+  std::optional<double> length_mm;
+  std::optional<bool> both_sides;
+};
+LOBOLE_RESULT(MateWeld, form, a_mm, length_mm, both_sides)
+
+// A joint mate's kind (docs/assemblies/README.md#joints-and-attachment).
+struct MateJointRow {
+  std::string kind;
+  std::optional<MateWeld> weld;
+};
+LOBOLE_RESULT(MateJointRow, kind, weld)
+
+// A mate as list_mates lists it; `type` is its kind.
+struct MateRow {
+  MateConnector a;
+  MateConnector b;
+  bool flipped;
+  uint64_t id;
+  std::string name;
+  double offset;
+  double rotation;
+  double rotation_deg;
+  std::string status;
+  std::string type;
+  std::optional<MateHeld> held;
+  std::optional<std::string> error;
+  std::optional<double> residual_mm;
+  std::optional<double> dx;
+  std::optional<double> dy;
+  std::optional<std::array<double, 4>> ball_rotation;
+  std::optional<bool> suppressed;
+  std::optional<MateLimits> limits;
+  std::optional<std::string> rotation_deg_expr;
+  std::optional<std::string> offset_expr;
+  std::optional<std::string> dx_expr;
+  std::optional<std::string> dy_expr;
+  std::optional<MateJointRow> joint;
+};
+LOBOLE_RESULT(MateRow, a, b, flipped, id, name, offset, rotation, rotation_deg,
+              status, type, held, error, residual_mm, dx, dy, ball_rotation,
+              suppressed, limits, rotation_deg_expr, offset_expr, dx_expr,
+              dy_expr, joint)
+
+struct MateList {
+  std::vector<MateRow> mates;
+};
+LOBOLE_RESULT(MateList, mates)
+
+// --- a relation (list_relations) -------------------------------------------
+
+// A member of a relation over several mates: sum(coefficient * dof) =
+// constant.
+struct RelationTermRow {
+  uint64_t mate;
+  std::string dof;
+  double coefficient;
+  std::optional<std::string> coefficient_expr;
+  std::optional<std::vector<uint64_t>> path;
+  std::optional<int> teeth;
+};
+LOBOLE_RESULT(RelationTermRow, mate, dof, coefficient, coefficient_expr, path,
+              teeth)
+
+// A cam's profile, a feature of a part.
+struct RelationProfile {
+  uint64_t part;
+  uint64_t feature;
+};
+LOBOLE_RESULT(RelationProfile, part, feature)
+
+// A freewheel's teeth riding a mate.
+struct RelationRide {
+  double amount;
+  uint64_t mate;
+  std::string dof;
+};
+LOBOLE_RESULT(RelationRide, amount, mate, dof)
+
+// A drop of a contact relation's table, in b's unit.
+struct ContactDrop {
+  double at_deg;
+  double to_deg;
+  std::optional<double> height_mm;
+  std::optional<double> height_deg;
+};
+LOBOLE_RESULT(ContactDrop, at_deg, to_deg, height_mm, height_deg)
+
+// What a contact relation's geometry filled.
+struct ContactTableRow {
+  size_t points;
+  double tolerance_mm;
+  std::optional<double> bound_mm;
+  std::optional<double> bound_deg;
+  std::vector<ContactDrop> drops;
+  std::vector<std::array<double, 2>> bridges_deg;
+};
+LOBOLE_RESULT(ContactTableRow, points, tolerance_mm, bound_mm, bound_deg, drops,
+              bridges_deg)
+
+// A relation as list_relations lists it (docs/assemblies/relations.md).
+struct RelationRow {
+  std::optional<std::string> dof_a;
+  std::optional<std::string> dof_b;
+  uint64_t id;
+  std::string kind;
+  std::optional<uint64_t> mate_a;
+  std::optional<uint64_t> mate_b;
+  std::string name;
+  std::optional<double> phase;
+  std::optional<double> ratio;
+  std::optional<uint64_t> thread_feature;
+  std::optional<uint64_t> thread_part;
+  std::string type;
+  std::optional<int> teeth_a;
+  std::optional<int> teeth_b;
+  std::optional<std::string> drives;
+  std::optional<double> lead;
+  std::optional<double> constant;
+  std::optional<std::string> held;
+  std::optional<std::vector<RelationTermRow>> terms;
+  std::optional<double> duration_deg;
+  std::optional<std::string> error;
+  std::optional<std::string> motion;
+  std::optional<double> period_deg;
+  std::optional<int> slots;
+  std::optional<double> start_deg;
+  std::optional<double> step;
+  std::optional<std::vector<std::array<double, 2>>> table;
+  std::optional<std::vector<uint64_t>> mate_b_path;
+  std::optional<std::vector<uint64_t>> mate_a_path;
+  std::optional<bool> internal;
+  std::optional<std::vector<std::array<double, 2>>> lift;
+  std::optional<RelationProfile> profile;
+  std::optional<RelationRide> ride;
+  std::optional<int> teeth;
+  std::optional<std::string> toward;
+  std::optional<uint64_t> cam;
+  std::optional<uint64_t> follower;
+  std::optional<uint64_t> cam_body;
+  std::optional<uint64_t> follower_body;
+  std::optional<ContactTableRow> contact;
+  std::optional<std::string> ratio_expr;
+  std::optional<std::string> phase_expr;
+  std::optional<std::string> constant_expr;
+  std::optional<std::string> start_deg_expr;
+  std::optional<std::string> step_expr;
+  std::optional<std::string> period_deg_expr;
+  std::optional<std::string> duration_deg_expr;
+  std::optional<std::vector<std::array<std::string, 2>>> lift_expr;
+  std::optional<double> ratio_mm_per_deg;
+  std::optional<double> ratio_deg_per_mm;
+  std::optional<int> teeth_planet_sun;
+  std::optional<int> teeth_planet_ring;
+};
+LOBOLE_RESULT(RelationRow, dof_a, dof_b, id, kind, mate_a, mate_b, name, phase,
+              ratio, thread_feature, thread_part, type, teeth_a, teeth_b,
+              drives, lead, constant, held, terms, duration_deg, error, motion,
+              period_deg, slots, start_deg, step, table, mate_b_path,
+              mate_a_path, internal, lift, profile, ride, teeth, toward, cam,
+              follower, cam_body, follower_body, contact, ratio_expr,
+              phase_expr, constant_expr, start_deg_expr, step_expr,
+              period_deg_expr, duration_deg_expr, lift_expr, ratio_mm_per_deg,
+              ratio_deg_per_mm, teeth_planet_sun, teeth_planet_ring)
+
+struct RelationList {
+  std::vector<RelationRow> relations;
+};
+LOBOLE_RESULT(RelationList, relations)
+
+// --- solve_assembly --------------------------------------------------------
+
+struct SolveMateRow {
+  uint64_t id;
+  std::string name;
+  std::string status;
+  std::optional<std::string> error;
+  std::optional<double> residual_mm;
+};
+LOBOLE_RESULT(SolveMateRow, id, name, status, error, residual_mm)
+
+// A mate inside a flexible placement, by its path.
+struct FlexibleMateRow {
+  std::vector<uint64_t> path;
+  uint64_t id;
+  std::string name;
+  std::string status;
+  std::optional<std::string> error;
+  std::optional<double> residual_mm;
+  std::optional<double> rotation_deg;
+  std::optional<double> offset;
+};
+LOBOLE_RESULT(FlexibleMateRow, path, id, name, status, error, residual_mm,
+              rotation_deg, offset)
+
+// A flexible placement as the solve moved it, or its `error`.
+struct FlexibleRow {
+  uint64_t configuration_id;
+  std::optional<std::vector<FlexibleMateRow>> mates;
+  std::string name;
+  uint64_t occurrence;
+  std::optional<size_t> placed_by_mates;
+  std::optional<size_t> placed_by_transform;
+  std::optional<std::string> error;
+};
+LOBOLE_RESULT(FlexibleRow, configuration_id, mates, name, occurrence,
+              placed_by_mates, placed_by_transform, error)
+
+// A rider whose seat no longer resolves.
+struct AttachmentErrorRow {
+  uint64_t occurrence;
+  std::string name;
+  std::string error;
+};
+LOBOLE_RESULT(AttachmentErrorRow, occurrence, name, error)
+
+// A mate whose axis, tilted, would close a loop that did not close.
+struct LoopSuspect {
+  std::vector<uint64_t> closes;
+  std::optional<std::string> connector;
+  uint64_t mate;
+  std::string name;
+  bool sole;
+  double tilt_deg;
+};
+LOBOLE_RESULT(LoopSuspect, closes, connector, mate, name, sole, tilt_deg)
+
+// A route whose solve fails a check, with its failing rows.
+struct AssemblyFailingRoute {
+  uint64_t id;
+  std::string name;
+  std::vector<RouteCheck> checks;
+};
+LOBOLE_RESULT(AssemblyFailingRoute, id, name, checks)
+
+// errored_routes and failing_routes are put beside errored_mates by the
+// dispatcher (RemoteUiActions.cpp), from RemoteRouting.cpp's builders.
+struct SolveAssemblyAnswer {
+  int errored_mates;
+  std::optional<std::vector<ErroredRoute>> errored_routes;
+  std::optional<std::vector<AssemblyFailingRoute>> failing_routes;
+  std::vector<SolveMateRow> mates;
+  size_t occurrences;
+  int placed;
+  size_t placed_by_mates;
+  size_t placed_by_transform;
+  std::optional<int> dof;
+  std::optional<int> loop_mates;
+  std::optional<bool> loops_closed;
+  std::optional<std::vector<uint64_t>> redundant_mates;
+  std::optional<double> residual_mm;
+  std::optional<std::vector<uint64_t>> held_apart_mates;
+  std::optional<std::vector<FlexibleRow>> flexible;
+  std::optional<int> errored_attachments;
+  std::optional<std::vector<AttachmentErrorRow>> attachment_errors;
+  std::optional<std::vector<LoopSuspect>> suspects;
+};
+LOBOLE_RESULT(SolveAssemblyAnswer, errored_mates, errored_routes,
+              failing_routes, mates, occurrences, placed, placed_by_mates,
+              placed_by_transform, dof, loop_mates, loops_closed,
+              redundant_mates, residual_mm, held_apart_mates, flexible,
+              errored_attachments, attachment_errors, suspects)
+
+// --- check_fasteners -------------------------------------------------------
+
+struct FastenerFinding {
+  uint64_t occurrence;
+  std::string part;
+  std::string why;
+};
+LOBOLE_RESULT(FastenerFinding, occurrence, part, why)
+
+struct FastenerCheckAnswer {
+  size_t examined;
+  std::vector<FastenerFinding> findings;
+  bool ok;
+  Receipt receipt;
+  size_t skipped;
+};
+LOBOLE_RESULT(FastenerCheckAnswer, examined, findings, ok, receipt, skipped)
+
+// --- check_attachment ------------------------------------------------------
+
+// A floating part's mates, counted by kind.
+struct AttachmentMates {
+  std::optional<int> fastened;
+  std::optional<int> revolute;
+  std::optional<int> slider;
+  std::optional<int> cylindrical;
+  std::optional<int> planar;
+  std::optional<int> ball;
+};
+LOBOLE_RESULT(AttachmentMates, fastened, revolute, slider, cylindrical, planar,
+              ball)
+
+struct AttachmentPart {
+  std::string path;
+  uint64_t occurrence;
+  std::string line;
+  AttachmentMates mates;
+  std::vector<std::string> touching;
+  remote::Nullable<std::string> nearest;
+  std::optional<double> nearest_mm;
+};
+LOBOLE_RESULT(AttachmentPart, path, occurrence, line, mates, touching, nearest,
+              nearest_mm)
+
+// The floating parts that form one piece among themselves.
+struct AttachmentPiece {
+  std::string line;
+  std::vector<AttachmentPart> parts;
+};
+LOBOLE_RESULT(AttachmentPiece, line, parts)
+
+struct AttachmentRefusal {
+  std::string kind;
+  std::string name;
+  std::optional<uint64_t> id;
+  std::string why;
+  std::optional<double> gap_mm;
+};
+LOBOLE_RESULT(AttachmentRefusal, kind, name, id, why, gap_mm)
+
+// The holds credited, counted by kind: a joint's kind, a fastener, a seat,
+// a mate through a seat, a route.
+struct AttachmentCredited {
+  std::optional<int> weld;
+  std::optional<int> braze;
+  std::optional<int> bond;
+  std::optional<int> press;
+  std::optional<int> clamp;
+  std::optional<int> clip;
+  std::optional<int> fastener;
+  std::optional<int> seat;
+  std::optional<int> mate;
+  std::optional<int> route;
+};
+LOBOLE_RESULT(AttachmentCredited, weld, braze, bond, press, clamp, clip,
+              fastener, seat, mate, route)
+
+struct AttachmentWork {
+  size_t explored;
+  size_t joints;
+  size_t screws;
+  size_t seat_pairs;
+  size_t mates;
+  size_t exact_pairs;
+  size_t reused;
+};
+LOBOLE_RESULT(AttachmentWork, explored, joints, screws, seat_pairs, mates,
+              exact_pairs, reused)
+
+struct AttachmentCheck {
+  bool ok;
+  std::vector<std::string> ground;
+  size_t checked;
+  size_t held;
+  std::vector<AttachmentPiece> floating;
+  std::vector<AttachmentRefusal> refused;
+  AttachmentCredited credited;
+  size_t hidden;
+  bool limited;
+  AttachmentWork work;
+};
+LOBOLE_RESULT(AttachmentCheck, ok, ground, checked, held, floating, refused,
+              credited, hidden, limited, work)
+
+// --- standard parts: bearings, swivels, rod ends, retaining rings ----------
+
+struct PartPlaced {
+  uint64_t occurrence;
+  std::string part;
+};
+LOBOLE_RESULT(PartPlaced, occurrence, part)
+
+// A deep-groove or angular-contact bearing, with the supplier's abutment
+// limits (null where the catalogue prints none).
+struct BearingListRow {
+  double B_mm;
+  remote::Nullable<double> D_a_max_mm;
+  double D_mm;
+  double contact_deg;
+  remote::Nullable<double> d_a_max_mm;
+  remote::Nullable<double> d_a_min_mm;
+  double d_mm;
+  std::string designation;
+  remote::Nullable<double> r_a_max_mm;
+  double r_min_mm;
+  std::string series;
+};
+LOBOLE_RESULT(BearingListRow, B_mm, D_a_max_mm, D_mm, contact_deg, d_a_max_mm,
+              d_a_min_mm, d_mm, designation, r_a_max_mm, r_min_mm, series)
+
+struct BearingList {
+  std::vector<BearingListRow> bearings;
+};
+LOBOLE_RESULT(BearingList, bearings)
+
+struct SphericalBearingListRow {
+  double B_mm;
+  double C_mm;
+  double D_mm;
+  double alpha_deg;
+  double d_mm;
+  std::string designation;
+  double dk_mm;
+  double mass_kg;
+  double r1_min_mm;
+  double r2_min_mm;
+};
+LOBOLE_RESULT(SphericalBearingListRow, B_mm, C_mm, D_mm, alpha_deg, d_mm,
+              designation, dk_mm, mass_kg, r1_min_mm, r2_min_mm)
+
+struct SphericalBearingList {
+  std::vector<SphericalBearingListRow> bearings;
+  std::string source;
+};
+LOBOLE_RESULT(SphericalBearingList, bearings, source)
+
+// add_spherical_bearing, add_rod_end: the outer, the ball and the mate
+// between them.
+struct SwivelPlaced {
+  uint64_t inner;
+  uint64_t mate;
+  uint64_t occurrence;
+  std::string part;
+};
+LOBOLE_RESULT(SwivelPlaced, inner, mate, occurrence, part)
+
+struct RodEndListRow {
+  double B_mm;
+  double C1_mm;
+  double alpha_deg;
+  double d2_mm;
+  double d_mm;
+  std::string designation;
+  double dk_mm;
+  double h_mm;
+  bool male;
+  double mass_kg;
+  bool right_hand;
+  std::string series;
+  std::string thread;
+  double thread_length_mm;
+};
+LOBOLE_RESULT(RodEndListRow, B_mm, C1_mm, alpha_deg, d2_mm, d_mm, designation,
+              dk_mm, h_mm, male, mass_kg, right_hand, series, thread,
+              thread_length_mm)
+
+struct RodEndList {
+  std::vector<RodEndListRow> rod_ends;
+  std::string source;
+};
+LOBOLE_RESULT(RodEndList, rod_ends, source)
+
+struct RodEndFitAnswer {
+  std::vector<std::string> candidates;
+  std::string designation;
+  double engagement_mm;
+  uint64_t inner;
+  bool male;
+  uint64_t mate;
+  uint64_t occurrence;
+  bool right_hand;
+  std::string summary;
+  std::string thread;
+  uint64_t thread_mate;
+};
+LOBOLE_RESULT(RodEndFitAnswer, candidates, designation, engagement_mm, inner,
+              male, mate, occurrence, right_hand, summary, thread, thread_mate)
+
+struct RetainingRingFitAnswer {
+  std::string designation;
+  uint64_t groove_feature;
+  uint64_t occurrence;
+  std::array<double, 4> orientation;
+  uint64_t parent;
+  std::string part;
+  std::array<double, 3> position;
+  double size_mm;
+  std::string standard;
+  std::string summary;
+};
+LOBOLE_RESULT(RetainingRingFitAnswer, designation, groove_feature, occurrence,
+              orientation, parent, part, position, size_mm, standard, summary)
+
+// The groove a ring takes (DIN 471/472).
+struct RetainingRingGroove {
+  double d2_mm;
+  double m_mm;
+  double t_mm;
+  double n_mm;
+};
+LOBOLE_RESULT(RetainingRingGroove, d2_mm, m_mm, t_mm, n_mm)
+
+struct RetainingRingListRow {
+  double a_mm;
+  double b_mm;
+  double d3_mm;
+  double d5_mm;
+  std::string designation;
+  RetainingRingGroove groove;
+  double s_mm;
+  double size_mm;
+};
+LOBOLE_RESULT(RetainingRingListRow, a_mm, b_mm, d3_mm, d5_mm, designation,
+              groove, s_mm, size_mm)
+
+struct RetainingRingList {
+  std::vector<RetainingRingListRow> rings;
+  std::string source;
+  std::string standard;
+};
+LOBOLE_RESULT(RetainingRingList, rings, source, standard)
+
+// --- check_seat, and fit_bearing's other ring -------------------------------
+
+// The supplier's abutment limits for the designation.
+struct SeatAbutment {
+  double D_a_max;
+  remote::Nullable<double> d_a_max;
+  double d_a_min;
+  double r_a_max;
+  std::string source;
+  remote::Nullable<std::string> variant;
+};
+LOBOLE_RESULT(SeatAbutment, D_a_max, d_a_max, d_a_min, r_a_max, source, variant)
+
+// One characteristic judged: observed against its limit, or why it is not.
+struct SeatCheckRow {
+  std::string characteristic;
+  std::optional<double> observed;
+  std::optional<double> required;
+  std::string status;
+  std::optional<double> maximum;
+  std::optional<std::string> reason;
+  std::optional<std::string> units;
+  std::optional<std::string> limit;
+  std::optional<std::string> source;
+  std::optional<std::string> variant;
+  std::optional<std::string> printed;
+  std::optional<double> minimum;
+};
+LOBOLE_RESULT(SeatCheckRow, characteristic, observed, required, status, maximum,
+              reason, units, limit, source, variant, printed, minimum)
+
+// A retaining ring that locates the ring where no shoulder does.
+struct SeatRetainer {
+  uint64_t occurrence;
+  std::string designation;
+  double gap_mm;
+  double reach_mm;
+};
+LOBOLE_RESULT(SeatRetainer, occurrence, designation, gap_mm, reach_mm)
+
+// The seat a ring sits on (a mate's other side, or found on the axis), or
+// the `error` that says why it is not one.
+struct SeatRow {
+  std::optional<double> diameter;
+  std::optional<std::string> face;
+  std::optional<uint64_t> feature_id;
+  std::optional<double> fillet_radius;
+  std::optional<double> gap_mm;
+  std::optional<std::vector<uint64_t>> inner_path;
+  remote::Nullable<uint64_t> mate;
+  std::optional<uint64_t> occurrence;
+  std::optional<std::string> part;
+  std::string ring;
+  std::optional<bool> shoulder;
+  std::optional<double> shoulder_diameter;
+  std::optional<std::string> found;
+  std::optional<double> modelled_diameter;
+  std::optional<SeatRetainer> retainer;
+  std::optional<std::string> error;
+};
+LOBOLE_RESULT(SeatRow, diameter, face, feature_id, fillet_radius, gap_mm,
+              inner_path, mate, occurrence, part, ring, shoulder,
+              shoulder_diameter, found, modelled_diameter, retainer, error)
+
+// What was measured, in the catalog schema's terms.
+struct SeatMeasurements {
+  std::optional<double> fillet_radius;
+  std::optional<double> housing_diameter;
+  std::optional<double> shaft_diameter;
+  std::optional<double> shoulder_diameter;
+};
+LOBOLE_RESULT(SeatMeasurements, fillet_radius, housing_diameter, shaft_diameter,
+              shoulder_diameter)
+
+// An installed catalog revision, as check_seat names the one it read.
+struct SeatCatalogSummary {
+  std::string id;
+  std::string revision;
+  std::string source;
+  std::string license;
+  std::string schema;
+  std::string units;
+  std::string storage;
+  std::string hash;
+  size_t record_count;
+  bool resolved;
+};
+LOBOLE_RESULT(SeatCatalogSummary, id, revision, source, license, schema, units,
+              storage, hash, record_count, resolved)
+
+struct SeatCatalogCheck {
+  std::string characteristic;
+  std::string units;
+  std::string status;
+  std::optional<std::string> reason;
+  std::optional<double> maximum;
+  std::optional<double> minimum;
+  std::optional<double> observed;
+};
+LOBOLE_RESULT(SeatCatalogCheck, characteristic, units, status, reason, maximum,
+              minimum, observed)
+
+// The measurements judged against an installed catalog's limits.
+struct SeatCatalogReport {
+  SeatCatalogSummary catalog;
+  std::string designation;
+  std::vector<SeatCatalogCheck> checks;
+  std::string status;
+  std::string evidence;
+};
+LOBOLE_RESULT(SeatCatalogReport, catalog, designation, checks, status, evidence)
+
+struct SeatCheck {
+  double B;
+  double D;
+  remote::Nullable<SeatAbutment> abutment;
+  std::vector<SeatCheckRow> checks;
+  double d;
+  std::string designation;
+  std::string evidence;
+  SeatMeasurements measurements;
+  uint64_t occurrence;
+  double r_min;
+  std::vector<SeatRow> seats;
+  std::string status;
+  std::optional<SeatCatalogReport> catalog;
+};
+LOBOLE_RESULT(SeatCheck, B, D, abutment, checks, d, designation, evidence,
+              measurements, occurrence, r_min, seats, status, catalog)
+
+// The ring fit_bearing did not seat, read as check_seat reads it.
+struct BearingOtherRing {
+  std::optional<SeatCheckRow> diameter_check;
+  std::string ring;
+  std::optional<SeatRow> seat;
+  std::optional<std::string> error;
+};
+LOBOLE_RESULT(BearingOtherRing, diameter_check, ring, seat, error)
+
+struct BearingFitAnswer {
+  std::vector<std::string> candidates;
+  std::string designation;
+  uint64_t mate;
+  uint64_t occurrence;
+  uint64_t other_mate;
+  // null on a dry run, which places nothing to read.
+  remote::Nullable<BearingOtherRing> other_ring;
+  double overhang_mm;
+  double seat_diameter_mm;
+  bool shaft;
+  bool shoulder;
+  std::string summary;
+};
+LOBOLE_RESULT(BearingFitAnswer, candidates, designation, mate, occurrence,
+              other_mate, other_ring, overhang_mm, seat_diameter_mm, shaft,
+              shoulder, summary)
+
+// --- hands, exploded views, the assembly sequence --------------------------
+
+struct HandNamesAnswer {
+  std::string as_modelled;
+  std::string mirrored;
+  std::string part;
+};
+LOBOLE_RESULT(HandNamesAnswer, as_modelled, mirrored, part)
+
+struct ExplodeStepRow {
+  uint64_t occurrence;
+  std::array<double, 3> offset;
+  std::optional<std::array<std::string, 3>> offset_expr;
+  std::optional<std::vector<uint64_t>> path;
+};
+LOBOLE_RESULT(ExplodeStepRow, occurrence, offset, offset_expr, path)
+
+struct ExplodedViewRow {
+  uint64_t id;
+  std::string name;
+  std::vector<ExplodeStepRow> steps;
+  std::string type;
+};
+LOBOLE_RESULT(ExplodedViewRow, id, name, steps, type)
+
+struct ExplodedViewList {
+  uint64_t active;
+  double factor;
+  std::vector<ExplodedViewRow> views;
+};
+LOBOLE_RESULT(ExplodedViewList, active, factor, views)
+
+// A mate value a pose step holds: a rotation in degrees or an offset in mm.
+struct AsmSequencePose {
+  uint64_t mate;
+  std::optional<std::string> mate_name;
+  std::optional<double> rotation_deg;
+  std::optional<std::string> rotation_deg_expr;
+  std::optional<double> offset_mm;
+  std::optional<std::string> offset_mm_expr;
+};
+LOBOLE_RESULT(AsmSequencePose, mate, mate_name, rotation_deg, rotation_deg_expr,
+              offset_mm, offset_mm_expr)
+
+// One step: an occurrence, a group (`occurrences`) or a pose.
+struct AsmSequenceStep {
+  std::optional<std::vector<AsmSequencePose>> pose;
+  std::optional<uint64_t> occurrence;
+  std::optional<std::string> name;
+  std::optional<std::vector<uint64_t>> occurrences;
+  std::optional<std::vector<std::string>> names;
+  std::optional<std::array<double, 3>> direction;
+  std::optional<std::array<double, 3>> origin_mm;
+  std::optional<uint64_t> mate;
+  std::optional<std::string> mate_name;
+  std::optional<double> distance_mm;
+  std::optional<std::string> distance_mm_expr;
+  std::optional<double> turn_deg;
+  std::optional<std::string> turn_deg_expr;
+  std::optional<bool> thread;
+  std::optional<std::string> note;
+};
+LOBOLE_RESULT(AsmSequenceStep, pose, occurrence, name, occurrences, names,
+              direction, origin_mm, mate, mate_name, distance_mm,
+              distance_mm_expr, turn_deg, turn_deg_expr, thread, note)
+
+// set_assembly_sequence, get_assembly_sequence.
+struct AssemblySequenceAnswer {
+  std::vector<AsmSequenceStep> steps;
+  double allowance_mm;
+  std::optional<std::string> allowance_mm_expr;
+};
+LOBOLE_RESULT(AssemblySequenceAnswer, steps, allowance_mm, allowance_mm_expr)
+
+} // namespace remote

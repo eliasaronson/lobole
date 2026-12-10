@@ -1301,13 +1301,7 @@ static constexpr MethodDoc ModelingMethods[] = {
      "changes. `part` (name or id) lints another part than the active one. "
      "Run it after building a part from literals; extract_variables "
      "{reuse: true} binds the literal findings.",
-     "part", remote::NoFlags,
-     "checked:{fields:int, placements:int}, literals:{feature:string, "
-     "feature_id:int, field:string, label:string, quantity:string, "
-     "value:number, variables:string[]}[], part:string, "
-     "placements:{face:object, face_feature:string, face_made_by:int, "
-     "feature:string, feature_id:int, normal:number[], on:string, "
-     "origin:number[]}[]"},
+     "part", remote::NoFlags, remote::Returns<CheckLiteralsAnswer>()},
     {"extract_variables",
      "Turn the active part's literal dimensions into named variables with "
      "expressions (docs/variables/README.md#extracting-variables). Without "
@@ -1329,12 +1323,7 @@ static constexpr MethodDoc ModelingMethods[] = {
      "'project' (the default) or 'part'. `value` is mm for a length, "
      "degrees for an angle.",
      "apply, feature_ids, fields, merge_equal, prefix, reuse, scope",
-     remote::NoFlags,
-     "applied:bool, left_alone:{feature:string, feature_id:int, field:string, "
-     "label:string, reason:string, value:number}[], scope:string, "
-     "variables:{existing:bool, expression:string, name:string, "
-     "quantity:string, uses:object[], value:number}[], digest?:object, "
-     "regen?:object"},
+     remote::NoFlags, remote::Returns<ExtractVariablesAnswer>()},
     // NOTE: list_variables is documented and handled in RemoteProject.cpp,
     // where the handler is. A second row here made `describe` list the
     // method TWICE — the convention is one row per `m ==` branch, and this

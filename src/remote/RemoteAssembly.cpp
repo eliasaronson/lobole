@@ -25,6 +25,8 @@
 #include "core/parts/SphericalTable.h"
 #include "remote/RemoteHelpers.h"
 #include "remote/RemoteProject.h"
+#include "remote/results/AssemblyResults.h"
+#include "remote/results/ModelingResults.h"
 #include "ui/DocumentSlots.h"
 #include "ui/SelectionPipeline.h"
 
@@ -115,21 +117,14 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "rider (`attached_to`, a placed fastener) names the faces it is seated "
      "on (its hole) in `attach_seat`, says `attach_error` when they no longer "
      "resolve and `attach_warning` when it rides at a fixed offset; a "
-     "sub-assembly also reports leaf_count and the leaves' paths. "
+     "sub-assembly also reports leaf_count and the leaves' paths; a "
+     "flexible one its inner_poses and inner_mate_dofs (each `rotation` in "
+     "radians, `ball_rotation` a quaternion [x,y,z,w]). "
      "{bounds: true} adds each one's WORLD bbox_min/bbox_max — the extent "
      "where it actually sits, which get_state cannot give you because its "
      "boxes are in the part's own space. For a single named point or axis "
      "use `frame` with an occurrence instead.",
-     "bounds?:bool", remote::NoFlags,
-     "occurrences:{configuration_id:int, fixed:bool, id:int, "
-     "name:string, part_id:int, part_version:int|null, ref_kind:string, "
-     "transform:object, type:string, visible:bool, bbox_max?:number[], "
-     "bbox_min?:number[], attach_offset?:number[], "
-     "attach_rotation?:number[], attach_seat?:object, attached_to?:int, "
-     "flexible?:bool, in_bom?:bool, inner_mate_dofs?:object[], "
-     "inner_poses?:object[], leaf_count?:int, leaves?:string[], "
-     "material?:string, "
-     "attach_error?:string, attach_warning?:string}[]"},
+     "bounds?:bool", remote::NoFlags, remote::Returns<OccurrenceList>()},
     {"set_occurrence_transform",
      "Set an occurrence's world transform {id, transform: {position, "
      "orientation [x,y,z,w] OR rotate {axis, angle_deg}}}. Either half may "
@@ -356,14 +351,7 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "(docs/assemblies/README.md#mate-limits). A number bound to the "
      "variables carries its text beside it: rotation_deg_expr, offset_expr, "
      "dx_expr, dy_expr, and in `limits` rotation_range_deg_expr etc.",
-     "", remote::NoFlags,
-     "mates:{a:object, b:object, flipped:bool, id:int, name:string, "
-     "offset:number, rotation:number, rotation_deg:number, "
-     "status:string, type:string, held?:object, error?:string, "
-     "residual_mm?:number, dx?:number, dy?:number, "
-     "ball_rotation?:number[], suppressed?:bool, limits?:object, "
-     "rotation_deg_expr?:string, offset_expr?:string, dx_expr?:string, "
-     "dy_expr?:string, joint?:object}[]"},
+     "", remote::NoFlags, remote::Returns<MateList>()},
     {"add_relation",
      "Couple two mates' degrees of freedom {type: "
      "gear|chain|rack|screw|linear|cam|freewheel|click|worm|intermittent|"
@@ -564,24 +552,7 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "(the interpolation's worst error found, in b's unit), drops: "
      "[{at_deg, height_mm | height_deg}], bridges_deg: [[from, to]] (a's "
      "ranges where the follower touches at two points, bridging a hollow)}.",
-     "", remote::NoFlags,
-     "relations:{dof_a?:string, dof_b?:string, id:int, kind:string, "
-     "mate_a?:int, mate_b?:int, name:string, phase?:number, "
-     "ratio?:number, thread_feature?:int, thread_part?:int, "
-     "type:string, teeth_a?:int, teeth_b?:int, drives?:string, "
-     "lead?:number, constant?:number, held?:string, terms?:object[], "
-     "duration_deg?:number, error?:string, motion?:string, "
-     "period_deg?:number, slots?:int, start_deg?:number, step?:number, "
-     "table?:number[][], "
-     "mate_b_path?:int[], mate_a_path?:int[], internal?:bool, "
-     "lift?:any, profile?:object, ride?:any, teeth?:int, toward?:string, "
-     "cam?:int, "
-     "follower?:int, cam_body?:int, follower_body?:int, contact?:object, "
-     "ratio_expr?:string, phase_expr?:string, constant_expr?:string, "
-     "start_deg_expr?:string, step_expr?:string, period_deg_expr?:string, "
-     "duration_deg_expr?:string, lift_expr?:any, ratio_mm_per_deg?:number, "
-     "ratio_deg_per_mm?:number, teeth_planet_sun?:int, "
-     "teeth_planet_ring?:int}[]"},
+     "", remote::NoFlags, remote::Returns<RelationList>()},
     {"select_mate", "Select a mate in the UI.", "id"},
     {"solve_assembly",
      "Run the mate solver. Returns every mate with a `status` (satisfied | "
@@ -617,20 +588,7 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "assembly has routes: those this solve left errored; `failing_routes` "
      "[{id, name, checks}] those whose solve fails a check, each with its "
      "failing rows (docs/assemblies/routing.md#errors).",
-     "", remote::NoFlags,
-     "errored_mates:int, errored_routes?:object[], "
-     "failing_routes?:{id:int, name:string, checks:object[]}[], "
-     "mates:{id:int, "
-     "name:string, status:string, "
-     "error?:string, residual_mm?:number}[], occurrences:int, "
-     "placed:int, placed_by_mates:int, placed_by_transform:int, "
-     "dof?:int, loop_mates?:int, loops_closed?:bool, "
-     "redundant_mates?:int[], residual_mm?:number, held_apart_mates?:int[], "
-     "flexible?:{configuration_id:int, mates:object[], name:string, "
-     "occurrence:int, placed_by_mates:int, placed_by_transform:int}[], "
-     "errored_attachments?:int, attachment_errors?:object[], "
-     "suspects?:{closes:int[], connector:string, mate:int, name:string, "
-     "sole:bool, tilt_deg:number}[]"},
+     "", remote::NoFlags, remote::Returns<SolveAssemblyAnswer>()},
     {"add_fastener",
      "Place a standard fastener in the active assembly (docs/parts/README.md). "
      "Every dimension but the length is READ from the vendored table for that "
@@ -771,10 +729,7 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "screw whose standard this build cannot size is not judged rather than "
      "passed. The receipt is unverifiable when nothing was examined and never "
      "verified while any screw was skipped.",
-     "", remote::NoFlags,
-     "examined:int, findings:{occurrence:int, part:string, "
-     "why:string}[], ok:bool, receipt:{claims:object[], schema:string, "
-     "standing:string, summary:string}, skipped:int"},
+     "", remote::NoFlags, remote::Returns<FastenerCheckAnswer>()},
     {"check_attachment",
      "What HOLDS each part to the ground "
      "(docs/assemblies/README.md#joints-and-attachment). A mate places a "
@@ -812,10 +767,7 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "assembly panel marks the top-level occurrences holding a floating "
      "part.",
      "ground, occurrences", remote::NoFlags,
-     "ok:bool, ground:string[], checked:int, held:int, floating:object[], "
-     "refused:object[], credited:object, hidden:int, limited:bool, "
-     "work:{explored:int, joints:int, screws:int, seat_pairs:int, mates:int, "
-     "exact_pairs:int, reused:int}"},
+     remote::Returns<AttachmentCheck>()},
     {"add_bearing",
      "Place an ISO 15 ball bearing in the active assembly where told "
      "(docs/parts/README.md#bearings). `designation` is what a supplier "
@@ -835,7 +787,7 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "what you usually want. `name` names the occurrence (the BOM row stays "
      "the designation).",
      "designation, name, orientation, position", remote::NotInBatch,
-     "occurrence:int, part:string"},
+     remote::Returns<PartPlaced>()},
     {"list_bearings",
      "The ISO 15 table this build carries, before anything is placed "
      "(docs/parts/README.md#bearings): {series?, min_bore_mm?} answers the "
@@ -852,11 +804,7 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "d_a_max_mm for the shaft shoulder, D_a_max_mm for the housing's, "
      "r_a_max_mm for either fillet; SKF's, null where SKF prints none), so "
      "the shoulders are modelled inside them.",
-     "min_bore_mm, series", remote::NoFlags,
-     "bearings:{B_mm:number, D_a_max_mm:number|null, D_mm:number, "
-     "contact_deg:number, d_a_max_mm:number|null, d_a_min_mm:number|null, "
-     "d_mm:number, designation:string, r_a_max_mm:number|null, "
-     "r_min_mm:number, series:string}[]"},
+     "min_bore_mm, series", remote::NoFlags, remote::Returns<BearingList>()},
     {"list_spherical_bearings",
      "The radial spherical plain bearings this build carries "
      "(docs/parts/README.md#spherical-plain-bearings-and-rod-ends): ISO "
@@ -867,10 +815,7 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "alpha_deg (tilt angle), r1_min_mm, r2_min_mm, mass_kg (the "
      "catalogue's)}. A bore past the largest is refused saying how far the "
      "table reaches.",
-     "min_bore_mm", remote::NoFlags,
-     "bearings:{B_mm:number, C_mm:number, D_mm:number, alpha_deg:number, "
-     "d_mm:number, designation:string, dk_mm:number, mass_kg:number, "
-     "r1_min_mm:number, r2_min_mm:number}[], source:string"},
+     "min_bore_mm", remote::NoFlags, remote::Returns<SphericalBearingList>()},
     {"add_spherical_bearing",
      "Place a radial spherical plain bearing in the active assembly where "
      "told (docs/parts/README.md#spherical-plain-bearings-and-rod-ends). "
@@ -887,7 +832,7 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "names the outer ring's occurrence and the ball \"<name> inner ring\" "
      "(the BOM row stays the designation).",
      "designation, name, orientation, position", remote::NotInBatch,
-     "inner:int, mate:int, occurrence:int, part:string"},
+     remote::Returns<SwivelPlaced>()},
     {"list_rod_ends",
      "The rod ends this build carries "
      "(docs/parts/README.md#rod-ends): ISO 12240-4 dimension series K (SKF "
@@ -901,10 +846,7 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "end), thread_length_mm (l1 male, l3 female), alpha_deg, mass_kg}, "
      "smallest bore first.",
      "male, min_bore_mm, right_hand, thread", remote::NoFlags,
-     "rod_ends:{B_mm:number, C1_mm:number, alpha_deg:number, d2_mm:number, "
-     "d_mm:number, designation:string, dk_mm:number, h_mm:number, "
-     "male:bool, mass_kg:number, right_hand:bool, series:string, "
-     "thread:string, thread_length_mm:number}[], source:string"},
+     remote::Returns<RodEndList>()},
     {"add_rod_end",
      "Place a rod end in the active assembly where told "
      "(docs/parts/README.md#rod-ends). `designation` as list_rod_ends "
@@ -921,7 +863,7 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "the housing's occurrence and the ball \"<name> inner ring\" (the BOM "
      "row stays the designation).",
      "designation, name, orientation, position", remote::NotInBatch,
-     "inner:int, mate:int, occurrence:int, part:string"},
+     remote::Returns<SwivelPlaced>()},
     {"fit_rod_end",
      "Screw a rod end into (or onto) a picked THREADED face "
      "(docs/parts/README.md#rod-ends): `thread` is {feature_id, element, "
@@ -938,9 +880,7 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "ball and `Swivel`. {dry_run: true} derives without placing. `name` "
      "names the housing and its ball as add_rod_end's does.",
      "designation, dry_run, name, series, thread", remote::NotInBatch,
-     "candidates:string[], designation:string, engagement_mm:number, "
-     "inner:int, male:bool, mate:int, occurrence:int, right_hand:bool, "
-     "summary:string, thread:string, thread_mate:int"},
+     remote::Returns<RodEndFitAnswer>()},
     {"add_retaining_ring",
      "Place a DIN 471 (external, for a shaft) or DIN 472 (internal, for a "
      "bore) retaining ring in the active assembly where told "
@@ -981,9 +921,7 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "`dry_run` works it out without placing. `name` names the occurrence "
      "(the BOM row stays the designation).",
      "dry_run, groove, name", remote::NotInBatch,
-     "designation:string, groove_feature:int, occurrence:int, "
-     "orientation:number[], parent:int, part:string, position:number[], "
-     "size_mm:number, standard:string, summary:string"},
+     remote::Returns<RetainingRingFitAnswer>()},
     {"list_retaining_rings",
      "The DIN 471 / DIN 472 table this build carries "
      "(docs/parts/README.md#retaining-rings): {standard, min_size_mm?} "
@@ -997,9 +935,7 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "m + n past a shoulder) before cutting it. An unknown standard is "
      "refused naming din471 and din472.",
      "min_size_mm, standard", remote::NoFlags,
-     "rings:{a_mm:number, b_mm:number, d3_mm:number, d5_mm:number, "
-     "designation:string, groove:object, s_mm:number, "
-     "size_mm:number}[], source:string, standard:string"},
+     remote::Returns<RetainingRingList>()},
     {"fit_bearing",
      "Put a bearing on a picked SEAT and mate it there "
      "(docs/parts/README.md#bearings). `seat` is {feature_id, element, "
@@ -1018,7 +954,10 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "it. Once placed, the OTHER ring is read the way check_seat reads it "
      "- through the seat it sits on, on the bearing's axis, though no mate "
      "names it - and returned as `other_ring` {ring, seat?, "
-     "diameter_check?}. `mate_other: true` also mates that ring to that "
+     "diameter_check?, error?} (check_seat's seat and check rows: the "
+     "seat's `fillet_radius`, `shoulder_diameter` and `modelled_diameter` "
+     "in mm; null on a dry run). `mate_other: true` also mates that ring to "
+     "that "
      "seat, REVOLUTE (off by default: in a mechanism the shaft usually "
      "turns in the housing by a joint of its own, and a second through the "
      "bearing closes a redundant loop; ask for it where the bearing is the "
@@ -1027,11 +966,7 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "without placing. `name` names the bearing's occurrence (the BOM row "
      "stays the designation).",
      "designation, dry_run, mate_other, name, seat, series", remote::NotInBatch,
-     "candidates:string[], designation:string, mate:int, "
-     "occurrence:int, other_mate:int, "
-     "other_ring:{diameter_check:object, ring:string, seat:object}, "
-     "overhang_mm:number, seat_diameter_mm:number, shaft:bool, "
-     "shoulder:bool, summary:string"},
+     remote::Returns<BearingFitAnswer>()},
     {"check_seat",
      "Check a PLACED bearing's seats against the bearing "
      "(docs/parts/README.md#bearings): its d, D, B and r_s min come from the "
@@ -1061,20 +996,7 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "unverified with a reason; a ring with no seat found is unverified, "
      "never a pass.",
      "catalog, designation, hash, occurrence, revision", remote::NoFlags,
-     "B:number, D:number, abutment:{D_a_max:number, d_a_max:number, "
-     "d_a_min:number, r_a_max:number, source:string, variant:string}, "
-     "checks:{characteristic:string, observed:number, required?:number, "
-     "status:string, maximum?:number, reason?:string, units?:string, "
-     "limit?:string, source?:string, variant?:string, printed?:string, "
-     "minimum?:number}[], d:number, designation:string, "
-     "evidence:string, measurements:{fillet_radius:number, "
-     "housing_diameter:number, shaft_diameter:number, "
-     "shoulder_diameter:number}, occurrence:int, r_min:number, "
-     "seats:{diameter:number, face:string, feature_id:int, "
-     "fillet_radius?:number, gap_mm?:number, inner_path:any[], "
-     "mate:int|null, occurrence:int, part:string, ring:string, "
-     "shoulder:bool, shoulder_diameter?:number, found?:string, "
-     "modelled_diameter?:number, retainer?:object}[], status:string"},
+     remote::Returns<SeatCheck>()},
     {"set_hand_names",
      "What a part's two hands are called where they are listed apart -- the "
      "BOM, balloons, a drawing's opposite-hand note {part: name|id, "
@@ -1083,7 +1005,7 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "mirrored row without a name reads \"<part> (mirrored)\" "
      "(docs/assemblies/README.md#mirrored-occurrences).",
      "part:string|int, as_modelled?:string, mirrored?:string",
-     remote::NotInBatch, "as_modelled:string, mirrored:string, part:string"},
+     remote::NotInBatch, remote::Returns<HandNamesAnswer>()},
     {"export_bom",
      "Export the BOM as CSV {path}: the bom rows, with a `configuration` "
      "column after `part` and `hand` (as_modelled | mirrored) after it; "
@@ -1101,8 +1023,7 @@ static constexpr MethodDoc AssemblyMethods[] = {
     {"add_exploded_view", "Add an exploded view.", "name"},
     {"remove_exploded_view", "Remove an exploded view.", "id"},
     {"list_exploded_views", "List exploded views.", "", remote::NoFlags,
-     "active:int, factor:number, views:{id:int, name:string, "
-     "steps:object[], type:string}[]"},
+     remote::Returns<ExplodedViewList>()},
     {"set_explode_step",
      "Add/edit an explode step (occurrence + offset). `offset` is a [x, y, z] "
      "displacement in MILLIMETRES, applied for display only — it never moves "
@@ -1159,72 +1080,155 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "project's variables "
      "(docs/assemblies/README.md#numbers-that-are-expressions).",
      "steps:object[], allowance_mm?:number, allowance_mm_expr?:string",
-     remote::NoFlags,
-     "steps:object[], allowance_mm:number, allowance_mm_expr?:string"},
+     remote::NoFlags, remote::Returns<AssemblySequenceAnswer>()},
     {"get_assembly_sequence",
      "The active assembly's sequence, as set_assembly_sequence states it, "
      "each step with its occurrence's name (a group's `names`, a pose's "
      "`mate_name`s, and its mate's); a number bound to the variables "
      "carries its `<key>_expr` beside it.",
-     "", remote::NoFlags,
-     "steps:object[], allowance_mm:number, allowance_mm_expr?:string"},
+     "", remote::NoFlags, remote::Returns<AssemblySequenceAnswer>()},
 };
 std::span<const MethodDoc> AssemblyMethodDocs() { return AssemblyMethods; }
 
 namespace {
 
-json SequenceJson(const AssemblyDocument& a) {
+// An occurrence as list_occurrences lists it: the file's keys
+// (DocumentIO::OccurrenceToJson).
+OccurrenceRow OccurrenceRowOf(const Occurrence& o) {
+  OccurrenceRow j;
+  j.type = "Occurrence";
+  j.id = o.id;
+  j.name = o.name;
+  j.part_id = o.partId;
+  j.ref_kind = o.refKind == OccurrenceRef::Assembly ? "assembly" : "part";
+  j.part_version = o.partVersion;
+  j.transform.position = Xyz(o.position);
+  j.transform.orientation = {o.orientation.x, o.orientation.y, o.orientation.z,
+                             o.orientation.w};
+  if (AnyBound(o.positionExpr))
+    j.transform.position_expr = o.positionExpr;
+  if (o.mirror)
+    j.transform.mirror = true;
+  j.visible = o.visible;
+  j.fixed = o.fixed;
+  if (!o.inBom)
+    j.in_bom = false;
+  if (o.attachedTo != 0) {
+    j.attached_to = o.attachedTo;
+    j.attach_offset = Xyz(o.attachOffset);
+    j.attach_rotation =
+        std::array<double, 4>{o.attachRotation.x, o.attachRotation.y,
+                              o.attachRotation.z, o.attachRotation.w};
+    if (o.attachSeat.IsSet()) {
+      OccurrenceSeat& seat = j.attach_seat.emplace();
+      seat.face =
+          AsmElementRef{o.attachSeat.face.featureId, o.attachSeat.face.name};
+      seat.axis =
+          AsmElementRef{o.attachSeat.axis.featureId, o.attachSeat.axis.name};
+      if (!o.attachSeat.innerPath.empty())
+        seat.inner_path = o.attachSeat.innerPath;
+    }
+  }
+  j.configuration_id = o.configurationId;
+  if (!o.material.empty())
+    j.material = o.material;
+  if (o.flexible) {
+    j.flexible = true;
+    std::vector<OccurrenceInnerPose>& poses = j.inner_poses.emplace();
+    for (const InnerPose& p : o.innerPoses)
+      poses.push_back(OccurrenceInnerPose{p.occurrence,
+                                          Xyz(p.position),
+                                          {p.orientation.x, p.orientation.y,
+                                           p.orientation.z, p.orientation.w}});
+    std::vector<OccurrenceInnerMateDof>& dofs = j.inner_mate_dofs.emplace();
+    for (const InnerMateDof& d : o.innerMateDofs) {
+      OccurrenceInnerMateDof& dj = dofs.emplace_back();
+      dj.mate = d.mate;
+      dj.rotation = d.rotation.value;
+      if (!d.rotation.expr.empty())
+        dj.rotation_expr = d.rotation.expr;
+      dj.offset = d.offset.value;
+      if (!d.offset.expr.empty())
+        dj.offset_expr = d.offset.expr;
+      if (d.dx != 0.0 || d.dy != 0.0) {
+        dj.dx = d.dx;
+        dj.dy = d.dy;
+      }
+      if (d.ballRotation != glm::dquat(1.0, 0.0, 0.0, 0.0))
+        dj.ball_rotation =
+            std::array<double, 4>{d.ballRotation.x, d.ballRotation.y,
+                                  d.ballRotation.z, d.ballRotation.w};
+    }
+  }
+  return j;
+}
+
+AssemblySequenceAnswer AssemblySequenceOf(const AssemblyDocument& a) {
   const AssemblySequence& seq = a.GetSequence();
-  json steps = json::array();
   const auto nameOf = [&](uint64_t id) {
     const Occurrence* o = a.FindById(id);
     return o ? o->name : std::string{};
   };
+  const auto mateName = [&](uint64_t id) -> std::optional<std::string> {
+    if (const Mate* m = a.FindMateById(id))
+      return m->name;
+    return std::nullopt;
+  };
+  const auto text = [](const std::string& e) -> std::optional<std::string> {
+    if (e.empty())
+      return std::nullopt;
+    return e;
+  };
+  AssemblySequenceAnswer out;
   for (const SequenceStep& st : seq.steps) {
-    json j = json::object();
+    AsmSequenceStep& j = out.steps.emplace_back();
     if (st.IsPose()) {
-      json pose = json::array();
+      std::vector<AsmSequencePose>& pose = j.pose.emplace();
       for (const SequencePose& p : st.pose) {
-        json pj{{"mate", p.mateId}};
-        if (const Mate* m = a.FindMateById(p.mateId))
-          pj["mate_name"] = m->name;
-        WriteExpr(pj, p.dof == MateDof::Rotation ? "rotation_deg" : "offset_mm",
-                  p.value);
-        pose.push_back(std::move(pj));
+        AsmSequencePose& pj = pose.emplace_back();
+        pj.mate = p.mateId;
+        pj.mate_name = mateName(p.mateId);
+        if (p.dof == MateDof::Rotation) {
+          pj.rotation_deg = p.value.value;
+          pj.rotation_deg_expr = text(p.value.expr);
+        } else {
+          pj.offset_mm = p.value.value;
+          pj.offset_mm_expr = text(p.value.expr);
+        }
       }
-      j["pose"] = std::move(pose);
     } else if (st.occurrences.size() == 1) {
-      j["occurrence"] = st.occurrences[0];
-      j["name"] = nameOf(st.occurrences[0]);
+      j.occurrence = st.occurrences[0];
+      j.name = nameOf(st.occurrences[0]);
     } else {
-      j["occurrences"] = st.occurrences;
-      json names = json::array();
+      j.occurrences = st.occurrences;
+      std::vector<std::string>& names = j.names.emplace();
       for (uint64_t id : st.occurrences)
         names.push_back(nameOf(id));
-      j["names"] = std::move(names);
     }
     if (st.direction)
-      j["direction"] = {st.direction->x, st.direction->y, st.direction->z};
+      j.direction = Xyz(*st.direction);
     if (st.origin)
-      j["origin_mm"] = {st.origin->x, st.origin->y, st.origin->z};
+      j.origin_mm = Xyz(*st.origin);
     if (st.mateId != 0) {
-      j["mate"] = st.mateId;
-      if (const Mate* m = a.FindMateById(st.mateId))
-        j["mate_name"] = m->name;
+      j.mate = st.mateId;
+      j.mate_name = mateName(st.mateId);
     }
-    if (st.distanceMm >= 0.0 || st.distanceMm.Bound())
-      WriteExpr(j, "distance_mm", st.distanceMm);
-    if (st.turnDeg != 0.0 || st.turnDeg.Bound())
-      WriteExpr(j, "turn_deg", st.turnDeg);
+    if (st.distanceMm >= 0.0 || st.distanceMm.Bound()) {
+      j.distance_mm = st.distanceMm.value;
+      j.distance_mm_expr = text(st.distanceMm.expr);
+    }
+    if (st.turnDeg != 0.0 || st.turnDeg.Bound()) {
+      j.turn_deg = st.turnDeg.value;
+      j.turn_deg_expr = text(st.turnDeg.expr);
+    }
     if (st.thread)
-      j["thread"] = true;
+      j.thread = true;
     if (!st.note.empty())
-      j["note"] = st.note;
-    steps.push_back(std::move(j));
+      j.note = st.note;
   }
-  json out{{"steps", steps}, {"allowance_mm", seq.allowanceMm.value}};
+  out.allowance_mm = seq.allowanceMm.value;
   if (seq.allowanceMm.Bound())
-    out["allowance_mm_expr"] = seq.allowanceMm.expr;
+    out.allowance_mm_expr = seq.allowanceMm.expr;
   return out;
 }
 
@@ -1544,25 +1548,35 @@ double MateRotationRadians(bool hasDeg, double deg, double current) {
 // Mate limits on the wire (docs/assemblies/README.md#mate-limits): in the
 // units a caller writes, each key naming its own -- the file keeps radians
 // and mm, as it keeps the mate's values.
-json MateLimitsJson(const Mate& m) {
-  json l = json::object();
-  const auto range = [&](const char* key, const std::optional<MateRange>& r,
-                         bool deg) {
+// A mate's limits on the wire: degrees and mm, as the keys say; empty when
+// it has none.
+std::optional<MateLimits> MateLimitsOf(const Mate& m) {
+  MateLimits l;
+  bool any = false;
+  const auto range = [&](std::optional<std::array<double, 2>>& at,
+                         std::optional<std::array<std::string, 2>>& texts,
+                         const std::optional<MateRange>& r, bool deg) {
     if (!r)
       return;
-    l[key] = deg ? json::array({angles::ToDegrees(r->min.value),
-                                angles::ToDegrees(r->max.value)})
-                 : json::array({r->min.value, r->max.value});
-    WriteExprTexts(l, key, {r->min.expr, r->max.expr});
+    any = true;
+    at = deg ? std::array<double, 2>{angles::ToDegrees(r->min.value),
+                                     angles::ToDegrees(r->max.value)}
+             : std::array<double, 2>{r->min.value, r->max.value};
+    if (!r->min.expr.empty() || !r->max.expr.empty())
+      texts = std::array<std::string, 2>{r->min.expr, r->max.expr};
   };
-  range("rotation_range_deg", m.rotationRange, true);
-  range("offset_range_mm", m.offsetRange, false);
-  range("dx_range_mm", m.dxRange, false);
-  range("dy_range_mm", m.dyRange, false);
+  range(l.rotation_range_deg, l.rotation_range_deg_expr, m.rotationRange, true);
+  range(l.offset_range_mm, l.offset_range_mm_expr, m.offsetRange, false);
+  range(l.dx_range_mm, l.dx_range_mm_expr, m.dxRange, false);
+  range(l.dy_range_mm, l.dy_range_mm_expr, m.dyRange, false);
   if (m.coneRad) {
-    l["cone_deg"] = m.coneRad->Degrees();
-    WriteExprText(l, "cone_deg", m.coneRad->expr);
+    any = true;
+    l.cone_deg = m.coneRad->Degrees();
+    if (!m.coneRad->expr.empty())
+      l.cone_deg_expr = m.coneRad->expr;
   }
+  if (!any)
+    return std::nullopt;
   return l;
 }
 
@@ -1728,20 +1742,110 @@ const char* MateStatus(const Mate& m, const std::set<uint64_t>& redundant) {
   return redundant.count(m.id) ? "redundant" : "satisfied";
 }
 
-json MateJson(const Mate& m) {
-  json j = DocumentIO::MateToJson(m);
-  j.erase("limits");
-  if (json l = MateLimitsJson(m); !l.empty())
-    j["limits"] = std::move(l);
+std::optional<std::string> ExprTextOf(const std::string& e) {
+  if (e.empty())
+    return std::nullopt;
+  return e;
+}
+
+std::array<double, 4> QuatXyzw(const glm::dquat& q) {
+  return {q.x, q.y, q.z, q.w};
+}
+
+// A named face or edge of a connector's anchor, with the print taken of it
+// when the print is of that name (DocumentIO's PutPrint).
+MateAnchorRef AnchorRefOf(const ElementRef& e,
+                          const std::optional<sketch::ElementPrint>& print,
+                          bool face) {
+  MateAnchorRef r;
+  r.feature_id = e.featureId;
+  r.element = e.name;
+  if (print && print->element == e.name) {
+    AsmElementPrint& f = r.fingerprint.emplace();
+    f.element = print->element;
+    f.shape = print->shape;
+    (face ? f.area_mm2 : f.length_mm) = print->size;
+    f.centroid_mm = Xyz(print->centroid);
+  }
+  return r;
+}
+
+// A mate's side, as the file writes it (DocumentIO's ConnectorToJson).
+MateConnector ConnectorOf(const Connector& c) {
+  MateConnector j;
+  j.occurrence = c.occurrenceId;
+  if (!c.innerPath.empty())
+    j.inner_path = c.innerPath;
+  if (c.anchor.frameId != 0) {
+    j.anchor.frame = c.anchor.frameId;
+  } else if (c.anchor.origin) {
+    j.anchor.origin = true;
+  } else {
+    j.anchor.face = AnchorRefOf(c.anchor.face, c.anchor.facePrint, true);
+    if (c.anchor.snapEdge.IsSet())
+      j.anchor.snap_edge =
+          AnchorRefOf(c.anchor.snapEdge, c.anchor.snapPrint, false);
+    if (c.anchor.snapEdge2.IsSet())
+      j.anchor.snap_edge2 =
+          AnchorRefOf(c.anchor.snapEdge2, c.anchor.snap2Print, false);
+  }
+  return j;
+}
+
+// A mate as list_mates lists it, its status from no solve (list_mates'
+// word; a caller that solved says its own).
+MateRow MateRowOf(const Mate& m) {
+  MateRow j;
+  j.id = m.id;
+  j.name = m.name;
   // On the wire `type` is the mate KIND — the word add_mate(type=…) takes.
   // The file keeps `mate_type` beside a constant "Mate", and a list whose
   // every row said type "Mate" read as if the kind had been lost.
-  j["type"] = j.at("mate_type");
-  j.erase("mate_type");
-  j["rotation_deg"] = m.rotation.Degrees();
+  j.type = DocumentIO::MateToJson(m).at("mate_type").get<std::string>();
+  j.a = ConnectorOf(m.a);
+  j.b = ConnectorOf(m.b);
+  j.flipped = m.flipped;
+  j.rotation = m.rotation.value;
+  j.rotation_deg = m.rotation.Degrees();
   // The text is in degrees: it stands beside rotation_deg, not the radians.
-  j.erase("rotation_expr");
-  WriteExprText(j, "rotation_deg", m.rotation.expr);
+  j.rotation_deg_expr = ExprTextOf(m.rotation.expr);
+  j.offset = m.offset.value;
+  j.offset_expr = ExprTextOf(m.offset.expr);
+  if (m.dx != 0.0 || m.dx.Bound()) {
+    j.dx = m.dx.value;
+    j.dx_expr = ExprTextOf(m.dx.expr);
+  }
+  if (m.dy != 0.0 || m.dy.Bound()) {
+    j.dy = m.dy.value;
+    j.dy_expr = ExprTextOf(m.dy.expr);
+  }
+  if (m.ballRotation != glm::dquat(1.0, 0.0, 0.0, 0.0))
+    j.ball_rotation = QuatXyzw(m.ballRotation);
+  j.limits = MateLimitsOf(m);
+  if (m.joint) {
+    MateJointRow& jr = j.joint.emplace();
+    jr.kind = DocumentIO::JointKindToString(m.joint->kind);
+    if (m.joint->weld) {
+      const WeldSpec& w = *m.joint->weld;
+      MateWeld& wr = jr.weld.emplace();
+      const json form = DocumentIO::WeldSpecToJson(w);
+      if (form.contains("form"))
+        wr.form = form.at("form").get<std::string>();
+      wr.a_mm = w.aMm;
+      wr.length_mm = w.lengthMm;
+      if (w.bothSides)
+        wr.both_sides = true;
+    }
+  }
+  j.status = MateStatus(m, {});
+  return j;
+}
+
+// The same row without a status, for the calls that answer a mate they
+// made or edited.
+json MateJson(const Mate& m) {
+  json j = Answer(MateRowOf(m));
+  j.erase("status");
   return j;
 }
 
@@ -1915,57 +2019,65 @@ double ConstantAsItStands(ui::AppState& state, const Relation& r) {
 // The mates inside every flexible placement, by path, as solve_assembly
 // reports them (v129): how many of its occurrences move and how many fold
 // into it, and every one of its mates with a status.
-json FlexibleRows(ui::AppState& state, const assembly::SolveReport& rep) {
-  json rows = json::array();
+std::vector<FlexibleRow> FlexibleRowsOf(ui::AppState& state,
+                                        const assembly::SolveReport& rep) {
+  std::vector<FlexibleRow> rows;
   for (const Occurrence& F : state.assembly->GetOccurrences()) {
     if (!F.flexible)
       continue;
     const AssemblyDocument* sub = ui::AssemblyDocById(state, F.partId);
-    json row{{"occurrence", F.id},
-             {"name", F.name},
-             {"configuration_id", F.configurationId}};
+    FlexibleRow& row = rows.emplace_back();
+    row.occurrence = F.id;
+    row.name = F.name;
+    row.configuration_id = F.configurationId;
     std::string unitError;
     for (const assembly::SolveReport::InnerMate& im : rep.innerMates)
       if (im.occurrence == F.id && im.mate == 0)
         unitError = im.error;
     if (!unitError.empty() || sub == nullptr) {
-      row["error"] =
+      row.error =
           unitError.empty() ? "its sub-assembly is not loaded" : unitError;
-      rows.push_back(std::move(row));
       continue;
     }
     // Per path, as the top level reports its own: what the mates determine
     // (moving) against what stays where the sub-assembly put it.
-    row["placed_by_mates"] = F.innerPoses.size();
-    row["placed_by_transform"] =
+    row.placed_by_mates = F.innerPoses.size();
+    row.placed_by_transform =
         sub->GetOccurrences().size() - F.innerPoses.size();
-    json mates = json::array();
+    std::vector<FlexibleMateRow>& mates = row.mates.emplace();
     for (const Mate& m : sub->GetMates()) {
       if (sub->MateSuppressedIn(F.configurationId, m.id))
         continue;
-      json mj{{"path", {F.id}},
-              {"id", m.id},
-              {"name", m.name},
-              {"status", "satisfied"}};
+      FlexibleMateRow& mj = mates.emplace_back();
+      mj.path = {F.id};
+      mj.id = m.id;
+      mj.name = m.name;
+      mj.status = "satisfied";
       for (const assembly::SolveReport::InnerMate& im : rep.innerMates)
         if (im.occurrence == F.id && im.mate == m.id) {
-          mj["status"] = !im.error.empty() ? "error" : "redundant";
+          mj.status = !im.error.empty() ? "error" : "redundant";
           if (!im.error.empty())
-            mj["error"] = im.error;
+            mj.error = im.error;
           if (im.residualMm > 0.0)
-            mj["residual_mm"] = im.residualMm;
+            mj.residual_mm = im.residualMm;
         }
       if (const InnerMateDof* d = F.FindInnerMateDof(m.id)) {
         if (assembly::MateHasDof(m.type, MateDof::Rotation))
-          mj["rotation_deg"] = angles::ToDegrees(d->rotation);
+          mj.rotation_deg = angles::ToDegrees(d->rotation);
         if (assembly::MateHasDof(m.type, MateDof::Offset))
-          mj["offset"] = d->offset;
+          mj.offset = d->offset.value;
       }
-      mates.push_back(std::move(mj));
     }
-    row["mates"] = std::move(mates);
-    rows.push_back(std::move(row));
   }
+  return rows;
+}
+
+// The same rows as JSON, for the occurrence edits that answer a flexible
+// placement's in their `solve`.
+json FlexibleRows(ui::AppState& state, const assembly::SolveReport& rep) {
+  json rows = json::array();
+  for (const FlexibleRow& row : FlexibleRowsOf(state, rep))
+    rows.push_back(Answer(row));
   return rows;
 }
 
@@ -2012,37 +2124,160 @@ std::string CompanionName(const std::string& name,
 namespace {
 // What a contact relation's geometry filled (list_relations): in b's unit,
 // degrees for a turning follower.
-json ContactTableJson(const contact::Model& m) {
+ContactTableRow ContactTableOf(const contact::Model& m) {
   const contact::Table& t = m.table;
   const double unit = m.turn ? angles::kDegPerRad : 1.0;
-  const char* sfx = m.turn ? "_deg" : "_mm";
-  json out{{"points", t.nodes.size()}, {"tolerance_mm", m.tolerance}};
-  out[std::string("bound") + sfx] = t.bound * unit;
-  json drops = json::array();
-  for (const contact::Table::DropAt& d : t.drops)
-    drops.push_back({{"at_deg", angles::ToDegrees(d.a)},
-                     {"to_deg", angles::ToDegrees(d.aEnd)},
-                     {std::string("height") + sfx, (d.from - d.to) * unit}});
-  out["drops"] = drops;
-  json bridges = json::array();
+  ContactTableRow out;
+  out.points = t.nodes.size();
+  out.tolerance_mm = m.tolerance;
+  (m.turn ? out.bound_deg : out.bound_mm) = t.bound * unit;
+  for (const contact::Table::DropAt& d : t.drops) {
+    ContactDrop& row = out.drops.emplace_back();
+    row.at_deg = angles::ToDegrees(d.a);
+    row.to_deg = angles::ToDegrees(d.aEnd);
+    (m.turn ? row.height_deg : row.height_mm) = (d.from - d.to) * unit;
+  }
   for (const auto& [a0, a1] : t.bridges)
-    bridges.push_back({angles::ToDegrees(a0), angles::ToDegrees(a1)});
-  out["bridges_deg"] = bridges;
+    out.bridges_deg.push_back({angles::ToDegrees(a0), angles::ToDegrees(a1)});
   return out;
+}
+
+// A relation as list_relations lists it: the file's keys
+// (DocumentIO::RelationToJson), the ratio in the unit it was stated in, and
+// what the last solve said of it.
+RelationRow RelationRowOf(const Relation& r) {
+  RelationRow j;
+  j.type = "Relation";
+  j.id = r.id;
+  j.name = r.name;
+  j.kind = DocumentIO::RelationKindToString(r.kind);
+  if (r.HasTerms()) {
+    std::vector<RelationTermRow>& terms = j.terms.emplace();
+    for (const RelationTerm& t : r.terms) {
+      RelationTermRow& tj = terms.emplace_back();
+      tj.mate = t.mate;
+      tj.dof = DocumentIO::MateDofToString(t.dof);
+      tj.coefficient = t.coefficient.value;
+      tj.coefficient_expr = ExprTextOf(t.coefficient.expr);
+      if (!t.path.empty())
+        tj.path = t.path;
+      if (t.teeth > 0)
+        tj.teeth = t.teeth;
+    }
+    j.constant = r.phase.value;
+    j.constant_expr = ExprTextOf(r.phase.expr);
+    if (r.planetTeethSun > 0 && r.planetTeethRing > 0) {
+      j.teeth_planet_sun = r.planetTeethSun;
+      j.teeth_planet_ring = r.planetTeethRing;
+    }
+  } else {
+    j.mate_a = r.mateA;
+    j.mate_b = r.mateB;
+    if (!r.mateAPath.empty())
+      j.mate_a_path = r.mateAPath;
+    if (!r.mateBPath.empty())
+      j.mate_b_path = r.mateBPath;
+    j.dof_a = DocumentIO::MateDofToString(r.dofA);
+    j.dof_b = DocumentIO::MateDofToString(r.dofB);
+    j.ratio = r.ratio.value;
+    j.ratio_expr = ExprTextOf(r.ratio.expr);
+    if (r.teethA > 0 && r.teethB > 0) {
+      j.teeth_a = r.teethA;
+      j.teeth_b = r.teethB;
+    }
+    if (r.internal)
+      j.internal = true;
+    if (r.threadPart || r.threadFeature) {
+      j.thread_part = r.threadPart;
+      j.thread_feature = r.threadFeature;
+    }
+    j.phase = r.phase.value;
+    j.phase_expr = ExprTextOf(r.phase.expr);
+    if (!r.lift.empty()) {
+      std::vector<std::array<double, 2>>& lift = j.lift.emplace();
+      for (const auto& [angle, mm] : r.lift)
+        lift.push_back({angle, mm});
+      bool bound = false;
+      for (const auto& e : r.liftExpr)
+        bound = bound || !e[0].empty() || !e[1].empty();
+      if (bound && r.liftExpr.size() == r.lift.size())
+        j.lift_expr = r.liftExpr;
+    }
+    if (r.kind == RelationKind::Intermittent) {
+      const Relation::Intermittent& im = r.intermittent;
+      j.step = im.step.value;
+      j.step_expr = ExprTextOf(im.step.expr);
+      j.period_deg = im.periodDeg.value;
+      j.period_deg_expr = ExprTextOf(im.periodDeg.expr);
+      j.start_deg = im.startDeg.value;
+      j.start_deg_expr = ExprTextOf(im.startDeg.expr);
+      j.duration_deg = im.durationDeg.value;
+      j.duration_deg_expr = ExprTextOf(im.durationDeg.expr);
+      j.motion = im.slots > 0        ? "geneva"
+                 : !im.table.empty() ? "table"
+                                     : "uniform";
+      if (im.slots > 0)
+        j.slots = im.slots;
+      if (!im.table.empty()) {
+        std::vector<std::array<double, 2>>& t = j.table.emplace();
+        for (const auto& [f, st] : im.table)
+          t.push_back({f, st});
+      }
+    }
+    if (r.profilePart != 0 || r.profileFeature != 0)
+      j.profile = RelationProfile{r.profilePart, r.profileFeature};
+    if (r.kind == RelationKind::Contact) {
+      if (r.camOccurrence != 0)
+        j.cam = r.camOccurrence;
+      if (r.followerOccurrence != 0)
+        j.follower = r.followerOccurrence;
+      if (r.camBody != 0)
+        j.cam_body = r.camBody;
+      if (r.followerBody != 0)
+        j.follower_body = r.followerBody;
+      j.toward = r.toward < 0 ? "negative" : "positive";
+    }
+    if (r.kind == RelationKind::Freewheel || r.kind == RelationKind::Click) {
+      j.drives = DocumentIO::FreewheelDrivesToString(r.drives);
+      j.lead = r.lead;
+    }
+    if (r.teeth > 0) {
+      j.teeth = r.teeth;
+      if (r.rideMate != 0)
+        j.ride = RelationRide{r.rideAmount, r.rideMate,
+                              DocumentIO::MateDofToString(r.rideDof)};
+    }
+    // The reply's ratio in the unit it was stated in, beside the solve's.
+    if (r.kind == RelationKind::Linear && r.dofA != r.dofB) {
+      if (r.dofA == MateDof::Rotation)
+        j.ratio_mm_per_deg = r.ratio * angles::ToRadians(1.0);
+      else
+        j.ratio_deg_per_mm = r.ratio / angles::ToRadians(1.0);
+    }
+  }
+  if (!r.error.empty())
+    j.error = r.error;
+  if (!r.held.empty()) // a member nothing drove, held where it stood
+    j.held = r.held;
+  if (r.kind == RelationKind::Contact && r.contactModel)
+    j.contact = ContactTableOf(*r.contactModel);
+  return j;
 }
 } // namespace
 
 namespace {
 // A literal of an assembly as check_literals and extract_variables answer
 // it: its owner where a part's says the feature.
-json AssemblyLiteralJson(const std::string& owner,
-                         const literals::Field& field) {
-  return {{"feature", owner},
-          {"feature_id", 0},
-          {"field", field.path},
-          {"label", field.label},
-          {"quantity", literals::QuantityName(field.quantity)},
-          {"value", field.value}};
+remote::LiteralRow AssemblyLiteralRow(const literals::LiteralFinding& f) {
+  remote::LiteralRow row;
+  row.feature = f.feature;
+  row.feature_id = 0;
+  row.field = f.field.path;
+  row.label = f.field.label;
+  row.quantity = literals::QuantityName(f.field.quantity);
+  row.value = f.field.value;
+  row.variables = f.variables;
+  return row;
 }
 
 // The assembly check_literals / extract_variables means: `part` naming one,
@@ -2141,65 +2376,91 @@ std::vector<attach::LeafRef> LeafRefs(const RpcParams& p, const char* key) {
 
 } // namespace
 
-json AttachmentJson(const attach::Report& rep) {
-  json ground = json::array();
+namespace {
+// A count by kind into the field of that name; a kind the struct does not
+// name is a programming error, refused rather than dropped from the answer.
+void CountMateKind(AttachmentMates& m, const std::string& kind, int n) {
+  std::optional<int>* at = kind == "fastened"      ? &m.fastened
+                           : kind == "revolute"    ? &m.revolute
+                           : kind == "slider"      ? &m.slider
+                           : kind == "cylindrical" ? &m.cylindrical
+                           : kind == "planar"      ? &m.planar
+                           : kind == "ball"        ? &m.ball
+                                                   : nullptr;
+  if (at == nullptr)
+    throw std::logic_error("check_attachment: a mate of kind '" + kind +
+                           "' has no field in AttachmentMates");
+  *at = at->value_or(0) + n;
+}
+
+void CountCredited(AttachmentCredited& c, const std::string& kind) {
+  std::optional<int>* at = kind == "weld"       ? &c.weld
+                           : kind == "braze"    ? &c.braze
+                           : kind == "bond"     ? &c.bond
+                           : kind == "press"    ? &c.press
+                           : kind == "clamp"    ? &c.clamp
+                           : kind == "clip"     ? &c.clip
+                           : kind == "fastener" ? &c.fastener
+                           : kind == "seat"     ? &c.seat
+                           : kind == "mate"     ? &c.mate
+                           : kind == "route"    ? &c.route
+                                                : nullptr;
+  if (at == nullptr)
+    throw std::logic_error("check_attachment: a hold of kind '" + kind +
+                           "' has no field in AttachmentCredited");
+  *at = at->value_or(0) + 1;
+}
+
+AttachmentCheck AttachmentOf(const attach::Report& rep) {
+  AttachmentCheck out;
   for (size_t g : rep.ground)
-    ground.push_back(rep.paths[g]);
-  json floating = json::array();
+    out.ground.push_back(rep.paths[g]);
   size_t floatingCount = 0;
   for (size_t k = 0; k < rep.floating.size(); k++) {
-    json parts = json::array();
+    AttachmentPiece& piece = out.floating.emplace_back();
+    piece.line = rep.pieceLines[k];
     for (size_t i : rep.floating[k]) {
       const attach::Has& h = rep.has.at(i);
-      json touching = json::array();
+      AttachmentPart& row = piece.parts.emplace_back();
+      row.path = rep.paths[i];
+      row.occurrence = rep.roots[i];
+      row.line = h.line;
+      for (const auto& [kind, n] : h.mates)
+        CountMateKind(row.mates, kind, n);
       for (size_t j : h.touching)
-        touching.push_back(rep.paths[j]);
-      json row{{"path", rep.paths[i]},
-               {"occurrence", rep.roots[i]},
-               {"line", h.line},
-               {"mates", h.mates},
-               {"touching", touching}};
+        row.touching.push_back(rep.paths[j]);
       if (h.nearest) {
-        row["nearest"] = rep.paths[*h.nearest];
-        row["nearest_mm"] = h.nearestMm;
-      } else {
-        row["nearest"] = nullptr;
+        row.nearest = rep.paths[*h.nearest];
+        row.nearest_mm = h.nearestMm;
       }
-      parts.push_back(std::move(row));
       floatingCount++;
     }
-    floating.push_back({{"line", rep.pieceLines[k]}, {"parts", parts}});
   }
-  json refused = json::array();
   for (const attach::Refusal& r : rep.refused) {
-    json row{{"kind", r.kind}, {"name", r.name}, {"why", r.why}};
+    AttachmentRefusal& row = out.refused.emplace_back();
+    row.kind = r.kind;
+    row.name = r.name;
+    row.why = r.why;
     if (r.id != 0)
-      row["id"] = r.id;
-    if (r.gapMm)
-      row["gap_mm"] = *r.gapMm;
-    refused.push_back(std::move(row));
+      row.id = r.id;
+    row.gap_mm = r.gapMm;
   }
-  json credited = json::object();
   for (const attach::Edge& e : rep.edges)
-    credited[e.kind] = credited.value(e.kind, 0) + 1;
+    CountCredited(out.credited, e.kind);
   const attach::Work& w = rep.work;
-  return json{{"ok", rep.Ok()},
-              {"ground", ground},
-              {"checked", rep.checked},
-              {"held", rep.checked - floatingCount},
-              {"floating", floating},
-              {"refused", refused},
-              {"credited", credited},
-              {"hidden", rep.hidden},
-              {"limited", rep.limited},
-              {"work",
-               {{"explored", w.explored},
-                {"joints", w.joints},
-                {"screws", w.screws},
-                {"seat_pairs", w.seatPairs},
-                {"mates", w.mates},
-                {"exact_pairs", w.exactPairs},
-                {"reused", w.reused}}}};
+  out.ok = rep.Ok();
+  out.checked = rep.checked;
+  out.held = rep.checked - floatingCount;
+  out.hidden = rep.hidden;
+  out.limited = rep.limited;
+  out.work = AttachmentWork{w.explored, w.joints,     w.screws, w.seatPairs,
+                            w.mates,    w.exactPairs, w.reused};
+  return out;
+}
+} // namespace
+
+json AttachmentJson(const attach::Report& rep) {
+  return Answer(AttachmentOf(rep));
 }
 
 namespace {
@@ -2354,14 +2615,6 @@ json AddJointMateRpc(ui::AppState& state, const RpcParams& p) {
   return out;
 }
 
-json JointRpc(ui::AppState& state, const std::string& m, const RpcParams& p) {
-  if (m == "check_attachment") {
-    // rpc-params: ground, occurrences
-    return AttachmentJson(ui::CheckActiveAttachment(
-        state, LeafRefs(p, "ground"), LeafRefs(p, "occurrences")));
-  }
-  throw std::runtime_error("unknown joint method " + m);
-}
 } // namespace
 
 namespace {
@@ -2392,6 +2645,83 @@ private:
 };
 } // namespace
 
+namespace {
+// A struct read back from the JSON a builder outside this module makes
+// (ui::CheckSeat, and fit_bearing's other ring, which is CheckSeat's rows):
+// every member of the struct's type read, a required one missing or a key
+// the struct does not have REFUSED, so the struct answers exactly what the
+// builder wrote and a key added there cannot be dropped here unseen.
+template <class T>
+void ReadAnswer(const json& j, T& v, const std::string& where) {
+  using result::IsArray;
+  using result::IsNullable;
+  using result::IsResult;
+  using result::IsVector;
+  if constexpr (std::is_same_v<T, bool> || std::is_same_v<T, std::string>) {
+    v = j.get<T>();
+  } else if constexpr (std::is_integral_v<T>) {
+    if (!j.is_number_integer())
+      throw std::logic_error(where + ": " + j.dump() + " is not an integer");
+    v = j.get<T>();
+  } else if constexpr (std::is_floating_point_v<T>) {
+    v = j.get<T>();
+  } else if constexpr (IsNullable<T>::value) {
+    if (j.is_null()) {
+      v.reset();
+    } else {
+      typename T::value_type x{};
+      ReadAnswer(j, x, where);
+      v = std::move(x);
+    }
+  } else if constexpr (IsVector<T>::value) {
+    v.clear();
+    for (const json& e : j)
+      ReadAnswer(e, v.emplace_back(), where);
+  } else if constexpr (IsArray<T>::value) {
+    if (!j.is_array() || j.size() != v.size())
+      throw std::logic_error(where + ": " + j.dump() + " is not " +
+                             std::to_string(v.size()) + " values");
+    for (size_t k = 0; k < v.size(); ++k)
+      ReadAnswer(j.at(k), v[k], where);
+  } else if constexpr (IsResult<T>::value) {
+    if (!j.is_object())
+      throw std::logic_error(where + ": " + j.dump() + " is not an object");
+    std::set<std::string> known;
+    std::apply(
+        [&](const auto&... f) {
+          (
+              [&] {
+                auto& m = v.*(f.member);
+                using M = std::decay_t<decltype(m)>;
+                const std::string key(f.name);
+                known.insert(key);
+                if constexpr (result::IsOptional<M>::value) {
+                  if (j.contains(key)) {
+                    typename M::value_type x{};
+                    ReadAnswer(j.at(key), x, where + "." + key);
+                    m = std::move(x);
+                  } else {
+                    m.reset();
+                  }
+                } else {
+                  if (!j.contains(key))
+                    throw std::logic_error(where + ": no `" + key + "`");
+                  ReadAnswer(j.at(key), m, where + "." + key);
+                }
+              }(),
+              ...);
+        },
+        LoboleResultFields(&v));
+    for (auto it = j.begin(); it != j.end(); ++it)
+      if (!known.count(it.key()))
+        throw std::logic_error(where + ": `" + it.key() +
+                               "` is not a field of its struct");
+  } else {
+    static_assert(sizeof(T) == 0, "not a result type");
+  }
+}
+} // namespace
+
 std::unique_ptr<Parking> ParkAssemblyRequest(ui::AppState& state,
                                              const std::string& m,
                                              const RpcParams& p) {
@@ -2410,7 +2740,7 @@ std::unique_ptr<Parking> ParkAssemblyRequest(ui::AppState& state,
                            [wait](ui::AppState&, const attach::Report* rep,
                                   const std::string& error) {
                              if (rep != nullptr)
-                               wait->answer = AttachmentJson(*rep);
+                               wait->answer = Answer(AttachmentOf(*rep));
                              else
                                wait->error = error;
                              wait->done = true;
@@ -2429,17 +2759,14 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
   if (m == "check_literals")
     if (AssemblyDocument* a = LiteralsAssembly(state, p, &literalsName)) {
       size_t checked = 0;
-      json lits = json::array();
+      remote::CheckLiteralsAnswer out;
+      out.part = literalsName;
       for (const literals::LiteralFinding& f :
-           ui::LintAssembly(state, *a, &checked)) {
-        json j = AssemblyLiteralJson(f.feature, f.field);
-        j["variables"] = f.variables;
-        lits.push_back(std::move(j));
-      }
-      return json{{"part", literalsName},
-                  {"literals", std::move(lits)},
-                  {"placements", json::array()},
-                  {"checked", {{"fields", checked}, {"placements", 0}}}};
+           ui::LintAssembly(state, *a, &checked))
+        out.literals.push_back(AssemblyLiteralRow(f));
+      out.checked.fields = checked;
+      out.checked.placements = 0;
+      return remote::Answer(out);
     }
   // A job's and a drawing's the same way, against the project's variables
   // (docs/cam/README.md#numbers-that-are-expressions).
@@ -2458,18 +2785,15 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
             : nullptr;
     if (job != nullptr || dwg != nullptr) {
       size_t checked = 0;
-      json lits = json::array();
+      remote::CheckLiteralsAnswer out;
+      out.part = state.parts[slot].name;
       for (const literals::LiteralFinding& f :
            job != nullptr ? ui::LintJob(state, *job, &checked)
-                          : ui::LintDrawing(state, *dwg, &checked)) {
-        json j = AssemblyLiteralJson(f.feature, f.field);
-        j["variables"] = f.variables;
-        lits.push_back(std::move(j));
-      }
-      return json{{"part", state.parts[slot].name},
-                  {"literals", std::move(lits)},
-                  {"placements", json::array()},
-                  {"checked", {{"fields", checked}, {"placements", 0}}}};
+                          : ui::LintDrawing(state, *dwg, &checked))
+        out.literals.push_back(AssemblyLiteralRow(f));
+      out.checked.fields = checked;
+      out.checked.placements = 0;
+      return remote::Answer(out);
     }
   }
   if (m == "extract_variables" && state.assembly && state.activePart >= 0 &&
@@ -2499,43 +2823,46 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
     options.reuse = p.value("reuse", false);
     const literals::ExtractPlan plan =
         ui::PlanExtractAssembly(state, *state.assembly, std::move(options));
-    json vars = json::array();
+    remote::ExtractVariablesAnswer out;
+    out.applied = false;
+    out.scope = "project";
     for (const literals::Proposal& pr : plan.proposals) {
-      json uses = json::array();
+      remote::ExtractedVariable var;
+      var.name = pr.name;
+      var.expression = pr.expression;
+      var.value = pr.value;
+      var.quantity = literals::QuantityName(pr.quantity);
+      var.existing = pr.existing;
       for (const literals::Use& u : pr.uses) {
-        json j = AssemblyLiteralJson(u.feature, u.field);
-        j.erase("value");
-        j.erase("quantity");
-        j["expression"] = u.expression;
-        uses.push_back(std::move(j));
+        remote::ExtractedUse use;
+        use.feature_id = 0;
+        use.feature = u.feature;
+        use.field = u.field.path;
+        use.label = u.field.label;
+        use.expression = u.expression;
+        var.uses.push_back(std::move(use));
       }
-      vars.push_back({{"name", pr.name},
-                      {"expression", pr.expression},
-                      {"value", pr.value},
-                      {"quantity", literals::QuantityName(pr.quantity)},
-                      {"existing", pr.existing},
-                      {"uses", std::move(uses)}});
+      out.variables.push_back(std::move(var));
     }
-    json left = json::array();
-    for (const literals::LeftAlone& l : plan.leftAlone)
-      left.push_back({{"feature_id", 0},
-                      {"feature", l.feature},
-                      {"field", l.path},
-                      {"label", l.label},
-                      {"reason", l.reason},
-                      {"value", l.value}});
-    json out = {{"applied", false},
-                {"scope", "project"},
-                {"variables", std::move(vars)},
-                {"left_alone", std::move(left)}};
+    // An assembly's left-alone literal always carries its value.
+    for (const literals::LeftAlone& l : plan.leftAlone) {
+      remote::LeftAloneRow row;
+      row.feature_id = 0;
+      row.feature = l.feature;
+      row.field = l.path;
+      row.label = l.label;
+      row.reason = l.reason;
+      row.value = l.value;
+      out.left_alone.push_back(std::move(row));
+    }
     if (!p.value("apply", false))
-      return out;
+      return remote::Answer(out);
     if (const std::string why =
             ui::ApplyExtractAssembly(state, *state.assembly, plan);
         !why.empty())
       throw std::runtime_error("extract_variables: " + why);
-    out["applied"] = !plan.proposals.empty();
-    return out;
+    out.applied = !plan.proposals.empty();
+    return remote::Answer(out);
   }
   if ((m == "check_literals" || m == "extract_variables") &&
       state.document == nullptr)
@@ -2573,15 +2900,14 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
     ui::SnapshotAssembly(state);
     state.assembly->SetSequence(std::move(seq));
     state.assembly->BumpVersion();
-    return SequenceJson(*state.assembly);
+    return remote::Answer(AssemblySequenceOf(*state.assembly));
   }
   if (m == "get_assembly_sequence") {
-    // rpc-returns-from: src/remote/RemoteAssembly.cpp
     if (!state.assembly)
       throw std::runtime_error(
           "the active document is not an assembly — switch tabs with "
           "set_active_part (see list_parts)");
-    return SequenceJson(*state.assembly);
+    return remote::Answer(AssemblySequenceOf(*state.assembly));
   }
   if (m == "fit_fastener") {
     const auto placedName = PlacedName(p);
@@ -2681,8 +3007,8 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
     if (placedName)
       NamePlaced(state, id, *placedName);
     const Occurrence* placed = state.assembly->FindById(id);
-    return json{{"occurrence", id},
-                {"part", placed != nullptr ? placed->name : std::string{}}};
+    return remote::Answer(
+        PartPlaced{id, placed != nullptr ? placed->name : std::string{}});
   }
   if (m == "list_bearings") {
     std::string why;
@@ -2690,53 +3016,56 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
                                           p.value("min_bore_mm", 0.0), &why);
     if (rows.empty())
       throw std::runtime_error(why);
-    json out = json::array();
+    BearingList out;
     for (const parts::BearingRow* r : rows) {
-      json row = {{"designation", r->designation},
-                  {"series", r->series},
-                  {"d_mm", r->d},
-                  {"D_mm", r->D},
-                  {"B_mm", r->B},
-                  {"r_min_mm", r->rMin},
-                  {"contact_deg", r->contactDeg}};
+      BearingListRow& row = out.bearings.emplace_back();
+      row.designation = r->designation;
+      row.series = r->series;
+      row.d_mm = r->d;
+      row.D_mm = r->D;
+      row.B_mm = r->B;
+      row.r_min_mm = r->rMin;
+      row.contact_deg = r->contactDeg;
       // The supplier's abutment limits, so a generator models its shoulders
       // inside them; null where the catalogue prints none
       // (docs/parts/README.md#abutment-limits).
       const parts::BearingAbutment* a = parts::AbutmentOf(r->designation);
-      const auto has = [&](double v) {
-        return a != nullptr && parts::BearingAbutment::Has(v) ? json(v)
-                                                              : json(nullptr);
+      const auto has = [&](double v) -> std::optional<double> {
+        if (a != nullptr && parts::BearingAbutment::Has(v))
+          return v;
+        return std::nullopt;
       };
-      row["d_a_min_mm"] = has(a != nullptr ? a->daMin : 0.0);
-      row["d_a_max_mm"] = has(a != nullptr ? a->daMax : 0.0);
-      row["D_a_max_mm"] = has(a != nullptr ? a->DaMax : 0.0);
-      row["r_a_max_mm"] = has(a != nullptr ? a->raMax : 0.0);
-      out.push_back(std::move(row));
+      row.d_a_min_mm = has(a != nullptr ? a->daMin : 0.0);
+      row.d_a_max_mm = has(a != nullptr ? a->daMax : 0.0);
+      row.D_a_max_mm = has(a != nullptr ? a->DaMax : 0.0);
+      row.r_a_max_mm = has(a != nullptr ? a->raMax : 0.0);
     }
-    return json{{"bearings", std::move(out)}};
+    return remote::Answer(out);
   }
   if (m == "list_spherical_bearings") {
     const double minBore = p.value("min_bore_mm", 0.0);
-    json out = json::array();
+    SphericalBearingList out;
     for (const parts::SphericalBearingRow& r : parts::AllSphericalBearings())
-      if (r.d >= minBore - 1e-9)
-        out.push_back({{"designation", r.designation},
-                       {"d_mm", r.d},
-                       {"D_mm", r.D},
-                       {"B_mm", r.B},
-                       {"C_mm", r.C},
-                       {"dk_mm", r.dk},
-                       {"alpha_deg", r.alphaDeg},
-                       {"r1_min_mm", r.r1Min},
-                       {"r2_min_mm", r.r2Min},
-                       {"mass_kg", r.massKg}});
-    if (out.empty())
+      if (r.d >= minBore - 1e-9) {
+        SphericalBearingListRow& row = out.bearings.emplace_back();
+        row.designation = r.designation;
+        row.d_mm = r.d;
+        row.D_mm = r.D;
+        row.B_mm = r.B;
+        row.C_mm = r.C;
+        row.dk_mm = r.dk;
+        row.alpha_deg = r.alphaDeg;
+        row.r1_min_mm = r.r1Min;
+        row.r2_min_mm = r.r2Min;
+        row.mass_kg = r.massKg;
+      }
+    if (out.bearings.empty())
       throw std::runtime_error(
           "no spherical plain bearing has a " + std::to_string(minBore) +
           " mm bore or larger: the largest carried is " +
           parts::AllSphericalBearings().back().designation);
-    return json{{"bearings", std::move(out)},
-                {"source", parts::SphericalSource()}};
+    out.source = parts::SphericalSource();
+    return remote::Answer(out);
   }
   if (m == "list_rod_ends") {
     std::optional<threads::Standard> thread;
@@ -2777,24 +3106,26 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
                      [](const parts::RodEndRow* a, const parts::RodEndRow* b) {
                        return a->d < b->d;
                      });
-    json out = json::array();
-    for (const parts::RodEndRow* r : rows)
-      out.push_back({{"designation", r->designation},
-                     {"series", r->series},
-                     {"male", r->male},
-                     {"right_hand", r->rightHand},
-                     {"thread", r->thread},
-                     {"d_mm", r->d},
-                     {"B_mm", r->B},
-                     {"dk_mm", r->dk},
-                     {"C1_mm", r->C1},
-                     {"d2_mm", r->d2},
-                     {"h_mm", r->h},
-                     {"thread_length_mm", r->threadLen},
-                     {"alpha_deg", r->alphaDeg},
-                     {"mass_kg", r->massKg}});
-    return json{{"rod_ends", std::move(out)},
-                {"source", parts::SphericalSource()}};
+    RodEndList out;
+    for (const parts::RodEndRow* r : rows) {
+      RodEndListRow& row = out.rod_ends.emplace_back();
+      row.designation = r->designation;
+      row.series = r->series;
+      row.male = r->male;
+      row.right_hand = r->rightHand;
+      row.thread = r->thread;
+      row.d_mm = r->d;
+      row.B_mm = r->B;
+      row.dk_mm = r->dk;
+      row.C1_mm = r->C1;
+      row.d2_mm = r->d2;
+      row.h_mm = r->h;
+      row.thread_length_mm = r->threadLen;
+      row.alpha_deg = r->alphaDeg;
+      row.mass_kg = r->massKg;
+    }
+    out.source = parts::SphericalSource();
+    return remote::Answer(out);
   }
   if (m == "add_spherical_bearing" || m == "add_rod_end") {
     const auto placedName = PlacedName(p);
@@ -2817,10 +3148,8 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
       NamePlaced(state, placed.outer, *placedName);
       NamePlaced(state, placed.inner, *placedName + " inner ring");
     }
-    return json{{"occurrence", placed.outer},
-                {"inner", placed.inner},
-                {"mate", placed.mate},
-                {"part", placed.part}};
+    return remote::Answer(
+        SwivelPlaced{placed.inner, placed.mate, placed.outer, placed.part});
   }
   if (m == "fit_rod_end") {
     const auto placedName = PlacedName(p);
@@ -2842,13 +3171,19 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
       NamePlaced(state, fit.placed.outer, *placedName);
       NamePlaced(state, fit.placed.inner, *placedName + " inner ring");
     }
-    return json{
-        {"designation", fit.designation}, {"candidates", fit.candidates},
-        {"thread", fit.thread},           {"male", fit.male},
-        {"right_hand", fit.rightHand},    {"engagement_mm", fit.engagementMm},
-        {"summary", fit.summary},         {"occurrence", fit.placed.outer},
-        {"inner", fit.placed.inner},      {"mate", fit.placed.mate},
-        {"thread_mate", fit.threadMate}};
+    RodEndFitAnswer out;
+    out.designation = fit.designation;
+    out.candidates = fit.candidates;
+    out.thread = fit.thread;
+    out.male = fit.male;
+    out.right_hand = fit.rightHand;
+    out.engagement_mm = fit.engagementMm;
+    out.summary = fit.summary;
+    out.occurrence = fit.placed.outer;
+    out.inner = fit.placed.inner;
+    out.mate = fit.placed.mate;
+    out.thread_mate = fit.threadMate;
+    return remote::Answer(out);
   }
   if (m == "add_retaining_ring") {
     const auto placedName = PlacedName(p);
@@ -2878,28 +3213,27 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
           "unknown retaining ring standard \"" + name +
           "\" — accepted: " + parts::KnownRetainingRingStandards());
     const double minSize = p.value("min_size_mm", 0.0);
-    json out = json::array();
+    RetainingRingList out;
     for (const parts::RetainingRingRow& r : parts::RetainingRings(which)) {
       if (r.d1 < minSize - 1e-9)
         continue;
-      out.push_back(
-          {{"size_mm", r.d1},
-           {"designation", parts::RetainingRingDesignation(which, r)},
-           {"s_mm", r.s},
-           {"d3_mm", r.d3},
-           {"a_mm", r.a},
-           {"b_mm", r.b},
-           {"d5_mm", r.d5},
-           {"groove",
-            {{"d2_mm", r.d2}, {"m_mm", r.m}, {"t_mm", r.t}, {"n_mm", r.n}}}});
+      RetainingRingListRow& row = out.rings.emplace_back();
+      row.size_mm = r.d1;
+      row.designation = parts::RetainingRingDesignation(which, r);
+      row.s_mm = r.s;
+      row.d3_mm = r.d3;
+      row.a_mm = r.a;
+      row.b_mm = r.b;
+      row.d5_mm = r.d5;
+      row.groove = RetainingRingGroove{r.d2, r.m, r.t, r.n};
     }
-    if (out.empty())
+    if (out.rings.empty())
       throw std::runtime_error(
           "no " + name + " ring is " + std::to_string(minSize) +
           " mm or larger: it carries " + parts::KnownRetainingRingSizes(which));
-    return json{{"standard", name},
-                {"source", parts::RetainingRingSource(which)},
-                {"rings", std::move(out)}};
+    out.standard = name;
+    out.source = parts::RetainingRingSource(which);
+    return remote::Answer(out);
   }
   if (m == "fit_retaining_ring") {
     const auto placedName = PlacedName(p);
@@ -2919,18 +3253,18 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
     const Occurrence* placed = fit.occurrence != 0
                                    ? state.assembly->FindById(fit.occurrence)
                                    : nullptr;
-    return json{{"occurrence", fit.occurrence},
-                {"part", placed != nullptr ? placed->name : fit.designation},
-                {"standard", fit.standard},
-                {"size_mm", fit.size},
-                {"designation", fit.designation},
-                {"parent", fit.parent},
-                {"groove_feature", fit.groove},
-                {"position", {fit.position.x, fit.position.y, fit.position.z}},
-                {"orientation",
-                 {fit.orientation.x, fit.orientation.y, fit.orientation.z,
-                  fit.orientation.w}},
-                {"summary", fit.summary}};
+    RetainingRingFitAnswer out;
+    out.occurrence = fit.occurrence;
+    out.part = placed != nullptr ? placed->name : fit.designation;
+    out.standard = fit.standard;
+    out.size_mm = fit.size;
+    out.designation = fit.designation;
+    out.parent = fit.parent;
+    out.groove_feature = fit.groove;
+    out.position = Xyz(fit.position);
+    out.orientation = QuatXyzw(fit.orientation);
+    out.summary = fit.summary;
+    return remote::Answer(out);
   }
   if (m == "fit_bearing") {
     const auto placedName = PlacedName(p);
@@ -2951,20 +3285,21 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
       throw std::runtime_error(fit.why);
     if (placedName)
       NamePlaced(state, fit.occurrence, *placedName);
-    return json{{"designation", fit.designation},
-                {"candidates", fit.candidates},
-                {"shaft", fit.shaft},
-                {"seat_diameter_mm", fit.seatDiameter},
-                {"shoulder", fit.shoulder},
-                {"overhang_mm", fit.overhang},
-                {"summary", fit.summary},
-                {"occurrence", fit.occurrence},
-                {"mate", fit.mate},
-                {"other_ring", fit.otherRing},
-                {"other_mate", fit.otherMate}};
+    BearingFitAnswer out;
+    out.designation = fit.designation;
+    out.candidates = fit.candidates;
+    out.shaft = fit.shaft;
+    out.seat_diameter_mm = fit.seatDiameter;
+    out.shoulder = fit.shoulder;
+    out.overhang_mm = fit.overhang;
+    out.summary = fit.summary;
+    out.occurrence = fit.occurrence;
+    out.mate = fit.mate;
+    ReadAnswer(fit.otherRing, out.other_ring, "fit_bearing other_ring");
+    out.other_mate = fit.otherMate;
+    return remote::Answer(out);
   }
   if (m == "check_seat") {
-    // rpc-returns-from: src/ui/BearingActions.cpp
     const nlohmann::json* entry = nullptr;
     if (p.contains("catalog")) {
       entry = &catalog::Find(state.catalogs, p.at("catalog").get<std::string>(),
@@ -2976,8 +3311,11 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
         throw std::runtime_error(
             "catalog handle is stale: content hash differs");
     }
-    return ui::CheckSeat(state, p.at("occurrence").get<uint64_t>(), entry,
-                         p.value("designation", std::string{}));
+    SeatCheck out;
+    ReadAnswer(ui::CheckSeat(state, p.at("occurrence").get<uint64_t>(), entry,
+                             p.value("designation", std::string{})),
+               out, "check_seat");
+    return remote::Answer(out);
   }
   if (m == "add_occurrence") {
     // Places a part OR another assembly (A5) in the active assembly. `part`
@@ -3267,13 +3605,13 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
     // lever spanned z 8..40 when the real part came near neither end, and
     // two diagnoses were made from it. Opt-in because it is a bbox per
     // occurrence and a 197-body import is a listing people do casually.
-    json arr = json::array();
+    OccurrenceList out;
     for (const Occurrence& o : state.assembly->GetOccurrences()) {
-      json oj = DocumentIO::OccurrenceToJson(o);
+      OccurrenceRow& oj = out.occurrences.emplace_back(OccurrenceRowOf(o));
       if (!o.attachError.empty())
-        oj["attach_error"] = o.attachError;
+        oj.attach_error = o.attachError;
       if (!o.attachWarning.empty())
-        oj["attach_warning"] = o.attachWarning;
+        oj.attach_warning = o.attachWarning;
       if (wantBounds) {
         glm::dvec3 bmn(0.0), bmx(0.0);
         bool have = false;
@@ -3289,20 +3627,19 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
                                       bmn, bmx);
         }
         if (have) {
-          oj["bbox_min"] = {bmn.x, bmn.y, bmn.z};
-          oj["bbox_max"] = {bmx.x, bmx.y, bmx.z};
+          oj.bbox_min = Xyz(bmn);
+          oj.bbox_max = Xyz(bmx);
         }
       }
       if (o.refKind == OccurrenceRef::Assembly) {
         const auto it = leavesByRoot.find(o.id);
-        oj["leaf_count"] =
+        oj.leaf_count =
             it == leavesByRoot.end() ? 0 : static_cast<int>(it->second.size());
         if (it != leavesByRoot.end())
-          oj["leaves"] = it->second;
+          oj.leaves = it->second;
       }
-      arr.push_back(std::move(oj));
     }
-    return json{{"occurrences", arr}};
+    return remote::Answer(out);
   }
   // Occurrence property edits. All snapshot for undo, then bump the assembly
   // version so the renderer resyncs. `id` names the occurrence.
@@ -3966,37 +4303,34 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
       throw std::runtime_error(
           "the active document is not an assembly — switch tabs with "
           "set_active_part (see list_parts)");
-    json arr = json::array();
+    MateList out;
     for (const Mate& mate : state.assembly->GetMates()) {
-      json mj = MateJson(mate);
       // Same word as solve_assembly's. list_mates does not re-solve, so
       // "redundant" is not knowable here: a mate is either carrying an
       // error from the last solve, or it is satisfied.
-      mj["status"] = MateStatus(mate, {});
+      MateRow& mj = out.mates.emplace_back(MateRowOf(mate));
       if (!mate.error.empty())
-        mj["error"] = mate.error;
+        mj.error = mate.error;
       if (mate.residualMm > 0.0) // a loop this mate closes did not close
-        mj["residual_mm"] = mate.residualMm;
+        mj.residual_mm = mate.residualMm;
       // The active configuration's overlay (v101). rotation/offset above
       // are the AUTHORED values; the part is placed at the held ones, and a
       // caller reading only the former saw a mate and a placement disagree.
       if (state.assembly->MateSuppressed(mate.id)) {
-        mj["suppressed"] = true;
-        mj["status"] = "suppressed";
+        mj.suppressed = true;
+        mj.status = "suppressed";
       }
       if (const MateOverride* hold = state.assembly->MateOverrideFor(mate.id)) {
-        json h = json::object();
+        MateHeld& h = mj.held.emplace();
         if (hold->rotation) {
-          h["rotation"] = hold->rotation->value;
-          h["rotation_deg"] = hold->rotation->Degrees();
+          h.rotation = hold->rotation->value;
+          h.rotation_deg = hold->rotation->Degrees();
         }
         if (hold->offset)
-          h["offset"] = *hold->offset;
-        mj["held"] = h;
+          h.offset = hold->offset->value;
       }
-      arr.push_back(mj);
     }
-    return json{{"mates", arr}};
+    return remote::Answer(out);
   }
   if (m == "add_relation") {
     if (!state.assembly)
@@ -5143,19 +5477,10 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
       throw std::runtime_error(
           "the active document is not an assembly — switch tabs with "
           "set_active_part (see list_parts)");
-    json arr = json::array();
-    for (const Relation& r : state.assembly->GetRelations()) {
-      json rj = DocumentIO::RelationToJson(r);
-      AddLinearUnitRatio(rj, r);
-      if (!r.error.empty())
-        rj["error"] = r.error;
-      if (!r.held.empty()) // a member nothing drove, held where it stood
-        rj["held"] = r.held;
-      if (r.kind == RelationKind::Contact && r.contactModel)
-        rj["contact"] = ContactTableJson(*r.contactModel);
-      arr.push_back(rj);
-    }
-    return json{{"relations", arr}};
+    RelationList out;
+    for (const Relation& r : state.assembly->GetRelations())
+      out.relations.push_back(RelationRowOf(r));
+    return remote::Answer(out);
   }
   if (m == "select_mate") {
     if (!state.assembly)
@@ -5191,7 +5516,7 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
           "the active document is not an assembly — switch tabs with "
           "set_active_part (see list_parts)");
     const assembly::SolveReport rep = ui::SolveActiveAssemblyReport(state);
-    json arr = json::array();
+    SolveAssemblyAnswer out;
     const std::set<uint64_t> redundant(rep.redundantMates.begin(),
                                        rep.redundantMates.end());
     for (const Mate& mate : state.assembly->GetMates()) {
@@ -5199,14 +5524,14 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
       // statement: a caller filtering on a field that is only sometimes
       // there reads "no news" as "not satisfied" (or the reverse) and
       // reports every mate as broken.
-      json mj = {{"id", mate.id},
-                 {"name", mate.name},
-                 {"status", MateStatus(mate, redundant)}};
+      SolveMateRow& mj = out.mates.emplace_back();
+      mj.id = mate.id;
+      mj.name = mate.name;
+      mj.status = MateStatus(mate, redundant);
       if (!mate.error.empty())
-        mj["error"] = mate.error;
+        mj.error = mate.error;
       if (mate.residualMm > 0.0) // its OWN miss, not the document's worst
-        mj["residual_mm"] = mate.residualMm;
-      arr.push_back(mj);
+        mj.residual_mm = mate.residualMm;
     }
     // A6: report what the loop pass found HERE, in the mutating call's own
     // response, rather than leaving it for a get_state the caller has to know
@@ -5231,61 +5556,59 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
     for (const Occurrence& o : state.assembly->GetOccurrences())
       if (!mated.count(o.id))
         byTransform++;
-    json out{{"errored_mates", rep.erroredMates},
-             {"placed", rep.placed},
-             {"occurrences", state.assembly->GetOccurrences().size()},
-             {"placed_by_mates",
-              state.assembly->GetOccurrences().size() - byTransform},
-             {"placed_by_transform", byTransform},
-             {"mates", arr}};
+    out.errored_mates = rep.erroredMates;
+    out.placed = rep.placed;
+    out.occurrences = state.assembly->GetOccurrences().size();
+    out.placed_by_mates = state.assembly->GetOccurrences().size() - byTransform;
+    out.placed_by_transform = byTransform;
     // Joint mates held apart (docs/assemblies/solver.md#holding-mates): a
     // check that failed, not a solve that did, so not in errored_mates.
     if (!rep.heldApartMates.empty())
-      out["held_apart_mates"] = rep.heldApartMates;
+      out.held_apart_mates = rep.heldApartMates;
     // v129: every flexible placement, per path — its mates are the
     // sub-assembly's and are not in `mates` above.
-    if (json rows = FlexibleRows(state, rep); !rows.empty())
-      out["flexible"] = std::move(rows);
+    if (std::vector<FlexibleRow> rows = FlexibleRowsOf(state, rep);
+        !rows.empty())
+      out.flexible = std::move(rows);
     // A rider whose hole is gone stays where it was: said here, in the
     // answer to the solve that found it
     // (docs/parts/README.md#attached-and-mated).
     if (rep.erroredAttachments > 0) {
-      out["errored_attachments"] = rep.erroredAttachments;
-      json lost = json::array();
+      out.errored_attachments = rep.erroredAttachments;
+      std::vector<AttachmentErrorRow>& lost = out.attachment_errors.emplace();
       for (const Occurrence& o : state.assembly->GetOccurrences())
         if (!o.attachError.empty())
-          lost.push_back(json{{"occurrence", o.id},
-                              {"name", o.name},
-                              {"error", o.attachError}});
-      out["attachment_errors"] = std::move(lost);
+          lost.push_back(AttachmentErrorRow{o.id, o.name, o.attachError});
     }
     if (rep.loopMates > 0) {
-      out["loop_mates"] = rep.loopMates;
-      out["dof"] = rep.dof;
-      out["loops_closed"] = rep.loopsClosed;
-      out["residual_mm"] = rep.residualMm;
-      out["redundant_mates"] = rep.redundantMates;
+      out.loop_mates = rep.loopMates;
+      out.dof = rep.dof;
+      out.loops_closed = rep.loopsClosed;
+      out.residual_mm = rep.residualMm;
+      out.redundant_mates = rep.redundantMates;
       // Which connector, tilted, would close a loop that did not close
       // (docs/assemblies/solver.md#naming-the-mate-that-keeps-a-loop-open).
       // `closes` groups them by loop; `sole` is false when that loop has
       // several equally good suspects and the numbers do not pick one.
-      json suspects = json::array();
+      std::vector<LoopSuspect> suspects;
       for (const assembly::LoopDiagnosis& d : rep.diagnoses)
         for (const assembly::LoopTiltTrial& t : d.suspects) {
           const Mate* sm = state.assembly->FindMateById(t.mate);
-          json sj = {{"mate", t.mate},
-                     {"name", sm != nullptr ? sm->name : std::string()},
-                     {"tilt_deg", angles::ToDegrees(t.tiltRad)},
-                     {"closes", d.conflicting},
-                     {"sole", d.suspects.size() == 1}};
+          LoopSuspect& sj = suspects.emplace_back();
+          sj.mate = t.mate;
+          sj.name = sm != nullptr ? sm->name : std::string();
+          sj.tilt_deg = angles::ToDegrees(t.tiltRad);
+          sj.closes = d.conflicting;
+          sj.sole = d.suspects.size() == 1;
           if (t.connector != 0)
-            sj["connector"] = std::string(1, t.connector);
-          suspects.push_back(std::move(sj));
+            sj.connector = std::string(1, t.connector);
         }
       if (!rep.loopsClosed)
-        out["suspects"] = std::move(suspects);
+        out.suspects = std::move(suspects);
     }
-    return out;
+    // errored_routes and failing_routes: the dispatcher puts them beside
+    // errored_mates (RemoteUiActions.cpp), as on every answer carrying it.
+    return remote::Answer(out);
   }
   if (m == "add_exploded_view") {
     // params: {name?} — appends an empty view. Returns its id.
@@ -5320,12 +5643,25 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
       throw std::runtime_error(
           "the active document is not an assembly — switch tabs with "
           "set_active_part (see list_parts)");
-    json views = json::array();
-    for (const ExplodedView& v : state.assembly->GetExplodedViews())
-      views.push_back(DocumentIO::ExplodedViewToJson(v));
-    return json{{"views", views},
-                {"active", state.activeExplodedView},
-                {"factor", state.explodeFactor}};
+    ExplodedViewList out;
+    for (const ExplodedView& v : state.assembly->GetExplodedViews()) {
+      ExplodedViewRow& row = out.views.emplace_back();
+      row.type = "ExplodedView";
+      row.id = v.id;
+      row.name = v.name;
+      for (const ExplodeStep& st : v.steps) {
+        ExplodeStepRow& step = row.steps.emplace_back();
+        step.occurrence = st.occurrenceId;
+        step.offset = Xyz(st.offset);
+        if (AnyBound(st.offsetExpr))
+          step.offset_expr = st.offsetExpr;
+        if (!st.path.empty())
+          step.path = st.path;
+      }
+    }
+    out.active = state.activeExplodedView;
+    out.factor = state.explodeFactor;
+    return remote::Answer(out);
   }
   if (m == "set_explode_step") {
     // params: {view, occurrence, offset: [x,y,z]} — find-or-create the step.
@@ -5468,20 +5804,15 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
     return json{{"active", state.activeExplodedView},
                 {"factor", state.explodeFactor}};
   }
-  // Joints and the attachment check: one helper, a branch each so the
-  // gates read what each takes and answers.
-  const auto joints = [&]() -> json {
+  if (m == "check_attachment") {
+    // rpc-params: ground, occurrences
     if (!state.assembly)
       throw std::runtime_error(
           "the active document is not an assembly — joints and the "
           "attachment check are an assembly's; switch tabs with "
           "set_active_part (see list_parts)");
-    return JointRpc(state, m, p);
-  };
-  if (m == "check_attachment") {
-    // rpc-params: ground, occurrences
-    // rpc-returns-from: src/remote/RemoteAssembly.cpp
-    return joints();
+    return remote::Answer(AttachmentOf(ui::CheckActiveAttachment(
+        state, LeafRefs(p, "ground"), LeafRefs(p, "occurrences"))));
   }
   if (m == "check_fasteners") {
     if (!state.assembly)
@@ -5489,14 +5820,12 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
           "the active document is not an assembly — a fastener is placed in "
           "one, so switch tabs with set_active_part (see list_parts)");
     const ui::FastenerReport rep = ui::CheckFasteners(state);
-    json findings = json::array();
+    FastenerCheckAnswer out;
     for (const ui::FastenerCheck& c : rep.findings)
-      findings.push_back(
-          json{{"occurrence", c.occurrence}, {"part", c.part}, {"why", c.why}});
-    json out{{"ok", findings.empty()},
-             {"examined", rep.examined},
-             {"skipped", rep.skipped},
-             {"findings", std::move(findings)}};
+      out.findings.push_back(FastenerFinding{c.occurrence, c.part, c.why});
+    out.ok = out.findings.empty();
+    out.examined = rep.examined;
+    out.skipped = rep.skipped;
     {
       // Empty findings over zero screws and empty findings over forty-two are
       // the same `ok: true`. The receipt tells them apart: a fastener check
@@ -5536,9 +5865,9 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
                   "resolve; nothing is known to be wrong with them, and "
                   "nothing is known to be right");
       }
-      AttachReceipt(out, receipt);
+      out.receipt = ReceiptOf(receipt);
     }
-    return out;
+    return remote::Answer(out);
   }
   if (m == "bom") {
     // Bill of materials (A4): derived, one row per (part, configuration,
@@ -5659,9 +5988,8 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
     for (const ui::PartSlot& slot : state.parts)
       if (ui::PartDocById(state, slot.id) == part)
         partName = slot.name;
-    return json{{"part", partName},
-                {"as_modelled", names.asModelled},
-                {"mirrored", names.mirrored}};
+    return remote::Answer(
+        HandNamesAnswer{names.asModelled, names.mirrored, partName});
   }
   if (m == "export_bom") {
     // params: {path} — writes the BOM as CSV. Same rows as `bom`.
