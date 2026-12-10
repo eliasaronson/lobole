@@ -42,7 +42,7 @@ COLUMNS: dict[str, str] = {
     'autosave_now': '',
     'autosave_status': '',
     'background_jobs': '',
-    'batch': 'calls:object[], stop_on_error?:bool, expect_revision?:revision, expect?:object',
+    'batch': "calls:object[], stop_on_error?:bool, expect_revision?:revision, expect?:object, rollback_on?:'regen'|'expect'|'both'",
     'bom': '',
     'branch_list': '',
     'build_feature': 'feature_id:int>=0',
@@ -281,6 +281,7 @@ class BatchParams(TypedDict):
     stop_on_error: NotRequired[bool]
     expect_revision: NotRequired[Revision]
     expect: NotRequired[Mapping[str, Any]]
+    rollback_on: NotRequired[Literal['regen', 'expect', 'both']]
 
 class BuildFeatureParams(TypedDict):
     feature_id: int

@@ -45,7 +45,7 @@
   "autosave_now": [],
   "autosave_status": [],
   "background_jobs": [],
-  "batch": ["calls", "expect", "expect_revision", "stop_on_error"],
+  "batch": ["calls", "expect", "expect_revision", "rollback_on", "stop_on_error"],
   "bom": [],
   "branch_create": ["name", "switch"],
   "branch_list": [],

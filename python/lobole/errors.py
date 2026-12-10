@@ -15,6 +15,8 @@
     │   ├── StaleRevision       code stale_revision
     │   ├── StaleSnapshot       code stale_snapshot
     │   ├── BudgetExceeded      code budget_exceeded
+    │   ├── BatchRolledBack     code batch_rolled_back: a batch with
+    │   │                       rollback_on undid itself on a bad result
     │   └── InternalError       code internal: the handler fell over
     ├── NonFiniteError      the call ran, and its answer held NaN/inf
     ├── ReturnsContract     the call ran, and its answer broke its row's
@@ -148,6 +150,22 @@ class DoesNotFit(Refused):
     fits_mm = property(lambda self: (self._field("fits") or {}).get("fits_mm"))
 
 
+class BatchRolledBack(Refused):
+    """A batch sent with `rollback_on` ran, and its result was bad, so it
+    undid itself as a failed call does: the document is as it was before the
+    batch (docs/scripting/rpc.md#a-batch-that-undoes-itself). `failed` are
+    the regen.failed rows of the features the batch broke, each {index,
+    name, error, fits?}; `checks` the judged `expect` numbers, each
+    {quantity, expected, measured, unit, deviation_pct, pass}. Either is
+    empty when that side did not roll it back."""
+    CODE = "batch_rolled_back"
+
+    failed = property(
+        lambda self: (self._field("regen") or {}).get("failed", []))
+    checks = property(
+        lambda self: (self._field("expect") or {}).get("checks", []))
+
+
 class NonFiniteError(LoboleError):
     """The answer held NaN or infinity, which JSON writes as null: the server
     listed where under `nonfinite`
@@ -233,7 +251,7 @@ _BY_CODE: dict[str, type[Refused]] = {
     cls.CODE: cls for cls in (
         MissingArgument, UnknownArgument, InvalidArgument, StaleRevision,
         StaleSnapshot, BudgetExceeded, InternalError, DeviceLost,
-        DoesNotFit)
+        DoesNotFit, BatchRolledBack)
     if cls.CODE}
 
 

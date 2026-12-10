@@ -524,17 +524,19 @@ class App(_RpcSurface):
         creates, `create=False` opens an existing one, `reuse=True` either."""
         return _open_tab(self, name, "assembly", create, reuse)
 
-    def transaction(self, stop_on_error=True, expect=None) -> Batch:
+    def transaction(self, stop_on_error=True, expect=None,
+                    rollback_on=None) -> Batch:
         """A `Batch` over several calls: one transaction, one regeneration,
         one undo step, and a rollback if any of them fails; `expect` what it
-        should produce (Batch).
+        should produce, and `rollback_on` ('regen', 'expect' or 'both')
+        whether a bad result undoes it too (Batch).
 
         Named `transaction` and not `batch` because `batch` is a generated
         RPC and `App.__getattr__` would hand you that instead — which fails
         with "missing required parameter 'calls'" and reads like a bug in the
         caller. `Part.batch()` is the same object for one part.
         """
-        return Batch(self, stop_on_error, expect)
+        return Batch(self, stop_on_error, expect, rollback_on)
 
     def new(self) -> App:
         self.call("new_project")
@@ -2823,14 +2825,15 @@ class Part(_Tab):
         return self
 
     # --- transactions ------------------------------------------------------
-    def batch(self, expect=None) -> Batch:
+    def batch(self, expect=None, rollback_on=None) -> Batch:
         """One transaction: `with part.batch() as b:` collects calls and
         sends them as one `batch` RPC — one regeneration, one undo step, and
         a rollback if any of them fails. `expect` what it should produce,
-        judged on this part (Batch)."""
+        judged on this part, and `rollback_on` whether a bad result undoes
+        it (Batch)."""
         if expect is not None and "part" not in expect:
             expect = dict(expect, part=self.id)
-        return Batch(self.app, expect=expect)
+        return Batch(self.app, expect=expect, rollback_on=rollback_on)
 
     def _body_from(self, r, feature=None):
         """A feature response, as the Body it created (looked up after the
@@ -3734,11 +3737,19 @@ class Batch:
     body_count?, bbox_mm?, tolerance_pct, part?}: judged after its last
     regeneration, a miss raises ExpectationFailed with the batch applied
     (docs/scripting/rpc.md#expect).
+
+    `rollback_on` undoes the batch on a bad RESULT as a failed call does:
+    'regen' when a feature fails that was not failing before it, 'expect'
+    on a miss of `expect` (which it then needs), 'both' on either. It
+    raises BatchRolledBack, a Refused: the document is as it was
+    (docs/scripting/rpc.md#a-batch-that-undoes-itself).
     """
 
-    def __init__(self, app, stop_on_error=True, expect=None):
+    def __init__(self, app, stop_on_error=True, expect=None,
+                 rollback_on=None):
         self.app, self.calls, self.stop_on_error = app, [], stop_on_error
         self.expect = expect
+        self.rollback_on = rollback_on
         self.results, self.response = [], None
 
     def __enter__(self):
@@ -3757,6 +3768,8 @@ class Batch:
 
     def send(self) -> dict[str, Any]:
         extra = {} if self.expect is None else {"expect": self.expect}
+        if self.rollback_on is not None:
+            extra["rollback_on"] = self.rollback_on
         self.response = self.app.batch(calls=self.calls,
                                        stop_on_error=self.stop_on_error,
                                        **extra)

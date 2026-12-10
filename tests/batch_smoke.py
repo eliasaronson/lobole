@@ -19,7 +19,8 @@ import tempfile
 import time
 
 from lobole.client import Client  # noqa: E402
-from lobole.errors import ExpectationFailed, Refused  # noqa: E402
+from lobole.errors import (BatchRolledBack, ExpectationFailed,  # noqa: E402
+                           Refused)
 from smoke_app import launch_app  # noqa: E402
 from smoke_shapes import box  # noqa: E402
 
@@ -143,6 +144,150 @@ def expectations(d):
         raise AssertionError("check_expect missed quietly")
     except ExpectationFailed as e:
         expect("body_count: measured 1, expected 3" in str(e), str(e))
+
+
+def rollback_on(d, tmp):
+    """rollback_on undoes a batch whose RESULT is bad, as a throwing call
+    does (docs/scripting/rpc.md#a-batch-that-undoes-itself): a feature the
+    batch broke, or a missed expect. The document -- its features, bodies,
+    undo history, project variables and saved flag -- is as it was; without
+    the parameter the same batch stays applied; a failure the part already
+    had does not count; and what it cannot honour is refused before any
+    call runs."""
+    d.call("add_part", name="rollbacks")
+    d.call("set_variable", name="rb_h", expression="5")
+    base = d.call("add_feature", feature={
+        "type": "Box", "name": "Base", "on": "Top", "centered": False,
+        "width": 20, "depth": 10, "height": 5, "height_expr": "rb_h"})["id"]
+    q = d.call("query_geometry", element_type="edge", on_point=[10, 0, 5],
+               expected_count=1)
+    # A round of 4 on the top front edge: it fits a 5 mm slab, not a 2 mm
+    # one.
+    d.call("add_feature", feature={
+        "type": "Fillet", "name": "Round", "radius": 4.0,
+        "edges": [{"feature_id": base,
+                   "element": q["matches"][0]["element"]}]})
+    d.call("save_project", path=os.path.join(tmp, "rollbacks.lob"))
+
+    def world():
+        st = d.call("get_state")
+        return ([f["name"] for f in st["features"]],
+                sorted(round(b["volume_mm3"], 3) for b in st["bodies"]),
+                st["can_undo"],
+                {v["name"]: v["expression"]
+                 for v in d.call("list_variables")["variables"]
+                 if v["scope"] == "project"})
+
+    good = {"method": "add_feature", "params": {"feature": {
+        "type": "Box", "name": "Good", "on": "Top", "centered": False,
+        "offset": [40, 0], "width": 5, "depth": 5, "height": 5}}}
+    # A feature that cannot build, and is not tried on a copy when added.
+    nothing = {"method": "add_feature", "params": {"feature": {
+        "type": "Extrude", "name": "Nothing", "sketch_id": 999999,
+        "distance": 5.0, "mode": "new_body"}}}
+    thinner = {"method": "set_variable", "params": {
+        "name": "rb_h", "expression": "2"}}
+    leak = {"method": "set_variable", "params": {
+        "name": "rb_leak", "expression": "3"}}
+
+    before = world()
+    volume = sum(before[1])
+    # The batch's second feature fails to build.
+    try:
+        d.call("batch", calls=[good, nothing, leak], rollback_on="regen")
+        raise AssertionError("a batch that broke a feature stayed applied")
+    except BatchRolledBack as e:
+        print(f"  rollback_on regen says: {str(e)[:200]}...")
+        expect(e.code == "batch_rolled_back", e.diagnostic)
+        expect("'Nothing'" in str(e) and "rolled back" in str(e)
+               and "as it was before the batch" in str(e), str(e))
+        expect([f["name"] for f in e.failed] == ["Nothing"] and not e.checks,
+               f"the diagnostic carries the row: {e.diagnostic}")
+    expect(world() == before,
+           f"the features, bodies, undo history and project variables are "
+           f"as they were: {world()} vs {before}")
+    expect(not d.call("ping")["dirty"], "and the project still reads saved")
+
+    # A project variable that breaks a feature already there: the variable
+    # is undone with the rest, and the row carries the size that fits.
+    try:
+        d.call("batch", calls=[good, thinner], rollback_on="regen")
+        raise AssertionError("a batch that broke the round stayed applied")
+    except BatchRolledBack as e:
+        expect("'Round'" in str(e) and "fits up to" in str(e), str(e))
+        expect([f["name"] for f in e.failed] == ["Round"]
+               and e.failed[0].get("fits", {}).get("fits_mm") is not None,
+               f"the row carries its fits: {e.diagnostic}")
+    expect(world() == before, f"rb_h is 5 again: {world()} vs {before}")
+    expect(not d.call("ping")["dirty"], "and the project still reads saved")
+    # The next undo is the Round's own: the rollback left no step behind.
+    u = d.call("undo")
+    expect(world()[0] == [n for n in before[0] if n != "Round"],
+           f"undo took the Round back: {u} {world()}")
+    d.call("redo")
+    expect(world() == before, "and redo put it back")
+
+    # Without rollback_on the same batch stays applied, as before.
+    r = d.call("batch", calls=[good, nothing])
+    expect(not r["regen"]["ok"] and "Nothing" in str(r["regen"]["failed"]),
+           f"applied, the regen naming the failure: {r['regen']}")
+    expect(len(world()[0]) == len(before[0]) + 3, "applied")
+
+    # The part is now broken: a batch that adds a good feature is kept, the
+    # failure it did not cause notwithstanding.
+    moved = {"method": "add_feature", "params": {"feature": dict(
+        good["params"]["feature"], name="Good too", offset=[60, 0])}}
+    r = d.call("batch", calls=[moved], rollback_on="regen")
+    expect(not r["regen"]["ok"] and len(r["regen"]["failed"]) == 1,
+           f"the old failure stands, and did not undo the batch: {r['regen']}")
+    expect(len(world()[0]) == len(before[0]) + 5, "the good one is in")
+    d.call("undo")
+    d.call("undo")
+    expect(world() == before, f"back as it was: {world()} vs {before}")
+
+    # rollback_on 'expect': a miss is undone, and says the numbers.
+    try:
+        d.call("batch", calls=[good, leak], rollback_on="expect",
+               expect={"volume_mm3": volume * 2, "tolerance_pct": 1})
+        raise AssertionError("a missed expect stayed applied")
+    except BatchRolledBack as e:
+        expect("volume_mm3: measured" in str(e) and "expected" in str(e),
+               str(e))
+        expect([c["quantity"] for c in e.checks] == ["volume_mm3"]
+               and not e.checks[0]["pass"] and not e.failed,
+               f"the diagnostic carries the checks: {e.diagnostic}")
+    expect(world() == before, f"undone: {world()} vs {before}")
+    # A hit stays applied, with its expect answered.
+    r = d.call("batch", calls=[good], rollback_on="both",
+               expect={"volume_mm3": volume + 125, "tolerance_pct": 1})
+    expect(r["expect"]["ok"] and r["regen"]["ok"], f"a hit is kept: {r}")
+    d.call("undo")
+    expect(world() == before, f"one undo: {world()} vs {before}")
+
+    # What a batch cannot honour is refused before any call runs.
+    for kw, needles in (
+            ({"rollback_on": "expect"}, ["expect", "ran nothing"]),
+            ({"rollback_on": "both"}, ["expect", "ran nothing"]),
+            ({"rollback_on": "always"}, ["regen", "always"]),
+    ):
+        try:
+            d.call("batch", calls=[good, leak], **kw)
+            raise AssertionError(f"accepted: {kw}")
+        except Refused as e:
+            for needle in needles:
+                expect(needle in str(e), f"{kw}: names '{needle}': {e}")
+        expect(world() == before, f"{kw} ran nothing: {world()}")
+
+    # 'regen' judges a part, and an assembly tab has none.
+    d.call("add_assembly", name="rollback rig")
+    try:
+        d.call("batch", calls=[leak], rollback_on="regen")
+        raise AssertionError("rollback_on regen on an assembly accepted")
+    except Refused as e:
+        expect("not a part" in str(e), str(e))
+    expect("rb_leak" not in {v["name"] for v in
+                             d.call("list_variables")["variables"]},
+           "and ran nothing")
 
 
 def folded_warnings(d):
@@ -646,6 +791,7 @@ def main():
         never_in_a_batch(d)
         folded_warnings(d)
         expectations(d)
+        rollback_on(d, tmp)
         print("batch_smoke: ok")
     finally:
         app.terminate()

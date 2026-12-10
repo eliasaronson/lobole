@@ -131,6 +131,23 @@ async def build_and_see(session, call):
            and not [c for c in bad.content if c.type == "image"]
            and len((await call("get_state"))["features"]) == before,
            f"a rolled-back batch has no sheet and says so ({text[-200:]})")
+    # A batch whose RESULT misses its expect, sent with rollback_on: undone
+    # as the throwing one is, so the same "nothing was changed" ends it
+    # (docs/scripting/rpc.md#a-batch-that-undoes-itself).
+    bad = await session.call_tool("rpc", {
+        "method": "batch", "sheet": True, "params": {
+            "calls": [box_call("see e", 90, 20)],
+            "expect": {"volume_mm3": 1.0, "tolerance_pct": 1},
+            "rollback_on": "expect"}})
+    text = bad.content[0].text if bad.content else ""
+    expect(bad.is_error and "batch rolled back" in text
+           and "volume_mm3: measured" in text
+           and "nothing was changed, so it is safe to send again" in text
+           and text.endswith("No sheet: nothing was changed.")
+           and not [c for c in bad.content if c.type == "image"]
+           and len((await call("get_state"))["features"]) == before,
+           f"a batch undone by rollback_on has no sheet and says nothing "
+           f"changed ({text[-300:]})")
     # rpc('render_sheet') returns the image itself.
     r, images = content(await session.call_tool(
         "rpc", {"method": "render_sheet"}))
@@ -337,6 +354,8 @@ async def run(port):
                    "help('modeling-workflow') serves WORKFLOW")
             expect("help('modeling-workflow')" in instructions,
                    "the instructions point at help('modeling-workflow')")
+            expect("rollback_on" in instructions,
+                   "the instructions say a batch can undo a bad result")
             guide = await call("help", method="design-guide")
             expect(guide["text"].startswith("# Designing a real thing"),
                    f"help serves the design guide: {guide['text'][:60]}")

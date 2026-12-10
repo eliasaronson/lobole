@@ -1206,8 +1206,9 @@ INSTRUCTIONS = ("Tools for driving a running Loböle CAD instance. Before "
     "execute_script (python with the client pre-bound as `d`) beats a tool "
     "call per step. For many edits at once, rpc('batch', {'calls': [...]}) "
     "runs them as ONE transaction — one regeneration, one undo step, and a "
-    "rollback if any call fails; {'$ref': n} inside a call's params is the "
-    "n-th call's id. Every 3D file (STEP, IGES, STL, OBJ, PLY, glTF, BREP) "
+    "rollback if any call fails, or with rollback_on 'regen'|'expect'|'both' "
+    "if a feature it broke or a missed `expect` says the result is wrong; "
+    "{'$ref': n} inside a call's params is the n-th call's id. Every 3D file (STEP, IGES, STL, OBJ, PLY, glTF, BREP) "
     "comes in with rpc('import_step', {'path': ...}), a DXF or SVG into a "
     "sketch with rpc('import_sketch'); a REAL object as a mesh at true size "
     "from phone photos: help('docs/interchange/photos.md'); an organic "
@@ -1241,8 +1242,10 @@ def _no_sheet(name, arguments, cause):
     if isinstance(cause, ExpectationFailed):
         what = ("the script's edits are" if name == "execute_script"
                 else "the batch is")
+        undo = ("" if name == "execute_script" else
+                " Send it with rollback_on: 'expect' and a miss undoes it.")
         return (f" No sheet with an error; {what} applied: "
-                "rpc('render_sheet') shows it.")
+                "rpc('render_sheet') shows it." + undo)
     return " No sheet with an error: rpc('render_sheet') shows the part."
 
 
@@ -3576,7 +3579,9 @@ def help(method: str = "", example: str = "") -> dict:
         return {"examples": [{"name": e["name"], "about": e["about"]}
                              for e in EXAMPLES],
                 "hint": "help(example=name) returns one: send its `calls` "
-                        "as rpc('batch', {calls, expect}), then its `then`."}
+                        "as rpc('batch', {calls, expect}), then its `then`; "
+                        "with rollback_on: 'expect' a miss undoes the batch "
+                        "instead of leaving it applied."}
     if method == WORKFLOW_TOPIC:
         return {"document": WORKFLOW_TOPIC, "text": WORKFLOW}
     if method == FEATURES_TOPIC:

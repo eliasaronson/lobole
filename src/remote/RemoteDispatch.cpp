@@ -385,11 +385,17 @@ static constexpr remote::MethodDoc kServerMethods[] = {
      "document unchanged) and judged after the last regeneration as "
      "check_expect judges it, answered as `expect` {ok, checks}. A miss "
      "leaves the batch applied, as one undo step, and the message carries "
-     "`expect_failed` (one sentence per miss). In the batch's "
+     "`expect_failed` (one sentence per miss). `rollback_on` "
+     "'regen'|'expect'|'both' (off by default) undoes the batch on a bad "
+     "RESULT as a failed call does: 'regen' when a feature fails that was "
+     "not failing before the first call (a part tab only), 'expect' on a "
+     "miss (needs `expect`), 'both' on either; refused as "
+     "batch_rolled_back, the diagnostic carrying regen.failed (with fits) "
+     "or expect.checks. In the batch's "
      "regen.warnings, rows with the same warning text are folded into one, "
      "{warning, count, features: [{index, name}], more?}.",
      "calls:object[], stop_on_error?:bool, expect_revision?:revision, "
-     "expect?:object"},
+     "expect?:object, rollback_on?:'regen'|'expect'|'both'"},
     {"describe",
      "This endpoint: methods (each with the parameter keys it accepts, and "
      "a request_schema where the row is typed), "
@@ -1931,6 +1937,44 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
     if (p.contains("expect"))
       expectations = remote::ReadExpectations(state, p.at("expect"), "batch");
 
+    // Whether a bad RESULT undoes the batch as a failed call does
+    // (docs/scripting/rpc.md#a-batch-that-undoes-itself): read with the rest,
+    // so a rollback_on the batch cannot honour is refused before it runs.
+    bool rollbackOnRegen = false;
+    bool rollbackOnExpect = false;
+    if (p.contains("rollback_on")) {
+      const json& v = p.at("rollback_on");
+      if (!v.is_string() || (v != "regen" && v != "expect" && v != "both")) {
+        remote::ContractError e(
+            "batch", "invalid_argument", "/params/rollback_on",
+            json{{"enum", {"regen", "expect", "both"}}}, v,
+            "batch: 'rollback_on' must be one of: regen, expect, both; got " +
+                v.dump() + ". The batch ran nothing.");
+        e.diagnostic["accepted"] = {"regen", "expect", "both"};
+        throw e;
+      }
+      const std::string on = v.get<std::string>();
+      rollbackOnRegen = on == "regen" || on == "both";
+      rollbackOnExpect = on == "expect" || on == "both";
+      if (rollbackOnExpect && !expectations)
+        throw remote::ContractError(
+            "batch", "missing_argument", "/params/expect", "an expect object",
+            nullptr,
+            "batch: rollback_on '" + on +
+                "' rolls the batch back on an `expect` miss, and this batch "
+                "states no `expect` {volume_mm3?, mass_g?, body_count?, "
+                "bbox_mm?, tolerance_pct}. Add one, or send rollback_on "
+                "'regen'. The batch ran nothing.");
+      if (rollbackOnRegen && !state.document)
+        throw remote::ContractError(
+            "batch", "invalid_argument", "/params/rollback_on", "a part tab",
+            on,
+            "batch: rollback_on '" + on +
+                "' judges the part's regeneration, and the active tab is "
+                "not a part. Switch to the part, or send rollback_on "
+                "'expect'. The batch ran nothing.");
+    }
+
     // The marks a rollback rewinds to. Both are taken before anything runs:
     // a part batch unwinds its commands, an assembly batch restores the
     // snapshot its first mutation pushed.
@@ -1945,6 +1989,15 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
     // are stripped below, and this is what the batch's own is against.
     const json preDigest = remote::BodyDigestOf(state.document.get());
     const size_t asmMark = marks.assemblyUndo;
+    // The features failing before the first call, by id: rollback_on
+    // 'regen' undoes the batch only for a failure it introduced, so a batch
+    // that repairs part of a broken part is not undone for what it did not
+    // break.
+    std::set<uint64_t> failingBefore;
+    if (rollbackOnRegen && batchDoc != nullptr)
+      for (const auto& f : batchDoc->GetFeatures())
+        if (!f->GetError().empty())
+          failingBefore.insert(f->GetId());
 
     json results = json::array();
     json failures = json::array();
@@ -2153,6 +2206,71 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
       throw std::runtime_error(message);
     }
 
+    // The result judged before it is kept: the regeneration summary and the
+    // expectation, then either a rollback (rollback_on) or one undo step.
+    json regenNow;
+    if (state.document)
+      regenNow = remote::Answer(remote::RegenSummaryOf(*state.document));
+    json expectNow;
+    if (expectations)
+      expectNow = remote::JudgeExpectations(state, *expectations);
+    json introduced = json::array();
+    if (rollbackOnRegen && state.document && state.document.get() == batchDoc &&
+        regenNow.contains("failed")) {
+      const auto& features = state.document->GetFeatures();
+      for (const json& row : regenNow.at("failed")) {
+        const size_t index = row.value("index", size_t{0});
+        if (index < features.size() &&
+            !failingBefore.contains(features[index]->GetId()))
+          introduced.push_back(row);
+      }
+    }
+    const bool expectMissed = rollbackOnExpect && expectNow.is_object() &&
+                              !expectNow.value("ok", true);
+    if (!introduced.empty() || expectMissed) {
+      json diagnostic{{"operation", "batch"},
+                      {"code", "batch_rolled_back"},
+                      {"path", "/params/rollback_on"},
+                      {"param", "rollback_on"},
+                      {"expected", p.at("rollback_on")}};
+      std::vector<std::string> why;
+      if (!introduced.empty()) {
+        diagnostic["regen"] = {{"failed", introduced}};
+        for (const json& row : introduced) {
+          std::string said =
+              "feature '" + row.value("name", std::string()) + "' (index " +
+              std::to_string(row.value("index", size_t{0})) +
+              ") failed to build: " + row.value("error", std::string());
+          if (row.contains("fits") && row["fits"].is_object()) {
+            const json& fit = row["fits"];
+            if (fit.contains("fits_mm") && fit["fits_mm"].is_number())
+              said += " (" + fit.value("param", std::string("size")) +
+                      " fits up to " +
+                      std::format("{:.6g}", fit["fits_mm"].get<double>()) +
+                      " mm)";
+          }
+          why.push_back(said);
+        }
+      }
+      if (expectMissed) {
+        diagnostic["expect"] = {{"ok", false},
+                                {"checks", expectNow.value("checks", json())}};
+        for (const json& miss : expectNow.value("expect_failed", json::array()))
+          why.push_back("expect missed: " + miss.get<std::string>());
+      }
+      diagnostic["observed"] = why;
+      const std::string undone = RollBackEdits(state, marks);
+      std::string message = "batch rolled back (rollback_on '" +
+                            p.at("rollback_on").get<std::string>() + "'): ";
+      for (size_t i = 0; i < why.size(); i++)
+        message += (i ? "; " : "") + why[i];
+      message +=
+          ". The batch was rolled back: " +
+          (undone.empty() ? std::string("nothing had changed") : undone) +
+          ", so the document is as it was before the batch.";
+      throw remote::ContractError(message, std::move(diagnostic));
+    }
+
     // One undo step for the whole batch, and one assembly snapshot.
     if (state.commands)
       state.commands->CoalesceSince(
@@ -2171,13 +2289,16 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
       out["failed"] = std::move(failures);
     if (!batchLinks.empty())
       out["links_updated"] = std::move(batchLinks);
-    remote::AttachRegen(out, state.document.get(), preDigest);
-    if (out.contains("regen"))
+    if (state.document) {
+      out["regen"] = std::move(regenNow);
+      out["digest"] = remote::DigestJson(preDigest, *state.document);
       FoldRepeatedWarnings(out["regen"]);
-    // Judged after the last regeneration. A miss leaves the batch applied:
-    // the bodies are the evidence the caller needs to see why.
+    }
+    // Judged after the last regeneration. Without rollback_on a miss leaves
+    // the batch applied: the bodies are the evidence the caller needs to see
+    // why.
     if (expectations)
-      out["expect"] = remote::JudgeExpectations(state, *expectations);
+      out["expect"] = std::move(expectNow);
     return out;
   }
 
