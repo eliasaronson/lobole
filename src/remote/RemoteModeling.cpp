@@ -2844,9 +2844,8 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
               !why.empty())
             throw std::runtime_error("HolePattern copy refused: " + why +
                                      ". The document is unchanged");
-          const json taken = DocumentIO::FeatureToJson(*hp);
-          spec["snapshot"] = taken.at("snapshot");
-          spec["source_name"] = taken.at("source_name");
+          spec["snapshot"] = DocumentIO::FeatureToJson(*hp).at("snapshot");
+          spec["source_name"] = hp->sourceName;
         }
       }
       RefuseThread(*probe);

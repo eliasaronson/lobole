@@ -111,6 +111,7 @@
   "delete_template",
   "delete_variable",
   "derive_occurrence",
+  "derive_pattern",
   "describe",
   "design_sweep",
   "design_sweep_result",

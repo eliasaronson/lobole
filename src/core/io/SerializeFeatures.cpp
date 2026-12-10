@@ -2155,10 +2155,10 @@ json FeatureToJson(const Feature& feature) {
       // (docs/modeling/holes-and-threads.md#a-copy-from-another-part).
       j["source"] = {{"part", hp->sourcePart}, {"pattern", hp->sourcePattern}};
       j["source_name"] = hp->sourceName;
-      if (hp->facing)
-        j["facing"] = *hp->facing == HolePatternFeature::Facing::Same
-                          ? "same"
-                          : "opposed";
+      // A face meets its source face to face: opposed, said or not.
+      if (hp->facing || hp->face.IsSet())
+        j["facing"] =
+            hp->facing == HolePatternFeature::Facing::Same ? "same" : "opposed";
       j["follow"] = hp->follow;
       json holes = json::array();
       for (const HolePatternFeature::SnapshotHole& h : hp->snapshot)
