@@ -1208,6 +1208,7 @@ set(app_sources
     src/remote/RemoteShell.cpp
     src/remote/RemoteCam.cpp
     src/remote/RemoteMeasure.cpp
+    src/remote/ElementQuery.cpp
     src/remote/RemoteContact.cpp
     src/remote/RemotePrintFit.cpp
     src/remote/RemoteScanCompare.cpp

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 #include "remote/RemoteMeasure.h"
+#include "remote/ElementQuery.h"
 #include "remote/InspectionContracts.h"
 #include "remote/RemotePrint.h"
 #include "remote/results/MeasureResults.h"
@@ -211,183 +212,6 @@ json PartRevision(const Document& part, uint64_t partId) {
 }
 
 namespace {
-
-// A feature of `doc` by id or by name, for a filter; refused by name.
-Feature* FeatureParam(Document& doc, const json& j, const char* what) {
-  if (j.is_number_unsigned() || j.is_number_integer()) {
-    if (Feature* f = doc.FindFeatureById(j.get<uint64_t>()))
-      return f;
-    throw std::runtime_error(std::string(what) + ": no feature with id " +
-                             j.dump() + " in this part (get_state lists them)");
-  }
-  if (j.is_string()) {
-    // A sketch is often named for the feature it drives ("Slab", and the
-    // Slab extrude): it makes no faces, so it is not what a face was made
-    // by. Anything else sharing a name is ambiguous and said so.
-    std::vector<Feature*> hits;
-    for (size_t i = 0; i < doc.FeatureCount(); i++)
-      if (doc.GetFeature(i)->GetName() == j.get<std::string>() &&
-          doc.GetFeature(i)->TypeName() != "Sketch")
-        hits.push_back(doc.GetFeature(i));
-    if (hits.size() == 1)
-      return hits.front();
-    if (hits.empty()) {
-      for (size_t i = 0; i < doc.FeatureCount(); i++)
-        if (doc.GetFeature(i)->GetName() == j.get<std::string>())
-          throw std::runtime_error(
-              std::string(what) + ": " + j.dump() +
-              " is a Sketch, which makes no faces -- name the feature that "
-              "used it (an extrude, a cut, a hole)");
-      throw std::runtime_error(std::string(what) + ": no feature named " +
-                               j.dump() +
-                               " in this part (get_state lists them)");
-    }
-    std::string ids;
-    for (const Feature* f : hits)
-      ids += (ids.empty() ? "" : ", ") + std::to_string(f->GetId()) + " (" +
-             f->TypeName() + ")";
-    throw std::runtime_error(
-        std::string(what) + ": " + std::to_string(hits.size()) +
-        " features are named " + j.dump() + ": " + ids + " -- pass the id");
-  }
-  throw std::runtime_error(std::string(what) +
-                           " is a feature id or a feature name");
-}
-
-// list_elements' filters: the elements a feature made, in a role.
-struct ElementFilter {
-  bool hasMadeBy = false, hasRole = false;
-  uint64_t madeBy = 0;
-  // A Template instance's features (docs/modeling/templates.md#names): what
-  // the instance made is what any of them made.
-  std::set<uint64_t> madeByAlso;
-  std::string madeByLabel; // "feature 4 (Pocket, Extrude)"
-  topo::ElementRole role = topo::ElementRole::Unknown;
-  std::string roleAsked;
-  uint32_t entity = 0;
-  uint64_t via = 0; // a Derived feature of the listed part
-
-  bool Any() const { return hasMadeBy || hasRole || entity != 0 || via != 0; }
-
-  // Everything but the role and entity: what the "why" counts roles over.
-  bool MatchesMaker(const topo::ElementOrigin& o) const {
-    if (via != 0) {
-      if (o.derived.empty() || o.derived.front().derivedId != via)
-        return false;
-    } else if (hasMadeBy && !o.derived.empty()) {
-      return false; // a copy's ids are its SOURCE's: say `via`
-    }
-    return !hasMadeBy || o.madeBy == madeBy || madeByAlso.contains(o.madeBy);
-  }
-  bool Matches(const topo::ElementOrigin& o) const {
-    if (!MatchesMaker(o))
-      return false;
-    if (hasRole && o.role != role)
-      return false;
-    return entity == 0 || o.entity == entity;
-  }
-
-  std::string WhyNothing(const std::vector<Body>& bodies) const {
-    std::map<std::string, int> roles;
-    for (const Body& b : bodies)
-      for (const auto& [idx, name] : b.elementMap.names) {
-        const topo::ElementOrigin o = topo::DecodeElementName(name);
-        if (MatchesMaker(o))
-          roles[topo::ElementRoleName(o.role)]++;
-      }
-    const std::string who = hasMadeBy ? madeByLabel : "the filter";
-    if (roles.empty())
-      return who +
-             " made no face that is on this part now: it made none (a "
-             "sketch, a datum), everything it made was cut away since, or " +
-             (via != 0 ? "it is not in that Derived copy"
-                       : "the faces came in through a Derived copy (say "
-                         "`via`)");
-    std::string made;
-    for (const auto& [r, n] : roles)
-      made += (made.empty() ? "" : ", ") + r + " x" + std::to_string(n);
-    std::string asked = roleAsked;
-    if (entity != 0)
-      asked += (asked.empty() ? "" : " ") + std::string("from entity ") +
-               std::to_string(entity);
-    std::string out = who + " made " + made + " -- none " + asked;
-    if (roles.count("positional"))
-      out += ". It names its faces by position (a shell, loft, sweep, "
-             "import...), so they have no role but `positional`";
-    return out;
-  }
-};
-
-ElementFilter ParseElementFilter(ui::AppState& state, Document* listed,
-                                 const RpcParams& p) {
-  ElementFilter f;
-  Document* makers = listed; // where `made_by` names a feature
-  if (p.contains("via")) {
-    if (listed == nullptr)
-      throw std::runtime_error("via names a Derived feature of a part: pass "
-                               "`part` with it");
-    Feature* d = FeatureParam(*listed, p.at("via"), "via");
-    const auto* derived = dynamic_cast<const DerivedFeature*>(d);
-    if (derived == nullptr)
-      throw std::runtime_error("via: feature " + std::to_string(d->GetId()) +
-                               " is a " + d->TypeName() +
-                               ", not a Derived copy");
-    f.via = d->GetId();
-    makers = ui::PartDocById(state, derived->sourcePart);
-  }
-  if (p.contains("made_by")) {
-    f.hasMadeBy = true;
-    const json& mb = p.at("made_by");
-    const int owner =
-        makers != nullptr && mb.is_number_integer() &&
-                makers->FindFeatureById(mb.get<uint64_t>()) == nullptr
-            ? makers->OwnerIndex(mb.get<uint64_t>())
-            : -1;
-    if (owner >= 0) {
-      // A feature a Template instance expanded into: not in the tree, but
-      // the faces it made are named under its id.
-      f.madeBy = mb.get<uint64_t>();
-      f.madeByLabel =
-          "feature " + std::to_string(f.madeBy) +
-          " (inside the template instance '" +
-          makers->GetFeature(static_cast<size_t>(owner))->GetName() + "')";
-    } else if (makers != nullptr) {
-      Feature* m = FeatureParam(*makers, mb, "made_by");
-      f.madeBy = m->GetId();
-      f.madeByLabel = "feature " + std::to_string(m->GetId()) + " (" +
-                      m->GetName() + ", " + m->TypeName() + ")";
-      // A pattern's copies keep its SOURCE's names with an instance (#2),
-      // so the faces a pattern made are its source's, every copy included.
-      if (const auto* pat = dynamic_cast<const PatternFeature*>(m)) {
-        f.madeBy = pat->sourceId;
-        f.madeByLabel += ", whose copies are feature " +
-                         std::to_string(pat->sourceId) + "'s";
-      }
-      // A template instance made what its expanded features made.
-      m->VisitOwnedIds([&](uint64_t id) { f.madeByAlso.insert(id); });
-    } else if (mb.is_number()) {
-      f.madeBy = mb.get<uint64_t>();
-      f.madeByLabel = "feature " + std::to_string(f.madeBy);
-    } else {
-      throw std::runtime_error("made_by by name needs `part` on a job tab");
-    }
-  }
-  if (p.contains("role")) {
-    f.roleAsked = p.at("role").get<std::string>();
-    std::string r = f.roleAsked;
-    if (r == "floor")
-      r = "end_cap";
-    else if (r == "walls")
-      r = "side";
-    if (!topo::ElementRoleFromString(r, f.role))
-      throw std::runtime_error("role '" + f.roleAsked +
-                               "' is not one of: " + topo::ElementRoleList() +
-                               " (and floor = end_cap, walls = side)");
-    f.hasRole = true;
-  }
-  f.entity = p.value("entity", uint32_t{0});
-  return f;
-}
 
 // For each edge of the body (ElementMap::edgeNames order), the names of the
 // faces it bounds -- two for an ordinary edge, one for a seam. An unnamed
@@ -2155,186 +1979,35 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
     if (elementType != "face" && elementType != "edge")
       throw std::runtime_error("element_type must be face or edge");
     const bool wantFaces = elementType == "face";
-    const std::string geomType = p.value("geometry_type", "");
-    const double angleTol = glm::radians(p.value("angle_tol_deg", 5.0));
-    const double radiusTol = p.value("radius_tol", 0.01);
     const size_t maxResults = p.value("max_results", 50u);
-    const auto point3 = [&](const char* key) {
-      return remote::Vec3Param(p.at(key), std::string(key) + " (mm)");
-    };
-    // A direction is any non-zero length: [0, 0, 0] normalised to NaN and
-    // matched nothing, which read as "no such face".
-    const auto direction = [&](const char* key) {
-      const glm::dvec3 v = remote::Vec3Param(p.at(key), key);
-      const double len = glm::length(v);
-      if (!(len > 0.0) || !std::isfinite(len))
-        throw std::runtime_error(std::string(key) +
-                                 " is a direction and cannot be zero");
-      return v / len;
-    };
-    if (p.contains("near_point") && p.contains("on_point"))
-      throw std::runtime_error(
-          "near_point and on_point both read max_distance; give one — "
-          "near_point measures to a face's centroid or an edge's midpoint, "
-          "on_point to the element itself");
-    std::optional<glm::dvec3> wantNormal, wantAxis, nearPoint, onPoint;
-    if (p.contains("normal"))
-      wantNormal = direction("normal");
-    if (p.contains("axis"))
-      wantAxis = direction("axis");
-    if (p.contains("near_point"))
-      nearPoint = point3("near_point");
-    if (p.contains("on_point"))
-      onPoint = point3("on_point");
-    const double maxDistance = p.value("max_distance", onPoint ? 1e-3 : 1e30);
-    if (!(maxDistance >= 0.0))
-      throw std::runtime_error("max_distance must be >= 0 mm");
-    std::optional<double> wantRadius, minArea, maxArea, minLength, maxLength;
-    if (p.contains("radius"))
-      wantRadius = p.at("radius").get<double>();
-    if (p.contains("min_area"))
-      minArea = p.at("min_area").get<double>();
-    if (p.contains("max_area"))
-      maxArea = p.at("max_area").get<double>();
-    if (p.contains("min_length"))
-      minLength = p.at("min_length").get<double>();
-    if (p.contains("max_length"))
-      maxLength = p.at("max_length").get<double>();
-
-    size_t count = 0;
+    const GeometryQuery query = ParseGeometryQuery(p, wantFaces);
     json matches = json::array();
-    constexpr int kElementCap = 20000; // runaway guard, not a real limit
-    for (size_t bi = 0; bi < bodies.size(); bi++) {
-      if (only >= 0 && bi != static_cast<size_t>(only))
-        continue;
-      // Stable names where toponaming assigned one; unnamed elements still
-      // match (patterns aren't named yet) and are addressable by index.
-      std::map<int, std::string> names;
-      if (wantFaces)
-        for (const auto& [idx, name] : bodies[bi].elementMap.names)
-          names[idx] = name;
-      else
-        for (const auto& [idx, name] : bodies[bi].elementMap.edgeNames)
-          names[idx] = name;
-      // An on_point query keeps only elements within max_distance of the
-      // point, and an element's box is never farther from it than the
-      // element: a body or an element whose box is past it is passed over
-      // before it is described (an area integral and a classification
-      // each). A tab's face found on an 82-body frame described every face
-      // of every member, 50 ms a call.
-      std::vector<TopoDS_Shape> elems; // by index, when on_point
-      if (onPoint) {
-        const TopoDS_Shape& shape = bodies[bi].shape.GetShape();
-        if (shape.IsNull())
-          continue; // described as no element at all
-        const gp_Pnt at(onPoint->x, onPoint->y, onPoint->z);
-        const Bnd_Box point(at, at);
-        Bnd_Box whole; // the exact geometry's: no point of the body is nearer
-        BRepBndLib::Add(shape, whole, false);
-        if (whole.IsVoid() || whole.Distance(point) > maxDistance)
-          continue;
-        if (wantFaces) {
-          for (TopExp_Explorer ex(shape, TopAbs_FACE); ex.More(); ex.Next())
-            elems.push_back(ex.Current());
-        } else {
-          TopTools_IndexedMapOfShape edges; // EdgeAt's order
-          TopExp::MapShapes(shape, TopAbs_EDGE, edges);
-          for (int k = 1; k <= edges.Extent(); ++k)
-            elems.push_back(edges(k));
-        }
-      }
-      for (int idx = 0; idx < kElementCap; idx++) {
-        if (onPoint) {
-          if (static_cast<size_t>(idx) >= elems.size())
-            break;
-          Bnd_Box box;
-          BRepBndLib::Add(elems[static_cast<size_t>(idx)], box);
-          const gp_Pnt at(onPoint->x, onPoint->y, onPoint->z);
-          if (box.IsVoid() || box.Distance(Bnd_Box(at, at)) > maxDistance)
-            continue;
-        }
-        std::string kind;
-        double area = 0.0, length = 0.0, radius = 0.0;
-        bool hasRadius = false, hasAxis = false;
-        glm::dvec3 point(0.0), normal(0.0), axis(0.0);
-        if (wantFaces) {
-          const auto fi = Measure::DescribeFaceAt(bodies[bi], idx);
-          if (!fi)
-            break;
-          kind = fi->kind;
-          area = fi->area;
-          point = fi->centroid;
-          normal = fi->normal;
-          radius = fi->radius;
-          hasRadius = fi->hasRadius;
-          axis = fi->axis;
-          hasAxis = fi->hasAxis;
-        } else {
-          const auto ei = Measure::DescribeEdgeAt(bodies[bi], idx);
-          if (!ei)
-            break;
-          kind = ei->kind;
-          length = ei->length;
-          point = ei->midpoint;
-          radius = ei->radius;
-          hasRadius = ei->hasRadius;
-          axis = ei->axis;
-          hasAxis = ei->hasAxis;
-        }
-        if (!geomType.empty() && kind != geomType)
-          continue;
-        if (wantNormal && (glm::length(normal) < 0.5 ||
-                           glm::dot(glm::normalize(normal), *wantNormal) <
-                               std::cos(angleTol)))
-          continue;
-        // Axis sign is arbitrary (a cylinder axis has no outward), so |dot|.
-        if (wantAxis &&
-            (!hasAxis || std::abs(glm::dot(glm::normalize(axis), *wantAxis)) <
-                             std::cos(angleTol)))
-          continue;
-        if (wantRadius &&
-            (!hasRadius || std::abs(radius - *wantRadius) > radiusTol))
-          continue;
-        if (minArea && area < *minArea)
-          continue;
-        if (maxArea && area > *maxArea)
-          continue;
-        if (minLength && length < *minLength)
-          continue;
-        if (maxLength && length > *maxLength)
-          continue;
-        if (nearPoint && glm::length(point - *nearPoint) > maxDistance)
-          continue;
-        // Last: the one filter that runs an extrema per element.
-        if (onPoint && !Measure::DistanceToElementAt(bodies[bi], wantFaces, idx,
-                                                     *onPoint, maxDistance))
-          continue;
-        count++;
-        if (matches.size() >= maxResults)
-          continue; // keep counting, stop listing
-        json entry = {
-            {"body", bi},
-            {"index", idx},
-            {"kind", kind},
-            {"created_by", bodies[bi].createdBy},
-            {wantFaces ? "centroid" : "midpoint", {point.x, point.y, point.z}}};
-        if (wantFaces) {
-          entry["area_mm2"] = area;
-          entry["normal"] = {normal.x, normal.y, normal.z};
-        } else {
-          entry["length_mm"] = length;
-        }
-        if (hasRadius)
-          entry["radius"] = radius;
-        if (hasAxis)
-          entry["axis"] = {axis.x, axis.y, axis.z};
-        if (const auto it = names.find(idx); it != names.end())
-          entry["element"] = it->second;
-        if (blendMeasures && !wantFaces)
-          entry.update(BlendMeasuresJson(bodies[bi], idx));
-        matches.push_back(std::move(entry));
-      }
-    }
+    const size_t count =
+        RunGeometryQuery(bodies, query, only, [&](const ElementMatch& e) {
+          if (matches.size() >= maxResults)
+            return; // keep counting, stop listing
+          json entry = {{"body", e.body},
+                        {"index", e.index},
+                        {"kind", e.kind},
+                        {"created_by", bodies[e.body].createdBy},
+                        {wantFaces ? "centroid" : "midpoint",
+                         {e.point.x, e.point.y, e.point.z}}};
+          if (wantFaces) {
+            entry["area_mm2"] = e.area;
+            entry["normal"] = {e.normal.x, e.normal.y, e.normal.z};
+          } else {
+            entry["length_mm"] = e.length;
+          }
+          if (e.hasRadius)
+            entry["radius"] = e.radius;
+          if (e.hasAxis)
+            entry["axis"] = {e.axis.x, e.axis.y, e.axis.z};
+          if (e.name != nullptr)
+            entry["element"] = *e.name;
+          if (blendMeasures && !wantFaces)
+            entry.update(BlendMeasuresJson(bodies[e.body], e.index));
+          matches.push_back(std::move(entry));
+        });
     json out = {{"count", count},
                 {"matches", std::move(matches)},
                 {"truncated", count > maxResults}};

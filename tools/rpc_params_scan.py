@@ -416,7 +416,19 @@ def scan_files(paths):
     for path in paths:
         with open(path) as f:
             sources.append(f.read())
-    helpers = _helpers(sources)
+    # A helper may live beside the handlers in a file that holds no method
+    # (src/remote/ElementQuery.cpp, the one element selector): its reads are
+    # still the branch's, so every .cpp in the handlers' directories is read
+    # for helpers, and only the given paths for branches.
+    helper_sources = list(sources)
+    for d in sorted({os.path.dirname(os.path.abspath(x)) for x in paths}):
+        for f in sorted(os.listdir(d)):
+            full = os.path.join(d, f)
+            if f.endswith(".cpp") and full not in {os.path.abspath(x)
+                                                   for x in paths}:
+                with open(full) as fh:
+                    helper_sources.append(fh.read())
+    helpers = _helpers(helper_sources)
     for src in sources:
         for name, info in scan_source(src).items():
             e = merged.setdefault(name, {"keys": set(), "opaque": False,
