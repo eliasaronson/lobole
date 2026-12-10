@@ -335,6 +335,42 @@ TEST_CASE("A nutted joint a pattern mate locates ends at the far face of the "
     FAIL_CHECK(c.kind << ": " << c.why);
 }
 
+TEST_CASE("check_fasteners finds a nut inside a sub-assembly by its part, "
+          "not by the occurrence the sub-assembly shares",
+          "[parts][pattern][assembly]") {
+  ui::AppState state = MakeState();
+  const Rig r = MakeRig(state);
+  ui::FastenerRequest request;
+  request.nut = "iso4032";
+  const ui::PatternFastenerFit placed = ui::FitFastenersToPattern(
+      state, ui::PatternPick{r.panel, {}, r.panelPattern}, request);
+  INFO(placed.why);
+  REQUIRE(placed.ok);
+  CHECK(ui::CheckFasteners(state).findings.empty());
+
+  // The rig placed as one occurrence of a top assembly: the screws, nuts,
+  // panel and tab all share its id. Keyed by that alone, the panel read as
+  // the nut and the joint as running on past it.
+  size_t rig = 0;
+  for (size_t i = 0; i < state.parts.size(); i++)
+    if (state.parts[i].name == "Rig")
+      rig = i;
+  const uint64_t rigId = state.parts[rig].id;
+  ui::AddAssembly(state, "Top");
+  Occurrence o;
+  o.name = "Rig";
+  o.partId = rigId;
+  o.refKind = OccurrenceRef::Assembly;
+  o.fixed = true;
+  o.position = {0, 0, 50};
+  state.assembly->AddOccurrence(o);
+  REQUIRE(ui::SolveActiveAssembly(state) == 0);
+  const ui::FastenerReport rep = ui::CheckFasteners(state);
+  CHECK(rep.examined == 3);
+  for (const ui::FastenerCheck& c : rep.findings)
+    FAIL_CHECK(c.kind << ": " << c.why);
+}
+
 TEST_CASE("fit_fastener {pattern} refuses before it places anything",
           "[parts][pattern][assembly]") {
   ui::AppState state = MakeState();

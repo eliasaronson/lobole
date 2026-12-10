@@ -657,9 +657,13 @@ FastenerReport CheckFasteners(AppState& state) {
     const std::vector<parts::StackSegment> onAxis = parts::TraverseAxis(
         others, glm::dvec3(origin), glm::dvec3(axis), 0.0, reach);
     double nutEnds = 0.0;
-    const auto riderOn = [&](uint64_t occurrence) -> const parts::Profile* {
+    // By occurrence AND part: inside a sub-assembly every leaf shares the
+    // top-level occurrence, and keyed by that alone a panel read as the nut
+    // screwed beside it, so a weld nut under a panel was never found.
+    const auto riderOn =
+        [&](const parts::StackSegment& seg) -> const parts::Profile* {
       for (size_t b = 0; b < all.size(); b++)
-        if (all[b].occurrence == occurrence)
+        if (all[b].occurrence == seg.occurrence && all[b].partId == seg.partId)
           if (const FastenerFeature* f = SoleFastenerOf(flat[owner[b]].part))
             return parts::ProfileFor(f->standard);
       return nullptr;
@@ -758,7 +762,7 @@ FastenerReport CheckFasteners(AppState& state) {
     // that rail, so four correct side-shelf bolts were reported as having no
     // thread in a part they do not touch.
     for (const parts::StackSegment& seg : stack) {
-      const parts::Profile* rider = riderOn(seg.occurrence);
+      const parts::Profile* rider = riderOn(seg);
       if (rider == nullptr || rider->kind != parts::Kind::Nut)
         continue;
       if (nutEnds <= 0.0)
@@ -794,7 +798,7 @@ FastenerReport CheckFasteners(AppState& state) {
     // there is no correct model that looks like that.
     if (nutEnds > 0.0) {
       for (const parts::StackSegment& seg : stack) {
-        if (riderOn(seg.occurrence) != nullptr)
+        if (riderOn(seg) != nullptr)
           continue; // hardware; the nut cannot be buried in its own washer
         if (seg.enter >= nutEnds - 1e-3 || seg.exit <= nutEnds + 1e-3)
           continue;
