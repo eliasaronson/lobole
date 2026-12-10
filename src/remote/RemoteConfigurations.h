@@ -5,6 +5,7 @@
 
 #include "remote/RemoteHelpers.h"
 #include "remote/RpcParams.h"
+#include "remote/results/ConfigurationsResults.h"
 #include <nlohmann/json.hpp>
 
 #include <string>
@@ -37,6 +38,10 @@ bool HandleAssemblyConfigurationRpc(ui::AppState& state,
                                     const std::string& method,
                                     const RpcParams& params,
                                     nlohmann::json& out);
+
+// list_configurations of a part: what a read that names its `part` answers
+// from any tab (RemoteDispatch.cpp), and the part tab's own branch.
+ConfigurationList ListConfigurationsOf(const Document& doc);
 
 // One row per RPC this module dispatches (for the describe endpoint).
 std::span<const MethodDoc> ConfigurationMethodDocs();

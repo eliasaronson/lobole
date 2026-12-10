@@ -21,6 +21,30 @@ using nlohmann::json;
 
 namespace remote {
 
+namespace {
+
+// A held degree of freedom as list_configurations answers it: the turn in
+// radians and degrees (its text, in degrees, under rotation_deg_expr), the
+// slide in mm with its text.
+ConfigurationMateOverride MateOverrideOf(const MateOverride& o) {
+  ConfigurationMateOverride out;
+  out.mate = o.mate;
+  if (o.rotation) {
+    out.rotation = o.rotation->value;
+    out.rotation_deg = o.rotation->Degrees();
+    if (!o.rotation->expr.empty())
+      out.rotation_deg_expr = o.rotation->expr;
+  }
+  if (o.offset) {
+    out.offset = o.offset->value;
+    if (!o.offset->expr.empty())
+      out.offset_expr = o.offset->expr;
+  }
+  return out;
+}
+
+} // namespace
+
 // describe: one row per `m ==` branch below — extend together.
 static constexpr MethodDoc ConfigurationMethods[] = {
     {"add_configuration",
@@ -30,13 +54,10 @@ static constexpr MethodDoc ConfigurationMethods[] = {
     {"remove_configuration", "Remove a configuration by `id`.", "id"},
     {"list_configurations",
      "List configurations and the active one - of the active tab, or of "
-     "`part` (id or name) from any tab.",
-     "part?:string|int", remote::NoFlags,
-     "active:int, configurations:{id:int, name:string, "
-     "parameter_overrides?:object[], suppressed_features?:int[], "
-     "unsuppressed_features?:int[], mate_overrides?:any[], "
-     "suppressed_mates?:any[], suppressed_occurrences?:int[], "
-     "suppressed_relations?:any[]}[]"},
+     "`part` (id or name) from any tab. An assembly's mate_overrides give "
+     "a held turn as `rotation` (radians) and `rotation_deg` (degrees) and "
+     "a held slide as `offset` (mm).",
+     "part?:string|int", remote::NoFlags, remote::Returns<ConfigurationList>()},
     {"set_configuration",
      "Edit a configuration's overrides/suppressions. PART: "
      "parameter_overrides [{name, expression}], suppressed_features [ids], "
@@ -63,6 +84,22 @@ static constexpr MethodDoc ConfigurationMethods[] = {
      "`requirements` (docs/requirements/README.md#expression).",
      "id?:int>=0"},
 };
+ConfigurationList ListConfigurationsOf(const Document& doc) {
+  ConfigurationList list;
+  list.active = doc.ActiveConfiguration();
+  for (const Configuration& c : doc.GetConfigurations()) {
+    ConfigurationRow& row = list.configurations.emplace_back();
+    row.id = c.id;
+    row.name = c.name;
+    auto& overrides = row.parameter_overrides.emplace();
+    for (const auto& [name, expr] : c.parameterOverrides)
+      overrides.push_back({name, expr});
+    row.suppressed_features = c.suppressedFeatures;
+    row.unsuppressed_features = c.unsuppressedFeatures;
+  }
+  return list;
+}
+
 std::span<const MethodDoc> ConfigurationMethodDocs() {
   return ConfigurationMethods;
 }
@@ -93,18 +130,7 @@ bool HandleConfigurationRpc(ui::AppState& state, Document& doc,
     return true;
   }
   if (m == "list_configurations") {
-    json arr = json::array();
-    for (const Configuration& c : doc.GetConfigurations()) {
-      json overrides = json::array();
-      for (const auto& [name, expr] : c.parameterOverrides)
-        overrides.push_back({{"name", name}, {"expression", expr}});
-      arr.push_back({{"id", c.id},
-                     {"name", c.name},
-                     {"parameter_overrides", overrides},
-                     {"suppressed_features", c.suppressedFeatures},
-                     {"unsuppressed_features", c.unsuppressedFeatures}});
-    }
-    out = {{"configurations", arr}, {"active", doc.ActiveConfiguration()}};
+    out = remote::Answer(ListConfigurationsOf(doc));
     return true;
   }
   if (m == "set_configuration") {
@@ -208,28 +234,20 @@ bool HandleAssemblyConfigurationRpc(ui::AppState& state, AssemblyDocument& asm_,
     return true;
   }
   if (m == "list_configurations") {
-    json arr = json::array();
+    ConfigurationList list;
+    list.active = asm_.ActiveConfiguration();
     for (const Configuration& c : asm_.GetConfigurations()) {
-      json holds = json::array();
-      for (const MateOverride& o : c.mateOverrides) {
-        json oj = {{"mate", o.mate}};
-        if (o.rotation) {
-          oj["rotation"] = o.rotation->value;
-          oj["rotation_deg"] = o.rotation->Degrees();
-          WriteExprText(oj, "rotation_deg", o.rotation->expr);
-        }
-        if (o.offset)
-          WriteExpr(oj, "offset", *o.offset);
-        holds.push_back(std::move(oj));
-      }
-      arr.push_back({{"id", c.id},
-                     {"name", c.name},
-                     {"suppressed_occurrences", c.suppressedFeatures},
-                     {"suppressed_mates", c.suppressedMates},
-                     {"suppressed_relations", c.suppressedRelations},
-                     {"mate_overrides", holds}});
+      ConfigurationRow& row = list.configurations.emplace_back();
+      row.id = c.id;
+      row.name = c.name;
+      row.suppressed_occurrences = c.suppressedFeatures;
+      row.suppressed_mates = c.suppressedMates;
+      row.suppressed_relations = c.suppressedRelations;
+      auto& holds = row.mate_overrides.emplace();
+      for (const MateOverride& o : c.mateOverrides)
+        holds.push_back(MateOverrideOf(o));
     }
-    out = {{"configurations", arr}, {"active", asm_.ActiveConfiguration()}};
+    out = remote::Answer(list);
     return true;
   }
   if (m == "set_configuration") {

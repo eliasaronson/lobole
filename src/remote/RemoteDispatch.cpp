@@ -2001,10 +2001,8 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
     return smOut;
   // A read that names its part answers from any tab, like get_state.
   if (m == "list_configurations" && p.contains("part")) {
-    json cfgOut;
-    remote::HandleConfigurationRpc(
-        state, *remote::ResolvePartParam(state, p.at("part")), m, p, cfgOut);
-    return cfgOut;
+    return remote::Answer(remote::ListConfigurationsOf(
+        *remote::ResolvePartParam(state, p.at("part"))));
   }
   if (doc) {
     if (json cfgOut; remote::HandleConfigurationRpc(state, *doc, m, p, cfgOut))
