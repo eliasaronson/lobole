@@ -14,9 +14,11 @@
 #include <glm/glm.hpp>
 #include <nlohmann/json.hpp>
 
+#include <optional>
 #include <string>
 #include <vector>
 
+class CADShape;
 class Document;
 
 namespace datumframe {
@@ -40,5 +42,19 @@ const char* KindLabel(const Feature& f);
 // refused (std::runtime_error naming their ids), not resolved to one.
 const Feature* Find(const Document& part, const nlohmann::json& idOrName,
                     std::string& listing);
+
+// The frame a joint stands on face `faceIndex` of `shape`
+// (docs/assemblies/solver.md#connector-frames): on the face's SURFACE, not
+// at its centroid. A plane's is the part origin projected onto it, X from
+// CADShape::FacePlane's in-plane axis and Z its outward normal; a cylinder's
+// the part origin projected onto its axis; a cone's apex and a sphere's
+// centre as FaceAxis gives them. Trimming the face (a hole through it, a
+// cope) moves its centroid and leaves this where it was. `planar` says
+// which it was. nullopt for a face with no frame of its own (a torus, a
+// free-form face). The ONE definition a joint mate's connector
+// (assembly::ConnectorLocalFrame) and a HolePattern's face anchor share, so a
+// part placed by its holes and welded by a joint never disagree.
+std::optional<glm::dmat4> JointFaceFrame(const CADShape& shape, int faceIndex,
+                                         bool* planar = nullptr);
 
 } // namespace datumframe

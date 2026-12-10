@@ -3,7 +3,9 @@
 
 #include "core/DatumFrame.h"
 
+#include "cad/CADKernel.h"
 #include "core/Document.h"
+#include "core/FrameMath.h"
 #include "core/features/DatumAxisFeature.h"
 #include "core/features/DatumPlaneFeature.h"
 #include "core/features/FrameFeature.h"
@@ -88,6 +90,22 @@ const Feature* Find(const Document& part, const nlohmann::json& v,
                              v.get<std::string>() + "' (ids " + named +
                              "), so the name does not say which: pass the id");
   return hit;
+}
+
+std::optional<glm::dmat4> JointFaceFrame(const CADShape& shape, int faceIndex,
+                                         bool* planar) {
+  glm::dvec3 origin, primary, xHint;
+  const bool plane = shape.FacePlane(faceIndex, origin, primary, xHint);
+  if (planar)
+    *planar = plane;
+  if (!plane && !shape.FaceAxis(faceIndex, origin, primary, xHint))
+    return std::nullopt;
+  const glm::dvec3 z = glm::normalize(primary);
+  if (plane)
+    origin = glm::dot(origin, z) * z;
+  else if (shape.FaceIsCylinder(faceIndex))
+    origin = origin - glm::dot(origin, z) * z;
+  return frame::Build(origin, xHint, primary);
 }
 
 } // namespace datumframe

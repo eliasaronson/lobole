@@ -917,33 +917,26 @@ ConnectorLocalFrame(const Connector& c, const AssemblyDocument& asmDoc,
       return fail(std::move(why));
     faceIdx = faceAt;
 
+    // A joint's frame stands on the face's SURFACE, not at its centroid
+    // (docs/assemblies/solver.md#holding-mates; datumframe::JointFaceFrame,
+    // which a HolePattern's face anchor shares): trimming the face -- a hole
+    // through a welded plate, a cope on a tube -- leaves it where it was. A
+    // joint holds on any face -- a tyre's bead on a toroidal seat -- and one
+    // with no frame of its own holds by its part's origin: its pose is read
+    // off where the parts stand, and its check is the faces' gap.
+    if (jointFrame) {
+      if (const auto f = datumframe::JointFaceFrame(on->shape, *faceIdx))
+        return placed(*f);
+      return placed(glm::dmat4(1.0));
+    }
     glm::dvec3 origin, primary, xHint;
     const bool plane = on->shape.FacePlane(*faceIdx, origin, primary, xHint);
     const bool ok =
         plane || on->shape.FaceAxis(*faceIdx, origin, primary, xHint);
-    // A joint holds on any face -- a tyre's bead on a toroidal seat -- and
-    // one with no frame of its own holds by its part's origin: its pose is
-    // read off where the parts stand, and its check is the faces' gap.
-    if (!ok && jointFrame)
-      return placed(glm::dmat4(1.0));
     if (!ok)
       return fail("face '" + ref.name +
                   "' has no connector frame (planar, cylindrical, conical, "
                   "and spherical faces do)");
-    if (jointFrame) {
-      // A joint's frame stands on the face's SURFACE, not at its centroid
-      // (docs/assemblies/solver.md#holding-mates): the part origin
-      // projected onto the plane, or onto a cylinder's axis. Trimming the
-      // face -- a hole through a welded plate, a cope on a tube -- moves the
-      // centroid and leaves this where it was. A cone's apex and a
-      // sphere's centre are on the surface's own terms already.
-      const glm::dvec3 z = glm::normalize(primary);
-      if (plane)
-        origin = glm::dot(origin, z) * z;
-      else if (on->shape.FaceIsCylinder(*faceIdx))
-        origin = origin - glm::dot(origin, z) * z;
-      return placed(FrameMatrix(origin, xHint, /*z=*/primary));
-    }
 
     // Inference snap (A2.5 phase 4): override the origin with the snapped
     // edge's characteristic point (a hole center, etc.), keeping the face's Z
