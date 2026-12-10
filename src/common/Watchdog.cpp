@@ -190,14 +190,20 @@ bool ThresholdFromEnvironment(double* seconds, std::string* error) {
   return true;
 }
 
+std::atomic<double> g_threshold{0.0};
+
+double Threshold() { return g_threshold.load(std::memory_order_relaxed); }
+
 void Start(double thresholdSeconds, std::function<std::string()> stack) {
   if (thresholdSeconds <= 0.0 || g_thread.joinable())
     return;
+  g_threshold.store(thresholdSeconds, std::memory_order_relaxed);
   g_stack = std::move(stack);
   g_thread = std::jthread(Monitor, thresholdSeconds);
 }
 
 void Stop() {
+  g_threshold.store(0.0, std::memory_order_relaxed);
   if (g_thread.joinable()) {
     g_thread.request_stop();
     g_thread.join();

@@ -71,6 +71,7 @@
 #include "ui/ViewActions.h"
 
 #include <algorithm>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <map>
@@ -776,6 +777,12 @@ struct RemoteServer::Parked {
   // (JobGate): dispatched, it goes through every check again, parking
   // included, rather than straight to its handler.
   bool gate = false;
+  // When it was parked, and whether its wait has been reported: a wait
+  // longer than the watchdog's threshold gets a log line, and its end
+  // another (PollParked).
+  std::chrono::steady_clock::time_point since =
+      std::chrono::steady_clock::now();
+  bool reported = false;
 };
 
 bool RemoteServer::ConnectionOpen(uint64_t connection) {
@@ -816,6 +823,11 @@ public:
   explicit JobGate(std::string method) : m_method(std::move(method)) {}
   Next Poll(ui::AppState& state, const remote::RpcParams&, json&) override {
     return HeldByJobs(state, m_method) ? Next::Wait : Next::Dispatch;
+  }
+  std::string Waiting(const ui::AppState& state) const override {
+    if (ui::RouteSolvesRunning(state) && ui::LandsRouteSolves(m_method))
+      return "routes still solving off the frame";
+    return "the assembly's parts still meshing (the tessellation job)";
   }
 
 private:
@@ -985,10 +997,28 @@ void RemoteServer::PollParked(ui::AppState& state) {
       it = m_parked.erase(it);
       continue;
     }
+    // The frames run on while a request waits here, so the frame watchdog
+    // never sees it: a wait past its threshold is said in the log, and its
+    // end too (docs/architecture.md#requests-that-wait). A set_active_part
+    // once waited five minutes behind a tessellation job with no line at all.
+    const double waited = std::chrono::duration<double>(
+                              std::chrono::steady_clock::now() - parked.since)
+                              .count();
     if (next == remote::CamParking::Next::Wait) {
+      const double threshold = watchdog::Threshold();
+      if (!parked.reported && threshold > 0.0 && waited >= threshold) {
+        parked.reported = true;
+        const std::string what = parked.wait->Waiting(state);
+        LOG_WARN("rpc {} (id {}) has waited {:.1f} s, parked on {}",
+                 parked.request.method, parked.request.id.dump(), waited,
+                 what.empty() ? "its work" : what);
+      }
       ++it;
       continue;
     }
+    if (parked.reported)
+      LOG_INFO("rpc {} (id {}) waited {:.1f} s, parked", parked.request.method,
+               parked.request.id.dump(), waited);
     if (next == remote::CamParking::Next::Dispatch) {
       if (!parked.gate)
         parked.request.resumed = true;
@@ -1272,7 +1302,9 @@ size_t RemoteServer::ProcessPending(ui::AppState& state) {
 
     // Routes solving or parts meshing off the frame: a call that would wait
     // for them on the main thread waits parked, before anything of it runs
-    // (JobGate, above).
+    // (JobGate, above). A tab switch away from a meshing assembly stops the
+    // job instead: its parts have nowhere to go once the tab is left.
+    (void)remote::LeaveAssemblyMeshing(state, request.method, request.params);
     if (HeldByJobs(state, request.method)) {
       auto parked = std::make_shared<Parked>();
       parked->request = std::move(request);

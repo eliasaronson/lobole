@@ -448,6 +448,16 @@ its part building one answers when it lands, with the part as built
 ([heavy features](ui/long-operations.md#heavy-features)). The pump sets
 `AppState::rpcConnection` while it asks, so a job a parked request starts
 belongs to its client.
+**A long wait is said in the log.** The frames run on while a request is
+parked, so the frame watchdog, which watches the main loop, never sees it:
+a `set_active_part` once waited about five minutes behind a tessellation
+job with no line at all. So a request parked longer than the watchdog's
+threshold (`LOBOLE_WATCHDOG_S`, 3 s; `watchdog::Threshold()`) gets
+`rpc <method> (id N) has waited 3.0 s, parked on <what>`, the what from
+`Parking::Waiting` (the `JobGate` names the tessellation job or the routes
+solving), and its end `rpc <method> (id N) waited 6.6 s, parked`. Once each
+per parking, and nothing for a wait under the threshold. With the watchdog
+off, neither.
 A parked request holds only its OWN connection's later requests, so a
 pipelining client still gets its answers in order while other connections
 (the MCP server, a second script) are served. While anything is parked the

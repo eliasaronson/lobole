@@ -5750,4 +5750,37 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
   return std::nullopt;
 }
 
+bool LeaveAssemblyMeshing(ui::AppState& state, const std::string& method,
+                          const json& params) {
+  if (method != "set_active_part" || !state.assembly ||
+      state.tessellationJobs.empty() || !params.is_object())
+    return false;
+  // Read as the handler reads it: {part} or legacy {name} through the
+  // shared resolver, legacy {index} as a slot.
+  const json* sel = nullptr;
+  bool bySlot = false;
+  for (const char* key : {"part", "name", "index"})
+    if (params.contains(key)) {
+      if (sel != nullptr)
+        return false; // two keys: the handler refuses it
+      sel = &params.at(key);
+      bySlot = std::string_view(key) == "index";
+    }
+  if (sel == nullptr)
+    return false;
+  size_t slot = 0;
+  try {
+    slot = bySlot ? sel->get<size_t>() : remote::ResolveSlotIndex(state, *sel);
+  } catch (...) {
+    return false; // the handler says why
+  }
+  if (slot >= state.parts.size() ||
+      slot == static_cast<size_t>(state.activePart))
+    return false;
+  LOG_INFO("tab: leaving '{}' while it meshes; its tessellation job stops",
+           state.parts[static_cast<size_t>(state.activePart)].name);
+  ui::CancelTessellationJobs(state); // each worker stops at its body
+  return true;
+}
+
 } // namespace remote

@@ -46,6 +46,13 @@ public:
   // server refuses the unknown ones against what was read.
   virtual Next Poll(ui::AppState& state, const RpcParams& params,
                     nlohmann::json& answer) = 0;
+  // What the request is waiting on, in words, for the log line a long wait
+  // gets (docs/architecture.md#requests-that-wait): the frames run on while
+  // it waits, so the frame watchdog cannot see it, and without the line a
+  // caller waiting minutes had nothing to read. Empty: "its work".
+  [[nodiscard]] virtual std::string Waiting(const ui::AppState&) const {
+    return {};
+  }
 };
 
 // set_settings {gpu_device} on an instance that renders: applied, then

@@ -88,4 +88,10 @@ private:
 void Start(double thresholdSeconds, std::function<std::string()> stack);
 void Stop();
 
+// The threshold Start was given, 0 when the watchdog is off. A wait that is
+// not the main thread's -- a request parked behind a job while the loop runs
+// on (remote::Parking) -- is reported against the same number, since the
+// caller sees the same silence either way.
+double Threshold();
+
 } // namespace watchdog

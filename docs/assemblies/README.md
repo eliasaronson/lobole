@@ -1646,7 +1646,10 @@ sub-assemblies, 2009 placements of 317 part bodies, baked geometry; RTX
   - A part edited while it was meshed is dropped when it lands (its
     `PartStamp` moved) and meshed again by the next sync; leaving the
     assembly, or replacing the project, cancels the jobs (each worker stops
-    at the body it is on).
+    at the body it is on). A `set_active_part` that leaves the assembly
+    cancels them BEFORE the gate would park it (`remote::LeaveAssemblyMeshing`):
+    what they mesh has nowhere to go once the tab is left, and parked behind
+    them the switch lasted as long as the car's whole meshing.
 - **After it**, the hover pick runs once per ray and scene, and not at all
   with the cursor off the window ([picking](../rendering/README.md#picking));
   both swept every triangle each frame, 21-45 ms. A MOVING cursor is a

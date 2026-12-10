@@ -37,6 +37,16 @@ std::unique_ptr<Parking> ParkAssemblyRequest(ui::AppState& state,
                                              const std::string& method,
                                              const RpcParams& params);
 
+// A set_active_part that leaves the active assembly while its parts are
+// still meshing stops that tessellation job first, and the pump then has no
+// workers to park it behind: what the job meshes has nowhere to go once the
+// tab is left (the next sync would cancel it), and waiting for it made a tab
+// switch on the FS car as long as the whole car's meshing
+// (docs/assemblies/README.md#opening-a-big-assembly). True when it stopped
+// one. A request it cannot read is left to the handler to refuse.
+bool LeaveAssemblyMeshing(ui::AppState& state, const std::string& method,
+                          const nlohmann::json& params);
+
 // check_attachment's answer (its row's `returns`), for a caller that ran
 // the check itself: the `attached` requirement on its worker.
 nlohmann::json AttachmentJson(const attach::Report& report);
