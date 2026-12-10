@@ -349,13 +349,24 @@ TEST_CASE("check_fasteners finds a nut inside a sub-assembly by its part, "
   CHECK(ui::CheckFasteners(state).findings.empty());
 
   // The rig placed as one occurrence of a top assembly: the screws, nuts,
-  // panel and tab all share its id. Keyed by that alone, the panel read as
-  // the nut and the joint as running on past it.
+  // panel and tab all share its id. Keyed by that alone, the screws or panel
+  // mask the nut, so with a plate behind the rig on the screws' axes the
+  // check runs past the nut into the plate instead of stopping at the nut.
   size_t rig = 0;
   for (size_t i = 0; i < state.parts.size(); i++)
     if (state.parts[i].name == "Rig")
       rig = i;
   const uint64_t rigId = state.parts[rig].id;
+  const Occurrence* ot = state.assembly->FindById(r.tab);
+  REQUIRE(ot != nullptr);
+  const glm::dvec3 tabPos = ot->position;
+  const glm::dquat tabOri = ot->orientation;
+  const size_t plateSlot = ui::AddPart(state, "Plate");
+  state.document->AddFeature(std::make_unique<BoxFeature>(
+      "Plate", glm::vec3(-40, -30, -30), 80, 60, 10));
+  REQUIRE(state.document->Regenerate());
+  const uint64_t plateId = state.parts[plateSlot].id;
+
   ui::AddAssembly(state, "Top");
   Occurrence o;
   o.name = "Rig";
@@ -364,6 +375,13 @@ TEST_CASE("check_fasteners finds a nut inside a sub-assembly by its part, "
   o.fixed = true;
   o.position = {0, 0, 50};
   state.assembly->AddOccurrence(o);
+  Occurrence op;
+  op.name = "Plate";
+  op.partId = plateId;
+  op.fixed = true;
+  op.position = tabPos + o.position;
+  op.orientation = tabOri;
+  state.assembly->AddOccurrence(op);
   REQUIRE(ui::SolveActiveAssembly(state) == 0);
   const ui::FastenerReport rep = ui::CheckFasteners(state);
   CHECK(rep.examined == 3);
