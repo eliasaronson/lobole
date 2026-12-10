@@ -54,6 +54,7 @@
 #include "ui/TemplatePanel.h" // DrawSaveTemplateWindow
 #include "ui/TerminalPanel.h"
 #include "ui/VariablesPanel.h"
+#include "ui/ViewActions.h" // LargestFreeRect (the empty-state hint)
 #include "ui/ViewportHandleDraw.h"
 #include "ui/ViewportInput.h"
 
@@ -65,6 +66,7 @@
 #include <algorithm>
 #include <cfloat> // FLT_MAX (folder flyout size constraint)
 #include <cstdio> // snprintf (folder rename buffer)
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -439,14 +441,39 @@ void DrawEmptyStateHint(AppState& state) {
   const char* line2 = "Press S (or the toolbar's pencil), then click a plane "
                       "- or add a box from the toolbar";
   ImDrawList* dl = ViewportDrawList();
-  const ImVec2 c(state.viewportPos.x + state.viewportSize.x * 0.5f,
-                 state.viewportPos.y + state.viewportSize.y * 0.72f);
+  // Centred in the part of the viewport nothing covers (the view cube, a
+  // tool window: the obstacles Fit keeps the model clear of), so a narrow
+  // window does not put the cube over the text.
+  const glm::vec4 view(state.viewportPos.x, state.viewportPos.y,
+                       state.viewportPos.x + state.viewportSize.x,
+                       state.viewportPos.y + state.viewportSize.y);
+  const glm::vec4 room = LargestFreeRect(view, state.viewportObstacles);
+  const ImVec2 c((room.x + room.z) * 0.5f, room.y + (room.w - room.y) * 0.72f);
   const ImVec2 s1 = ImGui::CalcTextSize(line1);
-  const ImVec2 s2 = ImGui::CalcTextSize(line2);
   dl->AddText(ImVec2(c.x - s1.x * 0.5f, c.y), IM_COL32(200, 210, 225, 160),
               line1);
-  dl->AddText(ImVec2(c.x - s2.x * 0.5f, c.y + s1.y + 6.0f),
-              IM_COL32(160, 170, 185, 140), line2);
+  // The second line is wrapped to that room, each piece centred: drawn
+  // whole it ran off both sides of a narrow window (the AppImage catalog's
+  // 640 px test screenshot showed it cut at both edges).
+  ImFont* font = ImGui::GetFont();
+  const float size = ImGui::GetFontSize();
+  const float wrap = std::max(
+      room.z - room.x - 2.0f * ImGui::GetStyle().WindowPadding.x - 2.0f * size,
+      8.0f * size);
+  float y = c.y + s1.y + 6.0f;
+  for (const char* at = line2; *at;) {
+    const char* end =
+        font->CalcWordWrapPositionA(1.0f, at, at + std::strlen(at), wrap);
+    if (end == at) // a word wider than the line: never loop on it
+      end = at + 1;
+    const ImVec2 sz = ImGui::CalcTextSize(at, end);
+    dl->AddText(ImVec2(c.x - sz.x * 0.5f, y), IM_COL32(160, 170, 185, 140), at,
+                end);
+    y += size + 2.0f;
+    at = end;
+    while (*at == ' ')
+      ++at;
+  }
 }
 
 // Viewport-controls cheat sheet (View > Viewport Controls): a dismissable
