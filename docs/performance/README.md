@@ -464,6 +464,24 @@ cache it seeds so that it starts no renderer, are in a
 private directory. Where there is no systemd user manager it passes
 `--no-scope`.
 
+## Selective caching and incremental sync
+
+- **Selective tube and datum dependency keys.** `Document::Regenerate()` keeps
+  `TipChainHash()` on the full feature chain while also caching
+  `Feature::RegenDependency::DatumFree` datums (`Curve3D` and body-free
+  `Frame`, `DatumAxis`, and `DatumPlane` features), `PipeNewBody` pipes, and
+  `CopeTarget` copes by their declared inputs (`VisitFeatureRefs` and target/tool
+  body keys). Editing one member's path re-executes only that member and copes
+  touching it instead of rebuilding every downstream tube and datum in the
+  part.
+- **Incremental `SyncProjectScope` and render sync.** `ui::SyncProjectScopeFor`
+  regenerates parts via `Document::RegeneratePreservingUnchanged()`, keeping
+  `Version()` and `SaveStamp()` unchanged when no chain hash, body, datum, or
+  diagnostic moved, and no longer resets `state.gpu.syncedDocumentVersion` to
+  `UINT64_MAX`. Untouched parts remain clean for autosave and stay cached in
+  `AppState::partRenderCache` while `RendererSync` re-syncs only moved
+  versions (and `inContext` ghost assemblies when active).
+
 ## What it does not do yet
 
 - The fixture's hash does not cover the Python SDK (`python/lobole`) a

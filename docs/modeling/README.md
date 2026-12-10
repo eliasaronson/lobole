@@ -101,7 +101,18 @@ Topic pages:
    `LastRegenStats()` reports `{executed, cached}`; `ClearRegenCache()`
    empties it. `TipChainHash()` is the last feature's hash; baked geometry
    and the Derived stale check key on it (baked geometry is described in the
-   versioning area). A baked open has no evaluations to return to, so the
+   versioning area). **Selective dependency keys** (`Feature::RegenDependency`)
+   allow independent body-free datums (`Frame` other than `FromElement`,
+   `DatumAxis` and `DatumPlane` other than `FromFit`, and `Curve3D` as
+   `DatumFree`), `NewBody` `Pipe` (`PipeNewBody`), and `Cope` (`CopeTarget`)
+   features to cache by their own evaluated JSON, effective suppression, and
+   declared inputs (`VisitFeatureRefs` and target/tool body keys) in
+   `m_selectiveCache`, so an upstream edit skips re-executing unrelated
+   downstream branches (`tests/test_tube.cpp`). Body-bound datums and general
+   solid features keep the `FullChain` key. `Document::RegeneratePreservingUnchanged()`
+   keeps `Version()` and `SaveStamp()` intact when regeneration changes no
+   bodies, datums, chain hash, or diagnostics. A baked open has no evaluations
+   to return to, so the
    first edit and the first set back after it each rebuild. A sketch whose
    solve moves its entities keys on what they were before the solve, so the
    first regeneration after such a move is a miss once. The worm wheel also
@@ -3271,8 +3282,10 @@ reference case.
   (`BRepFill_Contact`) guide on a sweep.
 - Picking 3D points in the viewport for a fit or control curve (points are
   typed or dragged in the panel).
-- Dependency-graph cache invalidation: an edit re-runs everything after it,
-  related or not.
+- Dependency-graph cache invalidation for general solid features: an edit
+  re-runs downstream non-selective features after it (`Extrude`, `Fillet`,
+  `Boolean`, body-bound datums), whereas `DatumFree` datums, `Curve3D`,
+  `NewBody` `Pipe`, and `Cope` features cache selectively by input.
 - Inserting a feature at the rollback marker. `add_feature` appends at the
   end even with the bar set, so an import cannot be edited ahead of a
   sketch that projects it.

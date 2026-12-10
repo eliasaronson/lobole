@@ -329,6 +329,16 @@ left all 450 parts dirty, and the next autosave wrote every one of them.
 `tests/test_variables.cpp` ("A project variable edit regenerates only the
 parts that read it") holds it by each part's `Version`.
 
+In `SyncProjectScopeFor`, parts regenerate via
+`Document::RegeneratePreservingUnchanged()`, which keeps `Version()` and
+`SaveStamp()` intact when regeneration changes no chain hash, bodies, datums,
+or feature diagnostics — so an untouched part stays clean for autosave and
+retains its `PartRenderCacheStore` entry across assemblies. `SyncProjectScopeFor`
+also leaves `state.gpu.syncedDocumentVersion` intact rather than resetting it
+to `UINT64_MAX`, so `ActiveRenderVersion` (which folds the active part's
+`Version()` together with any `inContext` assembly's `Version()`) re-syncs
+only tabs and parts whose state actually moved (`tests/test_variables.cpp`).
+
 ## Literals that should be expressions
 
 A shape can be consistent and still wrong, and nothing else catches it. Four
