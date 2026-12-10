@@ -4,8 +4,10 @@
 #include "remote/RemoteMeasure.h"
 #include "remote/InspectionContracts.h"
 #include "remote/RemotePrint.h"
+#include "remote/results/MeasureResults.h"
 
 #include "cad/CADKernel.h"
+#include "cad/CADMaterials.h"
 #include "common/BuildInfo.h"
 #include "core/Angles.h"
 #include "core/AssemblySolve.h"
@@ -26,6 +28,8 @@
 #include "core/MeshFit.h"
 #include "core/MeshMeasure.h"
 #include "core/Occurrence.h"
+#include "core/PrintSettings.h"
+#include "core/PrintedMass.h"
 #include "core/Requirements.h" // OccurrenceChainText
 #include "core/ThreadStandards.h"
 #include "core/features/CurveFeature.h"
@@ -53,6 +57,7 @@
 #include "ui/DrawingActions.h" // ConfiguredPartDocument
 #include "ui/JobActions.h"
 #include "ui/PrintCheckActions.h"
+#include "ui/PrintJobActions.h"
 #include "ui/RendererSync.h"
 #include "ui/TemplateActions.h"
 #include "ui/ViewActions.h"
@@ -414,23 +419,24 @@ std::vector<std::vector<std::string>> EdgeFaceNames(const Body& body) {
   return out;
 }
 
-// What made an element, on its list_elements row.
-void OriginJson(const topo::ElementOrigin& o, json& row) {
-  row["made_by"] = o.madeBy;
-  row["role"] = topo::ElementRoleName(o.role);
+// What made an element, on its list_elements row (an ElementFace or an
+// ElementEdge).
+template <class Row> void OriginOf(const topo::ElementOrigin& o, Row& row) {
+  row.made_by = o.madeBy;
+  row.role = topo::ElementRoleName(o.role);
   if (o.entity != 0)
-    row["entity"] = o.entity;
+    row.entity = o.entity;
   if (!o.instances.empty()) {
     std::string inst;
     for (const std::string& i : o.instances)
       inst += (inst.empty() ? "" : "#") + i;
-    row["instance"] = inst;
+    row.instance = inst;
   }
   if (!o.derived.empty()) {
-    json d = json::array();
+    std::vector<uint64_t> d;
     for (const topo::DerivedStep& s : o.derived)
       d.push_back(s.derivedId);
-    row["derived"] = d;
+    row.derived = d;
   }
 }
 
@@ -440,10 +446,10 @@ void OriginJson(const topo::ElementOrigin& o, json& row) {
 // (docs/modeling/toponaming.md#split-pieces). For the piece and what later
 // features modified it into (";M7" behind the qualifier), not for an edge
 // of a piece face (";U2" behind it), which is that face's.
-void PieceJson(const std::string& name, const topo::ElementOrigin& o,
-               json& row) {
+std::optional<ElementPiece> PieceRowOf(const std::string& name,
+                                       const topo::ElementOrigin& o) {
   if (!o.piece.piece)
-    return;
+    return std::nullopt;
   const std::vector<std::string> steps = topo::NameSteps(name);
   const auto modification = [](const std::string& st) {
     if (st.size() < 2 || (st[0] != 'M' && st[0] != 'G'))
@@ -458,10 +464,8 @@ void PieceJson(const std::string& name, const topo::ElementOrigin& o,
     last--;
   if (last == 0 || steps[last - 1].find_first_of("[.") == std::string::npos ||
       !(steps[last - 1][0] == 'M' || steps[last - 1][0] == 'G'))
-    return;
-  row["piece"] = {{"of", o.piece.of},
-                  {"bounded_by", o.piece.boundedBy},
-                  {"ordinal", o.piece.ordinal}};
+    return std::nullopt;
+  return ElementPiece{o.piece.of, o.piece.boundedBy, o.piece.ordinal};
 }
 
 } // namespace
@@ -599,18 +603,7 @@ static constexpr MethodDoc MeasureMethods[] = {
      "is a yes/no riding on a cheap check — contact_report on the same tab "
      "gives the exact gaps. Naming a `body` checks that one and skips the "
      "connectivity pass entirely.",
-     "body?:int", remote::NeedsPart,
-     "bodies:{bad_edges:int, bad_faces:int, bad_wires:int, body:int, "
-     "free_edges:int, name:string, reasons:string[], valid:bool, "
-     "mesh?:object}[], "
-     "body_components?:string[][], body_count:int, connected?:bool, "
-     "feature_errors:{error:string, index:int, name:string, "
-     "after_earlier_failure?:bool}[], ok:bool, "
-     "receipt:{claims:object[], schema:string, standing:string, "
-     "summary:string}, valid:bool, warnings?:string[], "
-     "templates_changed?:{id:int, name:string, revision:int, "
-     "template:string}[], stale_derived?:{id:int, name:string, "
-     "source:string}[]"},
+     "body?:int", remote::NeedsPart, Returns<GeometryCheck>()},
     {"mass_properties",
      "An open body (a shell or face outside any solid, an open mesh) is "
      "REFUSED, named: it encloses no volume, so it has no mass or centre. "
@@ -682,29 +675,7 @@ static constexpr MethodDoc MeasureMethods[] = {
      "the world axis, Z then Y then X, giving the smallest box and that "
      "rectangle (world_and_outline); each says so in `note` "
      "(docs/inspect/README.md#the-oriented-box).",
-     "part?:string|int, body?:int", remote::NoFlags,
-     "bodies?:{bbox_max:number[], bbox_min:number[], body:int, "
-     "center_of_mass_mm:number[], inertia:number[][], "
-     "inertia_g_mm2?:number[][], inertia_why?:string, "
-     "mass_g:number|null, material:string, name:string, "
-     "surface_area_mm2:number, volume_mm3:number, density?:number, "
-     "volume_uncertainty_mm3?:number, area_uncertainty_mm2?:number, "
-     "printed?:object|null, obox_mm?:object|null, mass_source:string, "
-     "mass_override?:{density_kg_m3?:number, mass_g?:number}, "
-     "laid_up?:{simulation:string, solid_mass_g?:number}}[], "
-     "warnings?:string[], "
-     "bbox_mm:{max:number[], min:number[], size:number[]}|null, "
-     "obox_mm:{size:number[], axes:number[][], center:number[], "
-     "axes_from:string, note?:string}|null, "
-     "total:{center_of_mass_mm:number[], center_of_mass_from:string, "
-     "mass_g:number|null, volume_mm3:number, inertia_g_mm2?:number[][], "
-     "inertia_why?:string, printed?:object, overridden?:string[], "
-     "laid_up?:string[]}, "
-     "occurrences?:{center_of_mass_mm:number[], center_of_mass_from:string, "
-     "mass_g:number|null, name:string, occurrence:int, part_id:int, "
-     "inertia_g_mm2?:number[][], inertia_why?:string, "
-     "volume_mm3:number, mass_from:string, printed?:object, "
-     "overridden?:string[], laid_up?:string[]}[]"},
+     "part?:string|int, body?:int", remote::NoFlags, Returns<MassProperties>()},
     // This row said "point/distance/angle/radius" for a year and the handler
     // implemented distance. `describe` is what an agent trusts INSTEAD of
     // guessing, so a row that promises a branch nobody wrote is the
@@ -727,10 +698,7 @@ static constexpr MethodDoc MeasureMethods[] = {
      "edge_dir, corner_mm}. Read-only. Refused, naming why: no mesh at "
      "the point (`no scan`), one face there (`no edge`).",
      "feature_id:int>=1, point_mm:number[3]", remote::NeedsPart,
-     "verdict:string, radius_mm?:number, sigma_mm?:number|null, "
-     "chamfer_mm?:number[], angle_deg:number, also_fits:string[], "
-     "worse:object, noise_mm:number, window_mm:number, points:int, "
-     "edge_dir:number[], corner_mm:number[]"},
+     Returns<RoundReadingRow>()},
     {"read_thread",
      "Read a thread off a scan "
      "(docs/modeling/README.md#reading-a-thread-off-a-scan): at "
@@ -750,11 +718,7 @@ static constexpr MethodDoc MeasureMethods[] = {
      "Refused, naming why: no mesh at the point, or no thread there (a "
      "plain bore's radius repeats no more than noise does).",
      "feature_id:int>=1, point_mm:number[3]", remote::NeedsPart,
-     "pitch_mm:number, pitch_sigma_mm:number, major_diameter_mm:number, "
-     "minor_diameter_mm:number, flank_deg:number, hand:string, "
-     "internal:bool, windows_agree:int, windows:int, phase_share:number, "
-     "nearest:string, nearest_major_mm:number, nearest_pitch_mm:number, "
-     "axis_point_mm:number[], axis_dir:number[], length_mm:number"},
+     Returns<ThreadReadingRow>()},
     {"fit_primitive",
      "Fit a plane, cylinder, cone, sphere or torus to a body's triangles from "
      "a "
@@ -822,17 +786,7 @@ static constexpr MethodDoc MeasureMethods[] = {
      "tolerance_mm?:number>0, clip_sigma?:int|string, side?:string, "
      "radius_mm?:number[2], axis?:number[3], axis_tolerance_deg?:number>0, "
      "within?:object, part?:string|int",
-     remote::NeedsPart,
-     "kind:string, origin_mm?:number[], normal?:number[], axis?:number[], "
-     "apex_mm?:number[], centre_mm?:number[], radius_mm?:number, "
-     "half_angle_deg?:number, major_radius_mm?:number, "
-     "minor_radius_mm?:number, concave?:bool, rms_mm:number, max_mm:number, "
-     "sigma_mm:number, form_mm:number, used:int, clip_sigma:int|string, "
-     "diameter_min_mm?:number, diameter_max_mm?:number, length_mm?:number, "
-     "arc_deg?:number, extent_mm?:number[], warnings?:string[], "
-     "seeds_tried?:int, "
-     "tolerance_mm:number, triangles:int, area_mm2:number, body:string, "
-     "seed_distance_mm:number, tried?:object[], feature_id:int"},
+     remote::NeedsPart, Returns<FitPrimitiveRow>()},
     {"measure",
      "Geometry queries over stable element names. Each of {a} and {b} names "
      "one thing: {feature_id, element} for a face or edge, {feature_id} alone "
@@ -961,11 +915,7 @@ static constexpr MethodDoc MeasureMethods[] = {
      "part?:string|int, configuration?:string|int, body?:int, entity?:int>=0, "
      "made_by?:string|int, role?:string, via?:string|int, max_faces?:int>=0, "
      "walls?:bool",
-     remote::NoFlags,
-     "bodies:{body:int, created_by:int, edges:object[], faces:object[], "
-     "job_part:int, name:string, unnamed_faces:int, "
-     "thinnest_wall_mm?:number}[], "
-     "matched_edges?:int, matched_faces?:int, why?:string"},
+     remote::NoFlags, Returns<ElementList>()},
     {"curve_points",
      "The polyline a Curve3D actually BUILT, sampled to `deflection_mm` "
      "(default 0.1) with the arc length of each point from the start. A bent "
@@ -975,9 +925,7 @@ static constexpr MethodDoc MeasureMethods[] = {
      "that reconstructs them owns a second copy of the geometry that can "
      "drift from this one. `curve` names the Curve3D; omit it on a part with "
      "exactly one and it is taken.",
-     "curve, deflection_mm, part", Deferrable,
-     "at_mm:number[], curve:int, kind:string, length_mm:number, "
-     "name:string, points:number[][]"},
+     "curve, deflection_mm, part", Deferrable, Returns<CurvePoints>()},
     {"tube_schedule",
      "The cut list and the bend schedule for every tube MEMBER of the part. "
      "It walks the BODIES: a member is a length of tube that EXISTS, so a "
@@ -990,16 +938,14 @@ static constexpr MethodDoc MeasureMethods[] = {
      "which is 8-9 mm longer per coped end and not what a saw is set to. Per "
      "bend: the angle, the former's radius, the free straight before it and "
      "the ROLL — how far the tube turns about its own axis between one bend "
-     "and the next. A bend is `tight` against the MATERIAL and the WALL when "
+     "and the next, and `radius_over_diameter`, the former's radius over "
+     "the tube's diameter (a ratio, unitless). A bend is `tight` against "
+     "the MATERIAL and the WALL when "
      "the part declares its stock (set_tube_rules, and check_tube is the full "
      "answer); without that it falls back to a bare R < 1.5 x D and says so "
      "in `tight_rule`. `curve` narrows it to one path. The sheet side's "
      "answer to the same question is list_bends.",
-     "part, curve", Deferrable,
-     "count:int, members:int, tubes:{bends:object[], bodies:string[], "
-     "curve:int, cut_length_mm:number, length_mm:number, name:string, "
-     "outer_diameter_mm:number, path_length_mm:number, quantity:int, "
-     "wall_mm:number, coped_off_mm?:number}[]"},
+     "part, curve", Deferrable, Returns<TubeSchedule>()},
     {"min_radius",
      "The sharpest convex turn of a part's surface "
      "(docs/inspect/README.md#edge-radius) {part?, bodies?: names or "
@@ -1023,10 +969,7 @@ static constexpr MethodDoc MeasureMethods[] = {
      "out. The requirement kind `min_radius` bounds radius_mm.",
      "part?:string|int, bodies?:any[], facing?:number[3], "
      "away_from?:object, within_deg?:number>0",
-     remote::NoFlags,
-     "radius_mm?:number, sharp?:bool, at_mm?:number[], normal?:number[], "
-     "body?:string, face_index?:int, edge_index?:int, element?:object, "
-     "faces:int, edges:int, none?:bool, why?:string"},
+     remote::NoFlags, Returns<MinRadiusRow>()},
     {"query_geometry",
      "Declarative element query with a built-in assertion: filter faces/"
      "edges by geometry_type, normal/axis (+angle_tol_deg), radius "
@@ -1119,16 +1062,7 @@ static constexpr MethodDoc MeasureMethods[] = {
      "not finite, not min < max on every axis, or holding no vertex of the "
      "scan is refused before the job starts.",
      "scan:int, body:int, tolerance_mm?:number>0, box_mm?:object",
-     remote::NeedsPart,
-     "scan:object, body:object, tolerance_mm:number, "
-     "tolerance_from:string, noise_mm:number, floor_mm:number, "
-     "within:number, mean_mm:number, rms_mm:number, p95_mm:number, "
-     "min_mm:number, max_mm:number, no_scan:number, unmatched:number, "
-     "opposed:number, reach_mm:number, hotspot_count:int, "
-     "feature_count:int, hotspots:object[], "
-     "box_mm?:{min:number[], max:number[]}, box_share?:number, "
-     "receipt:{claims:object[], schema:string, standing:string, "
-     "summary:string}"},
+     remote::NeedsPart, Returns<ScanComparison>()},
     {"set_scan_deviation",
      "Show compare_scan's answer as a map on the scan "
      "(docs/inspect/README.md#the-map): its vertices coloured by their "
@@ -1143,16 +1077,7 @@ static constexpr MethodDoc MeasureMethods[] = {
      "saved; any edit of the part or a tab switch drops it.",
      "scan?:int, body?:int, tolerance_mm?:number>0, box_mm?:object, "
      "clear?:bool",
-     remote::NeedsPart,
-     "shown?:bool, cleared?:bool, scan?:object, body?:object, "
-     "tolerance_mm?:number, tolerance_from?:string, noise_mm?:number, "
-     "floor_mm?:number, within?:number, mean_mm?:number, rms_mm?:number, "
-     "p95_mm?:number, min_mm?:number, max_mm?:number, no_scan?:number, "
-     "unmatched?:number, opposed?:number, reach_mm?:number, "
-     "hotspot_count?:int, feature_count?:int, hotspots?:object[], "
-     "box_mm?:{min:number[], max:number[]}, box_share?:number, "
-     "receipt?:{claims:object[], schema:string, standing:string, "
-     "summary:string}"},
+     remote::NeedsPart, Returns<ScanDeviationShown>()},
     {"section",
      "Cross-section area (`area_mm2`) where a plane cuts the bodies; on an "
      "assembly tab, "
@@ -1227,10 +1152,7 @@ static constexpr MethodDoc MeasureMethods[] = {
      "cutting), offset, tilt, reverse, visible, and the cut plane "
      "{normal, d}. `uncapped` names the open mesh bodies the cut draws with "
      "no cap: an open mesh has no inside to fill.",
-     "", remote::NoFlags,
-     "sections:{d:number, id:int, normal:number[], offset:number, "
-     "reverse:bool, source:object, tilt_u:number, tilt_v:number, "
-     "uncapped?:string[], uncapped_why?:string, visible:bool}[]"},
+     "", remote::NoFlags, Returns<SectionList>()},
     {"update_section",
      "Change one cut {id, base_plane?, plane_id?, offset? (mm along the "
      "normal), tilt_u?, tilt_v? (degrees), reverse? (false keeps the half "
@@ -1251,9 +1173,7 @@ static constexpr MethodDoc MeasureMethods[] = {
      "`host_normal` is the outward normal of the largest planar face the "
      "feature sits in (null when none is planar): the plane a Move Face of "
      "it stays in. Nothing is changed.",
-     "faces", remote::NeedsPart,
-     "faces:{feature_id:int, element:string}[], added:string[], "
-     "host_normal:number[]|null"},
+     "faces", remote::NeedsPart, Returns<GrownFaces>()},
 };
 std::span<const MethodDoc> MeasureMethodDocs() { return MeasureMethods; }
 
@@ -1345,46 +1265,109 @@ void AddMeasuredBox(Bnd_Box& box, const std::vector<Body>& bodies,
   }
 }
 
+using Mat3Rows = std::array<std::array<double, 3>, 3>;
+
 // A glm (column-major) 3x3 as rows: out[r] = {m[0][r], m[1][r], m[2][r]}.
-json Mat3Json(const glm::dmat3& m) {
-  json rows = json::array();
+Mat3Rows Mat3Of(const glm::dmat3& m) {
+  Mat3Rows rows;
   for (int r = 0; r < 3; r++)
-    rows.push_back({m[0][r], m[1][r], m[2][r]});
+    rows[r] = {m[0][r], m[1][r], m[2][r]};
   return rows;
 }
 
-json BoxJson(const Bnd_Box& box) {
+Nullable<MassBox> BoxOf(const Bnd_Box& box) {
   if (box.IsVoid())
-    return nullptr;
+    return std::nullopt;
   double x0, y0, z0, x1, y1, z1;
   box.Get(x0, y0, z0, x1, y1, z1);
-  return json{{"min", {x0, y0, z0}},
-              {"max", {x1, y1, z1}},
-              {"size", {x1 - x0, y1 - y0, z1 - z0}}};
+  return MassBox{{x1, y1, z1}, {x0, y0, z0}, {x1 - x0, y1 - y0, z1 - z0}};
 }
 
 // A box along the bodies' own axes (Measure::OwnAxesBoxOf): sizes largest
 // first, the axes in that order, the centre, and where the axes came from
 // (docs/inspect/README.md#the-oriented-box).
-json OrientedBoxJson(const std::vector<Measure::BoxPiece>& pieces) {
+Nullable<MassOrientedBox>
+OrientedBoxOf(const std::vector<Measure::BoxPiece>& pieces) {
   const std::optional<Measure::OwnAxesBox> b = Measure::OwnAxesBoxOf(pieces);
   if (!b)
-    return nullptr;
-  const auto v3 = [](const glm::dvec3& v) { return json{v.x, v.y, v.z}; };
-  json j{{"size", v3(b->size)},
-         {"axes", {v3(b->axes[0]), v3(b->axes[1]), v3(b->axes[2])}},
-         {"center", v3(b->center)},
-         {"axes_from", b->axesFrom}};
+    return std::nullopt;
+  MassOrientedBox j;
+  j.size = Xyz(b->size);
+  j.axes = {Xyz(b->axes[0]), Xyz(b->axes[1]), Xyz(b->axes[2])};
+  j.center = Xyz(b->center);
+  j.axes_from = b->axesFrom;
   if (b->axesFrom == "inertia_and_outline")
-    j["note"] = "two principal moments agree within 1%, so the axes across "
-                "the third are the smallest rectangle round the body seen "
-                "along it";
+    j.note = "two principal moments agree within 1%, so the axes across "
+             "the third are the smallest rectangle round the body seen "
+             "along it";
   else if (b->axesFrom == "world_and_outline")
-    j["note"] = "all three principal moments agree within 1% (a cube, a "
-                "sphere): no axis is the body's own, so the first is the "
-                "world axis giving the smallest box and the others the "
-                "smallest rectangle seen along it";
+    j.note = "all three principal moments agree within 1% (a cube, a "
+             "sphere): no axis is the body's own, so the first is the "
+             "world axis giving the smallest box and the others the "
+             "smallest rectangle seen along it";
   return j;
+}
+
+// What `body` weighs printed (walls, shells, infill), or {why}; nullopt for
+// a part that is not printed. The struct form of remote::PrintedMassJson
+// (RemotePrint.cpp), key for key: keep the two together.
+std::optional<MassPrintedBody> PrintedBodyMassOf(ui::AppState& state,
+                                                 const Document& part,
+                                                 const Body& body,
+                                                 double density) {
+  const ui::BodyPrint bp = ui::PrintOf(state, part, body);
+  if (bp.process == nullptr)
+    return std::nullopt;
+  MassPrintedBody out;
+  std::string why;
+  const auto r =
+      printmass::EstimatePrinted(bp.process, bp.settings, body, &why);
+  if (!r) {
+    out.why = why;
+    return out;
+  }
+  Mat3Rows inertia;
+  for (int a = 0; a < 3; a++)
+    inertia[a] = {r->inertia[a][0], r->inertia[a][1], r->inertia[a][2]};
+  out.volume_mm3 = r->effectiveMm3;
+  out.solid_mm3 = r->solidMm3;
+  out.shell_mm3 = r->shellMm3;
+  out.core_mm3 = r->coreMm3;
+  out.center_of_mass_mm = Xyz(r->centerOfMass);
+  out.inertia = inertia;
+  out.layers = r->layers;
+  out.pixel_mm = r->pixelMm;
+  const printset::Settings& s = bp.settings;
+  MassPrintSettings set;
+  set.walls = s.walls;
+  set.top_layers = s.topLayers;
+  set.bottom_layers = s.bottomLayers;
+  set.infill_pct = s.infillPct;
+  if (s.infill)
+    set.infill_pattern = printset::InfillName(*s.infill);
+  set.supports = s.supports;
+  if (s.brim)
+    set.brim = printset::BrimName(*s.brim);
+  if (s.direction)
+    set.direction = Xyz(*s.direction);
+  out.settings = set;
+  out.estimate = !r->exact;
+  out.method = r->exact ? "printed at 100 %: the solid, exactly"
+                        : printmass::MethodNote();
+  // A body with no material prints in the filament: the process's.
+  if (!(density > 0.0)) {
+    std::string fwhy;
+    if (const auto f = ui::FilamentOf(body, bp.process, &fwhy)) {
+      const auto& mp = CADMaterials::MaterialLibrary::GetMaterial(
+          CADMaterials::MaterialLibrary::MaterialTypeFromString(*f));
+      density = mp.density;
+      out.density_from = "the filament, " + *f;
+    }
+  }
+  Nullable<double>& mass = out.mass_g.emplace();
+  if (density > 0.0)
+    mass.emplace(density * r->effectiveMm3 * 1e-6);
+  return out;
 }
 
 } // namespace
@@ -1591,6 +1574,151 @@ json MeasureDatums(const Document& doc, const RpcParams& p) {
   return out;
 }
 
+// fit_primitive's hints, read from the call (meshfit::HintsFromJson checks
+// each).
+mesh::FitHints FitHintsParam(const RpcParams& p) {
+  json hints = json::object();
+  for (const char* k :
+       {"side", "radius_mm", "axis", "axis_tolerance_deg", "within"})
+    if (p.contains(k))
+      hints[k] = p.at(k);
+  return meshfit::HintsFromJson(hints, "");
+}
+
+// fit_primitive's answer, but its feature_id: what meshfit::ResultJson
+// writes, key for key (keep the two together).
+FitPrimitiveRow FitPrimitiveOf(const meshfit::Result& r) {
+  const mesh::FitResult& f = r.region.fit;
+  FitPrimitiveRow j;
+  j.kind = mesh::KindName(f.kind);
+  switch (f.kind) {
+  case mesh::Kind::Plane:
+    j.origin_mm = Xyz(f.origin);
+    j.normal = Xyz(f.axis);
+    break;
+  case mesh::Kind::Cylinder:
+    j.origin_mm = Xyz(f.origin);
+    j.axis = Xyz(meshfit::CanonicalAxis(f));
+    j.radius_mm = f.radius;
+    break;
+  case mesh::Kind::Cone:
+    j.apex_mm = Xyz(f.origin);
+    j.axis = Xyz(f.axis);
+    j.half_angle_deg = angles::ToDegrees(f.halfAngle);
+    break;
+  case mesh::Kind::Sphere:
+    j.centre_mm = Xyz(f.origin);
+    j.radius_mm = f.radius;
+    break;
+  case mesh::Kind::Torus:
+    j.centre_mm = Xyz(f.origin);
+    j.axis = Xyz(meshfit::CanonicalAxis(f));
+    j.major_radius_mm = f.radius;
+    j.minor_radius_mm = f.minor;
+    j.concave = r.region.concave;
+    break;
+  }
+  j.rms_mm = f.rms;
+  j.max_mm = f.max;
+  const mesh::Region& g = r.region;
+  j.sigma_mm = g.sigma;
+  j.form_mm = g.residualHi - g.residualLo;
+  j.used = g.used;
+  if (r.clipSigma == 0)
+    j.clip_sigma = std::string("all");
+  else
+    j.clip_sigma = r.clipSigma;
+  std::vector<std::string> warnings;
+  if (f.kind == mesh::Kind::Cylinder || f.kind == mesh::Kind::Sphere) {
+    j.diameter_min_mm = 2.0 * (f.radius + g.residualLo);
+    j.diameter_max_mm = 2.0 * (f.radius + g.residualHi);
+    const double arc = angles::ToDegrees(g.arc);
+    j.arc_deg = arc;
+    if (arc < meshfit::kPartialArcDeg) {
+      const auto mm = [](double v) {
+        char buf[48];
+        std::snprintf(buf, sizeof buf, "%.4g", v);
+        return std::string(buf);
+      };
+      warnings.push_back("the fit covers " + mm(arc) + " deg of arc, under " +
+                         mm(meshfit::kPartialArcDeg) +
+                         ": a radius from a partial arc is the least "
+                         "certain size there is -- fit more of the surface, "
+                         "or give radius_mm");
+    }
+  }
+  if (f.kind == mesh::Kind::Cylinder)
+    j.length_mm = g.length;
+  if (f.kind == mesh::Kind::Plane)
+    j.extent_mm = std::array<double, 2>{g.extent.x, g.extent.y};
+  if (!warnings.empty())
+    j.warnings = std::move(warnings);
+  if (r.seedsTried > 1)
+    j.seeds_tried = r.seedsTried;
+  j.tolerance_mm = r.toleranceMm;
+  j.triangles = r.region.triangles.size();
+  j.area_mm2 = r.region.area;
+  j.body = r.body;
+  j.seed_distance_mm = r.seedDistanceMm;
+  if (r.chosen) {
+    std::vector<FitTried> tried;
+    for (const meshfit::Candidate& c : r.tried) {
+      FitTried& t = tried.emplace_back();
+      t.kind = mesh::KindName(c.kind);
+      t.fitted = c.ok;
+      if (c.ok) {
+        t.area_mm2 = c.areaMm2;
+        t.rms_mm = c.rmsMm;
+      } else {
+        t.why = c.why;
+      }
+    }
+    j.tried = std::move(tried);
+  }
+  return j;
+}
+
+// min_radius's measure, as partmeasure::MinRadius reads it.
+json MinRadiusQuery(const RpcParams& p) {
+  json q = json::object();
+  for (const char* k : {"bodies", "facing", "away_from", "within_deg"})
+    if (p.contains(k))
+      q[k] = p.at(k);
+  return q;
+}
+
+// min_radius's answer: the reading's detail (partmeasure::MinRadius), and
+// its radius unless nothing convex faced the way asked.
+MinRadiusRow MinRadiusOf(const partmeasure::RadiusReading& r) {
+  const json& d = r.detail;
+  const auto xyz = [](const json& v) {
+    return std::array<double, 3>{v[0].get<double>(), v[1].get<double>(),
+                                 v[2].get<double>()};
+  };
+  MinRadiusRow out;
+  out.faces = d.at("faces").get<size_t>();
+  out.edges = d.at("edges").get<size_t>();
+  if (d.contains("none")) {
+    out.none = d.at("none").get<bool>();
+    out.why = d.at("why").get<std::string>();
+    return out;
+  }
+  out.radius_mm = r.value;
+  out.sharp = d.at("sharp").get<bool>();
+  out.at_mm = xyz(d.at("at_mm"));
+  out.normal = xyz(d.at("normal"));
+  out.body = d.at("body").get<std::string>();
+  if (d.contains("face_index"))
+    out.face_index = d.at("face_index").get<int>(); // checked: ours
+  if (d.contains("edge_index"))
+    out.edge_index = d.at("edge_index").get<int>(); // checked: ours
+  if (d.contains("element"))
+    out.element =
+        MinRadiusElement{d.at("element").at("feature_id").get<uint64_t>(),
+                         d.at("element").at("element").get<std::string>()};
+  return out;
+}
+
 } // namespace
 
 // Measurement and geometry queries: measure, frame, mass_properties,
@@ -1728,52 +1856,51 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
                 {"d", plane.w}};
   }
   if (m == "list_sections") {
-    json out = json::array();
+    SectionList answer;
     for (const ui::AppState::SectionView& sec : state.sections) {
       const glm::vec4 plane = ui::SectionPlaneOf(state, sec);
-      json sj = {{"id", sec.id},
-                 {"offset", sec.offset},
-                 {"tilt_u", sec.tiltU},
-                 {"tilt_v", sec.tiltV},
-                 {"reverse", sec.reverse},
-                 {"visible", sec.visible},
-                 {"normal", {plane.x, plane.y, plane.z}},
-                 {"d", plane.w}};
+      SectionRow& sj = answer.sections.emplace_back();
+      sj.id = sec.id;
+      sj.offset = sec.offset;
+      sj.tilt_u = sec.tiltU;
+      sj.tilt_v = sec.tiltV;
+      sj.reverse = sec.reverse;
+      sj.visible = sec.visible;
+      sj.normal = Xyz(plane);
+      sj.d = plane.w;
       // An open mesh body is drawn cut with no cap: its cut closes nothing
       // (docs/rendering/README.md#mesh-bodies).
       if (doc != nullptr) {
-        json uncapped = json::array();
+        std::vector<std::string> uncapped;
         for (const Body& b : doc->GetBodies())
           if (b.IsMesh() && !b.mesh->Closed())
             uncapped.push_back(b.name);
         if (!uncapped.empty()) {
-          sj["uncapped"] = std::move(uncapped);
-          sj["uncapped_why"] = "an open mesh body has no inside to fill";
+          sj.uncapped = std::move(uncapped);
+          sj.uncapped_why = "an open mesh body has no inside to fill";
         }
       }
       // The source, named the way the tool window names it, so a script and
       // the window describe the same cut in the same words.
-      if (sec.face.IsSet())
-        sj["source"] =
-            json{{"kind", "face"},
-                 {"feature_id", sec.face.featureId},
-                 {"element", sec.face.name},
-                 // False = the face is gone, or this is an
-                 // assembly tab; the cut is off until it resolves.
-                 {"resolved", ui::SectionSourceResolved(state, sec)}};
-      else if (sec.planeId != 0)
-        sj["source"] =
-            json{{"kind", "datum"},
-                 {"plane_id", sec.planeId},
-                 {"resolved", ui::SectionSourceResolved(state, sec)}};
-      else
-        sj["source"] = json{{"kind", "base_plane"},
-                            {"base_plane", sec.basePlane == 1   ? "xz"
-                                           : sec.basePlane == 2 ? "yz"
-                                                                : "xy"}};
-      out.push_back(std::move(sj));
+      if (sec.face.IsSet()) {
+        sj.source.kind = "face";
+        sj.source.feature_id = sec.face.featureId;
+        sj.source.element = sec.face.name;
+        // False = the face is gone, or this is an assembly tab; the cut is
+        // off until it resolves.
+        sj.source.resolved = ui::SectionSourceResolved(state, sec);
+      } else if (sec.planeId != 0) {
+        sj.source.kind = "datum";
+        sj.source.plane_id = sec.planeId;
+        sj.source.resolved = ui::SectionSourceResolved(state, sec);
+      } else {
+        sj.source.kind = "base_plane";
+        sj.source.base_plane = sec.basePlane == 1   ? "xz"
+                               : sec.basePlane == 2 ? "yz"
+                                                    : "xy";
+      }
     }
-    return json{{"sections", out}};
+    return remote::Answer(answer);
   }
   if (m == "remove_section") {
     if (p.value("all", false)) {
@@ -2003,15 +2130,8 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
     // rpc-params: part, bodies, facing, away_from, within_deg
     // rpc-returns-from: src/remote/RemoteMeasure.cpp
     const Document& part = SubjectPart(state, doc, p);
-    json q = json::object();
-    for (const char* k : {"bodies", "facing", "away_from", "within_deg"})
-      if (p.contains(k))
-        q[k] = p.at(k);
-    const partmeasure::RadiusReading r = partmeasure::MinRadius(part, q);
-    json out = r.detail;
-    if (!r.detail.contains("none"))
-      out["radius_mm"] = r.value;
-    return out;
+    return remote::Answer(
+        MinRadiusOf(partmeasure::MinRadius(part, MinRadiusQuery(p))));
   }
   if (m == "query_geometry") {
     // Declarative geometry predicates with an assertion built in (survey
@@ -2649,30 +2769,30 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
       // As built: a printed part's occurrence by its printed estimate, any
       // other by its solid (docs/tolerances/README.md#printed-mass).
       std::vector<assembly::PointInertia> built;
-      json printedNames = json::array(), solidNames = json::array();
+      std::vector<std::string> printedNames, solidNames;
       std::string builtWhy;
       bool anyPrinted = false;
-      json rows = json::array();
+      std::vector<MassOccurrence> rows;
       for (size_t k = 0; k < am.occurrences.size(); k++) {
         const assembly::OccurrenceMass& om = am.occurrences[k];
-        json entry = {
-            {"occurrence", om.occurrenceId},
-            {"name", om.name},
-            {"part_id", om.partId},
-            {"volume_mm3", om.volume},
-            {"center_of_mass_mm",
-             {om.centerOfMass.x, om.centerOfMass.y, om.centerOfMass.z}}};
-        entry["mass_g"] = om.massKnown ? json(om.massG) : json(nullptr);
-        entry["center_of_mass_from"] = om.massKnown ? "mass" : "volume";
-        if (!om.overridden.empty())
-          entry["overridden"] = om.overridden; // weighed by their override
-        if (!om.laidUp.empty())
-          entry["laid_up"] = om.laidUp; // weighed as a simulation lays up
+        MassOccurrence& entry = rows.emplace_back();
+        entry.occurrence = om.occurrenceId;
+        entry.name = om.name;
+        entry.part_id = om.partId;
+        entry.volume_mm3 = om.volume;
+        entry.center_of_mass_mm = Xyz(om.centerOfMass);
         if (om.massKnown)
-          entry["inertia_g_mm2"] = Mat3Json(om.inertiaGmm2);
+          entry.mass_g.emplace(om.massG);
+        entry.center_of_mass_from = om.massKnown ? "mass" : "volume";
+        if (!om.overridden.empty())
+          entry.overridden = om.overridden; // weighed by their override
+        if (!om.laidUp.empty())
+          entry.laid_up = om.laidUp; // weighed as a simulation lays up
+        if (om.massKnown)
+          entry.inertia_g_mm2 = Mat3Of(om.inertiaGmm2);
         else
-          entry["inertia_why"] = "its mass is unknown (a body with no "
-                                 "material)";
+          entry.inertia_why = "its mass is unknown (a body with no "
+                              "material)";
         // The leaf's printed bodies, summed in the part's frame.
         std::vector<assembly::PointInertia> bodies;
         std::string why;
@@ -2688,28 +2808,24 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
             const Measure::BodyMass* bm =
                 mass && i < mass->bodies.size() ? &mass->bodies[i] : nullptr;
             i++;
-            const json pr = PrintedMassJson(
+            const std::optional<MassPrintedBody> pr = PrintedBodyMassOf(
                 state, *inst->part, b, bm && bm->massKnown ? bm->density : 0.0);
-            if (pr.is_null())
+            if (!pr)
               continue;
             printedPart = true;
-            if (!pr.contains("mass_g") || pr["mass_g"].is_null()) {
-              why = pr.value("why", std::string("its filament's density is "
-                                                "unknown"));
+            if (!pr->mass_g || !*pr->mass_g) {
+              why = pr->why.value_or("its filament's density is unknown");
               continue;
             }
-            const double g = pr["mass_g"].get<double>();
-            const double v = pr["volume_mm3"].get<double>();
-            const auto& c = pr["center_of_mass_mm"];
-            const auto& in = pr["inertia"];
+            const double g = **pr->mass_g;
+            const double v = *pr->volume_mm3;
+            const std::array<double, 3>& c = *pr->center_of_mass_mm;
+            const Mat3Rows& in = *pr->inertia;
             glm::dmat3 own(0.0);
             for (int r = 0; r < 3; r++)
               for (int col = 0; col < 3; col++)
-                own[col][r] = in[r][col].get<double>() * (v > 0 ? g / v : 0.0);
-            bodies.push_back(
-                {g,
-                 {c[0].get<double>(), c[1].get<double>(), c[2].get<double>()},
-                 own});
+                own[col][r] = in[r][col] * (v > 0 ? g / v : 0.0);
+            bodies.push_back({g, {c[0], c[1], c[2]}, own});
           }
           if (printedPart && why.empty()) {
             double g = 0.0;
@@ -2724,23 +2840,23 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
                                  glm::transpose(rot);
             const glm::dvec3 world =
                 glm::dvec3(inst->world * glm::dvec4(local, 1.0));
-            entry["printed"] = {
-                {"mass_g", g},
-                {"center_of_mass_mm", {world.x, world.y, world.z}},
-                {"estimate", true}};
+            MassPrintedTotal& printed = entry.printed.emplace();
+            printed.mass_g = g;
+            printed.center_of_mass_mm = Xyz(world);
+            printed.estimate = true;
             built.push_back({g, world, I});
           } else if (printedPart) {
-            entry["printed"] = {{"why", why}};
+            entry.printed.emplace().why = why;
           }
         }
         if (printedPart) {
           anyPrinted = true;
-          entry["mass_from"] = "printed";
+          entry.mass_from = "printed";
           printedNames.push_back(om.name);
           if (!why.empty() && builtWhy.empty())
             builtWhy = om.name + ": " + why;
         } else {
-          entry["mass_from"] = "solid";
+          entry.mass_from = "solid";
           solidNames.push_back(om.name);
           if (om.massKnown)
             built.push_back({om.massG, om.centerOfMass, om.inertiaGmm2});
@@ -2748,9 +2864,7 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
             builtWhy = om.name + ": its solid mass is unknown (a body with "
                                  "no material)";
         }
-        rows.push_back(entry);
       }
-      const glm::dvec3& com = am.centerOfMass;
       // Everything weighed, together: every visible leaf where the solve
       // put it.
       Bnd_Box all;
@@ -2773,23 +2887,24 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
               i++;
             }
           }
-      json out = {
-          {"occurrences", rows},
-          {"bbox_mm", BoxJson(all)},
-          {"obox_mm", OrientedBoxJson(pieces)},
-          {"total",
-           {{"volume_mm3", am.volume},
-            {"center_of_mass_mm", {com.x, com.y, com.z}},
-            {"center_of_mass_from", am.massKnown ? "mass" : "volume"},
-            {"mass_g", am.massKnown ? json(am.massG) : json(nullptr)}}}};
+      MassProperties answer;
+      answer.occurrences = std::move(rows);
+      answer.bbox_mm = BoxOf(all);
+      answer.obox_mm = OrientedBoxOf(pieces);
+      MassTotal& total = answer.total;
+      total.volume_mm3 = am.volume;
+      total.center_of_mass_mm = Xyz(am.centerOfMass);
+      total.center_of_mass_from = am.massKnown ? "mass" : "volume";
+      if (am.massKnown)
+        total.mass_g.emplace(am.massG);
       if (!am.overridden.empty())
-        out["total"]["overridden"] = am.overridden;
+        total.overridden = am.overridden;
       if (!am.laidUp.empty())
-        out["total"]["laid_up"] = am.laidUp;
+        total.laid_up = am.laidUp;
       // The solid total's inertia about that centre of mass: each
       // occurrence's own carried there (parallel axis).
       if (am.massKnown) {
-        out["total"]["inertia_g_mm2"] = Mat3Json(am.inertiaGmm2);
+        total.inertia_g_mm2 = Mat3Of(am.inertiaGmm2);
       } else {
         std::string why;
         for (const assembly::OccurrenceMass& om : am.occurrences)
@@ -2799,10 +2914,12 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
           }
         if (why.empty() && !am.skipped.empty())
           why = am.skipped.front() + " could not be weighed";
-        out["total"]["inertia_why"] = why;
+        total.inertia_why = why;
       }
       if (anyPrinted) {
-        json tp = {{"printed", printedNames}, {"solid", solidNames}};
+        MassPrintedTotal& tp = total.printed.emplace();
+        tp.printed = printedNames;
+        tp.solid = solidNames;
         if (builtWhy.empty()) {
           double g = 0.0;
           glm::dvec3 moment(0.0);
@@ -2811,22 +2928,17 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
             moment += b.massG * b.centre;
           }
           const glm::dvec3 c = g > 0.0 ? moment / g : glm::dvec3(0.0);
-          const glm::dmat3 I = assembly::InertiaAbout(built, c);
-          json inertia = json::array();
-          for (int r = 0; r < 3; r++)
-            inertia.push_back({I[0][r], I[1][r], I[2][r]});
-          tp["mass_g"] = g;
-          tp["center_of_mass_mm"] = {c.x, c.y, c.z};
-          tp["inertia_g_mm2"] = inertia;
-          tp["estimate"] = true;
+          tp.mass_g = g;
+          tp.center_of_mass_mm = Xyz(c);
+          tp.inertia_g_mm2 = Mat3Of(assembly::InertiaAbout(built, c));
+          tp.estimate = true;
         } else {
-          tp["why"] = builtWhy;
+          tp.why = builtWhy;
         }
-        out["total"]["printed"] = tp;
       }
       if (!am.skipped.empty())
-        out["skipped"] = am.skipped;
-      return out;
+        answer.skipped = am.skipped;
+      return remote::Answer(answer);
     }
     const auto& bodies = RequirePartDoc(massDoc, "mass_properties").GetBodies();
     const int only = p.value("body", -1);
@@ -2870,30 +2982,28 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
     glm::dvec3 printedMoment(0.0);
     std::string printedWhy;
     bool anyPrinted = false;
-    json out = json::array();
-    json warnings = json::array();
+    std::vector<MassBody> out;
+    std::vector<std::string> warnings;
     std::vector<Measure::BoxPiece> pieces; // every body weighed
     for (size_t i = 0; i < mass->bodies.size(); i++) {
       const Measure::BodyMass& bm = mass->bodies[i];
-      json inertia = json::array();
-      for (int r = 0; r < 3; r++)
-        inertia.push_back(
-            {bm.inertia[r][0], bm.inertia[r][1], bm.inertia[r][2]});
       const size_t which = i < weighedIndex.size() ? weighedIndex[i] : i;
-      json entry = {{"body", which},
-                    {"name", bm.name},
-                    {"volume_mm3", bm.volume},
-                    {"surface_area_mm2", bm.surfaceArea},
-                    {"center_of_mass_mm",
-                     {bm.centerOfMass.x, bm.centerOfMass.y, bm.centerOfMass.z}},
-                    {"inertia", inertia},
-                    {"material", bm.material}};
+      MassBody& entry = out.emplace_back();
+      entry.body = which;
+      entry.name = bm.name;
+      entry.volume_mm3 = bm.volume;
+      entry.surface_area_mm2 = bm.surfaceArea;
+      entry.center_of_mass_mm = Xyz(bm.centerOfMass);
+      for (int r = 0; r < 3; r++)
+        entry.inertia[r] = {bm.inertia[r][0], bm.inertia[r][1],
+                            bm.inertia[r][2]};
+      entry.material = bm.material;
       // How far the two figures can be off, where that is not zero: a body
       // with a face the fixed rule can get wrong.
       if (bm.volumeUncertainty > 0.0)
-        entry["volume_uncertainty_mm3"] = bm.volumeUncertainty;
+        entry.volume_uncertainty_mm3 = bm.volumeUncertainty;
       if (bm.areaUncertainty > 0.0)
-        entry["area_uncertainty_mm2"] = bm.areaUncertainty;
+        entry.area_uncertainty_mm2 = bm.areaUncertainty;
       if (std::string w = UncertainFigureWarning(
               "body " + std::to_string(which) + " '" + bm.name + "'", bm.volume,
               bm.volumeUncertainty, bm.surfaceArea, bm.areaUncertainty,
@@ -2902,101 +3012,97 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
         warnings.push_back(std::move(w));
       // The MEASURED box, evaluated off the surfaces rather than bounded by
       // their control points -- the same box get_state and the digest
-      // report, memoized on the shape.
-      {
-        if (which < bodies.size()) {
-          glm::dvec3 bmin, bmax;
-          BodyBounds(bodies[which], bmin, bmax, /*tight=*/true);
-          entry["bbox_min"] = {bmin.x, bmin.y, bmin.z};
-          entry["bbox_max"] = {bmax.x, bmax.y, bmax.z};
-          // And the box along its own axes.
-          pieces.push_back(Measure::PieceOf(bodies[which], bm));
-          entry["obox_mm"] = OrientedBoxJson({pieces.back()});
-        }
+      // report, memoized on the shape. (`which` is always one of `bodies`:
+      // it is the index of a body weighed.)
+      if (which < bodies.size()) {
+        glm::dvec3 bmin, bmax;
+        BodyBounds(bodies[which], bmin, bmax, /*tight=*/true);
+        entry.bbox_min = Xyz(bmin);
+        entry.bbox_max = Xyz(bmax);
+        // And the box along its own axes.
+        pieces.push_back(Measure::PieceOf(bodies[which], bm));
+        entry.obox_mm.emplace(OrientedBoxOf({pieces.back()}));
       }
       // Where the mass came from: the material, or the body's override
       // (set_mass_override), whose value is beside it.
-      entry["mass_source"] = bm.massSource;
+      entry.mass_source = bm.massSource;
       if (bm.massSource == "laid_up") {
-        entry["laid_up"] = {{"simulation", bm.laidUpIn}};
+        MassLaidUp& lu = entry.laid_up.emplace();
+        lu.simulation = bm.laidUpIn;
         if (bm.solidMassG > 0.0)
-          entry["laid_up"]["solid_mass_g"] = bm.solidMassG;
+          lu.solid_mass_g = bm.solidMassG;
       } else if (bm.massSource != "material" && i < weighed.size()) {
-        json o = json::object();
-        if (weighed[i]->massOverride.densityKgM3)
-          o["density_kg_m3"] = *weighed[i]->massOverride.densityKgM3;
-        if (weighed[i]->massOverride.massG)
-          o["mass_g"] = *weighed[i]->massOverride.massG;
-        entry["mass_override"] = std::move(o);
+        MassOverrideRow& o = entry.mass_override.emplace();
+        o.density_kg_m3 = weighed[i]->massOverride.densityKgM3;
+        o.mass_g = weighed[i]->massOverride.massG;
       }
       if (bm.massKnown) {
-        entry["density"] = bm.density;
-        entry["mass_g"] = bm.massG;
-        entry["inertia_g_mm2"] = Mat3Json(bm.inertiaGmm2);
+        entry.density = bm.density;
+        entry.mass_g.emplace(bm.massG);
+        entry.inertia_g_mm2 = Mat3Of(bm.inertiaGmm2);
       } else {
-        entry["mass_g"] = nullptr;
-        entry["inertia_why"] = "no density: the body has no material "
-                               "(set_material) and no mass override "
-                               "(set_mass_override), so only the volume's "
-                               "`inertia` (mm^5) is known";
+        entry.inertia_why = "no density: the body has no material "
+                            "(set_material) and no mass override "
+                            "(set_mass_override), so only the volume's "
+                            "`inertia` (mm^5) is known";
       }
       // v181: what it weighs PRINTED (walls, shells, infill), beside the
       // solid; null for a part that is not printed.
       if (i < weighed.size()) {
-        json printed = PrintedMassJson(state, *massDoc, *weighed[i],
-                                       bm.massKnown ? bm.density : 0.0);
-        if (!printed.is_null()) {
-          if (printed.contains("mass_g") && !printed["mass_g"].is_null()) {
-            printedG += printed["mass_g"].get<double>();
-            const auto& c = printed["center_of_mass_mm"];
-            printedMoment += printed["mass_g"].get<double>() *
-                             glm::dvec3(c[0].get<double>(), c[1].get<double>(),
-                                        c[2].get<double>());
+        std::optional<MassPrintedBody> printed = PrintedBodyMassOf(
+            state, *massDoc, *weighed[i], bm.massKnown ? bm.density : 0.0);
+        if (printed) {
+          if (printed->mass_g && *printed->mass_g) {
+            printedG += **printed->mass_g;
+            const std::array<double, 3>& c = *printed->center_of_mass_mm;
+            printedMoment += **printed->mass_g * glm::dvec3(c[0], c[1], c[2]);
           } else {
-            printedWhy = printed.value("why", std::string("a body's mass is "
-                                                          "unknown"));
+            printedWhy = printed->why.value_or("a body's mass is unknown");
           }
           anyPrinted = true;
         }
-        entry["printed"] = std::move(printed);
+        Nullable<MassPrintedBody>& slot = entry.printed.emplace();
+        if (printed)
+          slot = std::move(*printed);
       }
-      out.push_back(entry);
     }
     const glm::dvec3& com = mass->centerOfMass;
     // Every body measured, together (the reference ones weigh nothing and
     // are not in it).
     Bnd_Box all;
     AddMeasuredBox(all, only >= 0 ? subset : bodies, glm::dmat4(1.0));
-    json total{{"volume_mm3", mass->volume},
-               {"center_of_mass_mm", {com.x, com.y, com.z}},
-               {"center_of_mass_from", mass->massKnown ? "mass" : "volume"},
-               {"mass_g", mass->massKnown ? json(mass->massG) : json(nullptr)}};
-    if (!mass->overridden.empty())
-      total["overridden"] = mass->overridden; // weighed by their override
-    if (!mass->laidUp.empty())
-      total["laid_up"] = mass->laidUp; // weighed as a simulation lays up
+    MassProperties answer;
+    MassTotal& total = answer.total;
+    total.volume_mm3 = mass->volume;
+    total.center_of_mass_mm = Xyz(com);
+    total.center_of_mass_from = mass->massKnown ? "mass" : "volume";
     if (mass->massKnown)
-      total["inertia_g_mm2"] = Mat3Json(mass->inertiaGmm2);
+      total.mass_g.emplace(mass->massG);
+    if (!mass->overridden.empty())
+      total.overridden = mass->overridden; // weighed by their override
+    if (!mass->laidUp.empty())
+      total.laid_up = mass->laidUp; // weighed as a simulation lays up
+    if (mass->massKnown)
+      total.inertia_g_mm2 = Mat3Of(mass->inertiaGmm2);
     else
-      total["inertia_why"] = "a body has no material (set_material), so its "
-                             "mass and the total's inertia are unknown";
+      total.inertia_why = "a body has no material (set_material), so its "
+                          "mass and the total's inertia are unknown";
     if (anyPrinted) {
+      MassPrintedTotal& tp = total.printed.emplace();
       if (printedWhy.empty() && printedG > 0.0) {
-        const glm::dvec3 c = printedMoment / printedG;
-        total["printed"] = {{"mass_g", printedG},
-                            {"center_of_mass_mm", {c.x, c.y, c.z}},
-                            {"estimate", true}};
+        tp.mass_g = printedG;
+        tp.center_of_mass_mm = Xyz(printedMoment / printedG);
+        tp.estimate = true;
       } else {
-        total["printed"] = {{"why", printedWhy}};
+        tp.why = printedWhy;
       }
     }
-    json reply{{"bodies", out},
-               {"bbox_mm", BoxJson(all)},
-               {"obox_mm", OrientedBoxJson(pieces)},
-               {"total", total}};
+    answer.bodies = std::move(out);
+    answer.bbox_mm = BoxOf(all);
+    answer.obox_mm = OrientedBoxOf(pieces);
     if (!warnings.empty())
-      reply["warnings"] = std::move(warnings);
-    return reply;
+      answer.warnings = std::move(warnings);
+    return remote::Answer(answer);
   }
   if (m == "check_geometry") {
     // B-Rep validity per body (OCC BRepCheck_Analyzer) — flags invalid faces/
@@ -3014,59 +3120,50 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
       throw std::runtime_error(IndexError("body", p.value("body", -1),
                                           bodies.size(),
                                           "get_state lists bodies"));
-    json rows = json::array();
+    GeometryCheck answer;
     bool allValid = true;
     for (size_t i = 0; i < bodies.size(); i++) {
       if (only >= 0 && static_cast<int>(i) != only)
         continue;
+      GeometryBodyCheck& row = answer.bodies.emplace_back();
+      row.body = i;
+      row.name = bodies[i].name;
       // A mesh body is checked as a mesh: well formed when it is
       // edge-manifold and consistently oriented. Open is not invalid -- a
       // scan arrives open -- and says so
       // (docs/interchange/README.md#mesh-bodies).
       if (bodies[i].IsMesh()) {
-        const mesh::TriMesh& m = *bodies[i].mesh;
-        const bool wellFormed = m.nonManifoldEdges == 0 && m.flippedEdges == 0;
-        json reasons = json::array();
-        if (m.nonManifoldEdges)
-          reasons.push_back(std::to_string(m.nonManifoldEdges) +
-                            " edges on three or more triangles");
-        if (m.flippedEdges)
-          reasons.push_back(std::to_string(m.flippedEdges) +
-                            " edges joining triangles facing opposite ways");
+        const mesh::TriMesh& tm = *bodies[i].mesh;
+        const bool wellFormed =
+            tm.nonManifoldEdges == 0 && tm.flippedEdges == 0;
+        if (tm.nonManifoldEdges)
+          row.reasons.push_back(std::to_string(tm.nonManifoldEdges) +
+                                " edges on three or more triangles");
+        if (tm.flippedEdges)
+          row.reasons.push_back(
+              std::to_string(tm.flippedEdges) +
+              " edges joining triangles facing opposite ways");
         allValid = allValid && wellFormed;
-        rows.push_back({{"body", i},
-                        {"name", bodies[i].name},
-                        {"valid", wellFormed},
-                        {"mesh",
-                         {{"triangles", m.triangles.size()},
-                          {"closed", m.Closed()},
-                          {"boundary_edges", m.boundaryEdges}}},
-                        {"bad_faces", 0},
-                        {"bad_edges", 0},
-                        {"bad_wires", 0},
-                        {"free_edges", 0},
-                        {"reasons", reasons}});
+        row.valid = wellFormed;
+        row.mesh = GeometryMeshCheck{tm.triangles.size(), tm.Closed(),
+                                     tm.boundaryEdges};
+        row.bad_faces = row.bad_edges = row.bad_wires = row.free_edges = 0;
         continue;
       }
       const Measure::GeometryReport r = Measure::CheckGeometry(bodies[i].shape);
       allValid = allValid && r.valid;
-      rows.push_back({{"body", i},
-                      {"name", bodies[i].name},
-                      {"valid", r.valid},
-                      {"bad_faces", r.badFaces},
-                      {"bad_edges", r.badEdges},
-                      {"bad_wires", r.badWires},
-                      {"free_edges", r.freeEdges},
-                      {"reasons", r.reasons}});
+      row.valid = r.valid;
+      row.bad_faces = r.badFaces;
+      row.bad_edges = r.badEdges;
+      row.bad_wires = r.badWires;
+      row.free_edges = r.freeEdges;
+      row.reasons = r.reasons;
     }
-    json featureErrors = Answer(RegenSummaryOf(part))["failed"];
-    const bool ok = allValid && featureErrors.empty();
-    const size_t errorCount = featureErrors.size();
-    json out = {{"valid", allValid},
-                {"bodies", rows},
-                {"body_count", bodies.size()},
-                {"feature_errors", std::move(featureErrors)},
-                {"ok", ok}};
+    answer.feature_errors = RegenSummaryOf(part).failed;
+    const size_t errorCount = answer.feature_errors.size();
+    answer.valid = allValid;
+    answer.body_count = bodies.size();
+    answer.ok = allValid && errorCount == 0;
     {
       // `valid` is vacuously true over zero bodies, which the comment above
       // has always said and the flag itself cannot. As a receipt it is a
@@ -3074,7 +3171,7 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
       receipt::Receipt r;
       const receipt::Oracle brep{"occ/BRepCheck_Analyzer",
                                  BuildInfo::KernelVersion()};
-      const size_t examined = rows.size();
+      const size_t examined = answer.bodies.size();
       if (examined == 0) {
         r.Unverifiable("every body is a valid B-Rep", brep,
                        "there are no bodies to check — `valid` is vacuously "
@@ -3093,35 +3190,31 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
       f.value = static_cast<double>(errorCount);
       f.unit = "features";
       r.Add(std::move(f));
-      AttachReceipt(out, r);
+      answer.receipt = ReceiptOf(r);
     }
     // Derived copies behind their source (v84): built fine, so `ok` stands,
     // but the geometry is yesterday's — the caller decides whether to
     // update_derived. Present only when there is something to say.
     {
-      json stale = json::array();
+      std::vector<GeometryStaleDerived> stale;
       for (const DerivedFeature* d : ui::StaleDerived(state, part))
-        stale.push_back({{"id", d->GetId()},
-                         {"name", d->GetName()},
-                         {"source", d->sourceName}});
+        stale.push_back({d->GetId(), d->GetName(), d->sourceName});
       if (!stale.empty())
-        out["stale_derived"] = std::move(stale);
+        answer.stale_derived = std::move(stale);
     }
     // Template instances behind their library template
     // (docs/modeling/templates.md#revisions): built fine from the revision
     // they record, so `ok` stands; update_template_instances follows.
     {
-      json changed = json::array();
+      std::vector<GeometryTemplateChanged> changed;
       for (const auto& f : part.GetFeatures())
         if (const auto* tf = dynamic_cast<const TemplateFeature*>(f.get());
             tf != nullptr &&
             ui::TemplateChanged(state, *tf) == std::optional<bool>{true})
-          changed.push_back({{"id", tf->GetId()},
-                             {"name", tf->GetName()},
-                             {"template", tf->templateName},
-                             {"revision", tf->definition.revision}});
+          changed.push_back({tf->GetId(), tf->GetName(),
+                             tf->definition.revision, tf->templateName});
       if (!changed.empty())
-        out["templates_changed"] = std::move(changed);
+        answer.templates_changed = std::move(changed);
     }
     // Round-8 retro: floating geometry INSIDE a part warns by default —
     // the ladder's mount plate passed every opt-in gate because nobody
@@ -3129,10 +3222,10 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
     // legitimate); scripts assert `connected` where it matters.
     if (bodies.size() >= 2 && only < 0) {
       const auto comps = BodyComponentNames(part, 1e-3, 1.0);
-      out["body_components"] = comps;
-      out["connected"] = comps.size() <= 1;
+      answer.body_components = comps;
+      answer.connected = comps.size() <= 1;
       if (comps.size() > 1) {
-        json warnings = json::array();
+        std::vector<std::string> warnings;
         for (size_t i = 1; i < comps.size(); i++) {
           std::string names;
           for (const std::string& n : comps[i])
@@ -3143,10 +3236,10 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
               "a part is usually a mistake (contact_report on this tab lists "
               "the gaps)");
         }
-        out["warnings"] = std::move(warnings);
+        answer.warnings = std::move(warnings);
       }
     }
-    return out;
+    return remote::Answer(answer);
   }
   if (m == "read_round" || m == "read_thread") {
     // Read-only readers off a scan
@@ -3178,54 +3271,42 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
                                feature->GetName() +
                                "') made no mesh body: the readers read a "
                                "scan");
-    const auto v3 = [](const glm::dvec3& v) { return json{v.x, v.y, v.z}; };
     if (m == "read_round") {
       const mesh::RoundReading r = mesh::ReadRound(meshes, at);
       if (!r.ok)
         throw std::runtime_error("read_round: " + r.why);
-      json also = json::array();
+      RoundReadingRow answer;
+      answer.verdict = mesh::ToString(r.verdict);
+      answer.angle_deg = r.angleDeg;
       for (mesh::EdgeReading e : r.alsoFits)
-        also.push_back(mesh::ToString(e));
-      json out = {{"verdict", mesh::ToString(r.verdict)},
-                  {"angle_deg", r.angleDeg},
-                  {"also_fits", std::move(also)},
-                  {"worse",
-                   {{"round", r.worse[0]},
-                    {"chamfer", r.worse[1]},
-                    {"sharp", r.worse[2]}}},
-                  {"noise_mm", r.noiseMm},
-                  {"window_mm", r.windowMm},
-                  {"points", r.points},
-                  {"edge_dir", v3(r.edgeDir)},
-                  {"corner_mm", v3(r.corner)}};
+        answer.also_fits.push_back(mesh::ToString(e));
+      answer.worse = {r.worse[0], r.worse[1], r.worse[2]};
+      answer.noise_mm = r.noiseMm;
+      answer.window_mm = r.windowMm;
+      answer.points = r.points;
+      answer.edge_dir = Xyz(r.edgeDir);
+      answer.corner_mm = Xyz(r.corner);
       if (r.verdict == mesh::EdgeReading::Round) {
-        out["radius_mm"] = r.radiusMm;
-        out["sigma_mm"] =
-            std::isfinite(r.sigmaMm) ? json(r.sigmaMm) : json(nullptr);
+        answer.radius_mm = r.radiusMm;
+        Nullable<double>& sigma = answer.sigma_mm.emplace();
+        if (std::isfinite(r.sigmaMm))
+          sigma.emplace(r.sigmaMm);
       } else if (r.verdict == mesh::EdgeReading::Chamfer) {
-        out["chamfer_mm"] = {r.chamferMm[0], r.chamferMm[1]};
+        answer.chamfer_mm =
+            std::array<double, 2>{r.chamferMm[0], r.chamferMm[1]};
       }
-      return out;
+      return remote::Answer(answer);
     }
-    const mesh::ThreadReading t = mesh::ReadThread(meshes, at);
-    if (!t.ok)
-      throw std::runtime_error("read_thread: " + t.why);
-    return json{{"pitch_mm", t.pitchMm},
-                {"pitch_sigma_mm", t.pitchSigmaMm},
-                {"major_diameter_mm", t.majorDiameterMm},
-                {"minor_diameter_mm", t.minorDiameterMm},
-                {"flank_deg", t.flankDeg},
-                {"hand", t.rightHand ? "right" : "left"},
-                {"internal", t.internal},
-                {"windows_agree", t.windowsAgree},
-                {"windows", t.windows},
-                {"phase_share", t.phaseShare},
-                {"nearest", t.nearest},
-                {"nearest_major_mm", t.nearestMajorMm},
-                {"nearest_pitch_mm", t.nearestPitchMm},
-                {"axis_point_mm", v3(t.axisPoint)},
-                {"axis_dir", v3(t.axisDir)},
-                {"length_mm", t.lengthMm}};
+    if (m == "read_thread") {
+      const mesh::ThreadReading t = mesh::ReadThread(meshes, at);
+      if (!t.ok)
+        throw std::runtime_error("read_thread: " + t.why);
+      return remote::Answer(ThreadReadingRow{
+          t.pitchMm, t.pitchSigmaMm, t.majorDiameterMm, t.minorDiameterMm,
+          t.flankDeg, t.rightHand ? "right" : "left", t.internal,
+          t.windowsAgree, t.windows, t.phaseShare, t.nearest, t.nearestMajorMm,
+          t.nearestPitchMm, Xyz(t.axisPoint), Xyz(t.axisDir), t.lengthMm});
+    }
   }
   if (m == "fit_primitive") {
     // Read-only: every input checked, then the fit; nothing changes.
@@ -3266,12 +3347,7 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
                                p.at("clip_sigma").dump() +
                                ". Accepted: " + meshfit::AcceptedClipSigma());
     // rpc-params: side, radius_mm, axis, axis_tolerance_deg, within
-    json hints = json::object();
-    for (const char* k :
-         {"side", "radius_mm", "axis", "axis_tolerance_deg", "within"})
-      if (p.contains(k))
-        hints[k] = p.at(k);
-    request.hints = meshfit::HintsFromJson(hints, "");
+    request.hints = FitHintsParam(p);
     meshfit::CheckRequest(request);
     const std::vector<const Body*> bodies =
         meshfit::BodiesOf(part->GetBodies(), fid);
@@ -3284,9 +3360,9 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
     std::string error;
     if (!meshfit::Fit(bodies, request, result, error))
       throw std::runtime_error("fit_primitive: " + error);
-    json out = meshfit::ResultJson(result);
-    out["feature_id"] = fid;
-    return out;
+    FitPrimitiveRow answer = FitPrimitiveOf(result);
+    answer.feature_id = fid;
+    return remote::Answer(answer);
   }
   if (m == "measure") {
     // A datum on either side: measured as the plane or line it is.
@@ -3996,22 +4072,18 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
     if (deflection <= 0.0)
       throw std::runtime_error("`deflection_mm` must be positive");
 
-    json points = json::array(), at = json::array();
-    double length = 0.0;
+    CurvePoints answer;
+    answer.length_mm = 0.0;
     for (const auto& [pt, s_mm] :
          tube::SampleCurve(curve->EdgeShape(), deflection)) {
-      points.push_back({pt.x, pt.y, pt.z});
-      at.push_back(s_mm);
-      length = s_mm;
+      answer.points.push_back(Xyz(pt));
+      answer.at_mm.push_back(s_mm);
+      answer.length_mm = s_mm;
     }
-    json out = json::object();
-    out["curve"] = curve->GetId();
-    out["name"] = curve->GetName();
-    out["kind"] = Curve3DKindName(curve->kind);
-    out["length_mm"] = length;
-    out["points"] = std::move(points);
-    out["at_mm"] = std::move(at);
-    return out;
+    answer.curve = curve->GetId();
+    answer.name = curve->GetName();
+    answer.kind = Curve3DKindName(curve->kind);
+    return remote::Answer(answer);
   }
 
   if (m == "tube_schedule") {
@@ -4022,57 +4094,54 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
     const std::vector<tube::MemberRow> rows =
         tube::Members(src, p.value("curve", uint64_t{0}));
 
-    json tubes = json::array();
-    int members = 0;
+    TubeSchedule answer;
+    answer.members = 0;
     for (const tube::MemberRow& row : rows) {
-      members += row.quantity;
-      json bends = json::array();
+      answer.members += row.quantity;
+      TubeMemberRow& t = answer.tubes.emplace_back();
       int n = 0;
       for (const tube::Bend& b : row.bends) {
-        json j = {{"index", ++n},
-                  {"angle_deg", b.angleDeg},
-                  {"radius_mm", b.radius},
-                  {"straight_before_mm", b.straightBefore},
-                  {"roll_deg", b.rollDeg}};
+        TubeBendRow& j = t.bends.emplace_back();
+        j.index = ++n;
+        j.angle_deg = b.angleDeg;
+        j.radius_mm = b.radius;
+        j.straight_before_mm = b.straightBefore;
+        j.roll_deg = b.rollDeg;
         if (row.outerDiameter > 1e-9) {
-          j["radius_over_diameter"] = b.radius / row.outerDiameter;
+          j.radius_over_diameter = b.radius / row.outerDiameter;
           // Against the declared stock where there is some, and only against
           // a bare ratio where there is not — the literal was the complaint
           // (docs/tube/README.md#the-cut-list-and-the-bend-schedule).
           if (src.Tube()) {
             const double minR = tube::MinBendRadius(
                 src.Tube()->material, row.outerDiameter, row.wallThickness);
-            j["min_radius_mm"] = minR;
-            j["tight"] = b.radius < minR;
+            j.min_radius_mm = minR;
+            j.tight = b.radius < minR;
           } else {
-            j["tight"] = b.radius < 1.5 * row.outerDiameter;
-            j["tight_rule"] =
+            j.tight = b.radius < 1.5 * row.outerDiameter;
+            j.tight_rule =
                 "no tube rules are set, so this is a bare R < 1.5 x D — "
                 "set_tube_rules gives the limit the MATERIAL and the WALL "
                 "actually impose, and check_tube is the full answer";
           }
         }
-        bends.push_back(std::move(j));
       }
-      json t = {
-          {"curve", row.curveId},           {"name", row.name},
-          {"quantity", row.quantity},       {"bodies", row.bodies},
-          {"cut_length_mm", row.cutLength}, {"path_length_mm", row.pathLength},
-          {"length_mm", row.cutLength}, // the name it shipped with
-          {"bends", std::move(bends)}};
+      t.curve = row.curveId;
+      t.name = row.name;
+      t.quantity = row.quantity;
+      t.bodies = row.bodies;
+      t.cut_length_mm = row.cutLength;
+      t.path_length_mm = row.pathLength;
+      t.length_mm = row.cutLength; // the name it shipped with
       if (row.pathLength - row.cutLength > 1e-3)
-        t["coped_off_mm"] = row.pathLength - row.cutLength;
+        t.coped_off_mm = row.pathLength - row.cutLength;
       if (row.outerDiameter > 1e-9) {
-        t["outer_diameter_mm"] = row.outerDiameter;
-        t["wall_mm"] = row.wallThickness;
+        t.outer_diameter_mm = row.outerDiameter;
+        t.wall_mm = row.wallThickness;
       }
-      tubes.push_back(std::move(t));
     }
-    // The count BEFORE the move: `tubes` is moved into the object first, so
-    // asking its size afterwards answered 0 with a tube in the array.
-    const int count = static_cast<int>(tubes.size());
-    return json{
-        {"tubes", std::move(tubes)}, {"count", count}, {"members", members}};
+    answer.count = static_cast<int>(answer.tubes.size());
+    return remote::Answer(answer);
   }
 
   if (m == "grow_faces") {
@@ -4109,22 +4178,21 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
     const auto grown = directedit::FeatureFaces(*body, seeds, &why);
     if (!grown)
       throw std::runtime_error("grow_faces: " + why);
-    json faces = json::array(), added = json::array();
+    GrownFaces answer;
     for (const int i : *grown) {
       const std::string* n = body->elementMap.NameOf(i);
       if (n == nullptr)
         throw std::runtime_error(
             "grow_faces: a face of the feature has no name, so it cannot "
             "be picked (list_elements' unnamed_faces)");
-      faces.push_back({{"feature_id", body->createdBy}, {"element", *n}});
+      answer.faces.push_back({body->createdBy, *n});
       if (std::find(given.begin(), given.end(), *n) == given.end())
-        added.push_back(*n);
+        answer.added.push_back(*n);
     }
     // The face the feature sits in: the plane a move of it stays in.
-    json host = nullptr;
     if (const auto n = directedit::HostNormal(*body, *grown))
-      host = {n->x, n->y, n->z};
-    return json{{"faces", faces}, {"added", added}, {"host_normal", host}};
+      answer.host_normal = Xyz(*n);
+    return remote::Answer(answer);
   }
   if (m == "list_elements") {
     // Stable element names (topological naming) for each body's faces and
@@ -4216,68 +4284,68 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
                                    "(get_state lists them, in this order), "
                                    "or raise max_faces (now ") +
                            std::to_string(maxFaces) + ")"));
-    json out = json::array();
+    ElementList answer;
     size_t matchedFaces = 0, matchedEdges = 0;
     for (size_t i = 0; i < bodies.size(); i++) {
       if (only >= 0 && i != static_cast<size_t>(only))
         continue;
-      json faces = json::array(), edges = json::array();
+      ElementBody& row = answer.bodies.emplace_back();
       for (const auto& [idx, name] : bodies[i].elementMap.names) {
         const topo::ElementOrigin origin = topo::DecodeElementName(name);
         if (!filter.Matches(origin))
           continue;
         matchedFaces++;
-        json f = {{"index", idx}, {"name", name}};
+        ElementFace& f = row.faces.emplace_back();
+        f.index = idx;
+        f.name = name;
         // A mesh body's one element, with what its triangles are
         // (docs/interchange/README.md#mesh-bodies).
         if (bodies[i].IsMesh()) {
           const meshmeasure::Stats s = meshmeasure::Describe(*bodies[i].mesh);
-          f["kind"] = "mesh";
-          f["triangles"] = s.triangles;
-          f["vertices"] = s.vertices;
-          f["components"] = s.components;
-          f["closed"] = s.closed;
-          f["boundary_loops"] = s.loops.size();
+          f.kind = "mesh";
+          f.triangles = s.triangles;
+          f.vertices = s.vertices;
+          f.components = s.components;
+          f.closed = s.closed;
+          f.boundary_loops = s.loops.size();
           if (!s.loops.empty())
-            f["longest_loop_mm"] = s.loops.front();
-          f["median_edge_mm"] = s.medianEdge;
-          f["area_mm2"] = s.area;
-          faces.push_back(f);
+            f.longest_loop_mm = s.loops.front();
+          f.median_edge_mm = s.medianEdge;
+          f.area_mm2 = s.area;
           continue;
         }
-        OriginJson(origin, f);
-        PieceJson(name, origin, f);
+        OriginOf(origin, f);
+        f.piece = PieceRowOf(name, origin);
         if (const auto fi = Measure::DescribeFaceAt(bodies[i], idx)) {
-          f["kind"] = fi->kind;
-          f["area_mm2"] = fi->area;
+          f.kind = fi->kind;
+          f.area_mm2 = fi->area;
           // Centroid: lets an importer match a specific face geometrically
           // (an importer's shell/draft face queries -> our stable face names).
-          f["centroid"] = {fi->centroid.x, fi->centroid.y, fi->centroid.z};
+          f.centroid = Xyz(fi->centroid);
           // Outward unit surface normal at the centroid: lets an agent tell a
           // +X wall from a -X wall without a separate select_face round-trip.
-          f["normal"] = {fi->normal.x, fi->normal.y, fi->normal.z};
+          f.normal = Xyz(fi->normal);
           // Radius/axis of a cylinder, sphere, cone or torus. Computed here
           // since C3 and emitted only by query_geometry until now, so the
           // obvious listing did not carry the obvious number.
           if (fi->hasRadius)
-            f["radius"] = fi->radius;
+            f.radius = fi->radius;
           if (fi->hasAxis)
-            f["axis"] = {fi->axis.x, fi->axis.y, fi->axis.z};
+            f.axis = Xyz(fi->axis);
         }
         // A point ON a planar face, and how far it is from the face's edge:
         // what a sketch on the face is centred on and sized by. The
         // centroid is neither -- an annulus's lies in its hole. Planar faces
         // only: the search is a sampling, and on a thread's spline faces it
         // cost more than the rest of the listing.
-        const auto in = f.value("kind", std::string{}) == "plane"
+        const auto in = f.kind.value_or("") == "plane"
                             ? Measure::FaceInsetAt(bodies[i], idx)
                             : std::nullopt;
         if (in) {
-          f["inside_point"] = {in->point.x, in->point.y, in->point.z};
+          f.inside_point = Xyz(in->point);
           if (in->hasInset)
-            f["inset_mm"] = in->inset;
+            f.inset_mm = in->inset;
         }
-        faces.push_back(f);
       }
       const std::vector<std::vector<std::string>> joins =
           bodies[i].elementMap.edgeNames.empty()
@@ -4291,30 +4359,31 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
         if (!filter.Matches(origin))
           continue;
         matchedEdges++;
-        json e = {{"index", idx}, {"name", name}};
-        OriginJson(origin, e);
-        PieceJson(name, origin, e);
+        ElementEdge& e = row.edges.emplace_back();
+        e.index = idx;
+        e.name = name;
+        OriginOf(origin, e);
+        e.piece = PieceRowOf(name, origin);
         // The faces it joins, by name: "the edges where the top meets the
         // walls" is what a fillet or a chamfer is, and an edge's own name
         // comes from whichever face named it first, so it cannot say.
         if (idx >= 0 && static_cast<size_t>(idx) < joins.size())
-          e["faces"] = joins[static_cast<size_t>(idx)];
+          e.faces = joins[static_cast<size_t>(idx)];
         // Nothing to blend: the faces either side meet tangentially, or it
         // is a seam. A fillet there is "no suitable edges", not a radius
         // problem.
         if (idx >= 0 && static_cast<size_t>(idx) < smooth.size())
-          e["smooth"] = static_cast<bool>(smooth[static_cast<size_t>(idx)]);
+          e.smooth = static_cast<bool>(smooth[static_cast<size_t>(idx)]);
         if (const auto ei = Measure::DescribeEdgeAt(bodies[i], idx)) {
-          e["kind"] = ei->kind;
-          e["length_mm"] = ei->length;
+          e.kind = ei->kind;
+          e.length_mm = ei->length;
           if (ei->hasRadius)
-            e["radius"] = ei->radius;
+            e.radius = ei->radius;
           // Midpoint: lets an importer match a specific edge geometrically
           // (an importer's fillet/chamfer edge queries → our stable edge
           // names).
-          e["midpoint"] = {ei->midpoint.x, ei->midpoint.y, ei->midpoint.z};
+          e.midpoint = Xyz(ei->midpoint);
         }
-        edges.push_back(e);
       }
       // What is NOT here. This listing walks the element map, so a FACE the
       // map never named is invisible: it cannot be threaded, picked,
@@ -4331,28 +4400,23 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
       for (TopExp_Explorer ex(bodies[i].shape.GetShape(), TopAbs_FACE);
            ex.More(); ex.Next())
         ++shapeFaces;
-      out.push_back(
-          {{"body", i},
-           {"name", bodies[i].name},
-           {"created_by", bodies[i].createdBy},
-           {"job_part", bodies[i].jobPartId},
-           {"faces", faces},
-           {"edges", edges},
-           {"unnamed_faces",
-            std::max(0, shapeFaces - static_cast<int>(
-                                         bodies[i].elementMap.names.size()))}});
+      row.body = i;
+      row.name = bodies[i].name;
+      row.created_by = bodies[i].createdBy;
+      row.job_part = bodies[i].jobPartId;
+      row.unnamed_faces = std::max(
+          0, shapeFaces - static_cast<int>(bodies[i].elementMap.names.size()));
       if (walls)
         if (const auto w = ThinnestWall(bodies[i]))
-          out.back()["thinnest_wall_mm"] = *w;
+          row.thinnest_wall_mm = *w;
     }
-    json result{{"bodies", out}};
     if (filter.Any()) {
-      result["matched_faces"] = matchedFaces;
-      result["matched_edges"] = matchedEdges;
+      answer.matched_faces = matchedFaces;
+      answer.matched_edges = matchedEdges;
       if (matchedFaces + matchedEdges == 0)
-        result["why"] = filter.WhyNothing(bodies);
+        answer.why = filter.WhyNothing(bodies);
     }
-    return result;
+    return remote::Answer(answer);
   }
   return std::nullopt;
 }

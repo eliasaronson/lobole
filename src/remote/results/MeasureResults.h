@@ -1,0 +1,648 @@
+// SPDX-FileCopyrightText: Elias Högbom Aronsson and Loböle contributors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+#pragma once
+
+#include "remote/RpcResult.h"
+#include "remote/results/CommonResults.h"
+
+// What the measurement RPCs answer (src/remote/RemoteMeasure.cpp and
+// src/remote/RemoteScanCompare.cpp, docs/inspect/README.md). Result structs
+// and their field lists only: tools/rpc_results_scan.py reads this file.
+namespace remote {
+
+// --- check_geometry ----------------------------------------------------------
+
+// A mesh body's own check: its triangles, and whether it closes.
+struct GeometryMeshCheck {
+  size_t triangles;
+  bool closed;
+  size_t boundary_edges;
+};
+LOBOLE_RESULT(GeometryMeshCheck, triangles, closed, boundary_edges)
+
+struct GeometryBodyCheck {
+  int bad_edges;
+  int bad_faces;
+  int bad_wires;
+  size_t body;
+  int free_edges;
+  std::string name;
+  std::vector<std::string> reasons;
+  bool valid;
+  std::optional<GeometryMeshCheck> mesh;
+};
+LOBOLE_RESULT(GeometryBodyCheck, bad_edges, bad_faces, bad_wires, body,
+              free_edges, name, reasons, valid, mesh)
+
+// A Template instance behind its library template.
+struct GeometryTemplateChanged {
+  uint64_t id;
+  std::string name;
+  uint64_t revision;
+  std::string template_;
+};
+LOBOLE_RESULT(GeometryTemplateChanged, id, name, revision, template_)
+
+// A Derived copy behind its source.
+struct GeometryStaleDerived {
+  uint64_t id;
+  std::string name;
+  std::string source;
+};
+LOBOLE_RESULT(GeometryStaleDerived, id, name, source)
+
+struct GeometryCheck {
+  std::vector<GeometryBodyCheck> bodies;
+  std::optional<std::vector<std::vector<std::string>>> body_components;
+  size_t body_count;
+  std::optional<bool> connected;
+  std::vector<RegenFailed> feature_errors;
+  bool ok;
+  Receipt receipt;
+  bool valid;
+  std::optional<std::vector<std::string>> warnings;
+  std::optional<std::vector<GeometryTemplateChanged>> templates_changed;
+  std::optional<std::vector<GeometryStaleDerived>> stale_derived;
+};
+LOBOLE_RESULT(GeometryCheck, bodies, body_components, body_count, connected,
+              feature_errors, ok, receipt, valid, warnings, templates_changed,
+              stale_derived)
+
+// --- mass_properties ---------------------------------------------------------
+
+// A box along the bodies' own axes (docs/inspect/README.md#the-oriented-box).
+struct MassOrientedBox {
+  std::array<double, 3> size;
+  std::array<std::array<double, 3>, 3> axes;
+  std::array<double, 3> center;
+  std::string axes_from;
+  std::optional<std::string> note;
+};
+LOBOLE_RESULT(MassOrientedBox, size, axes, center, axes_from, note)
+
+// A world box measured off the surfaces.
+struct MassBox {
+  std::array<double, 3> max;
+  std::array<double, 3> min;
+  std::array<double, 3> size;
+};
+LOBOLE_RESULT(MassBox, max, min, size)
+
+// The print settings an estimate used: only those stated.
+struct MassPrintSettings {
+  std::optional<int> walls;
+  std::optional<int> top_layers;
+  std::optional<int> bottom_layers;
+  std::optional<double> infill_pct;
+  std::optional<std::string> infill_pattern;
+  std::optional<bool> supports;
+  std::optional<std::string> brim;
+  std::optional<std::array<double, 3>> direction;
+};
+LOBOLE_RESULT(MassPrintSettings, walls, top_layers, bottom_layers, infill_pct,
+              infill_pattern, supports, brim, direction)
+
+// What a body weighs printed (walls, shells, infill), or {why} it cannot
+// be said.
+struct MassPrintedBody {
+  std::optional<remote::Nullable<double>> mass_g;
+  std::optional<double> volume_mm3;
+  std::optional<double> solid_mm3;
+  std::optional<double> shell_mm3;
+  std::optional<double> core_mm3;
+  std::optional<std::array<double, 3>> center_of_mass_mm;
+  std::optional<std::array<std::array<double, 3>, 3>> inertia;
+  std::optional<int> layers;
+  std::optional<double> pixel_mm;
+  std::optional<MassPrintSettings> settings;
+  std::optional<bool> estimate;
+  std::optional<std::string> method;
+  std::optional<std::string> density_from;
+  std::optional<std::string> why;
+};
+LOBOLE_RESULT(MassPrintedBody, mass_g, volume_mm3, solid_mm3, shell_mm3,
+              core_mm3, center_of_mass_mm, inertia, layers, pixel_mm, settings,
+              estimate, method, density_from, why)
+
+// A printed total -- a part's, an occurrence's, an assembly's as built
+// (which also names the occurrences weighed printed and solid) -- or {why}.
+struct MassPrintedTotal {
+  std::optional<double> mass_g;
+  std::optional<std::array<double, 3>> center_of_mass_mm;
+  std::optional<std::array<std::array<double, 3>, 3>> inertia_g_mm2;
+  std::optional<bool> estimate;
+  std::optional<std::string> why;
+  std::optional<std::vector<std::string>> printed;
+  std::optional<std::vector<std::string>> solid;
+};
+LOBOLE_RESULT(MassPrintedTotal, mass_g, center_of_mass_mm, inertia_g_mm2,
+              estimate, why, printed, solid)
+
+// The override a body was weighed by (set_mass_override).
+struct MassOverrideRow {
+  std::optional<double> density_kg_m3;
+  std::optional<double> mass_g;
+};
+LOBOLE_RESULT(MassOverrideRow, density_kg_m3, mass_g)
+
+// A body a part simulation's shells lay up.
+struct MassLaidUp {
+  std::string simulation;
+  std::optional<double> solid_mass_g;
+};
+LOBOLE_RESULT(MassLaidUp, simulation, solid_mass_g)
+
+struct MassBody {
+  std::array<double, 3> bbox_max;
+  std::array<double, 3> bbox_min;
+  size_t body;
+  std::array<double, 3> center_of_mass_mm;
+  std::array<std::array<double, 3>, 3> inertia;
+  std::optional<std::array<std::array<double, 3>, 3>> inertia_g_mm2;
+  std::optional<std::string> inertia_why;
+  remote::Nullable<double> mass_g;
+  std::string material;
+  std::string name;
+  double surface_area_mm2;
+  double volume_mm3;
+  std::optional<double> density;
+  std::optional<double> volume_uncertainty_mm3;
+  std::optional<double> area_uncertainty_mm2;
+  std::optional<remote::Nullable<MassPrintedBody>> printed;
+  std::optional<remote::Nullable<MassOrientedBox>> obox_mm;
+  std::string mass_source;
+  std::optional<MassOverrideRow> mass_override;
+  std::optional<MassLaidUp> laid_up;
+};
+LOBOLE_RESULT(MassBody, bbox_max, bbox_min, body, center_of_mass_mm, inertia,
+              inertia_g_mm2, inertia_why, mass_g, material, name,
+              surface_area_mm2, volume_mm3, density, volume_uncertainty_mm3,
+              area_uncertainty_mm2, printed, obox_mm, mass_source,
+              mass_override, laid_up)
+
+struct MassTotal {
+  std::array<double, 3> center_of_mass_mm;
+  std::string center_of_mass_from;
+  remote::Nullable<double> mass_g;
+  double volume_mm3;
+  std::optional<std::array<std::array<double, 3>, 3>> inertia_g_mm2;
+  std::optional<std::string> inertia_why;
+  std::optional<MassPrintedTotal> printed;
+  std::optional<std::vector<std::string>> overridden;
+  std::optional<std::vector<std::string>> laid_up;
+};
+LOBOLE_RESULT(MassTotal, center_of_mass_mm, center_of_mass_from, mass_g,
+              volume_mm3, inertia_g_mm2, inertia_why, printed, overridden,
+              laid_up)
+
+// An assembly's occurrence, weighed in world space.
+struct MassOccurrence {
+  std::array<double, 3> center_of_mass_mm;
+  std::string center_of_mass_from;
+  remote::Nullable<double> mass_g;
+  std::string name;
+  uint64_t occurrence;
+  uint64_t part_id;
+  std::optional<std::array<std::array<double, 3>, 3>> inertia_g_mm2;
+  std::optional<std::string> inertia_why;
+  double volume_mm3;
+  std::string mass_from;
+  std::optional<MassPrintedTotal> printed;
+  std::optional<std::vector<std::string>> overridden;
+  std::optional<std::vector<std::string>> laid_up;
+};
+LOBOLE_RESULT(MassOccurrence, center_of_mass_mm, center_of_mass_from, mass_g,
+              name, occurrence, part_id, inertia_g_mm2, inertia_why, volume_mm3,
+              mass_from, printed, overridden, laid_up)
+
+struct MassProperties {
+  std::optional<std::vector<MassBody>> bodies;
+  std::optional<std::vector<std::string>> warnings;
+  remote::Nullable<MassBox> bbox_mm;
+  remote::Nullable<MassOrientedBox> obox_mm;
+  MassTotal total;
+  std::optional<std::vector<MassOccurrence>> occurrences;
+  std::optional<std::vector<std::string>> skipped;
+};
+LOBOLE_RESULT(MassProperties, bodies, warnings, bbox_mm, obox_mm, total,
+              occurrences, skipped)
+
+// --- read_round, read_thread -------------------------------------------------
+
+// Each reading's AIC above the best.
+struct RoundWorse {
+  double round;
+  double chamfer;
+  double sharp;
+};
+LOBOLE_RESULT(RoundWorse, round, chamfer, sharp)
+
+struct RoundReadingRow {
+  std::string verdict;
+  std::optional<double> radius_mm;
+  std::optional<remote::Nullable<double>> sigma_mm;
+  std::optional<std::array<double, 2>> chamfer_mm;
+  double angle_deg;
+  std::vector<std::string> also_fits;
+  RoundWorse worse;
+  double noise_mm;
+  double window_mm;
+  size_t points;
+  std::array<double, 3> edge_dir;
+  std::array<double, 3> corner_mm;
+};
+LOBOLE_RESULT(RoundReadingRow, verdict, radius_mm, sigma_mm, chamfer_mm,
+              angle_deg, also_fits, worse, noise_mm, window_mm, points,
+              edge_dir, corner_mm)
+
+struct ThreadReadingRow {
+  double pitch_mm;
+  double pitch_sigma_mm;
+  double major_diameter_mm;
+  double minor_diameter_mm;
+  double flank_deg;
+  std::string hand;
+  bool internal;
+  int windows_agree;
+  int windows;
+  double phase_share;
+  std::string nearest;
+  double nearest_major_mm;
+  double nearest_pitch_mm;
+  std::array<double, 3> axis_point_mm;
+  std::array<double, 3> axis_dir;
+  double length_mm;
+};
+LOBOLE_RESULT(ThreadReadingRow, pitch_mm, pitch_sigma_mm, major_diameter_mm,
+              minor_diameter_mm, flank_deg, hand, internal, windows_agree,
+              windows, phase_share, nearest, nearest_major_mm, nearest_pitch_mm,
+              axis_point_mm, axis_dir, length_mm)
+
+// --- fit_primitive -----------------------------------------------------------
+
+// A kind auto grew: its area and rms, or why it did not fit.
+struct FitTried {
+  std::string kind;
+  bool fitted;
+  std::optional<double> area_mm2;
+  std::optional<double> rms_mm;
+  std::optional<std::string> why;
+};
+LOBOLE_RESULT(FitTried, kind, fitted, area_mm2, rms_mm, why)
+
+struct FitPrimitiveRow {
+  std::string kind;
+  std::optional<std::array<double, 3>> origin_mm;
+  std::optional<std::array<double, 3>> normal;
+  std::optional<std::array<double, 3>> axis;
+  std::optional<std::array<double, 3>> apex_mm;
+  std::optional<std::array<double, 3>> centre_mm;
+  std::optional<double> radius_mm;
+  std::optional<double> half_angle_deg;
+  std::optional<double> major_radius_mm;
+  std::optional<double> minor_radius_mm;
+  std::optional<bool> concave;
+  double rms_mm;
+  double max_mm;
+  double sigma_mm;
+  double form_mm;
+  size_t used;
+  std::variant<int, std::string> clip_sigma;
+  std::optional<double> diameter_min_mm;
+  std::optional<double> diameter_max_mm;
+  std::optional<double> length_mm;
+  std::optional<double> arc_deg;
+  std::optional<std::array<double, 2>> extent_mm;
+  std::optional<std::vector<std::string>> warnings;
+  std::optional<size_t> seeds_tried;
+  double tolerance_mm;
+  size_t triangles;
+  double area_mm2;
+  std::string body;
+  double seed_distance_mm;
+  std::optional<std::vector<FitTried>> tried;
+  uint64_t feature_id;
+};
+LOBOLE_RESULT(FitPrimitiveRow, kind, origin_mm, normal, axis, apex_mm,
+              centre_mm, radius_mm, half_angle_deg, major_radius_mm,
+              minor_radius_mm, concave, rms_mm, max_mm, sigma_mm, form_mm, used,
+              clip_sigma, diameter_min_mm, diameter_max_mm, length_mm, arc_deg,
+              extent_mm, warnings, seeds_tried, tolerance_mm, triangles,
+              area_mm2, body, seed_distance_mm, tried, feature_id)
+
+// --- list_elements -----------------------------------------------------------
+
+// A piece of a face or edge an operation split
+// (docs/modeling/toponaming.md#split-pieces).
+struct ElementPiece {
+  std::string of;
+  std::vector<std::string> bounded_by;
+  bool ordinal;
+};
+LOBOLE_RESULT(ElementPiece, of, bounded_by, ordinal)
+
+// A named face: a B-Rep face with what made it and its geometry, or a mesh
+// body's one element with what its triangles are.
+struct ElementFace {
+  int index;
+  std::string name;
+  std::optional<uint64_t> made_by;
+  std::optional<std::string> role;
+  std::optional<uint64_t> entity;
+  std::optional<std::string> instance;
+  std::optional<std::vector<uint64_t>> derived;
+  std::optional<ElementPiece> piece;
+  std::optional<std::string> kind;
+  std::optional<double> area_mm2;
+  std::optional<std::array<double, 3>> centroid;
+  std::optional<std::array<double, 3>> normal;
+  std::optional<double> radius;
+  std::optional<std::array<double, 3>> axis;
+  std::optional<std::array<double, 3>> inside_point;
+  std::optional<double> inset_mm;
+  std::optional<size_t> triangles;
+  std::optional<size_t> vertices;
+  std::optional<size_t> components;
+  std::optional<bool> closed;
+  std::optional<size_t> boundary_loops;
+  std::optional<double> longest_loop_mm;
+  std::optional<double> median_edge_mm;
+};
+LOBOLE_RESULT(ElementFace, index, name, made_by, role, entity, instance,
+              derived, piece, kind, area_mm2, centroid, normal, radius, axis,
+              inside_point, inset_mm, triangles, vertices, components, closed,
+              boundary_loops, longest_loop_mm, median_edge_mm)
+
+// A named edge: what made it, the faces it joins, and its geometry.
+struct ElementEdge {
+  int index;
+  std::string name;
+  uint64_t made_by;
+  std::string role;
+  std::optional<uint64_t> entity;
+  std::optional<std::string> instance;
+  std::optional<std::vector<uint64_t>> derived;
+  std::optional<ElementPiece> piece;
+  std::optional<std::vector<std::string>> faces;
+  std::optional<bool> smooth;
+  std::optional<std::string> kind;
+  std::optional<double> length_mm;
+  std::optional<double> radius;
+  std::optional<std::array<double, 3>> midpoint;
+};
+LOBOLE_RESULT(ElementEdge, index, name, made_by, role, entity, instance,
+              derived, piece, faces, smooth, kind, length_mm, radius, midpoint)
+
+struct ElementBody {
+  size_t body;
+  uint64_t created_by;
+  std::vector<ElementEdge> edges;
+  std::vector<ElementFace> faces;
+  uint64_t job_part;
+  std::string name;
+  int unnamed_faces;
+  std::optional<double> thinnest_wall_mm;
+};
+LOBOLE_RESULT(ElementBody, body, created_by, edges, faces, job_part, name,
+              unnamed_faces, thinnest_wall_mm)
+
+struct ElementList {
+  std::vector<ElementBody> bodies;
+  std::optional<size_t> matched_edges;
+  std::optional<size_t> matched_faces;
+  std::optional<std::string> why;
+};
+LOBOLE_RESULT(ElementList, bodies, matched_edges, matched_faces, why)
+
+// --- curve_points, tube_schedule ---------------------------------------------
+
+struct CurvePoints {
+  std::vector<double> at_mm;
+  uint64_t curve;
+  std::string kind;
+  double length_mm;
+  std::string name;
+  std::vector<std::array<double, 3>> points;
+};
+LOBOLE_RESULT(CurvePoints, at_mm, curve, kind, length_mm, name, points)
+
+// A member's bend, judged against the stock or a bare ratio.
+struct TubeBendRow {
+  int index;
+  double angle_deg;
+  double radius_mm;
+  double straight_before_mm;
+  double roll_deg;
+  std::optional<double> radius_over_diameter;
+  std::optional<double> min_radius_mm;
+  std::optional<bool> tight;
+  std::optional<std::string> tight_rule;
+};
+LOBOLE_RESULT(TubeBendRow, index, angle_deg, radius_mm, straight_before_mm,
+              roll_deg, radius_over_diameter, min_radius_mm, tight, tight_rule)
+
+struct TubeMemberRow {
+  std::vector<TubeBendRow> bends;
+  std::vector<std::string> bodies;
+  uint64_t curve;
+  double cut_length_mm;
+  double length_mm;
+  std::string name;
+  std::optional<double> outer_diameter_mm;
+  double path_length_mm;
+  int quantity;
+  std::optional<double> wall_mm;
+  std::optional<double> coped_off_mm;
+};
+LOBOLE_RESULT(TubeMemberRow, bends, bodies, curve, cut_length_mm, length_mm,
+              name, outer_diameter_mm, path_length_mm, quantity, wall_mm,
+              coped_off_mm)
+
+struct TubeSchedule {
+  int count;
+  int members;
+  std::vector<TubeMemberRow> tubes;
+};
+LOBOLE_RESULT(TubeSchedule, count, members, tubes)
+
+// --- min_radius --------------------------------------------------------------
+
+struct MinRadiusElement {
+  uint64_t feature_id;
+  std::string element;
+};
+LOBOLE_RESULT(MinRadiusElement, feature_id, element)
+
+struct MinRadiusRow {
+  std::optional<double> radius_mm;
+  std::optional<bool> sharp;
+  std::optional<std::array<double, 3>> at_mm;
+  std::optional<std::array<double, 3>> normal;
+  std::optional<std::string> body;
+  std::optional<int> face_index;
+  std::optional<int> edge_index;
+  std::optional<MinRadiusElement> element;
+  size_t faces;
+  size_t edges;
+  std::optional<bool> none;
+  std::optional<std::string> why;
+};
+LOBOLE_RESULT(MinRadiusRow, radius_mm, sharp, at_mm, normal, body, face_index,
+              edge_index, element, faces, edges, none, why)
+
+// --- compare_scan, set_scan_deviation ----------------------------------------
+
+struct ScanRef {
+  uint64_t feature_id;
+  std::string name;
+  size_t vertices;
+};
+LOBOLE_RESULT(ScanRef, feature_id, name, vertices)
+
+struct ScanBodyRef {
+  uint64_t feature_id;
+  std::string name;
+};
+LOBOLE_RESULT(ScanBodyRef, feature_id, name)
+
+// A region of the scan, world mm.
+struct ScanBox {
+  std::array<double, 3> min;
+  std::array<double, 3> max;
+};
+LOBOLE_RESULT(ScanBox, min, max)
+
+// The body's face at a hotspot's peak, by its stable name.
+struct ScanHotspotElement {
+  uint64_t feature_id;
+  std::string name;
+};
+LOBOLE_RESULT(ScanHotspotElement, feature_id, name)
+
+// Vertices past the tolerance, grouped; `box_mm` is [lo, hi].
+struct ScanHotspot {
+  std::array<double, 3> at_mm;
+  double depth_mm;
+  double area_mm2;
+  std::string kind;
+  size_t vertices;
+  std::array<std::array<double, 3>, 2> box_mm;
+  std::optional<int> body_index;
+  std::optional<int> face;
+  std::optional<ScanHotspotElement> element;
+};
+LOBOLE_RESULT(ScanHotspot, at_mm, depth_mm, area_mm2, kind, vertices, box_mm,
+              body_index, face, element)
+
+struct ScanComparison {
+  ScanRef scan;
+  ScanBodyRef body;
+  double tolerance_mm = 0.0;
+  std::string tolerance_from;
+  double noise_mm = 0.0;
+  double floor_mm = 0.0;
+  double within = 0.0;
+  double mean_mm = 0.0;
+  double rms_mm = 0.0;
+  double p95_mm = 0.0;
+  double min_mm = 0.0;
+  double max_mm = 0.0;
+  double no_scan = 0.0;
+  double unmatched = 0.0;
+  double opposed = 0.0;
+  double reach_mm = 0.0;
+  size_t hotspot_count = 0;
+  size_t feature_count = 0;
+  std::vector<ScanHotspot> hotspots;
+  std::optional<ScanBox> box_mm;
+  std::optional<double> box_share;
+  Receipt receipt;
+};
+LOBOLE_RESULT(ScanComparison, scan, body, tolerance_mm, tolerance_from,
+              noise_mm, floor_mm, within, mean_mm, rms_mm, p95_mm, min_mm,
+              max_mm, no_scan, unmatched, opposed, reach_mm, hotspot_count,
+              feature_count, hotspots, box_mm, box_share, receipt)
+
+// set_scan_deviation: compare_scan's answer with `shown`, or {cleared}.
+struct ScanDeviationShown {
+  std::optional<bool> shown;
+  std::optional<bool> cleared;
+  std::optional<ScanRef> scan;
+  std::optional<ScanBodyRef> body;
+  std::optional<double> tolerance_mm;
+  std::optional<std::string> tolerance_from;
+  std::optional<double> noise_mm;
+  std::optional<double> floor_mm;
+  std::optional<double> within;
+  std::optional<double> mean_mm;
+  std::optional<double> rms_mm;
+  std::optional<double> p95_mm;
+  std::optional<double> min_mm;
+  std::optional<double> max_mm;
+  std::optional<double> no_scan;
+  std::optional<double> unmatched;
+  std::optional<double> opposed;
+  std::optional<double> reach_mm;
+  std::optional<size_t> hotspot_count;
+  std::optional<size_t> feature_count;
+  std::optional<std::vector<ScanHotspot>> hotspots;
+  std::optional<ScanBox> box_mm;
+  std::optional<double> box_share;
+  std::optional<Receipt> receipt;
+};
+LOBOLE_RESULT(ScanDeviationShown, shown, cleared, scan, body, tolerance_mm,
+              tolerance_from, noise_mm, floor_mm, within, mean_mm, rms_mm,
+              p95_mm, min_mm, max_mm, no_scan, unmatched, opposed, reach_mm,
+              hotspot_count, feature_count, hotspots, box_mm, box_share,
+              receipt)
+
+// --- list_sections, grow_faces -----------------------------------------------
+
+// A cut's source, named the way the tool window names it.
+struct SectionSource {
+  std::string kind;
+  std::optional<uint64_t> feature_id;
+  std::optional<std::string> element;
+  std::optional<uint64_t> plane_id;
+  std::optional<bool> resolved;
+  std::optional<std::string> base_plane;
+};
+LOBOLE_RESULT(SectionSource, kind, feature_id, element, plane_id, resolved,
+              base_plane)
+
+struct SectionRow {
+  double d;
+  uint64_t id;
+  std::array<double, 3> normal;
+  double offset;
+  bool reverse;
+  SectionSource source;
+  double tilt_u;
+  double tilt_v;
+  std::optional<std::vector<std::string>> uncapped;
+  std::optional<std::string> uncapped_why;
+  bool visible;
+};
+LOBOLE_RESULT(SectionRow, d, id, normal, offset, reverse, source, tilt_u,
+              tilt_v, uncapped, uncapped_why, visible)
+
+struct SectionList {
+  std::vector<SectionRow> sections;
+};
+LOBOLE_RESULT(SectionList, sections)
+
+struct GrownFace {
+  uint64_t feature_id;
+  std::string element;
+};
+LOBOLE_RESULT(GrownFace, feature_id, element)
+
+struct GrownFaces {
+  std::vector<GrownFace> faces;
+  std::vector<std::string> added;
+  remote::Nullable<std::array<double, 3>> host_normal;
+};
+LOBOLE_RESULT(GrownFaces, faces, added, host_normal)
+
+} // namespace remote
