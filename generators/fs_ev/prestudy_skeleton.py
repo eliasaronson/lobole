@@ -21,6 +21,13 @@ corner  copies scratch/fs_ev/corner_on_suspension.lob to
         inboard pickup moved 5 mm up by set_variable and back, each edit
         measured: every document's input hash, every occurrence's
         placement, the wishbone's bodies, wall and app CPU time.
+        `corner --through` (stage 1, datums on datums) puts the pivot
+        axis on the points instead: lca_FL's `axis` and chassis_front's
+        `lca_L` become Frames of kind `through` (origin the front pickup's
+        variables, toward the rear's), and the housing planes on the axis
+        become Offset frames of `axis`, so a moved pickup tilts all of them.
+        It writes corner-through.json; both runs record every such frame's
+        Z before and after the +5 mm (`frames`).
 gui     the same +5 mm through the Variables panel (item_input) in a
         WINDOWED instance (tools/headless-preview.sh --gui Q) that has
         opened the corner's saved project, then back.
@@ -233,6 +240,35 @@ def frame_spec(name, origin_expr, origin, z, x):
             "z_axis": L(z), "x_axis": L(x)}
 
 
+def euler_xyz_deg(r):
+    """Rx(a) Ry(b) Rz(c) = r, the order an Offset Frame applies."""
+    b = math.asin(max(-1.0, min(1.0, r[0, 2])))
+    a = math.atan2(-r[1, 2], r[2, 2])
+    c = math.atan2(-r[0, 1], r[0, 0])
+    return [math.degrees(a), math.degrees(b), math.degrees(c)]
+
+
+def frame_matrix(origin, z, x):
+    z = unit(z)
+    x = np.asarray(x, float) - np.dot(x, z) * z
+    x = unit(x)
+    m = np.eye(4)
+    m[:3, 0], m[:3, 1], m[:3, 2], m[:3, 3] = x, np.cross(z, x), z, origin
+    return m
+
+
+def through_spec(name, origin_p, toward_p, origin, x):
+    """A Frame through two pickups' variables, X to a point rigid with the
+    first (its baked X): stage 1's pivot axis."""
+    return {"type": "Frame", "name": name, "kind": "through",
+            "origin": L(origin), "origin_expr": [var(origin_p, i)
+                                                 for i in range(3)],
+            "toward": [0.0, 0.0, 0.0],
+            "toward_expr": [var(toward_p, i) for i in range(3)],
+            "beside": [0.0, 0.0, 0.0],
+            "beside_expr": offset_expr(origin_p, 100.0 * unit(x))}
+
+
 def var(p, i):
     return f"hp_f_{p}_{'xyz'[i]}"
 
@@ -243,7 +279,7 @@ def offset_expr(p, delta):
     return [f"{var(p, i)} + ({delta[i]:.9g})" for i in range(3)]
 
 
-def build_corner(d, log):
+def build_corner(d, log, through=False):
     F = features(d, LCA)
     by_name = {f.get("name"): f for f in F.values()}
     axis_f = by_name["axis"]
@@ -291,7 +327,11 @@ def build_corner(d, log):
                 if k in ("type", "name", "kind", "origin", "z_axis",
                          "x_axis")}
         spec["origin_expr"] = [var(p, i) for i in range(3)]
+        if through and f is axis_f:  # the pivot axis on both pickups
+            spec = through_spec("axis", "lca_f", "lca_r", P["lca_f"],
+                                axis_f["x_axis"])
         d.call("modify_feature", feature_id=f["id"], feature=spec)
+    axis_m = frame_matrix(P["lca_f"], pv_axis, axis_f["x_axis"])
     # leg lengths as part variables
     for leg in ("lca_f", "lca_r"):
         d.call("set_variable", scope="part", name=f"{leg}_len",
@@ -312,9 +352,19 @@ def build_corner(d, log):
         pl = f["plane"]
         o = np.array(pl["origin"], float)
         p = nearest(o)
+        name = f["name"].replace(" sketch", "") + " plane"
+        if through and f["name"].startswith("housing") and p != "lbj":
+            # a housing on the pivot axis: an Offset of `axis`, so it turns
+            # with it (its place in the axis frame, from the bake)
+            rel = np.linalg.inv(axis_m) @ frame_matrix(o, pl["normal"],
+                                                       pl["uAxis"])
+            sk_frame[f["id"]] = add(d, {
+                "type": "Frame", "name": name, "kind": "offset",
+                "parent_id": axis_f["id"], "offset": L(rel[:3, 3]),
+                "rotation_deg": euler_xyz_deg(rel[:3, :3])})
+            continue
         sk_frame[f["id"]] = add(d, frame_spec(
-            f["name"].replace(" sketch", "") + " plane",
-            offset_expr(p, o - P[p]), o, pl["normal"], pl["uAxis"]))
+            name, offset_expr(p, o - P[p]), o, pl["normal"], pl["uAxis"]))
     log["sketch_frames"] = {str(k): v for k, v in sk_frame.items()}
     # then everything again, in order: sketches on their frames, leg paths
     # on expressions, the rest (the pushrod clevis) baked as it was
@@ -349,6 +399,13 @@ def build_corner(d, log):
     spec = {k: v for k, v in cf.items()
             if k in ("type", "name", "kind", "origin", "z_axis", "x_axis")}
     spec["origin_expr"] = [var("lca_f", i) for i in range(3)]
+    if through:
+        spec = through_spec(CHASSIS_FRAME, "lca_f", "lca_r", P["lca_f"],
+                            cf["x_axis"])
+        if np.dot(unit(cf["z_axis"]), P["lca_r"] - P["lca_f"]) < 0:
+            # its Z points away from lca_r: toward the mirror of lca_r
+            spec["toward_expr"] = [
+                f"2*{var('lca_f', i)} - {var('lca_r', i)}" for i in range(3)]
     d.call("modify_feature", feature_id=cf["id"], feature=spec)
 
     # --- the tabs: a Frame at the pickup, placed by mates ---------------
@@ -377,6 +434,25 @@ def build_corner(d, log):
         if k in ("errored_mates", "placed_by_mates", "placed_by_transform")}
 
 
+def pivot_frames(d):
+    """Z of every frame that should carry the pivot axis: lca_FL's `axis`
+    and housing planes, chassis_front's `lca_L`."""
+    out = {}
+    for part, pred in ((LCA, lambda n: n == "axis" or n.startswith(
+            "housing")), (CHASSIS, lambda n: n == CHASSIS_FRAME)):
+        d.call("set_active_part", part=part)
+        for f in d.call("get_state")["features"]:
+            if f.get("type") == "Frame" and pred(f.get("name", "")):
+                fr = d.call("frame", frame=f["id"])
+                out[f"{part}/{f['name']}"] = L(fr["z"])
+    return out
+
+
+def tilts(z0, z1):
+    return {k: round(math.degrees(math.acos(max(-1.0, min(1.0, float(
+        np.dot(unit(z0[k]), unit(z1[k]))))))), 4) for k in z0 if k in z1}
+
+
 def mode_corner(args):
     os.makedirs(PRE, exist_ok=True)
     if os.path.exists(CORNER):
@@ -389,7 +465,9 @@ def mode_corner(args):
         lambda: d.call("open_project", path=CORNER))
     names = doc_names(d)
     log["baked"] = snapshot(d)
-    _, log["build_time"] = meter.time(lambda: build_corner(d, log))
+    log["through"] = bool(args.through)
+    _, log["build_time"] = meter.time(
+        lambda: build_corner(d, log, through=args.through))
     names = doc_names(d)
     log["names"] = names
     base = snapshot(d)
@@ -408,11 +486,13 @@ def mode_corner(args):
               if p["name"] == MOVED)
     log["moved"] = {"name": MOVED, "from": v0, "to": v0 + STEP_MM}
     edits = []
+    z_before = pivot_frames(d)
     rec, s1 = edit_record(d, meter, names, f"{MOVED} +{STEP_MM} mm "
                           "(set_variable)",
                           lambda: d.call("set_variable", name=MOVED,
                                          expression=f"{v0 + STEP_MM:.6f}"),
                           base)
+    rec["frame_tilt_deg"] = tilts(z_before, pivot_frames(d))
     edits.append(rec)
     rec, s2 = edit_record(d, meter, names, f"{MOVED} back (set_variable)",
                           lambda: d.call("set_variable", name=MOVED,
@@ -447,8 +527,12 @@ def mode_corner(args):
     d.call("solve_assembly")
     log["edits"] = edits
     log["base"] = base
-    json.dump(log, open(os.path.join(PRE, "corner.json"), "w"), indent=1)
+    out = "corner-through.json" if args.through else "corner.json"
+    json.dump(log, open(os.path.join(PRE, out), "w"), indent=1)
     print(json.dumps({e["label"]: e["time"] for e in edits}, indent=1))
+    print(json.dumps({"frame_tilt_deg": edits[0]["frame_tilt_deg"],
+                      "unsatisfied": edits[0]["unsatisfied"],
+                      "lca_broken": edits[0]["lca_broken"]}, indent=1))
 
 
 # ---------------------------------------------------------------------------
@@ -959,6 +1043,9 @@ def main():
                     default=int(os.environ.get("LOBOLE_PORT", "0") or 0))
     ap.add_argument("--only", choices=("floor", "ceiling"))
     ap.add_argument("--no-open", action="store_true")
+    ap.add_argument("--through", action="store_true",
+                    help="corner: the pivot axis as stage 1's through "
+                    "Frames")
     ap.add_argument("--ref")
     ap.add_argument("--asm")
     args = ap.parse_args()
