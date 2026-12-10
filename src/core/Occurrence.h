@@ -393,7 +393,7 @@ struct Mate {
   // HOLDS rather than drives (docs/assemblies/solver.md#holding-mates).
   std::optional<MateJoint> joint;
 
-  // A FASTENER MATE (vNEXT, docs/assemblies/README.md#fasteners): one that
+  // A FASTENER MATE (v274, docs/assemblies/README.md#fasteners): one that
   // fit_fastener made across an interface its bolt spans, holding the two
   // parts where they stood. Marked rather than recognised by its name, so a
   // renamed one is still the one a pattern mate's conflict check replaces.

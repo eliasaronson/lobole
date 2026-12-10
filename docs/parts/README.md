@@ -386,7 +386,7 @@ inch screw: its nut and washer toggles place the metric ones.
   own `ConnectorLocalFrame`, so the solve that follows moves nothing. Several bolts
   across one interface close consistent loops, which the loop solver reports as
   `redundant_mates` rather than errors. The ids come back as `mates`. The
-  mate is marked `bolted` (vNEXT), which a rename keeps
+  mate is marked `bolted` (v274), which a rename keeps
   ([fasteners](../assemblies/README.md#fasteners)). An interface a
   [pattern mate](../assemblies/README.md#pattern-mates) already locates gets
   none, and the fit names that mate as `located_by`

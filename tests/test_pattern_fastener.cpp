@@ -473,7 +473,7 @@ TEST_CASE("A fastener mate is marked, saved, and read from an older file's "
           "name once",
           "[parts][assembly][golden]") {
   const fs::path golden = fs::path(TestSourceDir()) / "tests" / "golden" /
-                          "assembly" / "vNEXT-bolted-mate.json";
+                          "assembly" / "v274-bolted-mate.json";
   auto doc = testio::LoadAssembly(golden.string());
   REQUIRE(doc != nullptr);
   REQUIRE(doc->MateCount() == 2);
@@ -489,7 +489,7 @@ TEST_CASE("A fastener mate is marked, saved, and read from an older file's "
   std::ostringstream text;
   text << std::ifstream(golden).rdbuf();
   nlohmann::json older = nlohmann::json::parse(text.str());
-  older["version"] = kVersionNEXT - 1;
+  older["version"] = 274 - 1;
   older["mates"][0].erase("bolted");
   const fs::path tmp = fs::temp_directory_path() / "lobole-bolted-older.json";
   {

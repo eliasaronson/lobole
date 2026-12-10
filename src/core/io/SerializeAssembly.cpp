@@ -535,7 +535,7 @@ json MateToJson(const Mate& m) {
     j["limits"] = std::move(limits);
   if (m.joint) // v269
     j["joint"] = MateJointToJson(*m.joint);
-  if (m.bolted) // vNEXT: a fastener mate fit_fastener made
+  if (m.bolted) // v274: a fastener mate fit_fastener made
     j["bolted"] = true;
   return j;
 }
@@ -613,7 +613,7 @@ Mate MateFromJson(const json& j) {
     m.joint = MateJointFromJson(j.at("joint"));
     CheckJointMate(m);
   }
-  if (j.contains("bolted")) { // vNEXT
+  if (j.contains("bolted")) { // v274
     const json& b = j.at("bolted");
     if (!b.is_boolean())
       throw std::runtime_error("mate `bolted` is true or false, not " +

@@ -1470,12 +1470,12 @@ placed fastener against its current stack and the holes it runs through
 The standards and sizing are in [../parts/README.md](../parts/README.md).
 
 A **fastener mate** is marked: `Mate::bolted`, saved as `bolted: true`
-(vNEXT) and listed as `bolted` by `list_mates`. It is named "Bolted", but
+(v274) and listed as `bolted` by `list_mates`. It is named "Bolted", but
 the name is a label -- a renamed one is still the one a pattern mate's
 conflict check replaces. A file older than the mark reads its fastened,
 non-joint, non-pattern mates named "Bolted ..." as marked, once, on load
 (`BoltedFromNames`, src/core/io/Serialization.cpp); a marked joint or
-pattern mate is refused (golden `assembly/vNEXT-bolted-mate`).
+pattern mate is refused (golden `assembly/v274-bolted-mate`).
 
 ### Fasteners in a pattern
 

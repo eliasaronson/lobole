@@ -1700,12 +1700,12 @@ void PrintsFrom(AssemblyDocument& asmDoc, int version) {
   }
 }
 
-// A file older than the fastener-mate mark (vNEXT) said which mates
+// A file older than the fastener-mate mark (v274) said which mates
 // fit_fastener made only by their name, "Bolted": read once here, as the
 // mark (docs/assemblies/README.md#fasteners). A newer file's name is a
 // label, and a renamed fastener mate keeps its mark.
 void BoltedFromNames(AssemblyDocument& asmDoc, int version) {
-  if (version >= kVersionNEXT)
+  if (version >= 274)
     return;
   for (Mate& m : asmDoc.GetMates())
     if (m.type == MateType::Fastened && !m.joint &&
