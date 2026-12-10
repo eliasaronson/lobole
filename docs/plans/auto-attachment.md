@@ -27,7 +27,12 @@ module for it (`fs_mount.py`, and its callers in `fs_car_mount.py`,
   is placed by `add_fastener` at coordinates with a length computed outside
   (`bolt`, `screw_length`, `bolt_stack`, `bolt_length`), and the holes are
   cut by a second helper (`drill`, `_sheet_bolt_holes`) or not at all: the
-  clash sweep then reports every screw.
+  clash sweep then reports every screw. A designed joint gets its holes from
+  a joint pattern: one [hole pattern](../modeling/holes-and-threads.md#hole-patterns)
+  copied into each part, placed by a
+  [pattern mate](../assemblies/README.md#pattern-mates) and filled by
+  [`fit_fastener {pattern}`](../assemblies/README.md#fasteners-in-a-pattern).
+  What remains here is the bolt through parts with no shared layout.
 - **A row of fasteners along a panel's edge is laid out by hand**
   (`fs_bodywork.fasteners`: sample the edge, keep sites inside the outline
   and off the openings, farthest-point picks at a pitch).
@@ -99,7 +104,7 @@ side and shows the same plan: the pairs it will join, and what is apart.
 ```
 fit_fastener {through: {occurrence, at_mm, direction?}, size, standard?,
               nut?, washer_under_head?, washer_under_nut?, far_end?,
-              holes: "drill" | "require", fit?: "close"|"normal"|"loose",
+              holes?: "require" | "drill", fit?: "close"|"normal"|"loose",
               dry_run?}
 ```
 
@@ -115,14 +120,18 @@ fit_fastener {through: {occurrence, at_mm, direction?}, size, standard?,
 - **Length** by the existing rule: grip, washers and the nut, snapped up to
   a stocked length; without a nut the last layer is tapped and the length
   snapped down, with the engagement rule `fit_fastener` has.
-- **Holes.** With `holes: "drill"` each layer without a hole gets a `Hole`
+- **Holes.** `holes` defaults to `"require"`: a layer without a hole is
+  refused, naming the layer. `"drill"` is match-drilling, the exception,
+  and must be stated. It is refused on a layer that carries a hole pattern
+  for a pattern mate across that interface, saying to add the hole to the
+  pattern, and the Holes it adds are plain ones at coordinates, with no
+  link. With `holes: "drill"` each layer without a hole gets a `Hole`
   feature in its part, named after the fastener: a clearance fit (`fit`,
   default `normal`) from the vendored table, a `tapped` fit in the last
   layer of a joint without a nut, centred on the axis in the part's frame,
   from the layer's entry face to its exit and no further (a multi-body part
   is drilled only where this axis crossed it). On a sheet-metal body the
-  hole is cut square to the panel, and a bend is refused. With `holes:
-  "require"` a layer without a hole is refused, naming the layer.
+  hole is cut square to the panel, and a bend is refused.
 - **What is not drilled**: a standard part, a route part, a part whose
   source is bought. Refused, naming the layer; a `dry_run` lists every
   layer with `drill`, `has_hole` or the refusal.
@@ -135,9 +144,9 @@ fit_fastener {through: {occurrence, at_mm, direction?}, size, standard?,
 - The summary reads as today's with what was cut: `M6x45, grip 41: Deck 3
   (drilled 6.6), Tube 25.4 (drilled 6.6 twice), nut`.
 
-`check_fasteners` gains the finding this removes the cause of: a placed
-screw whose shank passes through material with no hole (`no_hole`, the
-layer and the overlap), so a clash sweep is not where it is first seen.
+`check_fasteners`' `no_hole` finding (a placed screw whose shank passes
+through material with no hole) has landed
+([checking placed fasteners](../parts/README.md#checking-placed-fasteners)).
 
 The Fastener tool gains **Through a point**: a click on a face shows the
 ghost stack and the holes it would cut.
@@ -157,6 +166,9 @@ along: {occurrence, edge | face, pitch_mm? | count?, edge_distance_mm?,
 - A site is kept only where the axis crosses at least two parts and its
   hole, with its washer's footprint, clears every edge and opening of each
   layer; the rest are listed under `skipped` with the reason.
+- The row's sites become the `points_mm` of a `HolePattern` on the part
+  that owns the edge, copied into the other layers and filled with
+  `fit_fastener {pattern}`, instead of drilled once per screw.
 - `pitch_mm` or `count` is required: the app does not choose how many
   screws hold a panel. `edge_distance_mm` and `end_distance_mm` default to
   twice the nominal diameter of `size`, and to the centre of the overlap
@@ -206,7 +218,7 @@ study's interface forces and does not change one.
    python/lobole (SDK: `occ.at(...)` as a mate side, `Asm.join`).
 2. Bolt through: src/core/parts/AxisStack.{h,cpp} (the solid stack and its
    layers), src/ui/FastenerActions.cpp and src/ui/AssemblyActions.h
-   (`FitFastenerThrough`, the drill plan, `no_hole`),
+   (`FitFastenerThrough`, the drill plan),
    src/core/features/HoleFeature.{h,cpp} (a hole bounded to a layer; a
    centre given as a point in the part's frame),
    src/ui/FastenerTool.{h,cpp}, src/remote/RemoteAssembly.cpp.
@@ -226,8 +238,11 @@ study's interface forces and does not change one.
    regenerated.
 6. The generator: generators/fs_ev/fs_mount.py shrinks to the calls above;
    fs_car_mount.py, stage_systems.py (`make_joints`, `weld_tabs`),
-   fs_bodywork.py (`fasteners`), fs_systems.py (`_sheet_bolt_holes`),
-   susp_hardware.py (`bolt_stack`, `bolt_length`).
+   fs_bodywork.py (`fasteners`), susp_hardware.py (`bolt_stack`,
+   `bolt_length`). Removing `fs_mount.drill`, `fs_systems._sheet_bolt_holes`
+   and the hand-laid panel holes is the joint-patterns plan's stage 5
+   ([joint-patterns.md](joint-patterns.md#stages)); this stage keeps the
+   welds and the point resolver.
 
 ## Stages
 
@@ -235,11 +250,11 @@ study's interface forces and does not change one.
 |---|---|---|
 | 1 | a connector takes a point | 2 |
 | 2 | joining sets, per body, the tool's multi-selection | 3 |
-| 3 | bolt through a stack with drilled holes; `no_hole` | 5 |
-| 4 | rows along an edge or flange | 3 |
+| 3 | bolt through a stack with drilled holes | 5 |
+| 4 | rows along an edge or flange, as hole patterns | 3 |
 | 5a | property class, preload, stated loads, the rows | 3 |
 | 5b | loads from an assembly study; the requirement | 3 |
-| 6 | fs_ev adopts 1-4 | 2 |
+| 6 | fs_ev adopts 1-4: the welds and the point resolver | 2 |
 
 ## Verification
 

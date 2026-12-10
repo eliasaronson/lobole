@@ -6,7 +6,8 @@ Builds on [Derived](../modeling/derived.md), [holes](../modeling/holes-and-threa
 [assemblies follow their parts](../assemblies/README.md#assemblies-follow-their-parts).
 Related plans: [skeleton modelling](skeleton-modelling.md) (a Frame per joint
 on variables is where a joint's position lives) and
-[auto-attachment](auto-attachment.md) (its scope changes, [below](#auto-attachment)).
+[auto-attachment](auto-attachment.md) (attaching parts with no shared
+layout).
 
 ## Problem
 
@@ -74,98 +75,33 @@ Landed: [pattern mates](../assemblies/README.md#pattern-mates) --
 `add_mate {patterns}` and its refusals, the check after write-back
 ([solver.md](../assemblies/solver.md#pattern-mates)), assemblies following
 a gate, `list_mates`' and `list_patterns`' keys, the Fasten by pattern tool.
-Stage 4 reads `list_patterns` (each hole's `fastener`) and the pattern mate
-on a pattern.
 
 ### Fasteners in aligned patterns
 
-- `fit_fastener {pattern: {occurrence, inner_path?, feature_id}, standard,
-  nut?, washer_under_head?, washer_under_nut?, far_end?, dry_run?}` fills
-  every hole of a pattern with the joint the rim path derives.
-  - The head goes on the named part. Each hole's rim is the mouth of its
-    `Hole` on the side away from the joint frame (found from the body's
-    `HoleMark`s for that pattern, `ui::RimOfPatternHole`).
-  - The size is the pattern's `thread`, passed as `size` and checked against
-    the hole as today.
-  - Every hole is derived dry first; one refusal refuses the call, naming
-    the hole, and nothing is placed.
-  - Refused when the pattern has no Hole on it in that part ("'Panel L
-    holes' has no Hole: the part is not drilled"), and for a hole that
-    already has a fastener.
-  - The answer is `fits: [...]`, each the rim path's answer, plus
-    `located_by` (the pattern mate's id).
-- **Only hardware.** On either path (`pattern` or `rim`), an interface whose
-  two leaves are joined by a pattern mate containing this axis gets no
-  `Bolted` mate. `mates` is empty for it and the answer names the pattern
-  mate under `located_by`. Interfaces no pattern mate covers are mated as
-  today. Seats and attachments are unchanged.
-- **`check_fasteners` gains two findings**:
-  - `no_hole`: a placed screw whose shank passes through material with no
-    hole, naming the layer and the overlap.
-  - `misaligned`: a hole on the axis whose own axis is off the screw's by
-    more than its radial clearance, naming the layer and the distance.
-
-### Auto-attachment
-
-[auto-attachment.md](auto-attachment.md) stays the plan for attaching parts
-where they stand; this plan takes over its designed joints. Its text changes
-with this plan:
-
-- **Problem, "A bolt needs its holes first"**: add that a designed joint
-  gets its holes from a joint pattern (this plan). What remains there is the
-  bolt through parts with no shared layout.
-- **Piece 3** (`fit_fastener {through}`): `holes` defaults to `"require"`.
-  `"drill"` is match-drilling, the exception, and must be stated. It is
-  refused on a layer that carries a pattern for a mate across that
-  interface, saying to add the hole to the pattern, and its Holes are plain
-  ones at coordinates with no link. `check_fasteners`' `no_hole` finding
-  moves out of piece 3 into this plan's stage 4.
-- **Piece 4** (rows along an edge): the row's sites become the `points_mm`
-  of a `HolePattern` on the part that owns the edge, copied into the other
-  layers and filled with `fit_fastener {pattern}`, instead of drilled once
-  per screw. It lands after this plan's stage 2.
-- **Stage 6 and Files item 6**: removing `fs_mount.drill`,
-  `fs_systems._sheet_bolt_holes` and the hand-laid panel holes is this
-  plan's stage 5; that plan's stage 6 keeps the welds and the point
-  resolver.
+Landed: [fasteners in a pattern](../assemblies/README.md#fasteners-in-a-pattern)
+-- `fit_fastener {pattern}`, hardware only under a pattern mate on both
+paths, the fastener mate's `bolted` mark, the Fastener tool's Fill the
+pattern -- and `check_fasteners`' `no_hole` and `misaligned`
+([checking placed fasteners](../parts/README.md#checking-placed-fasteners)).
+[auto-attachment.md](auto-attachment.md) took the edits this plan made to
+it: designed joints are this plan's, `holes` defaults to `"require"`, and
+its rows become patterns.
 
 ### RPC surface
 
-Rows in `MethodDoc` (src/remote/RemoteModeling.cpp, RemoteAssembly.cpp).
-Every refusal above is made before the first edit
-(docs/scripting/rpc.md#a-refused-call-changes-nothing).
-
-- Landed: `HolePattern` and its copy over `add_feature` /
-  `modify_feature`, `Hole {pattern}`, `update_derived` and
-  `set_derived_follow` on a copy, `derive_pattern`; `add_mate {patterns}`,
-  `list_mates`' pattern keys, `list_patterns`.
-- `set_mate {a?, b?}` with a `pattern` anchor once skeleton-modelling's
-  stage 2 lands.
-- `fit_fastener {pattern}` (stays `NotInBatch`); `check_fasteners` findings.
-- SDK (python/lobole/sdk.py): `part.hole_pattern(...)`,
-  `part.copy_pattern(source, anchor=...)`, `asm.fasten_by_pattern(pairs)`,
-  `asm.fill_pattern(...)`. `rpc.py` and `api/rpc-surface.json` are
-  regenerated.
-- `tests/rpc_units_gate.py` covers the new rows.
+Landed, but for one row: `set_mate {a?, b?}` with a `pattern` anchor, once
+skeleton-modelling's stage 2 lands.
 
 ### GUI
 
-- **Hole pattern** (`###tb_hole_pattern`) landed
-  ([in the GUI](../modeling/holes-and-threads.md#in-the-gui)).
-- **From another part**, the tool's second mode, and a copy's tree row
-  and editor landed ([in the GUI](../modeling/holes-and-threads.md#in-the-gui)).
-- **Fasten by pattern** (`###tb_mate_pattern`) landed
-  ([pattern mates](../assemblies/README.md#pattern-mates)).
-- **Fastener tool.** A click on a hole of a pattern offers **Fill the
-  pattern**, with the ghost stack in every hole.
+Landed: Hole pattern, From another part, Fasten by pattern, and the Fastener
+tool's Fill the pattern.
+
 ## Stages
 
-Each lands on its own and leaves the app whole. Stage 1, the pattern and a
-Hole on it, stage 2, the copy, and stage 3, the pattern mate, have landed.
+Stages 1-4 -- the pattern and a Hole on it, the copy, the pattern mate, and
+the fasteners -- have landed.
 
-4. **Fasteners.** `fit_fastener {pattern}`, no `Bolted` mate under a pattern
-   mate, `check_fasteners` `no_hole` and `misaligned`, Fill the pattern, the
-   SDK verbs, and the edits to auto-attachment.md.
 5. **The car adopts it.** In `generators/fs_ev/`:
    - **Bodywork.** The tabs part owns one pattern per panel, on a Frame in
      that panel's plane (on the skeleton's variables where that area is
@@ -187,12 +123,6 @@ Hole on it, stage 2, the copy, and stage 3, the pattern mate, have landed.
 
 ## Files
 
-- **Stage 4.** src/ui/FastenerActions.cpp, AssemblyActions.h
-  (`FastenerRequest`, `FastenerFit`, `RimOfPatternHole`),
-  src/core/parts/AxisStack.{h,cpp} (a layer's hole axis against the
-  screw's), src/ui/FastenerTool.{h,cpp}, src/remote/RemoteAssembly.cpp,
-  python/lobole/sdk.py, rpc.py, api/rpc-surface.json; tests/test_actions.cpp
-  `[parts]`, tests/fastener_stack_smoke.py; docs/plans/auto-attachment.md.
 - **Stage 5.** generators/fs_ev/fs_bodywork.py, fs_fit.py, fs_mount.py,
   fs_systems.py, fs_car_mount.py, stage_systems.py, stage_car.py, README.md.
 - **Docs, as each stage lands.** docs/modeling/holes-and-threads.md (the
@@ -209,24 +139,6 @@ Every test drives the real pipeline (features regenerated, links taken at a
 gate, the assembly solved, the answer read back). None compares a formula
 with itself.
 
-- **Placement by holes** landed with stage 3
-  (`tests/test_pattern_mate.cpp`, `tests/joint_pattern_smoke.py`). Stage 4
-  adds to the smoke: the screws ride with the panel when the tab's
-  `origin_mm` moves, and `check_fasteners` is clean after a hole moves.
-- **Fasteners.**
-  - `fit_fastener {pattern}` on the aligned pair places one joint per hole,
-    with `mates` empty and `located_by` set. Length, seats and hardware
-    equal the `rim` path's on the same holes.
-  - A refusal in one hole places nothing.
-  - On an interface that already had `Bolted` mates, the solve lists them
-    `redundant`. Ones that disagree are refused, then replaced with
-    `replace_fastener_mates`.
-  - A screw placed by `add_fastener` through an undrilled plate reads
-    `no_hole`; through a hole 1 mm off, `misaligned`.
-  - Dragging the tab carries panel and screws.
-- **RPC gates.** `rpc_units_gate.py`, `refused_calls_smoke.py` and the
-  link audit (`LOBOLE_LINK_AUDIT=1`) pass.
-- **GUI suite.** `parts/fill_the_pattern_places_every_screw`.
 - **The car.**
   - `build.fit_fastener` in `scratch/fs_ev/car.json`: "no hole rim at the
     head" and the not-lined-up reasons at zero for the joints given

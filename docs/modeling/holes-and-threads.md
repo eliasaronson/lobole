@@ -123,8 +123,9 @@ the joint. Reference geometry, like a Frame — it cuts nothing; a
 [copy of it](#a-copy-from-another-part). A
 [pattern mate](../assemblies/README.md#pattern-mates) places a part by its
 holes: two patterns' joint frames brought face to face, the layouts checked
-to line up; filling the holes with fasteners follows it
-([plan](../plans/joint-patterns.md)).
+to line up; `fit_fastener {pattern}`
+[fills every hole](../assemblies/README.md#fasteners-in-a-pattern) with
+hardware alone.
 
 - **Anchor.** `anchor: {face: {feature_id, element}}`, a flat face, or
   `{frame: id}`, a Frame, DatumPlane or DatumAxis (`datumframe::Find`; over

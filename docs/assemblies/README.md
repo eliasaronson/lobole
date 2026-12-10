@@ -486,8 +486,8 @@ src/ui/PatternMateActions.cpp, which the GUI tool shares):
   located by one hole in all, counting the pairs named and the pattern mates
   it already has; the refusal says to name a second pair or use a revolute
   mate on the hole.
-- **Existing fastener mates.** A `Bolted` mate (`fit_fastener`'s) on the
-  same two leaves that holds them somewhere the pattern would not put them
+- **Existing fastener mates.** A fastener mate (`fit_fastener`'s, marked
+  `bolted`, [below](#fasteners)) on the same two leaves that holds them somewhere the pattern would not put them
   -- its relative placement against the pattern mate's, measured at b's
   holes, more than 0.05 mm apart -- refuses the call naming it and the
   distance. `replace_fastener_mates: true` removes those in the same undo
@@ -503,7 +503,7 @@ src/ui/PatternMateActions.cpp, which the GUI tool shares):
 The answer is the first mate as `add_mate` answers one, plus `patterns`
 [{id, holes, error?}] and `replaced`. In the solve nothing is new in the
 placement pass: a pattern mate places a side and joins the rigid cluster,
-and a second one into the same cluster, or a `Bolted` mate on the same
+and a second one into the same cluster, or a fastener mate on the same
 joint, is judged in closed form -- `redundant`, or `loop does not close
 (off by 0.500 mm)` when the second bracket is not where the panel's second
 pattern is ([solver.md](solver.md#pattern-mates)). After write-back each
@@ -1465,8 +1465,71 @@ adds a fastened mate across every interface the bolt spans, once per bolt, ancho
 the DOFs read off where the parts already are so the solve moves nothing; the
 extra mates of a bolt pattern are redundant-but-consistent loop mates
 ([solver.md](solver.md#closing-loops)). `check_fasteners` re-derives every
-placed fastener against its current stack. The standards and sizing are in
-[../parts/README.md](../parts/README.md).
+placed fastener against its current stack and the holes it runs through
+([checking placed fasteners](../parts/README.md#checking-placed-fasteners)).
+The standards and sizing are in [../parts/README.md](../parts/README.md).
+
+A **fastener mate** is marked: `Mate::bolted`, saved as `bolted: true`
+(vNEXT) and listed as `bolted` by `list_mates`. It is named "Bolted", but
+the name is a label -- a renamed one is still the one a pattern mate's
+conflict check replaces. A file older than the mark reads its fastened,
+non-joint, non-pattern mates named "Bolted ..." as marked, once, on load
+(`BoltedFromNames`, src/core/io/Serialization.cpp); a marked joint or
+pattern mate is refused (golden `assembly/vNEXT-bolted-mate`).
+
+### Fasteners in a pattern
+
+`fit_fastener {pattern: {occurrence, inner_path?, feature_id}, standard?,
+nut?, washer_under_head?, washer_under_nut?, washer?, name?, dry_run?}`
+fills every hole of a [hole pattern](../modeling/holes-and-threads.md#hole-patterns)
+where `occurrence` places it (`ui::FitFastenersToPattern`,
+src/ui/FastenerActions.cpp). The head goes on that part. Each hole's rim is
+the mouth of the Hole drilled on the pattern on the side away from the
+joint frame -- the circular edge of its bore (a countersink's, on a
+countersunk hole) lowest along the joint frame's Z, found from the faces the
+Holes name by the pattern's hole ids (`ui::RimOfPatternHole`) -- and each
+joint is the one the rim path derives from it, with the pattern's `thread`
+as `size` (checked against the hole as ever; another `size` is refused).
+
+- Every hole is derived dry first; one refusal refuses the call naming the
+  hole ("hole 2 of 'Panel/Panel holes': ..."), and nothing is placed.
+- Refused for a pattern with no Hole on it in that part ("'Tab/Tab holes'
+  has no Hole: the part is not drilled"), for a hole a placed screw already
+  runs through (list_patterns' `fastener`), with `far_end` (one axis's),
+  and for an id that is no pattern of the part (naming its patterns).
+- Placed, the joints are one undo step. The answer is `pattern` (its path),
+  `fits` [{hole, ...each the rim path's keys}] and `located_by`; `name`
+  names hole k's screw "<name> k" and its nut and washers after it.
+
+**Only hardware.** On either path, `pattern` or `rim`, an interface whose
+two leaves a pattern mate joins, with a hole of its patterns on the bolt's
+axis, gets no fastener mate: the pattern mate is the joint, and a mate held
+where the parts happen to stand would only fight it. Its `mates` is empty
+and the fit names the pattern mate as `located_by`. An interface no pattern
+mate covers is mated as before; seats and attachments are unchanged. A
+pattern mate added later over fastener mates finds the consistent ones
+redundant and refuses the others until `replace_fastener_mates` removes them
+([pattern mates](#pattern-mates)).
+
+**In the GUI**, a click on a hole of a pattern in the Fastener tool offers
+**Fill the pattern (N)** (`###fastener_fill_pattern`) beside Place, with the
+ghost joint in every hole (`ui::PatternOfRim` finds the pattern: a
+HolePattern of the leaf's part, with a Hole on it, one of whose holes lies
+on the picked rim's axis). It is disabled saying why when a hole refuses.
+
+The SDK's verbs are `part.hole_pattern(on, points=..., thread=...,
+drill=...)`, `part.copy_pattern(source, anchor, ...)`,
+`asm.fasten_by_pattern(pairs)` and `asm.fill_pattern(occurrence, pattern)`
+(docs/scripting/sdk.md).
+
+`tests/test_pattern_fastener.cpp` fills a pattern and compares each joint
+with the rim path's on the same hole, refuses each case above with nothing
+placed, gives a pattern-located interface no fastener mate on both paths,
+finds fastener mates redundant under a pattern mate added later, judges
+`no_hole` and `misaligned`, and reads the mark from the golden and from an
+older file's name; `tests/joint_pattern_smoke.py` fills one over the RPC
+(the screws following a moved hole and riding with the panel, the check
+clean); the GUI test `parts/fill_the_pattern_places_every_screw` clicks it.
 
 ## Joints and attachment
 

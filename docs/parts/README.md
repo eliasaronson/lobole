@@ -335,7 +335,11 @@ inch screw: its nut and washer toggles place the metric ones.
   names no one face to sit on, and the seat is lost saying which feature
   split it: on the pan/tilt head a joint-screw hole breaking out through the
   part's end split its bore in two (`feature 39 split the face into 2
-  pieces`), which is the model to fix, not the seat.
+  pieces`), which is the model to fix, not the seat. One split is followed:
+  an AXIS whose own feature now cuts it in ordinal pieces (`4/p1/bore;M4`
+  regenerating as `...;M4.0` and `...;M4.1`, the bore's seam falling
+  elsewhere after the hole moved) takes its first piece, since every piece
+  is the same cylinder; a face seat still refuses one.
 - **Any standard part, not just a screw.** Nothing in a seat is a
   fastener's: a retaining ring against its groove's flank, a part against a
   shaft's shoulder, are the same two faces. `assembly::SeatRider` seats an
@@ -381,7 +385,12 @@ inch screw: its nut and washer toggles place the metric ones.
   freedom are measured from the parts' current poses through the solver's
   own `ConnectorLocalFrame`, so the solve that follows moves nothing. Several bolts
   across one interface close consistent loops, which the loop solver reports as
-  `redundant_mates` rather than errors. The ids come back as `mates`.
+  `redundant_mates` rather than errors. The ids come back as `mates`. The
+  mate is marked `bolted` (vNEXT), which a rename keeps
+  ([fasteners](../assemblies/README.md#fasteners)). An interface a
+  [pattern mate](../assemblies/README.md#pattern-mates) already locates gets
+  none, and the fit names that mate as `located_by`
+  ([only hardware](../assemblies/README.md#fasteners-in-a-pattern)).
 
 ## Fitting a fastener: what the axis crosses
 
@@ -420,7 +429,31 @@ rim and axis, so the check re-traverses from scratch (probing past the
 hole), and it checks fasteners nobody derived. This is how a length that
 depends on other documents' geometry is kept honest: regeneration cannot bind
 it, so it is reported. Returns `examined`, `skipped` (a standard this build
-cannot size is not judged), `ok` and `findings`.
+cannot size is not judged), `ok` and `findings`, each with its `kind`
+(`not_in_hole`, `spans_nothing`, `nut_buried`, `too_short`, `too_long`,
+`bottoms_out`, `thread_short`, and the two below).
+
+Two findings judge the HOLES a screw runs through rather than its length,
+over the layers its shank crosses, hardware left out, and before the length
+rules (which would read either as some other fault):
+
+- **`misaligned`**: a hole standing on the axis -- a bore a Hole feature
+  drilled (the body's `HoleMark`, which names it and says whether it is
+  tapped), or any cylindrical wall with the material outside it that goes
+  all the way round (a slot's half-round end is no hole); parallel within a
+  degree, crossing the shank's span, its axis within its radius plus the
+  screw's of the screw's (`parts::BoresOnAxis`) -- whose own axis is off
+  the screw's by more than the radial clearance it leaves round that size
+  (none in a tapped hole), plus 0.01 mm. It names the `layer` and
+  `distance_mm`. Only the parts the axis probe crosses are searched.
+- **`no_hole`**: the shank passing through a layer's material where it has
+  no hole -- material on the axis from where that part begins along it, a
+  floor inside the part being a blind hole's -- naming the `layer` and
+  `overlap_mm`, the run through the material.
+
+Both come from a screw placed at coordinates (`add_fastener`) or left behind
+by a redesign; a joint [filled from a pattern](../assemblies/README.md#fasteners-in-a-pattern)
+stays clean while the holes move, since its pieces follow them.
 
 ## BOM and drawings
 
@@ -446,7 +479,12 @@ the occurrence's designation — the same string the BOM carries.
   summary (or the refusal) is shown live above Place, and Place stays disabled
   until there is a fit. After Place the pick re-arms with the same options —
   holes come in patterns — and the window tallies placed and joined; Done
-  ends the session. With nothing picked, Place is refused visibly.
+  ends the session. With nothing picked, Place is refused visibly. A rim on
+  a hole of a [hole pattern](../modeling/holes-and-threads.md#hole-patterns)
+  with a Hole on it also offers **Fill the pattern (N)**
+  (`###fastener_fill_pattern`), the ghost joint in every hole, disabled
+  saying why when a hole refuses
+  ([fasteners in a pattern](../assemblies/README.md#fasteners-in-a-pattern)).
 - **Ghost preview**: `SyncFastenerGhost`, called every frame, draws the
   planned pieces as translucent blue instances through the mesh renderer's
   ghost pass, rebuilt only when the plan or options change and removed when the
@@ -947,8 +985,10 @@ orientation?}`, `fit_retaining_ring {groove, dry_run?}`;
 right_hand?, min_bore_mm?}`, `add_rod_end {designation, position?,
 orientation?}`, `fit_rod_end {thread, designation?, series?, dry_run?}`;
 `add_fastener {standard, size, length?, drive?, position?, orientation?}`
-(places where told), `fit_fastener {rim, standard?, drive?, size?, nut?,
-washer_under_head?, washer_under_nut?, washer?, far_end?, dry_run?}`,
+(places where told), `fit_fastener {rim | pattern, standard?, drive?,
+size?, nut?, washer_under_head?, washer_under_nut?, washer?, far_end?,
+dry_run?}` (`pattern` {occurrence, inner_path?, feature_id} fills every hole
+of a hole pattern: [fasteners in a pattern](../assemblies/README.md#fasteners-in-a-pattern)),
 `check_fasteners`, `bom` (`src/remote/RemoteAssembly.cpp`).
 
 ## Tests
@@ -972,9 +1012,12 @@ M12 and an M20x180 ISO 4014, an inch joint through a 0.281 in hole, and
 `tests/test_drawing.cpp` (`fastener_callout`),
 `tests/drawing_frames_smoke.py` (an ASME B18.3 screw placed, refused at an
 unknown size, and BOUGHT in a parts list),
-`tests/test_faceselector.cpp` (a head-on rim pick takes the near rim), GUI
+`tests/test_faceselector.cpp` (a head-on rim pick takes the near rim),
+`tests/test_pattern_fastener.cpp` (a pattern filled, `no_hole`,
+`misaligned`, the fastener mate's mark), GUI
 `parts/a_fastener_is_placed_by_picking_a_rim` (arm, refuse, pick, far end,
-ghost count tracks the options, place, joined, check). Goldens
+ghost count tracks the options, place, joined, check) and
+`parts/fill_the_pattern_places_every_screw`. Goldens
 `v69-fastener`, `v70-fastener-kinds`, `v266-fastener-iso4014`,
 `assembly/v157-attach-seat`.
 

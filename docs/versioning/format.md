@@ -413,6 +413,7 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
+| vNEXT | A mate may carry `bolted: true`: a fastener mate `fit_fastener` made ([fasteners](../assemblies/README.md#fasteners)), recognised by the mark rather than its name. A file older than this reads its fastened mates named "Bolted ..." (not joints, not pattern mates) as marked, once, on load. A `bolted` that is not a boolean, or on a mate that is not fastened, is a joint or is a pattern mate, is refused; an older build refuses the key. Golden `vNEXT-bolted-mate` (assembly) |
 
 ## Paths in a project
 

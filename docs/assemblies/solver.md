@@ -166,8 +166,8 @@ frame: what the clusters save") is the measure.
 A [pattern mate](README.md#pattern-mates) is a fastened, flipped mate of two
 hole patterns' joint frames, and the placement pass treats it as any
 fastened mate: it places a side and joins the rigid cluster, and a second
-one into the same cluster -- a panel on two brackets -- or a `Bolted` mate on
-the same joint is judged in closed form above, `redundant` or `loop does not
+one into the same cluster -- a panel on two brackets -- or a fastener
+(`bolted`) mate on the same joint is judged in closed form above, `redundant` or `loop does not
 close (off by 0.500 mm)`. What is its own is one check after write-back
 (`assembly::CheckPatternMates`, src/core/PatternMate.cpp): each pattern mate
 whose connectors resolved has its two layouts compared again, b's holes

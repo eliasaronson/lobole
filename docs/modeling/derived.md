@@ -358,8 +358,8 @@ printed, is relieved against its printed cap, before and after a round trip.
   [hole pattern](holes-and-threads.md#hole-patterns) in one part copied into
   the others, each drilled to it, and a
   [pattern mate](../assemblies/README.md#pattern-mates) places each part by
-  its holes; fasteners filling a pattern are
-  [planned](../plans/joint-patterns.md).
+  its holes, and `fit_fastener {pattern}`
+  [fills them](../assemblies/README.md#fasteners-in-a-pattern).
 - Feature templates keep their explicit **Update from template**; the gates
   could take them too, through the same function.
 - A design sweep rebuilds each part from its file and does not follow a swept

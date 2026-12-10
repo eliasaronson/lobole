@@ -379,6 +379,21 @@ reads it where it stands, and `asm.bolt(rim, occ.inner(k))` fits a fastener
 to a rim on that leaf. `occ.mate(m)` is one of its mates, `{path, mate}`:
 `gear`, `chain`, `rack`, `cam` and `motion` take it wherever they take a mate.
 
+### Joints by their holes
+
+A joint's holes are drawn once and copied
+([hole patterns](../modeling/holes-and-threads.md#hole-patterns)):
+`part.hole_pattern(face, points=[(u, v), ...], thread="M5",
+drill="normal")` draws the layout on a flat face or a Frame and drills it
+through (the Hole is `.hole`); `panel.copy_pattern(tab_pattern, face,
+origin=(u, v), rotation_deg=a, drill="normal")` is the mating part's copy,
+kept up like a Derived. In the assembly `asm.fasten_by_pattern([((tab,
+tab_pattern), (panel, panel_pattern))])` places the panel by its holes
+([pattern mates](../assemblies/README.md#pattern-mates)) and
+`asm.fill_pattern(panel, panel_pattern, nut="iso4032")` puts a fastener in
+every hole ([fasteners in a pattern](../assemblies/README.md#fasteners-in-a-pattern)).
+A Param or an expression string is refused where these take plain numbers.
+
 ## Measurement snapshots
 
 `body.snapshot(circular=, fields=, max_elements=)` (or the typed
