@@ -176,6 +176,19 @@ def check_branches(docs, sources, results):
                         f"{name}: returns Answer({am.group(1).strip()[:40]})"
                         f", which the scanner cannot see is a {want} "
                         f"({got or 'no declaration found'})")
+    for name, texts in sorted(scanned.items()):
+        if name not in docs or docs[name].get("struct"):
+            continue
+        for text in texts:
+            if text.startswith(PUMP):
+                continue
+            if OUT_ANSWER_RE.search(text) or any(
+                    ANSWER_RE.match(rm.group(1).strip())
+                    for rm in RETURN_RE.finditer(text)):
+                problems.append(
+                    f"{name}: its handler answers via remote::Answer(...), "
+                    "and its MethodDoc row lacks remote::Returns<...>()")
+                break
     return problems
 
 
@@ -250,14 +263,18 @@ std::optional<json> HandlePlanted(const std::string& m, const RpcParams& p) {
   if (m == "planted_helper") {
     return remote::Answer(PlantedOf());
   }
+  if (m == "planted_unmarked") {
+    return remote::Answer(PlantedOf());
+  }
   return std::nullopt;
 }
 '''
 
 
 def self_test():
-    """The gate catches a planted ad-hoc handler, a row turned back into a
-    string and an unlisted free field; and passes the honest branch."""
+    """The gate catches a planted ad-hoc handler, an unmarked Answer()
+    handler, a row turned back into a string and an unlisted free field;
+    and passes the honest branch."""
     import tempfile
     with tempfile.TemporaryDirectory() as tmp:
         h = os.path.join(tmp, "PlantedResults.h")
@@ -267,13 +284,17 @@ def self_test():
     docs = {"planted": {"struct": "PlantedAnswer"},
             "planted_good": {"struct": "PlantedAnswer"},
             "planted_qualified": {"struct": "PlantedAnswer"},
-            "planted_helper": {"struct": "PlantedAnswer"}}
+            "planted_helper": {"struct": "PlantedAnswer"},
+            "planted_unmarked": {"struct": None}}
     got = check_branches(docs, [PLANT_SOURCE], planted)
     adhoc = [g for g in got if g.startswith("planted:")]
+    unmarked = [g for g in got if g.startswith("planted_unmarked:")]
     # Honest, each: a struct named with its namespace, and a helper declared
     # to return one.
-    good = [g for g in got if not g.startswith("planted:")]
+    good = [g for g in got
+            if not g.startswith(("planted:", "planted_unmarked:"))]
     assert adhoc, "the planted ad-hoc handler was not caught"
+    assert unmarked, "the planted unmarked Answer() handler was not caught"
     assert not good, good
     reverted = check_rows({"planted": {"struct": None}},
                           {"string_rows": 1, "struct_rows": ["planted"],
