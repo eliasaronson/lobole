@@ -87,9 +87,7 @@ static constexpr MethodDoc PrintMethods[] = {
      "piece reading its SOURCE part's under the plate's own) with a one-line "
      "description. Read-only; `part` reads any part from any tab.",
      "part?:string|int", remote::Deferrable,
-     "part:object, bodies:{body:int, name:string, created_by:int, "
-     "override?:object, settings:object, described:string, "
-     "source_part?:string}[]"},
+     remote::Returns<PrintSettingsReport>()},
     {"export_print_job",
      "Write a PRINT JOB: one 3MF Bambu Studio opens and slices. `plates` "
      "lists the job's plates, each {part, name?}: a part whose bodies are "
@@ -132,28 +130,47 @@ std::string SlotNameOf(ui::AppState& state, const Document* part) {
   return {};
 }
 
-json SettingsReport(ui::AppState& state, const Document& part) {
+// A slicer settings' stated fields, as DocumentIO::PrintSettingsToJson
+// writes them.
+MassPrintSettings PrintSettingsOf(const printset::Settings& s) {
+  MassPrintSettings set;
+  set.walls = s.walls;
+  set.top_layers = s.topLayers;
+  set.bottom_layers = s.bottomLayers;
+  set.infill_pct = s.infillPct;
+  if (s.infill)
+    set.infill_pattern = printset::InfillName(*s.infill);
+  set.supports = s.supports;
+  if (s.brim)
+    set.brim = printset::BrimName(*s.brim);
+  if (s.direction)
+    set.direction = Xyz(*s.direction);
+  return set;
+}
+
+PrintSettingsReport SettingsReport(ui::AppState& state, const Document& part) {
   const printset::PartSettings& ps = part.PrintSettings();
-  json bodies = json::array();
+  PrintSettingsReport out;
+  out.part = PrintSettingsOf(ps.part);
   const auto& all = part.GetBodies();
   for (size_t i = 0; i < all.size(); i++) {
     const Body& b = all[i];
     if (b.reference)
       continue;
     const ui::BodyPrint bp = ui::PrintOf(state, part, b);
-    json row{{"body", i},
-             {"name", b.name},
-             {"created_by", b.createdBy},
-             {"settings", DocumentIO::PrintSettingsToJson(bp.settings)},
-             {"described", printset::Describe(bp.settings)}};
+    PrintSettingsBody row;
+    row.body = i;
+    row.name = b.name;
+    row.created_by = b.createdBy;
+    row.settings = PrintSettingsOf(bp.settings);
+    row.described = printset::Describe(bp.settings);
     if (const auto it = ps.bodies.find(b.createdBy); it != ps.bodies.end())
-      row["override"] = DocumentIO::PrintSettingsToJson(it->second);
+      row.override = PrintSettingsOf(it->second);
     if (bp.source != nullptr)
-      row["source_part"] = SlotNameOf(state, bp.source);
-    bodies.push_back(std::move(row));
+      row.source_part = SlotNameOf(state, bp.source);
+    out.bodies.push_back(std::move(row));
   }
-  return {{"part", DocumentIO::PrintSettingsToJson(ps.part)},
-          {"bodies", std::move(bodies)}};
+  return out;
 }
 
 json ReadConfig(const json& v) {
@@ -183,32 +200,36 @@ json ReadConfig(const json& v) {
 
 std::span<const MethodDoc> PrintMethodDocs() { return PrintMethods; }
 
-json PrintedMassJson(ui::AppState& state, const Document& part,
-                     const Body& body, double density) {
+std::optional<MassPrintedBody> PrintedBodyMassOf(ui::AppState& state,
+                                                 const Document& part,
+                                                 const Body& body,
+                                                 double density) {
   const ui::BodyPrint bp = ui::PrintOf(state, part, body);
   if (bp.process == nullptr)
-    return nullptr;
+    return std::nullopt;
+  MassPrintedBody out;
   std::string why;
   const auto r =
       printmass::EstimatePrinted(bp.process, bp.settings, body, &why);
-  if (!r)
-    return {{"why", why}};
-  json inertia = json::array();
+  if (!r) {
+    out.why = why;
+    return out;
+  }
+  std::array<std::array<double, 3>, 3> inertia;
   for (int a = 0; a < 3; a++)
-    inertia.push_back({r->inertia[a][0], r->inertia[a][1], r->inertia[a][2]});
-  json out{{"volume_mm3", r->effectiveMm3},
-           {"solid_mm3", r->solidMm3},
-           {"shell_mm3", r->shellMm3},
-           {"core_mm3", r->coreMm3},
-           {"center_of_mass_mm",
-            {r->centerOfMass.x, r->centerOfMass.y, r->centerOfMass.z}},
-           {"inertia", inertia},
-           {"layers", r->layers},
-           {"pixel_mm", r->pixelMm},
-           {"settings", DocumentIO::PrintSettingsToJson(bp.settings)},
-           {"estimate", !r->exact},
-           {"method", r->exact ? "printed at 100 %: the solid, exactly"
-                               : printmass::MethodNote()}};
+    inertia[a] = {r->inertia[a][0], r->inertia[a][1], r->inertia[a][2]};
+  out.volume_mm3 = r->effectiveMm3;
+  out.solid_mm3 = r->solidMm3;
+  out.shell_mm3 = r->shellMm3;
+  out.core_mm3 = r->coreMm3;
+  out.center_of_mass_mm = Xyz(r->centerOfMass);
+  out.inertia = inertia;
+  out.layers = r->layers;
+  out.pixel_mm = r->pixelMm;
+  out.settings = PrintSettingsOf(bp.settings);
+  out.estimate = !r->exact;
+  out.method = r->exact ? "printed at 100 %: the solid, exactly"
+                        : printmass::MethodNote();
   // A body with no material prints in the filament: the process's.
   if (!(density > 0.0)) {
     std::string fwhy;
@@ -216,12 +237,20 @@ json PrintedMassJson(ui::AppState& state, const Document& part,
       const auto& mp = CADMaterials::MaterialLibrary::GetMaterial(
           CADMaterials::MaterialLibrary::MaterialTypeFromString(*f));
       density = mp.density;
-      out["density_from"] = "the filament, " + *f;
+      out.density_from = "the filament, " + *f;
     }
   }
-  out["mass_g"] =
-      density > 0.0 ? json(density * r->effectiveMm3 * 1e-6) : json(nullptr);
+  Nullable<double>& mass = out.mass_g.emplace();
+  if (density > 0.0)
+    mass = density * r->effectiveMm3 * 1e-6;
   return out;
+}
+
+json PrintedMassJson(ui::AppState& state, const Document& part,
+                     const Body& body, double density) {
+  const std::optional<MassPrintedBody> r =
+      PrintedBodyMassOf(state, part, body, density);
+  return r ? Answer(*r) : json(nullptr);
 }
 
 bool HandlePrintRpc(ui::AppState& state, Document* doc, const std::string& m,
@@ -293,7 +322,7 @@ bool HandlePrintRpc(ui::AppState& state, Document* doc, const std::string& m,
     if (!(next == part.PrintSettings()))
       CommandsFor(state, part)
           .Execute(std::make_unique<SetPrintSettingsCommand>(next), part);
-    out = SettingsReport(state, part);
+    out = Answer(SettingsReport(state, part));
     if (!part.PrintProcess())
       out["note"] = "the part has no print process: the settings are kept, "
                     "and nothing prints them until it is printed "
@@ -305,7 +334,8 @@ bool HandlePrintRpc(ui::AppState& state, Document* doc, const std::string& m,
   if (m == "get_print_settings") {
     // rpc-returns-from: src/remote/RemotePrint.cpp
     const Document& part = SubjectPart(state, doc, p);
-    out = SettingsReport(state, part);
+    PrintSettingsReport report = SettingsReport(state, part);
+    out = remote::Answer(report);
     return true;
   }
   if (m == "export_print_job") {

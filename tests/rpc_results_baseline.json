@@ -1,5 +1,5 @@
 {
- "string_rows": 280,
+ "string_rows": 279,
  "struct_rows": [
   "accept_candidates",
   "add_assertion",
@@ -46,6 +46,7 @@
   "fit_rod_end",
   "get_assembly_sequence",
   "get_print_process",
+  "get_print_settings",
   "grow_faces",
   "import_sketch",
   "insert_route_node",

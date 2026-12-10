@@ -1308,68 +1308,6 @@ OrientedBoxOf(const std::vector<Measure::BoxPiece>& pieces) {
   return j;
 }
 
-// What `body` weighs printed (walls, shells, infill), or {why}; nullopt for
-// a part that is not printed. The struct form of remote::PrintedMassJson
-// (RemotePrint.cpp), key for key: keep the two together.
-std::optional<MassPrintedBody> PrintedBodyMassOf(ui::AppState& state,
-                                                 const Document& part,
-                                                 const Body& body,
-                                                 double density) {
-  const ui::BodyPrint bp = ui::PrintOf(state, part, body);
-  if (bp.process == nullptr)
-    return std::nullopt;
-  MassPrintedBody out;
-  std::string why;
-  const auto r =
-      printmass::EstimatePrinted(bp.process, bp.settings, body, &why);
-  if (!r) {
-    out.why = why;
-    return out;
-  }
-  Mat3Rows inertia;
-  for (int a = 0; a < 3; a++)
-    inertia[a] = {r->inertia[a][0], r->inertia[a][1], r->inertia[a][2]};
-  out.volume_mm3 = r->effectiveMm3;
-  out.solid_mm3 = r->solidMm3;
-  out.shell_mm3 = r->shellMm3;
-  out.core_mm3 = r->coreMm3;
-  out.center_of_mass_mm = Xyz(r->centerOfMass);
-  out.inertia = inertia;
-  out.layers = r->layers;
-  out.pixel_mm = r->pixelMm;
-  const printset::Settings& s = bp.settings;
-  MassPrintSettings set;
-  set.walls = s.walls;
-  set.top_layers = s.topLayers;
-  set.bottom_layers = s.bottomLayers;
-  set.infill_pct = s.infillPct;
-  if (s.infill)
-    set.infill_pattern = printset::InfillName(*s.infill);
-  set.supports = s.supports;
-  if (s.brim)
-    set.brim = printset::BrimName(*s.brim);
-  if (s.direction)
-    set.direction = Xyz(*s.direction);
-  out.settings = set;
-  out.estimate = !r->exact;
-  out.method = r->exact ? "printed at 100 %: the solid, exactly"
-                        : printmass::MethodNote();
-  // A body with no material prints in the filament: the process's.
-  if (!(density > 0.0)) {
-    std::string fwhy;
-    if (const auto f = ui::FilamentOf(body, bp.process, &fwhy)) {
-      const auto& mp = CADMaterials::MaterialLibrary::GetMaterial(
-          CADMaterials::MaterialLibrary::MaterialTypeFromString(*f));
-      density = mp.density;
-      out.density_from = "the filament, " + *f;
-    }
-  }
-  Nullable<double>& mass = out.mass_g.emplace();
-  if (density > 0.0)
-    mass.emplace(density * r->effectiveMm3 * 1e-6);
-  return out;
-}
-
 } // namespace
 
 // "xy" | "xz" | "yz" -> 0 | 1 | 2. Anything else is REFUSED: every section

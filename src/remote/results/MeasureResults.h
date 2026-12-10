@@ -5,6 +5,7 @@
 
 #include "remote/RpcResult.h"
 #include "remote/results/CommonResults.h"
+#include "remote/results/PrintResults.h"
 
 // What the measurement RPCs answer (src/remote/RemoteMeasure.cpp and
 // src/remote/RemoteScanCompare.cpp, docs/inspect/README.md). Result structs
@@ -88,42 +89,6 @@ struct MassBox {
   std::array<double, 3> size;
 };
 LOBOLE_RESULT(MassBox, max, min, size)
-
-// The print settings an estimate used: only those stated.
-struct MassPrintSettings {
-  std::optional<int> walls;
-  std::optional<int> top_layers;
-  std::optional<int> bottom_layers;
-  std::optional<double> infill_pct;
-  std::optional<std::string> infill_pattern;
-  std::optional<bool> supports;
-  std::optional<std::string> brim;
-  std::optional<std::array<double, 3>> direction;
-};
-LOBOLE_RESULT(MassPrintSettings, walls, top_layers, bottom_layers, infill_pct,
-              infill_pattern, supports, brim, direction)
-
-// What a body weighs printed (walls, shells, infill), or {why} it cannot
-// be said.
-struct MassPrintedBody {
-  std::optional<remote::Nullable<double>> mass_g;
-  std::optional<double> volume_mm3;
-  std::optional<double> solid_mm3;
-  std::optional<double> shell_mm3;
-  std::optional<double> core_mm3;
-  std::optional<std::array<double, 3>> center_of_mass_mm;
-  std::optional<std::array<std::array<double, 3>, 3>> inertia;
-  std::optional<int> layers;
-  std::optional<double> pixel_mm;
-  std::optional<MassPrintSettings> settings;
-  std::optional<bool> estimate;
-  std::optional<std::string> method;
-  std::optional<std::string> density_from;
-  std::optional<std::string> why;
-};
-LOBOLE_RESULT(MassPrintedBody, mass_g, volume_mm3, solid_mm3, shell_mm3,
-              core_mm3, center_of_mass_mm, inertia, layers, pixel_mm, settings,
-              estimate, method, density_from, why)
 
 // A printed total -- a part's, an occurrence's, an assembly's as built
 // (which also names the occurrences weighed printed and solid) -- or {why}.
