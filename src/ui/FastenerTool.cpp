@@ -33,8 +33,9 @@ namespace {
 std::vector<const parts::Profile*> OfferedStandards() {
   std::vector<const parts::Profile*> out;
   for (const parts::Profile& p : parts::AllProfiles())
-    // An inch screw is not derived from a hole (the clearance, washer and
-    // nut tables are metric); add_fastener places one.
+    // An inch screw is fitted through fit_fastener (its nut is ASME
+    // B18.2.2, docs/parts/README.md#inch-joints); the tool's nut and washer
+    // toggles place the metric ones, so it does not offer one.
     if (p.kind == parts::Kind::Screw && !p.lengthOverHead && !p.inch)
       out.push_back(&p);
   return out;

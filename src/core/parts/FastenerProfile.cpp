@@ -22,10 +22,11 @@ const std::vector<Profile>& Table() {
       {"iso4017", "iso4017head", "ISO 4017", "hex head screw", Kind::Screw,
        Head::HexHead, Drive::None, "", false},
       // ISO 4017's head on a shank threaded over its last b only: the head
-      // and the lengths are 4017's table, the stem its own.
+      // is 4017's table, the stem its own, and the lengths its own (typed
+      // from ISO 4014:2011 Tables 1 and 2: assets/parts/iso4014length.csv).
       {"iso4014", "iso4014", "ISO 4014", "hex head bolt, partly threaded",
        Kind::Screw, Head::HexHead, Drive::None, "", false, false, true,
-       "iso4017head"},
+       "iso4017head", "iso4014length"},
       {"iso10642", "iso10642def", "ISO 10642", "countersunk socket head screw",
        Kind::Screw, Head::Countersunk, Drive::Hex, "", true},
       {"iso7380", "iso7380def", "ISO 7380", "button head socket screw",
@@ -38,6 +39,10 @@ const std::vector<Profile>& Table() {
        Drive::Hex, "", false, true},
       {"iso4032", "iso4032def", "ISO 4032", "hex nut", Kind::Nut, Head::None,
        Drive::None, "", false},
+      // The inch hex nut an ASME B18.3 screw is fitted with, typed from
+      // ASME B18.2.2 (assets/parts/asmeb18_2_2def.csv says which table).
+      {"asme_b18_2_2", "asmeb18_2_2def", "ASME B18.2.2", "hex nut, inch (UNC)",
+       Kind::Nut, Head::None, Drive::None, "", false, true},
       // Prevailing-torque (lock) nuts, the ones a positive locking rule
       // names (FS T 10.2.2): nylon insert to 80 C, all-metal above it.
       // ISO 7040's table gives the height with its insert as h_max and the

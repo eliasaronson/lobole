@@ -38,9 +38,8 @@ WELD_GAP = 0.08       # a tab's face off its tube: the weld bridges it
 TAB_T = 3.0           # weld-on tab, steel, unless stated
 TAB_W = 24.0          # its width along the tube
 SHIELD_T = 1.0        # the coolant shield's sheet (T 7.2.3: coolant_shield)
-# ISO 273 medium, but M12 from its fine series (13.0): the app's clearance
-# table (bd_warehouse's) reads 13 / 14 / 15 for M12 where ISO 273 has
-# 13 / 13.5 / 14.5, so fit_fastener refuses a 13.5 hole as no M12 clearance
+# ISO 273 medium, but M12 from its fine series (13.0; its medium is 13.5,
+# which the app's clearance table refused until it was ISO 273's)
 HOLE = {"M4": 4.5, "M5": 5.5, "M6": 6.6, "M8": 9.0, "M12": 13.0}
 # the lock nuts' heights (susp_hardware.lock_nut: ISO 7042 from M5, ISO
 # 7040 at M4; T 10.2.2), and the plain nut's where a fastener is not

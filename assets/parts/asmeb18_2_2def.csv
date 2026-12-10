@@ -1,0 +1,22 @@
+# Typed from ASME B18.2.2-2015, "Nuts for General Applications: Machine
+# Screw Nuts, Hex, Square, Hex Flange, and Coupling Nuts (Inch Series)",
+# its hex nut table: F, the width across flats (basic, `s_nom`) and H,
+# the thickness (basic, `m`), 1/4 to 1 in. No permissively licensed inch
+# table carries it. Smaller sizes are machine-screw nuts (B18.6.3), not
+# here. Keyed as the ASME B18.3 screws are, by the UNC thread a supplier
+# writes ("1/4-20"); the UNF nut of a size is the same nut, and is not
+# keyed until an inch UNF screw is.
+# See docs/parts/README.md#inch-joints.
+# units: inch
+"ASMEB18.2.2def"
+"Size","s_nom","m"
+"1/4-20",0.4375,0.21875
+"5/16-18",0.5,0.265625
+"3/8-16",0.5625,0.328125
+"7/16-14",0.6875,0.375
+"1/2-13",0.75,0.4375
+"9/16-12",0.875,0.484375
+"5/8-11",0.9375,0.546875
+"3/4-10",1.125,0.640625
+"7/8-9",1.3125,0.75
+"1-8",1.5,0.859375

@@ -6,16 +6,18 @@ from either project.
 bd_warehouse -- clearance-hole and tap-hole tables
 --------------------------------------------------------------------------------
 
-Files: clearance_hole_sizes.csv, tap_hole_sizes.csv
+Files: tap_hole_sizes.csv, clearance_hole_sizes_inch.csv
 
 This product includes data from bd_warehouse
 (https://github.com/gumyr/bd_warehouse, src/bd_warehouse/data/),
 Copyright 2024 Gumyr (Roger Maitland), licensed under the Apache License,
 Version 2.0. The full licence text is in Apache-2.0.txt beside this file.
 
-Modifications: only the metric rows are kept; upstream also carries imperial
-sizes whose drill columns are fractional designations. Each file states this
-in its own header. bd_warehouse ships no NOTICE file of its own.
+Modifications: tap_hole_sizes.csv keeps only the metric rows (upstream also
+carries imperial sizes whose drill columns are fractional designations);
+clearance_hole_sizes_inch.csv keeps only the inch rows from #0 to 1-1/2 in,
+each drill designation written as its diameter in inches (from upstream's
+drill_sizes.csv). Each file states this in its own header. bd_warehouse ships no NOTICE file of its own.
 
 --------------------------------------------------------------------------------
 FreeCAD Fasteners Workbench -- standard-parts dimension tables

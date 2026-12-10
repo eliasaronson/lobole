@@ -72,9 +72,15 @@ struct Profile {
   // (docs/parts/README.md#partly-threaded-bolts).
   bool partlyThreaded = false;
   // The vendored file this standard reads when it has none of its own: ISO
-  // 4014's head and lengths are ISO 4017's table. Empty: `stem`'s own file.
+  // 4014's head is ISO 4017's table. Empty: `stem`'s own file.
   // The stem stays its own, because it is what a document saves.
   std::string table;
+  // The file this standard's nominal length series and per-size length
+  // range come from, when they are not its head table's: ISO 4014 reads its
+  // head from ISO 4017's table but is made in lengths of its own (M12 50 to
+  // 120 where ISO 4017's is 25 to 120, M24 90 to 240 where 4017's stops at
+  // 180). Empty: the length tables in the head table's own file.
+  std::string lengths;
 };
 
 // ISO 4014's thread length b for a bolt of nominal diameter d and length l,

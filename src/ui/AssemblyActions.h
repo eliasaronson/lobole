@@ -535,7 +535,7 @@ struct FastenerRequest {
   // The thread, when the hole cannot say it: "M10".
   //
   // Normally empty and normally derived — that is the whole point of picking
-  // a rim. But 46 of the clearance table's 111 diameters are a clearance for
+  // a rim. But 35 of the clearance table's 112 diameters are a clearance for
   // two different threads, and for those the hole genuinely does not know
   // which fastener it was drilled for. The derivation refuses there, naming
   // the candidates, and this is the way through. Given, it is CHECKED against

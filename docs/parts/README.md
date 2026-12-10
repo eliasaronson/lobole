@@ -21,11 +21,27 @@ is the one place the directory name is written, under `DataDir()`
 |---|---|---|
 | `iso4762def.csv`, `iso14579def.csv`, `iso4017head.csv`, `iso10642def.csv`, `iso7380def.csv`, `iso4032def.csv`, `iso7040def.csv`, `iso7089def.csv`, `iso888length.csv`, `iso10664def.csv` (torx lobes), `iso4757def.csv` (Phillips, unused) | FreeCAD Fasteners Workbench | GPL-2.0-or-later |
 | `iso7042def.csv` | typed from ISO 7042:2012, Table 1 (no permissive table carries it) | — |
-| `clearance_hole_sizes.csv`, `tap_hole_sizes.csv` (metric rows only) | bd_warehouse | Apache-2.0 |
-| `asmeb18_3def.csv` | typed from ASME B18.3-2012 Table 1 ([inch screws](#inch-screws-asme-b183)) | the standard's numbers |
+| `clearance_hole_sizes.csv` | typed from ISO 273:1979 clause 2 (fine / medium / coarse as Close / Normal / Loose), M1 to M150 | the standard's numbers |
+| `tap_hole_sizes.csv` (metric rows only), `clearance_hole_sizes_inch.csv` (inch rows #0 to 1-1/2, each drill as its diameter in inches) | bd_warehouse | Apache-2.0 |
+| `iso4014length.csv` | typed from ISO 4014:2011 Tables 1 and 2 ([partly threaded bolts](#partly-threaded-bolts)) | the standard's numbers |
+| `asmeb18_3def.csv`, `asmeb18_2_2def.csv` | typed from ASME B18.3-2012 Table 1 and ASME B18.2.2's hex nuts ([inch joints](#inch-joints)) | the standard's numbers |
 
-Each file keeps its upstream name and content below a provenance header, so a
-re-vendor can diff; attribution is in `THIRD_PARTY.md`.
+Each vendored file keeps its upstream name and content below a provenance
+header, so a re-vendor can diff; attribution is in `THIRD_PARTY.md`. A typed
+file says in its header which table of which standard it is, column by
+column. The metric clearance table was bd_warehouse's until its M12, M14
+and M16 rows turned out to be wrong (M12 13 / 14 / 15 where ISO 273 has
+13 / 13.5 / 14.5, so a 13.5 mm hole was no clearance at all); it carried
+M9, M15, M17, M25, M28 and M32, which ISO 273 does not list, and lacked
+M4.5 and M115 to M150. It is now the standard's table and nothing else
+(`tests/test_parts.cpp`, "the clearance table is ISO 273's").
+
+Read against their standards where a copy could be had (2026-12): ISO 273
+(all rows), ISO 4014's lengths (all sizes). Two things in the FreeCAD
+tables look wrong and are left as vendored for want of the standard's
+page: `iso4762def.csv`'s range gives M20 16 to 100 mm (M16 is 25 to 160,
+M24 40 to 200), and `iso4017head.csv` gives M14 22 across flats where ISO
+4014:2011 (whose head is ISO 4017's) has 21.
 
 `src/core/parts/FastenerTable.{h,cpp}` reads them. A file can hold several
 tables separated by blank lines (`iso4762def.csv` holds the dimensions, the
@@ -42,8 +58,10 @@ because a screw at a size nobody makes is plausible and cannot be bought.
 Lookups: `Dimensions(stem, size)`, `NominalLengths`, `LengthRange`,
 `SnapLength` (shortest stocked length ≥ required, within the size's range) and
 `SnapLengthDown`, `ThreadForClearance` (diameter → thread and fit, refused when
-it matches nothing *or several* — 46 of the table's 111 diameters are a
-clearance for two threads), `WidestClearance`, `HoleDiameter` and
+it matches nothing *or several* — 35 of ISO 273's 112 diameters are a
+clearance for two threads: 24 mm is an M20 Loose and an M22 Normal),
+`InchSizeForClearance`, `InchNominal` and `ClearanceFits` (the inch side,
+[inch joints](#inch-joints)), `WidestClearance`, `HoleDiameter` and
 `CoarsePitch` (used by the Hole feature's fit,
 [../modeling/holes-and-threads.md](../modeling/holes-and-threads.md#hole)).
 
@@ -62,7 +80,7 @@ standard.
 | `iso4762` | socket head cap screw, hex drive | under the head |
 | `iso14579` | hexalobular (torx) socket head cap screw | under the head |
 | `iso4017` | hex head screw | under the head |
-| `iso4014` | hex head bolt, partly threaded (ISO 4017's head and lengths) | under the head |
+| `iso4014` | hex head bolt, partly threaded (ISO 4017's head, its own lengths) | under the head |
 | `iso7380` | button head socket screw | under the head |
 | `iso10642` | countersunk socket head screw | overall |
 | `iso4032` | hex nut | — |
@@ -70,6 +88,7 @@ standard.
 | `iso7042` | prevailing torque hex nut, all-metal | — |
 | `iso7089` | plain washer | — |
 | `asme_b18_3` | socket head cap screw, inch (UNC) | under the head |
+| `asme_b18_2_2` | hex nut, inch (UNC) | — |
 
 - **The standard fixes the drive.** An empty `drive` is the standard's own; a
   different one is refused naming the standard that has it (a torx socket cap
@@ -90,10 +109,19 @@ standard.
 ### Partly threaded bolts
 
 ISO 4014 is ISO 4017's head on a shank threaded over its last `b` only, the
-plain shank under the head being what a pivot in double shear bears on. It
-has no table of its own: its profile reads ISO 4017's file (`Profile::table`,
-`iso4017head`) under a stem of its own (`iso4014`), the stem being what a
-document saves. `b` is the standard's, `parts::ThreadLengthB`: 2d + 6 up to
+plain shank under the head being what a pivot in double shear bears on. Its
+head has no table of its own: its profile reads ISO 4017's file
+(`Profile::table`, `iso4017head`) under a stem of its own (`iso4014`), the
+stem being what a document saves. Its LENGTHS are its own
+(`Profile::lengths`, `iso4014length.csv`, typed from ISO 4014:2011 Tables 1
+and 2): the nominal series 12 to 500 mm, and per size the first and last
+length the standard gives a shank for, its preferred lengths — M12 50 to
+120, M16 65 to 160, M20 80 to 200, M24 90 to 240, M36 140 to 360. Sized
+from ISO 4017's they were wrong both ways: an M20 stopped at 160 and an M12
+started at 25, where the standard sends anything shorter than 50 to ISO
+4017. Its scope sends a length outside the table to ISO 888 "in special
+cases", which is not a stocked bolt, so a fit refuses it naming the range.
+(It does not run an M12 to 240 mm: the M24 does.) `b` is the standard's, `parts::ThreadLengthB`: 2d + 6 up to
 l = 125, 2d + 12 up to 200, 2d + 25 past it. The shank is two faces, the
 plain one and the threaded last `b`, and the thread region names only the
 second, so a nut or a tapped hole relieves only where the thread is. A
@@ -136,34 +164,49 @@ generated part tab a first placement creates stays; it is the part, and the
 next placement of that spec reuses it. `tests/placement_undo_smoke.py` and
 the GUI test `parts/a_fastener_is_placed_by_picking_a_rim` check it.
 
-## Inch screws (ASME B18.3)
+## Inch joints
 
 `asme_b18_3` is the inch hexagon socket head cap screw, #4-40 to 3/4-10
-UNC, 1/4-20 and 3/8-16 among them (the camera and tripod threads). No
-permissively licensed inch table carries B18.3's heads, so
-`assets/parts/asmeb18_3def.csv` is typed from ASME B18.3-2012 Table 1 and
-says so in its header, column by column: body diameter D, head diameter A
-(`dk_max`), head height H (`k`), socket size J (`s_mean`) and key
-engagement T (`t`), max or min as the table gives them. The nominal lengths
-are the standard's recommended series (1/8 in. steps to 1 in., 1/4 in. to
-3-1/2, 1/2 in. to 7, 1 in. to 10); the per-size length range is not the
-standard's but a conservative envelope of what suppliers stock, so a length
-outside it is refused rather than drawn.
+UNC, 1/4-20 and 3/8-16 among them (the camera and tripod threads), and
+`asme_b18_2_2` the inch hex nut, 1/4-20 to 1-8. No permissively licensed
+inch table carries either, so `assets/parts/asmeb18_3def.csv` is typed from
+ASME B18.3-2012 Table 1 and `asmeb18_2_2def.csv` from ASME B18.2.2's hex
+nuts, and each says so in its header, column by column: for the screw the
+body diameter D, head diameter A (`dk_max`), head height H (`k`), socket
+size J (`s_mean`) and key engagement T (`t`), max or min as the table gives
+them; for the nut the width across flats F (`s_nom`) and thickness H (`m`),
+basic. The screw's nominal lengths are the standard's recommended series
+(1/8 in. steps to 1 in., 1/4 in. to 3-1/2, 1/2 in. to 7, 1 in. to 10); the
+per-size length range is not the standard's but a conservative envelope of
+what suppliers stock, so a length outside it is refused rather than drawn.
 
-The file is in the inches the standard prints, and a `# units: inch` line
-in its header scales every value -- and the length series' keys -- to mm
+The files are in the inches the standards print, and a `# units: inch`
+line in a header scales every value -- and the length series' keys -- to mm
 once, on load (`TableFile::mmPerUnit`): nothing past the loader sees an
 inch. A size is keyed as a supplier writes it (`1/4-20`), its thread is the
 UNC one the thread table names (`1/4-20 UNC`, so a tapped 1/4-20 hole
-engages it), and the designation writes the length in inches, as a
-fraction where it is one: `ASME B18.3 1/4-20 x 3/4`. An unknown size is
-refused naming the eleven there are.
+engages it), and the designation writes a screw's length in inches, as a
+fraction where it is one: `ASME B18.3 1/4-20 x 3/4`, `ASME B18.2.2 1/4-20`.
+An unknown size is refused naming the ones there are.
 
 `add_fastener {standard: "asme_b18_3", size: "1/4-20", length}` places one
-(`length` in mm: 19.05 for 3/4 in.). `fit_fastener` and the Fastener tool
-do not offer it: a fit derives the joint from the clearance, washer and nut
-tables, which are metric, and is refused for an inch screw naming
-`add_fastener`.
+(`length` in mm: 19.05 for 3/4 in.). `fit_fastener {standard: "asme_b18_3",
+nut: "asme_b18_2_2"}` derives one from its hole: an inch screw's hole is
+read against `clearance_hole_sizes_inch.csv`, ASME B18.2.8's close, normal
+and loose drills (#0 to 1-1/2 in, from bd_warehouse, each drill written as
+its diameter), keyed by nominal size (`1/4`, `#10`), to half a thousandth
+of an inch (`parts::InchSizeForClearance`) -- an inch drawing's three
+decimals: a rim drawn 0.281 in is the 9/32 drill (0.28125), 6 microns off
+it, which the metric table's 0.005 mm would refuse. The screw is the one
+its standard makes at that nominal size (one, the tables being UNC); a
+`size` given is checked against the hole's fits the same way. The summary
+writes the inch length (`1/4-20 x 1 — grip 24.61: ...`). A metric nut or
+washer on an inch screw, or an inch one on a metric screw, is refused by
+name; there is no inch washer, so an inch joint has none. A metric screw
+asked for an inch hole is refused saying which inch size the hole is for
+and naming the inch standards (`tests/test_actions.cpp`, "An inch clearance
+hole is fitted with an inch joint"). The Fastener tool does not offer the
+inch screw: its nut and washer toggles place the metric ones.
 
 ## Deriving a fastener from a hole
 
@@ -909,13 +952,17 @@ washer_under_head?, washer_under_nut?, washer?, far_end?, dry_run?}`,
 `tests/test_parts.cpp` (the tables, their shapes and refusals, the generated
 geometry against the rows — an M6x20 ISO 4762 volume computed from head +
 shank − socket; ISO 4014's thread region over its last b, its b at each
-length band and its refusal at or under b; ASME B18.3's 1/4-20 row in mm, its refusal, its inch length
+length band and its refusal at or under b, and its own lengths; the
+clearance table against ISO 273; an inch hole's nominal size, the inch
+fits and the B18.2.2 nut in mm; ASME B18.3's 1/4-20 row in mm, its refusal, its inch length
 series and a 1/4-20 x 3/4 measured against Table 1), `tests/test_actions.cpp` (`[parts]`: one part per spec and
 the part-tab refusal, the four derivation cases, whole joints with washers and
 nut, a second pick, a thread ends a joint, countersunk screws, a bolt mates
 the parts, riders, a rim on two placements, pieces following holes that
 move — a plate thickened and thinned, bores moved, a pre-v157 rider seated on
-its first solve, a suppressed hole's error), `tests/fastener_stack_smoke.py`
+its first solve, a suppressed hole's error, a 13.5 mm hole fitted as an
+M12 and an M20x180 ISO 4014, an inch joint through a 0.281 in hole, and
+`min_radius` leaving a covered rim out), `tests/fastener_stack_smoke.py`
 (`fit_fastener` and `check_fasteners` agree on where a joint ends),
 `tests/test_drawing.cpp` (`fastener_callout`),
 `tests/drawing_frames_smoke.py` (an ASME B18.3 screw placed, refused at an
@@ -929,8 +976,12 @@ ghost count tracks the options, place, joined, check). Goldens
 ## Not built
 
 - Phillips/Pozidriv drives (the Phillips table is vendored but unused);
-  inch sizes beyond ASME B18.3's socket head cap screws (no inch nuts,
-  washers, hex heads or UNF), and deriving an inch screw from its hole.
+  inch hardware beyond ASME B18.3's socket head cap screws and B18.2.2's
+  hex nuts: an inch hex bolt (ASME B18.2.1's hex cap screw, partly
+  threaded by its own LT = 2D + 1/4 rule), inch washers (B18.21.1 /
+  B18.22.1), UNF screws and nuts, machine-screw nuts below 1/4 in
+  (B18.6.3), inch sizes in the Fastener tool, and an inch clearance fit on
+  the Hole feature.
 - Modelled helical threads on generated fasteners (their thread is
   cosmetic; a `Thread` feature on a part can model one).
 - Extrusions, motors, o-rings as generated parts; a searchable parts

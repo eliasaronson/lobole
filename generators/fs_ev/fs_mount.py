@@ -397,8 +397,8 @@ def tap(d, part, holes, size, name):
 
 
 def clearance_d(size):
-    """ISO 273 medium clearance hole (M12 its fine series' 13.0, what the
-    app's clearance table accepts: fs_systems.HOLE)."""
+    """ISO 273 medium clearance hole (M12 its fine series' 13.0, as
+    fs_systems.HOLE)."""
     return {"M4": 4.5, "M5": 5.5, "M6": 6.6, "M8": 9.0, "M10": 11.0,
             "M12": 13.0}[size]
 

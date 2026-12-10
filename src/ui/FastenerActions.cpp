@@ -441,14 +441,31 @@ FastenerFit FitFastenerToHole(AppState& state, const RimPick& rim,
     return fail(screwProfile->designation + " is a " + screwProfile->what +
                 ", which does not pass through a hole — ask for a screw and "
                 "put this on it with `nut` or `washer`");
-  // The joint's washers, nuts and clearance sizes are the metric tables';
-  // an inch screw has none of them here, so it is placed where told.
-  if (screwProfile->inch)
-    return fail(screwProfile->designation +
-                " is an inch screw, and the hole tables a fit is derived "
-                "from are metric — place it with add_fastener {standard: \"" +
-                screwProfile->name +
-                "\", size, length, position, orientation}");
+  // An inch screw is fitted with inch hardware and read against the inch
+  // clearance table (docs/parts/README.md#inch-joints); a metric nut or
+  // washer on it is refused by name rather than by a table that does not
+  // stock "1/4-20".
+  const auto sameSeries = [&](const std::string& standard,
+                              const char* what) -> std::string {
+    const parts::Profile* p = parts::ProfileFor(standard);
+    if (p == nullptr || p->inch == screwProfile->inch)
+      return {};
+    if (screwProfile->inch)
+      return screwProfile->designation + " is an inch screw and " +
+             p->designation + " a metric " + what + "; " +
+             (std::string(what) == "nut"
+                  ? "its nut is ASME B18.2.2 (nut: \"asme_b18_2_2\")"
+                  : "this build has no inch washer, so leave the washers "
+                    "off");
+    return screwProfile->designation + " is a metric screw and " +
+           p->designation + " an inch " + what;
+  };
+  if (!request.nut.empty())
+    if (std::string why = sameSeries(request.nut, "nut"); !why.empty())
+      return fail(why);
+  if (request.washerUnderHead || request.washerUnderNut)
+    if (std::string why = sameSeries(request.washer, "washer"); !why.empty())
+      return fail(why);
 
   // Every placed leaf, once: the rim is on one of them and the stack is made
   // of the rest.
@@ -590,13 +607,15 @@ FastenerFit FitFastenerToHole(AppState& state, const RimPick& rim,
     // The caller broke the tie. Believe the SIZE, but not that this hole is
     // one: a size whose clearances do not include this diameter would put an
     // M12 in an M6 hole and report it as derived.
-    const auto fits =
-        parts::Dimensions("clearance_hole_sizes", request.size, &why);
+    const auto fits = parts::ClearanceFits(request.size, &why);
     if (!fits)
       return fail(why);
     std::string matched;
     for (const auto& [column, value] : *fits)
-      if (std::abs(value - radius * 2.0) < 0.005)
+      // An inch drawing's three decimals: half a thousandth of an inch
+      // (parts::InchSizeForClearance's tolerance), 0.005 mm metric.
+      if (std::abs(value - radius * 2.0) <
+          (parts::InchNominal(request.size) ? 0.0005 * 25.4 + 1e-9 : 0.005))
         matched = column;
     if (matched.empty()) {
       std::ostringstream no;
@@ -611,10 +630,41 @@ FastenerFit FitFastenerToHole(AppState& state, const RimPick& rim,
     }
     fit.size = request.size;
     fit.clearance = matched;
+  } else if (screwProfile->inch) {
+    // An inch hole names a nominal size ("1/4"); the screw is the one its
+    // standard makes at that size, which for a UNC table is one.
+    const auto nominal = parts::InchSizeForClearance(radius * 2.0, &why);
+    if (!nominal)
+      return fail(why + " — so which " + screwProfile->designation +
+                  " it is for cannot be read from it. Say the size outright.");
+    std::string error;
+    const parts::TableFile* screws = parts::Load(screwProfile->stem, &error);
+    if (screws == nullptr)
+      return fail(error);
+    std::vector<std::string> sizes;
+    for (const std::string& key : screws->tables.front().order)
+      if (parts::InchNominal(key) == nominal->first)
+        sizes.push_back(key);
+    if (sizes.size() != 1)
+      return fail("this hole is a " + nominal->first + " in " +
+                  nominal->second + " clearance (ASME B18.2.8), and " +
+                  screwProfile->designation +
+                  (sizes.empty() ? " makes no " + nominal->first + " in screw"
+                                 : " makes more than one at that size") +
+                  " — pass `size`.");
+    fit.size = sizes.front();
+    fit.clearance = nominal->second;
   } else {
     const auto thread = parts::ThreadForClearance(radius * 2.0, &why);
-    if (!thread)
+    if (!thread) {
+      // An inch hole asked for a metric screw: say what it IS for, which
+      // is the fix, rather than only that it is no metric clearance.
+      if (const auto inch = parts::InchSizeForClearance(radius * 2.0, nullptr))
+        return fail(why + " It is a " + inch->first + " in " + inch->second +
+                    " clearance (ASME B18.2.8): an inch screw fits it "
+                    "(standard: \"asme_b18_3\", nut: \"asme_b18_2_2\").");
       return fail(why);
+    }
     fit.size = thread->first;
     fit.clearance = thread->second;
   }
@@ -765,8 +815,12 @@ FastenerFit FitFastenerToHole(AppState& state, const RimPick& rim,
   // (docs/parts/README.md#deriving-a-fastener-from-a-hole) — thread bound
   // included, or the two would disagree about a tapped boss the moment the
   // check re-derived it.
-  const double threadEnds = parts::ThreadEndAlong(placed, glm::dvec3(centre),
-                                                  glm::dvec3(-axis), fit.size);
+  // The thread a tapped hole records is the full designation, which for an
+  // inch screw names its series ("1/4-20 UNC"; the inch tables are UNC).
+  const std::string threadName =
+      screwProfile->inch ? fit.size + " UNC" : fit.size;
+  const double threadEnds = parts::ThreadEndAlong(
+      placed, glm::dvec3(centre), glm::dvec3(-axis), threadName);
   const auto range = parts::LengthRange(screwProfile->stem, fit.size, nullptr);
   const parts::JointExtent extent = parts::JointEnd(
       stack, onAxis, truncate, threadEnds, range ? range->second : 0.0);
@@ -938,7 +992,8 @@ FastenerFit FitFastenerToHole(AppState& state, const RimPick& rim,
           continue;
         for (const auto& feature : inst.part->GetFeatures()) {
           const auto* h = dynamic_cast<const HoleFeature*>(feature.get());
-          if (h == nullptr || h->fitThread != fit.size)
+          if (h == nullptr ||
+              (h->fitThread != fit.size && h->fitThread != threadName))
             continue;
           biteIn = h;
           if (h->fitKind == "tapped")
@@ -974,7 +1029,12 @@ FastenerFit FitFastenerToHole(AppState& state, const RimPick& rim,
 
   std::ostringstream head;
   head.precision(4);
-  head << fit.size << "x" << fit.length << " — grip " << fit.grip << ": ";
+  // An inch screw by its inch length, as its designation writes it.
+  if (screwProfile->inch)
+    head << fit.size << " x " << InchLength(fit.length / 25.4);
+  else
+    head << fit.size << "x" << fit.length;
+  head << " — grip " << fit.grip << ": ";
   if (underHead > 0.0)
     head << "washer " << underHead << ", ";
   head << summary.str();

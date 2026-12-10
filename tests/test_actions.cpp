@@ -91,10 +91,12 @@
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
 
+#include <BRepBndLib.hxx>
 #include <BRepBuilderAPI_NurbsConvert.hxx>
 #include <BRepBuilderAPI_Transform.hxx>
 #include <BRepPrimAPI_MakeCylinder.hxx>
 #include <BRepTools.hxx>
+#include <Bnd_Box.hxx>
 #include <gp_Ax1.hxx>
 #include <gp_Trsf.hxx>
 
@@ -1353,6 +1355,134 @@ TEST_CASE("A second pick says where the joint ends", "[actions][parts]") {
   CHECK_FALSE(fit.ok);
   INFO(fit.why);
   CHECK(fit.why.find("head's side") != std::string::npos);
+}
+
+TEST_CASE("An ISO 273 hole and an ISO 4014 length fit through the pipeline",
+          "[actions][parts][fastener]") {
+  // Two table errors the FS car's bolts found. A 13.5 mm hole is ISO 273's
+  // M12 medium (normal) clearance, which the vendored table read as no
+  // clearance at all (its M12 was 13 / 14 / 15). And an M20 ISO 4014 is made
+  // to 200 mm, which the fit could not reach while 4014 was sized from ISO
+  // 4017's lengths (its M20 stops at 160).
+  ui::AppState state;
+  state.document = std::make_unique<Document>();
+  state.commands = std::make_unique<CommandStack>();
+  ui::EnsureParts(state);
+  const DrilledPlate twelve =
+      MakePlate(state, "M12 plate", 20.0, 13.5, -1.0, 0.0);
+  const DrilledPlate thick =
+      MakePlate(state, "M20 plate", 50.0, 22.0, -1.0, 0.0);
+  ui::SetActivePart(state, ui::AddAssembly(state, "Rig"));
+  const auto place = [&](const char* part, float x, float z) {
+    Occurrence occ;
+    occ.partId = ui::PartIdByName(state, part);
+    occ.name = part;
+    occ.position = glm::vec3(x, 0.0f, z);
+    return state.assembly->AddOccurrence(occ);
+  };
+  const uint64_t m12 = place("M12 plate", 0.0f, 0.0f);
+  ui::FastenerRequest req;
+  req.dryRun = true;
+  req.nut = "iso4032";
+  ui::FastenerFit fit =
+      ui::FitFastenerToHole(state, ui::RimPick{m12, twelve.topRim}, req);
+  INFO(fit.why << " / " << fit.summary);
+  REQUIRE(fit.ok);
+  CHECK(fit.size == "M12");
+  CHECK(fit.clearance == "Normal");
+
+  // Three 50 mm plates and an ISO 4032 M20 nut (18): 168 mm, an M20x180.
+  const uint64_t top = place("M20 plate", 200.0f, 100.0f);
+  place("M20 plate", 200.0f, 50.0f);
+  place("M20 plate", 200.0f, 0.0f);
+  req.standard = "iso4014";
+  fit = ui::FitFastenerToHole(state, ui::RimPick{top, thick.topRim}, req);
+  INFO(fit.why << " / " << fit.summary);
+  REQUIRE(fit.ok);
+  CHECK(fit.size == "M20");
+  CHECK_THAT(fit.grip, WithinAbs(168.0, 1e-3));
+  CHECK(fit.length == 180.0);
+  // Placed, it is the part a purchase order names.
+  req.dryRun = false;
+  fit = ui::FitFastenerToHole(state, ui::RimPick{top, thick.topRim}, req);
+  REQUIRE(fit.ok);
+  CHECK(ui::PartIdByName(state, "ISO 4014 M20x180") != 0);
+}
+
+TEST_CASE("An inch clearance hole is fitted with an inch joint",
+          "[actions][parts][fastener]") {
+  // Keizer's rim shells are drilled 0.281 in (the 9/32 drill, ASME
+  // B18.2.8's 1/4 in normal clearance) through two 0.125 in flanges either
+  // side of a 0.5 in clamp ring. That is a 1/4 in bolt's hole, and the fit
+  // refused every inch screw, so the car bolted it with an M6.
+  ui::AppState state;
+  state.document = std::make_unique<Document>();
+  state.commands = std::make_unique<CommandStack>();
+  ui::EnsureParts(state);
+  const double hole = 0.281 * 25.4;
+  const DrilledPlate outer =
+      MakePlate(state, "Outer shell", 3.175, hole, -1.0, 0.0);
+  MakePlate(state, "Centre", 12.7, hole, -1.0, 0.0);
+  MakePlate(state, "Inner shell", 3.175, hole, -1.0, 0.0);
+  ui::SetActivePart(state, ui::AddAssembly(state, "Wheel"));
+  const auto place = [&](const char* part, double z) {
+    Occurrence occ;
+    occ.partId = ui::PartIdByName(state, part);
+    occ.name = part;
+    occ.position = glm::vec3(0.0f, 0.0f, static_cast<float>(z));
+    return state.assembly->AddOccurrence(occ);
+  };
+  const uint64_t shell = place("Outer shell", 12.7 + 3.175);
+  place("Centre", 3.175);
+  place("Inner shell", 0.0);
+
+  // A metric screw in it is refused saying what the hole IS for.
+  ui::FastenerRequest req;
+  req.dryRun = true;
+  req.nut = "iso4032";
+  ui::FastenerFit fit =
+      ui::FitFastenerToHole(state, ui::RimPick{shell, outer.topRim}, req);
+  CHECK_FALSE(fit.ok);
+  INFO(fit.why);
+  CHECK(fit.why.find("1/4 in Normal") != std::string::npos);
+  CHECK(fit.why.find("asme_b18_3") != std::string::npos);
+  // An inch screw with a metric nut is refused by name.
+  req.standard = "asme_b18_3";
+  fit = ui::FitFastenerToHole(state, ui::RimPick{shell, outer.topRim}, req);
+  CHECK_FALSE(fit.ok);
+  CHECK(fit.why.find("asme_b18_2_2") != std::string::npos);
+
+  // The inch joint: 19.05 mm of flanges and ring and a 7/32 in nut, 24.6
+  // mm, snapped up to a 1 in screw.
+  req.nut = "asme_b18_2_2";
+  fit = ui::FitFastenerToHole(state, ui::RimPick{shell, outer.topRim}, req);
+  INFO(fit.why << " / " << fit.summary);
+  REQUIRE(fit.ok);
+  CHECK(fit.size == "1/4-20");
+  CHECK(fit.clearance == "Normal");
+  CHECK_THAT(fit.grip, WithinAbs(19.05 + 0.21875 * 25.4, 1e-3));
+  CHECK_THAT(fit.length, WithinAbs(25.4, 1e-9));
+  CHECK(fit.summary.rfind("1/4-20 x 1 ", 0) == 0);
+
+  req.dryRun = false;
+  fit = ui::FitFastenerToHole(state, ui::RimPick{shell, outer.topRim}, req);
+  INFO(fit.why);
+  REQUIRE(fit.ok);
+  REQUIRE(fit.parts.size() == 2);
+  CHECK(fit.parts[0] == "ASME B18.3 1/4-20 x 1");
+  CHECK(fit.parts[1] == "ASME B18.2.2 1/4-20");
+  CHECK(ui::PartIdByName(state, "ASME B18.2.2 1/4-20") != 0);
+  // The nut is built and is the standard's: 7/16 in across flats.
+  const Document* nut =
+      ui::PartDocById(state, ui::PartIdByName(state, "ASME B18.2.2 1/4-20"));
+  REQUIRE(nut != nullptr);
+  REQUIRE_FALSE(nut->GetBodies().empty());
+  Bnd_Box box;
+  BRepBndLib::Add(nut->GetBodies().front().shape.GetShape(), box);
+  double x0, y0, z0, x1, y1, z1;
+  box.Get(x0, y0, z0, x1, y1, z1);
+  CHECK_THAT(z1 - z0, WithinAbs(0.21875 * 25.4, 0.01));
+  CHECK(std::min(x1 - x0, y1 - y0) >= 0.4375 * 25.4 - 0.01);
 }
 
 TEST_CASE("A far end on several placements is refused, not taken as the first",

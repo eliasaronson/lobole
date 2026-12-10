@@ -144,11 +144,34 @@ LengthRange(const std::string& stem, const std::string& size,
 // puts an M6 screw in a hole somebody drilled for something else.
 //
 // A diameter matching SEVERAL is refused the same way, and for the same
-// reason: 46 of the table's 111 diameters are a clearance for two threads at
+// reason: 35 of the table's 112 diameters are a clearance for two threads at
 // different fits, so answering with the first in table order is a coin toss
 // dressed as a measurement. The refusal names every candidate.
 [[nodiscard]] std::optional<std::pair<std::string, std::string>>
 ThreadForClearance(double diameter, std::string* error);
+
+// The inch side of ThreadForClearance (docs/parts/README.md#inch-joints):
+// which NOMINAL inch size a hole of this diameter (mm) is a clearance for,
+// and at what fit, from ASME B18.2.8's drills
+// (clearance_hole_sizes_inch.csv): {"1/4", "Normal"} for 7.14 mm. Matched
+// to half a thousandth of an inch, the precision an inch drawing writes
+// (Keizer's 0.281 is 9/32, 0.28125), where the metric table matches to
+// 0.005 mm. A diameter that is several sizes' clearance is refused naming
+// them, as the metric one is; nullopt with `error` when it is none.
+[[nodiscard]] std::optional<std::pair<std::string, std::string>>
+InchSizeForClearance(double diameter, std::string* error);
+
+// The nominal inch size a unified thread is ("1/4" from "1/4-20" or
+// "1/4-28 UNF", "#10" from "#10-24"), the key of the inch clearance table;
+// nullopt for anything that is not a unified size (a metric "M6").
+[[nodiscard]] std::optional<std::string> InchNominal(const std::string& size);
+
+// Every clearance hole a size is drilled to, mm, by fit ("Close",
+// "Normal", "Loose"): the metric table's row for a metric size, the inch
+// table's row for its nominal size for a unified one. A refusal naming
+// what is stocked when the size is in neither.
+[[nodiscard]] std::optional<std::map<std::string, double>>
+ClearanceFits(const std::string& size, std::string* error);
 
 // The widest hole this size is ever drilled to — the "Loose" column of the
 // clearance table — or nullopt when the size is not in it.

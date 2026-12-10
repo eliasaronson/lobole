@@ -21,7 +21,7 @@ face, cosmetic by default; a modelled one cuts the real helical groove.
 - **Fit** (`fit: {thread, kind, pitch?}`, kinds `close|normal|loose|tapped`):
   when present, `diameter` is **derived** in `Execute` from the vendored tables
   (`parts::HoleDiameter`, `src/core/parts/FastenerTable.{h,cpp}`) — a
-  clearance from `clearance_hole_sizes.csv`, a tap drill from
+  clearance from `clearance_hole_sizes.csv` (ISO 273), a tap drill from
   `tap_hole_sizes.csv` keyed by thread and pitch (`M6-1`), because the drill
   depends on the pitch. `pitch` 0 means coarse, read from the ISO 4762 table
   (`parts::CoarsePitch`) rather than tabulated twice. Deriving in `Execute`

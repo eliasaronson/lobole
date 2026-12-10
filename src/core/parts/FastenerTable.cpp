@@ -12,6 +12,7 @@
 #include <cctype>
 #include <cmath>
 #include <fstream>
+#include <iomanip>
 #include <mutex>
 #include <sstream>
 #include <vector>
@@ -346,9 +347,19 @@ std::optional<std::map<std::string, double>> Dimensions(const std::string& stem,
   return *row;
 }
 
+namespace {
+// The file a standard's length series and per-size range are in: its head
+// table's, unless the profile names one of its own (ISO 4014's lengths are
+// not ISO 4017's, though its head is).
+std::string LengthStem(const std::string& named) {
+  const Profile* profile = ProfileFor(named);
+  return profile && !profile->lengths.empty() ? profile->lengths : named;
+}
+} // namespace
+
 std::vector<double> NominalLengths(const std::string& stem,
                                    std::string* error) {
-  const TableFile* file = Load(stem, error);
+  const TableFile* file = Load(LengthStem(stem), error);
   if (file == nullptr)
     return {};
   const Table* lengths = file->ById("length");
@@ -376,7 +387,7 @@ std::vector<double> NominalLengths(const std::string& stem,
 std::optional<std::pair<double, double>> LengthRange(const std::string& stem,
                                                      const std::string& size,
                                                      std::string* error) {
-  const TableFile* file = Load(stem, error);
+  const TableFile* file = Load(LengthStem(stem), error);
   if (file == nullptr)
     return std::nullopt;
   const Table* range = file->ById("range");
@@ -483,12 +494,12 @@ ThreadForClearance(double diameter, std::string* error) {
   // tolerance is there to absorb a float round trip, not to let a 6.5 mm hole
   // pass as an M6 clearance.
   constexpr double kTol = 0.005;
-  // EVERY match, not the first. 46 of the 111 diameters in this table are a
-  // clearance for two different threads — 11.0 mm is an M9 Loose and an M10
+  // EVERY match, not the first. 35 of the 112 diameters in this table are a
+  // clearance for two different threads — 24 mm is an M20 Loose and an M22
   // Normal — and returning whichever came first in table order silently
   // answered every one of them with the SMALLER thread on the LOOSER fit.
-  // For 11 mm that was M9, which no standard stocks, so a perfectly ordinary
-  // M10 clearance hole came back as a baffling refusal about M9.
+  // (Before the table was ISO 273's, 11 mm was an M9 Loose as well as an
+  // M10 Normal, and an ordinary M10 hole came back as a refusal about M9.)
   std::vector<std::pair<std::string, std::string>> matches;
   for (const std::string& size : table.order)
     for (const auto& [fit, value] : table.rows.at(size))
@@ -528,9 +539,68 @@ ThreadForClearance(double diameter, std::string* error) {
   return std::nullopt;
 }
 
+std::optional<std::string> InchNominal(const std::string& size) {
+  if (KeyNumber(size))
+    return std::nullopt; // metric
+  for (const std::string& name : {size, size + " UNC"})
+    if (const auto thread = threads::Lookup(name);
+        thread && thread->series != threads::Series::Metric) {
+      // The designation's size, before its threads per inch: "1/4-20 UNC"
+      // is 1/4, "#10-32 UNF" is #10.
+      const std::string& d = thread->designation;
+      return d.substr(0, d.find('-'));
+    }
+  return std::nullopt;
+}
+
+std::optional<std::map<std::string, double>>
+ClearanceFits(const std::string& size, std::string* error) {
+  if (const std::optional<std::string> nominal = InchNominal(size))
+    return Dimensions("clearance_hole_sizes_inch", *nominal, error);
+  return Dimensions("clearance_hole_sizes", size, error);
+}
+
+std::optional<std::pair<std::string, std::string>>
+InchSizeForClearance(double diameter, std::string* error) {
+  const TableFile* file = Load("clearance_hole_sizes_inch", error);
+  if (file == nullptr)
+    return std::nullopt;
+  const Table& table = file->tables.front();
+  // Half a thousandth of an inch: what an inch drawing's three decimals
+  // carry. Keizer's 0.281 in is the 9/32 drill (0.28125), 0.006 mm off it,
+  // which the metric table's 0.005 mm would have refused.
+  constexpr double kTol = 0.0005 * 25.4 + 1e-9;
+  std::vector<std::pair<std::string, std::string>> matches;
+  for (const std::string& size : table.order)
+    for (const auto& [fit, value] : table.rows.at(size))
+      if (std::abs(value - diameter) <= kTol)
+        matches.emplace_back(size, fit);
+  if (matches.size() == 1)
+    return matches.front();
+  if (error) {
+    std::ostringstream why;
+    why.precision(4);
+    if (matches.empty()) {
+      why << "no inch clearance hole (ASME B18.2.8) is " << diameter << " mm ("
+          << std::setprecision(4) << diameter / 25.4 << " in) across";
+    } else {
+      why << diameter << " mm (" << diameter / 25.4
+          << " in) is an inch clearance hole for more than one size — ";
+      for (size_t i = 0; i < matches.size(); ++i)
+        why << (i == 0                    ? ""
+                : i + 1 == matches.size() ? " and "
+                                          : ", ")
+            << matches[i].first << " " << matches[i].second;
+      why << ". Pass `size` to say which.";
+    }
+    *error = why.str();
+  }
+  return std::nullopt;
+}
+
 std::optional<double> WidestClearance(const std::string& size,
                                       std::string* error) {
-  const auto fits = Dimensions("clearance_hole_sizes", size, error);
+  const auto fits = ClearanceFits(size, error);
   if (!fits)
     return std::nullopt;
   std::optional<double> widest;

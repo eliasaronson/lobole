@@ -225,18 +225,20 @@ is taken. The licence text is `LICENSES/GPL-2.0.txt`, with attribution in
 `LICENSES/NOTICE-data-tables.txt`. These are the dimension tables a generated fastener is built from and
 checked against (docs/parts/README.md).
 
-## bd_warehouse — clearance-hole table
+## bd_warehouse — tap-hole and inch clearance-hole tables
 
-`assets/parts/clearance_hole_sizes.csv`, `tap_hole_sizes.csv`
+`assets/parts/tap_hole_sizes.csv`, `clearance_hole_sizes_inch.csv`
 
 Vendored from https://github.com/gumyr/bd_warehouse
-(`src/bd_warehouse/data/`), **Apache-2.0**, metric rows
-only — upstream also carries imperial sizes whose columns are fractional drill
-designations ("17/64") rather than numbers. Data only; no code is taken. It is
-what lets a plain 6.6 mm hole be read back as "an M6 normal clearance"
-(docs/parts/README.md, phase 3). The licence text is `LICENSES/Apache-2.0.txt`;
-the attribution and modification notice Apache-2.0 §4 asks for is
-`LICENSES/NOTICE-data-tables.txt`, installed with every binary.
+(`src/bd_warehouse/data/`), **Apache-2.0**: the tap table's metric rows, and
+the clearance table's inch rows (#0 to 1-1/2 in, ASME B18.2.8's drills) with
+each drill designation ("17/64", "#7", "B") written as its diameter in
+inches. Data only; no code is taken. The metric clearance table
+(`clearance_hole_sizes.csv`) is no longer bd_warehouse's: it is typed from
+ISO 273, whose M12, M14 and M16 rows upstream had wrong. The licence text
+is `LICENSES/Apache-2.0.txt`; the attribution and modification notice
+Apache-2.0 §4 asks for is `LICENSES/NOTICE-data-tables.txt`, installed with
+every binary.
 
 
 ## Test data

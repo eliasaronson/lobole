@@ -719,7 +719,7 @@ every sheet followed.
   leaders crossing); the parts list on the title block (item, quantity,
   part, made/printed/bought, material grade, unit mass), the camera screw
   in it as `ASME B18.3 1/4-20 x 1/2`, BOUGHT
-  ([inch screws](../../docs/parts/README.md#inch-screws-asme-b183)).
+  ([inch screws](../../docs/parts/README.md#inch-joints)).
 - **`print`**: the PETG parts, how each goes on the bed and why, an iso of
   each, and the printed-fit allowances the model was built with, asked of
   `print_allowance` for each bearing's seat, relief and journal (hole +0.3,
@@ -844,7 +844,7 @@ failed before the fix. Measured on this head:
    ([dimensions and annotation](../../docs/drawings/README.md#dimensions-and-annotation)),
    [detail views](../../docs/drawings/README.md#detail-views),
    [balloon layout](../../docs/drawings/README.md#balloon-layout),
-   [inch screws](../../docs/parts/README.md#inch-screws-asme-b183) and
+   [inch screws](../../docs/parts/README.md#inch-joints) and
    [grades](../../docs/rendering/materials.md#grades).
 6. **Modelling.** A frame built from a cylindrical face had an arbitrary X,
    and the expression language had no table lookup. Now a round face's X is

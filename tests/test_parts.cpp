@@ -896,10 +896,10 @@ TEST_CASE("parts: a grip a hair over a nominal length snaps to it", "[parts]") {
 TEST_CASE("parts: an ambiguous clearance diameter is refused, not guessed",
           "[parts]") {
   // Found building the single-cylinder engine
-  // (generators/README.md#single-cylinder-and-air-cooled-engines). 46 of the
-  // clearance table's 111 diameters are a clearance for two different threads,
-  // and the backward lookup returned whichever came first in table order —
-  // always the SMALLER thread on the LOOSER fit.
+  // (generators/README.md#single-cylinder-and-air-cooled-engines). 35 of
+  // the clearance table's 112 diameters are a clearance for two different
+  // threads, and the backward lookup returned whichever came first in table
+  // order — always the SMALLER thread on the LOOSER fit.
   const SourceTables tables;
   std::string error;
 
@@ -909,20 +909,22 @@ TEST_CASE("parts: an ambiguous clearance diameter is refused, not guessed",
   CHECK(six->first == "M6");
   CHECK(six->second == "Normal");
 
-  // 11.0 is an M9 Loose AND an M10 Normal. It used to answer M9 — a size
-  // ISO 4762 does not stock — so an ordinary M10 clearance hole came back as
-  // a refusal about M9.
+  // 24.0 is an M20 Loose AND an M22 Normal.
   error.clear();
-  CHECK_FALSE(parts::ThreadForClearance(11.0, &error).has_value());
+  CHECK_FALSE(parts::ThreadForClearance(24.0, &error).has_value());
   INFO(error);
-  CHECK(error.find("M9") != std::string::npos);
-  CHECK(error.find("M10") != std::string::npos);
+  CHECK(error.find("M20") != std::string::npos);
+  CHECK(error.find("M22") != std::string::npos);
   // And it says the way through rather than just saying no.
   CHECK(error.find("size") != std::string::npos);
 
-  // 10.0 is the same shape: M8 Loose and M9 Normal.
+  // 11.0 was an M9 Loose as well as an M10 Normal while the table carried
+  // an M9 ISO 273 does not list; it is an M10 Normal and nothing else.
   error.clear();
-  CHECK_FALSE(parts::ThreadForClearance(10.0, &error).has_value());
+  const auto ten = parts::ThreadForClearance(11.0, &error);
+  INFO(error);
+  REQUIRE(ten);
+  CHECK(ten->first == "M10");
 
   // A diameter that is nobody's clearance is still refused, with the older
   // message — the two refusals are for different reasons and say so.
@@ -930,6 +932,110 @@ TEST_CASE("parts: an ambiguous clearance diameter is refused, not guessed",
   CHECK_FALSE(parts::ThreadForClearance(6.5, &error).has_value());
   INFO(error);
   CHECK(error.find("more than one") == std::string::npos);
+}
+
+TEST_CASE("parts: the clearance table is ISO 273's", "[parts][fastener]") {
+  // ISO 273:1979 clause 2 (identical in IS 1821:1987): fine, medium and
+  // coarse, which the table calls Close, Normal and Loose. The rows the
+  // vendored table had wrong first: an M12 was 13 / 14 / 15, so a 13.5 mm
+  // hole -- the standard's M12 medium -- was no clearance at all.
+  const SourceTables tables;
+  struct Row {
+    const char* size;
+    double close, normal, loose;
+  };
+  for (const Row& r : std::initializer_list<Row>{{"M12", 13, 13.5, 14.5},
+                                                 {"M14", 15, 15.5, 16.5},
+                                                 {"M16", 17, 17.5, 18.5},
+                                                 {"M4.5", 4.8, 5, 5.3},
+                                                 {"M6", 6.4, 6.6, 7},
+                                                 {"M8", 8.4, 9, 10},
+                                                 {"M150", 155, 158, 165}}) {
+    INFO(r.size);
+    std::string error;
+    const auto row = parts::Dimensions("clearance_hole_sizes", r.size, &error);
+    INFO(error);
+    REQUIRE(row);
+    CHECK(row->at("Close") == r.close);
+    CHECK(row->at("Normal") == r.normal);
+    CHECK(row->at("Loose") == r.loose);
+  }
+  std::string error;
+  const auto twelve = parts::ThreadForClearance(13.5, &error);
+  INFO(error);
+  REQUIRE(twelve);
+  CHECK(twelve->first == "M12");
+  CHECK(twelve->second == "Normal");
+  // Sizes ISO 273 does not list are not clearances of anything.
+  for (const char* none : {"M9", "M15", "M17", "M25", "M28", "M32"})
+    CHECK_FALSE(
+        parts::Dimensions("clearance_hole_sizes", none, nullptr).has_value());
+  // 51 sizes, M1 to M150, every one the standard lists.
+  CHECK(parts::ClearanceSizes(nullptr).size() == 51);
+}
+
+TEST_CASE("parts: an ISO 4014 bolt is made in ISO 4014's lengths",
+          "[parts][fastener]") {
+  // ISO 4014:2011 Tables 1 and 2: the preferred lengths per size. Its head
+  // is ISO 4017's table, and so were its lengths until it had its own: an
+  // M20 partly threaded bolt stopped at ISO 4017's 160, where 4014 makes it
+  // to 200, and an M12 started at 4017's 25, where 4014 starts at 50 (a
+  // shorter one is ISO 4017's job).
+  const SourceTables tables;
+  std::string error;
+  const auto m12 = parts::LengthRange("iso4014", "M12", &error);
+  REQUIRE(m12);
+  CHECK(m12->first == 50.0);
+  CHECK(m12->second == 120.0);
+  const auto m24 = parts::LengthRange("iso4014", "M24", &error);
+  REQUIRE(m24);
+  CHECK(m24->first == 90.0);
+  CHECK(m24->second == 240.0);
+  // A non-preferred size keeps its parentheses in the table and is found.
+  const auto m14 = parts::LengthRange("iso4014", "M14", &error);
+  REQUIRE(m14);
+  CHECK(m14->second == 140.0);
+  CHECK(parts::SnapLength("iso4014", "M20", 168.0, &error) == 180.0);
+  CHECK(parts::SnapLength("iso4014", "M24", 225.0, &error) == 240.0);
+  // ISO 4017's own range is untouched: its M20 still stops at 160.
+  CHECK_FALSE(parts::SnapLength("iso4017", "M20", 168.0, nullptr).has_value());
+  // The series is the standard's, to 500 mm.
+  const std::vector<double> series = parts::NominalLengths("iso4014", &error);
+  REQUIRE_FALSE(series.empty());
+  CHECK(series.front() == 12.0);
+  CHECK(series.back() == 500.0);
+}
+
+TEST_CASE("parts: an inch hole names its inch size", "[parts][fastener]") {
+  // ASME B18.2.8's drills (clearance_hole_sizes_inch.csv). Keizer's rim
+  // drawing writes its bolt holes 0.281 in -- the 9/32 drill, a 1/4 in
+  // normal clearance -- which no metric clearance is.
+  const SourceTables tables;
+  std::string error;
+  const auto quarter = parts::InchSizeForClearance(0.281 * 25.4, &error);
+  INFO(error);
+  REQUIRE(quarter);
+  CHECK(quarter->first == "1/4");
+  CHECK(quarter->second == "Normal");
+  CHECK_FALSE(parts::ThreadForClearance(0.281 * 25.4, nullptr).has_value());
+  // Three decimals of an inch, not more: 0.285 in is no drill here.
+  CHECK_FALSE(parts::InchSizeForClearance(0.285 * 25.4, nullptr).has_value());
+  // A unified size reads the inch table by its nominal size.
+  CHECK(parts::InchNominal("1/4-20") == std::optional<std::string>("1/4"));
+  CHECK(parts::InchNominal("#10-24") == std::optional<std::string>("#10"));
+  CHECK_FALSE(parts::InchNominal("M6").has_value());
+  const auto fits = parts::ClearanceFits("1/4-20", &error);
+  REQUIRE(fits);
+  CHECK_THAT(fits->at("Normal"), WithinAbs(9.0 / 32.0 * 25.4, 1e-9));
+  CHECK_THAT(*parts::WidestClearance("1/4-20", &error),
+             WithinAbs(19.0 / 64.0 * 25.4, 1e-9));
+  // The ASME B18.2.2 hex nut that goes on it: 7/16 across flats, 7/32
+  // thick, in millimetres.
+  const auto nut = parts::Dimensions("asme_b18_2_2", "1/4-20", &error);
+  INFO(error);
+  REQUIRE(nut);
+  CHECK_THAT(nut->at("s_nom"), WithinAbs(0.4375 * 25.4, 1e-9));
+  CHECK_THAT(nut->at("m"), WithinAbs(0.21875 * 25.4, 1e-9));
 }
 
 TEST_CASE("parts: a hole knows what it is for", "[parts]") {
