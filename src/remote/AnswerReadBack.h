@@ -1,0 +1,50 @@
+// SPDX-FileCopyrightText: Elias Högbom Aronsson and Loböle contributors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+#pragma once
+
+#include <nlohmann/json.hpp>
+
+namespace ui {
+struct AppState;
+}
+
+// The answers whose struct is filled from something built outside it -- a
+// JSON builder in ui/ or core/, or a table -- and which throw
+// std::logic_error when that source writes what the struct has no member
+// for. Drift from our own code is a programming error and fails loudly
+// rather than going missing from the wire
+// (docs/scripting/rpc.md#an-answer-is-a-struct), so every path that can
+// throw is driven by a test: tests/test_answer_readback.cpp runs each of
+// these over every branch of its source, iterating the source's own table
+// where there is one. Each is what its handler answers, as JSON.
+namespace remote::readback {
+
+// check_seat: ui::CheckSeat's report into SeatCheck, strictly -- a key the
+// struct lacks, or a required one missing, throws (RemoteAssembly.cpp).
+nlohmann::json SeatCheck(const nlohmann::json& checkSeat);
+// fit_bearing's other_ring (ui::BearingFit::otherRing) into
+// BearingOtherRing, the same way.
+nlohmann::json BearingOtherRing(const nlohmann::json& otherRing);
+
+// get_settings: settings::ToJson over the settings table, with the path and
+// the GPU list, into GetSettingsAnswer; a row with no member throws
+// (RemoteDispatch.cpp).
+nlohmann::json Settings(const ui::AppState& state);
+// get_state's feature `recognition` (interchange::RecognitionJson, counts
+// only) and its `revision` (remote::PartRevision), the same way.
+nlohmann::json StateRecognition(const nlohmann::json& recognition);
+nlohmann::json StateRevision(const nlohmann::json& revision);
+
+// get_tube_rules' `stocked` and get_sheet_metal_rules' `stock`: every
+// material of tube::Materials() / sheet::GaugeTable(), one member each; a
+// material with no member throws (RemoteTube.cpp, RemoteSheetMetal.cpp).
+nlohmann::json TubeStock();
+nlohmann::json SheetStock();
+
+// check_attachment's mates and holds counted by kind into one member per
+// kind (a kind with none throws) go through remote::AttachmentJson
+// (RemoteAssembly.h), which the same test runs over every mate type and
+// every hold kind.
+
+} // namespace remote::readback

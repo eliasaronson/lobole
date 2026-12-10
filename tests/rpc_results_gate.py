@@ -100,19 +100,20 @@ def without_lambdas(text):
 def answer_type(arg, branch, sources):
     """The struct `Answer(arg)` answers, when the source says it."""
     arg = arg.strip()
-    m = re.match(r"^([A-Z]\w*)\s*\{", arg)
+    m = re.match(r"^(?:remote::)?([A-Z]\w*)\s*\{", arg)
     if m:
         return m.group(1)
     m = re.match(r"^([A-Za-z_]\w*)$", arg)
     if m:
-        d = re.search(r"\b([A-Z]\w*)\s*&?\s+" + re.escape(arg) +
+        d = re.search(r"\b(?:remote::)?([A-Z]\w*)\s*&?\s+" + re.escape(arg) +
                       r"\s*(?:[;={(]|$)", branch)
         return d.group(1) if d else None
     m = re.match(r"^([A-Za-z_][\w:]*)\s*\(", arg)
     if m:
         fn = m.group(1).split("::")[-1]
         for src in sources:
-            d = re.search(r"^\s*(?:static\s+|inline\s+)?([A-Z]\w*)\s+" +
+            d = re.search(r"^\s*(?:static\s+|inline\s+)?(?:remote::)?"
+                          r"([A-Z]\w*)\s+" +
                           re.escape(fn) + r"\s*\(", src, re.M)
             if d:
                 return d.group(1)
@@ -217,6 +218,7 @@ LOBOLE_RESULT(PlantedAnswer, id, extra)
 }
 '''
 PLANT_SOURCE = '''
+remote::PlantedAnswer PlantedOf() { return {}; }
 std::optional<json> HandlePlanted(const std::string& m, const RpcParams& p) {
   if (m == "planted") {
     json out;
@@ -227,6 +229,12 @@ std::optional<json> HandlePlanted(const std::string& m, const RpcParams& p) {
     PlantedAnswer row;
     row.id = 1;
     return remote::Answer(row);
+  }
+  if (m == "planted_qualified") {
+    return remote::Answer(remote::PlantedAnswer{1, {}});
+  }
+  if (m == "planted_helper") {
+    return remote::Answer(PlantedOf());
   }
   return std::nullopt;
 }
@@ -243,10 +251,14 @@ def self_test():
             f.write(PLANT_HEADER)
         planted = Results([h])
     docs = {"planted": {"struct": "PlantedAnswer"},
-            "planted_good": {"struct": "PlantedAnswer"}}
+            "planted_good": {"struct": "PlantedAnswer"},
+            "planted_qualified": {"struct": "PlantedAnswer"},
+            "planted_helper": {"struct": "PlantedAnswer"}}
     got = check_branches(docs, [PLANT_SOURCE], planted)
     adhoc = [g for g in got if g.startswith("planted:")]
-    good = [g for g in got if g.startswith("planted_good:")]
+    # Honest, each: a struct named with its namespace, and a helper declared
+    # to return one.
+    good = [g for g in got if not g.startswith("planted:")]
     assert adhoc, "the planted ad-hoc handler was not caught"
     assert not good, good
     reverted = check_rows({"planted": {"struct": None}},

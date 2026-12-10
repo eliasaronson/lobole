@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 #include "core/features/ImportFeature.h"
+#include "remote/AnswerReadBack.h"
 #include "remote/ApiVersion.h"
 #include "remote/InspectionContracts.h"
 #include "remote/RemoteCatalog.h"
@@ -1587,6 +1588,19 @@ GetSettingsAnswer SettingsAnswerOf(const ui::AppState& state) {
 }
 
 } // namespace
+
+json readback::Settings(const ui::AppState& state) {
+  return Answer(SettingsAnswerOf(state));
+}
+json readback::StateRecognition(const json& recognition) {
+  return Answer(ReadBackExact<remote::StateRecognition>(
+      recognition, "get_state recognition"));
+}
+json readback::StateRevision(const json& revision) {
+  return Answer(
+      ReadBackExact<remote::StateRevision>(revision, "get_state revision"));
+}
+
 } // namespace remote
 
 json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,

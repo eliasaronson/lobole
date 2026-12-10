@@ -8,6 +8,7 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include "bearing_fixtures.h"
 #include "core/AssemblySolve.h"
 #include "core/Document.h"
 #include "core/Feature.h"
@@ -411,77 +412,8 @@ TEST_CASE("A bearing feature round-trips", "[parts][bearing]") {
              WithinAbs(doc.GetBodies()[0].shape.Volume(), 1e-9));
 }
 
-namespace {
-
-struct Rig {
-  ui::AppState state;
-  size_t shaftTab = 0;
-  uint64_t shaftOcc = 0;
-  ElementRef journal; // the Ø10 cylinder
-  ElementRef rim;     // where it meets the shoulder
-  uint64_t shaftFeature = 0;
-};
-
-// A stepped shaft: a Ø20 x 10 collar at z 0..10 and a Ø10 x 40 journal on
-// it (other radii when given), optionally with a fillet of `fillet` where
-// they meet. Placed once in an assembly "Rig", which is left active.
-void BuildRig(Rig& rig, double fillet = 0.0, double collarRadius = 10.0,
-              double journalRadius = 5.0) {
-  ui::AppState& state = rig.state;
-  state.document = std::make_unique<Document>();
-  state.commands = std::make_unique<CommandStack>();
-  ui::EnsureParts(state);
-  rig.shaftTab = ui::AddPart(state, "Shaft");
-  ui::SetActivePart(state, rig.shaftTab);
-  Document& doc = *state.document;
-  doc.AddFeature(std::make_unique<CylinderFeature>(
-      "Collar", glm::dvec3(0, 0, 0), glm::dvec3(0, 0, 1), collarRadius, 10.0));
-  doc.AddFeature(std::make_unique<CylinderFeature>(
-      "Journal", glm::dvec3(0, 0, 10), glm::dvec3(0, 0, 1), journalRadius,
-      40.0));
-  doc.AddFeature(std::make_unique<BooleanFeature>(
-      "Join", doc.GetFeature(0)->GetId(), doc.GetFeature(1)->GetId(),
-      BooleanOp::Union));
-  REQUIRE(doc.Regenerate());
-  const auto findRim = [&]() {
-    const Body& body = doc.GetBodies().front();
-    for (const auto& [index, mapped] : body.elementMap.edgeNames) {
-      const auto edge = Measure::DescribeEdgeAt(body, index);
-      if (edge && edge->kind == "circle" &&
-          std::abs(edge->radius - journalRadius) < 1e-6 &&
-          std::abs(edge->midpoint.z - 10.0) < 1e-6)
-        return ElementRef{body.createdBy, mapped};
-    }
-    return ElementRef{};
-  };
-  if (fillet > 0.0) {
-    const ElementRef edge = findRim();
-    REQUIRE(edge.IsSet());
-    doc.AddFeature(std::make_unique<FilletFeature>(
-        "Fillet", std::vector<ElementRef>{edge}, fillet));
-    REQUIRE(doc.Regenerate());
-  }
-  const Body& body = doc.GetBodies().front();
-  rig.shaftFeature = body.createdBy;
-  for (const auto& [index, mapped] : body.elementMap.names) {
-    const auto face = Measure::DescribeFaceAt(body, index);
-    if (face && face->kind == "cylinder" &&
-        std::abs(face->radius - journalRadius) < 1e-6)
-      rig.journal = ElementRef{body.createdBy, mapped};
-  }
-  REQUIRE(rig.journal.IsSet());
-  if (fillet == 0.0) {
-    rig.rim = findRim();
-    REQUIRE(rig.rim.IsSet());
-  }
-  ui::SetActivePart(state, ui::AddAssembly(state, "Rig"));
-  Occurrence occ;
-  occ.partId = state.parts[rig.shaftTab].id;
-  occ.name = "Shaft";
-  rig.shaftOcc = state.assembly->AddOccurrence(occ);
-}
-
-} // namespace
+using bearing_fixtures::BuildRig;
+using bearing_fixtures::Rig;
 
 TEST_CASE("A bearing is placed on a picked journal and mated there",
           "[actions][parts][bearing]") {

@@ -9,6 +9,7 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include "bearing_fixtures.h"
 #include "core/Document.h"
 #include "core/ElementOrigin.h"
 #include "core/Feature.h"
@@ -469,75 +470,10 @@ TEST_CASE("A retaining ring is placed and counted as a bought part",
   }
 }
 
+using bearing_fixtures::BuildGroovedRod;
+using bearing_fixtures::GroovedRod;
+
 namespace {
-
-// A Ø`d` x 40 rod on z 0..40 in its own part tab, a DIN 471 groove cut from
-// its bottom rim at `offset`, placed in an assembly "Rig" off the origin and
-// turned a quarter about X, so nothing reads in the part's own frame by
-// accident.
-struct GroovedRod {
-  ui::AppState state;
-  size_t tab = 0;
-  uint64_t partId = 0;
-  uint64_t occ = 0;
-  uint64_t body = 0;
-  uint64_t grooveId = 0;
-  ElementRef floor;
-  glm::dmat4 world{1.0};
-};
-
-void BuildGroovedRod(GroovedRod& r, double offset, bool printed = false,
-                     double d = 25.0) {
-  ui::AppState& state = r.state;
-  state.document = std::make_unique<Document>();
-  state.commands = std::make_unique<CommandStack>();
-  ui::EnsureParts(state);
-  r.tab = ui::AddPart(state, "Rod");
-  ui::SetActivePart(state, r.tab);
-  Document& doc = *state.document;
-  if (printed)
-    doc.SetPrintProcess(printfit::Process{"fdm", "petg"});
-  doc.AddFeature(std::make_unique<CylinderFeature>(
-      "Rod", glm::dvec3(0, 0, 0), glm::dvec3(0, 0, 1), d / 2.0, 40.0));
-  REQUIRE(doc.Regenerate());
-  const Body& body = doc.GetBodies().front();
-  r.body = body.createdBy;
-  ElementRef face, rim;
-  for (const auto& [index, mapped] : body.elementMap.names) {
-    const auto f = Measure::DescribeFaceAt(body, index);
-    if (f && f->kind == "cylinder")
-      face = ElementRef{r.body, mapped};
-  }
-  for (const auto& [index, mapped] : body.elementMap.edgeNames) {
-    const auto e = Measure::DescribeEdgeAt(body, index);
-    if (e && e->kind == "circle" && std::abs(e->midpoint.z) < 1e-6)
-      rim = ElementRef{r.body, mapped};
-  }
-  REQUIRE(face.IsSet());
-  REQUIRE(rim.IsSet());
-  doc.AddFeature(std::make_unique<RetainingRingGrooveFeature>("Groove", face,
-                                                              rim, offset));
-  REQUIRE(doc.Regenerate());
-  INFO(doc.GetFeature(1)->GetError());
-  REQUIRE(doc.GetFeature(1)->GetError().empty());
-  const Body& cut = doc.GetBodies().front();
-  r.grooveId = doc.GetFeature(1)->GetId();
-  for (const RingGrip& g : cut.ringGrips)
-    if (g.groove)
-      r.floor = g.face;
-  REQUIRE(r.floor.IsSet());
-  r.partId = state.parts[r.tab].id;
-  ui::SetActivePart(state, ui::AddAssembly(state, "Rig"));
-  Occurrence occ;
-  occ.partId = r.partId;
-  occ.name = "Rod";
-  occ.position = glm::dvec3(5.0, -3.0, 2.0);
-  occ.orientation =
-      glm::angleAxis(std::numbers::pi / 2.0, glm::dvec3(1.0, 0.0, 0.0));
-  r.occ = state.assembly->AddOccurrence(occ);
-  r.world = ui::OccurrenceMatrix(*state.assembly->FindById(r.occ));
-}
-
 // The contact between two placements, as interference reads it.
 Measure::SetContact ContactOf(ui::AppState& state, uint64_t a, uint64_t b,
                               const glm::dmat4& shiftB = glm::dmat4(1.0)) {

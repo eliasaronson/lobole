@@ -952,7 +952,7 @@ public:
       if (r.part)
         for (const auto& st : r.stops)
           if (st && *st != *r.part)
-            Credit(*r.part, *st, "route", r.name);
+            Credit(*r.part, *st, kHoldRoute, r.name);
   }
 
   Report rep;
@@ -1384,12 +1384,12 @@ private:
       return;
     case Task::Seat:
       if (error.empty() && r.within)
-        Credit(t.a, t.b, "seat", m_in.leaves[t.a].path);
+        Credit(t.a, t.b, kHoldSeat, m_in.leaves[t.a].path);
       return;
     case Task::Mate: {
       const MateIn& m = m_in.mates[t.a];
       if (error.empty() && r.within) {
-        Credit(*m.la, *m.lb, "mate", m.name);
+        Credit(*m.la, *m.lb, kHoldMate, m.name);
         return;
       }
       const double d = r.gap.value_or(std::numeric_limits<double>::infinity());
@@ -1431,7 +1431,7 @@ private:
         joined.push_back(static_cast<size_t>(s.occurrence));
     std::vector<std::string> held;
     for (size_t j : joined) {
-      Credit(i, j, "fastener", name);
+      Credit(i, j, kHoldFastener, name);
       if (!Hardware(m_in.leaves[j].role))
         held.push_back(m_in.leaves[j].path);
     }

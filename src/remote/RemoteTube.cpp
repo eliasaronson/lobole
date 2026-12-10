@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 #include "remote/RemoteTube.h"
+#include "remote/AnswerReadBack.h"
 #include "remote/results/TubeResults.h"
 
 #include "cad/CADKernel.h"
@@ -233,6 +234,8 @@ TubeRulesRow RulesOf(const tube::TubeRules& r) {
 }
 
 } // namespace
+
+nlohmann::json readback::TubeStock() { return Answer(StockedOf()); }
 
 bool HandleTubeRpc(ui::AppState& state, Document* doc, const std::string& m,
                    const RpcParams& p, json& out) {

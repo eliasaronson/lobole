@@ -1031,15 +1031,27 @@ every reader sees `returns` as the text it always was. Kept true by:
   row equals the scanner's, and the scanner refuses planted headers outside
   its subset;
 - `rpc_results_gate` -- every `return` in a struct-backed branch is
-  `remote::Answer` of the row's struct and the branch builds no JSON by
-  hand; a row may not go back to text, and the count of text and empty rows
+  `remote::Answer` of the row's struct (a variable of it, `T{...}` or
+  `remote::T{...}`, or a function declared to return it) and the branch
+  builds no JSON by hand; a row may not go back to text, and the count of text and empty rows
   only falls (`tests/rpc_results_baseline.json`, lowered by the commit
   that converts); every `FreeObject`/`AnyValue` field is listed there with
   why its data is open. It catches a planted handler, row and field every run;
 - `rpc_results_compile_gate` -- a misspelt field, or a required one left out
   of an aggregate initialisation, does not build;
 - `test_rpc_results.cpp` -- the macro's text and JSON, and that the route
-  rows are `RouteRow` by construction.
+  rows are `RouteRow` by construction;
+- `test_answer_readback.cpp` -- the answers filled from something built
+  outside their struct (`src/remote/AnswerReadBack.h`): `check_seat` and
+  `fit_bearing`'s other ring read back from `ui::CheckSeat`'s JSON,
+  `get_settings` from the settings table, `get_state`'s recognition and
+  revision, the tube and sheet-metal stocks, `check_attachment`'s counts by
+  kind. Each throws `std::logic_error` when its source writes what the
+  struct lacks -- drift from our own code, which fails loudly rather than
+  going missing -- so each is driven over every branch of its source,
+  iterating the source's own table (every settings row at every value,
+  every material, every mate type and hold kind), and the test fails a
+  struct field no scenario reaches.
 
 A struct-backed row's handler is held to the row by construction, so
 `rpc_returns_gate`'s check that a row's keys appear in the handler skips it.

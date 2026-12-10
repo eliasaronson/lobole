@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 #include "remote/RemoteSheetMetal.h"
+#include "remote/AnswerReadBack.h"
 #include "remote/results/SheetMetalResults.h"
 
 #include "core/Angles.h"
@@ -192,6 +193,8 @@ SheetCheckAnswer CheckOf(const sheet::CheckResult& r) {
 }
 
 } // namespace
+
+nlohmann::json readback::SheetStock() { return Answer(StockOf()); }
 
 bool HandleSheetMetalRpc(ui::AppState& state, Document* doc,
                          const std::string& m, const RpcParams& p, json& out) {

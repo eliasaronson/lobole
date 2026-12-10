@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 #include "remote/RemoteAssembly.h"
+#include "remote/AnswerReadBack.h"
 
 #include "cad/CADMaterials.h"
 #include "core/Angles.h"
@@ -2722,6 +2723,24 @@ void ReadAnswer(const json& j, T& v, const std::string& where) {
 }
 } // namespace
 
+namespace {
+remote::SeatCheck SeatCheckOf(const json& checkSeat) {
+  remote::SeatCheck out;
+  ReadAnswer(checkSeat, out, "check_seat");
+  return out;
+}
+} // namespace
+
+json readback::SeatCheck(const json& checkSeat) {
+  return Answer(SeatCheckOf(checkSeat));
+}
+
+json readback::BearingOtherRing(const json& otherRing) {
+  remote::BearingOtherRing out;
+  ReadAnswer(otherRing, out, "fit_bearing other_ring");
+  return Answer(out);
+}
+
 std::unique_ptr<Parking> ParkAssemblyRequest(ui::AppState& state,
                                              const std::string& m,
                                              const RpcParams& p) {
@@ -3311,11 +3330,9 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
         throw std::runtime_error(
             "catalog handle is stale: content hash differs");
     }
-    SeatCheck out;
-    ReadAnswer(ui::CheckSeat(state, p.at("occurrence").get<uint64_t>(), entry,
-                             p.value("designation", std::string{})),
-               out, "check_seat");
-    return remote::Answer(out);
+    return remote::Answer(SeatCheckOf(
+        ui::CheckSeat(state, p.at("occurrence").get<uint64_t>(), entry,
+                      p.value("designation", std::string{}))));
   }
   if (m == "add_occurrence") {
     // Places a part OR another assembly (A5) in the active assembly. `part`

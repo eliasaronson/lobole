@@ -20,6 +20,7 @@
 #include "core/AssemblySolve.h"
 #include "core/Occurrence.h"
 
+#include <array>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -57,10 +58,20 @@ struct LeafRef {
 // What a leaf is, to the graph.
 enum class Role { Part, Screw, Nut, Washer, Seat };
 
+// The holds an edge credits besides a joint (whose kinds are
+// DocumentIO::JointKindNames()): check_attachment counts each by name, one
+// member per kind (remote::AttachmentCredited), so the list is here once.
+inline constexpr const char* kHoldFastener = "fastener";
+inline constexpr const char* kHoldSeat = "seat";
+inline constexpr const char* kHoldMate = "mate";
+inline constexpr const char* kHoldRoute = "route";
+inline constexpr std::array<const char*, 4> kOtherHolds{
+    kHoldFastener, kHoldSeat, kHoldMate, kHoldRoute};
+
 // One credited edge.
 struct Edge {
   size_t a = 0, b = 0;
-  std::string kind; // a joint kind, "fastener", "seat" or "mate"
+  std::string kind; // a joint kind, or one of kOtherHolds
   std::string via;  // what holds them, by name
 };
 
