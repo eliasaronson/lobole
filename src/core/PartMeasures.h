@@ -85,7 +85,12 @@ struct RadiusReading {
   double value = 0.0;
   nlohmann::json detail = nlohmann::json::object();
 };
-RadiusReading MinRadius(const Document& doc, const nlohmann::json& measure);
+// `covers`: the fasteners an assembly seats on the part, per placement
+// (ui::FastenerCoversOn); the edges they cover are left out and counted in
+// detail.covered_edges.
+RadiusReading MinRadius(
+    const Document& doc, const nlohmann::json& measure,
+    const std::vector<std::vector<Measure::RadiusCover>>* covers = nullptr);
 
 // The filter of a min_radius measure: `facing` [x, y, z] or `away_from`
 // {origin_mm, direction?} (a point, or the axis through it), exactly one,

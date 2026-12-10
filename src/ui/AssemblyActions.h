@@ -4,6 +4,7 @@
 #pragma once
 
 #include "core/AssemblySolve.h"
+#include "core/MeasureRadius.h"
 
 #include "cad/MeshExport.h"
 #include "core/io/ImportAssembly.h"
@@ -655,6 +656,17 @@ assembly::AssemblyResolver AssemblyResolverFor(AppState& state);
 // ray tracing, section caps). Empty when the tree cannot be walked, with the
 // reason logged.
 std::vector<assembly::FlatInstance> FlattenActiveAssembly(AppState& state);
+
+// The bearing faces of every fastener an assembly places on a part, in the
+// part's own frame, per placement of the part (Measure::RadiusQuery::
+// covers; docs/inspect/README.md#covered-by-fasteners): what min_radius's
+// `covered_in` leaves out. A part document cannot know what covers its hole
+// rims; the assembly that seats the screws on them does. Throws naming the
+// problem when the assembly cannot be walked or does not place the part
+// (unmirrored).
+std::vector<std::vector<Measure::RadiusCover>>
+FastenerCoversOn(AppState& state, const AssemblyDocument& assembly,
+                 uint64_t partId, size_t* fasteners);
 
 // The visible matter one TOP-LEVEL occurrence places, already in world space:
 // every leaf part under it, each body transformed by its composed world.

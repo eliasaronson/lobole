@@ -47,8 +47,10 @@
 #include "core/tube/Rules.h"
 #include "remote/RemoteHelpers.h"
 #include "remote/RemoteInspectionInternal.h"
+#include "remote/RemoteProject.h" // ResolveSlotIndex
 #include "remote/RemoteScanCompare.h"
 #include "render/ClipPlanes.h"
+#include "ui/AppActionsInternal.h" // SlotAssembly
 #include "ui/AppState.h"
 
 #include "ui/AssemblyActions.h"
@@ -968,9 +970,15 @@ static constexpr MethodDoc MeasureMethods[] = {
      "sharp, at_mm, normal, body, face_index? | edge_index?, element? "
      "{feature_id, element}, faces, edges}; nothing convex facing that way "
      "answers {none: true, why} and no radius. Reference bodies are left "
-     "out. The requirement kind `min_radius` bounds radius_mm.",
+     "out. The requirement kind `min_radius` bounds radius_mm. "
+     "`covered_in` (an assembly, by name or id) leaves out what the "
+     "fasteners it seats on the part cover -- a hole's sharp rim under a "
+     "screw head, a nut or a washer, in every placement of the part -- and "
+     "adds {fasteners (the assembly's), covered_edges}; a part alone "
+     "cannot know what covers its rims "
+     "(docs/inspect/README.md#covered-by-fasteners).",
      "part?:string|int, bodies?:any[], facing?:number[3], "
-     "away_from?:object, within_deg?:number>0",
+     "away_from?:object, within_deg?:number>0, covered_in?:string|int",
      remote::NoFlags, Returns<MinRadiusRow>()},
     {"query_geometry",
      "Declarative element query with a built-in assertion: filter faces/"
@@ -1640,6 +1648,8 @@ MinRadiusRow MinRadiusOf(const partmeasure::RadiusReading& r) {
   MinRadiusRow out;
   out.faces = d.at("faces").get<size_t>();
   out.edges = d.at("edges").get<size_t>();
+  if (d.contains("covered_edges"))
+    out.covered_edges = d.at("covered_edges").get<size_t>();
   if (d.contains("none")) {
     out.none = d.at("none").get<bool>();
     out.why = d.at("why").get<std::string>();
@@ -2093,11 +2103,34 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
     return remote::Answer(out);
   }
   if (m == "min_radius") {
-    // rpc-params: part, bodies, facing, away_from, within_deg
+    // rpc-params: part, bodies, facing, away_from, within_deg, covered_in
     // rpc-returns-from: src/remote/RemoteMeasure.cpp
     const Document& part = SubjectPart(state, doc, p);
-    return remote::Answer(
-        MinRadiusOf(partmeasure::MinRadius(part, MinRadiusQuery(p))));
+    if (!p.contains("covered_in"))
+      return remote::Answer(
+          MinRadiusOf(partmeasure::MinRadius(part, MinRadiusQuery(p))));
+    // The assembly that seats fasteners on the part: their heads, nuts
+    // and washers cover the rims under them
+    // (docs/inspect/README.md#covered-by-fasteners). Every parameter is
+    // read before anything is measured.
+    const size_t asmSlot = ResolveSlotIndex(state, p.at("covered_in"));
+    const AssemblyDocument* assembly = ui::SlotAssembly(state, asmSlot);
+    if (assembly == nullptr)
+      throw std::runtime_error("covered_in names " + p.at("covered_in").dump() +
+                               ", which is not an assembly: it is the "
+                               "assembly whose fasteners sit on the part");
+    const size_t partSlot = p.contains("part")
+                                ? ResolveSlotIndex(state, p.at("part"))
+                                : static_cast<size_t>(state.activePart);
+    if (partSlot >= state.parts.size())
+      throw std::runtime_error("min_radius: no part to measure");
+    size_t fasteners = 0;
+    const auto covers = ui::FastenerCoversOn(
+        state, *assembly, state.parts[partSlot].id, &fasteners);
+    MinRadiusRow out =
+        MinRadiusOf(partmeasure::MinRadius(part, MinRadiusQuery(p), &covers));
+    out.fasteners = fasteners;
+    return remote::Answer(out);
   }
   if (m == "query_geometry") {
     // Declarative geometry predicates with an assertion built in (survey

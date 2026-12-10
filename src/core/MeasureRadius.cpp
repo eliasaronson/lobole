@@ -99,6 +99,32 @@ bool Faces(const glm::dvec3& normal, const glm::dvec3& at,
   return angles::ToDegrees(std::acos(c)) <= q.withinDeg + 1e-9;
 }
 
+// Under a fastener in every placement of the part (RadiusQuery::covers).
+// A tenth of a millimetre off the bearing plane and past the radius: a
+// rim's samples sit on the face the head bears on, to the kernel's
+// tolerance, and a head is never drawn a hair off its seat.
+bool Covered(const glm::dvec3& at, const RadiusQuery& q) {
+  if (q.covers.empty())
+    return false;
+  constexpr double kTol = 0.1;
+  for (const std::vector<RadiusCover>& placement : q.covers) {
+    bool under = false;
+    for (const RadiusCover& c : placement) {
+      const glm::dvec3 d = at - c.centre;
+      const double up = glm::dot(d, c.outward);
+      if (up < c.from - kTol || up > c.to + kTol)
+        continue;
+      if (glm::length(d - up * c.outward) <= c.radius + kTol) {
+        under = true;
+        break;
+      }
+    }
+    if (!under)
+      return false;
+  }
+  return true;
+}
+
 struct Best {
   RadiusReport r;
   void Offer(double radius, bool sharp, const glm::dvec3& at,
@@ -143,7 +169,8 @@ void FacesOf(const Body& body, const TopoDS_Shape& shape, const RadiusQuery& q,
     };
     const auto offer = [&](double u, double v) {
       const auto b = BendAt(surf, face, u, v);
-      if (!b || b->convex <= 1e-9 || !Faces(b->normal, b->point, q))
+      if (!b || b->convex <= 1e-9 || !Faces(b->normal, b->point, q) ||
+          Covered(b->point, q))
         return;
       best.Offer(1.0 / b->convex, false, b->point, b->normal, body, index, -1);
     };
@@ -242,6 +269,7 @@ void EdgesOf(const Body& body, const TopoDS_Shape& shape, const RadiusQuery& q,
       continue; // a seam
     BRepAdaptor_Curve curve(edge);
     const double t0 = curve.FirstParameter(), t1 = curve.LastParameter();
+    bool covered = false;
     for (int k = 0; k < kEdgeSamples; k++) {
       const double t = t0 + (k + 0.5) / kEdgeSamples * (t1 - t0);
       const auto n1 = NormalOnEdge(edge, f1, t), n2 = NormalOnEdge(edge, f2, t);
@@ -253,9 +281,15 @@ void EdgesOf(const Body& body, const TopoDS_Shape& shape, const RadiusQuery& q,
       const glm::dvec3 n = glm::normalize(sum);
       if (!Faces(n, P(curve.Value(t)), q))
         continue;
+      if (Covered(P(curve.Value(t)), q)) {
+        covered = true;
+        continue;
+      }
       best.Offer(0.0, true, P(curve.Value(t)), n, body, -1, i - 1);
       break;
     }
+    if (covered)
+      best.r.coveredEdges++;
   }
 }
 

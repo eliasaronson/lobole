@@ -420,6 +420,56 @@ uint64_t JoinAcrossInterface(AppState& state, const assembly::FlatInstance& a,
 }
 } // namespace
 
+std::vector<std::vector<Measure::RadiusCover>>
+FastenerCoversOn(AppState& state, const AssemblyDocument& assembly,
+                 uint64_t partId, size_t* fasteners) {
+  auto flat = assembly::Flatten(assembly, PartResolverFor(state),
+                                AssemblyResolverFor(state));
+  if (!flat)
+    throw std::runtime_error("the assembly cannot be walked: " + flat.error());
+  // Every fastener's bearing face, in the world of the assembly: its
+  // bearing face is its own z = 0 with its body at -z, so out of the
+  // material is its -z.
+  std::vector<Measure::RadiusCover> world;
+  for (const assembly::FlatInstance& inst : *flat) {
+    const FastenerFeature* f = SoleFastenerOf(inst.part);
+    if (f == nullptr || !inst.visible)
+      continue;
+    const std::optional<FastenerBearing> b = BearingOf(*f);
+    if (!b)
+      continue;
+    Measure::RadiusCover c;
+    c.centre = glm::dvec3(inst.world * glm::dvec4(0.0, 0.0, 0.0, 1.0));
+    c.outward = glm::normalize(
+        glm::dvec3(inst.world * glm::dvec4(0.0, 0.0, -1.0, 0.0)));
+    c.radius = b->radius;
+    c.to = b->sunk;
+    world.push_back(c);
+  }
+  // Into the frame of each placement of the part. A mirrored placement is
+  // the part's other hand, a different shape, and says nothing about this
+  // one's rims.
+  std::vector<std::vector<Measure::RadiusCover>> out;
+  for (const assembly::FlatInstance& inst : *flat) {
+    if (inst.partId != partId || inst.mirrored)
+      continue;
+    const glm::dmat4 toPart = glm::inverse(inst.world);
+    std::vector<Measure::RadiusCover>& local = out.emplace_back();
+    for (Measure::RadiusCover c : world) {
+      c.centre = glm::dvec3(toPart * glm::dvec4(c.centre, 1.0));
+      c.outward = glm::dvec3(toPart * glm::dvec4(c.outward, 0.0));
+      local.push_back(c);
+    }
+  }
+  if (out.empty())
+    throw std::runtime_error(
+        "the assembly does not place this part (unmirrored), so nothing in "
+        "it covers the part's edges");
+  if (fasteners != nullptr)
+    *fasteners = world.size();
+  return out;
+}
+
 FastenerFit FitFastenerToHole(AppState& state, const RimPick& rim,
                               const FastenerRequest& request) {
   FastenerFit fit;

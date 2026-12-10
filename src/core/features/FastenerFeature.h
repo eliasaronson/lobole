@@ -5,6 +5,7 @@
 
 #include "core/Feature.h"
 
+#include <optional>
 #include <string>
 
 // A standard fastener, built from a vendored dimension table rather than from
@@ -85,6 +86,20 @@ class Document;
 // Inches as a fastener's length is written: a fraction to sixteenths where
 // it is one ("3/4", "1-1/4", "2"), else three decimals.
 [[nodiscard]] std::string InchLength(double inches);
+
+// What a fastener presses on the part it holds, in its own frame (bearing
+// face on z = 0, its body at -z): the radius of that face -- a socket or
+// button head's diameter, a hex head's or a nut's across flats (the circle
+// inside the hexagon), a washer's outside -- and how far up its axis the
+// part's surface reaches under it: 0, or a countersunk head's height, its
+// rim being at the top of the cone. nullopt when its standard or size is not
+// one the tables carry (docs/inspect/README.md#covered-by-fasteners).
+struct FastenerBearing {
+  double radius = 0.0;
+  double sunk = 0.0;
+};
+[[nodiscard]] std::optional<FastenerBearing>
+BearingOf(const FastenerFeature& fastener);
 
 // The one Fastener feature a generated standard part is made of, or null.
 //

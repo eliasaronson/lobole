@@ -239,8 +239,12 @@ Measure::RadiusQuery RadiusQueryFrom(const nlohmann::json& m) {
   return q;
 }
 
-RadiusReading MinRadius(const Document& doc, const nlohmann::json& m) {
-  const Measure::RadiusQuery q = RadiusQueryFrom(m);
+RadiusReading
+MinRadius(const Document& doc, const nlohmann::json& m,
+          const std::vector<std::vector<Measure::RadiusCover>>* covers) {
+  Measure::RadiusQuery q = RadiusQueryFrom(m);
+  if (covers != nullptr)
+    q.covers = *covers;
   std::vector<Body> chosen;
   const std::vector<Body>* bodies = &doc.GetBodies();
   if (m.contains("bodies")) {
@@ -256,6 +260,8 @@ RadiusReading MinRadius(const Document& doc, const nlohmann::json& m) {
   RadiusReading out;
   out.detail["faces"] = r->faces;
   out.detail["edges"] = r->edges;
+  if (covers != nullptr)
+    out.detail["covered_edges"] = r->coveredEdges;
   if (!r->found) {
     // Nothing convex faces that way: no edge there is too sharp.
     out.value = std::numeric_limits<double>::max();

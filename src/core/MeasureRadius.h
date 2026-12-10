@@ -34,11 +34,29 @@ namespace Measure {
 // from place to place: from that point to the sample, or, with `awayAxis`,
 // from the line through it along that axis, square to the line -- the
 // outside of a panel that wraps round a cockpit, or of a ring.
+// A fastener's bearing face where it sits on the part, in the part's frame
+// (docs/inspect/README.md#covered-by-fasteners): a head, a nut or a washer
+// pressed on the surface hides the sharp rim of the hole under it, which no
+// hand or panel can catch. `outward` points out of the material toward the
+// fastener; a sample is under it when it is within `radius` of the axis and
+// between `outward` distances `from` and `to` (both 0 for a head that bears
+// on the surface; 0 to the head's height for a countersunk one, whose rim
+// is up at the top of its cone).
+struct RadiusCover {
+  glm::dvec3 centre{0.0}, outward{0.0, 0.0, 1.0};
+  double radius = 0.0;
+  double from = 0.0, to = 0.0;
+};
+
 struct RadiusQuery {
   std::optional<glm::dvec3> facing; // unit
   std::optional<glm::dvec3> awayFrom;
   std::optional<glm::dvec3> awayAxis; // unit; only with awayFrom
   double withinDeg = 90.0;
+  // The fasteners on the part, per placement of it: a sample is left out
+  // when EVERY placement has one covering it (a rim screwed in one place
+  // and bare in another is still a bare rim). Empty: nothing is covered.
+  std::vector<std::vector<RadiusCover>> covers;
 };
 
 struct RadiusReport {
@@ -51,6 +69,9 @@ struct RadiusReport {
   int edgeIndex = -1;          // the edge (TopExp::MapShapes order)
   ElementRef element;          // its stable name, when the body names it
   size_t faces = 0, edges = 0; // examined
+  // Sharp convex edges left out, wholly or in part, because a fastener
+  // covers them (RadiusQuery::covers).
+  size_t coveredEdges = 0;
 };
 
 // Over every body that is not a reference. An error when there is no

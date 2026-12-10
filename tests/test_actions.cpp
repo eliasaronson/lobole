@@ -60,6 +60,7 @@
 #include "core/Feature.h"
 #include "core/Measure.h"
 #include "core/Occurrence.h"
+#include "core/PartMeasures.h"
 #include "core/drawing/DrawingDocument.h"
 #include "core/features/BooleanFeature.h"
 #include "core/features/ExtrudeFeature.h"
@@ -1483,6 +1484,98 @@ TEST_CASE("An inch clearance hole is fitted with an inch joint",
   box.Get(x0, y0, z0, x1, y1, z1);
   CHECK_THAT(z1 - z0, WithinAbs(0.21875 * 25.4, 0.01));
   CHECK(std::min(x1 - x0, y1 - y0) >= 0.4375 * 25.4 - 0.01);
+}
+
+TEST_CASE("A hole's rim under a fastener is not an exposed edge",
+          "[actions][parts][fastener]") {
+  // min_radius reads 0 at a drilled hole's sharp rim, and a screw head
+  // pressed on it hides that rim from any hand. A part cannot know what
+  // covers it; the assembly that seats the screw does (`covered_in`).
+  ui::AppState state;
+  state.document = std::make_unique<Document>();
+  state.commands = std::make_unique<CommandStack>();
+  ui::EnsureParts(state);
+  const size_t tab = ui::AddPart(state, "Disc");
+  ui::SetActivePart(state, tab);
+  Document& doc = *state.document;
+  // A disc with both outer edges rounded 2 mm: its only sharp edges are
+  // the hole's rims.
+  doc.AddFeature(std::make_unique<CylinderFeature>(
+      "Disc", glm::vec3(0.0f), glm::vec3(0, 0, 1), 25.0, 10.0));
+  REQUIRE(doc.Regenerate());
+  std::vector<ElementRef> outerEdges;
+  {
+    const Body& body = doc.GetBodies().front();
+    for (const auto& [index, mapped] : body.elementMap.edgeNames) {
+      const auto edge = Measure::DescribeEdgeAt(body, index);
+      if (edge && edge->hasRadius && std::abs(edge->radius - 25.0) < 1e-6)
+        outerEdges.push_back(ElementRef{body.createdBy, mapped});
+    }
+  }
+  REQUIRE(outerEdges.size() == 2);
+  doc.AddFeature(
+      std::make_unique<FilletFeature>("Round", std::move(outerEdges), 2.0));
+  // A fillet rounds the body in place: it is still the disc's.
+  const uint64_t rounded = doc.GetFeature(0)->GetId();
+  doc.AddFeature(std::make_unique<CylinderFeature>(
+      "Bore", glm::vec3(0.0f, 0.0f, -1.0f), glm::vec3(0, 0, 1), 3.3, 12.0));
+  doc.AddFeature(std::make_unique<BooleanFeature>(
+      "Drill", rounded, doc.GetFeatures().back()->GetId(),
+      BooleanOp::Subtract));
+  REQUIRE(doc.Regenerate());
+  const Body& body = doc.GetBodies().front();
+  ElementRef rim;
+  double best = -1e9;
+  for (const auto& [index, mapped] : body.elementMap.edgeNames) {
+    const auto edge = Measure::DescribeEdgeAt(body, index);
+    if (edge && edge->kind == "circle" && edge->hasRadius &&
+        std::abs(edge->radius - 3.3) < 1e-6 && edge->midpoint.z > best) {
+      best = edge->midpoint.z;
+      rim = ElementRef{body.createdBy, mapped};
+    }
+  }
+  REQUIRE(rim.IsSet());
+  const uint64_t discId = state.parts[tab].id;
+  const nlohmann::json all = nlohmann::json::object();
+  const partmeasure::RadiusReading bare = partmeasure::MinRadius(doc, all);
+  CHECK(bare.value == 0.0); // the rims
+
+  const size_t asmTab = ui::AddAssembly(state, "Joint");
+  ui::SetActivePart(state, asmTab);
+  Occurrence occ;
+  occ.partId = discId;
+  occ.name = "Disc";
+  const uint64_t disc = state.assembly->AddOccurrence(occ);
+
+  // No fastener yet: nothing is covered.
+  const Document& part = *ui::PartDocById(state, discId);
+  size_t fasteners = 99;
+  auto covers =
+      ui::FastenerCoversOn(state, *state.assembly, discId, &fasteners);
+  CHECK(fasteners == 0);
+  CHECK(partmeasure::MinRadius(part, all, &covers).value == 0.0);
+
+  // A screw (head on the top rim) and a nut (on the bottom one).
+  ui::FastenerRequest req;
+  req.nut = "iso4032";
+  const ui::FastenerFit fit =
+      ui::FitFastenerToHole(state, ui::RimPick{disc, rim}, req);
+  INFO(fit.why);
+  REQUIRE(fit.ok);
+  covers = ui::FastenerCoversOn(state, *state.assembly, discId, &fasteners);
+  CHECK(fasteners == 2);
+  const partmeasure::RadiusReading covered =
+      partmeasure::MinRadius(part, all, &covers);
+  INFO(covered.detail.dump());
+  // What is left is the rounding, 2 mm, and both rims were counted out.
+  CHECK_THAT(covered.value, WithinAbs(2.0, 1e-3));
+  CHECK(covered.detail.at("covered_edges").get<size_t>() >= 2);
+
+  // An assembly that does not place the part is refused, not read as "no
+  // fastener".
+  ui::SetActivePart(state, ui::AddAssembly(state, "Elsewhere"));
+  REQUIRE(state.assembly != nullptr);
+  CHECK_THROWS(ui::FastenerCoversOn(state, *state.assembly, discId, nullptr));
 }
 
 TEST_CASE("A far end on several placements is refused, not taken as the first",

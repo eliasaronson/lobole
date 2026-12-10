@@ -1382,6 +1382,31 @@ or the axis faces nowhere and is not counted. A spline face's least radius is sa
 true one between the samples. The requirement kind `min_radius`
 ([requirements](../requirements/README.md#edge-radius)) bounds it.
 
+#### Covered by fasteners
+
+A drilled hole's rim is a sharp convex edge and reads 0, but a screw head,
+a nut or a washer pressed on it hides it: no hand or panel catches a rim
+under a bolt head. A part document cannot know that -- nothing in it says
+where its screws go -- so the question is the assembly's, which seats them.
+`min_radius {..., covered_in: <assembly>}` leaves out a face or edge sample
+that lies under a fastener's bearing face in EVERY unmirrored placement of
+the part in that assembly (a rim screwed in one placement and bare in
+another is a bare rim), and answers `fasteners` (how many the assembly
+places) and `covered_edges` (the sharp edges left out, wholly or in part).
+`ui::FastenerCoversOn` (`src/ui/FastenerActions.cpp`) builds the covers:
+each fastener's bearing face from its table row (`BearingOf`,
+`src/core/features/FastenerFeature.cpp`: a socket or button head's
+diameter, a hex head's or a nut's across flats, a washer's outside; a
+countersunk head's height for how far up its cone the rim is), at the
+fastener's own z = 0, taken into each placement's frame;
+`Measure::MinConvexRadius` skips a sample within its radius and a tenth of
+a millimetre of its plane. An assembly that does not place the part is
+refused. The requirement kind does not take `covered_in` yet: a part
+requirement reading an assembly needs its input key and the sweep's
+reach to say so, and is not built
+(`tests/test_actions.cpp`, "A hole's rim under a fastener is not an
+exposed edge").
+
 
 ### The cavity check asks the mesh first
 

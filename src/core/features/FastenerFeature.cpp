@@ -140,6 +140,57 @@ std::string InchLength(double inches) {
   return whole == 0 ? frac : std::to_string(whole) + "-" + frac;
 }
 
+std::optional<FastenerBearing> BearingOf(const FastenerFeature& fastener) {
+  const parts::Profile* profile = parts::ProfileFor(fastener.standard);
+  if (profile == nullptr)
+    return std::nullopt;
+  const auto dims = parts::Dimensions(profile->stem, fastener.size, nullptr);
+  if (!dims)
+    return std::nullopt;
+  Dims head = *dims;
+  if (!profile->headFrom.empty()) {
+    const auto borrowed =
+        parts::Dimensions(profile->headFrom, fastener.size, nullptr);
+    if (!borrowed)
+      return std::nullopt;
+    head = *borrowed;
+  }
+  std::optional<double> across;
+  FastenerBearing out;
+  switch (profile->kind) {
+  case parts::Kind::Nut:
+    across = First(*dims, {"s_nom", "s", "s_max"});
+    break;
+  case parts::Kind::Washer:
+    across = First(*dims, {"d2_max", "d2"});
+    break;
+  case parts::Kind::Screw:
+    switch (profile->head) {
+    case parts::Head::SocketCap:
+      across = First(head, {"dk_max", "dk"});
+      break;
+    case parts::Head::HexHead:
+      across = First(head, {"s", "s_nom"});
+      break;
+    case parts::Head::Button:
+      across = First(head, {"dk", "dk_max"});
+      break;
+    case parts::Head::Countersunk:
+      across = First(head, {"csh_diam", "dk_max"});
+      if (const auto k = First(head, {"csh_height", "k"}))
+        out.sunk = *k;
+      break;
+    case parts::Head::None:
+      break;
+    }
+    break;
+  }
+  if (!across)
+    return std::nullopt;
+  out.radius = *across * 0.5;
+  return out;
+}
+
 const FastenerFeature* SoleFastenerOf(const Document* doc) {
   if (doc == nullptr || doc->FeatureCount() != 1)
     return nullptr;

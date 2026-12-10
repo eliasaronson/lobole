@@ -453,9 +453,14 @@ struct MinRadiusRow {
   size_t edges;
   std::optional<bool> none;
   std::optional<std::string> why;
+  // With covered_in: the fasteners that assembly seats on the part, and
+  // the sharp edges their heads, nuts and washers covered.
+  std::optional<size_t> fasteners;
+  std::optional<size_t> covered_edges;
 };
 LOBOLE_RESULT(MinRadiusRow, radius_mm, sharp, at_mm, normal, body, face_index,
-              edge_index, element, faces, edges, none, why)
+              edge_index, element, faces, edges, none, why, fasteners,
+              covered_edges)
 
 // --- compare_scan, set_scan_deviation ----------------------------------------
 
