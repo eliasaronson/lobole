@@ -746,6 +746,36 @@ def dynamics(d, rec):
                          "lat_grip": out["lat_grip"]}
 
 
+def check_fasteners_step(d, rec):
+    """check_fasteners on Bodywork: panels and the whole Car."""
+    d.call("set_active_part", part="Car")
+    occ_names = {o["id"]: o["name"] for o in
+                 d.call("list_occurrences")["occurrences"]}
+    out = {}
+    for key, asm in (("bodywork_panels", "Bodywork: panels"), ("car", "Car")):
+        d.call("set_active_part", part=asm)
+        r = d.request("check_fasteners", {}, timeout=600)
+        by_kind = {}
+        by_occ = {}
+        rows = []
+        for f in r.get("findings") or []:
+            k = f.get("kind") or "other"
+            by_kind[k] = by_kind.get(k, 0) + 1
+            onm = occ_names.get(f.get("occurrence"), str(f.get("occurrence")))
+            by_occ[onm] = by_occ.get(onm, 0) + 1
+            rows.append(dict(f, occurrence_name=onm) if key == "car" else f)
+        out[key] = {
+            "examined": r.get("examined"),
+            "skipped": r.get("skipped"),
+            "findings_count": len(rows),
+            "by_kind": by_kind,
+            "by_occurrence": by_occ if key == "car" else {},
+            "findings": rows,
+        }
+    d.call("set_active_part", part="Car")
+    rec.r["check_fasteners"] = out
+
+
 def held(d, rec, key):
     """The mounting round's requirements (fs_car_mount.requirements): the
     car's `attached` (the frame the ground, the driver aside) and a
@@ -1008,6 +1038,8 @@ def main():
         rec.r["wheels_in_motion"] = w
     with rec.step("BOM"):
         bom(d, rec)
+    with rec.step("check_fasteners"):
+        check_fasteners_step(d, rec)
     with rec.step("attached and sourced (requirements)"):
         held(d, rec, key)
     if not args.no_renders:
