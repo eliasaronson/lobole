@@ -1,5 +1,5 @@
 {
- "string_rows": 338,
+ "string_rows": 330,
  "struct_rows": [
   "add_assertion",
   "add_requirement",
@@ -15,6 +15,9 @@
   "check_print",
   "check_requirements",
   "check_seal",
+  "check_sim_geometry",
+  "check_study",
+  "check_topology",
   "compare_scan",
   "contact_report",
   "contact_status",
@@ -22,6 +25,7 @@
   "design_sweep",
   "design_sweep_result",
   "export_route_cut_list",
+  "export_study_inp",
   "fit_primitive",
   "get_print_process",
   "grow_faces",
@@ -33,6 +37,8 @@
   "list_route_types",
   "list_routes",
   "list_sections",
+  "list_simulations",
+  "list_studies",
   "list_tolerances",
   "mass_properties",
   "min_radius",
@@ -42,12 +48,14 @@
   "remove_requirement",
   "remove_route",
   "route_report",
+  "sample_study",
   "save_print_profile",
   "set_print_process",
   "set_requirement",
   "set_route",
   "set_route_wires",
   "set_scan_deviation",
+  "topo_to_body",
   "tube_schedule",
   "verify_assertions"
  ],
@@ -71,6 +79,16 @@
    "struct": "RequirementRow",
    "field": "measure",
    "why": "the measure spec the caller gave add_requirement, stored and answered as given"
+  },
+  {
+   "struct": "SimLayup",
+   "field": "materials",
+   "why": "keyed by the ply material names the caller chose when setting the layup, answered as set (the row grammar has no map type)"
+  },
+  {
+   "struct": "StudyFixRow",
+   "field": "params",
+   "why": "the parameters of the fix's own RPC (its `method`), that method's request shape with nulls where the caller still chooses; to type: the method's params struct"
   },
   {
    "struct": "SweepPoint",

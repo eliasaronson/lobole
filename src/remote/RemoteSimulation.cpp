@@ -25,6 +25,7 @@
 #include "remote/RemoteHelpers.h"
 #include "remote/RemoteProject.h" // RequireFreshTabName
 #include "remote/RemoteShell.h"
+#include "remote/results/SimulationResults.h"
 #include "ui/AppState.h"
 #include "ui/AssemblyActions.h" // PartDocById, SnapshotAssembly, OccurrenceMatrix
 #include "ui/BackgroundJobs.h"
@@ -148,30 +149,6 @@ void ReadFrameSupportParams(const RpcParams& p, fem::Load& l,
   }
 }
 
-// What list_studies says of a held or cylindrical support: its `hold`, a
-// held one's displacements (the evaluated values, with `_expr` where bound)
-// and frame.
-void AddFrameSupportFields(const fem::Load& l, json& lj) {
-  const bool held = l.type == fem::LoadType::Held;
-  const char* const* names =
-      held ? fem::kHeldAxisNames : fem::kCylindricalAxisNames;
-  json hold = json::array();
-  for (int k = 0; k < 3; ++k)
-    if (l.hold[k])
-      hold.push_back(names[k]);
-  lj["hold"] = std::move(hold);
-  if (!held)
-    return;
-  for (int k = 0; k < 3; ++k)
-    if (l.hold[k]) {
-      const std::string key = std::string("d") + fem::kHeldAxisNames[k] + "_mm";
-      lj[key] = l.prescribedMm[k].value;
-      if (l.prescribedMm[k].Bound())
-        lj[key + "_expr"] = l.prescribedMm[k].expr;
-    }
-  lj["frame"] = l.frame;
-}
-
 // A study whose run refines round a peak until it settles: a stress's, or
 // a thermal study's temperature rise.
 bool Converges(fem::AnalysisType t) {
@@ -286,22 +263,6 @@ json StudyJobJson(ui::AppState& state, uint64_t id, bool cancel) {
   }
   throw std::runtime_error("no study job " + std::to_string(id) +
                            "; study jobs: " + KnownStudyJobs(state));
-}
-
-json KeepOutJson(const fem::KeepOut& k) {
-  if (!k.body.empty())
-    return json{{"body", k.body}};
-  return json{{"box_min", {k.boxMin.x, k.boxMin.y, k.boxMin.z}},
-              {"box_max", {k.boxMax.x, k.boxMax.y, k.boxMax.z}}};
-}
-
-json ShapeFromJson(const fem::ShapeSource& s) {
-  json j{{"study", s.study}};
-  if (s.whole)
-    j["whole"] = true;
-  else
-    j["threshold"] = s.threshold;
-  return j;
 }
 
 // A load case named by `v` (its name, or its 0-based index) among `names`;
@@ -1135,42 +1096,91 @@ void ApplySimSettings(fem::SimDocument& sim, SimSettings set) {
 // The geometry step as list_simulations and set_sim_geometry answer it:
 // each suppressed feature by id and name (and its part on an assembly), the
 // symmetry plane.
-json SimGeometryJson(ui::AppState& state, const fem::SimDocument& sim) {
+// A shell plan as remote::ShellPlanJson writes it, read into its struct
+// (the JSON builder and its note live in RemoteShell.cpp, which other
+// answers share).
+SimShellPlan ShellPlanOf(const json& j) {
+  SimShellPlan out;
+  out.body = j.at("body").get<std::string>();
+  for (const json& f : j.at("faces")) {
+    SimShellPlanFace face;
+    face.face = f.at("face").get<int>(); // checked: ours
+    face.thickness_mm = f.at("thickness_mm").get<double>();
+    if (f.contains("over_fill"))
+      face.over_fill = f.at("over_fill").get<double>();
+    if (f.contains("element"))
+      face.element = f.at("element").get<std::string>();
+    out.faces.push_back(std::move(face));
+  }
+  out.modelled_volume_mm3 = j.at("modelled_volume_mm3").get<double>();
+  out.body_volume_mm3 = j.at("body_volume_mm3").get<double>();
+  out.filled_volume_mm3 = j.at("filled_volume_mm3").get<double>();
+  for (const json& l : j.at("left_out")) {
+    SimShellLeftOut lo;
+    lo.face = l.at("face").get<int>(); // checked: ours
+    lo.area_mm2 = l.at("area_mm2").get<double>();
+    if (l.contains("element"))
+      lo.element = l.at("element").get<std::string>();
+    if (l.contains("feature"))
+      lo.feature = l.at("feature").get<std::string>();
+    lo.continues = l.at("continues").get<bool>();
+    out.left_out.push_back(std::move(lo));
+  }
+  out.note = j.at("note").get<std::string>();
+  return out;
+}
+
+// A shell's laminate as DocumentIO::LayupToJson writes it; the materials
+// keyed by their names.
+SimLayup LayupOf(const fem::Layup& layup) {
+  SimLayup out;
+  out.reference_direction = layup.reference;
+  out.materials.value = DocumentIO::LayupToJson(layup).at("materials");
+  for (const fem::PlySpec& p : layup.plies) {
+    SimLayupPly ply;
+    ply.material = p.material;
+    ply.thickness_mm = p.thicknessMm;
+    ply.angle_deg = p.angleDeg;
+    if (p.core) // v258, written only for a core
+      ply.core = true;
+    out.plies.push_back(std::move(ply));
+  }
+  return out;
+}
+
+SimGeometryRow SimGeometryOf(ui::AppState& state, const fem::SimDocument& sim) {
   const fem::SimGeometry& g = sim.Geometry();
-  json sup = json::array();
+  SimGeometryRow out;
   for (const fem::SuppressedFeature& f : g.suppressed) {
     const uint64_t doc = f.document != 0 ? f.document : sim.Subject().docId;
     const Document* part = ui::PartDocById(state, doc);
     const Feature* feat = part ? part->FindFeatureById(f.feature) : nullptr;
-    json fj{{"feature", f.feature},
-            {"name", feat ? feat->GetName() : std::string{}}};
+    SimSuppressedRow row;
+    row.feature = f.feature;
+    row.name = feat ? feat->GetName() : std::string{};
     if (f.document != 0) {
       const std::optional<size_t> at = ui::SlotIndexById(state, f.document);
-      fj["part"] = {{"id", f.document},
-                    {"name", at ? state.parts[*at].name : std::string{}}};
+      row.part =
+          SimNamedRef{f.document, at ? state.parts[*at].name : std::string{}};
     }
-    sup.push_back(std::move(fj));
+    out.suppressed.push_back(std::move(row));
   }
-  json out{{"suppressed", std::move(sup)}};
   if (g.symmetry.On()) {
-    json sj{{"flip", g.symmetry.flip}};
+    SimSymmetry sym;
+    sym.flip = g.symmetry.flip;
     if (g.symmetry.datum != 0) {
       const Document* part = ui::PartDocById(state, sim.Subject().docId);
       const Feature* feat =
           part ? part->FindFeatureById(g.symmetry.datum) : nullptr;
-      sj["datum"] = {{"id", g.symmetry.datum},
-                     {"name", feat ? feat->GetName() : std::string{}}};
+      sym.datum =
+          SimNamedRef{g.symmetry.datum, feat ? feat->GetName() : std::string{}};
     } else {
-      sj["face"] = {{"feature_id", g.symmetry.face.featureId},
-                    {"element", g.symmetry.face.name}};
+      sym.face = SimFaceRef{g.symmetry.face.featureId, g.symmetry.face.name};
     }
-    out["symmetry"] = std::move(sj);
-  } else {
-    out["symmetry"] = nullptr;
+    out.symmetry = sym;
   }
   // The shells as set, and what each resolves to on the part now: its
   // body, faces and walls, and what it leaves out.
-  json shells = json::array();
   const Document* subject = sim.Subject().kind == fem::SubjectKind::Part
                                 ? ui::PartDocById(state, sim.Subject().docId)
                                 : nullptr;
@@ -1180,24 +1190,22 @@ json SimGeometryJson(ui::AppState& state, const fem::SimDocument& sim) {
                   fem::ResolveShells(*subject, g, resolved, &why);
   for (size_t i = 0; i < g.shells.size(); ++i) {
     const fem::ShellRegion& r = g.shells[i];
-    json rj = json::object();
+    SimShellRow row;
     if (!r.body.empty())
-      rj["body"] = r.body;
-    json faces = json::array();
+      row.body = r.body;
     for (const ElementRef& f : r.faces)
-      faces.push_back({{"feature_id", f.featureId}, {"element", f.name}});
-    rj["faces"] = std::move(faces);
-    rj["measured"] = !(r.thickness.value > 0.0);
+      row.faces.push_back(SimFaceRef{f.featureId, f.name});
+    row.measured = !(r.thickness.value > 0.0);
     if (r.smooth)
-      rj["smooth"] = true;
+      row.smooth = true;
     if (r.thickness.value > 0.0)
-      rj["thickness_mm"] = r.thickness.value;
+      row.thickness_mm = r.thickness.value;
     if (!r.thickness.expr.empty())
-      rj["thickness_mm_expr"] = r.thickness.expr;
+      row.thickness_mm_expr = r.thickness.expr;
     if (r.layup.On())
-      rj["layup"] = DocumentIO::LayupToJson(r.layup);
+      row.layup = LayupOf(r.layup);
     if (!r.tie.empty())
-      rj["tie"] = r.tie;
+      row.tie = r.tie;
     // What it resolves to: its body's shell, every region of that body
     // together (several regions of one body are its zones).
     const fem::ResolvedShell* mine = nullptr;
@@ -1207,68 +1215,281 @@ json SimGeometryJson(ui::AppState& state, const fem::SimDocument& sim) {
             rs.regions.end())
           mine = &rs;
     if (mine != nullptr)
-      rj["resolved"] = remote::ShellPlanJson(*subject, *mine);
+      row.resolved = ShellPlanOf(remote::ShellPlanJson(*subject, *mine));
     else if (!why.empty())
-      rj["error"] = why;
-    shells.push_back(std::move(rj));
+      row.error = why;
+    out.shells.push_back(std::move(row));
   }
-  out["shells"] = std::move(shells);
   return out;
 }
 
-json SimulationJson(ui::AppState& state, const ui::PartSlot& slot) {
-  const fem::SimDocument* sim = ui::SimBySlotId(state, slot.id);
-  if (sim == nullptr)
-    return json::object();
-  const fem::SimSubject& subject = sim->Subject();
+SimulationRow SimulationRowOf(ui::AppState& state, const ui::PartSlot& slot,
+                              const fem::SimDocument& sim) {
+  const fem::SimSubject& subject = sim.Subject();
   const std::optional<size_t> at = ui::SlotIndexById(state, subject.docId);
-  json subj{{"type", fem::SubjectKindToString(subject.kind)},
-            {"id", subject.docId},
-            {"name", at ? state.parts[*at].name : subject.name},
-            {"present", at.has_value()}};
-  json out{{"id", slot.id},
-           {"name", slot.name},
-           {"active", ui::ActiveSimSlotId(state) == slot.id},
-           {"subject", std::move(subj)},
-           {"configuration", subject.configuration},
-           {"mesh_size_mm", sim->Mesh().size.value}};
+  SimulationRow out;
+  out.id = slot.id;
+  out.name = slot.name;
+  out.active = ui::ActiveSimSlotId(state) == slot.id;
+  out.subject =
+      SimSubjectRef{fem::SubjectKindToString(subject.kind), subject.docId,
+                    at ? state.parts[*at].name : subject.name, at.has_value()};
+  out.configuration = subject.configuration;
+  out.mesh_size_mm = sim.Mesh().size.value;
   if (subject.configuration != 0 && subject.kind == fem::SubjectKind::Part)
     if (const Document* part = ui::PartDocById(state, subject.docId))
       for (const Configuration& cfg : part->GetConfigurations())
         if (cfg.id == subject.configuration)
-          out["configuration_name"] = cfg.name;
-  if (!sim->Mesh().size.expr.empty())
-    out["mesh_size_mm_expr"] = sim->Mesh().size.expr;
+          out.configuration_name = cfg.name;
+  if (!sim.Mesh().size.expr.empty())
+    out.mesh_size_mm_expr = sim.Mesh().size.expr;
   if (subject.kind == fem::SubjectKind::Assembly) {
     const AssemblyDocument* asmDoc = ui::AssemblyDocById(state, subject.docId);
-    json roles = json::array();
-    for (const fem::Participant& pt : sim->Roles()) {
+    std::vector<SimParticipantRow> roles;
+    for (const fem::Participant& pt : sim.Roles()) {
       const Occurrence* occ =
           asmDoc != nullptr ? asmDoc->FindById(pt.occurrenceId) : nullptr;
-      json pj{{"occurrence", pt.occurrenceId},
-              {"name",
-               occ != nullptr ? occ->name : std::to_string(pt.occurrenceId)},
-              {"role", fem::ParticipantRoleToString(pt.role)}};
+      SimParticipantRow row;
+      row.occurrence = pt.occurrenceId;
+      row.name = occ != nullptr ? occ->name : std::to_string(pt.occurrenceId);
+      row.role = fem::ParticipantRoleToString(pt.role);
       if (pt.role == fem::ParticipantRole::Contact)
-        pj["friction"] = pt.friction;
+        row.friction = pt.friction;
       if (pt.meshSize.value != 0.0 || !pt.meshSize.expr.empty())
-        pj["mesh_size"] = pt.meshSize.value;
-      roles.push_back(std::move(pj));
+        row.mesh_size = pt.meshSize.value;
+      roles.push_back(std::move(row));
     }
-    out["participants"] = std::move(roles);
+    out.participants = std::move(roles);
   }
-  json studies = json::array();
-  for (const fem::Study& st : sim->GetStudies())
-    studies.push_back({{"id", st.id},
-                       {"name", st.name},
-                       {"type", fem::AnalysisTypeToString(st.type)},
-                       {"shares_mesh", st.shapeFrom.study == 0 &&
-                                           fem::SimDocument::SharesMesh(st)}});
-  out["studies"] = std::move(studies);
-  out["stored"] = {{"results", sim->ResultIds().size()},
-                   {"meshes", sim->Meshes().size()}};
-  out["geometry"] = SimGeometryJson(state, *sim);
+  for (const fem::Study& st : sim.GetStudies())
+    out.studies.push_back(SimStudyBrief{
+        st.id, st.name, fem::AnalysisTypeToString(st.type),
+        st.shapeFrom.study == 0 && fem::SimDocument::SharesMesh(st)});
+  out.stored = SimStored{sim.ResultIds().size(), sim.Meshes().size()};
+  out.geometry = SimGeometryOf(state, sim);
   return out;
+}
+
+// add_simulation's answer (its row is text): the listed row.
+json SimulationJson(ui::AppState& state, const ui::PartSlot& slot) {
+  const fem::SimDocument* sim = ui::SimBySlotId(state, slot.id);
+  if (sim == nullptr)
+    return json::object();
+  return remote::Answer(SimulationRowOf(state, slot, *sim));
+}
+
+// A load as list_studies lists it: its values evaluated, and the keys its
+// type has.
+StudyLoadRow StudyLoadRowOf(Host& host, const fem::Load& l) {
+  StudyLoadRow lj;
+  lj.id = l.id;
+  lj.type = fem::LoadTypeToString(l.type);
+  // An assembly study's anchor says whose face it is, or which
+  // occurrence's contact it clamps (S1).
+  if (l.contactWith != 0) {
+    lj.contact_with = l.contactWith;
+    lj.contact_with_name = host.OccurrenceName(l.contactWith);
+  } else {
+    lj.face = SimFaceRef{l.face.featureId, l.face.name};
+  }
+  if (l.occurrenceId != 0) {
+    lj.occurrence = l.occurrenceId;
+    lj.occurrence_name = host.OccurrenceName(l.occurrenceId);
+  }
+  if (fem::IsThermalLoad(l.type)) {
+    lj.face.reset();
+    const auto given = [](std::optional<double>& key, double v) {
+      if (!std::isnan(v))
+        key = v;
+    };
+    given(lj.temperature_c, l.temperatureC);
+    given(lj.power_w, l.powerW);
+    given(lj.flux_w_m2, l.fluxWm2);
+    given(lj.film_w_m2k, l.filmWm2K);
+    given(lj.ambient_c, l.ambientC);
+    if (l.type == fem::LoadType::HeatGeneration)
+      lj.body = l.body;
+    else
+      lj.face = SimFaceRef{l.face.featureId, l.face.name};
+  } else if (!fem::IsSupport(l.type))
+    lj.magnitude = l.magnitude.value;
+  if (l.type == fem::LoadType::Pin)
+    lj.fix_rotation = l.fixRotation;
+  if (l.type == fem::LoadType::Contact)
+    lj.friction = l.friction;
+  // A held or cylindrical support: its `hold`, a held one's displacements
+  // (the evaluated values, with `_expr` where bound) and frame.
+  if (l.type == fem::LoadType::Held || l.type == fem::LoadType::Cylindrical) {
+    const bool held = l.type == fem::LoadType::Held;
+    const char* const* names =
+        held ? fem::kHeldAxisNames : fem::kCylindricalAxisNames;
+    std::vector<std::string> hold;
+    for (int k = 0; k < 3; ++k)
+      if (l.hold[k])
+        hold.push_back(names[k]);
+    lj.hold = std::move(hold);
+    if (held) {
+      std::optional<double>* value[3] = {&lj.dx_mm, &lj.dy_mm, &lj.dz_mm};
+      std::optional<std::string>* expr[3] = {&lj.dx_mm_expr, &lj.dy_mm_expr,
+                                             &lj.dz_mm_expr};
+      for (int k = 0; k < 3; ++k)
+        if (l.hold[k]) {
+          *value[k] = l.prescribedMm[k].value;
+          if (l.prescribedMm[k].Bound())
+            *expr[k] = l.prescribedMm[k].expr;
+        }
+      lj.frame = l.frame;
+    }
+  }
+  if (l.type == fem::LoadType::Force || l.type == fem::LoadType::Remote)
+    lj.direction = remote::Xyz(l.direction);
+  if (l.type == fem::LoadType::Torque) {
+    lj.torque_nmm = l.magnitude.value;
+    // The axis it turns about: its own, or its cylindrical face's.
+    if (l.HasAxis()) {
+      lj.axis_origin_mm = remote::Xyz(l.axisOrigin);
+      lj.axis_dir = remote::Xyz(l.axisDirection);
+    } else {
+      lj.axis_from_face = true;
+    }
+  }
+  if (l.type == fem::LoadType::Remote) {
+    lj.force_n = l.magnitude.value;
+    lj.point_mm = remote::Xyz(l.point);
+  }
+  if (!l.loadCase.empty())
+    lj.case_ = l.loadCase;
+  // Part of the face, as the file writes it (DocumentIO::StudyToJson).
+  if (l.region.kind == fem::LoadRegion::Kind::Band)
+    lj.region = StudyRegionBand{remote::Xyz(l.region.normal), l.region.fromMm,
+                                l.region.toMm};
+  else if (l.region.kind == fem::LoadRegion::Kind::Sphere)
+    lj.region =
+        StudyRegionSphere{remote::Xyz(l.region.center), l.region.radiusMm};
+  return lj;
+}
+
+StudyRow StudyRowOf(Host& host, const fem::Study& s) {
+  // Report evaluated sizes/magnitudes (against current parameters) without
+  // mutating the stored study.
+  fem::Study eval = host.Shown(s); // the document's roles as its own
+  fem::EvaluateStudyExprs(eval, host.Symbols(), nullptr);
+  StudyRow sj;
+  for (const fem::Load& l : eval.loads)
+    sj.loads.push_back(StudyLoadRowOf(host, l));
+  sj.id = s.id;
+  sj.name = s.name;
+  sj.type = fem::AnalysisTypeToString(s.type);
+  sj.mesh_size = eval.meshSize.value;
+  sj.refinements = eval.refinements.size();
+  sj.has_results = host.Results(s.id) != nullptr;
+  sj.stale = host.Stale(s.id);
+  if (Converges(s.type))
+    sj.converge = fem::ConvergeModeToString(s.converge);
+  if (s.type == fem::AnalysisType::Modal)
+    sj.free = s.freeFree;
+  if (s.type != fem::AnalysisType::Topology)
+    sj.keep = fem::KeepModeToString(s.keep);
+  if (s.material) {
+    const fem::StudyMaterial& m = *s.material;
+    StudyMaterialRow mat;
+    mat.young_gpa = m.youngGPa;
+    mat.poisson = m.poisson;
+    // DocumentIO::StudyMaterialToJson: the rest only where stated.
+    const auto put = [](std::optional<double>& key, double v) {
+      if (v != 0.0)
+        key = v;
+    };
+    put(mat.density_kg_m3, m.densityKgM3);
+    put(mat.yield_mpa, m.yieldMPa);
+    put(mat.conductivity_w_mk, m.conductivityWmK);
+    put(mat.expansion_per_k, m.expansionPerK);
+    sj.material = mat;
+  }
+  if (s.thermalLoad.On()) {
+    StudyThermalLoadRow t;
+    if (s.thermalLoad.kind == fem::ThermalLoad::Kind::FromStudy)
+      t.from_study = s.thermalLoad.fromStudy;
+    else
+      t.uniform_c = s.thermalLoad.uniformC;
+    if (s.thermalLoad.hasStressFree)
+      t.stress_free_c = s.thermalLoad.stressFreeC;
+    sj.thermal_load = t;
+  }
+  // A contact makes a study nonlinear by itself
+  // (docs/simulation/README.md#contact): its increments are listed,
+  // and `contact` says why it solves on CalculiX.
+  if (fem::IsNonlinear(s) || s.nonlinear.increments > 0) {
+    StudyNonlinearRow n;
+    n.large_deformation = s.nonlinear.largeDeformation;
+    if (s.nonlinear.plasticity)
+      n.plasticity = true;
+    if (fem::HasContact(s))
+      n.contact = true;
+    if (s.nonlinear.increments > 0)
+      n.increments = s.nonlinear.increments;
+    if (s.nonlinear.snapThrough)
+      n.snap_through = true;
+    if (s.nonlinear.hasImperfection)
+      n.imperfection_mm = s.nonlinear.imperfectionMm;
+    if (s.nonlinear.hasDeflectionLimit)
+      n.deflection_limit_mm = s.nonlinear.deflectionLimitMm;
+    sj.nonlinear = n;
+  }
+  if (s.type == fem::AnalysisType::Modal ||
+      s.type == fem::AnalysisType::Buckling)
+    sj.num_modes = s.numModes;
+  if (!eval.participants.empty()) {
+    std::vector<SimParticipantRow> parts;
+    for (const fem::Participant& pt : eval.participants) {
+      SimParticipantRow pj;
+      pj.occurrence = pt.occurrenceId;
+      pj.name = host.OccurrenceName(pt.occurrenceId);
+      pj.role = fem::ParticipantRoleToString(pt.role);
+      if (pt.meshSize > 0.0)
+        pj.mesh_size = pt.meshSize.value;
+      if (pt.role == fem::ParticipantRole::Contact)
+        pj.friction = pt.friction;
+      parts.push_back(std::move(pj));
+    }
+    sj.participants = std::move(parts);
+  }
+  if (s.type == fem::AnalysisType::Topology) {
+    sj.volume_fraction = eval.volumeFraction.value;
+    sj.filter_radius = eval.filterRadius.value;
+    sj.max_iterations = eval.maxIterations;
+    sj.keep_faces = eval.keepFaces.size();
+    std::vector<StudyKeepOutRow> kos;
+    for (const fem::KeepOut& k : eval.keepOuts) {
+      StudyKeepOutRow ko; // KeepOutJson's shape
+      if (!k.body.empty()) {
+        ko.body = k.body;
+      } else {
+        ko.box_min = remote::Xyz(k.boxMin);
+        ko.box_max = remote::Xyz(k.boxMax);
+      }
+      kos.push_back(std::move(ko));
+    }
+    sj.keep_outs = std::move(kos);
+  }
+  if (!eval.loadCases.empty()) {
+    std::vector<StudyLoadCaseRow> cs;
+    for (const fem::LoadCase& c : eval.loadCases)
+      cs.push_back(StudyLoadCaseRow{c.name, c.weight.value});
+    sj.load_cases = std::move(cs);
+  }
+  if (eval.shapeFrom.study != 0) {
+    StudyShapeFrom from; // ShapeFromJson's shape
+    from.study = eval.shapeFrom.study;
+    if (eval.shapeFrom.whole)
+      from.whole = true;
+    else
+      from.threshold = eval.shapeFrom.threshold;
+    sj.shape_from = from;
+  }
+  if (s.solver != fem::Solver::Auto)
+    sj.solver = fem::SolverToString(s.solver);
+  return sj;
 }
 
 } // namespace
@@ -1309,20 +1530,7 @@ static constexpr MethodDoc SimulationMethods[] = {
      "set_sim_geometry; each shell with what it resolves to now: its "
      "body, faces and walls and what it leaves out) and whether it is the "
      "tab in front.",
-     "subject", remote::NoFlags,
-     "simulations:{id:int, name:string, active:bool, subject:{type:string, "
-     "id:int, name:string, present:bool}, configuration:int, "
-     "configuration_name?:string, mesh_size_mm:number, "
-     "mesh_size_mm_expr?:string, participants?:{occurrence:int, "
-     "name:string, role:string, friction?:number, mesh_size?:number}[], "
-     "studies:{id:int, name:string, type:string, shares_mesh:bool}[], "
-     "stored:{results:int, meshes:int}, geometry:{suppressed:{feature:int, "
-     "name:string, part?:{id:int, name:string}}[], symmetry:{flip:bool, "
-     "datum?:{id:int, name:string}, face?:{feature_id:int, "
-     "element:string}}|null, shells:{body?:string, faces:{feature_id:int, "
-     "element:string}[], thickness_mm?:number, thickness_mm_expr?:string, "
-     "measured:bool, smooth?:bool, layup?:object, tie?:string[], "
-     "resolved?:object, error?:string}[]}}[]"},
+     "subject", remote::NoFlags, remote::Returns<SimulationList>()},
     {"add_simulation",
      "Make another simulation {subject?: a part's or an assembly's tab name "
      "or id (default: the subject of the simulation tab in front, else the "
@@ -1435,11 +1643,7 @@ static constexpr MethodDoc SimulationMethods[] = {
      "body, size_mm, element_size_mm, element?, other_element?, feature?: "
      "{id, name}, suppressible, through?, at_mm}], gaps_skipped?, note?}.",
      "simulation, study", remote::NoFlags,
-     "study:int, bodies:{name:string, element_size_mm:number, faces:int, "
-     "edges:int}[], findings:{kind:string, body:string, size_mm:number, "
-     "element_size_mm:number, element?:string, other_element?:string, "
-     "feature?:{id:int, name:string}, suppressible:bool, through?:string, "
-     "at_mm:number[]}[], gaps_skipped?:bool, note?:string"},
+     remote::Returns<SimGeometryCheckAnswer>()},
     {"clear_sim_storage",
      "Clear a simulation's stored meshes and results {simulation?}, as its "
      "toolbar's Clear stored meshes and results does "
@@ -1488,16 +1692,12 @@ static constexpr MethodDoc SimulationMethods[] = {
      "id, study, simulation"},
     {"list_studies",
      "List a simulation's studies with status (mesh_size and filter_radius "
-     "in mm).",
-     "simulation", remote::NoFlags,
-     "studies:{converge?:string, filter_radius?:number, has_results:bool, "
-     "id:int, "
-     "keep_faces?:int, keep_outs?:object[], load_cases?:object[], "
-     "loads:object[], max_iterations?:int, mesh_size:number, "
-     "name:string, num_modes?:int, refinements:int, stale:bool, type:string, "
-     "volume_fraction?:number, shape_from?:object, solver?:string, "
-     "nonlinear?:object, participants?:object[], material?:object, "
-     "free?:bool, keep?:string}[]"},
+     "in mm). A load's `magnitude` is N for a force, remote or bearing load "
+     "and MPa for a pressure (a torque's is `torque_nmm`); `fix_rotation` is "
+     "a pin's flag, no unit; `thermal_load` is a structural study's "
+     "temperature field, `uniform_c` and `stress_free_c` in degrees C or "
+     "`from_study`, the thermal study whose field it takes.",
+     "simulation", remote::NoFlags, remote::Returns<StudyList>()},
     {"set_study",
      "Edit study settings (mesh size, materials, solver options). mesh_size "
      "and filter_radius are MILLIMETRES; each of them, volume_fraction and "
@@ -1834,13 +2034,7 @@ static constexpr MethodDoc SimulationMethods[] = {
      "a threshold, not SIMP-penalised stiffness "
      "(docs/topopt/README.md#a-static-study-of-the-optimised-shape).",
      "outlive_client, recompute, study, threshold, simulation", remote::NoFlags,
-     "job?:int, kind?:string, outlives_client?:bool, running?:bool, "
-     "shape_study:int, solid_study:int, started?:bool, "
-     "cases?:{displacement_ratio:number, name:string, shape:object, "
-     "solid:object}[], dropped_tets?:int, islands?:{components:int, "
-     "keep_faces:any[], load_path_broken:bool, tets:int, "
-     "volume_mm3:number}, reused?:bool, threshold?:number, "
-     "threshold_lowered_from?:number, topology?:int"},
+     remote::Returns<TopoCheckAnswer>()},
     {"remove_keep_face", "Unmark a kept face.", "face, study, simulation"},
     {"mesh_study",
      "Mesh the study (Netgen tets) and KEEP the mesh for set_mesh_display "
@@ -2243,9 +2437,7 @@ static constexpr MethodDoc SimulationMethods[] = {
      "call to make, with null where the caller chooses (a face, a "
      "material). run_study refuses the first of these; this is the list.",
      "id, study, simulation", remote::NoFlags,
-     "ok:bool, problems:{body?:string, code:string, face?:string, "
-     "fix?:object, load_id?:int, message:string}[], receipt:{claims:object[], "
-     "schema:string, standing:string, summary:string}"},
+     remote::Returns<StudyCheckAnswer>()},
     {"export_study_result",
      "Write a solved study's result as a VTK unstructured grid {id (or "
      "study), path, case?} for ParaView or another post-processor: the "
@@ -2333,7 +2525,7 @@ static constexpr MethodDoc SimulationMethods[] = {
      "thermal_load carries *EXPANSION and the nodes' *TEMPERATURE. Refused "
      "on a modal or topology study (docs/simulation/README.md#calculix).",
      "body, case, id, path, study, simulation", remote::NotInBatch,
-     "body:string, bytes:int, elements:int, nodes:int, path:string"},
+     remote::Returns<StudyInpExport>()},
     {"sample_study",
      "The solved fields at one POINT of a static, buckling (its base state) "
      "or thermal study {id (or study), at_mm: [x, y, z], case?}. A result "
@@ -2354,10 +2546,7 @@ static constexpr MethodDoc SimulationMethods[] = {
      "study, a modal or topology one, and an at_mm that is not three "
      "finite numbers.",
      "at_mm, case, id, study, simulation", remote::NoFlags,
-     "body:string, displacement_mm:number[], distance_mm:number, "
-     "element?:int, inside:bool, "
-     "node_at_mm:number[], plastic_strain?:number, stress_mpa:number[], "
-     "temperature_c?:number, von_mises_mpa:number"},
+     remote::Returns<StudySample>()},
     {"set_topo_ghost", "Toggle the topology-optimization ghost overlay.",
      "on, study, simulation"},
     {"export_topo_stl", "Export the optimized topology as STL.",
@@ -2373,15 +2562,14 @@ static constexpr MethodDoc SimulationMethods[] = {
      "Returns the part, its volume_mm3, the triangle count and whether the "
      "surface was watertight (docs/topopt/README.md#a-body-from-the-result).",
      "name, path, smooth, study, threshold, simulation", remote::NotInBatch,
-     "part:string, part_id:int, path:string, threshold:number, "
-     "triangles:int, valid:bool, volume_mm3:number, watertight:bool"},
+     remote::Returns<TopoBodyAnswer>()},
 };
 std::span<const MethodDoc> SimulationMethodDocs() { return SimulationMethods; }
 
 namespace {
 
 // sample_study: the fields at the solved surface's node nearest a point.
-json SampleStudy(ui::AppState& state, Host& host, const RpcParams& p) {
+StudySample SampleStudy(ui::AppState& state, Host& host, const RpcParams& p) {
   ui::ReapBackgroundJobs(state);
   const uint64_t id =
       StudySubject(p.contains("id"), p.value("id", uint64_t{0}),
@@ -2435,38 +2623,37 @@ json SampleStudy(ui::AppState& state, Host& host, const RpcParams& p) {
         N[4 + k] = 4.0 * L[kEdge[k][0]] * L[kEdge[k][1]];
       const fem::FemResults& r = b.Case(caseIdx);
       const size_t n = mesh.nodes.size();
-      json out{{"body", b.bodyName},
-               {"inside", true},
-               {"element", t},
-               {"node_at_mm", {at.x, at.y, at.z}},
-               {"distance_mm", 0.0}};
+      StudySample out;
+      out.body = b.bodyName;
+      out.inside = true;
+      out.element = t;
+      out.node_at_mm = remote::Xyz(at);
+      out.distance_mm = 0.0;
       if (r.displacement.size() == n) {
         glm::dvec3 u(0.0);
         for (int i = 0; i < 10; ++i)
           u += N[i] * r.displacement[e[i]];
-        out["displacement_mm"] = {u.x, u.y, u.z};
+        out.displacement_mm = remote::Xyz(u);
       }
       if (r.stress.size() == n) {
         fem::Stress st{};
         for (int i = 0; i < 10; ++i)
           for (int k = 0; k < 6; ++k)
             st[k] += N[i] * r.stress[e[i]][k];
-        json sj = json::array();
-        for (double v : st)
-          sj.push_back(v);
-        out["stress_mpa"] = std::move(sj);
+        out.stress_mpa = st;
       }
-      const auto scalar = [&](const std::vector<double>& f, const char* key) {
+      const auto scalar = [&](const std::vector<double>& f,
+                              std::optional<double>& key) {
         if (f.size() != n)
           return;
         double v = 0.0;
         for (int i = 0; i < 10; ++i)
           v += N[i] * f[e[i]];
-        out[key] = v;
+        key = v;
       };
-      scalar(r.vonMises, "von_mises_mpa");
-      scalar(r.temperature, "temperature_c");
-      scalar(r.plasticStrain, "plastic_strain");
+      scalar(r.vonMises, out.von_mises_mpa);
+      scalar(r.temperature, out.temperature_c);
+      scalar(r.plasticStrain, out.plastic_strain);
       return out;
     }
   }
@@ -2486,26 +2673,21 @@ json SampleStudy(ui::AppState& state, Host& host, const RpcParams& p) {
     throw std::runtime_error("the result has no nodes");
   const fem::FemResults& r = best->Case(caseIdx);
   const glm::dvec3 x = best->mesh.nodes[node];
-  json out{{"body", best->bodyName},
-           {"inside", false},
-           {"node_at_mm", {x.x, x.y, x.z}},
-           {"distance_mm", dist}};
-  if (static_cast<size_t>(node) < r.displacement.size()) {
-    const glm::dvec3 u = r.displacement[node];
-    out["displacement_mm"] = {u.x, u.y, u.z};
-  }
-  if (static_cast<size_t>(node) < r.stress.size()) {
-    json st = json::array();
-    for (double v : r.stress[node])
-      st.push_back(v);
-    out["stress_mpa"] = std::move(st);
-  }
+  StudySample out;
+  out.body = best->bodyName;
+  out.inside = false;
+  out.node_at_mm = remote::Xyz(x);
+  out.distance_mm = dist;
+  if (static_cast<size_t>(node) < r.displacement.size())
+    out.displacement_mm = remote::Xyz(r.displacement[node]);
+  if (static_cast<size_t>(node) < r.stress.size())
+    out.stress_mpa = r.stress[node];
   if (static_cast<size_t>(node) < r.vonMises.size())
-    out["von_mises_mpa"] = r.vonMises[node];
+    out.von_mises_mpa = r.vonMises[node];
   if (static_cast<size_t>(node) < r.temperature.size())
-    out["temperature_c"] = r.temperature[node];
+    out.temperature_c = r.temperature[node];
   if (static_cast<size_t>(node) < r.plasticStrain.size())
-    out["plastic_strain"] = r.plasticStrain[node];
+    out.plastic_strain = r.plasticStrain[node];
   return out;
 }
 
@@ -2637,7 +2819,38 @@ json ProblemsJson(const std::vector<fem::StudyProblem>& problems) {
   return out;
 }
 
-json ExportStudyInp(ui::AppState& state, Host& host, const RpcParams& p) {
+// check_study's problems: ProblemsJson's rows as structs. A fix's params
+// are the parameters of its method, whatever that method takes.
+std::vector<StudyProblemRow>
+ProblemRowsOf(const std::vector<fem::StudyProblem>& problems) {
+  std::vector<StudyProblemRow> out;
+  for (const fem::StudyProblem& p : problems) {
+    StudyProblemRow row;
+    row.code = p.code;
+    row.message = p.message;
+    if (p.loadId != 0)
+      row.load_id = p.loadId;
+    if (!p.body.empty())
+      row.body = p.body;
+    if (p.hasFace)
+      row.face = p.face.name;
+    if (!p.fixMethod.empty() || !p.fixNote.empty()) {
+      StudyFixRow fix;
+      if (!p.fixMethod.empty()) {
+        fix.method = p.fixMethod;
+        fix.params = remote::FreeObject{p.fixParams};
+      }
+      if (!p.fixNote.empty())
+        fix.note = p.fixNote;
+      row.fix = std::move(fix);
+    }
+    out.push_back(std::move(row));
+  }
+  return out;
+}
+
+StudyInpExport ExportStudyInp(ui::AppState& state, Host& host,
+                              const RpcParams& p) {
   const uint64_t id =
       StudySubject(p.contains("id"), p.value("id", uint64_t{0}),
                    p.contains("study"), p.value("study", uint64_t{0}));
@@ -2730,18 +2943,34 @@ json ExportStudyInp(ui::AppState& state, Host& host, const RpcParams& p) {
   out.close();
   if (!out)
     throw std::runtime_error("could not write " + path.string());
-  return json{{"path", path.string()},
-              {"body", input.bodies[body].bodyName},
-              {"nodes", input.bodies[body].mesh.nodes.size()},
-              {"elements", input.bodies[body].mesh.tets.size()},
-              {"bytes", text.size()}};
+  StudyInpExport done;
+  done.path = path.string();
+  done.body = input.bodies[body].bodyName;
+  done.nodes = input.bodies[body].mesh.nodes.size();
+  done.elements = input.bodies[body].mesh.tets.size();
+  done.bytes = text.size();
+  return done;
+}
+
+// The material of the part's last feature (topo_to_body's import), as one
+// undoable edit.
+void SetLastFeatureMaterial(ui::AppState& state, Document& made,
+                            const std::string& material) {
+  Feature* imp = made.GetFeature(made.FeatureCount() - 1);
+  const json before = DocumentIO::FeatureToJson(*imp);
+  json after = before;
+  after["material"] = material;
+  state.commands->Execute(std::make_unique<ModifyFeatureCommand>(
+                              made.FeatureCount() - 1, before, after),
+                          made);
 }
 
 // check_topology (docs/topopt/README.md#a-static-study-of-the-optimised-shape):
 // the topology result's shape and its solid design domain, each a static
 // study with the topology study's supports, loads and cases, run now and
 // compared case by case.
-json CheckTopology(ui::AppState& state, Host& host, const RpcParams& p) {
+TopoCheckAnswer CheckTopology(ui::AppState& state, Host& host,
+                              const RpcParams& p) {
   ui::ReapBackgroundJobs(state);
   if (host.IsAssembly() || host.part == nullptr)
     throw std::runtime_error("check_topology reads a part's topology study");
@@ -2774,14 +3003,17 @@ json CheckTopology(ui::AppState& state, Host& host, const RpcParams& p) {
   if (!ui::StartSimTopologyCheck(state, host.simSlot, id, threshold, &shapeId,
                                  &solidId, &err, &start))
     throw std::runtime_error("check_topology: " + err);
-  if (!start.reused)
-    return json{{"started", true},
-                {"running", true},
-                {"job", start.jobId},
-                {"kind", "check"},
-                {"shape_study", shapeId},
-                {"solid_study", solidId},
-                {"outlives_client", start.owner == 0}};
+  TopoCheckAnswer out;
+  out.shape_study = shapeId;
+  out.solid_study = solidId;
+  if (!start.reused) {
+    out.started = true;
+    out.running = true;
+    out.job = start.jobId;
+    out.kind = "check";
+    out.outlives_client = start.owner == 0;
+    return out;
+  }
   const fem::StudyRuntime* shape = host.Results(shapeId);
   const fem::StudyRuntime* solid = host.Results(solidId);
   const fem::Study* shapeStudy = host.Find(shapeId);
@@ -2795,47 +3027,41 @@ json CheckTopology(ui::AppState& state, Host& host, const RpcParams& p) {
   const double yield = mp.yieldMPa;
   const auto side = [&](const fem::StudyRuntime& rt, int k, uint64_t sid) {
     const fem::FemResults& r = rt.bodies.front().Case(k);
-    json j{
-        {"study", sid},
-        {"max_displacement_mm", r.maxDisplacement},
-        {"max_displacement_at", {r.maxDispAt.x, r.maxDispAt.y, r.maxDispAt.z}},
-        {"max_von_mises_mpa", r.maxVonMises},
-        {"max_von_mises_at", {r.maxVmAt.x, r.maxVmAt.y, r.maxVmAt.z}},
-        {"volume_mm3", rt.shapeVolume}};
+    TopoCheckSide j;
+    j.study = sid;
+    j.max_displacement_mm = r.maxDisplacement;
+    j.max_displacement_at = remote::Xyz(r.maxDispAt);
+    j.max_von_mises_mpa = r.maxVonMises;
+    j.max_von_mises_at = remote::Xyz(r.maxVmAt);
+    j.volume_mm3 = rt.shapeVolume;
     if (const double fos = FactorOfSafety(r, yield); fos > 0)
-      j["factor_of_safety"] = fos;
+      j.factor_of_safety = fos;
     if (mp.density > 0)
-      j["mass_g"] = rt.shapeVolume * 1e-9 * mp.density * 1000.0;
+      j.mass_g = rt.shapeVolume * 1e-9 * mp.density * 1000.0;
     return j;
   };
-  json cases = json::array();
+  std::vector<TopoCheckCase> cases;
   const size_t n = std::max<size_t>(1, shape->caseNames.size());
   for (size_t k = 0; k < n; ++k) {
-    json a = side(*shape, static_cast<int>(k), shapeId);
-    json b = side(*solid, static_cast<int>(k), solidId);
-    const double da = a["max_displacement_mm"].get<double>();
-    const double db = b["max_displacement_mm"].get<double>();
-    json c{{"name",
-            shape->caseNames.empty() ? std::string{} : shape->caseNames[k]},
-           {"shape", std::move(a)},
-           {"solid", std::move(b)},
-           {"displacement_ratio", db > 0 ? da / db : 0.0}};
+    TopoCheckCase c;
+    c.shape = side(*shape, static_cast<int>(k), shapeId);
+    c.solid = side(*solid, static_cast<int>(k), solidId);
+    const double da = c.shape.max_displacement_mm;
+    const double db = c.solid.max_displacement_mm;
+    c.name = shape->caseNames.empty() ? std::string{} : shape->caseNames[k];
+    c.displacement_ratio = db > 0 ? da / db : 0.0;
     cases.push_back(std::move(c));
   }
-  return json{{"reused", true},
-              {"topology", id},
-              {"threshold", shape->shapeThreshold},
-              {"threshold_lowered_from", shape->shapeThresholdLoweredFrom},
-              {"shape_study", shapeId},
-              {"solid_study", solidId},
-              {"dropped_tets", shape->shapeIslandTets},
-              {"islands",
-               {{"components", trt->islands.components},
-                {"tets", trt->islands.tets},
-                {"volume_mm3", trt->islands.volume},
-                {"keep_faces", trt->islands.keepFaces},
-                {"load_path_broken", trt->islands.loadPathBroken}}},
-              {"cases", std::move(cases)}};
+  out.reused = true;
+  out.topology = id;
+  out.threshold = shape->shapeThreshold;
+  out.threshold_lowered_from = shape->shapeThresholdLoweredFrom;
+  out.dropped_tets = shape->shapeIslandTets;
+  out.islands = TopoIslandsRow{trt->islands.components, trt->islands.keepFaces,
+                               trt->islands.loadPathBroken, trt->islands.tets,
+                               trt->islands.volume};
+  out.cases = std::move(cases);
+  return out;
 }
 
 } // namespace
@@ -2872,13 +3098,13 @@ std::optional<json> HandleSimulationRpc(ui::AppState& state, Document* doc,
     std::optional<uint64_t> of;
     if (p.contains("subject"))
       of = SubjectSlotOf(state, p.at("subject")).id;
-    json out = json::array();
+    SimulationList out;
     for (const ui::PartSlot& slot : state.parts)
       if (slot.kind == ui::DocKind::Simulation)
         if (const fem::SimDocument* sim = ui::SimBySlotId(state, slot.id);
             sim != nullptr && (!of || sim->Subject().docId == *of))
-          out.push_back(SimulationJson(state, slot));
-    return json{{"simulations", std::move(out)}};
+          out.simulations.push_back(SimulationRowOf(state, slot, *sim));
+    return remote::Answer(out);
   }
   if (m == "add_simulation") {
     // The subject: named, else the one the simulation in front analyses,
@@ -2926,7 +3152,7 @@ std::optional<json> HandleSimulationRpc(ui::AppState& state, Document* doc,
                        m == "set_mesh_display";
   uint64_t simSlot = ResolveSimulationSlot(state, p);
   if (simSlot == 0 && m == "list_studies")
-    return json{{"studies", json::array()}}; // nothing analysed it yet
+    return remote::Answer(StudyList{}); // nothing analysed it yet
   // add_study makes the part's or the assembly's first simulation, behind
   // the tab in front; enter_simulation, like the GUI's Simulation button,
   // makes it and brings it forward. Only once the call is known to be
@@ -3223,7 +3449,7 @@ std::optional<json> HandleSimulationRpc(ui::AppState& state, Document* doc,
       throw std::runtime_error(why);
     if (!(g == host.sim->Geometry()))
       host.sim->SetGeometry(std::move(g));
-    return json{{"geometry", SimGeometryJson(state, *host.sim)}};
+    return json{{"geometry", remote::Answer(SimGeometryOf(state, *host.sim))}};
   }
   if (m == "check_sim_geometry") {
     const uint64_t id =
@@ -3234,38 +3460,33 @@ std::optional<json> HandleSimulationRpc(ui::AppState& state, Document* doc,
     if (!fem::CheckSimGeometry(ui::SimContextFor(state, *host.sim), id, check,
                                &why))
       throw std::runtime_error(why);
-    json bodies = json::array();
+    SimGeometryCheckAnswer out;
+    out.study = id;
     for (const fem::GeometryCheck::Body& b : check.bodies)
-      bodies.push_back({{"name", b.name},
-                        {"element_size_mm", b.elementMm},
-                        {"faces", b.faces},
-                        {"edges", b.edges}});
-    json findings = json::array();
+      out.bodies.push_back(SimCheckBody{b.name, b.elementMm, b.faces, b.edges});
     for (const fem::GeometryFinding& f : check.findings) {
-      json fj{{"kind", fem::GeometryFindingKindName(f.kind)},
-              {"body", f.body},
-              {"size_mm", f.sizeMm},
-              {"element_size_mm", f.elementMm},
-              {"suppressible", f.suppressible},
-              {"at_mm", {f.at.x, f.at.y, f.at.z}}};
+      SimCheckFinding row;
+      row.kind = fem::GeometryFindingKindName(f.kind);
+      row.body = f.body;
+      row.size_mm = f.sizeMm;
+      row.element_size_mm = f.elementMm;
+      row.suppressible = f.suppressible;
+      row.at_mm = remote::Xyz(f.at);
       if (!f.element.empty())
-        fj["element"] = f.element;
+        row.element = f.element;
       if (!f.otherElement.empty())
-        fj["other_element"] = f.otherElement;
+        row.other_element = f.otherElement;
       if (f.feature != 0)
-        fj["feature"] = {{"id", f.feature}, {"name", f.featureName}};
+        row.feature = SimNamedRef{f.feature, f.featureName};
       if (f.kind == fem::GeometryFinding::Kind::Gap)
-        fj["through"] = f.throughMaterial ? "material" : "air";
-      findings.push_back(std::move(fj));
+        row.through = f.throughMaterial ? "material" : "air";
+      out.findings.push_back(std::move(row));
     }
-    json out{{"study", id},
-             {"bodies", std::move(bodies)},
-             {"findings", std::move(findings)}};
     if (check.gapsSkipped)
-      out["gaps_skipped"] = true;
+      out.gaps_skipped = true;
     if (!check.note.empty())
-      out["note"] = check.note;
-    return out;
+      out.note = check.note;
+    return remote::Answer(out);
   }
   if (m == "clear_sim_storage") {
     const ui::SimStorage gone = ui::ClearSimStorage(state);
@@ -3356,166 +3577,10 @@ std::optional<json> HandleSimulationRpc(ui::AppState& state, Document* doc,
     return json::object();
   }
   if (m == "list_studies") {
-    json studies = json::array();
-    for (const fem::Study& s : host.Studies()) {
-      // Report evaluated sizes/magnitudes (against current parameters) without
-      // mutating the stored study.
-      fem::Study eval = host.Shown(s); // the document's roles as its own
-      fem::EvaluateStudyExprs(eval, host.Symbols(), nullptr);
-      json loads = json::array();
-      for (const fem::Load& l : eval.loads) {
-        json lj = {{"id", l.id}, {"type", fem::LoadTypeToString(l.type)}};
-        // An assembly study's anchor says whose face it is, or which
-        // occurrence's contact it clamps (S1).
-        if (l.contactWith != 0) {
-          lj["contact_with"] = l.contactWith;
-          lj["contact_with_name"] = host.OccurrenceName(l.contactWith);
-        } else {
-          lj["face"] = {{"feature_id", l.face.featureId},
-                        {"element", l.face.name}};
-        }
-        if (l.occurrenceId != 0) {
-          lj["occurrence"] = l.occurrenceId;
-          lj["occurrence_name"] = host.OccurrenceName(l.occurrenceId);
-        }
-        if (fem::IsThermalLoad(l.type)) {
-          lj.erase("face");
-          const auto given = [&](const char* key, double v) {
-            if (!std::isnan(v))
-              lj[key] = v;
-          };
-          given("temperature_c", l.temperatureC);
-          given("power_w", l.powerW);
-          given("flux_w_m2", l.fluxWm2);
-          given("film_w_m2k", l.filmWm2K);
-          given("ambient_c", l.ambientC);
-          if (l.type == fem::LoadType::HeatGeneration)
-            lj["body"] = l.body;
-          else
-            lj["face"] = {{"feature_id", l.face.featureId},
-                          {"element", l.face.name}};
-        } else if (!fem::IsSupport(l.type))
-          lj["magnitude"] = l.magnitude;
-        if (l.type == fem::LoadType::Pin)
-          lj["fix_rotation"] = l.fixRotation;
-        if (l.type == fem::LoadType::Contact)
-          lj["friction"] = l.friction;
-        if (l.type == fem::LoadType::Held ||
-            l.type == fem::LoadType::Cylindrical)
-          AddFrameSupportFields(l, lj);
-        if (l.type == fem::LoadType::Force || l.type == fem::LoadType::Remote)
-          lj["direction"] = {l.direction.x, l.direction.y, l.direction.z};
-        if (l.type == fem::LoadType::Torque) {
-          lj["torque_nmm"] = l.magnitude;
-          // The axis it turns about: its own, or its cylindrical face's.
-          if (l.HasAxis()) {
-            lj["axis_origin_mm"] = {l.axisOrigin.x, l.axisOrigin.y,
-                                    l.axisOrigin.z};
-            lj["axis_dir"] = {l.axisDirection.x, l.axisDirection.y,
-                              l.axisDirection.z};
-          } else {
-            lj["axis_from_face"] = true;
-          }
-        }
-        if (l.type == fem::LoadType::Remote) {
-          lj["force_n"] = l.magnitude;
-          lj["point_mm"] = {l.point.x, l.point.y, l.point.z};
-        }
-        if (!l.loadCase.empty())
-          lj["case"] = l.loadCase;
-        if (!l.region.IsWhole())
-          lj["region"] = DocumentIO::StudyToJson([&] {
-            fem::Study one;
-            one.loads.push_back(l);
-            return one;
-          }())["loads"][0]["region"];
-        loads.push_back(std::move(lj));
-      }
-      json sj = {{"id", s.id},
-                 {"name", s.name},
-                 {"type", fem::AnalysisTypeToString(s.type)},
-                 {"mesh_size", eval.meshSize},
-                 {"loads", loads},
-                 {"refinements", eval.refinements.size()},
-                 {"has_results", host.Results(s.id) != nullptr},
-                 {"stale", host.Stale(s.id)}};
-      if (Converges(s.type))
-        sj["converge"] = fem::ConvergeModeToString(s.converge);
-      if (s.type == fem::AnalysisType::Modal)
-        sj["free"] = s.freeFree;
-      if (s.type != fem::AnalysisType::Topology)
-        sj["keep"] = fem::KeepModeToString(s.keep);
-      if (s.material)
-        sj["material"] = DocumentIO::StudyMaterialToJson(*s.material);
-      if (s.thermalLoad.On()) {
-        json t = json::object();
-        if (s.thermalLoad.kind == fem::ThermalLoad::Kind::FromStudy)
-          t["from_study"] = s.thermalLoad.fromStudy;
-        else
-          t["uniform_c"] = s.thermalLoad.uniformC;
-        if (s.thermalLoad.hasStressFree)
-          t["stress_free_c"] = s.thermalLoad.stressFreeC;
-        sj["thermal_load"] = std::move(t);
-      }
-      // A contact makes a study nonlinear by itself
-      // (docs/simulation/README.md#contact): its increments are listed,
-      // and `contact` says why it solves on CalculiX.
-      if (fem::IsNonlinear(s) || s.nonlinear.increments > 0) {
-        json n = {{"large_deformation", s.nonlinear.largeDeformation}};
-        if (s.nonlinear.plasticity)
-          n["plasticity"] = true;
-        if (fem::HasContact(s))
-          n["contact"] = true;
-        if (s.nonlinear.increments > 0)
-          n["increments"] = s.nonlinear.increments;
-        if (s.nonlinear.snapThrough)
-          n["snap_through"] = true;
-        if (s.nonlinear.hasImperfection)
-          n["imperfection_mm"] = s.nonlinear.imperfectionMm;
-        if (s.nonlinear.hasDeflectionLimit)
-          n["deflection_limit_mm"] = s.nonlinear.deflectionLimitMm;
-        sj["nonlinear"] = std::move(n);
-      }
-      if (s.type == fem::AnalysisType::Modal ||
-          s.type == fem::AnalysisType::Buckling)
-        sj["num_modes"] = s.numModes;
-      if (!eval.participants.empty()) {
-        json parts = json::array();
-        for (const fem::Participant& pt : eval.participants) {
-          json pj = {{"occurrence", pt.occurrenceId},
-                     {"name", host.OccurrenceName(pt.occurrenceId)},
-                     {"role", fem::ParticipantRoleToString(pt.role)}};
-          if (pt.meshSize > 0.0)
-            pj["mesh_size"] = pt.meshSize;
-          if (pt.role == fem::ParticipantRole::Contact)
-            pj["friction"] = pt.friction;
-          parts.push_back(std::move(pj));
-        }
-        sj["participants"] = parts;
-      }
-      if (s.type == fem::AnalysisType::Topology) {
-        sj["volume_fraction"] = eval.volumeFraction;
-        sj["filter_radius"] = eval.filterRadius;
-        sj["max_iterations"] = eval.maxIterations;
-        sj["keep_faces"] = eval.keepFaces.size();
-        json kos = json::array();
-        for (const fem::KeepOut& k : eval.keepOuts)
-          kos.push_back(KeepOutJson(k));
-        sj["keep_outs"] = std::move(kos);
-      }
-      if (!eval.loadCases.empty()) {
-        json cs = json::array();
-        for (const fem::LoadCase& c : eval.loadCases)
-          cs.push_back({{"name", c.name}, {"weight", c.weight}});
-        sj["load_cases"] = std::move(cs);
-      }
-      if (eval.shapeFrom.study != 0)
-        sj["shape_from"] = ShapeFromJson(eval.shapeFrom);
-      if (s.solver != fem::Solver::Auto)
-        sj["solver"] = fem::SolverToString(s.solver);
-      studies.push_back(std::move(sj));
-    }
-    return json{{"studies", studies}};
+    StudyList out;
+    for (const fem::Study& s : host.Studies())
+      out.studies.push_back(StudyRowOf(host, s));
+    return remote::Answer(out);
   }
 
   // Face-ref decode shared by the study mutation RPCs.
@@ -3903,16 +3968,19 @@ std::optional<json> HandleSimulationRpc(ui::AppState& state, Document* doc,
     return json{{"index", index}};
   }
   if (m == "check_topology") {
+    // rpc-params: study, threshold, recompute, outlive_client
     // rpc-returns-from: src/remote/RemoteSimulation.cpp
-    return CheckTopology(state, host, p);
+    return remote::Answer(CheckTopology(state, host, p));
   }
   if (m == "export_study_inp") {
+    // rpc-params: id, study, path, body, case
     // rpc-returns-from: src/remote/RemoteSimulation.cpp
-    return ExportStudyInp(state, host, p);
+    return remote::Answer(ExportStudyInp(state, host, p));
   }
   if (m == "sample_study") {
+    // rpc-params: id, study, at_mm, case
     // rpc-returns-from: src/remote/RemoteSimulation.cpp
-    return SampleStudy(state, host, p);
+    return remote::Answer(SampleStudy(state, host, p));
   }
   // A face a feature suppressed for the analysis made is not in the shape
   // the study solves (docs/simulation/README.md#the-geometry-step): a load
@@ -4479,7 +4547,9 @@ std::optional<json> HandleSimulationRpc(ui::AppState& state, Document* doc,
     // rpc-returns-from: src/remote/RemoteSimulation.cpp
     const std::vector<fem::StudyProblem> problems =
         ui::CheckStudyNow(state, id, true);
-    json out{{"ok", problems.empty()}, {"problems", ProblemsJson(problems)}};
+    StudyCheckAnswer out;
+    out.ok = problems.empty();
+    out.problems = ProblemRowsOf(problems);
     // What `ok` covers and what it does not: the setup rules and the
     // planner were read, and what a run refuses only after it has meshed
     // and assembled (a part its supports leave free to move, a pin that
@@ -4502,8 +4572,8 @@ std::optional<json> HandleSimulationRpc(ui::AppState& state, Document* doc,
                    "supports that leave the part free to move, a pin that "
                    "lifts off, a solve that does not converge. run_study "
                    "answers those");
-    AttachReceipt(out, r);
-    return out;
+    out.receipt = ReceiptOf(r);
+    return remote::Answer(out);
   }
   if (m == "set_mesh_display") {
     // Draw the kept mesh in place of the body (display only).
@@ -6473,15 +6543,8 @@ std::optional<json> HandleSimulationRpc(ui::AppState& state, Document* doc,
       throw std::runtime_error("topo_to_body: " + err);
     }
     Document* made = state.document.get();
-    if (!material.empty() && made->FeatureCount() > 0) {
-      Feature* imp = made->GetFeature(made->FeatureCount() - 1);
-      const json before = DocumentIO::FeatureToJson(*imp);
-      json after = before;
-      after["material"] = material;
-      state.commands->Execute(std::make_unique<ModifyFeatureCommand>(
-                                  made->FeatureCount() - 1, before, after),
-                              *made);
-    }
+    if (!material.empty() && made->FeatureCount() > 0)
+      SetLastFeatureMaterial(state, *made, material);
     double volume = 0.0;
     bool valid = !made->GetBodies().empty();
     for (const Body& body : made->GetBodies()) {
@@ -6493,14 +6556,16 @@ std::optional<json> HandleSimulationRpc(ui::AppState& state, Document* doc,
         ui::SetActivePart(state, i);
         break;
       }
-    return json{{"part", name},
-                {"part_id", partId},
-                {"path", path},
-                {"triangles", stats.triangles},
-                {"watertight", stats.watertight},
-                {"threshold", thr},
-                {"volume_mm3", volume},
-                {"valid", valid}};
+    TopoBodyAnswer out;
+    out.part = name;
+    out.part_id = partId;
+    out.path = path;
+    out.triangles = stats.triangles;
+    out.watertight = stats.watertight;
+    out.threshold = thr;
+    out.volume_mm3 = volume;
+    out.valid = valid;
+    return remote::Answer(out);
   }
   if (m == "enter_simulation") {
     // Enter the FEM simulation workspace (the GUI mode), optionally selecting a
