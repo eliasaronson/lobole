@@ -62,7 +62,7 @@ def _strip_comments(src):
 
 class _Type:
     """A parsed member type: kind in scalar/optional/nullable/vector/array/
-    variant/struct, with its arguments."""
+    variant/map/struct, with its arguments."""
 
     def __init__(self, kind, args=(), text=None, n=None):
         self.kind, self.args, self.text, self.n = kind, list(args), text, n
@@ -100,6 +100,9 @@ def _parse_type(t, where):
                          n=int(args[1]))
         if head == "std::variant" and len(args) >= 2:
             return _Type("variant", [_parse_type(a, where) for a in args])
+        if head == "std::map" and len(args) == 2 and \
+                args[0] == "std::string":
+            return _Type("map", [_parse_type(args[1], where)])
         raise ResultSyntaxError(f"{where}: '{t}' is not a result type "
                                 "(the table in src/remote/RpcResult.h)")
     if t in INTS:
@@ -277,6 +280,8 @@ class Results:
             return self._type_text(t.args[0], where) + dim
         if t.kind == "variant":
             return "|".join(self._type_text(a, where) for a in t.args)
+        if t.kind == "map":
+            return "{*:" + self._type_text(t.args[0], where) + "}"
         raise AssertionError(t.kind)
 
     def fields(self, name):

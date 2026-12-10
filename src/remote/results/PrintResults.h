@@ -92,7 +92,7 @@ struct PrintJobObject {
   uint64_t created_by;
   MassPrintSettings settings;
   std::string described;
-  remote::FreeObject slicer;
+  std::map<std::string, std::string> slicer;
   size_t triangles;
   std::optional<std::string> mesh_note;
   std::optional<std::string> source_part;

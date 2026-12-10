@@ -8,6 +8,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <set>
 #include <stdexcept>
@@ -47,6 +48,9 @@
 //   std::vector<T>, std::array<T, N>   T[], T[N]
 //   a struct with LOBOLE_RESULT        {...}
 //   std::variant<A, B>                 A|B
+//   std::map<std::string, T>           {*:T}, an object keyed by names the
+//                                      caller chose (a swept variable, a
+//                                      ply material)
 //   remote::FreeObject, AnyValue       object, any (open data, named in
 //                                      tests/rpc_results_gate.py's list)
 //
@@ -118,6 +122,9 @@ struct IsVector<std::vector<T, A>> : std::true_type {};
 template <class T> struct IsArray : std::false_type {};
 template <class T, size_t N>
 struct IsArray<std::array<T, N>> : std::true_type {};
+template <class T> struct IsMap : std::false_type {};
+template <class T, class C, class A>
+struct IsMap<std::map<std::string, T, C, A>> : std::true_type {};
 template <class T> struct IsVariant : std::false_type {};
 template <class... T> struct IsVariant<std::variant<T...>> : std::true_type {};
 
@@ -182,6 +189,11 @@ template <class T> nlohmann::json Encode(const T& v) {
     for (const auto& x : v)
       a.push_back(Encode(x));
     return a;
+  } else if constexpr (IsMap<T>::value) {
+    nlohmann::json o = nlohmann::json::object();
+    for (const auto& [k, x] : v)
+      o[k] = Encode(x);
+    return o;
   } else if constexpr (IsVariant<T>::value) {
     return std::visit([](const auto& x) { return Encode(x); }, v);
   } else if constexpr (IsResult<T>::value) {
@@ -224,6 +236,8 @@ template <class T> std::string TypeText() {
                   "the row grammar has no array of a union");
     return TypeText<typename T::value_type>() + "[" +
            std::to_string(std::tuple_size_v<T>) + "]";
+  } else if constexpr (IsMap<T>::value) {
+    return "{*:" + TypeText<typename T::mapped_type>() + "}";
   } else if constexpr (IsVariant<T>::value) {
     return []<class... A>(std::type_identity<std::variant<A...>>) {
       std::string s;
@@ -378,6 +392,11 @@ void ReadBackInto(const nlohmann::json& j, T& v, ReadMode mode,
          (std::to_string(v.size()) + " values").c_str());
     for (size_t k = 0; k < v.size(); ++k)
       ReadBackInto(j[k], v[k], mode, where + "[" + std::to_string(k) + "]");
+  } else if constexpr (IsMap<T>::value) {
+    need(j.is_object(), "an object");
+    v.clear();
+    for (auto it = j.begin(); it != j.end(); ++it)
+      ReadBackInto(it.value(), v[it.key()], mode, where + "." + it.key());
   } else if constexpr (IsVariant<T>::value) {
     bool read = false;
     std::string tried;

@@ -99,8 +99,11 @@ def _result_classes(cls, parsed, out):
                 sub = cls + title(e["name"])
                 if len(literals) > 1:
                     sub += str(literals.index(a) + 1)
-                _result_classes(sub, a, out)
-                t = sub
+                if a.get("map") is not None:
+                    t = f"dict[str, {_map_values(sub, a['map'], out)}]"
+                else:
+                    _result_classes(sub, a, out)
+                    t = sub
                 if a.get("array"):
                     t = f"list[{t}]"
                 for _ in a.get("outer") or []:
@@ -118,6 +121,30 @@ def _result_classes(cls, parsed, out):
     out.append(f"{cls} = TypedDict({cls!r}, {{")
     out += fields
     out.append("})")
+
+
+def _map_values(cls, values, out):
+    """The value type of a map `{*:T}`: a class for an object literal
+    (`<cls>Value`), the scalar's type otherwise."""
+    types = []
+    for v in values:
+        if v["kind"] == "object_lit" and v.get("map") is not None:
+            t = f"dict[str, {_map_values(cls + 'Value', v['map'], out)}]"
+        elif v["kind"] == "object_lit":
+            _result_classes(cls + "Value", v, out)
+            t = cls + "Value"
+        elif v["kind"] == "literal":
+            t = f"Literal[{v['text']!r}]"
+        else:
+            t = _result_alt_type(v)
+        if v["kind"] == "object_lit":
+            if v.get("array"):
+                t = f"list[{t}]"
+            for _ in v.get("outer") or []:
+                t = f"list[{t}]"
+        if t not in types:
+            types.append(t)
+    return " | ".join(types)
 
 
 def _result_alt_type(alt):

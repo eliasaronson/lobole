@@ -1586,50 +1586,39 @@ Nullable<StateRevision> StateRevisionOf(const ui::AppState& state,
 }
 
 // describe's `materials`: each slug's properties, the ones it has.
-remote::FreeObject MaterialsObject() {
-  json out = json::object();
+std::map<std::string, DescribeMaterial> MaterialsMap() {
+  std::map<std::string, DescribeMaterial> out;
   for (const std::string& slug : CADMaterials::MaterialLibrary::AllSlugs()) {
     const auto& mp = CADMaterials::MaterialLibrary::GetMaterial(
         CADMaterials::MaterialLibrary::MaterialTypeFromString(slug));
-    json j{{"name", mp.name}};
-    const auto put = [&](const char* key, double v) {
+    DescribeMaterial& m = out[slug];
+    m.name = mp.name;
+    const auto put = [](std::optional<double>& at, double v) {
       if (v > 0.0)
-        j[key] = v;
+        at = v;
     };
-    put("density_kg_m3", mp.density);
-    put("young_gpa", mp.youngGPa);
-    put("poisson", mp.poisson);
-    put("yield_mpa", mp.yieldMPa);
-    put("ultimate_mpa", mp.ultimateMPa);
-    put("interlayer_mpa", mp.interlayerMPa);
+    put(m.density_kg_m3, mp.density);
+    put(m.young_gpa, mp.youngGPa);
+    put(m.poisson, mp.poisson);
+    put(m.yield_mpa, mp.yieldMPa);
+    put(m.ultimate_mpa, mp.ultimateMPa);
+    put(m.interlayer_mpa, mp.interlayerMPa);
     if (mp.yieldStrainPct > 0.0) {
-      j["yield_strain_pct"] = mp.yieldStrainPct;
-      j["yield_strain_source"] = mp.yieldStrainBasis;
+      m.yield_strain_pct = mp.yieldStrainPct;
+      m.yield_strain_source = mp.yieldStrainBasis;
     }
-    put("conductivity_w_mk", mp.conductivityWmK);
-    put("expansion_per_k", mp.expansionPerK);
+    put(m.conductivity_w_mk, mp.conductivityWmK);
+    put(m.expansion_per_k, mp.expansionPerK);
     if (!std::isnan(mp.serviceMaxC))
-      j["service_max_c"] = mp.serviceMaxC;
+      m.service_max_c = mp.serviceMaxC;
     // A thermostatic bimetal's maker's constants
     // (docs/simulation/README.md#material-data).
     if (mp.specificCurvaturePerK > 0.0)
-      j["bimetal"] = {
-          {"specific_curvature_per_k", mp.specificCurvaturePerK},
-          {"specific_curvature_tolerance", mp.specificCurvatureTolerance},
-          {"specific_deflection_per_k", mp.specificDeflectionPerK},
-          {"linear_from_c", mp.linearFromC},
-          {"linear_to_c", mp.linearToC}};
-    out[slug] = std::move(j);
+      m.bimetal = DescribeBimetal{
+          mp.specificCurvaturePerK, mp.specificCurvatureTolerance,
+          mp.specificDeflectionPerK, mp.linearFromC, mp.linearToC};
   }
-  return remote::FreeObject{std::move(out)};
-}
-
-// describe's `constraint_value_units`: each constraint kind's unit.
-remote::FreeObject ConstraintValueUnitsObject() {
-  json u = json::object();
-  for (const auto& [kind, unit] : remote::ConstraintValueUnits())
-    u[kind] = unit;
-  return remote::FreeObject{std::move(u)};
+  return out;
 }
 
 // frame_stats' phase split, by render::FramePhase.
@@ -2382,7 +2371,12 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
     out.joint_kinds = DocumentIO::JointKindNames();
     out.route_kinds = ContractVocabulary("route_kinds")->values;
     out.route_type_kinds = ContractVocabulary("route_type_kinds")->values;
-    out.constraint_value_units = remote::ConstraintValueUnitsObject();
+    {
+      std::map<std::string, std::string>& units =
+          out.constraint_value_units.emplace();
+      for (const auto& [kind, unit] : remote::ConstraintValueUnits())
+        units[kind] = unit;
+    }
     out.extrude_modes = std::vector<std::string>{"new_body", "add", "cut"};
     out.extrude_end_modes = std::vector<std::string>{
         "blind", "symmetric", "two_sided", "up_to_face", "through_all"};
@@ -2391,7 +2385,7 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
     out.axis_kinds = std::vector<std::string>{
         "x", "y", "z", "sketch_line", "datum_axis", "custom"};
     out.material_slugs = ContractVocabulary("material_slugs")->values;
-    out.materials = remote::MaterialsObject();
+    out.materials = remote::MaterialsMap();
     out.views = ContractVocabulary("views")->values;
     return remote::Answer(out);
   }

@@ -233,9 +233,25 @@ struct SweepPoint {
   std::vector<SweepReading> requirements;
   bool ok;
   std::optional<std::vector<std::string>> why;
-  remote::FreeObject values;
+  std::map<std::string, double> values;
 };
 LOBOLE_RESULT(SweepPoint, parts, requirements, ok, why, values)
+
+// Where a swept variable first failed on one side of its value: the last
+// value that held (null when the first step failed), the first that did
+// not, and why.
+struct SweepBound {
+  remote::Nullable<double> last_ok;
+  double failed;
+  std::string why;
+};
+LOBOLE_RESULT(SweepBound, last_ok, failed, why)
+
+struct SweepFailure {
+  std::optional<SweepBound> below;
+  std::optional<SweepBound> above;
+};
+LOBOLE_RESULT(SweepFailure, below, above)
 
 // design_sweep: the plan and its job (async), or the sweep once run. `base`
 // is null when the sweep was cancelled before a copy was read;
@@ -245,7 +261,7 @@ struct DesignSweepAnswer {
   std::optional<remote::Nullable<SweepPoint>> base;
   std::optional<bool> cancelled;
   size_t cap;
-  std::optional<remote::FreeObject> first_failure;
+  std::optional<std::map<std::string, SweepFailure>> first_failure;
   uint64_t job;
   std::optional<std::string> kind;
   std::vector<SweepNotSwept> not_swept;
@@ -269,7 +285,7 @@ struct DesignSweepResult {
   std::optional<remote::Nullable<SweepPoint>> base;
   std::optional<bool> cancelled;
   std::optional<size_t> cap;
-  std::optional<remote::FreeObject> first_failure;
+  std::optional<std::map<std::string, SweepFailure>> first_failure;
   std::optional<double> fraction;
   uint64_t job;
   std::optional<std::string> label;

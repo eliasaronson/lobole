@@ -290,7 +290,7 @@ struct SettingsValues {
   std::string git_user_name;
   std::string gpu_device;
   bool idle_throttle;
-  remote::FreeObject keys;
+  std::map<std::string, std::string> keys;
   bool lock_lights_to_model;
   std::string mesh_representation;
   bool nav_invert_wheel;
@@ -809,6 +809,39 @@ struct DescribeEntityType {
 };
 LOBOLE_RESULT(DescribeEntityType, type, since_version, params)
 
+// A thermostatic bimetal's maker's constants.
+struct DescribeBimetal {
+  double specific_curvature_per_k;
+  double specific_curvature_tolerance;
+  double specific_deflection_per_k;
+  double linear_from_c;
+  double linear_to_c;
+};
+LOBOLE_RESULT(DescribeBimetal, specific_curvature_per_k,
+              specific_curvature_tolerance, specific_deflection_per_k,
+              linear_from_c, linear_to_c)
+
+// A material of the library: the properties it has.
+struct DescribeMaterial {
+  std::string name;
+  std::optional<double> density_kg_m3;
+  std::optional<double> young_gpa;
+  std::optional<double> poisson;
+  std::optional<double> yield_mpa;
+  std::optional<double> ultimate_mpa;
+  std::optional<double> interlayer_mpa;
+  std::optional<double> yield_strain_pct;
+  std::optional<std::string> yield_strain_source;
+  std::optional<double> conductivity_w_mk;
+  std::optional<double> expansion_per_k;
+  std::optional<double> service_max_c;
+  std::optional<DescribeBimetal> bimetal;
+};
+LOBOLE_RESULT(DescribeMaterial, name, density_kg_m3, young_gpa, poisson,
+              yield_mpa, ultimate_mpa, interlayer_mpa, yield_strain_pct,
+              yield_strain_source, conductivity_w_mk, expansion_per_k,
+              service_max_c, bimetal)
+
 // The methods; without `method`, also every vocabulary a call takes.
 struct DescribeAnswer {
   std::string app;
@@ -824,13 +857,13 @@ struct DescribeAnswer {
   std::optional<std::vector<std::string>> joint_kinds;
   std::optional<std::vector<std::string>> route_kinds;
   std::optional<std::vector<std::string>> route_type_kinds;
-  std::optional<remote::FreeObject> constraint_value_units;
+  std::optional<std::map<std::string, std::string>> constraint_value_units;
   std::optional<std::vector<std::string>> extrude_modes;
   std::optional<std::vector<std::string>> extrude_end_modes;
   std::optional<std::vector<std::string>> drawing_dim_kinds;
   std::optional<std::vector<std::string>> axis_kinds;
   std::optional<std::vector<std::string>> material_slugs;
-  std::optional<remote::FreeObject> materials;
+  std::optional<std::map<std::string, DescribeMaterial>> materials;
   std::optional<std::vector<std::string>> views;
 };
 LOBOLE_RESULT(DescribeAnswer, app, api_version, document_format_version,

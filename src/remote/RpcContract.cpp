@@ -375,7 +375,19 @@ ResultAlt ParseResultAlt(const std::string& key, const std::string& a) {
       Fail(key, "bad object literal " + a);
     alt.literal = true;
     alt.base.kind = Kind::Object;
-    alt.fields = ResultEntries(a.substr(1, close - 1), alt.open);
+    const std::string inner = Trim(a.substr(1, close - 1));
+    if (inner.size() > 1 && inner.front() == '*' &&
+        Trim(inner.substr(1)).front() == ':') {
+      // A map `{*:T}`: its values' type, after the colon.
+      alt.map = true;
+      const std::string t = Trim(Trim(inner.substr(1)).substr(1));
+      for (const std::string& v : SplitTop(t, '|'))
+        alt.values.push_back(ParseResultAlt(key, Trim(v)));
+      if (alt.values.empty())
+        Fail(key, "a map {*:T} names no value type");
+    } else {
+      alt.fields = ResultEntries(a.substr(1, close - 1), alt.open);
+    }
     dims = ArrayDims(key, a, close + 1);
   } else if (a.front() == '\'' || a.front() == '@') {
     alt.base = ParseAlt(key, a);
@@ -447,10 +459,15 @@ bool TypedEntry(const std::string& e) {
 nlohmann::json ResultObjectSchema(const std::vector<ResultField>& fields,
                                   bool open);
 
+nlohmann::json AltsSchema(const std::vector<ResultAlt>& alts);
+
 nlohmann::json ResultAltSchema(const ResultAlt& alt) {
   nlohmann::json s;
   if (alt.literal) {
-    s = ResultObjectSchema(alt.fields, alt.open);
+    s = alt.map
+            ? nlohmann::json{{"type", "object"},
+                             {"additionalProperties", AltsSchema(alt.values)}}
+            : ResultObjectSchema(alt.fields, alt.open);
     if (alt.base.array) {
       s = {{"type", "array"}, {"items", s}};
       if (alt.base.length >= 0)
@@ -467,27 +484,31 @@ nlohmann::json ResultAltSchema(const ResultAlt& alt) {
   return s;
 }
 
+// A union's schema: one alternative, or anyOf them, its literals one enum.
+nlohmann::json AltsSchema(const std::vector<ResultAlt>& in) {
+  std::vector<nlohmann::json> alts;
+  nlohmann::json literals = nlohmann::json::array();
+  for (const ResultAlt& a : in) {
+    if (!a.literal && a.base.kind == Kind::Literal) {
+      literals.push_back(a.base.text);
+      continue;
+    }
+    if (!literals.empty())
+      alts.push_back({{"type", "string"}, {"enum", literals}});
+    literals = nlohmann::json::array();
+    alts.push_back(ResultAltSchema(a));
+  }
+  if (!literals.empty())
+    alts.push_back({{"type", "string"}, {"enum", literals}});
+  return alts.size() == 1 ? alts.front() : nlohmann::json{{"anyOf", alts}};
+}
+
 nlohmann::json ResultObjectSchema(const std::vector<ResultField>& fields,
                                   bool open) {
   nlohmann::json props = nlohmann::json::object();
   nlohmann::json required = nlohmann::json::array();
   for (const ResultField& f : fields) {
-    std::vector<nlohmann::json> alts;
-    nlohmann::json literals = nlohmann::json::array();
-    for (const ResultAlt& a : f.alts) {
-      if (!a.literal && a.base.kind == Kind::Literal) {
-        literals.push_back(a.base.text);
-        continue;
-      }
-      if (!literals.empty())
-        alts.push_back({{"type", "string"}, {"enum", literals}});
-      literals = nlohmann::json::array();
-      alts.push_back(ResultAltSchema(a));
-    }
-    if (!literals.empty())
-      alts.push_back({{"type", "string"}, {"enum", literals}});
-    props[f.name] =
-        alts.size() == 1 ? alts.front() : nlohmann::json{{"anyOf", alts}};
+    props[f.name] = AltsSchema(f.alts);
     if (f.required)
       required.push_back(f.name);
   }

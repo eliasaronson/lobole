@@ -11,6 +11,9 @@
 namespace ui {
 struct AppState;
 }
+namespace fem {
+struct Layup;
+}
 namespace meshfit {
 struct Result;
 }
@@ -79,6 +82,10 @@ nlohmann::json MinRadius(const partmeasure::RadiusReading& reading);
 // compare_scan: scancompare::ReplyJson and the receipt into ScanComparison
 // (RemoteScanCompare.cpp).
 nlohmann::json ScanComparison(const scancompare::Outcome& outcome);
+
+// list_simulations' and set_shell's `layup`: DocumentIO::LayupToJson into
+// SimLayup (RemoteSimulation.cpp).
+nlohmann::json Layup(const fem::Layup& layup);
 
 // check_attachment's mates and holds counted by kind into one member per
 // kind (a kind with none throws) go through remote::AttachmentJson

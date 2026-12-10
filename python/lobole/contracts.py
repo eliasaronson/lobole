@@ -144,6 +144,12 @@ def validate(schema, value, operation, path='/params'):
             fail()
     if isinstance(value, str) and len(value) < schema.get('minLength', 0):
         fail()
+    # A map (a result's `{*:T}`): every value is one of its values.
+    if isinstance(value, dict) and \
+            isinstance(schema.get('additionalProperties'), dict):
+        for key in sorted(value):
+            validate(schema['additionalProperties'], value[key], operation,
+                     path + '/' + key)
     if isinstance(value, dict) and 'properties' in schema:
         props = schema['properties']
         # Sorted: the server's objects iterate in key order. Unknown keys

@@ -1708,14 +1708,6 @@ SketchImportCounts SketchImportCountsOf(const std::map<std::string, int>& by) {
   return out;
 }
 
-// import_sketch's `not_imported`: counted by the file's own entity names.
-FreeObject SketchImportKindsOf(const std::map<std::string, int>& by) {
-  FreeObject out;
-  for (const auto& [name, n] : by)
-    out.value[name] = n;
-  return out;
-}
-
 SectionPiece PieceOf(const SketchFeature& sk, uint32_t id,
                      const sketch::PieceFit& p) {
   const auto finite = [](double v) {
@@ -2412,7 +2404,7 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
     out.sketch_id = r.sketchId;
     out.entity_ids.assign(r.entityIds.begin(), r.entityIds.end());
     out.imported = SketchImportCountsOf(r.imported);
-    out.not_imported = SketchImportKindsOf(r.notImported);
+    out.not_imported = r.notImported;
     out.units.unit = r.unit;
     out.units.source = r.unitSource;
     for (const glm::dvec2& e : r.openEnds)

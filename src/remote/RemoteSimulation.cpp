@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 #include "remote/RemoteSimulation.h"
+#include "remote/AnswerReadBack.h"
 
 #include "cad/CADMaterials.h"
 #include "core/Command.h"
@@ -1109,22 +1110,10 @@ void ApplySimSettings(fem::SimDocument& sim, SimSettings set) {
 // each suppressed feature by id and name (and its part on an assembly), the
 // symmetry plane.
 
-// A shell's laminate as DocumentIO::LayupToJson writes it; the materials
-// keyed by their names.
+// A shell's laminate as DocumentIO::LayupToJson writes it (the project
+// file's form), read strictly; the materials keyed by their names.
 SimLayup LayupOf(const fem::Layup& layup) {
-  SimLayup out;
-  out.reference_direction = layup.reference;
-  out.materials.value = DocumentIO::LayupToJson(layup).at("materials");
-  for (const fem::PlySpec& p : layup.plies) {
-    SimLayupPly ply;
-    ply.material = p.material;
-    ply.thickness_mm = p.thicknessMm;
-    ply.angle_deg = p.angleDeg;
-    if (p.core) // v258, written only for a core
-      ply.core = true;
-    out.plies.push_back(std::move(ply));
-  }
-  return out;
+  return ReadBackStrict<SimLayup>(DocumentIO::LayupToJson(layup), "layup");
 }
 
 SimGeometryRow SimGeometryOf(ui::AppState& state, const fem::SimDocument& sim) {
@@ -1485,6 +1474,8 @@ StudyRow StudyRowOf(Host& host, const fem::Study& s) {
 }
 
 } // namespace
+
+json readback::Layup(const fem::Layup& layup) { return Answer(LayupOf(layup)); }
 
 // FEM study RPCs, carved out of RemoteServer::HandleSemantic. All act on the
 // active PART or, since S1, the active ASSEMBLY (see Host above); a drawing

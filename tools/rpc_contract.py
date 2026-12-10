@@ -18,7 +18,8 @@ given (`face^place:object, frame^place:int`), and the schema says so as
 A `returns` column is the same grammar plus object literals, which a
 response nests and a request does not: `bodies:{name:string,
 volume_mm3:number}[]`, and `{..., *}` for an object that carries more keys
-than it lists (a feature's per-type fields). The server publishes the
+than it lists (a feature's per-type fields), and `{*:T}` for a map, an
+object whose keys are names the caller chose. The server publishes the
 column as written; this is its one reader (parse_result_column,
 result_schema), and rpc_contracts_smoke and every strict client
 (lobole.client) hold the app's answers to it.
@@ -84,10 +85,17 @@ def _alt(key, a, objects=False):
         if not m:
             raise ContractSyntaxError(
                 f"contract key '{key}': bad object literal {a}")
-        return {"kind": "object_lit", "array": m.group(2) is not None,
-                "length": int(m.group(3)) if m.group(3) else None,
-                "outer": _outer(key, m.group(4), objects),
-                **_entries(m.group(1), objects=True)}
+        shape = {"kind": "object_lit", "array": m.group(2) is not None,
+                 "length": int(m.group(3)) if m.group(3) else None,
+                 "outer": _outer(key, m.group(4), objects)}
+        inner = m.group(1).strip()
+        mm = re.match(r"^\*\s*:(.*)$", inner, re.S)
+        if mm:
+            # A map {*:T}: an object keyed by names the caller chose.
+            values = [_alt(key, v.strip(), objects)
+                      for v in split_top(mm.group(1).strip(), "|")]
+            return {**shape, "entries": [], "open": False, "map": values}
+        return {**shape, **_entries(m.group(1), objects=True)}
     if a[0] == "'":
         if len(a) < 2 or a[-1] != "'":
             raise ContractSyntaxError(
@@ -213,7 +221,10 @@ def revision_schema():
 
 def _alt_schema(alt, vocab):
     k = alt["kind"]
-    if k == "object_lit":
+    if k == "object_lit" and alt.get("map") is not None:
+        s = {"type": "object",
+             "additionalProperties": _alts_schema(alt["map"], vocab)}
+    elif k == "object_lit":
         s = _object_schema(alt["entries"], alt["open"], vocab)
     elif k == "vocab":
         if vocab is None or alt["text"] not in vocab:
@@ -266,21 +277,27 @@ def result_schema(parsed, vocab):
     return out
 
 
+def _alts_schema(in_alts, vocab):
+    """A union's schema: one alternative, or anyOf them, its literals one
+    enum."""
+    alts, literals = [], []
+    for a in in_alts:
+        if a["kind"] == "literal":
+            literals.append(a["text"])
+            continue
+        if literals:
+            alts.append({"type": "string", "enum": literals})
+            literals = []
+        alts.append(_alt_schema(a, vocab))
+    if literals:
+        alts.append({"type": "string", "enum": literals})
+    return alts[0] if len(alts) == 1 else {"anyOf": alts}
+
+
 def _object_schema(params, is_open, vocab):
     props, required = {}, []
     for p in params:
-        alts, literals = [], []
-        for a in p["alts"]:
-            if a["kind"] == "literal":
-                literals.append(a["text"])
-                continue
-            if literals:
-                alts.append({"type": "string", "enum": literals})
-                literals = []
-            alts.append(_alt_schema(a, vocab))
-        if literals:
-            alts.append({"type": "string", "enum": literals})
-        props[p["name"]] = alts[0] if len(alts) == 1 else {"anyOf": alts}
+        props[p["name"]] = _alts_schema(p["alts"], vocab)
         if p["required"]:
             required.append(p["name"])
     out = {"type": "object", "properties": props, "required": required}

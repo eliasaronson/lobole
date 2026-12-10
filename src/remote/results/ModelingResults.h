@@ -41,7 +41,7 @@ struct SketchImportAnswer {
   SketchImportCounts imported;
   // Counted by the FILE's own entity names (a DXF's record types, an SVG's
   // element kinds), which the file chooses.
-  remote::FreeObject not_imported;
+  std::map<std::string, int> not_imported;
   SketchImportUnits units;
   std::optional<std::array<double, 2>> recentred_by;
   std::vector<std::array<double, 2>> open_ends;

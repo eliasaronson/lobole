@@ -221,6 +221,12 @@ inline void ValidateInspectionValue(const nlohmann::json& schema,
       value.get_ref<const std::string&>().size() <
           schema["minLength"].get<size_t>())
     fail(schema);
+  // A map (a result's `{*:T}`): every value is one of its values.
+  if (value.is_object() && schema.contains("additionalProperties") &&
+      schema["additionalProperties"].is_object())
+    for (auto it = value.begin(); it != value.end(); ++it)
+      ValidateInspectionValue(schema["additionalProperties"], it.value(),
+                              operation, path + "/" + it.key());
   // An object schema without `properties` is an opaque object (a feature
   // spec): its own parser checks inside it.
   if (value.is_object() && schema.contains("properties")) {

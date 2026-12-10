@@ -89,11 +89,35 @@ struct SimLayupPly {
 };
 LOBOLE_RESULT(SimLayupPly, material, thickness_mm, angle_deg, core)
 
+// A ply material as set: its stiffnesses, density and, when given, its
+// strengths (a core's shear strength isotropic or by direction).
+struct SimPlyMaterial {
+  double e1_gpa;
+  double e2_gpa;
+  double g12_gpa;
+  double nu12;
+  double g13_gpa;
+  double g23_gpa;
+  double density_kg_m3;
+  std::optional<double> xt_mpa;
+  std::optional<double> xc_mpa;
+  std::optional<double> yt_mpa;
+  std::optional<double> yc_mpa;
+  std::optional<double> s12_mpa;
+  std::optional<double> tau_mpa;
+  std::optional<double> tau_l_mpa;
+  std::optional<double> tau_w_mpa;
+  std::optional<double> e3_gpa;
+};
+LOBOLE_RESULT(SimPlyMaterial, e1_gpa, e2_gpa, g12_gpa, nu12, g13_gpa, g23_gpa,
+              density_kg_m3, xt_mpa, xc_mpa, yt_mpa, yc_mpa, s12_mpa, tau_mpa,
+              tau_l_mpa, tau_w_mpa, e3_gpa)
+
 // A shell's laminate as set: `materials` is keyed by the names the caller
 // gave its ply materials.
 struct SimLayup {
   std::array<double, 3> reference_direction;
-  remote::FreeObject materials;
+  std::map<std::string, SimPlyMaterial> materials;
   std::vector<SimLayupPly> plies;
 };
 LOBOLE_RESULT(SimLayup, reference_direction, materials, plies)

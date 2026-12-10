@@ -25,8 +25,10 @@
 #include "core/catalog/Catalog.h"
 #include "core/features/BearingFeature.h"
 #include "core/features/ImportFeature.h"
+#include "core/fem/SimDocument.h"
 #include "core/io/RecognitionJson.h"
 #include "core/io/Serialization.h"
+#include "core/io/SerializeSimulation.h"
 #include "core/io/Settings.h"
 #include "core/tube/Rules.h"
 #include "remote/AnswerReadBack.h"
@@ -38,6 +40,7 @@
 #include "remote/results/MeasureResults.h"
 #include "remote/results/ModelingResults.h"
 #include "remote/results/PrintResults.h"
+#include "remote/results/SimulationResults.h"
 #include "ui/AppState.h"
 #include "ui/BearingActions.h"
 #include "ui/DocumentSlots.h"
@@ -937,6 +940,61 @@ TEST_CASE("min_radius answers its struct on every branch",
   // `fasteners` is the handler's own, beside the reading.
   declared.erase("fasteners");
   CHECK(Unreached(declared, reached) == std::set<std::string>{});
+}
+
+// --- a shell's laminate
+// -------------------------------------------------------
+
+TEST_CASE("A layup answers its struct with every material's keys",
+          "[remote][contract][shell]") {
+  fem::Layup layup;
+  layup.reference = {0.0, 1.0, 0.0};
+  // Every way a ply material is written: stiffness alone, with strengths,
+  // a core whose shear strength is isotropic or by direction, a core's
+  // flatwise modulus.
+  for (int k = 0; k < 4; ++k) {
+    fem::PlyMaterialSpec m;
+    m.name = "m" + std::to_string(k);
+    m.e1Gpa = 70.0;
+    m.e2Gpa = 5.0;
+    m.g12Gpa = 3.0;
+    m.nu12 = 0.3;
+    m.g13Gpa = 3.0;
+    m.g23Gpa = 2.0;
+    m.densityKgM3 = 1500.0;
+    m.strengths = k == 1;
+    m.xtMpa = m.xcMpa = m.ytMpa = m.ycMpa = m.s12Mpa = 100.0;
+    m.coreStrengths = k >= 2;
+    m.coreShearIsotropic = k == 2;
+    m.tauLMpa = 1.0;
+    m.tauWMpa = 0.5;
+    m.e3Gpa = k == 3 ? 0.1 : 0.0;
+    layup.materials.push_back(m);
+    layup.plies.push_back({m.name, 0.25, 45.0 * k, k >= 2});
+  }
+  const json written = DocumentIO::LayupToJson(layup);
+  json answer;
+  REQUIRE_NOTHROW(answer = remote::readback::Layup(layup));
+  CHECK(answer == written);
+  std::set<std::string> reached;
+  JsonPaths(answer, "", reached);
+  // A map's keys are the caller's names, so its paths are by value.
+  std::set<std::string> declared;
+  for (const std::string& p : StructPaths<remote::SimLayup>(""))
+    declared.insert(p);
+  std::set<std::string> reachedByValue;
+  for (const std::string& p : reached) {
+    std::string q = p;
+    for (int k = 0; k < 4; ++k) {
+      const std::string name = "materials.m" + std::to_string(k);
+      if (q.rfind(name, 0) == 0)
+        q = "materials" + q.substr(name.size());
+    }
+    reachedByValue.insert(q);
+  }
+  for (const std::string& p : StructPaths<remote::SimPlyMaterial>("materials"))
+    declared.insert(p);
+  CHECK(Unreached(declared, reachedByValue) == std::set<std::string>{});
 }
 
 // --- the decoder itself -----------------------------------------------------

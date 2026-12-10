@@ -96,8 +96,9 @@ nlohmann::json RevisionSchema();
 // A method's typed `returns` column (docs/scripting/rpc.md#typed-results):
 // the request grammar plus what an answer nests and a request does not --
 // object literals `{name:string, volume_mm3:number}[]`, nested arrays
-// `number[3][]`, and `{..., *}` for an object carrying more keys than it
-// lists. tools/rpc_contract.py (parse_result_column, result_schema) is the
+// `number[3][]`, `{..., *}` for an object carrying more keys than it
+// lists, and `{*:T}` for a map, an object whose keys are names the caller
+// chose. tools/rpc_contract.py (parse_result_column, result_schema) is the
 // same reading in Python; rpc_contracts_smoke holds the two equal.
 struct ResultField;
 struct ResultAlt {
@@ -106,6 +107,10 @@ struct ResultAlt {
   bool literal = false;   // an object literal {...}
   std::vector<ResultField> fields;
   bool open = false; // the literal ends in `*`
+  // A map `{*:T}`: an object keyed by names the caller chose, each value
+  // one of these (`fields` is empty).
+  bool map = false;
+  std::vector<ResultAlt> values;
 };
 struct ResultField {
   std::string name;

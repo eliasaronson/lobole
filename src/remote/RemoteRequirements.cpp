@@ -4707,7 +4707,7 @@ SweepPoint SweepPointOf(const json& p) {
     out.requirements.push_back(SweepReadingOf(r));
   out.ok = p.at("ok").get<bool>();
   out.why = OptionalOf<std::vector<std::string>>(p, "why");
-  out.values.value = p.at("values");
+  out.values = p.at("values").get<std::map<std::string, double>>();
   return out;
 }
 
@@ -4721,7 +4721,19 @@ DesignSweepAnswer AnswerOf(const SweepPlan& plan, const json& run,
   if (!run.at("base").is_null())
     base = SweepPointOf(run.at("base"));
   out.base = std::move(base);
-  out.first_failure = FreeObject{run.at("first_failure")};
+  // By swept variable: where it first failed below its value and above.
+  std::map<std::string, SweepFailure>& failures = out.first_failure.emplace();
+  for (const auto& [name, sides] : run.at("first_failure").items()) {
+    SweepFailure& f = failures[name];
+    for (const auto& [side, bound] :
+         {std::pair{"below", &f.below}, std::pair{"above", &f.above}})
+      if (sides.contains(side)) {
+        const json& b = sides.at(side);
+        *bound = SweepBound{NullableNumber(b.at("last_ok")),
+                            b.at("failed").get<double>(),
+                            b.at("why").get<std::string>()};
+      }
+  }
   out.cancelled = run.at("cancelled").get<bool>();
   if (run.contains("studies")) {
     const json& st = run.at("studies");

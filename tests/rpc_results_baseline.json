@@ -421,16 +421,6 @@
    "why": "number|null for add_constraint, an array of number|null (one per spec) for add_constraints: the row grammar has no array of a nullable"
   },
   {
-   "struct": "DescribeAnswer",
-   "field": "constraint_value_units",
-   "why": "keyed by sketch constraint kind (remote::ConstraintValueUnits), each value the unit its number is in; the grammar has no map type"
-  },
-  {
-   "struct": "DescribeAnswer",
-   "field": "materials",
-   "why": "keyed by material slug (CADMaterials::MaterialLibrary::AllSlugs), each value that material's properties, a key only when it has the property; the grammar has no map type"
-  },
-  {
    "struct": "DescribeMethod",
    "field": "request_schema",
    "why": "a JSON Schema document (draft 2020-12), made from the row's grammar: its own language, not an answer's keys"
@@ -444,16 +434,6 @@
    "struct": "DescribeMethod",
    "field": "returns_schema",
    "why": "a JSON Schema document (draft 2020-12), made from the row's grammar: its own language, not an answer's keys"
-  },
-  {
-   "struct": "DesignSweepAnswer",
-   "field": "first_failure",
-   "why": "keyed by the caller's swept variable names (the row grammar has no map type); each value is {below?, above?: {last_ok, failed, why}}"
-  },
-  {
-   "struct": "DesignSweepResult",
-   "field": "first_failure",
-   "why": "keyed by the caller's swept variable names (the row grammar has no map type); each value is {below?, above?: {last_ok, failed, why}}"
   },
   {
    "struct": "FeatureAdded",
@@ -476,21 +456,6 @@
    "why": "the measure spec the caller gave add_requirement, stored and answered as given"
   },
   {
-   "struct": "SettingsValues",
-   "field": "keys",
-   "why": "the user's keymap overrides, command id to chord, as set_keybinding stored them (the row grammar has no map type)"
-  },
-  {
-   "struct": "SimLayup",
-   "field": "materials",
-   "why": "keyed by the ply material names the caller chose when setting the layup, answered as set (the row grammar has no map type)"
-  },
-  {
-   "struct": "SketchImportAnswer",
-   "field": "not_imported",
-   "why": "counts keyed by the file's own entity names: an INSERT's attribute run counts each record under its own type (ImportDxf.cpp), so any DXF entity name can appear"
-  },
-  {
    "struct": "StateFeature",
    "field": "more",
    "why": "a feature's per-type parameters from DocumentIO::FeatureToJson (dozens of types), plus a gear's, cam's or snap hook's report and a fitted datum's fit; to type: a variant by feature type"
@@ -499,11 +464,6 @@
    "struct": "StudyFixRow",
    "field": "params",
    "why": "the parameters of the fix's own RPC (its `method`), that method's request shape with nulls where the caller still chooses; to type: the method's params struct"
-  },
-  {
-   "struct": "SweepPoint",
-   "field": "values",
-   "why": "keyed by the caller's swept variable names (the row grammar has no map type)"
   },
   {
    "struct": "TemplateDefinition",
@@ -524,11 +484,6 @@
    "struct": "MotionTrace",
    "field": "points_mm",
    "why": "one [x, y, z] mm per sample, or null where the sample did not solve: the row grammar has no array of a nullable (number[3]|null[])"
-  },
-  {
-   "struct": "PrintJobObject",
-   "field": "slicer",
-   "why": "Bambu Studio's own per-object setting keys (printset::BambuObjectSettings), whichever the object's settings set them to; the keys are the slicer's vocabulary and the row grammar has no map type"
   }
  ]
 }
