@@ -365,7 +365,7 @@ const MethodDoc RequirementMethods[] = {
      "WITHOUT re-checking: holds | violated | unverifiable | stale | never.",
      "", NoFlags, Returns<AssertionList>()},
     {"remove_assertion", "Remove a declared clearance (a requirement) {id}.",
-     "id", NotInBatch},
+     "id", NotInBatch, Returns<RequirementRemoved>()},
     {"verify_assertions",
      "Check the active assembly's clearance requirements now {id?: just "
      "that one} and record the evidence. Returns a receipt: one whose "
@@ -5637,7 +5637,7 @@ std::optional<json> HandleRequirementsRpc(ui::AppState& state,
     std::erase_if(state.requirements,
                   [id](const req::Requirement& x) { return x.id == id; });
     MarkRequirementsEdited(state);
-    return json{{"removed", id}};
+    return remote::Answer(RequirementRemoved{id});
   }
   if (m == "verify_assertions") {
     RequireAssembly(state);

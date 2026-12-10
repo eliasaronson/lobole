@@ -1,5 +1,5 @@
 {
- "string_rows": 89,
+ "string_rows": 88,
  "struct_rows": [
   "accept_candidates",
   "accept_pending",
@@ -204,6 +204,7 @@
   "remote_add",
   "remote_list",
   "remote_remove",
+  "remove_assertion",
   "remove_configuration",
   "remove_drawing_dim",
   "remove_drawing_note",
