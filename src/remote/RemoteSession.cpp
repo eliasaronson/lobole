@@ -4,6 +4,7 @@
 #include "remote/RemoteServer.h"
 
 #include "remote/InstanceRegistry.h"
+#include "remote/results/DispatchResults.h"
 
 #include <Standard_Failure.hxx>
 
@@ -585,20 +586,21 @@ void RemoteServer::ScreenshotDone(bool ok, const std::string& error,
     return;
   }
   if (ok) {
-    json resp = {{"path", m_screenshotPath}};
+    remote::ScreenshotAnswer resp;
+    resp.path = m_screenshotPath;
     // Where the 3D view sits inside the captured framebuffer. A caller that
     // wants to reason about PIXELS — a render regression test, a diffing
     // script — otherwise has to guess which part of the image is the model
     // and which is panel chrome, and guesses go stale with the layout.
     if (m_state) {
-      resp["viewport"] = {{"x", (int)m_state->viewportPos.x},
-                          {"y", (int)m_state->viewportPos.y},
-                          {"width", (int)m_state->viewportSize.x},
-                          {"height", (int)m_state->viewportSize.y}};
+      resp.viewport = remote::CaptureViewport{
+          (int)m_state->viewportPos.x, (int)m_state->viewportPos.y,
+          (int)m_state->viewportSize.x, (int)m_state->viewportSize.y};
     }
     if (!warnings.empty())
-      resp["warnings"] = warnings;
-    RespondAnswer("screenshot", m_screenshotClient, m_screenshotId, resp);
+      resp.warnings = warnings;
+    RespondAnswer("screenshot", m_screenshotClient, m_screenshotId,
+                  remote::Answer(resp));
   } else {
     RespondError(m_screenshotClient, m_screenshotId, error);
   }

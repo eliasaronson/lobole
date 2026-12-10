@@ -53,9 +53,15 @@ ADHOC_RE = re.compile(
     r'|\w\s*\[\s*"[A-Za-z0-9_]+"\s*\]\s*=[^=]')
 
 
+PUMP_RE = re.compile(r'\brequest\.method\s*==\s*"')
+
+
 def branches(src):
     """{method: [branch text]}: each scope naming the method, with the
-    scopes nested in it that name OTHER methods cut out."""
+    scopes nested in it that name OTHER methods cut out. A scope the session
+    pump opens (`request.method == "x"`: a capture staged now and answered
+    by the frame loop) is marked PUMP: its `return`s are the pump's, and its
+    answer is built where the frame loop sends it."""
     bare = _strip(src)
     # String literals blanked too: a message mentioning `json{` is prose.
     code = re.sub(r'"(?:[^"\\\n]|\\.)*"', lambda m: '"' + " " *
@@ -68,9 +74,15 @@ def branches(src):
             if start < s2 and e2 <= end and set(n2) != set(names):
                 for k in range(s2 - start, e2 - start + 1):
                     text[k] = " "
+        branch = without_lambdas("".join(text))
+        if PUMP_RE.search(bare[start:bare.find("{", start)]):
+            branch = PUMP + branch
         for nm in names:
-            out.setdefault(nm, []).append(without_lambdas("".join(text)))
+            out.setdefault(nm, []).append(branch)
     return out
+
+
+PUMP = "\0pump\0"
 
 
 LAMBDA_RE = re.compile(
@@ -145,6 +157,8 @@ def check_branches(docs, sources, results):
                     f"JSON by hand (`{mm.group(0).strip()}`): fill the "
                     "struct, and add the key to it if it is new")
                 break
+            if text.startswith(PUMP):
+                continue  # its answer is the frame loop's, built as Answer
             outs = bool(OUT_ANSWER_RE.search(text))
             for rm in RETURN_RE.finditer(text):
                 expr = rm.group(1).strip()

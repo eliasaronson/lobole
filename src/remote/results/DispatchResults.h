@@ -702,4 +702,34 @@ LOBOLE_RESULT(RenderStillAnswer, ok, path, width, height, error, mode,
               supersample, outlines, seconds, line_weight, samples, backdrop,
               sun, warnings)
 
+// --- the captures, answered by the frame loop (RemoteSession.cpp) ------------
+
+// Where the 3D view sits in the captured framebuffer, in pixels.
+struct CaptureViewport {
+  int x;
+  int y;
+  int width;
+  int height;
+};
+LOBOLE_RESULT(CaptureViewport, x, y, width, height)
+
+// screenshot: the PNG written, the viewport inside it, and what the frame's
+// postconditions found (a blank frame, one identical to the last).
+struct ScreenshotAnswer {
+  std::string path;
+  std::optional<CaptureViewport> viewport;
+  std::optional<std::vector<std::string>> warnings;
+};
+LOBOLE_RESULT(ScreenshotAnswer, path, viewport, warnings)
+
+// render_sheet: the composite written, its views and footer, and each
+// tile's postconditions.
+struct RenderSheetAnswer {
+  std::string path;
+  std::vector<std::string> views;
+  std::vector<std::string> footer;
+  std::optional<std::vector<std::string>> warnings;
+};
+LOBOLE_RESULT(RenderSheetAnswer, path, views, footer, warnings)
+
 } // namespace remote

@@ -630,14 +630,16 @@ static constexpr remote::MethodDoc kServerMethods[] = {
      "Write the rendered viewport to {path} (needs a renderer "
      "— not available under --headless; refused with diagnostic code "
      "device_lost once the graphics device is lost).",
-     "fit, path, view", remote::NotInBatch | remote::NeedsRenderer},
+     "fit, path, view", remote::NotInBatch | remote::NeedsRenderer,
+     remote::Returns<remote::ScreenshotAnswer>()},
     {"render_sheet",
      "One PNG: tiled named views (default iso/front/right/top, up to 6 via "
      "{views}) with a numeric footer — bbox, mass, volume, and on an "
      "assembly the contact_report summary. {focus: occurrence name|id} "
      "frames that one occurrence large in every view (close-ups without "
      "camera math). Needs a renderer.",
-     "focus, path, views", remote::NotInBatch | remote::NeedsRenderer},
+     "focus, path, views", remote::NotInBatch | remote::NeedsRenderer,
+     remote::Returns<remote::RenderSheetAnswer>()},
     {"render_still",
      "Path-traced still to {path} (ray tracing; needs GPU support). Defaults "
      "to 1920x1080 at 512 samples, the same as the GUI's Render dialog. "

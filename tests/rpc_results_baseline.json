@@ -1,5 +1,5 @@
 {
- "string_rows": 171,
+ "string_rows": 169,
  "struct_rows": [
   "accept_candidates",
   "add_assembly",
@@ -170,6 +170,7 @@
   "rename_folder",
   "rename_part",
   "rename_variable",
+  "render_sheet",
   "reset_layout",
   "route_report",
   "rt_build",
@@ -177,6 +178,7 @@
   "save_print_profile",
   "save_project",
   "save_template",
+  "screenshot",
   "scroll",
   "scroll_panel",
   "section_fit",

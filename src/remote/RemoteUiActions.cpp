@@ -1209,12 +1209,14 @@ size_t RemoteServer::ProcessPending(ui::AppState& state) {
       spec.cropH = m_sheet.cropH;
       std::string err;
       if (rendersheet::Composite(spec, m_sheet.outPath, &err)) {
-        json resp = {{"path", m_sheet.outPath},
-                     {"views", m_sheet.views},
-                     {"footer", m_sheet.footer}};
+        remote::RenderSheetAnswer resp;
+        resp.path = m_sheet.outPath;
+        resp.views = m_sheet.views;
+        resp.footer = m_sheet.footer;
         if (!m_sheet.warnings.empty())
-          resp["warnings"] = m_sheet.warnings;
-        RespondAnswer("render_sheet", m_sheet.client, m_sheet.id, resp);
+          resp.warnings = m_sheet.warnings;
+        RespondAnswer("render_sheet", m_sheet.client, m_sheet.id,
+                      remote::Answer(resp));
       } else {
         RespondError(m_sheet.client, m_sheet.id, err);
       }

@@ -1036,7 +1036,9 @@ every reader sees `returns` as the text it always was. Kept true by:
 - `rpc_results_gate` -- every `return` in a struct-backed branch is
   `remote::Answer` of the row's struct (a variable of it, `T{...}` or
   `remote::T{...}`, or a function declared to return it) and the branch
-  builds no JSON by hand; a row may not go back to text, and the count of text and empty rows
+  builds no JSON by hand; a capture the session pump stages
+  (`request.method == "screenshot"`) is answered by the frame loop, which
+  builds its struct there; a row may not go back to text, and the count of text and empty rows
   only falls (`tests/rpc_results_baseline.json`, lowered by the commit
   that converts); every `FreeObject`/`AnyValue` field is listed there with
   why its data is open. It catches a planted handler, row and field every run;
