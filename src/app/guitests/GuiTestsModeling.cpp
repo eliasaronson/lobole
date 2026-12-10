@@ -26,6 +26,7 @@
 #include "core/features/EdgeFlangeFeature.h"
 #include "core/features/FlatPatternFeature.h"
 #include "core/features/FoldFeature.h"
+#include "core/features/FrameFeature.h"
 #include "core/features/HemFeature.h"
 #include "core/features/HoleFeature.h"
 #include "core/features/HolePatternFeature.h"
@@ -2649,6 +2650,70 @@ void RegisterModelingGuiTests(ImGuiTestEngine* engine) {
     }
     ui::CancelPendingFeature(*s_App);
     ctx->Yield();
+  };
+
+  // A Frame through two Frames, built in the editor: Type "Through points",
+  // then each point put on a Frame by its "at" combo
+  // (docs/modeling/README.md#datums-on-datums). The frame's Z is then the
+  // line between them, and it follows when one of them moves.
+  t = IM_REGISTER_TEST(engine, "properties", "frame_through_two_frames");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    ctx->SetRef("//##MainMenuBar");
+    ctx->MenuClick("File/New");
+    ctx->Yield();
+    const auto addFrame = [](const char* name, glm::dvec3 at) {
+      auto f = std::make_unique<FrameFeature>(name, FrameKind::Explicit);
+      for (int k = 0; k < 3; k++)
+        f->origin[k] = at[k];
+      s_App->commands->Execute(
+          std::make_unique<AddFeatureCommand>(std::move(f)), *Doc());
+      return Doc()->GetFeature(Doc()->FeatureCount() - 1)->GetId();
+    };
+    addFrame("hp_a", {10.0, 0.0, 0.0});
+    const uint64_t b = addFrame("hp_b", {10.0, 0.0, 80.0});
+    ctx->Yield();
+    ToolbarClick(ctx, "###tb_frame");
+    ctx->Yield();
+    auto* fr = dynamic_cast<FrameFeature*>(
+        Doc()->FindFeatureById(s_App->pendingFeatureId));
+    IM_CHECK(fr != nullptr);
+    ctx->SetRef("//###ToolWindow");
+    ctx->ComboClick("###Type/Through points");
+    ctx->Yield(2);
+    fr = dynamic_cast<FrameFeature*>(
+        Doc()->FindFeatureById(s_App->pendingFeatureId));
+    IM_CHECK(fr != nullptr && fr->kind == FrameKind::Through);
+    ctx->ComboClick("###Origin at/Frame hp_a");
+    ctx->Yield(2);
+    ctx->ComboClick("###Toward at/Frame hp_b");
+    ctx->Yield(2);
+    ctx->SetRef("//##MainMenuBar");
+    fr = dynamic_cast<FrameFeature*>(
+        Doc()->FindFeatureById(s_App->pendingFeatureId));
+    IM_CHECK(fr != nullptr);
+    IM_CHECK_STR_EQ(fr->GetError().c_str(), "");
+    IM_CHECK(glm::length(fr->Origin() - glm::dvec3(10, 0, 0)) < 1e-9);
+    IM_CHECK(glm::length(fr->ZAxis() - glm::dvec3(0, 0, 1)) < 1e-9);
+    const uint64_t pivot = fr->GetId();
+    ui::AcceptPendingFeature(*s_App);
+    ctx->Yield();
+    IM_CHECK(!ui::HasPendingFeature(*s_App));
+
+    // hp_b moves over: the committed frame tilts to it.
+    size_t at = 0;
+    Feature* hb = Doc()->FindFeatureById(b, &at);
+    IM_CHECK(hb != nullptr);
+    const nlohmann::json before = DocumentIO::FeatureToJson(*hb);
+    nlohmann::json after = before;
+    after["origin"] = {90.0, 0.0, 80.0};
+    s_App->commands->Execute(
+        std::make_unique<ModifyFeatureCommand>(at, before, after), *Doc());
+    ctx->Yield();
+    const auto* done =
+        dynamic_cast<const FrameFeature*>(Doc()->FindFeatureById(pivot));
+    IM_CHECK(done != nullptr);
+    IM_CHECK(glm::length(done->ZAxis() -
+                         glm::normalize(glm::dvec3(80, 0, 80))) < 1e-9);
   };
 
   // Picking the face sizes a thread: the metric size that face carries

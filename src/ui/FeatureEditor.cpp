@@ -69,6 +69,7 @@
 #include "core/sketch/SketchProfile.h"
 #include "render/Camera.h"
 #include "ui/CreateActions.h"
+#include "ui/SceneOverlays.h" // DatumHalfExtent
 #include "ui/SketchInteraction.h"
 #include "ui/SketchOverlay.h"
 #include "ui/SketchToolbar.h" // DefaultExtrudeDistance
@@ -408,6 +409,46 @@ void ExprVec3(AppState& state, Feature& feature, size_t index, bool commit,
   }
 }
 
+// A datum's point (docs/modeling/README.md#datums-on-datums): "At" picks
+// Coordinates or an earlier Frame of the part (feature `index`'s history);
+// coordinates show their expression rows, a Frame where it resolved.
+void DatumPointRow(AppState& state, Feature& feature, size_t index, bool commit,
+                   const char* label, uint64_t& frameId, glm::dvec3& at,
+                   Vec3Exprs& texts) {
+  std::vector<std::string> names{"Coordinates"};
+  std::vector<uint64_t> ids{0};
+  for (size_t i = 0; i < index && i < state.document->FeatureCount(); i++)
+    if (auto* fr = dynamic_cast<FrameFeature*>(state.document->GetFeature(i))) {
+      names.push_back("Frame " + fr->GetName());
+      ids.push_back(fr->GetId());
+    }
+  int sel = 0;
+  for (size_t i = 1; i < ids.size(); i++)
+    if (ids[i] == frameId)
+      sel = static_cast<int>(i);
+  if (frameId != 0 && sel == 0) { // a Frame gone or later: say so, keep it
+    names.push_back("Frame " + std::to_string(frameId) + " (missing)");
+    ids.push_back(frameId);
+    sel = static_cast<int>(ids.size() - 1);
+  }
+  std::vector<const char*> items;
+  for (const std::string& n : names)
+    items.push_back(n.c_str());
+  const std::string comboLabel = std::string(label) + " at";
+  if (LabeledCombo(comboLabel.c_str(), &sel, items.data(),
+                   static_cast<int>(items.size()))) {
+    nlohmann::json before = DocumentIO::FeatureToJson(feature);
+    frameId = ids[static_cast<size_t>(sel)];
+    if (frameId != 0)
+      texts = {}; // a point on a Frame has no numbers of its own
+    CommitDiscrete(state, feature, before, index, commit);
+  }
+  if (frameId == 0)
+    ExprVec3(state, feature, index, commit, label, at, texts);
+  else
+    ImGui::TextDisabled("  at (%.3f, %.3f, %.3f)", at.x, at.y, at.z);
+}
+
 // The integer sibling of ExprDim: a literal InputInt with an "fx" button to
 // switch to an expression (evaluated against the parameter table; one that
 // comes out fractional is the feature's error, never rounded).
@@ -739,9 +780,12 @@ void DrawDatumPlaneParams(AppState& state, DatumPlaneFeature& dp, size_t index,
     break;
   }
   case DatumPlaneKind::ThroughPoints:
-    ExprVec3(state, dp, index, commit, "Point 1", dp.p0, dp.pExpr[0]);
-    ExprVec3(state, dp, index, commit, "Point 2", dp.p1, dp.pExpr[1]);
-    ExprVec3(state, dp, index, commit, "Point 3", dp.p2, dp.pExpr[2]);
+    DatumPointRow(state, dp, index, commit, "Point 1", dp.pFrame[0], dp.p0,
+                  dp.pExpr[0]);
+    DatumPointRow(state, dp, index, commit, "Point 2", dp.pFrame[1], dp.p1,
+                  dp.pExpr[1]);
+    DatumPointRow(state, dp, index, commit, "Point 3", dp.pFrame[2], dp.p2,
+                  dp.pExpr[2]);
     break;
   }
 }
@@ -765,8 +809,10 @@ void DrawDatumAxisParams(AppState& state, DatumAxisFeature& da, size_t index,
 
   switch (da.kind) {
   case DatumAxisKind::TwoPoints:
-    ExprVec3(state, da, index, commit, "Point 1", da.p0, da.pExpr[0]);
-    ExprVec3(state, da, index, commit, "Point 2", da.p1, da.pExpr[1]);
+    DatumPointRow(state, da, index, commit, "Point 1", da.pFrame[0], da.p0,
+                  da.pExpr[0]);
+    DatumPointRow(state, da, index, commit, "Point 2", da.pFrame[1], da.p1,
+                  da.pExpr[1]);
     break;
   case DatumAxisKind::SketchLine:
     if (Feature* sk = state.document->FindFeatureById(da.sketchId)) {
@@ -790,11 +836,23 @@ void DrawDatumAxisParams(AppState& state, DatumAxisFeature& da, size_t index,
 // flips its Z and edits the numeric variants.
 void DrawFrameParams(AppState& state, FrameFeature& fr, size_t index,
                      bool commit) {
-  const char* kinds[] = {"Explicit", "From Element(s)", "Offset"};
+  const char* kinds[] = {"Explicit", "From Element(s)", "Offset",
+                         "Through points"};
   int kind = std::to_underlying(fr.kind);
-  if (LabeledCombo("Type", &kind, kinds, 3)) {
+  if (LabeledCombo("Type", &kind, kinds, 4)) {
     nlohmann::json before = DocumentIO::FeatureToJson(fr);
-    fr.kind = static_cast<FrameKind>(kind);
+    const auto next = static_cast<FrameKind>(kind);
+    if (next == FrameKind::Through && fr.kind != FrameKind::Through) {
+      // Through the points the frame is at now: its origin, and one along
+      // its Z by the scene's datum size -- the same Z, now standing on
+      // points the editor can move or put on other Frames.
+      const double reach = double(DatumHalfExtent(state));
+      fr.throughOrigin = {0, fr.Origin(), {}};
+      fr.toward = {0, fr.Origin() + reach * fr.ZAxis(), {}};
+      fr.beside.reset(); // ticked on below; a seeded one would pin X
+                         // where the next pick may well make it collinear
+    }
+    fr.kind = next;
     CommitDiscrete(state, fr, before, index, commit);
   }
   switch (fr.kind) {
@@ -856,6 +914,26 @@ void DrawFrameParams(AppState& state, FrameFeature& fr, size_t index,
             fr.rotationDeg[1]);
     ExprDim(state, fr, index, commit, "Rotate Z (deg)", fr.rotationExpr[2],
             fr.rotationDeg[2]);
+    break;
+  }
+  case FrameKind::Through: {
+    DatumPointRow(state, fr, index, commit, "Origin", fr.throughOrigin.frameId,
+                  fr.throughOrigin.at, fr.throughOrigin.expr);
+    DatumPointRow(state, fr, index, commit, "Toward", fr.toward.frameId,
+                  fr.toward.at, fr.toward.expr);
+    bool hasBeside = fr.beside.has_value();
+    if (ImGui::Checkbox("X toward a point", &hasBeside)) {
+      nlohmann::json before = DocumentIO::FeatureToJson(fr);
+      if (hasBeside) // where X points now, by the datum size
+        fr.beside = DatumPoint{
+            0, fr.Origin() + double(DatumHalfExtent(state)) * fr.XAxis(), {}};
+      else
+        fr.beside.reset();
+      CommitDiscrete(state, fr, before, index, commit);
+    }
+    if (fr.beside)
+      DatumPointRow(state, fr, index, commit, "Beside", fr.beside->frameId,
+                    fr.beside->at, fr.beside->expr);
     break;
   }
   }
@@ -3158,21 +3236,52 @@ void DrawFeatureParamWidgets(AppState& state, Feature& feature, size_t index,
           cv->points.erase(cv->points.begin() + static_cast<long>(p));
           if (p < cv->pointsExpr.size()) // its texts go with it
             cv->pointsExpr.erase(cv->pointsExpr.begin() + static_cast<long>(p));
+          if (p < cv->pointFrames.size()) // and its Frame
+            cv->pointFrames.erase(cv->pointFrames.begin() +
+                                  static_cast<long>(p));
           CommitDiscrete(state, feature, before, index, commit);
           ImGui::PopID();
           break;
         }
         ImGui::SameLine();
         cv->pointsExpr.resize(cv->points.size());
-        if (AnyBound(cv->pointsExpr[p])) {
-          // A point a variable drives: its texts, each kept and unbindable.
+        if (cv->PointFrame(p) != 0 || AnyBound(cv->pointsExpr[p])) {
+          // A point on a Frame, or one a variable drives: the full row.
           ImGui::NewLine();
-          ExprVec3(state, feature, index, commit, "Point", cv->points[p],
-                   cv->pointsExpr[p]);
+          if (cv->pointFrames.size() != cv->points.size())
+            cv->pointFrames.resize(cv->points.size(), 0);
+          DatumPointRow(state, feature, index, commit, "Point",
+                        cv->pointFrames[p], cv->points[p], cv->pointsExpr[p]);
         } else {
           HandleEdit(state, feature,
                      ExprDragFloat3(state, "##pt", &cv->points[p].x, 0.05f),
                      index, commit);
+          // Put the point on an earlier Frame: its origin, followed.
+          ImGui::SameLine();
+          if (ImGui::SmallButton("@"))
+            ImGui::OpenPopup("on_frame");
+          if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Put this point on a Frame");
+          if (ImGui::BeginPopup("on_frame")) {
+            bool any = false;
+            for (size_t i = 0; i < index; i++) {
+              auto* fr =
+                  dynamic_cast<FrameFeature*>(state.document->GetFeature(i));
+              if (fr == nullptr)
+                continue;
+              any = true;
+              if (ImGui::Selectable(fr->GetName().c_str())) {
+                nlohmann::json before = DocumentIO::FeatureToJson(*cv);
+                cv->pointFrames.resize(cv->points.size(), 0);
+                cv->pointFrames[p] = fr->GetId();
+                cv->pointsExpr[p] = {};
+                CommitDiscrete(state, feature, before, index, commit);
+              }
+            }
+            if (!any)
+              ImGui::TextDisabled("No Frame before this curve");
+            ImGui::EndPopup();
+          }
         }
         ImGui::PopID();
       }
@@ -3181,6 +3290,8 @@ void DrawFeatureParamWidgets(AppState& state, Feature& feature, size_t index,
         const glm::dvec3 last =
             cv->points.empty() ? glm::dvec3(0.0) : cv->points.back();
         cv->points.push_back(last + glm::dvec3(1.0, 0.0, 0.0));
+        if (!cv->pointFrames.empty())
+          cv->pointFrames.push_back(0);
         CommitDiscrete(state, feature, before, index, commit);
       }
     }
