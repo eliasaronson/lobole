@@ -58,6 +58,10 @@ public:
                                          const Document& doc) const override;
 
   [[nodiscard]] bool IsDatum() const override { return true; }
+  [[nodiscard]] RegenDependency DependencyKind() const override {
+    return kind == DatumPlaneKind::FromFit ? RegenDependency::FullChain
+                                           : RegenDependency::DatumFree;
+  }
 
   void VisitExprs(const ExprVisitor& visit) override {
     visit({offset, ExprQuantity::Length, "offset"});

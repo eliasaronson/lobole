@@ -640,6 +640,10 @@ public:
   // field. Returns false if any feature failed; bodies then reflect the
   // successful prefix.
   bool Regenerate();
+  // Like Regenerate(), but leaves Version() and SaveStamp() untouched when the
+  // regeneration leaves the chain hash, executed count, bodies, and feature
+  // diagnostics unchanged (used by project-variable sync).
+  bool RegeneratePreservingUnchanged();
 
   // Suspends regeneration for a batch of edits (loading a file, importing an
   // assembly), running exactly one Regenerate when the last guard releases.
@@ -829,6 +833,8 @@ public:
   void ClearRegenCache() {
     m_cache.clear();
     m_chain.clear();
+    m_selectiveCache.clear();
+    m_selectiveChain.clear();
   }
   // How many evaluations the regeneration cache holds, across every history
   // it remembers, and the most it may (RegenCacheCap). For the cap test.
@@ -1024,12 +1030,42 @@ private:
     // (Feature::DerivedFor).
     std::shared_ptr<const Feature> executed;
     uint64_t lastUse = 0; // m_regenClock of the last regeneration it served
+    size_t depKey = 0;    // feature dependency key after this step
+    std::vector<std::pair<uint64_t, size_t>> bodyKeys; // active body keys
   };
   std::unordered_map<size_t, RegenCacheEntry> m_cache;
   // The chain hashes of the current feature list, by index: what
   // CachedBodiesAfter reads. Entries beyond the rollback bar stay, so rolling
   // forward again is instant (their hashes re-verify then).
   std::vector<size_t> m_chain;
+
+  // Selective evaluations keyed on each feature's declared inputs rather than
+  // the linear chain hash, so unrelated upstream edits skip re-executing
+  // independent datums, Curve3Ds, NewBody Pipes, and Copes.
+  struct SelectiveCacheKey {
+    uint64_t featureId = 0;
+    size_t hash = 0;
+    bool operator==(const SelectiveCacheKey&) const = default;
+  };
+  struct SelectiveCacheKeyHash {
+    size_t operator()(const SelectiveCacheKey& k) const noexcept {
+      return k.hash ^
+             (static_cast<size_t>(k.featureId) * 0x9E3779B97F4A7C15ull);
+    }
+  };
+  struct SelectiveCacheEntry {
+    bool ok = true;
+    bool modifiedBody = false; // CopeTarget: whether target body updated
+    std::optional<Body> body;  // PipeNewBody / CopeTarget produced body data
+    std::shared_ptr<const Feature> executed;
+    uint64_t lastUse = 0;
+  };
+  std::unordered_map<SelectiveCacheKey, SelectiveCacheEntry,
+                     SelectiveCacheKeyHash>
+      m_selectiveCache;
+  std::vector<SelectiveCacheKey> m_selectiveChain;
+  bool RegenerateImpl(bool bumpVersionIfUnchanged);
+
   uint64_t m_regenClock = 0;
   void EvictRegenCache();
   RegenStats m_lastStats;

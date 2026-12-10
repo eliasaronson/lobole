@@ -5,6 +5,15 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include "core/Angles.h"
+#include "core/Document.h"
+#include "core/Feature.h"
+#include "core/Measure.h"
+#include "core/features/CopeFeature.h"
+#include "core/features/CurveFeature.h"
+#include "core/features/DatumAxisFeature.h"
+#include "core/features/DatumPlaneFeature.h"
+#include "core/features/FrameFeature.h"
+#include "core/features/PipeFeature.h"
 #include "core/tube/Check.h"
 #include "core/tube/Rules.h"
 
@@ -237,4 +246,181 @@ TEST_CASE("check_tube finds each fault, and says what it did not look at",
     // And the same bend is accepted when nobody demanded better.
     CHECK_FALSE(Has(tube::Check({Easy(minR)}, r), "wall_thinning_over_limit"));
   }
+}
+
+TEST_CASE("Editing one tube member skips unrelated datums, paths, pipes and "
+          "copes",
+          "[tube][document]") {
+  Document doc;
+  const auto add = [&](std::unique_ptr<Feature> f) {
+    Feature* raw = f.get();
+    doc.AddFeature(std::move(f));
+    return raw->GetId();
+  };
+
+  auto f0 = std::make_unique<FrameFeature>("F0", FrameKind::Explicit);
+  const uint64_t f0Id = add(std::move(f0));
+
+  auto makeLine = [](const std::string& name, glm::dvec3 a, glm::dvec3 b) {
+    auto cv = std::make_unique<CurveFeature>(name, Curve3DKind::FitSpline);
+    cv->points = {a, b};
+    return cv;
+  };
+  auto makePipe = [](const std::string& name, uint64_t pathId,
+                     double od = 25.4) {
+    auto p = std::make_unique<PipeFeature>(name, pathId, od, 2.0,
+                                           ExtrudeMode::NewBody);
+    return p;
+  };
+
+  // Member 1 & 2 (crossing at origin); member 3 & 4 (crossing at x = 200, z =
+  // 50, completely disjoint from members 1 & 2).
+  const uint64_t c1Id =
+      add(makeLine("C1", {-150.0, 0.0, 0.0}, {150.0, 0.0, 0.0}));
+  auto p1Feat = makePipe("P1", c1Id);
+  const uint64_t p1Id = add(std::move(p1Feat));
+
+  const uint64_t c2Id =
+      add(makeLine("C2", {0.0, -100.0, 0.0}, {0.0, 100.0, 0.0}));
+  const uint64_t p2Id = add(makePipe("P2", c2Id));
+
+  auto dp = std::make_unique<DatumPlaneFeature>("DP", DatumPlaneKind::Offset);
+  dp->offset = 30.0;
+  doc.AddFeature(std::move(dp));
+
+  doc.AddFeature(
+      std::make_unique<DatumAxisFeature>("DA", DatumAxisKind::GlobalZ));
+
+  const uint64_t c3Id =
+      add(makeLine("C3", {200.0, -100.0, 50.0}, {200.0, 100.0, 50.0}));
+  const uint64_t p3Id = add(makePipe("P3", c3Id));
+
+  const uint64_t c4Id =
+      add(makeLine("C4", {200.0, 0.0, -50.0}, {200.0, 0.0, 150.0}));
+  auto p4Feat = makePipe("P4", c4Id);
+  p4Feat->SetMaterial("steel");
+  p4Feat->SetAppearance(
+      {glm::vec3{0.2f, 0.4f, 0.8f}, std::nullopt, std::nullopt});
+  const uint64_t p4Id = add(std::move(p4Feat));
+
+  auto cope12 = std::make_unique<CopeFeature>("Cope12", p2Id,
+                                              std::vector<uint64_t>{p1Id});
+  cope12->gap = 0.05;
+  doc.AddFeature(std::move(cope12));
+
+  auto cope34 = std::make_unique<CopeFeature>("Cope34", p4Id,
+                                              std::vector<uint64_t>{p3Id});
+  cope34->gap = 0.05;
+  doc.AddFeature(std::move(cope34));
+
+  doc.ClearRegenCache();
+  REQUIRE(doc.Regenerate());
+  REQUIRE(doc.LastRegenStats().executed == 13);
+  REQUIRE(doc.LastRegenStats().cached == 0);
+  REQUIRE(doc.GetBodies().size() == 4);
+
+  // Move C1 slightly in Y (still crosses P2 cleanly so Cope12 must update).
+  auto c1Edit = makeLine("C1", {-150.0, 2.0, 0.0}, {150.0, 2.0, 0.0});
+  c1Edit->SetId(c1Id);
+  REQUIRE(doc.ReplaceFeature(1, std::move(c1Edit)));
+
+  // Prefix F0 hits chain cache (1); only C1, P1, and Cope12 execute (3);
+  // C2, P2, DP, DA, C3, P3, C4, P4, Cope34 all hit the selective cache (9).
+  CHECK(doc.LastRegenStats().executed == 3);
+  CHECK(doc.LastRegenStats().cached == 10);
+
+  struct Snap {
+    uint64_t createdBy;
+    double volume;
+    glm::dvec3 bmin;
+    glm::dvec3 bmax;
+    size_t mapSize;
+    int faces;
+    std::string material;
+    std::optional<glm::vec3> color;
+  };
+  const auto snapBodies = [](const Document& d) {
+    std::vector<Snap> out;
+    for (const Body& b : d.GetBodies()) {
+      glm::dvec3 mn(0), mx(0);
+      b.shape.GetBoundingBox(mn, mx, true);
+      out.push_back({b.createdBy, b.shape.Volume(), mn, mx,
+                     b.elementMap.names.size(), b.shape.FaceCount(), b.material,
+                     b.appearance.color});
+    }
+    return out;
+  };
+
+  const std::vector<Snap> selective = snapBodies(doc);
+  REQUIRE(selective.size() == 4);
+  CHECK(selective[3].material == "steel");
+  REQUIRE(selective[3].color.has_value());
+  CHECK_THAT(selective[3].color->z, WithinRel(0.8f, 1e-5f));
+
+  // Must match a completely cold rebuild body-for-body.
+  doc.ClearRegenCache();
+  REQUIRE(doc.Regenerate());
+  CHECK(doc.LastRegenStats().executed == 13);
+  const std::vector<Snap> cold = snapBodies(doc);
+  REQUIRE(cold.size() == selective.size());
+  for (size_t i = 0; i < cold.size(); i++) {
+    CHECK(selective[i].createdBy == cold[i].createdBy);
+    CHECK_THAT(selective[i].volume, WithinRel(cold[i].volume, 1e-9));
+    CHECK_THAT(glm::length(selective[i].bmin - cold[i].bmin),
+               WithinAbs(0.0, 1e-6));
+    CHECK_THAT(glm::length(selective[i].bmax - cold[i].bmax),
+               WithinAbs(0.0, 1e-6));
+    CHECK(selective[i].mapSize == cold[i].mapSize);
+    CHECK(selective[i].faces == cold[i].faces);
+    CHECK(selective[i].material == cold[i].material);
+    CHECK(selective[i].color == cold[i].color);
+  }
+
+  // Frame-driven Curve3D + body-bound FromElement Frame:
+  // A Frame-anchored Curve3D follows moves of its Frame (even though the
+  // Curve3D JSON only says {"frame": id}), and a body-bound FromElement Frame
+  // still re-runs as FullChain when an upstream body changes.
+  std::string p1Face;
+  for (const auto& [idx, name] : doc.GetBodies()[0].elementMap.names) {
+    if (const auto info = Measure::DescribeFaceAt(doc.GetBodies()[0], idx);
+        info && info->kind == "plane") {
+      p1Face = name;
+      break;
+    }
+  }
+  REQUIRE(!p1Face.empty());
+  auto bodyBound =
+      std::make_unique<FrameFeature>("OnP1", FrameKind::FromElement);
+  bodyBound->elements = {ElementRef{p1Id, p1Face}};
+  doc.AddFeature(std::move(bodyBound));
+
+  auto fRef = std::make_unique<FrameFeature>("FRef", FrameKind::Through);
+  fRef->throughOrigin = DatumPoint{f0Id, {0, 0, 0}, {}};
+  fRef->toward = DatumPoint{0, {100.0, 0.0, 0.0}, {}};
+  const uint64_t fRefId = add(std::move(fRef));
+
+  auto cFrame =
+      std::make_unique<CurveFeature>("CFrame", Curve3DKind::FitSpline);
+  cFrame->points = {{0, 0, 0}, {0, 0, 50}};
+  cFrame->pointFrames = {fRefId, 0};
+  const uint64_t cFrameId = add(std::move(cFrame));
+  doc.AddFeature(makePipe("PFrame", cFrameId));
+  REQUIRE(doc.Regenerate());
+
+  auto f0Moved = std::make_unique<FrameFeature>("F0", FrameKind::Explicit);
+  f0Moved->origin[1] = 10.0;
+  f0Moved->SetId(f0Id);
+  REQUIRE(doc.ReplaceFeature(0, std::move(f0Moved)));
+  // Executed: F0, FRef, OnP1 (FullChain), CFrame (refers FRef), PFrame.
+  // Cached: C1, P1, C2, P2, DP, DA, C3, P3, C4, P4, Cope12, Cope34 (12).
+  CHECK(doc.LastRegenStats().executed == 5);
+  CHECK(doc.LastRegenStats().cached == 12);
+
+  // Moving C1 again also invalidates body-bound OnP1 (FullChain), while
+  // independent FRef/CFrame/PFrame and C2..Cope34 stay cached.
+  auto c1Edit2 = makeLine("C1", {-150.0, 3.0, 0.0}, {150.0, 3.0, 0.0});
+  c1Edit2->SetId(c1Id);
+  REQUIRE(doc.ReplaceFeature(1, std::move(c1Edit2)));
+  CHECK(doc.LastRegenStats().executed == 4); // C1, P1, Cope12, OnP1
+  CHECK(doc.LastRegenStats().cached == 13);
 }

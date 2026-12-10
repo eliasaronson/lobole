@@ -8,11 +8,13 @@
 #include "core/ElementOrigin.h"
 #include "core/FitBands.h"
 #include "core/HeavyBuild.h"
+#include "core/features/CopeFeature.h"
 #include "core/features/CradleFeature.h"
 #include "core/features/DerivedFeature.h"
 #include "core/features/HoleFeature.h"
 #include "core/features/ImportFeature.h"
 #include "core/features/PatternFeature.h"
+#include "core/features/PipeFeature.h"
 #include "core/features/RetainingRingGrooveFeature.h"
 #include "core/features/SketchFeature.h"
 #include "core/features/SnapHookFeature.h"
@@ -239,6 +241,12 @@ void Document::AdoptEvaluations(const Document& other) {
       RegenCacheEntry adopted = entry;
       adopted.lastUse = ++m_regenClock;
       m_cache.emplace(hash, std::move(adopted));
+    }
+  for (const auto& [key, entry] : other.m_selectiveCache)
+    if (entry.executed != nullptr && m_selectiveCache.count(key) == 0) {
+      SelectiveCacheEntry adopted = entry;
+      adopted.lastUse = ++m_regenClock;
+      m_selectiveCache.emplace(key, std::move(adopted));
     }
 }
 
@@ -575,16 +583,75 @@ int Document::OwnerIndex(uint64_t id) const {
   return -1;
 }
 
-bool Document::Regenerate() {
+namespace {
+
+void HashMixU64(size_t& h, uint64_t v) {
+  h ^= static_cast<size_t>(v) + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
+}
+
+void HashMixStr(size_t& h, const std::string& s) {
+  HashMixU64(h, s.size());
+  HashMixU64(h, std::hash<std::string>{}(s));
+}
+
+size_t SuppressedDepKey(uint64_t featureId) {
+  size_t h = 0x517cc1b727220a95ULL;
+  HashMixU64(h, featureId);
+  HashMixU64(h, 0x73757070ULL); // "supp"
+  return h == 0 ? 1 : h;
+}
+
+} // namespace
+
+bool Document::Regenerate() { return RegenerateImpl(true); }
+
+bool Document::RegeneratePreservingUnchanged() { return RegenerateImpl(false); }
+
+bool Document::RegenerateImpl(bool bumpVersionIfUnchanged) {
   // Deferred while a BulkEdit guard is held: a loader adds N features (and
   // sets rollback, parameters, the active configuration) and gets exactly one
   // regeneration when the guard releases, instead of one per mutation.
   if (m_bulkDepth > 0)
     return true;
 
+  const bool hadVersion = m_version > 0;
+  const size_t tipBefore = m_tipHash;
+  const bool fromBlobBefore = m_bodiesFromBlob != 0;
+  const size_t unbuiltCountBefore = m_unbuilt.size();
+
+  struct FeatureStatusSnap {
+    std::string error;
+    std::string warning;
+    bool afterEarlierFailure = false;
+  };
+  struct BodyVersionSnap {
+    uint64_t createdBy = 0;
+    CADShape shape;
+    size_t mapCount = 0;
+    std::string material;
+    bool reference = false;
+    std::optional<MassOverride> massOverride;
+    glm::vec3 displayColor{0.0f};
+    bool hasDisplayColor = false;
+    size_t fitBandsCount = 0;
+  };
+  std::vector<FeatureStatusSnap> featSnap;
+  std::vector<BodyVersionSnap> bodySnap;
+  if (!bumpVersionIfUnchanged) {
+    featSnap.reserve(m_features.size());
+    for (const auto& f : m_features)
+      featSnap.push_back(
+          {f->GetError(), f->GetWarning(), f->ErrorAfterEarlierFailure()});
+    bodySnap.reserve(m_bodies.size());
+    for (const Body& b : m_bodies)
+      bodySnap.push_back({b.createdBy, b.shape, b.elementMap.names.size(),
+                          b.material, b.reference, b.massOverride,
+                          b.displayColor, b.hasDisplayColor,
+                          b.fitBands.size()});
+  }
+
   EvaluateParameters();
 
-  m_version++;
   bool allOk = true;
   m_lastStats = {};
   // What this regeneration leaves not built (a heavy feature it stopped at,
@@ -599,6 +666,51 @@ bool Document::Regenerate() {
     const size_t now = m_pending ? m_pending->hash : 0;
     if (now != pendingBefore || (now == 0) != (pendingBefore == 0))
       m_pendingSerial++;
+  };
+  const auto finishRegen = [&](bool ok) {
+    bool moved = bumpVersionIfUnchanged || !hadVersion ||
+                 m_tipHash != tipBefore || m_lastStats.executed > 0 ||
+                 (m_bodiesFromBlob != 0) != fromBlobBefore ||
+                 m_unbuilt.size() != unbuiltCountBefore ||
+                 (m_pending ? m_pending->hash : 0) != pendingBefore;
+    if (!moved) {
+      if (m_features.size() != featSnap.size()) {
+        moved = true;
+      } else {
+        for (size_t k = 0; k < m_features.size(); k++) {
+          if (m_features[k]->GetError() != featSnap[k].error ||
+              m_features[k]->GetWarning() != featSnap[k].warning ||
+              m_features[k]->ErrorAfterEarlierFailure() !=
+                  featSnap[k].afterEarlierFailure) {
+            moved = true;
+            break;
+          }
+        }
+      }
+    }
+    if (!moved) {
+      if (m_bodies.size() != bodySnap.size()) {
+        moved = true;
+      } else {
+        for (size_t k = 0; k < m_bodies.size(); k++) {
+          const Body& b = m_bodies[k];
+          const BodyVersionSnap& s = bodySnap[k];
+          if (b.createdBy != s.createdBy || !b.shape.SameGeometryAs(s.shape) ||
+              b.elementMap.names.size() != s.mapCount ||
+              b.material != s.material || b.reference != s.reference ||
+              b.massOverride != s.massOverride ||
+              b.displayColor != s.displayColor ||
+              b.hasDisplayColor != s.hasDisplayColor ||
+              b.fitBands.size() != s.fitBandsCount) {
+            moved = true;
+            break;
+          }
+        }
+      }
+    }
+    if (moved)
+      m_version++;
+    return ok;
   };
 
   // Appearance stamp (v54): each body carries its creating feature's visual
@@ -837,6 +949,7 @@ bool Document::Regenerate() {
         std::to_string(r.reliefDepth.value));
   }
   const size_t seed = chain;
+  std::vector<std::string> evalJson(upTo);
   // Feature i's link of the chain, from the link before it.
   const auto link = [&](size_t before, size_t i) {
     // Fold in the active configuration's effective suppression: the feature
@@ -848,9 +961,9 @@ bool Document::Regenerate() {
     // Reference images (v49) are cosmetic sketch underlays contributing no
     // geometry — strip them from the hash input so toggling opacity / moving an
     // image never invalidates the cache and rebuilds downstream features.
+    evalJson[i] = KeyOf(*m_features[i], m_print, m_printSettings).dump();
     return std::hash<std::string>{}(
-        std::to_string(before) +
-        KeyOf(*m_features[i], m_print, m_printSettings).dump() +
+        std::to_string(before) + evalJson[i] +
         (EffectiveSuppressed(i) ? "|cfg-suppressed" : ""));
   };
   for (size_t i = 0; i < upTo; i++) {
@@ -961,7 +1074,7 @@ bool Document::Regenerate() {
       stampMaterial();
       fitband::Stamp(*this, m_bodies);
       settlePending();
-      return datumsOk;
+      return finishRegen(datumsOk);
     }
     LOG_INFO("Baked geometry does not match the recipe; rebuilding");
   }
@@ -983,13 +1096,148 @@ bool Document::Regenerate() {
     chainOk = true;
     m_lastStats = {};
     m_bodies.clear();
+    m_selectiveChain.clear();
     const std::vector<Body>* input = &m_bodies;
+    const RegenCacheEntry* lastCacheHit = nullptr;
+    size_t lastHitHash = 0;
     bool anyFailedYet = false;
     bool restart = false;
+
+    std::unordered_map<uint64_t, size_t> depKeys;
+    std::unordered_map<uint64_t, const Feature*> featuresById;
+    std::unordered_map<uint64_t, size_t> bodyKeys;
+
+    const auto snapshotBodyKeys = [&] {
+      std::vector<std::pair<uint64_t, size_t>> out;
+      out.reserve(bodyKeys.size());
+      for (const auto& [ownerId, key] : bodyKeys)
+        out.emplace_back(ownerId, key);
+      return out;
+    };
+    const auto materializeBodyKeys = [&] {
+      bodyKeys.clear();
+      if (lastCacheHit != nullptr) {
+        for (const auto& [ownerId, key] : lastCacheHit->bodyKeys)
+          bodyKeys.emplace(ownerId, key);
+        for (const Body& b : m_bodies)
+          if (bodyKeys.find(b.createdBy) == bodyKeys.end())
+            bodyKeys.emplace(b.createdBy, lastHitHash);
+      }
+    };
+    struct BodyDiffSnap {
+      uint64_t createdBy = 0;
+      CADShape shape;
+      size_t mapCount = 0;
+    };
+    const auto snapshotBodiesForDiff = [&] {
+      std::vector<BodyDiffSnap> snap;
+      snap.reserve(m_bodies.size());
+      for (const Body& b : m_bodies)
+        snap.push_back({b.createdBy, b.shape, b.elementMap.names.size()});
+      return snap;
+    };
+    const auto updateBodyKeysFromBefore =
+        [&](const std::vector<BodyDiffSnap>& before, size_t stepHash) {
+          std::unordered_set<uint64_t> present;
+          present.reserve(m_bodies.size());
+          for (const Body& b : m_bodies)
+            present.insert(b.createdBy);
+          for (auto it = bodyKeys.begin(); it != bodyKeys.end();) {
+            if (present.count(it->first) == 0)
+              it = bodyKeys.erase(it);
+            else
+              ++it;
+          }
+          for (uint64_t cid : present) {
+            size_t bi = 0;
+            bool same = bodyKeys.count(cid) != 0;
+            for (const Body& b : m_bodies) {
+              if (b.createdBy != cid)
+                continue;
+              while (bi < before.size() && before[bi].createdBy != cid)
+                bi++;
+              if (bi >= before.size() ||
+                  !b.shape.SameGeometryAs(before[bi].shape) ||
+                  b.elementMap.names.size() != before[bi].mapCount) {
+                same = false;
+                break;
+              }
+              bi++;
+            }
+            if (same) {
+              while (bi < before.size() && before[bi].createdBy != cid)
+                bi++;
+              if (bi < before.size())
+                same = false;
+            }
+            if (!same)
+              bodyKeys[cid] = stepHash;
+          }
+        };
+    const auto computeSelKey = [&](size_t idx, bool suppressed) -> size_t {
+      const Feature& feat = *m_features[idx];
+      if (suppressed)
+        return SuppressedDepKey(feat.GetId());
+      const Feature::RegenDependency kind = feat.DependencyKind();
+      if (kind == Feature::RegenDependency::FullChain)
+        return hashes[idx];
+      size_t key = 0xcbf29ce484222325ULL;
+      HashMixU64(key, static_cast<uint64_t>(kind));
+      HashMixU64(key, feat.GetId());
+      HashMixStr(key, evalJson[idx]);
+      const auto mixDepKey = [&](uint64_t refId) {
+        const auto dit = depKeys.find(refId);
+        HashMixU64(key, dit != depKeys.end() ? 1ULL : 0ULL);
+        if (dit != depKeys.end())
+          HashMixU64(key, dit->second);
+      };
+      const auto mixBodyKey = [&](uint64_t ownerId) {
+        const auto bit = bodyKeys.find(ownerId);
+        HashMixU64(key, bit != bodyKeys.end() ? 1ULL : 0ULL);
+        if (bit != bodyKeys.end())
+          HashMixU64(key, bit->second);
+      };
+      if (kind == Feature::RegenDependency::DatumFree) {
+        feat.VisitFeatureRefs([&](uint64_t refId) {
+          HashMixU64(key, refId);
+          mixDepKey(refId);
+        });
+      } else if (kind == Feature::RegenDependency::PipeNewBody) {
+        const auto& pipe = static_cast<const PipeFeature&>(feat);
+        HashMixU64(key, pipe.pathId);
+        mixDepKey(pipe.pathId);
+      } else { // CopeTarget
+        const auto& cope = static_cast<const CopeFeature&>(feat);
+        HashMixU64(key, cope.memberId);
+        mixDepKey(cope.memberId);
+        mixBodyKey(cope.memberId);
+        HashMixU64(key, cope.against.size());
+        for (uint64_t refId : cope.against) {
+          HashMixU64(key, refId);
+          const auto fit = featuresById.find(refId);
+          const bool isPipe =
+              fit != featuresById.end() &&
+              dynamic_cast<const PipeFeature*>(fit->second) != nullptr;
+          HashMixU64(key, isPipe ? 1ULL : 0ULL);
+          mixDepKey(refId);
+          if (!isPipe)
+            mixBodyKey(refId);
+        }
+        HashMixU64(key, cope.mitre.size());
+        for (uint64_t refId : cope.mitre) {
+          HashMixU64(key, refId);
+          mixDepKey(refId);
+        }
+      }
+      return key == 0 ? 1 : key;
+    };
+
     for (size_t i = 0; i < upTo && !restart; i++) {
       Feature& f = *m_features[i];
       const size_t h = hashes[i];
       const bool suppressed = EffectiveSuppressed(i);
+      const Feature::RegenDependency depKind =
+          suppressed ? Feature::RegenDependency::FullChain : f.DependencyKind();
       const auto it = executeAll ? m_cache.end() : m_cache.find(h);
       // A clone restores whatever the object last executed; without one the
       // object itself must already be this evaluation (the bake's entries).
@@ -1010,10 +1258,21 @@ bool Document::Regenerate() {
         }
         f.SetDerivedFor(h);
         input = e.bodiesValid ? &e.bodiesAfter : nullptr;
+        lastCacheHit = &e;
+        lastHitHash = h;
         // The evaluation restored may be one that recorded what the object
         // had not (another document's, AdoptEvaluations).
         if (restored)
           rekey(i);
+        const size_t curDepKey =
+            e.depKey != 0 ? e.depKey : computeSelKey(i, suppressed);
+        depKeys[f.GetId()] =
+            depKind == Feature::RegenDependency::FullChain && !suppressed
+                ? hashes[i]
+                : curDepKey;
+        featuresById[f.GetId()] = &f;
+        if (!suppressed && depKind != Feature::RegenDependency::FullChain)
+          m_selectiveChain.push_back({f.GetId(), curDepKey});
         m_lastStats.cached++;
         // Errors from the evaluation that made the entry still count
         // against the result.
@@ -1030,6 +1289,7 @@ bool Document::Regenerate() {
       if (input != &m_bodies) {
         m_bodies = *input;
         input = &m_bodies;
+        materializeBodyKeys();
       }
       // A heavy feature (Feature::MayBuildOffFrame): a build another
       // document, a job or an earlier history already paid for is installed
@@ -1040,15 +1300,20 @@ bool Document::Regenerate() {
           heavy::BuildsOffFrame(f, m_bodies, m_print ? &*m_print : nullptr);
       if (heavyHere) {
         if (std::optional<heavy::Result> built = heavy::Find(h)) {
+          const std::vector<BodyDiffSnap> beforeHeavy = snapshotBodiesForDiff();
           m_bodiesFromBlob = 0;
           m_bodiesBlobSource.clear();
           m_bodies = built->bodiesAfter;
           f.CopyDerivedState(*built->executed);
           f.SetDerivedFor(h);
+          updateBodyKeysFromBefore(beforeHeavy, h);
+          depKeys[f.GetId()] = h;
+          featuresById[f.GetId()] = &f;
           m_cache.insert_or_assign(
-              h,
-              RegenCacheEntry{m_bodies, true, built->executed, ++m_regenClock});
+              h, RegenCacheEntry{m_bodies, true, built->executed,
+                                 ++m_regenClock, h, snapshotBodyKeys()});
           rekey(i);
+          depKeys[f.GetId()] = hashes[i];
           m_lastStats.cached++;
           if (!f.GetError().empty()) {
             f.SetErrorAfterEarlierFailure(anyFailedYet);
@@ -1122,12 +1387,76 @@ bool Document::Regenerate() {
           break;
         }
       }
+
+      const bool useSelective =
+          !suppressed && depKind != Feature::RegenDependency::FullChain &&
+          !heavyHere;
+      const size_t selKey =
+          useSelective ? computeSelKey(i, false)
+                       : (suppressed ? SuppressedDepKey(f.GetId()) : h);
+      const SelectiveCacheKey sKey{f.GetId(), selKey};
+      if (!executeAll && useSelective &&
+          m_kernelFaulted.count(f.GetId()) == 0) {
+        const auto selIt = m_selectiveCache.find(sKey);
+        if (selIt != m_selectiveCache.end() &&
+            selIt->second.executed != nullptr) {
+          bool hitValid = true;
+          auto memberIt = m_bodies.end();
+          if (depKind == Feature::RegenDependency::CopeTarget &&
+              selIt->second.modifiedBody) {
+            const uint64_t mid = static_cast<const CopeFeature&>(f).memberId;
+            memberIt =
+                std::find_if(m_bodies.begin(), m_bodies.end(),
+                             [&](const Body& b) { return b.createdBy == mid; });
+            hitValid =
+                selIt->second.body.has_value() && memberIt != m_bodies.end();
+          }
+          if (hitValid) {
+            m_bodiesFromBlob = 0;
+            m_bodiesBlobSource.clear();
+            selIt->second.lastUse = ++m_regenClock;
+            f.CopyDerivedState(*selIt->second.executed);
+            f.SetDerivedFor(h);
+            if (depKind == Feature::RegenDependency::PipeNewBody) {
+              if (selIt->second.body) {
+                m_bodies.push_back(*selIt->second.body);
+                bodyKeys[f.GetId()] = selKey;
+              }
+            } else if (depKind == Feature::RegenDependency::CopeTarget &&
+                       selIt->second.modifiedBody) {
+              memberIt->shape = selIt->second.body->shape;
+              memberIt->elementMap = selIt->second.body->elementMap;
+              FollowModifiedFaces(m_bodies);
+              bodyKeys[memberIt->createdBy] = selKey;
+            }
+            depKeys[f.GetId()] = selKey;
+            featuresById[f.GetId()] = &f;
+            m_selectiveChain.push_back(sKey);
+            m_lastStats.cached++;
+            if (!f.GetError().empty()) {
+              f.SetErrorAfterEarlierFailure(anyFailedYet);
+              chainOk = false;
+              anyFailedYet = true;
+            }
+            m_cache.insert_or_assign(
+                h, RegenCacheEntry{m_bodies, true, selIt->second.executed,
+                                   ++m_regenClock, selKey, snapshotBodyKeys()});
+            continue;
+          }
+        }
+      }
+
       m_bodiesFromBlob = 0; // executed: the bodies are this build's now
       m_bodiesBlobSource.clear();
       f.ClearError();
       f.ClearWarning();
       bool faulted = false;
+      bool execOk = true;
+      std::vector<BodyDiffSnap> beforeExec;
+      const size_t bodiesBeforeCount = m_bodies.size();
       if (!suppressed) {
+        if (depKind == Feature::RegenDependency::FullChain)
+          beforeExec = snapshotBodiesForDiff();
         RegenContext ctx{m_bodies,  m_features,
                          i,         &m_symbols,
                          &m_assets, m_sheetMetal ? &*m_sheetMetal : nullptr};
@@ -1136,7 +1465,7 @@ bool Document::Regenerate() {
         ctx.printUp = PrintUp(m_printSettings);
         m_lastStats.executed++;
         const unsigned faultsBefore = occsig::FaultCount();
-        const bool ok = ExecuteNoting(f, ctx);
+        execOk = ExecuteNoting(f, ctx);
         faulted = occsig::FaultCount() != faultsBefore;
         if (faulted) {
           // A fault long-jumped out of the kernel's frames: what the cache
@@ -1144,13 +1473,15 @@ bool Document::Regenerate() {
           // this evaluation either.
           m_kernelFaulted.insert(f.GetId());
           m_cache.clear();
+          m_selectiveCache.clear();
+          m_selectiveChain.clear();
           LOG_WARN("Feature '{}': a kernel fault was caught ({} this "
                    "session); the regen cache is dropped",
                    f.GetName(), occsig::FaultCount());
         } else {
           m_kernelFaulted.erase(f.GetId());
         }
-        if (!ok) {
+        if (!execOk) {
           if (f.GetError().empty()) {
             f.SetError("regeneration failed");
           }
@@ -1169,14 +1500,60 @@ bool Document::Regenerate() {
       }
       f.SetDerivedFor(h);
       if (!faulted) {
-        m_cache.insert_or_assign(
-            h, RegenCacheEntry{m_bodies, true,
-                               suppressed
-                                   ? nullptr
-                                   : std::shared_ptr<const Feature>(f.Clone()),
-                               ++m_regenClock});
+        if (!suppressed) {
+          if (depKind == Feature::RegenDependency::FullChain) {
+            updateBodyKeysFromBefore(beforeExec, h);
+          } else if (depKind == Feature::RegenDependency::PipeNewBody) {
+            if (execOk && m_bodies.size() > bodiesBeforeCount &&
+                m_bodies.back().createdBy == f.GetId())
+              bodyKeys[f.GetId()] = selKey;
+          } else if (depKind == Feature::RegenDependency::CopeTarget) {
+            if (execOk)
+              bodyKeys[static_cast<const CopeFeature&>(f).memberId] = selKey;
+          }
+        }
+        depKeys[f.GetId()] = selKey;
+        featuresById[f.GetId()] = &f;
+
+        std::shared_ptr<const Feature> cloned;
         if (!suppressed)
+          cloned = std::shared_ptr<const Feature>(f.Clone());
+        if (useSelective) {
+          SelectiveCacheEntry sEntry;
+          sEntry.ok = execOk;
+          sEntry.executed = cloned;
+          sEntry.lastUse = m_regenClock + 1;
+          if (depKind == Feature::RegenDependency::PipeNewBody && execOk &&
+              m_bodies.size() > bodiesBeforeCount &&
+              m_bodies.back().createdBy == f.GetId()) {
+            sEntry.modifiedBody = true;
+            sEntry.body = m_bodies.back();
+          } else if (depKind == Feature::RegenDependency::CopeTarget &&
+                     execOk) {
+            const uint64_t mid = static_cast<const CopeFeature&>(f).memberId;
+            const auto member =
+                std::find_if(m_bodies.begin(), m_bodies.end(),
+                             [&](const Body& b) { return b.createdBy == mid; });
+            if (member != m_bodies.end()) {
+              Body cachedBody{member->name, member->shape, member->material,
+                              member->createdBy};
+              cachedBody.elementMap = member->elementMap;
+              sEntry.modifiedBody = true;
+              sEntry.body = std::move(cachedBody);
+            }
+          }
+          m_selectiveCache.insert_or_assign(sKey, std::move(sEntry));
+          m_selectiveChain.push_back(sKey);
+        }
+
+        m_cache.insert_or_assign(h, RegenCacheEntry{m_bodies, true, cloned,
+                                                    ++m_regenClock, selKey,
+                                                    snapshotBodyKeys()});
+        if (!suppressed) {
           rekey(i);
+          if (depKind == Feature::RegenDependency::FullChain)
+            depKeys[f.GetId()] = hashes[i];
+        }
         // A heavy feature built inline (a copy, a test, a worker's load):
         // filed where every other document of the session finds it.
         if (heavyHere) {
@@ -1227,7 +1604,7 @@ bool Document::Regenerate() {
   // tolerances and the print process, which are outside the chain hash, so
   // like the appearance they are stamped here and not by a feature.
   fitband::Stamp(*this, m_bodies);
-  return allOk;
+  return finishRegen(allOk);
 }
 
 // The current chain plus about two alternatives for the whole list, more
@@ -1242,17 +1619,31 @@ size_t Document::RegenCacheCap() const {
 
 void Document::EvictRegenCache() {
   const size_t cap = RegenCacheCap();
-  if (m_cache.size() <= cap)
-    return;
-  const std::unordered_set<size_t> current(m_chain.begin(), m_chain.end());
-  std::vector<std::pair<uint64_t, size_t>> others; // lastUse, hash
-  for (const auto& [hash, entry] : m_cache)
-    if (current.count(hash) == 0)
-      others.emplace_back(entry.lastUse, hash);
-  std::sort(others.begin(), others.end());
-  const size_t excess = std::min(m_cache.size() - cap, others.size());
-  for (size_t i = 0; i < excess; i++)
-    m_cache.erase(others[i].second);
+  if (m_cache.size() > cap) {
+    const std::unordered_set<size_t> current(m_chain.begin(), m_chain.end());
+    std::vector<std::pair<uint64_t, size_t>> others; // lastUse, hash
+    for (const auto& [hash, entry] : m_cache)
+      if (current.count(hash) == 0)
+        others.emplace_back(entry.lastUse, hash);
+    std::sort(others.begin(), others.end());
+    const size_t excess = std::min(m_cache.size() - cap, others.size());
+    for (size_t i = 0; i < excess; i++)
+      m_cache.erase(others[i].second);
+  }
+  if (m_selectiveCache.size() > cap) {
+    const std::unordered_set<SelectiveCacheKey, SelectiveCacheKeyHash> current(
+        m_selectiveChain.begin(), m_selectiveChain.end());
+    std::vector<std::pair<uint64_t, SelectiveCacheKey>> others;
+    for (const auto& [key, entry] : m_selectiveCache)
+      if (current.count(key) == 0)
+        others.emplace_back(entry.lastUse, key);
+    std::sort(others.begin(), others.end(),
+              [](const auto& a, const auto& b) { return a.first < b.first; });
+    const size_t excess =
+        std::min(m_selectiveCache.size() - cap, others.size());
+    for (size_t i = 0; i < excess; i++)
+      m_selectiveCache.erase(others[i].second);
+  }
 }
 
 const Parameter* Document::FindParameter(const std::string& name) const {

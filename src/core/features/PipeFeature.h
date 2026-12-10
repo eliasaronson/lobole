@@ -49,6 +49,11 @@ public:
     visit(pathId); // a sketch or a Curve3D
   }
 
+  [[nodiscard]] RegenDependency DependencyKind() const override {
+    return mode == ExtrudeMode::NewBody ? RegenDependency::PipeNewBody
+                                        : RegenDependency::FullChain;
+  }
+
   void VisitExprs(const ExprVisitor& visit) override;
 
   uint64_t pathId = 0; // a sketch OR a Curve3D

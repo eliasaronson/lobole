@@ -707,6 +707,21 @@ public:
   // carries.
   [[nodiscard]] virtual bool IsDatum() const { return false; }
 
+  // How Document::Regenerate() keys a feature once an upstream edit breaks the
+  // linear prefix. FullChain (the default) re-runs whenever any earlier
+  // feature or body moves; selective kinds depend only on their own state
+  // and declared inputs.
+  enum class RegenDependency {
+    FullChain,
+    DatumFree,
+    PipeNewBody,
+    CopeTarget,
+  };
+
+  [[nodiscard]] virtual RegenDependency DependencyKind() const {
+    return RegenDependency::FullChain;
+  }
+
   // A HEAVY feature may build off the frame
   // (docs/ui/long-operations.md#heavy-features): on a document that builds so,
   // a regeneration that reaches it uncached stops there and a background job

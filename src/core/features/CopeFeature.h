@@ -58,6 +58,10 @@ public:
       visit(id);
   }
 
+  [[nodiscard]] RegenDependency DependencyKind() const override {
+    return RegenDependency::CopeTarget;
+  }
+
   void VisitExprs(const ExprVisitor& visit) override {
     visit({gap, ExprQuantity::Length, "gap"});
   }

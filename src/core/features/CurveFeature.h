@@ -108,6 +108,9 @@ public:
                                          const Document& doc) const override;
 
   [[nodiscard]] bool IsDatum() const override { return true; }
+  [[nodiscard]] RegenDependency DependencyKind() const override {
+    return RegenDependency::DatumFree;
+  }
   void VisitExprs(const ExprVisitor& visit) override;
 
   // Result of the last Execute (transient, rebuilt each regeneration, never

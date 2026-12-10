@@ -95,6 +95,10 @@ public:
                                          const Document& doc) const override;
 
   [[nodiscard]] bool IsDatum() const override { return true; }
+  [[nodiscard]] RegenDependency DependencyKind() const override {
+    return kind == FrameKind::FromElement ? RegenDependency::FullChain
+                                          : RegenDependency::DatumFree;
+  }
 
   void VisitExprs(const ExprVisitor& visit) override {
     // Vectors the geometry reads whole, so each coordinate is a pair.

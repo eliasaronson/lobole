@@ -60,6 +60,10 @@ public:
                                          const Document& doc) const override;
 
   [[nodiscard]] bool IsDatum() const override { return true; }
+  [[nodiscard]] RegenDependency DependencyKind() const override {
+    return kind == DatumAxisKind::FromFit ? RegenDependency::FullChain
+                                          : RegenDependency::DatumFree;
+  }
 
   void VisitExprs(const ExprVisitor& visit) override {
     if (kind == DatumAxisKind::TwoPoints) {
