@@ -25,7 +25,7 @@ because Netgen's mesh is not bit-stable across versions:
 The legend and the markers are overlays, which an offscreen instance does not
 build; the GUI suite's `sim/a_result_field_is_clamped_and_marked` has those.
 
-Needs a real renderer: --offscreen has one without a window or a display.
+Needs a real renderer: --headless starts one without a window or a display.
 Skips (77) without a Vulkan device, without Netgen, or without pillow.
 
     tests/sim_view_smoke.py <designer> [--shots DIR]   # also keep the PNGs

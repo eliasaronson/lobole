@@ -225,8 +225,8 @@ def main():
                XDG_CONFIG_HOME=os.path.join(scratch, "config"))
     if rebuild:
         env["LOBOLE_ALLOW_DEBUG_CRASH"] = "1"  # debug_fault
-    # --offscreen, not --headless: this needs a real renderer, and offscreen
-    # has one without a window or a display server.
+    # renders=True: this needs a real renderer, and --headless starts one
+    # without a window or a display server.
     #
     # A real renderer still needs a DEVICE, and a stock-Ubuntu container has
     # no Vulkan ICD at all: the app aborts during boot, before it ever reports

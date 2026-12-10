@@ -24,7 +24,7 @@ numbered PNGs into a folder. What must hold, on a small slider-crank:
     `ping` says features.ffmpeg is false;
   - async: a job of kind motion-video that cancels and leaves no file.
 
-Needs a renderer (it runs --offscreen), not ray tracing.
+Needs a renderer (renders=True), not ray tracing.
 
 Usage: motion_video_smoke.py <path-to-designer-binary>
 """
@@ -296,7 +296,7 @@ def main():
         # --- a frame IS the viewport ----------------------------------------
         # Frame k sits on sample k * (SAMPLES - 1) / (FRAMES - 1); the one on
         # sample 6 (a quarter turn in) is compared with a screenshot of the
-        # assembly posed there. This --offscreen instance's viewport is its
+        # assembly posed there. This --headless instance's viewport is its
         # whole 1280 x 720 framebuffer, so the frame is taken at that size:
         # the same camera, the same pixels. Last, because the pose it leaves
         # is sample 6's.

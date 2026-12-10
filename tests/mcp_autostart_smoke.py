@@ -103,7 +103,7 @@ def main():
     assert not any(int(i["port"]) == wport for i in Client.instances()), \
         "the wrapped app died with its wrapper"
 
-    print(f"autostart: spawned on {port}, attached offscreen, "
+    print(f"autostart: spawned on {port}, attached headless, "
           "died with the server, registry clean; through a wrapper too")
     return 0
 

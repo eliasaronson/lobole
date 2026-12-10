@@ -52,7 +52,7 @@ GATED_ON_PURPOSE = {
     # through state.document in its helper (ui::SaveTemplate).
     "save_template": "it saves the active part's features",
     # orient_to_face sat here ("assembly-tab behaviour unverified") until
-    # --offscreen provided a render surface to verify on; it is ungated now
+    # a headless renderer provided a render surface to verify on; it is ungated now
     # and tests/offscreen_smoke.py pins its assembly-tab behaviour.
 }
 

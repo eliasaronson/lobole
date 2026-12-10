@@ -31,7 +31,7 @@ frames:
     film of the same assembly SOLVED at the half turn (the cap gone home
     to where the pose put the pin), and the document is not posed.
 
-Needs a renderer (it runs --offscreen).
+Needs a renderer (renders=True: --headless with its renderer up).
 
 Usage: assembly_video_smoke.py <path-to-designer-binary>
 """

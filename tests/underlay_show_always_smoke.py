@@ -11,7 +11,7 @@ only (docs/sketching/README.md#reference-images-underlays). `show_always`
 (v166) keeps an image drawn whenever its sketch is shown, and a quick still
 draws it.
 
-The shape of the test, on an --offscreen instance (which has no frame loop,
+The shape of the test, on a --headless instance (which has no frame loop,
 so the capture itself has to hand the underlay renderer its images): a pure
 red image on a sketch beside a grey block, the camera looking down on both,
 no sketch in edit. Without the flag the still has no red in it; with it, the
