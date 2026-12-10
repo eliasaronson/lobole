@@ -144,9 +144,9 @@ holds a spec to ([typed feature specs](../scripting/rpc.md#typed-feature-specs))
 | `Sketch` | 2D profile on a base plane, a `DatumPlane`, another `Sketch`'s plane or a `Frame` (`planeRef`), or a body face (`face_ref`); see the sketching area |
 | `Extrude` | see [Extrude](#extrude) |
 | `Revolve` | profile about an `AxisRef` (`x`, `y`, `z` through the world origin, `sketch_line`, `datum_axis`, `custom {origin, direction}`); `angle_deg`, `symmetric`, `reversed`. The axis must lie in the sketch plane and the profile must not cross it; a joint within 1e-4 mm of it is ON it, so an arc may end on the axis |
-| `DatumPlane` | `offset` from a plane, `angle` about an axis, or `through_points`; sketches that reference it move with it |
-| `DatumAxis` | two points, a sketch line, or a global axis |
-| `Frame` | a named datum frame that mates anchor to (assemblies area) |
+| `DatumPlane` | `offset` from a plane, `angle` about an axis, or `through_points` (each a point or a Frame, [datums on datums](#datums-on-datums)); sketches that reference it move with it |
+| `DatumAxis` | two points (each a point or a Frame), a sketch line, or a global axis |
+| `Frame` | a named datum frame that mates anchor to (assemblies area): explicit, from elements, offset from another, or `through` points ([datums on datums](#datums-on-datums)) |
 | `Boolean` | `union`, `subtract` or `intersect` of two bodies by `createdBy`; both operands consumed into one result whose `createdBy` is the Boolean's own id, so booleans chain: the next names this one as its target. The result must pass BRepCheck and [the boolean check](#a-boolean-is-checked-before-it-is-kept) |
 | `Pattern` | `mirror` (about a base or datum plane), `linear`, `circular` of a source; see [Patterns](#patterns) |
 | `Fillet`, `Chamfer` | edges by `ElementRef`; blend faces named from the spine edge. Chamfers that meet three or more at a corner are built in stages (two at a vertex, then one more at a time), so the corner is mitred where the bevels' planes meet; OpenCASCADE's single build cuts it off flat with a triangle of its own |
@@ -272,6 +272,58 @@ names `<id>/face<i>`, and the feature editor still edits one), and core
 tests that want a one-line solid. Nothing an agent or a person reaches
 creates one: not `add_feature`, `modify_feature`, the SDK, the MCP surface
 or the GUI. The saved form did not change, so this is not a format version.
+
+### Datums on datums
+
+A datum stands on another datum's point, so an axis from one hardpoint to
+another follows either of them. The expression language has no vectors and
+no inverse trig ([the expression
+language](../variables/README.md#the-expression-language)), so "Z from
+pickup A toward pickup B" is a datum, not an expression.
+
+- **A point** where a datum takes one -- a `Curve3D`'s points, a
+  `DatumAxis`'s two (`two_points`), a `DatumPlane`'s three
+  (`through_points`) -- is `[x, y, z]` (each coordinate a number or an
+  expression, `points_expr`) or `{frame: id}`: the origin of a Frame of the
+  same part, earlier in its history. Execute writes the Frame's origin into
+  the point, so `get_state` and the editor show where it resolved; a point
+  on a Frame takes no expression of its own. Over the RPC `{frame}` may be
+  the Frame's name, stored as its id; a name no Frame of the part has, or
+  two have, is refused listing them.
+- **A `Frame` of kind `through`** stands on three points: `origin`,
+  `toward` (Z aims from origin at it) and, optionally, `beside` (X points
+  to its side of the XZ plane: its offset from the origin, square to Z).
+  Without `beside`, X is `frame::Build`'s fixed perpendicular. Each point is
+  a point as above; typed ones write `origin_expr`, `toward_expr`,
+  `beside_expr`.
+- **What stands on it follows.** A sketch on a through Frame (`planeRef`), a
+  mate to it, a pipe along a curve through Frames: a variable that moves one
+  of the Frames regenerates them, since the chain carries the Frame's
+  evaluation.
+- **Refused, naming the points**: points that coincide (within 1e-6 mm), a
+  through Frame's or a plane's three on one line, a point on a feature that
+  is no Frame, is suppressed, or comes after the datum. `add_feature`,
+  `modify_feature` and the editor's accept refuse with the document
+  unchanged (`WhyRefusedOn`); the same checks fail regeneration when a
+  variable later makes the points degenerate, and the call that did it
+  names the datum in its `regen`.
+- **A reference like any other.** `VisitFeatureRefs` names each point's
+  Frame, so the dependency graph, the rollback a sketch edit takes and the
+  templates (`frame` is an id key) see it. Deleting a Frame a datum stands
+  on leaves the datum failing with "not an earlier Frame", listing the
+  Frames before it, in the delete's own `regen`.
+- **In the editor**, each point has an "at" combo, Coordinates or an
+  earlier Frame; a Frame's Type combo has "Through points", which seeds
+  the two points from where the frame is (its origin, and one along its Z by
+  the scene's datum size); "X toward a point" adds `beside`. A Curve3D's point row has an `@` button
+  that puts it on a Frame.
+
+Code: `DatumPoint`, `frame::PointOnFrame` and `frame::WhyDegenerate` in
+`src/core/features/FrameFeature.{h,cpp}`; the points' JSON in
+`SerializeFeatures.cpp` (`DatumPointJson`, `ReadDatumPoint`); the RPC's
+name lookup is `ResolveDatumPointFrames` (`RemoteModeling.cpp`). Tests:
+`tests/test_datum_points.cpp`, `tests/frame_smoke.py`; golden
+`vNEXT-frame-through`.
 
 ### Extrude
 

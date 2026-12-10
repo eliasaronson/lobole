@@ -111,7 +111,9 @@ One type and one hook carry every expression-capable number, in
   worm diameter and pressure angle (`starts` and `teeth` are `ExprInt`s); a
   RetainingRing's size; a Curve3D's points, a control polygon's degree, a
   bent path's radius and a helix's origin; a Cradle's direction; a
-  DatumPlane's and a DatumAxis's points; a Derived copy's position; a Box's
+  DatumPlane's and a DatumAxis's points and a through Frame's (a point on
+  a Frame has none: [datums on
+  datums](../modeling/README.md#datums-on-datums)); a Derived copy's position; a Box's
   position and a Sphere's and a Cylinder's centre; an Import's turn,
   placement and scale (an alignment writes the placement whole and unbinds
   it: [placing an import](../interchange/README.md#placing-an-import)); a
@@ -172,7 +174,11 @@ tokens or syntax trees, so the engine can be replaced without touching
 **Functions:** `sin cos tan sqrt abs floor ceil` (one argument each),
 `min max` (two or more) and `lookup("table", key, "column")`, which reads a
 project table ([tables](#tables)). Trig functions take **degrees**, like the
-dimension UI does. There are no inverse trig functions.
+dimension UI does. There are no inverse trig functions, and no vectors: a
+direction from one point to another is a datum standing on the points (a
+Frame `through` two Frames, [datums on
+datums](../modeling/README.md#datums-on-datums)), each point's coordinates
+the expressions.
 
 **Quoted names** (`"..."` or `'...'`) exist only as a lookup's arguments: its
 table and column must be quoted (a bare name there would be a variable), and

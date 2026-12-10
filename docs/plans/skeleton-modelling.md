@@ -45,6 +45,13 @@ Variables panel, then times two edits on a copy of `car.lob`; it writes
   assemblies, 178 drawings) `set_variable` of an unread variable answers in
   0.06-0.19 s: `SyncProjectScope` regenerates every part, but a part
   opened from baked geometry with nothing changed resumes from the bake.
+- **A datum stands on another's point.** A `Frame` of kind `through`
+  aims from one point at another, and a `Curve3D`, `DatumAxis` or
+  `DatumPlane` point may be a Frame's origin
+  (docs/modeling/README.md#datums-on-datums). Rerun with the pivot axis on
+  them (`prestudy_skeleton.py corner --through`), the +5 mm at the front
+  pickup tilts lca_FL's `axis`, its two pivot housings and chassis_front's
+  `lca_L` by 1.22°, where they kept the old axis before.
 - **Reference geometry on variables, cross-part copies, reference bodies,
   tubes, holding mates** are as before: a `Frame` (explicit or offset), a
   `DatumAxis` and `DatumPlane` take expressions
@@ -60,36 +67,30 @@ Variables panel, then times two edits on a copy of `car.lob`; it writes
 
 Each item is one the pre-study hit; the numbers are its.
 
-1. **A datum cannot stand on another datum's point.** A Frame's axes are
-   plain directions and the expression language has no inverse trig or
-   vectors (docs/variables/README.md#the-expression-language), so "Z from
-   pickup A toward pickup B" cannot be written. 5 mm up at the front
-   pickup tilts the wishbone's pivot axis 1.22°; its housings, bolt rooms
-   and blades, and both sides of the revolute, keep the old axis.
-2. **A mate's connectors cannot be changed in place.** `set_mate` edits
+1. **A mate's connectors cannot be changed in place.** `set_mate` edits
    numbers only; re-anchoring is remove and add, a new id. The wishbone's
    revolute is named by two relations, three motion studies and five
    configurations, so it could not be moved onto the skeleton (the
    pre-study put the chassis-side Frame on the variables instead). Every
    mate the generator made with literal offsets from a part's origin (the
    bearings, the clevis hardware) is the same case.
-3. **A part of nothing but datums is a BOM row.** The body-less `Skeleton`
+2. **A part of nothing but datums is a BOM row.** The body-less `Skeleton`
    placed in the assembly is listed: quantity 1, unsourced, 0 g. Its
    Frames are not drawn in the assembly.
-4. **One moved node rebuilds the whole frame part.** Binding the first path
+3. **One moved node rebuilds the whole frame part.** Binding the first path
    of the car's `Frame` part (97 paths, 97 pipes, 92 copes) to a variable
    and moving it costs 12-20 s wall, 14-22 s CPU per edit. Under
    `tools/profile.sh --app` 87% of the main thread is `CopeFeature::Execute`
    (13% of it the volume check, `CADShape::Volume`): the chain hash
    (docs/modeling/README.md:67) re-runs every cope after feature 1.
-5. **The window pays for every part on a variable edit.** `SyncProjectScope`
+4. **The window pays for every part on a variable edit.** `SyncProjectScope`
    ends by forcing a full renderer resync (`syncedDocumentVersion =
    UINT64_MAX`): an edit that changed two bodies re-meshed all 92 parts of
    the corner (1.8 s wall, 7.9 s CPU), and an edit of a variable nothing
    reads re-meshed all 500 parts (2192 bodies) of the car, 4.5-5.5 s on 8
    threads. The same edit marks every part dirty, and autosave rewrites
    all 450.
-6. **The generator replaces projects.** Feature ids are what mates, routes
+5. **The generator replaces projects.** Feature ids are what mates, routes
    and Derived filters name; a rebuilt skeleton would dangle every one.
 
 Two observations to settle in stage 4 rather than gaps of their own: a
@@ -119,7 +120,7 @@ needs it).
   envelope bodies. It is a reference part (stage 3), placed fixed at the
   identity in `Car` and in each sub-assembly that mates to it.
 - **A part takes its shape from the variables**: its own Frames on the
-  point's variables, a datum through two of them (stage 1) for an axis, its
+  point's variables, a datum through two of them for an axis, its
   paths' points on expressions. What reads a point is found by
   `VisitExprs`, as today.
 - **A part takes its place from the skeleton through a mate** to a
@@ -139,18 +140,6 @@ needs it).
 
 The order below puts first what makes the pre-study's own run honest
 (stage 2) and what makes each edit cheap enough to iterate on (stage 4).
-
-### Stage 1: datums on datums
-
-- `Frame` kind `through`: `origin`, `toward` (Z) and `beside?` (the XZ
-  half-plane), each a point: a Frame of the part or three numbers with
-  expressions. Collinear or coincident points are refused, naming them.
-- A point where a datum takes one: a `Curve3D` point, a `DatumAxis`'s two,
-  a `DatumPlane`'s three accept `{frame: id}` in place of coordinates.
-  `VisitFeatureRefs` names them, so order and deletion are checked as any
-  reference is.
-
-Format: vNEXT (`Frame.kind: through`, point references).
 
 ### Stage 2: assemblies follow their parts
 
@@ -250,13 +239,6 @@ Each area then lands by itself and leaves the others baked:
 
 - Pre-study: `generators/fs_ev/prestudy_skeleton.py`; output in
   `scratch/fs_ev/prestudy/` and `scratch/fs_ev/prestudy-skeleton.md`.
-- Stage 1: src/core/features/FrameFeature.{h,cpp}, CurveFeature.{h,cpp},
-  DatumAxisFeature.{h,cpp}, DatumPlaneFeature.{h,cpp}, src/core/Feature.h
-  (the point reference beside `AxisRef`), src/core/io/SerializeFeatures.cpp,
-  SerializationInternal.h, src/remote/RemoteModeling.cpp (`describe`
-  rows), src/ui/FeatureEditor.cpp; tests/test_frame.cpp, test_curve3d.cpp,
-  test_datum.cpp, tests/frame_smoke.py; docs/modeling/README.md,
-  docs/versioning/format.md.
 - Stage 2: src/remote/RemoteAssembly.cpp (`set_mate` and its row),
   src/remote/RemoteProject.cpp (`set_variable`'s `regen`),
   src/ui/AssemblyActions.cpp; tests/test_assembly.cpp,
@@ -304,14 +286,12 @@ Each area then lands by itself and leaves the others baked:
   re-meshing the car 4.5-5.5 s. After stage 4 the frame node answers in
   the time of its members and their copes, an unread variable re-meshes
   nothing, and the `bench.py` workload holds both against its own history.
-- **App features.** Stage 1: a Frame through two Frames follows either; a
-  bent path through Frames re-bends; collinear points refused. Stage 2: `set_mate`
+- **App features.** Stage 2: `set_mate`
   re-anchors a mate a relation names and the relation still drives it; a
   connector that does not resolve is refused with nothing changed. Stage 3:
   a reference part weighs nothing, is no BOM row, clashes with nothing, is
-  absent from a still and present in the viewport. vNEXT goldens for each
-  format change (`tests/golden/vNEXT-frame-through`,
-  `vNEXT-reference-part`) with their rows in format.md's pending table.
+  absent from a still and present in the viewport. A vNEXT golden for the
+  format change (`vNEXT-reference-part`) with their rows in format.md's pending table.
 - `tools/test-fast.sh`, `tools/ctest -L 'sketch|solver|assembly|tube'`,
   the GUI suite, `tools/ctest -L pygui -j1`, the action matrix, and the
   fs_ev generator.
