@@ -27,6 +27,7 @@ namespace remote {
 class RpcParams;
 class Parking;
 struct BatchAnswer;
+struct DebugFaultAnswer;
 }
 
 // Opt-in JSON-RPC server (newline-delimited JSON over localhost TCP) that
@@ -189,6 +190,9 @@ private:
                                 bool& handled, remote::RpcParams& p);
   // batch's transaction (docs/scripting/rpc.md#batch), in RemoteDispatch.cpp.
   remote::BatchAnswer RunBatch(ui::AppState& state, remote::RpcParams& p);
+  // debug_fault's failure cases, in RemoteDispatch.cpp.
+  remote::DebugFaultAnswer RunDebugFault(ui::AppState& state,
+                                         const remote::RpcParams& p);
   bool QueueUiAction(const Request& request); // returns false if unknown
   static bool IsUiAction(const std::string& method);
 

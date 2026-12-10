@@ -517,7 +517,8 @@ static constexpr remote::MethodDoc kServerMethods[] = {
      "was started with LOBOLE_ALLOW_DEBUG_CRASH=1 in its environment.",
      "kind:'out_of_range'|'json_out_of_range'|'bad_optional_access'|"
      "'standard_failure'|'refusal'|'type_error'|'edit_then_out_of_range'|"
-     "'nonfinite'|'write_then_refuse'|'occ_fault'|'device_lost'"},
+     "'nonfinite'|'write_then_refuse'|'occ_fault'|'device_lost'",
+     remote::NoFlags, remote::Returns<remote::DebugFaultAnswer>()},
     {"debug_returns",
      "Answer a key this row does not declare, on purpose, so the server's "
      "check of its own answers can be shown to catch it "
@@ -527,7 +528,7 @@ static constexpr remote::MethodDoc kServerMethods[] = {
      "/result/undeclared, alone or as a batch's call; any other sends it. "
      "Refused unless the app was started with LOBOLE_ALLOW_DEBUG_CRASH=1 in "
      "its environment.",
-     "", remote::NoFlags, "declared:bool"},
+     "", remote::NoFlags, remote::Returns<remote::DebugReturnsAnswer>()},
     {"background_jobs",
      "Every long operation running off the frame, as {jobs: [{id, kind, label, "
      "fraction, cancellable, elapsed_seconds}]}. `fraction` is -1 when the "
@@ -1292,16 +1293,23 @@ enum class DebugCrashKind {
   volatile int* volatile p = nullptr;
   *p = 1; // NOLINT: the point
 }
-json FaultInOccScope() {
+DebugFaultAnswer FaultInOccScope() {
   const auto fault = [] {
     return occsig::RunCatchingOccSignals([] { NullWrite(); })
         .value_or("(returned: the fault did not happen)");
   };
-  json out{{"this_thread", fault()}};
+  DebugFaultAnswer out;
+  out.this_thread = fault();
   std::string worker;
   std::thread([&] { worker = fault(); }).join();
-  out["worker_thread"] = worker;
+  out.worker_thread = worker;
   return out;
+}
+
+// debug_returns deliberately breaks its closed DebugReturnsAnswer row so
+// LOBOLE_STRICT_RETURNS=1 catches /result/undeclared.
+nlohmann::json DebugReturnsDrift() {
+  return {{"declared", true}, {"undeclared", true}};
 }
 
 // ping's `renderer`, which set_settings {gpu_device} answers with too.
@@ -2094,68 +2102,8 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
     remote::DebugCrash(how);
   }
   if (m == "debug_fault") {
-    const std::string kind = p.at("kind").get<std::string>();
-    const char* allow = std::getenv("LOBOLE_ALLOW_DEBUG_CRASH");
-    if (allow == nullptr || std::string(allow) != "1")
-      throw std::runtime_error(
-          "debug_fault is refused: it fails on purpose, so it runs only when "
-          "the app was started with LOBOLE_ALLOW_DEBUG_CRASH=1 in its "
-          "environment. Nothing was done.");
-    LOG_WARN("debug_fault: failing on purpose ({})", kind);
-    if (kind == "out_of_range")
-      return json(std::vector<int>{}.at(1));
-    if (kind == "json_out_of_range")
-      return json::object().at("debug_fault");
-    if (kind == "bad_optional_access")
-      return json(std::optional<int>{}.value());
-    if (kind == "standard_failure")
-      throw Standard_ConstructionError("debug_fault: a kernel throw");
-    if (kind == "refusal")
-      throw std::runtime_error("debug_fault: a deliberate refusal");
-    if (kind == "type_error")
-      return json(json("text").get<int>()); // checked: the planted throw
-    if (kind == "edit_then_out_of_range") {
-      if (!state.document)
-        throw std::runtime_error("debug_fault edit_then_out_of_range needs "
-                                 "a part tab");
-      Request add;
-      add.method = "add_feature";
-      add.params = {{"feature",
-                     {{"type", "Box"},
-                      {"name", "debug_fault"},
-                      {"on", "Top"},
-                      {"width", 1.0},
-                      {"depth", 1.0},
-                      {"height", 1.0}}}};
-      remote::RpcParams addParams{add.params}; // holds a reference
-      bool addHandled = false;
-      HandleSemantic(add, state, addHandled, addParams);
-      return json(std::vector<int>{}.at(1));
-    }
-    if (kind == "occ_fault")
-      return remote::FaultInOccScope();
-    if (kind == "device_lost") {
-      // Marks the device lost as the frame loop does on
-      // VK_ERROR_DEVICE_LOST; the frame boundary that sees it next rebuilds
-      // the device in place, or reaches the backstop
-      // (docs/rendering/README.md#rebuilding-the-device).
-      if (state.renderer.device.empty())
-        throw std::runtime_error(
-            "debug_fault device_lost needs a renderer, and this instance has "
-            "not started one (renderer.state " +
-            state.renderer.state + "): there is nothing to lose");
-      ui::InjectDeviceLoss(state, "debug_fault");
-      return {{"lost", true}, {"lost_reason", state.renderer.lostReason}};
-    }
-    if (kind == "nonfinite")
-      return {{"nan", std::numeric_limits<double>::quiet_NaN()},
-              {"values", {1.0, std::numeric_limits<double>::infinity()}}};
-    if (kind == "write_then_refuse") {
-      std::ofstream("debug_fault.txt") << "written before a refusal\n";
-      throw std::runtime_error("debug_fault: refused after writing "
-                               "debug_fault.txt");
-    }
-    throw std::runtime_error("debug_fault: no kind '" + kind + "'");
+    const remote::DebugFaultAnswer out = RunDebugFault(state, p);
+    return remote::Answer(out);
   }
   if (m == "debug_returns") {
     const char* allow = std::getenv("LOBOLE_ALLOW_DEBUG_CRASH");
@@ -2164,7 +2112,7 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
           "debug_returns is refused: it breaks its own row on purpose, so it "
           "runs only when the app was started with "
           "LOBOLE_ALLOW_DEBUG_CRASH=1 in its environment. Nothing was done.");
-    return json{{"declared", true}, {"undeclared", true}};
+    return remote::DebugReturnsDrift();
   }
   if (m == "background_jobs") {
     remote::BackgroundJobsAnswer out;
@@ -3169,6 +3117,87 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
 
   handled = false;
   return json();
+}
+
+remote::DebugFaultAnswer
+RemoteServer::RunDebugFault(ui::AppState& state, const remote::RpcParams& p) {
+  const std::string kind = p.at("kind").get<std::string>();
+  const char* allow = std::getenv("LOBOLE_ALLOW_DEBUG_CRASH");
+  if (allow == nullptr || std::string(allow) != "1")
+    throw std::runtime_error(
+        "debug_fault is refused: it fails on purpose, so it runs only when "
+        "the app was started with LOBOLE_ALLOW_DEBUG_CRASH=1 in its "
+        "environment. Nothing was done.");
+  LOG_WARN("debug_fault: failing on purpose ({})", kind);
+  if (kind == "out_of_range") {
+    (void)std::vector<int>{}.at(1);
+    return {};
+  }
+  if (kind == "json_out_of_range") {
+    (void)json::object().at("debug_fault");
+    return {};
+  }
+  if (kind == "bad_optional_access") {
+    (void)std::optional<int>{}.value();
+    return {};
+  }
+  if (kind == "standard_failure")
+    throw Standard_ConstructionError("debug_fault: a kernel throw");
+  if (kind == "refusal")
+    throw std::runtime_error("debug_fault: a deliberate refusal");
+  if (kind == "type_error") {
+    (void)json("text").get<int>(); // checked: the planted throw
+    return {};
+  }
+  if (kind == "edit_then_out_of_range") {
+    if (!state.document)
+      throw std::runtime_error("debug_fault edit_then_out_of_range needs "
+                               "a part tab");
+    Request add;
+    add.method = "add_feature";
+    add.params = {{"feature",
+                   {{"type", "Box"},
+                    {"name", "debug_fault"},
+                    {"on", "Top"},
+                    {"width", 1.0},
+                    {"depth", 1.0},
+                    {"height", 1.0}}}};
+    remote::RpcParams addParams{add.params}; // holds a reference
+    bool addHandled = false;
+    HandleSemantic(add, state, addHandled, addParams);
+    (void)std::vector<int>{}.at(1);
+    return {};
+  }
+  if (kind == "occ_fault")
+    return remote::FaultInOccScope();
+  if (kind == "device_lost") {
+    // Marks the device lost as the frame loop does on
+    // VK_ERROR_DEVICE_LOST; the frame boundary that sees it next rebuilds
+    // the device in place, or reaches the backstop
+    // (docs/rendering/README.md#rebuilding-the-device).
+    if (state.renderer.device.empty())
+      throw std::runtime_error(
+          "debug_fault device_lost needs a renderer, and this instance has "
+          "not started one (renderer.state " +
+          state.renderer.state + "): there is nothing to lose");
+    ui::InjectDeviceLoss(state, "debug_fault");
+    remote::DebugFaultAnswer out;
+    out.lost = true;
+    out.lost_reason = state.renderer.lostReason;
+    return out;
+  }
+  if (kind == "nonfinite") {
+    remote::DebugFaultAnswer out;
+    out.nan = std::numeric_limits<double>::quiet_NaN();
+    out.values = {1.0, std::numeric_limits<double>::infinity()};
+    return out;
+  }
+  if (kind == "write_then_refuse") {
+    std::ofstream("debug_fault.txt") << "written before a refusal\n";
+    throw std::runtime_error("debug_fault: refused after writing "
+                             "debug_fault.txt");
+  }
+  throw std::runtime_error("debug_fault: no kind '" + kind + "'");
 }
 
 remote::BatchAnswer RemoteServer::RunBatch(ui::AppState& state,

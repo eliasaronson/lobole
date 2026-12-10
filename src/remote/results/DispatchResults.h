@@ -7,9 +7,9 @@
 #include "remote/results/CommonResults.h"
 
 // What the dispatcher's own RPCs answer (src/remote/RemoteDispatch.cpp):
-// get_state, get_settings, get_keymap, list_parts, crash_reports and
-// debug_crash. Result structs and their field lists only:
-// tools/rpc_results_scan.py reads this file.
+// get_state, get_settings, get_keymap, list_parts, crash_reports,
+// debug_crash, debug_fault and debug_returns. Result structs and their field
+// lists only: tools/rpc_results_scan.py reads this file.
 namespace remote {
 
 // --- crash_reports ------------------------------------------------------
@@ -52,6 +52,25 @@ struct DebugCrashAnswer {
   bool unreadable;
 };
 LOBOLE_RESULT(DebugCrashAnswer, unreadable)
+
+// debug_fault's non-throwing answers (occ_fault, device_lost, nonfinite).
+struct DebugFaultAnswer {
+  std::optional<std::string> this_thread;
+  std::optional<std::string> worker_thread;
+  std::optional<bool> lost;
+  std::optional<std::string> lost_reason;
+  std::optional<double> nan;
+  std::optional<std::vector<double>> values;
+};
+LOBOLE_RESULT(DebugFaultAnswer, this_thread, worker_thread, lost, lost_reason,
+              nan, values)
+
+// debug_returns' declared shape: its handler emits an extra undeclared key on
+// purpose so LOBOLE_STRICT_RETURNS=1 catches it.
+struct DebugReturnsAnswer {
+  bool declared;
+};
+LOBOLE_RESULT(DebugReturnsAnswer, declared)
 
 // --- get_state ----------------------------------------------------------
 

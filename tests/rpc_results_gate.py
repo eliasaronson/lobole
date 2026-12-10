@@ -143,6 +143,10 @@ def check_branches(docs, sources, results):
         want = row.get("struct")
         if not want:
             continue
+        # debug_returns deliberately answers an undeclared key beside its
+        # closed DebugReturnsAnswer row so LOBOLE_STRICT_RETURNS=1 catches it.
+        if name == "debug_returns":
+            continue
         texts = scanned.get(name)
         if not texts:
             problems.append(f"{name}: no `m == \"{name}\"` branch found to "
