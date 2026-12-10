@@ -1014,9 +1014,12 @@ listed; `Receipt`, `RegenSummary`, `Digest` and `Envelope` in
 `results/CommonResults.h` (a mutating answer holds its `regen` and
 `digest` as members, from `RegenSummaryOf` and `DigestOf`). `Envelope` is
 what the dispatcher puts on any answer -- `links_updated` -- and every
-result schema carries its fields, a text row's too. Every row that had a
-typed text column is struct-backed now; the untyped rows follow
-([the plan](../plans/typed-rpc-results.md)).
+result schema carries its fields, a text row's too. A mutating verb's
+struct derives from `PartEdit` (or `ProjectEdit`, where the call may run on
+a tab with no part), so it keeps the `requirements` the dispatcher attaches
+after the handler, which a closed answer would otherwise drop; an answer
+with no keys is `remote::Done`. All but a few rows are struct-backed; those
+follow ([the plan](../plans/typed-rpc-results.md)).
 
 A field whose data is open -- what a caller supplied and gets back as
 given, or keys a caller named (the grammar has no map type) -- is a
