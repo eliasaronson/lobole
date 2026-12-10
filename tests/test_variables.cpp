@@ -11,14 +11,19 @@
 #include "core/Occurrence.h"
 #include "core/features/ExtrudeFeature.h"
 #include "core/features/SketchFeature.h"
+#include "core/io/Autosaver.h"
 #include "core/io/Serialization.h"
+#include "ui/AppActionsInternal.h"
 #include "ui/AppState.h"
+#include "ui/AssemblyActions.h"
 #include "ui/DocumentSlots.h"
+#include "ui/ProjectActions.h"
 #include "ui/VariableActions.h"
 
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <unistd.h>
 
 using Catch::Matchers::WithinRel;
 namespace fs = std::filesystem;
@@ -671,4 +676,142 @@ TEST_CASE("A file with an expression that does not parse opens, that feature "
   CHECK(static_cast<const BoxFeature*>(again->GetFeature(0))->width.expr ==
         "len *");
   fs::remove(path);
+}
+
+TEST_CASE("SyncProjectScope keeps untouched parts clean, un-dirtied and cached "
+          "for rendering",
+          "[variables][autosave]") {
+  const fs::path dir = fs::temp_directory_path() /
+                       ("designer_var_scope_" + std::to_string(::getpid()));
+  fs::remove_all(dir);
+  fs::create_directories(dir);
+
+  ui::AppState state;
+  state.document = std::make_unique<Document>();
+  state.commands = std::make_unique<CommandStack>();
+  ui::EnsureParts(state); // slot 0: Part A
+  ui::SetProjectVariable(state, "h_a", "10", "");
+  ui::SetProjectVariable(state, "h_c", "2", "");
+  Document* partA = ui::SlotDoc(state, 0);
+  REQUIRE(partA != nullptr);
+  ExtrudeFeature* extA = MakeExtrudedRect(*partA, 10.0);
+  extA->distance.expr = "h_a";
+  partA->SetProjectSymbols(&state.projectSymbols);
+  partA->SetProjectParameters(&state.projectParameters);
+  REQUIRE(partA->Regenerate());
+
+  const size_t idxB = ui::AddPart(state, "Part B"); // slot 1: literal only
+  Document* partB = ui::SlotDoc(state, idxB);
+  REQUIRE(partB != nullptr);
+  MakeExtrudedRect(*partB, 20.0);
+  REQUIRE(partB->Regenerate());
+
+  // slot 2: reads h_c inside max(10, h_c) so changing 2 -> 3 keeps geometry
+  // and chain hash identical.
+  const size_t idxC = ui::AddPart(state, "Part C");
+  Document* partC = ui::SlotDoc(state, idxC);
+  REQUIRE(partC != nullptr);
+  ExtrudeFeature* extC = MakeExtrudedRect(*partC, 10.0);
+  extC->distance.expr = "max(10, h_c)";
+  partC->SetProjectSymbols(&state.projectSymbols);
+  partC->SetProjectParameters(&state.projectParameters);
+  REQUIRE(partC->Regenerate());
+
+  const size_t idxAsm = ui::AddAssembly(state, "Asm");
+  ui::SetActivePart(state, idxAsm);
+  REQUIRE(state.assembly != nullptr);
+  {
+    Occurrence oA;
+    oA.name = "A";
+    oA.partId = state.parts[0].id;
+    oA.fixed = true;
+    state.assembly->AddOccurrence(oA);
+    Occurrence oB;
+    oB.name = "B";
+    oB.partId = state.parts[idxB].id;
+    oB.fixed = true;
+    oB.position = {50, 0, 0};
+    state.assembly->AddOccurrence(oB);
+  }
+
+  const std::string projPath = (dir / "proj.lob").string();
+  ui::MarkProjectSaved(state, projPath, "init");
+  REQUIRE_FALSE(ui::ProjectDirty(state));
+
+  // Seed render cache entries for both placed parts and mark viewport current.
+  state.partRenderCache = std::make_shared<ui::PartRenderCacheStore>();
+  ui::PartRenderKey keyA{state.parts[0].id, 0};
+  ui::PartRenderKey keyB{state.parts[idxB].id, 0};
+  state.partRenderCache->parts[keyA].docVersion = ui::PartStamp(*partA);
+  state.partRenderCache->parts[keyB].docVersion = ui::PartStamp(*partB);
+  state.gpu.syncedDocumentVersion = state.assembly->Version();
+
+  Autosaver saver(1.0);
+  saver.Prime(0.0);
+
+  const uint64_t verA0 = partA->Version();
+  const uint64_t verB0 = partB->Version();
+  const uint64_t verC0 = partC->Version();
+  const uint64_t stampA0 = partA->SaveStamp();
+  const uint64_t stampB0 = partB->SaveStamp();
+  const uint64_t stampC0 = partC->SaveStamp();
+  const uint64_t verAsm0 = state.assembly->Version();
+  const uint64_t stampAsm0 = state.assembly->SaveStamp();
+
+  // 1. Adding an unread variable leaves versions, save stamps, render cache,
+  // and syncedDocumentVersion completely intact.
+  REQUIRE(ui::SetProjectVariable(state, "unread_var", "42", ""));
+  CHECK(partA->Version() == verA0);
+  CHECK(partB->Version() == verB0);
+  CHECK(partC->Version() == verC0);
+  CHECK(partA->SaveStamp() == stampA0);
+  CHECK(partB->SaveStamp() == stampB0);
+  CHECK(partC->SaveStamp() == stampC0);
+  CHECK(state.assembly->Version() == verAsm0);
+  CHECK(state.assembly->SaveStamp() == stampAsm0);
+  CHECK(state.gpu.syncedDocumentVersion == state.assembly->Version());
+  CHECK(ui::AutosaveProject(state, saver, 10.0) == 0);
+
+  // 2. Editing h_c (2 -> 3) in max(10, h_c) moves nothing on Part C, so Part C
+  // keeps its Version(), SaveStamp(), and clean autosave status.
+  REQUIRE(ui::SetProjectVariable(state, "h_c", "3", ""));
+  CHECK(partC->Version() == verC0);
+  CHECK(partC->SaveStamp() == stampC0);
+  CHECK(state.gpu.syncedDocumentVersion == state.assembly->Version());
+  CHECK(ui::AutosaveProject(state, saver, 20.0) == 0);
+
+  // 3. Full-scope sync (All parts) with no effective changes keeps every
+  // part's version, save stamp, and active render sync intact.
+  ui::SyncProjectScope(state);
+  CHECK(partA->Version() == verA0);
+  CHECK(partB->Version() == verB0);
+  CHECK(partC->Version() == verC0);
+  CHECK(partA->SaveStamp() == stampA0);
+  CHECK(partB->SaveStamp() == stampB0);
+  CHECK(partC->SaveStamp() == stampC0);
+  CHECK(state.gpu.syncedDocumentVersion == state.assembly->Version());
+  CHECK(ui::AutosaveProject(state, saver, 30.0) == 0);
+
+  // 4. Editing h_a reaches ONLY Part A (and moves Asm's render version); Part B
+  // & C stay clean, Part B's PartStamp matches its render cache, and autosave
+  // writes ONLY Part A.
+  REQUIRE(ui::SetProjectVariable(state, "h_a", "25", ""));
+  CHECK(partA->Version() != verA0);
+  CHECK(partA->SaveStamp() != stampA0);
+  CHECK(partB->Version() == verB0);
+  CHECK(partB->SaveStamp() == stampB0);
+  CHECK(partC->Version() == verC0);
+  CHECK(partC->SaveStamp() == stampC0);
+  CHECK(state.assembly->Version() != verAsm0);
+  CHECK(state.partRenderCache->parts[keyB].docVersion == ui::PartStamp(*partB));
+  CHECK(state.partRenderCache->parts[keyA].docVersion != ui::PartStamp(*partA));
+  CHECK(ui::AutosaveProject(state, saver, 40.0) == 1);
+  CHECK_FALSE(saver.NeedsSave(state.parts[idxB].id, partB->InstanceId(),
+                              partB->SaveStamp(),
+                              state.parts[idxB].lastSavedVersion));
+  CHECK_FALSE(saver.NeedsSave(state.parts[idxC].id, partC->InstanceId(),
+                              partC->SaveStamp(),
+                              state.parts[idxC].lastSavedVersion));
+
+  fs::remove_all(dir);
 }

@@ -281,9 +281,11 @@ void SyncProjectScopeFor(AppState& state, ProjectScopeParts which) {
       d->SetProjectParameters(&state.projectParameters);
       if (regenerate) {
         const size_t tip = d->TipChainHash();
-        d->Regenerate();
-        regenerated++;
-        if (d->TipChainHash() != tip)
+        const uint64_t ver = d->Version();
+        d->RegeneratePreservingUnchanged();
+        if (d->Version() != ver)
+          regenerated++;
+        if (d->TipChainHash() != tip || d->Version() != ver)
           changed.insert(state.parts[i].id);
       } else {
         d->RefreshSymbols(); // a new variable is still one it may name
@@ -345,8 +347,6 @@ void SyncProjectScopeFor(AppState& state, ProjectScopeParts which) {
   // still the answer: the regenerations above moved its subjects' stamps (an
   // open regenerates every part once more, here).
   AdoptStoredSimResults(state);
-  state.gpu.syncedDocumentVersion =
-      UINT64_MAX; // a cross-tab edit; force resync
 }
 
 } // namespace

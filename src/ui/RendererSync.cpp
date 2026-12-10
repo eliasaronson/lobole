@@ -228,8 +228,18 @@ static std::optional<uint64_t> ActiveRenderVersion(AppState& state) {
     return state.assembly->Version();
   if (state.drawing)
     return state.drawing->Version();
-  if (state.document)
-    return state.document->Version();
+  if (state.document) {
+    uint64_t v = state.document->Version();
+    if (state.inContext.assemblySlotId != 0) {
+      for (const PartSlot& s : state.parts)
+        if (s.kind == DocKind::Assembly &&
+            s.id == state.inContext.assemblySlotId && s.assembly) {
+          v ^= s.assembly->Version() * 0x9E3779B97F4A7C15ull;
+          break;
+        }
+    }
+    return v;
+  }
   if (state.job)
     // A job's own version, mixed with every source part's: the job draws
     // OTHER documents' bodies, so a model edit in one of them has to reach

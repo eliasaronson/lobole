@@ -6,14 +6,22 @@
 
 #include "TestIO.h"
 #include "common/BuildInfo.h"
+#include "core/AssemblySolve.h"
 #include "core/Command.h"
 #include "core/Document.h"
 #include "core/Feature.h"
+#include "core/InputHash.h"
+#include "core/MotionStudy.h"
+#include "core/Occurrence.h"
+#include "core/features/CurveFeature.h"
 #include "core/features/ExtrudeFeature.h"
+#include "core/features/FrameFeature.h"
+#include "core/features/PipeFeature.h"
 #include "core/features/SketchFeature.h"
 #include "core/io/Serialization.h"
 
 #include <filesystem>
+#include <unistd.h>
 
 using Catch::Matchers::WithinRel;
 
@@ -439,4 +447,106 @@ TEST_CASE("The two rollback markers take the earlier of the two",
   doc.SetViewRollback(3);
   CHECK(doc.EffectiveRollback() == 2);
   CHECK(doc.GetBodies().size() == 2);
+}
+
+TEST_CASE("A part opened from baked geometry keeps its body input hash",
+          "[document][baked]") {
+  const std::filesystem::path dir =
+      std::filesystem::temp_directory_path() /
+      ("designer_baked_hash_" + std::to_string(::getpid()));
+  std::filesystem::remove_all(dir);
+  {
+    Document doc;
+    doc.AddFeature(
+        std::make_unique<BoxFeature>("Plate", glm::vec3(0), 20.0, 10.0, 5.0));
+    auto fr = std::make_unique<FrameFeature>("Mount", FrameKind::Explicit);
+    fr->origin[0] = 5.0;
+    doc.AddFeature(std::move(fr));
+    auto cv = std::make_unique<CurveFeature>("Rail", Curve3DKind::FitSpline);
+    cv->points = {{0, 0, 0}, {30, 0, 0}};
+    doc.AddFeature(std::move(cv));
+    const uint64_t railId = doc.GetFeature(2)->GetId();
+    doc.AddFeature(std::make_unique<PipeFeature>("Tube", railId, 10.0, 1.0,
+                                                 ExtrudeMode::NewBody));
+    REQUIRE(doc.Regenerate());
+    REQUIRE(testio::Save(doc, dir.string()));
+  }
+
+  auto loaded = testio::Load(dir.string());
+  REQUIRE(loaded != nullptr);
+  inputhash::Hasher baked;
+  baked.Bodies(loaded->GetBodies());
+  const uint64_t bakedDigest = baked.Digest();
+
+  // Preserving unchanged leaves version & save stamp untouched.
+  const uint64_t verBefore = loaded->Version();
+  const uint64_t stampBefore = loaded->SaveStamp();
+  REQUIRE(loaded->RegeneratePreservingUnchanged());
+  CHECK(loaded->Version() == verBefore);
+  CHECK(loaded->SaveStamp() == stampBefore);
+
+  // Full cold rebuild producing equal bodies keeps the exact same input hash.
+  loaded->ClearRegenCache();
+  REQUIRE(loaded->Regenerate());
+  inputhash::Hasher rebuilt;
+  rebuilt.Bodies(loaded->GetBodies());
+  CHECK(rebuilt.Digest() == bakedDigest);
+
+  std::filesystem::remove_all(dir);
+}
+
+TEST_CASE("Assembly input hash covers Frame connectors through placements",
+          "[document][assembly]") {
+  Document partA;
+  partA.AddFeature(
+      std::make_unique<BoxFeature>("Base", glm::vec3(0), 10.0, 10.0, 10.0));
+  auto seat = std::make_unique<FrameFeature>("Seat", FrameKind::Explicit);
+  seat->origin[0] = 10.0;
+  partA.AddFeature(std::move(seat));
+  REQUIRE(partA.Regenerate());
+  const uint64_t frameId = partA.GetFeature(1)->GetId();
+
+  Document partB;
+  partB.AddFeature(
+      std::make_unique<BoxFeature>("Cap", glm::vec3(0), 5.0, 5.0, 5.0));
+  REQUIRE(partB.Regenerate());
+
+  inputhash::Hasher hbBefore;
+  hbBefore.Bodies(partA.GetBodies());
+  const uint64_t partADigest = hbBefore.Digest();
+
+  const assembly::PartResolver resolve = [&](uint64_t partId, uint64_t) {
+    return partId == 1 ? &partA : &partB;
+  };
+  AssemblyDocument asmDoc;
+  Occurrence occA;
+  occA.partId = 1;
+  occA.fixed = true;
+  asmDoc.AddOccurrence(occA);
+  Occurrence occB;
+  occB.partId = 2;
+  asmDoc.AddOccurrence(occB);
+  Mate m;
+  m.type = MateType::Fastened;
+  m.a.occurrenceId = 1;
+  m.a.anchor.frameId = frameId;
+  m.b.occurrenceId = 2;
+  m.b.anchor.origin = true;
+  asmDoc.AddMate(m);
+  REQUIRE(assembly::Solve(asmDoc, resolve).erroredMates == 0);
+  const uint64_t keyBefore = motion::AssemblyInputKey(asmDoc, resolve, {});
+
+  // Move only the Frame datum: Part A's body digest stays identical, while the
+  // solved placement of Part B moves and changes the assembly input hash.
+  auto seatMoved = std::make_unique<FrameFeature>("Seat", FrameKind::Explicit);
+  seatMoved->origin[0] = 25.0;
+  seatMoved->SetId(frameId);
+  REQUIRE(partA.ReplaceFeature(1, std::move(seatMoved)));
+  inputhash::Hasher hbAfter;
+  hbAfter.Bodies(partA.GetBodies());
+  CHECK(hbAfter.Digest() == partADigest);
+
+  REQUIRE(assembly::Solve(asmDoc, resolve).erroredMates == 0);
+  CHECK_THAT(asmDoc.FindById(2)->position.x, WithinRel(25.0f, 1e-4f));
+  CHECK(motion::AssemblyInputKey(asmDoc, resolve, {}) != keyBefore);
 }
