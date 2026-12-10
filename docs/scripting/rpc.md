@@ -59,7 +59,7 @@ One row per method (`src/remote/RemoteHelpers.h`):
 | `doc` | prose: what it does, the units, the traps |
 | `params` | accepted top-level keys, comma-separated; `""` for none; `"*"` for a free-form spec the handler reads opaquely. The dispatcher refuses any other key before the handler runs; under `"*"` the handler checks its own. A row may type its keys, and is then a [contract](#typed-contracts) |
 | `flags` | what the dispatcher needs to know (below) |
-| `returns` | the response's top-level keys with nesting shown (`bodies[]{name,volume_mm3}`, `total{mass_g}`), required for every `list_*`, `get_*` and `check_*` method |
+| `returns` | the response's shape in the [result grammar](#typed-results), required for every `list_*`, `get_*` and `check_*` method: the text, or the answer's struct, `remote::Returns<T>()` ([below](#an-answer-is-a-struct)) |
 
 The flags are stated only where they differ from the default:
 
@@ -943,10 +943,11 @@ nested arrays, `string[][]`.
   as null.
 - An object closes over its keys: one the row does not list fails. `{…, *}`
   is an object that carries more than it lists (a user's machine file).
-- A column types the answer's top level and one level inside it. What
-  nests deeper is `object` or `object[]`: a CAM operation's fields, a
-  receipt's claims, a feature's per-type keys each have a shape of their
-  own, which a row would otherwise copy and let drift.
+- A text row types the answer's top level and one level inside it, and
+  leaves what nests deeper `object` or `object[]`, which a row would
+  otherwise copy and let drift. A struct-backed row types every level
+  ([below](#an-answer-is-a-struct)): a route's nodes and segments, a
+  receipt's claims are structs of their own, written once.
 - A column still in prose (no `key:type` in it) is untyped.
 - The [`requirements`](#what-a-response-carries) the server attaches after
   a handler goes on a typed answer only when its row lists it
@@ -965,6 +966,74 @@ every typed answer to its schema. `rpc_contracts_smoke` holds the two
 readings equal row by row. `rpc_returns_gate` reads a typed column's keys,
 and `rpc_units_gate` holds every dimensional result key to its unit.
 
+### An answer is a struct
+
+A text row is the answer written a second time, by hand, beside the handler
+that builds it; nothing compiles the two against each other, and `list_routes`
+lacked sixteen of the fields `add_route` answered until a strict call on a
+flexible route broke on it. So an answer is a C++ struct, declared once in
+`src/remote/results/<Area>Results.h` with a field list beside it
+(`src/remote/RpcResult.h`):
+
+```cpp
+struct RouteSegment {
+  uint64_t from;
+  uint64_t to;
+  double length_mm;
+  std::optional<double> taut_mm;
+};
+LOBOLE_RESULT(RouteSegment, from, to, length_mm, taut_mm)
+```
+
+The macro makes the JSON (`to_json`) and the row's text
+(`from:int, to:int, length_mm:number, taut_mm?:number`) from the member
+types: `int`/`int64_t`/`uint64_t`/`size_t` are `int`, `double` `number`,
+`bool` and `std::string` themselves, `std::optional<T>` a key that may be
+absent, `remote::Nullable<T>` `T|null` (always present), `std::vector<T>`
+and `std::array<T, N>` `T[]` and `T[N]`, a struct with the macro `{...}`,
+`std::variant<A, B>` `A|B`, and `remote::FreeObject` / `AnyValue` `object`
+/ `any`. A member is named as its key; a C++ keyword is spelt with a
+trailing underscore (`for_`), which the macro drops. The field list's order
+is the text's. `LOBOLE_RESULT_EXTENDS(RouteAnswer, RouteRow, errored_routes)`
+puts a base's fields first; `LOBOLE_RESULT_OPEN` is the `{..., *}` shape,
+its other keys in a `FreeObject more` member. A macro and not reflection
+because the macOS build is Apple clang.
+
+The row names the struct (`returns` is `remote::Returns<RouteAnswer>()`),
+and the handler fills it and returns `remote::Answer(row)`. A misspelt field
+does not build, a required one is always on the wire, and the `describe`
+text, the server's check and the SDK's types are all made from the same
+declaration. Shapes several methods share are one struct: a route
+(`RouteRow`) for `add_route`, `set_route`, `set_route_wires`,
+`insert_route_node` and `list_routes`; `Receipt`, `RegenSummary` and
+`Envelope` in `results/CommonResults.h`. `Envelope` is what the dispatcher
+puts on any answer -- `links_updated` -- and every result schema carries
+its fields, a text row's too.
+
+Everything made from the rows is made without a build, so
+`tools/rpc_results_scan.py` reads the headers as the macro does (they hold
+result structs and their macros only, one `Type name;` a line; the scanner
+refuses anything else, naming the line, and `test_conventions` holds the
+rule), and `tools/method_doc_scan.py` resolves `Returns<T>()` through it:
+every reader sees `returns` as the text it always was. Kept true by:
+
+- `rpc_contracts_smoke` -- `describe`'s `returns` for every struct-backed
+  row equals the scanner's, and the scanner refuses planted headers outside
+  its subset;
+- `rpc_results_gate` -- every `return` in a struct-backed branch is
+  `remote::Answer` of the row's struct and the branch builds no JSON by
+  hand; a row may not go back to text, and the count of text and empty rows
+  only falls (`tests/rpc_results_baseline.json`, lowered by the commit
+  that converts); every `FreeObject`/`AnyValue` field is listed there with
+  why its data is open. It catches a planted handler, row and field every run;
+- `rpc_results_compile_gate` -- a misspelt field, or a required one left out
+  of an aggregate initialisation, does not build;
+- `test_rpc_results.cpp` -- the macro's text and JSON, and that the route
+  rows are `RouteRow` by construction.
+
+A struct-backed row's handler is held to the row by construction, so
+`rpc_returns_gate`'s check that a row's keys appear in the handler skips it.
+
 ### The server checks its answers
 
 A client sees only the calls it makes, so a row that drifted from its
@@ -973,7 +1042,8 @@ inside a `batch` (the client checks the batch's answer, not its calls'), not
 in a generator run, not on an optional key written under a condition no
 smoke reached. So the app checks too, where every answer passes
 (`src/remote/ReturnsCheck.h`): with **`LOBOLE_STRICT_RETURNS=1`** each answer
-is held to its row's typed `returns` before it is sent — a call's (after
+is held to its row's typed `returns` (a struct-backed row's: its struct's text)
+before it is sent — a call's (after
 `requirements`, `revision` and `links_updated` are attached), a batch's call
 (without the `regen` and `digest` the batch strips and answers once), a
 parked call's when it lands, a UI action's, a capture's. An answer that
