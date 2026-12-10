@@ -586,15 +586,17 @@ static constexpr remote::MethodDoc kServerMethods[] = {
      "part tab the answer carries the bodies' `digest` (as add_feature's: "
      "each body's volume and bbox, and the delta), `feature_count` and the "
      "part's `revision`, so what the step gave back needs no get_state.",
-     "", remote::NotInBatch},
+     "", remote::NotInBatch, remote::Returns<remote::UndoAnswer>()},
     {"redo",
      "Redo one step; on a part tab with the bodies' `digest`, "
      "`feature_count` and `revision`, as undo.",
-     "", remote::NotInBatch},
+     "", remote::NotInBatch, remote::Returns<remote::RedoAnswer>()},
     {"view",
      "Orient the camera to a named view {name: front|back|left|right|top|"
-     "bottom|iso}.",
-     "fit?:bool, name:@views"},
+     "bottom|iso}. Answers where it stands: `position` and `target` (mm), "
+     "`distance` (mm) between them, `fov_deg` and the viewport's `aspect`.",
+     "fit?:bool, name:@views", remote::NoFlags,
+     remote::Returns<remote::ViewAnswer>()},
     {"fit_view",
      "Frame the geometry in the viewport -- in the largest part of it that "
      "nothing draws over (an open tool window, the view cube, the floating "
@@ -604,7 +606,7 @@ static constexpr remote::MethodDoc kServerMethods[] = {
      "still whose aspect is narrower. Offscreen there is no window, so the "
      "viewport's own aspect is whatever the framebuffer happens to be: pass "
      "the size you are about to render.",
-     "height, width"},
+     "height, width", remote::NoFlags, remote::Returns<remote::Done>()},
     {"set_camera",
      "Direct camera control {target?, eye?, direction?, up?, distance?}. "
      "NOTE: direction points from target TOWARD the camera (a view-from "
@@ -715,9 +717,9 @@ static constexpr remote::MethodDoc kServerMethods[] = {
      "chord, command, reset", remote::NotInBatch},
     {"reset_layout", "Reset the dock layout.", "", remote::NotInBatch},
     {"add_part", "Add a new empty part tab.", "name?:string",
-     remote::NotInBatch},
-    {"add_assembly", "Add an assembly tab.", "name?:string",
-     remote::NotInBatch},
+     remote::NotInBatch, remote::Returns<remote::TabAnswer>()},
+    {"add_assembly", "Add an assembly tab.", "name?:string", remote::NotInBatch,
+     remote::Returns<remote::TabAnswer>()},
     {"list_parts",
      "List project TABS — every one, with `type`: part | assembly | "
      "drawing | job | simulation. Not parts alone, whatever the name says: a "
@@ -726,49 +728,52 @@ static constexpr remote::MethodDoc kServerMethods[] = {
      "there. Filter on `type` unless you mean all five.",
      "", remote::NoFlags, remote::Returns<remote::ListPartsAnswer>()},
     {"rename_part", "Rename a part.", "new_name:string, part:string|int",
-     remote::NotInBatch},
+     remote::NotInBatch, remote::Returns<remote::TabAnswer>()},
     {"menu_click", "Drive a menu item by path, e.g. \"Edit/Undo\".", "path",
-     remote::UiAction},
+     remote::UiAction, remote::Returns<remote::Done>()},
     {"menu_items",
      "List the menu bar's contents: no {path} = the top-level "
      "menus, {path: \"File\"} = that menu's items (submenu: "
      "true = walk deeper). The menu closes again.",
-     "path", remote::UiAction},
+     "path", remote::UiAction, remote::Returns<remote::MenuItemsAnswer>()},
     {"key_press", "Send a key chord, e.g. \"Ctrl+Z\".", "chord",
-     remote::UiAction},
+     remote::UiAction, remote::Returns<remote::Done>()},
     {"item_click",
      "UI test tier: click a widget by {ref} or by the {id} ui_items reports "
      "(the only handle on hidden-label widgets like a combo). Ref example: "
      "\"//##DockHost/**/###tb_box\" (//window, ** = any depth, ### = the "
      "widget's stable id); {button: 1} right-clicks.",
-     "button, id, ref", remote::UiAction},
+     "button, id, ref", remote::UiAction, remote::Returns<remote::Done>()},
     {"item_double_click",
      "UI test tier: double-click a widget (same ref "
      "grammar as item_click).",
-     "id, ref", remote::UiAction},
+     "id, ref", remote::UiAction, remote::Returns<remote::Done>()},
     {"item_input", "UI test tier: type into a widget {ref, value}.",
-     "id, ref, value", remote::UiAction},
+     "id, ref, value", remote::UiAction, remote::Returns<remote::Done>()},
     {"item_hover",
      "UI test tier: hover a widget {ref|id} — shows its "
      "tooltip and hover state without clicking.",
-     "id, ref", remote::UiAction},
+     "id, ref", remote::UiAction, remote::Returns<remote::Done>()},
     {"popup_click",
      "UI test tier: open the popup of {ref|id} ({button}: 1 "
      "= context menu) and click {item} in it — the only way "
      "to reach a menu that is not the main menu bar (the tab "
      "bar's '+', context menus). {item} may be a submenu path, "
      "\"Part 1/Front\".",
-     "button, id, item, ref, value", remote::UiAction},
+     "button, id, item, ref, value", remote::UiAction,
+     remote::Returns<remote::Done>()},
     {"popup_items",
      "UI test tier: list what the popup of {ref|id} holds "
      "(submenu: true = address its children as "
      "\"Parent/Child\"), then close it.",
-     "button, id, ref", remote::UiAction},
+     "button, id, ref", remote::UiAction,
+     remote::Returns<remote::PopupItemsAnswer>()},
     {"item_combo",
      "UI test tier: choose {value} in the combo {ref|id} "
      "(opens and picks in one action — the popup does not "
      "survive between RPCs).",
-     "button, id, item, ref, value", remote::UiAction},
+     "button, id, item, ref, value", remote::UiAction,
+     remote::Returns<remote::Done>()},
     {"ui_items",
      "UI test tier: list the widgets under {ref} (default the "
      "focused window, {depth}): label, id, window, disabled, "
@@ -776,7 +781,7 @@ static constexpr remote::MethodDoc kServerMethods[] = {
      "32-byte buffer, so a long one is CUT — `label_truncated` "
      "says so, and the numeric `id` is the handle item_click "
      "always accepts.",
-     "depth, ref", remote::UiAction},
+     "depth, ref", remote::UiAction, remote::Returns<remote::UiItemsAnswer>()},
     {"scroll_panel",
      "UI test tier: scroll a docked panel {window, to: top|bottom|<y>}; "
      "returns the widget list afterwards. This is for SEEING — a screenshot "
@@ -785,17 +790,18 @@ static constexpr remote::MethodDoc kServerMethods[] = {
      "panel here uses a list clipper, so ui_items lists items below the fold "
      "and item_click scrolls them into view by itself. (`scroll` is a "
      "different thing: it zooms the 3D viewport.)",
-     "to, window", remote::UiAction},
+     "to, window", remote::UiAction,
+     remote::Returns<remote::ScrollPanelAnswer>()},
     {"focus_panel",
      "UI test tier: bring a docked panel's TAB forward {name}, e.g. \"CAM\", "
      "\"Model\", \"History\". A panel tabbed behind another is invisible to "
      "item_click, so without this the only panels a script could drive were "
      "whichever the saved layout happened to leave in front.",
-     "name", remote::UiAction},
+     "name", remote::UiAction, remote::Returns<remote::FocusPanelAnswer>()},
     {"viewport_click",
      "Click the 3D viewport at (x, y) as 0-1 fractions OF THE VIEWPORT "
      "rect (0.5,0.5 = its centre, whatever is docked around it).",
-     "button, ctrl, x, y", remote::UiAction},
+     "button, ctrl, x, y", remote::UiAction, remote::Returns<remote::Done>()},
     {"viewport_drag",
      "Drag in the viewport with button 0/1/2 (left/right/middle; default "
      "middle) and ctrl/shift/alt held: what it does is whatever "
@@ -803,14 +809,16 @@ static constexpr remote::MethodDoc kServerMethods[] = {
      "nav_orbit/nav_pan/nav_zoom/nav_roll). From (x0, y0) to (x1, y1), the "
      "same 0-1 fractions of the viewport rect; the defaults drag from its "
      "centre a tenth of the way out.",
-     "alt, button, ctrl, shift, x0, x1, y0, y1", remote::UiAction},
+     "alt, button, ctrl, shift, x0, x1, y0, y1", remote::UiAction,
+     remote::Returns<remote::Done>()},
     {"scroll",
      "Scroll (zoom) the viewport at (x, y), 0-1 fractions of the viewport "
      "rect (default its centre), with ctrl/shift held. The zoom heads for "
      "what is under that point unless Preferences > Navigation > Zoom to "
      "cursor is off; shift pans instead. With `window`, scrolls that panel "
      "by dy pixels instead.",
-     "amount, ctrl, dy, shift, window, x, y", remote::UiAction},
+     "amount, ctrl, dy, shift, window, x, y", remote::UiAction,
+     remote::Returns<remote::Done>()},
 };
 
 // Every method's row, by name.
@@ -1575,6 +1583,19 @@ Nullable<StateRevision> StateRevisionOf(const ui::AppState& state,
     out = ReadBackExact<StateRevision>(PartRevision(*doc, id),
                                        "get_state revision");
   return out;
+}
+
+// What an undo or redo answers about the part tab it left: the part's
+// regen, digest (against `before`), feature count and revision.
+void StepOf(const ui::AppState& state, StepAnswer& out, const json& before) {
+  const Document* doc = state.document.get();
+  SetRegen(out, doc, before);
+  if (doc == nullptr)
+    return;
+  out.feature_count = doc->FeatureCount();
+  if (const uint64_t id = PartSlotIdOf(state, doc))
+    out.revision =
+        ReadBackExact<StateRevision>(PartRevision(*doc, id), "undo revision");
 }
 
 // The whole settings struct, read back from settings::ToJson, so the
@@ -2896,30 +2917,20 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
     // And the bodies' digest, as add_feature answers with: what the step
     // gave back, in the call that gave it, so a caller checking an undo
     // (tools/action_matrix.py) needs no get_state after it.
-    const json pre = state.document ? remote::BodyDigestJson(*state.document)
-                                    : json::array();
+    const auto pre = remote::BodyDigestOf(state.document.get());
     ui::GlobalUndo(state);
-    json out = {{"can_undo", ui::CanGlobalUndo(state)}};
-    remote::AttachRegen(out, state.document.get(), pre);
-    if (state.document) {
-      out["feature_count"] = state.document->FeatureCount();
-      if (const uint64_t id = PartSlotIdOf(state, state.document.get()))
-        out["revision"] = remote::PartRevision(*state.document, id);
-    }
-    return out;
+    remote::UndoAnswer out;
+    out.can_undo = ui::CanGlobalUndo(state);
+    remote::StepOf(state, out, pre);
+    return remote::Answer(out);
   }
   if (m == "redo") {
-    const json pre = state.document ? remote::BodyDigestJson(*state.document)
-                                    : json::array();
+    const auto pre = remote::BodyDigestOf(state.document.get());
     ui::GlobalRedo(state);
-    json out = {{"can_redo", ui::CanGlobalRedo(state)}};
-    remote::AttachRegen(out, state.document.get(), pre);
-    if (state.document) {
-      out["feature_count"] = state.document->FeatureCount();
-      if (const uint64_t id = PartSlotIdOf(state, state.document.get()))
-        out["revision"] = remote::PartRevision(*state.document, id);
-    }
-    return out;
+    remote::RedoAnswer out;
+    out.can_redo = ui::CanGlobalRedo(state);
+    remote::StepOf(state, out, pre);
+    return remote::Answer(out);
   }
   if (m == "list_parts") {
     // Multi-document project (assemblies A1/A2): the tabs and which is active.
@@ -2972,7 +2983,7 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
       name = remote::FreshDefaultTabName(state, "Part");
     }
     const size_t idx = ui::AddPart(state, name);
-    return {{"index", idx}, {"name", name}, {"id", state.parts[idx].id}};
+    return remote::Answer(remote::TabAnswer{idx, name, state.parts[idx].id});
   }
   if (m == "add_assembly") {
     std::string name;
@@ -2983,7 +2994,7 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
       name = remote::FreshDefaultTabName(state, "Assembly");
     }
     const size_t idx = ui::AddAssembly(state, name);
-    return {{"index", idx}, {"name", name}, {"id", state.parts[idx].id}};
+    return remote::Answer(remote::TabAnswer{idx, name, state.parts[idx].id});
   }
   if (m == "rename_part") {
     // Rename an existing tab (part/assembly/drawing) so the default "Part 1"
@@ -2996,7 +3007,8 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
     std::string why;
     if (!ui::RenameDocument(state, slot, newName, &why))
       throw std::runtime_error(why);
-    return {{"index", slot}, {"name", newName}, {"id", state.parts[slot].id}};
+    return remote::Answer(
+        remote::TabAnswer{slot, newName, state.parts[slot].id});
   }
   if (auto r = remote::HandleDrawingRpc(state, m, p))
     return *r;
@@ -3033,7 +3045,7 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
       aspect = static_cast<float>(w / h);
     }
     ui::FitCameraToDocument(state, aspect);
-    return json::object();
+    return remote::Answer(remote::Done{});
   }
   if (m == "view") {
     // Standard view, snapped instantly (no animation) so the very next
@@ -3044,11 +3056,10 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
       throw std::runtime_error(
           "unknown view: " + name +
           "; views: front, back, left, right, top, bottom, iso");
-    return {{"position", Vec3ToJson(state.camera->GetPosition())},
-            {"target", Vec3ToJson(state.camera->GetTarget())},
-            {"distance", state.camera->GetDistance()},
-            {"fov_deg", state.camera->GetFOV()},
-            {"aspect", state.camera->GetAspectRatio()}};
+    return remote::Answer(remote::ViewAnswer{
+        remote::Xyz(state.camera->GetPosition()),
+        remote::Xyz(state.camera->GetTarget()), state.camera->GetDistance(),
+        state.camera->GetFOV(), state.camera->GetAspectRatio()});
   }
   if (m == "frame_stats") {
     // The door that matters for agents and CI: a HUD nobody is looking at

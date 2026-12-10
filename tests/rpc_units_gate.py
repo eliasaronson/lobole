@@ -143,6 +143,12 @@ ALLOW_RESULT = {
     ("get_units", "length"),
     ("get_units", "mass"),
     ("get_units", "angle"),
+    # A widget's nesting level in the UI tree the test engine gathered: a
+    # count, not a length.
+    ("menu_items", "depth"),
+    ("popup_items", "depth"),
+    ("scroll_panel", "depth"),
+    ("ui_items", "depth"),
 }
 
 

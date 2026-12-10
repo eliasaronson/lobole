@@ -353,4 +353,94 @@ struct ListPartsAnswer {
 };
 LOBOLE_RESULT(ListPartsAnswer, active, active_id, parts, folders)
 
+// --- tabs ------------------------------------------------------------------
+
+// add_part, add_assembly, rename_part: the tab, by index, name and stable id.
+struct TabAnswer {
+  size_t index;
+  std::string name;
+  uint64_t id;
+};
+LOBOLE_RESULT(TabAnswer, index, name, id)
+
+// --- undo, redo
+// ---------------------------------------------------------------
+
+// On a part tab the part's regen and digest, its feature count and its
+// revision, so what the step gave back needs no get_state.
+struct StepAnswer : ProjectEdit {
+  std::optional<size_t> feature_count;
+  std::optional<StateRevision> revision;
+};
+LOBOLE_RESULT_EXTENDS(StepAnswer, ProjectEdit, feature_count, revision)
+
+struct UndoAnswer : StepAnswer {
+  bool can_undo;
+};
+LOBOLE_RESULT_EXTENDS(UndoAnswer, StepAnswer, can_undo)
+
+struct RedoAnswer : StepAnswer {
+  bool can_redo;
+};
+LOBOLE_RESULT_EXTENDS(RedoAnswer, StepAnswer, can_redo)
+
+// --- the camera -------------------------------------------------------------
+
+// view: where the camera stands after the named view.
+struct ViewAnswer {
+  std::array<double, 3> position;
+  std::array<double, 3> target;
+  double distance;
+  double fov_deg;
+  double aspect;
+};
+LOBOLE_RESULT(ViewAnswer, position, target, distance, fov_deg, aspect)
+
+// --- the UI actions (src/remote/RemoteUiActions.cpp)
+// -------------------------- The rest answer remote::Done.
+
+// A widget the test engine found. The menu bar's own top level is its names
+// alone (`label`, `submenu`): it is drawn where the engine cannot gather it.
+struct UiItem {
+  std::string label;
+  bool submenu;
+  std::optional<bool> label_truncated;
+  std::optional<uint64_t> id;
+  std::optional<int> depth;
+  std::optional<bool> disabled;
+  std::optional<double> x;
+  std::optional<double> y;
+  std::optional<std::string> window;
+};
+LOBOLE_RESULT(UiItem, label, submenu, label_truncated, id, depth, disabled, x,
+              y, window)
+
+struct MenuItemsAnswer {
+  std::string menu;
+  std::vector<UiItem> items;
+};
+LOBOLE_RESULT(MenuItemsAnswer, menu, items)
+
+struct PopupItemsAnswer {
+  std::string popup;
+  std::vector<UiItem> items;
+};
+LOBOLE_RESULT(PopupItemsAnswer, popup, items)
+
+struct ScrollPanelAnswer {
+  std::string window;
+  std::vector<UiItem> items;
+};
+LOBOLE_RESULT(ScrollPanelAnswer, window, items)
+
+struct FocusPanelAnswer {
+  std::string name;
+};
+LOBOLE_RESULT(FocusPanelAnswer, name)
+
+struct UiItemsAnswer {
+  std::vector<UiItem> items;
+};
+LOBOLE_RESULT(UiItemsAnswer, items)
+
 } // namespace remote

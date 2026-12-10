@@ -58,7 +58,7 @@ constexpr MethodDoc TemplateMethods[] = {
      "Remove a template from the library {name}. Its instances keep the "
      "definitions they carry and read as no longer in the library. One undo "
      "step with the project variables.",
-     "name", remote::NoFlags},
+     "name", remote::NoFlags, remote::Returns<Done>()},
     {"update_template_instances",
      "Move Template instances of the ACTIVE part to the library's revision "
      "{feature_id | index | template (every instance of it) | all: true, "
@@ -309,7 +309,7 @@ std::optional<json> HandleTemplateRpc(ui::AppState& state, const std::string& m,
             ui::DeleteTemplate(state, p.at("name").get<std::string>());
         !why.empty())
       throw std::runtime_error(why);
-    return json::object();
+    return remote::Answer(Done{});
   }
   if (m == "update_template_instances") {
     if (!state.document)

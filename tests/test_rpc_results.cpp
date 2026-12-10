@@ -52,6 +52,13 @@ const remote::MethodDoc& Row(const std::string& name) {
 }
 } // namespace
 
+TEST_CASE("a struct with no fields answers {} and its row says {}",
+          "[remote][contract]") {
+  CHECK(remote::Answer(remote::Done{}) == nlohmann::json::object());
+  CHECK(remote::kResultShape<remote::Done>.column() == "{}");
+  CHECK(remote::contract::ParseResultColumn("{}").has_value());
+}
+
 TEST_CASE("a result struct is its row text and its wire JSON",
           "[remote][contract]") {
   CHECK(remote::result::Column<remote::ProbeMore>() ==

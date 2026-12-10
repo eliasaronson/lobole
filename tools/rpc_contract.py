@@ -137,6 +137,9 @@ def parse_result_column(column):
     """A typed `returns` column: {entries, open}, or None for one still in
     prose (no `key:type` in it)."""
     column = column.strip()
+    if column == "{}":
+        # An answer with no keys: a struct with no fields (remote::Done).
+        return {"entries": [], "open": False}
     entries = [e.strip() for e in split_top(column, ",")] if column else []
     # Typed only when EVERY entry is `key:type` (or the closing `*`): a
     # prose column may hold a colon of its own.

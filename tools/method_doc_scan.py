@@ -107,9 +107,9 @@ def method_docs(paths):
                 sm = (RETURNS_STRUCT_RE.match(fields[4])
                       if len(fields) > 4 else None)
                 if sm:
-                    from rpc_results_scan import column
+                    from rpc_results_scan import row_text
                     struct = sm.group(1)
-                    rets = column(struct)
+                    rets = row_text(struct)
                 flags = (set(re.findall(r'(?:remote::)?([A-Za-z]+)',
                                         fields[3]))
                          if len(fields) > 3 else set())

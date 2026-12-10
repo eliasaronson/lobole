@@ -504,6 +504,8 @@ std::optional<ResultContract> ParseResultColumn(std::string_view column) {
   const std::string all = Trim(column);
   if (all.empty())
     return std::nullopt;
+  if (all == "{}")
+    return ResultContract{}; // an answer with no keys: remote::Done
   // Typed only when EVERY entry is `key:type` (or the closing `*`): a prose
   // column may hold a colon of its own.
   for (std::string e : SplitTop(all, ',')) {

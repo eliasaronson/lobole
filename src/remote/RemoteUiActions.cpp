@@ -6,6 +6,7 @@
 #include "remote/RemoteServer.h"
 
 #include "remote/InstanceRegistry.h"
+#include "remote/results/DispatchResults.h"
 
 #include <Standard_Failure.hxx>
 
@@ -323,8 +324,11 @@ struct ItemTarget {
 };
 
 // One widget list as JSON: what a scripted human can see of a window.
-json ItemsToJson(const ImGuiTestItemList& items) {
-  json out = json::array();
+// scroll_panel's `to` when none is given.
+const json kScrollToBottom = "bottom";
+
+std::vector<remote::UiItem> ItemsOf(const ImGuiTestItemList& items) {
+  std::vector<remote::UiItem> out;
   for (const ImGuiTestItemInfo& it : items) {
     // The test engine keeps a 32-byte DebugLabel, so a longer one arrives
     // CUT — including its "###id" suffix, if the suffix is what falls off.
@@ -333,19 +337,19 @@ json ItemsToJson(const ImGuiTestItemList& items) {
     // rather than let them look whole.
     const bool cut =
         std::strlen(it.DebugLabel) >= IM_ARRAYSIZE(it.DebugLabel) - 1;
-    json e{{"label", it.DebugLabel},
-           {"label_truncated", cut},
-           {"id", it.ID},
-           {"depth", it.Depth},
-           {"disabled", (it.ItemFlags & ImGuiItemFlags_Disabled) != 0},
-           // Openable = a submenu header: clicking it only opens more items,
-           // so callers must address the leaf as "Parent/Leaf".
-           {"submenu", (it.StatusFlags & ImGuiItemStatusFlags_Openable) != 0},
-           {"x", it.RectFull.GetCenter().x},
-           {"y", it.RectFull.GetCenter().y}};
+    remote::UiItem& e = out.emplace_back();
+    e.label = it.DebugLabel;
+    e.label_truncated = cut;
+    e.id = it.ID;
+    e.depth = it.Depth;
+    e.disabled = (it.ItemFlags & ImGuiItemFlags_Disabled) != 0;
+    // Openable = a submenu header: clicking it only opens more items, so
+    // callers must address the leaf as "Parent/Leaf".
+    e.submenu = (it.StatusFlags & ImGuiItemStatusFlags_Openable) != 0;
+    e.x = it.RectFull.GetCenter().x;
+    e.y = it.RectFull.GetCenter().y;
     if (it.Window != nullptr)
-      e["window"] = it.Window->Name;
-    out.push_back(std::move(e));
+      e.window = it.Window->Name;
   }
   return out;
 }
@@ -540,7 +544,7 @@ bool RemoteServer::QueueUiAction(const Request& request) {
     };
   } else if (m == "item_input") {
     const ItemTarget target(p, m); // rpc-params: ref, id
-    const json value = need(p, "value", "text");
+    const auto value = need(p, "value", "text");
     if (!value.is_number() && !value.is_string())
       throw std::runtime_error("item_input value must be a number or string");
     m_uiAction = [target, value](ImGuiTestContext* ctx) {
@@ -595,14 +599,17 @@ bool RemoteServer::QueueUiAction(const Request& request) {
         // GatherItems cannot see menu-bar buttons (they live in an internal
         // child it does not walk), so the bar reports its own names —
         // recorded by the code that draws them, in AppState::menuBarTop.
-        json out = json::array();
         if (m_state == nullptr) {
           IM_ERRORF_NOHDR("%s", "no app state yet");
           return;
         }
-        for (const std::string& name : m_state->menuBarTop)
-          out.push_back(json{{"label", name}, {"submenu", true}});
-        m_uiActionResult = json{{"menu", ""}, {"items", std::move(out)}};
+        remote::MenuItemsAnswer top;
+        for (const std::string& name : m_state->menuBarTop) {
+          remote::UiItem& e = top.items.emplace_back();
+          e.label = name;
+          e.submenu = true;
+        }
+        m_uiActionResult = remote::Answer(top);
         return;
       }
       ctx->MenuClick(("//##MainMenuBar/" + path).c_str()); // opens it
@@ -613,7 +620,8 @@ bool RemoteServer::QueueUiAction(const Request& request) {
       }
       ImGuiTestItemList items;
       ctx->GatherItems(&items, (std::string("//") + popup->Name).c_str());
-      m_uiActionResult = json{{"menu", path}, {"items", ItemsToJson(items)}};
+      m_uiActionResult =
+          remote::Answer(remote::MenuItemsAnswer{path, ItemsOf(items)});
       ctx->KeyPress(ImGuiKey_Escape); // close it again
     };
   } else if (m == "popup_items") {
@@ -626,7 +634,7 @@ bool RemoteServer::QueueUiAction(const Request& request) {
       ImGuiTestItemList items;
       ctx->GatherItems(&items, (std::string("//") + popup->Name).c_str());
       m_uiActionResult =
-          json{{"popup", popup->Name}, {"items", ItemsToJson(items)}};
+          remote::Answer(remote::PopupItemsAnswer{popup->Name, ItemsOf(items)});
       // Close it directly. Neither input gesture works: Escape falls through
       // to the app and cancels the tool session the popup belongs to (listing
       // a Loft's sections closed the Loft), and clicking the opener again
@@ -643,7 +651,7 @@ bool RemoteServer::QueueUiAction(const Request& request) {
     // What a script genuinely cannot do without this is LOOK at the bottom of
     // a panel, because a capture shows the pixels that exist.
     const std::string window = p.at("window").get<std::string>();
-    const json to = p.value("to", json("bottom"));
+    const auto to = p.contains("to") ? p.at("to") : kScrollToBottom;
     m_uiAction = [this, window, to](ImGuiTestContext* ctx) {
       const std::string ref =
           window.rfind("//", 0) == 0 ? window : "//" + window;
@@ -660,7 +668,7 @@ bool RemoteServer::QueueUiAction(const Request& request) {
       ImGuiTestItemList items;
       ctx->GatherItems(&items, ref.c_str());
       m_uiActionResult =
-          json{{"window", window}, {"items", ItemsToJson(items)}};
+          remote::Answer(remote::ScrollPanelAnswer{window, ItemsOf(items)});
     };
   } else if (m == "focus_panel") {
     // Focusing a docked window takes effect on the NEXT frame, and a tab
@@ -674,7 +682,7 @@ bool RemoteServer::QueueUiAction(const Request& request) {
         m_state->focusPanelFrames = 60;
       }
       ctx->Yield(8); // let the request take, so the next RPC can address it
-      m_uiActionResult = json{{"name", name}};
+      m_uiActionResult = remote::Answer(remote::FocusPanelAnswer{name});
     };
   } else if (m == "ui_items") {
     const std::string ref = p.value("ref", "//$FOCUSED");
@@ -682,7 +690,7 @@ bool RemoteServer::QueueUiAction(const Request& request) {
     m_uiAction = [this, ref, depth](ImGuiTestContext* ctx) {
       ImGuiTestItemList items;
       ctx->GatherItems(&items, ref.c_str(), depth);
-      m_uiActionResult = json{{"items", ItemsToJson(items)}};
+      m_uiActionResult = remote::Answer(remote::UiItemsAnswer{ItemsOf(items)});
     };
   } else if (m == "viewport_click") {
     // rpc-params: x, y
@@ -755,7 +763,8 @@ bool RemoteServer::QueueUiAction(const Request& request) {
   m_uiActionId = request.id;
   m_uiActionClient = request.client;
   m_uiActionMethod = request.method;
-  m_uiActionResult = json::object();
+  // What every action answers unless it fills its own struct: no keys.
+  m_uiActionResult = remote::Answer(remote::Done{});
   m_uiActionInFlight = true;
 #ifdef HAVE_TEST_ENGINE
   ImGuiTestEngine_QueueTest(m_engine, s_UiActionTest);

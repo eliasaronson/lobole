@@ -119,7 +119,8 @@ struct ResultContract {
 };
 
 // The contract of a typed `returns` column; nullopt for an empty one or one
-// still in prose (not every entry is `key:type`). Throws
+// still in prose (not every entry is `key:type`). `{}` is an answer with no
+// keys (a struct with no fields, remote::Done). Throws
 // std::invalid_argument naming the key for a malformed typed one.
 std::optional<ResultContract> ParseResultColumn(std::string_view column);
 

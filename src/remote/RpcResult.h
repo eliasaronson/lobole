@@ -268,8 +268,13 @@ template <class T> bool HasField(std::string_view key) {
                     LoboleResultFields(static_cast<const T*>(nullptr)));
 }
 
+// The row's text: the struct's column, or `{}` for one with no fields (an
+// answer with no keys, which an empty column would leave untyped).
 template <class T> const std::string& CachedColumn() {
-  static const std::string text = Column<T>();
+  static const std::string text = [] {
+    std::string c = Column<T>();
+    return c.empty() ? std::string("{}") : c;
+  }();
   return text;
 }
 

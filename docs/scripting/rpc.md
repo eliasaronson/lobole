@@ -941,6 +941,9 @@ nested arrays, `string[][]`.
 
 - `key?` is a key the answer may leave out; `number|null` one it may send
   as null.
+- `{}` is an answer with no keys at all: a call whose effect is read
+  elsewhere (`fit_view`, a UI action). Its struct is `remote::Done`, which
+  has no fields; an empty column, by contrast, is untyped.
 - An object closes over its keys: one the row does not list fails. `{…, *}`
   is an object that carries more than it lists (a user's machine file).
 - A text row types the answer's top level and one level inside it, and

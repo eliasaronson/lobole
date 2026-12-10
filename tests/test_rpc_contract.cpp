@@ -231,6 +231,11 @@ TEST_CASE("every published schema writes alternatives as anyOf",
 TEST_CASE("the returns grammar nests objects and arrays",
           "[remote][contract]") {
   CHECK_FALSE(contract::ParseResultColumn("").has_value());
+  // `{}`: an answer with no keys (remote::Done), closed.
+  const auto none = contract::ParseResultColumn("{}");
+  REQUIRE(none.has_value());
+  CHECK(none->fields.empty());
+  CHECK_FALSE(none->open);
   // Prose: not every entry is `key:type`.
   CHECK_FALSE(
       contract::ParseResultColumn("{ok, port}: see the doc").has_value());

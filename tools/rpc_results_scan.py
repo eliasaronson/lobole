@@ -345,6 +345,13 @@ def column(name):
     return results().column(name)
 
 
+def row_text(name):
+    """A row's `returns` text for struct `name`, as
+    remote::result::CachedColumn makes it: its column, or `{}` for a struct
+    with no fields (an answer with no keys)."""
+    return column(name) or "{}"
+
+
 if __name__ == "__main__":
     r = Results()
     for nm in sys.argv[1:] or sorted(r.structs):
