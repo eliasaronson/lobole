@@ -28,6 +28,7 @@
 #include "core/features/DeleteFaceFeature.h"
 #include "core/features/DerivedFeature.h"
 #include "core/features/FilletFeature.h"
+#include "core/features/FrameFeature.h"
 #include "core/features/HoleFeature.h"
 #include "core/features/HolePatternFeature.h"
 #include "core/features/MoveFaceFeature.h"
@@ -281,6 +282,53 @@ void ResolveHolePatternFrame(const Document& doc, json& fj) {
         (anchors.empty() ? std::string("none") : anchors) +
         ". The document is unchanged");
   frame = fr->GetId();
+}
+
+// A datum's point `{frame}` may name the Frame
+// (docs/modeling/README.md#datums-on-datums); the feature stores its id. A
+// name no Frame of the part has, or two have, is refused listing the Frames.
+// An id is left to the feature, which refuses one that is no earlier Frame.
+void ResolveDatumPointFrames(const Document& doc, json& fj) {
+  if (!fj.is_object())
+    return;
+  const std::string type = fj.value("type", std::string{});
+  std::vector<json*> points;
+  if (type == "Frame") {
+    for (const char* key : {"origin", "toward", "beside"})
+      if (fj.contains(key))
+        points.push_back(&fj[key]);
+  } else if (type == "DatumAxis" || type == "DatumPlane" || type == "Curve3D") {
+    if (fj.contains("points") && fj.at("points").is_array())
+      for (json& p : fj["points"])
+        points.push_back(&p);
+  }
+  for (json* p : points) {
+    if (!p->is_object() || !p->contains("frame") || !p->at("frame").is_string())
+      continue;
+    const std::string want = p->at("frame").get<std::string>();
+    std::string frames;
+    const Feature* found = nullptr;
+    int count = 0;
+    for (const auto& f : doc.GetFeatures()) {
+      if (dynamic_cast<const FrameFeature*>(f.get()) == nullptr)
+        continue;
+      frames += (frames.empty() ? "" : ", ") + std::to_string(f->GetId()) +
+                " (" + f->GetName() + ")";
+      if (f->GetName() == want) {
+        found = f.get();
+        count++;
+      }
+    }
+    if (count != 1)
+      throw std::runtime_error(
+          type + " refused: a point's frame '" + want + "' " +
+          (count == 0
+               ? "is no Frame of this part"
+               : "names " + std::to_string(count) + " Frames; give the id") +
+          "; its Frames: " + (frames.empty() ? std::string("none") : frames) +
+          ". The document is unchanged");
+    (*p)["frame"] = found->GetId();
+  }
 }
 
 // True when the edit was tried and built; false when it was not tried.
@@ -2471,6 +2519,7 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
     }
     ImportRepresentationDefault(state, fj);
     ResolveHolePatternFrame(*doc, fj);
+    ResolveDatumPointFrames(*doc, fj);
     const std::vector<FollowedName> followed = FollowModifiedNames(*doc, fj);
     auto feature = FeatureFromJsonNamed(fj);
     RejectUnknownFeatureFields(fj, *feature);
@@ -2823,6 +2872,7 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
           spec[key] = held.at(key);
     }
     ResolveHolePatternFrame(*doc, spec);
+    ResolveDatumPointFrames(*doc, spec);
     std::optional<FitReduced> reduced;
     // Build a throwaway from the request first: validates the JSON AND lets
     // the round-trip unknown-field check run before anything is committed.
@@ -2858,6 +2908,9 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
       if (now != nullptr && was != nullptr)
         RefuseReferencedRepresentationChange(*doc, *was, *now);
       const bool reduce = ReduceRequested(p, *doc, *probe, "modify_feature");
+      // The feature it replaces is its place in the history: what names a
+      // later feature (a datum's point on a Frame after it) is refused.
+      probe->SetId(feature->GetId());
       RefuseOnInput(*doc, *probe, index);
       if (reduce) {
         reduced = ReduceToFit(*doc, *probe, index);

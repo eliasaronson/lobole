@@ -195,7 +195,9 @@ FEATURE_ROWS: list[tuple[tuple[str, ...], str]] = [
   "base_plane": "xy"|"xz"|"yz" (Z is up: xy = Top, xz = Front, yz = Right)
   offset: "offset": num, "offset_expr"?: str, "flip"?: bool
   angled: "axis": <axis ref>, "angle_deg": num, "angle_expr"?: str
-  through_points: "points": [[x,y,z],[x,y,z],[x,y,z]]
+  through_points: "points": [[x,y,z],[x,y,z],[x,y,z]] — any point may be
+            {{"frame": <an earlier Frame's id or name>}}: its origin,
+            followed as it moves; collinear points are refused
   from_fit: "fit": {{"body_id": <feature whose body>, "point_mm": [x,y,z]
             on it, "kind": "plane", "tolerance_mm"?: num, "clip_sigma"?:
             1|2|3|"all", "axis"? + "axis_tolerance_deg"?, "within"?:
@@ -206,7 +208,7 @@ FEATURE_ROWS: list[tuple[tuple[str, ...], str]] = [
     (("Frame",), f"""- Frame (a NAMED datum frame — origin + axes — that a mate anchors to by
   name and the `frame` query reports; the way to position without
   transcribing a coordinate): {{"type": "Frame", "name": str, "kind":
-  "explicit"|"from_element"|"offset", ...}}
+  "explicit"|"from_element"|"offset"|"through", ...}}
   explicit: "origin": [x,y,z], "origin_expr"?: [sx,sy,sz],
             "z_axis"?: [x,y,z], "x_axis"?: [x,y,z]
   from_element: "elements": [{{"feature_id": <body's created_by>,
@@ -217,6 +219,12 @@ FEATURE_ROWS: list[tuple[tuple[str, ...], str]] = [
             "flip"?: true negates Z (a face's normal points out of the part)
   offset: "parent_id": <a Frame; 0 = the part origin>, "offset": [x,y,z]
             (+"offset_expr"), "rotation_deg": [rx,ry,rz] (+"rotation_expr")
+  through: "origin", "toward", "beside"? — each a POINT, [x,y,z]
+            (+"<key>_expr": [sx,sy,sz]) or {{"frame": <an earlier Frame's
+            id or name>}} (its origin): Z aims from origin at toward, X to
+            beside's side (without it, a fixed perpendicular). A pivot axis
+            from one hardpoint Frame to another, which follows either;
+            coincident or collinear points are refused naming them
   any kind: "route"?: {{"bore_mm": n, "stub_mm"?: n, "internal_mm"?: n}}
             (each +"_expr") — what a route passing through it reads: the
             hole the run goes through, the straight it keeps before it may
@@ -228,7 +236,8 @@ FEATURE_ROWS: list[tuple[tuple[str, ...], str]] = [
     (("DatumAxis",), f"""- DatumAxis: {{"type": "DatumAxis", "name": str, "kind":
   "two_points"|"sketch_line"|"global_x"|"global_y"|"global_z"|"from_fit",
   ...}}
-  two_points: "points": [[x,y,z],[x,y,z]]
+  two_points: "points": [[x,y,z],[x,y,z]] — either may be {{"frame":
+            <an earlier Frame's id or name>}}, its origin, followed
   sketch_line: "sketch_id": <feature id>, "entity_id": <line id>
   from_fit: "fit": {{"body_id", "point_mm", "kind": "cylinder"|"cone",
             "tolerance_mm"?, "clip_sigma"?, "side"?: "inside"|"outside",
@@ -302,6 +311,8 @@ FEATURE_ROWS: list[tuple[tuple[str, ...], str]] = [
   ...}}
   fit_spline/control_poly: "points": [[x,y,z], ...], "degree"?: int,
   "closed"?: bool
+  any kind with points: a point may be {{"frame": <an earlier Frame's id
+  or name>}} — its origin, so the path follows the Frame (a hardpoint)
   bent_path (a bent tube's centreline): "points": [[x,y,z], ...] — the
   CORNERS, in order — and "radius": num (+"radius_expr"), the former it is
   bent round, to the centreline. Built line-arc-line, so the bend has a

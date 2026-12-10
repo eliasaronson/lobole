@@ -197,6 +197,92 @@ def main():
                 a={"occurrence": base},
                 b={"occurrence": mover, "origin": True})
 
+        # ---- Datums on datums (docs/modeling/README.md#datums-on-datums) --
+        # A pivot axis from one hardpoint Frame to another, the Frames named
+        # by name over the RPC; a variable moves the front one up and the
+        # axis, the axis datum and the pipe along the curve follow without a
+        # re-entered coordinate.
+        d.call("add_part", name="arm_link")
+        d.call("set_variable", name="lift", expression="0", scope="part")
+        hp_f = d.call("add_feature", feature={
+            "type": "Frame", "name": "hp_f", "kind": "explicit",
+            "origin": [0, 0, 0], "origin_expr": ["", "", "lift"]})["id"]
+        d.call("add_feature", feature={
+            "type": "Frame", "name": "hp_r", "kind": "explicit",
+            "origin": [200, 0, 0]})
+        pivot = d.call("add_feature", feature={
+            "type": "Frame", "name": "pivot", "kind": "through",
+            "origin": {"frame": "hp_f"}, "toward": {"frame": "hp_r"},
+            "beside": [0, 50, 0]})
+        expect(pivot["regen"]["ok"], f"the through frame built: {pivot}")
+        fr = d.call("frame", frame="pivot")
+        expect(close(fr["z"][0], 1.0) and close(fr["x"][1], 1.0),
+               f"Z toward hp_r, X toward beside: {fr}")
+        axis = d.call("add_feature", feature={
+            "type": "DatumAxis", "name": "pivot_axis", "kind": "two_points",
+            "points": [{"frame": "hp_f"}, {"frame": "hp_r"}]})
+        expect(axis["regen"]["ok"], f"axis through two frames: {axis}")
+        stored = [f for f in d.call("get_state")["features"]
+                  if f.get("id") == axis["id"]][0]
+        expect(stored["points"][0] == {"frame": hp_f},
+               f"a name is stored as the frame's id: {stored}")
+        path_id = d.call("add_feature", feature={
+            "type": "Curve3D", "name": "leg", "kind": "fit_spline",
+            "points": [{"frame": "hp_f"}, [100, 80, 0],
+                       {"frame": "hp_r"}]})["id"]
+        d.call("add_feature", feature={
+            "type": "Pipe", "name": "leg", "path_id": path_id,
+            "outer_diameter": 10.0, "wall_thickness": 1.0})
+        bbox0 = d.call("get_state")["bodies"][0]["bbox_max"]
+
+        moved_state = d.call("set_variable", name="lift", expression="5",
+                             scope="part")
+        expect(moved_state["regen"]["ok"],
+               f"the move broke nothing: {moved_state['regen']}")
+        fr2 = d.call("frame", frame="pivot")
+        tilt = math.degrees(math.acos(max(-1.0, min(1.0, fr2["z"][0]))))
+        expect(close(fr2["origin"][2], 5.0)
+               and close(tilt, math.degrees(math.atan2(5.0, 200.0)), 1e-6),
+               f"the pivot axis tilted {tilt:.4f} deg with the pickup: {fr2}")
+        bbox1 = d.call("get_state")["bodies"][0]["bbox_max"]
+        expect(bbox1 != bbox0, f"the pipe moved with its end: {bbox1}")
+
+        # Refusals, each naming the points, the document unchanged.
+        count = len(d.call("get_state")["features"])
+        refused(d, "add_feature", ["one line", "hp_f", "hp_r"], feature={
+            "type": "Frame", "name": "flat", "kind": "through",
+            "origin": {"frame": "hp_f"}, "toward": {"frame": "hp_r"},
+            "beside": [400, 0, -5]})
+        refused(d, "add_feature", ["coincide", "hp_f"], feature={
+            "type": "DatumAxis", "name": "nil", "kind": "two_points",
+            "points": [{"frame": "hp_f"}, {"frame": hp_f}]})
+        refused(d, "add_feature", ["no Frame", "hp_f", "hp_r"], feature={
+            "type": "DatumAxis", "name": "nope", "kind": "two_points",
+            "points": [{"frame": "hp_x"}, {"frame": "hp_r"}]})
+        refused(d, "add_feature", ["is a Curve3D, not a Frame"], feature={
+            "type": "DatumAxis", "name": "nope", "kind": "two_points",
+            "points": [{"frame": path_id}, {"frame": "hp_r"}]})
+        # A forward reference: hp_f rewritten to stand on the pivot after it.
+        hp_f_row = [f for f in d.call("get_state")["features"]
+                    if f.get("id") == hp_f][0]
+        refused(d, "modify_feature", ["comes after this feature"],
+                feature_id=hp_f, feature={
+                    "type": "Frame", "name": "hp_f", "kind": "through",
+                    "origin": [0, 0, 0], "toward": {"frame": "pivot"}})
+        expect(len(d.call("get_state")["features"]) == count,
+               "the refusals changed nothing")
+        expect([f for f in d.call("get_state")["features"]
+                if f.get("id") == hp_f][0] == hp_f_row,
+               "the refused modify left hp_f as it was")
+        # Deleting a Frame others stand on: the call says what it broke.
+        gone = d.call("delete_feature", feature_id=hp_f)
+        broke = " ".join(str(f) for f in gone["regen"].get("failed", []))
+        expect("pivot" in broke and "not an earlier Frame" in broke,
+               f"the delete names the datum it broke: {gone['regen']}")
+        d.call("undo")
+        expect(close(d.call("frame", frame="pivot")["origin"][2], 5.0),
+               "undo puts the Frame back and the pivot on it")
+
         # ---- Round-trip: the anchor is stored as a frame -----------------
         path = os.path.join(tmp, "frames.lob")
         d.call("save_project", path=path)
