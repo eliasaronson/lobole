@@ -1758,6 +1758,80 @@ GetSettingsAnswer SettingsAnswerOf(const ui::AppState& state) {
 json readback::Settings(const ui::AppState& state) {
   return Answer(SettingsAnswerOf(state));
 }
+
+namespace {
+// Two reported values alike: numbers within a nanometre (a row through a
+// client that writes floats its own way), everything else exactly.
+bool SameReported(const json& x, const json& y) {
+  if (x.is_number() && y.is_number())
+    return std::abs(x.get<double>() - y.get<double>()) <= 1e-6;
+  if (x.type() != y.type() && !(x.is_number() && y.is_number()))
+    return false;
+  if (x.is_array()) {
+    if (x.size() != y.size())
+      return false;
+    for (size_t i = 0; i < x.size(); i++)
+      if (!SameReported(x[i], y[i]))
+        return false;
+    return true;
+  }
+  if (x.is_object()) {
+    if (x.size() != y.size())
+      return false;
+    for (auto it = x.begin(); it != x.end(); ++it)
+      if (!y.contains(it.key()) || !SameReported(it.value(), y.at(it.key())))
+        return false;
+    return true;
+  }
+  return x == y;
+}
+
+// What changes a reported key, for the refusal.
+const char* WhatMoves(const std::string& key) {
+  if (key == "holes" || key == "joint_frame")
+    return "anchor, origin_mm, rotation_deg, points_mm or sketch_id (a "
+           "copy's holes are its source's: update_derived)";
+  return "update_derived or set_derived_follow";
+}
+} // namespace
+
+void TakeReportedEcho(ui::AppState& state, Document& doc, size_t index,
+                      json& spec) {
+  if (!spec.is_object())
+    return;
+  std::optional<json> row;
+  for (const char* key : DocumentIO::kFeatureReportedKeys) {
+    if (!spec.contains(key))
+      continue;
+    if (!row)
+      row = Answer(StateFeatureOf(state, doc, index));
+    const bool same = row->contains(key)
+                          ? SameReported(spec.at(key), row->at(key))
+                          : spec.at(key).is_null();
+    if (!same)
+      throw std::runtime_error(
+          std::string("`") + key + "` is what get_state reports of '" +
+          doc.GetFeature(index)->GetName() +
+          "', not a field it takes, and the one sent differs from what it "
+          "reports now: change " +
+          WhatMoves(key) +
+          " instead, or leave it out (sent back unchanged it is ignored: "
+          "docs/scripting/rpc.md#a-row-sent-back)");
+    spec.erase(key);
+  }
+}
+
+void RefuseReportedKeys(const json& spec) {
+  if (!spec.is_object())
+    return;
+  for (const char* key : DocumentIO::kFeatureReportedKeys)
+    if (spec.contains(key))
+      throw std::runtime_error(
+          std::string("`") + key +
+          "` is what get_state reports of a feature, not a field it takes: "
+          "a new feature has nothing to report yet, so leave it out "
+          "(docs/scripting/rpc.md#a-row-sent-back)");
+}
 json readback::StateRecognition(const json& recognition) {
   return Answer(ReadBackExact<remote::StateRecognition>(
       recognition, "get_state recognition"));
@@ -3803,6 +3877,10 @@ void ValidateRequestContract(const std::string& method, const json& params) {
               FeatureSchemaOf(f.at("type").get<std::string>())) {
         json spec = f;
         for (const char* k : DocumentIO::kFeatureEnvelopeKeys)
+          spec.erase(k);
+        // get_state's reports, which the handler compares with what the
+        // feature reports now (TakeReportedEcho) or refuses on a new one.
+        for (const char* k : DocumentIO::kFeatureReportedKeys)
           spec.erase(k);
         const std::string type = spec.at("type").get<std::string>();
         bool retired = false;

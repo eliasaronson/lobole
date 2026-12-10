@@ -135,6 +135,14 @@ inline constexpr const char* kFeatureCommonContract =
 inline constexpr std::array<const char*, 3> kPrimitiveRetiredKeys = {
     "position", "center", "direction"};
 
+// What get_state REPORTS of a feature beside its dialect: a hole pattern's
+// `holes` and `joint_frame`, and a link's `stale` and `stale_reason`
+// (docs/scripting/rpc.md#a-row-sent-back). Computed, never taken: a
+// get_state row sent back to modify_feature with one unchanged drops it, and
+// one changed is refused naming the field that moves it.
+inline constexpr std::array<const char*, 4> kFeatureReportedKeys = {
+    "holes", "joint_frame", "stale", "stale_reason"};
+
 inline constexpr std::array<const char*, 8> kFeatureEnvelopeKeys = {
     "index",    "error",
     "warning",  "after_earlier_failure",

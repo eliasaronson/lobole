@@ -6,6 +6,7 @@
 #include "core/features/ImportFeature.h"
 #include "remote/ElementQuery.h"
 #include "remote/ExprArgs.h"
+#include "remote/RemoteServerInternal.h" // TakeReportedEcho
 #include "ui/SelectionPipeline.h"
 
 #include "cad/CADMaterials.h"
@@ -2522,6 +2523,7 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
   }
   if (m == "add_feature") {
     auto fj = p.at("feature");
+    remote::RefuseReportedKeys(fj);
     // A part holds at most kMaxPartFeatures, so the app never writes one it
     // cannot open (a primitive adds its sketch too).
     const bool twoFeatures =
@@ -2909,6 +2911,9 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
     // again. It was stored without one and the file reader, which requires
     // it, answered `[json.exception.out_of_range.403] key 'name' not found`.
     auto spec = p.at("feature");
+    // get_state's reports sent back unchanged are dropped; changed, refused
+    // (docs/scripting/rpc.md#a-row-sent-back).
+    remote::TakeReportedEcho(state, *doc, index, spec);
     if (!spec.contains("name"))
       spec["name"] = feature->GetName();
     // What its own calls set on the body -- set_material, set_mass_override,
