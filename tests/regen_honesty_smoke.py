@@ -571,6 +571,169 @@ def main():
                [hose["id"]],
                f"solve_assembly names the failing hose: {solved}")
 
+        # --- Stage 2: assembly regen honesty in set_variable + set_mate {a?, b?} ---
+        d.call("new_project")
+        d.call("set_variable", name="gap", expression="0")
+        d.call("set_variable", name="seat_x", expression="20")
+        box_base = box(d, (0, 0, 0), (40, 40, 10), "BaseBox")["id"]
+        base_faces = d.call("list_elements")["bodies"][0]["faces"]
+        top_base = next(f for f in base_faces if f["normal"][2] > 0.9)
+        z_top = top_base["centroid"][2]
+        seat_a = d.call("add_feature", feature={
+            "type": "Frame", "name": "SeatA", "kind": "explicit",
+            "origin": [0, 0, z_top]})["id"]
+        seat_b = d.call("add_feature", feature={
+            "type": "Frame", "name": "SeatB", "kind": "explicit",
+            "origin": [20, 0, z_top],
+            "origin_expr": ["seat_x", "0", str(z_top)]})["id"]
+
+        d.call("add_part", name="Tab")
+        box_tab = box(d, (0, 0, 0), (10, 10, 5), "TabBox")["id"]
+        tab_faces = d.call("list_elements")["bodies"][0]["faces"]
+        bot_tab = next(f for f in tab_faces if f["normal"][2] < -0.9)
+        tab_end = d.call("add_feature", feature={
+            "type": "Frame", "name": "TabEnd", "kind": "explicit",
+            "origin": [20, 0, 0]})["id"]
+
+        d.call("add_part", name="Follower")
+        box(d, (0, 0, 0), (8, 8, 4), "FolBox")
+
+        d.call("add_assembly", name="Rig")
+        d.call("add_occurrence", part="Part 1", name="Base", fixed=True)
+        occ_tab = d.call("add_occurrence", part="Tab", name="Tab")["id"]
+        d.call("add_occurrence", part="Follower", name="Follower")
+
+        # 1. set_variable pushing a weld joint apart reports held_apart in regen.assemblies.
+        lift = d.call("add_mate", type="fastened", name="Lift",
+                      a={"occurrence": "Base",
+                         "face": {"feature_id": box_base,
+                                  "element": top_base["name"]}},
+                      b={"occurrence": "Tab",
+                         "face": {"feature_id": box_tab,
+                                  "element": bot_tab["name"]}},
+                      offset_expr="gap")["id"]
+        weld = d.call("add_mate", name="Weld",
+                      a={"occurrence": "Base",
+                         "face": {"feature_id": box_base,
+                                  "element": top_base["name"]}},
+                      b={"occurrence": "Tab",
+                         "face": {"feature_id": box_tab,
+                                  "element": bot_tab["name"]}},
+                      joint={"kind": "weld"})["id"]
+        moved_gap = d.call("set_variable", name="gap", expression="5")
+        expect(moved_gap["regen"]["ok"] is False,
+               f"set_variable opening a weld gap must report regen.ok=False: {moved_gap}")
+        rig_failed = [f for a in moved_gap["regen"].get("assemblies", [])
+                      if a["assembly"] == "Rig" for f in a["failed"]]
+        expect(any(f["id"] == weld and "held apart" in f["error"].lower()
+                   for f in rig_failed),
+               f"set_variable regen.assemblies must name held_apart weld: {moved_gap}")
+        closed_gap = d.call("set_variable", name="gap", expression="0")
+        reg = closed_gap.get("regen")
+        expect(reg is None or (reg["ok"] is True and not reg.get("assemblies")),
+               f"closing the weld gap clears regen.assemblies: {closed_gap}")
+
+        # 2. set_mate {a?, b?}: refusal before mutation, in-place re-anchor keeping
+        # mate id across a relation, and single undo reverting connectors + edits.
+        d.call("remove_mate", id=weld)
+        d.call("remove_mate", id=lift)
+        hinge = d.call("add_mate", type="revolute", name="Hinge",
+                       a={"occurrence": "Base",
+                          "face": {"feature_id": box_base,
+                                   "element": top_base["name"]}},
+                       b={"occurrence": "Tab", "origin": True},
+                       flipped=False)["id"]
+        driven = d.call("add_mate", type="revolute", name="Driven",
+                        a={"occurrence": "Base", "origin": True},
+                        b={"occurrence": "Follower", "origin": True},
+                        flipped=False)["id"]
+        rel_id = d.call("add_relation", type="gear", a=hinge, b=driven, ratio=2.0)["id"]
+
+        refused_msg = None
+        try:
+            d.call("set_mate", id=hinge,
+                   a={"occurrence": "Base", "frame": "MissingFrame"},
+                   name="ShouldNotStick")
+        except Refused as e:
+            refused_msg = str(e)
+        expect(refused_msg is not None and
+               "SeatA" in refused_msg and "SeatB" in refused_msg and
+               "origin: true" in refused_msg and
+               f"feature_id {box_base}" in refused_msg,
+               f"set_mate refusal must name available connectors: {refused_msg}")
+        hinge_before = next(
+            m for m in d.call("list_mates")["mates"] if m["id"] == hinge)
+        expect(hinge_before["name"] == "Hinge" and
+               "face" in hinge_before["a"]["anchor"],
+               f"refused set_mate must not mutate mate: {hinge_before}")
+
+        reanchored = d.call("set_mate", id=hinge,
+                            a={"occurrence": "Base", "frame": "SeatB"},
+                            b={"occurrence": "Tab", "frame": "TabEnd"},
+                            rotation_deg=30.0, name="Reanchored")
+        expect(reanchored["id"] == hinge and
+               reanchored["name"] == "Reanchored" and
+               reanchored["a"]["anchor"].get("frame") == seat_b and
+               reanchored["b"]["anchor"].get("frame") == tab_end and
+               abs(reanchored["rotation_deg"] - 30.0) < 1e-6,
+               f"set_mate did not re-anchor cleanly: {reanchored}")
+        driven_row = next(
+            m for m in d.call("list_mates")["mates"] if m["id"] == driven)
+        expect(abs(driven_row["rotation_deg"] - 60.0) < 1e-5,
+               f"relation should still drive Follower via mate id {hinge}: {driven_row}")
+        tab_occ = next(
+            o for o in d.call("list_occurrences")["occurrences"]
+            if o["id"] == occ_tab)
+        expect(abs(tab_occ["transform"]["position"][2] - z_top) < 1e-5,
+               f"Tab did not move to SeatB height: {tab_occ}")
+
+        d.call("undo")
+        hinge_undone = next(
+            m for m in d.call("list_mates")["mates"] if m["id"] == hinge)
+        expect(hinge_undone["name"] == "Hinge" and
+               "face" in hinge_undone["a"]["anchor"] and
+               hinge_undone["b"]["anchor"].get("origin") is True and
+               abs(hinge_undone["rotation_deg"]) < 1e-6,
+               f"single undo should revert connectors + parameter edits: {hinge_undone}")
+
+        # 3. set_variable moving a part Frame so a closed loop no longer closes
+        # reports the errored mate in set_variable's own regen.assemblies.
+        d.call("remove_relation", id=rel_id)
+        d.call("remove_mate", id=hinge)
+        d.call("add_mate", type="fastened", name="LoopPin",
+               a={"occurrence": "Base", "frame": seat_a},
+               b={"occurrence": "Tab", "origin": True}, flipped=False)
+        loop_close = d.call("add_mate", type="fastened", name="LoopClose",
+                            a={"occurrence": "Base", "frame": seat_b},
+                            b={"occurrence": "Tab", "frame": tab_end},
+                            flipped=False)["id"]
+        broke_loop = d.call("set_variable", name="seat_x", expression="32")
+        expect(broke_loop["regen"]["ok"] is False,
+               f"set_variable breaking a closed loop must report regen.ok=False: {broke_loop}")
+        loop_failed = [f for a in broke_loop["regen"].get("assemblies", [])
+                       if a["assembly"] == "Rig" for f in a["failed"]]
+        expect(any(f["id"] == loop_close and "12 mm" in f["error"]
+                   for f in loop_failed),
+               f"set_variable regen.assemblies must name errored loop mate: {broke_loop}")
+        healed_loop = d.call("set_variable", name="seat_x", expression="20")
+        reg2 = healed_loop.get("regen")
+        expect(reg2 is None or
+               (reg2["ok"] is True and not reg2.get("assemblies")),
+               f"restoring seat_x clears regen.assemblies: {healed_loop}")
+        # Also when invoked from the part tab, set_variable reports Rig's
+        # loop error in regen.assemblies beside the part's own regen.
+        d.call("set_active_part", name="Part 1")
+        broke_from_part = d.call("set_variable", name="seat_x", expression="32")
+        expect(broke_from_part["regen"]["ok"] is False and any(
+            f["id"] == loop_close
+            for a in broke_from_part["regen"].get("assemblies", [])
+            if a["assembly"] == "Rig" for f in a["failed"]),
+            f"set_variable on Part 1 must report Rig's loop error: {broke_from_part}")
+        healed_from_part = d.call("set_variable", name="seat_x", expression="20")
+        expect(healed_from_part["regen"]["ok"] is True and
+               not healed_from_part["regen"].get("assemblies"),
+               f"restoring seat_x on Part 1 heals Rig: {healed_from_part}")
+
         print("regen_honesty_smoke: OK")
     finally:
         app.terminate()

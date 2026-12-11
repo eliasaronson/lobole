@@ -398,6 +398,18 @@ Units on the wire: `add_mate` and `set_mate` take a mate's angle as
 `rotation_deg` only (a bare `rotation` is refused by name); answers carry
 `rotation`, in radians, beside it. `offset`, `dx`, `dy` are mm.
 
+Re-anchoring in place: `set_mate` accepts optional `a` and `b` connectors in the
+same shape as `add_mate`, replacing one or both sides while keeping the mate's
+`id`. Relations, motion studies, and configurations that name that mate id stay
+wired and continue driving; any parameter edits in the same call (`rotation_deg`,
+`offset`, limits, `joint`) land with the new connectors in one undo step. Each
+supplied connector is resolved against its leaf occurrence before anything is
+changed — an unresolvable occurrence, `inner_path`, `frame`, `face`,
+`snap_edge`, `snap_edge2`, or `pattern`, or a same-placement / mismatched
+joint/pattern pair, is refused with zero mutation and names the anchors and
+bodies the part actually has. (A flexible placement's `{path, id}` call edits
+only that placement's pose and refuses `a`, `b`, and `joint`.)
+
 **Re-solve triggers**, all through `ui::SolveActiveAssembly`: any mate or
 occurrence edit, opening a project, a project-variable edit, a part-scope
 `set_variable` or a gate's link update that changed a part it places
@@ -445,11 +457,12 @@ took as `links_updated` (not inside a `batch`, whose own gate runs before
 each read).
 
 The answer's `regen` names what the follow-up solve left wrong: every mate
-of an assembly carrying an error -- a loop that does not close, holes that
-no longer line up, a joint held apart -- is a row of `regen.assemblies`
-(`{assembly, failed: [{owner: "mate 'Pattern'", id, error}]}`) beside the
-expression problems, and `regen.ok` is false, as for a part's broken
-feature (`ProjectExprProblemsOf`, src/remote/RemoteProject.cpp).
+carrying an error (a loop that does not close, holes that no longer line up, a
+joint `held_apart`), every broken relation, and every occurrence whose
+attachment seat is gone is a row of `regen.assemblies` (`{assembly, failed:
+[{owner: "mate 'Pattern'", id, error}]}`) beside expression problems, and
+`regen.ok` is false, as for a part's broken feature (`ProjectExprProblemsOf`,
+`src/remote/RemoteProject.cpp`).
 
 ### Pattern mates
 
@@ -2067,7 +2080,8 @@ In `src/remote/RemoteAssembly.cpp` and `src/remote/RemoteMotion.cpp`; the
   and `set_hand_names` are the [mirrored occurrences](#mirrored-occurrences).
 - Mates: `add_mate` (`derive: twist|pose` reads a fastened mate's numbers
   off the current placement; `joint` makes a joint mate; `patterns` makes
-  [pattern mates](#pattern-mates)), `set_mate`,
+  [pattern mates](#pattern-mates)), `set_mate` (edits parameters and/or
+  re-anchors `a`, `b` in place keeping `id`),
   `remove_mate`, `list_mates`, `list_patterns`,
   `select_mate`, `solve_assembly`. On the wire a mate's `type` is its kind
   (`revolute`, `slider`, …), the word `add_mate` takes; the file stores the
@@ -2130,7 +2144,9 @@ one.
 ## Tests
 
 - Unit (`tools/ctest -L assembly`, `-L motion`): `test_assembly.cpp` (model,
-  serialization), `test_assembly_solve.cpp` (mate types, offset sign, the
+  serialization, `set_mate {a?, b?}` re-anchoring keeping mate id across
+  relations, studies, and configurations, single undo step, refusal naming part
+  connectors), `test_assembly_solve.cpp` (mate types, offset sign, the
   part-edit-moves-the-mate payoff, dangling refs), `test_assembly_loops.cpp`
   (four-bar DOF, branch keeping, redundant bolts, conflicting loops,
   partitioning, driven DOF held, which tilted connector keeps a loop open —
@@ -2212,7 +2228,10 @@ one.
   products, a job part in a configuration, the refusals).
   `mate_limits_smoke.py` (refusals past a hinge's swing, a study refused
   across it and one stopped by a geared follower's limit, a sequence pose
-  refused, `motion_clean whole_range` passing and failing).
+  refused, `motion_clean whole_range` passing and failing),
+  `regen_honesty_smoke.py` (`set_variable` reporting errored and `held_apart`
+  assembly mates in its own `regen.assemblies`, `set_mate {a?, b?}` re-anchoring
+  and refusal over RPC).
   `motion_video_smoke.py` (renderer, label
   `pygui`): every video format read back by ffprobe, the refusals including
   a PATH without ffmpeg, the pose put back, an async cancel;

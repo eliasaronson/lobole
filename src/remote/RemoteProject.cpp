@@ -333,7 +333,11 @@ static constexpr MethodDoc ProjectMethods[] = {
      "scope: project|part}; returns value, the active part's regen and "
      "digest (as add_feature's), and `requirements`: "
      "each expression requirement whose state the edit changed "
-     "(docs/requirements/README.md#expression).",
+     "(docs/requirements/README.md#expression). When the edit breaks a "
+     "downstream assembly or leaves a follow-up assembly solve with errored "
+     "or `held_apart` mates (or broken relations / detached occurrences), "
+     "`regen.ok` is false and `regen.assemblies` names each affected "
+     "assembly and problem.",
      "name:string, expression:string|number, scope?:'project'|'part', "
      "comment?:string",
      remote::Deferrable, remote::Returns<remote::SetVariableAnswer>()},
@@ -828,24 +832,41 @@ ProjectExprProblems ProjectExprProblemsOf(ui::AppState& state) {
   for (size_t i = 0; i < state.parts.size(); i++)
     if (const AssemblyDocument* a = ui::SlotAssembly(state, i)) {
       std::vector<RegenAssemblyFailed> failed;
+      auto addFailure = [&](const std::string& owner, uint64_t id,
+                            const std::string& error) {
+        const bool listed = std::any_of(failed.begin(), failed.end(),
+                                        [&](const RegenAssemblyFailed& f) {
+                                          return f.id == id && f.owner == owner;
+                                        });
+        if (!listed)
+          failed.push_back({owner, id, error});
+      };
       for (const AssemblyExprProblem& pr : a->ExprProblems())
         failed.push_back({pr.owner, pr.id, pr.error});
-      // And the mates the follow-up solve left errored or held apart
+      // And whatever the follow-up solve left broken or held apart
       // (docs/assemblies/README.md#assemblies-follow-their-parts): a part
-      // moved under a mate is said in the answer of the call that moved
-      // it, as a broken feature is.
+      // moved under a mate, relation or attachment is said in the answer of
+      // the call that moved it, as a broken feature is.
       for (const Mate& m : a->GetMates()) {
         if (m.error.empty())
           continue;
-        const std::string owner =
-            "mate " +
-            (m.name.empty() ? std::to_string(m.id) : "'" + m.name + "'");
-        const bool listed = std::any_of(
-            failed.begin(), failed.end(), [&](const RegenAssemblyFailed& f) {
-              return f.id == m.id && f.owner == owner;
-            });
-        if (!listed)
-          failed.push_back({owner, m.id, m.error});
+        addFailure("mate " + (m.name.empty() ? std::to_string(m.id)
+                                             : "'" + m.name + "'"),
+                   m.id, m.error);
+      }
+      for (const Relation& r : a->GetRelations()) {
+        if (r.error.empty())
+          continue;
+        addFailure("relation " + (r.name.empty() ? std::to_string(r.id)
+                                                 : "'" + r.name + "'"),
+                   r.id, r.error);
+      }
+      for (const Occurrence& o : a->GetOccurrences()) {
+        if (o.attachError.empty())
+          continue;
+        addFailure("occurrence " + (o.name.empty() ? std::to_string(o.id)
+                                                   : "'" + o.name + "'"),
+                   o.id, o.attachError);
       }
       if (!failed.empty())
         out.assemblies.push_back({state.parts[i].name, std::move(failed)});

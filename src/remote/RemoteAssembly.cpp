@@ -391,10 +391,19 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "makes it a plain mate again "
      "(docs/assemblies/README.md#joints-and-attachment); a fastened mate's "
      "pose is read again off where the parts stand, so nothing moves. Made "
-     "a joint, its sides must be faces within 0.1 mm. Answers the mate as "
-     "list_mates lists it (`rotation` in radians beside rotation_deg, "
+     "a joint, its sides must be faces within 0.1 mm. "
+     "`a`, `b` (connector objects as `add_mate` takes them: {occurrence, "
+     "inner_path?, origin|frame|face|pattern, snap_edge?, snap_edge2?}) "
+     "replace one or both connectors in place keeping the mate's `id`, so "
+     "relations, motion studies and configurations naming it stay wired, in "
+     "one undo step with any parameter edits; an unresolvable connector or "
+     "incompatible joint/pattern is refused before anything changes, naming "
+     "the "
+     "connectors and bodies the occurrence's part actually has. Answers the "
+     "mate as list_mates lists it (`rotation` in radians beside rotation_deg, "
      "`offset` in mm).",
-     "id:int>=0, path?:int[]|null, name?:string, flipped?:bool, "
+     "id:int>=0, path?:int[]|null, a?:object, b?:object, name?:string, "
+     "flipped?:bool, "
      "rotation_deg?:number, offset?:number, dx?:number, "
      "dy?:number, ball_rotation?:number[4], "
      "rotation_range_deg?:number[2]|null, offset_range_mm?:number[2]|null, "
@@ -702,7 +711,9 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "asme_b18_3 (inch socket head cap screw, ASME B18.3: `size` a UNC "
      "designation, \"#4-40\" to \"3/4-10\"), "
      "iso4032, iso7040, iso7042 (nuts: plain, nylon-insert lock, all-metal "
-     "lock), asme_b18_2_2 (inch hex nut, \"1/4-20\" to \"1-8\"), iso7089 "
+     "lock), asme_b18_2_2 (inch hex nut, \"1/4-20\" to \"1-8\"), "
+     "asme_b18_16_6 (inch nylon-insert lock nut, \"#2-56\" to \"1-8\"), "
+     "iso7089 "
      "(washer — no `length`). `length` is the shank "
      "length in MILLIMETRES (the 20 of \"M6x20\"; an inch screw's 3/4 in. "
      "is 19.05), `size` is the thread "
@@ -749,7 +760,8 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "iso4017 (hex head), iso4014 (hex head bolt, partly threaded), "
      "asme_b18_3 (inch socket cap: the hole is read against ASME B18.2.8's "
      "inch clearances, to half a thousandth of an inch, and its nut is "
-     "asme_b18_2_2; there is no inch washer); the "
+     "asme_b18_2_2 (plain) or asme_b18_16_6 (nylon-insert lock); there is no "
+     "inch washer); the "
      "drive follows the standard, so leave it empty. A metric screw in an "
      "inch hole is refused saying which inch size the hole is for. "
      "The optional SECOND pick, `far_end` ({feature_id, element, "
@@ -1851,7 +1863,8 @@ bool AnyMateLimits(const AssemblyDocument& doc) {
 // refused when it drives any mate past a limit (a mate tree has no solve to
 // stop it there, so the edit is what gets refused).
 void CheckRelationsInRange(const AssemblyDocument& doc, const Mate& edited,
-                           const assembly::PartResolver& parts) {
+                           const assembly::PartResolver& parts,
+                           uint64_t driverId) {
   if (!AnyMateLimits(doc) || doc.GetRelations().empty())
     return;
   AssemblyDocument trial = doc;
@@ -1859,7 +1872,7 @@ void CheckRelationsInRange(const AssemblyDocument& doc, const Mate& edited,
   if (m == nullptr)
     return;
   *m = edited;
-  (void)assembly::PropagateRelations(trial, edited.id, parts);
+  (void)assembly::PropagateRelations(trial, driverId, parts);
   if (std::string why = assembly::AssemblyOutsideRange(trial); !why.empty())
     throw std::runtime_error(why + " — a relation drives it there from mate " +
                              std::to_string(edited.id));
@@ -2825,46 +2838,331 @@ void PatternFieldsOf(ui::AppState& state, const Mate& m, MateFields& out) {
     out.misaligned_mm = m.misalignedMm;
 }
 
-// The part a connector's leaf places: the occurrence's, or the one its
-// inner path walks down to. Refused naming what is wrong with the path.
-const Document* LeafPartOf(ui::AppState& state, const Occurrence& o,
-                           const std::vector<uint64_t>& innerPath,
-                           const std::string& side) {
-  uint64_t partId = o.partId;
+// Walk `o` down `innerPath` inside sub-assemblies to the leaf occurrence,
+// refusing names that do not resolve or go deeper than a sub-assembly does.
+const Occurrence& WalkInnerPath(ui::AppState& state, const Occurrence& o,
+                                const std::vector<uint64_t>& innerPath,
+                                const std::string& side) {
+  const Occurrence* leaf = &o;
   if (!innerPath.empty()) {
     const AssemblyDocument* sub = ui::AssemblyDocById(state, o.partId);
-    const Occurrence* inner = nullptr;
     for (const uint64_t id : innerPath) {
       if (sub == nullptr)
         throw std::runtime_error(side + ": inner_path goes deeper than the "
                                         "sub-assembly does");
-      inner = sub->FindById(id);
-      if (inner == nullptr)
+      leaf = sub->FindById(id);
+      if (leaf == nullptr)
         throw std::runtime_error(side + ": inner_path names occurrence " +
                                  std::to_string(id) +
                                  ", which is not inside '" + o.name + "'");
-      sub = inner->refKind == OccurrenceRef::Assembly
-                ? ui::AssemblyDocById(state, inner->partId)
+      sub = leaf->refKind == OccurrenceRef::Assembly
+                ? ui::AssemblyDocById(state, leaf->partId)
                 : nullptr;
     }
-    partId = inner->partId;
-    if (inner->refKind == OccurrenceRef::Assembly)
-      throw std::runtime_error(side +
-                               ": inner_path ends at the sub-assembly "
-                               "'" +
-                               inner->name +
-                               "', which has no hole patterns of its own");
-  } else if (o.refKind == OccurrenceRef::Assembly) {
-    throw std::runtime_error(side + ": '" + o.name +
-                             "' is a sub-assembly, which has no hole "
-                             "patterns of its own: add inner_path down to the "
-                             "part whose pattern you mean");
   }
-  const Document* part = ui::PartDocById(state, partId);
+  return *leaf;
+}
+
+// The part a connector's leaf places: the occurrence's, or the one its
+// inner path walks down to. Refused naming what is wrong with the path.
+const Document* LeafPartOf(ui::AppState& state, const Occurrence& o,
+                           const std::vector<uint64_t>& innerPath,
+                           const std::string& side,
+                           const char* kind = "hole patterns") {
+  const Occurrence& leaf = WalkInnerPath(state, o, innerPath, side);
+  if (leaf.refKind == OccurrenceRef::Assembly) {
+    if (!innerPath.empty())
+      throw std::runtime_error(
+          side + ": inner_path ends at the sub-assembly '" + leaf.name +
+          "', which has no " + kind + " of its own");
+    throw std::runtime_error(side + ": '" + o.name +
+                             "' is a sub-assembly, which has no " + kind +
+                             " of its own: add inner_path down to the part "
+                             "you mean");
+  }
+  const Document* part =
+      ui::PartResolverFor(state)(leaf.partId, leaf.configurationId);
   if (part == nullptr)
     throw std::runtime_error(side + ": the part of '" + o.name +
                              "' is not loaded");
   return part;
+}
+
+// Compact summary of what a part offers to anchor a mate onto, so a refused
+// set_mate connector error names what IS on the part.
+std::string DescribeAvailableConnectors(const Document& part) {
+  std::string anchors;
+  std::string patterns;
+  for (const auto& f : part.GetFeatures()) {
+    if (datumframe::IsAnchor(*f)) {
+      if (!anchors.empty())
+        anchors += ", ";
+      anchors += std::to_string(f->GetId()) + " (" + f->GetName() + ", " +
+                 datumframe::KindLabel(*f) + ")";
+    } else if (const auto* hp =
+                   dynamic_cast<const HolePatternFeature*>(f.get())) {
+      if (!patterns.empty())
+        patterns += ", ";
+      patterns += std::to_string(hp->GetId()) + " (" + hp->GetName() + ")";
+    }
+  }
+  std::string bodies;
+  int bodyCount = 0;
+  for (const Body& b : part.GetBodies()) {
+    if (++bodyCount > 4) {
+      bodies += ", ...";
+      break;
+    }
+    if (!bodies.empty())
+      bodies += "; ";
+    std::string faces;
+    int faceShown = 0;
+    for (const auto& [idx, name] : b.elementMap.names) {
+      (void)idx;
+      if (faceShown++ >= 5)
+        break;
+      if (!faces.empty())
+        faces += ", ";
+      faces += name;
+    }
+    if (static_cast<int>(b.elementMap.names.size()) > 5)
+      faces += ", ...";
+    std::string edges;
+    int edgeShown = 0;
+    for (const auto& [idx, name] : b.elementMap.edgeNames) {
+      (void)idx;
+      if (edgeShown++ >= 4)
+        break;
+      if (!edges.empty())
+        edges += ", ";
+      edges += name;
+    }
+    if (static_cast<int>(b.elementMap.edgeNames.size()) > 4)
+      edges += ", ...";
+    bodies +=
+        "feature_id " + std::to_string(b.createdBy) + " (" + b.name + ", " +
+        std::to_string(b.elementMap.names.size()) + " faces" +
+        (faces.empty() ? "" : ": " + faces) +
+        (edges.empty() ? ""
+                       : "; " + std::to_string(b.elementMap.edgeNames.size()) +
+                             " edges: " + edges) +
+        ")";
+  }
+  std::string out =
+      "frames/datums: " + (anchors.empty() ? std::string("none") : anchors);
+  if (!patterns.empty())
+    out += "; patterns: " + patterns;
+  out += "; bodies: " + (bodies.empty() ? std::string("none") : bodies) +
+         "; origin: true";
+  return out;
+}
+
+// Parse and resolve a `set_mate` connector (`a` or `b`) before mutating the
+// assembly, refusing unresolvable references with what the part actually has.
+Connector ResolveConnectorForSetMate(ui::AppState& state, const json& c,
+                                     const char* side, bool jointMate) {
+  const std::string prefix = std::string("set_mate `") + side + "`";
+  if (!c.is_object())
+    throw std::runtime_error(
+        prefix + ": connector must be {occurrence, origin|frame|face|pattern}");
+  readctx::RefuseUnknownKeys(c,
+                             {"occurrence", "inner_path", "origin", "frame",
+                              "face", "snap_edge", "snap_edge2", "pattern"},
+                             prefix + " connector");
+  if (!c.contains("occurrence"))
+    throw std::runtime_error(prefix +
+                             ": connector needs 'occurrence' (id or name — see "
+                             "list_occurrences)");
+  const AssemblyDocument& asmDoc = *state.assembly;
+  const Occurrence* o = nullptr;
+  if (c.at("occurrence").is_number_unsigned())
+    o = asmDoc.FindById(c.at("occurrence").get<uint64_t>());
+  else if (c.at("occurrence").is_string())
+    o = UniqueNamed(
+        asmDoc.GetOccurrences(), c.at("occurrence").get<std::string>(),
+        "occurrence",
+        [](const Occurrence& x) -> const std::string& { return x.name; },
+        [](const Occurrence& x) { return x.id; });
+  if (o == nullptr)
+    throw std::runtime_error(prefix + ": connector 'occurrence' " +
+                             c.at("occurrence").dump() +
+                             " names nothing in this assembly. Occurrences: " +
+                             OccurrenceCandidates(asmDoc));
+  if (ui::IsRoutePart(state, o->partId))
+    throw std::runtime_error(
+        prefix + ": '" + o->name + "' is " +
+        // the live part: its owner stamp is every configuration's
+        ui::RouteOwnerLabel(state, *ui::PartDocById(state, o->partId)) +
+        "'s part: a run is placed by the parts it passes, so it takes no "
+        "mate. Mate those parts, or move a stop with set_route");
+  Connector out;
+  out.occurrenceId = o->id;
+  if (c.contains("inner_path") && !c.at("inner_path").is_null()) {
+    if (!c.at("inner_path").is_array())
+      throw std::runtime_error(prefix +
+                               ": inner_path is a list of occurrence ids");
+    for (const json& idj : c.at("inner_path")) {
+      if (!idj.is_number_unsigned())
+        throw std::runtime_error(prefix +
+                                 ": inner_path is a list of occurrence ids");
+      out.innerPath.push_back(idj.get<uint64_t>());
+    }
+  }
+  if (c.contains("origin") && !c.at("origin").is_boolean())
+    throw std::runtime_error(prefix + ": 'origin' must be true or false");
+  const bool wantOrigin = c.value("origin", false);
+  const bool hasFrame = c.contains("frame");
+  const bool hasFace = c.contains("face");
+  const bool hasPattern = c.contains("pattern");
+  if ((c.contains("snap_edge") || c.contains("snap_edge2")) && !hasFace)
+    throw std::runtime_error(prefix + ": snap_edge / snap_edge2 goes with "
+                                      "'face'");
+  const int kinds = (wantOrigin ? 1 : 0) + (hasFrame ? 1 : 0) +
+                    (hasFace ? 1 : 0) + (hasPattern ? 1 : 0);
+  auto availableHint = [&]() -> std::string {
+    const Occurrence& leaf = WalkInnerPath(state, *o, out.innerPath, prefix);
+    if (leaf.refKind == OccurrenceRef::Assembly)
+      return " ('" + leaf.name +
+             "' is a sub-assembly: add inner_path to a part, or origin: true)";
+    const Document* part =
+        ui::PartResolverFor(state)(leaf.partId, leaf.configurationId);
+    if (part == nullptr)
+      return "";
+    return "; available connectors on '" + o->name +
+           "': " + DescribeAvailableConnectors(*part);
+  };
+  if (kinds != 1)
+    throw std::runtime_error(
+        prefix +
+        ": connector needs one of 'frame: <id|name>', "
+        "'origin: true', 'face: {feature_id, element}', or "
+        "'pattern: <id|name>'" +
+        availableHint());
+  if (wantOrigin) {
+    (void)WalkInnerPath(state, *o, out.innerPath, prefix);
+    out.anchor.origin = true;
+    return out;
+  }
+  if (hasPattern) {
+    const Document* part =
+        LeafPartOf(state, *o, out.innerPath, prefix, "hole patterns");
+    const json& pv = c.at("pattern");
+    std::string there;
+    const HolePatternFeature* hit = nullptr;
+    int named = 0;
+    for (const auto& f : part->GetFeatures()) {
+      const auto* hp = dynamic_cast<const HolePatternFeature*>(f.get());
+      if (hp == nullptr)
+        continue;
+      there += (there.empty() ? "" : ", ") + std::to_string(hp->GetId()) +
+               " (" + hp->GetName() + ")";
+      if ((pv.is_number_unsigned() && pv.get<uint64_t>() == hp->GetId()) ||
+          (pv.is_string() && pv.get<std::string>() == hp->GetName())) {
+        hit = hp;
+        named++;
+      }
+    }
+    if (named > 1)
+      throw std::runtime_error(
+          prefix + ": " + pv.dump() +
+          " names several hole patterns of its part; give the id: " + there);
+    if (hit == nullptr)
+      throw std::runtime_error(
+          prefix + ": no hole pattern " + pv.dump() + " on '" + o->name +
+          "'; available connectors: " + DescribeAvailableConnectors(*part));
+    out.anchor.patternId = hit->GetId();
+    std::string why;
+    if (!assembly::ResolveConnectorPattern(
+            out, asmDoc, ui::PartResolverFor(state),
+            ui::AssemblyResolverFor(state), &why))
+      throw std::runtime_error(prefix + ": " + why +
+                               "; available connectors on '" + o->name +
+                               "': " + DescribeAvailableConnectors(*part));
+    return out;
+  }
+  const Document* part = LeafPartOf(state, *o, out.innerPath, prefix,
+                                    hasFrame ? "frames" : "faces");
+  if (hasFrame) {
+    const json& fv = c.at("frame");
+    if (!fv.is_number_unsigned() && !fv.is_string())
+      throw std::runtime_error(
+          prefix +
+          ": 'frame' is a Frame/DatumPlane/DatumAxis id or name; "
+          "available connectors on '" +
+          o->name + "': " + DescribeAvailableConnectors(*part));
+    std::string frames;
+    const Feature* hit = datumframe::Find(*part, fv, frames);
+    if (hit == nullptr)
+      throw std::runtime_error(
+          prefix + ": no Frame, DatumPlane or DatumAxis " + fv.dump() +
+          " on '" + o->name +
+          "'; available connectors: " + DescribeAvailableConnectors(*part));
+    out.anchor.frameId = hit->GetId();
+    std::string why;
+    if (!assembly::ConnectorLocalFrame(out, asmDoc, ui::PartResolverFor(state),
+                                       &why, ui::AssemblyResolverFor(state),
+                                       false, nullptr, jointMate))
+      throw std::runtime_error(prefix + ": " + why +
+                               "; available connectors on '" + o->name +
+                               "': " + DescribeAvailableConnectors(*part));
+    return out;
+  }
+  auto parseRef = [&](const json& ej, const char* role) -> ElementRef {
+    if (!ej.is_object() || !ej.contains("feature_id") ||
+        !ej.contains("element") || !ej.at("feature_id").is_number_unsigned() ||
+        ej.at("feature_id").get<uint64_t>() == 0 ||
+        !ej.at("element").is_string() ||
+        ej.at("element").get<std::string>().empty())
+      throw std::runtime_error(
+          prefix + ": '" + role +
+          "' is {feature_id, element} (created_by in get_state and "
+          "list_elements' element); available connectors on '" +
+          o->name + "': " + DescribeAvailableConnectors(*part));
+    readctx::RefuseUnknownKeys(ej, {"feature_id", "element", "fingerprint"},
+                               prefix + " " + role);
+    return {ej.at("feature_id").get<uint64_t>(),
+            ej.at("element").get<std::string>()};
+  };
+  out.anchor.face = parseRef(c.at("face"), "face");
+  if (c.contains("snap_edge"))
+    out.anchor.snapEdge = parseRef(c.at("snap_edge"), "snap_edge");
+  if (c.contains("snap_edge2")) {
+    if (!out.anchor.snapEdge.IsSet())
+      throw std::runtime_error(prefix + ": 'snap_edge2' requires 'snap_edge'");
+    out.anchor.snapEdge2 = parseRef(c.at("snap_edge2"), "snap_edge2");
+  }
+  std::string why;
+  if (!assembly::ConnectorLocalFrame(out, asmDoc, ui::PartResolverFor(state),
+                                     &why, ui::AssemblyResolverFor(state),
+                                     false, nullptr, jointMate))
+    throw std::runtime_error(prefix + ": " + why +
+                             "; available connectors on '" + o->name +
+                             "': " + DescribeAvailableConnectors(*part));
+  const Body* onBody = nullptr;
+  for (const Body& b : part->GetBodies())
+    if (b.createdBy == out.anchor.face.featureId) {
+      onBody = &b;
+      break;
+    }
+  if (onBody != nullptr) {
+    if (out.anchor.snapEdge.IsSet() &&
+        out.anchor.snapEdge.featureId != onBody->createdBy)
+      throw std::runtime_error(prefix + ": snap_edge feature_id " +
+                               std::to_string(out.anchor.snapEdge.featureId) +
+                               " does not match the face body's feature_id " +
+                               std::to_string(onBody->createdBy) +
+                               "; available connectors on '" + o->name +
+                               "': " + DescribeAvailableConnectors(*part));
+    if (out.anchor.snapEdge2.IsSet() &&
+        (out.anchor.snapEdge2.featureId != onBody->createdBy ||
+         !onBody->elementMap.ResolveEdge(out.anchor.snapEdge2.name)))
+      throw std::runtime_error(
+          prefix + ": snap_edge2 '" + out.anchor.snapEdge2.name +
+          "' (feature_id " + std::to_string(out.anchor.snapEdge2.featureId) +
+          ") does not resolve on '" + o->name +
+          "'; available connectors: " + DescribeAvailableConnectors(*part));
+  }
+  return out;
 }
 
 // One side of a pair of add_mate {patterns}: {occurrence: id|name,
@@ -4663,8 +4961,9 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
     const Mate* mate =
         MateFromRequest(state, p, "path", p.at("id").get<uint64_t>(), path);
     for (const char* k :
-         {"flipped", "name", "dx", "dy", "ball_rotation", "rotation_range_deg",
-          "offset_range_mm", "dx_range_mm", "dy_range_mm", "cone_deg"})
+         {"a", "b", "flipped", "name", "dx", "dy", "ball_rotation",
+          "rotation_range_deg", "offset_range_mm", "dx_range_mm", "dy_range_mm",
+          "cone_deg", "joint"})
       if (p.contains(k))
         throw std::runtime_error(
             std::string(k) +
@@ -4770,6 +5069,20 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
     // Edited on a copy, checked, and only then written: a refused call
     // changes nothing (docs/scripting/rpc.md#a-refused-call-changes-nothing).
     Mate edited = *mate;
+    const bool hasA = p.contains("a");
+    const bool hasB = p.contains("b");
+    const bool willBeJoint = p.contains("joint") ? !p.at("joint").is_null()
+                                                 : edited.joint.has_value();
+    if (hasA)
+      edited.a = ResolveConnectorForSetMate(state, p.at("a"), "a", willBeJoint);
+    if (hasB)
+      edited.b = ResolveConnectorForSetMate(state, p.at("b"), "b", willBeJoint);
+    if (hasA || hasB) {
+      if (const std::string why =
+              ui::SamePlacementRefusal(state, edited.a, edited.b);
+          !why.empty())
+        throw std::runtime_error("set_mate: " + why);
+    }
     std::vector<RangedValue> named;
     if (p.contains("rotation_deg")) {
       edited.rotation = MateRotationRadians(true, p.value("rotation_deg", 0.0),
@@ -4811,57 +5124,102 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
     BindMate(ex, edited);
     // rpc-params: joint
     // A joint made, changed or cleared
-    // (docs/assemblies/README.md#joints-and-attachment). Made or cleared,
-    // the connector frames change (a joint's stands on its face's surface),
-    // so a fastened mate reads its pose again off where the parts stand.
+    // (docs/assemblies/README.md#joints-and-attachment). Made, cleared or
+    // re-anchored, the connector frames change (a joint's stands on its
+    // face's surface), so a fastened mate reads its pose again off where
+    // the parts stand unless this call explicitly stated a pose.
+    const bool wasJoint = edited.joint.has_value();
     if (p.contains("joint")) {
-      const bool was = edited.joint.has_value();
-      if (p.at("joint").is_null()) {
+      if (p.at("joint").is_null())
         edited.joint.reset();
-      } else {
+      else
         edited.joint = DocumentIO::MateJointFromJson(p.at("joint"));
-        DocumentIO::CheckJointMate(edited);
-        if (!was) {
-          const attach::FaceGap g =
-              attach::JointGap(edited, ui::FlattenActiveAssembly(state));
-          if (!g.mm)
-            throw std::runtime_error("set_mate {joint}: " + g.why);
-          if (*g.mm > attach::kJointTouchMm)
-            throw std::runtime_error(
-                "set_mate {joint}: the two faces are " +
-                std::format("{:.3f}", *g.mm) +
-                " mm apart; a joint joins faces that touch (within " +
-                std::format("{:.2f}", attach::kJointTouchMm) + " mm)");
-        }
-      }
-      if (was != edited.joint.has_value() &&
-          edited.type == MateType::Fastened) {
-        if (!ui::DeriveMateFromPlacement(state, edited,
-                                         assembly::MateDerive::Pose))
-          throw std::runtime_error("set_mate {joint}: a connector does not "
-                                   "resolve to a frame");
+    }
+    if (edited.a.anchor.patternId != 0 || edited.b.anchor.patternId != 0) {
+      if (edited.a.anchor.patternId == 0 || edited.b.anchor.patternId == 0)
+        throw std::runtime_error(
+            "set_mate: a pattern mate needs a hole-pattern connector on both "
+            "sides");
+      if (edited.type != MateType::Fastened || !edited.flipped ||
+          edited.joint.has_value() || edited.dx != 0.0 || edited.dx.Bound() ||
+          edited.dy != 0.0 || edited.dy.Bound() || edited.rotation != 0.0 ||
+          edited.rotation.Bound() || edited.rotationRange ||
+          edited.offsetRange || edited.dxRange || edited.dyRange ||
+          edited.coneRad)
+        throw std::runtime_error(
+            "set_mate: a pattern mate is fastened and flipped with only "
+            "`offset` (no rotation, dx/dy, limits or joint)");
+      if (hasA || hasB) {
+        std::string why;
+        const auto pa = assembly::ResolveConnectorPattern(
+            edited.a, *state.assembly, ui::PartResolverFor(state),
+            ui::AssemblyResolverFor(state), &why);
+        const auto pb = assembly::ResolveConnectorPattern(
+            edited.b, *state.assembly, ui::PartResolverFor(state),
+            ui::AssemblyResolverFor(state), &why);
+        if (!pa || !pb)
+          throw std::runtime_error("set_mate: " + why);
+        const assembly::PatternComparison cmp =
+            assembly::ComparePatterns(*pa, *pb);
+        if (!cmp.ok)
+          throw std::runtime_error(
+              "set_mate: " +
+              (cmp.behind.empty() ? cmp.text : cmp.behind + ": " + cmp.text));
       }
     }
-    CheckRelationsInRange(*state.assembly, edited, ui::PartResolverFor(state));
+    if (edited.joint.has_value()) {
+      DocumentIO::CheckJointMate(edited);
+      if (!wasJoint || hasA || hasB) {
+        const attach::FaceGap g =
+            attach::JointGap(edited, ui::FlattenActiveAssembly(state));
+        if (!g.mm)
+          throw std::runtime_error("set_mate {joint}: " + g.why);
+        if (*g.mm > attach::kJointTouchMm)
+          throw std::runtime_error(
+              "set_mate {joint}: the two faces are " +
+              std::format("{:.3f}", *g.mm) +
+              " mm apart; a joint joins faces that touch (within " +
+              std::format("{:.2f}", attach::kJointTouchMm) + " mm)");
+      }
+    }
+    if ((wasJoint != edited.joint.has_value() ||
+         (edited.joint.has_value() && (hasA || hasB))) &&
+        edited.type == MateType::Fastened && !p.contains("rotation_deg") &&
+        !p.contains("offset") && !p.contains("ball_rotation")) {
+      if (!ui::DeriveMateFromPlacement(state, edited,
+                                       assembly::MateDerive::Pose))
+        throw std::runtime_error("set_mate {joint}: a connector does not "
+                                 "resolve to a frame");
+    }
+    const bool droveDof = p.contains("rotation_deg") || p.contains("offset") ||
+                          p.contains("dx") || p.contains("dy") ||
+                          p.contains("ball_rotation");
+    CheckRelationsInRange(*state.assembly, edited, ui::PartResolverFor(state),
+                          droveDof ? edited.id : 0);
     ui::SnapshotAssembly(state);
     *mate = edited;
     // Its problems as they now stand (a text it was given, a range moved).
     (void)assembly::EvaluateExprs(*state.assembly, state.projectSymbols);
-    // The mate just edited drives whatever it is related to: turning the
-    // wheel turns the pinion as readily as the other way round.
-    (void)assembly::PropagateRelations(*state.assembly, mate->id,
+    // The mate just edited drives whatever it is related to when one of its
+    // DOFs was stated; when only a connector changed, relations propagate
+    // forward from their drivers instead.
+    (void)assembly::PropagateRelations(*state.assembly, droveDof ? mate->id : 0,
                                        ui::PartResolverFor(state));
     // Hold what was just set: in a closed loop the solver would otherwise
     // treat this DOF as one more unknown and move it.
     const assembly::SolveReport rep = ui::SolveActiveAssemblyReport(
-        state,
-        {mate->id, p.contains("offset") ? MateDof::Offset : MateDof::Rotation});
+        state, droveDof ? assembly::Driven{mate->id, p.contains("offset")
+                                                         ? MateDof::Offset
+                                                         : MateDof::Rotation}
+                        : assembly::Driven{});
     mate = state.assembly->FindMateById(edited.id);
     MateSet out = MateSetOf(*mate);
     if (!mate->error.empty())
       out.error = mate->error;
     if (mate->hold == HoldState::HeldApart)
       out.status = "held_apart";
+    if (rep.erroredMates > 0)
+      out.errored_mates = rep.erroredMates;
     // A loop held against a limit says so here, in the call that moved it:
     // which mate, which limit, and where it stands.
     if (!rep.limits.empty())

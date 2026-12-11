@@ -7,12 +7,22 @@
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include "TestIO.h"
+#include "core/Angles.h"
 #include "core/AssemblySolve.h"
+#include "core/Command.h"
+#include "core/Document.h"
+#include "core/MotionStudy.h"
 #include "core/Occurrence.h"
+#include "core/features/FrameFeature.h"
 #include "core/fem/FemSolver.h" // OldStudies
 #include "core/fem/SimMigration.h"
 #include "core/io/Serialization.h"
 #include "core/io/SerializeSimulation.h"
+#include "remote/RemoteAssembly.h"
+#include "ui/AppActionsInternal.h"
+#include "ui/AppState.h"
+#include "ui/AssemblyActions.h"
+#include "ui/DocumentSlots.h"
 
 #include <glm/gtc/quaternion.hpp>
 
@@ -881,4 +891,264 @@ TEST_CASE("Frozen v188 assembly golden carries groups and poses",
   bad["steps"][1]["occurrence"] = 1;
   CHECK_THROWS_WITH(DocumentIO::AssemblySequenceFromJson(bad),
                     Catch::Matchers::ContainsSubstring("one of"));
+}
+
+TEST_CASE("set_mate re-anchors connectors in place keeping mate id, single "
+          "undo, and honest refusal",
+          "[assembly]") {
+  using Catch::Matchers::ContainsSubstring;
+  using Catch::Matchers::WithinAbs;
+
+  ui::AppState state;
+  state.document = std::make_unique<Document>();
+  state.commands = std::make_unique<CommandStack>();
+  ui::EnsureParts(state, "Base");
+  const uint64_t partBase = state.parts.at(0).id;
+
+  state.document->AddFeature(
+      std::make_unique<BoxFeature>("Block", glm::dvec3(0.0), 20.0, 20.0, 10.0));
+  auto seatA = std::make_unique<FrameFeature>("SeatA");
+  seatA->origin[2] = 10.0;
+  state.document->AddFeature(std::move(seatA));
+  auto seatB = std::make_unique<FrameFeature>("SeatB");
+  seatB->origin[0] = 30.0;
+  seatB->origin[2] = 10.0;
+  state.document->AddFeature(std::move(seatB));
+  REQUIRE(state.document->Regenerate());
+  const uint64_t boxBaseId = state.document->GetFeature(0)->GetId();
+  const uint64_t frameAId = state.document->GetFeature(1)->GetId();
+  const uint64_t frameBId = state.document->GetFeature(2)->GetId();
+  REQUIRE(!state.document->GetBodies().empty());
+  const std::string faceBase =
+      state.document->GetBodies()[0].elementMap.names.begin()->second;
+
+  const size_t slotArm = ui::AddPart(state, "Arm");
+  const uint64_t partArm = state.parts.at(slotArm).id;
+  Document* armDoc = ui::SlotDoc(state, slotArm);
+  armDoc->AddFeature(std::make_unique<BoxFeature>("ArmBox", glm::dvec3(0.0),
+                                                  10.0, 10.0, 10.0));
+  auto armPin = std::make_unique<FrameFeature>("ArmPin");
+  armPin->origin[0] = 5.0;
+  armPin->origin[1] = 5.0;
+  armDoc->AddFeature(std::move(armPin));
+  REQUIRE(armDoc->Regenerate());
+  const uint64_t armBoxId = armDoc->GetFeature(0)->GetId();
+  const uint64_t armPinId = armDoc->GetFeature(1)->GetId();
+
+  const size_t slotFol = ui::AddPart(state, "Follower");
+  const uint64_t partFol = state.parts.at(slotFol).id;
+  Document* folDoc = ui::SlotDoc(state, slotFol);
+  folDoc->AddFeature(
+      std::make_unique<BoxFeature>("FolBox", glm::dvec3(0.0), 8.0, 8.0, 8.0));
+  REQUIRE(folDoc->Regenerate());
+
+  const size_t asmSlot = ui::AddAssembly(state, "Rig");
+  ui::SetActivePart(state, asmSlot);
+  AssemblyDocument& asmDoc = *state.assembly;
+
+  Occurrence oBase;
+  oBase.name = "Base";
+  oBase.partId = partBase;
+  oBase.fixed = true;
+  const uint64_t occBase = asmDoc.AddOccurrence(oBase);
+
+  Occurrence oArm;
+  oArm.name = "Arm";
+  oArm.partId = partArm;
+  const uint64_t occArm = asmDoc.AddOccurrence(oArm);
+
+  Occurrence oFol;
+  oFol.name = "Follower";
+  oFol.partId = partFol;
+  const uint64_t occFol = asmDoc.AddOccurrence(oFol);
+
+  Mate hinge;
+  hinge.name = "Hinge";
+  hinge.type = MateType::Revolute;
+  hinge.a.occurrenceId = occBase;
+  hinge.a.anchor.frameId = frameAId;
+  hinge.b.occurrenceId = occArm;
+  hinge.b.anchor.origin = true;
+  hinge.flipped = false;
+  const uint64_t hingeId = asmDoc.AddMate(hinge);
+
+  Mate driven;
+  driven.name = "Driven";
+  driven.type = MateType::Revolute;
+  driven.a.occurrenceId = occBase;
+  driven.a.anchor.origin = true;
+  driven.b.occurrenceId = occFol;
+  driven.b.anchor.origin = true;
+  driven.flipped = false;
+  const uint64_t drivenId = asmDoc.AddMate(driven);
+
+  Relation rel;
+  rel.name = "Gear2x";
+  rel.kind = RelationKind::Gear;
+  rel.mateA = hingeId;
+  rel.mateB = drivenId;
+  rel.ratio = ExprValue{2.0};
+  asmDoc.AddRelation(rel);
+
+  MotionStudy study;
+  study.name = "Sweep";
+  study.driverMate = hingeId;
+  study.driverDof = MateDof::Rotation;
+  study.from = ExprValue{0.0};
+  study.to = ExprValue{angles::ToRadians(60.0)};
+  study.samples = ExprInt{4};
+  study.checkClash = false;
+  asmDoc.AddMotionStudy(study);
+
+  Configuration& cfg = asmDoc.AddConfiguration("Turned");
+  cfg.mateOverrides.push_back(
+      {hingeId, ExprAngle::FromDegrees(45.0), std::nullopt});
+  const uint64_t cfgId = cfg.id;
+
+  REQUIRE(ui::SolveActiveAssembly(state) == 0);
+  CHECK_THAT(asmDoc.FindById(occArm)->position.x, WithinAbs(0.0, 1e-6));
+  CHECK_THAT(asmDoc.FindById(occArm)->position.z, WithinAbs(10.0, 1e-6));
+
+  auto callSetMate = [&](const nlohmann::json& args) {
+    const remote::RpcParams rp{args};
+    return remote::HandleAssemblyRpc(state, "set_mate", rp);
+  };
+
+  const size_t undoBefore = state.assemblyHistory.undo.size();
+
+  // Bad frame name: refused before mutating, naming what Base actually has.
+  try {
+    (void)callSetMate(
+        {{"id", hingeId},
+         {"a", {{"occurrence", "Base"}, {"frame", "NoSuchFrame"}}},
+         {"name", "ShouldNotStick"}});
+    FAIL("expected missing frame refusal");
+  } catch (const std::runtime_error& e) {
+    const std::string msg = e.what();
+    CHECK_THAT(msg, ContainsSubstring("SeatA"));
+    CHECK_THAT(msg, ContainsSubstring("SeatB"));
+    CHECK_THAT(msg, ContainsSubstring("origin: true"));
+    CHECK_THAT(msg,
+               ContainsSubstring("feature_id " + std::to_string(boxBaseId)));
+  }
+  CHECK(state.assemblyHistory.undo.size() == undoBefore);
+  CHECK(asmDoc.FindMateById(hingeId)->name == "Hinge");
+  CHECK(asmDoc.FindMateById(hingeId)->a.anchor.frameId == frameAId);
+
+  // Bad face element: refused before mutating, naming Arm's connectors/bodies.
+  try {
+    (void)callSetMate(
+        {{"id", hingeId},
+         {"b",
+          {{"occurrence", "Arm"},
+           {"face",
+            {{"feature_id", armBoxId}, {"element", "999/no_such_face"}}}}}});
+    FAIL("expected missing face refusal");
+  } catch (const std::runtime_error& e) {
+    const std::string msg = e.what();
+    CHECK_THAT(msg, ContainsSubstring("ArmPin"));
+    CHECK_THAT(msg,
+               ContainsSubstring("feature_id " + std::to_string(armBoxId)));
+  }
+  CHECK(state.assemblyHistory.undo.size() == undoBefore);
+  CHECK(asmDoc.FindMateById(hingeId)->b.anchor.origin);
+
+  // Same-placement pair refused before mutating.
+  try {
+    (void)callSetMate(
+        {{"id", hingeId}, {"b", {{"occurrence", "Base"}, {"origin", true}}}});
+    FAIL("expected same-placement refusal");
+  } catch (const std::runtime_error& e) {
+    CHECK_THAT(std::string(e.what()),
+               ContainsSubstring("both sides lie in one placement"));
+  }
+  CHECK(state.assemblyHistory.undo.size() == undoBefore);
+
+  // Bad snap_edge refused before mutating, naming available bodies/edges.
+  try {
+    (void)callSetMate(
+        {{"id", hingeId},
+         {"a",
+          {{"occurrence", "Base"},
+           {"face", {{"feature_id", boxBaseId}, {"element", faceBase}}},
+           {"snap_edge",
+            {{"feature_id", boxBaseId}, {"element", "999/no_such_edge"}}}}}});
+    FAIL("expected bad snap_edge refusal");
+  } catch (const std::runtime_error& e) {
+    const std::string msg = e.what();
+    CHECK_THAT(msg, ContainsSubstring("snap edge"));
+    CHECK_THAT(msg, ContainsSubstring("SeatA"));
+    CHECK_THAT(msg, ContainsSubstring("edges:"));
+  }
+  CHECK(state.assemblyHistory.undo.size() == undoBefore);
+
+  // Single-side re-anchor to a face works too, keeping the mate id.
+  {
+    const auto ans = callSetMate(
+        {{"id", hingeId},
+         {"a",
+          {{"occurrence", "Base"},
+           {"face", {{"feature_id", boxBaseId}, {"element", faceBase}}}}}});
+    REQUIRE(ans.has_value());
+    CHECK(ans->at("id").get<uint64_t>() == hingeId);
+    CHECK(asmDoc.FindMateById(hingeId)->a.anchor.face.name == faceBase);
+  }
+
+  // Re-anchor both connectors + edit name and rotation in one undo step,
+  // keeping hingeId across the relation, motion study, and configuration.
+  const size_t undoBeforeBoth = state.assemblyHistory.undo.size();
+  const auto res =
+      callSetMate({{"id", hingeId},
+                   {"a", {{"occurrence", "Base"}, {"frame", "SeatB"}}},
+                   {"b", {{"occurrence", "Arm"}, {"frame", "ArmPin"}}},
+                   {"name", "Reanchored"},
+                   {"rotation_deg", 30.0}});
+  REQUIRE(res.has_value());
+  CHECK(state.assemblyHistory.undo.size() == undoBeforeBoth + 1);
+  CHECK(res->at("id").get<uint64_t>() == hingeId);
+  CHECK(res->at("name").get<std::string>() == "Reanchored");
+  CHECK(res->at("a").at("anchor").at("frame").get<uint64_t>() == frameBId);
+  CHECK(res->at("b").at("anchor").at("frame").get<uint64_t>() == armPinId);
+  CHECK_THAT(res->at("rotation_deg").get<double>(), WithinAbs(30.0, 1e-6));
+
+  // Relation kept driving Follower from Hinge (30 deg * 2 = 60 deg).
+  CHECK_THAT(asmDoc.FindMateById(drivenId)->rotation.Degrees(),
+             WithinAbs(60.0, 1e-6));
+  // Arm moved onto SeatB (30,0,10) with ArmPin (5,5,0) turned 30 deg about Z.
+  const double c30 = std::cos(angles::ToRadians(30.0));
+  const double s30 = std::sin(angles::ToRadians(30.0));
+  CHECK_THAT(asmDoc.FindById(occArm)->position.x,
+             WithinAbs(30.0 - (5.0 * c30 - 5.0 * s30), 1e-6));
+  CHECK_THAT(asmDoc.FindById(occArm)->position.y,
+             WithinAbs(-(5.0 * s30 + 5.0 * c30), 1e-6));
+  CHECK_THAT(asmDoc.FindById(occArm)->position.z, WithinAbs(10.0, 1e-6));
+
+  // Configuration holding hingeId still drives it.
+  REQUIRE(asmDoc.SetActiveConfiguration(cfgId));
+  REQUIRE(ui::SolveActiveAssembly(state) == 0);
+  const double c45 = std::cos(angles::ToRadians(45.0));
+  const double s45 = std::sin(angles::ToRadians(45.0));
+  CHECK_THAT(asmDoc.FindById(occArm)->position.x,
+             WithinAbs(30.0 - (5.0 * c45 - 5.0 * s45), 1e-6));
+  REQUIRE(asmDoc.SetActiveConfiguration(0));
+  REQUIRE(ui::SolveActiveAssembly(state) == 0);
+
+  // Motion study naming hingeId sweeps around SeatB cleanly.
+  const motion::Result mres =
+      motion::Run(asmDoc, ui::PartResolverFor(state), nullptr,
+                  asmDoc.GetMotionStudies()[0]);
+  INFO(mres.error);
+  REQUIRE(mres.error.empty());
+  REQUIRE(mres.samples.size() == 4);
+  for (const motion::Sample& s : mres.samples)
+    CHECK(s.solved);
+
+  // Single undo reverts both connectors and parameter edits together.
+  REQUIRE(ui::UndoAssembly(state));
+  const Mate* reverted = asmDoc.FindMateById(hingeId);
+  REQUIRE(reverted != nullptr);
+  CHECK(reverted->name == "Hinge");
+  CHECK(reverted->a.anchor.face.name == faceBase);
+  CHECK(reverted->b.anchor.origin);
+  CHECK_THAT(reverted->rotation.Degrees(), WithinAbs(0.0, 1e-6));
 }

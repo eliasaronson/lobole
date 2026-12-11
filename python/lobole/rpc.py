@@ -141,7 +141,7 @@ COLUMNS: dict[str, str] = {
     'set_assembly_sequence': 'steps:object[], allowance_mm?:number, allowance_mm_expr?:string',
     'set_hand_names': 'part:string|int, as_modelled?:string, mirrored?:string',
     'set_mass_override': 'density_kg_m3?:number, mass_g?:number, feature_id?:int>=0, body?:int>=0, body_name?:string, expect_revision?:revision',
-    'set_mate': 'id:int>=0, path?:int[]|null, name?:string, flipped?:bool, rotation_deg?:number, offset?:number, dx?:number, dy?:number, ball_rotation?:number[4], rotation_range_deg?:number[2]|null, offset_range_mm?:number[2]|null, dx_range_mm?:number[2]|null, dy_range_mm?:number[2]|null, cone_deg?:number|null, rotation_deg_expr?:string, offset_expr?:string, dx_expr?:string, dy_expr?:string, rotation_range_deg_expr?:string[2], offset_range_mm_expr?:string[2], dx_range_mm_expr?:string[2], dy_range_mm_expr?:string[2], cone_deg_expr?:string, joint?:object|null',
+    'set_mate': 'id:int>=0, path?:int[]|null, a?:object, b?:object, name?:string, flipped?:bool, rotation_deg?:number, offset?:number, dx?:number, dy?:number, ball_rotation?:number[4], rotation_range_deg?:number[2]|null, offset_range_mm?:number[2]|null, dx_range_mm?:number[2]|null, dy_range_mm?:number[2]|null, cone_deg?:number|null, rotation_deg_expr?:string, offset_expr?:string, dx_expr?:string, dy_expr?:string, rotation_range_deg_expr?:string[2], offset_range_mm_expr?:string[2], dx_range_mm_expr?:string[2], dy_range_mm_expr?:string[2], cone_deg_expr?:string, joint?:object|null',
     'set_material': 'material?:string, feature_id?:int>=0, body?:int>=0, body_name?:string, expect_revision?:revision',
     'set_occurrence_transform': 'id?:int>=0, occurrence?:int>=0, transform:object',
     'set_print_settings': 'part?:string|int, body?:string|int, clear?:bool, walls?:int|null, top_layers?:int|null, bottom_layers?:int|null, infill_pct?:number|null, infill_pattern?:string|null, supports?:bool|null, brim?:string|null, direction?:number[3]|null',
@@ -594,6 +594,8 @@ class SetMassOverrideParams(TypedDict):
 class SetMateParams(TypedDict):
     id: int
     path: NotRequired[Sequence[int] | None]
+    a: NotRequired[Mapping[str, Any]]
+    b: NotRequired[Mapping[str, Any]]
     name: NotRequired[str]
     flipped: NotRequired[bool]
     rotation_deg: NotRequired[float]
