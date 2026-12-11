@@ -391,6 +391,7 @@ const std::vector<Command>& Table() {
       ReplaceDocument(s, std::make_unique<Document>());
       s.parts.clear();
       s.tabFolders.clear();
+      s.nextPartId = 1;
       ClearSections(s); // a new project starts uncut
       EnsureParts(s, "Part 1");
       MarkProjectOpened(s, ""); // a fresh document has no home yet

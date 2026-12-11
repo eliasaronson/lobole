@@ -77,6 +77,11 @@ void DropMotionResult(AppState& state, uint64_t studyId);
 // MotionResultFor answers: current when their inputs hash as they did when
 // they ran, stale otherwise, and kept by their hash for a later run.
 void AdoptSavedMotionResults(AppState& state);
+// Install an adopted motion result into assembly slot `slotIndex` (active or
+// inactive), keeping the assembly's saved copy, tab state, revision and the
+// session input-hash store in sync.
+void InstallMotionResult(AppState& state, size_t slotIndex, uint64_t studyId,
+                         const motion::Result& result);
 // Conservative revision check; retained results remain available as evidence.
 bool MotionResultStale(AppState& state, uint64_t studyId);
 // Which input moved since the study ran, in words (empty when it is

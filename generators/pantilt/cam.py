@@ -170,12 +170,7 @@ class Job:
         return sid
 
     def op(self, sid, label, **kw):
-        try:
-            r = self.app.add_cam_op(job=self.job, setup=sid, name=label, **kw)
-        except Exception as e:  # the refusal IS the finding
-            self.said[label] = f"REFUSED: {e}"
-            print(f"  !! {label}: refused: {e}")
-            return None
+        r = self.app.add_cam_op(job=self.job, setup=sid, name=label, **kw)
         keys = ("type", "tool", "top_z", "bottom_z", "stepdown", "stepover",
                 "peck", "finish_tool", "finish_stock", "edge_size", "passes")
         print(f"  {label}: { {k: r.get(k) for k in keys if k in r} }")
@@ -185,7 +180,9 @@ class Job:
         return r
 
     def run(self, out_stem):
+        from lobole import stages
         app, report = self.app, {"ops": self.said, "setups": {}}
+        cur = stages.current()
         for name, sid in self.setups:
             print(f"== {self.label} / {name}")
             t0 = time.monotonic()
@@ -200,8 +197,12 @@ class Job:
                 print(f"  skipped: {s}")
             for w in tp.get("warnings", []):
                 print(f"  warning: {w}")
-            v = app.cam_verify(job=self.job, setup=sid, resolution=VERIFY_RES,
-                               _timeout=1800)
+            v = (cur.check(app.cam_verify, job=self.job, setup=sid,
+                           resolution=VERIFY_RES, _timeout=1800,
+                           name=f"cam verify {name}")
+                 if cur is not None else
+                 app.cam_verify(job=self.job, setup=sid, resolution=VERIFY_RES,
+                                _timeout=1800))
             print("  verify:", {k: v.get(k) for k in VERIFY_KEYS if k in v})
             for th in v.get("threads", []):
                 print("  thread:", {k: th.get(k) for k in (
@@ -222,30 +223,22 @@ class Job:
             for s in v.get("says", []):
                 print(f"  says: {s}")
             nc = f"{out_stem} - {name}.nc"
-            try:
-                post = app.cam_post(job=self.job, setup=sid, path=nc,
-                                    _timeout=1800)
-                print(f"  posted {nc.rsplit('/', 1)[-1]}: {post.get('lines')}"
-                      f" lines, {post.get('cutting_minutes', 0):.1f} min")
-                for w in post.get("warnings", []):
-                    print(f"  post warning: {w}")
-            except Exception as e:
-                post = {"refused": str(e)}
-                print(f"  !! post refused: {e}")
+            post = app.cam_post(job=self.job, setup=sid, path=nc,
+                                _timeout=1800)
+            print(f"  posted {nc.rsplit('/', 1)[-1]}: {post.get('lines')}"
+                  f" lines, {post.get('cutting_minutes', 0):.1f} min")
+            for w in post.get("warnings", []):
+                print(f"  post warning: {w}")
             # The page that goes to the machine with the program
             # (docs/cam/setup.md#the-setup-sheet); without a renderer it
             # says it has no picture.
             sheet_path = f"{out_stem} - {name} setup sheet.pdf"
-            try:
-                sheet = app.call("export_setup_sheet", job=self.job,
-                                 setup=sid, path=sheet_path,
-                                 program=nc.rsplit("/", 1)[-1],
-                                 _timeout=1800)
-                print(f"  setup sheet {sheet_path.rsplit('/', 1)[-1]}"
-                      f"{'' if sheet.get('picture') else ' (no picture)'}")
-            except Exception as e:
-                sheet = {"refused": str(e)}
-                print(f"  !! setup sheet refused: {e}")
+            sheet = app.call("export_setup_sheet", job=self.job,
+                             setup=sid, path=sheet_path,
+                             program=nc.rsplit("/", 1)[-1],
+                             _timeout=1800)
+            print(f"  setup sheet {sheet_path.rsplit('/', 1)[-1]}"
+                  f"{'' if sheet.get('picture') else ' (no picture)'}")
             print(f"  ({time.monotonic() - t0:.1f} s)")
             report["setups"][name] = {"id": sid, "toolpath": tp, "verify": v,
                                       "post": post, "nc": nc,
@@ -460,6 +453,11 @@ def main():
         total += s.get("post", {}).get("cutting_minutes", 0.0)
     print(f"total cycle time {total:.1f} min")
     if problems:
+        from lobole import stages
+        st = stages.current()
+        if st is not None:
+            for p in problems:
+                st.fail("cam", p)
         print("\nNOT DONE:")
         for p in problems:
             print("  " + p)

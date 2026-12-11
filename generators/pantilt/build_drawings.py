@@ -92,9 +92,12 @@ def one(found, what):
 
 
 def export(app, name):
+    from lobole import stages
     for ext in ("pdf", "svg"):
         app.call("export_drawing", path=str(DRAW / f"{name}.{ext}"))
-    chk = app.call("check_drawing")
+    st = stages.current()
+    chk = (st.check(app.check_drawing, name=f"drawing {name}")
+           if st is not None else app.call("check_drawing"))
     print(f"{name}: check ok={chk['ok']}",
           json.dumps(chk["issues"])[:2000])
     return chk

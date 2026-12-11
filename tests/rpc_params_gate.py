@@ -56,7 +56,8 @@ DISPATCHER_KEYS = {"expect_revision": "revision"}
 MODULE_DISPATCHER_KEYS = {
     "RemoteSimulation.cpp": ({"simulation"}, {"exit_simulation",
                                               "list_simulations",
-                                              "add_simulation"}),
+                                              "add_simulation",
+                                              "adopt_results"}),
 }
 
 

@@ -180,6 +180,13 @@ void ForgetProjectSessions(AppState& state) {
   state.gizmoDrag = AppState::GizmoDrag{};
   state.handleDrag = {};
   state.hoveredHandle = 0;
+  // Mesh reports and per-slot/per-id trackers are keyed on ids that a fresh
+  // project reuses once nextPartId resets to 1.
+  state.meshReports.clear();
+  state.meshReportEpoch++;
+  state.camSeatRefusals.clear();
+  state.floatingOccurrences.clear();
+  state.featureBuilds.clear();
 }
 
 void ReplaceDocument(AppState& state, std::unique_ptr<Document> doc) {

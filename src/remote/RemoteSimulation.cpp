@@ -33,6 +33,7 @@
 #include "ui/DocumentSlots.h" // AddPart, SetActivePart
 #include "ui/DrawingActions.h" // ConfiguredPartDocument
 #include "ui/ImportActions.h"
+#include "ui/ProjectActions.h"
 #include "ui/SimRunActions.h"
 #include "ui/SimulationActions.h"
 #include "ui/SimulationView.h"
@@ -2569,6 +2570,17 @@ static constexpr MethodDoc SimulationMethods[] = {
      "surface was watertight (docs/topopt/README.md#a-body-from-the-result).",
      "name, path, smooth, study, threshold, simulation", remote::NotInBatch,
      remote::Returns<TopoBodyAnswer>()},
+    {"adopt_results",
+     "Read the FEM and motion study results saved in the project at `path` "
+     "and install each one whose stored input hash equals the current input "
+     "hash of a study in the open project, matched by input hash rather "
+     "than by id or name. Answers a row per study of the open project "
+     "(`studies`: [{document, simulation?, study, name, input_hash, "
+     "adopted, from?}]); a saved result with no match is ignored, a study "
+     "with no match keeps what it has, and nothing is solved. Missing "
+     "`path` or one that is not a project is refused before anything is "
+     "installed.",
+     "path:string", remote::NotInBatch, remote::Returns<AdoptResultsAnswer>()},
 };
 std::span<const MethodDoc> SimulationMethodDocs() { return SimulationMethods; }
 
@@ -4750,6 +4762,26 @@ std::optional<json> HandleSimulationRpc(ui::AppState& state, Document* doc,
   if (m == "exit_simulation") {
     ui::ExitSimulation(state);
     return remote::Answer(Done{});
+  }
+  if (m == "adopt_results") {
+    const std::string path = p.at("path").get<std::string>();
+    const auto adopted = ui::AdoptProjectResults(state, path);
+    if (!adopted)
+      throw std::runtime_error(adopted.error());
+    AdoptResultsAnswer out;
+    for (const ui::AdoptedStudyRow& r : *adopted) {
+      AdoptResultRow& row = out.studies.emplace_back();
+      row.document = r.document;
+      row.simulation = r.simulation;
+      row.study = r.study;
+      row.name = r.name;
+      if (r.inputHash != 0)
+        row.input_hash = inputhash::Hex(r.inputHash);
+      row.adopted = r.adopted;
+      if (r.adopted && !r.from.empty())
+        row.from = r.from;
+    }
+    return remote::Answer(out);
   }
   // The simulations themselves.
   if (m == "list_simulations") {

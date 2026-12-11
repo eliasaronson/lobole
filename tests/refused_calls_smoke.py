@@ -271,6 +271,22 @@ def main():
             check("save_project message", "save_project",
                   {"path": path("late"), "message": 5},
                   tab=part["name"])
+            notproj_txt = path("not_a_project.txt")
+            with open(notproj_txt, "w") as fh:
+                fh.write("hello\n")
+            notproj_json = path("not_a_project.json")
+            with open(notproj_json, "w") as fh:
+                fh.write('{"not": "a project"}\n')
+            check("adopt_results missing path", "adopt_results",
+                  {"path": path("missing.lob")}, needle="does not exist",
+                  tab=part["name"])
+            check("adopt_results non-project txt", "adopt_results",
+                  {"path": notproj_txt}, needle="not a Lobole project",
+                  tab=part["name"])
+            check("adopt_results non-project json", "adopt_results",
+                  {"path": notproj_json}, tab=part["name"])
+            for p_rm in (notproj_txt, notproj_json):
+                os.remove(p_rm)
             check("compare_geometry second path", "compare_geometry",
                   {"a": 0, "b": 1, "missing_path": path("late-m.brep"),
                    "extra_path": 5}, tab=part["name"])

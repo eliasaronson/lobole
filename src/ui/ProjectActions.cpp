@@ -79,6 +79,8 @@
 #include "render/RayTracingRenderer.h"
 #include "render/SketchRenderer.h"
 
+#include "core/InputHash.h"
+#include "core/MotionStudy.h"
 #include "core/features/DraftFeature.h"
 #include "core/features/LoftFeature.h"
 #include "core/features/PatternFeature.h"
@@ -91,6 +93,10 @@
 #include "core/features/SplitFeature.h"
 #include "core/features/SweepFeature.h"
 #include "core/features/ThreadFeature.h"
+#include "core/fem/FemSolver.h"
+#include "core/fem/SimDocument.h"
+#include "core/fem/SimMigration.h"
+#include "core/fem/SimStudy.h"
 #include "core/sketch/SketchProfile.h"
 #include "ui/AssemblyActions.h"
 #include "ui/CamPlayback.h"   // SyncCamPlayback (SyncRenderersToDocument)
@@ -1400,6 +1406,255 @@ bool OpenProject(AppState& state, const std::string& path, std::string* error) {
     return false;
   }
   return AdoptProject(state, std::move(*loaded), error);
+}
+
+std::expected<std::vector<AdoptedStudyRow>, std::string>
+AdoptProjectResults(AppState& state, const std::string& path) {
+  namespace fs = std::filesystem;
+  if (path.empty())
+    return std::unexpected("adopt_results: `path` is required");
+  std::error_code ec;
+  if (!fs::exists(path, ec))
+    return std::unexpected("'" + path + "' does not exist");
+  if (!IsProjectPath(path))
+    return std::unexpected("'" + path +
+                           "' is not a Lobole project (.lob folder or .json "
+                           "file)");
+  const std::string root = NormalizeProjectPick(path);
+  if (!fs::exists(root, ec))
+    return std::unexpected("'" + path + "' does not exist");
+  if (Autosaver::IsUnsavedSlotPath(root) && fs::is_directory(root, ec))
+    return std::unexpected(
+        "unsaved work of several documents is not a project");
+
+  struct SavedFem {
+    fem::StudyRuntime rt;
+    std::map<uint64_t, fem::StoredMesh> meshes;
+  };
+  std::map<uint64_t, SavedFem> femByHash;
+  std::map<uint64_t, std::shared_ptr<const motion::Result>> motionByHash;
+
+  const auto collectSim = [&](const fem::SimDocument& sim) {
+    for (const uint64_t sid : sim.ResultIds()) {
+      const fem::StudyRuntime* rt = sim.StudyResults(sid);
+      if (rt == nullptr || rt->inputHash == 0 || rt->cancelled ||
+          rt->bodies.empty())
+        continue;
+      if (femByHash.contains(rt->inputHash))
+        continue;
+      SavedFem entry;
+      entry.rt = *rt;
+      for (const uint64_t key : rt->meshKeys)
+        if (const fem::StoredMesh* m = sim.FindMesh(key); m && m->mesh)
+          entry.meshes[key] = *m;
+      femByHash.emplace(rt->inputHash, std::move(entry));
+    }
+  };
+  const auto collectAsm = [&](AssemblyDocument& asmDoc, uint64_t docId,
+                              const std::string& name) {
+    for (const uint64_t mid : asmDoc.MotionResultIds()) {
+      const std::shared_ptr<const motion::Result> mr = asmDoc.MotionResult(mid);
+      if (!mr || mr->inputHash == 0 || mr->cancelled || !mr->error.empty())
+        continue;
+      motionByHash.try_emplace(mr->inputHash, mr);
+    }
+    if (std::shared_ptr<fem::OldStudies> old = asmDoc.TakeOldStudies()) {
+      for (const fem::MigratedSimulation& m :
+           fem::SimulationsFromAssembly(*old, docId, name))
+        collectSim(m.sim);
+    }
+  };
+
+  try {
+    readctx::CollectDrops drops;
+    const fs::path rootPath(root);
+    const fs::path projFile = rootPath / "project.json";
+    if (fs::is_directory(rootPath, ec)) {
+      if (fs::exists(projFile, ec)) {
+        nlohmann::json index;
+        readctx::InFile("project.json", [&] {
+          std::ifstream in(projFile, std::ios::binary);
+          if (!in)
+            throw std::runtime_error("cannot be read");
+          index = readctx::ParseStrict(
+              std::string((std::istreambuf_iterator<char>(in)),
+                          std::istreambuf_iterator<char>()));
+          CheckProjectIndex(index);
+        });
+        nlohmann::json docs;
+        if (index.contains("documents")) {
+          docs = index.at("documents");
+        } else {
+          docs = nlohmann::json::array();
+          for (const auto& pj : index.value("parts", nlohmann::json::array()))
+            docs.push_back({{"name", pj.at("name")},
+                            {"dir", pj.at("dir")},
+                            {"type", "part"}});
+        }
+        for (size_t i = 0; i < docs.size(); i++) {
+          const nlohmann::json& entry = docs[i];
+          const std::string name = entry.at("name").get<std::string>();
+          const std::string rel = entry.at("dir").get<std::string>();
+          const std::string type = entry.value("type", std::string("part"));
+          const uint64_t docId =
+              entry.value("id", static_cast<uint64_t>(i + 1));
+          auto inside = projectpaths::InsideProject(rootPath, rel);
+          if (!inside)
+            return std::unexpected("document '" + name +
+                                   "': " + inside.error());
+          const std::string dir = inside->string();
+          const bool isDir = fs::is_directory(*inside, ec);
+          const bool isFile = fs::is_regular_file(*inside, ec);
+          if (!isDir && !isFile)
+            return std::unexpected("document '" + name + "': its dir '" + rel +
+                                   "' is not there");
+          const std::string parent =
+              fs::path(rel).parent_path().generic_string();
+          readctx::FileContext context(
+              isFile ? (parent.empty() ? "" : parent + "/")
+                     : (rel.ends_with("/") ? rel : rel + "/"));
+          if (type == "simulation") {
+            auto r = DocumentIO::LoadSimulation(dir);
+            if (!r)
+              return std::unexpected(r.error());
+            collectSim(**r);
+          } else if (type == "assembly") {
+            auto r = DocumentIO::LoadAssembly(dir);
+            if (!r)
+              return std::unexpected(r.error());
+            collectAsm(**r, docId, name);
+          } else if (type == "part") {
+            if (isDir && !fs::is_regular_file(*inside / "index.json", ec))
+              return std::unexpected("document '" + name +
+                                     "': missing index.json");
+            if (isDir && fs::is_directory(*inside / "studies", ec)) {
+              auto r = DocumentIO::Load(dir);
+              if (!r)
+                return std::unexpected(r.error());
+              if (std::shared_ptr<fem::OldStudies> old =
+                      (*r)->TakeOldStudies()) {
+                for (const fem::MigratedSimulation& m :
+                     fem::SimulationsFromPart(*old, docId, name))
+                  collectSim(m.sim);
+              }
+            }
+          } else if (isDir &&
+                     !fs::is_regular_file(*inside / "index.json", ec)) {
+            return std::unexpected("document '" + name +
+                                   "': missing index.json");
+          }
+        }
+      } else if (fs::exists(rootPath / "index.json", ec)) {
+        auto r = DocumentIO::Load(root);
+        if (!r)
+          return std::unexpected(r.error());
+        if (std::shared_ptr<fem::OldStudies> old = (*r)->TakeOldStudies()) {
+          for (const fem::MigratedSimulation& m :
+               fem::SimulationsFromPart(*old, 1, "Part"))
+            collectSim(m.sim);
+        }
+      } else {
+        return std::unexpected(
+            "missing, and so is index.json: not a Lobole project");
+      }
+    } else {
+      auto r = DocumentIO::Load(root);
+      if (!r)
+        return std::unexpected(r.error());
+      if (std::shared_ptr<fem::OldStudies> old = (*r)->TakeOldStudies()) {
+        for (const fem::MigratedSimulation& m :
+             fem::SimulationsFromPart(*old, 1, "Part"))
+          collectSim(m.sim);
+      }
+    }
+  } catch (const std::exception& e) {
+    return std::unexpected(std::string(e.what()));
+  }
+
+  EnsureParts(state);
+  std::vector<AdoptedStudyRow> rows;
+  struct FemRowTarget {
+    size_t rowIdx = 0;
+    size_t slotIdx = 0;
+    uint64_t studyId = 0;
+    bool isShape = false;
+  };
+  std::vector<FemRowTarget> femTargets;
+
+  for (size_t i = 0; i < state.parts.size(); i++) {
+    if (state.parts[i].kind != DocKind::Simulation)
+      continue;
+    fem::SimDocument* sim = SlotSim(state, i);
+    if (sim == nullptr)
+      continue;
+    const uint64_t docId =
+        sim->Subject().docId != 0 ? sim->Subject().docId : state.parts[i].id;
+    for (const fem::Study& s : sim->GetStudies()) {
+      AdoptedStudyRow row;
+      row.document = docId;
+      row.simulation = state.parts[i].id;
+      row.study = s.id;
+      row.name = s.name;
+      femTargets.push_back({rows.size(), i, s.id, s.shapeFrom.study != 0});
+      rows.push_back(std::move(row));
+    }
+  }
+
+  for (const bool shapes : {false, true}) {
+    for (const FemRowTarget& t : femTargets) {
+      if (t.isShape != shapes)
+        continue;
+      fem::SimDocument* sim = SlotSim(state, t.slotIdx);
+      if (sim == nullptr)
+        continue;
+      const uint64_t key = SimStudyInputHash(state, *sim, t.studyId);
+      AdoptedStudyRow& row = rows[t.rowIdx];
+      row.inputHash = key;
+      if (key == 0)
+        continue;
+      const auto it = femByHash.find(key);
+      if (it == femByHash.end())
+        continue;
+      for (const auto& [meshKey, mesh] : it->second.meshes)
+        if (sim->FindMesh(meshKey) == nullptr)
+          sim->StoreMesh(meshKey, mesh);
+      const fem::SimContext ctx = SimContextFor(state, *sim);
+      fem::StoreSimStudyResult(*sim, t.studyId, it->second.rt, key,
+                               ctx.subjectStamps);
+      if (const fem::StudyRuntime* stored = sim->StudyResults(t.studyId))
+        RememberStudyResult(state, *stored);
+      row.adopted = true;
+      row.from = root;
+    }
+  }
+
+  const assembly::PartResolver parts = PartResolverFor(state);
+  const assembly::AssemblyResolver assemblies = AssemblyResolverFor(state);
+  for (size_t i = 0; i < state.parts.size(); i++) {
+    if (state.parts[i].kind != DocKind::Assembly)
+      continue;
+    const AssemblyDocument* asmDoc = SlotAssembly(state, i);
+    if (asmDoc == nullptr)
+      continue;
+    for (const MotionStudy& ms : asmDoc->GetMotionStudies()) {
+      const uint64_t key = motion::InputKey(*asmDoc, parts, assemblies, ms);
+      AdoptedStudyRow row;
+      row.document = state.parts[i].id;
+      row.study = ms.id;
+      row.name = ms.name;
+      row.inputHash = key;
+      if (key != 0) {
+        if (const auto it = motionByHash.find(key); it != motionByHash.end()) {
+          InstallMotionResult(state, i, ms.id, *it->second);
+          row.adopted = true;
+          row.from = root;
+        }
+      }
+      rows.push_back(std::move(row));
+    }
+  }
+
+  return rows;
 }
 
 std::string NormalizeProjectPick(const std::string& path) {

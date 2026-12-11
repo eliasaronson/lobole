@@ -502,3 +502,65 @@ with plan(app, namespace="my-generator", key="housing",
 - The builder proxy is an adapter for trusted generator code, not a sandbox.
 
 `component_update_smoke` gates it.
+
+## Staged pipelines
+
+`python/lobole/stages.py` turns a multi-stage generator (or a single-script
+generator as a one-stage pipeline) into a deterministic build graph that caches
+per stage, tracks watched Python modules, adopts saved study results by input
+hash, and records structured receipts:
+
+```python
+from lobole.stages import Pipeline
+
+p = Pipeline("my_part", out="scratch/my_part")
+
+@p.stage("body", saves="stages/body.lob", params=lambda: {"w": 80})
+def build_body(st):
+    part = st.app.part("Bar")
+    part.activate()
+    ...
+    st.check(st.app.check_geometry, name="body geometry")
+
+@p.stage("study", after=("body",), saves="my_part.lob")
+def run(st):
+    st.app.open_project(path=str(st.saved("body")))
+    row = st.study("Bend")
+    st.data["max_disp"] = st.reading(row, "max_displacement_mm.value")
+
+if __name__ == "__main__":
+    p.main()
+```
+
+Stages can be Python functions (`@p.stage(...)`) or standalone scripts
+(`p.stage("name", script="build_x.py", ...)` running in a child process and
+reading `stages.current()`), both bounded optionally by `cap_s` seconds.
+
+- **Freshness and skipping.** Each stage hashes its `after` dependencies, its
+  canonical JSON `params`, the SHA-256 of every Python module imported under the
+  pipeline directory or `roots=` (excluding `out`), and a disk stamp of its
+  saved project. Unchanged stages are skipped (`ran: "reused"`); if a stage
+  rebuilds because a module changed and yields the exact same
+  `input_hashes()["project"]`, it records `ran: "rebuilt, unchanged"` and
+  unchanged downstream stages stay skipped.
+- **Modes.** By default, studies do not solve (`st.study()` / `st.motion()`
+  return `how: "reused"` if an input-hash match exists, else `"unchecked"`, and
+  `st.reading()` returns `"unchecked"`). `--studies` solves missing or moved
+  studies (after calling `adopt_results` on the previous saved project once the
+  geometry is built); `--recompute` forces every study and `st.memo()` to run
+  again; `--check` opens each saved project and recomputes every study in place,
+  failing if any study is reused.
+- **Receipts and failures.** Every stage writes `<out>/<stage>.json`
+  (`lobole.stage-receipt/1`) and rolls its `standing` in `core/Receipt.h` words
+  (`failed`, `unverified`, `provisional`, `verified`) across `claims`,
+  `requirements`, `studies`, `steps`, and `failures`. An RPC `ResponseObserver`
+  in `lobole.client` records any broken `regen` or caught `Refused` directly
+  into the active stage's `failures`, failing its receipt, exit code, and next
+  run's freshness. The pipeline writes `<out>/<name>.json` and ends
+  `<out>/<name>.log` with `done` or `failed`.
+- **CLI.** `--port`, `--only`, `--from`, `--skip`, `--force`, `--studies`,
+  `--recompute`, `--check`, `--dry-run`, `--keep-going`; `LOBOLE_SCRATCH` moves
+  relative `scratch/` outputs. Unknown stage names are refused naming what
+  exists.
+
+`stages_smoke` gates it.

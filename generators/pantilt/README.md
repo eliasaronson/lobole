@@ -15,43 +15,44 @@ section views, parts lists and balloons
 a friction round of its own; what both taught is
 [the last section](#what-the-rounds-taught).
 
-    tools/headless-preview.sh --start PORT        # a scratch instance
-    generators/pantilt/run_all.sh PORT            # everything, ~13 min
-                                                  # (the yoke's studies, 9;
-                                                  # the motion studies, 2;
-                                                  # the CAM job, 1; the
-                                                  # drawings and renders, 1)
-    generators/pantilt/run_all.sh PORT --from yoke_topo  # its studies only
+    tools/headless-preview.sh --start PORT                  # a scratch instance
+    python3 generators/pantilt/build.py --port PORT         # build, studies off
+    python3 generators/pantilt/build.py --port PORT --studies  # everything, ~13 min
+                                                            # (the yoke's studies, 9;
+                                                            # the motion studies, 2;
+                                                            # the CAM job, 1; the
+                                                            # drawings and renders, 1)
+    python3 generators/pantilt/build.py --port PORT --studies --from yoke_topo
     python3 generators/pantilt/build_yoke_topo.py --port PORT --fresh-topology
-                                                  # the topology study run
-                                                  # again: ~80 s on the GPU
-    generators/pantilt/run_all.sh PORT --from cam # the CAM job onward
-    generators/pantilt/run_all.sh PORT --from drawings  # the sheets, renders
-    generators/pantilt/run_all.sh PORT --from assembly
-    generators/pantilt/run_all.sh PORT --skip yoke_topo renders  # no later
-                                                  # stage reads either; what
-                                                  # the generator_pantilt
-                                                  # test runs
-    PANTILT_SAMPLES=6 generators/pantilt/run_all.sh PORT --from assembly
-    PANTILT_PAN_BEARING=tilt generators/pantilt/run_all.sh PORT
-                                                  # the pan journal sized as
-                                                  # the head was first built
-                                                  # (below: the pan bearing)
+                                                            # the topology study run
+                                                            # again: ~80 s on the GPU
+    python3 generators/pantilt/build.py --port PORT --from cam
+    python3 generators/pantilt/build.py --port PORT --from drawings
+    python3 generators/pantilt/build.py --port PORT --studies --from assembly
+    python3 generators/pantilt/build.py --port PORT --studies --skip yoke_topo renders
+                                                            # no later stage reads either;
+                                                            # what generator_pantilt runs
+    PANTILT_SAMPLES=6 python3 generators/pantilt/build.py --port PORT --studies --from assembly
+    PANTILT_PAN_BEARING=tilt python3 generators/pantilt/build.py --port PORT
+                                                            # the pan journal sized as
+                                                            # the head was first built
+                                                            # (below: the pan bearing)
 
-All of it lands in `scratch/pantilt/`, and the head is ONE project there:
+All of it lands in `scratch/pantilt/`, driven by `build.py` on
+[staged pipelines](../../docs/scripting/sdk.md#staged-pipelines)
+(`lobole.stages`), and the head is ONE project there:
 `pantilt.lob`, the drawings stage's, holding the parts, the assembly with
 its studies, the requirements, the CAM job and the drawings. Beside it the
 renders, `assembly_report.json`, the BOM, `drawings/`, `renders/`, `nc/`,
-one log per stage, and `run_all.log`, which ends in `done` or `failed`.
-Each stage opens the project the one before saved, and those snapshots --
-what `--from` resumes from -- are kept apart in `stages/`
+`<stage>.json` stage receipts, `pantilt.json` and `pantilt.log` (which ends in
+`done` or `failed`). Each stage opens the project the one before saved, and
+those snapshots -- what `--from` resumes from -- are kept apart in `stages/`
 (`stages/<stage>.lob`; the yoke's studies' two, `yoke_topo` and
 `yoke_envelope`, beside them), so whoever opens the output finds the head
-and not nine copies of it at different ages. A study whose inputs a previous run already solved is
-answered from its result, not run again
-([studies as jobs](../../docs/simulation/README.md#studies-as-jobs)), so a
-second run against the same instance spends seconds where the first spent
-minutes.
+and not nine copies of it at different ages. Unchanged stages are skipped on a
+second run (`reused`), and when a stage rebuilds, study results whose inputs
+already match the previous snapshot are adopted automatically by input hash
+(`adopt_results`, [studies as jobs](../../docs/simulation/README.md#studies-as-jobs)).
 
 | script | makes | saves |
 |---|---|---|

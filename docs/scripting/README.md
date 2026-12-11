@@ -33,7 +33,7 @@ Pages:
   the tool surface, a failed call, `execute_script`, the prompt and the
   checks on every text, the documents and worked examples `help()` serves.
 - [sdk.md](sdk.md) — the Python SDK: the generated RPC surface, geometry
-  references, validation stages, generator-owned components.
+  references, validation stages, generator-owned components, staged pipelines.
 - [benchmark.md](benchmark.md) — the agent benchmark in `benchmarks/`.
 - [../inspect/README.md](../inspect/README.md) — the inspection RPCs an agent
   verifies its work with.
@@ -230,11 +230,14 @@ editing has its save refused rather than clobbering the first.
 ## Iterating on generated models
 
 A generator is a Python program that builds parts through the SDK
-(`generators/`). Two SDK modules support re-running one without starting
-over; both are described in [sdk.md](sdk.md#validation-stages):
-`lobole.validation.validate(app, stage=preview|local|full)` for staged
-checks, and `lobole.components.claim` / `plan` for rebuilding one
-generator-owned part in place.
+(`generators/`). Three SDK modules support re-running one without starting over:
+[staged pipelines](sdk.md#staged-pipelines) (`lobole.stages.Pipeline`) for
+dependency-ordered caching, study adoption via `adopt_results`, and stage
+receipts; [validation stages](sdk.md#validation-stages)
+(`lobole.validation.validate(app, stage=preview|local|full)`) for staged
+checks; and [generator-owned components](sdk.md#generator-owned-components)
+(`lobole.components.claim` / `plan`) for rebuilding one generator-owned part in
+place.
 
 ## Inspection snapshots
 
@@ -255,7 +258,7 @@ both paths to agree on every edge name and centre before it accepts a timing.
 | instance registry | `src/remote/InstanceRegistry.{h,cpp}` |
 | typed inspection contracts | `api/inspection-contracts.json`, `src/remote/InspectionContracts.h`, `tools/generate_inspection_contracts.py` |
 | clients (the `lobole` package) | `python/lobole/`: `client.py`, `sdk.py`, `mcp.py`, `replay.py` |
-| SDK support modules | `python/lobole/`: `validation.py`, `components.py`, `snapshots.py`, `inspection.py` and `rpc.py` (both generated), `contracts.py` |
+| SDK support modules | `python/lobole/`: `stages.py`, `validation.py`, `components.py`, `snapshots.py`, `inspection.py` and `rpc.py` (both generated), `contracts.py` |
 | packaging | `pyproject.toml`, `.mcp.json` |
 
 ## How it is tested
@@ -279,7 +282,7 @@ Headless, on the default `ctest -LE gui` path:
 - `batch_smoke`, `regen_honesty_smoke`, `strict_inputs_smoke`,
   `papercuts_smoke`, `tabless_read_smoke`, `refused_calls_smoke` — the
   contracts in [rpc.md](rpc.md).
-- `sdk_smoke`, `replay_smoke`, `fanout_smoke`,
+- `sdk_smoke`, `stages_smoke`, `replay_smoke`, `fanout_smoke`,
   `component_update_smoke`, `inspection_contracts_smoke`,
   `inspection_contracts_generated`, `inspection_typing_gate`.
 - `mcp_formats_gate`, `mcp_autostart_smoke`, `workflow_claims_smoke`,

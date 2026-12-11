@@ -204,6 +204,25 @@ void AdoptAssertionsAsRequirements(AppState& state);
 // The opens a person starts go through StartOpenProject (ui/OpenJob.h).
 bool OpenProject(AppState& state, const std::string& path, std::string* error);
 
+// One study (FEM or motion) of the open project, and whether
+// AdoptProjectResults matched and installed a saved result for it from `path`.
+struct AdoptedStudyRow {
+  uint64_t document = 0;
+  std::optional<uint64_t> simulation;
+  uint64_t study = 0;
+  std::string name;
+  uint64_t inputHash = 0;
+  bool adopted = false;
+  std::string from;
+};
+
+// Reads the FEM and motion results saved in the project at `path` and installs
+// each one whose stored input hash equals the current input hash of a study
+// in the open project (matched by hash, not by id or name). Nothing is solved;
+// missing or invalid `path` is refused before anything is installed.
+[[nodiscard]] std::expected<std::vector<AdoptedStudyRow>, std::string>
+AdoptProjectResults(AppState& state, const std::string& path);
+
 // The project root the loaders expect for any pick: the project.json inside a
 // container project, or any file or folder inside a .lob (or .dsgn),
 // normalizes up to the owning project folder.

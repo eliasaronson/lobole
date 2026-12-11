@@ -8,8 +8,11 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include "core/AssemblySolve.h"
+#include "core/Command.h"
 #include "core/Document.h"
 #include "core/Feature.h"
+#include "core/MotionStudy.h"
 #include "core/Occurrence.h"
 #include "core/fem/FemSolver.h"
 #include "core/fem/SimDocument.h"
@@ -18,6 +21,12 @@
 #include "core/io/ReadContext.h"
 #include "core/io/SerializeSimulation.h"
 #include "study_fixtures.h"
+#include "ui/AppState.h"
+#include "ui/DocumentSlots.h"
+#include "ui/MotionActions.h"
+#include "ui/ProjectActions.h"
+#include "ui/SimRunActions.h"
+#include "ui/SimulationActions.h"
 
 #include <nlohmann/json.hpp>
 
@@ -601,3 +610,157 @@ TEST_CASE("A stored result that solved nothing keeps no mesh",
   sim.StoreStudyResults(5, std::move(rt));
   CHECK(sim.KeptMeshKeys().empty());
 }
+
+#if defined(HAVE_NETGEN) && defined(HAVE_FEM_SOLVER)
+
+TEST_CASE("adopt_results installs saved FEM and motion results by input hash",
+          "[fem][simdoc][motion]") {
+  const auto buildState = [](double width, uint64_t femStudyId,
+                             const std::string& femName, int dummyMotionStudies,
+                             const std::string& motionName) {
+    struct Built {
+      ui::AppState state;
+      uint64_t simSlot = 0;
+      uint64_t femStudy = 0;
+      size_t asmSlot = 0;
+      uint64_t motionStudy = 0;
+    } out;
+    out.state.document = std::make_unique<Document>();
+    out.state.commands = std::make_unique<CommandStack>();
+    ui::EnsureParts(out.state, "Bar");
+    auto box = std::make_unique<BoxFeature>("Bar", glm::vec3(0, 0, 0), width,
+                                            10.0, 10.0);
+    box->SetMaterial("steel");
+    out.state.document->AddFeature(std::move(box));
+    const uint64_t partId = out.state.parts[0].id;
+    const uint64_t cb = out.state.document->GetBodies()[0].createdBy;
+    const auto face = [cb](int i) {
+      return ElementRef{cb, std::to_string(cb) + "/face" + std::to_string(i)};
+    };
+
+    fem::SimDocument simDoc;
+    simDoc.SetSubject({fem::SubjectKind::Part, partId, 0, "Bar"});
+    simDoc.SetMesh({ExprValue{4.0}, {}});
+    fem::Study st;
+    st.id = femStudyId;
+    st.name = femName;
+    st.converge = fem::ConvergeMode::Never;
+    fem::Load fixed;
+    fixed.id = 101;
+    fixed.type = fem::LoadType::Fixed;
+    fixed.face = face(0);
+    st.loads.push_back(fixed);
+    fem::Load force;
+    force.id = 102;
+    force.type = fem::LoadType::Force;
+    force.face = face(1);
+    force.magnitude = 500.0;
+    force.direction = glm::dvec3(0, 0, -1);
+    st.loads.push_back(force);
+    simDoc.RestoreStudy(std::move(st));
+    const size_t simIdx =
+        ui::AddSimulation(out.state, "Sim", std::move(simDoc));
+    REQUIRE(simIdx < out.state.parts.size());
+    out.simSlot = out.state.parts[simIdx].id;
+    out.femStudy = femStudyId;
+
+    out.asmSlot = ui::AddAssembly(out.state, "Pair");
+    Occurrence a;
+    a.name = "Base";
+    a.partId = partId;
+    a.fixed = true;
+    const uint64_t oa = out.state.assembly->AddOccurrence(a);
+    Occurrence b;
+    b.name = "Arm";
+    b.partId = partId;
+    const uint64_t ob = out.state.assembly->AddOccurrence(b);
+    Mate m;
+    m.type = MateType::Revolute;
+    m.name = "hinge";
+    m.a.occurrenceId = oa;
+    m.a.anchor.origin = true;
+    m.b.occurrenceId = ob;
+    m.b.anchor.origin = true;
+    m.flipped = false;
+    m.offset = 20.0;
+    const uint64_t hinge = out.state.assembly->AddMate(m);
+    for (int i = 0; i < dummyMotionStudies; ++i) {
+      MotionStudy dummy;
+      dummy.name = "Dummy " + std::to_string(i);
+      dummy.driverMate = hinge;
+      const uint64_t did = out.state.assembly->AddMotionStudy(dummy);
+      out.state.assembly->RemoveMotionStudy(did);
+    }
+    MotionStudy ms;
+    ms.name = motionName;
+    ms.driverMate = hinge;
+    ms.driverDof = MateDof::Rotation;
+    ms.from = 0.0;
+    ms.to = 1.0;
+    ms.samples = 4;
+    ms.checkClash = true;
+    ms.clashMode = "exact";
+    out.motionStudy = out.state.assembly->AddMotionStudy(ms);
+    return out;
+  };
+
+  const fs::path dir = Scratch("adopt");
+  const fs::path lob = dir / "first.lob";
+
+  // 1. Solve FEM and motion studies in the original project and save it.
+  {
+    auto src = buildState(80.0, 11, "Bend", 0, "Swing");
+    std::string err;
+    REQUIRE(
+        ui::RunSimStudyAndCache(src.state, src.simSlot, src.femStudy, &err));
+    INFO(err);
+    ui::SetActivePart(src.state, src.asmSlot);
+    const motion::Result mr = ui::RunMotionNow(src.state, src.motionStudy);
+    INFO(mr.error);
+    REQUIRE(mr.error.empty());
+    REQUIRE(ui::SaveProject(src.state, lob.string(), &err));
+  }
+
+  // 2. Rebuild from nothing with DIFFERENT study ids and names -> adopt_results
+  //    matches purely by input hash and leaves both results current.
+  {
+    auto dst = buildState(80.0, 77, "RenamedLoad", 1, "RenamedTurn");
+    const auto adopted = ui::AdoptProjectResults(dst.state, lob.string());
+    REQUIRE(adopted.has_value());
+    REQUIRE(adopted->size() == 2);
+    for (const ui::AdoptedStudyRow& row : *adopted) {
+      CHECK(row.adopted);
+      CHECK(row.inputHash != 0);
+      CHECK(row.from == lob.string());
+    }
+    fem::SimDocument* sim = ui::SimBySlotId(dst.state, dst.simSlot);
+    REQUIRE(sim != nullptr);
+    REQUIRE(sim->StudyResults(dst.femStudy) != nullptr);
+    CHECK(sim->StudyResults(dst.femStudy)->maxVonMises > 0.0);
+    CHECK_FALSE(ui::SimStudyStale(dst.state, *sim, dst.femStudy));
+    ui::SetActivePart(dst.state, dst.asmSlot);
+    REQUIRE(ui::MotionResultFor(dst.state, dst.motionStudy) != nullptr);
+    CHECK_FALSE(ui::MotionResultStale(dst.state, dst.motionStudy));
+  }
+
+  // 3. Rebuild with one dimension moved -> adopts nothing; nothing solved.
+  {
+    auto moved = buildState(90.0, 77, "RenamedLoad", 1, "RenamedTurn");
+    const auto adopted = ui::AdoptProjectResults(moved.state, lob.string());
+    REQUIRE(adopted.has_value());
+    REQUIRE(adopted->size() == 2);
+    for (const ui::AdoptedStudyRow& row : *adopted) {
+      CHECK_FALSE(row.adopted);
+      CHECK(row.from.empty());
+    }
+    fem::SimDocument* sim = ui::SimBySlotId(moved.state, moved.simSlot);
+    REQUIRE(sim != nullptr);
+    CHECK(sim->StudyResults(moved.femStudy) == nullptr);
+    ui::SetActivePart(moved.state, moved.asmSlot);
+    CHECK(ui::MotionResultFor(moved.state, moved.motionStudy) == nullptr);
+  }
+
+  fs::remove_all(dir);
+}
+
+#endif // HAVE_NETGEN && HAVE_FEM_SOLVER

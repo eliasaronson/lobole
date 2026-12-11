@@ -750,6 +750,18 @@ project, reopens current.
 RPC; `tests/study_reopen_smoke.py` saves a project with a study of each kind
 and a topology check, opens it again, and has each one reused.
 
+**Adopting saved results into a rebuilt project (`adopt_results`).** When a
+generator rebuilds a model from nothing into a new project rather than editing
+a saved file, `adopt_results {path}` (`ui::AdoptProjectResults`) reads the FEM
+and motion results stored in the saved project at `path` (`.lob` directory or
+`.json` file) and installs each one whose stored `input_hash` matches the
+current input hash of a study in the open project — matched by input hash,
+never by study id or name, and solving nothing. Stored results without a match
+are ignored, open studies without a match keep whatever result they already
+have, and a missing or invalid `path` is refused before any result is
+installed; `lobole.stages` invokes it automatically between geometry build and
+study execution (`tests/test_sim_storage.cpp`, `tests/refused_calls_smoke.py`).
+
 ### What a saved result keeps
 
 A result is reproducible from its inputs, so it is kept small: what a panel

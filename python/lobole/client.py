@@ -24,9 +24,32 @@ import socket
 import sys
 import time
 
+from typing import Any, Callable
+
 from lobole.errors import (CallTimedOut, ConnectionLost, ExpectationFailed,
                            LoboleError, NonFiniteError, Refused,
                            UnknownArgument, refusal)
+
+
+ResponseObserver = Callable[[str, Any, BaseException | None], None]
+_ACTIVE_OBSERVERS: list[ResponseObserver] = []
+
+
+def active_observer() -> ResponseObserver | None:
+    return _ACTIVE_OBSERVERS[-1] if _ACTIVE_OBSERVERS else None
+
+
+def push_observer(observer: ResponseObserver) -> None:
+    _ACTIVE_OBSERVERS.append(observer)
+
+
+def pop_observer(observer: ResponseObserver | None = None) -> None:
+    if not _ACTIVE_OBSERVERS:
+        return
+    if observer is None or _ACTIVE_OBSERVERS[-1] is observer:
+        _ACTIVE_OBSERVERS.pop()
+    elif observer in _ACTIVE_OBSERVERS:
+        _ACTIVE_OBSERVERS.remove(observer)
 
 
 def _check_result(method, result):
@@ -95,7 +118,8 @@ class Client:
     instead of warning. Unset, it follows LOBOLE_REMOTE_STRICT=1, which
     tests/smoke_app.py sets, so every smoke runs strict."""
 
-    def __init__(self, port, host="127.0.0.1", timeout=60.0, strict=None):
+    def __init__(self, port, host="127.0.0.1", timeout=60.0, strict=None,
+                 observer: ResponseObserver | None = None):
         self._address = (host, port)
         self._timeout = timeout
         self.sock = socket.create_connection((host, port), timeout=timeout)
@@ -109,6 +133,13 @@ class Client:
             import os
             strict = os.environ.get("LOBOLE_REMOTE_STRICT") == "1"
         self.strict = strict
+        self.observer = observer
+
+    def _notify(self, method: str, result: Any,
+                error: BaseException | None) -> None:
+        obs = self.observer if self.observer is not None else active_observer()
+        if obs is not None:
+            obs(method, result, error)
 
     # `method` is POSITIONAL-ONLY, so an RPC with a parameter of that name —
     # `describe {method}` — is reachable as call("describe", method="x"). It
@@ -139,7 +170,7 @@ class Client:
         if method == "help":
             extra = sorted(set(params or {}) - {"method"})
             if extra:
-                raise UnknownArgument(
+                err = UnknownArgument(
                     f"unknown parameter(s) {extra} for 'help'. Accepted: "
                     "method",
                     {"operation": "help", "code": "unknown_argument",
@@ -147,6 +178,8 @@ class Client:
                      "expected": ["method"],
                      "observed": (params or {})[extra[0]],
                      "accepted": ["method"]})
+                self._notify(method, None, err)
+                raise err
             return self.help((params or {}).get("method", ""))
         self._id += 1
         request = {"id": self._id, "method": method, "params": {} if params is None else params}
@@ -222,7 +255,9 @@ class Client:
             # one's, and waiting for our id would wait forever.
             if msg.get("id") is None and str(
                     msg.get("error", "")).startswith("parse:"):
-                raise refusal(msg["error"], msg.get("diagnostic"))
+                err = refusal(msg["error"], msg.get("diagnostic"))
+                self._notify(method, None, err)
+                raise err
             # Anything else not ours is a late answer to a call that timed
             # out: skipped.
             if msg.get("id") == self._id:
@@ -231,18 +266,30 @@ class Client:
                             f"numbers, sent as null, at "
                             f"{', '.join(msg['nonfinite'][:5])}")
                     if self.strict:
-                        raise NonFiniteError(said, msg["nonfinite"],
-                                             msg.get("result"))
+                        nf_err = NonFiniteError(said, msg["nonfinite"],
+                                                msg.get("result"))
+                        self._notify(method, msg.get("result"), nf_err)
+                        raise nf_err
                     import warnings
                     warnings.warn(said, RuntimeWarning, stacklevel=4)
                 if "error" in msg:
-                    raise refusal(msg["error"], msg.get("diagnostic"))
+                    err = refusal(msg["error"], msg.get("diagnostic"))
+                    self._notify(method, None, err)
+                    raise err
                 if self.strict:
-                    _check_result(method, msg.get("result"))
+                    try:
+                        _check_result(method, msg.get("result"))
+                    except LoboleError as err:
+                        self._notify(method, msg.get("result"), err)
+                        raise
                 if "expect_failed" in msg:
-                    raise expectation_failed(method, msg["expect_failed"],
-                                             msg.get("result"))
-                return msg.get("result")
+                    exp_err = expectation_failed(method, msg["expect_failed"],
+                                                 msg.get("result"))
+                    self._notify(method, msg.get("result"), exp_err)
+                    raise exp_err
+                res = msg.get("result")
+                self._notify(method, res, None)
+                return res
 
     def _ensure_connected(self, method):
         """A connection found closed is opened again, once, for the next
@@ -342,13 +389,13 @@ class Client:
         return sorted(found, key=lambda i: i.get("started", 0), reverse=True)
 
     @staticmethod
-    def wait_for(port, timeout=30.0, strict=None):
+    def wait_for(port, timeout=30.0, strict=None, observer=None):
         """Connect, retrying while the app starts up."""
         deadline = time.time() + timeout
         last = None
         while time.time() < deadline:
             try:
-                return Client(port, strict=strict)
+                return Client(port, strict=strict, observer=observer)
             except OSError as e:
                 last = e
                 time.sleep(0.3)

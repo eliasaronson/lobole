@@ -196,15 +196,26 @@ def statics(app, part, S, F, G, cases, clock):
     factorisation, a right-hand side each -- docs/topopt/README.md
     #load-cases): per case the maxima, the factor of safety, and the
     lens."""
+    from lobole import stages
     part.activate()
     sid = app.add_study(type="static", name=f"{part.name}: 3 g")["id"]
-    app.set_study(id=sid, mesh_size=mesh_size(S),
+    sim_id = app.call("list_simulations", subject=part.id)["simulations"][0]["id"]
+    app.set_study(id=sid, simulation=sim_id, mesh_size=mesh_size(S),
                   load_cases=[{"name": c["name"]} for c in cases])
     for i, c in enumerate(cases):
         add_loads(app, sid, F, c, case=c["name"], supports=i == 0)
-    app.run_study(id=sid, **{"async": True})
-    seconds = wait(app, sid, part.name)
-    r = app.study_results(id=sid)
+    cur = stages.current()
+    if cur is not None:
+        row = cur.study(sid, simulation=sim_id)
+        if row["how"] == "unchecked":
+            clock(f"statics {part.name} (unchecked)")
+            return None
+        r = row.result or {}
+        seconds = float(row.get("solve_s") or r.get("solve_seconds") or 0.0)
+    else:
+        app.run_study(id=sid, **{"async": True})
+        seconds = wait(app, sid, part.name)
+        r = app.study_results(id=sid)
     rows = []
     for c, rc in zip(cases, r["cases"]):
         lens = lens_of(app, sid, F, G, c, c["name"])
@@ -255,7 +266,7 @@ def lens_requirements(app, yoke, S, F, cases, sid, rows):
     from the yoke's study (yoke_loads.lens_requirement). Each formula is
     checked here against the lens this script carried from the same probes,
     so the two cannot drift apart."""
-    for c, row in zip(cases, rows):
+    for c in cases:
         readings, expression = yoke_loads.lens_requirement(S, c, F)
         app.require(f"lens at 3 g, {c['name']}", {
             "kind": "study_probe", "document": yoke.id, "study": sid,
@@ -265,6 +276,8 @@ def lens_requirements(app, yoke, S, F, cases, sid, rows):
             source="a 3 g knock in handling must not move the lens more "
                    "than this; the yoke on a rigid journal (its own bend is "
                    "the README's beam estimate, beside it)")
+    if rows is None:
+        return
     out = app.verify_requirements(raise_on_failure=False)["requirements"]
     for c, row in zip(cases, rows):
         got = next(x for x in out if x["name"] == f"lens at 3 g, {c['name']}")
@@ -291,23 +304,24 @@ def volume(app, part):
     return app.mass_properties(part=part.id)["total"]["volume_mm3"]
 
 
-def topo_step(app, S, G, cases, target_volume, fresh_run, clock):
+def topo_step(app, S, G, cases, target_volume, fresh_run, clock, wip_path=None):
     """The topology study, or the one `stages/yoke_envelope.lob` holds.
 
     A run is minutes on the GPU (two hours on the CPU when its solver could
     not converge), so its project is kept: when the envelope built now has
     the volume the saved one has (it is the same envelope) and the saved
     study carries the same cases, its result is reused -- pictured,
-    checked and reported again, not re-run. Called last, on the session
-    saved as stages/yoke_topo.lob: a fresh run adds the envelope to it and
-    saves that as stages/yoke_envelope.lob."""
+    checked and reported again, not re-run."""
+    from lobole import stages
+    cur = stages.current()
+    recompute = cur is not None and cur.mode in ("recompute", "check")
     saved = common.stage("yoke_envelope")
     fresh(app, "yoke_envelope")
     env = build_yoke.yoke(app, dict(S), name="yoke_envelope",
                           design="envelope")
     v_now = volume(app, env)
     names = [c["name"] for c in cases]
-    if saved.exists() and not fresh_run:
+    if saved.exists() and not fresh_run and not recompute:
         app.call("open_project", path=str(saved))
         old = app.part("yoke_envelope", create=False)
         v_old = volume(app, old)
@@ -341,12 +355,20 @@ def topo_step(app, S, G, cases, target_volume, fresh_run, clock):
                                              study["id"])
             clock("topology (reused)")
             return
+        if cur is not None and cur.mode == "default":
+            print("  topology: unchecked (studies off)", flush=True)
+            clock("topology (unchecked)")
+            return
         print(f"  topology: {saved.name} is for another envelope or other "
               f"cases ({v_old:.0f} against {v_now:.0f} mm3): running it",
               flush=True)
-        app.call("open_project", path=str(common.stage("yoke_topo")))
+        app.call("open_project", path=str(wip_path or common.stage("yoke_topo")))
         env = build_yoke.yoke(app, dict(S), name="yoke_envelope",
                               design="envelope")
+    elif cur is not None and cur.mode == "default" and not fresh_run:
+        print("  topology: unchecked (studies off)", flush=True)
+        clock("topology (unchecked)")
+        return
     env, REPORT["topology"] = topology(app, S, env, cases, target_volume,
                                        clock)
     sid = REPORT["topology"]["study"]
@@ -617,27 +639,32 @@ def main():
     if "yoke" in steps:
         yoke = app.part("yoke", create=False)
         FY = faces_of(yoke, S, model)
+        static_rows = statics(app, yoke, S, FY, G, CASES, clock)
         REPORT["yoke"] = {"mass_g": mass_g(app, yoke),
-                          "static": statics(app, yoke, S, FY, G, CASES,
-                                            clock)}
-        lens_requirements(app, yoke, S, FY, CASES,
-                          REPORT["yoke"]["static"][0]["study"],
-                          REPORT["yoke"]["static"])
+                          "static": static_rows}
+        yoke.activate()
+        yoke_sid = next(s["id"] for s in app.call("list_studies")["studies"]
+                        if s["name"] == f"{yoke.name}: 3 g")
+        lens_requirements(app, yoke, S, FY, CASES, yoke_sid, static_rows)
         clock("lens requirements")
         REPORT["print_pieces"] = print_pieces(app, S, yoke)
         clock("print pieces")
         REPORT["stills"] = stills(app, [solid, yoke])
         clock("stills")
-    common.save(app, "yoke_topo")
     if "topo" in steps:
+        import shutil
+        wip = common.STAGES / ".yoke_topo_wip.lob"
+        shutil.rmtree(wip, ignore_errors=True)
+        app.save_project(path=str(wip), force=True)
         # The same material as the head's yoke, so the optimiser's layout
         # and the hand re-model compare directly, case by case.
         topo_step(app, S, G, CASES,
                   volume(app, app.part("yoke", create=False)),
-                  a.fresh_topology, clock)
-    # topo_step opens and saves yoke_envelope.lob when it has to run, so
-    # the head's requirements are checked on the head's project.
-    app.call("open_project", path=str(common.stage("yoke_topo")))
+                  a.fresh_topology, clock, wip_path=wip)
+        # topo_step opens and saves yoke_envelope.lob when it has to run, so
+        # the head's requirements are checked on the head's project.
+        app.call("open_project", path=str(wip))
+        shutil.rmtree(wip, ignore_errors=True)
     REPORT["requirements"], bad = common.requirements_met(app)
     common.save(app, "yoke_topo")
     REPORT["time"] = clock.rows

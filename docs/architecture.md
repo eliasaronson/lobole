@@ -250,9 +250,12 @@ The numbers were measured on this 22-core, 30 GB machine.
 - **A dear result is kept and keyed by its inputs.** A generator stage that
   runs a long study saves the project that holds its result and reuses it
   while the inputs are the same (the pan/tilt yoke's topology study, kept
-  while the envelope's volume is unchanged, `--fresh-topology` to rerun):
+  while the envelope's volume is unchanged, `--fresh-topology` to rerun; and
+  pipeline runners built on `lobole.stages` skip fresh stages and adopt
+  saved study results by input hash with `adopt_results`):
   a verification that rebuilt the head from nothing ran a two-hour study a
-  second time. `run_all.sh PORT --from STAGE` runs what changed.
+  second time. `generators/pantilt/build.py --port PORT --from STAGE` runs from
+  one stage onward.
 - **A generator times its stages** (`Clock` in
   `generators/pantilt/common.py`), so a slow run says where: the pan/tilt
   drawings stage was 146 s, of which most was

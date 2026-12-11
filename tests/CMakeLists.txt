@@ -1341,6 +1341,16 @@ add_test(NAME input_hashes_smoke
                  $<TARGET_FILE:designer>)
 set_tests_properties(input_hashes_smoke PROPERTIES TIMEOUT 180)
 
+# lobole.stages (docs/scripting/sdk.md#staged-pipelines): skip-if-unchanged,
+# module traces with `rebuilt, unchanged` downstream short-circuit, param
+# changes, `--studies` with `adopt_results`, `--recompute`, `--check`,
+# `st.memo`, silent regen/refused failures, `cap_s`, CLI errors, and
+# `LOBOLE_SCRATCH`. Headless.
+add_test(NAME stages_smoke
+         COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/stages_smoke.py
+                 $<TARGET_FILE:designer>)
+set_tests_properties(stages_smoke PROPERTIES TIMEOUT 240)
+
 # An uncertain volume says so in the reply that reports it: with the
 # integrator's halvings capped at zero (LOBOLE_TEST_INTEGRATE_HALVINGS), a
 # body trimmed by intersection curves carries its uncertainty and a warning

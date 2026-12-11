@@ -393,6 +393,17 @@ exist is refused naming those that do, and so is a name two studies answer
 to; nothing is hashed until every name has resolved.
 `tests/input_hashes_smoke.py` holds it to all of this.
 
+`adopt_results {path}` (`src/ui/ProjectActions.cpp`,
+`src/remote/RemoteSimulation.cpp`, `NotInBatch`) reads the FEM and motion
+study results saved in the project at `path` (`.lob` folder or `.json` file)
+and installs each one whose stored `input_hash` equals a current study's input
+hash in the open project — matched strictly by hash, never by study id or name
+and solving nothing. It returns `studies: [{document, simulation?, study,
+name, input_hash, adopted, from?}]`; stored results with no match are ignored,
+unmatched open studies keep what they already have, and a missing or invalid
+`path` is refused before anything is installed. `tests/refused_calls_smoke.py`
+and `tests/test_sim_storage.cpp` gate it.
+
 ### A name names one thing
 
 A parameter that names an occurrence, a mate, a configuration, an exploded

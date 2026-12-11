@@ -1702,4 +1702,23 @@ LOBOLE_RESULT(StudyResultAnswer, started, running, job, kind, outlives_client,
               layer_normal, max_across_layers_mpa, interlayer_factor_of_safety,
               shape, bodies, cases)
 
+// --- adopt_results -----------------------------------------------------------
+
+struct AdoptResultRow {
+  uint64_t document;
+  std::optional<uint64_t> simulation;
+  uint64_t study;
+  std::string name;
+  remote::Nullable<std::string> input_hash;
+  bool adopted;
+  std::optional<std::string> from;
+};
+LOBOLE_RESULT(AdoptResultRow, document, simulation, study, name, input_hash,
+              adopted, from)
+
+struct AdoptResultsAnswer {
+  std::vector<AdoptResultRow> studies;
+};
+LOBOLE_RESULT(AdoptResultsAnswer, studies)
+
 } // namespace remote

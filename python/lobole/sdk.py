@@ -59,7 +59,7 @@ from typing import TYPE_CHECKING, Any, NoReturn, Self, TypeVar
 from lobole.client import Client as _Remote, plain_params  # noqa: E402
 from lobole.contracts import contract_refusal  # noqa: E402
 from lobole.contracts import validate as _validate_contract  # noqa: E402
-from lobole.errors import SdkError, UnknownArgument  # noqa: E402
+from lobole.errors import Refused, SdkError, UnknownArgument  # noqa: E402
 from lobole.inspection import (  # noqa: E402
     CONTRACT_HASH, CONTRACT_VERSION, InspectionClient)
 
@@ -301,9 +301,13 @@ class _Rpc:
                     "accepted": accepted}
                 if len(unknown) > 1:
                     diagnostic["unknown"] = unknown
-                raise UnknownArgument(
+                err = UnknownArgument(
                     f"{self.name}() got {', '.join(unknown)}; it takes "
                     f"{takes}", diagnostic)
+                notify = getattr(self._app._remote, "_notify", None)
+                if notify is not None:
+                    notify(self.name, None, err)
+                raise err
         return self._app.call(self.name, _timeout=_timeout, **kw)
 
 
@@ -404,10 +408,16 @@ class App(_RpcSurface):
         # `method` positional-only: describe(method=...) is a parameter, not
         # this argument (lobole.client.call says the same).
         params = plain_params(params)
-        if method in self._schemas:
-            _validate_contract(self._schemas[method], params, method)
-        if method in ("add_feature", "modify_feature"):
-            _validate_feature(params.get("feature"), method)
+        try:
+            if method in self._schemas:
+                _validate_contract(self._schemas[method], params, method)
+            if method in ("add_feature", "modify_feature"):
+                _validate_feature(params.get("feature"), method)
+        except Refused as err:
+            notify = getattr(self._remote, "_notify", None)
+            if notify is not None:
+                notify(method, None, err)
+            raise
         if method in self._MOVES_TAB:
             self._active = None
         if method in ("new_project", "open_project"):
@@ -723,7 +733,7 @@ def _open_tab(app, name, kind, create, reuse=False):
     return (Part if kind == "part" else Asm)(app, hit)
 
 
-def connect(port=None, host="127.0.0.1") -> App:
+def connect(port=None, host="127.0.0.1", observer=None) -> App:
     """The running app, by port or by discovery — never a guess.
 
     With no port: the ONE announced instance, or a refusal naming the ones it
@@ -743,14 +753,15 @@ def connect(port=None, host="127.0.0.1") -> App:
             # has open NOW, so ask it (briefly: a stalled one is not waited on).
             def what(i):
                 try:
-                    r = _Remote(i["port"], timeout=2.0).call("ping")
+                    r = _Remote(i["port"], timeout=2.0,
+                                observer=lambda *_a: None).call("ping")
                     return r.get("project") or "no project"
                 except Exception:  # noqa: BLE001 - listing, not operating
                     return f"{i.get('mode', '?')}, not answering"
             listed = ", ".join(f"{i['port']} ({what(i)})" for i in found)
             raise SdkError(f"several instances are running, pass port=: "
                            f"{listed}")
-    app = App(_Remote.wait_for(int(port)))
+    app = App(_Remote.wait_for(int(port), observer=observer))
     # A process keeps running the binary it started with. If that file has
     # since been rebuilt, this instance answers for code nobody can look at
     # any more — and the answers are indistinguishable from a missing feature

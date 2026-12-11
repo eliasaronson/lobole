@@ -27,7 +27,17 @@ FINAL = OUT / "pantilt.lob"
 STAGES = OUT / "stages"
 STAGES.mkdir(parents=True, exist_ok=True)
 sys.path.insert(0, str(HERE))
-from lobole.sdk import connect, Plane, Param  # noqa: E402,F401
+from lobole.sdk import connect as _sdk_connect, Plane, Param  # noqa: E402,F401
+
+
+def connect(port=None):
+    """Return the active stage's connection when run under lobole.stages, or a
+    fresh SDK connection otherwise."""
+    from lobole import stages
+    st = stages.current()
+    if st is not None:
+        return st.app
+    return _sdk_connect(port)
 
 PRINT = {"process": "fdm", "material": "petg"}
 
@@ -222,20 +232,36 @@ def ring_groove_face(part):
 
 def stage(name):
     """Where the stage snapshot `name` is saved: stages/<name>.lob."""
+    from lobole import stages
+    st = stages.current()
+    if st is not None and name in st.pipeline._by_name:
+        if st.pipeline._by_name[name].saves is not None:
+            return st.saved(name)
     return STAGES / f"{name}.lob"
 
 
 def save(app, name):
     """Save a stage's snapshot, stages/<name>.lob: what the next stage, or
-    `run_all.sh --from`, opens."""
+    `build.py --from`, opens. Inside a stage whose own `saves` path this is,
+    the runner saves it cleanly once every check finishes."""
+    from lobole import stages
     path = stage(name)
-    app.save_project(path=str(path))
+    st = stages.current()
+    if st is not None and st.saves_path is not None \
+            and path.resolve() == st.saves_path.resolve():
+        return
+    app.save_project(path=str(path), force=True)
     print("saved", path)
 
 
 def save_final(app):
     """Save the head's one project, pantilt.lob at the output's top."""
-    app.save_project(path=str(FINAL))
+    from lobole import stages
+    st = stages.current()
+    if st is not None and st.saves_path is not None \
+            and FINAL.resolve() == st.saves_path.resolve():
+        return
+    app.save_project(path=str(FINAL), force=True)
     print("saved", FINAL)
 
 
@@ -244,8 +270,13 @@ def requirements_met(app):
     job and print each: what the head is FOR, held by the project rather
     than asserted here, so an edit after this run is checked against the
     same sentences. Returns every row and the ones that are not `pass` (a
-    stale, unresolved or unchecked one is not met either)."""
-    rows = app.verify_requirements(raise_on_failure=False)["requirements"]
+    stale, unresolved or unchecked one is not met either; when run under
+    lobole.stages with studies off, `unchecked` rows stay unchecked)."""
+    from lobole import stages
+    st = stages.current()
+    out = (st.verify() if st is not None
+           else app.verify_requirements(raise_on_failure=False))
+    rows = out["requirements"]
     for x in rows:
         value = (f" {x['value']:.4g} {x.get('unit', '')}".rstrip()
                  if "value" in x else "")
@@ -257,6 +288,9 @@ def requirements_met(app):
         note = f" ({x['note']})" if x.get("note") else ""
         print(f"  requirement {x['name']}: {x['state']}{value}{limit}{note}",
               flush=True)
+    if st is not None and st.mode == "default":
+        return rows, [x for x in rows
+                      if x["state"] not in ("pass", "unchecked")]
     return rows, [x for x in rows if x["state"] != "pass"]
 
 
@@ -273,9 +307,21 @@ MODELLED = ("base_plate", "pan_wheel", "worm", "worm_block", "knob",
 
 
 def check_regen(app, what):
+    from lobole import stages
     st = app.call("get_state")
     if not st["regen"]["ok"]:
         raise SystemExit(f"REGEN FAILED in {what}: {json.dumps(st['regen'])}")
+    cur = stages.current()
+    if cur is not None:
+        prev_active = app.active()
+        try:
+            for p in app.parts():
+                if p["name"] in MODELLED:
+                    app.set_active_part(part=p["id"])
+                    cur.check(app.check_geometry, name=f"{p['name']} geometry")
+        finally:
+            if prev_active:
+                app.set_active_part(part=prev_active)
     return st
 
 

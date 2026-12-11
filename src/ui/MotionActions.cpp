@@ -32,20 +32,17 @@
 namespace ui {
 namespace {
 
-std::string Revision(AppState& state, uint64_t studyId) {
-  if (!state.assembly)
-    return {};
-  const auto* study = state.assembly->FindMotionStudyById(studyId);
+std::string RevisionOf(AppState& state, const AssemblyDocument& asmDoc,
+                       uint64_t studyId) {
+  const auto* study = asmDoc.FindMotionStudyById(studyId);
   if (!study)
     return {};
-  nlohmann::json revision{
-      {"assembly", reinterpret_cast<uintptr_t>(state.assembly.get())},
-      {"version", state.assembly->Version()},
-      {"study", DocumentIO::MotionStudyToJson(*study)}};
+  nlohmann::json revision{{"assembly", reinterpret_cast<uintptr_t>(&asmDoc)},
+                          {"version", asmDoc.Version()},
+                          {"study", DocumentIO::MotionStudyToJson(*study)}};
   auto children = nlohmann::json::array();
-  for (const auto& [id, version] :
-       assembly::SubtreeVersions(*state.assembly, PartResolverFor(state),
-                                 AssemblyResolverFor(state))) {
+  for (const auto& [id, version] : assembly::SubtreeVersions(
+           asmDoc, PartResolverFor(state), AssemblyResolverFor(state))) {
     auto row = nlohmann::json{{"id", id}, {"version", version}};
     if (auto* part = PartDocById(state, id))
       row["instance"] = part->InstanceId();
@@ -53,6 +50,12 @@ std::string Revision(AppState& state, uint64_t studyId) {
   }
   revision["children"] = std::move(children);
   return revision.dump();
+}
+
+std::string Revision(AppState& state, uint64_t studyId) {
+  if (!state.assembly)
+    return {};
+  return RevisionOf(state, *state.assembly, studyId);
 }
 
 // Everything a run reads, copied so the worker shares nothing with the tab.
@@ -348,6 +351,33 @@ void AdoptSavedMotionResults(AppState& state) {
     if (current && !saved->cancelled && saved->error.empty())
       state.motionResultsByInput.Put(saved->inputHash, saved);
   }
+}
+
+void InstallMotionResult(AppState& state, size_t slotIndex, uint64_t studyId,
+                         const motion::Result& result) {
+  if (slotIndex >= state.parts.size() ||
+      state.parts[slotIndex].kind != DocKind::Assembly)
+    return;
+  const bool active = static_cast<int>(slotIndex) == state.activePart &&
+                      state.assembly != nullptr;
+  AssemblyDocument* asmDoc =
+      active ? state.assembly.get() : state.parts[slotIndex].assembly.get();
+  if (asmDoc == nullptr || asmDoc->FindMotionStudyById(studyId) == nullptr)
+    return;
+  if (active && state.motionPlaybackStudy == studyId)
+    StopMotionPlayback(state);
+  std::string rev = RevisionOf(state, *asmDoc, studyId);
+  const auto shared = std::make_shared<const motion::Result>(result);
+  asmDoc->StoreMotionResult(studyId, shared);
+  if (active) {
+    state.motionResults[studyId] = result;
+    state.motionResultRevisions[studyId] = std::move(rev);
+  } else {
+    state.parts[slotIndex].motionResults[studyId] = result;
+    state.parts[slotIndex].motionResultRevisions[studyId] = std::move(rev);
+  }
+  if (result.inputHash != 0 && !result.cancelled && result.error.empty())
+    state.motionResultsByInput.Put(result.inputHash, shared);
 }
 
 bool MotionResultStale(AppState& state, uint64_t studyId) {

@@ -275,26 +275,37 @@ def fasteners(app, asm, o, S):
     # The tilt blocks' screws come out under the ledge into a gap, the nut's,
     # and the line carries on into the +Y arm's A-frame further down: the
     # joint ends at the ledge's underside, which is what `far_end` says
-    # (each screw takes the underside rim on its own axis; the app refuses
-    # one off it).
+    # (match each screw's rim to its underside rim by world XY).
     zl = S["ledge_z"] - S["yoke_base_t"]
     unders = [e for e in yoke.body().edges(circular=True)
               if e.radius and abs(e.radius - r_yoke) < 0.01
               and abs(e.midpoint[2] - zl) < 0.01]
-    tilt_blocks = {o[k].id for k in ("tilt_block_a", "tilt_block_b")}
+    yoke_f = o["yoke"].frame()
+    under_world = [
+        (under, yoke_f.origin + under.center[0] * yoke_f.x
+                + under.center[1] * yoke_f.y + under.center[2] * yoke_f.z)
+        for under in unders
+    ]
+    occ_frames = {
+        o[k].id: o[k].frame() for k in ("tilt_block_a", "tilt_block_b")
+    }
+    tilt_blocks = set(occ_frames)
     for occ, rim, kw in jobs:
         if occ.id in tilt_blocks:
-            for under in unders:
-                far = dict(under.ref, occurrence=o["yoke"].id)
-                try:
-                    r = asm.bolt(rim, occ, standard="iso4762", far_end=far,
-                                 **kw)
-                    break
-                except Exception as e:  # off this screw's axis: the next
-                    if "off this hole's axis" not in str(e):
-                        raise
-            else:
-                raise SystemExit("a tilt block screw found no ledge rim")
+            f = occ_frames[occ.id]
+            c = rim.center
+            rw = f.origin + c[0] * f.x + c[1] * f.y + c[2] * f.z
+            hits = [
+                under for under, uw in under_world
+                if math.hypot(uw[0] - rw[0], uw[1] - rw[1]) < 0.1
+            ]
+            if len(hits) != 1:
+                raise SystemExit(
+                    f"tilt block screw at ({rw[0]:.2f}, {rw[1]:.2f}): "
+                    f"expected 1 ledge rim, found {len(hits)}"
+                )
+            far = dict(hits[0].ref, occurrence=o["yoke"].id)
+            r = asm.bolt(rim, occ, standard="iso4762", far_end=far, **kw)
             out.append({"size": r["size"], "length_mm": r["length_mm"],
                         "summary": r["summary"]})
             continue
@@ -374,8 +385,11 @@ def fits(app, asm):
 
 
 def standing(app, asm):
+    from lobole import stages
     asm.activate()
-    r = asm.check_clashes()
+    st = stages.current()
+    r = (st.check(asm.check_clashes, name="standing clash sweep")
+         if st is not None else asm.check_clashes())
     print(f"  standing exact sweep: clean, {r.get('pairs_checked')} pairs, "
           f"{r.get('elapsed_s', 0):.1f} s")
     return {"pairs_checked": r.get("pairs_checked"),
@@ -383,23 +397,35 @@ def standing(app, asm):
 
 
 def run_study(app, asm, name, driver, lo, hi, samples, clock):
-    """A motion study driven from a worm shaft, every sample checked exactly.
-    Run in the background and polled: a sweep this size outlasts an RPC."""
+    """A motion study driven from a worm shaft, every sample checked exactly."""
+    from lobole import stages
     asm.activate()
     st = app.add_motion_study(driver=driver["id"], dof="rotation",
                               **{"from": lo, "to": hi}, samples=samples,
                               clash_mode="exact", name=name)
     sid = st.get("id", st.get("study", {}).get("id"))
-    app.run_motion_study(study=sid, **{"async": True})
-    while True:
-        r = app.motion_status(study=sid)
-        if not r.get("running") and r.get("result") is not None:
-            res = r["result"]
-            break
-        if not r.get("running") and "clean" in r:
-            res = r
-            break
-        time.sleep(2)
+    cur = stages.current()
+    if cur is not None:
+        row = cur.motion(sid, assembly=asm)
+        if row["how"] == "unchecked":
+            out = {"study": sid, "samples": samples, "from_deg": lo,
+                   "to_deg": hi, "clean": "unchecked", "clashes": [],
+                   "clash_count": 0, "unsolved": 0, "how": "unchecked"}
+            clock(f"motion study {name} (unchecked)")
+            print(f"  {name}: unchecked (studies off)")
+            return out, sid
+        res = row.result or {}
+    else:
+        app.run_motion_study(study=sid, **{"async": True})
+        while True:
+            r = app.motion_status(study=sid)
+            if not r.get("running") and r.get("result") is not None:
+                res = r["result"]
+                break
+            if not r.get("running") and "clean" in r:
+                res = r
+                break
+            time.sleep(2)
     clashes = [(sm.get("value", sm.get("driver")), c)
                for sm in res.get("samples", []) for c in sm.get("clashes", [])]
     unsolved = [sm for sm in res.get("samples", []) if not sm.get("solved",
