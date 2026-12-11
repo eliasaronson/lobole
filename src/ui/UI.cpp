@@ -1239,6 +1239,7 @@ void DrawUI(AppState& state) {
     // test uses. After AppendSimulationBCGlyphs above, which publishes the
     // force arrows.
     AppendRouteOverlay(state, measurePrims); // a run being drawn, live runs
+    AppendSightOverlay(state, measurePrims); // last line_of_sight failing lines
     DrawViewportHandles(state, measurePrims);
     measurePrims.insert(measurePrims.end(), handleDecor.begin(),
                         handleDecor.end());

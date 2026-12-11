@@ -582,6 +582,7 @@ set(core_sources
     src/core/mesh/Grow.cpp
     src/core/mesh/Split.cpp
     src/core/mesh/MeshBvh.cpp
+    src/core/mesh/Hull.cpp
     src/core/mesh/Slice.cpp
     src/core/mesh/Facing.cpp
     src/core/mesh/Register.cpp
@@ -616,6 +617,7 @@ set(core_sources
     src/core/features/CurveFeature.cpp
     src/core/features/BooleanFeature.cpp
     src/core/features/CradleFeature.cpp
+    src/core/features/ConvexHullFeature.cpp
     src/core/features/SplitFeature.cpp
     src/core/features/RefineFeature.cpp
     src/core/ElementHistory.cpp

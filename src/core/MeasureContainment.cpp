@@ -26,6 +26,7 @@
 #include <gp_Pnt2d.hxx>
 
 #include <algorithm>
+#include <limits>
 #include <stdexcept>
 
 namespace Measure {
@@ -98,6 +99,35 @@ std::vector<gp_Pnt> Samples(const TopoDS_Shape& piece) {
   return pts;
 }
 
+bool IsUnmodifiedHull(const Body& body) {
+  if (body.reference || body.hullPlanes.empty() || body.createdBy == 0 ||
+      body.shape.GetShape().IsNull())
+    return false;
+  TopTools_IndexedMapOfShape faces;
+  TopExp::MapShapes(body.shape.GetShape(), TopAbs_FACE, faces);
+  if (static_cast<size_t>(faces.Extent()) != body.hullPlanes.size())
+    return false;
+  const std::string prefix = std::to_string(body.createdBy) + "/h";
+  for (int i = 0; i < faces.Extent(); i++) {
+    const std::string* name = body.elementMap.NameOf(i);
+    if (!name || name->compare(0, prefix.size(), prefix) != 0)
+      return false;
+  }
+  return true;
+}
+
+const Body* SingleHullBody(const std::vector<Body>& bodiesB) {
+  const Body* found = nullptr;
+  for (const Body& b : bodiesB) {
+    if (b.reference || b.shape.GetShape().IsNull())
+      continue;
+    if (found != nullptr)
+      return nullptr;
+    found = &b;
+  }
+  return (found && IsUnmodifiedHull(*found)) ? found : nullptr;
+}
+
 } // namespace
 
 std::expected<ContainmentReport, std::string>
@@ -112,6 +142,32 @@ Containment(const std::vector<Body>& bodiesA, const std::vector<Body>& bodiesB,
         std::string("the volume has no solid to be inside of"));
   ContainmentReport r;
   try {
+    // Fast path against a single unmodified ConvexHull body: evaluate the
+    // largest plane excess over A's vertices and edge/face samples with no
+    // boolean.
+    if (B.size() == 1) {
+      if (const Body* hullBody = SingleHullBody(bodiesB)) {
+        for (const TopoDS_Shape& a : A) {
+          for (const gp_Pnt& p : Samples(a)) {
+            if (cancel && cancel->load())
+              return std::unexpected(std::string("cancelled"));
+            const glm::dvec3 pt(p.X(), p.Y(), p.Z());
+            double excess = -std::numeric_limits<double>::infinity();
+            for (const Body::HullPlane& hp : hullBody->hullPlanes)
+              excess = std::max(excess, glm::dot(hp.normal, pt) - hp.offset);
+            if (excess > 1e-6) {
+              r.inside = false;
+              r.points++;
+              if (excess > r.protrusionMm) {
+                r.protrusionMm = excess;
+                r.worstAt = pt;
+              }
+            }
+          }
+        }
+        return r;
+      }
+    }
     // What of each solid of A lies outside every solid of B: each cut by
     // each in turn, so no argument holds two solids that overlap.
     std::vector<TopoDS_Shape> pieces;

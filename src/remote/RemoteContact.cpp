@@ -2541,23 +2541,25 @@ void SightCheckAllowedKeys(const json& obj,
   }
 }
 
-std::vector<uint64_t> ResolveSightOccurrence(ui::AppState& state, const json& v,
+std::vector<uint64_t> ResolveSightOccurrence(ui::AppState& state,
+                                             const AssemblyDocument& asmDoc,
+                                             const json& v,
                                              const std::string& what) {
   if (v.is_number_integer()) {
     const int64_t id = v.get<int64_t>();
     if (id < 0)
       throw std::runtime_error(what + ": occurrence id " + v.dump() +
                                " must be non-negative");
-    const auto r = sight::Scene::ResolveOccurrenceId(*state.assembly,
-                                                     static_cast<uint64_t>(id));
+    const auto r =
+        sight::Scene::ResolveOccurrenceId(asmDoc, static_cast<uint64_t>(id));
     if (!r)
       throw std::runtime_error(what + ": " + r.error());
     return *r;
   }
   if (v.is_string()) {
     const auto r = sight::Scene::ResolveOccurrence(
-        *state.assembly, ui::PartResolverFor(state),
-        ui::AssemblyResolverFor(state), v.get<std::string>());
+        asmDoc, ui::PartResolverFor(state), ui::AssemblyResolverFor(state),
+        v.get<std::string>());
     if (!r)
       throw std::runtime_error(what + ": " + r.error());
     return *r;
@@ -2590,6 +2592,7 @@ void ParseBodyFilterList(const json& bodiesVal,
 }
 
 std::vector<size_t> ResolveSightTargets(ui::AppState& state,
+                                        const AssemblyDocument& asmDoc,
                                         const sight::Scene& scene,
                                         const json& listVal, bool allowEmpty,
                                         bool requireMatter,
@@ -2615,7 +2618,8 @@ std::vector<size_t> ResolveSightTargets(ui::AppState& state,
       SightCheckAllowedKeys(entry, {"occurrence", "bodies"}, label);
       if (!entry.contains("occurrence"))
         throw std::runtime_error(label + " requires 'occurrence'");
-      chain = ResolveSightOccurrence(state, entry.at("occurrence"), label);
+      chain =
+          ResolveSightOccurrence(state, asmDoc, entry.at("occurrence"), label);
       dispLabel = entry.at("occurrence").is_string()
                       ? entry.at("occurrence").get<std::string>()
                       : ChainText(chain);
@@ -2624,7 +2628,7 @@ std::vector<size_t> ResolveSightTargets(ui::AppState& state,
         ParseBodyFilterList(entry.at("bodies"), bodyNames, bodyIndices, label);
       }
     } else {
-      chain = ResolveSightOccurrence(state, entry, label);
+      chain = ResolveSightOccurrence(state, asmDoc, entry, label);
       dispLabel =
           entry.is_string() ? entry.get<std::string>() : ChainText(chain);
     }
@@ -2676,10 +2680,10 @@ sight::ClipPlane ParseClipPlane(const json& v, const std::string& what) {
   return cp;
 }
 
-std::vector<sight::ResolvedRegion> ParseSightRegions(ui::AppState& state,
-                                                     const sight::Scene& scene,
-                                                     const json& val,
-                                                     const std::string& what) {
+std::vector<sight::ResolvedRegion>
+ParseSightRegions(ui::AppState& state, const AssemblyDocument& asmDoc,
+                  const sight::Scene& scene, const json& val,
+                  const std::string& what) {
   std::vector<const json*> entries;
   if (val.is_object()) {
     entries.push_back(&val);
@@ -2735,7 +2739,7 @@ std::vector<sight::ResolvedRegion> ParseSightRegions(ui::AppState& state,
     }
 
     const std::vector<uint64_t> chain =
-        ResolveSightOccurrence(state, obj.at("occurrence"), label);
+        ResolveSightOccurrence(state, asmDoc, obj.at("occurrence"), label);
     const std::string occLabel = obj.at("occurrence").is_string()
                                      ? obj.at("occurrence").get<std::string>()
                                      : ChainText(chain);
@@ -2795,8 +2799,9 @@ std::vector<sight::ResolvedRegion> ParseSightRegions(ui::AppState& state,
   return out;
 }
 
-sight::Scene BuildSightScene(ui::AppState& state) {
-  auto scene = sight::Scene::Build(*state.assembly, ui::PartResolverFor(state),
+sight::Scene BuildSightScene(ui::AppState& state,
+                             const AssemblyDocument& asmDoc) {
+  auto scene = sight::Scene::Build(asmDoc, ui::PartResolverFor(state),
                                    ui::AssemblyResolverFor(state));
   if (!scene)
     throw std::runtime_error("assembly cannot be walked: " + scene.error());
@@ -2813,7 +2818,7 @@ std::vector<RayCrossing> RayCrossingsOf(const sight::RayResult& r) {
 }
 
 RayCastAnswer RunRayCast(ui::AppState& state, const RpcParams& p) {
-  const sight::Scene scene = BuildSightScene(state);
+  const sight::Scene scene = BuildSightScene(state, *state.assembly);
 
   const bool hasRays = p.contains("rays");
   const bool hasOrigins = p.contains("origins_mm");
@@ -2845,8 +2850,9 @@ RayCastAnswer RunRayCast(ui::AppState& state, const RpcParams& p) {
   const bool defaultAll = p.value("all", false);
   std::vector<size_t> defaultIgnore;
   if (p.contains("ignore"))
-    defaultIgnore = ResolveSightTargets(state, scene, p.at("ignore"), true,
-                                        false, "ray_cast ignore");
+    defaultIgnore =
+        ResolveSightTargets(state, *state.assembly, scene, p.at("ignore"), true,
+                            false, "ray_cast ignore");
 
   const auto parseSingleRay = [&](const json& obj, const std::string& label,
                                   double fallbackMax, bool fallbackAll,
@@ -2900,8 +2906,9 @@ RayCastAnswer RunRayCast(ui::AppState& state, const RpcParams& p) {
                                 : fallbackAll;
     q.ignoreItems = fallbackIgnore;
     if (obj.contains("ignore")) {
-      for (size_t idx : ResolveSightTargets(state, scene, obj.at("ignore"),
-                                            true, false, label + ".ignore"))
+      for (size_t idx :
+           ResolveSightTargets(state, *state.assembly, scene, obj.at("ignore"),
+                               true, false, label + ".ignore"))
         if (std::find(q.ignoreItems.begin(), q.ignoreItems.end(), idx) ==
             q.ignoreItems.end())
           q.ignoreItems.push_back(idx);
@@ -3041,8 +3048,11 @@ SightBlockersOf(const std::vector<sight::SightBlocker>& in) {
   return out;
 }
 
-LineOfSightAnswer RunLineOfSight(ui::AppState& state, const RpcParams& p) {
-  const std::string expectStr = p.at("expect").get<std::string>();
+template <class Params>
+LineOfSightAnswer RunLineOfSightWith(ui::AppState& state,
+                                     const AssemblyDocument& asmDoc,
+                                     const Params& p, bool updateOverlay) {
+  const std::string expectStr = p.at("expect").template get<std::string>();
   sight::SightExpect expect;
   if (expectStr == "clear") {
     expect = sight::SightExpect::Clear;
@@ -3063,25 +3073,26 @@ LineOfSightAnswer RunLineOfSight(ui::AppState& state, const RpcParams& p) {
 
   double spacingMm = 0.0;
   if (p.contains("spacing_mm")) {
-    spacingMm = p.at("spacing_mm").get<double>();
+    spacingMm = p.at("spacing_mm").template get<double>();
     if (!std::isfinite(spacingMm) || spacingMm <= 0.0)
       throw std::runtime_error("line_of_sight: spacing_mm must be positive");
   }
 
-  const sight::Scene scene = BuildSightScene(state);
+  const sight::Scene scene = BuildSightScene(state, asmDoc);
 
   sight::SightQuery query;
   query.expect = expect;
   if (p.contains("ignore"))
-    query.ignoreItems = ResolveSightTargets(state, scene, p.at("ignore"), true,
-                                            false, "line_of_sight ignore");
+    query.ignoreItems =
+        ResolveSightTargets(state, asmDoc, scene, p.at("ignore"), true, false,
+                            "line_of_sight ignore");
   if (p.contains("by"))
-    query.byItems = ResolveSightTargets(state, scene, p.at("by"), false, true,
-                                        "line_of_sight by");
+    query.byItems = ResolveSightTargets(state, asmDoc, scene, p.at("by"), false,
+                                        true, "line_of_sight by");
 
   // Parse and resolve `to` before `from` or any cast.
   const std::vector<sight::ResolvedRegion> toRegs =
-      ParseSightRegions(state, scene, p.at("to"), "to");
+      ParseSightRegions(state, asmDoc, scene, p.at("to"), "to");
   auto toSpacing = scene.SampleRegions(toRegs, spacingMm, query.toSamples);
   if (!toSpacing)
     throw std::runtime_error("line_of_sight: " + toSpacing.error());
@@ -3124,13 +3135,14 @@ LineOfSightAnswer RunLineOfSight(ui::AppState& state, const RpcParams& p) {
         sg.points.push_back(SightVec3(pts[k], glabel + ".points_mm[" +
                                                   std::to_string(k) + "]"));
       if (g.contains("ignore"))
-        sg.ignoreItems = ResolveSightTargets(state, scene, g.at("ignore"), true,
-                                             false, glabel + ".ignore");
+        sg.ignoreItems =
+            ResolveSightTargets(state, asmDoc, scene, g.at("ignore"), true,
+                                false, glabel + ".ignore");
       query.fromGroups.push_back(std::move(sg));
     }
   } else {
     const std::vector<sight::ResolvedRegion> fromRegs =
-        ParseSightRegions(state, scene, fromVal, "from");
+        ParseSightRegions(state, asmDoc, scene, fromVal, "from");
     auto fs = scene.SampleRegions(fromRegs, spacingMm, query.fromSamples);
     if (!fs)
       throw std::runtime_error("line_of_sight: " + fs.error());
@@ -3187,7 +3199,45 @@ LineOfSightAnswer RunLineOfSight(ui::AppState& state, const RpcParams& p) {
       sl.hit_mm = Xyz(*lr.hit);
     out.worst.push_back(std::move(sl));
   }
+  if (updateOverlay) {
+    state.sightOverlay = {};
+    if (state.activePart >= 0 &&
+        static_cast<size_t>(state.activePart) < state.parts.size())
+      state.sightOverlay.assemblyId = state.parts[state.activePart].id;
+    state.sightOverlay.lines.reserve(out.worst.size());
+    for (const SightLine& sl : out.worst) {
+      ui::AppState::SightOverlayState::Line ol;
+      ol.from = glm::vec3(sl.from_mm[0], sl.from_mm[1], sl.from_mm[2]);
+      ol.to = glm::vec3(sl.to_mm[0], sl.to_mm[1], sl.to_mm[2]);
+      ol.blocked = sl.blocked;
+      if (sl.hit_mm)
+        ol.hit = glm::vec3((*sl.hit_mm)[0], (*sl.hit_mm)[1], (*sl.hit_mm)[2]);
+      state.sightOverlay.lines.push_back(std::move(ol));
+    }
+    const auto addBlocker = [&](const std::string& occPath) {
+      if (occPath.empty())
+        return;
+      const auto chain = sight::Scene::ResolveOccurrence(
+          asmDoc, ui::PartResolverFor(state), ui::AssemblyResolverFor(state),
+          occPath);
+      if (!chain)
+        return;
+      if (std::find(state.sightOverlay.blockerChains.begin(),
+                    state.sightOverlay.blockerChains.end(),
+                    *chain) == state.sightOverlay.blockerChains.end())
+        state.sightOverlay.blockerChains.push_back(*chain);
+    };
+    for (const SightBlocker& b : out.blocked_by)
+      addBlocker(b.occurrence);
+    for (const SightLine& sl : out.worst)
+      if (sl.occurrence)
+        addBlocker(*sl.occurrence);
+  }
   return out;
+}
+
+LineOfSightAnswer RunLineOfSight(ui::AppState& state, const RpcParams& p) {
+  return RunLineOfSightWith(state, *state.assembly, p, true);
 }
 
 } // namespace
@@ -4084,6 +4134,119 @@ std::optional<json> HandleContactRpc(ui::AppState& state, Document* docIn,
                        : "known: " + known));
   }
   return std::nullopt;
+}
+
+nlohmann::json RunLineOfSightOn(ui::AppState& state,
+                                const AssemblyDocument& asmDoc,
+                                const nlohmann::json& params,
+                                bool updateOverlay) {
+  return Answer(RunLineOfSightWith(state, asmDoc, params, updateOverlay));
+}
+
+void UpdateSightOverlayFromAnswer(ui::AppState& state,
+                                  const AssemblyDocument& asmDoc,
+                                  const nlohmann::json& answer) {
+  state.sightOverlay = {};
+  if (state.activePart >= 0 &&
+      static_cast<size_t>(state.activePart) < state.parts.size())
+    state.sightOverlay.assemblyId = state.parts[state.activePart].id;
+  for (const json& sl : answer.value("worst", json::array())) {
+    if (!sl.is_object() || !sl.contains("from_mm") || !sl.contains("to_mm"))
+      continue;
+    ui::AppState::SightOverlayState::Line ol;
+    const auto& f = sl.at("from_mm");
+    const auto& t = sl.at("to_mm");
+    ol.from =
+        glm::vec3(f[0].get<double>(), f[1].get<double>(), f[2].get<double>());
+    ol.to =
+        glm::vec3(t[0].get<double>(), t[1].get<double>(), t[2].get<double>());
+    ol.blocked = sl.value("blocked", false);
+    if (sl.contains("hit_mm") && sl.at("hit_mm").is_array()) {
+      const auto& h = sl.at("hit_mm");
+      ol.hit =
+          glm::vec3(h[0].get<double>(), h[1].get<double>(), h[2].get<double>());
+    }
+    state.sightOverlay.lines.push_back(std::move(ol));
+    if (sl.contains("occurrence") && sl.at("occurrence").is_string()) {
+      const auto chain = sight::Scene::ResolveOccurrence(
+          asmDoc, ui::PartResolverFor(state), ui::AssemblyResolverFor(state),
+          sl.at("occurrence").get<std::string>());
+      if (chain && std::find(state.sightOverlay.blockerChains.begin(),
+                             state.sightOverlay.blockerChains.end(),
+                             *chain) == state.sightOverlay.blockerChains.end())
+        state.sightOverlay.blockerChains.push_back(*chain);
+    }
+  }
+  for (const json& b : answer.value("blocked_by", json::array())) {
+    if (!b.is_object() || !b.contains("occurrence") ||
+        !b.at("occurrence").is_string())
+      continue;
+    const auto chain = sight::Scene::ResolveOccurrence(
+        asmDoc, ui::PartResolverFor(state), ui::AssemblyResolverFor(state),
+        b.at("occurrence").get<std::string>());
+    if (chain && std::find(state.sightOverlay.blockerChains.begin(),
+                           state.sightOverlay.blockerChains.end(),
+                           *chain) == state.sightOverlay.blockerChains.end())
+      state.sightOverlay.blockerChains.push_back(*chain);
+  }
+}
+
+nlohmann::json CanonicalizeLineOfSightMeasure(ui::AppState& state,
+                                              const AssemblyDocument& asmDoc,
+                                              const nlohmann::json& measure) {
+  if (!measure.is_object())
+    return measure;
+  json out = measure;
+  const auto canonOcc = [&](const json& v, const std::string& what) -> json {
+    const std::vector<uint64_t> chain =
+        ResolveSightOccurrence(state, asmDoc, v, what);
+    return chain.size() == 1 ? json(chain.front()) : json(ChainText(chain));
+  };
+  const auto canonTargets = [&](json& arr, const std::string& what) {
+    if (!arr.is_array())
+      return;
+    for (size_t i = 0; i < arr.size(); i++) {
+      json& e = arr[i];
+      const std::string label = what + "[" + std::to_string(i) + "]";
+      if (e.is_object() && e.contains("occurrence"))
+        e["occurrence"] = canonOcc(e.at("occurrence"), label + ".occurrence");
+      else if (!e.is_object())
+        e = canonOcc(e, label);
+    }
+  };
+  const auto canonRegions = [&](json& val, const std::string& what) {
+    if (val.is_object()) {
+      if (val.contains("occurrence"))
+        val["occurrence"] =
+            canonOcc(val.at("occurrence"), what + ".occurrence");
+    } else if (val.is_array()) {
+      for (size_t i = 0; i < val.size(); i++)
+        if (val[i].is_object() && val[i].contains("occurrence"))
+          val[i]["occurrence"] =
+              canonOcc(val[i].at("occurrence"),
+                       what + "[" + std::to_string(i) + "].occurrence");
+    }
+  };
+  if (out.contains("ignore"))
+    canonTargets(out["ignore"], "line_of_sight.ignore");
+  if (out.contains("by"))
+    canonTargets(out["by"], "line_of_sight.by");
+  if (out.contains("to"))
+    canonRegions(out["to"], "line_of_sight.to");
+  if (out.contains("from")) {
+    json& fr = out["from"];
+    if (fr.is_object() && fr.contains("groups") && fr.at("groups").is_array()) {
+      for (size_t gi = 0; gi < fr["groups"].size(); gi++) {
+        json& g = fr["groups"][gi];
+        if (g.is_object() && g.contains("ignore"))
+          canonTargets(g["ignore"], "line_of_sight.from.groups[" +
+                                        std::to_string(gi) + "].ignore");
+      }
+    } else {
+      canonRegions(fr, "line_of_sight.from");
+    }
+  }
+  return out;
 }
 
 } // namespace remote

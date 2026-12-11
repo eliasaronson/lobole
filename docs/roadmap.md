@@ -78,7 +78,7 @@ them:
   and FEM constants but no cost, stock form or finish, and a BOM row has a
   standard and a designation but no price, supplier, part number or lead
   time.
-- **Modelling a vehicle asked for:** a convex hull feature; a shell on a
+- **Modelling a vehicle asked for:** a shell on a
   filleted loft (OpenCASCADE's offset fails there); lettering, raised or
   cut; SLS and SLA print processes.
 - **A holder for a scanned object, made and tried.** Each step exists
@@ -155,7 +155,7 @@ them:
   ([rpc.md](scripting/rpc.md#a-refused-call-changes-nothing)); giving each a
   command would let a batch take them too.
 
-- **Queries across an assembly:** ray casting and line of sight; a "near"
+- **Queries across an assembly:** a "near"
   neighbourhood query, and the nearest pair over a motion; a clash's
   penetration depth (an exact clearance on an overlap reads none); a
   `contact` per body; leaf pairs for a named pair of sub-assemblies.

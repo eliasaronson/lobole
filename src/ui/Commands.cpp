@@ -555,6 +555,9 @@ const std::vector<Command>& Table() {
         "part.cradle", [](AppState& s) { return Idle(s) && Producers(s) >= 2; },
         [](AppState& s) { CreateCradle(s); });
     add(
+        "part.convex_hull", [](AppState& s) { return Idle(s); },
+        [](AppState& s) { CreateConvexHull(s); });
+    add(
         "part.align",
         [](AppState& s) { return Idle(s) && HasImportToAlign(s); },
         [](AppState& s) { OpenAlignTool(s); });

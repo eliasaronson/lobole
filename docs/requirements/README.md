@@ -69,6 +69,7 @@ and the call a person would make agree by construction.
 | `motion_value` | assembly | `run_motion_study`, `motion_value` | deg, mm, or their ratio for a slope (the reading's) | `study`, `reading`, `against?`, `take`: at \| slope \| min \| max \| span, `at?` ([motion values](#motion-values)) |
 | `min_radius` | part | `min_radius` (`partmeasure::MinRadius`) | mm, the sharpest convex turn of the surface, 0 at a sharp edge | `bodies?`, `facing?` [x, y, z] or `away_from?` {origin_mm, direction?}, with `within_deg?` ([edge radius](#edge-radius)) |
 | `contained_in` | assembly | `check_containment` | mm, how far `a` reaches outside `b`, 0 inside | `a`, `b` ([occurrences](#pairs-of-occurrences)) ([inside a volume](#inside-a-volume)) |
+| `line_of_sight` | assembly | `line_of_sight` | failing lines/groups count (default `at_most` 0; `detail` carries the RPC answer) | `from`, `to`, `expect`, `by`?, `ignore`?, `spacing_mm`?, `motion_study`? |
 | `route` | assembly | `route_report` | verdict | `route` (its id), `study?` (over a motion study), `checks?` [names], `clearance_to?` [occurrence paths] ([route](#route)) |
 | `cam_verify` | job | `cam_verify` | verdict | `setup`, `resolution?`, `allow_uncut?` [what prefixes] |
 | `expression` | none, or a part | the evaluator (`req::EvaluateIn`) | as `unit` says (default mm) | `expression`, `unit?`, `document?` (a part), `configuration?` (that part's; 0 = base) ([expression](#expression)) |

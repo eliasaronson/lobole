@@ -378,6 +378,16 @@ struct Body {
   // What it weighs when not its material's density (MassOverride, above),
   // stamped from the creating feature beside `material`. Transient.
   MassOverride massOverride;
+
+  // Outward half-space planes (dot(normal, x) <= offset) stamped by a
+  // ConvexHull feature on its solid, transformed alongside the shape by
+  // PlacedBody. Used by Measure::Containment for a boolean-free fast path
+  // when the body is still an unmodified hull (<createdBy>/h*). Transient.
+  struct HullPlane {
+    glm::dvec3 normal{0.0};
+    double offset = 0.0;
+  };
+  std::vector<HullPlane> hullPlanes;
 };
 
 // Why `what` (a feature, a tool, an RPC: "Fillet", "a mate") cannot use

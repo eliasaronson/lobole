@@ -112,6 +112,8 @@ enum class PickSlot : int {
   // (docs/assemblies/README.md#pattern-mates).
   PatternPartA,
   PatternPartB,
+  // ConvexHull source bodies (Body, multi).
+  ConvexHullSources,
 };
 
 // SlotPickState.featureId sentinel for the mate session's connector slots —

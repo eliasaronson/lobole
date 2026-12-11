@@ -204,6 +204,25 @@ Body PlacedBody(const Body& body, const glm::dmat4& xf) {
         mesh::Transformed(*body.mesh, xf));
   else
     out.shape = body.shape.Transformed(xf);
+  if (!body.hullPlanes.empty()) {
+    const glm::dmat3 lin(xf);
+    const double det = glm::determinant(lin);
+    out.hullPlanes.clear();
+    if (std::abs(det) > 1e-12) {
+      const glm::dmat3 invT = glm::transpose(glm::inverse(lin));
+      out.hullPlanes.reserve(body.hullPlanes.size());
+      for (const Body::HullPlane& hp : body.hullPlanes) {
+        const glm::dvec3 n = invT * hp.normal;
+        const double len = glm::length(n);
+        if (len > 1e-12) {
+          const glm::dvec3 nUnit = n / len;
+          const glm::dvec3 pWorld =
+              glm::dvec3(xf * glm::dvec4(hp.normal * hp.offset, 1.0));
+          out.hullPlanes.push_back({nUnit, glm::dot(nUnit, pWorld)});
+        }
+      }
+    }
+  }
   return out;
 }
 

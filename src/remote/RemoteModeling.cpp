@@ -27,6 +27,7 @@
 #include "core/Units.h"
 #include "core/features/BooleanFeature.h"
 #include "core/features/CamProfileFeature.h"
+#include "core/features/ConvexHullFeature.h"
 #include "core/features/CradleFeature.h"
 #include "core/features/DeleteFaceFeature.h"
 #include "core/features/DerivedFeature.h"
@@ -69,6 +70,7 @@
 #include "ui/LiteralActions.h"
 #include "ui/PreviewFeature.h"
 #include "ui/RendererSync.h"
+#include "ui/SketchInteraction.h"
 #include "ui/ToleranceActions.h" // PrintedThreadFor
 
 #include "common/ImageLimits.h"
@@ -1515,6 +1517,15 @@ static constexpr MethodDoc ModelingMethods[] = {
      "count_expr, entity1, entity2, link, near, radius, sketch_id, sources, "
      "step, step_expr",
      remote::NeedsPart, remote::Returns<SketchOpAnswer>()},
+    {"sketch_hull",
+     "Add the 2D convex hull of `points` ([[u, v], ...] in sketch mm) or "
+     "existing sketch `entities` ([entity ids]) as a closed chain of lines "
+     "joined by coincident constraints {sketch_id (or sketch), points | "
+     "entities, construction?}. Refuses fewer than 3 non-collinear points. "
+     "Returns generated (line entity ids), dof, regen, digest.",
+     "construction?:bool, entities?:int[], points?:any[], "
+     "sketch?:int>=1, sketch_id?:int>=1",
+     remote::NeedsPart, remote::Returns<SketchOpAnswer>()},
     {"check_literals",
      "ADVISORY lint for numbers that should be expressions "
      "(docs/variables/README.md#literals-that-should-be-expressions); it "
@@ -2569,6 +2580,10 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
         resp.report = rep;
     if (auto* b = dynamic_cast<const BooleanFeature*>(doc->GetFeature(index)))
       if (auto rep = ReportOf(b->ReportJson()))
+        resp.report = rep;
+    if (auto* ch =
+            dynamic_cast<const ConvexHullFeature*>(doc->GetFeature(index)))
+      if (auto rep = ReportOf(ch->ReportJson()))
         resp.report = rep;
     // A snap hook says what it built and what that does to its root
     // (docs/modeling/README.md#snap-hook).
@@ -4328,6 +4343,79 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
         replaced.push_back(SplineReplaced{r.spline, IdsOf(r.pieces)});
       result.dropped = CutDropsOf(report.dropped);
     }
+    sketch::Solver solver;
+    solver.Load(*sk);
+    if (solver.Solve().ok)
+      solver.WriteBack(sk->entities);
+    sk->RegenerateDerived();
+    doc->Regenerate();
+    auto after = DocumentIO::FeatureToJson(*sk);
+    const auto preDigest = BodyDigestJson(*doc);
+    state.commands->Execute(
+        std::make_unique<ModifyFeatureCommand>(index, before, after), *doc);
+    SetRegen(result, doc, preDigest);
+    return remote::Answer(result);
+  }
+  if (m == "sketch_hull") {
+    const bool hasSid = p.contains("sketch_id");
+    const bool hasSk = p.contains("sketch");
+    if (hasSid == hasSk)
+      throw std::runtime_error(
+          "sketch_hull: specify one of `sketch_id` or `sketch`, not both or "
+          "neither");
+    const uint64_t sketchId = hasSid ? p.at("sketch_id").get<uint64_t>()
+                                     : p.at("sketch").get<uint64_t>();
+    size_t index = 0;
+    Feature* f = doc->FindFeatureById(sketchId, &index);
+    auto* sk = dynamic_cast<SketchFeature*>(f);
+    if (!sk)
+      throw std::runtime_error(
+          "no sketch with id " + std::to_string(sketchId) +
+          ". Sketches here: " + FeatureCandidates(*doc, true) +
+          " (ids come from add_feature results / get_state)");
+    const bool hasPts = p.contains("points");
+    const bool hasEnts = p.contains("entities");
+    if (hasPts == hasEnts)
+      throw std::runtime_error(
+          "sketch_hull: specify one of `points` or `entities`, not both or "
+          "neither");
+    std::vector<glm::dvec2> pts;
+    std::vector<uint32_t> ents;
+    if (hasPts) {
+      const json& arr = p.at("points");
+      if (!arr.is_array() || arr.empty())
+        throw std::runtime_error(
+            "sketch_hull: `points` must be a non-empty list of [u, v]");
+      pts.reserve(arr.size());
+      for (size_t i = 0; i < arr.size(); i++) {
+        const json& pt = arr[i];
+        if (!pt.is_array() || pt.size() != 2 || !pt[0].is_number() ||
+            !pt[1].is_number())
+          throw std::runtime_error("sketch_hull: points[" + std::to_string(i) +
+                                   "] must be [u, v]");
+        pts.emplace_back(pt[0].get<double>(), pt[1].get<double>());
+      }
+    } else {
+      const json& arr = p.at("entities");
+      if (!arr.is_array() || arr.empty())
+        throw std::runtime_error(
+            "sketch_hull: `entities` must be a non-empty list of entity ids");
+      ents.reserve(arr.size());
+      for (size_t i = 0; i < arr.size(); i++) {
+        if (!arr[i].is_number_integer() || arr[i].get<int64_t>() <= 0)
+          throw std::runtime_error("sketch_hull: entities[" +
+                                   std::to_string(i) +
+                                   "] must be a positive entity id");
+        ents.push_back(arr[i].get<uint32_t>());
+      }
+    }
+    const bool construction = p.value("construction", false);
+    auto before = DocumentIO::FeatureToJson(*sk);
+    const auto made = ui::AddSketchHull(*sk, pts, ents, construction);
+    if (!made)
+      throw std::runtime_error(made.error());
+    SketchOpAnswer result;
+    result.generated = IdsOf(*made);
     sketch::Solver solver;
     solver.Load(*sk);
     if (solver.Solve().ok)

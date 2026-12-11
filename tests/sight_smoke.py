@@ -251,6 +251,118 @@ def main():
         expect(los_grp["groups"][1]["holds"] is False, los_grp)
         expect(los_grp["groups"][2]["holds"] is True, los_grp)
 
+        # --- line_of_sight requirement: canonicalization, rename survival,
+        # staleness on move/edit, blocker moving into the line, unresolved ---
+        # Move Post out of the way (y = 80), then register a clear sight
+        # requirement by occurrence *name* — add_requirement canonicalizes
+        # names to stable ids so renaming survives.
+        d.call("set_occurrence_transform", id=post_occ,
+               transform={"position": [0, 80, 0]})
+        req_los = d.call(
+            "add_requirement",
+            name="eye clears post",
+            source="smoke",
+            measure={
+                "kind": "line_of_sight",
+                "document": asm,
+                "from": {"points_mm": [[200, 0, 0]]},
+                "to": {"occurrence": "Lamp",
+                       "faces": [{"feature_id": lamp_f, "element": lens_elem}]},
+                "expect": "clear",
+                "spacing_mm": 2.0,
+            },
+        )
+        req_id = req_los["id"]
+        req_row = req_los["requirement"]
+        # Bound defaults to at_most 0 and measure stores id chains, not names.
+        expect(req_row["bound"]["kind"] == "at_most"
+               and req_row["bound"]["value"] == 0, req_los)
+        expect(req_row["measure"]["to"]["occurrence"] == lamp_occ,
+               req_los)
+
+        checked = d.call("check_requirements", ids=[req_id])["requirements"][0]
+        expect(checked["state"] == "pass", checked)
+        expect(checked["detail"]["failing"] == 0, checked)
+
+        # Renaming Lamp keeps the stored id target intact so re-checking passes.
+        d.call("rename_occurrence", occurrence=lamp_occ, name="LampRenamed")
+        row = d.call("check_requirements", ids=[req_id])["requirements"][0]
+        expect(row["state"] == "pass", row)
+
+        # Moving Post back into the line of sight makes the requirement stale
+        # immediately, and re-checking fails naming Post in detail.blocked_by.
+        d.call("set_occurrence_transform", id=post_occ,
+               transform={"position": [0, 0, 0]})
+        stale_row = next(
+            r for r in d.call("list_requirements")["requirements"]
+            if r["id"] == req_id
+        )
+        expect(stale_row["state"] == "stale", stale_row)
+        failed_row = d.call("check_requirements", ids=[req_id])["requirements"][0]
+        expect(failed_row["state"] == "fail", failed_row)
+        expect(failed_row["detail"]["failing"] > 0, failed_row)
+        expect(failed_row["detail"]["blocked_by"][0]["occurrence"] == "Post",
+               failed_row)
+
+        # Deleting the target occurrence makes the requirement unresolved.
+        d.call("remove_occurrence", id=lamp_occ)
+        unres = d.call("check_requirements", ids=[req_id])["requirements"][0]
+        expect(unres["state"] == "unresolved", unres)
+
+        # --- line_of_sight requirement over a motion_study (worst sample) ---
+        d.call("add_assembly", name="SweepScene")
+        sasm = next(p["id"] for p in d.call("list_parts")["parts"]
+                    if p["name"] == "SweepScene")
+        d.call("set_active_part", part=sasm)
+        slamp = d.call("add_occurrence", part="Lamp", name="SLamp",
+                       fixed=True)["id"]
+        spost = d.call("add_occurrence", part="Post", name="SPost",
+                       transform={"position": [0, 0, 80]})["id"]
+        smate = d.call("add_mate", type="slider", name="slide_z",
+                       a={"occurrence": slamp, "origin": True},
+                       b={"occurrence": spost, "origin": True})["id"]
+        study = d.call("add_motion_study", driver=smate,
+                       **{"from": 80.0}, to=0.0, samples=5)["id"]
+        mreq = d.call(
+            "add_requirement",
+            name="clear over sweep",
+            source="smoke",
+            measure={
+                "kind": "line_of_sight",
+                "document": sasm,
+                "from": {"points_mm": [[200, 0, 0]]},
+                "to": {"occurrence": slamp,
+                       "faces": [{"feature_id": lamp_f, "element": lens_elem}]},
+                "expect": "clear",
+                "spacing_mm": 2.0,
+                "motion_study": study,
+            },
+        )["id"]
+        mchk = d.call("check_requirements", ids=[mreq])["requirements"][0]
+        expect(mchk["state"] == "fail", mchk)
+        expect(mchk["detail"]["failing"] > 0, mchk)
+        expect(mchk["detail"]["blocked_by"][0]["occurrence"] == "SPost",
+               mchk)
+
+        # --- ConvexHull + sketch_hull quick RPC check ---
+        d.call("add_part", name="HullPart")
+        d.call("set_active_part", name="HullPart")
+        sk = d.call("add_feature", feature={
+            "type": "Sketch", "name": "Sk",
+            "plane": {"origin": [0, 0, 0], "normal": [0, 0, 1],
+                      "uAxis": [1, 0, 0]},
+        })
+        sk_lines = d.call("sketch_hull", sketch=sk["id"], points=[
+            [0, 0], [20, 0], [20, 10], [0, 10], [5, 5], [10, 4],
+        ])
+        expect(len(sk_lines["generated"]) == 4, sk_lines)
+        b1 = box(d, (0, 0, 0), (10, 10, 10), "B1")["id"]
+        b2 = box(d, (20, 0, 0), (10, 10, 10), "B2")["id"]
+        ch = d.call("add_feature", feature={
+            "type": "ConvexHull", "name": "Env",
+            "sources": [b1, b2], "reference": True})
+        expect(ch["report"]["faces"] == 6, ch)
+
     print("sight_smoke: ok")
     return 0
 

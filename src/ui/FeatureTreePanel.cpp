@@ -119,6 +119,7 @@ const char* FeatureIcon(const std::string& type) {
       {"Cylinder", "part.cylinder"},
       {"Boolean", "part.boolean"},
       {"Cradle", "part.cradle"},
+      {"ConvexHull", "part.convex_hull"},
       {"Pattern", "part.pattern"},
       {"DatumPlane", "part.datum_plane"},
       {"DatumAxis", "part.datum_axis"},

@@ -247,9 +247,9 @@ bool DecodeSeed(const std::vector<std::string>& words, ElementOrigin& o) {
     o.role = ElementRole::Mesh;
     return true;
   }
-  // Positional: "face<i>", maybe behind a sub-body segment (b<k>, j<k>,
-  // bend<k>, f<k> -- a split, a jog, a bend, a flange).
-  if (Numbered(last, "face")) {
+  // Positional: "face<i>" or ConvexHull "h<i>", maybe behind a sub-body segment
+  // (b<k>, j<k>, bend<k>, f<k> -- a split, a jog, a bend, a flange).
+  if (Numbered(last, "face") || (words.size() == 1 && Numbered(last, "h"))) {
     o.role = ElementRole::Positional;
     return true;
   }

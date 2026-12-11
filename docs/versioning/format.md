@@ -416,6 +416,7 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
+| vNEXT | `ConvexHull` feature (`sources` [feature ids], `reference`?, `deflection_mm`? + `_expr`); faces named `<id>/h<k>`, golden `vNEXT-convex-hull` |
 
 ## Paths in a project
 

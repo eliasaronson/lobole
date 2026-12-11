@@ -1,0 +1,51 @@
+{
+  "format": "designer-document",
+  "version": 277,
+  "features": [
+    {
+      "type": "Box",
+      "name": "Base",
+      "id": 1,
+      "position": [0.0, 0.0, 0.0],
+      "width": 10.0,
+      "depth": 10.0,
+      "height": 10.0
+    },
+    {
+      "type": "Sketch",
+      "name": "Points",
+      "id": 2,
+      "next_entity_id": 3,
+      "plane": {"origin": [0.0, 0.0, 0.0], "normal": [0.0, 0.0, 1.0], "uAxis": [1.0, 0.0, 0.0]},
+      "entities": [
+        {"type": "point", "id": 1, "p": [20.0, 0.0]},
+        {"type": "point", "id": 2, "p": [20.0, 10.0]}
+      ],
+      "constraints": []
+    },
+    {
+      "type": "Frame",
+      "name": "Corner",
+      "id": 3,
+      "kind": "explicit",
+      "origin": [0.0, 0.0, 10.0],
+      "z_axis": [0.0, 0.0, 1.0],
+      "x_axis": [1.0, 0.0, 0.0]
+    },
+    {
+      "type": "ConvexHull",
+      "name": "WedgeHull",
+      "id": 4,
+      "sources": [1, 2, 3],
+      "reference": false
+    },
+    {
+      "type": "ConvexHull",
+      "name": "RefEnvelope",
+      "id": 5,
+      "sources": [1],
+      "reference": true,
+      "deflection_mm": 0.1
+    }
+  ]
+}

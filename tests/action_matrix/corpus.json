@@ -1292,6 +1292,11 @@
       "source": "tests/golden/v276-reported-requirement.json"
     },
     {
+      "design": "golden/vNEXT-convex-hull",
+      "kind": "golden",
+      "source": "tests/golden/vNEXT-convex-hull.json"
+    },
+    {
       "design": "generator/gear",
       "kind": "generator",
       "source": "generators/gear.py"

@@ -7,6 +7,8 @@
 #include "core/sketch/SketchInference.h" // Snap
 #include "ui/AppState.h"
 
+#include <cstdint>
+#include <expected>
 #include <glm/glm.hpp>
 #include <optional>
 #include <string>
@@ -340,5 +342,12 @@ bool PlaceSketchText(AppState& state, glm::dvec2 uv);
 // Re-applies the Tool window's fields to the label being edited, as one undo
 // record. False (textError set) when the edit is refused.
 bool ApplyTextEdit(AppState& state);
+
+// Computes the 2D convex hull of `points` (or the points of `entities` inside
+// `sketch`) and adds it as a closed chain of lines joined by Coincident
+// constraints. Returns the created line entity ids, or an error string.
+std::expected<std::vector<uint32_t>, std::string>
+AddSketchHull(SketchFeature& sketch, const std::vector<glm::dvec2>& points,
+              const std::vector<uint32_t>& entities, bool construction = false);
 
 } // namespace ui

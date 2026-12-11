@@ -1348,6 +1348,7 @@ bool AdoptProject(AppState& state, LoadedProject&& loaded, std::string* error) {
       state.nextRequirementId = std::max(state.nextRequirementId, r.id + 1);
     AdoptAssertionsAsRequirements(state);
     state.requirementsEdits++;
+    state.sightOverlay = {};
     for (const auto& pj : index.value("parameters", nlohmann::json::array()))
       state.projectParameters.push_back({pj.at("name").get<std::string>(),
                                          pj.at("expression").get<std::string>(),

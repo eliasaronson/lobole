@@ -66,6 +66,7 @@ add_executable(designer_tests
     test_measure_seal.cpp
     test_measure_radius.cpp
     test_measure_containment.cpp
+    test_hull.cpp
     test_sight.cpp
     test_motion_value.cpp
     test_measure_extents.cpp

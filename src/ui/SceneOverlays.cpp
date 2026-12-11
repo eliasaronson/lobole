@@ -76,6 +76,7 @@
 #include "ui/SelectionPipeline.h" // ResolveFaceItem (Hole select-first)
 #include "ui/SimulationActions.h"
 #include "ui/SketchInteraction.h" // SketchUVToScreen
+#include "ui/SketchOverlay.h"     // AppendPrimLine, AppendPrimDot
 #include <nlohmann/json.hpp>
 
 #include "thirdparty/stb_image.h" // stbi_info_from_memory (impl in IBL.cpp)
@@ -702,6 +703,29 @@ bool EffectivePlaneVisibility(const AppState& state) {
     return true;
   const bool hasBodies = state.document && !state.document->GetBodies().empty();
   return state.showPlanes && !hasBodies; // auto-hide once the part has geometry
+}
+
+void AppendSightOverlay(AppState& state, std::vector<PrimVertex>& out) {
+  if (!state.assembly || state.sightOverlay.lines.empty())
+    return;
+  if (state.activePart < 0 ||
+      static_cast<size_t>(state.activePart) >= state.parts.size() ||
+      state.parts[state.activePart].id != state.sightOverlay.assemblyId)
+    return;
+  constexpr glm::vec4 kBlocked{0.95f, 0.20f, 0.20f, 0.95f};
+  constexpr glm::vec4 kBlockedTail{0.95f, 0.20f, 0.20f, 0.45f};
+  constexpr glm::vec4 kHitDot{1.00f, 0.30f, 0.20f, 1.00f};
+  for (const AppState::SightOverlayState::Line& l : state.sightOverlay.lines) {
+    if (l.blocked && l.hit) {
+      AppendPrimLine(l.from, *l.hit, 2.4f, kBlocked, out);
+      AppendPrimLine(*l.hit, l.to, 1.8f, kBlockedTail, out);
+      AppendPrimDot(*l.hit, 4.2f, kHitDot, out);
+    } else {
+      AppendPrimLine(l.from, l.to, 2.4f, kBlocked, out);
+    }
+    AppendPrimDot(l.from, 2.6f, kBlocked, out);
+    AppendPrimDot(l.to, 2.6f, kBlocked, out);
+  }
 }
 
 } // namespace ui

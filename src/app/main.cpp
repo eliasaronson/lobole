@@ -67,6 +67,7 @@
 #include "ui/ProjectActions.h"
 #include "ui/RendererSync.h"
 #include "ui/RouteTool.h" // ResetRouteSession
+#include "ui/SceneOverlays.h"
 #include "ui/SelectionPipeline.h"
 #include "ui/SettingsWindow.h"
 #include "ui/SimulationActions.h"
@@ -1310,6 +1311,11 @@ static std::string DeviceLostRefusal() {
 // themselves; the target maintenance below is a frame's business alone.
 static void SyncOffscreenScene() {
   ui::SyncRenderersToDocument(g_App);
+  if (g_App.sketchRenderer && g_App.sketchRenderer->IsInitialized()) {
+    std::vector<PrimVertex> prims;
+    ui::AppendSightOverlay(g_App, prims);
+    g_App.sketchRenderer->SetOverlayPrimitives(std::move(prims));
+  }
   // Skipping the rebinds would leave the mesh renderer sampling destroyed
   // views on the first quality change.
   if (g_ShadowRenderer && g_MeshRenderer &&

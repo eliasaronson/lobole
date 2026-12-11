@@ -2253,6 +2253,48 @@ void RegisterModelingGuiTests(ImGuiTestEngine* engine) {
     ctx->Yield();
   };
 
+  t = IM_REGISTER_TEST(engine, "defaults",
+                       "convex_hull_selected_bodies_creates_solid");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    ctx->SetRef("//##MainMenuBar");
+    ctx->MenuClick("File/New");
+    ctx->Yield();
+    // Two disjoint boxes on Top: selecting both and invoking ConvexHull builds
+    // their closed envelope cleanly.
+    Doc()->AddFeature(std::make_unique<BoxFeature>(
+        "BoxA", glm::dvec3{0.0, 0.0, 0.0}, 10.0, 10.0, 10.0));
+    Doc()->AddFeature(std::make_unique<BoxFeature>(
+        "BoxB", glm::dvec3{20.0, 0.0, 0.0}, 10.0, 10.0, 10.0));
+    Doc()->Regenerate();
+    const uint64_t idA = Doc()->GetFeature(0)->GetId();
+    const uint64_t idB = Doc()->GetFeature(1)->GetId();
+    s_App->selection.items.clear();
+    ui::SelectionItem selA;
+    selA.kind = ui::SelectionItem::Kind::Feature;
+    selA.id = idA;
+    ui::SelectionItem selB;
+    selB.kind = ui::SelectionItem::Kind::Feature;
+    selB.id = idB;
+    s_App->selection.items.push_back(selA);
+    s_App->selection.items.push_back(selB);
+    ctx->Yield();
+
+    ToolbarClick(ctx, "###tb_convex_hull");
+    ctx->Yield();
+    IM_CHECK(ui::HasPendingFeature(*s_App));
+    const ImGuiTestItemInfo accept =
+        ctx->ItemInfo("//###ToolWindow/###tw_accept");
+    IM_CHECK((accept.ItemFlags & ImGuiItemFlags_Disabled) == 0);
+    ui::AcceptPendingFeature(*s_App);
+    ctx->Yield();
+
+    Feature* made = Doc()->GetFeature(Doc()->FeatureCount() - 1);
+    IM_CHECK(made != nullptr);
+    IM_CHECK_EQ(made->TypeName(), "ConvexHull");
+    IM_CHECK(made->GetError().empty());
+    IM_CHECK_EQ(Doc()->GetBodies().size(), size_t(3));
+  };
+
   // U10: a Body slot is fillable from the named row in the tree, not only
   // from the viewport — and a pick that lands on nothing says so.
   t = IM_REGISTER_TEST(engine, "loft", "two_profiles_via_the_section_combo");

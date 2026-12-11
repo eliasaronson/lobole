@@ -675,7 +675,7 @@ bool WaitForStudyResult(ImGuiTestContext* ctx, uint64_t studyId) {
   return false;
 }
 
-const ToolCase kToolCases[48] = {
+const ToolCase kToolCases[49] = {
     // The primitives stand on something: each arms a face/plane pick, and
     // the Top plane of an empty part is enough for its defaults.
     {"box", "###tb_box", Needs::Nothing, Expect::PickThenChanges},
@@ -712,6 +712,8 @@ const ToolCase kToolCases[48] = {
     // Refine on an already-clean box has nothing to merge: no change here is
     // the honest answer, so this case pins "accepts cleanly", not "changes".
     {"refine", "###tb_refine", Needs::Body, Expect::HarmlessNoOp},
+    {"convex_hull", "###tb_convex_hull", Needs::Nothing,
+     Expect::RefusesVisibly},
     {"shell", "###tb_shell", Needs::Body, Expect::RefusesUntilPicked},
     {"draft", "###tb_draft", Needs::Body, Expect::RefusesUntilPicked},
     {"delete_face", "###tb_delete_face", Needs::Body,

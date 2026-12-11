@@ -28,6 +28,7 @@
 #include "core/features/BaseFlangeFeature.h"
 #include "core/features/BooleanFeature.h"
 #include "core/features/CamProfileFeature.h"
+#include "core/features/ConvexHullFeature.h"
 #include "core/features/CornerReliefFeature.h"
 #include "core/features/CradleFeature.h"
 #include "core/features/CurveFeature.h"
@@ -1068,6 +1069,54 @@ void DrawCradleParams(AppState& state, CradleFeature& cr, size_t index,
                         report.value("deviation_mm", 0.0));
 }
 
+void DrawConvexHullParams(AppState& state, ConvexHullFeature& ch, size_t index,
+                          bool commit) {
+  bool ref = ch.reference;
+  if (ImGui::Checkbox("Reference body", &ref)) {
+    nlohmann::json before = DocumentIO::FeatureToJson(ch);
+    ch.reference = ref;
+    CommitDiscrete(state, ch, before, index, commit);
+  }
+  const nlohmann::json report = ch.ReportJson();
+  const double usedDefl =
+      report.is_object() ? report.value("deflection_mm", 0.0) : 0.0;
+  bool customDefl = ch.hasDeflection;
+  if (ImGui::Checkbox("Own deflection", &customDefl)) {
+    nlohmann::json before = DocumentIO::FeatureToJson(ch);
+    ch.hasDeflection = customDefl;
+    if (customDefl && !(ch.deflectionMm.value > 0.0))
+      ch.deflectionMm.value = usedDefl > 0.0 ? usedDefl : 0.05;
+    CommitDiscrete(state, ch, before, index, commit);
+  }
+  if (ch.hasDeflection) {
+    ExprDim(state, ch, index, commit, "Deflection (mm)", ch.deflectionMm, 1e-4);
+  } else if (usedDefl > 0.0) {
+    ImGui::TextDisabled("Deflection: %.4g mm (from box)", usedDefl);
+  }
+  PickSlotRow(state, ch, PickSlot::ConvexHullSources,
+              ch.sources.empty()
+                  ? ""
+                  : std::to_string(ch.sources.size()) + " selected");
+  for (size_t i = 0; i < ch.sources.size(); i++) {
+    ImGui::PushID(static_cast<int>(i));
+    const Feature* src = state.document
+                             ? state.document->FindFeatureById(ch.sources[i])
+                             : nullptr;
+    const std::string label =
+        src ? src->GetName() : ("#" + std::to_string(ch.sources[i]));
+    if (ImGui::SmallButton("x")) {
+      nlohmann::json before = DocumentIO::FeatureToJson(ch);
+      ch.sources.erase(ch.sources.begin() + static_cast<ptrdiff_t>(i));
+      CommitDiscrete(state, ch, before, index, commit);
+      ImGui::PopID();
+      break;
+    }
+    ImGui::SameLine();
+    ImGui::TextUnformatted(label.c_str());
+    ImGui::PopID();
+  }
+}
+
 // A combo listing earlier body-producing features; sets `sourceId`.
 void SourceBodyCombo(AppState& state, Feature& owner, uint64_t& sourceId,
                      size_t index, bool commit) {
@@ -1226,6 +1275,38 @@ bool ApplySlotItem(AppState& state, Feature& f, PickSlot slot,
         cr != nullptr && item.kind == SelectionItem::Kind::Body) {
       (slot == PickSlot::CradleTarget ? cr->targetId : cr->toolId) = item.id;
       return true;
+    }
+    return false;
+  case PickSlot::ConvexHullSources:
+    if (auto* ch = dynamic_cast<ConvexHullFeature*>(&f);
+        ch != nullptr && (item.kind == SelectionItem::Kind::Body ||
+                          item.kind == SelectionItem::Kind::Feature)) {
+      if (item.kind == SelectionItem::Kind::Feature && state.document) {
+        const Feature* src = state.document->FindFeatureById(item.id);
+        bool valid = dynamic_cast<const SketchFeature*>(src) != nullptr ||
+                     dynamic_cast<const FrameFeature*>(src) != nullptr;
+        if (!valid) {
+          for (const Body& b : state.document->GetBodies()) {
+            if (b.createdBy == item.id) {
+              valid = true;
+              break;
+            }
+          }
+        }
+        if (!valid)
+          return false;
+      }
+      const auto it =
+          std::find(ch->sources.begin(), ch->sources.end(), item.id);
+      if (it == ch->sources.end()) {
+        ch->sources.push_back(item.id);
+        return true;
+      }
+      if (liveRegen) {
+        ch->sources.erase(it);
+        return true;
+      }
+      return false;
     }
     return false;
   case PickSlot::PatternSource:
@@ -1608,6 +1689,11 @@ std::vector<SlotSpec> SlotSpecsFor(const Feature& feature) {
             {PickSlot::CradleTool, "Scan", kBody, false,
              "Pick the scan to shape it to"}};
   }
+  if (dynamic_cast<const ConvexHullFeature*>(&feature) != nullptr) {
+    constexpr uint32_t kRow = SlotKind(SelectionItem::Kind::Feature);
+    return {{PickSlot::ConvexHullSources, "Sources", kBody | kRow, true,
+             "Click bodies or select sketches/frames (click again to remove)"}};
+  }
   if (dynamic_cast<const PatternFeature*>(&feature) != nullptr) {
     return {{PickSlot::PatternSource, "Source", kBody, false,
              "Pick the body to pattern, or a cut's tree row to pattern "
@@ -1762,6 +1848,10 @@ bool SlotFilled(const Feature& feature, PickSlot slot) {
     auto* cr = dynamic_cast<const CradleFeature*>(&feature);
     return cr != nullptr &&
            (slot == PickSlot::CradleTarget ? cr->targetId : cr->toolId) != 0;
+  }
+  case PickSlot::ConvexHullSources: {
+    auto* ch = dynamic_cast<const ConvexHullFeature*>(&feature);
+    return ch != nullptr && !ch->sources.empty();
   }
   case PickSlot::PatternSource: {
     auto* pat = dynamic_cast<const PatternFeature*>(&feature);
@@ -2914,6 +3004,8 @@ void DrawFeatureParamWidgets(AppState& state, Feature& feature, size_t index,
     DrawBooleanParams(state, *boo, index, commit);
   } else if (auto* cr = dynamic_cast<CradleFeature*>(&feature)) {
     DrawCradleParams(state, *cr, index, commit);
+  } else if (auto* ch = dynamic_cast<ConvexHullFeature*>(&feature)) {
+    DrawConvexHullParams(state, *ch, index, commit);
   } else if (auto* pat = dynamic_cast<PatternFeature*>(&feature)) {
     DrawPatternParams(state, *pat, index, commit);
   } else if (auto* dr = dynamic_cast<DraftFeature*>(&feature)) {

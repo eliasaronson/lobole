@@ -17,6 +17,7 @@
 #include <string>
 #include <vector>
 
+class AssemblyDocument;
 class Document;
 namespace Measure {
 struct SealReport;
@@ -121,5 +122,26 @@ std::shared_ptr<const SequenceCheck> ReadSequenceCheck(ui::AppState& state);
 nlohmann::json RunSequenceCheck(const SequenceCheck& c,
                                 const std::atomic<bool>& cancel,
                                 std::atomic<double>& fraction);
+
+// Evaluates `line_of_sight` over an explicit assembly document (the active
+// assembly, or one posed at a motion study sample) and returns the
+// `LineOfSightAnswer` JSON. When `updateOverlay` is true, records the failing
+// lines and blocker chains into `state.sightOverlay` for viewport rendering.
+nlohmann::json RunLineOfSightOn(ui::AppState& state,
+                                const AssemblyDocument& asmDoc,
+                                const nlohmann::json& params,
+                                bool updateOverlay = true);
+
+// Updates `state.sightOverlay` from a `LineOfSightAnswer` JSON payload for the
+// active assembly.
+void UpdateSightOverlayFromAnswer(ui::AppState& state,
+                                  const AssemblyDocument& asmDoc,
+                                  const nlohmann::json& answer);
+
+// Resolves any occurrence names/paths inside a `line_of_sight` requirement's
+// measure into stable occurrence id / id-chain references.
+nlohmann::json CanonicalizeLineOfSightMeasure(ui::AppState& state,
+                                              const AssemblyDocument& asmDoc,
+                                              const nlohmann::json& measure);
 
 } // namespace remote

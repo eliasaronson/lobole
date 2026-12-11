@@ -36,6 +36,7 @@
 #include "core/drawing/DrawingRender.h"
 #include "core/features/BaseFlangeFeature.h"
 #include "core/features/BooleanFeature.h"
+#include "core/features/ConvexHullFeature.h"
 #include "core/features/CornerReliefFeature.h"
 #include "core/features/CradleFeature.h"
 #include "core/features/CurveFeature.h"
@@ -513,6 +514,49 @@ void CreateCradle(AppState& state) {
   // half of it, refused visibly without a process.
   BeginPreviewFeature(state, std::make_unique<CradleFeature>(
                                  NextName(state, "Cradle"), target, tool));
+}
+
+void CreateConvexHull(AppState& state) {
+  if (!state.document)
+    return;
+  std::vector<uint64_t> sources;
+  const auto pushUnique = [&](uint64_t id) {
+    if (id == 0)
+      return;
+    if (std::find(sources.begin(), sources.end(), id) == sources.end())
+      sources.push_back(id);
+  };
+  for (const SelectionItem& item : state.selection.items) {
+    if (item.kind == SelectionItem::Kind::Body) {
+      pushUnique(item.id);
+    } else if (item.kind == SelectionItem::Kind::Face ||
+               item.kind == SelectionItem::Kind::Edge) {
+      pushUnique(item.element.featureId);
+    } else if (item.kind == SelectionItem::Kind::Feature) {
+      const Feature* f = state.document->FindFeatureById(item.id);
+      if (!f)
+        continue;
+      if (dynamic_cast<const SketchFeature*>(f) != nullptr ||
+          dynamic_cast<const FrameFeature*>(f) != nullptr) {
+        pushUnique(item.id);
+        continue;
+      }
+      for (const Body& b : state.document->GetBodies()) {
+        if (b.createdBy == item.id) {
+          pushUnique(item.id);
+          break;
+        }
+      }
+    }
+  }
+  if (sources.empty()) {
+    state.sketchEdit.actionMsg =
+        "Convex hull: select one or more bodies, sketches or frames first.";
+    return;
+  }
+  BeginPreviewFeature(
+      state, std::make_unique<ConvexHullFeature>(NextName(state, "ConvexHull"),
+                                                 std::move(sources)));
 }
 
 void CreateMirror(AppState& state) {

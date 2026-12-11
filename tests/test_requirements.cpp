@@ -204,6 +204,36 @@ TEST_CASE("an unknown measure or bound is refused, naming the accepted ones",
   CHECK_THAT(Refusal(m, atLeast), ContainsSubstring("non-empty list"));
   m["bodies"] = {1.5};
   CHECK_THAT(Refusal(m, atLeast), ContainsSubstring("not 1.5"));
+
+  // line_of_sight: numeric count (0 failing), stable occurrence ids/chains.
+  const json los{{"kind", "line_of_sight"},
+                 {"document", 1},
+                 {"from", {{"points_mm", {{100, 0, 0}}}}},
+                 {"to", {{"occurrence", 2}}},
+                 {"expect", "clear"}};
+  CHECK(Refusal(los, {{"kind", "at_most"}, {"value", 0}}).empty());
+  CHECK_THAT(Refusal(los, {{"kind", "pass"}}),
+             ContainsSubstring("is a number"));
+  json badLos = los;
+  badLos["expect"] = "maybe";
+  CHECK_THAT(Refusal(badLos, {{"kind", "at_most"}, {"value", 0}}),
+             ContainsSubstring("accepted: clear, blocked"));
+  CHECK(Refusal({{"kind", "line_of_sight"},
+                 {"document", 1},
+                 {"from", {{"points_mm", {{100, 0, 0}}}}},
+                 {"to", {{"occurrence", 2}}},
+                 {"expect", "blocked"},
+                 {"by", {3}}},
+                {{"kind", "at_most"}, {"value", 0}})
+            .empty());
+  badLos = los;
+  badLos["by"] = {3};
+  CHECK_THAT(Refusal(badLos, {{"kind", "at_most"}, {"value", 0}}),
+             ContainsSubstring("only accepted when `expect` is 'blocked'"));
+  badLos = los;
+  badLos["to"] = {{"occurrence", "Lamp"}};
+  CHECK_THAT(Refusal(badLos, {{"kind", "at_most"}, {"value", 0}}),
+             ContainsSubstring("ids, not names"));
 }
 
 TEST_CASE("a measure key of the wrong type is refused by its own name",

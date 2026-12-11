@@ -22,6 +22,8 @@
 #include "core/Angles.h"
 #include "core/AssemblySolve.h"
 #include "core/DesignSweep.h"
+#include "core/ElementHistory.h"
+#include "core/ElementOrigin.h"
 #include "core/Expression.h"
 #include "core/InputHash.h"
 #include "core/Measure.h"
@@ -35,6 +37,7 @@
 #include "core/PartMeasures.h"
 #include "core/Receipt.h"
 #include "core/Requirements.h"
+#include "core/RouteMotion.h"
 #include "core/fem/FemSolver.h"
 #include "core/fem/FemStudy.h"
 #include "core/io/ReadContext.h"
@@ -222,6 +225,10 @@ const MethodDoc RequirementMethods[] = {
      "largest number there is: min_radius), contained_in {document: "
      "assembly, a, b: occurrence ids or id chains} (mm: how far a reaches "
      "outside the volume b, 0 inside, bounded at_most; check_containment), "
+     "line_of_sight {document: assembly, from, to, expect: clear|blocked, "
+     "by?, ignore?, spacing_mm?, motion_study?} (count of failing lines, or "
+     "failing groups when `from` has `groups`; default bound at_most 0; over "
+     "a motion study, the worst sample; line_of_sight), "
      "cam_verify {document: job, setup, resolution?, "
      "allow_uncut?: [what prefixes]}, "
      "reported {by: who computes it, inputs?: {documents?: [ids], studies?: "
@@ -808,6 +815,151 @@ uint64_t CurrentHash(ui::AppState& state, const req::Requirement& r,
       if (!needOcc("a") || !needOcc("b"))
         return 0;
     }
+    if (kind == "line_of_sight") {
+      const auto parts = ui::PartResolverFor(state);
+      const auto collectLeaves = [&](const std::vector<uint64_t>& chain,
+                                     std::vector<const Document*>& outDocs) {
+        const AssemblyDocument* curAsm = a;
+        const Occurrence* target = nullptr;
+        for (size_t k = 0; k < chain.size(); k++) {
+          target = curAsm ? curAsm->FindById(chain[k]) : nullptr;
+          if (!target)
+            return;
+          if (k + 1 < chain.size()) {
+            if (target->refKind != OccurrenceRef::Assembly)
+              return;
+            curAsm = ui::AssemblyDocById(state, target->partId);
+          }
+        }
+        if (!target)
+          return;
+        auto walk = [&](auto& self, const Occurrence& occ) -> void {
+          if (!occ.visible)
+            return;
+          if (occ.refKind == OccurrenceRef::Part) {
+            if (const Document* d = parts(occ.partId, occ.configurationId))
+              outDocs.push_back(d);
+            return;
+          }
+          if (const AssemblyDocument* sub =
+                  ui::AssemblyDocById(state, occ.partId))
+            for (const Occurrence& child : sub->GetOccurrences())
+              self(self, child);
+        };
+        walk(walk, *target);
+      };
+      const auto checkTarget = [&](const json& entry, const std::string& label,
+                                   bool allowMissingBodiesWhenNoLeaves) {
+        const json& occVal = entry.is_object() ? entry.at("occurrence") : entry;
+        const std::vector<uint64_t> chain = req::OccurrenceChain(occVal, label);
+        std::string gone;
+        if (ui::OccurrenceAtChain(state, *a, chain, &gone) == nullptr) {
+          why =
+              gone + " from '" + state.parts[*slot].name + "' (" + label + ")";
+          return false;
+        }
+        std::vector<const Document*> leafDocs;
+        collectLeaves(chain, leafDocs);
+        if (entry.is_object() && entry.contains("bodies")) {
+          if (leafDocs.empty() && allowMissingBodiesWhenNoLeaves)
+            return true;
+          for (const json& b : entry.at("bodies")) {
+            bool matched = false;
+            for (const Document* d : leafDocs) {
+              const auto& bodies = d->GetBodies();
+              if (b.is_string()) {
+                const std::string want = b.get<std::string>();
+                for (const Body& bd : bodies)
+                  if (bd.name == want)
+                    matched = true;
+              } else if (b.is_number_integer()) {
+                const size_t idx = static_cast<size_t>(b.get<int64_t>());
+                if (idx < bodies.size())
+                  matched = true;
+              }
+            }
+            if (!matched) {
+              why = "body " + b.dump() + " not found on '" + label + "' in '" +
+                    state.parts[*slot].name + "'";
+              return false;
+            }
+          }
+        }
+        if (entry.is_object() && entry.contains("faces")) {
+          if (leafDocs.empty()) {
+            why = "'" + label + "' resolves to no visible geometry in '" +
+                  state.parts[*slot].name + "'";
+            return false;
+          }
+          for (const json& fj : entry.at("faces")) {
+            const ElementRef ref{fj.at("feature_id").get<uint64_t>(),
+                                 fj.at("element").get<std::string>()};
+            bool resolved = false;
+            for (const Document* d : leafDocs) {
+              std::vector<Body> nonRef;
+              for (const Body& bd : d->GetBodies())
+                if (!bd.reference)
+                  nonRef.push_back(bd);
+              if (topo::FindOwningBody(nonRef, ref, topo::ElementKind::Face,
+                                       "face", nullptr) != nullptr) {
+                resolved = true;
+                break;
+              }
+            }
+            if (!resolved) {
+              why = "face {" + std::to_string(ref.featureId) + ", '" +
+                    ref.name + "'} on '" + label + "' did not resolve in '" +
+                    state.parts[*slot].name + "'";
+              return false;
+            }
+          }
+        }
+        return true;
+      };
+      const auto checkTargetList = [&](const json& arr,
+                                       const std::string& label,
+                                       bool allowMissingBodies) {
+        for (size_t i = 0; i < arr.size(); i++)
+          if (!checkTarget(arr[i], label + "[" + std::to_string(i) + "]",
+                           allowMissingBodies))
+            return false;
+        return true;
+      };
+      const auto checkRegions = [&](const json& val, const std::string& label) {
+        if (val.is_object()) {
+          if (val.contains("occurrence") && !checkTarget(val, label, false))
+            return false;
+        } else if (val.is_array()) {
+          for (size_t i = 0; i < val.size(); i++)
+            if (val[i].is_object() && val[i].contains("occurrence") &&
+                !checkTarget(val[i], label + "[" + std::to_string(i) + "]",
+                             false))
+              return false;
+        }
+        return true;
+      };
+      if (m.contains("ignore") &&
+          !checkTargetList(m.at("ignore"), "ignore", true))
+        return 0;
+      if (m.contains("by") && !checkTargetList(m.at("by"), "by", false))
+        return 0;
+      if (!checkRegions(m.at("to"), "to"))
+        return 0;
+      const json& fr = m.at("from");
+      if (fr.is_object() && fr.contains("groups")) {
+        const json& gs = fr.at("groups");
+        for (size_t gi = 0; gi < gs.size(); gi++) {
+          if (gs[gi].contains("ignore") &&
+              !checkTargetList(gs[gi].at("ignore"),
+                               "from.groups[" + std::to_string(gi) + "].ignore",
+                               true))
+            return 0;
+        }
+      } else {
+        if (!checkRegions(fr, "from"))
+          return 0;
+      }
+    }
     if (kind == "motion_value") {
       // The points, directions and mates it reads (the spec itself was
       // checked when it was written).
@@ -845,10 +997,12 @@ uint64_t CurrentHash(ui::AppState& state, const req::Requirement& r,
     }
     if (kind == "motion_clean" || kind == "follower" ||
         kind == "motion_value" ||
-        ((kind == "clearance" || kind == "seal") &&
+        ((kind == "clearance" || kind == "seal" || kind == "line_of_sight") &&
          m.contains("motion_study"))) {
-      study = needStudy(kind == "clearance" || kind == "seal" ? "motion_study"
-                                                              : "study");
+      study = needStudy(kind == "clearance" || kind == "seal" ||
+                                kind == "line_of_sight"
+                            ? "motion_study"
+                            : "study");
       if (!study)
         return 0;
     }
@@ -867,6 +1021,8 @@ uint64_t CurrentHash(ui::AppState& state, const req::Requirement& r,
         h.U64(MotionStudyKey(state, *a, *study));
       }
     } else if (study) {
+      if (kind == "line_of_sight")
+        h.U64(AssemblyKey(state, *a));
       h.U64(MotionStudyKey(state, *a, *study));
     } else if (kind == "clearance" || kind == "contact" || kind == "seal" ||
                kind == "insertion" || kind == "contained_in") {
@@ -3063,6 +3219,70 @@ Taken MeasureContainedIn(ui::AppState& state, const json& m, const Ctx& ctx) {
   return t;
 }
 
+Taken MeasureLineOfSight(ui::AppState& state, const json& m, const Ctx& ctx) {
+  Taken t;
+  const bool hasGroups =
+      m.at("from").is_object() && m.at("from").contains("groups");
+  t.unit = hasGroups ? "groups" : "lines";
+  json callParams{
+      {"from", m.at("from")}, {"to", m.at("to")}, {"expect", m.at("expect")}};
+  for (const char* k : {"by", "ignore", "spacing_mm"})
+    if (m.contains(k))
+      callParams[k] = m.at(k);
+  if (!m.contains("motion_study")) {
+    const json ans = Call(state, "line_of_sight", callParams);
+    t.value = static_cast<double>(ans.at("failing").get<size_t>());
+    t.detail = ans;
+    return t;
+  }
+  const uint64_t sid = m.at("motion_study").get<uint64_t>();
+  if ((t.waitJob = RunStudy(state, "run_motion_study", "study", sid, ctx)))
+    return t;
+  const motion::Result* res = ui::MotionResultFor(state, sid);
+  if (!res)
+    throw std::runtime_error("motion study " + std::to_string(sid) +
+                             " has no result");
+  const MotionStudy* study = state.assembly->FindMotionStudyById(sid);
+  const bool turns = study && study->driverDof == MateDof::Rotation;
+  size_t unsolved = 0;
+  for (const motion::Sample& s : res->samples)
+    if (!s.solved)
+      unsolved++;
+  if (unsolved > 0)
+    throw std::runtime_error(std::to_string(unsolved) + " of " +
+                             std::to_string(res->samples.size()) +
+                             " samples of motion study " + std::to_string(sid) +
+                             " did not solve, so the answer there is unknown");
+  if (res->samples.empty())
+    throw std::runtime_error("motion study " + std::to_string(sid) +
+                             " has no samples");
+
+  size_t worstFailing = 0;
+  double worstAt = res->samples.front().value;
+  json worstAns;
+  bool haveWorst = false;
+  for (const motion::Sample& s : res->samples) {
+    const AssemblyDocument posed = route::PosedAt(*state.assembly, s);
+    json ans = RunLineOfSightOn(state, posed, callParams, false);
+    const size_t failing = ans.at("failing").get<size_t>();
+    if (!haveWorst || failing > worstFailing) {
+      haveWorst = true;
+      worstFailing = failing;
+      worstAt = s.value;
+      worstAns = std::move(ans);
+    }
+  }
+  UpdateSightOverlayFromAnswer(state, *state.assembly, worstAns);
+  worstAns["samples"] = res->samples.size();
+  if (turns)
+    worstAns["worst_at_driver_deg"] = angles::ToDegrees(worstAt);
+  else
+    worstAns["worst_at_driver_mm"] = worstAt;
+  t.value = static_cast<double>(worstFailing);
+  t.detail = std::move(worstAns);
+  return t;
+}
+
 // A route's checks, where its parts stand or over a motion study
 // (docs/requirements/README.md#route): route_report's answer for it, every
 // check (or the listed ones) passing or unchecked.
@@ -3378,6 +3598,8 @@ Taken MeasureOn(ui::AppState& state, const req::Requirement& r,
     return MeasureMinRadius(state, m);
   if (kind == "contained_in")
     return MeasureContainedIn(state, m, ctx);
+  if (kind == "line_of_sight")
+    return MeasureLineOfSight(state, m, ctx);
   if (kind == "cam_verify")
     return MeasureCamVerify(state, m, ctx);
   if (kind == "reported")
@@ -4070,6 +4292,12 @@ void RefuseDocumentByName(const ui::AppState& state, const json& measure) {
 
 RequirementRow AddRequirement(ui::AppState& state, req::Requirement r) {
   RefuseDocumentByName(state, r.measure);
+  if (r.Kind() == "line_of_sight" && r.measure.is_object()) {
+    if (const auto slot = DocSlot(state, r.Document(), "assembly", nullptr)) {
+      if (const AssemblyDocument* a = ui::SlotAssembly(state, *slot))
+        r.measure = CanonicalizeLineOfSightMeasure(state, *a, r.measure);
+    }
+  }
   req::Validate(r.measure, r.bound);
   RefuseUnresolvable(state, r);
   r.id = state.nextRequirementId++;
@@ -5849,7 +6077,10 @@ std::optional<json> HandleRequirementsRpc(ui::AppState& state,
          (kind != "reported" && !req::MeasureKeys(kind).empty() &&
           !req::IsNumericKind(kind))))
       r.bound = PassBound();
-    else
+    else if (!p.contains("bound") && kind == "line_of_sight") {
+      r.bound.kind = "at_most";
+      r.bound.value = ExprValue(0.0);
+    } else
       r.bound = req::BoundFromJson(p.at("bound"));
     RequirementAdded added;
     added.requirement = AddRequirement(state, std::move(r));
@@ -5870,6 +6101,12 @@ std::optional<json> HandleRequirementsRpc(ui::AppState& state,
     if (p.contains("bound"))
       r.bound = req::BoundFromJson(p.at("bound"));
     RefuseDocumentByName(state, r.measure);
+    if (r.Kind() == "line_of_sight" && r.measure.is_object()) {
+      if (const auto slot = DocSlot(state, r.Document(), "assembly", nullptr)) {
+        if (const AssemblyDocument* a = ui::SlotAssembly(state, *slot))
+          r.measure = CanonicalizeLineOfSightMeasure(state, *a, r.measure);
+      }
+    }
     req::Validate(r.measure, r.bound);
     RefuseUnresolvable(state, r);
     r.revision = live.revision + 1;

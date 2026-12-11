@@ -11,6 +11,7 @@
 #include "core/features/DatumPlaneFeature.h"
 #include "core/features/SketchFeature.h"
 #include "core/io/Serialization.h"
+#include "core/mesh/Hull.h"
 #include "core/sketch/SketchInference.h"
 #include "core/sketch/SketchOrientation.h"
 #include "core/sketch/SketchProfile.h"
@@ -1132,6 +1133,46 @@ bool ApplyTextEdit(AppState& state) {
       std::make_unique<ModifyFeatureCommand>(index, before, after),
       *state.document);
   return true;
+}
+
+std::expected<std::vector<uint32_t>, std::string>
+AddSketchHull(SketchFeature& sketch, const std::vector<glm::dvec2>& points,
+              const std::vector<uint32_t>& entities, bool construction) {
+  std::vector<glm::dvec2> pts = points;
+  if (!entities.empty()) {
+    for (uint32_t eid : entities) {
+      const size_t idx = sketch.IndexOfEntity(eid);
+      if (idx == SIZE_MAX)
+        return std::unexpected("sketch_hull: unknown entity id " +
+                               std::to_string(eid));
+      for (const auto& [which, uv] : EntityPoints(sketch.entities[idx])) {
+        (void)which;
+        pts.push_back(uv);
+      }
+    }
+  }
+  const auto hullPts = hull::Compute2D(pts);
+  if (!hullPts)
+    return std::unexpected("sketch_hull: " + hullPts.error());
+
+  const size_t n = hullPts->size();
+  std::vector<uint32_t> lineIds;
+  lineIds.reserve(n);
+  for (size_t i = 0; i < n; i++) {
+    sketch::Line line;
+    line.a = (*hullPts)[i];
+    line.b = (*hullPts)[(i + 1) % n];
+    line.construction = construction;
+    lineIds.push_back(sketch.AddEntity(line));
+  }
+  for (size_t i = 0; i < n; i++) {
+    sketch::Constraint c;
+    c.kind = sketch::ConstraintKind::Coincident;
+    c.a = {lineIds[i], 1};
+    c.b = {lineIds[(i + 1) % n], 0};
+    sketch.constraints.push_back(c);
+  }
+  return lineIds;
 }
 
 } // namespace ui

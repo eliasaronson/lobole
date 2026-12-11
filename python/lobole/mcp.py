@@ -664,6 +664,16 @@ FEATURE_ROWS: list[tuple[tuple[str, ...], str]] = [
   tip's slope. Faces <id>/root_fillet_front, /root_fillet_back, /catch,
   /land, /ramp, /tip, /flank_front|back|left|right
   (docs/modeling/README.md#snap-hook)."""),
+    (("ConvexHull",), """- ConvexHull (3D convex hull solid or reference envelope over sources):
+  {"type": "ConvexHull", "name": str, "sources": [feature ids] (bodies
+  including Derived and reference bodies, Sketch points, or Frame origins),
+  "reference"?: bool (true makes a reference body instead of a solid),
+  "deflection_mm"?: num>0 (+_expr; tessellation deflection for curved
+  surfaces, mm, defaulting from the sources' bounding box)}. Refuses fewer
+  than 4 non-coplanar points, naming what each source contributed. Faces
+  are named <id>/h<k> in deterministic outward-normal order; containment
+  against a ConvexHull body uses a fast plane check without a boolean
+  (docs/modeling/README.md#features)."""),
 ]
 
 FEATURE_TAIL = f"""Call the `describe` tool for the authoritative method/type/enum lists.
@@ -691,8 +701,8 @@ FEATURE_FORMATS = (FEATURE_HEAD + "\n\n"
 FEATURES_TOPIC = "features"
 FEATURE_INDEX = """Feature types, by family:
 - Sketch and solids: Sketch (2D entities and constraints on a plane, a
-  face or a datum), Extrude, Revolve, Sweep, Loft, Pipe, Rib, Boolean;
-  Box / Cylinder / Sphere (a primitive placed on a face or a plane).
+  face or a datum), Extrude, Revolve, Sweep, Loft, Pipe, Rib, Boolean,
+  ConvexHull; Box / Cylinder / Sphere (a primitive placed on a face or a plane).
 - Reference: DatumPlane, DatumAxis, Frame (a named frame mates anchor
   to), Curve3D (a 3D path), HolePattern (a joint's hole layout).
 - On a body: Fillet / Chamfer (edges: names, or ONE query with

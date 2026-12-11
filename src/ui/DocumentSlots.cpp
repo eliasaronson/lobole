@@ -256,6 +256,7 @@ void ReplaceDocument(AppState& state, std::unique_ptr<Document> doc) {
   for (const req::Requirement& r : state.requirements)
     state.nextRequirementId = std::max(state.nextRequirementId, r.id + 1);
   state.requirementsEdits++;
+  state.sightOverlay = {};
   state.document->SetProjectSymbols(&state.projectSymbols);
   state.document->SetProjectParameters(&state.projectParameters);
   {

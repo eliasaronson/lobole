@@ -69,6 +69,9 @@ void CreateBoolean(AppState& state);
 // mesh body (else the newest body) is the scan, the body made before it the
 // block.
 void CreateCradle(AppState& state);
+// Convex hull of selected bodies, sketches or frames; refuses visibly with
+// none selected (defaults/* suite).
+void CreateConvexHull(AppState& state);
 
 // Starts a preview of a mirror / linear pattern of the most-recent body.
 void CreateMirror(AppState& state);

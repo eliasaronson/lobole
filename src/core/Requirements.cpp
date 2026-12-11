@@ -160,6 +160,14 @@ const std::vector<KindSpec>& Specs() {
        "assembly",
        {"document", "a", "b"},
        {"document", "a", "b"}},
+      // Straight-line visibility / shielding across a placed assembly
+      // (docs/inspect/README.md#line-of-sight).
+      {"line_of_sight",
+       true,
+       "assembly",
+       {"document", "from", "to", "expect", "by", "ignore", "spacing_mm",
+        "motion_study"},
+       {"document", "from", "to", "expect"}},
       {"cam_verify",
        false,
        "job",
@@ -269,14 +277,16 @@ void ValidateTypes(const std::string& kind, const char* document,
   for (const char* k :
        {"offset", "resolution", "allowance_mm", "lead_in_mm", "speed_rpm",
         "max_pressure_angle_deg", "within_deg", "deflection_mm", "fold_deg",
-        "permissible_strain_pct", "design_factor"})
+        "permissible_strain_pct", "design_factor", "spacing_mm"})
     if (m.contains(k) && !m.at(k).is_number())
       refuse(k, "a number");
   for (const char* k : {"samples", "rotations"})
     if (m.contains(k) &&
         !(m.at(k).is_number_integer() && m.at(k).get<int64_t>() >= 1))
       refuse(k, "a whole number");
-  for (const char* k : {"by", "expression", "unit"})
+  if (kind != "line_of_sight" && m.contains("by") && !m.at("by").is_string())
+    refuse("by", "text");
+  for (const char* k : {"expression", "unit"})
     if (m.contains(k) && !m.at(k).is_string())
       refuse(k, "text");
 }
@@ -624,6 +634,173 @@ void ValidateValues(const std::string& kind, const json& m) {
       throw std::runtime_error(
           "cam_verify allow_uncut is a list of what-prefixes ('M4') the job "
           "may leave uncut");
+  } else if (kind == "line_of_sight") {
+    oneOf("expect", {"clear", "blocked"});
+    const std::string exp = m.at("expect").get<std::string>();
+    if (exp == "clear" && m.contains("by"))
+      throw std::runtime_error(
+          "line_of_sight: `by` is only accepted when `expect` is 'blocked'");
+    if (exp == "blocked" &&
+        (!m.contains("by") || !m.at("by").is_array() || m.at("by").empty()))
+      throw std::runtime_error(
+          "line_of_sight: `expect: \"blocked\"` requires non-empty `by`");
+    if (m.contains("spacing_mm")) {
+      const double sp = m.at("spacing_mm").get<double>();
+      if (!std::isfinite(sp) || sp <= 0.0)
+        throw std::runtime_error("line_of_sight: `spacing_mm` must be > 0");
+    }
+    const auto vec3 = [](const json& v, const std::string& what) {
+      if (!v.is_array() || v.size() != 3 ||
+          !std::all_of(v.begin(), v.end(), [](const json& c) {
+            return c.is_number() && std::isfinite(c.get<double>());
+          }))
+        throw std::runtime_error(what + " is [x, y, z], not " + v.dump());
+    };
+    const auto checkBodies = [](const json& b, const std::string& what) {
+      if (!b.is_array() || b.empty())
+        throw std::runtime_error(
+            what + ".bodies is a non-empty list of body names or indices");
+      for (size_t i = 0; i < b.size(); i++) {
+        const json& e = b[i];
+        if (!((e.is_string() && !e.get<std::string>().empty()) ||
+              (e.is_number_integer() && e.get<int64_t>() >= 0)))
+          throw std::runtime_error(what + ".bodies[" + std::to_string(i) +
+                                   "] is a body name or non-negative index");
+      }
+    };
+    const auto checkTargets = [&](const json& arr, bool allowEmpty,
+                                  const std::string& what) {
+      if (!arr.is_array() || (!allowEmpty && arr.empty()))
+        throw std::runtime_error(what + " is a " +
+                                 (allowEmpty ? "" : "non-empty ") +
+                                 "list of occurrence targets");
+      for (size_t i = 0; i < arr.size(); i++) {
+        const json& e = arr[i];
+        const std::string label = what + "[" + std::to_string(i) + "]";
+        if (e.is_object()) {
+          readctx::RefuseUnknownKeys(e, {"occurrence", "bodies"}, label);
+          if (!e.contains("occurrence"))
+            throw std::runtime_error(label + " requires `occurrence`");
+          (void)OccurrenceChain(e.at("occurrence"), label + ".occurrence");
+          if (e.contains("bodies"))
+            checkBodies(e.at("bodies"), label);
+        } else {
+          (void)OccurrenceChain(e, label);
+        }
+      }
+    };
+    const auto checkRegion = [&](const json& obj, const std::string& label) {
+      if (!obj.is_object())
+        throw std::runtime_error(label + " must be a region object");
+      readctx::RefuseUnknownKeys(
+          obj, {"points_mm", "occurrence", "bodies", "faces", "clip"}, label);
+      const bool hasPts = obj.contains("points_mm");
+      const bool hasOcc = obj.contains("occurrence");
+      if (hasPts == hasOcc)
+        throw std::runtime_error(
+            label + " must specify either `points_mm` or `occurrence`");
+      if (obj.contains("clip")) {
+        const json& cl = obj.at("clip");
+        if (!cl.is_object())
+          throw std::runtime_error(label + ".clip is {origin_mm, normal}");
+        readctx::RefuseUnknownKeys(cl, {"origin_mm", "normal"},
+                                   label + ".clip");
+        if (!cl.contains("origin_mm") || !cl.contains("normal"))
+          throw std::runtime_error(label +
+                                   ".clip requires `origin_mm` and `normal`");
+        vec3(cl.at("origin_mm"), label + ".clip.origin_mm");
+        vec3(cl.at("normal"), label + ".clip.normal");
+        const json& n = cl.at("normal");
+        if (std::hypot(n[0].get<double>(), n[1].get<double>(),
+                       n[2].get<double>()) <= 1e-12)
+          throw std::runtime_error(label + ".clip.normal must be non-zero");
+      }
+      if (hasPts) {
+        if (obj.contains("bodies") || obj.contains("faces"))
+          throw std::runtime_error(
+              label + ": `bodies`/`faces` cannot be combined with `points_mm`");
+        const json& pts = obj.at("points_mm");
+        if (!pts.is_array() || pts.empty())
+          throw std::runtime_error(label +
+                                   ".points_mm must be a non-empty list");
+        for (size_t k = 0; k < pts.size(); k++)
+          vec3(pts[k], label + ".points_mm[" + std::to_string(k) + "]");
+        return;
+      }
+      (void)OccurrenceChain(obj.at("occurrence"), label + ".occurrence");
+      if (obj.contains("bodies") && obj.contains("faces"))
+        throw std::runtime_error(label +
+                                 ": specify `bodies` or `faces`, not both");
+      if (obj.contains("bodies"))
+        checkBodies(obj.at("bodies"), label);
+      if (obj.contains("faces")) {
+        const json& fs = obj.at("faces");
+        if (!fs.is_array() || fs.empty())
+          throw std::runtime_error(label + ".faces must be a non-empty list");
+        for (size_t k = 0; k < fs.size(); k++) {
+          const json& fj = fs[k];
+          const std::string fl = label + ".faces[" + std::to_string(k) + "]";
+          if (!fj.is_object())
+            throw std::runtime_error(fl + " must be {feature_id, element}");
+          readctx::RefuseUnknownKeys(fj, {"feature_id", "element"}, fl);
+          if (!fj.contains("feature_id") || !fj.contains("element"))
+            throw std::runtime_error(fl +
+                                     " requires `feature_id` and `element`");
+          if (!fj.at("feature_id").is_number_integer() ||
+              fj.at("feature_id").get<int64_t>() <= 0)
+            throw std::runtime_error(fl +
+                                     ".feature_id must be a positive integer");
+          if (!fj.at("element").is_string() ||
+              fj.at("element").get<std::string>().empty())
+            throw std::runtime_error(fl +
+                                     ".element must be a non-empty string");
+        }
+      }
+    };
+    const auto checkRegions = [&](const json& val, const std::string& what) {
+      if (val.is_object()) {
+        checkRegion(val, what);
+      } else if (val.is_array() && !val.empty()) {
+        for (size_t i = 0; i < val.size(); i++)
+          checkRegion(val[i], what + "[" + std::to_string(i) + "]");
+      } else {
+        throw std::runtime_error(
+            what + " must be a region object or non-empty list of them");
+      }
+    };
+    if (m.contains("ignore"))
+      checkTargets(m.at("ignore"), true, "line_of_sight.ignore");
+    if (m.contains("by"))
+      checkTargets(m.at("by"), false, "line_of_sight.by");
+    checkRegions(m.at("to"), "line_of_sight.to");
+    const json& fromVal = m.at("from");
+    if (fromVal.is_object() && fromVal.contains("groups")) {
+      readctx::RefuseUnknownKeys(fromVal, {"groups"}, "line_of_sight.from");
+      const json& groups = fromVal.at("groups");
+      if (!groups.is_array() || groups.empty())
+        throw std::runtime_error(
+            "line_of_sight: `from.groups` must be a non-empty list");
+      for (size_t gi = 0; gi < groups.size(); gi++) {
+        const json& g = groups[gi];
+        const std::string gl =
+            "line_of_sight.from.groups[" + std::to_string(gi) + "]";
+        if (!g.is_object())
+          throw std::runtime_error(gl + " must be an object");
+        readctx::RefuseUnknownKeys(g, {"name", "points_mm", "ignore"}, gl);
+        if (g.contains("name") && !g.at("name").is_string())
+          throw std::runtime_error(gl + ".name must be a string");
+        if (!g.contains("points_mm") || !g.at("points_mm").is_array() ||
+            g.at("points_mm").empty())
+          throw std::runtime_error(gl + ".points_mm must be a non-empty list");
+        for (size_t k = 0; k < g.at("points_mm").size(); k++)
+          vec3(g.at("points_mm")[k],
+               gl + ".points_mm[" + std::to_string(k) + "]");
+        if (g.contains("ignore"))
+          checkTargets(g.at("ignore"), true, gl + ".ignore");
+      }
+    } else {
+      checkRegions(fromVal, "line_of_sight.from");
+    }
   } else if (kind == "reported") {
     if (m.at("by").get<std::string>().empty())
       throw std::runtime_error(
@@ -1230,6 +1407,10 @@ std::vector<std::string> FindingLines(const json& row) {
     for (const json& f : b.value("findings", json::array()))
       lines.push_back(b.value("designation", std::string("bearing")) + ": " +
                       FindingText(f));
+  for (const json& b : detail.value("blocked_by", json::array()))
+    lines.push_back("blocked by " + b.value("occurrence", std::string()) + "/" +
+                    b.value("body", std::string()) + " (" +
+                    std::to_string(b.value("lines", size_t{0})) + " lines)");
   for (const char* k : {"reason", "note"})
     if (detail.contains(k) && detail.at(k).is_string())
       lines.push_back(detail.at(k).get<std::string>());

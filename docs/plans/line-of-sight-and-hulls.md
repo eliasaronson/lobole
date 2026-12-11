@@ -198,8 +198,8 @@ deleted, after one run that prints both answers side by side:
 |---|---|---|
 | 1 | `Segment` on `collide::Mesh`, `sight::Scene`, `ray_cast` | 2 |
 | 2 | `line_of_sight`: regions, sampling, facing, `expect`, groups, grazes settled on the B-Rep | 3 |
-| 3 | The requirement kind (and over a motion study), the lines drawn in the viewport | 2 |
-| 4 | `ConvexHull`, `sketch_hull`, the containment path against a hull | 3 |
+| 3 | The requirement kind (and over a motion study), the lines drawn in the viewport (landed) | 2 |
+| 4 | `ConvexHull`, `sketch_hull`, the containment path against a hull (landed) | 3 |
 | 5 | The generator on them, both answers printed once, the Python removed | 2.5 |
 
 1-3 and 4 are file-disjoint and can run as two worktrees.

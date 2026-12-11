@@ -13,6 +13,7 @@
 #include "core/features/BearingFeature.h"
 #include "core/features/BooleanFeature.h"
 #include "core/features/CamProfileFeature.h"
+#include "core/features/ConvexHullFeature.h"
 #include "core/features/CopeFeature.h"
 #include "core/features/CornerReliefFeature.h"
 #include "core/features/CradleFeature.h"
@@ -1934,6 +1935,12 @@ json FeatureToJson(const Feature& feature) {
     if (cr->hasResolution) {
       WriteExpr(j, "resolution_mm", cr->resolutionMm);
     }
+  } else if (auto* ch = dynamic_cast<const ConvexHullFeature*>(&feature)) {
+    j["sources"] = ch->sources;
+    if (ch->reference)
+      j["reference"] = true;
+    if (ch->hasDeflection)
+      WriteExpr(j, "deflection_mm", ch->deflectionMm);
   } else if (auto* sp = dynamic_cast<const SplitFeature*>(&feature)) {
     j["body_id"] = sp->bodyId;
     if (sp->knife == SplitKnifeKind::Face) {
@@ -2967,6 +2974,15 @@ static constexpr FeatureTypeInfo kFeatureTypes[] = {
      "clearance_mm_expr?:string, direction?:number[3], "
      "direction_expr?:string[], sweep?:bool, "
      "resolution_mm?:number, resolution_mm_expr?:string"},
+    {"ConvexHull", kVersionNEXT,
+     "sources (feature ids: bodies of the part including Derived and "
+     "reference bodies, sketches with points, or Frames whose origins are "
+     "used), reference? (true: make a reference body envelope instead of a "
+     "solid), deflection_mm? (+_expr; curved surface tessellation "
+     "deflection, mm, defaulting from the sources' box). Faces are named "
+     "<id>/h<k> in normal order",
+     "sources:int[], reference?:bool, deflection_mm?:number>0, "
+     "deflection_mm_expr?:string"},
     {"Split", 39,
      "body_id, knife: \"plane\" (default) with datum_id or base_plane, "
      "offset (+_expr); or \"face\" with face {feature_id, element}",
@@ -3365,6 +3381,8 @@ std::unique_ptr<Feature> FeatureFromJson(const json& j) {
              {"target_id", "tool_id", "clearance_mm", "clearance_mm_expr",
               "direction", "direction_expr", "sweep", "resolution_mm",
               "resolution_mm_expr"}},
+            {"ConvexHull",
+             {"sources", "reference", "deflection_mm", "deflection_mm_expr"}},
             {"Split",
              {"body_id", "knife", "face", "datum_id", "base_plane", "offset",
               "offset_expr"}},
@@ -4646,6 +4664,36 @@ std::unique_ptr<Feature> FeatureFromJson(const json& j) {
       cr->resolutionMm.expr = ReadExprText(j, "resolution_mm");
     }
     out = std::move(cr);
+  } else if (type == "ConvexHull") { // vNEXT
+    if (!j.contains("sources"))
+      throw std::runtime_error(
+          "ConvexHull requires `sources` (a non-empty list of feature ids: "
+          "bodies, sketches or frames)");
+    std::vector<uint64_t> sources = UniqueIds(j.at("sources"), "sources");
+    if (sources.empty())
+      throw std::runtime_error(
+          "ConvexHull: `sources` must be a non-empty list of feature ids");
+    auto ch = std::make_unique<ConvexHullFeature>(name, std::move(sources));
+    if (j.contains("reference")) {
+      if (!j.at("reference").is_boolean())
+        throw std::runtime_error("ConvexHull reference is true or false, not " +
+                                 j.at("reference").dump());
+      ch->reference = j.at("reference").get<bool>();
+    }
+    if (j.contains("deflection_mm") || j.contains("deflection_mm_expr")) {
+      ch->hasDeflection = true;
+      if (j.contains("deflection_mm") && !j.at("deflection_mm").is_number())
+        throw std::runtime_error(
+            "ConvexHull deflection_mm is a positive number (mm), not " +
+            j.at("deflection_mm").dump());
+      ch->deflectionMm = j.value("deflection_mm", 0.0);
+      ch->deflectionMm.expr = ReadExprText(j, "deflection_mm");
+      if (ch->deflectionMm.expr.empty() &&
+          (!std::isfinite(ch->deflectionMm.value) ||
+           ch->deflectionMm.value <= 0.0))
+        throw std::runtime_error("ConvexHull deflection_mm must be positive");
+    }
+    out = std::move(ch);
   } else if (type == "Split") { // v39
     auto sp = std::make_unique<SplitFeature>(name, IdField(j, "body_id", true));
     // Refused, never read as a plane: "plne" or {"face": …} would otherwise

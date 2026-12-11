@@ -545,6 +545,12 @@ bool SaveGeometry(const Document& doc, const std::string& dir,
           holes.push_back(HoleMarkToJson(h));
         entry["holes"] = std::move(holes);
       }
+      if (!body.hullPlanes.empty()) {
+        json hp = json::array();
+        for (const Body::HullPlane& p : body.hullPlanes)
+          hp.push_back({p.normal.x, p.normal.y, p.normal.z, p.offset});
+        entry["hull_planes"] = std::move(hp);
+      }
       index["bodies"].push_back(std::move(entry));
       wanted.push_back(file);
     }
@@ -706,6 +712,13 @@ bool LoadGeometry(Document& doc, const std::string& dir) {
         body.threads.push_back(ThreadMarkFromJson(t));
       for (const json& h : bj.value("holes", json::array()))
         body.holes.push_back(HoleMarkFromJson(h));
+      for (const json& hp : bj.value("hull_planes", json::array())) {
+        if (hp.is_array() && hp.size() == 4)
+          body.hullPlanes.push_back(
+              {{hp.at(0).get<double>(), hp.at(1).get<double>(),
+                hp.at(2).get<double>()},
+               hp.at(3).get<double>()});
+      }
       bodies.push_back(std::move(body));
     }
     if (bodies.empty())

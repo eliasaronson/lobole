@@ -1023,6 +1023,27 @@ void SyncSelectionHighlights(AppState& state) {
     AppendSimulationFaceTints(state);
     // The step a sequence being played is putting in.
     HighlightSequenceStep(state);
+    // Any blocker occurrence from the last line_of_sight evaluation.
+    if (!state.sightOverlay.blockerChains.empty() && state.activePart >= 0 &&
+        static_cast<size_t>(state.activePart) < state.parts.size() &&
+        state.parts[state.activePart].id == state.sightOverlay.assemblyId) {
+      for (const std::vector<uint64_t>& chain :
+           state.sightOverlay.blockerChains) {
+        if (chain.empty())
+          continue;
+        for (const DocumentRenderMesh& m : state.gpu.documentMeshes) {
+          if (m.occurrenceId == chain.front() &&
+              m.innerPath.size() >= chain.size() - 1 &&
+              std::equal(chain.begin() + 1, chain.end(), m.innerPath.begin()))
+            state.meshRenderer->HighlightInstance(m.meshId);
+        }
+        if (chain.size() == 1)
+          for (const AppState::GpuProjection::SectionCapMesh& cap :
+               state.gpu.sectionCapMeshes)
+            if (cap.occurrenceId == chain.front())
+              state.meshRenderer->HighlightInstance(cap.meshId);
+      }
+    }
     return;
   }
   // Every Face item highlights — SetFaceHighlight is additive per instance

@@ -887,9 +887,13 @@ overlap read as outside, and the reach was measured to the volume's FACES
 (a compound is not a solid to `BRepExtrema_DistShapeShape`), so an M22
 eye bolt each of whose bodies was inside its zone read 73 mm outside it.
 The reach is the distance to the nearest solid of `b`, each loaded as a
-solid (`test_measure_containment.cpp`). The requirement kind
-`contained_in` ([requirements](../requirements/README.md#inside-a-volume))
-bounds `protrusion_mm`, off the frame on copies.
+solid (`test_measure_containment.cpp`). When `b` is a single `ConvexHull`
+body carrying its exact `hullPlanes`, `Measure::Containment` skips the
+boolean and takes the largest positive `dot(normal, p) - offset` over `a`'s
+vertices, 8 edge samples and 5 x 5 face samples directly (`test_hull.cpp`).
+The requirement kind `contained_in`
+([requirements](../requirements/README.md#inside-a-volume)) bounds
+`protrusion_mm`, off the frame on copies.
 
 ### Insertion
 
@@ -1746,6 +1750,13 @@ the active assembly (`src/core/MeasureSight.{h,cpp}`,
   other end and ending a deflection short of the target so a body's own cap
   can hide its face. Every reference is resolved before the first cast, and a
   region resolving to no surface is refused naming it.
+- **Requirement & viewport.** Assembly requirement kind `line_of_sight`
+  checks the same measure (default bound `at_most` 0 failing lines/groups,
+  canonicalizing occurrence names to stable id chains and supporting
+  `motion_study` worst-sample evaluation). Both `line_of_sight` RPCs and
+  requirement checks push failing lines onto the viewport overlay
+  (`AppendSightOverlay`), drawing blocked lines in red and highlighting the
+  blocking occurrences.
 
 ## Before delivering a model
 

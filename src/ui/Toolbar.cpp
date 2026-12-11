@@ -703,7 +703,9 @@ void DrawModelToolbar(AppState& state) {
        {"###tb_split", "part.split",
         "Split a body with a plane or one of its faces"},
        {"###tb_refine", "part.refine",
-        "Refine (merge coplanar faces and boolean seams)"}});
+        "Refine (merge coplanar faces and boolean seams)"},
+       {"###tb_convex_hull", "part.convex_hull",
+        "Convex hull (envelope around selected bodies, sketches or frames)"}});
 
   Divider();
 

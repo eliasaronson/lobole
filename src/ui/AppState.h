@@ -1572,6 +1572,20 @@ struct AppState {
   std::vector<req::Requirement> requirements;
   uint64_t nextRequirementId = 1;
   uint64_t requirementsEdits = 0;
+  // Last `line_of_sight` answer's failing lines and blockers, drawn in the
+  // viewport (`SceneOverlays` / `SelectionPipeline`).
+  struct SightOverlayState {
+    uint64_t assemblyId = 0;
+    struct Line {
+      glm::vec3 from{0.0f};
+      glm::vec3 to{0.0f};
+      bool blocked = false;
+      std::optional<glm::vec3> hit;
+    };
+    std::vector<Line> lines;
+    std::vector<std::vector<uint64_t>> blockerChains;
+  };
+  SightOverlayState sightOverlay;
   // The project's feature templates (docs/modeling/templates.md#the-library):
   // what Save as template writes and the insert tool reads. Saved in
   // project.json under "templates" (a lone part's file carries them, v161).
