@@ -38,9 +38,9 @@ On macOS there is no nix: `tools/nix-run` applies `tools/macos-env.sh` instead,
 so the same scripts work (docs/packaging/README.md#macos).
 
 That pair is the inner loop. **`-j` comes from free memory, not cores**
-(`tools/build-jobs`, ~2.5 GB a compiler): at one job per core, parallel
-builds got the OOM killer to take the agent host itself (and at 1.5 GB, `earlyoom`
-sent `SIGTERM` / `Terminated signal` to `cc1plus` on template-heavy TUs). `tools/build.sh`
+(`tools/build-jobs`, ~1.6 GB a compiler): at one job per core, parallel
+builds got the OOM killer to take the agent host itself (`.claim.lock` + the
+4 GB reserve keep headroom for template-heavy 3-5 GB RPC TUs). `tools/build.sh`
 also holds `build/`'s lock exclusively, as `tools/merge-branch.sh` does before
 it changes the tree: a merge that lands mid-build links objects that saw two
 versions of a header. A suite holds it SHARED — **run ctest only through
@@ -57,8 +57,11 @@ narrower header ~2 min** (a touch, revert or branch switch ~12 s, from ccache; p
 are off because they stop trees sharing ccache:
 docs/architecture.md#precompiled-headers). So
 edit headers in BATCHES — one rebuild for five header edits, not five — and
-keep iterating in the .cpp where you can. (Editing a header mid-`ninja` also
-fails with a bogus `redefinition of class`.)
+keep iterating in the .cpp where you can. Format before building
+(`clang-format -i` so formatting afterwards does not re-bump header mtimes), and
+iterate compile checks with `tools/build.sh build designer` (skipping ~300 test
+TUs) before building `designer_tests` once for the test run. (Editing a header
+mid-`ninja` also fails with a bogus `redefinition of class`.)
 
 **Grep build output for `FAILED`, not just `error:`.** A nix GC can collect the
 ccache derivation the CMake cache points at; every compile then dies with
