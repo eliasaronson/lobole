@@ -492,6 +492,18 @@ nlohmann::json KeyOf(const Feature& f,
           e.erase("gen_ids");
     }
   }
+  // A Hole with a recorded fit derives `diameter` in Execute from the fit
+  // (and the pattern's thread, and `print` below) and writes it back: an
+  // OUTPUT, like a dependent sketch's `plane`. Kept in, the first
+  // regeneration hashed the pre-Execute placeholder into m_tipHash while
+  // Save wrote the derived bore, so the baked blob missed on reopen.
+  if (const auto* ho = dynamic_cast<const HoleFeature*>(&f)) {
+    if (!ho->fitThread.empty() ||
+        (ho->patternId != 0 && !ho->fitKind.empty())) {
+      fj.erase("diameter");
+      fj.erase("diameter_expr");
+    }
+  }
   if (print && PrintDrivesGeometry(f))
     fj["print"] = printfit::Fingerprint(*print);
   // A snap hook also reads what the fingerprint leaves out, because no

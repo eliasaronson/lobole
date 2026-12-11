@@ -18,6 +18,7 @@
 #include "core/features/FilletFeature.h"
 #include "core/features/FrameFeature.h"
 #include "core/features/HoleFeature.h"
+#include "core/features/HolePatternFeature.h"
 #include "core/features/ShellFeature.h"
 #include "core/features/SketchFeature.h"
 #include "core/features/SnapHookFeature.h"
@@ -644,5 +645,82 @@ TEST_CASE("commit_geometry off removes the blob and persists", "[baked]") {
   REQUIRE(loaded != nullptr);
   CHECK_FALSE(loaded->CommitGeometry()); // the choice survives a round trip
   CHECK(loaded->LastRegenStats().executed == 3);
+  fs::remove_all(proj);
+}
+
+TEST_CASE(
+    "A pattern-fitted Hole bakes with a matching chain hash on first save",
+    "[baked][hole]") {
+  const fs::path proj = TempProject("baked-fitted-hole-pattern.lob");
+  auto doc = std::make_unique<Document>();
+  doc->AddFeature(
+      std::make_unique<BoxFeature>("Plate", glm::vec3(0), 40, 40, 6));
+  const uint64_t boxId = doc->GetFeature(0)->GetId();
+  REQUIRE(doc->GetBodies().size() == 1);
+  std::string topFace;
+  for (const auto& [idx, name] : doc->GetBodies()[0].elementMap.names) {
+    glm::dvec3 c, nrm, u;
+    if (doc->GetBodies()[0].shape.FacePlane(idx, c, nrm, u) &&
+        glm::dot(nrm, glm::dvec3(0, 0, 1)) > 1.0 - 1e-9) {
+      topFace = name;
+      break;
+    }
+  }
+  REQUIRE_FALSE(topFace.empty());
+
+  auto hp = std::make_unique<HolePatternFeature>("Mount");
+  hp->face = {boxId, topFace};
+  hp->points = {{0.0, 0.0}};
+  hp->pointExprs.assign(1, Vec2Exprs{});
+  hp->thread = "M5";
+  doc->AddFeature(std::move(hp));
+  const uint64_t patId = doc->GetFeature(1)->GetId();
+
+  // Save immediately after AddFeature's single Regenerate(), without
+  // regenerating a second time: diameter starts as the placeholder 1.0 before
+  // Execute() derives 5.5 from the pattern fit.
+  auto ho =
+      std::make_unique<HoleFeature>("Bolts", 0, HoleKind::Simple, 1.0, 5.0);
+  ho->patternId = patId;
+  ho->fitKind = "normal";
+  ho->through = true;
+  doc->AddFeature(std::move(ho));
+  REQUIRE(doc->GetFeature(2)->GetError().empty());
+  REQUIRE(testio::Save(*doc, proj.string()));
+  REQUIRE(fs::exists(proj / "geometry" / "index.json"));
+
+  auto loaded = testio::Load(proj.string());
+  REQUIRE(loaded != nullptr);
+  CHECK(loaded->LastRegenStats().executed == 1); // only datum HolePattern
+  CHECK(loaded->LastRegenStats().cached == 2);   // Box and Hole from bake
+  fs::remove_all(proj);
+}
+
+TEST_CASE("A thread-fitted Hole bakes with a matching chain hash on first save",
+          "[baked][hole]") {
+  const fs::path proj = TempProject("baked-fitted-hole-direct.lob");
+  auto doc = std::make_unique<Document>();
+  doc->AddFeature(std::make_unique<BoxFeature>("Block", glm::vec3(-20, -20, 0),
+                                               40, 40, 12));
+  SketchPlane plane(glm::dvec3(0, 0, 12), glm::dvec3(0, 0, 1),
+                    glm::dvec3(1, 0, 0));
+  auto sk = std::make_unique<SketchFeature>("Hole centres", plane);
+  sk->AddEntity(sketch::Point{glm::dvec2(0, 0)});
+  doc->AddFeature(std::move(sk));
+  const uint64_t skId = doc->GetFeature(1)->GetId();
+
+  auto ho =
+      std::make_unique<HoleFeature>("Tapped", skId, HoleKind::Simple, 1.0, 8.0);
+  ho->fitThread = "M6";
+  ho->fitKind = "tapped";
+  doc->AddFeature(std::move(ho));
+  REQUIRE(doc->GetFeature(2)->GetError().empty());
+  REQUIRE(testio::Save(*doc, proj.string()));
+  REQUIRE(fs::exists(proj / "geometry" / "index.json"));
+
+  auto loaded = testio::Load(proj.string());
+  REQUIRE(loaded != nullptr);
+  CHECK(loaded->LastRegenStats().executed == 0);
+  CHECK(loaded->LastRegenStats().cached == 3);
   fs::remove_all(proj);
 }

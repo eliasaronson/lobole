@@ -21,6 +21,7 @@
 #include "ui/BackgroundJob.h"
 #include "ui/BackgroundJobs.h"
 #include "ui/DocumentSlots.h"
+#include "ui/FeatureBuildJob.h"
 
 #include <algorithm>
 #include <atomic>
@@ -258,6 +259,8 @@ namespace {
 
 constexpr const char* kRouteJobKind = "route";
 bool g_offFrame = false;
+bool g_deferredForFeatureBuilds = false;
+uint64_t g_deferredProjectGeneration = 0;
 struct RouteJob;
 // The job not yet applied (main thread only): whichever of its finish and
 // LandRouteSolves comes first applies it.
@@ -580,6 +583,22 @@ void LandRouteSolves(AppState& state) {
   }
 }
 
+void PollDeferredRouteSolves(AppState& state) {
+  if (!g_deferredForFeatureBuilds)
+    return;
+  if (state.projectGeneration != g_deferredProjectGeneration) {
+    g_deferredForFeatureBuilds = false;
+    return;
+  }
+  if (AnyFeatureBuildPending(state))
+    return;
+  g_deferredForFeatureBuilds = false;
+  if (state.assembly != nullptr) {
+    RouteSolvesOffFrame offFrame;
+    (void)SyncRoutes(state, *state.assembly, ActiveSlotId(state));
+  }
+}
+
 RouteSyncReport SyncRoutes(AppState& state, AssemblyDocument& asmDoc,
                            uint64_t asmSlotId) {
   RouteSyncReport report;
@@ -587,8 +606,16 @@ RouteSyncReport SyncRoutes(AppState& state, AssemblyDocument& asmDoc,
     return report;
   // A solve in place first lands one running off the frame: the routes it
   // solved are current then, and are not solved twice.
-  if (!g_offFrame)
+  if (!g_offFrame) {
+    g_deferredForFeatureBuilds = false;
     LandRouteSolves(state);
+  } else if (AnyFeatureBuildPending(state)) {
+    // Parts with unbuilt heavy features still lack their finished bodies and
+    // landing each feature will move WorldStamp anyway: wait until they settle.
+    g_deferredForFeatureBuilds = true;
+    g_deferredProjectGeneration = state.projectGeneration;
+    return report;
+  }
   std::vector<RouteJobInput> deferred;
   const auto t0 = std::chrono::steady_clock::now();
   size_t built = 0;

@@ -66,6 +66,9 @@ void LandRouteSolves(AppState& state);
 // waits for it PARKED (docs/architecture.md#requests-that-wait), so the
 // landing never joins the worker on the frame.
 [[nodiscard]] bool LandsRouteSolves(const std::string& method);
+// Runs a deferred off-frame SyncRoutes once no part has a heavy feature
+// building or pending off the frame. Called by PollFeatureBuilds.
+void PollDeferredRouteSolves(AppState& state);
 // How long the `route` job's worker holds before it solves (tests only;
 // LOBOLE_TEST_ROUTE_MS in the environment), so a test can send a call while
 // it runs.

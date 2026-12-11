@@ -52,6 +52,10 @@ CommandStack* FeatureBuildCommands(AppState& state, uint64_t slotId);
 // a slot: pass the id FeatureBuildSlotOf gave).
 bool FeatureBuildRunning(AppState& state, uint64_t slotId);
 
+// Whether any part in the project still has a heavy feature waiting or
+// building off the frame (Document::PendingBuild != nullptr).
+[[nodiscard]] bool AnyFeatureBuildPending(AppState& state);
+
 // Cancels the part's running build (the tool window's and the tree's
 // Cancel); the outcome is applied by the next poll. False when none runs.
 bool CancelFeatureBuild(AppState& state, uint64_t slotId);

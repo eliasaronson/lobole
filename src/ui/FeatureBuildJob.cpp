@@ -11,6 +11,7 @@
 #include "ui/AppActionsInternal.h"
 #include "ui/AppState.h"
 #include "ui/BackgroundJobs.h"
+#include "ui/RouteActions.h"
 
 #include <chrono>
 #include <cmath>
@@ -284,6 +285,7 @@ void PollFeatureBuilds(AppState& state) {
     if (pending != nullptr)
       Start(state, part);
   }
+  PollDeferredRouteSolves(state);
 }
 
 uint64_t FeatureBuildSlotOf(AppState& state, const Document* doc) {
@@ -307,6 +309,13 @@ bool FeatureBuildRunning(AppState& state, uint64_t slotId) {
   const auto it = state.featureBuilds.find(slotId);
   return it != state.featureBuilds.end() &&
          RunningJob(state, it->second.jobId) != nullptr;
+}
+
+bool AnyFeatureBuildPending(AppState& state) {
+  for (const Part& p : PartsOf(state))
+    if (p.doc->PendingBuild() != nullptr)
+      return true;
+  return false;
 }
 
 bool CancelFeatureBuild(AppState& state, uint64_t slotId) {
