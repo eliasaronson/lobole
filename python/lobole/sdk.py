@@ -3198,18 +3198,30 @@ class Occurrence:
             node["name"] = name
         return node
 
-    def at(self, x, y, z, name=None, radius_mm=None) -> dict[str, Any]:
-        """A route node: a via point at (x, y, z) in this occurrence's PART
-        coordinates, riding with it -- a hard line's corner. `radius_mm`
-        makes it soft: a hose or cable passes within that of it, where it
-        bends least (docs/assemblies/routing.md#soft-via-points)."""
-        node = {"via": {"occurrence": self.id,
-                        "point_mm": [float(x), float(y), float(z)]}}
+    def at(self, x, y=None, z=None, name=None, radius_mm=None,
+           toward=None) -> dict[str, Any]:
+        """A route via point in this occurrence's PART coordinates, OR a mate
+        connector at `[x, y, z]` in ASSEMBLY coordinates (`occ.at(x, y, z)` or
+        `occ.at([x, y, z], toward=[dx, dy, dz])`)."""
+        if y is None and z is None:
+            pt = [float(c) for c in V(x)]
+        elif y is not None and z is not None:
+            pt = [float(x), float(y), float(z)]
+        else:
+            raise SdkError("at() takes (x, y, z) or ([x, y, z])")
+        conn: dict[str, Any] = {"occurrence": self.id, "at_mm": pt}
+        if toward is not None:
+            if name is not None or radius_mm is not None:
+                raise SdkError("toward is for mate connectors, not route nodes")
+            conn["toward"] = [float(c) for c in V(toward)]
+            return _AtPoint(conn, conn, route_only=False)
+        node: dict[str, Any] = {"via": {"occurrence": self.id, "point_mm": pt}}
         if radius_mm is not None:
             node["via"]["radius_mm"] = float(radius_mm)
         if name:
             node["name"] = name
-        return node
+        return _AtPoint(node, conn,
+                        route_only=(name is not None or radius_mm is not None))
 
     def mate(self, mate) -> InnerMate:
         """A mate INSIDE this flexible sub-assembly placement, named
@@ -3243,6 +3255,22 @@ class InnerOccurrence:
         if name is not None:
             kw["frame"] = name
         return Frame.from_query(self.asm, self.asm.app.frame(**kw), name=name)
+
+    def at(self, x, y=None, z=None, toward=None) -> dict[str, Any]:
+        """A mate connector on this inner occurrence at `[x, y, z]` in
+        ASSEMBLY coordinates (`toward=` breaks edge/corner ties)."""
+        if y is None and z is None:
+            pt = [float(c) for c in V(x)]
+        elif y is not None and z is not None:
+            pt = [float(x), float(y), float(z)]
+        else:
+            raise SdkError("at() takes (x, y, z) or ([x, y, z])")
+        conn: dict[str, Any] = {"occurrence": self.id,
+                                "inner_path": list(self.inner_path),
+                                "at_mm": pt}
+        if toward is not None:
+            conn["toward"] = [float(c) for c in V(toward)]
+        return _AtPoint(conn, conn, route_only=False)
 
     def __repr__(self):
         return f"InnerOccurrence({self.name!r}, path={self.path})"
@@ -3357,27 +3385,71 @@ class Asm(_Tab):
     def fasten(self, a, b, **kw) -> dict[str, Any]:
         return self._mate("fastened", a, b, **kw)
 
-    def join(self, a, b, **kw) -> dict[str, Any]:
-        """Fasten, with the app choosing which side and how far round.
+    def join(self, a, b=None, *, kind=None, weld=None, all=False,
+             per_body=False, dry_run=False, **kw) -> dict[str, Any]:
+        """Join occurrences.
 
-        The one question a fastened mate between two frames cannot be asked
-        in the call — `flipped` and `rotation` have eight combinations and
-        none is predictable — is answered where both frames are visible:
-        `derive="twist"` reads them off where the two occurrences already
-        lie. The anchors still COINCIDE, so the joint is exact; only the way
-        round comes from the placement.
+        With two frame/face/origin connectors and no `kind`/`weld`/`all`/
+        `per_body`/`dry_run`, fastens with `derive="twist"` (choosing which
+        side and how far round from where the occurrences stand).
 
-        This is what to reach for when a part is placed roughly right and
-        should end up exactly on its mate. It refuses, rather than picking a
-        nearest turn, when the two anchors are not square to one axis — that
-        is a joint that does not fit, and rounding it would hide that.
-
-        `fasten_in_place` is the other question: keep the part exactly where
-        it is, choosing among the eight EXACT joints and saying how far the
-        nearest one was. Use that when the placement is the answer; use this
-        when the mate is.
+        With `kind=` (default `"weld"` for set joins) or a list of occurrences
+        on `a` (and optional `b`; omitted pairs `a` with itself), adds JOINT
+        mates (`add_mate {joint}`) where the parts touch or at `occ.at(...)`:
+        `all=True` joins every touching face pair, `per_body=True` requires
+        every body of each leaf in `a` to touch something in `b`, and
+        `dry_run=True` returns the plan without adding mates.
         """
-        return self._mate("fastened", a, b, derive="twist", **kw)
+        is_set = isinstance(a, list) or isinstance(b, list)
+        is_pt_or_occ = (isinstance(a, (Occurrence, InnerOccurrence, _AtPoint))
+                        or isinstance(b, (Occurrence, InnerOccurrence,
+                                          _AtPoint)))
+        is_joint = (is_set or b is None or is_pt_or_occ or kind is not None
+                    or weld is not None or all or per_body or dry_run)
+        if not is_joint:
+            return self._mate("fastened", a, b, derive="twist", **kw)
+        self.activate()
+        joint: dict[str, Any] = {"kind": kind or "weld"}
+        if weld is not None:
+            joint["weld"] = weld
+        if is_set:
+            def leaf_ref(x):
+                if isinstance(x, Occurrence):
+                    return x.id
+                if isinstance(x, InnerOccurrence):
+                    return x.name
+                return x
+            a_list = a if isinstance(a, list) else [a]
+            params: dict[str, Any] = {"joint": joint,
+                                      "a": [leaf_ref(x) for x in a_list]}
+            if b is not None:
+                b_list = b if isinstance(b, list) else [b]
+                params["b"] = [leaf_ref(x) for x in b_list]
+            if all:
+                params["all"] = True
+            if per_body:
+                params["per_body"] = True
+            if dry_run:
+                params["dry_run"] = True
+            params.update(kw)
+            return self.app.add_mate(**params)
+        if b is None:
+            raise SdkError("join: single-side connector requires `b` "
+                           "(pass a list `[occ1, ...]` to join a set with "
+                           "itself)")
+
+        def joint_conn(spec):
+            if isinstance(spec, Occurrence):
+                return {"occurrence": spec.id}
+            if isinstance(spec, InnerOccurrence):
+                return {"occurrence": spec.id, "inner_path": spec.inner_path}
+            return _conn(spec)
+
+        params = {"joint": joint, "a": joint_conn(a), "b": joint_conn(b)}
+        if all:
+            params["all"] = True
+        params.update(kw)
+        return self.app.add_mate(**params)
 
     def fasten_in_place(self, a, b, tol=0.05, **kw) -> dict[str, Any]:
         """Fasten, and pick the way round that leaves the moving part where
@@ -3998,10 +4070,27 @@ def _occ_centre(occurrence):
     return [(lo[i] + hi[i]) / 2.0 for i in range(3)]
 
 
+class _AtPoint(dict):
+    """Returned by `Occurrence.at(...)`: serializes as a route via node when
+    passed to `route(...)` without `toward`, and converts to `{occurrence,
+    at_mm, toward?, inner_path?}` when passed as a mate connector."""
+
+    def __init__(self, payload: dict[str, Any], mate_conn: dict[str, Any],
+                 route_only: bool = False):
+        super().__init__(payload)
+        self._mate_conn = mate_conn
+        self._route_only = route_only
+
+
 def _conn(spec):
     """A mate connector. A Frame is named BY NAME (the mate as designed); a
-    Face or Edge falls back to the element anchor; an Occurrence alone means
-    its origin."""
+    Face, Edge, or `occ.at(...)` falls back to the element/point anchor; an
+    Occurrence alone means its origin."""
+    if isinstance(spec, _AtPoint):
+        if spec._route_only:
+            raise SdkError("route via options (`name`, `radius_mm`) do not "
+                           "apply to a mate connector")
+        return dict(spec._mate_conn)
     if isinstance(spec, tuple) and len(spec) == 2:
         occ, what = spec
         if isinstance(occ, InnerOccurrence):

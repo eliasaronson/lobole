@@ -6,10 +6,12 @@
 #include "cad/CADKernel.h"         // ArmOccSignalHandlers
 #include "core/AssemblySolve.h"    // FollowedFace
 #include "core/io/Serialization.h" // JointKindToString
+#include "core/sketch/ExternalPrint.h"
 #include "ui/AssemblyActions.h"
 #include "ui/BackgroundJobs.h"
-#include "ui/FeatureEditor.h"  // PickSlot, kJointToolSlot
-#include "ui/PreviewFeature.h" // BeginToolWindowFrame
+#include "ui/FeatureEditor.h"     // PickSlot, kJointToolSlot
+#include "ui/PreviewFeature.h"    // BeginToolWindowFrame
+#include "ui/SelectionPipeline.h" // SelectedOccurrenceIds
 
 #include "imgui.h"
 
@@ -93,27 +95,170 @@ Mate ToolJoint(const AppState& state) {
   return j;
 }
 
+std::vector<attach::LeafRef> LeafRefsFor(const std::vector<Connector>& set) {
+  std::vector<attach::LeafRef> refs;
+  refs.reserve(set.size());
+  for (const Connector& c : set) {
+    attach::LeafRef r;
+    r.occurrence = c.occurrenceId;
+    r.innerPath = c.innerPath;
+    refs.push_back(std::move(r));
+  }
+  return refs;
+}
+
+std::string OccurrenceLabel(AppState& state, const Connector& c) {
+  if (!state.assembly)
+    return "?";
+  const Occurrence* o = state.assembly->FindById(c.occurrenceId);
+  if (o == nullptr)
+    return "?";
+  if (c.innerPath.empty())
+    return o->name;
+  std::string out = o->name;
+  const AssemblyDocument* sub = AssemblyDocById(state, o->partId);
+  for (uint64_t id : c.innerPath) {
+    if (sub == nullptr)
+      break;
+    const Occurrence* inner = sub->FindById(id);
+    if (inner == nullptr)
+      break;
+    out += "/" + inner->name;
+    sub = inner->refKind == OccurrenceRef::Assembly
+              ? AssemblyDocById(state, inner->partId)
+              : nullptr;
+  }
+  return out;
+}
+
+const Document* UnmirroredLeafPart(AppState& state, const Connector& c) {
+  if (!state.assembly)
+    return nullptr;
+  const Occurrence* o = state.assembly->FindById(c.occurrenceId);
+  if (o == nullptr)
+    return nullptr;
+  for (uint64_t id : c.innerPath) {
+    if (o->refKind != OccurrenceRef::Assembly)
+      return nullptr;
+    const AssemblyDocument* sub = AssemblyDocById(state, o->partId);
+    if (sub == nullptr)
+      return nullptr;
+    o = sub->FindById(id);
+    if (o == nullptr)
+      return nullptr;
+  }
+  if (o->refKind != OccurrenceRef::Part)
+    return nullptr;
+  return PartResolverFor(state)(o->partId, o->configurationId);
+}
+
+std::optional<sketch::ElementPrint>
+PrintForFace(AppState& state, const Connector& c, const ElementRef& ref) {
+  const Document* modelPart = UnmirroredLeafPart(state, c);
+  if (modelPart == nullptr ||
+      !sketch::IsFileOwn(
+          [modelPart](uint64_t id) { return modelPart->FindFeatureById(id); },
+          ref.name))
+    return std::nullopt;
+  for (const Body& b : modelPart->GetBodies()) {
+    if (b.createdBy != ref.featureId)
+      continue;
+    if (const auto idx = b.elementMap.Resolve(ref.name))
+      return sketch::PrintAt(b, true, *idx, ref.name);
+  }
+  return std::nullopt;
+}
+
+bool SameConnectorTarget(const Connector& l, const Connector& r) {
+  return l.occurrenceId == r.occurrenceId && l.innerPath == r.innerPath;
+}
+
+void SyncSingleFromSets(AppState::JointTool& tool) {
+  tool.haveA = !tool.setA.empty();
+  tool.a = tool.haveA ? tool.setA.front() : Connector{};
+  tool.haveB = !tool.setB.empty();
+  tool.b = tool.haveB ? tool.setB.front() : Connector{};
+}
+
 // The picked faces' gap, and why Add is refused when it is; where they
-// touch, the pair Add joins.
+// touch, the plan (pairs to join, apart, alike, same-placement refusals).
 void Refresh(AppState& state) {
   AppState::JointTool& tool = state.jointTool;
   tool.gapMm.reset();
   tool.why.clear();
   tool.found.clear();
   tool.alike = false;
-  if (!(tool.haveA && tool.haveB) || !state.assembly)
+  tool.setPlan.reset();
+  if (!state.assembly)
     return;
   if (tool.touching) {
-    const TouchingPlan plan =
-        PlanJointWhereTouching(state, ToolJoint(state), /*all=*/false);
-    tool.why = plan.why;
-    tool.alike = plan.alike;
-    if (!plan.chosen.empty()) {
-      tool.gapMm = plan.chosen.front().gapMm;
-      tool.found = TouchingPairText(plan.chosen.front());
+    std::vector<Connector> effA = tool.setA;
+    if (effA.empty() && tool.haveA)
+      effA.push_back(tool.a);
+    std::vector<Connector> effB = tool.setB;
+    if (effB.empty() && tool.haveB)
+      effB.push_back(tool.b);
+    if (effA.empty() || (effA.size() == 1 && effB.empty()))
+      return;
+    const std::vector<assembly::FlatInstance> leaves =
+        FlattenActiveAssembly(state);
+    const std::vector<attach::LeafRef> refsA = LeafRefsFor(effA);
+    const std::vector<attach::LeafRef> refsB = LeafRefsFor(effB);
+    auto setPlan = std::make_shared<JointToolSetPlan>();
+    try {
+      setPlan->plan =
+          attach::PlanJoinSets(*state.assembly, leaves, refsA, refsB,
+                               /*all=*/false, tool.perBody, TheCache());
+    } catch (const std::exception& e) {
+      tool.why = e.what();
+      return;
     }
+    const bool singlePair =
+        effA.size() == 1 && effB.size() == 1 && !tool.perBody &&
+        state.assembly->FindById(effA.front().occurrenceId) != nullptr &&
+        state.assembly->FindById(effB.front().occurrenceId) != nullptr &&
+        (state.assembly->FindById(effA.front().occurrenceId)->refKind ==
+             OccurrenceRef::Part ||
+         !effA.front().innerPath.empty()) &&
+        (state.assembly->FindById(effB.front().occurrenceId)->refKind ==
+             OccurrenceRef::Part ||
+         !effB.front().innerPath.empty());
+    if (singlePair) {
+      // Preserve single-pair messages and PlanJointWhereTouching behavior.
+      const TouchingPlan single =
+          PlanJointWhereTouching(state, ToolJoint(state), /*all=*/false);
+      tool.why = single.why;
+      tool.alike = single.alike;
+      if (!single.chosen.empty()) {
+        tool.gapMm = single.chosen.front().gapMm;
+        tool.found = TouchingPairText(single.chosen.front());
+      }
+      tool.setPlan = std::move(setPlan);
+      return;
+    }
+    setPlan->refusal =
+        SamePlacementSetRefusal(state, setPlan->plan.samePlacement);
+    tool.alike = !setPlan->plan.alike.empty();
+    if (!setPlan->refusal.empty()) {
+      tool.why = setPlan->refusal;
+    } else if (setPlan->plan.mates.empty() && !setPlan->plan.alike.empty()) {
+      const auto& al = setPlan->plan.alike.front();
+      tool.why = "'" + al.pathA + "' and '" + al.pathB + "' touch on " +
+                 std::to_string(al.pairs.size()) + " face pairs alike";
+    } else if (setPlan->plan.mates.empty() && !setPlan->plan.apart.empty()) {
+      const auto& ap = setPlan->plan.apart.front();
+      if (ap.nearestPath && ap.gapMm)
+        tool.why = "'" + ap.path + "' and '" + *ap.nearestPath + "' are " +
+                   std::format("{:.3f}", *ap.gapMm) +
+                   " mm apart; a joint joins faces that touch";
+      else
+        tool.why = "no touching faces found";
+    }
+    tool.setPlan = std::move(setPlan);
     return;
   }
+  if (!(tool.haveA && tool.haveB))
+    return;
   const attach::FaceGap g =
       attach::JointGap(ToolJoint(state), FlattenActiveAssembly(state));
   tool.gapMm = g.mm;
@@ -404,16 +549,411 @@ std::vector<uint64_t> AddJointsWhereTouching(AppState& state, const Mate& asked,
   return AddJointMates(state, std::move(mates), why);
 }
 
+FaceAtPointResult FaceAtPoint(AppState& state, const Connector& connector,
+                              const glm::dvec3& atMm,
+                              const std::optional<glm::dvec3>& toward) {
+  FaceAtPointResult out;
+  if (!state.assembly) {
+    out.why = "the active document is not an assembly";
+    return out;
+  }
+  if (!std::isfinite(atMm.x) || !std::isfinite(atMm.y) ||
+      !std::isfinite(atMm.z)) {
+    out.why = "at_mm must hold finite numbers";
+    return out;
+  }
+  if (toward && (!std::isfinite(toward->x) || !std::isfinite(toward->y) ||
+                 !std::isfinite(toward->z) || glm::length(*toward) < 1e-9)) {
+    out.why = "toward must be a non-zero [dx, dy, dz] direction";
+    return out;
+  }
+  const std::vector<assembly::FlatInstance> leaves =
+      FlattenActiveAssembly(state);
+  std::vector<uint64_t> path{connector.occurrenceId};
+  path.insert(path.end(), connector.innerPath.begin(),
+              connector.innerPath.end());
+  const std::optional<size_t> li = attach::LeafOf(leaves, path);
+  if (!li) {
+    const Occurrence* o = state.assembly->FindById(connector.occurrenceId);
+    out.why = (o != nullptr ? "'" + o->name + "'" : "occurrence") +
+              " names no part (a sub-assembly needs an inner_path down to a "
+              "part)";
+    return out;
+  }
+  const assembly::FlatInstance& leaf = leaves[*li];
+  const attach::PointFaceResult pts = attach::NamedFacesAtPoint(leaf, atMm);
+  if (pts.candidates.empty()) {
+    if (pts.nearestFace) {
+      out.why = "'" + leaf.path + "': no named face within " +
+                std::format("{:.2f}", attach::kJointTouchMm) + " mm of [" +
+                std::format("{:.3f}, {:.3f}, {:.3f}", atMm.x, atMm.y, atMm.z) +
+                "]; nearest is '" + pts.nearestFace->name + "' (feature_id " +
+                std::to_string(pts.nearestFace->featureId) + ") at " +
+                std::format("{:.3f} mm", *pts.nearestMm);
+    } else {
+      out.why = pts.why;
+    }
+    return out;
+  }
+  for (const attach::PointFaceCandidate& c : pts.candidates) {
+    FaceAtPointResult::Candidate fc;
+    fc.face = c.face;
+    fc.print = PrintForFace(state, connector, c.face);
+    fc.normal = c.normal;
+    fc.distanceMm = c.distanceMm;
+    out.candidates.push_back(std::move(fc));
+  }
+  if (out.candidates.size() == 1) {
+    out.face = out.candidates[0].face;
+    out.print = out.candidates[0].print;
+    out.normal = out.candidates[0].normal;
+    return out;
+  }
+  std::string names;
+  for (size_t k = 0; k < out.candidates.size(); k++) {
+    names += (k ? ", " : "") +
+             std::to_string(out.candidates[k].face.featureId) + " '" +
+             out.candidates[k].face.name + "'";
+  }
+  if (toward) {
+    const glm::dvec3 dir = glm::normalize(*toward);
+    size_t bestIdx = 0;
+    double bestDot = -2.0;
+    double secondDot = -2.0;
+    for (size_t k = 0; k < out.candidates.size(); k++) {
+      const double d = glm::dot(out.candidates[k].normal, dir);
+      if (d > bestDot) {
+        secondDot = bestDot;
+        bestDot = d;
+        bestIdx = k;
+      } else if (d > secondDot) {
+        secondDot = d;
+      }
+    }
+    if (bestDot > 1e-3 && bestDot - secondDot > 1e-3) {
+      out.face = out.candidates[bestIdx].face;
+      out.print = out.candidates[bestIdx].print;
+      out.normal = out.candidates[bestIdx].normal;
+      return out;
+    }
+    out.why = "'" + leaf.path + "': point touches " +
+              std::to_string(out.candidates.size()) + " named faces (" + names +
+              ") and `toward` does not pick one cleanly";
+    return out;
+  }
+  out.why = "'" + leaf.path + "': point touches " +
+            std::to_string(out.candidates.size()) + " named faces (" + names +
+            "); pass `toward: [dx, dy, dz]` or name `face`";
+  return out;
+}
+
+void ResolveJointPointConnectors(AppState& state, Mate& mate,
+                                 const std::optional<glm::dvec3>& atA,
+                                 const std::optional<glm::dvec3>& towardA,
+                                 const std::optional<glm::dvec3>& atB,
+                                 const std::optional<glm::dvec3>& towardB,
+                                 const char* caller) {
+  if (!atA && !atB)
+    return;
+  std::optional<FaceAtPointResult> resA, resB;
+  if (atA) {
+    resA = FaceAtPoint(state, mate.a, *atA, towardA);
+    if (resA->candidates.empty())
+      throw std::runtime_error(std::string(caller) + ": side a: " + resA->why);
+    if (resA->face.IsSet()) {
+      mate.a.anchor.face = resA->face;
+      mate.a.anchor.facePrint = resA->print;
+    }
+  }
+  if (atB) {
+    resB = FaceAtPoint(state, mate.b, *atB, towardB);
+    if (resB->candidates.empty())
+      throw std::runtime_error(std::string(caller) + ": side b: " + resB->why);
+    if (resB->face.IsSet()) {
+      mate.b.anchor.face = resB->face;
+      mate.b.anchor.facePrint = resB->print;
+    }
+  }
+  if ((!atA || mate.a.anchor.face.IsSet()) &&
+      (!atB || mate.b.anchor.face.IsSet()))
+    return;
+
+  const std::vector<assembly::FlatInstance> leaves =
+      FlattenActiveAssembly(state);
+  const auto leafFor =
+      [&](const Connector& c) -> const assembly::FlatInstance* {
+    std::vector<uint64_t> p{c.occurrenceId};
+    p.insert(p.end(), c.innerPath.begin(), c.innerPath.end());
+    const auto li = attach::LeafOf(leaves, p);
+    return li ? &leaves[*li] : nullptr;
+  };
+  const auto pickFacing = [&](const FaceAtPointResult& res,
+                              const glm::dvec3& wantDir,
+                              const char* sideName) -> size_t {
+    size_t bestIdx = 0;
+    double bestDot = -2.0;
+    double secondDot = -2.0;
+    for (size_t k = 0; k < res.candidates.size(); k++) {
+      const double d = glm::dot(res.candidates[k].normal, wantDir);
+      if (d > bestDot) {
+        secondDot = bestDot;
+        bestDot = d;
+        bestIdx = k;
+      } else if (d > secondDot) {
+        secondDot = d;
+      }
+    }
+    if (bestDot > 0.1 && bestDot - secondDot > 1e-3)
+      return bestIdx;
+    throw std::runtime_error(std::string(caller) + ": side " + sideName + ": " +
+                             res.why);
+  };
+
+  if (atA && !mate.a.anchor.face.IsSet() && mate.b.anchor.face.IsSet()) {
+    if (towardA)
+      throw std::runtime_error(std::string(caller) + ": side a: " + resA->why);
+    const assembly::FlatInstance* leafB = leafFor(mate.b);
+    const std::optional<glm::dvec3> nB =
+        leafB ? attach::FaceNormalNear(*leafB, mate.b.anchor.face, *atA)
+              : std::nullopt;
+    if (!nB)
+      throw std::runtime_error(std::string(caller) + ": side a: " + resA->why);
+    const size_t idx = pickFacing(*resA, -*nB, "a");
+    mate.a.anchor.face = resA->candidates[idx].face;
+    mate.a.anchor.facePrint = resA->candidates[idx].print;
+    return;
+  }
+  if (atB && !mate.b.anchor.face.IsSet() && mate.a.anchor.face.IsSet()) {
+    if (towardB)
+      throw std::runtime_error(std::string(caller) + ": side b: " + resB->why);
+    const assembly::FlatInstance* leafA = leafFor(mate.a);
+    const std::optional<glm::dvec3> nA =
+        leafA ? attach::FaceNormalNear(*leafA, mate.a.anchor.face, *atB)
+              : std::nullopt;
+    if (!nA)
+      throw std::runtime_error(std::string(caller) + ": side b: " + resB->why);
+    const size_t idx = pickFacing(*resB, -*nA, "b");
+    mate.b.anchor.face = resB->candidates[idx].face;
+    mate.b.anchor.facePrint = resB->candidates[idx].print;
+    return;
+  }
+  if (atA && atB && !mate.a.anchor.face.IsSet() &&
+      !mate.b.anchor.face.IsSet()) {
+    if (towardA)
+      throw std::runtime_error(std::string(caller) + ": side a: " + resA->why);
+    if (towardB)
+      throw std::runtime_error(std::string(caller) + ": side b: " + resB->why);
+    std::vector<std::pair<size_t, size_t>> opposing;
+    for (size_t ia = 0; ia < resA->candidates.size(); ia++)
+      for (size_t ib = 0; ib < resB->candidates.size(); ib++)
+        if (glm::dot(resA->candidates[ia].normal,
+                     resB->candidates[ib].normal) <= -0.9)
+          opposing.emplace_back(ia, ib);
+    if (opposing.size() == 1) {
+      mate.a.anchor.face = resA->candidates[opposing[0].first].face;
+      mate.a.anchor.facePrint = resA->candidates[opposing[0].first].print;
+      mate.b.anchor.face = resB->candidates[opposing[0].second].face;
+      mate.b.anchor.facePrint = resB->candidates[opposing[0].second].print;
+      return;
+    }
+    throw std::runtime_error(std::string(caller) + ": side a: " + resA->why);
+  }
+  // One side has `at_mm` (ambiguous) and the other side omitted both `face`
+  // and `at_mm` ("where they touch"): pick the one candidate touching the
+  // other leaf if unique.
+  const bool aMissing = atA && !mate.a.anchor.face.IsSet();
+  const FaceAtPointResult& res = aMissing ? *resA : *resB;
+  const char* sideLabel = aMissing ? "a" : "b";
+  if ((aMissing && towardA) || (!aMissing && towardB))
+    throw std::runtime_error(std::string(caller) + ": side " + sideLabel +
+                             ": " + res.why);
+  const assembly::FlatInstance* leafA = leafFor(mate.a);
+  const assembly::FlatInstance* leafB = leafFor(mate.b);
+  if (leafA && leafB) {
+    const attach::Touching t = attach::TouchingFaces(*leafA, *leafB);
+    std::vector<size_t> hits;
+    for (size_t k = 0; k < res.candidates.size(); k++) {
+      const ElementRef& cf = res.candidates[k].face;
+      for (const attach::Touching::Pair& pr : t.pairs) {
+        const ElementRef& other = aMissing ? pr.a : pr.b;
+        if (other.featureId == cf.featureId && other.name == cf.name) {
+          hits.push_back(k);
+          break;
+        }
+      }
+    }
+    if (hits.size() == 1) {
+      Connector& dst = aMissing ? mate.a : mate.b;
+      dst.anchor.face = res.candidates[hits[0]].face;
+      dst.anchor.facePrint = res.candidates[hits[0]].print;
+      return;
+    }
+  }
+  throw std::runtime_error(std::string(caller) + ": side " + sideLabel + ": " +
+                           res.why);
+}
+
+std::string
+SamePlacementSetRefusal(const AppState& state,
+                        const std::vector<attach::JoinPlanSamePlacement>& same,
+                        const std::map<uint64_t, std::string>* asmNames) {
+  if (same.empty())
+    return {};
+  std::vector<std::string> docs;
+  const auto docName = [&](const attach::JoinPlanSamePlacement& sp) {
+    if (asmNames != nullptr) {
+      if (const auto it = asmNames->find(sp.documentId); it != asmNames->end())
+        return it->second;
+    }
+    for (const PartSlot& slot : state.parts)
+      if (slot.id == sp.documentId && !slot.name.empty())
+        return slot.name;
+    return !sp.placementName.empty() ? sp.placementName
+                                     : std::to_string(sp.documentId);
+  };
+  for (const auto& sp : same) {
+    const std::string nm = docName(sp);
+    if (std::find(docs.begin(), docs.end(), nm) == docs.end())
+      docs.push_back(nm);
+  }
+  std::string docList;
+  for (size_t k = 0; k < docs.size(); k++)
+    docList += (k ? ", " : "") + std::string("'") + docs[k] + "'";
+  const auto& ex = same.front();
+  return std::to_string(same.size()) + " pair" + (same.size() == 1 ? "" : "s") +
+         " (e.g. '" + ex.pathA + "' and '" + ex.pathB +
+         "') lie in one top-level placement, so a mate between them cannot "
+         "place anything here; author them in the sub-assembly document " +
+         docList + " (open it in its tab)";
+}
+
+JoinSetsRun PrepareActiveJoinSets(AppState& state,
+                                  const std::vector<attach::LeafRef>& a,
+                                  const std::vector<attach::LeafRef>& b,
+                                  bool all, bool perBody) {
+  if (!state.assembly)
+    throw std::runtime_error("the active document is not an assembly");
+  JoinSetsRun run;
+  run.input = attach::PrepareJoin(*state.assembly, FlattenActiveAssembly(state),
+                                  a, b, all, perBody, TheCache(),
+                                  /*copies=*/true);
+  for (const PartSlot& slot : state.parts)
+    if (slot.kind == DocKind::Assembly)
+      run.asmNames[slot.id] = slot.name;
+  return run;
+}
+
+uint64_t StartJoinSetsJob(AppState& state, JoinSetsRun run, JoinSetsDone done) {
+  struct Out {
+    std::optional<attach::JoinPlan> plan;
+    std::string error;
+  };
+  auto out = std::make_shared<Out>();
+  auto bg = std::make_unique<BackgroundJob>();
+  bg->kind = "join";
+  bg->label = "Finding touching faces";
+  bg->cancellable = true;
+  bg->fraction.store(0.0);
+  BackgroundJob* raw = bg.get();
+  // Holds the job briefly when LOBOLE_TEST_ATTACHMENT_MS is set (tests only),
+  // so a smoke can observe and cancel a waiting `join` job off the frame.
+  int holdMs = 0;
+  if (const char* ms = std::getenv("LOBOLE_TEST_ATTACHMENT_MS"))
+    holdMs = std::max(0, std::atoi(ms));
+  bg->thread = std::thread([out, raw, holdMs, input = run.input]() mutable {
+    ArmOccSignalHandlers();
+    for (int waited = 0; waited < holdMs && !raw->cancel.load(); waited += 10)
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    try {
+      out->plan = attach::RunJoin(*input, &raw->cancel, &raw->fraction);
+    } catch (const attach::Cancelled&) {
+      out->error = "cancelled";
+    } catch (const Standard_Failure& e) {
+      out->error =
+          std::string("joining sets failed: ") +
+          (e.GetMessageString() ? e.GetMessageString() : "OpenCASCADE failure");
+    } catch (const std::exception& e) {
+      out->error = e.what();
+    }
+    input.reset();
+    raw->done.store(true);
+  });
+  bg->finish = [out, asmNames = std::move(run.asmNames),
+                done = std::move(done)](AppState& s) {
+    if (done)
+      done(s, out->plan ? &*out->plan : nullptr, asmNames, out->error);
+    return true;
+  };
+  return StartBackgroundJob(state, std::move(bg)).id;
+}
+
+std::vector<uint64_t> AddJointsFromPlan(AppState& state,
+                                        const Mate& templateMate,
+                                        const attach::JoinPlan& plan,
+                                        bool includeAlike, std::string* why) {
+  std::vector<Mate> mates;
+  const std::vector<assembly::FlatInstance> leaves =
+      FlattenActiveAssembly(state);
+  const auto idPathFor = [&](size_t idx, const std::vector<uint64_t>& fallback,
+                             Connector& dst) {
+    if (!fallback.empty()) {
+      dst.occurrenceId = fallback.front();
+      dst.innerPath.assign(fallback.begin() + 1, fallback.end());
+      return;
+    }
+    if (idx < leaves.size()) {
+      dst.occurrenceId = leaves[idx].rootOccurrenceId;
+      dst.innerPath = leaves[idx].innerIds;
+    }
+  };
+  for (const attach::JoinPlanMate& jm : plan.mates) {
+    Mate j = templateMate;
+    idPathFor(jm.leafA, jm.idPathA, j.a);
+    idPathFor(jm.leafB, jm.idPathB, j.b);
+    j.a.anchor.face = jm.pair.a;
+    j.b.anchor.face = jm.pair.b;
+    mates.push_back(std::move(j));
+  }
+  if (includeAlike) {
+    for (const attach::JoinPlanAlike& al : plan.alike) {
+      for (const attach::Touching::Pair& pr : al.pairs) {
+        Mate j = templateMate;
+        idPathFor(al.leafA, {}, j.a);
+        idPathFor(al.leafB, {}, j.b);
+        j.a.anchor.face = pr.a;
+        j.b.anchor.face = pr.b;
+        mates.push_back(std::move(j));
+      }
+    }
+  }
+  if (mates.empty())
+    return {};
+  return AddJointMates(state, std::move(mates), why);
+}
+
 void ArmJointFace(AppState& state, bool second) {
   const bool touching = state.jointTool.touching;
+  state.jointTool.addingToSet = false;
   state.slotPick = {
       kJointToolSlot,
       static_cast<int>(second ? PickSlot::JointFaceB : PickSlot::JointFaceA),
       SelectionKindBit(SelectionItem::Kind::Connector), /*multi=*/false,
-      touching ? (second ? "Pick the part it is joined to"
-                         : "Pick the first part of the joint")
-               : (second ? "Pick the face it is joined to, on another part"
-                         : "Pick a face of the joint, on the first part")};
+      touching
+          ? (second ? "Pick part(s) for side B" : "Pick part(s) for side A")
+          : (second ? "Pick the face it is joined to, on another part"
+                    : "Pick a face of the joint, on the first part")};
+}
+
+void ArmJointSetAdd(AppState& state, bool second) {
+  state.jointTool.addingToSet = true;
+  state.slotPick = {
+      kJointToolSlot,
+      static_cast<int>(second ? PickSlot::JointFaceB : PickSlot::JointFaceA),
+      SelectionKindBit(SelectionItem::Kind::Connector), /*multi=*/true,
+      second ? "Click parts to add/remove on side B (click Done or Add when "
+               "ready)"
+             : "Click parts to add/remove on side A (click Done or pick side "
+               "B)"};
 }
 
 void OpenJointTool(AppState& state) {
@@ -429,6 +969,7 @@ void OpenJointTool(AppState& state) {
 
 void CloseJointTool(AppState& state) {
   state.jointTool.open = false;
+  state.jointTool.addingToSet = false;
   if (state.slotPick.featureId == kJointToolSlot)
     state.slotPick = {};
 }
@@ -445,15 +986,53 @@ void JointFacePicked(AppState& state, const SelectionItem& item) {
   c.occurrenceId = item.id;
   c.innerPath = item.innerPath;
   // Where they touch, the click names the PART; the faces are found.
-  if (!tool.touching)
-    c.anchor.face = item.element;
+  if (tool.touching) {
+    const bool ctrl =
+        ImGui::GetCurrentContext() != nullptr && ImGui::GetIO().KeyCtrl;
+    const bool multiMode = tool.addingToSet || ctrl;
+    std::vector<Connector>& target = second ? tool.setB : tool.setA;
+    if (multiMode) {
+      const auto it =
+          std::find_if(target.begin(), target.end(), [&](const Connector& x) {
+            return SameConnectorTarget(x, c);
+          });
+      if (it != target.end())
+        target.erase(it);
+      else
+        target.push_back(c);
+      SyncSingleFromSets(tool);
+      state.slotPick.miss.clear();
+      Refresh(state);
+      return;
+    }
+    const std::vector<Connector>& otherSet = second ? tool.setA : tool.setB;
+    if (otherSet.size() == 1 && SameConnectorTarget(otherSet.front(), c)) {
+      state.slotPick.miss =
+          "that is the same part — pick the part it is joined to";
+      return;
+    }
+    if (otherSet.size() == 1) {
+      if (std::string why = SamePlacementRefusal(state, otherSet.front(), c);
+          !why.empty()) {
+        state.slotPick.miss = why;
+        return;
+      }
+    }
+    target = {c};
+    SyncSingleFromSets(tool);
+    state.slotPick = {};
+    if (!second && tool.setB.empty())
+      ArmJointFace(state, /*second=*/true);
+    Refresh(state);
+    return;
+  }
+
+  c.anchor.face = item.element;
   const Connector& other = second ? tool.a : tool.b;
   if ((second ? tool.haveA : tool.haveB) &&
       other.occurrenceId == c.occurrenceId && other.innerPath == c.innerPath) {
-    state.slotPick.miss =
-        tool.touching ? "that is the same part — pick the part it is joined to"
-                      : "both faces are on the same part — pick a face on "
-                        "the part it is joined to";
+    state.slotPick.miss = "both faces are on the same part — pick a face on "
+                          "the part it is joined to";
     return;
   }
   if ((second ? tool.haveA : tool.haveB))
@@ -472,22 +1051,37 @@ void JointFacePicked(AppState& state, const SelectionItem& item) {
 bool AddJointFromTool(AppState& state, bool all) {
   AppState::JointTool& tool = state.jointTool;
   Refresh(state);
-  if (!state.assembly || !(tool.haveA && tool.haveB))
+  if (!state.assembly)
     return false;
   if (tool.touching) {
-    if (!tool.why.empty() && !(all && tool.alike))
+    std::vector<Connector> effA = tool.setA;
+    if (effA.empty() && tool.haveA)
+      effA.push_back(tool.a);
+    std::vector<Connector> effB = tool.setB;
+    if (effB.empty() && tool.haveB)
+      effB.push_back(tool.b);
+    if (effA.empty() || (effA.size() == 1 && effB.empty()))
       return false;
-    const TouchingPlan plan =
-        PlanJointWhereTouching(state, ToolJoint(state), all);
-    if (plan.chosen.empty())
+    const std::vector<assembly::FlatInstance> leaves =
+        FlattenActiveAssembly(state);
+    const attach::JoinPlan plan =
+        attach::PlanJoinSets(*state.assembly, leaves, LeafRefsFor(effA),
+                             LeafRefsFor(effB), all, tool.perBody, TheCache());
+    if (const std::string sameWhy =
+            SamePlacementSetRefusal(state, plan.samePlacement);
+        !sameWhy.empty()) {
+      tool.why = sameWhy;
+      return false;
+    }
+    if (plan.mates.empty())
       return false;
     const size_t n =
-        AddJointsWhereTouching(state, ToolJoint(state), plan, &tool.why).size();
+        AddJointsFromPlan(state, ToolJoint(state), plan, all, &tool.why).size();
     if (n == 0)
       return false;
     tool.added += static_cast<int>(n);
   } else {
-    if (!tool.why.empty())
+    if (!(tool.haveA && tool.haveB) || !tool.why.empty())
       return false;
     if (AddJointMates(state, {ToolJoint(state)}, &tool.why).empty())
       return false;
@@ -498,11 +1092,13 @@ bool AddJointFromTool(AppState& state, bool all) {
   const JointKind kind = tool.kind;
   const int added = tool.added;
   const bool touching = tool.touching;
+  const bool perBody = tool.perBody;
   tool = AppState::JointTool{};
   tool.open = true;
   tool.kind = kind;
   tool.added = added;
   tool.touching = touching;
+  tool.perBody = perBody;
   ArmJointFace(state, /*second=*/false);
   return true;
 }
@@ -533,7 +1129,7 @@ void DrawJointToolWindow(AppState& state) {
     ImGui::EndDisabled();
   }
 
-  // What a side is: a face picked on each part, or the two parts, joined
+  // What a side is: a face picked on each part, or the parts, joined
   // where they touch (docs/assemblies/README.md#joints-and-attachment).
   ImGui::TextDisabled("Join");
   for (const bool touching : {false, true}) {
@@ -545,6 +1141,9 @@ void DrawJointToolWindow(AppState& state) {
       tool.touching = touching;
       tool.haveA = tool.haveB = false;
       tool.a = tool.b = Connector{};
+      tool.setA.clear();
+      tool.setB.clear();
+      tool.setPlan.reset();
       tool.why.clear();
       tool.found.clear();
       tool.alike = false;
@@ -554,8 +1153,8 @@ void DrawJointToolWindow(AppState& state) {
     }
     ImGui::EndDisabled();
     if (ImGui::IsItemHovered())
-      ImGui::SetTooltip(touching ? "Pick the two parts; the faces they touch "
-                                   "on are found."
+      ImGui::SetTooltip(touching ? "Pick parts on each side; the faces they "
+                                   "touch on are found."
                                  : "Pick the face on each part the joint "
                                    "holds.");
   }
@@ -566,47 +1165,174 @@ void DrawJointToolWindow(AppState& state) {
   const bool armedB =
       state.slotPick.featureId == kJointToolSlot &&
       state.slotPick.slot == static_cast<int>(PickSlot::JointFaceB);
-  const auto side = [&](bool second) {
-    const bool have = second ? tool.haveB : tool.haveA;
+  const std::vector<uint64_t> selectedOccs = SelectedOccurrenceIds(state);
+  bool changed = false;
+
+  const auto drawSide = [&](bool second) {
     const bool armed = second ? armedB : armedA;
-    const Connector& c = second ? tool.b : tool.a;
-    const char* label = tool.touching ? (second ? "Part B" : "Part A")
+    std::vector<Connector>& set = second ? tool.setB : tool.setA;
+    const bool have = second ? tool.haveB : tool.haveA;
+    const bool hasPick = tool.touching ? !set.empty() : have;
+    const char* label = tool.touching ? (second ? "Side B" : "Side A")
                                       : (second ? "Face B" : "Face A");
     ImGui::TextDisabled("%s", label);
     ImGui::SameLine();
-    const std::string id = std::string(have ? "Re-pick" : "Pick") +
-                           (second ? "###joint_pick_b" : "###joint_pick_a");
-    if (ImGui::Button(id.c_str()))
+    const std::string pickId = std::string(hasPick ? "Re-pick" : "Pick") +
+                               (second ? "###joint_pick_b" : "###joint_pick_a");
+    if (ImGui::Button(pickId.c_str()))
       ArmJointFace(state, second);
+    if (!tool.touching) {
+      const Connector& c = second ? tool.b : tool.a;
+      ImGui::SameLine();
+      if (armed)
+        ImGui::TextDisabled("click a face…");
+      else if (have) {
+        const Occurrence* o = state.assembly->FindById(c.occurrenceId);
+        ImGui::Text("%s", o != nullptr ? o->name.c_str() : "?");
+      } else
+        ImGui::TextDisabled("nothing picked");
+      return;
+    }
     ImGui::SameLine();
+    if (ImGui::Button(second ? "+ Add###joint_add_b" : "+ Add###joint_add_a"))
+      ArmJointSetAdd(state, second);
+    ImGui::BeginDisabled(selectedOccs.empty());
+    if (ImGui::Button(second ? "Use selection###joint_use_sel_b"
+                             : "Use selection###joint_use_sel_a")) {
+      set.clear();
+      for (uint64_t occId : selectedOccs) {
+        Connector c;
+        c.occurrenceId = occId;
+        set.push_back(std::move(c));
+      }
+      SyncSingleFromSets(tool);
+      state.slotPick = {};
+      tool.addingToSet = false;
+      changed = true;
+    }
+    ImGui::EndDisabled();
+    if (!set.empty()) {
+      ImGui::SameLine();
+      if (ImGui::Button(second ? "Clear###joint_clear_b"
+                               : "Clear###joint_clear_a")) {
+        set.clear();
+        SyncSingleFromSets(tool);
+        changed = true;
+      }
+    }
     if (armed)
-      ImGui::TextDisabled(tool.touching ? "click the part…" : "click a face…");
-    else if (have) {
-      const Occurrence* o = state.assembly->FindById(c.occurrenceId);
-      ImGui::Text("%s", o != nullptr ? o->name.c_str() : "?");
-    } else
-      ImGui::TextDisabled("nothing picked");
+      ImGui::TextDisabled(tool.addingToSet ? "click parts to add/remove…"
+                                           : "click a part (Ctrl+click adds)…");
+    if (set.empty()) {
+      ImGui::TextDisabled(second ? "  empty (joins within Side A)"
+                                 : "  nothing picked");
+    } else {
+      for (size_t k = 0; k < set.size(); k++) {
+        ImGui::PushID(static_cast<int>(k) + (second ? 1000 : 0));
+        if (ImGui::SmallButton("x")) {
+          set.erase(set.begin() + static_cast<long>(k));
+          SyncSingleFromSets(tool);
+          changed = true;
+          ImGui::PopID();
+          break;
+        }
+        ImGui::SameLine();
+        ImGui::TextUnformatted(OccurrenceLabel(state, set[k]).c_str());
+        ImGui::PopID();
+      }
+    }
   };
-  ImGui::Separator();
-  side(false);
-  side(true);
 
   ImGui::Separator();
-  if (!(tool.haveA && tool.haveB)) {
-    ImGui::TextDisabled(tool.touching
-                            ? "Pick the two parts; the faces they touch on "
-                              "are found."
-                            : "Pick a face on each part; a joint holds faces "
-                              "that touch.");
-  } else if (tool.why.empty()) {
-    if (tool.touching)
-      ImGui::TextWrapped("joins %s", tool.found.c_str());
-    else
+  drawSide(false);
+  drawSide(true);
+  if (tool.touching) {
+    if (ImGui::Checkbox("Per body###joint_per_body", &tool.perBody))
+      changed = true;
+    if (changed)
+      Refresh(state);
+  }
+
+  ImGui::Separator();
+  bool canAdd = false;
+  if (!tool.touching) {
+    if (!(tool.haveA && tool.haveB)) {
+      ImGui::TextDisabled("Pick a face on each part; a joint holds faces "
+                          "that touch.");
+    } else if (tool.why.empty()) {
       ImGui::Text("faces touch (%.3f mm)", tool.gapMm.value_or(0.0));
+      canAdd = true;
+    } else {
+      ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.95f, 0.75f, 0.25f, 1.0f));
+      ImGui::TextWrapped("%s", tool.why.c_str());
+      ImGui::PopStyleColor();
+    }
   } else {
-    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.95f, 0.75f, 0.25f, 1.0f));
-    ImGui::TextWrapped("%s", tool.why.c_str());
-    ImGui::PopStyleColor();
+    const size_t nA =
+        tool.setA.size() + (tool.setA.empty() && tool.haveA ? 1 : 0);
+    const size_t nB =
+        tool.setB.size() + (tool.setB.empty() && tool.haveB ? 1 : 0);
+    if (nA == 0 || (nA == 1 && nB == 0)) {
+      ImGui::PushStyleColor(ImGuiCol_Text,
+                            ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+      ImGui::TextWrapped("Pick parts on each side (or multiple on Side A); "
+                         "the faces they touch on are found.");
+      ImGui::PopStyleColor();
+    } else if (!tool.setPlan) {
+      if (!tool.why.empty()) {
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.95f, 0.75f, 0.25f, 1.0f));
+        ImGui::TextWrapped("%s", tool.why.c_str());
+        ImGui::PopStyleColor();
+      }
+    } else if (!tool.found.empty() && tool.why.empty() && nA == 1 && nB == 1 &&
+               !tool.perBody) {
+      ImGui::TextWrapped("joins %s", tool.found.c_str());
+      canAdd = true;
+    } else {
+      const attach::JoinPlan& plan = tool.setPlan->plan;
+      if (!tool.setPlan->refusal.empty()) {
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.95f, 0.75f, 0.25f, 1.0f));
+        ImGui::TextWrapped("%s", tool.setPlan->refusal.c_str());
+        ImGui::PopStyleColor();
+      } else if (!tool.why.empty() && plan.mates.empty()) {
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.95f, 0.75f, 0.25f, 1.0f));
+        ImGui::TextWrapped("%s", tool.why.c_str());
+        ImGui::PopStyleColor();
+      }
+      ImGui::Text("%zu pair%s to join", plan.mates.size(),
+                  plan.mates.size() == 1 ? "" : "s");
+      for (size_t k = 0; k < plan.mates.size() && k < 8; k++) {
+        const auto& pm = plan.mates[k];
+        ImGui::TextDisabled("  %s <-> %s (%.3f mm)", pm.pathA.c_str(),
+                            pm.pathB.c_str(), pm.pair.gapMm);
+      }
+      if (plan.mates.size() > 8)
+        ImGui::TextDisabled("  ... and %zu more", plan.mates.size() - 8);
+      if (!plan.apart.empty()) {
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.95f, 0.75f, 0.25f, 1.0f));
+        ImGui::Text("%zu apart", plan.apart.size());
+        ImGui::PopStyleColor();
+        for (size_t k = 0; k < plan.apart.size() && k < 8; k++) {
+          const auto& ap = plan.apart[k];
+          std::string label = ap.path;
+          if (ap.body)
+            label += " (" + *ap.body + ")";
+          if (ap.nearestPath && ap.gapMm)
+            ImGui::TextDisabled("  %s: %.3f mm from %s", label.c_str(),
+                                *ap.gapMm, ap.nearestPath->c_str());
+          else
+            ImGui::TextDisabled("  %s: no neighbour", label.c_str());
+        }
+        if (plan.apart.size() > 8)
+          ImGui::TextDisabled("  ... and %zu more", plan.apart.size() - 8);
+      }
+      if (!plan.alike.empty()) {
+        ImGui::TextDisabled("%zu pair%s alike (unjoined unless Join each)",
+                            plan.alike.size(),
+                            plan.alike.size() == 1 ? "" : "s");
+      }
+      canAdd = !plan.mates.empty() && tool.setPlan->refusal.empty();
+    }
   }
   if (!state.slotPick.miss.empty()) {
     ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.95f, 0.75f, 0.25f, 1.0f));
@@ -615,12 +1341,13 @@ void DrawJointToolWindow(AppState& state) {
   }
 
   ImGui::Separator();
-  ImGui::BeginDisabled(!(tool.haveA && tool.haveB) || !tool.why.empty());
+  ImGui::BeginDisabled(!canAdd);
   if (ImGui::Button("Add###joint_add"))
     (void)AddJointFromTool(state);
   ImGui::EndDisabled();
   // Several pairs alike: each its own joint, or a face picked instead.
-  if (tool.touching && tool.alike) {
+  if (tool.touching && tool.alike &&
+      (!tool.setPlan || tool.setPlan->refusal.empty())) {
     ImGui::SameLine();
     if (ImGui::Button("Join each pair###joint_add_all"))
       (void)AddJointFromTool(state, /*all=*/true);

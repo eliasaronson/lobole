@@ -262,7 +262,10 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "centre, a shaft axis; or a DatumPlane / DatumAxis of it, how a scan "
      "with no faces is mated: docs/modeling/README.md#datums-on-a-scan), "
      "{occurrence, face: {feature_id, element}, "
-     "snap_edge?} (a face's centroid + normal, or a snapped hole centre), or "
+     "snap_edge?} (a face's centroid + normal, or a snapped hole centre), "
+     "{occurrence, at_mm: [x, y, z], toward?: [dx, dy, dz]} (a point in "
+     "assembly coordinates mm, resolved to the named face within 0.1 mm; "
+     "`toward` breaks edge/corner ties), or "
      "{occurrence, origin: true}; inner_path? reaches into a sub-assembly. "
      "The mate's starting position along whatever it leaves free is "
      "`rotation_deg` (degrees), and `offset` in mm. On a "
@@ -310,12 +313,26 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "them), weld?: {form?: fillet|butt|v|bevel|plug|spot, a_mm? (a "
      "fillet's throat), length_mm? (absent: all along), both_sides?}} makes "
      "the mate say what HOLDS its two parts where no fastener does. Each "
-     "side is {occurrence, face?, inner_path?}: the face of each part "
-     "where they meet, refused more than 0.1 mm apart (the gap named); "
+     "side is {occurrence, face?, at_mm?, toward?, inner_path?}: the face "
+     "of each part where they meet (or `at_mm` in assembly mm, an edge tie "
+     "broken by facing the other side or `toward`), refused more than 0.1 mm "
+     "apart (the gap named); "
      "leave `face` out to join the parts WHERE THEY TOUCH -- one face "
      "pair, or one holding most of the contact, is joined, `all: true` "
      "joins each (one mate per pair, answered in `joints`), several alike "
-     "are refused naming them. A joint mate is fastened (a press fit or a "
+     "are refused naming them. "
+     "SETS OF PARTS: `a` (and `b`, optional -- omitted pairs `a` with itself) "
+     "may be lists of occurrence ids or paths of names (\"Tabs\", "
+     "\"Frame (car)/Frame\"): every leaf under `a` is paired with every leaf "
+     "under `b`, pruned by leaf boxes and collision meshes, in one `join` job "
+     "and one undo step; `per_body: true` requires every body of each leaf of "
+     "`a` to touch something in `b`; `dry_run: true` answers the plan without "
+     "making mates. Pairs in one top-level placement refuse the call before "
+     "anything is made, naming that sub-assembly's document (except on "
+     "`dry_run`). Answers `mates` [{id?, a, b, face_a, face_b, gap_mm, "
+     "contact_mm2}], `apart` [{path, body?, body_feature_id?, nearest?, "
+     "gap_mm?}], `alike`, `same_placement` (dry_run), and `work`. A joint mate "
+     "is fastened (a press fit or a "
      "clip may take a moving type) and its pose is read off where the "
      "parts stand (derive: pose), so adding it moves nothing; the numbers "
      "and limits above are not taken with it. It HOLDS rather than drives "
@@ -344,7 +361,8 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "(check_attachment credits the screws). The solve compares the "
      "layouts again: one that no longer lines up carries `holes do not "
      "line up: hole 3 is 1.20 mm off` (the placement stands).",
-     "type?:@mate_types, a?:object, b?:object, name?:string, flipped?:bool, "
+     "type?:@mate_types, a?:object|any[], b?:object|any[], name?:string, "
+     "flipped?:bool, "
      "rotation_deg?:number, offset?:number, dx?:number, "
      "dy?:number, ball_rotation?:number[4], derive?:'twist'|'pose', "
      "rotation_range_deg?:number[2]|null, offset_range_mm?:number[2]|null, "
@@ -353,7 +371,8 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "dx_expr?:string, dy_expr?:string, rotation_range_deg_expr?:string[2], "
      "offset_range_mm_expr?:string[2], dx_range_mm_expr?:string[2], "
      "dy_range_mm_expr?:string[2], cone_deg_expr?:string, joint?:object, "
-     "all?:bool, patterns?:object[], replace_fastener_mates?:bool",
+     "all?:bool, per_body?:bool, dry_run?:bool, patterns?:object[], "
+     "replace_fastener_mates?:bool",
      remote::NoFlags, remote::Returns<MateAdded>()},
     {"set_mate",
      "Edit a mate's parameters, and the way to POSE a mechanism: turn a "
@@ -393,7 +412,8 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "pose is read again off where the parts stand, so nothing moves. Made "
      "a joint, its sides must be faces within 0.1 mm. "
      "`a`, `b` (connector objects as `add_mate` takes them: {occurrence, "
-     "inner_path?, origin|frame|face|pattern, snap_edge?, snap_edge2?}) "
+     "inner_path?, origin|frame|face|at_mm|pattern, toward?, snap_edge?, "
+     "snap_edge2?}; `at_mm` in assembly mm) "
      "replace one or both connectors in place keeping the mate's `id`, so "
      "relations, motion studies and configurations naming it stay wired, in "
      "one undo step with any parameter edits; an unresolvable connector or "
@@ -2503,17 +2523,43 @@ AssemblyDocument* LiteralsAssembly(ui::AppState& state, const RpcParams& p,
 namespace {
 // Joints and the attachment check (docs/assemblies/README.md
 // #joints-and-attachment).
-Connector JointSideFrom(ui::AppState& state, const json& c, const char* key) {
+glm::dvec3 ParseVec3(const json& v, const std::string& label,
+                     bool nonZero = false) {
+  if (!v.is_array() || v.size() != 3)
+    throw std::runtime_error(label + " must be [x, y, z]");
+  glm::dvec3 out;
+  for (int i = 0; i < 3; i++) {
+    if (!v[i].is_number())
+      throw std::runtime_error(label + " must hold numbers [x, y, z]");
+    out[i] = v[i].get<double>();
+    if (!std::isfinite(out[i]))
+      throw std::runtime_error(label + " holds a number that is not finite");
+  }
+  if (nonZero && glm::length(out) < 1e-9)
+    throw std::runtime_error(label + " must be a non-zero [dx, dy, dz] "
+                                     "direction");
+  return out;
+}
+
+struct ParsedJointSide {
+  Connector conn;
+  std::optional<glm::dvec3> atMm;
+  std::optional<glm::dvec3> toward;
+};
+
+ParsedJointSide JointSideFrom(ui::AppState& state, const json& c,
+                              const char* key) {
   const std::string side = std::string("add_mate `") + key + "` (a joint's)";
   if (!c.is_object())
-    throw std::runtime_error(side +
-                             " is {occurrence: id|name, face: {feature_id, "
-                             "element}, inner_path?}");
+    throw std::runtime_error(
+        side + " is {occurrence: id|name, face?: {feature_id, element}, "
+               "at_mm?: [x, y, z], toward?: [dx, dy, dz], inner_path?}");
   for (auto it = c.begin(); it != c.end(); ++it)
     if (it.key() != "occurrence" && it.key() != "face" &&
-        it.key() != "inner_path")
+        it.key() != "inner_path" && it.key() != "at_mm" && it.key() != "toward")
       throw std::runtime_error(side + ": unknown key '" + it.key() +
-                               "' (accepted: occurrence, face, inner_path)");
+                               "' (accepted: occurrence, face, at_mm, toward, "
+                               "inner_path)");
   if (!c.contains("occurrence"))
     throw std::runtime_error(side + " needs `occurrence` (id or name — see "
                                     "list_occurrences)");
@@ -2531,6 +2577,10 @@ Connector JointSideFrom(ui::AppState& state, const json& c, const char* key) {
                              c.at("occurrence").dump() +
                              " names nothing in this assembly. Occurrences: " +
                              OccurrenceCandidates(a));
+  if (c.contains("face") && c.contains("at_mm"))
+    throw std::runtime_error(side + ": pass `face` or `at_mm`, not both");
+  if (c.contains("toward") && !c.contains("at_mm"))
+    throw std::runtime_error(side + ": `toward` requires `at_mm`");
   // No face: the faces are found where the two parts touch.
   if (c.contains("face") &&
       (!c.at("face").is_object() || !c.at("face").contains("feature_id") ||
@@ -2539,14 +2589,19 @@ Connector JointSideFrom(ui::AppState& state, const json& c, const char* key) {
         side + " `face` is {feature_id, element}: a joint joins two faces "
                "(list_elements names them; created_by in get_state is the "
                "feature id). Leave it out to join the parts where they touch");
-  Connector out;
-  out.occurrenceId = o->id;
+  ParsedJointSide out;
+  out.conn.occurrenceId = o->id;
   if (c.contains("face"))
-    out.anchor.face = ElementRef{c.at("face").at("feature_id").get<uint64_t>(),
-                                 c.at("face").at("element").get<std::string>()};
+    out.conn.anchor.face =
+        ElementRef{c.at("face").at("feature_id").get<uint64_t>(),
+                   c.at("face").at("element").get<std::string>()};
+  if (c.contains("at_mm"))
+    out.atMm = ParseVec3(c.at("at_mm"), side + " `at_mm`");
+  if (c.contains("toward"))
+    out.toward = ParseVec3(c.at("toward"), side + " `toward`", true);
   if (c.contains("inner_path"))
-    out.innerPath = c.at("inner_path").get<std::vector<uint64_t>>();
-  if (o->refKind == OccurrenceRef::Assembly && out.innerPath.empty())
+    out.conn.innerPath = c.at("inner_path").get<std::vector<uint64_t>>();
+  if (o->refKind == OccurrenceRef::Assembly && out.conn.innerPath.empty())
     throw std::runtime_error(
         side + ": '" + o->name +
         "' is a sub-assembly, which has no faces of its own: add inner_path "
@@ -2555,13 +2610,11 @@ Connector JointSideFrom(ui::AppState& state, const json& c, const char* key) {
   return out;
 }
 
-std::vector<attach::LeafRef> LeafRefs(const RpcParams& p, const char* key) {
+std::vector<attach::LeafRef> LeafRefsForKey(const json& v, const char* caller,
+                                            const char* key) {
   std::vector<attach::LeafRef> out;
-  if (!p.contains(key))
-    return out;
-  const json& v = p.at(key);
   if (!v.is_array() || v.empty())
-    throw std::runtime_error(std::string("check_attachment `") + key +
+    throw std::runtime_error(std::string(caller) + " `" + key +
                              "` is a non-empty list of occurrence ids or "
                              "paths of names (\"Frame/Main hoop\")");
   for (const json& e : v) {
@@ -2571,12 +2624,18 @@ std::vector<attach::LeafRef> LeafRefs(const RpcParams& p, const char* key) {
     else if (e.is_string() && !e.get<std::string>().empty())
       r.path = e.get<std::string>();
     else
-      throw std::runtime_error(std::string("check_attachment `") + key +
+      throw std::runtime_error(std::string(caller) + " `" + key +
                                "`: an occurrence id or a path of names, not " +
                                e.dump());
     out.push_back(std::move(r));
   }
   return out;
+}
+
+std::vector<attach::LeafRef> LeafRefs(const RpcParams& p, const char* key) {
+  if (!p.contains(key))
+    return {};
+  return LeafRefsForKey(p.at(key), "check_attachment", key);
 }
 
 } // namespace
@@ -2694,16 +2753,45 @@ void SolveNews(const AssemblyDocument& a, int errored, MateAdded& out) {
 
 // The answer for a mate just added: the mate, without a status.
 MateAdded MateAddedOf(const Mate& m) {
+  const MateFields f = MateFieldsOf(m);
   MateAdded out;
-  static_cast<MateFields&>(out) = MateFieldsOf(m);
+  out.a = f.a;
+  out.b = f.b;
+  out.flipped = f.flipped;
+  out.id = f.id;
+  out.name = f.name;
+  out.offset = f.offset;
+  out.rotation = f.rotation;
+  out.rotation_deg = f.rotation_deg;
+  out.type = f.type;
+  out.held = f.held;
+  out.error = f.error;
+  out.residual_mm = f.residual_mm;
+  out.dx = f.dx;
+  out.dy = f.dy;
+  out.ball_rotation = f.ball_rotation;
+  out.suppressed = f.suppressed;
+  out.limits = f.limits;
+  out.rotation_deg_expr = f.rotation_deg_expr;
+  out.offset_expr = f.offset_expr;
+  out.dx_expr = f.dx_expr;
+  out.dy_expr = f.dy_expr;
+  out.joint = f.joint;
+  out.holes = f.holes;
+  out.misaligned_mm = f.misaligned_mm;
+  out.bolted = f.bolted;
   return out;
 }
 
-// add_mate {joint} (docs/assemblies/README.md#joints-and-attachment): a face
-// on each side, or none to join where the parts touch; the pose read off
-// where they stand. Everything is checked before the first mate is added.
-MateAdded AddJointMateRpc(ui::AppState& state, const RpcParams& p) {
-  // A joint mate's numbers are where its parts stand.
+struct ParsedJointSet {
+  Mate templateMate;
+  std::vector<attach::LeafRef> a, b;
+  bool all = false;
+  bool perBody = false;
+  bool dryRun = false;
+};
+
+void CheckJointIncompatibleParams(const RpcParams& p) {
   for (const char* key : {"rotation_deg",
                           "offset",
                           "dx",
@@ -2737,22 +2825,195 @@ MateAdded AddJointMateRpc(ui::AppState& state, const RpcParams& p) {
                              p.at("derive").dump());
   if (p.contains("all") && !p.at("all").is_boolean())
     throw std::runtime_error("add_mate `all` is true or false");
+  if (p.contains("per_body") && !p.at("per_body").is_boolean())
+    throw std::runtime_error("add_mate `per_body` is true or false");
+  if (p.contains("dry_run") && !p.at("dry_run").is_boolean())
+    throw std::runtime_error("add_mate `dry_run` is true or false");
   if (p.contains("name") && !p.at("name").is_string())
     throw std::runtime_error("add_mate `name` is a string");
+}
+
+Mate JointTemplateFrom(const RpcParams& p) {
   Mate asked;
   asked.joint = DocumentIO::MateJointFromJson(p.at("joint"));
   asked.type =
       DocumentIO::MateTypeNamed(p.value("type", std::string("fastened")));
-  asked.a = JointSideFrom(state, p.at("a"), "a");
-  asked.b = JointSideFrom(state, p.at("b"), "b");
   asked.name = p.value("name", std::string{});
   if (asked.name.empty()) {
     asked.name = DocumentIO::JointKindToString(asked.joint->kind);
     asked.name[0] = static_cast<char>(std::toupper(asked.name[0]));
   }
+  if (asked.type != MateType::Fastened &&
+      (asked.joint->kind == JointKind::Weld ||
+       asked.joint->kind == JointKind::Braze ||
+       asked.joint->kind == JointKind::Bond))
+    throw std::runtime_error(
+        std::string("a ") + DocumentIO::JointKindToString(asked.joint->kind) +
+        " does not move: its mate is fastened (a press fit or a clip may "
+        "turn or slide)");
+  return asked;
+}
+
+ParsedJointSet ParseJointSet(const RpcParams& p) {
+  CheckJointIncompatibleParams(p);
+  if (p.contains("b") && !p.at("b").is_array())
+    throw std::runtime_error(
+        "add_mate {joint} with a list on `a`: `b` must also be a list of "
+        "occurrence ids or paths of names (or omit `b` to join `a` with "
+        "itself)");
+  ParsedJointSet out;
+  out.templateMate = JointTemplateFrom(p);
+  out.a = LeafRefsForKey(p.at("a"), "add_mate {joint}", "a");
+  if (p.contains("b"))
+    out.b = LeafRefsForKey(p.at("b"), "add_mate {joint}", "b");
+  out.all = p.value("all", false);
+  out.perBody = p.value("per_body", false);
+  out.dryRun = p.value("dry_run", false);
+  return out;
+}
+
+MateAdded BuildJointSetAnswer(ui::AppState& state, const attach::JoinPlan& plan,
+                              const std::map<uint64_t, std::string>* asmNames,
+                              const Mate& templateMate, bool all, bool dryRun,
+                              bool bOmitted) {
+  if (!dryRun) {
+    if (const std::string sameWhy =
+            ui::SamePlacementSetRefusal(state, plan.samePlacement, asmNames);
+        !sameWhy.empty())
+      throw std::runtime_error("add_mate {joint}: " + sameWhy);
+    if (bOmitted && plan.work.pairs == 0 && plan.samePlacement.empty())
+      throw std::runtime_error(
+          "add_mate {joint}: joining a set with itself needs at least two "
+          "parts (or pass `b`)");
+  }
+  std::vector<uint64_t> ids;
+  if (!dryRun && (!plan.mates.empty() || (all && !plan.alike.empty()))) {
+    std::string why;
+    ids = ui::AddJointsFromPlan(state, templateMate, plan, all, &why);
+    if (ids.empty() && !why.empty())
+      throw std::runtime_error("add_mate {joint}: " + why);
+  }
+  MateAdded out;
+  out.kind = DocumentIO::JointKindToString(templateMate.joint->kind);
+  if (dryRun)
+    out.dry_run = true;
+  std::vector<JointSetMate>& matesOut = out.mates.emplace();
+  size_t idAt = 0;
+  for (const attach::JoinPlanMate& jm : plan.mates) {
+    JointSetMate row;
+    if (!dryRun && idAt < ids.size())
+      row.id = ids[idAt++];
+    row.a = jm.pathA;
+    row.b = jm.pathB;
+    row.face_a = FaceRefOf(jm.pair.a);
+    row.face_b = FaceRefOf(jm.pair.b);
+    row.gap_mm = jm.pair.gapMm;
+    row.contact_mm2 = jm.pair.contactMm2;
+    matesOut.push_back(std::move(row));
+  }
+  if (all) {
+    for (const attach::JoinPlanAlike& al : plan.alike) {
+      for (const attach::Touching::Pair& pr : al.pairs) {
+        JointSetMate row;
+        if (!dryRun && idAt < ids.size())
+          row.id = ids[idAt++];
+        row.a = al.pathA;
+        row.b = al.pathB;
+        row.face_a = FaceRefOf(pr.a);
+        row.face_b = FaceRefOf(pr.b);
+        row.gap_mm = pr.gapMm;
+        row.contact_mm2 = pr.contactMm2;
+        matesOut.push_back(std::move(row));
+      }
+    }
+  }
+  std::vector<JointSetApart>& apartOut = out.apart.emplace();
+  for (const attach::JoinPlanApart& ap : plan.apart) {
+    JointSetApart row;
+    row.path = ap.path;
+    row.body = ap.body;
+    row.body_feature_id = ap.bodyFeatureId;
+    row.nearest = ap.nearestPath;
+    row.gap_mm = ap.gapMm;
+    apartOut.push_back(std::move(row));
+  }
+  std::vector<JointSetAlike>& alikeOut = out.alike.emplace();
+  if (!all) {
+    for (const attach::JoinPlanAlike& al : plan.alike) {
+      JointSetAlike row;
+      row.a = al.pathA;
+      row.b = al.pathB;
+      for (const attach::Touching::Pair& pr : al.pairs)
+        row.pairs.push_back(JointSetAlikePair{FaceRefOf(pr.a), FaceRefOf(pr.b),
+                                              pr.gapMm, pr.contactMm2});
+      alikeOut.push_back(std::move(row));
+    }
+  }
+  if (dryRun && !plan.samePlacement.empty()) {
+    std::vector<JointSetSamePlacement>& sameOut = out.same_placement.emplace();
+    const auto docName = [&](const attach::JoinPlanSamePlacement& sp) {
+      if (asmNames != nullptr)
+        if (const auto it = asmNames->find(sp.documentId);
+            it != asmNames->end())
+          return it->second;
+      for (const ui::PartSlot& slot : state.parts)
+        if (slot.id == sp.documentId && !slot.name.empty())
+          return slot.name;
+      return !sp.placementName.empty() ? sp.placementName
+                                       : std::to_string(sp.documentId);
+    };
+    for (const attach::JoinPlanSamePlacement& sp : plan.samePlacement)
+      sameOut.push_back(JointSetSamePlacement{sp.pathA, sp.pathB, docName(sp)});
+  }
+  out.work = JointSetWork{plan.work.pairs,       plan.work.afterBoxes,
+                          plan.work.afterWithin, plan.work.touchingPairs,
+                          plan.work.exactPairs,  plan.work.reused};
+  if (!ids.empty() && state.assembly != nullptr) {
+    const AssemblyDocument& a = *state.assembly;
+    int errored = 0;
+    for (const Mate& mm : a.GetMates())
+      errored += MateErrored(mm) ? 1 : 0;
+    SolveNews(a, errored, out);
+  }
+  return out;
+}
+
+MateAdded AddJointSetRpc(ui::AppState& state, const RpcParams& p) {
+  const ParsedJointSet req = ParseJointSet(p);
+  const attach::JoinPlan plan =
+      attach::PlanJoinSets(*state.assembly, ui::FlattenActiveAssembly(state),
+                           req.a, req.b, req.all, req.perBody);
+  return BuildJointSetAnswer(state, plan, nullptr, req.templateMate, req.all,
+                             req.dryRun, req.b.empty());
+}
+
+// add_mate {joint} (docs/assemblies/README.md#joints-and-attachment): a face
+// on each side, or none to join where the parts touch; the pose read off
+// where they stand. Everything is checked before the first mate is added.
+MateAdded AddJointMateRpc(ui::AppState& state, const RpcParams& p) {
+  if (!p.contains("a"))
+    throw std::runtime_error(
+        "add_mate {joint} needs `a` (a connector or a list of occurrence "
+        "paths)");
+  if (p.at("a").is_array())
+    return AddJointSetRpc(state, p);
+  CheckJointIncompatibleParams(p);
+  if (p.contains("per_body") || p.contains("dry_run"))
+    throw std::runtime_error(
+        "add_mate `per_body` and `dry_run` go with joining sets (`a` as a "
+        "list of occurrence paths)");
+  if (!p.contains("b"))
+    throw std::runtime_error("add_mate {joint} needs `a` and `b`");
+  Mate asked = JointTemplateFrom(p);
+  const ParsedJointSide sa = JointSideFrom(state, p.at("a"), "a");
+  const ParsedJointSide sb = JointSideFrom(state, p.at("b"), "b");
+  asked.a = sa.conn;
+  asked.b = sb.conn;
   if (const std::string why = ui::SamePlacementRefusal(state, asked.a, asked.b);
       !why.empty())
     throw std::runtime_error("add_mate: " + why);
+  ui::ResolveJointPointConnectors(state, asked, sa.atMm, sa.toward, sb.atMm,
+                                  sb.toward, "add_mate {joint}");
   const bool all = p.value("all", false);
   std::vector<Mate> mates;
   std::vector<double> gaps;
@@ -2825,7 +3086,8 @@ MateAdded AddJointMateRpc(ui::AppState& state, const RpcParams& p) {
 
 // A pattern mate's own keys (docs/assemblies/README.md#pattern-mates): the
 // holes it pairs, and the worst one's distance when they do not line up.
-void PatternFieldsOf(ui::AppState& state, const Mate& m, MateFields& out) {
+template <class Out>
+void PatternFieldsOf(ui::AppState& state, const Mate& m, Out& out) {
   if (m.bolted) // a fastener mate (docs/assemblies/README.md#fasteners)
     out.bolted = true;
   if (!assembly::IsPatternMate(m) || !state.assembly)
@@ -2959,15 +3221,26 @@ std::string DescribeAvailableConnectors(const Document& part) {
 
 // Parse and resolve a `set_mate` connector (`a` or `b`) before mutating the
 // assembly, refusing unresolvable references with what the part actually has.
-Connector ResolveConnectorForSetMate(ui::AppState& state, const json& c,
-                                     const char* side, bool jointMate) {
+// `at_mm` (with optional `toward`) is parsed here and resolved right after both
+// sides are known so a joint mate can use the other side for edge tie-breaks.
+struct ParsedSetConnector {
+  Connector conn;
+  std::optional<glm::dvec3> atMm;
+  std::optional<glm::dvec3> toward;
+};
+
+ParsedSetConnector ResolveConnectorForSetMate(ui::AppState& state,
+                                              const json& c, const char* side,
+                                              bool jointMate) {
   const std::string prefix = std::string("set_mate `") + side + "`";
   if (!c.is_object())
     throw std::runtime_error(
-        prefix + ": connector must be {occurrence, origin|frame|face|pattern}");
+        prefix +
+        ": connector must be {occurrence, origin|frame|face|at_mm|pattern}");
   readctx::RefuseUnknownKeys(c,
                              {"occurrence", "inner_path", "origin", "frame",
-                              "face", "snap_edge", "snap_edge2", "pattern"},
+                              "face", "at_mm", "toward", "snap_edge",
+                              "snap_edge2", "pattern"},
                              prefix + " connector");
   if (!c.contains("occurrence"))
     throw std::runtime_error(prefix +
@@ -2995,7 +3268,8 @@ Connector ResolveConnectorForSetMate(ui::AppState& state, const json& c,
         ui::RouteOwnerLabel(state, *ui::PartDocById(state, o->partId)) +
         "'s part: a run is placed by the parts it passes, so it takes no "
         "mate. Mate those parts, or move a stop with set_route");
-  Connector out;
+  ParsedSetConnector parsed;
+  Connector& out = parsed.conn;
   out.occurrenceId = o->id;
   if (c.contains("inner_path") && !c.at("inner_path").is_null()) {
     if (!c.at("inner_path").is_array())
@@ -3013,12 +3287,15 @@ Connector ResolveConnectorForSetMate(ui::AppState& state, const json& c,
   const bool wantOrigin = c.value("origin", false);
   const bool hasFrame = c.contains("frame");
   const bool hasFace = c.contains("face");
+  const bool hasAt = c.contains("at_mm");
   const bool hasPattern = c.contains("pattern");
+  if (c.contains("toward") && !hasAt)
+    throw std::runtime_error(prefix + ": 'toward' requires 'at_mm'");
   if ((c.contains("snap_edge") || c.contains("snap_edge2")) && !hasFace)
     throw std::runtime_error(prefix + ": snap_edge / snap_edge2 goes with "
                                       "'face'");
   const int kinds = (wantOrigin ? 1 : 0) + (hasFrame ? 1 : 0) +
-                    (hasFace ? 1 : 0) + (hasPattern ? 1 : 0);
+                    (hasFace ? 1 : 0) + (hasAt ? 1 : 0) + (hasPattern ? 1 : 0);
   auto availableHint = [&]() -> std::string {
     const Occurrence& leaf = WalkInnerPath(state, *o, out.innerPath, prefix);
     if (leaf.refKind == OccurrenceRef::Assembly)
@@ -3035,13 +3312,20 @@ Connector ResolveConnectorForSetMate(ui::AppState& state, const json& c,
     throw std::runtime_error(
         prefix +
         ": connector needs one of 'frame: <id|name>', "
-        "'origin: true', 'face: {feature_id, element}', or "
-        "'pattern: <id|name>'" +
+        "'origin: true', 'face: {feature_id, element}', 'at_mm: [x, y, z]', "
+        "or 'pattern: <id|name>'" +
         availableHint());
   if (wantOrigin) {
     (void)WalkInnerPath(state, *o, out.innerPath, prefix);
     out.anchor.origin = true;
-    return out;
+    return parsed;
+  }
+  if (hasAt) {
+    (void)LeafPartOf(state, *o, out.innerPath, prefix, "faces");
+    parsed.atMm = ParseVec3(c.at("at_mm"), prefix + " `at_mm`");
+    if (c.contains("toward"))
+      parsed.toward = ParseVec3(c.at("toward"), prefix + " `toward`", true);
+    return parsed;
   }
   if (hasPattern) {
     const Document* part =
@@ -3078,7 +3362,7 @@ Connector ResolveConnectorForSetMate(ui::AppState& state, const json& c,
       throw std::runtime_error(prefix + ": " + why +
                                "; available connectors on '" + o->name +
                                "': " + DescribeAvailableConnectors(*part));
-    return out;
+    return parsed;
   }
   const Document* part = LeafPartOf(state, *o, out.innerPath, prefix,
                                     hasFrame ? "frames" : "faces");
@@ -3105,7 +3389,7 @@ Connector ResolveConnectorForSetMate(ui::AppState& state, const json& c,
       throw std::runtime_error(prefix + ": " + why +
                                "; available connectors on '" + o->name +
                                "': " + DescribeAvailableConnectors(*part));
-    return out;
+    return parsed;
   }
   auto parseRef = [&](const json& ej, const char* role) -> ElementRef {
     if (!ej.is_object() || !ej.contains("feature_id") ||
@@ -3162,7 +3446,7 @@ Connector ResolveConnectorForSetMate(ui::AppState& state, const json& c,
           ") does not resolve on '" + o->name +
           "'; available connectors: " + DescribeAvailableConnectors(*part));
   }
-  return out;
+  return parsed;
 }
 
 // One side of a pair of add_mate {patterns}: {occurrence: id|name,
@@ -3249,6 +3533,8 @@ MateAdded AddPatternMateRpc(ui::AppState& state, const RpcParams& p) {
                           "derive",
                           "joint",
                           "all",
+                          "per_body",
+                          "dry_run",
                           "rotation_range_deg",
                           "offset_range_mm",
                           "dx_range_mm",
@@ -3453,6 +3739,32 @@ public:
 private:
   std::shared_ptr<Run> m_run;
 };
+
+// A join-sets call parked on its `join` job: answered when it lands.
+class JoinSetsWait : public Parking {
+public:
+  struct Run {
+    bool done = false;
+    json answer;
+    std::string error;
+  };
+  explicit JoinSetsWait(std::shared_ptr<Run> run) : m_run(std::move(run)) {}
+  Next Poll(ui::AppState&, const RpcParams&, json& answer) override {
+    if (!m_run->done)
+      return Next::Wait;
+    if (m_run->error == "cancelled")
+      throw std::runtime_error(
+          "add_mate {joint} was cancelled (cancel_background_job): nothing "
+          "was joined");
+    if (!m_run->error.empty())
+      throw std::runtime_error(m_run->error);
+    answer = std::move(m_run->answer);
+    return Next::Answer;
+  }
+
+private:
+  std::shared_ptr<Run> m_run;
+};
 } // namespace
 
 namespace {
@@ -3470,9 +3782,49 @@ json readback::BearingOtherRing(const json& otherRing) {
       otherRing, "fit_bearing other_ring"));
 }
 
+std::unique_ptr<Parking>
+TryParkJoinSets(ui::AppState& state, const std::string& m, const RpcParams& p) {
+  if (m != "add_mate" || !state.assembly || !p.contains("joint") ||
+      p.at("joint").is_null() || p.contains("patterns") || !p.contains("a") ||
+      !p.at("a").is_array())
+    return nullptr;
+  try {
+    const ParsedJointSet req = ParseJointSet(p);
+    if (!p.UnknownKeys().empty())
+      return nullptr;
+    ui::JoinSetsRun run =
+        ui::PrepareActiveJoinSets(state, req.a, req.b, req.all, req.perBody);
+    auto wait = std::make_shared<JoinSetsWait::Run>();
+    ui::StartJoinSetsJob(
+        state, std::move(run),
+        [wait, tmpl = req.templateMate, all = req.all, dryRun = req.dryRun,
+         bOmitted =
+             req.b.empty()](ui::AppState& s, const attach::JoinPlan* plan,
+                            const std::map<uint64_t, std::string>& asmNames,
+                            const std::string& error) {
+          if (plan == nullptr) {
+            wait->error = error;
+          } else {
+            try {
+              wait->answer = Answer(BuildJointSetAnswer(
+                  s, *plan, &asmNames, tmpl, all, dryRun, bOmitted));
+            } catch (const std::exception& e) {
+              wait->error = e.what();
+            }
+          }
+          wait->done = true;
+        });
+    return std::make_unique<JoinSetsWait>(std::move(wait));
+  } catch (...) {
+    return nullptr;
+  }
+}
+
 std::unique_ptr<Parking> ParkAssemblyRequest(ui::AppState& state,
                                              const std::string& m,
                                              const RpcParams& p) {
+  if (std::unique_ptr<Parking> wait = TryParkJoinSets(state, m, p))
+    return wait;
   if (m != "check_attachment" || !state.assembly)
     return nullptr;
   try {
@@ -4697,7 +5049,7 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
     // rpc-params: rotation_deg_expr, offset_expr, dx_expr, dy_expr
     // rpc-params: rotation_range_deg_expr, offset_range_mm_expr
     // rpc-params: dx_range_mm_expr, dy_range_mm_expr, cone_deg_expr
-    // rpc-params: joint, all
+    // rpc-params: joint, all, per_body, dry_run
     // rpc-params: patterns, replace_fastener_mates
     if (p.contains("joint") && !p.at("joint").is_null()) {
       if (p.contains("patterns"))
@@ -4711,6 +5063,14 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
     if (p.contains("replace_fastener_mates"))
       throw std::runtime_error("add_mate `replace_fastener_mates` goes with "
                                "`patterns`");
+    if (p.contains("per_body") || p.contains("dry_run"))
+      throw std::runtime_error(
+          "add_mate `per_body` and `dry_run` go with joining sets (`joint` "
+          "with `a` as a list of occurrence paths)");
+    if (p.contains("a") && p.at("a").is_array())
+      throw std::runtime_error(
+          "add_mate with a list on `a` requires `joint` (e.g. {kind: "
+          "\"weld\"})");
     if (!p.contains("a") || !p.contains("b"))
       throw std::runtime_error(
           "add_mate needs `a` and `b` (a connector on each occurrence), or "
@@ -4720,7 +5080,9 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
                                "of a JOINT: it goes with `joint`");
     const ExprArgs ex(p, kMateExprKeys, state.projectSymbols);
     const RpcParams& p = ex.Params();
-    auto connToJson = [&state](const json& c) {
+    std::optional<sketch::ElementPrint> printA, printB;
+    auto connToJson = [&state](const json& c,
+                               std::optional<sketch::ElementPrint>& printOut) {
       json anchor;
       const Occurrence* o = nullptr;
       if (state.assembly != nullptr && c.contains("occurrence")) {
@@ -4747,7 +5109,10 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
             ui::RouteOwnerLabel(state, *ui::PartDocById(state, o->partId)) +
             "'s part: a run is placed by the parts it passes, so it takes "
             "no mate. Mate those parts, or move a stop with set_route");
-      if (!c.value("origin", false) && c.contains("face") && o != nullptr) {
+      if (c.contains("toward") && !c.contains("at_mm"))
+        throw std::runtime_error("connector 'toward' requires 'at_mm'");
+      if (!c.value("origin", false) &&
+          (c.contains("face") || c.contains("at_mm")) && o != nullptr) {
         // v57: a face anchor on a sub-assembly is fine WITH a path naming the
         // part inside it whose face is meant — "bolt this bracket to the
         // flange of the pump inside the pump unit". Without one there is
@@ -4765,7 +5130,34 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
             "a connector on a hole pattern is made with add_mate {patterns: "
             "[{a: {occurrence, pattern}, b: {occurrence, pattern}}]}, which "
             "checks that the two layouts line up");
-      if (c.contains("frame")) {
+      if (c.contains("at_mm")) {
+        if (c.contains("face") || c.contains("frame") ||
+            c.value("origin", false) || c.contains("snap_edge") ||
+            c.contains("snap_edge2"))
+          throw std::runtime_error(
+              "connector 'at_mm' goes in place of 'face', 'frame', or "
+              "'origin'");
+        if (o == nullptr)
+          throw std::runtime_error(
+              "connector 'at_mm' needs 'occurrence' (id or name — see "
+              "list_occurrences)");
+        Connector probe;
+        probe.occurrenceId = o->id;
+        if (c.contains("inner_path"))
+          probe.innerPath = c.at("inner_path").get<std::vector<uint64_t>>();
+        const glm::dvec3 atMm = ParseVec3(c.at("at_mm"), "connector 'at_mm'");
+        std::optional<glm::dvec3> toward;
+        if (c.contains("toward"))
+          toward = ParseVec3(c.at("toward"), "connector 'toward'", true);
+        const ui::FaceAtPointResult res =
+            ui::FaceAtPoint(state, probe, atMm, toward);
+        if (!res.face.IsSet())
+          throw std::runtime_error("add_mate: " + res.why);
+        anchor = {
+            {"face",
+             {{"feature_id", res.face.featureId}, {"element", res.face.name}}}};
+        printOut = res.print;
+      } else if (c.contains("frame")) {
         // v86: a named Frame of the occurrence's part — the mate as
         // designed. A name is resolved HERE against that part's history so
         // the stored anchor is an id (names are cosmetic and renamable); a
@@ -4867,8 +5259,8 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
           {"id", 0},
           {"name", p.value("name", std::string{"Mate"})},
           {"mate_type", p.value("type", std::string{"fastened"})},
-          {"a", connToJson(p.at("a"))},
-          {"b", connToJson(p.at("b"))},
+          {"a", connToJson(p.at("a"), printA)},
+          {"b", connToJson(p.at("b"), printB)},
           {"flipped", p.value("flipped", true)},
           {"rotation", MateRotationRadians(p.contains("rotation_deg"),
                                            p.value("rotation_deg", 0.0), 0.0)},
@@ -4879,7 +5271,12 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
         mateJson["dy"] = p.at("dy"); // planar
       if (p.contains("ball_rotation"))
         mateJson["ball_rotation"] = p.at("ball_rotation");
-      return DocumentIO::MateFromJson(mateJson);
+      Mate parsed = DocumentIO::MateFromJson(mateJson);
+      if (printA)
+        parsed.a.anchor.facePrint = printA;
+      if (printB)
+        parsed.b.anchor.facePrint = printB;
+      return parsed;
     }();
     // Limits (docs/assemblies/README.md#mate-limits), checked against the
     // starting values given here before anything is added.
@@ -5073,15 +5470,47 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
     const bool hasB = p.contains("b");
     const bool willBeJoint = p.contains("joint") ? !p.at("joint").is_null()
                                                  : edited.joint.has_value();
-    if (hasA)
-      edited.a = ResolveConnectorForSetMate(state, p.at("a"), "a", willBeJoint);
-    if (hasB)
-      edited.b = ResolveConnectorForSetMate(state, p.at("b"), "b", willBeJoint);
+    std::optional<glm::dvec3> atA, towardA, atB, towardB;
+    if (hasA) {
+      const ParsedSetConnector sa =
+          ResolveConnectorForSetMate(state, p.at("a"), "a", willBeJoint);
+      edited.a = sa.conn;
+      atA = sa.atMm;
+      towardA = sa.toward;
+    }
+    if (hasB) {
+      const ParsedSetConnector sb =
+          ResolveConnectorForSetMate(state, p.at("b"), "b", willBeJoint);
+      edited.b = sb.conn;
+      atB = sb.atMm;
+      towardB = sb.toward;
+    }
     if (hasA || hasB) {
       if (const std::string why =
               ui::SamePlacementRefusal(state, edited.a, edited.b);
           !why.empty())
         throw std::runtime_error("set_mate: " + why);
+      if (willBeJoint) {
+        ui::ResolveJointPointConnectors(state, edited, atA, towardA, atB,
+                                        towardB, "set_mate");
+      } else {
+        if (atA) {
+          const ui::FaceAtPointResult res =
+              ui::FaceAtPoint(state, edited.a, *atA, towardA);
+          if (!res.face.IsSet())
+            throw std::runtime_error("set_mate `a`: " + res.why);
+          edited.a.anchor.face = res.face;
+          edited.a.anchor.facePrint = res.print;
+        }
+        if (atB) {
+          const ui::FaceAtPointResult res =
+              ui::FaceAtPoint(state, edited.b, *atB, towardB);
+          if (!res.face.IsSet())
+            throw std::runtime_error("set_mate `b`: " + res.why);
+          edited.b.anchor.face = res.face;
+          edited.b.anchor.facePrint = res.print;
+        }
+      }
     }
     std::vector<RangedValue> named;
     if (p.contains("rotation_deg")) {

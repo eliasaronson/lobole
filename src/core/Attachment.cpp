@@ -29,6 +29,7 @@
 #include <BRepGProp_Face.hxx>
 #include <BRepTools.hxx>
 #include <BRep_Tool.hxx>
+#include <Bnd_Box.hxx>
 #include <Bnd_OBB.hxx>
 #include <GProp_GProps.hxx>
 #include <GeomAPI_ProjectPointOnSurf.hxx>
@@ -207,9 +208,15 @@ std::vector<size_t> Resolve(const std::vector<LeafRef>& refs,
                                "of names (\"Frame/Tab\"), one of them");
     size_t found = 0;
     for (size_t i = 0; i < leaves.size(); i++) {
-      const bool hit = r.occurrence != 0
-                           ? leaves[i].rootOccurrenceId == r.occurrence
-                           : NamesLeafOrAbove(leaves[i], r.path);
+      bool hit = false;
+      if (r.occurrence != 0) {
+        hit = leaves[i].rootOccurrenceId == r.occurrence &&
+              leaves[i].innerIds.size() >= r.innerPath.size() &&
+              std::equal(r.innerPath.begin(), r.innerPath.end(),
+                         leaves[i].innerIds.begin());
+      } else {
+        hit = NamesLeafOrAbove(leaves[i], r.path);
+      }
       if (hit) {
         out.push_back(i);
         found++;
@@ -621,14 +628,45 @@ PairAnswer BodiesWithin(const BodyRec& a, const glm::dmat4& wa,
   return out;
 }
 
+PairAnswer PairWithCache(Cache& cache, const BodyRec& a, const glm::dmat4& wa,
+                         const BodyRec& b, const glm::dmat4& wb, double limit,
+                         bool distance, AtomicWork& work, bool& fresh) {
+  KeyBytes key;
+  key.Add(a.id);
+  key.Add(wa);
+  key.Add(b.id);
+  key.Add(wb);
+  key.Add(limit);
+  key.Add(static_cast<uint64_t>(distance));
+  {
+    std::lock_guard lock(cache.mutex);
+    if (const auto it = cache.pairs.find(key.s); it != cache.pairs.end()) {
+      work.reused++;
+      return it->second;
+    }
+  }
+  fresh = true;
+  const PairAnswer p = BodiesWithin(a, wa, b, wb, limit, distance, work);
+  std::lock_guard lock(cache.mutex);
+  cache.pairs[key.s] = p;
+  return p;
+}
+
 } // namespace
 
 // ---- the input -------------------------------------------------------------
+
+struct LeafLevel {
+  uint64_t occurrenceId = 0;
+  uint64_t assemblyId = 0;
+  std::string name;
+};
 
 struct LeafIn {
   std::string path;
   uint64_t root = 0;
   IdPath key;
+  std::vector<LeafLevel> levels;
   Role role = Role::Part;
   glm::dmat4 world{1.0};
   bool node = false; // visible, with a part: in the graph
@@ -1337,26 +1375,7 @@ private:
   PairAnswer Pair(const BodyRec& a, const glm::dmat4& wa, const BodyRec& b,
                   const glm::dmat4& wb, double limit, bool distance,
                   bool& fresh) {
-    KeyBytes key;
-    key.Add(a.id);
-    key.Add(wa);
-    key.Add(b.id);
-    key.Add(wb);
-    key.Add(limit);
-    key.Add(static_cast<uint64_t>(distance));
-    {
-      std::lock_guard lock(m_cache.mutex);
-      if (const auto it = m_cache.pairs.find(key.s);
-          it != m_cache.pairs.end()) {
-        m_work.reused++;
-        return it->second;
-      }
-    }
-    fresh = true;
-    const PairAnswer p = BodiesWithin(a, wa, b, wb, limit, distance, m_work);
-    std::lock_guard lock(m_cache.mutex);
-    m_cache.pairs[key.s] = p;
-    return p;
+    return PairWithCache(m_cache, a, wa, b, wb, limit, distance, m_work, fresh);
   }
 
   // ---- what each piece of work credits, or refuses ----
@@ -1526,45 +1545,40 @@ double MeshDistance(Cache& cache, const LeafIn& a, const LeafIn& b) {
   return best;
 }
 
-} // namespace
-
-Report Run(const Input& input, const std::atomic<bool>* cancel,
-           std::atomic<double>* fraction, size_t threads) {
-  const auto started = std::chrono::steady_clock::now();
-  const size_t budget = threads > 0 ? threads : parallel::Workers();
-  Input in = input; // its leaves' boxes are this run's to fill
-  {
-    // What each body is, to the check: on the workers for the copies, each
-    // its own; here for a document's shape, which only this thread may mesh.
-    std::set<const BodyRec*> seen;
-    std::vector<const BodyRec*> copies;
-    const auto take = [&](const std::shared_ptr<const BodyRec>& r) {
-      if (!r || !seen.insert(r.get()).second)
-        return;
-      if (r->copied)
-        copies.push_back(r.get());
-      else
-        r->Derive();
-    };
-    for (const LeafIn& l : in.leaves)
-      for (const auto& r : l.bodies)
-        take(r);
-    for (const JointIn& j : in.joints) {
+// Shared body-derive & world-box pass used by both Run() and RunJoin().
+void DeriveLeaves(std::vector<LeafIn>& leaves,
+                  const std::vector<JointIn>* joints,
+                  const std::atomic<bool>* cancel, size_t budget) {
+  std::set<const BodyRec*> seen;
+  std::vector<const BodyRec*> copies;
+  const auto take = [&](const std::shared_ptr<const BodyRec>& r) {
+    if (!r || !seen.insert(r.get()).second)
+      return;
+    if (r->copied)
+      copies.push_back(r.get());
+    else
+      r->Derive();
+  };
+  for (const LeafIn& l : leaves)
+    for (const auto& r : l.bodies)
+      take(r);
+  if (joints != nullptr) {
+    for (const JointIn& j : *joints) {
       take(j.a.rec);
       take(j.b.rec);
     }
-    parallel::For(
-        copies.size(),
-        [&](size_t k) {
-          ArmOccSignalHandlers();
-          try {
-            copies[k]->Derive();
-          } catch (const Standard_Failure&) {
-          }
-        },
-        budget);
   }
-  for (LeafIn& l : in.leaves) {
+  parallel::For(
+      copies.size(),
+      [&](size_t k) {
+        ArmOccSignalHandlers();
+        try {
+          copies[k]->Derive();
+        } catch (const Standard_Failure&) {
+        }
+      },
+      budget);
+  for (LeafIn& l : leaves) {
     std::erase_if(l.bodies, [](const std::shared_ptr<const BodyRec>& r) {
       return !r->boxed;
     });
@@ -1579,6 +1593,16 @@ Report Run(const Input& input, const std::atomic<bool>* cancel,
   }
   if (cancel != nullptr && cancel->load())
     throw Cancelled();
+}
+
+} // namespace
+
+Report Run(const Input& input, const std::atomic<bool>* cancel,
+           std::atomic<double>* fraction, size_t threads) {
+  const auto started = std::chrono::steady_clock::now();
+  const size_t budget = threads > 0 ? threads : parallel::Workers();
+  Input in = input; // its leaves' boxes are this run's to fill
+  DeriveLeaves(in.leaves, &in.joints, cancel, budget);
   const auto derivedAt = std::chrono::steady_clock::now();
   Graph g(in, cancel, fraction, threads);
   Report& rep = g.rep;
@@ -2100,6 +2124,134 @@ double ContactArea(const TopoDS_Face& face, const TopoDS_Face& other) {
   }
 }
 
+void TouchingBetweenBodyRecs(const BodyRec& x, const glm::dmat4& wa,
+                             const BodyRec& y, const glm::dmat4& wb,
+                             double& nearest, std::vector<Touching::Pair>& out,
+                             size_t* exactCount, bool alreadyWithin) {
+  if (!x.mesh || !y.mesh || x.mesh->Empty() || y.mesh->Empty())
+    return;
+  const TopLoc_Location la = LocOf(wa), lb = LocOf(wb);
+  const double tol = x.mesh->Deflection() + y.mesh->Deflection();
+  double cutoff = kJointTouchMm + tol;
+  if (!alreadyWithin) {
+    // Once an exact distance is in hand, a body pair whose meshes are
+    // further than it by more than both deflections has no face pair the
+    // loop below would ask (each is passed over at `p.distance - tol >
+    // max(nearest, kJointTouchMm)`), so its walk looks only under that, and
+    // a pair with nothing there is done: a frame of 82 tubes against a tab
+    // walked every tube to its nearest point and collected every face pair of
+    // the far ones (docs/assemblies/README.md#joints-and-attachment).
+    const double below =
+        std::isfinite(nearest)
+            ? (std::max(nearest, kJointTouchMm) + tol) * (1.0 + 1e-9) + 1e-12
+            : std::numeric_limits<double>::infinity();
+    const collide::Mesh::FacePair seed =
+        x.mesh->Closest(wa, *y.mesh, wb, below);
+    if (!std::isfinite(seed.distance))
+      return;
+    cutoff = seed.distance - tol > kJointTouchMm ? seed.distance + tol
+                                                 : kJointTouchMm + tol;
+  }
+  const std::vector<collide::Mesh::FacePair> pairs =
+      x.mesh->PairsWithin(wa, *y.mesh, wb, cutoff);
+  const double maxCut = std::max(nearest, kJointTouchMm);
+  for (const collide::Mesh::FacePair& p : pairs) {
+    if (p.a >= x.faces.size() || p.b >= y.faces.size() ||
+        p.distance - tol > maxCut)
+      continue;
+    const TopoDS_Face fa = TopoDS::Face(x.faces[p.a].Moved(la));
+    const TopoDS_Face fb = TopoDS::Face(y.faces[p.b].Moved(lb));
+    if (exactCount != nullptr)
+      (*exactCount)++;
+    const auto d = ExactDistance(fa, fb);
+    if (!d)
+      continue;
+    nearest = std::min(nearest, *d);
+    if (*d > kJointTouchMm)
+      continue;
+    const auto na = x.body.elementMap.names.find(static_cast<int>(p.a));
+    const auto nb = y.body.elementMap.names.find(static_cast<int>(p.b));
+    if (na == x.body.elementMap.names.end() ||
+        nb == y.body.elementMap.names.end())
+      continue; // a face nothing can name cannot carry a joint
+    // Facing each other where they meet: not a side standing on a
+    // plate along its bottom edge.
+    BRepExtrema_DistShapeShape where(fa, fb, Extrema_ExtFlag_MIN);
+    if (!where.IsDone() || where.NbSolution() == 0)
+      continue;
+    const auto nA = NormalAt(fa, where.PointOnShape1(1));
+    const auto nB = NormalAt(fb, where.PointOnShape2(1));
+    if (!nA || !nB || glm::dot(*nA, *nB) > -0.9)
+      continue;
+    Touching::Pair tp;
+    tp.a = ElementRef{x.body.createdBy, na->second};
+    tp.b = ElementRef{y.body.createdBy, nb->second};
+    tp.gapMm = *d;
+    tp.contactMm2 =
+        Area(fa) <= Area(fb) ? ContactArea(fa, fb) : ContactArea(fb, fa);
+    out.push_back(std::move(tp));
+  }
+}
+
+double ExactBodyGap(const BodyRec& a, const glm::dmat4& wa, const BodyRec& b,
+                    const glm::dmat4& wb, double cap, size_t& exactCount) {
+  if (!a.body.shape.IsValid() || !b.body.shape.IsValid())
+    return std::numeric_limits<double>::infinity();
+  const TopLoc_Location la = LocOf(wa), lb = LocOf(wb);
+  const auto whole = [&] {
+    exactCount++;
+    return ExactDistance(a.body.shape.GetShape().Moved(la),
+                         b.body.shape.GetShape().Moved(lb))
+        .value_or(std::numeric_limits<double>::infinity());
+  };
+  if (!a.mesh || !b.mesh || a.mesh->Empty() || b.mesh->Empty())
+    return whole();
+  const double tol = a.mesh->Deflection() + b.mesh->Deflection();
+  const double below = std::isfinite(cap)
+                           ? (cap + tol) * (1.0 + 1e-9) + 1e-12
+                           : std::numeric_limits<double>::infinity();
+  const collide::Mesh::FacePair seed = a.mesh->Closest(wa, *b.mesh, wb, below);
+  if (!std::isfinite(seed.distance) || seed.distance - tol >= cap)
+    return std::numeric_limits<double>::infinity();
+  double best = std::numeric_limits<double>::infinity();
+  bool failed = false;
+  const auto exact = [&](uint32_t fa, uint32_t fb) -> std::optional<double> {
+    if (fa >= a.faces.size() || fb >= b.faces.size()) {
+      failed = true;
+      return std::nullopt;
+    }
+    exactCount++;
+    const auto d = ExactDistance(a.faces[fa].Moved(la), b.faces[fb].Moved(lb));
+    if (!d)
+      failed = true;
+    return d;
+  };
+  if (const auto d = exact(seed.a, seed.b))
+    best = *d;
+  const double cutoff = std::min(cap, best) + tol;
+  for (const collide::Mesh::FacePair& p :
+       a.mesh->PairsWithin(wa, *b.mesh, wb, cutoff)) {
+    if (p.a == seed.a && p.b == seed.b)
+      continue;
+    if (p.distance - tol >= best)
+      break;
+    if (const auto d = exact(p.a, p.b))
+      best = std::min(best, *d);
+  }
+  if (failed)
+    return whole();
+  return std::isfinite(best) ? best : seed.distance;
+}
+
+void SortTouchingPairs(std::vector<Touching::Pair>& pairs) {
+  std::sort(pairs.begin(), pairs.end(),
+            [](const Touching::Pair& l, const Touching::Pair& r) {
+              if (l.contactMm2 != r.contactMm2)
+                return l.contactMm2 > r.contactMm2;
+              return l.gapMm < r.gapMm;
+            });
+}
+
 } // namespace
 
 Touching TouchingFaces(const FlatInstance& a, const FlatInstance& b) {
@@ -2117,78 +2269,539 @@ Touching TouchingFaces(const FlatInstance& a, const FlatInstance& b) {
     return v;
   };
   const auto ra = recs(*a.part), rb = recs(*b.part);
-  const TopLoc_Location la = LocOf(a.world), lb = LocOf(b.world);
   double nearest = std::numeric_limits<double>::infinity();
   for (const auto& x : ra)
-    for (const auto& y : rb) {
-      if (!x->mesh || !y->mesh || x->mesh->Empty() || y->mesh->Empty())
-        continue;
-      const double tol = x->mesh->Deflection() + y->mesh->Deflection();
-      // Once an exact distance is in hand, a body pair whose meshes are
-      // further than it by more than both deflections has no face pair the
-      // loop below would ask (each is passed over at `p.distance - tol >
-      // nearest`), so its walk looks only under that, and a pair with
-      // nothing there is done: a frame of 82 tubes against a tab walked
-      // every tube to its nearest point and collected every face pair of
-      // the far ones (docs/assemblies/README.md#joints-and-attachment).
-      // (A hair past the bound, so no rounding can drop a pair it keeps.)
-      const double below = std::isfinite(nearest)
-                               ? (nearest + tol) * (1.0 + 1e-9) + 1e-12
-                               : std::numeric_limits<double>::infinity();
-      const collide::Mesh::FacePair seed =
-          x->mesh->Closest(a.world, *y->mesh, b.world, below);
-      if (!std::isfinite(seed.distance))
-        continue;
-      // Apart: how far, exactly, from the faces that can be nearest.
-      const double cutoff = seed.distance - tol > kJointTouchMm
-                                ? seed.distance + tol
-                                : kJointTouchMm + tol;
-      std::vector<collide::Mesh::FacePair> pairs =
-          x->mesh->PairsWithin(a.world, *y->mesh, b.world, cutoff);
-      for (const collide::Mesh::FacePair& p : pairs) {
-        if (p.a >= x->faces.size() || p.b >= y->faces.size() ||
-            p.distance - tol > nearest)
-          continue;
-        const TopoDS_Face fa = TopoDS::Face(x->faces[p.a].Moved(la));
-        const TopoDS_Face fb = TopoDS::Face(y->faces[p.b].Moved(lb));
-        const auto d = ExactDistance(fa, fb);
-        if (!d)
-          continue;
-        nearest = std::min(nearest, *d);
-        if (*d > kJointTouchMm)
-          continue;
-        const auto na = x->body.elementMap.names.find(static_cast<int>(p.a));
-        const auto nb = y->body.elementMap.names.find(static_cast<int>(p.b));
-        if (na == x->body.elementMap.names.end() ||
-            nb == y->body.elementMap.names.end())
-          continue; // a face nothing can name cannot carry a joint
-        // Facing each other where they meet: not a side standing on a
-        // plate along its bottom edge.
-        BRepExtrema_DistShapeShape where(fa, fb, Extrema_ExtFlag_MIN);
-        if (!where.IsDone() || where.NbSolution() == 0)
-          continue;
-        const auto nA = NormalAt(fa, where.PointOnShape1(1));
-        const auto nB = NormalAt(fb, where.PointOnShape2(1));
-        if (!nA || !nB || glm::dot(*nA, *nB) > -0.9)
-          continue;
-        Touching::Pair tp;
-        tp.a = ElementRef{x->body.createdBy, na->second};
-        tp.b = ElementRef{y->body.createdBy, nb->second};
-        tp.gapMm = *d;
-        tp.contactMm2 =
-            Area(fa) <= Area(fb) ? ContactArea(fa, fb) : ContactArea(fb, fa);
-        out.pairs.push_back(std::move(tp));
-      }
-    }
-  std::sort(out.pairs.begin(), out.pairs.end(),
-            [](const Touching::Pair& l, const Touching::Pair& r) {
-              if (l.contactMm2 != r.contactMm2)
-                return l.contactMm2 > r.contactMm2;
-              return l.gapMm < r.gapMm;
-            });
+    for (const auto& y : rb)
+      TouchingBetweenBodyRecs(*x, a.world, *y, b.world, nearest, out.pairs,
+                              nullptr, /*alreadyWithin=*/false);
+  SortTouchingPairs(out.pairs);
   if (out.pairs.empty() && std::isfinite(nearest))
     out.gapMm = nearest;
   return out;
+}
+
+PointFaceResult NamedFacesAtPoint(const FlatInstance& leaf,
+                                  const glm::dvec3& atMm) {
+  PointFaceResult out;
+  if (leaf.part == nullptr) {
+    out.why = "'" + leaf.path + "' has no loaded part";
+    return out;
+  }
+  const glm::dvec3 localPt(glm::inverse(leaf.world) * glm::dvec4(atMm, 1.0));
+  const gp_Pnt gpLocal(localPt.x, localPt.y, localPt.z);
+  const Bnd_Box ptBox(gpLocal, gpLocal);
+  const TopoDS_Vertex vtx = BRepBuilderAPI_MakeVertex(gpLocal).Vertex();
+  const glm::dmat3 rot(leaf.world);
+
+  struct BoxedFace {
+    double boxDist = 0.0;
+    int bodyIdx = -1;
+    int faceIdx = -1;
+    uint64_t createdBy = 0;
+    std::string name;
+    TopoDS_Face face;
+  };
+  std::vector<BoxedFace> allNamed;
+  const auto& bodies = leaf.part->GetBodies();
+  for (size_t bi = 0; bi < bodies.size(); bi++) {
+    const Body& b = bodies[bi];
+    if (b.reference || !b.shape.IsValid())
+      continue;
+    int faceIdx = 0;
+    for (TopExp_Explorer e(b.shape.GetShape(), TopAbs_FACE); e.More();
+         e.Next(), faceIdx++) {
+      const auto it = b.elementMap.names.find(faceIdx);
+      if (it == b.elementMap.names.end())
+        continue;
+      const TopoDS_Face face = TopoDS::Face(e.Current());
+      Bnd_Box fbox;
+      try {
+        BRepBndLib::Add(face, fbox, false);
+      } catch (const Standard_Failure&) {
+        continue;
+      }
+      if (fbox.IsVoid())
+        continue;
+      const double bdist = fbox.Distance(ptBox);
+      allNamed.push_back(BoxedFace{bdist, static_cast<int>(bi), faceIdx,
+                                   b.createdBy, it->second, face});
+      if (bdist > kJointTouchMm + 1e-6)
+        continue;
+      try {
+        BRepExtrema_DistShapeShape where(vtx, face, Extrema_ExtFlag_MIN);
+        if (!where.IsDone() || where.NbSolution() == 0)
+          continue;
+        const double d = where.Value();
+        if (d > kJointTouchMm)
+          continue;
+        const auto localN = NormalAt(face, where.PointOnShape2(1));
+        if (!localN)
+          continue;
+        glm::dvec3 worldN = rot * *localN;
+        const double len = glm::length(worldN);
+        if (len > 1e-12)
+          worldN /= len;
+        PointFaceCandidate cand;
+        cand.face = ElementRef{b.createdBy, it->second};
+        cand.normal = worldN;
+        cand.distanceMm = d;
+        cand.bodyIndex = static_cast<int>(bi);
+        cand.faceIndex = faceIdx;
+        out.candidates.push_back(std::move(cand));
+      } catch (const Standard_Failure&) {
+      }
+    }
+  }
+  if (!out.candidates.empty()) {
+    std::stable_sort(
+        out.candidates.begin(), out.candidates.end(),
+        [](const PointFaceCandidate& a, const PointFaceCandidate& b) {
+          return a.distanceMm < b.distanceMm;
+        });
+    return out;
+  }
+  if (allNamed.empty()) {
+    out.why = "'" + leaf.path + "' has no named faces";
+    return out;
+  }
+  std::sort(allNamed.begin(), allNamed.end(),
+            [](const BoxedFace& a, const BoxedFace& b) {
+              return a.boxDist < b.boxDist;
+            });
+  double bestDist = std::numeric_limits<double>::infinity();
+  for (const BoxedFace& bf : allNamed) {
+    if (bf.boxDist >= bestDist)
+      break;
+    const auto d = ExactDistance(vtx, bf.face);
+    if (d && *d < bestDist) {
+      bestDist = *d;
+      out.nearestFace = ElementRef{bf.createdBy, bf.name};
+      out.nearestMm = *d;
+    }
+  }
+  if (!out.nearestFace)
+    out.why = "'" + leaf.path + "' has no measurable named face near the point";
+  return out;
+}
+
+std::optional<glm::dvec3> FaceNormalNear(const FlatInstance& leaf,
+                                         const ElementRef& faceRef,
+                                         const glm::dvec3& atMm) {
+  if (leaf.part == nullptr || !faceRef.IsSet())
+    return std::nullopt;
+  const DocFace df = ResolveDocFace(*leaf.part, faceRef, leaf.path);
+  if (df.body == nullptr)
+    return std::nullopt;
+  const TopoDS_Shape fs = FaceShape(*df.body, df.face);
+  if (fs.IsNull())
+    return std::nullopt;
+  const TopoDS_Face face = TopoDS::Face(fs);
+  const glm::dvec3 localPt(glm::inverse(leaf.world) * glm::dvec4(atMm, 1.0));
+  const TopoDS_Vertex vtx =
+      BRepBuilderAPI_MakeVertex(gp_Pnt(localPt.x, localPt.y, localPt.z))
+          .Vertex();
+  try {
+    BRepExtrema_DistShapeShape where(vtx, face, Extrema_ExtFlag_MIN);
+    if (!where.IsDone() || where.NbSolution() == 0)
+      return std::nullopt;
+    const auto localN = NormalAt(face, where.PointOnShape2(1));
+    if (!localN)
+      return std::nullopt;
+    glm::dvec3 worldN = glm::dmat3(leaf.world) * *localN;
+    const double len = glm::length(worldN);
+    return len > 1e-12 ? std::optional<glm::dvec3>(worldN / len) : std::nullopt;
+  } catch (const Standard_Failure&) {
+    return std::nullopt;
+  }
+}
+
+struct JoinInput {
+  std::shared_ptr<Cache> cache;
+  std::vector<LeafIn> leaves;
+  std::vector<size_t> a, b;
+  bool selfJoin = false;
+  bool all = false;
+  bool perBody = false;
+};
+
+std::shared_ptr<const JoinInput> PrepareJoin(
+    const AssemblyDocument& top, const std::vector<FlatInstance>& leaves,
+    const std::vector<LeafRef>& refsA, const std::vector<LeafRef>& refsB,
+    bool all, bool perBody, std::shared_ptr<Cache> cache, bool copies) {
+  auto in = std::make_shared<JoinInput>();
+  in->cache = cache ? std::move(cache) : NewCache();
+  in->selfJoin = refsB.empty();
+  in->all = all;
+  in->perBody = perBody;
+  Cache& c = *in->cache;
+  {
+    std::lock_guard lock(c.mutex);
+    c.generation++;
+  }
+  in->a = Resolve(refsA, leaves, top, "add_mate `a`");
+  if (!in->selfJoin)
+    in->b = Resolve(refsB, leaves, top, "add_mate `b`");
+
+  std::vector<char> need(leaves.size(), 0);
+  for (size_t i : in->a)
+    need[i] = 1;
+  for (size_t i : in->b)
+    need[i] = 1;
+
+  in->leaves.resize(leaves.size());
+  for (size_t i = 0; i < leaves.size(); i++) {
+    LeafIn& l = in->leaves[i];
+    const FlatInstance& f = leaves[i];
+    l.path = f.path;
+    l.root = f.rootOccurrenceId;
+    l.key = KeyOf(f);
+    for (const FlatInstance::Level& lv : f.levels)
+      l.levels.push_back({lv.occurrenceId, lv.assemblyId, lv.name});
+    l.world = f.world;
+    const bool isReference = f.part != nullptr && f.part->IsReference();
+    l.node = f.visible && f.part != nullptr && !isReference;
+    if (!need[i] || !l.node)
+      continue;
+    for (const Body& b : f.part->GetBodies())
+      if (!b.reference && b.shape.IsValid())
+        l.bodies.push_back(RecFor(c, b, copies));
+  }
+  Evict(c);
+  std::erase_if(in->a, [&](size_t i) { return !in->leaves[i].node; });
+  std::erase_if(in->b, [&](size_t i) { return !in->leaves[i].node; });
+  return in;
+}
+
+JoinPlan RunJoin(const JoinInput& input, const std::atomic<bool>* cancel,
+                 std::atomic<double>* fraction, size_t threads) {
+  const size_t budget = threads > 0 ? threads : parallel::Workers();
+  JoinInput in = input;
+  DeriveLeaves(in.leaves, nullptr, cancel, budget);
+  if (fraction != nullptr)
+    fraction->store(0.15);
+
+  JoinPlan plan;
+  const bool selfJoin = in.selfJoin;
+  std::vector<std::pair<size_t, size_t>> candidates;
+  std::set<std::pair<size_t, size_t>> seenPairs;
+  if (selfJoin) {
+    for (size_t ia = 0; ia < in.a.size(); ia++)
+      for (size_t ib = ia + 1; ib < in.a.size(); ib++) {
+        const size_t la = in.a[ia], lb = in.a[ib];
+        if (la != lb &&
+            seenPairs.emplace(std::min(la, lb), std::max(la, lb)).second)
+          candidates.emplace_back(la, lb);
+      }
+  } else {
+    for (size_t la : in.a)
+      for (size_t lb : in.b) {
+        if (la == lb)
+          continue;
+        if (seenPairs.emplace(std::min(la, lb), std::max(la, lb)).second)
+          candidates.emplace_back(la, lb);
+      }
+  }
+  plan.work.pairs = candidates.size();
+
+  // Stage 1: prune by leaf bounding boxes (same rule as Check).
+  std::vector<std::pair<size_t, size_t>> boxNear;
+  for (const auto& [la, lb] : candidates) {
+    const LeafIn& a = in.leaves[la];
+    const LeafIn& b = in.leaves[lb];
+    if (!a.boxed || !b.boxed)
+      continue;
+    if (BoxGap(a.min, a.max, b.min, b.max) <= kJointTouchMm)
+      boxNear.emplace_back(la, lb);
+  }
+  plan.work.afterBoxes = boxNear.size();
+  if (cancel != nullptr && cancel->load())
+    throw Cancelled();
+  if (fraction != nullptr)
+    fraction->store(0.25);
+
+  // Stage 2: prune body pairs by body boxes and collision meshes' within.
+  struct BodyPair {
+    size_t ia = 0, ib = 0;
+  };
+  struct PairWork {
+    std::vector<BodyPair> within;
+    struct Hit {
+      size_t bodyA = 0, bodyB = 0;
+      Touching::Pair pair;
+    };
+    std::vector<Hit> hits;
+    size_t exactPairs = 0;
+    size_t reused = 0;
+  };
+  std::vector<PairWork> results(boxNear.size());
+  std::atomic<bool> stop{false};
+  std::atomic<size_t> doneCount{0};
+  parallel::For(
+      boxNear.size(),
+      [&](size_t k) {
+        if (stop.load() || (cancel != nullptr && cancel->load())) {
+          stop.store(true);
+          return;
+        }
+        ArmOccSignalHandlers();
+        const auto [la, lb] = boxNear[k];
+        const LeafIn& a = in.leaves[la];
+        const LeafIn& b = in.leaves[lb];
+        AtomicWork localWork;
+        for (size_t ia = 0; ia < a.bodies.size(); ia++)
+          for (size_t ib = 0; ib < b.bodies.size(); ib++) {
+            if (BoxGap(a.boxes[ia].first, a.boxes[ia].second, b.boxes[ib].first,
+                       b.boxes[ib].second) > kJointTouchMm)
+              continue;
+            bool fresh = false;
+            const PairAnswer ans = PairWithCache(
+                *in.cache, *a.bodies[ia], a.world, *b.bodies[ib], b.world,
+                kJointTouchMm, /*distance=*/false, localWork, fresh);
+            if (ans.within)
+              results[k].within.push_back({ia, ib});
+          }
+        results[k].exactPairs += localWork.exactPairs.load();
+        results[k].reused += localWork.reused.load();
+        const size_t d = doneCount.fetch_add(1) + 1;
+        if (fraction != nullptr && !boxNear.empty())
+          fraction->store(0.25 + 0.30 * static_cast<double>(d) /
+                                     static_cast<double>(boxNear.size()));
+      },
+      std::min(budget, cad::BooleanWorkers(budget)));
+  if (cancel != nullptr && cancel->load())
+    throw Cancelled();
+
+  std::vector<size_t> withinIndices;
+  for (size_t k = 0; k < boxNear.size(); k++)
+    if (!results[k].within.empty())
+      withinIndices.push_back(k);
+  plan.work.afterWithin = withinIndices.size();
+
+  // Stage 3: TouchingFaces on the surviving body pairs.
+  doneCount.store(0);
+  parallel::For(
+      withinIndices.size(),
+      [&](size_t wi) {
+        if (stop.load() || (cancel != nullptr && cancel->load())) {
+          stop.store(true);
+          return;
+        }
+        ArmOccSignalHandlers();
+        const size_t k = withinIndices[wi];
+        const auto [la, lb] = boxNear[k];
+        const LeafIn& a = in.leaves[la];
+        const LeafIn& b = in.leaves[lb];
+        PairWork& pw = results[k];
+        for (const BodyPair& bp : pw.within) {
+          double dummyNearest = kJointTouchMm;
+          std::vector<Touching::Pair> pairs;
+          TouchingBetweenBodyRecs(*a.bodies[bp.ia], a.world, *b.bodies[bp.ib],
+                                  b.world, dummyNearest, pairs, &pw.exactPairs,
+                                  /*alreadyWithin=*/true);
+          for (Touching::Pair& pr : pairs)
+            pw.hits.push_back({bp.ia, bp.ib, std::move(pr)});
+        }
+        const size_t d = doneCount.fetch_add(1) + 1;
+        if (fraction != nullptr && !withinIndices.empty())
+          fraction->store(0.55 + 0.30 * static_cast<double>(d) /
+                                     static_cast<double>(withinIndices.size()));
+      },
+      std::min(budget, cad::BooleanWorkers(budget)));
+  if (cancel != nullptr && cancel->load())
+    throw Cancelled();
+
+  // Aggregate touching pairs deterministically.
+  std::vector<char> leafTouched(in.leaves.size(), 0);
+  std::vector<std::vector<char>> bodyTouched(in.leaves.size());
+  for (size_t i = 0; i < in.leaves.size(); i++)
+    bodyTouched[i].assign(in.leaves[i].bodies.size(), 0);
+
+  const auto samePlacementDoc = [&](size_t la, size_t lb, uint64_t& docId,
+                                    std::string& placeName) {
+    const auto& lvA = in.leaves[la].levels;
+    const auto& lvB = in.leaves[lb].levels;
+    size_t k = 0;
+    while (k < lvA.size() && k < lvB.size() &&
+           lvA[k].occurrenceId == lvB[k].occurrenceId) {
+      docId = lvA[k].assemblyId;
+      placeName = lvA[k].name;
+      k++;
+    }
+  };
+
+  const auto applyGroup = [&](size_t la, size_t lb,
+                              std::vector<Touching::Pair> pairs) {
+    SortTouchingPairs(pairs);
+    if (pairs.empty())
+      return;
+    const LeafIn& a = in.leaves[la];
+    const LeafIn& b = in.leaves[lb];
+    if (in.all || pairs.size() == 1) {
+      for (const Touching::Pair& pr : pairs)
+        plan.mates.push_back({la, lb, a.path, b.path, a.key, b.key, pr});
+    } else if (pairs[0].contactMm2 > 0.0 &&
+               pairs[0].contactMm2 >= 4.0 * pairs[1].contactMm2) {
+      plan.mates.push_back({la, lb, a.path, b.path, a.key, b.key, pairs[0]});
+    } else {
+      plan.alike.push_back({la, lb, a.path, b.path, std::move(pairs)});
+    }
+  };
+
+  for (size_t k = 0; k < boxNear.size(); k++) {
+    const PairWork& pw = results[k];
+    plan.work.exactPairs += pw.exactPairs;
+    plan.work.reused += pw.reused;
+    plan.work.touchingPairs += pw.hits.size();
+    if (pw.hits.empty())
+      continue;
+    const auto [la, lb] = boxNear[k];
+    const LeafIn& a = in.leaves[la];
+    const LeafIn& b = in.leaves[lb];
+    leafTouched[la] = 1;
+    if (selfJoin)
+      leafTouched[lb] = 1;
+    for (const auto& h : pw.hits) {
+      bodyTouched[la][h.bodyA] = 1;
+      if (selfJoin)
+        bodyTouched[lb][h.bodyB] = 1;
+    }
+    if (a.root == b.root) {
+      uint64_t docId = 0;
+      std::string placeName;
+      samePlacementDoc(la, lb, docId, placeName);
+      plan.samePlacement.push_back(
+          {la, lb, a.path, b.path, docId, std::move(placeName)});
+      continue;
+    }
+    if (!in.perBody) {
+      std::vector<Touching::Pair> pairs;
+      pairs.reserve(pw.hits.size());
+      for (const auto& h : pw.hits)
+        pairs.push_back(h.pair);
+      applyGroup(la, lb, std::move(pairs));
+    } else {
+      std::map<size_t, std::vector<Touching::Pair>> byBody;
+      for (const auto& h : pw.hits)
+        byBody[h.bodyA].push_back(h.pair);
+      for (auto& [bodyA, pairs] : byBody)
+        applyGroup(la, lb, std::move(pairs));
+    }
+  }
+
+  // Compute `apart`: each leaf (or body, when perBody) of `a` that touched
+  // nothing, with its nearest neighbour in `b` (or other leaves of `a` when b
+  // omitted) and the exact gap.
+  struct ApartTask {
+    size_t leafA = 0;
+    std::optional<size_t> bodyA;
+  };
+  std::vector<ApartTask> apartTasks;
+  for (size_t la : in.a) {
+    if (!in.perBody) {
+      if (!leafTouched[la])
+        apartTasks.push_back({la, std::nullopt});
+    } else {
+      for (size_t ia = 0; ia < in.leaves[la].bodies.size(); ia++)
+        if (!bodyTouched[la][ia])
+          apartTasks.push_back({la, ia});
+    }
+  }
+  const std::vector<size_t>& targets = selfJoin ? in.a : in.b;
+  std::vector<JoinPlanApart> apartOut(apartTasks.size());
+  std::vector<size_t> apartExact(apartTasks.size(), 0);
+  parallel::For(
+      apartTasks.size(),
+      [&](size_t k) {
+        if (stop.load() || (cancel != nullptr && cancel->load())) {
+          stop.store(true);
+          return;
+        }
+        ArmOccSignalHandlers();
+        const ApartTask& task = apartTasks[k];
+        const LeafIn& la = in.leaves[task.leafA];
+        JoinPlanApart row;
+        row.leafA = task.leafA;
+        row.path = la.path;
+        if (task.bodyA) {
+          row.body = la.bodies[*task.bodyA]->body.name;
+          row.bodyFeatureId = la.bodies[*task.bodyA]->body.createdBy;
+        }
+        // Sort target leaves by box gap to this leaf/body.
+        std::vector<std::pair<double, size_t>> nearby;
+        for (size_t lbIdx : targets) {
+          if (lbIdx == task.leafA)
+            continue;
+          const LeafIn& lb = in.leaves[lbIdx];
+          if (!lb.boxed)
+            continue;
+          double g = std::numeric_limits<double>::infinity();
+          if (task.bodyA) {
+            const auto& [alo, ahi] = la.boxes[*task.bodyA];
+            g = BoxGap(alo, ahi, lb.min, lb.max);
+          } else if (la.boxed) {
+            g = BoxGap(la.min, la.max, lb.min, lb.max);
+          }
+          if (std::isfinite(g))
+            nearby.emplace_back(g, lbIdx);
+        }
+        std::sort(nearby.begin(), nearby.end());
+        double best = std::numeric_limits<double>::infinity();
+        std::optional<size_t> nearestLb;
+        for (const auto& [boxGap, lbIdx] : nearby) {
+          if (boxGap >= best)
+            break;
+          const LeafIn& lb = in.leaves[lbIdx];
+          std::vector<std::tuple<double, size_t, size_t>> bpairs;
+          const size_t iaStart = task.bodyA ? *task.bodyA : 0;
+          const size_t iaEnd = task.bodyA ? *task.bodyA + 1 : la.bodies.size();
+          for (size_t ia = iaStart; ia < iaEnd; ia++)
+            for (size_t ib = 0; ib < lb.bodies.size(); ib++) {
+              const double bg = BoxGap(la.boxes[ia].first, la.boxes[ia].second,
+                                       lb.boxes[ib].first, lb.boxes[ib].second);
+              if (bg < best)
+                bpairs.emplace_back(bg, ia, ib);
+            }
+          std::sort(bpairs.begin(), bpairs.end());
+          for (const auto& [bg, ia, ib] : bpairs) {
+            if (bg >= best)
+              break;
+            const double d =
+                ExactBodyGap(*la.bodies[ia], la.world, *lb.bodies[ib], lb.world,
+                             best, apartExact[k]);
+            if (d < best) {
+              best = d;
+              nearestLb = lbIdx;
+            }
+          }
+        }
+        if (nearestLb) {
+          row.nearestLeaf = *nearestLb;
+          row.nearestPath = in.leaves[*nearestLb].path;
+          row.gapMm = best;
+        }
+        apartOut[k] = std::move(row);
+      },
+      std::min(budget, cad::BooleanWorkers(budget)));
+  if (cancel != nullptr && cancel->load())
+    throw Cancelled();
+  for (size_t k = 0; k < apartTasks.size(); k++) {
+    plan.work.exactPairs += apartExact[k];
+    plan.apart.push_back(std::move(apartOut[k]));
+  }
+  if (fraction != nullptr)
+    fraction->store(1.0);
+  return plan;
+}
+
+JoinPlan PlanJoinSets(const AssemblyDocument& top,
+                      const std::vector<FlatInstance>& leaves,
+                      const std::vector<LeafRef>& a,
+                      const std::vector<LeafRef>& b, bool all, bool perBody,
+                      std::shared_ptr<Cache> cache, size_t threads) {
+  const std::shared_ptr<const JoinInput> in =
+      PrepareJoin(top, leaves, a, b, all, perBody, std::move(cache),
+                  /*copies=*/false);
+  return RunJoin(*in, nullptr, nullptr, threads);
 }
 
 std::vector<std::vector<size_t>>

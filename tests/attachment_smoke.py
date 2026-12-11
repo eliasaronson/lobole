@@ -249,6 +249,101 @@ def main():
         worker.join(60)
         expect(not worker.is_alive(), "the cancelled check never answered")
         expect("cancelled" in out.get("error", ""), out)
+
+        # ---- Stage 1: connector at_mm + occ.at() ---------------------------
+        for m in a.call("list_mates")["mates"]:
+            a.call("remove_mate", id=m["id"])
+        rig.activate()
+        # t.at() / b.at(): edge on Tab (x=40, z=20) resolved automatically to
+        # the face facing Tube on a joint mate, and explicit toward on set_mate.
+        j_pt = rig.join(t.at(50, 10, 20), b.at(40, 10, 20))
+        expect(j_pt["a"]["anchor"]["face"] == top and
+               j_pt["b"]["anchor"]["face"] == under, j_pt)
+        s_pt = a.call("set_mate", id=j_pt["id"],
+                      b={"occurrence": b.id, "at_mm": [40, 10, 20],
+                         "toward": [0, 0, -1]})
+        expect(s_pt["a"]["anchor"]["face"] == top and
+               s_pt["b"]["anchor"]["face"] == under, s_pt)
+        expect(a.call("check_attachment")["ok"], "at_mm weld holds Tab")
+        a.call("remove_mate", id=j_pt["id"])
+
+        # ---- Stage 2: joining sets, per_body, dry_run, same-placement ------
+        ears = a.part("TwoEars")
+        ears.box("Top", width=15, depth=20, height=5, at=(0, 0),
+                 centered=False, name="EarLeft")
+        ears.box("Top", width=15, depth=20, height=5, at=(30, 0),
+                 centered=False, name="EarRight")
+        set_asm = a.assembly("SetRig")
+        st = set_asm.place(tube, fixed=True)       # x=0..100, z=0..20
+        sb1 = set_asm.place(tab, at=(5, 0, 20))    # touches Tube
+        sb_off = set_asm.place(tab, at=(70, 0, 20.2))  # 0.2 mm off Tube
+        se = set_asm.place(ears, at=(85, 0, 20))   # EarLeft on Tube, EarRight off
+        # Dry run mutates nothing and reports mates + apart.
+        dry = set_asm.join([sb1, sb_off], [st], dry_run=True)
+        expect(dry["dry_run"] is True and len(dry["mates"]) == 1 and
+               len(dry["apart"]) == 1 and
+               abs(dry["apart"][0]["gap_mm"] - 0.2) < 1e-3 and
+               dry["work"]["pairs"] == 2, dry)
+        expect(len(a.call("list_mates")["mates"]) == 0,
+               "dry_run added nothing")
+        # Real run joins sb1 and reports sb_off in apart.
+        res = set_asm.join([sb1, sb_off], [st])
+        expect(len(res["mates"]) == 1 and len(res["apart"]) == 1 and
+               len(a.call("list_mates")["mates"]) == 1, res)
+        # per_body=False accepts TwoEars (EarLeft touches); per_body=True puts
+        # EarRight in apart.
+        no_pb = set_asm.join([se], [st], dry_run=True, per_body=False)
+        expect(len(no_pb["mates"]) == 1 and len(no_pb["apart"]) == 0, no_pb)
+        yes_pb = set_asm.join([se], [st], dry_run=True, per_body=True)
+        expect(len(yes_pb["mates"]) == 1 and len(yes_pb["apart"]) == 1 and
+               yes_pb["apart"][0]["nearest"] == "Tube", yes_pb)
+        # b omitted pairs a with itself; undo removes all mates from one call.
+        for m in a.call("list_mates")["mates"]:
+            a.call("remove_mate", id=m["id"])
+        sb2 = set_asm.place(tab, at=(40, 0, 20))
+        self_res = set_asm.join([st, sb1, sb2])
+        expect(len(self_res["mates"]) == 2 and
+               len(a.call("list_mates")["mates"]) == 2, self_res)
+        # Sub-assembly with two touching parts placed once: refused with sub-asm
+        # document name; dry_run exposes same_placement cleanly.
+        sub_asm = a.assembly("SubUnit")
+        sub_asm.place(tube, fixed=True)
+        sub_asm.place(tab, at=(40, 0, 20))
+        top_asm = a.assembly("TopUnit")
+        top_unit = top_asm.place(sub_asm, fixed=True)
+        sp_dry = top_asm.join([top_unit], dry_run=True)
+        expect(len(sp_dry.get("same_placement", [])) == 1 and
+               sp_dry["same_placement"][0]["document"] == "SubUnit", sp_dry)
+        refused(a, "add_mate", "SubUnit",
+                joint={"kind": "weld"}, a=[top_unit.id])
+        expect(len(a.call("list_mates")["mates"]) == 0,
+               "same_placement refusal left TopUnit empty")
+
+        # Cancel a join job while it runs off the frame.
+        set_asm.activate()
+        join_out = {}
+
+        def go_join():
+            try:
+                join_out["answer"] = set_asm.join([sb1, sb2], [st], dry_run=True)
+            except Exception as e:  # noqa: BLE001
+                join_out["error"] = str(e)
+
+        jworker = threading.Thread(target=go_join)
+        jworker.start()
+        jjob, jdeadline = None, time.time() + 30
+        while jjob is None:
+            jjob = next((x for x in other.call("background_jobs")["jobs"]
+                         if x["kind"] == "join"), None)
+            if jjob is None:
+                expect(jworker.is_alive() and time.time() < jdeadline,
+                       f"no join job while add_mate waited: {join_out}")
+                time.sleep(0.02)
+        expect(jjob["cancellable"] is True, jjob)
+        other.call("cancel_background_job", kind="join")
+        jworker.join(60)
+        expect(not jworker.is_alive(), "the cancelled join never answered")
+        expect("cancelled" in join_out.get("error", ""), join_out)
         other.close()
     finally:
         app.terminate()

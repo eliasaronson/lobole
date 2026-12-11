@@ -571,7 +571,9 @@ static constexpr remote::MethodDoc kServerMethods[] = {
      "what the waiting call is waiting for; cancelled, it is refused and "
      "nothing is shown), `attachment` (check_attachment, or the BOM "
      "window's Check attachment: what the waiting call is waiting for; "
-     "cancelled, it is refused and the marks stay). Empty when "
+     "cancelled, it is refused and the marks stay), `join` (add_mate {joint} "
+     "joining sets of parts: what the waiting call is waiting for; "
+     "cancelled, nothing is joined). Empty when "
      "nothing is running. Not the "
      "CAM "
      "job document -- that is list_job_parts.",

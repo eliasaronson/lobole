@@ -1625,6 +1625,18 @@ it (`list_elements`' `made_by`) where its body was created by another is
 refused naming the id to use ("reference it as {feature_id: N}"), as a
 Fillet's and a Shell's references are.
 
+**Connectors at a point (`at_mm`).** Any mate connector (`add_mate`,
+`set_mate`) may pass `{occurrence, at_mm: [x, y, z], toward?: [dx, dy, dz],
+inner_path?}` in assembly coordinates instead of `{face}` (`ui::FaceAtPoint`,
+`attach::NamedFacesAtPoint`). It resolves through `inner_path` to the
+named face of that leaf's part within `0.1 mm` (`attach::kJointTouchMm`),
+taking a printed reference on imported parts and always addressing faces
+through the body's creator feature id (`body.createdBy`) so cope-split tubes
+name a valid face. If `at_mm` falls on an edge or corner touching multiple
+faces, `toward` (or facing the other side on a joint mate) breaks the tie;
+otherwise the call refuses naming all touching faces. If no named face is
+within reach, it refuses naming the nearest named face and its distance.
+
 **Joined where they touch.** `add_mate {joint}` with no `face` on a side finds
 the faces itself (`attach::TouchingFaces`): every pair of NAMED faces of
 the two parts within 0.1 mm whose normals face each other where they meet
@@ -1645,6 +1657,21 @@ stops at the top of the trees. A tab welded to the car's frame, 82 tube
 bodies, walked every tube to its nearest point and collected every face
 pair of the far ones: 2-4 s a joint, the car's five such welds 13.6
 s, now 2.4 s with the same answers.
+
+**Joining sets.** `add_mate {joint, a: [...], b?: [...], all?: bool,
+per_body?: bool, dry_run?: bool}` runs off the frame as a cancellable
+`join` job (`attach::PlanJoinSets`, `ui::StartJoinSetsJob`), sharing leaf
+and body bounding-box pruning, `BodyWithin` collision-mesh filtering, and
+exact touching-face detection with `attach::Check`: each leaf under `a`
+is paired with each leaf under `b` (or `a` with itself when `b` is
+omitted). With `per_body: true`, every body of each leaf in `a` must touch
+something in `b` (otherwise the uncovered body's nearest neighbour and gap
+land in `apart`). Without `all: true`, leaf pairs with multiple alike faces
+stay unjoined and are reported under `alike`. Pairs whose two leaves lie
+inside one top-level placement refuse the call before adding any mate,
+naming the sub-assembly document; `dry_run: true` returns the full plan
+(`mates`, `apart`, `alike`, `same_placement`, job `work`) without mutating
+the assembly. Added mates land in one undo step.
 
 **The graph** (`attach::Check`, `src/core/Attachment.{h,cpp}`): one node
 per visible leaf part of `assembly::Flatten`, an edge for each thing that
@@ -1734,12 +1761,15 @@ seats against the frame's tubes: a tube a metre long is meshed to 2 mm, so
 In the GUI, Joint on the assembly toolbar (`###tb_joint`) opens a tool
 window: the kind as buttons, a face on each part, the gap, and Add
 (disabled, with the reason, while the faces are apart). **Where they
-touch** (`###joint_mode_touch`, beside **Picked faces**) picks a PART on
-each side instead -- a click anywhere on it -- and finds the faces as
-`add_mate {joint}` without faces does: the window says which pair Add joins, or
-why none (the gap, no named faces touching), and when several pairs touch
-alike it lists them and offers **Join each pair**. The mode stays chosen
-for the next joint. The BOM window's
+touch** (`###joint_mode_touch`, beside **Picked faces**) picks a PART or a
+set of parts on each side (`Pick`, `+ Add`, `Use selection`, `Ctrl+click`,
+`Clear`, and `Per body`) and finds the touching faces as `add_mate {joint}`
+without faces does: for one pair, the window says which face pair Add
+joins or why none (the gap, no named faces touching), and when several
+pairs touch alike it lists them and offers **Join each pair**; for sets
+(off-frame `join` job), it displays `pairs to join`, `apart` with gaps,
+and `alike` pairs before adding all planned mates in one undo step. The
+mode stays chosen for the next joint. The BOM window's
 Check attachment runs the check with the default ground, as a job (the
 bar and a Cancel in its place while it runs); the Model panel
 then marks each top-level occurrence holding a floating part with a dot
@@ -2104,9 +2134,12 @@ In `src/remote/RemoteAssembly.cpp` and `src/remote/RemoteMotion.cpp`; the
   `configuration` and `material` too, and `mirror_of`; `transform.mirror`
   and `set_hand_names` are the [mirrored occurrences](#mirrored-occurrences).
 - Mates: `add_mate` (`derive: twist|pose` reads a fastened mate's numbers
-  off the current placement; `joint` makes a joint mate; `patterns` makes
-  [pattern mates](#pattern-mates)), `set_mate` (edits parameters and/or
-  re-anchors `a`, `b` in place keeping `id`),
+  off the current placement; `joint` makes a joint mate; `a`/`b` connectors
+  accept `at_mm` + optional `toward` in assembly coordinates, or `a: [...]` /
+  `b?: [...]` with `all`, `per_body`, `dry_run` to join sets as a `join` job;
+  `patterns` makes [pattern mates](#pattern-mates)), `set_mate` (edits
+  parameters and/or re-anchors `a`, `b` in place including `at_mm`, keeping
+  `id`),
   `remove_mate`, `list_mates`, `list_patterns`,
   `select_mate`, `solve_assembly`. On the wire a mate's `type` is its kind
   (`revolute`, `slider`, …), the word `add_mate` takes; the file stores the
@@ -2194,7 +2227,10 @@ one.
   gap, and two pairs alike), `occurrences` limiting the work it counts, a
   second check reusing the first's answers, one thread against many, and
   the cost on 402 bolted leaves, a weld's weld and its refusals, a v269
-  file with `joints` refused; goldens `assembly/v250-joints.json`,
+  file with `joints` refused, point connectors `at_mm` / `toward` on a box,
+  edge, imported STEP print, and cope-split tube, and set joins with
+  `apart`, `per_body`, `alike`, `same_placement`, and single-undo commit;
+  goldens `assembly/v250-joints.json`,
   `assembly/v254-joint-weld.json`, `assembly/v269-joint-mates.json`),
   `test_pattern_mate.cpp` (`-L pattern`: [pattern mates](#pattern-mates),
   bores measured where the solve put them, the refusals, a stale copy, a
@@ -2274,6 +2310,8 @@ one.
   `a_weld_is_added_where_two_parts_touch` (the touch mode refuses a part
   40 mm away with the gap, finds the faces from a click on a face that
   touches nothing, and the joint it adds holds faces within 0.1 mm),
+  `joint/where_they_touch_joins_a_selection` (multi-selection on Side A
+  joined onto Side B in one undo step with `apart` reported),
   `dragging_a_limited_revolute_stops_at_its_limit`, and `motion_video_frames_are_the_view` (a filmed frame is the
   viewport, not the window). `GuiTestsFlexible.cpp` (category `flexible`):
   tick Flexible (and the refusal for a unit with nothing fixed), pick a

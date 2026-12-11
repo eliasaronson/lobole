@@ -87,8 +87,9 @@ struct OpenJob;   // ui/OpenJob.h
 struct TopoJob;   // ui/TopoJob.h
 struct StudyJob;  // ui/TopoJob.h
 struct MeshJob;   // ui/TopoJob.h
-struct RouteSession; // ui/RouteTool.h
+struct RouteSession;    // ui/RouteTool.h
 struct PatternMateTool; // ui/PatternMateActions.h
+struct JointToolSetPlan; // ui/JointTool.h
 class DiskPoller; // ui/DiskPoller.h
 
 // Per-part tessellation + GPU asset cache; see AppState::partRenderCache.
@@ -2555,6 +2556,12 @@ struct AppState {
     bool touching = false;
     std::string found;
     bool alike = false;
+    // Multi-selection for "Where they touch": each side holds occurrence
+    // paths; `setPlan` holds the planned pairs, apart, alike and refusals.
+    std::vector<Connector> setA, setB;
+    bool perBody = false;
+    bool addingToSet = false;
+    std::shared_ptr<JointToolSetPlan> setPlan;
   } jointTool;
 
   // The Route command, the via handles, the routes panel's selection and the

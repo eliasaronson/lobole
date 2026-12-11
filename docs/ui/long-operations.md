@@ -13,7 +13,7 @@ registry, and the frame keeps drawing. The rule every job follows:
 | field | meaning |
 |---|---|
 | `id` | handed out by `StartBackgroundJob` from a session counter, never reused: the handle a study job is asked about and cancelled by |
-| `kind` | `"cam"`, `"cam-verify"`, `"cam-simulate"`, `"sync"`, `"topo"`, `"study"`, `"check"`, `"mesh"`, `"requirements"`, `"import"`, `"motion"`, `"motion-video"`, `"open"`, `"job-warm"`, `"fit-warm"`, `"requirements-digests"`, `"route"`, `"drawing"`, `"contact"`, `"interference"`, `"insertion"`, `"assembly_sequence"`, `"design_sweep"`, `"feature"`, `"align"`, `"deviation"`, `"attachment"` |
+| `kind` | `"cam"`, `"cam-verify"`, `"cam-simulate"`, `"sync"`, `"topo"`, `"study"`, `"check"`, `"mesh"`, `"requirements"`, `"import"`, `"motion"`, `"motion-video"`, `"open"`, `"job-warm"`, `"fit-warm"`, `"requirements-digests"`, `"route"`, `"drawing"`, `"contact"`, `"interference"`, `"insertion"`, `"assembly_sequence"`, `"design_sweep"`, `"feature"`, `"align"`, `"deviation"`, `"attachment"`, `"join"` |
 | `label` | shown as-is ("Clearing 'Pocket', pass 2 of 4") |
 | `fraction` | atomic; `< 0` is indeterminate (no bar) |
 | `cancel` | atomic request set by the main thread; a job may ignore it |
@@ -121,6 +121,7 @@ row here, a row with no outcome, or a test named below that does not exist.
 | `align` | nothing: the import stays where it stood; the waiting `align_import` is refused, and the Align tool keeps the import unmoved with Accept disabled | `scan_align_smoke.py::cancel_align`, `align/a_best_fit_runs_off_the_frame` |
 | `deviation` | nothing: a comparison changes nothing; the waiting `compare_scan` or `set_scan_deviation` is refused saying so and no map is shown, and the Compare to scan tool says it was cancelled | `scan_align_smoke.py::cancel_compare` |
 | `attachment` | nothing: a report on some of the parts would read as the report on all of them; the waiting `check_attachment` is refused saying so, and the marks the last check left stay. Answers already measured stay in the check's cache | `attachment_smoke.py::main` |
+| `join` | nothing: no mates are added and the waiting `add_mate {joint}` is refused saying so; answers already measured stay in the attachment cache | `attachment_smoke.py::main` |
 
 ## Cancel, quit and close
 

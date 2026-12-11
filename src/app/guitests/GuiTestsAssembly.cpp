@@ -3789,6 +3789,105 @@ void RegisterAssemblyGuiTests(ImGuiTestEngine* engine) {
     s_App->jointTool.touching = false; // the next test opens in face mode
   };
 
+  // Multi-selection in Where they touch mode: Side A holds three tabs (two on
+  // the tube, one 10 mm off) and Side B holds the tube. The plan lists both
+  // pairs to join and the apart tab with its gap, and Add creates both mates in
+  // one undo step.
+  t = IM_REGISTER_TEST(engine, "joint", "where_they_touch_joins_a_selection");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    ctx->SetRef("//##MainMenuBar");
+    ctx->MenuClick("File/New");
+    ctx->Yield();
+    Doc()->AddFeature(std::make_unique<BoxFeature>("Tube", glm::dvec3(0.0),
+                                                   80.0, 20.0, 20.0));
+    Doc()->Regenerate();
+    ctx->Yield(2);
+    const uint64_t tubePart = s_App->parts[0].id;
+    const size_t tabIdx = ui::AddPart(*s_App, "Tab");
+    const uint64_t tabPart = s_App->parts[tabIdx].id;
+    Doc()->AddFeature(
+        std::make_unique<BoxFeature>("Tab", glm::dvec3(0.0), 20.0, 20.0, 5.0));
+    Doc()->Regenerate();
+    ctx->Yield(2);
+
+    ui::AddAssembly(*s_App, "Rig");
+    const auto place = [&](const char* name, uint64_t partId, glm::dvec3 at,
+                           bool fixed = false) {
+      Occurrence o;
+      o.name = name;
+      o.partId = partId;
+      o.position = at;
+      o.fixed = fixed;
+      return s_App->assembly->AddOccurrence(o);
+    };
+    const uint64_t tube = place("Tube", tubePart, {0.0, 0.0, 0.0}, true);
+    const uint64_t tab1 = place("Tab1", tabPart, {5.0, 0.0, 20.0});
+    const uint64_t tab2 = place("Tab2", tabPart, {55.0, 0.0, 20.0});
+    const uint64_t loose = place("Loose", tabPart, {-35.0, 0.0, 20.0});
+    ctx->Yield(4);
+
+    s_App->camera->StopAnimation();
+    s_App->camera->SetTarget(glm::vec3(95.0f, 10.0f, 15.0f));
+    s_App->camera->SetUp(glm::vec3(0.0f, 0.0f, 1.0f));
+    s_App->camera->SetPosition(glm::vec3(95.0f, -250.0f, 210.0f));
+    ctx->Yield(3);
+
+    ToolbarClick(ctx, "###tb_joint");
+    ctx->Yield(2);
+    IM_CHECK(s_App->jointTool.open);
+    ctx->ItemClick("//Joint###ToolWindow/###joint_kind_weld");
+    ctx->ItemClick("//Joint###ToolWindow/###joint_mode_touch");
+    ctx->Yield();
+    const auto pick = [&](const glm::vec3& at) {
+      ctx->MouseMoveToPos(WorldToWindow(at));
+      ctx->Yield();
+      ctx->MouseClick(ImGuiMouseButton_Left);
+      ctx->Yield(3);
+    };
+
+    // Side A: pick Tab1, then + Add Tab2 and Loose.
+    pick({15.0f, 10.0f, 25.0f});
+    IM_CHECK_EQ(s_App->jointTool.setA.size(), (size_t)1);
+    ctx->ItemClick("//Joint###ToolWindow/###joint_add_a");
+    ctx->Yield();
+    pick({65.0f, 10.0f, 25.0f});
+    IM_CHECK_EQ(s_App->jointTool.setA.size(), (size_t)2);
+    pick({-25.0f, 10.0f, 25.0f});
+    IM_CHECK_EQ(s_App->jointTool.setA.size(), (size_t)3);
+    IM_CHECK_EQ(s_App->jointTool.setA[0].occurrenceId, tab1);
+    IM_CHECK_EQ(s_App->jointTool.setA[1].occurrenceId, tab2);
+    IM_CHECK_EQ(s_App->jointTool.setA[2].occurrenceId, loose);
+
+    // Side B: pick Tube.
+    ctx->ItemClick("//Joint###ToolWindow/###joint_pick_b");
+    ctx->Yield();
+    pick({40.0f, 10.0f, 20.0f});
+    IM_CHECK_EQ(s_App->jointTool.setB.size(), (size_t)1);
+    IM_CHECK_EQ(s_App->jointTool.setB[0].occurrenceId, tube);
+    IM_CHECK(s_App->jointTool.setPlan != nullptr);
+    IM_CHECK_EQ(s_App->jointTool.setPlan->plan.mates.size(), (size_t)2);
+    IM_CHECK_EQ(s_App->jointTool.setPlan->plan.apart.size(), (size_t)1);
+    IM_CHECK_STR_EQ(s_App->jointTool.setPlan->plan.apart[0].path.c_str(),
+                    "Loose");
+    {
+      const ImGuiTestItemInfo add =
+          ctx->ItemInfo("//Joint###ToolWindow/###joint_add");
+      IM_CHECK((add.ItemFlags & ImGuiItemFlags_Disabled) == 0);
+    }
+
+    ctx->ItemClick("//Joint###ToolWindow/###joint_add");
+    ctx->Yield(2);
+    IM_CHECK_EQ(JointMates().size(), (size_t)2);
+    ctx->ItemClick("//Joint###ToolWindow/###joint_done");
+    ctx->Yield(2);
+
+    // One undo step removes both added joint mates together.
+    ctx->KeyPress(ImGuiMod_Ctrl | ImGuiKey_Z);
+    ctx->Yield(3);
+    IM_CHECK(JointMates().empty());
+    s_App->jointTool.touching = false;
+  };
+
   // A part placed by its holes (docs/assemblies/README.md#pattern-mates): a
   // tab with a two-hole pattern, a panel carrying a copy of it, standing
   // 200 mm away. Fasten by pattern: a click on each part names its pattern,

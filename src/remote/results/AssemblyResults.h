@@ -1027,10 +1027,96 @@ struct LimitHeld {
 LOBOLE_RESULT(LimitHeld, mate, name, value, held, path, limit_deg, at_deg,
               limit_mm, at_mm)
 
+// One mate made (or planned in dry_run) by joining sets of parts.
+struct JointSetMate {
+  std::optional<uint64_t> id;
+  std::string a;
+  std::string b;
+  AsmElementRef face_a;
+  AsmElementRef face_b;
+  double gap_mm;
+  double contact_mm2;
+};
+LOBOLE_RESULT(JointSetMate, id, a, b, face_a, face_b, gap_mm, contact_mm2)
+
+// One leaf (or body, when per_body: true) of `a` that touched nothing in `b`.
+struct JointSetApart {
+  std::string path;
+  std::optional<std::string> body;
+  std::optional<uint64_t> body_feature_id;
+  std::optional<std::string> nearest;
+  std::optional<double> gap_mm;
+};
+LOBOLE_RESULT(JointSetApart, path, body, body_feature_id, nearest, gap_mm)
+
+// One touching face pair of an `alike` leaf pair.
+struct JointSetAlikePair {
+  AsmElementRef a;
+  AsmElementRef b;
+  double gap_mm;
+  double contact_mm2;
+};
+LOBOLE_RESULT(JointSetAlikePair, a, b, gap_mm, contact_mm2)
+
+// A pair whose touching faces are alike and left unjoined (unless `all`).
+struct JointSetAlike {
+  std::string a;
+  std::string b;
+  std::vector<JointSetAlikePair> pairs;
+};
+LOBOLE_RESULT(JointSetAlike, a, b, pairs)
+
+// A pair whose two leaves lie in one top-level placement (dry_run only).
+struct JointSetSamePlacement {
+  std::string a;
+  std::string b;
+  std::string document;
+};
+LOBOLE_RESULT(JointSetSamePlacement, a, b, document)
+
+// Work counters for joining sets.
+struct JointSetWork {
+  size_t pairs;
+  size_t after_boxes;
+  size_t after_within;
+  size_t touching_pairs;
+  size_t exact_pairs;
+  size_t reused;
+};
+LOBOLE_RESULT(JointSetWork, pairs, after_boxes, after_within, touching_pairs,
+              exact_pairs, reused)
+
 // add_mate: the mate made (a joint's: its kind, the gap and faces it
-// joined), and the solve's errored and held-apart mates.
-struct MateAdded : MateFields {
-  int errored_mates;
+// joined), or for a set join (`a: [...]`): `mates`, `apart`, `alike`, `work`,
+// and on dry_run `same_placement`; and the solve's errored and held-apart
+// mates.
+struct MateAdded {
+  std::optional<MateConnector> a;
+  std::optional<MateConnector> b;
+  std::optional<bool> flipped;
+  std::optional<uint64_t> id;
+  std::optional<std::string> name;
+  std::optional<double> offset;
+  std::optional<double> rotation;
+  std::optional<double> rotation_deg;
+  std::optional<std::string> type;
+  std::optional<MateHeld> held;
+  std::optional<std::string> error;
+  std::optional<double> residual_mm;
+  std::optional<double> dx;
+  std::optional<double> dy;
+  std::optional<std::array<double, 4>> ball_rotation;
+  std::optional<bool> suppressed;
+  std::optional<MateLimits> limits;
+  std::optional<std::string> rotation_deg_expr;
+  std::optional<std::string> offset_expr;
+  std::optional<std::string> dx_expr;
+  std::optional<std::string> dy_expr;
+  std::optional<MateJointRow> joint;
+  std::optional<int> holes;
+  std::optional<double> misaligned_mm;
+  std::optional<bool> bolted;
+  std::optional<int> errored_mates;
   std::optional<std::vector<ErroredRoute>> errored_routes;
   std::optional<std::vector<AssemblyFailingRoute>> failing_routes;
   std::optional<std::vector<MateProblem>> errored;
@@ -1042,10 +1128,20 @@ struct MateAdded : MateFields {
   std::optional<std::vector<RequirementChange>> requirements;
   std::optional<std::vector<PatternMateMade>> patterns;
   std::optional<std::vector<uint64_t>> replaced;
+  std::optional<std::vector<JointSetMate>> mates;
+  std::optional<std::vector<JointSetApart>> apart;
+  std::optional<std::vector<JointSetAlike>> alike;
+  std::optional<std::vector<JointSetSamePlacement>> same_placement;
+  std::optional<JointSetWork> work;
+  std::optional<bool> dry_run;
 };
-LOBOLE_RESULT_EXTENDS(MateAdded, MateFields, errored_mates, errored_routes,
-                      failing_routes, errored, held_apart, kind, gap_mm, faces,
-                      joints, requirements, patterns, replaced)
+LOBOLE_RESULT(MateAdded, a, b, flipped, id, name, offset, rotation,
+              rotation_deg, type, held, error, residual_mm, dx, dy,
+              ball_rotation, suppressed, limits, rotation_deg_expr, offset_expr,
+              dx_expr, dy_expr, joint, holes, misaligned_mm, bolted,
+              errored_mates, errored_routes, failing_routes, errored,
+              held_apart, kind, gap_mm, faces, joints, requirements, patterns,
+              replaced, mates, apart, alike, same_placement, work, dry_run)
 
 // --- placed hole patterns (list_patterns) ----------------------------------
 

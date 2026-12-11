@@ -8,18 +8,28 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include "cad/CADKernel.h"
 #include "core/AssemblySolve.h"
 #include "core/Attachment.h"
+#include "core/Command.h"
 #include "core/Document.h"
 #include "core/Feature.h"
 #include "core/MeshCollide.h"
 #include "core/Occurrence.h"
+#include "core/features/CopeFeature.h"
+#include "core/features/CurveFeature.h"
 #include "core/features/FastenerFeature.h"
 #include "core/features/FrameFeature.h"
 #include "core/features/HoleFeature.h"
+#include "core/features/ImportFeature.h"
+#include "core/features/PipeFeature.h"
 #include "core/features/SketchFeature.h"
 #include "core/features/SphericalFeatures.h"
 #include "core/io/Serialization.h"
+#include "ui/AppState.h"
+#include "ui/AssemblyActions.h"
+#include "ui/DocumentSlots.h"
+#include "ui/JointTool.h"
 
 #include <glm/gtc/quaternion.hpp>
 
@@ -865,4 +875,266 @@ TEST_CASE("Reference parts (0-body and N-body skeletons) are omitted from "
   CHECK(emptyReal.floating.empty());
   CHECK(emptyReal.refused.empty());
   CHECK(emptyReal.leaves.empty());
+}
+
+TEST_CASE("A connector by assembly point resolves face, edge, import print, "
+          "and cope-split tube",
+          "[assembly][attachment]") {
+  ui::AppState state;
+  state.document = std::make_unique<Document>();
+  state.commands = std::make_unique<CommandStack>();
+  ui::EnsureParts(state, "Box");
+  const uint64_t boxPart = state.parts[0].id;
+  state.document->AddFeature(
+      std::make_unique<BoxFeature>("Block", glm::vec3(0, 0, 0), 40, 20, 10));
+  REQUIRE(state.document->Regenerate());
+
+  // Imported STEP box: should pick up an ElementPrint alongside the face ref.
+  CADShape stepBox =
+      CADKernel::Instance().CreateBox(glm::dvec3(0), glm::dvec3(20, 20, 5));
+  const std::filesystem::path stepPath =
+      std::filesystem::temp_directory_path() /
+      "designer_test_attach_at_mm.step";
+  REQUIRE(CADKernel::Instance().SaveSTEP(stepPath.string(), {stepBox}));
+  const uint64_t stepPart = state.parts[ui::AddPart(state, "Imported")].id;
+  state.document->AddFeature(
+      std::make_unique<ImportFeature>("StepBlock", stepPath.string()));
+  REQUIRE(state.document->Regenerate());
+  const uint64_t impId = state.document->GetBodies().front().createdBy;
+
+  // Cope-split tube part: body creator is PipeFeature (not CopeFeature).
+  const uint64_t tubePart = state.parts[ui::AddPart(state, "CopedTube")].id;
+  auto line1 = std::make_unique<CurveFeature>("C1", Curve3DKind::FitSpline);
+  line1->points = {{-60.0, 0.0, 0.0}, {60.0, 0.0, 0.0}};
+  state.document->AddFeature(std::move(line1));
+  const uint64_t c1Id = state.document->GetFeature(0)->GetId();
+  state.document->AddFeature(std::make_unique<PipeFeature>(
+      "P1", c1Id, 25.4, 2.0, ExtrudeMode::NewBody));
+  const uint64_t p1Id = state.document->GetFeature(1)->GetId();
+  auto line2 = std::make_unique<CurveFeature>("C2", Curve3DKind::FitSpline);
+  line2->points = {{0.0, 0.0, 0.0}, {0.0, 60.0, 0.0}};
+  state.document->AddFeature(std::move(line2));
+  const uint64_t c2Id = state.document->GetFeature(2)->GetId();
+  state.document->AddFeature(std::make_unique<PipeFeature>(
+      "P2", c2Id, 25.4, 2.0, ExtrudeMode::NewBody));
+  const uint64_t p2Id = state.document->GetFeature(3)->GetId();
+  auto cope =
+      std::make_unique<CopeFeature>("Cope", p2Id, std::vector<uint64_t>{p1Id});
+  cope->gap = 0.05;
+  state.document->AddFeature(std::move(cope));
+  REQUIRE(state.document->Regenerate());
+
+  ui::AddAssembly(state, "Rig");
+  Occurrence oBox;
+  oBox.name = "Box";
+  oBox.partId = boxPart;
+  oBox.fixed = true;
+  const uint64_t idBox = state.assembly->AddOccurrence(oBox);
+
+  Occurrence oImp;
+  oImp.name = "Step";
+  oImp.partId = stepPart;
+  oImp.position = glm::dvec3(20.0, 10.0, 12.5); // bottom at z=10, x=10..30
+  const uint64_t idImp = state.assembly->AddOccurrence(oImp);
+
+  Occurrence oTube;
+  oTube.name = "Tube";
+  oTube.partId = tubePart;
+  oTube.position = glm::dvec3(0.0, 100.0, 0.0);
+  const uint64_t idTube = state.assembly->AddOccurrence(oTube);
+
+  Connector cBox;
+  cBox.occurrenceId = idBox;
+  const ui::FaceAtPointResult topHit =
+      ui::FaceAtPoint(state, cBox, glm::dvec3(20.0, 10.0, 10.0));
+  REQUIRE(topHit.face.IsSet());
+  CHECK(topHit.why.empty());
+
+  // Off-part refusal names nearest named face and distance.
+  const ui::FaceAtPointResult miss =
+      ui::FaceAtPoint(state, cBox, glm::dvec3(60.0, 10.0, 5.0));
+  CHECK_FALSE(miss.face.IsSet());
+  CHECK(miss.why.find("nearest is") != std::string::npos);
+  CHECK(miss.why.find("20.000 mm") != std::string::npos);
+
+  // Edge hit refuses without `toward` naming multiple faces, resolves with it.
+  const ui::FaceAtPointResult edgeAmb =
+      ui::FaceAtPoint(state, cBox, glm::dvec3(40.0, 10.0, 10.0));
+  CHECK_FALSE(edgeAmb.face.IsSet());
+  CHECK(edgeAmb.candidates.size() >= 2);
+  CHECK(edgeAmb.why.find("toward") != std::string::npos);
+
+  const ui::FaceAtPointResult edgeTop = ui::FaceAtPoint(
+      state, cBox, glm::dvec3(40.0, 10.0, 10.0), glm::dvec3(0.0, 0.0, 1.0));
+  REQUIRE(edgeTop.face.IsSet());
+  CHECK(edgeTop.face.name == topHit.face.name);
+
+  // Joint mate auto-breaks an edge hit by facing the other side's leaf.
+  Mate jm;
+  jm.type = MateType::Fastened;
+  jm.joint = MateJoint{JointKind::Weld, std::nullopt};
+  jm.a.occurrenceId = idBox;
+  jm.b.occurrenceId = idImp;
+  ui::ResolveJointPointConnectors(state, jm, glm::dvec3(40.0, 10.0, 10.0),
+                                  std::nullopt, glm::dvec3(20.0, 10.0, 10.0),
+                                  std::nullopt);
+  CHECK(jm.a.anchor.face.name == topHit.face.name);
+  CHECK(jm.b.anchor.face.featureId == impId);
+  REQUIRE(jm.b.anchor.facePrint.has_value());
+  CHECK(jm.b.anchor.facePrint->shape == "plane");
+  CHECK(jm.b.anchor.facePrint->element == jm.b.anchor.face.name);
+  const attach::FaceGap g =
+      attach::JointGap(jm, ui::FlattenActiveAssembly(state));
+  REQUIRE(g.mm.has_value());
+  CHECK_THAT(*g.mm, WithinAbs(0.0, 1e-4));
+
+  // Cope-split tube face resolves through PipeFeature's createdBy id.
+  Connector cTube;
+  cTube.occurrenceId = idTube;
+  const ui::FaceAtPointResult tubeHit =
+      ui::FaceAtPoint(state, cTube, glm::dvec3(0.0, 140.0, 12.7));
+  REQUIRE(tubeHit.face.IsSet());
+  CHECK(tubeHit.face.featureId == p2Id);
+
+  std::filesystem::remove(stepPath);
+}
+
+TEST_CASE("Joining sets pairs leaves, enforces per_body, refuses same "
+          "placement, and adds in one undo",
+          "[assembly][attachment]") {
+  ui::AppState state;
+  state.document = std::make_unique<Document>();
+  state.commands = std::make_unique<CommandStack>();
+  ui::EnsureParts(state, "Tube");
+  const uint64_t tubePart = state.parts[0].id;
+  state.document->AddFeature(
+      std::make_unique<BoxFeature>("Tube", glm::vec3(0, 0, 0), 120, 20, 20));
+  REQUIRE(state.document->Regenerate());
+
+  const uint64_t tabPart = state.parts[ui::AddPart(state, "Tab")].id;
+  state.document->AddFeature(
+      std::make_unique<BoxFeature>("Tab", glm::vec3(0, 0, 0), 20, 20, 5));
+  REQUIRE(state.document->Regenerate());
+
+  // Two-body tab: EarA (x=0..15) and EarB (x=30..45) in the same part.
+  const uint64_t twoBodyPart = state.parts[ui::AddPart(state, "TwoEars")].id;
+  state.document->AddFeature(
+      std::make_unique<BoxFeature>("EarA", glm::vec3(0, 0, 0), 15, 20, 5));
+  state.document->AddFeature(
+      std::make_unique<BoxFeature>("EarB", glm::vec3(30, 0, 0), 15, 20, 5));
+  REQUIRE(state.document->Regenerate());
+
+  const uint64_t railsPart = state.parts[ui::AddPart(state, "Rails")].id;
+  state.document->AddFeature(
+      std::make_unique<BoxFeature>("RailL", glm::vec3(0, 0, 0), 20, 20, 20));
+  state.document->AddFeature(
+      std::make_unique<BoxFeature>("RailR", glm::vec3(30, 0, 0), 20, 20, 20));
+  REQUIRE(state.document->Regenerate());
+
+  const uint64_t barPart = state.parts[ui::AddPart(state, "Bar")].id;
+  state.document->AddFeature(
+      std::make_unique<BoxFeature>("Bar", glm::vec3(0, 0, 0), 40, 20, 5));
+  REQUIRE(state.document->Regenerate());
+
+  // Sub-assembly holding two touching parts inside one placement.
+  const uint64_t subAsm = state.parts[ui::AddAssembly(state, "SubUnit")].id;
+  Occurrence st;
+  st.name = "SubTube";
+  st.partId = tubePart;
+  st.fixed = true;
+  state.assembly->AddOccurrence(st);
+  Occurrence sb;
+  sb.name = "SubTab";
+  sb.partId = tabPart;
+  sb.position = glm::dvec3(20, 0, 20);
+  state.assembly->AddOccurrence(sb);
+
+  ui::AddAssembly(state, "Main");
+  const auto place = [&](const std::string& name, uint64_t docId,
+                         glm::dvec3 pos, bool fixed = false,
+                         OccurrenceRef refKind = OccurrenceRef::Part) {
+    Occurrence o;
+    o.name = name;
+    o.partId = docId;
+    o.refKind = refKind;
+    o.position = pos;
+    o.fixed = fixed;
+    return state.assembly->AddOccurrence(o);
+  };
+  const uint64_t idTube = place("Tube", tubePart, {0, 0, 0}, true);
+  const uint64_t idTab1 = place("Tab1", tabPart, {10, 0, 20});
+  const uint64_t idTab2 = place("Tab2", tabPart, {50, 0, 20});
+  const uint64_t idTabOff = place("TabOff", tabPart, {80, 0, 20.2});
+  const uint64_t idEars = place("Ears", twoBodyPart, {105, 0, 20});
+  const uint64_t idRails = place("Rails", railsPart, {0, 100, 0}, true);
+  const uint64_t idBar = place("Bar", barPart, {5, 100, 20});
+  const uint64_t idUnit =
+      place("Unit", subAsm, {0, -100, 0}, true, OccurrenceRef::Assembly);
+
+  const auto leaves = ui::FlattenActiveAssembly(state);
+  const std::vector<attach::LeafRef> tubes{{idTube, {}}};
+  const std::vector<attach::LeafRef> tabs{
+      {idTab1, {}}, {idTab2, {}}, {idTabOff, {}}};
+
+  // Tabs onto tubes: two touch, one is 0.2 mm apart.
+  const attach::JoinPlan setPlan = attach::PlanJoinSets(
+      *state.assembly, leaves, tabs, tubes, /*all=*/false, /*perBody=*/false);
+  CHECK(setPlan.mates.size() == 2);
+  REQUIRE(setPlan.apart.size() == 1);
+  CHECK(setPlan.apart[0].path == "TabOff");
+  CHECK(setPlan.apart[0].nearestPath == "Tube");
+  REQUIRE(setPlan.apart[0].gapMm.has_value());
+  CHECK_THAT(*setPlan.apart[0].gapMm, WithinAbs(0.2, 1e-3));
+
+  // Two-body tab: EarA touches Tube, EarB misses Tube.
+  const attach::JoinPlan noPerBody =
+      attach::PlanJoinSets(*state.assembly, leaves, {{idEars, {}}}, tubes,
+                           /*all=*/false, /*perBody=*/false);
+  CHECK(noPerBody.mates.size() == 1);
+  CHECK(noPerBody.apart.empty());
+
+  const attach::JoinPlan perBody =
+      attach::PlanJoinSets(*state.assembly, leaves, {{idEars, {}}}, tubes,
+                           /*all=*/false, /*perBody=*/true);
+  CHECK(perBody.mates.size() == 1);
+  REQUIRE(perBody.apart.size() == 1);
+  CHECK(perBody.apart[0].body == "EarB");
+  CHECK(perBody.apart[0].nearestPath == "Tube");
+
+  // b omitted pairs a with itself; alike stays unjoined until all=true.
+  const attach::JoinPlan selfPlan = attach::PlanJoinSets(
+      *state.assembly, leaves, {{idTube, {}}, {idTab1, {}}, {idTab2, {}}}, {},
+      /*all=*/false, /*perBody=*/false);
+  CHECK(selfPlan.mates.size() == 2);
+
+  const attach::JoinPlan barPlan = attach::PlanJoinSets(
+      *state.assembly, leaves, {{idBar, {}}}, {{idRails, {}}},
+      /*all=*/false, /*perBody=*/false);
+  CHECK(barPlan.mates.empty());
+  REQUIRE(barPlan.alike.size() == 1);
+  CHECK(barPlan.alike[0].pairs.size() == 2);
+
+  Mate tmpl;
+  tmpl.type = MateType::Fastened;
+  tmpl.joint = MateJoint{JointKind::Weld, std::nullopt};
+  std::string why;
+  const std::vector<uint64_t> added =
+      ui::AddJointsFromPlan(state, tmpl, barPlan, /*includeAlike=*/true, &why);
+  CHECK(why.empty());
+  CHECK(added.size() == 2);
+  CHECK(state.assembly->GetMates().size() == 2);
+  REQUIRE(ui::UndoAssembly(state));
+  CHECK(state.assembly->GetMates().empty());
+
+  // Two touching parts inside one top-level placement: reported in
+  // samePlacement (dry_run leaves document clean) and refused naming SubUnit.
+  const attach::JoinPlan samePlan = attach::PlanJoinSets(
+      *state.assembly, leaves, {{idUnit, {}}}, {}, /*all=*/false,
+      /*perBody=*/false);
+  REQUIRE(samePlan.samePlacement.size() == 1);
+  CHECK(samePlan.samePlacement[0].documentId == subAsm);
+  const std::string sameWhy =
+      ui::SamePlacementSetRefusal(state, samePlan.samePlacement);
+  CHECK(sameWhy.find("SubUnit") != std::string::npos);
+  CHECK(state.assembly->GetMates().empty());
 }

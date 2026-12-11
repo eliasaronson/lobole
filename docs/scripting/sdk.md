@@ -209,10 +209,16 @@ Only what `describe` cannot express:
   constrains (`concentric=`, driven by a variable) rather than placing by
   number, and places text labels (`text(s, at, height, font=)`,
   [sketching](../sketching/README.md#text)).
-- **Assembly verbs that mate by frame name**: `asm.place`, `fasten`,
-  `revolute`, `slider`, `cylindrical`, `planar`, `ball`, `gear`, `chain`,
-  `rack`, `screw`, `cam`, `contact`, `motion`, `bolt`, and `asm.check()`, which raises
-  on a floating occurrence, a clash or a near miss.
+- **Assembly verbs that mate by frame name, point, or contact**: `asm.place`,
+  `fasten`, `revolute`, `slider`, `cylindrical`, `planar`, `ball`, `gear`,
+  `chain`, `rack`, `screw`, `cam`, `contact`, `motion`, `bolt`,
+  `occ.at(x, y, z, *, toward=...)` as a mate connector resolving the
+  nearest named face within 0.1 mm in assembly coordinates (while `route`
+  still accepts `occ.at(x, y, z, name=, radius_mm=)` for points),
+  `asm.join(a, b=None, *, kind="weld", weld=None, all=False, per_body=False,
+  dry_run=False, ...)` joining touching parts or sets (or fastened mates
+  with `derive="twist"`), and `asm.check()`, which raises on a floating
+  occurrence, a clash or a near miss.
 - **`part.check(solids=)`** — raises on any errored feature, prints
   warnings, and optionally requires a solid count.
 - **Feature templates** ([templates](../modeling/templates.md)):

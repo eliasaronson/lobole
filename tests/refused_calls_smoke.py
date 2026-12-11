@@ -1636,6 +1636,39 @@ def main():
                    "to": {"points_mm": [[10, 0, 0]]}, "expect": "clear"},
                   needle="assembly tab", tab=part["name"])
 
+            # Connectors by point (`at_mm`) and joining sets: every refusal
+            # leaves the assembly untouched.
+            check("add_mate at_mm off the part", "add_mate",
+                  {"type": "fastened",
+                   "a": {"occurrence": rocc, "at_mm": [1000, 0, 0]},
+                   "b": {"occurrence": rocc, "at_mm": [20, 15, 20]}},
+                  needle="mm", tab="Asm")
+            check("add_mate at_mm on an edge without toward", "add_mate",
+                  {"type": "fastened",
+                   "a": {"occurrence": rocc, "at_mm": [40, 15, 20]},
+                   "b": {"occurrence": rocc, "at_mm": [20, 15, 20]}},
+                  needle="toward", tab="Asm")
+            check("add_mate at_mm with zero toward", "add_mate",
+                  {"type": "fastened",
+                   "a": {"occurrence": rocc, "at_mm": [40, 15, 20],
+                         "toward": [0, 0, 0]},
+                   "b": {"occurrence": rocc, "at_mm": [20, 15, 20]}},
+                  needle="non-zero", tab="Asm")
+            check("add_mate joint empty set", "add_mate",
+                  {"joint": {"kind": "weld"}, "a": []},
+                  needle="non-empty list", tab="Asm")
+            check("add_mate joint unknown path in set", "add_mate",
+                  {"joint": {"kind": "weld"}, "a": ["NoSuchOccurrence"]},
+                  needle="names no part", tab="Asm")
+            check("add_mate per_body without a set", "add_mate",
+                  {"joint": {"kind": "weld"},
+                   "a": {"occurrence": rocc}, "b": {"occurrence": rocc},
+                   "per_body": True},
+                  needle="list", tab="Asm")
+            check("add_mate joint self-join on same leaf", "add_mate",
+                  {"joint": {"kind": "weld"}, "a": [rocc]},
+                  needle="needs at least two", tab="Asm")
+
             if problems:
                 print("refused_calls_smoke: FAILED")
                 for p in problems:

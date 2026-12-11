@@ -109,6 +109,75 @@ std::string SamePlacementRefusal(const AppState& state, const Connector& a,
 // "a 3 'face2' with b 7 'face5' (about 120 mm2 in contact)".
 std::string TouchingPairText(const attach::Touching::Pair& pair);
 
+// Resolves `atMm` (assembly coordinates) on `connector`'s leaf part (through
+// inner_path) to the named face within attach::kJointTouchMm, with its print
+// when the part is an Import. Several faces touching `atMm` (an edge, a
+// corner) are disambiguated by `toward` (world direction), else refused naming
+// them while keeping `candidates` so a joint mate can pick the face opposing
+// the other side. No face within reach is refused naming the nearest named
+// face and its distance.
+struct FaceAtPointResult {
+  ElementRef face;
+  std::optional<sketch::ElementPrint> print;
+  glm::dvec3 normal{0.0};
+  std::string why;
+  struct Candidate {
+    ElementRef face;
+    std::optional<sketch::ElementPrint> print;
+    glm::dvec3 normal{0.0};
+    double distanceMm = 0.0;
+  };
+  std::vector<Candidate> candidates;
+};
+FaceAtPointResult
+FaceAtPoint(AppState& state, const Connector& connector, const glm::dvec3& atMm,
+            const std::optional<glm::dvec3>& toward = std::nullopt);
+
+// Resolves `at_mm` (and optional `toward`) on either or both sides of a joint
+// mate, disambiguating edge/corner hits by facing the other side's face or
+// point when `toward` is omitted. Throws std::runtime_error on refusal.
+void ResolveJointPointConnectors(AppState& state, Mate& mate,
+                                 const std::optional<glm::dvec3>& atA,
+                                 const std::optional<glm::dvec3>& towardA,
+                                 const std::optional<glm::dvec3>& atB,
+                                 const std::optional<glm::dvec3>& towardB,
+                                 const char* caller = "add_mate {joint}");
+
+// A prepared set-joining plan for the Joint tool and add_mate {joint, a:
+// [...]}.
+struct JointToolSetPlan {
+  attach::JoinPlan plan;
+  std::vector<std::string> samePlacementDocs;
+  std::string refusal;
+};
+
+struct JoinSetsRun {
+  std::shared_ptr<const attach::JoinInput> input;
+  std::map<uint64_t, std::string> asmNames;
+};
+JoinSetsRun PrepareActiveJoinSets(AppState& state,
+                                  const std::vector<attach::LeafRef>& a,
+                                  const std::vector<attach::LeafRef>& b,
+                                  bool all, bool perBody);
+using JoinSetsDone = std::function<void(
+    AppState&, const attach::JoinPlan* plan,
+    const std::map<uint64_t, std::string>& asmNames, const std::string& error)>;
+uint64_t StartJoinSetsJob(AppState& state, JoinSetsRun run, JoinSetsDone done);
+
+// Refusal naming the sub-assembly document(s) when pairs lie in one
+// placement, or empty.
+std::string SamePlacementSetRefusal(
+    const AppState& state,
+    const std::vector<attach::JoinPlanSamePlacement>& same,
+    const std::map<uint64_t, std::string>* asmNames = nullptr);
+
+// Adds joint mates from a set-joining plan in one undo step and one solve.
+std::vector<uint64_t> AddJointsFromPlan(AppState& state,
+                                        const Mate& templateMate,
+                                        const attach::JoinPlan& plan,
+                                        bool includeAlike = false,
+                                        std::string* why = nullptr);
+
 void OpenJointTool(AppState& state);
 void CloseJointTool(AppState& state);
 void ArmJointFace(AppState& state, bool second);

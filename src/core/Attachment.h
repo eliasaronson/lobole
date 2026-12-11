@@ -48,11 +48,13 @@ inline constexpr double kTouchMm = 0.05;
 inline constexpr double kNearSearchMm = 100.0;
 
 // A leaf (or a sub-assembly and everything in it) named by the caller: a
-// top-level occurrence id, or a path of occurrence NAMES ("Frame (car)/
-// Frame") as FlatInstance::path spells it. Exactly one of the two.
+// top-level occurrence id (with optional `innerPath` down into a
+// sub-assembly), or a path of occurrence NAMES ("Frame (car)/Frame") as
+// FlatInstance::path spells it. Exactly one of occurrence or path.
 struct LeafRef {
   uint64_t occurrence = 0;
   std::string path;
+  std::vector<uint64_t> innerPath;
 };
 
 // What a leaf is, to the graph.
@@ -262,6 +264,100 @@ struct Touching {
 };
 Touching TouchingFaces(const assembly::FlatInstance& a,
                        const assembly::FlatInstance& b);
+
+// Named faces of `leaf` within `kJointTouchMm` of `atMm` (assembly
+// coordinates), closest first, with outward normals in assembly coordinates.
+// When none is within reach, `nearestFace` and `nearestMm` name the closest
+// named face on `leaf`.
+struct PointFaceCandidate {
+  ElementRef face;
+  glm::dvec3 normal{0.0};
+  double distanceMm = 0.0;
+  int bodyIndex = -1;
+  int faceIndex = -1;
+};
+struct PointFaceResult {
+  std::vector<PointFaceCandidate> candidates;
+  std::optional<ElementRef> nearestFace;
+  std::optional<double> nearestMm;
+  std::string why;
+};
+PointFaceResult NamedFacesAtPoint(const assembly::FlatInstance& leaf,
+                                  const glm::dvec3& atMm);
+
+// Outward normal of a named face on `leaf` at the point on it nearest
+// `atMm` (both in assembly coordinates). Follows later modifications as
+// Check follows them.
+std::optional<glm::dvec3> FaceNormalNear(const assembly::FlatInstance& leaf,
+                                         const ElementRef& face,
+                                         const glm::dvec3& atMm);
+
+// Joining sets of leaves where they touch: every leaf under `a` paired with
+// every leaf under `b` (or leaves of `a` with each other when `b` is empty).
+// Shares leaf-box, body-box and collision-mesh pruning with Check.
+struct JoinWork {
+  size_t pairs = 0;
+  size_t afterBoxes = 0;
+  size_t afterWithin = 0;
+  size_t touchingPairs = 0;
+  size_t exactPairs = 0;
+  size_t reused = 0;
+};
+struct JoinPlanMate {
+  size_t leafA = 0;
+  size_t leafB = 0;
+  std::string pathA;
+  std::string pathB;
+  std::vector<uint64_t> idPathA;
+  std::vector<uint64_t> idPathB;
+  Touching::Pair pair;
+};
+struct JoinPlanApart {
+  size_t leafA = 0;
+  std::string path;
+  std::optional<std::string> body;
+  std::optional<uint64_t> bodyFeatureId;
+  std::optional<size_t> nearestLeaf;
+  std::optional<std::string> nearestPath;
+  std::optional<double> gapMm;
+};
+struct JoinPlanAlike {
+  size_t leafA = 0;
+  size_t leafB = 0;
+  std::string pathA;
+  std::string pathB;
+  std::vector<Touching::Pair> pairs;
+};
+struct JoinPlanSamePlacement {
+  size_t leafA = 0;
+  size_t leafB = 0;
+  std::string pathA;
+  std::string pathB;
+  uint64_t documentId = 0;
+  std::string placementName;
+};
+struct JoinPlan {
+  std::vector<JoinPlanMate> mates;
+  std::vector<JoinPlanApart> apart;
+  std::vector<JoinPlanAlike> alike;
+  std::vector<JoinPlanSamePlacement> samePlacement;
+  JoinWork work;
+};
+struct JoinInput;
+std::shared_ptr<const JoinInput>
+PrepareJoin(const AssemblyDocument& top,
+            const std::vector<assembly::FlatInstance>& leaves,
+            const std::vector<LeafRef>& a, const std::vector<LeafRef>& b,
+            bool all, bool perBody, std::shared_ptr<Cache> cache, bool copies);
+JoinPlan RunJoin(const JoinInput& input,
+                 const std::atomic<bool>* cancel = nullptr,
+                 std::atomic<double>* fraction = nullptr, size_t threads = 0);
+JoinPlan PlanJoinSets(const AssemblyDocument& top,
+                      const std::vector<assembly::FlatInstance>& leaves,
+                      const std::vector<LeafRef>& a,
+                      const std::vector<LeafRef>& b, bool all, bool perBody,
+                      std::shared_ptr<Cache> cache = nullptr,
+                      size_t threads = 0);
 
 // The joints' fused pieces (weld and braze): each a set of leaves joined by
 // one of those whose faces touch, two leaves or more. What the BOM calls a
