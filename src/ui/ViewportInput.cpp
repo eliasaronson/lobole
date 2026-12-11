@@ -26,6 +26,7 @@
 #include "ui/SketchInteraction.h"
 #include "ui/TerminalPanel.h"
 #include "ui/ViewActions.h" // VisibleSceneBounds
+#include "ui/ViewportHandle.h"
 
 #include "imgui.h"
 
@@ -39,6 +40,23 @@ namespace {
 // running (docs/ui/viewport-handles.md). Before this, the handle hit test ran
 // ONLY on click, so nothing could know what the pointer was over until the
 // button went down — which is exactly the feedback that was missing.
+bool RouteGizmoInput(AppState& state, bool overViewport) {
+  const ImGuiIO& io = ImGui::GetIO();
+  const bool clicked =
+      overViewport && ImGui::IsMouseClicked(ImGuiMouseButton_Left);
+  const bool down = ImGui::IsMouseDown(ImGuiMouseButton_Left);
+  const bool released = ImGui::IsMouseReleased(ImGuiMouseButton_Left);
+  const bool hovered =
+      overViewport && OwnerOf(state.hoveredHandle) == HandleOwner::Gizmo;
+  if (!state.gizmoDrag.active && !clicked && !hovered)
+    return false;
+  const Ray ray = state.faceSelector->ScreenToWorldRay(
+      io.MousePos.x - state.viewportPos.x, io.MousePos.y - state.viewportPos.y,
+      static_cast<int>(state.viewportSize.x),
+      static_cast<int>(state.viewportSize.y), *state.camera);
+  return HandleGizmoInput(state, ray, clicked, down, released);
+}
+
 // Routes a click/drag to the direct-manipulation handles (the pending
 // feature's, and the active section's). Returns true when it consumed the
 // event.
@@ -381,6 +399,9 @@ void HandleViewportInput(AppState& state) {
     // Escape aborts a handle drag only — the preview itself survives.
     AbortPreviewHandleDrag(state);
     escUsed = true;
+  } else if (state.gizmoDrag.active && state.gizmoDrag.frameId != 0 && esc) {
+    CancelFrameGizmoDrag(state);
+    escUsed = true;
   } else if (state.primitive.dragging && esc) {
     AbortPrimitiveDrag(state); // the same for the primitive's ghost
     escUsed = true;
@@ -475,21 +496,8 @@ void HandleViewportInput(AppState& state) {
     // The drag gizmo gets first shot: a live drag continues even off-viewport,
     // and a click on a handle starts one (consuming the click so it doesn't
     // also re-select). Built each frame from the current mouse ray.
-    {
-      const bool clicked =
-          overViewport && ImGui::IsMouseClicked(ImGuiMouseButton_Left);
-      const bool down = ImGui::IsMouseDown(ImGuiMouseButton_Left);
-      const bool released = ImGui::IsMouseReleased(ImGuiMouseButton_Left);
-      if (state.gizmoDrag.active || clicked) {
-        Ray ray = state.faceSelector->ScreenToWorldRay(
-            io.MousePos.x - state.viewportPos.x,
-            io.MousePos.y - state.viewportPos.y,
-            static_cast<int>(state.viewportSize.x),
-            static_cast<int>(state.viewportSize.y), *state.camera);
-        if (HandleGizmoInput(state, ray, clicked, down, released))
-          return;
-      }
-    }
+    if (RouteGizmoInput(state, overViewport))
+      return;
 
     // The section arrow, which is the only direct-manipulation handle an
     // assembly tab has. After the gizmo (the assembly's own handle wins a
@@ -517,19 +525,8 @@ void HandleViewportInput(AppState& state) {
   // above, and a miss falls through to picking.
   if (state.job) {
     UpdateHandleHover(state, overViewport);
-    const bool clicked =
-        overViewport && ImGui::IsMouseClicked(ImGuiMouseButton_Left);
-    const bool down = ImGui::IsMouseDown(ImGuiMouseButton_Left);
-    const bool released = ImGui::IsMouseReleased(ImGuiMouseButton_Left);
-    if (state.gizmoDrag.active || clicked) {
-      Ray ray = state.faceSelector->ScreenToWorldRay(
-          io.MousePos.x - state.viewportPos.x,
-          io.MousePos.y - state.viewportPos.y,
-          static_cast<int>(state.viewportSize.x),
-          static_cast<int>(state.viewportSize.y), *state.camera);
-      if (HandleGizmoInput(state, ray, clicked, down, released))
-        return;
-    }
+    if (RouteGizmoInput(state, overViewport))
+      return;
   }
 
   UpdateHandleHover(state, overViewport);
@@ -562,6 +559,9 @@ void HandleViewportInput(AppState& state) {
         return;
     }
   }
+
+  if (RouteGizmoInput(state, overViewport))
+    return;
 
   if (RouteHandleInput(state, overViewport))
     return;

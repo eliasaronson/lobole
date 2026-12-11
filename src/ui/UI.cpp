@@ -159,11 +159,14 @@ void DrawModelToolPrompt(AppState& state) {
                           "it on")
                  : "New Sketch: click a plane or a model face to sketch on";
   }
-  if (prompt == nullptr)
-    return; // feedback shows only while its tool is armed
+  if (prompt == nullptr) {
+    DrawFrameGizmoOverlay(state, y);
+    return; // feedback shows only while its tool or Frame gizmo speaks
+  }
   // One shared pill renderer with the sketch prompt bar (U8b).
   DrawPromptPill(state, y, prompt, PromptPill::Prompt);
   DrawPromptPill(state, y, state.sketchEdit.actionMsg, PromptPill::Warning);
+  DrawFrameGizmoOverlay(state, y);
 }
 
 // View cube (U5, upgraded from the triad on request): a bottom-right mini

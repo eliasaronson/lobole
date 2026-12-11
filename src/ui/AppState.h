@@ -1180,6 +1180,13 @@ struct ProjectVarSnapshot {
     nlohmann::json json;
   };
   std::vector<FeatureState> features;
+  // Part-local parameters changed from another tab (e.g. dragging a reference
+  // part's Frame in an assembly when it uses part-local variables).
+  struct PartParamState {
+    uint64_t partId = 0;
+    std::vector<Parameter> params;
+  };
+  std::vector<PartParamState> partParams;
 };
 struct ProjectVarHistory {
   std::vector<ProjectVarSnapshot> undo;
@@ -1395,9 +1402,13 @@ struct SelectionItem {
     SimCase,
     SimKeep,
     SimKeepOut,
-    SimGeometry
+    SimGeometry,
+    // A reference-part Frame triad picked in an assembly viewport (Stage 5):
+    // id = rootOccurrenceId, element.featureId = Frame feature id,
+    // innerPath = leaf occurrence path inside sub-assemblies.
+    RefFrame
   };
-  static constexpr int kKindCount = static_cast<int>(Kind::SimGeometry) + 1;
+  static constexpr int kKindCount = static_cast<int>(Kind::RefFrame) + 1;
   Kind kind = Kind::Feature;
   uint64_t id = 0;    // Feature/Occurrence/Mate id; Body: its createdBy
   ElementRef element; // Face/Edge/SketchRegion: {featureId, stable name}
@@ -1686,6 +1697,22 @@ struct AppState {
     };
     std::vector<FacePlane> facePlanes[3];
     std::string snapLabel;
+
+    // A skeleton Frame translate gizmo (Stage 5): part tab (frameOccId == 0)
+    // or a reference part's Frame picked in an assembly (frameOccId != 0).
+    // Preview updates `framePreviewDelta` without running SyncProjectScope;
+    // releasing commits modified coordinate variable(s) in one undo step.
+    uint64_t frameId = 0;
+    uint64_t framePartId = 0;
+    uint64_t frameOccId = 0;
+    std::vector<uint64_t> frameInnerPath;
+    glm::dvec3 frameStartOrigin{0.0};
+    glm::dvec3 framePreviewDelta{0.0};
+    glm::dmat4 frameToWorld{1.0};
+    std::string frameVarName;
+    double frameStartCoord = 0.0;
+    std::string frameLockNotice;
+    double frameLockNoticeUntil = -1.0;
   };
 
   // Direct-manipulation handle on the pending preview feature
@@ -1884,6 +1911,11 @@ struct AppState {
     bool hoverCap = false;
     glm::vec3 hoverCapPoint{0.0f};
     glm::vec3 hoverCapNormal{0.0f};
+    // Visible Frame triad currently under the cursor (part Feature or assembly
+    // RefFrame), cleared each frame in ClearHoverPreviews.
+    uint64_t hoverFrameId = 0;
+    uint64_t hoverFrameOcc = 0;
+    std::vector<uint64_t> hoverFrameInnerPath;
     glm::vec2 lastClickPos{-1e9f, -1e9f};
     int cycle = 0;
   };

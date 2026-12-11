@@ -5,11 +5,13 @@
 
 #include "cad/FaceSelector.h"
 #include "core/Feature.h"
+#include "core/Literals.h"
 #include "core/features/DatumAxisFeature.h"
 #include "core/features/DatumPlaneFeature.h"
 #include "core/features/FrameFeature.h"
 #include "render/Camera.h"
 #include "ui/AppActionsInternal.h" // DatumPlanesVisible
+#include "ui/AssemblyActions.h"    // FrameGizmoLockSummary
 #include "ui/SceneOverlays.h"
 #include "ui/SketchInteraction.h" // WorldToScreen / SketchUVToScreen
 #include "ui/SketchOverlay.h"     // EdgeElementRef
@@ -54,8 +56,9 @@ void DrawDatumLabels(AppState& state) {
     } else if (auto* fr = dynamic_cast<FrameFeature*>(f)) {
       if (!fr->GetError().empty())
         continue;
-      const glm::vec3 end(fr->Origin() +
-                          fr->ZAxis() * double(FrameTriadLength(state)));
+      const glm::dvec3 delta = FramePreviewDeltaFor(state, 0, {}, fr->GetId());
+      const glm::vec3 end(glm::vec3(fr->Origin() + delta) +
+                          glm::vec3(fr->ZAxis()) * FrameTriadLength(state));
       glm::vec2 s = WorldToScreen(state, end);
       dl->AddText(ImVec2(s.x, s.y), col, fr->GetName().c_str());
     }
@@ -193,6 +196,28 @@ void DrawOrbitCentreMarker(AppState& state) {
   dl->AddCircle(c, r, IM_COL32(255, 210, 80, 255), 0, w);
   dl->AddCircleFilled(c, w * 1.6f, IM_COL32(20, 20, 20, 200));
   dl->AddCircleFilled(c, w, IM_COL32(255, 210, 80, 255));
+}
+
+void DrawFrameGizmoOverlay(AppState& state, float& pillY) {
+  const auto& g = state.gizmoDrag;
+  if (g.active && g.frameId != 0 && !g.frameVarName.empty() && g.axis >= 0 &&
+      g.axis < 3) {
+    const double delta = g.framePreviewDelta[g.axis];
+    const double next = g.frameStartCoord + delta;
+    const std::string text = g.frameVarName + " = " +
+                             literals::ExactNumber(next) + " mm (dx " +
+                             literals::ExactNumber(delta) + ")";
+    DrawPromptPill(state, pillY, text, PromptPill::Status);
+    return;
+  }
+  const double now = ImGui::GetCurrentContext() ? ImGui::GetTime() : 0.0;
+  if (!g.frameLockNotice.empty() && now < g.frameLockNoticeUntil) {
+    DrawPromptPill(state, pillY, g.frameLockNotice, PromptPill::Warning);
+    return;
+  }
+  const std::string lockSummary = FrameGizmoLockSummary(state);
+  if (!lockSummary.empty())
+    DrawPromptPill(state, pillY, lockSummary, PromptPill::Status);
 }
 
 } // namespace ui

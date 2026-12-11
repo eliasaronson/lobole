@@ -19,6 +19,7 @@
 #include <utility>
 #include <vector>
 
+class Document;
 class SketchPlane;
 class DatumPlaneFeature;
 class SketchFeature;
@@ -51,6 +52,28 @@ void AppendDatumAxisLines(AppState& state, std::vector<LineVertex3D>& lines);
 // like the datum planes, so a frame on a 2 mm part and one on a 2 m dock
 // both read.
 void AppendFrameLines(AppState& state, std::vector<LineVertex3D>& lines);
+
+struct FrameTriadInfo {
+  uint64_t occurrenceId = 0; // 0 = active part tab
+  std::vector<uint64_t> innerPath;
+  uint64_t frameId = 0;
+  uint64_t partId = 0; // owning part slot id in assembly (0 = part tab)
+  const Document* doc = nullptr;
+  bool mirrored = false;
+  glm::dmat4 leafWorld{1.0};  // occurrence placement in assembly
+  glm::dmat4 worldFrame{1.0}; // placed triad transform (with preview offset)
+  bool emphasized = false;
+};
+
+// Part-space preview offset while dragging a skeleton Frame gizmo; zero when
+// idle or for other Frames.
+glm::dvec3 FramePreviewDeltaFor(const AppState& state, uint64_t occId,
+                                const std::vector<uint64_t>& innerPath,
+                                uint64_t frameId);
+
+// All visible Frame triads in the active tab (part or assembly reference
+// geometry), incorporating any live drag preview offset.
+std::vector<FrameTriadInfo> VisibleFrameTriads(AppState& state);
 
 float FrameTriadLength(AppState& state);
 

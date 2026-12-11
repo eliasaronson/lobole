@@ -22,11 +22,15 @@
 #include "core/Units.h"
 #include "ui/VariableActions.h"
 
+#include "IconsFontAwesome6.h"
 #include "imgui.h"
+#include "imgui_internal.h"
 
+#include <algorithm>
 #include <cfloat>
 #include <cstdio>
 #include <cstring>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -39,8 +43,7 @@ namespace {
 // activation); the rest are fed a per-frame temp seeded from the model, which
 // is fine because ImGui keeps its own state for the active widget only.
 struct CellEdit {
-  int row = -1;
-  int column = -1;
+  std::string fieldId;
   char buf[256] = {};
 };
 
@@ -123,7 +126,129 @@ void DrawUnitsSection(AppState& state, Document& doc) {
   ImGui::Spacing();
 }
 
+std::string FormatCoordValuesSummary(const std::vector<VarRow>& rows,
+                                     const FoldedVarEntry& g, bool* anyError) {
+  std::string out;
+  *anyError = false;
+  bool first = true;
+  for (int a = 0; a < 3; a++) {
+    const int idx = g.axisIndices[static_cast<size_t>(a)];
+    if (!first)
+      out += ", ";
+    first = false;
+    if (idx < 0) {
+      out += "-";
+      continue;
+    }
+    const Parameter& p = rows[static_cast<size_t>(idx)].param;
+    if (!p.error.empty()) {
+      *anyError = true;
+      out += "err";
+    } else {
+      char buf[32];
+      std::snprintf(buf, sizeof(buf), "%.6g", p.value);
+      out += buf;
+    }
+  }
+  return out;
+}
+
+bool DrawFoldToggle(const char* id, bool defaultOpen = false) {
+  ImGuiWindow* window = ImGui::GetCurrentWindow();
+  ImGuiContext& g = *GImGui;
+  (void)g;
+  ImGuiStorage* storage = window->DC.StateStorage;
+  const ImGuiID did = window->GetID(id);
+  bool open = storage->GetInt(did, defaultOpen ? 1 : 0) != 0;
+  const float fs = ImGui::GetFontSize();
+  const float w = fs * 1.15f;
+  const ImVec2 pos = window->DC.CursorPos;
+  const ImRect bb(pos, ImVec2(pos.x + w, pos.y + ImGui::GetFrameHeight()));
+  ImGui::ItemSize(bb, ImGui::GetStyle().FramePadding.y);
+  if (ImGui::ItemAdd(bb, did)) {
+    bool hovered = false, held = false;
+    if (ImGui::ButtonBehavior(bb, did, &hovered, &held)) {
+      open = !open;
+      storage->SetInt(did, open ? 1 : 0);
+      ImGui::MarkItemEdited(did);
+    }
+    const char* chevron = open ? ICON_FA_CHEVRON_DOWN : ICON_FA_CHEVRON_RIGHT;
+    const ImVec2 cs = ImGui::CalcTextSize(chevron);
+    window->DrawList->AddText(
+        ImVec2(bb.Min.x + (w - cs.x) * 0.5f,
+               bb.Min.y + (bb.GetHeight() - fs) * 0.5f),
+        ImGui::GetColorU32(hovered ? ImGuiCol_Text : ImGuiCol_TextDisabled),
+        chevron);
+  }
+  IMGUI_TEST_ENGINE_ITEM_INFO(did, id,
+                              g.LastItemData.StatusFlags |
+                                  ImGuiItemStatusFlags_Openable |
+                                  (open ? ImGuiItemStatusFlags_Opened : 0));
+  return open;
+}
+
 } // namespace
+
+std::vector<FoldedVarEntry> FoldCoordinateVariables(
+    const std::vector<std::pair<std::string, bool>>& items) {
+  struct Key {
+    bool isProject = true;
+    std::string prefix;
+    bool operator<(const Key& o) const {
+      if (isProject != o.isProject)
+        return isProject > o.isProject;
+      return prefix < o.prefix;
+    }
+  };
+  struct Bucket {
+    int count = 0;
+    std::array<int, 3> axisIndices{-1, -1, -1};
+  };
+  std::map<Key, Bucket> buckets;
+  for (int i = 0; i < static_cast<int>(items.size()); i++) {
+    std::string_view pfx;
+    int axis = -1;
+    if (!ParseCoordVarName(items[static_cast<size_t>(i)].first, pfx, axis))
+      continue;
+    Key k{items[static_cast<size_t>(i)].second, std::string(pfx)};
+    Bucket& b = buckets[k];
+    if (b.axisIndices[static_cast<size_t>(axis)] < 0) {
+      b.axisIndices[static_cast<size_t>(axis)] = i;
+      b.count++;
+    }
+  }
+
+  std::vector<FoldedVarEntry> out;
+  std::map<Key, bool> emitted;
+  for (int i = 0; i < static_cast<int>(items.size()); i++) {
+    std::string_view pfx;
+    int axis = -1;
+    if (ParseCoordVarName(items[static_cast<size_t>(i)].first, pfx, axis)) {
+      Key k{items[static_cast<size_t>(i)].second, std::string(pfx)};
+      const Bucket& b = buckets[k];
+      if (b.count >= 2 && b.axisIndices[static_cast<size_t>(axis)] == i) {
+        if (!emitted[k]) {
+          emitted[k] = true;
+          FoldedVarEntry e;
+          e.isGroup = true;
+          e.isProject = k.isProject;
+          e.prefix = k.prefix;
+          e.axisIndices = b.axisIndices;
+          out.push_back(std::move(e));
+        }
+        continue;
+      }
+      if (b.count >= 2)
+        continue;
+    }
+    FoldedVarEntry e;
+    e.isGroup = false;
+    e.isProject = items[static_cast<size_t>(i)].second;
+    e.scalarIndex = i;
+    out.push_back(std::move(e));
+  }
+  return out;
+}
 
 void DrawVariablesPanel(AppState& state) {
   // A secondary tab must never steal the shared node from Model on its
@@ -168,10 +293,10 @@ void DrawVariablesPanel(AppState& state) {
   // `complete` opts the cell into variable completion: right for a
   // definition (height = width * 2), wrong for the name being defined and
   // noise in a comment.
-  const auto cellInput = [&](int row, int column, const char* id,
-                             const std::string& current, float width = -FLT_MIN,
+  const auto cellInput = [&](const char* id, const std::string& current,
+                             float width = -FLT_MIN,
                              bool complete = false) -> const char* {
-    const bool editing = edit.row == row && edit.column == column;
+    const bool editing = edit.fieldId == id;
     char tmp[sizeof(edit.buf)];
     snprintf(tmp, sizeof(tmp), "%s", current.c_str());
     ImGui::SetNextItemWidth(width);
@@ -189,12 +314,11 @@ void DrawVariablesPanel(AppState& state) {
       left = ImGui::IsItemDeactivatedAfterEdit();
     }
     if (activated) {
-      edit.row = row;
-      edit.column = column;
+      edit.fieldId = id;
       snprintf(edit.buf, sizeof(edit.buf), "%s", current.c_str());
     }
     if (editing && left) {
-      edit.row = edit.column = -1;
+      edit.fieldId.clear();
       return edit.buf;
     }
     return nullptr;
@@ -246,17 +370,69 @@ void DrawVariablesPanel(AppState& state) {
       ImGui::TableHeadersRow(); // a header row of "N… E… V…" helps nobody
     }
 
-    // Copy: command execution below mutates the tables mid-loop. Project
-    // variables first (the default scope), then the active part's local ones.
-    std::vector<VarRow> rows;
-    for (const Parameter& p : state.projectParameters)
-      rows.push_back({p, true});
-    if (doc)
-      for (const Parameter& p : doc->GetParameters())
-        rows.push_back({p, false});
+    // Where each field goes. WIDE is a real table row, one column per
+    // field. NARROW is two rows of two columns — badge + name, then the
+    // expression and its value underneath — because five columns in a
+    // 210 px dock leave 30 px each, and a 30 px name field is not a field.
+    // Same reasoning as LeftLabel: when it will not fit beside, stack it.
+    const auto cell = [&](int field) {
+      if (wide) {
+        ImGui::TableSetColumnIndex(field);
+        return;
+      }
+      switch (field) {
+      case 0: // badge, first cell of row A
+        ImGui::TableSetColumnIndex(0);
+        break;
+      case 1: // name, rest of row A
+        ImGui::TableSetColumnIndex(1);
+        break;
+      case 3: // "= 60" beside the name
+        ImGui::SameLine();
+        break;
+      case 2: // the expression opens row B
+        ImGui::TableNextRow();
+        ImGui::TableSetColumnIndex(1);
+        break;
+      default: // delete, at the end of row B
+        ImGui::SameLine();
+        break;
+      }
+    };
 
-    for (int i = 0; i < static_cast<int>(rows.size()); i++) {
-      const VarRow& r = rows[i];
+    const auto drawScopeBadge = [&](bool isProject) {
+      cell(0);
+      ImGui::TextDisabled("%s", isProject ? "P" : "L");
+      if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("%s", isProject
+                                    ? "Project variable — shared by every part"
+                                    : "Local to this part — shadows a project "
+                                      "variable of the same name");
+    };
+
+    const auto drawVarExprCell = [&](const VarRow& vr, float width) {
+      const Parameter& vp = vr.param;
+      const std::string exprId = std::string("###var_expr") +
+                                 (vr.isProject ? "_project_" : "_part_") +
+                                 vp.name;
+      const bool err = !vp.error.empty();
+      if (err)
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.95f, 0.45f, 0.45f, 1.0f));
+      if (const char* text = cellInput(exprId.c_str(), vp.expression, width,
+                                       /*complete=*/true)) {
+        if (vp.expression != text) {
+          setVar(vr, text, vp.comment);
+          actionError.clear();
+        }
+      }
+      if (err) {
+        ImGui::PopStyleColor();
+        if (ImGui::IsItemHovered())
+          ImGui::SetTooltip("%s", vp.error.c_str());
+      }
+    };
+
+    const auto drawScalarRow = [&](const VarRow& r, bool indented) {
       const Parameter& p = r.param;
       ImGui::TableNextRow();
       // Every cell carries a STABLE NAME instead of sitting in a PushID(i)
@@ -269,57 +445,21 @@ void DrawVariablesPanel(AppState& state) {
       const std::string rowId =
           std::string(r.isProject ? "_project_" : "_part_") + p.name;
       const std::string nameId = "###var_name" + rowId;
-      const std::string exprId = "###var_expr" + rowId;
       const std::string commentId = "###var_comment" + rowId;
       const std::string delId = "x###var_del" + rowId;
 
-      // Where each field goes. WIDE is a real table row, one column per
-      // field. NARROW is two rows of two columns — badge + name, then the
-      // expression and its value underneath — because five columns in a
-      // 210 px dock leave 30 px each, and a 30 px name field is not a field.
-      // Same reasoning as LeftLabel: when it will not fit beside, stack it.
-      const auto cell = [&](int field) {
-        if (wide) {
-          ImGui::TableSetColumnIndex(field);
-          return;
-        }
-        switch (field) {
-        case 0: // badge, first cell of row A
-          ImGui::TableSetColumnIndex(0);
-          break;
-        case 1: // name, rest of row A
-          ImGui::TableSetColumnIndex(1);
-          break;
-        case 3: // "= 60" beside the name
-          ImGui::SameLine();
-          break;
-        case 2: // the expression opens row B
-          ImGui::TableNextRow();
-          ImGui::TableSetColumnIndex(1);
-          break;
-        default: // delete, at the end of row B
-          ImGui::SameLine();
-          break;
-        }
-      };
-
-      // Scope — Project (shared) vs Local to this part (shadows project).
-      // One glyph, because the word never fitted; hover says which.
-      cell(0);
-      ImGui::TextDisabled("%s", r.isProject ? "P" : "L");
-      if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("%s", r.isProject
-                                    ? "Project variable — shared by every part"
-                                    : "Local to this part — shadows a project "
-                                      "variable of the same name");
+      drawScopeBadge(r.isProject);
 
       // Name — commits a rename (rewrites referencing expressions).
       cell(1);
+      if (indented) {
+        ImGui::Dummy(ImVec2(ImGui::GetFontSize() * 1.1f, 0.0f));
+        ImGui::SameLine(0.0f, 0.0f);
+      }
       // The evaluated value sits beside the name when narrow, so the name
       // field gives it room; the expression below gets the whole row.
       const float nameWidth = wide ? -FLT_MIN : -(ImGui::GetFontSize() * 3.5f);
-      if (const char* text =
-              cellInput(i, 1, nameId.c_str(), p.name, nameWidth)) {
+      if (const char* text = cellInput(nameId.c_str(), p.name, nameWidth)) {
         const std::string newName = text;
         if (!newName.empty() && newName != p.name) {
           const bool ok =
@@ -350,31 +490,15 @@ void DrawVariablesPanel(AppState& state) {
 
       // Expression — commits a redefinition.
       cell(2);
-      if (hasError) {
-        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.95f, 0.45f, 0.45f, 1.0f));
-      }
       const float exprWidth =
           wide ? -FLT_MIN
                : -(SmallButtonReserve("x") + SmallButtonReserve("..."));
-      if (const char* text =
-              cellInput(i, 2, exprId.c_str(), p.expression, exprWidth,
-                        /*complete=*/true)) {
-        if (p.expression != text) {
-          setVar(r, text, p.comment);
-          actionError.clear();
-        }
-      }
-      if (hasError) {
-        ImGui::PopStyleColor();
-        if (ImGui::IsItemHovered()) {
-          ImGui::SetTooltip("%s", p.error.c_str());
-        }
-      }
+      drawVarExprCell(r, exprWidth);
 
       // Comment — only shown when the panel is wide enough to hold it.
       if (wide) {
         cell(4);
-        if (const char* text = cellInput(i, 4, commentId.c_str(), p.comment)) {
+        if (const char* text = cellInput(commentId.c_str(), p.comment)) {
           if (p.comment != text)
             setVar(r, p.expression, text);
         }
@@ -410,6 +534,136 @@ void DrawVariablesPanel(AppState& state) {
             actionError += " " + r2 + ",";
           if (!refs.empty())
             actionError.back() = '.';
+        }
+      }
+    };
+
+    // Copy: command execution below mutates the tables mid-loop. Project
+    // variables first (the default scope), then the active part's local ones.
+    std::vector<VarRow> rows;
+    std::vector<std::pair<std::string, bool>> rowKeys;
+    for (const Parameter& p : state.projectParameters) {
+      rows.push_back({p, true});
+      rowKeys.push_back({p.name, true});
+    }
+    if (doc)
+      for (const Parameter& p : doc->GetParameters()) {
+        rows.push_back({p, false});
+        rowKeys.push_back({p.name, false});
+      }
+    const std::vector<FoldedVarEntry> entries =
+        FoldCoordinateVariables(rowKeys);
+
+    for (const FoldedVarEntry& entry : entries) {
+      if (!entry.isGroup) {
+        drawScalarRow(rows[static_cast<size_t>(entry.scalarIndex)], false);
+        continue;
+      }
+
+      ImGui::TableNextRow();
+      drawScopeBadge(entry.isProject);
+
+      const std::string groupId =
+          std::string(entry.isProject ? "_project_" : "_part_") + entry.prefix;
+      const std::string toggleId = "###var_group" + groupId;
+
+      cell(1);
+      const bool open = DrawFoldToggle(toggleId.c_str(), false);
+      ImGui::SameLine(0.0f, 2.0f);
+      ImGui::AlignTextToFramePadding();
+
+      bool anyError = false;
+      const std::string summary =
+          FormatCoordValuesSummary(rows, entry, &anyError);
+      if (anyError)
+        ImGui::TextColored(ImVec4(0.95f, 0.45f, 0.45f, 1.0f), "%s",
+                           entry.prefix.c_str());
+      else
+        ImGui::TextUnformatted(entry.prefix.c_str());
+      if (ImGui::IsItemHovered()) {
+        std::string tip;
+        for (int a = 0; a < 3; a++) {
+          const int idx = entry.axisIndices[static_cast<size_t>(a)];
+          if (idx < 0)
+            continue;
+          const Parameter& p = rows[static_cast<size_t>(idx)].param;
+          if (!tip.empty())
+            tip += '\n';
+          if (!p.error.empty()) {
+            tip += p.name + " = " + p.error;
+          } else {
+            char buf[32];
+            std::snprintf(buf, sizeof(buf), "%.6g", p.value);
+            tip += p.name + " = " + buf + "  (" + p.expression + ")";
+          }
+        }
+        ImGui::SetTooltip("%s", tip.c_str());
+      }
+
+      cell(3);
+      if (anyError)
+        ImGui::TextColored(ImVec4(0.95f, 0.45f, 0.45f, 1.0f), "%s",
+                           summary.c_str());
+      else if (wide)
+        ImGui::TextUnformatted(summary.c_str());
+      else
+        ImGui::TextDisabled("(%s)", summary.c_str());
+
+      cell(2);
+      if (open) {
+        ImGui::TextDisabled("_x / _y / _z");
+      } else {
+        int nAxes = 0;
+        for (int idx : entry.axisIndices)
+          if (idx >= 0)
+            nAxes++;
+        const float innerGap = 2.0f;
+        const float groupGap = ImGui::GetStyle().ItemSpacing.x;
+        const float labelW = ImGui::CalcTextSize("X").x + innerGap;
+        const float availCellW = ImGui::GetContentRegionAvail().x;
+        const float totalOverhead =
+            labelW * nAxes + groupGap * std::max(0, nAxes - 1);
+        const float axisW =
+            std::max(ImGui::GetFontSize() * 2.4f,
+                     (availCellW - totalOverhead) / std::max(1, nAxes));
+        static constexpr const char* kAxisLbl[3] = {"X", "Y", "Z"};
+        int placed = 0;
+        for (int a = 0; a < 3; a++) {
+          const int idx = entry.axisIndices[static_cast<size_t>(a)];
+          if (idx < 0)
+            continue;
+          const VarRow& mr = rows[static_cast<size_t>(idx)];
+          if (placed > 0)
+            ImGui::SameLine();
+          placed++;
+          ImGui::AlignTextToFramePadding();
+          ImGui::TextDisabled("%s", kAxisLbl[a]);
+          ImGui::SameLine(0.0f, innerGap);
+          drawVarExprCell(mr, axisW);
+        }
+      }
+
+      if (wide) {
+        cell(4);
+        std::string sharedComment;
+        for (int a = 0; a < 3; a++) {
+          const int idx = entry.axisIndices[static_cast<size_t>(a)];
+          if (idx >= 0 &&
+              !rows[static_cast<size_t>(idx)].param.comment.empty()) {
+            sharedComment = rows[static_cast<size_t>(idx)].param.comment;
+            break;
+          }
+        }
+        if (!sharedComment.empty())
+          ImGui::TextDisabled("%s", sharedComment.c_str());
+        cell(5);
+      }
+
+      if (open) {
+        for (int a = 0; a < 3; a++) {
+          const int idx = entry.axisIndices[static_cast<size_t>(a)];
+          if (idx >= 0)
+            drawScalarRow(rows[static_cast<size_t>(idx)], true);
         }
       }
     }

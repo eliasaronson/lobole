@@ -63,4 +63,7 @@ void DrawElementNameOverlay(AppState& state);
 // nothing when no orbit drag is held.
 void DrawOrbitCentreMarker(AppState& state);
 
+// Floating pills for skeleton Frame gizmo dragging / locked-axis reasons.
+void DrawFrameGizmoOverlay(AppState& state, float& pillY);
+
 } // namespace ui

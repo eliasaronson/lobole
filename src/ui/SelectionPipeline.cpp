@@ -16,13 +16,16 @@
 #include "ui/AppActionsInternal.h" // PartDocById, DisplayMatrix (assembly)
 #include "ui/CamTool.h"            // CamEngraveCurveAt (a job tab's sketches)
 #include "ui/DocumentSlots.h"
+#include "ui/DragMath.h"        // GizmoScale
 #include "ui/FeatureEditor.h"   // SlotPickClicked (U3)
 #include "ui/FlexibleActions.h" // a moving part of a flexible unit
 #include "ui/JobActions.h"      // JobPlacedBodies (a job tab's bodies)
 #include "ui/MeasureActions.h"
+#include "ui/SceneOverlays.h" // VisibleFrameTriads, FrameTriadLength
 #include "ui/SequencePlayback.h"
 #include "ui/SketchInteraction.h" // FaceElementRef
 #include "ui/SketchOverlay.h"     // EdgeElementRef, AppendPrimLine
+#include "ui/ViewportHandle.h"    // HitTestHandles
 #include "ui/ViewportInput.h"     // AlignToSurfacePoint
 
 #include "core/Occurrence.h" // AssemblyDocument, Occurrence
@@ -158,6 +161,56 @@ std::vector<Candidate> Candidates(AppState& state, const Ray& ray,
   if (kinds & KindBit(SelectionItem::Kind::SketchRegion)) {
     if (auto region = RegionCandidate(state, ray))
       out.push_back(*region);
+  }
+  if ((kinds & KindBit(SelectionItem::Kind::RefFrame)) ||
+      (state.document && (kinds & KindBit(SelectionItem::Kind::Feature)))) {
+    const float grab =
+        ((kinds & KindBit(SelectionItem::Kind::RefFrame)) ? 0.14f : 0.10f) *
+        GizmoScale(state);
+    const float len = FrameTriadLength(state);
+    std::vector<FrameTriadInfo> triads = VisibleFrameTriads(state);
+    std::stable_sort(triads.begin(), triads.end(),
+                     [&](const FrameTriadInfo& a, const FrameTriadInfo& b) {
+                       const glm::vec3 dA =
+                           glm::vec3(a.worldFrame[3]) - ray.origin;
+                       const glm::vec3 dB =
+                           glm::vec3(b.worldFrame[3]) - ray.origin;
+                       return glm::dot(dA, dA) < glm::dot(dB, dB);
+                     });
+    std::vector<ViewportHandle> handles;
+    handles.reserve(triads.size() * 3);
+    for (size_t idx = 0; idx < triads.size(); idx++) {
+      const FrameTriadInfo& t = triads[idx];
+      const bool want =
+          t.occurrenceId != 0
+              ? (kinds & KindBit(SelectionItem::Kind::RefFrame)) != 0
+              : (kinds & KindBit(SelectionItem::Kind::Feature)) != 0;
+      if (!want)
+        continue;
+      const glm::vec3 o(t.worldFrame[3]);
+      for (int a = 0; a < 3; a++) {
+        ViewportHandle vh;
+        vh.id = static_cast<uint64_t>(idx) + 1;
+        vh.kind = HandleKind::Linear;
+        vh.origin = o;
+        vh.dir = glm::normalize(glm::vec3(t.worldFrame[a]));
+        vh.length = len;
+        handles.push_back(vh);
+      }
+    }
+    const int hit = HitTestHandles(handles, ray, grab);
+    if (hit >= 0) {
+      const FrameTriadInfo& t =
+          triads[static_cast<size_t>(handles[static_cast<size_t>(hit)].id - 1)];
+      if (t.occurrenceId != 0) {
+        SelectionItem item{SelectionItem::Kind::RefFrame, t.occurrenceId,
+                           ElementRef{t.frameId, ""}};
+        item.innerPath = t.innerPath;
+        out.push_back({std::move(item), 0, 0});
+      } else {
+        out.push_back({{SelectionItem::Kind::Feature, t.frameId, {}}, 0, 0});
+      }
+    }
   }
   if ((kinds & KindBit(SelectionItem::Kind::Connector)) && state.assembly) {
     // Mate connectors (U7c): the assembly face picker resolves the owning
@@ -514,6 +567,9 @@ void ClearHoverPreviews(AppState& state) {
   state.pick.hoverCurve = {};
   state.pick.hoverCurvePart = 0;
   state.pick.hoverCap = false;
+  state.pick.hoverFrameId = 0;
+  state.pick.hoverFrameOcc = 0;
+  state.pick.hoverFrameInnerPath.clear();
   // The measure tool's hover measurable (M3), cleared on every path that
   // clears a hover — including the off-viewport early return, which is how a
   // preview gets stranded on screen after the cursor leaves.
@@ -671,7 +727,16 @@ void HandleSelectionInput(AppState& state, bool overViewport,
       static_cast<int>(state.viewportSize.x),
       static_cast<int>(state.viewportSize.y), *state.camera);
   const uint32_t defaultKinds =
-      state.assembly ? KindBit(SelectionItem::Kind::Occurrence) : kDefaultKinds;
+      state.assembly
+          ? (KindBit(SelectionItem::Kind::Occurrence) |
+             (EffectiveShowReferenceGeometry(state)
+                  ? KindBit(SelectionItem::Kind::RefFrame)
+                  : 0u))
+          : (kDefaultKinds |
+             (!state.sketchEdit.IsEditing() && !state.measure.active &&
+                      !state.simulation.IsActive() && DatumPlanesVisible(state)
+                  ? KindBit(SelectionItem::Kind::Feature)
+                  : 0u));
   const std::vector<Candidate> candidates =
       Candidates(state, ray, armed ? armed->kinds : defaultKinds);
 
@@ -728,6 +793,13 @@ void HandleSelectionInput(AppState& state, bool overViewport,
     }
     if (top.item.kind == SelectionItem::Kind::SketchRegion) {
       state.pick.regionHoverIds = ParseRegionIds(top.item.element.name);
+    } else if (top.item.kind == SelectionItem::Kind::RefFrame) {
+      state.pick.hoverFrameOcc = top.item.id;
+      state.pick.hoverFrameId = top.item.element.featureId;
+      state.pick.hoverFrameInnerPath = top.item.innerPath;
+    } else if (top.item.kind == SelectionItem::Kind::Feature) {
+      state.pick.hoverFrameOcc = 0;
+      state.pick.hoverFrameId = top.item.id;
     } else if (top.item.kind == SelectionItem::Kind::SketchCurve) {
       state.pick.hoverCurve = top.item.element;
       state.pick.hoverCurvePart = top.item.jobPartId;
@@ -830,14 +902,26 @@ void HandleSelectionInput(AppState& state, bool overViewport,
   const bool samePos = glm::length(pos - state.pick.lastClickPos) < 6.0f;
   state.pick.lastClickPos = pos;
 
+  const auto clearRefFrames = [&]() {
+    auto& items = state.selection.items;
+    items.erase(std::remove_if(items.begin(), items.end(),
+                               [](const SelectionItem& it) {
+                                 return it.kind ==
+                                        SelectionItem::Kind::RefFrame;
+                               }),
+                items.end());
+  };
+
   if (candidates.empty()) {
     if (!io.KeyCtrl) {
       // Click empty space = deselect. On an assembly tab only the
       // occurrence kind clears (a selected mate stays, as before U1d).
-      if (state.assembly)
+      if (state.assembly) {
         SelectOccurrence(state, 0);
-      else
+        clearRefFrames();
+      } else {
         state.selection.Clear();
+      }
     }
     state.pick.cycle = 0;
     return;
@@ -855,12 +939,15 @@ void HandleSelectionInput(AppState& state, bool overViewport,
     const SelectionItem& chosen =
         candidates[static_cast<size_t>(state.pick.cycle)].item;
     if (chosen.kind == SelectionItem::Kind::Occurrence &&
-        !chosen.innerPath.empty())
+        !chosen.innerPath.empty()) {
+      clearRefFrames();
       SelectInnerOccurrence(state, chosen.id, chosen.innerPath.front());
-    else if (chosen.kind == SelectionItem::Kind::Occurrence)
+    } else if (chosen.kind == SelectionItem::Kind::Occurrence) {
+      clearRefFrames();
       SelectOccurrence(state, chosen.id); // kind-scoped: mate item survives
-    else
+    } else {
       state.selection.Replace(chosen);
+    }
   }
 
   // Shift+click: also align the camera to the picked face (the pre-U1 Ctrl
@@ -1315,6 +1402,16 @@ void PruneSelection(AppState& state) {
                 return true;
               for (const cam::Tool& t : s->tools)
                 if (static_cast<uint64_t>(t.number) == it.id)
+                  return false;
+              return true;
+            }
+            case SelectionItem::Kind::RefFrame: {
+              if (!state.assembly || !EffectiveShowReferenceGeometry(state) ||
+                  it.element.featureId == 0)
+                return true;
+              for (const FrameTriadInfo& t : VisibleFrameTriads(state))
+                if (t.occurrenceId == it.id && t.innerPath == it.innerPath &&
+                    t.frameId == it.element.featureId)
                   return false;
               return true;
             }

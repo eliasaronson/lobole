@@ -548,34 +548,44 @@ static void AppendHolePatternLines(AppState& state,
   }
 }
 
-void AppendFrameLines(AppState& state, std::vector<LineVertex3D>& lines) {
-  const glm::vec3 tints[3] = {glm::vec3(0.90f, 0.30f, 0.30f),
-                              glm::vec3(0.35f, 0.85f, 0.35f),
-                              glm::vec3(0.35f, 0.55f, 1.00f)};
+glm::dvec3 FramePreviewDeltaFor(const AppState& state, uint64_t occId,
+                                const std::vector<uint64_t>& innerPath,
+                                uint64_t frameId) {
+  const auto& g = state.gizmoDrag;
+  if (!g.active || g.frameId == 0 || g.frameId != frameId ||
+      g.frameOccId != occId || g.frameInnerPath != innerPath)
+    return glm::dvec3(0.0);
+  return g.framePreviewDelta;
+}
+
+std::vector<FrameTriadInfo> VisibleFrameTriads(AppState& state) {
+  std::vector<FrameTriadInfo> out;
   if (state.document) {
-    AppendHolePatternLines(state, lines);
     if (!DatumPlanesVisible(state))
-      return;
-    const float len = FrameTriadLength(state);
+      return out;
+    const uint64_t selId = SelectedFeatureId(state);
     for (size_t i = 0; i < state.document->FeatureCount(); i++) {
-      auto* fr = dynamic_cast<FrameFeature*>(state.document->GetFeature(i));
+      const auto* fr =
+          dynamic_cast<const FrameFeature*>(state.document->GetFeature(i));
       if (!fr || !fr->GetError().empty())
         continue;
-      const bool emphasized = fr->GetId() == state.pendingFeatureId ||
-                              fr->GetId() == SelectedFeatureId(state);
-      const float k = emphasized ? 1.4f : 1.0f;
-      const glm::vec3 o = fr->Origin();
-      const glm::vec3 axes[3] = {fr->XAxis(), fr->YAxis(), fr->ZAxis()};
-      for (int a = 0; a < 3; a++) {
-        lines.push_back(LineVertex(o, tints[a] * k));
-        lines.push_back(LineVertex(o + axes[a] * len, tints[a] * k));
-      }
+      const glm::dvec3 delta = FramePreviewDeltaFor(state, 0, {}, fr->GetId());
+      glm::dmat4 m = datumframe::Matrix(*fr);
+      m[3] = glm::dvec4(glm::dvec3(m[3]) + delta, 1.0);
+      const bool hovered = state.pick.hoverFrameOcc == 0 &&
+                           state.pick.hoverFrameId == fr->GetId();
+      FrameTriadInfo info;
+      info.frameId = fr->GetId();
+      info.doc = state.document.get();
+      info.worldFrame = m;
+      info.emphasized = hovered || fr->GetId() == state.pendingFeatureId ||
+                        fr->GetId() == selId;
+      out.push_back(std::move(info));
     }
-    return;
+    return out;
   }
   if (!state.assembly || !EffectiveShowReferenceGeometry(state))
-    return;
-  const float len = FrameTriadLength(state);
+    return out;
   for (const assembly::FlatInstance& inst : FlattenActiveAssembly(state)) {
     if (!inst.visible || inst.part == nullptr || !inst.part->IsReference())
       continue;
@@ -586,7 +596,6 @@ void AppendFrameLines(AppState& state, std::vector<LineVertex3D>& lines) {
         DrawnLeafWorld(state, *rootOcc, inst.world, inst.innerIds);
     const bool selectedOcc = state.selection.Has(
         SelectionItem{SelectionItem::Kind::Occurrence, inst.rootOccurrenceId});
-    const float k = selectedOcc ? 1.4f : 1.0f;
     for (size_t i = 0; i < inst.part->FeatureCount(); i++) {
       if (inst.part->EffectiveSuppressed(i))
         continue;
@@ -594,17 +603,55 @@ void AppendFrameLines(AppState& state, std::vector<LineVertex3D>& lines) {
           dynamic_cast<const FrameFeature*>(inst.part->GetFeature(i));
       if (!fr || !fr->GetError().empty())
         continue;
+      const glm::dvec3 delta = FramePreviewDeltaFor(
+          state, inst.rootOccurrenceId, inst.innerIds, fr->GetId());
       glm::dmat4 frameM = datumframe::Matrix(*fr);
+      frameM[3] = glm::dvec4(glm::dvec3(frameM[3]) + delta, 1.0);
       if (inst.mirrored)
         frameM = hand::MirroredFrame(frameM);
-      const glm::dmat4 m = leafWorld * frameM;
-      const glm::vec3 o(m[3]);
-      const glm::vec3 axes[3] = {glm::vec3(m[0]), glm::vec3(m[1]),
-                                 glm::vec3(m[2])};
-      for (int a = 0; a < 3; a++) {
-        lines.push_back(LineVertex(o, tints[a] * k));
-        lines.push_back(LineVertex(o + axes[a] * len, tints[a] * k));
-      }
+      SelectionItem selRef{SelectionItem::Kind::RefFrame, inst.rootOccurrenceId,
+                           ElementRef{fr->GetId(), ""}};
+      selRef.innerPath = inst.innerIds;
+      const bool selectedRef = state.selection.Has(selRef);
+      const bool hoveredRef =
+          state.pick.hoverFrameOcc == inst.rootOccurrenceId &&
+          state.pick.hoverFrameId == fr->GetId() &&
+          state.pick.hoverFrameInnerPath == inst.innerIds;
+      FrameTriadInfo info;
+      info.occurrenceId = inst.rootOccurrenceId;
+      info.innerPath = inst.innerIds;
+      info.frameId = fr->GetId();
+      info.partId = inst.partId;
+      info.doc = inst.part;
+      info.mirrored = inst.mirrored;
+      info.leafWorld = leafWorld;
+      info.worldFrame = leafWorld * frameM;
+      info.emphasized = selectedOcc || selectedRef || hoveredRef;
+      out.push_back(std::move(info));
+    }
+  }
+  return out;
+}
+
+void AppendFrameLines(AppState& state, std::vector<LineVertex3D>& lines) {
+  const glm::vec3 tints[3] = {glm::vec3(0.90f, 0.30f, 0.30f),
+                              glm::vec3(0.35f, 0.85f, 0.35f),
+                              glm::vec3(0.35f, 0.55f, 1.00f)};
+  if (state.document)
+    AppendHolePatternLines(state, lines);
+  const std::vector<FrameTriadInfo> triads = VisibleFrameTriads(state);
+  if (triads.empty())
+    return;
+  const float len = FrameTriadLength(state);
+  for (const FrameTriadInfo& t : triads) {
+    const float k = t.emphasized ? 1.4f : 1.0f;
+    const glm::vec3 o(t.worldFrame[3]);
+    const glm::vec3 axes[3] = {glm::vec3(t.worldFrame[0]),
+                               glm::vec3(t.worldFrame[1]),
+                               glm::vec3(t.worldFrame[2])};
+    for (int a = 0; a < 3; a++) {
+      lines.push_back(LineVertex(o, tints[a] * k));
+      lines.push_back(LineVertex(o + axes[a] * len, tints[a] * k));
     }
   }
 }

@@ -643,9 +643,20 @@ CurrentFeatureStates(AppState& state,
   return out;
 }
 
-// Applies a project-var undo/redo snapshot: put back the features it names,
-// replay the cross-part reference rewrite (rename only), restore the table,
-// regenerate all.
+std::vector<ProjectVarSnapshot::PartParamState> CurrentPartParamStates(
+    AppState& state,
+    const std::vector<ProjectVarSnapshot::PartParamState>& of) {
+  std::vector<ProjectVarSnapshot::PartParamState> out;
+  for (const ProjectVarSnapshot::PartParamState& pp : of)
+    // the live part: its authored parameters, not a configured copy
+    if (Document* d = PartDocById(state, pp.partId))
+      out.push_back({pp.partId, d->GetParameters()});
+  return out;
+}
+
+// Applies a project-var undo/redo snapshot: put back the features and any
+// cross-tab part-local parameter tables it names, replay the cross-part
+// reference rewrite (rename only), restore the project table, regenerate all.
 void ApplyProjectVarSnapshot(AppState& state, const ProjectVarSnapshot& s) {
   // A part whose features come back regenerates ONCE, after the project
   // table is evaluated: the guards defer it past SyncProjectScope, so a
@@ -661,6 +672,13 @@ void ApplyProjectVarSnapshot(AppState& state, const ProjectVarSnapshot& s) {
     if (guarded.insert(d).second)
       guards.push_back(std::make_unique<Document::BulkEdit>(*d));
     d->ReplaceFeature(index, DocumentIO::FeatureFromJson(f.json));
+  }
+  for (const ProjectVarSnapshot::PartParamState& pp : s.partParams) {
+    // the live part: restore its local parameters before SyncProjectScope
+    if (Document* d = PartDocById(state, pp.partId)) {
+      d->SetParametersRaw(pp.params);
+      d->RefreshSymbols();
+    }
   }
   if (!s.docRefFrom.empty()) {
     for (size_t i = 0; i < state.parts.size(); i++)
@@ -691,6 +709,31 @@ void PushProjectVarUndo(AppState& state, std::vector<Parameter> preEdit,
   state.projectVarHistory.undo.push_back(std::move(s));
   state.projectVarHistory.redo.clear();
 }
+
+bool ApplyProjectVarUpdates(AppState& state,
+                            const std::vector<ProjectVarUpdate>& updates) {
+  if (updates.empty())
+    return false;
+  for (const ProjectVarUpdate& u : updates)
+    if (!ExpressionEngine::Default().IsValidParameterName(u.name))
+      return false;
+  PushProjectVarUndo(state, state.projectParameters, {}, {});
+  for (const ProjectVarUpdate& u : updates) {
+    const auto it = std::find_if(
+        state.projectParameters.begin(), state.projectParameters.end(),
+        [&](const Parameter& p) { return p.name == u.name; });
+    if (it != state.projectParameters.end()) {
+      it->expression = u.expression;
+      if (u.comment.has_value())
+        it->comment = *u.comment;
+    } else {
+      state.projectParameters.push_back(
+          {u.name, u.expression, u.comment.value_or(""), 0.0, {}});
+    }
+  }
+  SyncProjectScopeFor(state, ProjectScopeParts::Readers);
+  return true;
+}
 } // namespace
 
 void PushProjectVarUndoWithFeatures(
@@ -702,20 +745,12 @@ void PushProjectVarUndoWithFeatures(
 bool SetProjectVariable(AppState& state, const std::string& name,
                         const std::string& expression,
                         const std::string& comment) {
-  if (!ExpressionEngine::Default().IsValidParameterName(name))
-    return false;
-  PushProjectVarUndo(state, state.projectParameters, {}, {});
-  const auto it = std::find_if(
-      state.projectParameters.begin(), state.projectParameters.end(),
-      [&](const Parameter& p) { return p.name == name; });
-  if (it != state.projectParameters.end()) {
-    it->expression = expression;
-    it->comment = comment;
-  } else {
-    state.projectParameters.push_back({name, expression, comment, 0.0, {}});
-  }
-  SyncProjectScopeFor(state, ProjectScopeParts::Readers);
-  return true;
+  return ApplyProjectVarUpdates(state, {{name, expression, comment}});
+}
+
+bool SetProjectVariables(AppState& state,
+                         const std::vector<ProjectVarUpdate>& updates) {
+  return ApplyProjectVarUpdates(state, updates);
 }
 
 bool RemoveProjectVariable(AppState& state, const std::string& name,
@@ -880,23 +915,29 @@ std::string RemoveProjectTable(AppState& state, const std::string& name) {
   return {};
 }
 
+namespace {
+ProjectVarSnapshot InvertProjectSnapshot(AppState& state,
+                                         const ProjectVarSnapshot& entry) {
+  ProjectVarSnapshot inv;
+  inv.params = state.projectParameters;
+  inv.tables = state.projectTables;
+  inv.templates = state.projectTemplates;
+  inv.routeTypes = state.projectRouteTypes;
+  inv.stamp = entry.stamp;
+  inv.docRefFrom = entry.docRefTo;
+  inv.docRefTo = entry.docRefFrom;
+  inv.features = CurrentFeatureStates(state, entry.features);
+  inv.partParams = CurrentPartParamStates(state, entry.partParams);
+  return inv;
+}
+} // namespace
+
 bool UndoProjectVars(AppState& state) {
   if (state.projectVarHistory.undo.empty())
     return false;
   ProjectVarSnapshot entry = std::move(state.projectVarHistory.undo.back());
   state.projectVarHistory.undo.pop_back();
-  // Build the redo entry from the CURRENT (post-edit) state before restoring;
-  // its ref rewrite is the inverse of the undo entry's.
-  ProjectVarSnapshot redoEntry;
-  redoEntry.params = state.projectParameters;
-  redoEntry.tables = state.projectTables;
-  redoEntry.templates = state.projectTemplates;
-  redoEntry.routeTypes = state.projectRouteTypes;
-  redoEntry.stamp = entry.stamp;
-  redoEntry.docRefFrom = entry.docRefTo;
-  redoEntry.docRefTo = entry.docRefFrom;
-  redoEntry.features = CurrentFeatureStates(state, entry.features);
-  state.projectVarHistory.redo.push_back(std::move(redoEntry));
+  state.projectVarHistory.redo.push_back(InvertProjectSnapshot(state, entry));
   ApplyProjectVarSnapshot(state, entry);
   return true;
 }
@@ -906,16 +947,7 @@ bool RedoProjectVars(AppState& state) {
     return false;
   ProjectVarSnapshot entry = std::move(state.projectVarHistory.redo.back());
   state.projectVarHistory.redo.pop_back();
-  ProjectVarSnapshot undoEntry;
-  undoEntry.params = state.projectParameters;
-  undoEntry.tables = state.projectTables;
-  undoEntry.templates = state.projectTemplates;
-  undoEntry.routeTypes = state.projectRouteTypes;
-  undoEntry.stamp = entry.stamp;
-  undoEntry.docRefFrom = entry.docRefTo;
-  undoEntry.docRefTo = entry.docRefFrom;
-  undoEntry.features = CurrentFeatureStates(state, entry.features);
-  state.projectVarHistory.undo.push_back(std::move(undoEntry));
+  state.projectVarHistory.undo.push_back(InvertProjectSnapshot(state, entry));
   ApplyProjectVarSnapshot(state, entry);
   return true;
 }
@@ -1041,6 +1073,199 @@ void GlobalRedo(AppState& state) {
     RedoProjectVars(state);
   else
     ActiveTabRedo(state);
+}
+
+namespace {
+std::string TrimAscii(std::string_view sv) {
+  size_t a = 0;
+  size_t b = sv.size();
+  auto ws = [](unsigned char c) {
+    return c == ' ' || c == '\t' || c == '\r' || c == '\n';
+  };
+  while (a < b && ws(static_cast<unsigned char>(sv[a])))
+    a++;
+  while (b > a && ws(static_cast<unsigned char>(sv[b - 1])))
+    b--;
+  return std::string(sv.substr(a, b - a));
+}
+
+bool IsConstantExpression(const std::string& expr) {
+  if (expr.empty())
+    return true;
+  const auto parsed = ExpressionEngine::Default().Compile(expr);
+  return parsed.has_value() && (*parsed)->Dependencies().empty();
+}
+} // namespace
+
+FrameGizmoBinding InspectFrameOriginBinding(const AppState& state,
+                                            const Document& doc,
+                                            const FrameFeature& fr) {
+  FrameGizmoBinding out;
+  if (!fr.GetError().empty())
+    return out;
+  std::array<std::string, 3> exprs;
+  if (fr.kind == FrameKind::Explicit) {
+    exprs = {fr.originExpr[0], fr.originExpr[1], fr.originExpr[2]};
+    out.origin = fr.Origin();
+  } else if (fr.kind == FrameKind::Through && fr.throughOrigin.frameId == 0) {
+    exprs = fr.throughOrigin.expr;
+    out.origin = fr.throughOrigin.at;
+  } else {
+    return out;
+  }
+
+  static constexpr const char* kAxisLabel[3] = {"X", "Y", "Z"};
+  bool anyUnlocked = false;
+  bool anyExpr = false;
+  for (int i = 0; i < 3; i++) {
+    FrameAxisBinding& ax = out.axes[static_cast<size_t>(i)];
+    const std::string trimmed = TrimAscii(exprs[static_cast<size_t>(i)]);
+    if (!trimmed.empty())
+      anyExpr = true;
+    ax.value = out.origin[i];
+    if (trimmed.empty()) {
+      ax.lockReason = std::string(kAxisLabel[i]) +
+                      " locked: constant literal (not bound to a variable)";
+      continue;
+    }
+    if (ExpressionEngine::Default().IsValidParameterName(trimmed)) {
+      if (doc.FindParameter(trimmed) != nullptr) {
+        ax.unlocked = true;
+        ax.varName = trimmed;
+        ax.isProject = false;
+        anyUnlocked = true;
+      } else if (FindProjectParameter(state, trimmed) != nullptr) {
+        ax.unlocked = true;
+        ax.varName = trimmed;
+        ax.isProject = true;
+        anyUnlocked = true;
+      } else {
+        ax.lockReason = std::string(kAxisLabel[i]) + " locked: variable '" +
+                        trimmed + "' is undefined";
+      }
+      continue;
+    }
+    if (IsConstantExpression(trimmed)) {
+      ax.lockReason = std::string(kAxisLabel[i]) +
+                      " locked: constant literal '" + trimmed +
+                      "' (not a variable)";
+    } else {
+      ax.lockReason = std::string(kAxisLabel[i]) + " locked: expression '" +
+                      trimmed + "' is not a bare variable name";
+    }
+  }
+  out.eligible = doc.IsReference() || anyUnlocked || anyExpr;
+  return out;
+}
+
+bool CommitFrameVarUpdates(
+    AppState& state, uint64_t partId,
+    const std::vector<std::pair<std::string, std::string>>& edits) {
+  if (edits.empty())
+    return false;
+  // the live part: edits write the authored document, not a configured copy
+  Document* partDoc =
+      partId == 0 ? state.document.get() : PartDocById(state, partId);
+  if (partDoc == nullptr)
+    return false;
+  uint64_t slotId = partId;
+  if (slotId == 0 && state.activePart >= 0 &&
+      static_cast<size_t>(state.activePart) < state.parts.size())
+    slotId = state.parts[static_cast<size_t>(state.activePart)].id;
+
+  std::vector<ProjectVarUpdate> projectEdits;
+  std::vector<std::pair<std::string, std::string>> localEdits;
+  for (const auto& [name, expr] : edits) {
+    if (!ExpressionEngine::Default().IsValidParameterName(name))
+      return false;
+    if (partDoc->FindParameter(name) != nullptr)
+      localEdits.push_back({name, expr});
+    else
+      projectEdits.push_back({name, expr, std::nullopt});
+  }
+
+  if (!projectEdits.empty() && localEdits.empty())
+    return SetProjectVariables(state, projectEdits);
+
+  const auto solveFollowers = [&]() {
+    if (slotId == 0)
+      return;
+    std::set<uint64_t> changed{slotId};
+    for (const LinkUpdate& u :
+         RefreshLinks(state, /*notice=*/true, /*follow=*/false))
+      changed.insert(u.partId);
+    SolveAssembliesPlacing(state, std::move(changed), false);
+  };
+
+  if (!projectEdits.empty()) {
+    PushProjectVarUndo(state, state.projectParameters, {}, {});
+    if (slotId != 0)
+      state.projectVarHistory.undo.back().partParams.push_back(
+          {slotId, partDoc->GetParameters()});
+    for (const ProjectVarUpdate& u : projectEdits) {
+      const auto it = std::find_if(
+          state.projectParameters.begin(), state.projectParameters.end(),
+          [&](const Parameter& p) { return p.name == u.name; });
+      if (it != state.projectParameters.end())
+        it->expression = u.expression;
+      else
+        state.projectParameters.push_back({u.name, u.expression, "", 0.0, {}});
+    }
+    {
+      Document::BulkEdit bulk(*partDoc);
+      for (const auto& [name, expr] : localEdits) {
+        const Parameter* cur = partDoc->FindParameter(name);
+        partDoc->SetParameter(name, expr, cur ? cur->comment : std::string{});
+      }
+    }
+    SyncProjectScope(state);
+    return true;
+  }
+
+  if (state.document.get() == partDoc && state.commands) {
+    const size_t depth = state.commands->UndoDepth();
+    for (const auto& [name, expr] : localEdits) {
+      const Parameter* cur = partDoc->FindParameter(name);
+      state.commands->Execute(
+          std::make_unique<SetVariableCommand>(
+              name, expr, cur ? cur->comment : std::string{}),
+          *partDoc);
+    }
+    state.commands->CoalesceSince(depth, "Move frame");
+    solveFollowers();
+    return true;
+  }
+
+  PushProjectVarUndo(state, state.projectParameters, {}, {});
+  if (slotId != 0)
+    state.projectVarHistory.undo.back().partParams.push_back(
+        {slotId, partDoc->GetParameters()});
+  {
+    Document::BulkEdit bulk(*partDoc);
+    for (const auto& [name, expr] : localEdits) {
+      const Parameter* cur = partDoc->FindParameter(name);
+      partDoc->SetParameter(name, expr, cur ? cur->comment : std::string{});
+    }
+  }
+  solveFollowers();
+  return true;
+}
+
+bool ParseCoordVarName(std::string_view name, std::string_view& prefixOut,
+                       int& axisOut) {
+  if (name.size() <= 2)
+    return false;
+  const std::string_view tail = name.substr(name.size() - 2);
+  if (tail == "_x")
+    axisOut = 0;
+  else if (tail == "_y")
+    axisOut = 1;
+  else if (tail == "_z")
+    axisOut = 2;
+  else
+    return false;
+  prefixOut = name.substr(0, name.size() - 2);
+  return true;
 }
 
 } // namespace ui

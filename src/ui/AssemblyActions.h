@@ -314,6 +314,16 @@ void PushOccurrenceLive(AppState& state, uint64_t occId);
 bool HandleGizmoInput(AppState& state, const Ray& ray, bool clicked, bool down,
                       bool released);
 
+struct FrameGizmoBinding;
+// Aborts an active skeleton Frame gizmo drag without committing variables.
+void CancelFrameGizmoDrag(AppState& state);
+// Inspects the currently selected Frame gizmo (part or assembly reference).
+bool ActiveFrameGizmoBinding(AppState& state, FrameGizmoBinding& out,
+                             uint64_t* outFrameId = nullptr,
+                             uint64_t* outOccId = nullptr);
+// Summary of locked origin axes for the active Frame gizmo, if any.
+std::string FrameGizmoLockSummary(AppState& state);
+
 BomTable ComputeBom(AppState& state); // empty without an active assembly
 // The same table over any assembly's flattened leaves -- a drawing's parts
 // list draws an assembly that is not the active one, and leaves out what

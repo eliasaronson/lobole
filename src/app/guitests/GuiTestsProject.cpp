@@ -13,6 +13,7 @@
 #include "core/io/ProjectMerge.h"
 #include "core/io/ProjectStamp.h"
 #include "remote/RemoteRequirements.h"
+#include "ui/AppActionsInternal.h"
 #include "ui/AssemblyActions.h"
 #include "ui/BackgroundJobs.h"
 #include "ui/DerivedActions.h"
@@ -27,6 +28,7 @@
 #include "ui/SceneOverlays.h"
 #include "ui/SelectionPipeline.h"
 #include "ui/VariableActions.h"
+#include "ui/ViewportHandle.h"
 
 #include <nlohmann/json.hpp>
 
@@ -3014,5 +3016,389 @@ void RegisterProjectGuiTests(ImGuiTestEngine* engine) {
     frameLines.clear();
     ui::AppendFrameLines(*s_App, frameLines);
     IM_CHECK_EQ(frameLines.size(), (size_t)6);
+  };
+
+  // Stage 5: dragging a bare-variable Frame gizmo in a part tab previews
+  // without syncing mid-drag, commits once in one undo step on release, and
+  // skips parts that do not read the moved variable.
+  t = IM_REGISTER_TEST(engine, "properties",
+                       "part_frame_gizmo_previews_and_commits_in_one_undo");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    ctx->SetRef("//##MainMenuBar");
+    ctx->MenuClick("File/New");
+    ctx->Yield();
+
+    ui::SetProjectVariables(*s_App, {{"pt_x", "0", ""},
+                                     {"pt_y", "0", ""},
+                                     {"pt_z", "0", ""},
+                                     {"other_w", "50", ""}});
+    auto fr = std::make_unique<FrameFeature>("Mount", FrameKind::Explicit);
+    FrameFeature* frRaw = fr.get();
+    fr->originExpr[0] = "pt_x";
+    fr->originExpr[1] = "pt_y";
+    fr->originExpr[2] = "pt_z";
+    s_App->commands->Execute(std::make_unique<AddFeatureCommand>(std::move(fr)),
+                             *Doc());
+    const uint64_t fid = frRaw->GetId();
+    const size_t idxOther = ui::AddPart(*s_App, "Other");
+    Document* other = ui::SlotDoc(*s_App, idxOther);
+    IM_CHECK(other != nullptr);
+    AddFixtureBox(ctx); // Part 0 has a box so viewport bounds are non-zero
+    ui::SetActivePart(*s_App, idxOther);
+    ctx->Yield(2);
+    AddFixtureBox(ctx);
+    const uint64_t otherVer0 = other->Version();
+    ui::SetActivePart(*s_App, 0);
+    ctx->Yield(2);
+
+    ui::SelectFeature(*s_App, fid);
+    s_App->camera->StopAnimation();
+    s_App->camera->SetTarget(glm::vec3(15.0f, 0.0f, 0.0f));
+    s_App->camera->SetUp(glm::vec3(0.0f, 0.0f, 1.0f));
+    s_App->camera->SetPosition(glm::vec3(15.0f, -80.0f, 55.0f) * LensScale());
+    ctx->Yield(4);
+
+    const uint64_t xHandleId =
+        ui::HandleId(ui::HandleOwner::Gizmo, ui::GizmoSub(0, false));
+    const ui::ViewportHandle* xHandle = nullptr;
+    for (const ui::ViewportHandle& vh : s_App->viewportHandles)
+      if (vh.id == xHandleId)
+        xHandle = &vh;
+    IM_CHECK(xHandle != nullptr);
+    const glm::vec3 grab =
+        xHandle->origin + xHandle->dir * (0.6f * xHandle->length);
+    const uint64_t docVer0 = Doc()->Version();
+    const size_t undo0 = s_App->projectVarHistory.undo.size();
+
+    ctx->MouseMoveToPos(WorldToWindow(grab));
+    ctx->Yield(2);
+    IM_CHECK_EQ(s_App->hoveredHandle, xHandleId);
+
+    // Dragging and pressing Escape aborts without committing or leaving drag
+    // active.
+    ctx->MouseDown(ImGuiMouseButton_Left);
+    ctx->Yield();
+    ctx->MouseMoveToPos(WorldToWindow(grab + glm::vec3(15.0f, 0.0f, 0.0f)));
+    ctx->Yield();
+    IM_CHECK(s_App->gizmoDrag.active);
+    ctx->KeyPress(ImGuiKey_Escape);
+    ctx->Yield();
+    IM_CHECK(!s_App->gizmoDrag.active);
+    IM_CHECK_EQ(ui::FindProjectParameter(*s_App, "pt_x")->value, 0.0);
+    ctx->MouseUp(ImGuiMouseButton_Left);
+    ctx->Yield(2);
+
+    ctx->MouseMoveToPos(WorldToWindow(grab));
+    ctx->Yield(2);
+    ctx->MouseDown(ImGuiMouseButton_Left);
+    ctx->Yield();
+    for (int step = 1; step <= 4; step++) {
+      ctx->MouseMoveToPos(
+          WorldToWindow(grab + glm::vec3(28.0f * step / 4.0f, 0.0f, 0.0f)));
+      ctx->Yield();
+    }
+    IM_CHECK(s_App->gizmoDrag.active);
+    IM_CHECK_EQ(s_App->gizmoDrag.frameId, fid);
+    // Preview moves only the triad without mutating variables or syncing.
+    IM_CHECK_EQ(ui::FindProjectParameter(*s_App, "pt_x")->value, 0.0);
+    IM_CHECK_EQ(Doc()->Version(), docVer0);
+    IM_CHECK_EQ(other->Version(), otherVer0);
+    std::vector<LineVertex3D> previewLines;
+    ui::AppendFrameLines(*s_App, previewLines);
+    IM_CHECK(!previewLines.empty());
+    IM_CHECK(previewLines[0].position.x > 15.0f);
+
+    ctx->MouseUp(ImGuiMouseButton_Left);
+    ctx->Yield(3);
+    IM_CHECK(!s_App->gizmoDrag.active);
+    const double movedX = ui::FindProjectParameter(*s_App, "pt_x")->value;
+    IM_CHECK(movedX > 15.0);
+    const auto* mount =
+        dynamic_cast<const FrameFeature*>(Doc()->FindFeatureById(fid));
+    IM_CHECK(mount != nullptr);
+    IM_CHECK(std::abs(mount->Origin().x - movedX) < 1e-5);
+    IM_CHECK_EQ(s_App->projectVarHistory.undo.size(), undo0 + 1);
+    IM_CHECK_EQ(other->Version(), otherVer0);
+
+    ui::GlobalUndo(*s_App);
+    ctx->Yield(2);
+    IM_CHECK(std::abs(ui::FindProjectParameter(*s_App, "pt_x")->value) < 1e-6);
+    mount = dynamic_cast<const FrameFeature*>(Doc()->FindFeatureById(fid));
+    IM_CHECK(std::abs(mount->Origin().x) < 1e-5);
+    ui::GlobalRedo(*s_App);
+    ctx->Yield(2);
+    IM_CHECK(std::abs(ui::FindProjectParameter(*s_App, "pt_x")->value -
+                      movedX) < 1e-5);
+  };
+
+  // Stage 5: clicking a reference-part Frame triad in an assembly viewport
+  // selects RefFrame and opens its translate gizmo; dragging moves the
+  // reference part's variable and updates mated geometry in one undo step.
+  t = IM_REGISTER_TEST(engine, "properties",
+                       "assembly_ref_frame_triad_pick_and_drag_moves_mate");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    ctx->SetRef("//##MainMenuBar");
+    ctx->MenuClick("File/New");
+    ctx->Yield();
+
+    ui::SetProjectVariables(
+        *s_App, {{"piv_x", "0", ""}, {"piv_y", "0", ""}, {"piv_z", "0", ""}});
+    Document* skel = Doc();
+    skel->SetReference(true);
+    auto piv = std::make_unique<FrameFeature>("Pivot", FrameKind::Explicit);
+    FrameFeature* pivRaw = piv.get();
+    piv->originExpr[0] = "piv_x";
+    piv->originExpr[1] = "piv_y";
+    piv->originExpr[2] = "piv_z";
+    s_App->commands->Execute(
+        std::make_unique<AddFeatureCommand>(std::move(piv)), *skel);
+    const uint64_t pivId = pivRaw->GetId();
+    const uint64_t skelId = s_App->parts[0].id;
+
+    const size_t blkIdx = ui::AddPart(*s_App, "Block");
+    ui::SetActivePart(*s_App, blkIdx);
+    ctx->Yield(2);
+    AddFixtureBox(ctx);
+    const uint64_t blkId = s_App->parts[blkIdx].id;
+
+    const size_t asmIdx = ui::AddAssembly(*s_App, "Car");
+    ui::SetActivePart(*s_App, asmIdx);
+    ctx->Yield(2);
+    Occurrence so;
+    so.name = "Skeleton";
+    so.partId = skelId;
+    so.fixed = true;
+    const uint64_t skelOcc = s_App->assembly->AddOccurrence(so);
+    Occurrence bo;
+    bo.name = "Block";
+    bo.partId = blkId;
+    const uint64_t blkOcc = s_App->assembly->AddOccurrence(bo);
+    Mate m;
+    m.type = MateType::Fastened;
+    m.a.occurrenceId = skelOcc;
+    m.a.anchor.frameId = pivId;
+    m.b.occurrenceId = blkOcc;
+    m.b.anchor.origin = true;
+    s_App->assembly->AddMate(m);
+    ui::SolveActiveAssembly(*s_App);
+    ctx->Yield(3);
+
+    s_App->camera->StopAnimation();
+    s_App->camera->SetTarget(glm::vec3(15.0f, 0.0f, 0.0f));
+    s_App->camera->SetUp(glm::vec3(0.0f, 0.0f, 1.0f));
+    s_App->camera->SetPosition(glm::vec3(15.0f, -80.0f, 55.0f) * LensScale());
+    ctx->Yield(4);
+
+    // Click the reference Frame's Z triad arm cleanly above the box center.
+    const float triadLen = ui::FrameTriadLength(*s_App);
+    ctx->MouseMoveToPos(WorldToWindow(glm::vec3(0.0f, 0.0f, triadLen * 0.7f)));
+    ctx->MouseClick(ImGuiMouseButton_Left);
+    ctx->Yield(3);
+
+    const ui::SelectionItem* sel =
+        s_App->selection.First(ui::SelectionItem::Kind::RefFrame);
+    IM_CHECK(sel != nullptr);
+    IM_CHECK_EQ(sel->id, skelOcc);
+    IM_CHECK_EQ(sel->element.featureId, pivId);
+
+    const uint64_t xHandleId =
+        ui::HandleId(ui::HandleOwner::Gizmo, ui::GizmoSub(0, false));
+    const ui::ViewportHandle* xHandle = nullptr;
+    for (const ui::ViewportHandle& vh : s_App->viewportHandles)
+      if (vh.id == xHandleId)
+        xHandle = &vh;
+    IM_CHECK(xHandle != nullptr);
+    const glm::vec3 grab =
+        xHandle->origin + xHandle->dir * (0.6f * xHandle->length);
+    const size_t undo0 = s_App->projectVarHistory.undo.size();
+
+    ctx->MouseMoveToPos(WorldToWindow(grab));
+    ctx->Yield(2);
+    IM_CHECK_EQ(s_App->hoveredHandle, xHandleId);
+
+    // Dragging and pressing Escape aborts without committing or leaving drag
+    // active.
+    ctx->MouseDown(ImGuiMouseButton_Left);
+    ctx->Yield();
+    ctx->MouseMoveToPos(WorldToWindow(grab + glm::vec3(15.0f, 0.0f, 0.0f)));
+    ctx->Yield();
+    IM_CHECK(s_App->gizmoDrag.active);
+    ctx->KeyPress(ImGuiKey_Escape);
+    ctx->Yield();
+    IM_CHECK(!s_App->gizmoDrag.active);
+    IM_CHECK_EQ(ui::FindProjectParameter(*s_App, "piv_x")->value, 0.0);
+    ctx->MouseUp(ImGuiMouseButton_Left);
+    ctx->Yield(2);
+
+    ctx->MouseMoveToPos(WorldToWindow(grab));
+    ctx->Yield(2);
+    ctx->MouseDown(ImGuiMouseButton_Left);
+    ctx->Yield();
+    for (int step = 1; step <= 4; step++) {
+      ctx->MouseMoveToPos(
+          WorldToWindow(grab + glm::vec3(24.0f * step / 4.0f, 0.0f, 0.0f)));
+      ctx->Yield();
+    }
+    IM_CHECK(s_App->gizmoDrag.active);
+    // Mated geometry does not move mid-drag (triad-only preview).
+    IM_CHECK(std::abs(s_App->assembly->FindById(blkOcc)->position.x) < 1e-6);
+    IM_CHECK_EQ(ui::FindProjectParameter(*s_App, "piv_x")->value, 0.0);
+
+    ctx->MouseUp(ImGuiMouseButton_Left);
+    ctx->Yield(3);
+    IM_CHECK(!s_App->gizmoDrag.active);
+    const double px = ui::FindProjectParameter(*s_App, "piv_x")->value;
+    IM_CHECK(px > 12.0);
+    IM_CHECK(std::abs(s_App->assembly->FindById(blkOcc)->position.x - px) <
+             1e-4);
+    IM_CHECK_EQ(s_App->projectVarHistory.undo.size(), undo0 + 1);
+
+    ctx->KeyPress(ImGuiMod_Ctrl | ImGuiKey_Z);
+    ctx->Yield(3);
+    IM_CHECK(std::abs(ui::FindProjectParameter(*s_App, "piv_x")->value) < 1e-6);
+    IM_CHECK(std::abs(s_App->assembly->FindById(blkOcc)->position.x) < 1e-4);
+  };
+
+  // Stage 5: a non-bare expression or literal coordinate locks only that axis,
+  // displays why, refuses drags on the locked axis, and keeps bare axes free.
+  t = IM_REGISTER_TEST(engine, "properties",
+                       "frame_gizmo_locks_non_bare_expression_with_reason");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    ctx->SetRef("//##MainMenuBar");
+    ctx->MenuClick("File/New");
+    ctx->Yield();
+
+    ui::SetProjectVariables(*s_App, {{"fx", "0", ""}, {"fy", "0", ""}});
+    AddFixtureBox(ctx);
+    auto fr = std::make_unique<FrameFeature>("LockedY", FrameKind::Explicit);
+    FrameFeature* frRaw = fr.get();
+    fr->originExpr[0] = "fx";
+    fr->originExpr[1] = "fy + 10";
+    fr->originExpr[2] = "25";
+    s_App->commands->Execute(std::make_unique<AddFeatureCommand>(std::move(fr)),
+                             *Doc());
+    const uint64_t fid = frRaw->GetId();
+    ctx->Yield(2);
+
+    ui::SelectFeature(*s_App, fid);
+    s_App->camera->StopAnimation();
+    s_App->camera->SetTarget(glm::vec3(10.0f, 10.0f, 25.0f));
+    s_App->camera->SetUp(glm::vec3(0.0f, 0.0f, 1.0f));
+    s_App->camera->SetPosition(glm::vec3(10.0f, -70.0f, 80.0f) * LensScale());
+    ctx->Yield(4);
+
+    ui::FrameGizmoBinding binding;
+    IM_CHECK(ui::ActiveFrameGizmoBinding(*s_App, binding));
+    IM_CHECK(binding.axes[0].unlocked);
+    IM_CHECK(!binding.axes[1].unlocked);
+    IM_CHECK(!binding.axes[2].unlocked);
+    const std::string lockSummary = ui::FrameGizmoLockSummary(*s_App);
+    IM_CHECK(lockSummary.find("not a bare variable name") != std::string::npos);
+    IM_CHECK(lockSummary.find("constant literal") != std::string::npos);
+
+    const uint64_t yHandleId =
+        ui::HandleId(ui::HandleOwner::Gizmo, ui::GizmoSub(1, false));
+    const ui::ViewportHandle* yHandle = nullptr;
+    for (const ui::ViewportHandle& vh : s_App->viewportHandles)
+      if (vh.id == yHandleId)
+        yHandle = &vh;
+    IM_CHECK(yHandle != nullptr);
+
+    const glm::vec3 yGrab =
+        yHandle->origin + yHandle->dir * (0.6f * yHandle->length);
+    ctx->MouseMoveToPos(WorldToWindow(yGrab));
+    ctx->Yield(2);
+    IM_CHECK_EQ(s_App->hoveredHandle, yHandleId);
+    ctx->MouseDown(ImGuiMouseButton_Left);
+    ctx->MouseMoveToPos(WorldToWindow(yGrab + glm::vec3(0.0f, 20.0f, 0.0f)));
+    ctx->Yield(2);
+    IM_CHECK(!s_App->gizmoDrag.active);
+    IM_CHECK(s_App->gizmoDrag.frameLockNotice.find(
+                 "not a bare variable name") != std::string::npos);
+    ctx->MouseUp(ImGuiMouseButton_Left);
+    ctx->Yield(2);
+    IM_CHECK_EQ(ui::FindProjectParameter(*s_App, "fy")->value, 0.0);
+
+    // X remains draggable.
+    const uint64_t xHandleId =
+        ui::HandleId(ui::HandleOwner::Gizmo, ui::GizmoSub(0, false));
+    const ui::ViewportHandle* xHandle = nullptr;
+    for (const ui::ViewportHandle& vh : s_App->viewportHandles)
+      if (vh.id == xHandleId)
+        xHandle = &vh;
+    IM_CHECK(xHandle != nullptr);
+    const glm::vec3 xGrab =
+        xHandle->origin + xHandle->dir * (0.6f * xHandle->length);
+    ctx->MouseMoveToPos(WorldToWindow(xGrab));
+    ctx->Yield(2);
+    ctx->MouseDown(ImGuiMouseButton_Left);
+    ctx->MouseMoveToPos(WorldToWindow(xGrab + glm::vec3(20.0f, 0.0f, 0.0f)));
+    ctx->Yield(2);
+    IM_CHECK(s_App->gizmoDrag.active);
+    ctx->MouseUp(ImGuiMouseButton_Left);
+    ctx->Yield(3);
+    IM_CHECK(ui::FindProjectParameter(*s_App, "fx")->value > 10.0);
+  };
+
+  // Stage 5: Variables panel folds `_x`/`_y`/`_z` coordinates by prefix and
+  // allows editing inline or expanding to full per-variable controls.
+  t = IM_REGISTER_TEST(engine, "variables",
+                       "coordinates_fold_by_xyz_prefix_and_edit_inline");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    ctx->SetRef("//##MainMenuBar");
+    ctx->MenuClick("File/New");
+    ctx->Yield();
+
+    std::vector<ui::ProjectVarUpdate> vars = {
+        {"hp_f_lca_f_x", "10", std::nullopt},
+        {"hp_f_lca_f_y", "20", std::nullopt},
+        {"hp_f_lca_f_z", "30", std::nullopt},
+        {"a_x_b_x", "1", std::nullopt},
+        {"a_x_b_y", "2", std::nullopt},
+        {"a_x_b_z", "3", std::nullopt},
+        {"span", "120", std::nullopt},
+    };
+    for (int i = 0; i < 128; i++) {
+      const std::string p = "pt_" + std::to_string(i);
+      vars.push_back({p + "_x", "0", std::nullopt});
+      vars.push_back({p + "_y", "0", std::nullopt});
+      vars.push_back({p + "_z", "0", std::nullopt});
+    }
+    IM_CHECK(ui::SetProjectVariables(*s_App, vars));
+
+    ImGuiWindow* panel = ImGui::FindWindowByName(ui::kPanelVariables);
+    IM_CHECK(panel != nullptr && panel->DockNode != nullptr);
+    ctx->ItemClick(panel->TabId);
+    ctx->Yield(3);
+
+    IM_CHECK(ctx->ItemExists(
+        "//###Variables/###vars_table/###var_group_project_hp_f_lca_f"));
+    IM_CHECK(ctx->ItemExists(
+        "//###Variables/###vars_table/###var_group_project_a_x_b"));
+    // Scalar row stays normal.
+    IM_CHECK(ctx->ItemExists(
+        "//###Variables/###vars_table/###var_expr_project_span"));
+    // Individual name cell hidden until the group expands.
+    IM_CHECK(!ctx->ItemExists(
+        "//###Variables/###vars_table/###var_name_project_hp_f_lca_f_x"));
+
+    // Edit folded X inline while collapsed.
+    ctx->ItemInputValue(
+        "//###Variables/###vars_table/###var_expr_project_hp_f_lca_f_x", "55");
+    ctx->Yield(2);
+    IM_CHECK_EQ(ui::FindProjectParameter(*s_App, "hp_f_lca_f_x")->value, 55.0);
+
+    // Expand group and confirm individual name + expression + sweep/del rows.
+    ctx->ItemClick(
+        "//###Variables/###vars_table/###var_group_project_hp_f_lca_f");
+    ctx->Yield(2);
+    IM_CHECK(ctx->ItemExists(
+        "//###Variables/###vars_table/###var_name_project_hp_f_lca_f_x"));
+    IM_CHECK(ctx->ItemExists(
+        "//###Variables/###vars_table/###var_expr_project_hp_f_lca_f_y"));
+    ctx->ItemInputValue(
+        "//###Variables/###vars_table/###var_expr_project_hp_f_lca_f_y", "88");
+    ctx->Yield(2);
+    IM_CHECK_EQ(ui::FindProjectParameter(*s_App, "hp_f_lca_f_y")->value, 88.0);
   };
 }

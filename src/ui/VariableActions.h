@@ -13,10 +13,12 @@
 #include "render/SketchRenderer.h" // Vertex3D, PrimVertex
 #include "ui/AppState.h"
 
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -24,6 +26,7 @@ class SketchPlane;
 class SketchFeature;
 class SplitFeature;
 class FilletFeature; // defined in core/features/FilletFeature.h
+class FrameFeature;  // defined in core/features/FrameFeature.h
 struct RTStillDesc;  // defined in RayTracingRenderer.h
 struct Ray;          // defined in FaceSelector.h
 
@@ -137,5 +140,47 @@ bool CanGlobalRedo(const AppState& state);
 void GlobalUndo(AppState& state);
 
 void GlobalRedo(AppState& state);
+
+struct ProjectVarUpdate {
+  std::string name;
+  std::string expression;
+  std::optional<std::string> comment; // nullopt preserves existing comment
+};
+
+// Updates or adds multiple project variables in ONE undo snapshot and runs
+// SyncProjectScope once (narrow readers pass).
+bool SetProjectVariables(AppState& state,
+                         const std::vector<ProjectVarUpdate>& updates);
+
+// Per-axis inspect result for a skeleton Frame's origin coordinates (Stage 5).
+struct FrameAxisBinding {
+  bool unlocked = false;
+  std::string varName;    // bare variable name when unlocked
+  bool isProject = false; // true = projectParameters, false = part-local
+  double value = 0.0;     // evaluated origin coordinate (mm)
+  std::string lockReason; // non-empty when !unlocked
+};
+
+struct FrameGizmoBinding {
+  bool eligible = false; // Frame gets a translate gizmo (all/partial/locked)
+  std::array<FrameAxisBinding, 3> axes;
+  glm::dvec3 origin{0.0}; // part-space origin coordinates
+};
+
+FrameGizmoBinding InspectFrameOriginBinding(const AppState& state,
+                                            const Document& doc,
+                                            const FrameFeature& fr);
+
+// Commits Frame coordinate edits in one undo step (project variables via
+// SetProjectVariables, or part-local variables on `partId` — 0 = active doc).
+bool CommitFrameVarUpdates(
+    AppState& state, uint64_t partId,
+    const std::vector<std::pair<std::string, std::string>>& edits);
+
+// Extracts the coordinate prefix and axis (0=X, 1=Y, 2=Z) before a trailing
+// `_x`/`_y`/`_z` suffix for Variables panel folding; false if not a triple
+// name.
+bool ParseCoordVarName(std::string_view name, std::string_view& prefixOut,
+                       int& axisOut);
 
 } // namespace ui

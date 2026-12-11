@@ -554,6 +554,31 @@ spellings stay accepted as aliases: a string where a study's number goes
 
   "+ Add variable" creates a **project** variable. The panel has no way to
   create a part-local variable; `set_variable {scope:"part"}` does that.
+- **Coordinate folding (`_x` / `_y` / `_z`)** (`src/ui/VariablesPanel.cpp`,
+  `ui::FoldCoordinateVariables`, `ui::ParseCoordVarName`): variables in the
+  same scope that share a prefix before a trailing `_x`, `_y`, or `_z` (with at
+  least two axes present) fold into one point row showing the combined value
+  summary and inline `X` / `Y` / `Z` expression editors (`###var_expr_<scope>_<name>`),
+  with a disclosure toggle (`###var_group_<scope>_<prefix>`) to expand into the
+  full per-variable rows for rename, comment editing, sweep, and delete. GUI
+  test `variables/coordinates_fold_by_xyz_prefix_and_edit_inline`.
+- **Skeleton Frame viewport gizmo** (`src/ui/GizmoInput.cpp`,
+  `src/ui/Overlays.cpp`, `src/ui/VariableActions.cpp`,
+  `ui::InspectFrameOriginBinding`, `ui::CommitFrameVarUpdates`): a selected
+  `Frame` in a part tab (when variable-driven or in a reference part) or a
+  picked reference-part `Frame` triad in an assembly viewport (when Reference
+  Geometry is shown) gets a 3-axis translate gizmo. Each origin axis whose
+  expression is a bare variable name is draggable; dragging previews by moving
+  only the triad (`AppState::GizmoDrag::framePreviewDelta`) without running
+  `SyncProjectScope` per frame (Escape aborts cleanly), and release commits
+  modified variable(s) in one undo step (`SetProjectVariables` / local command)
+  plus one incremental sync (`SyncProjectScopeFor`). Any axis whose expression
+  is a constant literal, undefined variable, or non-bare expression (such as
+  `hp_y + 10`) is locked with a muted stub handle whose hover tooltip and
+  status pill explain why. GUI tests
+  `properties/part_frame_gizmo_previews_and_commits_in_one_undo`,
+  `properties/assembly_ref_frame_triad_pick_and_drag_moves_mate`, and
+  `properties/frame_gizmo_locks_non_bare_expression_with_reason`.
 - **Tables** is a section of the same panel (`src/ui/TablesPanel.cpp`,
   `DrawTablesSection`): "+ Add table", each table as a grid of key and
   columns with every cell, key, column name and the table's name editable
@@ -603,7 +628,11 @@ spellings stay accepted as aliases: a string where a study's number goes
   - an extrude that follows a variable edit;
   - undo and redo of the commands;
   - rename rewriting feature expressions;
-  - documents without variables loading unchanged.
+  - documents without variables loading unchanged;
+  - skeleton Frame origin axis classification (`InspectFrameOriginBinding`),
+    batched single-undo project/part-local commits (`SetProjectVariables`,
+    `CommitFrameVarUpdates`), and `_x`/`_y`/`_z` folding
+    (`ParseCoordVarName`, `FoldCoordinateVariables`).
 - `tests/param_smoke.py` checks that script `Param` values round-trip into
   document variables that drive the geometry. It also checks that nudging
   a variable moves exactly the expected JSON fields.

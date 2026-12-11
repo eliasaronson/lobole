@@ -2269,6 +2269,7 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
           : it.kind == ui::SelectionItem::Kind::CamTool     ? "cam_tool"
           : it.kind == ui::SelectionItem::Kind::SimStudy    ? "sim_study"
           : it.kind == ui::SelectionItem::Kind::SimLoad     ? "sim_load"
+          : it.kind == ui::SelectionItem::Kind::RefFrame    ? "ref_frame"
                                                             : "sketch_region";
       remote::StateSelectionItem& entry = out.selection_items.emplace_back();
       entry.kind = kind;

@@ -10,6 +10,7 @@
 #include "core/Measure.h"
 #include "core/Occurrence.h"
 #include "core/features/ExtrudeFeature.h"
+#include "core/features/FrameFeature.h"
 #include "core/features/SketchFeature.h"
 #include "core/io/Autosaver.h"
 #include "core/io/Serialization.h"
@@ -19,6 +20,7 @@
 #include "ui/DocumentSlots.h"
 #include "ui/ProjectActions.h"
 #include "ui/VariableActions.h"
+#include "ui/VariablesPanel.h"
 
 #include <filesystem>
 #include <fstream>
@@ -814,4 +816,222 @@ TEST_CASE("SyncProjectScope keeps untouched parts clean, un-dirtied and cached "
                               state.parts[idxC].lastSavedVersion));
 
   fs::remove_all(dir);
+}
+
+TEST_CASE("InspectFrameOriginBinding classifies bare variables, expressions, "
+          "and literals",
+          "[variables][skeleton]") {
+  ui::AppState state;
+  state.document = std::make_unique<Document>();
+  state.commands = std::make_unique<CommandStack>();
+  ui::EnsureParts(state);
+  REQUIRE(ui::SetProjectVariables(state, {{"pt_x", "10", std::nullopt},
+                                          {"pt_y", "20", std::nullopt},
+                                          {"pt_z", "30", std::nullopt}}));
+  Document* doc = state.document.get();
+  REQUIRE(doc != nullptr);
+  doc->SetParameter("local_y", "40", "");
+  doc->SetProjectSymbols(&state.projectSymbols);
+  doc->SetProjectParameters(&state.projectParameters);
+
+  auto addFrame = [&](const char* name, FrameKind kind,
+                      const std::array<std::string, 3>& exprs) {
+    auto fr = std::make_unique<FrameFeature>(name, kind);
+    FrameFeature* raw = fr.get();
+    if (kind == FrameKind::Explicit) {
+      fr->originExpr[0] = exprs[0];
+      fr->originExpr[1] = exprs[1];
+      fr->originExpr[2] = exprs[2];
+    } else if (kind == FrameKind::Through) {
+      fr->throughOrigin = {0, glm::dvec3(0.0), exprs};
+    }
+    doc->AddFeature(std::move(fr));
+    const uint64_t id = raw->GetId();
+    REQUIRE(doc->Regenerate());
+    return dynamic_cast<const FrameFeature*>(doc->FindFeatureById(id));
+  };
+
+  // All bare variables (project + local).
+  const FrameFeature* bare =
+      addFrame("Bare", FrameKind::Explicit, {"pt_x", "local_y", "pt_z"});
+  REQUIRE(bare != nullptr);
+  {
+    const ui::FrameGizmoBinding b =
+        ui::InspectFrameOriginBinding(state, *doc, *bare);
+    CHECK(b.eligible);
+    CHECK(b.axes[0].unlocked);
+    CHECK(b.axes[0].isProject);
+    CHECK(b.axes[0].varName == "pt_x");
+    CHECK(b.axes[1].unlocked);
+    CHECK_FALSE(b.axes[1].isProject);
+    CHECK(b.axes[1].varName == "local_y");
+    CHECK(b.axes[2].unlocked);
+    CHECK(b.axes[2].isProject);
+    CHECK(b.origin.x == 10.0);
+    CHECK(b.origin.y == 40.0);
+    CHECK(b.origin.z == 30.0);
+  }
+
+  // Compound expression on Y, constant literal on Z -> only X unlocked, reasons
+  // populated on Y and Z.
+  const FrameFeature* mixed =
+      addFrame("Mixed", FrameKind::Explicit, {"pt_x", "pt_y + 15", "25"});
+  REQUIRE(mixed != nullptr);
+  {
+    const ui::FrameGizmoBinding b =
+        ui::InspectFrameOriginBinding(state, *doc, *mixed);
+    CHECK(b.eligible);
+    CHECK(b.axes[0].unlocked);
+    CHECK_FALSE(b.axes[1].unlocked);
+    CHECK(b.axes[1].lockReason.find("not a bare variable name") !=
+          std::string::npos);
+    CHECK_FALSE(b.axes[2].unlocked);
+    CHECK(b.axes[2].lockReason.find("constant literal") != std::string::npos);
+  }
+
+  // Literal-only Frame is ineligible in a normal part, eligible (all locked) in
+  // a reference skeleton part.
+  const FrameFeature* lit = addFrame("Lit", FrameKind::Explicit, {"", "", ""});
+  REQUIRE(lit != nullptr);
+  CHECK_FALSE(ui::InspectFrameOriginBinding(state, *doc, *lit).eligible);
+  doc->SetReference(true);
+  {
+    const ui::FrameGizmoBinding b =
+        ui::InspectFrameOriginBinding(state, *doc, *lit);
+    CHECK(b.eligible);
+    for (int i = 0; i < 3; i++) {
+      CHECK_FALSE(b.axes[i].unlocked);
+      CHECK(b.axes[i].lockReason.find("constant literal") != std::string::npos);
+    }
+  }
+
+  // Offset / FromElement / Through-on-Frame are ineligible; Through at raw
+  // coordinates binds its origin expressions.
+  const FrameFeature* off = addFrame("Off", FrameKind::Offset, {"", "", ""});
+  REQUIRE(off != nullptr);
+  CHECK_FALSE(ui::InspectFrameOriginBinding(state, *doc, *off).eligible);
+
+  const FrameFeature* thr =
+      addFrame("Thr", FrameKind::Through, {"pt_x", "pt_y", "pt_z"});
+  REQUIRE(thr != nullptr);
+  CHECK(ui::InspectFrameOriginBinding(state, *doc, *thr).eligible);
+}
+
+TEST_CASE("SetProjectVariables and CommitFrameVarUpdates write one undo step "
+          "and incrementally sync once",
+          "[variables][skeleton]") {
+  ui::AppState state;
+  state.document = std::make_unique<Document>();
+  state.commands = std::make_unique<CommandStack>();
+  ui::EnsureParts(state); // slot 0: skeleton reading pt_x/y/z
+  Document* skel = ui::SlotDoc(state, 0);
+  REQUIRE(skel != nullptr);
+  skel->SetReference(true);
+  REQUIRE(ui::SetProjectVariables(state, {{"pt_x", "10", "X hardpoint"},
+                                          {"pt_y", "20", "Y hardpoint"},
+                                          {"pt_z", "30", "Z hardpoint"},
+                                          {"unrelated", "50", ""}}));
+  auto fr = std::make_unique<FrameFeature>("Mount", FrameKind::Explicit);
+  FrameFeature* mountRaw = fr.get();
+  fr->originExpr[0] = "pt_x";
+  fr->originExpr[1] = "pt_y";
+  fr->originExpr[2] = "pt_z";
+  skel->AddFeature(std::move(fr));
+  const uint64_t fid = mountRaw->GetId();
+  skel->SetProjectSymbols(&state.projectSymbols);
+  skel->SetProjectParameters(&state.projectParameters);
+  REQUIRE(skel->Regenerate());
+
+  const size_t idxOther = ui::AddPart(state, "Other");
+  Document* other = ui::SlotDoc(state, idxOther);
+  REQUIRE(other != nullptr);
+  ExtrudeFeature* extOther = MakeExtrudedRect(*other, 50.0);
+  extOther->distance.expr = "unrelated";
+  other->SetProjectSymbols(&state.projectSymbols);
+  other->SetProjectParameters(&state.projectParameters);
+  REQUIRE(other->Regenerate());
+  const uint64_t otherVer0 = other->Version();
+  const size_t undoBefore = state.projectVarHistory.undo.size();
+
+  REQUIRE(ui::CommitFrameVarUpdates(
+      state, 0, {{"pt_x", "105"}, {"pt_y", "220"}, {"pt_z", "330"}}));
+  CHECK(state.projectVarHistory.undo.size() == undoBefore + 1);
+  const auto* mount =
+      dynamic_cast<const FrameFeature*>(skel->FindFeatureById(fid));
+  REQUIRE(mount != nullptr);
+  CHECK_THAT(mount->Origin().x, WithinRel(105.0, 1e-6));
+  CHECK_THAT(mount->Origin().y, WithinRel(220.0, 1e-6));
+  CHECK_THAT(mount->Origin().z, WithinRel(330.0, 1e-6));
+  // Existing comments preserved and unrelated part untouched.
+  CHECK(ui::FindProjectParameter(state, "pt_x")->comment == "X hardpoint");
+  CHECK(other->Version() == otherVer0);
+
+  // One global undo restores all three coordinates together.
+  ui::GlobalUndo(state);
+  mount = dynamic_cast<const FrameFeature*>(skel->FindFeatureById(fid));
+  CHECK_THAT(mount->Origin().x, WithinRel(10.0, 1e-6));
+  CHECK_THAT(mount->Origin().y, WithinRel(20.0, 1e-6));
+  CHECK_THAT(mount->Origin().z, WithinRel(30.0, 1e-6));
+
+  ui::GlobalRedo(state);
+  mount = dynamic_cast<const FrameFeature*>(skel->FindFeatureById(fid));
+  CHECK_THAT(mount->Origin().x, WithinRel(105.0, 1e-6));
+
+  // Part-local batch commit also lands as one CommandStack step.
+  ui::SetActivePart(state, 0);
+  skel = state.document.get();
+  skel->SetParameter("loc_x", "1", "");
+  skel->SetParameter("loc_z", "2", "");
+  const size_t cmdUndo0 = state.commands->UndoDepth();
+  REQUIRE(
+      ui::CommitFrameVarUpdates(state, 0, {{"loc_x", "11"}, {"loc_z", "22"}}));
+  CHECK(state.commands->UndoDepth() == cmdUndo0 + 1);
+  CHECK_THAT(skel->FindParameter("loc_x")->value, WithinRel(11.0, 1e-6));
+  CHECK_THAT(skel->FindParameter("loc_z")->value, WithinRel(22.0, 1e-6));
+  ui::GlobalUndo(state);
+  CHECK_THAT(skel->FindParameter("loc_x")->value, WithinRel(1.0, 1e-6));
+  CHECK_THAT(skel->FindParameter("loc_z")->value, WithinRel(2.0, 1e-6));
+}
+
+TEST_CASE("Variables fold by prefix up to the last _x/_y/_z",
+          "[variables][skeleton]") {
+  std::string_view pfx;
+  int ax = -1;
+  CHECK(ui::ParseCoordVarName("hp_f_lca_f_x", pfx, ax));
+  CHECK(pfx == "hp_f_lca_f");
+  CHECK(ax == 0);
+  CHECK(ui::ParseCoordVarName("a_x_b_y", pfx, ax));
+  CHECK(pfx == "a_x_b");
+  CHECK(ax == 1);
+  CHECK(ui::ParseCoordVarName("a_y_z", pfx, ax));
+  CHECK(pfx == "a_y");
+  CHECK(ax == 2);
+  CHECK_FALSE(ui::ParseCoordVarName("span", pfx, ax));
+  CHECK_FALSE(ui::ParseCoordVarName("_x", pfx, ax));
+
+  // 130 coordinate triples (390) + 10 scalars = 400 -> 130 point groups + 10.
+  std::vector<std::pair<std::string, bool>> items;
+  for (int i = 0; i < 130; i++) {
+    const std::string p = "pt_" + std::to_string(i);
+    items.emplace_back(p + "_x", true);
+    items.emplace_back(p + "_y", true);
+    items.emplace_back(p + "_z", true);
+  }
+  for (int i = 0; i < 8; i++)
+    items.emplace_back("scalar_" + std::to_string(i), true);
+  // Singleton _x stays unfolded; cross-scope same prefix never merges across.
+  items.emplace_back("solo_x", true);
+  items.emplace_back("pt_0_x", false); // local shadow solo -> unfolded scalar
+
+  const auto folded = ui::FoldCoordinateVariables(items);
+  int groups = 0;
+  int scalars = 0;
+  for (const auto& e : folded) {
+    if (e.isGroup)
+      groups++;
+    else
+      scalars++;
+  }
+  CHECK(groups == 130);
+  CHECK(scalars == 10);
 }

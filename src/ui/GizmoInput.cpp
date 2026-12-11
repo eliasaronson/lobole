@@ -12,8 +12,10 @@
 #include "ui/JobActions.h"      // JobPlacedBodies
 #include "ui/MotionActions.h"   // MotionPlaybackLocal
 #include "ui/ProjectActions.h"
+#include "ui/SceneOverlays.h" // VisibleFrameTriads
 #include "ui/SelectionPipeline.h"
 #include "ui/SequencePlayback.h"
+#include "ui/VariableActions.h" // InspectFrameOriginBinding, CommitFrameVarUpdates
 #include "ui/ViewActions.h"
 
 #include "ui/FeatureEditor.h" // PickSlot, kMateSessionSlot (U7c mate slots)
@@ -26,8 +28,10 @@
 #include "core/AssemblySolve.h"
 #include "core/Command.h"
 #include "core/Feature.h"
+#include "core/Literals.h"
 #include "core/MassProps.h"
 #include "core/Measure.h"
+#include "core/PatternMate.h"
 #include "core/drawing/DrawingCallout.h"
 #include "core/drawing/DrawingDimension.h"
 #include "core/drawing/DrawingExport.h"
@@ -39,6 +43,7 @@
 #include "core/features/ExtrudeFeature.h"
 #include "core/features/FastenerFeature.h"
 #include "core/features/FilletFeature.h"
+#include "core/features/FrameFeature.h"
 #include "core/features/HoleFeature.h"
 #include "core/io/Autosaver.h"
 #include "core/io/GitVault.h"
@@ -161,8 +166,9 @@ Occurrence* GizmoOccurrence(AppState& state, uint64_t& inner) {
 struct GizmoSpec {
   glm::dvec3 origin{0};
   glm::dvec3 axis[3]{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
-  bool trans[3] = {false, false, false}; // translate arrow per axis
-  bool rot[3] = {false, false, false};   // rotate arc per axis
+  bool trans[3] = {false, false, false};  // translate arrow per axis
+  bool locked[3] = {false, false, false}; // locked stub per axis (says why)
+  bool rot[3] = {false, false, false};    // rotate arc per axis
 };
 
 // The mate whose placed (`b`) side is this occurrence, if any (its DOF the
@@ -314,9 +320,11 @@ bool GizmoHitTest(const AppState& state, const GizmoSpec& spec,
   bool found = false;
   for (int i = 0; i < 3; i++) {
     const glm::dvec3 A = spec.axis[i];
-    if (spec.trans[i]) {
-      double t = std::clamp(
-          RayAxisParam(ray.origin, ray.direction, spec.origin, A), 0.15 * L, L);
+    if (spec.trans[i] || spec.locked[i]) {
+      const double end = spec.trans[i] ? L : 0.55 * L;
+      double t =
+          std::clamp(RayAxisParam(ray.origin, ray.direction, spec.origin, A),
+                     0.15 * L, end);
       const double da =
           PointRayDist(spec.origin + A * t, ray.origin, ray.direction);
       if (da < best) {
@@ -395,21 +403,25 @@ namespace {
 // Nothing is drawn here: DrawViewportHandles draws the published record.
 void PublishGizmoHandles(AppState& state, const GizmoSpec& spec, double L) {
   const double R = 0.78 * L;
-  const auto publish = [&](int axis, bool rotate, double len) {
+  const auto publish = [&](int axis, bool rotate, double len, bool locked) {
     ViewportHandle vh;
     vh.id = HandleId(HandleOwner::Gizmo, GizmoSub(axis, rotate));
     vh.kind = rotate ? HandleKind::Rotate : HandleKind::Linear;
     vh.origin = spec.origin;
     vh.dir = spec.axis[axis];
     vh.length = len;
-    vh.color = kGizmoColor[axis];
+    vh.color =
+        locked ? glm::mix(glm::vec3(kGizmoColor[axis]), glm::vec3(0.45f), 0.70f)
+               : glm::vec3(kGizmoColor[axis]);
     state.viewportHandles.push_back(vh);
   };
   for (int i = 0; i < 3; i++) {
     if (spec.trans[i])
-      publish(i, false, L);
+      publish(i, false, L, false);
+    else if (spec.locked[i])
+      publish(i, false, 0.55 * L, true);
     if (spec.rot[i])
-      publish(i, true, R);
+      publish(i, true, R, false);
   }
 }
 } // namespace
@@ -978,6 +990,178 @@ bool DragInnerPart(AppState& state, const Ray& screenRay, bool down,
 
 } // namespace
 
+namespace {
+struct FrameGizmoTarget {
+  uint64_t frameId = 0;
+  uint64_t partId = 0;
+  uint64_t occId = 0;
+  std::vector<uint64_t> innerPath;
+  glm::dmat4 toWorld{1.0};
+  FrameGizmoBinding binding;
+  GizmoSpec spec;
+};
+
+bool BuildFrameGizmoTarget(AppState& state, FrameGizmoTarget& out) {
+  if (state.sketchEdit.IsEditing() || state.slotPick.Active() ||
+      state.measure.active || state.simulation.IsActive() || state.job)
+    return false;
+  if (state.assembly && state.activeExplodedView != 0)
+    return false;
+
+  const FrameFeature* fr = nullptr;
+  const Document* doc = nullptr;
+  uint64_t occId = 0;
+  uint64_t partId = 0;
+  std::vector<uint64_t> innerPath;
+  glm::dmat4 leafWorld(1.0);
+  bool mirrored = false;
+
+  if (state.document) {
+    if (!DatumPlanesVisible(state))
+      return false;
+    uint64_t fid = SelectedFeatureId(state);
+    if (fid == 0)
+      fid = state.pendingFeatureId;
+    if (fid == 0)
+      return false;
+    size_t idx = 0;
+    const Feature* feat = state.document->FindFeatureById(fid, &idx);
+    fr = dynamic_cast<const FrameFeature*>(feat);
+    if (!fr || !fr->GetError().empty() ||
+        state.document->EffectiveSuppressed(idx))
+      return false;
+    doc = state.document.get();
+  } else if (state.assembly && EffectiveShowReferenceGeometry(state)) {
+    const SelectionItem* ref =
+        state.selection.First(SelectionItem::Kind::RefFrame);
+    if (ref == nullptr || ref->element.featureId == 0)
+      return false;
+    for (const FrameTriadInfo& t : VisibleFrameTriads(state)) {
+      if (t.occurrenceId == ref->id && t.innerPath == ref->innerPath &&
+          t.frameId == ref->element.featureId) {
+        doc = t.doc;
+        partId = t.partId;
+        occId = t.occurrenceId;
+        innerPath = t.innerPath;
+        leafWorld = t.leafWorld;
+        mirrored = t.mirrored;
+        fr = doc ? dynamic_cast<const FrameFeature*>(
+                       doc->FindFeatureById(t.frameId))
+                 : nullptr;
+        break;
+      }
+    }
+    if (!fr || !doc)
+      return false;
+  } else {
+    return false;
+  }
+
+  out.binding = InspectFrameOriginBinding(state, *doc, *fr);
+  if (!out.binding.eligible)
+    return false;
+
+  out.frameId = fr->GetId();
+  out.partId = partId;
+  out.occId = occId;
+  out.innerPath = std::move(innerPath);
+  out.toWorld = leafWorld;
+  if (mirrored)
+    out.toWorld[1] = -out.toWorld[1];
+  const glm::dvec3 preview =
+      FramePreviewDeltaFor(state, out.occId, out.innerPath, out.frameId);
+  out.spec.origin = glm::dvec3(
+      leafWorld *
+      glm::dvec4(assembly::HandedPoint(out.binding.origin + preview, mirrored),
+                 1.0));
+  for (int i = 0; i < 3; i++) {
+    glm::dvec3 axisLocal(0.0);
+    axisLocal[i] = 1.0;
+    out.spec.axis[i] = glm::normalize(glm::dvec3(
+        leafWorld *
+        glm::dvec4(assembly::HandedPoint(axisLocal, mirrored), 0.0)));
+    out.spec.trans[i] = out.binding.axes[i].unlocked;
+    out.spec.locked[i] = !out.binding.axes[i].unlocked;
+    out.spec.rot[i] = false;
+  }
+  return true;
+}
+
+void ClearFrameDrag(AppState::GizmoDrag& g) {
+  g.active = false;
+  g.axis = -1;
+  g.rotate = false;
+  g.frameId = 0;
+  g.framePartId = 0;
+  g.frameOccId = 0;
+  g.frameInnerPath.clear();
+  g.frameStartOrigin = glm::dvec3(0.0);
+  g.framePreviewDelta = glm::dvec3(0.0);
+  g.frameToWorld = glm::dmat4(1.0);
+  g.frameVarName.clear();
+  g.frameStartCoord = 0.0;
+}
+} // namespace
+
+void CancelFrameGizmoDrag(AppState& state) {
+  if (state.gizmoDrag.active && state.gizmoDrag.frameId != 0)
+    ClearFrameDrag(state.gizmoDrag);
+}
+
+bool ActiveFrameGizmoBinding(AppState& state, FrameGizmoBinding& out,
+                             uint64_t* outFrameId, uint64_t* outOccId) {
+  FrameGizmoTarget target;
+  if (!BuildFrameGizmoTarget(state, target))
+    return false;
+  out = std::move(target.binding);
+  if (outFrameId != nullptr)
+    *outFrameId = target.frameId;
+  if (outOccId != nullptr)
+    *outOccId = target.occId;
+  return true;
+}
+
+std::string FrameGizmoLockSummary(AppState& state) {
+  FrameGizmoTarget target;
+  if (!BuildFrameGizmoTarget(state, target))
+    return {};
+  static constexpr const char* kAxis[3] = {"X", "Y", "Z"};
+  std::vector<int> lockedAxes;
+  for (int i = 0; i < 3; i++)
+    if (!target.binding.axes[i].unlocked)
+      lockedAxes.push_back(i);
+  if (lockedAxes.empty())
+    return {};
+  auto suffixOf = [](const std::string& r) -> std::string {
+    const size_t p = r.find(": ");
+    return p == std::string::npos ? r : r.substr(p + 2);
+  };
+  const std::string firstSuffix =
+      suffixOf(target.binding.axes[lockedAxes.front()].lockReason);
+  bool sameReason = lockedAxes.size() > 1;
+  for (int i : lockedAxes)
+    if (suffixOf(target.binding.axes[i].lockReason) != firstSuffix) {
+      sameReason = false;
+      break;
+    }
+  if (sameReason) {
+    std::string prefix;
+    for (int i : lockedAxes) {
+      if (!prefix.empty())
+        prefix += '/';
+      prefix += kAxis[i];
+    }
+    return prefix + " locked: " + firstSuffix;
+  }
+  std::string out;
+  for (int i : lockedAxes) {
+    if (!out.empty())
+      out += "; ";
+    out += target.binding.axes[i].lockReason;
+  }
+  return out;
+}
+
 void PublishGizmoHandles(AppState& state) {
   if (state.job) {
     // The fixture being edited takes the handles; otherwise a picked part.
@@ -994,14 +1178,17 @@ void PublishGizmoHandles(AppState& state) {
     return;
   }
   uint64_t inner = 0;
-  Occurrence* occ = GizmoOccurrence(state, inner);
-  if (!occ)
+  if (Occurrence* occ = GizmoOccurrence(state, inner)) {
+    GizmoSpec spec;
+    const Mate* mate = nullptr;
+    if (!BuildGizmoSpec(state, occ, inner, spec, mate))
+      return;
+    PublishGizmoHandles(state, spec, GizmoScale(state));
     return;
-  GizmoSpec spec;
-  const Mate* mate = nullptr;
-  if (!BuildGizmoSpec(state, occ, inner, spec, mate))
-    return;
-  PublishGizmoHandles(state, spec, GizmoScale(state));
+  }
+  FrameGizmoTarget frame;
+  if (BuildFrameGizmoTarget(state, frame))
+    PublishGizmoHandles(state, frame.spec, GizmoScale(state));
 }
 
 bool HandleGizmoInput(AppState& state, const Ray& screenRay, bool clicked,
@@ -1011,6 +1198,32 @@ bool HandleGizmoInput(AppState& state, const Ray& screenRay, bool clicked,
     return HandleFixtureGizmo(state, screenRay, clicked, down, released) ||
            HandlePlacementGizmo(state, screenRay, clicked, down, released);
   auto& g = state.gizmoDrag;
+
+  // Frame translate drag (part tab or assembly reference Frame).
+  if (g.active && g.frameId != 0) {
+    if (released || !down) {
+      const int ax = g.axis;
+      const double delta = (ax >= 0 && ax < 3) ? g.framePreviewDelta[ax] : 0.0;
+      const std::string varName = g.frameVarName;
+      const double startCoord = g.frameStartCoord;
+      const uint64_t partId = g.framePartId;
+      ClearFrameDrag(g);
+      if (std::abs(delta) > 1e-6 && !varName.empty())
+        CommitFrameVarUpdates(
+            state, partId,
+            {{varName, literals::ExactNumber(startCoord + delta)}});
+      return true;
+    }
+    if (g.axis < 0 || g.axis >= 3) {
+      ClearFrameDrag(g);
+      return true;
+    }
+    const glm::dvec3 A = g.frameAxis[g.axis];
+    const double t = RayAxisParam(ray.origin, ray.direction, g.frameOrigin, A);
+    g.framePreviewDelta = glm::dvec3(0.0);
+    g.framePreviewDelta[g.axis] = t - g.startParam;
+    return true;
+  }
 
   // What holds the drag at a stop, beside the cursor while it does.
   if (g.active && !g.heldBy.empty())
@@ -1180,7 +1393,59 @@ bool HandleGizmoInput(AppState& state, const Ray& screenRay, bool clicked,
 
   uint64_t inner = 0;
   Occurrence* occ = GizmoOccurrence(state, inner);
-  if (!occ || !clicked)
+  if (!occ) {
+    FrameGizmoTarget target;
+    if (!BuildFrameGizmoTarget(state, target))
+      return false;
+    int axis = 0;
+    bool rotate = false;
+    if (clicked) {
+      if (!GizmoHitTest(state, target.spec, screenRay, axis, rotate))
+        return false;
+    } else if (OwnerOf(state.hoveredHandle) == HandleOwner::Gizmo) {
+      const uint64_t sub = SubOf(state.hoveredHandle);
+      axis = GizmoAxisOf(sub);
+      rotate = GizmoRotateOf(sub);
+    } else {
+      return false;
+    }
+    if (rotate || axis < 0 || axis >= 3)
+      return false;
+    if (!target.binding.axes[axis].unlocked) {
+      const std::string& reason = target.binding.axes[axis].lockReason;
+      if (ImGui::GetCurrentContext() != nullptr && !reason.empty())
+        ImGui::SetTooltip("%s", reason.c_str());
+      if (clicked) {
+        g.frameLockNotice = reason;
+        g.frameLockNoticeUntil =
+            (ImGui::GetCurrentContext() ? ImGui::GetTime() : 0.0) + 4.0;
+        return true;
+      }
+      return false;
+    }
+    if (!clicked)
+      return false;
+    g = AppState::GizmoDrag{};
+    g.active = true;
+    g.axis = axis;
+    g.rotate = false;
+    g.frameId = target.frameId;
+    g.framePartId = target.partId;
+    g.frameOccId = target.occId;
+    g.frameInnerPath = target.innerPath;
+    g.frameStartOrigin = target.binding.origin;
+    g.framePreviewDelta = glm::dvec3(0.0);
+    g.frameOrigin = target.spec.origin;
+    for (int i = 0; i < 3; i++)
+      g.frameAxis[i] = target.spec.axis[i];
+    g.frameToWorld = target.toWorld;
+    g.frameVarName = target.binding.axes[axis].varName;
+    g.frameStartCoord = target.binding.axes[axis].value;
+    g.startParam = RayAxisParam(ray.origin, ray.direction, target.spec.origin,
+                                target.spec.axis[axis]);
+    return true;
+  }
+  if (!clicked)
     return false;
   GizmoSpec spec;
   const Mate* mate = nullptr;
