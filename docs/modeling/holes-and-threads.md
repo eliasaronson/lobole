@@ -132,7 +132,11 @@ hardware alone.
   the RPC the frame may be named, and a name or id that is none of those is
   refused listing the part's). A face that is not flat is refused naming
   what it is ("is cylindrical"); one a later feature split is refused
-  saying to anchor on a Frame; a mesh body's face is refused.
+  saying to anchor on a Frame; a mesh body's face is refused. Flat
+  lofted or B-spline faces (`GeomLib_IsPlanarSurface`) and circular spline
+  edges on them (`CADKernel.cpp` `TryCircleEdge`) are recognized alongside
+  analytic planes and circles, so pattern anchors and hole-rim selection work
+  on flat lofted shells too (`tests/test_pattern_fastener.cpp`).
 - **The joint frame** is what everything reads. On a face it is the frame a
   joint mate's connector stands on (`datumframe::JointFaceFrame`, the one
   function `assembly::ConnectorLocalFrame` uses for a joint): the part
@@ -228,6 +232,11 @@ place of the holes: the mating part's side of the joint. `sketch_id`,
 - **On a curved skin** the pattern stands on a Frame (a body panel's, in
   the panel's plane): the holes are drilled along the Frame's Z, and the
   pattern mate's face contact is the Frames', not checked against the skin.
+- **Mirrored leaves.** `ui::PatternOfRim` and `ui::FitFastenersToPattern`
+  (`src/ui/FastenerActions.cpp`) resolve mirrored occurrences with
+  `assembly::HandedPoint` and read rim geometry off the unmirrored
+  document so mirrored occurrences and chained mirrored leaves mate and fill
+  cleanly (`tests/test_pattern_fastener.cpp`).
 
 **Made from where the parts stand, once.** During an in-context edit
 `derive_pattern {occurrence, pattern, face, name?}` adds a copy of a
