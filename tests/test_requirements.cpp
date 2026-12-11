@@ -1127,12 +1127,11 @@ TEST_CASE("reported requirements track staleness, bounds, receipts, variables, "
              ContainsSubstring("names no document"));
 }
 
-TEST_CASE("the vNEXT reported golden round-trips with its evidence current",
+TEST_CASE("the v276 reported golden round-trips with its evidence current",
           "[requirements][serialization]") {
-  const std::string goldenPath =
-      (std::filesystem::path(TestSourceDir()) /
-       "tests/golden/vNEXT-reported-requirement.json")
-          .string();
+  const std::string goldenPath = (std::filesystem::path(TestSourceDir()) /
+                                  "tests/golden/v276-reported-requirement.json")
+                                     .string();
   ui::AppState opened;
   std::string err;
   REQUIRE(ui::OpenProject(opened, goldenPath, &err));

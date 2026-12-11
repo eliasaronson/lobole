@@ -1287,9 +1287,9 @@
       "source": "tests/golden/v275-reference-part.json"
     },
     {
-      "design": "golden/vNEXT-reported-requirement",
+      "design": "golden/v276-reported-requirement",
       "kind": "golden",
-      "source": "tests/golden/vNEXT-reported-requirement.json"
+      "source": "tests/golden/v276-reported-requirement.json"
     },
     {
       "design": "generator/gear",

@@ -406,6 +406,7 @@ here; the golden corpus and git history cover them.
 | 273 | A mate connector's anchor may be `{pattern: id}`, a `HolePattern` of the part, whose joint frame it stands on; a mate with a pattern on both sides is a pattern mate ([pattern mates](../assemblies/README.md#pattern-mates)). A pattern beside a frame, the origin or a face, a pattern of 0, and a pattern on a joint mate are refused; an older build refuses the key. Golden `v273-pattern-mate` (assembly) |
 | 274 | A mate may carry `bolted: true`: a fastener mate `fit_fastener` made ([fasteners](../assemblies/README.md#fasteners)), recognised by the mark rather than its name. A file older than this reads its fastened mates named "Bolted ..." (not joints, not pattern mates) as marked, once, on load. A `bolted` that is not a boolean, or on a mate that is not fastened, is a joint or is a pattern mate, is refused; an older build refuses the key. Golden `v274-bolted-mate` (assembly) |
 | 275 | A part may carry `reference: true` ([reference parts](../modeling/derived.md#reference-parts)): regeneration stamps every body `reference` at the end, and a zero-body part still counts as one. A non-boolean `reference` is refused; an older build refuses the key. Golden `v275-reference-part` |
+| 276 | Measure kind `reported` {`by`, `inputs`? {`documents`?, `studies`?, `motion_studies`?, `variables`?}, `unit`?} recorded by `report_evidence` ([reported](../requirements/README.md#reported)), its evidence's `reported` {`by`, `version`?} and `detail.values`, and the optional requirement `rule` clause on any requirement. An older build refuses the unknown kind and keys. Golden `v276-reported-requirement` |
 
 ## Pending changes
 
@@ -415,7 +416,6 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
-| vNEXT | Measure kind `reported` {`by`, `inputs`? {`documents`?, `studies`?, `motion_studies`?, `variables`?}, `unit`?} recorded by `report_evidence` ([reported](../requirements/README.md#reported)), its evidence's `reported` {`by`, `version`?} and `detail.values`, and the optional requirement `rule` clause on any requirement. An older build refuses the unknown kind and keys. Golden `vNEXT-reported-requirement` |
 
 ## Paths in a project
 
