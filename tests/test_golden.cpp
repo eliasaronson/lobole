@@ -1012,7 +1012,7 @@ void AssertMatchesExpect(const Document& doc, const nlohmann::json& expect,
       CHECK(list[i].evidence.taken == want[i].at("evidence").get<bool>());
     }
   }
-  // vNEXT: whole-part reference flag
+  // v275: whole-part reference flag
   // (docs/modeling/derived.md#reference-parts).
   if (expect.contains("reference")) {
     const bool want = expect.at("reference").get<bool>();

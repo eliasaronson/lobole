@@ -405,6 +405,7 @@ here; the golden corpus and git history cover them.
 | 272 | A `Frame` of kind `through` {`origin`, `toward`, `beside`?, each a point, with `origin_expr`, `toward_expr`, `beside_expr` for a typed one}: Z from origin toward, X to beside's side; and a datum's point -- a `Curve3D`'s `points`, a `DatumAxis`'s two, a `DatumPlane`'s three, a through Frame's -- may be `{frame: id}` in place of `[x, y, z]`, that Frame's origin ([datums on datums](../modeling/README.md#datums-on-datums)). A frame name in place of the id, frame 0, another key beside `frame`, an expression text on a point on a frame, a through Frame without `origin` or `toward` or with another kind's keys are refused; an older build refuses the kind and the point. Golden `v272-frame-through` |
 | 273 | A mate connector's anchor may be `{pattern: id}`, a `HolePattern` of the part, whose joint frame it stands on; a mate with a pattern on both sides is a pattern mate ([pattern mates](../assemblies/README.md#pattern-mates)). A pattern beside a frame, the origin or a face, a pattern of 0, and a pattern on a joint mate are refused; an older build refuses the key. Golden `v273-pattern-mate` (assembly) |
 | 274 | A mate may carry `bolted: true`: a fastener mate `fit_fastener` made ([fasteners](../assemblies/README.md#fasteners)), recognised by the mark rather than its name. A file older than this reads its fastened mates named "Bolted ..." (not joints, not pattern mates) as marked, once, on load. A `bolted` that is not a boolean, or on a mate that is not fastened, is a joint or is a pattern mate, is refused; an older build refuses the key. Golden `v274-bolted-mate` (assembly) |
+| 275 | A part may carry `reference: true` ([reference parts](../modeling/derived.md#reference-parts)): regeneration stamps every body `reference` at the end, and a zero-body part still counts as one. A non-boolean `reference` is refused; an older build refuses the key. Golden `v275-reference-part` |
 
 ## Pending changes
 
@@ -414,7 +415,6 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
-| vNEXT | A part may carry `reference: true` ([reference parts](../modeling/derived.md#reference-parts)): regeneration stamps every body `reference` at the end, and a zero-body part still counts as one. A non-boolean `reference` is refused; an older build refuses the key. Golden `vNEXT-reference-part` |
 
 ## Paths in a project
 

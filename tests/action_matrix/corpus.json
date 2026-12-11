@@ -1282,9 +1282,9 @@
       "source": "tests/golden/v267-import-stored.json"
     },
     {
-      "design": "golden/vNEXT-reference-part",
+      "design": "golden/v275-reference-part",
       "kind": "golden",
-      "source": "tests/golden/vNEXT-reference-part.json"
+      "source": "tests/golden/v275-reference-part.json"
     },
     {
       "design": "generator/gear",

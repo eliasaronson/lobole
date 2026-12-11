@@ -238,7 +238,7 @@ use one part as a cutting tool for another.
 ## Reference parts
 
 A whole part document can be marked **Reference part**
-(`Document::IsReference()`, persisted at format vNEXT as `reference: true`):
+(`Document::IsReference()`, persisted at format v275 as `reference: true`):
 use it for a master skeleton (`Frame` features, layout sketches, keep-out
 envelopes). Because every body produced by regeneration is stamped
 `Body::reference = true` only at the end of regeneration (`stampReference`),
@@ -387,7 +387,7 @@ Stage 3 reference parts: `tests/test_derived.cpp` (body stamping, multi-feature
 cuts, baked/copy reversal, 0-body mass omission, JSON validation),
 `tests/test_document_copy.cpp` (`reference` preserved across copy/save),
 `tests/test_attachment.cpp` (0-body and N-body reference skeletons omitted from
-attachment checks), golden `vNEXT-reference-part`, `tests/bom_smoke.py`
+attachment checks), golden `v275-reference-part`, `tests/bom_smoke.py`
 (`set_part_reference`, BOM/`check_sources`/`mass_properties`/`clash`/`check_attachment`/`export_visual`),
 `tests/render_quick_smoke.py` (reference parts excluded from quick and
 path-traced stills), and GUI `properties/reference_part_and_assembly_visibility`.

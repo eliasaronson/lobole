@@ -435,7 +435,7 @@ json DocumentEnvelope(const Document& doc) {
   if (doc.RouteOwnerOf().IsSet()) // v260
     j["route"] = {{"assembly", doc.RouteOwnerOf().assembly},
                   {"route", doc.RouteOwnerOf().route}};
-  if (doc.IsReference()) // vNEXT: Skeleton Modelling stage 3
+  if (doc.IsReference()) // v275: Skeleton Modelling stage 3
     j["reference"] = true;
   return j;
 }
@@ -1302,7 +1302,7 @@ void ReadPartEnvelope(const json& j, Document& doc) {
     doc.SetRouteOwner(
         {rj.at("assembly").get<uint64_t>(), rj.at("route").get<uint64_t>()});
   }
-  if (j.contains("reference")) { // vNEXT: whole-part reference flag
+  if (j.contains("reference")) { // v275: whole-part reference flag
     const json& r = j.at("reference");
     if (!r.is_boolean())
       throw std::runtime_error("reference: expected boolean (true or false)");

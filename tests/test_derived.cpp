@@ -32,7 +32,7 @@
 #include "core/features/ImportFeature.h"
 #include "core/features/SketchFeature.h"
 #include "core/io/Serialization.h"
-#include "core/io/SerializationInternal.h" // kVersionNEXT
+#include "core/io/SerializationInternal.h" // 275
 #include "core/sketch/SketchProfile.h"
 
 #include <cstdlib>
@@ -1195,7 +1195,7 @@ TEST_CASE("a reference part stamps all bodies at regen end, preserves internal "
   {
     const fs::path badPath = TempPath("bad-ref-part.json");
     const nlohmann::json bad = {{"format", "designer-document"},
-                                {"version", kVersionNEXT},
+                                {"version", 275},
                                 {"reference", "yes"},
                                 {"features", nlohmann::json::array()}};
     REQUIRE(DocumentIO::WriteTextAtomic(badPath, bad.dump()));

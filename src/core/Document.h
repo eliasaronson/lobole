@@ -572,7 +572,7 @@ public:
     MarkEdited();
   }
 
-  // ---- Reference part (vNEXT, docs/modeling/derived.md#reference-parts) ---
+  // ---- Reference part (v275, docs/modeling/derived.md#reference-parts) ---
   // Layout / construction geometry (a skeleton, an envelope): regeneration
   // stamps every body the part makes with Body::reference = true, and a
   // reference part with zero bodies still counts as reference. Omitted from
