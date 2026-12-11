@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # How many parallel jobs this machine can take right now, by MEMORY: about
-# 2.5 GB a compiler by default ($LOBOLE_COMPILER_MB), or the MB per job given
+# 1.6 GB a compiler by default ($LOBOLE_COMPILER_MB), or the MB per job given
 # as $1 (an app-driving test is less). Never more than the cores, never fewer
 # than one.
 #

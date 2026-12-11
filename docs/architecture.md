@@ -188,7 +188,7 @@ The numbers were measured on this 22-core, 30 GB machine.
   got the OOM killer to take 58 compilers and then the agent host. So memory is
   what heavy work WAITS for (`tools/cpu-claims.sh`). Every build and suite
   claims, before it starts, its job count and the memory those jobs may take
-  (about 2.5 GB a compile via `LOBOLE_COMPILER_MB`, 700 MB a test that starts
+  (about 1.6 GB a compile via `LOBOLE_COMPILER_MB`, 700 MB a test that starts
   the app), named by what
   it is. `tools/cpu-claims.sh` (`claim_jobs`, serialized under `.claim.lock` so
   concurrent starts cannot double-claim free RAM) divides a budget: the smaller
