@@ -51,8 +51,8 @@ sys.path.insert(0, HERE)
 import fs_spec as S  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(HERE))
-OUT = os.path.join(ROOT, "scratch", "fs_ev")
-VENDOR = os.path.join(OUT, "vendor")
+OUT = S.out_dir()
+VENDOR = S.vendor_dir()
 G = S.G
 AXLES = ("front", "rear")
 
@@ -192,8 +192,9 @@ RHO = 1.20
 
 def _load(name):
     try:
-        with open(os.path.join(OUT, name)) as f:
-            return json.load(f)
+        with open(os.path.join(S.out_dir(), name)) as f:
+            j = json.load(f)
+            return j.get("data", j) if isinstance(j, dict) else j
     except (OSError, ValueError):
         return None
 
@@ -931,8 +932,9 @@ def check(write=True, car=None):
                "anti_lift_rear_as_anti_squat": True,
                "aero": I["src"].get("aero")}}
     if write:
-        os.makedirs(OUT, exist_ok=True)
-        with open(os.path.join(OUT, "dynamics.json"), "w") as f:
+        out_dir = S.out_dir()
+        os.makedirs(out_dir, exist_ok=True)
+        with open(os.path.join(out_dir, "dynamics.json"), "w") as f:
             json.dump(out, f, indent=1, default=float)
     return out
 

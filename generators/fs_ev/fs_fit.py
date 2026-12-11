@@ -28,6 +28,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 import fs_car_mass as KM          # noqa: E402
+import fs_spec as S               # noqa: E402
 
 GRIP_TOL_MM = 0.5        # the fit's grip against the designed one
 # the rim's axis against the designed one: a fit seats its washer and nut
@@ -243,10 +244,12 @@ def bolt(d, head, out, size, grip, std, nut_std=None, washer_under_nut=False,
     if name:
         params["name"] = name
     def dry_run():
-        try:
-            return d.request("fit_fastener", dict(params, dry_run=True)), None
-        except Exception as e:  # noqa: BLE001 - the app's refusal, recorded
-            return None, str(e)
+        with S.probe_muted(d):
+            try:
+                return d.request("fit_fastener",
+                                 dict(params, dry_run=True)), None
+            except Exception as e:  # noqa: BLE001 - the app's refusal
+                return None, str(e)
     dry, msg = dry_run()
     # the axis carries on past the joint (a nut in a fan's open corner, a
     # wall with the box's far side behind it): end it where the generator
@@ -506,17 +509,25 @@ def _build_joint_patterns(d, asm, ids, spec):
     return runs
 
 
-def pattern_batch(d, asm, name, specs):
-    """Build multiple pattern joints, mate all pairs in one add_mate call
-    (so 1-hole partners sharing a part or sub-assembly get >= 2 holes in
-    all), and fill each head pattern. Handles mirrored pairs per spec."""
+def pattern_prepare(d, asm, specs):
+    """Build all pattern holes and frames for `specs` in `asm` without mating
+    or fitting fasteners yet, so later specs' holes cannot rename earlier
+    mates' faces."""
     if not specs:
-        return 0
+        return []
     ids = {p["name"]: p["id"] for p in d.call("list_parts")["parts"]}
     built = []
     for sp in specs:
         for run in _build_joint_patterns(d, asm, ids, sp):
             built.append((run, sp))
+    return built
+
+
+def pattern_join(d, asm, name, built):
+    """Add pattern mates and fit fasteners for specs returned by
+    `pattern_prepare`."""
+    if not built:
+        return 0
     d.call("set_active_part", part=asm)
     normal_pairs = [p for (lbl, _, _, ps), sp in built
                     if not lbl.endswith(" (R)") for p in ps]
@@ -537,6 +548,13 @@ def pattern_batch(d, asm, name, specs):
                       washer_under_nut=bool(sp.get("washer_under_nut", False)),
                       label=lbl, inner_path=s.get("inner_path"))
     return total
+
+
+def pattern_batch(d, asm, name, specs):
+    """Build multiple pattern joints, mate all pairs in one add_mate call
+    (so 1-hole partners sharing a part or sub-assembly get >= 2 holes in
+    all), and fill each head pattern. Handles mirrored pairs per spec."""
+    return pattern_join(d, asm, name, pattern_prepare(d, asm, specs))
 
 
 def pattern_joint(d, asm, name, owner, mate, origin, z, x, points, size,

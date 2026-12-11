@@ -28,7 +28,6 @@ on the design and the study set-up); `--recompute` runs them again.
 import argparse
 import copy
 import hashlib
-import inspect
 import json
 import math
 import os
@@ -40,20 +39,16 @@ ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(ROOT, "python"))
 
-import fs_studies as FSS          # noqa: E402
 import fs_folders as FF  # noqa: E402
 import fs_spec as S                # noqa: E402
 import fs_rules as R               # noqa: E402
 import fs_frame as F               # noqa: E402
 import fs_accumulator as A         # noqa: E402
 import fs_frame_beam as FB         # noqa: E402
-from stage_frame import Receipt, _jsonable   # noqa: E402
+from stage_frame import UNCHECKED, _StandaloneCtx, _jsonable  # noqa: E402
+from lobole import stages          # noqa: E402
 from lobole.client import Client   # noqa: E402
 
-OUT = os.path.join(ROOT, "scratch", "fs_ev")
-CACHE = os.path.join(OUT, "cache", "accumulator_studies.json")
-DXF_DIR = os.path.join(OUT, "accumulator_dxf")
-THERMAL = os.path.join(OUT, "accumulator_thermal.json")
 MESH_MM = 5.0     # two elements' worth of a 2.5 mm wall's span per element
 
 FRAME_PARTS = {
@@ -85,7 +80,7 @@ def ok_regen(r, what):
 
 
 # ---------------------------------------------------------------------------
-def build_frame_parts(d, g, rec):
+def build_frame_parts(d, g, data):
     """The frame, one part per group (fs_frame.build on the group's
     members). A member whose cope partner sits in another part keeps its
     uncoped end: that metal lies inside the partner's own envelope, so a
@@ -107,7 +102,7 @@ def build_frame_parts(d, g, rec):
             d.call("set_material", body=i, material=F.MATERIAL)
         out[key] = {"part": part, "members": [m["name"] for m in sub.members],
                     "bodies": len(bodies), "wall_s": round(time.time() - t, 1)}
-    rec.r["frame_parts"] = out
+    data["frame_parts"] = out
     return out
 
 
@@ -130,7 +125,7 @@ def build_subset(d, sub):
     return f.build(log=None)
 
 
-def build_accumulator_parts(d, g, rec):
+def build_accumulator_parts(d, g, data):
     ms, shapes, _ = A.mounts(g)
     t = time.time()
     made = {}
@@ -149,12 +144,12 @@ def build_accumulator_parts(d, g, rec):
         made[f"bracket{i}"] = A.build_bracket(d, i, key)
         made[f"tab{i}"] = A.build_tab(d, i, key)
         made[f"gusset{i}"] = A.build_gusset(d, i, key)
-    rec.r["parts_build"] = {"segments_s": round(seg_s, 2),
-                            "all_s": round(time.time() - t, 1)}
-    rec.r["mounts"] = [{k: m[k] for k in (
+    data["parts_build"] = {"segments_s": round(seg_s, 2),
+                           "all_s": round(time.time() - t, 1)}
+    data["mounts"] = [{k: m[k] for k in (
         "name", "kind", "node", "member", "placement", "bolt_car_mm",
         "bolt_offset_from_node_mm", "shape", "tab")} for m in ms]
-    for m, row in zip(ms, rec.r["mounts"]):
+    for m, row in zip(ms, data["mounts"]):
         gm = A.bracket_geometry(*m["key"])
         row["plate_out_mm"] = round(gm["leg_out_mm"], 2)
         row["edge_over_hole"] = round(A.EDGE / A.HOLE, 2)
@@ -460,7 +455,7 @@ def section_masses(masses):
             for n in A.SECTION_SERIES]
 
 
-def run_fem(d, rec, ms, masses, cache, recompute, run=True):
+def run_fem(d, data, ms, masses, st):
     """The six EV 5.5.8 cases, each its own static study: the container's
     own mass by `gravity` at the case's acceleration, the contents' as a
     Force on the face each bears on. Supports: every bracket plate's
@@ -478,36 +473,12 @@ def run_fem(d, rec, ms, masses, cache, recompute, run=True):
              + masses["airbox"]["mass_g"]) / 1000.0
     occs = {o["name"]: o["id"] for o in d.call("list_occurrences")[
         "occurrences"]}
-    setup = {"mesh_mm": MESH_MM, "material": A.AL5052, "m_sections_kg":
-             [round(v, 4) for v in m_secs], "m_bay_kg": round(m_bay, 4),
-             "cases": A.LOAD_CASES,
-             "design": hashlib.sha1(open(A.__file__, "rb").read()
-                                    + inspect.getsource(run_fem).encode()
-                                    + inspect.getsource(structural_reads)
-                                    .encode()).hexdigest(),
-             "participants": sorted(occs),
-             "mounts": [(m["name"], m["position"]) for m in ms]}
-    key = hashlib.sha1(json.dumps(setup, sort_keys=True,
-                                  default=str).encode()).hexdigest()
-    if not recompute and cache.get("key") == key:
-        rec.r["studies"] = [dict(x, cached=True) for x in cache["studies"]]
-        rec.r["fem_setup"] = cache["setup"]
-        print("   studies: cached (not solved in this run; --recompute or "
-              "--check solves them)")
-        for row in rec.r["studies"]:
-            print(f"   {row['case']}: cached ({row.get('solver')}, solved "
-                  f"in {row.get('wall_s')} s), vm {_vm(row)} MPa (away "
-                  f"from supports "
-                  f"{row.get('max_von_mises_away_from_supports_mpa')}), "
-                  f"structural {row.get('structural_stress_mpa')} MPa FoS "
-                  f"welded {row.get('fos_welded_structural')}, disp "
-                  f"{(row.get('max_displacement_mm') or {}).get('value')}")
-        return rec.r["studies"]
-    if not run:
-        # studies off (fs_studies) and no cache that matches
-        rec.r["studies"] = [{"case": name, "state": FSS.UNCHECKED}
-                            for name, _, _ in A.LOAD_CASES]
-        return rec.r["studies"]
+    setup_out = {"mesh_mm": MESH_MM, "material": A.AL5052,
+                 "m_sections_kg": [round(v, 4) for v in m_secs],
+                 "m_bay_kg": round(m_bay, 4),
+                 "cases": A.LOAD_CASES,
+                 "participants": sorted(occs),
+                 "mounts": [(m["name"], m["position"]) for m in ms]}
     participants = [{"occurrence": occs[A.PARTS["floor"]], "role": "meshed",
                      "mesh_size": MESH_MM}]
     for n, i in occs.items():
@@ -516,13 +487,14 @@ def run_fem(d, rec, ms, masses, cache, recompute, run=True):
                                  "mesh_size": MESH_MM})
     sim = d.call("add_simulation", subject=asm, name="TSAC 40/40/20 g",
                  mesh_size_mm=MESH_MM, participants=participants)
+    sim_id = sim["id"]
     simname = sim.get("name", "TSAC 40/40/20 g")
     out = []
     for name, u, g_n in A.LOAD_CASES:
         a = g_n * S.G
-        st = d.call("add_study", type="static", name=f"EV 5.5.8 {name}",
-                    simulation=simname, material=A.AL5052)
-        sid = st["id"]
+        study_r = d.call("add_study", type="static", name=f"EV 5.5.8 {name}",
+                         simulation=simname, material=A.AL5052)
+        sid = study_r["id"]
         d.call("set_study", id=sid, simulation=simname, mesh_size=MESH_MM,
                gravity=[u[0] * a, u[1] * a, u[2] * a], converge="never")
         for m in ms:
@@ -551,22 +523,26 @@ def run_fem(d, rec, ms, masses, cache, recompute, run=True):
                           "on": f"{on} ({which})", "kg": round(kg, 3),
                           "n": round(f_n, 1)})
         t = time.time()
-        res = d.request("run_study", {"id": sid, "simulation": simname},
-                        timeout=3600.0)
-        wall = time.time() - t
-        if res.get("error"):
-            out.append({"case": name, "error": res["error"],
-                        "wall_s": round(wall, 1), "loads": loads})
-            print(f"   {name}: ERROR {res['error']}")
+        row_s = st.study(sid, simulation=sim_id, timeout_s=3600.0)
+        wall = row_s.get("solve_s")
+        if wall is None:
+            wall = time.time() - t
+        if row_s["how"] == "unchecked":
+            out.append({"case": name, "state": UNCHECKED, "loads": loads})
             continue
-        sr = d.call("study_results", id=sid, simulation=simname)
+        sr = row_s.result or {}
+        if sr.get("error"):
+            out.append({"case": name, "error": sr["error"],
+                        "wall_s": round(wall, 1), "loads": loads})
+            print(f"   {name}: ERROR {sr['error']}")
+            continue
         top = {k: sr.get(k) for k in ("max_von_mises_mpa",
                                        "max_displacement_mm",
                                        "factor_of_safety", "solver",
                                        "elements", "nodes",
                                        "peak_at_support_edge")}
         row = {"case": name, "study": f"EV 5.5.8 {name}",
-               "solver": sr.get("solver") or res.get("solver"),
+               "solver": sr.get("solver"),
                "wall_s": round(wall, 1), "nodes": sr.get("nodes"),
                "elements": sr.get("elements"),
                "dof": (sr.get("nodes") or 0) * 3,
@@ -615,13 +591,8 @@ def run_fem(d, rec, ms, masses, cache, recompute, run=True):
               f"{row['structural_stress_mpa']} MPa FoS welded "
               f"{row['fos_welded_structural']}, disp "
               f"{(top['max_displacement_mm'] or {}).get('value')}")
-    setup_out = {k: v for k, v in setup.items() if k != "design"}
-    rec.r["studies"] = out
-    rec.r["fem_setup"] = setup_out
-    if all("error" not in s for s in out):
-        os.makedirs(os.path.dirname(CACHE), exist_ok=True)
-        json.dump({"key": key, "studies": out, "setup": setup_out},
-                  open(CACHE, "w"), indent=1, default=_jsonable)
+    data["studies"] = out
+    data["fem_setup"] = setup_out
     return out
 
 
@@ -631,20 +602,20 @@ def _vm(s):
 
 
 # ---------------------------------------------------------------------------
-def thermal_receipt():
-    """fs_acc_thermal's receipt (no app, ~5 s): run again when it is
-    missing or older than the modules it is computed from."""
+def thermal_receipt(out_dir, st=None):
+    """fs_acc_thermal's receipt (no app, ~5 s): memoized on its sources."""
     import fs_acc_thermal as T
     import fs_laptime as LT
     srcs = [A.__file__, T.__file__, LT.__file__, S.__file__]
-    if not os.path.exists(THERMAL) or os.path.getmtime(THERMAL) < max(
-            os.path.getmtime(f) for f in srcs):
+    thermal_p = os.path.join(out_dir, "accumulator_thermal.json")
+
+    def compute():
         T.main()
-    th = json.load(open(THERMAL))
-    stale = False
-    des = th["runs"]["design: rows, derate on"]
-    raw = th["runs"]["rows, no derate (what the AMS would see)"]
-    return {"stale": stale, "operating_point": th["operating_point"],
+        th = json.load(open(thermal_p))
+        des = th["runs"]["design: rows, derate on"]
+        raw = th["runs"]["rows, no derate (what the AMS would see)"]
+        return {
+            "stale": False, "operating_point": th["operating_point"],
             "conductance": th["conductance"],
             "needed_w_k": th["needed_w_k"],
             "fan_options": th["fan_options"],
@@ -658,7 +629,43 @@ def thermal_receipt():
             "hot_day_35c": {k: th["runs"]["air and start at 35 C, derate on"]
                             [k] for k in ("t_hottest_max_c", "laps_derated",
                                           "time_s")},
-            "source": "scratch/fs_ev/accumulator_thermal.json"}
+            "source": (os.path.relpath(thermal_p, ROOT)
+                       if os.path.abspath(thermal_p).startswith(ROOT + os.sep)
+                       else thermal_p),
+        }
+
+    if st is not None and hasattr(st, "memo"):
+        src_hashes = {
+            os.path.basename(f): hashlib.sha256(open(f, "rb").read()).hexdigest()
+            for f in srcs
+        }
+        return st.memo("thermal", src_hashes, compute)
+    if (not os.path.exists(thermal_p)
+            or os.path.getmtime(thermal_p) < max(os.path.getmtime(f)
+                                                 for f in srcs)):
+        return compute()
+    th = json.load(open(thermal_p))
+    des = th["runs"]["design: rows, derate on"]
+    raw = th["runs"]["rows, no derate (what the AMS would see)"]
+    return {
+        "stale": False, "operating_point": th["operating_point"],
+        "conductance": th["conductance"],
+        "needed_w_k": th["needed_w_k"],
+        "fan_options": th["fan_options"],
+        "hottest_no_derate_c": raw["t_hottest_max_c"],
+        "hottest_with_derate_c": des["t_hottest_max_c"],
+        "air_out_max_c": raw["t_air_out_max_c"],
+        "rows_end_no_derate_c": raw["t_rows_end_c"],
+        "laps_derated": des["laps_derated"],
+        "derate_cost_s": th["derate_cost_s"],
+        "derate_cost_points": th["derate_cost_points"],
+        "hot_day_35c": {k: th["runs"]["air and start at 35 C, derate on"][k]
+                        for k in ("t_hottest_max_c", "laps_derated",
+                                  "time_s")},
+        "source": (os.path.relpath(thermal_p, ROOT)
+                   if os.path.abspath(thermal_p).startswith(ROOT + os.sep)
+                   else thermal_p),
+    }
 
 
 def firewall_check(g, ms):
@@ -681,37 +688,43 @@ def firewall_check(g, ms):
 
 # ---------------------------------------------------------------------------
 def main():
+    st = stages.current()
     ap = argparse.ArgumentParser()
-    ap.add_argument("--port", type=int, required=True)
-    FSS.add_args(ap)
-    ap.add_argument("--fem-only", action="store_true",
-                    help="a development run: build, mass and the studies; "
-                    "no requirements, lift or clash checks (its receipt "
-                    "says so and is not a stage's)")
-    ap.add_argument("--save", default=os.path.join(OUT, "accumulator.lob"))
+    ap.add_argument("--port", type=int, required=(st is None))
+    if st is None:
+        ap.add_argument("--studies", action="store_true")
+        ap.add_argument("--recompute", action="store_true")
+        ap.add_argument("--fem-only", action="store_true",
+                        help="a development run: build, mass and the studies; "
+                        "no requirements, lift or clash checks (its receipt "
+                        "says so and is not a stage's)")
+        ap.add_argument("--save", default=None)
     args = ap.parse_args()
-    os.makedirs(OUT, exist_ok=True)
-    rec = Receipt()
+    out_dir = str(st.out) if st is not None else S.out_dir()
+    dxf_dir = os.path.join(out_dir, "accumulator_dxf")
+    os.makedirs(out_dir, exist_ok=True)
+    if st is None:
+        d = Client(port=args.port, timeout=900.0)
+        mode = ("recompute" if args.recompute else
+                "studies" if args.studies else "default")
+        st = _StandaloneCtx(d, out_dir, mode=mode)
+        d.call("new_project")
+    else:
+        d = st.app._remote
+    data = st.data
     rules = []
-    d = Client(port=args.port, timeout=900.0)
-    cache = {}
-    if os.path.exists(CACHE):
-        try:
-            cache = json.load(open(CACHE))
-        except ValueError:
-            cache = {}
 
-    with rec.step("design (frame graph, mounts, pack, cells, cooling)"):
+    with st.step("design (frame graph, mounts, pack, cells, cooling)"):
         g = F.design()
         ms0, _, _ = A.mounts(g)
-        rec.r["pack"] = A.pack_numbers()
-        rec.r["cell"] = A.CELL
-        rec.r["cell_stress_ev_5_5_14"] = A.cell_stress()
-        rec.r["material_choice"] = A.material_choice()
-        rec.r["thermal"] = thermal_receipt()
-        rec.r["mount_screen"] = A.mount_clearance(g, ms0)
-        rec.r["firewall"] = firewall_check(g, ms0)
-        rec.r["layout"] = {
+        data["pack"] = A.pack_numbers()
+        data["cell"] = A.CELL
+        data["cell_stress_ev_5_5_14"] = A.cell_stress()
+        data["material_choice"] = A.material_choice()
+        data["thermal"] = thermal_receipt(out_dir, st=st)
+        data["mount_screen"] = A.mount_clearance(g, ms0)
+        data["firewall"] = firewall_check(g, ms0)
+        data["layout"] = {
             "box_reserved": S.ACCUMULATOR_BOX,
             "container_outer": {"x": [A.X0, A.X1], "y": [-A.YL, A.YL],
                                 "z": [A.Z0, A.Z_TOP]},
@@ -727,19 +740,18 @@ def main():
             "thickness_mm": {"floor": A.FLOOR_T, "walls": A.WALL_T,
                              "lid": A.LID_T, "brackets": A.BRACKET_T,
                              "tabs_steel": A.TAB_T}}
-        sc = [r for r in rec.r["mount_screen"] if r["clearance_mm"] < 0.05]
+        sc = [r for r in data["mount_screen"] if r["clearance_mm"] < 0.05]
         if sc:
             raise SystemExit(f"mounts meet the frame (screen): {sc}")
         rules.append(R.report("EV 5.5.8", None, None, "see the FEM rows"))
-    d.call("new_project")
     d.call("rename_part", part=d.call("list_parts")["parts"][0]["name"],
            new_name="scratch")
-    with rec.step("frame in the app (4 parts by group)"):
-        build_frame_parts(d, g, rec)
-    with rec.step("accumulator parts"):
-        made, ms = build_accumulator_parts(d, g, rec)
+    with st.step("frame in the app (4 parts by group)"):
+        build_frame_parts(d, g, data)
+    with st.step("accumulator parts"):
+        made, ms = build_accumulator_parts(d, g, data)
 
-    with rec.step("assemblies"):
+    with st.step("assemblies"):
         place_open(d)
         place_shell(d)
         seg_env = build_segment_envelope(d)
@@ -785,8 +797,8 @@ def main():
             o_rm[f"seg{k}"] = occ(d, segment_part(k), f"Segment {k + 1}",
                                   A.segment_origin(k))
 
-    with rec.step("sheet metal: checks, flat patterns, DXF"):
-        os.makedirs(DXF_DIR, exist_ok=True)
+    with st.step("sheet metal: checks, flat patterns, DXF"):
+        os.makedirs(dxf_dir, exist_ok=True)
         sheet = {}
         keys = ["floor", "u", "side", "centre", "cross", "partition",
                 "lid"]
@@ -801,10 +813,10 @@ def main():
                                                "name": "Flat pattern",
                                                "body_id": base})
             ok_regen(r, part + " flat")
-            st = d.call("get_state")["bodies"][0]
-            size = [round(st["bbox_max"][i] - st["bbox_min"][i], 2)
+            bs = d.call("get_state")["bodies"][0]
+            size = [round(bs["bbox_max"][i] - bs["bbox_min"][i], 2)
                     for i in range(3)]
-            path = os.path.join(DXF_DIR, part.replace(" ", "_") + ".dxf")
+            path = os.path.join(dxf_dir, part.replace(" ", "_") + ".dxf")
             dx = d.call("export_dxf", path=path, mark=part)
             d.call("suppress_feature", feature_id=r["id"], suppressed=True)
             cfg = d.call("add_configuration", name="Flat")["id"]
@@ -816,12 +828,14 @@ def main():
                            "bend_radius_mm": rules_["bend_radius_mm"],
                            "violations": chk["violations"],
                            "bends": len(bends), "blank_bbox_mm": size,
-                           "dxf": os.path.relpath(path, ROOT),
+                           "dxf": (os.path.relpath(path, ROOT)
+                                   if os.path.abspath(path).startswith(
+                                       ROOT + os.sep) else path),
                            "dxf_ok": not dx.get("error")}
-        rec.r["sheet_metal"] = sheet
-        for f in os.listdir(DXF_DIR):     # an old design's blanks
+        data["sheet_metal"] = sheet
+        for f in os.listdir(dxf_dir):     # an old design's blanks
             if f.endswith(".dxf") and f[:-4].replace("_", " ") not in sheet:
-                os.remove(os.path.join(DXF_DIR, f))
+                os.remove(os.path.join(dxf_dir, f))
         t_floor = sheet[A.PARTS["floor"]]["thickness_mm"]
         t_walls = min(sheet[A.PARTS[k]]["thickness_mm"] for k in
                       ("u", "side", "centre", "cross", "partition", "lid"))
@@ -842,7 +856,7 @@ def main():
                               "T 10.1.4 e/D >= 1.5 on the hole",
                               by="stage_accumulator (app)"))
 
-    with rec.step("geometry and mass"):
+    with st.step("geometry and mass"):
         geo = {}
         parts = [p for k, p in A.PARTS.items()] + \
             [A.bracket_part(i) for i in range(len(ms))] + \
@@ -854,7 +868,7 @@ def main():
             geo[part] = {"ok": cg.get("ok"), "issues": [
                 i for i in cg.get("issues", []) if i.get("severity") !=
                 "info"]}
-        rec.r["check_geometry"] = geo
+        data["check_geometry"] = geo
         masses = {f"segment{n}": mass_corrected(d, A.SEGMENT_PART[n])
                   for n in set(A.SECTION_SERIES)}
         for k in ("floor", "u", "side", "centre", "cross", "partition",
@@ -872,7 +886,7 @@ def main():
             masses[f"bracket{i}"] = mass_corrected(d, A.bracket_part(i))
             masses[f"gusset{i}"] = mass_corrected(d, A.gusset_part(i))
             masses[f"tab{i}"] = mass_corrected(d, A.tab_part(i))
-        rec.r["masses"] = masses
+        data["masses"] = masses
         for n in set(A.SECTION_SERIES):
             cells = sum(cells_in(b["volume_mm3"]) for b in d.call(
                 "mass_properties", part=A.SEGMENT_PART[n])["bodies"]
@@ -925,7 +939,7 @@ def main():
         d.call("set_active_part", part="Accumulator")
         mp = d.call("mass_properties")
         cog = [v / tot for v in mom]
-        rec.r["mass"] = {
+        data["mass"] = {
             "accumulator_kg": round(tot / 1000.0, 2),
             "accumulator_cog_mm": [round(v, 1) for v in cog],
             "by_group_kg": {k: round(v, 2) for k, v in groups.items()},
@@ -946,28 +960,31 @@ def main():
                     "cell and the stated envelope masses; the frame's tabs "
                     "are the frame's mass"}
         loads = A.mount_loads(tot / 1000.0, cog, ms)
-        rec.r["mount_loads_n"] = loads
-        rec.r["tab_check"] = A.tab_stress(ms, loads)
+        data["mount_loads_n"] = loads
+        data["tab_check"] = A.tab_stress(ms, loads)
         sec = section_masses(masses)
         # EV 5.3.4: the section = its segment, its liners and, conservative,
         # the two cross/end walls and the side walls' share bounding it
         walls = 2 * masses["cross"]["mass_g"] / 1000.0
-        rec.r["section_mass_kg"] = [round(v + walls, 3) for v in sec]
+        data["section_mass_kg"] = [round(v + walls, 3) for v in sec]
 
-    if args.fem_only:
-        rec.r["fem_only"] = True
-        run_fem(d, rec, ms, rec.r["masses"], cache, args.recompute)
-        rec.write(os.path.join(OUT, "accumulator_fem_only.json"))
+    if isinstance(st, _StandaloneCtx) and args.fem_only:
+        data["fem_only"] = True
+        run_fem(d, data, ms, data["masses"], st)
+        with open(os.path.join(out_dir, "accumulator_fem_only.json"), "w") as fh:
+            json.dump({"stage": "accumulator", "data": data,
+                       "steps": data["steps"], "failures": st.failures},
+                      fh, indent=2, default=_jsonable)
         return
-    with rec.step("requirements: EV 5.3.4 (and its controls), T 3.15.3, "
-                  "EV 5.5.1"):
+    with st.step("requirements: EV 5.3.4 (and its controls), T 3.15.3, "
+                 "EV 5.5.1"):
         worst = max(range(A.SECTIONS), key=lambda k: A.SECTION_SERIES[k])
         for name, val in (("acc_section_series", A.SECTION_SERIES[worst]),
                           ("acc_cell_v_max", A.CELL["v_max"]),
                           ("acc_cell_ah", A.CELL["capacity_ah"]),
                           ("acc_parallel", A.PARALLEL),
                           ("acc_section_kg",
-                           round(max(rec.r["section_mass_kg"]), 4)),
+                           round(max(data["section_mass_kg"]), 4)),
                           ("acc_ctrl_section_series", 29),
                           ("acc_ctrl_energy_series", 27)):
             d.call("set_variable", name=name, expression=f"{val:.6g}",
@@ -1025,25 +1042,31 @@ def main():
                        "b": o_car[b], "mode": "exact"},
                 {"kind": "at_least", "value": val}, "T 3.15.3", expect,
                 "T 3.15.3")
-        rec.r["requirements_defined"] = reqs
+        data["requirements_defined"] = reqs
 
-    with rec.step("check requirements"):
+    with st.step("check requirements"):
         res = d.request("check_requirements", {}, timeout=1800.0)
         rows = res.get("rows") or res.get("requirements") or []
         byid = {r.get("id"): r for r in rows}
         out = []
         for q in reqs:
             r = byid.get(q["id"], {})
-            st = r.get("state")
-            out.append({"name": q["name"], "state": st,
+            stt = r.get("state")
+            out.append({"name": q["name"], "state": stt,
                         "value": r.get("value"), "expect": q["expect"],
-                        "as_expected": st == q["expect"],
+                        "as_expected": stt == q["expect"],
                         "detail": r.get("detail") or r.get("message")})
-            print(f"   {st!s:8s} {r.get('value')!s:>12.12s}  {q['name']}")
-        rec.r["requirements"] = out
+            if q["expect"] == "fail":
+                if stt != "fail":
+                    st.fail("negative control",
+                            f"{q['name']}: expected fail, got {stt}")
+                if q["id"] is not None:
+                    d.call("remove_requirement", id=q["id"])
+            print(f"   {stt!s:8s} {r.get('value')!s:>12.12s}  {q['name']}")
+        data["requirements"] = out
 
-    with rec.step("removal in the car: segments, the TSAC and its mounts "
-                  "lifted straight up past the frame (check_insertion)"):
+    with st.step("removal in the car: segments, the TSAC and its mounts "
+                 "lifted straight up past the frame (check_insertion)"):
         d.call("set_active_part", part="Accumulator in frame")
         lift = []
         ax = {"origin_mm": [0, 0, 0], "direction": [0, 0, 1]}
@@ -1059,7 +1082,7 @@ def main():
                              "interfering_mm": r.get("interfering_mm"),
                              "from_mm": r.get("from_mm"),
                              "error": r.get("error")})
-        rec.r["lift_in_car"] = lift
+        data["lift_in_car"] = lift
         d.call("set_active_part", part="TSAC segment removal")
         rm = []
         for k in range(A.SECTIONS):
@@ -1070,20 +1093,20 @@ def main():
                        else "fail", "travel_mm": r.get("travel_mm"),
                        "interfering_mm": r.get("interfering_mm"),
                        "worst_depth_mm": r.get("worst_depth_mm")})
-        rec.r["segment_removal_ev_5_3_3"] = rm
+        data["segment_removal_ev_5_3_3"] = rm
         blocked = sorted({(x["what"], x["past"]) for x in lift
                           if not x["pass"]})
         print(f"   blocked: {blocked}")
 
-    with rec.step("clash sweeps; mounts and tabs against the frame"):
+    with st.step("clash sweeps; mounts and tabs against the frame"):
         for flat in ("TSAC structure (FEM)", "TSAC segment removal",
                      "TSAC open", "TSAC box (flat)"):
             d.call("set_active_part", part=flat)
             c2 = d.call("interference", mode="exact")
-            rec.r["clash_sweep_" + flat] = {k: c2.get(k) for k in
-                                            ("clashes", "checked",
-                                             "box_cleared", "unchecked")
-                                            if k in c2}
+            data["clash_sweep_" + flat] = {k: c2.get(k) for k in
+                                           ("clashes", "checked",
+                                            "box_cleared", "unchecked")
+                                           if k in c2}
             print(f"   {flat}: clashes {c2.get('clashes')}")
         d.call("set_active_part", part="Accumulator in frame")
         fx = []
@@ -1096,28 +1119,23 @@ def main():
                            "state": r.get("state"),
                            "volume_mm3": r.get("volume_mm3"),
                            "distance_mm": r.get("distance")})
-        rec.r["mounts_vs_frame"] = fx
+        data["mounts_vs_frame"] = fx
         bad = [(x["what"], x["frame"], x["volume_mm3"]) for x in fx
                if x["state"] == "clash"]
         print("   mounts/tabs/shell clashing the frame:", bad)
 
-    with rec.step("FEM: EV 5.5.8 at 40/40/20 g (assembly studies)"):
-        run = args.studies or args.check
-        # (--check solves them again: it proves the project, not the cache)
-        studies = run_fem(d, rec, ms, rec.r["masses"], cache,
-                          (args.recompute or args.check) and run, run)
-        rec.r["studies_mode"] = {"solved": run, "cached": any(
-            x.get("cached") for x in studies)}
-        if any(x.get("state") == FSS.UNCHECKED for x in studies):
+    with st.step("FEM: EV 5.5.8 at 40/40/20 g (assembly studies)"):
+        studies = run_fem(d, data, ms, data["masses"], st)
+        if any(x.get("state") == UNCHECKED for x in studies):
             rules[0] = dict(R.report("EV 5.5.8", None, None, "its study "
-                                     "was not run (fs_studies)",
+                                     "was not run (default mode)",
                                      by="stage_accumulator (app)"),
-                            result=FSS.UNCHECKED)
+                            result=UNCHECKED)
         else:
             worst = max((s for s in studies if s.get("max_von_mises_mpa")),
                         key=_vm, default=None)
             tabs_ok = all(t["fos_welded_180"] >= 1.0
-                          for t in rec.r["tab_check"].values())
+                          for t in data["tab_check"].values())
             ok = worst is not None and all("error" not in s for s in studies) \
                 and min(s["fos_welded_structural"] for s in studies) >= 1.0 \
                 and tabs_ok
@@ -1129,20 +1147,20 @@ def main():
                 "fos_welded_structural_min": min(
                     s["fos_welded_structural"] for s in studies),
                 "frame_tabs_fos_min": min(t["fos_welded_180"] for t in
-                                          rec.r["tab_check"].values()),
-                "cell_stress_pass": rec.r["cell_stress_ev_5_5_14"]["pass"],
+                                          data["tab_check"].values()),
+                "cell_stress_pass": data["cell_stress_ev_5_5_14"]["pass"],
                 "bracket_bearing_fos_min": min(
                     t["bearing_fos_155"] for t in
-                    rec.r["tab_check"].values()),
+                    data["tab_check"].values()),
                 # the design's own target (round 4): every one of the
                 # three at 1.5 or more, not only the rule's 1.0
                 "design_fos_target": 1.5,
                 "design_target_met": min(
                     [s["fos_welded_structural"] for s in studies]
                     + [t["fos_welded_180"] for t in
-                       rec.r["tab_check"].values()]
+                       data["tab_check"].values()]
                     + [t["bearing_fos_155"] for t in
-                       rec.r["tab_check"].values()]) >= 1.5},
+                       data["tab_check"].values()]) >= 1.5},
                 "app static assembly studies (GPU), 5052 welded yield 89.6 "
                 "MPa, judged on the structural stress at 1 t from a peak "
                 "that is one node on a re-entrant weld corner; the frame's "
@@ -1151,17 +1169,17 @@ def main():
                 by="stage_accumulator (app)")
 
     # --- the rules report -------------------------------------------------
-    rq = {r["name"]: r for r in rec.r["requirements"]}
+    rq = {r["name"]: r for r in data["requirements"]}
 
-    def st(name):
+    def req_pass(name):
         return rq[name]["state"] == "pass"
-    pk = rec.r["pack"]
-    rules.append(R.report("EV 5.3.4", st("EV 5.3.4 section voltage <= 120 V")
-                          and st("EV 5.3.4 section energy <= 6 MJ (EV 5.1.2)")
-                          and st("EV 5.3.4 section mass <= 12 kg"),
+    pk = data["pack"]
+    rules.append(R.report("EV 5.3.4", req_pass("EV 5.3.4 section voltage <= 120 V")
+                          and req_pass("EV 5.3.4 section energy <= 6 MJ (EV 5.1.2)")
+                          and req_pass("EV 5.3.4 section mass <= 12 kg"),
                           {"v": pk["section_v_max"],
                            "mj": pk["section_energy_mj_ev512"],
-                           "kg": max(rec.r["section_mass_kg"]),
+                           "kg": max(data["section_mass_kg"]),
                            "per_section": [{k: s[k] for k in (
                                "series", "v_max", "energy_mj_ev512")}
                                for s in pk["sections"]],
@@ -1182,13 +1200,13 @@ def main():
     upper = g.find("Rear upper rail L")
     up_bot = min(q[2] for q in upper["points"]) - upper["od"] / 2.0
     rules.append(R.report("EV 5.5.1", A.Z_TOP <= up_bot and
-                          st("TSAC clear of the other frame members"),
+                          req_pass("TSAC clear of the other frame members"),
                           {"tsac_top_mm": round(A.Z_TOP, 1),
                            "upper_member_bottom_mm": round(up_bot, 1),
                            "attached": f"{len(ms)} brackets"},
                           "inside the rear bay, under its upper member",
                           by="stage_accumulator"))
-    rm = rec.r["segment_removal_ev_5_3_3"]
+    rm = data["segment_removal_ev_5_3_3"]
     walls = {"cross wall": A.slot_fraction(A.COMP_Y, A.slot_rects(
         A.comp_y(0)[0])), "partition": A.slot_fraction(A.W_IN,
                                                         A.rear_slots()),
@@ -1196,7 +1214,7 @@ def main():
                                                         A.rear_slots()),
              "lid": len(A.FAN_Y) * math.pi / 4 * A.FAN_HOLE ** 2
              / ((A.X1 - A.X0) * 2 * A.YL)}
-    rec.r["extra_checks"] = {
+    data["extra_checks"] = {
         "EV 5.3.3": {"pass": all(r["state"] == "pass" for r in rm),
                      "rows": rm},
         "EV 5.5.11": {"pass": abs((A.Z_FLOOR + A.WALL_H) - A.Z_LID) < 1e-6,
@@ -1204,7 +1222,7 @@ def main():
                       "lid_underside_mm": round(A.Z_LID, 3),
                       "internal_walls": "central wall + 4 cross walls + "
                       "the partition, floor to lid"},
-        "EV 5.5.14": rec.r["cell_stress_ev_5_5_14"],
+        "EV 5.5.14": data["cell_stress_ev_5_5_14"],
         "EV 5.5.18": {"pass": max(walls.values()) < 0.25,
                       "cutout_fraction": {k: round(v, 3)
                                           for k, v in walls.items()},
@@ -1221,27 +1239,36 @@ def main():
                      "how": "one at each section's downstream end and one "
                      "at the pack end: both poles of every segment"},
         "EV 5.5.8 design mass": {
-            "pass": rec.r["mass"]["accumulator_kg"] <= FB.TSAC_KG,
-            "accumulator_kg": rec.r["mass"]["accumulator_kg"],
+            "pass": data["mass"]["accumulator_kg"] <= FB.TSAC_KG,
+            "accumulator_kg": data["mass"]["accumulator_kg"],
             "frame_case_kg": FB.TSAC_KG,
             "how": "the frame's EV 5.5.8 case (fs_frame_beam.TSAC_KG) "
             "carries at least the pack as built"},
         "T 10.1.4": {"pass": A.EDGE / A.HOLE >= 1.5,
                      "e_over_d": round(A.EDGE / A.HOLE, 2)},
-        "EV 5.8.4": {"pass": (rec.r["thermal"].get("hottest_no_derate_c")
+        "EV 5.8.4": {"pass": (data["thermal"].get("hottest_no_derate_c")
                               or 99) < 60.0,
-                     "hottest_cell_endurance_c": rec.r["thermal"].get(
+                     "hottest_cell_endurance_c": data["thermal"].get(
                          "hottest_no_derate_c"),
                      "limit_c": 60.0, "how": "fs_acc_thermal: the last row "
                      "at the end of endurance with the derate OFF"},
     }
-    rec.r["rules"] = rules
-    rec.r["rules_summary"] = {r["id"]: r["result"] for r in rules}
-    if args.save:
-        rec.r["tab_folders"] = FF.file_tabs(d)
-        d.call("save_project", path=args.save)
-        rec.r["project"] = os.path.relpath(args.save, ROOT)
-    rec.write(os.path.join(OUT, "accumulator.json"))
+    data["rules"] = rules
+    data["rules_summary"] = {r["id"]: r["result"] for r in rules}
+    data["tab_folders"] = FF.file_tabs(d)
+    st.verify(recompute=False)
+    if isinstance(st, _StandaloneCtx):
+        save_p = args.save or os.path.join(out_dir, "accumulator.lob")
+        d.call("save_project", path=save_p)
+        data["project"] = (os.path.relpath(save_p, ROOT)
+                           if os.path.abspath(save_p).startswith(
+                               ROOT + os.sep) else save_p)
+        with open(os.path.join(out_dir, "accumulator.json"), "w") as fh:
+            json.dump({"stage": "accumulator", "data": data,
+                       "steps": data["steps"], "failures": st.failures},
+                      fh, indent=2, default=_jsonable)
+    else:
+        data.update(S.plain_json(data))
 
 
 if __name__ == "__main__":

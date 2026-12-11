@@ -25,7 +25,6 @@ the GPU: the brake pedal at T 6.1.10's 2 kN and the head restraint at T
 scratch/fs_ev/cache/controls_studies.json (`--recompute` reruns them).
 """
 import argparse
-import hashlib
 import json
 import math
 
@@ -39,7 +38,6 @@ ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(ROOT, "python"))
 
-import fs_studies as FSS          # noqa: E402
 import fs_folders as FF  # noqa: E402
 import fs_shapes as SH             # noqa: E402
 import fs_spec as S                # noqa: E402
@@ -48,11 +46,10 @@ import fs_frame as F               # noqa: E402
 import fs_templates as T           # noqa: E402
 import fs_controls as C            # noqa: E402
 from fs_shapes import plane_face   # noqa: E402
-from stage_frame import Receipt, _jsonable   # noqa: E402
+from stage_frame import UNCHECKED, _StandaloneCtx, _jsonable  # noqa: E402
+from lobole import stages          # noqa: E402
 from lobole.client import Client   # noqa: E402
 
-OUT = os.path.join(ROOT, "scratch", "fs_ev")
-CACHE = os.path.join(OUT, "cache", "controls_studies.json")
 PEDAL_MESH = 2.0     # the pedal's 16 mm arm takes 8 quadratic tets across
 HR_MESH = 3.0        # the 3 mm plate: one tet through it
 FOOTWELL = ["Bulkhead bottom", "Bulkhead side L", "Bulkhead side R",
@@ -888,7 +885,7 @@ def build_rack_mount(d, rm):
                 "mode": "new_body", "end_mode": "blind"})
 
 
-def build_refs(d, g, pd, rec, rm=None):
+def build_refs(d, g, pd, data, rm=None):
     L = g.lay
     made = {}
     if rm is not None:
@@ -934,63 +931,41 @@ def build_refs(d, g, pd, rec, rm=None):
             for i in range(len(pts) - 1):
                 T.rod(d, f"{n} {i}", pts[i], pts[i + 1], m["od"] / 2.0)
         made[key] = nm
-    rec.r["reference_parts"] = made
+    data["reference_parts"] = made
     return made
 
 
 # ---------------------------------------------------------------------------
-RUN_STUDIES = [False]      # set by main from --studies / --check
-
-
-def run_static(d, name, partname, mesh, material, supports, loads, cache,
-               recompute, key_extra):
+def run_static(d, name, partname, mesh, material, supports, loads, st):
     d.call("set_active_part", part=partname)
-    setup = {"mesh": mesh, "material": material, "supports": supports,
-             "loads": loads, "extra": key_extra}
-    key = hashlib.sha1(json.dumps(setup, sort_keys=True,
-                                  default=str).encode()).hexdigest()
-    if not recompute and key in cache:
-        c = cache[key]
-        print(f"   {name}: cached (not solved in this run), vm "
-              f"{c.get('max_von_mises_mpa')} MPa, FoS "
-              f"{c.get('factor_of_safety')}, disp "
-              f"{c.get('max_displacement_mm')} mm")
-        return dict(c, cached=True)
-    if not RUN_STUDIES[0]:
-        # studies off (fs_studies) and no cache that matches
-        return {"state": FSS.UNCHECKED, "study": name, "cached": False,
-                "factor_of_safety": None, "max_von_mises_mpa": None,
-                "max_displacement_mm": None, "solver": None}
-    st = d.call("add_study", type="static", name=name, subject=partname)
-    sid = st.get("id", st.get("study"))
+    sr_r = d.call("add_study", type="static", name=name, subject=partname)
+    sid = sr_r.get("id", sr_r.get("study"))
     ok(d.call("set_study", study=sid, mesh_size=mesh, material=material,
               converge="never"), "set_study")
     for s in supports:
         ok(d.call("add_load", study=sid, **s), "support")
     for ld in loads:
         ok(d.call("add_load", study=sid, **ld), "load")
+    part_id = next(p["id"] for p in d.call("list_parts")["parts"]
+                   if p["name"] == partname)
+    sim_id = next(sm["id"] for sm in d.call("list_simulations")["simulations"]
+                  if sm["subject"]["id"] == part_id)
     t = time.time()
-    d.call("run_study", study=sid, **{"async": True})
-    solver = None
-    while True:
-        s = d.call("study_status", study=sid)
-        solver = s.get("solver") or solver
-        if not s.get("running"):
-            break
-        if time.time() - t > 900.0:
-            d.call("cancel_study", study=sid)
-            raise SystemExit(f"{name}: ran past 15 min, cancelled")
-        time.sleep(1.0)
-    wall = time.time() - t
-    if s.get("error") or not s.get("has_results"):
-        raise SystemExit(f"{name}: did not solve: {s}")
-    res = d.call("study_results", study=sid)
+    row = st.study(sid, simulation=sim_id, timeout_s=900.0)
+    wall = row.get("solve_s")
+    if wall is None:
+        wall = time.time() - t
+    if row["how"] == "unchecked":
+        return {"state": UNCHECKED, "study": name, "how": row["how"],
+                "factor_of_safety": None, "max_von_mises_mpa": None,
+                "max_displacement_mm": None, "solver": None}, None, None
+    res = row.result or {}
 
     def v(k):
         x = res.get(k)
         return x.get("value") if isinstance(x, dict) else x
     vm = v("max_von_mises_mpa")
-    out = {"study": name, "solver": res.get("solver") or solver,
+    out = {"study": name, "solver": res.get("solver"),
            "wall_s": round(wall, 1), "nodes": res.get("nodes"),
            "elements": res.get("elements"),
            "dof": (res.get("nodes") or 0) * 3, "mesh_mm": mesh,
@@ -1002,11 +977,7 @@ def run_static(d, name, partname, mesh, material, supports, loads, cache,
            "reaction_total": res.get("reaction_total")}
     print(f"   {name}: {out['solver']}, {wall:.0f} s, {out['nodes']} nodes, "
           f"vm {vm} MPa, FoS {out['factor_of_safety']}")
-    cache[key] = out
-    os.makedirs(os.path.dirname(CACHE), exist_ok=True)
-    with open(CACHE, "w") as fh:
-        json.dump(cache, fh, indent=1, default=_jsonable)
-    return out
+    return out, row, res
 
 
 def faces_of(d):
@@ -1190,7 +1161,7 @@ def tray_bolts(g, pd):
     return [tb["bolt"] for tb in C.tray_tabs(pd, g)]
 
 
-def pedal_box_study(d, pd, g, cache, recompute):
+def pedal_box_study(d, pd, g, st):
     """T 6.1.10's 2 kN through the pedal box: the tray (4 mm), the MC
     bracket with its gussets and the brake pedal's pivot clevises as ONE
     body (welded, 6061-T6 re-aged), the cylinders' 8.4 kN on the bracket's
@@ -1265,36 +1236,41 @@ def pedal_box_study(d, pd, g, cache, recompute):
     sups = [{"type": "fixed", "face": under,
              "region": {"center_mm": [x, y, tr["z"][0]], "radius_mm": 9.0}}
             for x, y in tray_bolts(g, pd) + pd["tray_front_bolts"]]
-    row = run_static(d, "T 6.1.10 pedal box 2 kN (tray, MC bracket, "
-                     "clevises)", name, TRAY_MESH, C.AL6061, sups, loads,
-                     cache, recompute, [pd["tray"], pd["mc_gussets"],
-                                        pd["mc_braces"], C.MC_BRACE,
-                                        pd["tray_pockets"],
-                                        C.MC_GUSSET_L, C.MC_GUSSET_H,
-                                        pd["mc_bracket_x"], pd["pivot"]])
-    if row.get("max_von_mises_mpa") and not row.get("cached"):
-        sid = d.call("list_studies")["studies"][-1]["id"]
-        res = d.call("study_results", study=sid)
-        edge = (res["bodies"][0].get("peak_at_support_edge") or {})
-        at = edge.get("away_at") or res["factor_of_safety_at"]["at_mm"]
-        sr = structural_reads(d, sid, at, C.MC_BRACE["wall"])
-        sr["probes"] = {k: round(d.call("sample_study", id=sid,
-                                        at_mm=list(map(float, p_)))[
-            "von_mises_mpa"], 1) for k, p_ in box_probes(pd).items()}
-        row["structural"] = sr
-        # the welded joints by hand (the model's welds are sharp wedges,
-        # singular: their FEM peak grows with the mesh), the plates on
-        # their plain readings
-        row["braces"] = brace_hand_check(pd, res)
-        row["tray_scan"] = tray_scan(d, sid, pd, g)
-        s_gov = max(list(sr["probes"].values())
-                    + [row["tray_scan"]["max_mpa"]])
-        row["structural_stress_mpa"] = round(s_gov, 1)
-        row["factor_of_safety_structural"] = round(
-            C.AL6061["yield_mpa"] / s_gov, 2)
-        # (run_static's row is its cache entry: saved with these)
-        with open(CACHE, "w") as fh:
-            json.dump(cache, fh, indent=1, default=_jsonable)
+    row, st_row, res = run_static(
+        d, "T 6.1.10 pedal box 2 kN (tray, MC bracket, clevises)",
+        name, TRAY_MESH, C.AL6061, sups, loads, st)
+    if row.get("max_von_mises_mpa") and res is not None:
+        sid = st_row["study"]
+
+        def read_probes():
+            edge = (res["bodies"][0].get("peak_at_support_edge") or {})
+            at = edge.get("away_at") or res["factor_of_safety_at"]["at_mm"]
+            sr = structural_reads(d, sid, at, C.MC_BRACE["wall"])
+            sr["probes"] = {
+                k: round(d.call("sample_study", id=sid,
+                                at_mm=list(map(float, p_)))["von_mises_mpa"],
+                         1)
+                for k, p_ in box_probes(pd).items()}
+            # the welded joints by hand (the model's welds are sharp wedges,
+            # singular: their FEM peak grows with the mesh), the plates on
+            # their plain readings
+            braces = brace_hand_check(pd, res)
+            scan = tray_scan(d, sid, pd, g)
+            s_gov = max(list(sr["probes"].values()) + [scan["max_mpa"]])
+            return {
+                "structural": sr,
+                "braces": braces,
+                "tray_scan": scan,
+                "structural_stress_mpa": round(s_gov, 1),
+                "factor_of_safety_structural": round(
+                    C.AL6061["yield_mpa"] / s_gov, 2),
+            }
+
+        extra_p = (st.memo("pedal_box_probes",
+                           {"study_hash": st_row.get("input_hash")},
+                           read_probes)
+                   if hasattr(st, "memo") else read_probes())
+        row.update(extra_p)
     row.update(rule="T 6.1.10", mc_force_n=round(abs(f_mc[0]), 0),
                pivot_force_n=round(mag, 0),
                supports="the tray's underside round its six M6 (its "
@@ -1307,92 +1283,97 @@ def pedal_box_study(d, pd, g, cache, recompute):
 
 # ---------------------------------------------------------------------------
 def main():
+    st = stages.current()
     ap = argparse.ArgumentParser()
-    ap.add_argument("--port", type=int, required=True)
-    FSS.add_args(ap)
-    ap.add_argument("--save", default=os.path.join(OUT, "controls.lob"))
+    ap.add_argument("--port", type=int, required=(st is None))
+    if st is None:
+        ap.add_argument("--studies", action="store_true")
+        ap.add_argument("--recompute", action="store_true")
+        ap.add_argument("--save", default=None)
     args = ap.parse_args()
-    rec = Receipt()
+    out_dir = str(st.out) if st is not None else S.out_dir()
+    os.makedirs(out_dir, exist_ok=True)
+    if st is None:
+        d = Client(port=args.port, timeout=900.0)
+        mode = ("recompute" if args.recompute else
+                "studies" if args.studies else "default")
+        st = _StandaloneCtx(d, out_dir, mode=mode)
+        d.call("new_project")
+    else:
+        d = st.app._remote
+    data = st.data
     rules = []
     extra = []
-    cache = {}
-    if os.path.exists(CACHE):
-        try:
-            cache = json.load(open(CACHE))
-        except ValueError:
-            cache = {}
-    d = Client(port=args.port, timeout=900.0)
 
-    with rec.step("design (steering, pedals, seat, firewall, restraint)"):
+    with st.step("design (steering, pedals, seat, firewall, restraint)"):
         g = F.design()
         F.place_templates(g)
         L = g.lay
-        st, pd, se, fw, hr, rm = C.cockpit(g)
-        rec.r["steering"] = {
-            "wheel_centre_xz": st["W"], "upper_ujoint_xz": st["J1"],
-            "lower_ujoint_xz": st["J2"], "rack_centre_xz": st["rack"],
-            "joint_angle_deg": round(st["alpha_deg"], 2),
+        st_cfg, pd, se, fw, hr, rm = C.cockpit(g)
+        data["steering"] = {
+            "wheel_centre_xz": st_cfg["W"], "upper_ujoint_xz": st_cfg["J1"],
+            "lower_ujoint_xz": st_cfg["J2"], "rack_centre_xz": st_cfg["rack"],
+            "joint_angle_deg": round(st_cfg["alpha_deg"], 2),
             "joint_limit_deg": C.UJ_MAX_DEG,
             "shaft_angles_below_horizontal_deg": [round(a, 2) for a in
-                                                  st["theta_deg"]],
+                                                  st_cfg["theta_deg"]],
             "arrangement": "W: both joints in the centre plane at equal "
             "angles, yokes phased: the second joint cancels the first's "
             "speed fluctuation (constant velocity)",
-            "intermediate_len_mm": round(st["inter_len"], 1),
-            "pinion": st["pinion"],
-            "rack_travel_lock_mm": round(st["rack_travel_lock_mm"], 2),
-            "wheel_angle_at_lock_deg": round(st["wheel_lock_deg"], 1),
-            "lock_to_lock_deg": round(st["lock_to_lock_deg"], 1),
-            "road_wheel_lock_deg": st["road_wheel_lock_deg"],
-            "ratio_to_mean_road_wheel": round(st["ratio"], 2),
+            "intermediate_len_mm": round(st_cfg["inter_len"], 1),
+            "pinion": st_cfg["pinion"],
+            "rack_travel_lock_mm": round(st_cfg["rack_travel_lock_mm"], 2),
+            "wheel_angle_at_lock_deg": round(st_cfg["wheel_lock_deg"], 1),
+            "lock_to_lock_deg": round(st_cfg["lock_to_lock_deg"], 1),
+            "road_wheel_lock_deg": st_cfg["road_wheel_lock_deg"],
+            "ratio_to_mean_road_wheel": round(st_cfg["ratio"], 2),
             "hands_limit_deg": C.STEER_HANDS_MAX_DEG,
             "source": "rack centre and lock travel: fs_hardpoints.json "
             "(suspension phase); wheel: fs_templates.steering_wheel"}
-        rec.r["pedals"] = {k: pd[k] for k in (
+        data["pedals"] = {k: pd[k] for k in (
             "aip_x", "bulkhead_rear_x", "pivot", "face", "bar",
             "arm_driver_mm", "arm_mc_mm", "ratio", "line_bar_1_5g",
             "bar_wall_mm",
             "bore_rows", "bore_in", "bore_area_mm2", "pedal_n_1_5g",
             "line_bar_at_2kn", "mc_front_x", "noncrush_gap_mm")}
-        rec.r["pedals"]["master_cylinder"] = C.MC
-        rec.r["pedals"]["pedal_force_target_n"] = C.PEDAL_FORCE_TARGET
-        rec.r["pedals"]["how"] = (
+        data["pedals"]["master_cylinder"] = C.MC
+        data["pedals"]["pedal_force_target_n"] = C.PEDAL_FORCE_TARGET
+        data["pedals"]["how"] = (
             "ratio = the foot force's lever about the pivot (the push from "
             "Percy's hip to the pad face) over the MC axis's (the bar 30 "
             "mm over the pivot, the least the bores leave); bore = the "
             "largest Tilton 76-series bore whose pedal force for 41.3 bar "
             "(corner.json, 1.5 g) in both circuits is within the target")
-        rec.r["seat"] = {"profile": se["profile"], "lowest_z": se["lowest_z"],
-                         "shell_mm": S.SEAT_SHELL_MM,
-                         "layup": {"skin_mm": C.SEAT_SKIN,
-                                   "foam_mm": C.SEAT_FOAM}}
-        rec.r["firewall"] = fw
-        rec.r["head_restraint"] = hr
-        rec.r["rack_mount"] = rm
-        rec.r["seat"]["top_z"] = round(se["top_z"], 1)
-        rec.r["seat"]["shoulder_top_z"] = round(se["shoulder_top_z"], 1)
-        rec.r["seat"]["half_width"] = se["half_width"]
-        if st["wheel_lock_deg"] > C.STEER_HANDS_MAX_DEG:
-            raise SystemExit(f"wheel at lock {st['wheel_lock_deg']:.0f} deg "
+        data["seat"] = {"profile": se["profile"], "lowest_z": se["lowest_z"],
+                        "shell_mm": S.SEAT_SHELL_MM,
+                        "layup": {"skin_mm": C.SEAT_SKIN,
+                                  "foam_mm": C.SEAT_FOAM}}
+        data["firewall"] = fw
+        data["head_restraint"] = hr
+        data["rack_mount"] = rm
+        data["seat"]["top_z"] = round(se["top_z"], 1)
+        data["seat"]["shoulder_top_z"] = round(se["shoulder_top_z"], 1)
+        data["seat"]["half_width"] = se["half_width"]
+        if st_cfg["wheel_lock_deg"] > C.STEER_HANDS_MAX_DEG:
+            raise SystemExit(f"wheel at lock {st_cfg['wheel_lock_deg']:.0f} deg "
                              f"past {C.STEER_HANDS_MAX_DEG:.0f}")
-        if st["alpha_deg"] > C.UJ_MAX_DEG:
-            raise SystemExit(f"U-joint angle {st['alpha_deg']:.1f} deg over "
+        if st_cfg["alpha_deg"] > C.UJ_MAX_DEG:
+            raise SystemExit(f"U-joint angle {st_cfg['alpha_deg']:.1f} deg over "
                              f"the {C.UJ_MAX_DEG} limit")
 
-    d.call("new_project")
     d.call("rename_part", part=d.call("list_parts")["parts"][0]["name"],
            new_name="scratch")
-    with rec.step("steering parts"):
-        build_steering(d, st)
-    with rec.step("pedal box, master cylinders"):
+    with st.step("steering parts"):
+        build_steering(d, st_cfg)
+    with st.step("pedal box, master cylinders"):
         build_pedals(d, pd, L)
-    with rec.step("seat, firewall, head restraint"):
+    with st.step("seat, firewall, head restraint"):
         build_seat(d, se)
         build_firewall(d, fw, g)
         build_head_restraint(d, hr)
         build_rack_mount(d, rm)
-    with rec.step("reference bodies (Percy, AIP, TSAC, frame members)"):
-        refs = build_refs(d, g, pd, rec, rm)
+    with st.step("reference bodies (Percy, AIP, TSAC, frame members)"):
+        refs = build_refs(d, g, pd, data, rm)
 
     mats = {"Steering wheel": "carbon_fibre", "Steering column": "steel",
             "Brake pedal": "aluminum_6082_t6", "Pedal box":
@@ -1405,7 +1386,7 @@ def main():
             "Head restraint pad": "rubber",
             "Head restraint support": "aluminum_6061_t6",
             "Rack mount": "aluminum_6061_t6"}
-    with rec.step("geometry, materials, mass"):
+    with st.step("geometry, materials, mass"):
         geo = {}
         for pn, mat in mats.items():
             d.call("set_active_part", part=pn)
@@ -1442,9 +1423,9 @@ def main():
             "(the app's 'rubber' stands in for its look only)"
         for pn, gg in geo.items():
             print(f"   {pn}: {gg['mass_kg_app']} kg, valid {gg['valid']}")
-        rec.r["parts"] = geo
+        data["parts"] = geo
 
-    with rec.step("assembly and requirements"):
+    with st.step("assembly and requirements"):
         d.call("add_assembly", name="Cockpit")
         d.call("set_active_part", part="Cockpit")
         occ = {}
@@ -1541,14 +1522,20 @@ def main():
             out.append({"name": q["name"], "rule": q["rule"], "state": s,
                         "value": r.get("value"), "expect": q["expect"],
                         "as_expected": s == q["expect"]})
+            if q["expect"] == "fail":
+                if s != "fail":
+                    st.fail("negative control",
+                            f"{q['name']}: expected fail, got {s}")
+                if q["id"] is not None:
+                    d.call("remove_requirement", id=q["id"])
             print(f"   {s!s:8s} {r.get('value')!s:>12.12s}  {q['name']}")
-        rec.r["requirements"] = out
+        data["requirements"] = out
 
     def rq(sub):
-        return [q for q in rec.r["requirements"] if sub in q["name"]]
+        return [q for q in data["requirements"] if sub in q["name"]]
 
-    with rec.step("rules from the built parts (app bounding boxes)"):
-        geo = rec.r["parts"]
+    with st.step("rules from the built parts (app bounding boxes)"):
+        geo = data["parts"]
         wb = geo["Steering wheel"]["bbox_mm"]
         fh_rear = L["x_fh"] + F.RH
         fh_top = L["z_fh_top"] + F.RH
@@ -1585,7 +1572,7 @@ def main():
         band = {}
         for nm, bb in geo["Steering column"]["bodies_bbox"].items():
             if bb[0] and bb[1] and bb[1][0] > T.cross_section_x_end():
-                if bb[0][2] >= st["xs_top"]:
+                if bb[0][2] >= st_cfg["xs_top"]:
                     continue        # over the template's top: not in it
                 band[nm] = round(max(abs(bb[0][1]), abs(bb[1][1])), 2)
         worst = max(band.values())
@@ -1610,7 +1597,7 @@ def main():
                       else "FAIL",
                       "value": fw["layers"], "how": "as built; the 250 N "
                       "screwdriver test is a physical test"})
-        hrd = rec.r["head_restraint"]
+        hrd = data["head_restraint"]
         pad = hrd["pad"]
         pad_ok = (pad["x"][1] - pad["x"][0] >= C.HR_PAD_MIN and
                   pad["y"][1] - pad["y"][0] >= C.HR_AREA_MIN and
@@ -1628,123 +1615,118 @@ def main():
                                 "helmet_gap_mm_app": hq["value"],
                                 "contact_edge_mm": hrd["contact_edge_mm"]},
                       "how": "app clearance helmet-pad; the rest as built"})
-        rec.r["negative_controls"] = [{
+        data["negative_controls"] = [{
             "control": "master cylinders 10 mm forward", "rule": "T 3.20.1",
             "value": rq("negative control")[0]["value"],
             "result": "FAIL (as it must)" if rq("negative control")[0][
                 "state"] == "fail" else "DID NOT FAIL"}]
 
-    RUN_STUDIES[0] = args.studies or args.check
-    # (--check solves them again: it proves the project, not the cache)
-    args.recompute = (args.recompute or args.check) and RUN_STUDIES[0]
-    if True:
-        with rec.step("T 6.1.10 brake pedal 2 kN, T 5.7.3 head restraint "
-                      "890 N (static FEM)"):
-            studies = []
-            d.call("set_active_part", part="Brake pedal")
-            fc = faces_of(d)
-            fdir = pd["foot_dir"]
-            pedal_sup = [{"type": "fixed",
-                          "face": bore_face(fc, pd["pivot"],
-                                            C.PIVOT_BORE / 2)},
-                         {"type": "fixed",
-                          "face": bore_face(fc, pd["bar"], C.BAR_BORE / 2)}]
-            pad_face = plane_face(fc, [1.0, 0.0, 0.0],
-                                    [pd["face"][0], C.BRAKE_Y,
-                                     pd["face"][1]])
-            pedal_load = [{"type": "force", "face": pad_face,
-                           "magnitude": C.BRAKE_PEDAL_N,
-                           "direction": [fdir[0], 0.0, fdir[1]]}]
-            studies.append(dict(run_static(
-                d, "T 6.1.10 brake pedal 2 kN", "Brake pedal", PEDAL_MESH,
-                C.AL7075, pedal_sup, pedal_load, cache, args.recompute,
-                [pd["pivot"], pd["face"], pd["bar"], C.PEDAL_W, C.PAD,
-                 C.ARM_HALF]), rule="T 6.1.10",
-                supports="pivot bore and balance-bar bore fixed (the MC "
-                "pushrods react the bar; Pin supports would push the run "
-                "to the CPU)", load="2 kN on the pad face along the "
-                "driver's push (hip to pad)"))
-            d.call("set_active_part", part="Head restraint support")
-            fc = faces_of(d)
-            hrp = hrd["plate"]
-            front = plane_face(fc, [-1.0, 0.0, 0.0],
-                                 [hrp["x"][0], 0.0, sum(hrp["z"]) / 2])
-            hsup = []
-            for b in hrd["brackets"]:
-                hsup.append({"type": "fixed", "face": plane_face(
-                    fc, [1.0, 0.0, 0.0], [b["x"][1], sum(b["y"]) / 2,
-                                          sum(b["z"]) / 2])})
-            hload = [{"type": "force", "face": front,
-                      "magnitude": C.HEAD_RESTRAINT_N,
-                      "direction": [1.0, 0.0, 0.0],
-                      "region": {"center_mm": [hrp["x"][0], 0.0,
-                                               hrd["pad"]["z"][1] - 10.0],
-                                 "radius_mm": 40.0}}]
-            studies.append(dict(run_static(
-                d, "T 5.7.3 head restraint 890 N", "Head restraint support",
-                HR_MESH, C.AL6061, hsup, hload, cache, args.recompute,
-                [hrd["plate"], hrd["brackets"]]), rule="T 5.7.3",
-                supports="the stand-offs' faces on the main hoop's V legs "
-                "fixed", load="890 N rearward at the pad's top (the worst "
-                "'any point': the most lever over the stand-offs)"))
-            studies.append(pedal_box_study(d, pd, g, cache,
-                                           args.recompute))
-            rec.r["studies"] = studies
-        sp = rec.r["studies"][0]
-        extra.append({"id": "T 6.1.10", "summary": "brake pedal and its "
-                      "face carry 2 kN without failure (not in fs_rules)",
-                      "result": FSS.UNCHECKED if sp.get("state") ==
-                      FSS.UNCHECKED else "pass" if sp["factor_of_safety"]
-                      and sp["factor_of_safety"] >= 1.0 else "FAIL",
-                      "value": {"max_von_mises_mpa": sp["max_von_mises_mpa"],
-                                "yield_mpa": C.AL7075["yield_mpa"],
-                                "factor_of_safety": sp["factor_of_safety"],
-                                "max_displacement_mm":
-                                sp["max_displacement_mm"],
-                                "solver": sp["solver"]},
-                      "how": "app static study (7075-T6)"})
-        sb = rec.r["studies"][2]
-        extra.append({"id": "T 6.1.10 (pedal box)", "summary": "the tray, "
-                      "the MC bracket and the pivot's clevises carry the "
-                      "2 kN case's 8.4 kN at FoS >= %.1f (not in fs_rules)"
-                      % PEDAL_BOX_FOS,
-                      "result": FSS.UNCHECKED if sb.get("state") ==
-                      FSS.UNCHECKED else "pass" if sb.get(
-                          "factor_of_safety_structural")
-                      and sb["factor_of_safety_structural"] >= PEDAL_BOX_FOS
-                      and all(b["tube_fos_welded"] >= PEDAL_BOX_FOS and
-                              b["weld_fos"] >= PEDAL_BOX_FOS and
-                              b["euler_factor"] >= 3.0
-                              for b in sb.get("braces") or [])
-                      else "FAIL",
-                      "value": {k: sb.get(k) for k in (
-                          "structural_stress_mpa",
-                          "factor_of_safety_structural",
-                          "max_von_mises_mpa", "factor_of_safety",
-                          "max_displacement_mm", "mc_force_n",
-                          "pivot_force_n", "solver")},
-                      "how": "app static study (6061-T6) of the welded "
-                      "box as one body, judged on its plates' plain "
-                      "readings: the tray on a 4 mm grid 1 t clear of the "
-                      "welds and the bolts (tray_scan), the bracket on the "
-                      "load path (box_probes; the peak is "
-                      "a brace foot's weld wedge, singular: reported, with "
-                      "its 1 t readings); the braces and their welds by "
-                      "hand on the welded HAZ (brace_hand_check)",
-                      "braces": sb.get("braces")})
-        sh = rec.r["studies"][1]
-        r573 = R.report("T 5.7.3", sh["factor_of_safety"] is not None
-                              and sh["factor_of_safety"] >= 1.0,
-                              {"max_von_mises_mpa": sh["max_von_mises_mpa"],
-                               "factor_of_safety": sh["factor_of_safety"],
-                               "max_displacement_mm":
-                               sh["max_displacement_mm"]},
-                              "the restraint's plate and stand-offs (app "
-                              "static study, 6061-T6); the hoop's side is "
-                              "fs_frame_fem's", by="fs_controls")
-        if sh.get("state") == FSS.UNCHECKED:
-            r573["result"] = FSS.UNCHECKED
-        rules.append(r573)
+    with st.step("T 6.1.10 brake pedal 2 kN, T 5.7.3 head restraint "
+                 "890 N (static FEM)"):
+        studies = []
+        d.call("set_active_part", part="Brake pedal")
+        fc = faces_of(d)
+        fdir = pd["foot_dir"]
+        pedal_sup = [{"type": "fixed",
+                      "face": bore_face(fc, pd["pivot"],
+                                        C.PIVOT_BORE / 2)},
+                     {"type": "fixed",
+                      "face": bore_face(fc, pd["bar"], C.BAR_BORE / 2)}]
+        pad_face = plane_face(fc, [1.0, 0.0, 0.0],
+                              [pd["face"][0], C.BRAKE_Y,
+                               pd["face"][1]])
+        pedal_load = [{"type": "force", "face": pad_face,
+                       "magnitude": C.BRAKE_PEDAL_N,
+                       "direction": [fdir[0], 0.0, fdir[1]]}]
+        sp_row, _, _ = run_static(
+            d, "T 6.1.10 brake pedal 2 kN", "Brake pedal", PEDAL_MESH,
+            C.AL7075, pedal_sup, pedal_load, st)
+        studies.append(dict(
+            sp_row, rule="T 6.1.10",
+            supports="pivot bore and balance-bar bore fixed (the MC "
+            "pushrods react the bar; Pin supports would push the run "
+            "to the CPU)", load="2 kN on the pad face along the "
+            "driver's push (hip to pad)"))
+        d.call("set_active_part", part="Head restraint support")
+        fc = faces_of(d)
+        hrp = hrd["plate"]
+        front = plane_face(fc, [-1.0, 0.0, 0.0],
+                           [hrp["x"][0], 0.0, sum(hrp["z"]) / 2])
+        hsup = []
+        for b in hrd["brackets"]:
+            hsup.append({"type": "fixed", "face": plane_face(
+                fc, [1.0, 0.0, 0.0], [b["x"][1], sum(b["y"]) / 2,
+                                      sum(b["z"]) / 2])})
+        hload = [{"type": "force", "face": front,
+                  "magnitude": C.HEAD_RESTRAINT_N,
+                  "direction": [1.0, 0.0, 0.0],
+                  "region": {"center_mm": [hrp["x"][0], 0.0,
+                                           hrd["pad"]["z"][1] - 10.0],
+                             "radius_mm": 40.0}}]
+        sh_row, _, _ = run_static(
+            d, "T 5.7.3 head restraint 890 N", "Head restraint support",
+            HR_MESH, C.AL6061, hsup, hload, st)
+        studies.append(dict(
+            sh_row, rule="T 5.7.3",
+            supports="the stand-offs' faces on the main hoop's V legs "
+            "fixed", load="890 N rearward at the pad's top (the worst "
+            "'any point': the most lever over the stand-offs)"))
+        studies.append(pedal_box_study(d, pd, g, st))
+        data["studies"] = studies
+    sp = data["studies"][0]
+    extra.append({"id": "T 6.1.10", "summary": "brake pedal and its "
+                  "face carry 2 kN without failure (not in fs_rules)",
+                  "result": UNCHECKED if sp.get("state") == UNCHECKED
+                  else "pass" if sp["factor_of_safety"]
+                  and sp["factor_of_safety"] >= 1.0 else "FAIL",
+                  "value": {"max_von_mises_mpa": sp["max_von_mises_mpa"],
+                            "yield_mpa": C.AL7075["yield_mpa"],
+                            "factor_of_safety": sp["factor_of_safety"],
+                            "max_displacement_mm":
+                            sp["max_displacement_mm"],
+                            "solver": sp["solver"]},
+                  "how": "app static study (7075-T6)"})
+    sb = data["studies"][2]
+    extra.append({"id": "T 6.1.10 (pedal box)", "summary": "the tray, "
+                  "the MC bracket and the pivot's clevises carry the "
+                  "2 kN case's 8.4 kN at FoS >= %.1f (not in fs_rules)"
+                  % PEDAL_BOX_FOS,
+                  "result": UNCHECKED if sb.get("state") == UNCHECKED
+                  else "pass" if sb.get("factor_of_safety_structural")
+                  and sb["factor_of_safety_structural"] >= PEDAL_BOX_FOS
+                  and all(b["tube_fos_welded"] >= PEDAL_BOX_FOS and
+                          b["weld_fos"] >= PEDAL_BOX_FOS and
+                          b["euler_factor"] >= 3.0
+                          for b in sb.get("braces") or [])
+                  else "FAIL",
+                  "value": {k: sb.get(k) for k in (
+                      "structural_stress_mpa",
+                      "factor_of_safety_structural",
+                      "max_von_mises_mpa", "factor_of_safety",
+                      "max_displacement_mm", "mc_force_n",
+                      "pivot_force_n", "solver")},
+                  "how": "app static study (6061-T6) of the welded "
+                  "box as one body, judged on its plates' plain "
+                  "readings: the tray on a 4 mm grid 1 t clear of the "
+                  "welds and the bolts (tray_scan), the bracket on the "
+                  "load path (box_probes; the peak is "
+                  "a brace foot's weld wedge, singular: reported, with "
+                  "its 1 t readings); the braces and their welds by "
+                  "hand on the welded HAZ (brace_hand_check)",
+                  "braces": sb.get("braces")})
+    sh = data["studies"][1]
+    r573 = R.report("T 5.7.3", sh["factor_of_safety"] is not None
+                    and sh["factor_of_safety"] >= 1.0,
+                    {"max_von_mises_mpa": sh["max_von_mises_mpa"],
+                     "factor_of_safety": sh["factor_of_safety"],
+                     "max_displacement_mm":
+                     sh["max_displacement_mm"]},
+                    "the restraint's plate and stand-offs (app "
+                    "static study, 6061-T6); the hoop's side is "
+                    "fs_frame_fem's", by="fs_controls")
+    if sh.get("state") == UNCHECKED:
+        r573["result"] = UNCHECKED
+    rules.append(r573)
     extra.append({"id": "T 2.8.4", "summary": "steering free play <= 7 deg",
                   "result": "not checked", "note": "a property of the "
                   "built joints and rack, not of the model"})
@@ -1753,16 +1735,24 @@ def main():
                   "result": "not checked",
                   "note": "the VCU's map, not the model (the BOTS and the "
                   "return springs are fs_cov2's rows: T 6.2.1, T 11.8.4)"})
-    rec.r["rules"] = rules
-    rec.r["extra_rules"] = extra
-    rec.r["not_built"] = ["harness mounts: the frame phase models the "
-                          "anchorages and their T 4.5.3 cases "
-                          "(fs_frame_fem); no belt hardware here"]
-    rec.r["friction"] = ["scratch/fs_ev/friction-controls-aero.md"]
-    with rec.step("save"):
-        rec.r["tab_folders"] = FF.file_tabs(d)
-        d.call("save_project", path=args.save)
-    rec.write(os.path.join(OUT, "controls.json"))
+    data["rules"] = rules
+    data["extra_rules"] = extra
+    data["not_built"] = ["harness mounts: the frame phase models the "
+                         "anchorages and their T 4.5.3 cases "
+                         "(fs_frame_fem); no belt hardware here"]
+    data["friction"] = ["scratch/fs_ev/friction-controls-aero.md"]
+    data["tab_folders"] = FF.file_tabs(d)
+    st.verify(recompute=False)
+    if isinstance(st, _StandaloneCtx):
+        with st.step("save"):
+            d.call("save_project",
+                   path=args.save or os.path.join(out_dir, "controls.lob"))
+        with open(os.path.join(out_dir, "controls.json"), "w") as fh:
+            json.dump({"stage": "controls", "data": data,
+                       "steps": data["steps"], "failures": st.failures},
+                      fh, indent=2, default=_jsonable)
+    else:
+        data.update(S.plain_json(data))
 
 
 if __name__ == "__main__":

@@ -40,18 +40,18 @@ ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(ROOT, "python"))
 
-import fs_studies as FSS             # noqa: E402
+import contextlib
+import fs_spec as S                  # noqa: E402
 import fs_rules as R                 # noqa: E402
 import fs_equipment as EQ            # noqa: E402
 import fs_systems as FS              # noqa: E402
 import stage_systems as SY           # noqa: E402
 import fs_mount as M                 # noqa: E402
-from stage_frame import Receipt      # noqa: E402
+from stage_frame import _StandaloneCtx, _jsonable  # noqa: E402
+from lobole import stages            # noqa: E402
 from lobole.client import Client     # noqa: E402
 
-OUT = os.path.join(ROOT, "scratch", "fs_ev")
 TOP = "Team equipment"
-AERO = os.path.join(OUT, "aero.lob")
 
 
 def ok(r, what):
@@ -111,10 +111,10 @@ def _mirror_body(b):
     return b
 
 
-def against_bodywork(d, EQD, rec):
+def against_bodywork(d, EQD, data, aero_lob):
     """Measure the lowered jacks and the push bar against the wings, the
     nose and the undertray in aero.lob (opened, never saved)."""
-    ok(d.call("open_project", path=AERO), "open aero.lob")
+    ok(d.call("open_project", path=aero_lob), "open aero.lob")
     parts = {p["name"] for p in d.call("list_parts")["parts"]}
     fids = {}
     for p in ("Front wing", "Rear wing", "Undertray", "Nose"):
@@ -158,7 +158,7 @@ def against_bodywork(d, EQD, rec):
         if k not in worst or r["min_distance_mm"] < worst[k]["min_mm"]:
             worst[k] = {"part": k[0], "against": k[1],
                         "min_mm": r["min_distance_mm"], "body": r["body"]}
-    rec.r["against_bodywork"] = {
+    data["against_bodywork"] = {
         "how": "aero.lob opened read only (never saved); the jacks' "
         "levers, rollers and base as they are slid in (lowered, the car "
         "at rest) and the push bar's frame built in a scratch part, "
@@ -167,7 +167,7 @@ def against_bodywork(d, EQD, rec):
         "worst": list(worst.values()),
         "errors": [r for r in rows if r.get("error")],
         "rows": rows}
-    return rec.r["against_bodywork"]
+    return data["against_bodywork"]
 
 
 # --- 2. the build ---------------------------------------------------------------------------
@@ -389,7 +389,7 @@ def measure_parts(d, pa, pb):
     return best
 
 
-def rules_rows(rec, EQD, app):
+def rules_rows(EQD, app):
     """The fs_rules rows of T 13, EV 4.8.3, EV 7.1 and EV 8.1."""
     N = EQD["numbers"]
     pb = N["push_bar"]
@@ -527,48 +527,62 @@ def rules_rows(rec, EQD, app):
 
 
 def main():
+    st = stages.current()
     ap = argparse.ArgumentParser()
-    ap.add_argument("--port", type=int, required=True)
-    FSS.add_args(ap)
-    ap.add_argument("--save", default=os.path.join(OUT, "equipment.lob"))
+    ap.add_argument("--port", type=int, required=(st is None))
+    ap.add_argument("--save", default=None)
     ap.add_argument("--no-render", action="store_true")
     args = ap.parse_args()
-    rec = Receipt()
-    d = Client(port=args.port, timeout=900.0)
-    with rec.step("design (fs_equipment)"):
+    out_dir = str(st.out) if st is not None else S.out_dir()
+    os.makedirs(out_dir, exist_ok=True)
+    save_path = args.save or os.path.join(out_dir, "equipment.lob")
+    aero_lob = (st.saved("aero") if st is not None else None) or os.path.join(
+        out_dir, "aero.lob")
+    if st is None:
+        d = Client(port=args.port, timeout=900.0)
+        st = _StandaloneCtx(d, out_dir, mode="default")
+    else:
+        d = st.app._remote
+        st.data["rules_edition"] = S.RULES
+    data = st.data
+    with st.step("design (fs_equipment)"):
         EQD = EQ.design()
-        rec.r["inputs"] = {k: v for k, v in EQD["C"].items()
-                           if k not in ("frame_xy",)}
-        rec.r["numbers"] = EQD["numbers"]
-        rec.r["jacks"] = EQD["jacks"]
-        rec.r["jack_geometry"] = {k: (v if not isinstance(v, dict) else
-                                      {kk: vv for kk, vv in v.items()
-                                       if kk != "tube"})
-                                  for k, v in EQD["JG"].items()}
-    with rec.step("against the car's bodywork (aero.lob, read only)"):
-        ab = against_bodywork(d, EQD, rec)
-    with rec.step("build"):
+        data["inputs"] = {k: v for k, v in EQD["C"].items()
+                          if k not in ("frame_xy",)}
+        data["numbers"] = EQD["numbers"]
+        data["jacks"] = EQD["jacks"]
+        data["jack_geometry"] = {k: (v if not isinstance(v, dict) else
+                                     {kk: vv for kk, vv in v.items()
+                                      if kk != "tube"})
+                                 for k, v in EQD["JG"].items()}
+    with st.step("against the car's bodywork (aero.lob, read only)"):
+        ab = against_bodywork(d, EQD, data, aero_lob)
+    with st.step("build"):
         d.call("new_project")
         d.call("rename_part", part=d.call("list_parts")["parts"][0]["name"],
                new_name="scratch")
         built = build(d, EQD)
-        rec.r["build_errors"] = list(SY.BUILD_ERRORS)
-        rec.r["fit_fastener"] = SY.FIT.summary()
-    with rec.step("joints"):
+        data["build_errors"] = list(SY.BUILD_ERRORS)
+        data["fit_fastener"] = SY.FIT.summary()
+        for err in data["build_errors"]:
+            st.fail(f"{err['part']} / {err['body']}", err["error"])
+    with st.step("joints"):
         jr = make_joints(d, EQD, built)
-        rec.r["joints"] = {"made": sum(1 for r in jr if not r.get("error")),
-                           "failed": [r for r in jr if r.get("error")],
-                           "rows": jr}
+        data["joints"] = {"made": sum(1 for r in jr if not r.get("error")),
+                          "failed": [r for r in jr if r.get("error")],
+                          "rows": jr}
+        for err in data["joints"]["failed"]:
+            st.fail(f"joint {err.get('why', '?')}", err["error"])
     app = {}
-    with rec.step("geometry and mass"):
+    with st.step("geometry and mass"):
         geo = {}
         for p in EQD["parts"].values():
             d.call("set_active_part", part=p["name"])
             cg = d.call("check_geometry")
             geo[p["name"]] = cg.get("ok")
-        rec.r["check_geometry"] = {"ok": all(geo.values()),
-                                   "failing": [k for k, v in geo.items()
-                                               if not v]}
+        data["check_geometry"] = {"ok": all(geo.values()),
+                                  "failing": [k for k, v in geo.items()
+                                              if not v]}
         mass = {}
         for gname in EQ.GROUPS:
             d.call("set_active_part", part=sub_name(gname))
@@ -585,8 +599,8 @@ def main():
                            "how": "app mass_properties of the item's "
                            "sub-assembly (bought parts at their catalogue "
                            "or estimated mass by override)"}
-        rec.r["mass"] = mass
-    with rec.step("check_sources per item"):
+        data["mass"] = mass
+    with st.step("check_sources per item"):
         src = {}
         for gname in EQ.GROUPS[:-1]:
             r = d.call("check_sources", assembly=sub_name(gname))
@@ -597,9 +611,9 @@ def main():
                                                  x["checks"] if
                                                  c["state"] ==
                                                  "not_checked"})}
-        rec.r["sources"] = src
+        data["sources"] = src
         app["sources"] = src
-    with rec.step("check_attachment per item"):
+    with st.step("check_attachment per item"):
         att = {}
         loose = {p["name"] for p in EQD["parts"].values() if p.get("loose")}
         for gname, ground in GROUND.items():
@@ -618,7 +632,7 @@ def main():
                           "loose_by_design": sorted(loose) if gname ==
                           "Jacks" else [],
                           "refused": r.get("refused", [])[:20]}
-        rec.r["attachment"] = att
+        data["attachment"] = att
         app["attachment"] = att
 
     def held(gname, part):
@@ -626,7 +640,7 @@ def main():
         return not any(any(part in p for p in f["parts"])
                        for f in a["floating"])
 
-    with rec.step("measures (pins, saddles, tires, plan, cart, charger)"):
+    with st.step("measures (pins, saddles, tires, plan, cart, charger)"):
         C, JG = EQD["C"], EQD["JG"]
         # the push bar's pins in the car's eyes
         dpe = measure_parts(d, "Push bar pin (ball lock, 12 mm)",
@@ -753,13 +767,13 @@ def main():
                           chg["estop_d"] >= 40.0,
                           "labels": len(chg["labels"]),
                           "lead_orange": True}
-        rec.r["app"] = app
-    with rec.step("clash sweep (Team equipment)"):
-        rec.r["clash"] = clash(d)
-    with rec.step("rules"):
-        rec.r["rules"] = rules_rows(rec, EQD, app)
-        rec.r["extra_rules"] = []
-    with rec.step("folders and save"):
+        data["app"] = app
+    with st.step("clash sweep (Team equipment)"):
+        data["clash"] = clash(d)
+    with st.step("rules"):
+        data["rules"] = rules_rows(EQD, app)
+        data["extra_rules"] = []
+    with st.step("folders and save"):
         folders = {}
         for p in d.call("list_parts")["parts"]:
             if p.get("folder") == "Standard parts":
@@ -780,18 +794,25 @@ def main():
             if f:
                 d.call("create_folder", folder=f)
             d.call("move_to_folder", part=ids, folder=f)
-        rec.r["tab_folders"] = {k or "(top level)": len(v)
-                                for k, v in folders.items()}
+        data["tab_folders"] = {k or "(top level)": len(v)
+                               for k, v in folders.items()}
         d.call("set_active_part", part=TOP)
-        ok(d.call("save_project", path=args.save), "save")
-        rec.r["project"] = os.path.relpath(args.save, ROOT)
+        if isinstance(st, _StandaloneCtx):
+            ok(d.call("save_project", path=save_path), "save")
+        data["project"] = os.path.relpath(save_path, ROOT)
     if not args.no_render:
-        with rec.step("renders"):
-            rec.r["renders"] = renders(d)
-    rec.r["studies_mode"] = {"mode": "none", "why": "hand checks only "
-                             "(fs_equipment.numbers)"}
-    rec.r["friction"] = ["scratch/fs_ev/friction-cov2.md#team-equipment"]
-    rec.write(os.path.join(OUT, "equipment.json"))
+        with st.step("renders"):
+            data["renders"] = renders(d, out_dir)
+    data["studies_mode"] = {"mode": "none", "why": "hand checks only "
+                            "(fs_equipment.numbers)"}
+    data["friction"] = ["scratch/fs_ev/friction-cov2.md#team-equipment"]
+    if isinstance(st, _StandaloneCtx):
+        with open(os.path.join(out_dir, "equipment.json"), "w") as fh:
+            json.dump({"stage": "equipment", "data": data,
+                       "steps": data["steps"], "failures": st.failures},
+                      fh, indent=1, default=_jsonable)
+    else:
+        data.update(S.plain_json(data))
 
 
 VIEWS = {
@@ -819,7 +840,9 @@ VIEWS = {
 }
 
 
-def renders(d):
+def renders(d, out_dir=None):
+    if out_dir is None:
+        out_dir = S.out_dir()
     d.call("set_active_part", part=TOP)
     top = {o["name"]: o["id"] for o in
            d.call("list_occurrences")["occurrences"]}
@@ -839,7 +862,7 @@ def renders(d):
                                           bool(rshow)))
         d.call("set_camera", eye=list(eye), target=list(tgt),
                up=[0.0, 0.0, 1.0])
-        path = os.path.join(OUT, f"equip_{name}.png")
+        path = os.path.join(out_dir, f"equip_{name}.png")
         r = d.request("render_still", {"path": path, "width": 1400,
                                        "height": 1000, "fit": False,
                                        "mode": "quick", "supersample": 2},

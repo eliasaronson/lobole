@@ -751,9 +751,10 @@ def _fillet_in_halves(d, name, eds, radius):
         if not pick:
             continue
         try:
-            last = d.call("add_feature", feature={
-                "type": "Fillet", "name": f"{name} {k}", "radius": radius,
-                "edges": [_ref(e, body["created_by"]) for e in pick]})
+            with S.probe_muted(d):
+                last = d.call("add_feature", feature={
+                    "type": "Fillet", "name": f"{name} {k}", "radius": radius,
+                    "edges": [_ref(e, body["created_by"]) for e in pick]})
             k += 1
         except Exception as ex:  # noqa: BLE001 - split it, try the halves
             import re
@@ -987,10 +988,11 @@ def build_undertray(d, U, fem=False):
     r = None
     for _ in range(40):
         try:
-            r = d.call("add_feature", feature={
-                "type": "Fillet", "name": "Undertray edges",
-                "radius": EDGE_R,
-                "edges": [_ref(e, body[0]["created_by"]) for e in eds]})
+            with S.probe_muted(d):
+                r = d.call("add_feature", feature={
+                    "type": "Fillet", "name": "Undertray edges",
+                    "radius": EDGE_R,
+                    "edges": [_ref(e, body[0]["created_by"]) for e in eds]})
         except Exception as ex:  # noqa: BLE001 - the refusal names the edge
             m = re.search(r"edge '([^']+)' starts no blend", str(ex))
             if m:
@@ -1048,10 +1050,11 @@ def build_undertray(d, U, fem=False):
         if b_:
             e_ = [e for e in b_[0]["edges"] if not e.get("smooth")]
             try:
-                d.call("add_feature", feature={
-                    "type": "Fillet", "name": f"round {w_}",
-                    "radius": EDGE_R,
-                    "edges": [_ref(e, w_) for e in e_]})
+                with S.probe_muted(d):
+                    d.call("add_feature", feature={
+                        "type": "Fillet", "name": f"round {w_}",
+                        "radius": EDGE_R,
+                        "edges": [_ref(e, w_) for e in e_]})
             except Exception as ex:  # noqa: BLE001 - said, left sharp
                 print(f"undertray: wall {w_} left sharp: {str(ex)[:160]}",
                       flush=True)
@@ -1191,17 +1194,6 @@ def undertray_cases(D, faces):
          [0, 0, 1], (X_FLOOR0 + 8.0, FLOOR_HALF - 8.0, zt), T832_N,
          [0.0, 0.0, -1.0], POINT_R, T832_MAX_MM)
     return out
-
-
-def geometry_key(D):
-    import hashlib
-    import json as _j
-    blob = {"u": {k: v for k, v in D["undertray"].items()
-                  if k != "areas_m2"}, "mounts": D["mounts"],
-            "consts": [RIDE_Z, THIN, THICK, FLOOR_HALF, X_FLOOR0,
-                       FENCE, sorted(DIFFUSER.items())]}
-    return hashlib.sha1(_j.dumps(blob, sort_keys=True,
-                                 default=str).encode()).hexdigest()
 
 
 # --- the body panels (the cockpit's closeout) -------------------------------
@@ -2395,11 +2387,12 @@ def _fillet_misfits(d, name, eds, radius, owner, budget=None):
             return list(eds)
         budget[0] -= 1
     try:
-        r = d.call("add_feature", feature={
-            "type": "Fillet", "name": name + " (trial)",
-            "radius": float(radius),
-            "edges": [_ref(e, owner) for e in eds]})
-        d.call("delete_feature", feature_id=r["id"])
+        with S.probe_muted(d):
+            r = d.call("add_feature", feature={
+                "type": "Fillet", "name": name + " (trial)",
+                "radius": float(radius),
+                "edges": [_ref(e, owner) for e in eds]})
+            d.call("delete_feature", feature_id=r["id"])
         return []
     except Exception:  # noqa: BLE001 - refused: the doc is unchanged
         if len(eds) == 1:
@@ -2422,9 +2415,10 @@ def _fillet_retry(d, name, eds, radius, owner, tries=16):
         if not eds:
             return None, dropped
         try:
-            r = d.call("add_feature", feature={
-                "type": "Fillet", "name": name, "radius": float(radius),
-                "edges": [_ref(e, owner) for e in eds]})
+            with S.probe_muted(d):
+                r = d.call("add_feature", feature={
+                    "type": "Fillet", "name": name, "radius": float(radius),
+                    "edges": [_ref(e, owner) for e in eds]})
         except Exception as ex:  # noqa: BLE001 - the refusal names the edge
             msg = str(ex)
             m = re.search(r"edge '([^']+)'", msg)
@@ -2460,9 +2454,10 @@ def _fillet_retry(d, name, eds, radius, owner, tries=16):
             rr = radius
             for _ in range(3):
                 try:
-                    d.call("add_feature", feature={
-                        "type": "Fillet", "name": name + " (short edge)",
-                        "radius": float(rr), "edges": [_ref(e, owner)]})
+                    with S.probe_muted(d):
+                        d.call("add_feature", feature={
+                            "type": "Fillet", "name": name + " (short edge)",
+                            "radius": float(rr), "edges": [_ref(e, owner)]})
                     break
                 except Exception as ex:  # noqa: BLE001 - its radius said
                     m = re.search(r"largest radius that fits is "

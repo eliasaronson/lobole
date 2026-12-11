@@ -188,10 +188,7 @@ def keizer_dir():
     import os
     if KEIZER_DIR:
         return KEIZER_DIR
-    here = os.path.dirname(os.path.abspath(__file__))
-    root = os.environ.get("LOBOLE_SCRATCH") or os.path.join(
-        here, "..", "..", "scratch")
-    return os.path.join(root, "fs_ev", "vendor", "keizer", "step")
+    return os.path.join(S.vendor_dir(), "keizer", "step")
 
 
 # The bead seats: where the tire's beads sit on the shells, u at the

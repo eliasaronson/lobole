@@ -15,7 +15,10 @@ same sense as generators/chassis), Y across the car (+Y the driver's left,
 the car is mirrored about y = 0), Z up from the ground plane (z = 0 is the
 road). Millimetres, degrees, kilograms, newtons.
 """
+import json
 import math
+import os
+from contextlib import contextmanager
 
 G = 9.80665  # m/s^2
 
@@ -553,3 +556,72 @@ RIM_NONROT_R_MAX_MM = RIM_BOUGHT["brake_clearance_d_mm"] / 2 - 5.0
 RIM_NONROT_U_MAX_MM = RIM_BOUGHT["joint_u_mm"][0] - 5.0      # 52.2
 assert TIRE_BOUGHT["rim_width_range_in"][0] * 25.4 <= RIM_BOUGHT["width_mm"] \
     <= TIRE_BOUGHT["rim_width_range_in"][1] * 25.4
+
+
+def out_dir():
+    """Active stage output directory, honouring lobole.stages and LOBOLE_SCRATCH."""
+    try:
+        from lobole import stages
+        st = stages.current()
+        if st is not None:
+            return str(st.out)
+    except ImportError:
+        pass
+    base = os.environ.get("LOBOLE_SCRATCH")
+    if base:
+        return os.path.join(os.path.abspath(base), "fs_ev")
+    return os.path.abspath(os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), "..", "..", "scratch",
+        "fs_ev"))
+
+
+def vendor_dir():
+    """Vendor data directory, falling back to repo scratch/fs_ev/vendor."""
+    cand = os.path.join(out_dir(), "vendor")
+    if os.path.isdir(cand):
+        return cand
+    return os.path.abspath(os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), "..", "..", "scratch",
+        "fs_ev", "vendor"))
+
+
+def read_stage_data(name):
+    """Load `name`.json's stage payload (unwrapping lobole.stage-receipt/1 `data`)."""
+    p = os.path.join(out_dir(), f"{name}.json")
+    if not os.path.exists(p):
+        return None
+    with open(p, encoding="utf-8") as fh:
+        rec = json.load(fh)
+    if isinstance(rec, dict) and rec.get("schema") == "lobole.stage-receipt/1":
+        return rec.get("data") or {}
+    return rec
+
+
+@contextmanager
+def probe_muted(d):
+    """Temporarily mute the stage RPC observer for intentional probe/retry calls."""
+    from lobole.client import pop_observer, push_observer
+    noop = lambda *_a: None
+    old = getattr(d, "observer", None)
+    d.observer = noop
+    push_observer(noop)
+    try:
+        yield
+    finally:
+        pop_observer(noop)
+        d.observer = old
+
+
+def plain_json(obj):
+    """Convert numpy scalars/arrays, sets, tuples, and Paths into plain JSON."""
+    if obj is None or type(obj) in (bool, int, float, str):
+        return obj
+    if isinstance(obj, dict):
+        return {str(k): plain_json(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple, set)):
+        return [plain_json(v) for v in obj]
+    if hasattr(obj, "tolist"):
+        return plain_json(obj.tolist())
+    if hasattr(obj, "item"):
+        return obj.item()
+    return str(obj)

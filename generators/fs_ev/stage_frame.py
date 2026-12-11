@@ -27,11 +27,13 @@ the stage builds the sizes that file holds, and the requirements say
 whether they still hold.
 """
 import argparse
+import copy
 import json
 import math
 import os
 import sys
 import time
+from contextlib import contextmanager
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
@@ -39,47 +41,73 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(ROOT, "python"))
 
 import fs_spec as S            # noqa: E402
-import fs_folders as FF  # noqa: E402
+import fs_folders as FF        # noqa: E402
 import fs_rules as R           # noqa: E402
 import fs_templates as T       # noqa: E402
 import fs_frame as F           # noqa: E402
 import fs_frame_beam as B      # noqa: E402
 import fs_frame_fem as M       # noqa: E402
-import fs_studies as FSS        # noqa: E402
+from lobole import stages      # noqa: E402
 from lobole.client import Client  # noqa: E402
 
-OUT = os.path.join(ROOT, "scratch", "fs_ev")
-CACHE = os.path.join(OUT, "cache", "frame_studies.json")
+UNCHECKED = "unchecked (studies not run)"
 
 
-class Receipt:
-    def __init__(self):
-        self.r = {"rules_edition": S.RULES, "steps": [], "checks": {},
-                  "rules": [], "studies": [], "friction": []}
+class _StandaloneCtx:
+    """Minimal StageContext fallback when stage_frame.py runs standalone."""
+
+    def __init__(self, d, out, mode="default"):
+        self.app_client = d
+        self.out = out
+        self.mode = mode
+        self.data = {"rules_edition": S.RULES, "steps": [], "checks": {},
+                     "rules": [], "studies": [], "friction": []}
+        self.failures = []
+        self._prev_receipt = None
         self.t0 = time.time()
 
+    @contextmanager
     def step(self, name):
-        rec = self
+        t = time.time()
+        print(f"-- {name}", flush=True)
+        ok_ = True
+        try:
+            yield
+        except BaseException:
+            ok_ = False
+            raise
+        finally:
+            dt = time.time() - t
+            self.data["steps"].append({"step": name, "wall_s": round(dt, 1),
+                                       "ok": ok_})
+            print(f"   {name}: {dt:.1f} s", flush=True)
 
-        class _S:
-            def __enter__(s):
-                s.t = time.time()
-                print(f"-- {name}", flush=True)
-                return s
+    def fail(self, what, error):
+        self.failures.append({"what": what, "error": error})
 
-            def __exit__(s, *exc):
-                dt = time.time() - s.t
-                rec.r["steps"].append({"step": name, "wall_s": round(dt, 1),
-                                       "ok": exc[0] is None})
-                print(f"   {name}: {dt:.1f} s", flush=True)
-                return False
-        return _S()
+    def study(self, sid, simulation=None, **_kw):
+        if self.mode == "default":
+            ss = self.app_client.call("study_status", id=sid,
+                                      simulation=simulation)
+            if ss.get("has_results") and not ss.get("stale"):
+                res = self.app_client.call("study_results", id=sid,
+                                           simulation=simulation)
+                return stages.StudyRow(
+                    {"study": sid, "how": "reused"}, res)
+            return stages.StudyRow({"study": sid, "how": "unchecked"}, None)
+        kw = {"id": sid, "simulation": simulation}
+        if self.mode == "recompute":
+            kw["recompute"] = True
+        res = self.app_client.call("run_study", **kw)
+        return stages.StudyRow(
+            {"study": sid,
+             "how": "reused" if res.get("reused") else "solved"}, res)
 
-    def write(self, path):
-        self.r["total_wall_s"] = round(time.time() - self.t0, 1)
-        with open(path, "w") as fh:
-            json.dump(self.r, fh, indent=1, default=_jsonable)
-        print(f"receipt: {path}")
+    def verify(self, **_kw):
+        return self.app_client.request("check_requirements", {}, timeout=1800.0)
+
+    def check(self, res, name="check"):
+        return res
 
 
 def _jsonable(o):
@@ -112,7 +140,7 @@ def slot_id(d, name):
 
 
 # ---------------------------------------------------------------------------
-def build_frame(d, g, rec):
+def build_frame(d, g, data):
     d.call("rename_part", part=d.call("list_parts")["parts"][0]["name"],
            new_name="Frame")
     d.call("set_active_part", part="Frame")
@@ -131,8 +159,8 @@ def build_frame(d, g, rec):
                           "roughness": 0.35, "metallic": 0.2}}
               for i in range(len(bodies))]
     d.request("batch", {"calls": calls}, timeout=600.0)
-    rec.r["frame_build"] = {"members": len(g.members), "copes": copes,
-                            "bodies": len(bodies)}
+    data["frame_build"] = {"members": len(g.members), "copes": copes,
+                           "bodies": len(bodies)}
     return f
 
 
@@ -155,31 +183,34 @@ def overruns(d, g):
     return out
 
 
-def shop_checks(d, g, rec):
+def shop_checks(d, g, data, st=None):
     geo = d.call("check_geometry")
+    if st is not None:
+        st.check(geo, name="frame geometry")
     bad = [b["name"] for b in geo["bodies"] if not b["valid"]]
-    rec.r["checks"]["check_geometry"] = {
+    checks = data.setdefault("checks", {})
+    checks["check_geometry"] = {
         "bodies": len(geo["bodies"]), "invalid": bad,
         "connected": geo.get("connected"),
         "components": len(geo.get("body_components") or []) or None,
         "warnings": geo.get("warnings", [])[:5]}
     tube = d.call("check_tube")
-    rec.r["checks"]["check_tube"] = {
+    checks["check_tube"] = {
         "members": tube["members_checked"], "bends": tube["bends_checked"],
         "violations": tube["violations"], "not_checked": tube["not_checked"]}
     fr = d.request("check_frame", {}, timeout=600.0)
-    rec.r["checks"]["check_frame"] = {
+    checks["check_frame"] = {
         "members": fr["members_checked"],
         "violations": [{"kind": v["kind"], "member": v.get("member"),
                         "message": v["message"][-150:]}
                        for v in fr["violations"]],
         "not_checked": fr["not_checked"]}
-    rec.r["checks"]["overruns"] = overruns(d, g)
+    checks["overruns"] = overruns(d, g)
     # check_frame's question asked on the design graph (exact nodes, a
     # straight tube bracing every node along it): what is left is what the
     # design means to leave open, said why
     bays = F.untriangulated_bays(g)
-    rec.r["checks"]["design_graph_bays"] = {
+    checks["design_graph_bays"] = {
         "untriangulated": bays,
         "why_open": [
             "the rear bay's top between the bolted cross and the hoop: its "
@@ -193,19 +224,19 @@ def shop_checks(d, g, rec):
             "bonded floor panel closes them (left out of the beam study: "
             "conservative)"]}
     mass = d.call("mass_properties")
-    rec.r["mass"] = {"frame_kg": round(mass["total"]["mass_g"] / 1000.0, 2),
-                     "centre_of_mass_mm":
-                         [round(c, 1) for c in
-                          mass["total"]["center_of_mass_mm"]],
-                     "source": "app mass_properties, steel 7850 kg/m^3",
-                     "target_kg": S.TARGET["frame_mass_kg"]}
-    shop = os.path.join(OUT, "frame")
+    data["mass"] = {"frame_kg": round(mass["total"]["mass_g"] / 1000.0, 2),
+                    "centre_of_mass_mm":
+                        [round(c, 1) for c in
+                         mass["total"]["center_of_mass_mm"]],
+                    "source": "app mass_properties, steel 7850 kg/m^3",
+                    "target_kg": S.TARGET["frame_mass_kg"]}
+    shop = os.path.join(S.out_dir(), "frame")
     os.makedirs(shop, exist_ok=True)
     cut = d.call("export_cut_list", path=os.path.join(shop, "cut_list.csv"),
                  stock_length_mm=F.STOCK_LENGTH, kerf_mm=F.KERF)
     bends = d.call("export_bend_schedule",
                    path=os.path.join(shop, "bend_schedule.csv"))
-    rec.r["checks"]["cut_list"] = {
+    checks["cut_list"] = {
         "rows": cut["rows"], "members": cut["members"],
         "sticks": len(cut["sticks"]), "stock_mm": F.STOCK_LENGTH,
         "offcut_m": round(cut["offcut_mm"] / 1000.0, 2),
@@ -256,7 +287,8 @@ def assembly_and_requirements(d, g, rec, made):
     return occ, asm, out
 
 
-def check_reqs(d, rec, reqs, key="requirements"):
+def check_reqs(d, data, reqs, key="requirements", st=None,
+               drop_negative=False):
     res = d.request("check_requirements",
                     {"ids": [r[0] for r in reqs if r[0] is not None]},
                     timeout=1800.0)
@@ -272,7 +304,13 @@ def check_reqs(d, rec, reqs, key="requirements"):
         out.append({"requirement": name, "state": state, "value": val,
                     "expected": expect,
                     "as_expected": (state == expect)})
-    rec.r["checks"][key] = out
+        if expect == "fail":
+            if state != "fail" and st is not None:
+                st.fail("negative control",
+                        f"{name}: expected fail, got {state}")
+            if drop_negative and rid is not None:
+                d.call("remove_requirement", id=rid)
+    data.setdefault("checks", {})[key] = out
     return out
 
 
@@ -315,29 +353,29 @@ def size_members(d):
 STRUCTURAL_PART = "Frame (T 3.2.5 structural members)"
 
 
-def beam_studies(d, g, rec, rules):
-    """The frame's analysis, the app's beam study (fs_frame_beam): the
-    torsion and the car's design cases on the frame as built, the rule
-    cases on its structural members (built beside it as their own part),
-    each held by requirements; the numbers read back into the receipt and
-    the rules report."""
-    st = [m for m in g.members if m["role"] not in ("free", "floor")]
-    left_out = [m["name"] for m in g.members if m not in st]
-    B.build_analysis_part(d, g, st, STRUCTURAL_PART)
-    sids, cases = B.add_studies(d, g, "Frame", STRUCTURAL_PART)
-    parts = {"full": "Frame", "rules": STRUCTURAL_PART}
-    t = time.time()
-    results = B.run_all(d, sids, parts)
-    wall = time.time() - t
+def _sim_id_for_part(d, part_name):
+    pid = slot_id(d, part_name)
+    for sm in d.call("list_simulations")["simulations"]:
+        if sm["subject"]["id"] == pid:
+            return sm["id"]
+    raise SystemExit(f"no simulation for part {part_name!r}")
+
+
+def _collect_beam_outputs(d, g, results, sids, cases, data, rules, reqs,
+                          st=None, wall=0.0):
+    """Build receipt['beam'], receipt['torsion'], and beam rule rows."""
     k = B.torsion_of(results)
     need = B.need_ratios(results, g.members)
     out = {"source": "app beam study (Timoshenko, in-house)",
            "solve_wall_s": round(wall, 2), "studies": {},
-           "structural_part": {"members": len(st), "left_out": left_out,
-                               "why": "T 3.2.5: the free members are "
-                               "under 1.2 mm or 6695 mm^4, or carry no "
-                               "rule's load; a rule case does not count "
-                               "them"},
+           "structural_part": {
+               "members": len([m for m in g.members
+                               if m["role"] not in ("free", "floor")]),
+               "left_out": [m["name"] for m in g.members
+                            if m["role"] in ("free", "floor")],
+               "why": "T 3.2.5: the free members are under 1.2 mm or "
+               "6695 mm^4, or carry no rule's load; a rule case does not "
+               "count them"},
            "criteria": {
                "rule cases": "T 3.2.4 welded: E 200 GPa, yield 180 MPa; "
                "T 4.5.3 / T 4.5.4 against the welded ultimate 300 MPa "
@@ -396,48 +434,7 @@ def beam_studies(d, g, rec, rules):
     worst = max(bolted)
     out["bolted_demand"] = {"largest_axial_n": round(worst[0]),
                             "member": worst[1]}
-    # requirements: the study's own answers held in the project
-    reqs = []
-    doc = slot_id(d, "Frame")
-    sdoc = slot_id(d, STRUCTURAL_PART)
-
-    def req(name, doc_id, study, quantity, bound, source, **extra):
-        m = {"kind": "study_result", "document": doc_id, "study": study,
-             "quantity": quantity}
-        m.update(extra)
-        r = d.call("add_requirement", name=name, measure=m, bound=bound,
-                   source=source)
-        reqs.append((r.get("id"), name, "pass"))
-    req("frame torsional stiffness (beam study)", doc, sids["torsion"],
-        "torsional_stiffness", {"kind": "at_least",
-                                "value": B.TORSION_TARGET},
-        "fs_spec TARGET: the front axle twisted against the rear",
-        rotation=sids["rotation"])
-    for key in [k for k in sids if str(k).startswith("car ")]:
-        req(f"{key}: least member factor (4130, beam study)", doc, sids[key],
-            "factor_of_safety", {"kind": "at_least", "value": B.DESIGN_FOS},
-            "a design case: 4130's 435 MPa over 1.5")
-    for name in cases["rules"]:
-        rid = sids["rule_ids"][name]
-        if name.startswith(B.ULTIMATE_RULES):
-            req(f"{name}: combined stress (welded ultimate)", sdoc,
-                sids["rules"], "max_von_mises",
-                {"kind": "at_most", "value": B.WELDED_ULTIMATE},
-                f"{rid}: the anchorage supports its load (T 3.2.4 welded "
-                "ultimate)", case=name)
-        else:
-            req(f"{name}: least member factor (welded yield)", sdoc,
-                sids["rules"], "factor_of_safety",
-                {"kind": "at_least", "value": B.RULE_FOS},
-                f"{rid}, T 3.2.4 welded yield 180 MPa", case=name)
-    ses = [n for n in cases["rules"] if n.startswith("SES")][0]
-    req("SES main hoop: the main hoop itself (member factor)", sdoc,
-        sids["rules"], "member_fos", {"kind": "at_least", "value": 1.0},
-        "SES MH at the welded yield", member="Main hoop", case=ses)
-    req("SES main hoop: the top moves <= 25 mm", sdoc, sids["rules"],
-        "displacement_at", {"kind": "at_most", "value": B.SES_MH_MAX_MM},
-        "SES MH deflection limit", at=list(B.ses_point(g)), case=ses)
-    rows = check_reqs(d, rec, reqs, key="beam_requirements")
+    rows = check_reqs(d, data, reqs, key="beam_requirements", st=st)
     out["requirements"] = rows
     for c_name in cases["rules"]:
         rid = sids["rule_ids"][c_name]
@@ -477,12 +474,95 @@ def beam_studies(d, g, rec, rules):
             "app beam study (the frame as built, 4130)",
             by="stage_frame (app)"))
     out["need_ok"] = not out["over"]
-    rec.r["beam"] = out
-    rec.r["torsion"] = {"stiffness_nm_per_deg": round(k, 1),
-                        "source": "app beam study", "torque_nm": B.TORQUE_NM,
-                        "held": "rear inboard pickups pinned (rigid tabs)",
-                        "twisted": "front inboard pickups, vertical couple"}
+    data["beam"] = out
+    data["torsion"] = {"stiffness_nm_per_deg": round(k, 1),
+                       "source": "app beam study", "torque_nm": B.TORQUE_NM,
+                       "held": "rear inboard pickups pinned (rigid tabs)",
+                       "twisted": "front inboard pickups, vertical couple"}
     return out
+
+
+def beam_studies(d, g, data, rules, st):
+    """The frame's analysis, the app's beam study (fs_frame_beam): always
+    build the analysis part, studies, and requirements, then run/reuse/skip
+    each study via st.study according to the pipeline mode."""
+    struct = [m for m in g.members if m["role"] not in ("free", "floor")]
+    B.build_analysis_part(d, g, struct, STRUCTURAL_PART)
+    sids, cases = B.add_studies(d, g, "Frame", STRUCTURAL_PART)
+    doc = slot_id(d, "Frame")
+    sdoc = slot_id(d, STRUCTURAL_PART)
+    sim_full = _sim_id_for_part(d, "Frame")
+    sim_rules = _sim_id_for_part(d, STRUCTURAL_PART)
+
+    reqs = []
+
+    def req(name, doc_id, study, quantity, bound, source, **extra):
+        m = {"kind": "study_result", "document": doc_id, "study": study,
+             "quantity": quantity}
+        m.update(extra)
+        r = d.call("add_requirement", name=name, measure=m, bound=bound,
+                   source=source)
+        reqs.append((r.get("id"), name, "pass"))
+
+    req("frame torsional stiffness (beam study)", doc, sids["torsion"],
+        "torsional_stiffness", {"kind": "at_least",
+                                "value": B.TORSION_TARGET},
+        "fs_spec TARGET: the front axle twisted against the rear",
+        rotation=sids["rotation"])
+    for key in [k for k in sids if str(k).startswith("car ")]:
+        req(f"{key}: least member factor (4130, beam study)", doc, sids[key],
+            "factor_of_safety", {"kind": "at_least", "value": B.DESIGN_FOS},
+            "a design case: 4130's 435 MPa over 1.5")
+    for name in cases["rules"]:
+        rid = sids["rule_ids"][name]
+        if name.startswith(B.ULTIMATE_RULES):
+            req(f"{name}: combined stress (welded ultimate)", sdoc,
+                sids["rules"], "max_von_mises",
+                {"kind": "at_most", "value": B.WELDED_ULTIMATE},
+                f"{rid}: the anchorage supports its load (T 3.2.4 welded "
+                "ultimate)", case=name)
+        else:
+            req(f"{name}: least member factor (welded yield)", sdoc,
+                sids["rules"], "factor_of_safety",
+                {"kind": "at_least", "value": B.RULE_FOS},
+                f"{rid}, T 3.2.4 welded yield 180 MPa", case=name)
+    ses = [n for n in cases["rules"] if n.startswith("SES")][0]
+    req("SES main hoop: the main hoop itself (member factor)", sdoc,
+        sids["rules"], "member_fos", {"kind": "at_least", "value": 1.0},
+        "SES MH at the welded yield", member="Main hoop", case=ses)
+    req("SES main hoop: the top moves <= 25 mm", sdoc, sids["rules"],
+        "displacement_at", {"kind": "at_most", "value": B.SES_MH_MAX_MM},
+        "SES MH deflection limit", at=list(B.ses_point(g)), case=ses)
+
+    t = time.time()
+    results = {}
+    unchecked = False
+    for key, sid in sids.items():
+        if not isinstance(sid, int):
+            continue
+        sim_id = sim_rules if key == "rules" else sim_full
+        row = st.study(sid, simulation=sim_id)
+        if row.get("how") == "unchecked":
+            unchecked = True
+            continue
+        kw = {"rotation": sids["rotation"]} if key == "torsion" else {}
+        res = d.call("study_results", id=sid, simulation=sim_id,
+                     nodes=True, **kw)
+        results[key] = (res, "rule" if key == "rules" else "design")
+    wall = time.time() - t
+
+    if unchecked:
+        data["beam"] = {"state": UNCHECKED}
+        data["torsion"] = {"state": UNCHECKED}
+        for rid in sorted({r for _, r, _ in B.rule_cases(g)} |
+                          set(DESIGN_RULE_IDS)):
+            rules.append(dict(R.report(rid, None, None,
+                                       "its beam study was not run",
+                                       by="stage_frame (app)"),
+                              result=UNCHECKED))
+        return None
+    return _collect_beam_outputs(d, g, results, sids, cases, data, rules, reqs,
+                                 st=st, wall=wall)
 
 
 def design_rule_id(key):
@@ -493,29 +573,16 @@ def design_rule_id(key):
 DESIGN_RULE_IDS = [design_rule_id("car " + n) for n, _ in B.car_cases()]
 
 
-def beam_key(g):
-    """What the beam studies are built from: the members as designed, the
-    analysis module's source, the hardpoints the loads land on."""
-    import hashlib
-    blob = [[m["name"], m["role"], m["od"], m["wall"],
-             [[round(float(c), 3) for c in p] for p in m["points"]]]
-            for m in g.members]
-    h = hashlib.sha1(json.dumps(blob, default=_jsonable).encode())
-    for f in (B.__file__, os.path.join(HERE, "fs_hardpoints.json")):
-        h.update(open(f, "rb").read())
-    return h.hexdigest()
-
-
-def joint_rows(g, rec, rules):
+def joint_rows(g, data, rules):
     """T 3.16.1 / 3.16.3 / 3.16.4 and the harness's anchors (T 4.5.2,
     4.5.3) by hand (fs_joints): the attachments' CAPACITY, which the beam
     study's member forces (the demand, kept beside it) do not give. Drops
     a demand-only T 3.16.1 row a cached beam study carried."""
     import fs_joints as J
     rules[:] = [r for r in rules if r["id"] != "T 3.16.1"]
-    dem = (rec.r.get("beam") or {}).get("bolted_demand") or {}
+    dem = (data.get("beam") or {}).get("bolted_demand") or {}
     bj = J.bolted_joints(g, F.is_bolted)
-    rec.r["bolted_joints"] = bj
+    data["bolted_joints"] = bj
     rules.append(R.report("T 3.16.1", bj["pass"], {
         "least_capacity_n": bj["least_n"], "at": bj["least_at"],
         "limited_by": bj["limited_by"], "ends": bj["count_ends"],
@@ -538,7 +605,7 @@ def joint_rows(g, rec, rules):
         "bracing (the rear top and the harness struts are not its "
         "supports: T 1.1.15)", by="fs_joints"))
     ha = J.harness_anchors(g)
-    rec.r["harness_anchors"] = ha
+    data["harness_anchors"] = ha
     for k, nm in (("shoulder_tab", "shoulder tab"), ("lap_eye", "lap eye")):
         rules.append(R.report("T 4.5.3", ha[k]["pass"], {
             "anchor": nm, "load_n": ha[k]["load_n"],
@@ -550,68 +617,78 @@ def joint_rows(g, rec, rules):
     import fs_controls as C
     hr = C.cockpit(g)[4]
     hc = J.head_restraint_corner(hr)
-    rec.r["head_restraint_corner"] = hc
+    data["head_restraint_corner"] = hc
     rules.append(R.report("T 5.7.3", hc["pass"], {
         "case": "890 N at the plate's corners (hand)",
         "worst_mpa": hc["worst_mpa"], "fos": hc["fos"]}, hc["how"],
         by="fs_joints (hand)"))
 
 
-def beam_studies_gated(d, g, rec, rules, studies):
-    """beam_studies when the studies run (fs_studies), its cached answer
-    when the frame has not changed since, else every rule it backs
-    unchecked."""
-    key = beam_key(g)
-    got = studies.get(key, "beam")
-    if got is not None:
-        rec.r["beam"] = dict(got["beam"], cached=True)
-        rec.r["torsion"] = dict(got["torsion"], cached=True)
-        rules.extend(got["rules"])
-        return rec.r["beam"]
-    if not studies.run:
-        rec.r["beam"] = studies.skip("frame beam studies")
-        rec.r["torsion"] = {"state": FSS.UNCHECKED}
-        for rid in sorted({r for _, r, _ in B.rule_cases(g)} |
-                          set(DESIGN_RULE_IDS)):
-            rules.append(dict(R.report(rid, None, None, "its beam study "
-                                       "was not run (fs_studies)",
-                                       by="stage_frame (app)"),
-                              result=FSS.UNCHECKED))
-        return None
-    n0 = len(rules)
-    out = beam_studies(d, g, rec, rules)
-    studies.put(key, {"beam": rec.r["beam"], "torsion": rec.r["torsion"],
-                      "rules": rules[n0:]}, "beam")
-    return out
-
-
-def check_only(d, args, studies):
-    """--check: the beam studies on the saved frame.lob, no rebuild; the
-    receipt's beam, torsion and the rules they back replaced."""
-    rp = os.path.join(OUT, "frame.json")
-    rec = Receipt()
-    rec.r = json.load(open(rp))
-    rec.r["steps"] = []
+def check_frame(st):
+    """Pipeline --check hook: read the already-solved beam studies from the
+    open frame.lob and refresh beam/torsion/rules on st.data."""
+    d = st.app._remote
+    prev = ((st._prev_receipt or {}).get("data")
+            if isinstance(st._prev_receipt, dict) else None)
+    if isinstance(prev, dict):
+        st.data.update(copy.deepcopy(prev))
     g = F.design()
     F.place_templates(g)
     ids = {"T 3.16.1"} | {r for _, r, _ in B.rule_cases(g)} | \
         set(DESIGN_RULE_IDS)
-    rules = [r for r in rec.r.get("rules", []) if r["id"] not in ids]
-    with rec.step("open the saved project (--check)"):
-        d.request("open_project", {"path": args.save or
-                                   os.path.join(OUT, "frame.lob")},
-                  timeout=900)
-    with rec.step("beam study: torsion, the car's design cases, the rule "
-                  "cases"):
-        beam_studies_gated(d, g, rec, rules, studies)
-    joint_rows(g, rec, rules)
-    rec.r["rules"] = rules
-    rec.r["checked_only"] = True
-    rec.write(rp)
+    rules = [r for r in st.data.get("rules", []) if r["id"] not in ids]
+
+    sim_full = _sim_id_for_part(d, "Frame")
+    sim_rules = _sim_id_for_part(d, STRUCTURAL_PART)
+    rot = {"points_mm": B.pickups_both(g, "front"),
+           "axis_origin_mm": [0.0, 0.0, 0.0], "axis_dir": [1.0, 0.0, 0.0]}
+    sids = {"rotation": rot,
+            "rule_ids": {n: rid for n, rid, _ in B.rule_cases(g)}}
+    cases = {"rules": [n for n, _, _ in B.rule_cases(g)]}
+    car_by_title = {f"Car {name} (beam, 4130)": "car " + name
+                    for name, _ in B.car_cases()}
+    results = {}
+    for sr in d.call("list_studies", simulation=sim_full)["studies"]:
+        nm = sr["name"]
+        if nm == "Torsion (beam, 4130)":
+            sids["torsion"] = sr["id"]
+            res = d.call("study_results", id=sr["id"], simulation=sim_full,
+                         nodes=True, rotation=rot)
+            results["torsion"] = (res, "design")
+        elif nm in car_by_title:
+            key = car_by_title[nm]
+            sids[key] = sr["id"]
+            res = d.call("study_results", id=sr["id"], simulation=sim_full,
+                         nodes=True)
+            results[key] = (res, "design")
+    for sr in d.call("list_studies", simulation=sim_rules)["studies"]:
+        if sr["name"].startswith("Rule cases ("):
+            sids["rules"] = sr["id"]
+            res = d.call("study_results", id=sr["id"], simulation=sim_rules,
+                         nodes=True)
+            results["rules"] = (res, "rule")
+
+    reqs = [
+        (r["id"], r["name"], "pass")
+        for r in d.call("list_requirements")["requirements"]
+        if (r.get("measure") or {}).get("kind") == "study_result"
+    ]
+    _collect_beam_outputs(d, g, results, sids, cases, st.data, rules, reqs,
+                          st=st, wall=0.0)
+    joint_rows(g, st.data, rules)
+    st.data["rules"] = rules
+    st.data["checked_only"] = True
+    fails = [r for r in rules if r["result"] == "FAIL"]
+    st.data["rules_summary"] = {
+        "checked": sum(1 for r in rules if r["result"] != "not checked"),
+        "pass": sum(1 for r in rules if r["result"] == "pass"),
+        "fail": [r["id"] for r in fails],
+        "not_checked": [r["id"] for r in rules
+                        if r["result"] == "not checked"]}
 
 
 # ---------------------------------------------------------------------------
-def accumulator_tabs(d, g, rec, asm):
+def accumulator_tabs(d, g, data, asm):
     """The accumulator's weld-on tabs (fs_accumulator.mounts reads them off
     this graph; built by its build_tab, not copied): one part per shape,
     placed in the frame's assembly on the member each is welded to, and
@@ -620,7 +697,7 @@ def accumulator_tabs(d, g, rec, asm):
     ms, shapes, _ = A.mounts(g)
     for i, key in enumerate(shapes):
         A.build_tab(d, i, key)
-    d.call("set_active_part", part="Frame and templates")
+    d.call("set_active_part", part=asm)
     rows, per = [], {}
     for m in ms:
         part = A.tab_part(m["tab"])
@@ -634,7 +711,8 @@ def accumulator_tabs(d, g, rec, asm):
                          m["bolt_offset_from_node_mm"],
                      "occurrence": r.get("id")})
         per[part] = per.get(part, 0) + 1
-    shop = os.path.join(OUT, "frame")
+    out_dir = S.out_dir()
+    shop = os.path.join(out_dir, "frame")
     os.makedirs(os.path.join(shop, "plates"), exist_ok=True)
     plates, kg = [], 0.0
     for part, n in sorted(per.items()):
@@ -650,20 +728,21 @@ def accumulator_tabs(d, g, rec, asm):
         plates.append([os.path.relpath(step, shop), part, "steel",
                        f"{A.TAB_T:g} mm plate", "x".join(map(str, size)),
                        n, round(g1, 1)])
-    with open(os.path.join(shop, "plates.csv"), "w", newline="") as fh:
+    csv_p = os.path.join(shop, "plates.csv")
+    with open(csv_p, "w", newline="") as fh:
         import csv
         w = csv.writer(fh)
         w.writerow(["file", "part", "material", "stock", "bbox_mm",
                     "quantity", "mass_g_each"])
         w.writerows(plates)
-    rec.r["accumulator_tabs"] = {"tabs": rows, "count": len(rows),
-                                 "mass_kg": round(kg, 3),
-                                 "plates_csv": "scratch/fs_ev/frame/"
-                                               "plates.csv"}
+    data["accumulator_tabs"] = {
+        "tabs": rows, "count": len(rows), "mass_kg": round(kg, 3),
+        "plates_csv": os.path.relpath(csv_p, ROOT)
+        if os.path.abspath(csv_p).startswith(ROOT + os.sep) else csv_p}
     return kg
 
 
-def lift_check(d, g, rec):
+def lift_check(d, g, data):
     """EV 5.3.1: the accumulator comes out of the car STRAIGHT UP once the
     bolted members are off. fs_accumulator's container shell (floor, walls,
     lid and what is fixed outside them) and its brackets, built by its own
@@ -671,7 +750,6 @@ def lift_check(d, g, rec):
     against what is not in the set, so the check is conservative), by
     check_insertion along +z. The negative control keeps the harness struts
     welded and must fail."""
-    import copy
     import fs_accumulator as A
     import stage_accumulator as SA
     ms, shapes, _ = A.mounts(g)
@@ -726,22 +804,22 @@ def lift_check(d, g, rec):
                          "wall_s": round(time.time() - t, 1)})
             print(f"   {what} past {tag}: pass={r.get('pass')} "
                   f"({time.time() - t:.1f} s)")
-    rec.r["lift_check"] = {"rows": rows, "members": {k: v[1] for k, v in
-                                                      parts.items()},
-                           "ok": all(bool(x["pass"]) == x["expected"]
-                                     for x in rows if x["lifted"] ==
-                                     "TSAC shell")}
-    return rec.r["lift_check"]["ok"]
+    data["lift_check"] = {"rows": rows, "members": {k: v[1] for k, v in
+                                                    parts.items()},
+                          "ok": all(bool(x["pass"]) == x["expected"]
+                                    for x in rows if x["lifted"] ==
+                                    "TSAC shell")}
+    return data["lift_check"]["ok"]
 
 
 # ---------------------------------------------------------------------------
-def negative_controls(g, rec):
+def negative_controls(g, data):
     L = g.lay
     p = L["percy"]
     low = (L["mh_top"][0], L["mh_top"][1] - 10.0)
     h = T.helmet_clearance(p, low, L["fh_top"], L["brace_low"])
     ok_wall, a, i = R.table2_check("hoop", S.TUBE["hoop"][0], 1.0)
-    rec.r["negative_controls"] = [
+    data["negative_controls"] = [
         {"control": "main hoop 10 mm too low", "rule": "T 4.3.1a",
          "clearance_mm": round(h["front"], 1), "result":
          "FAIL (as it must)" if h["front"] < 50.0 else "PASSED: BROKEN CHECK"},
@@ -754,42 +832,59 @@ def negative_controls(g, rec):
 
 
 def main():
+    st = stages.current()
     ap = argparse.ArgumentParser()
-    ap.add_argument("--port", type=int, required=True)
+    ap.add_argument("--port", type=int, required=(st is None))
+    if st is None:
+        ap.add_argument("--save", help="save the project here")
+        ap.add_argument("--studies", action="store_true")
+        ap.add_argument("--recompute", action="store_true")
     ap.add_argument("--size", action="store_true",
                     help="re-size the members on the beam study (every "
                     "member from its role's T 3.2.1 minimum) and write "
                     "fs_frame_sizes.json before building")
-    ap.add_argument("--save", help="save the project here")
-    FSS.add_args(ap)
     args = ap.parse_args()
-    studies = FSS.Studies(CACHE, args)
-    os.makedirs(OUT, exist_ok=True)
-    rec = Receipt()
-    old = os.path.join(OUT, "frame.json")
-    if os.path.exists(old):
+
+    out_dir = str(st.out) if st is not None else S.out_dir()
+    os.makedirs(out_dir, exist_ok=True)
+    if st is None:
+        d = Client(port=args.port, timeout=600.0)
+        mode = ("recompute" if args.recompute else
+                "studies" if args.studies else "default")
+        st = _StandaloneCtx(d, out_dir, mode=mode)
+        d.call("new_project")
+    else:
+        d = st.app._remote
+        st.data["rules_edition"] = S.RULES
+        st.data["checks"] = {}
+
+    data = st.data
+    old = os.path.join(out_dir, "frame.json")
+    prev = st._prev_receipt
+    if isinstance(prev, dict) and isinstance(prev.get("data"), dict):
+        prev_mass = (prev["data"].get("mass") or {}).get("frame_kg")
+        if prev_mass is not None:
+            data["previous_run"] = {"mass_kg": prev_mass}
+    elif os.path.exists(old):
         try:
-            rec.r["previous_run"] = {"mass_kg": json.load(open(old))
-                                     ["mass"]["frame_kg"]}
+            old_j = json.load(open(old))
+            old_data = old_j.get("data", old_j)
+            data["previous_run"] = {"mass_kg": old_data["mass"]["frame_kg"]}
         except (KeyError, ValueError):
             pass
-    d = Client(port=args.port, timeout=600.0)
 
-    d = Client(port=args.port, timeout=600.0)
-    if args.check:
-        return check_only(d, args, studies)
     if args.size:
-        with rec.step("sizing on the beam study (fs_frame_sizes.json)"):
-            rec.r["sizing"] = size_members(d)
-    with rec.step("design (node graph, sizes, rules)"):
+        with st.step("sizing on the beam study (fs_frame_sizes.json)"):
+            data["sizing"] = size_members(d)
+    with st.step("design (node graph, sizes, rules)"):
         g = F.design()
-        rec.r["sizes"] = {"source": os.path.relpath(F.SIZES_JSON, ROOT),
-                          "stepped_up": {m["name"]: m["size"]
-                                         for m in g.members
-                                         if (m["od"], m["wall"]) !=
-                                         tuple(S.TUBE[m["role"]])}}
+        data["sizes"] = {"source": os.path.relpath(F.SIZES_JSON, ROOT),
+                         "stepped_up": {m["name"]: m["size"]
+                                        for m in g.members
+                                        if (m["od"], m["wall"]) !=
+                                        tuple(S.TUBE[m["role"]])}}
         F.place_templates(g)
-        rec.r["design_choices"] = [
+        data["design_choices"] = [
             {"choice": "main hoop braces land on the hoop's top cross bar "
              "(26.5 mm apart, inside the main hoop V's legs) and run to the "
              "rear plane's top corners; the rear plane moves back to keep 30 "
@@ -832,44 +927,43 @@ def main():
              "bay's floor", "rule": "EV 5.5.8, EV 5.5.9"}]
         rules = F.check_rules(g)
         L = g.lay
-        rec.r["layout"] = {k: L[k] for k in (
+        data["layout"] = {k: L[k] for k in (
             "x_bulkhead", "z_bulk_low", "x_rail_kink", "x_fh", "x_mh",
             "x_rear", "z_floor", "z_sis",
             "z_fh_top", "z_mh_top", "lowest_inside", "accumulator",
             "opening_x", "xs_z_bottom")}
-        rec.r["layout"]["percy"] = {k: L["percy"][k] for k in
-                                    ("hip", "shoulder", "head")}
-        rec.r["layout"]["rear_rungs"] = g.rungs
-        rec.r["pickups"] = {"source": g.pickup_source, "tabs": g.tabs,
-                            "conflicts": g.conflicts,
-                            "posts": g.posts,
-                            "post_shift_mm": getattr(g, "post_shift", {}),
-                            "post_fit_violation_mm":
-                                getattr(g, "fit_violation_mm", None)}
-        rec.r["members"] = [{"name": m["name"], "role": m["role"],
-                             "kind": m["kind"], "size": m["size"]}
-                            for m in g.members]
-        rec.r["nodes_on_hoops"] = F.nodes_clear_of_bends(g)
-        on_bend = [r for r in rec.r["nodes_on_hoops"] if r[2] < 0.0]
+        data["layout"]["percy"] = {k: L["percy"][k] for k in
+                                   ("hip", "shoulder", "head")}
+        data["layout"]["rear_rungs"] = g.rungs
+        data["pickups"] = {"source": g.pickup_source, "tabs": g.tabs,
+                           "conflicts": g.conflicts,
+                           "posts": g.posts,
+                           "post_shift_mm": getattr(g, "post_shift", {}),
+                           "post_fit_violation_mm":
+                               getattr(g, "fit_violation_mm", None)}
+        data["members"] = [{"name": m["name"], "role": m["role"],
+                            "kind": m["kind"], "size": m["size"]}
+                           for m in g.members]
+        data["nodes_on_hoops"] = F.nodes_clear_of_bends(g)
+        on_bend = [r for r in data["nodes_on_hoops"] if r[2] < 0.0]
         if on_bend:
             raise SystemExit(f"joints on a hoop's bend: {on_bend}")
         mass, rows = F.summary(g)
-        rec.r["mass_estimate_kg"] = round(mass, 2)
-    with rec.step("spec rules (wheelbase, track)"):
+        data["mass_estimate_kg"] = round(mass, 2)
+    with st.step("spec rules (wheelbase, track)"):
         rules.append(R.report("T 2.9.1", S.WHEELBASE_MM >= 1525.0,
                               {"wheelbase_mm": S.WHEELBASE_MM}))
         tr = min(S.TRACK_F_MM, S.TRACK_R_MM) / max(S.TRACK_F_MM, S.TRACK_R_MM)
         rules.append(R.report("T 2.9.2", tr >= 0.75,
                               {"ratio": round(tr, 3)}))
-    with rec.step("negative controls (computed)"):
-        mh_low = negative_controls(g, rec)
+    with st.step("negative controls (computed)"):
+        mh_low = negative_controls(g, data)
 
-    d.call("new_project")
-    with rec.step("build the frame in the app"):
-        build_frame(d, g, rec)
-    with rec.step("shop checks (geometry, tube, frame, mass, cut list)"):
-        shop_checks(d, g, rec)
-    with rec.step("templates"):
+    with st.step("build the frame in the app"):
+        build_frame(d, g, data)
+    with st.step("shop checks (geometry, tube, frame, mass, cut list)"):
+        shop_checks(d, g, data)
+    with st.step("templates"):
         made = T.build(d, L)
         # the negative control's line, a main hoop 10 mm lower
         d.call("add_part", name="Helmet line front (MH -10)")
@@ -877,15 +971,15 @@ def main():
         T.rod(d, "MH-FH line, MH 10 mm low", (mh_low[0], 0.0, mh_low[1]),
               (L["fh_top"][0], 0.0, L["fh_top"][1]), T.ROD_R)
         made["Helmet line front (MH -10)"] = "negative control"
-    with rec.step("assembly and requirements"):
-        occ, asm, reqs = assembly_and_requirements(d, g, rec, made)
-    with rec.step("accumulator tabs (fs_accumulator.mounts)"):
-        tabs_kg = accumulator_tabs(d, g, rec, "Frame and templates")
-        rec.r["mass"]["tabs_kg"] = round(tabs_kg, 3)
-        rec.r["mass"]["frame_with_tabs_kg"] = round(
-            rec.r["mass"]["frame_kg"] + tabs_kg, 2)
-    with rec.step("check requirements (exact clearances)"):
-        rows = check_reqs(d, rec, reqs)
+    with st.step("assembly and requirements"):
+        occ, asm, reqs = assembly_and_requirements(d, g, data, made)
+    with st.step("accumulator tabs (fs_accumulator.mounts)"):
+        tabs_kg = accumulator_tabs(d, g, data, "Frame and templates")
+        data["mass"]["tabs_kg"] = round(tabs_kg, 3)
+        data["mass"]["frame_with_tabs_kg"] = round(
+            data["mass"]["frame_kg"] + tabs_kg, 2)
+    with st.step("check requirements (exact clearances)"):
+        rows = check_reqs(d, data, reqs, st=st, drop_negative=True)
         koz = [r for r in rows if r["requirement"].startswith("T 2.1.3")][0]
         for rid in ("T 2.1.3b", "T 2.1.3c"):
             rules.append(R.report(rid, koz["state"] == "pass",
@@ -904,18 +998,17 @@ def main():
             print(f"   {r['state']!s:8s} {r['value']!s:>10.10s}  "
                   f"{r['requirement']}")
 
-    with rec.step("beam study: torsion, the car's design cases, the rule "
-                  "cases"):
-        beam = beam_studies_gated(d, g, rec, rules, studies)
-        joint_rows(g, rec, rules)
+    with st.step("beam study: torsion, the car's design cases, the rule "
+                 "cases"):
+        beam = beam_studies(d, g, data, rules, st)
+        joint_rows(g, data, rules)
         if beam:
             print(f"   torsion {beam['torsion_nm_per_deg']:.0f} N.m/deg; "
                   f"over: {beam['over'] or 'none'}")
-        rec.r["studies_mode"] = studies.summary()
-    with rec.step("torsion cross-check (fs_frame_fem, the generator's "
-                  "Euler-Bernoulli model)"):
+    with st.step("torsion cross-check (fs_frame_fem, the generator's "
+                 "Euler-Bernoulli model)"):
         tor = M.torsion(g)
-        rec.r["torsion"]["cross_check"] = {
+        data["torsion"]["cross_check"] = {
             "generator_nm_per_deg": round(tor["stiffness_nm_per_deg"], 1),
             "app_over_generator": round(beam["torsion_nm_per_deg"] /
                                         tor["stiffness_nm_per_deg"], 3)
@@ -923,26 +1016,32 @@ def main():
             "note": "the generator measures the twist by sum(uz y)/sum(y^2) "
             "and models tabs as 1000x-stiff beams; the app by a least-"
             "squares rotation and exact rigid links"}
-    with rec.step("accumulator lift-out (check_insertion, shell)"):
-        ok = lift_check(d, g, rec)
+    with st.step("accumulator lift-out (check_insertion, shell)"):
+        ok = lift_check(d, g, data)
         rules.append(R.report("EV 5.3.1", ok, {
             "rows": [(x["lifted"], x["past"], x["pass"])
-                     for x in rec.r["lift_check"]["rows"]]},
+                     for x in data["lift_check"]["rows"]]},
             "the TSAC shell lifts straight up past every welded member "
             "once the bolted ones are off; with the harness struts welded "
             "it does not (the control)", by="stage_frame (app)"))
-    rec.r["rules"] = rules
+    data["rules"] = rules
     fails = [r for r in rules if r["result"] == "FAIL"]
-    rec.r["rules_summary"] = {
+    data["rules_summary"] = {
         "checked": sum(1 for r in rules if r["result"] != "not checked"),
         "pass": sum(1 for r in rules if r["result"] == "pass"),
         "fail": [r["id"] for r in fails],
         "not_checked": [r["id"] for r in rules
                         if r["result"] == "not checked"]}
-    if args.save:
-        rec.r["tab_folders"] = FF.file_tabs(d)
-        d.call("save_project", path=args.save)
-    rec.write(os.path.join(OUT, "frame.json"))
+    data["tab_folders"] = FF.file_tabs(d)
+    st.verify(recompute=False)
+    if isinstance(st, _StandaloneCtx):
+        if args.save:
+            d.call("save_project", path=args.save)
+        with open(os.path.join(out_dir, "frame.json"), "w") as fh:
+            json.dump({"stage": "frame", "data": data, "steps": data["steps"],
+                       "failures": st.failures}, fh, indent=2, default=_jsonable)
+    else:
+        data.update(S.plain_json(data))
 
 
 if __name__ == "__main__":

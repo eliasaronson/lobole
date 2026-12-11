@@ -32,7 +32,6 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
-OUT = os.path.join(ROOT, "scratch", "fs_ev")
 sys.path.insert(0, HERE)
 
 import fs_spec as S            # noqa: E402
@@ -366,7 +365,7 @@ def points(r):
     assumptions (the winner's time and EF), so a derate's cost reads in
     points."""
     try:
-        sa = json.load(open(os.path.join(OUT, "laptime.json")))[
+        sa = json.load(open(os.path.join(S.out_dir(), "laptime.json")))[
             "scoring_assumptions"]
     except (OSError, KeyError, ValueError):
         return None
@@ -470,17 +469,21 @@ def main():
     des = runs["design: rows, derate on"]
     out["runs"] = runs
     out["derate_cost_s"] = round(des["time_s"] - base["time_s"], 1)
-    out["derate_cost_points"] = round(
-        des["points"]["total"] - base["points"]["total"], 1)
+    out["derate_cost_points"] = (
+        round(des["points"]["total"] - base["points"]["total"], 1)
+        if des.get("points") and base.get("points") else None)
     out["laptime_reference"] = "scratch/fs_ev/laptime.json pack C, 35 kW, " \
         "brake_frac 0.5: 1321.1 s, mean cell 50.3 C (uniform 30 C air, " \
         "0.10 W/K)"
     print(f"operating point {op['q_l_s']} L/s at {op['dp_pa']} Pa; "
           f"G {cond}")
-    p = os.path.join(OUT, "accumulator_thermal.json")
+    out_dir = S.out_dir()
+    os.makedirs(out_dir, exist_ok=True)
+    p = os.path.join(out_dir, "accumulator_thermal.json")
     with open(p, "w") as fh:
         json.dump(out, fh, indent=1)
-    print("receipt:", os.path.relpath(p, ROOT))
+    print("receipt:", os.path.relpath(p, ROOT)
+          if os.path.abspath(p).startswith(ROOT + os.sep) else p)
 
 
 if __name__ == "__main__":

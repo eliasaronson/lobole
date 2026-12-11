@@ -36,7 +36,7 @@ import fs_corner as C  # noqa: E402
 import fs_car_mass as CM  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(HERE))
-OUT = os.path.join(ROOT, "scratch", "fs_ev")
+OUT = S.out_dir()
 G = S.G
 RHO = 1.20            # air, kg/m^3 (25 deg C)
 
@@ -51,8 +51,7 @@ RHO = 1.20            # air, kg/m^3 (25 deg C)
 
 def _car():
     try:
-        with open(os.path.join(OUT, "car.json")) as f:
-            return json.load(f)
+        return S.read_stage_data("car") or {}
     except (OSError, ValueError):
         return {}
 
@@ -84,14 +83,13 @@ def aero_hand():
     no floor; the stage says it can be wrong by a factor of two either
     way), the cross-check of the CFD's."""
     try:
-        with open(os.path.join(OUT, "aero.json")) as f:
-            rows = json.load(f)["aero_forces"]["rows"]
+        rows = S.read_stage_data("aero")["aero_forces"]["rows"]
         fw = sum(r["downforce_n"] for r in rows
                  if r["wing"].startswith("Front") and r["speed_m_s"] == 25.0)
         rw = sum(r["downforce_n"] for r in rows
                  if r["wing"].startswith("Rear") and r["speed_m_s"] == 25.0)
         return (fw + rw) / (0.5 * RHO * 25.0 ** 2), fw / (fw + rw)
-    except (OSError, KeyError, ValueError, ZeroDivisionError):
+    except (OSError, TypeError, KeyError, ValueError, ZeroDivisionError):
         return 2.4, 0.41
 
 
@@ -122,7 +120,7 @@ MU = 1.60             # ASSUMPTION: a warm Hoosier-class slick, peak; FS TTC
 
 def _lat_grip_table():
     try:
-        with open(os.path.join(OUT, "dynamics.json")) as f:
+        with open(os.path.join(S.out_dir(), "dynamics.json")) as f:
             d = json.load(f)
         return sorted((float(k), float(v)) for k, v in d["lat_grip"].items())
     except (OSError, ValueError, KeyError):
@@ -649,7 +647,7 @@ def _lltd_grip():
     """lat_grip with the front's share of the load transfer +-2 % over
     lat_grip as built, at 20 m/s (dynamics.json), as a scale."""
     try:
-        with open(os.path.join(OUT, "dynamics.json")) as f:
+        with open(os.path.join(S.out_dir(), "dynamics.json")) as f:
             d = json.load(f)
         return d.get("lat_grip_lltd_scale", {})
     except (OSError, ValueError):
@@ -875,8 +873,9 @@ def main():
     print("lat_grip", out["lat_grip"])
     out["lap_trace_pack_A_35kw"] = endurance(PACKS[0], 35e3, 0.6,
                                              record=True)["laps_rows"][0]
-    os.makedirs(OUT, exist_ok=True)
-    with open(os.path.join(OUT, "laptime.json"), "w") as f:
+    out_dir = S.out_dir()
+    os.makedirs(out_dir, exist_ok=True)
+    with open(os.path.join(out_dir, "laptime.json"), "w") as f:
         json.dump(out, f, indent=1)
     for p in out["packs"]:
         print(p["name"], "| accel", p["accel"], "| skid", p["skidpad"],

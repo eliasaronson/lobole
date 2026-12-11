@@ -18,9 +18,10 @@ import numpy as np
 
 import fs_corner as C
 import fs_hardpoints as H
+import fs_spec as S
 from pathlib import Path
 
-_OUT = Path(__file__).resolve().parent.parent.parent / "scratch" / "fs_ev"
+_OUT = Path(S.out_dir())
 
 # 7075-T6 plate (ASM / MatWeb: E 71.7 GPa, nu 0.33, 2810 kg/m3, Rp0.2 503
 # MPa). The app's `aluminum_7075_t6` slug (v239) is used for the machined
@@ -29,7 +30,6 @@ _OUT = Path(__file__).resolve().parent.parent.parent / "scratch" / "fs_ev"
 MATERIAL_SLUG = "aluminum_7075_t6"
 AL7075 = {"young_gpa": 71.7, "poisson": 0.33, "density_kg_m3": 2810.0,
           "yield_mpa": 503.0}
-import fs_spec as S  # noqa: E402
 # The upright's outer radius, as its topology domain was drawn (5 mm inside
 # the generic rim's 117 and 1 mm for facets). The bought rim's barrel
 # allows 117.25 (fs_spec RIM_NONROT_R_MAX_MM): the upright keeps 6 mm more.
@@ -453,10 +453,14 @@ def topology(app, part, pts, clock, prev):
         "max_iterations": TOPO_ITERATIONS}
 
 
-def run(d, g_gear, clock, prev, axle="front"):
+def run(d, g_gear, clock, prev, axle="front", st=None, corner_lob=None):
     app = App(d)
     pts = points(g_gear, axle)
-    if prev and prev.get("topology") and "--retopo" not in sys.argv:
+    out_dir = Path(st.out) if st is not None else Path(S.out_dir())
+    retopo = "--retopo" in sys.argv
+    if prev and prev.get("topology") and not retopo and (
+            isinstance(prev.get("topology"), dict)
+            and "iterations" in prev["topology"]):
         # The topology result is saved in corner.lob with its study: it is
         # never re-run when its inputs did not change (--retopo to force).
         out = {k: prev[k] for k in prev if k != "machined"}
@@ -464,7 +468,17 @@ def run(d, g_gear, clock, prev, axle="front"):
         if "machined_first" not in out and "machined" in prev:
             out["machined_first"] = prev["machined"]
         out["topology_reused_from_receipt"] = True
-        out.update(machined_and_statics(app, pts, clock))
+        out.update(machined_and_statics(app, pts, clock, st=st,
+                                        corner_lob=corner_lob))
+        return out
+    if not retopo:
+        out = {"points_local": {k: [float(c) for c in v]
+                                if hasattr(v, "__len__")
+                                and not isinstance(v, str)
+                                else v for k, v in pts.items()},
+               "topology": {"state": "unchecked (--retopo not passed)"}}
+        out.update(machined_and_statics(app, pts, clock, st=st,
+                                        corner_lob=corner_lob))
         return out
     t0 = time.time()
     part = domain(app, pts)
@@ -483,37 +497,42 @@ def run(d, g_gear, clock, prev, axle="front"):
     out["topology"] = topo
     out["topology_study"] = sid
     t0 = time.time()
-    for v in ("iso", "front", "top"):
-        try:
-            app.call("screenshot",
-                     path=str(_OUT / f"upright_{axle}_topo_{v}.png"),
-                     view=v, fit=True)
-        except Exception as e:  # noqa: BLE001 - a picture, not a check
-            print("  screenshot:", e)
+    with S.probe_muted(d):
+        for v in ("iso", "front", "top"):
+            try:
+                app.call("screenshot",
+                         path=str(out_dir / f"upright_{axle}_topo_{v}.png"),
+                         view=v, fit=True)
+            except Exception as e:  # noqa: BLE001 - a picture, not a check
+                print("  screenshot:", e)
     clock("topology pictures", t0)
-    out.update(machined_and_statics(app, pts, clock))
+    out.update(machined_and_statics(app, pts, clock, st=st,
+                                    corner_lob=corner_lob))
     return out
 
 
-def machined_and_statics(app, pts, clock):
+def machined_and_statics(app, pts, clock, st=None, corner_lob=None):
+    out_dir = Path(st.out) if st is not None else Path(S.out_dir())
     t0 = time.time()
     part = machined(app, pts, name="upright_" + SUFFIX[pts["axle"]])
     vol = part.volume()
     clock(f"machined upright {pts['axle']}", t0)
-    for v in ("iso", "front"):
-        try:
-            app.call("screenshot", path=str(
-                _OUT / f"upright_{pts['axle']}_machined_{v}.png"),
-                     view=v, fit=True)
-        except Exception as e:  # noqa: BLE001
-            print("  screenshot:", e)
-    st = statics(app, part, pts, clock, f"machined upright {pts['axle']}")
+    with S.probe_muted(app._remote):
+        for v in ("iso", "front"):
+            try:
+                app.call("screenshot", path=str(
+                    out_dir / f"upright_{pts['axle']}_machined_{v}.png"),
+                         view=v, fit=True)
+            except Exception as e:  # noqa: BLE001
+                print("  screenshot:", e)
+    stat = statics(app, part, pts, clock, f"machined upright {pts['axle']}",
+                   st=st, corner_lob=corner_lob)
     mp = app.call("mass_properties", part=part.id)["total"]
     return {"machined": {"volume_mm3": vol,
                          "mass_kg_7075": vol * AL7075["density_kg_m3"] * 1e-9,
                          "mass_kg_app": (mp.get("mass_g") or 0) / 1000.0,
                          "mach": dict(MACH),
-                         "static": st}}
+                         "static": stat}}
 
 
 # --- the machined upright -------------------------------------------------
@@ -703,35 +722,47 @@ def machined(app, pts, name="upright_FL"):
     return part
 
 
-STUDIES = [None]    # stage_corner's fs_studies.Studies (None: always run)
-
-
-def statics(app, part, pts, clock, label):
+def statics(app, part, pts, clock, label, st=None, corner_lob=None):
     """One static study, every case (load cases share K), on the GPU when
     the mesh is big enough: per case the maximum von Mises and the factor
-    of safety against 7075's yield. With the studies off (fs_studies) its
-    cached answer for this upright, or unchecked."""
-    import hashlib
-    import json as _j
-    st_ = STUDIES[0]
-    key = hashlib.sha1(_j.dumps([label, MACH, MACH_AXLE.get(pts["axle"]),
-                                 {k: v for k, v in pts.items()},
-                                 {k: v for k, v in loads_local(pts).items()},
-                                 part.volume()], sort_keys=True,
-                                default=str).encode()
-                       + open(__file__, "rb").read()).hexdigest()
-    if st_ is not None:
-        got = st_.get(key, "upright")
-        if got is not None:
-            return got
-        if not st_.run:
-            return dict(st_.skip(f"{label} static"),
-                        cases={c: {"state": "unchecked (studies not run)"}
-                               for c in loads_local(pts)})
-    out = _statics(app, part, pts, clock, label)
-    if st_ is not None:
-        st_.put(key, out, "upright")
-    return out
+    of safety against 7075's yield. With the studies off (st.mode ==
+    'default') its adopted answer when fresh, or unchecked."""
+    if st is None:
+        return _statics(app, part, pts, clock, label)
+    F = faces(part, pts)
+    part.activate()
+    sid = app.add_study(type="static", name=f"{label} static")["id"]
+    cases = list(loads_local(pts))
+    # 7075-T6 as the part's material (the slug arrived in v239); the
+    # study reads it from the part
+    part.material(MATERIAL_SLUG)
+    app.set_study(id=sid, mesh_size=3.0,
+                  load_cases=[{"name": c} for c in cases])
+    add_loads(app, sid, F, pts)
+    sim_id = next(sm["id"] for sm in
+                  app._remote.call("list_simulations")["simulations"]
+                  if sm["subject"]["id"] == part.id)
+    if (corner_lob is not None and Path(corner_lob).exists()
+            and st.mode not in ("recompute", "check")):
+        st.adopt(corner_lob)
+    row = st.study(sid, simulation=sim_id, timeout_s=1200.0)
+    if row["how"] == "unchecked":
+        return {"study": sid, "how": row["how"],
+                "cases": {c: {"state": "unchecked (studies not run)"}
+                          for c in cases}}
+    r = row.result or {}
+    rows = {}
+    for c, rc in zip(cases, r.get("cases", [])):
+        vm = rc["max_von_mises_mpa"]["value"]
+        rows[c] = {"max_von_mises_mpa": vm,
+                   "fos": AL7075["yield_mpa"] / vm,
+                   "fos_app": rc.get("factor_of_safety"),
+                   "max_displacement_mm":
+                       rc.get("max_displacement_mm", {}).get("value")}
+    return {"study": sid, "solver": r.get("solver"),
+            "dof": r.get("dof") or r.get("free_dof"),
+            "seconds": row.get("solve_s"), "cases": rows,
+            "nodes": r.get("nodes"), "elements": r.get("elements")}
 
 
 def _statics(app, part, pts, clock, label):

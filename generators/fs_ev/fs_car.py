@@ -79,13 +79,6 @@ def ok(r, what):
     return r
 
 
-class Rec:
-    """The stages' build functions write receipt rows into `rec.r`; the car
-    keeps them under the stage's name."""
-    def __init__(self):
-        self.r = {}
-
-
 def part_ids(d):
     return {p["name"]: p["id"] for p in d.call("list_parts")["parts"]}
 
@@ -118,22 +111,24 @@ def stage_graph():
 
 
 # ---------------------------------------------------------------------------
-def gearbox_masses(d):
+def gearbox_masses(d, out_dir=None):
     """The planetary (scratch/fs_ev/corner.lob, not placed in the car: the
     corner stage models it in its own project) weighed per corner."""
-    d.call("open_project", path=os.path.join(OUT, "corner.lob"))
+    corner_lob = os.path.join(out_dir or S.out_dir(), "corner.lob")
+    d.call("open_project", path=corner_lob)
     rows = {}
     occ = d.call("list_parts")["parts"]
     names = [p["name"] for p in occ]
     for nm in ("sun", "planet", "ring", "carrier"):
         if nm not in names:
             continue
-        try:
-            mp = d.call("mass_properties", part=nm)
-        except Exception as e:     # noqa: BLE001 - a receipt row
-            rows[nm] = {"mass_g": 0.0, "volume_mm3": 0.0,
-                        "note": f"not weighed: {e}"}
-            continue
+        with S.probe_muted(d):
+            try:
+                mp = d.call("mass_properties", part=nm)
+            except Exception as e:     # noqa: BLE001 - a receipt row
+                rows[nm] = {"mass_g": 0.0, "volume_mm3": 0.0,
+                            "note": f"not weighed: {e}"}
+                continue
         t = mp["total"]
         rows[nm] = {"mass_g": t.get("mass_g"), "volume_mm3": t["volume_mm3"],
                     "material": sorted({b.get("material") for b in
@@ -160,17 +155,17 @@ def gearbox_masses(d):
 # ---------------------------------------------------------------------------
 def build_frame(d, g, out):
     import stage_frame as SF
-    rec = Rec()
-    SF.build_frame(d, g, rec)     # renames the document's first (empty) part
-    out["frame_build"] = rec.r.get("frame_build")
+    rec_d = {}
+    SF.build_frame(d, g, rec_d)     # renames the document's first (empty) part
+    out["frame_build"] = rec_d.get("frame_build")
 
 
 def build_accumulator(d, g, out):
     """stage_accumulator's parts and its 'Accumulator' assembly (the TSAC
     box with its five segments, and the mounts)."""
     import stage_accumulator as SA
-    rec = Rec()
-    made, ms = SA.build_accumulator_parts(d, g, rec)
+    rec_d = {}
+    made, ms = SA.build_accumulator_parts(d, g, rec_d)
     SA.place_open(d)
     SA.place_box(d)
     SA.place_mounts(d, ms)
@@ -178,7 +173,7 @@ def build_accumulator(d, g, out):
     d.call("set_active_part", part="Accumulator")
     SA.occ(d, "TSAC box", "TSAC box")
     SA.occ(d, "TSAC mounts", "TSAC mounts")
-    out["accumulator_build"] = rec.r.get("parts_build")
+    out["accumulator_build"] = rec_d.get("parts_build")
     return ms
 
 
@@ -317,9 +312,6 @@ def build_systems(d, g, out):
                       # a body the app refused: the receipt's (they were
                       # collected and never reported: a part built empty)
                       "build_errors": list(SS.BUILD_ERRORS)}
-    for e in SS.BUILD_ERRORS:
-        print(f"   !! {e['part']} / {e['body']}: {e['error'][:200]}",
-              flush=True)
     return D, built
 
 

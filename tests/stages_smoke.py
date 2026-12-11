@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: Elias Högbom Aronsson and Loböle contributors
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-"""Headless end-to-end test of lobole.stages (docs/plans/sdk-stage-runner.md).
+"""Headless end-to-end test of lobole.stages (docs/scripting/sdk.md#staged-pipelines).
 
 Exercises a two-stage pipeline (steel bar under load -> assembly with a motion
 study opening stage 1's project), covering:

@@ -29,20 +29,23 @@ import math
 import os
 import sys
 import time
+from contextlib import nullcontext
 from pathlib import Path
 
 import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = Path(HERE).resolve().parent.parent
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.dirname(HERE))
+sys.path.insert(0, str(ROOT / "python"))
 from _lib import check, circle, connect, line  # noqa: E402
 from gear import involute_profile  # noqa: E402
 import fs_corner as C  # noqa: E402
 import fs_hardpoints as H  # noqa: E402
+import fs_spec as S  # noqa: E402
+from lobole import stages  # noqa: E402
 
-ROOT = Path(HERE).resolve().parent.parent
-OUT = ROOT / "scratch" / "fs_ev"
 PRESSURE_DEG = 20.0
 BACKLASH = 0.10          # mm on the pitch circle, per mesh (a ground set)
 CARRIER_SAMPLES = 120    # one carrier turn in 3-degree steps
@@ -57,14 +60,16 @@ def plane_z(z):
             "uAxis": [1, 0, 0]}
 
 
-class Clock:
-    def __init__(self):
-        self.rows = []
+def _make_clock():
+    rows = []
 
-    def __call__(self, what, t0):
+    def clock(what, t0):
         dt = time.time() - t0
-        self.rows.append({"step": what, "s": round(dt, 1)})
+        rows.append({"step": what, "s": round(dt, 1)})
         print(f"  [{dt:7.1f} s] {what}", flush=True)
+
+    clock.rows = rows
+    return clock
 
 
 def set_mat(d, slug):
@@ -273,6 +278,7 @@ def assemble_gearbox(d, g, ph, clock, name, planet1_off):
 
 
 def main():
+    st = stages.current()
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int)
     ap.add_argument("--steps",
@@ -280,24 +286,28 @@ def main():
     ap.add_argument("--fresh", action="store_true")
     ap.add_argument("--retopo", action="store_true",
                     help="re-run the upright topology (its inputs changed)")
-    import fs_studies as FSS
-    FSS.add_args(ap)
     args = ap.parse_args()
-    import corner_upright as U_
-    U_.STUDIES[0] = FSS.Studies(str(OUT / "cache" / "corner_studies.json"),
-                                args)
+    out_dir = Path(st.out) if st is not None else Path(S.out_dir())
+    out_dir.mkdir(parents=True, exist_ok=True)
     steps = args.steps.split(",")
-    clock = Clock()
-    d = connect(args.port)
-    rec_path = OUT / "corner.json"
-    rec = json.loads(rec_path.read_text()) if rec_path.exists() else {}
-    proj = OUT / "corner.lob"
-    t0 = time.time()
-    if args.fresh or not proj.exists():
-        d.call("new_project")
-    else:
-        d.call("open_project", path=str(proj))
-    clock("project", t0)
+    clock = _make_clock()
+    step = (st.step if st is not None else (lambda _name: nullcontext()))
+    d = st.app._remote if st is not None else connect(args.port)
+
+    rec_path = out_dir / "corner.json"
+    prev_raw = (st._prev_receipt if st is not None and st._prev_receipt
+                else (json.loads(rec_path.read_text())
+                      if rec_path.exists() else {}))
+    rec = dict(prev_raw.get("data", prev_raw)) if isinstance(prev_raw, dict) else {}
+    rec.pop("timing", None)
+    proj = out_dir / "corner.lob"
+    with step("project"):
+        t0 = time.time()
+        if st is not None or args.fresh or not proj.exists():
+            d.call("new_project")
+        else:
+            d.call("open_project", path=str(proj))
+        clock("project", t0)
     g = C.choose_gears()
     rec["motor"] = C.MOTOR
     rec["ratio_target"] = C.RATIO_TARGET
@@ -319,48 +329,59 @@ def main():
                 "(traced through the axis by project_section); the STEP's "
                 "volumes by the app's import"}
     if "gearbox" in steps:
-        rec["gearbox"] = build_gearbox(d, g, clock)
-        print(json.dumps(rec["gearbox"], indent=1, default=str))
+        with step("gearbox"):
+            rec["gearbox"] = build_gearbox(d, g, clock)
+            print(json.dumps(rec["gearbox"], indent=1, default=str))
     if "upright" in steps:
-        import corner_upright as U
-        rec["upright"] = U.run(d, g, clock, rec.get("upright"))
+        with step("upright (front)"):
+            import corner_upright as U
+            rec["upright"] = U.run(d, g, clock, rec.get("upright"),
+                                   st=st, corner_lob=proj)
     if "upright_rear" in steps:
-        import corner_upright as U
-        rec["upright_rear"] = U.run(d, g, clock, rec.get("upright_rear"),
-                                    axle="rear")
-    t0 = time.time()
-    import fs_folders as FF
-    rec["tab_folders"] = FF.file_tabs(d)
-    d.call("save_project", path=str(proj))
-    clock("save", t0)
+        with step("upright (rear)"):
+            import corner_upright as U
+            rec["upright_rear"] = U.run(d, g, clock, rec.get("upright_rear"),
+                                        axle="rear", st=st, corner_lob=proj)
+    with step("save corner.lob"):
+        t0 = time.time()
+        import fs_folders as FF
+        rec["tab_folders"] = FF.file_tabs(d)
+        d.call("save_project", path=str(proj))
+        clock("save", t0)
     if "corner" in steps:
         # on the suspension's project (saved under its own name there)
-        import corner_assembly as CA
-        rec["corner"] = CA.run(d, g, clock)
-        # T 2.6.4 and T 2.8.3 over lock x travel (corner_motion)
-        rec["rules"] = rec["corner"].get("motion", {}).get("rules", [])
-        # the rest of the corner (upright, motor, end cap, caliper, disc)
-        # against the links and the frame over the same studies: packaging,
-        # no rule, but a clash in motion all the same
-        mo = rec["corner"].get("motion", {})
-        rows = [r for ax in ("front", "rear")
-                for r in (mo.get(ax) or {}).get("requirements", [])
-                if not r["wheel"]]
-        bad = [f"{r['name']}: {r['state']} {r['value']}" for r in rows
-               if r["state"] != "pass"]
-        rec["extra_checks"] = {
-            "corner in motion (packaging)": {
-                "pass": bool(rows) and not bad, "pairs": len(rows),
-                "bound_mm": 2.0, "failing": bad,
-                "how": "corner_motion: clearance requirements over the rack "
-                       "stop to stop at full rebound, ride height and full "
-                       "bump (front), travel and roll (rear)"}}
-        rec["corner_note"] = ("corner: both axles' corners placed on the "
-                              "suspension's left uprights, "
-                              "corner_on_suspension.lob")
-    rec.setdefault("timing", []).extend(clock.rows)
-    rec_path.write_text(json.dumps(rec, indent=1, default=float))
-    print("receipt:", rec_path)
+        with step("corner on suspension"):
+            import corner_assembly as CA
+            rec["corner"] = CA.run(d, g, clock, st=st)
+            # T 2.6.4 and T 2.8.3 over lock x travel (corner_motion)
+            rec["rules"] = rec["corner"].get("motion", {}).get("rules", [])
+            # the rest of the corner (upright, motor, end cap, caliper, disc)
+            # against the links and the frame over the same studies: packaging,
+            # no rule, but a clash in motion all the same
+            mo = rec["corner"].get("motion", {})
+            rows = [r for ax in ("front", "rear")
+                    for r in (mo.get(ax) or {}).get("requirements", [])
+                    if not r["wheel"]]
+            bad = [f"{r['name']}: {r['state']} {r['value']}" for r in rows
+                   if r["state"] != "pass"]
+            rec["extra_checks"] = {
+                "corner in motion (packaging)": {
+                    "pass": bool(rows) and not bad, "pairs": len(rows),
+                    "bound_mm": 2.0, "failing": bad,
+                    "how": "corner_motion: clearance requirements over the "
+                           "rack stop to stop at full rebound, ride height and "
+                           "full bump (front), travel and roll (rear)"}}
+            rec["corner_note"] = ("corner: both axles' corners placed on the "
+                                  "suspension's left uprights, "
+                                  "corner_on_suspension.lob")
+            if st is not None and proj.exists():
+                d.call("open_project", path=str(proj))
+    if st is not None:
+        st.data.update(S.plain_json(rec))
+    else:
+        rec["timing"] = clock.rows
+        rec_path.write_text(json.dumps(rec, indent=1, default=float))
+        print("receipt:", rec_path)
 
 
 if __name__ == "__main__":

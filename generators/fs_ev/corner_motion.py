@@ -36,7 +36,9 @@ from pathlib import Path
 
 import numpy as np
 
-OUT = Path(__file__).resolve().parent.parent.parent / "scratch" / "fs_ev"
+import fs_spec as S
+
+OUT = Path(S.out_dir())
 SUFFIX = {"front": "F", "rear": "R"}
 STUDIES = {"front": ("lock_rebound", "lock_static", "lock_bump"),
            "rear": ("travel", "roll")}
@@ -68,16 +70,17 @@ def local_boxes(d, occs, cache=None):
         if pid is None:
             continue
         if pid not in cache:
-            try:
-                mp = d.call("mass_properties", part=pid)
-                los = [b["bbox_min"] for b in mp.get("bodies", [])
-                       if b.get("bbox_min")]
-                his = [b["bbox_max"] for b in mp.get("bodies", [])
-                       if b.get("bbox_max")]
-                cache[pid] = ((np.min(los, axis=0), np.max(his, axis=0))
-                              if los else None)
-            except Exception:       # noqa: BLE001 - an empty part: no box
-                cache[pid] = None
+            with S.probe_muted(d):
+                try:
+                    mp = d.call("mass_properties", part=pid)
+                    los = [b["bbox_min"] for b in mp.get("bodies", [])
+                           if b.get("bbox_min")]
+                    his = [b["bbox_max"] for b in mp.get("bodies", [])
+                           if b.get("bbox_max")]
+                    cache[pid] = ((np.min(los, axis=0), np.max(his, axis=0))
+                                  if los else None)
+                except Exception:       # noqa: BLE001 - an empty part: no box
+                    cache[pid] = None
         b = cache[pid]
         if b is None:
             continue
@@ -154,7 +157,7 @@ def screen(samples, boxes, A, B, margin):
 def _joint_rings(axle, side):
     """The joints' parts that ride with a link at the upright (the outer
     ring of each ball joint and of the tie rod's or toe link's rod end)."""
-    sj = json.loads((OUT / "suspension.json").read_text())["axles"][axle]
+    sj = S.read_stage_data("suspension")["axles"][axle]
     X = SUFFIX[axle]
     out = set()
     for k in ("lbj", "ubj", "tro"):
@@ -164,7 +167,7 @@ def _joint_rings(axle, side):
     return out
 
 
-def run(d, axles=("front", "rear"), clock=None):
+def run(d, axles=("front", "rear"), clock=None, recompute=False):
     """Per axle and side, the corner against everything that moves relative
     to it, over the lock x travel studies; requirements, checked; the rows
     for T 2.6.4 and T 2.8.3."""
@@ -194,9 +197,10 @@ def run(d, axles=("front", "rear"), clock=None):
             if sname not in studies:
                 raise SystemExit(f"{sname}: no such study (the suspension "
                                  "stage makes it: rerun it)")
-            r = d.request("run_motion_study", {
-                "study": studies[sname]["id"], "include_poses": True},
-                timeout=1800)
+            req_p = {"study": studies[sname]["id"], "include_poses": True}
+            if recompute:
+                req_p["recompute"] = True
+            r = d.request("run_motion_study", req_p, timeout=1800)
             unsolved = [s["index"] for s in r["samples"]
                         if not s.get("solved", True)]
             if unsolved:

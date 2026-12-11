@@ -25,7 +25,6 @@ scratch/fs_ev/cache/aero_studies.json, keyed on the design and set-up;
 `--recompute` runs them again.
 """
 import argparse
-import hashlib
 import json
 import math
 import os
@@ -44,13 +43,11 @@ import fs_frame as F               # noqa: E402
 import fs_templates as T           # noqa: E402
 import fs_aero as A                # noqa: E402
 import fs_bodywork as B            # noqa: E402
-import fs_studies as FSS          # noqa: E402
 import aero_studies as AS          # noqa: E402
-from stage_frame import Receipt, _jsonable   # noqa: E402
+from stage_frame import UNCHECKED, _StandaloneCtx, _jsonable  # noqa: E402
+from lobole import stages          # noqa: E402
 from lobole.client import Client   # noqa: E402
 
-OUT = os.path.join(ROOT, "scratch", "fs_ev")
-CACHE = os.path.join(OUT, "cache", "aero_studies.json")
 STUDY_CAP_S = 1200.0   # a study's wall-clock cap (the GPU is shared with
 #                        other agents' studies tonight)
 MESH_MM = 10.0     # the FEM model's solid sections (10-40 mm deep):
@@ -154,7 +151,7 @@ def build_ia_envelope(d, E):
                                    "sketch_ids": sks, "mode": "new_body"})
 
 
-def build_refs(d, g, rec):
+def build_refs(d, g, data):
     L = g.lay
     made = {}
     part(d, "Aero box: outside the allowed volume")
@@ -236,57 +233,19 @@ def build_refs(d, g, rec):
         for k in range(len(pts) - 1):
             T.rod(d, f"{m['name']} {k}", pts[k], pts[k + 1], m["od"] / 2.0)
     made["frame"] = "Frame (centrelines)"
-    rec.r["reference_parts"] = made
+    data["reference_parts"] = made
     return made
 
 
-def solve_one(d, name, mesh, material, supports, load, subject=None):
-    """One static study, one load, on the GPU's iterative path: each case
-    is its own study so a case cut off by STUDY_CAP_S costs only itself
-    and the per-case cache keeps the others."""
-    st = d.call("add_study", type="static", name=name,
-                **({"subject": subject} if subject else {}))
-    sid = st.get("id", st.get("study"))
-    ok(d.call("set_study", study=sid, mesh_size=mesh, material=material,
-              converge="never"), "set_study")
-    for s in supports:
-        ok(d.call("add_load", study=sid, **s), "support")
-    ok(d.call("add_load", study=sid, **load), name)
-    t = time.time()
-    d.call("run_study", study=sid, **{"async": True})
-    solver = None
-    while True:
-        s = d.call("study_status", study=sid)
-        solver = s.get("solver") or solver
-        if not s.get("running"):
-            break
-        if time.time() - t > STUDY_CAP_S:
-            d.call("cancel_study", study=sid)
-            return {"study": name, "solver": solver, "wall_s": round(
-                time.time() - t, 1), "max_displacement_mm": None,
-                "error": f"cancelled after {STUDY_CAP_S:.0f} s at "
-                f"{s.get('iterations')} iterations (not converged)"}
-        time.sleep(2.0)
-    wall = time.time() - t
-    if s.get("error") or not s.get("has_results"):
-        return {"study": name, "solver": solver, "wall_s": round(wall, 1),
-                "max_displacement_mm": None,
-                "error": f"did not solve: {s.get('error') or s}"}
-    res = d.call("study_results", study=sid)
-
-    def v(k):
-        x = res.get(k)
-        return (x.get("value"), x.get("at")) if isinstance(x, dict) \
-            else (x, None)
-    dmax, at = v("max_displacement_mm")
-    return {"study": name, "solver": res.get("solver") or solver,
-            "wall_s": round(wall, 1), "nodes": res.get("nodes"),
-            "elements": res.get("elements"),
-            "dof": (res.get("nodes") or 0) * 3,
-            "max_displacement_mm": dmax, "at": at}
+def _result_of(rows, pred):
+    if not rows:
+        return "not checked"
+    if any(r.get("state") == UNCHECKED for r in rows):
+        return UNCHECKED
+    return "pass" if all(pred(r) for r in rows) else "FAIL"
 
 
-def run_solid_crosscheck(d, dw, ids, studies, D):
+def run_solid_crosscheck(d, dw, ids, D, st):
     """The front wing's T 8.3.1 on the main element as the solid model it
     was checked on before the shells (fs_aero.equivalent_modulus: solid
     elements whose modulus gives the weakest element's skin its bending
@@ -299,24 +258,45 @@ def run_solid_crosscheck(d, dw, ids, studies, D):
     cname, rid, ld, lim = A.load_cases(dw, ids, faces)[0]
     sup = A.supports(dw, faces)
     mat, ratios = A.equivalent_modulus(D, wing=w["name"])
-    key = hashlib.sha1(json.dumps(["solid", A.geometry_key(dw), MESH_MM,
-                                   mat, sup, ld], sort_keys=True,
-                                  default=str).encode()).hexdigest()
     row = {"wing": w["name"], "model": pn, "case": cname, "rule": rid,
            "limit_mm": lim, "mesh_mm": MESH_MM, "material": mat,
            "section_ratios": ratios,
            "how": "the elements SOLID, E scaled to the weakest element's "
            "skin bending stiffness; global bending only (no skin denting)"}
-    got = studies.get(key, "solid")
-    if got is None and not studies.run:
-        row.update(studies.skip(f"{pn}: {cname} (solid cross-check)"))
+    st_r = d.call("add_study", type="static",
+                  name=f"{w['name']}: {cname} (solid)", subject=pn)
+    sid = st_r.get("id", st_r.get("study"))
+    ok(d.call("set_study", study=sid, mesh_size=MESH_MM, material=mat,
+              converge="never"), "set_study")
+    for s in sup:
+        ok(d.call("add_load", study=sid, **s), "support")
+    ok(d.call("add_load", study=sid, **ld), cname)
+    part_id = next(p["id"] for p in d.call("list_parts")["parts"]
+                   if p["name"] == pn)
+    sim_id = next(sm["id"] for sm in d.call("list_simulations")["simulations"]
+                  if sm["subject"]["id"] == part_id)
+    t = time.time()
+    row_s = st.study(sid, simulation=sim_id, timeout_s=STUDY_CAP_S)
+    if row_s["how"] == "unchecked":
+        row["state"] = UNCHECKED
         return row
-    if got is None:
-        got = solve_one(d, f"{w['name']}: {cname} (solid)", MESH_MM, mat,
-                        sup, ld, subject=pn)
-        if "error" not in got:
-            studies.put(key, got, "solid")
-    row.update(got)
+    res = row_s.result or {}
+    if res.get("error"):
+        row["error"] = res["error"]
+        row["max_displacement_mm"] = None
+        return row
+    x = res.get("max_displacement_mm")
+    dmax, at = ((x.get("value"), x.get("at")) if isinstance(x, dict)
+                else (x, None))
+    wall = row_s.get("solve_s")
+    if wall is None:
+        wall = round(time.time() - t, 1)
+    row.update({"study": f"{w['name']}: {cname} (solid)",
+                "solver": res.get("solver"),
+                "wall_s": wall, "nodes": res.get("nodes"),
+                "elements": res.get("elements"),
+                "dof": (res.get("nodes") or 0) * 3,
+                "max_displacement_mm": dmax, "at": at})
     return row
 
 
@@ -448,34 +428,34 @@ def wing_kg(d, wn):
     return sum(b["mass_g"] for b in mp["bodies"]) / 1000.0
 
 
-def run_studies(d, D, DB, ids, rec, studies):
+def run_studies(d, D, DB, ids, data, st):
     """Every study of the stage (aero_studies: the wings and the
     undertray as laminate shells, each part's cases on one factor; the
-    solid cross-check), solved or reported from the cache or unchecked
-    (fs_studies), and the rules they back."""
+    solid cross-check), solved or reused or unchecked via st.study, and
+    the rules they back."""
     import fs_wing_brace as WB
-    with rec.step("studies: T 8.3 and the lateral case (laminate shells)"):
+    with st.step("studies: T 8.3 and the lateral case (laminate shells)"):
         rows = []
         for wn, dw in D.items():
             braced = wn == "Rear wing"
             pn = "Rear wing (shell model)" if braced else wn
             pid = ids["Rear wing shell"] if braced else ids[wn]
-            rows.append(AS.wing_study(d, wn, dw, pn, pid, studies,
+            rows.append(AS.wing_study(d, wn, dw, pn, pid,
                                       wing_kg(d, wn) + (0.5 if braced
-                                                        else 0.0), braced))
-        rows.append(AS.undertray_study(d, DB, studies))
-        rec.r["studies"] = rows
-        rec.r["lateral"] = [r["lateral"] for r in rows if "lateral" in r]
-        rec.r["solid_crosscheck"] = run_solid_crosscheck(
-            d, D["Front wing"], ids["Front wing fem"], studies, D)
-        sc = rec.r["solid_crosscheck"]
+                                                        else 0.0),
+                                      braced, st))
+        rows.append(AS.undertray_study(d, DB, st))
+        data["studies"] = rows
+        data["lateral"] = [r["lateral"] for r in rows if "lateral" in r]
+        data["solid_crosscheck"] = run_solid_crosscheck(
+            d, D["Front wing"], ids["Front wing fem"], D, st)
+        sc = data["solid_crosscheck"]
         shell_main = next((c for c in rows[0]["cases"]
                            if c["case"] == sc["case"]), {})
         sc["shell_max_displacement_mm"] = shell_main.get(
             "max_displacement_mm")
         sc["shell_deflection_mm"] = shell_main.get("deflection_mm")
-        rec.r["studies_mode"] = studies.summary()
-    with rec.step("laid-up masses (the BOM, by the shells' layups)"):
+    with st.step("laid-up masses (the BOM, by the shells' layups)"):
         lu = AS.laid_up(d, {"Front wing": [],
                             "Rear wing (shell model)": [],
                             "Undertray (FEM model)": []})
@@ -485,44 +465,44 @@ def run_studies(d, D, DB, ids, rec, studies):
         lu["Rear wing (shell model)"]["kg"] = round(
             lu["Rear wing (shell model)"]["kg"] - strip_kg, 3)
         lu["Rear wing (shell model)"]["left_out_kg"] = round(strip_kg, 3)
-        rec.r["laid_up"] = {"Front wing": lu["Front wing"],
-                            "Rear wing": lu["Rear wing (shell model)"],
-                            "Undertray": lu["Undertray (FEM model)"],
-                            "how": "the app's BOM over an assembly of the "
-                            "study parts: each laminate face's area times "
-                            "its layup's mass per area, the rest of each "
-                            "body solid ("
-                            "docs/simulation/README.md#laid-up-mass); the "
-                            "rear wing's model stays (steel "
-                            "strips standing for the brace) left out, the "
-                            "undertray's model has no vents (~5 g)"}
-    lat = rec.r["lateral"]
-    rec.r["extra_rules"].append({
+        data["laid_up"] = {"Front wing": lu["Front wing"],
+                           "Rear wing": lu["Rear wing (shell model)"],
+                           "Undertray": lu["Undertray (FEM model)"],
+                           "how": "the app's BOM over an assembly of the "
+                           "study parts: each laminate face's area times "
+                           "its layup's mass per area, the rest of each "
+                           "body solid ("
+                           "docs/simulation/README.md#laid-up-mass); the "
+                           "rear wing's model stays (steel "
+                           "strips standing for the brace) left out, the "
+                           "undertray's model has no vents (~5 g)"}
+    lat = data["lateral"]
+    data["extra_rules"].append({
         "id": "lateral (design)", "summary": "each wing under its "
         "lateral case: deflection <= %.0f mm, FoS >= %.0f, first "
         "sideways mode >= %.0f Hz" % (WB.DEFL_MAX_MM, WB.FOS_MIN,
                                        WB.MODE_MIN_HZ),
-        "result": FSS.result_of(lat, lambda r: r.get("pass")),
+        "result": _result_of(lat, lambda r: r.get("pass")),
         "value": {r["wing"]: {k: r.get(k) for k in (
-            "max_displacement_mm", "fos", "lateral_mode_hz", "state",
-            "cached")} for r in lat},
+            "max_displacement_mm", "fos", "lateral_mode_hz", "state")}
+            for r in lat},
         "how": "the lateral case of each wing's laminate shell study "
         "(aero_studies.wing_study): the inertia over the elements' skins, "
         "the endplates' side force on them; FoS the laminate's governing "
         "failure index (Tsai-Wu / max stress) inverted"})
-    rec.r["t83"] = []
-    for s_ in rec.r["studies"]:
+    data["t83"] = []
+    for s_ in data["studies"]:
         for c in s_["cases"]:
-            rec.r["t83"].append(dict(c, wing=s_["wing"]))
+            data["t83"].append(dict(c, wing=s_["wing"]))
     for rid in ("T 8.3.1", "T 8.3.2"):
-        rows_ = [c for c in rec.r["t83"] if c["rule"] == rid]
-        rec.r["extra_rules"].append({
+        rows_ = [c for c in data["t83"] if c["rule"] == rid]
+        data["extra_rules"].append({
             "id": rid, "summary": (
                 "200 N over >= 225 cm^2: deflection <= 10 mm" if
                 rid == "T 8.3.1" else "50 N at any point, any "
                 "direction: deflection <= 25 mm") + " (not in "
             "fs_rules)",
-            "result": FSS.result_of(rows_, lambda c: c.get("pass")),
+            "result": _result_of(rows_, lambda c: c.get("pass")),
             "value": {f"{c['wing']}: {c['case']}":
                       c.get("deflection_mm", c.get("state"))
                       for c in rows_},
@@ -533,71 +513,29 @@ def run_studies(d, D, DB, ids, rec, studies):
             "shell leaves the filled trailing edges out (an upper bound)"})
 
 
-def ids_from_project(d, D):
-    """The build ids the studies need, read back from a saved aero.lob by
-    the features' names (fs_aero.build_wing names every feature)."""
-    out = {}
-    for pn, wn, key in (("Front wing", "Front wing", "Front wing"),
-                        ("Rear wing (shell model)", "Rear wing",
-                         "Rear wing shell"),
-                        ("Front wing (FEM model)", "Front wing",
-                         "Front wing fem")):
-        d.call("set_active_part", part=pn)
-        feats = d.call("get_state")["features"]
-        by = {f["name"]: f["id"] for f in feats}
-        els = []
-        for e in D[wn]["wing"]["elements"]:
-            for k, _ in enumerate(e["span"]):
-                els.append(by[f"{e['name']} {k}"])
-        fuses = [f["id"] for f in feats if f["type"] == "Boolean" and
-                 f["name"].startswith("fuse ")]
-        out[key] = {"elements": els, "body": fuses[-1]}
-    return out
-
-
-def check_only(d, args, studies):
-    """--check: the saved aero.lob's studies against its geometry, no
-    rebuild; the receipt's study rows and the rules they back replaced."""
-    rp = os.path.join(OUT, "aero.json")
-    old = json.load(open(rp))
-    rec = Receipt()
-    rec.r = dict(old)
-    rec.r["steps"] = []
-    rec.r["extra_rules"] = [r for r in old.get("extra_rules", [])
-                            if r["id"] not in ("T 8.3.1", "T 8.3.2",
-                                               "lateral (design)")]
-    with rec.step("open the saved project (--check)"):
-        d.request("open_project", {"path": args.save}, timeout=900)
-    D = A.design()
-    g = F.design()
-    F.place_templates(g)
-    DB = B.design(g)
-    ids = ids_from_project(d, D)
-    d.call("set_active_part", part="Undertray (FEM model)")
-    d.call("set_material", body=0, material="carbon_fibre")
-    run_studies(d, D, DB, ids, rec, studies)
-    for r_ in rec.r["studies"]:
-        print(f"   {r_['wing']}: {r_.get('error') or r_.get('state') or ''}"
-              f" {[(c['case'][:40], c.get('max_displacement_mm')) for c in r_['cases']]}",
-              flush=True)
-    rec.r["checked_only"] = True
-    rec.write(rp)
-
-
 def main():
+    st = stages.current()
     ap = argparse.ArgumentParser()
-    ap.add_argument("--port", type=int, required=True)
-    FSS.add_args(ap)
-    ap.add_argument("--save", default=os.path.join(OUT, "aero.lob"))
+    ap.add_argument("--port", type=int, required=(st is None))
+    if st is None:
+        ap.add_argument("--studies", action="store_true")
+        ap.add_argument("--recompute", action="store_true")
+        ap.add_argument("--save", default=None)
     args = ap.parse_args()
-    rec = Receipt()
+    out_dir = str(st.out) if st is not None else S.out_dir()
+    os.makedirs(out_dir, exist_ok=True)
+    if st is None:
+        d = Client(port=args.port, timeout=900.0)
+        mode = ("recompute" if args.recompute else
+                "studies" if args.studies else "default")
+        st = _StandaloneCtx(d, out_dir, mode=mode)
+        d.call("new_project")
+    else:
+        d = st.app._remote
+    data = st.data
     rules = []
-    studies = FSS.Studies(CACHE, args)
-    d = Client(port=args.port, timeout=900.0)
-    if args.check:
-        return check_only(d, args, studies)
 
-    with rec.step("design (sections, endplates, pylons, rule numbers)"):
+    with st.step("design (sections, endplates, pylons, rule numbers)"):
         g = F.design()
         F.place_templates(g)
         D = A.design()
@@ -618,8 +556,8 @@ def main():
                     "te_round_mm": A.TE_ROUND,
                     "slot_gap_mm": round(s["slot_gap_mm"], 1)
                     if "slot_gap_mm" in s else None})
-        rec.r["sections"] = sec_rows
-        rec.r["construction"] = {
+        data["sections"] = sec_rows
+        data["construction"] = {
             "skin_mm": A.SKIN, "te_thickness_mm": A.TE_THICK,
             "plate_mm": A.PLATE, "plate_round_mm": A.PLATE_ROUND,
             "pylon_mm": {"front": A.PYLON,
@@ -637,7 +575,7 @@ def main():
         # T 2.4.1 on the sections (the spline the app builds, measured by
         # the generator: the app has no edge-radius measure)
         le_min = min(r["le_min_convex_r_mm"] for r in sec_rows)
-        rec.r["extra_rules"] = [{
+        data["extra_rules"] = [{
             "id": "T 2.4.1", "summary": "edges a pedestrian could touch: "
             "R >= 3 mm forward-facing, >= 1 mm others (not in fs_rules)",
             "result": "pass" if (le_min >= A.EDGE_R_FORWARD and
@@ -669,19 +607,18 @@ def main():
             "(>= 1 mm); the sidepods' open rims sit against the frame and "
             "the floor"}]
         hs = g.lay["head_support_x"]
-        rec.r["limits"] = {
+        data["limits"] = {
             "front_tire_le_x": A.FRONT_TIRE_LE_X,
             "rear_tire_te_x": A.REAR_TIRE_TE_X,
             "head_support_x": hs, "front_outer_y": A.FRONT_OUTER_Y,
             "rear_outer_y": A.REAR_OUTER_Y, "rear_inner_y": A.REAR_INNER_Y,
             "tire_top_z": A.TIRE_TOP_Z}
 
-    d.call("new_project")
     d.call("rename_part", part=d.call("list_parts")["parts"][0]["name"],
            new_name="scratch")
     ids = {}
-    with rec.step("wings (sections, endplates, beads, brackets, pylons, "
-                  "fused)"):
+    with st.step("wings (sections, endplates, beads, brackets, pylons, "
+                 "fused)"):
         for wn, dw in D.items():
             t = time.time()
             part(d, wn)
@@ -695,8 +632,8 @@ def main():
         # the front wing's solid model (the cross-check's one case)
         ids.update(build_models(d, D))
 
-    with rec.step("bodywork (undertray and diffuser, nose, sidepods, "
-                  "panels, floor closeout, tabs)"):
+    with st.step("bodywork (undertray and diffuser, nose, sidepods, "
+                 "panels, floor closeout, tabs)"):
         t = time.time()
         part(d, "Undertray")
         ids["Undertray"] = B.build_undertray(d, DB["undertray"])
@@ -715,7 +652,7 @@ def main():
             dd.call("set_active_part", part=pn)
             for i in range(len(dd.call("get_state")["bodies"])):
                 ok(dd.call("set_material", body=i, material=mat), pn)
-        rec.r["panel_build"] = B.build_body_panels(d, DB, set_mat)
+        data["panel_build"] = B.build_body_panels(d, DB, set_mat)
         part(d, "Undertray (FEM model)")
         ids["Undertray fem"] = B.build_undertray(d, DB["undertray"],
                                                  fem=True)
@@ -723,7 +660,7 @@ def main():
            "material")
         print(f"   bodywork: {time.time() - t:.1f} s")
 
-    with rec.step("geometry and mass"):
+    with st.step("geometry and mass"):
         geo = {}
         for wn in D:
             d.call("set_active_part", part=wn)
@@ -746,7 +683,7 @@ def main():
                            enumerate(bs)}}
             print(f"   {wn}: {geo[wn]['mass_kg_app']} kg, bbox "
                   f"{mp['bbox_mm']['min']} .. {mp['bbox_mm']['max']}")
-        rec.r["wings"] = geo
+        data["wings"] = geo
         body = {}
         layup = B.undertray_layup_kg(DB["undertray"])
         for pn in ("Undertray", "Nose", "Sidepods"):
@@ -790,8 +727,8 @@ def main():
             f"{B.SHELL} mm CFRP skin (solid: the app's mass is the part's)")
         body["Sidepods"]["construction"] = (
             f"{B.SHELL} mm CFRP skins, open to the frame and the floor")
-        rec.r["bodywork"] = body
-        rec.r["bodywork_design"] = {
+        data["bodywork"] = body
+        data["bodywork_design"] = {
             "ride_z_mm": B.RIDE_Z, "floor_mm": [B.THIN, B.THICK],
             "floor_x_mm": [B.X_FLOOR0, round(U["x_diff0"], 1)],
             "floor_half_mm":
@@ -806,7 +743,7 @@ def main():
             "welded to the tube beside it (the tabs are not modelled, as the "
             "wings' are not); the panel's top is 1.3 mm under the rails, "
             "0.3 mm under the floor closeout, which it clamps"}
-        rec.r["panels"] = {
+        data["panels"] = {
             "construction": {
                 "thickness_mm": B.PANEL_T, "faces_mm": B.PANEL_FACE,
                 "core": f"Rohacell 51 ({B.PANEL_CORE_KG_M3:.0f} kg/m^3)",
@@ -836,7 +773,7 @@ def main():
                 "fasteners": [{"tube": f["member"], "tab_mm": f["tab_t"],
                                "screw": f"ISO 7380 M5x{f['length']:g}"}
                               for f in p["fasteners"]],
-                "build": rec.r.get("panel_build", {}).get(nm)}
+                "build": data.get("panel_build", {}).get(nm)}
                 for nm, p in DB["panels"].items()},
             "fastener": "a 2-12 mm steel tab welded to the tube under the "
             "panel, an M5 weld nut (ISO 4032 as its envelope) on its back, "
@@ -846,10 +783,10 @@ def main():
             "a copy in the panel), and the panel is placed by it "
             "(fs_bodywork.place_fasteners)"}
 
-    with rec.step("reference bodies (rule volumes, frame near the wings)"):
-        refs = build_refs(d, g, rec)
+    with st.step("reference bodies (rule volumes, frame near the wings)"):
+        refs = build_refs(d, g, data)
 
-    with rec.step("assembly and requirements"):
+    with st.step("assembly and requirements"):
         d.call("add_assembly", name="Aero in the car")
         d.call("set_active_part", part="Aero in the car")
         occ = {}
@@ -861,7 +798,7 @@ def main():
                 [(pn, pn) for pn in B.body_parts(DB)]:
             r = d.call("add_occurrence", part=pn, name=pn, fixed=True)
             occ[key] = r["id"]
-        top = rec.r["wings"]["Rear wing"]["bbox_mm"]["max"][2]
+        top = data["wings"]["Rear wing"]["bbox_mm"]["max"][2]
         raise_mm = math.ceil(1100.0 - top) + 10.0
         r = d.call("add_occurrence", part="Rear wing",
                    name=f"Rear wing raised {raise_mm:.0f} mm (negative "
@@ -872,7 +809,7 @@ def main():
                    name="Undertray lowered 10 mm (negative control)",
                    fixed=True, transform={"position": [0.0, 0.0, -10.0]})
         occ["lowered"] = r["id"]
-        rec.r["negative_control_raise_mm"] = raise_mm
+        data["negative_control_raise_mm"] = raise_mm
         # the panels on their tabs by their hole patterns, with their
         # screws, in an assembly of their own (as the car's "Bodywork:
         # panels"): this one's rule volumes stand on the screws' axes
@@ -880,7 +817,7 @@ def main():
         d.call("set_active_part", part="Bodywork: panels")
         for pn in B.body_parts(DB):
             ok(d.call("add_occurrence", part=pn, name=pn, fixed=True), pn)
-        rec.r["panels"]["fasteners_placed"] = B.place_fasteners(d, DB)
+        data["panels"]["fasteners_placed"] = B.place_fasteners(d, DB)
         d.call("set_active_part", part="Aero in the car")
         pid = {p["name"]: p["id"] for p in d.call("list_parts")["parts"]}
         doc = pid["Aero in the car"]
@@ -1005,11 +942,17 @@ def main():
         out = []
         for q in reqs:
             r = byid.get(q["id"], {})
-            st = r.get("state")
-            out.append({"name": q["name"], "rule": q["rule"], "state": st,
+            stt = r.get("state")
+            out.append({"name": q["name"], "rule": q["rule"], "state": stt,
                         "value": r.get("value"), "expect": q["expect"],
-                        "as_expected": st == q["expect"]})
-            print(f"   {st!s:8s} {r.get('value')!s:>12.12s}  {q['name']}")
+                        "as_expected": stt == q["expect"]})
+            if q["expect"] == "fail":
+                if stt != "fail":
+                    st.fail("negative control",
+                            f"{q['name']}: expected fail, got {stt}")
+                if q["id"] is not None:
+                    d.call("remove_requirement", id=q["id"])
+            print(f"   {stt!s:8s} {r.get('value')!s:>12.12s}  {q['name']}")
         # T 2.4.1's outer edges, a panel's screw holes drilled: a hole's
         # rim under a button head is no edge a pedestrian reaches, so the
         # app's min_radius leaves out what the assembly's fasteners cover
@@ -1018,18 +961,18 @@ def main():
             r = d.call("min_radius", part=pn, facing=n, within_deg=60.0,
                        covered_in="Bodywork: panels")
             v = r.get("radius_mm")
-            st = "pass" if v is not None and v >= B.EDGE_OTHER else "fail"
+            stt = "pass" if v is not None and v >= B.EDGE_OTHER else "fail"
             name = (f"T 2.4.1 {pn}: its outer edges >= 1 mm (the screw "
                     "heads' rims covered)")
-            out.append({"name": name, "rule": "T 2.4.1", "state": st,
+            out.append({"name": name, "rule": "T 2.4.1", "state": stt,
                         "value": v, "expect": "pass",
-                        "as_expected": st == "pass",
+                        "as_expected": stt == "pass",
                         "covered_edges": r.get("covered_edges")})
-            print(f"   {st!s:8s} {v!s:>12.12s}  {name}")
-        rec.r["requirements"] = out
+            print(f"   {stt!s:8s} {v!s:>12.12s}  {name}")
+        data["requirements"] = out
 
     def got(name_part):
-        return [q for q in rec.r["requirements"] if name_part in q["name"]]
+        return [q for q in data["requirements"] if name_part in q["name"]]
     for rid, keys in (("T 8.2.1", ("inside the aero",)),
                       ("T 8.2.2", ("inside the aero",)),
                       ("T 8.2.3", ("inside the aero",)),
@@ -1042,13 +985,13 @@ def main():
                               "the wings and the bodywork (app clearance "
                               "requirements)",
                               by="fs_aero"))
-    with rec.step("T 2.3.1 rays, T 2.3.4 and T 4.7 (generator)"):
+    with st.step("T 2.3.1 rays, T 2.3.4 and T 4.7 (generator)"):
         rays = B.cockpit_rays(g, DB)
-        rec.r["cockpit_rays"] = rays
+        data["cockpit_rays"] = rays
         print(f"   T 2.3.1: {rays['rays']} rays, {rays['leaks']} leak "
               f"({rays['leak_fraction'] * 100:.3f} %)")
     rad = [q for q in got("T 2.4.1 ") if q["expect"] == "pass"]
-    rec.r["extra_rules"].append({
+    data["extra_rules"].append({
         "id": "T 2.3.1", "summary": "no openings through the bodywork into "
         "the cockpit but the cockpit opening; minimal ones round the front "
         "suspension and steering (not in fs_rules)",
@@ -1071,9 +1014,9 @@ def main():
     fl = DB["floor"]
     import fs_controls as CC
     fwx = g.lay["x_mh"] + S.TUBE["main_hoop"][0] / 2.0 + CC.FW_STANDOFF
-    q47 = [q for q in rec.r["requirements"] if "floor closeout" in q["name"]
+    q47 = [q for q in data["requirements"] if "floor closeout" in q["name"]
            and q["expect"] == "pass"]
-    rec.r["extra_rules"].append({
+    data["extra_rules"].append({
         "id": "T 4.7", "summary": "a floor closeout of solid, non-brittle "
         "panels from the front bulkhead to the firewall, gaps <= 3 mm (not "
         "in fs_rules)",
@@ -1102,18 +1045,15 @@ def main():
                                   abs(qo[1]) <= N["rear"]["half"] and
                                   N["rear"]["z"][0] <= qo[2] <=
                                   N["rear"]["z"][1])})
-    rec.r["nose_covers_panels"] = cover
-    rec.r["negative_controls"] = [{
+    data["nose_covers_panels"] = cover
+    data["negative_controls"] = [{
         "control": q["name"], "rule": q["rule"],
         "result": ("FAIL (as it must)" if q["state"] == "fail" else
                    "DID NOT FAIL"), "value": q["value"]}
         for q in got("negative control")]
 
-    # saved before the studies: `--check` reruns them on this project
-    with rec.step("save (before the studies)"):
-        d.call("save_project", path=args.save)
-    run_studies(d, D, DB, ids, rec, studies)
-    for r_ in rec.r["studies"]:
+    run_studies(d, D, DB, ids, data, st)
+    for r_ in data["studies"]:
         print(f"   {r_['wing']}: {r_.get('error') or r_.get('state') or ''}"
               f" {[(c['case'][:40], c.get('max_displacement_mm')) for c in r_['cases']]}",
               flush=True)
@@ -1122,7 +1062,7 @@ def main():
     fv = A.front_view_clear(aip_yz)
     mounts_n = round(2 * 0.6 * 800.0 * 20.1)
     nose_half = DB["nose"]["rear"]["half"]
-    rec.r["extra_rules"].append({
+    data["extra_rules"].append({
         "id": "T 3.19.4", "summary": "aero ahead of the bulkhead: nothing "
         "non-crushable in front view of the AIP (else a physical test), "
         "and the standard IA peak 95 kN + the wing mounts' failure load "
@@ -1142,21 +1082,21 @@ def main():
         "shear capacity 0.6 x 800 MPa x 20.1 mm^2 (M6 stress area) a bolt; "
         "the pylons' CFRP is not counted as a load path past the bolts "
         "(conservative)"})
-    rec.r["extra_rules"].append({
+    data["extra_rules"].append({
         "id": "T 3.20.2", "summary": "aero ahead of the AIP: its chassis "
         "attachment points rearward of the AIP", "result": "pass",
         "value": {"front_pylon_bolt_x": D["Front wing"]["wing"]["pylon_fix"]
                   [0], "aip_x": g.lay["x_bulkhead"] - F.R_TUBE},
         "how": "geometry"})
     N = DB["nose"]
-    nose_bb = rec.r["bodywork"]["Nose"]["bbox_mm"]
-    cov = [c for c in rec.r["nose_covers_panels"]
+    nose_bb = data["bodywork"]["Nose"]["bbox_mm"]
+    cov = [c for c in data["nose_covers_panels"]
            if c["at"][2] >= N["rear"]["z"][0]]
     ok234 = (N["edge_r"] >= B.NOSE_EDGE_MIN and N["corner_r"] >=
              B.NOSE_EDGE_MIN and max(N["slopes"].values()) <
              B.NOSE_SLOPE_MAX and nose_bb["max"][0] < A.FRONT_TIRE_LE_X
              and all(c["inside_nose_rear"] for c in cov))
-    rec.r["extra_rules"].append({
+    data["extra_rules"].append({
         "id": "T 2.3.4", "summary": "bodywork ahead of the front wheels "
         "whose surface faces more than 45 deg forward: R >= 38 mm on the "
         "top, sides and bottom of its edges (not in fs_rules)",
@@ -1181,7 +1121,7 @@ def main():
         "lie inside the nose's rear section in front view, so the nose "
         "meets a pedestrian first"})
     # T 2.4.1: the panels' radii are the app's (min_radius requirements)
-    for er in rec.r["extra_rules"]:
+    for er in data["extra_rules"]:
         if er["id"] == "T 2.4.1":
             er["value"]["panels_min_radius_app"] = {
                 q["name"]: q["value"] for q in rad}
@@ -1192,7 +1132,7 @@ def main():
                           "60 deg of the panel's outward normal: the inner "
                           "face's edges lie against the frame; forward-"
                           "facing >= 3, within 30 deg of -x)")
-    rec.r["extra_rules"].append({
+    data["extra_rules"].append({
         "id": "T 2.3.3", "summary": "structures between the chassis and "
         "the ground: two vents >= 25 mm at the lowest part (not in "
         "fs_rules)", "result": "pass" if (len(B.VENTS) >= 2 and B.VENT_D >=
@@ -1201,17 +1141,25 @@ def main():
         "how": "geometry: the undertray is flat, so its whole floor is the "
         "lowest part; two vents under the cockpit and one under each "
         "sidepod (each sidepod's floor is its own lowest part)"})
-    rec.r["not_built"] = []
-    rec.r["aero_forces"] = hand_estimate(D)
-    cfd = cfd_forces(rec.r["aero_forces"])
+    data["not_built"] = []
+    data["aero_forces"] = hand_estimate(D)
+    cfd = cfd_forces(data["aero_forces"])
     if cfd:
-        rec.r["aero_forces"]["cfd"] = cfd
-    rec.r["rules"] = rules
-    rec.r["friction"] = ["scratch/fs_ev/friction-controls-aero.md"]
-    with rec.step("save"):
-        rec.r["tab_folders"] = FF.file_tabs(d)
-        d.call("save_project", path=args.save)
-    rec.write(os.path.join(OUT, "aero.json"))
+        data["aero_forces"]["cfd"] = cfd
+    data["rules"] = rules
+    data["friction"] = ["scratch/fs_ev/friction-controls-aero.md"]
+    data["tab_folders"] = FF.file_tabs(d)
+    st.verify(recompute=False)
+    if isinstance(st, _StandaloneCtx):
+        with st.step("save"):
+            d.call("save_project",
+                   path=args.save or os.path.join(out_dir, "aero.lob"))
+        with open(os.path.join(out_dir, "aero.json"), "w") as fh:
+            json.dump({"stage": "aero", "data": data, "steps": data["steps"],
+                       "failures": st.failures}, fh, indent=2,
+                      default=_jsonable)
+    else:
+        data.update(S.plain_json(data))
 
 
 if __name__ == "__main__":

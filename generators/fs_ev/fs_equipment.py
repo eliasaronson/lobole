@@ -42,7 +42,7 @@ import fs_systems as FS              # noqa: E402
 from fs_systems import (bought, made, plate, cyl, rect, unit,   # noqa: E402
                         HOLE)
 
-OUT = os.path.join(ROOT, "scratch", "fs_ev")
+# noqa: E402 - kept clean of hardcoded OUT
 G = 9.81
 
 # M10 (the saddles' pins) where fs_systems' tables stop at M8 and M12:
@@ -121,9 +121,9 @@ def car_inputs(g=None):
     if g is None:
         import fs_frame as F
         g = F.design()
-    car = json.load(open(os.path.join(OUT, "car.json")))
-    aero = json.load(open(os.path.join(OUT, "aero.json")))
-    acc = json.load(open(os.path.join(OUT, "accumulator.json")))
+    car = S.read_stage_data("car")
+    aero = S.read_stage_data("aero")
+    acc = S.read_stage_data("accumulator")
     up = FS.member(g, "Rear upright L")
     xu, yu = up["points"][0][0], up["points"][0][1]
     ru = up["od"] / 2.0

@@ -106,14 +106,10 @@ def laid_up_kg():
     """{part: kg} the aero stage weighed as laid up (aero.json
     `laid_up`): the wings and the undertray."""
     if "v" not in _LAID_UP:
-        import json
-        p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..",
-                         "..", "scratch", "fs_ev", "aero.json")
-        v = {}
-        if os.path.exists(p):
-            lu = json.load(open(p)).get("laid_up") or {}
-            v = {k: r["kg"] for k, r in lu.items()
-                 if isinstance(r, dict) and r.get("kg")}
+        import fs_spec as S
+        lu = (S.read_stage_data("aero") or {}).get("laid_up") or {}
+        v = {k: r["kg"] for k, r in lu.items()
+             if isinstance(r, dict) and r.get("kg")}
         _LAID_UP["v"] = v
     return _LAID_UP["v"]
 

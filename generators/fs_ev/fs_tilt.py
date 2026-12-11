@@ -161,8 +161,7 @@ def axle_data(mass):
     import fs_hardpoints as H
     import fs_spec as S
     out = {}
-    p = os.path.join(OUT, "suspension.json")
-    rec = json.load(open(p)) if os.path.exists(p) else {"axles": {}}
+    rec = S.read_stage_data("suspension") or {"axles": {}}
     for axle, t in (("front", S.TRACK_F_MM), ("rear", S.TRACK_R_MM)):
         met = rec["axles"].get(axle, {}).get("metrics", {})
         mr = (met.get("motion_ratio") or {}).get("app") or \
@@ -354,5 +353,6 @@ def tilt(mass, rows=None, angle_deg=60.0):
 if __name__ == "__main__":
     # from the car's receipt as it stands (without the rows: the fluids
     # whose parts are not found are listed, not placed)
-    car = json.load(open(os.path.join(OUT, "car.json")))
+    import fs_spec as S
+    car = S.read_stage_data("car")
     print(json.dumps(tilt(car["mass"]), indent=1, default=float))

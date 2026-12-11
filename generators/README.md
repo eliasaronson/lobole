@@ -77,7 +77,8 @@ receipt saying why. `pin_strength` studies a printed pin as it prints and
 stops a run under a factor of 2, across its layers or against the yield
 ([printed layers](../docs/simulation/README.md#printed-layers)). Most newer generators use the SDK
 (`python/lobole/sdk.py`) directly, and multi-stage generators such as
-`pantilt/build.py` run through [staged pipelines](../docs/scripting/sdk.md#staged-pipelines)
+`pantilt/build.py` and `fs_ev/build.py` run through
+[staged pipelines](../docs/scripting/sdk.md#staged-pipelines)
 (`lobole.stages`) for skipping fresh stages, `adopt_results`, and stage receipts.
 
 What a generator makes goes to the untracked `scratch/<name>/`, or under

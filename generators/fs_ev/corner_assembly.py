@@ -26,9 +26,10 @@ from lobole.sdk import App, Plane
 
 import corner_upright as U
 import fs_corner as C
+import fs_spec as S
 import fs_suspension as FS
 
-OUT = Path(__file__).resolve().parent.parent.parent / "scratch" / "fs_ev"
+OUT = Path(S.out_dir())
 
 
 def quat_from_basis(X, Y, Z):
@@ -161,9 +162,11 @@ def build_parts(app, pts, sx):
     return made
 
 
-def run(d, g_gear, clock, axles=("front", "rear")):
+def run(d, g_gear, clock, axles=("front", "rear"), st=None):
     app = App(d)
-    d.call("open_project", path=str(OUT / "suspension.lob"))
+    susp_lob = (st.saved("suspension") if st is not None
+                else Path(S.out_dir()) / "suspension.lob")
+    d.call("open_project", path=str(susp_lob))
     out = {}
     for axle in axles:
         out[axle] = run_axle(app, d, g_gear, clock, axle)
@@ -189,10 +192,13 @@ def run(d, g_gear, clock, axles=("front", "rear")):
     # that moves relative to it, the rack stop to stop at the travel's ends
     # (corner_motion; requirements only, nothing placed or moved)
     import corner_motion as CM
-    out["motion"] = CM.run(d, axles, clock)
+    recompute_motion = (st is not None and st.mode in ("recompute", "check"))
+    out["motion"] = CM.run(d, axles, clock, recompute=recompute_motion)
     import fs_folders as FF
     out["tab_folders"] = FF.file_tabs(d)
-    d.call("save_project", path=str(OUT / "corner_on_suspension.lob"))
+    if st is None:
+        d.call("save_project",
+               path=str(Path(S.out_dir()) / "corner_on_suspension.lob"))
     return out
 
 
@@ -372,9 +378,8 @@ def upright_contacts(app, d, axle):
     """The joints on the machined uprights, both sides: each bolt in its
     clevis, each ball on its bosses (the suspension stage holds the rest of
     each joint: suspension.json `joints`)."""
-    import json
     sx = U.SUFFIX[axle]
-    sj = json.loads((OUT / "suspension.json").read_text())["axles"][axle]
+    sj = S.read_stage_data("suspension")["axles"][axle]
     asm = app.assembly(f"susp_{axle}", create=False)
     asm.activate()
     occs = {o["name"]: o["id"] for o in

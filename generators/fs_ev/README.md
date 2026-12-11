@@ -28,51 +28,44 @@ tools/nix-run "python3 generators/fs_ev/build.py --port $port"
 tools/headless-preview.sh --stop $port
 ```
 
-`build.py` runs the stages in order (frame, suspension, corner, accumulator,
-controls, aero, car, equipment, systems), each its own script. A stage runs only when
-something it read changed since its last run. Each stage is started under
-`build.py --trace-stage`, which records every `generators/` module it
-imported and every file it opened for reading (the JSON beside the
-modules, the snapshots, an earlier stage's receipt), each with its
-content's hash as read; the stage's key is those hashes and the digest of
-the stage projects it opens (`scratch/fs_ev/cache/build_keys.json`, the
-record `cache/trace_<stage>.json`). So an edit re-runs only the stages
-that read the edited file: `fs_aero.py` re-runs aero and car (the
-others never import it). A stage never run under `build.py` is keyed on
-its static import closure until it is. A file edited while its stage runs
-is recorded as such, so the stage stays stale.
+`build.py` runs the stages in pipeline order (frame, suspension, corner,
+accumulator, controls, aero, car, equipment, systems) through
+[staged pipelines](../../docs/scripting/sdk.md#staged-pipelines)
+(`lobole.stages.Pipeline`). Each stage runs in its own subprocess with module
+and file tracing enabled: `Pipeline` hashes the Python modules and files read
+under `generators/`, the stage parameters, the mode, and the upstream stage
+outputs (`after=`), and skips any stage whose receipt is still fresh. So an
+edit re-runs only the stages that read the edited file or sit downstream of a
+changed stage: editing `fs_aero.py` re-runs aero, car, equipment and systems.
 
-**Studies are off by default.** Iterating on geometry, a stage builds and
-checks it and skips its studies (FEM, beam, topology): a study whose
-cache key still matches the geometry and set-up is reported as its
-cached result, marked `cached`; one that does not is reported
-`unchecked (studies not run)`, and so is every rule or requirement it
-backs, in the receipt and the rules report: never pass.
+**Studies are off by default.** Iterating on geometry, `st.study(...)` and
+`st.motion(...)` adopt matching cached study results from the stage's previous
+`.lob` via `adopt_results` (marked `reused` in the receipt); any study without
+a matching cached result is reported `unchecked (studies not run)`, and so is
+every rule or requirement it backs, in the receipt and the rules report: never
+pass.
 
-- `build.py --port P`: iterate. The stages whose inputs changed, no
-  studies.
-- `build.py --port P --studies`: the same, solving the studies; a stage
-  last run without them runs again with them.
-- `build.py --port P --check`: each stage that holds studies (frame,
-  corner, accumulator, controls, aero) SOLVES every study again, no
-  cached result reused, and runs its checks (`--studies --check`, which
-  implies `--recompute`; frame and aero open their saved project, the
-  others rebuild theirs, which is cheap next to their studies).
-- A cached result is never silent: a stage that reuses one prints its
-  numbers (each case's stress, FoS, displacement) and says it was not
-  solved in this run; the receipt marks the row `cached`.
-- `build.py --port P --studies --recompute --force all`: the clean
-  build, every stage run and every study solved again (`--recompute`
-  forces the study stages by itself; `--force all` the rest).
-- `--only car,report` runs some stages; `--only report` rebuilds the
-  rules report from the receipts without an instance.
-- `--force frame` runs a stage whose inputs did not change.
-- `--dry-run` runs nothing: it says which stages are fresh and which are
-  stale (and which of their inputs are newer than the receipt), and
-  writes the rules report from the receipts as they are.
-- Each stage runs on its own too: `python3 generators/fs_ev/stage_<x>.py
-  --port <port>`, with `--studies`, `--recompute` (with `--studies`:
-  solve every study again) and `--check`.
+- `build.py --port P`: iterate. Runs only stale stages in `default` mode (no
+  studies solved).
+- `build.py --port P --studies`: the same, solving any missing or stale
+  studies (`--studies` mode).
+- `build.py --port P --check`: opens each stage's saved `.lob` in place,
+  recomputes every study (`--check` mode), checks requirements, and runs
+  stage check hooks (such as `check_frame`).
+- `build.py --port P --recompute --force`: clean rebuild solving every study
+  and memo again (`--force` with no names forces all stages; `--recompute`
+  re-solves studies and memos).
+- `--only car,report` / `--from car` / `--skip equipment` select subsets of the
+  DAG; `--only report` rebuilds the rules report from existing receipts
+  without an app instance.
+- `--force frame` runs a named stage whose inputs did not change.
+- `--keep-going` continues independent stages after a failure.
+- `--dry-run` prints `fresh` / `stale` per stage and exits without running or
+  writing receipts (`LOBOLE_SCRATCH=/path` isolates outputs outside
+  `scratch/fs_ev/`).
+- Each stage runs standalone too (`python3 generators/fs_ev/stage_<x>.py
+  --port <port>`), and `--studies` / `--recompute` / `--check` are supported
+  where studies live (`frame`, `accumulator`, `controls`, `aero`, `corner`).
 
 **What a build costs** (measured on this machine, a full `--studies`
 build after the round of 2026-12, with other agents building beside it):
@@ -127,7 +120,6 @@ views (the rear wing's 4 s), the BOM 5 s.
 | `fs_controls.py` | steering geometry, pedal box and master cylinders, seat, firewall, head restraint |
 | `fs_aero.py` | front and rear wings from the Selig S1223, endplates, pylons, flap brackets |
 | `aero_studies.py`, `fs_laminates.py` | the wings' and the undertray's studies as laminate shells, every case of a part on one factor; the plies (a twill prepreg, a Nomex core) and their mass per area ([laminate shells](#the-wings-and-the-undertrays-studies-are-laminate-shells)) |
-| `fs_studies.py` | when a stage solves its studies (`--studies`, `--check`) and what it reports when it does not |
 | `fs_cockpit.py` | the dash's layout under the front hoop's line and its checks: the sightline, the screen over the wheel, the cockpit shutdown button beside it ([dash](#dash-and-driver-controls)) |
 | `fs_bodywork.py` | the undertray and diffuser (sandwich zones, mounts, vents, its T 8.3 cases), the nose over the impact attenuator (T 2.3.4), the sidepods |
 | `fs_hv.py` | the tractive system outside the TSAC: the TS junction box (the HVD, the officials' logger, the discharge circuit, the TSMPs' resistors), the HV DC runs through it, the TSMP leads, the front phase cables' firewalled duct and its footwell cover, the TS bay's skirt, the grounding; the checks that read them without the app (the rating walk, the discharge, the RPE hull, the HVD's reach, every TS part's lines to the driver) and the rules rows ([the tractive system outside the TSAC](#the-tractive-system-outside-the-tsac)) |
@@ -162,11 +154,12 @@ views (the rear wing's 4 s), the BOM 5 s.
 
 Everything lands in `scratch/fs_ev/` (generated, untracked):
 
-- `<stage>.json` per stage: every check with its value, every study with
-  its solver and wall time, a timing row per step, and the rules the stage
-  proved (`rules`, as `fs_rules.report` rows).
-- `fs_ev.json`: per stage, ran or reused (and why), its key, wall time and
-  headline numbers; the car's targets table; the rules report's totals.
+- `<stage>.json` per stage (`lobole.stage-receipt/1`): stage `standing`,
+  input/output hashes, `studies`, `memos`, `steps`, `failures`, and domain
+  `data` (including checks and `fs_rules.report` `rules` rows).
+- `fs_ev.json` (`lobole.pipeline-summary/1`): per stage `ran`, `standing`,
+  `wall_s`, study totals and `headline` numbers; the car's targets table; the
+  rules report's totals.
 - `rules_report.md` / `.json`: every row of `fs_rules.py` with pass / fail /
   not checked / not checkable and the stage and value that decided it, and
   the rules the stages checked that `fs_rules.py` does not carry.

@@ -36,8 +36,7 @@ from fs_shapes import plane_face  # noqa: F401  (fs_bodywork's A.plane_face)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
-S1223_DAT = os.path.join(ROOT, "scratch", "fs_ev", "vendor", "airfoils",
-                         "s1223.dat")
+S1223_DAT = os.path.join(S.vendor_dir(), "airfoils", "s1223.dat")
 S1223_URL = "https://m-selig.ae.illinois.edu/ads/coord/s1223.dat"
 
 # --- the rules' numbers this module checks against ---------------------------
@@ -1232,25 +1231,3 @@ def equivalent_modulus(D, e_skin_gpa=None, wing=None):
     for r in rows:
         r["ratio"] = round(float(r["ratio"]), 4)
     return mat, rows
-
-
-def geometry_key(dw):
-    """A hash of one wing's geometry (sections, plates, pylons, spans), so
-    a cached study answers only for the wing it was run on."""
-    import hashlib
-    import json as _j
-    secs = {k: {"poles": np.round(np.asarray(v["poles"]), 4).tolist(),
-                "knots": [round(float(x), 6) for x in v["knots"]],
-                "inner": [[round(float(a), 3), round(float(b), 3)]
-                          for a, b in v["inner"]]}
-            for k, v in dw["sections"].items()}
-    blob = {"wing": dw["wing"], "sections": secs,
-            "endplate": [[round(float(a), 3), round(float(b), 3)]
-                         for a, b in dw["endplate"]],
-            "pylon": [[round(float(a), 3), round(float(b), 3)]
-                      for a, b in dw["pylon"]],
-            "stay": [[round(float(a), 3), round(float(b), 3)]
-                     for a, b in dw["stay"]],
-            "consts": [SKIN, TE_THICK, PLATE, PYLON, STAY, N_POLES]}
-    return hashlib.sha1(_j.dumps(blob, sort_keys=True,
-                                 default=str).encode()).hexdigest()

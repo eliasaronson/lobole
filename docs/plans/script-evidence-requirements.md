@@ -53,7 +53,7 @@ measure {kind: "reported",
 ```
 
 `inputs` is the vocabulary `input_hashes` takes
-([the stage runner](sdk-stage-runner.md#in-the-app)) and is hashed by the
+([staged pipelines](../scripting/sdk.md#staged-pipelines)) and is hashed by the
 same function (`src/remote/InputKeys.{h,cpp}`; this plan adds it if it
 lands first). A number is bounded `at_most`, `at_least` or `within`, with
 `unit` required; a verdict is bounded `pass`, with no unit. Stated, its
@@ -169,7 +169,7 @@ today, made by the app over ids, for app-measured and reported rows alike.
 - `App.reporting(by=, version=)`: a context that collects `report` calls
   and sends them as one `report_evidence`, reading every row's
   `current_input_hash` in one `list_requirements` on entry.
-- A [stage](sdk-stage-runner.md)'s receipt lists the reported rows with
+- A [stage](../scripting/sdk.md#staged-pipelines)'s receipt lists the reported rows with
   the rest of `requirements`.
 
 ### Not in it

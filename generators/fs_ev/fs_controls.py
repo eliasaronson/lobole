@@ -77,9 +77,14 @@ def rack_centre():
 
 def brake_line_bar():
     """The line pressure the corner phase sized its caliper for, at 1.5 g
-    (scratch/fs_ev/corner.json brake.line_bar)."""
-    with open(CORNER_JSON) as fh:
-        c = json.load(fh)
+    (scratch/fs_ev/corner.json brake.line_bar, or fs_corner fallback when
+    corner.json has not been built yet)."""
+    c = S.read_stage_data("corner")
+    if not c or "brake" not in c:
+        import fs_corner as C
+        br = {"disc_od": C.DISC_OD, "caliper": C.CALIPER,
+              "layout": C.BRAKE, **C.brake_check()}
+        return float(br["line_bar"]), br
     return float(c["brake"]["line_bar"]), c["brake"]
 
 

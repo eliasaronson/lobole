@@ -45,8 +45,10 @@ import fs_shapes as SH               # noqa: E402
 import fs_systems_calc as SC         # noqa: E402
 import fs_templates as T             # noqa: E402
 import susp_hardware as HW           # noqa: E402
+from stage_frame import _StandaloneCtx, _jsonable  # noqa: E402
+from lobole import stages            # noqa: E402
+from lobole.client import Client     # noqa: E402
 
-OUT = os.path.join(ROOT, "scratch", "fs_ev")
 ASM = "Systems (car)"
 
 
@@ -198,26 +200,31 @@ def build_body(d, b):
         last = None
         for rb in b.get("rbs", (30.0, 24.0, 20.0, 17.0)):
             try:
-                cv = add(d, {"type": "Curve3D", "name": b["name"] + " path",
-                             "kind": "bent_path", "radius": rb,
-                             "points": pts})
-                fid = None
-                # the outer square swept as a body, the inner swept as a
-                # cut (a section of two loops sweeps solid)
-                for tag, r_, mode in (("outer", ro, "new_body"),
-                                      ("inner", ri, "cut")):
-                    sk = add(d, {"type": "Sketch", "name": b["name"] +
-                                 f" section {tag}", "plane": {
-                                     "origin": pts[0],
-                                     "normal": [float(c) for c in n0],
-                                     "uAxis": [float(c) for c in u0]},
-                                 "entities": T._poly([(-r_, -r_), (r_, -r_),
-                                                      (r_, r_), (-r_, r_)])})
-                    f_ = add(d, {"type": "Sweep", "name": b["name"] +
-                                 ("" if tag == "outer" else " bore"),
-                                 "profile_id": sk, "path_id": cv,
-                                 "frame": "corrected_frenet", "mode": mode})
-                    fid = fid or f_
+                with S.probe_muted(d):
+                    cv = add(d, {"type": "Curve3D",
+                                 "name": b["name"] + " path",
+                                 "kind": "bent_path", "radius": rb,
+                                 "points": pts})
+                    fid = None
+                    # the outer square swept as a body, the inner swept as a
+                    # cut (a section of two loops sweeps solid)
+                    for tag, r_, mode in (("outer", ro, "new_body"),
+                                          ("inner", ri, "cut")):
+                        sk = add(d, {"type": "Sketch", "name": b["name"] +
+                                     f" section {tag}", "plane": {
+                                         "origin": pts[0],
+                                         "normal": [float(c) for c in n0],
+                                         "uAxis": [float(c) for c in u0]},
+                                     "entities": T._poly([(-r_, -r_),
+                                                          (r_, -r_),
+                                                          (r_, r_),
+                                                          (-r_, r_)])})
+                        f_ = add(d, {"type": "Sweep", "name": b["name"] +
+                                     ("" if tag == "outer" else " bore"),
+                                     "profile_id": sk, "path_id": cv,
+                                     "frame": "corrected_frenet",
+                                     "mode": mode})
+                        fid = fid or f_
                 b["rb_used"] = rb
                 return fid
             except (SystemExit, Exception) as e:   # noqa: BLE001
@@ -246,13 +253,16 @@ def build_body(d, b):
             # features removed
             cv = None
             try:
-                cv = add(d, {"type": "Curve3D", "name": b["name"] + " path",
-                             "kind": "bent_path", "radius": rb,
-                             "points": [[float(v) for v in p] for p in pts]})
-                f = {"type": "Pipe", "name": b["name"], "path_id": cv,
-                     "outer_diameter": float(od), "mode": "new_body"}
-                f["wall_thickness"] = float(wall)
-                fid = add(d, f)
+                with S.probe_muted(d):
+                    cv = add(d, {"type": "Curve3D",
+                                 "name": b["name"] + " path",
+                                 "kind": "bent_path", "radius": rb,
+                                 "points": [[float(v) for v in p]
+                                            for p in pts]})
+                    f = {"type": "Pipe", "name": b["name"], "path_id": cv,
+                         "outer_diameter": float(od), "mode": "new_body"}
+                    f["wall_thickness"] = float(wall)
+                    fid = add(d, f)
                 b["rb_used"] = rb
                 return fid
             except (SystemExit, Exception) as e:   # noqa: BLE001
@@ -302,7 +312,7 @@ def build_part(d, p, log=print):
         except (SystemExit, Exception) as e:      # noqa: BLE001
             # a failed body is the receipt's, not the whole build's: undo
             # its half-made features and carry on
-            log(f"   !! {p['name']} / {b['name']}: {str(e)[:160]}")
+            log(f"   error {p['name']} / {b['name']}: {str(e)[:160]}")
             BUILD_ERRORS.append({"part": p["name"], "body": b["name"],
                                  "error": str(e)[:300]})
             st = d.call("get_state")
@@ -451,6 +461,7 @@ def build_systems(d, D, log=print):
             raise SystemExit(f"{p['name']}: no system ({p.get('group')})")
     occ = {}
     sub = {}
+    grp_built = {}
     for gname in groups:
         an = folder_name(gname)
         d.call("add_assembly", name=an)
@@ -475,10 +486,9 @@ def build_systems(d, D, log=print):
                                          "orientation": [0, 0, 0, 1],
                                          "mirror": True}), p["name"] + " R")
                 occ[p["name"] + " (R)"] = [gname, r["id"]]
-        place_fasteners(d, D, gname)
-        FIT.pattern_batch(d, an, f"{gname} patterns",
-                          [s["spec"] for s in D.get("pattern_specs", [])
-                           if s["scope"] == gname])
+        grp_built[gname] = FIT.pattern_prepare(
+            d, an, [s["spec"] for s in D.get("pattern_specs", [])
+                    if s["scope"] == gname])
     d.call("add_assembly", name=ASM)
     d.call("set_active_part", part=ASM)
     for gname in groups:
@@ -487,9 +497,18 @@ def build_systems(d, D, log=print):
                                fixed=True), an)["id"]
     # each part's occurrence as its id chain from `Systems (car)`
     occ = {k: [sub[v[0]], v[1]] for k, v in occ.items()}
-    FIT.pattern_batch(d, ASM, "Systems cross-group patterns",
-                      [s["spec"] for s in D.get("pattern_specs", [])
-                       if s["scope"] == "systems"])
+    sys_built = FIT.pattern_prepare(
+        d, ASM, [s["spec"] for s in D.get("pattern_specs", [])
+                 if s["scope"] == "systems"])
+    # every pattern hole across all groups and Systems (car) is drilled before
+    # any mate or fit_fastener runs so no later Hole renames a mated face
+    for gname in groups:
+        FIT.pattern_join(d, folder_name(gname), f"{gname} patterns",
+                         grp_built[gname])
+    FIT.pattern_join(d, ASM, "Systems cross-group patterns", sys_built)
+    for gname in groups:
+        d.call("set_active_part", part=folder_name(gname))
+        place_fasteners(d, D, gname)
     log(f"   systems: {len(groups)} sub-assemblies, {len(D['fasteners'])} "
         f"screws in {time.time() - t0:.0f} s")
     return {"fids": fids, "occ": occ, "car": {}}
@@ -724,9 +743,10 @@ def make_joints(d, D, built, top, systems_path):
                         "feature_id": fb.get("body_fid") or fb["made_by"],
                         "element": fb["name"]})
                     try:
-                        done = FM.add_joint(
-                            d, top, j["kind"],
-                            f"{j['kind']} {j['why'][:40]} {hand}", a, b)
+                        with S.probe_muted(d):
+                            done = FM.add_joint(
+                                d, top, j["kind"],
+                                f"{j['kind']} {j['why'][:40]} {hand}", a, b)
                         break
                     except Exception as e:      # noqa: BLE001
                         last = str(e)[:200]
@@ -888,7 +908,7 @@ def make_routes(d, D, built, top, systems_path):
                 a = d.request("add_route", args, timeout=300)
             except Exception as e:      # noqa: BLE001 - the receipt's row
                 rows.append({"route": name, "error": str(e)[:400]})
-                print(f"   !! route {name}: {str(e)[:400]}", flush=True)
+                print(f"   route {name}: {str(e)[:400]}", flush=True)
                 continue
             dt = time.time() - t
             src = {k: v for k, v in r["source"].items()
@@ -1021,8 +1041,9 @@ def weld_tabs(d, D, g, top, frame_path, systems_path, built):
             res = None
             for fa_ in tries:
                 try:
-                    r = FM.add_joint(d, top, "weld", f"weld {pn} {i} {hand}",
-                                    fa_, bb)
+                    with S.probe_muted(d):
+                        r = FM.add_joint(d, top, "weld",
+                                         f"weld {pn} {i} {hand}", fa_, bb)
                     res = {"tab": pn, "body": i, "hand": hand,
                            "tube": fa_["face"]["element"],
                            "gap_mm": r.get("gap_mm")}
@@ -1402,7 +1423,8 @@ def tsal_other_bodies(d, info):
         p = lf["part"]
         if p not in cache:
             try:
-                r = d.call("mass_properties", part=p)
+                with S.probe_muted(d):
+                    r = d.call("mass_properties", part=p)
             except Exception:                  # noqa: BLE001
                 cache[p] = []
                 continue
@@ -2059,53 +2081,60 @@ def round4_rules(D, g, rr=None, motion=None):
 
 
 def main():
+    st = stages.current()
     ap = argparse.ArgumentParser()
-    ap.add_argument("--port", type=int, required=True)
+    ap.add_argument("--port", type=int, required=(st is None))
     args = ap.parse_args()
-    from stage_frame import Receipt
-    from lobole.client import Client
+    out_dir = str(st.out) if st is not None else S.out_dir()
+    os.makedirs(out_dir, exist_ok=True)
+    if st is None:
+        d = Client(port=args.port, timeout=900.0)
+        st = _StandaloneCtx(d, out_dir, mode="default")
+    else:
+        d = st.app._remote
+        st.data["rules_edition"] = S.RULES
+    data = st.data
     import fs_frame as F
-    rec = Receipt()
-    d = Client(port=args.port, timeout=900.0)
     g = F.design()
     F.place_templates(g)
     D = SY.design(g)
-    rec.r["design"] = {"parts": len(D["parts"]),
-                       "fasteners": len(D["fasteners"]),
-                       "routes": [{k: r[k] for k in ("name", "kind", "od",
-                                                     "length_mm", "kg_m")}
-                                  for r in D["routes"]],
-                       "clips": getattr(SY, "_last_clips", None),
-                       "notes": D["notes"], "groups": masses(D),
-                       "sources": {p["name"]: {k: v for k, v in
-                                               p["source"].items()}
-                                   for p in D["parts"].values()}}
-    with rec.step("numbers (fs_systems_calc)"):
-        rec.r["cooling"] = SC.cooling_report()
-        rec.r["lv"] = SC.lv_budget()
-        rec.r["pump"] = SC.pump()
-        rec.r["fans_t_11_11_1"] = {
+    data["design"] = {"parts": len(D["parts"]),
+                      "fasteners": len(D["fasteners"]),
+                      "routes": [{k: r[k] for k in ("name", "kind", "od",
+                                                    "length_mm", "kg_m")}
+                                 for r in D["routes"]],
+                      "clips": getattr(SY, "_last_clips", None),
+                      "notes": D["notes"], "groups": masses(D),
+                      "sources": {p["name"]: {k: v for k, v in
+                                              p["source"].items()}
+                                  for p in D["parts"].values()}}
+    with st.step("numbers (fs_systems_calc)"):
+        data["cooling"] = SC.cooling_report()
+        data["lv"] = SC.lv_budget()
+        data["pump"] = SC.pump()
+        data["fans_t_11_11_1"] = {
             "rated_w": {"TSAC fans 4 x 60": 240.0,
                         "radiator fans 2 x 55.2": 110.4},
             "total_w": 350.4, "limit_w": 500.0, "pass": 350.4 <= 500.0}
-    src = os.path.join(OUT, "car.lob")
-    dst = os.path.join(OUT, "systems.lob")
-    with rec.step("open a copy of the car"):
+    src = (st.saved("car") if not isinstance(st, _StandaloneCtx)
+           else None) or os.path.join(out_dir, "car.lob")
+    dst = os.path.join(out_dir, "systems.lob")
+    with st.step("open a copy of the car"):
         if os.path.exists(dst):
             shutil.rmtree(dst)
         shutil.copytree(src, dst)
         ok(d.call("open_project", path=dst), "open")
-    with rec.step("check_sources on Systems (car)"):
+    with st.step("check_sources on Systems (car)"):
         r = d.call("check_sources", assembly=ASM)
-        rec.r["sources"] = {"ok": r["ok"], "by_source": r["by_source"],
-                            "rows": len(r["rows"]),
-                            "passing": sum(1 for x in r["rows"] if x["ok"]),
-                            "failing": r["failing"],
-                            "not_checked": sorted({c["what"] for x in
-                                                   r["rows"] for c in
-                                                   x["checks"] if
-                                                   c["state"] ==
-                                                   "not_checked"})}
+        data["sources"] = {"ok": r["ok"], "by_source": r["by_source"],
+                           "rows": len(r["rows"]),
+                           "passing": sum(1 for x in r["rows"] if x["ok"]),
+                           "failing": r["failing"],
+                           "not_checked": sorted({c["what"] for x in
+                                                  r["rows"] for c in
+                                                  x["checks"] if
+                                                  c["state"] ==
+                                                  "not_checked"})}
         # the `sourced` requirement on the car (it reads every BOM row of
         # the car: the parts from before this round are the next round's)
         pid = {p["name"]: p["id"] for p in d.call("list_parts")["parts"]}
@@ -2122,18 +2151,18 @@ def main():
         d.request("check_requirements", {"ids": [rq.get("id"),
                                                  rq2.get("id")]},
                   timeout=600)
-        st = {x["name"]: x for x in d.call("list_requirements").get(
+        reqs = {x["name"]: x for x in d.call("list_requirements").get(
             "requirements", [])}
-        rec.r["sourced_requirements"] = {
-            k: st.get(k, {}).get("state") for k in (
+        data["sourced_requirements"] = {
+            k: reqs.get(k, {}).get("state") for k in (
                 "every part of the car sourced",
                 "every part of the systems sourced")}
         rc = d.call("check_sources", assembly="Car")
-        rec.r["sources_car"] = {"rows": len(rc["rows"]),
-                                "passing": sum(1 for x in rc["rows"]
-                                               if x["ok"]),
-                                "by_source": rc["by_source"]}
-    with rec.step("check_attachment (ground: the frame; the systems)"):
+        data["sources_car"] = {"rows": len(rc["rows"]),
+                               "passing": sum(1 for x in rc["rows"]
+                                              if x["ok"]),
+                               "by_source": rc["by_source"]}
+    with st.step("check_attachment (ground: the frame; the systems)"):
         d.call("set_active_part", part="Car")
         # (and the systems' parts the motors carry, in the suspensions)
         motors = [f"susp_{ax}/{pn}{tag}" for pn, ax, mirr in
@@ -2141,30 +2170,30 @@ def main():
         r = d.request("check_attachment", {
             "ground": ["Frame (car)/Frame"],
             "occurrences": [ASM] + motors}, timeout=1200)
-        rec.r["attachment"] = {
+        data["attachment"] = {
             "ok": r["ok"], "checked": r["checked"], "held": r["held"],
             "credited": r.get("credited"),
             "floating": [{"line": f["line"], "parts": [p["path"] for p in
                                                        f["parts"]]}
                          for f in r["floating"]],
             "refused": r["refused"][:60]}
-    with rec.step("rule zones as requirements (contained_in)"):
-        rec.r["zones"] = zone_requirements(d, g, D)
-    with rec.step("TSAL visibility (rays)"):
+    with st.step("rule zones as requirements (contained_in)"):
+        data["zones"] = zone_requirements(d, g, D)
+    with st.step("TSAL visibility (rays)"):
         others = tsal_other_bodies(d, D["info"])
-        rec.r["tsal_visibility"] = tsal_visibility(g, D["info"], others)
-    rec.r["ev_4_4_3"] = harness_lengths(D, g)
-    rec.r["requirements"] = rec.r["zones"].get("rows", [])
+        data["tsal_visibility"] = tsal_visibility(g, D["info"], others)
+    data["ev_4_4_3"] = harness_lengths(D, g)
+    data["requirements"] = data["zones"].get("rows", [])
     # the routes' own checks as built (docs/assemblies/routing.md#checks):
     # what the hose and line rules read
-    with rec.step("route_report on the car"):
+    with st.step("route_report on the car"):
         # (by its id: after the TSAL's walk of the car's leaves the name
         # once left another document active)
         car_id = {p["name"]: p["id"] for p in
                   d.call("list_parts")["parts"]}["Car"]
         d.call("set_active_part", part=car_id)
         rr = d.request("route_report", {}, timeout=300)
-        rec.r["route_report"] = {
+        data["route_report"] = {
             "pass": rr["pass"], "errored": rr["errored_routes"],
             "routes": [{k: r.get(k) for k in ("name", "kind", "pass",
                                                "length_mm", "length_mode",
@@ -2178,19 +2207,19 @@ def main():
                        | ({"clearance_mm": r["clearance_mm"]}
                           if r.get("clearance_mm") is not None else {})
                        for r in rr["routes"]]}
-    with rec.step("runs over the travel and the lock (route_report study)"):
+    with st.step("runs over the travel and the lock (route_report study)"):
         rom = routes_over_motion(d, D)
         motion = rom["runs"]
-        rec.r["routes_over_motion"] = {k: v for k, v in rom.items()
-                                       if k != "runs"}
-    rec.r["round4"] = round4_rules(D, g, rr, motion)
-    rec.r["extra_rules"] = rec.r["round4"]["rules"]
+        data["routes_over_motion"] = {k: v for k, v in rom.items()
+                                      if k != "runs"}
+    data["round4"] = round4_rules(D, g, rr, motion)
+    data["extra_rules"] = data["round4"]["rules"]
     # the coolant hoses: the app's routes as built, and the motors' over
     # travel and lock (routes_over_motion: route_report over a motion study)
     ch = {k: v for k, v in (motion or {}).items()
           if not k.lower().startswith(("brake hose", "phase cable"))}
-    rec.r["cooling_hoses"] = ch
-    rec.r["extra_rules"].append(route_rule(
+    data["cooling_hoses"] = ch
+    data["extra_rules"].append(route_rule(
         rr, "T 7.2 (hoses, design)", "the coolant hoses as the app's "
         "routes (each bend no tighter than its type's radius: Samco's "
         "straight hose, or a moulded hose's no tighter than Viper's "
@@ -2209,8 +2238,8 @@ def main():
     # docs/plans/formula-student-ev.md item 9)
     pc = {k: v for k, v in (motion or {}).items()
           if k.lower().startswith("phase cable")}
-    rec.r["phase_cables_over_motion"] = pc
-    rec.r["extra_rules"].append({
+    data["phase_cables_over_motion"] = pc
+    data["extra_rules"].append({
         "id": "phase cables over the motion (design)",
         "summary": "each motor's phase cables (three LAPP OLFLEX HV EV T6 "
         "1x4 in a trefoil) from where they leave the chassis to the "
@@ -2231,8 +2260,8 @@ def main():
     # the dash packaged (fs_cockpit): the sightline over the hoop, the
     # screen over the wheel, the cockpit shutdown button beside it
     ck = D["info"]["dash"]["cockpit"]
-    rec.r["cockpit"] = ck
-    rec.r["extra_rules"].append({
+    data["cockpit"] = ck
+    data["extra_rules"].append({
         "id": "T 11.4.4 (reach)", "summary": "the cockpit shutdown button "
         ">= 24 mm, in easy reach of the belted driver, alongside the wheel "
         "and unobstructed by it", "result": "pass" if
@@ -2241,7 +2270,7 @@ def main():
             "diameter_mm", "seen_at_radius_in_wheel_plane_mm",
             "from_the_right_grip_mm")},
         "how": ck["shutdown_button"]["how"]})
-    rec.r["extra_rules"].append({
+    data["extra_rules"].append({
         "id": "dash (design)", "summary": "the dash under the line from the "
         "eye over the front hoop; the screen seen over the wheel and under "
         "the cowl; every dash part over T 4.2's template",
@@ -2261,34 +2290,41 @@ def main():
     # discharge, the TSMPs, the HVD, the RPE, every TS part's lines to the
     # driver, the grounding, and what conductive is within 100 mm of TS
     import fs_hv as HV
-    with rec.step("conductive parts within 100 mm of TS (app meshes)"):
+    with st.step("conductive parts within 100 mm of TS (app meshes)"):
         gp = ground_proximity(d)
-    with rec.step("the HV checks (fs_hv)"):
+    with st.step("the HV checks (fs_hv)"):
         hv, hv_rows = HV.report(D, g, gp)
-    rec.r["hv"] = hv
-    rec.r["rules"] = hv_rows
+    data["hv"] = hv
+    data["rules"] = hv_rows
     # the cov2 round's rows (fs_cov2): the TSAL, the BOTS and the springs,
     # the guards, the sound, the wheel, the covers, the envelopes
     import fs_cov2 as CV
-    with rec.step("the cov2 round's checks (fs_cov2)"):
+    with st.step("the cov2 round's checks (fs_cov2)"):
         loom_w = next((r_.get("wires") or [] for r_ in D["routes"]
                        if r_["name"] == "LV harness"), [])
-        cv, cv_rows = CV.report(D, g, D["info"], rec.r["tsal_visibility"],
+        cv, cv_rows = CV.report(D, g, D["info"], data["tsal_visibility"],
                                 loom_w)
-    rec.r["cov2"] = cv
-    rec.r["rules"] += cv_rows
-    with rec.step("save"):
-        rec.r["tab_folders"] = FF.file_tabs(d)
+    data["cov2"] = cv
+    data["rules"] += cv_rows
+    with st.step("save"):
+        data["tab_folders"] = FF.file_tabs(d)
         # the rules' zones (zone_requirements' bodies): this project's own
-        zs = [n for n in rec.r["tab_folders"]["unfiled"]
+        zs = [n for n in data["tab_folders"]["unfiled"]
               if n.startswith("Zone ")]
         if zs:
             d.call("create_folder", folder="Rule zones")
             d.call("move_to_folder", part=zs, folder="Rule zones")
-            rec.r["tab_folders"]["unfiled"] = [
-                n for n in rec.r["tab_folders"]["unfiled"] if n not in zs]
-        ok(d.call("save_project", path=dst), "save")
-    rec.write(os.path.join(OUT, "systems.json"))
+            data["tab_folders"]["unfiled"] = [
+                n for n in data["tab_folders"]["unfiled"] if n not in zs]
+        if isinstance(st, _StandaloneCtx):
+            ok(d.call("save_project", path=dst), "save")
+    if isinstance(st, _StandaloneCtx):
+        with open(os.path.join(out_dir, "systems.json"), "w") as fh:
+            json.dump({"stage": "systems", "data": data,
+                       "steps": data["steps"], "failures": st.failures},
+                      fh, indent=1, default=_jsonable)
+    else:
+        data.update(S.plain_json(data))
 
 
 CONDUCTIVE = ("alumin", "steel", "copper", "titanium", "carbon", "brass")
@@ -2332,7 +2368,8 @@ def ground_proximity(d):
         if k.startswith(("Frame (car)/Frame", "Driver")):
             continue
         try:
-            lo, hi, mats = info(lf)
+            with S.probe_muted(d):
+                lo, hi, mats = info(lf)
         except Exception:                  # noqa: BLE001
             continue
         if is_ts(k, lf["part"]):
@@ -2348,9 +2385,10 @@ def ground_proximity(d):
                 continue
             pairs += 1
             try:
-                r = d.call("measure", a={"occurrence": k},
-                           b={"occurrence": tk}, mode="mesh",
-                           within_mm=100.0)
+                with S.probe_muted(d):
+                    r = d.call("measure", a={"occurrence": k},
+                               b={"occurrence": tk}, mode="mesh",
+                               within_mm=100.0)
             except Exception:              # noqa: BLE001
                 continue
             if r.get("within"):

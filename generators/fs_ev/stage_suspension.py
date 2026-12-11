@@ -17,20 +17,23 @@ import math
 import os
 import sys
 import time
+from contextlib import nullcontext
 from pathlib import Path
 
 import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = Path(HERE).resolve().parent.parent
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.dirname(HERE))
+sys.path.insert(0, str(ROOT / "python"))
 from _lib import connect, fresh_project  # noqa: E402
 import fs_hardpoints as H  # noqa: E402
 import fs_folders as FF  # noqa: E402
+import fs_spec as S  # noqa: E402
 import fs_suspension as FS  # noqa: E402
+from lobole import stages  # noqa: E402
 
-ROOT = Path(HERE).resolve().parent.parent
-OUT = ROOT / "scratch" / "fs_ev"
 SAMPLES = 25
 STEER_BUMP_MM = 20.0   # the steer studies at droop / static / bump
 # the rack from stop to stop at the travel's ends and at ride height
@@ -82,17 +85,6 @@ def damper_ends(g):
                 hi = mid
         return 0.5 * (lo + hi)
     return z_at(H.DAMPER_EXT, -80.0, 0.0), z_at(DAMPER_CLOSED, 0.0, 80.0)
-
-
-class Timer:
-    def __init__(self):
-        self.rows = []
-        self.t0 = time.time()
-
-    def step(self, what, t):
-        dt = time.time() - t
-        self.rows.append({"step": what, "s": round(dt, 2)})
-        print(f"  [{dt:7.1f} s] {what}", flush=True)
 
 
 def wheel_from_pose(g, R, t, side):
@@ -457,58 +449,61 @@ def tab_bodies_on_tubes(d, axle, asm, J):
 
 
 def main():
+    st = stages.current()
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int)
     ap.add_argument("--axles", default="front,rear")
     args = ap.parse_args()
-    OUT.mkdir(parents=True, exist_ok=True)
-    tm = Timer()
-    d = connect(args.port)
-    t = time.time()
-    fresh_project(d)
-    tm.step("new project", t)
+    out_dir = Path(st.out) if st is not None else Path(S.out_dir())
+    out_dir.mkdir(parents=True, exist_ok=True)
+    t0 = time.time()
+    step = (st.step if st is not None else (lambda _name: nullcontext()))
+    if st is None:
+        d = connect(args.port)
+        with step("new project"):
+            fresh_project(d)
+    else:
+        d = st.app._remote
     B = FS.Builder(d)
     # the bought wheel and our centre: one part each, placed at all four
     # corners (corner_wheel)
     from lobole.sdk import App
     import corner_wheel as W
-    t = time.time()
-    _, rim_how = W.build_rim(App(d))
-    W.build_tire(App(d))
-    W.build_centre(App(d))
-    tm.step("wheel and centre", t)
+    with step("wheel and centre"):
+        _, rim_how = W.build_rim(App(d))
+        W.build_tire(App(d))
+        W.build_centre(App(d))
     # the dampers: drawn at Öhlins' dimensions (fs_hardpoints.DAMPER_ENV,
     # the envelope the layout is cleared on). Öhlins' own model (its STEP
     # is open surface shells) comes in only with FS_EV_OHLINS_STEP=1, to
     # look at: the app refuses an open body's mass (it encloses no volume),
     # so a car carrying it cannot be weighed
     import vendor_step as VS
-    t = time.time()
-    FS.OHLINS_BREP = VS.ohlins_breps(d) if os.environ.get(
-        "FS_EV_OHLINS_STEP") == "1" else None
-    tm.step("Öhlins model (cache)", t)
+    with step("Öhlins model (cache)"):
+        FS.OHLINS_BREP = VS.ohlins_breps(d) if os.environ.get(
+            "FS_EV_OHLINS_STEP") == "1" else None
     receipt = {"what": "FS EV suspension, phase 4", "axles": {},
                "hardpoints": "generators/fs_ev/fs_hardpoints.json",
-               "timing": tm.rows, "rim_from": rim_how,
+               "rim_from": rim_how,
                "damper_from": ("Öhlins' STEP (vendor_step.OHLINS: " +
                                VS.OHLINS["url"] + ")") if FS.OHLINS_BREP
                else "drawn at Öhlins' dimensions (fs_hardpoints."
                "DAMPER_ENV; FS_EV_OHLINS_STEP=1 imports their STEP, which "
                "the app cannot weigh: open shells)",
                "dampers": FS.DAMPER_PLACED}
+    if st is not None and st.mode not in ("recompute", "check"):
+        st.adopt()
+    recompute_motion = (st is not None and st.mode in ("recompute", "check"))
     for axle in args.axles.split(","):
         ax = axle[0].upper()
         g = FS.corner_geometry(axle)
         J = FS.resolve_joints(d, axle, g)
-        t = time.time()
-        fids = FS.build_parts(B, axle, g, J)
-        tm.step(f"{axle}: parts", t)
-        t = time.time()
-        name, occ, mates, rel, hw = FS.build_assembly(d, axle, g, J)
-        sol = d.call("solve_assembly")
-        n_occ = len(d.call("list_occurrences")["occurrences"])
-        tm.step(f"{axle}: assembly, mates, bought joints ({n_occ} "
-                f"occurrences)", t)
+        with step(f"{axle}: parts"):
+            fids = FS.build_parts(B, axle, g, J)
+        with step(f"{axle}: assembly, mates, bought joints"):
+            name, occ, mates, rel, hw = FS.build_assembly(d, axle, g, J)
+            sol = d.call("solve_assembly")
+            n_occ = len(d.call("list_occurrences")["occurrences"])
         rec = {"assembly": name, "solve": {k: sol.get(k) for k in
                                            ("errored_mates", "dof", "loops_closed",
                                             "residual_mm", "redundant_mates")},
@@ -524,9 +519,8 @@ def main():
         rec["joints_thread_past_nut_mm"] = {
             k: v["thread_past_nut_mm"] for k, v in hw["joints"].items()
             if "thread_past_nut_mm" in v}
-        t = time.time()
-        rec["tab_bodies_on_tubes"] = tab_bodies_on_tubes(d, axle, name, J)
-        tm.step(f"{axle}: every tab body on a tube", t)
+        with step(f"{axle}: every tab body on a tube"):
+            rec["tab_bodies_on_tubes"] = tab_bodies_on_tubes(d, axle, name, J)
         if sol.get("errored_mates"):
             print("errored mates:", sol["errored_mates"])
         # configurations
@@ -540,18 +534,17 @@ def main():
             d.call("set_configuration", id=c, mate_overrides=overrides,
                    suppressed_relations=[rel[k] for k in suppress])
             return c
-        t = time.time()
-        cf = {"heave": cfg("heave", held, ["roll"]),
-              "roll": cfg("roll", held, ["heave"])}
-        th = {z: lca_deg_at(g, z) for z in
-              (-H.DROOP_MM - 2, H.JOUNCE_MM + 2, -STEER_BUMP_MM, STEER_BUMP_MM,
-               -27.0, 27.0)}
-        if front:
-            for k, z in (("steer_droop", -STEER_BUMP_MM), ("steer_static", 0.0),
-                         ("steer_bump", STEER_BUMP_MM)):
-                cf[k] = cfg(k, [{"mate": mates["lca_L"],
-                                 "rotation_deg": th.get(z, 0.0)}], ["roll"])
-        tm.step(f"{axle}: configurations", t)
+        with step(f"{axle}: configurations"):
+            cf = {"heave": cfg("heave", held, ["roll"]),
+                  "roll": cfg("roll", held, ["heave"])}
+            th = {z: lca_deg_at(g, z) for z in
+                  (-H.DROOP_MM - 2, H.JOUNCE_MM + 2, -STEER_BUMP_MM, STEER_BUMP_MM,
+                   -27.0, 27.0)}
+            if front:
+                for k, z in (("steer_droop", -STEER_BUMP_MM), ("steer_static", 0.0),
+                             ("steer_bump", STEER_BUMP_MM)):
+                    cf[k] = cfg(k, [{"mate": mates["lca_L"],
+                                     "rotation_deg": th.get(z, 0.0)}], ["roll"])
         studies = {}
 
         def study(sname, driver, dof, lo, hi, c):
@@ -599,13 +592,13 @@ def main():
                                    "wheel_mm": {k: round(ends.get(z, 0.0), 2)
                                                 for k, z in LOCK_STUDIES.items()}}
         runs = {}
+        d.call("set_active_part", part=name)
         for sname, sid in studies.items():
-            t = time.time()
-            r = d.request("run_motion_study", {"study": sid,
-                                               "include_poses": True},
-                          timeout=1800)
-            tm.step(f"{axle}: run {sname} ({len(r.get('samples', []))} "
-                    f"samples, clean={r.get('clean')})", t)
+            with step(f"{axle}: run {sname}"):
+                req_p = {"study": sid, "include_poses": True}
+                if recompute_motion:
+                    req_p["recompute"] = True
+                r = d.request("run_motion_study", req_p, timeout=1800)
             unsolved = [s["index"] for s in r["samples"]
                         if not s.get("solved", True)]
             runs[sname] = r
@@ -614,37 +607,40 @@ def main():
                 "branch_jumps": r.get("branch_jumps"),
                 "worst_residual_mm": max((s.get("residual_mm") or 0)
                                          for s in r["samples"])}
-        with open(OUT / f"suspension_runs_{axle}.json", "w") as fh:
+        with open(out_dir / f"suspension_runs_{axle}.json", "w") as fh:
             json.dump(runs, fh)
-        t = time.time()
-        app, worst, curve = analyse_heave(g, runs["heave"], occ, ax)
-        rapp, rpy = analyse_roll(g, runs["roll"], occ, ax)
-        app.update(rapp)
-        rec["heave_curve"] = curve
-        rec["app_vs_python_worst"] = worst
-        rec["roll_python"] = rpy
-        if front:
-            st = {k: analyse_steer(g, runs[k], occ, ax, z) for k, z in
-                  (("steer_droop", -STEER_BUMP_MM), ("steer_static", 0.0),
-                   ("steer_bump", STEER_BUMP_MM))}
-            rec["steer"] = st
-            app["ackermann_pct"] = st["steer_static"]["ackermann_pct"]
-            app["inner_at_lock_deg"] = st["steer_static"]["inner_at_lock_deg"]
-        # static geometry from the app's own frames
-        st_m = H.static_metrics(axle, g)
-        py = H.load()["ACHIEVED"][axle]
-        rows = {}
-        for k, (tv, tol) in H.TARGETS[axle].items():
-            pyv = py["detail"].get(k, py["targets"].get(k, {}).get("achieved"))
-            av = app.get(k, st_m.get(k))
-            rows[k] = {"target": tv, "tol": tol, "python": pyv, "app": av,
-                       "met": None if av is None else abs(av - tv) <= tol}
-        for k in ("camber_bump_deg", "camber_droop_deg",
-                  "roll_camber_deg_per_deg", "rc_roll1_height_mm",
-                  "arb_twist_deg_per_deg_roll", "damper_stroke_used_mm"):
-            rows[k] = {"python": py["detail"].get(k), "app": app.get(k)}
-        rec["metrics"] = rows
-        tm.step(f"{axle}: analysis", t)
+        with step(f"{axle}: analysis"):
+            app, worst, curve = analyse_heave(g, runs["heave"], occ, ax)
+            rapp, rpy = analyse_roll(g, runs["roll"], occ, ax)
+            app.update(rapp)
+            rec["heave_curve"] = curve
+            rec["app_vs_python_worst"] = worst
+            rec["roll_python"] = rpy
+            if front:
+                st_an = {k: analyse_steer(g, runs[k], occ, ax, z) for k, z in
+                         (("steer_droop", -STEER_BUMP_MM),
+                          ("steer_static", 0.0),
+                          ("steer_bump", STEER_BUMP_MM))}
+                rec["steer"] = st_an
+                app["ackermann_pct"] = st_an["steer_static"]["ackermann_pct"]
+                app["inner_at_lock_deg"] = (
+                    st_an["steer_static"]["inner_at_lock_deg"])
+            # static geometry from the app's own frames
+            st_m = H.static_metrics(axle, g)
+            py = H.load()["ACHIEVED"][axle]
+            rows = {}
+            for k, (tv, tol) in H.TARGETS[axle].items():
+                pyv = py["detail"].get(
+                    k, py["targets"].get(k, {}).get("achieved"))
+                av = app.get(k, st_m.get(k))
+                rows[k] = {"target": tv, "tol": tol, "python": pyv, "app": av,
+                           "met": None if av is None else
+                           bool(abs(av - tv) <= tol)}
+            for k in ("camber_bump_deg", "camber_droop_deg",
+                      "roll_camber_deg_per_deg", "rc_roll1_height_mm",
+                      "arb_twist_deg_per_deg_roll", "damper_stroke_used_mm"):
+                rows[k] = {"python": py["detail"].get(k), "app": app.get(k)}
+            rec["metrics"] = rows
         # what the app measures off its own studies: motion_value
         # requirements (camber and its gain, bump steer, the motion ratio,
         # T 2.5.1's travel), re-read from the study at every check, so a
@@ -653,98 +649,100 @@ def main():
         # trail) are points and angles the app cannot construct from the
         # links: those stay variables this stage writes from its own
         # analysis, held by expression requirements.
-        t = time.time()
-        reqs = mv_requirements(d, axle, occ, fids, studies, g)
-        rec["travel_requirements"] = travel_requirements(d, axle, occ, fids,
-                                                         studies, g)
-        MV = ("camber_gain_deg_per_mm", "bump_steer_deg", "motion_ratio")
-        for k, row in rows.items():
-            if row.get("app") is None or "target" not in row or k in MV:
-                continue
-            vname = f"susp_{ax.lower()}_{k}"
-            d.call("set_variable", name=vname, expression=f"{row['app']:.6g}",
-                   scope="project",
-                   comment=f"{axle} {k}: from the app's motion studies "
-                           f"(stage_suspension.py), python {row['python']:.4g}")
-            rid = d.call("add_requirement", name=f"{axle} {k}",
-                         measure={"kind": "expression", "expression": vname},
-                         bound={"kind": "within",
-                                "min": row["target"] - row["tol"],
-                                "max": row["target"] + row["tol"]},
-                         source="fs_hardpoints.TARGETS")
-            reqs[k] = rid.get("id")
-        rec["motion_value_requirements"] = sorted(
-            k for k in reqs if k.startswith("mv "))
-        # every joint held together: a contact requirement per pair
-        cids = []
-        for nm, a_, b_ in hw["contacts"]:
-            rr = d.call("add_requirement", name=f"contact {nm}",
-                        measure={"kind": "contact", "document": occ[
-                            "_assembly"], "a": a_, "b": b_,
-                            "expect": "touching"},
-                        bound={"kind": "pass"}, source="joint")
-            cids.append(rr.get("id"))
-        rec["contact_requirements"] = len(cids)
-        # wheel/tire envelope clears the suspension members over the
-        # studies (T 2.8.3: the rack stops keep tire and rim off every part)
-        doc = occ["_assembly"]
-        clr = []
-        for sname in (["steer_droop", "steer_static", "steer_bump"] if front
-                      else ["heave"]):
-            for s in FS.SIDES:
-                for wp, other in ((wp, o) for wp in ("rim", "tire")
-                                  for o in ("uca", "lca", "tierod",
-                                            "pushrod")):
-                    rr = d.call("add_requirement",
-                                name=f"{axle} {wp} {s} clears {other} ({sname})",
-                                measure={"kind": "clearance", "document": doc,
-                                         "a": occ[f"{wp}_{ax}{s}"],
-                                         "b": occ[f"{other}_{ax}{s}"],
-                                         # mesh: the bought wheel's spun
-                                         # shells and carcass are hundreds of
-                                         # faces, and exact over 25 samples
-                                         # was 27 s a requirement
-                                         "mode": "mesh",
-                                         "motion_study": studies[sname]},
-                                bound={"kind": "at_least", "value": 3.0},
-                                source="T 2.8.3")
-                    clr.append(rr.get("id"))
-        # members that pass close to each other: the tie rod over the LCA's
-        # rear leg, the pushrod through the UCA's legs
-        for sname in (["steer_droop", "steer_bump"] if front else ["heave"]):
-            for s in FS.SIDES:
-                for a_, b_ in (("tierod", "lca"), ("pushrod", "uca")):
-                    rr = d.call("add_requirement",
-                                name=f"{axle} {a_} {s} clears {b_} ({sname})",
-                                measure={"kind": "clearance", "document": doc,
-                                         "a": occ[f"{a_}_{ax}{s}"],
-                                         "b": occ[f"{b_}_{ax}{s}"],
-                                         "mode": "exact",
-                                         "motion_study": studies[sname]},
-                                bound={"kind": "at_least", "value": 3.0},
-                                source="packaging")
-                    clr.append(rr.get("id"))
-        rec["clearance_requirements"] = clr
-        tm.step(f"{axle}: variables + requirements", t)
+        with step(f"{axle}: variables + requirements"):
+            reqs = mv_requirements(d, axle, occ, fids, studies, g)
+            rec["travel_requirements"] = travel_requirements(
+                d, axle, occ, fids, studies, g)
+            MV = ("camber_gain_deg_per_mm", "bump_steer_deg", "motion_ratio")
+            for k, row in rows.items():
+                if row.get("app") is None or "target" not in row or k in MV:
+                    continue
+                vname = f"susp_{ax.lower()}_{k}"
+                d.call("set_variable", name=vname,
+                       expression=f"{row['app']:.6g}", scope="project",
+                       comment=f"{axle} {k}: from the app's motion studies "
+                               f"(stage_suspension.py), python "
+                               f"{row['python']:.4g}")
+                rid = d.call("add_requirement", name=f"{axle} {k}",
+                             measure={"kind": "expression",
+                                      "expression": vname},
+                             bound={"kind": "within",
+                                    "min": row["target"] - row["tol"],
+                                    "max": row["target"] + row["tol"]},
+                             source="fs_hardpoints.TARGETS")
+                reqs[k] = rid.get("id")
+            rec["motion_value_requirements"] = sorted(
+                k for k in reqs if k.startswith("mv "))
+            # every joint held together: a contact requirement per pair
+            cids = []
+            for nm, a_, b_ in hw["contacts"]:
+                rr = d.call("add_requirement", name=f"contact {nm}",
+                            measure={"kind": "contact", "document": occ[
+                                "_assembly"], "a": a_, "b": b_,
+                                "expect": "touching"},
+                            bound={"kind": "pass"}, source="joint")
+                cids.append(rr.get("id"))
+            rec["contact_requirements"] = len(cids)
+            with step(f"{axle}: clearance requirements"):
+                doc = occ["_assembly"]
+                clr = []
+                for sname in (["steer_droop", "steer_static", "steer_bump"]
+                              if front else ["heave"]):
+                    for s in FS.SIDES:
+                        for wp, other in ((wp, o) for wp in ("rim", "tire")
+                                          for o in ("uca", "lca", "tierod",
+                                                    "pushrod")):
+                            rr = d.call("add_requirement",
+                                        name=f"{axle} {wp} {s} clears {other} ({sname})",
+                                        measure={"kind": "clearance",
+                                                 "document": doc,
+                                                 "a": occ[f"{wp}_{ax}{s}"],
+                                                 "b": occ[f"{other}_{ax}{s}"],
+                                                 "mode": "mesh",
+                                                 "motion_study": studies[sname]},
+                                        bound={"kind": "at_least",
+                                               "value": 3.0},
+                                        source="T 2.8.3")
+                            clr.append(rr.get("id"))
+                # members that pass close to each other: the tie rod over the LCA's
+                # rear leg, the pushrod through the UCA's legs
+                for sname in (["steer_droop", "steer_bump"] if front
+                              else ["heave"]):
+                    for s in FS.SIDES:
+                        for a_, b_ in (("tierod", "lca"), ("pushrod", "uca")):
+                            rr = d.call("add_requirement",
+                                        name=f"{axle} {a_} {s} clears {b_} ({sname})",
+                                        measure={"kind": "clearance",
+                                                 "document": doc,
+                                                 "a": occ[f"{a_}_{ax}{s}"],
+                                                 "b": occ[f"{b_}_{ax}{s}"],
+                                                 "mode": "exact",
+                                                 "motion_study": studies[sname]},
+                                        bound={"kind": "at_least",
+                                               "value": 3.0},
+                                        source="packaging")
+                            clr.append(rr.get("id"))
+                rec["clearance_requirements"] = clr
         rec["app"] = app
         receipt["axles"][axle] = rec
-    t = time.time()
-    chk = d.request("check_requirements", {}, timeout=3600)
-    tm.step("check requirements", t)
+    with step("check requirements"):
+        chk = d.request("check_requirements", {}, timeout=3600)
     receipt["requirements"] = [
         {"name": r.get("name"), "state": r.get("state"), "value": r.get("value")}
         for r in chk.get("requirements", [])]
     receipt["requirements_summary"] = chk.get("summary")
     row = t251_row(receipt)
     receipt["rules"] = [row] if row else []
-    t = time.time()
     receipt["tab_folders"] = FF.file_tabs(d)
-    d.call("save_project", path=str(OUT / "suspension.lob"))
-    tm.step("save", t)
-    receipt["total_s"] = round(time.time() - tm.t0, 1)
-    with open(OUT / "suspension.json", "w") as fh:
-        json.dump(receipt, fh, indent=1, default=float)
-    print("receipt:", OUT / "suspension.json")
+    receipt["total_s"] = round(time.time() - t0, 1)
+    if st is not None:
+        st.data.update(S.plain_json(receipt))
+    else:
+        with step("save"):
+            d.call("save_project", path=str(out_dir / "suspension.lob"))
+        with open(out_dir / "suspension.json", "w") as fh:
+            json.dump(receipt, fh, indent=1, default=float)
+        print("receipt:", out_dir / "suspension.json")
 
 
 if __name__ == "__main__":
