@@ -1555,7 +1555,7 @@ def run_tui(stdscr: Any) -> None:
                 continue
             if ch in (ord("q"), ord("Q"), 27):
                 return
-            if ch in (curses.KEY_TAB, ord("\t"), curses.KEY_LEFT, curses.KEY_RIGHT, ord("h"), ord("l")):
+            if ch in (curses.KEY_BTAB, ord("\t"), curses.KEY_LEFT, curses.KEY_RIGHT, ord("h"), ord("l")):
                 if ch in (curses.KEY_LEFT, ord("h")):
                     focus = "plans"
                 elif ch in (curses.KEY_RIGHT, ord("l")):
@@ -1670,6 +1670,13 @@ def run_self_test() -> int:
     if "mass-budgets" in by_slug:
         mb = by_slug["mass-budgets"]
         assert len(mb.stages) == 6, f"expected 6 table stages, got {len(mb.stages)}"
+
+    import ast
+
+    tree = ast.parse(Path(__file__).read_text(encoding="utf-8"))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "curses":
+            assert hasattr(curses, node.attr), f"curses has no attribute {node.attr!r} (line {node.lineno})"
 
     snap = format_once()
     assert "Loböle Plans" in snap
