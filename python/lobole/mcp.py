@@ -1960,13 +1960,11 @@ def mass_properties(body: int | None = None,
 
 @_tool("Did the model build? Returns {ok, valid, body_count, "
           "feature_errors, bodies:[{body, name, valid, bad_faces, bad_edges, "
-          "bad_wires, reasons}]}. `ok` is the probe you want: every existing "
-          "body is a valid B-Rep AND no feature errored. `valid` is only the "
-          "B-Rep check (OCC BRepCheck_Analyzer) — vacuously true over zero "
-          "bodies, so read it with body_count. Read-only — run it on imported "
-          "STEP or after booleans. Optional body index restricts to one body.")
-def check_geometry(body: int | None = None) -> dict:
-    return _call("check_geometry", **_given(body=body))
+          "bad_wires, reasons, max_tolerance_mm?, loose?, deep?}], deep?}. "
+          "`ok` is every body valid AND no feature errored. Read-only. `body` "
+          "restricts to one body; `deep=True` runs self-interference check.")
+def check_geometry(body: int | None = None, deep: bool | None = None) -> dict:
+    return _call("check_geometry", **_given(body=body, deep=deep))
 
 
 _reference("project_geometry", "Project external geometry into a sketch (FreeCAD's "

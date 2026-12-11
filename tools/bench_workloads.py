@@ -464,6 +464,226 @@ def _plate_body(ctx):
                f"hole faces per plate {holes}, not [{n * n}, {n * n}]")
 
 
+# scaling --------------------------------------------------------------------
+
+def _run_scaling(ctx, base_n, run_once):
+    """Run `run_once(ctx, n, phase)` at `n` and `2n` with a fresh project
+    between them, asserting closed-form volume and body count at both."""
+    ctx.note("count", base_n)
+    run_once(ctx, base_n, "n")
+    _new_project(ctx)
+    run_once(ctx, 2 * base_n, "2n")
+    ph = ctx.sample["phases"] if ctx.sample else {}
+    tn, t2n = ph.get("n"), ph.get("2n")
+    if isinstance(tn, (int, float)) and tn > 0 \
+            and isinstance(t2n, (int, float)):
+        ctx.note("growth", round(t2n / tn, 3))
+
+
+def _assert_mass(ctx, expected_vol, expected_bodies, what, rel_tol=1e-5):
+    mp = ctx.call("mass_properties")
+    bodies = mp.get("bodies", [])
+    vol = (mp.get("total") or {}).get("volume_mm3", 0.0)
+    ctx.expect(len(bodies) == expected_bodies,
+               f"{what}: {len(bodies)} bodies, expected {expected_bodies}")
+    ctx.expect(math.isclose(vol, expected_vol, rel_tol=rel_tol),
+               f"{what}: volume {vol:.6f} mm3, expected {expected_vol:.6f}")
+
+
+def _check_regen(ctx, r, what):
+    failed = (r.get("regen") or {}).get("failed", [])
+    ctx.expect(not failed, f"{what} regen failed: {failed}")
+
+
+def _pegs_once(ctx, n, phase):
+    cols = max(1, int(math.ceil(math.sqrt(n))))
+    rows = max(1, int(math.ceil(n / cols)))
+    pitch, r, h, plate_h = 6.0, 1.5, 10.0, 5.0
+    w, d = (cols + 1) * pitch, (rows + 1) * pitch
+    ctx.call("add_feature", feature={
+        "type": "Box", "name": "Plate", "on": "Top", "width": w, "depth": d,
+        "height": plate_h, "centered": False, "offset": [0.0, 0.0],
+        "mode": "new_body"})
+    pts = [[(i % cols + 1) * pitch, (i // cols + 1) * pitch] for i in range(n)]
+    sk = ctx.call("add_feature", feature={
+        "type": "Sketch", "name": "Pegs",
+        "plane": {"origin": [0, 0, plate_h], "normal": [0, 0, 1],
+                  "uAxis": [1, 0, 0]},
+        "entities": [{"type": "circle", "center": p, "radius": r}
+                     for p in pts]})
+    res = ctx.timed(phase, "add_feature", feature={
+        "type": "Extrude", "name": "AddPegs", "sketch_id": sk["id"],
+        "distance": h, "mode": "add"})
+    _check_regen(ctx, res, f"pegs({n})")
+    expected = w * d * plate_h + n * math.pi * r * r * h
+    _assert_mass(ctx, expected, 1, f"boolean/pegs({n})")
+
+
+def _pegs_body(ctx):
+    _run_scaling(ctx, 16 if ctx.scale == "full" else 4, _pegs_once)
+
+
+def _fins_once(ctx, n, phase):
+    disc_r, disc_h = 40.0, 5.0
+    fin_l, fin_w, fin_h = 20.0, 1.0, 15.0
+    ctx.call("add_feature", feature={
+        "type": "Cylinder", "name": "Hub", "on": "Top",
+        "diameter": 2.0 * disc_r, "height": disc_h, "mode": "new_body"})
+    sk = ctx.call("add_feature", feature={
+        "type": "Sketch", "name": "Fin",
+        "plane": {"origin": [0, 0, disc_h], "normal": [0, 0, 1],
+                  "uAxis": [1, 0, 0]},
+        "entities": [{"type": "rect", "c1": [15.0, -fin_w / 2.0],
+                      "c2": [15.0 + fin_l, fin_w / 2.0]}]})
+    fin = ctx.call("add_feature", feature={
+        "type": "Extrude", "name": "SeedFin", "sketch_id": sk["id"],
+        "distance": fin_h, "mode": "add"})
+    res = ctx.timed(phase, "add_feature", feature={
+        "type": "Pattern", "name": "Fins", "kind": "circular",
+        "source_id": fin["id"], "axis": {"kind": "z"},
+        "count": n, "angle_deg": 360.0 / n})
+    _check_regen(ctx, res, f"fins({n})")
+    expected = math.pi * disc_r * disc_r * disc_h + n * fin_l * fin_w * fin_h
+    _assert_mass(ctx, expected, 1, f"pattern/fins({n})")
+
+
+def _fins_body(ctx):
+    _run_scaling(ctx, 16 if ctx.scale == "full" else 4, _fins_once)
+
+
+def _pins_once(ctx, n, phase):
+    cols = 4 if ctx.scale == "full" else 2
+    rows = n // cols
+    r, h = 2.0, 10.0
+    pin = ctx.call("add_feature", feature={
+        "type": "Cylinder", "name": "Pin", "on": "Top",
+        "diameter": 2.0 * r, "height": h, "mode": "new_body"})
+    row = ctx.call("add_feature", feature={
+        "type": "Pattern", "name": "Row", "kind": "linear",
+        "source_id": pin["id"], "axis": {"kind": "x"},
+        "count": cols, "spacing": 8.0})
+    res = ctx.timed(phase, "add_feature", feature={
+        "type": "Pattern", "name": "Grid", "kind": "linear",
+        "source_id": row["id"], "axis": {"kind": "y"},
+        "count": rows, "spacing": 8.0})
+    _check_regen(ctx, res, f"pins({n})")
+    total_pins = cols * rows
+    expected = total_pins * math.pi * r * r * h
+    _assert_mass(ctx, expected, total_pins, f"pattern/pins({n})")
+
+
+def _pins_body(ctx):
+    _run_scaling(ctx, 16 if ctx.scale == "full" else 4, _pins_once)
+
+
+def _ring_once(ctx, n, phase):
+    r, h, d = 5.0, 10.0, 7.0
+    ring_r = d / (2.0 * math.sin(math.pi / n))
+    ctx.call("add_feature", feature={
+        "type": "Cylinder", "name": "Seg0", "on": "Top",
+        "diameter": 2.0 * r, "height": h, "offset": [ring_r, 0.0],
+        "mode": "new_body"})
+    calls = [{"method": "add_feature", "params": {"feature": {
+        "type": "Cylinder", "name": f"Seg{i}", "on": "Top",
+        "diameter": 2.0 * r, "height": h,
+        "offset": [ring_r * math.cos(2.0 * math.pi * i / n),
+                   ring_r * math.sin(2.0 * math.pi * i / n)],
+        "mode": "add"}}} for i in range(1, n)]
+    res = ctx.timed(phase, "batch", calls=calls)
+    _check_regen(ctx, res, f"ring({n})")
+    lens = (2.0 * r * r * math.acos(d / (2.0 * r))
+            - 0.5 * d * math.sqrt(4.0 * r * r - d * d))
+    expected = n * (math.pi * r * r * h - lens * h)
+    _assert_mass(ctx, expected, 1, f"boolean/ring({n})")
+
+
+def _ring_body(ctx):
+    _run_scaling(ctx, 16 if ctx.scale == "full" else 5, _ring_once)
+
+
+def _grooves_once(ctx, n, phase):
+    w_box, h_box = 60.0, 30.0
+    r_fillet, r_bore = 3.0, 15.0
+    r_in, r_out, w_g = 14.0, 17.0, 1.0
+    box = ctx.call("add_feature", feature={
+        "type": "Box", "name": "Block", "on": "Top", "width": w_box,
+        "depth": w_box, "height": h_box, "centered": True,
+        "offset": [0.0, 0.0], "mode": "new_body"})
+    ctx.call("add_feature", feature={
+        "type": "Fillet", "name": "CornerFillet", "radius": r_fillet,
+        "edges": {"made_by": box["id"], "min_length": h_box - 1.0,
+                  "max_length": h_box + 1.0, "expected_count": 4}})
+    ctx.call("add_feature", feature={
+        "type": "Cylinder", "name": "Bore", "on": "Top",
+        "diameter": 2.0 * r_bore, "height": h_box, "offset": [0.0, 0.0],
+        "mode": "cut"})
+    calls = []
+    for i in range(n):
+        th = 2.0 * math.pi * i / n
+        c, s = math.cos(th), math.sin(th)
+        local_pts = [(r_in, -w_g / 2.0), (r_out, -w_g / 2.0),
+                     (r_out, w_g / 2.0), (r_in, w_g / 2.0)]
+        pts = [[x * c - y * s, x * s + y * c] for x, y in local_pts]
+        ents = [{"type": "line", "a": pts[k], "b": pts[(k + 1) % 4]}
+                for k in range(4)]
+        calls.append({"method": "add_feature", "params": {"feature": {
+            "type": "Sketch", "name": f"GSk{i}",
+            "plane": {"origin": [0, 0, 0], "normal": [0, 0, 1],
+                      "uAxis": [1, 0, 0]},
+            "entities": ents}}})
+        calls.append({"method": "add_feature", "params": {"feature": {
+            "type": "Extrude", "name": f"Grv{i}",
+            "sketch_id": {"$ref": 2 * i + 1}, "distance": h_box,
+            "mode": "cut"}}})
+    res = ctx.timed(phase, "batch", calls=calls)
+    _check_regen(ctx, res, f"grooves({n})")
+    a = w_g / 2.0
+    bore_sector = a * math.sqrt(r_bore * r_bore - a * a) \
+        + r_bore * r_bore * math.asin(a / r_bore)
+    groove_area = w_g * r_out - bore_sector
+    expected = (w_box * w_box * h_box
+                - (4.0 - math.pi) * r_fillet * r_fillet * h_box
+                - math.pi * r_bore * r_bore * h_box
+                - n * h_box * groove_area)
+    _assert_mass(ctx, expected, 1, f"boolean/grooves({n})")
+
+
+def _grooves_body(ctx):
+    _run_scaling(ctx, 16 if ctx.scale == "full" else 4, _grooves_once)
+
+
+def _outline_once(ctx, n, phase):
+    r, h, d = 30.0, 10.0, 1.0
+    pts = [[r * math.cos(2.0 * math.pi * i / n),
+            r * math.sin(2.0 * math.pi * i / n)] for i in range(n)]
+    sk = ctx.call("add_feature", feature={
+        "type": "Sketch", "name": "Polygon",
+        "plane": {"origin": [0, 0, 0], "normal": [0, 0, 1],
+                  "uAxis": [1, 0, 0]},
+        "entities": [{"type": "line", "a": pts[i], "b": pts[(i + 1) % n]}
+                     for i in range(n)]})
+    ext = ctx.call("add_feature", feature={
+        "type": "Extrude", "name": "Prism", "sketch_id": sk["id"],
+        "distance": h, "mode": "new_body"})
+    res = ctx.timed(phase, "add_feature", feature={
+        "type": "Chamfer", "name": "OutlineChamfer", "radius": d,
+        "edges": {"between": [
+            {"made_by": ext["id"], "role": "end_cap", "normal": [0, 0, 1]},
+            {"made_by": ext["id"], "role": "side"}],
+            "expected_count": n}})
+    _check_regen(ctx, res, f"outline({n})")
+    apothem = r * math.cos(math.pi / n)
+    t = math.tan(math.pi / n)
+    base_area = n * apothem * apothem * t
+    expected = base_area * (h - d) + n * t * (
+        apothem ** 3 - (apothem - d) ** 3) / 3.0
+    _assert_mass(ctx, expected, 1, f"blend/outline({n})")
+
+
+def _outline_body(ctx):
+    _run_scaling(ctx, 16 if ctx.scale == "full" else 4, _outline_once)
+
+
 # step -------------------------------------------------------------------------
 
 STEP_FILES = {
@@ -863,6 +1083,36 @@ def _all():
         "separate Cylinder cuts (3 x 3 at --scale small)", "headless",
         _plate_body, _new_project, reset=_new_project, repeats=3,
         estimate_s=240, setup_s=0))
+    rows.append(Workload(
+        "boolean/pegs",
+        "separate pegs joined to a plate in one Extrude (n and 2n)",
+        "headless", _pegs_body, _new_project, reset=_new_project, repeats=3,
+        estimate_s=10, setup_s=0))
+    rows.append(Workload(
+        "pattern/fins",
+        "circular Pattern of an add fin on a hub (n and 2n)",
+        "headless", _fins_body, _new_project, reset=_new_project, repeats=3,
+        estimate_s=10, setup_s=0))
+    rows.append(Workload(
+        "pattern/pins",
+        "rectangular Pattern of a pin body (n and 2n)",
+        "headless", _pins_body, _new_project, reset=_new_project, repeats=3,
+        estimate_s=10, setup_s=0))
+    rows.append(Workload(
+        "boolean/ring",
+        "overlapping cylinder segments joined round a ring (n and 2n)",
+        "headless", _ring_body, _new_project, reset=_new_project, repeats=3,
+        estimate_s=10, setup_s=0))
+    rows.append(Workload(
+        "boolean/grooves",
+        "grooves cut in a bore that carries an unrelated fillet (n and 2n)",
+        "headless", _grooves_body, _new_project, reset=_new_project, repeats=3,
+        estimate_s=20, setup_s=0))
+    rows.append(Workload(
+        "blend/outline",
+        "Chamfer of every top edge of an n-gon polyline outline (n and 2n)",
+        "headless", _outline_body, _new_project, reset=_new_project, repeats=3,
+        estimate_s=10, setup_s=0))
     for name, path in STEP_FILES.items():
         rows.append(_step_import(name, path))
         rows.append(_step_export(name, path))

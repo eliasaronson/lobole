@@ -73,7 +73,7 @@
   "check_fits": [],
   "check_followers": ["max_pressure_angle_deg", "relations", "speed_rpm", "study"],
   "check_frame": ["part"],
-  "check_geometry": ["body"],
+  "check_geometry": ["body", "deep"],
   "check_insertion": ["a", "allowance_mm", "axis", "b", "entry", "lead_in_mm", "mate", "rotations", "samples"],
   "check_layout": ["job", "setup"],
   "check_literals": ["part"],

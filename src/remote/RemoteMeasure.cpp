@@ -122,8 +122,9 @@ const Document* PathPartDoc(ui::AppState& state, const assembly::PathHit& hit) {
 // What a blend on an edge is sized against (query_geometry's
 // blend_measures): the dihedral, and each face beside it.
 void BlendMeasuresOf(const Body& body, int edge, remote::GeometryMatch& out) {
-  if (const auto theta = Measure::DihedralAngleAt(body, edge))
-    out.dihedral_deg = glm::degrees(*theta);
+  if (!out.dihedral_deg)
+    if (const auto theta = Measure::DihedralAngleAt(body, edge))
+      out.dihedral_deg = glm::degrees(*theta);
   const auto faces = Measure::FacesOfEdgeAt(body, edge);
   if (!faces)
     return;
@@ -420,16 +421,24 @@ BodyComponentNames(const Document& doc, double touchTol, double window) {
 static constexpr MethodDoc MeasureMethods[] = {
     {"check_geometry",
      "Did the model build? {ok, valid, body_count, "
-     "feature_errors, bodies:[...B-Rep checks]}. A solid with an edge only "
+     "feature_errors, bodies:[...B-Rep checks, max_tolerance_mm, loose]}. "
+     "A solid with an edge only "
      "one face uses (`free_edges`) is not valid: it is open, as "
-     "check_print's shells item says. On a multi-body part it "
+     "check_print's shells item says. Each B-Rep body also reports "
+     "`max_tolerance_mm` (mm) and `loose` (vertices or edges whose tolerance "
+     "exceeds 100 x confusion and reaches a face or edge it does not bound; "
+     "diagnostic only, does not change `valid`). Passing `deep: true` runs "
+     "BOPAlgo_ArgumentAnalyzer's self-interference check on a copy under a "
+     "budget, adding `deep: {checked, reasons}` per body and on the answer "
+     "(failures fail `valid`; over budget `checked: false` with reason). On a "
+     "multi-body part it "
      "also warns about FLOATING bodies: `connected` and `body_components` "
      "are decided off the tessellations (the answer `interference "
      "mode=mesh` gives, within the sum of the two deflections), because it "
      "is a yes/no riding on a cheap check — contact_report on the same tab "
      "gives the exact gaps. Naming a `body` checks that one and skips the "
      "connectivity pass entirely.",
-     "body?:int", remote::NeedsPart, Returns<GeometryCheck>()},
+     "body?:int, deep?:bool", remote::NeedsPart, Returns<GeometryCheck>()},
     {"mass_properties",
      "An open body (a shell or face outside any solid, an open mesh) is "
      "REFUSED, named: it encloses no volume, so it has no mass or centre. "
@@ -826,10 +835,12 @@ static constexpr MethodDoc MeasureMethods[] = {
      "(docs/modeling/README.md#selecting-by-query). Every "
      "measure here is MILLIMETRES — radius, radius_tol, max_distance, "
      "min_length, max_length — with areas in mm2 (min_area, max_area) and "
-     "angle_tol_deg in degrees, as its name says. blend_measures true gives "
-     "each matched edge what a blend on it is sized against "
-     "(docs/modeling/README.md#the-size-that-fits): dihedral_deg (the "
-     "solid's interior angle there, over 180 at a concave edge) and faces[] "
+     "angle_tol_deg in degrees, as its name says. Matched edges carry "
+     "dihedral_deg (the solid's interior angle there, over 180 at a concave "
+     "edge) and tolerance_mm (mm); matched curved faces carry "
+     "min_curvature_radius_mm (mm). blend_measures true adds to each matched "
+     "edge what a blend on it is sized against "
+     "(docs/modeling/README.md#the-size-that-fits): faces[] "
      "{index, element?, width_mm? (how far the face runs from the edge "
      "before its boundary, on a plane or a ruling), width_ends_at? (the "
      "edge index it ends at), concave_radius_mm? (its least radius of "
@@ -1900,9 +1911,18 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
             entry.centroid = Xyz(e.point);
             entry.area_mm2 = e.area;
             entry.normal = Xyz(e.normal);
+            if (const auto rc =
+                    Measure::MinCurvatureRadiusAt(bodies[e.body], e.index))
+              entry.min_curvature_radius_mm = *rc;
           } else {
             entry.midpoint = Xyz(e.point);
             entry.length_mm = e.length;
+            if (const auto theta =
+                    Measure::DihedralAngleAt(bodies[e.body], e.index))
+              entry.dihedral_deg = glm::degrees(*theta);
+            if (const auto tol =
+                    Measure::EdgeToleranceAt(bodies[e.body], e.index))
+              entry.tolerance_mm = *tol;
           }
           if (e.hasRadius)
             entry.radius = e.radius;
@@ -2705,8 +2725,13 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
       throw std::runtime_error(IndexError("body", p.value("body", -1),
                                           bodies.size(),
                                           "get_state lists bodies"));
+    if (p.contains("deep") && !p.at("deep").is_boolean())
+      throw std::runtime_error("deep must be a boolean");
+    const bool deep = p.value("deep", false);
     GeometryCheck answer;
     bool allValid = true;
+    bool deepChecked = true;
+    std::vector<std::string> deepReasons;
     for (size_t i = 0; i < bodies.size(); i++) {
       if (only >= 0 && static_cast<int>(i) != only)
         continue;
@@ -2735,7 +2760,8 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
         row.bad_faces = row.bad_edges = row.bad_wires = row.free_edges = 0;
         continue;
       }
-      const Measure::GeometryReport r = Measure::CheckGeometry(bodies[i].shape);
+      const Measure::GeometryReport r =
+          Measure::CheckGeometry(bodies[i].shape, deep);
       allValid = allValid && r.valid;
       row.valid = r.valid;
       row.bad_faces = r.badFaces;
@@ -2743,7 +2769,45 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
       row.bad_wires = r.badWires;
       row.free_edges = r.freeEdges;
       row.reasons = r.reasons;
+      row.max_tolerance_mm = r.maxToleranceMm;
+      std::vector<GeometryLooseTolerance>& loose = row.loose.emplace();
+      for (const Measure::LooseTolerance& lt : r.loose) {
+        GeometryLooseTolerance item;
+        item.kind = lt.kind;
+        if (lt.kind == "edge" && lt.index >= 0) {
+          if (const std::string* en = bodies[i].elementMap.EdgeNameOf(lt.index))
+            item.element = *en;
+        }
+        item.tolerance_mm = lt.toleranceMm;
+        if (lt.vertexMm)
+          item.vertex_mm = Xyz(*lt.vertexMm);
+        const std::string* targetName =
+            lt.targetKind == "face"
+                ? bodies[i].elementMap.NameOf(lt.targetIndex)
+                : bodies[i].elementMap.EdgeNameOf(lt.targetIndex);
+        const std::string label =
+            targetName ? *targetName : std::to_string(lt.targetIndex);
+        char reasonBuf[256];
+        std::snprintf(reasonBuf, sizeof reasonBuf,
+                      "a tolerance of %.6g mm at (%.6g, %.6g, %.6g) reaches "
+                      "%s '%s', which it does not bound",
+                      lt.toleranceMm, lt.atMm.x, lt.atMm.y, lt.atMm.z,
+                      lt.targetKind.c_str(), label.c_str());
+        item.reason = reasonBuf;
+        loose.push_back(std::move(item));
+      }
+      if (r.deep) {
+        row.deep = GeometryDeepCheck{r.deep->checked, r.deep->reasons};
+        deepChecked = deepChecked && r.deep->checked;
+        for (const std::string& dr : r.deep->reasons) {
+          if (std::find(deepReasons.begin(), deepReasons.end(), dr) ==
+              deepReasons.end())
+            deepReasons.push_back(dr);
+        }
+      }
     }
+    if (deep)
+      answer.deep = GeometryDeepCheck{deepChecked, deepReasons};
     answer.feature_errors = RegenSummaryOf(part).failed;
     const size_t errorCount = answer.feature_errors.size();
     answer.valid = allValid;
@@ -2768,6 +2832,22 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
         c.value = static_cast<double>(examined);
         c.unit = "bodies";
         r.Add(std::move(c));
+      }
+      if (deep) {
+        const receipt::Oracle bop{"occ/BOPAlgo_ArgumentAnalyzer",
+                                  BuildInfo::KernelVersion()};
+        if (!deepChecked) {
+          r.Unverifiable("no self-intersection (deep check)", bop,
+                         "self-interference check did not complete within "
+                         "budget");
+        } else if (examined == 0) {
+          r.Unverifiable("no self-intersection (deep check)", bop,
+                         "there are no bodies to check");
+        } else {
+          r.Add(receipt::Claim("no self-intersection (deep check)", bop,
+                               deepReasons.empty() ? receipt::Verdict::Pass
+                                                   : receipt::Verdict::Fail));
+        }
       }
       receipt::Claim f("no feature errored", {"designer/regen", "1"},
                        errorCount == 0 ? receipt::Verdict::Pass

@@ -1317,13 +1317,26 @@ spoked wheel) costs hundreds of times the validity check.
 
 ## Geometry checks
 
-`check_geometry {body?}` → `{ok, valid, body_count, feature_errors, bodies[]
-{valid, bad_faces, bad_wires, bad_edges, free_edges, reasons}, receipt}`, plus
+`check_geometry {body?, deep?}` → `{ok, valid, body_count, feature_errors, bodies[]
+{valid, bad_faces, bad_wires, bad_edges, free_edges, reasons, max_tolerance_mm?,
+loose?, deep?}, deep?, receipt}`, plus
 `connected` / `body_components` on a multi-body part and `stale_derived` for
 derived parts whose source moved. Validity is `BRepCheck_Analyzer`; the
 reasons are scanned at the face, wire, edge, shell and solid levels, so a
 shape whose faces are each fine but whose shell is not ("not connected")
-still names why. A solid with a cavity also has every vertex and edge
+still names why. Each B-Rep body also reports `max_tolerance_mm`
+(`ShapeAnalysis_ShapeTolerance` over vertices, edges and faces) and `loose`:
+each vertex or edge whose tolerance exceeds `100 * Precision::Confusion()` and
+reaches a face or edge it does not bound (`BRepExtrema_DistShapeShape` against
+non-incident faces and edges), carrying `{kind, element?, tolerance_mm,
+vertex_mm?, reason}` ("a tolerance of X mm at (x, y, z) reaches face 'N',
+which it does not bound"); `loose` is diagnostic only and does not yet fail
+`valid` or emit a `regen` warning. Passing `deep: true` runs
+`BOPAlgo_ArgumentAnalyzer`'s self-interference check on a non-destructive copy
+under a budget (`10 s` per body), answering `deep: {checked, reasons}` per body
+and at the top level (self-intersections fail `valid`; over budget `checked` is
+`false` with a reason; regeneration never runs `deep`). A solid with a cavity
+also has every vertex and edge
 midpoint of each inner shell classified against its outer skin ("a cavity
 reaches outside the body"): `BRepCheck_Analyzer` tests one sample point per
 shell, chosen by face order, so its verdict on a void that pokes through the
@@ -1452,10 +1465,11 @@ cavity cases (`tests/fuzz/cases/rebuild-139.jsonl`) still refuse.
 - `query_geometry` — declarative filters (`geometry_type`, `normal`/`axis`
   with `angle_tol_deg`, `radius` ± `radius_tol`, area and length bounds,
   `near_point`, `on_point`) and `expected_count`, which turns the query into
-  a one-call assertion. Covers unnamed elements too. `blend_measures: true`
-  adds to each matched edge what a blend on it is sized against: its
-  `dihedral_deg` and, per face, `width_mm` (how far the face runs from the
-  edge before its boundary), `width_ends_at` and `concave_radius_mm`
+  a one-call assertion. Covers unnamed elements too. Matched edges always
+  carry `dihedral_deg` (when between two faces) and `tolerance_mm` (mm);
+  matched curved faces carry `min_curvature_radius_mm` (mm). `blend_measures: true`
+  adds to each matched edge `faces[]` with `width_mm` (how far the face runs
+  from the edge before its boundary), `width_ends_at` and `concave_radius_mm`
   ([modeling](../modeling/README.md#the-size-that-fits)). `near_point` measures
   to a face's centroid or an edge's midpoint; `on_point` `[x, y, z]` (mm)
   to the element ITSELF (`Measure::DistanceToElementAt`, a box test then

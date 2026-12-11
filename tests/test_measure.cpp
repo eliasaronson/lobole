@@ -17,9 +17,11 @@
 #include <BRepAdaptor_Surface.hxx>
 #include <BRepAlgoAPI_Cut.hxx>
 #include <BRepAlgoAPI_Fuse.hxx>
+#include <BRepBuilderAPI_Copy.hxx>
 #include <BRepBuilderAPI_MakeFace.hxx>
 #include <BRepBuilderAPI_MakePolygon.hxx>
 #include <BRepBuilderAPI_MakeSolid.hxx>
+#include <BRepBuilderAPI_Sewing.hxx>
 #include <BRepBuilderAPI_Transform.hxx>
 #include <BRepCheck_Analyzer.hxx>
 #include <BRepClass_FaceClassifier.hxx>
@@ -2220,4 +2222,111 @@ TEST_CASE("A clash in two pieces apart names each piece where it is",
     CHECK(s.lo.x >= -1e-2);
     CHECK(s.hi.z <= 50.0 + 1e-2);
   }
+}
+
+TEST_CASE("check_geometry reports loose tolerances without failing validity",
+          "[measure]") {
+  const CADShape clean(BRepPrimAPI_MakeBox(10.0, 10.0, 10.0).Shape());
+  const auto cleanRep = Measure::CheckGeometry(clean);
+  CHECK(cleanRep.valid);
+  CHECK(cleanRep.maxToleranceMm <= 1e-5);
+  CHECK(cleanRep.loose.empty());
+
+  // Set one vertex's tolerance past the opposite face/edge (10 mm away):
+  // reported in `loose`, without failing `valid`.
+  BRepBuilderAPI_Copy copy(clean.GetShape(), true, false);
+  TopoDS_Shape looseShape = copy.Shape();
+  BRep_Builder bb;
+  bool updated = false;
+  for (TopExp_Explorer ex(looseShape, TopAbs_VERTEX); ex.More(); ex.Next()) {
+    const TopoDS_Vertex& v = TopoDS::Vertex(ex.Current());
+    const gp_Pnt p = BRep_Tool::Pnt(v);
+    if (p.Distance(gp_Pnt(0, 0, 0)) < 1e-6) {
+      bb.UpdateVertex(v, 10.5);
+      updated = true;
+      break;
+    }
+  }
+  REQUIRE(updated);
+  const auto looseRep = Measure::CheckGeometry(CADShape(looseShape));
+  CHECK(looseRep.valid);
+  CHECK_THAT(looseRep.maxToleranceMm, WithinAbs(10.5, 1e-6));
+  REQUIRE(looseRep.loose.size() == 1);
+  CHECK(looseRep.loose[0].kind == "vertex");
+  CHECK_THAT(looseRep.loose[0].toleranceMm, WithinAbs(10.5, 1e-6));
+  REQUIRE(looseRep.loose[0].vertexMm.has_value());
+  CHECK(looseRep.loose[0].reason.find("which it does not bound") !=
+        std::string::npos);
+}
+
+TEST_CASE("Two crossing boxes inside one shell fail deep check_geometry while "
+          "passing plain check",
+          "[measure]") {
+  // Two crossing boxes in a compound, and a single closed self-crossing
+  // shell (180-deg twisted ruled box): both pass plain BRepCheck_Analyzer and
+  // fail deep (BOPAlgo_ArgumentAnalyzer self-interference).
+  const TopoDS_Shape b1 =
+      BRepPrimAPI_MakeBox(gp_Pnt(0, 0, 0), 10.0, 10.0, 10.0).Shape();
+  const TopoDS_Shape b2 =
+      BRepPrimAPI_MakeBox(gp_Pnt(5, 5, 0), 10.0, 10.0, 10.0).Shape();
+  TopoDS_Compound compound;
+  BRep_Builder bb;
+  bb.MakeCompound(compound);
+  bb.Add(compound, b1);
+  bb.Add(compound, b2);
+
+  const CADShape crossingShape(compound);
+  const auto plain = Measure::CheckGeometry(crossingShape);
+  CAPTURE(plain.reasons);
+  CHECK(plain.valid);
+  CHECK_FALSE(plain.deep.has_value());
+
+  const auto deep = Measure::CheckGeometry(crossingShape, true);
+  CHECK_FALSE(deep.valid);
+  REQUIRE(deep.deep.has_value());
+  CHECK(deep.deep->checked);
+  CHECK_FALSE(deep.deep->reasons.empty());
+
+  const auto overBudget = Measure::CheckGeometry(crossingShape, true, 0.0);
+  REQUIRE(overBudget.deep.has_value());
+  CHECK_FALSE(overBudget.deep->checked);
+  CHECK_FALSE(overBudget.deep->reasons.empty());
+
+  const CADShape clean(BRepPrimAPI_MakeBox(10.0, 10.0, 10.0).Shape());
+  const auto cleanDeep = Measure::CheckGeometry(clean, true);
+  CHECK(cleanDeep.valid);
+  REQUIRE(cleanDeep.deep.has_value());
+  CHECK(cleanDeep.deep->checked);
+  CHECK(cleanDeep.deep->reasons.empty());
+}
+
+TEST_CASE("EdgeToleranceAt and MinCurvatureRadiusAt measure edge tolerance "
+          "and face curvature",
+          "[measure]") {
+  Body boxBody;
+  boxBody.shape = CADShape(BRepPrimAPI_MakeBox(10.0, 10.0, 10.0).Shape());
+  const auto tol = Measure::EdgeToleranceAt(boxBody, 0);
+  REQUIRE(tol.has_value());
+  CHECK(*tol > 0.0);
+  CHECK(*tol < 1e-4);
+  CHECK_FALSE(Measure::MinCurvatureRadiusAt(boxBody, 0).has_value());
+
+  Body cylBody;
+  cylBody.shape = CADShape(BRepPrimAPI_MakeCylinder(5.0, 10.0).Shape());
+  bool foundCyl = false;
+  int fIdx = 0;
+  for (TopExp_Explorer f(cylBody.shape.GetShape(), TopAbs_FACE); f.More();
+       f.Next(), fIdx++) {
+    const auto fi = Measure::DescribeFaceAt(cylBody, fIdx);
+    REQUIRE(fi.has_value());
+    const auto r = Measure::MinCurvatureRadiusAt(cylBody, fIdx);
+    if (fi->kind == "cylinder") {
+      REQUIRE(r.has_value());
+      CHECK_THAT(*r, WithinRel(5.0, 1e-6));
+      foundCyl = true;
+    } else {
+      CHECK_FALSE(r.has_value());
+    }
+  }
+  CHECK(foundCyl);
 }

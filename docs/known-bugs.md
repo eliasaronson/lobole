@@ -389,6 +389,30 @@ strip cannot give to a sphere of R262.
 - **Likely fix:** `tools/profile.sh` has no macOS mode; a sample of the test
   under Instruments on a Mac would say which side moved.
 
+### Super-linear scaling in multi-copy patterns, ring unions, and polygon blends
+
+- **Symptom:** running `tools/bench.py` on the scaling rows at `n = 16` and
+  `2n = 32` (`--repeats 3`, recorded under compiler load) more than triples
+  elapsed time when `n` doubles on four rows: `boolean/ring` (`0.308 s ->
+  1.097 s`, `3.34x`), `pattern/fins` (`0.249 s -> 0.926 s`, `3.38x`),
+  `pattern/pins` (`0.036 s -> 0.132 s`, `3.64x`), and `blend/outline` (`0.047 s
+  -> 0.177 s`, `3.53x`), while `boolean/grooves` sits near `3x` (`0.384 s ->
+  1.114 s`, `2.94x`).
+- **Cause:** `FuseInstancesReplacingSource` (`src/core/BodyMode.cpp`) fuses
+  patterned bodies one by one in a sequential `topo::BooleanNamed` loop against
+  the growing compound (`O(n^2)`), `PatternFeature::ExecuteToolPattern`
+  (`src/core/features/PatternFeature.cpp`) applies each copy sequentially via
+  `ApplyBodyModeReporting`, `boolean/ring` executes `n - 1` sequential `add`
+  booleans on the growing ring, and `Chamfer` builds all `n` outline corners
+  in one `BRepFilletAPI_MakeChamfer` pass.
+- **Where:** `FuseInstancesReplacingSource` (`src/core/BodyMode.cpp`),
+  `PatternFeature::ExecuteToolPattern`
+  (`src/core/features/PatternFeature.cpp`), and `FilletFeature::Execute`
+  (`src/core/features/FilletFeature.cpp`).
+- **Likely fix:** fuse disjoint pattern bodies in a balanced tree or single
+  multi-argument `BRepAlgoAPI_Fuse` without running `n` full-body booleans, and
+  batch/tree-fuse multi-copy `add` and `cut` pattern tools.
+
 ## Rendering
 
 ### The remote is silent while a Wayland window is not on screen

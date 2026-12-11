@@ -23,6 +23,24 @@ struct GeometryMeshCheck {
 };
 LOBOLE_RESULT(GeometryMeshCheck, triangles, closed, boundary_edges)
 
+// A vertex or edge whose tolerance reaches a face or edge it does not bound.
+struct GeometryLooseTolerance {
+  std::string kind;
+  std::optional<std::string> element;
+  double tolerance_mm;
+  std::optional<std::array<double, 3>> vertex_mm;
+  std::string reason;
+};
+LOBOLE_RESULT(GeometryLooseTolerance, kind, element, tolerance_mm, vertex_mm,
+              reason)
+
+// Deep self-interference check (BOPAlgo_ArgumentAnalyzer on a copy).
+struct GeometryDeepCheck {
+  bool checked;
+  std::vector<std::string> reasons;
+};
+LOBOLE_RESULT(GeometryDeepCheck, checked, reasons)
+
 struct GeometryBodyCheck {
   int bad_edges;
   int bad_faces;
@@ -33,9 +51,13 @@ struct GeometryBodyCheck {
   std::vector<std::string> reasons;
   bool valid;
   std::optional<GeometryMeshCheck> mesh;
+  std::optional<double> max_tolerance_mm;
+  std::optional<std::vector<GeometryLooseTolerance>> loose;
+  std::optional<GeometryDeepCheck> deep;
 };
 LOBOLE_RESULT(GeometryBodyCheck, bad_edges, bad_faces, bad_wires, body,
-              free_edges, name, reasons, valid, mesh)
+              free_edges, name, reasons, valid, mesh, max_tolerance_mm, loose,
+              deep)
 
 // A Template instance behind its library template.
 struct GeometryTemplateChanged {
@@ -66,10 +88,11 @@ struct GeometryCheck {
   std::optional<std::vector<std::string>> warnings;
   std::optional<std::vector<GeometryTemplateChanged>> templates_changed;
   std::optional<std::vector<GeometryStaleDerived>> stale_derived;
+  std::optional<GeometryDeepCheck> deep;
 };
 LOBOLE_RESULT(GeometryCheck, bodies, body_components, body_count, connected,
               feature_errors, ok, receipt, valid, warnings, templates_changed,
-              stale_derived)
+              stale_derived, deep)
 
 // --- mass_properties ---------------------------------------------------------
 
@@ -792,11 +815,13 @@ struct GeometryMatch {
   std::optional<std::array<double, 3>> axis;
   std::optional<std::string> element;
   std::optional<double> dihedral_deg;
+  std::optional<double> tolerance_mm;
+  std::optional<double> min_curvature_radius_mm;
   std::optional<std::vector<BlendFace>> faces;
 };
 LOBOLE_RESULT(GeometryMatch, body, index, kind, created_by, centroid, midpoint,
               area_mm2, normal, length_mm, radius, axis, element, dihedral_deg,
-              faces)
+              tolerance_mm, min_curvature_radius_mm, faces)
 
 // query_geometry: how many matched, the first max_results of them, and,
 // with expected_count, whether the count is the one expected.

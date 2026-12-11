@@ -363,3 +363,51 @@ TEST_CASE("A file whose Fillet holds a query is refused on open",
     CHECK(loaded.error().find("holds a query") != std::string::npos);
   std::filesystem::remove_all(dir);
 }
+
+TEST_CASE("query_geometry reports dihedral_deg, tolerance_mm and "
+          "min_curvature_radius_mm, and check_geometry accepts deep",
+          "[remote][toponaming]") {
+  Fixture fx;
+  const uint64_t plate = fx.Plate();
+  (void)plate;
+
+  const json edges = fx.Call("query_geometry", {{"element_type", "edge"}});
+  REQUIRE_FALSE(edges.at("matches").empty());
+  int withDihedral = 0;
+  for (const json& m : edges.at("matches")) {
+    CHECK(m.contains("tolerance_mm"));
+    CHECK(m.at("tolerance_mm").get<double>() > 0.0);
+    if (m.contains("dihedral_deg"))
+      withDihedral++;
+  }
+  CHECK(withDihedral >= 12);
+
+  const json cyls = fx.Call("query_geometry", {{"element_type", "face"},
+                                               {"geometry_type", "cylinder"},
+                                               {"radius", 2.0}});
+  REQUIRE(cyls.at("count").get<size_t>() == 4);
+  REQUIRE(cyls.at("matches").at(0).contains("min_curvature_radius_mm"));
+  CHECK(
+      std::abs(
+          cyls.at("matches").at(0).at("min_curvature_radius_mm").get<double>() -
+          2.0) < 1e-6);
+
+  const json planes = fx.Call(
+      "query_geometry", {{"element_type", "face"}, {"geometry_type", "plane"}});
+  REQUIRE_FALSE(planes.at("matches").empty());
+  CHECK_FALSE(planes.at("matches").at(0).contains("min_curvature_radius_mm"));
+
+  const json cg = fx.Call("check_geometry", {{"deep", true}});
+  CHECK(cg.at("ok").get<bool>());
+  CHECK(cg.at("valid").get<bool>());
+  REQUIRE(cg.contains("deep"));
+  CHECK(cg.at("deep").at("checked").get<bool>());
+  CHECK(cg.at("deep").at("reasons").empty());
+  REQUIRE(cg.at("bodies").size() == 1);
+  CHECK(cg.at("bodies").at(0).contains("max_tolerance_mm"));
+  CHECK(cg.at("bodies").at(0).at("loose").empty());
+  CHECK(cg.at("bodies").at(0).at("deep").at("checked").get<bool>());
+
+  CHECK(fx.Refused("check_geometry", {{"deep", "yes"}}).find("deep") !=
+        std::string::npos);
+}

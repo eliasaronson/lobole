@@ -349,6 +349,26 @@ struct ShellReport {
 };
 ShellReport AnalyzeWatertight(const CADShape& shape);
 
+// What a vertex or edge tolerance past 100 * Precision::Confusion() reaches
+// without bounding it: recorded by CheckGeometry without failing validity.
+struct LooseTolerance {
+  std::string kind; // "vertex" | "edge"
+  int index = -1;   // edge index (MapShapes 0-based), -1 for vertex
+  double toleranceMm = 0.0;
+  std::optional<glm::dvec3> vertexMm; // vertex position (vertex only)
+  glm::dvec3 atMm{0.0};               // position reported in reason
+  std::string targetKind;             // "face" | "edge"
+  int targetIndex = -1;               // FaceAt / EdgeAt 0-based index
+  std::string reason;
+};
+
+// Result of BOPAlgo_ArgumentAnalyzer self-interference check on a non-
+// destructive copy (`check_geometry {deep: true}`).
+struct DeepGeometryReport {
+  bool checked = false;
+  std::vector<std::string> reasons;
+};
+
 // B-Rep validity (OCC BRepCheck_Analyzer): whether the shape is a well-formed
 // solid and, if not, how many faces/edges fail and the distinct failure
 // reasons (e.g. "self-intersecting wire", "invalid curve on surface"). Useful
@@ -362,13 +382,23 @@ struct GeometryReport {
   int freeEdges = 0; // a solid's or a free shell's edges used by one face
                      // only: it is open
   std::vector<std::string> reasons; // distinct human-readable failure statuses
+  double maxToleranceMm = 0.0;
+  std::vector<LooseTolerance> loose;
+  std::optional<DeepGeometryReport> deep;
 };
-GeometryReport CheckGeometry(const CADShape& shape);
+GeometryReport CheckGeometry(const CADShape& shape, bool deep = false,
+                             double deepBudgetS = 10.0);
 // Empty when `shape` is a valid B-Rep; else CheckGeometry's reasons, joined
 // ("self-intersecting wire, unorientable shape"). What a feature that
 // reshapes a body (a blend, a shell, a draft) checks before it keeps the
 // result: their builders report success on solids that cross themselves.
 std::string InvalidReasons(const CADShape& shape);
+
+// Tolerance (mm) stored on the edge at `edgeIndex` (MapShapes 0-based).
+std::optional<double> EdgeToleranceAt(const Body& body, int edgeIndex);
+// Minimum radius of curvature (mm) across a curved face at `faceIndex`
+// (TopExp_Explorer 0-based); nullopt for a flat face or invalid index.
+std::optional<double> MinCurvatureRadiusAt(const Body& body, int faceIndex);
 
 // What a blend at an edge is sized against (src/core/MeasureBlend.cpp; the
 // bounds are core/BlendFit.h's). Indices are element-map indices (edges in

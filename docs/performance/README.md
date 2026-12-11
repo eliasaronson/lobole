@@ -102,6 +102,12 @@ what has regressed before or what a user waits on.
 | `open/rebuild/<fixture>` | `open_project` of a copy with every part's `geometry/` removed | every part that had geometry rebuilt, reason "no saved geometry" |
 | `history/om615-head` | on the cylinder head, evaluated once untimed: rollback to the start and back, the second Extrude's distance edited (a value no repeat used), undo, redo | the edit executes; `regen.executed == 0` after the return, the undo and the redo |
 | `boolean/plate-holes` | one `batch`: a plate with a 20 × 20 Hole pattern (one point sketch) beside a plate of 400 separate Cylinder cuts | the hole count of each plate, from `list_elements` |
+| `boolean/pegs` | separate pegs joined to a plate in one `Extrude` (`add`), at `n` and `2n` | closed-form volume and body count `1` |
+| `pattern/fins` | circular `Pattern` of an `add` fin on a hub, at `n` and `2n` | closed-form volume and body count `1` |
+| `pattern/pins` | rectangular `Pattern` of a pin body (`4 × (n/4)`), at `n` and `2n` | closed-form volume and body count `n` |
+| `boolean/ring` | overlapping cylinder segments joined (`add`) round a ring, at `n` and `2n` | closed-form volume and body count `1` |
+| `boolean/grooves` | axial grooves cut in a bore whose outer corners carry an unrelated fillet, at `n` and `2n` | closed-form volume and body count `1` |
+| `blend/outline` | `Chamfer` of every top edge of a regular `n`-gon polyline outline, at `n` and `2n` | closed-form volume and body count `1` |
 | `step/import/<file>`, `step/export/<file>` | `import_step`; `export_step` of what came in | a body count, the same every repeat; the export reads back to as many bodies |
 | `render/first-capture/<fixture>` | in a fresh `--headless` instance with its renderer up, each repeat: open, then the first `screenshot`, which projects the scene lazily | a "… synced" line was logged |
 | `render/passes/<fixture>` | `frame_stats {renders: N}`, after an untimed `{reset}` | GPU pass times present |

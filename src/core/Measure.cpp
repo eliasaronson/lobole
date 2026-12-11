@@ -4,6 +4,7 @@
 #include "core/Measure.h"
 #include "cad/Integrate.h"
 #include "core/Angles.h"
+#include "core/DirectEdit.h"
 #include "core/FitBands.h"
 
 #include "cad/MeshShape.h"
@@ -24,6 +25,8 @@
 
 #include "common/Logger.h"
 
+#include <BOPAlgo_ArgumentAnalyzer.hxx>
+#include <BOPAlgo_CheckResult.hxx>
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
 #include <BRepAlgoAPI_BooleanOperation.hxx>
@@ -39,6 +42,7 @@
 #include <BRepCheck_Result.hxx>
 #include <BRepClass3d.hxx>
 #include <BRepClass3d_SolidClassifier.hxx>
+#include <BRepClass_FaceClassifier.hxx>
 #include <BRepExtrema_DistShapeShape.hxx>
 #include <BRepGProp.hxx>
 #include <BRepLProp_SLProps.hxx>
@@ -62,14 +66,17 @@
 #include <GeomLProp_SLProps.hxx>
 #include <Geom_Surface.hxx>
 #include <Precision.hxx>
+#include <ShapeAnalysis_ShapeTolerance.hxx>
 #include <TopExp.hxx>
 #include <TopExp_Explorer.hxx>
 #include <TopLoc_Datum3D.hxx>
 #include <TopLoc_Location.hxx>
+#include <TopTools_DataMapOfShapeInteger.hxx>
 #include <TopTools_IndexedDataMapOfShapeListOfShape.hxx>
 #include <TopTools_IndexedMapOfShape.hxx>
 #include <TopTools_ListIteratorOfListOfShape.hxx>
 #include <TopTools_ListOfShape.hxx>
+#include <TopTools_MapOfShape.hxx>
 #include <TopoDS.hxx>
 #include <TopoDS_Compound.hxx>
 #include <TopoDS_Edge.hxx>
@@ -81,6 +88,7 @@
 #include <gp_Cylinder.hxx>
 #include <gp_Pnt2d.hxx>
 #include <gp_Quaternion.hxx>
+#include <gp_Sphere.hxx>
 #include <gp_Trsf.hxx>
 
 #include <algorithm>
@@ -356,6 +364,79 @@ std::optional<double> DistanceToElementAt(const Body& body, bool face,
     LOG_ERROR("Measure element distance failed: {}",
               e.GetMessageString() ? e.GetMessageString()
                                    : "OpenCASCADE failure");
+    return std::nullopt;
+  }
+}
+
+std::optional<double> EdgeToleranceAt(const Body& body, int edgeIndex) {
+  if (body.shape.GetShape().IsNull())
+    return std::nullopt;
+  const TopoDS_Shape e = EdgeAt(body.shape.GetShape(), edgeIndex);
+  if (e.IsNull())
+    return std::nullopt;
+  return BRep_Tool::Tolerance(TopoDS::Edge(e));
+}
+
+std::optional<double> MinCurvatureRadiusAt(const Body& body, int faceIndex) {
+  if (body.shape.GetShape().IsNull())
+    return std::nullopt;
+  const TopoDS_Shape f = FaceAt(body.shape.GetShape(), faceIndex);
+  if (f.IsNull())
+    return std::nullopt;
+  try {
+    const TopoDS_Face face = TopoDS::Face(f);
+    BRepAdaptor_Surface surf(face, true);
+    const GeomAbs_SurfaceType type = surf.GetType();
+    if (type == GeomAbs_Plane)
+      return std::nullopt;
+    if (type == GeomAbs_Cylinder)
+      return surf.Cylinder().Radius();
+    if (type == GeomAbs_Sphere)
+      return surf.Sphere().Radius();
+
+    double u0 = 0.0, u1 = 0.0, v0 = 0.0, v1 = 0.0;
+    BRepTools::UVBounds(face, u0, u1, v0, v1);
+    if (!std::isfinite(u0) || !std::isfinite(u1) || !std::isfinite(v0) ||
+        !std::isfinite(v1) || u1 <= u0 || v1 <= v0)
+      return std::nullopt;
+
+    constexpr int kSteps = 8;
+    const double tol =
+        std::max(BRep_Tool::Tolerance(face), Precision::Confusion());
+    BRepClass_FaceClassifier inside;
+    double maxKappa = 0.0;
+    const auto sampleAt = [&](double u, double v) {
+      inside.Perform(face, gp_Pnt2d(u, v), tol);
+      if (inside.State() != TopAbs_IN && inside.State() != TopAbs_ON)
+        return;
+      BRepLProp_SLProps props(surf, u, v, 2, 1e-9);
+      if (!props.IsCurvatureDefined())
+        return;
+      const double k = std::max(std::abs(props.MinCurvature()),
+                                std::abs(props.MaxCurvature()));
+      if (std::isfinite(k) && k > maxKappa)
+        maxKappa = k;
+    };
+    for (int i = 0; i <= kSteps; i++) {
+      const double u = u0 + (static_cast<double>(i) / kSteps) * (u1 - u0);
+      for (int j = 0; j <= kSteps; j++) {
+        const double v = v0 + (static_cast<double>(j) / kSteps) * (v1 - v0);
+        sampleAt(u, v);
+      }
+    }
+    if (maxKappa <= 1e-9) {
+      for (int i = 0; i < 9; i++) {
+        const double u = u0 + ((i + 0.5) / 9.0) * (u1 - u0);
+        for (int j = 0; j < 9; j++) {
+          const double v = v0 + ((j + 0.5) / 9.0) * (v1 - v0);
+          sampleAt(u, v);
+        }
+      }
+    }
+    if (!(maxKappa > 1e-9))
+      return std::nullopt;
+    return 1.0 / maxKappa;
+  } catch (const Standard_Failure&) {
     return std::nullopt;
   }
 }
@@ -2379,15 +2460,286 @@ bool CavityReachesOutside(const TopoDS_Shape& s) {
   }
   return false;
 }
+
+std::vector<LooseTolerance> CollectLooseTolerances(const TopoDS_Shape& s) {
+  constexpr double kLooseTol = 100.0 * Precision::Confusion();
+  TopTools_IndexedMapOfShape vertices;
+  TopTools_IndexedMapOfShape edges;
+  TopExp::MapShapes(s, TopAbs_VERTEX, vertices);
+  TopExp::MapShapes(s, TopAbs_EDGE, edges);
+
+  bool anyAbove = false;
+  for (int i = 1; i <= vertices.Extent() && !anyAbove; i++) {
+    if (BRep_Tool::Tolerance(TopoDS::Vertex(vertices(i))) > kLooseTol)
+      anyAbove = true;
+  }
+  for (int i = 1; i <= edges.Extent() && !anyAbove; i++) {
+    const TopoDS_Edge& e = TopoDS::Edge(edges(i));
+    if (!BRep_Tool::Degenerated(e) && BRep_Tool::Tolerance(e) > kLooseTol)
+      anyAbove = true;
+  }
+  if (!anyAbove)
+    return {};
+
+  std::vector<TopoDS_Face> faces;
+  std::vector<Bnd_Box> faceBoxes;
+  for (TopExp_Explorer ex(s, TopAbs_FACE); ex.More(); ex.Next()) {
+    const TopoDS_Face& f = TopoDS::Face(ex.Current());
+    faces.push_back(f);
+    Bnd_Box box;
+    BRepBndLib::Add(f, box);
+    faceBoxes.push_back(box);
+  }
+  std::vector<bool> edgeDegenerated(static_cast<size_t>(edges.Extent()), false);
+  std::vector<Bnd_Box> edgeBoxes(static_cast<size_t>(edges.Extent()));
+  for (int i = 1; i <= edges.Extent(); i++) {
+    const TopoDS_Edge& e = TopoDS::Edge(edges(i));
+    const size_t idx = static_cast<size_t>(i - 1);
+    if (BRep_Tool::Degenerated(e)) {
+      edgeDegenerated[idx] = true;
+      continue;
+    }
+    BRepBndLib::Add(e, edgeBoxes[idx]);
+  }
+
+  TopTools_IndexedDataMapOfShapeListOfShape vEdges;
+  TopTools_IndexedDataMapOfShapeListOfShape vFaces;
+  TopTools_IndexedDataMapOfShapeListOfShape eFaces;
+  TopExp::MapShapesAndAncestors(s, TopAbs_VERTEX, TopAbs_EDGE, vEdges);
+  TopExp::MapShapesAndAncestors(s, TopAbs_VERTEX, TopAbs_FACE, vFaces);
+  TopExp::MapShapesAndAncestors(s, TopAbs_EDGE, TopAbs_FACE, eFaces);
+
+  const auto addAncestors =
+      [](const TopTools_IndexedDataMapOfShapeListOfShape& map,
+         const TopoDS_Shape& key, TopTools_MapOfShape& dst) {
+        const int idx = map.FindIndex(key);
+        if (idx <= 0)
+          return;
+        for (const TopoDS_Shape& item : map(idx))
+          dst.Add(item);
+      };
+
+  std::vector<LooseTolerance> out;
+  const auto checkSub = [&](const TopoDS_Shape& sub, const std::string& kind,
+                            int edgeIdx, double tol,
+                            const std::optional<glm::dvec3>& vertexPos,
+                            const Bnd_Box& subBox,
+                            const TopTools_MapOfShape& incFaces,
+                            const TopTools_MapOfShape& incEdges) {
+    if (subBox.IsVoid())
+      return;
+    bool hasBest = false;
+    double bestDist = std::numeric_limits<double>::infinity();
+    std::string targetKind;
+    int targetIndex = -1;
+    glm::dvec3 atPt = vertexPos.value_or(glm::dvec3{0.0});
+
+    for (size_t fi = 0; fi < faces.size(); fi++) {
+      if (incFaces.Contains(faces[fi]) || faceBoxes[fi].IsVoid() ||
+          subBox.Distance(faceBoxes[fi]) > tol)
+        continue;
+      try {
+        BRepExtrema_DistShapeShape dist(sub, faces[fi], Extrema_ExtFlag_MIN);
+        if (!dist.IsDone() || dist.NbSolution() < 1)
+          continue;
+        const double d = dist.Value();
+        if (d <= tol && (!hasBest || d < bestDist)) {
+          hasBest = true;
+          bestDist = d;
+          targetKind = "face";
+          targetIndex = static_cast<int>(fi);
+          const gp_Pnt p = dist.PointOnShape1(1);
+          atPt = {p.X(), p.Y(), p.Z()};
+        }
+      } catch (const Standard_Failure&) {
+      }
+    }
+
+    for (int ei = 0; ei < edges.Extent(); ei++) {
+      const size_t idx = static_cast<size_t>(ei);
+      if (edgeDegenerated[idx] || incEdges.Contains(edges(ei + 1)) ||
+          edgeBoxes[idx].IsVoid() || subBox.Distance(edgeBoxes[idx]) > tol)
+        continue;
+      try {
+        BRepExtrema_DistShapeShape dist(sub, edges(ei + 1),
+                                        Extrema_ExtFlag_MIN);
+        if (!dist.IsDone() || dist.NbSolution() < 1)
+          continue;
+        const double d = dist.Value();
+        const bool better =
+            !hasBest ||
+            (targetKind == "edge" ? d < bestDist : d < bestDist - 1e-9);
+        if (d <= tol && better) {
+          hasBest = true;
+          bestDist = d;
+          targetKind = "edge";
+          targetIndex = ei;
+          const gp_Pnt p = dist.PointOnShape1(1);
+          atPt = {p.X(), p.Y(), p.Z()};
+        }
+      } catch (const Standard_Failure&) {
+      }
+    }
+
+    if (!hasBest)
+      return;
+    char buf[256];
+    std::snprintf(buf, sizeof buf,
+                  "a tolerance of %.6g mm at (%.6g, %.6g, %.6g) reaches %s "
+                  "'%d', which it does not bound",
+                  tol, atPt.x, atPt.y, atPt.z, targetKind.c_str(), targetIndex);
+    LooseTolerance item;
+    item.kind = kind;
+    item.index = edgeIdx;
+    item.toleranceMm = tol;
+    item.vertexMm = vertexPos;
+    item.atMm = atPt;
+    item.targetKind = std::move(targetKind);
+    item.targetIndex = targetIndex;
+    item.reason = buf;
+    out.push_back(std::move(item));
+  };
+
+  for (int i = 1; i <= vertices.Extent(); i++) {
+    const TopoDS_Vertex& v = TopoDS::Vertex(vertices(i));
+    const double tol = BRep_Tool::Tolerance(v);
+    if (tol <= kLooseTol)
+      continue;
+    Bnd_Box vBox;
+    BRepBndLib::Add(v, vBox);
+    TopTools_MapOfShape incFaces;
+    TopTools_MapOfShape incEdges;
+    addAncestors(vFaces, v, incFaces);
+    addAncestors(vEdges, v, incEdges);
+    const gp_Pnt p = BRep_Tool::Pnt(v);
+    checkSub(v, "vertex", -1, tol, glm::dvec3(p.X(), p.Y(), p.Z()), vBox,
+             incFaces, incEdges);
+  }
+
+  for (int i = 1; i <= edges.Extent(); i++) {
+    const TopoDS_Edge& e = TopoDS::Edge(edges(i));
+    if (BRep_Tool::Degenerated(e))
+      continue;
+    const double tol = BRep_Tool::Tolerance(e);
+    if (tol <= kLooseTol)
+      continue;
+    TopTools_MapOfShape incFaces;
+    TopTools_MapOfShape incEdges;
+    incEdges.Add(e);
+    addAncestors(eFaces, e, incFaces);
+    for (TopExp_Explorer vx(e, TopAbs_VERTEX); vx.More(); vx.Next()) {
+      addAncestors(vFaces, vx.Current(), incFaces);
+      addAncestors(vEdges, vx.Current(), incEdges);
+    }
+    checkSub(e, "edge", i - 1, tol, std::nullopt,
+             edgeBoxes[static_cast<size_t>(i - 1)], incFaces, incEdges);
+  }
+  return out;
+}
+
+const char* BopCheckStatusStr(BOPAlgo_CheckStatus st) {
+  switch (st) {
+  case BOPAlgo_BadType:
+    return "invalid shape type for self-interference check";
+  case BOPAlgo_SelfIntersect:
+    return "self-intersecting shape";
+  case BOPAlgo_TooSmallEdge:
+    return "edge too small";
+  case BOPAlgo_NonRecoverableFace:
+    return "non-recoverable face";
+  case BOPAlgo_IncompatibilityOfVertex:
+    return "incompatible vertex";
+  case BOPAlgo_IncompatibilityOfEdge:
+    return "incompatible edge";
+  case BOPAlgo_IncompatibilityOfFace:
+    return "incompatible face";
+  case BOPAlgo_OperationAborted:
+    return "self-interference check aborted";
+  case BOPAlgo_GeomAbs_C0:
+    return "C0 geometry";
+  case BOPAlgo_InvalidCurveOnSurface:
+    return "invalid curve on surface";
+  case BOPAlgo_NotValid:
+    return "invalid shape";
+  default:
+    return "self-interference check failed";
+  }
+}
+
+DeepGeometryReport CheckSelfInterference(const TopoDS_Shape& s,
+                                         double budgetS) {
+  if (budgetS <= 0.0) {
+    return {false, {"self-interference check exceeded budget"}};
+  }
+  try {
+    BRepBuilderAPI_Copy copy(s, /*copyGeom=*/true, /*copyMesh=*/false);
+    const TopoDS_Shape& copied = copy.Shape();
+    if (copied.IsNull())
+      return {false, {"copy for self-interference check failed"}};
+
+    const Handle(Message_ProgressIndicator) deadline =
+        directedit::MakeDeadline(budgetS);
+    BOPAlgo_ArgumentAnalyzer analyzer;
+    analyzer.SetShape1(copied);
+    analyzer.ArgumentTypeMode() = Standard_False;
+    analyzer.SelfInterMode() = Standard_True;
+    analyzer.SmallEdgeMode() = Standard_False;
+    analyzer.RebuildFaceMode() = Standard_False;
+    analyzer.TangentMode() = Standard_False;
+    analyzer.MergeVertexMode() = Standard_False;
+    analyzer.MergeEdgeMode() = Standard_False;
+    analyzer.ContinuityMode() = Standard_False;
+    analyzer.CurveOnSurfaceMode() = Standard_False;
+    analyzer.Perform(deadline->Start());
+
+    if (directedit::Expired(deadline)) {
+      char buf[128];
+      std::snprintf(buf, sizeof buf,
+                    "self-interference check exceeded %.6g s budget", budgetS);
+      return {false, {buf}};
+    }
+
+    DeepGeometryReport out;
+    out.checked = true;
+    if (analyzer.HasFaulty()) {
+      std::set<std::string> reasons;
+      for (const BOPAlgo_CheckResult& res : analyzer.GetCheckResult()) {
+        if (res.GetCheckStatus() == BOPAlgo_OperationAborted) {
+          return {false, {"self-interference check aborted"}};
+        }
+        reasons.insert(BopCheckStatusStr(res.GetCheckStatus()));
+      }
+      if (reasons.empty())
+        reasons.insert("self-intersecting shape");
+      out.reasons.assign(reasons.begin(), reasons.end());
+    }
+    return out;
+  } catch (const Standard_Failure& e) {
+    return {false,
+            {e.GetMessageString()
+                 ? std::string(e.GetMessageString())
+                 : std::string("self-interference check failed")}};
+  }
+}
 } // namespace
 
-GeometryReport CheckGeometry(const CADShape& shape) {
+GeometryReport CheckGeometry(const CADShape& shape, bool deep,
+                             double deepBudgetS) {
   GeometryReport out;
   const TopoDS_Shape& s = shape.GetShape();
   if (s.IsNull()) {
     out.reasons.push_back("null shape");
+    if (deep)
+      out.deep = DeepGeometryReport{false, {"null shape"}};
     return out;
   }
+  try {
+    ShapeAnalysis_ShapeTolerance tol;
+    out.maxToleranceMm = std::max(0.0, tol.Tolerance(s, 1));
+  } catch (const Standard_Failure&) {
+  }
+  out.loose = CollectLooseTolerances(s);
+
   BRepCheck_Analyzer ana(s);
   out.valid = ana.IsValid();
   const bool escapes = CavityReachesOutside(s);
@@ -2400,44 +2752,53 @@ GeometryReport CheckGeometry(const CADShape& shape) {
   // opening as a solid's are: unseen here, it passed as valid.
   for (TopExp_Explorer sh(s, TopAbs_SHELL, TopAbs_SOLID); sh.More(); sh.Next())
     out.freeEdges += CountFreeEdges(sh.Current());
-  if (out.valid && !escapes && out.freeEdges == 0)
-    return out;
-  out.valid = false;
 
   std::set<std::string> reasons;
-  if (escapes)
-    reasons.insert("a cavity reaches outside the body");
-  if (out.freeEdges > 0)
-    reasons.insert("free edge (used by one face)");
-  const auto collect = [&](const TopoDS_Shape& sub) {
-    Handle(BRepCheck_Result) res = ana.Result(sub);
-    if (res.IsNull())
-      return;
-    for (const BRepCheck_Status st : res->Status())
-      if (st != BRepCheck_NoError)
-        reasons.insert(CheckStatusStr(st));
-  };
-  const auto scan = [&](TopAbs_ShapeEnum type, int& counter) {
-    for (TopExp_Explorer ex(s, type); ex.More(); ex.Next()) {
-      if (ana.IsValid(ex.Current()))
-        continue;
-      counter++;
-      collect(ex.Current());
+  if (!out.valid || escapes || out.freeEdges > 0) {
+    out.valid = false;
+    if (escapes)
+      reasons.insert("a cavity reaches outside the body");
+    if (out.freeEdges > 0)
+      reasons.insert("free edge (used by one face)");
+    const auto collect = [&](const TopoDS_Shape& sub) {
+      Handle(BRepCheck_Result) res = ana.Result(sub);
+      if (res.IsNull())
+        return;
+      for (const BRepCheck_Status st : res->Status())
+        if (st != BRepCheck_NoError)
+          reasons.insert(CheckStatusStr(st));
+    };
+    const auto scan = [&](TopAbs_ShapeEnum type, int& counter) {
+      for (TopExp_Explorer ex(s, type); ex.More(); ex.Next()) {
+        if (ana.IsValid(ex.Current()))
+          continue;
+        counter++;
+        collect(ex.Current());
+      }
+    };
+    scan(TopAbs_FACE, out.badFaces);
+    scan(TopAbs_WIRE, out.badWires);
+    scan(TopAbs_EDGE, out.badEdges);
+    // The SHELL and SOLID levels have no counter of their own, but they must
+    // still be able to SPEAK. A shape whose faces, wires and edges are each
+    // fine while the shell they form is not — an unclosed or badly oriented
+    // shell, which is what a sweep with an off-perpendicular profile produces —
+    // used to report `valid: false` with every counter zero and `reasons: []`.
+    // A verdict that names nothing is not a diagnosis, and it is the shape this
+    // codebase refuses everywhere else.
+    int ignored = 0;
+    scan(TopAbs_SHELL, ignored);
+    scan(TopAbs_SOLID, ignored);
+  }
+
+  if (deep) {
+    out.deep = CheckSelfInterference(s, deepBudgetS);
+    if (out.deep->checked && !out.deep->reasons.empty()) {
+      out.valid = false;
+      for (const std::string& r : out.deep->reasons)
+        reasons.insert(r);
     }
-  };
-  scan(TopAbs_FACE, out.badFaces);
-  scan(TopAbs_WIRE, out.badWires);
-  scan(TopAbs_EDGE, out.badEdges);
-  // The SHELL and SOLID levels have no counter of their own, but they must
-  // still be able to SPEAK. A shape whose faces, wires and edges are each
-  // fine while the shell they form is not — an unclosed or badly oriented
-  // shell, which is what a sweep with an off-perpendicular profile produces —
-  // used to report `valid: false` with every counter zero and `reasons: []`.
-  // A verdict that names nothing is not a diagnosis, and it is the shape this
-  // codebase refuses everywhere else.
-  int ignored = 0;
-  scan(TopAbs_SHELL, ignored);
-  scan(TopAbs_SOLID, ignored);
+  }
   out.reasons.assign(reasons.begin(), reasons.end());
   return out;
 }

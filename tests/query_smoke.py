@@ -83,6 +83,8 @@ def main():
         expect(r["ok"], f"one top plane: {r}")
         expect("element" in r["matches"][0],
                f"named faces carry their stable name: {r['matches'][0]}")
+        expect("min_curvature_radius_mm" not in r["matches"][0],
+               f"planes have no curvature radius: {r['matches'][0]}")
 
         # Edges: each through-hole has a top and bottom rim -> 4 Ø6 circles;
         # near_point narrows to the one rim by hole 1's top centre.
@@ -176,6 +178,14 @@ def main():
                    max_results=1)
         expect(r["count"] == 2 and len(r["matches"]) == 1 and r["truncated"],
                f"truncation: {r}")
+        expect(abs(r["matches"][0].get("min_curvature_radius_mm", 0) - 3.0) < 1e-6,
+               f"cylinder min_curvature_radius_mm: {r['matches'][0]}")
+        # Edge matches carry dihedral_deg and tolerance_mm without blend_measures.
+        r = d.call("query_geometry", element_type="edge", geometry_type="line",
+                   max_results=1)
+        expect(r["matches"] and "dihedral_deg" in r["matches"][0]
+               and r["matches"][0].get("tolerance_mm", 0) > 0,
+               f"edge conditions: {r['matches']}")
 
         print("query_smoke: all checks passed")
         return 0

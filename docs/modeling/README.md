@@ -2798,9 +2798,11 @@ the crash handler's report beside a seed that crashed, and `report.md` (the
 outcome table, the gists by count, the slowest seeds) under untracked
 `scratch/fuzz/`. A run longer than the 600 s tool cap goes in the
 background. `one --minimise` drops steps (with the steps that name them)
-while the failure keeps its class and gist, then rounds the numbers, and
-writes the case: a header `{"fuzz": {seed, class, gist, generator,
-design}}`, then the minimised design's `--record` session, which
+while the failure keeps its class and gist, then rounds the numbers, queries
+`query_geometry` on the failing step's picks (`dihedral_deg`, `tolerance_mm`,
+`min_curvature_radius_mm`), and writes the case: a header `{"fuzz": {seed,
+class, gist, generator, design, conditions?}}`, then the minimised design's
+`--record` session, which
 `python/lobole/replay.py` plays by hand (it skips the header). A failure
 that depends on timing is replayed under `tools/with-cpu-load.sh`.
 

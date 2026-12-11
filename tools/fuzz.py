@@ -274,7 +274,167 @@ def cmd_run(args):
     return 1 if bad else 0
 
 
-def record_case(binary, design, outcome, seed, path, timeout):
+def _collect_picks(obj, out):
+    """Collect every $edge / $face selector inside a step's calls."""
+    if isinstance(obj, dict):
+        if "$edge" in obj or "$face" in obj:
+            out.append(obj)
+            return
+        for v in obj.values():
+            _collect_picks(v, out)
+    elif isinstance(obj, list):
+        for v in obj:
+            _collect_picks(v, out)
+
+
+def _step_sizes(step):
+    """The failing step's own numeric size parameters."""
+    keys = ("radius", "thickness", "angle_deg", "distance", "diameter",
+            "depth", "width", "height", "spacing", "count",
+            "drill_point_deg", "start_angle_deg", "end_angle_deg")
+    sizes = {}
+    for call in step.get("calls", []):
+        feat = (call.get("params") or {}).get("feature") or {}
+        for k in keys:
+            if k in feat and isinstance(feat[k], (int, float)) \
+                    and not isinstance(feat[k], bool):
+                sizes[k] = feat[k]
+    return sizes
+
+
+def extract_conditions(d, design, outcome):
+    """Replay `design` up to its failing step, then ask query_geometry for
+    each pick's dihedral_deg, tolerance_mm and min_curvature_radius_mm,
+    beside the step's own sizes."""
+    if not design:
+        return None
+    fail_k = outcome.get("step")
+    fail_step = None
+    if fail_k is not None:
+        fail_step = next((s for s in design if s["k"] == fail_k), None)
+    if fail_step is None:
+        non_limit = [s for s in design if not s.get("limit")]
+        fail_step = non_limit[-1] if non_limit else design[-1]
+
+    run = fd.Runner(d)
+    d.request("new_project", {})
+    before = []
+    for step in design:
+        if step["k"] == fail_step["k"]:
+            break
+        _, after, limit = run.run_step(step["k"], step, before)
+        if limit is None:
+            before = after
+
+    selectors = []
+    _collect_picks(fail_step.get("calls", []), selectors)
+    elements = run.elements() if selectors else {"bodies": []}
+    faces_by_body = {}
+    all_edges = None
+    all_faces = None
+
+    def face_map(body_idx):
+        if body_idx not in faces_by_body:
+            res = d.request("query_geometry", {
+                "element_type": "face", "body": body_idx,
+                "max_results": 10000})
+            faces_by_body[body_idx] = {
+                m["index"]: m for m in res.get("matches", [])}
+        return faces_by_body[body_idx]
+
+    picks = []
+    for sel in selectors:
+        try:
+            resolved = fd.resolve(sel, elements)
+            target_name = resolved.get("element") if isinstance(resolved, dict) else None
+        except fd.Failure:
+            target_name = None
+        if "$edge" in sel:
+            near = sel["$edge"]["near"]
+            match = None
+            if target_name:
+                if all_edges is None:
+                    all_edges = d.request("query_geometry", {
+                        "element_type": "edge", "max_results": 10000
+                    }).get("matches", [])
+                match = next((m for m in all_edges
+                              if m.get("element") == target_name), None)
+            if match is None:
+                res = d.request("query_geometry", {
+                    "element_type": "edge", "on_point": near,
+                    "max_distance": 1e-1})
+                matches = res.get("matches", [])
+                match = matches[0] if matches else None
+            if match is None:
+                continue
+            if "faces" not in match:
+                # Re-query with blend_measures so we get adjacent faces.
+                pts = match.get("midpoint") or near
+                bm = d.request("query_geometry", {
+                    "element_type": "edge", "body": match["body"],
+                    "near_point": pts, "max_distance": 1e-3,
+                    "blend_measures": True}).get("matches", [])
+                match = next((m for m in bm if m["index"] == match["index"]),
+                             match)
+            entry = {"kind": "edge"}
+            if match.get("element"):
+                entry["element"] = match["element"]
+            if "dihedral_deg" in match:
+                entry["dihedral_deg"] = match["dihedral_deg"]
+            if "tolerance_mm" in match:
+                entry["tolerance_mm"] = match["tolerance_mm"]
+            if "radius" in match:
+                entry["radius"] = match["radius"]
+            if "length_mm" in match:
+                entry["length_mm"] = match["length_mm"]
+            adj_rows = []
+            fmap = face_map(match["body"])
+            for af in match.get("faces", []):
+                arow = {"index": af["index"]}
+                if af.get("element"):
+                    arow["element"] = af["element"]
+                fm = fmap.get(af["index"])
+                if fm and "min_curvature_radius_mm" in fm:
+                    arow["min_curvature_radius_mm"] = fm[
+                        "min_curvature_radius_mm"]
+                adj_rows.append(arow)
+            if adj_rows:
+                entry["adjacent_faces"] = adj_rows
+            picks.append(entry)
+        elif "$face" in sel:
+            fsel = sel["$face"]
+            match = None
+            if target_name:
+                if all_faces is None:
+                    all_faces = d.request("query_geometry", {
+                        "element_type": "face", "max_results": 10000
+                    }).get("matches", [])
+                match = next((m for m in all_faces
+                              if m.get("element") == target_name), None)
+            if match is None:
+                res = d.request("query_geometry", {
+                    "element_type": "face", "near_point": fsel["near"],
+                    "normal": fsel["normal"], "angle_tol_deg": 5.0,
+                    "max_distance": 100.0})
+                matches = res.get("matches", [])
+                match = matches[0] if matches else None
+            if match is None:
+                continue
+            entry = {"kind": "face"}
+            if match.get("element"):
+                entry["element"] = match["element"]
+            if match.get("kind"):
+                entry["geometry_type"] = match["kind"]
+            if "min_curvature_radius_mm" in match:
+                entry["min_curvature_radius_mm"] = match[
+                    "min_curvature_radius_mm"]
+            picks.append(entry)
+
+    return {"step": fail_step["k"], "op": fail_step.get("op"),
+            "sizes": _step_sizes(fail_step), "picks": picks}
+
+
+def record_case(binary, design, outcome, seed, path, timeout, conditions=None):
     """The minimised design replayed into a fresh instance with --record:
     a header line, then the literal session."""
     tmp = tempfile.mkdtemp(prefix="fuzz_record_")
@@ -284,10 +444,13 @@ def record_case(binary, design, outcome, seed, path, timeout):
         fd.run_design(inst.timed, design)
     finally:
         inst.stop()
-    header = {"fuzz": {"seed": seed, "class": outcome["class"],
-                       "gist": outcome["gist"],
-                       "generator": fd.GENERATOR_VERSION,
-                       "design": design}}
+    fuzz_meta = {"seed": seed, "class": outcome["class"],
+                 "gist": outcome["gist"],
+                 "generator": fd.GENERATOR_VERSION,
+                 "design": design}
+    if conditions is not None:
+        fuzz_meta["conditions"] = conditions
+    header = {"fuzz": fuzz_meta}
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     with open(path, "w") as f:
         f.write(json.dumps(header) + "\n")
@@ -363,12 +526,23 @@ def cmd_one(args):
         return (got["class"], got["gist"]) == want
 
     small = fd.minimise(design, outcome, reproduces)
-    if holder["inst"]:
-        holder["inst"].stop()
+    conditions = None
+    try:
+        if holder["inst"] is None:
+            holder["inst"] = Instance(binary, args.timeout, env=env)
+        holder["inst"].deadline = time.time() + args.timeout
+        conditions = extract_conditions(holder["inst"].timed, small, outcome)
+    except Exception:  # noqa: BLE001 -- conditions never block recording a case
+        conditions = None
+    finally:
+        if holder["inst"]:
+            holder["inst"].deadline = None
+            holder["inst"].stop()
     path = args.out or os.path.join(
         ROOT, "scratch", "fuzz", "cases",
         f"{outcome['class']}-{args.seed}.jsonl")
-    record_case(binary, small, outcome, args.seed, path, args.timeout)
+    record_case(binary, small, outcome, args.seed, path, args.timeout,
+                conditions=conditions)
     print(f"fuzz: minimised to {len(small)} of {len(design)} steps "
           f"({', '.join(s['op'] for s in small)}): {path}")
     return 1
