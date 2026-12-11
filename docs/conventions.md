@@ -244,8 +244,11 @@ study results, motion studies, requirements) attaches a receipt (`core/Receipt.h
 claim carries its oracle and version, a verdict of `Pass`, `Fail` or
 **`Unverifiable`** (the oracle could not run — never read as clean), and a
 basis of `Predicted` (a solver's estimate, such as an FEM factor of safety),
-`Verified` (the kernel or a rule ran for real) or `Measured`. A receipt whose
-passes rest on predictions rolls up `Provisional`, never `Verified`.
+`Reported` (computed outside the app and recorded by `report_evidence`, where
+the app vouches for the declared inputs' hashes and the bound, not the
+arithmetic), `Verified` (the kernel or a rule ran for real) or `Measured`. A
+receipt whose passes rest on predictions or reported checks rolls up
+`Provisional`, never `Verified`.
 
 **Gate:** the `test_conventions.cpp` case "every verdict RPC attaches a
 receipt".

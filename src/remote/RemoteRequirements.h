@@ -13,6 +13,8 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <utility>
+#include <vector>
 
 class AssemblyDocument;
 namespace ui {
@@ -117,6 +119,16 @@ void SetTestSweepHold(int ms);
 // changed. The server attaches them to the response of the call that moved
 // them, as `requirements`, the way `regen` reports a broken feature.
 nlohmann::json RefreshExpressionRequirements(ui::AppState& state);
+
+// Snapshot each `reported` requirement's current state before an RPC runs,
+// and after the call returns report both expression state flips and any
+// `reported` requirement whose state changed (e.g. turned stale or
+// unresolved).
+std::vector<std::pair<uint64_t, std::string>>
+SnapshotReportedStates(ui::AppState& state);
+nlohmann::json RefreshRequirementsAfterCall(
+    ui::AppState& state,
+    const std::vector<std::pair<uint64_t, std::string>>& beforeReported);
 
 // Whether `method`'s answer may carry those rows: an untyped one, or one
 // whose `returns` column names `requirements` (a typed answer is closed).

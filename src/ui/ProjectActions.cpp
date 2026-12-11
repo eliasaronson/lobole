@@ -296,10 +296,23 @@ ReadRequirements(const std::filesystem::path& dir) {
 // its requirements are re-pointed at it (AdoptProject). They fold into it
 // only when they name it, or none.
 bool LoneRequirementsFit(const AppState& state) {
-  for (const req::Requirement& r : state.requirements)
+  for (const req::Requirement& r : state.requirements) {
     if (r.measure.contains("document") &&
         (state.parts.empty() || r.Document() != state.parts[0].id))
       return false;
+    if (r.Kind() == "reported" && r.measure.contains("inputs") &&
+        r.measure.at("inputs").is_object()) {
+      const nlohmann::json& in = r.measure.at("inputs");
+      if ((in.contains("studies") && !in.at("studies").empty()) ||
+          (in.contains("motion_studies") && !in.at("motion_studies").empty()))
+        return false;
+      if (in.contains("documents")) {
+        for (const nlohmann::json& d : in.at("documents"))
+          if (state.parts.empty() || d.get<uint64_t>() != state.parts[0].id)
+            return false;
+      }
+    }
+  }
   return true;
 }
 
@@ -1224,9 +1237,17 @@ bool AdoptProject(AppState& state, LoadedProject&& loaded, std::string* error) {
     EnsureParts(state, fs::path(path).stem().string());
     // The lone part's file names no document id; it is the one document,
     // so every requirement that names one names it.
-    for (req::Requirement& r : state.requirements)
+    for (req::Requirement& r : state.requirements) {
       if (r.measure.contains("document"))
         r.measure["document"] = state.parts.front().id;
+      if (r.Kind() == "reported" && r.measure.contains("inputs") &&
+          r.measure.at("inputs").is_object() &&
+          r.measure.at("inputs").contains("documents") &&
+          r.measure.at("inputs").at("documents").is_array()) {
+        for (nlohmann::json& d : r.measure["inputs"]["documents"])
+          d = state.parts.front().id;
+      }
+    }
     // Its studies move into a simulation tab, as a container's do.
     if (MoveStudiesIntoSimulations(state) > 0)
       AdoptStoredSimResults(state);

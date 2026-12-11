@@ -975,8 +975,112 @@ def main():
         expression(d)
         clash_clearance(d)
         route_requirement(d)
+    reported_requirement(binary)
     print("requirements_smoke: ok")
     return 0
+
+
+def reported_requirement(binary):
+    """On the bar under load: compute deflection by hand formula from the part's
+    mass properties and a load variable, report through App.report, see stale in
+    the set_variable response's requirements, see check_requirements skip it and
+    list needs_script, report failing deflection, and survive save/reopen."""
+    import shutil
+    tmp = tempfile.mkdtemp(prefix="lobole_rep_smoke_")
+    try:
+        with launch(binary) as app:
+            a = connect(app.port)
+            d = Client(app.port, timeout=120)
+            build_bar(d)
+            bar_part_row = next(p for p in d.call("list_parts")["parts"]
+                                if p["type"] == "part")
+            bar_id = bar_part_row["id"]
+            d.call("set_active_part", part=bar_id)
+            bar_tab = a.part(bar_part_row["name"], create=False)
+            mp = a.mass_properties()
+            bbox = mp["bbox_mm"]
+            length = bbox["max"][0] - bbox["min"][0]
+            width = bbox["max"][1] - bbox["min"][1]
+            height = bbox["max"][2] - bbox["min"][2]
+            # Beam tip deflection formula delta = F * L^3 / (3 * E * I)
+            e_mpa = 210000.0
+            inertia = width * (height ** 3) / 12.0
+
+            def calc_deflection():
+                load_n = float(next(
+                    v["value"] for v in d.call("list_variables")["variables"]
+                    if v["name"] == "load_n"))
+                val = load_n * (length ** 3) / (3.0 * e_mpa * inertia)
+                return load_n, val
+
+            load0, delta0 = calc_deflection()
+            res = a.report(
+                "tip deflection",
+                value=delta0,
+                unit="mm",
+                by="bar_calc",
+                inputs={"documents": [bar_tab], "variables": ["load_n"]},
+                values={"load_n": load0, "E_mpa": e_mpa},
+                at_most=delta0 + 0.5,
+                rule="Bar 1.1",
+                version="1.0",
+            )
+            expect(res["all_pass"], res)
+            expect(res["receipt"]["standing"] == "provisional", res["receipt"])
+            expect(res["receipt"]["claims"][0]["basis"] == "reported", res["receipt"])
+            expect(res["receipt"]["claims"][0]["oracle"] == {
+                "id": "script/bar_calc", "version": "1.0"}, res["receipt"])
+
+            # Raise the load variable -> its OWN response carries stale row.
+            bump = d.call("set_variable", name="load_n", expression=str(load0 * 5.0))
+            moved = [r for r in bump.get("requirements", [])
+                     if r["name"] == "tip deflection"]
+            expect(len(moved) == 1 and moved[0]["state"] == "stale", bump)
+
+            # check_requirements skips it cleanly and lists needs_script.
+            chk = d.call("check_requirements")
+            expect(chk["all_pass"] is False, chk)
+            expect(chk.get("checked", 0) == 0, chk)
+            ns = chk.get("needs_script", [])
+            expect(len(ns) == 1 and ns[0]["by"] == "bar_calc"
+                   and ns[0]["state"] == "stale", chk)
+
+            # Batch reporting via App.reporting() reports fail cleanly.
+            load1, delta1 = calc_deflection()
+            with a.reporting(by="bar_calc", version="1.1") as rep:
+                a.report(
+                    "tip deflection",
+                    value=delta1,
+                    unit="mm",
+                    inputs={"documents": [bar_tab], "variables": ["load_n"]},
+                    values={"load_n": load1, "E_mpa": e_mpa},
+                    at_most=delta0 + 0.5,
+                    rule="Bar 1.1",
+                )
+                a.report(
+                    "slenderness verdict",
+                    passed=True,
+                    inputs={"documents": [bar_tab]},
+                    values={"L_over_h": length / height},
+                    rule="Bar 1.1",
+                )
+            expect(rep.result is not None, "reporting() must submit report_evidence")
+            by_name = {r["name"]: r for r in rep.result["requirements"]}
+            expect(by_name["tip deflection"]["state"] == "fail", by_name)
+            expect(by_name["slenderness verdict"]["state"] == "pass", by_name)
+            expect(rep.result["rules"][0]["state"] == "fail", rep.result["rules"])
+
+            # Saving and reopening preserves current reported evidence.
+            proj_path = os.path.join(tmp, "bar_rep.lob")
+            d.call("save_project", path=proj_path)
+            d.call("new_project")
+            d.call("open_project", path=proj_path)
+            reopened = {r["name"]: r for r in d.call("list_requirements")["requirements"]}
+            expect(reopened["tip deflection"]["state"] == "fail", reopened)
+            expect(reopened["slenderness verdict"]["state"] == "pass", reopened)
+            expect(reopened["slenderness verdict"]["rule"] == "Bar 1.1", reopened)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 if __name__ == "__main__":

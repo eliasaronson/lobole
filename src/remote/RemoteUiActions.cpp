@@ -1502,6 +1502,12 @@ size_t RemoteServer::ProcessPending(ui::AppState& state) {
       const json preDigestHeavy = MayBuildHeavy(docBefore, request.method)
                                       ? remote::BodyDigestJson(*docBefore)
                                       : json();
+      const bool watchRequirements =
+          !remote::IsRequirementsMethod(request.method) &&
+          remote::MayAttachRequirements(request.method);
+      const auto reportedBefore =
+          watchRequirements ? remote::SnapshotReportedStates(state)
+                            : std::vector<std::pair<uint64_t, std::string>>{};
       json result;
       try {
         // A resumed call may park on a further trial: fit "reduce" tries a
@@ -1607,9 +1613,9 @@ size_t RemoteServer::ProcessPending(ui::AppState& state) {
         // (docs/requirements/README.md#expression). The requirement verbs
         // answer their rows themselves.
         if (result.is_object() && !result.contains("requirements") &&
-            !remote::IsRequirementsMethod(request.method) &&
-            remote::MayAttachRequirements(request.method)) {
-          json moved = remote::RefreshExpressionRequirements(state);
+            watchRequirements) {
+          json moved =
+              remote::RefreshRequirementsAfterCall(state, reportedBefore);
           if (!moved.empty())
             result["requirements"] = std::move(moved);
         }

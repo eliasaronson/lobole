@@ -3401,4 +3401,105 @@ void RegisterProjectGuiTests(ImGuiTestEngine* engine) {
     ctx->Yield(2);
     IM_CHECK_EQ(ui::FindProjectParameter(*s_App, "hp_f_lca_f_y")->value, 88.0);
   };
+
+  // A reported row beside an app-measured one under one rule
+  // (docs/requirements/README.md#reported): passing group starts collapsed,
+  // editing the declared part turns the row and group stale (expanding to show
+  // the note under the row in its state colour), and Check leaves it with the
+  // summary counting one waiting for its script.
+  t = IM_REGISTER_TEST(engine, "requirements", "a_reported_row_goes_stale");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    ctx->SetRef("//##MainMenuBar");
+    ctx->MenuClick("File/New");
+    ctx->Yield(2);
+    AddFixtureBox(ctx); // 2 x 2 x 2: 8 mm3
+    ctx->Yield(2);
+    const uint64_t part = s_App->parts[s_App->activePart].id;
+
+    const auto call = [](const std::string& m, const nlohmann::json& p) {
+      remote::RpcParams rp{p};
+      return remote::HandleRequirementsRpc(*s_App, m, rp).value();
+    };
+    call("add_requirement",
+         {{"name", "box volume"},
+          {"rule", "R 1.0"},
+          {"measure", {{"kind", "volume"}, {"document", part}}},
+          {"bound", {{"kind", "at_most"}, {"value", 100.0}}}});
+    const uint64_t repId =
+        call("add_requirement",
+             {{"name", "script angle"},
+              {"rule", "R 1.0"},
+              {"measure",
+               {{"kind", "reported"},
+                {"by", "calc_script"},
+                {"inputs", {{"documents", {part}}}},
+                {"unit", "deg"}}},
+              {"bound", {{"kind", "at_least"}, {"value", 5.0}}}})
+            .at("id")
+            .get<uint64_t>();
+    call("check_requirements", nlohmann::json::object());
+    const nlohmann::json listed =
+        call("list_requirements", nlohmann::json::object());
+    const std::string hash = listed.at("requirements")[1]
+                                 .at("current_input_hash")
+                                 .get<std::string>();
+    call("report_evidence", {{"rows",
+                              {{{"id", repId},
+                                {"input_hash", hash},
+                                {"value", 12.0},
+                                {"version", "1"}}}}});
+    ctx->Yield(3);
+
+    ImGuiWindow* panel = ImGui::FindWindowByName(ui::kPanelRequirements);
+    IM_CHECK(panel != nullptr);
+    ctx->ItemClick(panel->TabId);
+    ctx->Yield(3);
+
+    const auto* grp = ui::RequirementGroupDrawnForTest("R 1.0");
+    IM_CHECK(grp != nullptr);
+    IM_CHECK_STR_EQ(grp->state.c_str(), "pass");
+    IM_CHECK(!grp->open); // collapsed when passing
+    IM_CHECK_EQ(grp->requirements.size(), (size_t)2);
+
+    // Edit the declared part: group and reported row turn stale and expand.
+    auto* box = dynamic_cast<BoxFeature*>(Doc()->GetFeature(0));
+    IM_CHECK(box != nullptr);
+    const nlohmann::json before = DocumentIO::FeatureToJson(*box);
+    box->width = 3.0;
+    const nlohmann::json after = DocumentIO::FeatureToJson(*box);
+    s_App->commands->Execute(
+        std::make_unique<ModifyFeatureCommand>(0, before, after), *Doc());
+    ctx->Yield(3);
+
+    grp = ui::RequirementGroupDrawnForTest("R 1.0");
+    IM_CHECK(grp != nullptr);
+    IM_CHECK_STR_EQ(grp->state.c_str(), "stale");
+    IM_CHECK(grp->open);
+    const auto* repDrawn = ui::RequirementRowDrawnForTest(repId);
+    IM_CHECK(repDrawn != nullptr);
+    IM_CHECK_STR_EQ(repDrawn->finding.c_str(),
+                    "computed by calc_script: run it and report again");
+    IM_CHECK(ui::RequirementsSummaryDrawnForTest().find(
+                 "1 waits for its script") != std::string::npos);
+
+    // Check measures the volume row again and leaves the reported row waiting.
+    ctx->SetRef("//###Requirements");
+    ctx->ItemClick("Check###req_check");
+    if (ui::BackgroundJobRunning(*s_App, "requirements"))
+      IM_CHECK(WaitForJobs(ctx, "requirements"));
+    ctx->Yield(3);
+    grp = ui::RequirementGroupDrawnForTest("R 1.0");
+    IM_CHECK(grp != nullptr);
+    IM_CHECK_STR_EQ(grp->state.c_str(), "stale");
+    repDrawn = ui::RequirementRowDrawnForTest(repId);
+    IM_CHECK(repDrawn != nullptr);
+    IM_CHECK_STR_EQ(repDrawn->finding.c_str(),
+                    "computed by calc_script: run it and report again");
+    IM_CHECK(ui::RequirementsSummaryDrawnForTest().find(
+                 "1 waits for its script") != std::string::npos);
+
+    s_App->requirements.clear();
+    s_App->requirementsEdits++;
+    ctx->Yield(2);
+  };
 }

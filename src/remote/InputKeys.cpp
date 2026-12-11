@@ -13,6 +13,7 @@
 #include "core/drawing/DrawingDocument.h"
 #include "core/fem/SimDocument.h"
 #include "core/io/DrawingFingerprint.h"
+#include "core/io/ReadContext.h"
 #include "core/io/Serialization.h"
 #include "remote/RemoteRequirements.h" // testing::AssemblyKeysTaken
 #include "ui/AppActionsInternal.h"
@@ -23,6 +24,7 @@
 #include <atomic>
 #include <limits>
 #include <map>
+#include <optional>
 #include <utility>
 
 namespace remote {
@@ -269,6 +271,335 @@ uint64_t ProjectKey(ui::AppState& state) {
   for (const auto& [name, v] : sorted)
     HashVariable(h, state, name);
   return h.Digest();
+}
+
+namespace {
+
+std::string JoinList(const std::vector<std::string>& items) {
+  if (items.empty())
+    return "(none)";
+  std::string out;
+  for (size_t i = 0; i < items.size(); ++i) {
+    if (i > 0)
+      out += ", ";
+    out += items[i];
+  }
+  return out;
+}
+
+std::string DocCandidates(const ui::AppState& state, auto keep) {
+  std::vector<std::string> out;
+  for (const ui::PartSlot& ps : state.parts)
+    if (keep(ps))
+      out.push_back("'" + ps.name + "' (" + std::to_string(ps.id) + ")");
+  return JoinList(out);
+}
+
+const char* KindLabel(ui::DocKind k) {
+  return k == ui::DocKind::Assembly     ? "assembly"
+         : k == ui::DocKind::Drawing    ? "drawing"
+         : k == ui::DocKind::Job        ? "job"
+         : k == ui::DocKind::Simulation ? "simulation"
+                                        : "part";
+}
+
+} // namespace
+
+const char* DocTypeName(const ui::AppState& state, size_t slot) {
+  return KindLabel(state.parts[slot].kind);
+}
+
+bool ResolveInputRefs(ui::AppState& state, const nlohmann::json& spec,
+                      std::string_view context, bool allDocsWhenEmpty,
+                      ResolvedInputRefs& out, std::string& why) {
+  out = {};
+  why.clear();
+  const std::string ctx(context);
+  if (!spec.is_object()) {
+    why = ctx +
+          ": expected {documents?, studies?, motion_studies?, variables?}, "
+          "got " +
+          spec.dump();
+    return false;
+  }
+  for (const auto& [k, v] : spec.items()) {
+    (void)v;
+    if (k != "documents" && k != "studies" && k != "motion_studies" &&
+        k != "variables") {
+      why = ctx + ": unknown key '" + k +
+            "' (accepted: documents, studies, motion_studies, variables)";
+      return false;
+    }
+  }
+
+  const auto slotOf = [&](uint64_t id,
+                          const std::string& what) -> std::optional<size_t> {
+    const int s = SlotOfId(state, id);
+    if (s >= 0)
+      return static_cast<size_t>(s);
+    why = ctx + ": " + what + " " + std::to_string(id) +
+          " names no document; the project's documents (id in brackets): " +
+          DocCandidates(state, [](const ui::PartSlot&) { return true; });
+    return std::nullopt;
+  };
+
+  const auto studyRef = [&](const nlohmann::json& v, const char* key,
+                            uint64_t& docId, nlohmann::json& which) -> bool {
+    const std::string where = ctx + ": " + key;
+    if (!v.is_object()) {
+      why = where + " takes objects {document, study}; got " + v.dump();
+      return false;
+    }
+    for (const auto& [k, x] : v.items()) {
+      (void)x;
+      if (k != "document" && k != "study") {
+        why =
+            where + ": unknown key '" + k + "' (a study is {document, study})";
+        return false;
+      }
+    }
+    if (!v.contains("document") || !readctx::IsWhole(v.at("document"))) {
+      why = where +
+            ": `document` is the stable id of a document (list_parts' `id`); "
+            "got " +
+            v.dump();
+      return false;
+    }
+    if (!v.contains("study") ||
+        !(readctx::IsWhole(v.at("study")) ||
+          (v.at("study").is_string() &&
+           !v.at("study").get<std::string>().empty()))) {
+      why = where + ": `study` is a study's id or non-empty name; got " +
+            v.dump();
+      return false;
+    }
+    docId = v.at("document").get<uint64_t>();
+    which = v.at("study");
+    return true;
+  };
+
+  const bool none = !spec.contains("documents") && !spec.contains("studies") &&
+                    !spec.contains("motion_studies") &&
+                    !spec.contains("variables");
+  if (spec.contains("documents")) {
+    if (!spec.at("documents").is_array()) {
+      why = ctx + ": `documents` must be a list of document ids";
+      return false;
+    }
+    for (const nlohmann::json& id : spec.at("documents")) {
+      if (!readctx::IsWhole(id)) {
+        why = ctx + ": `documents` takes document ids (whole numbers), got " +
+              id.dump();
+        return false;
+      }
+      const auto slot = slotOf(id.get<uint64_t>(), "document");
+      if (!slot)
+        return false;
+      out.documents.push_back(*slot);
+    }
+  } else if (allDocsWhenEmpty && none) {
+    for (size_t i = 0; i < state.parts.size(); ++i)
+      out.documents.push_back(i);
+  }
+
+  if (spec.contains("studies")) {
+    if (!spec.at("studies").is_array()) {
+      why = ctx + ": `studies` must be a list of {document, study}";
+      return false;
+    }
+    for (const nlohmann::json& v : spec.at("studies")) {
+      uint64_t docId = 0;
+      nlohmann::json which;
+      if (!studyRef(v, "studies", docId, which))
+        return false;
+      const auto slot = slotOf(docId, "studies: document");
+      if (!slot)
+        return false;
+      std::vector<size_t> sims;
+      if (state.parts[*slot].kind == ui::DocKind::Simulation)
+        sims.push_back(*slot);
+      else if (state.parts[*slot].kind == ui::DocKind::Part ||
+               state.parts[*slot].kind == ui::DocKind::Assembly)
+        sims = ui::SimulationSlotsFor(state, docId);
+      else {
+        why = ctx + ": studies: document " + std::to_string(docId) + " is a " +
+              KindLabel(state.parts[*slot].kind) +
+              "; a study's document is its simulation or the part or assembly "
+              "it analyses: " +
+              DocCandidates(state, [](const ui::PartSlot& ps) {
+                return ps.kind == ui::DocKind::Simulation ||
+                       ps.kind == ui::DocKind::Part ||
+                       ps.kind == ui::DocKind::Assembly;
+              });
+        return false;
+      }
+      std::vector<std::string> known;
+      std::optional<ResolvedFemStudy> found;
+      for (size_t k : sims) {
+        const fem::SimDocument* sim = ui::SlotSim(state, k);
+        if (sim == nullptr)
+          continue;
+        for (const fem::Study& st : sim->GetStudies()) {
+          known.push_back("'" + st.name + "' (" + std::to_string(st.id) + ")");
+          const bool hit = which.is_string()
+                               ? st.name == which.get<std::string>()
+                               : st.id == which.get<uint64_t>();
+          if (!hit)
+            continue;
+          if (found) {
+            why = ctx + ": studies: more than one study of '" +
+                  state.parts[*slot].name + "' answers to " + which.dump() +
+                  ", so it does not say which: name its simulation as the "
+                  "`document` (" +
+                  DocCandidates(state,
+                                [&](const ui::PartSlot& ps) {
+                                  for (size_t sk : sims)
+                                    if (state.parts[sk].id == ps.id)
+                                      return true;
+                                  return false;
+                                }) +
+                  ")" + (which.is_string() ? ", or pass the study's id" : "");
+            return false;
+          }
+          found = ResolvedFemStudy{*slot, k, st.id, st.name};
+        }
+      }
+      if (!found) {
+        why = ctx + ": studies: no study " + which.dump() + " in '" +
+              state.parts[*slot].name +
+              "'; its studies (id in brackets): " + JoinList(known);
+        return false;
+      }
+      out.studies.push_back(std::move(*found));
+    }
+  }
+
+  if (spec.contains("motion_studies")) {
+    if (!spec.at("motion_studies").is_array()) {
+      why = ctx + ": `motion_studies` must be a list of {document, study}";
+      return false;
+    }
+    for (const nlohmann::json& v : spec.at("motion_studies")) {
+      uint64_t docId = 0;
+      nlohmann::json which;
+      if (!studyRef(v, "motion_studies", docId, which))
+        return false;
+      const auto slot = slotOf(docId, "motion_studies: document");
+      if (!slot)
+        return false;
+      const AssemblyDocument* a = ui::SlotAssembly(state, *slot);
+      if (state.parts[*slot].kind != ui::DocKind::Assembly || a == nullptr) {
+        why = ctx + ": motion_studies: document " + std::to_string(docId) +
+              " is a " + KindLabel(state.parts[*slot].kind) +
+              "; motion studies live on assemblies: " +
+              DocCandidates(state, [](const ui::PartSlot& ps) {
+                return ps.kind == ui::DocKind::Assembly;
+              });
+        return false;
+      }
+      const MotionStudy* found = nullptr;
+      std::vector<std::string> known;
+      std::vector<const MotionStudy*> matches;
+      for (const MotionStudy& ms : a->GetMotionStudies()) {
+        known.push_back("'" + ms.name + "' (" + std::to_string(ms.id) + ")");
+        if (which.is_string()) {
+          if (ms.name == which.get<std::string>())
+            matches.push_back(&ms);
+        } else if (ms.id == which.get<uint64_t>()) {
+          found = &ms;
+        }
+      }
+      if (which.is_string()) {
+        if (matches.size() == 1)
+          found = matches[0];
+        else if (matches.size() > 1) {
+          std::vector<std::string> dup;
+          for (const MotionStudy* m : matches)
+            dup.push_back("'" + m->name + "' (" + std::to_string(m->id) + ")");
+          why = ctx +
+                ": motion_studies: more than one motion study is "
+                "named " +
+                which.dump() + " (" + JoinList(dup) + "): pass its id";
+          return false;
+        }
+      }
+      if (found == nullptr) {
+        why = ctx + ": motion_studies: no motion study " + which.dump() +
+              " in '" + state.parts[*slot].name +
+              "'; its motion studies (id in brackets): " + JoinList(known);
+        return false;
+      }
+      out.motionStudies.push_back({*slot, found->id, found->name});
+    }
+  }
+
+  if (spec.contains("variables")) {
+    if (!spec.at("variables").is_array()) {
+      why = ctx + ": `variables` must be a list of project variable names";
+      return false;
+    }
+    for (const nlohmann::json& v : spec.at("variables")) {
+      if (!v.is_string() || v.get<std::string>().empty()) {
+        why = ctx + ": `variables` takes non-empty variable names, got " +
+              v.dump();
+        return false;
+      }
+      const std::string name = v.get<std::string>();
+      if (!state.projectSymbols.contains(name)) {
+        std::vector<std::string> known;
+        for (const Parameter& par : state.projectParameters)
+          known.push_back(par.name);
+        why = ctx + ": no project variable '" + name +
+              "'; the project's variables: " + JoinList(known);
+        return false;
+      }
+      out.variables.push_back(name);
+    }
+  }
+  return true;
+}
+
+bool HashInputRefs(inputhash::Hasher& h, ui::AppState& state,
+                   const ResolvedInputRefs& refs, std::string& why) {
+  h.Str("inputs/1");
+  h.U64(refs.documents.size());
+  for (size_t slot : refs.documents) {
+    h.Str("doc");
+    h.Str(DocTypeName(state, slot));
+    h.U64(DocumentKey(state, slot));
+  }
+  h.U64(refs.studies.size());
+  for (const ResolvedFemStudy& f : refs.studies) {
+    const fem::SimDocument* sim = ui::SlotSim(state, f.simSlot);
+    const uint64_t key =
+        sim ? ui::SimStudyInputHash(state, *sim, f.studyId) : 0;
+    if (key == 0) {
+      why = "study '" + f.name +
+            "' has no input hash (a run of it would be refused)";
+      return false;
+    }
+    h.Str("fem");
+    h.U64(f.studyId);
+    h.U64(key);
+  }
+  h.U64(refs.motionStudies.size());
+  for (const ResolvedMotionStudy& m : refs.motionStudies) {
+    const AssemblyDocument* a = ui::SlotAssembly(state, m.slot);
+    const MotionStudy* ms = a ? a->FindMotionStudyById(m.studyId) : nullptr;
+    if (!a || !ms) {
+      why = "motion study '" + m.name + "' is gone";
+      return false;
+    }
+    h.Str("motion");
+    h.U64(m.studyId);
+    h.U64(MotionStudyKey(state, *a, *ms));
+  }
+  h.U64(refs.variables.size());
+  for (const std::string& name : refs.variables) {
+    h.Str("var");
+    HashVariable(h, state, name);
+  }
+  return true;
 }
 
 namespace testing {

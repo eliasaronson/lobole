@@ -17,6 +17,31 @@ namespace remote {
 // RequirementBound and RequirementChange are in CommonResults.h: every
 // mutating answer carries the changes.
 
+// Who computed a `reported` requirement's current evidence, and its version.
+struct RequirementReported {
+  std::string by;
+  std::optional<std::string> version;
+};
+LOBOLE_RESULT(RequirementReported, by, version)
+
+// One rule clause's roll-up over the requirements that carry it.
+struct RuleSummary {
+  std::vector<uint64_t> requirements;
+  std::string rule;
+  std::string state;
+};
+LOBOLE_RESULT(RuleSummary, requirements, rule, state)
+
+// A non-current `reported` requirement left for its external script during
+// `check_requirements`.
+struct RequirementNeedsScript {
+  std::string by;
+  uint64_t id;
+  std::string name;
+  std::string state;
+};
+LOBOLE_RESULT(RequirementNeedsScript, by, id, name, state)
+
 // A requirement and where it stands: what add_requirement, set_requirement,
 // list_requirements and check_requirements answer for one. The evidence's
 // keys (value .. evidence_revision) once it has been checked.
@@ -29,9 +54,11 @@ struct RequirementRow {
   std::string name;
   std::optional<std::string> note;
   int revision;
+  std::optional<std::string> rule;
   std::optional<std::string> source;
   std::string state;
   std::optional<std::string> checked_at;
+  std::optional<std::string> current_input_hash;
   // What the measuring RPC said that a reader needs, by measure kind; saved
   // in the project with the evidence.
   std::optional<remote::FreeObject> detail;
@@ -40,12 +67,14 @@ struct RequirementRow {
   std::optional<double> limit;
   std::optional<double> limit_max;
   std::optional<double> limit_min;
+  std::optional<RequirementReported> reported;
   std::optional<std::string> unit;
   std::optional<double> value;
 };
-LOBOLE_RESULT(RequirementRow, bound, id, measure, name, note, revision, source,
-              state, checked_at, detail, evidence_revision, input_hash, limit,
-              limit_max, limit_min, unit, value)
+LOBOLE_RESULT(RequirementRow, bound, id, measure, name, note, revision, rule,
+              source, state, checked_at, current_input_hash, detail,
+              evidence_revision, input_hash, limit, limit_max, limit_min,
+              reported, unit, value)
 
 // How many rows are in each state.
 struct RequirementsSummary {
@@ -85,18 +114,22 @@ LOBOLE_RESULT(RequirementRemoved, removed)
 struct RequirementList {
   bool all_pass;
   std::vector<RequirementRow> requirements;
+  std::vector<RuleSummary> rules;
   RequirementsSummary summary;
   std::optional<std::vector<RequirementUnsettled>> not_converged;
 };
-LOBOLE_RESULT(RequirementList, all_pass, requirements, summary, not_converged)
+LOBOLE_RESULT(RequirementList, all_pass, requirements, rules, summary,
+              not_converged)
 
 // check_requirements: the rows and a receipt once measured; with async, the
 // rows as they stood and the job measuring the rest.
 struct RequirementsCheck {
   std::optional<bool> all_pass;
   std::optional<size_t> checked;
+  std::optional<std::vector<RequirementNeedsScript>> needs_script;
   std::optional<Receipt> receipt;
   std::vector<RequirementRow> requirements;
+  std::vector<RuleSummary> rules;
   std::optional<size_t> reused;
   RequirementsSummary summary;
   std::optional<std::vector<RequirementUnsettled>> not_converged;
@@ -105,8 +138,22 @@ struct RequirementsCheck {
   std::optional<std::string> kind;
   std::optional<bool> started;
 };
-LOBOLE_RESULT(RequirementsCheck, all_pass, checked, receipt, requirements,
-              reused, summary, not_converged, checking, job, kind, started)
+LOBOLE_RESULT(RequirementsCheck, all_pass, checked, needs_script, receipt,
+              requirements, rules, reused, summary, not_converged, checking,
+              job, kind, started)
+
+// report_evidence: the project's requirements once the script's batch has
+// been stored, and a receipt covering them.
+struct ReportedEvidenceAnswer {
+  bool all_pass;
+  std::optional<std::vector<RequirementUnsettled>> not_converged;
+  Receipt receipt;
+  std::vector<RequirementRow> requirements;
+  std::vector<RuleSummary> rules;
+  RequirementsSummary summary;
+};
+LOBOLE_RESULT(ReportedEvidenceAnswer, all_pass, not_converged, receipt,
+              requirements, rules, summary)
 
 // --- check_expect -----------------------------------------------------------
 

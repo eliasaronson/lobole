@@ -1,0 +1,86 @@
+{
+  "format": "designer-document",
+  "version": 276,
+  "parameters": [
+    {"name": "depth", "expression": "9"}
+  ],
+  "requirements": [
+    {
+      "id": 1,
+      "name": "tilt table angle",
+      "rule": "T 2.9.3",
+      "revision": 1,
+      "measure": {
+        "kind": "reported",
+        "by": "fs_ev/fs_tilt",
+        "inputs": {"documents": [1]},
+        "unit": "deg"
+      },
+      "bound": {"kind": "at_least", "value": 60.0},
+      "evidence": {
+        "pass": true,
+        "value": 62.5,
+        "unit": "deg",
+        "limit": 60.0,
+        "input_hash": "0x969a6099739fce37",
+        "revision": 1,
+        "checked_at": "2026-12-11T12:00:00Z",
+        "detail": {"values": {"track_mm": 1210.0, "cog_z_mm": 291.0}},
+        "reported": {"by": "fs_ev/fs_tilt", "version": "1"}
+      }
+    },
+    {
+      "id": 2,
+      "name": "hoop node clearance",
+      "rule": "T 3.10.1",
+      "revision": 1,
+      "measure": {
+        "kind": "reported",
+        "by": "fs_ev/fs_frame",
+        "inputs": {"documents": [1]}
+      },
+      "bound": {"kind": "pass"},
+      "evidence": {
+        "pass": true,
+        "input_hash": "0x8152d4a15effe9fa",
+        "revision": 1,
+        "checked_at": "2026-12-11T12:00:00Z",
+        "detail": {"values": {"margin_mm": 12.0}},
+        "reported": {"by": "fs_ev/fs_frame"}
+      }
+    },
+    {
+      "id": 3,
+      "name": "block volume",
+      "rule": "T 2.9.3",
+      "revision": 1,
+      "measure": {"kind": "volume", "document": 1},
+      "bound": {"kind": "at_most", "value": 100.0}
+    }
+  ],
+  "features": [
+    {
+      "type": "Sketch",
+      "name": "Base",
+      "id": 1,
+      "next_entity_id": 5,
+      "plane": {"origin": [0, 0, 0], "normal": [0, 0, 1], "uAxis": [1, 0, 0]},
+      "entities": [
+        {"type": "line", "id": 1, "a": [0, 0], "b": [4, 0]},
+        {"type": "line", "id": 2, "a": [4, 0], "b": [4, 2]},
+        {"type": "line", "id": 3, "a": [4, 2], "b": [0, 2]},
+        {"type": "line", "id": 4, "a": [0, 2], "b": [0, 0]}
+      ],
+      "constraints": []
+    },
+    {
+      "type": "Extrude",
+      "name": "Pad",
+      "id": 2,
+      "sketch_id": 1,
+      "distance": 1.0,
+      "distance_expr": "depth",
+      "mode": "new_body"
+    }
+  ]
+}

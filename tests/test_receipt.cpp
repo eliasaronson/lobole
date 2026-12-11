@@ -87,3 +87,20 @@ TEST_CASE("a value carries its unit", "[receipt]") {
   REQUIRE(r.Claims()[0].value.has_value());
   CHECK(r.Claims()[0].unit == "mm3");
 }
+
+TEST_CASE("a reported claim never rolls up verified", "[receipt]") {
+  CHECK(std::string(ToString(Basis::Reported)) == "reported");
+  Receipt r;
+  Claim rep("tilt table >= 60 deg", {"script/fs_ev/fs_tilt", "1"},
+            Verdict::Pass);
+  rep.basis = Basis::Reported;
+  r.Add(rep);
+  CHECK(r.Roll() == Standing::Provisional);
+  CHECK(std::string(Summary(r)).find("PROVISIONAL") != std::string::npos);
+
+  r.Add(pass("every body is a valid B-Rep"));
+  CHECK(r.Roll() == Standing::Provisional);
+
+  r.Unverifiable("other", {"script/fs_ev/fs_tilt", "1"}, "stale");
+  CHECK(r.Roll() == Standing::Unverified);
+}

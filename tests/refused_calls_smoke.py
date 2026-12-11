@@ -821,6 +821,83 @@ def main():
             check("delete a variable a requirement reads", "delete_variable",
                   {"name": "seat_bore"}, needle="requirement 'wall'",
                   tab=part["name"])
+            # Reported requirements & report_evidence refusals: none mutates.
+            d.call("set_variable", name="rep_var", expression="10")
+            rep_doc = d.call("add_requirement",
+                             name="rep_num",
+                             measure={"kind": "reported",
+                                      "by": "ref_script",
+                                      "inputs": {"variables": ["rep_var"]},
+                                      "unit": "mm"},
+                             bound={"kind": "at_most", "value": 30.0})
+            rep_v = d.call("add_requirement",
+                           name="rep_verd",
+                           measure={"kind": "reported",
+                                    "by": "ref_script",
+                                    "inputs": {"variables": ["rep_var"]}})
+            rep_bare = d.call("add_requirement",
+                              name="rep_bare",
+                              measure={"kind": "reported", "by": "ref_script"})
+            rep_num_id = rep_doc["id"]
+            rep_v_id = rep_v["id"]
+            rep_bare_id = rep_bare["id"]
+            rep_num_hash = rep_doc["requirement"]["current_input_hash"]
+            rep_v_hash = rep_v["requirement"]["current_input_hash"]
+            rep_bare_hash = rep_bare["requirement"]["current_input_hash"]
+            wall_id = d.call("list_requirements")["requirements"][0]["id"]
+
+            check("delete variable read by reported input", "delete_variable",
+                  {"name": "rep_var"}, needle="rep_num", tab=part["name"])
+            check("reported missing by", "add_requirement",
+                  {"name": "bad_rep", "measure": {"kind": "reported"},
+                   "bound": {"kind": "pass"}},
+                  needle="needs `by`", tab=part["name"])
+            check("reported missing unit on numeric", "add_requirement",
+                  {"name": "bad_rep2",
+                   "measure": {"kind": "reported", "by": "s"},
+                   "bound": {"kind": "at_most", "value": 1}},
+                  needle="unit", tab=part["name"])
+            check("reported unit on pass", "add_requirement",
+                  {"name": "bad_rep3",
+                   "measure": {"kind": "reported", "by": "s", "unit": "mm"},
+                   "bound": {"kind": "pass"}},
+                  needle="omit `unit`", tab=part["name"])
+            check("report_evidence stale input_hash", "report_evidence",
+                  {"rows": [{"id": rep_num_id,
+                             "input_hash": "0x0123456789abcdef",
+                             "value": 10.0}]},
+                  needle="stale", tab=part["name"])
+            check("report_evidence pass on number", "report_evidence",
+                  {"rows": [{"id": rep_num_id,
+                             "input_hash": rep_num_hash,
+                             "pass": True}]},
+                  needle="report `value`", tab=part["name"])
+            check("report_evidence value on verdict", "report_evidence",
+                  {"rows": [{"id": rep_v_id,
+                             "input_hash": rep_v_hash,
+                             "value": 1.0}]},
+                  needle="report `pass`", tab=part["name"])
+            check("report_evidence neither inputs nor values", "report_evidence",
+                  {"rows": [{"id": rep_bare_id,
+                             "input_hash": rep_bare_hash,
+                             "pass": True}]},
+                  needle="declares no `inputs`", tab=part["name"])
+            check("report_evidence on non-reported kind", "report_evidence",
+                  {"rows": [{"id": wall_id,
+                             "input_hash": rep_num_hash,
+                             "value": 3.0}]},
+                  needle="not 'reported'", tab=part["name"])
+            check("report_evidence second row invalid leaves first unwritten",
+                  "report_evidence",
+                  {"rows": [{"id": rep_v_id, "input_hash": rep_v_hash,
+                             "pass": True},
+                            {"id": rep_bare_id, "input_hash": rep_bare_hash,
+                             "pass": True}]},
+                  needle="declares no `inputs`", tab=part["name"])
+            d.call("remove_requirement", id=rep_num_id)
+            d.call("remove_requirement", id=rep_v_id)
+            d.call("remove_requirement", id=rep_bare_id)
+            d.call("delete_variable", name="rep_var")
             span = {"name": "seat_bore", "min": 10, "max": 20}
             for label, params, needle in [
                     ("not in scope",

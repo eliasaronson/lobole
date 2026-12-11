@@ -311,6 +311,30 @@ class _Rpc:
         return self._app.call(self.name, _timeout=_timeout, **kw)
 
 
+class _ReportingSession:
+    """Batching context for `App.reporting(by=, version=)`."""
+
+    def __init__(self, app, by: str, version: str):
+        self._app = app
+        self.by = by
+        self.version = version
+        self._rows: dict[str, dict[str, Any]] = {}
+        self._pending: list[dict[str, Any]] = []
+        self.result: dict[str, Any] | None = None
+
+    def __enter__(self):
+        reqs = self._app.list_requirements()["requirements"]
+        self._rows = {r["name"]: r for r in reqs}
+        self._app._reporting_stack.append(self)
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        self._app._reporting_stack.pop()
+        if exc_type is None and self._pending:
+            self.result = self._app.call("report_evidence", rows=self._pending)
+        return False
+
+
 class App(_RpcSurface):
     """A connection to one running Loböle, with its whole RPC surface.
 
@@ -351,6 +375,7 @@ class App(_RpcSurface):
         # another part otherwise has to remember to switch back, and gets
         # "the active document is not an assembly" when it does not.
         self._active = None
+        self._reporting_stack = []
         # The tab ids THIS client object created (add_part/add_assembly, by
         # `part(name)` or directly). `part(name)` opens one of these again
         # without being asked twice; any other tab of that name is somebody
@@ -553,7 +578,80 @@ class App(_RpcSurface):
 
     # ---- Requirements (docs/requirements/README.md) -----------------------
 
-    def require(self, name, measure, bound=None, source="", **bound_kw) -> int:
+    @staticmethod
+    def _bound_from_kw(bound, bound_kw):
+        if bound is None:
+            if len(bound_kw) > 1:
+                raise SdkError(f"one bound, not {sorted(bound_kw)}")
+            if not bound_kw:
+                return {"kind": "pass"}
+            (kind, v), = bound_kw.items()
+            if kind == "within":
+                return {"kind": "within", "min": v[0], "max": v[1]}
+            if kind in ("at_most", "at_least"):
+                return {"kind": kind, "value": v}
+            raise SdkError(f"unknown bound {kind!r} (accepted: "
+                           "at_most, at_least, within)")
+        if bound_kw:
+            raise SdkError("pass `bound` or one bound keyword, not both")
+        return bound
+
+    @staticmethod
+    def _doc_id(ref):
+        if isinstance(ref, _Tab):
+            return ref.id
+        if isinstance(ref, dict) and "id" in ref:
+            return ref["id"]
+        return ref
+
+    @classmethod
+    def _normalize_reported_inputs(cls, inputs):
+        if inputs is None:
+            return None
+        if not isinstance(inputs, dict):
+            return inputs
+        out = {}
+        for k, val in inputs.items():
+            if k == "documents" and isinstance(val, (list, tuple)):
+                out[k] = [cls._doc_id(d) for d in val]
+            elif k in ("studies", "motion_studies") and isinstance(val, (list, tuple)):
+                items = []
+                for s in val:
+                    if isinstance(s, (list, tuple)) and len(s) == 2:
+                        doc, st = s
+                        st_ref = st["id"] if isinstance(st, dict) and "id" in st else st
+                        items.append({"document": cls._doc_id(doc), "study": st_ref})
+                    elif isinstance(s, dict):
+                        if "document" in s and "study" in s:
+                            st = s["study"]
+                            st_ref = st["id"] if isinstance(st, dict) and "id" in st else st
+                            items.append({"document": cls._doc_id(s["document"]),
+                                          "study": st_ref})
+                        elif "subject" in s and "id" in s:
+                            items.append({"document": cls._doc_id(s["subject"]),
+                                          "study": s["id"]})
+                        elif "simulation" in s and "id" in s:
+                            items.append({"document": cls._doc_id(s["simulation"]),
+                                          "study": s["id"]})
+                        elif "assembly" in s and "id" in s:
+                            items.append({"document": cls._doc_id(s["assembly"]),
+                                          "study": s["id"]})
+                        else:
+                            items.append(s)
+                    elif hasattr(s, "document") and (hasattr(s, "study") or hasattr(s, "id")):
+                        items.append({"document": cls._doc_id(s.document),
+                                      "study": getattr(s, "study", getattr(s, "id"))})
+                    else:
+                        items.append(s)
+                out[k] = items
+            elif k == "variables" and isinstance(val, (list, tuple)):
+                out[k] = [v.expr if isinstance(v, Param) else v for v in val]
+            else:
+                out[k] = val
+        return out
+
+    def require(self, name, measure, bound=None, source="", rule="",
+                **bound_kw) -> int:
         """State a requirement the design must meet, held by the project:
 
             app.require("lens at 3 g", {"kind": "study_probe", ...},
@@ -563,38 +661,135 @@ class App(_RpcSurface):
         The bound is `bound` ({kind, value|min|max}) or one keyword:
         `at_most=`, `at_least=` or `within=(min, max)`, each a number or an
         expression over the project's variables; a verdict measure takes
-        none (its bound is `pass`). Returns the requirement's id. If a
-        requirement of this name exists it is EDITED instead (its revision
-        moves and its evidence goes), so a generator re-run states the same
-        set rather than a second copy of it."""
-        if bound is None:
-            if len(bound_kw) > 1:
-                raise SdkError(f"one bound, not {sorted(bound_kw)}")
-            if not bound_kw:
-                bound = {"kind": "pass"}
-            else:
-                (kind, v), = bound_kw.items()
-                if kind == "within":
-                    bound = {"kind": "within", "min": v[0], "max": v[1]}
-                elif kind in ("at_most", "at_least"):
-                    bound = {"kind": kind, "value": v}
-                else:
-                    raise SdkError(f"unknown bound {kind!r} (accepted: "
-                                   "at_most, at_least, within)")
-        elif bound_kw:
-            raise SdkError("pass `bound` or one bound keyword, not both")
+        none (its bound is `pass`). Optional `rule` groups rows by clause
+        ("T 2.9.3"). Returns the requirement's id. If a requirement of this
+        name exists it is EDITED instead (its revision moves and its
+        evidence goes), so a generator re-run states the same set rather
+        than a second copy of it."""
+        bound = App._bound_from_kw(bound, bound_kw)
         have = {r["name"]: r for r in
                 self.call("list_requirements")["requirements"]}
         if name in have:
             r = have[name]
             if (r["measure"] == measure and r["bound"] == bound
-                    and r.get("source", "") == source):
+                    and r.get("source", "") == source
+                    and r.get("rule", "") == rule):
                 return r["id"]
-            self.call("set_requirement", id=r["id"], measure=measure,
-                      bound=bound, source=source)
+            kw = dict(id=r["id"], measure=measure, bound=bound, source=source)
+            if rule or r.get("rule"):
+                kw["rule"] = rule
+            self.call("set_requirement", **kw)
             return r["id"]
-        return self.call("add_requirement", name=name, measure=measure,
-                         bound=bound, source=source)["id"]
+        kw = dict(name=name, measure=measure, bound=bound, source=source)
+        if rule:
+            kw["rule"] = rule
+        return self.call("add_requirement", **kw)["id"]
+
+    def reporting(self, by: str, version: str = ""):
+        """Collect `app.report(...)` calls and send them as one
+        `report_evidence` batch on exit, reading every row's
+        `current_input_hash` in one `list_requirements` on entry."""
+        if not by:
+            raise SdkError("reporting() requires non-empty `by=`")
+        return _ReportingSession(self, by, version)
+
+    def report(
+        self,
+        name,
+        value=None,
+        *,
+        passed=None,
+        by=None,
+        inputs=None,
+        values=None,
+        detail=None,
+        unit=None,
+        version=None,
+        rule="",
+        source="",
+        bound=None,
+        error=None,
+        **bound_kw,
+    ):
+        """State or update a `reported` requirement of `name` and record its
+        externally computed outcome (`value=` or `passed=` or `error=`).
+
+        Accepts SDK handles (`Part`, `Asm`, `Param`, or study dicts/pairs) in
+        `inputs`. Inside `with app.reporting(by=..., version=...):`, inherits
+        `by`/`version` and queues the row to flush in one `report_evidence`
+        batch on exit."""
+        stack = getattr(self, "_reporting_stack", ())
+        ctx = stack[-1] if stack else None
+        if by is None and ctx is not None:
+            by = ctx.by
+        if not by:
+            raise SdkError("report requires `by=` (or run inside app.reporting(by=...))")
+        if version is None:
+            version = ctx.version if ctx is not None else ""
+        set_count = (value is not None) + (passed is not None) + (error is not None)
+        if set_count > 1:
+            raise SdkError("pass only one of `value=`, `passed=`, or `error=`")
+        if set_count == 0:
+            raise SdkError("report requires `value=`, `passed=`, or `error=`")
+
+        bound_spec = App._bound_from_kw(bound, bound_kw)
+        measure: dict[str, Any] = {"kind": "reported", "by": by}
+        norm_inputs = self._normalize_reported_inputs(inputs)
+        if norm_inputs is not None:
+            measure["inputs"] = norm_inputs
+        if unit is not None:
+            measure["unit"] = unit
+
+        rows_by_name = (
+            ctx._rows if ctx is not None
+            else {r["name"]: r for r in self.call("list_requirements")["requirements"]}
+        )
+        r = rows_by_name.get(name)
+        if (r is not None and r["measure"] == measure and r["bound"] == bound_spec
+                and r.get("source", "") == source and r.get("rule", "") == rule):
+            req_row = r
+        elif r is not None:
+            kw = dict(id=r["id"], measure=measure, bound=bound_spec, source=source)
+            if rule or r.get("rule"):
+                kw["rule"] = rule
+            req_row = self.call("set_requirement", **kw)["requirement"]
+            rows_by_name[name] = req_row
+        else:
+            kw = dict(name=name, measure=measure, bound=bound_spec, source=source)
+            if rule:
+                kw["rule"] = rule
+            req_row = self.call("add_requirement", **kw)["requirement"]
+            rows_by_name[name] = req_row
+
+        input_hash = req_row.get("current_input_hash")
+        if not input_hash:
+            note = req_row.get("note", "unresolved")
+            raise SdkError(
+                f"reported requirement '{name}' ({req_row['id']}) has no "
+                f"current_input_hash: {note}"
+            )
+        ev_row: dict[str, Any] = {"id": req_row["id"], "input_hash": input_hash}
+        if value is not None:
+            ev_row["value"] = value
+        elif passed is not None:
+            ev_row["pass"] = passed
+        elif error is not None:
+            ev_row["error"] = error
+        if values is not None:
+            ev_row["values"] = values
+        if detail is not None:
+            ev_row["detail"] = detail
+        if version:
+            ev_row["version"] = version
+
+        if ctx is not None:
+            if any(x["id"] == req_row["id"] for x in ctx._pending):
+                raise SdkError(
+                    f"requirement '{name}' already queued in this reporting() block"
+                )
+            ctx._pending.append(ev_row)
+            return ev_row
+        return self.call("report_evidence", rows=[ev_row])
 
     def verify_requirements(self, ids=None, recompute=False, poll=1.0,
                            timeout=3600.0,
@@ -3792,6 +3987,7 @@ VERDICT_CONTRACTS = {
         "ignored": {
             "summary": "the count of each state in `requirements`",
             "all_pass": "the same as every row in `requirements` passing",
+            "rules": "the per-clause roll-up of the same `requirements`",
         },
     },
 }

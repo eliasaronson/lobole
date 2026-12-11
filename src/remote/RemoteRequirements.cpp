@@ -37,6 +37,7 @@
 #include "core/Requirements.h"
 #include "core/fem/FemSolver.h"
 #include "core/fem/FemStudy.h"
+#include "core/io/ReadContext.h"
 #include "core/io/Serialization.h"
 #include "remote/RemoteAssembly.h"
 #include "remote/RemoteCam.h"
@@ -222,20 +223,30 @@ const MethodDoc RequirementMethods[] = {
      "assembly, a, b: occurrence ids or id chains} (mm: how far a reaches "
      "outside the volume b, 0 inside, bounded at_most; check_containment), "
      "cam_verify {document: job, setup, resolution?, "
-     "allow_uncut?: [what prefixes]}. A number is bounded at_most, at_least "
+     "allow_uncut?: [what prefixes]}, "
+     "reported {by: who computes it, inputs?: {documents?: [ids], studies?: "
+     "[{document, study}], motion_studies?: [{document, study}], variables?: "
+     "[names]}, unit?: required on numbers, omitted on verdicts} (computed "
+     "outside the app and recorded by `report_evidence`, stale when any "
+     "declared input moves). "
+     "Optional `rule`: the clause the requirement checks (\"T 2.9.3\"). "
+     "A number is bounded at_most, at_least "
      "or within; a verdict is bounded pass, which is the bound when none "
      "is given (a number's must be). A bound value may be an "
      "expression over the project's variables. An unknown kind or key is "
      "refused naming the accepted ones; a document, study or occurrence "
      "that does not exist is refused. Units: mm, deg, MPa, g, mm2, mm3 as the "
-     "measure reports them; an expression's as its `unit` says.",
-     "bound, measure, name, source", NotInBatch, Returns<RequirementAdded>()},
+     "measure reports them; an expression's or reported measure's as its "
+     "`unit` says.",
+     "bound, measure, name, rule, source", NotInBatch,
+     Returns<RequirementAdded>()},
     {"set_requirement",
-     "Edit a requirement {id, name?, source?, measure?, bound?}. Any edit "
-     "bumps its revision and DROPS its evidence: a check of the old "
+     "Edit a requirement {id, name?, source?, rule?, measure?, bound?}. Any "
+     "edit bumps its revision and DROPS its evidence: a check of the old "
      "requirement says nothing about the new one, so it reads unchecked "
      "until checked again.",
-     "bound, id, measure, name, source", NotInBatch, Returns<RequirementSet>()},
+     "bound, id, measure, name, rule, source", NotInBatch,
+     Returns<RequirementSet>()},
     {"remove_requirement", "Remove a requirement {id}.", "id", NotInBatch,
      Returns<RequirementRemoved>()},
     {"check_expect",
@@ -258,7 +269,10 @@ const MethodDoc RequirementMethods[] = {
      "fail (evidence for the current model and revision) | stale (the model "
      "changed since: the input hash differs) | unresolved (a reference is "
      "gone, or the measure could not be taken; never a pass) | unchecked "
-     "(never checked, or edited since). Cheap: hashes, no solves.",
+     "(never checked, or edited since). Reported requirements carry "
+     "`current_input_hash` when resolved and `reported` {by, version?} once "
+     "reported. Also answers `rules` [{rule, state, requirements}] rolled up "
+     "to each clause's worst state. Cheap: hashes, no solves.",
      "", NoFlags, Returns<RequirementList>()},
     {"check_requirements",
      "Check the requirements {ids?: some of them, async?, recompute?, "
@@ -268,7 +282,10 @@ const MethodDoc RequirementMethods[] = {
      "study whose inputs are unchanged is answered from its stored result "
      "(docs/simulation/README.md#studies-as-jobs), so re-checking an "
      "unchanged design computes nothing; `recompute: true` measures and "
-     "re-runs anyway (each study once). What it measures it measures as a "
+     "re-runs anyway (each study once). Non-current `reported` rows cannot "
+     "be run by the app: they are skipped, listed under `needs_script`, and "
+     "answered Unverifiable in the receipt (whose reported claims have basis "
+     "`reported` and oracle `script/<by>`). What it measures it measures as a "
      "job, off the frame: `async: true` answers at once with the `job` "
      "(polled with study_status {job}, stopped with cancel_study {job}); "
      "without it the call waits for the job and answers with the rows. "
@@ -286,6 +303,16 @@ const MethodDoc RequirementMethods[] = {
      "not met.",
      "async, ids, outlive_client, recompute", NotInBatch,
      Returns<RequirementsCheck>()},
+    {"report_evidence",
+     "Record evidence computed outside the app for `reported` requirements "
+     "{rows: [{id, input_hash, value? | pass?, values?, detail?, version?, "
+     "error?}]}. All or nothing: every row is checked before any is written. "
+     "`input_hash` must match the requirement's current input hash (else "
+     "`stale_revision`); numeric requirements take `value` (judged by the "
+     "app's bound), verdict requirements take `pass`. A row with neither "
+     "declared `inputs` nor `values` is refused unless `error` is set. "
+     "Answers the requirements list, `rules` roll-up, summary and a receipt.",
+     "rows", NotInBatch, Returns<ReportedEvidenceAnswer>()},
     {"design_sweep",
      "Regenerate the model over ranges of its variables, on copies, and say "
      "where it stops building or meeting its requirements "
@@ -663,6 +690,18 @@ uint64_t CurrentHash(ui::AppState& state, const req::Requirement& r,
   }
   for (const std::string& name : ExpressionNames(r))
     HashVariable(h, state, name);
+  if (kind == "reported") {
+    h.Str(m.value("by", std::string()));
+    if (m.contains("inputs")) {
+      ResolvedInputRefs refs;
+      if (!ResolveInputRefs(state, m.at("inputs"), "measure reported.inputs",
+                            false, refs, why))
+        return 0;
+      if (!HashInputRefs(h, state, refs, why))
+        return 0;
+    }
+    return h.Digest();
+  }
   if (kind == "check_literals" && m.contains("documents")) {
     for (const json& id : m.at("documents")) {
       const auto slot = DocSlot(state, id.get<uint64_t>(), "part", &why);
@@ -893,6 +932,9 @@ std::string NoteFor(const req::Requirement& r, const std::string& st,
                     const std::string& why) {
   if (st == "unresolved")
     return why.empty() ? r.evidence.error : why;
+  if (r.Kind() == "reported" && (st == "stale" || st == "unchecked"))
+    return "computed by " + r.measure.value("by", std::string("its script")) +
+           ": run it and report again";
   if (st == "stale")
     return "the model changed since it was checked: check again";
   if (st == "unchecked")
@@ -934,8 +976,12 @@ RequirementRow RowOf(ui::AppState& state, const req::Requirement& r,
   row.state = st;
   row.measure.value = r.measure;
   row.bound = BoundOf(r.bound);
+  if (!r.rule.empty())
+    row.rule = r.rule;
   if (!r.source.empty())
     row.source = r.source;
+  if (r.Kind() == "reported" && !checking && why.empty())
+    row.current_input_hash = inputhash::Hex(hash);
   const std::string note = NoteFor(r, st, why);
   if (!note.empty())
     row.note = note;
@@ -953,6 +999,13 @@ RequirementRow RowOf(ui::AppState& state, const req::Requirement& r,
       row.checked_at = e.checkedAt;
     row.input_hash = inputhash::Hex(e.inputHash);
     row.evidence_revision = e.revision;
+    if (e.reported) {
+      RequirementReported rep;
+      rep.by = e.reported->by;
+      if (!e.reported->version.empty())
+        rep.version = e.reported->version;
+      row.reported = std::move(rep);
+    }
   }
   return row;
 }
@@ -995,6 +1048,59 @@ RequirementsSummary SummaryOf(const std::vector<RequirementRow>& rows) {
 
 json RefreshExpressions(ui::AppState& state); // below, beside CheckOne
 
+int RuleStateRank(const std::string& st) {
+  if (st == "fail")
+    return 5;
+  if (st == "unresolved")
+    return 4;
+  if (st == "stale")
+    return 3;
+  if (st == "unchecked")
+    return 2;
+  if (st == "checking")
+    return 1;
+  return 0;
+}
+
+std::vector<RuleSummary> RulesOf(const std::vector<RequirementRow>& rows) {
+  std::vector<RuleSummary> out;
+  std::map<std::string, size_t> index;
+  for (const RequirementRow& r : rows) {
+    if (!r.rule || r.rule->empty())
+      continue;
+    auto [it, inserted] = index.emplace(*r.rule, out.size());
+    if (inserted) {
+      RuleSummary g;
+      g.rule = *r.rule;
+      g.state = r.state;
+      out.push_back(std::move(g));
+    }
+    RuleSummary& g = out[it->second];
+    g.requirements.push_back(r.id);
+    if (RuleStateRank(r.state) > RuleStateRank(g.state))
+      g.state = r.state;
+  }
+  return out;
+}
+
+std::vector<RequirementNeedsScript>
+NeedsScriptOf(const std::vector<RequirementRow>& rows) {
+  std::vector<RequirementNeedsScript> out;
+  for (const RequirementRow& row : rows) {
+    if (row.measure.value.value("kind", std::string()) != "reported")
+      continue;
+    if (row.state == "pass" || row.state == "fail")
+      continue;
+    RequirementNeedsScript ns;
+    ns.by = row.measure.value.value("by", std::string());
+    ns.id = row.id;
+    ns.name = row.name;
+    ns.state = row.state;
+    out.push_back(std::move(ns));
+  }
+  return out;
+}
+
 RequirementList RowsOf(ui::AppState& state, const std::vector<uint64_t>* only) {
   // An expression requirement is measured wherever its values moved: a row
   // read here is never stale for want of a Check.
@@ -1003,6 +1109,7 @@ RequirementList RowsOf(ui::AppState& state, const std::vector<uint64_t>* only) {
   for (const req::Requirement& r : state.requirements)
     if (!only || std::find(only->begin(), only->end(), r.id) != only->end())
       out.requirements.push_back(RowOf(state, r));
+  out.rules = RulesOf(out.requirements);
   out.summary = SummaryOf(out.requirements);
   // Requirements judged on a study peak that has not settled, under their
   // own heading (docs/simulation/README.md#a-peak-that-has-settled): a
@@ -1033,8 +1140,12 @@ RequirementsCheck CheckOf(RequirementList list) {
   RequirementsCheck out;
   out.all_pass = list.all_pass;
   out.requirements = std::move(list.requirements);
+  out.rules = std::move(list.rules);
   out.summary = list.summary;
   out.not_converged = std::move(list.not_converged);
+  std::vector<RequirementNeedsScript> ns = NeedsScriptOf(out.requirements);
+  if (!ns.empty())
+    out.needs_script = std::move(ns);
   return out;
 }
 
@@ -1090,11 +1201,14 @@ void RefuseUnresolvable(ui::AppState& state, const req::Requirement& r) {
     check(r.bound.max.expr, "bound.max");
     return;
   }
-  if (kind == "check_literals" && !r.measure.contains("document")) {
+  if (kind == "reported" ||
+      (kind == "check_literals" && !r.measure.contains("document"))) {
     CurrentHash(state, r, why);
     if (!why.empty())
-      throw std::runtime_error(why +
-                               ". Documents: " + DocumentCandidates(state));
+      throw std::runtime_error(
+          why + (kind == "check_literals"
+                     ? ". Documents: " + DocumentCandidates(state)
+                     : std::string()));
     return;
   }
   if (!DocSlot(state, r.Document(), req::DocumentKindFor(kind), &why))
@@ -3266,6 +3380,9 @@ Taken MeasureOn(ui::AppState& state, const req::Requirement& r,
     return MeasureContainedIn(state, m, ctx);
   if (kind == "cam_verify")
     return MeasureCamVerify(state, m, ctx);
+  if (kind == "reported")
+    throw std::runtime_error(
+        "a reported requirement is computed outside the app (report_evidence)");
   throw std::runtime_error("unknown measure kind '" + kind + "'");
 }
 
@@ -3281,7 +3398,7 @@ void Judge(ui::AppState& state, const req::Requirement& r, const Taken& t,
   e.value = t.value;
   e.unit = t.unit;
   e.detail = t.detail;
-  if (!req::IsNumericKind(r.Kind())) {
+  if (!r.IsNumeric()) {
     e.pass = t.pass;
     return;
   }
@@ -3473,6 +3590,26 @@ std::string EvidenceState(const req::Requirement& r) {
   return e.pass ? "pass" : "fail";
 }
 
+RequirementChange ChangeOfRow(const RequirementRow& row) {
+  RequirementChange out;
+  out.id = row.id;
+  out.name = row.name;
+  out.state = row.state;
+  out.bound = row.bound;
+  out.value = row.value;
+  out.unit = row.unit;
+  out.limit = row.limit;
+  out.limit_min = row.limit_min;
+  out.limit_max = row.limit_max;
+  out.note = row.note;
+  std::string finding;
+  for (const std::string& line : req::FindingLines(Answer(row)))
+    finding += (finding.empty() ? "" : "; ") + line;
+  if (!finding.empty())
+    out.finding = finding;
+  return out;
+}
+
 // Every `expression` requirement whose input hash moved, measured in place
 // (docs/requirements/README.md#expression): it costs microseconds, so it
 // never waits for a Check. Answers the rows whose state that changed, in
@@ -3493,23 +3630,7 @@ std::vector<RequirementChange> ChangedExpressions(ui::AppState& state) {
     CheckOne(state, r, Ctx{});
     if (EvidenceState(r) == before)
       continue;
-    const RequirementRow row = RowOf(state, r);
-    RequirementChange& out = changed.emplace_back();
-    out.id = r.id;
-    out.name = r.name;
-    out.state = row.state;
-    out.bound = row.bound;
-    out.value = row.value;
-    out.unit = row.unit;
-    out.limit = row.limit;
-    out.limit_min = row.limit_min;
-    out.limit_max = row.limit_max;
-    out.note = row.note;
-    std::string finding;
-    for (const std::string& line : req::FindingLines(Answer(row)))
-      finding += (finding.empty() ? "" : "; ") + line;
-    if (!finding.empty())
-      out.finding = finding;
+    changed.push_back(ChangeOfRow(RowOf(state, r)));
   }
   return changed;
 }
@@ -3529,19 +3650,32 @@ receipt::Receipt ReceiptFor(const std::vector<RequirementRow>& rows) {
   receipt::Receipt rec;
   for (const RequirementRow& row : rows) {
     const std::string& st = row.state;
-    const receipt::Oracle oracle{
-        "designer/requirement/" +
-            row.measure.value.value("kind", std::string()),
-        "1"};
+    const std::string kind = row.measure.value.value("kind", std::string());
+    receipt::Oracle oracle{"designer/requirement/" + kind, "1"};
+    receipt::Basis basis = receipt::Basis::Verified;
+    if (kind == "reported") {
+      const std::string by =
+          row.reported ? row.reported->by
+                       : row.measure.value.value("by", std::string("script"));
+      const std::string ver = (row.reported && row.reported->version)
+                                  ? *row.reported->version
+                                  : std::string();
+      oracle = receipt::Oracle{"script/" + by, ver};
+      basis = receipt::Basis::Reported;
+    }
     if (st == "pass" || st == "fail") {
       receipt::Claim c(row.name, oracle,
                        st == "pass" ? receipt::Verdict::Pass
                                     : receipt::Verdict::Fail);
+      c.basis = basis;
       c.value = row.value;
       c.unit = row.unit.value_or(std::string());
       rec.Add(std::move(c));
     } else {
-      rec.Unverifiable(row.name, oracle, st + ": " + row.note.value_or(st));
+      receipt::Claim c(row.name, oracle, receipt::Verdict::Unverifiable);
+      c.basis = basis;
+      c.note = st + ": " + row.note.value_or(st);
+      rec.Add(std::move(c));
     }
   }
   return rec;
@@ -3840,7 +3974,9 @@ public:
           "; what it measured before is kept (list_requirements)");
     RequirementsCheck out = CheckOf(RowsOf(state, &m_ids));
     out.checked = m_run->checked;
-    out.reused = m_ids.size() - std::min(m_ids.size(), m_run->checked);
+    const size_t waitScript = out.needs_script ? out.needs_script->size() : 0;
+    out.reused =
+        m_ids.size() - std::min(m_ids.size(), m_run->checked + waitScript);
     out.receipt = ReceiptOf(ReceiptFor(out.requirements));
     answer = Answer(out);
     return Next::Answer;
@@ -4523,6 +4659,10 @@ SweepPlan PlanSweep(ui::AppState& state, const RpcParams& p) {
     } else if (kind == "check_literals") {
       why = "it reads how the features are written, which a sweep does not "
             "change";
+    } else if (kind == "reported") {
+      why = "computed outside the app by '" +
+            r.measure.value("by", std::string()) +
+            "': a design sweep does not run external scripts";
     } else {
       why = "an assembly reads every part it places; the sweep rebuilds "
             "parts";
@@ -5045,12 +5185,17 @@ bool StartPanelDigests(ui::AppState& state) {
 // Each requirement's row while the digests are taken: its last evidence as
 // it stands, state "checking".
 json CheckingRows(ui::AppState& state) {
+  std::vector<RequirementRow> typed;
   json rows = json::array();
   for (const req::Requirement& r : state.requirements) {
-    json j = Row(state, r, "checking");
-    rows.push_back(std::move(j));
+    RequirementRow row = RowOf(state, r, "checking");
+    rows.push_back(Answer(row));
+    typed.push_back(std::move(row));
   }
-  return {{"requirements", rows}, {"summary", Summary(rows)}};
+  json rules = json::array();
+  for (const RuleSummary& g : RulesOf(typed))
+    rules.push_back(Answer(g));
+  return {{"requirements", rows}, {"rules", rules}, {"summary", Summary(rows)}};
 }
 
 json PanelRows(ui::AppState& state) {
@@ -5361,6 +5506,35 @@ json RefreshExpressionRequirements(ui::AppState& state) {
   return json::array();
 }
 
+std::vector<std::pair<uint64_t, std::string>>
+SnapshotReportedStates(ui::AppState& state) {
+  std::vector<std::pair<uint64_t, std::string>> out;
+  for (const req::Requirement& r : state.requirements)
+    if (r.Kind() == "reported")
+      out.emplace_back(r.id, RowOf(state, r).state);
+  return out;
+}
+
+nlohmann::json RefreshRequirementsAfterCall(
+    ui::AppState& state,
+    const std::vector<std::pair<uint64_t, std::string>>& beforeReported) {
+  std::vector<RequirementChange> changed;
+  for (const req::Requirement& r : state.requirements)
+    if (r.Kind() == "expression") {
+      changed = ChangedExpressions(state);
+      break;
+    }
+  for (const auto& [id, beforeState] : beforeReported) {
+    const req::Requirement* r = FindRequirement(state, id);
+    if (r == nullptr)
+      continue;
+    const RequirementRow row = RowOf(state, *r);
+    if (row.state != beforeState)
+      changed.push_back(ChangeOfRow(row));
+  }
+  return json(changed);
+}
+
 uint64_t StartRequirementsCheck(ui::AppState& state, bool recompute) {
   ui::RefreshLinks(state); // the gate (derived.md#copies-that-keep-up)
   if (ui::FindBackgroundJob(state, kJobKind))
@@ -5368,7 +5542,7 @@ uint64_t StartRequirementsCheck(ui::AppState& state, bool recompute) {
   std::vector<uint64_t> ids, asked;
   for (const req::Requirement& r : state.requirements) {
     asked.push_back(r.id);
-    if (recompute || !Current(state, r))
+    if (r.Kind() != "reported" && (recompute || !Current(state, r)))
       ids.push_back(r.id);
   }
   if (ids.empty())
@@ -5426,9 +5600,11 @@ std::unique_ptr<Parking> ParkRequirementsRequest(ui::AppState& state,
     const bool outlive =
         request.value("outlive_client", json(false)) == json(true);
     std::vector<uint64_t> todo;
-    for (uint64_t id : ids)
-      if (recompute || !Current(state, *FindRequirement(state, id)))
+    for (uint64_t id : ids) {
+      const req::Requirement& req = *FindRequirement(state, id);
+      if (req.Kind() != "reported" && (recompute || !Current(state, req)))
         todo.push_back(id);
+    }
     if (todo.empty())
       return nullptr;
     uint64_t job = 0;
@@ -5439,6 +5615,208 @@ std::unique_ptr<Parking> ParkRequirementsRequest(ui::AppState& state,
     return nullptr; // the handler says what is wrong
   }
 }
+
+namespace {
+
+bool HasDeclaredInputs(const req::Requirement& r) {
+  if (!r.measure.contains("inputs") || !r.measure.at("inputs").is_object())
+    return false;
+  const json& in = r.measure.at("inputs");
+  for (const char* k : {"documents", "studies", "motion_studies", "variables"})
+    if (in.contains(k) && in.at(k).is_array() && !in.at(k).empty())
+      return true;
+  return false;
+}
+
+ReportedEvidenceAnswer ReportEvidence(ui::AppState& state, const RpcParams& p) {
+  const json& rows = p.at("rows");
+  if (!rows.is_array())
+    throw std::runtime_error(
+        "report_evidence: `rows` is a list of {id, input_hash, value? | pass?, "
+        "values?, detail?, version?, error?}");
+
+  struct PendingReport {
+    size_t index = 0;
+    req::Evidence evidence;
+  };
+  std::vector<PendingReport> pending;
+  pending.reserve(rows.size());
+  std::set<uint64_t> seenIds;
+
+  for (size_t i = 0; i < rows.size(); ++i) {
+    const json& raw = rows[i];
+    readctx::RefuseUnknownKeys(raw,
+                               {"id", "input_hash", "value", "pass", "values",
+                                "detail", "version", "error"},
+                               "report_evidence row");
+    if (!raw.contains("id") || !readctx::IsWhole(raw.at("id")))
+      throw std::runtime_error(
+          "report_evidence row: `id` must be a requirement id (whole number)");
+    const uint64_t id = raw.at("id").get<uint64_t>();
+    const req::Requirement& live = NeedRequirement(state, id);
+    if (!seenIds.insert(id).second)
+      throw std::runtime_error("report_evidence: requirement " +
+                               std::to_string(id) +
+                               " appears more than once in `rows`");
+    if (live.Kind() != "reported")
+      throw std::runtime_error("report_evidence: requirement " +
+                               std::to_string(id) + " ('" + live.name +
+                               "') has measure kind '" + live.Kind() +
+                               "', not 'reported'");
+
+    if (!raw.contains("input_hash") || !raw.at("input_hash").is_string())
+      throw std::runtime_error(
+          "report_evidence: requirement " + std::to_string(id) +
+          " needs string `input_hash` (0x + 16 hex digits)");
+    const std::string hashText = raw.at("input_hash").get<std::string>();
+    uint64_t reportedHash = 0;
+    if (!inputhash::FromHex(hashText, reportedHash))
+      throw std::runtime_error("report_evidence: requirement " +
+                               std::to_string(id) + " input_hash '" + hashText +
+                               "' is not 0x + 16 hex digits");
+
+    std::string why;
+    const uint64_t current = CurrentHash(state, live, why);
+    if (!why.empty())
+      throw std::runtime_error("report_evidence: requirement " +
+                               std::to_string(id) + " ('" + live.name +
+                               "') is unresolved: " + why);
+    if (reportedHash != current)
+      throw ContractError(
+          "report_evidence", "stale_revision",
+          "/params/rows/" + std::to_string(i) + "/input_hash",
+          inputhash::Hex(current), hashText,
+          "report_evidence: requirement " + std::to_string(id) + " ('" +
+              live.name + "') is stale: reported against " + hashText +
+              ", current input_hash is " + inputhash::Hex(current));
+
+    req::Evidence ev;
+    ev.taken = true;
+    ev.inputHash = current;
+    ev.revision = live.revision;
+    ev.checkedAt = Now();
+
+    std::string version;
+    if (raw.contains("version")) {
+      if (!raw.at("version").is_string())
+        throw std::runtime_error("report_evidence: requirement " +
+                                 std::to_string(id) +
+                                 " `version` must be a string");
+      version = raw.at("version").get<std::string>();
+    }
+    ev.reported = req::Evidence::Reported{
+        live.measure.value("by", std::string()), std::move(version)};
+
+    json detail = json::object();
+    if (raw.contains("detail")) {
+      if (!raw.at("detail").is_object())
+        throw std::runtime_error("report_evidence: requirement " +
+                                 std::to_string(id) +
+                                 " `detail` must be a JSON object");
+      detail = raw.at("detail");
+      if (detail.contains("findings") && !detail.at("findings").is_array())
+        throw std::runtime_error(
+            "report_evidence: requirement " + std::to_string(id) +
+            " `detail.findings` must be a list of strings");
+    }
+
+    bool hasValues = false;
+    if (raw.contains("values")) {
+      const json& vals = raw.at("values");
+      if (!vals.is_object())
+        throw std::runtime_error(
+            "report_evidence: requirement " + std::to_string(id) +
+            " `values` must be an object {name: number | string}");
+      for (const auto& [k, v] : vals.items()) {
+        if (!((v.is_number() && std::isfinite(v.get<double>())) ||
+              v.is_string()))
+          throw std::runtime_error("report_evidence: requirement " +
+                                   std::to_string(id) + " `values['" + k +
+                                   "']` must be a finite number or string");
+      }
+      if (!vals.empty()) {
+        if (detail.contains("values"))
+          throw std::runtime_error(
+              "report_evidence: requirement " + std::to_string(id) +
+              " names `values` both at top level and in `detail.values`");
+        detail["values"] = vals;
+        hasValues = true;
+      }
+    }
+
+    if (raw.contains("error")) {
+      if (!raw.at("error").is_string() ||
+          raw.at("error").get<std::string>().empty())
+        throw std::runtime_error("report_evidence: requirement " +
+                                 std::to_string(id) +
+                                 " `error` must be a non-empty string");
+      if (raw.contains("value") || raw.contains("pass"))
+        throw std::runtime_error(
+            "report_evidence: requirement " + std::to_string(id) +
+            " cannot set `error` alongside `value` or `pass`");
+      ev.error = raw.at("error").get<std::string>();
+      ev.pass = false;
+      ev.detail = std::move(detail);
+    } else {
+      if (!HasDeclaredInputs(live) && !hasValues)
+        throw std::runtime_error(
+            "report_evidence: requirement " + std::to_string(id) + " ('" +
+            live.name +
+            "') declares no `inputs` and reports no `values`: name what it "
+            "was computed from");
+
+      if (live.IsNumeric()) {
+        if (raw.contains("pass"))
+          throw std::runtime_error(
+              "report_evidence: requirement " + std::to_string(id) +
+              " is a numeric requirement (bound `" + live.bound.kind +
+              "`): report `value`, not `pass`");
+        if (!raw.contains("value") || !raw.at("value").is_number() ||
+            !std::isfinite(raw.at("value").get<double>()))
+          throw std::runtime_error("report_evidence: requirement " +
+                                   std::to_string(id) +
+                                   " is numeric: finite `value` is required");
+        Taken t;
+        t.value = raw.at("value").get<double>();
+        t.unit = live.measure.value("unit", std::string());
+        t.detail = std::move(detail);
+        Judge(state, live, t, ev);
+      } else {
+        if (raw.contains("value"))
+          throw std::runtime_error(
+              "report_evidence: requirement " + std::to_string(id) +
+              " is a verdict requirement (bound `pass`): report `pass`, not "
+              "`value`");
+        if (!raw.contains("pass") || !raw.at("pass").is_boolean())
+          throw std::runtime_error("report_evidence: requirement " +
+                                   std::to_string(id) +
+                                   " is a verdict: boolean `pass` is required");
+        ev.pass = raw.at("pass").get<bool>();
+        ev.detail = std::move(detail);
+      }
+    }
+
+    const size_t idx = static_cast<size_t>(&live - state.requirements.data());
+    pending.push_back({idx, std::move(ev)});
+  }
+
+  for (PendingReport& pr : pending)
+    state.requirements[pr.index].evidence = std::move(pr.evidence);
+  if (!pending.empty())
+    MarkRequirementsEdited(state);
+
+  RequirementList list = RowsOf(state, nullptr);
+  ReportedEvidenceAnswer out;
+  out.receipt = ReceiptOf(ReceiptFor(list.requirements));
+  out.all_pass = list.all_pass;
+  out.not_converged = std::move(list.not_converged);
+  out.requirements = std::move(list.requirements);
+  out.rules = std::move(list.rules);
+  out.summary = list.summary;
+  return out;
+}
+
+} // namespace
 
 std::optional<json> HandleRequirementsRpc(ui::AppState& state,
                                           const std::string& m,
@@ -5455,6 +5833,7 @@ std::optional<json> HandleRequirementsRpc(ui::AppState& state,
     if (r.name.empty())
       throw std::runtime_error("a requirement needs a name: what it is");
     r.source = p.value("source", std::string());
+    r.rule = p.value("rule", std::string());
     r.measure = p.at("measure");
     // A verdict (contact, insertion, contained_in, sourced...) has one
     // bound, `pass`, so it need not be spelled; a number's must be.
@@ -5463,8 +5842,12 @@ std::optional<json> HandleRequirementsRpc(ui::AppState& state,
                                      r.measure.at("kind").is_string()
                                  ? r.measure.at("kind").get<std::string>()
                                  : std::string();
+    const bool verdictReported = kind == "reported" && r.measure.is_object() &&
+                                 !r.measure.contains("unit");
     if (!p.contains("bound") && !kind.empty() &&
-        !req::MeasureKeys(kind).empty() && !req::IsNumericKind(kind))
+        (verdictReported ||
+         (kind != "reported" && !req::MeasureKeys(kind).empty() &&
+          !req::IsNumericKind(kind))))
       r.bound = PassBound();
     else
       r.bound = req::BoundFromJson(p.at("bound"));
@@ -5480,6 +5863,8 @@ std::optional<json> HandleRequirementsRpc(ui::AppState& state,
       r.name = p.at("name").get<std::string>();
     if (p.contains("source"))
       r.source = p.at("source").get<std::string>();
+    if (p.contains("rule"))
+      r.rule = p.at("rule").get<std::string>();
     if (p.contains("measure"))
       r.measure = p.at("measure");
     if (p.contains("bound"))
@@ -5509,6 +5894,10 @@ std::optional<json> HandleRequirementsRpc(ui::AppState& state,
     const RequirementList answer = RowsOf(state, nullptr);
     return remote::Answer(answer);
   }
+  if (m == "report_evidence") {
+    const ReportedEvidenceAnswer answer = ReportEvidence(state, p);
+    return remote::Answer(answer);
+  }
   if (m == "check_requirements") {
     ui::ReapBackgroundJobs(state);
     std::vector<uint64_t> ids;
@@ -5530,9 +5919,11 @@ std::optional<json> HandleRequirementsRpc(ui::AppState& state,
           std::to_string(ui::FindBackgroundJob(state, kJobKind)->id) +
           "): study_status {job} follows it, cancel_study {job} stops it");
     std::vector<uint64_t> todo;
-    for (uint64_t id : ids)
-      if (recompute || !Current(state, *FindRequirement(state, id)))
+    for (uint64_t id : ids) {
+      const req::Requirement& req = *FindRequirement(state, id);
+      if (req.Kind() != "reported" && (recompute || !Current(state, req)))
         todo.push_back(id);
+    }
     if (async && !todo.empty()) {
       uint64_t job = 0;
       StartCheck(state, todo, ids, recompute, outlive ? 0 : state.rpcConnection,
@@ -5556,7 +5947,8 @@ std::optional<json> HandleRequirementsRpc(ui::AppState& state,
     LogFindings(state, ids);
     RequirementsCheck out = CheckOf(RowsOf(state, &ids));
     out.checked = checked;
-    out.reused = ids.size() - checked;
+    const size_t waitScript = out.needs_script ? out.needs_script->size() : 0;
+    out.reused = ids.size() - std::min(ids.size(), checked + waitScript);
     out.receipt = ReceiptOf(ReceiptFor(out.requirements));
     return remote::Answer(out);
   }

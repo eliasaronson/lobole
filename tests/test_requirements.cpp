@@ -13,14 +13,20 @@
 #include "core/Feature.h"
 #include "core/InputHash.h"
 #include "core/Occurrence.h"
+#include "core/Receipt.h"
 #include "core/Requirements.h"
+#include "core/fem/FemStudy.h"
+#include "core/fem/SimDocument.h"
 #include "core/io/Serialization.h"
 #include "remote/RemoteRequirements.h"
+#include "remote/RpcErrors.h"
 #include "ui/AppState.h"
 #include "ui/AssemblyActions.h"
 #include "ui/BackgroundJobs.h"
 #include "ui/DocumentSlots.h"
 #include "ui/ProjectActions.h"
+#include "ui/RequirementsPanel.h"
+#include "ui/SimRunActions.h"
 #include "ui/VariableActions.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -766,4 +772,395 @@ TEST_CASE("The requirements panel takes the bodies' digests off the frame",
   CHECK(memo.Digest() == own.Digest());
   CHECK(remote::testing::RequirementInputHash(state, id) != 0);
   remote::testing::SetPanelDigestMinimum(0);
+}
+
+TEST_CASE("reported requirement validation and refusals name what is accepted",
+          "[requirements]") {
+  // Core schema validation.
+  CHECK_THAT(Refusal({{"kind", "reported"}}, {{"kind", "pass"}}),
+             ContainsSubstring("needs `by`"));
+  CHECK_THAT(Refusal({{"kind", "reported"}, {"by", ""}}, {{"kind", "pass"}}),
+             ContainsSubstring("`by` cannot be empty"));
+  CHECK_THAT(Refusal({{"kind", "reported"}, {"by", "calc"}},
+                     {{"kind", "at_most"}, {"value", 10.0}}),
+             ContainsSubstring("set a non-empty `unit`"));
+  CHECK_THAT(Refusal({{"kind", "reported"}, {"by", "calc"}, {"unit", ""}},
+                     {{"kind", "at_most"}, {"value", 10.0}}),
+             ContainsSubstring("`unit` cannot be empty"));
+  CHECK_THAT(Refusal({{"kind", "reported"}, {"by", "calc"}, {"unit", "deg"}},
+                     {{"kind", "pass"}}),
+             ContainsSubstring("omit `unit`"));
+  CHECK_THAT(
+      Refusal(
+          {{"kind", "reported"}, {"by", "calc"}, {"inputs", {{"bogus", {1}}}}},
+          {{"kind", "pass"}}),
+      ContainsSubstring("unknown key 'bogus'"));
+
+  // App-reference & report_evidence refusals.
+  ReqApp app;
+  const uint64_t part = app.PartId();
+  CHECK_THAT(app.Refusal("add_requirement",
+                         {{"name", "missing doc"},
+                          {"measure",
+                           {{"kind", "reported"},
+                            {"by", "calc"},
+                            {"inputs", {{"documents", {part + 999}}}}}},
+                          {"bound", {{"kind", "pass"}}}}),
+             ContainsSubstring("names no document"));
+  CHECK_THAT(app.Refusal("add_requirement",
+                         {{"name", "missing var"},
+                          {"measure",
+                           {{"kind", "reported"},
+                            {"by", "calc"},
+                            {"inputs", {{"variables", {"no_such_var"}}}}}},
+                          {"bound", {{"kind", "pass"}}}}),
+             ContainsSubstring("no project variable 'no_such_var'"));
+  CHECK_THAT(
+      app.Refusal(
+          "add_requirement",
+          {{"name", "missing study"},
+           {"measure",
+            {{"kind", "reported"},
+             {"by", "calc"},
+             {"inputs",
+              {{"studies", {{{"document", part}, {"study", "Nope"}}}}}}}},
+           {"bound", {{"kind", "pass"}}}}),
+      ContainsSubstring("no study \"Nope\""));
+
+  REQUIRE(ui::SetProjectVariable(app.state, "track", "1210", ""));
+  const uint64_t numId = app.Add("tilt angle",
+                                 {{"kind", "reported"},
+                                  {"by", "fs_ev/fs_tilt"},
+                                  {"inputs", {{"variables", {"track"}}}},
+                                  {"unit", "deg"}},
+                                 {{"kind", "at_least"}, {"value", 60.0}});
+  const uint64_t verdId = app.Add("hoop check",
+                                  {{"kind", "reported"},
+                                   {"by", "fs_ev/fs_frame"},
+                                   {"inputs", {{"documents", {part}}}}},
+                                  {{"kind", "pass"}});
+  const uint64_t bareId =
+      app.Add("bare report", {{"kind", "reported"}, {"by", "fs_ev/fs_frame"}},
+              {{"kind", "pass"}});
+  const uint64_t appVolId =
+      app.Add("vol", {{"kind", "volume"}, {"document", part}},
+              {{"kind", "at_most"}, {"value", 1e6}});
+
+  const std::string numHash =
+      app.Row(numId).at("current_input_hash").get<std::string>();
+  const std::string verdHash =
+      app.Row(verdId).at("current_input_hash").get<std::string>();
+  const std::string bareHash =
+      app.Row(bareId).at("current_input_hash").get<std::string>();
+
+  // Type mismatches & missing provenance.
+  CHECK_THAT(
+      app.Refusal(
+          "report_evidence",
+          {{"rows",
+            {{{"id", numId}, {"input_hash", numHash}, {"pass", true}}}}}),
+      ContainsSubstring("report `value`, not `pass`"));
+  CHECK_THAT(
+      app.Refusal(
+          "report_evidence",
+          {{"rows",
+            {{{"id", verdId}, {"input_hash", verdHash}, {"value", 1.0}}}}}),
+      ContainsSubstring("report `pass`, not `value`"));
+  CHECK_THAT(
+      app.Refusal(
+          "report_evidence",
+          {{"rows",
+            {{{"id", bareId}, {"input_hash", bareHash}, {"pass", true}}}}}),
+      ContainsSubstring("declares no `inputs` and reports no `values`"));
+  CHECK_THAT(
+      app.Refusal(
+          "report_evidence",
+          {{"rows",
+            {{{"id", appVolId}, {"input_hash", numHash}, {"value", 1.0}}}}}),
+      ContainsSubstring("not 'reported'"));
+
+  // Report valid evidence on numId first, then check stale_revision &
+  // atomicity.
+  app.Call("report_evidence", {{"rows",
+                                {{{"id", numId},
+                                  {"input_hash", numHash},
+                                  {"value", 62.0},
+                                  {"version", "1"}}}}});
+  CHECK(app.Row(numId).at("state") == "pass");
+
+  // Wrong input_hash is refused with stale_revision, leaving existing evidence
+  // untouched.
+  CHECK_THAT(
+      app.Refusal("report_evidence", {{"rows",
+                                       {{{"id", numId},
+                                         {"input_hash", "0xdeadbeefcafebabe"},
+                                         {"value", 50.0}}}}}),
+      ContainsSubstring("stale"));
+  CHECK(app.Row(numId).at("state") == "pass");
+  CHECK(app.Row(numId).at("value") == 62.0);
+
+  // Two rows where the second is refused: all-or-nothing, so the first is NOT
+  // written.
+  CHECK_THAT(
+      app.Refusal(
+          "report_evidence",
+          {{"rows",
+            {{{"id", verdId}, {"input_hash", verdHash}, {"pass", true}},
+             {{"id", bareId}, {"input_hash", bareHash}, {"pass", true}}}}}),
+      ContainsSubstring("declares no `inputs`"));
+  CHECK(app.Row(verdId).at("state") == "unchecked");
+}
+
+TEST_CASE("reported requirements track staleness, bounds, receipts, variables, "
+          "and rules",
+          "[requirements]") {
+  ReqApp app;
+  ui::AppState& state = app.state;
+  REQUIRE(ui::SetProjectVariable(state, "load_n", "500", ""));
+  REQUIRE(ui::SetProjectVariable(state, "beam_h", "10", ""));
+  REQUIRE(ui::SetProjectVariable(state, "min_tilt", "60", ""));
+
+  // Part 1 (declared) and Part 2 (undeclared).
+  auto box = std::make_unique<BoxFeature>("Beam", glm::dvec3(0, 0, 0), 80.0,
+                                          10.0, 10.0);
+  box->height.expr = "beam_h";
+  box->SetMaterial("steel");
+  state.document->AddFeature(std::move(box));
+  REQUIRE(state.document->Regenerate());
+  const uint64_t part1 = app.PartId();
+  const size_t part2Idx = ui::AddPart(state, "Unused");
+  const uint64_t part2 = state.parts[part2Idx].id;
+  state.document->AddFeature(std::make_unique<BoxFeature>(
+      "Aux", glm::dvec3(0, 0, 0), 10.0, 10.0, 10.0));
+  REQUIRE(state.document->Regenerate());
+  ui::SetActivePart(state, 0);
+
+  // A simulation study on part 1 whose load magnitude comes from a FEM study.
+  fem::SimDocument sim;
+  sim.SetSubject({fem::SubjectKind::Part, part1, 0, "Part 1"});
+  fem::Study st;
+  st.id = sim.AllocateId();
+  st.name = "Static";
+  st.type = fem::AnalysisType::Static;
+  st.meshSize = 5.0;
+  const auto& body = state.document->GetBodies()[0];
+  fem::Load fix;
+  fix.id = sim.AllocateId();
+  fix.type = fem::LoadType::Fixed;
+  fix.face =
+      ElementRef{body.createdBy, std::to_string(body.createdBy) + "/face0"};
+  st.loads.push_back(fix);
+  fem::Load force;
+  force.id = sim.AllocateId();
+  force.type = fem::LoadType::Force;
+  force.face =
+      ElementRef{body.createdBy, std::to_string(body.createdBy) + "/face1"};
+  force.magnitude = 500.0;
+  force.direction = glm::dvec3(0, 0, -1);
+  st.loads.push_back(force);
+  const uint64_t studyId = st.id;
+  sim.RestoreStudy(st);
+  const size_t simIdx = ui::AddSimulation(state, "Sim", std::move(sim));
+  ui::SetActivePart(state, 0);
+
+  const uint64_t repId =
+      app.Call("add_requirement",
+               {{"name", "tilt"},
+                {"rule", "T 2.9.3"},
+                {"measure",
+                 {{"kind", "reported"},
+                  {"by", "fs_ev/fs_tilt"},
+                  {"inputs",
+                   {{"documents", {part1}},
+                    {"studies", {{{"document", part1}, {"study", studyId}}}},
+                    {"variables", {"load_n"}}}},
+                  {"unit", "deg"}}},
+                {"bound", {{"kind", "at_least"}, {"value", "min_tilt"}}}})
+          .at("id")
+          .get<uint64_t>();
+  const uint64_t appVolId =
+      app.Call("add_requirement",
+               {{"name", "beam vol"},
+                {"rule", "T 2.9.3"},
+                {"measure", {{"kind", "volume"}, {"document", part1}}},
+                {"bound", {{"kind", "at_most"}, {"value", 1e6}}}})
+          .at("id")
+          .get<uint64_t>();
+
+  // Unchecked initially, with script note.
+  json row = app.Row(repId);
+  CHECK(row.at("state") == "unchecked");
+  CHECK(row.at("note") == "computed by fs_ev/fs_tilt: run it and report again");
+  CHECK_THAT(Finding(row), ContainsSubstring("computed by fs_ev/fs_tilt"));
+
+  // Rules roll-up starts at unchecked (over unchecked + unchecked).
+  json listed = app.Call("list_requirements", json::object());
+  REQUIRE(listed.at("rules").size() == 1);
+  CHECK(listed.at("rules")[0].at("rule") == "T 2.9.3");
+  CHECK(listed.at("rules")[0].at("state") == "unchecked");
+  CHECK(listed.at("rules")[0].at("requirements") ==
+        json::array({repId, appVolId}));
+
+  // Report fail under expression bound: limit kept, FindingLines includes
+  // values.
+  const std::string h1 = row.at("current_input_hash").get<std::string>();
+  app.Call("report_evidence", {{"rows",
+                                {{{"id", repId},
+                                  {"input_hash", h1},
+                                  {"value", 57.2},
+                                  {"values", {{"track", 1210}, {"cog_z", 291}}},
+                                  {"version", "2.1"}}}}});
+  row = app.Row(repId);
+  CHECK(row.at("state") == "fail");
+  CHECK(row.at("limit") == 60.0);
+  CHECK(row.at("reported") ==
+        json{{"by", "fs_ev/fs_tilt"}, {"version", "2.1"}});
+  CHECK_THAT(Finding(row),
+             ContainsSubstring("measured 57.2 deg (cog_z 291, track 1210), "
+                               "must be >= 60 deg"));
+
+  // Rule rolls fail over unchecked.
+  listed = app.Call("list_requirements", json::object());
+  CHECK(listed.at("rules")[0].at("state") == "fail");
+
+  // Report passing value; remove appVolId temporarily to test single-row
+  // receipt.
+  app.Call("report_evidence", {{"rows",
+                                {{{"id", repId},
+                                  {"input_hash", h1},
+                                  {"value", 62.0},
+                                  {"values", {{"track", 1210}}},
+                                  {"version", "2.1"}}}}});
+  CHECK(app.Row(repId).at("state") == "pass");
+  const json chkPassOnly = app.Call("check_requirements", {{"ids", {repId}}});
+  CHECK(chkPassOnly.at("receipt").at("standing") == "provisional");
+  CHECK(chkPassOnly.at("receipt").at("claims")[0].at("basis") == "reported");
+  CHECK(chkPassOnly.at("receipt").at("claims")[0].at("oracle") ==
+        json{{"id", "script/fs_ev/fs_tilt"}, {"version", "2.1"}});
+
+  // Check all requirements -> appVolId becomes pass, rule T 2.9.3 rolls pass.
+  const json chkAll = app.Call("check_requirements", json::object());
+  CHECK(chkAll.at("all_pass") == true);
+  CHECK(chkAll.at("rules")[0].at("state") == "pass");
+  CHECK_FALSE(chkAll.contains("needs_script"));
+
+  // Editing an undeclared part leaves repId pass.
+  state.parts[part2Idx].doc->AddFeature(std::make_unique<BoxFeature>(
+      "Aux2", glm::dvec3(20, 0, 0), 5.0, 5.0, 5.0));
+  REQUIRE(state.parts[part2Idx].doc->Regenerate());
+  CHECK(app.Row(repId).at("state") == "pass");
+
+  // Editing the declared part makes repId stale.
+  state.document->AddFeature(
+      std::make_unique<BoxFeature>("Rib", glm::dvec3(10, 0, 0), 5.0, 5.0, 5.0));
+  REQUIRE(state.document->Regenerate());
+  CHECK(app.Row(repId).at("state") == "stale");
+  const std::string h2 =
+      app.Row(repId).at("current_input_hash").get<std::string>();
+  CHECK(h2 != h1);
+  app.Call("report_evidence",
+           {{"rows", {{{"id", repId}, {"input_hash", h2}, {"value", 63.0}}}}});
+  CHECK(app.Row(repId).at("state") == "pass");
+
+  // Editing the declared variable makes it stale.
+  REQUIRE(ui::SetProjectVariable(state, "load_n", "750", ""));
+  CHECK(app.Row(repId).at("state") == "stale");
+  const std::string h3 =
+      app.Row(repId).at("current_input_hash").get<std::string>();
+  app.Call("report_evidence",
+           {{"rows", {{{"id", repId}, {"input_hash", h3}, {"value", 63.0}}}}});
+  CHECK(app.Row(repId).at("state") == "pass");
+
+  // Editing the declared FEM study's load makes it stale.
+  fem::SimDocument* liveSim = ui::SimBySlotId(state, state.parts[simIdx].id);
+  REQUIRE(liveSim != nullptr);
+  fem::Study editedStudy = *liveSim->FindStudy(studyId);
+  editedStudy.loads[1].magnitude = 900.0;
+  REQUIRE(liveSim->ReplaceStudy(editedStudy));
+  CHECK(app.Row(repId).at("state") == "stale");
+
+  // check_requirements skips reported, lists needs_script, receipt Unverified.
+  const json chkStale = app.Call("check_requirements", json::object());
+  CHECK(chkStale.at("all_pass") == false);
+  CHECK(chkStale.at("checked") == 1); // only appVolId checked
+  REQUIRE(chkStale.contains("needs_script"));
+  REQUIRE(chkStale.at("needs_script").size() == 1);
+  CHECK(chkStale.at("needs_script")[0].at("id") == repId);
+  CHECK(chkStale.at("needs_script")[0].at("by") == "fs_ev/fs_tilt");
+  CHECK(chkStale.at("needs_script")[0].at("state") == "stale");
+  CHECK(chkStale.at("receipt").at("standing") == "unverified");
+  CHECK(chkStale.at("rules")[0].at("state") == "stale");
+
+  // DesignSweep skips reported rows and names them under not_swept.
+  const json sweepPlan = ui::GetRequirementsEngine().sweepPlan(
+      state,
+      {{"variables", {{{"name", "beam_h"}, {"min", 8.0}, {"max", 12.0}}}}});
+  bool foundInNotSwept = false;
+  for (const json& ns : sweepPlan.at("not_swept"))
+    if (ns.at("id") == repId && ns.at("kind") == "reported")
+      foundInNotSwept = true;
+  CHECK(foundInNotSwept);
+
+  // delete_variable refuses while inputs.variables names it; rename rewrites
+  // it.
+  std::vector<std::string> refs;
+  CHECK_FALSE(ui::RemoveProjectVariable(state, "load_n", &refs));
+  REQUIRE_FALSE(refs.empty());
+  CHECK_THAT(refs[0], ContainsSubstring("tilt"));
+  CHECK(ui::RenameProjectVariable(state, "load_n", "force_n"));
+  const json renamedRow = app.Row(repId);
+  CHECK(renamedRow.at("measure").at("inputs").at("variables") ==
+        json::array({"force_n"}));
+
+  // Deleting a declared document turns the reported requirement unresolved.
+  std::string delWhy;
+  // Detach simulation first? Keeping part2, let's add a second reported req on
+  // part2 & delete part2.
+  const uint64_t onPart2 = app.Add("part2 check",
+                                   {{"kind", "reported"},
+                                    {"by", "aux"},
+                                    {"inputs", {{"documents", {part2}}}}},
+                                   {{"kind", "pass"}});
+  CHECK(ui::DeletePart(state, part2Idx, &delWhy));
+  CHECK(app.Row(onPart2).at("state") == "unresolved");
+  CHECK_THAT(app.Row(onPart2).at("note").get<std::string>(),
+             ContainsSubstring("names no document"));
+}
+
+TEST_CASE("the vNEXT reported golden round-trips with its evidence current",
+          "[requirements][serialization]") {
+  const std::string goldenPath =
+      (std::filesystem::path(TestSourceDir()) /
+       "tests/golden/vNEXT-reported-requirement.json")
+          .string();
+  ui::AppState opened;
+  std::string err;
+  REQUIRE(ui::OpenProject(opened, goldenPath, &err));
+
+  const json listed = remote::RequirementRows(opened);
+  REQUIRE(listed.at("requirements").size() == 3);
+  const json& r0 = listed.at("requirements")[0];
+  const json& r1 = listed.at("requirements")[1];
+  const json& r2 = listed.at("requirements")[2];
+  CHECK(r0.at("rule") == "T 2.9.3");
+  CHECK(r1.at("rule") == "T 3.10.1");
+  CHECK(r2.at("rule") == "T 2.9.3");
+  CHECK(r0.at("state") == "pass");
+  CHECK(r1.at("state") == "pass");
+  CHECK(r0.at("reported") == json{{"by", "fs_ev/fs_tilt"}, {"version", "1"}});
+  CHECK(r1.at("reported") == json{{"by", "fs_ev/fs_frame"}});
+
+  // Round-trip save + reopen to a temporary path keeps reported evidence
+  // current.
+  const auto tmp =
+      std::filesystem::temp_directory_path() / "lobole_vnext_reported_rt.json";
+  std::filesystem::remove(tmp);
+  REQUIRE(ui::SaveProject(opened, tmp.string(), &err));
+  ui::AppState reopened;
+  REQUIRE(ui::OpenProject(reopened, tmp.string(), &err));
+  std::filesystem::remove(tmp);
+  const json after = remote::RequirementRows(reopened);
+  CHECK(after.at("requirements")[0].at("state") == "pass");
+  CHECK(after.at("requirements")[1].at("state") == "pass");
+  CHECK(after.at("requirements")[2].at("rule") == "T 2.9.3");
 }

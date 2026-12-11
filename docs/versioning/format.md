@@ -415,6 +415,7 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
+| vNEXT | Measure kind `reported` {`by`, `inputs`? {`documents`?, `studies`?, `motion_studies`?, `variables`?}, `unit`?} recorded by `report_evidence` ([reported](../requirements/README.md#reported)), its evidence's `reported` {`by`, `version`?} and `detail.values`, and the optional requirement `rule` clause on any requirement. An older build refuses the unknown kind and keys. Golden `vNEXT-reported-requirement` |
 
 ## Paths in a project
 

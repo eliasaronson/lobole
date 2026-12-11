@@ -173,6 +173,10 @@ const std::vector<KindSpec>& Specs() {
        "part",
        {"expression", "unit", "document", "configuration"},
        {"expression"}},
+      // Computed outside the app and recorded by `report_evidence`, keyed on
+      // its declared inputs (`by` shown, never executed). A number carries
+      // `unit`; a verdict omits it and is bounded `pass`.
+      {"reported", false, "", {"by", "inputs", "unit"}, {"by"}},
   };
   return specs;
 }
@@ -262,17 +266,17 @@ void ValidateTypes(const std::string& kind, const char* document,
   for (const char* k : {"allow_unverified", "allow_skipped", "whole_range"})
     if (m.contains(k) && !m.at(k).is_boolean())
       refuse(k, "true or false");
-  for (const char* k : {"offset", "resolution", "allowance_mm", "lead_in_mm",
-                        "speed_rpm", "max_pressure_angle_deg", "within_deg",
-                        "deflection_mm", "fold_deg", "permissible_strain_pct",
-                        "design_factor"})
+  for (const char* k :
+       {"offset", "resolution", "allowance_mm", "lead_in_mm", "speed_rpm",
+        "max_pressure_angle_deg", "within_deg", "deflection_mm", "fold_deg",
+        "permissible_strain_pct", "design_factor"})
     if (m.contains(k) && !m.at(k).is_number())
       refuse(k, "a number");
   for (const char* k : {"samples", "rotations"})
     if (m.contains(k) &&
         !(m.at(k).is_number_integer() && m.at(k).get<int64_t>() >= 1))
       refuse(k, "a whole number");
-  for (const char* k : {"expression", "unit"})
+  for (const char* k : {"by", "expression", "unit"})
     if (m.contains(k) && !m.at(k).is_string())
       refuse(k, "text");
 }
@@ -620,6 +624,73 @@ void ValidateValues(const std::string& kind, const json& m) {
       throw std::runtime_error(
           "cam_verify allow_uncut is a list of what-prefixes ('M4') the job "
           "may leave uncut");
+  } else if (kind == "reported") {
+    if (m.at("by").get<std::string>().empty())
+      throw std::runtime_error(
+          "measure reported: `by` cannot be empty (name who computes it)");
+    if (m.contains("unit") && m.at("unit").get<std::string>().empty())
+      throw std::runtime_error("measure reported: `unit` cannot be empty");
+    if (m.contains("inputs")) {
+      const json& in = m.at("inputs");
+      if (!in.is_object())
+        throw std::runtime_error(
+            "measure reported: `inputs` is {documents?, studies?, "
+            "motion_studies?, variables?}, not " +
+            in.dump());
+      readctx::RefuseUnknownKeys(
+          in, {"documents", "studies", "motion_studies", "variables"},
+          "measure reported.inputs");
+      if (in.contains("documents")) {
+        const json& docs = in.at("documents");
+        if (!docs.is_array())
+          throw std::runtime_error(
+              "measure reported: `inputs.documents` is a list of document ids");
+        for (const json& d : docs)
+          if (!readctx::IsWhole(d))
+            throw std::runtime_error(
+                "measure reported: `inputs.documents` takes document ids "
+                "(whole numbers), not " +
+                d.dump());
+      }
+      for (const char* k : {"studies", "motion_studies"}) {
+        if (!in.contains(k))
+          continue;
+        const json& arr = in.at(k);
+        if (!arr.is_array())
+          throw std::runtime_error(std::string("measure reported: `inputs.") +
+                                   k +
+                                   "` is a list of {document, study} objects");
+        for (const json& s : arr) {
+          readctx::RefuseUnknownKeys(s, {"document", "study"},
+                                     std::string("measure reported.inputs.") +
+                                         k);
+          if (!s.contains("document") || !readctx::IsWhole(s.at("document")))
+            throw std::runtime_error(std::string("measure reported.inputs.") +
+                                     k + ": `document` is a document id, not " +
+                                     s.dump());
+          if (!s.contains("study") ||
+              !(readctx::IsWhole(s.at("study")) ||
+                (s.at("study").is_string() &&
+                 !s.at("study").get<std::string>().empty())))
+            throw std::runtime_error(
+                std::string("measure reported.inputs.") + k +
+                ": `study` is a study id or non-empty name, not " + s.dump());
+        }
+      }
+      if (in.contains("variables")) {
+        const json& vars = in.at("variables");
+        if (!vars.is_array())
+          throw std::runtime_error(
+              "measure reported: `inputs.variables` is a list of variable "
+              "names");
+        for (const json& v : vars)
+          if (!v.is_string() || v.get<std::string>().empty())
+            throw std::runtime_error(
+                "measure reported: `inputs.variables` takes variable names "
+                "(non-empty text), not " +
+                v.dump());
+      }
+    }
   }
 }
 
@@ -742,14 +813,25 @@ void Validate(const json& measure, const Bound& bound) {
   if (!knownBound)
     throw std::runtime_error("unknown bound kind '" + bound.kind +
                              "' (accepted: " + BoundKindList() + ")");
-  if (spec->numeric && bound.kind == "pass")
-    throw std::runtime_error(
-        "measure " + kind +
-        " is a number: bound it at_most, at_least or within, not pass");
-  if (!spec->numeric && bound.kind != "pass")
-    throw std::runtime_error("measure " + kind +
-                             " is a verdict: its bound is pass, not " +
-                             bound.kind);
+  if (kind == "reported") {
+    if (bound.kind == "pass" && measure.contains("unit"))
+      throw std::runtime_error(
+          "measure reported with bound `pass` is a verdict: omit `unit`");
+    if (bound.kind != "pass" && (!measure.contains("unit") ||
+                                 measure.at("unit").get<std::string>().empty()))
+      throw std::runtime_error(
+          "measure reported is a number when bound is `" + bound.kind +
+          "`: set a non-empty `unit` (or bound `pass` for a verdict)");
+  } else {
+    if (spec->numeric && bound.kind == "pass")
+      throw std::runtime_error(
+          "measure " + kind +
+          " is a number: bound it at_most, at_least or within, not pass");
+    if (!spec->numeric && bound.kind != "pass")
+      throw std::runtime_error("measure " + kind +
+                               " is a verdict: its bound is pass, not " +
+                               bound.kind);
+  }
   if (bound.kind == "within" && bound.min.expr.empty() &&
       bound.max.expr.empty() && bound.min > bound.max)
     throw std::runtime_error("bound within: min is above max");
@@ -829,6 +911,12 @@ json EvidenceToJson(const Evidence& e) {
     j["detail"] = e.detail;
   if (!e.checkedAt.empty())
     j["checked_at"] = e.checkedAt;
+  if (e.reported) {
+    json rep{{"by", e.reported->by}};
+    if (!e.reported->version.empty())
+      rep["version"] = e.reported->version;
+    j["reported"] = std::move(rep);
+  }
   return j;
 }
 
@@ -836,7 +924,7 @@ Evidence EvidenceFromJson(const json& j) {
   readctx::RefuseUnknownKeys(j,
                              {"pass", "input_hash", "revision", "value", "unit",
                               "error", "limit", "limit_min", "limit_max",
-                              "detail", "checked_at"},
+                              "detail", "checked_at", "reported"},
                              "requirement evidence");
   Evidence e;
   e.taken = true;
@@ -864,6 +952,24 @@ Evidence EvidenceFromJson(const json& j) {
   if (j.contains("detail"))
     e.detail = j.at("detail");
   e.checkedAt = j.value("checked_at", std::string());
+  if (j.contains("reported")) {
+    const json& rep = j.at("reported");
+    readctx::RefuseUnknownKeys(rep, {"by", "version"},
+                               "requirement evidence.reported");
+    if (!rep.contains("by") || !rep.at("by").is_string() ||
+        rep.at("by").get<std::string>().empty())
+      throw std::runtime_error(
+          "requirement evidence.reported: `by` is a non-empty string");
+    Evidence::Reported r;
+    r.by = rep.at("by").get<std::string>();
+    if (rep.contains("version")) {
+      if (!rep.at("version").is_string())
+        throw std::runtime_error(
+            "requirement evidence.reported: `version` is a string");
+      r.version = rep.at("version").get<std::string>();
+    }
+    e.reported = std::move(r);
+  }
   return e;
 }
 
@@ -873,6 +979,8 @@ json ToJson(const Requirement& r) {
          {"revision", r.revision},
          {"measure", r.measure},
          {"bound", BoundToJson(r.bound)}};
+  if (!r.rule.empty())
+    j["rule"] = r.rule;
   if (!r.source.empty())
     j["source"] = r.source;
   if (r.evidence.taken)
@@ -883,14 +991,20 @@ json ToJson(const Requirement& r) {
 Requirement FromJson(const json& j) {
   Requirement r;
   try {
-    readctx::RefuseUnknownKeys(
-        j, {"id", "name", "source", "revision", "measure", "bound", "evidence"},
-        "requirement");
+    readctx::RefuseUnknownKeys(j,
+                               {"id", "name", "rule", "source", "revision",
+                                "measure", "bound", "evidence"},
+                               "requirement");
     if (!readctx::IsWhole(j.at("id")) || j.at("id").get<uint64_t>() == 0)
       throw std::runtime_error("its id " + j.at("id").dump() +
                                " is not a whole number above 0");
     r.id = j.at("id").get<uint64_t>();
     r.name = j.at("name").get<std::string>();
+    if (j.contains("rule")) {
+      if (!j.at("rule").is_string())
+        throw std::runtime_error("`rule` is a string");
+      r.rule = j.at("rule").get<std::string>();
+    }
     r.source = j.value("source", std::string());
     r.revision = j.value("revision", 1);
     r.measure = j.at("measure");
@@ -1047,6 +1161,14 @@ std::vector<std::string> FindingLines(const json& row) {
     lines.push_back(row.value("note", std::string("could not be measured")));
     return lines;
   }
+  const json measure = row.value("measure", json::object());
+  const std::string kind = measure.value("kind", std::string());
+  if (kind == "reported" && (st == "stale" || st == "unchecked")) {
+    const std::string note = row.value("note", std::string());
+    if (!note.empty())
+      lines.push_back(note);
+    return lines;
+  }
   const std::string unsettled = NotConvergedText(row);
   if (st == "pass" && !unsettled.empty())
     lines.push_back(unsettled);
@@ -1055,9 +1177,7 @@ std::vector<std::string> FindingLines(const json& row) {
   if (!unsettled.empty())
     lines.push_back(unsettled);
   const std::string unit = row.value("unit", std::string());
-  const json measure = row.value("measure", json::object());
-  if (measure.value("kind", std::string()) == "expression" &&
-      row.contains("value")) {
+  if (kind == "expression" && row.contains("value")) {
     // "od - bore = 3 mm (od 18, bore 15), must be >= 4 mm": the formula,
     // what it read, and the bound, so the failure needs no second look.
     std::string inputs;
@@ -1076,11 +1196,31 @@ std::vector<std::string> FindingLines(const json& row) {
                     BoundText(row));
     return lines;
   }
+  const auto formatReportedValues = [&](const json& detail) {
+    std::string vals;
+    if (!detail.is_object() || !detail.contains("values") ||
+        !detail.at("values").is_object())
+      return vals;
+    for (const auto& [name, v] : detail.at("values").items()) {
+      std::string text;
+      if (v.is_number())
+        text = Num(v.get<double>());
+      else if (v.is_string())
+        text = v.get<std::string>();
+      else
+        text = v.dump();
+      vals += (vals.empty() ? "" : ", ") + name + " " + text;
+    }
+    return vals;
+  };
+  const json detail = row.value("detail", json::object());
+  const std::string reportedVals =
+      kind == "reported" ? formatReportedValues(detail) : std::string();
   if (row.contains("value"))
     lines.push_back("measured " + Num(row.at("value").get<double>()) +
-                    (unit.empty() ? "" : " " + unit) + ", must be " +
-                    BoundText(row));
-  const json detail = row.value("detail", json::object());
+                    (unit.empty() ? "" : " " + unit) +
+                    (reportedVals.empty() ? "" : " (" + reportedVals + ")") +
+                    ", must be " + BoundText(row));
   if (!detail.is_object())
     return lines;
   for (const json& f : detail.value("findings", json::array()))
@@ -1098,6 +1238,8 @@ std::vector<std::string> FindingLines(const json& row) {
       !row.contains("value"))
     lines.push_back("the fit is " + FindingText(detail.at("kind")) + ", " +
                     FindingText(detail.at("status")));
+  if (lines.empty() && !reportedVals.empty())
+    lines.push_back("the verdict failed (" + reportedVals + ")");
   if (lines.empty())
     lines.push_back("the verdict failed: " + detail.dump());
   return lines;
@@ -1147,6 +1289,14 @@ bool ReadsName(const Requirement& r, const std::string& name) {
   for (const std::string& t : ExpressionTexts(r))
     if (IdentifiersOf(t).contains(name))
       return true;
+  if (r.Kind() == "reported" && r.measure.contains("inputs") &&
+      r.measure.at("inputs").is_object() &&
+      r.measure.at("inputs").contains("variables") &&
+      r.measure.at("inputs").at("variables").is_array()) {
+    for (const json& v : r.measure.at("inputs").at("variables"))
+      if (v.is_string() && v.get<std::string>() == name)
+        return true;
+  }
   return false;
 }
 
@@ -1175,6 +1325,16 @@ bool RenameIn(Requirement& r, const std::string& from, const std::string& to) {
     std::string text = r.measure.at("expression").get<std::string>();
     rename(text);
     r.measure["expression"] = text;
+  }
+  if (r.Kind() == "reported" && r.measure.contains("inputs") &&
+      r.measure.at("inputs").is_object() &&
+      r.measure.at("inputs").contains("variables") &&
+      r.measure.at("inputs").at("variables").is_array()) {
+    for (json& v : r.measure["inputs"]["variables"])
+      if (v.is_string() && v.get<std::string>() == from) {
+        v = to;
+        changed = true;
+      }
   }
   return changed;
 }

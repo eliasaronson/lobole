@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace ui {
 
@@ -58,5 +59,17 @@ struct RequirementRowDrawn {
   float findingWidth = 0.0f, findingCellWidth = 0.0f;
 };
 const RequirementRowDrawn* RequirementRowDrawnForTest(uint64_t id);
+
+// What the panel drew for one rule group and for the summary footer on its
+// last frame, for the GUI suite.
+struct RequirementGroupDrawn {
+  std::string rule;
+  std::string state;
+  bool open = false;
+  std::vector<uint64_t> requirements;
+};
+const RequirementGroupDrawn*
+RequirementGroupDrawnForTest(const std::string& rule);
+const std::string& RequirementsSummaryDrawnForTest();
 
 } // namespace ui

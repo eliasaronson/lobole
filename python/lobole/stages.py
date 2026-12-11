@@ -393,7 +393,10 @@ def _receipt_has_unverifiable(rec: dict[str, Any]) -> bool:
 def _receipt_is_predicted(rec: dict[str, Any]) -> bool:
     if rec.get("standing") == "provisional":
         return True
-    return any(c.get("basis") == "predicted" for c in rec.get("claims", []))
+    return any(
+        c.get("basis") in ("predicted", "reported")
+        for c in rec.get("claims", [])
+    )
 
 
 class StudyRow(dict[str, Any]):
@@ -451,6 +454,7 @@ class StageContext:
         self._studies: list[dict[str, Any]] = []
         self._memos: list[dict[str, Any]] = []
         self._requirements: dict[str, Any] | None = None
+        self._has_reported_req = False
         self._claims: list[dict[str, Any]] = []
         self._failures: list[dict[str, str]] = []
         self._failure_keys: set[tuple[str, str]] = set()
@@ -1054,7 +1058,13 @@ class StageContext:
             for st_k in ("pass", "fail", "stale", "unresolved", "unchecked")
         }
         not_pass = [r for r in rows if r.get("state") != "pass"]
-        self._requirements = {"counts": counts, "not_pass": not_pass}
+        self._has_reported_req = any(
+            (r.get("measure") or {}).get("kind") == "reported" for r in rows
+        )
+        req_rec: dict[str, Any] = {"counts": counts, "not_pass": not_pass}
+        if out.get("rules"):
+            req_rec["rules"] = out["rules"]
+        self._requirements = req_rec
         return cast(dict[str, Any], dict(out))
 
     def _current_study_ids(self) -> tuple[set[int], set[int]]:
@@ -1198,7 +1208,7 @@ class StageContext:
         if not self._claims and not has_req_pass:
             return "unverified"
 
-        if any(_receipt_is_predicted(c) for c in self._claims):
+        if self._has_reported_req or any(_receipt_is_predicted(c) for c in self._claims):
             return "provisional"
         return "verified"
 

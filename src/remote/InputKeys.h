@@ -13,8 +13,13 @@
 // hashes as it did (which validation_revision, a session's counters, does
 // not).
 
+#include <nlohmann/json.hpp>
+
+#include <cstddef>
 #include <cstdint>
 #include <string>
+#include <string_view>
+#include <vector>
 
 class AssemblyDocument;
 class Document;
@@ -77,6 +82,46 @@ uint64_t VariableKey(const ui::AppState& state, const std::string& name);
 // The whole project: every document's key with its stable id, and every
 // project variable's.
 uint64_t ProjectKey(ui::AppState& state);
+
+// Resolved references of an `inputs` / `input_hashes` spec:
+// `{documents?, studies?, motion_studies?, variables?}`. Shared by
+// `input_hashes` and `reported` requirements so both resolve and hash the
+// same vocabulary identically.
+struct ResolvedFemStudy {
+  size_t subjectSlot = 0;
+  size_t simSlot = 0;
+  uint64_t studyId = 0;
+  std::string name;
+};
+struct ResolvedMotionStudy {
+  size_t slot = 0;
+  uint64_t studyId = 0;
+  std::string name;
+};
+struct ResolvedInputRefs {
+  std::vector<size_t> documents;
+  std::vector<ResolvedFemStudy> studies;
+  std::vector<ResolvedMotionStudy> motionStudies;
+  std::vector<std::string> variables;
+};
+
+// Validates and resolves `spec` (`{documents?, studies?, motion_studies?,
+// variables?}`) against `state`. Returns false and populates `why` (prefixed
+// with `context`) when any entry is malformed or missing. When
+// `allDocsWhenEmpty` is true and none of the four keys appear, includes every
+// slot in `state.parts`.
+bool ResolveInputRefs(ui::AppState& state, const nlohmann::json& spec,
+                      std::string_view context, bool allDocsWhenEmpty,
+                      ResolvedInputRefs& out, std::string& why);
+
+// Hashes resolved references into `h`. Returns false and populates `why` if a
+// resolved FEM study has input hash 0 (a run of it would be refused).
+bool HashInputRefs(inputhash::Hasher& h, ui::AppState& state,
+                   const ResolvedInputRefs& refs, std::string& why);
+
+// Human document type label ("part", "assembly", "drawing", "job",
+// "simulation") for slot `slot`.
+const char* DocTypeName(const ui::AppState& state, size_t slot);
 
 // The dirty-free sum the requirements panel caches its rows on, and the
 // assembly keys' memo is cleared by: every document's save stamp, the

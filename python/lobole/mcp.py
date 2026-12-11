@@ -879,7 +879,14 @@ The loop that works — follow it every time:
    measure could not be taken, `unchecked` that it was never checked or was
    edited since -- report every one of those as NOT met, with its note.
    Re-checking an unchanged design costs nothing (the evidence and the
-   study results are reused by input hash).
+   study results are reused by input hash). A check computed outside the app
+   (a hand formula, datasheet margin, external rule check) MUST ALSO be a
+   requirement in the project -- measure `reported {by, inputs?: {documents?,
+   studies?, motion_studies?, variables?}, unit?}`, optional `rule` clause --
+   recorded via `report_evidence` (or SDK `app.report` / `app.reporting`),
+   never left in a separate file or comment: `check_requirements` skips it
+   and lists it under `needs_script` while stale so every check stands in the
+   project's panel and receipt.
 8b. A PART THAT CARRIES A LOAD IS NOT DONE WITHOUT ITS STUDIES. Before you
    call it done it gets: a static study of each way it is loaded; a
    buckling study (add_study {type: 'buckling'}) of each load that

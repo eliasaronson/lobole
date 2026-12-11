@@ -1365,6 +1365,12 @@ not the handler's: a
 row lists it as `expect_revision?:revision` and `rpc_params_gate` knows no
 branch reads it.
 
+Similarly, `report_evidence` checks each row's `input_hash` against the
+requirement's current input hash (`list_requirements`'s
+`current_input_hash`, [reported](../requirements/README.md#reported)) and
+refuses any mismatch as `stale_revision` before storing any row in the
+batch.
+
 ### Inspection contracts
 
 Two methods — `geometry_snapshot` and `validate_snapshot` — carry

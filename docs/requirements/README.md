@@ -24,6 +24,7 @@ the assembly, a CAM job's verification).
 |---|---|
 | `id` | the project's, never reused (`requirements_next_id`) |
 | `name` | what it is: "lens deflection at 3 g, level" |
+| `rule` | optional clause it checks ("T 2.9.3"); requirements sharing a clause roll up together under `rules` |
 | `source` | why it exists, in a sentence |
 | `revision` | starts at 1, bumped by every edit |
 | `measure` | `{kind, document, ...}`: what to read, by stable reference |
@@ -416,6 +417,54 @@ the checks and each failing one's note. `clearance_to` narrows the bodies
 a clearance is measured against, as route_report's does. A study makes it
 a motion measure: a sweep does not take it.
 
+## Reported
+
+A value or verdict computed outside the app (a datasheet margin, hand
+formula, or generator check) can live in the project as a `reported`
+requirement:
+
+```json
+{"kind": "reported",
+ "by": "fs_ev/fs_tilt",
+ "inputs": {"documents": [1],
+            "studies": [{"document": 1, "study": 2}],
+            "motion_studies": [{"document": 3, "study": 1}],
+            "variables": ["load_n"]},
+ "unit": "deg"}
+```
+
+- **`by`** is required and non-empty (who computes it; shown, never executed).
+- **`inputs`** uses the same vocabulary and keys (`src/remote/InputKeys.{h,cpp}`)
+  as `input_hashes` ([input hashes](../scripting/rpc.md#input-hashes)).
+  Unresolvable document, study, motion study, or variable references are
+  refused on statement and leave the requirement `unresolved` later.
+  Renaming a declared project variable rewrites `inputs.variables`; deleting
+  it is refused while the requirement names it.
+- **`unit`** is required and non-empty on numeric bounds (`at_most`,
+  `at_least`, `within`), and refused on `pass` verdicts.
+
+**Reporting.** `report_evidence {rows: [{id, input_hash, value? | pass?,
+values?, detail?, version?, error?}]}` records evidence all-or-nothing:
+
+- `input_hash` is compared with `current_input_hash` from
+  `list_requirements`; a mismatch is refused with `stale_revision`.
+- Numeric requirements require `value` (judged by the app against the bound,
+  which may be an expression); verdict requirements require `pass`.
+- `values` (`{name: number | string}`) record script-held numbers such as
+  datasheet ratings under `detail.values` and appear in failing lines the
+  way `expression` inputs do.
+- A row that neither declares any `inputs` nor reports `values` is refused
+  (unless `error` is set, which records `unresolved`).
+- Claims carry oracle `"script/<by>"`, `version`, and basis **`Reported`**
+  (`src/core/Receipt.h`), rolling up `Provisional` on passes and
+  `Unverifiable` when not current.
+
+**Checking and sweeps.** `check_requirements` cannot run external scripts: it
+answers current `reported` rows from their evidence and passes over non-current
+ones, leaving their note `"computed by <by>: run it and report again"` and
+listing them under `needs_script` (`[{id, name, by, state}]`). A design sweep
+skips `reported` rows and lists them in `not_swept`.
+
 ## Expression
 
 A relation between variables is a requirement: `od - bore >= 4`, "a wall of
@@ -731,7 +780,14 @@ every one again. The
 rows come from the same engine `list_requirements` answers with, through a
 hook the RPC module installs (`ui::SetRequirementsEngine`), and are cached
 on the documents' save stamps. Requirements are stated over the RPC, the
-SDK or MCP; the panel shows and checks them.
+SDK or MCP; the panel shows and checks them. For `reported` rows, tooltips
+show who computes it (`by`), script version, declared inputs by name, and
+`detail.values`; stale or unchecked reported rows display their `"computed
+by ..."` note under the row in the state's colour, and the summary appends
+`"N wait for their script"` (`"1 waits for its script"`). Rows carrying a
+`rule` are grouped under collapsing headers showing the clause and its
+rolled-up worst state (`fail` > `unresolved` > `stale` > `unchecked` >
+`pass`), collapsed when passing.
 
 **A table keys its assembly once.** A row's input hash reads its
 assembly's whole key (every placement, every placed body's digest, the
@@ -945,23 +1001,26 @@ reference for every parameter and key.
 
 | method | what |
 |---|---|
-| `add_requirement {name, measure, bound, source?}` | states one; refused as above |
-| `set_requirement {id, name?, source?, measure?, bound?}` | edits one: revision + 1, evidence dropped |
+| `add_requirement {name, measure, bound?, rule?, source?}` | states one; refused as above |
+| `set_requirement {id, name?, rule?, source?, measure?, bound?}` | edits one: revision + 1, evidence dropped |
 | `remove_requirement {id}` | |
-| `list_requirements` | every row with its state, the counts, `all_pass` |
-| `check_requirements {ids?, async?, recompute?, outlive_client?}` | measures (above) |
+| `list_requirements` | every row with its state, `rules` roll-up, counts, `all_pass` |
+| `report_evidence {rows}` | records externally computed outcomes for `reported` rows (all-or-nothing, `stale_revision` on stale `input_hash`) |
+| `check_requirements {ids?, async?, recompute?, outlive_client?}` | measures app-owned kinds (above); leaves non-current `reported` rows in `needs_script` |
 | `add_assertion`, `list_assertions`, `remove_assertion`, `verify_assertions` | clearance requirements in the old words |
 | `design_sweep {variables?, from_requirements?, samples?, corners?, refine?, documents?, max_points?, study_budget_s?, async?, outlive_client?}` | the model over ranges of its variables, on copies, its study requirements solved at every point ([design sweep](#design-sweep)) |
 | `design_sweep_result {job?}` | a sweep's answer, kept in memory |
 | `check_expect {volume_mm3?, mass_g?, body_count?, bbox_mm?, tolerance_pct?, part?}` | the part as it stands against stated numbers, as transient requirements nothing stores ([expect](../scripting/rpc.md#expect)) |
 
 The SDK (`python/lobole/sdk.py`): `App.require(name, measure, at_most= |
-at_least= | within=(lo, hi), source=)` states one, or edits the one of that
-name, so a generator re-run states the same set; `App.verify_requirements()`
+at_least= | within=(lo, hi), source=, rule=)` states one, or edits the one of
+that name, so a generator re-run states the same set; `App.report(...)` states
+and reports a `reported` requirement in one call (`App.reporting(by=, version=)`
+batches `report` calls into one `report_evidence`); `App.verify_requirements()`
 checks as a job, waits, and raises naming every requirement that is not
 `pass`; `App.sweep(...)` runs a design sweep and waits for its table. The
-MCP workflow prompt says to state requirements and check them before
-delivering.
+MCP workflow prompt says to state requirements (and report externally computed
+ones) and check them before delivering.
 
 ## Tests
 

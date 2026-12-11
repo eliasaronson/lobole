@@ -487,6 +487,10 @@ json MeasureOn(const Inputs& in, Worker& w, const req::Requirement& r) {
         for (size_t i = 0; i < in.studies.size(); ++i)
           if (in.studies[i].requirement.id == r.id)
             MeasureStudyOn(in, w, i, value, unit, why, row);
+      } else if (kind == "reported") {
+        why = "computed outside the app by '" +
+              r.measure.value("by", std::string()) +
+              "': a design sweep does not run external scripts";
       }
     }
   } catch (const Standard_Failure& e) {

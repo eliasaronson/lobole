@@ -72,6 +72,7 @@ inline constexpr const char* kMeasureKinds[] = {
     "min_radius",        // a part's sharpest convex turn, mm (0: sharp)
     "contained_in",      // how far a lies outside the volume b, mm
     "route",             // route_report: a route's checks (over a study)
+    "reported",          // computed outside the app; report_evidence fills it
 };
 inline constexpr const char* kBoundKinds[] = {"at_most", "at_least", "within",
                                               "pass"};
@@ -125,12 +126,19 @@ struct Evidence {
   // per-case numbers. Small.
   nlohmann::json detail;
   std::string checkedAt; // ISO 8601, UTC
+  // For `reported`: who computed it and the script's own version.
+  struct Reported {
+    std::string by;
+    std::string version;
+  };
+  std::optional<Reported> reported;
 };
 
 struct Requirement {
   uint64_t id = 0;
   std::string name;   // what it is ("lens deflection at 3 g, level")
   std::string source; // why it exists, in a sentence
+  std::string rule;   // optional clause it checks ("T 2.9.3")
   int revision = 1;   // bumped by every edit; evidence names the one it saw
   // {kind, document?, ...}: the kind's own keys (MeasureKeys).
   nlohmann::json measure = nlohmann::json::object();
@@ -142,6 +150,14 @@ struct Requirement {
   }
   [[nodiscard]] uint64_t Document() const {
     return measure.value("document", uint64_t{0});
+  }
+  // Whether this requirement measures a number (as opposed to a `pass`
+  // verdict). For `reported`, numbers take `unit` and numeric bounds; verdicts
+  // take `pass` and no `unit`.
+  [[nodiscard]] bool IsNumeric() const {
+    if (Kind() == "reported")
+      return bound.kind != "pass";
+    return IsNumericKind(Kind());
   }
 };
 

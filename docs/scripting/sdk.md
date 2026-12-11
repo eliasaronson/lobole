@@ -224,11 +224,17 @@ Only what `describe` cannot express:
   faces like any.
 - **Requirements** ([requirements](../requirements/README.md)):
   `app.require(name, measure, at_most= | at_least= | within=(lo, hi),
-  source=)` states one, or edits the one of that name (so a generator
-  re-run states the same set); `app.verify_requirements()` checks them as a
-  job, waits, and raises naming every one that is not `pass` (stale,
-  unresolved and unchecked included), or returns the rows with
-  `raise_on_failure=False`. `app.sweep({name: (min, max)},
+  source=, rule=)` states one, or edits the one of that name (so a generator
+  re-run states the same set); `app.report(name, value= | passed= | error=,
+  by=, inputs=, values=, detail=, unit=, version=, rule=, source=, at_most= |
+  at_least= | within=)` states and records a `reported` requirement in one
+  call (`inputs` accepts SDK handles such as `Part`, `Asm`, `Param`, and
+  study dicts/pairs); `with app.reporting(by=, version=):` reads every
+  row's `current_input_hash` in one `list_requirements` on entry and sends
+  collected `app.report(...)` calls as one `report_evidence` batch on exit.
+  `app.verify_requirements()` checks them as a job, waits, and raises naming
+  every one that is not `pass` (stale, unresolved and unchecked included), or
+  returns the rows with `raise_on_failure=False`. `app.sweep({name: (min, max)},
   from_requirements=, **options)` runs a
   [design sweep](../requirements/README.md#design-sweep) as a job (each end
   a number or an expression; `options` are `design_sweep`'s), waits, and

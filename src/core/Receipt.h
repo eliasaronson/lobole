@@ -45,6 +45,8 @@ enum class Verdict {
 
 enum class Basis {
   Predicted, // a solver's estimate, not confirmed against the real thing
+  Reported,  // computed outside the app against declared inputs; app vouches
+             // for the input hashes and the bound, not the arithmetic
   Verified,  // the trusted oracle (the kernel, the rule) ran for real
   Measured,  // confirmed against the physical world. Nothing produces this
              // yet; it is here so a caliper reading has somewhere to land
@@ -99,20 +101,20 @@ public:
   Standing Roll() const {
     if (claims_.empty())
       return Standing::Unverified;
-    bool anyFail = false, anyUnknown = false, anyPredicted = false;
+    bool anyFail = false, anyUnknown = false, anyProvisional = false;
     for (const Claim& c : claims_) {
       if (c.verdict == Verdict::Fail)
         anyFail = true;
       else if (c.verdict == Verdict::Unverifiable)
         anyUnknown = true;
-      else if (c.basis == Basis::Predicted)
-        anyPredicted = true;
+      else if (c.basis == Basis::Predicted || c.basis == Basis::Reported)
+        anyProvisional = true;
     }
     if (anyFail)
       return Standing::Failed;
     if (anyUnknown)
       return Standing::Unverified;
-    return anyPredicted ? Standing::Provisional : Standing::Verified;
+    return anyProvisional ? Standing::Provisional : Standing::Verified;
   }
 
 private:
@@ -135,6 +137,8 @@ inline const char* ToString(Basis b) {
   switch (b) {
   case Basis::Predicted:
     return "predicted";
+  case Basis::Reported:
+    return "reported";
   case Basis::Verified:
     return "verified";
   case Basis::Measured:
@@ -164,8 +168,8 @@ inline std::string Summary(const Receipt& r) {
   case Standing::Verified:
     return "verified: every claim checked and holds";
   case Standing::Provisional:
-    return "PROVISIONAL: every claim holds, but at least one is a prediction "
-           "the trusted oracle has not confirmed";
+    return "PROVISIONAL: every claim holds, but at least one is unconfirmed "
+           "(a prediction or reported by an external script)";
   case Standing::Failed:
     return "FAILED: at least one claim does not hold";
   case Standing::Unverified:
