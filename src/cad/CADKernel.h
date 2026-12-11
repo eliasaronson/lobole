@@ -6,10 +6,12 @@
 #ifdef HAVE_OPENCASCADE
 
 #include <OSD.hxx>
+#include <TopoDS_Edge.hxx>
 #include <TopoDS_Shape.hxx>
 #include <TopoDS_Solid.hxx>
 #include <glm/glm.hpp>
 #include <gp_Ax2.hxx>
+#include <gp_Circ.hxx>
 #include <gp_Dir.hxx>
 #include <gp_Pnt.hxx>
 #include <gp_Vec.hxx>
@@ -670,6 +672,10 @@ private:
   glm::dvec3 FromOCCPoint(const gp_Pnt& point) const;
   glm::dvec3 FromOCCVector(const gp_Vec& vector) const;
 };
+
+// Analytic circle or BSpline/Bezier curve lying on a circle within tolerance.
+[[nodiscard]] bool TryCircleEdge(const TopoDS_Edge& edge, gp_Circ& out,
+                                 double* spanRad = nullptr);
 
 #else
 

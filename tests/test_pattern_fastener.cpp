@@ -15,9 +15,13 @@
 #include "core/AssemblySolve.h"
 #include "core/Command.h"
 #include "core/Document.h"
+#include "core/Measure.h"
 #include "core/PatternMate.h"
+#include "core/features/FrameFeature.h"
 #include "core/features/HoleFeature.h"
 #include "core/features/HolePatternFeature.h"
+#include "core/features/LoftFeature.h"
+#include "core/features/SketchFeature.h"
 #include "core/io/Serialization.h"
 #include "core/io/SerializationInternal.h" // kVersion
 #include "ui/AppState.h"
@@ -275,6 +279,144 @@ TEST_CASE("fit_fastener {pattern} fills every hole of a joint a pattern mate "
   // One undo takes every joint back.
   REQUIRE(ui::UndoAssembly(state));
   CHECK(Occurrences(state) == 2);
+}
+
+TEST_CASE("ScrewThrough bounds finite screws to their shank length",
+          "[parts][pattern][assembly]") {
+  ui::ScrewLine screw;
+  screw.name = "M6x20";
+  screw.origin = {0.0, 500.0, 0.0};
+  screw.axis = {0.0, -1.0, 0.0};
+  screw.radius = 3.0;
+  screw.length = 20.0;
+  const std::vector<ui::ScrewLine> lines{screw};
+
+  // Coaxial hole on the opposite side of the car must not read as filled.
+  CHECK(ui::ScrewThrough(lines, {0.0, -500.0, 0.0}, {0.0, 1.0, 0.0}) ==
+        nullptr);
+  CHECK(ui::ScrewThrough(lines, {0.0, 470.0, 0.0}, {0.0, -1.0, 0.0}) ==
+        nullptr);
+  // A hole on the mating plane along the shank reads as filled.
+  CHECK(ui::ScrewThrough(lines, {0.0, 490.0, 0.0}, {0.0, -1.0, 0.0}) ==
+        &lines[0]);
+}
+
+TEST_CASE("A flat lofted shell accepts a pattern mate and fit_fastener",
+          "[parts][pattern][assembly]") {
+  ui::AppState state = MakeState();
+  const uint64_t tabPart = state.parts[0].id;
+  Document& tabDoc = *state.document;
+  // Bracket sitting flush at y <= 0 behind the lofted shell (y = 0..2).
+  const glm::dvec3 nrm(0.0, 1.0, 0.0);
+  const glm::dvec3 origin(0.0, 0.0, 20.0);
+  tabDoc.AddFeature(
+      std::make_unique<BoxFeature>("Tab", glm::vec3(-20, -15, 8), 40, 15, 24));
+  auto frTab = std::make_unique<FrameFeature>("Tab joint");
+  frTab->origin[0] = origin.x;
+  frTab->origin[1] = origin.y;
+  frTab->origin[2] = origin.z;
+  frTab->zAxis = nrm;
+  frTab->xAxis = {1.0, 0.0, 0.0};
+  tabDoc.AddFeature(std::move(frTab));
+  const uint64_t frTabId = LastId(tabDoc);
+  auto hpTab = std::make_unique<HolePatternFeature>("Tab holes");
+  hpTab->frameId = frTabId;
+  hpTab->points = {{-8.0, 0.0}, {8.0, 0.0}};
+  hpTab->pointExprs.assign(2, Vec2Exprs{});
+  hpTab->thread = "M5";
+  tabDoc.AddFeature(std::move(hpTab));
+  const uint64_t tabPat = LastId(tabDoc);
+  auto hoTab =
+      std::make_unique<HoleFeature>("Holes", 0, HoleKind::Simple, 1, 1);
+  hoTab->patternId = tabPat;
+  hoTab->fitKind = "tapped";
+  hoTab->depth = 10.0;
+  tabDoc.AddFeature(std::move(hoTab));
+  REQUIRE(tabDoc.Regenerate());
+
+  // Tapered lofted shell (flat B-spline side walls at y=0 and y=2).
+  const size_t loftSlot = ui::AddPart(state, "LoftShell");
+  const uint64_t loftPart = state.parts[loftSlot].id;
+  Document& loftDoc = *state.document;
+  auto wallSketch = [&](const char* nm, double z, double halfX) {
+    SketchPlane pl(glm::vec3(0.0, 0.0, z), glm::vec3(0.0, 0.0, 1.0),
+                   glm::vec3(1.0, 0.0, 0.0));
+    auto sk = std::make_unique<SketchFeature>(nm, pl);
+    const std::array<glm::vec2, 4> pts{
+        {{-halfX, 0.0}, {halfX, 0.0}, {halfX, 2.0}, {-halfX, 2.0}}};
+    for (size_t i = 0; i < 4; i++)
+      sk->AddEntity(sketch::Line{pts[i], pts[(i + 1) % 4]});
+    loftDoc.AddFeature(std::move(sk));
+    return LastId(loftDoc);
+  };
+  const uint64_t s0 = wallSketch("S0", 0.0, 30.0);
+  const uint64_t s1 = wallSketch("S1", 40.0, 20.0);
+  loftDoc.AddFeature(
+      std::make_unique<LoftFeature>("Shell", std::vector<uint64_t>{s0, s1}));
+  auto frLoft = std::make_unique<FrameFeature>("Loft joint");
+  frLoft->origin[0] = origin.x;
+  frLoft->origin[1] = origin.y;
+  frLoft->origin[2] = origin.z;
+  frLoft->zAxis = nrm;
+  frLoft->xAxis = {1.0, 0.0, 0.0};
+  REQUIRE(state.commands->Execute(
+      std::make_unique<AddFeatureCommand>(std::move(frLoft)), loftDoc));
+  const uint64_t frLoftId = LastId(loftDoc);
+  auto hpLoft = std::make_unique<HolePatternFeature>("Loft holes");
+  hpLoft->frameId = frLoftId;
+  hpLoft->facing = HolePatternFeature::Facing::Same;
+  REQUIRE(ui::PointPatternAt(state, *hpLoft, tabPart, tabPat).empty());
+  REQUIRE(state.commands->Execute(
+      std::make_unique<AddFeatureCommand>(std::move(hpLoft)), loftDoc));
+  const uint64_t loftPat = LastId(loftDoc);
+  auto hoLoft =
+      std::make_unique<HoleFeature>("Holes", 0, HoleKind::Simple, 1, 1);
+  hoLoft->patternId = loftPat;
+  hoLoft->fitKind = "normal";
+  hoLoft->depth = 3.0;
+  REQUIRE(state.commands->Execute(
+      std::make_unique<AddFeatureCommand>(std::move(hoLoft)), loftDoc));
+
+  std::string why;
+  const auto rim = ui::RimOfPatternHole(
+      loftDoc, PatternOf(state, loftPart, loftPat), 0, &why);
+  INFO(why);
+  REQUIRE(rim);
+  const auto circle = Measure::RimCircleOf(loftDoc.GetBodies(), *rim);
+  REQUIRE(circle);
+  CHECK_THAT(circle->coveredDeg, WithinAbs(360.0, 1e-3));
+
+  const size_t asmSlot = ui::AddAssembly(state, "Asm");
+  ui::SetActivePart(state, asmSlot);
+  AssemblyDocument& asmDoc = *state.assembly;
+  Occurrence ot, ol;
+  ot.name = "Tab";
+  ot.partId = tabPart;
+  ot.fixed = true;
+  ol.name = "LoftShell";
+  ol.partId = loftPart;
+  ol.position = {10.0, 20.0, 30.0};
+  const uint64_t tabOcc = asmDoc.AddOccurrence(ot);
+  const uint64_t loftOcc = asmDoc.AddOccurrence(ol);
+  const std::vector<ui::PatternPair> pairs = {
+      {On(tabOcc, tabPat), On(loftOcc, loftPat)}};
+  const ui::PatternMatePlan plan = ui::PlanPatternMates(state, pairs, false);
+  INFO(plan.why);
+  REQUIRE(plan.ok);
+  const auto ids = ui::AddPatternMates(state, pairs, plan, "", 0, "", false);
+  REQUIRE(ids.size() == 1);
+
+  ui::FastenerRequest req;
+  req.standard = "iso7380";
+  const ui::PatternFastenerFit fit =
+      ui::FitFastenersToPattern(state, {loftOcc, {}, loftPat}, req);
+  INFO(fit.why);
+  REQUIRE(fit.ok);
+  CHECK(fit.fits.size() == 2);
+  const ui::FastenerReport rep = ui::CheckFasteners(state);
+  CHECK(rep.examined == 2);
+  for (const ui::FastenerCheck& c : rep.findings)
+    FAIL_CHECK(c.kind << ": " << c.why);
 }
 
 TEST_CASE("A nutted joint a pattern mate locates ends at the far face of the "

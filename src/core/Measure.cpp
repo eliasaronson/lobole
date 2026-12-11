@@ -262,27 +262,22 @@ std::optional<gp_Dir> FaceNormal(const TopoDS_Face& face, const gp_Pnt& com) {
 ShapeClass ClassifyEdge(const TopoDS_Edge& edge) {
   ShapeClass out;
   BRepAdaptor_Curve curve(edge);
-  switch (curve.GetType()) {
-  case GeomAbs_Line:
+  if (curve.GetType() == GeomAbs_Line) {
     out.kind = "line";
-    break;
-  case GeomAbs_Circle: {
-    // Full circle vs arc: the trimmed parameter span of a circular edge is
-    // its swept angle.
-    const double sweep =
-        std::abs(curve.LastParameter() - curve.FirstParameter());
+    return out;
+  }
+  gp_Circ circ;
+  double sweep = 0.0;
+  if (TryCircleEdge(edge, circ, &sweep)) {
     out.kind = sweep >= 2.0 * M_PI - 1e-6 ? "circle" : "arc";
-    out.radius = curve.Circle().Radius();
+    out.radius = circ.Radius();
     out.hasRadius = true;
-    const gp_Dir a = curve.Circle().Axis().Direction();
+    const gp_Dir a = circ.Axis().Direction();
     out.axis = glm::dvec3(a.X(), a.Y(), a.Z());
     out.hasAxis = true;
-    break;
+    return out;
   }
-  default:
-    out.kind = "other";
-    break;
-  }
+  out.kind = "other";
   return out;
 }
 
@@ -3295,10 +3290,9 @@ std::optional<RimCircle> RimCircleOf(const std::vector<Body>& bodies,
   if (picked.IsNull() || kind != "edge")
     return std::nullopt;
   try {
-    const BRepAdaptor_Curve pickedCurve(TopoDS::Edge(picked));
-    if (pickedCurve.GetType() != GeomAbs_Circle)
+    gp_Circ circle;
+    if (!TryCircleEdge(TopoDS::Edge(picked), circle))
       return std::nullopt;
-    const gp_Circ circle = pickedCurve.Circle();
     const double r = circle.Radius();
     // "The same circle" to a tolerance that scales with it: a rim is a rim
     // whether it is 3 mm or 300 mm across.
@@ -3315,17 +3309,17 @@ std::optional<RimCircle> RimCircleOf(const std::vector<Body>& bodies,
     TopTools_IndexedMapOfShape edges;
     TopExp::MapShapes(owner->shape.GetShape(), TopAbs_EDGE, edges);
     for (int i = 1; i <= edges.Extent(); i++) {
-      const BRepAdaptor_Curve c(TopoDS::Edge(edges(i)));
-      if (c.GetType() != GeomAbs_Circle)
+      const TopoDS_Edge& edge = TopoDS::Edge(edges(i));
+      gp_Circ other;
+      double span = 0.0;
+      if (!TryCircleEdge(edge, other, &span))
         continue;
-      const gp_Circ other = c.Circle();
+      const BRepAdaptor_Curve c(edge);
       if (std::abs(other.Radius() - r) > tol ||
           other.Location().Distance(circle.Location()) > tol ||
           std::abs(std::abs(other.Axis().Direction().Dot(axis)) - 1.0) >
               tol / std::max(r, tol))
         continue;
-      const double span =
-          std::min(kTau, std::abs(c.LastParameter() - c.FirstParameter()));
       const double a0 = ElCLib::Parameter(circle, c.Value(c.FirstParameter()));
       const double a1 = ElCLib::Parameter(circle, c.Value(c.LastParameter()));
       const double am = ElCLib::Parameter(

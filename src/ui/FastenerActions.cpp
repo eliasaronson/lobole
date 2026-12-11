@@ -1348,6 +1348,9 @@ std::vector<ScrewLine> PlacedScrewLines(AppState& state) {
     const FastenerFeature* f = SoleFastenerOf(leaf.part);
     if (f == nullptr || !leaf.visible)
       continue;
+    const parts::Profile* profile = parts::ProfileFor(f->standard);
+    if (profile != nullptr && profile->kind != parts::Kind::Screw)
+      continue;
     const std::optional<double> d = parts::NominalDiameter(f->size);
     ScrewLine line;
     line.occurrence = leaf.rootOccurrenceId;
@@ -1355,6 +1358,7 @@ std::vector<ScrewLine> PlacedScrewLines(AppState& state) {
     line.origin = glm::dvec3(leaf.world[3]);
     line.axis = glm::normalize(glm::dvec3(leaf.world[2]));
     line.radius = d ? *d * 0.5 : 0.5;
+    line.length = f->length;
     out.push_back(std::move(line));
   }
   return out;
@@ -1366,7 +1370,10 @@ const ScrewLine* ScrewThrough(const std::vector<ScrewLine>& lines,
     if (std::abs(glm::dot(s.axis, axis)) < std::cos(glm::radians(1.0)))
       continue;
     const glm::dvec3 d = at - s.origin;
-    if (glm::length(d - glm::dot(d, s.axis) * s.axis) <= s.radius)
+    const double along = glm::dot(d, s.axis);
+    if (s.length > 0.0 && (along < -1.0 || along > s.length + 1.0))
+      continue;
+    if (glm::length(d - along * s.axis) <= s.radius)
       return &s;
   }
   return nullptr;

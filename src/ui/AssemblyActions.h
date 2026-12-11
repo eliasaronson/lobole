@@ -653,19 +653,21 @@ PatternFastenerFit FitFastenersToPattern(AppState& state,
                                          const PatternPick& pattern,
                                          const FastenerRequest& request);
 
-// The fasteners placed in the active assembly, as lines: each visible
-// fastener leaf's axis (its frame's Z through its origin) and its thread's
-// radius. What list_patterns' `fastener` and fit_fastener {pattern}'s
-// refusal of a filled hole read.
+// The screws placed in the active assembly, as segments: each visible screw
+// leaf's axis (its frame's Z from its bearing origin along its shank `length`)
+// and its thread's radius. What list_patterns' `fastener` and
+// fit_fastener {pattern}'s refusal of a filled hole read.
 struct ScrewLine {
   uint64_t occurrence = 0;
   std::string name;
   glm::dvec3 origin{0.0}, axis{0.0, 0.0, 1.0};
   double radius = 0.5;
+  double length = 0.0;
 };
 std::vector<ScrewLine> PlacedScrewLines(AppState& state);
 // The first of `lines` whose axis runs through `at` along `axis` (within a
-// degree, and within its radius of the point); null when none does.
+// degree, within its radius, and within its shank length when > 0); null when
+// none does.
 const ScrewLine* ScrewThrough(const std::vector<ScrewLine>& lines,
                               const glm::dvec3& at, const glm::dvec3& axis);
 

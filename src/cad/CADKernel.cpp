@@ -52,13 +52,16 @@
 #include <BRep_Builder.hxx>
 #include <BRep_Tool.hxx>
 #include <Bnd_Box.hxx>
+#include <ElCLib.hxx>
 #include <ElSLib.hxx>
 #include <GCPnts_TangentialDeflection.hxx>
 #include <GProp_GProps.hxx>
 #include <Geom2d_Curve.hxx>
+#include <GeomAPI_ProjectPointOnSurf.hxx>
 #include <GeomAbs_CurveType.hxx>
 #include <GeomAbs_SurfaceType.hxx>
 #include <GeomLProp_SLProps.hxx>
+#include <GeomLib_IsPlanarSurface.hxx>
 #include <Geom_Curve.hxx>
 #include <Geom_Surface.hxx>
 #include <Interface_Static.hxx>
@@ -1488,10 +1491,16 @@ bool CADShape::FacePlaneComputed(int faceIndex, glm::dvec3& center,
   if (face.IsNull())
     return false;
 
-  // Sketch-on-face requires a planar face.
   BRepAdaptor_Surface surf(face);
-  if (surf.GetType() != GeomAbs_Plane)
-    return false;
+  const bool analyticPlane = surf.GetType() == GeomAbs_Plane;
+  const Handle(Geom_Surface) gs = BRep_Tool::Surface(face);
+  if (!analyticPlane) {
+    if (gs.IsNull())
+      return false;
+    GeomLib_IsPlanarSurface planar(gs, 1.0e-4);
+    if (!planar.IsPlanar())
+      return false;
+  }
 
   // Centroid.
   GProp_GProps props;
@@ -1504,9 +1513,23 @@ bool CADShape::FacePlaneComputed(int faceIndex, glm::dvec3& center,
   // right-handed; a revolve's end faces often carry a left-handed one, and
   // taking the axis there pointed the normal into the solid -- a turned
   // piece laid "underside up" was clamped underside down.
-  gp_Dir nd = surf.Plane().Axis().Direction();
-  if (!surf.Plane().Position().Direct())
-    nd.Reverse();
+  gp_Dir nd(0, 0, 1);
+  if (analyticPlane) {
+    nd = surf.Plane().Axis().Direction();
+    if (!surf.Plane().Position().Direct())
+      nd.Reverse();
+  } else {
+    Standard_Real u0 = 0.0, u1 = 0.0, v0 = 0.0, v1 = 0.0;
+    BRepTools::UVBounds(face, u0, u1, v0, v1);
+    Standard_Real u = 0.5 * (u0 + u1), v = 0.5 * (v0 + v1);
+    GeomAPI_ProjectPointOnSurf proj(c, gs, u0, u1, v0, v1);
+    if (proj.IsDone() && proj.NbPoints() > 0)
+      proj.LowerDistanceParameters(u, v);
+    GeomLProp_SLProps sl(gs, u, v, 1, 1e-7);
+    if (!sl.IsNormalDefined())
+      return false;
+    nd = sl.Normal();
+  }
   glm::dvec3 n(nd.X(), nd.Y(), nd.Z());
   if (face.Orientation() == TopAbs_REVERSED)
     n = -n;
@@ -1684,18 +1707,93 @@ void CADShape::FaceSnapPoints(int faceIndex, std::vector<FaceSnap>& out) const {
       continue;
     FaceSnap snap;
     snap.edgeIndex = idx;
-    BRepAdaptor_Curve curve(edge);
-    if (curve.GetType() == GeomAbs_Circle) {
-      const gp_Pnt c = curve.Circle().Location();
+    gp_Circ circ;
+    if (TryCircleEdge(edge, circ)) {
+      const gp_Pnt c = circ.Location();
       snap.point = glm::dvec3(c.X(), c.Y(), c.Z());
       snap.circleCenter = true;
     } else {
+      BRepAdaptor_Curve curve(edge);
       const gp_Pnt m =
           curve.Value(0.5 * (curve.FirstParameter() + curve.LastParameter()));
       snap.point = glm::dvec3(m.X(), m.Y(), m.Z());
     }
     out.push_back(snap);
   }
+}
+
+bool TryCircleEdge(const TopoDS_Edge& edge, gp_Circ& out, double* spanRad) {
+  if (edge.IsNull() || BRep_Tool::Degenerated(edge))
+    return false;
+  BRepAdaptor_Curve curve(edge);
+  const GeomAbs_CurveType kind = curve.GetType();
+  const double t0 = curve.FirstParameter(), t1 = curve.LastParameter();
+  if (kind == GeomAbs_Circle) {
+    out = curve.Circle();
+    if (spanRad != nullptr)
+      *spanRad = std::min(2.0 * M_PI, std::abs(t1 - t0));
+    return true;
+  }
+  if ((kind != GeomAbs_BSplineCurve && kind != GeomAbs_BezierCurve) ||
+      t1 - t0 <= 1.0e-9)
+    return false;
+  constexpr int kSamples = 16;
+  std::array<gp_Pnt, kSamples + 1> pts;
+  for (int k = 0; k <= kSamples; k++)
+    pts[k] = curve.Value(t0 + (t1 - t0) * k / kSamples);
+  const bool closed = pts[0].Distance(pts[kSamples]) < 1.0e-4;
+  const gp_Pnt& a = pts[0];
+  const gp_Pnt& b = pts[closed ? 5 : 8];
+  const gp_Pnt& c = pts[closed ? 11 : kSamples];
+  const gp_Vec v1(a, b), v2(a, c);
+  const gp_Vec n = v1.Crossed(v2);
+  const double n2 = n.SquareMagnitude();
+  if (n2 < 1.0e-12)
+    return false;
+  const gp_Vec offset = (v1.SquareMagnitude() * v2.Crossed(n) +
+                         v2.SquareMagnitude() * n.Crossed(v1)) /
+                        (2.0 * n2);
+  const double r = offset.Magnitude();
+  if (r < 1.0e-4 || r > 1.0e6)
+    return false;
+  const gp_Pnt center = a.Translated(offset);
+  gp_Dir nDir(n);
+  const double tol = std::max(1.0e-5, 1.0e-4 * r);
+  const gp_Vec nUnit(nDir);
+  for (const gp_Pnt& p : pts) {
+    if (std::abs(gp_Vec(center, p).Dot(nUnit)) > tol ||
+        std::abs(center.Distance(p) - r) > tol)
+      return false;
+  }
+  const gp_Dir uDir(gp_Vec(center, a));
+  gp_Circ trial(gp_Ax2(center, nDir, uDir), r);
+  double sum = 0.0;
+  double prev = ElCLib::Parameter(trial, pts[0]);
+  int sign = 0;
+  for (int k = 1; k <= kSamples; k++) {
+    const double cur = ElCLib::Parameter(trial, pts[k]);
+    double step = std::fmod(cur - prev + 3.0 * M_PI, 2.0 * M_PI) - M_PI;
+    if (std::abs(step) < 1.0e-6)
+      return false;
+    const int s = step > 0.0 ? 1 : -1;
+    if (sign == 0)
+      sign = s;
+    else if (sign != s)
+      return false;
+    sum += step;
+    prev = cur;
+  }
+  if (std::abs(sum) < 1.0e-3)
+    return false;
+  if (sum < 0.0) {
+    nDir.Reverse();
+    trial = gp_Circ(gp_Ax2(center, nDir, uDir), r);
+    sum = -sum;
+  }
+  out = trial;
+  if (spanRad != nullptr)
+    *spanRad = std::min(2.0 * M_PI, sum);
+  return true;
 }
 
 void CADShape::FaceCorners(int faceIndex, std::vector<FaceCorner>& out) const {
