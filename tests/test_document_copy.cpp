@@ -70,6 +70,7 @@ std::unique_ptr<Document> BuildLoadedDocument() {
   rules.gauge = "16ga";
   rules.thickness = 1.519;
   doc->SetSheetMetal(rules);
+  doc->SetReference(true);
   doc->SetActiveConfiguration(cfg.id);
   doc->SetRollback(1);
   doc->Regenerate();

@@ -770,12 +770,15 @@ std::shared_ptr<const Input> Prepare(const AssemblyDocument& top,
     l.key = KeyOf(f);
     l.role = RoleOf(f.part);
     l.world = f.world;
-    l.node = f.visible && f.part != nullptr;
+    const bool isReference = f.part != nullptr && f.part->IsReference();
+    l.node = f.visible && f.part != nullptr && !isReference;
     leafByPath[l.key] = i;
-    if (!l.node) {
+    if (!f.visible || f.part == nullptr) {
       in->hidden++;
       continue;
     }
+    if (isReference)
+      continue;
     in->nodes.push_back(i);
     for (const Body& b : f.part->GetBodies())
       if (!b.reference && b.shape.IsValid())
@@ -1591,6 +1594,11 @@ Report Run(const Input& input, const std::atomic<bool>* cancel,
   rep.leaves = in.nodes;
   rep.hidden = in.hidden;
   rep.limited = in.limited;
+  if (in.nodes.empty()) {
+    if (fraction != nullptr)
+      fraction->store(1.0);
+    return rep;
+  }
   UnionFind& uf = g.Uf();
 
   // Ground.

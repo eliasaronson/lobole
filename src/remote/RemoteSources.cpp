@@ -8,6 +8,7 @@
 #include "core/Command.h"
 #include "core/Document.h"
 #include "core/PartSource.h"
+#include "remote/RemoteHelpers.h"
 #include "remote/RemoteProject.h" // ResolveSlotIndex
 #include "ui/AppActionsInternal.h"
 #include "ui/AppState.h"
@@ -70,6 +71,17 @@ static constexpr MethodDoc SourcesMethods[] = {
      "`failing` names the rows that do not. The `sourced` requirement "
      "reads this.",
      "assembly", NoFlags, remote::Returns<SourcesCheck>()},
+    {"set_part_reference",
+     "Mark or unmark a PART as reference geometry "
+     "(docs/modeling/derived.md#reference-parts): {reference: true|false, "
+     "part?: name|id|index}. At the end of regeneration every body of a "
+     "reference part is stamped reference, and a 0-body reference part (a "
+     "Frame-only skeleton) counts as one too. Omitted from the BOM, "
+     "`check_sources`, mass, clash, contact, attachment, FEM, exports and "
+     "stills; drawn translucent with its Frames in assembly viewports while "
+     "Reference geometry is on. Undoable in that part's history.",
+     "part?:string|int, reference:bool", NoFlags,
+     remote::Returns<PartReferenceAnswer>()},
 };
 
 std::span<const MethodDoc> SourcesMethodDocs() { return SourcesMethods; }
@@ -293,6 +305,33 @@ bool HandleSourcesRpc(ui::AppState& state, Document* doc, const std::string& m,
         answer.failing.push_back(r.part);
     }
     answer.by_source = {report.bought, report.made, report.unsourced};
+    out = remote::Answer(answer);
+    return true;
+  }
+  if (m == "set_part_reference") {
+    // rpc-params: part
+    Document& part = PartOf(state, doc, p, "set_part_reference");
+    const json& refVal = p.at("reference");
+    if (!refVal.is_boolean())
+      throw std::runtime_error(
+          "set_part_reference: `reference` must be true or false, got " +
+          refVal.dump());
+    const bool reference = refVal.get<bool>();
+    const auto before = remote::BodyDigestOf(&part);
+    if (part.IsReference() != reference)
+      CommandsOf(state, part)
+          .Execute(std::make_unique<SetPartReferenceCommand>(reference), part);
+    const auto [id, name] = SlotOf(state, part);
+    (void)id;
+    PartReferenceAnswer answer;
+    answer.part = name;
+    answer.reference = part.IsReference();
+    answer.bodies = part.GetBodies().size();
+    answer.reference_bodies = 0;
+    for (const Body& b : part.GetBodies())
+      if (b.reference)
+        answer.reference_bodies++;
+    remote::SetRegen(answer, part, before);
     out = remote::Answer(answer);
     return true;
   }

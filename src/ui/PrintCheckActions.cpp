@@ -35,9 +35,12 @@ PrintCheckRun RunPrintCheck(AppState& state, const Document& part,
   }
   if (bodies.empty())
     throw std::runtime_error(
-        all.empty() ? "the part has no bodies to print"
-                    : "only reference bodies (derived ghosts): nothing that "
-                      "prints");
+        all.empty()
+            ? "the part has no bodies to print"
+            : (part.IsReference()
+                   ? "this is a reference part: nothing that prints"
+                   : "only reference bodies (derived ghosts): nothing that "
+                     "prints"));
   // A mesh body prints when it closes; an open one is refused, naming its
   // holes. A part is checked as meshes or as B-Rep, not as both
   // (docs/interchange/README.md#mesh-bodies).

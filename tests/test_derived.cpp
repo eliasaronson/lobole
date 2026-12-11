@@ -27,16 +27,19 @@
 #include "core/features/BooleanFeature.h"
 #include "core/features/DerivedFeature.h"
 #include "core/features/ExtrudeFeature.h"
+#include "core/features/FrameFeature.h"
 #include "core/features/HoleFeature.h"
 #include "core/features/ImportFeature.h"
 #include "core/features/SketchFeature.h"
 #include "core/io/Serialization.h"
+#include "core/io/SerializationInternal.h" // kVersionNEXT
 #include "core/sketch/SketchProfile.h"
 
 #include <cstdlib>
 #include <filesystem>
 #include <map>
 #include <memory>
+#include <nlohmann/json.hpp>
 
 using Catch::Matchers::ContainsSubstring;
 using Catch::Matchers::WithinAbs;
@@ -1114,4 +1117,140 @@ TEST_CASE("a mate on a drilled face names the body's feature",
   why.clear();
   CHECK(assembly::ConnectorLocalFrame(c, asmDoc, partById, &why).has_value());
   INFO(why);
+}
+
+TEST_CASE("a reference part stamps all bodies at regen end, preserves internal "
+          "booleans and reversal, and weighs nothing",
+          "[derived]") {
+  // Multi-feature reference part: a Box cut by a hole must still cut cleanly
+  // during regeneration before stampReference marks the output reference.
+  auto skel = std::make_unique<Document>();
+  skel->SetParameter("w", "20");
+  auto box = std::make_unique<BoxFeature>("Envelope", glm::vec3(0.0f), 20.0,
+                                          20.0, 10.0);
+  box->width.expr = "w";
+  box->SetMaterial("steel");
+  skel->AddFeature(std::move(box));
+  auto holeSk = std::make_unique<SketchFeature>("HoleSk", kXY);
+  holeSk->AddEntity(sketch::Point{glm::vec2(10.0f, 10.0f)});
+  skel->AddFeature(std::move(holeSk));
+  const uint64_t holeSkId = skel->GetFeature(1)->GetId();
+  skel->AddFeature(std::make_unique<HoleFeature>("Center", holeSkId,
+                                                 HoleKind::Simple, 6.0, 10.0));
+  skel->AddFeature(
+      std::make_unique<FrameFeature>("Mount", FrameKind::Explicit));
+  REQUIRE(skel->Regenerate());
+  REQUIRE(skel->GetBodies().size() == 1);
+  const double fullVolume = skel->GetBodies()[0].shape.Volume();
+  CHECK(fullVolume < 4000.0); // hole actually cut through the 20x20x10 block
+  CHECK_FALSE(skel->GetBodies()[0].reference);
+
+  // Also keep a Derived ghost inside `skel` to confirm toggling reference off
+  // restores the Derived ghost flag rather than wiping it.
+  auto donor = MakeSource();
+  Derive(*skel, *donor, /*reference=*/true);
+  REQUIRE(skel->GetBodies().size() == 3);
+  CHECK_FALSE(skel->GetBodies()[0].reference);
+  CHECK(skel->GetBodies()[1].reference);
+
+  skel->SetReference(true);
+  CHECK(skel->IsReference());
+  REQUIRE(skel->GetBodies().size() == 3);
+  for (const Body& b : skel->GetBodies())
+    CHECK(b.reference);
+  const auto zeroMass = Measure::MassOfBodies(skel->GetBodies());
+  REQUIRE(zeroMass);
+  CHECK(zeroMass->volume == 0.0);
+  CHECK(zeroMass->massG == 0.0);
+
+  // Toggling off through CopyWithGeometry (baked tip cache path) must restore
+  // natural reference flags: envelope non-reference, Derived bodies still
+  // ghost.
+  auto copy = Document::CopyWithGeometry(*skel);
+  REQUIRE(copy->IsReference());
+  copy->SetReference(false);
+  CHECK_FALSE(copy->IsReference());
+  REQUIRE(copy->GetBodies().size() == 3);
+  CHECK_FALSE(copy->GetBodies()[0].reference);
+  CHECK(copy->GetBodies()[1].reference);
+  CHECK(copy->GetBodies()[2].reference);
+  const auto restoredMass = Measure::MassOfBodies(copy->GetBodies());
+  REQUIRE(restoredMass);
+  CHECK_THAT(restoredMass->volume, WithinRel(fullVolume, 1e-6));
+
+  // Round-trip save/load (.json and .lob), plus 0-body reference part and
+  // non-boolean refusal.
+  for (const char* file : {"ref-part-rt.json", "ref-part-rt.lob"}) {
+    const fs::path path = TempPath(file);
+    REQUIRE(testio::Save(*skel, path.string()));
+    auto loaded = testio::Load(path.string());
+    REQUIRE(loaded);
+    CHECK(loaded->IsReference());
+    REQUIRE(loaded->GetBodies().size() == 3);
+    for (const Body& b : loaded->GetBodies())
+      CHECK(b.reference);
+    std::error_code ec;
+    fs::remove_all(path, ec);
+  }
+  {
+    const fs::path badPath = TempPath("bad-ref-part.json");
+    const nlohmann::json bad = {{"format", "designer-document"},
+                                {"version", kVersionNEXT},
+                                {"reference", "yes"},
+                                {"features", nlohmann::json::array()}};
+    REQUIRE(DocumentIO::WriteTextAtomic(badPath, bad.dump()));
+    const auto res = DocumentIO::Load(badPath.string());
+    std::error_code ec;
+    fs::remove(badPath, ec);
+    CHECK(!res.has_value());
+    if (!res)
+      CHECK_THAT(res.error(), ContainsSubstring("reference"));
+  }
+
+  // Zero-body reference part (Frame-only skeleton) + assembly MassProperties
+  // omits both 0-body and solid reference parts cleanly.
+  auto zeroBodySkel = std::make_unique<Document>();
+  zeroBodySkel->AddFeature(
+      std::make_unique<FrameFeature>("OriginFrame", FrameKind::Explicit));
+  zeroBodySkel->SetReference(true);
+  CHECK(zeroBodySkel->IsReference());
+  CHECK(zeroBodySkel->GetBodies().empty());
+
+  auto realBox = std::make_unique<Document>();
+  auto rb = std::make_unique<BoxFeature>("Bracket", glm::vec3(0.0f), 10.0, 10.0,
+                                         10.0);
+  rb->SetMaterial("steel");
+  realBox->AddFeature(std::move(rb));
+  REQUIRE(realBox->Regenerate());
+
+  AssemblyDocument asmDoc;
+  Occurrence occReal;
+  occReal.name = "Bracket";
+  occReal.partId = 1;
+  occReal.fixed = true;
+  asmDoc.AddOccurrence(occReal);
+  Occurrence occZeroRef;
+  occZeroRef.name = "ZeroSkel";
+  occZeroRef.partId = 2;
+  occZeroRef.fixed = true;
+  asmDoc.AddOccurrence(occZeroRef);
+  Occurrence occSolidRef;
+  occSolidRef.name = "SolidSkel";
+  occSolidRef.partId = 3;
+  occSolidRef.fixed = true;
+  asmDoc.AddOccurrence(occSolidRef);
+
+  const auto resolve = [&](uint64_t id, uint64_t) -> const Document* {
+    if (id == 1)
+      return realBox.get();
+    if (id == 2)
+      return zeroBodySkel.get();
+    if (id == 3)
+      return skel.get();
+    return nullptr;
+  };
+  const assembly::AssemblyMass am = assembly::MassProperties(asmDoc, resolve);
+  REQUIRE(am.occurrences.size() == 1);
+  CHECK(am.occurrences[0].name == "Bracket");
+  CHECK_THAT(am.volume, WithinRel(1000.0, 1e-6));
 }

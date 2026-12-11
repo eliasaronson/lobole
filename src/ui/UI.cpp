@@ -1109,7 +1109,6 @@ void DrawUI(AppState& state) {
           BuildActiveSketchOverlay(state, state.sketchEdit.activeSketchId);
       BuildSketchOverlay(state, overlay);
       AppendDatumAxisLines(state, overlay); // user datum axes as line segments
-      AppendFrameLines(state, overlay);     // named datum frames as triads
       AppendCurve3DLines(state, overlay);   // 3D curves (fit-spline/helix/...)
 
       // While editing, draw a grid + subtle fill on the work plane so it's
@@ -1126,6 +1125,7 @@ void DrawUI(AppState& state) {
                         grid.half, quads);
       }
     }
+    AppendFrameLines(state, overlay);     // datum frames & skeleton triads
     AppendOriginGizmo(state, overlay);    // world origin: parts and assemblies
     AppendThreadOverlays(state, overlay); // cosmetic threads (part tabs)
     BuildMateToolOverlay(state, overlay); // A3 mate connector triads (assembly)

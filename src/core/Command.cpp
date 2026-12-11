@@ -314,6 +314,23 @@ bool SetPartSourceCommand::Execute(Document& doc) {
 
 void SetPartSourceCommand::Undo(Document& doc) { doc.SetPartSource(m_before); }
 
+SetPartReferenceCommand::SetPartReferenceCommand(bool reference)
+    : m_after(reference) {}
+
+std::string SetPartReferenceCommand::Description() const {
+  return m_after ? "Mark as reference part" : "Unmark reference part";
+}
+
+bool SetPartReferenceCommand::Execute(Document& doc) {
+  m_before = doc.IsReference();
+  doc.SetReference(m_after);
+  return true;
+}
+
+void SetPartReferenceCommand::Undo(Document& doc) {
+  doc.SetReference(m_before);
+}
+
 SetPrintSettingsCommand::SetPrintSettingsCommand(
     printset::PartSettings settings)
     : m_after(std::move(settings)) {}

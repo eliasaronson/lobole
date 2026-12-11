@@ -15,6 +15,7 @@
 #include "core/MeshCollide.h"
 #include "core/Occurrence.h"
 #include "core/features/FastenerFeature.h"
+#include "core/features/FrameFeature.h"
 #include "core/features/HoleFeature.h"
 #include "core/features/SketchFeature.h"
 #include "core/features/SphericalFeatures.h"
@@ -820,4 +821,48 @@ TEST_CASE("A joint face named by another feature's id says the id to use",
   CHECK(r.refused[0].why.find(
             "reference it as {feature_id: " + std::to_string(creator) + "}") !=
         std::string::npos);
+}
+
+TEST_CASE("Reference parts (0-body and N-body skeletons) are omitted from "
+          "attachment checks",
+          "[assembly][attachment]") {
+  World w;
+  const uint64_t chassis = w.Box({100, 100, 10});
+  const uint64_t tab = w.Box({20, 20, 10});
+  const uint64_t solidSkel = w.Box({200, 200, 50});
+  w.parts[solidSkel]->SetReference(true);
+  const uint64_t zeroSkel =
+      w.Add(std::make_unique<FrameFeature>("Hardpoint", FrameKind::Explicit));
+  w.parts[zeroSkel]->SetReference(true);
+
+  AssemblyDocument a;
+  const uint64_t c = Place(a, "Chassis", chassis, {0, 0, 0}, true);
+  const uint64_t tb = Place(a, "Tab", tab, {0, 0, 10});
+  // Unmated fixed/unfixed reference parts must neither float nor split ground.
+  Place(a, "SolidSkel", solidSkel, {500, 0, 0}, true);
+  Place(a, "ZeroSkel", zeroSkel, {-500, 0, 0}, false);
+  a.AddMate(Weld(c, Facing(*w.parts[chassis], {0, 0, 1}), tb,
+                 Facing(*w.parts[tab], {0, 0, -1})));
+
+  const attach::Report ok = w.Check(a);
+  CHECK(ok.floating.empty());
+  CHECK(ok.refused.empty());
+  CHECK(ok.hidden == 0);
+  CHECK(ok.leaves.size() == 2); // only Chassis and Tab
+
+  // A genuinely loose real part is still caught while skeletons stay excluded.
+  Place(a, "Loose", tab, {300, 0, 0}, false);
+  const attach::Report caught = w.Check(a);
+  CHECK(Floats(caught, "Loose"));
+  CHECK_FALSE(Floats(caught, "ZeroSkel"));
+  CHECK_FALSE(Floats(caught, "SolidSkel"));
+
+  // Assembly containing ONLY reference parts completes cleanly without
+  // falsely complaining "nothing is fixed here".
+  AssemblyDocument refOnly;
+  Place(refOnly, "OnlySkel", zeroSkel, {0, 0, 0}, true);
+  const attach::Report emptyReal = w.Check(refOnly);
+  CHECK(emptyReal.floating.empty());
+  CHECK(emptyReal.refused.empty());
+  CHECK(emptyReal.leaves.empty());
 }

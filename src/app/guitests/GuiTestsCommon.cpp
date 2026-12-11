@@ -225,6 +225,9 @@ void ResetAppForTest() {
   s_App->drawingMessage.clear();
   s_App->inContext = {};
   s_App->showCog = false;
+  s_App->showPlanes = true;
+  s_App->showReferenceGeometry = true;
+  s_App->suppressReferenceGeometry = false;
   s_App->perfHudOpen = false;
   // CAM is a tool session plus a pile of cached results, none of which the
   // app clears on its own (a job outlives the window that made it, by

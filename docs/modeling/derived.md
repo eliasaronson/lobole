@@ -235,6 +235,40 @@ ghosts are never copied further.
 `reference: false` makes the copy an ordinary body of this part — the way to
 use one part as a cutting tool for another.
 
+## Reference parts
+
+A whole part document can be marked **Reference part**
+(`Document::IsReference()`, persisted at format vNEXT as `reference: true`):
+use it for a master skeleton (`Frame` features, layout sketches, keep-out
+envelopes). Because every body produced by regeneration is stamped
+`Body::reference = true` only at the end of regeneration (`stampReference`),
+the part's own features still combine and cut its geometry normally, while a
+reference part with zero bodies (Frames only) still counts as a reference part.
+
+Unlike a `Derived` ghost on a normal part, which stays on that part's tab only,
+a reference part is part of the assembly's layout:
+
+- **Skipped by matter and procurement:** occurrences of a reference part
+  (zero-body or solid) produce no BOM row (including drawing BOM tables), need
+  no sourcing entry (`check_sources` skips them), weigh nothing in assemblies
+  (`mass_properties` omits their occurrences and reports 0, while asking
+  `mass_properties`, STEP/STL/`export_visual` or print check directly on a
+  reference part refuses cleanly), and are omitted from clash/contact
+  sweeps (`clash`, `contact_report`, `interference` — without appearing in
+  `skipped`), `check_attachment`, FEM studies, STEP/STL/`export_visual` exports,
+  and drawing views.
+- **Assembly viewport:** while **Show Reference Geometry** is enabled
+  (default on; **View > Show Reference Geometry**, command
+  `view.toggle_reference_geometry`, and the assembly toolbar eye button), a
+  reference part's bodies draw translucent (alpha 0.35, no outline, still
+  pickable for mates) and its active `Frame` features draw as RGB triads in
+  the assembly viewport.
+- **Stills and visual export:** `render_still` (both `quick` and `path` modes)
+  and `export_visual` never include reference parts or their Frames.
+- **UI & RPC:** undoable **Reference part** checkbox in the **Source** section
+  of the Variables panel; `set_part_reference {reference, part?}`; `get_state`
+  and `list_parts` report `reference: true` when set.
+
 ## Configurations
 
 A part with a configuration per variant is a family, and a Derived with a
@@ -349,6 +383,14 @@ not have active, and its stale check against that configuration),
 `tests/test_press_fits.cpp`, "A Derived copy of a printed pin keeps its
 press": a pin printed under a profile, derived into a part that is not
 printed, is relieved against its printed cap, before and after a round trip.
+Stage 3 reference parts: `tests/test_derived.cpp` (body stamping, multi-feature
+cuts, baked/copy reversal, 0-body mass omission, JSON validation),
+`tests/test_document_copy.cpp` (`reference` preserved across copy/save),
+`tests/test_attachment.cpp` (0-body and N-body reference skeletons omitted from
+attachment checks), golden `vNEXT-reference-part`, `tests/bom_smoke.py`
+(`set_part_reference`, BOM/`check_sources`/`mass_properties`/`clash`/`check_attachment`/`export_visual`),
+`tests/render_quick_smoke.py` (reference parts excluded from quick and
+path-traced stills), and GUI `properties/reference_part_and_assembly_visibility`.
 
 ## Not built
 

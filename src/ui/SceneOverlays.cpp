@@ -6,6 +6,7 @@
 
 #include "core/Units.h"
 #include "ui/AppActionsInternal.h" // SharedBody / PartRenderCacheStore
+#include "ui/AssemblyActions.h"    // FlattenActiveAssembly
 #include "ui/CamPanel.h"           // RefreshCamToolpaths (job undo)
 #include "ui/CamTool.h"            // RunCamVerification (job undo)
 #include "ui/JobActions.h"
@@ -20,9 +21,11 @@
 #include "common/Logger.h"
 #include "core/AssemblySolve.h"
 #include "core/Command.h"
+#include "core/DatumFrame.h"
 #include "core/ElementHistory.h" // topo::ResolveEdgeOnBody (blend edge picks)
 #include "core/Expression.h"
 #include "core/Feature.h"
+#include "core/Handedness.h"
 #include "core/MassProps.h"
 #include "core/Measure.h"
 #include "core/drawing/DrawingDimension.h"
@@ -149,22 +152,74 @@ namespace {
 // triangulation), and reference geometry asks for it every frame the planes
 // are up, so the answer is cached against the document's version.
 float DocumentReach(AppState& state) {
-  const Document* doc = state.document.get();
-  if (!doc)
-    return 0.0f;
-  if (doc == state.sceneReachDoc && doc->Version() == state.sceneReachVersion)
-    return state.sceneReach;
-  float reach = 0.0f;
-  for (const auto& body : doc->GetBodies()) {
-    glm::dvec3 mn, mx;
-    BodyBounds(body, mn, mx);
-    for (int i = 0; i < 3; i++)
-      reach = std::max({reach, float(std::abs(mn[i])), float(std::abs(mx[i]))});
+  if (const Document* doc = state.document.get()) {
+    if (state.sceneReachAsm == nullptr && doc == state.sceneReachDoc &&
+        doc->Version() == state.sceneReachVersion)
+      return state.sceneReach;
+    float reach = 0.0f;
+    for (const auto& body : doc->GetBodies()) {
+      glm::dvec3 mn, mx;
+      BodyBounds(body, mn, mx);
+      for (int i = 0; i < 3; i++)
+        reach =
+            std::max({reach, float(std::abs(mn[i])), float(std::abs(mx[i]))});
+    }
+    state.sceneReachDoc = doc;
+    state.sceneReachAsm = nullptr;
+    state.sceneReachVersion = doc->Version();
+    state.sceneReach = reach;
+    return reach;
   }
-  state.sceneReachDoc = doc;
-  state.sceneReachVersion = doc->Version();
-  state.sceneReach = reach;
-  return reach;
+  if (const AssemblyDocument* asmDoc = state.assembly.get()) {
+    const bool showRef = EffectiveShowReferenceGeometry(state);
+    if (asmDoc == state.sceneReachAsm &&
+        asmDoc->Version() == state.sceneReachVersion &&
+        showRef == state.sceneReachShowRef)
+      return state.sceneReach;
+    float reach = 0.0f;
+    for (const assembly::FlatInstance& inst : FlattenActiveAssembly(state)) {
+      if (!inst.visible || inst.part == nullptr)
+        continue;
+      if (inst.part->IsReference() && !showRef)
+        continue;
+      for (const Body& body : inst.part->GetBodies()) {
+        if (body.reference && !inst.part->IsReference())
+          continue;
+        glm::dvec3 mn, mx;
+        BodyBounds(body, mn, mx);
+        for (int c = 0; c < 8; c++) {
+          const glm::dvec3 corner((c & 1) ? mx.x : mn.x, (c & 2) ? mx.y : mn.y,
+                                  (c & 4) ? mx.z : mn.z);
+          const glm::dvec3 w = glm::dvec3(inst.world * glm::dvec4(corner, 1.0));
+          for (int i = 0; i < 3; i++)
+            reach = std::max(reach, float(std::abs(w[i])));
+        }
+      }
+      if (inst.part->IsReference()) {
+        for (size_t i = 0; i < inst.part->FeatureCount(); i++) {
+          if (inst.part->EffectiveSuppressed(i))
+            continue;
+          const auto* fr =
+              dynamic_cast<const FrameFeature*>(inst.part->GetFeature(i));
+          if (!fr || !fr->GetError().empty())
+            continue;
+          glm::dmat4 fm = datumframe::Matrix(*fr);
+          if (inst.mirrored)
+            fm = hand::MirroredFrame(fm);
+          const glm::dvec3 o = glm::dvec3((inst.world * fm)[3]);
+          for (int k = 0; k < 3; k++)
+            reach = std::max(reach, float(std::abs(o[k])));
+        }
+      }
+    }
+    state.sceneReachDoc = nullptr;
+    state.sceneReachAsm = asmDoc;
+    state.sceneReachVersion = asmDoc->Version();
+    state.sceneReachShowRef = showRef;
+    state.sceneReach = reach;
+    return reach;
+  }
+  return 0.0f;
 }
 
 // The next 1-2-5 step at or above `raw` — the decade ladder a ruler uses, so
@@ -494,26 +549,62 @@ static void AppendHolePatternLines(AppState& state,
 }
 
 void AppendFrameLines(AppState& state, std::vector<LineVertex3D>& lines) {
-  if (state.document)
+  const glm::vec3 tints[3] = {glm::vec3(0.90f, 0.30f, 0.30f),
+                              glm::vec3(0.35f, 0.85f, 0.35f),
+                              glm::vec3(0.35f, 0.55f, 1.00f)};
+  if (state.document) {
     AppendHolePatternLines(state, lines);
-  if (!state.document || !DatumPlanesVisible(state))
+    if (!DatumPlanesVisible(state))
+      return;
+    const float len = FrameTriadLength(state);
+    for (size_t i = 0; i < state.document->FeatureCount(); i++) {
+      auto* fr = dynamic_cast<FrameFeature*>(state.document->GetFeature(i));
+      if (!fr || !fr->GetError().empty())
+        continue;
+      const bool emphasized = fr->GetId() == state.pendingFeatureId ||
+                              fr->GetId() == SelectedFeatureId(state);
+      const float k = emphasized ? 1.4f : 1.0f;
+      const glm::vec3 o = fr->Origin();
+      const glm::vec3 axes[3] = {fr->XAxis(), fr->YAxis(), fr->ZAxis()};
+      for (int a = 0; a < 3; a++) {
+        lines.push_back(LineVertex(o, tints[a] * k));
+        lines.push_back(LineVertex(o + axes[a] * len, tints[a] * k));
+      }
+    }
+    return;
+  }
+  if (!state.assembly || !EffectiveShowReferenceGeometry(state))
     return;
   const float len = FrameTriadLength(state);
-  for (size_t i = 0; i < state.document->FeatureCount(); i++) {
-    auto* fr = dynamic_cast<FrameFeature*>(state.document->GetFeature(i));
-    if (!fr || !fr->GetError().empty())
+  for (const assembly::FlatInstance& inst : FlattenActiveAssembly(state)) {
+    if (!inst.visible || inst.part == nullptr || !inst.part->IsReference())
       continue;
-    const bool emphasized = fr->GetId() == state.pendingFeatureId ||
-                            fr->GetId() == SelectedFeatureId(state);
-    const float k = emphasized ? 1.4f : 1.0f;
-    const glm::vec3 o = fr->Origin();
-    const glm::vec3 axes[3] = {fr->XAxis(), fr->YAxis(), fr->ZAxis()};
-    const glm::vec3 tints[3] = {glm::vec3(0.90f, 0.30f, 0.30f),
-                                glm::vec3(0.35f, 0.85f, 0.35f),
-                                glm::vec3(0.35f, 0.55f, 1.00f)};
-    for (int a = 0; a < 3; a++) {
-      lines.push_back(LineVertex(o, tints[a] * k));
-      lines.push_back(LineVertex(o + axes[a] * len, tints[a] * k));
+    const Occurrence* rootOcc = state.assembly->FindById(inst.rootOccurrenceId);
+    if (rootOcc == nullptr)
+      continue;
+    const glm::dmat4 leafWorld =
+        DrawnLeafWorld(state, *rootOcc, inst.world, inst.innerIds);
+    const bool selectedOcc = state.selection.Has(
+        SelectionItem{SelectionItem::Kind::Occurrence, inst.rootOccurrenceId});
+    const float k = selectedOcc ? 1.4f : 1.0f;
+    for (size_t i = 0; i < inst.part->FeatureCount(); i++) {
+      if (inst.part->EffectiveSuppressed(i))
+        continue;
+      const auto* fr =
+          dynamic_cast<const FrameFeature*>(inst.part->GetFeature(i));
+      if (!fr || !fr->GetError().empty())
+        continue;
+      glm::dmat4 frameM = datumframe::Matrix(*fr);
+      if (inst.mirrored)
+        frameM = hand::MirroredFrame(frameM);
+      const glm::dmat4 m = leafWorld * frameM;
+      const glm::vec3 o(m[3]);
+      const glm::vec3 axes[3] = {glm::vec3(m[0]), glm::vec3(m[1]),
+                                 glm::vec3(m[2])};
+      for (int a = 0; a < 3; a++) {
+        lines.push_back(LineVertex(o, tints[a] * k));
+        lines.push_back(LineVertex(o + axes[a] * len, tints[a] * k));
+      }
     }
   }
 }

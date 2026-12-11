@@ -1352,6 +1352,12 @@ void DrawAssemblyToolbar(AppState& state) {
 
   Divider();
   CommandButton(state, "###tb_asm_fit", "view.fit", "Fit view");
+  const std::string refIcon =
+      std::string(state.showReferenceGeometry ? ICON_FA_EYE
+                                              : ICON_FA_EYE_SLASH) +
+      "###tb_asm_reference_geometry";
+  CommandButtonShowing(state, refIcon.c_str(), "view.toggle_reference_geometry",
+                       "Show / hide reference geometry");
 
   // Measure across the assembly: same tool as the part tab — picks carry
   // their occurrence, so distances span occurrences in world space. Snapshot

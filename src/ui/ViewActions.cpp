@@ -27,9 +27,11 @@
 #include "common/Logger.h"
 #include "core/AssemblySolve.h"
 #include "core/Command.h"
+#include "core/DatumFrame.h"
 #include "core/ElementHistory.h" // topo::ResolveEdgeOnBody (blend edge picks)
 #include "core/Expression.h"
 #include "core/Feature.h"
+#include "core/Handedness.h"
 #include "core/MassProps.h"
 #include "core/Measure.h"
 #include "core/Parallel.h"
@@ -336,6 +338,7 @@ bool SceneBounds(AppState& state, glm::vec3& outMin, glm::vec3& outMax,
     // Every visible leaf part of the tree, placed (A5). Bounding only the
     // top level would put a new section's default cut, and the camera, in
     // the wrong place for a nested model.
+    const bool showRef = EffectiveShowReferenceGeometry(state);
     const std::vector<assembly::FlatInstance> flat =
         FlattenActiveAssembly(state);
     if (tight) {
@@ -345,16 +348,21 @@ bool SceneBounds(AppState& state, glm::vec3& outMin, glm::vec3& outMax,
       // then reads memos.
       std::vector<const CADShape*> shapes;
       for (const assembly::FlatInstance& inst : flat)
-        if (inst.visible && inst.part != nullptr)
+        if (inst.visible && inst.part != nullptr &&
+            (showRef || !inst.part->IsReference()))
           for (const Body& body : inst.part->GetBodies())
-            if (!body.IsMesh())
+            if (!body.IsMesh() &&
+                !(body.reference && !inst.part->IsReference()))
               shapes.push_back(&body.shape);
       CADShape::WarmTightBoxes(shapes);
     }
     for (const assembly::FlatInstance& inst : flat) {
-      if (!inst.visible)
+      if (!inst.visible || inst.part == nullptr)
         continue;
       const Document* part = inst.part;
+      const bool isRef = part->IsReference();
+      if (isRef && !showRef)
+        continue;
       // The top-level occurrence's explode offset moves the whole subtree,
       // so exploded extents are bounded too.
       const glm::dmat4 xf =
@@ -364,6 +372,8 @@ bool SceneBounds(AppState& state, glm::vec3& outMin, glm::vec3& outMax,
                                                 inst.innerIds)) *
           inst.world;
       for (const auto& body : part->GetBodies()) {
+        if (body.reference && !isRef)
+          continue;
         glm::dvec3 bmin, bmax;
         bodyBounds(body, bmin, bmax);
         for (int c = 0; c < 8; c++) { // transform all 8 corners
@@ -376,16 +386,36 @@ bool SceneBounds(AppState& state, glm::vec3& outMin, glm::vec3& outMax,
           any = true;
         }
       }
+      if (isRef) {
+        for (size_t fi = 0; fi < part->FeatureCount(); fi++) {
+          if (part->EffectiveSuppressed(fi))
+            continue;
+          const auto* fr =
+              dynamic_cast<const FrameFeature*>(part->GetFeature(fi));
+          if (!fr || !fr->GetError().empty())
+            continue;
+          glm::dmat4 fm = datumframe::Matrix(*fr);
+          if (inst.mirrored)
+            fm = hand::MirroredFrame(fm);
+          const glm::dvec3 o = glm::dvec3((xf * fm)[3]);
+          min = glm::min(min, o);
+          max = glm::max(max, o);
+          any = true;
+        }
+      }
     }
   } else if (state.document) {
     if (tight) {
       std::vector<const CADShape*> shapes;
       for (const Body& body : state.document->GetBodies())
-        if (!body.IsMesh())
+        if (!body.IsMesh() &&
+            !(state.suppressReferenceGeometry && body.reference))
           shapes.push_back(&body.shape);
       CADShape::WarmTightBoxes(shapes);
     }
     for (const auto& body : state.document->GetBodies()) {
+      if (state.suppressReferenceGeometry && body.reference)
+        continue;
       glm::dvec3 bmin, bmax;
       bodyBounds(body, bmin, bmax);
       min = glm::min(min, bmin);
@@ -776,11 +806,14 @@ size_t kFitWarmThreads() {
 std::vector<const CADShape*> ShapesWithoutTightBox(AppState& state) {
   std::vector<const CADShape*> out;
   std::unordered_set<const void*> seen;
+  const bool showRef = EffectiveShowReferenceGeometry(state);
   for (const assembly::FlatInstance& inst : FlattenActiveAssembly(state))
-    if (inst.visible && inst.part != nullptr)
+    if (inst.visible && inst.part != nullptr &&
+        (showRef || !inst.part->IsReference()))
       for (const Body& body : inst.part->GetBodies())
-        if (!body.IsMesh() && body.shape.IsValid() &&
-            !body.shape.HasTightBox() && seen.insert(&body.shape).second)
+        if (!body.IsMesh() && !(body.reference && !inst.part->IsReference()) &&
+            body.shape.IsValid() && !body.shape.HasTightBox() &&
+            seen.insert(&body.shape).second)
           out.push_back(&body.shape);
   return out;
 }
@@ -1136,10 +1169,27 @@ void AppendCapMeshes(AppState& state, const std::vector<CADShape>& caps,
 
 void AppendSectionCaps(AppState& state, const std::vector<Body>& bodies,
                        const std::vector<glm::vec3>& bodyColors) {
+  std::vector<Body> filtered;
+  std::vector<glm::vec3> filteredColors;
+  const std::vector<Body>* usedBodies = &bodies;
+  const std::vector<glm::vec3>* usedColors = &bodyColors;
+  if (state.suppressReferenceGeometry) {
+    filtered.reserve(bodies.size());
+    filteredColors.reserve(bodyColors.size());
+    for (size_t i = 0; i < bodies.size(); i++) {
+      if (bodies[i].reference)
+        continue;
+      filtered.push_back(bodies[i]);
+      filteredColors.push_back(i < bodyColors.size() ? bodyColors[i]
+                                                     : glm::vec3(0.7f));
+    }
+    usedBodies = &filtered;
+    usedColors = &filteredColors;
+  }
   const ClipPlaneArray planes = SectionPlanes(state);
   std::vector<float> alphas;
-  alphas.reserve(bodies.size());
-  for (const Body& b : bodies)
+  alphas.reserve(usedBodies->size());
+  for (const Body& b : *usedBodies)
     alphas.push_back(CADMaterials::ViewportAlpha(
         CADMaterials::MaterialLibrary::GetMaterialOrDefault(b.material)));
   for (size_t i = 0; i < planes.size(); i++) {
@@ -1155,9 +1205,9 @@ void AppendSectionCaps(AppState& state, const std::vector<Body>& bodies,
       if (j != i && glm::length(glm::vec3(planes[j])) > 1e-6f)
         trim.push_back(planes[j]);
     AppendCapMeshes(state,
-                    Measure::SectionCaps(bodies, planeOrigin, n, trim,
+                    Measure::SectionCaps(*usedBodies, planeOrigin, n, trim,
                                          &state.sectionCapCache),
-                    bodyColors, glm::mat4(1.0f), n, alphas);
+                    *usedColors, glm::mat4(1.0f), n, alphas);
   }
 }
 

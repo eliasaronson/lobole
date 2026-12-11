@@ -231,6 +231,7 @@ const Document& Document::Mirrored() const {
   m_mirrored->m_handNames = m_handNames;
   m_mirrored->m_partSource = m_partSource; // the opposite hand is bought
                                            // or made the same way
+  m_mirrored->m_reference = m_reference;
   return *m_mirrored;
 }
 
@@ -317,7 +318,8 @@ Document::Document(const Document& other, bool reuseGeometry)
       m_projectSymbols(other.m_projectSymbols),
       m_projectParameters(other.m_projectParameters), m_nextId(other.m_nextId),
       m_rollback(other.m_rollback), m_commitGeometry(other.m_commitGeometry),
-      m_handNames(other.m_handNames), m_partSource(other.m_partSource) {
+      m_handNames(other.m_handNames), m_partSource(other.m_partSource),
+      m_reference(other.m_reference) {
   // A copy is built whole, inline: it is a trial, a snapshot or a
   // configured view, and nobody starts a job for it
   // (docs/ui/long-operations.md#heavy-features).
@@ -887,6 +889,12 @@ bool Document::RegenerateImpl(bool bumpVersionIfUnchanged) {
           }
     }
   };
+  const auto stampReference = [this] {
+    if (!m_reference)
+      return;
+    for (Body& b : m_bodies)
+      b.reference = true;
+  };
 
   // Rollback bar: only the prefix regenerates; the tail keeps its params but
   // contributes nothing (and holds no stale errors).
@@ -1029,9 +1037,17 @@ bool Document::RegenerateImpl(bool bumpVersionIfUnchanged) {
       m_chain = hashes;
       for (size_t i = 0; i + 1 < upTo; i++)
         m_cache[hashes[i]] = {{}, /*bodiesValid=*/false, nullptr, 0};
-      if (upTo > 0)
-        m_cache[hashes[upTo - 1]] = {m_bodies, /*bodiesValid=*/true, nullptr,
-                                     0};
+      if (upTo > 0) {
+        std::vector<Body> natural = m_bodies;
+        if (m_reference)
+          for (Body& b : natural) {
+            const auto* df = dynamic_cast<const DerivedFeature*>(
+                FindFeatureById(b.createdBy));
+            b.reference = df != nullptr && df->reference;
+          }
+        m_cache[hashes[upTo - 1]] = {std::move(natural), /*bodiesValid=*/true,
+                                     nullptr, 0};
+      }
       for (size_t i = 0; i < upTo; i++)
         m_features[i]->SetDerivedFor(hashes[i]);
       // Restore the advice the features gave when this geometry was built:
@@ -1073,6 +1089,7 @@ bool Document::RegenerateImpl(bool bumpVersionIfUnchanged) {
       stampAppearance();
       stampMaterial();
       fitband::Stamp(*this, m_bodies);
+      stampReference();
       settlePending();
       return finishRegen(datumsOk);
     }
@@ -1604,6 +1621,7 @@ bool Document::RegenerateImpl(bool bumpVersionIfUnchanged) {
   // tolerances and the print process, which are outside the chain hash, so
   // like the appearance they are stamped here and not by a feature.
   fitband::Stamp(*this, m_bodies);
+  stampReference();
   return finishRegen(allOk);
 }
 
@@ -2095,6 +2113,14 @@ void Document::SetPrintSettings(printset::PartSettings s) {
       std::any_of(m_features.begin(), m_features.end(),
                   [](const auto& f) { return PrintUpDrivesGeometry(*f); }))
     Regenerate();
+}
+
+void Document::SetReference(bool reference) {
+  if (m_reference == reference)
+    return;
+  m_reference = reference;
+  MarkEdited();
+  Regenerate();
 }
 
 void Document::EvaluateParameters() {

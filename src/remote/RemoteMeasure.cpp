@@ -1936,9 +1936,11 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
         // A5: leaf parts of the whole tree, placed.
         for (const assembly::FlatInstance& inst :
              ui::FlattenActiveAssembly(state)) {
-          if (!inst.visible)
+          if (!inst.visible || (inst.part && inst.part->IsReference()))
             continue;
           for (const Body& b : inst.part->GetBodies()) {
+            if (b.reference)
+              continue;
             Body nb;
             nb = PlacedBody(b, inst.world);
             placed.push_back(std::move(nb));
@@ -2003,6 +2005,8 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
         std::vector<Body> placed;
         const glm::dmat4 xf = ui::OccurrenceMatrix(*found);
         for (const Body& b : pd->GetBodies()) {
+          if (b.reference)
+            continue;
           Body nb;
           nb = PlacedBody(b, xf);
           placed.push_back(std::move(nb));
@@ -2339,8 +2343,8 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
       if (flat) {
         size_t k = 0;
         for (const assembly::FlatInstance& inst : *flat)
-          if (inst.visible && k < am.occurrences.size() &&
-              am.occurrences[k].name == inst.path)
+          if (inst.visible && (!inst.part || !inst.part->IsReference()) &&
+              k < am.occurrences.size() && am.occurrences[k].name == inst.path)
             leafOf[k++] = &inst;
       }
       // As built: a printed part's occurrence by its printed estimate, any
@@ -2540,6 +2544,10 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
         one.emplace(0, it->second);
       laid = std::move(one);
     }
+    if (massDoc->IsReference())
+      throw std::runtime_error(
+          "this is a reference part, which weighs nothing; call "
+          "set_part_reference {reference: false} to weigh it");
     const std::optional<Measure::DocumentMass> mass =
         partmeasure::MassOf(only >= 0 ? subset : bodies, &laid);
     // The bodies MassOfBodies weighed, in its order (it skips references),

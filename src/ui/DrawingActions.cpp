@@ -152,6 +152,10 @@ std::string AppendBodies(const Document& doc, const glm::dmat4& xf,
                          uint64_t occId, std::vector<SourceBody>& out,
                          const std::vector<uint64_t>* hidden = nullptr) {
   for (const Body& body : doc.GetBodies()) {
+    // A Derived ghost or reference-part body is not the drawing's matter:
+    // skip before MeshBodyRefusal so a reference mesh never fails a view.
+    if (body.reference)
+      continue;
     // A mesh body has no edges to project: refused by name, not left off
     // the sheet as if it were not there
     // (docs/interchange/README.md#mesh-bodies).
@@ -166,11 +170,6 @@ std::string AppendBodies(const Document& doc, const glm::dmat4& xf,
     // casting (docs/drawings/README.md#leaving-bodies-off-a-view).
     if (hidden != nullptr && std::find(hidden->begin(), hidden->end(),
                                        body.createdBy) != hidden->end())
-      continue;
-    // A Derived ghost is not the part: a drawing of the gripper body is a
-    // drawing of the body, not of the servo it was drawn on (and the HLR of
-    // a 197-body camera ghost took the view past a minute).
-    if (body.reference)
       continue;
     SourceBody sb;
     sb.input.shape = body.shape.GetShape();

@@ -180,9 +180,20 @@ struct SharedBody {
   // CADMaterials::ViewportAlpha: under 1 draws it see-through, in the ghost
   // pass (glass).
   float alpha = 1.0f;
+  // Whole-part reference body: translucent, no outline, pickable in assemblies.
+  bool reference = false;
   // Faces with looks of their own (v164; MeshLookRun). Empty for most.
   std::vector<MeshLookRun> runs;
 };
+
+// Whether reference parts and their Frames draw in assembly viewports (on
+// when the toggle is on, off while capturing a still).
+bool EffectiveShowReferenceGeometry(const AppState& state);
+
+// Where a leaf of `occ` is drawn in world space (explode offset + playback).
+glm::dmat4 DrawnLeafWorld(AppState& state, const Occurrence& occ,
+                          const glm::dmat4& docWorld,
+                          const std::vector<uint64_t>& innerIds);
 
 // A part as drawn: its slot id and the configuration a placement asked for
 // (0 = the part's active one). Two configurations of one part are two

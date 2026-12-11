@@ -19,6 +19,7 @@ constexpr std::array kIcons = std::to_array<CommandIconEntry>({
     // View verbs, on several bars.
     {"view.fit", ICON_FA_UP_RIGHT_AND_DOWN_LEFT_FROM_CENTER},
     {"view.toggle_planes", ICON_FA_EYE},
+    {"view.toggle_reference_geometry", ICON_FA_EYE},
     {"view.section", ICON_DS_SECTION},
     {"view.measure", ICON_FA_RULER},
     {"view.render", ICON_FA_CAMERA},

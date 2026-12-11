@@ -1,0 +1,25 @@
+{
+  "format": "designer-document",
+  "version": 275,
+  "reference": true,
+  "features": [
+    {
+      "type": "Frame",
+      "name": "mount",
+      "id": 1,
+      "kind": "explicit",
+      "origin": [10.0, 0.0, 5.0],
+      "z_axis": [0.0, 0.0, 1.0],
+      "x_axis": [1.0, 0.0, 0.0]
+    },
+    {
+      "type": "Box",
+      "name": "Envelope",
+      "id": 2,
+      "position": [0.0, 0.0, 0.0],
+      "width": 20.0,
+      "depth": 10.0,
+      "height": 5.0
+    }
+  ]
+}

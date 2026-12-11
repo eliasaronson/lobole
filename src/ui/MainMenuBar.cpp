@@ -275,6 +275,9 @@ void DrawViewMenu(AppState& state) {
                       Hint(state, "view.zoom_selection").c_str()))
     RunCommand(state, "view.zoom_selection");
   ImGui::MenuItem("Show Planes", nullptr, &state.showPlanes);
+  ImGui::MenuItem("Show Reference Geometry",
+                  Hint(state, "view.toggle_reference_geometry").c_str(),
+                  &state.showReferenceGeometry);
   ImGui::MenuItem("Show Sketch Grid", nullptr, &state.showSketchGrid);
   // Render quality (shadows, SSAO, shadow map) and font size used to live
   // here as session flags that reset every launch. They are USER PREFERENCES

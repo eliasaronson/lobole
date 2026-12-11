@@ -236,7 +236,7 @@ FoundOutput FindOutput(AppState& state, uint64_t partId, const Document& part,
       if (slot.kind != DocKind::Part || slot.id == partId)
         continue;
       const Document* plate = PartDocById(state, slot.id);
-      if (plate == nullptr || !plate->PrintProcess())
+      if (plate == nullptr || plate->IsReference() || !plate->PrintProcess())
         continue;
       for (const auto& f : plate->GetFeatures())
         if (const auto* dv = dynamic_cast<const DerivedFeature*>(f.get()))
@@ -431,6 +431,7 @@ uint64_t SourcesStamp(AppState& state) {
         h.U64(d->Version());
         h.Str(d->PrintProcess() ? printfit::Label(*d->PrintProcess()) : "");
         h.U64(d->SheetMetal() ? 1 : 0);
+        h.U64(d->IsReference() ? 1 : 0);
       }
     } else if (slot.kind == DocKind::Job) {
       if (const cam::JobDocument* job = SlotJob(state, i)) {

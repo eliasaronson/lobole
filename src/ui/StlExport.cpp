@@ -43,7 +43,10 @@ ExportPartStl(const Document& part, const std::string& path, int bodyIndex,
     return std::unexpected(
         part.GetBodies().empty()
             ? "no bodies to export"
-            : "only reference bodies (derived ghosts); nothing to export");
+            : (part.IsReference()
+                   ? "this is a reference part; nothing to export"
+                   : "only reference bodies (derived ghosts); nothing to "
+                     "export"));
   if (bodyIndex >= static_cast<int>(bodies.size()))
     return std::unexpected("body index out of range");
 

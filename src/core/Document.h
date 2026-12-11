@@ -572,6 +572,16 @@ public:
     MarkEdited();
   }
 
+  // ---- Reference part (vNEXT, docs/modeling/derived.md#reference-parts) ---
+  // Layout / construction geometry (a skeleton, an envelope): regeneration
+  // stamps every body the part makes with Body::reference = true, and a
+  // reference part with zero bodies still counts as reference. Omitted from
+  // the BOM, sourcing checks, mass, clash, attachment, exports and stills;
+  // shown translucent with its Frames in assembly viewports when Reference
+  // geometry is on.
+  bool IsReference() const { return m_reference; }
+  void SetReference(bool reference);
+
   // ---- Configurations ---------------------------------------------------
   // Named variants (parameter overrides + feature suppression), a sibling to
   // the parameter table like studies — not Features. The ACTIVE configuration
@@ -1001,6 +1011,7 @@ private:
   std::set<uint64_t> m_kernelFaulted; // see KernelFaulted()
   HandNames m_handNames;              // saved; see GetHandNames()
   partsource::Source m_partSource;    // saved; see PartSource()
+  bool m_reference = false;           // saved; see IsReference()
   // Mirrored()'s cache: the opposite hand and the Version it was built at.
   // Not copied (a copy builds its own), not saved.
   mutable std::mutex m_mirroredLock;

@@ -212,6 +212,151 @@ def main():
         expect("dummy" in {r["part"] for r in bom["rows"]},
                f"back in the BOM: {bom['rows']}")
 
+        # --- Reference parts (with bodies AND 0-body skeleton) --------------
+        # Omitted from BOM, check_sources, mass_properties, clash,
+        # contact_report, check_attachment, and export_visual.
+        d.call("add_part", name="solid_skel")
+        sblk = box(d, (0, 0, 0), (10, 10, 10), "SkelEnv")
+        d.call("set_material", feature_id=sblk["id"], material="steel")
+        ref_res = d.call("set_part_reference", reference=True)
+        expect(ref_res["reference"] is True and ref_res["bodies"] == 1 and
+               ref_res["reference_bodies"] == 1,
+               f"set_part_reference solid: {ref_res}")
+        expect(d.call("get_state").get("reference") is True,
+               "get_state reports reference: true")
+        for method, kw, needle in (
+            ("mass_properties", {}, "set_part_reference"),
+            ("export_step", {"path": os.path.join(tmp, "solid_skel.step")},
+             "reference part"),
+            ("export_visual", {"path": os.path.join(tmp, "solid_skel.glb")},
+             "nothing to export"),
+        ):
+            try:
+                d.call(method, **kw)
+                raise AssertionError(
+                    f"reference-only part {method} should fail")
+            except Exception as e:  # noqa: BLE001
+                expect(needle in str(e), f"{method} refusal: {e}")
+
+        # 0-body reference skeleton (Frame only): still counts as reference.
+        d.call("add_part", name="zero_skel")
+        d.call("add_feature", feature={
+            "type": "Frame", "name": "HP", "kind": "explicit",
+            "origin": [100.0, 0.0, 0.0], "z_axis": [0.0, 0.0, 1.0],
+            "x_axis": [1.0, 0.0, 0.0]})
+        zref = d.call("set_part_reference", reference=True)
+        expect(zref["reference"] is True and zref["bodies"] == 0,
+               f"0-body reference part: {zref}")
+
+        # Invalid non-bool `reference` is refused cleanly without changing state.
+        try:
+            d.call("set_part_reference", reference="yes")
+            raise AssertionError("non-bool reference was accepted")
+        except Exception as e:  # noqa: BLE001
+            expect("true or false" in str(e).lower() or "boolean" in str(e).lower() or
+                   "bool" in str(e).lower(), f"non-bool refusal: {e}")
+
+        parts_list = {p["name"]: p for p in d.call("list_parts")["parts"]}
+        expect(parts_list["solid_skel"].get("reference") is True,
+               f"list_parts solid_skel: {parts_list['solid_skel']}")
+        expect(parts_list["zero_skel"].get("reference") is True,
+               f"list_parts zero_skel: {parts_list['zero_skel']}")
+        expect("reference" not in parts_list["block"],
+               f"non-reference omitted: {parts_list['block']}")
+
+        # Place both skeletons overlapping `block` at (0,0,0) in `rig`.
+        d.call("set_active_part", part="rig")
+        before_bom = d.call("bom")["total"]["mass_g"]
+        before_mass = d.call("mass_properties")["total"]["mass_g"]
+        before_occs = len(d.call("mass_properties")["occurrences"])
+        before_rows = {r["part"] for r in d.call("bom")["rows"]}
+        d.call("add_occurrence", part="solid_skel", fixed=True,
+               transform={"position": [0, 0, 0], "orientation": [0, 0, 0, 1]})
+        d.call("add_occurrence", part="zero_skel", fixed=False,
+               transform={"position": [0, 0, 0], "orientation": [0, 0, 0, 1]})
+
+        bom_after = d.call("bom")
+        expect({r["part"] for r in bom_after["rows"]} == before_rows,
+               f"BOM omits reference parts: {bom_after['rows']}")
+        expect(abs(bom_after["total"]["mass_g"] - before_bom) < 1e-9,
+               f"BOM mass unchanged: {bom_after['total']}")
+        mp_after = d.call("mass_properties")
+        expect(len(mp_after["occurrences"]) == before_occs,
+               f"mass_properties omits reference parts: {mp_after['occurrences']}")
+        expect(abs(mp_after["total"]["mass_g"] - before_mass) < 1e-9,
+               f"assembly mass unchanged: {mp_after['total']}")
+        src_after = d.call("check_sources")
+        src_names = {r["part"] for r in src_after["rows"]}
+        expect("solid_skel" not in src_names and "zero_skel" not in src_names,
+               f"check_sources skips reference parts: {src_names}")
+        # Overlapping solid_skel must not clash or appear in skipped.
+        cr = d.call("contact_report")
+        expect("solid_skel" not in cr.get("skipped", []) and
+               "zero_skel" not in cr.get("skipped", []),
+               f"contact_report skipped: {cr}")
+        expect(all(p.get("a") != "solid_skel" and p.get("b") != "solid_skel"
+                   for p in cr.get("clashes", [])),
+               f"solid_skel clashes: {cr}")
+        # check_attachment: zero_skel (unmated) & solid_skel must not float.
+        att = d.call("check_attachment", occurrences=["solid_skel", "zero_skel"])
+        expect(att.get("ok") is True and att.get("floating", []) == [] and
+               att.get("checked") == 0, f"attachment: {att}")
+
+        # Clean assembly with one sourced grounded block + both reference parts:
+        # check_sources passes (reference parts skipped), check_attachment passes
+        # with checked == 1 (only block), and export_visual exports 1 item.
+        d.call("set_part_source", part="block", source="bought",
+               vendor="McMaster", part_number="99999A1")
+        d.call("add_assembly", name="skel_asm")
+        d.call("add_occurrence", part="block", fixed=True)
+        d.call("add_occurrence", part="solid_skel", fixed=True)
+        d.call("add_occurrence", part="zero_skel", fixed=False)
+        clean_src = d.call("check_sources")
+        expect(clean_src.get("ok") is True and
+               [r["part"] for r in clean_src["rows"]] == ["block"],
+               f"clean check_sources: {clean_src}")
+        clean_att = d.call("check_attachment")
+        expect(clean_att.get("ok") is True and clean_att.get("checked") == 1 and
+               clean_att.get("hidden") == 0 and
+               clean_att.get("floating", []) == [],
+               f"clean check_attachment: {clean_att}")
+
+        # export_visual on an assembly exports only non-reference parts.
+        asm_glb = os.path.join(tmp, "skel_asm.glb")
+        vis = d.call("export_visual", path=asm_glb)
+        expect(vis["items"] == 1, f"export_visual skipped reference parts: {vis}")
+
+        # Assembly holding ONLY reference parts weighs 0, has 0 BOM rows,
+        # passes checks cleanly, and refuses export_visual.
+        d.call("add_assembly", name="only_skel")
+        d.call("add_occurrence", part="solid_skel", fixed=True)
+        d.call("add_occurrence", part="zero_skel", fixed=False)
+        only_bom = d.call("bom")
+        expect(only_bom["rows"] == [] and only_bom["total"]["mass_g"] == 0.0,
+               f"ref-only bom: {only_bom}")
+        only_mp = d.call("mass_properties")
+        expect(only_mp["occurrences"] == [] and
+               only_mp["total"]["mass_g"] == 0.0 and
+               only_mp["total"]["volume_mm3"] == 0.0,
+               f"ref-only mass_properties: {only_mp}")
+        only_src = d.call("check_sources")
+        expect(only_src["rows"] == [] and only_src.get("failing", []) == [],
+               f"ref-only check_sources: {only_src}")
+        expect(d.call("check_attachment").get("ok") is True,
+               "ref-only check_attachment ok")
+        try:
+            d.call("export_visual", path=os.path.join(tmp, "only_skel.glb"))
+            raise AssertionError("ref-only assembly export_visual should fail")
+        except Exception as e:  # noqa: BLE001
+            expect("nothing to export" in str(e), f"ref-only export_visual: {e}")
+
+        # Undo/redo on `set_part_reference` from the part tab puts it back.
+        d.call("set_active_part", part="solid_skel")
+        d.call("undo")
+        expect(d.call("get_state").get("reference") is None, "undo cleared ref")
+        d.call("redo")
+        expect(d.call("get_state").get("reference") is True, "redo restored ref")
+
         print("bom_smoke: OK")
     finally:
         app.terminate()

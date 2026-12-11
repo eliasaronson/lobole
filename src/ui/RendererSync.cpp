@@ -252,8 +252,15 @@ static std::optional<uint64_t> ActiveRenderVersion(AppState& state) {
   return std::nullopt;
 }
 
+bool EffectiveShowReferenceGeometry(const AppState& state) {
+  return state.showReferenceGeometry && !state.suppressReferenceGeometry;
+}
+
 bool RenderMeshesCurrent(AppState& state) {
   if (!state.meshRenderer || ProjectionPending(state))
+    return false;
+  if (EffectiveShowReferenceGeometry(state) !=
+      state.syncedShowReferenceGeometry)
     return false;
   const std::optional<uint64_t> active = ActiveRenderVersion(state);
   return active && *active == state.gpu.syncedDocumentVersion;
@@ -295,6 +302,11 @@ void SyncDocumentRenderers(AppState& state, ProjectionWait wait) {
   if (SectionPlanes(state) != state.syncedSectionPlanes && !interacting) {
     state.syncedSectionPlanes = SectionPlanes(state);
     state.gpu.syncedDocumentVersion = UINT64_MAX; // force the rebuild below
+  }
+  const bool showRef = EffectiveShowReferenceGeometry(state);
+  if (showRef != state.syncedShowReferenceGeometry) {
+    state.syncedShowReferenceGeometry = showRef;
+    state.gpu.syncedDocumentVersion = UINT64_MAX;
   }
   const bool complete = wait == ProjectionWait::Complete;
   if (activeVersion == state.gpu.syncedDocumentVersion) {
@@ -381,8 +393,9 @@ void SyncDocumentRenderers(AppState& state, ProjectionWait wait) {
   size_t drawnBodies = 0;
   for (size_t bi = 0; bi < bodies.size(); bi++) {
     const auto& body = bodies[bi];
-    if (state.hiddenBodies.count(body.createdBy) != 0)
-      continue; // hidden (body context menu): no mesh/outline/picking
+    if (state.hiddenBodies.count(body.createdBy) != 0 ||
+        (state.suppressReferenceGeometry && body.reference))
+      continue; // hidden or suppressed for still: no mesh/outline/picking
     const auto tessStart = SyncClock::now();
     // Cached by shape identity: a body whose shape did not change keeps its
     // tessellation AND its uploaded asset across syncs and across tabs.
@@ -496,6 +509,7 @@ void SyncDocumentRenderers(AppState& state, ProjectionWait wait) {
             std::max({reach, float(std::abs(mn[i])), float(std::abs(mx[i]))});
     }
     state.sceneReachDoc = state.document.get();
+    state.sceneReachAsm = nullptr;
     state.sceneReachVersion = activeVersion;
     state.sceneReach = reach;
   }
@@ -683,15 +697,25 @@ bool SyncRayTracingScene(AppState& state, bool groundPlane) {
   // list and returns one cap each), so the cap pass below needs the parts as
   // parts -- rtItems has already been flattened to individual bodies.
   struct CapSource {
-    const std::vector<Body>* bodies;
+    std::vector<Body> bodies;
     glm::mat4 xf;
   };
   std::vector<CapSource> capSources;
+  const auto pushCapSource = [&](const std::vector<Body>& raw,
+                                 const glm::mat4& xf) {
+    std::vector<Body> nonRef;
+    nonRef.reserve(raw.size());
+    for (const Body& b : raw)
+      if (!b.reference)
+        nonRef.push_back(b);
+    if (!nonRef.empty())
+      capSources.push_back({std::move(nonRef), xf});
+  };
   if (state.assembly) {
     // A5: the leaf parts of the whole tree — a nested assembly must appear in
     // the path-traced still as well as the viewport.
     for (const assembly::FlatInstance& inst : FlattenActiveAssembly(state)) {
-      if (!inst.visible)
+      if (!inst.visible || (inst.part != nullptr && inst.part->IsReference()))
         continue;
       const auto& bodies = inst.part->GetBodies();
       // The explode, as the raster sync composes it: the top-level
@@ -703,24 +727,30 @@ bool SyncRayTracingScene(AppState& state, bool groundPlane) {
           glm::translate(glm::dmat4(1.0),
                          ExplodeOffset(state, inst.rootOccurrenceId)) *
           inst.world);
-      for (size_t bi = 0; bi < bodies.size(); bi++)
+      for (size_t bi = 0; bi < bodies.size(); bi++) {
+        if (bodies[bi].reference)
+          continue;
         rtItems.push_back({&bodies[bi], world, inst.partId,
                            inst.configurationId, inst.material,
                            PartStamp(*inst.part), bi, inst.mirrored});
-      capSources.push_back({&bodies, world});
+      }
+      pushCapSource(bodies, world);
     }
   } else if (state.job) {
     // A job tab ray-traces what it draws: the parts laid out.
     for (const Body& body : JobBodies(state))
-      rtItems.push_back({&body, glm::mat4(1.0f)});
+      if (!body.reference)
+        rtItems.push_back({&body, glm::mat4(1.0f)});
   } else if (state.sim) {
     // ...and a simulation tab its subject, placed as it is drawn.
     for (const Body& body : SimSubjectBodies(state))
-      rtItems.push_back({&body, glm::mat4(1.0f)});
+      if (!body.reference)
+        rtItems.push_back({&body, glm::mat4(1.0f)});
   } else if (state.document) {
     for (const auto& body : state.document->GetBodies())
-      rtItems.push_back({&body, glm::mat4(1.0f)});
-    capSources.push_back({&state.document->GetBodies(), glm::mat4(1.0f)});
+      if (!body.reference)
+        rtItems.push_back({&body, glm::mat4(1.0f)});
+    pushCapSource(state.document->GetBodies(), glm::mat4(1.0f));
   }
 
   state.rayTracer->ClearGeometry();
@@ -911,11 +941,10 @@ bool SyncRayTracingScene(AppState& state, bool groundPlane) {
         }
         // Cached on (bodies, plane): an assembly asks for the same cap of the
         // same part about the same plane every render.
-        const std::vector<CADShape> shapes =
-            Measure::SectionCaps(*src.bodies, localOrigin, localNormal, trim,
-                                 &state.sectionCapCache);
+        const std::vector<CADShape> shapes = Measure::SectionCaps(
+            src.bodies, localOrigin, localNormal, trim, &state.sectionCapCache);
         const glm::vec3 worldNormal = glm::normalize(glm::vec3(worldPlanes[i]));
-        for (size_t bi = 0; bi < shapes.size() && bi < src.bodies->size();
+        for (size_t bi = 0; bi < shapes.size() && bi < src.bodies.size();
              bi++) {
           if (!shapes[bi].IsValid())
             continue;
@@ -934,7 +963,7 @@ bool SyncRayTracingScene(AppState& state, bool groundPlane) {
             // to the kept side; 1e-3 of a millimetre is invisible.
             v.position -= worldNormal * 1e-3f;
           }
-          const Body& b = (*src.bodies)[bi];
+          const Body& b = src.bodies[bi];
           CADMaterials::MaterialProperties cmat =
               CADMaterials::MaterialLibrary::GetMaterialOrDefault(b.material);
           if (b.appearance.color)
@@ -1281,7 +1310,15 @@ static void PumpQuickRenderJob(AppState& state) {
       finish(false, "a quick render needs a renderer");
       return;
     }
-    SyncRenderersToDocument(state);
+    struct SuppressRefGuard {
+      AppState& state;
+      bool prev;
+      explicit SuppressRefGuard(AppState& s)
+          : state(s), prev(s.suppressReferenceGeometry) {
+        state.suppressReferenceGeometry = true;
+      }
+      ~SuppressRefGuard() { state.suppressReferenceGeometry = prev; }
+    };
     AppState::RasterStill req;
     req.width = job.width;
     req.height = job.height;
@@ -1292,7 +1329,14 @@ static void PumpQuickRenderJob(AppState& state) {
     auto encode = std::make_shared<QuickEncode>();
     job.warning.clear();
     std::string err;
-    if (!state.captureRaster(req, &encode->frame, &err, &job.warning)) {
+    bool captured = false;
+    {
+      SuppressRefGuard suppress(state);
+      SyncRenderersToDocument(state);
+      captured = state.captureRaster(req, &encode->frame, &err, &job.warning);
+    }
+    SyncRenderersToDocument(state); // restore viewport reference geometry
+    if (!captured) {
       finish(false, err.empty() ? "the capture failed" : err);
       return;
     }
@@ -1427,13 +1471,11 @@ bool SectionPlaneInPartSpace(const glm::vec4& world, const glm::mat4& xf,
   return true;
 }
 
-namespace {
-
 // Where a leaf of `occ` is DRAWN: its document placement `docWorld` (the
 // flattened tree's), as the playbacks show it -- a motion run's pose or a
 // sequence's, a flexible unit's moving leaf on its own -- and offset by
-// the exploded view's steps. The raster sync and the caps that follow a
-// playback (FollowPlaybackCaps) both place by it.
+// the exploded view's steps. The raster sync, assembly Frame triads, and the
+// caps that follow a playback (FollowPlaybackCaps) all place by it.
 glm::dmat4 DrawnLeafWorld(AppState& state, const Occurrence& occ,
                           const glm::dmat4& docWorld,
                           const std::vector<uint64_t>& innerIds) {
@@ -1458,6 +1500,8 @@ glm::dmat4 DrawnLeafWorld(AppState& state, const Occurrence& occ,
     world = glm::translate(glm::dmat4(1.0), inner) * world;
   return world;
 }
+
+namespace {
 
 // Section caps (I3) of one leaf placed at `xf`, recorded against leaf
 // `leaf` (a sectionCapLeaves index). Without these an assembly section
@@ -1497,10 +1541,20 @@ void AddLeafCaps(AppState& state, const Document& part,
     // plane. Scrubbing the air-cooled engine with one section on cost
     // 913 ms/step against 9.5 without — an OCC half-space boolean per
     // body, every step, for 27 parts of which four move.
+    std::vector<Body> nonRefBodies;
+    const std::vector<Body>* capBodies = &part.GetBodies();
+    const bool anyRef = std::any_of(capBodies->begin(), capBodies->end(),
+                                    [](const Body& b) { return b.reference; });
+    if (anyRef) {
+      nonRefBodies.resize(capBodies->size());
+      for (size_t bi = 0; bi < capBodies->size(); bi++)
+        if (!(*capBodies)[bi].reference)
+          nonRefBodies[bi] = (*capBodies)[bi];
+      capBodies = &nonRefBodies;
+    }
     AppendCapMeshes(state,
-                    Measure::SectionCaps(part.GetBodies(), localOrigin,
-                                         localNormal, trim,
-                                         &state.sectionCapCache),
+                    Measure::SectionCaps(*capBodies, localOrigin, localNormal,
+                                         trim, &state.sectionCapCache),
                     capColors, xf, glm::normalize(glm::vec3(planes[i])),
                     capAlphas, occurrenceId);
   }
@@ -1628,15 +1682,10 @@ PartRenderCacheEntry BuildPartEntry(AppState& state,
   for (size_t bodyIdx = 0; bodyIdx < bodies.size(); bodyIdx++) {
     const auto& body = bodies[bodyIdx];
     SharedBody sb;
-    // A Derived ghost is drawn on its OWN part's tab and nowhere else:
-    // in the assembly the thing it copies is already here, at its own
-    // occurrence. Drawing both put a second servo and a second horn
-    // inside the real ones — visibly a different colour, offset by the
-    // copy's placement, and impossible to select apart. PrewarmTessella-
-    // tions already skipped them; this loop did not, so they were meshed
-    // on the fallback path and instanced anyway. The empty slot keeps
-    // bodyIdx aligned with the part's GetBodies() (picking reads it).
-    if (body.reference) {
+    // A Derived ghost on a normal part is drawn on its own part's tab only; a
+    // reference part's bodies also draw in assembly viewports (translucent, no
+    // outline, pickable for a mate) when Reference geometry is enabled.
+    if (body.reference && !part->IsReference()) {
       shared.push_back(std::move(sb));
       continue;
     }
@@ -1658,10 +1707,13 @@ PartRenderCacheEntry BuildPartEntry(AppState& state,
     // Resolve order: appearance > material > displayColor > palette
     // (ui/BodyAppearance.h — the part-tab loop and the exports share it).
     // A placement made of another material than its part wears it.
+    sb.reference = part->IsReference();
     const BodyLook look = ResolveBodyLook(body, palette, inst.material);
     sb.palette = look.palette;
-    sb.runs = MeshLookRunsFor(body, look, sb.tess->triangleFaces);
-    if (state.outlineRenderer)
+    sb.runs = sb.reference
+                  ? std::vector<MeshLookRun>{}
+                  : MeshLookRunsFor(body, look, sb.tess->triangleFaces);
+    if (state.outlineRenderer && !sb.reference)
       OutlineAssetFor(state, *sb.tess);
     if (look.hasMaterial) {
       const CADMaterials::MaterialProperties& mat = look.mat;
@@ -1714,13 +1766,18 @@ void PlaceLeaf(AppState& state, const assembly::FlatInstance& inst,
       DrawnLeafWorld(state, occ, inst.world, inst.innerIds);
   // The model composes in double; the renderers take float, here.
   const glm::mat4 xf(world);
+  const bool showRef = EffectiveShowReferenceGeometry(state);
   for (size_t bi = 0; bi < entry.bodies.size(); bi++) {
     const SharedBody& sb = entry.bodies[bi];
-    if (!sb.tess)
-      continue; // empty body
+    if (!sb.tess || (sb.reference && !showRef))
+      continue; // empty or reference hidden
     const auto instanceStart = SyncClock::now();
     uint32_t meshId = state.meshRenderer->AddInstance(sb.tess->meshAsset, xf);
-    if (sb.hasMaterial) {
+    if (sb.reference) {
+      state.meshRenderer->SetInstanceColor(meshId,
+                                           glm::vec3(0.55f, 0.60f, 0.68f));
+      state.meshRenderer->SetInstanceGhost(meshId, 0.35f);
+    } else if (sb.hasMaterial) {
       state.meshRenderer->SetInstanceMaterial(meshId, sb.albedo, sb.pbr);
       state.meshRenderer->SetInstanceProcedural(
           meshId, sb.pattern, sb.patternScale, sb.patternContrast);
@@ -1729,10 +1786,10 @@ void PlaceLeaf(AppState& state, const assembly::FlatInstance& inst,
     } else {
       state.meshRenderer->SetInstanceColor(meshId, sb.palette);
     }
-    if (!sb.runs.empty())
+    if (!sb.reference && !sb.runs.empty())
       state.meshRenderer->SetInstanceLookRuns(meshId, sb.runs);
     uint32_t outlineId = 0;
-    if (state.outlineRenderer && sb.tess->outlineAsset != 0) {
+    if (state.outlineRenderer && !sb.reference && sb.tess->outlineAsset != 0) {
       // Untransformed vertices + a per-instance model matrix (A2.5): the
       // outline draws at the occurrence transform via a push constant, so a
       // live drag is a SetMeshTransform matrix update, not a re-upload — and
@@ -1765,7 +1822,7 @@ void PlaceLeaf(AppState& state, const assembly::FlatInstance& inst,
 
   // Section caps (I3), recorded with where the leaf stood, so a playback
   // can move them with it (FollowPlaybackCaps).
-  if (!SectionPlanes(state).empty()) {
+  if (!inst.part->IsReference() && !SectionPlanes(state).empty()) {
     const size_t leaf = state.gpu.sectionCapLeaves.size();
     state.gpu.sectionCapLeaves.push_back(
         {occ.id, inst.innerIds,
@@ -1824,6 +1881,7 @@ void SyncAssemblyRenderers(AppState& state, bool complete) {
   // job and draws what is cached, and the parts are placed as they finish
   // (LandFinishedTessellations). A complete sync -- every reader's -- waits
   // for the jobs in flight and meshes whatever is still missing itself.
+  const bool showRef = EffectiveShowReferenceGeometry(state);
   const std::vector<assembly::FlatInstance> flat = FlattenActiveAssembly(state);
   PrewarmedParts prewarmed;
   // What a job is still meshing: left out of this sync, placed as it lands.
@@ -1837,6 +1895,7 @@ void SyncAssemblyRenderers(AppState& state, bool complete) {
       const PartRenderKey key{inst.partId, inst.configurationId, inst.material,
                               inst.mirrored};
       if (!inst.visible || inst.part == nullptr ||
+          (!showRef && inst.part->IsReference()) ||
           !partOf.emplace(key, inst.part).second)
         continue;
       const auto entry = cache.parts.find(key);
@@ -1908,8 +1967,8 @@ void SyncAssemblyRenderers(AppState& state, bool complete) {
     if (!inst.visible)
       continue; // hidden here, or inside a hidden sub-assembly
     const Document* part = inst.part;
-    if (!part)
-      continue; // dangling reference (part deleted) — skip
+    if (!part || (!showRef && part->IsReference()))
+      continue; // dangling reference (part deleted) or ref geometry hidden
     const PartRenderKey key{inst.partId, inst.configurationId, inst.material,
                             inst.mirrored};
     // The occurrence this leaf belongs to at the TOP level: what selection,
@@ -2087,7 +2146,9 @@ void LandFinishedTessellations(AppState& state, double budgetMs) {
           index.flat = FlattenActiveAssembly(state);
           index.leavesOf.clear();
           for (size_t i = 0; i < flat.size(); i++)
-            if (flat[i].visible && flat[i].part != nullptr)
+            if (flat[i].visible && flat[i].part != nullptr &&
+                (EffectiveShowReferenceGeometry(state) ||
+                 !flat[i].part->IsReference()))
               index
                   .leavesOf[PartRenderKey{flat[i].partId,
                                           flat[i].configurationId,
@@ -2118,6 +2179,8 @@ void LandFinishedTessellations(AppState& state, double budgetMs) {
                 .first;
         tally.buildMs += MsSince(buildStart);
         it->second.lastUsed = cache.syncSerial;
+        if (!EffectiveShowReferenceGeometry(state) && first.part->IsReference())
+          continue;
         for (const size_t leaf : leaves->second) {
           const Occurrence* rootOcc =
               state.assembly->FindById(flat[leaf].rootOccurrenceId);
@@ -2240,11 +2303,12 @@ void SyncInContextGhosts(AppState& state) {
                                 AssemblyResolverFor(state));
   if (!flat)
     return; // a cycle: the resync that draws the real thing already said so
+  const bool showRef = EffectiveShowReferenceGeometry(state);
   for (const assembly::FlatInstance& inst : *flat) {
     if (!inst.visible || inst.rootOccurrenceId == edited->id)
       continue;
     const Document* part = inst.part;
-    if (!part)
+    if (!part || (!showRef && part->IsReference()))
       continue;
     const PartRenderKey key{inst.partId, inst.configurationId, inst.material,
                             inst.mirrored};
@@ -2255,7 +2319,9 @@ void SyncInContextGhosts(AppState& state) {
       // of the part being edited re-instances it rather than rebuilding it.
       std::vector<std::shared_ptr<BodyTessellation>> tess;
       for (const auto& body : part->GetBodies())
-        tess.push_back(TessellationFor(state, body));
+        tess.push_back((body.reference && !part->IsReference())
+                           ? nullptr
+                           : TessellationFor(state, body));
       it = byPart.emplace(key, std::move(tess)).first;
     }
     const glm::mat4 xf(inv * inst.world); // to the renderer, in float

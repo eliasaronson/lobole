@@ -3077,8 +3077,8 @@ AssemblyMass MassProperties(const AssemblyDocument& asmDoc,
     return out;
   }
   for (const FlatInstance& inst : *flat) {
-    if (!inst.visible)
-      continue; // BOM convention: hidden/suppressed occurrences don't count
+    if (!inst.visible || (inst.part && inst.part->IsReference()))
+      continue; // hidden/suppressed or reference parts weigh nothing
     std::string err;
     const Measure::LaidUpBodies laid =
         laidUpOf ? laidUpOf(inst) : Measure::LaidUpBodies{};

@@ -82,6 +82,7 @@
 #include "render/RayTracingRenderer.h"
 #include "render/RenderSheet.h"
 #include "render/Screenshot.h"
+#include "ui/AppActionsInternal.h"
 #include "ui/AssemblyActions.h"
 #include "ui/BackgroundJobs.h"
 #include "ui/CamJobs.h"
@@ -2310,6 +2311,8 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
     // this state describes.
     out.revision = remote::StateRevisionOf(state, stateDoc);
     out.pending_feature_id = state.pendingFeatureId;
+    if (stateDoc->IsReference())
+      out.reference = true;
     return remote::Answer(out);
   }
   if (m == "rt_build") {
@@ -2383,18 +2386,30 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
         req.lineWeight = static_cast<float>(v);
       }
       req.path = p.value("path", std::string("render.png"));
-      if (p.value("fit", false))
-        ui::FitCameraToDocument(state, static_cast<float>(req.width) /
-                                           static_cast<float>(req.height));
-      ui::SyncRenderersToDocument(state);
-      std::string error, warning;
       const auto t0 = std::chrono::steady_clock::now();
-      // Captured on this (the main) thread, then averaged down and written
-      // in line: the RPC answers with the file on disk.
+      std::string error, warning;
       ui::RasterFrame frame;
-      const bool ok = state.captureRaster(req, &frame, &error, &warning) &&
-                      DownsampleToPng(frame.rgb, frame.width, frame.height,
-                                      frame.factor, req.path, &error);
+      bool ok = false;
+      {
+        struct SuppressRefGuard {
+          ui::AppState& s;
+          bool prev;
+          explicit SuppressRefGuard(ui::AppState& st)
+              : s(st), prev(st.suppressReferenceGeometry) {
+            s.suppressReferenceGeometry = true;
+          }
+          ~SuppressRefGuard() { s.suppressReferenceGeometry = prev; }
+        } suppress(state);
+        if (p.value("fit", false))
+          ui::FitCameraToDocument(state, static_cast<float>(req.width) /
+                                             static_cast<float>(req.height));
+        ui::SyncRenderersToDocument(state);
+        // Captured on this (the main) thread, then averaged down and written
+        // in line: the RPC answers with the file on disk.
+        ok = state.captureRaster(req, &frame, &error, &warning) &&
+             DownsampleToPng(frame.rgb, frame.width, frame.height, frame.factor,
+                             req.path, &error);
+      }
       remote::RenderStillAnswer result;
       result.ok = ok;
       result.mode = "quick";
@@ -2491,10 +2506,20 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
                         el));
       background.sunElevationDeg = el;
     }
-    if (fit)
+    if (fit) {
+      struct SuppressRefGuard {
+        ui::AppState& s;
+        bool prev;
+        explicit SuppressRefGuard(ui::AppState& st)
+            : s(st), prev(st.suppressReferenceGeometry) {
+          s.suppressReferenceGeometry = true;
+        }
+        ~SuppressRefGuard() { s.suppressReferenceGeometry = prev; }
+      } suppress(state);
       ui::FitCameraToDocument(state, height > 0 ? static_cast<float>(width) /
                                                       static_cast<float>(height)
                                                 : 0.0f);
+    }
     // As rt_build: the still is built from the raster tessellation cache when
     // there is one, and a lazy projection has not filled it yet.
     ui::SyncRenderersToDocument(state);
@@ -2593,6 +2618,10 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
       entry.index = i;
       entry.id = state.parts[i].id;
       entry.type = type;
+      if (state.parts[i].kind == ui::DocKind::Part)
+        if (const Document* part = ui::SlotDoc(state, i);
+            part != nullptr && part->IsReference())
+          entry.reference = true;
       if (!state.parts[i].folder.empty())
         entry.folder = state.parts[i].folder;
     }

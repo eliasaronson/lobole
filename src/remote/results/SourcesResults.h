@@ -4,6 +4,7 @@
 #pragma once
 
 #include "remote/RpcResult.h"
+#include "remote/results/CommonResults.h"
 
 // What the part-source RPCs answer (src/remote/RemoteSources.cpp,
 // docs/assemblies/README.md#part-sources). Result structs and their field
@@ -79,5 +80,16 @@ struct SourcesCheck {
   std::vector<std::string> failing;
 };
 LOBOLE_RESULT(SourcesCheck, ok, assembly, rows, by_source, failing)
+
+// --- set_part_reference ------------------------------------------------------
+
+struct PartReferenceAnswer : PartEdit {
+  std::string part;
+  bool reference;
+  size_t bodies;
+  size_t reference_bodies;
+};
+LOBOLE_RESULT_EXTENDS(PartReferenceAnswer, PartEdit, part, reference, bodies,
+                      reference_bodies)
 
 } // namespace remote

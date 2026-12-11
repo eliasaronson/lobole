@@ -814,7 +814,12 @@ def same_digest(a, b, rel=1e-9):
 
 
 def tight_box(src):
-    bodies = src.request("mass_properties", {}).get("bodies", [])
+    try:
+        bodies = src.request("mass_properties", {}).get("bodies", [])
+    except Exception as e:  # noqa: BLE001 -- reference parts refuse weighing
+        if "reference" not in str(e):
+            raise
+        bodies = src.request("get_state", {}).get("bodies", [])
     boxes = [(b["bbox_min"], b["bbox_max"]) for b in bodies if "bbox_min" in b]
     if not boxes:
         return None

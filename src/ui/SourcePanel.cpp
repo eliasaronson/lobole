@@ -45,8 +45,20 @@ void DrawPartSourceSection(AppState& state) {
     return;
   Document& doc = *state.document;
   const partsource::Source& have = doc.PartSource();
-  if (!SectionHeader("Source", -1, have.IsSet()))
+  if (!SectionHeader("Source", -1, have.IsSet() || doc.IsReference()))
     return;
+  bool isRef = doc.IsReference();
+  if (ImGui::Checkbox("Reference part###part_reference", &isRef) &&
+      state.commands != nullptr)
+    state.commands->Execute(std::make_unique<SetPartReferenceCommand>(isRef),
+                            doc);
+  ImGui::SetItemTooltip(
+      "Exclude this part from the BOM, sourcing checks, mass, clash, "
+      "attachment, exports and stills; draw it translucent with its Frames "
+      "in assembly viewports");
+  if (doc.IsReference())
+    TextDisabledWrapped(
+        "Reference part: omitted from the BOM and sourcing checks.");
   // What is being typed for a bought part: the vendor and the part number
   // are both needed before it can be declared, so the fields fill a draft
   // and Apply declares it. Re-read whenever the part or its source changes

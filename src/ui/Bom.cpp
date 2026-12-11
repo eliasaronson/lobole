@@ -258,7 +258,8 @@ BomTable ComputeBomOf(AppState& state,
     std::vector<const CADShape*> shapes;
     std::unordered_set<const void*> seen;
     for (const assembly::FlatInstance& inst : leaves) {
-      if (!inst.visible || !inst.inBom || inst.part == nullptr)
+      if (!inst.visible || !inst.inBom || inst.part == nullptr ||
+          inst.part->IsReference())
         continue;
       for (const Body& b : inst.part->GetBodies())
         if (!b.reference && !b.IsMesh() && b.shape.IsValid() &&
@@ -289,8 +290,9 @@ BomTable ComputeBomOf(AppState& state,
   };
   std::vector<Ball> balls;
   const auto addLeaf = [&](const assembly::FlatInstance& inst) {
-    if (!inst.visible || !inst.inBom)
-      return; // hidden, suppressed or placed out of it: out of the BOM
+    if (!inst.visible || !inst.inBom ||
+        (inst.part != nullptr && inst.part->IsReference()))
+      return; // hidden, suppressed, out-of-BOM, or reference part: out of BOM
     // One line per part, configuration and material: what is made, and
     // what it is made of.
     BomRow* row = nullptr;
@@ -416,7 +418,7 @@ BomTable ComputeBomOf(AppState& state,
       if (slot.kind != DocKind::Part || slot.id == inst.partId)
         continue;
       const Document* plate = PartDocById(state, slot.id);
-      if (plate == nullptr || !plate->PrintProcess())
+      if (plate == nullptr || plate->IsReference() || !plate->PrintProcess())
         continue;
       int pieces = 0;
       for (const auto& f : plate->GetFeatures())
@@ -433,9 +435,10 @@ BomTable ComputeBomOf(AppState& state,
     rowWears.push_back(inst.material);
   };
   for (const assembly::FlatInstance& inst : leaves) {
-    // Hidden or suppressed, or placed out of the BOM (a driver dummy, a
-    // fixture: docs/assemblies/README.md#not-in-the-bom), here or above.
-    if (!inst.visible || !inst.inBom)
+    // Hidden or suppressed, out of BOM (a driver dummy, a fixture), or a
+    // reference part (a skeleton, an envelope), here or above.
+    if (!inst.visible || !inst.inBom ||
+        (inst.part != nullptr && inst.part->IsReference()))
       continue;
     if (const SphericalInnerRingFeature* ball = SoleInnerRingOf(inst.part))
       balls.push_back({&inst, ball->designation});

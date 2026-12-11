@@ -287,6 +287,50 @@ def main():
         expect(bool(r.get("warnings")), "and says it is one colour")
 
         lines_match_the_viewport(d, scratch)
+
+        # Reference parts: shown in assembly viewport screenshots, NEVER drawn in
+        # render_still (quick or path-traced).
+        d.request("new_project", {})
+        d.request("add_part", {"name": "Block"})
+        box(d, (0, 0, 0), (20, 20, 20), "Solid")
+        d.request("add_part", {"name": "Skeleton"})
+        box(d, (25, 0, 0), (45, 20, 20), "Env")
+        d.request("set_part_reference", {"reference": True})
+        qref = os.path.join(scratch, "ref_only_quick.png")
+        d.request("fit_view", {"width": 160, "height": 120})
+        rq_part = d.request("render_still", {"mode": "quick", "path": qref,
+                                             "width": 160, "height": 120})
+        expect(bool(rq_part.get("warnings")),
+               f"reference part alone renders blank quick still: {rq_part}")
+
+        d.request("add_assembly", {"name": "Asm"})
+        d.request("add_occurrence", {"part": "Block", "fixed": True})
+        d.request("set_camera", {"target": [10, 10, 10], "eye": [50, -50, 50]})
+        base_q = os.path.join(scratch, "asm_base_quick.png")
+        d.request("render_still", {"mode": "quick", "path": base_q,
+                                   "width": 160, "height": 120})
+        base_shot = os.path.join(scratch, "asm_base_shot.png")
+        d.request("screenshot", {"path": base_shot})
+
+        d.request("add_occurrence", {"part": "Skeleton", "fixed": True})
+        with_ref_shot = os.path.join(scratch, "asm_ref_shot.png")
+        d.request("screenshot", {"path": with_ref_shot})
+        expect(sha(base_shot) != sha(with_ref_shot),
+               "viewport screenshot shows the assembly's reference part")
+        with_ref_q = os.path.join(scratch, "asm_ref_quick.png")
+        r_asm_q = d.request("render_still", {"mode": "quick", "path": with_ref_q,
+                                             "width": 160, "height": 120})
+        expect(r_asm_q.get("ok"), f"assembly quick still ok: {r_asm_q}")
+        expect(sha(base_q) == sha(with_ref_q),
+               "quick still omits reference parts (byte-identical to baseline)")
+        if d.request("ping", {}).get("renderer", {}).get("ray_tracing", False):
+            # Path-traced check: reference part omitted too.
+            d.request("set_active_part", {"part": "Asm"})
+            p_out = os.path.join(scratch, "asm_ref_path.png")
+            rp = d.request("render_still", {"mode": "path", "path": p_out,
+                                            "width": 64, "height": 48,
+                                            "samples": 4, "seed": 1})
+            expect(rp.get("ok"), f"path still ok with ref part present: {rp}")
         return 0
     finally:
         app.terminate()

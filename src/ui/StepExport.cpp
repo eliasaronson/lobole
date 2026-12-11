@@ -78,9 +78,12 @@ BuildPartStepModel(const Document& part, const std::string& name,
     nonReference += b.reference ? 0 : 1;
   if (nonReference == 0)
     return std::unexpected(
-        all.empty() ? "no bodies to export"
-                    : "only reference bodies (derived ghosts); nothing to "
-                      "export");
+        all.empty()
+            ? "no bodies to export"
+            : (part.IsReference()
+                   ? "this is a reference part; nothing to export"
+                   : "only reference bodies (derived ghosts); nothing to "
+                     "export"));
   if (bodyIndex >= static_cast<int>(nonReference))
     return std::unexpected("body index out of range");
 

@@ -145,6 +145,8 @@ const Binding kDefaults[] = {
      "View", "N"},
     {"view.toggle_planes", Context::Global, "Show / hide the base planes",
      "View", "Shift+P"},
+    {"view.toggle_reference_geometry", Context::Global,
+     "Show / hide reference geometry", "View", "Ctrl+Shift+G"},
     {"view.front", Context::Global, "Front view", "View", "Shift+1"},
     {"view.back", Context::Global, "Back view", "View", "Shift+2"},
     {"view.left", Context::Global, "Left view", "View", "Shift+3"},

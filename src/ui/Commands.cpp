@@ -438,6 +438,14 @@ const std::vector<Command>& Table() {
     add("view.align_to_face", nullptr, AlignToPickedFace);
     add("view.toggle_planes", HasDocument,
         [](AppState& s) { s.showPlanes = !s.showPlanes; });
+    add(
+        "view.toggle_reference_geometry",
+        [](AppState& s) {
+          return s.document != nullptr || s.assembly != nullptr;
+        },
+        [](AppState& s) {
+          s.showReferenceGeometry = !s.showReferenceGeometry;
+        });
     // One command per named view, straight from the conventions table — the
     // same directions the `view` RPC and the drawings use. Ids live in
     // kViewCommandIds because Command::id is a borrowed const char*.

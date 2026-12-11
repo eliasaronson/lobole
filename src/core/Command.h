@@ -278,6 +278,20 @@ private:
   partsource::Source m_before;
 };
 
+// Marks or unmarks a part as a reference part (Skeleton Modelling stage 3).
+class SetPartReferenceCommand : public Command {
+public:
+  explicit SetPartReferenceCommand(bool reference);
+
+  std::string Description() const override;
+  bool Execute(Document& doc) override;
+  void Undo(Document& doc) override;
+
+private:
+  bool m_after = false;
+  bool m_before = false;
+};
+
 // Sets a part's slicer settings (core/PrintSettings.h), the part's and its
 // bodies' overrides together. Drives no geometry but a printed hole's
 // teardrop, which follows the part's direction.

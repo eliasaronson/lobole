@@ -271,6 +271,7 @@ struct GetStateAnswer {
   bool can_undo;
   std::vector<StateFeature> features;
   uint64_t pending_feature_id;
+  std::optional<bool> reference;
   RegenSummary regen;
   remote::Nullable<StateRevision> revision;
   int rollback;
@@ -280,8 +281,8 @@ struct GetStateAnswer {
   int view_rollback;
 };
 LOBOLE_RESULT(GetStateAnswer, bodies, camera, can_redo, can_undo, features,
-              pending_feature_id, regen, revision, rollback, selected_feature,
-              selection, selection_items, view_rollback)
+              pending_feature_id, reference, regen, revision, rollback,
+              selected_feature, selection, selection_items, view_rollback)
 
 // --- get_settings -------------------------------------------------------
 
@@ -386,9 +387,10 @@ struct PartTabRow {
   size_t index;
   std::string name;
   std::string type;
+  std::optional<bool> reference;
   std::optional<std::string> folder;
 };
-LOBOLE_RESULT(PartTabRow, id, index, name, type, folder)
+LOBOLE_RESULT(PartTabRow, id, index, name, type, reference, folder)
 
 struct ListPartsAnswer {
   int active;

@@ -7,11 +7,13 @@
 #include "core/Requirements.h"
 #include "core/features/DerivedFeature.h"
 #include "core/features/FilletFeature.h"
+#include "core/features/FrameFeature.h"
 #include "core/features/SketchFeature.h"
 #include "core/io/CrashReports.h"
 #include "core/io/ProjectMerge.h"
 #include "core/io/ProjectStamp.h"
 #include "remote/RemoteRequirements.h"
+#include "ui/AssemblyActions.h"
 #include "ui/BackgroundJobs.h"
 #include "ui/DerivedActions.h"
 #include "ui/DesignSweepPanel.h"
@@ -22,6 +24,7 @@
 #include "ui/PanelTitles.h"
 #include "ui/ProjectActions.h"
 #include "ui/RequirementsPanel.h"
+#include "ui/SceneOverlays.h"
 #include "ui/SelectionPipeline.h"
 #include "ui/VariableActions.h"
 
@@ -2900,5 +2903,116 @@ void RegisterProjectGuiTests(ImGuiTestEngine* engine) {
     ctx->WindowClose("//###DesignSweep");
     ctx->Yield(2);
     IM_CHECK(!ui::DesignSweepDrawnForTest().open);
+  };
+
+  // Reference part checkbox in the Variables/Source section and assembly
+  // viewport Reference geometry visibility toggle (Skeleton Modelling stage 3).
+  t = IM_REGISTER_TEST(engine, "properties",
+                       "reference_part_and_assembly_visibility");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    ctx->SetRef("//##MainMenuBar");
+    ctx->MenuClick("File/New");
+    ctx->Yield();
+
+    // Part 0 ("Part 1"): skeleton with a Box envelope and a Frame feature.
+    AddFixtureBox(ctx);
+    auto fr = std::make_unique<FrameFeature>("Mount", FrameKind::Explicit);
+    fr->origin[0] = 5.0;
+    fr->origin[1] = 2.0;
+    fr->origin[2] = 1.0;
+    fr->zAxis = {0.0, 0.0, 1.0};
+    fr->xAxis = {1.0, 0.0, 0.0};
+    s_App->commands->Execute(std::make_unique<AddFeatureCommand>(std::move(fr)),
+                             *Doc());
+    ctx->Yield(2);
+    IM_CHECK(!Doc()->IsReference());
+
+    ImGuiWindow* vars = ImGui::FindWindowByName(ui::kPanelVariables);
+    IM_CHECK_SILENT(vars != nullptr && vars->DockNode != nullptr);
+    ctx->ItemClick(vars->TabId);
+    ctx->Yield(2);
+    if (ctx->ItemInfo("//###Variables/###part_reference",
+                      ImGuiTestOpFlags_NoError)
+            .ID == 0) {
+      ctx->ItemClick("//###Variables/Source");
+      ctx->Yield(2);
+    }
+    ctx->ItemClick("//###Variables/###part_reference");
+    ctx->Yield(2);
+    IM_CHECK(Doc()->IsReference());
+    IM_CHECK_EQ(Doc()->GetBodies().size(), (size_t)1);
+    IM_CHECK(Doc()->GetBodies()[0].reference);
+
+    // Undo and redo round-trip cleanly.
+    ctx->KeyPress(ImGuiMod_Ctrl | ImGuiKey_Z);
+    ctx->Yield(2);
+    IM_CHECK(!Doc()->IsReference());
+    IM_CHECK(!Doc()->GetBodies()[0].reference);
+    ctx->KeyPress(ImGuiMod_Ctrl | ImGuiKey_Y);
+    ctx->Yield(2);
+    IM_CHECK(Doc()->IsReference());
+    IM_CHECK(Doc()->GetBodies()[0].reference);
+    ctx->ItemClick(ImGui::FindWindowByName(ui::kPanelModel)->TabId);
+    ctx->Yield(2);
+
+    // Normal part ("Block") beside Skeleton in an assembly.
+    const uint64_t skelId = s_App->parts[0].id;
+    ui::AddPart(*s_App, "Block");
+    ui::SetActivePart(*s_App, 1);
+    ctx->Yield(2);
+    AddFixtureBox(ctx);
+    const uint64_t blockId = s_App->parts[1].id;
+
+    const size_t asmIdx = ui::AddAssembly(*s_App, "Car");
+    ui::SetActivePart(*s_App, asmIdx);
+    ctx->Yield(2);
+    for (auto [pid, name] :
+         {std::pair{blockId, "Block"}, std::pair{skelId, "Skeleton"}}) {
+      Occurrence o;
+      o.name = name;
+      o.partId = pid;
+      o.fixed = true;
+      s_App->assembly->AddOccurrence(o);
+    }
+    s_App->assembly->BumpVersion();
+    ctx->Yield(3);
+
+    // Reference geometry on by default: both bodies draw; Skeleton is a
+    // pickable ghost with no outline, and its Frame draws as an RGB triad.
+    IM_CHECK(s_App->showReferenceGeometry);
+    IM_CHECK_EQ(s_App->gpu.documentMeshes.size(), (size_t)2);
+    int ghosts = 0;
+    for (const ui::DocumentRenderMesh& m : s_App->gpu.documentMeshes) {
+      if (s_App->meshRenderer->IsInstanceGhost(m.meshId)) {
+        ghosts++;
+        IM_CHECK_EQ(m.outlineId, 0u);
+      } else {
+        IM_CHECK_NE(m.outlineId, 0u);
+      }
+    }
+    IM_CHECK_EQ(ghosts, 1);
+    std::vector<LineVertex3D> frameLines;
+    ui::AppendFrameLines(*s_App, frameLines);
+    IM_CHECK_EQ(frameLines.size(), (size_t)6);
+
+    // Toggle Reference geometry off via the assembly toolbar button.
+    ToolbarClick(ctx, "###tb_asm_reference_geometry");
+    ctx->Yield(3);
+    IM_CHECK(!s_App->showReferenceGeometry);
+    IM_CHECK_EQ(s_App->gpu.documentMeshes.size(), (size_t)1);
+    IM_CHECK(!s_App->meshRenderer->IsInstanceGhost(
+        s_App->gpu.documentMeshes[0].meshId));
+    frameLines.clear();
+    ui::AppendFrameLines(*s_App, frameLines);
+    IM_CHECK(frameLines.empty());
+
+    // Toggle it back on: body and Frame return.
+    ToolbarClick(ctx, "###tb_asm_reference_geometry");
+    ctx->Yield(3);
+    IM_CHECK(s_App->showReferenceGeometry);
+    IM_CHECK_EQ(s_App->gpu.documentMeshes.size(), (size_t)2);
+    frameLines.clear();
+    ui::AppendFrameLines(*s_App, frameLines);
+    IM_CHECK_EQ(frameLines.size(), (size_t)6);
   };
 }

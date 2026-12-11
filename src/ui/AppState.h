@@ -2019,6 +2019,10 @@ struct AppState {
   // held, so nothing of it reaches a capture.
   std::optional<glm::vec3> orbitCentre;
   bool showPlanes = true; // visible by default; auto-hidden once bodies exist
+  // Reference parts and their Frames in assembly viewports (default on).
+  // Stills suppress them temporarily via `suppressReferenceGeometry`.
+  bool showReferenceGeometry = true;
+  bool suppressReferenceGeometry = false;
   // The grid on the plane of the sketch being edited (View > Show Sketch Grid).
   bool showSketchGrid = true;
   // The menu bar's top-level names, rebuilt every frame as it draws. The
@@ -2217,6 +2221,7 @@ struct AppState {
   // rebuild is triggered when the planes change and no widget is being
   // dragged (so caps settle on release while the shader clip previews live).
   ClipPlaneArray syncedSectionPlanes = NoClipPlanes();
+  bool syncedShowReferenceGeometry = true;
   // The caps themselves (their instances, and where each leaf's were cut) are
   // in AppState::GpuProjection.
   // Topology shape-guide ghost (TO4): a translucent render of a topology
@@ -3101,7 +3106,9 @@ struct AppState {
   // it is asked for every frame the planes are up, so it is cached against
   // the document that answered and the version it answered for.
   const Document* sceneReachDoc = nullptr;
+  const AssemblyDocument* sceneReachAsm = nullptr;
   uint64_t sceneReachVersion = 0;
+  bool sceneReachShowRef = true;
   float sceneReach = 0.0f;
 
   // EVERY belief this state holds about what the renderers hold

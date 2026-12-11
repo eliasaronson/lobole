@@ -1012,6 +1012,14 @@ void AssertMatchesExpect(const Document& doc, const nlohmann::json& expect,
       CHECK(list[i].evidence.taken == want[i].at("evidence").get<bool>());
     }
   }
+  // vNEXT: whole-part reference flag
+  // (docs/modeling/derived.md#reference-parts).
+  if (expect.contains("reference")) {
+    const bool want = expect.at("reference").get<bool>();
+    CHECK(doc.IsReference() == want);
+    for (const Body& body : doc.GetBodies())
+      CHECK(body.reference == want);
+  }
   CHECK(doc.FeatureCount() == expect.at("features").get<size_t>());
   REQUIRE(doc.GetBodies().size() == expect.at("bodies").get<size_t>());
   // v165: the building materials, each slug read back as itself.

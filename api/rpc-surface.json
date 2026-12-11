@@ -342,6 +342,7 @@
   "set_occurrence_material": ["id", "material", "occurrence"],
   "set_occurrence_transform": ["id", "occurrence", "transform"],
   "set_occurrence_visible": ["id", "occurrence", "visible"],
+  "set_part_reference": ["part", "reference"],
   "set_part_source": ["catalogue_mass_g", "part", "part_number", "process", "source", "url", "vendor"],
   "set_print_process": ["clear", "material", "part", "process", "profile"],
   "set_print_settings": ["body", "bottom_layers", "brim", "clear", "direction", "infill_pattern", "infill_pct", "part", "supports", "top_layers", "walls"],

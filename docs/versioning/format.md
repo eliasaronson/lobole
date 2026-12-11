@@ -35,7 +35,7 @@ baked geometry and autosave are in [README.md](README.md).
 - Optional envelope keys, each written only off its default so older
   documents re-save byte-identically: `rollback`, `commit_geometry: false`,
   `generator`, `catalogs`, `sheet_metal`, `tube`, `print`, `units`,
-  `tolerances`,
+  `tolerances`, `reference`,
   `active_configuration`,
   `assets` (base64 blobs, single-file form only), and the project's
   `tables`, `requirements` and `templates`, which a lone part's file
@@ -414,6 +414,7 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
+| vNEXT | A part may carry `reference: true` ([reference parts](../modeling/derived.md#reference-parts)): regeneration stamps every body `reference` at the end, and a zero-body part still counts as one. A non-boolean `reference` is refused; an older build refuses the key. Golden `vNEXT-reference-part` |
 
 ## Paths in a project
 

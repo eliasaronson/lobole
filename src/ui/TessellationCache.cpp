@@ -484,9 +484,10 @@ void PrewarmTessellations(AppState& state,
     const auto& partBodies = part->GetBodies();
     out[partId].resize(partBodies.size());
     for (size_t bi = 0; bi < partBodies.size(); bi++) {
-      // A derived ghost is drawn in its own part's tab only: in the
-      // assembly the real part is there, at its own occurrence.
-      if (!partBodies[bi].shape.IsValid() || partBodies[bi].reference)
+      // A derived ghost is drawn in its own part's tab only; a reference part's
+      // bodies also draw in assembly viewports when Reference geometry is on.
+      if (!partBodies[bi].shape.IsValid() ||
+          (partBodies[bi].reference && !part->IsReference()))
         continue;
       byTShape[partBodies[bi].shape.GetShape().TShape().get()].push_back(
           {partId, bi, &partBodies[bi].shape});
@@ -748,9 +749,10 @@ std::shared_ptr<TessellationJob> StartTessellationJob(
       const auto& bodies = doc->GetBodies();
       part->bodies.resize(bodies.size());
       for (size_t bi = 0; bi < bodies.size(); bi++) {
-        // As PrewarmTessellations: a derived ghost is not drawn here, and a
-        // mesh body has its own triangles.
-        if (!bodies[bi].shape.IsValid() || bodies[bi].reference ||
+        // As PrewarmTessellations: a derived ghost on a normal part is not
+        // drawn here, and a mesh body has its own triangles.
+        if (!bodies[bi].shape.IsValid() ||
+            (bodies[bi].reference && !doc->IsReference()) ||
             bodies[bi].IsMesh())
           continue;
         const void* tshape = bodies[bi].shape.GetShape().TShape().get();

@@ -1021,9 +1021,15 @@ void GatherContactBodies(ContactSweep& sw, const Document& doc) {
 // assembly's own report, on its own tab.
 void GatherContactOccurrences(ContactSweep& sw, ui::AppState& state) {
   std::map<uint64_t, std::vector<Body>> byRoot;
+  std::set<uint64_t> hasRealLeaf, hasRefLeaf;
   for (const assembly::FlatInstance& inst : ui::FlattenActiveAssembly(state)) {
     if (!inst.visible)
       continue;
+    if (inst.part != nullptr && inst.part->IsReference()) {
+      hasRefLeaf.insert(inst.rootOccurrenceId);
+      continue;
+    }
+    hasRealLeaf.insert(inst.rootOccurrenceId);
     for (const Body& b : inst.part->GetBodies()) {
       // A derived ghost is not the occurrence's matter: the gripper body
       // carrying a copy of the servo it was drawn on reported a 15 cm3
@@ -1038,6 +1044,13 @@ void GatherContactOccurrences(ContactSweep& sw, ui::AppState& state) {
     sw.occNames[o.id] = o.name;
     if (!o.visible || state.assembly->OccurrenceSuppressed(o.id))
       continue;
+    if (o.refKind == OccurrenceRef::Part) {
+      const Document* pd = ui::OccurrencePartDoc(state, o);
+      if (pd != nullptr && pd->IsReference())
+        continue;
+    } else if (hasRefLeaf.count(o.id) != 0 && hasRealLeaf.count(o.id) == 0) {
+      continue; // sub-assembly holding only reference parts
+    }
     const auto it = byRoot.find(o.id);
     ContactEnt e;
     e.name = o.name;
