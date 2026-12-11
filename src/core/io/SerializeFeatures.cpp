@@ -2974,7 +2974,7 @@ static constexpr FeatureTypeInfo kFeatureTypes[] = {
      "clearance_mm_expr?:string, direction?:number[3], "
      "direction_expr?:string[], sweep?:bool, "
      "resolution_mm?:number, resolution_mm_expr?:string"},
-    {"ConvexHull", kVersionNEXT,
+    {"ConvexHull", 277,
      "sources (feature ids: bodies of the part including Derived and "
      "reference bodies, sketches with points, or Frames whose origins are "
      "used), reference? (true: make a reference body envelope instead of a "
@@ -4664,7 +4664,7 @@ std::unique_ptr<Feature> FeatureFromJson(const json& j) {
       cr->resolutionMm.expr = ReadExprText(j, "resolution_mm");
     }
     out = std::move(cr);
-  } else if (type == "ConvexHull") { // vNEXT
+  } else if (type == "ConvexHull") { // v277
     if (!j.contains("sources"))
       throw std::runtime_error(
           "ConvexHull requires `sources` (a non-empty list of feature ids: "

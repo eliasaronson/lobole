@@ -407,6 +407,7 @@ here; the golden corpus and git history cover them.
 | 274 | A mate may carry `bolted: true`: a fastener mate `fit_fastener` made ([fasteners](../assemblies/README.md#fasteners)), recognised by the mark rather than its name. A file older than this reads its fastened mates named "Bolted ..." (not joints, not pattern mates) as marked, once, on load. A `bolted` that is not a boolean, or on a mate that is not fastened, is a joint or is a pattern mate, is refused; an older build refuses the key. Golden `v274-bolted-mate` (assembly) |
 | 275 | A part may carry `reference: true` ([reference parts](../modeling/derived.md#reference-parts)): regeneration stamps every body `reference` at the end, and a zero-body part still counts as one. A non-boolean `reference` is refused; an older build refuses the key. Golden `v275-reference-part` |
 | 276 | Measure kind `reported` {`by`, `inputs`? {`documents`?, `studies`?, `motion_studies`?, `variables`?}, `unit`?} recorded by `report_evidence` ([reported](../requirements/README.md#reported)), its evidence's `reported` {`by`, `version`?} and `detail.values`, and the optional requirement `rule` clause on any requirement. An older build refuses the unknown kind and keys. Golden `v276-reported-requirement` |
+| 277 | `ConvexHull` feature (`sources` [feature ids], `reference`?, `deflection_mm`? + `_expr`); faces named `<id>/h<k>`, golden `v277-convex-hull` |
 
 ## Pending changes
 
@@ -416,7 +417,6 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
-| vNEXT | `ConvexHull` feature (`sources` [feature ids], `reference`?, `deflection_mm`? + `_expr`); faces named `<id>/h<k>`, golden `vNEXT-convex-hull` |
 
 ## Paths in a project
 

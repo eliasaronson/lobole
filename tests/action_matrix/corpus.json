@@ -1292,9 +1292,9 @@
       "source": "tests/golden/v276-reported-requirement.json"
     },
     {
-      "design": "golden/vNEXT-convex-hull",
+      "design": "golden/v277-convex-hull",
       "kind": "golden",
-      "source": "tests/golden/vNEXT-convex-hull.json"
+      "source": "tests/golden/v277-convex-hull.json"
     },
     {
       "design": "generator/gear",
