@@ -96,11 +96,11 @@ def stay_geometry(st):
 
 def design():
     """The parts as fs_systems-style data (stage_systems.build_part makes
-    them): the stays, their rod ends, the clevises; the bolts (each
-    (head, out, size, grip, std, length)); the holes through the pylons
-    (in the rear wing's frame: the car's)."""
+    them): the stays, their rod ends, the clevises; the bases (each two
+    M6 through the clevis base and the pylon, pattern-drilled in Aero);
+    the clevis pin bolts (each (head, out, size, grip, std, length))."""
     import fs_shapes as SH
-    out = {"parts": {}, "bolts": [], "holes": [], "joints": []}
+    out = {"parts": {}, "bases": [], "bolts": []}
 
     def part(name, mat, src, mass_g=None, drawing=False):
         out["parts"][name] = {"name": name, "material": mat, "source": src,
@@ -178,17 +178,13 @@ def design():
                                  o + np.array([0.0, 0.0, 0.0]),
                                  (1, 0, 0), (0, 0, 1),
                                  [(0, 0), (bw, 0), (bw, bh), (0, bh)], bt,
-                                 4.0, holes=[(bw / 2, bh / 2 + dz, 6.6)
-                                             for dz in (-CLEVIS["bolt_dz"],
-                                                        CLEVIS["bolt_dz"])])
+                                 4.0)
             else:
                 base = SH.rplate(f"{st['name']} {end} base",
                                  o + np.array([0.0, bt, 0.0]),
                                  (1, 0, 0), (0, 0, 1),
                                  [(0, 0), (bw, 0), (bw, bh), (0, bh)], bt,
-                                 4.0, holes=[(bw / 2, bh / 2 + dz, 6.6)
-                                             for dz in (-CLEVIS["bolt_dz"],
-                                                        CLEVIS["bolt_dz"])])
+                                 4.0)
             CV["bodies"].append(base)
             yb = face + n_in * bt                # the base's inner face
             for sx in (-1.0, 1.0):
@@ -206,15 +202,15 @@ def design():
                     f"{st['name']} {end} ear {sx:+.0f}",
                     (x0, 0.0, 0.0), (0, 1, 0), (0, 0, 1), ear, et, rr,
                     holes=[(pin[1], pin[2], 6.6)]))
-            # two M6 through the base and the pylon, nuts outboard; the pin
-            # bolt through the ears and the eye
-            for dz in (-CLEVIS["bolt_dz"], CLEVIS["bolt_dz"]):
-                h = np.array([pin[0], yb, pin[2] + dz])
-                out["bolts"].append((h, np.array([0.0, n_in, 0.0]), "M6",
-                                     bt + A.rear_wing()["pylon_t"], "iso4762", None))
-                out["holes"].append((np.array([pin[0], face, pin[2] + dz]),
-                                     np.array([0.0, -n_in, 0.0]), 6.6,
-                                     -1.0, A.rear_wing()["pylon_t"] + 1.0))
+            # two M6 through the base and the pylon (pattern-drilled in Aero);
+            # the pin bolt through the ears and the eye
+            out.setdefault("bases", []).append({
+                "name": f"{st['name']} {end}",
+                "origin": [float(pin[0]), float(face), float(pin[2])],
+                "z": [0.0, float(sy), 0.0],
+                "points": [(0.0, float(-CLEVIS["bolt_dz"])),
+                           (0.0, float(CLEVIS["bolt_dz"]))],
+                "base_t": float(bt), "pylon_t": float(A.rear_wing()["pylon_t"])})
             out["bolts"].append((pin + np.array([-half - et, 0.0, 0.0]),
                                  np.array([-1.0, 0.0, 0.0]), "M6",
                                  2 * (half + et), "iso4762", None))

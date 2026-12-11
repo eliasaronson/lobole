@@ -527,19 +527,29 @@ def line_clip(D, g, P, c, mount, name, src, pd):
         wall_pt, n = (P[0], P[1], tz[1]), np.array([0.0, 0.0, 1.0])
         thick = tz[1] - tz[0]
         ext = {"ext": ["Cockpit (car)", "Pedal box"]}
-        why = f"{name}: the P-clip to the pedal box's tray"
     else:
         fw = C.firewall(g.lay)
         x0 = fw["x"] + C.FW_INSULATOR + C.FW_AL
         wall_pt, n = (x0, P[1], P[2]), np.array([1.0, 0.0, 0.0])
         thick = C.FW_INSULATOR + C.FW_AL
         ext = {"ext": ["Cockpit (car)", "Firewall aluminium (TS side)"]}
-        why = f"{name}: the P-clip through the firewall"
     r = SY.plate_clip(D, P, LINE["od"], c, wall_pt, n, ext, name, CLIP_PART,
                       src, CLIP_G, SPACER_PART, side=side)
-    D.bolt(r["head"], -n, r["grip"] + thick, why=why)
-    if what == "firewall":
-        D._fw_clips = getattr(D, "_fw_clips", []) + [tuple(r["hole"])]
+    between = [(SPACER_PART, "normal", r["gap"] + 0.5)] if r["gap"] > 0.3 else []
+    if what == "tray":
+        mate = "Pedal box"
+    else:
+        between.append(("Firewall aluminium (TS side)", "normal",
+                        r["gap"] + C.FW_AL + 0.5))
+        mate = "Firewall insulator (FR4, driver side)"
+    D.pattern("car", {
+        "name": name, "owner": CLIP_PART, "between": between, "mate": mate,
+        "origin": [float(v) for v in r["ear"]],
+        "z": [float(v) for v in -n], "x": [float(v) for v in r["u"]],
+        "points": [(0.0, 0.0)], "size": "M5", "std": "iso4762",
+        "nut_std": "iso4032", "washer_under_nut": True,
+        "owner_depth": SY.CLIP_T + 0.5,
+        "mate_depth": r["gap"] + thick + 0.5, "head": "owner"})
 
 
 def _union(D, g, tag, mname, near, n, b_hint, hole_b=22.0):
@@ -813,16 +823,22 @@ def rear_tee(D, g):
         "envelope ESTIMATED 16 x 20 x 20", verified=False))
     # u = y, v = z: n = +x, from the firewall's face; the M5 tapped in
     D.body(TEE_PART, FS.plate("tee", (x0, yc - 10.0, zc - 10.0), (0, 1, 0),
-                              (0, 0, 1), FS.rect(0, 20.0, 0, 20.0), 16.0,
-                              [(10.0, 10.0, 5.0)]))
-    D.bolt((fw["x"], yc, zc), (1, 0, 0), C.FW_INSULATOR + C.FW_AL,
-           size="M5", nut=False, washer=True, length=10.0,
-           why="the brake tee through the firewall")
+                              (0, 0, 1), FS.rect(0, 20.0, 0, 20.0), 16.0))
+    D.pattern("car", {
+        "name": "rear brake tee to firewall", "owner": TEE_PART,
+        "between": [("Firewall aluminium (TS side)", "normal",
+                     C.FW_AL + 0.5)],
+        "mate": "Firewall insulator (FR4, driver side)",
+        "origin": (float(x0), float(yc), float(zc)),
+        "z": (-1.0, 0.0, 0.0), "x": (0.0, 1.0, 0.0),
+        "points": [(0.0, 0.0)], "size": "M5", "std": "iso4762",
+        "owner_fit": "tapped", "owner_depth": 11.0,
+        "owner_thread_depth": 10.0,
+        "mate_depth": C.FW_AL + C.FW_INSULATOR + 0.5, "head": "mate"})
     D.joint("clamp", (TEE_PART, (x0, yc, zc), "plane", None, (-1, 0, 0)),
             ({"ext": ["Cockpit (car)", "Firewall aluminium (TS side)"]},
              (x0, yc, zc), "plane", None, (1, 0, 0)),
             "the tee screwed to the firewall")
-    D._fw_screw = (fw["x"], yc, zc)
     # (its inlet on top: the trunk comes down into it from over the
     # firewall's hole, where a side inlet's stub and bend put the line
     # against the main hoop's leg)

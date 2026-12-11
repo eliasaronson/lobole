@@ -207,6 +207,7 @@ def build(d, rec):
         d.call("set_active_part", part="Car")
     with rec.step("systems: the accelerator's pivot"):
         out["systems"]["accelerator_pivot"] = SS.accelerator_pivot(d, D_sys)
+        out["systems"]["cockpit_joints"] = SS.mount_cockpit_joints(d, D_sys)
         SS._FACES.clear()
         jr = SS.make_joints(d, D_sys, built, "Car", [top["Systems (car)"]])
         out["systems"]["joints"] = len([r for r in jr

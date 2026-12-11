@@ -232,6 +232,7 @@ JB = {"x": (1380.0, 1570.0), "y": (-105.0, 105.0), "z0": 384.0,
 # thread's depth from its mouth
 RIVNUT = {"od": 7.0, "l": 10.0, "thread": 8.0}
 JB_BOX = "TS junction box"
+JB_TAB = "TS junction box tabs (frame weld-on)"
 JB_LID = "TS junction box lid"
 HVD_REC = "HVD receptacle (Amphenol Mini MSD F 000 F)"
 HVD_PLUG = "HVD (Amphenol Mini MSD M 000 plug, shunt)"
@@ -421,7 +422,8 @@ def junction_box(D, g, info):
             "the data logger on its Dual Lock strips (its only fixing)")
     # --- the box's mounts: tabs on the V's front legs, spacers through the
     # TS cover, M6 from inside the box
-    TB = "TS junction box tabs (frame weld-on)"
+    import susp_hardware as HW
+    TB = JB_TAB
     D.part(TB, "steel", made("sheet", "4 mm steel, laser-cut, welded to "
            "the bolted V"), sheet={"material": "steel", "gauge": "4mm"})
     SP = "Spacer 12 (TS junction box)"
@@ -439,18 +441,31 @@ def junction_box(D, g, info):
         hole_a = (ha,) if k else (ha, ha + 26.0)
         m = SY.tab(D, g, TB, mname, (hx, hy, base[2]), (0, 0, 1), [hb],
                    hole_a=hole_a, t=4.0, size="M6",
-                   name=f"junction box tab {k + 1}")
+                   name=f"junction box tab {k + 1}", drilled=False)
         hp = m["holes"][0]
         gap = z0 - float(hp[2])
         if gap < 0.5:
             raise SystemExit(f"junction box tab {k + 1}: the tab's top is "
                              f"{-gap:.1f} mm over the box's floor")
         D.body(SP, cyl(f"spacer {k + 1}", (hp[0], hp[1], hp[2]),
-                       (hp[0], hp[1], z0), 6.0, HOLE["M6"] / 2.0))
-        D.bolt((hp[0], hp[1], zf), (0, 0, -1), ft + gap + m["t"],
-               size="M6", why="TS junction box to its tab (through the TS "
-               "cover on a spacer)")
-        floor_holes.append((float(hp[0]), float(hp[1]), HOLE["M6"]))
+                       (hp[0], hp[1], z0), 6.0))
+        D.pattern("group", {
+            "name": f"TS junction box mount {k + 1}",
+            "owner": JB_BOX,
+            "between": [(SP, "normal", gap + 0.5)],
+            "mate": TB,
+            "origin": (float(hp[0]), float(hp[1]), z0),
+            "z": (0.0, 0.0, -1.0),
+            "x": (1.0, 0.0, 0.0),
+            "points": [(0.0, 0.0)],
+            "size": "M6",
+            "std": "iso4762",
+            "nut_std": HW.lock_nut("M6")[0],
+            "washer_under_nut": True,
+            "owner_depth": ft + 0.5,
+            "mate_depth": gap + m["t"] + 0.5,
+            "head": "owner",
+        })
         mounts.append({"tab": m, "hole": [float(v) for v in hp],
                        "spacer_mm": round(gap, 1)})
     floor_holes += items
@@ -1324,16 +1339,33 @@ def _lug(D, part, c, n, w, hole=True, t=1.5, name="eye", hw=5.5):
 def lead(D, name, part, src, od, kg_m, stud, end, via=(), material="copper"):
     """A ground conductor: its eye on a stud's tab under an M6 (stud: the
     tab's hole on its top face, the face's normal, the tab's thickness,
-    the tongue's direction), its far eye on the part's face (end: the
-    point, the face's normal, the tongue's direction, the part to join:
-    riveted, a clamp joint), the wire between them via the points."""
+    the tongue's direction, the tab's part), its far eye on the part's
+    face (end: the point, the face's normal, the tongue's direction, the
+    part to join: riveted, a clamp joint), the wire between them via the
+    points."""
+    import susp_hardware as HW
     if part not in D.parts:
         D.part(part, material, src, mirror=False)
-    P, n, t_tab, w = stud
+    P, n, t_tab, w, stud_part = stud
     P, n, w = (np.asarray(v, float) for v in (P, n, w))
-    a = _lug(D, part, P, n, w) + n * (od / 2.0)
-    D.bolt(P + n * 1.5, -n, 1.5 + t_tab, size="M6",
-           why=f"{name}: its eye on the stud's tab")
+    a = _lug(D, part, P, n, w, hole=False) + n * (od / 2.0)
+    scope = "systems" if stud_part == JB_TAB else "group"
+    D.pattern(scope, {
+        "name": name,
+        "owner": part,
+        "mate": stud_part,
+        "origin": [float(v) for v in P],
+        "z": [float(v) for v in -n],
+        "x": [float(v) for v in w],
+        "points": [(0.0, 0.0)],
+        "size": "M6",
+        "std": "iso4762",
+        "nut_std": HW.lock_nut("M6")[0],
+        "washer_under_nut": True,
+        "owner_depth": 2.0,
+        "mate_depth": float(t_tab) + 0.5,
+        "head": "owner",
+    })
     Q, m, wq, target = end
     Q, m, wq = (np.asarray(v, float) for v in (Q, m, wq))
     b_ = _lug(D, part, Q, m, wq, hole=False) + m * (od / 2.0)
@@ -1374,7 +1406,7 @@ def grounding(D, g, info):
     w = unit(rel - (rel @ u_) * u_ - (rel @ up) * up)
     tl = hs + w * 26.0
     lead(D, "ground strap junction box", STRAP_PART, STRAP_SRC, 6.0, 0.15,
-         (hs, up, m0["t"], w),
+         (hs, up, m0["t"], w, JB_TAB),
          ((JB["x"][0], float(tl[1]) - 6.0, JB["z0"] + 30.0), (-1.0, 0, 0),
           dn, JB_BOX),
          via=[(float(tl[0]), float(tl[1]), float(hs[2]) + 22.0)])
@@ -1384,10 +1416,10 @@ def grounding(D, g, info):
     #    rail ahead of the LV battery
     st = SY.tab(D, g, STUD_PART, "Lower rail L", (815.0, 270.0, 80.0),
                 (0, 0, 1), [-28.0], t=4.0, size="M6",
-                name="ground stud inverter enclosure")
+                name="ground stud inverter enclosure", drilled=False)
     hp = np.array(st["holes"][0], float)
     lead(D, "ground strap inverter enclosure", STRAP_PART, STRAP_SRC, 6.0,
-         0.15, (hp, up, st["t"], (0, -1.0, 0)),
+         0.15, (hp, up, st["t"], (0, -1.0, 0), STUD_PART),
          ((815.0, SY.ENC["y"], 118.0), (0, 1.0, 0), dn,
           "Inverter enclosure"), via=[(815.0, 214.0, 84.0)])
     rows.append({"part": "Inverter enclosure (and the TS bay's lid and "
@@ -1402,10 +1434,10 @@ def grounding(D, g, info):
     x_st = p1["points"][0][0] + p1["od"] / 2.0 + SY.TAB_W / 2.0 + 6.0
     st = SY.tab(D, g, STUD_PART, "Rear lower rail L", (x_st, 292.0, 80.0),
                 (0, 0, 1), [-22.0], t=4.0, size="M6",
-                name="ground stud firewall")
+                name="ground stud firewall", drilled=False)
     hp = np.array(st["holes"][0], float)
     lead(D, "ground strap firewall", STRAP_PART, STRAP_SRC, 6.0, 0.15,
-         (hp, up, st["t"], (-1.0, 0, 0)),
+         (hp, up, st["t"], (-1.0, 0, 0), STUD_PART),
          ((x_al, float(hp[1]), 108.0), (1.0, 0, 0), dn,
           {"ext": ["Cockpit (car)", "Firewall aluminium (TS side)"]}),
          via=[(1195.0, float(hp[1]), 80.0)])
@@ -1417,10 +1449,10 @@ def grounding(D, g, info):
     st = SY.tab(D, g, STUD_PART, SY.member(g, "Rear bay post @1590 L")[
         "name"], (1587.0, 230.0, 165.0),
                 (0, -1, 0), [22.0], t=4.0, size="M6",
-                name="ground stud TSAC", b_hint=(-1, 0, 0))
+                name="ground stud TSAC", b_hint=(-1, 0, 0), drilled=False)
     hp = np.array(st["holes"][0], float)
     lead(D, "ground strap TSAC", STRAP_PART, STRAP_SRC, 6.0, 0.15,
-         (hp, (0, -1.0, 0), st["t"], up),
+         (hp, (0, -1.0, 0), st["t"], up, STUD_PART),
          ((float(hp[0]), A.YO, 175.0), (0, 1.0, 0), up,
           {"ext": ["Accumulator", "TSAC box", "TSAC open",
                    "TSAC wall left"]}),
@@ -1469,7 +1501,7 @@ def grounding(D, g, info):
     st = SY.tab(D, g, STUD_PART, SY.member(g, "Rear bay post @1213 L")[
         "name"], (1213.0, 300.0, 200.0), (0, 1, 0), [24.0], t=4.0,
                 size="M6", name="ground stud IMD (rear bay post)",
-                b_hint=(1, 0, 0))
+                b_hint=(1, 0, 0), drilled=False)
     hp = np.array(st["holes"][0], float)
     imd = "IMD chassis line (H07V-K 1.5 mm2, green-yellow)"
     lead(D, "IMD chassis line to the frame", imd, bought(
@@ -1477,7 +1509,7 @@ def grounding(D, g, info):
         None, None, "EV 6.3.6: a separate conductor rated for at least "
         "the maximum TS voltage (750 >= 588 V); OD 3.6 (LAPP's sheet: "
         "3.1-3.6)", verified=False), 3.6, 0.02,
-        (hp, (0, 1.0, 0), st["t"], (1.0, 0, 0)),
+        (hp, (0, 1.0, 0), st["t"], (1.0, 0, 0), STUD_PART),
         ((A.XW0 + 81.0, A.YO, A.Z_FLOOR + 122.0), (0, 1.0, 0), dn,
          {"ext": ["Accumulator", "TSAC box", "TSAC open",
                   "TSAC wall left"]}),

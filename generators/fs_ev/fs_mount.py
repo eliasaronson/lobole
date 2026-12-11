@@ -403,12 +403,6 @@ def clearance_d(size):
             "M12": 13.0}[size]
 
 
-def ring(n, pcd, phase=0.0):
-    return [(pcd / 2 * math.cos(phase + 2 * math.pi * i / n),
-             pcd / 2 * math.sin(phase + 2 * math.pi * i / n))
-            for i in range(n)]
-
-
 WELD_GAP = 0.05          # a welded tab's face short of its tube (the root
 #                          gap; fs_bodywork's tabs leave the same)
 

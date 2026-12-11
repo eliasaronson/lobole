@@ -476,6 +476,9 @@ def build_systems(d, D, log=print):
                                          "mirror": True}), p["name"] + " R")
                 occ[p["name"] + " (R)"] = [gname, r["id"]]
         place_fasteners(d, D, gname)
+        FIT.pattern_batch(d, an, f"{gname} patterns",
+                          [s["spec"] for s in D.get("pattern_specs", [])
+                           if s["scope"] == gname])
     d.call("add_assembly", name=ASM)
     d.call("set_active_part", part=ASM)
     for gname in groups:
@@ -484,6 +487,9 @@ def build_systems(d, D, log=print):
                                fixed=True), an)["id"]
     # each part's occurrence as its id chain from `Systems (car)`
     occ = {k: [sub[v[0]], v[1]] for k, v in occ.items()}
+    FIT.pattern_batch(d, ASM, "Systems cross-group patterns",
+                      [s["spec"] for s in D.get("pattern_specs", [])
+                       if s["scope"] == "systems"])
     log(f"   systems: {len(groups)} sub-assemblies, {len(D['fasteners'])} "
         f"screws in {time.time() - t0:.0f} s")
     return {"fids": fids, "occ": occ, "car": {}}
@@ -900,11 +906,20 @@ def make_routes(d, D, built, top, systems_path):
     return rows
 
 
+def mount_cockpit_joints(d, D):
+    """Joint patterns spanning Cockpit (car) and Systems (car), authored in
+    the Car assembly."""
+    specs = [s["spec"] for s in D.get("pattern_specs", [])
+             if s["scope"] == "car"]
+    return FIT.pattern_batch(d, "Car", "Cockpit and systems patterns", specs)
+
+
 def accelerator_pivot(d, D):
     """The accelerator's pivot (after fs_car_mount, which bolts the brake
     pedal and leaves the throttle to the systems): the pedal box's two
     throttle clevises drilled 13 (M12 close) and an M12 8.8 bolt with its nyloc
-    through them and the pedal, in `Systems (car)`."""
+    through them and the pedal, in `Car` (where Pedal box and Accelerator pedal
+    both sit)."""
     import fs_mount as M
     p = D.get("accel_pivot")
     if not p:
@@ -913,7 +928,7 @@ def accelerator_pivot(d, D):
     h = p["half"]
     M.drill(d, "Pedal box", [(c, (0, 1.0, 0), M.clearance_d("M12"),
                               -h - 1.0, h + 1.0)], "throttle pivot hole")
-    d.call("set_active_part", part=folder_name("Dash and driver controls"))
+    d.call("set_active_part", part="Car")
     M.bolt(d, (p["x"], p["y"] - h, p["z"]), (0, -1.0, 0), "M12", 2 * h)
     return {"bolt": "M12 8.8", "grip_mm": 2 * h}
 

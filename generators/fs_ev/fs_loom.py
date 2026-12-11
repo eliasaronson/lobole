@@ -697,15 +697,27 @@ def loom(D, g, info):
                     elif kind == "firewall":
                         cp_ = clip_part(D, d)
                         n_ = np.array([1.0, 0.0, 0.0])
+                        SP_ = "Spacer 10 (harness clips)"
                         rr = SY.plate_clip(D, P, d, c, (fw_face, P[1], P[2]),
                                            n_, None, fname, cp_, None,
-                                           D.parts[cp_]["per_unit_g"],
-                                           "Spacer 10 (harness clips)")
-                        D.bolt(rr["head"], -n_, rr["grip"] + C.FW_INSULATOR
-                               + C.FW_AL, why=f"{fname}: the P-clip "
-                               "through the firewall")
-                        D._fw_clips = getattr(D, "_fw_clips", []) + [
-                            tuple(rr["hole"])]
+                                           D.parts[cp_]["per_unit_g"], SP_)
+                        between = ([(SP_, "normal", rr["gap"] + 0.5)]
+                                   if rr["gap"] > 0.3 else []) + [
+                            ("Firewall aluminium (TS side)", "normal",
+                             rr["gap"] + C.FW_AL + 0.5)]
+                        D.pattern("car", {
+                            "name": fname, "owner": cp_,
+                            "between": between,
+                            "mate": "Firewall insulator (FR4, driver side)",
+                            "origin": [float(v) for v in rr["ear"]],
+                            "z": [float(v) for v in -n_],
+                            "x": [float(v) for v in rr["u"]],
+                            "points": [(0.0, 0.0)], "size": "M5",
+                            "std": "iso4762", "nut_std": "iso4032",
+                            "washer_under_nut": True,
+                            "owner_depth": SY.CLIP_T + 0.5,
+                            "mate_depth": rr["gap"] + C.FW_AL + C.FW_INSULATOR + 0.5,
+                            "head": "owner"})
                         P2, c2 = P, c
                     else:
                         Q, ax = SY.closest_on(SY.member(g, mname), P)

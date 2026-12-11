@@ -162,24 +162,6 @@ def mount_frame_tabs(d, T, fr):
 
 
 # ---------------------------------------------------------------------------
-def _quat(d, asm, occ_name):
-    d.call("set_active_part", part=asm)
-    for o in d.call("list_occurrences")["occurrences"]:
-        if o["name"] == occ_name:
-            return o
-    raise SystemExit(f"{asm}: no occurrence '{occ_name}'")
-
-
-def fasten(d, name, a_occ, b_occ):
-    """A fastened mate (derive: pose) so the suspension's studies carry a
-    fastener with the part it is in: it places, the fastener holds."""
-    return M.ok(d.call("add_mate", type="fastened", name=name,
-                       a={"occurrence": a_occ, "origin": True},
-                       b={"occurrence": b_occ, "origin": True},
-                       derive="pose"), name)["id"]
-
-
-# ---------------------------------------------------------------------------
 def _occ_ids(d, asm):
     d.call("set_active_part", part=asm)
     return {o["name"]: o["id"] for o in
@@ -263,12 +245,6 @@ def mount_accumulator(d, T, fr):
     d.call("set_active_part", part="Accumulator")
     g = K.stage_graph()
     ms, _, _ = A.mounts(g)
-    for m in ms:
-        x, y = m["bolt_car_mm"][:2]
-        top = A.Z_BR + A.BRACKET_T
-        M.bolt(d, (x, y, top), (0, 0, 1.0), "M8", A.BRACKET_T + A.TAB_T)
-    rows.append({"what": "brackets on the frame's tabs", "bolts": len(ms),
-                 "size": "ISO 4017 M8 8.8 + ISO 4032"})
     # the segments: four M5 ISO 7380 from under the floor into inserts
     seg_pts = [(A.RIM_X + A.PL * i, A.PT * j) for i in (1, A.ROWS - 1)
                for j in (1, A.COLS - 1)]
@@ -485,6 +461,14 @@ def mount_accumulator(d, T, fr):
         if not done:
             PROBLEMS.append(f"{name}: touches no segment nor the partition")
     rows.append({"what": "maintenance plugs", "kind": "clip", "joints": n})
+    # brackets on the frame's tabs cross Frame (car) <-> Accumulator: fit in Car
+    d.call("set_active_part", part="Car")
+    for m in ms:
+        x, y = m["bolt_car_mm"][:2]
+        top = A.Z_BR + A.BRACKET_T
+        M.bolt(d, (x, y, top), (0, 0, 1.0), "M8", A.BRACKET_T + A.TAB_T)
+    rows.append({"what": "brackets on the frame's tabs", "bolts": len(ms),
+                 "size": "ISO 4017 M8 8.8 + ISO 7042"})
     return rows
 
 
@@ -668,28 +652,38 @@ def mount_cockpit(d, T, fr):
     zb = pd["bar"][1]
     fl = C.MC["flange_mm"]
     sp = C.MC["bolt_spacing_mm"] / 2.0
-    mc_holes, bores = [], []
-    d.call("set_active_part", part="Cockpit (car)")
-    for yc in pd["mc_ys"]:
-        bores.append(((bx[0], yc, zb), (1.0, 0, 0), C.MC["body_d_mm"] + 1.0,
-                      -1.0, bx[1] - bx[0] + 1.0))
-        # one over the other, the pattern turned 30 deg (the lower bolt
-        # outboard): upright, the first cylinder's lower bolt met the brake
-        # pedal's pivot bolt, 1.3 mm off its line
-        out_y = -1.0 if yc < C.BRAKE_Y else 1.0
-        for k in (-1.0, 1.0):
-            dy = -k * out_y * sp * math.sin(math.radians(30.0))
-            dz = k * sp * math.cos(math.radians(30.0))
-            head = (pd["mc_flange_x"] + fl[2], yc + dy, zb + dz)
-            mc_holes.append((head, (1.0, 0, 0), 9.0,
-                             -fl[2] - (bx[1] - bx[0]) - 1.0, 1.0))
-    M.drill(d, "Pedal box", bores + [h for h in mc_holes], "MC holes")
-    # the cylinder part is the first one (y = mc_ys[0]); the second is its
-    # mirror image (fs_controls.second_placement), its holes with it
-    M.drill(d, C.MC_PART, mc_holes[:2], "flange bolt hole")
-    d.call("set_active_part", part="Cockpit (car)")
-    for head, *_ in mc_holes:
-        M.bolt(d, head, (1.0, 0, 0), "M8", fl[2] + (bx[1] - bx[0]))
+    a30 = math.radians(30.0)
+    bores = [((bx[0], yc, zb), (1.0, 0, 0), C.MC["body_d_mm"] + 1.0,
+              -1.0, bx[1] - bx[0] + 1.0) for yc in pd["mc_ys"]]
+    M.drill(d, "Pedal box", bores, "MC bores")
+    mc_specs = []
+    for k, yc in enumerate(pd["mc_ys"]):
+        # the cylinder part is the first one (y = mc_ys[0]); the second is
+        # its mirror image (fs_controls.second_placement), its pattern reused
+        # with owner_mirrored=True and x reflected about y (same pattern line
+        # turned 30 deg, lower bolt outboard so it clears the brake pivot)
+        sp_mc = {
+            "name": f"master cylinder {k + 1}",
+            "owner": C.MC_PART,
+            "owner_occ": C.MC_PART if k == 0 else f"{C.MC_PART} 2",
+            "owner_mirrored": k == 1,
+            "mate": "Pedal box",
+            "origin": (pd["mc_flange_x"], yc, zb),
+            "z": (-1.0, 0.0, 0.0),
+            "x": (0.0, -math.cos(a30), math.sin(a30) if k == 0
+                  else -math.sin(a30)),
+            "points": [(0.0, -sp), (0.0, sp)],
+            "size": "M8", "std": "iso4017",
+            "nut_std": HW.lock_nut("M8")[0],
+            "owner_depth": fl[2] + 1.0,
+            "mate_depth": (bx[1] - bx[0]) + 1.0,
+            "head": "owner",
+        }
+        if k > 0:
+            sp_mc["owner_pattern"] = "master cylinder 1"
+        mc_specs.append(sp_mc)
+    FIT.pattern_batch(d, "Cockpit (car)", "master cylinders on pedal box",
+                      mc_specs)
     rows.append({"what": "pedals", "pivot": "M12", "mc": "4 x M8"})
     # joints
     T3 = M.Tree(d, "Car")
@@ -831,15 +825,16 @@ def build_mount_parts(d, rows):
     base = member(g, "MH base")
     pc = member(g, "MH plane cross")
     blocks = []
-    xh = hoop["points"][0][0] + hoop["od"] / 2.0 + M.WELD_GAP
+    xh_in = hoop["points"][0][0]
     xb = base["points"][0][0] + base["od"] / 2.0 + M.WELD_GAP
     for s in (1.0, -1.0):
         yl = abs(hoop["points"][0][1])
-        # (one, at z 245: below, the rear bay's first diagonal, leaving
-        # the hoop's foot aft and up, stands behind the leg; above z 270 the
-        # catch can's guard lies on the leg's rear face)
+        yi_out = yl - hoop["od"] / 2.0 - M.WELD_GAP
+        # welded on the main hoop leg's inboard face (below z 270 so it clears
+        # the catch can's guard, and far enough inboard of the leg to clear the
+        # rear bay diagonal's firewall grommet cut with full sheet metal)
         for z in (245.0,):
-            blocks.append(((xh, xf), (s * (yl - 18.0), s * (yl + 0.5)),
+            blocks.append(((xh_in, xf), (s * (yi_out - 22.0), s * yi_out),
                            (z - 10.0, z + 10.0)))
         blocks.append(((xb, xf), (s * 140.0, s * 160.0),
                        (base["points"][0][2], base["points"][0][2] + 20.0)))
@@ -932,8 +927,10 @@ def sidepod_screws(d, g):
     for s, side in ((1.0, "L"), (-1.0, "R")):
         d.call("set_active_part", part=f"Cockpit surround {side}")
         sb = d.call("get_state")["bodies"][0]["created_by"]
-        for x in (450.0, 750.0, 1050.0):
-            y = s * (B.side_y(g, x) + B.POD_GAP + 12.0)
+        # (x 850 clears Coolant shield's elbow recess x 560..830; +4.0 keeps the
+        # 5.5 mm hole inside Cockpit surround's outer R3.2 fillet at +6.8)
+        for x in (450.0, 850.0, 1050.0):
+            y = s * (B.side_y(g, x) + B.POD_GAP + 4.0)
             hit = None
             for pb in pods:
                 r = d.call("measure", a={"feature_id": pb["created_by"],
@@ -953,91 +950,199 @@ def sidepod_screws(d, g):
     return out
 
 
+def _undertray_inserts(d, ut_heads, B):
+    """Pot 14 mm bonded M6 aluminum inserts flush with the floor bottom
+    (RIDE_Z = 36 mm) up to UT_TAB_Z (42.3 mm). Under Floor closeout, a
+    10 mm upper spigot passes through Floor closeout's 10.5 mm bore to
+    bear directly on UT_TABS while the 14 mm lower body stops under Floor
+    closeout (41.8 mm). Returns [(hx, hy, over_floor)]."""
+    d.call("set_active_part", part=B.FLOOR_PART)
+    fl_fid = d.call("get_state")["bodies"][0]["created_by"]
+    flags = []
+    for hx, hy, _ in ut_heads:
+        r = d.call("measure", a={"feature_id": fl_fid, "part": B.FLOOR_PART,
+                                 "point_mm": [float(hx), float(hy), 42.05]})
+        p = (r.get("snapped_a") or {}).get("point_mm")
+        over = bool(p and math.hypot(p[0] - hx, p[1] - hy) < 1.0)
+        flags.append((float(hx), float(hy), over))
+    d.call("set_active_part", part="Undertray")
+    n_before = len(d.call("get_state")["bodies"])
+    sk = M.ok(d.call("add_feature", feature={
+        "type": "Sketch", "name": "undertray insert bores",
+        "plane": {"origin": [0.0, 0.0, float(B.RIDE_Z - 1.0)],
+                  "normal": [0.0, 0.0, 1.0], "uAxis": [1.0, 0.0, 0.0]},
+        "entities": [{"type": "circle", "center": [x, y], "radius": 7.0}
+                     for x, y, _ in flags]}), "undertray insert bores")
+    M.ok(d.call("add_feature", feature={
+        "type": "Extrude", "name": "undertray insert bores",
+        "sketch_id": sk["id"], "distance": float(B.THIN + 2.0),
+        "mode": "cut"}), "undertray insert bores")
+    for k, (hx, hy, over) in enumerate(flags):
+        base_top = 41.8 if over else B.UT_TAB_Z
+        sk0 = M.ok(d.call("add_feature", feature={
+            "type": "Sketch", "name": f"insert {k + 1}",
+            "plane": {"origin": [0.0, 0.0, float(B.RIDE_Z)],
+                      "normal": [0.0, 0.0, 1.0], "uAxis": [1.0, 0.0, 0.0]},
+            "entities": [{"type": "circle", "center": [hx, hy],
+                          "radius": 7.0}]}), f"insert {k + 1}")
+        b_id = M.ok(d.call("add_feature", feature={
+            "type": "Extrude", "name": f"insert {k + 1}",
+            "sketch_id": sk0["id"], "distance": float(base_top - B.RIDE_Z),
+            "mode": "new_body"}), f"insert {k + 1}")["id"]
+        if over:
+            sk1 = M.ok(d.call("add_feature", feature={
+                "type": "Sketch", "name": f"insert {k + 1} spigot",
+                "plane": {"origin": [0.0, 0.0, 41.8],
+                          "normal": [0.0, 0.0, 1.0],
+                          "uAxis": [1.0, 0.0, 0.0]},
+                "entities": [{"type": "circle", "center": [hx, hy],
+                              "radius": 5.0}]}), f"insert {k + 1} spigot")
+            sp_id = M.ok(d.call("add_feature", feature={
+                "type": "Extrude", "name": f"insert {k + 1} spigot",
+                "sketch_id": sk1["id"],
+                "distance": float(B.UT_TAB_Z - 41.8),
+                "mode": "new_body"}), f"insert {k + 1} spigot")["id"]
+            _union(d, "Undertray", f"insert {k + 1}", b_id, sp_id)
+    n_after = len(d.call("get_state")["bodies"])
+    for bi in range(n_before, n_after):
+        d.call("set_material", body=bi, material="aluminum_6061_t6")
+    return flags
+
+
 def mount_body_aero(d, T, fr, P):
     """The wings, the firewall, the nose, the undertray and the sidepods,
-    on the parts build_mount_parts made (P): holes first, then the
-    fasteners, then the welds and bonds."""
+    on the parts build_mount_parts made (P): pattern joints (holes + mates
+    + fasteners), stay pins, then the welds and bonds."""
     import fs_bodywork as B
     import fs_car as K
     import fs_controls as C
+    import fs_fit as FIT
+    import susp_hardware as HW
     g = K.stage_graph()
     rows = []
-    # --- holes --------------------------------------------------------------
-    for wing in ("Front wing", "Rear wing"):
-        hs = [(h, o, M.clearance_d("M6"), -grip - 1.0, 1.0)
-              for w, h, o, grip in P["wing_bolts"] if w == wing]
-        M.drill(d, wing, hs, "mount bolt hole")
-        M.drill(d, AERO_MOUNTS, hs, f"{wing} bolt hole")
-    # the rear wing's crossed stays (fs_wing_brace): their clevises' bolts
-    # through the pylons
-    import fs_wing_brace as WB
-    WBD = WB.design()
-    M.drill(d, "Rear wing", [(c, ax, dia, a, b) for c, ax, dia, a, b in
-                             WBD["holes"]], "stay clevis bolt hole")
+    nut_crit = HW.lock_nut("M6")[0]
     fw_al = "Firewall aluminium (TS side)"
     fw_fr4 = "Firewall insulator (FR4, driver side)"
-    fwt = C.FW_INSULATOR + C.FW_AL
-    for part in (fw_al, fw_fr4):
-        M.drill(d, part, [(h, (1.0, 0, 0), M.clearance_d("M5"), -fwt - 0.5,
-                           0.5) for h, _ in P["firewall"]], "stand-off screw")
-    M.drill(d, FW_BLOCKS, [(h, (1.0, 0, 0), 5.0, -fwt - depth - 0.5, -fwt
-                            + 0.5) for h, depth in P["firewall"]],
-            "thread (M5)")
-    M.drill(d, "Nose", [(n["head"], n["out"], M.clearance_d("M5"), -3.0, 0.5)
-                        for n in P["nose"]], "bracket screw hole")
-    M.drill(d, NOSE_BRACKETS, [(n["head"], n["out"], 5.0, -10.5, -B.SHELL
-                                + 0.5) for n in P["nose"]], "thread (M5)")
+    xf = C.firewall(g.lay)["x"]
     zt = B.UT_TAB_Z + B.UT_TAB_T
     ut_heads = [(xy[0], xy[1], zt) for xy, _ in P["undertray"]]
-    M.drill(d, UT_TABS, [(h, (0, 0, 1.0), M.clearance_d("M6"),
-                          -B.UT_TAB_T - 0.5, 0.5) for h in ut_heads],
-            "screw hole")
-    M.drill(d, "Undertray", [(h, (0, 0, 1.0), 6.0, -10.5, -B.UT_TAB_T - 0.2)
-                             for h in ut_heads], "insert (M6)")
-    M.drill(d, B.FLOOR_PART, [(h, (0, 0, 1.0), M.clearance_d("M6"),
-                               -B.UT_TAB_T - 1.5, -B.UT_TAB_T + 0.5)
-                              for h in ut_heads], "undertray screw hole")
+    ut_flags = _undertray_inserts(d, ut_heads, B)
     pods = sidepod_screws(d, g)
-    for side, x, y, zp, zs in pods:
-        hs = [((x, y, zs + B.PANEL_T), (0, 0, 1.0), M.clearance_d("M5"),
-               -(zs + B.PANEL_T - zp) - 3.0, 0.5)]
-        M.drill(d, f"Cockpit surround {side}", hs, "sidepod screw hole")
-        M.drill(d, "Sidepods", hs, f"screw hole {side}")
-    # --- fasteners ------------------------------------------------------------
-    d.call("set_active_part", part="Aero (car)")
-    for w, h, o, grip in P["wing_bolts"]:
-        M.bolt(d, h, o, "M6", grip)
-    # the stays, their rod ends and clevises, and their bolts
+
+    # --- Aero (car): stay clevis bases on the rear wing pylons, then pins --
+    import fs_wing_brace as WB
     import stage_systems as SS
+    WBD = WB.design()
     for p_ in WBD["parts"].values():
         SS.build_part(d, p_)
         d.call("set_active_part", part="Aero (car)")
         M.ok(d.call("add_occurrence", part=p_["name"], name=p_["name"],
                     fixed=True), p_["name"])
+    FIT.pattern_batch(d, "Aero (car)", "rear wing stay clevis bases", [{
+        "name": f"rear wing stay clevis {b['name']}",
+        "owner": "Rear wing stay clevises", "mate": "Rear wing",
+        "origin": b["origin"], "z": b["z"], "x": (1.0, 0.0, 0.0),
+        "points": b["points"], "size": "M6", "std": "iso4762",
+        "nut_std": nut_crit, "owner_depth": b["base_t"] + 1.0,
+        "mate_depth": b["pylon_t"] + 1.0, "head": "owner",
+    } for b in WBD["bases"]])
+    d.call("set_active_part", part="Aero (car)")
     for h, o, size, grip, std, L in WBD["bolts"]:
         M.bolt(d, h, o, size, grip, std=std, length=L)
-    # (the firewall stays on its drilled holes: the stand-offs at the main
-    # hoop's legs put their screws 2.7 mm from the sheet's edge, a rim no
-    # head seats on whole -- fit_fastener {pattern} refuses it)
-    d.call("set_active_part", part="Cockpit (car)")
-    for h, depth in P["firewall"]:
-        M.bolt(d, h, (1.0, 0, 0), "M5", 0.0, std="iso7380", nut=False,
-               length=6.0)
-    import fs_car as K_
-    d.call("set_active_part", part=K_.BODY_SHELLS)
-    for n in P["nose"]:
-        M.bolt(d, n["head"], n["out"], "M5", 0.0, std="iso7380", nut=False,
-               length=10.0)
-    # (the undertray stays on its drilled holes: its 5 mm sandwich holds
-    # 2.2 mm of an M6 thread where the screw meets it, and a pattern fill
-    # refuses that; the insert it stands for is not modelled)
-    for h in ut_heads:
-        M.bolt(d, h, (0, 0, 1.0), "M6", 0.0, std="iso7380", nut=False,
-               length=10.0)
-    for side, x, y, zp, zs in pods:
-        top = zs + B.PANEL_T
-        M.bolt(d, (x, y, top), (0, 0, 1.0), "M5", top - zp + B.SHELL,
-               std="iso7380", length=12.0)
+
+    # --- Car: wings onto frame mounts, firewall, nose, undertray ----------
+    car_specs = []
+    for w, h, o, grip in P["wing_bolts"]:
+        if w != "Front wing":
+            continue
+        s = 1.0 if o[1] > 0 else -1.0
+        pylon_t = grip - B.WING_MOUNT_T
+        py0 = abs(h[1]) - pylon_t
+        car_specs.append({
+            "name": f"front wing mount {'L' if s > 0 else 'R'}",
+            "owner": AERO_MOUNTS, "mate": "Front wing",
+            "origin": (h[0], s * py0, h[2]), "z": (0.0, s, 0.0),
+            "x": (1.0, 0.0, 0.0), "points": [(0.0, 0.0)],
+            "size": "M6", "std": "iso4017", "nut_std": nut_crit,
+            "owner_depth": B.WING_MOUNT_T + 1.0,
+            "mate_depth": pylon_t + 1.0, "head": "mate",
+        })
+    rw_rows = [row for row in P["wing_bolts"] if row[0] == "Rear wing"]
+    for s, side in ((1.0, "L"), (-1.0, "R")):
+        side_rows = sorted((row for row in rw_rows if row[2][1] * s > 0),
+                           key=lambda r: r[1][0])
+        _, h0, _, grip = side_rows[0]
+        pylon_t = grip - 2.0 * B.WING_MOUNT_T
+        ry0 = abs(h0[1]) - B.WING_MOUNT_T - pylon_t
+        car_specs.append({
+            "name": f"rear wing mount {side}",
+            "owner": AERO_MOUNTS, "mate": "Rear wing",
+            "far_plate_offset": pylon_t,
+            "origin": (h0[0], s * ry0, h0[2]), "z": (0.0, s, 0.0),
+            "x": (1.0, 0.0, 0.0),
+            "points": [(r[1][0] - h0[0], 0.0) for r in side_rows],
+            "size": "M6", "std": "iso4017", "nut_std": nut_crit,
+            "owner_depth": B.WING_MOUNT_T + 1.0,
+            "mate_depth": pylon_t + 1.0,
+        })
+    car_specs.append({
+        "name": "firewall stand-offs",
+        "owner": FW_BLOCKS, "mate": fw_al,
+        "between": [(fw_fr4, "normal", C.FW_INSULATOR + 1.0)],
+        "origin": (xf, 0.0, 0.0), "z": (1.0, 0.0, 0.0),
+        "x": (0.0, 1.0, 0.0),
+        "points": [(h[1], h[2]) for h, _ in P["firewall"]],
+        "size": "M5", "std": "iso7380",
+        "owner_fit": "tapped", "owner_depth": 6.3,
+        "owner_drill_point_deg": 180.0, "owner_thread_depth": 6.2,
+        "mate_depth": C.FW_INSULATOR + C.FW_AL + 1.0, "head": "mate",
+    })
+    for k, n in enumerate(P["nose"]):
+        out_v = np.asarray(n["out"], float)
+        orig = np.asarray(n["head"], float) - out_v * B.SHELL
+        car_specs.append({
+            "name": f"nose bracket {'L' if orig[1] > 0 else 'R'}",
+            "owner": NOSE_BRACKETS, "mate": "Nose",
+            "origin": orig, "z": out_v, "x": (0.0, 0.0, 1.0),
+            "points": [(0.0, 0.0)], "size": "M5", "std": "iso7380",
+            "owner_fit": "tapped", "owner_depth": 10.0,
+            "mate_depth": B.SHELL + 1.0, "head": "mate",
+        })
+    front_ut = [(hx, -hy) for hx, hy, over in ut_flags if over]
+    rear_ut = [(hx, -hy) for hx, hy, over in ut_flags if not over]
+    for tag, pts, bet in (
+            ("undertray front", front_ut, [(B.FLOOR_PART, 10.5, 2.0)]),
+            ("undertray rear", rear_ut, ())):
+        if pts:
+            car_specs.append({
+                "name": tag, "owner": UT_TABS, "mate": "Undertray",
+                "between": bet,
+                "origin": (0.0, 0.0, B.UT_TAB_Z),
+                "z": (0.0, 0.0, -1.0), "x": (1.0, 0.0, 0.0),
+                "points": pts, "size": "M6", "std": "iso7380",
+                "owner_depth": B.UT_TAB_T + 1.0,
+                "mate_fit": "tapped", "mate_depth": 6.2,
+                "mate_drill_point_deg": 180.0, "mate_thread_depth": 6.1,
+                "head": "owner",
+            })
+    FIT.pattern_batch(d, "Car", "bodywork and aero mounts", car_specs)
+
+    # --- Bodywork (car): sidepods to cockpit surrounds --------------------
+    pod_specs = []
+    for side in ("L", "R"):
+        srows = [r for r in pods if r[0] == side]
+        zs = srows[0][4]
+        pod_specs.append({
+            "name": f"sidepod {side}",
+            "owner": f"Cockpit surround {side}", "mate": "Sidepods",
+            "origin": (0.0, 0.0, zs), "z": (0.0, 0.0, -1.0),
+            "x": (1.0, 0.0, 0.0), "points": [(r[1], -r[2]) for r in srows],
+            "size": "M5", "std": "iso7380", "nut_std": "iso4032",
+            "owner_depth": B.PANEL_T + 1.0, "mate_depth": 3.0,
+            "head": "owner",
+        })
+    FIT.pattern_batch(d, "Bodywork (car)", "sidepods to cockpit surrounds",
+                      pod_specs)
     rows.append({"what": "fasteners", "wings": len(P["wing_bolts"]),
                  "firewall": len(P["firewall"]), "nose": len(P["nose"]),
                  "undertray": len(ut_heads), "sidepods": len(pods)})
@@ -1078,7 +1183,8 @@ SOURCES = [
     (UT_TABS, _m("sheet", "4 mm steel, laser-cut flat blanks",
                  ("steel", "4mm"))),
     (AERO_MOUNTS, _m("weldment", "4 mm steel plates welded (the front "
-                     "bracket's web and flange)")),
+                     "bracket's web and flange, and the rear wing's clevis "
+                     "ears)")),
     (FW_BLOCKS, _m("machined", "steel blocks, drilled and tapped M5")),
     (NOSE_BRACKETS, _m("machined", "steel wedge blocks, tapped M5")),
     ("Frame", _m("tube", "4130 tubes, the frame stage's cut list and bend "

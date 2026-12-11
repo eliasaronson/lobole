@@ -116,10 +116,10 @@ class _Seats:
         by_id = {p["id"]: p["name"] for p in ids}
         kinds = {p["name"]: p["type"] for p in ids}
         self.asm, self.leaves = asm, []
-        self._walk(d, asm, by_id, kinds, np.eye(3), np.zeros(3), ())
+        self._walk(d, asm, by_id, kinds, np.eye(3), np.zeros(3), (), ())
         d.call("set_active_part", part=asm)
 
-    def _walk(self, d, asm, by_id, kinds, R0, p0, ids):
+    def _walk(self, d, asm, by_id, kinds, R0, p0, ids, names):
         d.call("set_active_part", part=asm)
         occ = d.call("list_occurrences", bounds=True)["occurrences"]
         for o in occ:
@@ -132,15 +132,17 @@ class _Seats:
                 R = R @ np.diag([1.0, -1.0, 1.0])
             p = R0 @ np.array(tr["position"], float) + p0
             if kinds.get(name) == "assembly":
-                self._walk(d, name, by_id, kinds, R, p, ids + (o["id"],))
+                self._walk(d, name, by_id, kinds, R, p, ids + (o["id"],),
+                           names + (o["name"],))
                 continue
             if name.startswith("ISO ") or "bbox_min" not in o:
                 continue
             c = _corners(o["bbox_min"], o["bbox_max"])
             w = (R0 @ c.T).T + p0     # its listing's frame -> the top's
-            self.leaves.append({"ids": ids + (o["id"],), "part": name,
-                                "R": R, "p": p, "lo": w.min(0),
-                                "hi": w.max(0)})
+            self.leaves.append({"ids": ids + (o["id"],),
+                                "names": names + (o["name"],),
+                                "part": name, "R": R, "p": p,
+                                "lo": w.min(0), "hi": w.max(0)})
 
 
 _SEATS = _Seats()
@@ -311,21 +313,31 @@ def fill(d, occurrence, pattern, size, std, nut_std=None,
     return len(r.get("fits") or [])
 
 
-def _leaf(d, asm, part, under=None):
-    """The one leaf of `asm` placing `part` (under the top-level
-    occurrence path prefix `under`, a part name chain, when given):
-    its id chain, rotation and position in `asm`'s frame."""
+def _leaf(d, asm, part, under=None, mirrored=False):
+    """The one leaf of `asm` placing `part` (`under`: optional occurrence name
+    or '/' chain when `part` is placed more than once; `mirrored`: select the
+    opposite-hand placement): its id chain, rotation and position in `asm`."""
+    def match(lf):
+        if lf["part"] != part:
+            return False
+        det = float(np.linalg.det(lf["R"]))
+        if (det < 0.0) if not mirrored else (det > 0.0):
+            return False
+        if under is None:
+            return True
+        chain = "/".join(lf.get("names") or ())
+        return chain == under or (lf.get("names") and lf["names"][-1] == under)
+
     if _SEATS.asm != asm:
         _SEATS.load(d, asm)
-    hits = [lf for lf in _SEATS.leaves if lf["part"] == part and
-            float(np.linalg.det(lf["R"])) > 0.0]
+    hits = [lf for lf in _SEATS.leaves if match(lf)]
     if len(hits) != 1:
         _SEATS.load(d, asm)
-        hits = [lf for lf in _SEATS.leaves if lf["part"] == part and
-                float(np.linalg.det(lf["R"])) > 0.0]
+        hits = [lf for lf in _SEATS.leaves if match(lf)]
     if len(hits) != 1:
-        raise SystemExit(f"{part}: {len(hits)} unmirrored placements in "
-                         f"{asm} (a joint pattern needs one)")
+        raise SystemExit(f"{part}: {len(hits)} "
+                         f"{'mirrored' if mirrored else 'unmirrored'} "
+                         f"placements in {asm} (a joint pattern needs one)")
     return hits[0]
 
 
@@ -352,10 +364,186 @@ def _drill(fit):
         {"diameter": float(fit)}
 
 
+def _resolve_pattern(d, part, pat):
+    """Feature id of an existing HolePattern on `part`, by id or name."""
+    if isinstance(pat, int):
+        return pat
+    d.call("set_active_part", part=part)
+    for f in d.call("get_state")["features"]:
+        if f.get("type") == "HolePattern" and f.get("name") == pat:
+            return f["id"]
+    raise SystemExit(f"{part}: HolePattern '{pat}' not found")
+
+
+def _build_joint_patterns(d, asm, ids, spec):
+    """Create the Frame, HolePattern/copies and Hole features for one spec
+    dict (reusing owner_pattern/mate_pattern when provided); returns
+    (name, head_leaf, head_pat, pair_specs) for unmirrored (and mirrored
+    when spec.get('mirror'))."""
+    name = spec["name"]
+    owner, mate = spec["owner"], spec["mate"]
+    o, z, x = (np.asarray(v, float) for v in (spec["origin"], spec["z"],
+                                              spec["x"]))
+    z = z / np.linalg.norm(z)
+    x = x - (x @ z) * z
+    x = x / np.linalg.norm(x)
+    lo = _leaf(d, asm, owner, under=spec.get("owner_occ"),
+               mirrored=bool(spec.get("owner_mirrored", False)))
+    lm = _leaf(d, asm, mate, under=spec.get("mate_occ"),
+               mirrored=bool(spec.get("mate_mirrored", False)))
+
+    def frame(lf, part, pt=o, tag=f"{name} joint", z_dir=z):
+        R, p = lf["R"], lf["p"]
+        return _add(d, part, {
+            "type": "Frame", "name": tag, "kind": "explicit",
+            "origin": [float(v) for v in R.T @ (pt - p)],
+            "z_axis": [float(v) for v in R.T @ z_dir],
+            "x_axis": [float(v) for v in R.T @ x]})
+
+    def hole(part, pat, fit, depth, tag=f"{name} holes",
+             point_deg=None, thread_depth=None):
+        h = {"type": "Hole", "name": tag, "pattern": pat}
+        h.update(_drill(fit))
+        if depth is None:
+            h["through"] = True
+        else:
+            h["depth"] = float(depth)
+        if point_deg is not None:
+            h["drill_point_deg"] = float(point_deg)
+        if thread_depth is not None:
+            h["thread_depth"] = float(thread_depth)
+        _add(d, part, h)
+
+    if spec.get("owner_pattern") is not None:
+        src = _resolve_pattern(d, owner, spec["owner_pattern"])
+    else:
+        src = _add(d, owner, {
+            "type": "HolePattern", "name": name, "anchor":
+            {"frame": frame(lo, owner)}, "origin_mm": [0.0, 0.0],
+            "rotation_deg": 0.0, "thread": spec["size"],
+            "points_mm": [[float(u), float(v)] for u, v in spec["points"]]})
+        hole(owner, src, spec.get("owner_fit", "normal"),
+             spec.get("owner_depth"),
+             point_deg=spec.get("owner_drill_point_deg"),
+             thread_depth=spec.get("owner_thread_depth"))
+    far_pat = None
+    if spec.get("far_plate_offset") is not None:
+        off_ = float(spec["far_plate_offset"])
+        far_pat = _add(d, owner, {
+            "type": "HolePattern", "name": f"{name} (outer)", "anchor":
+            {"frame": frame(lo, owner, o + z * off_, f"{name} outer joint",
+                            -z)},
+            "origin_mm": [0.0, 0.0], "rotation_deg": 0.0, "thread": spec["size"],
+            "points_mm": [[float(u), -float(v)] for u, v in spec["points"]]})
+        hole(owner, far_pat, spec.get("far_fit", spec.get("owner_fit", "normal")),
+             spec.get("far_depth", spec.get("owner_depth")), f"{name} outer holes",
+             point_deg=spec.get("owner_drill_point_deg"),
+             thread_depth=spec.get("owner_thread_depth"))
+    between = spec.get("between") or ()
+    bet_nodes = []
+    for item in between:
+        b_occ, b_mir = None, False
+        if len(item) == 5:
+            part, fit, depth, b_occ, b_mir = item
+        elif len(item) == 4:
+            part, fit, depth, b_occ = item
+        else:
+            part, fit, depth = item
+        lb = _leaf(d, asm, part, under=b_occ, mirrored=b_mir)
+        bp = _add(d, part, {
+            "type": "HolePattern", "name": f"{name} (copy)", "anchor":
+            {"frame": frame(lb, part)}, "facing": "same",
+            "origin_mm": [0.0, 0.0], "rotation_deg": 0.0,
+            "source": {"part": ids[owner], "pattern": src}})
+        hole(part, bp, fit, depth)
+        bet_nodes.append((part, b_occ, lb, bp))
+    if spec.get("mate_pattern") is not None:
+        cp = _resolve_pattern(d, mate, spec["mate_pattern"])
+    else:
+        cp = _add(d, mate, {
+            "type": "HolePattern", "name": f"{name} (copy)", "anchor":
+            {"frame": frame(lm, mate)}, "facing": "same",
+            "origin_mm": [0.0, 0.0], "rotation_deg": 0.0,
+            "source": {"part": ids[owner], "pattern": src}})
+        hole(mate, cp, spec.get("mate_fit", "normal"), spec.get("mate_depth"),
+             point_deg=spec.get("mate_drill_point_deg"),
+             thread_depth=spec.get("mate_thread_depth"))
+
+    def cross_pairs(chain):
+        a0, pat0 = chain[0]
+        seen = {a0["ids"][0]}
+        targets = []
+        # Walk backwards so the mate partner precedes any `between` part in
+        # the returned mate list, ensuring chain resolution ends at `mate`.
+        for b, pat in reversed(chain[1:]):
+            top_id = b["ids"][0]
+            if top_id in seen:
+                continue
+            seen.add(top_id)
+            targets.append((b, pat))
+        if not targets:
+            raise SystemExit(
+                f"{name}: '{owner}' and '{mate}' lie in the same placement "
+                f"of {asm} (author their pattern mate in that sub-assembly)")
+        return [{"a": dict(_side(a0), pattern=pat0),
+                 "b": dict(_side(b), pattern=pat)} for b, pat in targets]
+
+    head = "far" if far_pat is not None else spec.get("head", "mate")
+    nodes = [(lo, src)] + [(lb, bp) for _, _, lb, bp in bet_nodes] + [(lm, cp)]
+    hl, hp = (lo, far_pat) if head == "far" else \
+        ((lm, cp) if head == "mate" else (lo, src))
+    runs = [(name, hl, hp, cross_pairs(nodes))]
+    if spec.get("mirror"):
+        lor = _leaf(d, asm, owner, under=spec.get("owner_occ"),
+                    mirrored=not bool(spec.get("owner_mirrored", False)))
+        lmr = _leaf(d, asm, mate, under=spec.get("mate_occ"),
+                    mirrored=not bool(spec.get("mate_mirrored", False)))
+        bet_r = [(_leaf(d, asm, part, under=b_occ, mirrored=True), bp)
+                 for part, b_occ, _, bp in bet_nodes]
+        nodes_r = [(lor, src)] + bet_r + [(lmr, cp)]
+        hlr = lor if head in ("owner", "far") else lmr
+        runs.append((name + " (R)", hlr, hp, cross_pairs(nodes_r)))
+    return runs
+
+
+def pattern_batch(d, asm, name, specs):
+    """Build multiple pattern joints, mate all pairs in one add_mate call
+    (so 1-hole partners sharing a part or sub-assembly get >= 2 holes in
+    all), and fill each head pattern. Handles mirrored pairs per spec."""
+    if not specs:
+        return 0
+    ids = {p["name"]: p["id"] for p in d.call("list_parts")["parts"]}
+    built = []
+    for sp in specs:
+        for run in _build_joint_patterns(d, asm, ids, sp):
+            built.append((run, sp))
+    d.call("set_active_part", part=asm)
+    normal_pairs = [p for (lbl, _, _, ps), sp in built
+                    if not lbl.endswith(" (R)") for p in ps]
+    mirror_pairs = [p for (lbl, _, _, ps), sp in built
+                    if lbl.endswith(" (R)") for p in ps]
+    for tag, ps in ((name, normal_pairs), (name + " (R)", mirror_pairs)):
+        if not ps:
+            continue
+        r = d.request("add_mate", {"patterns": ps, "name": tag})
+        bad = [q for q in r.get("patterns", []) if q.get("error")]
+        if bad:
+            raise SystemExit(f"{tag}: {bad}")
+    total = 0
+    for (lbl, hl, hp, _), sp in built:
+        s = _side(hl)
+        total += fill(d, s["occurrence"], hp, sp["size"], sp["std"],
+                      nut_std=sp.get("nut_std"),
+                      washer_under_nut=bool(sp.get("washer_under_nut", False)),
+                      label=lbl, inner_path=s.get("inner_path"))
+    return total
+
+
 def pattern_joint(d, asm, name, owner, mate, origin, z, x, points, size,
                   std, nut_std=None, washer_under_nut=False,
                   owner_fit="normal", mate_fit="normal", owner_depth=None,
-                  mate_depth=None, head="mate", between=()):
+                  mate_depth=None, head="mate", between=(),
+                  owner_occ=None, mate_occ=None, mirror=False):
     """A bolted joint drawn once (docs/plans' joint patterns, landed:
     docs/modeling/holes-and-threads.md#hole-patterns): in part `owner` a
     Frame at `origin` (the face the two parts meet at, in `asm`'s frame)
@@ -367,64 +555,15 @@ def pattern_joint(d, asm, name, owner, mate, origin, z, x, points, size,
     the head on `head` ("mate" or "owner"). `*_fit` a Hole fit kind or a
     diameter, `*_depth` a blind depth (None: through). `between`: the
     parts the screw also passes [(part, fit, depth)], each with its copy
-    and its own pattern mate to the owner. Each part's Frame
-    is taken into its own coordinates by where `asm` places it. Returns
-    how many holes."""
-    o, z, x = (np.asarray(v, float) for v in (origin, z, x))
-    z = z / np.linalg.norm(z)
-    x = x - (x @ z) * z
-    x = x / np.linalg.norm(x)
-    lo, lm = _leaf(d, asm, owner), _leaf(d, asm, mate)
-    ids = {p["name"]: p["id"] for p in d.call("list_parts")["parts"]}
-
-    def frame(lf, part):
-        R, p = lf["R"], lf["p"]
-        return _add(d, part, {
-            "type": "Frame", "name": f"{name} joint", "kind": "explicit",
-            "origin": [float(v) for v in R.T @ (o - p)],
-            "z_axis": [float(v) for v in R.T @ z],
-            "x_axis": [float(v) for v in R.T @ x]})
-
-    def hole(part, pat, fit, depth):
-        h = {"type": "Hole", "name": f"{name} holes", "pattern": pat}
-        h.update(_drill(fit))
-        if depth is None:
-            h["through"] = True
-        else:
-            h["depth"] = float(depth)
-        _add(d, part, h)
-    src = _add(d, owner, {
-        "type": "HolePattern", "name": name, "anchor":
-        {"frame": frame(lo, owner)}, "origin_mm": [0.0, 0.0],
-        "rotation_deg": 0.0, "thread": size,
-        "points_mm": [[float(u), float(v)] for u, v in points]})
-    hole(owner, src, owner_fit, owner_depth)
-    cp = _add(d, mate, {
-        "type": "HolePattern", "name": f"{name} (copy)", "anchor":
-        {"frame": frame(lm, mate)}, "facing": "same",
-        "origin_mm": [0.0, 0.0], "rotation_deg": 0.0,
-        "source": {"part": ids[owner], "pattern": src}})
-    hole(mate, cp, mate_fit, mate_depth)
-    pairs = [(lm, cp)]
-    for part, fit, depth in between:
-        lb = _leaf(d, asm, part)
-        bp = _add(d, part, {
-            "type": "HolePattern", "name": f"{name} (copy)", "anchor":
-            {"frame": frame(lb, part)}, "facing": "same",
-            "origin_mm": [0.0, 0.0], "rotation_deg": 0.0,
-            "source": {"part": ids[owner], "pattern": src}})
-        hole(part, bp, fit, depth)
-        pairs.append((lb, bp))
-    d.call("set_active_part", part=asm)
-    for lb, bp in pairs:
-        r = d.request("add_mate", {"patterns": [{
-            "a": dict(_side(lo), pattern=src),
-            "b": dict(_side(lb), pattern=bp)}], "name": name})
-        bad = [q for q in r.get("patterns", []) if q.get("error")]
-        if bad:
-            raise SystemExit(f"{name}: {bad}")
-    lf, pat = (lm, cp) if head == "mate" else (lo, src)
-    s = _side(lf)
-    return fill(d, s["occurrence"], pat, size, std, nut_std=nut_std,
-                washer_under_nut=washer_under_nut, label=name,
-                inner_path=s.get("inner_path"))
+    and its own pattern mate along the stack. Each part's Frame is taken
+    into its own coordinates by where `asm` places it. Returns how many
+    holes."""
+    return pattern_batch(d, asm, name, [{
+        "name": name, "owner": owner, "mate": mate,
+        "origin": origin, "z": z, "x": x, "points": points,
+        "size": size, "std": std, "nut_std": nut_std,
+        "washer_under_nut": washer_under_nut, "owner_fit": owner_fit,
+        "mate_fit": mate_fit, "owner_depth": owner_depth,
+        "mate_depth": mate_depth, "head": head, "between": between,
+        "owner_occ": owner_occ, "mate_occ": mate_occ, "mirror": mirror,
+    }])

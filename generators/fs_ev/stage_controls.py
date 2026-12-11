@@ -172,10 +172,6 @@ def build_wheel_shell(d, W, u1, t):
     holes = [(FW.ROTARY["c"], FW.ROTARY["hole"])]
     holes += [(c, FW.BUTTON_HOLE) for _, c, _, _ in FW.BUTTONS]
     holes += [(FW.CONNECTOR["c"], FW.CONNECTOR["shell_d"] + 1.0)]
-    pb = FW.PADDLE["bracket"]
-    for _, sg, _ in FW.PADDLES:
-        for bb in FW.PADDLE["screws_b"]:
-            holes.append(((sg * sum(pb["a"]) / 2.0, bb), 4.5))
     ents += [T._circle(ab(*c), dd / 2.0) for c, dd in holes]
     fc, (fa, fb), fr = FW.FINGER["c"], FW.FINGER["size"], FW.FINGER["r"]
     for sg in (1.0, -1.0):
@@ -278,17 +274,6 @@ def build_steering(d, st):
     # the quick release itself is bought (XAP ME0001) and built with the
     # car's systems (fs_systems.dash): the column starts behind it; the
     # wheel's centre plate takes its three M6 on 50.8 PCD
-    pl = {"origin": pt3((W[0] - u1[0] * (t / 2 + 1.0),
-                         W[1] - u1[1] * (t / 2 + 1.0))),
-          "normal": [u1[0], 0.0, u1[1]], "uAxis": [0.0, 1.0, 0.0]}
-    holes = [T._circle((C.QR_PCD / 2 * math.cos(a), C.QR_PCD / 2
-                        * math.sin(a)), C.QR_BOLT_HOLE / 2)
-             for a in C.QR_BOLT_ANGLES]
-    sk = add(d, {"type": "Sketch", "name": "Quick release bolt holes",
-                 "plane": pl, "entities": holes})
-    add(d, {"type": "Extrude", "name": "Quick release bolt holes cut",
-            "sketch_id": sk, "distance": t + 2.0, "mode": "cut",
-            "end_mode": "blind"})
     part(d, "Steering column")
     a0 = t / 2 + C.QR_LEN
 
@@ -563,18 +548,6 @@ def build_pedals(d, pd, L):
             "distance": float(tr["z"][1] - tr["z"][0]), "mode": "new_body",
             "end_mode": "blind"})
     tray_pockets_cut(d, pd)
-    # the holes the systems' parts bolt through (the APPS bracket, the
-    # accelerator's stop, the BSE manifold: fs_systems' snapshot)
-    import fs_snapshots
-    th = fs_snapshots.systems_snapshot().get("tray_holes", [])
-    if th:
-        sk = add(d, {"type": "Sketch", "name": "Tray holes",
-                     "plane": T._plane_xy(tr["z"][0] - 1.0),
-                     "entities": [T._circle((x, y), dd / 2.0)
-                                  for x, y, dd in th]})
-        add(d, {"type": "Extrude", "name": "Tray holes cut",
-                "sketch_id": sk, "distance": float(tr["z"][1] - tr["z"][0])
-                + 2.0, "mode": "cut", "end_mode": "blind"})
     bx = pd["mc_bracket_x"]
     box(d, "MC bracket", {"x": bx, "y": (pd["mc_ys"][0] - 30.0,
                                         pd["mc_ys"][1] + 30.0),
@@ -611,8 +584,7 @@ def build_pedals(d, pd, L):
                                       (bx[0], yres[1] + 24.0),
                                       (bx[0] - rd - 6.0, yres[1] + 24.0)])
                  + [T._circle((xr, yc), C.RES_HOSE_OD / 2 + 1.5)
-                    for yc in yres]
-                 + [T._circle(h, 2.25) for h in C.bots_hinge_holes(bt)]})
+                    for yc in yres]})
     shelf = add(d, {"type": "Extrude", "name": "Reservoir shelf",
                     "sketch_id": sk, "distance": float(zs1 - zs0),
                     "mode": "new_body", "end_mode": "blind"})
@@ -850,7 +822,8 @@ def build_firewall(d, fw, g):
         # the harness and the hoses through it (fs_systems' snapshot,
         # read by fs_bodywork): a grommeted hole each (T 4.8.5)
         import fs_snapshots
-        sh = fs_snapshots.systems_snapshot().get("firewall_holes", [])
+        sh = [h for h in fs_snapshots.systems_snapshot().get(
+            "firewall_holes", []) if h[2] > 10.0]
         if sh:
             sk = add(d, {"type": "Sketch", "name": nm + " harness holes",
                          "plane": T._plane_yz(xa - 1.0),
