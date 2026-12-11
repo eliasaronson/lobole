@@ -37,7 +37,40 @@ from smoke_app import launch  # noqa: E402
 
 GENERATOR = 1
 # Chosen from a clean run of seeds 0-399 on generator 1, sized to ~30 s.
+# Kept as 0..39 because tools/action_matrix.py keys its fuzz/0..fuzz/39
+# baseline rows on SEEDS.
 SEEDS = list(range(40))
+
+# Seeds moved to tests/fuzz/open/<class>-<seed>.jsonl (and docs/known-bugs.md)
+# under --metamorphic: they still run the base checks and boolean identities
+# here, and skip the seven metamorphic end checks until their open case fixes
+# and moves to tests/fuzz/cases/.
+OPEN_METAMORPHIC = {
+    0: "self",
+    2: "moved",
+    3: "step",
+    5: "step",
+    6: "self",
+    7: "split",
+    9: "self",
+    14: "moved",
+    15: "self",
+    16: "self",
+    17: "moved",
+    18: "moved",
+    19: "self",
+    22: "moved",
+    24: "split",
+    25: "step",
+    26: "self",
+    27: "self",
+    30: "self",
+    34: "self",
+    35: "moved",
+    37: "split",
+    38: "moved",
+    39: "moved",
+}
 
 # OpenCASCADE version prefix -> {seed: the class that kernel fails it as}.
 # 7.6.3 (Ubuntu 24.04's apt): a cylinder and a sphere both standing on the
@@ -74,6 +107,7 @@ def main():
     t0 = time.time()
     bad = []
     limits = 0
+    meta_ran = 0
     # An instance of its own per seed: what a seed builds is meant to depend
     # on the seed alone, and a known bug (docs/known-bugs.md, a blend face's
     # edge names) lets one seed's run move the next one's names.
@@ -83,9 +117,12 @@ def main():
             d = app.client
             occ = d.request("ping", {}).get("occ", "")
             d.scratch_path = os.path.join(app.tmp, "fuzz.lob")
-            outcome, design = fd.generate_and_run(d, seed)
+            expected = kernel_expects(occ).get(seed, "clean")
+            run_meta = (seed not in OPEN_METAMORPHIC) and (expected == "clean")
+            if run_meta:
+                meta_ran += 1
+            outcome, design = fd.generate_and_run(d, seed, metamorphic=run_meta)
         limits += len(outcome["limits"])
-        expected = kernel_expects(occ).get(seed, "clean")
         if outcome["class"] != expected:
             said = (f"{outcome['class']} at step {outcome['step']}: "
                     f"{outcome['message']}" if outcome["class"] != "clean"
@@ -94,16 +131,19 @@ def main():
                 said += (f" (OpenCASCADE {occ} was expected to fail it as "
                          f"{expected}: if it now answers, drop the seed "
                          f"from KERNEL)")
+            flag = " --metamorphic" if run_meta else ""
             bad.append(f"seed {seed}: {said}\n"
-                       f"    replay: tools/fuzz.py one {seed} --design")
+                       f"    replay: tools/fuzz.py one {seed} --design{flag}")
     if bad:
         print("fuzz_seeds_smoke: FAILED")
         for b in bad:
             print("  - " + b)
         return 1
     known = len(kernel_expects(occ))
+    open_meta = len(OPEN_METAMORPHIC)
     print(f"fuzz_seeds_smoke: {len(SEEDS)} seeds of generator {GENERATOR} "
-          f"clean ({limits} limits undone) in {time.time() - t0:.1f} s"
+          f"clean ({meta_ran} with metamorphic, {open_meta} in tests/fuzz/open/, "
+          f"{limits} limits undone) in {time.time() - t0:.1f} s"
           + (f"; {known} failed as OpenCASCADE {occ} is known to"
              if known else ""))
     return 0

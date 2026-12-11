@@ -202,6 +202,75 @@ strip cannot give to a sphere of R262.
   `17439-cylinder-cavity-along-x-touching-the-floor`,
   `17439-cylinder-cavity-touching-two-walls-along-lines`.
 
+### A Hole's bore and point seam turn with the world, not the body
+
+- **Symptom:** replaying a design with a `Hole` translated `(1000, -700, 300)` mm
+  and turned 37° (`--metamorphic` `moved` check) shifts cylindrical bore and
+  conical drill-point seam edges relative to adjacent faces, changing face
+  counts (`face count 15 vs 17`, `18 vs 17`) or moving a blend edge off its
+  rotated pick (`no edge at ...`).
+- **Cause:** `HoleFeature::Execute` passes `(center, axis)` without a
+  body-fixed reference direction to `CADKernel::CreateCylinder`,
+  `CADKernel::CreateCone`, and two-argument `gp_Ax2(origin, dir)` for blind
+  drill points, so OpenCASCADE picks a world-aligned X/Y seam direction.
+- **Where:** `HoleFeature::Execute` (`src/core/features/HoleFeature.cpp`),
+  `CADKernel::CreateCylinder` and `CADKernel::CreateCone`
+  (`src/cad/CADKernel.cpp`).
+- **Likely fix:** pass an explicit X reference direction derived from the
+  sketch/feature plane when building cylindrical and conical hole tools.
+- **Cases:** `tests/fuzz/open/moved-2.jsonl`, `moved-17.jsonl`,
+  `moved-22.jsonl`, `moved-35.jsonl`, `moved-39.jsonl`.
+
+### Shell and curved blend volumes vary under a 37° turn
+
+- **Symptom:** under `--metamorphic`'s `moved` transform, a `Shell` that
+  builds unrotated refuses once turned (`wall too thick`, largest wall
+  0.563 mm on `moved-18.jsonl`), and filleted, revolved, or sphere-cut bodies
+  change volume past `1e-9` relative (`moved-14.jsonl`, `moved-38.jsonl`, up to
+  `1.15e-7` relative on seed 151).
+- **Cause:** NURBS surface intersections, shell offsets, and Gauss-quadrature
+  integration vary numerically once faces are no longer axis-aligned.
+- **Where:** feature builders and `CADShape::Volume` (`src/cad/CADKernel.cpp`).
+- **Likely fix:** isolate why rotated `Shell` wall sizing tightens past the
+  body's geometry, and stabilise blend quadrature under rigid turns.
+- **Cases:** `tests/fuzz/open/moved-14.jsonl`, `moved-18.jsonl`,
+  `moved-38.jsonl`.
+
+### A self-boolean nudged by 1e-6 mm fails, bloats, or turns invalid
+
+- **Symptom:** across 200 seeds under `--metamorphic`, `38` fail `self`:
+  37 fail `A u A''` when `A''` is translated `1e-6 mm` along a seeded
+  direction (wrong-face `BooleanRefusal`, `INVALID` `self-intersecting wire` /
+  `intersecting wires` / `bad wire nesting` / `unorientable shape`, lost
+  material `18508.0 mm3 to 0.0 mm3`, empty solid, `+4.92 mm³` extra material
+  on `self-16.jsonl`, or volume slightly below `V(A)` on `self-26.jsonl`),
+  and `self-139.jsonl` fails exact overlap `A n A'` as `bad shell nesting`.
+- **Cause:** a `1e-6 mm` displacement falls inside OpenCASCADE's fusion and
+  fuzzy-boolean tolerances on curved/revolved seams and sliver faces.
+- **Where:** `ApplyBodyMode` (`src/core/BodyMode.cpp`) and boolean execution.
+- **Likely fix:** keep `self` failures open while coincident/near-coincident
+  sliver unions produce invalid shells or stray material.
+- **Cases:** `tests/fuzz/open/self-0.jsonl`, `self-6.jsonl`, `self-9.jsonl`,
+  `self-15.jsonl`, `self-16.jsonl`, `self-19.jsonl`, `self-26.jsonl`,
+  `self-27.jsonl`, `self-30.jsonl`, `self-34.jsonl`, `self-139.jsonl`.
+
+### Split pieces and mirrored curved bodies drift in volume past 1e-9
+
+- **Symptom:** `Split` across the mid-plane of a revolved, drafted,
+  shelled, or filleted body produces valid pieces whose volumes miss the
+  original body past `1e-9` relative (`split-7.jsonl`, `split-24.jsonl`,
+  `split-37.jsonl`, up to `7.7e-6` relative / `0.081 mm³` on
+  `split-165.jsonl`); mirroring a revolved + drafted + filleted body gives
+  `2.3e-9` relative volume mismatch against `2 * V(a)` (`mirror-58.jsonl`).
+- **Cause:** planar splitting and reflection across NURBS fillets and revolved
+  faces perturb trim p-curves and quadrature bounds beyond `1e-9`.
+- **Where:** `SplitFeature`, `PatternFeature`, and `CADShape::Volume`
+  (`src/cad/CADKernel.cpp`).
+- **Likely fix:** tighten curved-face trimming and volume quadrature
+  consistency across `Split` and mirror `Pattern`.
+- **Cases:** `tests/fuzz/open/split-7.jsonl`, `split-24.jsonl`,
+  `split-37.jsonl`, `split-165.jsonl`, `tests/fuzz/open/mirror-58.jsonl`.
+
 ## Interchange
 
 ### An IGES box whose faces miss by more than 1/10000 of its size comes in open
@@ -222,6 +291,29 @@ strip cannot give to a sphere of R262.
   small against the part; the dome first needs its free edge named.
 - **Cases:** `solidcraft/import/3845-iges-trim-pieces-miss-by-a-gap`,
   `solidcraft/import/3806-iges-revolved-arc-spherical-cap-dome`.
+
+### A STEP roundtrip loses solid count, sphere-cut volume, or orientation
+
+- **Symptom:** `export_step` followed by `import_step(keep_origin: true)`
+  fails `--metamorphic`'s `step` check in three ways across 200 seeds:
+  a body holding two disjoint solids re-imports as one body reporting a single
+  solid (`SolidCount() == 1`, `step-25.jsonl` and 10 other seeds) with the
+  same volume and face count; a revolved body with a cylinder cut re-imports
+  as an invalid `unorientable shape` (`bad_faces: 1`, `step-5.jsonl`); and
+  sphere-cut or blended bodies lose volume while passing `BRepCheck`
+  (`step-46.jsonl` drops from `43133.18 mm³` to `34951.95 mm³` — the exact
+  `8181.23 mm³` volume of its Ø25 sphere cut — seed 163 drops `220.9 mm³`,
+  and `step-3.jsonl` shifts by `1.17e-8` relative).
+- **Cause:** `CADKernel::SaveSTEP` (`STEPControl_Writer` with
+  `STEPControl_AsIs`) and `CADKernel::LoadSTEPStructured` / `ModelFromXcaf` do
+  not preserve separate solids inside a single shape and mis-orient or drop
+  spherical/revolved cut faces on roundtrip.
+- **Where:** `CADKernel::SaveSTEP`, `CADKernel::LoadSTEPStructured`,
+  `ModelFromXcaf`, and `CADShape::SolidCount` (`src/cad/CADKernel.cpp`).
+- **Likely fix:** write each solid explicitly in the STEP product tree and
+  repair spherical/trimmed face orientation on STEP import.
+- **Cases:** `tests/fuzz/open/step-3.jsonl`, `step-5.jsonl`, `step-25.jsonl`,
+  `step-46.jsonl`.
 
 ## Kernel
 

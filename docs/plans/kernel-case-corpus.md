@@ -107,8 +107,11 @@ Each merges on its own with the suites green and its failures rowed.
 - **C (the rest).** A pinned manifest for `tools/step-bakeoff.py`
   (docs/interchange/README.md#the-step-bake-off): which public STEP
   corpora, their SHA-256 and reference volumes.
-- **D. Metamorphic checks**: `moved`, `order`, `self`, `mirror` and
-  `split`; then `step` and `scan`.
+- **D (landed).** Metamorphic checks (`moved`, `mirror`, `order`, `self`,
+  `split`, `step`, `scan`) wired in `tools/fuzz_design.py`, `tools/fuzz.py
+  --metamorphic`, `tests/fuzz_seeds_smoke.py` (`OPEN_METAMORPHIC`),
+  `tests/fuzz/open/`, `docs/known-bugs.md`, and
+  `docs/modeling/README.md#random-designs`.
 - **E. The tolerance watch, the deep check, the conditions.**
 - **F. The performance rows.**
 

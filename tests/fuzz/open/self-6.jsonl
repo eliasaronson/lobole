@@ -1,0 +1,372 @@
+{"fuzz": {"seed": 6, "class": "self", "gist": "self: A u A'' failed: operation produced an INVALID solid (bad wir", "generator": 1, "design": [{"op": "base revolve", "expect": "new_body", "deps": [], "calls": [{"method": "add_feature", "params": {"feature": {"type": "Sketch", "name": "Base section", "id": 101, "plane": {"origin": [0, 0, 0], "normal": [0, 1, 0], "uAxis": [1, 0, 0]}, "entities": [{"type": "rect", "c1": [2.5, 0], "c2": [27.5, -15.0]}]}}}, {"method": "add_feature", "params": {"feature": {"type": "Revolve", "name": "Base", "id": 100, "sketch_id": 101, "axis": {"kind": "custom", "origin": [0, 0, 0], "direction": [0, 0, 1]}, "angle_deg": 270.0, "mode": "new_body"}}}], "k": 0}, {"op": "draft", "expect": "any", "deps": [], "calls": [{"method": "add_feature", "params": {"feature": {"type": "Draft", "name": "D1", "id": 110, "angle_deg": 8.0, "neutral_plane": "xy", "body_id": {"$body": {"near": [0.0, 0.0, 7.5], "volume": 26507.188014663883}}, "faces": [{"$face": {"near": [15.0, 0.0, 7.5], "normal": [0.0, -1.0, -0.0]}}]}}}], "k": 1}, {"op": "fillet", "expect": "any", "deps": [], "calls": [{"method": "add_feature", "params": {"feature": {"type": "Fillet", "name": "F6", "id": 160, "edges": [{"$edge": {"near": [-6.106226635438361e-15, -27.5, 7.5]}}], "radius": 10.0}}}], "k": 6}]}}
+{"method":"new_project","params":{}}
+{"method":"add_feature","params":{"feature":{"entities":[{"c1":[2.5,0],"c2":[27.5,-15.0],"type":"rect"}],"id":101,"name":"Base section","plane":{"normal":[0,1,0],"origin":[0,0,0],"uAxis":[1,0,0]},"type":"Sketch"}}}
+{"method":"add_feature","params":{"feature":{"angle_deg":270.0,"axis":{"direction":[0,0,1],"kind":"custom","origin":[0,0,0]},"id":100,"mode":"new_body","name":"Base","sketch_id":101,"type":"Revolve"}}}
+{"method":"check_geometry","params":{}}
+{"method":"get_state","params":{}}
+{"method":"list_elements","params":{}}
+{"method":"get_state","params":{}}
+{"method":"list_elements","params":{}}
+{"method":"get_state","params":{}}
+{"method":"add_feature","params":{"feature":{"angle_deg":8.0,"body_id":100,"faces":[{"element":"100/cap0","feature_id":100}],"id":110,"name":"D1","neutral_plane":"xy","type":"Draft"}}}
+{"method":"check_geometry","params":{}}
+{"method":"get_state","params":{}}
+{"method":"list_elements","params":{}}
+{"method":"get_state","params":{}}
+{"method":"list_elements","params":{}}
+{"method":"get_state","params":{}}
+{"method":"add_feature","params":{"feature":{"edges":[{"element":"100/cap1;U0","feature_id":100}],"id":160,"name":"F6","radius":10.0,"type":"Fillet"}}}
+{"method":"check_geometry","params":{}}
+{"method":"get_state","params":{}}
+{"method":"list_elements","params":{}}
+{"method":"get_state","params":{}}
+{"method":"get_state","params":{}}
+{"method":"list_parts","params":{}}
+{"method":"add_part","params":{"name":"Rebuild"}}
+{"method":"set_active_part","params":{"part":"Rebuild"}}
+{"method":"batch","params":{"calls":[{"method":"add_feature","params":{"feature":{"entities":[{"c1":[2.5,0],"c2":[27.5,-15.0],"type":"rect"}],"id":101,"name":"Base section","plane":{"normal":[0,1,0],"origin":[0,0,0],"uAxis":[1,0,0]},"type":"Sketch"}}},{"method":"add_feature","params":{"feature":{"angle_deg":270.0,"axis":{"direction":[0,0,1],"kind":"custom","origin":[0,0,0]},"id":100,"mode":"new_body","name":"Base","sketch_id":101,"type":"Revolve"}}},{"method":"add_feature","params":{"feature":{"angle_deg":8.0,"body_id":100,"faces":[{"element":"100/cap0","feature_id":100}],"id":110,"name":"D1","neutral_plane":"xy","type":"Draft"}}},{"method":"add_feature","params":{"feature":{"edges":[{"element":"100/cap1;U0","feature_id":100}],"id":160,"name":"F6","radius":10.0,"type":"Fillet"}}}]}}
+{"method":"get_state","params":{}}
+{"method":"set_active_part","params":{"part":"Part 1"}}
+{"method":"undo","params":{}}
+{"method":"undo","params":{}}
+{"method":"undo","params":{}}
+{"method":"undo","params":{}}
+{"method":"get_state","params":{}}
+{"method":"redo","params":{}}
+{"method":"redo","params":{}}
+{"method":"redo","params":{}}
+{"method":"redo","params":{}}
+{"method":"get_state","params":{}}
+{"method":"save_project","params":{"path":"/tmp/designer_smoke_11xk27lp/fuzz.lob"}}
+{"method":"open_project","params":{"path":"/tmp/designer_smoke_11xk27lp/fuzz.lob"}}
+{"method":"set_active_part","params":{"part":"Part 1"}}
+{"method":"get_state","params":{}}
+{"method":"list_elements","params":{}}
+{"method":"get_state","params":{}}
+{"method":"mass_properties","params":{}}
+{"method":"add_feature","params":{"feature":{"base_plane":"xz","id":50,"kind":"offset","name":"MetaMirrorPlane","offset":53.43070330817254,"type":"DatumPlane"}}}
+{"method":"add_feature","params":{"feature":{"id":51,"kind":"mirror","name":"MetaMirror","parent_id":50,"source_id":100,"type":"Pattern"}}}
+{"method":"check_geometry","params":{}}
+{"method":"get_state","params":{}}
+{"method":"list_elements","params":{}}
+{"method":"get_state","params":{}}
+{"method":"undo","params":{}}
+{"method":"undo","params":{}}
+{"method":"add_feature","params":{"feature":{"base_plane":"yz","body_id":100,"id":60,"knife":"plane","name":"MetaSplit","offset":0.0,"type":"Split"}}}
+{"method":"check_geometry","params":{}}
+{"method":"get_state","params":{}}
+{"method":"undo","params":{}}
+{"method":"export_step","params":{"path":"/tmp/lobole-fuzz-5ftldlvu.step"}}
+{"method":"add_part","params":{"name":"StepFinal"}}
+{"method":"set_active_part","params":{"part":"StepFinal"}}
+{"method":"import_step","params":{"keep_origin":true,"path":"/tmp/lobole-fuzz-5ftldlvu.step"}}
+{"method":"check_geometry","params":{}}
+{"method":"get_state","params":{}}
+{"method":"list_elements","params":{}}
+{"method":"get_state","params":{}}
+{"method":"add_part","params":{"name":"StepPre"}}
+{"method":"set_active_part","params":{"part":"StepPre"}}
+{"method":"batch","params":{"calls":[{"method":"add_feature","params":{"feature":{"entities":[{"c1":[2.5,0],"c2":[27.5,-15.0],"type":"rect"}],"id":101,"name":"Base section","plane":{"normal":[0,1,0],"origin":[0,0,0],"uAxis":[1,0,0]},"type":"Sketch"}}},{"method":"add_feature","params":{"feature":{"angle_deg":270.0,"axis":{"direction":[0,0,1],"kind":"custom","origin":[0,0,0]},"id":100,"mode":"new_body","name":"Base","sketch_id":101,"type":"Revolve"}}},{"method":"add_feature","params":{"feature":{"angle_deg":8.0,"body_id":100,"faces":[{"element":"100/cap0","feature_id":100}],"id":110,"name":"D1","neutral_plane":"xy","type":"Draft"}}}]}}
+{"method":"get_state","params":{}}
+{"method":"export_step","params":{"path":"/tmp/lobole-fuzz-pre-hsm7d4vb.step"}}
+{"method":"add_part","params":{"name":"StepPreReimp"}}
+{"method":"set_active_part","params":{"part":"StepPreReimp"}}
+{"method":"import_step","params":{"keep_origin":true,"path":"/tmp/lobole-fuzz-pre-hsm7d4vb.step"}}
+{"method":"list_elements","params":{}}
+{"method":"get_state","params":{}}
+{"method":"add_feature","params":{"feature":{"edges":[{"element":"1/b1/face1;U2","feature_id":1}],"id":160,"name":"F6","radius":10.0,"type":"Fillet"}}}
+{"method":"check_geometry","params":{}}
+{"method":"check_geometry","params":{}}
+{"method":"new_project","params":{}}
+{"method":"add_feature","params":{"feature":{"entities":[{"c1":[2.5,0],"c2":[27.5,-15.0],"type":"rect"}],"id":101,"name":"Base section","plane":{"normal":[-0.45375913575998295,0.856168221462352,0.24714089761175967],"origin":[1000.0,-700.0,300.0],"uAxis":[0.8130186879010576,0.5112918471750422,-0.2785341274170473]},"type":"Sketch"}}}
+{"method":"add_feature","params":{"feature":{"angle_deg":270.0,"axis":{"direction":[0.36483319453963614,-0.07454276336658207,0.928084110731176],"kind":"custom","origin":[1000.0,-700.0,300.0]},"id":100,"mode":"new_body","name":"Base","sketch_id":101,"type":"Revolve"}}}
+{"method":"check_geometry","params":{}}
+{"method":"get_state","params":{}}
+{"method":"list_elements","params":{}}
+{"method":"get_state","params":{}}
+{"method":"new_project","params":{}}
+{"method":"batch","params":{"calls":[{"method":"add_feature","params":{"feature":{"entities":[{"c1":[2.5,0],"c2":[27.5,-15.0],"type":"rect"}],"id":101,"name":"Base section","plane":{"normal":[0,1,0],"origin":[0,0,0],"uAxis":[1,0,0]},"type":"Sketch"}}},{"method":"add_feature","params":{"feature":{"angle_deg":270.0,"axis":{"direction":[0,0,1],"kind":"custom","origin":[0,0,0]},"id":100,"mode":"new_body","name":"Base","sketch_id":101,"type":"Revolve"}}},{"method":"add_feature","params":{"feature":{"angle_deg":8.0,"body_id":100,"faces":[{"element":"100/cap0","feature_id":100}],"id":110,"name":"D1","neutral_plane":"xy","type":"Draft"}}},{"method":"add_feature","params":{"feature":{"edges":[{"element":"100/cap1;U0","feature_id":100}],"id":160,"name":"F6","radius":10.0,"type":"Fillet"}}}]}}
+{"method":"get_state","params":{}}
+{"method":"batch","params":{"calls":[{"method":"add_feature","params":{"feature":{"entities":[{"c1":[2.5,0],"c2":[27.5,-15.0],"type":"rect"}],"id":10101,"name":"Base section","plane":{"normal":[0,1,0],"origin":[0,0,0],"uAxis":[1,0,0]},"type":"Sketch"}}},{"method":"add_feature","params":{"feature":{"angle_deg":270.0,"axis":{"direction":[0,0,1],"kind":"custom","origin":[0,0,0]},"id":10100,"mode":"new_body","name":"Base","sketch_id":10101,"type":"Revolve"}}},{"method":"add_feature","params":{"feature":{"angle_deg":8.0,"body_id":10100,"faces":[{"element":"10100/cap0","feature_id":10100}],"id":10110,"name":"D1","neutral_plane":"xy","type":"Draft"}}},{"method":"add_feature","params":{"feature":{"edges":[{"element":"10100/cap1;U0","feature_id":10100}],"id":10160,"name":"F6","radius":10.0,"type":"Fillet"}}}]}}
+{"method":"get_state","params":{}}
+{"method":"get_state","params":{}}
+{"method":"add_feature","params":{"feature":{"id":30001,"name":"SelfSub","op":"subtract","target_id":100,"tool_id":10100,"type":"Boolean"}}}
+{"method":"undo","params":{}}
+{"method":"add_feature","params":{"feature":{"id":30002,"name":"SelfUnion","op":"union","target_id":100,"tool_id":10100,"type":"Boolean"}}}
+{"method":"check_geometry","params":{}}
+{"method":"get_state","params":{}}
+{"method":"undo","params":{}}
+{"method":"add_feature","params":{"feature":{"id":30003,"name":"SelfInter","op":"intersect","target_id":100,"tool_id":10100,"type":"Boolean"}}}
+{"method":"check_geometry","params":{}}
+{"method":"get_state","params":{}}
+{"method":"undo","params":{}}
+{"method":"new_project","params":{}}
+{"method":"batch","params":{"calls":[{"method":"add_feature","params":{"feature":{"entities":[{"c1":[2.5,0],"c2":[27.5,-15.0],"type":"rect"}],"id":101,"name":"Base section","plane":{"normal":[0,1,0],"origin":[0,0,0],"uAxis":[1,0,0]},"type":"Sketch"}}},{"method":"add_feature","params":{"feature":{"angle_deg":270.0,"axis":{"direction":[0,0,1],"kind":"custom","origin":[0,0,0]},"id":100,"mode":"new_body","name":"Base","sketch_id":101,"type":"Revolve"}}},{"method":"add_feature","params":{"feature":{"angle_deg":8.0,"body_id":100,"faces":[{"element":"100/cap0","feature_id":100}],"id":110,"name":"D1","neutral_plane":"xy","type":"Draft"}}},{"method":"add_feature","params":{"feature":{"edges":[{"element":"100/cap1;U0","feature_id":100}],"id":160,"name":"F6","radius":10.0,"type":"Fillet"}}}]}}
+{"method":"list_parts","params":{}}
+{"method":"add_part","params":{"name":"SelfNudge"}}
+{"method":"set_active_part","params":{"part":"SelfNudge"}}
+{"method":"add_feature","params":{"feature":{"bodies":[100],"id":30010,"name":"A","reference":false,"source_part":1,"type":"Derived"}}}
+{"method":"add_feature","params":{"feature":{"bodies":[100],"id":30011,"name":"App","placement":{"orientation":[0,0,0,1],"position":[7.340989380615152e-07,1.9086791174353098e-07,-6.516657037190305e-07]},"reference":false,"source_part":1,"type":"Derived"}}}
+{"method":"add_feature","params":{"feature":{"id":30012,"name":"SelfNudgeUnion","op":"union","target_id":30010,"tool_id":30011,"type":"Boolean"}}}
+{"method":"check_geometry","params":{}}
+{"method":"get_state","params":{}}
+{"method":"new_project","params":{}}
+{"method":"add_feature","params":{"feature":{"entities":[{"c1":[2.5,0],"c2":[27.5,-15.0],"type":"rect"}],"id":101,"name":"Base section","plane":{"normal":[0,1,0],"origin":[0,0,0],"uAxis":[1,0,0]},"type":"Sketch"}}}
+{"method":"add_feature","params":{"feature":{"angle_deg":270.0,"axis":{"direction":[0,0,1],"kind":"custom","origin":[0,0,0]},"id":100,"mode":"new_body","name":"Base","sketch_id":101,"type":"Revolve"}}}
+{"method":"check_geometry","params":{}}
+{"method":"modify_feature","params":{"feature":{"entities":[{"c1":[2.5,0.0],"c2":[27.5,-14.75],"type":"rect"}],"name":"Base section","plane":{"normal":[0,1,0],"origin":[0,0,0],"uAxis":[1,0,0]},"type":"Sketch"},"feature_id":101}}
+{"method":"get_state","params":{}}
+{"method":"modify_feature","params":{"feature":{"entities":[{"c1":[2.5,0.0],"c2":[27.5,-14.76],"type":"rect"}],"name":"Base section","plane":{"normal":[0,1,0],"origin":[0,0,0],"uAxis":[1,0,0]},"type":"Sketch"},"feature_id":101}}
+{"method":"get_state","params":{}}
+{"method":"modify_feature","params":{"feature":{"entities":[{"c1":[2.5,0.0],"c2":[27.5,-14.77],"type":"rect"}],"name":"Base section","plane":{"normal":[0,1,0],"origin":[0,0,0],"uAxis":[1,0,0]},"type":"Sketch"},"feature_id":101}}
+{"method":"get_state","params":{}}
+{"method":"modify_feature","params":{"feature":{"entities":[{"c1":[2.5,0.0],"c2":[27.5,-14.78],"type":"rect"}],"name":"Base section","plane":{"normal":[0,1,0],"origin":[0,0,0],"uAxis":[1,0,0]},"type":"Sketch"},"feature_id":101}}
+{"method":"get_state","params":{}}
+{"method":"modify_feature","params":{"feature":{"entities":[{"c1":[2.5,0.0],"c2":[27.5,-14.79],"type":"rect"}],"name":"Base section","plane":{"normal":[0,1,0],"origin":[0,0,0],"uAxis":[1,0,0]},"type":"Sketch"},"feature_id":101}}
+{"method":"get_state","params":{}}
+{"method":"modify_feature","params":{"feature":{"entities":[{"c1":[2.5,0.0],"c2":[27.5,-14.8],"type":"rect"}],"name":"Base section","plane":{"normal":[0,1,0],"origin":[0,0,0],"uAxis":[1,0,0]},"type":"Sketch"},"feature_id":101}}
+{"method":"get_state","params":{}}
+{"method":"modify_feature","params":{"feature":{"entities":[{"c1":[2.5,0.0],"c2":[27.5,-14.81],"type":"rect"}],"name":"Base section","plane":{"normal":[0,1,0],"origin":[0,0,0],"uAxis":[1,0,0]},"type":"Sketch"},"feature_id":101}}
+{"method":"get_state","params":{}}
+{"method":"modify_feature","params":{"feature":{"entities":[{"c1":[2.5,0.0],"c2":[27.5,-14.82],"type":"rect"}],"name":"Base section","plane":{"normal":[0,1,0],"origin":[0,0,0],"uAxis":[1,0,0]},"type":"Sketch"},"feature_id":101}}
+{"method":"get_state","params":{}}
+{"method":"modify_feature","params":{"feature":{"entities":[{"c1":[2.5,0.0],"c2":[27.5,-14.83],"type":"rect"}],"name":"Base section","plane":{"normal":[0,1,0],"origin":[0,0,0],"uAxis":[1,0,0]},"type":"Sketch"},"feature_id":101}}
+{"method":"get_state","params":{}}
+{"method":"modify_feature","params":{"feature":{"entities":[{"c1":[2.5,0.0],"c2":[27.5,-14.84],"type":"rect"}],"name":"Base section","plane":{"normal":[0,1,0],"origin":[0,0,0],"uAxis":[1,0,0]},"type":"Sketch"},"feature_id":101}}
+{"method":"get_state","params":{}}
+{"method":"modify_feature","params":{"feature":{"entities":[{"c1":[2.5,0.0],"c2":[27.5,-14.85],"type":"rect"}],"name":"Base section","plane":{"normal":[0,1,0],"origin":[0,0,0],"uAxis":[1,0,0]},"type":"Sketch"},"feature_id":101}}
+{"method":"get_state","params":{}}
+{"method":"modify_feature","params":{"feature":{"entities":[{"c1":[2.5,0.0],"c2":[27.5,-14.86],"type":"rect"}],"name":"Base section","plane":{"normal":[0,1,0],"origin":[0,0,0],"uAxis":[1,0,0]},"type":"Sketch"},"feature_id":101}}
+{"method":"get_state","params":{}}
+{"method":"modify_feature","params":{"feature":{"entities":[{"c1":[2.5,0.0],"c2":[27.5,-14.87],"type":"rect"}],"name":"Base section","plane":{"normal":[0,1,0],"origin":[0,0,0],"uAxis":[1,0,0]},"type":"Sketch"},"feature_id":101}}
+{"method":"get_state","params":{}}
+{"method":"modify_feature","params":{"feature":{"entities":[{"c1":[2.5,0.0],"c2":[27.5,-14.88],"type":"rect"}],"name":"Base section","plane":{"normal":[0,1,0],"origin":[0,0,0],"uAxis":[1,0,0]},"type":"Sketch"},"feature_id":101}}
+{"method":"get_state","params":{}}
+{"method":"modify_feature","params":{"feature":{"entities":[{"c1":[2.5,0.0],"c2":[27.5,-14.89],"type":"rect"}],"name":"Base section","plane":{"normal":[0,1,0],"origin":[0,0,0],"uAxis":[1,0,0]},"type":"Sketch"},"feature_id":101}}
+{"method":"get_state","params":{}}
+{"method":"modify_feature","params":{"feature":{"entities":[{"c1":[2.5,0.0],"c2":[27.5,-14.9],"type":"rect"}],"name":"Base section","plane":{"normal":[0,1,0],"origin":[0,0,0],"uAxis":[1,0,0]},"type":"Sketch"},"feature_id":101}}
+{"method":"get_state","params":{}}
+{"method":"modify_feature","params":{"feature":{"entities":[{"c1":[2.5,0.0],"c2":[27.5,-14.91],"type":"rect"}],"name":"Base section","plane":{"normal":[0,1,0],"origin":[0,0,0],"uAxis":[1,0,0]},"type":"Sketch"},"feature_id":101}}
+{"method":"get_state","params":{}}
+{"method":"modify_feature","params":{"feature":{"entities":[{"c1":[2.5,0.0],"c2":[27.5,-14.92],"type":"rect"}],"name":"Base section","plane":{"normal":[0,1,0],"origin":[0,0,0],"uAxis":[1,0,0]},"type":"Sketch"},"feature_id":101}}
+{"method":"get_state","params":{}}
+{"method":"modify_feature","params":{"feature":{"entities":[{"c1":[2.5,0.0],"c2":[27.5,-14.93],"type":"rect"}],"name":"Base section","plane":{"normal":[0,1,0],"origin":[0,0,0],"uAxis":[1,0,0]},"type":"Sketch"},"feature_id":101}}
+{"method":"get_state","params":{}}
+{"method":"modify_feature","params":{"feature":{"entities":[{"c1":[2.5,0.0],"c2":[27.5,-14.94],"type":"rect"}],"name":"Base section","plane":{"normal":[0,1,0],"origin":[0,0,0],"uAxis":[1,0,0]},"type":"Sketch"},"feature_id":101}}
+{"method":"get_state","params":{}}
+{"method":"modify_feature","params":{"feature":{"entities":[{"c1":[2.5,0.0],"c2":[27.5,-14.95],"type":"rect"}],"name":"Base section","plane":{"normal":[0,1,0],"origin":[0,0,0],"uAxis":[1,0,0]},"type":"Sketch"},"feature_id":101}}
+{"method":"get_state","params":{}}
+{"method":"modify_feature","params":{"feature":{"entities":[{"c1":[2.5,0.0],"c2":[27.5,-14.96],"type":"rect"}],"name":"Base section","plane":{"normal":[0,1,0],"origin":[0,0,0],"uAxis":[1,0,0]},"type":"Sketch"},"feature_id":101}}
+{"method":"get_state","params":{}}
+{"method":"modify_feature","params":{"feature":{"entities":[{"c1":[2.5,0.0],"c2":[27.5,-14.97],"type":"rect"}],"name":"Base section","plane":{"normal":[0,1,0],"origin":[0,0,0],"uAxis":[1,0,0]},"type":"Sketch"},"feature_id":101}}
+{"method":"get_state","params":{}}
+{"method":"modify_feature","params":{"feature":{"entities":[{"c1":[2.5,0.0],"c2":[27.5,-14.98],"type":"rect"}],"name":"Base section","plane":{"normal":[0,1,0],"origin":[0,0,0],"uAxis":[1,0,0]},"type":"Sketch"},"feature_id":101}}
+{"method":"get_state","params":{}}
+{"method":"modify_feature","params":{"feature":{"entities":[{"c1":[2.5,0.0],"c2":[27.5,-14.99],"type":"rect"}],"name":"Base section","plane":{"normal":[0,1,0],"origin":[0,0,0],"uAxis":[1,0,0]},"type":"Sketch"},"feature_id":101}}
+{"method":"get_state","params":{}}
+{"method":"modify_feature","params":{"feature":{"entities":[{"c1":[2.5,0.0],"c2":[27.5,-15.0],"type":"rect"}],"name":"Base section","plane":{"normal":[0,1,0],"origin":[0,0,0],"uAxis":[1,0,0]},"type":"Sketch"},"feature_id":101}}
+{"method":"get_state","params":{}}
+{"method":"modify_feature","params":{"feature":{"entities":[{"c1":[2.5,0.0],"c2":[27.5,-15.01],"type":"rect"}],"name":"Base section","plane":{"normal":[0,1,0],"origin":[0,0,0],"uAxis":[1,0,0]},"type":"Sketch"},"feature_id":101}}
+{"method":"get_state","params":{}}
+{"method":"modify_feature","params":{"feature":{"entities":[{"c1":[2.5,0.0],"c2":[27.5,-15.02],"type":"rect"}],"name":"Base section","plane":{"normal":[0,1,0],"origin":[0,0,0],"uAxis":[1,0,0]},"type":"Sketch"},"feature_id":101}}
+{"method":"get_state","params":{}}
+{"method":"modify_feature","params":{"feature":{"entities":[{"c1":[2.5,0.0],"c2":[27.5,-15.03],"type":"rect"}],"name":"Base section","plane":{"normal":[0,1,0],"origin":[0,0,0],"uAxis":[1,0,0]},"type":"Sketch"},"feature_id":101}}
+{"method":"get_state","params":{}}
+{"method":"modify_feature","params":{"feature":{"entities":[{"c1":[2.5,0.0],"c2":[27.5,-15.04],"type":"rect"}],"name":"Base section","plane":{"normal":[0,1,0],"origin":[0,0,0],"uAxis":[1,0,0]},"type":"Sketch"},"feature_id":101}}
+{"method":"get_state","params":{}}
+{"method":"modify_feature","params":{"feature":{"entities":[{"c1":[2.5,0.0],"c2":[27.5,-15.05],"type":"rect"}],"name":"Base section","plane":{"normal":[0,1,0],"origin":[0,0,0],"uAxis":[1,0,0]},"type":"Sketch"},"feature_id":101}}
+{"method":"get_state","params":{}}
+{"method":"modify_feature","params":{"feature":{"entities":[{"c1":[2.5,0.0],"c2":[27.5,-15.06],"type":"rect"}],"name":"Base section","plane":{"normal":[0,1,0],"origin":[0,0,0],"uAxis":[1,0,0]},"type":"Sketch"},"feature_id":101}}
+{"method":"get_state","params":{}}
+{"method":"modify_feature","params":{"feature":{"entities":[{"c1":[2.5,0.0],"c2":[27.5,-15.07],"type":"rect"}],"name":"Base section","plane":{"normal":[0,1,0],"origin":[0,0,0],"uAxis":[1,0,0]},"type":"Sketch"},"feature_id":101}}
+{"method":"get_state","params":{}}
+{"method":"modify_feature","params":{"feature":{"entities":[{"c1":[2.5,0.0],"c2":[27.5,-15.08],"type":"rect"}],"name":"Base section","plane":{"normal":[0,1,0],"origin":[0,0,0],"uAxis":[1,0,0]},"type":"Sketch"},"feature_id":101}}
+{"method":"get_state","params":{}}
+{"method":"modify_feature","params":{"feature":{"entities":[{"c1":[2.5,0.0],"c2":[27.5,-15.09],"type":"rect"}],"name":"Base section","plane":{"normal":[0,1,0],"origin":[0,0,0],"uAxis":[1,0,0]},"type":"Sketch"},"feature_id":101}}
+{"method":"get_state","params":{}}
+{"method":"modify_feature","params":{"feature":{"entities":[{"c1":[2.5,0.0],"c2":[27.5,-15.1],"type":"rect"}],"name":"Base section","plane":{"normal":[0,1,0],"origin":[0,0,0],"uAxis":[1,0,0]},"type":"Sketch"},"feature_id":101}}
+{"method":"get_state","params":{}}
+{"method":"modify_feature","params":{"feature":{"entities":[{"c1":[2.5,0.0],"c2":[27.5,-15.11],"type":"rect"}],"name":"Base section","plane":{"normal":[0,1,0],"origin":[0,0,0],"uAxis":[1,0,0]},"type":"Sketch"},"feature_id":101}}
+{"method":"get_state","params":{}}
+{"method":"modify_feature","params":{"feature":{"entities":[{"c1":[2.5,0.0],"c2":[27.5,-15.12],"type":"rect"}],"name":"Base section","plane":{"normal":[0,1,0],"origin":[0,0,0],"uAxis":[1,0,0]},"type":"Sketch"},"feature_id":101}}
+{"method":"get_state","params":{}}
+{"method":"modify_feature","params":{"feature":{"entities":[{"c1":[2.5,0.0],"c2":[27.5,-15.13],"type":"rect"}],"name":"Base section","plane":{"normal":[0,1,0],"origin":[0,0,0],"uAxis":[1,0,0]},"type":"Sketch"},"feature_id":101}}
+{"method":"get_state","params":{}}
+{"method":"modify_feature","params":{"feature":{"entities":[{"c1":[2.5,0.0],"c2":[27.5,-15.14],"type":"rect"}],"name":"Base section","plane":{"normal":[0,1,0],"origin":[0,0,0],"uAxis":[1,0,0]},"type":"Sketch"},"feature_id":101}}
+{"method":"get_state","params":{}}
+{"method":"modify_feature","params":{"feature":{"entities":[{"c1":[2.5,0.0],"c2":[27.5,-15.15],"type":"rect"}],"name":"Base section","plane":{"normal":[0,1,0],"origin":[0,0,0],"uAxis":[1,0,0]},"type":"Sketch"},"feature_id":101}}
+{"method":"get_state","params":{}}
+{"method":"modify_feature","params":{"feature":{"entities":[{"c1":[2.5,0.0],"c2":[27.5,-15.16],"type":"rect"}],"name":"Base section","plane":{"normal":[0,1,0],"origin":[0,0,0],"uAxis":[1,0,0]},"type":"Sketch"},"feature_id":101}}
+{"method":"get_state","params":{}}
+{"method":"modify_feature","params":{"feature":{"entities":[{"c1":[2.5,0.0],"c2":[27.5,-15.17],"type":"rect"}],"name":"Base section","plane":{"normal":[0,1,0],"origin":[0,0,0],"uAxis":[1,0,0]},"type":"Sketch"},"feature_id":101}}
+{"method":"get_state","params":{}}
+{"method":"modify_feature","params":{"feature":{"entities":[{"c1":[2.5,0.0],"c2":[27.5,-15.18],"type":"rect"}],"name":"Base section","plane":{"normal":[0,1,0],"origin":[0,0,0],"uAxis":[1,0,0]},"type":"Sketch"},"feature_id":101}}
+{"method":"get_state","params":{}}
+{"method":"modify_feature","params":{"feature":{"entities":[{"c1":[2.5,0.0],"c2":[27.5,-15.19],"type":"rect"}],"name":"Base section","plane":{"normal":[0,1,0],"origin":[0,0,0],"uAxis":[1,0,0]},"type":"Sketch"},"feature_id":101}}
+{"method":"get_state","params":{}}
+{"method":"modify_feature","params":{"feature":{"entities":[{"c1":[2.5,0.0],"c2":[27.5,-15.2],"type":"rect"}],"name":"Base section","plane":{"normal":[0,1,0],"origin":[0,0,0],"uAxis":[1,0,0]},"type":"Sketch"},"feature_id":101}}
+{"method":"get_state","params":{}}
+{"method":"modify_feature","params":{"feature":{"entities":[{"c1":[2.5,0.0],"c2":[27.5,-15.21],"type":"rect"}],"name":"Base section","plane":{"normal":[0,1,0],"origin":[0,0,0],"uAxis":[1,0,0]},"type":"Sketch"},"feature_id":101}}
+{"method":"get_state","params":{}}
+{"method":"modify_feature","params":{"feature":{"entities":[{"c1":[2.5,0.0],"c2":[27.5,-15.22],"type":"rect"}],"name":"Base section","plane":{"normal":[0,1,0],"origin":[0,0,0],"uAxis":[1,0,0]},"type":"Sketch"},"feature_id":101}}
+{"method":"get_state","params":{}}
+{"method":"modify_feature","params":{"feature":{"entities":[{"c1":[2.5,0.0],"c2":[27.5,-15.23],"type":"rect"}],"name":"Base section","plane":{"normal":[0,1,0],"origin":[0,0,0],"uAxis":[1,0,0]},"type":"Sketch"},"feature_id":101}}
+{"method":"get_state","params":{}}
+{"method":"modify_feature","params":{"feature":{"entities":[{"c1":[2.5,0.0],"c2":[27.5,-15.24],"type":"rect"}],"name":"Base section","plane":{"normal":[0,1,0],"origin":[0,0,0],"uAxis":[1,0,0]},"type":"Sketch"},"feature_id":101}}
+{"method":"get_state","params":{}}
+{"method":"new_project","params":{}}
+{"method":"add_feature","params":{"feature":{"entities":[{"c1":[2.5,0],"c2":[27.5,-15.0],"type":"rect"}],"id":101,"name":"Base section","plane":{"normal":[0,1,0],"origin":[0,0,0],"uAxis":[1,0,0]},"type":"Sketch"}}}
+{"method":"add_feature","params":{"feature":{"angle_deg":270.0,"axis":{"direction":[0,0,1],"kind":"custom","origin":[0,0,0]},"id":100,"mode":"new_body","name":"Base","sketch_id":101,"type":"Revolve"}}}
+{"method":"check_geometry","params":{}}
+{"method":"list_elements","params":{}}
+{"method":"get_state","params":{}}
+{"method":"add_feature","params":{"feature":{"angle_deg":7.75,"body_id":100,"faces":[{"element":"100/cap0","feature_id":100}],"id":110,"name":"D1","neutral_plane":"xy","type":"Draft"}}}
+{"method":"check_geometry","params":{}}
+{"method":"undo","params":{}}
+{"method":"add_feature","params":{"feature":{"angle_deg":7.76,"body_id":100,"faces":[{"element":"100/cap0","feature_id":100}],"id":110,"name":"D1","neutral_plane":"xy","type":"Draft"}}}
+{"method":"check_geometry","params":{}}
+{"method":"undo","params":{}}
+{"method":"add_feature","params":{"feature":{"angle_deg":7.77,"body_id":100,"faces":[{"element":"100/cap0","feature_id":100}],"id":110,"name":"D1","neutral_plane":"xy","type":"Draft"}}}
+{"method":"check_geometry","params":{}}
+{"method":"undo","params":{}}
+{"method":"add_feature","params":{"feature":{"angle_deg":7.78,"body_id":100,"faces":[{"element":"100/cap0","feature_id":100}],"id":110,"name":"D1","neutral_plane":"xy","type":"Draft"}}}
+{"method":"check_geometry","params":{}}
+{"method":"undo","params":{}}
+{"method":"add_feature","params":{"feature":{"angle_deg":7.79,"body_id":100,"faces":[{"element":"100/cap0","feature_id":100}],"id":110,"name":"D1","neutral_plane":"xy","type":"Draft"}}}
+{"method":"check_geometry","params":{}}
+{"method":"undo","params":{}}
+{"method":"add_feature","params":{"feature":{"angle_deg":7.8,"body_id":100,"faces":[{"element":"100/cap0","feature_id":100}],"id":110,"name":"D1","neutral_plane":"xy","type":"Draft"}}}
+{"method":"check_geometry","params":{}}
+{"method":"undo","params":{}}
+{"method":"add_feature","params":{"feature":{"angle_deg":7.81,"body_id":100,"faces":[{"element":"100/cap0","feature_id":100}],"id":110,"name":"D1","neutral_plane":"xy","type":"Draft"}}}
+{"method":"check_geometry","params":{}}
+{"method":"undo","params":{}}
+{"method":"add_feature","params":{"feature":{"angle_deg":7.82,"body_id":100,"faces":[{"element":"100/cap0","feature_id":100}],"id":110,"name":"D1","neutral_plane":"xy","type":"Draft"}}}
+{"method":"check_geometry","params":{}}
+{"method":"undo","params":{}}
+{"method":"add_feature","params":{"feature":{"angle_deg":7.83,"body_id":100,"faces":[{"element":"100/cap0","feature_id":100}],"id":110,"name":"D1","neutral_plane":"xy","type":"Draft"}}}
+{"method":"check_geometry","params":{}}
+{"method":"undo","params":{}}
+{"method":"add_feature","params":{"feature":{"angle_deg":7.84,"body_id":100,"faces":[{"element":"100/cap0","feature_id":100}],"id":110,"name":"D1","neutral_plane":"xy","type":"Draft"}}}
+{"method":"check_geometry","params":{}}
+{"method":"undo","params":{}}
+{"method":"add_feature","params":{"feature":{"angle_deg":7.85,"body_id":100,"faces":[{"element":"100/cap0","feature_id":100}],"id":110,"name":"D1","neutral_plane":"xy","type":"Draft"}}}
+{"method":"check_geometry","params":{}}
+{"method":"undo","params":{}}
+{"method":"add_feature","params":{"feature":{"angle_deg":7.86,"body_id":100,"faces":[{"element":"100/cap0","feature_id":100}],"id":110,"name":"D1","neutral_plane":"xy","type":"Draft"}}}
+{"method":"check_geometry","params":{}}
+{"method":"undo","params":{}}
+{"method":"add_feature","params":{"feature":{"angle_deg":7.87,"body_id":100,"faces":[{"element":"100/cap0","feature_id":100}],"id":110,"name":"D1","neutral_plane":"xy","type":"Draft"}}}
+{"method":"check_geometry","params":{}}
+{"method":"undo","params":{}}
+{"method":"add_feature","params":{"feature":{"angle_deg":7.88,"body_id":100,"faces":[{"element":"100/cap0","feature_id":100}],"id":110,"name":"D1","neutral_plane":"xy","type":"Draft"}}}
+{"method":"check_geometry","params":{}}
+{"method":"undo","params":{}}
+{"method":"add_feature","params":{"feature":{"angle_deg":7.89,"body_id":100,"faces":[{"element":"100/cap0","feature_id":100}],"id":110,"name":"D1","neutral_plane":"xy","type":"Draft"}}}
+{"method":"check_geometry","params":{}}
+{"method":"undo","params":{}}
+{"method":"add_feature","params":{"feature":{"angle_deg":7.9,"body_id":100,"faces":[{"element":"100/cap0","feature_id":100}],"id":110,"name":"D1","neutral_plane":"xy","type":"Draft"}}}
+{"method":"check_geometry","params":{}}
+{"method":"undo","params":{}}
+{"method":"add_feature","params":{"feature":{"angle_deg":7.91,"body_id":100,"faces":[{"element":"100/cap0","feature_id":100}],"id":110,"name":"D1","neutral_plane":"xy","type":"Draft"}}}
+{"method":"check_geometry","params":{}}
+{"method":"undo","params":{}}
+{"method":"add_feature","params":{"feature":{"angle_deg":7.92,"body_id":100,"faces":[{"element":"100/cap0","feature_id":100}],"id":110,"name":"D1","neutral_plane":"xy","type":"Draft"}}}
+{"method":"check_geometry","params":{}}
+{"method":"undo","params":{}}
+{"method":"add_feature","params":{"feature":{"angle_deg":7.93,"body_id":100,"faces":[{"element":"100/cap0","feature_id":100}],"id":110,"name":"D1","neutral_plane":"xy","type":"Draft"}}}
+{"method":"check_geometry","params":{}}
+{"method":"undo","params":{}}
+{"method":"add_feature","params":{"feature":{"angle_deg":7.94,"body_id":100,"faces":[{"element":"100/cap0","feature_id":100}],"id":110,"name":"D1","neutral_plane":"xy","type":"Draft"}}}
+{"method":"check_geometry","params":{}}
+{"method":"undo","params":{}}
+{"method":"add_feature","params":{"feature":{"angle_deg":7.95,"body_id":100,"faces":[{"element":"100/cap0","feature_id":100}],"id":110,"name":"D1","neutral_plane":"xy","type":"Draft"}}}
+{"method":"check_geometry","params":{}}
+{"method":"undo","params":{}}
+{"method":"add_feature","params":{"feature":{"angle_deg":7.96,"body_id":100,"faces":[{"element":"100/cap0","feature_id":100}],"id":110,"name":"D1","neutral_plane":"xy","type":"Draft"}}}
+{"method":"check_geometry","params":{}}
+{"method":"undo","params":{}}
+{"method":"add_feature","params":{"feature":{"angle_deg":7.97,"body_id":100,"faces":[{"element":"100/cap0","feature_id":100}],"id":110,"name":"D1","neutral_plane":"xy","type":"Draft"}}}
+{"method":"check_geometry","params":{}}
+{"method":"undo","params":{}}
+{"method":"add_feature","params":{"feature":{"angle_deg":7.98,"body_id":100,"faces":[{"element":"100/cap0","feature_id":100}],"id":110,"name":"D1","neutral_plane":"xy","type":"Draft"}}}
+{"method":"check_geometry","params":{}}
+{"method":"undo","params":{}}
+{"method":"add_feature","params":{"feature":{"angle_deg":7.99,"body_id":100,"faces":[{"element":"100/cap0","feature_id":100}],"id":110,"name":"D1","neutral_plane":"xy","type":"Draft"}}}
+{"method":"check_geometry","params":{}}
+{"method":"undo","params":{}}
+{"method":"add_feature","params":{"feature":{"angle_deg":8.0,"body_id":100,"faces":[{"element":"100/cap0","feature_id":100}],"id":110,"name":"D1","neutral_plane":"xy","type":"Draft"}}}
+{"method":"check_geometry","params":{}}
+{"method":"undo","params":{}}
+{"method":"add_feature","params":{"feature":{"angle_deg":8.01,"body_id":100,"faces":[{"element":"100/cap0","feature_id":100}],"id":110,"name":"D1","neutral_plane":"xy","type":"Draft"}}}
+{"method":"check_geometry","params":{}}
+{"method":"undo","params":{}}
+{"method":"add_feature","params":{"feature":{"angle_deg":8.02,"body_id":100,"faces":[{"element":"100/cap0","feature_id":100}],"id":110,"name":"D1","neutral_plane":"xy","type":"Draft"}}}
+{"method":"check_geometry","params":{}}
+{"method":"undo","params":{}}
+{"method":"add_feature","params":{"feature":{"angle_deg":8.03,"body_id":100,"faces":[{"element":"100/cap0","feature_id":100}],"id":110,"name":"D1","neutral_plane":"xy","type":"Draft"}}}
+{"method":"check_geometry","params":{}}
+{"method":"undo","params":{}}
+{"method":"add_feature","params":{"feature":{"angle_deg":8.04,"body_id":100,"faces":[{"element":"100/cap0","feature_id":100}],"id":110,"name":"D1","neutral_plane":"xy","type":"Draft"}}}
+{"method":"check_geometry","params":{}}
+{"method":"undo","params":{}}
+{"method":"add_feature","params":{"feature":{"angle_deg":8.05,"body_id":100,"faces":[{"element":"100/cap0","feature_id":100}],"id":110,"name":"D1","neutral_plane":"xy","type":"Draft"}}}
+{"method":"check_geometry","params":{}}
+{"method":"undo","params":{}}
+{"method":"add_feature","params":{"feature":{"angle_deg":8.06,"body_id":100,"faces":[{"element":"100/cap0","feature_id":100}],"id":110,"name":"D1","neutral_plane":"xy","type":"Draft"}}}
+{"method":"check_geometry","params":{}}
+{"method":"undo","params":{}}
+{"method":"add_feature","params":{"feature":{"angle_deg":8.07,"body_id":100,"faces":[{"element":"100/cap0","feature_id":100}],"id":110,"name":"D1","neutral_plane":"xy","type":"Draft"}}}
+{"method":"check_geometry","params":{}}
+{"method":"undo","params":{}}
+{"method":"add_feature","params":{"feature":{"angle_deg":8.08,"body_id":100,"faces":[{"element":"100/cap0","feature_id":100}],"id":110,"name":"D1","neutral_plane":"xy","type":"Draft"}}}
+{"method":"check_geometry","params":{}}
+{"method":"undo","params":{}}
+{"method":"add_feature","params":{"feature":{"angle_deg":8.09,"body_id":100,"faces":[{"element":"100/cap0","feature_id":100}],"id":110,"name":"D1","neutral_plane":"xy","type":"Draft"}}}
+{"method":"check_geometry","params":{}}
+{"method":"undo","params":{}}
+{"method":"add_feature","params":{"feature":{"angle_deg":8.1,"body_id":100,"faces":[{"element":"100/cap0","feature_id":100}],"id":110,"name":"D1","neutral_plane":"xy","type":"Draft"}}}
+{"method":"check_geometry","params":{}}
+{"method":"undo","params":{}}
+{"method":"add_feature","params":{"feature":{"angle_deg":8.11,"body_id":100,"faces":[{"element":"100/cap0","feature_id":100}],"id":110,"name":"D1","neutral_plane":"xy","type":"Draft"}}}
+{"method":"check_geometry","params":{}}
+{"method":"undo","params":{}}
+{"method":"add_feature","params":{"feature":{"angle_deg":8.12,"body_id":100,"faces":[{"element":"100/cap0","feature_id":100}],"id":110,"name":"D1","neutral_plane":"xy","type":"Draft"}}}
+{"method":"check_geometry","params":{}}
+{"method":"undo","params":{}}
+{"method":"add_feature","params":{"feature":{"angle_deg":8.13,"body_id":100,"faces":[{"element":"100/cap0","feature_id":100}],"id":110,"name":"D1","neutral_plane":"xy","type":"Draft"}}}
+{"method":"check_geometry","params":{}}
+{"method":"undo","params":{}}
+{"method":"add_feature","params":{"feature":{"angle_deg":8.14,"body_id":100,"faces":[{"element":"100/cap0","feature_id":100}],"id":110,"name":"D1","neutral_plane":"xy","type":"Draft"}}}
+{"method":"check_geometry","params":{}}
+{"method":"undo","params":{}}
+{"method":"add_feature","params":{"feature":{"angle_deg":8.15,"body_id":100,"faces":[{"element":"100/cap0","feature_id":100}],"id":110,"name":"D1","neutral_plane":"xy","type":"Draft"}}}
+{"method":"check_geometry","params":{}}
+{"method":"undo","params":{}}
+{"method":"add_feature","params":{"feature":{"angle_deg":8.16,"body_id":100,"faces":[{"element":"100/cap0","feature_id":100}],"id":110,"name":"D1","neutral_plane":"xy","type":"Draft"}}}
+{"method":"check_geometry","params":{}}
+{"method":"undo","params":{}}
+{"method":"add_feature","params":{"feature":{"angle_deg":8.17,"body_id":100,"faces":[{"element":"100/cap0","feature_id":100}],"id":110,"name":"D1","neutral_plane":"xy","type":"Draft"}}}
+{"method":"check_geometry","params":{}}
+{"method":"undo","params":{}}
+{"method":"add_feature","params":{"feature":{"angle_deg":8.18,"body_id":100,"faces":[{"element":"100/cap0","feature_id":100}],"id":110,"name":"D1","neutral_plane":"xy","type":"Draft"}}}
+{"method":"check_geometry","params":{}}
+{"method":"undo","params":{}}
+{"method":"add_feature","params":{"feature":{"angle_deg":8.19,"body_id":100,"faces":[{"element":"100/cap0","feature_id":100}],"id":110,"name":"D1","neutral_plane":"xy","type":"Draft"}}}
+{"method":"check_geometry","params":{}}
+{"method":"undo","params":{}}
+{"method":"add_feature","params":{"feature":{"angle_deg":8.2,"body_id":100,"faces":[{"element":"100/cap0","feature_id":100}],"id":110,"name":"D1","neutral_plane":"xy","type":"Draft"}}}
+{"method":"check_geometry","params":{}}
+{"method":"undo","params":{}}
+{"method":"add_feature","params":{"feature":{"angle_deg":8.21,"body_id":100,"faces":[{"element":"100/cap0","feature_id":100}],"id":110,"name":"D1","neutral_plane":"xy","type":"Draft"}}}
+{"method":"check_geometry","params":{}}
+{"method":"undo","params":{}}
+{"method":"add_feature","params":{"feature":{"angle_deg":8.22,"body_id":100,"faces":[{"element":"100/cap0","feature_id":100}],"id":110,"name":"D1","neutral_plane":"xy","type":"Draft"}}}
+{"method":"check_geometry","params":{}}
+{"method":"undo","params":{}}
+{"method":"add_feature","params":{"feature":{"angle_deg":8.23,"body_id":100,"faces":[{"element":"100/cap0","feature_id":100}],"id":110,"name":"D1","neutral_plane":"xy","type":"Draft"}}}
+{"method":"check_geometry","params":{}}
+{"method":"undo","params":{}}
+{"method":"add_feature","params":{"feature":{"angle_deg":8.24,"body_id":100,"faces":[{"element":"100/cap0","feature_id":100}],"id":110,"name":"D1","neutral_plane":"xy","type":"Draft"}}}
+{"method":"check_geometry","params":{}}
+{"method":"undo","params":{}}

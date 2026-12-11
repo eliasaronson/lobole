@@ -1,0 +1,62 @@
+{"fuzz": {"seed": 7, "class": "split", "gist": "split: pieces sum to ., expected .", "generator": 1, "design": [{"op": "base profile", "expect": "new_body", "deps": [], "calls": [{"method": "add_feature", "params": {"feature": {"type": "Sketch", "name": "Base sketch", "id": 101, "plane": {"origin": [0, 0, 0], "normal": [0, 0, 1], "uAxis": [1, 0, 0]}, "entities": [{"type": "rect", "c1": [-28.75, -15.0], "c2": [28.75, 15.0]}]}}}, {"method": "add_feature", "params": {"feature": {"type": "Extrude", "name": "Base", "id": 100, "sketch_id": 101, "distance": 7.5, "mode": "new_body"}}}], "k": 0}, {"op": "shell", "expect": "cut", "deps": [], "calls": [{"method": "add_feature", "params": {"feature": {"type": "Shell", "name": "Sh1", "id": 110, "body_id": {"$body": {"near": [0.0, 0.0, 3.75], "volume": 12937.5}}, "thickness": 1.4, "open_faces": [{"$face": {"near": [4.440892098500626e-16, -2.4714529939481746e-16, 0.0], "normal": [-0.0, -0.0, -1.0]}}]}}}], "k": 1}, {"op": "chamfer", "expect": "any", "deps": [], "calls": [{"method": "add_feature", "params": {"feature": {"type": "Chamfer", "name": "C3", "id": 130, "edges": [{"$edge": {"near": [0.0, -13.6, 0.0]}}, {"$edge": {"near": [27.35, -13.6, 3.05]}}, {"$edge": {"near": [0.0, 13.6, 6.1]}}], "radius": 1.0}}}], "k": 3}]}}
+{"method":"new_project","params":{}}
+{"method":"add_feature","params":{"feature":{"entities":[{"c1":[-28.75,-15.0],"c2":[28.75,15.0],"type":"rect"}],"id":101,"name":"Base sketch","plane":{"normal":[0,0,1],"origin":[0,0,0],"uAxis":[1,0,0]},"type":"Sketch"}}}
+{"method":"add_feature","params":{"feature":{"distance":7.5,"id":100,"mode":"new_body","name":"Base","sketch_id":101,"type":"Extrude"}}}
+{"method":"check_geometry","params":{}}
+{"method":"get_state","params":{}}
+{"method":"list_elements","params":{}}
+{"method":"get_state","params":{}}
+{"method":"get_state","params":{}}
+{"method":"mass_properties","params":{}}
+{"method":"list_elements","params":{}}
+{"method":"get_state","params":{}}
+{"method":"add_feature","params":{"feature":{"body_id":100,"id":110,"name":"Sh1","open_faces":[{"element":"100/cap0","feature_id":100}],"thickness":1.4,"type":"Shell"}}}
+{"method":"check_geometry","params":{}}
+{"method":"get_state","params":{}}
+{"method":"mass_properties","params":{}}
+{"method":"get_state","params":{}}
+{"method":"list_elements","params":{}}
+{"method":"get_state","params":{}}
+{"method":"list_elements","params":{}}
+{"method":"get_state","params":{}}
+{"method":"add_feature","params":{"feature":{"edges":[{"element":"100/cap0;U1;G110","feature_id":100},{"element":"100/g2;G110;U3","feature_id":100},{"element":"100/cap1;G110;U2","feature_id":100}],"id":130,"name":"C3","radius":1.0,"type":"Chamfer"}}}
+{"method":"check_geometry","params":{}}
+{"method":"get_state","params":{}}
+{"method":"list_elements","params":{}}
+{"method":"get_state","params":{}}
+{"method":"get_state","params":{}}
+{"method":"list_parts","params":{}}
+{"method":"add_part","params":{"name":"Rebuild"}}
+{"method":"set_active_part","params":{"part":"Rebuild"}}
+{"method":"batch","params":{"calls":[{"method":"add_feature","params":{"feature":{"entities":[{"c1":[-28.75,-15.0],"c2":[28.75,15.0],"type":"rect"}],"id":101,"name":"Base sketch","plane":{"normal":[0,0,1],"origin":[0,0,0],"uAxis":[1,0,0]},"type":"Sketch"}}},{"method":"add_feature","params":{"feature":{"distance":7.5,"id":100,"mode":"new_body","name":"Base","sketch_id":101,"type":"Extrude"}}},{"method":"add_feature","params":{"feature":{"body_id":100,"id":110,"name":"Sh1","open_faces":[{"element":"100/cap0","feature_id":100}],"thickness":1.4,"type":"Shell"}}},{"method":"add_feature","params":{"feature":{"edges":[{"element":"100/cap0;U1;G110","feature_id":100},{"element":"100/g2;G110;U3","feature_id":100},{"element":"100/cap1;G110;U2","feature_id":100}],"id":130,"name":"C3","radius":1.0,"type":"Chamfer"}}}]}}
+{"method":"get_state","params":{}}
+{"method":"set_active_part","params":{"part":"Part 1"}}
+{"method":"undo","params":{}}
+{"method":"undo","params":{}}
+{"method":"undo","params":{}}
+{"method":"undo","params":{}}
+{"method":"get_state","params":{}}
+{"method":"redo","params":{}}
+{"method":"redo","params":{}}
+{"method":"redo","params":{}}
+{"method":"redo","params":{}}
+{"method":"get_state","params":{}}
+{"method":"save_project","params":{"path":"/tmp/designer_smoke_ipp6zvit/fuzz.lob"}}
+{"method":"open_project","params":{"path":"/tmp/designer_smoke_ipp6zvit/fuzz.lob"}}
+{"method":"set_active_part","params":{"part":"Part 1"}}
+{"method":"get_state","params":{}}
+{"method":"list_elements","params":{}}
+{"method":"get_state","params":{}}
+{"method":"mass_properties","params":{}}
+{"method":"add_feature","params":{"feature":{"base_plane":"xz","id":50,"kind":"offset","name":"MetaMirrorPlane","offset":30.0,"type":"DatumPlane"}}}
+{"method":"add_feature","params":{"feature":{"id":51,"kind":"mirror","name":"MetaMirror","parent_id":50,"source_id":100,"type":"Pattern"}}}
+{"method":"check_geometry","params":{}}
+{"method":"get_state","params":{}}
+{"method":"list_elements","params":{}}
+{"method":"get_state","params":{}}
+{"method":"undo","params":{}}
+{"method":"undo","params":{}}
+{"method":"add_feature","params":{"feature":{"base_plane":"yz","body_id":100,"id":60,"knife":"plane","name":"MetaSplit","offset":0.0,"type":"Split"}}}
+{"method":"check_geometry","params":{}}
+{"method":"get_state","params":{}}
+{"method":"undo","params":{}}

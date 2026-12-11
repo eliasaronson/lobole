@@ -64,13 +64,20 @@ def mesh_body_stl(x):
         _MESH_STL[x] = path
     return _MESH_STL[x]
 
+# `fuzz.py run --metamorphic` (and `tests/fuzz_seeds_smoke.py`): seven
+# metamorphic end checks, drawn from a second random.Random(seed) so no seed
+# builds another design and GENERATOR_VERSION stays.
+METAMORPHIC = False
+
 GRID = 2.5
 # The failure classes, and which of them are findings (docs: the outcome
 # table). `limit` and `clean` are not; `generator` fails the smoke but is
 # the generator's bug, not the kernel's.
+METAMORPHIC_CLASSES = {"moved", "mirror", "order", "self", "split", "step",
+                       "scan"}
 FINDINGS = {"boolean_failed", "invalid", "wrong_way", "identity", "rebuild",
             "reopen", "undo", "message", "internal", "nonfinite", "crash",
-            "hang", "leak"}
+            "hang", "leak"} | METAMORPHIC_CLASSES
 LIMIT_TYPES = {"Fillet", "Chamfer", "Shell", "Draft", "Hole"}
 
 
@@ -817,16 +824,1008 @@ def _deep_internal(diag):
     return False
 
 
-def generate_and_run(d, seed, max_steps=8, log=None):
+def _solids(b):
+    s = b.get("solids")
+    return 1 if s is None else s
+
+
+def _body_metrics(bodies, els):
+    """Per creating-feature sorted list of (volume_mm3, solids, face_count)."""
+    out = {}
+    for b, eb in zip(bodies, els.get("bodies", [])):
+        nfaces = len(eb.get("faces", [])) + eb.get("unnamed_faces", 0)
+        out.setdefault(b["created_by"], []).append(
+            (b["volume_mm3"], _solids(b), nfaces))
+    for rows in out.values():
+        rows.sort()
+    return out
+
+
+# --- metamorphic checks -------------------------------------------------
+MOVE_T = [1000.0, -700.0, 300.0]
+MOVE_ANGLE_RAD = math.radians(37.0)
+_MOVE_AXIS_RAW = [1.0, 2.0, 3.0]
+_MOVE_AXIS_LEN = math.sqrt(sum(x * x for x in _MOVE_AXIS_RAW))
+MOVE_K = [x / _MOVE_AXIS_LEN for x in _MOVE_AXIS_RAW]
+
+
+def _rot_dir(v):
+    """Rotate vector v by 37 degrees about (1, 2, 3)."""
+    c = math.cos(MOVE_ANGLE_RAD)
+    s = math.sin(MOVE_ANGLE_RAD)
+    kd = sum(a * b for a, b in zip(MOVE_K, v))
+    cr = _cross(MOVE_K, v)
+    return [v[i] * c + cr[i] * s + MOVE_K[i] * kd * (1.0 - c)
+            for i in range(3)]
+
+
+def _move_pt(p):
+    r = _rot_dir(p)
+    return [r[i] + MOVE_T[i] for i in range(3)]
+
+
+def _face_plane_uv(n):
+    """In-plane (u, v) basis matching CADShape::FacePlaneComputed."""
+    m = math.sqrt(sum(a * a for a in n)) or 1.0
+    nn = [a / m for a in n]
+    w = [0.0, 1.0, 0.0] if abs(nn[1]) < 0.9 else [1.0, 0.0, 0.0]
+    u = _project(w, nn)
+    return u, _cross(nn, u)
+
+
+def _world_plane_frame(name):
+    """(origin, u, v) for world planes Top/xy, Front/xz, Right/yz."""
+    key = name.lower()
+    if key in ("top", "xy"):
+        return [0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]
+    if key in ("front", "xz"):
+        return [0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, -1.0]
+    if key in ("right", "yz"):
+        return [0.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]
+    raise ValueError(f"unknown world plane {name!r}")
+
+
+def _moved_datum_points(origin, u, v, scale=10.0):
+    return [
+        _move_pt(origin),
+        _move_pt([origin[i] + scale * u[i] for i in range(3)]),
+        _move_pt([origin[i] + scale * v[i] for i in range(3)]),
+    ]
+
+
+def check_moved_step(orig_info, moved_limit, moved_metrics, step_k=None):
+    """Compare one step's outcome and bodies under rigid motion."""
+    orig_limit = orig_info["limit"]
+    if (moved_limit is not None) != (orig_limit is not None):
+        raise Failure(
+            "moved",
+            f"step {step_k}: refusal mismatch (orig={orig_limit!r}, "
+            f"moved={moved_limit!r})", step_k)
+    if orig_limit is not None:
+        return
+    orig_metrics = orig_info["bodies"]
+    if set(orig_metrics) != set(moved_metrics):
+        raise Failure(
+            "moved",
+            f"step {step_k}: bodies {sorted(orig_metrics)} vs "
+            f"{sorted(moved_metrics)}", step_k)
+    for cid, o_rows in orig_metrics.items():
+        m_rows = moved_metrics[cid]
+        if len(o_rows) != len(m_rows):
+            raise Failure(
+                "moved",
+                f"step {step_k}: body count for {cid}: {len(o_rows)} vs "
+                f"{len(m_rows)}", step_k)
+        for (vo, so, fo), (vm, sm, fm) in zip(o_rows, m_rows):
+            if abs(vo - vm) > 1e-9 * max(abs(vo), 1.0):
+                raise Failure(
+                    "moved",
+                    f"step {step_k}: volume {vo!r} vs {vm!r}", step_k)
+            if so != sm:
+                raise Failure(
+                    "moved",
+                    f"step {step_k}: solids {so} vs {sm}", step_k)
+            if fo != fm:
+                raise Failure(
+                    "moved",
+                    f"step {step_k}: face count {fo} vs {fm}", step_k)
+
+
+def _transform_selectors(val):
+    if isinstance(val, list):
+        return [_transform_selectors(v) for v in val]
+    if not isinstance(val, dict):
+        return val
+    if "$face" in val:
+        sel = val["$face"]
+        return {"$face": {"near": _move_pt(sel["near"]),
+                          "normal": _rot_dir(sel["normal"])}}
+    if "$edge" in val:
+        sel = val["$edge"]
+        return {"$edge": {"near": _move_pt(sel["near"])}}
+    if "$body" in val:
+        sel = val["$body"]
+        return {"$body": {"near": _move_pt(sel["near"]),
+                          "volume": sel["volume"]}}
+    return {k: _transform_selectors(v) for k, v in val.items()}
+
+
+def _resolve_moved_bodies(val, moved_els, orig_els=None):
+    """Resolve $body selectors in `moved` by volume (and nearest moved AABB
+    centre on a tie), since a body's AABB centre shifts under a 37 deg turn."""
+    if isinstance(val, list):
+        return [_resolve_moved_bodies(v, moved_els, orig_els) for v in val]
+    if not isinstance(val, dict):
+        return val
+    if "$body" in val:
+        sel = val["$body"]
+        moved_near = sel["near"]
+        best = None
+        for b in moved_els.get("bodies", []):
+            c = [(x + y) / 2.0
+                 for x, y in zip(b["bbox_min"], b["bbox_max"])]
+            dv = abs(b.get("volume_mm3", 0.0) - sel.get("volume", 0.0))
+            scale = max(abs(sel.get("volume", 0.0)), 1.0)
+            if dv > 1e-6 * scale:
+                continue
+            d = dv * 1e6 + _dist(c, moved_near)
+            if best is None or d < best[0]:
+                best = (d, b["created_by"])
+        if best is None:
+            raise Failure("moved", f"no body of volume {sel.get('volume')} "
+                          f"near {moved_near}")
+        return best[1]
+    return {k: _resolve_moved_bodies(v, moved_els, orig_els)
+            for k, v in val.items()}
+
+
+def check_moved(run, d, design, step_records):
+    """Replay the design with every world literal carried through M
+    (translate (1000, -700, 300), rotate 37 deg about (1, 2, 3)). World
+    planes take a DatumPlane instead. Draft has no DatumPlane neutral plane
+    in the schema yet, so check stops before an accepted Draft (and skips
+    undone Draft limits)."""
+    rec_by_k = {r["k"]: r for r in step_records}
+    d.request("new_project", {})
+    before = []
+    dp_id = 10
+    axes = {"x": [1.0, 0.0, 0.0], "y": [0.0, 1.0, 0.0], "z": [0.0, 0.0, 1.0]}
+    for step in design:
+        k = step["k"]
+        orig_info = rec_by_k.get(k)
+        if orig_info is None:
+            continue
+        if step["op"] == "draft":
+            if orig_info["limit"] is None:
+                break
+            continue
+        moved_step = copy.deepcopy(step)
+        pre_datums = []
+        moved_els = None
+        for c in moved_step["calls"]:
+            params = _transform_selectors(c["params"])
+            if c["method"] == "add_feature":
+                feat = params["feature"]
+                ftype = feat.get("type")
+                if ftype == "Sketch" and "plane" in feat:
+                    pl = feat["plane"]
+                    feat["plane"] = {
+                        "origin": _move_pt(pl["origin"]),
+                        "normal": _rot_dir(pl["normal"]),
+                        "uAxis": _rot_dir(pl["uAxis"])}
+                elif ftype == "Revolve" and feat.get("axis", {}).get("kind") == "custom":
+                    ax = feat["axis"]
+                    ax["origin"] = _move_pt(ax["origin"])
+                    ax["direction"] = _rot_dir(ax["direction"])
+                elif ftype in ("Box", "Cylinder", "Sphere"):
+                    on = feat.get("on")
+                    if isinstance(on, str):
+                        o, u, v = _world_plane_frame(on)
+                        pre_datums.append({
+                            "type": "DatumPlane", "name": f"MP{dp_id}",
+                            "id": dp_id, "kind": "through_points",
+                            "points": _moved_datum_points(o, u, v)})
+                        feat["on"] = {"feature_id": dp_id}
+                        dp_id += 1
+                    elif isinstance(on, dict) and "$face" in on:
+                        orig_on = c["params"]["feature"]["on"]["$face"]
+                        n_orig = orig_on["normal"]
+                        uo, vo = _face_plane_uv(n_orig)
+                        moved_els = moved_els or run.elements()
+                        try:
+                            resolve(on, moved_els)
+                        except Failure as f:
+                            raise Failure("moved", f"step {k}: {f.message}", k)
+                        pre_datums.append({
+                            "type": "DatumPlane", "name": f"MP{dp_id}",
+                            "id": dp_id, "kind": "through_points",
+                            "points": _moved_datum_points(
+                                orig_on["near"], uo, vo)})
+                        feat["on"] = {"feature_id": dp_id}
+                        dp_id += 1
+                elif ftype == "Pattern":
+                    if feat.get("kind") in ("linear", "circular"):
+                        ax = feat.get("axis", {})
+                        if ax.get("kind") in axes:
+                            feat["axis"] = {
+                                "kind": "custom",
+                                "origin": _move_pt([0.0, 0.0, 0.0]),
+                                "direction": _rot_dir(axes[ax["kind"]])}
+                        elif ax.get("kind") == "custom":
+                            ax["origin"] = _move_pt(ax["origin"])
+                            ax["direction"] = _rot_dir(ax["direction"])
+                    elif feat.get("kind") == "mirror" and "base_plane" in feat:
+                        o, u, v = _world_plane_frame(feat.pop("base_plane"))
+                        pre_datums.append({
+                            "type": "DatumPlane", "name": f"MP{dp_id}",
+                            "id": dp_id, "kind": "through_points",
+                            "points": _moved_datum_points(o, u, v)})
+                        feat["parent_id"] = dp_id
+                        dp_id += 1
+            if '"$body"' in json.dumps(params):
+                moved_els = moved_els or run.elements()
+                params = _resolve_moved_bodies(params, moved_els)
+            c["params"] = params
+        for dp in pre_datums:
+            try:
+                run.call("add_feature", {"feature": dp}, k)
+            except Failure as f:
+                if f.cls in ("crash", "hang", "internal", "nonfinite"):
+                    raise
+                raise Failure("moved", f"step {k}: datum {f.message}", k)
+        try:
+            _, after, moved_limit = run.run_step(k, moved_step, before)
+        except Failure as f:
+            if f.cls in ("crash", "hang", "internal", "nonfinite"):
+                raise
+            raise Failure("moved", f"step {k}: {f.cls}: {f.message}", k)
+        if moved_limit is not None:
+            for _ in pre_datums:
+                run.call("undo", {}, k)
+            check_moved_step(orig_info, moved_limit, None, k)
+            continue
+        moved_metrics = _body_metrics(run.bodies(), run.elements())
+        check_moved_step(orig_info, None, moved_metrics, k)
+        before = after
+
+
+def check_mirror_result(orig_vol, orig_kinds, mirror_bodies, mirror_els,
+                        pat_id, ax, offset):
+    """Verify mirrored copy has identical volume and face counts by kind."""
+    from collections import Counter
+    paired = [(b, eb) for b, eb in zip(mirror_bodies, mirror_els.get("bodies", []))
+              if b["created_by"] == pat_id]
+    if len(paired) < 2:
+        raise Failure("mirror", f"mirror produced {len(paired)} bodies, "
+                      f"expected >= 2")
+    total_vol = sum(b["volume_mm3"] for b, _ in paired)
+    tol = 1e-9 * max(abs(orig_vol), 1.0)
+    if abs(total_vol - 2.0 * orig_vol) > 2.0 * tol:
+        raise Failure("mirror", f"mirrored pair volume {total_vol!r} vs "
+                      f"2 * {orig_vol!r}")
+    mirrored = [(b, eb) for b, eb in paired
+                if b["bbox_min"][ax] >= offset - 1e-4]
+    if not mirrored:
+        raise Failure("mirror", f"no mirrored copy past plane at {offset}")
+    mir_vol = sum(b["volume_mm3"] for b, _ in mirrored)
+    if abs(mir_vol - orig_vol) > tol:
+        raise Failure("mirror", f"mirrored copy volume {mir_vol!r} vs "
+                      f"{orig_vol!r}")
+    mir_kinds = Counter(f["kind"] for _, eb in mirrored for f in eb["faces"])
+    if mir_kinds != orig_kinds:
+        raise Failure("mirror", f"face kinds {dict(mir_kinds)} vs "
+                      f"{dict(orig_kinds)}")
+    all_kinds = Counter(f["kind"] for _, eb in paired for f in eb["faces"])
+    want_all = {k: 2 * v for k, v in orig_kinds.items()}
+    if dict(all_kinds) != want_all:
+        raise Failure("mirror", f"pair face kinds {dict(all_kinds)} vs "
+                      f"{want_all}")
+
+
+def check_mirror(run, mrng, final, orig_els):
+    """Mirror Pattern of a final body across a plane clear of the part."""
+    from collections import Counter
+    if not final:
+        return
+    src_ids = sorted({b["created_by"] for b in final})
+    src_id = mrng.choice(src_ids)
+    orig_vol = sum(b["volume_mm3"] for b in final if b["created_by"] == src_id)
+    orig_kinds = Counter(
+        f["kind"] for b in orig_els.get("bodies", [])
+        if b["created_by"] == src_id for f in b.get("faces", []))
+    ax = mrng.choice([0, 1, 2])
+    lo = min(b["bbox_min"][ax] for b in final)
+    hi = max(b["bbox_max"][ax] for b in final)
+    offset = hi + max(10.0, 0.5 * (hi - lo))
+    base_plane = ("yz", "xz", "xy")[ax]
+    dp_id, pat_id = 50, 51
+    added = 0
+    try:
+        run.call("add_feature", {"feature": {
+            "type": "DatumPlane", "name": "MetaMirrorPlane", "id": dp_id,
+            "kind": "offset", "base_plane": base_plane, "offset": offset}})
+        added += 1
+        ans = run.call("add_feature", {"feature": {
+            "type": "Pattern", "name": "MetaMirror", "id": pat_id,
+            "kind": "mirror", "source_id": src_id, "parent_id": dp_id}})
+        added += 1
+        failed = ans.get("regen", {}).get("failed", [])
+        if failed:
+            raise Failure("mirror", f"mirror failed: {failed[0].get('error')}")
+        geom = run.call("check_geometry", {})
+        if not geom.get("valid", True):
+            raise Failure("mirror", f"mirror invalid: {geom.get('bodies')}")
+        check_mirror_result(orig_vol, orig_kinds, run.bodies(), run.elements(),
+                            pat_id, ax, offset)
+    except Failure as f:
+        if f.cls in ("crash", "hang", "internal", "nonfinite", "mirror"):
+            raise
+        raise Failure("mirror", f"{f.cls}: {f.message}")
+    finally:
+        for _ in range(added):
+            try:
+                run.call("undo", {})
+            except Failure:
+                break
+
+
+def _element_name_map(els):
+    out = {}
+    for b in els.get("bodies", []):
+        out.setdefault(b["created_by"], []).append((
+            sorted(f["name"] for f in b.get("faces", [])),
+            sorted(e["name"] for e in b.get("edges", []))))
+    for rows in out.values():
+        rows.sort()
+    return out
+
+
+def check_order_pair(orig_limit, rev_limit, orig_bodies, rev_bodies,
+                     orig_names, rev_names, step_k=None):
+    """Compare a multi-edge Fillet/Chamfer built in forward vs reversed order."""
+    if (orig_limit is not None) != (rev_limit is not None):
+        raise Failure(
+            "order",
+            f"step {step_k}: outcome mismatch (orig={orig_limit!r}, "
+            f"reversed={rev_limit!r})", step_k)
+    if orig_limit is not None:
+        return
+    same_bodies(orig_bodies, rev_bodies, 1e-9, "order")
+    if orig_names != rev_names:
+        raise Failure(
+            "order",
+            f"step {step_k}: element names differ when edges reversed", step_k)
+
+
+def check_order(run, d, design):
+    """Rebuild each multi-edge Fillet/Chamfer with its edges reversed."""
+    def is_multi_blend(s):
+        if s["op"] not in ("fillet", "chamfer"):
+            return False
+        feat = s["calls"][0]["params"]["feature"]
+        return len(feat.get("edges", [])) >= 2
+
+    if not any(is_multi_blend(s) for s in design):
+        return
+    d.request("new_project", {})
+    before = []
+    for step in design:
+        k = step["k"]
+        if not is_multi_blend(step):
+            if "limit" in step:
+                continue
+            _, before, _ = run.run_step(k, step, before)
+            continue
+        els = run.elements()
+        resolved_params = resolve(step["calls"][0]["params"], els)
+        rev_step = copy.deepcopy(step)
+        rev_feat = copy.deepcopy(resolved_params["feature"])
+        rev_feat["edges"] = list(reversed(rev_feat["edges"]))
+        rev_step["calls"] = [{"method": "add_feature",
+                              "params": {"feature": rev_feat}}]
+        try:
+            rev_sent, rev_after, rev_limit = run.run_step(k, rev_step, before)
+        except Failure as f:
+            if f.cls in ("crash", "hang", "internal", "nonfinite"):
+                raise
+            raise Failure("order", f"step {k} reversed: {f.cls}: {f.message}", k)
+        rev_bodies = rev_names = None
+        if rev_limit is None:
+            rev_bodies = run.bodies()
+            rev_names = _element_name_map(run.elements())
+            for _ in rev_sent:
+                run.call("undo", {}, k)
+        orig_step = copy.deepcopy(step)
+        orig_step["calls"] = [{"method": "add_feature",
+                               "params": resolved_params}]
+        _, after, orig_limit = run.run_step(k, orig_step, before)
+        orig_bodies = orig_names = None
+        if orig_limit is None:
+            orig_bodies = run.bodies()
+            orig_names = _element_name_map(run.elements())
+        check_order_pair(orig_limit, rev_limit, orig_bodies, rev_bodies,
+                         orig_names, rev_names, k)
+        before = after
+
+
+_ELEM_PREFIX_RE = re.compile(r"(^|[;|\[,])(\d+)(?=/)")
+_ELEM_STEP_RE = re.compile(r";([MG])(\d+)")
+
+
+def _shift_element_name(name, offset):
+    s = _ELEM_PREFIX_RE.sub(lambda m: f"{m.group(1)}{int(m.group(2)) + offset}",
+                            name)
+    return _ELEM_STEP_RE.sub(lambda m: f";{m.group(1)}{int(m.group(2)) + offset}",
+                             s)
+
+
+def _shift_ids(obj, offset):
+    if isinstance(obj, list):
+        return [_shift_ids(x, offset) for x in obj]
+    if not isinstance(obj, dict):
+        return obj
+    id_keys = {"id", "sketch_id", "source_id", "body_id", "target_id",
+               "tool_id", "parent_id", "datum_id", "feature_id"}
+    out = {}
+    for k, v in obj.items():
+        if k in id_keys and isinstance(v, int) and v > 0:
+            out[k] = v + offset
+        elif k == "ids" and isinstance(v, list):
+            out[k] = [x + offset if isinstance(x, int) and x > 0 else x
+                      for x in v]
+        elif k == "element" and isinstance(v, str):
+            out[k] = _shift_element_name(v, offset)
+        else:
+            out[k] = _shift_ids(v, offset)
+    return out
+
+
+def check_self_results(va, area_a, a_solids, sub_ans, union_bodies, union_geom,
+                       inter_bodies, inter_geom, nudged_bodies, nudged_geom):
+    """Check A - A' empty, A u A' == V(A), A n A' == V(A), and A u A'' bounds."""
+    sub_failed = sub_ans.get("regen", {}).get("failed", [])
+    if not sub_failed or "empty" not in (
+            sub_failed[0].get("error") or "").lower():
+        raise Failure("self", f"A - A' was not refused as empty: {sub_ans}")
+    tol = 1e-9 * max(abs(va), 1.0)
+    for label, bodies, geom in (("A u A'", union_bodies, union_geom),
+                                ("A n A'", inter_bodies, inter_geom)):
+        if not geom.get("valid", True):
+            raise Failure("self", f"{label} invalid: {geom.get('bodies')}")
+        if len(bodies) != 1:
+            raise Failure("self", f"{label} left {len(bodies)} bodies")
+        if bodies[0].get("solids") != a_solids and _solids(bodies[0]) != (
+                1 if a_solids is None else a_solids):
+            raise Failure("self", f"{label} solids {_solids(bodies[0])} "
+                          f"vs {a_solids}")
+        if abs(bodies[0]["volume_mm3"] - va) > tol:
+            raise Failure("self", f"{label} volume {bodies[0]['volume_mm3']!r} "
+                          f"vs {va!r}")
+    if not nudged_geom.get("valid", True):
+        raise Failure("self", f"A u A'' invalid: {nudged_geom.get('bodies')}")
+    if len(nudged_bodies) != 1:
+        raise Failure("self", f"A u A'' left {len(nudged_bodies)} bodies")
+    if _solids(nudged_bodies[0]) != (1 if a_solids is None else a_solids):
+        raise Failure("self", f"A u A'' solids {_solids(nudged_bodies[0])} "
+                      f"vs {a_solids}")
+    vn = nudged_bodies[0]["volume_mm3"]
+    hi = va + area_a * 1e-6
+    if vn < va - tol or vn > hi + tol:
+        raise Failure("self", f"A u A'' volume {vn!r} outside "
+                      f"[{va!r}, {hi!r}]")
+
+
+def check_self(run, d, mrng, sent_all, final, area_map):
+    """Self-boolean checks: A - A' empty, A u A' and A n A' equal A,
+    and A u A'' (moved 1e-6 mm) in [V(A), V(A) + area * 1e-6]."""
+    if not final or not sent_all:
+        return
+    counts = {}
+    for b in final:
+        counts[b["created_by"]] = counts.get(b["created_by"], 0) + 1
+    unique = [b for b in final if counts[b["created_by"]] == 1]
+    if not unique:
+        return
+    target = max(unique, key=lambda b: b["volume_mm3"])
+    a_id = target["created_by"]
+    va = target["volume_mm3"]
+    a_solids = _solids(target)
+    area_a = area_map.get(a_id, 0.0)
+    offset = 10000
+    a_prime_id = a_id + offset
+
+    d.request("new_project", {})
+    # Build A (range 1) and A' (range 2) in one part. If A's earlier cuts/adds
+    # touched A during construction in the same part, build A' cleanly in a
+    # second part under range 2 and place it into PartA via Derived.
+    run.call("batch", {"calls": sent_all})
+    others = [b["created_by"] for b in run.bodies() if b["created_by"] != a_id]
+    b2_err = False
+    try:
+        b2_ans = run.call("batch", {"calls": _shift_ids(sent_all, offset)})
+        b2_err = bool(b2_ans.get("regen", {}).get("failed"))
+    except Failure as exc:
+        if exc.cls != "generator":
+            raise
+        b2_err = True
+    now_a = [b for b in run.bodies() if b["created_by"] == a_id]
+    now_ap = [b for b in run.bodies() if b["created_by"] == a_prime_id]
+    use_derived_ap = (
+        b2_err
+        or len(now_a) != 1 or len(now_ap) != 1 or bool(others)
+        or abs(now_a[0]["volume_mm3"] - va) > 1e-9 * max(va, 1.0))
+    if use_derived_ap:
+        d.request("new_project", {})
+        run.call("batch", {"calls": sent_all})
+        run.call("add_part", {"name": "SelfB"})
+        run.call("set_active_part", {"part": "SelfB"})
+        b2_clean = run.call("batch", {"calls": _shift_ids(sent_all, offset)})
+        if b2_clean.get("regen", {}).get("failed"):
+            raise Failure("self", f"A' failed under shifted ids: "
+                          f"{b2_clean['regen']['failed'][0].get('error')}")
+        parts = {p["name"]: p["id"] for p in run.call("list_parts", {})["parts"]}
+        run.call("add_part", {"name": "SelfTest"})
+        run.call("set_active_part", {"part": "SelfTest"})
+        part1 = next(n for n in parts if n != "SelfB")
+        a_id = 20001
+        a_prime_id = 20002
+        run.call("add_feature", {"feature": {
+            "type": "Derived", "name": "A", "id": a_id,
+            "source_part": parts[part1], "bodies": [target["created_by"]],
+            "reference": False}})
+        run.call("add_feature", {"feature": {
+            "type": "Derived", "name": "Ap", "id": a_prime_id,
+            "source_part": parts["SelfB"],
+            "bodies": [target["created_by"] + offset], "reference": False}})
+
+    try:
+        sub_ans = run.call("add_feature", {"feature": {
+            "type": "Boolean", "name": "SelfSub", "id": 30001,
+            "op": "subtract", "target_id": a_id, "tool_id": a_prime_id}})
+        run.call("undo", {})
+
+        u_ans = run.call("add_feature", {"feature": {
+            "type": "Boolean", "name": "SelfUnion", "id": 30002,
+            "op": "union", "target_id": a_id, "tool_id": a_prime_id}})
+        if u_ans.get("regen", {}).get("failed"):
+            raise Failure("self", f"A u A' failed: {u_ans['regen']['failed'][0].get('error')}")
+        union_geom = run.call("check_geometry", {})
+        union_bodies = run.bodies()
+        run.call("undo", {})
+
+        i_ans = run.call("add_feature", {"feature": {
+            "type": "Boolean", "name": "SelfInter", "id": 30003,
+            "op": "intersect", "target_id": a_id, "tool_id": a_prime_id}})
+        if i_ans.get("regen", {}).get("failed"):
+            raise Failure("self", f"A n A' failed: {i_ans['regen']['failed'][0].get('error')}")
+        inter_geom = run.call("check_geometry", {})
+        inter_bodies = run.bodies()
+        run.call("undo", {})
+
+        # A'' moved 1e-6 mm in a seeded direction, in a fresh part holding A
+        # and Derived(A'', 1e-6).
+        uvec = [mrng.gauss(0.0, 1.0) for _ in range(3)]
+        ulen = math.sqrt(sum(x * x for x in uvec)) or 1.0
+        nudge = [x / ulen * 1e-6 for x in uvec]
+        d.request("new_project", {})
+        run.call("batch", {"calls": sent_all})
+        parts2 = {p["name"]: p["id"] for p in run.call("list_parts", {})["parts"]}
+        src_part = next(iter(parts2.values()))
+        run.call("add_part", {"name": "SelfNudge"})
+        run.call("set_active_part", {"part": "SelfNudge"})
+        run.call("add_feature", {"feature": {
+            "type": "Derived", "name": "A", "id": 30010,
+            "source_part": src_part, "bodies": [target["created_by"]],
+            "reference": False}})
+        run.call("add_feature", {"feature": {
+            "type": "Derived", "name": "App", "id": 30011,
+            "source_part": src_part, "bodies": [target["created_by"]],
+            "reference": False,
+            "placement": {"position": nudge, "orientation": [0, 0, 0, 1]}}})
+        n_ans = run.call("add_feature", {"feature": {
+            "type": "Boolean", "name": "SelfNudgeUnion", "id": 30012,
+            "op": "union", "target_id": 30010, "tool_id": 30011}})
+        if n_ans.get("regen", {}).get("failed"):
+            raise Failure("self", f"A u A'' failed: {n_ans['regen']['failed'][0].get('error')}")
+        nudged_geom = run.call("check_geometry", {})
+        nudged_bodies = run.bodies()
+    except Failure as f:
+        if f.cls in ("crash", "hang", "internal", "nonfinite", "self"):
+            raise
+        raise Failure("self", f"{f.cls}: {f.message}")
+
+    check_self_results(va, area_a, a_solids, sub_ans, union_bodies, union_geom,
+                       inter_bodies, inter_geom, nudged_bodies, nudged_geom)
+
+
+def check_split_result(orig_vol, pieces, geom):
+    """Verify split pieces are valid, >= 2, and sum to original volume."""
+    if not geom.get("valid", True):
+        raise Failure("split", f"split invalid: {geom.get('bodies')}")
+    if len(pieces) < 2:
+        raise Failure("split", f"split produced {len(pieces)} piece(s)")
+    for p in pieces:
+        if p.get("volume_mm3", 0.0) <= 0.0 or _solids(p) < 1:
+            raise Failure("split", f"bad split piece: {p}")
+    tot = sum(p["volume_mm3"] for p in pieces)
+    if abs(tot - orig_vol) > 1e-9 * max(abs(orig_vol), 1.0):
+        raise Failure("split", f"pieces sum to {tot!r}, expected {orig_vol!r}")
+
+
+def check_split(run, final):
+    """Split a final body at the mid-plane of its largest extent."""
+    if not final:
+        return
+    counts = {}
+    for b in final:
+        counts[b["created_by"]] = counts.get(b["created_by"], 0) + 1
+    single_solid = [b for b in final if _solids(b) == 1
+                    and counts[b["created_by"]] == 1]
+    cands = single_solid or [b for b in final if counts[b["created_by"]] == 1]
+    if not cands:
+        cands = final
+    target = max(cands, key=lambda b: b["volume_mm3"])
+    ax = max(range(3),
+             key=lambda i: target["bbox_max"][i] - target["bbox_min"][i])
+    base_plane = ("yz", "xz", "xy")[ax]
+    offset = 0.5 * (target["bbox_min"][ax] + target["bbox_max"][ax])
+    split_id = 60
+    added = 0
+    try:
+        ans = run.call("add_feature", {"feature": {
+            "type": "Split", "name": "MetaSplit", "id": split_id,
+            "body_id": target["created_by"], "knife": "plane",
+            "base_plane": base_plane, "offset": offset}})
+        added = 1
+        failed = ans.get("regen", {}).get("failed", [])
+        if failed:
+            msg = failed[0].get("error") or ""
+            if _solids(target) > 1 and "misses the body" in msg:
+                return
+            raise Failure("split", f"split failed: {msg}")
+        geom = run.call("check_geometry", {})
+        pieces = [b for b in run.bodies() if b["created_by"] == split_id]
+        check_split_result(target["volume_mm3"], pieces, geom)
+    except Failure as f:
+        if f.cls in ("crash", "hang", "internal", "nonfinite", "split"):
+            raise
+        raise Failure("split", f"{f.cls}: {f.message}")
+    finally:
+        if added:
+            try:
+                run.call("undo", {})
+            except Failure:
+                pass
+
+
+def check_step_roundtrip_pair(orig_info, reimp_info, geom):
+    """Compare exported vs keep_origin re-imported bodies."""
+    if not geom.get("valid", True):
+        raise Failure("step", f"re-imported STEP invalid: {geom.get('bodies')}")
+    if len(orig_info) != len(reimp_info):
+        raise Failure("step", f"body count {len(orig_info)} vs "
+                      f"{len(reimp_info)}")
+    for (vo, so, fo), (vr, sr, fr) in zip(orig_info, reimp_info):
+        if abs(vo - vr) > 1e-9 * max(abs(vo), 1.0):
+            raise Failure("step", f"volume {vo!r} vs re-imported {vr!r}")
+        if so != sr:
+            raise Failure("step", f"solids {so} vs re-imported {sr}")
+        if fo != fr:
+            raise Failure("step", f"face count {fo} vs re-imported {fr}")
+
+
+def check_step_blend_pair(orig_limit, reimp_limit, orig_vol, reimp_vol, geom):
+    """Compare last Fillet/Chamfer on built body vs re-imported STEP body."""
+    if (orig_limit is not None) != (reimp_limit is not None):
+        raise Failure(
+            "step",
+            f"last blend outcome mismatch (built={orig_limit!r}, "
+            f"step={reimp_limit!r})")
+    if orig_limit is not None:
+        return
+    if geom is not None and not geom.get("valid", True):
+        raise Failure("step", f"blend on STEP invalid: {geom.get('bodies')}")
+    if abs(orig_vol - reimp_vol) > 1e-9 * max(abs(orig_vol), 1.0):
+        raise Failure("step", f"blend volume built={orig_vol!r} vs "
+                      f"step={reimp_vol!r}")
+
+
+def _sorted_step_info(bodies, els):
+    rows = []
+    for b, eb in zip(bodies, els.get("bodies", [])):
+        nfaces = len(eb.get("faces", [])) + eb.get("unnamed_faces", 0)
+        rows.append((b["volume_mm3"], _solids(b), nfaces))
+    rows.sort()
+    return rows
+
+
+def check_step_metamorphic(run, d, design, final, orig_els, step_records):
+    """export_step + import_step(keep_origin), plus last Fillet/Chamfer on
+    built vs re-imported pre-blend body."""
+    import tempfile
+    if not final:
+        return
+    fd_, step_path = tempfile.mkstemp(prefix="lobole-fuzz-", suffix=".step")
+    os.close(fd_)
+    fd2_, pre_path = tempfile.mkstemp(prefix="lobole-fuzz-pre-", suffix=".step")
+    os.close(fd2_)
+    try:
+        orig_info = _sorted_step_info(final, orig_els)
+        run.call("export_step", {"path": step_path})
+        run.call("add_part", {"name": "StepFinal"})
+        run.call("set_active_part", {"part": "StepFinal"})
+        run.call("import_step", {"path": step_path, "keep_origin": True})
+        geom = run.call("check_geometry", {})
+        reimp_info = _sorted_step_info(run.bodies(), run.elements())
+        check_step_roundtrip_pair(orig_info, reimp_info, geom)
+
+        blends = [s for s in design if s["op"] in ("fillet", "chamfer")]
+        if not blends:
+            return
+        blend_step = blends[-1]
+        rec_by_k = {r["k"]: r for r in step_records}
+        blend_rec = rec_by_k.get(blend_step["k"])
+        if blend_rec is None:
+            return
+        sent_before = [
+            c for r in step_records
+            if r["k"] < blend_step["k"] and r["limit"] is None
+            for c in r["sent"]]
+        if not sent_before:
+            return
+        run.call("add_part", {"name": "StepPre"})
+        run.call("set_active_part", {"part": "StepPre"})
+        run.call("batch", {"calls": sent_before})
+        pre_bodies = run.bodies()
+        run.call("export_step", {"path": pre_path})
+        run.call("add_part", {"name": "StepPreReimp"})
+        run.call("set_active_part", {"part": "StepPreReimp"})
+        run.call("import_step", {"path": pre_path, "keep_origin": True})
+        els = run.elements()
+        try:
+            params = resolve(blend_step["calls"][0]["params"], els)
+        except Failure as f:
+            raise Failure("step", f"last blend edge missing on STEP: "
+                          f"{f.message}", blend_step["k"])
+        reimp_step = copy.deepcopy(blend_step)
+        reimp_step["calls"] = [{"method": "add_feature", "params": params}]
+        try:
+            _, after, reimp_limit = run.run_step(blend_step["k"], reimp_step,
+                                                 pre_bodies)
+        except Failure as f:
+            if f.cls in ("crash", "hang", "internal", "nonfinite"):
+                raise
+            raise Failure("step", f"last blend on STEP: {f.cls}: {f.message}",
+                          blend_step["k"])
+        orig_limit = blend_rec["limit"]
+        orig_vol = (0.0 if orig_limit is not None else
+                    sum(m[0] for ms in blend_rec["bodies"].values() for m in ms))
+        reimp_vol = (0.0 if reimp_limit is not None else
+                     sum(b["volume_mm3"] for b in after))
+        b_geom = None if reimp_limit is not None else run.call("check_geometry", {})
+        check_step_blend_pair(orig_limit, reimp_limit, orig_vol, reimp_vol,
+                              b_geom)
+    except Failure as f:
+        if f.cls in ("crash", "hang", "internal", "nonfinite", "step"):
+            raise
+        raise Failure("step", f"{f.cls}: {f.message}")
+    finally:
+        for p in (step_path, pre_path):
+            if os.path.exists(p):
+                os.remove(p)
+
+
+def _profile_area(entities):
+    """Exact cross-sectional area of a Generator.profile sketch."""
+    if len(entities) == 1 and entities[0]["type"] == "rect":
+        c1, c2 = entities[0]["c1"], entities[0]["c2"]
+        return abs((c2[0] - c1[0]) * (c2[1] - c1[1]))
+    if len(entities) == 4 and any(e["type"] == "arc" for e in entities):
+        arc = next(e for e in entities if e["type"] == "arc")
+        r = arc["radius"]
+        bottom = min(p[1] for e in entities if e["type"] == "line"
+                     for p in (e["a"], e["b"]))
+        rect_h = abs(arc["center"][1] - bottom)
+        return 2.0 * r * rect_h + 0.5 * math.pi * r * r
+    pts = [e["a"] for e in entities if e["type"] == "line"]
+    n = len(pts)
+    return 0.5 * abs(sum(pts[i][0] * pts[(i + 1) % n][1] -
+                         pts[(i + 1) % n][0] * pts[i][1] for i in range(n)))
+
+
+def check_scan_base_step(measured_vol, expected_vol, h):
+    if abs(measured_vol - expected_vol) > 1e-9 * max(abs(expected_vol), 1.0):
+        raise Failure("scan", f"base at h={h}: volume {measured_vol!r} vs "
+                      f"closed form {expected_vol!r}")
+
+
+def check_scan_sequence(op_name, results):
+    """Verify no refusal sits between two values that build, and no volume
+    jump occurs over the 0.01 mm scan."""
+    ok_idx = [i for i, (built, _) in enumerate(results) if built]
+    if not ok_idx:
+        return
+    for i in range(ok_idx[0], ok_idx[-1] + 1):
+        if not results[i][0]:
+            raise Failure("scan", f"{op_name} refused at index {i} between "
+                          f"two sizes that built")
+    vols = [results[i][1] for i in range(ok_idx[0], ok_idx[-1] + 1)]
+    if len(vols) < 3:
+        return
+    dvs = [abs(vols[i + 1] - vols[i]) for i in range(len(vols) - 1)]
+    floor = max(1e-5 * max(max(vols), 1.0), 0.05)
+    for i, dv in enumerate(dvs):
+        neigh = max(dvs[i - 1] if i > 0 else dvs[i + 1],
+                    dvs[i + 1] if i + 1 < len(dvs) else dvs[i - 1])
+        if dv > max(5.0 * neigh, floor):
+            raise Failure("scan", f"{op_name} volume jumped by {dv:.6g} mm3 "
+                          f"(neighbour slope {neigh:.6g}) at step {i}")
+
+
+def _scan_size_spec(step):
+    feat = step["calls"][-1]["params"]["feature"]
+    t = feat.get("type")
+    if t == "Extrude":
+        return "distance", feat["distance"]
+    if t in ("Box", "Cylinder"):
+        return "height", feat["height"]
+    if t == "Sphere":
+        return "diameter", feat["diameter"]
+    if t in ("Fillet", "Chamfer"):
+        return "radius", feat["radius"]
+    if t == "Shell":
+        return "thickness", feat["thickness"]
+    if t == "Hole":
+        return "diameter", feat["diameter"]
+    if t == "Draft":
+        return "angle_deg", feat["angle_deg"]
+    if t == "Pattern":
+        if feat.get("kind") == "linear":
+            return "spacing", feat["spacing"]
+        if feat.get("kind") == "circular":
+            return "angle_deg", feat["angle_deg"]
+    return None, None
+
+
+def check_scan(run, d, design):
+    """Step base height and first later step's size over 50 values 0.01 mm
+    apart."""
+    if not design or not design[0]["op"].startswith("base "):
+        return
+    base = design[0]
+    b_op = base["op"]
+    if b_op == "base box":
+        bf = base["calls"][0]["params"]["feature"]
+        area = bf["width"] * bf["depth"]
+        h0 = bf["height"]
+        extrude_spec = {"type": "Extrude", "name": "Base",
+                        "sketch_id": fid(0, 1), "mode": "new_body"}
+    elif b_op == "base profile":
+        sk = base["calls"][0]["params"]["feature"]
+        ex = base["calls"][1]["params"]["feature"]
+        area = _profile_area(sk["entities"])
+        h0 = ex["distance"]
+        extrude_spec = {"type": "Extrude", "name": "Base",
+                        "sketch_id": fid(0, 1), "mode": "new_body"}
+    else:
+        sk = base["calls"][0]["params"]["feature"]
+        rv = base["calls"][1]["params"]["feature"]
+        c1, c2 = sk["entities"][0]["c1"], sk["entities"][0]["c2"]
+        r0, r1 = min(c1[0], c2[0]), max(c1[0], c2[0])
+        h0 = abs(c2[1] - c1[1])
+        area = (rv["angle_deg"] / 360.0) * math.pi * (r1 * r1 - r0 * r0)
+
+    d.request("new_project", {})
+    _, before, _ = run.run_step(0, base, [])
+    h_start = max(1.0, round(h0 - 0.25, 2))
+    try:
+        for i in range(50):
+            hi = round(h_start + i * 0.01, 4)
+            if b_op in ("base box", "base profile"):
+                ans = run.call("modify_feature", {
+                    "feature_id": fid(0),
+                    "feature": dict(extrude_spec, distance=hi)})
+            else:
+                ans = run.call("modify_feature", {
+                    "feature_id": fid(0, 1),
+                    "feature": {
+                        "type": "Sketch", "name": "Base section",
+                        "plane": FRONT,
+                        "entities": [{"type": "rect", "c1": [r0, 0.0],
+                                      "c2": [r1, -hi]}]}})
+            if ans.get("regen", {}).get("failed"):
+                raise Failure("scan", f"base failed at h={hi}: "
+                              f"{ans['regen']['failed'][0].get('error')}")
+            bodies = run.bodies()
+            if len(bodies) != 1:
+                raise Failure("scan", f"base left {len(bodies)} bodies at h={hi}")
+            check_scan_base_step(bodies[0]["volume_mm3"], area * hi, hi)
+    except Failure as f:
+        if f.cls in ("crash", "hang", "internal", "nonfinite", "scan"):
+            raise
+        raise Failure("scan", f"{f.cls}: {f.message}")
+
+    # Sweep 2: first later step with a size.
+    later = None
+    for s in design[1:]:
+        if s["op"] == "mesh body":
+            continue
+        key, val = _scan_size_spec(s)
+        if key is not None:
+            later = (s, key, val)
+            break
+    if later is None:
+        return
+    step1, key, s0 = later
+    d.request("new_project", {})
+    before = []
+    for s in design:
+        if s["k"] == step1["k"]:
+            break
+        if "limit" in s:
+            continue
+        _, before, _ = run.run_step(s["k"], s, before)
+    els = run.elements()
+    resolved_calls = [dict(c, params=resolve(c["params"], els))
+                      for c in step1["calls"]]
+    s_start = max(0.05, round(s0 - 0.25, 2))
+    results = []
+    try:
+        for i in range(50):
+            si = round(s_start + i * 0.01, 4)
+            cand = copy.deepcopy(step1)
+            cand["calls"] = copy.deepcopy(resolved_calls)
+            cand["calls"][-1]["params"]["feature"][key] = si
+            sent, after, limit = run.run_step(step1["k"], cand, before)
+            if limit is not None:
+                results.append((False, None))
+                continue
+            results.append((True, sum(b["volume_mm3"] for b in after)))
+            for _ in sent:
+                run.call("undo", {}, step1["k"])
+    except Failure as f:
+        if f.cls in ("crash", "hang", "internal", "nonfinite", "scan"):
+            raise
+        raise Failure("scan", f"{step1['op']} at scan: {f.cls}: {f.message}",
+                      step1["k"])
+    check_scan_sequence(step1["op"], results)
+
+
+def metamorphic_checks(run, d, seed, design, sent_all, final, step_records):
+    """Run all 7 metamorphic end checks using a second RNG seeded by `seed`."""
+    mrng = random.Random(seed)
+    if not final or not sent_all:
+        return
+    orig_els = run.elements()
+    mp = run.call("mass_properties", {}).get("bodies", [])
+    area_map = {}
+    for row in mp:
+        idx = row.get("body", -1)
+        if 0 <= idx < len(final) and "surface_area_mm2" in row:
+            area_map[final[idx]["created_by"]] = row["surface_area_mm2"]
+
+    check_mirror(run, mrng, final, orig_els)
+    check_split(run, final)
+    check_step_metamorphic(run, d, design, final, orig_els, step_records)
+    check_moved(run, d, design, step_records)
+    check_order(run, d, design)
+    check_self(run, d, mrng, sent_all, final, area_map)
+    check_scan(run, d, design)
+
+
+def generate_and_run(d, seed, max_steps=8, log=None, metamorphic=None):
     """One seed: a design generated as it runs. Returns (outcome dict, the
     design as run). Outcome: {class, message, gist, step, limits[]}."""
+    use_meta = METAMORPHIC if metamorphic is None else metamorphic
     gen = Generator(seed)
     run = Runner(d, log)
     design = []
     limits = []
     sent_all = []
+    step_records = []
     d.request("new_project", {})
     before = []
+    prev_els = None
     try:
         step = gen.base()
         n_steps = gen.rng.randint(1, max_steps)
@@ -835,7 +1834,8 @@ def generate_and_run(d, seed, max_steps=8, log=None):
             if k == 1 and MESH_BODY:
                 step = gen.mesh_body()
             elif k > 0:
-                state = summarise(run.elements(), before)
+                els = prev_els if prev_els is not None else run.elements()
+                state = summarise(els, before)
                 step = gen.next(k, state, last)
                 if step is None:
                     break
@@ -845,11 +1845,25 @@ def generate_and_run(d, seed, max_steps=8, log=None):
             if limit is not None:
                 limits.append(gist("limit", limit))
                 step["limit"] = limit
+                prev_els = None
+                if use_meta:
+                    step_records.append({"k": k, "limit": limit, "bodies": None,
+                                         "sent": []})
                 continue
             sent_all.extend(sent)
             before = after
             last = step
+            if use_meta:
+                prev_els = run.elements()
+                step_records.append({
+                    "k": k, "limit": None, "sent": sent,
+                    "bodies": _body_metrics(run.bodies(), prev_els)})
+            else:
+                prev_els = None
         end_checks(run, d, sent_all, before)
+        if use_meta:
+            metamorphic_checks(run, d, seed, design, sent_all, before,
+                               step_records)
         pairs = [gen.identity_pair() for _ in range(3)]
         for pair in pairs:
             identity(run, d, pair)
@@ -861,22 +1875,34 @@ def generate_and_run(d, seed, max_steps=8, log=None):
              "limits": limits}, design)
 
 
-def run_design(d, design, log=None):
+def run_design(d, design, log=None, metamorphic=None, seed=0):
     """Replay a stored design (minimiser, corpus). Same checks; the limits
     are undone as they were."""
+    use_meta = METAMORPHIC if metamorphic is None else metamorphic
     run = Runner(d, log)
     sent_all = []
     before = []
+    step_records = []
     d.request("new_project", {})
     try:
         for step in design:
             k = step["k"]
             sent, after, limit = run.run_step(k, step, before)
             if limit is not None:
+                if use_meta:
+                    step_records.append({"k": k, "limit": limit, "bodies": None,
+                                         "sent": []})
                 continue
             sent_all.extend(sent)
             before = after
+            if use_meta:
+                step_records.append({
+                    "k": k, "limit": None, "sent": sent,
+                    "bodies": _body_metrics(run.bodies(), run.elements())})
         end_checks(run, d, sent_all, before)
+        if use_meta:
+            metamorphic_checks(run, d, seed, design, sent_all, before,
+                               step_records)
     except Failure as f:
         return {"class": f.cls, "message": f.message,
                 "gist": gist(f.cls, f.message), "step": f.step}
@@ -1078,6 +2104,82 @@ def self_test():
     expect_class("reopen", lambda: same_bodies(
         [box], [dict(box, volume_mm3=1000.001)], 1e-9, "reopen"))
     same_bodies([box], [dict(box)], 1e-9, "reopen")
+
+    # Metamorphic self-tests: plant one failure per class and verify pass paths.
+    from collections import Counter
+    # 1. moved
+    m_orig = {"limit": None, "bodies": {100: [(1000.0, 1, 6)]}}
+    check_moved_step(m_orig, None, {100: [(1000.0, 1, 6)]}, 0)
+    expect_class("moved", lambda: check_moved_step(
+        m_orig, None, {100: [(1000.001, 1, 6)]}, 0))
+    expect_class("moved", lambda: check_moved_step(
+        m_orig, None, {100: [(1000.0, 1, 7)]}, 0))
+    expect_class("moved", lambda: check_moved_step(
+        m_orig, "fillet refused", None, 1))
+    # 2. mirror
+    m_seed = dict(box, created_by=51, bbox_min=[0, 0, 0], bbox_max=[10, 10, 10])
+    m_copy = dict(box, created_by=51, bbox_min=[30, 0, 0], bbox_max=[40, 10, 10])
+    m_els = {"bodies": [
+        {"created_by": 51, "faces": [{"kind": "plane"}] * 6},
+        {"created_by": 51, "faces": [{"kind": "plane"}] * 6}]}
+    check_mirror_result(1000.0, Counter({"plane": 6}), [m_seed, m_copy],
+                        m_els, 51, 0, 20.0)
+    expect_class("mirror", lambda: check_mirror_result(
+        1000.0, Counter({"plane": 6}), [m_seed, dict(m_copy, volume_mm3=999.0)],
+        m_els, 51, 0, 20.0))
+    expect_class("mirror", lambda: check_mirror_result(
+        1000.0, Counter({"plane": 6}), [m_seed, m_copy],
+        {"bodies": [{"created_by": 51, "faces": [{"kind": "plane"}] * 6},
+                    {"created_by": 51, "faces": [{"kind": "plane"}] * 5 +
+                                                [{"kind": "cylinder"}]}]},
+        51, 0, 20.0))
+    # 3. order
+    o_names = {100: (["100/g1", "100/g2"], ["100/e1"])}
+    check_order_pair(None, None, [box], [dict(box)], o_names, o_names, 1)
+    expect_class("order", lambda: check_order_pair(
+        None, "edge refused", [box], None, o_names, None, 1))
+    expect_class("order", lambda: check_order_pair(
+        None, None, [box], [dict(box)], o_names,
+        {100: (["100/g1", "100/g2;U1"], ["100/e1"])}, 1))
+    # 4. self
+    valid_g = {"valid": True}
+    empty_sub = {"regen": {"failed": [{"error": "operation produced an empty solid"}]}}
+    nudged = dict(box, volume_mm3=1000.0003)
+    check_self_results(1000.0, 600.0, 1, empty_sub, [box], valid_g,
+                       [box], valid_g, [nudged], valid_g)
+    expect_class("self", lambda: check_self_results(
+        1000.0, 600.0, 1, {"regen": {"failed": []}}, [box], valid_g,
+        [box], valid_g, [nudged], valid_g))
+    expect_class("self", lambda: check_self_results(
+        1000.0, 600.0, 1, empty_sub, [box], valid_g,
+        [box], valid_g, [dict(box, volume_mm3=1000.01)], valid_g))
+    # 5. split
+    p1 = dict(box, volume_mm3=500.0)
+    p2 = dict(box, volume_mm3=500.0)
+    check_split_result(1000.0, [p1, p2], valid_g)
+    expect_class("split", lambda: check_split_result(
+        1000.0, [p1, dict(p2, volume_mm3=499.0)], valid_g))
+    # 6. step
+    check_step_roundtrip_pair([(1000.0, 1, 6)], [(1000.0, 1, 6)], valid_g)
+    expect_class("step", lambda: check_step_roundtrip_pair(
+        [(1000.0, 1, 6)], [(1000.0, 1, 7)], valid_g))
+    check_step_blend_pair(None, None, 995.0, 995.0, valid_g)
+    expect_class("step", lambda: check_step_blend_pair(
+        None, "refused", 995.0, 0.0, None))
+    # 7. scan
+    check_scan_base_step(1000.0, 1000.0, 10.0)
+    expect_class("scan", lambda: check_scan_base_step(1001.0, 1000.0, 10.0))
+    smooth_scan = [(True, 1000.0 - 1.0 * i) for i in range(10)]
+    check_scan_sequence("fillet", smooth_scan)
+    gap_scan = list(smooth_scan)
+    gap_scan[5] = (False, None)
+    expect_class("scan", lambda: check_scan_sequence("fillet", gap_scan))
+    jump_scan = [(True, 1000.0 - 1.0 * i - (10.0 if i >= 5 else 0.0))
+                 for i in range(10)]
+    expect_class("scan", lambda: check_scan_sequence("fillet", jump_scan))
+    shifted_name = _shift_element_name("100/g3;U1,100/g5;U1;L", 10000)
+    if shifted_name != "10100/g3;U1,10100/g5;U1;L":
+        raise AssertionError(f"_shift_element_name gave {shifted_name!r}")
     # The minimiser: a failure planted at step 5 of 8 that needs steps 2
     # and 5, and nothing else, comes out as exactly those two.
     design = [{"k": k, "deps": [], "op": f"s{k}", "calls": []}

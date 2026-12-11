@@ -2747,9 +2747,36 @@ undone, counted by its gist, and the design goes on — not a failure);
 `generator` (the RPC refused a call the generator made: the generator's
 bug); or a finding: `boolean_failed`, `invalid`, `wrong_way`, `identity`,
 `rebuild`, `reopen`, `undo`, `message`, `internal`, `nonfinite`, `crash`,
-`hang`, or `leak` (failed in a reused instance, clean in a fresh one: state
+`hang`, `leak` (failed in a reused instance, clean in a fresh one: state
 the previous seed left behind, or a kernel answer that follows shape
-addresses, for which the fresh instance was only a luckier draw).
+addresses, for which the fresh instance was only a luckier draw), or one
+of the seven `--metamorphic` classes:
+
+- `moved`: replay every accepted step translated `(1000, -700, 300)` mm and
+  turned `37°` about `(1, 2, 3)` (world planes mapped to a `DatumPlane` where
+  supported): refusal/acceptance, volume to `1e-9` relative, solid count and
+  face count must match.
+- `mirror`: a mirror `Pattern` of the final body must leave a valid copy with
+  `2 * V(a)` to `1e-9` relative and matching face counts by surface kind.
+- `order`: each `Fillet` or `Chamfer` of two or more edges rebuilt with its
+  edges reversed must match outcome, volume to `1e-9` relative, and element
+  names.
+- `self`: `A - A'` empty, `A u A'` and `A n A'` single valid solids of `V(A)`
+  to `1e-9` relative, and `A u A''` (`A''` translated `1e-6` mm along a
+  seeded unit direction) valid in `[V(A), V(A) + area * 1e-6]`.
+- `split`: a `Split` at the mid-plane of the largest extent produces valid
+  pieces whose volumes sum to `V(A)` to `1e-9` relative.
+- `step`: `export_step` + `import_step(keep_origin: true)` preserves validity,
+  body count, volumes to `1e-9` relative, solid and face counts, and the last
+  `Fillet`/`Chamfer` replayed onto the pre-blend STEP import matches the
+  built result.
+- `scan`: stepping the base height and first sized later feature across 50
+  values `0.01 mm` apart checks the base against its closed-form volume to
+  `1e-9` relative, and checks later steps for mid-range refusals or volume
+  jumps.
+
+`--metamorphic` draws any randomness from a second `random.Random(seed)`, so no
+seed builds another design and `GENERATOR_VERSION` stays untouched.
 A message's **gist** is its class and first
 60 characters less digits, and the report groups seeds by it.
 
@@ -2758,9 +2785,9 @@ A message's **gist** is its class and first
 across, beside or clear of the base), so every feature that reads a B-Rep
 meets one it must refuse by name.
 
-    tools/fuzz.py run --from 0 --count 1000 [--jobs N] [--timeout 90] [--out DIR]
-    tools/fuzz.py one SEED [--design] [--minimise] [--asan] [--keep]
-    tools/fuzz.py replay CASE.jsonl
+    tools/fuzz.py run --from 0 --count 1000 [--jobs N] [--timeout 90] [--out DIR] [--metamorphic]
+    tools/fuzz.py one SEED [--design] [--minimise] [--metamorphic] [--asan] [--keep]
+    tools/fuzz.py replay CASE.jsonl [--metamorphic]
     tools/fuzz.py self-test
 
 `run` gives each worker one headless instance (`smoke_app`'s isolation),
@@ -2783,12 +2810,14 @@ fixed goes to [known-bugs.md](../known-bugs.md) with its case in
 `tests/fuzz/open/`, which nothing runs until it moves. `tools/fuzz.py case
 RUN/<seed>.json` writes a case cut at its failing step, for a failure fixed
 before it was minimised.
-`fuzz_seeds_smoke` (headless suite) runs a fixed list of clean seeds, each in
-an instance of its own, and fails on any finding and on `generator`; the list
-belongs to one `GENERATOR_VERSION`, and changes only with the generator.
-`fuzz_design.py`'s self-test, run first, feeds the checks a cut that adds, a
-union that breaks the identity and a reopen with another volume, and a
-failure planted at step 5 of 8 that needs step 2 must minimise to those two.
+`fuzz_seeds_smoke` (headless suite) runs a fixed list of seeds (`0..39`,
+kept fixed so [the action matrix](#action-matrix) stays aligned), each in an
+instance of its own, running `--metamorphic` on every seed outside
+`OPEN_METAMORPHIC` and baseline checks + boolean identities on all 40; seeds
+that fail `--metamorphic` sit in `tests/fuzz/open/` until fixed.
+`fuzz_design.py`'s self-test, run first, plants one failure per check (including
+every `--metamorphic` class) and verifies that a failure planted at step 5 of
+8 that needs step 2 minimises to `[2, 5]`.
 
 ## Kernel cases
 

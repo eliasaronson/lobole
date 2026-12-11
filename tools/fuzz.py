@@ -6,9 +6,10 @@
 
     tools/fuzz.py run [--from 0] [--count 1000] [--jobs N] [--timeout 90]
                       [--out scratch/fuzz/<stamp>/] [--binary build/lobole]
-    tools/fuzz.py one <seed> [--design] [--minimise] [--asan] [--keep]
-                      [--out CASE.jsonl]
-    tools/fuzz.py replay <case.jsonl>
+                      [--mesh-body] [--metamorphic]
+    tools/fuzz.py one <seed> [--design] [--minimise] [--metamorphic] [--asan]
+                      [--keep] [--out CASE.jsonl]
+    tools/fuzz.py replay <case.jsonl> [--metamorphic]
     tools/fuzz.py case RUN/<seed>.json [--out CASE.jsonl]
     tools/fuzz.py self-test
 
@@ -254,7 +255,8 @@ def cmd_run(args):
             [sys.executable, os.path.abspath(__file__), "_worker",
              "--binary", args.binary, "--out", out, "--timeout",
              str(args.timeout), "--seeds", ",".join(map(str, mine))] +
-            (["--mesh-body"] if args.mesh_body else [])))
+            (["--mesh-body"] if args.mesh_body else []) +
+            (["--metamorphic"] if args.metamorphic else [])))
     print(f"fuzz: {len(seeds)} seeds on {len(procs)} workers "
           f"(pids {' '.join(str(p.pid) for p in procs)}) into {out}",
           flush=True)
@@ -350,7 +352,7 @@ def cmd_one(args):
         inst = holder["inst"]
         inst.deadline = time.time() + args.timeout
         try:
-            got = fd.run_design(inst.timed, cand)
+            got = fd.run_design(inst.timed, cand, seed=args.seed)
         except (ConnectionError, OSError) as e:
             cls = "hang" if "timed out" in str(e) else "crash"
             got = {"class": cls, "gist": fd.gist(cls, str(e))}
@@ -394,7 +396,7 @@ def replay_case(d, path):
     """A case file's design, run with the checks. Returns the outcome."""
     with open(path) as f:
         header = json.loads(f.readline())["fuzz"]
-    return fd.run_design(d, header["design"]), header
+    return fd.run_design(d, header["design"], seed=header.get("seed", 0)), header
 
 
 def cmd_replay(args):
@@ -424,9 +426,12 @@ def main():
     r.add_argument("--out", default="")
     r.add_argument("--mesh-body", action="store_true",
                    help="every design gets a mesh body as its second step")
+    r.add_argument("--metamorphic", action="store_true",
+                   help="run the seven metamorphic end checks on every seed")
     o = sub.add_parser("one", parents=[common])
     o.add_argument("seed", type=int)
     o.add_argument("--minimise", action="store_true")
+    o.add_argument("--metamorphic", action="store_true")
     o.add_argument("--asan", action="store_true")
     o.add_argument("--keep", action="store_true")
     o.add_argument("--design", action="store_true",
@@ -434,6 +439,7 @@ def main():
     o.add_argument("--out", default="")
     p = sub.add_parser("replay", parents=[common])
     p.add_argument("case")
+    p.add_argument("--metamorphic", action="store_true")
     c = sub.add_parser("case", parents=[common])
     c.add_argument("seed_json", help="a run's <seed>.json")
     c.add_argument("--out", default="")
@@ -442,8 +448,10 @@ def main():
     w.add_argument("--seeds", required=True)
     w.add_argument("--out", required=True)
     w.add_argument("--mesh-body", action="store_true")
+    w.add_argument("--metamorphic", action="store_true")
     args = ap.parse_args()
     fd.MESH_BODY = getattr(args, "mesh_body", False)
+    fd.METAMORPHIC = getattr(args, "metamorphic", False)
     args.binary = os.path.abspath(getattr(args, "binary", default_binary()))
     if args.cmd == "run":
         return cmd_run(args)
