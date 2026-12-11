@@ -237,7 +237,7 @@
   "mirror": ["axis", "entity1", "entity2", "link", "near", "radius", "sketch_id", "sources"],
   "modify_feature": ["expect_revision", "feature", "feature_id", "fit", "index"],
   "motion_status": ["include_poses", "study", "trace"],
-  "motion_value": ["against", "at", "reading", "study", "take"],
+  "motion_value": ["against", "at", "expression", "reading", "readings", "study", "take", "unit"],
   "motion_video_status": [],
   "move_cam_op": ["id", "job", "to"],
   "move_to_folder": ["folder", "part"],

@@ -292,8 +292,9 @@ constexpr MethodDoc MotionMethods[] = {
      "A geometric reading at every sample of a motion study's STORED run "
      "(run_motion_study first; a stale or missing run is refused), and one "
      "number of its curve (docs/requirements/README.md#motion-values): "
-     "camber, toe, a damper's length, a wheel centre's height, a mate's "
-     "value. {study, reading, against?, take?, at?}. A reading is "
+     "camber, toe, a damper's length, a wheel centre's height, a roll centre, "
+     "a mate's value, or a formula over named readings. {study, reading | "
+     "(readings, expression, unit?), against?, take?, at?}. A reading is "
      "{quantity: angle, a, b: directions, about?: [x, y, z]} (deg: the "
      "angle between, or with `about` the signed angle from b to a seen "
      "along it, followed through 180) | {quantity: distance, a, b: points, "
@@ -301,26 +302,32 @@ constexpr MethodDoc MotionMethods[] = {
      "b along it) | {quantity: position, a: a point, along: [x, y, z]} "
      "(mm: its coordinate along it) | {quantity: mate, mate} (a revolute's "
      "deg, a slider's mm). A point is {occurrence, point_mm: [x, y, z] in "
-     "its part's coordinates} or {occurrence, anchor: a mate anchor -- "
-     "{frame: id} | {origin: true} | {face: {feature_id, element}, "
-     "snap_edge?, snap_edge2?} -- its origin}; a direction is [x, y, z] in "
-     "the assembly's frame (fixed), {occurrence, direction} (part "
-     "coordinates) or {occurrence, anchor} (its Z). Only top-level "
-     "occurrences, which the run places. `against` is a second reading the "
-     "first is a function of (the driver, deg or mm, when omitted). `take`: "
-     "at (the reading where against is `at`, interpolated) | slope (d "
-     "reading / d against at `at`, a parabola through the three samples "
-     "round it: camber gain deg/mm, a motion ratio mm/mm) | min | max | "
-     "span (max - min). `at` is in the against reading's unit (the "
-     "driver's: deg or mm), required by at and slope and refused by the "
-     "rest; one outside the sampled range is refused, never extrapolated, "
-     "and so is an against that turns back over the samples. An unsolved "
-     "sample is refused: the reading there is unknown. Answers the curve "
-     "`samples` [{driver, x, y}] and, with a take, `value` and `unit` "
-     "(the reading's, or y_unit/x_unit for a slope). The requirement kind "
-     "`motion_value` holds one.",
-     "study:int>=0, reading:object, against?:object, "
-     "take?:string, at?:number",
+     "its part's coordinates}, {occurrence, anchor} (a mate anchor's origin), "
+     "or a construction: {intersect: [line, line], plane: {normal, through?}} "
+     "(projected crossing; unresolved when parallel within 1e-9), "
+     "{instant_centre: {of: occurrence, relative_to?: occurrence, plane}}, "
+     "{lowest_on: {circle: {centre, axis, radius_mm}, along}}, or "
+     "{mirror: {point, plane}}. A line is {through: [point, point]} or "
+     "{point, direction}. A direction is [x, y, z] in the assembly's frame "
+     "(fixed), {occurrence, direction} (part coordinates), {occurrence, "
+     "anchor} (its Z), or a construction: {velocity: {of: point, "
+     "relative_to?: occurrence}}, {square_to: {direction, in: {normal}}}, or "
+     "{mirror: {direction, plane}}. Only top-level occurrences, which the run "
+     "places. A formula reading passes `readings` ({name: reading}), "
+     "`expression` (evaluated per sample alongside project variables; trig in "
+     "deg) and optional `unit` (default unitless). `against` is a second "
+     "reading the first is a function of (the driver, deg or mm, when "
+     "omitted). `take`: at (interpolated) | slope (d reading / d against at "
+     "`at`, a parabola through the three samples round it: camber gain "
+     "deg/mm, motion ratio mm/mm) | min | max | span (max - min). `at` is in "
+     "the against reading's unit (the driver's: deg or mm), required by at "
+     "and slope and refused by the rest; one outside the sampled range or an "
+     "against that turns back is refused, never extrapolated. An unsolved "
+     "sample is refused. Answers `samples` [{driver, x, y}], `points_mm` "
+     "(world mm per sample when the reading constructs points), and with a "
+     "take `value` and `unit` (the reading's, or y_unit/x_unit for a slope).",
+     "study:int>=0, reading?:object, readings?:object, expression?:string, "
+     "unit?:string, against?:object, take?:string, at?:number",
      remote::NoFlags, remote::Returns<MotionValueAnswer>()},
     {"set_motion_pose",
      "Scrub: drive the study's mate to {t} (0..1 along the range) and "
@@ -1963,17 +1970,14 @@ std::optional<json> HandleMotionRpc(ui::AppState& state, const std::string& m,
     return remote::Answer(out);
   }
   if (m == "motion_value") {
-    // rpc-params: study, reading, against, take, at
+    // rpc-params: study, reading, readings, expression, unit, against, take, at
     AssemblyDocument& asmDoc = NeedAssembly(state);
     const motionvalue::Spec spec = motionvalue::ParseSpec(p.raw_view(), false);
     const MotionStudy& s = NeedStudy(asmDoc, p);
-    (void)p.at("reading");
-    if (p.contains("against"))
-      (void)p.at("against");
-    if (p.contains("take"))
-      (void)p.at("take");
-    if (p.contains("at"))
-      (void)p.at("at");
+    for (const char* k :
+         {"reading", "readings", "expression", "unit", "against", "take", "at"})
+      if (p.contains(k))
+        (void)p.at(k);
     if (const std::string why = motionvalue::WhyNot(asmDoc, spec); !why.empty())
       throw std::runtime_error("motion_value: " + why);
     const motion::Result* run = ui::MotionResultFor(state, s.id);
@@ -1982,9 +1986,9 @@ std::optional<json> HandleMotionRpc(ui::AppState& state, const std::string& m,
           "motion_value reads a stored run, and study " + std::to_string(s.id) +
           " has " + (run ? "a stale one (its inputs changed)" : "none") +
           ": run_motion_study first");
-    const motionvalue::Series series =
-        motionvalue::Evaluate(asmDoc, ui::PartResolverFor(state),
-                              ui::AssemblyResolverFor(state), s, *run, spec);
+    const motionvalue::Series series = motionvalue::Evaluate(
+        asmDoc, ui::PartResolverFor(state), ui::AssemblyResolverFor(state), s,
+        *run, spec, state.projectSymbols);
     // The curve, as motionvalue::SeriesJson says it.
     MotionValueAnswer out;
     out.driver_unit = series.driverUnit;
@@ -1993,6 +1997,13 @@ std::optional<json> HandleMotionRpc(ui::AppState& state, const std::string& m,
     for (size_t i = 0; i < series.y.size(); i++)
       out.samples.push_back(
           MotionValueSample{series.driver[i], series.x[i], series.y[i]});
+    if (series.pointsMm) {
+      std::vector<std::array<double, 3>> pts;
+      pts.reserve(series.pointsMm->size());
+      for (const glm::dvec3& pt : *series.pointsMm)
+        pts.push_back({pt.x, pt.y, pt.z});
+      out.points_mm = std::move(pts);
+    }
     out.study = s.id;
     const auto range = [](const std::vector<double>& v) {
       return std::array<double, 2>{*std::min_element(v.begin(), v.end()),

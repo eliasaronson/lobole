@@ -252,7 +252,8 @@ struct MotionValueSample {
 };
 LOBOLE_RESULT(MotionValueSample, driver, x, y)
 
-// The curve (motionvalue::SeriesJson), its ranges, and with a take its one
+// The curve (motionvalue::SeriesJson), its ranges, constructed point path
+// (`points_mm`, when the reading constructs points), and with a take its one
 // number.
 struct MotionValueAnswer {
   uint64_t study;
@@ -262,6 +263,7 @@ struct MotionValueAnswer {
   std::array<double, 2> x_range;
   std::array<double, 2> y_range;
   std::vector<MotionValueSample> samples;
+  std::optional<std::vector<std::array<double, 3>>> points_mm;
   std::optional<std::string> take;
   std::optional<double> at;
   std::optional<double> value;
@@ -270,7 +272,8 @@ struct MotionValueAnswer {
   std::optional<double> at_driver;
 };
 LOBOLE_RESULT(MotionValueAnswer, study, driver_unit, x_unit, y_unit, x_range,
-              y_range, samples, take, at, value, unit, sample, at_driver)
+              y_range, samples, points_mm, take, at, value, unit, sample,
+              at_driver)
 
 // --- the study edits ---------------------------------------------------------
 

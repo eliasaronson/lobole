@@ -99,6 +99,10 @@ def motion_values(d, app):
     full = d.call("add_motion_study", driver=axle, dof="rotation", to=360,
                   samples=73, name="full turn", check_clash=False,
                   **{"from": 0})["id"]
+    q1 = d.call("add_motion_study", driver=axle, dof="rotation", to=60,
+                samples=25, name="quarter turn", check_clash=False,
+                **{"from": 0})["id"]
+    d.call("set_variable", name="k_scale", expression="2", scope="project")
     piston_x = {"quantity": "position",
                 "a": {"occurrence": piston, "point_mm": [0, 0, 0]},
                 "along": [1, 0, 0]}
@@ -112,6 +116,7 @@ def motion_values(d, app):
             reading=piston_x)
     d.call("run_motion_study", study=half)
     d.call("run_motion_study", study=full)
+    d.call("run_motion_study", study=q1)
     r = d.call("motion_value", study=half, reading=piston_x, take="slope",
                at=90)
     speed = -R * math.pi / 180
@@ -127,10 +132,64 @@ def motion_values(d, app):
     r = d.call("motion_value", study=half,
                reading={"quantity": "mate", "mate": axle}, take="span")
     close(r["value"], 180.0, 1e-6, "the driver's own span")
+    expect("points_mm" not in r, f"plain reading omits points_mm: {r.keys()}")
     refused(d, "motion_value", "accepted: at, slope, min, max, span",
             study=half, reading=piston_x, take="mean")
     refused(d, "motion_value", "unknown parameter 'step'", study=half, reading=piston_x,
             take="max", step=2)
+
+    # ---- Constructed points/directions and formula readings ----------------
+    pin_pt = {"occurrence": crank, "anchor": pin}
+    piston_pt = {"occurrence": piston, "point_mm": [0, 0, 0]}
+    ic_rod = {"instant_centre": {"of": rod, "plane": {"normal": [0, 1, 0]}}}
+    ic_lines = {
+        "intersect": [
+            {"through": [{"occurrence": crank, "point_mm": [0, 0, 0]}, pin_pt]},
+            {"point": piston_pt,
+             "direction": {"square_to": {"direction": {"velocity": {"of": piston_pt}},
+                                         "in": {"normal": [0, 1, 0]}}}}],
+        "plane": {"normal": [0, 1, 0]}}
+    theta45 = math.radians(45.0)
+    bx45 = R * math.cos(theta45) + math.sqrt(L * L - (R * math.sin(theta45)) ** 2)
+    r_ic = d.call("motion_value", study=q1,
+                  reading={"quantity": "position", "a": ic_rod, "along": [0, 0, 1]},
+                  take="at", at=45)
+    close(r_ic["value"], -bx45, 5e-2, "rod instant_centre Z at 45 deg")
+    expect(len(r_ic.get("points_mm", [])) == 25, "points_mm per sample")
+    close(r_ic["points_mm"][r_ic["sample"]][0], bx45, 5e-2, "points_mm x")
+    close(r_ic["points_mm"][r_ic["sample"]][2], -bx45, 5e-2, "points_mm z")
+    r_lines = d.call("motion_value", study=q1,
+                     reading={"quantity": "position", "a": ic_lines, "along": [0, 0, 1]},
+                     take="at", at=45)
+    close(r_lines["value"], -bx45, 5e-2, "intersect of square_to-velocity lines")
+    refused(d, "motion_value", "only translates", study=half,
+            reading={"quantity": "position", "a": ic_rod, "along": [0, 0, 1]})
+
+    top_of_pin = {"lowest_on": {
+        "circle": {"centre": pin_pt, "axis": [0, 1, 0], "radius_mm": 5.0},
+        "along": [0, 0, 1]}}
+    r_low = d.call("motion_value", study=half,
+                   reading={"quantity": "position", "a": top_of_pin, "along": [0, 0, 1]},
+                   take="at", at=90)
+    close(r_low["value"], -R + 5.0, 1e-2, "lowest_on circle top at 90 deg")
+    mir_pin = {"mirror": {"point": pin_pt, "plane": {"normal": [0, 0, 1]}}}
+    r_mir = d.call("motion_value", study=half,
+                   reading={"quantity": "position", "a": mir_pin, "along": [0, 0, 1]},
+                   take="at", at=90)
+    close(r_mir["value"], R, 1e-2, "mirror point across Z=0 at 90 deg")
+
+    r_form = d.call("motion_value", study=half,
+                    readings={"px": piston_x, "pz": pin_z},
+                    expression="px + k_scale * pz", unit="mm",
+                    take="at", at=90)
+    close(r_form["value"], math.sqrt(L * L - R * R) - 2 * R, 5e-2,
+          "formula reading with project variable")
+    expect(r_form["unit"] == "mm" and "points_mm" not in r_form, r_form)
+    refused(d, "motion_value", "intersect, instant_centre, lowest_on, mirror",
+            study=half,
+            reading={"quantity": "position", "a": {"bogus": {}}, "along": [0, 0, 1]})
+    refused(d, "motion_value", "ONE of `reading`", study=half,
+            reading=piston_x, readings={"px": piston_x}, expression="px")
 
     # ---- As requirements -------------------------------------------------
     sp = add(d, "piston speed at 90", {
