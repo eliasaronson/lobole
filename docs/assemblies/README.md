@@ -1391,6 +1391,22 @@ the tree as visibility is (`FlatInstance::inBom`). The BOM's total is then
 the product's mass and `mass_properties`' the assembly's, with the stand-in.
 A mirrored copy of one is one too.
 
+### Reference parts
+
+A master skeleton or keep-out envelope marked **Reference part** on the part
+itself (`set_part_reference`, Variables > **Source**;
+[derived.md#reference-parts](../modeling/derived.md#reference-parts)) differs
+from an `in_bom: false` stand-in: every body produced at regeneration is stamped
+`reference`, and a 0-body Frame-only skeleton still counts as a reference part.
+Its occurrences are omitted not only from the BOM and `check_sources`, but also
+from assembly `mass_properties`, clash and contact sweeps (`clash`,
+`contact_report`, `interference`), `check_attachment`, FEM studies,
+STEP/STL/`export_visual`, drawing views, and `render_still`. In the assembly
+viewport while **Show Reference Geometry** is enabled
+(`view.toggle_reference_geometry`, `Ctrl+Shift+G`, default on), its bodies draw
+translucent without outlines (still pickable for mates) and its active `Frame`
+features draw as RGB triads.
+
 ## Part sources
 
 Every part is BOUGHT or MADE, and the project says which
