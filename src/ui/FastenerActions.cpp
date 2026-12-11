@@ -1468,11 +1468,13 @@ std::optional<PatternPick> PatternOfRim(AppState& state, const RimPick& rim) {
       if (hp == nullptr || hp->IsSuppressed() || !hp->GetError().empty() ||
           HolesOn(*leaf.part, *hp).empty())
         continue;
-      const glm::dvec3 jz = glm::normalize(glm::dvec3(hp->JointFrame()[2]));
+      const glm::dvec3 jz = glm::normalize(assembly::HandedPoint(
+          glm::dvec3(hp->JointFrame()[2]), leaf.mirrored));
       if (std::abs(glm::dot(jz, ax)) < std::cos(glm::radians(1.0)))
         continue;
       for (const PatternHole& h : hp->Holes()) {
-        const glm::dvec3 d = h.position - c;
+        const glm::dvec3 d =
+            assembly::HandedPoint(h.position, leaf.mirrored) - c;
         if (glm::length(d - glm::dot(d, ax) * ax) < 1e-3)
           return PatternPick{leaf.rootOccurrenceId, leaf.innerIds, hp->GetId()};
       }
@@ -1607,16 +1609,31 @@ PatternFastenerFit FitFastenersToPattern(AppState& state,
       }
     }
   }
+  const assembly::PartResolver partById = PartResolverFor(state);
+  const auto unmirroredDoc = [&](const assembly::FlatInstance& f) {
+    if (f.mirrored && partById)
+      if (const Document* d = partById(f.partId, f.configurationId))
+        return d;
+    return f.part;
+  };
   glm::dmat4 leafWorld(1.0);
   for (const assembly::FlatInstance& f : flat)
     if (&f == leaf)
       leafWorld = f.world;
   // The far end of hole `h`'s joint: the rim of the last chained pattern's
   // hole on its axis, on the side away from that pattern's joint frame.
+  // RimOfPatternHole compares body geometry against the unmirrored JointFrame,
+  // while `leaf->part` on a mirrored leaf carries MirroredBody geometry, so
+  // resolve the unmirrored document for rim selection.
   const auto farEndOf = [&](const PatternHole& h) -> std::optional<RimPick> {
-    const glm::dvec3 at = glm::dvec3(leafWorld * glm::dvec4(h.position, 1.0));
+    const glm::dvec3 at = glm::dvec3(
+        leafWorld *
+        glm::dvec4(assembly::HandedPoint(h.position, leaf->mirrored), 1.0));
     const glm::dvec3 ax = glm::normalize(glm::dvec3(
-        leafWorld * glm::dvec4(glm::dvec3(hp->JointFrame()[2]), 0.0)));
+        leafWorld *
+        glm::dvec4(assembly::HandedPoint(glm::dvec3(hp->JointFrame()[2]),
+                                         leaf->mirrored),
+                   0.0)));
     for (auto it = chain.rbegin(); it != chain.rend(); ++it) {
       for (const PlacedPattern::Hole& ph : it->holes) {
         const glm::dvec3 d = ph.world - at;
@@ -1630,8 +1647,8 @@ PatternFastenerFit FitFastenersToPattern(AppState& state,
         if (pl == nullptr || pl->part == nullptr)
           break;
         std::string ignored;
-        if (const std::optional<ElementRef> r =
-                RimOfPatternHole(*pl->part, *it->pattern, ph.id, &ignored))
+        if (const std::optional<ElementRef> r = RimOfPatternHole(
+                *unmirroredDoc(*pl), *it->pattern, ph.id, &ignored))
           return RimPick{it->occurrence, *r, it->innerPath};
         break;
       }
@@ -1643,10 +1660,11 @@ PatternFastenerFit FitFastenersToPattern(AppState& state,
   // them all.
   std::vector<RimPick> rims;
   std::vector<FastenerRequest> reqs;
+  const Document* leafDoc = unmirroredDoc(*leaf);
   for (const PatternHole& h : hp->Holes()) {
     std::string why;
     const std::optional<ElementRef> rim =
-        RimOfPatternHole(*leaf->part, *hp, h.id, &why);
+        RimOfPatternHole(*leafDoc, *hp, h.id, &why);
     if (!rim)
       return fail("hole " + std::to_string(h.id) + " of '" + out.label +
                   "': " + why);

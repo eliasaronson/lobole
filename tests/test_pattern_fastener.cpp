@@ -766,3 +766,81 @@ TEST_CASE("A fastener mate is marked, saved, and read from an older file's "
   CHECK_THROWS_WITH(DocumentIO::MateFromJson(notBool),
                     ContainsSubstring("true or false"));
 }
+
+TEST_CASE("A mirrored pattern joint resolves farEnd, PatternOfRim, and "
+          "unmirrored rims",
+          "[parts][pattern][assembly]") {
+  ui::AppState state = MakeState();
+  const uint64_t tabId = state.parts[0].id;
+  const uint64_t tabPattern = TabWithPattern(*state.document, true);
+  const size_t panelSlot = ui::AddPart(state, "Panel");
+  const uint64_t panelId = state.parts[panelSlot].id;
+  const uint64_t panelPattern = PanelWithCopy(state, tabId, tabPattern);
+
+  const size_t plateSlot = ui::AddPart(state, "Plate");
+  state.document->AddFeature(std::make_unique<BoxFeature>(
+      "Plate", glm::vec3(-40, -30, -30), 80, 60, 10));
+  REQUIRE(state.document->Regenerate());
+  const uint64_t plateId = state.parts[plateSlot].id;
+
+  ui::SetActivePart(state, ui::AddAssembly(state, "Top"));
+  AssemblyDocument& top = *state.assembly;
+  Occurrence ot;
+  ot.name = "Tab";
+  ot.partId = tabId;
+  ot.fixed = true;
+  ot.mirror = true;
+  ot.position = {10, -40, 300};
+  ot.orientation = glm::angleAxis(0.7, glm::normalize(glm::dvec3(1, 2, 3)));
+  const uint64_t tabOcc = top.AddOccurrence(ot);
+
+  Occurrence op;
+  op.name = "Panel";
+  op.partId = panelId;
+  op.mirror = true;
+  op.position = {500, 0, 0};
+  const uint64_t panelOcc = top.AddOccurrence(op);
+
+  Occurrence oplate;
+  oplate.name = "Plate";
+  oplate.partId = plateId;
+  oplate.fixed = true;
+  oplate.mirror = true;
+  oplate.position = ot.position;
+  oplate.orientation = ot.orientation;
+  top.AddOccurrence(oplate);
+
+  const std::vector<ui::PatternPair> pairs = {
+      {On(tabOcc, tabPattern), On(panelOcc, panelPattern)}};
+  const ui::PatternMatePlan plan = ui::PlanPatternMates(state, pairs, false);
+  INFO(plan.why);
+  REQUIRE(plan.ok);
+  REQUIRE(ui::AddPatternMates(state, pairs, plan, "", 0, "", false).size() ==
+          1);
+
+  const HolePatternFeature& panelCopy = PatternOf(state, panelId, panelPattern);
+  std::string why;
+  const std::optional<ElementRef> rim = ui::RimOfPatternHole(
+      *ui::PartDocById(state, panelId), panelCopy, 0, &why);
+  INFO(why);
+  REQUIRE(rim);
+  const std::optional<ui::PatternPick> picked =
+      ui::PatternOfRim(state, ui::RimPick{panelOcc, *rim, {}});
+  REQUIRE(picked);
+  CHECK(picked->occurrence == panelOcc);
+  CHECK(picked->innerPath.empty());
+  CHECK(picked->featureId == panelPattern);
+
+  ui::FastenerRequest req;
+  req.nut = "iso4032";
+  const ui::PatternFastenerFit placed = ui::FitFastenersToPattern(
+      state, ui::PatternPick{panelOcc, {}, panelPattern}, req);
+  INFO(placed.why);
+  REQUIRE(placed.ok);
+  CHECK(placed.fits.size() == 3);
+
+  const ui::FastenerReport rep = ui::CheckFasteners(state);
+  CHECK(rep.examined == 3);
+  for (const ui::FastenerCheck& c : rep.findings)
+    FAIL_CHECK(c.kind << ": " << c.why);
+}
