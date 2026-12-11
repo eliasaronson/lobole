@@ -384,28 +384,33 @@ std::shared_ptr<const Mesh> Mesh::Build(const CADShape& shape,
       plane.push_back(isPlane ? 1 : 0);
       any = any || isPlane;
     }
-    if (any) {
-      // each plane triangle's edges another triangle of its face shares
-      std::map<std::pair<uint32_t, uint32_t>, int> uses;
-      const auto key = [](uint32_t a, uint32_t b) {
-        return std::pair<uint32_t, uint32_t>{std::min(a, b), std::max(a, b)};
-      };
-      const auto onPlane = [&](size_t t) {
-        const uint32_t f = mesh->m_tris[t].face;
-        return f < plane.size() && plane[f];
-      };
-      for (size_t t = 0; t < mesh->m_tris.size(); t++)
-        if (onPlane(t))
-          for (int k = 0; k < 3; k++)
-            uses[key(tess.indices[3 * t + k],
-                     tess.indices[3 * t + (k + 1) % 3])]++;
-      for (size_t t = 0; t < mesh->m_tris.size(); t++)
-        if (onPlane(t))
-          for (int k = 0; k < 3; k++)
-            if (uses[key(tess.indices[3 * t + k],
-                         tess.indices[3 * t + (k + 1) % 3])] >= 2)
-              mesh->m_tris[t].inner |= static_cast<uint8_t>(1u << k);
+    if (any)
       mesh->m_planeFace = std::move(plane);
+    // Each triangle's edges shared with another triangle of its own face
+    // (boundary chords leave the bit 0): used by DistanceLessDeflection on
+    // planes and by graze detection on every face.
+    if (!mesh->m_tris.empty()) {
+      const auto edgeKey = [](uint32_t a, uint32_t b) -> uint64_t {
+        const uint32_t loIdx = std::min(a, b), hiIdx = std::max(a, b);
+        return (static_cast<uint64_t>(loIdx) << 32) | hiIdx;
+      };
+      std::vector<uint64_t> edges;
+      edges.reserve(mesh->m_tris.size() * 3);
+      for (size_t t = 0; t < mesh->m_tris.size(); t++)
+        for (int k = 0; k < 3; k++)
+          edges.push_back(edgeKey(tess.indices[3 * t + k],
+                                  tess.indices[3 * t + (k + 1) % 3]));
+      std::sort(edges.begin(), edges.end());
+      const auto isShared = [&](uint64_t key) {
+        auto it = std::lower_bound(edges.begin(), edges.end(), key);
+        return it != edges.end() && *it == key && (it + 1) != edges.end() &&
+               *(it + 1) == key;
+      };
+      for (size_t t = 0; t < mesh->m_tris.size(); t++)
+        for (int k = 0; k < 3; k++)
+          if (isShared(edgeKey(tess.indices[3 * t + k],
+                               tess.indices[3 * t + (k + 1) % 3])))
+            mesh->m_tris[t].inner |= static_cast<uint8_t>(1u << k);
     }
     // a float's half ulp at the farthest vertex, three of them
     const double farthest = glm::length(glm::max(glm::abs(lo), glm::abs(hi)));
@@ -1300,6 +1305,335 @@ Mesh::PointHit Mesh::ClosestTo(const glm::dvec3& point, double below) const {
   out.point = at;
   out.distance = std::sqrt(best2);
   return out;
+}
+
+namespace {
+
+// Slab test for segment p + t * (q - p) against [lo, hi] for t in [0, tMax].
+// Returns entry t (<= tMax), or +inf on miss.
+double RayBoxSegment(const glm::dvec3& p, const glm::dvec3& inv,
+                     const glm::dvec3& lo, const glm::dvec3& hi, double tMax,
+                     double pad) {
+  double t0 = 0.0, t1 = tMax;
+  for (int i = 0; i < 3; i++) {
+    double a = ((lo[i] - pad) - p[i]) * inv[i];
+    double b = ((hi[i] + pad) - p[i]) * inv[i];
+    if (a > b)
+      std::swap(a, b);
+    if (a > t0)
+      t0 = a;
+    if (b < t1)
+      t1 = b;
+    if (t0 > t1)
+      return std::numeric_limits<double>::infinity();
+  }
+  return t0;
+}
+
+bool RayTriSegment(const glm::dvec3& p, const glm::dvec3& dir,
+                   const glm::dvec3& a, const glm::dvec3& b,
+                   const glm::dvec3& c, double tMax, double eps, double& outT) {
+  const glm::dvec3 e1 = b - a, e2 = c - a;
+  const glm::dvec3 h = glm::cross(dir, e2);
+  const double det = glm::dot(e1, h);
+  if (std::abs(det) < 1e-300)
+    return false;
+  const double f = 1.0 / det;
+  const glm::dvec3 s = p - a;
+  const double u = f * glm::dot(s, h);
+  if (u < -eps || u > 1.0 + eps)
+    return false;
+  const glm::dvec3 q = glm::cross(s, e1);
+  const double v = f * glm::dot(dir, q);
+  if (v < -eps || u + v > 1.0 + eps)
+    return false;
+  const double tt = f * glm::dot(e2, q);
+  if (tt >= 0.0 && tt <= tMax) {
+    outT = tt;
+    return true;
+  }
+  return false;
+}
+
+double PointSegmentDist2(const glm::dvec3& p, const glm::dvec3& a,
+                         const glm::dvec3& b) {
+  const glm::dvec3 ab = b - a;
+  const double len2 = glm::dot(ab, ab);
+  if (len2 <= 1e-300)
+    return glm::dot(p - a, p - a);
+  const double t = std::clamp(glm::dot(p - a, ab) / len2, 0.0, 1.0);
+  const glm::dvec3 d = p - (a + ab * t);
+  return glm::dot(d, d);
+}
+
+double SegmentTriangleDist2(const glm::dvec3& p, const glm::dvec3& q,
+                            const glm::dvec3& a, const glm::dvec3& b,
+                            const glm::dvec3& c) {
+  double tHit = 0.0;
+  if (RayTriSegment(p, q - p, a, b, c, 1.0, 1e-12, tHit))
+    return 0.0;
+  double best =
+      std::min({SegmentDistance2(p, q, a, b), SegmentDistance2(p, q, b, c),
+                SegmentDistance2(p, q, c, a)});
+  const glm::dvec3 cp = ClosestOnTriangle(p, a, b, c);
+  best = std::min(best, glm::dot(p - cp, p - cp));
+  const glm::dvec3 cq = ClosestOnTriangle(q, a, b, c);
+  best = std::min(best, glm::dot(q - cq, q - cq));
+  return best;
+}
+
+} // namespace
+
+Mesh::RayHit Mesh::Segment(const glm::dvec3& p, const glm::dvec3& q) const {
+  RayHit best;
+  if (m_tris.empty() || m_nodes.empty())
+    return best;
+  const glm::dvec3 dir = q - p;
+  if (glm::dot(dir, dir) == 0.0)
+    return best;
+  const glm::dvec3 inv(1.0 / dir.x, 1.0 / dir.y, 1.0 / dir.z);
+  const double pad =
+      1e-12 * (1.0 + std::max({std::abs(m_min.x), std::abs(m_min.y),
+                               std::abs(m_min.z), std::abs(m_max.x),
+                               std::abs(m_max.y), std::abs(m_max.z)}));
+  double bestT = 1.0;
+  std::array<std::pair<uint32_t, double>, 64> stack;
+  size_t top = 0;
+  const double rootT =
+      RayBoxSegment(p, inv, m_nodes[0].lo, m_nodes[0].hi, bestT, pad);
+  if (rootT > bestT)
+    return best;
+  stack[top++] = {0, rootT};
+  while (top > 0) {
+    const auto [ni, entryT] = stack[--top];
+    if (entryT > bestT)
+      continue;
+    const Node& n = m_nodes[ni];
+    if (n.count > 0) {
+      for (uint32_t i = 0; i < n.count; i++) {
+        const uint32_t ti = m_order[n.start + i];
+        const Tri& tri = m_tris[ti];
+        if (RayBoxSegment(p, inv, tri.lo, tri.hi, bestT, pad) > bestT)
+          continue;
+        double tt = 0.0;
+        if (RayTriSegment(p, dir, tri.a, tri.b, tri.c, bestT, 1e-12, tt)) {
+          bestT = tt;
+          best.hit = true;
+          best.t = tt;
+          best.face = tri.face;
+          best.triangle = ti;
+        }
+      }
+      continue;
+    }
+    const Node& l = m_nodes[n.left];
+    const Node& r = m_nodes[n.right];
+    const double tl = RayBoxSegment(p, inv, l.lo, l.hi, bestT, pad);
+    const double tr = RayBoxSegment(p, inv, r.lo, r.hi, bestT, pad);
+    if (tl < tr) {
+      if (tr <= bestT)
+        stack[top++] = {n.right, tr};
+      if (tl <= bestT)
+        stack[top++] = {n.left, tl};
+    } else {
+      if (tl <= bestT)
+        stack[top++] = {n.left, tl};
+      if (tr <= bestT)
+        stack[top++] = {n.right, tr};
+    }
+  }
+  if (best.hit)
+    best.point = p + dir * best.t;
+  return best;
+}
+
+bool Mesh::AnyHit(const glm::dvec3& p, const glm::dvec3& q) const {
+  if (m_tris.empty() || m_nodes.empty())
+    return false;
+  const glm::dvec3 dir = q - p;
+  if (glm::dot(dir, dir) == 0.0)
+    return false;
+  const glm::dvec3 inv(1.0 / dir.x, 1.0 / dir.y, 1.0 / dir.z);
+  const double pad =
+      1e-12 * (1.0 + std::max({std::abs(m_min.x), std::abs(m_min.y),
+                               std::abs(m_min.z), std::abs(m_max.x),
+                               std::abs(m_max.y), std::abs(m_max.z)}));
+  std::array<uint32_t, 64> stack;
+  size_t top = 0;
+  if (RayBoxSegment(p, inv, m_nodes[0].lo, m_nodes[0].hi, 1.0, pad) > 1.0)
+    return false;
+  stack[top++] = 0;
+  while (top > 0) {
+    const Node& n = m_nodes[stack[--top]];
+    if (n.count > 0) {
+      for (uint32_t i = 0; i < n.count; i++) {
+        const Tri& tri = m_tris[m_order[n.start + i]];
+        if (RayBoxSegment(p, inv, tri.lo, tri.hi, 1.0, pad) > 1.0)
+          continue;
+        double tt = 0.0;
+        if (RayTriSegment(p, dir, tri.a, tri.b, tri.c, 1.0, 1e-12, tt))
+          return true;
+      }
+      continue;
+    }
+    const Node& l = m_nodes[n.left];
+    const Node& r = m_nodes[n.right];
+    const double tl = RayBoxSegment(p, inv, l.lo, l.hi, 1.0, pad);
+    const double tr = RayBoxSegment(p, inv, r.lo, r.hi, 1.0, pad);
+    if (tl < tr) {
+      if (tr <= 1.0)
+        stack[top++] = n.right;
+      if (tl <= 1.0)
+        stack[top++] = n.left;
+    } else {
+      if (tl <= 1.0)
+        stack[top++] = n.left;
+      if (tr <= 1.0)
+        stack[top++] = n.right;
+    }
+  }
+  return false;
+}
+
+std::vector<Mesh::RayHit> Mesh::SegmentAll(const glm::dvec3& p,
+                                           const glm::dvec3& q) const {
+  std::vector<RayHit> hits;
+  if (m_tris.empty() || m_nodes.empty())
+    return hits;
+  const glm::dvec3 dir = q - p;
+  if (glm::dot(dir, dir) == 0.0)
+    return hits;
+  const glm::dvec3 inv(1.0 / dir.x, 1.0 / dir.y, 1.0 / dir.z);
+  const double pad =
+      1e-12 * (1.0 + std::max({std::abs(m_min.x), std::abs(m_min.y),
+                               std::abs(m_min.z), std::abs(m_max.x),
+                               std::abs(m_max.y), std::abs(m_max.z)}));
+  std::array<uint32_t, 64> stack;
+  size_t top = 0;
+  if (RayBoxSegment(p, inv, m_nodes[0].lo, m_nodes[0].hi, 1.0, pad) > 1.0)
+    return hits;
+  stack[top++] = 0;
+  while (top > 0) {
+    const Node& n = m_nodes[stack[--top]];
+    if (n.count > 0) {
+      for (uint32_t i = 0; i < n.count; i++) {
+        const uint32_t ti = m_order[n.start + i];
+        const Tri& tri = m_tris[ti];
+        if (RayBoxSegment(p, inv, tri.lo, tri.hi, 1.0, pad) > 1.0)
+          continue;
+        double tt = 0.0;
+        if (RayTriSegment(p, dir, tri.a, tri.b, tri.c, 1.0, 1e-12, tt)) {
+          RayHit h;
+          h.hit = true;
+          h.t = tt;
+          h.face = tri.face;
+          h.triangle = ti;
+          h.point = p + dir * tt;
+          hits.push_back(h);
+        }
+      }
+      continue;
+    }
+    const Node& l = m_nodes[n.left];
+    const Node& r = m_nodes[n.right];
+    if (RayBoxSegment(p, inv, r.lo, r.hi, 1.0, pad) <= 1.0)
+      stack[top++] = n.right;
+    if (RayBoxSegment(p, inv, l.lo, l.hi, 1.0, pad) <= 1.0)
+      stack[top++] = n.left;
+  }
+  std::sort(hits.begin(), hits.end(),
+            [](const RayHit& a, const RayHit& b) { return a.t < b.t; });
+  return hits;
+}
+
+bool Mesh::IsGrazeHit(const RayHit& hit, const glm::dvec3& p,
+                      const glm::dvec3& q, double radius) const {
+  if (!hit.hit || hit.triangle >= m_tris.size())
+    return false;
+  const Tri& t = m_tris[hit.triangle];
+  const double r2 = radius * radius;
+  const glm::dvec3 vs[3] = {t.a, t.b, t.c};
+  for (int k = 0; k < 3; k++) {
+    if (t.inner & (1u << k))
+      continue;
+    if (PointSegmentDist2(hit.point, vs[k], vs[(k + 1) % 3]) <= r2)
+      return true;
+  }
+  const bool isPlane = t.face < m_planeFace.size() && m_planeFace[t.face];
+  if (!isPlane) {
+    const glm::dvec3 dir = q - p;
+    const double len = glm::length(dir);
+    if (len <= 0.0)
+      return false;
+    const glm::dvec3 n = glm::dvec3(t.n);
+    if (glm::dot(n, n) < 0.25 || std::abs(glm::dot(n, dir / len)) < 0.35)
+      return true;
+  }
+  return false;
+}
+
+bool Mesh::SegmentNearFaces(const glm::dvec3& p, const glm::dvec3& q,
+                            double radius, std::vector<uint32_t>& faces) const {
+  if (m_tris.empty() || m_nodes.empty() || radius < 0.0)
+    return false;
+  const glm::dvec3 dir = q - p;
+  if (glm::dot(dir, dir) == 0.0)
+    return false;
+  const glm::dvec3 inv(1.0 / dir.x, 1.0 / dir.y, 1.0 / dir.z);
+  const double pad =
+      radius + 1e-12 * (1.0 + std::max({std::abs(m_min.x), std::abs(m_min.y),
+                                        std::abs(m_min.z), std::abs(m_max.x),
+                                        std::abs(m_max.y), std::abs(m_max.z)}));
+  const double r2 = radius * radius;
+  const size_t before = faces.size();
+  std::array<uint32_t, 64> stack;
+  size_t top = 0;
+  if (RayBoxSegment(p, inv, m_nodes[0].lo, m_nodes[0].hi, 1.0, pad) > 1.0)
+    return false;
+  stack[top++] = 0;
+  while (top > 0) {
+    const Node& n = m_nodes[stack[--top]];
+    if (n.count > 0) {
+      for (uint32_t i = 0; i < n.count; i++) {
+        const Tri& tri = m_tris[m_order[n.start + i]];
+        const bool isPlane =
+            tri.face < m_planeFace.size() && m_planeFace[tri.face];
+        // A planar face matches the exact B-Rep plane across every interior
+        // triangle; only curved or straight boundary edges can differ.
+        if (isPlane && (tri.inner & 7u) == 7u)
+          continue;
+        if (RayBoxSegment(p, inv, tri.lo, tri.hi, 1.0, pad) > 1.0)
+          continue;
+        if (isPlane) {
+          const glm::dvec3 vs[3] = {tri.a, tri.b, tri.c};
+          bool hitEdge = false;
+          for (int k = 0; k < 3; k++) {
+            if (tri.inner & (1u << k))
+              continue;
+            if (SegmentDistance2(p, q, vs[k], vs[(k + 1) % 3]) <= r2) {
+              hitEdge = true;
+              break;
+            }
+          }
+          if (hitEdge && std::find(faces.begin() + before, faces.end(),
+                                   tri.face) == faces.end())
+            faces.push_back(tri.face);
+        } else if (SegmentTriangleDist2(p, q, tri.a, tri.b, tri.c) <= r2) {
+          if (std::find(faces.begin() + before, faces.end(), tri.face) ==
+              faces.end())
+            faces.push_back(tri.face);
+        }
+      }
+      continue;
+    }
+    const Node& l = m_nodes[n.left];
+    const Node& r = m_nodes[n.right];
+    if (RayBoxSegment(p, inv, r.lo, r.hi, 1.0, pad) <= 1.0)
+      stack[top++] = n.right;
+    if (RayBoxSegment(p, inv, l.lo, l.hi, 1.0, pad) <= 1.0)
+      stack[top++] = n.left;
+  }
+  return faces.size() > before;
 }
 
 bool Mesh::Contains(const glm::dvec3& point) const {

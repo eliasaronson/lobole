@@ -16,6 +16,7 @@
 #include "core/MeasureContainment.h"
 #include "core/MeasureSeal.h"
 #include "core/MeasureSections.h"
+#include "core/MeasureSight.h"
 #include "core/MeshCollide.h"
 #include "core/MeshMeasure.h"
 #include "core/Occurrence.h"
@@ -649,6 +650,45 @@ static constexpr MethodDoc ContactMethods[] = {
      "requirement kind `contained_in` bounds protrusion_mm.",
      "a:int|string, b:int|string", remote::NoFlags,
      remote::Returns<ContainmentAnswer>()},
+    {"ray_cast",
+     "Cast one or more straight rays against the visible placed bodies of the "
+     "active assembly (docs/inspect/README.md#line-of-sight), in millimetres: "
+     "{origin_mm, direction | to_mm, max_mm?, all?, ignore?}, or `rays` (a "
+     "list of ray objects), or `origins_mm` with `directions: {sphere: n}` "
+     "(n directions evenly over the unit sphere). Tests each ray against the "
+     "cached triangle trees in parallel, settling any graze within a body's "
+     "tessellation deflection on the B-Rep. Single-ray answers {hit, "
+     "occurrence? (path), body?, element? (face name), point_mm?, "
+     "distance_mm?, hits? (all crossings in order when `all`)}; batch/sphere "
+     "answers `rays` [{origin_mm, direction, hit, occurrence?, body?, "
+     "element?, point_mm?, distance_mm?, hits?}]. Refuses both `direction` "
+     "and `to_mm`, non-positive `max_mm`, empty lists, or unknown `ignore` "
+     "references before casting.",
+     "origin_mm?:number[3], direction?:number[3], to_mm?:number[3], "
+     "max_mm?:number>0, all?:bool, ignore?:any[], rays?:object[], "
+     "origins_mm?:any[], directions?:object",
+     remote::NoFlags, remote::Returns<RayCastAnswer>()},
+    {"line_of_sight",
+     "Check straight-line visibility between two regions `from` and `to` of "
+     "the active assembly (docs/inspect/README.md#line-of-sight), in "
+     "millimetres: `expect` is 'clear' (nothing may stand on a line) or "
+     "'blocked' (every line must cross one of `by`, occurrences or "
+     "{occurrence, bodies}). Each region is {points_mm: [...]}, {occurrence}, "
+     "{occurrence, bodies}, or {occurrence, faces: [{feature_id, element}]}, "
+     "with optional `clip: {origin_mm, normal}`, or a list of regions (their "
+     "union). `from` may also be {groups: [{name?, points_mm, ignore?}]}; a "
+     "group holds when any of its points holds against all of `to`. Geometry "
+     "regions are sampled on their surface at `spacing_mm` (defaulting from "
+     "the region's box), facing samples only, ending one deflection short of "
+     "the target; grazes within deflection are settled on the B-Rep. Answers "
+     "{pass, lines, failing (failing lines, or failing groups with `groups`), "
+     "refined, spacing_mm, samples: {from, to}, deflection_mm, sampled: true, "
+     "points? / groups? [{holds, fraction, blocked_by}], blocked_by, "
+     "worst[]{from_mm, to_mm, blocked, occurrence?, body?, hit_mm?}}. Refused "
+     "before casting when any reference resolves to no surface.",
+     "from:object|any[], to:object|any[], expect:'clear'|'blocked', "
+     "by?:any[], ignore?:any[], spacing_mm?:number>0",
+     remote::NoFlags, remote::Returns<LineOfSightAnswer>()},
     {"interference",
      "Pairwise check between bodies or occurrences: {clash, volume_mm3, "
      "distance, "
@@ -2468,6 +2508,690 @@ json ContainmentJson(const Measure::ContainmentReport& r) {
 
 json SealJson(const Measure::SealReport& r) { return Answer(SealOf(r)); }
 
+namespace {
+
+glm::dvec3 SightVec3(const json& v, const std::string& what) {
+  if (!v.is_array() || v.size() != 3)
+    throw std::runtime_error(what + " must be [x, y, z]");
+  glm::dvec3 out{0.0};
+  for (int i = 0; i < 3; i++) {
+    if (!v[i].is_number())
+      throw std::runtime_error(what + "[" + std::to_string(i) +
+                               "] must be a number");
+    out[i] = v[i].get<double>();
+    if (!std::isfinite(out[i]))
+      throw std::runtime_error(what + "[" + std::to_string(i) +
+                               "] must be finite");
+  }
+  return out;
+}
+
+void SightCheckAllowedKeys(const json& obj,
+                           std::initializer_list<const char*> allowed,
+                           const std::string& what) {
+  for (auto it = obj.begin(); it != obj.end(); ++it) {
+    bool ok = false;
+    for (const char* k : allowed)
+      if (it.key() == k) {
+        ok = true;
+        break;
+      }
+    if (!ok)
+      throw std::runtime_error(what + ": unknown key '" + it.key() + "'");
+  }
+}
+
+std::vector<uint64_t> ResolveSightOccurrence(ui::AppState& state, const json& v,
+                                             const std::string& what) {
+  if (v.is_number_integer()) {
+    const int64_t id = v.get<int64_t>();
+    if (id < 0)
+      throw std::runtime_error(what + ": occurrence id " + v.dump() +
+                               " must be non-negative");
+    const auto r = sight::Scene::ResolveOccurrenceId(*state.assembly,
+                                                     static_cast<uint64_t>(id));
+    if (!r)
+      throw std::runtime_error(what + ": " + r.error());
+    return *r;
+  }
+  if (v.is_string()) {
+    const auto r = sight::Scene::ResolveOccurrence(
+        *state.assembly, ui::PartResolverFor(state),
+        ui::AssemblyResolverFor(state), v.get<std::string>());
+    if (!r)
+      throw std::runtime_error(what + ": " + r.error());
+    return *r;
+  }
+  throw std::runtime_error(
+      what + " must be an occurrence id, name, or path (\"Unit/Part\")");
+}
+
+void ParseBodyFilterList(const json& bodiesVal,
+                         std::vector<std::string>& bodyNames,
+                         std::vector<size_t>& bodyIndices,
+                         const std::string& what) {
+  if (!bodiesVal.is_array() || bodiesVal.empty())
+    throw std::runtime_error(what + ": bodies must be a non-empty list");
+  for (size_t i = 0; i < bodiesVal.size(); i++) {
+    const json& b = bodiesVal[i];
+    if (b.is_string()) {
+      bodyNames.push_back(b.get<std::string>());
+    } else if (b.is_number_integer()) {
+      const int64_t idx = b.get<int64_t>();
+      if (idx < 0)
+        throw std::runtime_error(what + ": negative body index " +
+                                 std::to_string(idx));
+      bodyIndices.push_back(static_cast<size_t>(idx));
+    } else {
+      throw std::runtime_error(what + ": bodies[" + std::to_string(i) +
+                               "] must be a body name or integer index");
+    }
+  }
+}
+
+std::vector<size_t> ResolveSightTargets(ui::AppState& state,
+                                        const sight::Scene& scene,
+                                        const json& listVal, bool allowEmpty,
+                                        bool requireMatter,
+                                        const std::string& what) {
+  if (!listVal.is_array())
+    throw std::runtime_error(what + " must be a list");
+  if (!allowEmpty && listVal.empty())
+    throw std::runtime_error(what + " must not be empty");
+  std::vector<size_t> items;
+  const auto parts = ui::PartResolverFor(state);
+  const auto asms = ui::AssemblyResolverFor(state);
+  (void)parts;
+  (void)asms;
+  for (size_t i = 0; i < listVal.size(); i++) {
+    const json& entry = listVal[i];
+    const std::string label = what + "[" + std::to_string(i) + "]";
+    std::vector<uint64_t> chain;
+    std::vector<std::string> bodyNames;
+    std::vector<size_t> bodyIndices;
+    bool hasBodyFilter = false;
+    std::string dispLabel;
+    if (entry.is_object()) {
+      SightCheckAllowedKeys(entry, {"occurrence", "bodies"}, label);
+      if (!entry.contains("occurrence"))
+        throw std::runtime_error(label + " requires 'occurrence'");
+      chain = ResolveSightOccurrence(state, entry.at("occurrence"), label);
+      dispLabel = entry.at("occurrence").is_string()
+                      ? entry.at("occurrence").get<std::string>()
+                      : ChainText(chain);
+      if (entry.contains("bodies")) {
+        hasBodyFilter = true;
+        ParseBodyFilterList(entry.at("bodies"), bodyNames, bodyIndices, label);
+      }
+    } else {
+      chain = ResolveSightOccurrence(state, entry, label);
+      dispLabel =
+          entry.is_string() ? entry.get<std::string>() : ChainText(chain);
+    }
+
+    if (requireMatter) {
+      const auto r =
+          scene.ResolveItems(chain, bodyNames, bodyIndices, hasBodyFilter,
+                             hasBodyFilter, dispLabel);
+      if (!r)
+        throw std::runtime_error(what + ": " + r.error());
+      for (size_t idx : *r)
+        if (std::find(items.begin(), items.end(), idx) == items.end())
+          items.push_back(idx);
+    } else {
+      // `ignore`: allow hidden/empty occurrences as long as the occurrence
+      // exists, and validate body filter if any visible leaf matches.
+      const auto r = scene.ResolveItems(chain, bodyNames, bodyIndices,
+                                        hasBodyFilter, true, dispLabel);
+      if (r) {
+        for (size_t idx : *r)
+          if (std::find(items.begin(), items.end(), idx) == items.end())
+            items.push_back(idx);
+      } else if (hasBodyFilter) {
+        // Check if visible leaves exist and the body name was bad.
+        for (const sight::Scene::Item& it : scene.Items()) {
+          if (it.idChain.size() >= chain.size() &&
+              std::equal(chain.begin(), chain.end(), it.idChain.begin()))
+            throw std::runtime_error(what + ": " + r.error());
+        }
+      }
+    }
+  }
+  return items;
+}
+
+sight::ClipPlane ParseClipPlane(const json& v, const std::string& what) {
+  if (!v.is_object())
+    throw std::runtime_error(what + " must be {origin_mm, normal}");
+  SightCheckAllowedKeys(v, {"origin_mm", "normal"}, what);
+  if (!v.contains("origin_mm") || !v.contains("normal"))
+    throw std::runtime_error(what + " requires origin_mm and normal");
+  sight::ClipPlane cp;
+  cp.origin = SightVec3(v.at("origin_mm"), what + ".origin_mm");
+  const glm::dvec3 n = SightVec3(v.at("normal"), what + ".normal");
+  const double len = glm::length(n);
+  if (len <= 1e-12)
+    throw std::runtime_error(what + ".normal must be non-zero");
+  cp.normal = n / len;
+  return cp;
+}
+
+std::vector<sight::ResolvedRegion> ParseSightRegions(ui::AppState& state,
+                                                     const sight::Scene& scene,
+                                                     const json& val,
+                                                     const std::string& what) {
+  std::vector<const json*> entries;
+  if (val.is_object()) {
+    entries.push_back(&val);
+  } else if (val.is_array()) {
+    if (val.empty())
+      throw std::runtime_error(what + " region list must not be empty");
+    for (size_t i = 0; i < val.size(); i++) {
+      if (!val[i].is_object())
+        throw std::runtime_error(what + "[" + std::to_string(i) +
+                                 "] must be a region object");
+      entries.push_back(&val[i]);
+    }
+  } else {
+    throw std::runtime_error(what + " must be a region object or list of them");
+  }
+
+  std::vector<sight::ResolvedRegion> out;
+  out.reserve(entries.size());
+  for (size_t i = 0; i < entries.size(); i++) {
+    const json& obj = *entries[i];
+    const std::string label =
+        entries.size() == 1 ? what : what + "[" + std::to_string(i) + "]";
+    SightCheckAllowedKeys(
+        obj, {"points_mm", "occurrence", "bodies", "faces", "clip"}, label);
+
+    const bool hasPts = obj.contains("points_mm");
+    const bool hasOcc = obj.contains("occurrence");
+    if (hasPts == hasOcc)
+      throw std::runtime_error(
+          label + " must specify either 'points_mm' or 'occurrence'");
+
+    sight::ResolvedRegion reg;
+    if (obj.contains("clip"))
+      reg.clip = ParseClipPlane(obj.at("clip"), label + ".clip");
+
+    if (hasPts) {
+      if (obj.contains("bodies") || obj.contains("faces"))
+        throw std::runtime_error(
+            label + ": 'bodies'/'faces' cannot be combined with 'points_mm'");
+      const json& pts = obj.at("points_mm");
+      if (!pts.is_array() || pts.empty())
+        throw std::runtime_error(label +
+                                 ".points_mm must be a non-empty list of "
+                                 "[x, y, z]");
+      reg.isPoints = true;
+      reg.label = label;
+      reg.points.reserve(pts.size());
+      for (size_t k = 0; k < pts.size(); k++)
+        reg.points.push_back(
+            SightVec3(pts[k], label + ".points_mm[" + std::to_string(k) + "]"));
+      out.push_back(std::move(reg));
+      continue;
+    }
+
+    const std::vector<uint64_t> chain =
+        ResolveSightOccurrence(state, obj.at("occurrence"), label);
+    const std::string occLabel = obj.at("occurrence").is_string()
+                                     ? obj.at("occurrence").get<std::string>()
+                                     : ChainText(chain);
+    reg.label = occLabel;
+
+    if (obj.contains("bodies") && obj.contains("faces"))
+      throw std::runtime_error(label +
+                               ": specify 'bodies' or 'faces', not both");
+
+    if (obj.contains("faces")) {
+      const json& fArr = obj.at("faces");
+      if (!fArr.is_array() || fArr.empty())
+        throw std::runtime_error(label + ".faces must be a non-empty list");
+      std::vector<ElementRef> refs;
+      refs.reserve(fArr.size());
+      for (size_t k = 0; k < fArr.size(); k++) {
+        const json& fj = fArr[k];
+        const std::string flabel = label + ".faces[" + std::to_string(k) + "]";
+        if (!fj.is_object())
+          throw std::runtime_error(flabel + " must be {feature_id, element}");
+        SightCheckAllowedKeys(fj, {"feature_id", "element"}, flabel);
+        if (!fj.contains("feature_id") || !fj.contains("element"))
+          throw std::runtime_error(flabel +
+                                   " requires 'feature_id' and 'element'");
+        if (!fj.at("feature_id").is_number_integer() ||
+            fj.at("feature_id").get<int64_t>() <= 0)
+          throw std::runtime_error(flabel +
+                                   ".feature_id must be a positive integer");
+        if (!fj.at("element").is_string() ||
+            fj.at("element").get<std::string>().empty())
+          throw std::runtime_error(flabel +
+                                   ".element must be a non-empty string");
+        refs.push_back({fj.at("feature_id").get<uint64_t>(),
+                        fj.at("element").get<std::string>()});
+      }
+      auto lf = scene.ResolveFaces(chain, refs, occLabel);
+      if (!lf)
+        throw std::runtime_error(label + ": " + lf.error());
+      reg.leaves = std::move(*lf);
+      out.push_back(std::move(reg));
+      continue;
+    }
+
+    std::vector<std::string> bodyNames;
+    std::vector<size_t> bodyIndices;
+    const bool hasBodyFilter = obj.contains("bodies");
+    if (hasBodyFilter)
+      ParseBodyFilterList(obj.at("bodies"), bodyNames, bodyIndices, label);
+    const auto resolved = scene.ResolveItems(chain, bodyNames, bodyIndices,
+                                             hasBodyFilter, true, occLabel);
+    if (!resolved)
+      throw std::runtime_error(label + ": " + resolved.error());
+    for (const size_t idx : *resolved)
+      reg.leaves.push_back({idx, {}, false});
+    out.push_back(std::move(reg));
+  }
+  return out;
+}
+
+sight::Scene BuildSightScene(ui::AppState& state) {
+  auto scene = sight::Scene::Build(*state.assembly, ui::PartResolverFor(state),
+                                   ui::AssemblyResolverFor(state));
+  if (!scene)
+    throw std::runtime_error("assembly cannot be walked: " + scene.error());
+  return std::move(*scene);
+}
+
+std::vector<RayCrossing> RayCrossingsOf(const sight::RayResult& r) {
+  std::vector<RayCrossing> out;
+  out.reserve(r.hits.size());
+  for (const sight::RayCrossing& c : r.hits)
+    out.push_back(
+        {c.occurrence, c.body, c.element, Xyz(c.point), c.distanceMm});
+  return out;
+}
+
+RayCastAnswer RunRayCast(ui::AppState& state, const RpcParams& p) {
+  const sight::Scene scene = BuildSightScene(state);
+
+  const bool hasRays = p.contains("rays");
+  const bool hasOrigins = p.contains("origins_mm");
+  const bool hasDirections = p.contains("directions");
+  const bool hasSingle =
+      p.contains("origin_mm") || p.contains("direction") || p.contains("to_mm");
+
+  if (hasRays && (hasSingle || hasOrigins || hasDirections))
+    throw std::runtime_error(
+        "ray_cast: 'rays' cannot be combined with 'origin_mm' or 'origins_mm'");
+  if ((hasOrigins || hasDirections) && hasSingle)
+    throw std::runtime_error(
+        "ray_cast: 'origins_mm'/'directions' cannot be combined with "
+        "'origin_mm'/'direction'/'to_mm'");
+  if (hasOrigins != hasDirections)
+    throw std::runtime_error(
+        "ray_cast: 'origins_mm' and 'directions' must be given together");
+  if (!hasRays && !hasOrigins && !hasSingle)
+    throw std::runtime_error(
+        "ray_cast: specify {origin_mm, direction | to_mm}, 'rays', or "
+        "{origins_mm, directions}");
+
+  double defaultMaxMm = 0.0;
+  if (p.contains("max_mm")) {
+    defaultMaxMm = p.at("max_mm").get<double>();
+    if (!std::isfinite(defaultMaxMm) || defaultMaxMm <= 0.0)
+      throw std::runtime_error("ray_cast: max_mm must be positive");
+  }
+  const bool defaultAll = p.value("all", false);
+  std::vector<size_t> defaultIgnore;
+  if (p.contains("ignore"))
+    defaultIgnore = ResolveSightTargets(state, scene, p.at("ignore"), true,
+                                        false, "ray_cast ignore");
+
+  const auto parseSingleRay = [&](const json& obj, const std::string& label,
+                                  double fallbackMax, bool fallbackAll,
+                                  const std::vector<size_t>& fallbackIgnore) {
+    if (!obj.is_object())
+      throw std::runtime_error(label + " must be an object");
+    SightCheckAllowedKeys(
+        obj, {"origin_mm", "direction", "to_mm", "max_mm", "all", "ignore"},
+        label);
+    if (!obj.contains("origin_mm"))
+      throw std::runtime_error(label + " requires 'origin_mm'");
+    const bool hasDir = obj.contains("direction");
+    const bool hasTo = obj.contains("to_mm");
+    if (hasDir && hasTo)
+      throw std::runtime_error(label +
+                               ": specify 'direction' or 'to_mm', not both");
+    if (!hasDir && !hasTo)
+      throw std::runtime_error(label + " requires 'direction' or 'to_mm'");
+
+    sight::RayQuery q;
+    q.origin = SightVec3(obj.at("origin_mm"), label + ".origin_mm");
+    q.maxDistanceMm = fallbackMax;
+    if (obj.contains("max_mm")) {
+      if (!obj.at("max_mm").is_number())
+        throw std::runtime_error(label + ".max_mm must be a number");
+      q.maxDistanceMm = obj.at("max_mm").get<double>();
+      if (!std::isfinite(q.maxDistanceMm) || q.maxDistanceMm <= 0.0)
+        throw std::runtime_error(label + ".max_mm must be positive");
+    }
+    if (hasDir) {
+      const glm::dvec3 d = SightVec3(obj.at("direction"), label + ".direction");
+      const double len = glm::length(d);
+      if (len <= 1e-12)
+        throw std::runtime_error(label + ".direction must be non-zero");
+      q.direction = d / len;
+    } else {
+      const glm::dvec3 to = SightVec3(obj.at("to_mm"), label + ".to_mm");
+      const glm::dvec3 delta = to - q.origin;
+      const double len = glm::length(delta);
+      if (len <= 1e-12)
+        throw std::runtime_error(label + ": 'to_mm' equals 'origin_mm'");
+      q.direction = delta / len;
+      if (!obj.contains("max_mm") && fallbackMax <= 0.0)
+        q.maxDistanceMm = len;
+    }
+    q.all = obj.contains("all") ? [&] {
+      if (!obj.at("all").is_boolean())
+        throw std::runtime_error(label + ".all must be a boolean");
+      return obj.at("all").get<bool>();
+    }()
+                                : fallbackAll;
+    q.ignoreItems = fallbackIgnore;
+    if (obj.contains("ignore")) {
+      for (size_t idx : ResolveSightTargets(state, scene, obj.at("ignore"),
+                                            true, false, label + ".ignore"))
+        if (std::find(q.ignoreItems.begin(), q.ignoreItems.end(), idx) ==
+            q.ignoreItems.end())
+          q.ignoreItems.push_back(idx);
+    }
+    return q;
+  };
+
+  if (hasSingle) {
+    if (!p.contains("origin_mm"))
+      throw std::runtime_error("ray_cast requires 'origin_mm'");
+    const bool hasDir = p.contains("direction");
+    const bool hasTo = p.contains("to_mm");
+    if (hasDir && hasTo)
+      throw std::runtime_error(
+          "ray_cast: specify 'direction' or 'to_mm', not both");
+    if (!hasDir && !hasTo)
+      throw std::runtime_error("ray_cast requires 'direction' or 'to_mm'");
+    sight::RayQuery q;
+    q.origin = SightVec3(p.at("origin_mm"), "ray_cast.origin_mm");
+    q.maxDistanceMm = defaultMaxMm;
+    if (hasDir) {
+      const glm::dvec3 d = SightVec3(p.at("direction"), "ray_cast.direction");
+      const double len = glm::length(d);
+      if (len <= 1e-12)
+        throw std::runtime_error("ray_cast.direction must be non-zero");
+      q.direction = d / len;
+    } else {
+      const glm::dvec3 to = SightVec3(p.at("to_mm"), "ray_cast.to_mm");
+      const glm::dvec3 delta = to - q.origin;
+      const double len = glm::length(delta);
+      if (len <= 1e-12)
+        throw std::runtime_error("ray_cast: 'to_mm' equals 'origin_mm'");
+      q.direction = delta / len;
+      if (defaultMaxMm <= 0.0)
+        q.maxDistanceMm = len;
+    }
+    q.all = defaultAll;
+    q.ignoreItems = std::move(defaultIgnore);
+
+    const sight::RayResult res = scene.CastRay(q);
+    RayCastAnswer out{};
+    out.hit = res.hit;
+    if (res.hit && !res.hits.empty()) {
+      out.occurrence = res.hits[0].occurrence;
+      out.body = res.hits[0].body;
+      out.element = res.hits[0].element;
+      out.point_mm = Xyz(res.hits[0].point);
+      out.distance_mm = res.hits[0].distanceMm;
+    }
+    if (q.all)
+      out.hits = RayCrossingsOf(res);
+    return out;
+  }
+
+  std::vector<sight::RayQuery> queries;
+  std::vector<bool> wantAll;
+  if (hasRays) {
+    const json& arr = p.at("rays");
+    if (!arr.is_array() || arr.empty())
+      throw std::runtime_error("ray_cast: 'rays' must be a non-empty list");
+    queries.reserve(arr.size());
+    wantAll.reserve(arr.size());
+    for (size_t i = 0; i < arr.size(); i++) {
+      auto q = parseSingleRay(arr[i], "rays[" + std::to_string(i) + "]",
+                              defaultMaxMm, defaultAll, defaultIgnore);
+      wantAll.push_back(q.all);
+      queries.push_back(std::move(q));
+    }
+  } else {
+    const json& originsJson = p.at("origins_mm");
+    if (!originsJson.is_array() || originsJson.empty())
+      throw std::runtime_error(
+          "ray_cast: 'origins_mm' must be a non-empty list of [x, y, z]");
+    std::vector<glm::dvec3> origins;
+    origins.reserve(originsJson.size());
+    for (size_t i = 0; i < originsJson.size(); i++)
+      origins.push_back(
+          SightVec3(originsJson[i], "origins_mm[" + std::to_string(i) + "]"));
+
+    const json& dirsJson = p.at("directions");
+    SightCheckAllowedKeys(dirsJson, {"sphere"}, "ray_cast.directions");
+    if (!dirsJson.contains("sphere") ||
+        !dirsJson.at("sphere").is_number_integer())
+      throw std::runtime_error(
+          "ray_cast.directions requires integer 'sphere' count");
+    const int64_t sphereN = dirsJson.at("sphere").get<int64_t>();
+    if (sphereN <= 0)
+      throw std::runtime_error("ray_cast.directions.sphere must be at least 1");
+    const std::vector<glm::dvec3> dirs =
+        sight::Scene::SphereDirections(static_cast<size_t>(sphereN));
+
+    queries.reserve(origins.size() * dirs.size());
+    wantAll.assign(origins.size() * dirs.size(), defaultAll);
+    for (const glm::dvec3& o : origins) {
+      for (const glm::dvec3& d : dirs) {
+        sight::RayQuery q;
+        q.origin = o;
+        q.direction = d;
+        q.maxDistanceMm = defaultMaxMm;
+        q.all = defaultAll;
+        q.ignoreItems = defaultIgnore;
+        queries.push_back(std::move(q));
+      }
+    }
+  }
+
+  const std::vector<sight::RayResult> results = scene.CastRays(queries);
+  RayCastAnswer out{};
+  auto& rows = out.rays.emplace();
+  rows.reserve(results.size());
+  for (size_t i = 0; i < results.size(); i++) {
+    const sight::RayResult& r = results[i];
+    RayCastRow row{};
+    row.origin_mm = Xyz(r.origin);
+    row.direction = Xyz(r.direction);
+    row.hit = r.hit;
+    if (r.hit && !r.hits.empty()) {
+      row.occurrence = r.hits[0].occurrence;
+      row.body = r.hits[0].body;
+      row.element = r.hits[0].element;
+      row.point_mm = Xyz(r.hits[0].point);
+      row.distance_mm = r.hits[0].distanceMm;
+    }
+    if (wantAll[i])
+      row.hits = RayCrossingsOf(r);
+    rows.push_back(std::move(row));
+  }
+  return out;
+}
+
+std::vector<SightBlocker>
+SightBlockersOf(const std::vector<sight::SightBlocker>& in) {
+  std::vector<SightBlocker> out;
+  out.reserve(in.size());
+  for (const sight::SightBlocker& b : in)
+    out.push_back({b.occurrence, b.body, b.lines});
+  return out;
+}
+
+LineOfSightAnswer RunLineOfSight(ui::AppState& state, const RpcParams& p) {
+  const std::string expectStr = p.at("expect").get<std::string>();
+  sight::SightExpect expect;
+  if (expectStr == "clear") {
+    expect = sight::SightExpect::Clear;
+  } else if (expectStr == "blocked") {
+    expect = sight::SightExpect::Blocked;
+  } else {
+    throw std::runtime_error("line_of_sight: unknown expect '" + expectStr +
+                             "' (accepted: clear, blocked)");
+  }
+
+  if (expect == sight::SightExpect::Clear && p.contains("by"))
+    throw std::runtime_error(
+        "line_of_sight: 'by' is only accepted when expect is 'blocked'");
+  if (expect == sight::SightExpect::Blocked &&
+      (!p.contains("by") || p.at("by").empty()))
+    throw std::runtime_error(
+        "line_of_sight: expect 'blocked' requires non-empty 'by'");
+
+  double spacingMm = 0.0;
+  if (p.contains("spacing_mm")) {
+    spacingMm = p.at("spacing_mm").get<double>();
+    if (!std::isfinite(spacingMm) || spacingMm <= 0.0)
+      throw std::runtime_error("line_of_sight: spacing_mm must be positive");
+  }
+
+  const sight::Scene scene = BuildSightScene(state);
+
+  sight::SightQuery query;
+  query.expect = expect;
+  if (p.contains("ignore"))
+    query.ignoreItems = ResolveSightTargets(state, scene, p.at("ignore"), true,
+                                            false, "line_of_sight ignore");
+  if (p.contains("by"))
+    query.byItems = ResolveSightTargets(state, scene, p.at("by"), false, true,
+                                        "line_of_sight by");
+
+  // Parse and resolve `to` before `from` or any cast.
+  const std::vector<sight::ResolvedRegion> toRegs =
+      ParseSightRegions(state, scene, p.at("to"), "to");
+  auto toSpacing = scene.SampleRegions(toRegs, spacingMm, query.toSamples);
+  if (!toSpacing)
+    throw std::runtime_error("line_of_sight: " + toSpacing.error());
+  for (const auto& s : query.toSamples)
+    if (s.hasNormal)
+      query.toIsGeometry = true;
+
+  // Parse and resolve `from` (either {groups: [...]} or regions).
+  const json& fromVal = p.at("from");
+  double fromSpacing = 0.0;
+  if (fromVal.is_object() && fromVal.contains("groups")) {
+    SightCheckAllowedKeys(fromVal, {"groups"}, "from");
+    const json& groups = fromVal.at("groups");
+    if (!groups.is_array() || groups.empty())
+      throw std::runtime_error(
+          "line_of_sight: from.groups must be a non-empty list");
+    query.hasGroups = true;
+    query.fromGroups.reserve(groups.size());
+    for (size_t gi = 0; gi < groups.size(); gi++) {
+      const json& g = groups[gi];
+      const std::string glabel = "from.groups[" + std::to_string(gi) + "]";
+      if (!g.is_object())
+        throw std::runtime_error(glabel + " must be an object");
+      SightCheckAllowedKeys(g, {"name", "points_mm", "ignore"}, glabel);
+      if (!g.contains("points_mm"))
+        throw std::runtime_error(glabel + " requires 'points_mm'");
+      const json& pts = g.at("points_mm");
+      if (!pts.is_array() || pts.empty())
+        throw std::runtime_error(glabel +
+                                 ".points_mm must be a non-empty list of "
+                                 "[x, y, z]");
+      sight::SightGroupInput sg;
+      if (g.contains("name")) {
+        if (!g.at("name").is_string())
+          throw std::runtime_error(glabel + ".name must be a string");
+        sg.name = g.at("name").get<std::string>();
+      }
+      sg.points.reserve(pts.size());
+      for (size_t k = 0; k < pts.size(); k++)
+        sg.points.push_back(SightVec3(pts[k], glabel + ".points_mm[" +
+                                                  std::to_string(k) + "]"));
+      if (g.contains("ignore"))
+        sg.ignoreItems = ResolveSightTargets(state, scene, g.at("ignore"), true,
+                                             false, glabel + ".ignore");
+      query.fromGroups.push_back(std::move(sg));
+    }
+  } else {
+    const std::vector<sight::ResolvedRegion> fromRegs =
+        ParseSightRegions(state, scene, fromVal, "from");
+    auto fs = scene.SampleRegions(fromRegs, spacingMm, query.fromSamples);
+    if (!fs)
+      throw std::runtime_error("line_of_sight: " + fs.error());
+    fromSpacing = *fs;
+  }
+
+  query.spacingMm = spacingMm > 0.0
+                        ? spacingMm
+                        : (*toSpacing > 0.0 ? *toSpacing : fromSpacing);
+
+  double maxDefl = scene.MaxDeflection();
+  for (const auto& s : query.toSamples)
+    maxDefl = std::max(maxDefl, s.deflection);
+  for (const auto& s : query.fromSamples)
+    maxDefl = std::max(maxDefl, s.deflection);
+  query.deflectionMm = maxDefl;
+
+  const auto r = scene.EvaluateLineOfSight(query);
+  if (!r)
+    throw std::runtime_error("line_of_sight: " + r.error());
+
+  LineOfSightAnswer out{};
+  out.pass = (r->failing == 0);
+  out.lines = r->lines;
+  out.failing = r->failing;
+  out.refined = r->refined;
+  out.spacing_mm = r->spacingMm;
+  out.samples = {r->fromSamples, r->toSamples};
+  out.deflection_mm = r->deflectionMm;
+  out.sampled = r->sampled;
+  if (query.hasGroups) {
+    auto& gs = out.groups.emplace();
+    gs.reserve(r->groups.size());
+    for (const sight::SightGroupSummary& g : r->groups)
+      gs.push_back(
+          {g.index, g.name, g.holds, g.fraction, SightBlockersOf(g.blockedBy)});
+  } else {
+    auto& ps = out.points.emplace();
+    ps.reserve(r->points.size());
+    for (const sight::SightPointSummary& pt : r->points)
+      ps.push_back({Xyz(pt.point), pt.holds, pt.fraction,
+                    SightBlockersOf(pt.blockedBy)});
+  }
+  out.blocked_by = SightBlockersOf(r->blockedBy);
+  out.worst.reserve(r->worst.size());
+  for (const sight::SightLineRecord& lr : r->worst) {
+    SightLine sl{};
+    sl.from_mm = Xyz(lr.from);
+    sl.to_mm = Xyz(lr.to);
+    sl.blocked = lr.blocked;
+    sl.occurrence = lr.occurrence;
+    sl.body = lr.body;
+    if (lr.hit)
+      sl.hit_mm = Xyz(*lr.hit);
+    out.worst.push_back(std::move(sl));
+  }
+  return out;
+}
+
+} // namespace
+
 // Contact between bodies and occurrences: interference, contact_report and
 // contact_status, check_insertion, check_assembly_sequence, check_seal and
 // check_containment. `docIn` is null on an assembly/drawing tab.
@@ -2589,6 +3313,21 @@ std::optional<json> HandleContactRpc(ui::AppState& state, Document* docIn,
     if (!r)
       throw std::runtime_error("check_containment: " + r.error());
     return remote::Answer(ContainmentOf(*r));
+  }
+  if (m == "ray_cast") {
+    // rpc-params: origin_mm, direction, to_mm, max_mm, all, ignore, rays
+    // rpc-params: origins_mm, directions
+    if (state.assembly == nullptr || doc != nullptr)
+      throw std::runtime_error("ray_cast runs on an assembly tab: it casts "
+                               "against placed occurrences");
+    return remote::Answer(RunRayCast(state, p));
+  }
+  if (m == "line_of_sight") {
+    // rpc-params: from, to, expect, by, ignore, spacing_mm
+    if (state.assembly == nullptr || doc != nullptr)
+      throw std::runtime_error("line_of_sight runs on an assembly tab: it "
+                               "checks visibility between placed occurrences");
+    return remote::Answer(RunLineOfSight(state, p));
   }
   if (m == "interference") {
     // Clash detection (inspection I4). Part tab: two bodies interfere when

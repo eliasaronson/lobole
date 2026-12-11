@@ -6,8 +6,9 @@ against a reference. Every inspection a person does by clicking, an agent can
 do over RPC with the same numbers, and every verdict says how it knows.
 
 Core code is `src/core/Measure.{h,cpp}` (measurement, contact, sections,
-comparison, geometry checks) and `src/core/MeshCollide.{h,cpp}` (triangle
-clash tests). A part's mass and the area a plane cuts through it are
+comparison, geometry checks), `src/core/MeasureSight.{h,cpp}` (ray casting
+and line of sight across placed assemblies) and `src/core/MeshCollide.{h,cpp}`
+(triangle clash and segment tests). A part's mass and the area a plane cuts through it are
 `src/core/PartMeasures.{h,cpp}` (`partmeasure::MassOf`,
 `partmeasure::SectionOf`, `partmeasure::ResolveBodies`; a part's body
 count and measured box, `partmeasure::BodyCount` and `partmeasure::BoxSize`), on a
@@ -1697,6 +1698,41 @@ least width it stands on ([slender](../tolerances/README.md#slender)) —
 `export_print_job` then writes the plates as a 3MF the slicer opens with
 every piece's settings ([print jobs](../tolerances/README.md#print-jobs)).
 
+## Line of sight
+
+`ray_cast` and `line_of_sight` answer straight-line visibility questions on
+the active assembly (`src/core/MeasureSight.{h,cpp}`,
+`src/core/MeshCollide.{h,cpp}`):
+
+- **`sight::Scene`** flattens the visible leaves of `assembly::Flatten`
+  (mirrored leaves handed from `Flatten`; `reference` bodies and reference
+  parts omitted unless explicitly named), warms their cached triangle trees
+  (`collide::Mesh` for B-Rep bodies, `mesh::Bvh` for mesh bodies), and places
+  their world boxes under a shared BVH so each ray visits only the leaves it
+  crosses.
+- **Grazes are settled on the B-Rep.** A segment that passes a body within its
+  tessellation deflection without crossing it, or crosses within that
+  deflection of a face boundary or curved silhouette, is refined against the
+  candidate B-Rep faces with `IntCurvesFace_ShapeIntersector` on private
+  copies (`refined`).
+- **`ray_cast`** takes a single ray `{origin_mm, direction | to_mm, max_mm?,
+  all?, ignore?}`, `rays: [...]`, or `origins_mm` with `directions: {sphere:
+  n}` (evenly over the unit sphere). Each ray reports `hit`, and when hit,
+  `occurrence` (path), `body`, `element` (face name), `point_mm`, and
+  `distance_mm` (or `hits[]` in distance order when `all: true`).
+- **`line_of_sight`** checks every straight line between regions `from` and
+  `to` (`expect: "clear"` or `"blocked"` against `by`, with optional `ignore`
+  and `spacing_mm`). Regions may be `{points_mm}`, `{occurrence}`,
+  `{occurrence, bodies}`, `{occurrence, faces: [{feature_id, element}]}`, or a
+  list union, each with an optional `clip {origin_mm, normal}`. `from` may also
+  be `groups: [{name?, points_mm, ignore?}]`, where a group holds when any of
+  its points holds against the whole of `to`. Geometry regions are sampled on
+  their tessellation vertices and triangle interiors at `spacing_mm`
+  (defaulting from the region's own box), counting only samples that face the
+  other end and ending a deflection short of the target so a body's own cap
+  can hide its face. Every reference is resolved before the first cast, and a
+  region resolving to no surface is refused naming it.
+
 ## Before delivering a model
 
 [review-checklist.md](review-checklist.md) is the pre-delivery list, one RPC
@@ -1900,7 +1936,12 @@ and the refusals); the clock generator states one on every pressed or
 slid pair and fails its first stage-1 escape arbor. Designed overlaps: `test_thread.cpp`,
 `test_retaining_rings.cpp`, `test_press_fits.cpp`, `press_fit_smoke`, and
 for a snap hook's nose `test_snap_hook.cpp` and `snap_hook_smoke`
-([press fits](../tolerances/README.md#tests)). GUI: the `measure/*` and `section/*` cases in the
+([press fits](../tolerances/README.md#tests)). Line of sight: `test_sight.cpp`
+(`Segment`, `AnyHit`, lamp behind post with exact shadow angles, holed plate
+clear and shield checks, mirrored occurrence, sub-assembly path, graze
+refinement on both sides of a tangent cylinder, clip plane and own-body cap,
+and a 20 000 x 100 CPU-time cost check over 200+ occurrences) and
+`sight_smoke.py`. GUI: the `measure/*` and `section/*` cases in the
 GUI suite, and the measure parity phase in `remote_smoke`.
 
 ## What it does not do yet

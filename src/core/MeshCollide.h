@@ -190,13 +190,36 @@ public:
   // even though no triangle of theirs crosses.
   [[nodiscard]] bool Contains(const glm::dvec3& point) const;
 
+  // Segment-mesh intersection in this mesh's local frame (`t` in [0, 1] from
+  // `p` to `q`), read-only and thread-safe once built.
+  struct RayHit {
+    bool hit = false;
+    double t = 0.0;        // along p -> q, in [0, 1]
+    uint32_t face = 0;     // B-Rep face index (0-based)
+    uint32_t triangle = 0; // triangle index in m_tris
+    glm::dvec3 point{0.0}; // in this mesh's local frame
+  };
+  [[nodiscard]] RayHit Segment(const glm::dvec3& p, const glm::dvec3& q) const;
+  [[nodiscard]] bool AnyHit(const glm::dvec3& p, const glm::dvec3& q) const;
+  [[nodiscard]] std::vector<RayHit> SegmentAll(const glm::dvec3& p,
+                                               const glm::dvec3& q) const;
+  // Whether a hit lies within `radius` of a face's boundary or grazes a
+  // curved face's silhouette (so the B-Rep surface may differ from the chord).
+  [[nodiscard]] bool IsGrazeHit(const RayHit& hit, const glm::dvec3& p,
+                                const glm::dvec3& q, double radius) const;
+  // Appends every B-Rep face index whose triangles come within `radius` of
+  // segment [p, q] (deduplicated). Returns true if any do.
+  [[nodiscard]] bool SegmentNearFaces(const glm::dvec3& p, const glm::dvec3& q,
+                                      double radius,
+                                      std::vector<uint32_t>& faces) const;
+
 private:
   struct Tri {
     glm::dvec3 a, b, c;
     glm::dvec3 lo, hi;
     uint32_t face = 0; // the B-Rep face it was tessellated from
     // Bit k: edge k (ab, bc, ca) is shared with another triangle of its own
-    // face, so not a chord of the face's boundary. Set for planes only.
+    // face, so not a chord of the face's boundary.
     uint8_t inner = 0;
     // Its unit normal, rounded to float (zero for a sliver whose normal the
     // doubles do not fix): DistanceTo's plane bound, which skips a triangle

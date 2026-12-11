@@ -66,6 +66,7 @@ add_executable(designer_tests
     test_measure_seal.cpp
     test_measure_radius.cpp
     test_measure_containment.cpp
+    test_sight.cpp
     test_motion_value.cpp
     test_measure_extents.cpp
     test_measure_insertion.cpp
@@ -1255,6 +1256,12 @@ add_test(NAME geometry_requirements_smoke
          COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/geometry_requirements_smoke.py
                  $<TARGET_FILE:designer>)
 set_tests_properties(geometry_requirements_smoke PROPERTIES TIMEOUT 240)
+
+# Ray casting and line of sight (docs/inspect/README.md#line-of-sight). Headless.
+add_test(NAME sight_smoke
+         COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/sight_smoke.py
+                 $<TARGET_FILE:designer>)
+set_tests_properties(sight_smoke PROPERTIES TIMEOUT 180)
 
 # Assembly sequences: each step slid home against everything placed before
 # it (docs/assemblies/README.md#assembly-sequences). Headless.

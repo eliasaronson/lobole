@@ -1605,6 +1605,37 @@ def main():
             d.call("set_active_part", part="Asm")
             d.call("remove_route", route=rt)
 
+            # Sight (ray_cast & line_of_sight): refusals before casting leave
+            # the world untouched.
+            check("ray_cast both direction and to_mm", "ray_cast",
+                  {"origin_mm": [0, 0, 0], "direction": [1, 0, 0],
+                   "to_mm": [10, 0, 0]},
+                  needle="not both", tab="Asm")
+            check("ray_cast unknown ignore", "ray_cast",
+                  {"origin_mm": [0, 0, 0], "direction": [1, 0, 0],
+                   "ignore": ["NoSuchOccurrence"]},
+                  needle="not found", tab="Asm")
+            check("line_of_sight unknown occurrence", "line_of_sight",
+                  {"from": {"occurrence": "NoSuchOccurrence"},
+                   "to": {"points_mm": [[0, 0, 0]]}, "expect": "clear"},
+                  needle="not found", tab="Asm")
+            check("line_of_sight by with expect clear", "line_of_sight",
+                  {"from": {"points_mm": [[0, 0, 0]]},
+                   "to": {"points_mm": [[10, 0, 0]]}, "expect": "clear",
+                   "by": [rocc]},
+                  needle="only accepted when expect is 'blocked'", tab="Asm")
+            check("line_of_sight empty by with blocked", "line_of_sight",
+                  {"from": {"points_mm": [[0, 0, 0]]},
+                   "to": {"points_mm": [[10, 0, 0]]}, "expect": "blocked"},
+                  needle="requires non-empty 'by'", tab="Asm")
+            check("ray_cast on part tab", "ray_cast",
+                  {"origin_mm": [0, 0, 0], "direction": [1, 0, 0]},
+                  needle="assembly tab", tab=part["name"])
+            check("line_of_sight on part tab", "line_of_sight",
+                  {"from": {"points_mm": [[0, 0, 0]]},
+                   "to": {"points_mm": [[10, 0, 0]]}, "expect": "clear"},
+                  needle="assembly tab", tab=part["name"])
+
             if problems:
                 print("refused_calls_smoke: FAILED")
                 for p in problems:

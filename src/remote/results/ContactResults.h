@@ -729,4 +729,102 @@ struct ContainmentAnswer {
 LOBOLE_RESULT(ContainmentAnswer, inside, protrusion_mm, outside_volume_mm3,
               worst_at_mm, points)
 
+// --- ray_cast ---------------------------------------------------------------
+
+struct RayCrossing {
+  std::string occurrence;
+  std::string body;
+  std::string element;
+  std::array<double, 3> point_mm;
+  double distance_mm;
+};
+LOBOLE_RESULT(RayCrossing, occurrence, body, element, point_mm, distance_mm)
+
+struct RayCastRow {
+  std::array<double, 3> origin_mm;
+  std::array<double, 3> direction;
+  bool hit;
+  std::optional<std::string> occurrence;
+  std::optional<std::string> body;
+  std::optional<std::string> element;
+  std::optional<std::array<double, 3>> point_mm;
+  std::optional<double> distance_mm;
+  std::optional<std::vector<RayCrossing>> hits;
+};
+LOBOLE_RESULT(RayCastRow, origin_mm, direction, hit, occurrence, body, element,
+              point_mm, distance_mm, hits)
+
+struct RayCastAnswer {
+  std::optional<bool> hit;
+  std::optional<std::string> occurrence;
+  std::optional<std::string> body;
+  std::optional<std::string> element;
+  std::optional<std::array<double, 3>> point_mm;
+  std::optional<double> distance_mm;
+  std::optional<std::vector<RayCrossing>> hits;
+  std::optional<std::vector<RayCastRow>> rays;
+};
+LOBOLE_RESULT(RayCastAnswer, hit, occurrence, body, element, point_mm,
+              distance_mm, hits, rays)
+
+// --- line_of_sight ----------------------------------------------------------
+
+struct SightSampleCounts {
+  size_t from;
+  size_t to;
+};
+LOBOLE_RESULT(SightSampleCounts, from, to)
+
+struct SightBlocker {
+  std::string occurrence;
+  std::string body;
+  size_t lines;
+};
+LOBOLE_RESULT(SightBlocker, occurrence, body, lines)
+
+struct SightPointRow {
+  std::array<double, 3> point_mm;
+  bool holds;
+  double fraction;
+  std::vector<SightBlocker> blocked_by;
+};
+LOBOLE_RESULT(SightPointRow, point_mm, holds, fraction, blocked_by)
+
+struct SightGroupRow {
+  size_t index;
+  std::optional<std::string> name;
+  bool holds;
+  double fraction;
+  std::vector<SightBlocker> blocked_by;
+};
+LOBOLE_RESULT(SightGroupRow, index, name, holds, fraction, blocked_by)
+
+struct SightLine {
+  std::array<double, 3> from_mm;
+  std::array<double, 3> to_mm;
+  bool blocked;
+  std::optional<std::string> occurrence;
+  std::optional<std::string> body;
+  std::optional<std::array<double, 3>> hit_mm;
+};
+LOBOLE_RESULT(SightLine, from_mm, to_mm, blocked, occurrence, body, hit_mm)
+
+struct LineOfSightAnswer {
+  bool pass;
+  size_t lines;
+  size_t failing;
+  size_t refined;
+  double spacing_mm;
+  SightSampleCounts samples;
+  double deflection_mm;
+  bool sampled;
+  std::optional<std::vector<SightPointRow>> points;
+  std::optional<std::vector<SightGroupRow>> groups;
+  std::vector<SightBlocker> blocked_by;
+  std::vector<SightLine> worst;
+};
+LOBOLE_RESULT(LineOfSightAnswer, pass, lines, failing, refined, spacing_mm,
+              samples, deflection_mm, sampled, points, groups, blocked_by,
+              worst)
+
 } // namespace remote
