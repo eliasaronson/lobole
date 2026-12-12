@@ -251,7 +251,10 @@ strip cannot give to a sphere of R262.
   the body (`18508.0 mm3 to 0.0 mm3`) or grows it (`+4.92 mm³` on
   `self-16.jsonl`, `+5.9 mm³` on seed 14) past the `area * 1e-6` the nudge
   can add; `self-139.jsonl` fails the exact overlap `A n A'` as
-  `bad shell nesting`.
+  `bad shell nesting`. Each seed fails the same way on every run. Seed 3's
+  fuse spends 50-75 s in `BOPAlgo_PaveFiller::MakeBlocks` before failing,
+  so on a loaded machine the seed runs past `tools/fuzz.py`'s 90 s
+  `--timeout` and is reported as a `hang` instead.
 - **Cause:** a displacement ten times OpenCASCADE's Confusion (1e-7 mm)
   leaves every face of the copy nearly coincident with its original, and
   the boolean's face-face intersection breaks down there, on curved and

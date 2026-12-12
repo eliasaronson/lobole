@@ -2842,10 +2842,16 @@ before it was minimised.
 kept fixed so [the action matrix](#action-matrix) stays aligned), each in an
 instance of its own, running `--metamorphic` on every seed outside
 `OPEN_METAMORPHIC` and baseline checks + boolean identities on all 40; seeds
-that fail `--metamorphic` sit in `tests/fuzz/open/` until fixed.
+that fail `--metamorphic` sit in `tests/fuzz/open/` until fixed. It then
+runs one seed (`DETERMINISM_SEED`) with every check in two fresh instances
+and fails on any answer that differs between them, less what names the
+instance (its session, scratch paths, temp files, a document's instance
+number): a seed builds the same design and gets the same answers every time.
 `fuzz_design.py`'s self-test, run first, plants one failure per check (including
 every `--metamorphic` class) and verifies that a failure planted at step 5 of
-8 that needs step 2 minimises to `[2, 5]`.
+8 that needs step 2 minimises to `[2, 5]`; `fuzz_selftest` runs it with
+`tools/fuzz.py self-test`, which also plants an instance that will not start
+under a worker and expects its seed reported as not run.
 
 ## Kernel cases
 

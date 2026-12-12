@@ -25,7 +25,9 @@ kernel that starts getting one right says so.
 
 Usage: fuzz_seeds_smoke.py <path-to-designer-binary>
 """
+import json
 import os
+import re
 import sys
 import time
 
@@ -45,9 +47,10 @@ SEEDS = list(range(40))
 # bug in docs/known-bugs.md with its case in tests/fuzz/open/ (self: the
 # nudged self-union; step: the STEP round trip; order: a chamfer's edge
 # order). They still run the base checks and boolean identities here, and
-# skip the seven metamorphic end checks until that bug is fixed. A seed
-# failing self in one run and not the next (what the kernel builds depends
-# on what the process built before) stays listed.
+# skip the seven metamorphic end checks until that bug is fixed. Each fails
+# the same way on every run (DETERMINISM_SEED below holds one to that): a
+# seed that seems to pass in one run and fail in the next is a run that did
+# not reach it (tools/fuzz.py's report names those as not run).
 OPEN_METAMORPHIC = {
     0: "self",
     2: "self",
@@ -84,6 +87,87 @@ KERNEL = {
     "7.6.": {13: "identity", 14: "identity", 15: "identity", 20: "identity",
              29: "identity"},
 }
+
+
+# One seed run twice with every metamorphic check, each in a fresh instance:
+# every answer the app gave must be the same, bit for bit, less what names
+# the instance (its session, its scratch paths, the temp files the checks
+# export to, a document's instance number). A seed builds what its seed
+# says and nothing else; 39 runs to the self check (and fails it, see
+# OPEN_METAMORPHIC) in about two seconds.
+DETERMINISM_SEED = 39
+_INSTANCE_KEYS = {"session", "instance", "autosave_path"}
+_INSTANCE_TEXT = [(re.compile(r"lobole-fuzz-[A-Za-z0-9_-]+"), "<temp>"),
+                  (re.compile(r"import-[0-9a-f]{16}"), "<stored>")]
+
+
+class Recorder:
+    """The client, keeping every answer (an exception's text) in order."""
+
+    def __init__(self, d, tmp):
+        self.d = d
+        self.tmp = tmp
+        self.scratch_path = d.scratch_path
+        self.answers = []
+
+    def request(self, method, params=None):
+        try:
+            answer = self.d.request(method, params or {})
+        except Exception as e:  # noqa: BLE001 -- recorded, then re-raised
+            self.answers.append((method, params, f"raised: {e}"))
+            raise
+        self.answers.append((method, params, answer))
+        return answer
+
+    def normalised(self):
+        def strip(x):
+            if isinstance(x, dict):
+                return {k: strip(v) for k, v in x.items()
+                        if k not in _INSTANCE_KEYS}
+            if isinstance(x, list):
+                return [strip(v) for v in x]
+            return x
+        text = json.dumps(self.answers, default=str).replace(self.tmp, "<tmp>")
+        for pattern, with_ in _INSTANCE_TEXT:
+            text = pattern.sub(with_, text)
+        return [strip(a) for a in json.loads(text)]
+
+
+def first_difference(x, y, path=""):
+    """The JSON path of the first place `x` and `y` differ, and both values
+    there."""
+    if isinstance(x, dict) and isinstance(y, dict):
+        for k in sorted(set(x) | set(y)):
+            if x.get(k, "<absent>") != y.get(k, "<absent>"):
+                return first_difference(x.get(k, "<absent>"),
+                                        y.get(k, "<absent>"), f"{path}/{k}")
+    if isinstance(x, list) and isinstance(y, list) and len(x) == len(y):
+        for i, (a, b) in enumerate(zip(x, y)):
+            if a != b:
+                return first_difference(a, b, f"{path}/{i}")
+    return f"{path or '/'}: {json.dumps(x)[:200]} vs {json.dumps(y)[:200]}"
+
+
+def same_answers_twice(binary, seed):
+    """'' if two fresh runs of `seed` answered alike, else what differed."""
+    runs = []
+    for _ in range(2):
+        with launch(binary) as app:
+            d = app.client
+            d.scratch_path = os.path.join(app.tmp, "fuzz.lob")
+            rec = Recorder(d, app.tmp)
+            outcome, _design = fd.generate_and_run(rec, seed, metamorphic=True)
+            runs.append((outcome["class"], rec.normalised()))
+    (cls_a, a), (cls_b, b) = runs
+    for i, (x, y) in enumerate(zip(a, b)):
+        if x != y:
+            return (f"seed {seed} answered call {i} ({x[0]} "
+                    f"{json.dumps(x[1])[:200]}) differently in two fresh "
+                    f"instances, first at {first_difference(x[2], y[2])}")
+    if len(a) != len(b) or cls_a != cls_b:
+        return (f"seed {seed}: {len(a)} calls ending {cls_a}, then {len(b)} "
+                f"ending {cls_b}")
+    return ""
 
 
 def kernel_expects(occ):
@@ -138,10 +222,16 @@ def main():
             print("  - " + b)
         return 1
     known = len(kernel_expects(occ))
+    differed = same_answers_twice(os.path.abspath(sys.argv[1]),
+                                  DETERMINISM_SEED)
+    if differed:
+        print(f"fuzz_seeds_smoke: {differed}")
+        return 1
     open_meta = len(OPEN_METAMORPHIC)
     print(f"fuzz_seeds_smoke: {len(SEEDS)} seeds of generator {GENERATOR} "
           f"clean ({meta_ran} with metamorphic, {open_meta} in tests/fuzz/open/, "
-          f"{limits} limits undone) in {time.time() - t0:.1f} s"
+          f"{limits} limits undone; seed {DETERMINISM_SEED} answered alike "
+          f"in two instances) in {time.time() - t0:.1f} s"
           + (f"; {known} failed as OpenCASCADE {occ} is known to"
              if known else ""))
     return 0
