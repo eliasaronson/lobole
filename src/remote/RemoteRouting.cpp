@@ -1110,7 +1110,31 @@ void AttachBrokenRoutes(ui::AppState& state, const Document& part, json& out) {
 
 namespace {
 
-// Occurrence paths (names or ids, "a/b" or [ids]) as id paths from the top.
+// An occurrence path (a name or id, "a/b" or [ids]) as an id path from the
+// top.
+std::vector<uint64_t> PathArg(ui::AppState& state, const AssemblyDocument& a,
+                              const json& ref, const std::string& what) {
+  const std::string text =
+      ref.is_string() ? ref.get<std::string>() : ref.dump();
+  const auto hit = assembly::ResolvePath(a, text, ui::PartResolverFor(state),
+                                         ui::AssemblyResolverFor(state));
+  if (!hit)
+    throw std::runtime_error(what + " " + ref.dump() + ": " + hit.error());
+  std::vector<uint64_t> ids;
+  std::string part;
+  for (const char c : hit->path + "/") {
+    if (c == '/') {
+      if (!part.empty())
+        ids.push_back(std::stoull(part));
+      part.clear();
+    } else {
+      part += c;
+    }
+  }
+  return ids;
+}
+
+// A list of them.
 std::vector<std::vector<uint64_t>> PathsArg(ui::AppState& state,
                                             const AssemblyDocument& a,
                                             const json& v,
@@ -1118,26 +1142,8 @@ std::vector<std::vector<uint64_t>> PathsArg(ui::AppState& state,
   if (!v.is_array())
     throw std::runtime_error(what + " is a list of occurrence paths or ids");
   std::vector<std::vector<uint64_t>> out;
-  for (const json& ref : v) {
-    const std::string text =
-        ref.is_string() ? ref.get<std::string>() : ref.dump();
-    const auto hit = assembly::ResolvePath(a, text, ui::PartResolverFor(state),
-                                           ui::AssemblyResolverFor(state));
-    if (!hit)
-      throw std::runtime_error(what + " " + ref.dump() + ": " + hit.error());
-    std::vector<uint64_t> ids;
-    std::string part;
-    for (const char c : hit->path + "/") {
-      if (c == '/') {
-        if (!part.empty())
-          ids.push_back(std::stoull(part));
-        part.clear();
-      } else {
-        part += c;
-      }
-    }
-    out.push_back(std::move(ids));
-  }
+  for (const json& ref : v)
+    out.push_back(PathArg(state, a, ref, what));
   return out;
 }
 
@@ -1173,6 +1179,7 @@ ui::ClipPart ClipPartArg(ui::AppState& state, const json& v,
   }
   if (c.partId == 0)
     throw std::runtime_error(what + ": no part " + pv.dump() + " (list_parts)");
+  // the live part: its frames name the clip (or spacer) placed new
   const Document* part = ui::PartDocById(state, c.partId);
   if (part == nullptr)
     throw std::runtime_error(what + ": part " + pv.dump() + " is not loaded");
@@ -1888,8 +1895,7 @@ std::optional<json> HandleRoutingRpc(ui::AppState& state, const std::string& m,
         ui::ClipRouteAsk::Site site;
         site.atMm = {at[0].get<double>(), at[1].get<double>(),
                      at[2].get<double>()};
-        site.on = PathsArg(state, a, json::array({sj.at("on")}), what + ".on")
-                      .front();
+        site.on = PathArg(state, a, sj.at("on"), what + ".on");
         ask.sites.push_back(std::move(site));
       }
     } else if (ask.search.on.empty()) {

@@ -3,6 +3,7 @@
 
 #include "core/MeshCollide.h"
 
+#include "core/Angles.h"
 #include "core/Parallel.h"
 
 #include <algorithm>
@@ -1320,8 +1321,7 @@ Mesh::PointHit Mesh::ClosestTo(const glm::dvec3& point, double below) const {
   // Every triangle the point touches: a crease where two of them turn more
   // than kCreaseDeg from each other (facets of one curved face do not).
   const double eps = 1e-7 * std::max(1.0, m_halfDiagonal);
-  const double cosCrease =
-      std::cos(kCreaseDeg * 3.14159265358979323846 / 180.0);
+  const double cosCrease = std::cos(angles::ToRadians(kCreaseDeg));
   stack.assign(1, 0);
   while (!stack.empty() && !out.crease) {
     const Node& n = m_nodes[stack.back()];

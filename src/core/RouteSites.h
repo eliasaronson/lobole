@@ -145,11 +145,11 @@ struct Sites {
 // (docs/assemblies/routing.md#clip-sites).
 Sites FindClipSites(const SitesIn& in);
 
-// The site at the centreline point nearest `near` on leaf `leaf` of `in.on`,
+// The site at the centreline point nearest `point` on leaf `leaf` of `in.on`,
 // judged by the same rules (its spans left 0): what clip_route re-examines
 // a site it is handed with. `found` false when the branch has no point
 // there.
-SiteCandidate SiteAt(const SitesIn& in, const glm::dvec3& near, size_t leaf,
+SiteCandidate SiteAt(const SitesIn& in, const glm::dvec3& point, size_t leaf,
                      bool* found);
 
 // A clip's site over a motion study (docs/assemblies/routing.md

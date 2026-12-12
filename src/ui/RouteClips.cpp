@@ -8,6 +8,7 @@
 // step.
 
 #include "cad/CADKernel.h"
+#include "core/Angles.h"
 #include "core/Document.h"
 #include "core/MeshCollide.h"
 #include "core/RouteField.h"
@@ -118,6 +119,7 @@ std::optional<glm::dvec3> ExactFoot(AppState& state, uint64_t root,
 
 std::string ReadClipShape(AppState& state, const ClipPart& clip,
                           route::ClipShape& out) {
+  // the live part: a clip's shape is the part's own, placed new at each site
   Document* part = PartDocById(state, clip.partId);
   if (part == nullptr)
     return "no part " + std::to_string(clip.partId) + " (list_parts)";
@@ -134,11 +136,10 @@ std::string ReadClipShape(AppState& state, const ClipPart& clip,
   const glm::dvec3 bz = glm::normalize(bore->ZAxis());
   const glm::dvec3 sz = glm::normalize(seat->ZAxis());
   if (std::abs(glm::dot(bz, sz)) >
-      std::sin(route::kSquareDeg * 3.14159265358979323846 / 180.0))
+      std::sin(angles::ToRadians(route::kSquareDeg)))
     return "the clip's seat does not stand square to its bore (its Z is " +
-           std::format("{:.1f}",
-                       std::acos(std::clamp(glm::dot(bz, sz), -1.0, 1.0)) *
-                           180.0 / 3.14159265358979323846) +
+           std::format("{:.1f}", angles::ToDegrees(std::acos(std::clamp(
+                                     glm::dot(bz, sz), -1.0, 1.0)))) +
            " degrees from the bore's)";
   out.reachMm = glm::dot(seat->Origin() - bore->Origin(), sz);
   if (!(out.reachMm > 0.0))
@@ -615,8 +616,7 @@ std::vector<ClipChoice> ClipPartsFor(AppState& state, const Route& r) {
   if (!r.solved)
     return out;
   const double od = r.solved->section.odMm;
-  const double square =
-      std::sin(route::kSquareDeg * 3.14159265358979323846 / 180.0);
+  const double square = std::sin(angles::ToRadians(route::kSquareDeg));
   for (const PartSlot& slot : state.parts) {
     if (slot.kind != DocKind::Part || IsRoutePart(state, slot.id))
       continue;

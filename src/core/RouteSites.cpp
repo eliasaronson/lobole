@@ -3,6 +3,7 @@
 
 #include "core/RouteSites.h"
 
+#include "core/Angles.h"
 #include "core/MeshCollide.h"
 
 #include <algorithm>
@@ -16,7 +17,6 @@ namespace route {
 
 namespace {
 
-constexpr double kPi = 3.14159265358979323846;
 // A seat touches its surface within a joint's touch (attach::kJointTouchMm):
 // what add_mate {joint} accepts as touching.
 constexpr double kSeatTouchMm = 0.1;
@@ -59,7 +59,7 @@ double TurnDeg(const Solved::Branch& b, double s, double half) {
     worst =
         std::max(worst, std::acos(std::clamp(glm::dot(t0, d / l), -1.0, 1.0)));
   }
-  return worst * 180.0 / kPi;
+  return angles::ToDegrees(worst);
 }
 
 const ResolvedNode* NodeById(const std::vector<ResolvedNode>& nodes,
@@ -108,7 +108,7 @@ double ClipPlayDeg(const ClipShape& clip, double odMm) {
   const double bore = clip.boreMm > 0.0 ? clip.boreMm : odMm;
   const double play =
       clip.widthMm > 0.0 && bore > odMm
-          ? std::atan((bore - odMm) / clip.widthMm) * 180.0 / kPi
+          ? angles::ToDegrees(std::atan((bore - odMm) / clip.widthMm))
           : 0.0;
   return std::max(kSquareDeg, play);
 }
@@ -202,7 +202,8 @@ SiteCandidate Judge(const SitesIn& in, size_t bi, double s, size_t li,
     return c;
   }
   const double sq = std::abs(glm::dot(c.normal, a.t));
-  const double sqDeg = 90.0 - std::acos(std::clamp(sq, 0.0, 1.0)) * 180.0 / kPi;
+  const double sqDeg =
+      90.0 - angles::ToDegrees(std::acos(std::clamp(sq, 0.0, 1.0)));
   if (sqDeg > playDeg) {
     c.rule = "square";
     c.rejected =
@@ -244,10 +245,10 @@ SiteCandidate Judge(const SitesIn& in, size_t bi, double s, size_t li,
       box.Add(glm::dvec3(xf * glm::dvec4(corner, 1.0)));
     }
     const double horizon = in.clip.widthMm + in.clip.reachMm;
-    const Box near = box.Grown(horizon);
+    const Box around = box.Grown(horizon);
     double least = std::numeric_limits<double>::infinity();
     for (const FieldLeaf& k : in.keepClear->Leaves()) {
-      if (!k.mesh || !k.box.Meets(near))
+      if (!k.mesh || !k.box.Meets(around))
         continue;
       if (k.root == leaf.root && k.inner == leaf.inner && k.body == leaf.body)
         continue; // the surface it sits on
@@ -285,7 +286,7 @@ bool Better(const SiteCandidate& a, const SiteCandidate& b, double mid) {
 
 } // namespace
 
-SiteCandidate SiteAt(const SitesIn& in, const glm::dvec3& near, size_t leaf,
+SiteCandidate SiteAt(const SitesIn& in, const glm::dvec3& point, size_t leaf,
                      bool* found) {
   *found = false;
   SiteCandidate best;
@@ -296,7 +297,7 @@ SiteCandidate SiteAt(const SitesIn& in, const glm::dvec3& near, size_t leaf,
   double s = 0.0;
   for (size_t k = 0; k < in.solved->branches.size(); k++) {
     double d = 0.0;
-    const double sk = NearestArcLength(in.solved->branches[k], near, &d);
+    const double sk = NearestArcLength(in.solved->branches[k], point, &d);
     if (d < bestD) {
       bestD = d;
       bi = k;
