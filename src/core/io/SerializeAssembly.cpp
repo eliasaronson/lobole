@@ -784,6 +784,77 @@ MassItem MassItemFromJson(const json& j) {
   return item;
 }
 
+json MassGroupsToJson(const std::vector<MassGroup>& groups) {
+  json out = json::array();
+  for (const MassGroup& g : groups) {
+    json members = json::array();
+    for (const MassGroupMember& m : g.members) {
+      if (m.item != 0) {
+        members.push_back({{"item", m.item}});
+        continue;
+      }
+      std::string t;
+      for (const uint64_t id : m.occurrence)
+        t += (t.empty() ? "" : "/") + std::to_string(id);
+      members.push_back(t);
+    }
+    out.push_back({{"id", g.id}, {"name", g.name}, {"members", members}});
+  }
+  return out;
+}
+
+std::vector<MassGroup> MassGroupsFromJson(const json& j) {
+  if (!j.is_array())
+    throw std::runtime_error("mass_groups is a list of {name, members}");
+  std::vector<MassGroup> out;
+  for (const json& gj : j) {
+    if (!gj.is_object())
+      throw std::runtime_error("a mass group is {name, members}");
+    for (auto it = gj.begin(); it != gj.end(); ++it)
+      if (it.key() != "id" && it.key() != "name" && it.key() != "members")
+        throw std::runtime_error("unknown mass group key '" + it.key() +
+                                 "' (accepted: id, name, members)");
+    MassGroup g;
+    g.id = gj.at("id").get<uint64_t>();
+    g.name = gj.at("name").get<std::string>();
+    for (const json& mj : gj.at("members")) {
+      MassGroupMember m;
+      if (mj.is_object()) {
+        for (auto it = mj.begin(); it != mj.end(); ++it)
+          if (it.key() != "item")
+            throw std::runtime_error("unknown mass group member key '" +
+                                     it.key() + "' (accepted: item)");
+        m.item = mj.at("item").get<uint64_t>();
+      } else {
+        const std::string t = mj.get<std::string>();
+        size_t at = 0;
+        while (true) {
+          const size_t slash = t.find('/', at);
+          const std::string step = t.substr(
+              at, slash == std::string::npos ? std::string::npos : slash - at);
+          if (step.empty() ||
+              !std::all_of(step.begin(), step.end(), [](unsigned char c) {
+                return std::isdigit(c) != 0;
+              }))
+            throw std::runtime_error("mass group '" + g.name +
+                                     "': a member is an id chain \"2/17\", "
+                                     "not '" +
+                                     t + "'");
+          m.occurrence.push_back(std::stoull(step));
+          if (slash == std::string::npos)
+            break;
+          at = slash + 1;
+        }
+      }
+      g.members.push_back(std::move(m));
+    }
+    out.push_back(std::move(g));
+  }
+  if (const std::string why = MassGroupsRefusal(out); !why.empty())
+    throw std::runtime_error(why);
+  return out;
+}
+
 AssemblySequence AssemblySequenceFromJson(const json& j) {
   AssemblySequence seq;
   if (!j.is_object())

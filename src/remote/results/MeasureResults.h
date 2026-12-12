@@ -239,6 +239,25 @@ struct MassItemRow {
 LOBOLE_RESULT(MassItemRow, id, name, path, mass_g, basis, note, place,
               center_of_mass_mm, factor, hidden, why)
 
+// A group's, the ungrouped rest's or a selection's share of an assembly's
+// mass (docs/assemblies/README.md#mass-groups).
+struct MassShareRow {
+  std::optional<uint64_t> id; // a group's
+  std::string name;
+  remote::Nullable<double> mass_g;
+  std::optional<std::array<double, 3>> center_of_mass_mm;
+  std::optional<std::array<std::array<double, 3>, 3>> inertia_g_mm2;
+  std::optional<std::map<std::string, double>> by_source;
+  std::optional<double> bought_g;
+  std::optional<double> made_g;
+  std::optional<double> unsourced_g;
+  int leaves;
+  int items;
+  std::optional<std::vector<std::string>> unknown;
+};
+LOBOLE_RESULT(MassShareRow, id, name, mass_g, center_of_mass_mm, inertia_g_mm2,
+              by_source, bought_g, made_g, unsourced_g, leaves, items, unknown)
+
 struct MassProperties {
   std::optional<std::vector<MassBody>> bodies;
   std::optional<std::vector<std::string>> warnings;
@@ -248,9 +267,12 @@ struct MassProperties {
   std::optional<std::vector<MassOccurrence>> occurrences;
   std::optional<std::vector<std::string>> skipped;
   std::optional<std::vector<MassItemRow>> items;
+  std::optional<std::vector<MassShareRow>> groups;
+  std::optional<MassShareRow> ungrouped;
+  std::optional<MassShareRow> selection;
 };
 LOBOLE_RESULT(MassProperties, bodies, warnings, bbox_mm, obox_mm, total,
-              occurrences, skipped, items)
+              occurrences, skipped, items, groups, ungrouped, selection)
 
 // --- read_round, read_thread -------------------------------------------------
 

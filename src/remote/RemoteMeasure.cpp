@@ -55,6 +55,7 @@
 #include "render/ClipPlanes.h"
 #include "ui/AppActionsInternal.h" // SlotAssembly
 #include "ui/AppState.h"
+#include "ui/PartSources.h"
 
 #include "ui/AssemblyActions.h"
 #include "ui/DerivedActions.h"
@@ -529,9 +530,19 @@ static constexpr MethodDoc MeasureMethods[] = {
      "path?, mass_g, basis, note?, place, center_of_mass_mm?, factor? (a "
      "spread item's), hidden?, why? (unresolved: the total's mass is then "
      "unknown and `total.unknown` names it)}]; items: false weighs the "
-     "modelled design alone (docs/assemblies/README.md#mass-items).",
-     "part?:string|int, body?:int, items?:bool", remote::NoFlags,
-     Returns<MassProperties>()},
+     "modelled design alone (docs/assemblies/README.md#mass-items). An "
+     "assembly with mass groups (set_mass_groups) also answers `groups` "
+     "and `ungrouped`, which sum to the total; `occurrences` and `except` "
+     "(lists of occurrence ids or id chains) weigh a `selection` "
+     "{name, mass_g, center_of_mass_mm, inertia_g_mm2, by_source, "
+     "bought_g, made_g, unsourced_g (the leaves by part source; an item is "
+     "none), leaves, items, unknown?}: the leaves "
+     "under any of `occurrences` (all when absent) but none of `except`, "
+     "with the mass items riding on them "
+     "(docs/assemblies/README.md#mass-groups).",
+     "part?:string|int, body?:int, items?:bool, occurrences?:any[], "
+     "except?:any[]",
+     remote::NoFlags, Returns<MassProperties>()},
     // This row said "point/distance/angle/radius" for a year and the handler
     // implemented distance. `describe` is what an agent trusts INSTEAD of
     // guessing, so a row that promises a branch nobody wrote is the
@@ -1461,6 +1472,72 @@ json readback::MinRadius(const partmeasure::RadiusReading& reading) {
   return Answer(MinRadiusOf(reading));
 }
 
+namespace {
+
+// A share of an assembly's mass as its row: with what in it is bought, made
+// or unsourced (the part's declared source; a standard part is bought).
+MassShareRow ShareRowOf(const assembly::AssemblyMass& am,
+                        const assembly::MassShare& sh) {
+  MassShareRow row;
+  row.name = sh.name;
+  row.leaves = sh.leaves;
+  row.items = sh.items;
+  if (!sh.unknown.empty())
+    row.unknown = sh.unknown;
+  if (!sh.massKnown)
+    return row;
+  row.mass_g.emplace(sh.massG);
+  if (sh.massG > 0.0) {
+    row.center_of_mass_mm = {sh.centerOfMass.x, sh.centerOfMass.y,
+                             sh.centerOfMass.z};
+    std::array<std::array<double, 3>, 3> I{};
+    for (int r = 0; r < 3; r++)
+      for (int c = 0; c < 3; c++)
+        I[r][c] = sh.inertiaGmm2[c][r];
+    row.inertia_g_mm2 = I;
+  }
+  row.by_source = sh.bySource;
+  double bought = 0.0, made = 0.0, unsourced = 0.0;
+  for (const size_t k : sh.occurrenceRows) {
+    const assembly::OccurrenceMass& om = am.occurrences[k];
+    std::string standard, designation;
+    const partsource::Kind kind =
+        om.part == nullptr              ? partsource::Kind::Unsourced
+        : om.part->PartSource().IsSet() ? om.part->PartSource().kind
+        : ui::StandardOf(om.part, standard, designation)
+            ? partsource::Kind::Bought
+            : partsource::Kind::Unsourced;
+    (kind == partsource::Kind::Bought ? bought
+     : kind == partsource::Kind::Made ? made
+                                      : unsourced) += om.massG;
+  }
+  row.bought_g = bought;
+  row.made_g = made;
+  row.unsourced_g = unsourced;
+  return row;
+}
+
+// The id chains a selection names (`occurrences` or `except`), each checked.
+std::vector<std::vector<uint64_t>> SelectionChains(ui::AppState& state,
+                                                   const AssemblyDocument& a,
+                                                   const nlohmann::json& list,
+                                                   const std::string& key) {
+  if (!list.is_array() || list.empty())
+    throw std::runtime_error(key + " is a list of occurrence ids or id "
+                                   "chains (\"2/17\")");
+  std::vector<std::vector<uint64_t>> out;
+  for (const nlohmann::json& v : list) {
+    std::vector<uint64_t> chain = req::OccurrenceChain(v, key);
+    std::string why;
+    if (ui::OccurrenceAtChain(state, a, chain, &why) == nullptr)
+      throw std::runtime_error(key + ": " + why);
+    out.push_back(std::move(chain));
+  }
+  return out;
+}
+
+} // namespace
+
 std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
                                      const std::string& m, const RpcParams& p) {
   Document* doc = docIn;
@@ -2386,6 +2463,15 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
       // (docs/assemblies/README.md#mass-items).
       assembly::MassOptions options;
       options.items = p.value("items", true);
+      // A selection (docs/assemblies/README.md#mass-groups), checked before
+      // anything is weighed.
+      std::optional<std::vector<std::vector<uint64_t>>> selected;
+      std::vector<std::vector<uint64_t>> excepted;
+      if (p.contains("occurrences"))
+        selected =
+            SelectionChains(state, weighed, p.at("occurrences"), "occurrences");
+      if (p.contains("except"))
+        excepted = SelectionChains(state, weighed, p.at("except"), "except");
       const assembly::AssemblyMass am = assembly::MassProperties(
           weighed, resolve, ui::AssemblyResolverFor(state),
           ui::LaidUpResolverFor(state), options);
@@ -2617,6 +2703,60 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
         answer.skipped = am.skipped;
       if (options.items && !itemRows.empty())
         answer.items = std::move(itemRows);
+      // The groups, and what none holds: they sum to the total. A member
+      // that is gone makes its group's mass unknown rather than smaller.
+      if (!weighed.GetMassGroups().empty()) {
+        const std::vector<assembly::MassShare> shares =
+            assembly::GroupShares(am, weighed.GetMassGroups());
+        std::vector<MassShareRow> groupRows;
+        for (size_t g = 0; g < shares.size(); g++) {
+          assembly::MassShare sh = shares[g];
+          if (g < weighed.GetMassGroups().size())
+            for (const MassGroupMember& mem :
+                 weighed.GetMassGroups()[g].members) {
+              std::string why;
+              const bool there =
+                  mem.item != 0
+                      ? weighed.FindMassItemById(mem.item) != nullptr
+                      : ui::OccurrenceAtChain(state, weighed, mem.occurrence,
+                                              &why) != nullptr;
+              if (!there) {
+                if (mem.item != 0)
+                  why = "mass item " + std::to_string(mem.item) + " is gone";
+                sh.massKnown = false;
+                sh.unknown.push_back(why);
+              }
+            }
+          MassShareRow row = ShareRowOf(am, sh);
+          if (g < weighed.GetMassGroups().size()) {
+            row.id = weighed.GetMassGroups()[g].id;
+            groupRows.push_back(std::move(row));
+          } else {
+            answer.ungrouped = std::move(row);
+          }
+        }
+        answer.groups = std::move(groupRows);
+      }
+      if (selected || !excepted.empty()) {
+        const auto take = [&](const std::vector<uint64_t>& chain) {
+          if (chain.empty())
+            return !selected; // an item at a point of the top: all only
+          for (const auto& e : excepted)
+            if (assembly::ChainUnder(chain, e))
+              return false;
+          if (!selected)
+            return true;
+          for (const auto& c : *selected)
+            if (assembly::ChainUnder(chain, c))
+              return true;
+          return false;
+        };
+        answer.selection = ShareRowOf(
+            am, assembly::ShareOf(
+                    am, "selection", take, [&](const assembly::ItemMass& im) {
+                      return take(!im.on.empty() ? im.on : im.via);
+                    }));
+      }
       if (!am.unknown.empty())
         total.unknown = am.unknown;
       return remote::Answer(answer);

@@ -384,6 +384,52 @@ std::string MassItemRefusal(const MassItem& item) {
   return {};
 }
 
+std::string MassGroupsRefusal(const std::vector<MassGroup>& groups) {
+  const auto text = [](const std::vector<uint64_t>& c) {
+    std::string t;
+    for (const uint64_t id : c)
+      t += (t.empty() ? "" : "/") + std::to_string(id);
+    return t;
+  };
+  std::vector<std::pair<std::vector<uint64_t>, std::string>> held;
+  std::vector<std::pair<uint64_t, std::string>> items;
+  for (size_t g = 0; g < groups.size(); g++) {
+    const MassGroup& group = groups[g];
+    if (group.name.empty())
+      return "a mass group needs a name";
+    if (group.name == "ungrouped")
+      return "'ungrouped' is what no group holds; name the group otherwise";
+    for (size_t h = 0; h < g; h++) {
+      if (groups[h].name == group.name)
+        return "two mass groups are named '" + group.name + "'";
+      if (group.id != 0 && groups[h].id == group.id)
+        return "two mass groups have the id " + std::to_string(group.id);
+    }
+    if (group.members.empty())
+      return "mass group '" + group.name + "' holds nothing";
+    for (const MassGroupMember& m : group.members) {
+      const bool occ = !m.occurrence.empty(), item = m.item != 0;
+      if (occ == item)
+        return "a member of mass group '" + group.name +
+               "' is an occurrence or a mass item";
+      if (item) {
+        for (const auto& [id, by] : items)
+          if (id == m.item)
+            return "mass item " + std::to_string(id) + " is in '" + by +
+                   "' and '" + group.name + "'";
+        items.emplace_back(m.item, group.name);
+        continue;
+      }
+      for (const auto& [chain, by] : held)
+        if (chain == m.occurrence)
+          return "occurrence " + text(chain) + " is in '" + by + "' and '" +
+                 group.name + "'";
+      held.emplace_back(m.occurrence, group.name);
+    }
+  }
+  return {};
+}
+
 uint64_t AssemblyDocument::AddMassItem(MassItem item) {
   item.id = m_nextId++;
   m_massItems.push_back(std::move(item));

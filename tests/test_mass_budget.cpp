@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 // A design's mass budget (docs/inspect/README.md#a-parts-mass,
-// docs/assemblies/README.md#mass-items): what a whole part weighs, where
-// each number came from, and mass with no body. Each checked through
+// docs/assemblies/README.md#mass-items, #mass-groups): what a whole part
+// weighs, where each number came from, mass with no body, and the parts a
+// total is read in. Each checked through
 // Measure::MassOfPart and assembly::MassProperties, the functions
 // mass_properties, the BOM and a requirement read.
 
@@ -489,4 +490,131 @@ TEST_CASE("The mass items golden loads and weighs as its expect file says",
     if (e.contains("factor"))
       CHECK_THAT(im.factor, WithinRel(e.at("factor").get<double>(), 1e-9));
   }
+}
+
+TEST_CASE("Mass groups sum to the total, the nearest member taking a leaf",
+          "[mass][mass_budget][assembly]") {
+  TwoBlocks t;
+  AssemblyDocument corner;
+  Occurrence up;
+  up.partId = 1;
+  up.name = "Upright";
+  up.fixed = true;
+  const uint64_t upright = corner.AddOccurrence(up);
+  Occurrence hub = up;
+  hub.partId = 2;
+  hub.name = "Hub";
+  hub.position = {0, 0, 50};
+  const uint64_t hubId = corner.AddOccurrence(hub);
+  AssemblyDocument car;
+  Occurrence left;
+  left.refKind = OccurrenceRef::Assembly;
+  left.partId = 9;
+  left.name = "Left";
+  left.fixed = true;
+  const uint64_t leftId = car.AddOccurrence(left);
+  Occurrence frame;
+  frame.partId = 1;
+  frame.name = "Frame";
+  frame.position = {500, 0, 0};
+  frame.fixed = true;
+  const uint64_t frameId = car.AddOccurrence(frame);
+  const uint64_t wiring =
+      car.AddMassItem(PointItem("Wiring", 100.0, {250, 0, 0}));
+  MassItem bolt = PointItem("Bolt", 10.0, {0, 0, 0});
+  bolt.place = MassItem::Place::On;
+  bolt.occurrence = {leftId, hubId};
+  car.AddMassItem(bolt);
+  const assembly::AssemblyResolver subs =
+      [&](uint64_t id) -> const AssemblyDocument* {
+    return id == 9 ? &corner : nullptr;
+  };
+  // The corner holds the left sub-assembly, the hub inside it is its own.
+  std::vector<MassGroup> groups(2);
+  groups[0].id = 100;
+  groups[0].name = "corner";
+  groups[0].members = {{{leftId}, 0}, {{}, wiring}};
+  groups[1].id = 101;
+  groups[1].name = "hub";
+  groups[1].members = {{{leftId, hubId}, 0}};
+  REQUIRE(MassGroupsRefusal(groups).empty());
+  const assembly::AssemblyMass am =
+      assembly::MassProperties(car, t.resolve, subs);
+  REQUIRE(am.massKnown);
+  const std::vector<assembly::MassShare> shares =
+      assembly::GroupShares(am, groups);
+  REQUIRE(shares.size() == 3);
+  CHECK(shares[0].leaves == 1); // the upright: the hub is nearer its group
+  CHECK_THAT(shares[0].massG, WithinRel(kBlockG + 100.0, 1e-9));
+  CHECK(shares[1].leaves == 1);
+  CHECK_THAT(shares[1].massG, WithinRel(kBlockG + 10.0, 1e-9)); // its bolt
+  CHECK(shares[2].name == "ungrouped");
+  CHECK(shares[2].leaves == 1); // the frame, unbudgeted
+  CHECK_THAT(shares[2].massG, WithinRel(kBlockG, 1e-9));
+  double sum = 0.0;
+  for (const auto& sh : shares)
+    sum += sh.massG;
+  CHECK_THAT(sum, WithinRel(am.massG, 1e-12));
+  // A selection: everything but the corner.
+  const assembly::MassShare rest = assembly::ShareOf(
+      am, "selection",
+      [&](const std::vector<uint64_t>& c) {
+        return !assembly::ChainUnder(c, {leftId});
+      },
+      [&](const assembly::ItemMass& im) {
+        return im.on.empty() ? im.via.empty()
+                             : !assembly::ChainUnder(im.on, {leftId});
+      });
+  CHECK_THAT(rest.massG, WithinRel(kBlockG + 100.0, 1e-9));
+  CHECK_THAT(
+      rest.centerOfMass.x,
+      WithinRel((kBlockG * 505.0 + 100.0 * 250.0) / (kBlockG + 100.0), 1e-9));
+  (void)frameId;
+  // Held twice: refused.
+  groups[1].members.push_back({{leftId}, 0});
+  CHECK_THAT(MassGroupsRefusal(groups), ContainsSubstring("is in 'corner'"));
+  groups[1].members.pop_back();
+  groups[1].name = "corner";
+  CHECK_THAT(MassGroupsRefusal(groups), ContainsSubstring("two mass groups"));
+  groups[1].name = "ungrouped";
+  CHECK_THAT(MassGroupsRefusal(groups), ContainsSubstring("ungrouped"));
+}
+
+TEST_CASE("The mass groups golden loads and weighs as its expect file says",
+          "[mass][mass_budget][assembly][golden]") {
+  namespace fs = std::filesystem;
+  const fs::path golden = fs::path(TestSourceDir()) / "tests" / "golden" /
+                          "assembly" / "vNEXT-mass-groups.json";
+  fs::path expectPath = golden;
+  expectPath.replace_extension(".expect.json");
+  nlohmann::json expect;
+  std::ifstream(expectPath) >> expect;
+  auto loaded = DocumentIO::LoadAssembly(golden.string());
+  REQUIRE(loaded.has_value());
+  const AssemblyDocument& a = **loaded;
+  TwoBlocks t;
+  const assembly::PartResolver resolve = [&](uint64_t id,
+                                             uint64_t) -> const Document* {
+    return id == 2 ? &t.a : id == 3 ? &t.b : nullptr;
+  };
+  const assembly::AssemblyMass am = assembly::MassProperties(a, resolve);
+  REQUIRE(am.massKnown);
+  const auto shares = assembly::GroupShares(am, a.GetMassGroups());
+  REQUIRE(shares.size() == expect.at("groups").size() + 1);
+  for (size_t g = 0; g < expect.at("groups").size(); g++) {
+    const nlohmann::json& e = expect.at("groups").at(g);
+    CHECK(a.GetMassGroups()[g].id == e.at("id").get<uint64_t>());
+    CHECK(shares[g].name == e.at("name").get<std::string>());
+    CHECK(shares[g].leaves == e.at("leaves").get<int>());
+    CHECK(shares[g].items == e.at("items").get<int>());
+    CHECK_THAT(shares[g].massG, WithinRel(e.at("mass_g").get<double>(), 1e-9));
+  }
+  const nlohmann::json& u = expect.at("ungrouped");
+  CHECK(shares.back().leaves == u.at("leaves").get<int>());
+  CHECK(shares.back().items == u.at("items").get<int>());
+  CHECK_THAT(shares.back().massG,
+             WithinAbs(u.at("mass_g").get<double>(), 1e-9));
+  // Saved and read back, the groups are the same.
+  CHECK(DocumentIO::MassGroupsFromJson(DocumentIO::MassGroupsToJson(
+            a.GetMassGroups())) == a.GetMassGroups());
 }

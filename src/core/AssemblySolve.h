@@ -706,6 +706,9 @@ struct OccurrenceMass {
   std::vector<uint64_t> chain;
   // A spread mass item's factor on it (1 = none).
   double spreadFactor = 1.0;
+  // The part weighed (its opposite hand on a mirrored leaf): what a reader
+  // asks bought or made. Valid while the documents are.
+  const Document* part = nullptr;
 };
 
 // A mass item as weighed (docs/assemblies/README.md#mass-items): where it
@@ -720,6 +723,7 @@ struct ItemMass {
   MassBasis basis = MassBasis::Unset;
   std::string note;
   std::string place;            // "at" | "on" | "spread"
+  std::vector<uint64_t> on;     // "on": the whole chain it rides on
   glm::dvec3 centerOfMass{0.0}; // world; a spread item's: what it is on
   glm::dmat3 inertiaGmm2{0.0};  // about centerOfMass, world axes
   double factor = 1.0;          // a spread item's scale on what it is on
@@ -727,6 +731,34 @@ struct ItemMass {
   bool hidden = false; // on a hidden or suppressed occurrence: weighs nothing
   std::string why;     // why it is unresolved
 };
+
+// A part of an assembly's mass, read off its MassProperties: a group, what
+// no group holds, or a selection (docs/assemblies/README.md#mass-groups).
+struct MassShare {
+  std::string name;
+  bool massKnown = true;
+  double massG = 0.0;
+  glm::dvec3 centerOfMass{0.0};
+  glm::dmat3 inertiaGmm2{0.0}; // about centerOfMass, world axes
+  std::map<std::string, double> bySource;
+  int leaves = 0, items = 0;
+  std::vector<std::string> unknown;   // what in it could not be weighed
+  std::vector<size_t> occurrenceRows; // AssemblyMass::occurrences it holds
+};
+// The share of `am` whose leaves `takeLeaf` and whose items `takeItem` take.
+MassShare
+ShareOf(const struct AssemblyMass& am, const std::string& name,
+        const std::function<bool(const std::vector<uint64_t>&)>& takeLeaf,
+        const std::function<bool(const struct ItemMass&)>& takeItem);
+// Whether `chain` is `prefix` or below it.
+bool ChainUnder(const std::vector<uint64_t>& chain,
+                const std::vector<uint64_t>& prefix);
+// Each of `groups` over `am`, then `ungrouped` (what none holds, named so).
+// A leaf belongs to the group naming the occurrence nearest it up the tree.
+// An item belongs to the group naming it; else, riding on or placed through
+// an occurrence, to that occurrence's group; else to none.
+std::vector<MassShare> GroupShares(const struct AssemblyMass& am,
+                                   const std::vector<MassGroup>& groups);
 
 // What MassProperties weighs beyond the visible leaves.
 struct MassOptions {

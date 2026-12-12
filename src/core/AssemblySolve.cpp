@@ -3238,6 +3238,7 @@ AssemblyMass MassProperties(const AssemblyDocument& asmDoc,
     for (const std::string& body : mass->laidUp)
       out.laidUp.push_back(inst.path + "/" + body);
     om.bySource = mass->bySource;
+    om.part = inst.part;
     rowOf.back() = static_cast<int>(out.occurrences.size());
     out.occurrences.push_back(om);
 
@@ -3360,6 +3361,7 @@ AssemblyMass MassProperties(const AssemblyDocument& asmDoc,
             out.items.push_back(im);
             continue;
           }
+          im.on = full;
           frame = leaf->world;
           reflected = leaf->mirrored;
           shown = leaf->visible && !leaf->part->IsReference();
@@ -3428,6 +3430,103 @@ AssemblyMass MassProperties(const AssemblyDocument& asmDoc,
   if (!out.massKnown) {
     out.massG = 0.0;
     out.bySource.clear();
+  }
+  return out;
+}
+
+bool ChainUnder(const std::vector<uint64_t>& chain,
+                const std::vector<uint64_t>& prefix) {
+  return !prefix.empty() && chain.size() >= prefix.size() &&
+         std::equal(prefix.begin(), prefix.end(), chain.begin());
+}
+
+MassShare
+ShareOf(const AssemblyMass& am, const std::string& name,
+        const std::function<bool(const std::vector<uint64_t>&)>& takeLeaf,
+        const std::function<bool(const ItemMass&)>& takeItem) {
+  MassShare out;
+  out.name = name;
+  std::vector<PointInertia> all;
+  glm::dvec3 moment(0.0);
+  for (size_t k = 0; k < am.occurrences.size(); k++) {
+    const OccurrenceMass& om = am.occurrences[k];
+    if (!takeLeaf(om.chain))
+      continue;
+    out.leaves++;
+    out.occurrenceRows.push_back(k);
+    if (!om.massKnown) {
+      out.massKnown = false;
+      out.unknown.push_back(om.name + ": a body with no material");
+      continue;
+    }
+    out.massG += om.massG;
+    moment += om.massG * om.centerOfMass;
+    all.push_back({om.massG, om.centerOfMass, om.inertiaGmm2});
+    for (const auto& [key, g] : om.bySource)
+      out.bySource[key] += g;
+  }
+  for (const ItemMass& im : am.items) {
+    // A spread item's mass is in the leaves it is spread over.
+    if ((im.place == "spread" && im.resolved) || !takeItem(im))
+      continue;
+    out.items++;
+    if (!im.resolved) {
+      out.massKnown = false;
+      out.unknown.push_back("mass item '" + im.name + "': " + im.why);
+      continue;
+    }
+    if (im.hidden)
+      continue; // on a hidden occurrence: it weighs nothing
+    out.massG += im.massG;
+    moment += im.massG * im.centerOfMass;
+    all.push_back({im.massG, im.centerOfMass, im.inertiaGmm2});
+    out.bySource[MassBasisName(im.basis)] += im.massG;
+  }
+  if (out.massKnown && out.massG > 0.0) {
+    out.centerOfMass = moment / out.massG;
+    out.inertiaGmm2 = InertiaAbout(all, out.centerOfMass);
+  }
+  if (!out.massKnown) {
+    out.massG = 0.0;
+    out.bySource.clear();
+  }
+  return out;
+}
+
+std::vector<MassShare> GroupShares(const AssemblyMass& am,
+                                   const std::vector<MassGroup>& groups) {
+  // Each leaf's group (-1: none): the member nearest it up the tree.
+  const auto groupOfChain = [&](const std::vector<uint64_t>& chain) -> int {
+    int best = -1;
+    size_t depth = 0;
+    for (size_t g = 0; g < groups.size(); g++)
+      for (const MassGroupMember& m : groups[g].members)
+        if (!m.occurrence.empty() && ChainUnder(chain, m.occurrence) &&
+            m.occurrence.size() > depth) {
+          best = static_cast<int>(g);
+          depth = m.occurrence.size();
+        }
+    return best;
+  };
+  const auto groupOfItem = [&](const ItemMass& im) -> int {
+    if (im.via.empty())
+      for (size_t g = 0; g < groups.size(); g++)
+        for (const MassGroupMember& m : groups[g].members)
+          if (m.item != 0 && m.item == im.id)
+            return static_cast<int>(g);
+    if (!im.on.empty())
+      return groupOfChain(im.on);
+    if (!im.via.empty())
+      return groupOfChain(im.via);
+    return -1;
+  };
+  std::vector<MassShare> out;
+  for (size_t g = 0; g <= groups.size(); g++) {
+    const int want = g < groups.size() ? static_cast<int>(g) : -1;
+    out.push_back(ShareOf(
+        am, g < groups.size() ? groups[g].name : "ungrouped",
+        [&](const std::vector<uint64_t>& c) { return groupOfChain(c) == want; },
+        [&](const ItemMass& im) { return groupOfItem(im) == want; }));
   }
   return out;
 }

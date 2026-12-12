@@ -1279,6 +1279,30 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "rides on), or `why` it cannot be placed. A sub-assembly's own items "
      "are its own (open it), and are weighed through each placement of it.",
      "", remote::NoFlags, remote::Returns<MassItemsList>()},
+    {"set_mass_groups",
+     "State the groups the active assembly's mass is read in "
+     "(docs/assemblies/README.md#mass-groups): {groups: [{id?, name, members: "
+     "[an occurrence id or id chain \"2/17\" (a sub-assembly takes every "
+     "leaf under it) | {item: a mass item id}]}]}. Replaces them all; an "
+     "empty list removes them. A group keeps its id by naming it (or its "
+     "name); a new one takes one, which a mass requirement's `group` "
+     "names. A leaf is in the group naming the occurrence nearest it up "
+     "the tree, so the groups and `ungrouped` (what none holds) sum to the "
+     "total: mass_properties on "
+     "the assembly answers `groups` and `ungrouped`, each {name, mass_g, "
+     "center_of_mass_mm, inertia_g_mm2, by_source, bought_g, made_g, "
+     "unsourced_g (the leaves by part source; an item is none), leaves, "
+     "items, unknown?}. A mass item riding on an "
+     "occurrence, or a sub-assembly's, is in that occurrence's group unless "
+     "a group names it. Refused before anything changes: a group with no "
+     "name, two with one, the name 'ungrouped', a group holding nothing, a "
+     "member that is gone, an id that is not a group's, an occurrence or "
+     "an item held twice. One undo step.",
+     "groups:object[]", remote::NoFlags, remote::Returns<MassGroupsAnswer>()},
+    {"get_mass_groups",
+     "The active assembly's mass groups as set_mass_groups states them, "
+     "each member with its name.",
+     "", remote::NoFlags, remote::Returns<MassGroupsAnswer>()},
     {"set_assembly_sequence",
      "State the order the active assembly goes together in, and how "
      "(docs/assemblies/README.md#assembly-sequences): {steps: [{occurrence: "
@@ -4152,6 +4176,29 @@ MassItemDef MassItemDefOf(ui::AppState& state, const AssemblyDocument& a,
   return d;
 }
 
+MassGroupsAnswer MassGroupsOf(ui::AppState& state, const AssemblyDocument& a) {
+  MassGroupsAnswer out;
+  for (const MassGroup& g : a.GetMassGroups()) {
+    MassGroupDef& def = out.groups.emplace_back();
+    def.id = g.id;
+    def.name = g.name;
+    for (const MassGroupMember& m : g.members) {
+      MassGroupMemberDef& md = def.members.emplace_back();
+      if (m.item != 0) {
+        md.item = m.item;
+        const MassItem* item = a.FindMassItemById(m.item);
+        md.name = item ? item->name : "(gone)";
+        continue;
+      }
+      md.occurrence = ChainString(m.occurrence);
+      const Occurrence* occ =
+          ui::OccurrenceAtChain(state, a, m.occurrence, nullptr);
+      md.name = occ ? occ->name : "(gone)";
+    }
+  }
+  return out;
+}
+
 AssemblyDocument& ActiveAssemblyFor(ui::AppState& state, const std::string& m) {
   if (!state.assembly)
     throw std::runtime_error(m + ": the active document is not an assembly "
@@ -4280,6 +4327,73 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
     throw std::runtime_error(m + " works on a part or an assembly: switch to "
                                  "one (set_active_part), or name one with "
                                  "`part`");
+  if (m == "set_mass_groups") {
+    AssemblyDocument& a = ActiveAssemblyFor(state, m);
+    const json& list = p.at("groups");
+    if (!list.is_array())
+      throw std::runtime_error("groups is a list of {name, members}");
+    std::vector<MassGroup> groups;
+    for (const json& gj : list) {
+      if (!gj.is_object())
+        throw std::runtime_error("a mass group is {name, members}");
+      for (auto it = gj.begin(); it != gj.end(); ++it)
+        if (it.key() != "id" && it.key() != "name" && it.key() != "members")
+          throw std::runtime_error("unknown mass group key '" + it.key() +
+                                   "' (accepted: id, name, members)");
+      MassGroup& g = groups.emplace_back();
+      g.name = gj.value("name", std::string());
+      // A group keeps its id by naming it (what a requirement reads); a
+      // new one takes one, and so does one named like a group it replaces.
+      if (gj.contains("id")) {
+        g.id = gj.at("id").get<uint64_t>();
+        if (a.FindMassGroupById(g.id) == nullptr)
+          throw std::runtime_error("mass group id " + std::to_string(g.id) +
+                                   " is not one of this assembly's "
+                                   "(get_mass_groups)");
+      } else {
+        for (const MassGroup& old : a.GetMassGroups())
+          if (old.name == g.name)
+            g.id = old.id;
+      }
+      if (!gj.contains("members") || !gj.at("members").is_array())
+        throw std::runtime_error("mass group '" + g.name +
+                                 "': members is a list");
+      for (const json& mj : gj.at("members")) {
+        MassGroupMember mem;
+        if (mj.is_object()) {
+          for (auto it = mj.begin(); it != mj.end(); ++it)
+            if (it.key() != "item")
+              throw std::runtime_error("unknown mass group member key '" +
+                                       it.key() + "' (accepted: item)");
+          mem.item = mj.at("item").get<uint64_t>();
+          if (a.FindMassItemById(mem.item) == nullptr)
+            throw std::runtime_error(
+                "mass group '" + g.name + "': " + std::to_string(mem.item) +
+                " is not a mass item of this assembly (list_mass_items)");
+        } else {
+          mem.occurrence = req::OccurrenceChain(mj, "a mass group member");
+          std::string why;
+          if (ui::OccurrenceAtChain(state, a, mem.occurrence, &why) == nullptr)
+            throw std::runtime_error("mass group '" + g.name + "': " + why);
+        }
+        g.members.push_back(std::move(mem));
+      }
+    }
+    if (const std::string why = MassGroupsRefusal(groups); !why.empty())
+      throw std::runtime_error(why);
+    if (groups != a.GetMassGroups()) {
+      ui::SnapshotAssembly(state);
+      for (MassGroup& g : groups)
+        if (g.id == 0)
+          g.id = a.AllocateId();
+      a.SetMassGroups(std::move(groups));
+    }
+    return remote::Answer(MassGroupsOf(state, a));
+  }
+  if (m == "get_mass_groups") {
+    AssemblyDocument& a = ActiveAssemblyFor(state, m);
+    return remote::Answer(MassGroupsOf(state, a));
+  }
   if (m == "add_mass_item") {
     AssemblyDocument& a = ActiveAssemblyFor(state, m);
     if (!p.contains("name") || !p.contains("mass_g"))
@@ -4321,6 +4435,12 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
       throw std::runtime_error("delete_mass_item: " + std::to_string(id) +
                                " is not a mass item of this assembly "
                                "(list_mass_items)");
+    for (const MassGroup& g : a.GetMassGroups())
+      for (const MassGroupMember& mem : g.members)
+        if (mem.item == id)
+          throw std::runtime_error("delete_mass_item: mass group '" + g.name +
+                                   "' holds it; take it out first "
+                                   "(set_mass_groups)");
     ui::SnapshotAssembly(state);
     a.RemoveMassItem(id);
     return remote::Answer(MassItemDeleted{id});

@@ -1692,6 +1692,8 @@ bool SaveAssemblyDir(const AssemblyDocument& asmDoc, const std::string& dirPath,
       for (const MassItem& item : asmDoc.GetMassItems())
         index["mass_items"].push_back(MassItemToJson(item));
     }
+    if (!asmDoc.GetMassGroups().empty()) // vNEXT
+      index["mass_groups"] = MassGroupsToJson(asmDoc.GetMassGroups());
 
     // Configurations (v31): file-per-config + active id in the index; absent
     // when none so older assemblies stay byte-identical.
@@ -1735,12 +1737,13 @@ bool SaveAssemblyDir(const AssemblyDocument& asmDoc, const std::string& dirPath,
 // carries its collections inline). `exploded_views` is a key some v55-v57
 // files carry, always empty, that no build ever read.
 constexpr std::initializer_list<std::string_view> kAssemblyEnvelopeKeys = {
-    "format",   "version",        "kind",
-    "units",    "occurrences",    "mates",
-    "exploded", "relations",      "motion",
-    "studies",  "assertions",     "joints",
-    "routes",   "configurations", "active_configuration",
-    "sequence", "exploded_views", "mass_items"};
+    "format",     "version",        "kind",
+    "units",      "occurrences",    "mates",
+    "exploded",   "relations",      "motion",
+    "studies",    "assertions",     "joints",
+    "routes",     "configurations", "active_configuration",
+    "sequence",   "exploded_views", "mass_items",
+    "mass_groups"};
 
 // A mate's connectors read from a file older than prints (v201) take none:
 // the face under a name may already be another than the one picked, and
@@ -1928,6 +1931,8 @@ std::unique_ptr<AssemblyDocument> LoadAssemblyDir(const std::string& dirPath,
         asmDoc->SetSequence(AssemblySequenceFromJson(index.at("sequence")));
       for (const json& x : index.value("mass_items", json::array())) // vNEXT
         asmDoc->RestoreMassItem(MassItemFromJson(x));
+      if (index.contains("mass_groups")) // vNEXT
+        asmDoc->SetMassGroups(MassGroupsFromJson(index.at("mass_groups")));
       asmDoc->SetUnits(UnitsFromEnvelope(index)); // v64
     });
     PrintsFrom(*asmDoc, index.value("version", 0));
@@ -2221,6 +2226,8 @@ static bool SaveAssemblyImpl(const AssemblyDocument& asmDoc,
       for (const MassItem& item : asmDoc.GetMassItems())
         j["mass_items"].push_back(MassItemToJson(item));
     }
+    if (!asmDoc.GetMassGroups().empty()) // vNEXT
+      j["mass_groups"] = MassGroupsToJson(asmDoc.GetMassGroups());
     if (asmDoc.ActiveConfiguration() != 0) // v31
       j["active_configuration"] = asmDoc.ActiveConfiguration();
     if (!asmDoc.GetConfigurations().empty()) {
@@ -2331,6 +2338,8 @@ LoadAssemblyImpl(const std::string& path, std::string* error) {
           each("mass_items", [&](const json& x) { // vNEXT
             asmDoc->RestoreMassItem(MassItemFromJson(x));
           });
+          if (j.contains("mass_groups")) // vNEXT
+            asmDoc->SetMassGroups(MassGroupsFromJson(j.at("mass_groups")));
           asmDoc->SetUnits(UnitsFromEnvelope(j)); // v64
           PrintsFrom(*asmDoc, j.value("version", 0));
           BoltedFromNames(*asmDoc, j.value("version", 0));

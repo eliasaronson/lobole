@@ -3,13 +3,15 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
 """A design's mass budget over JSON-RPC (docs/inspect/README.md#a-parts-mass,
-docs/assemblies/README.md#mass-items).
+docs/assemblies/README.md#mass-items,
+docs/assemblies/README.md#mass-groups).
 
 A motor part of two bodies and a steel bracket, placed in an assembly:
 set_part_mass shares a datasheet mass among the motor's bodies, follows its
 source's catalogue mass, says where each number came from (basis,
 by_source); mass items at a point, riding on an occurrence and spread
-over one weigh in the assembly's total; refused calls change nothing; undo
+over one weigh in the assembly's total; mass groups and a selection
+read it in parts that sum to it; refused calls change nothing; undo
 takes each verb back.
 
 Usage: mass_budget_smoke.py <path-to-designer-binary>
@@ -223,6 +225,70 @@ def mass_items(d):
     return motor, bracket
 
 
+def mass_groups(d, motor, bracket):
+    """Mass groups and a selection (stage 3)."""
+    items = {i["name"]: i for i in d.call("list_mass_items")["items"]}
+    total = d.call("mass_properties")["total"]["mass_g"]
+
+    # --- refused calls change nothing -----------------------------------
+    refused(d, "set_mass_groups", "ungrouped", groups=[
+        {"name": "ungrouped", "members": [motor["id"]]}])
+    refused(d, "set_mass_groups", "two mass groups", groups=[
+        {"name": "a", "members": [motor["id"]]},
+        {"name": "a", "members": [bracket["id"]]}])
+    refused(d, "set_mass_groups", "is in 'a'", groups=[
+        {"name": "a", "members": [motor["id"]]},
+        {"name": "b", "members": [motor["id"]]}])
+    refused(d, "set_mass_groups", "is gone", groups=[
+        {"name": "a", "members": [999]}])
+    expect(d.call("get_mass_groups")["groups"] == [], "refusals set nothing")
+
+    # --- the groups sum to the total --------------------------------------
+    g = d.call("set_mass_groups", groups=[
+        {"name": "drive", "members": [motor["id"],
+                                      {"item": items["Wiring"]["id"]}]},
+        {"name": "mounts", "members": [bracket["id"]]}])["groups"]
+    ids = {x["name"]: x["id"] for x in g}
+    mp = d.call("mass_properties")
+    shares = {s["name"]: s for s in mp["groups"]}
+    expect(set(shares) == {"drive", "mounts"}, f"{mp['groups']}")
+    expect(shares["drive"]["id"] == ids["drive"], f"{shares['drive']}")
+    expect(shares["drive"]["items"] == 1 and shares["drive"]["leaves"] == 1,
+           f"the motor and the wiring: {shares['drive']}")
+    # The sensor rides on the bracket, so it is in the bracket's group.
+    expect(shares["mounts"]["items"] == 1, f"{shares['mounts']}")
+    s = sum(x["mass_g"] for x in mp["groups"]) + mp["ungrouped"]["mass_g"]
+    expect(close(s, total), f"groups + ungrouped {s} = total {total}")
+    # By part source: the leaves only -- the wiring is no part, so the
+    # three are the share less its items; the motor is bought.
+    dr = shares["drive"]
+    expect(close(dr["bought_g"], dr["mass_g"] - 500.0) and
+           close(dr["bought_g"] + dr["made_g"] + dr["unsourced_g"],
+                 dr["mass_g"] - 500.0),
+           f"bought + made + unsourced is the leaves' share: {dr}")
+
+    # A selection: everything but the bracket.
+    sel = d.call("mass_properties", **{"except": [bracket["id"]]})
+    expect(close(sel["selection"]["mass_g"],
+                 total - shares["mounts"]["mass_g"]),
+           f"a selection: {sel['selection']}")
+    refused(d, "mass_properties", "is gone", occurrences=[999])
+
+    # Kept by id when renamed; a held item cannot be deleted.
+    d.call("set_mass_groups", groups=[
+        {"id": ids["drive"], "name": "powertrain",
+         "members": [motor["id"], {"item": items["Wiring"]["id"]}]},
+        {"name": "mounts", "members": [bracket["id"]]}])
+    got = {x["name"]: x["id"] for x in d.call("get_mass_groups")["groups"]}
+    expect(got == {"powertrain": ids["drive"], "mounts": ids["mounts"]},
+           f"ids kept: {got}")
+    refused(d, "delete_mass_item", "powertrain", id=items["Wiring"]["id"])
+    d.call("undo")
+    got = {x["name"] for x in d.call("get_mass_groups")["groups"]}
+    expect(got == {"drive", "mounts"}, f"undone: {got}")
+    return ids
+
+
 def main():
     binary = sys.argv[1]
     env = dict(os.environ)
@@ -236,7 +302,8 @@ def main():
         d = Client.wait_for(app.port)
         d.call("new_project")
         part_mass(d)
-        mass_items(d)
+        motor, bracket = mass_items(d)
+        mass_groups(d, motor, bracket)
         print("mass_budget_smoke: ok")
     finally:
         app.terminate()

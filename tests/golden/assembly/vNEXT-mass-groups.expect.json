@@ -1,0 +1,23 @@
+{
+  "groups": [
+    {
+      "id": 6,
+      "name": "Left",
+      "leaves": 1,
+      "items": 1,
+      "mass_g": 511.775
+    },
+    {
+      "id": 7,
+      "name": "Right",
+      "leaves": 1,
+      "items": 1,
+      "mass_g": 31.775
+    }
+  ],
+  "ungrouped": {
+    "leaves": 0,
+    "items": 0,
+    "mass_g": 0.0
+  }
+}

@@ -1019,6 +1019,30 @@ struct MassItem {
 // occurrence). Whether the occurrences resolve is the caller's to check.
 std::string MassItemRefusal(const MassItem& item);
 
+// A mass group (vNEXT, docs/assemblies/README.md#mass-groups): an id (in
+// the assembly's id space: what a requirement names), a name and what it
+// holds -- occurrences (an id chain each: a sub-assembly takes every leaf
+// under it) and the assembly's own mass items by id. A leaf belongs to the
+// group naming the occurrence nearest it up the tree, so the groups never
+// share a leaf; what none holds is `ungrouped`, so the groups and it always
+// sum to the total.
+struct MassGroupMember {
+  std::vector<uint64_t> occurrence; // an id chain, or empty for an item
+  uint64_t item = 0;                // a mass item of this assembly, or 0
+  bool operator==(const MassGroupMember&) const = default;
+};
+struct MassGroup {
+  uint64_t id = 0;
+  std::string name;
+  std::vector<MassGroupMember> members;
+  bool operator==(const MassGroup&) const = default;
+};
+// Why `groups` cannot be held, or "": a group with no name or two with one
+// (or two with one id), a group with no member, a member that is neither or
+// both, an occurrence or an item held twice. Whether the members resolve is
+// the caller's to check.
+std::string MassGroupsRefusal(const std::vector<MassGroup>& groups);
+
 class AssemblyDocument {
 public:
   // Every number that takes an expression, with who holds it ("mate
@@ -1143,6 +1167,20 @@ public:
   const MassItem* FindMassItemById(uint64_t id) const;
   // For the loader and undo: keeps the item's id.
   void RestoreMassItem(MassItem item);
+  // Mass groups (vNEXT): replaced whole.
+  const std::vector<MassGroup>& GetMassGroups() const { return m_massGroups; }
+  void SetMassGroups(std::vector<MassGroup> groups) {
+    for (const MassGroup& g : groups)
+      EnsureNextIdAtLeast(g.id + 1);
+    m_massGroups = std::move(groups);
+    m_version++;
+  }
+  const MassGroup* FindMassGroupById(uint64_t id) const {
+    for (const MassGroup& g : m_massGroups)
+      if (g.id == id)
+        return &g;
+    return nullptr;
+  }
 
   // Directly set the next-id counter (used by the loader so restored ids are
   // never reissued). No-op if `next` is not greater than the current counter.
@@ -1264,6 +1302,7 @@ private:
   std::vector<ClearanceAssertion> m_assertions;
   std::vector<Route> m_routes;
   std::vector<MassItem> m_massItems;
+  std::vector<MassGroup> m_massGroups;
   std::vector<Configuration> m_configurations;
   std::shared_ptr<fem::OldStudies> m_oldStudies;      // TakeOldStudies
   std::shared_ptr<MotionResultCache> m_motionResults; // see MotionResult

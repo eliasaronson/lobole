@@ -204,6 +204,11 @@ nlohmann::json AssemblySequenceToJson(const AssemblySequence& s);
 // refuses.
 nlohmann::json MassItemToJson(const MassItem& item);
 MassItem MassItemFromJson(const nlohmann::json& j);
+// The mass groups (vNEXT, docs/assemblies/README.md#mass-groups):
+// [{name, members: ["2/17" | {item: id}]}]; the reader refuses what
+// MassGroupsRefusal refuses.
+nlohmann::json MassGroupsToJson(const std::vector<MassGroup>& groups);
+std::vector<MassGroup> MassGroupsFromJson(const nlohmann::json& j);
 AssemblySequence AssemblySequenceFromJson(const nlohmann::json& j);
 
 // Single-relation (de)serialization (v83, docs/assemblies/relations.md);

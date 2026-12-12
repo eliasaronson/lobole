@@ -1516,4 +1516,24 @@ struct MassItemsList {
 };
 LOBOLE_RESULT(MassItemsList, items)
 
+// The mass groups as set_mass_groups states them, each member's name.
+struct MassGroupMemberDef {
+  std::optional<std::string> occurrence;
+  std::optional<uint64_t> item;
+  std::string name;
+};
+LOBOLE_RESULT(MassGroupMemberDef, occurrence, item, name)
+
+struct MassGroupDef {
+  uint64_t id;
+  std::string name;
+  std::vector<MassGroupMemberDef> members;
+};
+LOBOLE_RESULT(MassGroupDef, id, name, members)
+
+struct MassGroupsAnswer {
+  std::vector<MassGroupDef> groups;
+};
+LOBOLE_RESULT(MassGroupsAnswer, groups)
+
 } // namespace remote

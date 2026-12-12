@@ -1538,6 +1538,48 @@ never assumed. Each item at a point is drawn as a small violet octahedron
 where it stands, through the parts (`AppendMassItemMarkers`,
 `src/ui/SceneOverlays.cpp`).
 
+## Mass groups
+
+A budget is read in groups: the frame, the accumulator, the driver. An
+assembly holds **mass groups** (`MassGroup`, `src/core/Occurrence.h`, saved
+as its `mass_groups`): an `id` (in the assembly's id space), a `name` and
+its members, each an occurrence by id chain ("2/17"; a sub-assembly takes
+every leaf under it) or one of the assembly's own mass items `{item: id}`.
+A leaf belongs to the group naming the occurrence **nearest it up the
+tree**, so a group can hold a sub-assembly while another holds one part
+inside it; an occurrence or an item held twice is refused. What no group
+holds is **`ungrouped`**, so the groups and it always sum to the total, and
+a part added to the design shows up there as unbudgeted instead of nowhere.
+A mass item named by no group belongs where it rides: an item on an
+occurrence, or a sub-assembly's item, to that occurrence's group; a spread
+item to the groups of the leaves it is spread over (its mass is in them).
+
+`set_mass_groups {groups: [{id?, name, members}]}` replaces them all, one
+undo step; a group keeps its id by naming it, or its name (a requirement
+names the id); `get_mass_groups` reads them back with each member's name.
+Refused before anything changes: a group with no name, two with one, the
+name `ungrouped`, a group holding nothing, a member that is gone, an id
+that is not one of the assembly's groups, an occurrence or an item held
+twice. `delete_mass_item` refuses an item a group holds.
+
+`mass_properties` on an assembly with groups answers `groups` and
+`ungrouped` (`assembly::GroupShares`, read off the same
+`assembly::MassProperties` as the total): each {`id`, `name`, `mass_g`,
+`center_of_mass_mm`, `inertia_g_mm2` (about its own centre, world axes),
+`by_source`, `bought_g`, `made_g`, `unsourced_g` (the leaves' mass by
+each one's part source, a standard part bought; a mass item is no part,
+so it is in none of the three), `leaves`, `items`, `unknown`?}. A group
+with a leaf of unknown mass, an unresolved item, or a member that is gone
+has an unknown mass, and `unknown` names why, rather than reading smaller.
+
+Without groups, **`mass_properties {occurrences?, except?}`** weighs a
+stated selection (`selection`, the same row): the leaves under any of
+`occurrences` (every leaf when absent) and under none of `except`, with the
+mass items riding on or placed through them. A mass item at a point of the
+assembly itself rides on nothing, so it is in a selection only when
+`occurrences` is absent. The car without its driver is
+`{except: [<driver>]}`. Every occurrence named is checked first.
+
 ## In-context editing
 
 Double-clicking an occurrence (or "Edit in context", or `edit_in_context`)
@@ -2249,7 +2291,8 @@ In `src/remote/RemoteAssembly.cpp` and `src/remote/RemoteMotion.cpp`; the
 - Part sources: `set_part_source`, `get_part_source`, `check_sources`, in
   `src/remote/RemoteSources.cpp`.
 - Mass: `add_mass_item`, `set_mass_item`, `delete_mass_item`,
-  `list_mass_items` ([mass items](#mass-items)); `set_part_mass` is in
+  `list_mass_items` ([mass items](#mass-items)), `set_mass_groups`,
+  `get_mass_groups` ([mass groups](#mass-groups)); `set_part_mass` is in
   `src/remote/RemoteSources.cpp`.
 - Attachment: `check_attachment` (joints are mates: `add_mate {joint}`).
 - Clearances: `add_assertion`, `list_assertions`, `remove_assertion`,
