@@ -836,8 +836,23 @@ public:
 // after the open held the frame for the whole solve, and a background_jobs
 // poll for the whole tessellation (10 s). Dispatched once nothing it would
 // wait for works; the landing then only applies what was done.
-bool HeldByJobs(const ui::AppState& state, const std::string& method) {
+// A call that reads or edits routes while their solve waits for heavy
+// feature builds -- or would itself be deferred, the assembly in front
+// having routes while a part builds one -- waits for the builds and the
+// solve after them (ui::ReadsRoutes): answered at once it would give the run
+// from before the edit.
+bool WaitsForRouteBuilds(ui::AppState& state, const std::string& method) {
+  if (!ui::ReadsRoutes(method))
+    return false;
+  if (ui::RouteSolvesDeferred(state))
+    return true;
+  return state.assembly && !state.assembly->GetRoutes().empty() &&
+         ui::AnyFeatureBuildPending(state);
+}
+
+bool HeldByJobs(ui::AppState& state, const std::string& method) {
   return (ui::RouteSolvesRunning(state) && ui::LandsRouteSolves(method)) ||
+         WaitsForRouteBuilds(state, method) ||
          (ui::WaitsForTessellation(method) &&
           ui::TessellationJobsWorking(state));
 }
@@ -851,6 +866,9 @@ public:
   std::string Waiting(const ui::AppState& state) const override {
     if (ui::RouteSolvesRunning(state) && ui::LandsRouteSolves(m_method))
       return "routes still solving off the frame";
+    if (ui::ReadsRoutes(m_method) &&
+        (ui::RouteSolvesDeferred(state) || state.assembly != nullptr))
+      return "routes waiting for heavy features still building";
     return "the assembly's parts still meshing (the tessellation job)";
   }
 
@@ -1595,6 +1613,16 @@ size_t RemoteServer::ProcessPending(ui::AppState& state) {
           const auto routes = [&](json& at) {
             if (!at.is_object() || !at.contains("errored_mates"))
               return;
+            // Solved once the heavy features building land: what they
+            // would say now is the run before this call
+            // (docs/assemblies/routing.md#solving-off-the-frame).
+            if (ui::RouteSolvesDeferred(state)) {
+              at["routes_pending"] =
+                  "the routes are solved once the heavy features still "
+                  "building land: list_routes or route_report answers "
+                  "then";
+              return;
+            }
             if (!at.contains("errored_routes"))
               if (json er = remote::ErroredRoutesJson(state); !er.is_null())
                 at["errored_routes"] = std::move(er);

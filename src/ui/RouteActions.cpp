@@ -32,6 +32,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <thread>
 
 namespace ui {
@@ -259,7 +260,10 @@ namespace {
 
 constexpr const char* kRouteJobKind = "route";
 bool g_offFrame = false;
-bool g_deferredForFeatureBuilds = false;
+// The assemblies (by slot) whose route solve waits for heavy feature
+// builds to land (docs/assemblies/routing.md#solving-off-the-frame), in the
+// project that asked.
+std::set<uint64_t> g_deferredSlots;
 uint64_t g_deferredProjectGeneration = 0;
 struct RouteJob;
 // The job not yet applied (main thread only): whichever of its finish and
@@ -583,19 +587,47 @@ void LandRouteSolves(AppState& state) {
   }
 }
 
+bool RouteSolvesDeferred(const AppState& state) {
+  return !g_deferredSlots.empty() &&
+         state.projectGeneration == g_deferredProjectGeneration;
+}
+
+bool ReadsRoutes(const std::string& method) {
+  static const std::set<std::string> kMethods = {
+      "add_route",         "set_route",
+      "set_route_wires",   "remove_route",
+      "list_routes",       "route_report",
+      "insert_route_node", "export_route_cut_list",
+      "get_state",         "bom",
+      "export_bom",        "check_requirements",
+      "render_sheet",      "export_drawing"};
+  return kMethods.contains(method);
+}
+
 void PollDeferredRouteSolves(AppState& state) {
-  if (!g_deferredForFeatureBuilds)
+  if (g_deferredSlots.empty())
     return;
   if (state.projectGeneration != g_deferredProjectGeneration) {
-    g_deferredForFeatureBuilds = false;
+    g_deferredSlots.clear();
     return;
   }
   if (AnyFeatureBuildPending(state))
     return;
-  g_deferredForFeatureBuilds = false;
-  if (state.assembly != nullptr) {
+  const std::set<uint64_t> slots = std::move(g_deferredSlots);
+  g_deferredSlots.clear();
+  // Each assembly that asked: one not in front solved in place, as it was
+  // asked; the one in front off the frame, last, so the in-place solves
+  // join no job of its.
+  const uint64_t active = state.assembly ? ActiveSlotId(state) : 0;
+  for (const uint64_t slot : slots) {
+    if (state.assembly && slot == active)
+      continue;
+    if (AssemblyDocument* a = AssemblyDocById(state, slot))
+      (void)SyncRoutes(state, *a, slot);
+  }
+  if (state.assembly && slots.contains(active)) {
     RouteSolvesOffFrame offFrame;
-    (void)SyncRoutes(state, *state.assembly, ActiveSlotId(state));
+    (void)SyncRoutes(state, *state.assembly, active);
   }
 }
 
@@ -606,19 +638,23 @@ RouteSyncReport SyncRoutes(AppState& state, AssemblyDocument& asmDoc,
     return report;
   // A solve in place first lands one running off the frame: the routes it
   // solved are current then, and are not solved twice.
-  if (!g_offFrame) {
-    g_deferredForFeatureBuilds = false;
+  if (!g_offFrame)
     LandRouteSolves(state);
-  }
   if (AnyFeatureBuildPending(state)) {
     // Parts with unbuilt heavy features still lack their finished bodies and
-    // landing each feature will move WorldStamp anyway: wait until they settle,
-    // even on synchronous RPC callers (e.g. open_project) so routes are never
-    // solved against unbuilt obstacle bodies.
-    g_deferredForFeatureBuilds = true;
+    // landing each feature moves WorldStamp anyway: this assembly's routes
+    // are solved when they land (PollDeferredRouteSolves), never against
+    // unbuilt bodies. Meanwhile a request that reads or edits routes waits
+    // parked (RouteSolvesDeferred, docs/architecture.md#requests-that-wait),
+    // so nothing answers from the run before the edit.
+    if (g_deferredProjectGeneration != state.projectGeneration)
+      g_deferredSlots.clear();
+    g_deferredSlots.insert(asmSlotId);
     g_deferredProjectGeneration = state.projectGeneration;
+    report.deferred = true;
     return report;
   }
+  g_deferredSlots.erase(asmSlotId);
   std::vector<RouteJobInput> deferred;
   const auto t0 = std::chrono::steady_clock::now();
   size_t built = 0;

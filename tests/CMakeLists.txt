@@ -36,6 +36,7 @@ add_executable(designer_tests
     test_route_motion.cpp
     test_route_saved.cpp
     test_route_spans.cpp
+    test_route_deferral.cpp
     test_harness_drawing.cpp
     test_step_export.cpp
     test_face_appearance.cpp
@@ -1172,6 +1173,14 @@ add_test(NAME route_results_smoke
                  $<TARGET_FILE:designer>)
 set_tests_properties(route_results_smoke PROPERTIES LABELS "route"
                      TIMEOUT 120)
+
+# Turned stops over a motion, direction advice, and route calls waiting for
+# heavy feature builds (docs/assemblies/routing.md#solving-off-the-frame).
+add_test(NAME route_spans_smoke
+         COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/route_spans_smoke.py
+                 $<TARGET_FILE:designer>)
+set_tests_properties(route_spans_smoke PROPERTIES LABELS "route"
+                     TIMEOUT 300)
 
 add_test(NAME requirements_smoke
          COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/requirements_smoke.py

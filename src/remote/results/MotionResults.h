@@ -619,11 +619,14 @@ struct MotionPoseSet {
   std::string unit;
   int errored_mates;
   std::optional<std::vector<ErroredRoute>> errored_routes;
+  // the routes wait for heavy features building: solved when they land
+  // (docs/assemblies/routing.md#solving-off-the-frame)
+  std::optional<std::string> routes_pending;
   std::optional<std::vector<AssemblyFailingRoute>> failing_routes;
   std::optional<std::vector<RequirementChange>> requirements;
 };
 LOBOLE_RESULT(MotionPoseSet, t, value, unit, errored_mates, errored_routes,
-              failing_routes, requirements)
+              routes_pending, failing_routes, requirements)
 
 // export_motion: the GLB written.
 struct MotionGlbExport {

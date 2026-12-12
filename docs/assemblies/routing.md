@@ -784,6 +784,26 @@ of the Routes section, which also cancels it.
   the job with `LOBOLE_TEST_ROUTE_MS` and counts a second connection's
   pings answered while a `list_routes` waits). `open_project` itself
   solves in place: its caller asked for the project as it stands.
+- **Nothing is solved against a part still building.** While any part
+  builds a heavy feature off the frame
+  ([heavy features](../ui/long-operations.md#heavy-features)),
+  `SyncRoutes` solves nothing and says so (`RouteSyncReport::deferred`):
+  the bodies are about to change, and each that lands moves the world
+  again. The assembly that asked is remembered, and once no part builds
+  one `ui::PollDeferredRouteSolves` solves every assembly that asked --
+  the one in front off the frame, any other (a variable's edit follows
+  them all) in place, whichever tab is in front. Meanwhile a call that
+  reads or edits routes (`ui::ReadsRoutes`: the route calls, `get_state`,
+  the BOM, requirements and drawings) waits PARKED for the builds and the
+  solve after them, as for a running job -- also when the assembly in
+  front has routes and a part builds, since such a call would itself be
+  deferred -- so `add_route` and `set_route` answer the run they made and
+  `list_routes` never the one from before the edit. A call that moved
+  parts while its routes waited says so in its own answer
+  (`routes_pending`, beside `errored_mates`) rather than list routes it
+  did not solve. A harness view drawn meanwhile shows the run before
+  until the solve lands; the requests for its sheet wait
+  (`tests/route_spans_smoke.py`, `tests/test_route_deferral.cpp`).
 
 ## Errors
 

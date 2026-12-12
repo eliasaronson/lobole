@@ -28,6 +28,9 @@ inline constexpr const char* kRoutesFolder = "Routes";
 struct RouteSyncReport {
   int errored = 0; // routes left in error
   int written = 0; // route parts rewritten
+  // nothing solved: a heavy feature still builds, and the routes are solved
+  // when it lands (PollDeferredRouteSolves)
+  bool deferred = false;
 };
 
 // Every route of `asmDoc` (the assembly in slot `asmSlotId`) resolved
@@ -66,9 +69,21 @@ void LandRouteSolves(AppState& state);
 // waits for it PARKED (docs/architecture.md#requests-that-wait), so the
 // landing never joins the worker on the frame.
 [[nodiscard]] bool LandsRouteSolves(const std::string& method);
-// Runs a deferred off-frame SyncRoutes once no part has a heavy feature
-// building or pending off the frame. Called by PollFeatureBuilds.
+// A SyncRoutes asked while a part still builds a heavy feature off the
+// frame solves nothing (RouteSyncReport::deferred): the routes would be
+// solved against bodies about to change. Once no part builds one, this
+// solves every assembly that asked -- the one in front off the frame, any
+// other in place. Called by PollFeatureBuilds.
 void PollDeferredRouteSolves(AppState& state);
+// Whether some assembly's route solve waits for heavy feature builds.
+[[nodiscard]] bool RouteSolvesDeferred(const AppState& state);
+// Whether an RPC of `method` reads or edits routes (their runs, their
+// parts, their checks): while route solves are deferred, or the assembly in
+// front has routes and a heavy feature builds, such a call waits PARKED
+// until the builds land and the routes are solved
+// (docs/architecture.md#requests-that-wait), rather than answer from the
+// run before the edit.
+[[nodiscard]] bool ReadsRoutes(const std::string& method);
 // How long the `route` job's worker holds before it solves (tests only;
 // LOBOLE_TEST_ROUTE_MS in the environment), so a test can send a call while
 // it runs.

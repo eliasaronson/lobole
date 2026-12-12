@@ -67,10 +67,19 @@ const Route* HarnessRoute(AppState& state, uint64_t assemblySlot,
   }
   if (!r->solved && r->error.empty()) {
     // Never solved this session (its assembly was not shown): solved where
-    // its occurrences stand, as a variable's edit solves it.
-    (void)SyncRoutes(state, *a, assemblySlot);
+    // its occurrences stand, as a variable's edit solves it -- or, while a
+    // heavy feature builds, once it lands (the drawing's requests wait for
+    // that: ui::ReadsRoutes).
+    if (SyncRoutes(state, *a, assemblySlot).deferred) {
+      *why = "route '" + r->name +
+             "' is solved once the heavy features still building land";
+      return nullptr;
+    }
     r = a->FindRouteById(routeId);
   }
+  // A run whose solve is deferred is the one before the edit: drawn until
+  // the solve lands (it bumps the assembly's version, so the view redraws);
+  // a request for the sheet waits for it (ui::ReadsRoutes).
   if (r == nullptr || !r->solved) {
     *why = "route '" + (r ? r->name : std::to_string(routeId)) +
            "' has no solved run" +

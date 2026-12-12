@@ -416,6 +416,9 @@ LOBOLE_RESULT(AssemblyFailingRoute, id, name, checks)
 struct SolveAssemblyAnswer {
   int errored_mates;
   std::optional<std::vector<ErroredRoute>> errored_routes;
+  // the routes wait for heavy features building: solved when they land
+  // (docs/assemblies/routing.md#solving-off-the-frame)
+  std::optional<std::string> routes_pending;
   std::optional<std::vector<AssemblyFailingRoute>> failing_routes;
   std::vector<SolveMateRow> mates;
   size_t occurrences;
@@ -434,10 +437,10 @@ struct SolveAssemblyAnswer {
   std::optional<std::vector<LoopSuspect>> suspects;
 };
 LOBOLE_RESULT(SolveAssemblyAnswer, errored_mates, errored_routes,
-              failing_routes, mates, occurrences, placed, placed_by_mates,
-              placed_by_transform, dof, loop_mates, loops_closed,
-              redundant_mates, residual_mm, held_apart_mates, flexible,
-              errored_attachments, attachment_errors, suspects)
+              routes_pending, failing_routes, mates, occurrences, placed,
+              placed_by_mates, placed_by_transform, dof, loop_mates,
+              loops_closed, redundant_mates, residual_mm, held_apart_mates,
+              flexible, errored_attachments, attachment_errors, suspects)
 
 // --- check_fasteners -------------------------------------------------------
 
@@ -946,24 +949,30 @@ struct OccurrenceAdded : ProjectEdit {
   std::optional<bool> flexible;
   std::optional<int> errored_mates;
   std::optional<std::vector<ErroredRoute>> errored_routes;
+  // the routes wait for heavy features building: solved when they land
+  // (docs/assemblies/routing.md#solving-off-the-frame)
+  std::optional<std::string> routes_pending;
   std::optional<std::vector<AssemblyFailingRoute>> failing_routes;
 };
 LOBOLE_RESULT_EXTENDS(OccurrenceAdded, ProjectEdit, id, part_id, ref_kind,
                       mirror, transform, flexible, errored_mates,
-                      errored_routes, failing_routes)
+                      errored_routes, routes_pending, failing_routes)
 
 // What the solve an occurrence edit ran left: the joint mates it pulled
 // apart, the mates a move was kept in, a flexible placement's row.
 struct OccurrenceSolve {
   int errored_mates;
   std::optional<std::vector<ErroredRoute>> errored_routes;
+  // the routes wait for heavy features building: solved when they land
+  // (docs/assemblies/routing.md#solving-off-the-frame)
+  std::optional<std::string> routes_pending;
   std::optional<std::vector<AssemblyFailingRoute>> failing_routes;
   std::optional<std::vector<uint64_t>> held_apart;
   std::optional<std::vector<uint64_t>> kept_in_mates;
   std::optional<FlexibleRow> flexible;
 };
-LOBOLE_RESULT(OccurrenceSolve, errored_mates, errored_routes, failing_routes,
-              held_apart, kept_in_mates, flexible)
+LOBOLE_RESULT(OccurrenceSolve, errored_mates, errored_routes, routes_pending,
+              failing_routes, held_apart, kept_in_mates, flexible)
 
 // set_occurrence_*, rename_occurrence: the occurrence as the file writes it,
 // and the solve when the edit ran one.
@@ -1118,6 +1127,9 @@ struct MateAdded {
   std::optional<bool> bolted;
   std::optional<int> errored_mates;
   std::optional<std::vector<ErroredRoute>> errored_routes;
+  // the routes wait for heavy features building: solved when they land
+  // (docs/assemblies/routing.md#solving-off-the-frame)
+  std::optional<std::string> routes_pending;
   std::optional<std::vector<AssemblyFailingRoute>> failing_routes;
   std::optional<std::vector<MateProblem>> errored;
   std::optional<std::vector<MateProblem>> held_apart;
@@ -1139,9 +1151,10 @@ LOBOLE_RESULT(MateAdded, a, b, flipped, id, name, offset, rotation,
               rotation_deg, type, held, error, residual_mm, dx, dy,
               ball_rotation, suppressed, limits, rotation_deg_expr, offset_expr,
               dx_expr, dy_expr, joint, holes, misaligned_mm, bolted,
-              errored_mates, errored_routes, failing_routes, errored,
-              held_apart, kind, gap_mm, faces, joints, requirements, patterns,
-              replaced, mates, apart, alike, same_placement, work, dry_run)
+              errored_mates, errored_routes, routes_pending, failing_routes,
+              errored, held_apart, kind, gap_mm, faces, joints, requirements,
+              patterns, replaced, mates, apart, alike, same_placement, work,
+              dry_run)
 
 // --- placed hole patterns (list_patterns) ----------------------------------
 
@@ -1214,6 +1227,9 @@ struct MateSet {
   std::optional<std::vector<uint64_t>> path;
   std::optional<int> errored_mates;
   std::optional<std::vector<ErroredRoute>> errored_routes;
+  // the routes wait for heavy features building: solved when they land
+  // (docs/assemblies/routing.md#solving-off-the-frame)
+  std::optional<std::string> routes_pending;
   std::optional<std::vector<AssemblyFailingRoute>> failing_routes;
   std::optional<std::vector<LimitHeld>> limits_held;
   std::optional<std::vector<RequirementChange>> requirements;
@@ -1221,8 +1237,8 @@ struct MateSet {
 LOBOLE_RESULT(MateSet, a, b, flipped, id, name, offset, rotation, rotation_deg,
               type, status, error, dx, dy, ball_rotation, limits,
               rotation_deg_expr, offset_expr, dx_expr, dy_expr, joint, path,
-              errored_mates, errored_routes, failing_routes, limits_held,
-              requirements)
+              errored_mates, errored_routes, routes_pending, failing_routes,
+              limits_held, requirements)
 
 // add_relation, set_relation: the relation as the file writes it, with its
 // error and held member; an epicyclic with stepped planets lists the
