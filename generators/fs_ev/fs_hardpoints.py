@@ -1602,6 +1602,39 @@ A_KEYS = ("camber_gain_deg_per_mm", "rc_height_mm", "rc_heave_mm_per_mm",
 MOTOR_IN_A = True
 
 
+def _a_fun(axle, p, T):
+    g = build_corner(axle, p)
+    g["HOLD_TOE"] = True
+    m = kin_metrics(axle, g)
+    r = [(m[k] - T[k][0]) / T[k][1] for k in A_KEYS]
+    # ball joints inside the rim envelope
+    r.append(max(0.0, m["bj_radius_mm"] - BJ_R_MAX) / 0.5)
+    # every inboard pivot reachable: no lower than PIVOT_Z_MIN (T 2.2.1's
+    # 30 mm ground clearance plus a frame tab), no higher than the
+    # upper side rail
+    zs = [g[k][2] for k in ("LIF", "LIR", "UIF", "UIR")]
+    r.append(max(0.0, PIVOT_Z_MIN - min(zs)) / 1.0)
+    r.append(max(0.0, max(zs) - PIVOT_Z_MAX) / 1.0)
+    r.append(reach_violation(axle, g) / 0.5)
+    # the legs off the motor's rear end over the travel and the lock
+    # (the upright turned by the lock's angle: no tie rod yet)
+    if MOTOR_IN_A:
+        mc = motor_clearance(axle, g, links=[
+            l_ for l_ in MOTOR_LINKS if l_[0][:3] in ("uca", "lca")],
+            poses=motor_poses(axle, g, 3, 7), wheel=True)
+        r.append(sum(max(0.0, MOTOR_GAP - c) for c, _, _ in
+                     mc.values()) / 0.5)
+    return np.array(r)
+
+
+def _a_worker(args):
+    axle, p0, lo, hi, T = args
+    try:
+        return lm(lambda p: _a_fun(axle, p, T), p0, lo, hi)
+    except (RuntimeError, np.linalg.LinAlgError):
+        return None
+
+
 def stage_a(axle, starts=10, seed=7):
     T = TARGETS[axle]
     lo, hi = A_BOUNDS[axle]
@@ -1611,32 +1644,7 @@ def stage_a(axle, starts=10, seed=7):
         prev = load()["solution"][axle]["A"]
         lo, hi = lo.copy(), hi.copy()
         lo[6:10] = hi[6:10] = prev[6:10]
-
-    def fun(p):
-        g = build_corner(axle, p)
-        g["HOLD_TOE"] = True
-        m = kin_metrics(axle, g)
-        r = [(m[k] - T[k][0]) / T[k][1] for k in A_KEYS]
-        # ball joints inside the rim envelope
-        r.append(max(0.0, m["bj_radius_mm"] - BJ_R_MAX) / 0.5)
-        # every inboard pivot reachable: no lower than PIVOT_Z_MIN (T 2.2.1's
-        # 30 mm ground clearance plus a frame tab), no higher than the
-        # upper side rail
-        zs = [g[k][2] for k in ("LIF", "LIR", "UIF", "UIR")]
-        r.append(max(0.0, PIVOT_Z_MIN - min(zs)) / 1.0)
-        r.append(max(0.0, max(zs) - PIVOT_Z_MAX) / 1.0)
-        r.append(reach_violation(axle, g) / 0.5)
-        # the legs off the motor's rear end over the travel and the lock
-        # (the upright turned by the lock's angle: no tie rod yet)
-        if MOTOR_IN_A:
-            mc = motor_clearance(axle, g, links=[
-                l_ for l_ in MOTOR_LINKS if l_[0][:3] in ("uca", "lca")],
-                poses=motor_poses(axle, g, 3, 7), wheel=True)
-            r.append(sum(max(0.0, MOTOR_GAP - c) for c, _, _ in
-                         mc.values()) / 0.5)
-        return np.array(r)
     rng = np.random.default_rng(seed)
-    best = None
     # the stored solution first (the design as it stands: a re-search
     # starts from it), then the box's middle and random starts; the LM is
     # local, and the front's search at uca_dx -40 / 130 found -20 mm per
@@ -1647,15 +1655,18 @@ def stage_a(axle, starts=10, seed=7):
         if len(prev) < len(lo):
             prev = np.concatenate([prev, np.zeros(len(lo) - len(prev))])
         starts0.append(np.clip(prev, lo, hi))
-    for k in range(len(starts0) + starts):
-        p0 = starts0[k] if k < len(starts0) else lo + (hi - lo) * (
-            0.5 if k == len(starts0) else rng.random(len(lo)))
-        try:
-            p, c = lm(fun, p0, lo, hi)
-        except (RuntimeError, np.linalg.LinAlgError):
-            continue
-        if best is None or c < best[1]:
-            best = (p, c)
+    p0s = [starts0[k] if k < len(starts0) else lo + (hi - lo) * (
+        0.5 if k == len(starts0) else rng.random(len(lo)))
+        for k in range(len(starts0) + starts)]
+    _motor_local()
+    _wheel_local()
+    import multiprocessing as mp_
+    with mp_.get_context("fork").Pool(min(len(p0s), C_WORKERS)) as pool:
+        got = pool.map(_a_worker, [(axle, p0, lo, hi, T) for p0 in p0s])
+    best = None
+    for res in got:
+        if res is not None and (best is None or res[1] < best[1]):
+            best = res
     return best
 
 

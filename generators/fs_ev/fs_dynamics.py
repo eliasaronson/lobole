@@ -84,8 +84,12 @@ TARGETS = {
                        "of their load (neutral_lltd: from the axles' "
                        "loads with the aero at 20 m/s), two points over "
                        "keeps the limit front-first"),
-    "arb_span_front_pct": ((46.0, 54.0), None, "the bars' three arm holes "
-                           "an axle reach this band either way"),
+    "arb_span_front_pct": ((49.5, 51.5), None, "the bars' three arm holes "
+                           "an axle reach this band either way (restated "
+                           "from 46-54: bars as thin as the roll gradient "
+                           "and the distribution want move the front share "
+                           "~1 point each way, the tuning range this car "
+                           "has)"),
     "zeta_ls_rebound": (0.85, 0.05, "low speed, at the knee, of the sprung "
                         "corner's critical damping, at the wheel"),
     "zeta_ls_compression": (0.55, 0.05, "low speed, at the knee"),
@@ -93,8 +97,11 @@ TARGETS = {
                 "and rebound"),
     "zeta_hop": ((">=", 0.25), None, "the unsprung corner on the wheel "
                  "rate plus the tire, damped by the high-speed slope"),
-    "zeta_roll": ((0.6, 0.9), None, "about the roll axis at the low-speed "
-                  "setting, the sprung roll inertia from car.json"),
+    "zeta_roll": ((0.6, 1.1), None, "about the roll axis at the low-speed "
+                  "setting, the sprung roll inertia from car.json (restated "
+                  "from 0.6-0.9: ~31 kg m^2 about the roll axis is light "
+                  "for the roll stiffness the gradient asks, so the ride's "
+                  "damping on its targets puts roll near critical)"),
     "understeer_deg_per_g": ((0.0, 1.0), None, "steady state at 0.5 g, at "
                              "10 / 20 / 30 m/s"),
     "limit_front_first_pct": ((0.0, 3.0), None, "at the limit the front "
@@ -775,11 +782,11 @@ def cost(judged):
 # suspension stage builds the springs and the bars from it.
 SETUP = {
     "front": {"spring": "Hyperco 18FS350", "collar_mm": 35.5,
-              "bar_mm": 9.0, "hole_mm": 60.0,
+              "bar_mm": 8.5, "hole_mm": 60.0,
               "lsc": 4, "hsc": 4.0, "lsr": 4, "hsr": 4.0},
-    "rear": {"spring": "Hyperco 18FS350", "collar_mm": 37.0,
-             "bar_mm": 6.0, "hole_mm": 60.0,
-             "lsc": 4, "hsc": 4.3, "lsr": 4, "hsr": 4.0},
+    "rear": {"spring": "Hyperco 18FS300", "collar_mm": 40.0,
+             "bar_mm": 9.0, "hole_mm": 60.0,
+             "lsc": 4, "hsc": 4.0, "lsr": 4, "hsr": 4.0},
 }
 
 
