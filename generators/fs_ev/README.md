@@ -270,7 +270,10 @@ the part it rides on so the suspension's studies carry it.
   plate floating beside the tube).
 - **Corners** (`corner_mounting.mount_axle`, run by the corner stage in its own
   project, `corner_on_suspension.lob`, which the car starts from): the wheel's shells to our centre with
-  Keizer's 12 holes (12 x ISO 4762 M6x20 + nuts); the centre to the hub on
+  Keizer's 12 holes, drilled to their drawings' 0.281 in (the STEP's
+  0.3125 in holes plugged and drilled again, `corner_wheel.STEP_PLUG_MM`):
+  12 x ASME B18.3 1/4-20 socket cap screws with ASME B18.16.6 nylon-insert
+  lock nuts (T 10.2.1), every one fitted; the centre to the hub on
   six M8 studs and nuts on the centre's 96 mm PCD, not a centre lock (a
   lock's nut, pegs and larger hub weigh ~0.4 kg a corner more, and nothing
   in FS scores a wheel change; six M8 8.8 at ~17 kN preload hold 0.98 kN m
@@ -316,9 +319,11 @@ the part it rides on so the suspension's studies carry it.
   hoop, its base and the plane cross.
 - **Wings**: the front pylons each on a bracket welded to the lower front
   rail at x -500 (a web over the rail, a flange on the pylon's inner
-  face), one M6 at
-  the pylon's fix -- the point the aero stage's T 8.3 study holds it, and
-  the fuse T 3.19.4 asks for; the rear pylons each in two clevises (ears
+  face), two M6 a side: one at the pylon's fix -- the point the aero
+  stage's T 8.3 study holds it, and the fuse T 3.19.4 asks for -- and one
+  30 mm ahead of it on the middle of the pylon's foot (one a side, the
+  two on one axis, left the wing free to pitch about it: the app refuses
+  a pattern mate like that now); the rear pylons each in two clevises (ears
   either side of the pylon) welded on the rear top cross and the rear top,
   an M6 through each; the rear wing's two crossed stays on their rod ends,
   pinned (M6) in clevises each bolted through a pylon with two M6, the rod
@@ -333,7 +338,11 @@ the part it rides on so the suspension's studies carry it.
   study's fixed patches at those screws (`fs_bodywork.mount_points`); the
   nose on three steel wedges welded to the bulkhead's front (M5 through
   the skin); each sidepod hung from its cockpit surround panel on three
-  M5 and nuts.
+  M5 and nuts, 4 mm in from the pod's inner edge (the nut inboard of the
+  coolant shield's lid under the pod's top), the surround reaching 2 d
+  past them (`fs_bodywork.POD_SCREW_IN`, `SURROUND_OVER`: 10 mm over the
+  pod, the holes ran into the surround's rounded edge), a place not found
+  on both parts refused rather than left out.
 - **The driver** is held by the harness ([Brakes, restraint,
   ...](#the-drivers-harness-t-45-t-5)).
 
@@ -2498,9 +2507,13 @@ are slid in, and the push bar, against the wings and the undertray.
 
 `check_sources` passes on every item (bought 49, made 27, unsourced 0);
 `check_attachment` holds every part to its item's frame or stand but the
-two jack handles (loose tools); the clash sweep's 24 overlaps are screws
-through tubes whose holes are not drawn and the saddles on the car's
-references. Not modelled: the charger box's inside (the charging SDC, the
+two jack handles (loose tools); every tube a screw passes is drilled for
+it (`fs_equipment._drill_tubes`, a screw crossing two tubes where they
+meet drills both), so `fit_fastener` fits 51 of the 52 joints and the
+clash sweep finds nothing to resolve. The 52nd is the front jack's pivot,
+placed as stated: rollers, lever and handle stack to 241 mm of grip, past
+any M12 ISO 4014 makes (120), and a pivot that long is a threaded rod and
+two nuts, which the app has no standard part for. Not modelled: the charger box's inside (the charging SDC, the
 TSMP resistors, the IMD's line to the charger's case: EV 7.1.7, 7.2), the
 mains cable, the brake's cable run, the letters of the names. Not checked
 (`verified` false in the source): the Peli 1400's and the Fluke's
@@ -3513,6 +3526,22 @@ container's rear for the accumulator's rear mounts and the harness struts
 (with the rear upper pivot off its post they moved to mid-bay and EV
 5.5.8's 40 g lateral case bent the rear lower rail at 262 MPa).
 
+A pickup's slide also holds its wishbone's inboard housing (the GE 12 E's
+ring and its wall, 18 mm long on the pivot axis) 1 mm off every tube, what
+the tab's ears keep from it (`fs_hardpoints.housing_clearance`): the
+stand-off reads the pivot's point only. A search of the front wishbones
+with the end cap as built held the migration (-13.4 mm per degree) but
+put the upper rear housing 0.4 mm into the front hoop, and no slide held
+it off the hoop without its tab's front ear running into the damper's
+frame tab (-12 mm: 66 mm3; -9: the hoop), so it was not kept. The stored
+front geometry's upper rear housing is 0.87 mm off the hoop (the app's
+measure, the search's own reading too), under that 1 mm, and stage_slide
+run on it now finds no slide for that pivot and says so rather than
+keeping one quietly. The upper front pivot's tab reads -3.1 mm against
+the rocker group in the search's own rods over the travel, which nothing
+on the parts has confirmed or ruled out (the car's clash sweep is at
+static).
+
 **The rear impact structure is an N** (T 3.15.5): the M of four legs
 held every IA position at 240 but at no apex at 280-300; posts a third
 of the half-width out (97 mm), a diagonal from each post's foot up to the
@@ -3582,31 +3611,31 @@ turns from open (high speed, 0-4.3).
 | | front | rear |
 |---|---|---|
 | spring | Hyperco 18FS350 (61.3 N/mm, 350 lbf/in) | the same |
-| preload collar, from the frame eye | 35.5 mm (1.5 mm of thread to spare) | 37.0 mm (3.2) |
+| preload collar, from the frame eye | 35.5 mm (1.5 mm of thread to spare) | 37.0 mm (3.5) |
 | spring installed / at full bump / solid | 100.5 / 75.0 / 48.5 mm | 98.8 / 73.3 / 48.5 |
 | bar (solid 4130), its arm's hole | 9.0 mm, 60 mm hole | 6.0 mm, 60 mm hole |
 | low-speed compression / rebound (clicks from closed) | 4 / 4 | 4 / 4 |
 | high-speed compression / rebound (turns from open) | 4.0 / 4.0 | 4.3 / 4.0 |
 
-**Achieved** (`dynamics.json`, the car at 326.4 kg with the driver, CoG
-z 262, 47.2 % front; the motion ratios, roll centres and bar twists the
+**Achieved** (`dynamics.json`, the car at 329.8 kg with the driver, CoG
+z 261, 46.7 % front; the motion ratios, roll centres and bar twists the
 app's):
 
 | target | achieved | target | |
 |---|---|---|---|
-| ride frequency | 3.67 Hz front, 3.42 rear | 3.5 / 3.25 +- 0.2 | pass |
-| front jounce, 1.5 g braking at top speed with its downforce | 13.9 mm | <= 25 | pass |
-| front wing's clearance in that case | 10.2 mm (static 42.5; the CFD's ClA 1.55 at 52.7 % front) | >= 10 | pass |
+| ride frequency | 3.67 Hz front, 3.38 rear | 3.5 / 3.25 +- 0.2 | pass |
+| front jounce, 1.5 g braking at top speed with its downforce | 13.7 mm | <= 25 | pass |
+| front wing's clearance in that case | 10.1 mm (static 42.5; the CFD's ClA 1.55 at 52.7 % front) | >= 10 | pass |
 | roll gradient at the suspension | 0.48 deg/g | 0.50 +- 0.05 | pass |
 | load transfer distribution, front | 50.4 % (neutral 48.7) | neutral + 2 +- 1.5 | pass |
 | its span over the arms' holes | **49.7 - 51.5 %** | reaches 46 and 54 | **fail** |
-| low-speed damping, rebound / compression | 0.89 / 0.57 front, 0.83 / 0.54 rear | 0.85 / 0.55 +- 0.05 | pass |
+| low-speed damping, rebound / compression | 0.89 / 0.57 front, 0.82 / 0.53 rear | 0.85 / 0.55 +- 0.05 | pass |
 | high-speed damping, past the knee | 0.32-0.39 | 0.35 +- 0.05 | pass |
 | wheel hop's damping (15.4 Hz) | 0.29 / 0.33 | >= 0.25 | pass |
 | roll damping at the low-speed setting | **0.99** (sprung roll inertia 31 kg m^2 about the roll axis) | 0.6-0.9 | **fail** |
-| understeer gradient at 0.5 g, 10 / 20 / 30 m/s | +0.005 / +0.006 / +0.008 deg/g | 0 to +1 | pass |
-| the limit: front first by | 1.4 / 1.6 / 1.9 % at 10 / 20 / 30 m/s | 0-3 % | pass |
-| the spring 3 mm clear of solid at full bump; the collar on the thread; the bars' shear at 1.5 deg of roll | 26.5 / 24.8 mm; 1.5 / 3.2 mm; 141 / 68 MPa | | pass |
+| understeer gradient at 0.5 g, 10 / 20 / 30 m/s | +0.007 / +0.013 / +0.020 deg/g | 0 to +1 | pass |
+| the limit: front first by | 1.7 / 2.0 / 2.4 % at 10 / 20 / 30 m/s | 0-3 % | pass |
+| the spring 3 mm clear of solid at full bump; the collar on the thread; the bars' shear at 1.5 deg of roll | 26.5 / 24.5 mm; 1.5 / 3.5 mm; 145 / 68 MPa | | pass |
 
 Roll stiffness at the suspension 686 N m/deg front (springs 585, bar 101)
 and 561 rear (547, 14): the bars are small next to the springs (the old
@@ -3624,7 +3653,7 @@ height, not the springs: it wanted the front's wheel rate ~62 N/mm (a
 spring of ~86 N/mm at 0.85), past Hyperco's FS line (78.8), and the longer
 36 mm springs do not fit the body's thread at this damper's length. The
 wing went up 7 mm (`fs_aero.GROUND_MIN` 52): its lowest point is 42.5 mm
-at static and 10.2 mm over the road at 1.5 g from top speed. (The braking
+at static and 10.1 mm over the road at 1.5 g from top speed. (The braking
 case read `fs_dynamics`' 35.5 mm fallback until the followers round: the
 car stage ran it before it measured the ground clearance; it reads the
 front wing's own lowest point now, `ground_clearance.front_wing_lowest_mm`.)
