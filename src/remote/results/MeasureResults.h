@@ -817,11 +817,16 @@ struct GeometryMatch {
   std::optional<double> dihedral_deg;
   std::optional<double> tolerance_mm;
   std::optional<double> min_curvature_radius_mm;
+  // The same radius, positive where the face bulges out of the solid and
+  // negative where it is hollowed into it
+  // (Measure::SignedMinCurvatureRadiusAt).
+  std::optional<double> min_curvature_radius_signed_mm;
   std::optional<std::vector<BlendFace>> faces;
 };
 LOBOLE_RESULT(GeometryMatch, body, index, kind, created_by, centroid, midpoint,
               area_mm2, normal, length_mm, radius, axis, element, dihedral_deg,
-              tolerance_mm, min_curvature_radius_mm, faces)
+              tolerance_mm, min_curvature_radius_mm,
+              min_curvature_radius_signed_mm, faces)
 
 // query_geometry: how many matched, the first max_results of them, and,
 // with expected_count, whether the count is the one expected.

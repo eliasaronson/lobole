@@ -25,6 +25,7 @@
 #include "core/InputHash.h"
 #include "core/MassProps.h"
 #include "core/Measure.h"
+#include "core/MeasureBlend.h"
 #include "core/MeasureExtents.h"
 #include "core/MeshCollide.h"
 #include "core/MeshFit.h"
@@ -121,11 +122,14 @@ const Document* PathPartDoc(ui::AppState& state, const assembly::PathHit& hit) {
 // WidthAcrossEdgeAt, ConcaveRadiusAt): what a blend there is sized against.
 // What a blend on an edge is sized against (query_geometry's
 // blend_measures): the dihedral, and each face beside it.
-void BlendMeasuresOf(const Body& body, int edge, remote::GeometryMatch& out) {
+// `probe` is the body's, shared by every edge of one query: it maps the
+// body's topology once rather than once an edge.
+void BlendMeasuresOf(const Body& body, Measure::BlendProbe& probe, int edge,
+                     remote::GeometryMatch& out) {
   if (!out.dihedral_deg)
-    if (const auto theta = Measure::DihedralAngleAt(body, edge))
+    if (const auto theta = probe.Dihedral(edge))
       out.dihedral_deg = glm::degrees(*theta);
-  const auto faces = Measure::FacesOfEdgeAt(body, edge);
+  const auto faces = probe.Faces(edge);
   if (!faces)
     return;
   std::vector<remote::BlendFace>& rows = out.faces.emplace();
@@ -134,11 +138,11 @@ void BlendMeasuresOf(const Body& body, int edge, remote::GeometryMatch& out) {
     row.index = f;
     if (const std::string* n = body.elementMap.NameOf(f))
       row.element = *n;
-    if (const auto w = Measure::WidthAcrossEdgeAt(body, edge, f)) {
+    if (const auto w = probe.Width(edge, f)) {
       row.width_mm = w->width;
       row.width_ends_at = w->endsAt;
     }
-    if (const auto rc = Measure::ConcaveRadiusAt(body, edge, f))
+    if (const auto rc = probe.ConcaveRadius(edge, f))
       row.concave_radius_mm = *rc;
   }
 }
@@ -838,7 +842,9 @@ static constexpr MethodDoc MeasureMethods[] = {
      "angle_tol_deg in degrees, as its name says. Matched edges carry "
      "dihedral_deg (the solid's interior angle there, over 180 at a concave "
      "edge) and tolerance_mm (mm); matched curved faces carry "
-     "min_curvature_radius_mm (mm). blend_measures true adds to each matched "
+     "min_curvature_radius_mm (mm) and min_curvature_radius_signed_mm (mm; "
+     "positive where the face bulges out of the solid, negative where it is "
+     "hollowed into it). blend_measures true adds to each matched "
      "edge what a blend on it is sized against "
      "(docs/modeling/README.md#the-size-that-fits): faces[] "
      "{index, element?, width_mm? (how far the face runs from the edge "
@@ -1898,6 +1904,14 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
     const size_t maxResults = p.value("max_results", 50u);
     const GeometryQuery query = ParseGeometryQuery(state, listed, p, wantFaces);
     GeometryQueryAnswer out;
+    // One probe per body, made when its first edge is listed.
+    std::map<int, std::unique_ptr<Measure::BlendProbe>> probes;
+    const auto probeOf = [&](int body) -> Measure::BlendProbe& {
+      auto& probe = probes[body];
+      if (!probe)
+        probe = std::make_unique<Measure::BlendProbe>(bodies[body]);
+      return *probe;
+    };
     const size_t count =
         RunGeometryQuery(bodies, query, only, [&](const ElementMatch& e) {
           if (out.matches.size() >= maxResults)
@@ -1911,14 +1925,15 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
             entry.centroid = Xyz(e.point);
             entry.area_mm2 = e.area;
             entry.normal = Xyz(e.normal);
-            if (const auto rc =
-                    Measure::MinCurvatureRadiusAt(bodies[e.body], e.index))
-              entry.min_curvature_radius_mm = *rc;
+            if (const auto rc = Measure::SignedMinCurvatureRadiusAt(
+                    bodies[e.body], e.index)) {
+              entry.min_curvature_radius_mm = std::abs(*rc);
+              entry.min_curvature_radius_signed_mm = *rc;
+            }
           } else {
             entry.midpoint = Xyz(e.point);
             entry.length_mm = e.length;
-            if (const auto theta =
-                    Measure::DihedralAngleAt(bodies[e.body], e.index))
+            if (const auto theta = probeOf(e.body).Dihedral(e.index))
               entry.dihedral_deg = glm::degrees(*theta);
             if (const auto tol =
                     Measure::EdgeToleranceAt(bodies[e.body], e.index))
@@ -1931,7 +1946,7 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
           if (e.name != nullptr)
             entry.element = *e.name;
           if (blendMeasures && !wantFaces)
-            BlendMeasuresOf(bodies[e.body], e.index, entry);
+            BlendMeasuresOf(bodies[e.body], probeOf(e.body), e.index, entry);
         });
     out.count = count;
     out.truncated = count > maxResults;
@@ -2760,8 +2775,11 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
         row.bad_faces = row.bad_edges = row.bad_wires = row.free_edges = 0;
         continue;
       }
+      Measure::GeometryChecks checks;
+      checks.tolerances = true;
+      checks.deep = deep;
       const Measure::GeometryReport r =
-          Measure::CheckGeometry(bodies[i].shape, deep);
+          Measure::CheckGeometry(bodies[i].shape, checks);
       allValid = allValid && r.valid;
       row.valid = r.valid;
       row.bad_faces = r.badFaces;

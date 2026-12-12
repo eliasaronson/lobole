@@ -386,8 +386,19 @@ struct GeometryReport {
   std::vector<LooseTolerance> loose;
   std::optional<DeepGeometryReport> deep;
 };
-GeometryReport CheckGeometry(const CADShape& shape, bool deep = false,
-                             double deepBudgetS = 10.0);
+// What CheckGeometry asks beyond BRepCheck, each opt-in: a regeneration
+// asks for neither (it runs on every boolean, sweep and import), the
+// check_geometry RPC for the tolerance watch always and `deep` when told.
+struct GeometryChecks {
+  // maxToleranceMm and `loose`: O(k (F + E)) distance queries over the k
+  // vertices and edges past 100 x confusion.
+  bool tolerances = false;
+  // BOPAlgo_ArgumentAnalyzer's self-interference test, under a budget.
+  bool deep = false;
+  double deepBudgetS = 10.0;
+};
+GeometryReport CheckGeometry(const CADShape& shape,
+                             const GeometryChecks& checks = {});
 // Empty when `shape` is a valid B-Rep; else CheckGeometry's reasons, joined
 // ("self-intersecting wire, unorientable shape"). What a feature that
 // reshapes a body (a blend, a shell, a draft) checks before it keeps the
@@ -399,6 +410,13 @@ std::optional<double> EdgeToleranceAt(const Body& body, int edgeIndex);
 // Minimum radius of curvature (mm) across a curved face at `faceIndex`
 // (TopExp_Explorer 0-based); nullopt for a flat face or invalid index.
 std::optional<double> MinCurvatureRadiusAt(const Body& body, int faceIndex);
+// The same radius, signed by which way the face turns there against its
+// outward normal: positive where it bulges out of the solid (a shaft, a
+// ball), negative where it is hollowed into it (a bore, a fillet's concave
+// round). What a blend's radius meets: a round larger than a concave face's
+// radius cannot fit inside it.
+std::optional<double> SignedMinCurvatureRadiusAt(const Body& body,
+                                                 int faceIndex);
 
 // What a blend at an edge is sized against (src/core/MeasureBlend.cpp; the
 // bounds are core/BlendFit.h's). Indices are element-map indices (edges in

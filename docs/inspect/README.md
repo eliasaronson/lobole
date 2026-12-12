@@ -1339,7 +1339,12 @@ reaches a face or edge it does not bound (`BRepExtrema_DistShapeShape` against
 non-incident faces and edges), carrying `{kind, element?, tolerance_mm,
 vertex_mm?, reason}` ("a tolerance of X mm at (x, y, z) reaches face 'N',
 which it does not bound"); `loose` is diagnostic only and does not yet fail
-`valid` or emit a `regen` warning. Passing `deep: true` runs
+`valid` or emit a `regen` warning. The watch is the RPC's alone: the
+validity check every regeneration runs (`Measure::CheckGeometry` without
+`GeometryChecks::tolerances`, after a boolean, a sweep, an import) skips
+it, since it costs a distance query per loose sub-shape against every face
+and edge near it. What would set its thresholds is
+[a plan](../plans/kernel-case-corpus.md). Passing `deep: true` runs
 `BOPAlgo_ArgumentAnalyzer`'s self-interference check on a non-destructive copy
 under a budget (`10 s` per body), answering `deep: {checked, reasons}` per body
 and at the top level (self-intersections fail `valid`; over budget `checked` is
@@ -1475,7 +1480,12 @@ cavity cases (`tests/fuzz/cases/rebuild-139.jsonl`) still refuse.
   `near_point`, `on_point`) and `expected_count`, which turns the query into
   a one-call assertion. Covers unnamed elements too. Matched edges always
   carry `dihedral_deg` (when between two faces) and `tolerance_mm` (mm);
-  matched curved faces carry `min_curvature_radius_mm` (mm). `blend_measures: true`
+  matched curved faces carry `min_curvature_radius_mm` (mm) and
+  `min_curvature_radius_signed_mm`: the same radius, positive where the face
+  bulges out of the body (a shaft, a ball, a torus) and negative where it
+  hollows in (a bore, a dish), read with the face's orientation
+  (`Measure::SignedMinCurvatureRadiusAt`). One blend probe per body serves
+  every matched edge of it. `blend_measures: true`
   adds to each matched edge `faces[]` with `width_mm` (how far the face runs
   from the edge before its boundary), `width_ends_at` and `concave_radius_mm`
   ([modeling](../modeling/README.md#the-size-that-fits)). `near_point` measures

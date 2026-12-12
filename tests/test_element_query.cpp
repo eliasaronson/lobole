@@ -373,14 +373,21 @@ TEST_CASE("query_geometry reports dihedral_deg, tolerance_mm and "
 
   const json edges = fx.Call("query_geometry", {{"element_type", "edge"}});
   REQUIRE_FALSE(edges.at("matches").empty());
-  int withDihedral = 0;
+  // A 40 x 30 x 5 plate with four bores: its twelve outside edges and the
+  // eight rims of its bores are all square, the solid's interior angle 90
+  // degrees at each.
+  int square = 0;
   for (const json& m : edges.at("matches")) {
     CHECK(m.contains("tolerance_mm"));
     CHECK(m.at("tolerance_mm").get<double>() > 0.0);
-    if (m.contains("dihedral_deg"))
-      withDihedral++;
+    if (!m.contains("dihedral_deg"))
+      continue;
+    const double deg = m.at("dihedral_deg").get<double>();
+    CAPTURE(m);
+    CHECK(std::abs(deg - 90.0) < 1e-6);
+    square++;
   }
-  CHECK(withDihedral >= 12);
+  CHECK(square == 20);
 
   const json cyls = fx.Call("query_geometry", {{"element_type", "face"},
                                                {"geometry_type", "cylinder"},
@@ -391,6 +398,10 @@ TEST_CASE("query_geometry reports dihedral_deg, tolerance_mm and "
       std::abs(
           cyls.at("matches").at(0).at("min_curvature_radius_mm").get<double>() -
           2.0) < 1e-6);
+  // A bore is hollowed into the plate: its signed radius is negative.
+  for (const json& m : cyls.at("matches"))
+    CHECK(std::abs(m.at("min_curvature_radius_signed_mm").get<double>() + 2.0) <
+          1e-6);
 
   const json planes = fx.Call(
       "query_geometry", {{"element_type", "face"}, {"geometry_type", "plane"}});

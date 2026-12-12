@@ -378,7 +378,8 @@ std::optional<double> EdgeToleranceAt(const Body& body, int edgeIndex) {
   return BRep_Tool::Tolerance(TopoDS::Edge(e));
 }
 
-std::optional<double> MinCurvatureRadiusAt(const Body& body, int faceIndex) {
+std::optional<double> SignedMinCurvatureRadiusAt(const Body& body,
+                                                 int faceIndex) {
   if (body.shape.GetShape().IsNull())
     return std::nullopt;
   const TopoDS_Shape f = FaceAt(body.shape.GetShape(), faceIndex);
@@ -390,10 +391,6 @@ std::optional<double> MinCurvatureRadiusAt(const Body& body, int faceIndex) {
     const GeomAbs_SurfaceType type = surf.GetType();
     if (type == GeomAbs_Plane)
       return std::nullopt;
-    if (type == GeomAbs_Cylinder)
-      return surf.Cylinder().Radius();
-    if (type == GeomAbs_Sphere)
-      return surf.Sphere().Radius();
 
     double u0 = 0.0, u1 = 0.0, v0 = 0.0, v1 = 0.0;
     BRepTools::UVBounds(face, u0, u1, v0, v1);
@@ -401,22 +398,50 @@ std::optional<double> MinCurvatureRadiusAt(const Body& body, int faceIndex) {
         !std::isfinite(v1) || u1 <= u0 || v1 <= v0)
       return std::nullopt;
 
+    // The principal curvature of largest size at (u, v), signed against the
+    // surface's own normal (Du x Dv): OCC counts it negative where the
+    // surface turns away from that normal, as a ball does from its outward
+    // one.
+    const auto curvatureAt = [&](double u, double v) -> std::optional<double> {
+      BRepLProp_SLProps props(surf, u, v, 2, 1e-9);
+      if (!props.IsCurvatureDefined())
+        return std::nullopt;
+      const double k1 = props.MinCurvature(), k2 = props.MaxCurvature();
+      const double k = std::abs(k1) > std::abs(k2) ? k1 : k2;
+      if (!std::isfinite(k))
+        return std::nullopt;
+      return k;
+    };
+    // Against the face's outward normal: the face's orientation flips the
+    // surface's. Turning away from the outward normal is bulging out of the
+    // solid, a positive radius.
+    const double toOutward = face.Orientation() == TopAbs_REVERSED ? -1.0 : 1.0;
+    const auto signedRadius = [&](double k) { return -1.0 / (k * toOutward); };
+
+    if (type == GeomAbs_Cylinder || type == GeomAbs_Sphere) {
+      // One radius everywhere, and one sign: read the sign at the middle.
+      const double r = type == GeomAbs_Cylinder ? surf.Cylinder().Radius()
+                                                : surf.Sphere().Radius();
+      const auto k = curvatureAt(0.5 * (u0 + u1), 0.5 * (v0 + v1));
+      if (!k || std::abs(*k) <= 1e-12)
+        return std::nullopt;
+      return signedRadius(*k) > 0.0 ? r : -r;
+    }
+
     constexpr int kSteps = 8;
     const double tol =
         std::max(BRep_Tool::Tolerance(face), Precision::Confusion());
     BRepClass_FaceClassifier inside;
-    double maxKappa = 0.0;
+    double maxKappa = 0.0, signedKappa = 0.0;
     const auto sampleAt = [&](double u, double v) {
       inside.Perform(face, gp_Pnt2d(u, v), tol);
       if (inside.State() != TopAbs_IN && inside.State() != TopAbs_ON)
         return;
-      BRepLProp_SLProps props(surf, u, v, 2, 1e-9);
-      if (!props.IsCurvatureDefined())
-        return;
-      const double k = std::max(std::abs(props.MinCurvature()),
-                                std::abs(props.MaxCurvature()));
-      if (std::isfinite(k) && k > maxKappa)
-        maxKappa = k;
+      const auto k = curvatureAt(u, v);
+      if (k && std::abs(*k) > maxKappa) {
+        maxKappa = std::abs(*k);
+        signedKappa = *k;
+      }
     };
     for (int i = 0; i <= kSteps; i++) {
       const double u = u0 + (static_cast<double>(i) / kSteps) * (u1 - u0);
@@ -436,10 +461,17 @@ std::optional<double> MinCurvatureRadiusAt(const Body& body, int faceIndex) {
     }
     if (!(maxKappa > 1e-9))
       return std::nullopt;
-    return 1.0 / maxKappa;
+    return signedRadius(signedKappa);
   } catch (const Standard_Failure&) {
     return std::nullopt;
   }
+}
+
+std::optional<double> MinCurvatureRadiusAt(const Body& body, int faceIndex) {
+  const auto r = SignedMinCurvatureRadiusAt(body, faceIndex);
+  if (!r)
+    return std::nullopt;
+  return std::abs(*r);
 }
 
 namespace {
@@ -2724,22 +2756,24 @@ DeepGeometryReport CheckSelfInterference(const TopoDS_Shape& s,
 }
 } // namespace
 
-GeometryReport CheckGeometry(const CADShape& shape, bool deep,
-                             double deepBudgetS) {
+GeometryReport CheckGeometry(const CADShape& shape,
+                             const GeometryChecks& checks) {
   GeometryReport out;
   const TopoDS_Shape& s = shape.GetShape();
   if (s.IsNull()) {
     out.reasons.push_back("null shape");
-    if (deep)
+    if (checks.deep)
       out.deep = DeepGeometryReport{false, {"null shape"}};
     return out;
   }
-  try {
-    ShapeAnalysis_ShapeTolerance tol;
-    out.maxToleranceMm = std::max(0.0, tol.Tolerance(s, 1));
-  } catch (const Standard_Failure&) {
+  if (checks.tolerances) {
+    try {
+      ShapeAnalysis_ShapeTolerance tol;
+      out.maxToleranceMm = std::max(0.0, tol.Tolerance(s, 1));
+    } catch (const Standard_Failure&) {
+    }
+    out.loose = CollectLooseTolerances(s);
   }
-  out.loose = CollectLooseTolerances(s);
 
   BRepCheck_Analyzer ana(s);
   out.valid = ana.IsValid();
@@ -2792,8 +2826,8 @@ GeometryReport CheckGeometry(const CADShape& shape, bool deep,
     scan(TopAbs_SOLID, ignored);
   }
 
-  if (deep) {
-    out.deep = CheckSelfInterference(s, deepBudgetS);
+  if (checks.deep) {
+    out.deep = CheckSelfInterference(s, checks.deepBudgetS);
     if (out.deep->checked && !out.deep->reasons.empty()) {
       out.valid = false;
       for (const std::string& r : out.deep->reasons)

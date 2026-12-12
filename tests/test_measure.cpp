@@ -18,9 +18,12 @@
 #include <BRepAlgoAPI_Cut.hxx>
 #include <BRepAlgoAPI_Fuse.hxx>
 #include <BRepBuilderAPI_Copy.hxx>
+#include <BRepBuilderAPI_MakeEdge.hxx>
 #include <BRepBuilderAPI_MakeFace.hxx>
 #include <BRepBuilderAPI_MakePolygon.hxx>
 #include <BRepBuilderAPI_MakeSolid.hxx>
+#include <BRepBuilderAPI_MakeWire.hxx>
+#include <BRepBuilderAPI_NurbsConvert.hxx>
 #include <BRepBuilderAPI_Sewing.hxx>
 #include <BRepBuilderAPI_Transform.hxx>
 #include <BRepCheck_Analyzer.hxx>
@@ -28,9 +31,12 @@
 #include <BRepExtrema_DistShapeShape.hxx>
 #include <BRepFilletAPI_MakeFillet.hxx>
 #include <BRepGProp.hxx>
+#include <BRepOffsetAPI_MakePipe.hxx>
 #include <BRepPrimAPI_MakeBox.hxx>
 #include <BRepPrimAPI_MakeCylinder.hxx>
 #include <BRepPrimAPI_MakePrism.hxx>
+#include <BRepPrimAPI_MakeSphere.hxx>
+#include <BRepPrimAPI_MakeTorus.hxx>
 #include <BRep_Builder.hxx>
 #include <GProp_GProps.hxx>
 #include <TopExp.hxx>
@@ -41,6 +47,7 @@
 #include <TopoDS_Shell.hxx>
 #include <TopoDS_Solid.hxx>
 #include <gp_Ax2.hxx>
+#include <gp_Circ.hxx>
 
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
@@ -2227,7 +2234,8 @@ TEST_CASE("A clash in two pieces apart names each piece where it is",
 TEST_CASE("check_geometry reports loose tolerances without failing validity",
           "[measure]") {
   const CADShape clean(BRepPrimAPI_MakeBox(10.0, 10.0, 10.0).Shape());
-  const auto cleanRep = Measure::CheckGeometry(clean);
+  const Measure::GeometryChecks watch{.tolerances = true};
+  const auto cleanRep = Measure::CheckGeometry(clean, watch);
   CHECK(cleanRep.valid);
   CHECK(cleanRep.maxToleranceMm <= 1e-5);
   CHECK(cleanRep.loose.empty());
@@ -2248,7 +2256,7 @@ TEST_CASE("check_geometry reports loose tolerances without failing validity",
     }
   }
   REQUIRE(updated);
-  const auto looseRep = Measure::CheckGeometry(CADShape(looseShape));
+  const auto looseRep = Measure::CheckGeometry(CADShape(looseShape), watch);
   CHECK(looseRep.valid);
   CHECK_THAT(looseRep.maxToleranceMm, WithinAbs(10.5, 1e-6));
   REQUIRE(looseRep.loose.size() == 1);
@@ -2257,43 +2265,63 @@ TEST_CASE("check_geometry reports loose tolerances without failing validity",
   REQUIRE(looseRep.loose[0].vertexMm.has_value());
   CHECK(looseRep.loose[0].reason.find("which it does not bound") !=
         std::string::npos);
+
+  // What a regeneration asks: validity only, no tolerance watch.
+  const auto plainRep = Measure::CheckGeometry(CADShape(looseShape));
+  CHECK(plainRep.valid);
+  CHECK(plainRep.loose.empty());
+  CHECK(plainRep.maxToleranceMm == 0.0);
 }
 
-TEST_CASE("Two crossing boxes inside one shell fail deep check_geometry while "
-          "passing plain check",
+TEST_CASE("A single solid whose shell crosses itself fails deep "
+          "check_geometry while passing the plain check",
           "[measure]") {
-  // Two crossing boxes in a compound, and a single closed self-crossing
-  // shell (180-deg twisted ruled box): both pass plain BRepCheck_Analyzer and
-  // fail deep (BOPAlgo_ArgumentAnalyzer self-interference).
-  const TopoDS_Shape b1 =
-      BRepPrimAPI_MakeBox(gp_Pnt(0, 0, 0), 10.0, 10.0, 10.0).Shape();
-  const TopoDS_Shape b2 =
-      BRepPrimAPI_MakeBox(gp_Pnt(5, 5, 0), 10.0, 10.0, 10.0).Shape();
-  TopoDS_Compound compound;
-  BRep_Builder bb;
-  bb.MakeCompound(compound);
-  bb.Add(compound, b1);
-  bb.Add(compound, b2);
+  // ONE solid, ONE shell, as a sweep builds it: a 5 mm round bar swept
+  // along a path that turns 90 degrees at a sharp corner. On the inside of
+  // the bend the two legs' walls run through each other; every face and
+  // edge is well formed and every edge shared by two faces, so BRepCheck
+  // passes it, and only the self-interference test sees the walls cross.
+  BRepBuilderAPI_MakePolygon path(gp_Pnt(0, 0, 0), gp_Pnt(0, 0, 20),
+                                  gp_Pnt(20, 0, 20));
+  const TopoDS_Edge rim = BRepBuilderAPI_MakeEdge(
+      gp_Circ(gp_Ax2(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1)), 5.0));
+  const TopoDS_Face section =
+      BRepBuilderAPI_MakeFace(BRepBuilderAPI_MakeWire(rim).Wire());
+  const TopoDS_Shape solid =
+      BRepOffsetAPI_MakePipe(path.Wire(), section).Shape();
+  int solids = 0, shells = 0;
+  for (TopExp_Explorer e(solid, TopAbs_SOLID); e.More(); e.Next())
+    solids++;
+  for (TopExp_Explorer e(solid, TopAbs_SHELL); e.More(); e.Next())
+    shells++;
+  REQUIRE(solids == 1);
+  REQUIRE(shells == 1);
 
-  const CADShape crossingShape(compound);
+  const CADShape crossingShape(solid);
   const auto plain = Measure::CheckGeometry(crossingShape);
   CAPTURE(plain.reasons);
   CHECK(plain.valid);
   CHECK_FALSE(plain.deep.has_value());
 
-  const auto deep = Measure::CheckGeometry(crossingShape, true);
+  const auto deep = Measure::CheckGeometry(crossingShape, {.deep = true});
+  CAPTURE(deep.reasons);
   CHECK_FALSE(deep.valid);
   REQUIRE(deep.deep.has_value());
   CHECK(deep.deep->checked);
-  CHECK_FALSE(deep.deep->reasons.empty());
+  CHECK(std::find(deep.deep->reasons.begin(), deep.deep->reasons.end(),
+                  "self-intersecting shape") != deep.deep->reasons.end());
 
-  const auto overBudget = Measure::CheckGeometry(crossingShape, true, 0.0);
+  // A budget the analyzer outruns -- above zero, so the check starts and
+  // its deadline ends it -- says it did not check, and why.
+  const auto overBudget = Measure::CheckGeometry(
+      crossingShape, {.deep = true, .deepBudgetS = 1e-9});
   REQUIRE(overBudget.deep.has_value());
   CHECK_FALSE(overBudget.deep->checked);
-  CHECK_FALSE(overBudget.deep->reasons.empty());
+  REQUIRE_FALSE(overBudget.deep->reasons.empty());
+  CHECK(overBudget.deep->reasons[0].find("budget") != std::string::npos);
 
   const CADShape clean(BRepPrimAPI_MakeBox(10.0, 10.0, 10.0).Shape());
-  const auto cleanDeep = Measure::CheckGeometry(clean, true);
+  const auto cleanDeep = Measure::CheckGeometry(clean, {.deep = true});
   CHECK(cleanDeep.valid);
   REQUIRE(cleanDeep.deep.has_value());
   CHECK(cleanDeep.deep->checked);
@@ -2329,4 +2357,70 @@ TEST_CASE("EdgeToleranceAt and MinCurvatureRadiusAt measure edge tolerance "
     }
   }
   CHECK(foundCyl);
+}
+
+namespace {
+
+// The signed least radius of each curved face of `shape`, in explorer order.
+std::vector<double> SignedRadii(const TopoDS_Shape& shape) {
+  Body body;
+  body.shape = CADShape(shape);
+  std::vector<double> out;
+  int i = 0;
+  for (TopExp_Explorer f(shape, TopAbs_FACE); f.More(); f.Next(), i++)
+    if (const auto r = Measure::SignedMinCurvatureRadiusAt(body, i))
+      out.push_back(*r);
+  return out;
+}
+
+} // namespace
+
+TEST_CASE("SignedMinCurvatureRadiusAt tells a bulge from a hollow on "
+          "cylinders, spheres, tori and B-splines",
+          "[measure]") {
+  // Bulging out of the solid: positive.
+  const auto shaft = SignedRadii(BRepPrimAPI_MakeCylinder(5.0, 10.0).Shape());
+  REQUIRE(shaft.size() == 1);
+  CHECK_THAT(shaft[0], WithinRel(5.0, 1e-6));
+  const auto ball = SignedRadii(BRepPrimAPI_MakeSphere(7.0).Shape());
+  REQUIRE(ball.size() == 1);
+  CHECK_THAT(ball[0], WithinRel(7.0, 1e-6));
+  // A torus's tightest turn is its tube's, out of the solid everywhere.
+  const auto ring = SignedRadii(BRepPrimAPI_MakeTorus(20.0, 5.0).Shape());
+  REQUIRE(ring.size() == 1);
+  CHECK_THAT(ring[0], WithinRel(5.0, 1e-6));
+
+  // Hollowed into the solid: negative.
+  const TopoDS_Shape block =
+      BRepPrimAPI_MakeBox(gp_Pnt(-10, -10, 0), 20.0, 20.0, 10.0).Shape();
+  const TopoDS_Shape bore =
+      BRepAlgoAPI_Cut(block, BRepPrimAPI_MakeCylinder(3.0, 10.0).Shape())
+          .Shape();
+  const auto hole = SignedRadii(bore);
+  REQUIRE(hole.size() == 1);
+  CHECK_THAT(hole[0], WithinRel(-3.0, 1e-6));
+  const TopoDS_Shape cup =
+      BRepAlgoAPI_Cut(block,
+                      BRepPrimAPI_MakeSphere(gp_Pnt(0, 0, 10), 6.0).Shape())
+          .Shape();
+  const auto dish = SignedRadii(cup);
+  REQUIRE(dish.size() == 1);
+  CHECK_THAT(dish[0], WithinRel(-6.0, 1e-6));
+
+  // The same faces as B-spline surfaces: sampled, not read off the type.
+  const auto nurbs = [](const TopoDS_Shape& s) {
+    return SignedRadii(BRepBuilderAPI_NurbsConvert(s, true).Shape());
+  };
+  const auto shaftBs = nurbs(BRepPrimAPI_MakeCylinder(5.0, 10.0).Shape());
+  REQUIRE_FALSE(shaftBs.empty());
+  for (const double r : shaftBs)
+    CHECK_THAT(r, WithinRel(5.0, 1e-4));
+  const auto holeBs = nurbs(bore);
+  REQUIRE_FALSE(holeBs.empty());
+  for (const double r : holeBs)
+    CHECK_THAT(r, WithinRel(-3.0, 1e-4));
+  const auto ringBs = nurbs(BRepPrimAPI_MakeTorus(20.0, 5.0).Shape());
+  REQUIRE_FALSE(ringBs.empty());
+  for (const double r : ringBs)
+    CHECK_THAT(r, WithinRel(5.0, 1e-4));
 }
