@@ -521,6 +521,8 @@ values?, detail?, version?, error?}]}` records evidence all-or-nothing:
   datasheet ratings under `detail.values` and appear in failing lines the
   way `expression` inputs do. They are not inputs: the app cannot watch
   them, so they never make a row current on their own.
+- `detail` is the script's own, answered as given, but its `findings` must
+  be a list of strings and its `values` an object of numbers or strings.
 - A row whose requirement declares no `inputs` (one stated before they were
   required) is refused, unless `error` is set, which records `unresolved`.
 - Claims carry oracle `"script/<by>"`, `version`, and basis **`Reported`**
@@ -636,7 +638,9 @@ Checking a requirement records `evidence`: the value (and its unit) or the
 verdict, pass or fail, the bound as evaluated, a small `detail` (the
 findings behind a failed verdict, the per-bearing rows, the sample a
 clearance was smallest at), when, the requirement's `revision` it measured,
-and the **input hash** of what it measured, taken after measuring.
+and the **input hash** of what it measured, taken after measuring. The
+detail's keys are the measure kind's, one struct per kind
+([a requirement's detail](../scripting/rpc.md#a-requirements-detail)).
 
 The input hash is the one studies key their results on
 ([studies as jobs](../simulation/README.md#studies-as-jobs)), and covers

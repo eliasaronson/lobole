@@ -1124,15 +1124,55 @@ which a closed answer would otherwise drop; an answer with no keys is
 `remote::Done`. Every row is struct-backed.
 
 A field whose data is open is a `FreeObject`/`AnyValue`, listed with why in
-`tests/rpc_results_baseline.json`. Most are open by nature: what a caller
-supplied and gets back as given, or another method's own answer (a batch
-call's `result`). A few are not -- data the app builds, one shape per kind,
-left open so far and still to be typed, each marked "to type" in the
-baseline: `RequirementRow.detail` (per measure kind), `StateFeature.more`
-(per feature type), `FeatureAdded.report` and `FeatureModified.report` (a
-feature's report) and `AlignImportAnswer.fit` (per alignment mode). Each
-wants a variant by its kind
-([the plan](../plans/typed-rpc-variants.md)).
+`tests/rpc_results_baseline.json`. What is listed there is open by nature:
+what a caller supplied and gets back as given, or another method's own
+answer (a batch call's `result`). Data the app builds with one shape per
+kind is a `std::variant` over a struct per kind (`A|B` in the row), and the
+kind picks the struct when the source's JSON is read back, never a guess
+from its keys:
+
+- a feature's `report` (`add_feature`, `modify_feature`, and `get_state`'s
+  row of a worm, worm wheel, cam profile or snap hook): a struct per
+  reporting feature type, read from the feature's `ReportJson` through one
+  table (`remote::FeatureReportOf`, src/remote/FeatureReports.h);
+- `align_import`'s `fit`: a struct per alignment mode;
+- a requirement's `detail`: a struct per measure kind
+  ([below](#a-requirements-detail));
+- `get_state`'s feature row: its other keys are its type's spec, the
+  `*feature` tail below, not a struct written a second time.
+
+`{…, *feature}` is the open tail of an object whose other keys are a feature
+spec of its `type`: `StateFeature`'s `more` is a `remote::FeatureParams`, so
+its row ends in `*feature`, and the schema made of it is one alternative per
+row of `kFeatureTypes`, that type's contract with the row's listed keys laid
+over it (`RpcContract.cpp`, and `tools/rpc_contract.py` alike). A Box,
+Sphere or Cylinder answers the world-coordinate dialect an older document
+stored (`kStoredPrimitiveContracts`, src/remote/RemoteDispatch.cpp): one
+asked for now is stored as a Sketch and an Extrude or Revolve. The SDK's
+`StateFeature` is the union of a `TypedDict` per type
+(`StateFeatureExtrude`, …). The server holds every row `get_state` answers
+to its type's contract (`readback::StateFeatureParams`), so a key
+`FeatureToJson` writes that the type's contract lacks throws.
+
+### A requirement's detail
+
+What a measure said beside its number or verdict -- where the worst is, what
+failed, how it was measured -- is the evidence's `detail`, saved with it in
+the project. Each measure kind writes one shape (or two, told apart by a key
+of their own: a probe of one face or a formula's `readings`, a seal or
+`why` none, a line of sight on its own or over a motion study's `samples`),
+declared as a struct in `results/RequirementsResults.h`; a kind that is
+another method's answer reuses its struct (`insertion`, `contained_in`,
+`assembly_sequence`, `min_radius`, a `follower`'s `check_followers` row
+without its per-sample table). `kDetailKinds` (src/remote/RemoteRequirements.cpp)
+gives each kind its reader; `mass`, `volume`, `body_count` and `bbox` write
+none. The detail is read strictly when a measure is judged and again when a
+row is answered, so a key a measure writes that its struct lacks, or a
+detail an older file saved with a key no kind writes any more, throws
+`std::logic_error` rather than reaching a caller untyped. A `reported`
+requirement's detail is the caller's (`report_evidence`): its `findings`
+(strings) and `values` (numbers or strings) are typed and checked when it is
+reported, the rest is answered as given.
 
 Everything made from the rows is made without a build, so
 `tools/rpc_results_scan.py` reads the headers as the macro does (they hold
@@ -1162,13 +1202,22 @@ every reader sees `returns` as the text the binary produces. Kept true by:
   `fit_bearing`'s other ring read back from `ui::CheckSeat`'s JSON,
   `get_settings` from the settings table, `get_state`'s recognition and
   revision, the tube and sheet-metal stocks, `check_attachment`'s counts by
-  kind, and `check_study`'s fix parameter shapes. Each throws
+  kind, `check_study`'s fix parameter shapes, a feature's report (every
+  reporting type over each branch of its report), `align_import`'s fit
+  (every mode), `get_state`'s feature rows (every type, from the part
+  goldens) and a requirement's detail (every measure kind of
+  `req::kMeasureKinds`). Each throws
   `std::logic_error` when its source writes what the struct lacks -- drift
   from our own code, which fails loudly rather than going missing -- so each
   is driven over every branch of its source, iterating the source's own table
   (every settings row at every value, every material, every mate type and
-  hold kind, every study fix kind), and the test fails a struct field no
-  scenario reaches.
+  hold kind, every study fix kind, every reporting feature type, every
+  alignment mode, every feature type), and the test fails a struct field no
+  scenario reaches. A requirement's detail is the one driven otherwise: its
+  sources are the measures, which need studies, motion runs and assemblies,
+  so the test drives each measure kind's reader with every struct it may
+  answer, and the measures themselves run in the requirement smokes, whose
+  every answer reads its details back.
 
 A struct-backed row's handler is held to the row by construction;
 `rpc_returns_gate` checks only that read-only methods do not declare
