@@ -5,6 +5,7 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include "core/Angles.h"
+#include "core/Command.h"
 #include "core/Document.h"
 #include "core/Feature.h"
 #include "core/Measure.h"
@@ -14,6 +15,7 @@
 #include "core/features/DatumPlaneFeature.h"
 #include "core/features/FrameFeature.h"
 #include "core/features/PipeFeature.h"
+#include "core/io/Serialization.h"
 #include "core/tube/Check.h"
 #include "core/tube/Rules.h"
 
@@ -423,4 +425,184 @@ TEST_CASE("Editing one tube member skips unrelated datums, paths, pipes and "
   REQUIRE(doc.ReplaceFeature(1, std::move(c1Edit2)));
   CHECK(doc.LastRegenStats().executed == 4); // C1, P1, Cope12, OnP1
   CHECK(doc.LastRegenStats().cached == 13);
+}
+
+namespace {
+
+struct BodySnap {
+  uint64_t createdBy = 0;
+  double volume = 0.0;
+  glm::dvec3 lo{0.0}, hi{0.0};
+  size_t names = 0;
+  int faces = 0;
+};
+
+std::vector<BodySnap> SnapBodies(const Document& d) {
+  std::vector<BodySnap> out;
+  for (const Body& b : d.GetBodies()) {
+    BodySnap s;
+    s.createdBy = b.createdBy;
+    s.volume = b.shape.Volume();
+    b.shape.GetBoundingBox(s.lo, s.hi, true);
+    s.names = b.elementMap.names.size();
+    s.faces = b.shape.FaceCount();
+    out.push_back(s);
+  }
+  return out;
+}
+
+// What the warm regeneration left against a cold rebuild of the same
+// features, body for body, and every feature's error with it.
+void CheckWarmMatchesCold(Document& doc) {
+  const std::vector<BodySnap> warm = SnapBodies(doc);
+  std::vector<std::string> warmErrors;
+  for (size_t i = 0; i < doc.FeatureCount(); i++)
+    warmErrors.push_back(doc.GetFeature(i)->GetError());
+  doc.ClearRegenCache();
+  doc.Regenerate();
+  const std::vector<BodySnap> cold = SnapBodies(doc);
+  REQUIRE(cold.size() == warm.size());
+  for (size_t i = 0; i < cold.size(); i++) {
+    INFO("body " << i);
+    CHECK(warm[i].createdBy == cold[i].createdBy);
+    CHECK_THAT(warm[i].volume, WithinRel(cold[i].volume, 1e-9));
+    CHECK_THAT(glm::length(warm[i].lo - cold[i].lo), WithinAbs(0.0, 1e-6));
+    CHECK_THAT(glm::length(warm[i].hi - cold[i].hi), WithinAbs(0.0, 1e-6));
+    CHECK(warm[i].names == cold[i].names);
+    CHECK(warm[i].faces == cold[i].faces);
+  }
+  for (size_t i = 0; i < doc.FeatureCount(); i++) {
+    INFO("feature " << doc.GetFeature(i)->GetName());
+    CHECK(warmErrors[i] == doc.GetFeature(i)->GetError());
+  }
+}
+
+std::unique_ptr<CurveFeature> Line3(const std::string& name, glm::dvec3 a,
+                                    glm::dvec3 b) {
+  auto cv = std::make_unique<CurveFeature>(name, Curve3DKind::FitSpline);
+  cv->points = {a, b};
+  return cv;
+}
+
+double VolumeOf(const Document& doc, uint64_t createdBy) {
+  double v = 0.0;
+  for (const Body& b : doc.GetBodies())
+    if (b.createdBy == createdBy)
+      v += b.shape.Volume();
+  return v;
+}
+
+// Replaces feature `id` with `edit(copy)` through the command stack, as an
+// edit does.
+template <typename F, typename Edit>
+void Modify(Document& doc, CommandStack& stack, uint64_t id, Edit edit) {
+  size_t index = 0;
+  auto* f = dynamic_cast<F*>(doc.FindFeatureById(id, &index));
+  REQUIRE(f != nullptr);
+  const nlohmann::json before = DocumentIO::FeatureToJson(*f);
+  F changed = *f;
+  edit(changed);
+  REQUIRE(stack.Execute(std::make_unique<ModifyFeatureCommand>(
+                            index, before, DocumentIO::FeatureToJson(changed)),
+                        doc));
+}
+
+} // namespace
+
+TEST_CASE("A selective regeneration builds what a cold one does after every "
+          "kind of upstream edit",
+          "[tube][document]") {
+  Document doc;
+  CommandStack stack;
+  const auto add = [&](std::unique_ptr<Feature> f) {
+    Feature* raw = f.get();
+    doc.AddFeature(std::move(f));
+    return raw->GetId();
+  };
+  REQUIRE(doc.SetParameter("lift", "0"));
+  // A frame a curve stands on, and a curve whose point reads a variable.
+  auto frame = std::make_unique<FrameFeature>("F", FrameKind::Explicit);
+  frame->origin[0] = 200.0;
+  const uint64_t frameId = add(std::move(frame));
+  // A tee: P2 lands on the side of P1.
+  const uint64_t c1 = add(Line3("C1", {-150, 0, 0}, {150, 0, 0}));
+  const uint64_t p1 = add(std::make_unique<PipeFeature>("P1", c1, 25.4, 2.0));
+  const uint64_t c2 = add(Line3("C2", {0, 0, 0}, {0, 100, 0}));
+  const uint64_t p2 = add(std::make_unique<PipeFeature>("P2", c2, 20.0, 2.0));
+  // A post that is no tube, on P2's far end.
+  const uint64_t post = add(std::make_unique<BoxFeature>(
+      "Post", glm::dvec3(-20, 80, -20), 40.0, 40.0, 40.0));
+  // A corner on bent paths: P3 and P4 meet end to end at (200, 0, 100).
+  auto c3 = Line3("C3", {200, 0, 0}, {200, 0, 100});
+  c3->kind = Curve3DKind::BentPath;
+  c3->pointFrames = {frameId, 0};
+  const uint64_t c3Id = add(std::move(c3));
+  const uint64_t p3 = add(std::make_unique<PipeFeature>("P3", c3Id, 20.0, 2.0));
+  auto c4 = Line3("C4", {200, 0, 100}, {300, 0, 100});
+  c4->kind = Curve3DKind::BentPath;
+  c4->pointsExpr = {Vec3Exprs{}, Vec3Exprs{"", "", "100 + lift"}};
+  const uint64_t c4Id = add(std::move(c4));
+  const uint64_t p4 = add(std::make_unique<PipeFeature>("P4", c4Id, 20.0, 2.0));
+  const uint64_t teeCope = add(std::make_unique<CopeFeature>(
+      "Tee", p2, std::vector<uint64_t>{p1, post}));
+  const uint64_t corner = add(std::make_unique<CopeFeature>(
+      "Corner", p3, std::vector<uint64_t>{}, std::vector<uint64_t>{p4}));
+  REQUIRE(doc.Regenerate());
+  for (size_t i = 0; i < doc.FeatureCount(); i++) {
+    INFO(doc.GetFeature(i)->GetName());
+    REQUIRE(doc.GetFeature(i)->GetError().empty());
+  }
+  (void)teeCope;
+  (void)corner;
+  const double p2Before = VolumeOf(doc, p2);
+  const double p3Before = VolumeOf(doc, p3);
+
+  SECTION("the non-tube neighbour moved re-cuts the cope") {
+    Modify<BoxFeature>(doc, stack, post, [](BoxFeature& b) {
+      b.position = glm::dvec3(-20, 70, -20);
+    });
+    CHECK(VolumeOf(doc, p2) < p2Before);
+    CheckWarmMatchesCold(doc);
+  }
+  SECTION("the side it lands on grows") {
+    Modify<PipeFeature>(doc, stack, p1,
+                        [](PipeFeature& p) { p.outerDiameter = 40.0; });
+    CHECK(VolumeOf(doc, p2) < p2Before);
+    CheckWarmMatchesCold(doc);
+  }
+  SECTION("the mitre partner's path turns") {
+    Modify<CurveFeature>(doc, stack, c4Id, [](CurveFeature& c) {
+      c.points[1] = glm::dvec3(250, 80, 100); // its z is "100 + lift"
+    });
+    CHECK(VolumeOf(doc, p3) != p3Before);
+    CheckWarmMatchesCold(doc);
+  }
+  SECTION("a variable a path's point reads moves") {
+    REQUIRE(doc.SetParameter("lift", "50"));
+    REQUIRE(doc.Regenerate());
+    CHECK(VolumeOf(doc, p3) != p3Before);
+    CheckWarmMatchesCold(doc);
+  }
+  SECTION("the frame a path stands on is suppressed and back") {
+    Modify<FrameFeature>(doc, stack, frameId,
+                         [](FrameFeature& f) { f.SetSuppressed(true); });
+    CheckWarmMatchesCold(doc);
+    Modify<FrameFeature>(doc, stack, frameId,
+                         [](FrameFeature& f) { f.SetSuppressed(false); });
+    CHECK_THAT(VolumeOf(doc, p3), WithinRel(p3Before, 1e-9));
+    CheckWarmMatchesCold(doc);
+  }
+  SECTION("undo and redo") {
+    Modify<CurveFeature>(doc, stack, c1, [](CurveFeature& c) {
+      c.points = {glm::dvec3(-150, 0, 3), glm::dvec3(150, 0, 3)};
+    });
+    const double moved = VolumeOf(doc, p2);
+    CheckWarmMatchesCold(doc);
+    stack.Undo(doc);
+    CHECK_THAT(VolumeOf(doc, p2), WithinRel(p2Before, 1e-9));
+    CheckWarmMatchesCold(doc);
+    stack.Redo(doc);
+    CHECK_THAT(VolumeOf(doc, p2), WithinRel(moved, 1e-9));
+    CheckWarmMatchesCold(doc);
+  }
 }

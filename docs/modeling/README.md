@@ -111,7 +111,11 @@ Topic pages:
    downstream branches (`tests/test_tube.cpp`). Body-bound datums and general
    solid features keep the `FullChain` key. `Document::RegeneratePreservingUnchanged()`
    keeps `Version()` and `SaveStamp()` intact when regeneration changes no
-   bodies, datums, chain hash, or diagnostics. A baked open has no evaluations
+   bodies, datums, chain hash, or diagnostics, nor what any configuration
+   that is not active evaluates its expressions to
+   ([editing a project variable](../variables/README.md#editing-a-project-variable)).
+   `tests/test_tube.cpp` compares a selective regeneration with a cold
+   rebuild body for body after each kind of upstream edit. A baked open has no evaluations
    to return to, so the
    first edit and the first set back after it each rebuild. A sketch whose
    solve moves its entities keys on what they were before the solve, so the

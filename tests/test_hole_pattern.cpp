@@ -408,3 +408,86 @@ TEST_CASE("A hole pattern and a hole on it round-trip", "[hole][pattern]") {
   CHECK(DocumentIO::FeatureToJson(*DocumentIO::FeatureFromJson(pj)) == pj);
   CHECK(DocumentIO::FeatureToJson(*DocumentIO::FeatureFromJson(hj)) == hj);
 }
+
+// A fitted hole's bore is an output of its thread (Document.cpp's KeyOf
+// leaves the written-back diameter out of the key): a thread changed on a
+// warm cache, the hole's own or its pattern's, cuts the new bore, as a cold
+// rebuild of the same features does.
+TEST_CASE("A fitted hole follows its thread on a warm cache",
+          "[hole][pattern]") {
+  const auto coldVolume = [](const Document& doc) {
+    Document cold(doc);
+    cold.ClearRegenCache();
+    REQUIRE(cold.Regenerate());
+    return cold.GetBodies()[0].shape.Volume();
+  };
+  SECTION("the hole's own thread, M6 to M8") {
+    Plate p = MakePlate();
+    SketchPlane top(glm::vec3(0, 0, 6), glm::vec3(0, 0, 1), glm::vec3(1, 0, 0));
+    auto sk = std::make_unique<SketchFeature>("Centre", top);
+    sk->AddEntity(sketch::Point{{0.0f, 0.0f}});
+    p.doc->AddFeature(std::move(sk));
+    auto ho = std::make_unique<HoleFeature>("Clearance", LastId(*p.doc),
+                                            HoleKind::Simple, 1.0, 1.0);
+    ho->fitThread = "M6";
+    ho->fitKind = "normal";
+    ho->through = true;
+    p.doc->AddFeature(std::move(ho));
+    const uint64_t hole = LastId(*p.doc);
+    REQUIRE(p.doc->Regenerate());
+    size_t index = 0;
+    const auto* h =
+        dynamic_cast<const HoleFeature*>(p.doc->FindFeatureById(hole, &index));
+    REQUIRE(h != nullptr);
+    const double m6 = h->diameter.value;
+    const double m6Volume = p.doc->GetBodies()[0].shape.Volume();
+    HoleFeature edit = *h;
+    edit.fitThread = "M8";
+    REQUIRE(p.doc->ReplaceFeature(index, edit.Clone()));
+    h = dynamic_cast<const HoleFeature*>(p.doc->FindFeatureById(hole));
+    CHECK(h->GetError().empty());
+    CHECK(h->diameter.value > m6 + 1.0);
+    const double m8Volume = p.doc->GetBodies()[0].shape.Volume();
+    CHECK_THAT(m6Volume - m8Volume,
+               WithinAbs(M_PI / 4.0 *
+                             (h->diameter.value * h->diameter.value - m6 * m6) *
+                             6.0,
+                         1e-3));
+    CHECK_THAT(m8Volume, WithinAbs(coldVolume(*p.doc), 1e-6));
+    // ...and back, which the cache holds.
+    edit.fitThread = "M6";
+    REQUIRE(p.doc->ReplaceFeature(index, edit.Clone()));
+    CHECK_THAT(p.doc->GetBodies()[0].shape.Volume(), WithinAbs(m6Volume, 1e-6));
+  }
+  SECTION("the pattern's thread, M5 to M8") {
+    Plate p = MakePlate();
+    p.doc->AddFeature(PointsPattern({p.box, p.top}, {{-10, 5}, {10, 5}}));
+    const uint64_t pat = LastId(*p.doc);
+    p.doc->AddFeature(HoleOn(pat));
+    const uint64_t hole = LastId(*p.doc);
+    REQUIRE(p.doc->Regenerate());
+    const auto* h =
+        dynamic_cast<const HoleFeature*>(p.doc->FindFeatureById(hole));
+    const double m5 = h->diameter.value;
+    size_t index = 0;
+    const auto* hp = dynamic_cast<const HolePatternFeature*>(
+        p.doc->FindFeatureById(pat, &index));
+    REQUIRE(hp != nullptr);
+    HolePatternFeature edit = *hp;
+    edit.thread = "M8";
+    REQUIRE(p.doc->ReplaceFeature(index, edit.Clone()));
+    h = dynamic_cast<const HoleFeature*>(p.doc->FindFeatureById(hole));
+    CHECK(h->GetError().empty());
+    CHECK(h->FitThread() == "M8");
+    CHECK(h->diameter.value > m5 + 2.0);
+    const auto bores = BoresOf(*p.doc, hole);
+    REQUIRE(bores.size() == 2);
+    CHECK_THAT(
+        p.doc->GetBodies()[0].shape.Volume(),
+        WithinAbs(60.0 * 40.0 * 6.0 - 2 * M_PI / 4.0 * h->diameter.value *
+                                          h->diameter.value * 6.0,
+                  1e-3));
+    CHECK_THAT(p.doc->GetBodies()[0].shape.Volume(),
+               WithinAbs(coldVolume(*p.doc), 1e-6));
+  }
+}
