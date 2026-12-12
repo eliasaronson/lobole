@@ -1767,7 +1767,12 @@ the active assembly (`src/core/MeasureSight.{h,cpp}`,
   `motion_study` worst-sample evaluation). Both `line_of_sight` RPCs and
   requirement checks push failing lines onto the viewport overlay
   (`AppendSightOverlay`), drawing blocked lines in red and highlighting the
-  blocking occurrences.
+  blocking occurrences. The overlay is of the model it was answered
+  against: an edit to the assembly or to any part since clears it
+  (`DropStaleSightOverlay`), so no red line runs through a post that has
+  moved. A requirement over a motion study casts its poses on the check's
+  worker ([checking is a job](../requirements/README.md#checking-is-a-job);
+  `LOBOLE_TEST_SIGHT_EVAL_MS` holds each evaluation, tests only).
 
 ## Before delivering a model
 

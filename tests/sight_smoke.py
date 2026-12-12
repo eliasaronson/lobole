@@ -17,9 +17,11 @@ Usage: sight_smoke.py <path-to-designer-binary>
 import math
 import os
 import sys
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import host_load  # noqa: E402
 from lobole.client import Client  # noqa: E402
 from smoke_app import launch  # noqa: E402
 from smoke_shapes import box, cylinder  # noqa: E402
@@ -46,7 +48,11 @@ def refused(d, method, needle, params=None, **kw):
 
 def main():
     binary = sys.argv[1]
-    with launch(binary) as app:
+    # Each line_of_sight evaluation held this long (tests only), so a
+    # requirement over a motion study takes long enough to see whether it
+    # runs off the frame.
+    env = dict(os.environ, LOBOLE_TEST_SIGHT_EVAL_MS="400")
+    with launch(binary, env=env) as app:
         d = Client(app.port, timeout=180)
 
         # Parts: Lamp, Post, HoledPlate, SubShield, RefEnv.
@@ -343,6 +349,36 @@ def main():
         expect(mchk["detail"]["failing"] > 0, mchk)
         expect(mchk["detail"]["blocked_by"][0]["occurrence"] == "SPost",
                mchk)
+
+        # The same check as a job: the poses are cast on the measure's
+        # worker, so the instance answers while they are (each held
+        # LOBOLE_TEST_SIGHT_EVAL_MS; five of them on the frame stalled it
+        # for all five), and the worst sample lands as before.
+        other = Client(app.port, timeout=30)
+        job = d.call("check_requirements", ids=[mreq], recompute=True,
+                     **{"async": True})
+        expect(job.get("started") and isinstance(job.get("job"), int), job)
+        slowest, st = 0.0, None
+        deadline = time.time() + 120
+        with host_load.Window(app.pid) as busy:
+            while time.time() < deadline:
+                t0 = time.monotonic()
+                st = other.call("study_status", job=job["job"])
+                slowest = max(slowest, time.monotonic() - t0)
+                if not st["running"]:
+                    break
+                time.sleep(0.05)
+        expect(st is not None and st["outcome"] == "done", st)
+        host_load.judge(busy, slowest < 1.0,
+                        f"the instance answers while the poses are cast "
+                        f"({slowest:.2f} s)", expect, "sight_smoke")
+        achk = next(r for r in d.call("list_requirements")["requirements"]
+                    if r["id"] == mreq)
+        expect(achk["state"] == "fail", achk)
+        expect(achk["detail"]["failing"] == mchk["detail"]["failing"]
+               and achk["detail"]["samples"] == 5
+               and achk["detail"]["worst_at_driver_mm"]
+               == mchk["detail"]["worst_at_driver_mm"], (achk, mchk))
 
         # --- ConvexHull + sketch_hull quick RPC check ---
         d.call("add_part", name="HullPart")

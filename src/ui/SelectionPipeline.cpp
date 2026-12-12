@@ -1026,7 +1026,9 @@ void SyncSelectionHighlights(AppState& state) {
     AppendSimulationFaceTints(state);
     // The step a sequence being played is putting in.
     HighlightSequenceStep(state);
-    // Any blocker occurrence from the last line_of_sight evaluation.
+    // Any blocker occurrence from the last line_of_sight evaluation, while
+    // it is of the model as it stands.
+    DropStaleSightOverlay(state);
     if (!state.sightOverlay.blockerChains.empty() && state.activePart >= 0 &&
         static_cast<size_t>(state.activePart) < state.parts.size() &&
         state.parts[state.activePart].id == state.sightOverlay.assemblyId) {

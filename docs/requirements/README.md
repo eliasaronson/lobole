@@ -685,8 +685,16 @@ Nothing to measure answers at once either way.
   copies of both sides, as a parked `interference` call's does
   ([a pair the meshes prove apart](../inspect/README.md#a-pair-the-meshes-prove-apart)
   is answered on the main thread, with no copies).
+- A line of sight over a motion study does too: the main thread resolves
+  and samples `from` and `to` at every pose, each pose's scene holding
+  deep copies of the shapes (one per shape across the poses), and the
+  worker casts them and keeps the worst; its failing lines go onto the
+  viewport's overlay when the reading lands, if the model has not moved
+  since. One at the pose the model stands in is cast on the main thread,
+  as the `line_of_sight` RPC is.
 - **Several workers measure at once.** A worker that holds only its own
-  copies (a clearance, a seal, an insertion, a containment, a contact)
+  copies (a clearance, a seal, an insertion, a containment, a contact, a
+  line of sight)
   does not wait for the one before it: the main thread starts the next
   requirement's worker on the next frame, and goes on meanwhile to the
   requirements that read the model on the main thread and no other

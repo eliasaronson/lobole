@@ -32,6 +32,7 @@
 #include "remote/results/ContactResults.h"
 #include "render/ClipPlanes.h"
 #include "ui/AppState.h"
+#include "ui/SceneOverlays.h"
 
 #include "ui/AssemblyActions.h"
 #include "ui/BackgroundJobs.h"
@@ -3048,10 +3049,21 @@ SightBlockersOf(const std::vector<sight::SightBlocker>& in) {
   return out;
 }
 
+} // namespace
+
+struct PreparedLineOfSight {
+  sight::Scene scene;
+  sight::SightQuery query;
+};
+
+namespace {
+
+// Everything `line_of_sight` reads of the AppState, done: every reference
+// resolved and every region sampled, before the first cast.
 template <class Params>
-LineOfSightAnswer RunLineOfSightWith(ui::AppState& state,
-                                     const AssemblyDocument& asmDoc,
-                                     const Params& p, bool updateOverlay) {
+PreparedLineOfSight PrepareLineOfSightWith(ui::AppState& state,
+                                           const AssemblyDocument& asmDoc,
+                                           const Params& p) {
   const std::string expectStr = p.at("expect").template get<std::string>();
   sight::SightExpect expect;
   if (expectStr == "clear") {
@@ -3078,9 +3090,10 @@ LineOfSightAnswer RunLineOfSightWith(ui::AppState& state,
       throw std::runtime_error("line_of_sight: spacing_mm must be positive");
   }
 
-  const sight::Scene scene = BuildSightScene(state, asmDoc);
+  PreparedLineOfSight prepared{BuildSightScene(state, asmDoc), {}};
+  const sight::Scene& scene = prepared.scene;
+  sight::SightQuery& query = prepared.query;
 
-  sight::SightQuery query;
   query.expect = expect;
   if (p.contains("ignore"))
     query.ignoreItems =
@@ -3160,7 +3173,20 @@ LineOfSightAnswer RunLineOfSightWith(ui::AppState& state,
     maxDefl = std::max(maxDefl, s.deflection);
   query.deflectionMm = maxDefl;
 
-  const auto r = scene.EvaluateLineOfSight(query);
+  return prepared;
+}
+
+// The answer of a prepared query. Touches no AppState: any thread.
+LineOfSightAnswer EvaluatePrepared(const PreparedLineOfSight& prepared) {
+  const sight::SightQuery& query = prepared.query;
+  if (const char* ms = std::getenv("LOBOLE_TEST_SIGHT_EVAL_MS")) {
+    // Holds each evaluation (tests only), so a smoke can watch a motion
+    // study's worst sample being found off the frame.
+    const int hold = std::max(0, std::atoi(ms));
+    if (hold > 0)
+      std::this_thread::sleep_for(std::chrono::milliseconds(hold));
+  }
+  const auto r = prepared.scene.EvaluateLineOfSight(query);
   if (!r)
     throw std::runtime_error("line_of_sight: " + r.error());
 
@@ -3199,40 +3225,55 @@ LineOfSightAnswer RunLineOfSightWith(ui::AppState& state,
       sl.hit_mm = Xyz(*lr.hit);
     out.worst.push_back(std::move(sl));
   }
-  if (updateOverlay) {
-    state.sightOverlay = {};
-    if (state.activePart >= 0 &&
-        static_cast<size_t>(state.activePart) < state.parts.size())
-      state.sightOverlay.assemblyId = state.parts[state.activePart].id;
-    state.sightOverlay.lines.reserve(out.worst.size());
-    for (const SightLine& sl : out.worst) {
-      ui::AppState::SightOverlayState::Line ol;
-      ol.from = glm::vec3(sl.from_mm[0], sl.from_mm[1], sl.from_mm[2]);
-      ol.to = glm::vec3(sl.to_mm[0], sl.to_mm[1], sl.to_mm[2]);
-      ol.blocked = sl.blocked;
-      if (sl.hit_mm)
-        ol.hit = glm::vec3((*sl.hit_mm)[0], (*sl.hit_mm)[1], (*sl.hit_mm)[2]);
-      state.sightOverlay.lines.push_back(std::move(ol));
-    }
-    const auto addBlocker = [&](const std::string& occPath) {
-      if (occPath.empty())
-        return;
-      const auto chain = sight::Scene::ResolveOccurrence(
-          asmDoc, ui::PartResolverFor(state), ui::AssemblyResolverFor(state),
-          occPath);
-      if (!chain)
-        return;
-      if (std::find(state.sightOverlay.blockerChains.begin(),
-                    state.sightOverlay.blockerChains.end(),
-                    *chain) == state.sightOverlay.blockerChains.end())
-        state.sightOverlay.blockerChains.push_back(*chain);
-    };
-    for (const SightBlocker& b : out.blocked_by)
-      addBlocker(b.occurrence);
-    for (const SightLine& sl : out.worst)
-      if (sl.occurrence)
-        addBlocker(*sl.occurrence);
+  return out;
+}
+
+// The failing lines and blockers of an answer onto the viewport overlay.
+void SetSightOverlay(ui::AppState& state, const AssemblyDocument& asmDoc,
+                     const LineOfSightAnswer& out) {
+  state.sightOverlay = {};
+  if (state.activePart >= 0 &&
+      static_cast<size_t>(state.activePart) < state.parts.size())
+    state.sightOverlay.assemblyId = state.parts[state.activePart].id;
+  state.sightOverlay.lines.reserve(out.worst.size());
+  for (const SightLine& sl : out.worst) {
+    ui::AppState::SightOverlayState::Line ol;
+    ol.from = glm::vec3(sl.from_mm[0], sl.from_mm[1], sl.from_mm[2]);
+    ol.to = glm::vec3(sl.to_mm[0], sl.to_mm[1], sl.to_mm[2]);
+    ol.blocked = sl.blocked;
+    if (sl.hit_mm)
+      ol.hit = glm::vec3((*sl.hit_mm)[0], (*sl.hit_mm)[1], (*sl.hit_mm)[2]);
+    state.sightOverlay.lines.push_back(std::move(ol));
   }
+  const auto addBlocker = [&](const std::string& occPath) {
+    if (occPath.empty())
+      return;
+    const auto chain = sight::Scene::ResolveOccurrence(
+        asmDoc, ui::PartResolverFor(state), ui::AssemblyResolverFor(state),
+        occPath);
+    if (!chain)
+      return;
+    if (std::find(state.sightOverlay.blockerChains.begin(),
+                  state.sightOverlay.blockerChains.end(),
+                  *chain) == state.sightOverlay.blockerChains.end())
+      state.sightOverlay.blockerChains.push_back(*chain);
+  };
+  for (const SightBlocker& b : out.blocked_by)
+    addBlocker(b.occurrence);
+  for (const SightLine& sl : out.worst)
+    if (sl.occurrence)
+      addBlocker(*sl.occurrence);
+  state.sightOverlay.stamp = ui::SightOverlayStamp(state);
+}
+
+template <class Params>
+LineOfSightAnswer RunLineOfSightWith(ui::AppState& state,
+                                     const AssemblyDocument& asmDoc,
+                                     const Params& p, bool updateOverlay) {
+  const LineOfSightAnswer out =
+      EvaluatePrepared(PrepareLineOfSightWith(state, asmDoc, p));
+  if (updateOverlay)
+    SetSightOverlay(state, asmDoc, out);
   return out;
 }
 
@@ -4143,6 +4184,21 @@ nlohmann::json RunLineOfSightOn(ui::AppState& state,
   return Answer(RunLineOfSightWith(state, asmDoc, params, updateOverlay));
 }
 
+std::shared_ptr<const PreparedLineOfSight>
+PrepareLineOfSight(ui::AppState& state, const AssemblyDocument& asmDoc,
+                   const nlohmann::json& params,
+                   std::unordered_map<const void*, CADShape>* copies) {
+  auto prepared = std::make_shared<PreparedLineOfSight>(
+      PrepareLineOfSightWith(state, asmDoc, params));
+  if (copies)
+    prepared->scene.DetachShapes(*copies);
+  return prepared;
+}
+
+nlohmann::json EvaluateLineOfSight(const PreparedLineOfSight& prepared) {
+  return Answer(EvaluatePrepared(prepared));
+}
+
 void UpdateSightOverlayFromAnswer(ui::AppState& state,
                                   const AssemblyDocument& asmDoc,
                                   const nlohmann::json& answer) {
@@ -4189,6 +4245,7 @@ void UpdateSightOverlayFromAnswer(ui::AppState& state,
                            *chain) == state.sightOverlay.blockerChains.end())
       state.sightOverlay.blockerChains.push_back(*chain);
   }
+  state.sightOverlay.stamp = ui::SightOverlayStamp(state);
 }
 
 nlohmann::json CanonicalizeLineOfSightMeasure(ui::AppState& state,

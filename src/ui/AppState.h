@@ -1593,9 +1593,12 @@ struct AppState {
   uint64_t nextRequirementId = 1;
   uint64_t requirementsEdits = 0;
   // Last `line_of_sight` answer's failing lines and blockers, drawn in the
-  // viewport (`SceneOverlays` / `SelectionPipeline`).
+  // viewport (`SceneOverlays` / `SelectionPipeline`). `stamp` is
+  // SightOverlayStamp when it was answered: an edit to the assembly or any
+  // part since makes it another model's, and DropStaleSightOverlay clears it.
   struct SightOverlayState {
     uint64_t assemblyId = 0;
+    uint64_t stamp = 0;
     struct Line {
       glm::vec3 from{0.0f};
       glm::vec3 to{0.0f};

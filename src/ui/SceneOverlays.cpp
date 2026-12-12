@@ -748,7 +748,43 @@ bool EffectivePlaneVisibility(const AppState& state) {
   return state.showPlanes && !hasBodies; // auto-hide once the part has geometry
 }
 
+uint64_t SightOverlayStamp(AppState& state) {
+  uint64_t h = 14695981039346656037ULL;
+  const auto mix = [&h](uint64_t v) {
+    h ^= v;
+    h *= 1099511628211ULL;
+  };
+  if (state.assembly) {
+    mix(reinterpret_cast<uintptr_t>(state.assembly.get()));
+    mix(state.assembly->Version());
+  }
+  for (size_t i = 0; i < state.parts.size(); i++) {
+    mix(state.parts[i].id);
+    if (state.parts[i].kind == DocKind::Part) {
+      if (const Document* d = SlotDoc(state, i)) {
+        mix(d->InstanceId());
+        mix(PartStamp(*d));
+      }
+    } else if (state.parts[i].kind == DocKind::Assembly) {
+      if (const AssemblyDocument* a = SlotAssembly(state, i)) {
+        mix(reinterpret_cast<uintptr_t>(a));
+        mix(a->Version());
+      }
+    }
+  }
+  return h;
+}
+
+void DropStaleSightOverlay(AppState& state) {
+  AppState::SightOverlayState& o = state.sightOverlay;
+  if (o.lines.empty() && o.blockerChains.empty())
+    return;
+  if (o.stamp != SightOverlayStamp(state))
+    o = {};
+}
+
 void AppendSightOverlay(AppState& state, std::vector<PrimVertex>& out) {
+  DropStaleSightOverlay(state);
   if (!state.assembly || state.sightOverlay.lines.empty())
     return;
   if (state.activePart < 0 ||

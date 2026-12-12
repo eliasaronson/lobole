@@ -43,6 +43,7 @@
 #include "ui/DrawingJob.h"
 #include "ui/PrimitiveTool.h" // SnapPrimitiveAxis
 #include "ui/ProjectActions.h"
+#include "ui/SceneOverlays.h"
 #include "ui/SimRunActions.h"
 #include "ui/SimTree.h"
 #include "ui/SketchInteraction.h" // WorldToScreen
@@ -78,6 +79,7 @@
 #include "core/io/GitVault.h"
 #include "core/io/Serialization.h"
 #include "core/parts/FastenerTable.h"
+#include "remote/RemoteContact.h"
 #include "ui/AppState.h"
 #include "ui/AssemblyActions.h"
 #include "ui/BackgroundJobs.h"
@@ -4805,4 +4807,60 @@ TEST_CASE("fit_fastener along places row, skips opening, centers narrow face",
       CHECK_THAT(f.plan.front().position.y, WithinAbs(9.0, 1e-3));
     CHECK(ui::CheckFasteners(state).findings.empty());
   }
+}
+
+// The line-of-sight overlay is the answer about the model as it was asked:
+// an edit to the assembly or to a part in it since takes it away, rather
+// than leaving red lines through a post that has moved.
+TEST_CASE("The line-of-sight overlay goes when the model it answered changes",
+          "[actions][sight]") {
+  ui::AppState state;
+  state.document = std::make_unique<Document>();
+  state.commands = std::make_unique<CommandStack>();
+  ui::EnsureParts(state);
+  const size_t post = ui::AddPart(state, "Post");
+  ui::SetActivePart(state, post);
+  state.document->AddFeature(std::make_unique<BoxFeature>(
+      "PostBody", glm::dvec3(95, -10, -40), 10.0, 20.0, 80.0));
+  state.document->Regenerate();
+  const uint64_t postId = state.parts[post].id;
+  const size_t scene = ui::AddAssembly(state, "Scene");
+  ui::SetActivePart(state, scene);
+  Occurrence occ;
+  occ.partId = postId;
+  occ.name = "Post";
+  const uint64_t occId = state.assembly->AddOccurrence(occ);
+
+  const nlohmann::json params = {{"from", {{"points_mm", {{200.0, 0.0, 0.0}}}}},
+                                 {"to", {{"points_mm", {{-200.0, 0.0, 0.0}}}}},
+                                 {"expect", "clear"}};
+  const auto drawn = [&] {
+    std::vector<PrimVertex> prims;
+    ui::AppendSightOverlay(state, prims);
+    return prims.size();
+  };
+  const auto ask = [&] {
+    const nlohmann::json ans =
+        remote::RunLineOfSightOn(state, *state.assembly, params, true);
+    REQUIRE(ans.at("failing").get<size_t>() == 1);
+    REQUIRE(drawn() > 0);
+  };
+
+  ask();
+  // The post moved out of the line: the old answer's lines go.
+  state.assembly->FindById(occId)->position = glm::dvec3(0, 500, 0);
+  state.assembly->BumpVersion();
+  CHECK(drawn() == 0);
+  CHECK(state.sightOverlay.blockerChains.empty());
+
+  // The post's part edited: the same.
+  state.assembly->FindById(occId)->position = glm::dvec3(0.0);
+  state.assembly->BumpVersion();
+  ask();
+  ui::SetActivePart(state, post);
+  state.document->AddFeature(std::make_unique<BoxFeature>(
+      "Cap", glm::dvec3(95, -10, 40), 10.0, 20.0, 5.0));
+  state.document->Regenerate();
+  ui::SetActivePart(state, scene);
+  CHECK(drawn() == 0);
 }

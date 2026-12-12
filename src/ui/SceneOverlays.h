@@ -183,5 +183,10 @@ void AppendCogMarker(const AppState& state, std::vector<LineVertex3D>& lines);
 // Appends the last `line_of_sight` failing lines end-to-end (red where
 // blocked, with a marker at the hit point).
 void AppendSightOverlay(AppState& state, std::vector<PrimVertex>& out);
+// What the line-of-sight overlay was answered against: the active assembly
+// and every part slot, each by identity and version.
+uint64_t SightOverlayStamp(AppState& state);
+// Clears the overlay once the model it was answered against has changed.
+void DropStaleSightOverlay(AppState& state);
 
 } // namespace ui

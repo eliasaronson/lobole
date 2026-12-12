@@ -17,6 +17,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -236,6 +237,13 @@ public:
   // Evaluates line_of_sight over `query`.
   [[nodiscard]] std::expected<SightResult, std::string>
   EvaluateLineOfSight(const SightQuery& query) const;
+
+  // Gives every B-Rep item a deep copy of its shape -- one copy per shape
+  // across every scene sharing `memo` -- so a worker evaluating the scene
+  // reads no topology the document's thread may write (a boolean writes
+  // its arguments' p-curves). The warmed meshes stay as they are. Call
+  // before the first evaluation.
+  void DetachShapes(std::unordered_map<const void*, CADShape>& memo);
 
 private:
   struct Node {

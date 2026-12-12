@@ -777,6 +777,20 @@ uint32_t Scene::BuildNode(uint32_t start, uint32_t count, int depth) {
   return self;
 }
 
+void Scene::DetachShapes(std::unordered_map<const void*, CADShape>& memo) {
+  for (Item& item : m_items) {
+    if (item.body.IsMesh() || !item.body.shape.IsValid())
+      continue;
+    const void* key = item.body.shape.GeometryId();
+    auto it = memo.find(key);
+    if (it == memo.end())
+      it = memo.emplace(key, item.body.shape.DetachedUnlocated()).first;
+    item.body.shape = it->second.LocatedLike(item.body.shape);
+    item.bRepFaces.clear();
+    item.bRepFacesExtracted = false;
+  }
+}
+
 void Scene::EnsureFaces(size_t itemIndex) const {
   const Item& item = m_items[itemIndex];
   if (item.bRepFacesExtracted || item.body.IsMesh() ||

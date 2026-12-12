@@ -1543,6 +1543,9 @@ struct Taken {
   // Set instead of a reading when the measure was asked off the frame
   // (Ctx::async) and the reading is worth a worker.
   Work work;
+  // `detail` is a line_of_sight answer for the viewport's overlay, put
+  // there when the reading lands on the main thread.
+  bool sightOverlay = false;
 };
 
 struct Ctx {
@@ -3070,29 +3073,63 @@ Taken MeasureLineOfSight(ui::AppState& state, const json& m, const Ctx& ctx) {
     throw std::runtime_error("motion study " + std::to_string(sid) +
                              " has no samples");
 
-  size_t worstFailing = 0;
-  double worstAt = res->samples.front().value;
-  json worstAns;
-  bool haveWorst = false;
+  // Every pose resolved and sampled here, on the main thread, each scene
+  // holding copies of the shapes (one per shape across the poses); cast on
+  // a worker when the check runs off the frame, as other long requirement
+  // measures are (docs/ui/long-operations.md).
+  struct Poses {
+    std::vector<std::shared_ptr<const PreparedLineOfSight>> prepared;
+    std::vector<double> at;
+  };
+  auto poses = std::make_shared<Poses>();
+  std::unordered_map<const void*, CADShape> copies;
   for (const motion::Sample& s : res->samples) {
     const AssemblyDocument posed = route::PosedAt(*state.assembly, s);
-    json ans = RunLineOfSightOn(state, posed, callParams, false);
-    const size_t failing = ans.at("failing").get<size_t>();
-    if (!haveWorst || failing > worstFailing) {
-      haveWorst = true;
-      worstFailing = failing;
-      worstAt = s.value;
-      worstAns = std::move(ans);
-    }
+    poses->prepared.push_back(PrepareLineOfSight(
+        state, posed, callParams, ctx.async ? &copies : nullptr));
+    poses->at.push_back(s.value);
   }
-  UpdateSightOverlayFromAnswer(state, *state.assembly, worstAns);
-  worstAns["samples"] = res->samples.size();
-  if (turns)
-    worstAns["worst_at_driver_deg"] = angles::ToDegrees(worstAt);
-  else
-    worstAns["worst_at_driver_mm"] = worstAt;
-  t.value = static_cast<double>(worstFailing);
-  t.detail = std::move(worstAns);
+  const auto worstOf =
+      [poses, turns, unit = t.unit](Taken& out, const std::atomic<bool>* cancel,
+                                    std::atomic<double>* fraction) {
+        out.unit = unit;
+        size_t worstFailing = 0;
+        double worstAt = poses->at.front();
+        json worstAns;
+        bool haveWorst = false;
+        for (size_t i = 0; i < poses->prepared.size(); i++) {
+          if (cancel && cancel->load())
+            throw std::runtime_error("cancelled");
+          json ans = EvaluateLineOfSight(*poses->prepared[i]);
+          const size_t failing = ans.at("failing").get<size_t>();
+          if (!haveWorst || failing > worstFailing) {
+            haveWorst = true;
+            worstFailing = failing;
+            worstAt = poses->at[i];
+            worstAns = std::move(ans);
+          }
+          if (fraction)
+            fraction->store(static_cast<double>(i + 1) /
+                            static_cast<double>(poses->prepared.size()));
+        }
+        worstAns["samples"] = poses->prepared.size();
+        if (turns)
+          worstAns["worst_at_driver_deg"] = angles::ToDegrees(worstAt);
+        else
+          worstAns["worst_at_driver_mm"] = worstAt;
+        out.value = static_cast<double>(worstFailing);
+        out.detail = std::move(worstAns);
+        out.sightOverlay = true;
+      };
+  if (ctx.async) {
+    t.work = [worstOf](Taken& out, const std::atomic<bool>& cancel,
+                       std::atomic<double>& fraction) {
+      worstOf(out, &cancel, &fraction);
+    };
+    return t;
+  }
+  worstOf(t, nullptr, nullptr);
+  UpdateSightOverlayFromAnswer(state, *state.assembly, t.detail);
   return t;
 }
 
@@ -3611,6 +3648,12 @@ bool Land(ui::AppState& state, Pending& p) {
   e.inputHash = p.hash;
   r->evidence = std::move(e);
   MarkRequirementsEdited(state);
+  // A line of sight's failing lines onto the overlay, if they are still of
+  // the model as it stands.
+  std::string why;
+  if (p.error.empty() && p.taken.sightOverlay && state.assembly &&
+      p.hash == CurrentHash(state, *r, why))
+    UpdateSightOverlayFromAnswer(state, *state.assembly, p.taken.detail);
   return true;
 }
 
@@ -3751,7 +3794,7 @@ bool AnyStudyJobRunning(ui::AppState& state, uint64_t except) {
 // main thread reading and measuring the model.
 bool CopiesItsInputs(const std::string& kind) {
   return kind == "clearance" || kind == "seal" || kind == "insertion" ||
-         kind == "contained_in" || kind == "contact";
+         kind == "contained_in" || kind == "contact" || kind == "line_of_sight";
 }
 
 // The requirements a check may start while workers of the kinds above are

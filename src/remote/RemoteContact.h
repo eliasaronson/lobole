@@ -15,6 +15,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 class AssemblyDocument;
@@ -131,6 +132,21 @@ nlohmann::json RunLineOfSightOn(ui::AppState& state,
                                 const AssemblyDocument& asmDoc,
                                 const nlohmann::json& params,
                                 bool updateOverlay = true);
+
+// `line_of_sight` resolved and sampled on the main thread, ready to be
+// evaluated: it owns its scene and reads nothing of the AppState. With
+// `copies`, each body's shape in it is a deep copy (one per shape across
+// the calls sharing `copies`, the poses of one motion study), so a worker
+// may evaluate it -- what a requirement over a motion study hands its
+// worker (docs/requirements/README.md#checking-is-a-job). Without, it
+// shares the document's shapes and is evaluated on the main thread.
+struct PreparedLineOfSight;
+std::shared_ptr<const PreparedLineOfSight>
+PrepareLineOfSight(ui::AppState& state, const AssemblyDocument& asmDoc,
+                   const nlohmann::json& params,
+                   std::unordered_map<const void*, CADShape>* copies);
+// The `LineOfSightAnswer` JSON of a prepared query.
+nlohmann::json EvaluateLineOfSight(const PreparedLineOfSight& prepared);
 
 // Updates `state.sightOverlay` from a `LineOfSightAnswer` JSON payload for the
 // active assembly.
