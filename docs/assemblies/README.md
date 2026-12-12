@@ -1627,7 +1627,10 @@ fastener's seat is (`assembly::FollowedFace`,
 [toponaming](../modeling/toponaming.md#resolution-and-failure)); a face
 split in pieces names no one face, and the joint is refused naming the
 feature that split it. A joint mate's connector frame stands on its face's
-surface, not at its centroid, so the hole moves nothing the weld holds. A
+surface, not at its centroid, so the hole moves nothing the weld holds.
+A [fastener mate](#fasteners)'s faces are followed the same way (a hole
+drilled through the plate its screw clamps after `fit_fastener` made
+it); a mate of no such kind still names the one face it meant. A
 face named with the id of the feature that MADE
 it (`list_elements`' `made_by`) where its body was created by another is
 refused naming the id to use ("reference it as {feature_id: N}"), as a

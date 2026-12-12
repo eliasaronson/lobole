@@ -555,6 +555,45 @@ TEST_CASE("A weld's face survives a hole drilled through it afterwards",
   CHECK_THAT(*g.mm, WithinAbs(0.0, 1e-6));
 }
 
+TEST_CASE("A fastener mate's face survives a hole drilled through it "
+          "afterwards; an unmarked mate's does not",
+          "[assembly][attachment]") {
+  World w;
+  w.parts[1] = Floor(false);
+  const uint64_t tab = w.Box({10, 10, 10});
+  AssemblyDocument a;
+  const uint64_t f = Place(a, "Floor", 1, {0, 0, 0}, true);
+  const uint64_t t = Place(a, "Plate", tab, {5, 5, 10});
+  const ElementRef top = Facing(*w.parts[1], {0, 0, 1});
+  REQUIRE(top.IsSet());
+  Mate m;
+  m.name = "Bolted";
+  m.type = MateType::Fastened;
+  m.a.occurrenceId = f;
+  m.a.anchor.face = top;
+  m.b.occurrenceId = t;
+  m.b.anchor.face = Facing(*w.parts[tab], {0, 0, -1});
+  const assembly::PartResolver parts = [&w](uint64_t id,
+                                            uint64_t) -> const Document* {
+    const auto it = w.parts.find(id);
+    return it == w.parts.end() ? nullptr : it->second.get();
+  };
+  m.bolted = true;
+  REQUIRE(assembly::MateConnectorFrame(m, false, a, parts).has_value());
+
+  // The hole renames the top: the screw's mate follows it, as a seat or a
+  // joint does; a plain mate still names the one face it meant.
+  w.parts[1] = Floor(true);
+  std::string why;
+  CHECK(assembly::MateConnectorFrame(m, false, a, parts, &why).has_value());
+  INFO(why);
+  m.bolted = false;
+  why.clear();
+  CHECK_FALSE(
+      assembly::MateConnectorFrame(m, false, a, parts, &why).has_value());
+  CHECK(why.find("modified by a later feature") != std::string::npos);
+}
+
 TEST_CASE("Two parts are joined where they touch", "[assembly][attachment]") {
   World w;
   const uint64_t floor = w.Box({40, 40, 10});

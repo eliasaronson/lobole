@@ -171,10 +171,12 @@ ConnectorLocalFrame(const Connector& c, const AssemblyDocument& asmDoc,
                     bool followModified = false,
                     ConnectorPrints* prints = nullptr, bool jointFrame = false);
 // A mate's connector frame on side `b` or a: ConnectorLocalFrame with what
-// the mate is -- a JOINT mate's face is followed through later
-// modifications and its frame stands on the face's surface rather than at
-// its centroid (docs/assemblies/solver.md#holding-mates), so a hole drilled
-// through a welded face leaves the held part where it was.
+// the mate is -- a fastener mate's (`bolted`) face is followed through later
+// modifications too (a hole drilled through what its screw clamps); a JOINT
+// mate's face is followed through later modifications and its frame stands on
+// the face's surface rather than at its centroid
+// (docs/assemblies/solver.md#holding-mates), so a hole drilled through a welded
+// face leaves the held part where it was.
 std::optional<glm::dmat4>
 MateConnectorFrame(const Mate& mate, bool b, const AssemblyDocument& asmDoc,
                    const PartResolver& partById, std::string* whyNot = nullptr,

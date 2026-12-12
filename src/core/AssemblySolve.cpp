@@ -1017,8 +1017,12 @@ std::optional<glm::dmat4>
 MateConnectorFrame(const Mate& mate, bool b, const AssemblyDocument& asmDoc,
                    const PartResolver& partById, std::string* whyNot,
                    const AssemblyResolver& asmById, ConnectorPrints* prints) {
+  // A fastener mate's faces are what its screw clamps: followed through
+  // later modifications as a joint's are (a hole drilled through the plate
+  // after the bolt went in).
   return ConnectorLocalFrame(b ? mate.b : mate.a, asmDoc, partById, whyNot,
-                             asmById, false, prints, mate.joint.has_value());
+                             asmById, mate.bolted, prints,
+                             mate.joint.has_value());
 }
 
 namespace {
