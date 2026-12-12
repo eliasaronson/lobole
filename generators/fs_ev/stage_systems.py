@@ -2361,7 +2361,7 @@ def ground_proximity(d):
                 or part.startswith("Phase cables front"))
 
     def fastener(part):
-        return part.startswith(("ISO ", "DIN ")) or any(
+        return part.startswith(("ISO ", "DIN ", "ASME ")) or any(
             w in part for w in (" bolt", " screw", " nut", " stud"))
     ts, cand = [], []
     for k, lf in T.leaves.items():

@@ -337,8 +337,12 @@ ISO4762_L = (8, 10, 12, 16, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 80)
 def screw_length(grip, size, nut=True, tapped=None):
     """A stocked length for a cap screw: through `grip` and its nut, or
     `tapped` mm into a threaded part (no nut)."""
-    need = grip + (HW.NUT_M.get(size, 0.8 * float(size[1:])) +
-                   2 * HW.PITCH.get(size, 1.0) if nut else (tapped or 0.0))
+    if nut:
+        nut_h = HW.NUT_M[size] if size in HW.NUT_M else 0.8 * float(size[1:])
+        extra = nut_h + 2 * HW.PITCH.get(size, 1.0)
+    else:
+        extra = tapped or 0.0
+    need = grip + extra
     for L in ISO4762_L:
         if L >= need:
             return L

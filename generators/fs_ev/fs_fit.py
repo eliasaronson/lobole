@@ -136,7 +136,7 @@ class _Seats:
                 self._walk(d, name, by_id, kinds, R, p, ids + (o["id"],),
                            names + (o["name"],))
                 continue
-            if name.startswith("ISO ") or "bbox_min" not in o:
+            if name.startswith(("ISO ", "ASME ")) or "bbox_min" not in o:
                 continue
             c = _corners(o["bbox_min"], o["bbox_max"])
             w = (R0 @ c.T).T + p0     # its listing's frame -> the top's
@@ -155,6 +155,19 @@ def _active(d):
     return by_id.get(r.get("active_id"))
 
 
+def _nominal_mm(size):
+    """Nominal shank diameter (mm) for metric ('M6') or inch ('1/4-20', '#10-24')."""
+    if size.startswith("M"):
+        return float(size[1:])
+    nom = size.split("-", 1)[0]
+    if nom.startswith("#"):
+        return (0.060 + 0.013 * int(nom[1:])) * 25.4
+    if "/" in nom:
+        a, b = nom.split("/", 1)
+        return float(a) / float(b) * 25.4
+    return float(nom) * 25.4
+
+
 def find_rim(d, asm, head, out, size, far=False):
     """The rim the head bears on: {feature_id, element, occurrence,
     inner_path?} or (None, why). The rim nearest the head over every leaf
@@ -164,7 +177,7 @@ def find_rim(d, asm, head, out, size, far=False):
     part the joint ends in -- the one on the head's side of it."""
     head = np.asarray(head, float)
     out = np.asarray(out, float) / np.linalg.norm(out)
-    dia = float(size.lstrip("M"))
+    dia = _nominal_mm(size)
     win = (-0.5, 0.5) if far else (-1.5, 0.5)
     for attempt in (0, 1):
         if _SEATS.asm != asm or attempt == 1:

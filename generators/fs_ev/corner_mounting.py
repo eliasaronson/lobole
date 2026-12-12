@@ -53,16 +53,12 @@ L = C.LAYOUT
 RIM = W.RIM
 
 # wheel to centre
-SHELL_FLANGE_T = 3.175          # each Keizer half's flange (0.125 in, their STEP)
-RIM_STACK = (W.JOINT_U[0] - SHELL_FLANGE_T, W.JOINT_U[1] + SHELL_FLANGE_T)
-# M6, placed where stated (fs_fit's fallback): Keizer's drawings call the
-# holes 0.281 in, ASME B18.2.8's 1/4 in normal clearance, which
-# fit_fastener now fits with an ASME B18.3 1/4-20 and an ASME B18.2.2 nut;
-# but their STEP, which is what the shells are modelled from, drills them
-# 0.3125 in (7.937 mm), no clearance for anything, so the fit refuses it.
-# And T 10.2.1 wants a lock nut, which the app has no inch one of (ASME
-# B18.16.6). Both before the rim bolt can be its 1/4 in one.
-RIM_BOLT = ("iso4762", "M6", 20.0)
+RIM_STACK = (W.JOINT_U[0] - W.SHELL_FLANGE_T, W.JOINT_U[1] + W.SHELL_FLANGE_T)
+# Keizer's drawings call the 12 holes 0.281 in (9/32 drill, ASME B18.2.8
+# 1/4 in normal clearance), drilled so in the shells as modelled
+# (corner_wheel.STEP_PLUG_MM): an ASME B18.3 1/4-20 socket cap screw with
+# an ASME B18.16.6 nylon-insert lock nut (T 10.2.1).
+RIM_BOLT = ("asme_b18_3", "1/4-20", 22.225)
 # centre to hub
 HUB_BOLT = ("iso4017", "M8", 25.0)
 HUB_PCD = W.CENTRE["hub_pcd"]
@@ -393,10 +389,8 @@ def fasteners_local():
     'upright' (the upright's, hub's, disc's, motor's))."""
     out = []
     for x, y in ang_pts(RIM["bolts"], RIM["bolt_pcd_mm"] / 2.0):
-        # (the nut 0.3 mm off the inner shell's flange: its face is not
-        # quite flat under a nut's corners)
         out.append(("rim bolt", *RIM_BOLT, (x, y, RIM_STACK[1]),
-                    (0, 0, 1.0), RIM_STACK[0] - 0.3, "wheelcentre", "wheel"))
+                    (0, 0, 1.0), RIM_STACK[0], "wheelcentre", "wheel"))
     for x, y in ang_pts(W.CENTRE["hub_bolts"], HUB_PCD / 2.0, HUB_PHASE):
         out.append(("wheel stud", *HUB_BOLT, (x, y, HUB_FLANGE[0]),
                     (0, 0, -1.0), CENTRE_FACE[1], "wheelcentre", "wheel"))

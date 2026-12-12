@@ -2936,8 +2936,8 @@ def snapshot_hardware(d):
     for top in ("susp_front", "susp_rear"):
         for lf in KM.leaves(d, top, by_id, kinds, path=(top,)):
             pn = lf["part"]
-            if not (pn.startswith(("tab_", "ISO ", "bracket", "GE ", "SAKAC",
-                                   "SALKAC", "spacer")) or "tab" in pn):
+            if not (pn.startswith(("tab_", "ISO ", "ASME ", "bracket", "GE ",
+                                   "SAKAC", "SALKAC", "spacer")) or "tab" in pn):
                 continue
             if pn not in cache:
                 cache[pn] = d.call("mass_properties", part=pn)

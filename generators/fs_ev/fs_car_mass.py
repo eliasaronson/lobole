@@ -320,10 +320,10 @@ def systems_group(part):
     for g_, pre in SYSTEMS_GROUPS:
         if part.startswith(pre):
             return g_
-    return "fasteners" if part.startswith("ISO ") else "other"
+    return "fasteners" if part.startswith(("ISO ", "ASME ")) else "other"
 
 
-BOUGHT = ("motor_", "bearings_", "caliper_", "rim", "tire", "ISO ",
+BOUGHT = ("motor_", "bearings_", "caliper_", "rim", "tire", "ISO ", "ASME ",
           "damper_", "Master cylinder", "Brake reservoir", "Balance bar",
           "Segment 2",
           "TSAC AIR (TE", "TSAC main fuse", "TSAC precharge", "TSAC IMD",

@@ -65,7 +65,7 @@ CAR = os.path.join(ROOT, "scratch", "fs_ev", "car.lob")
 DEFLECTION_MM = 0.3     # the export's chord tolerance: under a tenth of
 #                         the finest cell (2.5 mm)
 MIN_DIAG_MM = 50.0      # a body smaller across than this is left out
-DROP = re.compile(r"ISO \d|DIN \d|\bnut\b|washer|\bbolt\b|screw|rivet|"
+DROP = re.compile(r"ISO \d|DIN \d|ASME B\d|\bnut\b|washer|\bbolt\b|screw|rivet|"
                   r"\btab\b|\btab \d|tabs-| web$|hose|Brake line|harness|"
                   r"cable|conduit|clamp|bead|insert$|rod end|clevis|"
                   r"overflow|header", re.I)

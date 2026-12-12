@@ -85,6 +85,14 @@ OUTER_RZ = [
     (100.10, 12.13), (99.06, 11.35), (98.12, 10.46), (97.29, 9.47), (96.81,
     8.75), (96.18, 7.62), (95.32, 5.57), (94.90, 4.96), (94.39, 4.42),
     (93.65, 3.86), (92.99, 3.53), (92.11, 3.27), (91.19, 3.17)]
+SHELL_FLANGE_T = 0.125 * 25.4   # each Keizer half's flange (their STEP)
+# Keizer's STEPs drill the 12 flange holes 0.3125 in, chamfered, where
+# their drawings call 0.281 in (9/32: ASME B18.2.8's 1/4 in normal
+# clearance, RIM["bolt_hole_mm"]). The STEP's are plugged and drilled
+# again to the drawing's: the plug over the hole and its chamfer, and its
+# seam past 0.75 d of the 1/4 in bolt, where fs_fit.find_rim stops
+# looking for the bolt's rim
+STEP_PLUG_MM = 9.6
 JOINT_U = RIM["joint_u_mm"]          # (57.15, 63.5): the centre ring between
 # The tire's section, (u, r) with its corner radii, from Hoosier's data for
 # the 43075 (OD 411.5, tread 185.4, section 211 on our 7.5 in rim:
@@ -238,6 +246,25 @@ def build_rim(app, name="rim"):
             how[key] = {"from": "revolved from the traced section (the "
                         "STEP is not in " + sdir + ")", "body": body}
     if any(v["from"].startswith("revolved") for v in how.values()):
+        holes(p, "rim bolt holes", JOINT_U[0] - 8.0, JOINT_U[1] + 8.0,
+              RIM["bolt_pcd_mm"], RIM["bolts"], RIM["bolt_hole_mm"])
+    else:
+        # the drawing's holes in place of the STEP's (STEP_PLUG_MM)
+        holes(p, "clear step holes", JOINT_U[0] - 8.0, JOINT_U[1] + 8.0,
+              RIM["bolt_pcd_mm"], RIM["bolts"], STEP_PLUG_MM)
+        pcd, n = RIM["bolt_pcd_mm"], RIM["bolts"]
+        plugs = [{"type": "circle", "radius": STEP_PLUG_MM / 2.0,
+                  "center": [pcd / 2 * math.cos(2 * math.pi * i / n),
+                             pcd / 2 * math.sin(2 * math.pi * i / n)]}
+                 for i in range(n)]
+        for tag, z_base in (("plug inner", JOINT_U[0] - SHELL_FLANGE_T),
+                            ("plug outer", JOINT_U[1])):
+            sk = U._add(p, {"type": "Sketch", "name": tag, "entities": plugs,
+                            "plane": {"origin": [0, 0, z_base],
+                                      "normal": [0, 0, 1],
+                                      "uAxis": [1, 0, 0]}})
+            U._add(p, {"type": "Extrude", "name": tag, "sketch_id": sk,
+                       "distance": SHELL_FLANGE_T, "mode": "add"})
         holes(p, "rim bolt holes", JOINT_U[0] - 8.0, JOINT_U[1] + 8.0,
               RIM["bolt_pcd_mm"], RIM["bolts"], RIM["bolt_hole_mm"])
     U._add(p, {"type": "Frame", "name": "spin", "kind": "explicit",

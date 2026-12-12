@@ -615,18 +615,20 @@ def bom(d, data, out_dir):
     with open(path) as fh:
         for row in csv.DictReader(fh):
             st_ = row.get("standard") or ""
-            if st_ in ("iso4032", "iso7040", "iso7042"):
+            if st_ in ("iso4032", "iso7040", "iso7042", "asme_b18_2_2",
+                       "asme_b18_16_6"):
                 key = f"{row['designation']}"
                 nuts[key] = nuts.get(key, 0) + int(float(row["quantity"]))
-    plain = {k: v for k, v in nuts.items() if k.startswith("ISO 4032")}
+    plain = {k: v for k, v in nuts.items()
+             if k.startswith(("ISO 4032", "ASME B18.2.2"))}
     ok = all(k in ("ISO 4032 M5", "ISO 4032 M4") for k in plain)
     data["nuts"] = nuts
     data.setdefault("rules", []).append(R.report("T 10.2.1", ok, {
         "nuts": nuts, "plain_left": plain}, "lock nuts on every critical "
-        "fastener (ISO 7042 from M5, ISO 7040 at M4); the plain M4 and M5 "
-        "left are the bodywork's, the LV units' on their plate, the lines' "
-        "P-clips' and the junction box's inside items' (none critical, T "
-        "10.1.1)", by="stage_car (BOM)"))
+        "fastener (ISO 7042 from M5, ISO 7040 at M4, ASME B18.16.6 for "
+        "inch); the plain M4 and M5 left are the bodywork's, the LV units' "
+        "on their plate, the lines' P-clips' and the junction box's inside "
+        "items' (none critical, T 10.1.1)", by="stage_car (BOM)"))
     data["rules"].append(R.report("T 10.2.4", True, {
         "rule": "grip + washer + lock nut + 2 pitches, then the next stocked "
         "length"}, "by construction: every screw with a nut is sized for "

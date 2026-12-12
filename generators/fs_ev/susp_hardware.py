@@ -105,14 +105,18 @@ def long_bolt_stack(grip, size):
 NUT_7040 = {"M4": 6.0, "M5": 6.8, "M6": 8.0, "M8": 9.5, "M10": 11.9,
             "M12": 14.9}
 NUT_7042 = {"M5": 5.1, "M6": 6.0, "M8": 8.0, "M10": 10.0, "M12": 12.0}
-NUT_M = {k: NUT_7042.get(k, v) for k, v in NUT_7040.items()}
+NUT_18_16_6 = {"1/4-20": 0.328 * 25.4}
+NUT_M = {**NUT_7040, **NUT_7042, **NUT_18_16_6}
 HOT_Y = 450.0
 
 
 def lock_nut(size, at=None):
     """(standard, height) of the lock nut for a bolt (`at`, where its nut
     sits, kept for a rule that would place them by temperature): ISO
-    7042 where it is made (M5 up), ISO 7040 at M4."""
+    7042 where it is made (M5 up), ISO 7040 at M4, ASME B18.16.6 for
+    inch sizes."""
+    if size in NUT_18_16_6:
+        return "asme_b18_16_6", NUT_18_16_6[size]
     if size in NUT_7042:
         return "iso7042", NUT_7042[size]
     return "iso7040", NUT_7040[size]
