@@ -65,6 +65,7 @@ and the call a person would make agree by construction.
 | `check_fasteners` | assembly | `check_fasteners` | verdict | `allow?` [{`part?`, `why?`, `max?`}], `allow_skipped?` |
 | `sourced` | assembly | `check_sources` | verdict: every BOM row bought or made with what makes it ([part sources](../assemblies/README.md#part-sources)) | |
 | `attached` | assembly | `check_attachment` | verdict ([attached](#attached)) | `ground?`, `occurrences?` (occurrence ids or paths of names) |
+| `fasteners` | assembly | `check_fasteners {loads}` (`run_study` first, from a study) | verdict ([fasteners](#fasteners)) | `loads` ([stated, or {`study`, `case?`}](../parts/README.md#loads-and-the-rows)), `slip_friction?`, `allow_unchecked?` |
 | `check_literals` | part, parts, or none | `check_literals` | verdict | `documents?` (several parts); neither: every part |
 | `motion_clean` | assembly | `run_motion_study` | verdict | `study`, `whole_range?` ([a mate's whole range](#a-mates-whole-range)) |
 | `follower` | assembly | `run_motion_study`, `check_followers` | rpm, deg, mm (the quantity's) | `relation` (a contact relation), `study`, `quantity`: liftoff_rpm \| drop_rpm \| pressure_angle_deg \| deviation_mm \| deviation_deg \| gap_mm \| gap_deg, `speed_rpm?`, `max_pressure_angle_deg?` ([follower](#follower)) |
@@ -397,6 +398,19 @@ the ground is the parts fixed at every level, and the row is
 `unresolved` when those are not one held piece: say which is the frame.
 Its graph runs on the measure's worker over copies taken when it starts,
 as `check_attachment`'s job does, sharing that check's cache.
+
+### Fasteners
+
+Every loaded bolt holds
+([what a bolt carries](../parts/README.md#what-a-bolt-carries)): a
+`fasteners` requirement passes when `check_fasteners {loads}` loads at
+least one bolt and no row fails, and none is `unchecked` unless
+`allow_unchecked` says that is accepted -- a screw with no property class
+is not a pass. Its `detail` counts the rows and lists each failing and
+unchecked one with its screw, check, value, limit and reason. Loads read
+off a study solve the study first, as `study_result` does, and the row
+is stale when the study's inputs change (its `SimStudyInputKey`) as well
+as when the assembly, a placed part or a screw's tightening does.
 
 ### Pairs of occurrences
 

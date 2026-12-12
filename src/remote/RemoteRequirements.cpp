@@ -191,6 +191,8 @@ const MethodDoc RequirementMethods[] = {
      "ENCLOSES -- the floor inside the walls), "
      "check_fasteners {document, allow?: [{part?, why?, max?}], "
      "allow_skipped?}, "
+     "fasteners {document, loads (check_fasteners'), slip_friction?, "
+     "allow_unchecked?}, "
      "sourced {document: assembly} (pass: every BOM row bought or made "
      "with what makes it; check_sources), "
      "attached {document: assembly, ground?: [occurrence ids or paths of "
@@ -1159,6 +1161,21 @@ uint64_t CurrentHash(ui::AppState& state, const req::Requirement& r,
     } else if (kind == "assembly_sequence") {
       // The key the check's own answer is kept under.
       h.U64(SequenceInputKey(state, *a));
+    } else if (kind == "fasteners") {
+      // The placed parts and screws, their tightening, and, from a study,
+      // its inputs: a study edited or re-solved makes it stale.
+      h.U64(AssemblyKey(state, *a));
+      h.Json(m.at("loads"));
+      if (m.at("loads").is_object()) {
+        const uint64_t sid = m.at("loads").at("study").get<uint64_t>();
+        const fem::SimDocument* sim =
+            SimulationHolding(state, r.Document(), sid);
+        if (sim == nullptr || sim->FindStudy(sid) == nullptr) {
+          why = "study " + std::to_string(sid) + " is gone";
+          return 0;
+        }
+        h.U64(fem::SimStudyInputKey(ui::SimContextFor(state, *sim), sid));
+      }
     } else if (kind == "sourced") {
       // The placed parts, and every part's source with the jobs and
       // drawings an output could be (docs/assemblies/README.md#part-sources).
@@ -2921,6 +2938,54 @@ Taken MeasureCheckFasteners(ui::AppState& state, const json& m) {
   return t;
 }
 
+// Every loaded bolt holds (docs/requirements/README.md#fasteners):
+// check_fasteners {loads}, a study's solved first when the loads are read
+// off one. No row failing, none unchecked unless allowed, and at least one
+// bolt loaded.
+Taken MeasureFasteners(ui::AppState& state, const json& m, const Ctx& ctx) {
+  Taken t;
+  const json& loads = m.at("loads");
+  if (loads.is_object())
+    if ((t.waitJob = RunStudy(state, "run_study", "id",
+                              loads.at("study").get<uint64_t>(), ctx)))
+      return t;
+  json params = {{"loads", loads}};
+  if (m.contains("slip_friction"))
+    params["slip_friction"] = m.at("slip_friction");
+  const json r = Call(state, "check_fasteners", params);
+  const json counts = r.value("rows", json::object());
+  const int fail = counts.value("fail", 0);
+  const int unchecked = counts.value("unchecked", 0);
+  const json bolts = r.value("bolts", json::array());
+  t.pass = !bolts.empty() && fail == 0 &&
+           (unchecked == 0 || m.value("allow_unchecked", false));
+  json failing = json::array(), open = json::array();
+  for (const json& b : bolts)
+    for (const json& row : b.value("rows", json::array())) {
+      const std::string v = row.value("verdict", std::string());
+      if (v == "pass")
+        continue;
+      json e = {{"occurrence", b.value("occurrence", 0)},
+                {"part", b.value("part", std::string())},
+                {"check", row.value("check", std::string())}};
+      for (const char* k : {"value", "limit", "unit", "why", "layer", "plane"})
+        if (row.contains(k))
+          e[k] = row.at(k);
+      (v == "fail" ? failing : open).push_back(std::move(e));
+    }
+  t.detail = {{"bolts", bolts.size()}, {"rows", counts}};
+  for (const char* k : {"study", "load_case"})
+    if (r.contains(k))
+      t.detail[k] = r.at(k);
+  if (!failing.empty())
+    t.detail["failing"] = failing;
+  if (!open.empty())
+    t.detail["unchecked"] = open;
+  if (bolts.empty())
+    t.detail["note"] = "no bolt was loaded";
+  return t;
+}
+
 // Every BOM row bought or made, with what makes it, through check_sources
 // (docs/assemblies/README.md#part-sources). The failing rows are the detail.
 Taken MeasureSourced(ui::AppState& state, const json& m) {
@@ -3589,6 +3654,8 @@ Taken MeasureOn(ui::AppState& state, const req::Requirement& r,
     return MeasureSourced(state, m);
   if (kind == "attached")
     return MeasureAttached(state, m, ctx);
+  if (kind == "fasteners")
+    return MeasureFasteners(state, m, ctx);
   if (kind == "motion_clean")
     return MeasureMotionClean(state, m, ctx);
   if (kind == "follower")

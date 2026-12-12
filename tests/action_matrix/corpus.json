@@ -1307,6 +1307,16 @@
       "source": "tests/golden/v280-part-mass.json"
     },
     {
+      "design": "golden/vNEXT-fastener-class",
+      "kind": "golden",
+      "source": "tests/golden/vNEXT-fastener-class.json"
+    },
+    {
+      "design": "golden/vNEXT2-fasteners-requirement",
+      "kind": "golden",
+      "source": "tests/golden/vNEXT2-fasteners-requirement.json"
+    },
+    {
       "design": "generator/gear",
       "kind": "generator",
       "source": "generators/gear.py"

@@ -133,6 +133,13 @@ const std::vector<KindSpec>& Specs() {
        "assembly",
        {"document", "ground", "occurrences"},
        {"document"}},
+      // Every loaded bolt holds: check_fasteners {loads} with no row failing
+      // or unchecked (docs/requirements/README.md#fasteners).
+      {"fasteners",
+       false,
+       "assembly",
+       {"document", "loads", "slip_friction", "allow_unchecked"},
+       {"document", "loads"}},
       {"check_literals", false, "part", {"document", "documents"}, {}},
       // whole_range (docs/requirements/README.md#a-mates-whole-range): the
       // study must also drive its driver over the driver's whole limit.
@@ -640,6 +647,25 @@ void ValidateValues(const std::string& kind, const json& m) {
                                    "findings the entry may match, a count");
       }
     }
+  } else if (kind == "fasteners") {
+    const json& l = m.at("loads");
+    if (l.is_object()) {
+      if (!l.contains("study") || !l.at("study").is_number_unsigned())
+        throw std::runtime_error(
+            "fasteners loads from a study are {study: its id, case?}");
+    } else if (!l.is_array() || l.empty()) {
+      throw std::runtime_error(
+          "fasteners loads is a list of {screws | group, axial_n?, shear_n?} "
+          "or {study, case?}, as check_fasteners takes them");
+    }
+    if (m.contains("slip_friction") &&
+        !(m.at("slip_friction").is_number() &&
+          m.at("slip_friction").get<double>() > 0.0 &&
+          m.at("slip_friction").get<double>() < 1.0))
+      throw std::runtime_error(
+          "fasteners slip_friction is a coefficient between 0 and 1");
+    if (m.contains("allow_unchecked") && !m.at("allow_unchecked").is_boolean())
+      throw std::runtime_error("fasteners allow_unchecked is true or false");
   } else if (kind == "attached") {
     for (const char* key : {"ground", "occurrences"}) {
       if (!m.contains(key))

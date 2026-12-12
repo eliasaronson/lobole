@@ -1,0 +1,1 @@
+{"features": 2, "bodies": 1, "volumes": [72.0], "requirements": [{"name": "flange bolts hold", "kind": "fasteners", "bound": "pass", "revision": 1, "evidence": false}, {"name": "mount bolts under the bump case", "kind": "fasteners", "bound": "pass", "revision": 1, "evidence": false}]}

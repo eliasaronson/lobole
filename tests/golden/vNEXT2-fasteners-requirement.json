@@ -1,0 +1,140 @@
+{
+  "format": "designer-document",
+  "version": 282,
+  "parameters": [
+    {
+      "name": "depth",
+      "expression": "9"
+    }
+  ],
+  "requirements": [
+    {
+      "id": 1,
+      "name": "flange bolts hold",
+      "rule": "T 3.17",
+      "revision": 1,
+      "measure": {
+        "kind": "fasteners",
+        "document": 2,
+        "loads": [
+          {
+            "group": [
+              5,
+              6,
+              7,
+              8
+            ],
+            "axial_n": 4000.0,
+            "shear_n": 2500.0
+          }
+        ],
+        "slip_friction": 0.2
+      },
+      "bound": {
+        "kind": "pass"
+      }
+    },
+    {
+      "id": 2,
+      "name": "mount bolts under the bump case",
+      "revision": 1,
+      "measure": {
+        "kind": "fasteners",
+        "document": 2,
+        "loads": {
+          "study": 3,
+          "case": "bump"
+        },
+        "allow_unchecked": true
+      },
+      "bound": {
+        "kind": "pass"
+      }
+    }
+  ],
+  "features": [
+    {
+      "type": "Sketch",
+      "name": "Base",
+      "id": 1,
+      "next_entity_id": 5,
+      "plane": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "normal": [
+          0,
+          0,
+          1
+        ],
+        "uAxis": [
+          1,
+          0,
+          0
+        ]
+      },
+      "entities": [
+        {
+          "type": "line",
+          "id": 1,
+          "a": [
+            0,
+            0
+          ],
+          "b": [
+            4,
+            0
+          ]
+        },
+        {
+          "type": "line",
+          "id": 2,
+          "a": [
+            4,
+            0
+          ],
+          "b": [
+            4,
+            2
+          ]
+        },
+        {
+          "type": "line",
+          "id": 3,
+          "a": [
+            4,
+            2
+          ],
+          "b": [
+            0,
+            2
+          ]
+        },
+        {
+          "type": "line",
+          "id": 4,
+          "a": [
+            0,
+            2
+          ],
+          "b": [
+            0,
+            0
+          ]
+        }
+      ],
+      "constraints": []
+    },
+    {
+      "type": "Extrude",
+      "name": "Pad",
+      "id": 2,
+      "sketch_id": 1,
+      "distance": 1.0,
+      "distance_expr": "depth",
+      "mode": "new_body"
+    }
+  ]
+}

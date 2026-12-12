@@ -61,6 +61,7 @@ inline constexpr const char* kMeasureKinds[] = {
     "check_fasteners",   // check_fasteners: no finding but the allowed ones
     "sourced",           // check_sources: every BOM row bought or made
     "attached",          // check_attachment: every part held to ground
+    "fasteners",         // check_fasteners {loads}: every loaded bolt holds
     "check_literals",    // check_literals clean
     "motion_clean",      // run_motion_study: clean
     "cam_verify",        // cam_verify: ok and complete
