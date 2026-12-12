@@ -507,6 +507,7 @@ set(core_sources
     src/core/Requirements.cpp
     src/core/PartMeasures.cpp
     src/core/DesignSweep.cpp
+    src/core/Optimize.cpp
     src/core/Template.cpp
     src/core/catalog/Catalog.cpp
     src/core/io/GeometryCache.cpp

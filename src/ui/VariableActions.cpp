@@ -1251,6 +1251,70 @@ bool CommitFrameVarUpdates(
   return true;
 }
 
+bool ApplyVariableEdits(AppState& state,
+                        const std::vector<BatchVariableEdit>& edits) {
+  if (edits.empty())
+    return false;
+  std::vector<ProjectVarUpdate> projectEdits;
+  std::vector<BatchVariableEdit> localEdits;
+  for (const BatchVariableEdit& e : edits) {
+    if (!ExpressionEngine::Default().IsValidParameterName(e.name))
+      return false;
+    if (e.part == 0) {
+      // Sets what is there; a variable gone since is not made again.
+      if (std::none_of(state.projectParameters.begin(),
+                       state.projectParameters.end(),
+                       [&](const Parameter& p) { return p.name == e.name; }))
+        return false;
+      projectEdits.push_back({e.name, e.expression, std::nullopt});
+    } else {
+      const Document* pd = PartDocById(state, e.part);
+      if (pd == nullptr || pd->FindParameter(e.name) == nullptr)
+        return false;
+      localEdits.push_back(e);
+    }
+  }
+  if (localEdits.empty())
+    return ApplyProjectVarUpdates(state, projectEdits);
+
+  PushProjectVarUndo(state, state.projectParameters, {}, {});
+  std::set<uint64_t> localSlots;
+  for (const BatchVariableEdit& e : localEdits)
+    if (localSlots.insert(e.part).second)
+      state.projectVarHistory.undo.back().partParams.push_back(
+          {e.part, PartDocById(state, e.part)->GetParameters()});
+
+  for (const ProjectVarUpdate& u : projectEdits) {
+    const auto it = std::find_if(
+        state.projectParameters.begin(), state.projectParameters.end(),
+        [&](const Parameter& p) { return p.name == u.name; });
+    if (it != state.projectParameters.end())
+      it->expression = u.expression;
+  }
+
+  {
+    std::vector<std::unique_ptr<Document::BulkEdit>> guards;
+    for (const uint64_t sid : localSlots)
+      guards.push_back(
+          std::make_unique<Document::BulkEdit>(*PartDocById(state, sid)));
+    for (const BatchVariableEdit& e : localEdits) {
+      Document* partDoc = PartDocById(state, e.part);
+      const Parameter* cur = partDoc->FindParameter(e.name);
+      partDoc->SetParameter(e.name, e.expression, cur ? cur->comment : "");
+    }
+  }
+
+  if (!projectEdits.empty())
+    SyncProjectScope(state);
+
+  std::set<uint64_t> changed = std::move(localSlots);
+  for (const LinkUpdate& u :
+       RefreshLinks(state, /*notice=*/true, /*follow=*/false))
+    changed.insert(u.partId);
+  SolveAssembliesPlacing(state, std::move(changed), /*exprs=*/false);
+  return true;
+}
+
 bool ParseCoordVarName(std::string_view name, std::string_view& prefixOut,
                        int& axisOut) {
   if (name.size() <= 2)

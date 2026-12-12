@@ -854,8 +854,8 @@ nobody saved, not parts as made. ("Sweep" also names the Sweep feature and
 the clash sweep, so this one is `design_sweep` throughout.)
 
 **What it takes.** `design_sweep {variables?, from_requirements?, samples?,
-corners?, refine?, documents?, max_points?, study_budget_s?, async?,
-outlive_client?}`:
+corners?, refine?, documents?, max_points?, study_budget_s?,
+motion_budget_s?, async?, outlive_client?}`:
 
 - `variables [{name, min, max, scope?}]`: each end a number or an
   expression in the variable's base units (mm, degrees); `scope` is
@@ -878,6 +878,9 @@ outlive_client?}`:
   (above 0, at most 86400), required when it does
   ([studies at every point](#studies-at-every-point)) and refused when it
   does not.
+- `motion_budget_s`: the same for a sweep that solves motion studies
+  ([assemblies at every point](#assemblies-at-every-point)), required when
+  it solves one and refused when it does not.
 
 **Refused before anything starts** (a refused call changes nothing): an
 unknown key (a variable's too); a variable not in scope, naming those that
@@ -894,7 +897,10 @@ is not a part; a second sweep while one runs, naming its job; a sweep
 that solves studies without `study_budget_s` (the refusal says what the
 last solves suggest it costs), or one of whose studies converges `always`
 (each point would refine until its peak settles, however long that takes:
-no budget bounds it), naming the study.
+no budget bounds it), naming the study; one that solves motion studies
+without `motion_budget_s`; a measured assembly placing a part that reads a
+swept variable but is left out of `documents` (its copy would keep today's
+geometry at every point), naming the part.
 
 **On copies.** The main thread writes each part it rebuilds to its saved
 form (`DocumentIO::Save`, a temporary directory) with a copy of the project
@@ -916,21 +922,29 @@ records, and knows no `AppState`; the request, the copies and the job are
 broken features `{feature_id, name, error}`, each sketch `{feature_id,
 name, ok, dof, conflicting, why?}` that does not solve (a value edit the
 regeneration refused, keeping the previous geometry, is one) or whose DOF
-differs from the base, and `volume_mm3` and `mass_g`. And every requirement
-it can measure on the copies -- `expression`, and `mass`, `volume`,
-`section_area`, `body_count` and `bbox` of a rebuilt part -- through the functions the check calls,
-as `{id, name, state, value?, unit?, note?}`, and the study requirements
-below, solved. The others (a motion study's, an assembly's, CAM,
-`check_literals`, a study requirement a sweep does not solve, and a part's
-that is not rebuilt) are listed once in `not_swept` with why: a motion
-study per point is minutes, and an assembly reads every part. A point
-fails (`ok: false`, with `why`, one reason a line) when a part is broken, a
-sketch does not solve, or a measured requirement fails or is unresolved.
+differs from the base, and `volume_mm3` and `mass_g`. And every
+requirement it can measure on the copies, as `{id, name, state, value?,
+unit?, note?}`: `expression`, and `mass`, `volume`, `section_area`,
+`body_count`, `bbox` and `min_radius` of a rebuilt part, through the
+functions the check calls; the study requirements, solved
+([studies at every point](#studies-at-every-point)); and an assembly's
+`motion_value`, `clearance` and `motion_clean`, re-solved
+([assemblies at every point](#assemblies-at-every-point)). The others are
+listed once in `not_swept` with why: `follower`, `route {study}`,
+`cam_verify` (a CAM verification per point is minutes), `check_literals`
+(it reads how features are written, which a sweep does not change),
+`reported`, a study requirement a sweep does not solve, one on a part or
+assembly no swept variable reaches, and one that reads a part following a
+link (a Derived feature) to a rebuilt part -- the copies carry no links
+between them, so that part would keep today's geometry. A point fails
+(`ok: false`, with `why`, one reason a line) when a part is broken, a
+sketch does not solve, a measured assembly's mates or expressions fail, or
+a measured requirement fails or is unresolved.
 
 **The answer.** `{points [{values, parts, requirements, ok, why?}], base,
 first_failure {name: {below?, above?: {last_ok, failed, why}}}, not_swept,
-variables, planned, cap, seconds, cancelled, job, studies?}` (`studies`
-when it solves any: [studies at every point](#studies-at-every-point)).
+variables, planned, cap, seconds, cancelled, job, studies?, motions?}`
+(`studies` and `motions` when it solves any).
 `first_failure` is the
 failing value nearest the variable's own value on each side, with the last
 good one before it (null when its own value fails), so the break is
@@ -960,13 +974,25 @@ from, to) and one samples, corners and refine for the sweep; the default
 range is half to twice the variable's value, derived from it, and a
 variable at zero has no default and says so. A line under the rows gives
 the planned count against the cap (or the refusal design_sweep would give)
-before Run; with **Study budget (s)** (`###sweep_study_budget`, `study_budget_s`; empty is not stated) a sweep that solves studies says how many it solves at each point and what the last solves suggest it costs. Run (`###sweep_run`) shows progress on `DrawJobProgress` with
-Cancel (`###sweep_cancel`); the answer is a table, a row a point, failing
-cells in the fail colour with the reason in their tooltip, and each
-variable's first failure as a line above it. The window plans, starts and
-reads through the requirements engine (`ui::RequirementsEngine`'s
-`sweepPlan`, `sweepStart`, `sweepResult`), so it and an agent run the same
-sweep. It changes nothing in the document.
+before Run; with **Study budget (s)** (`###sweep_study_budget`,
+`study_budget_s`) and **Motion budget (s)** (`###sweep_motion_budget`,
+`motion_budget_s`), empty being not stated, a sweep that solves studies or
+motions says how many it solves at each point and what the last solves
+suggest it costs. Run (`###sweep_run`) shows progress on `DrawJobProgress`
+with Cancel (`###sweep_cancel`); the answer is a table, a row a point,
+failing cells in the fail colour with the reason in their tooltip, and each
+variable's first failure as a line above it. **Search** (`###sweep_search`)
+runs [optimize](#optimize) over the same rows' ranges against every
+requirement the copies measure, with at most the sweep's cap of evaluations
+and within **Search budget (s)** (`###sweep_search_budget`; Search waits
+until it is stated), on the same progress bar with Cancel
+(`###sweep_opt_cancel`). Its answer is a line (feasible or the nearest, the
+best values, the cost, what stopped it); **Apply best** (`###sweep_apply`)
+sets the variables as one undo step, offered only for a feasible best. The
+window plans, starts and reads through the requirements engine
+(`ui::RequirementsEngine`'s `sweepPlan`, `sweepStart`, `sweepResult`,
+`optimizeStart`, `optimizeResult`), so it and an agent run the same sweep
+and search. Nothing but Apply best changes the document.
 
 The SDK's `App.sweep({name: (min, max)} or [...], from_requirements=,
 **options)` runs the job, waits and returns `design_sweep_result`'s answer.
@@ -988,7 +1014,13 @@ one solve at a time across the workers, its cancel the sweep's. The
 reading is the one the check takes, read off the runtime: the largest
 displacement and von Mises over the bodies, the least factor of safety
 (each body's yield), or the face's fitted motion and stress
-(`fem::FitFaceMotion`, `fem::FaceStressOf`). Its row carries `input_hash`,
+(`fem::FitFaceMotion`, `fem::FaceStressOf`). A beam study's `study_result`
+(every quantity a beam study answers: `max_displacement`, `max_von_mises`,
+`factor_of_safety`, `member_stress`, `member_fos`, `torsional_stiffness`,
+`displacement_at`) is read off its solved frame by
+`fem::beam::ReadStudyQuantity` (`src/core/fem/FemBeamStudy.cpp`), the worst
+over its cases as the check takes it; `beam_study_smoke.py` holds it to the
+check's reading at the model's own values. Its row carries `input_hash`,
 `reused` and `solve_s`.
 
 - **Reused by input hash.** The cache is the session's
@@ -1016,6 +1048,114 @@ displacement and von Mises over the bodies, the least factor of safety
   faces or a motion carried to a point, and the other `study_result`
   quantities. The GPU is not offered: each point solves on the CPU.
 
+### Assemblies at every point
+
+A `motion_value`, `clearance` (static, or over a `motion_study`) or
+`motion_clean` requirement on an assembly a swept variable reaches -- one
+placing a rebuilt part, or whose mates and relations read the variable --
+is measured on copies of that assembly at every point. The main thread
+saves each such assembly and every sub-assembly under it
+(`sweep::AssemblyCopy`, the walk `ui::WalkSubtree` the motion run's
+`CopySubtree` takes) and every part placed under it that is not rebuilt, in
+the configuration it is placed in (`sweep::StaticPartCopy`, with its
+geometry, so it is read back without a rebuild). A worker loads them once;
+at each point it copies the assemblies afresh from what it loaded, the
+deepest first, evaluates their expressions against the point's symbols and
+solves them against its rebuilt parts (a rebuilt part placed in another
+configuration is a configured copy of the point's part, made for that point
+only). A failing solve (an errored mate, a loop that does not close, an
+expression) fails the point. The readings are the check's:
+`motionvalue::Evaluate` and `TakeOf` on the study run here,
+`sweep::SmallestGap` (the gap search `clearance` itself calls) over the
+copies' placed bodies, the motion run's own clean verdict.
+
+- **Kinematics only, unless clashes are read.** A motion study is run with
+  `check_clash` off unless a measured `motion_clean` reads the same study.
+  The plan (`async`'s first answer) lists them as `motion_requirements`
+  [{id, name, assembly, study, study_name, kinematics_only,
+  last_solve_s?}].
+- **Reused by input hash.** A run is keyed by `motion::InputKey` -- the
+  study, the assemblies' occurrences, mates and relations as solved, and
+  every placed body's geometry -- in the session's cache
+  (`sweep::MotionCache`, 64 runs), so a point is solved again whenever any
+  of that differs, a variable edited by hand between two sweeps included,
+  and never when nothing did. The workers solve side by side, each on its
+  own copies.
+- **A budget stated up front**, `motion_budget_s`, as for studies: once
+  spent a point's motion requirement reads unresolved saying so, a run
+  under way is cancelled, and `motions` says `budget_spent`. `motions` is
+  {solved, reused, solve_seconds, budget_s, budget_spent, requirements,
+  estimate_s?}.
+
+## Optimize
+
+`design_sweep` samples and bisects; `optimize` looks for values that meet
+the requirements, on the same copies (`sweep::Evaluator`, one set of copies
+a worker, each point measured as a sweep's point is), and writes nothing
+unless asked. `optimize {variables, satisfy?, minimise?, method?, starts?,
+seed?, max_evaluations, budget_s, documents?, apply?, async?,
+outlive_client?}` (`src/core/Optimize.{h,cpp}`; the request and the job in
+`RemoteRequirements.cpp`):
+
+- `variables`: a range `{name, min, max, scope?}`, a list `{name, values:
+  [...], scope?}`, or a lookup table's column `{name, table, column,
+  scope?}` (a catalogue: the variable is set to each row's value).
+- `satisfy`: requirement ids that must pass; by default every requirement
+  the copies can measure. `minimise`: requirement ids (numeric ones), or
+  `{expression}` over the variables and the project's symbols, made small
+  once `satisfy` holds; a feasible point always ranks above an infeasible
+  one, and of two infeasible ones the smaller violation wins.
+- **A requirement's residual comes from its bound**, so nothing is
+  restated: `within {min, max}` reads (value - middle) / half-width,
+  `at_least`/`at_most` the shortfall over the bound's own magnitude (0
+  when met), a clash `10 + overlap^(1/3)`, an unresolved reading 1000 with
+  its reason kept. A model that does not build (a broken feature, a sketch
+  that does not solve, an assembly that does not solve) is infeasible.
+- `method`: `lm` (continuous variables: Levenberg-Marquardt, bounds by
+  projection, forward differences, the Jacobian's columns evaluated in
+  parallel; restarts from the model's own values and then `starts - 1`
+  points seeded by `seed` in the box), `grid` (discrete variables,
+  exhaustive, refused above `max_evaluations` naming the count), `pattern`
+  (mixed: coordinate steps halving as they fail, a discrete variable to its
+  neighbour). Derived when unset: `lm` for ranges only, `grid` for lists
+  and tables that fit `max_evaluations`, else `pattern`.
+- `max_evaluations` (1..100000) and `budget_s` (above 0, at most 86400;
+  wall clock from the call, the copies' loading included) are required.
+  Evaluations are cached by the variable values within a search. It stops
+  at the first of: convergence (every `satisfy` passing and the step below
+  tolerance), the cap, the budget, cancel. The budget also bounds every
+  motion and study solve, and cuts short a batch under way; a point cut
+  short (its solve cancelled) is not kept or counted.
+
+**Refused before anything starts**: a missing `max_evaluations` or
+`budget_s`; an unknown key, a variable given in no form or two, `min`
+above `max`, an empty `values` list, a table or column that is not there;
+an unknown `method`, `lm` with a list, `grid` with a range or over the cap;
+a `satisfy` or `minimise` id the copies cannot measure, naming why; a
+verdict requirement to minimise; an expression that does not evaluate; a
+second search while one runs; and everything `design_sweep` refuses of
+the same variables.
+
+**The answer.** `{best {values, requirements [{id, name, state, value?,
+unit?, residual, note?}], cost}, feasible, starts [{values, cost,
+evaluations}], evaluations, stopped_by (converged | completed |
+max_evaluations | budget | cancelled), method, variables, not_measured,
+cancelled, seconds}`; `best` is the best point evaluated, feasible or the
+nearest. Nothing is written unless `apply: true`, which sets the best point's
+variables as one undo step (`ui::ApplyVariableEdits`) and answers `regen`
+and the requirements whose state moved, as `set_variable` does -- only when
+that point is feasible and the search was not cancelled; otherwise
+`applied: false` with `not_applied` saying why. A job (kind `optimize`):
+`async` answers with the `job`, `study_status {job}` follows it,
+`cancel_study {job}` stops it keeping the best so far; the last eight
+answers stay in memory for `optimize_result {job?}`. `optimize` is
+NotInBatch, `optimize_result` Deferrable.
+
+The SDK's `App.search(variables, max_evaluations=, budget_s=, **options)`
+takes `{name: (min, max) | [values...]}` or `optimize`'s own list, runs the
+job, waits and returns `optimize_result`'s answer (named `search` because
+the generated `App.optimize` is the RPC itself).
+
 ## RPCs
 
 In `src/remote/RemoteRequirements.cpp`; the `describe` rows are the
@@ -1030,8 +1170,10 @@ reference for every parameter and key.
 | `report_evidence {rows}` | records externally computed outcomes for `reported` rows (all-or-nothing, `stale_revision` on stale `input_hash`) |
 | `check_requirements {ids?, async?, recompute?, outlive_client?}` | measures app-owned kinds (above); leaves non-current `reported` rows in `needs_script` |
 | `add_assertion`, `list_assertions`, `remove_assertion`, `verify_assertions` | clearance requirements in the old words |
-| `design_sweep {variables?, from_requirements?, samples?, corners?, refine?, documents?, max_points?, study_budget_s?, async?, outlive_client?}` | the model over ranges of its variables, on copies, its study requirements solved at every point ([design sweep](#design-sweep)) |
+| `design_sweep {variables?, from_requirements?, samples?, corners?, refine?, documents?, max_points?, study_budget_s?, motion_budget_s?, async?, outlive_client?}` | the model over ranges of its variables, on copies, its study and assembly motion/clearance requirements solved at every point ([design sweep](#design-sweep)) |
 | `design_sweep_result {job?}` | a sweep's answer, kept in memory |
+| `optimize {variables, satisfy?, minimise?, method?, starts?, seed?, max_evaluations, budget_s, documents?, apply?, async?, outlive_client?}` | search continuous/discrete/table variables on copies to satisfy requirements and minimize objectives ([optimize](#optimize)) |
+| `optimize_result {job?}` | an optimize search's answer, kept in memory |
 | `check_expect {volume_mm3?, mass_g?, body_count?, bbox_mm?, tolerance_pct?, part?}` | the part as it stands against stated numbers, as transient requirements nothing stores ([expect](../scripting/rpc.md#expect)) |
 
 The SDK (`python/lobole/sdk.py`): `App.require(name, measure, at_most= |
@@ -1181,6 +1323,14 @@ ones) and check them before delivering.
   naming the variable. A project variable's rename undoes whole.
 - The Design sweep window takes one `samples` for the sweep, not one per
   variable (design_sweep takes one).
-- A sweep does not measure motion studies, assemblies or CAM jobs at its
-  points, and of studies only a static part study's maxima and one face's
-  probe, in-house (not on the GPU or CalculiX).
+- A sweep (and so a search) does not measure `follower`, `route {study}`,
+  `cam_verify` or `check_literals` at its points, and of solid studies
+  only static maxima and one face's probe, in-house (not on the GPU or
+  CalculiX).
+- A sweep's copies carry no links: a part following a Derived link to a
+  rebuilt part is not rebuilt from it, so what reads it is not swept.
+- The window's Search satisfies every requirement the copies measure and
+  takes neither `minimise` nor `method`; those are the RPC's.
+- `lm` with `minimise` is a damped descent that stops at the first
+  infeasible step within its tolerance of the boundary, not a constrained
+  optimiser with multipliers.

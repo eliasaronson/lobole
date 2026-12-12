@@ -13,7 +13,7 @@ registry, and the frame keeps drawing. The rule every job follows:
 | field | meaning |
 |---|---|
 | `id` | handed out by `StartBackgroundJob` from a session counter, never reused: the handle a study job is asked about and cancelled by |
-| `kind` | `"cam"`, `"cam-verify"`, `"cam-simulate"`, `"sync"`, `"topo"`, `"study"`, `"check"`, `"mesh"`, `"requirements"`, `"import"`, `"motion"`, `"motion-video"`, `"open"`, `"job-warm"`, `"fit-warm"`, `"requirements-digests"`, `"route"`, `"drawing"`, `"contact"`, `"interference"`, `"insertion"`, `"assembly_sequence"`, `"design_sweep"`, `"feature"`, `"align"`, `"deviation"`, `"attachment"`, `"join"` |
+| `kind` | `"cam"`, `"cam-verify"`, `"cam-simulate"`, `"sync"`, `"topo"`, `"study"`, `"check"`, `"mesh"`, `"requirements"`, `"import"`, `"motion"`, `"motion-video"`, `"open"`, `"job-warm"`, `"fit-warm"`, `"requirements-digests"`, `"route"`, `"drawing"`, `"contact"`, `"interference"`, `"insertion"`, `"assembly_sequence"`, `"design_sweep"`, `"optimize"`, `"feature"`, `"align"`, `"deviation"`, `"attachment"`, `"join"` |
 | `label` | shown as-is ("Clearing 'Pocket', pass 2 of 4") |
 | `fraction` | atomic; `< 0` is indeterminate (no bar) |
 | `cancel` | atomic request set by the main thread; a job may ignore it |
@@ -104,6 +104,7 @@ row here, a row with no outcome, or a test named below that does not exist.
 | `mesh` | nothing: the report is a question about the mesh, dropped with it | `a study solved on the registry lands in its own simulation, not the active tab` |
 | `requirements` | the evidence each requirement already measured; the measure in flight is not landed | `requirements/a_slow_check_keeps_the_frame`, `requirements_smoke.py::off_frame` |
 | `design_sweep` | the points it measured, the answer marked cancelled; the model is never touched (it sweeps copies) | `requirements/a_sweep_by_clicking`, `design_sweep_smoke.py::main` |
+| `optimize` | best point evaluated so far, marked cancelled with `applied: false`; the model is never touched unless `apply: true` finished | `requirements/a_search_finds_the_design`, `design_sweep_smoke.py::test_optimize_cancel` |
 | `import` | nothing: the part is unchanged and the read dropped; once it materializes it is not cancellable and lands whole | `import/a_mesh_import_runs_in_background`, `import_job_smoke.py::main` |
 | `motion` | the leading samples whose every check landed, the result marked cancelled | `study_jobs_smoke.py::main` |
 | `motion-video` | the pose restored, no video file; the frames written stay in their folder | `motion_video_smoke.py::main` |

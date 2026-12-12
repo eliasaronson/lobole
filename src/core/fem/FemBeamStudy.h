@@ -9,8 +9,11 @@
 // answer is kept on the StudyRuntime (`beam`), which the results, the
 // probes and the drawing on the tubes read.
 
+#include "core/Expression.h"
 #include "core/fem/FemBeam.h"
 #include "core/fem/FemSolveOptions.h"
+
+#include <nlohmann/json.hpp>
 
 #include <cstdint>
 #include <memory>
@@ -71,5 +74,20 @@ std::vector<StudyProblem> CheckBeamStudy(const Document& doc,
 // The node of the model nearest `p`, and how far it is.
 int NearestNode(const FrameModel& model, const glm::dvec3& p,
                 double* distance = nullptr);
+
+// Reads a `study_result` requirement quantity from a solved beam study
+// (`max_displacement`, `max_von_mises`, `factor_of_safety`, `member_stress`,
+// `member_fos`, `torsional_stiffness`, `displacement_at`), evaluating any
+// expression in `at` against `symbols`. Throws on an unknown quantity,
+// missing load case, missing member or missing stiffness/yield.
+struct BeamQuantityReading {
+  double value = 0.0;
+  std::string unit;
+  nlohmann::json detail = nlohmann::json::object();
+};
+BeamQuantityReading ReadStudyQuantity(const Study& study,
+                                      const StudyRuntime& rt,
+                                      const nlohmann::json& measure,
+                                      const SymbolTable& symbols);
 
 } // namespace fem::beam

@@ -49,13 +49,20 @@ struct Window {
   int samples = 5;
   bool corners = false;
   int refine = 0;
-  // Seconds a sweep that solves studies may spend (study_budget_s); 0 is
-  // not stated, and a sweep that solves one is refused until it is
-  // (docs/requirements/README.md#studies-at-every-point).
+  // Seconds a sweep that solves studies may spend (study_budget_s /
+  // motion_budget_s); 0 is not stated, and a sweep that solves one is
+  // refused until it is.
   double studyBudgetS = 0.0;
+  double motionBudgetS = 0.0;
+  // Seconds a Search may take (optimize's budget_s): 0 is not stated, and
+  // Search waits for it -- how long a search may run is the user's call.
+  double searchBudgetS = 0.0;
   uint64_t job = 0;
   json result;
   std::string error;
+  uint64_t optimizeJob = 0;
+  json optimizeResult;
+  std::string optimizeError;
   // The plan line, recomputed when the request changes or a second passes.
   std::string planKey;
   std::chrono::steady_clock::time_point plannedAt;
@@ -87,6 +94,8 @@ json Request(const Window& w) {
     p["refine"] = w.refine;
   if (w.studyBudgetS > 0.0)
     p["study_budget_s"] = w.studyBudgetS;
+  if (w.motionBudgetS > 0.0)
+    p["motion_budget_s"] = w.motionBudgetS;
   if (w.fromRequirements) {
     p["from_requirements"] = true;
     return p;
@@ -116,13 +125,91 @@ json Request(const Window& w) {
   return p;
 }
 
+json OptimizeRequest(const Window& w) {
+  json vars = json::array();
+  if (w.plan.is_object() && w.plan.contains("variables")) {
+    for (const json& pv : w.plan.at("variables"))
+      vars.push_back({{"name", pv.at("name")},
+                      {"min", pv.at("min")},
+                      {"max", pv.at("max")},
+                      {"scope", pv.at("scope")}});
+  } else {
+    vars = Request(w).value("variables", json::array());
+  }
+  // As many evaluations as the sweep over the same rows may take points
+  // (its cap), within the stated search budget.
+  const json cap = w.plan.is_object() ? w.plan.value("cap", json()) : json();
+  return {{"variables", vars},
+          {"max_evaluations", cap.is_number_integer() ? cap : json(0)},
+          {"budget_s", w.searchBudgetS}};
+}
+
 void Reset(Window& w) {
   w.open = true;
   w.rows.clear();
   w.fromRequirements = false;
   w.result = json();
   w.error.clear();
+  w.optimizeResult = json();
+  w.optimizeError.clear();
   w.planKey.clear();
+}
+
+void DrawOptimizeResult(AppState& state, Window& w, DesignSweepDrawn& drawn) {
+  const json& r = w.optimizeResult;
+  if (r.contains("error")) {
+    ImGui::TextColored(FailColour(), "Search failed: %s",
+                       r.at("error").get<std::string>().c_str());
+    return;
+  }
+  drawn.optimizeDone = true;
+  drawn.optimizeFeasible = r.value("feasible", false);
+  drawn.optimizeEvaluations = r.value("evaluations", size_t{0});
+  drawn.optimizeStoppedBy = r.value("stopped_by", std::string());
+  const json best = r.value("best", json());
+  if (best.is_object()) {
+    drawn.optimizeCost = best.value("cost", 0.0);
+    drawn.optimizeBestValues = best.value("values", json::object());
+  }
+  ImGui::TextColored(drawn.optimizeFeasible ? PassColour() : FailColour(),
+                     "Search (%s): %s, cost %s (%zu evals, %.1f s)",
+                     drawn.optimizeStoppedBy.c_str(),
+                     drawn.optimizeFeasible ? "feasible" : "best infeasible",
+                     Num(drawn.optimizeCost).c_str(), drawn.optimizeEvaluations,
+                     r.value("seconds", 0.0));
+  if (drawn.optimizeBestValues.is_object() &&
+      !drawn.optimizeBestValues.empty()) {
+    std::string line = "Best:";
+    for (const auto& [k, v] : drawn.optimizeBestValues.items())
+      line += " " + k + " = " + Num(v.get<double>());
+    ImGui::TextWrapped("%s", line.c_str());
+    // Only a design that meets what was asked is written; the nearest
+    // infeasible one is shown, not applied (as optimize {apply} does).
+    ImGui::BeginDisabled(!drawn.optimizeFeasible);
+    const bool apply = ImGui::Button("Apply best###sweep_apply");
+    ImGui::EndDisabled();
+    if (!drawn.optimizeFeasible)
+      ImGui::SetItemTooltip("No design the search evaluated meets every "
+                            "requirement: nothing to apply");
+    if (apply) {
+      std::vector<BatchVariableEdit> edits;
+      for (const json& pv : r.value("variables", json::array())) {
+        const std::string name = pv.at("name").get<std::string>();
+        if (!drawn.optimizeBestValues.contains(name))
+          continue;
+        uint64_t part = 0;
+        if (pv.contains("scope") && pv.at("scope").is_number_unsigned())
+          part = pv.at("scope").get<uint64_t>();
+        edits.push_back(
+            {name, part,
+             std::format("{:.17g}",
+                         drawn.optimizeBestValues.at(name).get<double>())});
+      }
+      if (edits.empty() || !ApplyVariableEdits(state, edits))
+        w.optimizeError = "Apply best: a searched variable is no longer "
+                          "there; nothing was written";
+    }
+  }
 }
 
 void DrawResult(AppState&, Window& w, DesignSweepDrawn& drawn) {
@@ -294,6 +381,7 @@ void DrawDesignSweepWindow(AppState& state) {
   }
   drawn.open = true;
   drawn.job = w.job;
+  drawn.optimizeJob = w.optimizeJob;
   ImGui::SetNextWindowSize(
       ImVec2(ImGui::GetFontSize() * 40.0f, ImGui::GetFontSize() * 30.0f),
       ImGuiCond_FirstUseEver);
@@ -308,6 +396,16 @@ void DrawDesignSweepWindow(AppState& state) {
     if (w.result.is_null())
       w.error = "the sweep (job " + std::to_string(w.job) +
                 ") ended without an answer";
+  }
+  BackgroundJob* optJob = w.optimizeJob != 0
+                              ? FindBackgroundJobById(state, w.optimizeJob)
+                              : nullptr;
+  if (w.optimizeJob != 0 && optJob == nullptr && w.optimizeResult.is_null()) {
+    if (engine.optimizeResult)
+      w.optimizeResult = engine.optimizeResult(state, w.optimizeJob);
+    if (w.optimizeResult.is_null())
+      w.optimizeError = "the search (job " + std::to_string(w.optimizeJob) +
+                        ") ended without an answer";
   }
 
   ImGui::TextWrapped("Regenerates copies of the model over each range and "
@@ -360,13 +458,24 @@ void DrawDesignSweepWindow(AppState& state) {
   ExprInputDouble(state, "Study budget (s)###sweep_study_budget",
                   &w.studyBudgetS, "%.0f");
   w.studyBudgetS = std::max(0.0, w.studyBudgetS);
+  ImGui::SameLine();
+  ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6.0f);
+  ExprInputDouble(state, "Motion budget (s)###sweep_motion_budget",
+                  &w.motionBudgetS, "%.0f");
+  w.motionBudgetS = std::max(0.0, w.motionBudgetS);
+  ImGui::SameLine();
+  ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6.0f);
+  ExprInputDouble(state, "Search budget (s)###sweep_search_budget",
+                  &w.searchBudgetS, "%.0f");
+  w.searchBudgetS = std::max(0.0, w.searchBudgetS);
 
   // The planned count against the cap, before Run: what design_sweep would
   // answer, or why it would refuse.
   const json request = Request(w);
   const auto now = std::chrono::steady_clock::now();
-  if (job == nullptr && (request.dump() != w.planKey ||
-                         now - w.plannedAt > std::chrono::seconds(1))) {
+  if (job == nullptr && optJob == nullptr &&
+      (request.dump() != w.planKey ||
+       now - w.plannedAt > std::chrono::seconds(1))) {
     w.planKey = request.dump();
     w.plannedAt = now;
     try {
@@ -396,6 +505,11 @@ void DrawDesignSweepWindow(AppState& state) {
                ? ", about " + Num(w.plan.at("estimate_s").get<double>()) + " s"
                : std::string()) +
           ", within " + Num(w.plan.value("study_budget_s", 0.0)) + " s";
+    if (w.plan.contains("motion_requirements"))
+      drawn.planned += "; solves " +
+                       std::to_string(w.plan.at("motion_requirements").size()) +
+                       " motion requirement(s) at each point, within " +
+                       Num(w.plan.value("motion_budget_s", 0.0)) + " s";
     ImGui::TextDisabled("%s", drawn.planned.c_str());
   }
 
@@ -411,6 +525,17 @@ void DrawDesignSweepWindow(AppState& state) {
       CancelBackgroundJobById(state, w.job,
                               "cancelled in the Design sweep "
                               "window");
+  } else if (optJob != nullptr) {
+    JobProgress bar;
+    bar.status = optJob->label;
+    bar.fraction = optJob->fraction.load();
+    bar.cancellable = optJob->cancellable;
+    bar.cancelAsked = optJob->cancel.load();
+    bar.cancelId = "###sweep_opt_cancel";
+    bar.cancelTip = "Stop the search: best point found so far is kept";
+    if (DrawJobProgress(bar))
+      CancelBackgroundJobById(state, w.optimizeJob,
+                              "cancelled in the Design sweep window");
   } else {
     ImGui::BeginDisabled(!w.planError.empty());
     if (ImGui::Button("Run###sweep_run")) {
@@ -422,11 +547,35 @@ void DrawDesignSweepWindow(AppState& state) {
         w.error = e.what();
       }
     }
+    if (engine.optimizeStart != nullptr) {
+      ImGui::SameLine();
+      ImGui::BeginDisabled(w.searchBudgetS <= 0.0);
+      const bool search = ImGui::Button("Search###sweep_search");
+      ImGui::EndDisabled();
+      if (w.searchBudgetS <= 0.0)
+        ImGui::SetItemTooltip("State a Search budget (s) first: how long "
+                              "the search may run");
+      if (search) {
+        try {
+          w.optimizeJob = engine.optimizeStart(state, OptimizeRequest(w));
+          w.optimizeResult = json();
+          w.optimizeError.clear();
+        } catch (const std::exception& e) {
+          w.optimizeError = e.what();
+        }
+      }
+    }
     ImGui::EndDisabled();
   }
   if (!w.error.empty())
     ImGui::TextColored(FailColour(), "%s", w.error.c_str());
+  if (!w.optimizeError.empty())
+    ImGui::TextColored(FailColour(), "%s", w.optimizeError.c_str());
   ImGui::Separator();
+  if (w.optimizeResult.is_object()) {
+    DrawOptimizeResult(state, w, drawn);
+    ImGui::Separator();
+  }
   if (w.result.is_object())
     DrawResult(state, w, drawn);
   ImGui::End();

@@ -6,13 +6,17 @@
 #include "core/fem/Calculix.h"
 
 #include "cad/CADMaterials.h"
+#include "core/Angles.h"
 #include "core/Document.h"
+#include "core/Expression.h"
 #include "core/fem/FemSolver.h"
 #include "core/fem/FemStudy.h"
 
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <optional>
+#include <stdexcept>
 
 namespace fem::beam {
 
@@ -370,6 +374,237 @@ bool RunBeamStudy(const Document& doc, const Study& studyIn, StudyRuntime& rt,
     run->material = kStudyMaterialName;
   rt.beam = std::move(p.run);
   return true;
+}
+
+namespace {
+
+glm::dvec3 EvalPointVec3(const nlohmann::json& v, const SymbolTable& symbols,
+                         const char* what) {
+  if (!v.is_array() || v.size() != 3)
+    throw std::runtime_error(std::string("`") + what +
+                             "` is a point [x, y, z] mm");
+  glm::dvec3 out(0.0);
+  for (int k = 0; k < 3; k++) {
+    if (v[k].is_number()) {
+      out[k] = v[k].get<double>();
+    } else if (v[k].is_string()) {
+      const auto ev = ExpressionEngine::Default().EvaluateText(
+          v[k].get<std::string>(), symbols);
+      if (!ev)
+        throw std::runtime_error("cannot evaluate `" + std::string(what) +
+                                 "`: " + ev.error().message);
+      out[k] = *ev;
+    } else {
+      throw std::runtime_error(std::string("`") + what +
+                               "` components must be numbers or expressions");
+    }
+  }
+  return out;
+}
+
+} // namespace
+
+BeamQuantityReading ReadStudyQuantity(const Study& study,
+                                      const StudyRuntime& rt,
+                                      const nlohmann::json& measure,
+                                      const SymbolTable& symbols) {
+  if (!rt.beam)
+    throw std::runtime_error("the beam study has no solved result");
+  const StudyRun& run = *rt.beam;
+  const FrameModel& model = run.model;
+
+  // Which load cases to inspect: the named/indexed one, or every case.
+  std::vector<size_t> caseIndices;
+  if (measure.contains("case") && !measure.at("case").is_null()) {
+    const nlohmann::json& want = measure.at("case");
+    for (size_t k = 0; k < run.solution.cases.size(); k++) {
+      if ((want.is_string() &&
+           run.solution.cases[k].name == want.get<std::string>()) ||
+          (want.is_number() && want.get<size_t>() == k))
+        caseIndices.push_back(k);
+    }
+    if (caseIndices.empty())
+      throw std::runtime_error("the study has no load case " + want.dump());
+  } else {
+    caseIndices.reserve(run.solution.cases.size());
+    for (size_t k = 0; k < run.solution.cases.size(); k++)
+      caseIndices.push_back(k);
+  }
+
+  const std::string q = measure.at("quantity").get<std::string>();
+  BeamQuantityReading out;
+  const auto worst = [&](auto read, bool least) {
+    double best = least ? std::numeric_limits<double>::infinity() : 0.0;
+    std::string at;
+    for (const size_t k : caseIndices) {
+      const std::optional<double> v = read(k, run.solution.cases[k]);
+      if (!v)
+        continue;
+      if (least ? *v < best : *v > best) {
+        best = *v;
+        at = run.solution.cases[k].name;
+      }
+    }
+    if (!at.empty() || caseIndices.size() == 1)
+      out.detail["case"] = at;
+    return best;
+  };
+
+  if (q == "max_displacement") {
+    out.value = worst(
+        [](size_t, const CaseResult& c) -> std::optional<double> {
+          double dmax = 0.0;
+          for (const auto& u : c.u)
+            dmax = std::max(dmax,
+                            std::sqrt(u[0] * u[0] + u[1] * u[1] + u[2] * u[2]));
+          return dmax;
+        },
+        false);
+    out.unit = "mm";
+  } else if (q == "max_von_mises") {
+    out.value = worst(
+        [&](size_t, const CaseResult& c) -> std::optional<double> {
+          double peak = 0.0;
+          for (const MemberPeak& pk : MemberPeaks(model, c))
+            peak = std::max(peak, pk.combined);
+          return peak;
+        },
+        false);
+    out.unit = "MPa";
+  } else if (q == "factor_of_safety" || q == "member_fos" ||
+             q == "member_stress") {
+    const std::string want = measure.value("member", std::string());
+    bool found = want.empty();
+    const bool fos = q != "member_stress";
+    out.value = worst(
+        [&](size_t, const CaseResult& c) -> std::optional<double> {
+          const std::vector<MemberPeak> peaks = MemberPeaks(model, c);
+          std::optional<double> v;
+          for (size_t k = 0; k < peaks.size(); k++) {
+            if (!want.empty() && model.members[k].body != want)
+              continue;
+            found = true;
+            if (fos) {
+              if (peaks[k].factorOfSafety <= 0.0)
+                continue;
+              v = v ? std::min(*v, peaks[k].factorOfSafety)
+                    : peaks[k].factorOfSafety;
+            } else {
+              v = v ? std::max(*v, peaks[k].combined) : peaks[k].combined;
+            }
+          }
+          return v;
+        },
+        fos);
+    if (!found)
+      throw std::runtime_error("the beam study has no member '" + want +
+                               "' (its members are named by their bodies)");
+    if (fos && !std::isfinite(out.value))
+      throw std::runtime_error("no factor of safety: no member's material "
+                               "has a yield strength");
+    out.unit = fos ? "" : "MPa";
+    if (!want.empty())
+      out.detail["member"] = want;
+  } else if (q == "torsional_stiffness") {
+    if (!measure.contains("rotation"))
+      throw std::runtime_error(
+          "torsional_stiffness requires rotation: {points_mm, "
+          "axis_origin_mm, axis_dir}");
+    const nlohmann::json& r = measure.at("rotation");
+    if (!r.is_object() || !r.contains("points_mm") ||
+        !r.contains("axis_origin_mm") || !r.contains("axis_dir"))
+      throw std::runtime_error("rotation is {points_mm: [[x, y, z], ...], "
+                               "axis_origin_mm, axis_dir}");
+    for (const auto& [k, v] : r.items())
+      if (k != "points_mm" && k != "axis_origin_mm" && k != "axis_dir")
+        throw std::runtime_error("rotation does not take `" + k +
+                                 "`: it takes points_mm, axis_origin_mm, "
+                                 "axis_dir");
+    const glm::dvec3 origin = EvalPointVec3(r.at("axis_origin_mm"), symbols,
+                                            "rotation.axis_origin_mm");
+    glm::dvec3 axis =
+        EvalPointVec3(r.at("axis_dir"), symbols, "rotation.axis_dir");
+    if (glm::length(axis) <= 0.0)
+      throw std::runtime_error("rotation.axis_dir is zero");
+    axis = glm::normalize(axis);
+    if (!r.at("points_mm").is_array() || r.at("points_mm").empty())
+      throw std::runtime_error("rotation.points_mm is a list of [x, y, z]");
+    std::vector<int> nodes;
+    for (const nlohmann::json& pt : r.at("points_mm"))
+      nodes.push_back(
+          NearestNode(model, EvalPointVec3(pt, symbols, "rotation.points_mm")));
+
+    double least = std::numeric_limits<double>::infinity();
+    std::string why;
+    for (const size_t c : caseIndices) {
+      const CaseResult& cr = run.solution.cases[c];
+      const double theta = RotationAbout(cr, model, nodes, origin, axis);
+      const auto& couples = run.couples[c];
+      const StudyRun::Couple* about = nullptr;
+      int count = 0;
+      for (const StudyRun::Couple& cp : couples) {
+        const glm::dvec3 off = cp.origin - origin;
+        const bool same =
+            std::abs(std::abs(glm::dot(cp.axis, axis)) - 1.0) < 1e-9 &&
+            glm::length(off - axis * glm::dot(off, axis)) < 1e-6;
+        if (same) {
+          about = &cp;
+          count++;
+        }
+      }
+      if (count == 1 && std::abs(theta) > 0.0) {
+        const double sign = glm::dot(about->axis, axis) > 0 ? 1.0 : -1.0;
+        const double deg = angles::ToDegrees(theta);
+        const double k = std::abs(about->torqueNmm * 1e-3 * sign / deg);
+        if (k < least) {
+          least = k;
+          out.detail["case"] = cr.name;
+          out.detail["rotation_deg"] = deg;
+        }
+      } else {
+        why = count == 0 ? "the case has no couple about this axis"
+                         : "the case has more than one couple about this axis";
+      }
+    }
+    if (!std::isfinite(least))
+      throw std::runtime_error("no torsional stiffness: " +
+                               (why.empty() ? std::string("no case") : why));
+    out.value = least;
+    out.unit = "N*m/deg";
+  } else if (q == "displacement_at") {
+    if (!measure.contains("at"))
+      throw std::runtime_error("displacement_at requires at: [x, y, z]");
+    const glm::dvec3 p = EvalPointVec3(measure.at("at"), symbols, "at");
+    double best = 0.0, off = std::numeric_limits<double>::infinity();
+    for (const size_t c : caseIndices) {
+      const CaseResult& cr = run.solution.cases[c];
+      int closest = -1;
+      double nd = std::numeric_limits<double>::infinity();
+      for (size_t n = 0; n < model.nodes.size(); n++) {
+        const double d = glm::length(model.nodes[n].p - p);
+        if (d < nd) {
+          nd = d;
+          closest = static_cast<int>(n);
+        }
+      }
+      if (closest < 0 || static_cast<size_t>(closest) >= cr.u.size())
+        continue;
+      off = nd;
+      const auto& u = cr.u[closest];
+      best = std::max(best, std::sqrt(u[0] * u[0] + u[1] * u[1] + u[2] * u[2]));
+    }
+    out.value = best;
+    out.unit = "mm";
+    out.detail["node_offset_mm"] =
+        std::isfinite(off) ? nlohmann::json(off) : nlohmann::json(nullptr);
+  } else {
+    throw std::runtime_error(
+        "a beam study answers max_displacement, max_von_mises, "
+        "factor_of_safety, member_stress, member_fos, torsional_stiffness and "
+        "displacement_at; " +
+        q + " is not one of them");
+  }
+  return out;
 }
 
 } // namespace fem::beam

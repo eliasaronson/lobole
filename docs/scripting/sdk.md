@@ -245,7 +245,11 @@ Only what `describe` cannot express:
   [design sweep](../requirements/README.md#design-sweep) as a job (each end
   a number or an expression; `options` are `design_sweep`'s), waits, and
   returns `design_sweep_result`'s answer, raising when it failed or was
-  cancelled.
+  cancelled. `app.search({name: (min, max) | [values...]}, max_evaluations=,
+  budget_s=, **options)` runs
+  [optimize](../requirements/README.md#optimize) as a job and returns
+  `optimize_result`'s answer (named `search` so `app.optimize(...)` keeps
+  direct access to the RPC).
 
 Rules the hand-written layer follows: every method is a composition of
 documented RPCs and never sends a field the RPC does not have; every method

@@ -2907,6 +2907,69 @@ void RegisterProjectGuiTests(ImGuiTestEngine* engine) {
     IM_CHECK(!ui::DesignSweepDrawnForTest().open);
   };
 
+  // Search button in Design sweep finds a feasible design via optimize and
+  // Apply best writes the variable in one undo step without mutating before.
+  t = IM_REGISTER_TEST(engine, "requirements", "a_search_finds_the_design");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    ctx->SetRef("//##MainMenuBar");
+    ctx->MenuClick("File/New");
+    ctx->Yield();
+
+    IM_CHECK(ui::SetProjectVariable(*s_App, "t", "4", "mm, thickness"));
+    auto box =
+        std::make_unique<BoxFeature>("Block", glm::dvec3(0.0), 20.0, 4.0, 20.0);
+    box->height.expr = "t";
+    s_App->commands->Execute(
+        std::make_unique<AddFeatureCommand>(std::move(box)), *Doc());
+    ctx->Yield(2);
+
+    req::Requirement r;
+    r.id = s_App->nextRequirementId++;
+    r.name = "thick enough";
+    r.measure = {{"kind", "expression"}, {"expression", "t"}};
+    r.bound.kind = "at_least";
+    r.bound.value = ExprValue(12.0);
+    s_App->requirements.push_back(std::move(r));
+    ctx->Yield(2);
+
+    ImGuiWindow* vars = ImGui::FindWindowByName(ui::kPanelVariables);
+    IM_CHECK_SILENT(vars != nullptr && vars->DockNode != nullptr);
+    ctx->ItemClick(vars->TabId);
+    ctx->Yield(2);
+    ctx->ItemClick("//###Variables/###vars_table/###var_sweep_project_t");
+    ctx->Yield(3);
+
+    const ui::DesignSweepDrawn& drawn = ui::DesignSweepDrawnForTest();
+    IM_CHECK(drawn.open);
+    ctx->SetRef("//###DesignSweep");
+    // Open DesignSweep gives half to twice (2 .. 8); widen To to 20 so t >= 12
+    // is feasible.
+    ctx->ItemInputValue("###sweep_rows/###sweep_to_t", "20");
+    ctx->Yield(2);
+    // Search waits for its budget to be stated, then runs within it.
+    ctx->ItemClick("Search###sweep_search");
+    ctx->Yield(2);
+    IM_CHECK(ui::FindBackgroundJob(*s_App, "optimize") == nullptr);
+    ctx->ItemInputValue("###sweep_search_budget", "60");
+    ctx->Yield(2);
+    ctx->ItemClick("Search###sweep_search");
+    ctx->Yield();
+    IM_CHECK(WaitForJobs(ctx, "optimize"));
+    ctx->Yield(3);
+    IM_CHECK(drawn.optimizeDone);
+    IM_CHECK(drawn.optimizeFeasible);
+    IM_CHECK(drawn.optimizeBestValues.contains("t"));
+    IM_CHECK_GE(drawn.optimizeBestValues.at("t").get<double>(), 12.0);
+    // Document unchanged before Apply best.
+    IM_CHECK_EQ(s_App->projectSymbols.at("t"), 4.0);
+
+    ctx->ItemClick("Apply best###sweep_apply");
+    ctx->Yield(3);
+    IM_CHECK_GE(s_App->projectSymbols.at("t"), 12.0);
+    ctx->WindowClose("//###DesignSweep");
+    ctx->Yield(2);
+  };
+
   // Reference part checkbox in the Variables/Source section and assembly
   // viewport Reference geometry visibility toggle (Skeleton Modelling stage 3).
   t = IM_REGISTER_TEST(engine, "properties",

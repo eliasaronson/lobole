@@ -188,7 +188,7 @@ uint64_t StudySubject(bool hasId, uint64_t id, bool hasStudy, uint64_t study) {
 bool IsStudyJobKind(const std::string& kind) {
   return kind == "motion" || kind == "topo" || kind == "study" ||
          kind == "mesh" || kind == "check" || kind == "requirements" ||
-         kind == "design_sweep";
+         kind == "design_sweep" || kind == "optimize";
 }
 
 // The study jobs there are to ask about: running, then recently ended.

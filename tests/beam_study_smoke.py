@@ -36,13 +36,15 @@ def refused(d, method, needle, **params):
     raise AssertionError(f"{method} {params} was accepted")
 
 
-def tube(d, name, a, b, od=25.4, wall=1.65):
+def tube(d, name, a, b, od=25.4, wall=1.65, od_expr=None):
     path = d.call("add_feature", feature={
         "type": "Curve3D", "name": name + " CL", "kind": "bent_path",
         "radius": 2 * od, "points": [list(a), list(b)]})["id"]
-    pipe = d.call("add_feature", feature={
-        "type": "Pipe", "name": name, "path_id": path,
-        "outer_diameter": od, "wall_thickness": wall})["id"]
+    feature = {"type": "Pipe", "name": name, "path_id": path,
+               "outer_diameter": od, "wall_thickness": wall}
+    if od_expr:
+        feature["outer_diameter_expr"] = od_expr
+    pipe = d.call("add_feature", feature=feature)["id"]
     d.call("set_material", feature_id=pipe, material="steel_4130_normalized")
     return pipe
 
@@ -56,10 +58,12 @@ def main():
         L, W, H = 1200.0, 600.0, 400.0
         c = [(0, 0, 0), (L, 0, 0), (L, W, 0), (0, W, 0)]
         top = [(x, y, H) for x, y, _ in c]
+        # The posts' OD is a project variable, for the sweep below.
+        d.call("set_variable", name="post_od", expression="25.4")
         for i in range(4):
             tube(d, f"Low {i}", c[i], c[(i + 1) % 4])
             tube(d, f"High {i}", top[i], top[(i + 1) % 4])
-            tube(d, f"Post {i}", c[i], top[i])
+            tube(d, f"Post {i}", c[i], top[i], od_expr="post_od")
             tube(d, f"Side diag {i}", c[i], top[(i + 1) % 4], od=19.05,
                  wall=1.245)
         tube(d, "Floor diag", c[0], c[2], od=19.05, wall=1.245)
@@ -213,6 +217,31 @@ def main():
         stiff = [row for row in rows if row["name"] == "stiff enough"][0]
         expect(abs(stiff["value"] - k) < 1e-6 * k,
                f"the requirement reads the probe: {stiff['value']} vs {k}")
+
+        # --- a design sweep reads them as the check does --------------------
+        # (docs/requirements/README.md#studies-at-every-point): at the
+        # model's own post OD the sweep's copy solves the same frame, so each
+        # reading is the check's, through the sweep's own beam reader.
+        sw = d.call("design_sweep", variables=[
+            {"name": "post_od", "min": 22.0, "max": 28.8}], samples=3,
+            study_budget_s=120.0)
+        expect(not sw["not_swept"], f"every beam requirement swept: "
+               f"{sw['not_swept']}")
+        at_own = sw["base"]["requirements"]
+        for row in rows:
+            got = [x for x in at_own if x["id"] == row["id"]][0]
+            expect(abs(got["value"] - row["value"]) <=
+                   1e-6 * max(1.0, abs(row["value"])),
+                   f"'{row['name']}': the sweep reads {got['value']}, "
+                   f"the check {row['value']}")
+        thin = [p for p in sw["points"]
+                if abs(p["values"]["post_od"] - 22.0) < 1e-9][0]
+        fos_thin = [x for x in thin["requirements"]
+                    if x["name"] == "the posts hold"][0]["value"]
+        fos_own = [x for x in at_own if x["name"] == "the posts hold"][0][
+            "value"]
+        expect(fos_thin < fos_own,
+               f"thinner posts hold less: {fos_thin} vs {fos_own}")
 
         # --- the same frame on CalculiX (B32R), beside the in-house beams ---
         # (docs/simulation/README.md#a-beam-study-on-calculix)

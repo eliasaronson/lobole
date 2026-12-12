@@ -72,6 +72,34 @@ def wait_done(d, job, timeout=240.0):
         time.sleep(0.1)
 
 
+def test_optimize_cancel(d, cam_d):
+    """Cancel an async optimize search while it runs (each point holds
+    HOLD_MS): the answer is kept, marked cancelled, nothing applied, and
+    nothing in the document moves."""
+    first = d.call("optimize", **{
+        "variables": [{"name": "cam_d", "min": 40.0, "max": cam_d}],
+        "minimise": [{"expression": "cam_d"}],
+        "max_evaluations": 30,
+        "budget_s": 60.0,
+        "apply": True,
+        "async": True,
+    })
+    # The first answer is the plan: what it searches and how.
+    expect(first["started"] is True and first["method"] == "lm" and
+           [v["name"] for v in first["variables"]] == ["cam_d"], first)
+    opt_job = first["job"]
+    expect(d.call("optimize_result", job=opt_job).get("running") is True,
+           "the search is running when it is asked about")
+    d.call("cancel_study", job=opt_job)
+    st = wait_done(d, opt_job)
+    expect(st["outcome"] == "cancelled", st)
+    kept = d.call("optimize_result", job=opt_job)
+    expect(kept["cancelled"] is True and kept["stopped_by"] == "cancelled",
+           kept)
+    expect(kept.get("applied") is False and "cancelled" in
+           kept.get("not_applied", ""), kept)
+
+
 def main():
     binary = sys.argv[1]
     env = dict(os.environ, LOBOLE_TEST_SWEEP_MS=str(HOLD_MS))
@@ -176,6 +204,50 @@ def main():
         other.close()
         st = wait_done(d, stays)
         expect(st["outcome"] == "done", f"outlive_client: {st}")
+
+        # ---- Optimize: RPC, SDK App.search, apply + undo, cancel ----------
+        target_d = breaks + 8.0
+        req_id = d.call("add_requirement", **{
+            "name": "target cam diameter",
+            "measure": {"kind": "expression", "expression": "cam_d"},
+            "bound": {"kind": "within", "min": target_d - 0.5,
+                      "max": target_d + 0.5},
+        })["id"]
+        opt_sdk = sdk.search(
+            {"cam_d": (breaks + 1.0, cam_d)},
+            satisfy=[req_id],
+            max_evaluations=20,
+            budget_s=60.0,
+        )
+        expect(opt_sdk["feasible"] is True, opt_sdk)
+        expect(abs(opt_sdk["best"]["values"]["cam_d"] - target_d) <= 0.5,
+               opt_sdk)
+        # No mutation before apply:
+        expect(d.call("list_variables")["variables"][0]["value"]
+               == values[d.call("list_variables")["variables"][0]["name"]]["value"],
+               "sdk.search mutated variables")
+
+        applied = d.call("optimize", **{
+            "variables": [{"name": "cam_d", "min": breaks + 1.0, "max": cam_d}],
+            "satisfy": [req_id],
+            "max_evaluations": 20,
+            "budget_s": 60.0,
+            "apply": True,
+        })
+        expect(applied["applied"] is True and applied["regen"]["ok"] is True,
+               applied)
+        cur_vars = {v["name"]: v["value"]
+                    for v in d.call("list_variables")["variables"]}
+        expect(abs(cur_vars["cam_d"] - target_d) <= 0.5, cur_vars)
+        d.call("undo")
+        restored = {v["name"]: v["value"]
+                    for v in d.call("list_variables")["variables"]}
+        expect(abs(restored["cam_d"] - cam_d) < 1e-6, restored)
+
+        test_optimize_cancel(d, cam_d)
+        after_cancel = {v["name"]: v["value"]
+                        for v in d.call("list_variables")["variables"]}
+        expect(abs(after_cancel["cam_d"] - cam_d) < 1e-6, after_cancel)
     print("design_sweep_smoke: ok")
     return 0
 

@@ -905,7 +905,7 @@ def main():
                      "variables in scope:"),
                     ("nothing reads it",
                      {"variables": [dict(span, name="unread")]},
-                     "no part reads 'unread'"),
+                     "no part or assembly reads 'unread'"),
                     ("min above max",
                      {"variables": [dict(span, min=30)]}, "is above max"),
                     ("an unknown key in a variable",
@@ -939,6 +939,47 @@ def main():
             check("design_sweep_result of no sweep", "design_sweep_result",
                   {"job": 987654}, needle="no design sweep 987654",
                   tab=part["name"])
+            # optimize: the same variables, its own keys, refused before a
+            # copy is written (docs/requirements/README.md#optimize).
+            run = {"max_evaluations": 10, "budget_s": 30.0}
+            for label, params, needle in [
+                    ("without max_evaluations",
+                     {"variables": [span], "budget_s": 30.0},
+                     "requires `max_evaluations`"),
+                    ("without budget_s",
+                     {"variables": [span], "max_evaluations": 10},
+                     "requires `budget_s`"),
+                    ("a budget of none",
+                     dict(run, variables=[span], budget_s=0),
+                     "`budget_s` is seconds above 0"),
+                    ("nothing reads it",
+                     dict(run, variables=[dict(span, name="unread")]),
+                     "no part or assembly reads 'unread'"),
+                    ("a variable in two forms",
+                     dict(run, variables=[dict(span, values=[10, 20])]),
+                     "exactly one of"),
+                    ("an unknown method",
+                     dict(run, variables=[span], method="newton"),
+                     "accepted: lm, grid, pattern"),
+                    ("lm over a list",
+                     dict(run, method="lm", variables=[
+                         {"name": "seat_bore", "values": [10, 12]}]),
+                     "continuous variables only"),
+                    ("a grid over the cap",
+                     dict(run, method="grid", max_evaluations=2, variables=[
+                         {"name": "seat_bore", "values": [10, 12, 14]}]),
+                     "grid has 3 combinations"),
+                    ("a minimise that does not evaluate",
+                     dict(run, variables=[span],
+                          minimise=[{"expression": "seat_bore +"}]),
+                     "minimise expression"),
+                    ("a satisfy id that is not there",
+                     dict(run, variables=[span], satisfy=[987654]),
+                     "987654")]:
+                check(f"optimize {label}", "optimize", params,
+                      needle=needle, tab=part["name"])
+            check("optimize_result of no search", "optimize_result",
+                  {"job": 987654}, needle="987654", tab=part["name"])
 
             # A table thread with another pitch is refused, never re-pitched
             # to the table's (docs/modeling/holes-and-threads.md#thread) --

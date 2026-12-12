@@ -34,6 +34,10 @@ struct RequirementsEngine {
   nlohmann::json (*sweepPlan)(AppState&, const nlohmann::json&) = nullptr;
   uint64_t (*sweepStart)(AppState&, const nlohmann::json&) = nullptr;
   nlohmann::json (*sweepResult)(AppState&, uint64_t job) = nullptr;
+  // Design optimization (docs/requirements/README.md#optimize): starting an
+  // async optimize job and reading its result.
+  uint64_t (*optimizeStart)(AppState&, const nlohmann::json&) = nullptr;
+  nlohmann::json (*optimizeResult)(AppState&, uint64_t job) = nullptr;
 };
 void SetRequirementsEngine(const RequirementsEngine& engine);
 const RequirementsEngine& GetRequirementsEngine();

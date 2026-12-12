@@ -33,11 +33,14 @@
 #include "core/MotionStudy.h"
 #include "core/MotionValue.h"
 #include "core/Occurrence.h"
+#include "core/Optimize.h"
 #include "core/Parallel.h"
 #include "core/PartMeasures.h"
 #include "core/Receipt.h"
 #include "core/Requirements.h"
 #include "core/RouteMotion.h"
+#include "core/features/DerivedFeature.h"
+#include "core/fem/FemBeamStudy.h"
 #include "core/fem/FemSolver.h"
 #include "core/fem/FemStudy.h"
 #include "core/io/ReadContext.h"
@@ -45,10 +48,12 @@
 #include "remote/RemoteAssembly.h"
 #include "remote/RemoteCam.h"
 #include "remote/RemoteContact.h"
+#include "remote/RemoteHelpers.h"
 #include "remote/RemoteMeasure.h"
 #include "remote/RemoteModeling.h"
 #include "remote/RemoteMotion.h"
 #include "remote/RemotePrintFit.h"
+#include "remote/RemoteProject.h"
 #include "remote/RemoteSimulation.h"
 #include "ui/AppActionsInternal.h"
 #include "ui/AppState.h"
@@ -372,15 +377,27 @@ const MethodDoc RequirementMethods[] = {
      "Refused before anything starts: an unknown key, a variable not in "
      "scope (naming those that are) or that nothing reads, one a rebuilt "
      "part's active configuration overrides, min above max, a plan over "
-     "max_points (naming the count), a second sweep while one runs. Nothing "
-     "in the document changes and the format does not move. A job "
+     "max_points (naming the count), a second sweep while one runs, a "
+     "measured assembly placing a part that reads a swept variable but is "
+     "not among documents. Also measures every beam study_result quantity, "
+     "and an assembly's motion_value, clearance and motion_clean on copies "
+     "of the assembly re-solved at each point, its motion studies "
+     "kinematics-only unless motion_clean reads clashes, each run keyed by "
+     "its inputs (docs/requirements/README.md#assemblies-at-every-point); "
+     "such a sweep needs motion_budget_s as a solving one needs "
+     "study_budget_s, and answers `motions` {solved, reused, solve_seconds, "
+     "budget_s, budget_spent, requirements, estimate_s?}. A requirement "
+     "reading a part that follows a Derived link to a rebuilt part is not "
+     "swept (the copies carry no links). "
+     "Nothing in the document changes and the format does not move. A job "
      "(design_sweep): async answers with `job` (study_status {job} follows "
      "it, cancel_study {job} stops it between points keeping what was "
      "measured); otherwise the call waits. It is cancelled with its client "
      "unless outlive_client. The last sweeps are kept in memory: "
      "design_sweep_result.",
      "async, corners, documents, from_requirements, max_points, "
-     "outlive_client, refine, samples, study_budget_s, variables",
+     "motion_budget_s, outlive_client, refine, samples, study_budget_s, "
+     "variables",
      NotInBatch, Returns<DesignSweepAnswer>()},
     {"design_sweep_result",
      "A design sweep's answer {job?: the sweep's job, else the last one}: "
@@ -388,6 +405,48 @@ const MethodDoc RequirementMethods[] = {
      "points done when it was stopped), or {running: true, fraction, "
      "label} while it runs. Refused naming the sweeps there are.",
      "job", Deferrable, Returns<DesignSweepResult>()},
+    {"optimize",
+     "Search variables for a design that meets the requirements, on the "
+     "design sweep's copies (docs/requirements/README.md#optimize): "
+     "{variables: [{name, min, max, scope?} | {name, values: [...], scope?} "
+     "| {name, table, column, scope?} (a lookup table column: each row's "
+     "value)], satisfy?: [requirement ids that must pass; default every one "
+     "the copies can measure], minimise?: [requirement id | {expression} "
+     "over the variables, made small once satisfy holds], method?: lm "
+     "(continuous: Levenberg-Marquardt, bounds by projection, forward "
+     "differences in parallel) | grid (discrete: exhaustive, refused above "
+     "max_evaluations naming the count) | pattern (mixed: coordinate and "
+     "neighbour steps) -- derived from the variables' kinds when unset; "
+     "starts?: 1..64 (lm/pattern: the model's own values, then seeded points "
+     "in the box), seed?, max_evaluations: 1..100000 (required), budget_s: "
+     "seconds on the wall clock (required, above 0, at most 86400; it also "
+     "bounds any motion or study solve), documents?, apply?: false, async?, "
+     "outlive_client?}. A requirement's residual comes from its bound: "
+     "within (value - middle) / half-width, at_least/at_most the shortfall "
+     "over the bound's magnitude (0 when met), unresolved or a broken model "
+     "a fixed large one. A feasible point always ranks above an infeasible "
+     "one. Measures what design_sweep measures (expression, part measures, "
+     "static and beam study results, assembly motion_value, clearance and "
+     "motion_clean); the rest is listed in not_measured, and a satisfy or "
+     "minimise id among it is refused. Answers {best {values, requirements "
+     "[{id, name, state, value, unit, residual, note}], cost}, feasible, "
+     "starts [{values, cost, evaluations}], evaluations, stopped_by "
+     "(converged|completed|max_evaluations|budget|cancelled), method, "
+     "variables, not_measured}. Nothing is written unless apply: true, which "
+     "sets the best FEASIBLE point's variables as one undo step and answers "
+     "regen and the requirements that changed, as set_variable does; "
+     "otherwise applied: false with not_applied saying why. A job "
+     "(optimize): async answers {job}; study_status {job} follows it, "
+     "cancel_study {job} stops it keeping the best so far; otherwise the "
+     "call waits. optimize_result {job?} reads the last few answers.",
+     "apply, async, budget_s, documents, max_evaluations, method, minimise, "
+     "outlive_client, satisfy, seed, starts, variables",
+     NotInBatch, Returns<OptimizeAnswer>()},
+    {"optimize_result",
+     "An optimize search's answer {job?: the job id, else the last one}: what "
+     "optimize answered once finished, or {running: true, fraction, label} "
+     "while running. Refused naming kept jobs.",
+     "job", Deferrable, Returns<OptimizeResult>()},
     // The declared clearances (v97) are clearance requirements now
     // (docs/requirements/README.md#clearance-assertions). These four keep
     // their words for the scripts that use them.
@@ -2092,59 +2151,6 @@ Taken MeasureStudyResult(ui::AppState& state, const json& m, const Ctx& ctx) {
 // The gap between two placed body sets, the tessellations' combined
 // deflection subtracted in mesh mode. nullopt when it cannot be measured.
 // Exact mode on a pair that OVERLAPS answers -infinity and the overlap's
-// volume in `overlap`: how deep it goes is not measured, and a number in mm
-// there would be read as a depth (it was -1.0 for every clash).
-std::optional<double>
-Gap(const std::vector<Body>& A, const glm::dmat4& xa,
-    const std::vector<Body>& B, const glm::dmat4& xb, bool mesh,
-    double* overlap = nullptr,
-    double below = std::numeric_limits<double>::infinity(),
-    std::vector<collide::Mesh::TriSeed>* seeds = nullptr) {
-  if (mesh) {
-    // Two deflections can point opposite ways, so the SUM is what
-    // |mesh - exact| is bounded by. Subtracting it is what makes a mesh
-    // answer safe to gate on. Only a gap under `below` (the smallest a
-    // caller has already) is looked for: each body pair's walk prunes at
-    // it, which over a motion study's samples is most of the work saved;
-    // a pair with nothing under it answers infinity, as no answer.
-    double best = std::numeric_limits<double>::infinity();
-    bool known = false;
-    if (seeds != nullptr)
-      seeds->resize(A.size() * B.size());
-    size_t k = 0;
-    for (const Body& ba : A)
-      for (const Body& bb : B) {
-        collide::Mesh::TriSeed* seed = seeds ? &(*seeds)[k] : nullptr;
-        ++k;
-        // The pair's tolerance first (a walk that prunes at once), so the
-        // bound is in the walk's own units: d - tol < best <=> d < best + tol.
-        const collide::Gap t =
-            collide::Distance(ba.shape, xa, bb.shape, xb, 0.0);
-        if (!t.known)
-          continue;
-        known = true;
-        const double limit = std::min(best, below) + t.tolerance;
-        const collide::Gap g =
-            collide::Distance(ba.shape, xa, bb.shape, xb, limit, seed);
-        if (g.distance - g.tolerance < best)
-          best = g.distance - g.tolerance;
-      }
-    if (!known)
-      return std::nullopt;
-    return best;
-  }
-  const std::optional<Measure::SetContact> c =
-      Measure::ContactBetween(A, xa, B, xb, true);
-  if (!c || !c->distanceKnown)
-    return std::nullopt;
-  if (c->volume > 1e-9) {
-    if (overlap)
-      *overlap = c->volume;
-    return -std::numeric_limits<double>::infinity();
-  }
-  return c->distance;
-}
-
 // How long a clearance measure holds before it measures (tests only:
 // SetTestRequirementHold, or LOBOLE_TEST_REQUIREMENT_MS), so a test can
 // watch a slow check run beside the frame and cancel it. In the measure
@@ -2161,25 +2167,6 @@ int TestHoldMs() {
   return ms;
 }
 
-// What the meshes prove of the exact gap: it is at least the tessellations'
-// distance less both deflections (each triangle lies within its deflection
-// of its surface). -inf when a pair has no tessellation, which proves
-// nothing.
-double MeshFloor(const std::vector<Body>& A, const glm::dmat4& xa,
-                 const std::vector<Body>& B, const glm::dmat4& xb) {
-  double floor = std::numeric_limits<double>::infinity();
-  for (const Body& ba : A)
-    for (const Body& bb : B) {
-      if (ba.shape.GetShape().IsNull() || bb.shape.GetShape().IsNull())
-        continue; // the exact measure skips it too
-      const collide::Gap g = collide::Distance(ba.shape, xa, bb.shape, xb);
-      if (!g.known)
-        return -std::numeric_limits<double>::infinity();
-      floor = std::min(floor, g.distance - g.tolerance);
-    }
-  return floor;
-}
-
 // How many requirement measures are running on workers now (Pending), so
 // a measure that splits its poses over threads takes its share of the
 // machine rather than all of it: alone (the last of a check), every
@@ -2191,207 +2178,17 @@ size_t PosesCap() {
   return std::max<size_t>(1, parallel::MachineWorkers() / running);
 }
 
-// One clearance's inputs, owned: both sides' bodies, and each pose to
-// measure them at (the sides' moves from where they stand now). On a
-// worker's behalf the bodies are deep copies, whose collision meshes are
-// forgotten with them.
-struct ClearanceInputs {
-  std::vector<Body> A, B;
-  struct Pose {
-    glm::dmat4 xa{1.0}, xb{1.0};
-    double driver = 0.0;
-  };
-  std::vector<Pose> poses;
-  bool mesh = true;
-  bool copies = false;
-  bool overStudy = false;
-  bool turns = false;   // the driver is a rotation, held in radians
-  uint64_t studyId = 0; // for the messages
-  int holdMs = 0;       // TestHoldMs
-  ClearanceInputs() = default;
-  ClearanceInputs(const ClearanceInputs&) = delete;
-  ClearanceInputs& operator=(const ClearanceInputs&) = delete;
-  ~ClearanceInputs() {
-    if (copies)
-      for (const std::vector<Body>* side : {&A, &B})
-        for (const Body& b : *side)
-          collide::Forget(b.shape);
-  }
-};
+using ClearanceInputs = sweep::ClearanceInputs;
 
-// The smallest gap over the poses, into `t`. Exact mode measures the poses
-// in order of what their meshes prove (MeshFloor) and stops at the first
-// whose floor is no smaller than the best exact gap found: every pose left
-// is at least that far apart, so the minimum and where it is are the ones
-// measuring every pose would give, from the few poses that can hold it.
 void SmallestGap(const ClearanceInputs& in, Taken& t,
                  const std::atomic<bool>& cancel,
                  std::atomic<double>& fraction) {
-  const size_t n = in.poses.size();
-  double worst = std::numeric_limits<double>::infinity();
-  size_t worstAt = 0, measured = 0, exact = 0;
-  // Each body pair's nearest triangles at the last sample: the next
-  // sample's first guess (collide::Mesh::TriSeed).
-  std::vector<collide::Mesh::TriSeed> seeds;
-  double clashVolume = 0.0; // exact mode: the first clash found, by volume
-  const auto take = [&](size_t i) {
-    const ClearanceInputs::Pose& p = in.poses[i];
-    double overlap = 0.0;
-    const auto g =
-        Gap(in.A, p.xa, in.B, p.xb, in.mesh, &overlap,
-            in.mesh ? worst : std::numeric_limits<double>::infinity(), &seeds);
-    if (!g)
-      return;
-    measured++;
-    if (*g < worst) {
-      worst = *g;
-      worstAt = i;
-      clashVolume = overlap;
-    }
-  };
-  const auto stopped = [&] {
-    if (cancel.load())
-      throw std::runtime_error("cancelled");
-  };
-  const auto until =
-      std::chrono::steady_clock::now() + std::chrono::milliseconds(in.holdMs);
-  while (std::chrono::steady_clock::now() < until) {
-    stopped();
-    std::this_thread::sleep_for(std::chrono::milliseconds(5));
-  }
-  // The poses after the first are asked on the threads the other measures
-  // of this check leave (PosesCap). The first is asked here alone: it builds
-  // the copies' meshes (each written into its copy, which two threads must
-  // not do at once) and finds the first bound.
-  if (in.mesh) {
-    if (n > 0) {
-      stopped();
-      take(0);
-      fraction.store(1.0 / static_cast<double>(n));
-    }
-    if (n > 1) {
-      // Each pose looks only for a gap under the smallest found so far (a
-      // hair past it, so a pose that ties it is still found), from the
-      // first pose's nearest triangles. A pose's answer under its bound is
-      // its gap; one at or past it is no nearer than the smallest. So the
-      // smallest, and the first pose that holds it, are the ones asking
-      // the poses in order gives (requirements_smoke compares them).
-      const std::vector<collide::Mesh::TriSeed> first = seeds;
-      std::vector<std::optional<double>> got(n);
-      std::atomic<double> best{worst};
-      std::atomic<size_t> asked{1};
-      parallel::For(
-          n - 1,
-          [&](size_t k) {
-            if (cancel.load())
-              return;
-            const size_t i = k + 1;
-            const ClearanceInputs::Pose& p = in.poses[i];
-            std::vector<collide::Mesh::TriSeed> own = first;
-            const double b = best.load(std::memory_order_relaxed);
-            const double below =
-                std::isfinite(b) ? b + std::abs(b) * 1e-9 + 1e-12 : b;
-            got[i] = Gap(in.A, p.xa, in.B, p.xb, true, nullptr, below, &own);
-            if (got[i]) {
-              double seen = best.load(std::memory_order_relaxed);
-              while (*got[i] < seen &&
-                     !best.compare_exchange_weak(seen, *got[i],
-                                                 std::memory_order_relaxed))
-                ;
-            }
-            fraction.store(static_cast<double>(asked.fetch_add(1) + 1) /
-                           static_cast<double>(n));
-          },
-          PosesCap());
-      stopped();
-      for (size_t i = 1; i < n; i++) {
-        if (!got[i])
-          continue;
-        measured++;
-        if (*got[i] < worst) {
-          worst = *got[i];
-          worstAt = i;
-        }
-      }
-    }
-  } else {
-    // What each pose's meshes prove, every pose on its own (the first
-    // alone, as above): the same floors in the same order as one at a
-    // time.
-    std::vector<double> floors(n, 0.0);
-    if (n > 0) {
-      stopped();
-      floors[0] = MeshFloor(in.A, in.poses[0].xa, in.B, in.poses[0].xb);
-    }
-    if (n > 1)
-      parallel::For(
-          n - 1,
-          [&](size_t k) {
-            if (cancel.load())
-              return;
-            const ClearanceInputs::Pose& p = in.poses[k + 1];
-            floors[k + 1] = MeshFloor(in.A, p.xa, in.B, p.xb);
-          },
-          PosesCap());
-    stopped();
-    fraction.store(0.2);
-    std::vector<std::pair<double, size_t>> order;
-    order.reserve(n);
-    for (size_t i = 0; i < n; i++)
-      order.emplace_back(floors[i], i);
-    std::stable_sort(
-        order.begin(), order.end(),
-        [](const auto& a, const auto& b) { return a.first < b.first; });
-    for (size_t k = 0; k < order.size(); k++) {
-      if (order[k].first >= worst)
-        break;
-      stopped();
-      take(order[k].second);
-      exact++;
-      fraction.store(0.2 + 0.8 * static_cast<double>(k + 1) /
-                               static_cast<double>(order.size()));
-    }
-  }
-  if (measured == 0) {
-    if (!in.overStudy)
-      throw std::runtime_error("the gap could not be measured (no "
-                               "tessellation, or the kernel declined it)");
-    throw std::runtime_error("no sample of motion study " +
-                             std::to_string(in.studyId) + " could be measured");
-  }
-  t.unit = "mm";
-  t.detail = {{"mode", in.mesh ? "mesh" : "exact"}};
-  if (clashVolume > 0.0) {
-    // A clash: no value, because its depth is not measured (Judge decides
-    // the bounds every negative gap answers alike). Over a study the walk stops
-    // at the first clashing sample it reaches (in order of its meshes' floor),
-    // which need not be the deepest.
-    t.pass = false;
-    t.detail["clash"] = true;
-    t.detail["overlap_volume_mm3"] = clashVolume;
-    // `reason`, so the finding line (req::FindingLines) says it.
-    t.detail["reason"] = std::format(
-        "clashing: the two overlap by {:.6g} mm^3 (the exact check's "
-        "intersection); how deep is not measured, so there is no gap to "
-        "report",
-        clashVolume);
-  } else {
-    t.value = worst;
-  }
-  if (!in.overStudy)
-    return;
-  // Every pose is accounted for: measured, or proved no closer than the
-  // smallest by its meshes.
-  t.detail["samples"] = in.mesh ? measured : n;
-  if (!in.mesh)
-    t.detail["exact_samples"] = exact;
-  // The driver in the unit the study speaks (motion studies take degrees
-  // for a rotation and store radians).
-  const double at = in.poses[worstAt].driver;
-  if (in.turns)
-    t.detail["smallest_at_driver_deg"] = angles::ToDegrees(at);
-  else
-    t.detail["smallest_at_driver_mm"] = at;
+  sweep::ClearanceReading cr;
+  sweep::SmallestGap(in, cr, cancel, fraction);
+  t.value = cr.value;
+  t.unit = std::move(cr.unit);
+  t.pass = cr.pass;
+  t.detail = std::move(cr.detail);
 }
 
 // Where a motion study puts occurrences a and b, as the matrices that carry
@@ -2474,6 +2271,8 @@ Taken MeasureClearance(ui::AppState& state, const json& m, const Ctx& ctx) {
   // (docs/inspect/README.md#query-booleans-are-non-destructive).
   in->copies = ctx.async;
   in->holdMs = TestHoldMs();
+  if (!ctx.async)
+    in->maxThreads = PosesCap();
   for (const auto& [chain, side] :
        {std::pair{&a, &in->A}, std::pair{&b, &in->B}})
     for (const Body& body : ui::OccurrenceChainBodies(state, *chain)) {
@@ -2499,6 +2298,7 @@ Taken MeasureClearance(ui::AppState& state, const json& m, const Ctx& ctx) {
   if (ctx.async) {
     t.work = [in](Taken& out, const std::atomic<bool>& cancel,
                   std::atomic<double>& fraction) {
+      in->maxThreads = PosesCap();
       SmallestGap(*in, out, cancel, fraction);
     };
     return t;
@@ -4325,28 +4125,57 @@ RequirementRow AddRequirement(ui::AppState& state, req::Requirement r) {
 // ---- The design sweep (docs/requirements/README.md#design-sweep) ----------
 
 constexpr const char* kSweepKind = "design_sweep";
+constexpr const char* kOptimizeKind = "optimize";
 
-// What design_sweep runs, checked before anything starts: the variables and
-// their ranges, the parts it rebuilds (slot indices), the requirements it
-// measures at every point, and those it does not, with why.
-struct SweepPlan {
-  sweep::Spec spec;
+struct PlannedVar {
+  std::string name;
+  uint64_t part = 0;
+  double value = 0.0;
+  bool discrete = false;
+  double min = 0.0, max = 0.0;
+  std::vector<double> values;
+};
+
+struct PlannedModel {
   std::vector<size_t> slots;
   std::vector<req::Requirement> measured;
-  // The study requirements it solves at every point, their simulations,
-  // and the budget the caller stated for solving them.
   std::vector<sweep::StudyMeasure> studies;
-  double studyBudgetS = 0.0;
   std::vector<SweepStudyRequirement> studyRows;
-  double estimateS = 0.0; // the last solve times the points, where known
+  std::vector<sweep::MotionMeasure> motions;
+  std::vector<SweepMotionRequirement> motionRows;
+  std::vector<uint64_t> activeAssemblies;
   std::vector<SweepNotSwept> notSwept;
+  double studyEstimateS = 0.0;
+  double motionEstimateS = 0.0;
+};
+
+// What design_sweep runs, checked before anything starts: the variables and
+// their ranges, the parts/assemblies copied, the requirements measured at
+// every point, and those it does not, with why.
+struct SweepPlan {
+  sweep::Spec spec;
+  PlannedModel model;
+  double studyBudgetS = 0.0;
+  double motionBudgetS = 0.0;
   size_t planned = 0, cap = sweep::kDefaultMaxPoints;
-  std::vector<SweepVariable> variables; // as resolved, for the answer
+  std::vector<SweepVariable> variables;
+};
+
+struct OptimizePlan {
+  optimize::Spec spec;
+  PlannedModel model;
+  bool apply = false;
+  std::vector<OptimizeVariable> variables;
 };
 
 // A finished sweep: its answer, or why it failed.
 struct KeptSweepAnswer {
   std::optional<DesignSweepAnswer> answer;
+  std::string error;
+};
+
+struct KeptOptimizeAnswer {
+  std::optional<OptimizeAnswer> answer;
   std::string error;
 };
 
@@ -4359,6 +4188,16 @@ SweepStore& Sweeps() {
   static SweepStore store;
   return store;
 }
+
+struct OptimizeStore {
+  std::deque<std::pair<uint64_t, KeptOptimizeAnswer>> answers;
+  uint64_t last = 0;
+};
+OptimizeStore& Optimizes() {
+  static OptimizeStore store;
+  return store;
+}
+
 // The studies sweeps solved this session, by their run's input hash: a
 // rerun of a sweep answers each point it already solved from here.
 std::shared_ptr<sweep::StudyCache> SweepStudyCache() {
@@ -4366,8 +4205,21 @@ std::shared_ptr<sweep::StudyCache> SweepStudyCache() {
   return cache;
 }
 
+std::shared_ptr<sweep::MotionCache> SweepMotionCache() {
+  static auto cache = std::make_shared<sweep::MotionCache>();
+  return cache;
+}
+
 void KeepSweep(uint64_t job, KeptSweepAnswer answer) {
   SweepStore& s = Sweeps();
+  s.answers.emplace_back(job, std::move(answer));
+  while (s.answers.size() > 8)
+    s.answers.pop_front();
+  s.last = job;
+}
+
+void KeepOptimize(uint64_t job, KeptOptimizeAnswer answer) {
+  OptimizeStore& s = Optimizes();
   s.answers.emplace_back(job, std::move(answer));
   while (s.answers.size() > 8)
     s.answers.pop_front();
@@ -4419,6 +4271,20 @@ bool PartReads(Document& doc, const std::set<std::string>& names, bool local) {
   return false;
 }
 
+bool AssemblyReads(AssemblyDocument& doc, const std::set<std::string>& names) {
+  bool reads = false;
+  doc.VisitExprs([&](const std::string&, const ExprSlot& slot) {
+    if (reads || !slot.Bound())
+      return;
+    for (const std::string& id : req::IdentifiersOf(slot.Expr()))
+      if (names.contains(id)) {
+        reads = true;
+        return;
+      }
+  });
+  return reads;
+}
+
 double SweepEnd(const json& v, const SymbolTable& scope,
                 const std::string& what) {
   double out = 0.0;
@@ -4440,6 +4306,640 @@ double SweepEnd(const json& v, const SymbolTable& scope,
   if (!std::isfinite(out))
     throw std::runtime_error(what + " is not a finite number");
   return out;
+}
+
+struct ResolvedVarScope {
+  uint64_t part = 0;
+  const SymbolTable* scope = nullptr;
+  double value = 0.0;
+};
+
+std::string VariablesInScopeList(ui::AppState& state) {
+  std::vector<std::string> v;
+  for (const Parameter& q : state.projectParameters)
+    v.push_back(q.name);
+  for (size_t i = 0; i < state.parts.size(); i++)
+    if (const Document* d = ui::SlotDoc(state, i))
+      for (const Parameter& q : d->GetParameters())
+        v.push_back(q.name + " (part " + std::to_string(state.parts[i].id) +
+                    ", '" + state.parts[i].name + "')");
+  return KnownList(v, 40);
+}
+
+ResolvedVarScope ResolveSweepVariableScope(ui::AppState& state,
+                                           const std::string& name,
+                                           const json* scope) {
+  Document* active = state.document.get();
+  const uint64_t activeId =
+      state.activePart >= 0 &&
+              static_cast<size_t>(state.activePart) < state.parts.size()
+          ? state.parts[state.activePart].id
+          : 0;
+  const Parameter* proj = ui::FindProjectParameter(state, name);
+  const auto local = [&](uint64_t partId) -> ResolvedVarScope {
+    const auto slot = ui::SlotIndexById(state, partId);
+    Document* d = slot && state.parts[*slot].kind == ui::DocKind::Part
+                      ? ui::SlotDoc(state, *slot)
+                      : nullptr;
+    if (d == nullptr)
+      throw std::runtime_error("variable '" + name + "': part " +
+                               std::to_string(partId) + " is not a part (" +
+                               DocumentCandidates(state) + ")");
+    const Parameter* q = d->FindParameter(name);
+    if (q == nullptr)
+      throw std::runtime_error(
+          "part '" + state.parts[*slot].name + "' has no variable '" + name +
+          "'; variables in scope: " + VariablesInScopeList(state));
+    return {partId, &d->Symbols(), q->value};
+  };
+  if (scope == nullptr) {
+    if (proj)
+      return {0, &state.projectSymbols, proj->value};
+    if (active && active->FindParameter(name))
+      return local(activeId);
+    throw std::runtime_error(
+        "no variable '" + name +
+        "'; variables in scope: " + VariablesInScopeList(state));
+  }
+  if (scope->is_string() && scope->get<std::string>() == "project") {
+    if (!proj)
+      throw std::runtime_error(
+          "no project variable '" + name +
+          "'; variables in scope: " + VariablesInScopeList(state));
+    return {0, &state.projectSymbols, proj->value};
+  }
+  if (scope->is_string() && scope->get<std::string>() == "part") {
+    if (!active)
+      throw std::runtime_error("variable '" + name +
+                               "': scope \"part\" is the active part's, and "
+                               "the active tab is not a part; give the "
+                               "part's id as `scope`");
+    return local(activeId);
+  }
+  if (scope->is_number_integer() && scope->get<int64_t>() >= 0)
+    return local(scope->get<uint64_t>());
+  throw std::runtime_error("variable '" + name +
+                           "': `scope` is \"project\", \"part\" (the active "
+                           "part's) or a part's id, not " +
+                           scope->dump());
+}
+
+bool IsBeamQuantitySupported(const std::string& q) {
+  return q == "max_displacement" || q == "max_von_mises" ||
+         q == "factor_of_safety" || q == "member_stress" || q == "member_fos" ||
+         q == "torsional_stiffness" || q == "displacement_at";
+}
+
+PlannedModel PlanModelEffects(ui::AppState& state, const RpcParams& p,
+                              const std::vector<PlannedVar>& vars) {
+  PlannedModel plan;
+  std::vector<std::set<std::string>> reach;
+  for (const PlannedVar& v : vars)
+    reach.push_back(v.part == 0 ? Reached(state.projectParameters, v.name)
+                                : std::set<std::string>{v.name});
+
+  const auto reqReads = [&](const req::Requirement& r, size_t k) {
+    const PlannedVar& v = vars[k];
+    const bool partScope =
+        r.Kind() == "expression" && r.measure.contains("document");
+    if (v.part != 0 && (!partScope || r.Document() != v.part))
+      return false;
+    if (v.part == 0 && partScope) {
+      const auto slot = ui::SlotIndexById(state, r.Document());
+      const Document* d = slot ? ui::SlotDoc(state, *slot) : nullptr;
+      if (d && d->FindParameter(v.name))
+        return false;
+    }
+    for (const std::string& n : reach[k])
+      if (req::ReadsName(r, n))
+        return true;
+    return false;
+  };
+
+  std::set<size_t> slots;
+  if (p.contains("documents")) {
+    const json& ds = p.at("documents");
+    if (!ds.is_array() || ds.empty())
+      throw std::runtime_error("`documents` is a non-empty list of part ids "
+                               "(list_parts)");
+    for (const json& id : ds) {
+      std::string why;
+      if (!id.is_number_integer() || id.get<int64_t>() < 0)
+        throw std::runtime_error("`documents` lists part ids (list_parts), "
+                                 "not " +
+                                 id.dump());
+      const auto slot = DocSlot(state, id.get<uint64_t>(), "part", &why);
+      if (!slot)
+        throw std::runtime_error("documents: " + why +
+                                 ". Documents: " + DocumentCandidates(state));
+      slots.insert(*slot);
+    }
+  } else {
+    for (size_t i = 0; i < state.parts.size(); i++) {
+      if (state.parts[i].kind != ui::DocKind::Part)
+        continue;
+      Document* d = ui::SlotDoc(state, i);
+      if (d == nullptr)
+        continue;
+      for (size_t k = 0; k < vars.size(); k++) {
+        const PlannedVar& v = vars[k];
+        const bool reads = v.part != 0 ? v.part == state.parts[i].id
+                                       : PartReads(*d, reach[k], false);
+        bool reqOn = false;
+        for (const req::Requirement& r : state.requirements)
+          reqOn = reqOn ||
+                  (r.Kind() == "expression" && r.measure.contains("document") &&
+                   r.Document() == state.parts[i].id && reqReads(r, k));
+        if (reads || reqOn)
+          slots.insert(i);
+      }
+    }
+  }
+  plan.slots.assign(slots.begin(), slots.end());
+
+  std::set<uint64_t> rebuilt;
+  for (size_t i : plan.slots)
+    rebuilt.insert(state.parts[i].id);
+
+  // A part that follows a link (a Derived feature) to a rebuilt part copies
+  // that part's geometry when the app refreshes its links; the sweep's copies
+  // carry no links between them, so its copy keeps the source as it is now.
+  // What reads such a part is not swept, saying why. Transitive: a link to a
+  // part that follows one is the same.
+  std::map<uint64_t, std::string> followsRebuilt; // part -> the source named
+  for (bool grew = true; grew;) {
+    grew = false;
+    for (size_t i = 0; i < state.parts.size(); i++) {
+      if (state.parts[i].kind != ui::DocKind::Part ||
+          followsRebuilt.contains(state.parts[i].id))
+        continue;
+      const Document* d = ui::SlotDoc(state, i);
+      if (d == nullptr)
+        continue;
+      for (const auto& f : d->GetFeatures()) {
+        const uint64_t src = derived::LinkSource(*f);
+        if (src == 0 || src == state.parts[i].id || !derived::LinkFollows(*f))
+          continue;
+        const auto ss = ui::SlotIndexById(state, src);
+        if (!ss)
+          continue;
+        if (rebuilt.contains(src) || followsRebuilt.contains(src)) {
+          followsRebuilt[state.parts[i].id] = state.parts[*ss].name;
+          grew = true;
+          break;
+        }
+      }
+    }
+  }
+  const auto linkWhy = [&](uint64_t pid) -> std::string {
+    const auto it = followsRebuilt.find(pid);
+    if (it == followsRebuilt.end())
+      return {};
+    const auto ps = ui::SlotIndexById(state, pid);
+    return "'" + (ps ? state.parts[*ps].name : std::to_string(pid)) +
+           "' follows a link to '" + it->second +
+           "', which the sweep rebuilds: its copies carry no links, so it "
+           "would keep the geometry it has now";
+  };
+
+  // Determine which assemblies are affected by the variables (either placing a
+  // rebuilt part in their subtree or reading a reached variable via
+  // VisitExprs).
+  std::set<uint64_t> affectedAssemblies;
+  std::map<uint64_t, std::set<size_t>> asmReachedByVar;
+  for (size_t i = 0; i < state.parts.size(); i++) {
+    if (state.parts[i].kind != ui::DocKind::Assembly)
+      continue;
+    AssemblyDocument* topAsm = ui::SlotAssembly(state, i);
+    if (topAsm == nullptr)
+      continue;
+    const ui::SubtreeRefs sub = ui::WalkSubtree(state, *topAsm);
+    bool anyPartRebuilt = false;
+    for (const auto& [pid, cfg] : sub.partConfigs) {
+      (void)cfg;
+      if (rebuilt.contains(pid)) {
+        anyPartRebuilt = true;
+        break;
+      }
+    }
+    if (anyPartRebuilt) {
+      affectedAssemblies.insert(state.parts[i].id);
+      for (size_t k = 0; k < vars.size(); k++) {
+        const PlannedVar& v = vars[k];
+        for (const auto& [pid, cfg] : sub.partConfigs) {
+          (void)cfg;
+          if (!rebuilt.contains(pid))
+            continue;
+          const auto ps = ui::SlotIndexById(state, pid);
+          Document* pd = ps ? ui::SlotDoc(state, *ps) : nullptr;
+          if (pd &&
+              (v.part != 0 ? v.part == pid : PartReads(*pd, reach[k], false)))
+            asmReachedByVar[state.parts[i].id].insert(k);
+        }
+      }
+    }
+    for (size_t k = 0; k < vars.size(); k++) {
+      if (vars[k].part != 0)
+        continue;
+      bool readsExpr = AssemblyReads(*topAsm, reach[k]);
+      if (!readsExpr) {
+        for (const uint64_t subId : sub.assemblies) {
+          if (AssemblyDocument* subAsm = ui::AssemblyDocById(state, subId);
+              subAsm && AssemblyReads(*subAsm, reach[k])) {
+            readsExpr = true;
+            break;
+          }
+        }
+      }
+      if (readsExpr) {
+        affectedAssemblies.insert(state.parts[i].id);
+        asmReachedByVar[state.parts[i].id].insert(k);
+      }
+    }
+  }
+
+  // Each variable must reach something, and no rebuilt part may override it.
+  for (size_t k = 0; k < vars.size(); k++) {
+    const PlannedVar& v = vars[k];
+    bool reached = false;
+    for (size_t i : plan.slots) {
+      Document* d = ui::SlotDoc(state, i);
+      if (v.part != 0 ? v.part == state.parts[i].id
+                      : PartReads(*d, reach[k], false))
+        reached = true;
+      if (v.part != 0 && v.part != state.parts[i].id)
+        continue;
+      if (const Configuration* c = d->ActiveConfig())
+        if (c->OverrideFor(v.name) != nullptr)
+          throw std::runtime_error(
+              "'" + state.parts[i].name + "' is in configuration '" + c->name +
+              "', which overrides '" + v.name +
+              "': the sweep would change nothing there. Activate its base "
+              "(set_active_configuration {id: 0}) or leave it out of "
+              "`documents`");
+    }
+    for (const auto& [asmId, kset] : asmReachedByVar)
+      if (kset.contains(k))
+        reached = true;
+    for (const req::Requirement& r : state.requirements)
+      if (r.Kind() == "expression" && reqReads(r, k))
+        reached = true;
+    if (!reached)
+      throw std::runtime_error(
+          "no part or assembly reads '" + v.name +
+          "' (directly or through other variables)" +
+          (p.contains("documents") ? std::string(" among `documents`")
+                                   : std::string()) +
+          ", and no expression requirement does: sweeping it changes "
+          "nothing");
+  }
+
+  std::set<uint64_t> activeAssemblies;
+  const auto addMotionStudy = [&](const req::Requirement& r, uint64_t asmId,
+                                  const AssemblyDocument& asmDoc, uint64_t sid,
+                                  bool needClashes) {
+    const MotionStudy* st = asmDoc.FindMotionStudyById(sid);
+    if (st == nullptr)
+      return std::string("motion study " + std::to_string(sid) + " is gone");
+    if (const std::string mWhy =
+            motion::WhyNot(asmDoc, *st, ui::AssemblyResolverFor(state));
+        !mWhy.empty())
+      return mWhy;
+    bool found = false;
+    for (sweep::MotionMeasure& mm : plan.motions) {
+      if (mm.assembly == asmId && mm.study == sid) {
+        mm.needClashes = mm.needClashes || needClashes;
+        found = true;
+      }
+    }
+    if (!found)
+      plan.motions.push_back({asmId, sid, needClashes});
+    SweepMotionRequirement row{r.id,     r.name,       asmId,       sid,
+                               st->name, !needClashes, std::nullopt};
+    if (asmId == ActiveSlotId(state))
+      if (const motion::Result* mr = ui::MotionResultFor(state, sid);
+          mr && mr->seconds > 0.0)
+        row.last_solve_s = mr->seconds;
+    plan.motionRows.push_back(std::move(row));
+    return std::string();
+  };
+
+  for (const req::Requirement& r : state.requirements) {
+    const std::string kind = r.Kind();
+    std::string why;
+    if (r.measure.contains("document") && kind != "expression") {
+      const uint64_t doc = r.Document();
+      const auto ds = ui::SlotIndexById(state, doc);
+      if (ds && state.parts[*ds].kind == ui::DocKind::Assembly) {
+        if (const AssemblyDocument* ad = ui::SlotAssembly(state, *ds))
+          for (const auto& [pid, cfg] :
+               ui::WalkSubtree(state, *ad).partConfigs) {
+            (void)cfg;
+            if (why = linkWhy(pid); !why.empty())
+              break;
+          }
+      } else {
+        why = linkWhy(doc);
+      }
+      if (!why.empty()) {
+        plan.notSwept.push_back({r.id, r.name, kind, why});
+        continue;
+      }
+    }
+    if (kind == "expression") {
+      if (r.measure.contains("document") && !rebuilt.contains(r.Document()))
+        why = "its part is not rebuilt, so none of the swept variables "
+              "reaches it";
+    } else if (kind == "mass" || kind == "volume" || kind == "section_area" ||
+               kind == "body_count" || kind == "bbox" || kind == "min_radius") {
+      const auto slot = ui::SlotIndexById(state, r.Document());
+      if (slot && state.parts[*slot].kind == ui::DocKind::Assembly)
+        why = "an assembly reads every part it places; only assembly "
+              "motion/clearance requirements are swept on assemblies";
+      else if (!rebuilt.contains(r.Document()))
+        why = "its part is not rebuilt, so none of the swept variables "
+              "reaches it";
+    } else if (kind == "study_probe" || kind == "study_result") {
+      const uint64_t sid = r.measure.at("study").get<uint64_t>();
+      const fem::SimDocument* sim = SimulationHolding(state, r.Document(), sid);
+      const fem::Study* st = sim ? sim->FindStudy(sid) : nullptr;
+      const std::string q = r.measure.value("quantity", std::string());
+      if (!rebuilt.contains(r.Document()))
+        why = "its part is not rebuilt, so none of the swept variables "
+              "reaches it";
+      else if (st == nullptr)
+        why = "study " + std::to_string(sid) + " is gone";
+      else if (sim->Subject().kind != fem::SubjectKind::Part)
+        why = "an assembly simulation's study: the sweep rebuilds parts";
+      else if (st->type != fem::AnalysisType::Static)
+        why = std::string("a sweep solves a static study at each point; "
+                          "this one is ") +
+              fem::AnalysisTypeToString(st->type);
+      else if (fem::EffectiveSolver(*st) == fem::Solver::Calculix)
+        why = "a CalculiX study per point (an external program, run again "
+              "at each); a sweep solves in-house";
+      else if (st->IsBeam() && kind != "study_result")
+        why = "a beam study answers study_result";
+      else if (st->IsBeam() && !IsBeamQuantitySupported(q))
+        why = "a beam study answers max_displacement, max_von_mises, "
+              "factor_of_safety, member_stress, member_fos, "
+              "torsional_stiffness and displacement_at; " +
+              q + " is not swept";
+      else if (!st->IsBeam() && kind == "study_probe" &&
+               (r.measure.contains("readings") || r.measure.contains("at")))
+        why = "a formula over several faces, or a motion carried to a "
+              "point, is not swept: a sweep reads one face's translation, "
+              "rotation or stress";
+      else if (!st->IsBeam() && kind == "study_result" &&
+               q != "max_displacement" && q != "max_von_mises" &&
+               q != "factor_of_safety")
+        why = "a sweep reads max_displacement, max_von_mises and "
+              "factor_of_safety; " +
+              q + " is not swept";
+      else if (!st->IsBeam() && st->converge == fem::ConvergeMode::Always)
+        throw std::runtime_error(
+            "requirement '" + r.name + "' reads study '" + st->name +
+            "', which converges always: each point would refine round its "
+            "peak until it settles, however long that takes, so the sweep "
+            "has no bound. Set the study's converge to auto (it stops for "
+            "time) or never, or leave the requirement out");
+      if (why.empty()) {
+        sweep::StudyMeasure sm;
+        sm.requirement = r;
+        sm.part = r.Document();
+        sm.study = sid;
+        auto copy = std::make_shared<fem::SimDocument>(sim->Clone());
+        for (const uint64_t id : copy->ResultIds())
+          copy->DropStudyResults(id);
+        sm.sim = std::move(copy);
+        plan.studies.push_back(std::move(sm));
+        SweepStudyRequirement row{r.id, r.name, sid, st->name, std::nullopt};
+        if (const fem::StudyRuntime* rt = sim->StudyResults(sid);
+            rt && rt->solveSeconds > 0.0)
+          row.last_solve_s = rt->solveSeconds;
+        plan.studyRows.push_back(std::move(row));
+        continue;
+      }
+    } else if (kind == "motion_value" || kind == "motion_clean" ||
+               kind == "clearance") {
+      const uint64_t asmId = r.Document();
+      const auto slot = DocSlot(state, asmId, "assembly", &why);
+      const AssemblyDocument* asmDoc =
+          slot ? ui::SlotAssembly(state, *slot) : nullptr;
+      if (asmDoc == nullptr) {
+        if (why.empty())
+          why = "its assembly is not loaded";
+      } else if (!affectedAssemblies.contains(asmId)) {
+        why = "none of the swept variables reaches its assembly";
+      } else if (kind == "motion_value") {
+        const uint64_t sid = r.measure.at("study").get<uint64_t>();
+        try {
+          const motionvalue::Spec spec =
+              motionvalue::ParseSpec(r.measure, /*needTake=*/true);
+          if (const std::string bad = motionvalue::WhyNot(*asmDoc, spec);
+              !bad.empty())
+            why = bad;
+          else
+            why = addMotionStudy(r, asmId, *asmDoc, sid, /*needClashes=*/false);
+        } catch (const std::exception& e) {
+          why = e.what();
+        }
+      } else if (kind == "motion_clean") {
+        const uint64_t sid = r.measure.at("study").get<uint64_t>();
+        why = addMotionStudy(r, asmId, *asmDoc, sid, /*needClashes=*/true);
+      } else { // clearance
+        const std::vector<uint64_t> a =
+            req::OccurrenceChain(r.measure.at("a"), "a");
+        const std::vector<uint64_t> b =
+            req::OccurrenceChain(r.measure.at("b"), "b");
+        const auto asms = ui::AssemblyResolverFor(state);
+        bool flexA = false, flexB = false;
+        std::string whyA, whyB;
+        if (assembly::OccurrenceAtChain(*asmDoc, a, asms, &whyA, &flexA) ==
+            nullptr)
+          why = whyA;
+        else if (assembly::OccurrenceAtChain(*asmDoc, b, asms, &whyB, &flexB) ==
+                 nullptr)
+          why = whyB;
+        else if (r.measure.contains("motion_study")) {
+          if (flexA || flexB) {
+            why = "an occurrence inside a flexible placement moves on its own";
+          } else {
+            const uint64_t sid = r.measure.at("motion_study").get<uint64_t>();
+            why = addMotionStudy(r, asmId, *asmDoc, sid, /*needClashes=*/false);
+          }
+        }
+      }
+      if (why.empty())
+        activeAssemblies.insert(asmId);
+    } else if (kind == "follower" ||
+               (kind == "route" && r.measure.contains("study"))) {
+      why = "a " + kind + " requirement is not swept";
+    } else if (kind == "cam_verify") {
+      why = "a CAM job's verification per point is minutes";
+    } else if (kind == "check_literals") {
+      why = "it reads how the features are written, which a sweep does not "
+            "change";
+    } else if (kind == "reported") {
+      why = "computed outside the app by '" +
+            r.measure.value("by", std::string()) +
+            "': a design sweep does not run external scripts";
+    } else {
+      why = "an assembly reads every part it places; only motion_value, "
+            "motion_clean and clearance are swept on assemblies";
+    }
+    if (why.empty())
+      plan.measured.push_back(r);
+    else
+      plan.notSwept.push_back({r.id, r.name, kind, why});
+  }
+
+  // Keep motionRows' kinematics_only accurate when another requirement uses
+  // clashes on the same (assembly, study).
+  for (SweepMotionRequirement& row : plan.motionRows)
+    for (const sweep::MotionMeasure& mm : plan.motions)
+      if (mm.assembly == row.assembly && mm.study == row.study &&
+          mm.needClashes)
+        row.kinematics_only = false;
+
+  // A measured assembly is solved on copies of every part it places; one
+  // left out of `documents` is copied as it stands. If it reads a swept
+  // variable, the assembly would be measured with its old geometry at every
+  // point: a plausible, wrong reading. Refused, naming it.
+  for (const uint64_t asmId : activeAssemblies) {
+    const auto slot = ui::SlotIndexById(state, asmId);
+    const AssemblyDocument* top =
+        slot ? ui::SlotAssembly(state, *slot) : nullptr;
+    if (top == nullptr)
+      continue;
+    for (const auto& [pid, cfg] : ui::WalkSubtree(state, *top).partConfigs) {
+      (void)cfg;
+      if (rebuilt.contains(pid))
+        continue;
+      const auto ps = ui::SlotIndexById(state, pid);
+      Document* pd = ps ? ui::SlotDoc(state, *ps) : nullptr;
+      if (pd == nullptr)
+        continue;
+      for (size_t k = 0; k < vars.size(); k++)
+        if (vars[k].part == pid ||
+            (vars[k].part == 0 && PartReads(*pd, reach[k], false)))
+          throw std::runtime_error(
+              "assembly '" + state.parts[*slot].name + "' places '" +
+              state.parts[*ps].name + "', which reads '" + vars[k].name +
+              "' (directly or through other variables) but is not among "
+              "`documents`: its copy would keep the "
+              "geometry it has now at every point. Add part " +
+              std::to_string(pid) +
+              " to `documents`, or leave `documents` "
+              "out");
+    }
+  }
+
+  plan.activeAssemblies.assign(activeAssemblies.begin(),
+                               activeAssemblies.end());
+  return plan;
+}
+
+sweep::Inputs BuildSweepInputs(ui::AppState& state, const sweep::Spec& spec,
+                               const PlannedModel& model, double studyBudgetS,
+                               double motionBudgetS,
+                               const std::filesystem::path& dir) {
+  sweep::Inputs in;
+  in.spec = spec;
+  in.projectParameters = state.projectParameters;
+  in.tables = state.projectTables;
+  in.requirements = model.measured;
+  in.studies = model.studies;
+  in.motions = model.motions;
+  in.activeAssemblies = model.activeAssemblies;
+  in.studyBudgetS = studyBudgetS;
+  in.motionBudgetS = motionBudgetS;
+  in.convergeAutoS = state.settings.convergeAutoS;
+  in.studyCache = SweepStudyCache();
+  in.motionCache = SweepMotionCache();
+  for (const sweep::StudyMeasure& sm : model.studies) {
+    const fem::SimDocument* sim = SimulationHolding(state, sm.part, sm.study);
+    if (sim == nullptr)
+      continue;
+    const fem::StudyRuntime* rt = sim->StudyResults(sm.study);
+    if (rt && rt->inputHash != 0 && !rt->cancelled &&
+        !ui::SimStudyStale(state, *sim, sm.study))
+      in.studyCache->Put(rt->inputHash,
+                         std::make_shared<const fem::StudyRuntime>(*rt));
+  }
+  in.holdMs = TestSweepHoldMs();
+  std::error_code ec;
+  std::filesystem::create_directories(dir, ec);
+  std::set<uint64_t> rebuiltIds;
+  for (size_t i : model.slots) {
+    rebuiltIds.insert(state.parts[i].id);
+    const Document* d = ui::SlotDoc(state, i);
+    sweep::PartCopy copy{
+        state.parts[i].id, state.parts[i].name,
+        dir / ("part-" + std::to_string(state.parts[i].id) + ".json")};
+    if (auto saved = DocumentIO::Save(*d, copy.file.string()); !saved)
+      throw std::runtime_error("the copy of '" + copy.name +
+                               "' could not be written: " + saved.error());
+    in.parts.push_back(std::move(copy));
+  }
+  if (!model.activeAssemblies.empty()) {
+    std::set<uint64_t> savedAssemblies;
+    std::set<std::pair<uint64_t, uint64_t>> savedStaticParts;
+    const assembly::PartResolver resolvePart = ui::PartResolverFor(state);
+    const auto saveAsm = [&](uint64_t id, const std::string& name,
+                             const AssemblyDocument& ad) {
+      if (!savedAssemblies.insert(id).second)
+        return;
+      sweep::AssemblyCopy copy{id, name,
+                               dir / ("asm-" + std::to_string(id) + ".json")};
+      if (auto saved = DocumentIO::SaveAssembly(ad, copy.file.string()); !saved)
+        throw std::runtime_error("the copy of assembly '" + name +
+                                 "' could not be written: " + saved.error());
+      in.assemblies.push_back(std::move(copy));
+    };
+    for (const uint64_t asmId : model.activeAssemblies) {
+      const auto slot = ui::SlotIndexById(state, asmId);
+      const AssemblyDocument* top =
+          slot ? ui::SlotAssembly(state, *slot) : nullptr;
+      if (top == nullptr)
+        continue;
+      saveAsm(asmId, state.parts[*slot].name, *top);
+      const ui::SubtreeRefs sub = ui::WalkSubtree(state, *top);
+      for (const uint64_t subId : sub.assemblies) {
+        if (const AssemblyDocument* subAsm =
+                ui::AssemblyDocById(state, subId)) {
+          const auto subSlot = ui::SlotIndexById(state, subId);
+          saveAsm(subId,
+                  subSlot ? state.parts[*subSlot].name : std::to_string(subId),
+                  *subAsm);
+        }
+      }
+      for (const auto& [partId, cfg] : sub.partConfigs) {
+        if (rebuiltIds.contains(partId) ||
+            !savedStaticParts.insert({partId, cfg}).second)
+          continue;
+        const Document* pd = resolvePart(partId, cfg);
+        if (pd == nullptr)
+          continue;
+        const std::filesystem::path file =
+            dir / std::format("static-{}-{}.lob", partId, cfg);
+        std::expected<void, std::string> saved;
+        if (pd->CommitGeometry()) {
+          saved = DocumentIO::Save(*pd, file.string());
+        } else {
+          auto copy = Document::CopyWithGeometry(*pd);
+          copy->SetCommitGeometry(true);
+          saved = DocumentIO::Save(*copy, file.string());
+        }
+        if (!saved)
+          throw std::runtime_error("the static copy of part " +
+                                   std::to_string(partId) +
+                                   " could not be written: " + saved.error());
+        in.staticParts.push_back({partId, cfg, file});
+      }
+    }
+  }
+  return in;
 }
 
 // design_sweep's request, read and refused before anything starts
@@ -4481,98 +4981,29 @@ SweepPlan PlanSweep(ui::AppState& state, const RpcParams& p) {
   const bool fromRequirements = flag("from_requirements");
   (void)flag("async");
   (void)flag("outlive_client");
-  std::optional<double> studyBudget;
-  if (p.contains("study_budget_s")) {
-    const json& v = p.at("study_budget_s");
+  const auto readBudget = [&](const char* key,
+                              const char* what) -> std::optional<double> {
+    if (!p.contains(key))
+      return std::nullopt;
+    const json& v = p.at(key);
     if (!v.is_number() || !std::isfinite(v.get<double>()) ||
         !(v.get<double>() > 0.0) || v.get<double>() > 86400.0)
-      throw std::runtime_error("`study_budget_s` is the seconds of solving a "
-                               "sweep may spend on its studies, above 0 and "
-                               "at most 86400, not " +
+      throw std::runtime_error(std::string("`") + key + "` is the seconds a " +
+                               what + " above 0 and at most 86400, not " +
                                v.dump());
-    studyBudget = v.get<double>();
-  }
-
-  Document* active = state.document.get();
-  const auto activeId = [&]() -> uint64_t {
-    return state.activePart >= 0 &&
-                   static_cast<size_t>(state.activePart) < state.parts.size()
-               ? state.parts[state.activePart].id
-               : 0;
+    return v.get<double>();
   };
-  // The variables there are, for a refusal: the project's and each part's.
-  const auto inScope = [&] {
-    std::vector<std::string> v;
-    for (const Parameter& q : state.projectParameters)
-      v.push_back(q.name);
-    for (size_t i = 0; i < state.parts.size(); i++)
-      if (const Document* d = ui::SlotDoc(state, i))
-        for (const Parameter& q : d->GetParameters())
-          v.push_back(q.name + " (part " + std::to_string(state.parts[i].id) +
-                      ", '" + state.parts[i].name + "')");
-    return KnownList(v, 40);
-  };
-  // A variable named in `scope` (absent: the project's, else the active
-  // part's local one): {part id or 0, the scope its ends read, its value}.
-  struct Found {
-    uint64_t part = 0;
-    const SymbolTable* scope = nullptr;
-    double value = 0.0;
-  };
-  const auto find = [&](const std::string& name, const json* scope) -> Found {
-    const Parameter* proj = ui::FindProjectParameter(state, name);
-    const auto local = [&](uint64_t partId) -> Found {
-      const auto slot = ui::SlotIndexById(state, partId);
-      Document* d = slot && state.parts[*slot].kind == ui::DocKind::Part
-                        ? ui::SlotDoc(state, *slot)
-                        : nullptr;
-      if (d == nullptr)
-        throw std::runtime_error(
-            "variable '" + name + "': part " + std::to_string(partId) +
-            " is not a part (documents: " + DocumentCandidates(state) + ")");
-      const Parameter* q = d->FindParameter(name);
-      if (q == nullptr)
-        throw std::runtime_error("part '" + state.parts[*slot].name +
-                                 "' has no variable '" + name +
-                                 "'; variables in scope: " + inScope());
-      return {partId, &d->Symbols(), q->value};
-    };
-    if (scope == nullptr) {
-      if (proj)
-        return {0, &state.projectSymbols, proj->value};
-      if (active && active->FindParameter(name))
-        return local(activeId());
-      throw std::runtime_error("no variable '" + name +
-                               "'; variables in scope: " + inScope());
-    }
-    if (scope->is_string() && scope->get<std::string>() == "project") {
-      if (!proj)
-        throw std::runtime_error("no project variable '" + name +
-                                 "'; variables in scope: " + inScope());
-      return {0, &state.projectSymbols, proj->value};
-    }
-    if (scope->is_string() && scope->get<std::string>() == "part") {
-      if (!active)
-        throw std::runtime_error("variable '" + name +
-                                 "': scope \"part\" is the active part's, and "
-                                 "the active tab is not a part; give the "
-                                 "part's id as `scope`");
-      return local(activeId());
-    }
-    if (scope->is_number_integer() && scope->get<int64_t>() >= 0)
-      return local(scope->get<uint64_t>());
-    throw std::runtime_error("variable '" + name +
-                             "': `scope` is \"project\", \"part\" (the active "
-                             "part's) or a part's id, not " +
-                             scope->dump());
-  };
+  const std::optional<double> studyBudget =
+      readBudget("study_budget_s", "sweep may spend solving its FEM studies,");
+  const std::optional<double> motionBudget = readBudget(
+      "motion_budget_s", "sweep may spend solving its motion studies,");
 
   struct Entry {
     std::string name;
     uint64_t part = 0;
     double value = 0.0;
     std::optional<double> min, max;
-    std::string minFrom, maxFrom; // the requirement that gave it
+    std::string minFrom, maxFrom;
   };
   std::vector<Entry> entries;
   const auto entryFor = [&](const std::string& name, uint64_t part) -> Entry* {
@@ -4597,8 +5028,8 @@ SweepPlan PlanSweep(ui::AppState& state, const RpcParams& p) {
           throw std::runtime_error("variables: unknown key '" + k +
                                    "' (accepted: name, min, max, scope)");
       const std::string name = v.at("name").get<std::string>();
-      const Found f =
-          find(name, v.contains("scope") ? &v.at("scope") : nullptr);
+      const ResolvedVarScope f = ResolveSweepVariableScope(
+          state, name, v.contains("scope") ? &v.at("scope") : nullptr);
       if (entryFor(name, f.part) != nullptr)
         throw std::runtime_error("variable '" + name + "' is listed twice");
       Entry e{name, f.part, f.value, std::nullopt, std::nullopt, {}, {}};
@@ -4628,8 +5059,6 @@ SweepPlan PlanSweep(ui::AppState& state, const RpcParams& p) {
       ScopeOf(state, r, scope);
       if (!scope.why.empty())
         continue;
-      // The variable as the requirement reads it: its part's local one when
-      // the part has one, else the project's.
       uint64_t part = 0;
       if (r.measure.contains("document")) {
         const auto slot = ui::SlotIndexById(state, r.Document());
@@ -4642,7 +5071,8 @@ SweepPlan PlanSweep(ui::AppState& state, const RpcParams& p) {
       Entry* e = entryFor(text, part);
       if (e == nullptr) {
         const json scopeJ = part == 0 ? json("project") : json(part);
-        const Found f = find(text, &scopeJ);
+        const ResolvedVarScope f =
+            ResolveSweepVariableScope(state, text, &scopeJ);
         entries.push_back(
             {text, part, f.value, std::nullopt, std::nullopt, {}, {}});
         e = &entries.back();
@@ -4656,7 +5086,6 @@ SweepPlan PlanSweep(ui::AppState& state, const RpcParams& p) {
                                    expr + "': " + v.error);
         return *v.value;
       };
-      // A range the call states itself wins: it is the one asked for.
       if (r.bound.kind == "within" || r.bound.kind == "at_least")
         if (!e->min) {
           e->min = end(r.bound.kind == "within" ? r.bound.min.expr
@@ -4683,6 +5112,7 @@ SweepPlan PlanSweep(ui::AppState& state, const RpcParams& p) {
   if (entries.empty())
     throw std::runtime_error("design_sweep needs `variables` [{name, min, "
                              "max}] or from_requirements: true");
+  std::vector<PlannedVar> plannedVars;
   for (const Entry& e : entries) {
     if (!e.min || !e.max) {
       const std::string from = !e.minFrom.empty()   ? e.minFrom
@@ -4695,14 +5125,14 @@ SweepPlan PlanSweep(ui::AppState& state, const RpcParams& p) {
                                  missing + " in variables [{" + "name: \"" +
                                  e.name + "\", " + missing + ": ...}]");
       throw std::runtime_error("variable '" + e.name +
-                               "' needs both `min` "
-                               "and `max`");
+                               "' needs both `min` and `max`");
     }
     if (*e.min > *e.max)
       throw std::runtime_error(
           "variable '" + e.name + "': min " + std::format("{:.6g}", *e.min) +
           " is above max " + std::format("{:.6g}", *e.max));
     plan.spec.variables.push_back({e.name, *e.min, *e.max, e.part, e.value});
+    plannedVars.push_back({e.name, e.part, e.value, false, *e.min, *e.max, {}});
   }
   if (plan.spec.corners && plan.spec.variables.size() >
                                static_cast<size_t>(sweep::kMaxCornerVariables))
@@ -4711,220 +5141,18 @@ SweepPlan PlanSweep(ui::AppState& state, const RpcParams& p) {
                              " variables (2^n corners), not " +
                              std::to_string(plan.spec.variables.size()));
 
-  // What each variable reaches: the project variables computed from it, or
-  // the part-local one alone.
-  std::vector<std::set<std::string>> reach;
-  for (const sweep::Variable& v : plan.spec.variables)
-    reach.push_back(v.part == 0 ? Reached(state.projectParameters, v.name)
-                                : std::set<std::string>{v.name});
-  // Whether requirement `r` reads variable k where it means it.
-  const auto reqReads = [&](const req::Requirement& r, size_t k) {
-    const sweep::Variable& v = plan.spec.variables[k];
-    const bool partScope =
-        r.Kind() == "expression" && r.measure.contains("document");
-    if (v.part != 0 && (!partScope || r.Document() != v.part))
-      return false;
-    if (v.part == 0 && partScope) {
-      const auto slot = ui::SlotIndexById(state, r.Document());
-      const Document* d = slot ? ui::SlotDoc(state, *slot) : nullptr;
-      if (d && d->FindParameter(v.name))
-        return false; // its part shadows the name
-    }
-    for (const std::string& n : reach[k])
-      if (req::ReadsName(r, n))
-        return true;
-    return false;
-  };
-
-  // The parts it rebuilds.
-  std::set<size_t> slots;
-  if (p.contains("documents")) {
-    const json& ds = p.at("documents");
-    if (!ds.is_array() || ds.empty())
-      throw std::runtime_error("`documents` is a non-empty list of part ids "
-                               "(list_parts)");
-    for (const json& id : ds) {
-      std::string why;
-      if (!id.is_number_integer() || id.get<int64_t>() < 0)
-        throw std::runtime_error("`documents` lists part ids (list_parts), "
-                                 "not " +
-                                 id.dump());
-      const auto slot = DocSlot(state, id.get<uint64_t>(), "part", &why);
-      if (!slot)
-        throw std::runtime_error("documents: " + why +
-                                 ". Documents: " + DocumentCandidates(state));
-      slots.insert(*slot);
-    }
-  } else {
-    for (size_t i = 0; i < state.parts.size(); i++) {
-      if (state.parts[i].kind != ui::DocKind::Part)
-        continue;
-      Document* d = ui::SlotDoc(state, i);
-      if (d == nullptr)
-        continue;
-      for (size_t k = 0; k < plan.spec.variables.size(); k++) {
-        const sweep::Variable& v = plan.spec.variables[k];
-        const bool reads = v.part != 0 ? v.part == state.parts[i].id
-                                       : PartReads(*d, reach[k], false);
-        bool reqOn = false;
-        for (const req::Requirement& r : state.requirements)
-          reqOn = reqOn ||
-                  (r.Kind() == "expression" && r.measure.contains("document") &&
-                   r.Document() == state.parts[i].id && reqReads(r, k));
-        if (reads || reqOn)
-          slots.insert(i);
-      }
-    }
-  }
-  plan.slots.assign(slots.begin(), slots.end());
-
-  // Each variable must reach something, and no rebuilt part may hold it at
-  // a configuration's value: the sweep would change nothing there, as a
-  // held DOF refuses a drag.
-  for (size_t k = 0; k < plan.spec.variables.size(); k++) {
-    const sweep::Variable& v = plan.spec.variables[k];
-    bool reached = false;
-    for (size_t i : plan.slots) {
-      Document* d = ui::SlotDoc(state, i);
-      if (v.part != 0 ? v.part == state.parts[i].id
-                      : PartReads(*d, reach[k], false))
-        reached = true;
-      if (v.part != 0 && v.part != state.parts[i].id)
-        continue;
-      if (const Configuration* c = d->ActiveConfig())
-        if (c->OverrideFor(v.name) != nullptr)
-          throw std::runtime_error(
-              "'" + state.parts[i].name + "' is in configuration '" + c->name +
-              "', which overrides '" + v.name +
-              "': the sweep would change nothing there. Activate its base "
-              "(set_active_configuration {id: 0}) or leave it out of "
-              "`documents`");
-    }
-    for (const req::Requirement& r : state.requirements)
-      if (r.Kind() == "expression" && reqReads(r, k))
-        reached = true;
-    if (!reached)
-      throw std::runtime_error(
-          "no part reads '" + v.name +
-          "' (directly or through other variables)" +
-          (p.contains("documents") ? std::string(" among `documents`")
-                                   : std::string()) +
-          ", and no expression requirement does: sweeping it changes "
-          "nothing");
-  }
-
-  // What it measures at every point, and what it does not.
-  std::set<uint64_t> rebuilt;
-  for (size_t i : plan.slots)
-    rebuilt.insert(state.parts[i].id);
-  for (const req::Requirement& r : state.requirements) {
-    const std::string kind = r.Kind();
-    std::string why;
-    if (kind == "expression") {
-      if (r.measure.contains("document") && !rebuilt.contains(r.Document()))
-        why = "its part is not rebuilt, so none of the swept variables "
-              "reaches it";
-    } else if (kind == "mass" || kind == "volume" || kind == "section_area" ||
-               kind == "body_count" || kind == "bbox" || kind == "min_radius") {
-      const auto slot = ui::SlotIndexById(state, r.Document());
-      if (slot && state.parts[*slot].kind == ui::DocKind::Assembly)
-        why = "an assembly reads every part it places; the sweep rebuilds "
-              "parts";
-      else if (!rebuilt.contains(r.Document()))
-        why = "its part is not rebuilt, so none of the swept variables "
-              "reaches it";
-    } else if (kind == "study_probe" || kind == "study_result") {
-      // Solved at every point (docs/requirements/README.md#design-sweep):
-      // a static part study, in-house, on one face or one maximum.
-      const uint64_t sid = r.measure.at("study").get<uint64_t>();
-      const fem::SimDocument* sim = SimulationHolding(state, r.Document(), sid);
-      const fem::Study* st = sim ? sim->FindStudy(sid) : nullptr;
-      const std::string q = r.measure.value("quantity", std::string());
-      if (!rebuilt.contains(r.Document()))
-        why = "its part is not rebuilt, so none of the swept variables "
-              "reaches it";
-      else if (st == nullptr)
-        why = "study " + std::to_string(sid) + " is gone";
-      else if (sim->Subject().kind != fem::SubjectKind::Part)
-        why = "an assembly simulation's study: the sweep rebuilds parts";
-      else if (st->type != fem::AnalysisType::Static)
-        why = std::string("a sweep solves a static study at each point; "
-                          "this one is ") +
-              fem::AnalysisTypeToString(st->type);
-      else if (st->IsBeam())
-        why = "a beam study is not swept yet: the sweep solves a solid "
-              "study at each point";
-      else if (fem::EffectiveSolver(*st) == fem::Solver::Calculix)
-        why = "a CalculiX study per point (an external program, run again "
-              "at each); a sweep solves in-house";
-      else if (kind == "study_probe" &&
-               (r.measure.contains("readings") || r.measure.contains("at")))
-        why = "a formula over several faces, or a motion carried to a "
-              "point, is not swept: a sweep reads one face's translation, "
-              "rotation or stress";
-      else if (kind == "study_result" && q != "max_displacement" &&
-               q != "max_von_mises" && q != "factor_of_safety")
-        why = "a sweep reads max_displacement, max_von_mises and "
-              "factor_of_safety; " +
-              q + " is not swept";
-      else if (st->converge == fem::ConvergeMode::Always)
-        throw std::runtime_error(
-            "requirement '" + r.name + "' reads study '" + st->name +
-            "', which converges always: each point would refine round its "
-            "peak until it settles, however long that takes, so the sweep "
-            "has no bound. Set the study's converge to auto (it stops for "
-            "time) or never, or leave the requirement out");
-      if (why.empty()) {
-        sweep::StudyMeasure sm;
-        sm.requirement = r;
-        sm.part = r.Document();
-        sm.study = sid;
-        auto copy = std::make_shared<fem::SimDocument>(sim->Clone());
-        for (const uint64_t id : copy->ResultIds())
-          copy->DropStudyResults(id);
-        sm.sim = std::move(copy);
-        plan.studies.push_back(std::move(sm));
-        SweepStudyRequirement row{r.id, r.name, sid, st->name, std::nullopt};
-        if (const fem::StudyRuntime* rt = sim->StudyResults(sid);
-            rt && rt->solveSeconds > 0.0)
-          row.last_solve_s = rt->solveSeconds;
-        plan.studyRows.push_back(std::move(row));
-        continue;
-      }
-    } else if (kind == "motion_clean" || kind == "follower" ||
-               kind == "motion_value" ||
-               (kind == "route" && r.measure.contains("study"))) {
-      why = "a motion study per point is minutes";
-    } else if (kind == "cam_verify") {
-      why = "a CAM job's verification per point is minutes";
-    } else if (kind == "check_literals") {
-      why = "it reads how the features are written, which a sweep does not "
-            "change";
-    } else if (kind == "reported") {
-      why = "computed outside the app by '" +
-            r.measure.value("by", std::string()) +
-            "': a design sweep does not run external scripts";
-    } else {
-      why = "an assembly reads every part it places; the sweep rebuilds "
-            "parts";
-    }
-    if (why.empty())
-      plan.measured.push_back(r);
-    else
-      plan.notSwept.push_back({r.id, r.name, kind, why});
-  }
-
+  plan.model = PlanModelEffects(state, p, plannedVars);
   plan.planned = sweep::PlannedCount(plan.spec);
-  // A sweep that solves studies says up front how long it may: the caller
-  // states the budget, and the plan what its last solves suggest.
-  if (!plan.studies.empty()) {
+
+  if (!plan.model.studies.empty()) {
     double perPoint = 0.0;
     std::string names;
-    for (const SweepStudyRequirement& row : plan.studyRows) {
+    for (const SweepStudyRequirement& row : plan.model.studyRows) {
       perPoint += row.last_solve_s.value_or(0.0);
       names += (names.empty() ? "'" : ", '") + row.study_name + "'";
     }
-    plan.estimateS = perPoint * static_cast<double>(plan.planned + 1);
+    plan.model.studyEstimateS =
+        perPoint * static_cast<double>(plan.planned + 1);
     if (!studyBudget)
       throw std::runtime_error(
           "this sweep solves " + names + " at each of its " +
@@ -4934,7 +5162,7 @@ SweepPlan PlanSweep(ui::AppState& state, const RpcParams& p) {
           (perPoint > 0.0
                ? std::format(" (the last solves took {:.3g} s, so about "
                              "{:.3g} s for every point)",
-                             perPoint, plan.estimateS)
+                             perPoint, plan.model.studyEstimateS)
                : std::string(" (none has been timed in this session)")));
     plan.studyBudgetS = *studyBudget;
   } else if (studyBudget) {
@@ -4942,6 +5170,37 @@ SweepPlan PlanSweep(ui::AppState& state, const RpcParams& p) {
                              "solves, and this one solves none (its study "
                              "requirements, if any, are in not_swept)");
   }
+
+  if (!plan.model.motions.empty()) {
+    double perPoint = 0.0;
+    std::set<std::pair<uint64_t, uint64_t>> counted;
+    std::string names;
+    for (const SweepMotionRequirement& row : plan.model.motionRows) {
+      if (!counted.insert({row.assembly, row.study}).second)
+        continue;
+      perPoint += row.last_solve_s.value_or(0.0);
+      names += (names.empty() ? "'" : ", '") + row.study_name + "'";
+    }
+    plan.model.motionEstimateS =
+        perPoint * static_cast<double>(plan.planned + 1);
+    if (!motionBudget)
+      throw std::runtime_error(
+          "this sweep solves motion studies " + names + " at each of its " +
+          std::to_string(plan.planned) +
+          " points (and its base): state motion_budget_s, the seconds of "
+          "solving it may spend" +
+          (perPoint > 0.0
+               ? std::format(" (the last solves took {:.3g} s, so about "
+                             "{:.3g} s for every point)",
+                             perPoint, plan.model.motionEstimateS)
+               : std::string(" (none has been timed in this session)")));
+    plan.motionBudgetS = *motionBudget;
+  } else if (motionBudget) {
+    throw std::runtime_error("motion_budget_s bounds the motion studies a "
+                             "sweep solves, and this one solves none (its "
+                             "motion requirements, if any, are in not_swept)");
+  }
+
   if (plan.planned > plan.cap)
     throw std::runtime_error(
         "the sweep would run " + std::to_string(plan.planned) +
@@ -4964,56 +5223,29 @@ DesignSweepAnswer PlanAnswer(const SweepPlan& plan) {
   out.planned = plan.planned;
   out.cap = plan.cap;
   out.variables = plan.variables;
-  out.not_swept = plan.notSwept;
+  out.not_swept = plan.model.notSwept;
   out.job = 0;
-  if (!plan.studies.empty()) {
-    out.study_requirements = plan.studyRows;
+  if (!plan.model.studies.empty()) {
+    out.study_requirements = plan.model.studyRows;
     out.study_budget_s = plan.studyBudgetS;
-    if (plan.estimateS > 0.0)
-      out.estimate_s = plan.estimateS;
+    if (plan.model.studyEstimateS > 0.0)
+      out.estimate_s = plan.model.studyEstimateS;
+  }
+  if (!plan.model.motions.empty()) {
+    out.motion_requirements = plan.model.motionRows;
+    out.motion_budget_s = plan.motionBudgetS;
+    if (plan.model.motionEstimateS > 0.0 && !out.estimate_s)
+      out.estimate_s = plan.model.motionEstimateS;
+    else if (plan.model.motionEstimateS > 0.0 && out.estimate_s)
+      *out.estimate_s += plan.model.motionEstimateS;
   }
   return out;
 }
 
-// The copies a sweep reads: each rebuilt part in its saved form, with the
-// project variables and tables as they are now. Written here, on the main
-// thread; read back on the workers.
 sweep::Inputs SweepInputs(ui::AppState& state, const SweepPlan& plan,
                           const std::filesystem::path& dir) {
-  sweep::Inputs in;
-  in.spec = plan.spec;
-  in.projectParameters = state.projectParameters;
-  in.tables = state.projectTables;
-  in.requirements = plan.measured;
-  in.studies = plan.studies;
-  in.studyBudgetS = plan.studyBudgetS;
-  in.convergeAutoS = state.settings.convergeAutoS;
-  in.studyCache = SweepStudyCache();
-  // A stored result still current answers the point it was solved at.
-  for (const sweep::StudyMeasure& sm : plan.studies) {
-    const fem::SimDocument* sim = SimulationHolding(state, sm.part, sm.study);
-    if (sim == nullptr)
-      continue;
-    const fem::StudyRuntime* rt = sim->StudyResults(sm.study);
-    if (rt && rt->inputHash != 0 && !rt->cancelled &&
-        !ui::SimStudyStale(state, *sim, sm.study))
-      in.studyCache->Put(rt->inputHash,
-                         std::make_shared<const fem::StudyRuntime>(*rt));
-  }
-  in.holdMs = TestSweepHoldMs();
-  std::error_code ec;
-  std::filesystem::create_directories(dir, ec);
-  for (size_t i : plan.slots) {
-    const Document* d = ui::SlotDoc(state, i);
-    sweep::PartCopy copy{
-        state.parts[i].id, state.parts[i].name,
-        dir / ("part-" + std::to_string(state.parts[i].id) + ".json")};
-    if (auto saved = DocumentIO::Save(*d, copy.file.string()); !saved)
-      throw std::runtime_error("the copy of '" + copy.name +
-                               "' could not be written: " + saved.error());
-    in.parts.push_back(std::move(copy));
-  }
-  return in;
+  return BuildSweepInputs(state, plan.spec, plan.model, plan.studyBudgetS,
+                          plan.motionBudgetS, dir);
 }
 
 std::filesystem::path SweepDir() {
@@ -5102,7 +5334,6 @@ DesignSweepAnswer AnswerOf(const SweepPlan& plan, const json& run,
   if (!run.at("base").is_null())
     base = SweepPointOf(run.at("base"));
   out.base = std::move(base);
-  // By swept variable: where it first failed below its value and above.
   std::map<std::string, SweepFailure>& failures = out.first_failure.emplace();
   for (const auto& [name, sides] : run.at("first_failure").items()) {
     SweepFailure& f = failures[name];
@@ -5125,17 +5356,33 @@ DesignSweepAnswer AnswerOf(const SweepPlan& plan, const json& run,
                          st.at("budget_spent").get<bool>(),
                          {},
                          std::nullopt};
-    if (!plan.studies.empty()) {
-      studies.requirements = plan.studyRows;
-      if (plan.estimateS > 0.0)
-        studies.estimate_s = plan.estimateS;
+    if (!plan.model.studies.empty()) {
+      studies.requirements = plan.model.studyRows;
+      if (plan.model.studyEstimateS > 0.0)
+        studies.estimate_s = plan.model.studyEstimateS;
     }
     out.studies = std::move(studies);
+  }
+  if (run.contains("motions")) {
+    const json& mt = run.at("motions");
+    SweepMotions motions{mt.at("solved").get<size_t>(),
+                         mt.at("reused").get<size_t>(),
+                         mt.at("solve_seconds").get<double>(),
+                         mt.at("budget_s").get<double>(),
+                         mt.at("budget_spent").get<bool>(),
+                         {},
+                         std::nullopt};
+    if (!plan.model.motions.empty()) {
+      motions.requirements = plan.model.motionRows;
+      if (plan.model.motionEstimateS > 0.0)
+        motions.estimate_s = plan.model.motionEstimateS;
+    }
+    out.motions = std::move(motions);
   }
   out.planned = plan.planned;
   out.cap = plan.cap;
   out.variables = plan.variables;
-  out.not_swept = plan.notSwept;
+  out.not_swept = plan.model.notSwept;
   out.seconds = seconds;
   out.job = job;
   return out;
@@ -5229,8 +5476,6 @@ uint64_t StartSweep(ui::AppState& state, SweepPlan plan, uint64_t owner) {
     }
     return true;
   };
-  // No thread of the registry's: `finish` polls the run's own each frame,
-  // and the run joins it when it is dropped.
   job->done.store(true);
   const uint64_t id = ui::StartBackgroundJob(state, std::move(job)).id;
   run->thread = std::thread([r = run.get()] {
@@ -5251,8 +5496,6 @@ const KeptSweepAnswer* KeptSweep(uint64_t job) {
   return nullptr;
 }
 
-// A finished sweep's answer as design_sweep answers it: its refusal thrown
-// when it failed.
 DesignSweepAnswer SweepAnswer(uint64_t job) {
   const KeptSweepAnswer* a = KeptSweep(job);
   if (a == nullptr)
@@ -5264,7 +5507,6 @@ DesignSweepAnswer SweepAnswer(uint64_t job) {
   return *a->answer;
 }
 
-// design_sweep_result's answer for a finished sweep.
 DesignSweepResult SweepResultOf(const DesignSweepAnswer& a) {
   DesignSweepResult out;
   out.base = a.base;
@@ -5272,6 +5514,7 @@ DesignSweepResult SweepResultOf(const DesignSweepAnswer& a) {
   out.cap = a.cap;
   out.first_failure = a.first_failure;
   out.job = a.job;
+  out.motions = a.motions;
   out.not_swept = a.not_swept;
   out.planned = a.planned;
   out.points = a.points;
@@ -5281,20 +5524,676 @@ DesignSweepResult SweepResultOf(const DesignSweepAnswer& a) {
   return out;
 }
 
-// A synchronous design_sweep, parked on its job: answered with the sweep
-// once the job is reaped.
 class SweepWait : public Parking {
 public:
   explicit SweepWait(uint64_t job) : m_job(job) {}
   Next Poll(ui::AppState& state, const RpcParams& p, json& answer) override {
     if (ui::FindBackgroundJobById(state, m_job))
       return Next::Wait;
-    for (const char* k : {"variables", "from_requirements", "samples",
-                          "corners", "refine", "documents", "max_points",
-                          "async", "outlive_client", "study_budget_s"})
+    for (const char* k :
+         {"variables", "from_requirements", "samples", "corners", "refine",
+          "documents", "max_points", "motion_budget_s", "async",
+          "outlive_client", "study_budget_s"})
       if (p.contains(k))
         (void)p.at(k);
     answer = Answer(SweepAnswer(m_job));
+    return Next::Answer;
+  }
+
+private:
+  uint64_t m_job;
+};
+
+// ---- Design optimization (docs/requirements/README.md#optimize) ------------
+
+OptimizePlan PlanOptimize(ui::AppState& state, const RpcParams& p) {
+  OptimizePlan plan;
+  if (ui::BackgroundJob* running = ui::FindBackgroundJob(state, kOptimizeKind))
+    throw std::runtime_error(
+        "an optimize search is already running (job " +
+        std::to_string(running->id) +
+        "): study_status {job} follows it, cancel_study {job} stops it");
+
+  if (!p.contains("max_evaluations"))
+    throw std::runtime_error(
+        "optimize requires `max_evaluations` (positive integer cap)");
+  {
+    const json& v = p.at("max_evaluations");
+    if (!v.is_number_integer() || v.get<int64_t>() < 1 ||
+        v.get<int64_t>() > 100000)
+      throw std::runtime_error(
+          "`max_evaluations` is an integer from 1 to 100000, not " + v.dump());
+    plan.spec.maxEvaluations = static_cast<size_t>(v.get<int64_t>());
+  }
+  if (!p.contains("budget_s"))
+    throw std::runtime_error(
+        "optimize requires `budget_s` (seconds limit above 0)");
+  {
+    const json& v = p.at("budget_s");
+    if (!v.is_number() || !std::isfinite(v.get<double>()) ||
+        !(v.get<double>() > 0.0) || v.get<double>() > 86400.0)
+      throw std::runtime_error(
+          "`budget_s` is seconds above 0 and at most 86400, not " + v.dump());
+    plan.spec.budgetS = v.get<double>();
+  }
+
+  if (p.contains("starts")) {
+    const json& v = p.at("starts");
+    if (!v.is_number_integer() || v.get<int64_t>() < 1 || v.get<int64_t>() > 64)
+      throw std::runtime_error("`starts` is an integer from 1 to 64, not " +
+                               v.dump());
+    plan.spec.starts = static_cast<int>(v.get<int64_t>());
+  }
+  if (p.contains("seed")) {
+    const json& v = p.at("seed");
+    if (!v.is_number_integer() || v.get<int64_t>() < 0)
+      throw std::runtime_error("`seed` is a non-negative integer, not " +
+                               v.dump());
+    plan.spec.seed = static_cast<uint64_t>(v.get<int64_t>());
+  }
+  if (p.contains("apply")) {
+    if (!p.at("apply").is_boolean())
+      throw std::runtime_error("`apply` is true or false, not " +
+                               p.at("apply").dump());
+    plan.apply = p.at("apply").get<bool>();
+  }
+  if (p.contains("async") && !p.at("async").is_boolean())
+    throw std::runtime_error("`async` is true or false, not " +
+                             p.at("async").dump());
+  if (p.contains("outlive_client") && !p.at("outlive_client").is_boolean())
+    throw std::runtime_error("`outlive_client` is true or false, not " +
+                             p.at("outlive_client").dump());
+
+  if (!p.contains("variables") || !p.at("variables").is_array() ||
+      p.at("variables").empty())
+    throw std::runtime_error("optimize requires a non-empty `variables` list");
+
+  std::vector<PlannedVar> plannedVars;
+  bool hasContinuous = false;
+  bool hasDiscrete = false;
+  for (const json& v : p.at("variables")) {
+    if (!v.is_object() || !v.contains("name") || !v.at("name").is_string())
+      throw std::runtime_error(
+          "each variable is {name, min, max, scope?} | {name, values, "
+          "scope?} | {name, table, column, scope?}");
+    for (const auto& [k, val] : v.items()) {
+      (void)val;
+      if (k != "name" && k != "min" && k != "max" && k != "values" &&
+          k != "table" && k != "column" && k != "scope")
+        throw std::runtime_error("variables: unknown key '" + k +
+                                 "' (accepted: name, min, max, values, table, "
+                                 "column, scope)");
+    }
+    const std::string name = v.at("name").get<std::string>();
+    const ResolvedVarScope f = ResolveSweepVariableScope(
+        state, name, v.contains("scope") ? &v.at("scope") : nullptr);
+    for (const auto& existing : plan.spec.variables)
+      if (existing.name == name && existing.part == f.part)
+        throw std::runtime_error("variable '" + name + "' is listed twice");
+
+    const bool hasRange = v.contains("min") || v.contains("max");
+    const bool hasValues = v.contains("values");
+    const bool hasTable = v.contains("table") || v.contains("column");
+    const int forms =
+        (hasRange ? 1 : 0) + (hasValues ? 1 : 0) + (hasTable ? 1 : 0);
+    if (forms != 1)
+      throw std::runtime_error(
+          "variable '" + name +
+          "' must specify exactly one of {min, max}, {values}, or {table, "
+          "column}");
+
+    optimize::Variable ov;
+    ov.name = name;
+    ov.part = f.part;
+    ov.value = f.value;
+
+    OptimizeVariable jv;
+    jv.name = name;
+    jv.value = f.value;
+    if (f.part != 0)
+      jv.scope = f.part;
+    else
+      jv.scope = std::string("project");
+
+    if (hasRange) {
+      if (!v.contains("min") || !v.contains("max"))
+        throw std::runtime_error("variable '" + name +
+                                 "' needs both `min` and `max`");
+      ov.min = SweepEnd(v.at("min"), *f.scope, "'" + name + "' min");
+      ov.max = SweepEnd(v.at("max"), *f.scope, "'" + name + "' max");
+      if (ov.min > ov.max)
+        throw std::runtime_error(
+            "variable '" + name + "': min " + std::format("{:.6g}", ov.min) +
+            " is above max " + std::format("{:.6g}", ov.max));
+      ov.discrete = false;
+      hasContinuous = true;
+      jv.kind = "range";
+      jv.min = ov.min;
+      jv.max = ov.max;
+    } else if (hasValues) {
+      const json& vs = v.at("values");
+      if (!vs.is_array() || vs.empty())
+        throw std::runtime_error("variable '" + name +
+                                 "': `values` must be a non-empty list");
+      for (const json& elem : vs)
+        ov.values.push_back(SweepEnd(elem, *f.scope, "'" + name + "' values"));
+      std::sort(ov.values.begin(), ov.values.end());
+      ov.values.erase(std::unique(ov.values.begin(), ov.values.end()),
+                      ov.values.end());
+      ov.discrete = true;
+      ov.min = ov.values.front();
+      ov.max = ov.values.back();
+      hasDiscrete = true;
+      jv.kind = "values";
+      jv.values = ov.values;
+    } else {
+      if (!v.contains("table") || !v.contains("column") ||
+          !v.at("table").is_string() || !v.at("column").is_string())
+        throw std::runtime_error("variable '" + name +
+                                 "': table variable needs string `table` and "
+                                 "`column`");
+      const std::string tblName = v.at("table").get<std::string>();
+      const std::string colName = v.at("column").get<std::string>();
+      const lookuptable::Table* tbl =
+          lookuptable::Find(state.projectTables, tblName);
+      if (tbl == nullptr)
+        throw std::runtime_error("variable '" + name + "': no lookup table '" +
+                                 tblName + "'");
+      int colIdx = -1;
+      for (size_t c = 0; c < tbl->columns.size(); c++)
+        if (tbl->columns[c] == colName)
+          colIdx = static_cast<int>(c);
+      if (colIdx < 0)
+        throw std::runtime_error("table '" + tblName + "' has no column '" +
+                                 colName + "'");
+      for (const lookuptable::Row& row : tbl->rows)
+        if (static_cast<size_t>(colIdx) < row.values.size())
+          ov.values.push_back(row.values[colIdx]);
+      if (ov.values.empty())
+        throw std::runtime_error("table '" + tblName + "' column '" + colName +
+                                 "' has no candidate values");
+      std::sort(ov.values.begin(), ov.values.end());
+      ov.values.erase(std::unique(ov.values.begin(), ov.values.end()),
+                      ov.values.end());
+      ov.discrete = true;
+      ov.min = ov.values.front();
+      ov.max = ov.values.back();
+      hasDiscrete = true;
+      jv.kind = "table";
+      jv.values = ov.values;
+    }
+    plan.spec.variables.push_back(ov);
+    plan.variables.push_back(std::move(jv));
+    plannedVars.push_back(
+        {ov.name, ov.part, ov.value, ov.discrete, ov.min, ov.max, ov.values});
+  }
+
+  size_t gridProduct = 1;
+  bool gridOverflow = false;
+  if (!hasContinuous) {
+    for (const optimize::Variable& v : plan.spec.variables) {
+      if (gridProduct > std::numeric_limits<size_t>::max() / v.values.size()) {
+        gridOverflow = true;
+        break;
+      }
+      gridProduct *= v.values.size();
+    }
+  }
+
+  if (p.contains("method")) {
+    if (!p.at("method").is_string())
+      throw std::runtime_error("`method` must be lm, grid, or pattern");
+    const std::string ms = p.at("method").get<std::string>();
+    if (!optimize::MethodFromString(ms, plan.spec.method))
+      throw std::runtime_error("unknown method '" + ms +
+                               "'; accepted: lm, grid, pattern");
+    if (plan.spec.method == optimize::Method::LM && hasDiscrete)
+      throw std::runtime_error(
+          "method 'lm' requires continuous variables only; use 'pattern' for "
+          "discrete/mixed variables or 'grid' for discrete variables");
+    if (plan.spec.method == optimize::Method::Grid) {
+      if (hasContinuous)
+        throw std::runtime_error(
+            "method 'grid' requires discrete variables only");
+      if (gridOverflow || gridProduct > plan.spec.maxEvaluations)
+        throw std::runtime_error("grid has " +
+                                 (gridOverflow ? std::string("overflowing")
+                                               : std::to_string(gridProduct)) +
+                                 " combinations, over max_evaluations (" +
+                                 std::to_string(plan.spec.maxEvaluations) +
+                                 ")");
+    }
+  } else {
+    if (!hasDiscrete)
+      plan.spec.method = optimize::Method::LM;
+    else if (!hasContinuous && !gridOverflow &&
+             gridProduct <= plan.spec.maxEvaluations)
+      plan.spec.method = optimize::Method::Grid;
+    else
+      plan.spec.method = optimize::Method::Pattern;
+  }
+
+  plan.model = PlanModelEffects(state, p, plannedVars);
+
+  std::set<uint64_t> measurableIds;
+  std::map<uint64_t, const req::Requirement*> measurableById;
+  for (const req::Requirement& r : plan.model.measured) {
+    measurableIds.insert(r.id);
+    measurableById[r.id] = &r;
+  }
+  for (const sweep::StudyMeasure& sm : plan.model.studies) {
+    measurableIds.insert(sm.requirement.id);
+    measurableById[sm.requirement.id] = &sm.requirement;
+  }
+  std::map<uint64_t, std::string> notMeasuredReason;
+  for (const SweepNotSwept& nm : plan.model.notSwept)
+    notMeasuredReason[nm.id] = nm.why;
+
+  if (p.contains("satisfy")) {
+    const json& sat = p.at("satisfy");
+    if (!sat.is_array())
+      throw std::runtime_error("`satisfy` is a list of requirement ids");
+    std::set<uint64_t> seenSat;
+    for (const json& item : sat) {
+      if (!item.is_number_integer() || item.get<int64_t>() < 0)
+        throw std::runtime_error("`satisfy` holds requirement ids, not " +
+                                 item.dump());
+      const uint64_t id = item.get<uint64_t>();
+      NeedRequirement(state, id);
+      if (!measurableIds.contains(id)) {
+        const auto whyIt = notMeasuredReason.find(id);
+        throw std::runtime_error("satisfy requirement " + std::to_string(id) +
+                                 " cannot be measured in this search: " +
+                                 (whyIt != notMeasuredReason.end()
+                                      ? whyIt->second
+                                      : std::string("not measurable")));
+      }
+      if (seenSat.insert(id).second)
+        plan.spec.satisfy.push_back(id);
+    }
+  } else {
+    for (const uint64_t id : measurableIds)
+      plan.spec.satisfy.push_back(id);
+  }
+
+  std::set<uint64_t> neededReqIds(plan.spec.satisfy.begin(),
+                                  plan.spec.satisfy.end());
+
+  if (p.contains("minimise")) {
+    const json& minJ = p.at("minimise");
+    if (!minJ.is_array())
+      throw std::runtime_error(
+          "`minimise` is a list of requirement ids or {expression} objects");
+    for (const json& item : minJ) {
+      if (item.is_number_integer() && item.get<int64_t>() >= 0) {
+        const uint64_t id = item.get<uint64_t>();
+        const req::Requirement& req = NeedRequirement(state, id);
+        if (!req.IsNumeric())
+          throw std::runtime_error("minimise requirement " +
+                                   std::to_string(id) +
+                                   " is a verdict requirement, not numeric");
+        if (!measurableIds.contains(id)) {
+          const auto whyIt = notMeasuredReason.find(id);
+          throw std::runtime_error("minimise requirement " +
+                                   std::to_string(id) +
+                                   " cannot be measured in this search: " +
+                                   (whyIt != notMeasuredReason.end()
+                                        ? whyIt->second
+                                        : std::string("not measurable")));
+        }
+        plan.spec.minimise.push_back({true, id, {}});
+        neededReqIds.insert(id);
+      } else if (item.is_object() && item.contains("expression") &&
+                 item.at("expression").is_string()) {
+        for (const auto& [k, v] : item.items()) {
+          (void)v;
+          if (k != "expression")
+            throw std::runtime_error("minimise object takes only `expression`, "
+                                     "not `" +
+                                     k + "`");
+        }
+        const std::string expr = item.at("expression").get<std::string>();
+        SymbolTable testScope = state.projectSymbols;
+        for (const optimize::Variable& ov : plan.spec.variables)
+          testScope[ov.name] = ov.value;
+        const auto ev =
+            ExpressionEngine::Default().EvaluateText(expr, testScope);
+        if (!ev)
+          throw std::runtime_error("minimise expression '" + expr +
+                                   "': " + ev.error().message);
+        plan.spec.minimise.push_back({false, 0, expr});
+      } else {
+        throw std::runtime_error(
+            "`minimise` entries must be requirement ids or {expression}");
+      }
+    }
+  }
+
+  if (plan.spec.satisfy.empty() && plan.spec.minimise.empty())
+    throw std::runtime_error(
+        "optimize requires at least one measurable requirement in `satisfy` or "
+        "target in `minimise`");
+
+  // Prune unrequested requirements, studies, and motions so unselected slow
+  // checks don't run at every candidate evaluation.
+  std::erase_if(plan.model.measured, [&](const req::Requirement& r) {
+    return !neededReqIds.contains(r.id);
+  });
+  std::erase_if(plan.model.studies, [&](const sweep::StudyMeasure& sm) {
+    return !neededReqIds.contains(sm.requirement.id);
+  });
+  std::erase_if(plan.model.motions, [&](const sweep::MotionMeasure& mm) {
+    for (const req::Requirement& r : plan.model.measured)
+      if ((r.Kind() == "motion_value" || r.Kind() == "motion_clean") &&
+          r.Document() == mm.assembly &&
+          r.measure.at("study").get<uint64_t>() == mm.study)
+        return false;
+      else if (r.Kind() == "clearance" && r.Document() == mm.assembly &&
+               r.measure.contains("motion_study") &&
+               r.measure.at("motion_study").get<uint64_t>() == mm.study)
+        return false;
+    return true;
+  });
+  // Refresh needClashes & activeAssemblies after pruning.
+  for (sweep::MotionMeasure& mm : plan.model.motions) {
+    mm.needClashes = false;
+    for (const req::Requirement& r : plan.model.measured)
+      if (r.Kind() == "motion_clean" && r.Document() == mm.assembly &&
+          r.measure.at("study").get<uint64_t>() == mm.study)
+        mm.needClashes = true;
+  }
+  std::set<uint64_t> neededAsms;
+  for (const req::Requirement& r : plan.model.measured)
+    if (r.Kind() == "motion_value" || r.Kind() == "motion_clean" ||
+        r.Kind() == "clearance")
+      neededAsms.insert(r.Document());
+  plan.model.activeAssemblies.assign(neededAsms.begin(), neededAsms.end());
+  return plan;
+}
+
+OptimizePlan PlanOptimize(ui::AppState& state, const nlohmann::json& raw) {
+  return PlanOptimize(state, RpcParams{raw});
+}
+
+OptimizeAnswer BuildOptimizeAnswer(const OptimizePlan& plan,
+                                   const optimize::Output& optOut,
+                                   double seconds, uint64_t job) {
+  OptimizeAnswer out;
+  out.job = job;
+  out.method = optOut.method;
+  out.feasible = optOut.feasible;
+  out.evaluations = optOut.evaluations;
+  out.stopped_by = optOut.stoppedBy;
+  out.cancelled = optOut.cancelled;
+  out.seconds = seconds;
+  out.not_measured = plan.model.notSwept;
+  out.variables = plan.variables;
+
+  if (optOut.best) {
+    OptimizePoint& bp = out.best.emplace();
+    bp.cost = optOut.best->cost;
+    for (size_t j = 0;
+         j < plan.spec.variables.size() && j < optOut.best->values.size(); j++)
+      bp.values[plan.spec.variables[j].name] = optOut.best->values[j];
+    for (const optimize::RequirementResult& rr : optOut.best->requirements) {
+      OptimizeRequirementReading r;
+      r.id = rr.id;
+      r.name = rr.name;
+      r.state = rr.state;
+      r.value = rr.value;
+      if (!rr.unit.empty())
+        r.unit = rr.unit;
+      r.residual = rr.residual;
+      if (!rr.note.empty())
+        r.note = rr.note;
+      bp.requirements.push_back(std::move(r));
+    }
+  }
+  auto& startsOut = out.starts.emplace();
+  for (const optimize::StartResult& sr : optOut.starts) {
+    OptimizeStart s;
+    s.cost = sr.cost;
+    s.evaluations = sr.evaluations;
+    for (size_t j = 0; j < plan.spec.variables.size() && j < sr.values.size();
+         j++)
+      s.values[plan.spec.variables[j].name] = sr.values[j];
+    startsOut.push_back(std::move(s));
+  }
+  return out;
+}
+
+std::vector<RequirementChange> CollectRequirementChanges(
+    ui::AppState& state,
+    const std::vector<std::pair<uint64_t, std::string>>& beforeReported) {
+  std::vector<RequirementChange> changed;
+  for (const req::Requirement& r : state.requirements)
+    if (r.Kind() == "expression") {
+      changed = ChangedExpressions(state);
+      break;
+    }
+  for (const auto& [id, beforeState] : beforeReported) {
+    const req::Requirement* r = FindRequirement(state, id);
+    if (r == nullptr)
+      continue;
+    const RequirementRow row = RowOf(state, *r);
+    if (row.state != beforeState)
+      changed.push_back(ChangeOfRow(row));
+  }
+  return changed;
+}
+
+void ApplyOptimizeAnswer(ui::AppState& state, const OptimizePlan& plan,
+                         const optimize::Output& optOut, OptimizeAnswer& out) {
+  if (!plan.apply)
+    return;
+  if (!optOut.best || optOut.cancelled || !optOut.feasible) {
+    out.applied = false;
+    out.not_applied = optOut.cancelled ? "the search was cancelled"
+                      : !optOut.best
+                          ? "nothing was evaluated"
+                          : "no point it evaluated meets every requirement "
+                            "in satisfy; best is the nearest, unapplied";
+    return;
+  }
+  const auto beforeRep = SnapshotReportedStates(state);
+  std::vector<ui::BatchVariableEdit> edits;
+  edits.reserve(plan.spec.variables.size());
+  for (size_t j = 0;
+       j < plan.spec.variables.size() && j < optOut.best->values.size(); j++)
+    edits.push_back({plan.spec.variables[j].name, plan.spec.variables[j].part,
+                     sweep::ValueText(optOut.best->values[j])});
+  const bool applied = ui::ApplyVariableEdits(state, edits);
+  out.applied = applied;
+  if (!applied) {
+    out.not_applied = "a variable searched is no longer there to set";
+    return;
+  }
+  if (state.document != nullptr) {
+    static_cast<RegenSummary&>(out.regen.emplace()) =
+        RegenSummaryOf(*state.document);
+  } else {
+    ProjectRegenSummary& reg = out.regen.emplace();
+    reg.ok = true;
+    for (size_t idx : plan.model.slots) {
+      if (const Document* d = ui::SlotDoc(state, idx)) {
+        const RegenSummary rs = RegenSummaryOf(*d);
+        if (!rs.ok) {
+          reg.ok = false;
+          reg.failed.insert(reg.failed.end(), rs.failed.begin(),
+                            rs.failed.end());
+        }
+      }
+    }
+  }
+  AddProjectRegen(state, out.regen);
+  std::vector<RequirementChange> moved =
+      CollectRequirementChanges(state, beforeRep);
+  if (!moved.empty())
+    out.requirements = std::move(moved);
+}
+
+struct OptimizeRun {
+  OptimizePlan plan;
+  optimize::Inputs inputs;
+  optimize::Progress progress;
+  std::filesystem::path dir;
+  std::thread thread;
+  std::atomic<bool> finished{false};
+  optimize::Output output;
+  std::string error;
+  std::chrono::steady_clock::time_point started;
+  OptimizeRun() = default;
+  OptimizeRun(const OptimizeRun&) = delete;
+  OptimizeRun& operator=(const OptimizeRun&) = delete;
+  ~OptimizeRun() {
+    progress.cancel.store(true);
+    if (thread.joinable())
+      thread.join();
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+  }
+};
+
+optimize::Inputs OptimizeInputs(ui::AppState& state, const OptimizePlan& plan,
+                                const std::filesystem::path& dir) {
+  optimize::Inputs in;
+  in.spec = plan.spec;
+  sweep::Spec sweepSpec;
+  for (const optimize::Variable& ov : plan.spec.variables)
+    sweepSpec.variables.push_back({ov.name, ov.min, ov.max, ov.part, ov.value});
+  in.sweep = BuildSweepInputs(state, sweepSpec, plan.model, plan.spec.budgetS,
+                              plan.spec.budgetS, dir);
+  return in;
+}
+
+OptimizeAnswer RunOptimizeHere(ui::AppState& state, const OptimizePlan& plan) {
+  const auto started = std::chrono::steady_clock::now();
+  const std::filesystem::path dir = SweepDir();
+  struct Cleanup {
+    std::filesystem::path dir;
+    ~Cleanup() {
+      std::error_code ec;
+      std::filesystem::remove_all(dir, ec);
+    }
+  } cleanup{dir};
+  const optimize::Inputs in = OptimizeInputs(state, plan, dir);
+  optimize::Progress progress;
+  const optimize::Output optOut = optimize::Run(in, progress);
+  const double seconds =
+      std::chrono::duration<double>(std::chrono::steady_clock::now() - started)
+          .count();
+  OptimizeAnswer out = BuildOptimizeAnswer(plan, optOut, seconds, 0);
+  ApplyOptimizeAnswer(state, plan, optOut, out);
+  KeepOptimize(0, KeptOptimizeAnswer{out, {}});
+  return out;
+}
+
+uint64_t StartOptimize(ui::AppState& state, OptimizePlan plan, uint64_t owner) {
+  auto run = std::make_shared<OptimizeRun>();
+  run->dir = SweepDir();
+  run->inputs = OptimizeInputs(state, plan, run->dir);
+  run->plan = std::move(plan);
+  run->started = std::chrono::steady_clock::now();
+  auto job = std::make_unique<ui::BackgroundJob>();
+  job->kind = kOptimizeKind;
+  job->label = "Optimize: reading the copies";
+  job->cancellable = true;
+  job->owner = owner;
+  job->fraction.store(0.0);
+  ui::BackgroundJob* raw = job.get();
+  job->finish = [run, raw](ui::AppState& st) {
+    if (raw->cancel.load())
+      run->progress.cancel.store(true);
+    {
+      std::lock_guard lock(run->progress.mutex);
+      if (!run->progress.label.empty())
+        raw->label = "Optimize: " + run->progress.label;
+    }
+    raw->fraction.store(
+        std::min(1.0, static_cast<double>(run->progress.evaluations.load()) /
+                          static_cast<double>(std::max<size_t>(
+                              1, run->plan.spec.maxEvaluations))));
+    if (!run->finished.load(std::memory_order_acquire))
+      return false;
+    run->thread.join();
+    const double seconds = std::chrono::duration<double>(
+                               std::chrono::steady_clock::now() - run->started)
+                               .count();
+    if (!run->error.empty()) {
+      raw->error = run->error;
+      KeepOptimize(raw->id, KeptOptimizeAnswer{std::nullopt, run->error});
+    } else {
+      OptimizeAnswer ans =
+          BuildOptimizeAnswer(run->plan, run->output, seconds, raw->id);
+      ApplyOptimizeAnswer(st, run->plan, run->output, ans);
+      KeepOptimize(raw->id, KeptOptimizeAnswer{ans, {}});
+    }
+    return true;
+  };
+  job->done.store(true);
+  const uint64_t id = ui::StartBackgroundJob(state, std::move(job)).id;
+  run->thread = std::thread([r = run.get()] {
+    try {
+      r->output = optimize::Run(r->inputs, r->progress);
+    } catch (const std::exception& e) {
+      r->error = e.what();
+    }
+    r->finished.store(true, std::memory_order_release);
+  });
+  return id;
+}
+
+const KeptOptimizeAnswer* KeptOptimize(uint64_t job) {
+  for (const auto& [id, answer] : Optimizes().answers)
+    if (id == job)
+      return &answer;
+  return nullptr;
+}
+
+OptimizeAnswer OptimizeAnswerFor(uint64_t job) {
+  const KeptOptimizeAnswer* a = KeptOptimize(job);
+  if (a == nullptr)
+    throw std::runtime_error("optimize job " + std::to_string(job) +
+                             " has no answer kept");
+  if (!a->answer)
+    throw std::runtime_error("optimize (job " + std::to_string(job) +
+                             ") failed: " + a->error);
+  return *a->answer;
+}
+
+OptimizeResult OptimizeResultOf(const OptimizeAnswer& a) {
+  OptimizeResult out;
+  out.applied = a.applied;
+  out.best = a.best;
+  out.cancelled = a.cancelled;
+  out.evaluations = a.evaluations;
+  out.feasible = a.feasible;
+  out.job = a.job;
+  out.method = a.method;
+  out.not_applied = a.not_applied;
+  out.not_measured = a.not_measured;
+  out.regen = a.regen;
+  out.requirements = a.requirements;
+  out.seconds = a.seconds;
+  out.starts = a.starts;
+  out.stopped_by = a.stopped_by;
+  out.variables = a.variables;
+  return out;
+}
+
+class OptimizeWait : public Parking {
+public:
+  explicit OptimizeWait(uint64_t job) : m_job(job) {}
+  Next Poll(ui::AppState& state, const RpcParams& p, json& answer) override {
+    if (ui::FindBackgroundJobById(state, m_job))
+      return Next::Wait;
+    for (const char* k :
+         {"apply", "async", "budget_s", "documents", "max_evaluations",
+          "method", "minimise", "outlive_client", "satisfy", "seed", "starts",
+          "variables"})
+      if (p.contains(k))
+        (void)p.at(k);
+    answer = Answer(OptimizeAnswerFor(m_job));
     return Next::Answer;
   }
 
@@ -5313,6 +6212,20 @@ uint64_t EngineStart(ui::AppState& state, const json& params) {
 
 json EngineResult(ui::AppState&, uint64_t job) {
   const KeptSweepAnswer* a = KeptSweep(job);
+  if (a == nullptr)
+    return json();
+  if (!a->answer)
+    return json{{"job", job}, {"error", a->error}};
+  return Answer(*a->answer);
+}
+
+uint64_t PanelOptimizeStart(ui::AppState& state, const json& params) {
+  ui::RefreshLinks(state);
+  return StartOptimize(state, PlanOptimize(state, params), 0);
+}
+
+json PanelOptimizeResult(ui::AppState&, uint64_t job) {
+  const KeptOptimizeAnswer* a = KeptOptimize(job);
   if (a == nullptr)
     return json();
   if (!a->answer)
@@ -5467,9 +6380,9 @@ uint64_t PanelCheck(ui::AppState& state, bool recompute) {
 }
 
 [[maybe_unused]] const bool kEngineInstalled = [] {
-  ui::SetRequirementsEngine({&PanelRows, &PanelRowsVersion, &PanelCheck,
-                             &EngineRefresh, &EnginePlan, &EngineStart,
-                             &EngineResult});
+  ui::SetRequirementsEngine(
+      {&PanelRows, &PanelRowsVersion, &PanelCheck, &EngineRefresh, &EnginePlan,
+       &EngineStart, &EngineResult, &PanelOptimizeStart, &PanelOptimizeResult});
   return true;
 }();
 
@@ -5769,21 +6682,7 @@ SnapshotReportedStates(ui::AppState& state) {
 nlohmann::json RefreshRequirementsAfterCall(
     ui::AppState& state,
     const std::vector<std::pair<uint64_t, std::string>>& beforeReported) {
-  std::vector<RequirementChange> changed;
-  for (const req::Requirement& r : state.requirements)
-    if (r.Kind() == "expression") {
-      changed = ChangedExpressions(state);
-      break;
-    }
-  for (const auto& [id, beforeState] : beforeReported) {
-    const req::Requirement* r = FindRequirement(state, id);
-    if (r == nullptr)
-      continue;
-    const RequirementRow row = RowOf(state, *r);
-    if (row.state != beforeState)
-      changed.push_back(ChangeOfRow(row));
-  }
-  return json(changed);
+  return json(CollectRequirementChanges(state, beforeReported));
 }
 
 uint64_t StartRequirementsCheck(ui::AppState& state, bool recompute) {
@@ -5812,6 +6711,7 @@ std::unique_ptr<Parking> ParkRequirementsRequest(ui::AppState& state,
       request.value("async", json(false)) == json(false)) {
     try {
       ui::ReapBackgroundJobs(state);
+      ui::RefreshLinks(state);
       const RpcParams p{request};
       SweepPlan plan = PlanSweep(state, p);
       const bool outlive =
@@ -5819,6 +6719,22 @@ std::unique_ptr<Parking> ParkRequirementsRequest(ui::AppState& state,
       const uint64_t job =
           StartSweep(state, std::move(plan), outlive ? 0 : state.rpcConnection);
       return std::make_unique<SweepWait>(job);
+    } catch (...) {
+      return nullptr;
+    }
+  }
+  if (m == kOptimizeKind && request.is_object() &&
+      request.value("async", json(false)) == json(false)) {
+    try {
+      ui::ReapBackgroundJobs(state);
+      ui::RefreshLinks(state);
+      const RpcParams p{request};
+      OptimizePlan plan = PlanOptimize(state, p);
+      const bool outlive =
+          request.value("outlive_client", json(false)) == json(true);
+      const uint64_t job = StartOptimize(state, std::move(plan),
+                                         outlive ? 0 : state.rpcConnection);
+      return std::make_unique<OptimizeWait>(job);
     } catch (...) {
       return nullptr;
     }
@@ -6215,8 +7131,10 @@ std::optional<json> HandleRequirementsRpc(ui::AppState& state,
 
   if (m == "design_sweep") {
     // rpc-params: async, corners, documents, from_requirements, max_points
-    // rpc-params: outlive_client, refine, samples, study_budget_s, variables
+    // rpc-params: motion_budget_s, outlive_client, refine, samples
+    // rpc-params: study_budget_s, variables
     ui::ReapBackgroundJobs(state);
+    ui::RefreshLinks(state);
     SweepPlan plan = PlanSweep(state, p);
     const bool async = p.value("async", false);
     const bool outlive = p.value("outlive_client", false);
@@ -6256,6 +7174,56 @@ std::optional<json> HandleRequirementsRpc(ui::AppState& state,
                                "; the sweeps kept: " + KnownList(have));
     }
     const DesignSweepResult answer = SweepResultOf(SweepAnswer(job));
+    return remote::Answer(answer);
+  }
+  if (m == "optimize") {
+    // rpc-params: apply, async, budget_s, documents, max_evaluations, method
+    // rpc-params: minimise, outlive_client, satisfy, seed, starts, variables
+    ui::ReapBackgroundJobs(state);
+    ui::RefreshLinks(state);
+    OptimizePlan plan = PlanOptimize(state, p);
+    const bool async = p.value("async", false);
+    const bool outlive = p.value("outlive_client", false);
+    if (async) {
+      OptimizeAnswer out;
+      out.kind = kOptimizeKind;
+      out.method = optimize::MethodName(plan.spec.method);
+      out.started = true;
+      out.not_measured = plan.model.notSwept;
+      out.variables = plan.variables;
+      out.job = StartOptimize(state, std::move(plan),
+                              outlive ? 0 : state.rpcConnection);
+      return remote::Answer(out);
+    }
+    // Not parked (a caller in-process, a test): run it here, on copies all
+    // the same. A client's synchronous call is parked on the job instead
+    // (ParkRequirementsRequest), off the frame.
+    const OptimizeAnswer out = RunOptimizeHere(state, plan);
+    return remote::Answer(out);
+  }
+  if (m == "optimize_result") {
+    ui::ReapBackgroundJobs(state);
+    const uint64_t job =
+        p.contains("job") ? p.at("job").get<uint64_t>() : Optimizes().last;
+    if (ui::BackgroundJob* j = ui::FindBackgroundJobById(state, job);
+        j != nullptr && j->kind == kOptimizeKind) {
+      OptimizeResult running;
+      running.job = job;
+      running.running = true;
+      running.fraction = j->fraction.load();
+      running.label = j->label;
+      return remote::Answer(running);
+    }
+    if (KeptOptimize(job) == nullptr) {
+      std::vector<std::string> have;
+      for (const auto& [id, a] : Optimizes().answers)
+        have.push_back(std::to_string(id));
+      throw std::runtime_error((p.contains("job")
+                                    ? "no optimize job " + std::to_string(job)
+                                    : std::string("no optimize has run")) +
+                               "; the jobs kept: " + KnownList(have));
+    }
+    const OptimizeResult answer = OptimizeResultOf(OptimizeAnswerFor(job));
     return remote::Answer(answer);
   }
 

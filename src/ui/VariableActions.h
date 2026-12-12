@@ -147,10 +147,22 @@ struct ProjectVarUpdate {
   std::optional<std::string> comment; // nullopt preserves existing comment
 };
 
+struct BatchVariableEdit {
+  std::string name;
+  uint64_t part = 0; // 0 = project variable; else part slot id
+  std::string expression;
+};
+
 // Updates or adds multiple project variables in ONE undo snapshot and runs
 // SyncProjectScope once (narrow readers pass).
 bool SetProjectVariables(AppState& state,
                          const std::vector<ProjectVarUpdate>& updates);
+
+// Applies project and/or part-local variable edits as ONE projectVarHistory
+// undo step, then syncs project scope and solves downstream assemblies once.
+// Sets only variables that exist: false, changing nothing, when one is gone.
+bool ApplyVariableEdits(AppState& state,
+                        const std::vector<BatchVariableEdit>& edits);
 
 // Per-axis inspect result for a skeleton Frame's origin coordinates (Stage 5).
 struct FrameAxisBinding {

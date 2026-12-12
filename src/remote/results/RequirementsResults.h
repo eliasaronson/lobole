@@ -222,6 +222,31 @@ struct SweepStudies {
 LOBOLE_RESULT(SweepStudies, solved, reused, solve_seconds, budget_s,
               budget_spent, requirements, estimate_s)
 
+// A motion requirement solved at every point.
+struct SweepMotionRequirement {
+  uint64_t id;
+  std::string name;
+  uint64_t assembly;
+  uint64_t study;
+  std::string study_name;
+  bool kinematics_only;
+  std::optional<double> last_solve_s;
+};
+LOBOLE_RESULT(SweepMotionRequirement, id, name, assembly, study, study_name,
+              kinematics_only, last_solve_s)
+
+struct SweepMotions {
+  size_t solved;
+  size_t reused;
+  double solve_seconds;
+  double budget_s;
+  bool budget_spent;
+  std::vector<SweepMotionRequirement> requirements;
+  std::optional<double> estimate_s;
+};
+LOBOLE_RESULT(SweepMotions, solved, reused, solve_seconds, budget_s,
+              budget_spent, requirements, estimate_s)
+
 // A feature a point's rebuild broke.
 struct SweepBroken {
   uint64_t feature_id;
@@ -311,6 +336,9 @@ struct DesignSweepAnswer {
   std::optional<std::map<std::string, SweepFailure>> first_failure;
   uint64_t job;
   std::optional<std::string> kind;
+  std::optional<double> motion_budget_s;
+  std::optional<std::vector<SweepMotionRequirement>> motion_requirements;
+  std::optional<SweepMotions> motions;
   std::vector<SweepNotSwept> not_swept;
   size_t planned;
   std::optional<std::vector<SweepPoint>> points;
@@ -323,8 +351,9 @@ struct DesignSweepAnswer {
   std::vector<SweepVariable> variables;
 };
 LOBOLE_RESULT(DesignSweepAnswer, base, cancelled, cap, first_failure, job, kind,
-              not_swept, planned, points, seconds, started, estimate_s, studies,
-              study_budget_s, study_requirements, variables)
+              motion_budget_s, motion_requirements, motions, not_swept, planned,
+              points, seconds, started, estimate_s, studies, study_budget_s,
+              study_requirements, variables)
 
 // design_sweep_result: the sweep as design_sweep answered it, or how far it
 // is while it runs.
@@ -336,6 +365,7 @@ struct DesignSweepResult {
   std::optional<double> fraction;
   uint64_t job;
   std::optional<std::string> label;
+  std::optional<SweepMotions> motions;
   std::optional<std::vector<SweepNotSwept>> not_swept;
   std::optional<size_t> planned;
   std::optional<std::vector<SweepPoint>> points;
@@ -345,8 +375,97 @@ struct DesignSweepResult {
   std::optional<std::vector<SweepVariable>> variables;
 };
 LOBOLE_RESULT(DesignSweepResult, base, cancelled, cap, first_failure, fraction,
-              job, label, not_swept, planned, points, running, seconds, studies,
-              variables)
+              job, label, motions, not_swept, planned, points, running, seconds,
+              studies, variables)
+
+// --- optimize (docs/requirements/README.md#optimize) -------------------------
+
+struct OptimizeVariable {
+  std::string name;
+  // "range" | "values" | "table"
+  std::string kind;
+  std::optional<double> min;
+  std::optional<double> max;
+  std::optional<std::vector<double>> values;
+  double value;
+  std::variant<std::string, uint64_t> scope;
+};
+LOBOLE_RESULT(OptimizeVariable, name, kind, min, max, values, value, scope)
+
+struct OptimizeRequirementReading {
+  uint64_t id;
+  std::string name;
+  std::string state;
+  std::optional<double> value;
+  std::optional<std::string> unit;
+  double residual;
+  std::optional<std::string> note;
+};
+LOBOLE_RESULT(OptimizeRequirementReading, id, name, state, value, unit,
+              residual, note)
+
+struct OptimizePoint {
+  std::map<std::string, double> values;
+  std::vector<OptimizeRequirementReading> requirements;
+  double cost;
+};
+LOBOLE_RESULT(OptimizePoint, values, requirements, cost)
+
+struct OptimizeStart {
+  std::map<std::string, double> values;
+  double cost;
+  size_t evaluations;
+};
+LOBOLE_RESULT(OptimizeStart, values, cost, evaluations)
+
+struct OptimizeAnswer {
+  std::optional<bool> applied;
+  std::optional<OptimizePoint> best;
+  std::optional<bool> cancelled;
+  std::optional<size_t> evaluations;
+  std::optional<bool> feasible;
+  uint64_t job;
+  std::optional<std::string> kind;
+  std::string method;
+  // apply: true that wrote nothing: why (not feasible, cancelled, ...).
+  std::optional<std::string> not_applied;
+  std::vector<SweepNotSwept> not_measured;
+  std::optional<ProjectRegenSummary> regen;
+  std::optional<std::vector<RequirementChange>> requirements;
+  std::optional<double> seconds;
+  std::optional<bool> started;
+  std::optional<std::vector<OptimizeStart>> starts;
+  std::optional<std::string> stopped_by;
+  std::vector<OptimizeVariable> variables;
+};
+LOBOLE_RESULT(OptimizeAnswer, applied, best, cancelled, evaluations, feasible,
+              job, kind, method, not_applied, not_measured, regen, requirements,
+              seconds, started, starts, stopped_by, variables)
+
+struct OptimizeResult {
+  std::optional<bool> applied;
+  std::optional<OptimizePoint> best;
+  std::optional<bool> cancelled;
+  std::optional<size_t> evaluations;
+  std::optional<bool> feasible;
+  std::optional<double> fraction;
+  uint64_t job;
+  std::optional<std::string> label;
+  std::optional<std::string> method;
+  // apply: true that wrote nothing: why (not feasible, cancelled, ...).
+  std::optional<std::string> not_applied;
+  std::optional<std::vector<SweepNotSwept>> not_measured;
+  std::optional<ProjectRegenSummary> regen;
+  std::optional<std::vector<RequirementChange>> requirements;
+  std::optional<bool> running;
+  std::optional<double> seconds;
+  std::optional<std::vector<OptimizeStart>> starts;
+  std::optional<std::string> stopped_by;
+  std::optional<std::vector<OptimizeVariable>> variables;
+};
+LOBOLE_RESULT(OptimizeResult, applied, best, cancelled, evaluations, feasible,
+              fraction, job, label, method, not_applied, not_measured, regen,
+              requirements, running, seconds, starts, stopped_by, variables)
 
 // --- declared clearances, as clearance requirements --------------------------
 

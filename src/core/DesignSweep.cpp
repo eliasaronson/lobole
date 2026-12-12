@@ -6,9 +6,17 @@
 #include "cad/CADKernel.h" // ArmOccSignalHandlers
 #include "cad/CADMaterials.h"
 #include "cad/KernelThreads.h"
+#include "core/Angles.h"
+#include "core/AssemblySolve.h"
+#include "core/Measure.h"
+#include "core/MeshCollide.h"
+#include "core/MotionStudy.h"
+#include "core/MotionValue.h"
+#include "core/Occurrence.h"
 #include "core/Parallel.h"
 #include "core/PartMeasures.h"
 #include "core/features/SketchFeature.h"
+#include "core/fem/FemBeamStudy.h"
 #include "core/fem/SimStudy.h"
 #include "core/io/Serialization.h"
 #include "core/sketch/SketchSolver.h"
@@ -22,6 +30,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <thread>
 
 using json = nlohmann::json;
@@ -42,6 +51,238 @@ void StudyCache::Put(uint64_t hash,
   if (!byHash.contains(hash) && byHash.size() >= kCapacity)
     byHash.erase(byHash.begin()); // the cache is a convenience, not a record
   byHash[hash] = std::move(rt);
+}
+
+std::shared_ptr<const motion::Result> MotionCache::Find(uint64_t hash) {
+  std::lock_guard lock(mutex);
+  const auto it = byHash.find(hash);
+  return it == byHash.end() ? nullptr : it->second;
+}
+
+void MotionCache::Put(uint64_t hash,
+                      std::shared_ptr<const motion::Result> res) {
+  std::lock_guard lock(mutex);
+  if (!byHash.contains(hash) && byHash.size() >= kCapacity)
+    byHash.erase(byHash.begin());
+  byHash[hash] = std::move(res);
+}
+
+ClearanceInputs::~ClearanceInputs() {
+  if (copies)
+    for (const std::vector<Body>* side : {&A, &B})
+      for (const Body& b : *side)
+        collide::Forget(b.shape);
+}
+
+namespace {
+
+std::optional<double>
+Gap(const std::vector<Body>& A, const glm::dmat4& xa,
+    const std::vector<Body>& B, const glm::dmat4& xb, bool mesh,
+    double* overlap = nullptr,
+    double below = std::numeric_limits<double>::infinity(),
+    std::vector<collide::Mesh::TriSeed>* seeds = nullptr) {
+  if (mesh) {
+    double best = std::numeric_limits<double>::infinity();
+    bool known = false;
+    if (seeds != nullptr)
+      seeds->resize(A.size() * B.size());
+    size_t k = 0;
+    for (const Body& ba : A)
+      for (const Body& bb : B) {
+        collide::Mesh::TriSeed* seed = seeds ? &(*seeds)[k] : nullptr;
+        ++k;
+        const collide::Gap t =
+            collide::Distance(ba.shape, xa, bb.shape, xb, 0.0);
+        if (!t.known)
+          continue;
+        known = true;
+        const double limit = std::min(best, below) + t.tolerance;
+        const collide::Gap g =
+            collide::Distance(ba.shape, xa, bb.shape, xb, limit, seed);
+        if (g.distance - g.tolerance < best)
+          best = g.distance - g.tolerance;
+      }
+    if (!known)
+      return std::nullopt;
+    return best;
+  }
+  const std::optional<Measure::SetContact> c =
+      Measure::ContactBetween(A, xa, B, xb, true);
+  if (!c || !c->distanceKnown)
+    return std::nullopt;
+  if (c->volume > 1e-9) {
+    if (overlap)
+      *overlap = c->volume;
+    return -std::numeric_limits<double>::infinity();
+  }
+  return c->distance;
+}
+
+double MeshFloor(const std::vector<Body>& A, const glm::dmat4& xa,
+                 const std::vector<Body>& B, const glm::dmat4& xb) {
+  double floor = std::numeric_limits<double>::infinity();
+  for (const Body& ba : A)
+    for (const Body& bb : B) {
+      if (ba.shape.GetShape().IsNull() || bb.shape.GetShape().IsNull())
+        continue;
+      const collide::Gap g = collide::Distance(ba.shape, xa, bb.shape, xb);
+      if (!g.known)
+        return -std::numeric_limits<double>::infinity();
+      floor = std::min(floor, g.distance - g.tolerance);
+    }
+  return floor;
+}
+
+} // namespace
+
+void SmallestGap(const ClearanceInputs& in, ClearanceReading& out,
+                 const std::atomic<bool>& cancel,
+                 std::atomic<double>& fraction) {
+  const size_t n = in.poses.size();
+  const size_t threads =
+      in.maxThreads > 0 ? in.maxThreads : parallel::MachineWorkers();
+  double worst = std::numeric_limits<double>::infinity();
+  size_t worstAt = 0, measured = 0, exact = 0;
+  std::vector<collide::Mesh::TriSeed> seeds;
+  double clashVolume = 0.0;
+  const auto take = [&](size_t i) {
+    const ClearanceInputs::Pose& p = in.poses[i];
+    double overlap = 0.0;
+    const auto g =
+        Gap(in.A, p.xa, in.B, p.xb, in.mesh, &overlap,
+            in.mesh ? worst : std::numeric_limits<double>::infinity(), &seeds);
+    if (!g)
+      return;
+    measured++;
+    if (*g < worst) {
+      worst = *g;
+      worstAt = i;
+      clashVolume = overlap;
+    }
+  };
+  const auto stopped = [&] {
+    if (cancel.load())
+      throw std::runtime_error("cancelled");
+  };
+  const auto until =
+      std::chrono::steady_clock::now() + std::chrono::milliseconds(in.holdMs);
+  while (std::chrono::steady_clock::now() < until) {
+    stopped();
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  }
+  if (in.mesh) {
+    if (n > 0) {
+      stopped();
+      take(0);
+      fraction.store(1.0 / static_cast<double>(n));
+    }
+    if (n > 1) {
+      const std::vector<collide::Mesh::TriSeed> first = seeds;
+      std::vector<std::optional<double>> got(n);
+      std::atomic<double> best{worst};
+      std::atomic<size_t> asked{1};
+      parallel::For(
+          n - 1,
+          [&](size_t k) {
+            if (cancel.load())
+              return;
+            const size_t i = k + 1;
+            const ClearanceInputs::Pose& p = in.poses[i];
+            std::vector<collide::Mesh::TriSeed> own = first;
+            const double b = best.load(std::memory_order_relaxed);
+            const double below =
+                std::isfinite(b) ? b + std::abs(b) * 1e-9 + 1e-12 : b;
+            got[i] = Gap(in.A, p.xa, in.B, p.xb, true, nullptr, below, &own);
+            if (got[i]) {
+              double seen = best.load(std::memory_order_relaxed);
+              while (*got[i] < seen &&
+                     !best.compare_exchange_weak(seen, *got[i],
+                                                 std::memory_order_relaxed))
+                ;
+            }
+            fraction.store(static_cast<double>(asked.fetch_add(1) + 1) /
+                           static_cast<double>(n));
+          },
+          threads);
+      stopped();
+      for (size_t i = 1; i < n; i++) {
+        if (!got[i])
+          continue;
+        measured++;
+        if (*got[i] < worst) {
+          worst = *got[i];
+          worstAt = i;
+        }
+      }
+    }
+  } else {
+    std::vector<double> floors(n, 0.0);
+    if (n > 0) {
+      stopped();
+      floors[0] = MeshFloor(in.A, in.poses[0].xa, in.B, in.poses[0].xb);
+    }
+    if (n > 1)
+      parallel::For(
+          n - 1,
+          [&](size_t k) {
+            if (cancel.load())
+              return;
+            const ClearanceInputs::Pose& p = in.poses[k + 1];
+            floors[k + 1] = MeshFloor(in.A, p.xa, in.B, p.xb);
+          },
+          threads);
+    stopped();
+    fraction.store(0.2);
+    std::vector<std::pair<double, size_t>> order;
+    order.reserve(n);
+    for (size_t i = 0; i < n; i++)
+      order.emplace_back(floors[i], i);
+    std::stable_sort(
+        order.begin(), order.end(),
+        [](const auto& a, const auto& b) { return a.first < b.first; });
+    for (size_t k = 0; k < order.size(); k++) {
+      if (order[k].first >= worst)
+        break;
+      stopped();
+      take(order[k].second);
+      exact++;
+      fraction.store(0.2 + 0.8 * static_cast<double>(k + 1) /
+                               static_cast<double>(order.size()));
+    }
+  }
+  if (measured == 0) {
+    if (!in.overStudy)
+      throw std::runtime_error("the gap could not be measured (no "
+                               "tessellation, or the kernel declined it)");
+    throw std::runtime_error("no sample of motion study " +
+                             std::to_string(in.studyId) + " could be measured");
+  }
+  out = ClearanceReading{};
+  out.unit = "mm";
+  out.detail = {{"mode", in.mesh ? "mesh" : "exact"}};
+  if (clashVolume > 0.0) {
+    out.pass = false;
+    out.detail["clash"] = true;
+    out.detail["overlap_volume_mm3"] = clashVolume;
+    out.detail["reason"] = std::format(
+        "clashing: the two overlap by {:.6g} mm^3 (the exact check's "
+        "intersection); how deep is not measured, so there is no gap to "
+        "report",
+        clashVolume);
+  } else {
+    out.value = worst;
+  }
+  if (!in.overStudy)
+    return;
+  out.detail["samples"] = in.mesh ? measured : n;
+  if (!in.mesh)
+    out.detail["exact_samples"] = exact;
+  const double at = in.poses[worstAt].driver;
+  if (in.turns)
+    out.detail["smallest_at_driver_deg"] = angles::ToDegrees(at);
+  else
+    out.detail["smallest_at_driver_mm"] = at;
 }
 
 std::vector<Chunk> PlanChunks(const Spec& spec) {
@@ -92,19 +333,20 @@ namespace {
 
 std::string Num(double v) { return std::format("{:.6g}", v); }
 
-// What every worker of one run shares: when it started (the study budget
-// runs from there), how many studies were solved and reused, the solving
-// time spent, and whether the budget ran out. One solve at a time: a
-// factorisation takes what memory the machine has, and two at once is
-// how a sweep would take the host down.
+// What every worker of one run shares: when it started (the budgets run from
+// there), how many FEM studies and motion studies were solved and reused,
+// their elapsed times, and whether either budget ran out.
 struct RunShared {
   std::chrono::steady_clock::time_point started =
       std::chrono::steady_clock::now();
   std::mutex solveMutex;
   std::atomic<size_t> solved{0}, reused{0};
   std::atomic<bool> budgetSpent{false};
+  std::atomic<size_t> motionSolved{0}, motionReused{0};
+  std::atomic<bool> motionBudgetSpent{false};
   std::mutex secondsMutex;
   double solveSeconds = 0.0;
+  double motionSeconds = 0.0;
   double Elapsed() const {
     return std::chrono::duration<double>(std::chrono::steady_clock::now() -
                                          started)
@@ -113,14 +355,25 @@ struct RunShared {
 };
 
 // One worker's copies: the project variables and tables as the app had
-// them, every rebuilt part read back from its saved form against them, and
-// what the base looked like (each sketch's DOF), which a point's sketches
-// are compared with.
+// them, rebuilt parts read back from their saved form against them, static
+// parts of any measured assembly loaded once, depth-ordered assembly copies
+// cloned & solved cleanly per point, and base sketch DOFs.
 struct Worker {
   std::vector<Parameter> params;
   SymbolTable cells;
   SymbolTable symbols; // what every copy's project scope points at
   std::vector<std::unique_ptr<Document>> docs; // aligned with Inputs::parts
+  std::map<std::pair<uint64_t, uint64_t>, std::unique_ptr<Document>>
+      staticDocs; // static parts in assembly subtrees: {partId, cfg}
+  std::map<std::pair<uint64_t, uint64_t>, std::unique_ptr<Document>>
+      configuredDocs; // rebuilt parts configured != active, cleared on Apply
+  std::vector<uint64_t> asmOrder; // deepest sub-assemblies first
+  std::map<uint64_t, std::string> asmNames;
+  std::map<uint64_t, std::unique_ptr<AssemblyDocument>> baseAssemblies;
+  std::map<uint64_t, std::unique_ptr<AssemblyDocument>> workingAssemblies;
+  std::map<uint64_t, std::string> asmErrors;
+  std::map<std::pair<uint64_t, uint64_t>, std::shared_ptr<const motion::Result>>
+      pointMotions; // per-point {asmId, studyId}
   std::map<std::pair<size_t, uint64_t>, int> baseDof; // {part, sketch} -> dof
   json base;
   // Each study measure's simulation, this worker's own clone (a solve
@@ -149,6 +402,79 @@ const Document* DocById(const Inputs& in, const Worker& w, uint64_t id,
       return w.docs[k].get();
     }
   return nullptr;
+}
+
+const Document* ResolvePartOn(const Inputs& in, Worker& w, uint64_t id,
+                              uint64_t configuration) {
+  if (const Document* rebuilt = DocById(in, w, id)) {
+    if (configuration == 0 || rebuilt->ActiveConfiguration() == configuration)
+      return rebuilt;
+    const std::pair<uint64_t, uint64_t> key{id, configuration};
+    if (const auto it = w.configuredDocs.find(key);
+        it != w.configuredDocs.end())
+      return it->second.get();
+    if (rebuilt->FindConfiguration(configuration) == nullptr)
+      return nullptr;
+    auto copy = std::make_unique<Document>(*rebuilt);
+    copy->SetActiveConfiguration(configuration);
+    const Document* ptr = copy.get();
+    w.configuredDocs.emplace(key, std::move(copy));
+    return ptr;
+  }
+  if (const auto it = w.staticDocs.find({id, configuration});
+      it != w.staticDocs.end())
+    return it->second.get();
+  if (configuration != 0)
+    if (const auto it = w.staticDocs.find({id, 0}); it != w.staticDocs.end())
+      return it->second.get();
+  return nullptr;
+}
+
+const AssemblyDocument* ResolveAsmOn(const Worker& w, uint64_t id) {
+  const auto it = w.workingAssemblies.find(id);
+  return it == w.workingAssemblies.end() ? nullptr : it->second.get();
+}
+
+void SolveAssembliesOn(const Inputs& in, Worker& w) {
+  w.workingAssemblies.clear();
+  w.asmErrors.clear();
+  w.pointMotions.clear();
+  w.configuredDocs.clear();
+  if (w.asmOrder.empty())
+    return;
+  for (const uint64_t id : w.asmOrder) {
+    const auto it = w.baseAssemblies.find(id);
+    if (it != w.baseAssemblies.end() && it->second)
+      w.workingAssemblies[id] = std::make_unique<AssemblyDocument>(*it->second);
+  }
+  const assembly::PartResolver partById =
+      [&in, &w](uint64_t id, uint64_t cfg) -> const Document* {
+    return ResolvePartOn(in, w, id, cfg);
+  };
+  const assembly::AssemblyResolver asmById =
+      [&w](uint64_t id) -> const AssemblyDocument* {
+    return ResolveAsmOn(w, id);
+  };
+  for (const uint64_t id : w.asmOrder) {
+    AssemblyDocument& asmDoc = *w.workingAssemblies[id];
+    (void)assembly::EvaluateExprs(asmDoc, w.symbols);
+    const assembly::SolveReport rep =
+        assembly::Solve(asmDoc, partById, asmById, {}, /*diagnose=*/false);
+    std::string err;
+    if (!asmDoc.ExprProblems().empty())
+      err = asmDoc.ExprProblems().front().error;
+    if (rep.erroredMates > 0) {
+      std::string msg = std::to_string(rep.erroredMates) + " mate(s) failed";
+      err = err.empty() ? msg : err + "; " + msg;
+    }
+    if (!rep.loopsClosed) {
+      std::string msg =
+          "loops did not close (residual " + Num(rep.residualMm) + " mm)";
+      err = err.empty() ? msg : err + "; " + msg;
+    }
+    if (!err.empty())
+      w.asmErrors[id] = std::move(err);
+  }
 }
 
 struct SketchState {
@@ -326,6 +652,13 @@ void MeasureStudyOn(const Inputs& in, Worker& w, size_t index,
   // The reading, as the check takes it.
   const std::string kind = r.Kind();
   const json& m = r.measure;
+  if (study->IsBeam() && kind == "study_result") {
+    const fem::beam::BeamQuantityReading br =
+        fem::beam::ReadStudyQuantity(*study, *rt, m, doc->Symbols());
+    value = br.value;
+    unit = br.unit;
+    return;
+  }
   int caseIdx = 0;
   if (m.contains("case")) {
     const json& want = m.at("case");
@@ -434,10 +767,372 @@ void MeasureStudyOn(const Inputs& in, Worker& w, size_t index,
   }
 }
 
-json MeasureOn(const Inputs& in, Worker& w, const req::Requirement& r) {
+std::shared_ptr<const motion::Result>
+MeasureMotionRun(const Inputs& in, Worker& w, uint64_t asmId, uint64_t studyId,
+                 bool needClashes, json& row, std::string& why) {
+  if (const auto hit = w.pointMotions.find({asmId, studyId});
+      hit != w.pointMotions.end()) {
+    if (!needClashes || hit->second->checkedClashes) {
+      row["reused"] = true;
+      return hit->second;
+    }
+  }
+  const AssemblyDocument* asmDoc = ResolveAsmOn(w, asmId);
+  if (asmDoc == nullptr) {
+    why = "assembly " + std::to_string(asmId) + " is not loaded";
+    return nullptr;
+  }
+  const MotionStudy* baseStudy = asmDoc->FindMotionStudyById(studyId);
+  if (baseStudy == nullptr) {
+    why = "motion study " + std::to_string(studyId) + " is gone";
+    return nullptr;
+  }
+  bool effNeedClashes = needClashes;
+  for (const MotionMeasure& mm : in.motions)
+    if (mm.assembly == asmId && mm.study == studyId && mm.needClashes)
+      effNeedClashes = true;
+  MotionStudy eff = *baseStudy;
+  if (!effNeedClashes)
+    eff.checkClash = false;
+
+  const assembly::PartResolver parts =
+      [&in, &w](uint64_t id, uint64_t cfg) -> const Document* {
+    return ResolvePartOn(in, w, id, cfg);
+  };
+  const assembly::AssemblyResolver asms =
+      [&w](uint64_t id) -> const AssemblyDocument* {
+    return ResolveAsmOn(w, id);
+  };
+  const uint64_t hash = motion::InputKey(*asmDoc, parts, asms, eff);
+  row["motion_input_hash"] = std::format("0x{:016x}", hash);
+
+  std::shared_ptr<const motion::Result> res;
+  if (in.motionCache)
+    res = in.motionCache->Find(hash);
+  if (res) {
+    row["reused"] = true;
+    w.shared->motionReused.fetch_add(1);
+    w.pointMotions[{asmId, studyId}] = res;
+    return res;
+  }
+
+  // Unlike a FEM solve (one at a time: its meshes are the memory), the
+  // workers solve their motions side by side -- a search's Jacobian columns
+  // are its points -- each on its own copies. Two workers at the same inputs
+  // may both solve them; the cache keeps one.
+  const bool hasBudget = in.motionBudgetS > 0.0;
+  if (w.shared->motionBudgetSpent.load() ||
+      (hasBudget && w.shared->Elapsed() >= in.motionBudgetS)) {
+    w.shared->motionBudgetSpent.store(true);
+    why = std::format("the motion budget of {} s was spent before this point; "
+                      "nothing was solved for it",
+                      Num(in.motionBudgetS));
+    return nullptr;
+  }
+  if (w.progress != nullptr) {
+    std::lock_guard pl(w.progress->mutex);
+    w.progress->label += ": motion '" + baseStudy->name + "'";
+  }
+  const double budget = in.motionBudgetS;
+  RunShared* shared = w.shared;
+  Progress* progress = w.progress;
+  const auto cancelledFn = [shared, progress, budget, hasBudget] {
+    return (progress != nullptr && progress->cancel.load()) ||
+           (hasBudget && shared->Elapsed() >= budget);
+  };
+  const auto t0 = std::chrono::steady_clock::now();
+  motion::MeshCache meshes;
+  auto ran = std::make_shared<motion::Result>(motion::Run(
+      *asmDoc, parts, asms, eff, cancelledFn, nullptr, &meshes, nullptr));
+  const double took =
+      std::chrono::duration<double>(std::chrono::steady_clock::now() - t0)
+          .count();
+  {
+    std::lock_guard sl(w.shared->secondsMutex);
+    w.shared->motionSeconds += took;
+  }
+  if (ran->cancelled) {
+    if (hasBudget && w.shared->Elapsed() >= budget) {
+      w.shared->motionBudgetSpent.store(true);
+      why = std::format("the motion budget of {} s ran out while this point "
+                        "solved",
+                        Num(budget));
+    } else {
+      why = "cancelled";
+    }
+    return nullptr;
+  }
+  if (!ran->error.empty()) {
+    why = ran->error;
+    return nullptr;
+  }
+  ran->inputHash = hash;
+  res = ran;
+  if (in.motionCache)
+    in.motionCache->Put(hash, res);
+  w.pointMotions[{asmId, studyId}] = res;
+  row["reused"] = false;
+  row["motion_solve_s"] = took;
+  w.shared->motionSolved.fetch_add(1);
+  return res;
+}
+
+void MeasureMotionCleanOn(const Inputs& in, Worker& w,
+                          const req::Requirement& r,
+                          std::optional<bool>& verdictPass, std::string& why,
+                          json& row) {
+  const uint64_t asmId = r.Document();
+  const json& m = r.measure;
+  const uint64_t sid = m.at("study").get<uint64_t>();
+  const std::shared_ptr<const motion::Result> res =
+      MeasureMotionRun(in, w, asmId, sid, /*needClashes=*/true, row, why);
+  if (!res)
+    return;
+  const AssemblyDocument* asmDoc = ResolveAsmOn(w, asmId);
+  const MotionStudy* study =
+      asmDoc ? asmDoc->FindMotionStudyById(sid) : nullptr;
+  const bool turns = study && study->driverDof == MateDof::Rotation;
+  const auto driver = [turns](double v) {
+    return turns ? std::format("{:.6g} deg", angles::ToDegrees(v))
+                 : std::format("{:.6g} mm", v);
+  };
+  struct PairSeen {
+    size_t samples = 0;
+    double first = 0.0;
+    bool rigid = false;
+  };
+  std::map<std::pair<std::string, std::string>, PairSeen> pairs;
+  std::vector<double> unsolvedAt;
+  std::vector<std::string> findings;
+  for (const motion::Sample& s : res->samples) {
+    if (!s.solved)
+      unsolvedAt.push_back(s.value);
+    for (const motion::Clash& c : s.clashes) {
+      PairSeen& seen = pairs[std::minmax(c.aName, c.bName)];
+      if (seen.samples++ == 0)
+        seen.first = s.value;
+      seen.rigid = seen.rigid || c.rigid;
+    }
+    if (s.branchJump)
+      findings.push_back("'" + s.branchJump->name + "' jumped branch at " +
+                         driver(s.branchJump->atValue));
+  }
+  for (const auto& [names, seen] : pairs)
+    findings.push_back(
+        "'" + names.first + "' clashes with '" + names.second + "' " +
+        (seen.rigid ? std::string("(rigid to each other, a standing clash)")
+                    : "at " + std::to_string(seen.samples) + " of " +
+                          std::to_string(res->samples.size()) +
+                          " samples, first at " + driver(seen.first)));
+  if (!unsolvedAt.empty())
+    findings.push_back(std::to_string(unsolvedAt.size()) +
+                       " samples did not solve, first at " +
+                       driver(unsolvedAt.front()));
+  if (res->stoppedBy)
+    findings.push_back(motion::LimitStopText(*res->stoppedBy, turns));
+  bool covers = true;
+  if (m.value("whole_range", false) && study && asmDoc) {
+    const assembly::AssemblyResolver asms =
+        [&w](uint64_t id) -> const AssemblyDocument* {
+      return ResolveAsmOn(w, id);
+    };
+    std::string mWhy;
+    const Mate* d = assembly::MateAtPath(*asmDoc, study->driverPath,
+                                         study->driverMate, asms, &mWhy);
+    const RangedValue rv = turns ? RangedValue::Rotation : RangedValue::Offset;
+    const std::optional<MateRange> range =
+        d ? assembly::RangeOf(*d, rv) : std::nullopt;
+    const double lo = std::min(study->from, study->to);
+    const double hi = std::max(study->from, study->to);
+    const double tol = turns ? 1e-9 : 1e-6;
+    if (d == nullptr) {
+      covers = false;
+      findings.push_back("whole_range: " + mWhy);
+    } else if (!range) {
+      covers = false;
+      findings.push_back("whole_range: '" + d->name + "' has no " +
+                         assembly::RangedValueName(rv) + " range to cover");
+    } else if (lo > range->min + tol || hi < range->max - tol) {
+      covers = false;
+      findings.push_back("whole_range: the study drives '" + d->name +
+                         "' over " + assembly::FormatRangedValue(rv, lo) +
+                         " .. " + assembly::FormatRangedValue(rv, hi) +
+                         ", not its whole range");
+    }
+  }
+  verdictPass = res->clean && !res->cancelled && covers;
+  if (!*verdictPass && !findings.empty()) {
+    for (size_t i = 0; i < findings.size(); i++)
+      why += (i ? "; " : "") + findings[i];
+  }
+}
+
+void MeasureClearanceOn(const Inputs& in, Worker& w, const req::Requirement& r,
+                        std::optional<double>& value, std::string& unit,
+                        bool& clash, double& overlapVolume, std::string& why,
+                        json& row) {
+  unit = "mm";
+  const uint64_t asmId = r.Document();
+  const AssemblyDocument* asmDoc = ResolveAsmOn(w, asmId);
+  if (asmDoc == nullptr) {
+    why = "assembly " + std::to_string(asmId) + " is not loaded";
+    return;
+  }
+  const assembly::PartResolver parts =
+      [&in, &w](uint64_t id, uint64_t cfg) -> const Document* {
+    return ResolvePartOn(in, w, id, cfg);
+  };
+  const assembly::AssemblyResolver asms =
+      [&w](uint64_t id) -> const AssemblyDocument* {
+    return ResolveAsmOn(w, id);
+  };
+  const json& m = r.measure;
+  const std::vector<uint64_t> a = req::OccurrenceChain(m.at("a"), "a"),
+                              b = req::OccurrenceChain(m.at("b"), "b");
+  ClearanceInputs ci;
+  ci.mesh = m.value("mode", std::string("mesh")) == "mesh";
+  ci.copies = false; // worker owns its staticDocs and docs exclusively
+  ci.maxThreads = 1; // avoid oversubscribing across parallel sweep workers
+  ci.A = assembly::OccurrenceChainBodies(*asmDoc, parts, asms, a);
+  ci.B = assembly::OccurrenceChainBodies(*asmDoc, parts, asms, b);
+  if (ci.A.empty() || ci.B.empty()) {
+    why = "one side places no visible matter (hidden, or a part with no "
+          "bodies), so there is no gap";
+    return;
+  }
+  if (!m.contains("motion_study")) {
+    ci.poses.push_back({});
+  } else {
+    for (const std::vector<uint64_t>* side : {&a, &b}) {
+      bool flexible = false;
+      std::string atWhy;
+      if (assembly::OccurrenceAtChain(*asmDoc, *side, asms, &atWhy,
+                                      &flexible) == nullptr) {
+        why = atWhy;
+        return;
+      }
+      if (flexible) {
+        why = "occurrence " + req::OccurrenceChainText(*side) +
+              " is inside a flexible placement, where it moves on its own";
+        return;
+      }
+    }
+    ci.studyId = m.at("motion_study").get<uint64_t>();
+    ci.overStudy = true;
+    const std::shared_ptr<const motion::Result> res = MeasureMotionRun(
+        in, w, asmId, ci.studyId, /*needClashes=*/false, row, why);
+    if (!res)
+      return;
+    const MotionStudy* study = asmDoc->FindMotionStudyById(ci.studyId);
+    ci.turns = study && study->driverDof == MateDof::Rotation;
+    const Occurrence* oa = asmDoc->FindById(a.front());
+    const Occurrence* ob = asmDoc->FindById(b.front());
+    if (oa == nullptr || ob == nullptr) {
+      why = "an occurrence is gone";
+      return;
+    }
+    const glm::dmat4 invA = glm::inverse(oa->Rigid());
+    const glm::dmat4 invB = glm::inverse(ob->Rigid());
+    const auto worldOf = [](const motion::Sample& s,
+                            uint64_t id) -> std::optional<glm::dmat4> {
+      for (const auto& [occ, xf] : s.worlds)
+        if (occ == id)
+          return xf;
+      return std::nullopt;
+    };
+    size_t unsolved = 0;
+    for (const motion::Sample& s : res->samples) {
+      if (!s.solved) {
+        unsolved++;
+        continue;
+      }
+      const auto wa = worldOf(s, a.front()), wb = worldOf(s, b.front());
+      if (!wa || !wb)
+        continue;
+      ci.poses.push_back({*wa * invA, *wb * invB, s.value});
+    }
+    if (unsolved > 0) {
+      why = std::to_string(unsolved) + " of " +
+            std::to_string(res->samples.size()) + " samples of motion study " +
+            std::to_string(ci.studyId) + " did not solve";
+      return;
+    }
+    if (ci.poses.empty()) {
+      why = "no sample of motion study " + std::to_string(ci.studyId) +
+            " could be measured";
+      return;
+    }
+  }
+  ClearanceReading cr;
+  std::atomic<bool> neverCancel{false};
+  const std::atomic<bool>& cancel =
+      w.progress ? w.progress->cancel : neverCancel;
+  std::atomic<double> fraction{0.0};
+  SmallestGap(ci, cr, cancel, fraction);
+  if (cr.detail.value("clash", false)) {
+    clash = true;
+    overlapVolume = cr.detail.value("overlap_volume_mm3", 0.0);
+    why = cr.detail.value("reason", std::string("clashing"));
+    return;
+  }
+  value = cr.value;
+}
+
+void MeasureMotionValueOn(const Inputs& in, Worker& w,
+                          const req::Requirement& r,
+                          std::optional<double>& value, std::string& unit,
+                          std::string& why, json& row) {
+  const uint64_t asmId = r.Document();
+  const json& m = r.measure;
+  const uint64_t sid = m.at("study").get<uint64_t>();
+  const std::shared_ptr<const motion::Result> res =
+      MeasureMotionRun(in, w, asmId, sid, /*needClashes=*/false, row, why);
+  if (!res)
+    return;
+  const AssemblyDocument* asmDoc = ResolveAsmOn(w, asmId);
+  const MotionStudy* study =
+      asmDoc ? asmDoc->FindMotionStudyById(sid) : nullptr;
+  if (asmDoc == nullptr || study == nullptr) {
+    why = "motion study " + std::to_string(sid) + " is gone";
+    return;
+  }
+  const assembly::PartResolver parts =
+      [&in, &w](uint64_t id, uint64_t cfg) -> const Document* {
+    return ResolvePartOn(in, w, id, cfg);
+  };
+  const assembly::AssemblyResolver asms =
+      [&w](uint64_t id) -> const AssemblyDocument* {
+    return ResolveAsmOn(w, id);
+  };
+  const motionvalue::Spec spec = motionvalue::ParseSpec(m, /*needTake=*/true);
+  if (const std::string bad = motionvalue::WhyNot(*asmDoc, spec);
+      !bad.empty()) {
+    why = bad;
+    return;
+  }
+  const motionvalue::Series series = motionvalue::Evaluate(
+      *asmDoc, parts, asms, *study, *res, spec, w.symbols);
+  const motionvalue::Value v = motionvalue::TakeOf(series, spec);
+  value = v.value;
+  unit = v.unit;
+}
+
+PointReading MeasureOn(const Inputs& in, Worker& w, const req::Requirement& r) {
+  PointReading out;
+  out.id = r.id;
+  out.name = r.name;
+  out.boundKind = r.IsNumeric() ? r.bound.kind : std::string("pass");
+  out.limit = r.bound.value;
+  out.limitMin = r.bound.min;
+  out.limitMax = r.bound.max;
+  out.isNumeric = r.IsNumeric();
+
   json row{{"id", r.id}, {"name", r.name}};
   const std::string kind = r.Kind();
   std::optional<double> value;
+  std::optional<bool> verdictPass;
+  bool clash = false;
+  double overlapVolume = 0.0;
   std::string unit, why;
   SymbolTable storage;
   const SymbolTable* boundScope = &w.symbols;
@@ -454,6 +1149,12 @@ json MeasureOn(const Inputs& in, Worker& w, const req::Requirement& r) {
           why = reading.error;
       }
       unit = r.measure.value("unit", std::string("mm"));
+    } else if (kind == "motion_value") {
+      MeasureMotionValueOn(in, w, r, value, unit, why, row);
+    } else if (kind == "clearance") {
+      MeasureClearanceOn(in, w, r, value, unit, clash, overlapVolume, why, row);
+    } else if (kind == "motion_clean") {
+      MeasureMotionCleanOn(in, w, r, verdictPass, why, row);
     } else {
       const Document* doc = DocById(in, w, r.Document());
       if (doc == nullptr) {
@@ -499,50 +1200,99 @@ json MeasureOn(const Inputs& in, Worker& w, const req::Requirement& r) {
   } catch (const std::exception& e) {
     why = e.what();
   }
+  out.unit = unit;
   if (!unit.empty())
     row["unit"] = unit;
-  if (!value) {
-    row["state"] = "unresolved";
-    row["note"] = why.empty() ? std::string("could not be measured") : why;
-    return row;
-  }
-  row["value"] = *value;
+
+  // Resolve bound expressions against the measurement scope when available.
   const req::Bound& b = r.bound;
   double lim = b.value, lo = b.min, hi = b.max;
-  const auto side = [&](const std::string& text, double& out) {
-    if (text.empty())
+  bool boundsOk = true;
+  if (r.IsNumeric()) {
+    const auto side = [&](const std::string& text, double& dest) {
+      if (text.empty())
+        return true;
+      const req::ExpressionReading v = req::EvaluateIn(text, *boundScope);
+      if (!v.value) {
+        if (why.empty())
+          why = "bound '" + text + "': " + v.error;
+        return false;
+      }
+      dest = *v.value;
       return true;
-    const req::ExpressionReading v = req::EvaluateIn(text, *boundScope);
-    if (!v.value) {
-      why = "bound '" + text + "': " + v.error;
-      return false;
-    }
-    out = *v.value;
-    return true;
-  };
-  if (!side(b.value.expr, lim) || !side(b.min.expr, lo) ||
-      !side(b.max.expr, hi)) {
+    };
+    boundsOk =
+        side(b.value.expr, lim) && side(b.min.expr, lo) && side(b.max.expr, hi);
+    out.limit = lim;
+    out.limitMin = lo;
+    out.limitMax = hi;
+  }
+
+  if (clash) {
+    out.clash = true;
+    out.overlapVolume = overlapVolume;
+    out.state = "fail";
+    out.note = why;
+    row["state"] = "fail";
+    row["clash"] = true;
+    row["overlap_volume_mm3"] = overlapVolume;
+    if (!why.empty())
+      row["note"] = why;
+    out.row = std::move(row);
+    return out;
+  }
+
+  if (verdictPass) {
+    out.state = *verdictPass ? "pass" : "fail";
+    out.note = *verdictPass ? std::string() : why;
+    row["state"] = out.state;
+    if (!*verdictPass && !why.empty())
+      row["note"] = why;
+    out.row = std::move(row);
+    return out;
+  }
+
+  if (!value) {
+    out.state = "unresolved";
+    out.note = why.empty() ? std::string("could not be measured") : why;
+    row["state"] = "unresolved";
+    row["note"] = out.note;
+    out.row = std::move(row);
+    return out;
+  }
+  out.value = *value;
+  row["value"] = *value;
+  if (!boundsOk) {
+    out.state = "unresolved";
+    out.note = why;
     row["state"] = "unresolved";
     row["note"] = why;
-    return row;
+    out.row = std::move(row);
+    return out;
   }
   const bool pass = req::Holds(b, *value, lim, lo, hi);
-  row["state"] = pass ? "pass" : "fail";
+  out.state = pass ? "pass" : "fail";
+  row["state"] = out.state;
   if (!pass) {
     const std::string u = unit.empty() ? "" : " " + unit;
-    row["note"] = "measured " + Num(*value) + u + ", must be " +
-                  (b.kind == "at_most"    ? "<= " + Num(lim)
-                   : b.kind == "at_least" ? ">= " + Num(lim)
-                                          : Num(lo) + " .. " + Num(hi)) +
-                  u;
+    out.note = "measured " + Num(*value) + u + ", must be " +
+               (b.kind == "at_most"    ? "<= " + Num(lim)
+                : b.kind == "at_least" ? ">= " + Num(lim)
+                                       : Num(lo) + " .. " + Num(hi)) +
+               u;
+    row["note"] = out.note;
   }
-  return row;
+  out.row = std::move(row);
+  return out;
 }
 
-// What the copies are now: each part's regeneration, broken features and
-// sketches, its volume and mass, every requirement, and whether the point
-// holds -- with why not, one reason a line.
-json Record(const Inputs& in, Worker& w, bool isBase) {
+// Evaluates every part/sketch/assembly/requirement at the worker's current
+// state and populates `PointEval` (and its JSON summary).
+PointEval EvaluatePoint(const Inputs& in, Worker& w,
+                        const std::vector<double>& values, bool isBase) {
+  PointEval eval;
+  eval.values = values;
+  eval.symbols = w.symbols;
   json parts = json::array();
   json reasons = json::array();
   for (size_t k = 0; k < in.parts.size(); k++) {
@@ -558,6 +1308,7 @@ json Record(const Inputs& in, Worker& w, bool isBase) {
                         {"error", f->GetError()}});
       reasons.push_back("'" + in.parts[k].name + "': '" + f->GetName() + "' " +
                         f->GetError());
+      eval.regenOk = false;
     }
     p["regen"] = broken.empty() ? "ok" : "broken";
     if (!broken.empty())
@@ -565,9 +1316,8 @@ json Record(const Inputs& in, Worker& w, bool isBase) {
     json sketches = json::array();
     for (const SketchState& s : Sketches(doc)) {
       const auto key = std::make_pair(k, s.id);
-      if (isBase) {
+      if (isBase)
         w.baseDof[key] = s.dof;
-      }
       const auto it = w.baseDof.find(key);
       const bool moved = it != w.baseDof.end() && it->second != s.dof;
       if (s.ok && !moved)
@@ -580,9 +1330,11 @@ json Record(const Inputs& in, Worker& w, bool isBase) {
       if (!s.why.empty())
         sj["why"] = s.why;
       sketches.push_back(std::move(sj));
-      if (!s.ok)
+      if (!s.ok) {
+        eval.sketchesOk = false;
         reasons.push_back("'" + in.parts[k].name + "': sketch '" + s.name +
                           "' " + (s.why.empty() ? "does not solve" : s.why));
+      }
     }
     if (!sketches.empty())
       p["sketches"] = sketches;
@@ -597,24 +1349,44 @@ json Record(const Inputs& in, Worker& w, bool isBase) {
     }
     parts.push_back(std::move(p));
   }
+  for (const uint64_t asmId : in.activeAssemblies) {
+    if (const auto it = w.asmErrors.find(asmId);
+        it != w.asmErrors.end() && !it->second.empty()) {
+      const auto nit = w.asmNames.find(asmId);
+      const std::string name =
+          nit != w.asmNames.end() ? nit->second : std::to_string(asmId);
+      reasons.push_back("assembly '" + name + "': " + it->second);
+      eval.assembliesOk = false;
+    }
+  }
   json reqs = json::array();
   std::vector<req::Requirement> all = in.requirements;
   for (const StudyMeasure& sm : in.studies)
     all.push_back(sm.requirement);
+  eval.readings.reserve(all.size());
   for (const req::Requirement& r : all) {
-    json row = MeasureOn(in, w, r);
-    const std::string st = row.at("state").get<std::string>();
-    if (st != "pass")
-      reasons.push_back("requirement '" + r.name + "' " + st +
-                        (row.contains("note")
-                             ? ": " + row.at("note").get<std::string>()
-                             : std::string()));
-    reqs.push_back(std::move(row));
+    PointReading pr = MeasureOn(in, w, r);
+    if (pr.state != "pass")
+      reasons.push_back("requirement '" + r.name + "' " + pr.state +
+                        (pr.note.empty() ? std::string() : ": " + pr.note));
+    reqs.push_back(pr.row);
+    eval.readings.push_back(std::move(pr));
   }
-  json out{{"parts", parts}, {"requirements", reqs}, {"ok", reasons.empty()}};
+  eval.ok = reasons.empty();
+  for (const json& r : reasons)
+    eval.reasons.push_back(r.get<std::string>());
+  eval.record = {{"parts", parts}, {"requirements", reqs}, {"ok", eval.ok}};
   if (!reasons.empty())
-    out["why"] = reasons;
-  return out;
+    eval.record["why"] = reasons;
+  return eval;
+}
+
+json Record(const Inputs& in, Worker& w, bool isBase) {
+  std::vector<double> vals;
+  vals.reserve(in.spec.variables.size());
+  for (const Variable& v : in.spec.variables)
+    vals.push_back(v.value);
+  return EvaluatePoint(in, w, vals, isBase).record;
 }
 
 // The copies at `values`: each swept variable's expression overridden by
@@ -640,23 +1412,79 @@ void Apply(const Inputs& in, Worker& w, const std::vector<double>& values) {
                        had ? had->comment : std::string());
     }
   }
+  SolveAssembliesOn(in, w);
 }
 
-void Load(const Inputs& in, Worker& w) {
+void Load(const Inputs& in, Worker& w, bool evaluateBase) {
   for (const StudyMeasure& sm : in.studies)
     w.sims.push_back(sm.sim->Clone());
   w.params = in.projectParameters;
   lookuptable::AddCellSymbols(in.tables, w.cells);
   w.Evaluate();
-  for (const PartCopy& part : in.parts) {
+  for (size_t k = 0; k < in.parts.size(); k++) {
+    const PartCopy& part = in.parts[k];
     auto doc = DocumentIO::Load(
         part.file.string(), DocumentIO::ProjectScope{&w.symbols, &w.params});
     if (!doc)
       throw std::runtime_error("the copy of '" + part.name +
                                "' could not be read back: " + doc.error());
+    for (const SketchState& s : Sketches(**doc))
+      w.baseDof[{k, s.id}] = s.dof;
     w.docs.push_back(std::move(*doc));
   }
-  w.base = Record(in, w, /*isBase=*/true);
+  for (const StaticPartCopy& sp : in.staticParts) {
+    auto doc = DocumentIO::Load(
+        sp.file.string(), DocumentIO::ProjectScope{&w.symbols, &w.params});
+    if (!doc)
+      throw std::runtime_error("the static copy of part " +
+                               std::to_string(sp.id) +
+                               " could not be read back: " + doc.error());
+    w.staticDocs[{sp.id, sp.configuration}] = std::move(*doc);
+  }
+  for (const AssemblyCopy& ac : in.assemblies) {
+    auto asmDoc = DocumentIO::LoadAssembly(ac.file.string());
+    if (!asmDoc)
+      throw std::runtime_error("the copy of assembly '" + ac.name +
+                               "' could not be read back: " + asmDoc.error());
+    w.asmNames[ac.id] = ac.name;
+    w.baseAssemblies[ac.id] = std::move(*asmDoc);
+  }
+  if (!w.baseAssemblies.empty()) {
+    std::map<uint64_t, int> depthOf;
+    const std::function<int(uint64_t, int)> depth = [&](uint64_t id,
+                                                        int level) -> int {
+      if (level > 8)
+        return 0;
+      if (const auto hit = depthOf.find(id); hit != depthOf.end())
+        return hit->second;
+      int deepest = 0;
+      if (const auto it = w.baseAssemblies.find(id);
+          it != w.baseAssemblies.end() && it->second) {
+        for (const Occurrence& occ : it->second->GetOccurrences()) {
+          if (occ.refKind == OccurrenceRef::Assembly &&
+              w.baseAssemblies.contains(occ.partId))
+            deepest = std::max(deepest, depth(occ.partId, level + 1) + 1);
+        }
+      }
+      depthOf[id] = deepest;
+      return deepest;
+    };
+    std::vector<std::pair<int, uint64_t>> ordered;
+    ordered.reserve(w.baseAssemblies.size());
+    for (const auto& [id, ptr] : w.baseAssemblies)
+      ordered.emplace_back(depth(id, 0), id);
+    std::stable_sort(
+        ordered.begin(), ordered.end(),
+        [](const auto& a, const auto& b) { return a.first < b.first; });
+    w.asmOrder.reserve(ordered.size());
+    for (const auto& [lvl, id] : ordered) {
+      (void)lvl;
+      w.asmOrder.push_back(id);
+    }
+    SolveAssembliesOn(in, w);
+  }
+  if (evaluateBase)
+    w.base = Record(in, w, /*isBase=*/true);
 }
 
 bool Hold(const Inputs& in, const Progress& progress) {
@@ -808,7 +1636,7 @@ json Run(const Inputs& in, Progress& progress) {
   // (cad/KernelThreads.h).
   const size_t workers = std::max<size_t>(
       1, std::min(cad::BooleanWorkers(parallel::Workers()), chunks.size()));
-  parallel::For(workers, [&](size_t) {
+  parallel::For(workers, [&](size_t workerIndex) {
     // OCC's signal handler is per thread; a pool thread has none yet.
     ArmOccSignalHandlers();
     try {
@@ -817,11 +1645,10 @@ json Run(const Inputs& in, Progress& progress) {
       Worker w;
       w.shared = &shared;
       w.progress = &progress;
-      Load(in, w);
-      {
+      Load(in, w, /*evaluateBase=*/workerIndex == 0);
+      if (workerIndex == 0) {
         std::lock_guard lock(baseMutex);
-        if (base.is_null())
-          base = w.base;
+        base = w.base;
       }
       for (size_t c = next.fetch_add(1); c < chunks.size();
            c = next.fetch_add(1)) {
@@ -867,7 +1694,123 @@ json Run(const Inputs& in, Progress& progress) {
                       {"solve_seconds", shared.solveSeconds},
                       {"budget_s", in.studyBudgetS},
                       {"budget_spent", shared.budgetSpent.load()}};
+  if (!in.motions.empty())
+    out["motions"] = {{"solved", shared.motionSolved.load()},
+                      {"reused", shared.motionReused.load()},
+                      {"solve_seconds", shared.motionSeconds},
+                      {"budget_s", in.motionBudgetS},
+                      {"budget_spent", shared.motionBudgetSpent.load()}};
   return out;
+}
+
+struct Evaluator::Impl {
+  Inputs in;
+  RunShared shared;
+  std::vector<std::unique_ptr<Worker>> workers;
+
+  Impl(const Inputs& inputs, size_t workerCount,
+       std::chrono::steady_clock::time_point started)
+      : in(inputs) {
+    shared.started = started;
+    const size_t n = std::max<size_t>(1, workerCount);
+    workers.resize(n);
+    std::string error;
+    std::mutex errorMutex;
+    parallel::For(n, [&](size_t idx) {
+      ArmOccSignalHandlers();
+      try {
+        auto w = std::make_unique<Worker>();
+        w->shared = &shared;
+        Load(in, *w, /*evaluateBase=*/false);
+        workers[idx] = std::move(w);
+      } catch (const Standard_Failure& e) {
+        std::lock_guard lock(errorMutex);
+        error = std::string("OpenCASCADE: ") +
+                (e.GetMessageString() ? e.GetMessageString() : "failure");
+      } catch (const std::exception& e) {
+        std::lock_guard lock(errorMutex);
+        error = e.what();
+      }
+    });
+    if (!error.empty())
+      throw std::runtime_error(error);
+  }
+};
+
+Evaluator::Evaluator(const Inputs& in, size_t workerCount,
+                     std::chrono::steady_clock::time_point started)
+    : m_impl(std::make_unique<Impl>(in, workerCount, started)) {}
+
+Evaluator::~Evaluator() = default;
+
+size_t Evaluator::Workers() const { return m_impl->workers.size(); }
+
+std::vector<PointEval>
+Evaluator::EvaluateBatch(const std::vector<std::vector<double>>& points,
+                         Progress& progress) {
+  std::vector<PointEval> out(points.size());
+  if (points.empty())
+    return out;
+  const size_t activeWorkers =
+      std::max<size_t>(1, std::min(m_impl->workers.size(), points.size()));
+  std::atomic<size_t> next{0};
+  std::string error;
+  std::mutex errorMutex;
+  parallel::For(activeWorkers, [&](size_t workerIdx) {
+    ArmOccSignalHandlers();
+    Worker& w = *m_impl->workers[workerIdx];
+    w.progress = &progress;
+    try {
+      for (size_t i = next.fetch_add(1); i < points.size();
+           i = next.fetch_add(1)) {
+        if (progress.cancel.load() || !Hold(m_impl->in, progress))
+          return;
+        {
+          // What this worker measures; a solve appends what it waits on.
+          std::string text;
+          const auto& vars = m_impl->in.spec.variables;
+          for (size_t j = 0; j < vars.size() && j < points[i].size(); j++)
+            text += (j ? ", " : "") + vars[j].name + " = " + Num(points[i][j]);
+          std::lock_guard lock(progress.mutex);
+          progress.label = std::move(text);
+        }
+        Apply(m_impl->in, w, points[i]);
+        out[i] = EvaluatePoint(m_impl->in, w, points[i], /*isBase=*/false);
+        out[i].complete = !progress.cancel.load();
+        progress.done.fetch_add(1);
+      }
+    } catch (const Standard_Failure& e) {
+      std::lock_guard lock(errorMutex);
+      error = std::string("OpenCASCADE: ") +
+              (e.GetMessageString() ? e.GetMessageString() : "failure");
+      progress.cancel.store(true);
+    } catch (const std::exception& e) {
+      std::lock_guard lock(errorMutex);
+      error = e.what();
+      progress.cancel.store(true);
+    }
+    w.progress = nullptr;
+  });
+  if (!error.empty())
+    throw std::runtime_error(error);
+  return out;
+}
+
+size_t Evaluator::StudiesSolved() const { return m_impl->shared.solved.load(); }
+size_t Evaluator::StudiesReused() const { return m_impl->shared.reused.load(); }
+double Evaluator::StudySeconds() const { return m_impl->shared.solveSeconds; }
+bool Evaluator::StudyBudgetSpent() const {
+  return m_impl->shared.budgetSpent.load();
+}
+size_t Evaluator::MotionsSolved() const {
+  return m_impl->shared.motionSolved.load();
+}
+size_t Evaluator::MotionsReused() const {
+  return m_impl->shared.motionReused.load();
+}
+double Evaluator::MotionSeconds() const { return m_impl->shared.motionSeconds; }
+bool Evaluator::MotionBudgetSpent() const {
+  return m_impl->shared.motionBudgetSpent.load();
 }
 
 } // namespace sweep

@@ -7,15 +7,23 @@
 // user's document left as it was.
 
 #include "cad/CADMaterials.h"
+#include "core/Angles.h"
 #include "core/DesignSweep.h"
 #include "core/Document.h"
 #include "core/Feature.h"
 #include "core/Measure.h"
+#include "core/MotionStudy.h"
+#include "core/Occurrence.h"
+#include "core/features/CurveFeature.h"
+#include "core/features/DerivedFeature.h"
 #include "core/features/FilletFeature.h"
+#include "core/features/FrameFeature.h"
+#include "core/features/PipeFeature.h"
 #include "core/features/SketchFeature.h"
 #include "core/fem/SimDocument.h"
 #include "remote/RemoteRequirements.h"
 #include "ui/AppState.h"
+#include "ui/AssemblyActions.h"
 #include "ui/DocumentSlots.h"
 #include "ui/SimRunActions.h"
 #include "ui/SimulationActions.h"
@@ -270,7 +278,7 @@ TEST_CASE("a design sweep is refused before anything starts",
   CHECK_THAT(app.Refusal("design_sweep",
                          {{"variables",
                            {{{"name", "unused"}, {"min", 1}, {"max", 2}}}}}),
-             ContainsSubstring("no part reads 'unused'"));
+             ContainsSubstring("no part or assembly reads 'unused'"));
   CHECK_THAT(
       app.Refusal("design_sweep",
                   {{"variables", {{{"name", "t"}, {"min", 5}, {"max", 2}}}}}),
@@ -302,6 +310,277 @@ TEST_CASE("a design sweep is refused before anything starts",
   REQUIRE(doc.SetActiveConfiguration(cid));
   CHECK_THAT(app.Refusal("design_sweep", {{"variables", {t}}}),
              ContainsSubstring("configuration 'Thick', which overrides 't'"));
+}
+
+// Stage B: an assembly sweep copies subtrees once per (part, config), re-solves
+// mates and motion studies kinematics-only for motion_value and clearance, and
+// runs clash detection only when motion_clean is measured. Also checks
+// motion_budget_s refusals and exhaustion.
+TEST_CASE("an assembly sweep measures motion_value, motion clearance, and "
+          "motion_clean",
+          "[requirements][design_sweep]") {
+  App app;
+  REQUIRE(ui::SetProjectVariable(app.state, "arm_len", "25", "mm, arm"));
+
+  // Part 0: Base carrier (empty static part) and Part 1: moving Arm (`arm_len`
+  // along +X from [2, -2, -2], 4x4), Part 2: fixed Post at x = 22..26, y =
+  // -2..2.
+  const uint64_t basePartId = app.PartId();
+  const size_t armSlot = ui::AddPart(app.state, "Arm");
+  const uint64_t armPartId = app.state.parts[armSlot].id;
+  {
+    auto box =
+        std::make_unique<BoxFeature>("ArmBox", glm::dvec3(2, -2, -2), 25, 4, 4);
+    box->width.expr = "arm_len";
+    app.state.document->AddFeature(std::move(box));
+    // The arm's tip, a Frame that follows its length.
+    auto tip = std::make_unique<FrameFeature>("Tip", FrameKind::Explicit);
+    tip->origin[0] = 27.0;
+    tip->originExpr[0] = "arm_len + 2";
+    app.state.document->AddFeature(std::move(tip));
+    REQUIRE(app.state.document->GetBodies().size() == 1);
+  }
+  const uint64_t tipId = app.state.document->GetFeature(1)->GetId();
+  const size_t postSlot = ui::AddPart(app.state, "Post");
+  const uint64_t postPartId = app.state.parts[postSlot].id;
+  {
+    app.state.document->AddFeature(std::make_unique<BoxFeature>(
+        "PostBox", glm::dvec3(-2, -2, -2), 4, 4, 4));
+    REQUIRE(app.state.document->GetBodies().size() == 1);
+  }
+
+  const size_t asmSlot = ui::AddAssembly(app.state, "Linkage");
+  const uint64_t asmId = app.state.parts[asmSlot].id;
+  AssemblyDocument& asmDoc = *app.state.assembly;
+
+  Occurrence baseOcc;
+  baseOcc.name = "Base";
+  baseOcc.partId = basePartId;
+  baseOcc.fixed = true;
+  const uint64_t baseOccId = asmDoc.AddOccurrence(std::move(baseOcc));
+
+  Occurrence armOcc;
+  armOcc.name = "Arm";
+  armOcc.partId = armPartId;
+  const uint64_t armOccId = asmDoc.AddOccurrence(std::move(armOcc));
+
+  Occurrence postOcc;
+  postOcc.name = "Post";
+  postOcc.partId = postPartId;
+  postOcc.position = glm::dvec3(0.0, 22.0, 0.0);
+  const uint64_t postOccId = asmDoc.AddOccurrence(std::move(postOcc));
+
+  const auto originConn = [](uint64_t occ) {
+    Connector c;
+    c.occurrenceId = occ;
+    c.anchor.origin = true;
+    return c;
+  };
+  Mate rev;
+  rev.name = "Pivot";
+  rev.type = MateType::Revolute;
+  rev.a = originConn(baseOccId);
+  rev.b = originConn(armOccId);
+  const uint64_t revId = asmDoc.AddMate(std::move(rev));
+
+  Mate holdPost;
+  holdPost.name = "PostMount";
+  holdPost.type = MateType::Fastened;
+  holdPost.a = originConn(baseOccId);
+  holdPost.b = originConn(postOccId);
+  holdPost.dy = ExprValue(22.0);
+  asmDoc.AddMate(std::move(holdPost));
+
+  ui::SolveActiveAssemblyReport(app.state);
+
+  MotionStudy ms;
+  ms.name = "SweepTurn";
+  ms.driverMate = revId;
+  ms.driverDof = MateDof::Rotation;
+  ms.from = 0.0;
+  ms.to = angles::ToRadians(90.0);
+  ms.samples = 7;
+  ms.checkClash = true;
+  const uint64_t msId = asmDoc.AddMotionStudy(std::move(ms));
+
+  // motion_value: tip y position at driver = 90 deg is (2 + arm_len).
+  const json mvAdded = app.Call(
+      "add_requirement",
+      {{"name", "tip y at 90"},
+       {"measure",
+        {{"kind", "motion_value"},
+         {"document", asmId},
+         {"study", msId},
+         {"reading",
+          {{"quantity", "position"},
+           {"a", {{"occurrence", armOccId}, {"anchor", {{"frame", tipId}}}}},
+           {"along", {0, 1, 0}}}},
+         {"take", "max"}}},
+       {"bound", {{"kind", "within"}, {"min", 15.0}, {"max", 24.0}}}});
+  (void)mvAdded;
+
+  // clearance over motion_study: arm clears Post at x=0,y=22 (size 4x4 -> y in
+  // [20, 24]).
+  app.Call("add_requirement",
+           {{"name", "post clearance"},
+            {"measure",
+             {{"kind", "clearance"},
+              {"document", asmId},
+              {"a", armOccId},
+              {"b", postOccId},
+              {"motion_study", msId},
+              {"mode", "mesh"}}},
+            {"bound", {{"kind", "at_least"}, {"value", 1.0}}}});
+
+  const json vars = {{{"name", "arm_len"}, {"min", 12.0}, {"max", 24.0}}};
+  CHECK_THAT(app.Refusal("design_sweep", {{"variables", vars}}),
+             ContainsSubstring("motion_budget_s"));
+  CHECK_THAT(app.Refusal("design_sweep",
+                         {{"variables", vars}, {"motion_budget_s", -2.0}}),
+             ContainsSubstring("above 0"));
+
+  const json out = app.Call(
+      "design_sweep",
+      {{"variables", vars}, {"samples", 3}, {"motion_budget_s", 60.0}});
+  INFO(out.dump(1));
+  REQUIRE(out.contains("motions"));
+  CHECK(out.at("not_swept").empty());
+  CHECK(out.at("motions").at("budget_spent") == false);
+  for (const json& mr : out.at("motions").at("requirements"))
+    CHECK(mr.at("kinematics_only") == true);
+
+  // The tip's y at 90 degrees is 2 + arm_len at every point: each point's
+  // reading is its own copy's, not the base's.
+  for (double len : {12.0, 18.0, 24.0}) {
+    const json* pt = PointAt(out, "arm_len", len);
+    REQUIRE(pt != nullptr);
+    double gotY = 0.0;
+    for (const json& r : pt->at("requirements"))
+      if (r.at("name") == "tip y at 90")
+        gotY = r.at("value").get<double>();
+    CHECK(std::abs(gotY - (len + 2.0)) < 1e-4);
+  }
+
+  // Add motion_clean on the same study -> forces checkClash = true.
+  app.Call(
+      "add_requirement",
+      {{"name", "arm no clash"},
+       {"measure",
+        {{"kind", "motion_clean"}, {"document", asmId}, {"study", msId}}}});
+  const json outClash = app.Call(
+      "design_sweep",
+      {{"variables", vars}, {"samples", 3}, {"motion_budget_s", 60.0}});
+  INFO(outClash.dump(1));
+  bool sawNonKinematics = false;
+  for (const json& mr : outClash.at("motions").at("requirements"))
+    if (mr.at("name") == "arm no clash") {
+      CHECK(mr.at("kinematics_only") == false);
+      sawNonKinematics = true;
+    }
+  CHECK(sawNonKinematics);
+  // At arm_len = 24: tip reaches y = 26, smashing straight through Post
+  // [20..24].
+  const json* ptClash = PointAt(outClash, "arm_len", 24.0);
+  REQUIRE(ptClash != nullptr);
+  for (const json& r : ptClash->at("requirements"))
+    if (r.at("name") == "arm no clash")
+      CHECK(r.at("state") == "fail");
+  const json* ptClear = PointAt(outClash, "arm_len", 12.0);
+  REQUIRE(ptClear != nullptr);
+  for (const json& r : ptClear->at("requirements"))
+    if (r.at("name") == "arm no clash")
+      CHECK(r.at("state") == "pass");
+
+  // The same points again solve nothing: every run is in the cache by its
+  // inputs, so even a budget spent before the first point costs no reading.
+  const json again = app.Call(
+      "design_sweep",
+      {{"variables", vars}, {"samples", 3}, {"motion_budget_s", 1e-6}});
+  CHECK(again.at("motions").at("solved") == 0);
+  CHECK(again.at("motions").at("budget_spent") == false);
+  // New points with that budget: spent before they solve, each motion
+  // reading unresolved saying so.
+  const json tight = app.Call(
+      "design_sweep",
+      {{"variables", {{{"name", "arm_len"}, {"min", 13.0}, {"max", 23.0}}}},
+       {"samples", 3},
+       {"motion_budget_s", 1e-6}});
+  INFO(tight.dump(1));
+  CHECK(tight.at("motions").at("budget_spent") == true);
+  const json* spent = PointAt(tight, "arm_len", 13.0);
+  REQUIRE(spent != nullptr);
+  for (const json& r : spent->at("requirements"))
+    if (r.at("name") == "tip y at 90") {
+      CHECK(r.at("state") == "unresolved");
+      CHECK_THAT(r.at("note").get<std::string>(),
+                 ContainsSubstring("motion budget"));
+    }
+}
+
+TEST_CASE("a sweep measures beam study_result across variable changes",
+          "[requirements][design_sweep][fem][beam]") {
+  App app;
+  REQUIRE(ui::SetProjectVariable(app.state, "od", "25", "mm, tube OD"));
+  Document& doc = *app.state.document;
+  auto path = std::make_unique<CurveFeature>("Span CL", Curve3DKind::BentPath);
+  path->points = {{0, 0, 0}, {500, 0, 0}};
+  path->radius = ExprValue(40.0);
+  doc.AddFeature(std::move(path));
+  const uint64_t pathId = doc.GetFeature(0)->GetId();
+  auto pipe = std::make_unique<PipeFeature>("Span", pathId, 25.0, 2.0);
+  pipe->outerDiameter.expr = "od";
+  pipe->SetMaterial("steel_4130_normalized");
+  doc.AddFeature(std::move(pipe));
+  REQUIRE(doc.GetBodies().size() == 1);
+
+  fem::SimDocument sim;
+  sim.SetSubject({fem::SubjectKind::Part, app.PartId(), 0, "Span"});
+  fem::Study& st = sim.AddStudy("Cantilever");
+  st.model = fem::StudyModel::Beam;
+  fem::Load fixed;
+  fixed.id = sim.AllocateId();
+  fixed.type = fem::LoadType::Fixed;
+  fixed.pointsMm.push_back({ExprValue(0.0), ExprValue(0.0), ExprValue(0.0)});
+  st.loads.push_back(fixed);
+  fem::Load force;
+  force.id = sim.AllocateId();
+  force.type = fem::LoadType::Force;
+  force.pointsMm.push_back({ExprValue(500.0), ExprValue(0.0), ExprValue(0.0)});
+  force.magnitude = 500.0;
+  force.direction = {0, 0, -1};
+  st.loads.push_back(force);
+  const uint64_t sid = st.id;
+  REQUIRE(ui::AddSimulation(app.state, "Frame sim", std::move(sim)) == 1);
+  ui::SetActivePart(app.state, 0);
+
+  app.Call("add_requirement",
+           {{"name", "beam deflection"},
+            {"measure",
+             {{"kind", "study_result"},
+              {"document", app.PartId()},
+              {"study", sid},
+              {"quantity", "max_displacement"}}},
+            {"bound", {{"kind", "at_most"}, {"value", 5.0}}}});
+
+  const json out =
+      app.Call("design_sweep",
+               {{"variables", {{{"name", "od"}, {"min", 20.0}, {"max", 40.0}}}},
+                {"samples", 3},
+                {"study_budget_s", 60.0}});
+  INFO(out.dump(1));
+  CHECK(out.at("not_swept").empty());
+  const json* thin = PointAt(out, "od", 20.0);
+  const json* thick = PointAt(out, "od", 40.0);
+  REQUIRE(thin != nullptr);
+  REQUIRE(thick != nullptr);
+  double dThin = 0.0, dThick = 0.0;
+  for (const json& r : thin->at("requirements"))
+    if (r.at("name") == "beam deflection")
+      dThin = r.at("value").get<double>();
+  for (const json& r : thick->at("requirements"))
+    if (r.at("name") == "beam deflection")
+      dThick = r.at("value").get<double>();
+  CHECK(dThin > dThick * 3.0);
 }
 
 #ifdef HAVE_NETGEN
@@ -469,3 +748,65 @@ TEST_CASE("a sweep that solves studies states its budget and refuses "
   CHECK(ui::FindBackgroundJob(app.state, "design_sweep") == nullptr);
 }
 #endif // HAVE_NETGEN
+
+// A part that follows a Derived link to a rebuilt part would keep today's
+// copy of it at every point (the sweep's copies carry no links): what reads
+// it is listed as not swept, saying why, never measured stale.
+TEST_CASE("a sweep does not measure a part that follows a link to a rebuilt "
+          "one",
+          "[requirements][design_sweep]") {
+  App app;
+  REQUIRE(ui::SetProjectVariable(app.state, "w", "10", "mm"));
+  Document& source = *app.state.document;
+  const uint64_t sourceId = app.PartId();
+  auto box =
+      std::make_unique<BoxFeature>("Block", glm::dvec3(0.0), 10.0, 10.0, 10.0);
+  box->width.expr = "w";
+  source.AddFeature(std::move(box));
+  REQUIRE(source.GetBodies().size() == 1);
+  const json own =
+      app.Call("add_requirement",
+               {{"name", "source volume"},
+                {"measure", {{"kind", "volume"}, {"document", sourceId}}},
+                {"bound", {{"kind", "at_most"}, {"value", 1e6}}}});
+
+  const size_t copySlot = ui::AddPart(app.state, "Copy");
+  const uint64_t copyId = app.state.parts[copySlot].id;
+  Document& host = *app.state.document;
+  auto d = std::make_unique<DerivedFeature>("Block copy", sourceId);
+  d->sourceName = "Source";
+  d->reference = false;
+  d->follow = true;
+  REQUIRE(derived::TakeSnapshot(*d, source, host).empty());
+  host.AddFeature(std::move(d));
+  const json linked =
+      app.Call("add_requirement",
+               {{"name", "copy volume"},
+                {"measure", {{"kind", "volume"}, {"document", copyId}}},
+                {"bound", {{"kind", "at_most"}, {"value", 1e6}}}});
+
+  const json out =
+      app.Call("design_sweep",
+               {{"variables", {{{"name", "w"}, {"min", 5.0}, {"max", 20.0}}}},
+                {"samples", 2}});
+  INFO(out.dump(1));
+  bool listed = false;
+  for (const json& n : out.at("not_swept"))
+    if (n.at("id") == linked.at("id")) {
+      listed = true;
+      CHECK_THAT(n.at("why").get<std::string>(),
+                 ContainsSubstring("'Copy' follows a link to"));
+    }
+  CHECK(listed);
+  const json* wide = PointAt(out, "w", 20.0);
+  REQUIRE(wide != nullptr);
+  bool measured = false;
+  for (const json& r : wide->at("requirements")) {
+    CHECK(r.at("id") != linked.at("id"));
+    if (r.at("id") == own.at("id")) {
+      measured = true;
+      CHECK(std::abs(r.at("value").get<double>() - 2000.0) < 1e-6);
+    }
+  }
+  CHECK(measured);
+}

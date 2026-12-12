@@ -882,6 +882,71 @@ class App(_RpcSurface):
                            f"design_sweep_result {{job: {job}}})")
         return self.call("design_sweep_result", job=job)
 
+    def search(
+        self,
+        variables,
+        *,
+        max_evaluations: int,
+        budget_s: float,
+        poll: float = 0.5,
+        timeout: float = 3600.0,
+        **options,
+    ) -> dict[str, Any]:
+        """Search variables over isolated copies to satisfy requirements and
+        minimise objectives (docs/requirements/README.md#optimize):
+
+            app.search({"l1": (20, 80), "l2": (20, 80)},
+                       max_evaluations=40, budget_s=10.0)
+            app.search({"bolt_d": [4.0, 5.0, 6.0]},
+                       max_evaluations=10, budget_s=10.0)
+
+        `variables` is `{name: (min, max)}` for continuous ranges,
+        `{name: [values...]}` for discrete candidates, or `optimize`'s full
+        variable spec list (`{name, min, max, scope?} | {name, values, scope?} |
+        {name, table, column, scope?}`). Runs `optimize` as an async job,
+        follows it by id, and returns `optimize_result`'s answer. Named
+        `search` so `app.optimize(...)` keeps direct access to the RPC."""
+        params = dict(options)
+        if isinstance(variables, dict):
+            var_list = []
+            for k, v in variables.items():
+                if isinstance(v, list):
+                    var_list.append({"name": k, "values": v})
+                elif isinstance(v, tuple) and len(v) == 2:
+                    var_list.append({"name": k, "min": v[0], "max": v[1]})
+                elif isinstance(v, dict):
+                    entry = dict(v)
+                    entry.setdefault("name", k)
+                    var_list.append(entry)
+                else:
+                    raise SdkError(
+                        f"variable '{k}': pass (min, max) or [values...], not {v!r}"
+                    )
+            params["variables"] = var_list
+        else:
+            params["variables"] = list(variables)
+        params["max_evaluations"] = max_evaluations
+        params["budget_s"] = budget_s
+        params["async"] = True
+        job = self.call("optimize", **params)["job"]
+        deadline = time.monotonic() + timeout
+        while True:
+            st = self.call("study_status", job=job)
+            if not st.get("running"):
+                break
+            if time.monotonic() > deadline:
+                self.call("cancel_study", job=job)
+                raise SdkError(f"optimize: not done in {timeout:g} s; cancelled")
+            time.sleep(poll)
+        if st.get("outcome") == "failed":
+            raise SdkError(f"optimize failed: {st.get('error')}")
+        if st.get("outcome") != "done":
+            raise SdkError(
+                f"optimize {st.get('outcome')}: {st.get('cancel_reason', '')} "
+                f"(partial job id: {job})"
+            )
+        return self.call("optimize_result", job=job)
+
 
 def _open_tab(app, name, kind, create, reuse=False):
     if reuse and not create:

@@ -43,6 +43,13 @@ struct DesignSweepDrawn {
   int points = 0, failing = 0;
   std::string firstFailingWhy;
   bool cancelled = false;
+  uint64_t optimizeJob = 0;
+  bool optimizeDone = false;
+  bool optimizeFeasible = false;
+  double optimizeCost = 0.0;
+  size_t optimizeEvaluations = 0;
+  std::string optimizeStoppedBy;
+  nlohmann::json optimizeBestValues;
 };
 const DesignSweepDrawn& DesignSweepDrawnForTest();
 
