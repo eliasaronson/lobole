@@ -2325,7 +2325,8 @@ static constexpr MethodDoc SimulationMethods[] = {
      "and a source's their applied power), `balance` {in_w, out_w, "
      "imbalance_w}, and where the material has a service temperature "
      "temperature_margin_k, service_max_c and service_basis; the top level "
-     "the peaks {value, at, body}, temperature_margin_k {value, body, "
+     "the peaks {value, at, body} (null when no body was solved), "
+     "temperature_margin_k {value, body, "
      "service_max_c, basis}, `convergence` (on the peak temperature rise), "
      "`warnings` (bulk_conductivity: true when a printed material's "
      "conductivity is its bulk resin's), "
@@ -2363,7 +2364,9 @@ static constexpr MethodDoc SimulationMethods[] = {
      "(its torque over that rotation). `members` [names] answers those "
      "members only, each a body or a Pipe name (an unknown one refused "
      "naming them): their rows, and each case's maxima and the receipt "
-     "over them. Solved on CalculiX (set_study solver: calculix), "
+     "over them; on any study that is not a beam (a topology one "
+     "included) `nodes`, `rotation` and `members` are refused. Solved on "
+     "CalculiX (set_study solver: calculix), "
      "`in_house_agreement` {max_displacement_rel, max_von_mises_rel} "
      "compares it with the in-house beams' answer "
      "(docs/simulation/README.md#a-beam-study-on-calculix).",
@@ -3580,9 +3583,15 @@ BuildStudyResultOf(ui::AppState& state, Host& host, uint64_t id, bool isRun,
     out.elements = elements;
     out.bodies.emplace().emplace<std::vector<ThermalBodyResult>>(
         std::move(bodies));
-    out.max_temperature_c = std::move(maxT);
-    out.min_temperature_c = std::move(minT);
-    out.max_heat_flux_w_m2 = std::move(maxFlux);
+    // With no body solved there is no peak: null, not a zero at the origin.
+    out.max_temperature_c.emplace();
+    out.min_temperature_c.emplace();
+    out.max_heat_flux_w_m2.emplace();
+    if (!first) {
+      *out.max_temperature_c = maxT;
+      *out.min_temperature_c = minT;
+      *out.max_heat_flux_w_m2 = maxFlux;
+    }
     out.stale = host.Stale(id);
     out.convergence = ConvergenceOf(rt->convergence);
     if (haveMargin)

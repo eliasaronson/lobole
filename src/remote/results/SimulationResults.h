@@ -1650,9 +1650,10 @@ struct StudyResultAnswer {
   std::optional<std::vector<std::string>> members_asked;
   std::optional<std::vector<std::string>> not_checked;
   std::optional<bool> free;
-  std::optional<SimBodyPeak> max_temperature_c;
-  std::optional<SimBodyPeak> min_temperature_c;
-  std::optional<SimBodyPeak> max_heat_flux_w_m2;
+  // A thermal result's peaks; null when the study solved no body.
+  std::optional<remote::Nullable<SimBodyPeak>> max_temperature_c;
+  std::optional<remote::Nullable<SimBodyPeak>> min_temperature_c;
+  std::optional<remote::Nullable<SimBodyPeak>> max_heat_flux_w_m2;
   std::optional<ThermalMarginSummary> temperature_margin_k;
   std::optional<remote::Nullable<double>> buckling_factor;
   std::optional<remote::Nullable<double>> governing_factor;

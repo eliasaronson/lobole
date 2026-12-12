@@ -17,6 +17,7 @@
 #include "core/io/Autosaver.h"
 #include "core/io/Checkpoints.h"
 #include "remote/RemoteProject.h"
+#include "remote/RemoteSimulation.h"
 #include "remote/RpcParams.h"
 #include "ui/AppActionsInternal.h" // SlotSim
 #include "ui/AppState.h"
@@ -897,4 +898,47 @@ TEST_CASE("A project's recovered part sidecar moves its studies into a "
   Autosaver::Clear(lob.string());
   std::error_code ec;
   fs::remove_all(root, ec);
+}
+
+// study_results reads what the study holds and refuses what it cannot
+// answer (docs/simulation/README.md#beam-studies): a beam probe on a study
+// that is not a beam is refused, whatever its type -- a topology result
+// once dropped them silently -- and a thermal result that solved no body
+// has no peak, answered null rather than a zero at the origin.
+TEST_CASE("study_results refuses beam probes off a beam and answers a "
+          "bodiless thermal peak null",
+          "[fem][simdoc][rpc]") {
+  ui::AppState state = StateWithBox();
+  fem::SimDocument sim;
+  sim.SetSubject({fem::SubjectKind::Part, state.parts[0].id, 0, "Part 1"});
+  const uint64_t topo = sim.AddStudy("Topo", fem::AnalysisType::Topology).id;
+  const uint64_t heat = sim.AddStudy("Heat", fem::AnalysisType::Thermal).id;
+  REQUIRE(ui::AddSimulation(state, "Sim", std::move(sim)) == 1);
+  state.sim->StoreStudyResults(topo, fem::StudyRuntime{});
+  state.sim->StoreStudyResults(heat, fem::StudyRuntime{});
+  const auto call = [&](const nlohmann::json& p) {
+    return remote::HandleSimulationRpc(state, state.document.get(),
+                                       "study_results", remote::RpcParams(p));
+  };
+
+  const auto plain = call({{"study", topo}});
+  REQUIRE(plain.has_value());
+  CHECK(plain->at("type") == "topology");
+  for (const char* probe : {"nodes", "rotation", "members"}) {
+    INFO(probe);
+    nlohmann::json p = {{"study", topo}};
+    p[probe] = probe == std::string("nodes") ? nlohmann::json(true)
+                                             : nlohmann::json::array();
+    CHECK_THROWS_WITH(call(p), ContainsSubstring("read a beam study's"));
+  }
+
+  const auto thermal = call({{"study", heat}});
+  REQUIRE(thermal.has_value());
+  CHECK(thermal->at("type") == "thermal");
+  for (const char* k :
+       {"max_temperature_c", "min_temperature_c", "max_heat_flux_w_m2"}) {
+    INFO(k);
+    REQUIRE(thermal->contains(k));
+    CHECK(thermal->at(k).is_null());
+  }
 }
