@@ -1,0 +1,8 @@
+{"features": 1, "bodies": 1,
+ "volumes": [16000.0],
+ "requirements": [
+   {"name": "firewall shields the driver", "kind": "line_of_sight",
+    "bound": "at_most", "revision": 1, "evidence": false},
+   {"name": "anti-dive over the travel", "kind": "motion_value",
+    "bound": "within", "revision": 1, "evidence": false}
+ ]}

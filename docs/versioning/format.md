@@ -417,6 +417,7 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
+| vNEXT | A requirement's measure kind `line_of_sight` {`document` (an assembly), `from` (a region, a list of regions, or {`groups` [{`name`?, `points_mm`, `ignore`?}]}), `to` (a region or a list), `expect`: `clear`\|`blocked`, `by`? (required with `blocked`, refused with `clear`), `ignore`?, `spacing_mm`?, `motion_study`?}, a region {`points_mm`} or {`occurrence`, `bodies`? \| `faces`?, `clip`? {`origin_mm`, `normal`}} ([line of sight](../inspect/README.md#line-of-sight)); and `motion_value` widened: a formula over named readings (`readings` {name: reading} + `expression` + `unit`?) in place of `reading`, and points and directions constructed per sample (`through`/`point`+`direction` lines, `intersect`, `velocity`, `square_to`, `instant_centre`, `lowest_on`, `mirror`) ([motion values](../requirements/README.md#motion-values)). Both or neither of `reading` and a formula, `unit` without a formula, an unknown `expect` and an unknown construction key are refused; a build that does not know the kind or the keys refuses the file. Golden `vNEXT-sight-and-formula-requirements` |
 
 ## Paths in a project
 

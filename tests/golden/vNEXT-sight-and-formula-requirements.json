@@ -1,0 +1,46 @@
+{
+  "format": "designer-document",
+  "version": 278,
+  "parameters": [
+    {"name": "cg_height", "expression": "300"}
+  ],
+  "requirements": [
+    {"id": 1, "name": "firewall shields the driver", "revision": 1,
+     "measure": {"kind": "line_of_sight", "document": 4,
+                 "from": {"groups": [{"name": "cells",
+                                      "points_mm": [[0, 0, 100], [0, 50, 100]]}]},
+                 "to": {"occurrence": 3, "bodies": [0]},
+                 "expect": "blocked", "by": [5],
+                 "ignore": [{"occurrence": 6, "bodies": ["Cover"]}],
+                 "spacing_mm": 20, "motion_study": 9},
+     "bound": {"kind": "at_most", "value": 0}},
+    {"id": 2, "name": "anti-dive over the travel", "revision": 1,
+     "measure": {"kind": "motion_value", "document": 4, "study": 9,
+                 "readings": {
+                   "pitch": {"quantity": "angle",
+                             "a": {"square_to": {"direction": {"occurrence": 3, "direction": [1, 0, 0]},
+                                                 "in": {"normal": [0, 1, 0]}}},
+                             "b": [0, 0, 1], "about": [0, 1, 0]},
+                   "ic_height": {"quantity": "position",
+                                 "a": {"intersect": [
+                                         {"through": [{"occurrence": 3, "point_mm": [0, 0, 0]},
+                                                      {"occurrence": 3, "point_mm": [10, 0, 5]}]},
+                                         {"through": [{"occurrence": 3, "point_mm": [0, 0, 20]},
+                                                      {"occurrence": 3, "point_mm": [10, 0, 15]}]}],
+                                       "plane": {"normal": [0, 1, 0]}},
+                                 "along": [0, 0, 1]},
+                   "lift": {"quantity": "distance",
+                            "a": {"lowest_on": {"circle": {"centre": {"occurrence": 3, "point_mm": [0, 0, 300]},
+                                                           "axis": [0, 1, 0], "radius_mm": 300},
+                                                "along": [0, 0, -1]}},
+                            "b": {"occurrence": 3, "point_mm": [0, 0, 0]}}},
+                 "expression": "tan(pitch) * (ic_height + lift) / cg_height * 100",
+                 "unit": "percent",
+                 "take": "max"},
+     "bound": {"kind": "within", "min": 10, "max": 40}}
+  ],
+  "features": [
+    {"type": "Box", "name": "Plate", "id": 1, "position": [0, 0, 0],
+     "width": 80, "depth": 40, "height": 5}
+  ]
+}
