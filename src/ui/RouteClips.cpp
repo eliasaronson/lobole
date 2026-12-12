@@ -21,6 +21,7 @@
 #include "ui/JointTool.h"
 #include "ui/MotionActions.h"
 #include "ui/RouteActions.h"
+#include "ui/RouteTool.h"
 
 #include <BRepBuilderAPI_MakeVertex.hxx>
 #include <BRepExtrema_DistShapeShape.hxx>
@@ -604,6 +605,158 @@ bool ClipRoute(AppState& state, const ClipRouteAsk& ask,
   }
   fold();
   (void)SolveActiveAssembly(state);
+  return true;
+}
+
+// The GUI's Find clip sites (docs/assemblies/routing.md#in-the-gui).
+
+std::vector<ClipChoice> ClipPartsFor(AppState& state, const Route& r) {
+  std::vector<ClipChoice> out;
+  if (!r.solved)
+    return out;
+  const double od = r.solved->section.odMm;
+  const double square =
+      std::sin(route::kSquareDeg * 3.14159265358979323846 / 180.0);
+  for (const PartSlot& slot : state.parts) {
+    if (slot.kind != DocKind::Part || IsRoutePart(state, slot.id))
+      continue;
+    Document* part = PartDocById(state, slot.id);
+    if (part == nullptr)
+      continue;
+    std::vector<const FrameFeature*> frames;
+    for (int i = 0; i < part->FeatureCount(); i++)
+      if (const auto* f =
+              dynamic_cast<const FrameFeature*>(part->GetFeature(i)))
+        frames.push_back(f);
+    for (const FrameFeature* bore : frames) {
+      if (!bore->route || bore->route->boreMm.value + 1e-9 < od)
+        continue;
+      const glm::dvec3 bz = glm::normalize(bore->ZAxis());
+      for (const FrameFeature* seat : frames) {
+        if (seat == bore)
+          continue;
+        const glm::dvec3 sz = glm::normalize(seat->ZAxis());
+        if (std::abs(glm::dot(bz, sz)) > square ||
+            !(glm::dot(seat->Origin() - bore->Origin(), sz) > 0.0))
+          continue;
+        ClipChoice c;
+        c.part = slot.id;
+        c.frame = bore->GetId();
+        c.seat = seat->GetId();
+        c.name = slot.name + ": " + bore->GetName();
+        c.boreMm = bore->route->boreMm.value;
+        out.push_back(c);
+        break;
+      }
+    }
+  }
+  std::stable_sort(out.begin(), out.end(),
+                   [](const ClipChoice& a, const ClipChoice& b) {
+                     return a.boreMm < b.boreMm;
+                   });
+  return out;
+}
+
+bool FindClipSitesInPanel(AppState& state, uint64_t id, const ClipChoice& clip,
+                          std::string* why) {
+  RouteSession& s = RouteSessionOf(state);
+  s.clipSites = RouteSession::ClipSites{};
+  if (!state.assembly)
+    return false;
+  ClipSiteAsk ask;
+  ask.route = id;
+  ask.clip = ClipPart{clip.part, clip.frame, clip.seat, 0};
+  // Anything placed but the route parts and the clips already there.
+  for (const Occurrence& o : state.assembly->GetOccurrences())
+    if (o.refKind != OccurrenceRef::Part ||
+        (o.partId != clip.part && !IsRoutePart(state, o.partId)))
+      ask.on.push_back({o.id});
+  route::Sites found;
+  if (!FindRouteClipSites(state, ask, found, why))
+    return false;
+  RouteSession::ClipSites& cs = s.clipSites;
+  cs.route = id;
+  cs.asmVersion = state.assembly->Version();
+  cs.clipPart = clip.part;
+  cs.clipFrame = clip.frame;
+  cs.clipSeat = clip.seat;
+  cs.on = ask.on;
+  cs.supports = found.supports.size();
+  cs.widthMm = found.stepMm * 2.0;
+  cs.boreMm = clip.boreMm;
+  for (size_t i = 0; i < found.supports.size(); i++) {
+    const route::SiteWindow& w = found.supports[i];
+    if (w.candidates.empty())
+      cs.unsupported++;
+    // Shown: the chosen one, then the best of the rest at least a clip's
+    // width from each shown -- every candidate, half a width apart, would
+    // be a solid tube of rings.
+    std::vector<size_t> shown;
+    if (w.chosen >= 0)
+      shown.push_back(static_cast<size_t>(w.chosen));
+    for (size_t k = 0; k < w.candidates.size(); k++) {
+      if (static_cast<int>(k) == w.chosen)
+        continue;
+      bool apart = true;
+      for (const size_t j : shown)
+        apart = apart && std::abs(w.candidates[j].sMm - w.candidates[k].sMm) >=
+                             cs.widthMm;
+      if (apart)
+        shown.push_back(k);
+    }
+    for (const size_t k : shown) {
+      const route::SiteCandidate& c = w.candidates[k];
+      RouteSession::ClipSites::Site site;
+      site.at = c.at;
+      site.foot = c.foot;
+      site.direction = c.direction;
+      site.on = {c.onRoot};
+      site.on.insert(site.on.end(), c.onInner.begin(), c.onInner.end());
+      site.onName = c.on;
+      site.standOffMm = c.standOffMm;
+      site.support = i;
+      site.chosen = static_cast<int>(k) == w.chosen;
+      cs.sites.push_back(std::move(site));
+    }
+  }
+  int chosen = 0;
+  for (const auto& site : cs.sites)
+    chosen += site.chosen ? 1 : 0;
+  cs.summary =
+      std::format("{} support{} wanted, {} site{} shown, {} chosen",
+                  cs.supports, cs.supports == 1 ? "" : "s", cs.sites.size(),
+                  cs.sites.size() == 1 ? "" : "s", chosen);
+  if (cs.unsupported > 0)
+    cs.summary += std::format("; {} with no surface in reach", cs.unsupported);
+  return true;
+}
+
+bool PlaceChosenClips(AppState& state, std::string* why) {
+  RouteSession& s = RouteSessionOf(state);
+  RouteSession::ClipSites& cs = s.clipSites;
+  const auto fail = [&](const std::string& w) {
+    if (why)
+      *why = w;
+    return false;
+  };
+  if (cs.route == 0 || !state.assembly)
+    return fail("no clip sites found: Find clip sites first");
+  if (state.assembly->Version() != cs.asmVersion)
+    return fail("the assembly changed since the sites were found: find them "
+                "again");
+  ClipRouteAsk ask;
+  ask.search.route = cs.route;
+  ask.search.clip = ClipPart{cs.clipPart, cs.clipFrame, cs.clipSeat, 0};
+  ask.search.on = cs.on;
+  for (const auto& site : cs.sites)
+    if (site.chosen)
+      ask.sites.push_back({site.at, site.on});
+  if (ask.sites.empty())
+    return fail("no site chosen: click a ghost clip to choose it");
+  std::vector<ClipPlaced> placed;
+  if (!ClipRoute(state, ask, placed, why))
+    return false;
+  cs = RouteSession::ClipSites{};
   return true;
 }
 

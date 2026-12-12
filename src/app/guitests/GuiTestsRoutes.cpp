@@ -267,6 +267,87 @@ double DistanceToLine(const std::vector<glm::dvec3>& line, glm::dvec3 p) {
   return best;
 }
 
+// A run 600 mm along X between two ports, a plate whose top is 20 mm under
+// it, and a clip part: a 10 mm wide block round a 12 mm bore along X, its
+// seat 20 mm under the bore. The hose may go 250 mm unsupported, so its
+// clip_spacing fails until it is clipped.
+struct ClipRig {
+  uint64_t route = 0, clipPart = 0, plateOcc = 0;
+};
+
+ClipRig BuildClipRig(ImGuiTestContext* ctx) {
+  ClipRig r;
+  ctx->SetRef("//##MainMenuBar");
+  ctx->MenuClick("File/New");
+  ctx->Yield();
+  s_App->parts[0].name = "Fitting";
+  const uint64_t outlet = AddFrame(*Doc(), "outlet", {0, 0, 0}, {1, 0, 0}, 12);
+  const uint64_t fitting = s_App->parts[0].id;
+  ui::AddPart(*s_App, "Block");
+  const uint64_t inlet = AddFrame(*Doc(), "inlet", {0, 0, 0}, {-1, 0, 0}, 12);
+  const uint64_t block = s_App->parts.back().id;
+  ui::AddPart(*s_App, "Plate");
+  Doc()->AddFeature(std::make_unique<BoxFeature>(
+      "Plate", glm::dvec3(-50, -30, -50), 700.0, 10.0, 100.0));
+  Doc()->Regenerate();
+  const uint64_t plate = s_App->parts.back().id;
+  ui::AddPart(*s_App, "P-clip");
+  AddFrame(*Doc(), "bore", {0, 0, 0}, {1, 0, 0}, 12);
+  AddFrame(*Doc(), "seat", {0, -20, 0}, {0, -1, 0}, 0);
+  Doc()->AddFeature(std::make_unique<BoxFeature>(
+      "Clip", glm::dvec3(-5, -20, -8), 10.0, 28.0, 16.0));
+  Doc()->Regenerate();
+  r.clipPart = s_App->parts.back().id;
+
+  ui::SetActivePart(*s_App, ui::AddAssembly(*s_App, "Rig"));
+  const auto place = [](const char* name, uint64_t part, glm::dvec3 at) {
+    Occurrence o;
+    o.name = name;
+    o.partId = part;
+    o.fixed = true;
+    o.position = at;
+    return s_App->assembly->AddOccurrence(o);
+  };
+  const uint64_t a = place("Fitting", fitting, {0, 0, 0});
+  const uint64_t b = place("Block", block, {600, 0, 0});
+  r.plateOcc = place("Plate", plate, {0, 0, 0});
+  ui::SolveActiveAssembly(*s_App);
+  Route h;
+  h.name = "Hose";
+  h.kind = RouteKind::Hose;
+  h.section.odMm = 10.0;
+  h.section.wallMm = 2.0;
+  h.section.minBendRadiusMm = 40.0;
+  h.maxUnsupportedMm = 250.0;
+  RouteNode n1;
+  n1.id = 1;
+  n1.at.occurrenceId = a;
+  n1.at.anchor.frameId = outlet;
+  RouteNode n2;
+  n2.id = 2;
+  n2.at.occurrenceId = b;
+  n2.at.anchor.frameId = inlet;
+  h.nodes = {n1, n2};
+  std::string why;
+  r.route = ui::AddRoute(*s_App, h, &why);
+  ctx->Yield(3);
+  // From above the plate's edge, the whole run in view.
+  const glm::vec3 mid(300.0f, -10.0f, 0.0f);
+  s_App->camera->StopAnimation();
+  s_App->camera->SetTarget(mid);
+  s_App->camera->SetUp(glm::vec3(0, 1, 0));
+  s_App->camera->SetPosition(mid + glm::vec3(0.0f, 0.0f, 900.0f));
+  ctx->Yield(3);
+  return r;
+}
+
+int ChosenSites() {
+  int n = 0;
+  for (const auto& site : s_App->routeSession->clipSites.sites)
+    n += site.chosen ? 1 : 0;
+  return n;
+}
+
 } // namespace
 
 void RegisterRouteGuiTests(ImGuiTestEngine* engine) {
@@ -1216,5 +1297,130 @@ void RegisterRouteGuiTests(ImGuiTestEngine* engine) {
     Undo(ctx);
     IM_CHECK_EQ(s_App->drawing->ViewCount(), size_t{0});
     IM_CHECK_EQ(s_App->drawing->NoteCount(), size_t{0});
+  };
+
+  // Find clip sites (docs/assemblies/routing.md#in-the-gui): a failing
+  // clip_spacing row offers it; the sites are drawn on the run, a click
+  // lets one go and takes it again, and Place clips the run in one undo
+  // step.
+  t = IM_REGISTER_TEST(engine, "routes", "clip_sites_are_found_and_placed");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    const ClipRig r = BuildClipRig(ctx);
+    IM_CHECK_NE(r.route, uint64_t{0});
+    const std::string id = std::to_string(r.route);
+    ctx->ItemClick(("//###Model/###route_row_" + id).c_str());
+    ctx->Yield(2);
+    const auto spacing = [&]() -> std::string {
+      for (const route::Check& c :
+           s_App->assembly->FindRouteById(r.route)->solved->checks)
+        if (c.name == "clip_spacing")
+          return c.status;
+      return {};
+    };
+    IM_CHECK_EQ(spacing(), std::string("fail"));
+    const uint64_t version = s_App->assembly->Version();
+    const size_t undo0 = UndoDepth();
+    ctx->ItemClick(("//###Model/###route_find_clips_" + id).c_str());
+    ctx->Yield(3);
+    const ui::RouteSession::ClipSites& cs = s_App->routeSession->clipSites;
+    IM_CHECK_EQ(cs.route, r.route);
+    IM_CHECK_EQ(cs.supports, size_t{2}); // 600 mm at 250
+    IM_CHECK_EQ(ChosenSites(), 2);
+    IM_CHECK(cs.sites.size() > 2);
+    // The search changed nothing.
+    IM_CHECK_EQ(s_App->assembly->Version(), version);
+    IM_CHECK_EQ(UndoDepth(), undo0);
+    GuiShot(ctx, "routes_clip_sites");
+
+    // A click on a chosen site lets it go; again, takes it back.
+    size_t first = 0;
+    while (!cs.sites[first].chosen)
+      first++;
+    const glm::vec3 at(cs.sites[first].at);
+    ctx->MouseMoveToPos(WorldToWindow(at));
+    ctx->Yield(2);
+    ctx->MouseClick(ImGuiMouseButton_Left);
+    ctx->Yield(2);
+    IM_CHECK_EQ(ChosenSites(), 1);
+    ctx->MouseClick(ImGuiMouseButton_Left);
+    ctx->Yield(2);
+    IM_CHECK_EQ(ChosenSites(), 2);
+
+    ctx->ItemClick(("//###Model/###route_place_clips_" + id).c_str());
+    ctx->Yield(3);
+    const Route* h = s_App->assembly->FindRouteById(r.route);
+    IM_CHECK_EQ(h->nodes.size(), size_t{4});
+    IM_CHECK(h->error.empty());
+    IM_CHECK_EQ(spacing(), std::string("pass"));
+    IM_CHECK_EQ(UndoDepth(), undo0 + 1);
+    IM_CHECK_EQ(s_App->routeSession->clipSites.route, uint64_t{0});
+    int clips = 0;
+    for (const Occurrence& o : s_App->assembly->GetOccurrences())
+      clips += o.partId == r.clipPart ? 1 : 0;
+    IM_CHECK_EQ(clips, 2);
+    int joints = 0;
+    for (const Mate& m : s_App->assembly->GetMates())
+      joints += m.joint ? 1 : 0;
+    IM_CHECK_EQ(joints, 2);
+
+    // One Ctrl+Z takes clips, stops and joints back together.
+    Undo(ctx);
+    h = s_App->assembly->FindRouteById(r.route);
+    IM_CHECK_EQ(h->nodes.size(), size_t{2});
+    clips = 0;
+    for (const Occurrence& o : s_App->assembly->GetOccurrences())
+      clips += o.partId == r.clipPart ? 1 : 0;
+    IM_CHECK_EQ(clips, 0);
+    IM_CHECK(s_App->assembly->GetMates().empty());
+  };
+
+  // A span row: a hose through a clip has two spans; one given its own
+  // slack (10 %) takes it -- its length over its taut -- while the other
+  // keeps the route's 5 %; each edit one set_route, undone.
+  t = IM_REGISTER_TEST(engine, "routes", "a_span_takes_its_own_slack");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    const Rig r = BuildRig(ctx, {160.0, 60.0, 20.0});
+    RouteNode clipStop;
+    clipStop.kind = RouteNodeKind::Stop;
+    clipStop.at.occurrenceId = r.clipOcc;
+    clipStop.at.anchor.frameId = r.clipFrame;
+    const uint64_t hose = AddHose(r, {clipStop});
+    IM_CHECK_NE(hose, uint64_t{0});
+    const std::string id = std::to_string(hose);
+    ctx->ItemClick(("//###Model/###route_row_" + id).c_str());
+    ctx->Yield(2);
+    const auto span = [&](uint64_t from) {
+      double len = 0.0, taut = 0.0;
+      for (const route::Solved::Segment& g :
+           s_App->assembly->FindRouteById(hose)->solved->segments)
+        if (g.span && g.span->first == from) {
+          len += g.lengthMm;
+          taut += g.tautMm;
+        }
+      return len / taut;
+    };
+    const std::string sid = id + "_1_2";
+    const size_t undo0 = UndoDepth();
+    ctx->ItemClick(("//###Model/###route_span_slack_" + sid).c_str());
+    ctx->Yield(3);
+    IM_CHECK_EQ(UndoDepth(), undo0 + 1);
+    const Route* h = s_App->assembly->FindRouteById(hose);
+    IM_CHECK_EQ(h->spans.size(), size_t{1});
+    IM_CHECK(h->spans[0].slackPct.has_value());
+    ctx->ItemInputValue(("//###Model/###route_span_value_" + sid).c_str(),
+                        "10");
+    ctx->Yield(3);
+    h = s_App->assembly->FindRouteById(hose);
+    IM_CHECK_STR_EQ(s_App->routeSession->panelMessage.c_str(), "");
+    IM_CHECK(h->error.empty());
+    IM_CHECK(std::abs(*h->spans[0].slackPct - 10.0) < 1e-9);
+    IM_CHECK(std::abs(span(1) - 1.10) < 0.01);
+    IM_CHECK(std::abs(span(2) - 1.05) <
+             0.01); // the other keeps the route's 5 %
+    IM_CHECK_EQ(UndoDepth(), undo0 + 2);
+    GuiShot(ctx, "routes_span_rows");
+    Undo(ctx);
+    Undo(ctx);
+    IM_CHECK(s_App->assembly->FindRouteById(hose)->spans.empty());
   };
 }

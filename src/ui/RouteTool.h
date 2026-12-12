@@ -136,6 +136,33 @@ struct RouteSession {
 
   // The route the panel shows the details of.
   uint64_t selectedRoute = 0;
+
+  // Find clip sites (docs/assemblies/routing.md#in-the-gui): the sites
+  // found for one route, for the assembly as it was (`asmVersion`): each
+  // drawn on the run as a ghost clip -- those at least a clip's width apart
+  // -- the chosen ones solid; a click on one toggles it, and Place clips the
+  // chosen (clip_route).
+  struct ClipSites {
+    uint64_t route = 0;
+    uint64_t asmVersion = 0;
+    uint64_t clipPart = 0, clipFrame = 0, clipSeat = 0;
+    struct Site {
+      glm::dvec3 at{0.0}, foot{0.0}, direction{0.0};
+      std::vector<uint64_t> on;
+      std::string onName;
+      double standOffMm = 0.0;
+      size_t support = 0;
+      bool chosen = false;
+    };
+    std::vector<Site> sites;
+    std::vector<std::vector<uint64_t>> on; // what was searched
+    size_t supports = 0, unsupported = 0;
+    double widthMm = 0.0, boreMm = 0.0;
+    std::string summary;
+  } clipSites;
+  // The clip part the panel's Find clip sites uses, per route; 0: the
+  // default (ClipPartsFor's first).
+  std::map<uint64_t, uint64_t> clipPartFor;
   // What the last panel edit was refused for, shown under the route.
   std::string panelMessage;
   // A check row clicked: its worst place, marked in the viewport.
@@ -224,6 +251,24 @@ void AppendRouteOverlay(AppState& state, std::vector<PrimVertex>& out);
 // (insert_route_node). Folded into the drag's undo step. Returns how many
 // it inserted; `why` gets a refusal.
 int DropClipsOnRoutes(AppState& state, uint64_t occId, std::string* why);
+
+// The parts that can be a clip on route `r`: each with a Frame whose route
+// bore passes the run and another Frame square to it standing out from it
+// (its seat), nearest bore first. Their frames, as ClipPart holds them.
+struct ClipChoice {
+  uint64_t part = 0, frame = 0, seat = 0;
+  std::string name;
+  double boreMm = 0.0;
+};
+std::vector<ClipChoice> ClipPartsFor(AppState& state, const Route& r);
+// Finds the clip sites of route `id` with `clip` on every top-level
+// occurrence but the route parts and the clip's own placements, into the
+// session (`clipSites`). False with `why`.
+bool FindClipSitesInPanel(AppState& state, uint64_t id, const ClipChoice& clip,
+                          std::string* why);
+// clip_route over the session's chosen sites: one undo step. False with
+// `why`.
+bool PlaceChosenClips(AppState& state, std::string* why);
 
 // The Route command's tool window.
 void DrawRouteToolWindow(AppState& state);

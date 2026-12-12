@@ -50,6 +50,7 @@ uint64_t ViaHandleId(uint64_t route, uint64_t node) {
 const glm::vec3 kPortColour(0.98f, 0.62f, 0.18f);     // a port with a bore
 const glm::vec3 kBarePortColour(0.55f, 0.55f, 0.58f); // a frame without one
 const glm::vec3 kViaColour(0.35f, 0.85f, 0.95f);
+const glm::vec3 kClipColour(0.55f, 0.95f, 0.45f);
 const glm::vec4 kPreviewColour(0.98f, 0.62f, 0.18f, 1.0f);
 const glm::vec4 kLiveColour(0.35f, 0.85f, 0.95f, 1.0f);
 const glm::vec4 kSelectedColour(1.0f, 0.86f, 0.30f, 0.9f);
@@ -763,6 +764,35 @@ bool HandleRouteInput(AppState& state, bool overViewport) {
     return true;
   }
 
+  // A clip site found (the panel's Find clip sites): a click on one
+  // chooses it or lets it go -- one per support, so choosing one lets go
+  // of the support's other. The nearest within a few pixels.
+  if (clicked && state.hoveredHandle == 0 && s.clipSites.route != 0 &&
+      state.assembly->Version() == s.clipSites.asmVersion) {
+    RouteSession::ClipSites& cs = s.clipSites;
+    const float reachPx = Glyph().reveal * 0.5f;
+    const ImVec2 m = ImGui::GetIO().MousePos;
+    int best = -1;
+    float bestD2 = reachPx * reachPx;
+    for (size_t i = 0; i < cs.sites.size(); i++) {
+      const glm::vec2 at = WorldToScreen(state, glm::vec3(cs.sites[i].at));
+      const float d2 =
+          (at.x - m.x) * (at.x - m.x) + (at.y - m.y) * (at.y - m.y);
+      if (d2 < bestD2) {
+        bestD2 = d2;
+        best = static_cast<int>(i);
+      }
+    }
+    if (best >= 0) {
+      RouteSession::ClipSites::Site& site = cs.sites[static_cast<size_t>(best)];
+      const bool now = !site.chosen;
+      for (RouteSession::ClipSites::Site& other : cs.sites)
+        if (other.support == site.support)
+          other.chosen = false;
+      site.chosen = now;
+      return true;
+    }
+  }
   if (!clicked || OwnerOf(state.hoveredHandle) != HandleOwner::Route)
     return false;
   const uint64_t sub = SubOf(state.hoveredHandle);
@@ -1012,6 +1042,26 @@ void AppendRouteOverlay(AppState& state, std::vector<PrimVertex>& out) {
   }
   if (s.marked)
     AppendPrimDot(glm::vec3(*s.marked), 6.0f, kErrorColour, out);
+  // Each clip site found: a ring round the run where the clip's bore would
+  // be, and a line to the surface it is fixed to; the chosen ones solid,
+  // the others ghosts.
+  if (s.clipSites.route != 0 &&
+      state.assembly->Version() == s.clipSites.asmVersion)
+    if (const Route* r = state.assembly->FindRouteById(s.clipSites.route);
+        r != nullptr && r->solved) {
+      const float radius =
+          float(0.5 * std::max(s.clipSites.boreMm, r->solved->section.odMm));
+      for (const RouteSession::ClipSites::Site& site : s.clipSites.sites) {
+        const glm::vec4 c(kClipColour, site.chosen ? 1.0f : 0.4f);
+        AppendThinRing(glm::vec3(site.at), glm::vec3(site.direction), radius, c,
+                       out);
+        if (site.chosen)
+          AppendThinRing(glm::vec3(site.at), glm::vec3(site.direction),
+                         radius * 1.15f, c, out);
+        AppendPrimLine(glm::vec3(site.at), glm::vec3(site.foot), 1.0f, c, out);
+        AppendPrimDot(glm::vec3(site.foot), site.chosen ? 5.0f : 3.0f, c, out);
+      }
+    }
 }
 
 int DropClipsOnRoutes(AppState& state, uint64_t occId, std::string* why) {

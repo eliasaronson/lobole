@@ -195,6 +195,103 @@ void DrawLength(AppState& state, const Route& r) {
   }
 }
 
+// A hose's or cable's spans (docs/assemblies/routing.md#flexible-routes),
+// one row each between consecutive stops: its length and taut, and whether
+// it shares the route's slack or length or states its own -- a slack or a
+// length, each one set_route.
+void DrawSpans(AppState& state, const Route& r) {
+  if (r.kind == RouteKind::Rigid || !r.solved || !r.segments.empty())
+    return;
+  struct Row {
+    uint64_t from = 0, to = 0;
+    double lengthMm = 0.0, tautMm = 0.0;
+  };
+  std::vector<Row> rows;
+  for (const route::Solved::Segment& g : r.solved->segments) {
+    if (!g.span)
+      continue;
+    if (rows.empty() || rows.back().from != g.span->first ||
+        rows.back().to != g.span->second)
+      rows.push_back({g.span->first, g.span->second, 0.0, 0.0});
+    rows.back().lengthMm += g.lengthMm;
+    rows.back().tautMm += g.tautMm;
+  }
+  if (rows.size() < 2)
+    return; // one span is the route's own length
+  ImGui::SeparatorText("Spans");
+  const auto label = [&](uint64_t node) {
+    const RouteNode* n = r.FindNode(node);
+    return n ? NodeLabel(state, r, *n)
+             : std::string("node ") + std::to_string(node);
+  };
+  for (const Row& row : rows) {
+    const std::string sid = std::to_string(r.id) + "_" +
+                            std::to_string(row.from) + "_" +
+                            std::to_string(row.to);
+    const RouteSpan* stated = nullptr;
+    for (const RouteSpan& sp : r.spans)
+      if (sp.from == row.from && sp.to == row.to)
+        stated = &sp;
+    TextDisabledWrapped(std::format("{} to {}: {:.1f} mm (taut {:.1f})",
+                                    label(row.from), label(row.to),
+                                    row.lengthMm, row.tautMm));
+    const int mode = !stated ? 0 : stated->slackPct ? 1 : 2;
+    // Shared: its share of the route's slack or length; Slack or Length:
+    // its own, the rest sharing what is left.
+    const char* modes[] = {"Shared", "Slack", "Length"};
+    const char* ids[] = {"shared", "slack", "length"};
+    const char* tips[] = {
+        "This span takes its share of the route's slack or length",
+        "This span takes a slack of its own (starting at the route's); the "
+        "rest share the route's",
+        "This span is cut to a length of its own (starting at the length it "
+        "has); the rest share what is left"};
+    int chosen = mode;
+    for (int k = 0; k < 3; k++) {
+      if (k > 0)
+        ImGui::SameLine();
+      if (ImGui::RadioButton(
+              (std::string(modes[k]) + "###route_span_" + ids[k] + "_" + sid)
+                  .c_str(),
+              mode == k))
+        chosen = k;
+      if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("%s", tips[k]);
+    }
+    if (chosen != mode) {
+      Route next = r;
+      std::erase_if(next.spans, [&](const RouteSpan& sp) {
+        return sp.from == row.from && sp.to == row.to;
+      });
+      if (chosen > 0) {
+        RouteSpan sp;
+        sp.from = row.from;
+        sp.to = row.to;
+        if (chosen == 1)
+          sp.slackPct = r.slackPct.value_or(kNewRouteSlackPct);
+        else
+          sp.lengthMm = std::round(row.lengthMm);
+        next.spans.push_back(sp);
+      }
+      Apply(state, r.id, std::move(next));
+      return;
+    }
+    if (mode == 0)
+      continue;
+    double& v =
+        Edited("span" + sid, mode == 1 ? *stated->slackPct : *stated->lengthMm);
+    if (NumberEdit(state, ("###route_span_value_" + sid).c_str(), v,
+                   mode == 1 ? "%.1f %%" : "%.1f mm")) {
+      Route next = r;
+      for (RouteSpan& sp : next.spans)
+        if (sp.from == row.from && sp.to == row.to)
+          (mode == 1 ? sp.slackPct : sp.lengthMm) = v;
+      Apply(state, r.id, std::move(next));
+      return;
+    }
+  }
+}
+
 // Why a clearance of `mm` cannot be kept where the run leaves its ends: a
 // body other than the stop's own part already nearer the end of a stop's
 // stub (where the run starts to bend) than that. "" when none is.
@@ -291,12 +388,84 @@ void DrawClearance(AppState& state, const Route& r) {
       }
 }
 
+// Find clip sites (docs/assemblies/routing.md#in-the-gui): under a failing
+// clip_spacing row, the clip part to use and the search; once found, what
+// was found, Place (clip_route over the chosen sites, one undo step) and
+// Clear. The sites are drawn on the run (AppendRouteOverlay) and a click on
+// one toggles it.
+void DrawClipSites(AppState& state, const Route& r) {
+  RouteSession& s = RouteSessionOf(state);
+  const std::string id = std::to_string(r.id);
+  RouteSession::ClipSites& cs = s.clipSites;
+  if (cs.route == r.id && cs.asmVersion != state.assembly->Version())
+    cs = RouteSession::ClipSites{}; // found for the assembly as it was
+  const std::vector<ClipChoice> clips = ClipPartsFor(state, r);
+  if (clips.empty()) {
+    TextDisabledWrapped("To find clip sites, add a clip part: a Frame whose "
+                        "route bore passes the run, and a Frame on the face "
+                        "it is fixed by, square to it.");
+    return;
+  }
+  size_t pick = 0;
+  if (const auto it = s.clipPartFor.find(r.id); it != s.clipPartFor.end())
+    for (size_t i = 0; i < clips.size(); i++)
+      if (clips[i].part == it->second)
+        pick = i;
+  ImGui::SetNextItemWidth(-FLT_MIN);
+  if (ImGui::BeginCombo(("###route_clip_part_" + id).c_str(),
+                        clips[pick].name.c_str())) {
+    for (size_t i = 0; i < clips.size(); i++)
+      if (ImGui::Selectable((clips[i].name + "###route_clip_part_item_" +
+                             std::to_string(clips[i].part))
+                                .c_str(),
+                            i == pick))
+        s.clipPartFor[r.id] = clips[i].part;
+    ImGui::EndCombo();
+  }
+  if (ImGui::IsItemHovered())
+    ImGui::SetTooltip("The clip to place: %s (%.1f mm bore)",
+                      clips[pick].name.c_str(), clips[pick].boreMm);
+  if (ImGui::Button(("Find clip sites###route_find_clips_" + id).c_str())) {
+    std::string why;
+    if (FindClipSitesInPanel(state, r.id, clips[pick], &why))
+      s.panelMessage.clear();
+    else
+      s.panelMessage = "No clip sites: " + why;
+  }
+  if (ImGui::IsItemHovered())
+    ImGui::SetTooltip("Where this clip can hold the run on what is placed, "
+                      "at the route's max unsupported length.\nThe sites "
+                      "are drawn on the run, the chosen ones solid: click "
+                      "one to choose it or not.");
+  if (cs.route != r.id)
+    return;
+  TextDisabledWrapped(cs.summary);
+  int chosen = 0;
+  for (const auto& site : cs.sites)
+    chosen += site.chosen ? 1 : 0;
+  ImGui::BeginDisabled(chosen == 0);
+  if (ImGui::Button((std::format("Place {} clip{}###route_place_clips_{}",
+                                 chosen, chosen == 1 ? "" : "s", id))
+                        .c_str())) {
+    std::string why;
+    if (PlaceChosenClips(state, &why))
+      s.panelMessage.clear();
+    else
+      s.panelMessage = "No clip placed: " + why;
+  }
+  ImGui::EndDisabled();
+  ImGui::SameLine();
+  if (ImGui::Button(("Clear###route_clear_clips_" + id).c_str()))
+    cs = RouteSession::ClipSites{};
+}
+
 void DrawChecks(AppState& state, const Route& r) {
   if (!r.solved || r.solved->checks.empty())
     return;
   RouteSession& s = RouteSessionOf(state);
   ImGui::SeparatorText("Checks");
   int k = 0;
+  bool failing = false; // clip_spacing: Find clip sites is offered
   for (const route::Check& c : r.solved->checks) {
     const ImVec4 col = c.status == "pass" ? kGood
                        : c.status == "fail"
@@ -318,7 +487,11 @@ void DrawChecks(AppState& state, const Route& r) {
       FitCameraToWorldBox(state, glm::vec3(*c.where - half),
                           glm::vec3(*c.where + half));
     }
+    if (c.name == "clip_spacing" && c.status == "fail")
+      failing = true;
   }
+  if (failing || s.clipSites.route == r.id)
+    DrawClipSites(state, r);
 }
 
 // What a node row dragged onto another carries.
@@ -549,6 +722,8 @@ void DrawDetails(AppState& state, const Route& r) {
   };
   if (const Route* cur = again())
     DrawLength(state, *cur);
+  if (const Route* cur = again())
+    DrawSpans(state, *cur);
   if (const Route* cur = again())
     DrawClearance(state, *cur);
   if (const Route* cur = again())
