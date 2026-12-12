@@ -196,9 +196,11 @@ def run(d, g_gear, clock, axles=("front", "rear"), st=None):
     out["motion"] = CM.run(d, axles, clock, recompute=recompute_motion)
     import fs_folders as FF
     out["tab_folders"] = FF.file_tabs(d)
-    if st is None:
-        d.call("save_project",
-               path=str(Path(S.out_dir()) / "corner_on_suspension.lob"))
+    # (saved under the pipeline as well: the car stage opens it, and a
+    # corner stage that left it unsaved built the car on a stale
+    # suspension)
+    d.call("save_project",
+           path=str(Path(S.out_dir()) / "corner_on_suspension.lob"))
     return out
 
 
