@@ -1350,7 +1350,7 @@ json RouteToJson(const Route& r) {
       nj["name"] = n.name;
     if (n.kind == RouteNodeKind::Stop) {
       nj["stop"] = ConnectorToJson(n.at);
-      // vNEXT: a stop free to turn inside a cone or about one axis
+      // v279: a stop free to turn inside a cone or about one axis
       if (n.swivelDeg > 0.0)
         nj["swivel_deg"] = n.swivelDeg;
       if (!n.about.empty())
@@ -1385,7 +1385,7 @@ json RouteToJson(const Route& r) {
       segs.push_back(json::array({a, b}));
     j["segments"] = std::move(segs);
   }
-  // vNEXT: per-span lengths
+  // v279: per-span lengths
   if (!r.spans.empty()) {
     json sp = json::array();
     for (const RouteSpan& s : r.spans) {

@@ -409,6 +409,7 @@ here; the golden corpus and git history cover them.
 | 276 | Measure kind `reported` {`by`, `inputs`? {`documents`?, `studies`?, `motion_studies`?, `variables`?}, `unit`?} recorded by `report_evidence` ([reported](../requirements/README.md#reported)), its evidence's `reported` {`by`, `version`?} and `detail.values`, and the optional requirement `rule` clause on any requirement. An older build refuses the unknown kind and keys. Golden `v276-reported-requirement` |
 | 277 | `ConvexHull` feature (`sources` [feature ids], `reference`?, `deflection_mm`? + `_expr`); faces named `<id>/h<k>`, golden `v277-convex-hull` |
 | 278 | A requirement's measure kind `line_of_sight` {`document` (an assembly), `from` (a region, a list of regions, or {`groups` [{`name`?, `points_mm`, `ignore`?}]}), `to` (a region or a list), `expect`: `clear`\|`blocked`, `by`? (required with `blocked`, refused with `clear`), `ignore`?, `spacing_mm`?, `motion_study`?}, a region {`points_mm`} or {`occurrence`, `bodies`? \| `faces`?, `clip`? {`origin_mm`, `normal`}} ([line of sight](../inspect/README.md#line-of-sight)); and `motion_value` widened: a formula over named readings (`readings` {name: reading} + `expression` + `unit`?) in place of `reading`, and points and directions constructed per sample (`through`/`point`+`direction` lines, `intersect`, `velocity`, `square_to`, `instant_centre`, `lowest_on`, `mirror`) ([motion values](../requirements/README.md#motion-values)). Both or neither of `reading` and a formula, `unit` without a formula, an unknown `expect` and an unknown construction key are refused; a build that does not know the kind or the keys refuses the file. Golden `v278-sight-and-formula-requirements` |
+| 279 | `Route.spans` (`{from, to, slack_pct? \| length_mm?}`) and stop `RouteNode` swivel (`swivel_deg?`, `about?`); solution `Check.span` / `Segment.span` / `SolvedNode.turned_deg` (`kSolverRevision = 2`); goldens `assembly/v279-route-spans`, `assembly/v279-route-swivel` |
 
 ## Pending changes
 
@@ -418,7 +419,6 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
-| vNEXT | `Route.spans` (`{from, to, slack_pct? \| length_mm?}`) and stop `RouteNode` swivel (`swivel_deg?`, `about?`); solution `Check.span` / `Segment.span` / `SolvedNode.turned_deg` (`kSolverRevision = 2`); goldens `assembly/vNEXT-route-spans`, `assembly/vNEXT-route-swivel` |
 
 ## Paths in a project
 

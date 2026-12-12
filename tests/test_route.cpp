@@ -1303,7 +1303,7 @@ TEST_CASE("Route spans and swivel goldens match expect files and round-trip",
   namespace fs = std::filesystem;
   const fs::path dir =
       fs::path(TestSourceDir()) / "tests" / "golden" / "assembly";
-  for (const char* name : {"vNEXT-route-spans", "vNEXT-route-swivel"}) {
+  for (const char* name : {"v279-route-spans", "v279-route-swivel"}) {
     DYNAMIC_SECTION(name) {
       const fs::path golden = dir / (std::string(name) + ".json");
       fs::path expectPath = golden;

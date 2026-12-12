@@ -1185,8 +1185,8 @@ turns. The golden
 and `tests/golden/assembly/v261-route-hose.json`,
 `tests/golden/assembly/v262-route-wires.json` (a branching loom with
 wires), `tests/golden/assembly/v263-route-soft-via.json` (a soft via
-and a clearance), `tests/golden/assembly/vNEXT-route-spans.json` and
-`tests/golden/assembly/vNEXT-route-swivel.json`; a soft via, a clearance and a verified type saved and
+and a clearance), `tests/golden/assembly/v279-route-spans.json` and
+`tests/golden/assembly/v279-route-swivel.json`; a soft via, a clearance and a verified type saved and
 read back, and `requirements_smoke`'s `route` requirement; `refused_calls_smoke` and `regen_honesty_smoke` each carry a route
 case. The loom (`[route]`): three branches whose wires are cut to their
 hand sums, a bundle per segment, the mass of each branch, the BOM's length
