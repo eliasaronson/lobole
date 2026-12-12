@@ -49,9 +49,10 @@ VENT_D_MIN = 25.0         # T 2.3.3
 
 # --- materials ------------------------------------------------------------------
 # A sandwich is two CFRP skins on a Nomex core. The app has no laminate
-# and no shells: the build model is the panel's solid volume (its mass
-# corrected by the layup, fs_car_mass), the FEM model a solid of the same
-# outline whose modulus gives it the sandwich's bending stiffness.
+# and no shells: the build model is the panel's solid volume (weighing its
+# layup by a density override, panel_density_kg_m3), the FEM model a solid
+# of the same outline whose modulus gives it the sandwich's bending
+# stiffness.
 SKIN_E_GPA = 50.0         # quasi-isotropic T700/epoxy, as fs_aero.CFRP_QI
 SKIN_KG_M3 = 1550.0
 FACE = 0.6                # mm, each sandwich face (two 0.3 mm plies)
@@ -2608,8 +2609,8 @@ def floor_items(DB):
     fl = DB["floor"]
     return [(FLOOR_PART, fl)] + ([(FLOOR_FRONT, fl["front"])]
                                  if fl.get("front") else [])
-PANEL_MATERIAL = "carbon_fibre"   # the app weighs it solid; the car
-#                                   weighs it by its layup (fs_car_mass)
+PANEL_MATERIAL = "carbon_fibre"   # its density overridden by the layup's
+#                                   (panel_density_kg_m3)
 FLOOR_MATERIAL = "aluminum_6061_t6"   # stands in for 5052 (2700 against
 #                                       2680 kg/m^3)
 TAB_MATERIAL = "steel"
@@ -2619,9 +2620,9 @@ def is_panel(part):
     return part.startswith(PANEL_PREFIX)
 
 
-def panel_kg(volume_mm3):
-    """A panel's mass by its layup, from the solid's volume."""
-    return volume_mm3 / PANEL_T * panel_layup_kg_m2() * 1e-6
+def panel_density_kg_m3():
+    """The panels' layup as a density of their PANEL_T solid."""
+    return panel_layup_kg_m2() / PANEL_T * 1000.0
 
 
 def joint_items(DB):
@@ -2717,6 +2718,10 @@ def build_body_panels(d, DB, set_material=None):
             set_material(d, nm, PANEL_MATERIAL)
         set_material(d, FLOOR_PART, FLOOR_MATERIAL)
         set_material(d, TABS_PART, TAB_MATERIAL)
+    # each panel weighs its layup: the sandwich's mass per area over the
+    # 3.5 mm solid it is modelled as (a density override)
+    for nm in DB["panels"]:
+        S.set_part_density(d, nm, panel_density_kg_m3())
     return rep
 
 

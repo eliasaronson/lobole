@@ -731,6 +731,15 @@ def build_seat(d, se):
         add(d, {"type": "Extrude", "name": f"Seat side wall {s:+.0f}",
                 "sketch_id": sk, "distance": S.SEAT_SHELL_MM,
                 "mode": "new_body", "end_mode": "blind"})
+    # weighed as laid up: 2 mm CFRP (1550 kg/m^3) on 8 mm foam over the
+    # 10 mm shell the solid is (the area times the layup's mass per area)
+    S.set_part_density(d, "Seat", seat_density_kg_m3())
+
+
+def seat_density_kg_m3():
+    """The seat's layup as a density of its 10 mm solid."""
+    return (C.SEAT_SKIN * 1550.0 + C.SEAT_FOAM * C.SEAT_FOAM_KG_M3) \
+        / S.SEAT_SHELL_MM
 
 
 def firewall_crossings(fw, g):
@@ -841,9 +850,14 @@ def build_firewall(d, fw, g):
                     "mode": "cut", "end_mode": "blind"})
 
 
+PAD_FOAM_KG_M3 = 80.0
+
+
 def build_head_restraint(d, hr):
     part(d, "Head restraint pad")
     box(d, "Pad (40 mm, SFI 45.2 / FIA 8857 foam)", hr["pad"])
+    # an energy-absorbing foam, 80 kg/m^3 (its "rubber" is only its look)
+    S.set_part_density(d, "Head restraint pad", PAD_FOAM_KG_M3)
     part(d, "Head restraint support")
     pl = box(d, "Backing plate", hr["plate"])
     for i, b in enumerate(hr["brackets"]):
@@ -1407,20 +1421,15 @@ def main():
                        "bodies_bbox": {b.get("name", str(i)): [
                            b.get("bbox_min"), b.get("bbox_max")]
                            for i, b in enumerate(bodies)}}
-        # the seat and the pad are not solid: the app's mass reads the
-        # solid; the receipt corrects by the layup
-        v = geo["Seat"]["volume_mm3"]
-        area = v / S.SEAT_SHELL_MM
-        geo["Seat"]["mass_kg_layup"] = round(
-            area * (C.SEAT_SKIN * 1550.0 + C.SEAT_FOAM * C.SEAT_FOAM_KG_M3)
-            * 1e-9, 3)
-        geo["Seat"]["mass_note"] = ("app mass is the 10 mm shell as solid "
-                                    "CFRP; mass_kg_layup = area x (2 mm "
-                                    "CFRP + 8 mm foam at 40 kg/m^3)")
-        v = geo["Head restraint pad"]["volume_mm3"]
-        geo["Head restraint pad"]["mass_kg_foam"] = round(v * 80e-9, 3)
-        geo["Head restraint pad"]["mass_note"] = "foam at 80 kg/m^3 " \
-            "(the app's 'rubber' stands in for its look only)"
+        # the seat and the pad are not solid: their layup and foam are
+        # their bodies' density overrides (build_seat, build_head_restraint),
+        # so the app's mass above is what they weigh
+        geo["Seat"]["mass_note"] = (
+            "the 10 mm shell at the layup's density (2 mm CFRP + 8 mm foam "
+            f"at 40 kg/m^3: {seat_density_kg_m3():.0f} kg/m^3, an override)")
+        geo["Head restraint pad"]["mass_note"] = (
+            "foam at 80 kg/m^3, an override (the app's 'rubber' stands in "
+            "for its look only)")
         for pn, gg in geo.items():
             print(f"   {pn}: {gg['mass_kg_app']} kg, valid {gg['valid']}")
         data["parts"] = geo

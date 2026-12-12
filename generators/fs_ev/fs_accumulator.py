@@ -505,8 +505,8 @@ def item_placements():
 
 def items_mass():
     """The bay items' mass (g) and centre of mass over every placement
-    (each body's share by volume), as stage_accumulator.mass_corrected's
-    rows; no app."""
+    (each body's share by volume, the way stage_accumulator.real_masses
+    weighs them in the app); no app."""
     tot, mom = 0.0, [0.0, 0.0, 0.0]
     for it in electrical_items():
         vols = [(x[1] - x[0]) * (y[1] - y[0]) * (z[1] - z[0])

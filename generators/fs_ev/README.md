@@ -146,7 +146,7 @@ views (the rear wing's 4 s), the BOM 5 s.
 | `fs_laptime.py` | the generator's own lap-time, energy and cell-heating model (point-mass QSS) behind the accumulator and power-map decision; no app |
 | `cfd/` | the car's aerodynamics in OpenFOAM (external): the case made from the app's export of the car, its runs, forces and pictures; `cfd/aero_cfd.json` is what fs_laptime and the aero stage read ([its README](cfd/README.md), [aero](#aero-cfd)) |
 | `fs_car_mount.py`, `fs_mount.py`, `corner_mounting.py` | what holds every part to the frame (welds, bolts, press fits, clamps, the tabs and brackets they need) and where every part comes from (bought or made, with its output), as the car stage's last build step ([How the car is held together](#how-the-car-is-held-together)) |
-| `fs_car_mass.py` | the car's mass model: the app's per-part rows, corrected where a solid is an envelope, combined into mass, CoG and inertia |
+| `fs_car_mass.py` | the car's mass budget rows: the app's per-part rows (each envelope weighs what it should by a mass override set where its part is built) sorted into the budget's systems and combined as the cross-check of the app's own total |
 | `stage_*.py` | one script per stage: build, check, write the receipt |
 | `build.py` | every stage in order, the overall receipt, the rules report |
 
@@ -360,23 +360,24 @@ mass override.
 
 ## The car as measured (2026-12-07, the frame round)
 
-Mass and CoG are combined from the app's per-part rows (`fs_car_mass.py`),
-because the app's assembly total weighs envelopes as solids (326.3 kg
-with the driver's segments, `Car with driver`: 328.8 kg).
-The inertia is the app's: the assembly total's `inertia_g_mm2` (about the
-as-modelled car's mass centre) moved to the car's origin, each corrected
-body's difference (corrected minus as modelled) added there with the
-planetaries' point masses, and moved to the corrected CoG
-(`stage_car.app_inertia`). The client-side combination of the same rows is
-kept beside it as the cross-check: as modelled it matches the app's total
-to 0.0 % on every axis, the right corners being mirrored occurrences
-(`fs_car_mass.leaves` reflects their bodies). Corrections: the motor 3.55
-kg (AMK datasheet; the motor and the caliper now also carry their
-catalogue masses by an override), the seat by its layup, the head restraint pad as foam,
-the accumulator by `stage_accumulator`'s own correction (cells at their
-datasheet mass), the undertray and the body panels by their layup. The tire and the wheel are no
-longer corrections: the Hoosier carries its catalogue mass by an override,
-the Keizer shells and our centre are modelled.
+Mass, CoG and inertia are the app's: the assembly totals of `Car` and
+`Car with driver` (`stage_car.measure`), with the four planetaries'
+point masses at the wheel centres added (they are not modelled yet). What
+a solid weighs where it is an envelope is a mass override set where its
+part is built, so the app's total is the car's: the motor 3.55 kg and the
+caliper and the Hoosier by their catalogue masses, the seat and the body
+panels by their layups' densities (`fs_spec.set_part_density`), the head
+restraint pad as foam, the cells, caps, FR4, liners and envelopes of the
+accumulator at their datasheet masses (`stage_accumulator.real_masses`),
+the wings and the undertray at the laid-up mass the aero stage's shell
+studies give, shared by mass (`fs_car.weigh_laid_up`), and the driver's
+segments at the Winter fractions of 75 kg (`fs_car.driver_masses`, the
+neck sharing the head's). The receipt's `unweighed_parts` names any part
+whose mass the app cannot give (it stops the stage), `overrides` every
+part that carries one, and the client-side combination of the same rows
+(`fs_car_mass.mass_model`, the right corners being mirrored occurrences)
+is kept beside it as the cross-check: it matches the app's total to 0.0 %
+on every axis.
 
 | what | value | target | result |
 |---|---|---|---|
@@ -823,7 +824,8 @@ docs/simulation/README.md#shell-studies, #laminates):
   skin's bending stiffness), beside the shell's answer.
 - **Laid-up mass**: the BOM weighs each laminated part by its layup (each
   face's area times its plies' mass per area, the rest of the body
-  solid); `fs_car_mass` scales the car's wings and undertray to it.
+  solid); the car's wings and undertray weigh it, each body's mass
+  override its share (`fs_car.weigh_laid_up`).
 
 `aero.json` (T 8.3.1 read at the loaded area in the load-carrying
 direction, T 8.3.2 the point's motion: the rule's words; the largest

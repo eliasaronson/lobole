@@ -625,3 +625,46 @@ def plain_json(obj):
     if hasattr(obj, "item"):
         return obj.item()
     return str(obj)
+
+
+# --- what a body weighs where its material is not it -------------------------
+# Every correction to a modelled mass is a mass override in the document
+# (docs/inspect/README.md#mass-overrides), set where the part is built, so
+# the app's mass, centre and inertia are the car's and the receipt reads
+# them back instead of correcting them.
+def _override(d, part, body, **kw):
+    d.call("set_active_part", part=part)
+    r = d.call("set_mass_override", body=body, **kw)
+    if not isinstance(r, dict) or r.get("error"):
+        raise SystemExit(f"{part} body {body} mass override: {r}")
+
+
+def part_bodies(d, part):
+    """The part's weighed body rows (mass_properties)."""
+    return d.call("mass_properties", part=part)["bodies"]
+
+
+def set_part_density(d, part, kg_m3, pick=None):
+    """Every body of `part` (or those `pick(row)` keeps) weighs `kg_m3`:
+    its stuff's density, a layup's mass per area over its thickness."""
+    n = 0
+    for b in part_bodies(d, part):
+        if pick is None or pick(b):
+            _override(d, part, b["body"], density_kg_m3=float(kg_m3))
+            n += 1
+    return n
+
+
+def share_part_mass(d, part, mass_g, by="volume"):
+    """`part` weighs `mass_g` in all: each body its share by volume, or
+    (`by="mass"`) by what it weighs now, which keeps a part's bodies'
+    proportions when they are of different stuff."""
+    rows = part_bodies(d, part)
+    key = "volume_mm3" if by == "volume" else "mass_g"
+    w = [b.get(key) or 0.0 for b in rows]
+    if sum(w) <= 0:
+        raise SystemExit(f"{part}: nothing to share {mass_g} g over")
+    for b, wi in zip(rows, w):
+        if wi > 0:
+            _override(d, part, b["body"], mass_g=mass_g * wi / sum(w))
+    return len(rows)

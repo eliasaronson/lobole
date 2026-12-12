@@ -1,14 +1,15 @@
 # SPDX-FileCopyrightText: Elias Högbom Aronsson and Loböle contributors
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-"""The whole car's mass model (phase 9): the app's per-part body rows,
-corrected where a modelled solid is an envelope, placed by each occurrence
-and combined into the mass, the centre of mass and the inertia about it.
+"""The whole car's mass budget: the app's per-part body rows placed by
+each occurrence, sorted into the budget's rows (system_of), and combined
+as the cross-check of the app's own total. What a body weighs where its
+material is not it is a mass override set where the part is built
+(fs_spec.set_part_density, share_part_mass), so the rows are the app's.
 
 Kept apart from fs_car.py (which builds the car) so that changing how the
 car is weighed does not invalidate the built project's cache.
 """
-import math
 import os
 import sys
 
@@ -16,41 +17,6 @@ import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-
-import fs_spec as S              # noqa: E402
-
-# --- what the app's geometry does not weigh right, and what replaces it ----
-# Each row is a part (or a body of it) whose modelled solid is an ENVELOPE:
-# its app mass (volume x the library density) is not the part's mass. The
-# receipt prints the app's number and the corrected one side by side.
-# (The tire and the wheel were class estimates here; the bought Hoosier is
-# weighed by its catalogue mass on the body -- a mass override -- and the
-# Keizer shells and our centre are modelled as they are: corner_wheel.)
-DRIVER_SEGMENTS = {   # fractions of the body mass (Winter, "Biomechanics and
-    #                   Motor Control of Human Movement", 4th ed., table 4.1)
-    "head": 0.081, "trunk": 0.497, "upper arm": 0.028, "forearm": 0.016,
-    "hand": 0.006, "thigh": 0.100, "shank": 0.0465, "foot": 0.0145}
-
-
-_G = []
-
-
-def _graph():
-    """The frame graph the bodywork is designed on (as fs_car builds it)."""
-    if not _G:
-        import fs_frame as F
-        g = F.design()
-        F.place_templates(g)
-        _G.append(g)
-    return _G[0]
-
-
-def driver_body_kg(name):
-    """A Driver body's mass from its name (DRIVER_SEGMENTS x 75 kg)."""
-    for seg, f in DRIVER_SEGMENTS.items():
-        if name.startswith(seg):
-            return f * S.DRIVER_KG
-    return 0.0
 
 
 # ---------------------------------------------------------------------------
@@ -97,95 +63,6 @@ def body_rows(d, part, cache):
         mp = d.call("mass_properties", part=part)
         cache[part] = mp
     return cache[part]
-
-
-_LAID_UP = {}
-
-
-def laid_up_kg():
-    """{part: kg} the aero stage weighed as laid up (aero.json
-    `laid_up`): the wings and the undertray."""
-    if "v" not in _LAID_UP:
-        import fs_spec as S
-        lu = (S.read_stage_data("aero") or {}).get("laid_up") or {}
-        v = {k: r["kg"] for k, r in lu.items()
-             if isinstance(r, dict) and r.get("kg")}
-        _LAID_UP["v"] = v
-    return _LAID_UP["v"]
-
-
-def corrected_bodies(part, mp, acc_corr):
-    """Per body (mass_kg, centre, unit inertia about it in mm^2, why): the
-    app's own mass where the body is what it models; the correction where
-    it is an envelope (see the tables at the top)."""
-    rows = []
-    bodies = mp["bodies"]
-    for b in bodies:
-        v = b["volume_mm3"]
-        # the app's body `inertia` is the VOLUME's second moment (mm^5),
-        # with or without a material: per unit volume it is mm^2, the
-        # radius-of-gyration tensor any mass scales
-        unit = np.array(b["inertia"], float) / v
-        m = (b.get("mass_g") or 0.0) / 1000.0
-        why = "app" if b.get("mass_g") else "no material"
-        nm = b.get("name", "")
-        if b.get("mass_source") in ("mass_override", "density_override"):
-            why = b["mass_source"]
-        if part.startswith("motor_"):
-            # (the datasheet's mass shared over the motor's bodies by
-            # volume: the housing, the rear cover and its plate; per body
-            # it weighed the motor three times)
-            import fs_corner as C
-            vt = sum(b_["volume_mm3"] for b_ in bodies) or v
-            m = C.MOTOR["mass_kg"] * v / vt
-            why = "datasheet (fs_corner.MOTOR)"
-        elif part == "Driver":
-            m, why = driver_body_kg(nm), "driver segment (DRIVER_SEGMENTS)"
-        elif part == "Seat":
-            import fs_controls as CC
-            area = v / S.SEAT_SHELL_MM
-            m = area * (CC.SEAT_SKIN * 1550.0 + CC.SEAT_FOAM *
-                        CC.SEAT_FOAM_KG_M3) * 1e-9
-            why = "layup (2 mm CFRP + 8 mm foam), as stage_controls"
-        elif part in laid_up_kg():
-            # the aero stage's laid-up mass (its BOM over the shell
-            # studies' layups), the part's bodies scaled to it below
-            why = "laid up (aero.json laid_up: the app's BOM by the " \
-                "shells' layups)"
-        elif part == "Undertray":
-            # no laid-up mass from the aero stage: its layup by the zones
-            import fs_bodywork as B
-            m = B.undertray_layup_kg(B.undertray(_graph()))
-            why = "layup (5/10 mm CFRP-Nomex sandwich), fs_bodywork"
-        elif part.startswith(("Side panel", "Slant panel", "Top panel",
-                              "Cockpit surround", "TS cover")):
-            import fs_bodywork as B
-            m = B.panel_kg(v)
-            why = "layup (3.5 mm CFRP-foam sandwich), fs_bodywork"
-        elif part == "Head restraint pad":
-            m, why = v * 80e-9, "foam 80 kg/m^3, as stage_controls"
-        rows.append([m, np.array(b["center_of_mass_mm"], float), unit, why])
-    if part in laid_up_kg():
-        app = sum(r[0] for r in rows) or 1.0
-        k = laid_up_kg()[part] / app
-        for r in rows:
-            r[0] *= k
-    if part in acc_corr:
-        # stage_accumulator.mass_corrected: the part's corrected mass and
-        # CoG; its bodies scaled to that mass for the inertia
-        c = acc_corr[part]
-        app = sum(r[0] for r in rows) or 1.0
-        k = c["mass_g"] / 1000.0 / app
-        for r in rows:
-            r[0] *= k
-            r[3] = "stage_accumulator.mass_corrected"
-        # move the centres so the part's centre is the corrected one
-        cm = sum(r[0] * r[1] for r in rows) / max(sum(r[0] for r in rows),
-                                                  1e-12)
-        shift = np.array(c["cog_mm"]) - cm
-        for r in rows:
-            r[1] = r[1] + shift
-    return rows
 
 
 def mass_model(rows_by_leaf):

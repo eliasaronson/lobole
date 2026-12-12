@@ -188,80 +188,44 @@ def _about(M, cg, I_cg):
     return I_cg + M * ((cg @ cg) * np.eye(3) - np.outer(cg, cg))
 
 
-def _rows_about_origin(bodies):
-    I = np.zeros((3, 3))
-    for m, c, unit, _ in bodies:
-        I += m * unit + _about(m, c, np.zeros((3, 3)))
-    return I
+def _point(M, cg, I_cg, m, c):
+    """(M, cg, I about cg) with a point mass m at c added (kg, mm)."""
+    c = np.asarray(c, float)
+    M2 = M + m
+    cg2 = (M * np.asarray(cg, float) + m * c) / M2
+    I = _about(M, np.asarray(cg) - cg2, I_cg) + _about(m, c - cg2,
+                                                       np.zeros((3, 3)))
+    return M2, cg2, I
 
 
-def app_inertia(rows, tot, res):
-    """The roll/pitch/yaw from the APP's assembly total (mass_properties
-    `total.inertia_g_mm2`, about the as-modelled car's mass centre), and
-    the corrected car's from it. The app weighs the envelopes as solids
-    (the tire torus, the seat's shell, the cells as the segments' bodies)
-    and the driver's segments not at all, so the corrected inertia is the
-    app's total moved to the car's origin plus, per body, the correction's
-    difference about the origin (corrected minus as modelled) and the
-    planetaries' point masses, moved back to the corrected CoG. The
-    client-side combination of the same rows is kept beside it: as
-    modelled it must match the app's total, which is the cross-check."""
-    I_app = tot.get("inertia_g_mm2")
-    if I_app is None:
-        return {"available": False, "why": tot.get("inertia_why"),
-                "used": "the client-side combination (inertia_about_cog)"}
-    I_app = np.array(I_app, float) * 1e-3           # g mm^2 -> kg mm^2
-    M_app = tot["mass_g"] / 1000.0
-    cg_app = np.array(tot["center_of_mass_mm"], float)
-    placed = [r for r in rows if "bodies_app" in r]
-    # the cross-check: the same leaves as modelled, combined here
-    M_c = sum(m for r in placed for m, *_ in r["bodies_app"])
-    mom = sum((m * c for r in placed for m, c, *_ in r["bodies_app"]),
-              np.zeros(3))
-    cg_c = mom / M_c
-    I_c = _rows_about_origin([b for r in placed for b in r["bodies_app"]])
-    I_c = I_c - _about(M_c, cg_c, np.zeros((3, 3)))
-    out = {"available": True,
-           "as_modelled": {
-               "mass_kg": round(M_app, 2),
-               "cog_mm": [round(v, 1) for v in cg_app],
-               "app_kg_m2": {"roll_xx": round(I_app[0, 0] * 1e-6, 2),
-                             "pitch_yy": round(I_app[1, 1] * 1e-6, 2),
-                             "yaw_zz": round(I_app[2, 2] * 1e-6, 2)},
-               "client_kg_m2": {"roll_xx": round(I_c[0, 0] * 1e-6, 2),
-                                "pitch_yy": round(I_c[1, 1] * 1e-6, 2),
-                                "yaw_zz": round(I_c[2, 2] * 1e-6, 2)},
-               "client_mass_kg": round(M_c, 2),
-               "worst_axis_diff_pct": round(100.0 * max(
-                   abs(I_c[i, i] - I_app[i, i]) / I_app[i, i]
-                   for i in range(3)), 2)}}
-    I0 = _about(M_app, cg_app, I_app)
-    for label, keep in (("without_driver", lambda r: r["system"] !=
-                         "driver"), ("with_driver", lambda r: True)):
-        Io = I0.copy()
-        for r in rows:
-            if "bodies_app" not in r:          # the planetaries
-                if keep(r):
-                    Io += _rows_about_origin(r["bodies"])
-                continue
-            Io -= _rows_about_origin(r["bodies_app"])
-            if keep(r):
-                Io += _rows_about_origin(r["bodies"])
-        M, cg = res[label]["mass_kg"], np.array(res[label]["cog_mm"])
-        I = Io - _about(M, cg, np.zeros((3, 3)))
-        out[label] = {"roll_xx": round(I[0, 0] * 1e-6, 2),
-                      "pitch_yy": round(I[1, 1] * 1e-6, 2),
-                      "yaw_zz": round(I[2, 2] * 1e-6, 2)}
-    out["how"] = (
-        "the app's assembly total (as modelled) moved to the origin, each "
-        "body's correction added as (corrected - as modelled) about the "
-        "origin, the planetaries added, moved to the corrected CoG; the "
-        "client-side combination (inertia_about_cog_kg_m2) is the "
-        "cross-check")
-    return out
+def _app_total(d, asm):
+    """The app's own total of an assembly: kg, mm, kg mm^2 about it."""
+    d.call("set_active_part", part=asm)
+    mp = d.call("mass_properties")
+    tot = mp["total"]
+    if tot.get("mass_g") is None or tot.get("inertia_g_mm2") is None:
+        raise SystemExit(f"{asm}: the app's mass is unknown "
+                         f"({tot.get('inertia_why') or tot})")
+    return (tot["mass_g"] / 1000.0, np.array(tot["center_of_mass_mm"],
+                                             float),
+            np.array(tot["inertia_g_mm2"], float) * 1e-3, mp)
+
+
+def _mass_row(M, cg, I):
+    return {"mass_kg": round(M, 2),
+            "cog_mm": [round(v, 1) for v in cg],
+            "inertia_about_cog_kg_m2": {
+                "roll_xx": round(I[0, 0] * 1e-6, 2),
+                "pitch_yy": round(I[1, 1] * 1e-6, 2),
+                "yaw_zz": round(I[2, 2] * 1e-6, 2),
+                "full_kg_mm2": I.round(0).tolist()}}
 
 
 def measure(d, data):
+    """The car's mass, centre and inertia: the app's own totals of `Car`
+    and `Car with driver` (every correction a mass override where the
+    part is built), plus the planetaries' point masses. The leaves are
+    walked here only for the budget's rows and the clearance."""
     ids = d.call("list_parts")["parts"]
     by_id = {p["id"]: p["name"] for p in ids}
     kinds = {p["name"]: p["type"] for p in ids}
@@ -269,32 +233,19 @@ def measure(d, data):
     # the driver, placed beside the car in `Car with driver`
     lv += [lf for lf in KM.leaves(d, WITH_DRIVER, by_id, kinds)
            if not lf["path"] and lf["occurrence"] == "Driver"]
-    import stage_accumulator as SA
-    import fs_accumulator as A
-    acc_parts = {lf["part"] for lf in lv if KM.system_of(lf) == "accumulator"}
-    acc_corr = {}
-    with S.probe_muted(d):
-        for pn in acc_parts:
-            try:
-                acc_corr[pn] = SA.mass_corrected(d, pn)
-            except Exception as e:     # noqa: BLE001 - a receipt row
-                print(f"   {pn}: no correction ({e})")
     cache = {}
-    unweighed = set()
     rows = []
     for lf in lv:
         mp = KM.body_rows(d, lf["part"], cache)
-        br = KM.corrected_bodies(lf["part"], mp, acc_corr)
-        for r in br:
-            if r[3] == "no material":
-                unweighed.add(lf["part"])
+        br = []
+        for b in mp["bodies"]:
+            # the body's volume inertia per volume is the radius of
+            # gyration tensor (mm^2) any mass scales
+            br.append([(b.get("mass_g") or 0.0) / 1000.0,
+                       np.array(b["center_of_mass_mm"], float),
+                       np.array(b["inertia"], float) / b["volume_mm3"],
+                       b.get("mass_source") or "no material"])
         lf["bodies"] = KM.world_bodies(lf, br)
-        # the same bodies as the app weighs them (no correction): what the
-        # app's own assembly total is made of, for the cross-check
-        lf["bodies_app"] = KM.world_bodies(lf, [
-            [(b.get("mass_g") or 0.0) / 1000.0, r[1], r[2], "app"]
-            for b, r in zip(mp["bodies"], KM.corrected_bodies(
-                lf["part"], mp, {}))])
         lf["low"] = []
         for b in mp["bodies"]:
             lo_, hi_ = np.array(b["bbox_min"]), np.array(b["bbox_max"])
@@ -309,82 +260,76 @@ def measure(d, data):
                                                             bx[1]))
         lf["system"] = KM.system_of(lf)
         lf["mass_kg"] = sum(r[0] for r in br)
-        lf["app_mass_kg"] = (mp["total"].get("mass_g") or 0.0) / 1000.0
         rows.append(lf)
     # the planetary: a point mass at each wheel centre (not placed)
     import fs_hardpoints as H
     gb = data["build"]["gearbox"]["kg_per_corner"]
+    planets = []
     for axle in ("front", "rear"):
         wc = H.corner(axle, H.load()["solution"][axle])["WC"]
         for sgn, sd in ((1, "L"), (-1, "R")):
             c = np.array([wc[0], sgn * wc[1], wc[2]], float)
+            planets.append(c)
             rows.append({"occurrence": f"gearbox {axle[0].upper()}{sd}",
                          "part": "planetary (corner.lob, as a point mass)",
                          "path": ("susp_" + axle,), "system": "corners",
                          "bodies": [[gb, c, np.zeros((3, 3)),
                                      "corner.lob app mass"]],
-                         "mass_kg": gb, "app_mass_kg": gb})
+                         "mass_kg": gb})
     res = {}
-    for label, keep in (("without_driver", lambda r: r["system"] !=
-                         "driver"), ("with_driver", lambda r: True)):
-        sel = [r for r in rows if keep(r)]
-        M, cg, I = KM.mass_model(sel)
-        res[label] = {"mass_kg": round(M, 2),
-                      "cog_mm": [round(v, 1) for v in cg],
-                      "inertia_about_cog_kg_m2": {
-                          "roll_xx": round(I[0, 0] * 1e-6, 2),
-                          "pitch_yy": round(I[1, 1] * 1e-6, 2),
-                          "yaw_zz": round(I[2, 2] * 1e-6, 2),
-                          "full_kg_mm2": I.round(0).tolist()}}
-    # the app's own total, for comparison: on `Car with driver`, which
-    # holds every row above (the driver among them)
-    d.call("set_active_part", part=WITH_DRIVER)
-    mp = d.call("mass_properties")
-    tot = mp["total"]
-    res["app_total"] = {
-        "mass_kg": None if tot.get("mass_g") is None else round(
-            tot["mass_g"] / 1000.0, 2),
-        "center_of_mass_mm": [round(v, 1) for v in tot["center_of_mass_mm"]],
-        "center_of_mass_from": tot.get("center_of_mass_from"),
-        "bbox_mm": mp.get("bbox_mm"),
-        "note": "the app's assembly total over every visible leaf, as "
-        "modelled (solid tires, a solid seat, cells as the segment's "
-        "bodies, no driver segment masses): the corrected rows above "
-        "replace the envelope parts' masses"}
-    res["unweighed_parts"] = sorted(unweighed)
-    res["inertia_from_app"] = app_inertia(rows, tot, res)
-    res["inertia_note"] = (
-        "combined HERE (the app gives per-part body inertia, not an "
-        "assembly's): each body's inertia about its own centre, from the "
-        "app's mass_properties (the volume's second moment: per unit volume "
-        "it is the radius-of-gyration tensor), rotated into the car frame by its "
-        "occurrence's placement and scaled to the row's mass, then moved to "
-        "the car's CoG by the parallel axis theorem. Axes: x rearward, y "
-        "left, z up; roll about x, pitch about y, yaw about z, all through "
-        "the CoG. The planetaries are point masses at the wheel centres")
+    for label, asm, keep in (
+            ("without_driver", "Car", lambda r: r["system"] != "driver"),
+            ("with_driver", WITH_DRIVER, lambda r: True)):
+        M, cg, I, mp = _app_total(d, asm)
+        res.setdefault("app_total", {})[label] = {
+            "assembly": asm, "mass_kg": round(M, 2),
+            "cog_mm": [round(v, 1) for v in cg],
+            "overridden_bodies": len(mp["total"].get("overridden") or []),
+            "bbox_mm": mp.get("bbox_mm")}
+        for c in planets:
+            M, cg, I = _point(M, cg, I, gb, c)
+        res[label] = _mass_row(M, cg, I)
+        # the cross-check: the same leaves' body rows placed by the walk
+        # above and combined here must be the app's total
+        Mc, cgc, Ic = KM.mass_model([r for r in rows if keep(r)])
+        res[label]["client_check"] = {
+            "mass_kg": round(Mc, 2), "cog_mm": [round(v, 1) for v in cgc],
+            "worst_inertia_diff_pct": round(100.0 * max(
+                abs(Ic[i, i] - I[i, i]) / I[i, i] for i in range(3)), 3)}
+    res["how"] = (
+        "the app's mass_properties totals of `Car` and `Car with driver` "
+        "(every correction of an envelope is a mass override where the part "
+        "is built: the motors', the cells', the seat's and the panels' "
+        "layups, the wings' laid-up mass, the driver's segments), plus the "
+        "planetaries as point masses at the wheel centres; `client_check` "
+        "combines the leaves' body rows here, which must agree. Axes: x "
+        "rearward, y left, z up; roll about x, pitch about y, yaw about z, "
+        "all through the CoG")
+    res["unweighed_parts"] = sorted({r["part"] for r in rows
+                                     for b in r["bodies"]
+                                     if b[3] == "no material"})
     # per system
     budget = {}
     for r in rows:
         s = r["system"]
-        b = budget.setdefault(s, {"mass_kg": 0.0, "app_mass_kg": 0.0,
-                                  "bought_kg": 0.0, "parts": 0})
+        b = budget.setdefault(s, {"mass_kg": 0.0, "bought_kg": 0.0,
+                                  "parts": 0})
         b["mass_kg"] += r["mass_kg"]
         b.setdefault("_mom", np.zeros(3))
         for m_, c_, _, _ in r["bodies"]:
             b["_mom"] = b["_mom"] + m_ * c_
-        b["app_mass_kg"] += r["app_mass_kg"]
         b["parts"] += 1
         if KM.is_bought(r["part"], r.get("system")):
             b["bought_kg"] += r["mass_kg"]
     for b in budget.values():
         b["cog_mm"] = [round(v, 1) for v in b.pop("_mom") / max(
             b["mass_kg"], 1e-9)]
-        for k in ("mass_kg", "app_mass_kg", "bought_kg"):
+        for k in ("mass_kg", "bought_kg"):
             b[k] = round(b[k], 2)
     res["by_system"] = budget
-    res["corrections"] = sorted({(r["part"], br[3]) for r in rows
-                                 for br in r["bodies"]
-                                 if br[3] not in ("app",)})
+    res["overrides"] = sorted({(r["part"], br[3]) for r in rows
+                               for br in r["bodies"]
+                               if br[3] not in ("material",)})
     allowance = sum(KM.NOT_MODELLED_KG.values())
     res["not_modelled_allowance_kg"] = dict(KM.NOT_MODELLED_KG,
                                             total=allowance)

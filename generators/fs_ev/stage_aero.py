@@ -708,8 +708,9 @@ def main():
             vol = sum(b["volume_mm3"] for b in mp["bodies"])
             body[pn] = {"valid": cg.get("ok"), "bodies": cg.get("body_count"),
                         "volume_mm3": round(vol), "mass_kg_app": round(app, 3),
-                        "mass_kg": round(B.panel_kg(vol) if B.is_panel(pn)
-                                         else app, 3),
+                        # a panel carries its layup's density
+                        # (fs_bodywork.panel_density_kg_m3): the app's mass
+                        "mass_kg": round(app, 3),
                         "bbox_mm": mp["bbox_mm"]}
             print(f"   {pn}: {body[pn]['mass_kg']} kg (app {app:.3f})")
         U = DB["undertray"]

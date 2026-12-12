@@ -228,6 +228,26 @@ def build_controls(d, g, out):
     return st
 
 
+def laid_up_kg():
+    """{part: kg} the aero stage weighed as laid up (aero.json
+    `laid_up`: its BOM over the shell studies' layups): the wings and the
+    undertray."""
+    lu = (S.read_stage_data("aero") or {}).get("laid_up") or {}
+    return {k: r["kg"] for k, r in lu.items()
+            if isinstance(r, dict) and r.get("kg")}
+
+
+def weigh_laid_up(d, part):
+    """The part weighs its laid-up mass (the shell studies that give it
+    live in aero.lob, not here): each body's mass_g override its share
+    by what it weighs solid. False where the aero stage gave none."""
+    kg = laid_up_kg().get(part)
+    if not kg:
+        return False
+    S.share_part_mass(d, part, 1000.0 * kg, by="mass")
+    return True
+
+
 def build_aero(d, out):
     import fs_aero as AE
     D = AE.design()
@@ -236,6 +256,7 @@ def build_aero(d, out):
         d.call("set_active_part", part=wn)
         AE.build_wing(d, dw, log=lambda *a: None)
         set_part_material(d, wn, "carbon_fibre")
+        weigh_laid_up(d, wn)
     d.call("add_assembly", name="Aero (car)")
     d.call("set_active_part", part="Aero (car)")
     for wn in D:
@@ -252,7 +273,7 @@ def build_bodywork(d, g, out):
     """fs_bodywork's undertray, nose, sidepods (CFRP), the body panels,
     the floor closeout and the panels' tabs, in 'Bodywork (car)' with the
     panels' screws and weld nuts. The undertray and the panels are
-    weighed by their layup (fs_car_mass)."""
+    weighed by their layup (mass overrides)."""
     import fs_bodywork as B
     DB = B.design(g)
     d.call("add_part", name="Undertray")
@@ -268,6 +289,10 @@ def build_bodywork(d, g, out):
     parts = ["Undertray", "Nose", "Sidepods"]
     for pn in parts:
         set_part_material(d, pn, "carbon_fibre")
+    if not weigh_laid_up(d, "Undertray"):
+        # no laid-up mass from the aero stage: its layup by the zones
+        S.share_part_mass(d, "Undertray", 1000.0 * B.undertray_layup_kg(
+            DB["undertray"]), by="mass")
     rep = B.build_body_panels(d, DB, lambda dd, pn, mat:
                               set_part_material(dd, pn, mat))
     panels = B.body_parts(DB)
@@ -346,10 +371,44 @@ def _knee(a, b, l1, l2, up):
     return a + u * x + w * h
 
 
+DRIVER_SEGMENTS = {   # fractions of the body mass (Winter, "Biomechanics and
+    #                   Motor Control of Human Movement", 4th ed., table 4.1;
+    #                   "head" is the head and neck)
+    "head": 0.081, "trunk": 0.497, "upper arm": 0.028, "forearm": 0.016,
+    "hand": 0.006, "thigh": 0.100, "shank": 0.0465, "foot": 0.0145}
+
+
+def driver_masses(d):
+    """Each segment's body weighs its fraction of S.DRIVER_KG (a mass
+    override); the neck shares the head's by volume."""
+    rows = S.part_bodies(d, "Driver")
+    seg = {}
+    for b in rows:
+        nm = "head" if b["name"] == "neck" else b["name"]
+        hit = [k for k in DRIVER_SEGMENTS if nm.startswith(k)]
+        if len(hit) != 1:
+            raise SystemExit(f"Driver body {b['name']!r}: no segment")
+        seg.setdefault(hit[0], []).append(b)
+    for k, bs in seg.items():
+        # a paired segment (L, R) is one fraction per side
+        per = DRIVER_SEGMENTS[k] * S.DRIVER_KG * 1000.0
+        sides = {b["name"][-1] for b in bs if b["name"][-2:] in (" L", " R")}
+        for side in (sides or {None}):
+            grp = [b for b in bs if side is None or b["name"].endswith(
+                " " + side)]
+            v = sum(b["volume_mm3"] for b in grp)
+            for b in grp:
+                S._override(d, "Driver", b["body"],
+                            mass_g=per * b["volume_mm3"] / v)
+    tot = d.call("mass_properties", part="Driver")["total"]["mass_g"]
+    if abs(tot - S.DRIVER_KG * 1000.0) > 1.0:
+        raise SystemExit(f"Driver weighs {tot} g, not {S.DRIVER_KG} kg")
+
+
 def build_driver(d, L, st, out):
     """'Driver': a body per segment, sized on Percy (hip/shoulder discs
     200 mm, helmet 300 mm) so it sits where the template does. Its mass is
-    set per segment (fs_car_mass.DRIVER_SEGMENTS x 75 kg); the app's
+    set per segment (DRIVER_SEGMENTS x 75 kg, driver_masses); the app's
     own material on it is only for its look."""
     hip, sh, head, pedal, W = driver_points(L, st)
     d.call("add_part", name="Driver")
@@ -380,9 +439,11 @@ def build_driver(d, L, st, out):
         rod(d, f"forearm {side}", elbow, grip, 37.0)
         _sphere(d, f"hand {side}", grip + np.array([25.0, 0, 0]), 45.0)
     set_part_material(d, "Driver", "plastic_white")
-    out["driver"] = {"hip": hip.tolist(), "shoulder": sh.tolist(),
+    out["driver"] = {}
+    driver_masses(d)
+    out["driver"].update({"hip": hip.tolist(), "shoulder": sh.tolist(),
                      "head": head.tolist(), "pedal_face": pedal.tolist(),
                      "mass_kg": S.DRIVER_KG,
                      "segments": "Winter's fractions (DRIVER_SEGMENTS), one "
-                     "body per segment; the neck carries none (its mass is "
-                     "the head's row)"}
+                     "body per segment, each a mass override; the head's "
+                     "row is the head and neck, shared by volume"})

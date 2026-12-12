@@ -144,6 +144,10 @@ def build_accumulator_parts(d, g, data):
         made[f"bracket{i}"] = A.build_bracket(d, i, key)
         made[f"tab{i}"] = A.build_tab(d, i, key)
         made[f"gusset{i}"] = A.build_gusset(d, i, key)
+    real_masses(d, [p for k, p in A.PARTS.items()] +
+                [A.SEGMENT_PART[n] for n in set(A.SECTION_SERIES)] +
+                [f(i) for i in range(len(shapes)) for f in
+                 (A.bracket_part, A.gusset_part, A.tab_part)])
     data["parts_build"] = {"segments_s": round(seg_s, 2),
                            "all_s": round(time.time() - t, 1)}
     data["mounts"] = [{k: m[k] for k in (
@@ -298,36 +302,40 @@ def cells_in(vol):
     return int(round(vol / V_CELL))
 
 
-def mass_corrected(d, part):
-    """A part's mass and CoG with the real densities the library lacks
-    (fs_accumulator.REAL_DENSITY): a cell 71 g, PC-V0 holders, FR4, Nomex,
-    the stated envelope masses."""
+def real_masses(d, parts):
+    """The real densities the library lacks, as mass overrides on the
+    bodies they belong to (fs_accumulator.REAL_DENSITY): a cell 71 g (a
+    layer's body of n cans weighs n of them), the PC-V0 holder caps, FR4,
+    Nomex, a stated envelope mass. The bay's items and the plugs carry
+    their masses by override where they are built."""
+    seg_parts = set(A.SEGMENT_PART.values())
+    for part in parts:
+        seg = part in seg_parts
+        for b in S.part_bodies(d, part):
+            name, vol, i = b["name"], b["volume_mm3"], b["body"]
+            if seg and name.startswith("Cells"):
+                S._override(d, part, i,
+                            mass_g=cells_in(vol) * A.CELL["mass_max_g"])
+            elif seg and "cap" in name:
+                S._override(d, part, i, density_kg_m3=1200.0)
+            elif "FR4" in name or part == A.PARTS["airbox"]:
+                S._override(d, part, i, density_kg_m3=1850.0)
+            elif part == A.PARTS["liners"]:
+                S._override(d, part, i, density_kg_m3=720.0)
+            elif seg and "envelope" in name:
+                # the segment's sense board + harness: an estimate
+                S._override(d, part, i, mass_g=150.0)
+
+
+def part_mass(d, part):
+    """A part's mass and CoG as the app weighs it (real_masses set what
+    the library's densities do not say)."""
     mp = d.call("mass_properties", part=part)
-    tot_m, mom = 0.0, [0.0, 0.0, 0.0]
-    seg = part in A.SEGMENT_PART.values()
-    for b in mp["bodies"]:
-        name, vol = b["name"], b["volume_mm3"]
-        # (the bay's items and the plugs carry their masses by override:
-        # their app mass is it)
-        if seg and name.startswith("Cells"):
-            m = cells_in(vol) * A.CELL["mass_max_g"]
-        elif seg and "cap" in name:
-            m = vol * 1.200e-3
-        elif "FR4" in name or part == A.PARTS["airbox"]:
-            m = vol * 1.850e-3
-        elif part == A.PARTS["liners"]:
-            m = vol * 0.720e-3
-        elif seg and "envelope" in name:
-            m = 150.0   # the segment's sense board + harness: an estimate
-        else:
-            m = b["mass_g"]
-        c = b["center_of_mass_mm"]
-        tot_m += m
-        for i in range(3):
-            mom[i] += m * c[i]
-    return {"mass_app_g": round(mp["total"]["mass_g"], 1),
-            "mass_g": round(tot_m, 1),
-            "cog_mm": [round(v / tot_m, 1) for v in mom],
+    tot = mp["total"]
+    if tot.get("mass_g") is None:
+        raise SystemExit(f"{part}: its mass is unknown ({tot})")
+    return {"mass_g": round(tot["mass_g"], 1),
+            "cog_mm": [round(v, 1) for v in tot["center_of_mass_mm"]],
             "bodies": len(mp["bodies"])}
 
 
@@ -869,11 +877,11 @@ def main():
                 i for i in cg.get("issues", []) if i.get("severity") !=
                 "info"]}
         data["check_geometry"] = geo
-        masses = {f"segment{n}": mass_corrected(d, A.SEGMENT_PART[n])
+        masses = {f"segment{n}": part_mass(d, A.SEGMENT_PART[n])
                   for n in set(A.SECTION_SERIES)}
         for k in ("floor", "u", "side", "centre", "cross", "partition",
                   "lid", "liners", "airbox"):
-            masses[k] = mass_corrected(d, A.PARTS[k])
+            masses[k] = part_mass(d, A.PARTS[k])
         # the bay's items and the plugs over all their placements, from
         # their data (each part's mass is its override)
         masses["envelopes"] = A.items_mass()
@@ -883,9 +891,9 @@ def main():
                                                 / 2.0 for b in pb)
                                             / len(pb), 1) for i in range(3)]}
         for i in range(len(ms)):
-            masses[f"bracket{i}"] = mass_corrected(d, A.bracket_part(i))
-            masses[f"gusset{i}"] = mass_corrected(d, A.gusset_part(i))
-            masses[f"tab{i}"] = mass_corrected(d, A.tab_part(i))
+            masses[f"bracket{i}"] = part_mass(d, A.bracket_part(i))
+            masses[f"gusset{i}"] = part_mass(d, A.gusset_part(i))
+            masses[f"tab{i}"] = part_mass(d, A.tab_part(i))
         data["masses"] = masses
         for n in set(A.SECTION_SERIES):
             cells = sum(cells_in(b["volume_mm3"]) for b in d.call(

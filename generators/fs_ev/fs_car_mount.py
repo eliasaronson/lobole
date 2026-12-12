@@ -210,10 +210,14 @@ def rivnuts(d, part, pts, size, sheet_t, dims, name):
                       "uAxis": [float(v) for v in M.HW.any_x(ax)]},
             "entities": [{"type": "circle", "center": [0.0, 0.0],
                           "radius": od / 2.0}]}), name)
-        M.ok(d.call("add_feature", feature={
+        r = M.ok(d.call("add_feature", feature={
             "type": "Extrude", "name": f"{name} {k + 1}",
             "sketch_id": sk["id"], "distance": sheet_t + dims["proud"],
             "mode": "new_body"}), name)
+        # a zinc-plated steel rivnut (it was unweighed: the sheet's part
+        # had no mass while its barrels had no material)
+        M.ok(d.call("set_material", feature_id=r["id"], material="steel"),
+             name)
     M.tap(d, part, [(c, ax, -0.5, dims["thread"]) for c, ax in pts], size,
           f"{name} thread")
 
