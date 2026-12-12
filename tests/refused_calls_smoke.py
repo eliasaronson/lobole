@@ -1602,6 +1602,38 @@ def main():
             check("a node after one the route has not", "insert_route_node",
                   {"route": rt, "node": vias[2], "after": 9},
                   needle="no node 9", tab="Asm")
+            # Stages 1 & 3 refusals: bad spans and invalid swivel_deg / about.
+            d.call("set_active_part", part=part["name"])
+            for fname, orig, zax in (("P1", [0, 0, 0], [1, 0, 0]),
+                                     ("P2", [10, 0, 0], [1, 0, 0]),
+                                     ("P3", [20, 0, 0], [-1, 0, 0])):
+                d.call("add_feature",
+                       feature={"type": "Frame", "name": fname,
+                                "kind": "explicit", "origin": orig,
+                                "z_axis": zax, "x_axis": [0, 0, 1]})
+            d.call("set_active_part", part="Asm")
+            stops3 = [{"stop": {"occurrence": rocc, "frame": "P1"}},
+                      {"stop": {"occurrence": rocc, "frame": "P2"}},
+                      {"stop": {"occurrence": rocc, "frame": "P3"}}]
+            check("spans across non-consecutive stops", "add_route",
+                  {"kind": "hose", "nodes": stops3,
+                   "type": "brake_hose_3_ptfe",
+                   "spans": [{"from": 1, "to": 3, "slack_pct": 10.0}]},
+                  needle="consecutive", tab="Asm")
+            check("swivel_deg over 90 without about", "add_route",
+                  {"kind": "hose",
+                   "nodes": [{"stop": {"occurrence": rocc, "frame": "P1",
+                                       "swivel_deg": 120.0}},
+                             {"stop": {"occurrence": rocc, "frame": "P3"}}],
+                   "type": "brake_hose_3_ptfe"},
+                  needle="about", tab="Asm")
+            check("swivel about axis z", "add_route",
+                  {"kind": "hose",
+                   "nodes": [{"stop": {"occurrence": rocc, "frame": "P1",
+                                       "swivel_deg": 45.0, "about": "z"}},
+                             {"stop": {"occurrence": rocc, "frame": "P3"}}],
+                   "type": "brake_hose_3_ptfe"},
+                  needle="about", tab="Asm")
             d.call("set_active_part", part="Asm")
             d.call("remove_route", route=rt)
 

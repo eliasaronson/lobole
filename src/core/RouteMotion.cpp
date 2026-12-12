@@ -123,6 +123,17 @@ Neighbours::Gap Neighbours::Clearance(const Route& r, const Solved& s,
 std::vector<RouteMotion> OverMotion(const MotionIn& in) {
   std::vector<RouteMotion> out(in.routes.size());
   const AssemblyDocument& asmDoc = *in.asmDoc;
+  struct SpanStat {
+    uint64_t from = 0, to = 0;
+    double heldMm = 0.0;
+    bool hasHeld = false;
+    bool fixed = false;
+    double reachMin = std::numeric_limits<double>::infinity();
+    double reachMax = -1.0;
+    double tautMin = std::numeric_limits<double>::infinity();
+    double tautMax = -1.0;
+    size_t reachAt = 0;
+  };
   struct Per {
     std::optional<Section> section;
     Route held; // as built at every pose
@@ -130,6 +141,18 @@ std::vector<RouteMotion> OverMotion(const MotionIn& in) {
     double moveMax = 0.0;
     size_t moveAt = 0;
     bool chain = true;
+    bool hasSwivel = false;
+    bool hasHeldSwivel = false;
+    std::vector<glm::dvec3> heldLocalZ; // indexed by node index in route
+    std::vector<double> heldTurnedDeg;
+    std::vector<SpanStat> spanStats;
+    bool hasUnstated = false;
+    double unstatedHeldMm = 0.0;
+    double unstatedReachMin = std::numeric_limits<double>::infinity();
+    double unstatedReachMax = -1.0;
+    double unstatedTautMin = std::numeric_limits<double>::infinity();
+    double unstatedTautMax = -1.0;
+    size_t unstatedReachAt = 0;
     std::vector<std::optional<Check>> worst; // by check name order below
     // the run built at the sample before, what its steering starts from,
     // and the last run that was steered, and at which sample
@@ -142,6 +165,7 @@ std::vector<RouteMotion> OverMotion(const MotionIn& in) {
   };
   std::vector<Per> per(in.routes.size());
   bool anyClearance = false;
+  bool anySwivel = false;
   for (size_t k = 0; k < in.routes.size(); k++) {
     const Route& r = *in.routes[k];
     RouteMotion& o = out[k];
@@ -167,6 +191,10 @@ std::vector<RouteMotion> OverMotion(const MotionIn& in) {
     }
     Route held = r;
     per[k].chain = IsChain(r);
+    for (const RouteNode& n : r.nodes)
+      if (n.kind == RouteNodeKind::Stop && n.swivelDeg > 0.0)
+        per[k].hasSwivel = true;
+    anySwivel = anySwivel || per[k].hasSwivel;
     if (r.kind == RouteKind::Rigid) {
       o.held = "bent";
       o.heldLengthMm = r.solved ? r.solved->lengthMm : 0.0;
@@ -184,8 +212,175 @@ std::vector<RouteMotion> OverMotion(const MotionIn& in) {
       o.held = "slack";
       o.heldLengthMm = r.solved->lengthMm;
     }
+    if (!r.spans.empty() && r.kind != RouteKind::Rigid) {
+      double statedHeldSum = 0.0;
+      for (size_t si = 0; si < r.spans.size(); si++) {
+        const RouteSpan& sp = r.spans[si];
+        SpanStat st;
+        st.from = sp.from;
+        st.to = sp.to;
+        if (sp.lengthMm) {
+          st.heldMm = *sp.lengthMm;
+          st.hasHeld = true;
+          st.fixed = true;
+          statedHeldSum += st.heldMm;
+        } else if (per[k].chain && r.solved) {
+          double cut = 0.0;
+          for (const Solved::Segment& g : r.solved->segments)
+            if (g.span &&
+                ((g.span->first == sp.from && g.span->second == sp.to) ||
+                 (g.span->first == sp.to && g.span->second == sp.from)))
+              cut += g.lengthMm;
+          st.heldMm = cut;
+          st.hasHeld = true;
+          held.spans[si].lengthMm = cut;
+          held.spans[si].slackPct.reset();
+          statedHeldSum += cut;
+        }
+        per[k].spanStats.push_back(st);
+      }
+      if (r.solved) {
+        for (const Solved::Segment& g : r.solved->segments) {
+          bool covered = false;
+          if (g.span)
+            for (const RouteSpan& sp : r.spans)
+              if ((g.span->first == sp.from && g.span->second == sp.to) ||
+                  (g.span->first == sp.to && g.span->second == sp.from))
+                covered = true;
+          if (!covered)
+            per[k].hasUnstated = true;
+        }
+      }
+      if (per[k].chain)
+        per[k].unstatedHeldMm = o.heldLengthMm - statedHeldSum;
+    }
     per[k].held = std::move(held);
     anyClearance = anyClearance || (in.clearance && r.clearanceMm);
+  }
+  // Swivel direction is chosen once, for the worst sample, and held across
+  // all samples: a fitting is tightened once.
+  if (anySwivel) {
+    struct SwivelWorst {
+      int failKind = -1; // 2 = fold/build fail, 1 = does_not_reach, 0 = built
+      double viol = 0.0;
+      double invMinR = -1.0;
+      double reachMm = -1.0;
+      bool BetterThan(const SwivelWorst& o) const {
+        if (failKind != o.failKind)
+          return failKind > o.failKind;
+        if (std::abs(viol - o.viol) > 1e-9)
+          return viol > o.viol;
+        if (std::abs(invMinR - o.invMinR) > 1e-9)
+          return invMinR > o.invMinR;
+        return reachMm > o.reachMm;
+      }
+    };
+    std::vector<SwivelWorst> worstScore(in.routes.size());
+    std::vector<size_t> worstSample(in.routes.size(), 0);
+    std::vector<bool> haveWorst(in.routes.size(), false);
+    for (size_t si = 0; si < in.run->samples.size(); si++) {
+      const motion::Sample& smp = in.run->samples[si];
+      if (!smp.solved)
+        continue;
+      std::optional<AssemblyDocument> posed;
+      std::optional<Leaves> steerAgainst;
+      for (size_t k = 0; k < in.routes.size(); k++) {
+        if (!out[k].error.empty() || !per[k].hasSwivel)
+          continue;
+        Per& p = per[k];
+        const Route& r = *in.routes[k];
+        if (!posed)
+          posed = PosedAt(asmDoc, smp);
+        const Resolution res =
+            Resolve(*posed, p.held, *p.section, in.parts, in.assemblies);
+        if (!res.error.empty())
+          continue;
+        std::string why;
+        const bool keeps = in.clearance && r.clearanceMm.has_value();
+        std::shared_ptr<const Field> field;
+        std::shared_ptr<const Solved> built;
+        if (keeps) {
+          if (!steerAgainst)
+            steerAgainst.emplace(*posed, in.parts, in.assemblies);
+          const FieldFor fieldFor =
+              [&](const Reach& reads) -> std::shared_ptr<const Field> {
+            if (!steerAgainst->Error().empty())
+              return nullptr;
+            field = steerAgainst->Take(reads);
+            return field;
+          };
+          built = BuildAround(p.held, *p.section, res, &why, fieldFor);
+        } else {
+          built = Build(p.held, *p.section, res, &why);
+        }
+        SwivelWorst sc;
+        if (!built) {
+          sc.failKind = why.rfind("does_not_reach", 0) == 0 ? 1 : 2;
+        } else {
+          sc.failKind = 0;
+          if (keeps && field) {
+            const double horizon = *r.clearanceMm + kClearanceHorizonMm;
+            const Neighbours::Gap g =
+                field->Worst(r, *built, res.nodes, horizon);
+            if (g.any)
+              sc.viol = std::max(0.0, *r.clearanceMm - g.gapMm);
+          }
+          sc.invMinR =
+              built->minRadiusMm > 0.0 ? 1.0 / built->minRadiusMm : 0.0;
+          sc.reachMm = built->reachMm;
+        }
+        if (!haveWorst[k] || sc.BetterThan(worstScore[k])) {
+          haveWorst[k] = true;
+          worstScore[k] = sc;
+          worstSample[k] = si;
+        }
+      }
+    }
+    for (size_t k = 0; k < in.routes.size(); k++) {
+      if (!haveWorst[k])
+        continue;
+      Per& p = per[k];
+      const Route& r = *in.routes[k];
+      const AssemblyDocument posed =
+          PosedAt(asmDoc, in.run->samples[worstSample[k]]);
+      const Resolution res =
+          Resolve(posed, p.held, *p.section, in.parts, in.assemblies);
+      std::string why;
+      const bool keeps = in.clearance && r.clearanceMm.has_value();
+      std::shared_ptr<const Solved> built;
+      if (keeps) {
+        Leaves steerAgainst(posed, in.parts, in.assemblies);
+        const FieldFor fieldFor =
+            [&](const Reach& reads) -> std::shared_ptr<const Field> {
+          return steerAgainst.Error().empty() ? steerAgainst.Take(reads)
+                                              : nullptr;
+        };
+        built = BuildAround(p.held, *p.section, res, &why, fieldFor);
+      } else {
+        built = Build(p.held, *p.section, res, &why);
+      }
+      if (!built) {
+        Route taut = p.held;
+        taut.fixedLengthMm.reset();
+        taut.slackPct.reset();
+        taut.spans.clear();
+        built = Build(taut, *p.section, res, &why);
+      }
+      if (built && built->nodes.size() == res.nodes.size()) {
+        p.heldLocalZ.resize(res.nodes.size(), glm::dvec3(0, 0, 1));
+        p.heldTurnedDeg.resize(res.nodes.size(), 0.0);
+        for (size_t i = 0; i < res.nodes.size(); i++) {
+          if (res.nodes[i].stop && res.nodes[i].swivelDeg > 0.0 &&
+              built->nodes[i].z) {
+            p.heldLocalZ[i] = glm::normalize(
+                glm::dvec3(glm::inverse(glm::dmat3(res.nodes[i].frame)) *
+                           *built->nodes[i].z));
+            p.heldTurnedDeg[i] = built->nodes[i].turnedDeg;
+          }
+        }
+        p.hasHeldSwivel = true;
+      }
+    }
   }
   const auto worse = [](const Check& a, const Check& b) {
     // whether a is the worse of two rows of one check
@@ -226,12 +421,20 @@ std::vector<RouteMotion> OverMotion(const MotionIn& in) {
       }
       if (!posed)
         posed = PosedAt(asmDoc, smp);
-      const Resolution res =
+      Resolution res =
           Resolve(*posed, p.held, *p.section, in.parts, in.assemblies);
       if (!res.error.empty()) {
         row.error = res.error;
         o.poses.push_back(row);
         continue;
+      }
+      if (p.hasHeldSwivel) {
+        for (size_t i = 0; i < res.nodes.size(); i++)
+          if (res.nodes[i].stop && res.nodes[i].swivelDeg > 0.0) {
+            res.nodes[i].z = glm::normalize(glm::dmat3(res.nodes[i].frame) *
+                                            p.heldLocalZ[i]);
+            res.nodes[i].swivelDeg = 0.0;
+          }
       }
       const double mv = RelativeMove(p.res0, res);
       if (mv > p.moveMax) {
@@ -240,14 +443,63 @@ std::vector<RouteMotion> OverMotion(const MotionIn& in) {
       }
       std::string why;
       // the run taut here, and the shortest that keeps its radius
-      if (r.kind != RouteKind::Rigid && p.chain) {
+      if (r.kind != RouteKind::Rigid && (p.chain || !r.spans.empty())) {
         Route taut = p.held;
         taut.fixedLengthMm.reset();
         taut.slackPct.reset();
+        taut.spans.clear();
         std::string tw;
         if (const auto t = Build(taut, *p.section, res, &tw)) {
-          row.tautMm = t->tautMm;
-          row.reachMm = t->reachMm;
+          if (p.chain) {
+            row.tautMm = t->tautMm;
+            row.reachMm = t->reachMm;
+          }
+          if (!r.spans.empty()) {
+            double uTaut = 0.0, uReach = 0.0;
+            for (const Solved::Segment& g : t->segments) {
+              bool matched = false;
+              if (g.span)
+                for (size_t spi = 0; spi < p.spanStats.size(); spi++) {
+                  SpanStat& st = p.spanStats[spi];
+                  if ((g.span->first == st.from && g.span->second == st.to) ||
+                      (g.span->first == st.to && g.span->second == st.from)) {
+                    matched = true;
+                  }
+                }
+              if (!matched) {
+                uTaut += g.tautMm;
+                uReach += g.reachMm;
+              }
+            }
+            for (SpanStat& st : p.spanStats) {
+              double spTaut = 0.0, spReach = 0.0;
+              for (const Solved::Segment& g : t->segments)
+                if (g.span &&
+                    ((g.span->first == st.from && g.span->second == st.to) ||
+                     (g.span->first == st.to && g.span->second == st.from))) {
+                  spTaut += g.tautMm;
+                  spReach += g.reachMm;
+                }
+              if (spReach > 0.0) {
+                if (spReach > st.reachMax) {
+                  st.reachMax = spReach;
+                  st.reachAt = si;
+                }
+                st.reachMin = std::min(st.reachMin, spReach);
+                st.tautMin = std::min(st.tautMin, spTaut);
+                st.tautMax = std::max(st.tautMax, spTaut);
+              }
+            }
+            if (p.hasUnstated && uReach > 0.0) {
+              if (uReach > p.unstatedReachMax) {
+                p.unstatedReachMax = uReach;
+                p.unstatedReachAt = si;
+              }
+              p.unstatedReachMin = std::min(p.unstatedReachMin, uReach);
+              p.unstatedTautMin = std::min(p.unstatedTautMin, uTaut);
+              p.unstatedTautMax = std::max(p.unstatedTautMax, uTaut);
+            }
+          }
         }
       }
       // A route keeping a clearance is built as its solve would build it
@@ -283,6 +535,11 @@ std::vector<RouteMotion> OverMotion(const MotionIn& in) {
       row.lengthMm = built->lengthMm;
       row.minRadiusMm = built->minRadiusMm;
       row.steered = built->steered.size();
+      row.nodes = built->nodes;
+      if (p.hasHeldSwivel && row.nodes.size() == p.heldTurnedDeg.size())
+        for (size_t i = 0; i < row.nodes.size(); i++)
+          if (p.heldTurnedDeg[i] > 0.0)
+            row.nodes[i].turnedDeg = p.heldTurnedDeg[i];
       std::vector<Check> rows;
       for (const Check& c : built->checks)
         if (c.name == "bend_radius" || c.name == "clip_spacing" ||
@@ -432,6 +689,109 @@ std::vector<RouteMotion> OverMotion(const MotionIn& in) {
                    : std::string("its nodes keep their places relative to "
                                  "each other over the study");
       o.checks.push_back(c);
+    } else if (!r.spans.empty()) {
+      const auto labelOf = [&](uint64_t nid) {
+        for (const ResolvedNode& nd : p.res0.nodes)
+          if (nd.id == nid)
+            return nd.label;
+        return "node " + std::to_string(nid);
+      };
+      for (const SpanStat& st : p.spanStats) {
+        if (st.reachMax < 0.0)
+          continue;
+        const std::string tag =
+            "span " + labelOf(st.from) + " to " + labelOf(st.to) + ": ";
+        if (st.hasHeld) {
+          Check reach;
+          reach.name = "does_not_reach";
+          reach.value = st.heldMm;
+          reach.limit = st.reachMax;
+          reach.sample = static_cast<int>(st.reachAt);
+          reach.node = st.to;
+          reach.span = {st.from, st.to};
+          reach.status = st.heldMm + 1e-6 >= st.reachMax ? "pass" : "fail";
+          reach.note =
+              tag + "cut to " + Fmt(st.heldMm) + " mm (" +
+              (st.fixed ? "fixed" : "as cut") +
+              "); the shortest run keeping its radius is at most " +
+              Fmt(st.reachMax) + " mm, at sample " +
+              std::to_string(st.reachAt) +
+              (reach.status == "pass"
+                   ? std::string(": it reaches at every sample")
+                   : ": " + Fmt(st.reachMax - st.heldMm) + " mm short there");
+          o.checks.push_back(reach);
+          Check lc;
+          lc.name = "length_change";
+          lc.value = st.reachMax - st.reachMin;
+          lc.limit = st.heldMm;
+          lc.status = reach.status;
+          lc.sample = reach.sample;
+          lc.node = st.to;
+          lc.span = {st.from, st.to};
+          lc.note = tag +
+                    "over the study the shortest run keeping its radius "
+                    "is " +
+                    Fmt(st.reachMin) + " to " + Fmt(st.reachMax) +
+                    " mm (the run that bends least " + Fmt(st.tautMin) +
+                    " to " + Fmt(st.tautMax) + " mm); it is cut to " +
+                    Fmt(st.heldMm) + " mm";
+          o.checks.push_back(lc);
+        } else {
+          Check lc;
+          lc.name = "length_change";
+          lc.value = st.reachMax - st.reachMin;
+          lc.status = "unchecked";
+          lc.node = st.to;
+          lc.span = {st.from, st.to};
+          lc.note = tag +
+                    "on a tree a span with slack takes its slack again "
+                    "at every sample (shortest keeping its radius " +
+                    Fmt(st.reachMin) + " to " + Fmt(st.reachMax) + " mm)";
+          o.checks.push_back(lc);
+        }
+      }
+      if (p.hasUnstated) {
+        if (p.chain && p.unstatedReachMax > 0.0) {
+          Check reach;
+          reach.name = "does_not_reach";
+          reach.value = p.unstatedHeldMm;
+          reach.limit = p.unstatedReachMax;
+          reach.sample = static_cast<int>(p.unstatedReachAt);
+          reach.status =
+              p.unstatedHeldMm + 1e-6 >= p.unstatedReachMax ? "pass" : "fail";
+          reach.note =
+              "remaining spans cut to " + Fmt(p.unstatedHeldMm) + " mm (" +
+              o.held + "); the shortest run keeping their radius is at most " +
+              Fmt(p.unstatedReachMax) + " mm, at sample " +
+              std::to_string(p.unstatedReachAt) +
+              (reach.status == "pass"
+                   ? std::string(": they reach at every sample")
+                   : ": " + Fmt(p.unstatedReachMax - p.unstatedHeldMm) +
+                         " mm short there");
+          o.checks.push_back(reach);
+          Check lc;
+          lc.name = "length_change";
+          lc.value = p.unstatedReachMax - p.unstatedReachMin;
+          lc.limit = p.unstatedHeldMm;
+          lc.status = reach.status;
+          lc.sample = reach.sample;
+          lc.note =
+              "remaining spans: over the study the shortest run keeping their "
+              "radius is " +
+              Fmt(p.unstatedReachMin) + " to " + Fmt(p.unstatedReachMax) +
+              " mm (the run that bends least " + Fmt(p.unstatedTautMin) +
+              " to " + Fmt(p.unstatedTautMax) + " mm); cut to " +
+              Fmt(p.unstatedHeldMm) + " mm";
+          o.checks.push_back(lc);
+        } else if (!p.chain) {
+          Check lc;
+          lc.name = "length_change";
+          lc.status = "unchecked";
+          lc.note = "a tree has no one cut length: its remaining branches take "
+                    "their slack again at every sample";
+          o.checks.push_back(lc);
+        }
+      }
     } else if (p.chain && reachAt != nullptr) {
       Check reach;
       reach.name = "does_not_reach";

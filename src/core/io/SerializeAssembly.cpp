@@ -1350,6 +1350,11 @@ json RouteToJson(const Route& r) {
       nj["name"] = n.name;
     if (n.kind == RouteNodeKind::Stop) {
       nj["stop"] = ConnectorToJson(n.at);
+      // vNEXT: a stop free to turn inside a cone or about one axis
+      if (n.swivelDeg > 0.0)
+        nj["swivel_deg"] = n.swivelDeg;
+      if (!n.about.empty())
+        nj["about"] = n.about;
     } else {
       json via{{"occurrence", n.at.occurrenceId},
                {"point_mm", Vec3ToJson(n.pointMm)}};
@@ -1379,6 +1384,19 @@ json RouteToJson(const Route& r) {
     for (const auto& [a, b] : r.segments)
       segs.push_back(json::array({a, b}));
     j["segments"] = std::move(segs);
+  }
+  // vNEXT: per-span lengths
+  if (!r.spans.empty()) {
+    json sp = json::array();
+    for (const RouteSpan& s : r.spans) {
+      json sj{{"from", s.from}, {"to", s.to}};
+      if (s.slackPct)
+        sj["slack_pct"] = *s.slackPct;
+      if (s.lengthMm)
+        sj["length_mm"] = *s.lengthMm;
+      sp.push_back(std::move(sj));
+    }
+    j["spans"] = std::move(sp);
   }
   if (!r.wires.empty()) {
     json wires = json::array();
@@ -1415,8 +1433,8 @@ Route RouteFromJson(const json& j) {
                              {"type", "id", "name", "kind", "route_type",
                               "section", "nodes", "part_id", "occurrence",
                               "slack_pct", "fixed_length_mm",
-                              "max_unsupported_mm", "segments", "wires",
-                              "sleeve", "fill", "clearance_mm"},
+                              "max_unsupported_mm", "segments", "spans",
+                              "wires", "sleeve", "fill", "clearance_mm"},
                              "route");
   Route r;
   r.id = j.at("id").get<uint64_t>();
@@ -1462,8 +1480,10 @@ Route RouteFromJson(const json& j) {
                                       "`min_bend_radius_mm` or "
                                       "`min_bend_ratio`");
   }
+  bool anySwivel = false;
   for (const json& nj : j.at("nodes")) {
-    readctx::RefuseUnknownKeys(nj, {"id", "name", "stop", "via"}, "route node");
+    readctx::RefuseUnknownKeys(
+        nj, {"id", "name", "stop", "via", "swivel_deg", "about"}, "route node");
     RouteNode n;
     n.id = nj.at("id").get<uint64_t>();
     n.name = nj.value("name", std::string{});
@@ -1477,7 +1497,32 @@ Route RouteFromJson(const json& j) {
         throw std::runtime_error(what + " node " + std::to_string(n.id) +
                                  ": a stop is a Frame of a part (anchor "
                                  "{frame}), not a face or an origin");
+      if (nj.contains("swivel_deg")) {
+        n.swivelDeg = nj.at("swivel_deg").get<double>();
+        if (!(std::isfinite(n.swivelDeg) && n.swivelDeg > 0.0 &&
+              n.swivelDeg <= 180.0))
+          throw std::runtime_error(what + " node " + std::to_string(n.id) +
+                                   ": `swivel_deg` is above 0 and at most 180 "
+                                   "(written only when it swivels)");
+        anySwivel = true;
+      }
+      if (nj.contains("about")) {
+        n.about = nj.at("about").get<std::string>();
+        if (n.about != "x" && n.about != "y")
+          throw std::runtime_error(what + " node " + std::to_string(n.id) +
+                                   ": `about` is 'x' or 'y'");
+        if (!(n.swivelDeg > 0.0))
+          throw std::runtime_error(what + " node " + std::to_string(n.id) +
+                                   ": `about` needs `swivel_deg` above 0");
+      }
+      if (n.swivelDeg > 90.0 && n.about.empty())
+        throw std::runtime_error(
+            what + " node " + std::to_string(n.id) +
+            ": `swivel_deg` above 90 degrees needs `about` ('x' or 'y')");
     } else {
+      if (nj.contains("swivel_deg") || nj.contains("about"))
+        throw std::runtime_error(what + " node " + std::to_string(n.id) +
+                                 ": only a stop takes `swivel_deg` or `about`");
       const json& v = nj.at("via");
       readctx::RefuseUnknownKeys(
           v, {"occurrence", "inner_path", "point_mm", "radius_mm"},
@@ -1514,6 +1559,23 @@ Route RouteFromJson(const json& j) {
     if (r.segments.empty())
       throw std::runtime_error(what + ": `segments` is written only when "
                                       "the route has some");
+  }
+  if (j.contains("spans")) {
+    if (!j.at("spans").is_array() || j.at("spans").empty())
+      throw std::runtime_error(
+          what + ": `spans` is a non-empty list of {from, to, ...}");
+    for (const json& sj : j.at("spans")) {
+      readctx::RefuseUnknownKeys(sj, {"from", "to", "slack_pct", "length_mm"},
+                                 "route span");
+      RouteSpan s;
+      s.from = sj.at("from").get<uint64_t>();
+      s.to = sj.at("to").get<uint64_t>();
+      if (sj.contains("slack_pct"))
+        s.slackPct = sj.at("slack_pct").get<double>();
+      if (sj.contains("length_mm"))
+        s.lengthMm = sj.at("length_mm").get<double>();
+      r.spans.push_back(std::move(s));
+    }
   }
   if (j.contains("wires")) {
     for (const json& wj : j.at("wires")) {
@@ -1554,8 +1616,9 @@ Route RouteFromJson(const json& j) {
                                     "`max_unsupported_mm` are above 0");
   r.partId = j.at("part_id").get<uint64_t>();
   r.occurrenceId = j.at("occurrence").get<uint64_t>();
-  // its tree and its wires: what no solve could build from is refused here
-  if (!r.segments.empty() || !r.wires.empty())
+  // its tree, its spans, its swivels and its wires: what no solve could build
+  // from is refused here
+  if (!r.segments.empty() || !r.wires.empty() || !r.spans.empty() || anySwivel)
     if (std::string why = route::ShapeRefusal(r); !why.empty())
       throw std::runtime_error(what + ": " + why);
   return r;

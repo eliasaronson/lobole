@@ -1,0 +1,14 @@
+{
+  "routes": 1,
+  "swivels": [
+    {
+      "node": 1,
+      "swivel_deg": 45.0
+    },
+    {
+      "node": 2,
+      "swivel_deg": 180.0,
+      "about": "x"
+    }
+  ]
+}

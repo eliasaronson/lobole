@@ -6,6 +6,7 @@
 // that takes no mate and asks for no second solve, does no work when
 // nothing it reads moved, and checks its bend, its fit and its clips.
 
+#include "TestPaths.h"
 #include "core/AssemblySolve.h"
 #include "core/Command.h"
 #include "core/Document.h"
@@ -981,4 +982,361 @@ TEST_CASE("A soft via, a clearance and a verified type are saved and read "
   const json tj = route::TypeToJson(t);
   CHECK(tj["verified"] == true);
   CHECK(route::TypeFromJson(tj).verified);
+}
+
+TEST_CASE("Per-span lengths allocate extra length where asked and refuse "
+          "invalid spans",
+          "[route]") {
+  Rig r;
+  r.state.document = std::make_unique<Document>();
+  r.state.commands = std::make_unique<CommandStack>();
+  ui::EnsureParts(r.state);
+  r.state.parts.at(0).name = "Fitting";
+  r.partA = r.state.parts.at(0).id;
+  AddPort(*ui::PartDocById(r.state, r.partA), "Outlet", {0, 0, 0}, {1, 0, 0},
+          6.0);
+
+  const size_t clipSlot = ui::AddPart(r.state, "Clip");
+  const uint64_t clipPart = r.state.parts.at(clipSlot).id;
+  AddPort(*ui::PartDocById(r.state, clipPart), "Hole", {0, 0, 0}, {1, 0, 0},
+          6.0);
+
+  const size_t blockSlot = ui::AddPart(r.state, "Block");
+  r.partB = r.state.parts.at(blockSlot).id;
+  AddPort(*ui::PartDocById(r.state, r.partB), "Inlet", {0, 0, 0}, {0, -1, 0},
+          6.0);
+
+  r.asmSlot = ui::AddAssembly(r.state, "Car");
+  AssemblyDocument& asmDoc = *r.state.assembly;
+  Occurrence a, c1, c2, b;
+  a.name = "A";
+  a.partId = r.partA;
+  a.fixed = true;
+  r.occA = asmDoc.AddOccurrence(a);
+  c1.name = "C1";
+  c1.partId = clipPart;
+  c1.position = {120, 0, 0};
+  c1.fixed = true;
+  const uint64_t occC1 = asmDoc.AddOccurrence(c1);
+  c2.name = "C2";
+  c2.partId = clipPart;
+  c2.position = {240, 0, 0};
+  c2.fixed = true;
+  const uint64_t occC2 = asmDoc.AddOccurrence(c2);
+  b.name = "B";
+  b.partId = r.partB;
+  b.position = {380, 120, 0};
+  b.fixed = true;
+  r.occB = asmDoc.AddOccurrence(b);
+  ui::SolveActiveAssembly(r.state);
+
+  Route base;
+  base.name = "Hose";
+  base.kind = RouteKind::Hose;
+  base.section.odMm = 5.0;
+  base.section.wallMm = 1.0;
+  base.section.minBendRadiusMm = 30.0;
+  base.nodes = {Stop(1, r.occA, 1, "Outlet"), Stop(2, occC1, 1, "C1"),
+                Stop(3, occC2, 1, "C2"), Stop(4, r.occB, 1, "Inlet")};
+
+  // Routes without `spans` solve identically to the legacy un-grouped path.
+  Route unstated = base;
+  unstated.slackPct = 10.0;
+  std::string why;
+  const uint64_t idBase = ui::AddRoute(r.state, unstated, &why);
+  INFO(why);
+  REQUIRE(idBase != 0);
+  const route::Solved baseSolved =
+      *r.state.assembly->FindRouteById(idBase)->solved;
+  CHECK(baseSolved.segments.size() == 3);
+  for (size_t i = 0; i < baseSolved.segments.size(); i++) {
+    REQUIRE(baseSolved.segments[i].span);
+    CHECK(baseSolved.segments[i].span->first == i + 1);
+    CHECK(baseSolved.segments[i].span->second == i + 2);
+  }
+  REQUIRE(ui::RemoveRoute(r.state, idBase, &why));
+
+  // State fixed length 40 mm above taut on the tail span (C2 -> Inlet) only:
+  // earlier spans stay taut while the tail carries the entire extra length.
+  Route spanFixed = base;
+  spanFixed.fixedLengthMm = baseSolved.tautMm; // taut + 40 below -> recalc
+  const double tailTaut = baseSolved.segments[2].tautMm;
+  const double headTaut = baseSolved.tautMm - tailTaut;
+  spanFixed.fixedLengthMm = headTaut + (tailTaut + 40.0);
+  spanFixed.spans = {{3, 4, std::nullopt, tailTaut + 40.0}};
+  const uint64_t idSpan = ui::AddRoute(r.state, spanFixed, &why);
+  INFO(why);
+  REQUIRE(idSpan != 0);
+  const route::Solved& spanSolved =
+      *r.state.assembly->FindRouteById(idSpan)->solved;
+  CHECK_THAT(spanSolved.segments[0].lengthMm,
+             WithinAbs(spanSolved.segments[0].tautMm, 1e-3));
+  CHECK_THAT(spanSolved.segments[1].lengthMm,
+             WithinAbs(spanSolved.segments[1].tautMm, 1e-3));
+  CHECK_THAT(spanSolved.segments[2].lengthMm, WithinAbs(tailTaut + 40.0, 1e-2));
+  const json rep = remote::RouteReportJson(r.state, {{"route", idSpan}});
+  REQUIRE(rep["routes"][0]["segments"].size() == 3);
+  CHECK(rep["routes"][0]["segments"][2]["span"] == json({3, 4}));
+  const remote::RpcParams listParams{json::object()};
+  const json listed =
+      remote::HandleRoutingRpc(r.state, "list_routes", listParams)
+          .value_or(json::object());
+  REQUIRE(listed["routes"].size() == 1);
+  CHECK(listed["routes"][0]["spans"].size() == 1);
+
+  // Refusals: non-consecutive stops, via endpoint, span shorter than reach,
+  // fixed length leaving remainder shorter than its reach.
+  Route bad = base;
+  bad.spans = {{1, 3, 10.0, std::nullopt}};
+  CHECK(ui::AddRoute(r.state, bad, &why) == 0);
+  CHECK_THAT(why, ContainsSubstring("consecutive"));
+
+  Route withVia = base;
+  withVia.nodes.insert(withVia.nodes.begin() + 2, Via(5, occC1, {180, 0, 0}));
+  withVia.spans = {{2, 5, 10.0, std::nullopt}};
+  CHECK(ui::AddRoute(r.state, withVia, &why) == 0);
+  CHECK_THAT(why, ContainsSubstring("via"));
+
+  Route tooShort = base;
+  tooShort.spans = {{3, 4, std::nullopt, 20.0}};
+  CHECK(ui::AddRoute(r.state, tooShort, &why) == 0);
+  CHECK_THAT(why, ContainsSubstring("does_not_reach"));
+
+  Route shortRem = base;
+  shortRem.fixedLengthMm = tailTaut + 60.0;
+  shortRem.spans = {{3, 4, std::nullopt, tailTaut + 40.0}};
+  CHECK(ui::AddRoute(r.state, shortRem, &why) == 0);
+  CHECK_THAT(why, ContainsSubstring("does_not_reach"));
+
+  // A tree route refuses a span crossing a breakout node.
+  Route tree;
+  tree.name = "Tree";
+  tree.kind = RouteKind::Hose;
+  tree.section = base.section;
+  tree.nodes = {Stop(1, r.occA, 1, "Outlet"), Via(2, occC1, {120, 0, 0}),
+                Stop(3, occC2, 1, "C2"), Stop(4, r.occB, 1, "Inlet")};
+  tree.segments = {{1, 2}, {2, 3}, {2, 4}};
+  tree.spans = {{1, 3, 10.0, std::nullopt}};
+  CHECK(ui::AddRoute(r.state, tree, &why) == 0);
+  CHECK_THAT(why, ContainsSubstring("breakout"));
+}
+
+TEST_CASE("directions advice raises tightest bend radius and explains folds",
+          "[route]") {
+  // Two ports whose run bends sharply (< minBendRadiusMm) so bend_radius fails.
+  Rig r;
+  r.state.document = std::make_unique<Document>();
+  r.state.commands = std::make_unique<CommandStack>();
+  ui::EnsureParts(r.state);
+  r.state.parts.at(0).name = "Fitting";
+  r.partA = r.state.parts.at(0).id;
+  AddPort(*ui::PartDocById(r.state, r.partA), "Outlet", {0, 0, 0}, {1, 0, 0},
+          6.0);
+  const size_t blockSlot = ui::AddPart(r.state, "Block");
+  r.partB = r.state.parts.at(blockSlot).id;
+  AddPort(*ui::PartDocById(r.state, r.partB), "Inlet", {0, 0, 0}, {1, 0, 0},
+          6.0);
+  r.asmSlot = ui::AddAssembly(r.state, "Car");
+  AssemblyDocument& asmDoc = *r.state.assembly;
+  Occurrence a, b;
+  a.name = "A";
+  a.partId = r.partA;
+  a.fixed = true;
+  r.occA = asmDoc.AddOccurrence(a);
+  b.name = "B";
+  b.partId = r.partB;
+  b.position = {120, 40, 0};
+  b.fixed = true;
+  r.occB = asmDoc.AddOccurrence(b);
+  ui::SolveActiveAssembly(r.state);
+
+  Route h = HoseRoute(r);
+  h.section.minBendRadiusMm = 80.0;
+  std::string why;
+  const uint64_t id = ui::AddRoute(r.state, h, &why);
+  INFO(why);
+  REQUIRE(id != 0);
+  const json rep =
+      remote::RouteReportJson(r.state, {{"route", id}, {"directions", true}});
+  REQUIRE(rep["routes"][0].contains("directions"));
+  const auto& dirs = rep["routes"][0]["directions"];
+  REQUIRE_FALSE(dirs.empty());
+  const json& first = dirs[0];
+  CHECK(first["angle_deg"].get<double>() > 1.0);
+  CHECK(first["angle_deg"].get<double>() <= 90.0 + 1e-6);
+  const double advisedR = first["radius_mm"].get<double>();
+  CHECK(advisedR >
+        rep["routes"][0]["segments"][0]["min_radius_mm"].get<double>());
+
+  // Apply the advised direction to that stop's Frame and verify the built
+  // tightest radius matches within 5 %.
+  const uint64_t stopNodeId = first["node"].get<uint64_t>();
+  Document* targetPart =
+      ui::PartDocById(r.state, stopNodeId == 1 ? r.partA : r.partB);
+  auto* frame = dynamic_cast<FrameFeature*>(targetPart->GetFeature(0));
+  REQUIRE(frame != nullptr);
+  const glm::dvec3 newZ(first["direction"][0].get<double>(),
+                        first["direction"][1].get<double>(),
+                        first["direction"][2].get<double>());
+  frame->zAxis = newZ;
+  frame->xAxis =
+      std::abs(newZ.z) < 0.9 ? glm::dvec3(0, 0, 1) : glm::dvec3(1, 0, 0);
+  targetPart->Regenerate();
+  ui::SolveActiveAssembly(r.state);
+  const Route& resolved = *r.state.assembly->FindRouteById(id);
+  REQUIRE(resolved.solved);
+  CHECK_THAT(resolved.solved->minRadiusMm,
+             Catch::Matchers::WithinRel(advisedR, 0.05));
+
+  // Two facing coaxial ports given extra slack fold: fold error includes the
+  // turn advice in words.
+  Document* inletPart = ui::PartDocById(r.state, r.partB);
+  auto* inletFrame = dynamic_cast<FrameFeature*>(inletPart->GetFeature(0));
+  REQUIRE(inletFrame != nullptr);
+  inletFrame->zAxis = {-1, 0, 0};
+  inletFrame->xAxis = {0, 0, 1};
+  inletPart->Regenerate();
+  Document* outletPart = ui::PartDocById(r.state, r.partA);
+  auto* outletFrame = dynamic_cast<FrameFeature*>(outletPart->GetFeature(0));
+  REQUIRE(outletFrame != nullptr);
+  outletFrame->zAxis = {1, 0, 0};
+  outletFrame->xAxis = {0, 0, 1};
+  outletPart->Regenerate();
+  asmDoc.FindById(r.occB)->position = {220, 0, 0};
+  ui::SolveActiveAssembly(r.state);
+  Route fold = HoseRoute(r);
+  fold.fixedLengthMm = 260.0;
+  CHECK(ui::AddRoute(r.state, fold, &why) == 0);
+  CHECK_THAT(why, ContainsSubstring("fold"));
+  CHECK_THAT(why, ContainsSubstring("turned"));
+  CHECK_THAT(why, ContainsSubstring("degrees toward"));
+}
+
+TEST_CASE("Stop swivel_deg and about turn within cone and round-trip",
+          "[route]") {
+  Rig r;
+  r.state.document = std::make_unique<Document>();
+  r.state.commands = std::make_unique<CommandStack>();
+  ui::EnsureParts(r.state);
+  r.state.parts.at(0).name = "Fitting";
+  r.partA = r.state.parts.at(0).id;
+  AddPort(*ui::PartDocById(r.state, r.partA), "Outlet", {0, 0, 0}, {1, 0, 0},
+          6.0);
+  const size_t blockSlot = ui::AddPart(r.state, "Block");
+  r.partB = r.state.parts.at(blockSlot).id;
+  AddPort(*ui::PartDocById(r.state, r.partB), "Inlet", {0, 0, 0}, {-1, 0, 0},
+          6.0);
+  r.asmSlot = ui::AddAssembly(r.state, "Car");
+  AssemblyDocument& asmDoc = *r.state.assembly;
+  Occurrence a, b;
+  a.name = "A";
+  a.partId = r.partA;
+  a.fixed = true;
+  r.occA = asmDoc.AddOccurrence(a);
+  b.name = "B";
+  b.partId = r.partB;
+  b.position = {220, 0, 0};
+  b.fixed = true;
+  r.occB = asmDoc.AddOccurrence(b);
+  ui::SolveActiveAssembly(r.state);
+
+  // Coaxial facing ports with slack: fixed folds, while swivel_deg = 45 turns
+  // out of the line and builds cleanly.
+  Route h = HoseRoute(r);
+  h.fixedLengthMm = 250.0;
+  h.nodes[0].swivelDeg = 45.0;
+  std::string why;
+  const uint64_t id = ui::AddRoute(r.state, h, &why);
+  INFO(why);
+  REQUIRE(id != 0);
+  const Route& built = *r.state.assembly->FindRouteById(id);
+  REQUIRE(built.solved);
+  CHECK(built.solved->nodes[0].turnedDeg > 1.0);
+  CHECK(built.solved->nodes[0].turnedDeg <= 45.0 + 1e-6);
+
+  const json j = DocumentIO::RouteToJson(built);
+  CHECK(j["nodes"][0]["swivel_deg"] == 45.0);
+  const Route back = DocumentIO::RouteFromJson(j);
+  CHECK(back.nodes[0].swivelDeg == 45.0);
+  CHECK(DocumentIO::RouteToJson(back) == j);
+
+  // swivel_deg up to 180 with about axis stays orthogonal to that axis.
+  Route aboutY = h;
+  aboutY.name = "AboutY";
+  aboutY.nodes[0].swivelDeg = 135.0;
+  aboutY.nodes[0].about = "y";
+  const uint64_t idY = ui::AddRoute(r.state, aboutY, &why);
+  INFO(why);
+  REQUIRE(idY != 0);
+  const Route& builtY = *r.state.assembly->FindRouteById(idY);
+  REQUIRE(builtY.solved);
+  REQUIRE(builtY.solved->nodes[0].z.has_value());
+  CHECK_THAT(builtY.solved->nodes[0].z->y, WithinAbs(0.0, 1e-6));
+
+  // Refusals: swivel_deg > 90 without about; invalid about axis; negative.
+  Route bad = h;
+  bad.nodes[0].swivelDeg = 120.0;
+  CHECK(ui::AddRoute(r.state, bad, &why) == 0);
+  CHECK_THAT(why, ContainsSubstring("above 90 degrees needs"));
+
+  bad.nodes[0].about = "z";
+  CHECK(ui::AddRoute(r.state, bad, &why) == 0);
+  CHECK_THAT(why, ContainsSubstring("about"));
+
+  bad.nodes[0].about.clear();
+  bad.nodes[0].swivelDeg = -5.0;
+  CHECK(ui::AddRoute(r.state, bad, &why) == 0);
+  CHECK_THAT(why, ContainsSubstring("swivel_deg"));
+}
+
+TEST_CASE("Route spans and swivel goldens match expect files and round-trip",
+          "[route][golden]") {
+  namespace fs = std::filesystem;
+  const fs::path dir =
+      fs::path(TestSourceDir()) / "tests" / "golden" / "assembly";
+  for (const char* name : {"vNEXT-route-spans", "vNEXT-route-swivel"}) {
+    DYNAMIC_SECTION(name) {
+      const fs::path golden = dir / (std::string(name) + ".json");
+      fs::path expectPath = golden;
+      expectPath.replace_extension(".expect.json");
+      REQUIRE(fs::exists(golden));
+      REQUIRE(fs::exists(expectPath));
+      json expect;
+      std::ifstream(expectPath) >> expect;
+
+      auto loaded = DocumentIO::LoadAssembly(golden.string());
+      REQUIRE(loaded.has_value());
+      REQUIRE(*loaded != nullptr);
+      REQUIRE((*loaded)->GetRoutes().size() ==
+              expect.at("routes").get<size_t>());
+      const Route& rt = (*loaded)->GetRoutes()[0];
+      if (expect.contains("spans")) {
+        REQUIRE(rt.spans.size() == expect.at("spans").size());
+        for (size_t i = 0; i < expect.at("spans").size(); i++) {
+          const json& es = expect.at("spans").at(i);
+          CHECK(rt.spans[i].from == es.at("from").get<uint64_t>());
+          CHECK(rt.spans[i].to == es.at("to").get<uint64_t>());
+          if (es.contains("slack_pct"))
+            CHECK_THAT(*rt.spans[i].slackPct,
+                       WithinAbs(es.at("slack_pct").get<double>(), 1e-9));
+          if (es.contains("length_mm"))
+            CHECK_THAT(*rt.spans[i].lengthMm,
+                       WithinAbs(es.at("length_mm").get<double>(), 1e-9));
+        }
+      }
+      if (expect.contains("swivels")) {
+        for (const json& sw : expect.at("swivels")) {
+          const RouteNode* nd = rt.FindNode(sw.at("node").get<uint64_t>());
+          REQUIRE(nd != nullptr);
+          CHECK_THAT(nd->swivelDeg,
+                     WithinAbs(sw.at("swivel_deg").get<double>(), 1e-9));
+          if (sw.contains("about"))
+            CHECK(nd->about == sw.at("about").get<std::string>());
+        }
+      }
+      // Round-trip Route through RouteToJson / RouteFromJson.
+      const json rj = DocumentIO::RouteToJson(rt);
+      CHECK(DocumentIO::RouteToJson(DocumentIO::RouteFromJson(rj)) == rj);
+    }
+  }
 }

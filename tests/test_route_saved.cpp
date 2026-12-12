@@ -235,6 +235,10 @@ TEST_CASE("A route's saved solution reads back bit for bit; a torn or "
     } else if (name.ends_with("-plain.solution.json")) {
       json j;
       std::ifstream(e.path()) >> j;
+      // Solver revision 1 (pre-spans/swivel) is rejected as stale.
+      uint64_t r1k = 0, r1f = 0;
+      j["revision"] = 1;
+      CHECK(RouteSolutionFromJson(j, "rev1", &r1k, &r1f) == nullptr);
       j["revision"] = route::kSolverRevision + 1;
       std::ofstream(e.path()) << j.dump() << "\n";
       touched++;

@@ -34,7 +34,11 @@ everything else. It holds:
     origin along its Z. At an end it is a **port**: the run leaves along
     +Z. In the middle it is a **clip**: a hard line is checked to sit on a
     straight through it; a hose or cable passes through it along its Z, in
-    the sense that turns least.
+    the sense that turns least. On a flexible route a stop may carry
+    `swivel_deg` (half-angle of the cone about the frame's Z within which
+    the solve may turn its direction, choosing clearance first and tightest
+    bend radius second; up to 180 degrees with `about` `"x"` or `"y"` in the
+    frame's plane).
   - a **via point**: `{occurrence, point_mm, inner_path?}`, a point in that
     part's coordinates with no direction, riding with the occurrence. On a
     placement of the opposite hand the point is reflected with the part
@@ -49,7 +53,10 @@ everything else. It holds:
   tight a run may bend.
 - a hose's or cable's length: `slack_pct` (that much longer than taut) or
   `fixed_length_mm` (a cut length that stays when its ends move); neither
-  is taut. A rigid line takes neither: its bends make its length.
+  is taut. Optional `spans` (`[{from, to, slack_pct? | length_mm?}]`,
+  consecutive stops only within one branch) pins or gives slack to
+  chosen spans while the rest share the route's slack or remaining fixed
+  length. A rigid line takes none of these: its bends make its length.
 - `max_unsupported_mm`, optional: the [clip_spacing](#checks) check's limit.
 - `clearance_mm`, optional: the gap its tube keeps to every other body.
   The solve keeps it -- a hose or cable that comes nearer a body is built
@@ -192,12 +199,22 @@ that family that bends least:
   keeps the minimum radius ([reach](#reach)), not against the run taut:
   shorter than that is `does_not_reach`, which `add_route` refuses, naming
   the shortfall, and a route left so by a move is errored with it.
+- **Per-span lengths (`spans`).** A flexible route may list `{from, to,
+  slack_pct? | length_mm?}` on consecutive stops with no stop between them
+  (on a tree, lying within one branch; non-consecutive or invalid pairs
+  are refused naming the valid consecutive stops). Each stated span is
+  solved alone at its own length (`taut * (1 + slack_pct / 100)` or
+  `length_mm`, errored if shorter than reach), and the unstated spans
+  share the route's `slack_pct` or remaining `fixed_length_mm` (`does_not_reach`
+  naming the remaining spans if short). Routes without `spans` take the
+  unchanged path above.
 - **A fold.** A span whose direction turns back on itself -- the slack a
   span between two coaxial clips can only take by running past the second
   and back -- has radius 0, not "straight" (`hermite::MinRadius` reads a
   tangent that reverses between two samples as the cusp it is). So the
   slack goes to a span that can bend; when none can, the run does not
-  build, naming where it folds.
+  build, naming where it folds and stating how turning a stop raises its
+  bend radius.
 
 ### Reach
 
@@ -365,10 +382,13 @@ design finding, not an error: the line is built.
 
 `route_report {route?}` answers them per route with an overall `pass`,
 the segments ({from, to, length_mm, taut_mm, reach_mm, min_radius_mm,
-diameter_mm, branch}), the length mode and a loom's wires and branches;
-`centreline: true` adds each branch's sampled centreline; `study` checks
-them [over a motion](#over-a-motion). The `route` requirement kind is
-route_report's verdict for one route
+diameter_mm, branch, span?}), the length mode and a loom's wires and
+branches; `centreline: true` adds each branch's sampled centreline;
+`directions: true` adds `directions` advice per stop ending a span whose
+`bend_radius` or `builds` check fails or which folded (best direction
+within 90 degrees of its Z raising its tightest radius most, `radius_mm`,
+and `angle_deg`); `study` checks them [over a motion](#over-a-motion).
+The `route` requirement kind is route_report's verdict for one route
 ([requirements](../requirements/README.md#route)).
 
 ### Clearance
@@ -541,8 +561,14 @@ each route at every sample
   sub-assembly too -- moves with it;
 - the route is resolved there and built at the length it was cut to
   (`held`): its fixed length, else the length it has now, since a hose is
-  cut once ("as cut"). A tree has no one cut length: its branches take
-  their slack again at each sample ("slack");
+  cut once ("as cut"); when `spans` states per-span lengths, each stated
+  span keeps its own cut length while the unstated spans share the
+  remaining cut length, and `does_not_reach` and `length_change` report per
+  stated span (plus the unstated remainder). A tree has no one cut
+  length: its branches take their slack again at each sample ("slack");
+  any stop carrying `swivel_deg` picks its turned direction once at the
+  worst sample and holds that direction in its frame across all samples
+  (`poses[].nodes[].turned_deg`);
 - each check keeps its worst sample, `sample`, `t` and the driver
   (`driver_deg` or `driver_mm`), and the rows a motion adds:
   `does_not_reach` (the cut length against the largest reach over the
@@ -760,10 +786,10 @@ the project's variables.
 An assembly writes `routes/`, one file per route, its ids in the index's
 `routes` (inline `routes` in the single-file form), each
 `{type: "Route", id, name, kind, route_type | section, nodes,
-slack_pct? | fixed_length_mm?, max_unsupported_mm?, clearance_mm?,
+slack_pct? | fixed_length_mm?, spans?, max_unsupported_mm?, clearance_mm?,
 segments?, wires?, sleeve?, fill?, part_id, occurrence}` (a loom writes
 neither `route_type` nor `section`), a node `{id, name?, stop: <mate
-connector> | via: {occurrence, inner_path?, point_mm, radius_mm?}}`, a wire `{name, from, to,
+connector>, swivel_deg?, about? | via: {occurrence, inner_path?, point_mm, radius_mm?}}`, a wire `{name, from, to,
 wire_type? | od_mm + kg_per_m, gauge_mm2?, colour?, part_number?}`. A
 segment list that is not a tree, or a wire not from end to end, is refused
 on load as at the call. A Frame writes its `route` block; a
@@ -783,10 +809,11 @@ Beside a route's file the directory form keeps its last run, derived
 sheet ([the harness drawing](#the-harness-drawing)); `bom` carries the lengths and the
 spools; `describe` and `help('add_route')` carry
 their rows. Every route answer is the route as `list_routes` gives it:
-nodes with where they stand (`at_mm`, a stop's `z`), `length_mm`,
-`length_mode` (`bent`, `taut`, `slack`, `fixed`), `segments`, `bends`
+nodes with where they stand (`at_mm`, a stop's `z`, `turned_deg?`), `length_mm`,
+`length_mode` (`bent`, `taut`, `slack`, `fixed`), `spans?`, `segments`, `bends`
 (rigid), `min_radius_mm`, `checks`, the `configuration` the run was taken
-in, and `error` when it does not build. `insert_route_node {route, node,
+in, and `error` when it does not build. `route_report {directions: true}`
+adds `directions` advice where a bend or fold occurs. `insert_route_node {route, node,
 after?}` puts a node after the one named, or where it falls along the run
 (the nearest point of the centreline; the ends stay the ends). The SDK
 reaches them as `Asm.route(kind, *nodes, slack_pct=, fixed_length_mm=,
@@ -947,10 +974,7 @@ panel `src/ui/RoutePanel.cpp`).
 - **Only a route that states `clearance_mm` keeps clear**, and only of
   bodies: routes do not avoid each other (a run steered by another's
   would depend on the order they solve in). A dodge larger than the steer
-  reach (twice the minimum bend radius) wants a via point. Nor can a
-  route say which span takes its length: the car's coolant hoses to the
-  hub motors are split into two routes at their last clip so the moving
-  tail alone carries a cut length.
+  reach (twice the minimum bend radius) wants a via point.
 - **The live line reads the region its document run read.** A drag that
   takes a run far from where it was solved steers it against the bodies
   near the old run only; the run written on release reads its own. The
@@ -1072,20 +1096,25 @@ one never flattens the assembly.
 built does not reach at the ends of the stroke, one cut long enough
 reaches at every sample keeping its radius, one 10 mm shorter fails at an
 end of the stroke; a tube's clearance to a block beside it, narrowed to a
-stop's own part, and through a block in its way.
+stop's own part, and through a block in its way; `spans` reporting per-span
+`length_change` and `does_not_reach`; and `swivel_deg` picking one direction
+for the worst sample and holding it across all samples.
 `tests/test_route.cpp` (`[route]`): a route builds its part and checks
 itself; a hose writes its hermite run and does no work unchanged, does not
 reach when cut short, takes an inserted clip where it falls and checks its
 spacing; follows a moved occurrence; an unchanged one does no work and one
 solve is one solve; a lost stop names its node; its part takes no mate and
 no edit; undo and redo of add and remove; a clip on a straight; refusals
-that change nothing; the saved form. The golden
+that change nothing; the saved form; `spans` slack allocation and refusals;
+`directions` advice and fold turn advice; `swivel_deg` and `about` cone
+turns. The golden
 `tests/golden/assembly/v260-route.json` and
 `tests/golden/v260-route-port-frame.json`, `tests/golden/v261-hermite-curve.json`
 and `tests/golden/assembly/v261-route-hose.json`,
 `tests/golden/assembly/v262-route-wires.json` (a branching loom with
-wires), and `tests/golden/assembly/v263-route-soft-via.json` (a soft via
-and a clearance); a soft via, a clearance and a verified type saved and
+wires), `tests/golden/assembly/v263-route-soft-via.json` (a soft via
+and a clearance), `tests/golden/assembly/vNEXT-route-spans.json` and
+`tests/golden/assembly/vNEXT-route-swivel.json`; a soft via, a clearance and a verified type saved and
 read back, and `requirements_smoke`'s `route` requirement; `refused_calls_smoke` and `regen_honesty_smoke` each carry a route
 case. The loom (`[route]`): three branches whose wires are cut to their
 hand sums, a bundle per segment, the mass of each branch, the BOM's length

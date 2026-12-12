@@ -455,3 +455,118 @@ TEST_CASE("A hose kept clear over a motion is steered at every sample and "
     CHECK(Find(m[0], "clearance")->status == "fail");
   }
 }
+
+TEST_CASE("Per-span lengths and swivel_deg work over a motion study",
+          "[route]") {
+  auto sc = MakeSliderCrank();
+  AddFrame(*sc->ground, "gport2", {120, 220, 0}, {0, -1, 0}, 12.0);
+  AddFrame(*sc->ground, "clip", {120, 140, 0}, {0, -1, 0}, 12.0);
+  sc->ground->Regenerate();
+
+  MotionStudy study;
+  study.name = "half turn";
+  study.driverMate = sc->crankMate;
+  study.driverDof = MateDof::Rotation;
+  study.from = 0.0;
+  study.to = kPi;
+  study.samples = 9;
+  study.checkClash = false;
+  const motion::Result run =
+      motion::Run(sc->asmDoc, sc->Parts(), nullptr, study);
+  REQUIRE(run.error.empty());
+
+  RouteNode gPort, gClip, sPort;
+  gPort.id = 1;
+  gPort.name = "Ground port";
+  gPort.kind = RouteNodeKind::Stop;
+  gPort.at.occurrenceId = sc->gOcc;
+  gPort.at.anchor.frameId = FrameId(*sc->ground, 3);
+  gClip.id = 2;
+  gClip.name = "Clip";
+  gClip.kind = RouteNodeKind::Stop;
+  gClip.at.occurrenceId = sc->gOcc;
+  gClip.at.anchor.frameId = FrameId(*sc->ground, 4);
+  sPort.id = 3;
+  sPort.name = "Slider port";
+  sPort.kind = RouteNodeKind::Stop;
+  sPort.at.occurrenceId = sc->sOcc;
+  sPort.at.anchor.frameId = FrameId(*sc->slider, 2);
+
+  SECTION("spans emits length_change and does_not_reach per stated span") {
+    Route h = Hose(*sc, std::nullopt);
+    h.section.minBendRadiusMm = 15.0;
+    h.nodes = {gPort, gClip, sPort};
+    // Ground-to-Clip (1->2) stays taut; Clip-to-Slider (2->3) takes the stroke
+    // cut 2 mm over its reach here so it builds now and falls short at stroke
+    // ends.
+    SolveHere(*sc, h);
+    const double seg23Reach = h.solved->segments[1].reachMm;
+    h.spans = {{2, 3, std::nullopt, seg23Reach + 2.0}};
+    SolveHere(*sc, h);
+
+    route::MotionIn in;
+    in.asmDoc = &sc->asmDoc;
+    in.parts = sc->Parts();
+    in.run = &run;
+    in.routes = {&h};
+    const auto m = route::OverMotion(in);
+    REQUIRE(m.size() == 1);
+    REQUIRE(m[0].error.empty());
+
+    const route::Check* lcFixed = nullptr;
+    const route::Check* lcMove = nullptr;
+    const route::Check* dnr23 = nullptr;
+    for (const route::Check& c : m[0].checks) {
+      if (c.name == "length_change") {
+        if (c.span && c.span->first == 2 && c.span->second == 3)
+          lcMove = &c;
+        else if (!c.span)
+          lcFixed = &c;
+      } else if (c.name == "does_not_reach" && c.span && c.span->first == 2 &&
+                 c.span->second == 3) {
+        dnr23 = &c;
+      }
+    }
+    REQUIRE(lcMove != nullptr);
+    REQUIRE(lcFixed != nullptr);
+    REQUIRE(dnr23 != nullptr);
+    CHECK(lcMove->value > 1.0);
+    CHECK_THAT(lcFixed->value, WithinAbs(0.0, 1e-6));
+    CHECK(dnr23->status == "fail");
+  }
+
+  SECTION(
+      "swivel_deg selects one frame direction at worst sample and holds it") {
+    Route h = Hose(*sc, std::nullopt);
+    h.section.minBendRadiusMm = 80.0;
+    h.slackPct = 10.0;
+    h.nodes[0].swivelDeg = 45.0;
+    SolveHere(*sc, h);
+
+    route::MotionIn in;
+    in.asmDoc = &sc->asmDoc;
+    in.parts = sc->Parts();
+    in.run = &run;
+    in.routes = {&h};
+    const auto m = route::OverMotion(in);
+    REQUIRE(m.size() == 1);
+    REQUIRE(m[0].error.empty());
+    REQUIRE(m[0].poses.size() == run.samples.size());
+
+    // Node 1 sits on fixed Ground so its held world direction and turnedDeg are
+    // identical at every built sample.
+    REQUIRE_FALSE(m[0].poses[0].nodes.empty());
+    REQUIRE(m[0].poses[0].nodes[0].z.has_value());
+    const glm::dvec3 firstZ = *m[0].poses[0].nodes[0].z;
+    const double firstDeg = m[0].poses[0].nodes[0].turnedDeg;
+    CHECK(firstDeg > 0.0);
+    CHECK(firstDeg <= 45.0 + 1e-6);
+    for (const route::PoseRow& p : m[0].poses) {
+      REQUIRE(p.built);
+      REQUIRE(p.nodes.size() >= 1);
+      REQUIRE(p.nodes[0].z.has_value());
+      CHECK_THAT(p.nodes[0].turnedDeg, WithinAbs(firstDeg, 1e-9));
+      CHECK_THAT(glm::length(*p.nodes[0].z - firstZ), WithinAbs(0.0, 1e-6));
+    }
+  }
+}

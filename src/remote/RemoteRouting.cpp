@@ -37,8 +37,12 @@ static constexpr MethodDoc RoutingMethods[] = {
      "the smooth run that bends least between its nodes, one cubic Hermite "
      "span between each two). `nodes` in order along "
      "the run, each {stop: {occurrence: id|name, frame: id|name, "
-     "inner_path?}} -- a Frame of that part, the run passing through its "
-     "origin along its Z: a port at an end, a clip in the middle (checked "
+     "inner_path?, swivel_deg?, about?}} -- a Frame of that part, the run "
+     "passing through its origin along its Z (with `swivel_deg`, free to "
+     "turn within that half-angle cone in degrees about Z, or within "
+     "[-swivel_deg, swivel_deg] up to 180 degrees about frame axis `about` "
+     "('x' or 'y'), answering `z` as turned and `turned_deg`): a port at "
+     "an end, a clip in the middle (checked "
      "to sit on a straight) -- or {via: {occurrence, point_mm: [x, y, z], "
      "inner_path?}}, a point in that part's coordinates riding with it (a "
      "hard line's corner; with `radius_mm` a SOFT via, the run passing "
@@ -80,15 +84,18 @@ static constexpr MethodDoc RoutingMethods[] = {
      "part_number?}] from end to end (from/to: end nodes, id or name), "
      "with `sleeve` (a sleeve type) and `fill?` (0.75): then its section is "
      "their bundle and no type or od_mm is given "
-     "(docs/assemblies/routing.md#wires-and-bundles). Not in a batch: it "
-     "makes a tab.",
+     "(docs/assemblies/routing.md#wires-and-bundles). `spans` [{from, to, "
+     "slack_pct? | length_mm?}] states per-span lengths between consecutive "
+     "stops on one branch (each solved alone at its length; the route's "
+     "slack_pct or remaining fixed_length_mm is shared among the rest). "
+     "Not in a batch: it makes a tab.",
      "kind:@route_kinds, nodes:object[], name?:string, "
      "type?:string, od_mm?:number>0, wall_mm?:number>=0, "
      "min_bend_radius_mm?:number>0, min_bend_ratio?:number>0, "
      "former_radius_mm?:number>0, kg_per_m?:number>0, material?:string, "
      "slack_pct?:number>=0, fixed_length_mm?:number>0, "
      "max_unsupported_mm?:number>0, clearance_mm?:number>=0, "
-     "segments?:any[], wires?:object[], "
+     "segments?:any[], spans?:object[], wires?:object[], "
      "sleeve?:string, fill?:number>0",
      NotInBatch, Returns<RouteAnswer>()},
     {"set_route",
@@ -98,7 +105,8 @@ static constexpr MethodDoc RoutingMethods[] = {
      "takes it). Refused, changing nothing, when the route would not "
      "build. `slack_pct` or `fixed_length_mm` replaces the length mode "
      "(slack_pct 0: taut). `nodes` without `segments` makes it a chain "
-     "again; `segments` replaces the tree; `wires`, `sleeve`, `fill` as "
+     "again; `segments` replaces the tree; `spans` replaces per-span "
+     "lengths (`spans: []` clears); `wires`, `sleeve`, `fill` as "
      "set_route_wires. `clearance_mm` is kept by the solve, as add_route "
      "says. Returns the route, as add_route does.",
      "route:int|string, kind?:@route_kinds, nodes?:object[], "
@@ -107,7 +115,7 @@ static constexpr MethodDoc RoutingMethods[] = {
      "former_radius_mm?:number>0, kg_per_m?:number>0, material?:string, "
      "slack_pct?:number>=0, fixed_length_mm?:number>0, "
      "max_unsupported_mm?:number>0, clearance_mm?:number>=0, "
-     "segments?:any[], wires?:object[], "
+     "segments?:any[], spans?:object[], wires?:object[], "
      "sleeve?:string, fill?:number>0",
      NoFlags, Returns<RouteAnswer>()},
     {"set_route_wires",
@@ -160,21 +168,25 @@ static constexpr MethodDoc RoutingMethods[] = {
      "the measure the solve keeps it clear by; `nearest` names the closest "
      "bodies) -- its length_mm, length_mode, "
      "taut_mm and reach_mm, and segments {from, to, length_mm, taut_mm, "
-     "reach_mm, min_radius_mm, tightest_at_mm?, diameter_mm, branch}, "
+     "reach_mm, min_radius_mm, tightest_at_mm?, diameter_mm, branch, span?}, "
      "`configuration`, `error` (docs/assemblies/routing.md#checks); a "
      "tree's bend_radius is one row per branch, and a loom answers its "
      "`wires` and `branches`. `clearance_to` [occurrence paths or ids] "
      "narrows the bodies a clearance is measured against in this report "
      "(the run is the document's: it is not steered again). `centreline: "
      "true` adds each branch's sampled centreline {nodes, points_mm}. "
+     "`directions: true` adds per stop ending a failing (`bend_radius`, "
+     "`builds`) or folded span {node, direction, angle_deg, radius_mm, "
+     "sample?}: the direction within 90 degrees of its Z raising the "
+     "tightest radius most. "
      "`study` (a motion study id, its run stored and current) checks "
      "them OVER THE MOTION instead (docs/assemblies/routing.md"
      "#over-a-motion): at every sample the assembly is posed as the run "
      "left it and each route built at the length it was cut to (`held`: "
      "fixed, or as cut now; a tree takes its slack again), and each check "
      "is its worst sample's {sample, t, driver_deg|driver_mm} -- with "
-     "does_not_reach (the cut length against the longest reach_mm), "
-     "length_change (reach_mm's range over the study), `builds` (a sample "
+     "does_not_reach and length_change (per stated span when `spans` are "
+     "set), `builds` (a sample "
      "where it does not build, or where a run kept clear passes a body on "
      "the other side than at the sample before) and, on a rigid line, "
      "`moves` (its nodes moving relative to each other). A route with "
@@ -184,7 +196,7 @@ static constexpr MethodDoc RoutingMethods[] = {
      "taut_mm, reach_mm, clearance_mm?, nearest?, steered?, error?}, "
      "`moves` and `held_length_mm`.",
      "route?:int|string, study?:int, centreline?:bool, "
-     "clearance_to?:any[]",
+     "clearance_to?:any[], directions?:bool",
      Deferrable, Returns<RouteReport>()},
     {"remove_route",
      "Remove route `route` (id or name), with its part and that part's "
@@ -300,7 +312,8 @@ RouteNode ParseNode(ui::AppState& state, const AssemblyDocument& a,
   const bool stop = j.contains("stop");
   const json& b = stop ? j.at("stop") : j.at("via");
   const std::vector<std::string> keys =
-      stop ? std::vector<std::string>{"occurrence", "frame", "inner_path"}
+      stop ? std::vector<std::string>{"occurrence", "frame", "inner_path",
+                                      "swivel_deg", "about"}
            : std::vector<std::string>{"occurrence", "point_mm", "inner_path",
                                       "radius_mm"};
   if (!b.is_object())
@@ -369,6 +382,29 @@ RouteNode ParseNode(ui::AppState& state, const AssemblyDocument& a,
           ", and a stop needs a Frame: the run passes along a Z it means "
           "(add a Frame on it)");
     n.at.anchor.frameId = hit->GetId();
+    if (b.contains("swivel_deg")) {
+      if (!b.at("swivel_deg").is_number())
+        throw std::runtime_error(what + ": `swivel_deg` is a number in "
+                                        "(0, 180] degrees");
+      n.swivelDeg = b.at("swivel_deg").get<double>();
+      if (!(std::isfinite(n.swivelDeg) && n.swivelDeg > 0.0 &&
+            n.swivelDeg <= 180.0))
+        throw std::runtime_error(what + ": `swivel_deg` is above 0 and at most "
+                                        "180 degrees");
+    }
+    if (b.contains("about")) {
+      if (!b.at("about").is_string())
+        throw std::runtime_error(what + ": `about` is 'x' or 'y'");
+      n.about = b.at("about").get<std::string>();
+      if (n.about != "x" && n.about != "y")
+        throw std::runtime_error(what + ": `about` is 'x' or 'y', got '" +
+                                 n.about + "'");
+      if (!(n.swivelDeg > 0.0))
+        throw std::runtime_error(what + ": `about` needs `swivel_deg` above 0");
+    }
+    if (n.swivelDeg > 90.0 && n.about.empty())
+      throw std::runtime_error(
+          what + ": `swivel_deg` above 90 degrees needs `about` ('x' or 'y')");
   } else {
     n.kind = RouteNodeKind::Via;
     const json& pt = b.contains("point_mm") ? b.at("point_mm") : json();
@@ -516,12 +552,52 @@ std::vector<RouteWire> WiresArg(const Route& r, const json& v) {
   return out;
 }
 
+std::vector<RouteSpan> SpansArg(const Route& r, const json& v) {
+  std::vector<RouteSpan> out;
+  if (!v.is_array())
+    throw std::runtime_error(
+        "`spans` is a list of {from, to, slack_pct? | length_mm?}");
+  const std::vector<std::string> keys = {"from", "to", "slack_pct",
+                                         "length_mm"};
+  for (size_t i = 0; i < v.size(); i++) {
+    const json& sj = v[i];
+    const std::string what = "spans[" + std::to_string(i) + "]";
+    if (!sj.is_object())
+      throw std::runtime_error(what +
+                               " is {from, to, slack_pct? | length_mm?}");
+    for (auto it = sj.begin(); it != sj.end(); ++it)
+      if (std::find(keys.begin(), keys.end(), it.key()) == keys.end())
+        throw std::runtime_error(what + ": unknown key '" + it.key() +
+                                 "' (a span takes " + KnownList(keys) + ")");
+    for (const char* k : {"from", "to"})
+      if (!sj.contains(k))
+        throw std::runtime_error(what + " needs `" + k + "`");
+    RouteSpan s;
+    s.from = NodeRef(r, sj.at("from"), what + " from");
+    s.to = NodeRef(r, sj.at("to"), what + " to");
+    if (sj.contains("slack_pct")) {
+      if (!sj.at("slack_pct").is_number())
+        throw std::runtime_error(what + ": `slack_pct` is a number >= 0");
+      s.slackPct = sj.at("slack_pct").get<double>();
+    }
+    if (sj.contains("length_mm")) {
+      if (!sj.at("length_mm").is_number())
+        throw std::runtime_error(what + ": `length_mm` is a number > 0");
+      s.lengthMm = sj.at("length_mm").get<double>();
+    }
+    out.push_back(std::move(s));
+  }
+  return out;
+}
+
 // The section and the name, which add_route and set_route read alike.
 void ReadRouteFields(const RpcParams& p, Route& r, bool whole) {
   if (p.contains("name"))
     r.name = p.at("name").get<std::string>();
   if (p.contains("segments"))
     r.segments = SegmentsArg(r, p.at("segments"));
+  if (p.contains("spans"))
+    r.spans = SpansArg(r, p.at("spans"));
   if (p.contains("wires"))
     r.wires = WiresArg(r, p.at("wires"));
   if (p.contains("sleeve"))
@@ -631,6 +707,8 @@ RouteCheck CheckOf(const route::Check& c) {
     j.at_mm = Xyz(*c.where);
   if (c.sample >= 0)
     j.sample = c.sample;
+  if (c.span)
+    j.span = std::array<uint64_t, 2>{c.span->first, c.span->second};
   return j;
 }
 
@@ -683,6 +761,10 @@ RouteRow RouteRowOf(ui::AppState& state, const AssemblyDocument& a,
       nj.point_mm = Xyz(n.pointMm);
     if (n.radiusMm > 0.0)
       nj.radius_mm = n.radiusMm;
+    if (n.swivelDeg > 0.0)
+      nj.swivel_deg = n.swivelDeg;
+    if (!n.about.empty())
+      nj.about = n.about;
     if (r.solved)
       for (const route::SolvedNode& sn : r.solved->nodes)
         if (sn.id == n.id) {
@@ -693,12 +775,20 @@ RouteRow RouteRowOf(ui::AppState& state, const AssemblyDocument& a,
             nj.clip = true;
           if (sn.soft)
             nj.offset_mm = sn.offsetMm;
+          if (n.swivelDeg > 0.0 || sn.turnedDeg > 0.0)
+            nj.turned_deg = sn.turnedDeg;
         }
   }
   j.slack_pct = r.slackPct;
   j.fixed_length_mm = r.fixedLengthMm;
   j.max_unsupported_mm = r.maxUnsupportedMm;
   j.clearance_mm = r.clearanceMm;
+  if (!r.spans.empty()) {
+    std::vector<RouteSpanRow> sp;
+    for (const RouteSpan& s : r.spans)
+      sp.push_back({s.from, s.to, s.slackPct, s.lengthMm});
+    j.spans = std::move(sp);
+  }
   if (!r.sleeve.empty())
     j.sleeve = r.sleeve;
   j.fill = r.fill;
@@ -763,6 +853,8 @@ RouteRow RouteRowOf(ui::AppState& state, const AssemblyDocument& a,
         sj.tightest_at_mm = Xyz(*g.tightestAt);
       sj.diameter_mm = g.diameterMm;
       sj.branch = g.branch;
+      if (g.span)
+        sj.span = std::array<uint64_t, 2>{g.span->first, g.span->second};
     }
     j.segments = std::move(segs);
     // a tree's branches (a chain is one): each its diameter and bend
@@ -946,6 +1038,7 @@ RouteReport RouteReportOf(ui::AppState& state, const json& params) {
       for (const Route& r : a.GetRoutes())
         which.push_back(&r);
     const bool centreline = p.value("centreline", false);
+    const bool directions = p.value("directions", false);
     // the bodies a clearance is measured against: all, or under these
     std::vector<std::vector<uint64_t>> to;
     if (p.contains("clearance_to"))
@@ -1133,6 +1226,99 @@ RouteReport RouteReportOf(ui::AppState& state, const json& params) {
         }
         row.centreline = std::move(cl);
       }
+      if (directions && r->kind != RouteKind::Rigid) {
+        std::vector<RouteDirectionAdvice> dirAdvice;
+        std::string dw;
+        const auto sec =
+            route::ResolveSection(*r, state.projectRouteTypes, &dw);
+        if (sec) {
+          if (run == nullptr) {
+            bool need = !r->error.empty() || !r->solved;
+            for (const RouteCheck& ck : checks)
+              if (ck.name == "bend_radius" && ck.status == "fail")
+                need = true;
+            if (need) {
+              const route::Resolution res =
+                  route::Resolve(a, *r, *sec, ui::PartResolverFor(state),
+                                 ui::AssemblyResolverFor(state));
+              if (res.error.empty()) {
+                for (const route::DirectionAdvice& adv :
+                     route::AdviseDirections(*r, *sec, res,
+                                             r->solved ? r->solved.get()
+                                                       : nullptr)) {
+                  RouteDirectionAdvice da;
+                  da.node = adv.node;
+                  da.direction = Xyz(adv.direction);
+                  da.angle_deg = adv.angleDeg;
+                  da.radius_mm = adv.radiusMm;
+                  dirAdvice.push_back(da);
+                }
+              }
+            }
+          } else {
+            const route::RouteMotion& mo = motions[k];
+            if (mo.error.empty()) {
+              std::vector<int> failSamples;
+              for (const route::Check& ck : mo.checks)
+                if ((ck.name == "bend_radius" || ck.name == "builds") &&
+                    ck.status == "fail" && ck.sample >= 0) {
+                  if (std::find(failSamples.begin(), failSamples.end(),
+                                ck.sample) == failSamples.end())
+                    failSamples.push_back(ck.sample);
+                }
+              Route held = *r;
+              if (!held.fixedLengthMm && held.segments.empty() && r->solved) {
+                held.fixedLengthMm = r->solved->lengthMm;
+                held.slackPct.reset();
+                for (RouteSpan& sp : held.spans) {
+                  if (sp.lengthMm)
+                    continue;
+                  double cut = 0.0;
+                  for (const route::Solved::Segment& sg : r->solved->segments)
+                    if (sg.span && ((sg.span->first == sp.from &&
+                                     sg.span->second == sp.to) ||
+                                    (sg.span->first == sp.to &&
+                                     sg.span->second == sp.from)))
+                      cut += sg.lengthMm;
+                  if (cut > 0.0) {
+                    sp.lengthMm = cut;
+                    sp.slackPct.reset();
+                  }
+                }
+              }
+              for (const int si : failSamples) {
+                if (si < 0 || static_cast<size_t>(si) >= run->samples.size() ||
+                    !run->samples[si].solved)
+                  continue;
+                const AssemblyDocument posed =
+                    route::PosedAt(a, run->samples[si]);
+                const route::Resolution res = route::Resolve(
+                    posed, held, *sec, ui::PartResolverFor(state),
+                    ui::AssemblyResolverFor(state));
+                if (!res.error.empty())
+                  continue;
+                for (const route::DirectionAdvice& adv :
+                     route::AdviseDirections(held, *sec, res, nullptr)) {
+                  bool seen = false;
+                  for (const RouteDirectionAdvice& ex : dirAdvice)
+                    if (ex.node == adv.node && ex.sample == si)
+                      seen = true;
+                  if (!seen) {
+                    RouteDirectionAdvice da;
+                    da.node = adv.node;
+                    da.direction = Xyz(adv.direction);
+                    da.angle_deg = adv.angleDeg;
+                    da.radius_mm = adv.radiusMm;
+                    da.sample = si;
+                    dirAdvice.push_back(da);
+                  }
+                }
+              }
+            }
+          }
+        }
+        row.directions = std::move(dirAdvice);
+      }
       row.pass = pass;
       all = all && pass;
     }
@@ -1266,6 +1452,7 @@ std::optional<json> HandleRoutingRpc(ui::AppState& state, const std::string& m,
     if (p.contains("nodes")) {
       r.nodes = NodesArg(state, a, p.at("nodes"));
       r.segments.clear(); // a chain again, unless `segments` says otherwise
+      r.spans.clear();
     }
     ReadRouteFields(p, r, false);
     std::string why;
@@ -1362,8 +1549,9 @@ std::optional<json> HandleRoutingRpc(ui::AppState& state, const std::string& m,
     return remote::Answer(out);
   }
   if (m == "route_report") {
-    // rpc-params: route, study, centreline, clearance_to
-    for (const char* k : {"route", "study", "centreline", "clearance_to"})
+    // rpc-params: route, study, centreline, clearance_to, directions
+    for (const char* k :
+         {"route", "study", "centreline", "clearance_to", "directions"})
       (void)p.contains(k); // read by RouteReportJson, from the same params
     return remote::Answer(RouteReportOf(state, p.raw_view()));
   }

@@ -418,6 +418,7 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
+| vNEXT | `Route.spans` (`{from, to, slack_pct? \| length_mm?}`) and stop `RouteNode` swivel (`swivel_deg?`, `about?`); solution `Check.span` / `Segment.span` / `SolvedNode.turned_deg` (`kSolverRevision = 2`); goldens `assembly/vNEXT-route-spans`, `assembly/vNEXT-route-swivel` |
 
 ## Paths in a project
 

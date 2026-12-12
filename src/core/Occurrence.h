@@ -453,6 +453,21 @@ struct RouteNode {
   // within this of `pointMm`, where it bends least, rather than through it.
   // 0 = a via the run passes through.
   double radiusMm = 0.0;
+  // vNEXT: a stop free to turn within `swivelDeg` of its frame's Z
+  // (cone; or about one axis of its frame when `about` is "x" or "y",
+  // up to 180 degrees).
+  double swivelDeg = 0.0;
+  std::string about; // "", "x", "y"
+};
+
+// One span's length on a hose or cable (docs/assemblies/routing.md
+// #flexible-routes): between two consecutive stops (`from`, `to`: node ids),
+// stated as `slackPct` or `lengthMm`.
+struct RouteSpan {
+  uint64_t from = 0, to = 0;
+  std::optional<double> slackPct;
+  std::optional<double> lengthMm;
+  bool operator==(const RouteSpan&) const = default;
 };
 
 // A section stated in full, when a route names no library type.
@@ -506,6 +521,8 @@ struct Route {
   // The tree (docs/assemblies/routing.md#branching): pairs of node ids, one
   // per segment. Empty: the chain of `nodes` in order.
   std::vector<std::pair<uint64_t, uint64_t>> segments;
+  // vNEXT: per-span lengths, between consecutive stops on one branch.
+  std::vector<RouteSpan> spans;
   // A loom's wires, the sleeve over them (a library sleeve type) and the
   // bundle's fill (unset: 0.75). A cable with wires takes its diameter, its
   // bend and its mass from them, not from a type or a stated section.

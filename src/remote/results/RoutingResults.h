@@ -25,9 +25,13 @@ struct RouteNodeRow {
   std::optional<std::array<double, 3>> z;
   std::optional<bool> clip;
   std::optional<double> offset_mm;
+  std::optional<double> swivel_deg;
+  std::optional<std::string> about;
+  std::optional<double> turned_deg;
 };
 LOBOLE_RESULT(RouteNodeRow, id, kind, occurrence, name, inner_path, frame,
-              point_mm, radius_mm, at_mm, z, clip, offset_mm)
+              point_mm, radius_mm, at_mm, z, clip, offset_mm, swivel_deg, about,
+              turned_deg)
 
 // A section stated in full (a route without a library type).
 struct RouteSectionRow {
@@ -70,9 +74,10 @@ struct RouteSegment {
   std::optional<std::array<double, 3>> tightest_at_mm;
   double diameter_mm;
   size_t branch;
+  std::optional<std::array<uint64_t, 2>> span;
 };
 LOBOLE_RESULT(RouteSegment, from, to, length_mm, min_radius_mm, taut_mm,
-              reach_mm, tightest_at_mm, diameter_mm, branch)
+              reach_mm, tightest_at_mm, diameter_mm, branch, span)
 
 // A tree's branch (a chain is one), or a loom's.
 struct RouteBranch {
@@ -109,9 +114,10 @@ struct RouteCheck {
   std::optional<double> t;
   std::optional<double> driver_deg;
   std::optional<double> driver_mm;
+  std::optional<std::array<uint64_t, 2>> span;
 };
 LOBOLE_RESULT(RouteCheck, name, status, value, limit, note, node, at_mm, sample,
-              t, driver_deg, driver_mm)
+              t, driver_deg, driver_mm, span)
 
 // A point the solve steered the run off a body by, or one that opened a
 // bend tighter than the section allows (`for: "bend_radius"`).
@@ -122,6 +128,15 @@ struct RouteSteered {
   std::optional<std::string> body;
 };
 LOBOLE_RESULT(RouteSteered, at_mm, from_mm, for_, body)
+
+// A stated span's length on a route.
+struct RouteSpanRow {
+  uint64_t from;
+  uint64_t to;
+  std::optional<double> slack_pct;
+  std::optional<double> length_mm;
+};
+LOBOLE_RESULT(RouteSpanRow, from, to, slack_pct, length_mm)
 
 // A route as add_route, set_route and list_routes answer it.
 struct RouteRow {
@@ -157,13 +172,14 @@ struct RouteRow {
   std::optional<double> fill;
   std::optional<double> mass_g;
   std::optional<std::vector<RouteSteered>> steered;
+  std::optional<std::vector<RouteSpanRow>> spans;
 };
 LOBOLE_RESULT(RouteRow, id, name, kind, nodes, part_id, occurrence,
               configuration, diameter_mm, wall_mm, min_bend_radius_mm,
               length_mm, former_radius_mm, min_radius_mm, bends, checks, type,
               section, error, length_mode, segments, slack_pct, fixed_length_mm,
               max_unsupported_mm, clearance_mm, taut_mm, reach_mm, branches,
-              wires, sleeve, fill, mass_g, steered)
+              wires, sleeve, fill, mass_g, steered, spans)
 
 // A route of the assembly that does not build where its parts stand.
 struct ErroredRoute {
@@ -241,6 +257,17 @@ LOBOLE_RESULT(RoutePose, sample, t, built, driver_deg, driver_mm, error,
               length_mm, min_radius_mm, taut_mm, reach_mm, clearance_mm,
               nearest, steered)
 
+// Direction advice for a stop ending a failing or folded span.
+struct RouteDirectionAdvice {
+  uint64_t node;
+  std::array<double, 3> direction;
+  double angle_deg;
+  double radius_mm;
+  std::optional<int> sample;
+};
+LOBOLE_RESULT(RouteDirectionAdvice, node, direction, angle_deg, radius_mm,
+              sample)
+
 struct RouteReportRow {
   uint64_t id;
   std::string name;
@@ -265,11 +292,12 @@ struct RouteReportRow {
   std::optional<double> held_length_mm;
   std::optional<bool> moves;
   std::optional<std::vector<RoutePose>> poses;
+  std::optional<std::vector<RouteDirectionAdvice>> directions;
 };
 LOBOLE_RESULT(RouteReportRow, id, name, kind, pass, checks, length_mm,
               length_mode, taut_mm, reach_mm, segments, configuration, error,
               wires, branches, mass_g, clearance_mm, nearest, centreline, study,
-              held, held_length_mm, moves, poses)
+              held, held_length_mm, moves, poses, directions)
 
 struct RouteReportStudy {
   uint64_t id;

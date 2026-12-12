@@ -84,6 +84,7 @@ struct PoseRow {
   std::optional<double> clearanceMm;
   std::string nearest;
   size_t steered = 0; // the steering points the run took at this sample
+  std::vector<SolvedNode> nodes;
 };
 struct RouteMotion {
   uint64_t route = 0;

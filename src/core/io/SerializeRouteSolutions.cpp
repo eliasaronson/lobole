@@ -182,31 +182,38 @@ json RouteSolutionToJson(const route::Solved& s, uint64_t key,
                      {"z", OptV3(n.z)},
                      {"clip", n.clip},
                      {"offset_mm", D(n.offsetMm)},
-                     {"soft", n.soft}});
+                     {"soft", n.soft},
+                     {"turned_deg", D(n.turnedDeg)}});
   json bends = json::array();
   for (const route::Solved::Bend& b : s.bends)
     bends.push_back({D(b.angleDeg), D(b.straightBeforeMm), D(b.rollDeg)});
   json checks = json::array();
   for (const route::Check& c : s.checks)
-    checks.push_back({{"name", c.name},
-                      {"status", c.status},
-                      {"value", D(c.value)},
-                      {"limit", D(c.limit)},
-                      {"where", OptV3(c.where)},
-                      {"node", c.node},
-                      {"note", c.note},
-                      {"sample", c.sample}});
+    checks.push_back(
+        {{"name", c.name},
+         {"status", c.status},
+         {"value", D(c.value)},
+         {"limit", D(c.limit)},
+         {"where", OptV3(c.where)},
+         {"node", c.node},
+         {"note", c.note},
+         {"sample", c.sample},
+         {"span", c.span ? json::array({c.span->first, c.span->second})
+                         : json(nullptr)}});
   json segments = json::array();
   for (const route::Solved::Segment& g : s.segments)
-    segments.push_back({{"from", g.from},
-                        {"to", g.to},
-                        {"diameter_mm", D(g.diameterMm)},
-                        {"branch", g.branch},
-                        {"length_mm", D(g.lengthMm)},
-                        {"taut_mm", D(g.tautMm)},
-                        {"reach_mm", D(g.reachMm)},
-                        {"min_radius_mm", D(g.minRadiusMm)},
-                        {"tightest_at", OptV3(g.tightestAt)}});
+    segments.push_back(
+        {{"from", g.from},
+         {"to", g.to},
+         {"diameter_mm", D(g.diameterMm)},
+         {"branch", g.branch},
+         {"length_mm", D(g.lengthMm)},
+         {"taut_mm", D(g.tautMm)},
+         {"reach_mm", D(g.reachMm)},
+         {"min_radius_mm", D(g.minRadiusMm)},
+         {"tightest_at", OptV3(g.tightestAt)},
+         {"span", g.span ? json::array({g.span->first, g.span->second})
+                         : json(nullptr)}});
   json branches = json::array();
   for (const route::Solved::Branch& b : s.branches)
     branches.push_back({{"nodes", b.nodes},
@@ -292,6 +299,7 @@ RouteSolutionFromJson(const json& j, const std::string& what, uint64_t* key,
     sn.clip = n.at("clip").get<bool>();
     sn.offsetMm = DFrom(n.at("offset_mm"), "offset_mm");
     sn.soft = n.at("soft").get<bool>();
+    sn.turnedDeg = DFrom(n.at("turned_deg"), "turned_deg");
     s->nodes.push_back(sn);
   }
   s->corners = pts(j.at("corners"), "corners");
@@ -306,6 +314,16 @@ RouteSolutionFromJson(const json& j, const std::string& what, uint64_t* key,
     s->bends.push_back(
         {DFrom(b[0], "bends"), DFrom(b[1], "bends"), DFrom(b[2], "bends")});
   }
+  const auto optSpanFrom =
+      [&](const json& x) -> std::optional<std::pair<uint64_t, uint64_t>> {
+    if (!x.contains("span") || x.at("span").is_null())
+      return std::nullopt;
+    const json& sp = x.at("span");
+    if (!sp.is_array() || sp.size() != 2)
+      throw std::runtime_error(what + ": `span` is two node ids");
+    return std::pair<uint64_t, uint64_t>{sp[0].get<uint64_t>(),
+                                         sp[1].get<uint64_t>()};
+  };
   for (const json& c : j.at("checks")) {
     route::Check k;
     k.name = c.at("name").get<std::string>();
@@ -316,6 +334,7 @@ RouteSolutionFromJson(const json& j, const std::string& what, uint64_t* key,
     k.node = c.at("node").get<uint64_t>();
     k.note = c.at("note").get<std::string>();
     k.sample = c.at("sample").get<int>();
+    k.span = optSpanFrom(c);
     s->checks.push_back(std::move(k));
   }
   s->section = SectionFromJson(j.at("section"));
@@ -331,6 +350,7 @@ RouteSolutionFromJson(const json& j, const std::string& what, uint64_t* key,
     seg.reachMm = DFrom(g.at("reach_mm"), "reach_mm");
     seg.minRadiusMm = DFrom(g.at("min_radius_mm"), "min_radius_mm");
     seg.tightestAt = OptV3From(g, "tightest_at");
+    seg.span = optSpanFrom(g);
     s->segments.push_back(seg);
   }
   s->hermitePoints = pts(j.at("hermite_points"), "hermite_points");

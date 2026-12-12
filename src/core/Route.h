@@ -154,6 +154,7 @@ struct Check {
   // Over a motion study (core/RouteMotion.h): the sample its worst place is
   // at, -1 at the pose the parts stand in now.
   int sample = -1;
+  std::optional<std::pair<uint64_t, uint64_t>> span; // for a stated span's row
 };
 
 // An axis-aligned box in the assembly's frame; empty until a point is added.
@@ -228,6 +229,7 @@ struct SolvedNode {
   // A soft via: `at` is where the run passes, this far from its point.
   double offsetMm = 0.0;
   bool soft = false;
+  double turnedDeg = 0.0; // angle turned from the frame's Z (swivel_deg)
 };
 
 // What a route solved to: its centreline and its checks. Transient, on the
@@ -262,10 +264,13 @@ struct Solved {
     double diameterMm = 0.0; // the run's (a loom's bundle) along it
     size_t branch = 0;       // the branch it is part of
     double lengthMm = 0.0;
-    double tautMm = 0.0; // flexible: the span's taut length, stubs included
+    double tautMm = 0.0;  // flexible: the span's taut length, stubs included
     double reachMm = 0.0; // flexible: the shortest keeping its radius
     double minRadiusMm = 0.0;
     std::optional<glm::dvec3> tightestAt;
+    // Consecutive stop node ids bounding this segment's span (unset when an
+    // end is not a stop, e.g. a breakout).
+    std::optional<std::pair<uint64_t, uint64_t>> span;
   };
   std::vector<Segment> segments;
   // Hose and cable: the centreline as a Curve3D `hermite` holds it.

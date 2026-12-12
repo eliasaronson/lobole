@@ -39,13 +39,16 @@ struct ResolvedNode {
   // The placement the node is held in (a stop's frame, a via's part): what
   // a steering point is carried in from one pose to the next.
   glm::dmat4 frame{1.0};
+  double swivelDeg = 0.0;
+  glm::dvec3 swivelAxis{0.0};
+  bool hasSwivelAxis = false;
 };
 
 // The solver's revision: hashed into every resolution's key, so a run a
 // build with other solving code saved
 // (docs/assemblies/routing.md#a-saved-solution) is not read as this build's
 // answer. Raise it with any change to what a build returns for the same inputs.
-inline constexpr int kSolverRevision = 1;
+inline constexpr int kSolverRevision = 2;
 
 struct Resolution {
   std::vector<ResolvedNode> nodes;
@@ -108,6 +111,21 @@ Reach BlindReads(const Route& r, const Section& section,
 // each in the frame of the declared node nearest it (ResolvedNode::frame,
 // as the solve kept it in Solved::nodeFrames).
 std::vector<SteerSeed> CarrySteering(const Solved& s, const Resolution& to);
+
+// Direction advice for a stop ending a span whose `bend_radius` or `builds`
+// row fails or which folded: the direction within 90 degrees of its Z that
+// raises the tightest radius most, the resulting radius and the angle turned.
+struct DirectionAdvice {
+  uint64_t node = 0;
+  glm::dvec3 direction{0.0};
+  double angleDeg = 0.0;
+  double radiusMm = 0.0;
+  int sample = -1;
+};
+std::vector<DirectionAdvice> AdviseDirections(const Route& r,
+                                              const Section& section,
+                                              const Resolution& res,
+                                              const Solved* solved = nullptr);
 
 // Why `r` cannot be added or set as it stands, before anything resolves:
 // too few nodes, a section neither typed nor stated, a length mode a rigid
