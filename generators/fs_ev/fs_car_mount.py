@@ -791,6 +791,15 @@ def _set_material(d, part, material):
         d.call("set_material", body=i, material=material)
 
 
+# The firewall's stand-off block on each main hoop leg: FW_BLOCK_H tall,
+# its top FW_BLOCK_UNDER_GUARD under the catch can's guard (fs_systems
+# SHIELD["guard"]), and FW_BLOCK_W across from the leg's inboard face, which
+# puts its M5 far enough inboard of the leg to clear the grommeted cut the
+# rear bay's diagonal makes in the firewall's sheet (the cut is the
+# systems stage's, after this one: the width is not read off it)
+FW_BLOCK_H = 20.0
+FW_BLOCK_UNDER_GUARD = 15.0
+FW_BLOCK_W = 22.0
 AERO_MOUNTS = "Wing mounts (frame weld-on)"
 FW_BLOCKS = "Firewall stand-offs (frame weld-on)"
 NOSE_BRACKETS = "Nose brackets (frame weld-on)"
@@ -812,9 +821,10 @@ def build_mount_parts(d, rows):
     prev = None
     for nm, xs, ys, zs, union in W["front"] + W["rear"]:
         fid = _box(d, AERO_MOUNTS, nm, xs, ys, zs)
-        if union:
-            _union(d, AERO_MOUNTS, nm.rsplit(" ", 1)[0], prev, fid)
-        prev = fid
+        # (each joined into what the run made so far: the union's own
+        # feature names the body after it)
+        prev = _union(d, AERO_MOUNTS, f"{nm} on", prev, fid) if union \
+            else fid
     _set_material(d, AERO_MOUNTS, "steel")
     out["wing_bolts"] = W["bolts"]
     # --- the firewall's stand-offs ------------------------------------------
@@ -827,15 +837,18 @@ def build_mount_parts(d, rows):
     blocks = []
     xh_in = hoop["points"][0][0]
     xb = base["points"][0][0] + base["od"] / 2.0 + M.WELD_GAP
+    import fs_systems as SY
+    # the block on each leg under the catch can's guard, which lies on the
+    # leg's rear face from its outline's lowest z up
+    z_guard = min(z for _, z in SY.SHIELD["guard"])
+    zb_top = z_guard - FW_BLOCK_UNDER_GUARD
     for s in (1.0, -1.0):
         yl = abs(hoop["points"][0][1])
         yi_out = yl - hoop["od"] / 2.0 - M.WELD_GAP
-        # welded on the main hoop leg's inboard face (below z 270 so it clears
-        # the catch can's guard, and far enough inboard of the leg to clear the
-        # rear bay diagonal's firewall grommet cut with full sheet metal)
-        for z in (245.0,):
-            blocks.append(((xh_in, xf), (s * (yi_out - 22.0), s * yi_out),
-                           (z - 10.0, z + 10.0)))
+        # welded on the main hoop leg's inboard face, FW_BLOCK_W inboard
+        # of it
+        blocks.append(((xh_in, xf), (s * (yi_out - FW_BLOCK_W), s * yi_out),
+                       (zb_top - FW_BLOCK_H, zb_top)))
         blocks.append(((xb, xf), (s * 140.0, s * 160.0),
                        (base["points"][0][2], base["points"][0][2] + 20.0)))
     blocks.append(((xb, xf), (-10.0, 10.0),
@@ -918,19 +931,20 @@ def weld_part_bodies(d, T, fr, path, rows, kind="weld"):
 
 def sidepod_screws(d, g):
     """Where each sidepod's top lies under its cockpit surround panel: three
-    places a side (x 450, 750, 1050), found on the parts (a point snapped
-    onto each within 1 mm)."""
+    places a side (x 450, 850, 1050), B.POD_SCREW_IN in from the pod's
+    inner edge, found on the parts (a point snapped onto each within 1 mm).
+    A place not found on both is refused, naming it: a sidepod held by
+    fewer screws than it was designed with is not a quiet substitute."""
     import fs_bodywork as B
     d.call("set_active_part", part="Sidepods")
     pods = d.call("get_state")["bodies"]
-    out = []
+    out, missed = [], []
     for s, side in ((1.0, "L"), (-1.0, "R")):
         d.call("set_active_part", part=f"Cockpit surround {side}")
         sb = d.call("get_state")["bodies"][0]["created_by"]
-        # (x 850 clears Coolant shield's elbow recess x 560..830; +4.0 keeps the
-        # 5.5 mm hole inside Cockpit surround's outer R3.2 fillet at +6.8)
+        # (x 850 clears Coolant shield's elbow recess x 560..830)
         for x in (450.0, 850.0, 1050.0):
-            y = s * (B.side_y(g, x) + B.POD_GAP + 4.0)
+            y = s * (B.side_y(g, x) + B.POD_GAP + B.POD_SCREW_IN)
             hit = None
             for pb in pods:
                 r = d.call("measure", a={"feature_id": pb["created_by"],
@@ -947,21 +961,40 @@ def sidepod_screws(d, g):
             # ~2 mm inboard of a point straight under it)
             if hit and q and abs(q[0] - x) < 3.0 and abs(q[1] - y) < 3.0:
                 out.append((side, x, y, hit[2], q[2]))
+            else:
+                missed.append(f"{side} x {x:.0f} y {y:.1f} ("
+                              + ("no sidepod top under it" if not hit else
+                                 f"the surround's underside nearest at "
+                                 f"{q}" if q else "no surround over it")
+                              + ")")
+    if missed:
+        raise SystemExit("sidepod screws: no sidepod top under a cockpit "
+                         "surround at " + "; ".join(missed))
     return out
 
 
 def _undertray_inserts(d, ut_heads, B):
     """Pot 14 mm bonded M6 aluminum inserts flush with the floor bottom
-    (RIDE_Z = 36 mm) up to UT_TAB_Z (42.3 mm). Under Floor closeout, a
-    10 mm upper spigot passes through Floor closeout's 10.5 mm bore to
-    bear directly on UT_TABS while the 14 mm lower body stops under Floor
-    closeout (41.8 mm). Returns [(hx, hy, over_floor)]."""
+    (RIDE_Z) up to UT_TAB_Z. Under Floor closeout, a 10 mm upper spigot
+    passes through Floor closeout's 10.5 mm bore to bear directly on
+    UT_TABS while the 14 mm lower body stops under Floor closeout's sheet
+    (its underside read off the part). Returns [(hx, hy, over_floor)]."""
     d.call("set_active_part", part=B.FLOOR_PART)
-    fl_fid = d.call("get_state")["bodies"][0]["created_by"]
+    fl = d.call("get_state")["bodies"][0]
+    fl_fid = fl["created_by"]
+    # the closeout's level sheet: its underside the part's lowest face
+    # (the footwell's sheet, a body of it, rises ahead), its top FLOOR_T
+    # over that, and the point a head is looked for there at mid-sheet
+    fl_under = float(fl["bbox_min"][2])
+    fl_mid = fl_under + B.FLOOR_T / 2.0
+    if abs(fl_under + B.FLOOR_T - B.UT_TAB_Z) > 0.05:
+        raise SystemExit(f"Floor closeout: its sheet's top at "
+                         f"{fl_under + B.FLOOR_T:.2f}, not on the undertray "
+                         f"tabs' faces at {B.UT_TAB_Z:.2f}")
     flags = []
     for hx, hy, _ in ut_heads:
         r = d.call("measure", a={"feature_id": fl_fid, "part": B.FLOOR_PART,
-                                 "point_mm": [float(hx), float(hy), 42.05]})
+                                 "point_mm": [float(hx), float(hy), fl_mid]})
         p = (r.get("snapped_a") or {}).get("point_mm")
         over = bool(p and math.hypot(p[0] - hx, p[1] - hy) < 1.0)
         flags.append((float(hx), float(hy), over))
@@ -978,7 +1011,7 @@ def _undertray_inserts(d, ut_heads, B):
         "sketch_id": sk["id"], "distance": float(B.THIN + 2.0),
         "mode": "cut"}), "undertray insert bores")
     for k, (hx, hy, over) in enumerate(flags):
-        base_top = 41.8 if over else B.UT_TAB_Z
+        base_top = fl_under if over else B.UT_TAB_Z
         sk0 = M.ok(d.call("add_feature", feature={
             "type": "Sketch", "name": f"insert {k + 1}",
             "plane": {"origin": [0.0, 0.0, float(B.RIDE_Z)],
@@ -992,7 +1025,7 @@ def _undertray_inserts(d, ut_heads, B):
         if over:
             sk1 = M.ok(d.call("add_feature", feature={
                 "type": "Sketch", "name": f"insert {k + 1} spigot",
-                "plane": {"origin": [0.0, 0.0, 41.8],
+                "plane": {"origin": [0.0, 0.0, fl_under],
                           "normal": [0.0, 0.0, 1.0],
                           "uAxis": [1.0, 0.0, 0.0]},
                 "entities": [{"type": "circle", "center": [hx, hy],
@@ -1000,7 +1033,7 @@ def _undertray_inserts(d, ut_heads, B):
             sp_id = M.ok(d.call("add_feature", feature={
                 "type": "Extrude", "name": f"insert {k + 1} spigot",
                 "sketch_id": sk1["id"],
-                "distance": float(B.UT_TAB_Z - 41.8),
+                "distance": float(B.UT_TAB_Z - fl_under),
                 "mode": "new_body"}), f"insert {k + 1} spigot")["id"]
             _union(d, "Undertray", f"insert {k + 1}", b_id, sp_id)
     n_after = len(d.call("get_state")["bodies"])
@@ -1052,17 +1085,24 @@ def mount_body_aero(d, T, fr, P):
 
     # --- Car: wings onto frame mounts, firewall, nose, undertray ----------
     car_specs = []
-    for w, h, o, grip in P["wing_bolts"]:
-        if w != "Front wing":
-            continue
-        s = 1.0 if o[1] > 0 else -1.0
+    fw_rows = [row for row in P["wing_bolts"] if row[0] == "Front wing"]
+    for s, side in ((1.0, "L"), (-1.0, "R")):
+        # (each side's bolts one pattern: the joint frame's x along the
+        # car, its y = z x x down the pylon for the left, up for the right)
+        side_rows = [row for row in fw_rows if row[2][1] * s > 0]
+        _, h0, _, grip = side_rows[0]
         pylon_t = grip - B.WING_MOUNT_T
-        py0 = abs(h[1]) - pylon_t
+        py0 = abs(h0[1]) - pylon_t
+        zj, xj = np.array([0.0, s, 0.0]), np.array([1.0, 0.0, 0.0])
+        yj = np.cross(zj, xj)
         car_specs.append({
-            "name": f"front wing mount {'L' if s > 0 else 'R'}",
+            "name": f"front wing mount {side}",
             "owner": AERO_MOUNTS, "mate": "Front wing",
-            "origin": (h[0], s * py0, h[2]), "z": (0.0, s, 0.0),
-            "x": (1.0, 0.0, 0.0), "points": [(0.0, 0.0)],
+            "origin": (h0[0], s * py0, h0[2]), "z": tuple(zj),
+            "x": tuple(xj),
+            "points": [(float((np.asarray(r[1]) - h0) @ xj),
+                        float((np.asarray(r[1]) - h0) @ yj))
+                       for r in side_rows],
             "size": "M6", "std": "iso4017", "nut_std": nut_crit,
             "owner_depth": B.WING_MOUNT_T + 1.0,
             "mate_depth": pylon_t + 1.0, "head": "mate",

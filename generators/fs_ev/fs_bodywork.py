@@ -1837,7 +1837,14 @@ FLOOR_STEP = 5.0          # the floor steps in to the rails this far ahead
 SURROUND_IN = 6.0         # the surround's inner edge inboard of the SIS
 #                           upper's centreline (the opening template is
 #                           12 mm further in at its widest)
-SURROUND_OVER = 10.0      # its outer edge over the sidepod's top
+# The sidepod's top screwed up into the surround where they overlap
+# (fs_car_mount.sidepod_screws): an M5 4 mm in from the pod's inner edge
+# (its nut under the pod's top, inboard of the coolant shield's lid: at
+# 10 mm the nut met the lid), and 2 d from the surround's outer edge,
+# whose top edge is rounded PANEL_R (the screw's head, 4.75 mm round,
+# stays on the flat: at 10 mm over the pod the hole ran into the round)
+POD_SCREW_IN = 4.0
+SURROUND_OVER = POD_SCREW_IN + 2 * 5.0   # its outer edge over the pod's top
 
 
 def RH_(g):
@@ -1887,6 +1894,28 @@ def rear_wing_obstacles():
 WING_MOUNT_T = 4.0        # the wings' mounts: 4 mm steel plates
 
 
+# The front wing's second bolt a side: 5 d ahead of the first, and the
+# flange round it 2 d out from its centre
+FW_BOLT_PITCH = 5 * 6.0
+FW_FLANGE_EDGE = 2 * 6.0
+
+
+def _band(outline, x):
+    """The (low, high) z a closed side profile (x, z) spans at x."""
+    zs = []
+    for (xa, za), (xb, zb) in zip(outline, outline[1:] + outline[:1]):
+        if xa != xb and min(xa, xb) <= x <= max(xa, xb):
+            zs.append(za + (zb - za) * (x - xa) / (xb - xa))
+    if len(zs) < 2:
+        raise SystemExit(f"the profile does not reach x {x:.1f}")
+    return min(zs), max(zs)
+
+
+def _band_mid(outline, x):
+    lo, hi = _band(outline, x)
+    return 0.5 * (lo + hi)
+
+
 def wing_mount_boxes(g):
     """The wings' mounts (the mounting round; fs_car_mount builds them and
     the panels open round them): per side, the front wing's bracket (a web
@@ -1902,6 +1931,7 @@ def wing_mount_boxes(g):
     t = WING_MOUNT_T
     out = {"front": [], "rear": [], "bolts": []}
     fw = D["Front wing"]["wing"]
+    pylon = D["Front wing"]["pylon"]
     fx, fz = fw["pylon_fix"]
     py0, py1 = fw["pylon_y"]
     import fs_frame as F
@@ -1928,8 +1958,19 @@ def wing_mount_boxes(g):
         out["front"].append((f"front wing mount {side} flange",
                              (fx - 16.0, fx + 20.0), yf, (fz - 18.0, fz + 9.0),
                              True))
-        out["bolts"].append(("Front wing", (fx, s * py1, fz), (0.0, s, 0.0),
-                             t + (py1 - py0)))
+        # a second M6 forward and down the pylon's foot, on its band's
+        # middle: two holes on one axis (one a side) left the wing free
+        # to pitch about it. Its own patch of flange round it, under the
+        # pylon's top edge (the flap is over that), joined to the first
+        x2, z2 = fx - FW_BOLT_PITCH, _band_mid(pylon, fx - FW_BOLT_PITCH)
+        x2a = x2 - FW_FLANGE_EDGE
+        top2 = min(z2 + FW_FLANGE_EDGE, _band(pylon, x2a)[1] - 1.0)
+        out["front"].append((f"front wing mount {side} flange fore",
+                             (x2a, fx - 10.0), yf,
+                             (z2 - FW_FLANGE_EDGE, top2), True))
+        for xb, zb_ in ((fx, fz), (x2, z2)):
+            out["bolts"].append(("Front wing", (xb, s * py1, zb_),
+                                 (0.0, s, 0.0), t + (py1 - py0)))
     rw = D["Rear wing"]["wing"]
     ry0, ry1 = rw["pylon_y"]
     cross = _member(g, "Rear top cross (bolted)")
