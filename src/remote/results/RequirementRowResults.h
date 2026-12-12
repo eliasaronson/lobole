@@ -23,9 +23,9 @@ namespace remote {
 //
 // What the measure said beside its number or verdict, saved with the
 // evidence. The kind picks the struct (RequirementDetailOf, the kind table
-// req::kMeasureKinds); a kind with nothing to add (mass, volume, body_count,
-// bbox) has none. A study's reading whose peak did not settle carries
-// `not_converged`, the reason.
+// req::kMeasureKinds); a kind with nothing to add (mass, centre_of_mass,
+// moment_of_inertia, volume, body_count, bbox) has none. A study's reading
+// whose peak did not settle carries `not_converged`, the reason.
 
 // study_probe on one face: what probe_study read there.
 struct ReqStudyProbeFace {

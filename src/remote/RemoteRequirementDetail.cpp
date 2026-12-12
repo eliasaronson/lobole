@@ -64,6 +64,8 @@ constexpr DetailKind kDetailKinds[] = {
     {"insertion", ReadDetail<InsertionAnswer>, Shapes<InsertionAnswer>},
     {"assembly_sequence", ReadDetail<SequenceAnswer>, Shapes<SequenceAnswer>},
     {"mass", nullptr, Shapes<>},
+    {"centre_of_mass", nullptr, Shapes<>},
+    {"moment_of_inertia", nullptr, Shapes<>},
     {"volume", nullptr, Shapes<>},
     {"body_count", nullptr, Shapes<>},
     {"bbox", nullptr, Shapes<>},

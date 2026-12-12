@@ -53,6 +53,8 @@ inline constexpr const char* kMeasureKinds[] = {
     "insertion",    // check_insertion: a can be slid onto b to its seat
     "assembly_sequence", // check_assembly_sequence: every step goes home
     "mass",              // mass_properties, a part or the assembly
+    "centre_of_mass",    // mass_properties: the centre along one axis, mm
+    "moment_of_inertia", // mass_properties: about the centre, one axis, kg m2
     "volume",            // mass_properties
     "fit_class",         // check_fits: one mate's fit is of a class
     "check_fits",        // check_fits passing

@@ -1167,8 +1167,9 @@ declared as a struct in `results/RequirementRowResults.h`; a kind that is
 another method's answer reuses its struct (`insertion`, `contained_in`,
 `assembly_sequence`, `min_radius`, a `follower`'s `check_followers` row
 without its per-sample table). `kDetailKinds`
-(src/remote/RemoteRequirementDetail.cpp) gives each kind its reader; `mass`, `volume`, `body_count` and `bbox` write
-none. The detail is read strictly when a measure is judged and again when a
+(src/remote/RemoteRequirementDetail.cpp) gives each kind its reader; `mass`,
+`centre_of_mass`, `moment_of_inertia`, `volume`, `body_count` and `bbox`
+write none. The detail is read strictly when a measure is judged and again when a
 row is answered, so a key a measure writes that its struct lacks, or a
 detail an older file saved with a key no kind writes any more, throws
 `std::logic_error` rather than reaching a caller untyped. A `reported`
