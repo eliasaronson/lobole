@@ -160,6 +160,26 @@ def bolt_stack(grip, size):
     return L, 1, L - grip - h - m
 
 
+def snug_grip(grip, size):
+    """`grip`, widened where it must be so the bolt bolt_stack picks for it
+    is the shortest stocked length that spans its stack (the plates, the
+    washers, the nut): 2-4 threads past the nut (T 10.2.4) can be a length
+    step or more past it on an M10 and up, and a shorter stocked bolt then
+    spans the stack too (check_fasteners: too long). A clevis's gap can
+    take the difference, a bolt's thread cannot."""
+    L, _, pro = bolt_stack(grip, size)
+    shorter = [l_ for l_ in ISO4017_L if l_ < L]
+    if not shorter or pro < L - shorter[-1]:
+        return grip
+    step = L - shorter[-1]
+    out = grip + pro - step + 0.25
+    L2, _, pro2 = bolt_stack(out, size)
+    if L2 != L or pro2 >= step:
+        raise SystemExit(f"snug_grip: no {size} grip near {grip:.2f} mm "
+                         f"leaves its thread past the nut under {step} mm")
+    return out
+
+
 def bolt_length(grip, size, nut=True):
     need = grip + (NUT_M[size] + 2 * PITCH[size] if nut else 0.0)
     for L in ISO4017_L:

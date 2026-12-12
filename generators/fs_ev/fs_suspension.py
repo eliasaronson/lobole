@@ -40,6 +40,7 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.dirname(HERE))
 import fs_hardpoints as H
 import fs_dynamics as DY  # noqa: E402
+import fs_mount as M  # noqa: E402
 import vendor_step as VS  # noqa: E402
 import susp_hardware as HW  # noqa: E402
 from _lib import arc_through  # noqa: E402
@@ -239,6 +240,23 @@ class Builder:
         c = np.asarray(c, float)
         t = self.cyl(name, c + axis * s0, c + axis * s1, d)
         return self.boolean(name + " cut", body, t, "subtract")
+
+    def tap(self, name, c, axis, s0, s1, size):
+        """A tapped Hole feature along axis from s0 to s1 in the active part."""
+        axis = H.unit(np.asarray(axis, float))
+        c = np.asarray(c, float)
+        u = any_perp(axis)
+        o = c + axis * s0
+        sk = self._add({"type": "Sketch", "name": name + " sketch",
+                        "plane": {"origin": L(o), "normal": L(-axis),
+                                  "uAxis": L(u)},
+                        "entities": [{"type": "circle", "center": [0.0, 0.0],
+                                      "radius": 1.0}]}, name + " sketch")
+        depth = float(s1 - s0)
+        return self._add({"type": "Hole", "name": name, "hole_kind": "simple",
+                          "sketch_id": sk["id"], "depth": depth,
+                          "thread_depth": depth, "drill_point_deg": 180.0,
+                          "fit": {"thread": size, "kind": "tapped"}}, name)["id"]
 
     def member_cut(self, name, tube, path=None):
         """The frame member a tab is welded to, as a cutting tool: its own
@@ -485,15 +503,18 @@ def clevis(B, name, jt, row, ear_t, toward, reach, tube=None, tubes=(),
     return out
 
 
-BOX_NEAR_T = 10.0     # a box bracket's near ear: the bolt is tapped into it
+BOX_NEAR_T = 13.0     # a box bracket's near ear: the bolt is tapped into it
+#                       through its boss (at 10 the dampers' M8s held 7 mm
+#                       of thread, under the 1 d a screw needs)
 
 
 def rocker_mount(B, name, jt, row, a_q, q, tube, tubes, jb=None):
     """The rocker's pivot mount, on the tube's side of the rocker only: a
     block from 1 mm beside the rocker's plate out to the tube (the eye
     round the pin and a neck tapering to its cope, `_neck_end`), hollowed
-    to a box beyond its 12 mm face and closed short of the tube, the spacer boss to the bearings' inner rings, every
-    tube near it cut out of it. The pin is tapped into the face."""
+    to a box beyond its 12 mm face and closed short of the tube, the
+    spacer boss to the bearings' inner rings, every tube near it cut out
+    of it. The pin is tapped through the boss into the face."""
     c, ax = jt["c"], jt["axis"]
     sg = 1.0 if a_q >= 0 else -1.0
     face = HW.MOUNT_FACE
@@ -505,20 +526,48 @@ def rocker_mount(B, name, jt, row, a_q, q, tube, tubes, jb=None):
     rr, eh = _neck_end(reach, tube[2] / 2)
     e = B.ear(f"{name} block", c, ax, sg * face, depth, 14.5, 0.0,
               w, rr, sgn=sg, end_half=eh)
-    # the pin's tapped hole through the 12 mm face only (drilled through
-    # the block it ran out by the tube's cope)
-    e = B.blind_bore(f"{name} pin hole", e, c, ax * sg, face - 1.0,
-                     face + 14.0, row["d_mm"])
-    inner_d = depth - 12.0
+    # the pin's tapped hole: from the bearing's face through the spacer
+    # boss into the face (12 mm, the hollow box beyond it), drawn back
+    # wherever the tube passes nearer than the thread's crests and 1.5 mm
+    # of wall; refused when that leaves under 1 d of thread
+    size = bolt_size(row)
+    dia = float(size[1:])
+    face_t = 12.0
+    ta, tb_ = np.asarray(tube[0], float), np.asarray(tube[1], float)
+    tdir = H.unit(tb_ - ta)
+
+    def off_tube(sv):
+        p = c + ax * sg * sv
+        w_ = (p - ta) - ((p - ta) @ tdir) * tdir
+        return float(np.linalg.norm(w_)) - tube[2] / 2
+
+    # (`row` the bearing pair: its inner rings' outer faces +- B/2)
+    ring = row["B_mm"] / 2.0
+    s_tap = face + face_t - 0.5
+    while s_tap > ring and off_tube(s_tap) < dia / 2 + 1.5:
+        s_tap -= 0.5
+    if s_tap - ring < dia + 0.5:
+        raise SystemExit(f"{name}: the pin's {size} thread meets its tube "
+                         f"{s_tap - ring:.1f} mm from the bearing's face, "
+                         f"under {dia:.0f} mm deep")
+    jt["tap_end_mm"] = float(s_tap)
+    inner_d = depth - face_t
     if inner_d > 2.0:
-        hol = B.ear(f"{name} box", c, ax, sg * (face + 12.0), inner_d,
+        hol = B.ear(f"{name} box", c, ax, sg * (face + face_t), inner_d,
                     14.5 - HW.TAB_T, 0.0, w, rr - 3.0, sgn=sg,
                     end_half=_inner_end(14.5, eh, 14.5 - HW.TAB_T, rr,
                                         rr - 3.0))
         hol = B.keep_off(f"{name} box keep", hol, tube, HW.TAB_T)
         e = B.boolean(f"{name} hollow", e, hol, "subtract")
-    bo = B.cyl(f"{name} spacer", c + ax * sg * row["B_mm"],
-               c + ax * sg * (face + 0.5), 14.4, bore=row["d_mm"])
+    # the spacer boss from the near bearing's inner ring to the face, its
+    # outside within the ring's abutment band (the supplier's d_a), the
+    # pin's thread through it
+    da = (row.get("d_a_min_mm"), row.get("d_a_max_mm"))
+    if None in da:
+        raise SystemExit(f"{name}: {row['designation']} has no abutment "
+                         f"band to size the spacer's shoulder by")
+    bo = B.cyl(f"{name} spacer", c + ax * sg * ring,
+               c + ax * sg * (face + 0.5), (da[0] + da[1]) / 2.0, bore=0.0)
     e = B.boolean(f"{name} +spacer", e, bo, "union")
     a, b, od = tube
     ext = H.unit(b - a) * 80.0
@@ -549,6 +598,7 @@ def rocker_mount(B, name, jt, row, a_q, q, tube, tubes, jb=None):
         o = c + ax * sg * (face - 1.0) if sg > 0 else c - ax * (face + 9.0)
         t_ = B.extrude(f"{name} drop link room", o, ax, u, ents, 10.0)
         e = B.boolean(f"{name} room", e, t_, "subtract")
+    B.tap(f"{name} pin hole", c, ax * sg, ring - 0.5, s_tap, size)
     return e
 
 
@@ -754,8 +804,11 @@ def u_bracket(B, name, jt, row, a_q, q, tube, tubes):
     jt["tapped_mm"] = round(s_end - gap / 2, 1)
     jt["thread_engagement_mm"] = round(s_end - row["B_mm"] / 2, 1)
     jt["tapped_edge_mm"] = round(off_tube(s_end), 1)
-    e = B.blind_bore(f"{name} bolt hole", e, c, ax * sg, -(gap / 2 +
-                     HW.TAB_T + 1.0), s_end, row["d_mm"])
+    # clearance hole in the far ear only; the near boss and ear carry a
+    # tapped Hole feature so check_fasteners sees the thread
+    e = B.blind_bore(f"{name} far hole", e, c, ax * sg,
+                     -(gap / 2 + HW.TAB_T + 1.0), -gap / 2,
+                     M.clearance_d(size))
     # hollow beyond the near ear: a box of 4 mm walls, closed 3 mm short
     # of its end on the tube (a solid block was ~0.3 kg a tab; a box open
     # into the cope left islands of plate where its walls met the tube)
@@ -777,9 +830,10 @@ def u_bracket(B, name, jt, row, a_q, q, tube, tubes):
     half_ball = row["B_mm"] / 2
     if gap / 2 - half_ball > 0.05:
         for s2 in (1.0, -1.0):
+            bore_d = 0.0 if s2 == sg else M.clearance_d(size)
             bo = B.cyl(f"{name} boss {'+' if s2 > 0 else '-'}",
                        c + ax * s2 * half_ball, c + ax * s2 * (gap / 2 + 0.5),
-                       BOSS_D[size], bore=row["d_mm"])
+                       BOSS_D[size], bore=bore_d)
             e = B.boolean(f"{name} +boss {'+' if s2 > 0 else '-'}", e, bo,
                           "union")
     a, b, od = tube
@@ -789,6 +843,7 @@ def u_bracket(B, name, jt, row, a_q, q, tube, tubes):
     for i, tb in enumerate(tubes, start=1):
         e = near_cut(B, f"{name} tube {i}", e, c, ax, tb, w,
                      R_EYE[size] + 2.0, gap / 2 + HW.TAB_T + abs(a_q) + 2.0)
+    jt["_tap"] = (f"{name} bolt hole", c, ax * sg, half_ball - 0.5, s_end, size)
     return e
 
 
@@ -939,6 +994,11 @@ def resolve_joints(d, axle, g):
             rho = R_EYE[bolt_size(j["row"])] + 4.0
             a = rho * cos / sin + (WISHBONE_TUBE[0] / 2 + 2.0) / sin
             j["gap_mm"] = max(j["gap_mm"], 2.0 * (a + 1.0))
+            # (and as wide again as puts its bolt's thread past the nut
+            # under a length step: HW.snug_grip)
+            ears = 2 * HW.TAB_T
+            j["gap_mm"] = HW.snug_grip(j["gap_mm"] + ears,
+                                       bolt_size(j["row"])) - ears
         # the rocker's tab clear of the drop link's oblique bosses and the
         # heads on them
         jb, jr = out[("rkb", s)], out[("rka", s)]
@@ -1154,6 +1214,8 @@ def build_parts(B, axle, g, J):
                 bodies = eye_bolt_notch(B, key, g, s, bodies)
             if key == "dmf":
                 bodies = damper_body_notch(B, key, g, s, bodies)
+            if "_tap" in j:
+                B.tap(*j.pop("_tap"))
         j["tab_part"] = pn
         j["tube"] = m["name"]
     # --- rack -------------------------------------------------------------
@@ -1816,8 +1878,9 @@ def place_hardware(d, axle, occ, J):
             sg = j["mount_side"]
             out = -axis * sg
             head = c + out * row["B_mm"]
+            tap_end = j["tap_end_mm"]
             length = max(L_ for L_ in (25, 30, 35, 40)
-                         if L_ <= row["B_mm"] + HW.MOUNT_FACE + 11.0)
+                         if L_ <= row["B_mm"] + tap_end - 0.5)
             nut = None
             std = "iso4762"
         elif j.get("tapped_toward"):
