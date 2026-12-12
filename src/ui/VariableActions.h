@@ -179,12 +179,25 @@ struct FrameGizmoBinding {
   glm::dvec3 origin{0.0}; // part-space origin coordinates
 };
 
+// An axis is draggable only when its coordinate is a bare variable whose
+// own expression is a plain number (a drag writes a number into it) and no
+// configuration the Frame is shown in overrides it (a drag would write the
+// base value while the configured one is shown). `configuration` is the one
+// the Frame is evaluated in (null: the base); the 3-argument form takes
+// `doc`'s active one.
+FrameGizmoBinding InspectFrameOriginBinding(const AppState& state,
+                                            const Document& doc,
+                                            const FrameFeature& fr,
+                                            const Configuration* configuration);
 FrameGizmoBinding InspectFrameOriginBinding(const AppState& state,
                                             const Document& doc,
                                             const FrameFeature& fr);
 
 // Commits Frame coordinate edits in one undo step (project variables via
 // SetProjectVariables, or part-local variables on `partId` — 0 = active doc).
+// Every name must already be a variable of that part or of the project:
+// false, changing nothing, otherwise. A part-local edit made from another tab
+// undoes only the variables it wrote.
 bool CommitFrameVarUpdates(
     AppState& state, uint64_t partId,
     const std::vector<std::pair<std::string, std::string>>& edits);

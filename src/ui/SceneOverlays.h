@@ -58,6 +58,8 @@ struct FrameTriadInfo {
   std::vector<uint64_t> innerPath;
   uint64_t frameId = 0;
   uint64_t partId = 0; // owning part slot id in assembly (0 = part tab)
+  // The part configuration the placement shows (0: the part's active one).
+  uint64_t configurationId = 0;
   const Document* doc = nullptr;
   bool mirrored = false;
   glm::dmat4 leafWorld{1.0};  // occurrence placement in assembly

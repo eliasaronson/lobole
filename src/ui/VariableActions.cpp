@@ -93,6 +93,7 @@
 #include <glm/gtc/quaternion.hpp>       // glm::mat4_cast
 
 #include <algorithm>
+#include <cctype>
 #include <cfloat>
 #include <cmath>
 #include <cstdio>
@@ -648,9 +649,15 @@ std::vector<ProjectVarSnapshot::PartParamState> CurrentPartParamStates(
     const std::vector<ProjectVarSnapshot::PartParamState>& of) {
   std::vector<ProjectVarSnapshot::PartParamState> out;
   for (const ProjectVarSnapshot::PartParamState& pp : of)
-    // the live part: its authored parameters, not a configured copy
-    if (Document* d = PartDocById(state, pp.partId))
-      out.push_back({pp.partId, d->GetParameters()});
+    // The entry's parameters as they stand now, not a configured copy's:
+    // the live part: its authored parameters
+    if (Document* d = PartDocById(state, pp.partId)) {
+      ProjectVarSnapshot::PartParamState now{pp.partId, {}};
+      for (const Parameter& p : pp.params)
+        if (const Parameter* cur = d->FindParameter(p.name))
+          now.params.push_back(*cur);
+      out.push_back(std::move(now));
+    }
   return out;
 }
 
@@ -676,7 +683,14 @@ void ApplyProjectVarSnapshot(AppState& state, const ProjectVarSnapshot& s) {
   for (const ProjectVarSnapshot::PartParamState& pp : s.partParams) {
     // the live part: restore its local parameters before SyncProjectScope
     if (Document* d = PartDocById(state, pp.partId)) {
-      d->SetParametersRaw(pp.params);
+      // Only the variables the entry names: the rest of the table keeps
+      // whatever was done to it since.
+      std::vector<Parameter> table = d->GetParameters();
+      for (const Parameter& p : pp.params)
+        for (Parameter& t : table)
+          if (t.name == p.name)
+            t = p;
+      d->SetParametersRaw(std::move(table));
       d->RefreshSymbols();
     }
   }
@@ -1097,9 +1111,52 @@ bool IsConstantExpression(const std::string& expr) {
 }
 } // namespace
 
+// A variable a drag may overwrite with a number: its expression is a number
+// (with a unit, perhaps) and nothing else. `2*50` and `wheelbase/2 + 10`
+// are not: the drag would replace what was written with what it evaluates to.
+static bool IsPlainNumber(const std::string& expr) {
+  const std::string t = TrimAscii(expr);
+  if (t.empty() || !IsConstantExpression(t))
+    return false;
+  size_t i = 0;
+  if (t[i] == '-' || t[i] == '+')
+    i++;
+  bool digits = false;
+  while (i < t.size() &&
+         (std::isdigit(static_cast<unsigned char>(t[i])) || t[i] == '.')) {
+    digits = true;
+    i++;
+  }
+  if (!digits)
+    return false;
+  if (i < t.size() && (t[i] == 'e' || t[i] == 'E')) {
+    size_t j = i + 1;
+    if (j < t.size() && (t[j] == '-' || t[j] == '+'))
+      j++;
+    if (j < t.size() && std::isdigit(static_cast<unsigned char>(t[j]))) {
+      i = j;
+      while (i < t.size() && std::isdigit(static_cast<unsigned char>(t[i])))
+        i++;
+    }
+  }
+  while (i < t.size() && t[i] == ' ')
+    i++;
+  for (; i < t.size(); i++) // a unit: letters only
+    if (!std::isalpha(static_cast<unsigned char>(t[i])))
+      return false;
+  return true;
+}
+
 FrameGizmoBinding InspectFrameOriginBinding(const AppState& state,
                                             const Document& doc,
                                             const FrameFeature& fr) {
+  return InspectFrameOriginBinding(state, doc, fr, doc.ActiveConfig());
+}
+
+FrameGizmoBinding
+InspectFrameOriginBinding(const AppState& state, const Document& doc,
+                          const FrameFeature& fr,
+                          const Configuration* configuration) {
   FrameGizmoBinding out;
   if (!fr.GetError().empty())
     return out;
@@ -1129,20 +1186,35 @@ FrameGizmoBinding InspectFrameOriginBinding(const AppState& state,
       continue;
     }
     if (ExpressionEngine::Default().IsValidParameterName(trimmed)) {
-      if (doc.FindParameter(trimmed) != nullptr) {
-        ax.unlocked = true;
-        ax.varName = trimmed;
-        ax.isProject = false;
-        anyUnlocked = true;
-      } else if (FindProjectParameter(state, trimmed) != nullptr) {
-        ax.unlocked = true;
-        ax.varName = trimmed;
-        ax.isProject = true;
-        anyUnlocked = true;
-      } else {
-        ax.lockReason = std::string(kAxisLabel[i]) + " locked: variable '" +
-                        trimmed + "' is undefined";
+      const Parameter* local = doc.FindParameter(trimmed);
+      const Parameter* project =
+          local ? nullptr : FindProjectParameter(state, trimmed);
+      const Parameter* var = local ? local : project;
+      const std::string label = std::string(kAxisLabel[i]) + " locked: ";
+      if (var == nullptr) {
+        ax.lockReason = label + "variable '" + trimmed + "' is undefined";
+        continue;
       }
+      if (configuration != nullptr) {
+        const auto& ov = configuration->parameterOverrides;
+        if (std::any_of(ov.begin(), ov.end(),
+                        [&](const auto& o) { return o.first == trimmed; })) {
+          ax.lockReason = label + "configuration '" + configuration->name +
+                          "' overrides '" + trimmed +
+                          "' (edit it there, or show the base)";
+          continue;
+        }
+      }
+      if (!IsPlainNumber(var->expression)) {
+        ax.lockReason = label + "variable '" + trimmed + "' is '" +
+                        var->expression +
+                        "', not a number (a drag would replace it)";
+        continue;
+      }
+      ax.unlocked = true;
+      ax.varName = trimmed;
+      ax.isProject = local == nullptr;
+      anyUnlocked = true;
       continue;
     }
     if (IsConstantExpression(trimmed)) {
@@ -1180,9 +1252,16 @@ bool CommitFrameVarUpdates(
       return false;
     if (partDoc->FindParameter(name) != nullptr)
       localEdits.push_back({name, expr});
-    else
+    else if (FindProjectParameter(state, name) != nullptr)
       projectEdits.push_back({name, expr, std::nullopt});
+    else
+      return false; // a drag never makes a variable
   }
+  // What undo puts back: the part-local variables this edit writes, and
+  // nothing else of the part's table (a later edit to another stays).
+  ProjectVarSnapshot::PartParamState localBefore{slotId, {}};
+  for (const auto& [name, expr] : localEdits)
+    localBefore.params.push_back(*partDoc->FindParameter(name));
 
   if (!projectEdits.empty() && localEdits.empty())
     return SetProjectVariables(state, projectEdits);
@@ -1199,9 +1278,8 @@ bool CommitFrameVarUpdates(
 
   if (!projectEdits.empty()) {
     PushProjectVarUndo(state, state.projectParameters, {}, {});
-    if (slotId != 0)
-      state.projectVarHistory.undo.back().partParams.push_back(
-          {slotId, partDoc->GetParameters()});
+    if (slotId != 0 && !localBefore.params.empty())
+      state.projectVarHistory.undo.back().partParams.push_back(localBefore);
     for (const ProjectVarUpdate& u : projectEdits) {
       const auto it = std::find_if(
           state.projectParameters.begin(), state.projectParameters.end(),
@@ -1238,8 +1316,7 @@ bool CommitFrameVarUpdates(
 
   PushProjectVarUndo(state, state.projectParameters, {}, {});
   if (slotId != 0)
-    state.projectVarHistory.undo.back().partParams.push_back(
-        {slotId, partDoc->GetParameters()});
+    state.projectVarHistory.undo.back().partParams.push_back(localBefore);
   {
     Document::BulkEdit bulk(*partDoc);
     for (const auto& [name, expr] : localEdits) {
@@ -1278,11 +1355,20 @@ bool ApplyVariableEdits(AppState& state,
     return ApplyProjectVarUpdates(state, projectEdits);
 
   PushProjectVarUndo(state, state.projectParameters, {}, {});
+  // Each part's variables this edit writes, as they stand: what undo puts
+  // back, and nothing else of the part's table.
   std::set<uint64_t> localSlots;
-  for (const BatchVariableEdit& e : localEdits)
-    if (localSlots.insert(e.part).second)
-      state.projectVarHistory.undo.back().partParams.push_back(
-          {e.part, PartDocById(state, e.part)->GetParameters()});
+  std::map<uint64_t, ProjectVarSnapshot::PartParamState> localBefore;
+  for (const BatchVariableEdit& e : localEdits) {
+    localSlots.insert(e.part);
+    auto& pp = localBefore[e.part];
+    pp.partId = e.part;
+    if (const Parameter* cur =
+            PartDocById(state, e.part)->FindParameter(e.name))
+      pp.params.push_back(*cur);
+  }
+  for (auto& [part, pp] : localBefore)
+    state.projectVarHistory.undo.back().partParams.push_back(std::move(pp));
 
   for (const ProjectVarUpdate& u : projectEdits) {
     const auto it = std::find_if(

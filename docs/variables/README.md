@@ -588,18 +588,49 @@ spellings stay accepted as aliases: a string where a study's number goes
   `ui::InspectFrameOriginBinding`, `ui::CommitFrameVarUpdates`): a selected
   `Frame` in a part tab (when variable-driven or in a reference part) or a
   picked reference-part `Frame` triad in an assembly viewport (when Reference
-  Geometry is shown) gets a 3-axis translate gizmo. Each origin axis whose
-  expression is a bare variable name is draggable; dragging previews by moving
-  only the triad (`AppState::GizmoDrag::framePreviewDelta`) without running
-  `SyncProjectScope` per frame (Escape aborts cleanly), and release commits
-  modified variable(s) in one undo step (`SetProjectVariables` / local command)
-  plus one incremental sync (`SyncProjectScopeFor`). Any axis whose expression
-  is a constant literal, undefined variable, or non-bare expression (such as
-  `hp_y + 10`) is locked with a muted stub handle whose hover tooltip and
-  status pill explain why. GUI tests
+  Geometry is shown) gets a 3-axis translate gizmo. An axis is draggable when
+  its coordinate is a bare variable name whose own expression is a plain
+  number (`250`, `250 mm`), because the drop writes a number into it. It is
+  locked, with a muted stub handle whose hover tooltip and status pill say
+  why, when the coordinate is a literal or an expression (`hp_y + 10`), when
+  the variable is undefined, when the variable is itself a formula
+  (`wheelbase/2 + 10`, even `2*100`: a drop would replace the formula with
+  its value), and when the configuration the Frame is shown in overrides the
+  variable (a drop would write the base value while the configured one is
+  drawn). The configuration is the part tab's active one, or in an assembly
+  the one the placement shows.
+
+  Dragging previews by moving only the triad
+  (`AppState::GizmoDrag::framePreviewDelta`) without syncing anything per
+  frame (Escape aborts cleanly). The drag remembers the part it began on, by
+  slot id, and the drop writes that part's or the project's variable; a name
+  that is neither is refused and nothing is made. What the drop runs:
+  - a project variable: one project-history undo step and one sync of the
+    parts that read it (`SetProjectVariables`, `SyncProjectScopeFor` over the
+    readers); the rest are not regenerated;
+  - a part-local variable on the active part tab: a command per variable,
+    coalesced into one undo step on that part's stack, then the assemblies
+    placing the part re-solve;
+  - a part-local variable of a part dragged from an assembly: one
+    project-history step that records only the variables it wrote (undo puts
+    those back and leaves any later edit to the part's other variables
+    alone), the part regenerated once, and the assemblies placing it
+    re-solved.
+
+  Undoing a project-history step syncs the whole project scope again
+  (`ApplyProjectVarSnapshot`), not only the readers. In an assembly the
+  triads follow their placement live, while the placement itself is dragged,
+  not only at its drop. GUI tests
   `properties/part_frame_gizmo_previews_and_commits_in_one_undo`,
-  `properties/assembly_ref_frame_triad_pick_and_drag_moves_mate`, and
-  `properties/frame_gizmo_locks_non_bare_expression_with_reason`.
+  `properties/assembly_ref_frame_triad_pick_and_drag_moves_mate`,
+  `properties/frame_gizmo_locks_non_bare_expression_with_reason`, and
+  `properties/ref_frame_drag_under_a_rotated_placement`,
+  `..._under_a_mirrored_placement` and `..._inside_a_sub_assembly`, which
+  check that the triad lands where its handle was dragged; the lock rules
+  and the undo are `tests/test_variables.cpp`. `get_state`'s
+  `selection_items` names a picked reference Frame as `ref_frame` with `id`
+  the placement, `path` the occurrences below it, and `element.feature_id`
+  the Frame.
 - **Tables** is a section of the same panel (`src/ui/TablesPanel.cpp`,
   `DrawTablesSection`): "+ Add table", each table as a grid of key and
   columns with every cell, key, column name and the table's name editable

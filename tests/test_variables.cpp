@@ -3,6 +3,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 
 #include "TestIO.h"
 #include "core/Command.h"
@@ -27,6 +28,7 @@
 #include <iterator>
 #include <unistd.h>
 
+using Catch::Matchers::ContainsSubstring;
 using Catch::Matchers::WithinRel;
 namespace fs = std::filesystem;
 
@@ -991,6 +993,101 @@ TEST_CASE("SetProjectVariables and CommitFrameVarUpdates write one undo step "
   ui::GlobalUndo(state);
   CHECK_THAT(skel->FindParameter("loc_x")->value, WithinRel(1.0, 1e-6));
   CHECK_THAT(skel->FindParameter("loc_z")->value, WithinRel(2.0, 1e-6));
+}
+
+// A drag writes a number into the variable a coordinate names: an axis
+// whose variable is itself an expression, or that a configuration the Frame
+// is shown in overrides, is locked with its reason, never overwritten.
+TEST_CASE("A Frame axis is locked on a derived or configured variable",
+          "[variables][skeleton]") {
+  ui::AppState state;
+  state.document = std::make_unique<Document>();
+  state.commands = std::make_unique<CommandStack>();
+  ui::EnsureParts(state);
+  REQUIRE(ui::SetProjectVariables(state,
+                                  {{"wheelbase", "1530", std::nullopt},
+                                   {"hp_x", "wheelbase/2 + 10", std::nullopt},
+                                   {"hp_y", "250 mm", std::nullopt},
+                                   {"hp_z", "2*100", std::nullopt}}));
+  Document* doc = state.document.get();
+  doc->SetProjectSymbols(&state.projectSymbols);
+  doc->SetProjectParameters(&state.projectParameters);
+  auto fr = std::make_unique<FrameFeature>("HP", FrameKind::Explicit);
+  FrameFeature* raw = fr.get();
+  fr->originExpr[0] = "hp_x";
+  fr->originExpr[1] = "hp_y";
+  fr->originExpr[2] = "hp_z";
+  doc->AddFeature(std::move(fr));
+  REQUIRE(doc->Regenerate());
+  const auto* hp =
+      dynamic_cast<const FrameFeature*>(doc->FindFeatureById(raw->GetId()));
+  REQUIRE(hp != nullptr);
+
+  ui::FrameGizmoBinding b = ui::InspectFrameOriginBinding(state, *doc, *hp);
+  CHECK(b.eligible);
+  CHECK_FALSE(b.axes[0].unlocked);
+  CHECK_THAT(b.axes[0].lockReason,
+             ContainsSubstring("'hp_x' is 'wheelbase/2 + 10'"));
+  CHECK(b.axes[1].unlocked);       // a number with its unit is a number
+  CHECK_FALSE(b.axes[2].unlocked); // `2*100` is a formula, however constant
+  CHECK_THAT(b.axes[2].lockReason, ContainsSubstring("not a number"));
+
+  // A configuration overriding hp_y: shown in it, the Y axis is locked and
+  // names it; shown in the base, it is free again.
+  Configuration& cfg = doc->AddConfiguration("Long");
+  cfg.parameterOverrides.emplace_back("hp_y", "400");
+  const uint64_t cfgId = cfg.id;
+  REQUIRE(doc->SetActiveConfiguration(cfgId));
+  b = ui::InspectFrameOriginBinding(state, *doc, *hp);
+  CHECK_FALSE(b.axes[1].unlocked);
+  CHECK_THAT(b.axes[1].lockReason,
+             ContainsSubstring("configuration 'Long' overrides 'hp_y'"));
+  b = ui::InspectFrameOriginBinding(state, *doc, *hp, nullptr);
+  CHECK(b.axes[1].unlocked);
+}
+
+// A drag commits only to a variable that exists, and a part-local variable
+// written from another tab undoes alone.
+TEST_CASE("CommitFrameVarUpdates makes no variable and undoes only its own",
+          "[variables][skeleton]") {
+  ui::AppState state;
+  state.document = std::make_unique<Document>();
+  state.commands = std::make_unique<CommandStack>();
+  ui::EnsureParts(state);
+  Document* skel = state.document.get();
+  skel->SetParameter("loc_x", "1", "");
+  skel->SetParameter("loc_w", "5", "");
+  const uint64_t skelId = state.parts[0].id;
+  const size_t undo0 = state.projectVarHistory.undo.size();
+
+  // Neither the part's nor the project's: refused, nothing made.
+  CHECK_FALSE(ui::CommitFrameVarUpdates(state, skelId, {{"nowhere", "3"}}));
+  CHECK(ui::FindProjectParameter(state, "nowhere") == nullptr);
+  CHECK(skel->FindParameter("nowhere") == nullptr);
+  CHECK(state.projectVarHistory.undo.size() == undo0);
+
+  // Written from another tab (as an assembly's drag does).
+  const size_t other = ui::AddPart(state, "Other");
+  ui::SetActivePart(state, other);
+  Document* live = ui::PartDocById(state, skelId);
+  REQUIRE(live != nullptr);
+  REQUIRE(ui::CommitFrameVarUpdates(state, skelId, {{"loc_x", "11"}}));
+  CHECK_THAT(live->FindParameter("loc_x")->value, WithinRel(11.0, 1e-9));
+  // A later edit to another of the part's variables, on its own stack.
+  ui::SetActivePart(state, 0);
+  skel = state.document.get();
+  state.commands->Execute(
+      std::make_unique<SetVariableCommand>("loc_w", "7", ""), *skel);
+  ui::SetActivePart(state, other);
+  // Undo the drag's entry: loc_x goes back, loc_w keeps its later edit.
+  REQUIRE(ui::UndoProjectVars(state));
+  live = ui::PartDocById(state, skelId);
+  CHECK_THAT(live->FindParameter("loc_x")->value, WithinRel(1.0, 1e-9));
+  CHECK_THAT(live->FindParameter("loc_w")->value, WithinRel(7.0, 1e-9));
+  REQUIRE(ui::RedoProjectVars(state));
+  live = ui::PartDocById(state, skelId);
+  CHECK_THAT(live->FindParameter("loc_x")->value, WithinRel(11.0, 1e-9));
+  CHECK_THAT(live->FindParameter("loc_w")->value, WithinRel(7.0, 1e-9));
 }
 
 TEST_CASE("Variables fold by prefix up to the last _x/_y/_z",

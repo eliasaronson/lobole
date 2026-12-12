@@ -2282,10 +2282,15 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
         entry.id = it.id;
       // A moving part of a flexible placement: id is the placement, path
       // the part inside it (docs/assemblies/README.md#flexible-sub-assemblies).
-      if (it.kind == ui::SelectionItem::Kind::Occurrence &&
+      if ((it.kind == ui::SelectionItem::Kind::Occurrence ||
+           it.kind == ui::SelectionItem::Kind::RefFrame) &&
           !it.innerPath.empty())
         entry.path = it.innerPath;
-      if (!it.element.name.empty())
+      // A reference Frame is named by its feature id alone: id is the
+      // occurrence placing it, path the parts below, element the Frame.
+      if (!it.element.name.empty() ||
+          (it.kind == ui::SelectionItem::Kind::RefFrame &&
+           it.element.featureId != 0))
         entry.element =
             remote::StateElement{it.element.featureId, it.element.name};
     }

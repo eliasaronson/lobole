@@ -1015,6 +1015,9 @@ bool BuildFrameGizmoTarget(AppState& state, FrameGizmoTarget& out) {
   std::vector<uint64_t> innerPath;
   glm::dmat4 leafWorld(1.0);
   bool mirrored = false;
+  // The configuration the Frame is shown in, read from the live part: a
+  // variable it overrides is not the one a drag would write.
+  const Configuration* configuration = nullptr;
 
   if (state.document) {
     if (!DatumPlanesVisible(state))
@@ -1031,6 +1034,12 @@ bool BuildFrameGizmoTarget(AppState& state, FrameGizmoTarget& out) {
         state.document->EffectiveSuppressed(idx))
       return false;
     doc = state.document.get();
+    configuration = doc->ActiveConfig();
+    // The tab the drag began in, by id: a release after the active tab
+    // changed still writes this part.
+    if (state.activePart >= 0 &&
+        static_cast<size_t>(state.activePart) < state.parts.size())
+      partId = state.parts[static_cast<size_t>(state.activePart)].id;
   } else if (state.assembly && EffectiveShowReferenceGeometry(state)) {
     const SelectionItem* ref =
         state.selection.First(SelectionItem::Kind::RefFrame);
@@ -1048,6 +1057,10 @@ bool BuildFrameGizmoTarget(AppState& state, FrameGizmoTarget& out) {
         fr = doc ? dynamic_cast<const FrameFeature*>(
                        doc->FindFeatureById(t.frameId))
                  : nullptr;
+        if (const Document* live = PartDocById(state, partId))
+          configuration = live->FindConfiguration(
+              t.configurationId != 0 ? t.configurationId
+                                     : live->ActiveConfiguration());
         break;
       }
     }
@@ -1057,7 +1070,7 @@ bool BuildFrameGizmoTarget(AppState& state, FrameGizmoTarget& out) {
     return false;
   }
 
-  out.binding = InspectFrameOriginBinding(state, *doc, *fr);
+  out.binding = InspectFrameOriginBinding(state, *doc, *fr, configuration);
   if (!out.binding.eligible)
     return false;
 

@@ -43,6 +43,86 @@
 // shard partition from the binary's own --gui-test-list and asserts every
 // listed test ran, so a case renamed or lost in the split fails the runner
 // loudly instead of silently disappearing.
+namespace {
+// A reference part "Skel" with a Frame at the plain-number project variables
+// fd_x/fd_y/fd_z (12, 7, 5), its slot id and the Frame's id.
+std::pair<uint64_t, uint64_t> AddFrameSkeleton() {
+  ui::SetProjectVariables(
+      *s_App, {{"fd_x", "12", ""}, {"fd_y", "7", ""}, {"fd_z", "5", ""}});
+  Document* skel = Doc();
+  skel->SetReference(true);
+  auto piv = std::make_unique<FrameFeature>("Pivot", FrameKind::Explicit);
+  FrameFeature* raw = piv.get();
+  piv->originExpr[0] = "fd_x";
+  piv->originExpr[1] = "fd_y";
+  piv->originExpr[2] = "fd_z";
+  s_App->commands->Execute(std::make_unique<AddFeatureCommand>(std::move(piv)),
+                           *skel);
+  return {s_App->parts[0].id, raw->GetId()};
+}
+
+// The drawn triad of Frame `frameId` placed by `occ` / `inner`, or null.
+std::optional<ui::FrameTriadInfo>
+TriadOf(uint64_t occ, const std::vector<uint64_t>& inner, uint64_t frameId) {
+  for (const ui::FrameTriadInfo& t : ui::VisibleFrameTriads(*s_App))
+    if (t.occurrenceId == occ && t.innerPath == inner && t.frameId == frameId)
+      return t;
+  return std::nullopt;
+}
+
+// Selects the reference Frame, drags its `axis` handle `dist` along the
+// handle as drawn, and checks the outcome where it matters: the variable
+// moved by what the drag moved, and the triad now stands that far along the
+// handle from where it stood -- under the placement's rotation, its mirror
+// and every level above it.
+void DragRefFrameAndCheck(ImGuiTestContext* ctx, uint64_t occ,
+                          const std::vector<uint64_t>& inner, uint64_t frameId,
+                          int axis, const char* var, float dist) {
+  ui::SelectionItem item{ui::SelectionItem::Kind::RefFrame, occ,
+                         ElementRef{frameId, ""}};
+  item.innerPath = inner;
+  s_App->selection.Replace(item);
+  const auto before = TriadOf(occ, inner, frameId);
+  IM_CHECK(before.has_value());
+  const glm::vec3 at(before->worldFrame[3]);
+  s_App->camera->StopAnimation();
+  s_App->camera->SetTarget(at);
+  s_App->camera->SetUp(glm::vec3(0.0f, 0.0f, 1.0f));
+  s_App->camera->SetPosition(at +
+                             glm::vec3(45.0f, -70.0f, 50.0f) * LensScale());
+  ctx->Yield(4);
+  const uint64_t hid =
+      ui::HandleId(ui::HandleOwner::Gizmo, ui::GizmoSub(axis, false));
+  const ui::ViewportHandle* h = nullptr;
+  for (const ui::ViewportHandle& vh : s_App->viewportHandles)
+    if (vh.id == hid)
+      h = &vh;
+  IM_CHECK(h != nullptr);
+  const glm::vec3 dir = glm::normalize(h->dir);
+  const glm::vec3 grab = h->origin + dir * (0.6f * h->length);
+  const double v0 = ui::FindProjectParameter(*s_App, var)->value;
+  ctx->MouseMoveToPos(WorldToWindow(grab));
+  ctx->Yield(2);
+  IM_CHECK_EQ(s_App->hoveredHandle, hid);
+  ctx->MouseDown(ImGuiMouseButton_Left);
+  ctx->Yield();
+  for (int step = 1; step <= 4; step++) {
+    ctx->MouseMoveToPos(WorldToWindow(grab + dir * (dist * step / 4.0f)));
+    ctx->Yield();
+  }
+  ctx->MouseUp(ImGuiMouseButton_Left);
+  ctx->Yield(3);
+  IM_CHECK(!s_App->gizmoDrag.active);
+  const double moved = ui::FindProjectParameter(*s_App, var)->value - v0;
+  IM_CHECK(std::abs(moved - dist) < 0.2 * dist);
+  const auto after = TriadOf(occ, inner, frameId);
+  IM_CHECK(after.has_value());
+  const glm::dvec3 want =
+      glm::dvec3(before->worldFrame[3]) + glm::dvec3(dir) * moved;
+  IM_CHECK(glm::length(glm::dvec3(after->worldFrame[3]) - want) < 0.05);
+}
+} // namespace
+
 void RegisterProjectGuiTests(ImGuiTestEngine* engine) {
   ImGuiTest* t = nullptr;
   (void)t;
@@ -3322,6 +3402,101 @@ void RegisterProjectGuiTests(ImGuiTestEngine* engine) {
     IM_CHECK(std::abs(s_App->assembly->FindById(blkOcc)->position.x) < 1e-4);
   };
 
+  // A reference Frame dragged under a rotated placement: the triad lands
+  // where the handle was dragged, and it follows its placement live while
+  // the placement itself is dragged (no version moves until the drop).
+  t = IM_REGISTER_TEST(engine, "properties",
+                       "ref_frame_drag_under_a_rotated_placement");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    ctx->SetRef("//##MainMenuBar");
+    ctx->MenuClick("File/New");
+    ctx->Yield();
+    const auto [skelId, frameId] = AddFrameSkeleton();
+    const size_t asmIdx = ui::AddAssembly(*s_App, "Rig");
+    ui::SetActivePart(*s_App, asmIdx);
+    ctx->Yield(2);
+    Occurrence so;
+    so.name = "Skeleton";
+    so.partId = skelId;
+    so.fixed = true;
+    so.position = {30.0, 10.0, 0.0};
+    so.orientation = glm::angleAxis(glm::radians(90.0), glm::dvec3(0, 0, 1));
+    const uint64_t occ = s_App->assembly->AddOccurrence(so);
+    ui::SolveActiveAssembly(*s_App);
+    ctx->Yield(3);
+    DragRefFrameAndCheck(ctx, occ, {}, frameId, 0, "fd_x", 15.0f);
+
+    // The placement moved as a drag moves it (live, no version bump): the
+    // triad goes with it on the next frame, not at the drop.
+    const auto was = TriadOf(occ, {}, frameId);
+    IM_CHECK(was.has_value());
+    s_App->assembly->FindById(occ)->position += glm::dvec3(0.0, 0.0, 9.0);
+    const auto now = TriadOf(occ, {}, frameId);
+    IM_CHECK(now.has_value());
+    IM_CHECK(std::abs(now->worldFrame[3].z - was->worldFrame[3].z - 9.0) <
+             1e-9);
+  };
+
+  // ...under a MIRRORED placement, along the axis the mirror turns over.
+  t = IM_REGISTER_TEST(engine, "properties",
+                       "ref_frame_drag_under_a_mirrored_placement");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    ctx->SetRef("//##MainMenuBar");
+    ctx->MenuClick("File/New");
+    ctx->Yield();
+    const auto [skelId, frameId] = AddFrameSkeleton();
+    const size_t asmIdx = ui::AddAssembly(*s_App, "Rig");
+    ui::SetActivePart(*s_App, asmIdx);
+    ctx->Yield(2);
+    Occurrence so;
+    so.name = "Skeleton";
+    so.partId = skelId;
+    so.fixed = true;
+    so.mirror = true;
+    so.position = {-20.0, 0.0, 0.0};
+    const uint64_t occ = s_App->assembly->AddOccurrence(so);
+    ui::SolveActiveAssembly(*s_App);
+    ctx->Yield(3);
+    DragRefFrameAndCheck(ctx, occ, {}, frameId, 1, "fd_y", 15.0f);
+  };
+
+  // ...inside a sub-assembly, each level placed turned.
+  t = IM_REGISTER_TEST(engine, "properties",
+                       "ref_frame_drag_inside_a_sub_assembly");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    ctx->SetRef("//##MainMenuBar");
+    ctx->MenuClick("File/New");
+    ctx->Yield();
+    const auto [skelId, frameId] = AddFrameSkeleton();
+    const size_t subIdx = ui::AddAssembly(*s_App, "Sub");
+    ui::SetActivePart(*s_App, subIdx);
+    ctx->Yield(2);
+    const uint64_t subId = s_App->parts[subIdx].id;
+    Occurrence inner;
+    inner.name = "Skeleton";
+    inner.partId = skelId;
+    inner.fixed = true;
+    inner.position = {0.0, 25.0, 0.0};
+    inner.orientation =
+        glm::angleAxis(glm::radians(-90.0), glm::dvec3(1, 0, 0));
+    const uint64_t innerId = s_App->assembly->AddOccurrence(inner);
+    ui::SolveActiveAssembly(*s_App);
+    const size_t topIdx = ui::AddAssembly(*s_App, "Top");
+    ui::SetActivePart(*s_App, topIdx);
+    ctx->Yield(2);
+    Occurrence so;
+    so.name = "Sub";
+    so.partId = subId;
+    so.refKind = OccurrenceRef::Assembly;
+    so.fixed = true;
+    so.position = {10.0, 0.0, 5.0};
+    so.orientation = glm::angleAxis(glm::radians(90.0), glm::dvec3(0, 0, 1));
+    const uint64_t occ = s_App->assembly->AddOccurrence(so);
+    ui::SolveActiveAssembly(*s_App);
+    ctx->Yield(3);
+    DragRefFrameAndCheck(ctx, occ, {innerId}, frameId, 2, "fd_z", 15.0f);
+  };
+
   // Stage 5: a non-bare expression or literal coordinate locks only that axis,
   // displays why, refuses drags on the locked axis, and keeps bare axes free.
   t = IM_REGISTER_TEST(engine, "properties",
@@ -3524,6 +3699,8 @@ void RegisterProjectGuiTests(ImGuiTestEngine* engine) {
     IM_CHECK(!grp->open); // collapsed when passing
     IM_CHECK_EQ(grp->requirements.size(), (size_t)2);
     // A script's pass is drawn and counted as one, not as a measured pass.
+    ctx->ItemClick("//###Requirements/###req_rule_R 1.0");
+    ctx->Yield(2);
     const auto* passDrawn = ui::RequirementRowDrawnForTest(repId);
     IM_CHECK(passDrawn != nullptr);
     IM_CHECK_STR_EQ(passDrawn->state.c_str(), "pass (reported)");

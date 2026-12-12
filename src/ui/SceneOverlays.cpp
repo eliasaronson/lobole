@@ -600,6 +600,10 @@ std::vector<FrameTriadInfo> VisibleFrameTriads(AppState& state) {
     const AssemblyDocument* asmDoc = nullptr;
     uint64_t stamp = ~0ull;
     std::vector<assembly::FlatInstance> refs;
+    // Each one's root placement when it was flattened: a drag moves the
+    // root without moving any version above, and the triads follow it
+    // live (the leaf's world is rebased on the root's matrix now).
+    std::vector<glm::dmat4> rootAt;
   };
   static RefInstancesMemo s_refMemo;
   uint64_t refStamp = state.assembly->Version() * 0x9E3779B97F4A7C15ull + 1;
@@ -620,25 +624,36 @@ std::vector<FrameTriadInfo> VisibleFrameTriads(AppState& state) {
     s_refMemo.asmDoc = state.assembly.get();
     s_refMemo.stamp = refStamp;
     s_refMemo.refs.clear();
+    s_refMemo.rootAt.clear();
     for (assembly::FlatInstance& inst : FlattenActiveAssembly(state)) {
       if (inst.visible && inst.part != nullptr && inst.part->IsReference()) {
         inst.part = nullptr; // resolved where it is read: see above
+        const Occurrence* root =
+            state.assembly->FindById(inst.rootOccurrenceId);
+        s_refMemo.rootAt.push_back(root ? OccurrenceMatrix(*root)
+                                        : glm::dmat4(1.0));
         s_refMemo.refs.push_back(std::move(inst));
       }
     }
   }
   const assembly::PartResolver resolve = PartResolverFor(state);
-  for (const assembly::FlatInstance& inst : s_refMemo.refs) {
+  for (size_t k = 0; k < s_refMemo.refs.size(); k++) {
+    const assembly::FlatInstance& inst = s_refMemo.refs[k];
     const Occurrence* rootOcc = state.assembly->FindById(inst.rootOccurrenceId);
     if (rootOcc == nullptr)
       continue;
+    const glm::dmat4 rootNow = OccurrenceMatrix(*rootOcc);
+    const glm::dmat4 world =
+        rootNow == s_refMemo.rootAt[k]
+            ? inst.world
+            : rootNow * glm::inverse(s_refMemo.rootAt[k]) * inst.world;
     const Document* part = resolve(inst.partId, inst.configurationId);
     if (part != nullptr && inst.mirrored)
       part = &part->Mirrored();
     if (part == nullptr || !part->IsReference())
       continue;
     const glm::dmat4 leafWorld =
-        DrawnLeafWorld(state, *rootOcc, inst.world, inst.innerIds);
+        DrawnLeafWorld(state, *rootOcc, world, inst.innerIds);
     const bool selectedOcc = state.selection.Has(
         SelectionItem{SelectionItem::Kind::Occurrence, inst.rootOccurrenceId});
     for (size_t i = 0; i < part->FeatureCount(); i++) {
@@ -666,6 +681,7 @@ std::vector<FrameTriadInfo> VisibleFrameTriads(AppState& state) {
       info.innerPath = inst.innerIds;
       info.frameId = fr->GetId();
       info.partId = inst.partId;
+      info.configurationId = inst.configurationId;
       info.doc = part;
       info.mirrored = inst.mirrored;
       info.leafWorld = leafWorld;
