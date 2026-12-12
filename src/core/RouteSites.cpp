@@ -1,0 +1,738 @@
+// SPDX-FileCopyrightText: Elias Högbom Aronsson and Loböle contributors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+#include "core/RouteSites.h"
+
+#include "core/MeshCollide.h"
+
+#include <algorithm>
+#include <cmath>
+#include <format>
+#include <map>
+#include <set>
+#include <tuple>
+
+namespace route {
+
+namespace {
+
+constexpr double kPi = 3.14159265358979323846;
+// A seat touches its surface within a joint's touch (attach::kJointTouchMm):
+// what add_mate {joint} accepts as touching.
+constexpr double kSeatTouchMm = 0.1;
+
+std::string Mm(double v) { return std::format("{:.1f} mm", v); }
+
+// A point of a branch and the run's direction there, at arc length `s`.
+struct Along {
+  glm::dvec3 p{0.0}, t{0.0, 0.0, 1.0};
+};
+Along At(const Solved::Branch& b, double s) {
+  Along out;
+  const auto& S = b.sampleS;
+  if (b.samples.size() < 2)
+    return out;
+  size_t i =
+      static_cast<size_t>(std::upper_bound(S.begin(), S.end(), s) - S.begin());
+  i = std::clamp<size_t>(i, 1, S.size() - 1) - 1;
+  const double len = S[i + 1] - S[i];
+  const double f = len > 0.0 ? std::clamp((s - S[i]) / len, 0.0, 1.0) : 0.0;
+  out.p = b.samples[i] + f * (b.samples[i + 1] - b.samples[i]);
+  const glm::dvec3 d = b.samples[i + 1] - b.samples[i];
+  const double dl = glm::length(d);
+  if (dl > 0.0)
+    out.t = d / dl;
+  return out;
+}
+
+// The most the run turns from its direction at `s` within `half` of it.
+double TurnDeg(const Solved::Branch& b, double s, double half) {
+  const glm::dvec3 t0 = At(b, s).t;
+  double worst = 0.0;
+  for (size_t i = 0; i + 1 < b.samples.size(); i++) {
+    if (b.sampleS[i + 1] < s - half || b.sampleS[i] > s + half)
+      continue;
+    const glm::dvec3 d = b.samples[i + 1] - b.samples[i];
+    const double l = glm::length(d);
+    if (l <= 0.0)
+      continue;
+    worst =
+        std::max(worst, std::acos(std::clamp(glm::dot(t0, d / l), -1.0, 1.0)));
+  }
+  return worst * 180.0 / kPi;
+}
+
+const ResolvedNode* NodeById(const std::vector<ResolvedNode>& nodes,
+                             uint64_t id) {
+  for (const ResolvedNode& n : nodes)
+    if (n.id == id)
+      return &n;
+  return nullptr;
+}
+
+struct Hold {
+  double s = 0.0;
+  uint64_t node = 0;
+  bool stop = false; // else a breakout: half the spacing either side of it
+  bool free = false; // a chain's via end: nothing to hold
+};
+
+} // namespace
+
+// The clip's frame at a site: its bore's origin at `origin`, Z along `t`,
+// its seat toward -`n` (square to `t`).
+glm::dmat4 ClipBoreFrame(const ClipShape& clip, const glm::dvec3& origin,
+                         const glm::dvec3& t, const glm::dvec3& n) {
+  glm::dvec3 m = -n - glm::dot(-n, t) * t;
+  const double ml = glm::length(m);
+  if (ml < 1e-12) {
+    m = std::abs(t.z) < 0.9 ? glm::cross(t, glm::dvec3(0, 0, 1))
+                            : glm::cross(t, glm::dvec3(1, 0, 0));
+    m = glm::normalize(m);
+  } else {
+    m /= ml;
+  }
+  const glm::dvec3 d =
+      glm::normalize(clip.seatDir - clip.seatDir.z * glm::dvec3(0, 0, 1));
+  const glm::dvec3 zb(0, 0, 1);
+  // bore frame basis [d, z x d, z] onto world [m, t x m, t]
+  glm::dmat3 from(d, glm::cross(zb, d), zb);
+  glm::dmat3 to(m, glm::cross(t, m), t);
+  const glm::dmat3 R = to * glm::transpose(from);
+  glm::dmat4 out(R);
+  out[3] = glm::dvec4(origin, 1.0);
+  return out;
+}
+
+double ClipPlayDeg(const ClipShape& clip, double odMm) {
+  const double bore = clip.boreMm > 0.0 ? clip.boreMm : odMm;
+  const double play =
+      clip.widthMm > 0.0 && bore > odMm
+          ? std::atan((bore - odMm) / clip.widthMm) * 180.0 / kPi
+          : 0.0;
+  return std::max(kSquareDeg, play);
+}
+
+namespace {
+
+// The body-free rules at arc length `s` of branch `bi`: "" when a clip may
+// sit there, else the rule, with `why`.
+std::string RunRule(const SitesIn& in, size_t bi, double s, double playDeg,
+                    std::string* why) {
+  const Solved::Branch& b = in.solved->branches[bi];
+  const double half = 0.5 * in.clip.widthMm;
+  const double od = b.diameterMm > 0.0 ? b.diameterMm : in.solved->section.odMm;
+  for (size_t i = 0; i < b.nodes.size(); i++) {
+    const ResolvedNode* n = NodeById(*in.nodes, b.nodes[i]);
+    if (n == nullptr || !n->stop)
+      continue;
+    const double stub = n->stubMm.value_or(1.5 * od);
+    if (std::abs(s - b.nodeS[i]) < stub + half) {
+      *why = "within the stub of " + n->label + " (" + Mm(stub) +
+             " and half the clip's width)";
+      return "stub";
+    }
+  }
+  const double turn = TurnDeg(b, s, half);
+  if (turn > playDeg) {
+    if (in.route->kind == RouteKind::Rigid) {
+      *why = std::format("on a bend of the line: the run turns {:.1f} degrees "
+                         "under the clip, and a hard line's clip sits on a "
+                         "straight",
+                         turn);
+      return "bend";
+    }
+    *why = std::format("the run turns {:.1f} degrees over the clip's {} width, "
+                       "more than the {:.1f} its bore allows",
+                       turn, Mm(in.clip.widthMm), playDeg);
+    return "turn";
+  }
+  return "";
+}
+
+// The candidate on leaf `li` at arc length `s`, judged. `rule` empty when it
+// is one; `found` false when the leaf has no surface within the search.
+SiteCandidate Judge(const SitesIn& in, size_t bi, double s, size_t li,
+                    double playDeg, bool* found) {
+  SiteCandidate c;
+  c.branch = bi;
+  c.sMm = s;
+  const Solved::Branch& b = in.solved->branches[bi];
+  const Along a = At(b, s);
+  c.at = a.p;
+  c.direction = a.t;
+  const FieldLeaf& leaf = in.on->Leaves()[li];
+  c.leaf = li;
+  c.on = leaf.path;
+  c.onRoot = leaf.root;
+  c.onInner = leaf.inner;
+  c.onBody = leaf.body;
+  *found = false;
+  if (!leaf.mesh)
+    return c;
+  const double search = in.clip.reachMm + in.maxStandOffMm + kSeatTouchMm;
+  const glm::dvec3 local = glm::dvec3(leaf.inverse * glm::dvec4(a.p, 1.0));
+  const collide::Mesh::PointHit hit = leaf.mesh->ClosestTo(local, search);
+  if (!hit.found)
+    return c;
+  *found = true;
+  c.foot = glm::dvec3(leaf.world * glm::dvec4(hit.point, 1.0));
+  c.offsetMm = hit.distance;
+  const glm::dvec3 out = a.p - c.foot;
+  c.normal = c.offsetMm > 1e-12
+                 ? out / c.offsetMm
+                 : glm::normalize(
+                       glm::dvec3(leaf.world * glm::dvec4(hit.normal, 0.0)));
+  c.boreFrame = ClipBoreFrame(in.clip, a.p, a.t, c.normal);
+  std::string why;
+  if (const std::string r = RunRule(in, bi, s, playDeg, &why); !r.empty()) {
+    c.rule = r;
+    c.rejected = why;
+    return c;
+  }
+  if (leaf.mesh->Contains(local)) {
+    c.rule = "inside";
+    c.rejected = "the run passes inside '" + leaf.path + "' here";
+    return c;
+  }
+  if (hit.crease) {
+    c.rule = "edge";
+    c.rejected = "the nearest surface of '" + leaf.path +
+                 "' is an edge or corner, not a face a seat stands on";
+    return c;
+  }
+  const double sq = std::abs(glm::dot(c.normal, a.t));
+  const double sqDeg = 90.0 - std::acos(std::clamp(sq, 0.0, 1.0)) * 180.0 / kPi;
+  if (sqDeg > playDeg) {
+    c.rule = "square";
+    c.rejected =
+        std::format("the surface of '{}' here faces {:.1f} degrees off "
+                    "square to the run (the clip allows {:.1f})",
+                    leaf.path, sqDeg, playDeg);
+    return c;
+  }
+  const double tol = std::max(kSeatTouchMm, leaf.mesh->Deflection());
+  if (c.offsetMm < in.clip.reachMm - tol) {
+    c.rule = "too_near";
+    c.rejected = "the surface of '" + leaf.path + "' is " + Mm(c.offsetMm) +
+                 " from the run's axis, nearer than the clip's reach of " +
+                 Mm(in.clip.reachMm) + ": the clip would stand in it";
+    return c;
+  }
+  if (c.offsetMm > in.clip.reachMm + tol) {
+    c.standOffMm = c.offsetMm - in.clip.reachMm;
+    if (c.standOffMm > in.maxStandOffMm + tol) {
+      c.rule = "too_far";
+      c.rejected = "the surface of '" + leaf.path + "' is " + Mm(c.offsetMm) +
+                   " from the run's axis: a stand-off of " + Mm(c.standOffMm) +
+                   ", more than the " + Mm(in.maxStandOffMm) + " allowed";
+      return c;
+    }
+  } else {
+    // seated: the bore stands the clip's reach off the surface, on it
+    c.boreFrame = ClipBoreFrame(in.clip, c.foot + c.normal * in.clip.reachMm,
+                                a.t, c.normal);
+  }
+  if (in.clip.mesh && in.keepClear) {
+    const glm::dmat4 xf = c.boreFrame * in.clip.meshToBore;
+    Box box;
+    for (int k = 0; k < 8; k++) {
+      const glm::dvec3 corner(
+          (k & 1) ? in.clip.mesh->Max().x : in.clip.mesh->Min().x,
+          (k & 2) ? in.clip.mesh->Max().y : in.clip.mesh->Min().y,
+          (k & 4) ? in.clip.mesh->Max().z : in.clip.mesh->Min().z);
+      box.Add(glm::dvec3(xf * glm::dvec4(corner, 1.0)));
+    }
+    const double horizon = in.clip.widthMm + in.clip.reachMm;
+    const Box near = box.Grown(horizon);
+    double least = std::numeric_limits<double>::infinity();
+    for (const FieldLeaf& k : in.keepClear->Leaves()) {
+      if (!k.mesh || !k.box.Meets(near))
+        continue;
+      if (k.root == leaf.root && k.inner == leaf.inner && k.body == leaf.body)
+        continue; // the surface it sits on
+      double d = 0.0;
+      if (in.clip.mesh->Overlaps(xf, *k.mesh, k.world))
+        d = -1.0;
+      else
+        d = in.clip.mesh->Closest(xf, *k.mesh, k.world, horizon).distance;
+      if (d < least) {
+        least = d;
+        c.clearOf = k.path;
+      }
+    }
+    if (std::isfinite(least)) {
+      c.clearanceMm = std::max(least, 0.0);
+      if (least < 0.0) {
+        c.rule = "clearance";
+        c.rejected = "the clip would run into '" + c.clearOf + "'";
+        return c;
+      }
+    }
+  }
+  return c;
+}
+
+bool Better(const SiteCandidate& a, const SiteCandidate& b, double mid) {
+  const bool sa = a.standOffMm <= 0.0, sb = b.standOffMm <= 0.0;
+  if (sa != sb)
+    return sa;
+  const double da = std::abs(a.sMm - mid), db = std::abs(b.sMm - mid);
+  if (da != db)
+    return da < db;
+  return a.on < b.on;
+}
+
+} // namespace
+
+SiteCandidate SiteAt(const SitesIn& in, const glm::dvec3& near, size_t leaf,
+                     bool* found) {
+  *found = false;
+  SiteCandidate best;
+  if (!in.solved || !in.on || leaf >= in.on->Leaves().size())
+    return best;
+  double bestD = std::numeric_limits<double>::infinity();
+  size_t bi = 0;
+  double s = 0.0;
+  for (size_t k = 0; k < in.solved->branches.size(); k++) {
+    double d = 0.0;
+    const double sk = NearestArcLength(in.solved->branches[k], near, &d);
+    if (d < bestD) {
+      bestD = d;
+      bi = k;
+      s = sk;
+    }
+  }
+  if (!std::isfinite(bestD))
+    return best;
+  const double od = in.solved->section.odMm;
+  return Judge(in, bi, s, leaf, ClipPlayDeg(in.clip, od), found);
+}
+
+Sites FindClipSites(const SitesIn& in) {
+  Sites out;
+  out.spacingMm = in.spacingMm;
+  if (in.route == nullptr || in.solved == nullptr || in.nodes == nullptr) {
+    out.error = "the route has no solved run to search along";
+    return out;
+  }
+  if (!(in.spacingMm > 0.0)) {
+    out.error = "no spacing: give spacing_mm, or set the route's "
+                "max_unsupported_mm";
+    return out;
+  }
+  if (!(in.clip.reachMm > 0.0) || !(in.clip.widthMm > 0.0)) {
+    out.error = "the clip's reach and width are above 0";
+    return out;
+  }
+  if (in.on == nullptr) {
+    out.error = "no bodies to fix a clip to";
+    return out;
+  }
+  const double S = in.spacingMm;
+  out.stepMm = 0.5 * in.clip.widthMm;
+  out.playDeg = ClipPlayDeg(in.clip, in.solved->section.odMm);
+
+  // Which nodes end more than one branch: the breakouts.
+  std::map<uint64_t, int> ends;
+  for (const Solved::Branch& b : in.solved->branches)
+    if (!b.nodes.empty()) {
+      ends[b.nodes.front()]++;
+      ends[b.nodes.back()]++;
+    }
+  const bool tree = in.solved->branches.size() > 1;
+  if (tree && (in.from || in.to)) {
+    out.error = "`from` and `to` bound the search along a chain; a tree's is "
+                "searched whole";
+    return out;
+  }
+
+  for (size_t bi = 0; bi < in.solved->branches.size(); bi++) {
+    const Solved::Branch& b = in.solved->branches[bi];
+    if (b.nodes.size() < 2 || b.samples.size() < 2)
+      continue;
+    std::vector<Hold> holds;
+    for (size_t i = 0; i < b.nodes.size(); i++) {
+      const ResolvedNode* n = NodeById(*in.nodes, b.nodes[i]);
+      const bool end = i == 0 || i + 1 == b.nodes.size();
+      if (n != nullptr && n->stop)
+        holds.push_back({b.nodeS[i], n->id, true, false});
+      else if (end)
+        holds.push_back({b.nodeS[i], b.nodes[i], false, ends[b.nodes[i]] < 2});
+    }
+    double lo = 0.0, hi = b.lengthMm > 0.0 ? b.lengthMm : b.sampleS.back();
+    if (in.from || in.to) {
+      for (size_t i = 0; i < b.nodes.size(); i++) {
+        if (in.from && b.nodes[i] == *in.from)
+          lo = b.nodeS[i];
+        if (in.to && b.nodes[i] == *in.to)
+          hi = b.nodeS[i];
+      }
+      if (lo > hi)
+        std::swap(lo, hi);
+    }
+    for (size_t h = 0; h + 1 < holds.size(); h++) {
+      const Hold& A = holds[h];
+      const Hold& B = holds[h + 1];
+      if (A.free || B.free)
+        continue; // a via end holds nothing, and asks nothing
+      if (B.s <= lo + 1e-9 || A.s >= hi - 1e-9)
+        continue;
+      const double L = B.s - A.s;
+      const double la = A.stop ? S : 0.5 * S, lb = B.stop ? S : 0.5 * S;
+      int k = 0;
+      if (L > la + lb - S + 1e-9)
+        k = std::max(1,
+                     static_cast<int>(std::ceil((L - la - lb) / S - 1e-9)) + 1);
+      if (k == 0) {
+        out.longestMm = std::max(out.longestMm, L);
+        continue;
+      }
+      const size_t first = out.supports.size();
+      for (int i = 1; i <= k; i++) {
+        SiteWindow w;
+        w.branch = bi;
+        w.fromNode = A.node;
+        w.toNode = B.node;
+        w.loMm = std::max(A.s, B.s - lb - (k - i) * S);
+        w.hiMm = std::min(B.s, A.s + la + (i - 1) * S);
+        const double mid = 0.5 * (w.loMm + w.hiMm);
+        const int n = std::max(
+            1, static_cast<int>(std::ceil((w.hiMm - w.loMm) / out.stepMm)));
+        double nearest = std::numeric_limits<double>::infinity();
+        std::string nearestWhy;
+        for (int j = 0; j <= n; j++) {
+          const double s = w.loMm + (w.hiMm - w.loMm) * j / n;
+          bool anyBody = false;
+          std::string runWhy;
+          const std::string runRule = RunRule(in, bi, s, out.playDeg, &runWhy);
+          for (size_t li = 0; li < in.on->Leaves().size(); li++) {
+            bool found = false;
+            SiteCandidate c = Judge(in, bi, s, li, out.playDeg, &found);
+            if (!found)
+              continue;
+            anyBody = true;
+            if (c.offsetMm < nearest) {
+              nearest = c.offsetMm;
+              w.nearestBody = c.on;
+              w.nearestMm = c.offsetMm;
+              nearestWhy = c.rejected;
+            }
+            if (c.rule.empty())
+              w.candidates.push_back(std::move(c));
+            else
+              out.rejected.push_back(std::move(c));
+          }
+          if (!anyBody && !runRule.empty()) {
+            SiteCandidate c;
+            c.branch = bi;
+            c.sMm = s;
+            const Along a = At(b, s);
+            c.at = a.p;
+            c.direction = a.t;
+            c.rule = runRule;
+            c.rejected = runWhy;
+            out.rejected.push_back(std::move(c));
+          }
+        }
+        if (in.overMotion)
+          for (SiteCandidate& c : w.candidates) {
+            int sample = -1;
+            const std::string why = in.overMotion(c, &sample);
+            c.checkedOverMotion = true;
+            if (!why.empty()) {
+              c.rule = "motion";
+              c.rejected = why;
+              c.sample = sample;
+            }
+          }
+        std::vector<SiteCandidate> keep;
+        std::string motionWhy;
+        for (SiteCandidate& c : w.candidates) {
+          if (c.rule == "motion" && motionWhy.empty())
+            motionWhy = "on '" + c.on + "', " + c.rejected;
+          (c.rule.empty() ? keep : out.rejected).push_back(std::move(c));
+        }
+        if (keep.empty() && !motionWhy.empty())
+          nearestWhy = motionWhy;
+        w.candidates = std::move(keep);
+        std::sort(w.candidates.begin(), w.candidates.end(),
+                  [&](const SiteCandidate& x, const SiteCandidate& y) {
+                    return Better(x, y, mid);
+                  });
+        if (w.candidates.empty()) {
+          if (std::isfinite(nearest))
+            w.why = nearestWhy.empty()
+                        ? "its surface is not square to the run here"
+                        : nearestWhy;
+          else
+            w.why = "no surface of the bodies it may be fixed to within " +
+                    Mm(in.clip.reachMm + in.maxStandOffMm) +
+                    " of the run (the clip's reach and the stand-off "
+                    "allowed)";
+        }
+        out.supports.push_back(std::move(w));
+      }
+      // One candidate per window such that every gap keeps its limit: a
+      // search best first, back when a window has nothing within reach of
+      // the one before.
+      const size_t count = out.supports.size() - first;
+      std::vector<int> pick(count, -1);
+      const auto limitAfter = [&](size_t i) { return i == 0 ? la : S; };
+      std::function<bool(size_t, double)> place = [&](size_t i,
+                                                      double prev) -> bool {
+        if (i == count)
+          return B.s - prev <= lb + 1e-9;
+        const SiteWindow& w = out.supports[first + i];
+        for (size_t c = 0; c < w.candidates.size(); c++) {
+          const double s = w.candidates[c].sMm;
+          if (s - prev > limitAfter(i) + 1e-9 || s < prev)
+            continue;
+          pick[i] = static_cast<int>(c);
+          if (place(i + 1, s))
+            return true;
+        }
+        pick[i] = -1;
+        return false;
+      };
+      if (!place(0, A.s)) {
+        // No placement keeps the spacing: the best of each window that has
+        // one, in order, so the run is held as well as it can be.
+        double prev = A.s;
+        for (size_t i = 0; i < count; i++) {
+          const SiteWindow& w = out.supports[first + i];
+          pick[i] = -1;
+          for (size_t c = 0; c < w.candidates.size(); c++)
+            if (w.candidates[c].sMm >= prev) {
+              pick[i] = static_cast<int>(c);
+              break;
+            }
+          if (pick[i] >= 0)
+            prev = w.candidates[static_cast<size_t>(pick[i])].sMm;
+        }
+      }
+      // The holds as chosen, the spans each candidate would leave, and the
+      // stretch an unsupported window leaves.
+      std::vector<double> held{A.s};
+      for (size_t i = 0; i < count; i++) {
+        SiteWindow& w = out.supports[first + i];
+        w.chosen = pick[i];
+        if (pick[i] >= 0)
+          held.push_back(w.candidates[static_cast<size_t>(pick[i])].sMm);
+      }
+      held.push_back(B.s);
+      for (size_t i = 0; i + 1 < held.size(); i++)
+        out.longestMm = std::max(out.longestMm, held[i + 1] - held[i]);
+      for (size_t i = 0; i < count; i++) {
+        SiteWindow& w = out.supports[first + i];
+        double before = A.s, after = B.s;
+        for (size_t j = 0; j < count; j++) {
+          if (j == i || pick[j] < 0)
+            continue;
+          const double s = out.supports[first + j]
+                               .candidates[static_cast<size_t>(pick[j])]
+                               .sMm;
+          if (j < i)
+            before = std::max(before, s);
+          else
+            after = std::min(after, s);
+        }
+        for (SiteCandidate& c : w.candidates) {
+          c.spanBeforeMm = c.sMm - before;
+          c.spanAfterMm = after - c.sMm;
+        }
+        if (w.chosen < 0)
+          w.stretchMm = after - before;
+      }
+    }
+  }
+  std::sort(out.rejected.begin(), out.rejected.end(),
+            [](const SiteCandidate& x, const SiteCandidate& y) {
+              if (x.branch != y.branch)
+                return x.branch < y.branch;
+              if (x.sMm != y.sMm)
+                return x.sMm < y.sMm;
+              return x.on < y.on;
+            });
+  return out;
+}
+
+void WithClip(Route& r, Resolution& res, const Solved& solved, size_t branch,
+              double s, const ResolvedNode& clip) {
+  RouteNode n;
+  n.id = clip.id;
+  n.kind = RouteNodeKind::Stop;
+  n.name = "clip";
+  const Solved::Branch& b = solved.branches[branch];
+  size_t i = 0;
+  while (i + 2 < b.nodes.size() && b.nodeS[i + 1] <= s)
+    i++;
+  const uint64_t a = b.nodes[i],
+                 c = b.nodes[std::min(i + 1, b.nodes.size() - 1)];
+  if (r.segments.empty()) {
+    size_t at = 0;
+    for (size_t k = 0; k < r.nodes.size(); k++)
+      if (r.nodes[k].id == a)
+        at = k + 1;
+    r.nodes.insert(r.nodes.begin() + static_cast<std::ptrdiff_t>(at), n);
+    res.nodes.insert(res.nodes.begin() + static_cast<std::ptrdiff_t>(at), clip);
+    return;
+  }
+  for (size_t k = 0; k < r.segments.size(); k++) {
+    auto& [x, y] = r.segments[k];
+    if ((x == a && y == c) || (x == c && y == a)) {
+      const uint64_t other = y;
+      y = n.id;
+      r.segments.insert(r.segments.begin() + static_cast<std::ptrdiff_t>(k) + 1,
+                        {n.id, other});
+      break;
+    }
+  }
+  r.nodes.push_back(n);
+  res.nodes.push_back(clip);
+}
+
+SiteMotionCheck ClipSitesOverMotion(const SitesMotionIn& in, std::string* why) {
+  struct State {
+    SitesMotionIn in;
+    RouteMotion m;
+    Resolution res0;
+    struct Pose {
+      Resolution res;
+      std::map<std::tuple<uint64_t, std::vector<uint64_t>, size_t>, glm::dmat4>
+          world;
+    };
+    std::vector<Pose> poses;
+    std::vector<size_t> index; // sample index of each pose
+  };
+  auto st = std::make_shared<State>();
+  st->in = in;
+  MotionIn mi = in.motion;
+  mi.routes = {in.route};
+  mi.clearance = false;
+  std::vector<RouteMotion> ms = OverMotion(mi);
+  if (ms.empty() || !ms[0].error.empty()) {
+    if (why)
+      *why = ms.empty() ? "the route was not held over the study" : ms[0].error;
+    return {};
+  }
+  st->m = std::move(ms[0]);
+  st->res0 =
+      Resolve(*mi.asmDoc, *in.route, in.section, mi.parts, mi.assemblies);
+  if (!st->res0.error.empty()) {
+    if (why)
+      *why = st->res0.error;
+    return {};
+  }
+  for (size_t k = 0; k < mi.run->samples.size(); k++) {
+    const motion::Sample& smp = mi.run->samples[k];
+    if (!smp.solved)
+      continue;
+    const AssemblyDocument posed = PosedAt(*mi.asmDoc, smp);
+    State::Pose p;
+    p.res = ResolveHeld(st->m, posed, in.section, mi.parts, mi.assemblies);
+    if (!p.res.error.empty())
+      continue;
+    const Leaves leaves(posed, mi.parts, mi.assemblies, in.onPaths);
+    for (size_t i = 0; i < leaves.Size(); i++) {
+      const FieldLeaf& l = leaves.LeafAt(i);
+      p.world[{l.root, l.inner, l.body}] = l.world;
+    }
+    st->poses.push_back(std::move(p));
+    st->index.push_back(k);
+  }
+  return [st](SiteCandidate& c, int* sample) -> std::string {
+    const SitesMotionIn& in = st->in;
+    if (in.on == nullptr || c.leaf >= in.on->Leaves().size() ||
+        !in.route->solved)
+      return {};
+    const FieldLeaf& L = in.on->Leaves()[c.leaf];
+    const auto key = std::make_tuple(L.root, L.inner, L.body);
+    const glm::dmat4 local = L.inverse * c.boreFrame;
+    // Does its body move relative to the run's stops?
+    bool moves = false;
+    for (const State::Pose& p : st->poses) {
+      const auto it = p.world.find(key);
+      if (it == p.world.end())
+        continue;
+      for (size_t i = 0; i < p.res.nodes.size() && !moves; i++) {
+        if (!p.res.nodes[i].stop)
+          continue;
+        const ResolvedNode* n0 = nullptr;
+        for (const ResolvedNode& x : st->res0.nodes)
+          if (x.id == p.res.nodes[i].id)
+            n0 = &x;
+        if (n0 == nullptr)
+          continue;
+        const glm::dmat4 a = glm::inverse(n0->frame) * L.world;
+        const glm::dmat4 b = glm::inverse(p.res.nodes[i].frame) * it->second;
+        for (int col = 0; col < 4 && !moves; col++)
+          for (int row = 0; row < 3 && !moves; row++)
+            moves = std::abs(a[col][row] - b[col][row]) > 1e-6;
+      }
+      if (moves)
+        break;
+    }
+    if (!moves)
+      return {};
+    uint64_t next = 1;
+    for (const RouteNode& n : in.route->nodes)
+      next = std::max(next, n.id + 1);
+    ResolvedNode clip;
+    clip.id = next;
+    clip.label = std::format("the clip at {:.0f} mm", c.sMm);
+    clip.stop = true;
+    clip.boreMm = in.clipBoreMm > 0.0 ? std::optional<double>(in.clipBoreMm)
+                                      : std::nullopt;
+    clip.stubMm = in.clipStubMm;
+    const auto place = [&](ResolvedNode& n, const glm::dmat4& f) {
+      n.frame = f;
+      n.at = glm::dvec3(f[3]);
+      n.z = glm::normalize(glm::dvec3(f[2]));
+    };
+    place(clip, c.boreFrame);
+    Route clipped = *in.route;
+    clipped.solved = nullptr;
+    Resolution res0 = st->res0;
+    WithClip(clipped, res0, *in.route->solved, c.branch, c.sMm, clip);
+    std::string w;
+    const auto built = Build(clipped, in.section, res0, &w);
+    if (!built)
+      return "clipped here, the run does not build where the parts stand: " + w;
+    clipped.solved = built;
+    const Held held = HoldOverMotion(clipped);
+    for (size_t k = 0; k < st->poses.size(); k++) {
+      const State::Pose& p = st->poses[k];
+      const auto it = p.world.find(key);
+      if (it == p.world.end())
+        continue;
+      Resolution res = p.res;
+      Route probe = held.route;
+      probe.nodes = in.route->nodes;
+      probe.segments = in.route->segments;
+      place(clip, it->second * local);
+      WithClip(probe, res, *in.route->solved, c.branch, c.sMm, clip);
+      probe.nodes = held.route.nodes; // the held route's own, clip included
+      probe.segments = held.route.segments;
+      const auto s = Build(probe, in.section, res, &w);
+      const int si = static_cast<int>(st->index[k]);
+      if (!s) {
+        *sample = si;
+        return std::format("at sample {} the run clipped here does not "
+                           "build: {}",
+                           si, w);
+      }
+      for (const Solved::Segment& g : s->segments)
+        if ((g.from == clip.id || g.to == clip.id) && g.minRadiusMm > 0.0 &&
+            g.minRadiusMm < in.section.minBendRadiusMm - 1e-9) {
+          *sample = si;
+          return std::format("at sample {} the span to the clip bends on "
+                             "{:.1f} mm, under its {:.1f} mm",
+                             si, g.minRadiusMm, in.section.minBendRadiusMm);
+        }
+    }
+    return {};
+  };
+}
+
+} // namespace route

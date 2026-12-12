@@ -176,10 +176,20 @@ public:
   // nearer than `below` is looked for; `found` false when none is. What a
   // route's clearance steers by (core/RouteField.h): the direction from that
   // point to `point` is out of the body, or into it from inside.
+  //
+  // `face` is the B-Rep face (0-based) of the triangle the point is on and
+  // `normal` that triangle's unit normal, turned toward `point`. `crease`:
+  // the point is where triangles meet whose normals differ by more than
+  // kCreaseDeg -- an edge or corner of the body rather than a face, which a
+  // flat seat cannot stand on (core/RouteSites.h).
+  static constexpr double kCreaseDeg = 30.0;
   struct PointHit {
     bool found = false;
     glm::dvec3 point{0.0};
     double distance = std::numeric_limits<double>::infinity();
+    uint32_t face = 0;
+    glm::dvec3 normal{0.0};
+    bool crease = false;
   };
   [[nodiscard]] PointHit
   ClosestTo(const glm::dvec3& point,

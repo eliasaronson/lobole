@@ -1,0 +1,416 @@
+// SPDX-FileCopyrightText: Elias Högbom Aronsson and Loböle contributors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+// Where clips can hold a run (docs/assemblies/routing.md#clip-sites),
+// searched on small assemblies through route::FindClipSites: a hose beside a
+// plate gets the supports its spacing asks for, each seated; a gap in the
+// plate moves a site to its window's edge; a window with no surface is
+// unsupported with the stretch it leaves; a hard line's sites stay off its
+// bends; a surface not square to the run is turned down by that rule; and
+// no spacing is refused.
+
+#include "core/AssemblySolve.h"
+#include "core/Document.h"
+#include "core/Occurrence.h"
+#include "core/RouteField.h"
+#include "core/RouteSites.h"
+#include "core/RouteSolve.h"
+#include "core/features/FrameFeature.h"
+
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
+#include <glm/gtc/quaternion.hpp>
+
+#include <cmath>
+#include <memory>
+#include <string>
+
+using Catch::Matchers::ContainsSubstring;
+using Catch::Matchers::WithinAbs;
+
+namespace {
+
+void AddFrame(Document& d, const std::string& name, glm::dvec3 o,
+              glm::dvec3 z) {
+  auto f = std::make_unique<FrameFeature>(name, FrameKind::Explicit);
+  for (int i = 0; i < 3; i++)
+    f->origin[i] = o[i];
+  f->zAxis = glm::normalize(z);
+  f->xAxis =
+      std::abs(f->zAxis.z) < 0.9 ? glm::dvec3(0, 0, 1) : glm::dvec3(1, 0, 0);
+  f->route = FrameRoute{ExprValue{12.0}, std::nullopt, std::nullopt};
+  d.AddFeature(std::move(f));
+}
+
+// Ports on one part (part 1, at the origin) and plates, each a part of its
+// own placed where asked.
+struct Bench {
+  std::vector<std::unique_ptr<Document>> parts;
+  AssemblyDocument asmDoc;
+  uint64_t portsOcc = 0;
+  std::vector<uint64_t> frames;
+  Route r;
+
+  Bench() {
+    parts.push_back(std::make_unique<Document>());
+    Occurrence o;
+    o.name = "Ports";
+    o.partId = 1;
+    o.fixed = true;
+    portsOcc = asmDoc.AddOccurrence(o);
+  }
+  void Port(glm::dvec3 at, glm::dvec3 z) {
+    AddFrame(*parts[0], "F" + std::to_string(frames.size()), at, z);
+    parts[0]->Regenerate();
+    frames.push_back(parts[0]->GetFeature(frames.size())->GetId());
+  }
+  // A box from `lo`, `size` along X, Y, Z, placed at `at` turned `q`.
+  void Plate(const std::string& name, glm::dvec3 lo, glm::dvec3 size,
+             glm::dvec3 at = glm::dvec3(0.0),
+             glm::dquat q = glm::dquat(1, 0, 0, 0)) {
+    auto d = std::make_unique<Document>();
+    d->AddFeature(
+        std::make_unique<BoxFeature>(name, lo, size.x, size.y, size.z));
+    d->Regenerate();
+    parts.push_back(std::move(d));
+    Occurrence o;
+    o.name = name;
+    o.partId = parts.size();
+    o.fixed = true;
+    o.position = at;
+    o.orientation = q;
+    asmDoc.AddOccurrence(o);
+  }
+  assembly::PartResolver Parts() {
+    return [this](uint64_t id, uint64_t) -> const Document* {
+      return id >= 1 && id <= parts.size() ? parts[id - 1].get() : nullptr;
+    };
+  }
+  RouteNode Stop(uint64_t id, size_t frame) const {
+    RouteNode n;
+    n.id = id;
+    n.kind = RouteNodeKind::Stop;
+    n.at.occurrenceId = portsOcc;
+    n.at.anchor.frameId = frames[frame];
+    return n;
+  }
+  RouteNode Via(uint64_t id, glm::dvec3 p) const {
+    RouteNode n;
+    n.id = id;
+    n.kind = RouteNodeKind::Via;
+    n.at.occurrenceId = portsOcc;
+    n.pointMm = p;
+    return n;
+  }
+  route::Resolution res;
+  std::shared_ptr<const route::Solved> solved;
+  std::shared_ptr<const route::Field> field;
+  void Solve() {
+    (void)assembly::Solve(asmDoc, Parts());
+    std::string why;
+    const auto sec = route::ResolveSection(r, {}, &why);
+    REQUIRE(sec);
+    res = route::Resolve(asmDoc, r, *sec, Parts(), nullptr);
+    INFO(res.error);
+    REQUIRE(res.error.empty());
+    solved = route::Build(r, *sec, res, &why);
+    INFO(why);
+    REQUIRE(solved);
+    const route::Leaves leaves(asmDoc, Parts(), nullptr);
+    REQUIRE(leaves.Error().empty());
+    route::Box all;
+    all.Add(glm::dvec3(-1e5));
+    all.Add(glm::dvec3(1e5));
+    field = leaves.Take(route::Reach{{all}});
+  }
+  route::Sites Sites(double spacing, double reach = 20.0, double width = 10.0) {
+    route::SitesIn in;
+    in.route = &r;
+    in.solved = solved.get();
+    in.nodes = &res.nodes;
+    in.spacingMm = spacing;
+    in.clip.reachMm = reach;
+    in.clip.widthMm = width;
+    in.clip.boreMm = r.section.odMm;
+    in.maxStandOffMm = reach;
+    in.on = field.get();
+    return route::FindClipSites(in);
+  }
+};
+
+// A hose from (0,0,0) along +X to (1000,0,0), straight, 10 mm across.
+void StraightHose(Bench& b) {
+  b.Port({0, 0, 0}, {1, 0, 0});
+  b.Port({1000, 0, 0}, {-1, 0, 0});
+  b.r.id = 1;
+  b.r.name = "Hose";
+  b.r.kind = RouteKind::Hose;
+  b.r.section.odMm = 10.0;
+  b.r.section.wallMm = 2.0;
+  b.r.section.minBendRadiusMm = 40.0;
+  b.r.nodes = {b.Stop(1, 0), b.Stop(2, 1)};
+}
+
+// A 1 m plate whose top face is 20 mm under the run, from x0 to x1.
+void PlateUnder(Bench& b, const std::string& name, double x0, double x1) {
+  b.Plate(name, {x0, -30, -50}, {x1 - x0, 10, 100});
+}
+
+const route::SiteCandidate& Chosen(const route::SiteWindow& w) {
+  REQUIRE(w.chosen >= 0);
+  return w.candidates[static_cast<size_t>(w.chosen)];
+}
+
+} // namespace
+
+TEST_CASE("A hose beside a plate gets the supports its spacing asks, each "
+          "seated",
+          "[route][route_sites]") {
+  Bench b;
+  StraightHose(b);
+  PlateUnder(b, "Plate", -100, 1100);
+  b.Solve();
+  const route::Sites s = b.Sites(250.0);
+  INFO(s.error);
+  REQUIRE(s.error.empty());
+  REQUIRE(s.supports.size() == 3);
+  double prev = 0.0;
+  for (const route::SiteWindow& w : s.supports) {
+    const route::SiteCandidate& c = Chosen(w);
+    CHECK(c.on == "Plate");
+    CHECK(c.standOffMm == 0.0);
+    CHECK_THAT(c.offsetMm, WithinAbs(20.0, 1e-6));
+    CHECK(c.normal.y > 0.999);
+    CHECK(c.sMm - prev <= 250.0 + 1e-6);
+    prev = c.sMm;
+    // the bore on the run, the seat on the plate
+    CHECK_THAT(c.boreFrame[3].y, WithinAbs(0.0, 1e-6));
+  }
+  CHECK(1000.0 - prev <= 250.0 + 1e-6);
+  CHECK(s.longestMm <= 250.0 + 1e-6);
+  // a looser spacing wants fewer
+  CHECK(b.Sites(400.0).supports.size() == 2);
+  // the plate further than the clip reaches: stood off by the difference
+  const route::Sites far = b.Sites(250.0, 15.0);
+  REQUIRE(far.supports.size() == 3);
+  CHECK_THAT(Chosen(far.supports[0]).standOffMm, WithinAbs(5.0, 1e-6));
+  // nearer than it reaches: the clip would stand in the plate
+  const route::Sites near = b.Sites(250.0, 25.0);
+  REQUIRE(near.supports.size() == 3);
+  CHECK(near.supports[0].chosen < 0);
+  CHECK_THAT(near.supports[0].why, ContainsSubstring("nearer than the clip"));
+}
+
+TEST_CASE("A gap in the plate moves a site to its window's edge",
+          "[route][route_sites]") {
+  Bench b;
+  StraightHose(b);
+  PlateUnder(b, "Left", -100, 410);
+  PlateUnder(b, "Right", 600, 1100);
+  b.Solve();
+  const route::Sites s = b.Sites(300.0);
+  REQUIRE(s.error.empty());
+  REQUIRE(s.supports.size() == 3);
+  const route::SiteWindow& mid = s.supports[1];
+  CHECK_THAT(mid.loMm, WithinAbs(400.0, 1e-6));
+  CHECK_THAT(mid.hiMm, WithinAbs(600.0, 1e-6));
+  const route::SiteCandidate& c = Chosen(mid);
+  CHECK(c.on == "Left");
+  CHECK(c.sMm < 410.0);
+  CHECK(c.sMm >= 400.0);
+  // the edge itself is no seat
+  bool edge = false;
+  for (const route::SiteCandidate& r : s.rejected)
+    edge = edge || r.rule == "edge";
+  CHECK(edge);
+  CHECK(s.longestMm <= 300.0 + 1e-6);
+}
+
+TEST_CASE("A window with no surface is unsupported, with the stretch it "
+          "leaves",
+          "[route][route_sites]") {
+  Bench b;
+  StraightHose(b);
+  PlateUnder(b, "Plate", -100, 450);
+  b.Solve();
+  const route::Sites s = b.Sites(300.0);
+  REQUIRE(s.supports.size() == 3);
+  CHECK(s.supports[0].chosen >= 0);
+  CHECK(s.supports[1].chosen >= 0);
+  const route::SiteWindow& last = s.supports[2];
+  CHECK(last.chosen < 0);
+  CHECK(last.candidates.empty());
+  CHECK_THAT(last.why, ContainsSubstring("no surface"));
+  CHECK_THAT(last.stretchMm,
+             WithinAbs(1000.0 - Chosen(s.supports[1]).sMm, 1e-6));
+  CHECK(s.longestMm > 300.0);
+}
+
+TEST_CASE("A hard line's sites stay off its bends", "[route][route_sites]") {
+  Bench b;
+  b.Port({0, 0, 0}, {1, 0, 0});
+  b.Port({500, 500, 0}, {0, -1, 0});
+  b.r.id = 1;
+  b.r.name = "Line";
+  b.r.kind = RouteKind::Rigid;
+  b.r.section.odMm = 4.75;
+  b.r.section.wallMm = 0.7;
+  b.r.section.minBendRadiusMm = 10.0;
+  b.r.nodes = {b.Stop(1, 0), b.Via(2, {500, 0, 0}), b.Stop(3, 1)};
+  b.Plate("Floor", {-100, -100, -30}, {700, 700, 10});
+  b.Solve();
+  const route::Sites s = b.Sites(300.0, 20.0, 10.0);
+  REQUIRE(s.error.empty());
+  REQUIRE(!s.supports.empty());
+  // the bend's tangent length on the 10 mm former, and half the clip
+  const double keep = 10.0 * std::tan(M_PI / 4.0) + 5.0;
+  bool bend = false;
+  for (const route::SiteWindow& w : s.supports)
+    for (const route::SiteCandidate& c : w.candidates) {
+      const double d = std::max(std::abs(c.at.x - 500.0), std::abs(c.at.y));
+      CHECK(d >= keep - 1e-6);
+    }
+  for (const route::SiteCandidate& c : s.rejected)
+    bend = bend || c.rule == "bend";
+  CHECK(bend);
+}
+
+TEST_CASE("A surface not square to the run is turned down by that rule",
+          "[route][route_sites]") {
+  Bench b;
+  StraightHose(b);
+  // the plate turned 30 degrees about Z: its face leans along the run
+  b.Plate("Ramp", {-600, -30, -50}, {1200, 10, 100}, {500, 0, 0},
+          glm::angleAxis(M_PI / 6.0, glm::dvec3(0, 0, 1)));
+  b.Solve();
+  const route::Sites s = b.Sites(250.0, 20.0, 10.0);
+  REQUIRE(s.error.empty());
+  bool square = false;
+  for (const route::SiteCandidate& c : s.rejected)
+    square = square || (c.rule == "square" && c.on == "Ramp");
+  CHECK(square);
+  for (const route::SiteWindow& w : s.supports)
+    CHECK(w.candidates.empty());
+}
+
+TEST_CASE("No spacing is refused", "[route][route_sites]") {
+  Bench b;
+  StraightHose(b);
+  PlateUnder(b, "Plate", -100, 1100);
+  b.Solve();
+  const route::Sites s = b.Sites(0.0);
+  CHECK_THAT(s.error, ContainsSubstring("spacing_mm"));
+  CHECK(s.supports.empty());
+}
+
+TEST_CASE("Over a motion, a site on a part that moves away from the run is "
+          "rejected naming the sample",
+          "[route][route_sites]") {
+  Bench b;
+  b.Port({0, 0, 0}, {1, 0, 0});
+  b.Port({600, 0, 0}, {-1, 0, 0});
+  b.r.id = 1;
+  b.r.name = "Hose";
+  b.r.kind = RouteKind::Hose;
+  b.r.section.odMm = 10.0;
+  b.r.section.wallMm = 2.0;
+  b.r.section.minBendRadiusMm = 40.0;
+  b.r.nodes = {b.Stop(1, 0), b.Stop(2, 1)};
+  PlateUnder(b, "Floor", -100, 260);
+  PlateUnder(b, "Arm", 340, 700);
+  const uint64_t armOcc = b.asmDoc.GetOccurrences().back().id;
+  b.asmDoc.GetOccurrences().back().fixed = false;
+  b.Solve();
+  Route held = b.r;
+  held.solved = b.solved;
+
+  // Without the study the second support sits on the arm.
+  route::SitesIn in;
+  in.route = &held;
+  in.solved = b.solved.get();
+  in.nodes = &b.res.nodes;
+  in.spacingMm = 250.0;
+  in.clip.reachMm = 20.0;
+  in.clip.widthMm = 10.0;
+  in.clip.boreMm = 10.0;
+  in.maxStandOffMm = 20.0;
+  in.on = b.field.get();
+  const route::Sites still = route::FindClipSites(in);
+  REQUIRE(still.supports.size() == 2);
+  CHECK(Chosen(still.supports[0]).on == "Floor");
+  CHECK(Chosen(still.supports[1]).on == "Arm");
+
+  // The arm drops 60 mm a sample: a clip on it would pull the hose, cut
+  // taut as it is, further than it reaches.
+  motion::Result run;
+  for (int k = 0; k < 5; k++) {
+    motion::Sample smp;
+    smp.t = k / 4.0;
+    smp.value = -60.0 * k;
+    for (const Occurrence& o : b.asmDoc.GetOccurrences()) {
+      glm::dmat4 m = o.Rigid();
+      if (o.id == armOcc)
+        m = glm::translate(glm::dmat4(1.0), glm::dvec3(0, -60.0 * k, 0)) * m;
+      smp.worlds.push_back({o.id, m});
+    }
+    run.samples.push_back(smp);
+  }
+  route::SitesMotionIn mi;
+  mi.motion.asmDoc = &b.asmDoc;
+  mi.motion.parts = b.Parts();
+  mi.motion.run = &run;
+  mi.route = &held;
+  std::string why;
+  mi.section = *route::ResolveSection(held, {}, &why);
+  mi.on = b.field.get();
+  mi.clipBoreMm = 10.0;
+  in.overMotion = route::ClipSitesOverMotion(mi, &why);
+  INFO(why);
+  REQUIRE(in.overMotion);
+  const route::Sites moved = route::FindClipSites(in);
+  REQUIRE(moved.supports.size() == 2);
+  CHECK(Chosen(moved.supports[0]).on == "Floor");
+  CHECK(Chosen(moved.supports[0]).checkedOverMotion);
+  const route::SiteWindow& w = moved.supports[1];
+  CHECK(w.chosen < 0);
+  CHECK_THAT(w.why, ContainsSubstring("sample"));
+  bool motion = false;
+  for (const route::SiteCandidate& c : moved.rejected)
+    if (c.rule == "motion") {
+      motion = true;
+      CHECK(c.on == "Arm");
+      CHECK(c.sample > 0);
+    }
+  CHECK(motion);
+}
+
+TEST_CASE("No clip sits on a stop's stub", "[route][route_sites]") {
+  Bench b;
+  b.Port({0, 0, 0}, {1, 0, 0});
+  b.Port({300, 0, 0}, {-1, 0, 0});
+  b.r.id = 1;
+  b.r.name = "Hose";
+  b.r.kind = RouteKind::Hose;
+  b.r.section.odMm = 10.0;
+  b.r.section.wallMm = 2.0;
+  b.r.section.minBendRadiusMm = 40.0;
+  b.r.nodes = {b.Stop(1, 0), b.Stop(2, 1)};
+  PlateUnder(b, "Plate", -100, 400);
+  b.Solve();
+  // One support, anywhere from 10 to 290 mm along: the first 15 mm (one
+  // and a half diameters of stub) and half the clip's width are the
+  // port's.
+  const route::Sites s = b.Sites(290.0);
+  REQUIRE(s.error.empty());
+  REQUIRE(s.supports.size() == 1);
+  CHECK_THAT(s.supports[0].loMm, WithinAbs(10.0, 1e-6));
+  bool stub = false;
+  for (const route::SiteCandidate& c : s.rejected)
+    stub = stub || c.rule == "stub";
+  CHECK(stub);
+  for (const route::SiteCandidate& c : s.supports[0].candidates) {
+    CHECK(c.sMm >= 20.0 - 1e-6);
+    CHECK(c.sMm <= 280.0 + 1e-6);
+  }
+}

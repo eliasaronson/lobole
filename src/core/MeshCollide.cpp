@@ -1269,6 +1269,7 @@ Mesh::PointHit Mesh::ClosestTo(const glm::dvec3& point, double below) const {
   double best2 = std::isfinite(below) ? below * below : 1e300;
   const double start2 = best2;
   glm::dvec3 at{0.0};
+  uint32_t bestTri = 0;
   std::vector<uint32_t> stack{0};
   const auto boxD2 = [&](const glm::dvec3& lo, const glm::dvec3& hi) {
     const glm::dvec3 d = glm::max(glm::max(lo - point, point - hi), 0.0);
@@ -1289,6 +1290,7 @@ Mesh::PointHit Mesh::ClosestTo(const glm::dvec3& point, double below) const {
         if (d2 < best2) {
           best2 = d2;
           at = q;
+          bestTri = m_order[n.start + i];
         }
       }
       continue;
@@ -1304,6 +1306,45 @@ Mesh::PointHit Mesh::ClosestTo(const glm::dvec3& point, double below) const {
   out.found = true;
   out.point = at;
   out.distance = std::sqrt(best2);
+  const auto unitNormal = [&](const Tri& t) {
+    const glm::dvec3 c = glm::cross(t.b - t.a, t.c - t.a);
+    const double len = glm::length(c);
+    glm::dvec3 nrm = len > 0.0 ? c / len : glm::dvec3(0.0);
+    if (glm::dot(nrm, point - at) < 0.0)
+      nrm = -nrm;
+    return nrm;
+  };
+  const Tri& bt = m_tris[bestTri];
+  out.face = bt.face;
+  out.normal = unitNormal(bt);
+  // Every triangle the point touches: a crease where two of them turn more
+  // than kCreaseDeg from each other (facets of one curved face do not).
+  const double eps = 1e-7 * std::max(1.0, m_halfDiagonal);
+  const double cosCrease =
+      std::cos(kCreaseDeg * 3.14159265358979323846 / 180.0);
+  stack.assign(1, 0);
+  while (!stack.empty() && !out.crease) {
+    const Node& n = m_nodes[stack.back()];
+    stack.pop_back();
+    const glm::dvec3 d = glm::max(glm::max(n.lo - at, at - n.hi), 0.0);
+    if (glm::dot(d, d) > eps * eps)
+      continue;
+    if (n.count > 0) {
+      for (uint32_t i = 0; i < n.count && !out.crease; i++) {
+        const Tri& t = m_tris[m_order[n.start + i]];
+        const glm::dvec3 q = ClosestOnTriangle(at, t.a, t.b, t.c);
+        if (glm::dot(q - at, q - at) > eps * eps)
+          continue;
+        const glm::dvec3 c = glm::cross(t.b - t.a, t.c - t.a);
+        const double len = glm::length(c);
+        if (len > 0.0 && std::abs(glm::dot(c / len, out.normal)) < cosCrease)
+          out.crease = true;
+      }
+      continue;
+    }
+    stack.push_back(n.left);
+    stack.push_back(n.right);
+  }
   return out;
 }
 

@@ -455,6 +455,7 @@ set(core_sources
     src/core/Route.cpp
     src/core/RouteSolve.cpp
     src/core/RouteField.cpp
+    src/core/RouteSites.cpp
     src/core/RouteMotion.cpp
     src/core/RouteHermite.cpp
     src/core/CamProfileMath.cpp
