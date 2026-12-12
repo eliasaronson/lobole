@@ -152,6 +152,9 @@ TEST_CASE("every command ships bound, or is on the list", "[keymap]") {
       "part.replace_face",
       // A cradle is cut once a part, near its end, from a toolbar button.
       "part.cradle",
+      // A hull is made a few times a design, as an envelope, from the
+      // toolbar.
+      "part.convex_hull",
       // An import is aligned once, after it arrives, from the toolbar or its
       // editor.
       "part.align",
