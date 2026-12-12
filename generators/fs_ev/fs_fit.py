@@ -472,7 +472,7 @@ def _build_joint_patterns(d, asm, ids, spec):
             "origin_mm": [0.0, 0.0], "rotation_deg": 0.0,
             "source": {"part": ids[owner], "pattern": src}})
         hole(part, bp, fit, depth)
-        bet_nodes.append((part, b_occ, lb, bp))
+        bet_nodes.append((part, b_occ, b_mir, lb, bp))
     if spec.get("mate_pattern") is not None:
         cp = _resolve_pattern(d, mate, spec["mate_pattern"])
     else:
@@ -505,7 +505,7 @@ def _build_joint_patterns(d, asm, ids, spec):
                  "b": dict(_side(b), pattern=pat)} for b, pat in targets]
 
     head = "far" if far_pat is not None else spec.get("head", "mate")
-    nodes = [(lo, src)] + [(lb, bp) for _, _, lb, bp in bet_nodes] + [(lm, cp)]
+    nodes = [(lo, src)] + [(lb, bp) for *_, lb, bp in bet_nodes] + [(lm, cp)]
     hl, hp = (lo, far_pat) if head == "far" else \
         ((lm, cp) if head == "mate" else (lo, src))
     runs = [(name, hl, hp, cross_pairs(nodes))]
@@ -514,8 +514,10 @@ def _build_joint_patterns(d, asm, ids, spec):
                     mirrored=not bool(spec.get("owner_mirrored", False)))
         lmr = _leaf(d, asm, mate, under=spec.get("mate_occ"),
                     mirrored=not bool(spec.get("mate_mirrored", False)))
-        bet_r = [(_leaf(d, asm, part, under=b_occ, mirrored=True), bp)
-                 for part, b_occ, _, bp in bet_nodes]
+        # (each part between on the other hand: its own flag turned over,
+        # as the owner's and the mate's are)
+        bet_r = [(_leaf(d, asm, part, under=b_occ, mirrored=not b_mir), bp)
+                 for part, b_occ, b_mir, _, bp in bet_nodes]
         nodes_r = [(lor, src)] + bet_r + [(lmr, cp)]
         hlr = lor if head in ("owner", "far") else lmr
         runs.append((name + " (R)", hlr, hp, cross_pairs(nodes_r)))
