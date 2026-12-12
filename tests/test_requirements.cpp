@@ -72,7 +72,8 @@ TEST_CASE("an unknown measure or bound is refused, naming the accepted ones",
              ContainsSubstring("accepted: at_most, at_least, within, pass"));
   CHECK_THAT(Refusal({{"kind", "mass"}, {"part", 1}},
                      {{"kind", "at_most"}, {"value", 1}}),
-             ContainsSubstring("unknown key 'part' (accepted: document)"));
+             ContainsSubstring("unknown key 'part' (accepted: document, "
+                               "group, occurrences, excluding)"));
   CHECK_THAT(Refusal({{"kind", "mass"}}, {{"kind", "at_most"}, {"value", 1}}),
              ContainsSubstring("needs `document`"));
   // A number is bounded, a verdict passes.

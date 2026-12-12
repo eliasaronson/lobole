@@ -1572,13 +1572,13 @@ so it is in none of the three), `leaves`, `items`, `unknown`?}. A group
 with a leaf of unknown mass, an unresolved item, or a member that is gone
 has an unknown mass, and `unknown` names why, rather than reading smaller.
 
-Without groups, **`mass_properties {occurrences?, except?}`** weighs a
+Without groups, **`mass_properties {occurrences?, excluding?}`** weighs a
 stated selection (`selection`, the same row): the leaves under any of
-`occurrences` (every leaf when absent) and under none of `except`, with the
+`occurrences` (every leaf when absent) and under none of `excluding`, with the
 mass items riding on or placed through them. A mass item at a point of the
 assembly itself rides on nothing, so it is in a selection only when
 `occurrences` is absent. The car without its driver is
-`{except: [<driver>]}`. Every occurrence named is checked first.
+`{excluding: [<driver>]}`. Every occurrence named is checked first.
 
 ## In-context editing
 

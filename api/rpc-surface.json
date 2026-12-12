@@ -230,7 +230,7 @@
   "list_tolerances": ["part"],
   "list_variables": [],
   "machine_part": ["configuration", "name", "part"],
-  "mass_properties": ["body", "except", "items", "occurrences", "part"],
+  "mass_properties": ["body", "excluding", "items", "occurrences", "part"],
   "measure": ["a", "b", "distance_kind", "kind", "mode", "part", "within_mm"],
   "menu_click": ["path"],
   "menu_items": ["path"],

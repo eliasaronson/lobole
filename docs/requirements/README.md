@@ -52,9 +52,9 @@ and the call a person would make agree by construction.
 | `seal` | assembly | `check_seal` | mm, the widest closed ring's narrowest trace (0 when none closes) | `a`, `b` ([occurrences](#pairs-of-occurrences)), `motion_study?` (the worst of its samples) |
 | `insertion` | assembly | `check_insertion` | verdict: `a` reaches its seat with no more travel under interference than its own press ([insertion](../inspect/README.md#insertion)) | `a` (the occurrence slid on), `b` (the one it goes on), `entry`: positive \| negative \| either, `mate?` (a mate id; else the one mate joining them) or `axis?` {`origin_mm`, `direction`} (the path for a pair no mate joins; not both), `allowance_mm?`, `samples?`, `rotations?`, `lead_in_mm?` |
 | `assembly_sequence` | assembly | `check_assembly_sequence` | verdict: every step of the assembly's sequence goes home against everything placed before it, and none is missed ([sequences](../assemblies/README.md#assembly-sequences)) | |
-| `mass`, `volume` | part or assembly | `mass_properties` | g, mm3 | on an assembly, `mass` takes `group?` or `occurrences?` / `except?` ([mass budgets](#mass-budgets)) |
-| `centre_of_mass` | part or assembly | `mass_properties` | mm, the centre's coordinate | `axis`: x \| y \| z, and on an assembly `group?` or `occurrences?` / `except?` ([mass budgets](#mass-budgets)) |
-| `moment_of_inertia` | part or assembly | `mass_properties` | kg m2, about the share's own centre | `axis`: xx \| yy \| zz, and on an assembly `group?` or `occurrences?` / `except?` ([mass budgets](#mass-budgets)) |
+| `mass`, `volume` | part or assembly | `mass_properties` | g, mm3 | on an assembly, `mass` takes `group?` or `occurrences?` / `excluding?` ([mass budgets](#mass-budgets)) |
+| `centre_of_mass` | part or assembly | `mass_properties` | mm, the centre's coordinate | `axis`: x \| y \| z, and on an assembly `group?` or `occurrences?` / `excluding?` ([mass budgets](#mass-budgets)) |
+| `moment_of_inertia` | part or assembly | `mass_properties` | kg m2, about the share's own centre | `axis`: xx \| yy \| zz, and on an assembly `group?` or `occurrences?` / `excluding?` ([mass budgets](#mass-budgets)) |
 | `body_count` | part | the part's bodies | a count (`bodies`), reference bodies not counted | |
 | `bbox` | part | the digest's measured box (`BodyBounds`, tight) | mm, its size along `axis` over every body that is not a reference | `axis`: x \| y \| z |
 | `fit_class` | assembly | `check_fits` | verdict | `mate`, `class`: clearance \| transition \| interference |
@@ -451,10 +451,10 @@ assembly, or on an assembly one share of it, through `mass_properties`
 
 - `group`: a mass group's id (`get_mass_groups`); a group that is gone
   leaves the requirement unresolved, naming it;
-- or `occurrences` and/or `except`: lists of occurrence ids or id chains,
+- or `occurrences` and/or `excluding`: lists of occurrence ids or id chains,
   checked when the requirement is written (`req::OccurrenceChain`) and
   when it is checked: the leaves under any of `occurrences` and none of
-  `except`, with the mass items riding on them.
+  `excluding`, with the mass items riding on them.
 
 A group and a selection together are refused, and so is either on a part.
 `centre_of_mass` reads the centre's coordinate along `axis` (x, y, z) in

@@ -43,7 +43,7 @@ part is built. What is still Python:
    goes.
 3. `systems_group` becomes `set_mass_groups` on `Car`, the targets mass
    requirements on its groups (`group`), and the without-driver figures a
-   selection (`except` the driver). The receipt's `by_system` is read from
+   selection (`excluding` the driver). The receipt's `by_system` is read from
    `mass_properties`' `groups`, so `fs_tilt` and `fs_dynamics` read the
    same rows.
 4. `fs_car_mass.py` is deleted with `client_check` once the receipt is

@@ -1874,8 +1874,8 @@ void DrawMassItemsSection(AppState& state) {
     }
     double g = item.massG;
     LeftLabel("Mass (g)");
-    if (ImGui::InputDouble(("###mass_item_mass_" + id).c_str(), &g, 0.0, 0.0,
-                           "%.1f", ImGuiInputTextFlags_EnterReturnsTrue) &&
+    if (ExprInputDouble(state, ("###mass_item_mass_" + id).c_str(), &g,
+                        "%.1f") &&
         g > 0.0 && std::isfinite(g) && g != item.massG) {
       SnapshotAssembly(state);
       item.massG = g;

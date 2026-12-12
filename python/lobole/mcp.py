@@ -1942,12 +1942,10 @@ _reference("interference", "Interference (clash) check: returns {clash: bool, "
           "mating — clash checks matter most in assemblies.")
 
 
-@_tool("Mass properties per body and a document total: volume_mm3, "
-       "surface_area_mm2, center_of_mass_mm, inertia (about the CoM), "
-       "density and mass_g (null without a material), and `obox_mm`, a "
-       "box along the body's own principal axes. The geometry oracle -- "
-       "verify against the brief with this, not just volume. On an "
-       "ASSEMBLY tab it aggregates the occurrences in world space "
+@_tool("Mass properties per body and in total: volume_mm3, "
+       "surface_area_mm2, center_of_mass_mm, inertia about the CoM, "
+       "mass_g (null without a material), obox_mm. The geometry oracle: "
+       "verify the brief with it. An assembly's is in world space "
        "(help('mass_properties')).",
        more="mass_g is grams, assuming model units are mm. Optional body "
        "index restricts to one body. On an ASSEMBLY tab (no body arg) it "
@@ -1962,10 +1960,19 @@ _reference("interference", "Interference (clash) check: returns {clash: bool, "
        "body whose figure may be off by more than 1e-9 of it. Each body "
        "and the total carry `obox_mm` {size (largest first), axes, "
        "center, axes_from}: a part or a scan lying at an angle reads its "
-       "own length.")
+       "own length. On an assembly the total weighs its mass items "
+       "(`items`; items=False the modelled design alone), answers each "
+       "mass group and `ungrouped`, and `occurrences` / `excluding` (ids or "
+       "id chains) weigh a `selection` (help('docs/assemblies/README.md"
+       "#mass-groups')).")
 def mass_properties(body: int | None = None,
-                    part: str | int | None = None) -> dict:
-    return _call("mass_properties", **_given(body=body, part=part))
+                    part: str | int | None = None,
+                    items: bool | None = None,
+                    occurrences: list | None = None,
+                    excluding: list | None = None) -> dict:
+    return _call("mass_properties", **_given(
+        body=body, part=part, items=items, occurrences=occurrences,
+        excluding=excluding))
 
 
 @_tool("Did the model build? Returns {ok, valid, body_count, "

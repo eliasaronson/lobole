@@ -242,7 +242,8 @@ LOBOLE_RESULT(MassItemRow, id, name, path, mass_g, basis, note, place,
 // A group's, the ungrouped rest's or a selection's share of an assembly's
 // mass (docs/assemblies/README.md#mass-groups).
 struct MassShareRow {
-  std::optional<uint64_t> id; // a group's
+  // a group's
+  std::optional<uint64_t> id;
   std::string name;
   remote::Nullable<double> mass_g;
   std::optional<std::array<double, 3>> center_of_mass_mm;

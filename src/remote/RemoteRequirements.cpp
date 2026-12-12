@@ -173,7 +173,7 @@ const MethodDoc RequirementMethods[] = {
      "moment_of_inertia {document, axis: xx|yy|zz} (kg m2, about the "
      "share's own centre); on an assembly mass, centre_of_mass and "
      "moment_of_inertia take group? (a mass group id) or occurrences? / "
-     "except? (occurrence ids or id chains), not both: one share of the "
+     "excluding? (occurrence ids or id chains), not both: one share of the "
      "total (docs/requirements/README.md#mass-budgets), body_count {document: "
      "part} (its bodies, reference "
      "ones not counted), bbox {document: part, axis: x|y|z} (mm: the size "
@@ -1186,7 +1186,7 @@ uint64_t CurrentHash(ui::AppState& state, const req::Requirement& r,
                 state.parts[*slot].name + "' (get_mass_groups)";
           return 0;
         }
-        for (const char* key : {"occurrences", "except"})
+        for (const char* key : {"occurrences", "excluding"})
           if (m.contains(key))
             for (const json& v : m.at(key))
               if (!needOcc(key, &v))
@@ -2638,8 +2638,8 @@ Taken MeasureMass(ui::AppState& state, const json& m, bool mass) {
 // or a selection's, through mass_properties.
 Taken MeasureMassShare(ui::AppState& state, const json& m,
                        const std::string& kind) {
-  const bool selects =
-      m.contains("group") || m.contains("occurrences") || m.contains("except");
+  const bool selects = m.contains("group") || m.contains("occurrences") ||
+                       m.contains("excluding");
   const auto slot = ui::SlotIndexById(state, m.at("document").get<uint64_t>());
   const bool assembly =
       slot && state.parts[*slot].kind == ui::DocKind::Assembly;
@@ -2649,7 +2649,7 @@ Taken MeasureMassShare(ui::AppState& state, const json& m,
   if (kind == "mass" && !selects)
     return MeasureMass(state, m, true);
   json params{{"part", m.at("document")}};
-  for (const char* key : {"occurrences", "except"})
+  for (const char* key : {"occurrences", "excluding"})
     if (m.contains(key))
       params[key] = m.at(key);
   const json r = Call(state, "mass_properties", params);

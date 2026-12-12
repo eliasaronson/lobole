@@ -1487,7 +1487,8 @@ struct MassItemDef {
   double mass_g;
   std::string basis;
   std::optional<std::string> note;
-  std::string place; // at | on | spread
+  // at | on | spread
+  std::string place;
   std::optional<std::array<double, 3>> position_mm;
   std::optional<std::string> occurrence;
   std::optional<uint64_t> frame;

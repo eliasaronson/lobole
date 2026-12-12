@@ -113,7 +113,7 @@ COLUMNS: dict[str, str] = {
     'list_routes': '',
     'list_sections': '',
     'list_variables': '',
-    'mass_properties': 'part?:string|int, body?:int, items?:bool, occurrences?:any[], except?:any[]',
+    'mass_properties': 'part?:string|int, body?:int, items?:bool, occurrences?:any[], excluding?:any[]',
     'measure': "a:object, b?:object, kind?:'distance'|'angle'|'both', distance_kind?:string, mode?:'exact'|'mesh', within_mm?:number, part?:string|int",
     'merge_abort': '',
     'merge_finish': '',
@@ -509,7 +509,7 @@ class MassPropertiesParams(TypedDict):
     body: NotRequired[int]
     items: NotRequired[bool]
     occurrences: NotRequired[Sequence[Any]]
-    except_: NotRequired[Sequence[Any]]
+    excluding: NotRequired[Sequence[Any]]
 
 class MeasureParams(TypedDict):
     a: Mapping[str, Any]

@@ -73,22 +73,22 @@ const std::vector<KindSpec>& Specs() {
        {"document", "a", "b", "entry"}},
       {"assembly_sequence", false, "assembly", {"document"}, {"document"}},
       // A share of an assembly's mass: a mass group, or the leaves under
-      // `occurrences` but none of `except`
+      // `occurrences` but none of `excluding`
       // (docs/requirements/README.md#mass-budgets).
       {"mass",
        true,
        "part|assembly",
-       {"document", "group", "occurrences", "except"},
+       {"document", "group", "occurrences", "excluding"},
        {"document"}},
       {"centre_of_mass",
        true,
        "part|assembly",
-       {"document", "axis", "group", "occurrences", "except"},
+       {"document", "axis", "group", "occurrences", "excluding"},
        {"document", "axis"}},
       {"moment_of_inertia",
        true,
        "part|assembly",
-       {"document", "axis", "group", "occurrences", "except"},
+       {"document", "axis", "group", "occurrences", "excluding"},
        {"document", "axis"}},
       {"volume", true, "part|assembly", {"document"}, {"document"}},
       {"body_count", true, "part", {"document"}, {"document"}},
@@ -368,10 +368,11 @@ void ValidateValues(const std::string& kind, const json& m) {
   if (kind == "mass" || kind == "centre_of_mass" ||
       kind == "moment_of_inertia") {
     if (m.contains("group") &&
-        (m.contains("occurrences") || m.contains("except")))
-      throw std::runtime_error(kind + ": a mass group OR occurrences/except, "
-                                      "not both");
-    for (const char* key : {"occurrences", "except"})
+        (m.contains("occurrences") || m.contains("excluding")))
+      throw std::runtime_error(kind +
+                               ": a mass group OR occurrences/excluding, "
+                               "not both");
+    for (const char* key : {"occurrences", "excluding"})
       if (m.contains(key)) {
         if (!m.at(key).is_array() || m.at(key).empty())
           throw std::runtime_error(kind + ": `" + key +

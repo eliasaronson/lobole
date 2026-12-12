@@ -270,7 +270,7 @@ def mass_groups(d, motor, bracket):
            f"bought + made + unsourced is the leaves' share: {dr}")
 
     # A selection: everything but the bracket.
-    sel = d.call("mass_properties", **{"except": [bracket["id"]]})
+    sel = d.call("mass_properties", excluding=[bracket["id"]])
     expect(close(sel["selection"]["mass_g"],
                  total - shares["mounts"]["mass_g"]),
            f"a selection: {sel['selection']}")
@@ -301,7 +301,7 @@ def mass_budget_requirements(d, motor, bracket, groups):
     # --- refused calls change nothing -----------------------------------
     refused(d, "add_requirement", "not both", name="x", measure={
         "kind": "mass", "document": car, "group": groups["drive"],
-        "except": [bracket["id"]]}, bound={"kind": "at_most", "value": 1})
+        "excluding": [bracket["id"]]}, bound={"kind": "at_most", "value": 1})
     refused(d, "add_requirement", "axis", name="x", measure={
         "kind": "centre_of_mass", "document": car},
         bound={"kind": "at_most", "value": 1})
@@ -318,7 +318,7 @@ def mass_budget_requirements(d, motor, bracket, groups):
         bound={"kind": "at_most", "value": 1000.0})["id"]
     roll = d.call("add_requirement", name="all but the bracket, roll",
                   measure={"kind": "moment_of_inertia", "document": car,
-                           "except": [bracket["id"]], "axis": "xx"},
+                           "excluding": [bracket["id"]], "axis": "xx"},
                   bound={"kind": "at_least", "value": 0.0})["id"]
     rows = {r["id"]: r for r in d.call("check_requirements")["requirements"]}
     expect(rows[budget]["state"] == "pass" and
@@ -326,7 +326,7 @@ def mass_budget_requirements(d, motor, bracket, groups):
     expect(rows[cog]["state"] == "pass" and
            close(rows[cog]["value"], drive["center_of_mass_mm"][0]),
            f"{rows[cog]}")
-    sel = d.call("mass_properties", **{"except": [bracket["id"]]})
+    sel = d.call("mass_properties", excluding=[bracket["id"]])
     expect(rows[roll]["state"] == "pass" and
            close(rows[roll]["value"],
                  sel["selection"]["inertia_g_mm2"][0][0] * 1e-9),

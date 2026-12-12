@@ -3991,10 +3991,8 @@ glm::dvec3 ReadPosition(const nlohmann::json& v, const std::string& what) {
 // Checks every reference before the caller changes anything.
 void ReadMassItem(ui::AppState& state, const AssemblyDocument& a,
                   const RpcParams& p, MassItem& item) {
-  if (p.contains("name"))
-    item.name = p.at("name").get<std::string>();
-  if (p.contains("mass_g"))
-    item.massG = p.at("mass_g").get<double>();
+  // The name and the mass are the caller's to read: add_mass_item requires
+  // them, set_mass_item does not.
   if (p.contains("basis") &&
       !MassBasisFromString(p.at("basis").get<std::string>(), item.basis))
     throw std::runtime_error("unknown basis '" +
@@ -4396,14 +4394,14 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
   }
   if (m == "add_mass_item") {
     AssemblyDocument& a = ActiveAssemblyFor(state, m);
-    if (!p.contains("name") || !p.contains("mass_g"))
-      throw std::runtime_error("add_mass_item: name and mass_g are required");
+    MassItem item;
+    item.name = p.at("name").get<std::string>();
+    item.massG = p.at("mass_g").get<double>();
     if (!p.contains("at") && !p.contains("spread_over"))
       throw std::runtime_error(
           "add_mass_item: where it is -- at {position_mm} or {occurrence, "
           "position_mm?, frame?}, or spread_over [occurrences]; a mass "
           "with no place cannot move a centre, so none is assumed");
-    MassItem item;
     ReadMassItem(state, a, p, item);
     ui::SnapshotAssembly(state);
     const uint64_t id = a.AddMassItem(std::move(item));
@@ -4419,6 +4417,10 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
                                " is not a mass item of this assembly "
                                "(list_mass_items)");
     MassItem item = *was;
+    if (p.contains("name"))
+      item.name = p.at("name").get<std::string>();
+    if (p.contains("mass_g"))
+      item.massG = p.at("mass_g").get<double>();
     ReadMassItem(state, a, p, item);
     if (item == *was)
       return remote::Answer(MassItemAnswer{MassItemDefOf(state, a, *was)});

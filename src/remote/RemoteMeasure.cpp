@@ -532,16 +532,16 @@ static constexpr MethodDoc MeasureMethods[] = {
      "unknown and `total.unknown` names it)}]; items: false weighs the "
      "modelled design alone (docs/assemblies/README.md#mass-items). An "
      "assembly with mass groups (set_mass_groups) also answers `groups` "
-     "and `ungrouped`, which sum to the total; `occurrences` and `except` "
+     "and `ungrouped`, which sum to the total; `occurrences` and `excluding` "
      "(lists of occurrence ids or id chains) weigh a `selection` "
      "{name, mass_g, center_of_mass_mm, inertia_g_mm2, by_source, "
      "bought_g, made_g, unsourced_g (the leaves by part source; an item is "
      "none), leaves, items, unknown?}: the leaves "
-     "under any of `occurrences` (all when absent) but none of `except`, "
+     "under any of `occurrences` (all when absent) but none of `excluding`, "
      "with the mass items riding on them "
      "(docs/assemblies/README.md#mass-groups).",
      "part?:string|int, body?:int, items?:bool, occurrences?:any[], "
-     "except?:any[]",
+     "excluding?:any[]",
      remote::NoFlags, Returns<MassProperties>()},
     // This row said "point/distance/angle/radius" for a year and the handler
     // implemented distance. `describe` is what an agent trusts INSTEAD of
@@ -1517,7 +1517,7 @@ MassShareRow ShareRowOf(const assembly::AssemblyMass& am,
   return row;
 }
 
-// The id chains a selection names (`occurrences` or `except`), each checked.
+// The id chains a selection names (`occurrences` or `excluding`), each checked.
 std::vector<std::vector<uint64_t>> SelectionChains(ui::AppState& state,
                                                    const AssemblyDocument& a,
                                                    const nlohmann::json& list,
@@ -2470,8 +2470,9 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
       if (p.contains("occurrences"))
         selected =
             SelectionChains(state, weighed, p.at("occurrences"), "occurrences");
-      if (p.contains("except"))
-        excepted = SelectionChains(state, weighed, p.at("except"), "except");
+      if (p.contains("excluding"))
+        excepted =
+            SelectionChains(state, weighed, p.at("excluding"), "excluding");
       const assembly::AssemblyMass am = assembly::MassProperties(
           weighed, resolve, ui::AssemblyResolverFor(state),
           ui::LaidUpResolverFor(state), options);
@@ -2711,9 +2712,9 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
         std::vector<MassShareRow> groupRows;
         for (size_t g = 0; g < shares.size(); g++) {
           assembly::MassShare sh = shares[g];
-          if (g < weighed.GetMassGroups().size())
-            for (const MassGroupMember& mem :
-                 weighed.GetMassGroups()[g].members) {
+          const std::vector<MassGroup>& groupsHeld = weighed.GetMassGroups();
+          if (g < groupsHeld.size())
+            for (const MassGroupMember& mem : groupsHeld[g].members) {
               std::string why;
               const bool there =
                   mem.item != 0
