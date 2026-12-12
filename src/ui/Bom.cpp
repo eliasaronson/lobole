@@ -8,7 +8,7 @@
 #include "ui/CamPanel.h" // ActiveCamSetup, RefreshCamToolpaths (the placement gizmo)
 #include "ui/CamTool.h" // RunCamVerification
 #include "ui/DocumentSlots.h"
-#include "ui/JobActions.h" // JobPlacedBodies
+#include "ui/JobActions.h"      // JobPlacedBodies
 #include "ui/PartSources.h"     // FillRowSource (the source columns)
 #include "ui/PrintJobActions.h" // PrintedMassOf (a printed row's mass)
 #include "ui/ProjectActions.h"
@@ -579,6 +579,7 @@ FastenerReport CheckFasteners(AppState& state) {
       pb.part = flat[i].path.empty() ? body.name : flat[i].path;
       pb.partId = flat[i].partId;
       pb.occurrence = flat[i].rootOccurrenceId;
+      pb.innerIds = flat[i].innerIds;
       all.push_back(pb);
       owner.push_back(i);
     }

@@ -305,6 +305,7 @@ std::vector<StackSegment> TraverseAxis(const std::vector<PlacedBody>& placed,
       seg.part = p.part;
       seg.partId = p.partId;
       seg.occurrence = p.occurrence;
+      seg.innerIds = p.innerIds;
       seg.enter = span.first;
       seg.exit = span.second;
       out.push_back(seg);
@@ -466,7 +467,8 @@ double PartEnter(const std::vector<StackSegment>& stack,
     grew = false;
     for (const StackSegment& s : stack)
       if (s.partId == seg.partId && s.occurrence == seg.occurrence &&
-          s.enter < enter - 1e-9 && s.exit >= enter - 1e-3) {
+          s.innerIds == seg.innerIds && s.enter < enter - 1e-9 &&
+          s.exit >= enter - 1e-3) {
         enter = s.enter;
         grew = true;
       }
@@ -696,8 +698,14 @@ void RayIntervalFaces(const std::vector<Body>& bodies,
   u = glm::normalize(glm::cross(dir, u));
   const glm::dvec3 v = glm::normalize(glm::cross(dir, u));
   std::vector<glm::dvec3> origins = {localOrigin};
+  // How far a crossing may lie from the interval's end and still be its
+  // face: the interval was found by rays this far off the axis, and a face
+  // tilted up to 45 degrees moves its crossing by at most that much between
+  // two of them. On the axis alone the crossing is the end.
+  double faceMatch = 1e-3;
   if (probeRadius > 1e-9) {
     const double off = probeRadius * 1.05 + 0.05;
+    faceMatch = off;
     origins.push_back(localOrigin + u * off);
     origins.push_back(localOrigin - u * off);
     origins.push_back(localOrigin + v * off);
@@ -765,12 +773,13 @@ void RayIntervalFaces(const std::vector<Body>& bodies,
           hit.isBend = FaceIsBend(body, f, hit.elementName);
         };
         const double dEnter = std::abs(w - enter);
-        if (outEntry && into > 0 && dEnter < 1.0 && dEnter < bestEntryDist) {
+        if (outEntry && into > 0 && dEnter < faceMatch &&
+            dEnter < bestEntryDist) {
           bestEntryDist = dEnter;
           populate(*outEntry);
         }
         const double dExit = std::abs(w - exit);
-        if (outExit && into < 0 && dExit < 1.0 && dExit < bestExitDist) {
+        if (outExit && into < 0 && dExit < faceMatch && dExit < bestExitDist) {
           bestExitDist = dExit;
           populate(*outExit);
         }

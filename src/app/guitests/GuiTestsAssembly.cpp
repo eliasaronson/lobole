@@ -4459,6 +4459,9 @@ void RegisterAssemblyGuiTests(ImGuiTestEngine* engine) {
     IM_CHECK_EQ(s_App->fastenerTool.throughLayers.size(), (size_t)2);
     IM_CHECK(s_App->fastenerTool.throughLayers[0].status == "drill");
     IM_CHECK(s_App->fastenerTool.throughLayers[1].status == "drill");
+    // The size starts from the stack, not a literal: two 10 mm plates take
+    // an M10 until a size is chosen.
+    IM_CHECK_STR_EQ(s_App->fastenerTool.size.c_str(), "M10");
 
     ctx->ItemClick("//Fastener###ToolWindow/###fastener_size_M6");
     ctx->Yield(2);
@@ -4489,9 +4492,20 @@ void RegisterAssemblyGuiTests(ImGuiTestEngine* engine) {
     ctx->Yield(2);
     IM_CHECK(s_App->gpu.fastenerGhostInstances.empty());
 
+    // The holes and the hardware are ONE step: Ctrl+Z takes both back,
+    // Ctrl+Y brings both again (docs/parts/README.md#placing-is-one-undo-step).
     ctx->KeyPress(ImGuiMod_Ctrl | ImGuiKey_Z);
     ctx->Yield(3);
     IM_CHECK_EQ(s_App->assembly->GetOccurrences().size(), before);
+    IM_CHECK_EQ(s_App->assembly->MateCount(), (size_t)0);
+    IM_CHECK_EQ(countHoles(s_App->parts[0].doc.get()), 0);
+    IM_CHECK_EQ(countHoles(s_App->parts[upIdx].doc.get()), 0);
+    ctx->KeyPress(ImGuiMod_Ctrl | ImGuiKey_Y);
+    ctx->Yield(3);
+    IM_CHECK_EQ(s_App->assembly->GetOccurrences().size(), before + 2);
+    IM_CHECK_EQ(countHoles(s_App->parts[0].doc.get()), 1);
+    IM_CHECK_EQ(countHoles(s_App->parts[upIdx].doc.get()), 1);
+    IM_CHECK(ui::CheckFasteners(*s_App).findings.empty());
   };
 
   // A project variable is edited from an assembly tab, by clicking.

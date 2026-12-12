@@ -48,6 +48,7 @@
 #include "ui/SimTree.h"
 #include "ui/SketchInteraction.h" // WorldToScreen
 #include "ui/StudyPanel.h"        // SimulationLoadLabel
+#include "ui/VariableActions.h"   // GlobalUndo, GlobalRedo
 #include "ui/ViewActions.h"
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -4295,11 +4296,24 @@ TEST_CASE("fit_fastener through drills plain stack and matches rim fit",
   CHECK(CountFeaturesOfType(*FindPartDoc(state, upperId), "Hole") == 0);
   CHECK(CountFeaturesOfType(*FindPartDoc(state, lowerId), "Hole") == 0);
 
-  // Commit places hardware, drills both parts, creates a Bolted mate, and
-  // leaves CheckFasteners clean.
+  // A call that fails after it drilled both parts and placed the screw --
+  // its nut refused -- takes all of it back: no hole, no part, no step.
   req.dryRun = false;
   req.washerUnderHead = true;
   req.washerUnderNut = true;
+  const size_t stepsBefore = state.assemblyHistory.undo.size();
+  ui::testing::FailFastenerPlacementAfter(2);
+  fit = ui::FitFastenerThrough(state, pick, req);
+  CHECK_FALSE(fit.ok);
+  CHECK(fit.placed.empty());
+  CHECK(state.assembly->GetOccurrences().size() == 2);
+  CHECK(state.assemblyHistory.undo.size() == stepsBefore);
+  CHECK(state.assemblyHistory.redo.empty());
+  CHECK(CountFeaturesOfType(*FindPartDoc(state, upperId), "Hole") == 0);
+  CHECK(CountFeaturesOfType(*FindPartDoc(state, lowerId), "Hole") == 0);
+
+  // Commit places hardware, drills both parts, creates a Bolted mate, and
+  // leaves CheckFasteners clean.
   fit = ui::FitFastenerThrough(state, pick, req);
   INFO(fit.why << " / " << fit.summary);
   REQUIRE(fit.ok);
@@ -4309,6 +4323,18 @@ TEST_CASE("fit_fastener through drills plain stack and matches rim fit",
   CHECK(CountFeaturesOfType(*FindPartDoc(state, lowerId), "Hole") == 1);
   CHECK(ui::CheckFasteners(state).findings.empty());
   CHECK(state.assembly->GetMates().back().bolted);
+
+  // The holes and the hardware are ONE undo step, and one redo.
+  ui::GlobalUndo(state);
+  CHECK(state.assembly->GetOccurrences().size() == 2);
+  CHECK(state.assembly->GetMates().empty());
+  CHECK(CountFeaturesOfType(*FindPartDoc(state, upperId), "Hole") == 0);
+  CHECK(CountFeaturesOfType(*FindPartDoc(state, lowerId), "Hole") == 0);
+  ui::GlobalRedo(state);
+  CHECK(state.assembly->GetOccurrences().size() == 6);
+  CHECK(CountFeaturesOfType(*FindPartDoc(state, upperId), "Hole") == 1);
+  CHECK(CountFeaturesOfType(*FindPartDoc(state, lowerId), "Hole") == 1);
+  CHECK(ui::CheckFasteners(state).findings.empty());
 
   // A thickness edit on the single-wall plate keeps its through hole honest.
   {
@@ -4322,6 +4348,48 @@ TEST_CASE("fit_fastener through drills plain stack and matches rim fit",
   }
   const ui::FastenerReport afterThickness = ui::CheckFasteners(state);
   CHECK(afterThickness.findings.empty());
+
+  // ...and the joint through the point is the one a rim pick on the hole it
+  // drilled derives: the same screw, grip, length and pieces. Read at the
+  // thickness it was placed at, with the hardware gone so the rim pick sees
+  // the bare drilled stack.
+  {
+    Document* upperDoc = FindPartDoc(state, upperId);
+    static_cast<BoxFeature*>(upperDoc->GetFeature(0))->height = 10.0;
+    upperDoc->Regenerate();
+    ui::SolveActiveAssembly(state);
+  }
+  for (const uint64_t placed : fit.placed)
+    state.assembly->RemoveOccurrence(placed);
+  ElementRef rim;
+  {
+    const Document& upperDoc = *FindPartDoc(state, upperId);
+    double top = -1e9;
+    for (const Body& body : upperDoc.GetBodies())
+      for (const auto& [index, mapped] : body.elementMap.edgeNames) {
+        const auto edge = Measure::DescribeEdgeAt(body, index);
+        if (edge && edge->kind == "circle" && edge->midpoint.z > top) {
+          top = edge->midpoint.z;
+          rim = ElementRef{body.createdBy, mapped};
+        }
+      }
+  }
+  REQUIRE(rim.IsSet());
+  req.dryRun = true;
+  const ui::FastenerFit& viaPoint = fit;
+  const ui::FastenerFit viaRim =
+      ui::FitFastenerToHole(state, ui::RimPick{up, rim}, req);
+  INFO(viaRim.why);
+  REQUIRE(viaRim.ok);
+  CHECK(viaPoint.size == viaRim.size);
+  CHECK_THAT(viaPoint.grip, WithinAbs(viaRim.grip, 1e-6));
+  CHECK_THAT(viaPoint.length, WithinAbs(viaRim.length, 1e-6));
+  REQUIRE(viaPoint.plan.size() == viaRim.plan.size());
+  for (size_t i = 0; i < viaPoint.plan.size(); i++) {
+    CHECK(viaPoint.plan[i].standard == viaRim.plan[i].standard);
+    CHECK(glm::length(viaPoint.plan[i].position - viaRim.plan[i].position) <
+          1e-6);
+  }
 }
 
 TEST_CASE("fit_fastener through round tube, tapped end, and too-small bore",
@@ -4756,6 +4824,24 @@ TEST_CASE("fit_fastener along places row, skips opening, centers narrow face",
     req.size = "M6";
     req.nut = "iso4032";
 
+    // Refuses without `holes`, naming the two choices: drilling every part
+    // the row crosses is not a default.
+    along.pitchMm = 20.0;
+    ui::AlongFastenerFit noHoles = ui::FitFastenersAlong(state, along, req);
+    CHECK_FALSE(noHoles.ok);
+    CHECK_THAT(noHoles.why,
+               Catch::Matchers::ContainsSubstring("\"drill\"") &&
+                   Catch::Matchers::ContainsSubstring("\"require\""));
+    // ...and `fit` with holes "require", where it sizes nothing.
+    along.holes = "require";
+    along.fit = "close";
+    noHoles = ui::FitFastenersAlong(state, along, req);
+    CHECK_FALSE(noHoles.ok);
+    CHECK_THAT(noHoles.why, Catch::Matchers::ContainsSubstring("`fit`"));
+    along.holes = "drill";
+    along.fit.clear();
+    along.pitchMm.reset();
+
     // Refuses when neither pitch_mm nor count is given.
     ui::AlongFastenerFit fit = ui::FitFastenersAlong(state, along, req);
     CHECK_FALSE(fit.ok);
@@ -4768,9 +4854,17 @@ TEST_CASE("fit_fastener along places row, skips opening, centers narrow face",
     INFO(fit.why);
     REQUIRE(fit.ok);
     CHECK(fit.patternId != 0);
-    REQUIRE_FALSE(fit.skipped.empty());
+    REQUIRE(fit.skipped.size() == 1);
     CHECK_FALSE(fit.skipped.front().reason.empty());
-    CHECK(fit.fits.size() >= 3);
+    CHECK_THAT(fit.skipped.front().atMm.x, WithinAbs(60.0, 1e-3));
+    // 120 mm at a 20 mm pitch with 12 mm (2d) ends: 20, 40, 60, 80, 100,
+    // less the one over the notch -- each 12 mm (2d) in from the edge.
+    REQUIRE(fit.fits.size() == 4);
+    const double xs[] = {20.0, 40.0, 80.0, 100.0};
+    for (size_t i = 0; i < 4; i++) {
+      CHECK_THAT(fit.fits[i].plan.front().position.x, WithinAbs(xs[i], 1e-3));
+      CHECK_THAT(fit.fits[i].plan.front().position.y, WithinAbs(12.0, 1e-3));
+    }
     CHECK(CountFeaturesOfType(*FindPartDoc(state, upperId), "HolePattern") ==
           1);
     CHECK(CountFeaturesOfType(*FindPartDoc(state, lowerId), "HolePattern") ==
@@ -4796,6 +4890,7 @@ TEST_CASE("fit_fastener along places row, skips opening, centers narrow face",
     along.occurrence = naOcc;
     along.face = topFace;
     along.count = 3;
+    along.holes = "drill";
     ui::FastenerRequest req;
     req.size = "M6";
     req.nut = "iso4032";
@@ -4863,4 +4958,230 @@ TEST_CASE("The line-of-sight overlay goes when the model it answered changes",
   state.document->Regenerate();
   ui::SetActivePart(state, scene);
   CHECK(drawn() == 0);
+}
+
+// A plate with clearance bores at `xs` along y = 12, as its own part slot.
+static uint64_t AddBoredRowPlate(ui::AppState& state, const std::string& name,
+                                 const std::vector<double>& xs,
+                                 double boreDia) {
+  const size_t tab = ui::AddPart(state, name);
+  ui::SetActivePart(state, tab);
+  Document& doc = *state.document;
+  uint64_t body = AddBox(doc, glm::vec3(0.0f), 120.0, 40.0, 8.0);
+  for (const double x : xs) {
+    doc.AddFeature(std::make_unique<CylinderFeature>(
+        "Bore", glm::vec3(static_cast<float>(x), 12.0f, -1.0f),
+        glm::vec3(0, 0, 1), boreDia / 2, 10.0));
+    const uint64_t cut = doc.GetFeatures().back()->GetId();
+    doc.AddFeature(std::make_unique<BooleanFeature>("Drill", body, cut,
+                                                    BooleanOp::Subtract));
+    body = doc.GetFeatures().back()->GetId();
+  }
+  doc.Regenerate();
+  return state.parts[tab].id;
+}
+
+// A row across a plate and TWO brackets under it: every bracket the row
+// crosses is drilled, not only the one under the first site, and the whole
+// row is one undo step. A row whose later site is refused changes nothing.
+TEST_CASE("fit_fastener along drills every part the row crosses, or nothing",
+          "[actions][parts][attachment]") {
+  ui::AppState state = MakeHeadlessState();
+  const uint64_t upperId = AddPlainPlatePart(state, "Panel", 120.0, 40.0, 8.0);
+  const uint64_t aId = AddPlainPlatePart(state, "BracketA", 50.0, 40.0, 8.0);
+  const uint64_t bId = AddPlainPlatePart(state, "BracketB", 50.0, 40.0, 8.0);
+  // For the refused row: bores at every site but the last in the lower one.
+  const uint64_t boredUpId =
+      AddBoredRowPlate(state, "BoredUp", {20.0, 40.0, 60.0, 80.0, 100.0}, 6.6);
+  const uint64_t boredLoId =
+      AddBoredRowPlate(state, "BoredLo", {20.0, 40.0, 60.0, 80.0}, 6.6);
+
+  ui::SetActivePart(state, ui::AddAssembly(state, "Brackets"));
+  const auto place = [&](uint64_t partId, const char* name, glm::vec3 pos) {
+    Occurrence occ;
+    occ.partId = partId;
+    occ.name = name;
+    occ.fixed = true;
+    occ.position = pos;
+    return state.assembly->AddOccurrence(occ);
+  };
+  place(aId, "BracketA", glm::vec3(0, 0, 0));
+  place(bId, "BracketB", glm::vec3(70, 0, 0));
+  const uint64_t panel = place(upperId, "Panel", glm::vec3(0, 0, 8));
+
+  ui::AlongPick along;
+  along.occurrence = panel;
+  along.edge = FindLineEdgeNear(*FindPartDoc(state, upperId),
+                                glm::dvec3(0, 0, 8), glm::dvec3(120, 0, 8));
+  REQUIRE(along.edge.IsSet());
+  along.pitchMm = 20.0;
+  along.holes = "drill";
+  ui::FastenerRequest req;
+  req.size = "M6";
+  req.nut = "iso4032";
+  ui::AlongFastenerFit fit = ui::FitFastenersAlong(state, along, req);
+  INFO(fit.why);
+  REQUIRE(fit.ok);
+  // 20 and 40 over A, 80 and 100 over B; 60 is over the gap.
+  REQUIRE(fit.fits.size() == 4);
+  CHECK(fit.skipped.size() == 1);
+  CHECK(CountFeaturesOfType(*FindPartDoc(state, aId), "Hole") == 1);
+  CHECK(CountFeaturesOfType(*FindPartDoc(state, bId), "Hole") == 1);
+  CHECK(ui::CheckFasteners(state).findings.empty());
+  const size_t placed = state.assembly->GetOccurrences().size();
+
+  // One step: the screws, the pattern and every copy of it.
+  ui::GlobalUndo(state);
+  CHECK(state.assembly->GetOccurrences().size() == 3);
+  CHECK(CountFeaturesOfType(*FindPartDoc(state, upperId), "Hole") == 0);
+  CHECK(CountFeaturesOfType(*FindPartDoc(state, aId), "Hole") == 0);
+  CHECK(CountFeaturesOfType(*FindPartDoc(state, bId), "Hole") == 0);
+  ui::GlobalRedo(state);
+  CHECK(state.assembly->GetOccurrences().size() == placed);
+  CHECK(CountFeaturesOfType(*FindPartDoc(state, bId), "Hole") == 1);
+  CHECK(ui::CheckFasteners(state).findings.empty());
+
+  // holes "require" through two bored plates, the lower one without a hole
+  // at the last site: the holes there are used as they are, and the site
+  // without one is skipped saying so.
+  while (!state.assembly->GetMates().empty())
+    state.assembly->RemoveMate(state.assembly->GetMates().back().id);
+  while (!state.assembly->GetOccurrences().empty())
+    state.assembly->RemoveOccurrence(
+        state.assembly->GetOccurrences().back().id);
+  place(boredLoId, "BoredLo", glm::vec3(0, 0, 0));
+  const uint64_t boredUp = place(boredUpId, "BoredUp", glm::vec3(0, 0, 8));
+  ui::AlongPick row;
+  row.occurrence = boredUp;
+  row.edge = FindLineEdgeNear(*FindPartDoc(state, boredUpId),
+                              glm::dvec3(0, 0, 8), glm::dvec3(120, 0, 8));
+  REQUIRE(row.edge.IsSet());
+  row.pitchMm = 20.0;
+  row.holes = "require";
+  const size_t occsBefore = state.assembly->GetOccurrences().size();
+  const size_t undoBefore = state.assemblyHistory.undo.size();
+  // A row whose third screw fails to place, after two whole joints are in:
+  // refused, and nothing of it stays.
+  ui::testing::FailFastenerPlacementAfter(4);
+  const ui::AlongFastenerFit refused = ui::FitFastenersAlong(state, row, req);
+  INFO(refused.why);
+  CHECK_FALSE(refused.ok);
+  CHECK(refused.fits.empty());
+  CHECK(state.assembly->GetOccurrences().size() == occsBefore);
+  CHECK(state.assembly->GetMates().empty());
+  CHECK(state.assemblyHistory.undo.size() == undoBefore);
+
+  const ui::AlongFastenerFit required = ui::FitFastenersAlong(state, row, req);
+  INFO(required.why);
+  REQUIRE(required.ok);
+  CHECK(required.fits.size() == 4);
+  REQUIRE(required.skipped.size() == 1);
+  CHECK_THAT(required.skipped.front().atMm.x, WithinAbs(100.0, 1e-3));
+  CHECK(required.skipped.front().reason.find("BoredLo") != std::string::npos);
+  CHECK(CountFeaturesOfType(*FindPartDoc(state, boredUpId), "Hole") == 0);
+  CHECK(ui::CheckFasteners(state).findings.empty());
+  // ...as one step.
+  CHECK(state.assemblyHistory.undo.size() == undoBefore + 1);
+}
+
+// A sub-assembly that places one part twice: the leaf a stack segment is in
+// is named by its whole path, not the root and the part, which name either.
+TEST_CASE("fit_fastener through drills the placement it was picked through",
+          "[actions][parts][attachment]") {
+  ui::AppState state = MakeHeadlessState();
+  const uint64_t plateId = AddPlainPlatePart(state, "Plate", 60.0, 60.0, 10.0);
+  const uint64_t coverId = AddPlainPlatePart(state, "Cover", 60.0, 60.0, 10.0);
+  const size_t pairTab = ui::AddAssembly(state, "Pair");
+  ui::SetActivePart(state, pairTab);
+  {
+    Occurrence first;
+    first.partId = plateId;
+    first.name = "First";
+    first.fixed = true;
+    state.assembly->AddOccurrence(first);
+    Occurrence second;
+    second.partId = plateId;
+    second.name = "Second";
+    second.fixed = true;
+    second.position = glm::vec3(200.0f, 0.0f, 0.0f);
+    state.assembly->AddOccurrence(second);
+  }
+  ui::SetActivePart(state, ui::AddAssembly(state, "Top"));
+  Occurrence pair;
+  pair.partId = state.parts[pairTab].id;
+  pair.refKind = OccurrenceRef::Assembly;
+  pair.name = "Pair";
+  pair.fixed = true;
+  state.assembly->AddOccurrence(pair);
+  Occurrence cover;
+  cover.partId = coverId;
+  cover.name = "Cover";
+  cover.fixed = true;
+  cover.position = glm::vec3(200.0f, 0.0f, 10.0f);
+  const uint64_t coverOcc = state.assembly->AddOccurrence(cover);
+
+  ui::ThroughPick pick;
+  pick.occurrence = coverOcc;
+  pick.atMm = glm::dvec3(230.0, 30.0, 20.0);
+  pick.holes = "drill";
+  ui::FastenerRequest req;
+  req.size = "M6";
+  req.nut = "iso4032";
+  const ui::FastenerFit fit = ui::FitFastenerThrough(state, pick, req);
+  INFO(fit.why << " / " << fit.summary);
+  REQUIRE(fit.ok);
+  REQUIRE(fit.layers.size() == 2);
+  // The plate's hole is at the point picked, in the plate's own frame --
+  // (30, 30), not 200 mm off it as read through the first placement.
+  const Document& plateDoc = *FindPartDoc(state, plateId);
+  REQUIRE(CountFeaturesOfType(plateDoc, "Hole") == 1);
+  CHECK(ui::CheckFasteners(state).findings.empty());
+  bool boreAtPick = false;
+  for (const Body& body : plateDoc.GetBodies())
+    for (const auto& [index, mapped] : body.elementMap.edgeNames) {
+      const auto edge = Measure::DescribeEdgeAt(body, index);
+      if (edge && edge->kind == "circle" &&
+          glm::length(glm::dvec2(edge->midpoint) - glm::dvec2(30.0, 30.0)) <
+              4.0)
+        boreAtPick = true;
+    }
+  CHECK(boreAtPick);
+}
+
+// A bore exactly the screw's diameter is not a clearance hole.
+TEST_CASE("fit_fastener through refuses a bore no wider than the screw",
+          "[actions][parts]") {
+  ui::AppState state = MakeHeadlessState();
+  const DrilledPlate exact = MakePlate(state, "Exact", 10.0, 6.0, -1.0, 0.0);
+  const uint64_t coverId = AddPlainPlatePart(state, "Cover", 60.0, 60.0, 10.0);
+  ui::SetActivePart(state, ui::AddAssembly(state, "Stack"));
+  Occurrence lo;
+  lo.partId = exact.partId;
+  lo.name = "Exact";
+  lo.fixed = true;
+  state.assembly->AddOccurrence(lo);
+  Occurrence up;
+  up.partId = coverId;
+  up.fixed = true;
+  up.position = glm::vec3(-30.0f, -30.0f, 10.0f);
+  const uint64_t upOcc = state.assembly->AddOccurrence(up);
+  ui::ThroughPick pick;
+  pick.occurrence = upOcc;
+  pick.atMm = glm::dvec3(0.0, 0.0, 20.0);
+  pick.holes = "drill";
+  ui::FastenerRequest req;
+  req.size = "M6";
+  req.nut = "iso4032";
+  req.dryRun = true;
+  const ui::FastenerFit fit = ui::FitFastenerThrough(state, pick, req);
+  INFO(fit.why);
+  CHECK_FALSE(fit.ok);
+  CHECK(fit.why.find("Exact") != std::string::npos);
+  CHECK(fit.why.find("too small") != std::string::npos);
+  // ...and `fit` names what holes "require" would drill: nothing.
+  pick.holes = "require";
+  pick.fit = "close";
+  const ui::FastenerFit withFit = ui::FitFastenerThrough(state, pick, req);
+  CHECK_FALSE(withFit.ok);
+  CHECK(withFit.why.find("`fit`") != std::string::npos);
 }

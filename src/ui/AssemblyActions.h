@@ -625,10 +625,19 @@ struct ThroughPick {
   glm::dvec3 atMm{0.0};
   std::optional<glm::dvec3> direction;
   std::string holes = "require"; // "require" | "drill"
-  std::string fit = "normal";    // "close" | "normal" | "loose"
+  // "close" | "normal" | "loose": the holes it DRILLS ("" = normal). Refused
+  // with holes "require", where nothing is drilled for it to size.
+  std::string fit;
 };
 FastenerFit FitFastenerThrough(AppState& state, const ThroughPick& through,
                                const FastenerRequest& request);
+
+namespace testing {
+// The next fit's placement refuses its piece after `pieces` more are placed,
+// once: how a test reaches a call that fails after it has changed something
+// (a drilled hole, a placed screw) and checks it takes all of it back.
+void FailFastenerPlacementAfter(int pieces);
+} // namespace testing
 
 // Stage 4: a row of fasteners along a panel edge or flange face, turned into a
 // HolePattern on the owning part, copied into each crossed layer, and filled
@@ -642,8 +651,10 @@ struct AlongPick {
   std::optional<int> count;
   std::optional<double> edgeDistanceMm;
   std::optional<double> endDistanceMm;
-  std::string holes = "drill"; // "drill" | "require"
-  std::string fit = "normal";  // "close" | "normal" | "loose"
+  // "drill" | "require", and stated: drilling a row into every part it
+  // crosses is not something a call does by default ("" is refused).
+  std::string holes;
+  std::string fit; // as ThroughPick::fit
 };
 struct AlongSkippedSite {
   glm::dvec3 atMm{0.0};

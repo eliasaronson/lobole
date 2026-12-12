@@ -61,7 +61,7 @@ ThroughPick ThroughPickOf(const AppState::FastenerTool& tool) {
   p.innerPath = tool.throughInner;
   p.atMm = tool.throughPoint;
   p.holes = tool.drillMissing ? "drill" : "require";
-  p.fit = tool.fit;
+  p.fit = tool.drillMissing ? tool.fit : std::string(); // sizes what it drills
   return p;
 }
 
@@ -149,6 +149,33 @@ void CloseFastenerTool(AppState& state) {
     state.slotPick = {};
 }
 
+namespace {
+// The size a `through` joint starts at, from the parts it clamps: the
+// largest of the offered sizes no thicker than the thinnest layer (a screw
+// about as thick as the thinnest plate is the usual proportion), and the
+// smallest when every layer is thinner. The stack is read with the smallest
+// size, whose probe fits any bore.
+std::string DerivedThroughSize(AppState& state,
+                               const AppState::FastenerTool& tool) {
+  static constexpr std::pair<const char*, double> kSizes[] = {
+      {"M3", 3.0}, {"M4", 4.0},   {"M5", 5.0},  {"M6", 6.0},
+      {"M8", 8.0}, {"M10", 10.0}, {"M12", 12.0}};
+  AppState::FastenerTool probe = tool;
+  probe.size = kSizes[0].first;
+  const FastenerFit fit = FitFastenerThrough(state, ThroughPickOf(probe),
+                                             RequestOf(probe, /*dryRun=*/true));
+  double thinnest = 0.0;
+  for (const auto& l : fit.layers)
+    if (l.thicknessMm > 0.0 && (thinnest == 0.0 || l.thicknessMm < thinnest))
+      thinnest = l.thicknessMm;
+  const char* best = kSizes[0].first;
+  for (const auto& [name, nominal] : kSizes)
+    if (nominal <= thinnest + 1e-6)
+      best = name;
+  return best;
+}
+} // namespace
+
 void RefreshFastenerFit(AppState& state) {
   AppState::FastenerTool& tool = state.fastenerTool;
   tool.ok = false;
@@ -160,6 +187,8 @@ void RefreshFastenerFit(AppState& state) {
   if (tool.throughMode) {
     if (!tool.hasThroughPoint || tool.throughOccurrence == 0)
       return;
+    if (tool.sizeDerived)
+      tool.size = DerivedThroughSize(state, tool);
     const FastenerFit fit = FitFastenerThrough(
         state, ThroughPickOf(tool), RequestOf(tool, /*dryRun=*/true));
     tool.ok = fit.ok;
@@ -467,6 +496,7 @@ void DrawFastenerToolWindow(AppState& state) {
       const std::string bid = std::string(sz) + "###fastener_size_" + sz;
       if (ImGui::Button(bid.c_str())) {
         tool.size = sz;
+        tool.sizeDerived = false;
         changed = true;
       }
       ImGui::EndDisabled();

@@ -270,6 +270,18 @@ def main():
                and len(through_fit["mates"]) == 1
                and findings(a) == [],
                f"through drill joint mismatch: {through_fit}, {findings(a)}")
+        # ...and it is the joint a rim pick on the hole it drilled derives:
+        # with the hardware gone, both read the same drilled stack and must
+        # answer the same screw, grip and length.
+        clear_screws()
+        drilled = [e for e in up_p.body().edges(circular=True)
+                   if e.center.z > 19.0]
+        expect(len(drilled) == 1, f"one drilled rim on up: {len(drilled)}")
+        via_rim = rig.bolt(drilled[0], up_occ, size="M10", nut="iso4032",
+                           dry_run=True)
+        for key in ("size", "grip_mm", "length_mm"):
+            expect(via_rim[key] == through_fit[key],
+                   f"{key}: rim {via_rim[key]} vs point {through_fit[key]}")
 
         # ---- Along an edge: drills both plates and bolts every kept site --
         a.new()
@@ -290,11 +302,20 @@ def main():
         along_fit = a.fit_fastener(
             along={"occurrence": up_row_occ.id, "edge": front_edges[0].ref,
                    "pitch_mm": 25.0},
-            size="M6", nut="iso4032")
-        expect(len(along_fit["fits"]) >= 3
+            size="M6", nut="iso4032", holes="drill")
+        # 100 mm at 25 mm with 12 mm (2d) ends: 76 usable, so 4 sites at
+        # 12.5, 37.5, 62.5, 87.5 -- each 12 mm (2d) in from the edge.
+        expect(len(along_fit["fits"]) == 4
                and along_fit.get("pattern")
                and findings(a) == [],
                f"along edge joint mismatch: {along_fit}, {findings(a)}")
+        by_id = {o["id"]: o for o in a.list_occurrences()["occurrences"]}
+        at = sorted(by_id[f["occurrence"]]["transform"]["position"]
+                    for f in along_fit["fits"])
+        xs = [round(p[0], 3) for p in at]
+        ys = {round(p[1], 3) for p in at}
+        expect(xs == [12.5, 37.5, 62.5, 87.5] and ys == {12.0},
+               f"row pitch/edge distance: x {xs}, y {ys}")
 
         print("fastener_stack_smoke: ok")
     finally:

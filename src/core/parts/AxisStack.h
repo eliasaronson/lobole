@@ -38,6 +38,9 @@ struct StackSegment {
   uint64_t occurrence = 0;
   double enter = 0.0;
   double exit = 0.0;
+  // ...and the occurrences below `occurrence` down to it: in a sub-assembly
+  // that places one part twice, the root and the part name two leaves.
+  std::vector<uint64_t> innerIds;
   [[nodiscard]] double thickness() const { return exit - enter; }
 };
 
@@ -48,6 +51,7 @@ struct PlacedBody {
   std::string part;
   uint64_t partId = 0;
   uint64_t occurrence = 0;
+  std::vector<uint64_t> innerIds; // the leaf below `occurrence`
 };
 
 // Every solid the fastener passes through, ordered by distance from `origin`

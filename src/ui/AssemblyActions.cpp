@@ -16,7 +16,7 @@
 #include "ui/CamTool.h"  // RunCamVerification
 #include "ui/DocumentSlots.h"
 #include "ui/DrawingActions.h" // ConfiguredPartDocument
-#include "ui/JobActions.h" // JobPlacedBodies
+#include "ui/JobActions.h"     // JobPlacedBodies
 #include "ui/ProjectActions.h"
 #include "ui/SelectionPipeline.h"
 #include "ui/ViewActions.h"
@@ -151,11 +151,53 @@ void RestoreAssembly(AppState& state, AssemblyDocument restored) {
 }
 } // namespace
 
+namespace {
+// The part edits made as part of assembly step `stamp`, undone (`undo`) or
+// redone on each part's own stack -- each only while it is that stack's top,
+// so one already taken back in the part's tab is not taken twice. After the
+// step's own snapshot is taken and before the assembly is restored, so the
+// restored pose solves against these parts.
+void StepPartEdits(AppState& state, uint64_t stamp, bool undo) {
+  const auto it = state.assemblyHistory.partSteps.find(stamp);
+  if (it == state.assemblyHistory.partSteps.end())
+    return;
+  bool any = false;
+  const auto& steps = it->second;
+  for (size_t k = 0; k < steps.size(); k++) {
+    const auto& [slotId, partStamp] =
+        undo ? steps[steps.size() - 1 - k] : steps[k];
+    for (size_t i = 0; i < state.parts.size(); i++) {
+      PartSlot& slot = state.parts[i];
+      if (slot.id != slotId)
+        continue;
+      // The open tab's document and stack live in AppState while it is open.
+      const bool open = static_cast<int>(i) == state.activePart;
+      Document* doc = open ? state.document.get() : slot.doc.get();
+      CommandStack* cs = open ? state.commands.get() : slot.commands.get();
+      if (doc == nullptr || cs == nullptr)
+        continue;
+      if (undo && cs->TopUndoStamp() == partStamp) {
+        cs->Undo(*doc);
+      } else if (!undo && cs->TopRedoStamp() == partStamp) {
+        cs->Redo(*doc);
+      } else {
+        continue;
+      }
+      doc->Regenerate();
+      any = true;
+    }
+  }
+  if (any)
+    RefreshLinks(state, /*notice=*/false, /*follow=*/true);
+}
+} // namespace
+
 bool UndoAssembly(AppState& state) {
   if (!state.assembly || state.assemblyHistory.undo.empty())
     return false;
   LOG_INFO("undo: assembly");
   state.assemblyHistory.redo.push_back(*state.assembly);
+  StepPartEdits(state, state.assemblyHistory.undoStamps.back(), true);
   state.assemblyHistory.redoStamps.push_back(
       state.assemblyHistory.undoStamps.back());
   state.assemblyHistory.undoStamps.pop_back();
@@ -171,6 +213,7 @@ bool RedoAssembly(AppState& state) {
     return false;
   LOG_INFO("redo: assembly");
   state.assemblyHistory.undo.push_back(*state.assembly);
+  StepPartEdits(state, state.assemblyHistory.redoStamps.back(), false);
   state.assemblyHistory.undoStamps.push_back(
       state.assemblyHistory.redoStamps.back());
   state.assemblyHistory.redoStamps.pop_back();

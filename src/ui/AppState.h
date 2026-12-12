@@ -1106,6 +1106,12 @@ struct AssemblyHistory {
   // can compare this tab's most recent edit against a project-variable edit.
   std::vector<uint64_t> undoStamps;
   std::vector<uint64_t> redoStamps;
+  // Part edits made as part of one assembly step, keyed by that step's stamp
+  // (kept across undo and redo): {part slot id, the part command's stamp}.
+  // Undoing or redoing the step undoes or redoes each of them on its part's
+  // stack, when it is still that stack's top -- a fastener and the holes it
+  // drilled are one Ctrl+Z (docs/parts/README.md#placing-is-one-undo-step).
+  std::map<uint64_t, std::vector<std::pair<uint64_t, uint64_t>>> partSteps;
 };
 
 // Snapshot-based undo for a drawing tab (the AssemblyHistory pattern): a
@@ -2556,7 +2562,10 @@ struct AppState {
     std::vector<uint64_t> throughInner;
     glm::dvec3 throughPoint{0.0};
     bool hasThroughPoint = false;
-    std::string size = "M6";
+    // The screw size for a `through` joint: derived from the stack when a
+    // point is picked (sizeDerived) until a size button is pressed.
+    std::string size;
+    bool sizeDerived = true;
     bool drillMissing = true;
     std::string fit = "normal";
     std::vector<ThroughLayerResult> throughLayers;

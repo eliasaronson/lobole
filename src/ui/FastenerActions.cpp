@@ -593,6 +593,23 @@ bool ResolveFarEnd(const std::vector<assembly::FlatInstance>& flat,
   return true;
 }
 
+// testing::FailFastenerPlacementAfter's count: pieces still to place before
+// one is refused (-1: none is).
+int g_failPlacementAfter = -1;
+
+// Takes the assembly back to its last snapshot and forgets the step: a
+// placement that failed half way leaves neither its parts nor a redo.
+void UndoAssemblyStepUnrecorded(AppState& state) {
+  auto& h = state.assemblyHistory;
+  const size_t redo = h.redo.size();
+  if (!UndoAssembly(state))
+    return;
+  if (h.redo.size() > redo) {
+    h.redo.pop_back();
+    h.redoStamps.pop_back();
+  }
+}
+
 bool CommitFastenerJoint(AppState& state,
                          const std::vector<assembly::FlatInstance>& flat,
                          const FastenerRequest& request,
@@ -605,13 +622,32 @@ bool CommitFastenerJoint(AppState& state,
   for (size_t i = 0; i < fit.plan.size(); i++) {
     const PlannedPart& part = fit.plan[i];
     std::string loose;
-    const uint64_t id =
-        PlaceFastener(state, part.standard, part.size, part.length,
-                      i == 0 ? request.drive : std::string{}, part.position,
-                      part.orientation, &fit.why, part.ridesOn, &loose, false);
+    uint64_t id = 0;
+    if (g_failPlacementAfter == 0) {
+      g_failPlacementAfter = -1;
+      fit.why = "placing " + part.standard + " " + part.size +
+                " failed (testing::FailFastenerPlacementAfter)";
+    } else {
+      if (g_failPlacementAfter > 0)
+        --g_failPlacementAfter;
+      id = PlaceFastener(state, part.standard, part.size, part.length,
+                         i == 0 ? request.drive : std::string{}, part.position,
+                         part.orientation, &fit.why, part.ridesOn, &loose,
+                         false);
+    }
     if (id == 0) {
-      if (fit.placed.empty() && ownStep)
-        DropAssemblySnapshot(state);
+      // Nothing of a refused joint stays: the screw placed before its nut
+      // failed goes too, and so does the step.
+      // (Without its own step the caller's step takes it back: it reads
+      // `placed` to know there is something to take.)
+      if (ownStep) {
+        if (!fit.placed.empty())
+          UndoAssemblyStepUnrecorded(state);
+        else
+          DropAssemblySnapshot(state);
+        fit.placed.clear();
+        fit.parts.clear();
+      }
       fit.ok = false;
       return false;
     }
@@ -627,14 +663,14 @@ bool CommitFastenerJoint(AppState& state,
   const auto inJoint = [&](const parts::StackSegment& seg) {
     return seg.enter < joinEnds - 1e-3;
   };
-  const auto instFor = [&](uint64_t occ,
-                           uint64_t partId) -> const assembly::FlatInstance* {
+  // The leaf a segment is in, by its whole path: a sub-assembly may place
+  // one part twice, and the root and the part alone name either.
+  const auto instFor =
+      [&](const parts::StackSegment& seg) -> const assembly::FlatInstance* {
     for (const assembly::FlatInstance& inst : flat)
-      if (inst.rootOccurrenceId == occ && inst.partId == partId &&
+      if (inst.rootOccurrenceId == seg.occurrence &&
+          inst.partId == seg.partId && inst.innerIds == seg.innerIds &&
           inst.part != nullptr)
-        return &inst;
-    for (const assembly::FlatInstance& inst : flat)
-      if (inst.rootOccurrenceId == occ && inst.part != nullptr)
         return &inst;
     return nullptr;
   };
@@ -642,11 +678,12 @@ bool CommitFastenerJoint(AppState& state,
   for (const parts::StackSegment& seg : stack) {
     if (!inJoint(seg))
       continue;
-    const assembly::FlatInstance* si = instFor(seg.occurrence, seg.partId);
+    const assembly::FlatInstance* si = instFor(seg);
     if (si != nullptr && SoleFastenerOf(si->part) != nullptr)
       continue;
     if (!spanned.empty() && spanned.back()->occurrence == seg.occurrence &&
-        spanned.back()->partId == seg.partId)
+        spanned.back()->partId == seg.partId &&
+        spanned.back()->innerIds == seg.innerIds)
       continue;
     spanned.push_back(&seg);
   }
@@ -691,11 +728,11 @@ bool CommitFastenerJoint(AppState& state,
   for (size_t i = 0; i + 1 < spanned.size(); i++) {
     const parts::StackSegment& nearSeg = *spanned[i];
     const parts::StackSegment& next = *spanned[i + 1];
-    if (nearSeg.occurrence == next.occurrence && nearSeg.partId == next.partId)
+    if (nearSeg.occurrence == next.occurrence &&
+        nearSeg.partId == next.partId && nearSeg.innerIds == next.innerIds)
       continue;
-    const assembly::FlatInstance* a =
-        instFor(nearSeg.occurrence, nearSeg.partId);
-    const assembly::FlatInstance* b = instFor(next.occurrence, next.partId);
+    const assembly::FlatInstance* a = instFor(nearSeg);
+    const assembly::FlatInstance* b = instFor(next);
     if (a == nullptr || b == nullptr)
       continue;
     const auto by =
@@ -762,6 +799,7 @@ FastenerFit FitOne(AppState& state, const RimPick& rim,
       pb.part = inst.path.empty() ? body.name : inst.path;
       pb.partId = inst.partId;
       pb.occurrence = inst.rootOccurrenceId;
+      pb.innerIds = inst.innerIds;
       placed.push_back(pb);
     }
     // An ElementRef names a feature, and a part that does not contain that
@@ -1724,7 +1762,7 @@ PatternFastenerFit FitFastenersToPattern(AppState& state,
       if (done.empty() && f.placed.empty())
         DropAssemblySnapshot(state);
       else
-        (void)UndoAssembly(state);
+        UndoAssemblyStepUnrecorded(state);
       return fail("hole " + std::to_string(out.holes[k]) + " of '" + out.label +
                   "': " + f.why + " (nothing was placed)");
     }
@@ -1821,6 +1859,101 @@ bool ExecuteFeatureBatch(AppState& state, Document& doc,
   return true;
 }
 
+// Everything one fit_fastener call changes -- holes on each part's own
+// stack, placements on the assembly's -- held as ONE edit
+// (docs/parts/README.md#placing-is-one-undo-step). Abandon() takes all of it
+// back and puts every redo stack as it was, so a refused or failed call
+// changes nothing; Commit() leaves one assembly step whose undo and redo take
+// the holes with it (AssemblyHistory::partSteps).
+class FastenerEdit {
+public:
+  explicit FastenerEdit(AppState& state)
+      : m_state(state), m_asmUndo(state.assemblyHistory.undo.size()),
+        m_asmRedo(state.assemblyHistory.redo),
+        m_asmRedoStamps(state.assemblyHistory.redoStamps) {}
+  FastenerEdit(const FastenerEdit&) = delete;
+  FastenerEdit& operator=(const FastenerEdit&) = delete;
+
+  // Before the first command on `doc`: where its stack stands.
+  void Touch(Document& doc) {
+    for (const Part& p : m_parts)
+      if (p.doc == &doc)
+        return;
+    CommandStack* cs = CommandsOfPart(m_state, doc);
+    if (cs == nullptr)
+      return;
+    uint64_t slotId = 0;
+    for (size_t i = 0; i < m_state.parts.size(); i++)
+      if (m_state.parts[i].doc.get() == &doc ||
+          (static_cast<int>(i) == m_state.activePart &&
+           m_state.document.get() == &doc))
+        slotId = m_state.parts[i].id;
+    m_parts.push_back({slotId, &doc, cs, cs->UndoDepth(), cs->MarkRedo()});
+  }
+
+  void Abandon() {
+    auto& h = m_state.assemblyHistory;
+    while (h.undo.size() > m_asmUndo && UndoAssembly(m_state)) {
+    }
+    h.redo = m_asmRedo;
+    h.redoStamps = m_asmRedoStamps;
+    bool any = false;
+    for (auto it = m_parts.rbegin(); it != m_parts.rend(); ++it) {
+      if (it->cs->RollbackSince(it->depth, *it->doc) > 0) {
+        it->doc->Regenerate();
+        any = true;
+      }
+      if (it->cs->UndoDepth() == it->depth)
+        (void)it->cs->RestoreRedo(it->redo);
+    }
+    if (any)
+      RefreshLinks(m_state, /*notice=*/false, /*follow=*/true);
+    m_parts.clear();
+  }
+
+  void Commit(const std::string& label) {
+    auto& h = m_state.assemblyHistory;
+    std::vector<std::pair<uint64_t, uint64_t>> steps;
+    // The assembly's steps since the mark become one: the state before the
+    // first, stamped as the last, carrying every part edit linked to any.
+    if (h.undo.size() > m_asmUndo) {
+      for (size_t i = m_asmUndo; i < h.undoStamps.size(); i++)
+        if (auto it = h.partSteps.find(h.undoStamps[i]);
+            it != h.partSteps.end()) {
+          steps.insert(steps.end(), it->second.begin(), it->second.end());
+          h.partSteps.erase(it);
+        }
+      const uint64_t last = h.undoStamps.back();
+      h.undo.resize(m_asmUndo + 1);
+      h.undoStamps.resize(m_asmUndo + 1);
+      h.undoStamps.back() = last;
+    }
+    for (const Part& p : m_parts) {
+      if (p.cs->UndoDepth() <= p.depth)
+        continue;
+      p.cs->CoalesceSince(p.depth, label);
+      steps.emplace_back(p.slotId, p.cs->TopUndoStamp());
+    }
+    if (h.undo.size() > m_asmUndo && !steps.empty())
+      h.partSteps[h.undoStamps.back()] = std::move(steps);
+    m_parts.clear();
+  }
+
+private:
+  struct Part {
+    uint64_t slotId;
+    Document* doc;
+    CommandStack* cs;
+    size_t depth;
+    CommandStack::RedoMark redo;
+  };
+  AppState& m_state;
+  size_t m_asmUndo;
+  std::vector<AssemblyDocument> m_asmRedo;
+  std::vector<uint64_t> m_asmRedoStamps;
+  std::vector<Part> m_parts;
+};
+
 std::string NonDrillableReason(const Document* doc,
                                const std::string& displayName) {
   if (doc == nullptr)
@@ -1862,6 +1995,7 @@ BuildPlacedBodies(const std::vector<assembly::FlatInstance>& flat) {
       pb.part = inst.path.empty() ? body.name : inst.path;
       pb.partId = inst.partId;
       pb.occurrence = inst.rootOccurrenceId;
+      pb.innerIds = inst.innerIds;
       placed.push_back(pb);
     }
   }
@@ -1968,9 +2102,10 @@ std::string FmtDia(double v) {
 
 } // namespace
 
-FastenerFit FitFastenerThrough(AppState& state, const ThroughPick& through,
+FastenerFit FitFastenerThrough(AppState& state, const ThroughPick& picked,
                                const FastenerRequest& request) {
   FastenerFit fit;
+  ThroughPick through = picked;
   const auto fail = [&](const std::string& why) -> FastenerFit {
     fit.ok = false;
     fit.why = why;
@@ -1984,6 +2119,12 @@ FastenerFit FitFastenerThrough(AppState& state, const ThroughPick& through,
   if (through.holes != "require" && through.holes != "drill")
     return fail("\"" + through.holes +
                 "\" is not a valid `holes` mode — accepted: require, drill");
+  if (through.holes == "require" && !through.fit.empty())
+    return fail("`fit` sizes the holes fit_fastener drills, and with holes "
+                "\"require\" it drills none: drop `fit`, or ask for holes "
+                "\"drill\"");
+  if (through.fit.empty())
+    through.fit = "normal";
   if (through.fit != "close" && through.fit != "normal" &&
       through.fit != "loose")
     return fail("\"" + through.fit +
@@ -2057,8 +2198,30 @@ FastenerFit FitFastenerThrough(AppState& state, const ThroughPick& through,
       through.direction
           ? std::optional<glm::dvec3>(-glm::normalize(*through.direction))
           : std::nullopt;
-  const FaceAtPointResult faceRes =
+  FaceAtPointResult faceRes =
       FaceAtPoint(state, headConn, through.atMm, toward);
+  // A point at the mouth of a hole already there -- a row's site over the
+  // holes it requires -- has no face under it: the face is the one around
+  // the hole, read just outside the widest clearance hole of the size, in
+  // the plane square to the stated direction. Without a direction there is
+  // no plane to look in, and the point stays refused.
+  if (!faceRes.face.IsSet() && through.direction) {
+    const glm::dvec3 d = glm::normalize(*through.direction);
+    const glm::dvec3 u = glm::normalize(glm::cross(
+        d, std::abs(d.z) < 0.9 ? glm::dvec3(0, 0, 1) : glm::dvec3(1, 0, 0)));
+    const glm::dvec3 v = glm::cross(d, u);
+    const double mouth =
+        0.5 * parts::WidestClearance(request.size, nullptr).value_or(*nominal) +
+        0.25;
+    for (int k = 0; k < 8 && !faceRes.face.IsSet(); k++) {
+      const double a = k * M_PI / 4.0;
+      const glm::dvec3 at =
+          through.atMm + mouth * (std::cos(a) * u + std::sin(a) * v);
+      FaceAtPointResult around = FaceAtPoint(state, headConn, at, toward);
+      if (around.face.IsSet() && glm::dot(around.normal, d) < -1.0 + 1e-6)
+        faceRes = std::move(around);
+    }
+  }
   if (!faceRes.face.IsSet())
     return fail(faceRes.why);
 
@@ -2173,10 +2336,12 @@ FastenerFit FitFastenerThrough(AppState& state, const ThroughPick& through,
     bool existingTapped = false;
   };
   std::vector<LayerGroup> groups;
+  // The leaf the segment is in: its root, the path below it AND the part,
+  // since a sub-assembly may place one part twice.
   const auto instForSeg = [&](const parts::StackSegment& s) {
     for (const assembly::FlatInstance& inst : flat)
       if (inst.rootOccurrenceId == s.occurrence && inst.partId == s.partId &&
-          inst.part != nullptr)
+          inst.innerIds == s.innerIds && inst.part != nullptr)
         return &inst;
     return static_cast<const assembly::FlatInstance*>(nullptr);
   };
@@ -2260,6 +2425,7 @@ FastenerFit FitFastenerThrough(AppState& state, const ThroughPick& through,
       pb.part = g.inst->path;
       pb.partId = g.inst->partId;
       pb.occurrence = g.inst->rootOccurrenceId;
+      pb.innerIds = g.inst->innerIds;
       ownPlaced.push_back(pb);
     }
     const std::vector<parts::BoreOnAxis> bores = parts::BoresOnAxis(
@@ -2350,10 +2516,13 @@ FastenerFit FitFastenerThrough(AppState& state, const ThroughPick& through,
             jointLimitEnd = std::min(jointLimitEnd, matchingBore->exit);
           }
         } else {
-          if (matchingBore->diameter < *nominal - 1e-3) {
+          // A bore no wider than the screw is not a clearance hole: an M6
+          // does not pass a 6.0 mm bore.
+          if (matchingBore->diameter <= *nominal + 1e-3) {
             layerError = "existing hole in " + g.inst->path + " is " +
                          Mm(matchingBore->diameter) +
-                         " across, which is too small for " + request.size;
+                         " across, which is too small for " + request.size +
+                         " to pass";
             break;
           }
           const double radialClr =
@@ -2731,33 +2900,37 @@ FastenerFit FitFastenerThrough(AppState& state, const ThroughPick& through,
   if (!firstRefusal.empty())
     return fail(firstRefusal);
 
-  // Commit phase: drill all pending parts first, rolling back all parts if any
-  // feature fails to build.
-  std::vector<Document*> drilledDocs;
+  // Commit phase: drill every pending part, then place: ONE edit, taken
+  // back whole if any step of it fails.
+  FastenerEdit edit(state);
+  bool drilled = false;
   for (const DrillPlan& dp : drillPlans) {
     // Edit the live part document when drilling holes.
     Document* doc = PartDocById(state, dp.partId);
     if (doc == nullptr) {
-      for (Document* prev : drilledDocs)
-        if (CommandStack* cs = CommandsOfPart(state, *prev))
-          (void)cs->Undo(*prev);
+      edit.Abandon();
       return fail("target part disappeared before drilling");
     }
     const bool needsMargin =
         !dp.throughBody && !dp.entryHit.planar &&
         !HasMaterialPastExit(*doc, dp.localOrigin, dp.localDir, dp.exit,
                              probeRadius);
+    // A curved entry (a tube's wall) dips inside the hole's footprint by at
+    // most the drill's radius (the sagitta of a wall at least that round):
+    // the hole starts that far out so its first cut is in air.
+    const double leadIn = 0.5 * dp.drillDia;
     const double safeStart = [&] {
       if (!needsMargin)
         return dp.enter;
-      const double shifted = dp.enter - 0.5;
+      const double shifted = dp.enter - leadIn;
       for (const Body& b : doc->GetBodies())
         if (!b.reference && b.shape.IsValid() &&
             b.shape.ContainsPoint(dp.localOrigin + dp.localDir * shifted))
           return dp.enter;
       return shifted;
     }();
-    const double safeDepth = (dp.exit - safeStart) + (needsMargin ? 0.5 : 0.0);
+    const double safeDepth =
+        (dp.exit - safeStart) + (needsMargin ? leadIn : 0.0);
 
     const glm::dvec3 pStart = dp.localOrigin + dp.localDir * safeStart;
     glm::dvec3 skNormal = -dp.localDir;
@@ -2805,16 +2978,15 @@ FastenerFit FitFastenerThrough(AppState& state, const ThroughPick& through,
                        static_cast<HoleFeature&>(f).sketchId = skRaw->GetId();
                      }});
     std::string drillWhy;
+    edit.Touch(*doc);
     if (!ExecuteFeatureBatch(state, *doc, std::move(batch),
                              "Drill " + dp.holeName, drillWhy)) {
-      for (Document* prev : drilledDocs)
-        if (CommandStack* cs = CommandsOfPart(state, *prev))
-          (void)cs->Undo(*prev);
+      edit.Abandon();
       return fail("drilling " + dp.holeName + " failed: " + drillWhy);
     }
-    drilledDocs.push_back(doc);
+    drilled = true;
   }
-  if (!drilledDocs.empty()) {
+  if (drilled) {
     RefreshLinks(state, /*notice=*/false, /*follow=*/true);
     flat = FlattenActiveAssembly(state);
     const std::vector<parts::PlacedBody> newPlaced = BuildPlacedBodies(flat);
@@ -2823,16 +2995,23 @@ FastenerFit FitFastenerThrough(AppState& state, const ThroughPick& through,
 
   if (!CommitFastenerJoint(state, flat, request, origin, -dir,
                            std::max(*nominal * 0.5, clearanceDrillDia * 0.5),
-                           stack, stackEnd, /*ownStep=*/true, fit))
+                           stack, stackEnd, /*ownStep=*/true, fit)) {
+    edit.Abandon();
+    fit.placed.clear();
+    fit.parts.clear();
+    fit.occurrence = 0;
     return fit;
+  }
+  edit.Commit("Fasten " + fit.size);
   return fit;
 }
 
 // ---- Stage 4: A row of fasteners (fit_fastener {along}) ---------------------
 
-AlongFastenerFit FitFastenersAlong(AppState& state, const AlongPick& along,
+AlongFastenerFit FitFastenersAlong(AppState& state, const AlongPick& picked,
                                    const FastenerRequest& request) {
   AlongFastenerFit out;
+  AlongPick along = picked;
   const auto fail = [&](const std::string& why) -> AlongFastenerFit {
     out.ok = false;
     out.why = why;
@@ -2863,10 +3042,21 @@ AlongFastenerFit FitFastenersAlong(AppState& state, const AlongPick& along,
   if (along.endDistanceMm &&
       (!std::isfinite(*along.endDistanceMm) || *along.endDistanceMm < 0.0))
     return fail("along.end_distance_mm must be non-negative");
+  if (along.holes.empty())
+    return fail("fit_fastener {along} needs `holes`: \"drill\" (drill the row "
+                "through every part it crosses) or \"require\" (every part "
+                "already has its holes)");
   if (along.holes != "drill" && along.holes != "require")
     return fail("\"" + along.holes +
                 "\" is not a valid `holes` mode — accepted: drill, require");
-  if (along.fit != "close" && along.fit != "normal" && along.fit != "loose")
+  if (along.holes == "require" && !along.fit.empty())
+    return fail("`fit` sizes the holes fit_fastener drills, and with holes "
+                "\"require\" it drills none: drop `fit`, or ask for holes "
+                "\"drill\"");
+  if (along.holes == "drill" && along.fit.empty())
+    along.fit = "normal";
+  if (along.holes == "drill" && along.fit != "close" && along.fit != "normal" &&
+      along.fit != "loose")
     return fail("\"" + along.fit +
                 "\" is not a valid `fit` — accepted: close, normal, loose");
 
@@ -2878,7 +3068,10 @@ AlongFastenerFit FitFastenersAlong(AppState& state, const AlongPick& along,
   std::string why;
   if (!parts::Dimensions(screwProfile->stem, request.size, &why))
     return fail(why);
-  const parts::Fit clearanceFitEnum = *parts::FitFromName(along.fit);
+  // The holes a row would drill, which size its sites even when it drills
+  // none (holes "require": the footprint each site must clear).
+  const parts::Fit clearanceFitEnum =
+      *parts::FitFromName(along.fit.empty() ? "normal" : along.fit);
   const auto holeDiaOpt =
       parts::HoleDiameter(request.size, clearanceFitEnum, 0.0, &why);
   if (!holeDiaOpt)
@@ -2958,8 +3151,11 @@ AlongFastenerFit FitFastenersAlong(AppState& state, const AlongPick& along,
       if (n == 1) {
         s.push_back(0.5 * spanLen);
       } else {
+        // A span shorter than two end distances: the ends come in by a
+        // quarter of the half-span (an eighth of it), so `count` still
+        // spreads over the span rather than collapsing to its middle.
         const double effEnd = (!userEndDist && spanLen < 2.0 * endDist)
-                                  ? 0.5 * spanLen * 0.25
+                                  ? 0.25 * (0.5 * spanLen)
                                   : endDist;
         const double usable = spanLen - 2.0 * effEnd;
         if (usable >= 0.0) {
@@ -3028,8 +3224,11 @@ AlongFastenerFit FitFastenersAlong(AppState& state, const AlongPick& along,
         const auto sMid = Measure::SampleEdgeOnFace(body, edgeIdx, fi,
                                                     0.5 * mid->totalLengthMm);
         if (sMid) {
+          // Probe just inside the edge -- by the screw's radius, or the
+          // edge distance if that is less -- for whatever lies under this
+          // face: the face that meets a second part is the one to drill.
           const glm::dvec3 pLocal =
-              sMid->point + sMid->inward * std::min(edgeDist, 2.0);
+              sMid->point + sMid->inward * std::min(edgeDist, 0.5 * *nominal);
           const glm::dvec3 pWorld =
               glm::dvec3(ownerLeaf->world * glm::dvec4(pLocal, 1.0));
           const glm::dvec3 dWorld = glm::normalize(
@@ -3223,7 +3422,7 @@ AlongFastenerFit FitFastenersAlong(AppState& state, const AlongPick& along,
       const assembly::FlatInstance* inst = nullptr;
       for (const assembly::FlatInstance& f : flat)
         if (f.rootOccurrenceId == seg.occurrence && f.partId == seg.partId &&
-            f.part != nullptr) {
+            f.innerIds == seg.innerIds && f.part != nullptr) {
           inst = &f;
           break;
         }
@@ -3281,6 +3480,32 @@ AlongFastenerFit FitFastenersAlong(AppState& state, const AlongPick& along,
         break;
       }
 
+      // With holes "require" a layer's own hole on this axis is the joint's
+      // hole, not an opening the footprint must clear (measured from beside
+      // the axis, its wall read as an edge 0.4 mm away and skipped every
+      // site): where it lies is its designer's call, and the through joint
+      // each site becomes checks its size and its line.
+      if (along.holes == "require") {
+        std::vector<parts::PlacedBody> own;
+        for (const Body& b : sl.inst->part->GetBodies()) {
+          if (b.reference)
+            continue;
+          parts::PlacedBody pb;
+          pb.body = &b;
+          pb.world = sl.inst->world;
+          pb.part = sl.inst->path;
+          pb.partId = sl.inst->partId;
+          pb.occurrence = sl.inst->rootOccurrenceId;
+          pb.innerIds = sl.inst->innerIds;
+          own.push_back(pb);
+        }
+        const auto bores = parts::BoresOnAxis(own, cand.worldPt, worldDrillDir,
+                                              sl.exit + 1.0, *nominal * 0.5);
+        if (std::any_of(bores.begin(), bores.end(), [&](const auto& b) {
+              return b.enter < sl.exit && b.exit > sl.enter;
+            }))
+          continue;
+      }
       const double reqR =
           (li == 0) ? headFootR
                     : (li + 1 == siteLayers.size() ? farFootR : holeR);
@@ -3334,7 +3559,8 @@ AlongFastenerFit FitFastenersAlong(AppState& state, const AlongPick& along,
     for (const SiteLayer& sl : siteLayers) {
       ks.layerInsts.push_back(sl.inst);
       ks.layerSegs.push_back({sl.inst->path, sl.inst->partId,
-                              sl.inst->rootOccurrenceId, sl.enter, sl.exit});
+                              sl.inst->rootOccurrenceId, sl.enter, sl.exit,
+                              sl.inst->innerIds});
       for (const std::string& sh :
            OtherPlacementsOf(flat, sl.inst->partId, sl.inst->rootOccurrenceId,
                              sl.inst->innerIds))
@@ -3367,7 +3593,9 @@ AlongFastenerFit FitFastenersAlong(AppState& state, const AlongPick& along,
   }
 
   if (along.holes == "require") {
-    // All layers already have holes: place via FitFastenerThrough per site.
+    // All layers already have holes: place via FitFastenerThrough per site,
+    // as ONE edit -- a later site refused takes the earlier ones back.
+    FastenerEdit edit(state);
     for (const KeptSite& ks : kept) {
       ThroughPick tp;
       tp.occurrence = along.occurrence;
@@ -3379,12 +3607,17 @@ AlongFastenerFit FitFastenersAlong(AppState& state, const AlongPick& along,
       FastenerRequest r = request;
       r.dryRun = false;
       FastenerFit f = FitFastenerThrough(state, tp, r);
-      if (!f.ok)
+      if (!f.ok) {
+        edit.Abandon();
+        out.fits.clear();
+        out.locatedBy = 0;
         return fail(f.why);
+      }
       if (out.locatedBy == 0 && f.locatedBy != 0)
         out.locatedBy = f.locatedBy;
       out.fits.push_back(std::move(f));
     }
+    edit.Commit("Fasten a row of " + request.size);
     out.ok = true;
     return out;
   }
@@ -3431,12 +3664,9 @@ AlongFastenerFit FitFastenersAlong(AppState& state, const AlongPick& along,
       rowX = glm::normalize(proj);
   }
 
-  std::vector<Document*> modifiedDocs;
-  const auto rollbackAll = [&] {
-    for (Document* d : modifiedDocs)
-      if (CommandStack* cs = CommandsOfPart(state, *d))
-        (void)cs->Undo(*d);
-  };
+  // The pattern, its copies, their holes and the fasteners: ONE edit.
+  FastenerEdit edit(state);
+  const auto rollbackAll = [&] { edit.Abandon(); };
 
   std::vector<BatchFeature> ownerBatch;
   const std::string patBaseName =
@@ -3533,12 +3763,14 @@ AlongFastenerFit FitFastenersAlong(AppState& state, const AlongPick& along,
                           static_cast<HoleFeature&>(f).patternId =
                               ownerPatRaw->GetId();
                         }});
+  edit.Touch(*ownerDoc);
   if (!ExecuteFeatureBatch(state, *ownerDoc, std::move(ownerBatch),
-                           "Row pattern " + patBaseName, why))
+                           "Row pattern " + patBaseName, why)) {
+    rollbackAll();
     return fail("creating hole pattern on " + ownerLeaf->path +
                 " failed: " + why);
+  }
   const uint64_t ownerPatId = ownerPatRaw->GetId();
-  modifiedDocs.push_back(ownerDoc);
   out.holesCut.push_back(ownerLeaf->path + ": " + ownerHoleName);
   out.patternId = ownerPatId;
 
@@ -3550,15 +3782,25 @@ AlongFastenerFit FitFastenersAlong(AppState& state, const AlongPick& along,
       ownerLeaf->world *
       glm::dvec4(assembly::HandedPoint(jX, ownerLeaf->mirrored), 0.0)));
 
-  // Copy into every other layer touched by the kept sites (deduplicated by
-  // partId).
+  // Copy into every other layer ANY kept site crosses (deduplicated by
+  // partId): a row across two brackets drills both, each from the first
+  // site that crosses it -- its depth, and whether it is that site's last
+  // layer (tapped), are that site's.
+  struct LayerAt {
+    const assembly::FlatInstance* inst = nullptr;
+    const KeptSite* site = nullptr;
+    size_t index = 0; // in site->layerInsts
+  };
+  std::vector<LayerAt> layersToCopy;
   std::set<uint64_t> copiedParts{ownerLeaf->partId};
-  const auto& firstLayers = kept.front().layerInsts;
-  for (size_t li = 1; li < firstLayers.size(); li++) {
-    const assembly::FlatInstance* inst = firstLayers[li];
-    if (copiedParts.contains(inst->partId))
-      continue;
-    copiedParts.insert(inst->partId);
+  for (const KeptSite& ks : kept)
+    for (size_t li = 1; li < ks.layerInsts.size(); li++)
+      if (copiedParts.insert(ks.layerInsts[li]->partId).second)
+        layersToCopy.push_back({ks.layerInsts[li], &ks, li});
+  for (const LayerAt& layer : layersToCopy) {
+    const assembly::FlatInstance* inst = layer.inst;
+    const KeptSite& site = *layer.site;
+    const size_t li = layer.index;
     // Edit the live part document when copying the pattern.
     Document* docK = PartDocById(state, inst->partId);
     if (docK == nullptr) {
@@ -3571,7 +3813,7 @@ AlongFastenerFit FitFastenersAlong(AppState& state, const AlongPick& along,
       return fail(room);
     }
 
-    const parts::StackSegment& segK = kept.front().layerSegs[li];
+    const parts::StackSegment& segK = site.layerSegs[li];
     const glm::dmat4 toK = glm::inverse(inst->world);
     const glm::dvec3 kPt = assembly::HandedPoint(
         glm::dvec3(toK * glm::dvec4(worldJOrigin, 1.0)), inst->mirrored);
@@ -3580,8 +3822,7 @@ AlongFastenerFit FitFastenersAlong(AppState& state, const AlongPick& along,
     const glm::dvec3 kRowX = glm::normalize(assembly::HandedPoint(
         glm::dvec3(toK * glm::dvec4(worldJX, 0.0)), inst->mirrored));
     const glm::dvec3 kSite0 = assembly::HandedPoint(
-        glm::dvec3(toK * glm::dvec4(kept.front().worldPt, 1.0)),
-        inst->mirrored);
+        glm::dvec3(toK * glm::dvec4(site.worldPt, 1.0)), inst->mirrored);
 
     parts::AxisFaceHit kEntryHit, kExitHit;
     parts::RayIntervalFaces(docK->GetBodies(), kSite0, kDrillDir, segK.enter,
@@ -3661,7 +3902,7 @@ AlongFastenerFit FitFastenersAlong(AppState& state, const AlongPick& along,
     }
     HolePatternFeature* copyPatRaw = copyPat.get();
 
-    const bool isLast = (li + 1 == firstLayers.size());
+    const bool isLast = (li + 1 == site.layerInsts.size());
     const bool kTapped = isLast && request.nut.empty();
     const bool kSingleBody =
         std::count_if(docK->GetBodies().begin(), docK->GetBodies().end(),
@@ -3690,13 +3931,13 @@ AlongFastenerFit FitFastenersAlong(AppState& state, const AlongPick& along,
                         static_cast<HoleFeature&>(f).patternId =
                             copyPatRaw->GetId();
                       }});
+    edit.Touch(*docK);
     if (!ExecuteFeatureBatch(state, *docK, std::move(kBatch),
                              "Copy row pattern " + copyName, why)) {
       rollbackAll();
       return fail("drilling copied pattern in " + inst->path +
                   " failed: " + why);
     }
-    modifiedDocs.push_back(docK);
     out.holesCut.push_back(inst->path + ": " + kHoleName);
   }
 
@@ -3710,13 +3951,20 @@ AlongFastenerFit FitFastenersAlong(AppState& state, const AlongPick& along,
       patReq);
   if (!pf.ok) {
     rollbackAll();
+    out.holesCut.clear();
+    out.patternId = 0;
     return fail(pf.why);
   }
+  edit.Commit("Fasten a row of " + request.size);
   out.pattern = pf.label;
   out.fits = pf.fits;
   out.locatedBy = pf.locatedBy;
   out.ok = true;
   return out;
 }
+
+namespace testing {
+void FailFastenerPlacementAfter(int pieces) { g_failPlacementAfter = pieces; }
+} // namespace testing
 
 } // namespace ui

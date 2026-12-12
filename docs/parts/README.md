@@ -165,6 +165,22 @@ generated part tab a first placement creates stays; it is the part, and the
 next placement of that spec reuses it. `tests/placement_undo_smoke.py` and
 the GUI test `parts/a_fastener_is_placed_by_picking_a_rim` check it.
 
+`through` and `along` also edit PARTS -- the holes they drill, a row's
+pattern and its copies -- and those go in the same step. The edits are held
+as one (`FastenerEdit`, src/ui/FastenerActions.cpp): each part's commands
+since the call began are coalesced into one, and the assembly step carries
+them (`AssemblyHistory::partSteps`, by the step's stamp), so undoing or
+redoing it undoes or redoes each part's edit too -- while that edit is still
+its part's top command; one already taken back in the part's own tab is not
+taken twice. A call that fails part way -- a hole that will not build, a
+screw that will not place after its holes are cut, a row's later site
+refused -- takes back every part edit and every placement it made, and
+leaves each redo stack as it found it: a refused call changes nothing.
+`test_actions.cpp` ("fit_fastener through drills plain stack and matches rim
+fit", "fit_fastener along drills every part the row crosses, or nothing")
+and the GUI test `parts/a_bolt_through_a_point_drills_its_stack` undo and
+redo it.
+
 ## Inch joints
 
 `asme_b18_3` is the inch hexagon socket head cap screw, #4-40 to 3/4-10
@@ -302,30 +318,49 @@ inch screw: its nut and washer toggles place the metric ones.
   direction?}, holes?: "require" | "drill", fit?: "close" | "normal" |
   "loose", ...}`, `ui::FitFastenerThrough`): starts at `at_mm` on a face of
   `occurrence` (default `direction`: the inward face normal) and walks the stack
-  with `parts::TraverseAxis`. Existing aligned bores on the axis are reused
-  (one too small for `size` is refused naming it). With `holes: "require"`
-  (the default), any undrilled layer refuses naming it; with `holes: "drill"`,
-  `dry_run` returns every layer (`layers`) as `drill`, `has_hole`, or `refused`
-  without mutating. Otherwise every layer is checked before committing
-  (`ExecuteFeatureBatch`): bought/standard/route layers are refused naming the
-  part, layers across a pattern mate refuse naming the pattern mate, and
-  sheet-metal bends refuse while flat panels are cut square. Single-wall plates
-  take a through `Hole` feature (`through: true` so thickness edits keep
-  `check_fasteners` clean); multi-wall layers such as a round tube take one
-  bounded `Hole` from entry to exit (`passes: 2`); the last layer without a
-  `nut` gets a `tapped` hole (`length` snapped down inside it). A part placed
-  more than once in the stack is drilled once and listed under `shared_by`.
+  with `parts::TraverseAxis`; a point at the mouth of a hole already there,
+  with a `direction`, takes the face around the hole (read just outside the
+  size's widest clearance hole). Existing aligned bores on the axis are reused;
+  one no wider than the screw (an M6 in a 6.0 mm bore) is refused naming it.
+  With `holes: "require"` (the default), any undrilled layer refuses naming
+  it, and `fit` is refused: it sizes holes, and nothing is drilled. With
+  `holes: "drill"`, `dry_run` returns every layer (`layers`) as `drill`,
+  `has_hole`, or `refused` without mutating. Otherwise every layer is checked
+  before committing (`ExecuteFeatureBatch`): bought/standard/route layers are
+  refused naming the part, layers across a pattern mate refuse naming the
+  pattern mate, and sheet-metal bends refuse while flat panels are cut
+  square. Single-wall plates take a through `Hole` feature (`through: true`
+  so thickness edits keep `check_fasteners` clean); multi-wall layers such
+  as a round tube take one bounded `Hole` from entry to exit (`passes: 2`),
+  started half a drill diameter outside a curved entry so its first cut is
+  in air; the last layer without a `nut` gets a `tapped` hole (`length`
+  snapped down inside it). A part placed more than once in the stack is
+  drilled once and listed under `shared_by`. Each layer is the LEAF it lies
+  in, named by its whole path (`StackSegment::innerIds`): a sub-assembly
+  that places one part twice has two leaves under one root, and reading the
+  root and the part alone drilled the hole in the other one's frame.
 - **A row of fasteners** (`fit_fastener {along: {occurrence, inner_path?,
   edge | face, pitch_mm? | count?, edge_distance_mm?, end_distance_mm?},
-  holes?: "drill" | "require", fit?, ...}`, `ui::FitFastenersAlong`): lays out
+  holes: "drill" | "require", fit?, ...}`, `ui::FitFastenersAlong`): lays out
   sites along a panel `edge` (`edge_distance_mm` inside the edge) or a flange
   `face` (its longer centreline), defaulting edge and end clearance to twice the
   nominal diameter (centring on a narrow flange), requiring `pitch_mm` or
-  `count`. Sites that cross fewer than two parts or whose hole + washer/bearing
-  footprint encroaches on a layer edge or opening (`Measure::FacePointClearance`)
-  are reported under `skipped` with a reason; the kept sites become a
-  `HolePattern` on the owning part, copied into each crossed layer, drilled when
-  `holes: "drill"`, and bolted with `FitFastenersToPattern`.
+  `count`, and `holes` (refused when missing, naming both: drilling a row
+  through every part it crosses is not a default). Sites that cross fewer
+  than two parts or whose hole + washer/bearing footprint encroaches on a
+  layer edge or opening (`Measure::FacePointClearance`) are reported under
+  `skipped` with a reason. With `holes: "drill"` the kept sites become a
+  `HolePattern` on the owning part, copied into EVERY other part any kept
+  site crosses -- a row across two brackets drills both, each layer's depth
+  and tapping taken from the first site that crosses it -- and bolted with
+  `FitFastenersToPattern`. With `holes: "require"` each site is a `through`
+  joint of its own: a layer's own hole on the axis is the joint's, not an
+  opening its footprint must clear; a site whose dry run refuses is skipped
+  naming why, and a site that fails as it is placed refuses the row with
+  nothing placed.
+  On an `edge`, the face to drill is the one whose probe -- the screw's
+  radius in from the edge, or less if the edge distance is -- finds a second
+  part under it.
 
 ### Attached, and mated
 
@@ -510,7 +545,9 @@ the occurrence's designation — the same string the BOM carries.
   `assembly.fastener`; `src/ui/FastenerTool.{h,cpp}`): a tool session, not a
   form. It opens in **From a rim** with the rim pick armed, and offers a mode
   switch to **Through a point** (`###fastener_mode_through`), which arms a face
-  point pick (`###fastener_pick_point`), adds size buttons (`M3`..`M12`), a
+  point pick (`###fastener_pick_point`), adds size buttons (`M3`..`M12`; until
+  one is pressed the size follows the stack: the largest no thicker than its
+  thinnest layer, so two 10 mm plates start at M10), a
   **Drill missing holes** toggle (`###fastener_drill`) with hole fit buttons
   (`close` / `normal` / `loose`), and a live per-layer breakdown (`drill`,
   existing hole, or refusal). The window offers the screw
@@ -1037,7 +1074,8 @@ every hole of a hole pattern:
 `through` {occurrence, inner_path?, at_mm, direction?} traverses a stack from a
 face point and optionally match-drills missing layers; `along` {occurrence,
 inner_path?, edge | face, pitch_mm? | count?, edge_distance_mm?,
-end_distance_mm?} places a row into a new `HolePattern` copied across layers),
+end_distance_mm?}, with `holes` required, places a row into a new
+`HolePattern` copied across layers),
 `check_fasteners`, `bom` (`src/remote/RemoteAssembly.cpp`).
 
 ## Tests
@@ -1067,7 +1105,11 @@ unknown size, and BOUGHT in a parts list),
 `tests/test_pattern_fastener.cpp` (a pattern filled, `no_hole`,
 `misaligned`, the fastener mate's mark), `tests/test_actions.cpp`
 (`fit_fastener` through plates/round tube/sheet metal/shared part/refusals,
-`fit_fastener` along an edge and a narrow flange), `tests/fastener_stack_smoke.py`
+the same joint a rim pick on the drilled hole derives, one undo step, a
+sub-assembly's second placement, a bore no wider than the screw;
+`fit_fastener` along an edge -- the exact sites, pitch and edge distance --
+a narrow flange, a row across two brackets and a row refused at its last
+site), `tests/fastener_stack_smoke.py`
 and `tests/refused_calls_smoke.py` (RPC `through`/`along` parity and refusals),
 GUI `parts/a_fastener_is_placed_by_picking_a_rim` (arm, refuse, pick, far end,
 ghost count tracks the options, place, joined, check),

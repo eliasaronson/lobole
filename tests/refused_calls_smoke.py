@@ -1784,6 +1784,16 @@ def main():
                              "face": {"feature_id": 1, "element": "top"}},
                    "size": "M6"},
                   needle="pitch_mm", tab="Asm")
+            check("fit_fastener along without holes", "fit_fastener",
+                  {"along": {"occurrence": rocc, "pitch_mm": 20.0,
+                             "face": {"feature_id": 1, "element": "top"}},
+                   "size": "M6"},
+                  needle="holes", tab="Asm")
+            check("fit_fastener through fit with nothing to drill",
+                  "fit_fastener",
+                  {"through": {"occurrence": rocc, "at_mm": [20, 15, 20]},
+                   "size": "M6", "holes": "require", "fit": "close"},
+                  needle="`fit`", tab="Asm")
 
             if problems:
                 print("refused_calls_smoke: FAILED")
