@@ -1502,6 +1502,16 @@ placed fastener against its current stack and the holes it runs through
 ([checking placed fasteners](../parts/README.md#checking-placed-fasteners)).
 The standards and sizing are in [../parts/README.md](../parts/README.md).
 
+A bolt does not need its holes first. `fit_fastener {through}` bolts through
+whatever stack lies under a point on a face, reusing the holes it finds and,
+with `holes: "drill"`, match-drilling each layer that has none;
+`fit_fastener {along}` lays a row of them along a panel's edge or a flange,
+as a hole pattern on the panel copied into every part the row crosses
+([deriving a fastener](../parts/README.md#deriving-a-fastener-from-a-hole)).
+Either is one undo step, holes and hardware together, and a call that fails
+part way leaves no hole behind
+([placing is one undo step](../parts/README.md#placing-is-one-undo-step)).
+
 A **fastener mate** is marked: `Mate::bolted`, saved as `bolted: true`
 (v274) and listed as `bolted` by `list_mates`. It is named "Bolted", but
 the name is a label -- a renamed one is still the one a pattern mate's
