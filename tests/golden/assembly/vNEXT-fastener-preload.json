@@ -1,0 +1,40 @@
+{
+  "format": "designer-document",
+  "version": 281,
+  "kind": "assembly",
+  "occurrences": [
+    {
+      "type": "Occurrence",
+      "id": 1,
+      "name": "Bolt by preload",
+      "part_id": 2,
+      "ref_kind": "part",
+      "configuration_id": 0,
+      "part_version": null,
+      "transform": {
+        "position": [0.0, 0.0, 0.0],
+        "orientation": [0.0, 0.0, 0.0, 1.0]
+      },
+      "visible": true,
+      "fixed": true,
+      "tightening": {"preload_n": 12000.0}
+    },
+    {
+      "type": "Occurrence",
+      "id": 2,
+      "name": "Bolt by torque",
+      "part_id": 2,
+      "ref_kind": "part",
+      "configuration_id": 0,
+      "part_version": null,
+      "transform": {
+        "position": [40.0, 0.0, 0.0],
+        "orientation": [0.0, 0.0, 0.0, 1.0]
+      },
+      "visible": true,
+      "fixed": true,
+      "tightening": {"torque_n_m": 25.0, "friction": 0.12}
+    }
+  ],
+  "mates": []
+}

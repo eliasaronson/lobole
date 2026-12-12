@@ -1609,7 +1609,14 @@ the DOFs read off where the parts already are so the solve moves nothing; the
 extra mates of a bolt pattern are redundant-but-consistent loop mates
 ([solver.md](solver.md#closing-loops)). `check_fasteners` re-derives every
 placed fastener against its current stack and the holes it runs through
-([checking placed fasteners](../parts/README.md#checking-placed-fasteners)).
+([checking placed fasteners](../parts/README.md#checking-placed-fasteners)),
+and under a load -- stated, or read off a solved assembly study's bonded
+interfaces -- says whether each bolt holds, row by row, against its
+property class and preload
+([what a bolt carries](../parts/README.md#what-a-bolt-carries));
+`set_fastener_preload` states how a placed screw is tightened, and a
+`fasteners` requirement holds the verdict
+([fasteners](../requirements/README.md#fasteners)).
 The standards and sizing are in [../parts/README.md](../parts/README.md).
 
 A bolt does not need its holes first. `fit_fastener {through}` bolts through

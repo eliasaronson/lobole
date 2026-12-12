@@ -50,6 +50,8 @@ add_executable(designer_tests
     test_determinism.cpp
     test_regen_cache.cpp
     test_parts.cpp
+    test_bolt_joint.cpp
+    test_bolt_loads.cpp
     test_answer_readback.cpp
     test_bearings.cpp
     test_part_sources.cpp

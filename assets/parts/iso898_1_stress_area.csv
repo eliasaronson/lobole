@@ -1,0 +1,32 @@
+# Typed from ISO 898-1:2013, "Mechanical properties of fasteners made of
+# carbon steel and alloy steel -- Part 1: Bolts, screws and studs with
+# specified property classes", Table 4 (ISO metric coarse pitch thread): the
+# pitch P and the nominal stress area A_s,nom in mm^2 the minimum ultimate tensile loads and
+# the proof loads are figured on. The standard's 9.1.6.1 gives it as
+# A_s,nom = pi/4 ((d2 + d3)/2)^2 with d2 and d3 the basic pitch and minor
+# diameters of ISO 724, and tests/test_bolt_joint.cpp checks every row
+# against that formula. Every size the table lists and no other: a class
+# check on a size outside it is refused rather than extrapolated.
+# See docs/parts/README.md#what-a-bolt-carries.
+"ISO898-1stressarea"
+"Dia","P","As"
+"M3",0.5,5.03
+"M3.5",0.6,6.78
+"M4",0.7,8.78
+"M5",0.8,14.2
+"M6",1,20.1
+"M7",1,28.9
+"M8",1.25,36.6
+"M10",1.5,58.0
+"M12",1.75,84.3
+"M14",2,115
+"M16",2,157
+"M18",2.5,192
+"M20",2.5,245
+"M22",2.5,303
+"M24",3,353
+"M27",3,459
+"M30",3.5,561
+"M33",3.5,694
+"M36",4,817
+"M39",4,976

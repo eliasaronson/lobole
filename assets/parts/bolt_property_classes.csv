@@ -1,0 +1,21 @@
+# The property classes a screw may be given (`class`), typed from:
+#  - ISO 898-1:2013 Table 3 (carbon and alloy steel): S_p the proof stress,
+#    R_p0.2 the minimum stress at 0.2 % non-proportional elongation, R_m the
+#    minimum tensile strength, MPa. Class 8.8 has two rows, d <= 16 mm and
+#    16 < d <= 39 mm; the others one, to the standard's 39 mm.
+#  - ISO 3506-1:2009 Table 3 (austenitic stainless steel, A2 and A4): R_m and
+#    R_p0.2, MPa, for d <= 24 mm. ISO 3506-1 defines no proof stress, so the
+#    `Sp` column of these rows is R_p0.2 (`ProofIsYield` 1), and a check
+#    that reads a proof load says it read the yield.
+# Keyed `<class>:<largest d in mm the row covers>`; a size is read against
+# the first row of its class whose d it does not exceed. `Steel` 1 is
+# carbon or alloy steel, 0 austenitic stainless: what the screw is made of.
+# See docs/parts/README.md#what-a-bolt-carries.
+"BoltPropertyClasses"
+"Class","Sp","Rp02","Rm","ProofIsYield","Steel"
+"8.8:16",580,640,800,0,1
+"8.8:39",600,660,830,0,1
+"10.9:39",830,940,1040,0,1
+"12.9:39",970,1100,1220,0,1
+"A2-70:24",450,450,700,1,0
+"A4-80:24",600,600,800,1,0

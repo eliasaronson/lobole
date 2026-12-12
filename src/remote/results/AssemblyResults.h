@@ -456,14 +456,83 @@ struct FastenerFinding {
 LOBOLE_RESULT(FastenerFinding, occurrence, part, why, kind, layer, overlap_mm,
               distance_mm)
 
+// What a bolt carries (docs/parts/README.md#what-a-bolt-carries): one row
+// of one screw.
+struct BoltRowAnswer {
+  std::string check;
+  // pass | fail | unchecked
+  std::string verdict;
+  std::optional<double> value;
+  std::optional<double> limit;
+  std::optional<std::string> unit;
+  // at_most | at_least
+  std::optional<std::string> bound;
+  std::string rule;
+  std::optional<std::string> why;
+  std::optional<std::string> layer;
+  std::optional<int> plane;
+  std::optional<std::string> section;
+};
+LOBOLE_RESULT(BoltRowAnswer, check, verdict, value, limit, unit, bound, rule,
+              why, layer, plane, section)
+
+struct BoltAnswer {
+  uint64_t occurrence;
+  std::string part;
+  std::optional<std::string> property_class;
+  std::string size;
+  std::optional<std::string> why;
+  std::vector<std::string> layers;
+  std::vector<std::string> interfaces;
+  double axial_n;
+  std::vector<double> plane_shear_n;
+  std::optional<double> preload_n;
+  std::string preload_basis;
+  std::optional<double> torque_n_m;
+  std::optional<double> proof_load_n;
+  std::optional<double> joint_constant;
+  std::optional<double> grip_mm;
+  std::vector<BoltRowAnswer> rows;
+};
+LOBOLE_RESULT(BoltAnswer, occurrence, part, property_class, size, why, layers,
+              interfaces, axial_n, plane_shear_n, preload_n, preload_basis,
+              torque_n_m, proof_load_n, joint_constant, grip_mm, rows)
+
+// The rows counted.
+struct BoltRowCounts {
+  int pass;
+  int fail;
+  int unchecked;
+};
+LOBOLE_RESULT(BoltRowCounts, pass, fail, unchecked)
+
 struct FastenerCheckAnswer {
   size_t examined;
   std::vector<FastenerFinding> findings;
   bool ok;
   Receipt receipt;
   size_t skipped;
+  // With `loads`: each loaded screw's rows, and their counts.
+  std::optional<std::vector<BoltAnswer>> bolts;
+  std::optional<BoltRowCounts> rows;
+  // Loads from a study: its name and the load case read.
+  std::optional<std::string> study;
+  std::optional<std::string> load_case;
 };
-LOBOLE_RESULT(FastenerCheckAnswer, examined, findings, ok, receipt, skipped)
+LOBOLE_RESULT(FastenerCheckAnswer, examined, findings, ok, receipt, skipped,
+              bolts, rows, study, load_case)
+
+// --- set_fastener_preload --------------------------------------------------
+
+struct FastenerTightened {
+  uint64_t occurrence;
+  std::string part;
+  std::optional<double> preload_n;
+  std::optional<double> torque_n_m;
+  std::optional<double> friction;
+};
+LOBOLE_RESULT(FastenerTightened, occurrence, part, preload_n, torque_n_m,
+              friction)
 
 // --- check_attachment ------------------------------------------------------
 

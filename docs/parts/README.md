@@ -24,6 +24,7 @@ is the one place the directory name is written, under `DataDir()`
 | `clearance_hole_sizes.csv` | typed from ISO 273:1979 clause 2 (fine / medium / coarse as Close / Normal / Loose), M1 to M150 | the standard's numbers |
 | `tap_hole_sizes.csv` (metric rows only), `clearance_hole_sizes_inch.csv` (inch rows #0 to 1-1/2, each drill as its diameter in inches) | bd_warehouse | Apache-2.0 |
 | `iso4014length.csv` | typed from ISO 4014:2011 Tables 1 and 2 ([partly threaded bolts](#partly-threaded-bolts)) | the standard's numbers |
+| `bolt_property_classes.csv`, `iso898_1_stress_area.csv` | typed from ISO 898-1:2013 Tables 3 and 4 and ISO 3506-1:2009 Table 3 ([what a bolt carries](#what-a-bolt-carries)) | the standards' numbers |
 | `asmeb18_3def.csv`, `asmeb18_2_2def.csv`, `asmeb18_16_6def.csv` | typed from ASME B18.3-2012 Table 1, ASME B18.2.2's hex nuts, and ASME B18.16.6-2017 Type NM and Type NE nylon-insert lock nuts ([inch joints](#inch-joints)) | the standard's numbers |
 
 Each vendored file keeps its upstream name and content below a provenance
@@ -526,6 +527,124 @@ rules (which would read either as some other fault):
 Both come from a screw placed at coordinates (`add_fastener`) or left behind
 by a redesign; a joint [filled from a pattern](../assemblies/README.md#fasteners-in-a-pattern)
 stays clean while the holes move, since its pieces follow them.
+
+## What a bolt carries
+
+`check_fasteners` above says whether a screw reaches; this says whether it
+HOLDS, under a load (`ui::CheckBoltLoads`, src/ui/BoltLoads.cpp; the
+method is `parts::EvaluateBoltJoint`, src/core/parts/BoltJoint.{h,cpp}).
+Nothing in it is a literal about a joint: the strengths come from the
+screw's class, the thread from its size, the stiffness from the layers it
+clamps and their materials, and every row names the rule it applies. The
+method is the textbook one for a preloaded joint, Shigley's *Mechanical
+Engineering Design* (10th ed., chapter 8), with VDI 2230 Part 1's
+tightening torque and EN 1993-1-8's minimum edge distance.
+
+### The class
+
+`add_fastener` and `fit_fastener` take `property_class`: `8.8`, `10.9`,
+`12.9` (ISO 898-1:2013 Table 3) or `A2-70`, `A4-80` (ISO 3506-1:2009
+Table 3, austenitic stainless). It is part of the spec
+(`FastenerFeature::propertyClass`, saved as `property_class`, vNEXT), so of
+the part and of its designation, `ISO 4762 M8x30 - 8.8`: an 8.8 and a 10.9
+of one size are two BOM rows. A stainless class makes the screw of
+`stainless_steel` when no material is stated. The table is
+`assets/parts/bolt_property_classes.csv` -- proof stress S_p, R_p0.2 and
+R_m per class, 8.8 in its two rows (d <= 16 mm, and to 39) -- and the
+stress areas A_s are ISO 898-1 Table 4's, `iso898_1_stress_area.csv`, M3
+to M39 (each row checked against the standard's formula pi/4 ((d2 +
+d3)/2)^2). ISO 3506-1 defines no proof stress, so a stainless row's proof
+is its R_p0.2 and the row says so. Refused, before anything is placed: an
+unknown class (naming the five), a class on a nut or a washer (a nut's is
+ISO 898-2's, not stocked), on an inch screw, and on a size the class's
+standard does not cover (A2-70 past M24). A screw WITHOUT a class is
+placed as before; a load check reads it as `unchecked`, never as some
+class.
+
+### Preload
+
+`set_fastener_preload {occurrence, preload_n | torque_n_m with friction,
+friction?, clear?}` states how a screw is tightened, saved on its
+occurrence as `tightening` (vNEXT), one undo step. A torque gives the
+preload by VDI 2230 Part 1's relation, M_A = F_M (0.16 P + 0.58 d2 mu_G +
+mu_K D_Km / 2), with the one stated friction for the thread and under the
+head (no table knows a joint's lubrication) and D_Km the mean of the head's
+bearing diameter and the hole under it. A preload with a friction answers
+the torque to apply. Neither stated: 0.75 of the proof load (Shigley eq.
+8-31, a reused fastener), and `preload_basis` says so. Both a preload and a
+torque, a torque without its friction, a friction of 1 or more and a number
+not over 0 are refused.
+
+### Loads and the rows
+
+`check_fasteners {loads: [{screws | group: [occurrences], axial_n?,
+shear_n?}], slip_friction?}` states a load on each screw listed, or on a
+group shared by count. Axial pulls the layers apart along the screw; shear
+acts across its interfaces, shared equally among them (a clevis's two),
+and each layer bears the shear of the interfaces it stands on.
+`slip_friction` is the faying surfaces' coefficient. Each loaded screw
+answers its joint -- the layers and interfaces it clamps, its grip, the
+joint constant C, the preload and its basis, the torque -- and its `rows`,
+each `pass | fail | unchecked` with `value`, `limit`, `unit`, `bound`
+(`at_most`/`at_least`) and `rule`:
+
+| row | value against limit | rule |
+|---|---|---|
+| `tension` | F_b = F_i + C P against the proof load S_p A_t | Shigley eq. 8-24; ISO 898-1 |
+| `separation` | (1 - C) P against F_i | Shigley eq. 8-29 |
+| `shear` (per interface) | V / A on the section the interface meets -- the thread (A_t) or the plain shank (pi d^2/4) -- against 0.577 S_p | distortion energy |
+| `combined` (per interface) | sqrt(sigma^2 + 3 tau^2), sigma = F_b / A_t, against S_p | distortion energy |
+| `slip` (per interface) | V against mu F_m, F_m = F_i - (1 - C) P | Shigley eq. 8-25 |
+| `bearing` (per layer) | F / (d t) against the layer's yield | Shigley section 8-12 |
+| `edge_distance` (per layer) | e / d0 against 1.2 | EN 1993-1-8 Table 3.3 |
+| `stripping` (a tapped layer) | 0.577 S_y of the layer times A_n = pi d L_e (1/2 + 0.57735 (d - d2)/P), at least the proof load | FED-STD-H28/2; the screw yields before its thread strips |
+
+The joint is derived from the stack the screw stands in, as
+`check_fasteners` derives its length: the layers its axis crosses to its
+nut or into the part it threads into, washers in the grip, a placement
+crossed twice (a tube's two walls) one layer. C = k_b / (k_b + k_m): the
+bolt in the grip by eq. 8-17, its plain shank where the standard has one
+(ISO 4014's, under the last b), and the members as 30-degree frusta from
+the head's and the nut's bearing faces meeting at mid-grip, each piece of
+its own layer's modulus (eq. 8-20), a tapped part reaching min(L_e, d)/2
+into it (Table 8-7). Which section an interface meets is where it lies
+against the plain shank. The edge distance is the least distance from the
+axis to the layer's edge at mid-thickness, 24 directions round it. A
+layer's material is the placement's or its body's, from the library.
+
+### Loads from a study
+
+`check_fasteners {loads: {study, case?}}` reads the loads off a solved
+assembly study instead (`ui::StudyInterfaces`, src/ui/BoltLoads.cpp).
+The study bonds the parts the bolts join -- the screws themselves left
+out of it, the bonded interface standing for the joint -- and its result
+carries each interface's force and moment
+([interface forces](../simulation/README.md#interface-forces)). The
+screws crossing one interface are a group: its force is shared by count
+and its moment about the group's centroid by the elastic bolt-group rule
+(Shigley section 8-12): a moment about the screws' axis as shear in
+proportion to each screw's distance from the centroid, one in the plane
+as tension in proportion to its distance from the axis through it, and
+screws in one line carry none of a moment about that line. Each screw's
+share splits into the pull along it, which is its `axial_n` (none when
+the interface is pressed), and the rest, its shear across that
+interface. Refused, before anything is judged: a study that is not a
+linear static solid one (large deformation, a contact or a thermal load:
+the element forces are then not K u), one with no result or a stale one,
+one whose result carries no interface forces (no bonded group, or solved
+before they were kept: run it again), and a study of several load cases
+without `case`. A screw two of whose study parts meet with no shared
+node between them -- they do not touch -- is `unchecked`.
+
+What a row cannot read is `unchecked`, naming it: a screw with no class
+(tension, shear, combined, stripping, and the default preload), a layer
+with no material or no yield (its bearing; with no modulus the stiffness,
+so tension, separation and slip under an axial load), slip with no
+`slip_friction`, a shear on a screw that spans no interface. `rows`
+counts the three verdicts, and `ok` is false while any row fails or is
+unchecked. Refused before anything is judged: a screw named by two loads,
+an occurrence that is not a placed screw, a load with neither force, a
+force under 0, `slip_friction` outside (0, 1) or without `loads`.
 
 ## BOM and drawings
 
@@ -1065,10 +1184,11 @@ orientation?}`, `fit_retaining_ring {groove, dry_run?}`;
 {designation, position?, orientation?}`, `list_rod_ends {thread?, male?,
 right_hand?, min_bore_mm?}`, `add_rod_end {designation, position?,
 orientation?}`, `fit_rod_end {thread, designation?, series?, dry_run?}`;
-`add_fastener {standard, size, length?, drive?, position?, orientation?}`
+`add_fastener {standard, size, length?, drive?, property_class?,
+position?, orientation?}`
 (places where told), `fit_fastener {rim | pattern | through | along, standard?,
-drive?, size?, nut?, washer_under_head?, washer_under_nut?, washer?, far_end?,
-holes?, fit?, dry_run?}` (`pattern` {occurrence, inner_path?, feature_id} fills
+drive?, size?, property_class?, nut?, washer_under_head?, washer_under_nut?,
+washer?, far_end?, holes?, fit?, dry_run?}` (`pattern` {occurrence, inner_path?, feature_id} fills
 every hole of a hole pattern:
 [fasteners in a pattern](../assemblies/README.md#fasteners-in-a-pattern);
 `through` {occurrence, inner_path?, at_mm, direction?} traverses a stack from a
@@ -1076,7 +1196,10 @@ face point and optionally match-drills missing layers; `along` {occurrence,
 inner_path?, edge | face, pitch_mm? | count?, edge_distance_mm?,
 end_distance_mm?}, with `holes` required, places a row into a new
 `HolePattern` copied across layers),
-`check_fasteners`, `bom` (`src/remote/RemoteAssembly.cpp`).
+`check_fasteners {loads?, slip_friction?}` ([what a bolt
+carries](#what-a-bolt-carries)), `set_fastener_preload {occurrence,
+preload_n? | torque_n_m?, friction?, clear?}`, `bom`
+(`src/remote/RemoteAssembly.cpp`).
 
 ## Tests
 
@@ -1114,9 +1237,23 @@ and `tests/refused_calls_smoke.py` (RPC `through`/`along` parity and refusals),
 GUI `parts/a_fastener_is_placed_by_picking_a_rim` (arm, refuse, pick, far end,
 ghost count tracks the options, place, joined, check),
 `parts/a_bolt_through_a_point_drills_its_stack` and
-`parts/fill_the_pattern_places_every_screw`. Goldens
+`parts/fill_the_pattern_places_every_screw`.
+`tests/test_bolt_joint.cpp` (`[bolts]`, the method against hand numbers:
+ISO 898-1's stress areas against its formula, the classes and their
+refusals, VDI 2230's torque for an M8, Shigley's closed-form member
+stiffness against the frusta, a four-bolt group under a torque and a
+bending moment and a collinear row, an M8 8.8 in single shear through the
+thread and the shank, tension and separation, slip either side of its
+limit, a 2 mm layer failing bearing, edge distance, a tapped layer
+stripping and holding, a screw with no class unchecked) and
+`tests/test_bolt_loads.cpp` (a placed joint's derived stack, grip and
+joint constant under a stated load, a torque's preload and its undo, the
+refusals, and the study path: two plates pulled apart carry the pull
+across their bonded interface, shared equally by their two bolts, and a
+stale result is refused). Goldens
 `v69-fastener`, `v70-fastener-kinds`, `v266-fastener-iso4014`,
-`assembly/v157-attach-seat`.
+`vNEXT-fastener-class`, `assembly/v157-attach-seat`,
+`assembly/vNEXT-fastener-preload`.
 
 ## Not built
 

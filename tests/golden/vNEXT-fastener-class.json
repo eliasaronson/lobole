@@ -1,0 +1,24 @@
+{
+  "features": [
+    {
+      "id": 1,
+      "name": "Flange bolt",
+      "size": "M8",
+      "length": 30.0,
+      "standard": "iso4762",
+      "property_class": "10.9",
+      "type": "Fastener"
+    },
+    {
+      "id": 2,
+      "name": "Stainless screw",
+      "size": "M6",
+      "length": 20.0,
+      "standard": "iso4762",
+      "property_class": "A4-80",
+      "type": "Fastener"
+    }
+  ],
+  "format": "designer-document",
+  "version": 281
+}

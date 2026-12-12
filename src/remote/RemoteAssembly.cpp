@@ -24,6 +24,7 @@
 #include "core/io/ReadContext.h"
 #include "core/io/Serialization.h"
 #include "core/parts/BearingTable.h"
+#include "core/parts/BoltJoint.h"
 #include "core/parts/FastenerProfile.h"
 #include "core/parts/RetainingRingTable.h"
 #include "core/parts/SphericalTable.h"
@@ -31,6 +32,7 @@
 #include "remote/RemoteProject.h"
 #include "remote/results/AssemblyResults.h"
 #include "remote/results/ModelingResults.h"
+#include "ui/BoltLoads.h"
 #include "ui/DocumentSlots.h"
 #include "ui/SelectionPipeline.h"
 
@@ -743,8 +745,14 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "designation (\"M6\", \"1/4-20\") rather than a measure, and "
      "`position` is model mm. `name` names the occurrence (\"LCA front "
      "bolt\"; the BOM row stays the designation); without it the "
-     "occurrence is the designation, like every other of its size.",
-     "drive, length, name, orientation, position, size, standard",
+     "occurrence is the designation, like every other of its size. "
+     "`property_class` (8.8, 10.9, 12.9, A2-70, A4-80) is the screw's "
+     "property "
+     "class, part of its spec and designation "
+     "(docs/parts/README.md#what-a-bolt-carries); refused on a nut, a "
+     "washer, an inch screw and a size its standard does not cover.",
+     "drive, length, name, orientation, position, property_class, size, "
+     "standard",
      remote::NotInBatch, remote::Returns<PartPlaced>()},
     {"fit_fastener",
      "Derive a fastener from a picked hole RIM and place it "
@@ -853,9 +861,17 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "under `skipped` [{at_mm, reason}]), turning kept sites into a "
      "HolePattern on the owner part, copied into other layers, and filled "
      "via `pattern` (`holes_cut`, `fits`, `skipped`, `pattern_id`), all as "
-     "one undo step; a row that fails as it is placed leaves nothing.",
-     "along, drive, dry_run, far_end, fit, holes, name, nut, pattern, rim, "
-     "size, standard, through, washer, washer_under_head, washer_under_nut",
+     "one undo step; a row that fails as it is placed leaves nothing. "
+     "`property_class` gives the screw its property class (8.8, 10.9, 12.9 of "
+     "ISO "
+     "898-1; A2-70, A4-80 of ISO 3506-1), part of its designation "
+     "(\"ISO 4762 M8x30 - 8.8\"): what check_fasteners {loads} reads its "
+     "strength from (docs/parts/README.md#what-a-bolt-carries). Refused "
+     "before anything is placed when the class is unknown or its standard "
+     "does not cover the derived size.",
+     "along, drive, dry_run, far_end, fit, holes, name, nut, pattern, "
+     "property_class, rim, size, standard, through, washer, washer_under_head, "
+     "washer_under_nut",
      remote::NotInBatch, remote::Returns<FastenerFitted>()},
     {"bom",
      "Bill of materials (aggregated part counts, masses): one row per (part, "
@@ -922,8 +938,30 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "(`layer`, `overlap_mm` of material), and `misaligned`, a hole on the "
      "axis (a Hole's bore, or any round hole's wall) whose own axis is off "
      "the screw's by more than the radial clearance it leaves round that "
-     "size (`layer`, `distance_mm`).",
-     "", remote::NoFlags, remote::Returns<FastenerCheckAnswer>()},
+     "size (`layer`, `distance_mm`). "
+     "Under a load (docs/parts/README.md#what-a-bolt-carries): `loads` "
+     "[{screws | group: [occurrences], axial_n?, shear_n?}] (N; a group "
+     "shares by count), or {study, case?}: a solved linear static "
+     "assembly study's bonded interfaces, shared by the elastic "
+     "bolt-group rule; `slip_friction` (unitless) for slip. Each loaded "
+     "screw answers in `bolts` its derived joint, preload and `rows` "
+     "{check, verdict pass|fail|unchecked, value, limit, unit, bound, "
+     "rule, why}: tension, separation, shear, combined, slip, bearing, "
+     "edge_distance, stripping. What it cannot read (no property class, "
+     "no material, no friction) is unchecked; `ok` is false while a row "
+     "fails or is unchecked.",
+     "loads, slip_friction", remote::NoFlags,
+     remote::Returns<FastenerCheckAnswer>()},
+    {"set_fastener_preload",
+     "States how a placed screw is tightened. "
+     "{occurrence, preload_n? (N) | torque_n_m? (N m) with friction? "
+     "(unitless; VDI 2230 gives the preload)}, or {clear: true} for the "
+     "default 0.75 of the proof load, as one undo step "
+     "(docs/parts/README.md#what-a-bolt-carries). Refused on anything but "
+     "a screw, both a preload and a torque, or a torque without its "
+     "friction.",
+     "clear, friction, occurrence, preload_n, torque_n_m", remote::NoFlags,
+     remote::Returns<FastenerTightened>()},
     {"check_attachment",
      "What HOLDS each part to the ground "
      "(docs/assemblies/README.md#joints-and-attachment). A mate places a "
@@ -2406,6 +2444,182 @@ std::optional<std::string> PlacedName(const RpcParams& p) {
     throw std::runtime_error(
         "name is the occurrence's name, a non-empty string, not " + n.dump());
   return n.get<std::string>();
+}
+
+// A screw's `property_class` (docs/parts/README.md#what-a-bolt-carries), read
+// and checked against the class table before anything is placed: an unknown one
+// is refused naming those there are. Whether its standard covers the size
+// is the placement's to refuse, once the size is known. Empty: none.
+std::string ClassParam(const RpcParams& p) {
+  if (!p.contains("property_class"))
+    return {};
+  const json& c = p.at("property_class");
+  if (!c.is_string() || !parts::IsKnownClass(c.get<std::string>()))
+    throw std::runtime_error("property_class " + c.dump() +
+                             " is not a property class this build knows; "
+                             "it knows " +
+                             parts::KnownClasses());
+  return c.get<std::string>();
+}
+
+// set_fastener_preload's tightening, read and checked as the file's is
+// (DocumentIO::TighteningFromJson); none for `clear`.
+std::optional<BoltTightening> TighteningParam(const RpcParams& p) {
+  const bool clear = p.value("clear", false);
+  json stated = json::object();
+  for (const char* key : {"preload_n", "torque_n_m", "friction"})
+    if (p.contains(key))
+      stated[key] = p.at(key);
+  if (clear && !stated.empty())
+    throw std::runtime_error(
+        "set_fastener_preload: `clear` removes the tightening, and states "
+        "none -- not beside " +
+        stated.dump());
+  if (clear)
+    return std::nullopt;
+  if (stated.empty())
+    throw std::runtime_error(
+        "set_fastener_preload states preload_n, or torque_n_m with "
+        "friction; or clear: true to remove what is stated");
+  return DocumentIO::TighteningFromJson(stated, "set_fastener_preload");
+}
+
+// check_fasteners' `loads` (docs/parts/README.md#what-a-bolt-carries):
+// [{screws | group: [ids or names], axial_n?, shear_n?}], every key and
+// every screw checked before anything is judged.
+ui::BoltLoadsRequest BoltLoadsParam(ui::AppState& state, const json& loads) {
+  ui::BoltLoadsRequest req;
+  if (loads.is_object()) {
+    // From a solved assembly study (docs/parts/README.md#loads-from-a-study).
+    for (auto it = loads.begin(); it != loads.end(); ++it)
+      if (it.key() != "study" && it.key() != "case")
+        throw std::runtime_error("loads from a study are {study, case?}; "
+                                 "there is no key '" +
+                                 it.key() + "'");
+    if (!loads.contains("study") || !loads.at("study").is_number_unsigned())
+      throw std::runtime_error("loads from a study name it: {study: its id, "
+                               "case?: a load case's name or index}");
+    ui::StudyBoltLoads sl;
+    sl.study = loads.at("study").get<uint64_t>();
+    if (loads.contains("case")) {
+      const json& c = loads.at("case");
+      if (c.is_string())
+        sl.loadCase = c.get<std::string>();
+      else if (c.is_number_unsigned())
+        sl.caseIndex = c.get<size_t>();
+      else
+        throw std::runtime_error("a load case is its name or its index, not " +
+                                 c.dump());
+    }
+    req.study = sl;
+    return req;
+  }
+  if (!loads.is_array() || loads.empty())
+    throw std::runtime_error(
+        "loads is a non-empty list of {screws | group, axial_n?, shear_n?}");
+  for (const json& e : loads) {
+    if (!e.is_object())
+      throw std::runtime_error("a load is {screws | group, axial_n?, "
+                               "shear_n?}, not " +
+                               e.dump());
+    for (auto it = e.begin(); it != e.end(); ++it)
+      if (it.key() != "screws" && it.key() != "group" &&
+          it.key() != "axial_n" && it.key() != "shear_n")
+        throw std::runtime_error("a load has no key '" + it.key() +
+                                 "' (accepted: screws, group, axial_n, "
+                                 "shear_n)");
+    if (e.contains("screws") == e.contains("group"))
+      throw std::runtime_error(
+          "a load names its screws as `screws` (each carries it) or as "
+          "`group` (shared by count), one of the two: " +
+          e.dump());
+    ui::StatedBoltLoad load;
+    load.group = e.contains("group");
+    const json& list = e.at(load.group ? "group" : "screws");
+    if (!list.is_array() || list.empty())
+      throw std::runtime_error(std::string(load.group ? "group" : "screws") +
+                               " is a non-empty list of screw occurrences");
+    for (const json& oj : list) {
+      const Occurrence* o = nullptr;
+      if (oj.is_number_unsigned())
+        o = state.assembly->FindById(oj.get<uint64_t>());
+      else if (oj.is_string())
+        o = UniqueNamed(
+            state.assembly->GetOccurrences(), oj.get<std::string>(),
+            "occurrence",
+            [](const Occurrence& x) -> const std::string& { return x.name; },
+            [](const Occurrence& x) { return x.id; });
+      if (o == nullptr)
+        throw std::runtime_error("a load's screw " + oj.dump() +
+                                 " names nothing in this assembly. "
+                                 "Occurrences: " +
+                                 OccurrenceCandidates(*state.assembly));
+      load.screws.push_back(o->id);
+    }
+    for (const char* key : {"axial_n", "shear_n"}) {
+      if (!e.contains(key))
+        continue;
+      const json& v = e.at(key);
+      if (!v.is_number() || v.get<double>() < 0.0)
+        throw std::runtime_error(
+            std::string(key) + " is a force of 0 or more, N, not " + v.dump());
+      (std::string(key) == "axial_n" ? load.axialN : load.shearN) =
+          v.get<double>();
+    }
+    if (!e.contains("axial_n") && !e.contains("shear_n"))
+      throw std::runtime_error("a load states axial_n, shear_n or both: " +
+                               e.dump());
+    req.stated.push_back(std::move(load));
+  }
+  return req;
+}
+
+std::vector<BoltAnswer> BoltAnswers(const ui::BoltLoadReport& rep) {
+  std::vector<BoltAnswer> out;
+  for (const ui::BoltCheck& b : rep.bolts) {
+    BoltAnswer a;
+    a.occurrence = b.occurrence;
+    a.part = b.part;
+    if (!b.propertyClass.empty())
+      a.property_class = b.propertyClass;
+    a.size = b.size;
+    if (!b.why.empty())
+      a.why = b.why;
+    a.layers = b.layers;
+    a.interfaces = b.interfaces;
+    a.axial_n = b.axialN;
+    a.plane_shear_n = b.planeShearN;
+    a.preload_n = b.result.preloadN;
+    a.preload_basis = b.result.preloadBasis;
+    a.torque_n_m = b.result.torqueNm;
+    a.proof_load_n = b.result.proofLoadN;
+    a.joint_constant = b.result.jointConstant;
+    if (b.result.grip > 0.0)
+      a.grip_mm = b.result.grip;
+    for (const parts::BoltRow& r : b.result.rows) {
+      BoltRowAnswer row;
+      row.check = r.check;
+      row.verdict = r.verdict;
+      row.value = r.value;
+      row.limit = r.limit;
+      if (!r.unit.empty())
+        row.unit = r.unit;
+      if (!r.bound.empty())
+        row.bound = r.bound;
+      row.rule = r.rule;
+      if (!r.why.empty())
+        row.why = r.why;
+      if (!r.layer.empty())
+        row.layer = r.layer;
+      if (r.plane >= 0)
+        row.plane = r.plane;
+      if (!r.section.empty())
+        row.section = r.section;
+      a.rows.push_back(std::move(row));
+    }
+    out.push_back(std::move(a));
+  }
+  return out;
 }
 
 // Names an occurrence just placed (inside the call's own undo step).
@@ -4519,6 +4733,7 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
     ui::FastenerRequest request;
     request.standard = p.value("standard", std::string("iso4762"));
     request.drive = p.value("drive", std::string{});
+    request.propertyClass = ClassParam(p);
     request.washer = p.value("washer", std::string("iso7089"));
     request.size = p.value("size", std::string{});
     request.nut = p.value("nut", std::string{});
@@ -4855,11 +5070,13 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
     glm::dquat orientation(1.0, 0.0, 0.0, 0.0);
     if (p.contains("orientation"))
       orientation = remote::QuatParam(p.at("orientation"), "orientation");
+    const std::string cls = ClassParam(p);
     std::string error;
-    const uint64_t id = ui::AddFastener(
-        state, p.value("standard", std::string("iso4762")),
-        p.at("size").get<std::string>(), p.value("length", 0.0),
-        p.value("drive", std::string{}), position, orientation, &error);
+    const uint64_t id =
+        ui::AddFastener(state, p.value("standard", std::string("iso4762")),
+                        p.at("size").get<std::string>(), p.value("length", 0.0),
+                        p.value("drive", std::string{}), position, orientation,
+                        &error, 0, nullptr, cls);
     if (id == 0)
       throw std::runtime_error(error);
     std::string placed;
@@ -7856,6 +8073,29 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
       throw std::runtime_error(
           "the active document is not an assembly — a fastener is placed in "
           "one, so switch tabs with set_active_part (see list_parts)");
+    // The loads are read, and refused, before anything is judged.
+    std::optional<ui::BoltLoadsRequest> loadReq;
+    if (p.contains("loads") || p.contains("slip_friction")) {
+      if (!p.contains("loads"))
+        throw std::runtime_error(
+            "slip_friction is read with `loads`, which it judges slip under");
+      loadReq = BoltLoadsParam(state, p.at("loads"));
+      if (p.contains("slip_friction")) {
+        const json& f = p.at("slip_friction");
+        if (!f.is_number())
+          throw std::runtime_error(
+              "slip_friction is a coefficient between 0 and 1, not " +
+              f.dump());
+        loadReq->slipFriction = f.get<double>();
+      }
+    }
+    std::optional<ui::BoltLoadReport> bolts;
+    if (loadReq) {
+      std::string why;
+      bolts = ui::CheckBoltLoads(state, *loadReq, &why);
+      if (!bolts)
+        throw std::runtime_error(why);
+    }
     const ui::FastenerReport rep = ui::CheckFasteners(state);
     FastenerCheckAnswer out;
     for (const ui::FastenerCheck& c : rep.findings) {
@@ -7869,6 +8109,15 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
     out.ok = out.findings.empty();
     out.examined = rep.examined;
     out.skipped = rep.skipped;
+    if (bolts) {
+      if (!bolts->study.empty())
+        out.study = bolts->study;
+      if (!bolts->loadCase.empty())
+        out.load_case = bolts->loadCase;
+      out.bolts = BoltAnswers(*bolts);
+      out.rows = BoltRowCounts{bolts->pass, bolts->fail, bolts->unchecked};
+      out.ok = out.ok && bolts->fail == 0 && bolts->unchecked == 0;
+    }
     {
       // Empty findings over zero screws and empty findings over forty-two are
       // the same `ok: true`. The receipt tells them apart: a fastener check
@@ -7910,6 +8159,43 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
       }
       out.receipt = ReceiptOf(receipt);
     }
+    return remote::Answer(out);
+  }
+  if (m == "set_fastener_preload") {
+    if (!state.assembly)
+      throw std::runtime_error(
+          "the active document is not an assembly — a fastener is placed in "
+          "one, so switch tabs with set_active_part (see list_parts)");
+    if (!p.contains("occurrence"))
+      throw std::runtime_error("set_fastener_preload needs `occurrence`, the "
+                               "screw (an id or a name)");
+    const json& oj = p.at("occurrence");
+    const Occurrence* occ = nullptr;
+    if (oj.is_number_unsigned())
+      occ = state.assembly->FindById(oj.get<uint64_t>());
+    else if (oj.is_string())
+      occ = UniqueNamed(
+          state.assembly->GetOccurrences(), oj.get<std::string>(), "occurrence",
+          [](const Occurrence& x) -> const std::string& { return x.name; },
+          [](const Occurrence& x) { return x.id; });
+    if (occ == nullptr)
+      throw std::runtime_error("set_fastener_preload: occurrence " + oj.dump() +
+                               " names nothing in this assembly. "
+                               "Occurrences: " +
+                               OccurrenceCandidates(*state.assembly));
+    // rpc-params: clear, friction, occurrence, preload_n, torque_n_m
+    const std::optional<BoltTightening> next = TighteningParam(p);
+    const uint64_t id = occ->id;
+    std::string why;
+    if (!ui::SetFastenerTightening(state, id, next, &why))
+      throw std::runtime_error(why);
+    occ = state.assembly->FindById(id);
+    FastenerTightened out;
+    out.occurrence = id;
+    out.part = occ->name;
+    out.preload_n = occ->tightening.preloadN;
+    out.torque_n_m = occ->tightening.torqueNm;
+    out.friction = occ->tightening.friction;
     return remote::Answer(out);
   }
   if (m == "bom") {

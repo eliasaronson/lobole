@@ -49,6 +49,18 @@ json OccurrenceToJson(const Occurrence& o) {
   // (docs/assemblies/README.md#not-in-the-bom), written only when it is.
   if (!o.inBom)
     j["in_bom"] = false;
+  // vNEXT: how a screw is tightened
+  // (docs/parts/README.md#what-a-bolt-carries), written only when stated.
+  if (o.tightening.IsSet()) {
+    json t = json::object();
+    if (o.tightening.preloadN)
+      t["preload_n"] = *o.tightening.preloadN;
+    if (o.tightening.torqueNm)
+      t["torque_n_m"] = *o.tightening.torqueNm;
+    if (o.tightening.friction)
+      t["friction"] = *o.tightening.friction;
+    j["tightening"] = std::move(t);
+  }
   // What it rides on (v72). Omitted when free, so every existing assembly
   // serializes byte-identically.
   if (o.attachedTo != 0) {
@@ -106,15 +118,60 @@ json OccurrenceToJson(const Occurrence& o) {
   return j;
 }
 
+BoltTightening TighteningFromJson(const json& t, const std::string& who) {
+  if (!t.is_object())
+    throw std::runtime_error(who +
+                             ": tightening is {preload_n?, torque_n_m?, "
+                             "friction?}, not " +
+                             t.dump());
+  readctx::RefuseUnknownKeys(t, {"preload_n", "torque_n_m", "friction"},
+                             "tightening");
+  BoltTightening out;
+  const auto positive = [&](const char* key) -> std::optional<double> {
+    if (!t.contains(key))
+      return std::nullopt;
+    const json& v = t.at(key);
+    if (!v.is_number() || !(v.get<double>() > 0.0))
+      throw std::runtime_error(who + ": tightening " + key +
+                               " is a number over 0, not " + v.dump());
+    return v.get<double>();
+  };
+  out.preloadN = positive("preload_n");
+  out.torqueNm = positive("torque_n_m");
+  out.friction = positive("friction");
+  if (out.preloadN && out.torqueNm)
+    throw std::runtime_error(who + ": tightening states a preload_n or a "
+                                   "torque_n_m, not both -- one is what the "
+                                   "other gives");
+  if (out.torqueNm && !out.friction)
+    throw std::runtime_error(who + ": tightening torque_n_m needs its "
+                                   "friction -- the preload a torque gives "
+                                   "is set by it");
+  if (out.friction && *out.friction >= 1.0)
+    throw std::runtime_error(who +
+                             ": tightening friction is a coefficient "
+                             "under 1 (0.08 to 0.2 for a steel "
+                             "thread), not " +
+                             std::to_string(*out.friction));
+  if (!out.IsSet())
+    throw std::runtime_error(who + ": tightening states nothing; leave it "
+                                   "out");
+  return out;
+}
+
 Occurrence OccurrenceFromJson(const json& j) {
   readctx::RequireTag(j, "Occurrence", "occurrence");
-  readctx::RefuseUnknownKeys(
-      j,
-      {"type", "id", "name", "part_id", "ref_kind", "part_version", "transform",
-       "visible", "fixed", "in_bom", "attached_to", "attach_offset",
-       "attach_rotation", "attach_seat", "configuration_id", "material",
-       "flexible", "inner_poses", "inner_mate_dofs"},
-      "occurrence");
+  readctx::RefuseUnknownKeys(j, {"type",          "id",
+                                 "name",          "part_id",
+                                 "ref_kind",      "part_version",
+                                 "transform",     "visible",
+                                 "fixed",         "in_bom",
+                                 "tightening",    "attached_to",
+                                 "attach_offset", "attach_rotation",
+                                 "attach_seat",   "configuration_id",
+                                 "material",      "flexible",
+                                 "inner_poses",   "inner_mate_dofs"},
+                             "occurrence");
   Occurrence o;
   o.id = j.at("id").get<uint64_t>();
   o.name = j.value("name", std::string{});
@@ -167,6 +224,9 @@ Occurrence OccurrenceFromJson(const json& j) {
                                "': in_bom must be true or false");
     o.inBom = j.at("in_bom").get<bool>();
   }
+  if (j.contains("tightening")) // vNEXT
+    o.tightening =
+        TighteningFromJson(j.at("tightening"), "occurrence '" + o.name + "'");
   o.attachedTo = j.value("attached_to", uint64_t{0}); // v72
   // Written only beside what it rides on: without it, a save would drop
   // them and the rider would come loose with no word.

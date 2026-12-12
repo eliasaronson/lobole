@@ -51,6 +51,7 @@
 #include "core/io/ReadContext.h"
 #include "core/io/Serialization.h"
 #include "core/parts/AxisStack.h"
+#include "core/parts/BoltJoint.h"
 #include "core/parts/FastenerProfile.h"
 #include "core/parts/FastenerTable.h"
 #include "render/Camera.h"
@@ -116,7 +117,8 @@ uint64_t PlaceFastener(AppState& state, const std::string& standard,
                        const std::string& size, double length,
                        const std::string& drive, const glm::dvec3& position,
                        const glm::dquat& orientation, std::string* error,
-                       uint64_t ridesOn, std::string* warning, bool snapshot) {
+                       uint64_t ridesOn, std::string* warning, bool snapshot,
+                       const std::string& propertyClass) {
   const auto fail = [&](const std::string& why) -> uint64_t {
     if (error)
       *error = why;
@@ -134,6 +136,7 @@ uint64_t PlaceFastener(AppState& state, const std::string& standard,
   // arrives after a tab has been created leaves the tab behind.
   FastenerFeature probe("", standard, size, length);
   probe.drive = drive;
+  probe.propertyClass = propertyClass;
   {
     Document scratch;
     auto copy = std::make_unique<FastenerFeature>(probe);
@@ -205,9 +208,11 @@ uint64_t AddFastener(AppState& state, const std::string& standard,
                      const std::string& size, double length,
                      const std::string& drive, const glm::dvec3& position,
                      const glm::dquat& orientation, std::string* error,
-                     uint64_t ridesOn, std::string* warning) {
+                     uint64_t ridesOn, std::string* warning,
+                     const std::string& propertyClass) {
   return PlaceFastener(state, standard, size, length, drive, position,
-                       orientation, error, ridesOn, warning, true);
+                       orientation, error, ridesOn, warning, true,
+                       propertyClass);
 }
 
 namespace {
@@ -633,7 +638,7 @@ bool CommitFastenerJoint(AppState& state,
       id = PlaceFastener(state, part.standard, part.size, part.length,
                          i == 0 ? request.drive : std::string{}, part.position,
                          part.orientation, &fit.why, part.ridesOn, &loose,
-                         false);
+                         false, i == 0 ? request.propertyClass : std::string{});
     }
     if (id == 0) {
       // Nothing of a refused joint stays: the screw placed before its nut
@@ -1349,6 +1354,16 @@ FastenerFit FitOne(AppState& state, const RimPick& rim,
   if (!request.nut.empty())
     fit.plan.push_back(
         {request.nut, fit.size, 0.0, exit + axis * -underNut, up, farOn});
+
+  // The class at the derived size, before anything is placed: a dry run
+  // hears the refusal a placement would give.
+  if (!request.propertyClass.empty()) {
+    std::string why;
+    if (!parts::ClassFor(request.propertyClass, fit.size, &why)) {
+      fit.why = why;
+      return fit;
+    }
+  }
 
   if (request.dryRun) {
     fit.ok = true;
@@ -2816,6 +2831,7 @@ FastenerFit FitFastenerThrough(AppState& state, const ThroughPick& picked,
     // Validate the screw standard/length/drive before mutating anything.
     FastenerFeature probe("", request.standard, fit.size, fit.length);
     probe.drive = request.drive;
+    probe.propertyClass = request.propertyClass;
     Document scratch;
     scratch.AddFeature(std::make_unique<FastenerFeature>(probe));
     if (scratch.GetBodies().empty())

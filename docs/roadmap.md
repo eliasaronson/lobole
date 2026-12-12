@@ -130,10 +130,12 @@ them:
   as an ISO 2553 note ([weld notes](drawings/README.md#weld-notes)); V, U,
   J, plug and spot welds, a weld table, a weld's strength from its size,
   and notes on welds inside a placed sub-assembly are not there.
-- **Fasteners:** property classes, torque and preload (`check_fasteners`
-  checks length and engagement, not load); Phillips drives; a countersunk
-  screw in a plain bore (refused today); inserts, rivets, dowel pins and
-  spring washers.
+- **Fasteners:** a nut's own property class (ISO 898-2) and inch
+  classes (SAE J429), which a load check reads as unchecked today
+  ([what a bolt carries](parts/README.md#what-a-bolt-carries)); fatigue
+  of a bolt under a varying load (VDI 2230's alternating stress);
+  Phillips drives; a countersunk screw in a plain bore (refused today);
+  inserts, rivets, dowel pins and spring washers.
 - **Relations with two inputs:** a relation reads one mate; a delivery valve
   whose timing follows both the camshaft and the rack cannot be expressed.
 - **Springs** that stretch between two occurrences and follow the motion.
@@ -208,7 +210,8 @@ them:
   beams, a bent tube's flexibility (Karman) and thinning, and the panel's
   pinned, moment and couple tools are not.
 
-- **Studies, smaller:** bolt preload; peak filters at re-entrant corners;
+- **Studies, smaller:** bolt preload as a load on a study (a bolt check
+  reads a study's interface forces and changes none); peak filters at re-entrant corners;
   beam studies with several materials; a live residual in `study_status`;
   `mesh_study` on an assembly study with no loads.
 

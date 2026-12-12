@@ -473,7 +473,8 @@ uint64_t AddFastener(AppState& state, const std::string& standard,
                      const std::string& size, double length,
                      const std::string& drive, const glm::dvec3& position,
                      const glm::dquat& orientation, std::string* error,
-                     uint64_t ridesOn = 0, std::string* warning = nullptr);
+                     uint64_t ridesOn = 0, std::string* warning = nullptr,
+                     const std::string& propertyClass = {});
 
 // The rim, as a pick names it: WHICH occurrence, and which circular edge on
 // it (docs/parts/README.md#deriving-a-fastener-from-a-hole).
@@ -559,6 +560,9 @@ struct FastenerFit {
 struct FastenerRequest {
   std::string standard = "iso4762"; // the screw
   std::string drive;                // empty: the one that standard is made with
+  // The screw's property class ("8.8"); empty: none
+  // (docs/parts/README.md#what-a-bolt-carries).
+  std::string propertyClass;
   bool washerUnderHead = false;
   bool washerUnderNut = false;
   // A nut on the far side, by standard ("iso4032"), or empty for none.

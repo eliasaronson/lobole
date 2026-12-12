@@ -57,6 +57,7 @@
 #include "core/features/ThreadFeature.h"
 #include "core/features/UnfoldFeature.h"
 #include "core/features/WormFeature.h"
+#include "core/parts/BoltJoint.h"
 #include "core/sketch/SketchOrientation.h"
 #include "core/sketch/SketchSection.h"
 #include "core/sketch/SketchText.h"
@@ -1594,6 +1595,10 @@ json FeatureToJson(const Feature& feature) {
     // recess is ever corrected.
     if (!fastener->drive.empty())
       j["drive"] = fastener->drive;
+    // vNEXT: the property class, written only when there is one
+    // (docs/parts/README.md#what-a-bolt-carries).
+    if (!fastener->propertyClass.empty())
+      j["property_class"] = fastener->propertyClass;
   } else if (auto* bearing = dynamic_cast<const BearingFeature*>(&feature)) {
     j["designation"] = bearing->designation; // v141
   } else if (auto* ge =
@@ -2507,9 +2512,12 @@ static constexpr FeatureTypeInfo kFeatureTypes[] = {
      "omitted for a nut or a washer; drive?: leave empty for the one the "
      "standard is made with. Every other dimension is READ from the table — "
      "an unstocked size is refused naming the nearest that are stocked "
-     "(docs/parts/README.md)",
+     "(docs/parts/README.md); property_class?: the property class, "
+     "8.8|10.9|12.9 "
+     "(ISO 898-1) or A2-70|A4-80 (ISO 3506-1), a metric screw's only "
+     "(docs/parts/README.md#what-a-bolt-carries)",
      "standard:string, size:string, length?:number, "
-     "length_expr?:string, drive?:string"},
+     "length_expr?:string, drive?:string, property_class?:string"},
     {"CamProfile", 198,
      "face (the CYLINDRICAL outside of the shaft or hub the cam goes on: its "
      "axis, base radius and width) | frame (a Frame feature id: Z the axis, "
@@ -3316,7 +3324,8 @@ std::unique_ptr<Feature> FeatureFromJson(const json& j) {
              {"center", "center_expr", "direction", "radius", "height",
               "radius_expr", "height_expr"}},
             {"Fastener",
-             {"standard", "size", "length", "length_expr", "drive"}},
+             {"standard", "size", "length", "length_expr", "drive",
+              "property_class"}},
             {"Bearing", {"designation"}},
             {"SphericalBearing", {"designation"}},
             {"RodEnd", {"designation"}},
@@ -4033,6 +4042,14 @@ std::unique_ptr<Feature> FeatureFromJson(const json& j) {
         j.at("size").get<std::string>(), j.value("length", 0.0));
     fastener->length.expr = ReadExprText(j, "length");
     fastener->drive = j.value("drive", std::string{});
+    if (j.contains("property_class")) { // vNEXT
+      const json& c = j.at("property_class");
+      if (!c.is_string() || c.get<std::string>().empty())
+        throw std::runtime_error("Fastener '" + name +
+                                 "': property_class is a class's name (" +
+                                 parts::KnownClasses() + "), not " + c.dump());
+      fastener->propertyClass = c.get<std::string>();
+    }
     out = std::move(fastener);
   } else if (type == "Bearing") {
     out = std::make_unique<BearingFeature>(

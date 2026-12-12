@@ -3,6 +3,8 @@
 
 #include "core/features/FastenerFeature.h"
 
+#include "core/parts/BoltJoint.h"
+
 #include "cad/CADKernel.h"
 #include "common/Logger.h"
 #include "core/Document.h"
@@ -228,6 +230,9 @@ std::string FastenerFeature::Designation() const {
     else
       out << length;
   }
+  // ISO's designation writes the class last: "ISO 4762 M8x30 - 8.8".
+  if (!propertyClass.empty())
+    out << " - " << propertyClass;
   return out.str();
 }
 
@@ -319,6 +324,23 @@ bool FastenerFeature::Execute(RegenContext& ctx) {
     SetError("a fastener needs a length under the head; " + Designation() +
              " was asked for " + std::to_string(length) + " mm");
     return false;
+  }
+  // The property class (docs/parts/README.md#what-a-bolt-carries): a
+  // screw's, metric, and within its standard's sizes. A nut's class is ISO
+  // 898-2's and not stocked; an inch grade is not either.
+  if (!propertyClass.empty()) {
+    if (profile->kind != parts::Kind::Screw) {
+      SetError(profile->designation + " is a " + profile->what +
+               ": a property class (" + propertyClass +
+               ") is a screw's here -- a nut's class is ISO 898-2's, which "
+               "this build does not stock. Leave `class` off it.");
+      return false;
+    }
+    std::string why;
+    if (!parts::ClassFor(propertyClass, size, &why)) {
+      SetError(Designation() + ": " + why);
+      return false;
+    }
   }
   // A partly threaded bolt's thread runs over its last b; one no longer than
   // b is threaded to the head, which is the fully threaded standard
@@ -609,7 +631,11 @@ bool FastenerFeature::Execute(RegenContext& ctx) {
   // every ingress, and a body that somehow carried it would report "has no
   // density — mass unknown". Caught by looking at the BOM rather than at the
   // field.
-  const std::string material = m_material.empty() ? "steel" : m_material;
+  // A stainless class (A2-70, A4-80) is a stainless screw.
+  std::string material = m_material.empty() ? "steel" : m_material;
+  if (m_material.empty() && !propertyClass.empty())
+    if (const auto c = parts::ClassFor(propertyClass, size, nullptr))
+      material = c->material;
   ctx.bodies.push_back({m_name.empty() ? Designation() : m_name,
                         std::move(solid), material, GetId()});
   ctx.bodies.back().elementMap = std::move(map);

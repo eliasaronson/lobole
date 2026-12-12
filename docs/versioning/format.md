@@ -420,6 +420,7 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
+| vNEXT | A screw's property class and a placed screw's tightening ([what a bolt carries](../parts/README.md#what-a-bolt-carries)): a Fastener feature's `property_class` (`8.8`, `10.9`, `12.9`, `A2-70`, `A4-80`; an unknown one, one on a nut or washer, or one past the class's sizes refused at regeneration), and an occurrence's `tightening` {`preload_n` \| `torque_n_m` with `friction`}, refused when it states both, a torque without its friction, a friction of 1 or more, or a number not over 0. Older files carry neither. Golden `vNEXT-fastener-class`, `assembly/vNEXT-fastener-preload`. |
 
 ## Paths in a project
 

@@ -78,6 +78,20 @@ struct AttachSeat {
   bool IsSet() const { return face.IsSet() && axis.IsSet(); }
 };
 
+// How a screw's occurrence is tightened (vNEXT,
+// docs/parts/README.md#what-a-bolt-carries): a preload (N), or a torque
+// (N m) with the friction it is applied at (the thread's and the head's,
+// one coefficient, stated because no table knows a joint's lubrication).
+// Neither: the class's default, and the load check says so. A preload with
+// a friction is allowed (the check then answers the torque to apply).
+struct BoltTightening {
+  std::optional<double> preloadN;
+  std::optional<double> torqueNm;
+  std::optional<double> friction;
+  [[nodiscard]] bool IsSet() const { return preloadN || torqueNm || friction; }
+  bool operator==(const BoltTightening&) const = default;
+};
+
 struct Occurrence {
   uint64_t id = 0;     // stable, unique within the assembly, never reused
   std::string name;    // display label (cosmetic)
@@ -123,6 +137,9 @@ struct Occurrence {
   // (docs/assemblies/README.md#not-in-the-bom). Composes down the tree: a
   // sub-assembly placed out of the BOM takes everything in it out.
   bool inBom = true;
+
+  // A screw's tightening (vNEXT): unset on everything else.
+  BoltTightening tightening;
 
   // What this occurrence RIDES ON (docs/parts/README.md#attached-and-mated):
   // the id of another occurrence in the same assembly, with `attachOffset` /

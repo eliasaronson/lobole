@@ -595,7 +595,9 @@ FEATURE_ROWS: list[tuple[tuple[str, ...], str]] = [
   (a stocked key, e.g. "M6" — an unstocked one is refused naming the
   nearest stocked), "length"?: num (mm under the head, OVERALL for a
   countersunk screw; omit for a nut or a washer), "length_expr"?: str,
-  "drive"?: str (omit for the drive the standard is made with)}} — in an
+  "drive"?: str (omit for the drive the standard is made with),
+  "property_class"?: "8.8"|"10.9"|"12.9"|"A2-70"|"A4-80" (a screw's;
+  what a bolt load check reads, docs/parts/README.md#what-a-bolt-carries)}} — in an
   ASSEMBLY, prefer the `add_fastener`/`fit_fastener` RPCs, which derive all
   of this from the hole you pick (docs/parts/README.md)."""),
     (("Bearing",), f"""- Bearing (an ISO 15 ball bearing — d, D, B and the chamfer come from the

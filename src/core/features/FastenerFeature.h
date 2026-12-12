@@ -68,8 +68,8 @@ public:
   // part document carries into the BOM: "ISO 4762 M6x20".
   [[nodiscard]] std::string Designation() const;
 
-  std::string standard; // vendored file stem, e.g. "iso4762def"
-  std::string size;     // table key, e.g. "M6"
+  std::string standard;  // vendored file stem, e.g. "iso4762def"
+  std::string size;      // table key, e.g. "M6"
   ExprValue length{0.0}; // mm, under the head
   // Which recess is cut in the head, and EMPTY means "the one this standard
   // is made with" — which is almost always what you want, because the
@@ -79,6 +79,14 @@ public:
   // rather than left plain: a screw with no recess is a screw nobody can
   // turn, and it looks perfectly fine in the viewport.
   std::string drive;
+  // The property class (docs/parts/README.md#what-a-bolt-carries): "8.8",
+  // "10.9", "12.9" (ISO 898-1), "A2-70", "A4-80" (ISO 3506-1), part of the
+  // spec and so of the designation ("ISO 4762 M8x30 - 8.8"). EMPTY is a
+  // screw with no class, which a load check reads as unchecked, never as
+  // some class. Refused on a nut or a washer, on an inch screw, and on a
+  // size the class's standard does not cover; a stainless class makes the
+  // screw of stainless steel when no material is stated.
+  std::string propertyClass;
 };
 
 class Document;

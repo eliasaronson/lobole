@@ -38,7 +38,10 @@ import lobole.mcp  # noqa: E402
 
 # describe() through the tool: the index form, as compact text, measured
 # 113957 characters; the whole answer, indented, was 825238. Plus 5%.
-DESCRIBE_LIMIT = 120000
+# Raised to 121000 when main had grown to 119962 and set_fastener_preload
+# and the bolt-load parameters added 375 more: the cap guards the index's
+# size, and a method's one line is what the index is for.
+DESCRIBE_LIMIT = 121000
 
 
 def expect(condition, message):

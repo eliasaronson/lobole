@@ -513,6 +513,7 @@ set(core_sources
     src/core/catalog/Catalog.cpp
     src/core/io/GeometryCache.cpp
     src/core/parts/AxisStack.cpp
+    src/core/parts/BoltJoint.cpp
     src/core/parts/BearingSeat.cpp
     src/core/parts/BearingTable.cpp
     src/core/parts/RetainingRingTable.cpp
@@ -1155,6 +1156,7 @@ set(app_sources
     src/ui/SphericalActions.cpp
     src/ui/RetainingRingActions.cpp
     src/ui/FastenerActions.cpp
+    src/ui/BoltLoads.cpp
     src/ui/RouteActions.cpp
     src/ui/HarnessDrawing.cpp
     src/ui/RoutePanel.cpp
