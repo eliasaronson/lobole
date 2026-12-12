@@ -21,11 +21,14 @@
 #include "ui/AssemblyActions.h"
 #include "ui/SimRunActions.h"
 
+#include <algorithm>
 #include <atomic>
 #include <limits>
 #include <map>
 #include <optional>
+#include <string_view>
 #include <utility>
+#include <vector>
 
 namespace remote {
 
@@ -73,8 +76,12 @@ uint64_t ContentStamp(ui::AppState& state) {
   }
   // The project's values: a variable no part reads still moves a bound.
   inputhash::Hasher values;
-  std::map<std::string, double> sorted(state.projectSymbols.begin(),
-                                       state.projectSymbols.end());
+  std::vector<std::pair<std::string_view, double>> sorted;
+  sorted.reserve(state.projectSymbols.size());
+  for (const auto& [name, v] : state.projectSymbols)
+    sorted.emplace_back(name, v);
+  std::sort(sorted.begin(), sorted.end(),
+            [](const auto& a, const auto& b) { return a.first < b.first; });
   for (const auto& [name, v] : sorted) {
     values.Str(name);
     values.F64(v);

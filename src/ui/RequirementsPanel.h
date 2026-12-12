@@ -19,7 +19,8 @@ struct AppState;
 // engine installs these when its module is linked; the panel draws nothing
 // without them.
 struct RequirementsEngine {
-  nlohmann::json (*rows)(AppState&) = nullptr;
+  const nlohmann::json& (*rows)(AppState&) = nullptr;
+  uint64_t (*rowsVersion)() = nullptr;
   uint64_t (*check)(AppState&, bool recompute) = nullptr;
   // Measures, in place, every `expression` requirement whose inputs moved
   // (docs/requirements/README.md#expression): microseconds each, so it never

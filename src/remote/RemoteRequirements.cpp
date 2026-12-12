@@ -5426,27 +5426,37 @@ json CheckingRows(ui::AppState& state) {
   return {{"requirements", rows}, {"rules", rules}, {"summary", Summary(rows)}};
 }
 
-json PanelRows(ui::AppState& state) {
+uint64_t g_panelRowsRev = 0;
+
+const json& PanelRows(ui::AppState& state) {
   static uint64_t stamp = ~0ull, landed = ~0ull;
   static json cached;
+  static json checkingCached;
   const uint64_t now = ContentStamp(state);
   if (now != stamp || landed != g_panelDigestsLanded) {
-    if (StartPanelDigests(state))
-      return CheckingRows(state); // asked again each frame until they land
+    if (StartPanelDigests(state)) {
+      checkingCached = CheckingRows(state);
+      g_panelRowsRev++;
+      return checkingCached; // asked again each frame until they land
+    }
     stamp = now;
     landed = g_panelDigestsLanded;
     cached = RowsJson(state, nullptr);
+    g_panelRowsRev++;
   }
   return cached;
 }
+
+uint64_t PanelRowsVersion() { return g_panelRowsRev; }
 
 uint64_t PanelCheck(ui::AppState& state, bool recompute) {
   return StartRequirementsCheck(state, recompute);
 }
 
 [[maybe_unused]] const bool kEngineInstalled = [] {
-  ui::SetRequirementsEngine({&PanelRows, &PanelCheck, &EngineRefresh,
-                             &EnginePlan, &EngineStart, &EngineResult});
+  ui::SetRequirementsEngine({&PanelRows, &PanelRowsVersion, &PanelCheck,
+                             &EngineRefresh, &EnginePlan, &EngineStart,
+                             &EngineResult});
   return true;
 }();
 

@@ -587,9 +587,38 @@ std::vector<FrameTriadInfo> VisibleFrameTriads(AppState& state) {
   }
   if (!state.assembly || !EffectiveShowReferenceGeometry(state))
     return out;
-  for (const assembly::FlatInstance& inst : FlattenActiveAssembly(state)) {
-    if (!inst.visible || inst.part == nullptr || !inst.part->IsReference())
-      continue;
+  // Memoize the subset of placed reference-part instances against the
+  // assembly and slot document versions: assemblies with hundreds of parts and
+  // zero reference parts (like the FS car) otherwise pay a full tree flatten
+  // multiple times every frame during draw and hover picking.
+  struct RefInstancesMemo {
+    uint64_t projectGeneration = 0;
+    const AssemblyDocument* asmDoc = nullptr;
+    uint64_t stamp = ~0ull;
+    std::vector<assembly::FlatInstance> refs;
+  };
+  static RefInstancesMemo s_refMemo;
+  uint64_t refStamp = state.assembly->Version() * 0x9E3779B97F4A7C15ull + 1;
+  for (size_t i = 0; i < state.parts.size(); i++) {
+    uint64_t s = 0;
+    if (const Document* d = SlotDoc(state, i))
+      s = (d->Version() << 1) | (d->IsReference() ? 1ull : 0ull);
+    else if (const AssemblyDocument* a = SlotAssembly(state, i))
+      s = a->Version() * 37ull + 1;
+    refStamp = (refStamp * 1099511628211ull) ^ (s + state.parts[i].id);
+  }
+  if (s_refMemo.projectGeneration != state.projectGeneration ||
+      s_refMemo.asmDoc != state.assembly.get() || s_refMemo.stamp != refStamp) {
+    s_refMemo.projectGeneration = state.projectGeneration;
+    s_refMemo.asmDoc = state.assembly.get();
+    s_refMemo.stamp = refStamp;
+    s_refMemo.refs.clear();
+    for (assembly::FlatInstance& inst : FlattenActiveAssembly(state)) {
+      if (inst.visible && inst.part != nullptr && inst.part->IsReference())
+        s_refMemo.refs.push_back(std::move(inst));
+    }
+  }
+  for (const assembly::FlatInstance& inst : s_refMemo.refs) {
     const Occurrence* rootOcc = state.assembly->FindById(inst.rootOccurrenceId);
     if (rootOcc == nullptr)
       continue;

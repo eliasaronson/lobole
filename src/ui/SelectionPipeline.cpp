@@ -164,51 +164,53 @@ std::vector<Candidate> Candidates(AppState& state, const Ray& ray,
   }
   if ((kinds & KindBit(SelectionItem::Kind::RefFrame)) ||
       (state.document && (kinds & KindBit(SelectionItem::Kind::Feature)))) {
-    const float grab =
-        ((kinds & KindBit(SelectionItem::Kind::RefFrame)) ? 0.14f : 0.10f) *
-        GizmoScale(state);
-    const float len = FrameTriadLength(state);
     std::vector<FrameTriadInfo> triads = VisibleFrameTriads(state);
-    std::stable_sort(triads.begin(), triads.end(),
-                     [&](const FrameTriadInfo& a, const FrameTriadInfo& b) {
-                       const glm::vec3 dA =
-                           glm::vec3(a.worldFrame[3]) - ray.origin;
-                       const glm::vec3 dB =
-                           glm::vec3(b.worldFrame[3]) - ray.origin;
-                       return glm::dot(dA, dA) < glm::dot(dB, dB);
-                     });
-    std::vector<ViewportHandle> handles;
-    handles.reserve(triads.size() * 3);
-    for (size_t idx = 0; idx < triads.size(); idx++) {
-      const FrameTriadInfo& t = triads[idx];
-      const bool want =
-          t.occurrenceId != 0
-              ? (kinds & KindBit(SelectionItem::Kind::RefFrame)) != 0
-              : (kinds & KindBit(SelectionItem::Kind::Feature)) != 0;
-      if (!want)
-        continue;
-      const glm::vec3 o(t.worldFrame[3]);
-      for (int a = 0; a < 3; a++) {
-        ViewportHandle vh;
-        vh.id = static_cast<uint64_t>(idx) + 1;
-        vh.kind = HandleKind::Linear;
-        vh.origin = o;
-        vh.dir = glm::normalize(glm::vec3(t.worldFrame[a]));
-        vh.length = len;
-        handles.push_back(vh);
+    if (!triads.empty()) {
+      const float grab =
+          ((kinds & KindBit(SelectionItem::Kind::RefFrame)) ? 0.14f : 0.10f) *
+          GizmoScale(state);
+      const float len = FrameTriadLength(state);
+      std::stable_sort(triads.begin(), triads.end(),
+                       [&](const FrameTriadInfo& a, const FrameTriadInfo& b) {
+                         const glm::vec3 dA =
+                             glm::vec3(a.worldFrame[3]) - ray.origin;
+                         const glm::vec3 dB =
+                             glm::vec3(b.worldFrame[3]) - ray.origin;
+                         return glm::dot(dA, dA) < glm::dot(dB, dB);
+                       });
+      std::vector<ViewportHandle> handles;
+      handles.reserve(triads.size() * 3);
+      for (size_t idx = 0; idx < triads.size(); idx++) {
+        const FrameTriadInfo& t = triads[idx];
+        const bool want =
+            t.occurrenceId != 0
+                ? (kinds & KindBit(SelectionItem::Kind::RefFrame)) != 0
+                : (kinds & KindBit(SelectionItem::Kind::Feature)) != 0;
+        if (!want)
+          continue;
+        const glm::vec3 o(t.worldFrame[3]);
+        for (int a = 0; a < 3; a++) {
+          ViewportHandle vh;
+          vh.id = static_cast<uint64_t>(idx) + 1;
+          vh.kind = HandleKind::Linear;
+          vh.origin = o;
+          vh.dir = glm::normalize(glm::vec3(t.worldFrame[a]));
+          vh.length = len;
+          handles.push_back(vh);
+        }
       }
-    }
-    const int hit = HitTestHandles(handles, ray, grab);
-    if (hit >= 0) {
-      const FrameTriadInfo& t =
-          triads[static_cast<size_t>(handles[static_cast<size_t>(hit)].id - 1)];
-      if (t.occurrenceId != 0) {
-        SelectionItem item{SelectionItem::Kind::RefFrame, t.occurrenceId,
-                           ElementRef{t.frameId, ""}};
-        item.innerPath = t.innerPath;
-        out.push_back({std::move(item), 0, 0});
-      } else {
-        out.push_back({{SelectionItem::Kind::Feature, t.frameId, {}}, 0, 0});
+      const int hit = HitTestHandles(handles, ray, grab);
+      if (hit >= 0) {
+        const FrameTriadInfo& t = triads[static_cast<size_t>(
+            handles[static_cast<size_t>(hit)].id - 1)];
+        if (t.occurrenceId != 0) {
+          SelectionItem item{SelectionItem::Kind::RefFrame, t.occurrenceId,
+                             ElementRef{t.frameId, ""}};
+          item.innerPath = t.innerPath;
+          out.push_back({std::move(item), 0, 0});
+        } else {
+          out.push_back({{SelectionItem::Kind::Feature, t.frameId, {}}, 0, 0});
+        }
       }
     }
   }

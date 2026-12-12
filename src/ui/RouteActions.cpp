@@ -609,9 +609,12 @@ RouteSyncReport SyncRoutes(AppState& state, AssemblyDocument& asmDoc,
   if (!g_offFrame) {
     g_deferredForFeatureBuilds = false;
     LandRouteSolves(state);
-  } else if (AnyFeatureBuildPending(state)) {
+  }
+  if (AnyFeatureBuildPending(state)) {
     // Parts with unbuilt heavy features still lack their finished bodies and
-    // landing each feature will move WorldStamp anyway: wait until they settle.
+    // landing each feature will move WorldStamp anyway: wait until they settle,
+    // even on synchronous RPC callers (e.g. open_project) so routes are never
+    // solved against unbuilt obstacle bodies.
     g_deferredForFeatureBuilds = true;
     g_deferredProjectGeneration = state.projectGeneration;
     return report;

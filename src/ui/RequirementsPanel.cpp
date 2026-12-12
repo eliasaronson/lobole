@@ -24,6 +24,7 @@
 #include <map>
 #include <set>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 // The Requirements panel (docs/requirements/README.md#the-panel). It reads
@@ -184,8 +185,132 @@ void AppendReportedTooltip(AppState& state, const nlohmann::json& row,
   }
 }
 
+struct CachedRowView {
+  const nlohmann::json* jsonRow = nullptr;
+  uint64_t id = 0;
+  std::string state;
+  std::string rowLabel;
+  std::string valueText;
+  std::string boundText;
+  std::string finding;
+};
+
+struct CachedGroupView {
+  std::string rule;
+  std::string state;
+  std::string headerLabel;
+  std::vector<size_t> rowIndices;
+  std::vector<uint64_t> ids;
+};
+
+struct PanelViewCache {
+  uint64_t version = ~0ull;
+  const nlohmann::json* outPtr = nullptr;
+  size_t rowsCount = 0;
+  std::vector<CachedRowView> rows;
+  std::vector<size_t> ungrouped;
+  std::vector<CachedGroupView> groups;
+  bool anyChecking = false;
+  std::string summaryLine;
+};
+
+PanelViewCache& ViewCache() {
+  static PanelViewCache cache;
+  return cache;
+}
+
+void RebuildViewCache(const nlohmann::json& out, uint64_t version) {
+  PanelViewCache& cache = ViewCache();
+  cache.version = version;
+  cache.outPtr = &out;
+  cache.rows.clear();
+  cache.ungrouped.clear();
+  cache.groups.clear();
+
+  const nlohmann::json& rows = out.at("requirements");
+  const nlohmann::json& sum = out.at("summary");
+  cache.rowsCount = rows.size();
+  cache.rows.reserve(rows.size());
+  std::unordered_map<uint64_t, size_t> indexById;
+  indexById.reserve(rows.size());
+
+  int waitScript = 0;
+  for (const nlohmann::json& row : rows) {
+    CachedRowView v;
+    v.jsonRow = &row;
+    v.id = row.value("id", uint64_t{0});
+    v.state = row.value("state", std::string());
+    v.rowLabel =
+        row.value("name", std::string()) + "###req_row" + std::to_string(v.id);
+    if (row.contains("value")) {
+      const std::string unit = row.value("unit", std::string());
+      v.valueText = Number(row.at("value").get<double>()) +
+                    (unit.empty() ? "" : " " + unit);
+    } else if (v.state == "pass" || v.state == "fail") {
+      v.valueText = v.state == "pass" ? "clean" : "findings";
+    }
+    v.boundText = req::BoundText(row);
+    for (const std::string& line : req::FindingLines(row))
+      v.finding += (v.finding.empty() ? "" : "\n") + line;
+    if (row.at("measure").value("kind", std::string()) == "reported" &&
+        v.state != "pass" && v.state != "fail")
+      waitScript++;
+
+    const size_t idx = cache.rows.size();
+    indexById[v.id] = idx;
+    if (!row.contains("rule") || !row.at("rule").is_string() ||
+        row.at("rule").get<std::string>().empty())
+      cache.ungrouped.push_back(idx);
+    cache.rows.push_back(std::move(v));
+  }
+
+  cache.anyChecking = sum.value("checking", 0) > 0;
+  if (cache.anyChecking) {
+    cache.summaryLine = "checking " + std::to_string(sum.value("checking", 0)) +
+                        ": reading the model…";
+  } else {
+    char buf[256];
+    std::snprintf(buf, sizeof buf,
+                  "%d pass, %d fail, %d stale, %d unresolved, %d unchecked",
+                  sum.value("pass", 0), sum.value("fail", 0),
+                  sum.value("stale", 0), sum.value("unresolved", 0),
+                  sum.value("unchecked", 0));
+    cache.summaryLine = buf;
+    if (waitScript > 0)
+      cache.summaryLine += waitScript == 1 ? " (1 waits for its script)"
+                                           : " (" + std::to_string(waitScript) +
+                                                 " wait for their script)";
+  }
+
+  if (const auto rulesIt = out.find("rules");
+      rulesIt != out.end() && rulesIt->is_array()) {
+    cache.groups.reserve(rulesIt->size());
+    for (const nlohmann::json& grp : *rulesIt) {
+      CachedGroupView g;
+      g.rule = grp.value("rule", std::string());
+      g.state = grp.value("state", std::string());
+      if (const auto idsIt = grp.find("requirements");
+          idsIt != grp.end() && idsIt->is_array()) {
+        g.ids.reserve(idsIt->size());
+        g.rowIndices.reserve(idsIt->size());
+        for (const nlohmann::json& idVal : *idsIt) {
+          const uint64_t id = idVal.get<uint64_t>();
+          g.ids.push_back(id);
+          if (const auto it = indexById.find(id); it != indexById.end())
+            g.rowIndices.push_back(it->second);
+        }
+      }
+      g.headerLabel = g.rule + " - " + g.state + " (" +
+                      std::to_string(g.rowIndices.size()) + ")###req_rule_" +
+                      g.rule;
+      cache.groups.push_back(std::move(g));
+    }
+  }
+}
+
 void DrawRequirementTable(const std::string& tableId,
-                          const std::vector<const nlohmann::json*>& tableRows,
+                          const std::vector<size_t>& rowIndices,
+                          const std::vector<CachedRowView>& allRows,
                           AppState& state) {
   const ImGuiTableFlags flags = ImGuiTableFlags_RowBg |
                                 ImGuiTableFlags_BordersInnerH |
@@ -201,25 +326,17 @@ void DrawRequirementTable(const std::string& tableId,
   ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthFixed);
   ImGui::TableSetupColumn("Bound", ImGuiTableColumnFlags_WidthFixed);
   ImGui::TableHeadersRow();
-  for (const nlohmann::json* ptr : tableRows) {
-    const nlohmann::json& row = *ptr;
-    const std::string st = row.value("state", std::string());
-    const std::string unit = row.value("unit", std::string());
-    const uint64_t rid = row.value("id", uint64_t{0});
-    const std::string id = std::to_string(rid);
-    RequirementRowDrawn& drawn = Drawn()[rid];
-    // A failing, unresolved, or waiting-for-script row's whole finding, one a
-    // line.
-    std::string finding;
-    for (const std::string& line : req::FindingLines(row))
-      finding += (finding.empty() ? "" : "\n") + line;
+  for (const size_t idx : rowIndices) {
+    const CachedRowView& rv = allRows[idx];
+    const nlohmann::json& row = *rv.jsonRow;
+    const std::string& st = rv.state;
+    RequirementRowDrawn& drawn = Drawn()[rv.id];
     ImGui::TableNextRow();
     ImGui::TableNextColumn();
     ImGui::TextColored(StateColour(st), "%s", st.c_str());
     ImGui::TableNextColumn();
-    ImGui::Selectable(
-        (row.value("name", std::string()) + "###req_row" + id).c_str(), false,
-        ImGuiSelectableFlags_SpanAllColumns);
+    ImGui::Selectable(rv.rowLabel.c_str(), false,
+                      ImGuiSelectableFlags_SpanAllColumns);
     if (ImGui::IsItemHovered()) {
       const std::string kind = row.at("measure").value("kind", std::string());
       std::string tip = kind;
@@ -241,8 +358,8 @@ void DrawRequirementTable(const std::string& tableId,
         tip += "\n" + row.at("source").get<std::string>();
       if (row.contains("note") && st != "unresolved")
         tip += "\n" + row.at("note").get<std::string>();
-      if (!finding.empty())
-        tip += "\n" + finding;
+      if (!rv.finding.empty())
+        tip += "\n" + rv.finding;
       if (row.contains("checked_at"))
         tip += "\nchecked " + row.at("checked_at").get<std::string>() +
                " (revision " +
@@ -250,11 +367,7 @@ void DrawRequirementTable(const std::string& tableId,
       ImGui::SetTooltip("%s", tip.c_str());
     }
     ImGui::TableNextColumn();
-    if (row.contains("value"))
-      drawn.value = Number(row.at("value").get<double>()) +
-                    (unit.empty() ? "" : " " + unit);
-    else if (st == "pass" || st == "fail")
-      drawn.value = st == "pass" ? "clean" : "findings";
+    drawn.value = rv.valueText;
     drawn.valueCellWidth = ImGui::GetContentRegionAvail().x;
     drawn.valueTextWidth = ImGui::CalcTextSize(drawn.value.c_str()).x;
     if (drawn.value.empty())
@@ -262,8 +375,8 @@ void DrawRequirementTable(const std::string& tableId,
     else
       ImGui::TextUnformatted(drawn.value.c_str());
     ImGui::TableNextColumn();
-    ImGui::TextUnformatted(req::BoundText(row).c_str());
-    if (!finding.empty()) {
+    ImGui::TextUnformatted(rv.boundText.c_str());
+    if (!rv.finding.empty()) {
       // Under the row, across the whole table and wrapped to it: nothing to
       // hover for, and nothing cut off however narrow the panel is.
       ImGui::TableNextRow();
@@ -274,11 +387,11 @@ void DrawRequirementTable(const std::string& tableId,
                           false);
       ImGui::PushStyleColor(ImGuiCol_Text, StateColour(st));
       ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + avail);
-      ImGui::TextUnformatted(finding.c_str());
+      ImGui::TextUnformatted(rv.finding.c_str());
       ImGui::PopTextWrapPos();
       ImGui::PopStyleColor();
       ImGui::PopClipRect();
-      drawn.finding = finding;
+      drawn.finding = rv.finding;
       drawn.findingWidth = ImGui::GetItemRectSize().x;
       drawn.findingCellWidth = avail;
     }
@@ -329,9 +442,13 @@ void DrawRequirementsPanel(AppState& state) {
   }
   PanelHeading(kPanelRequirements);
 
-  const nlohmann::json out = Engine().rows(state);
-  const nlohmann::json& rows = out.at("requirements");
-  const nlohmann::json& sum = out.at("summary");
+  const nlohmann::json& out = Engine().rows(state);
+  const uint64_t rev =
+      Engine().rowsVersion != nullptr ? Engine().rowsVersion() : 0;
+  PanelViewCache& cache = ViewCache();
+  if (rev == 0 || cache.version != rev || cache.outPtr != &out ||
+      cache.rowsCount != out.at("requirements").size())
+    RebuildViewCache(out, rev);
 
   BackgroundJob* job = FindBackgroundJob(state, "requirements");
   if (job != nullptr) {
@@ -370,35 +487,9 @@ void DrawRequirementsPanel(AppState& state) {
                           "the requirements state, and find where it stops "
                           "building or meeting them. Changes nothing.");
     }
-    int waitScript = 0;
-    for (const nlohmann::json& row : rows) {
-      const std::string st = row.value("state", std::string());
-      if (row.at("measure").value("kind", std::string()) == "reported" &&
-          st != "pass" && st != "fail")
-        waitScript++;
-    }
     ImGui::SameLine();
-    // The rows' input hashes wait for the bodies' digests, taken off the
-    // frame (docs/requirements/README.md#the-panel): every row "checking".
-    if (sum.value("checking", 0) > 0) {
-      SummaryDrawn() = "checking " + std::to_string(sum.value("checking", 0)) +
-                       ": reading the model…";
-      ImGui::TextDisabled("%s", SummaryDrawn().c_str());
-    } else {
-      char buf[256];
-      std::snprintf(buf, sizeof buf,
-                    "%d pass, %d fail, %d stale, %d unresolved, %d unchecked",
-                    sum.value("pass", 0), sum.value("fail", 0),
-                    sum.value("stale", 0), sum.value("unresolved", 0),
-                    sum.value("unchecked", 0));
-      std::string summaryLine = buf;
-      if (waitScript > 0)
-        summaryLine += waitScript == 1 ? " (1 waits for its script)"
-                                       : " (" + std::to_string(waitScript) +
-                                             " wait for their script)";
-      SummaryDrawn() = summaryLine;
-      ImGui::TextDisabled("%s", summaryLine.c_str());
-    }
+    SummaryDrawn() = cache.summaryLine;
+    ImGui::TextDisabled("%s", cache.summaryLine.c_str());
   }
   ImGui::Spacing();
 
@@ -407,47 +498,25 @@ void DrawRequirementsPanel(AppState& state) {
   // give it back whole.
   Drawn().clear();
   GroupsDrawn().clear();
-  std::vector<const nlohmann::json*> ungrouped;
-  std::map<uint64_t, const nlohmann::json*> byId;
-  for (const nlohmann::json& row : rows) {
-    byId[row.value("id", uint64_t{0})] = &row;
-    if (!row.contains("rule") || !row.at("rule").is_string() ||
-        row.at("rule").get<std::string>().empty())
-      ungrouped.push_back(&row);
-  }
-  if (!ungrouped.empty())
-    DrawRequirementTable("###req_table", ungrouped, state);
+  if (!cache.ungrouped.empty())
+    DrawRequirementTable("###req_table", cache.ungrouped, cache.rows, state);
 
-  const nlohmann::json rules = out.value("rules", nlohmann::json::array());
   std::set<std::string> liveRules;
-  for (const nlohmann::json& grp : rules) {
-    const std::string rule = grp.value("rule", std::string());
-    const std::string st = grp.value("state", std::string());
-    liveRules.insert(rule);
-    std::vector<const nlohmann::json*> grpRows;
-    std::vector<uint64_t> grpIds;
-    for (const nlohmann::json& idVal :
-         grp.value("requirements", nlohmann::json::array())) {
-      const uint64_t id = idVal.get<uint64_t>();
-      grpIds.push_back(id);
-      if (const auto it = byId.find(id); it != byId.end())
-        grpRows.push_back(it->second);
+  for (const CachedGroupView& grp : cache.groups) {
+    liveRules.insert(grp.rule);
+    if (auto it = LastGroupState().find(grp.rule);
+        it == LastGroupState().end() || it->second != grp.state) {
+      ImGui::SetNextItemOpen(grp.state != "pass", ImGuiCond_Always);
+      LastGroupState()[grp.rule] = grp.state;
     }
-    if (auto it = LastGroupState().find(rule);
-        it == LastGroupState().end() || it->second != st) {
-      ImGui::SetNextItemOpen(st != "pass", ImGuiCond_Always);
-      LastGroupState()[rule] = st;
-    }
-    ImGui::PushStyleColor(ImGuiCol_Text, StateColour(st));
-    const std::string label = rule + " - " + st + " (" +
-                              std::to_string(grpRows.size()) + ")###req_rule_" +
-                              rule;
-    const bool open = ImGui::CollapsingHeader(label.c_str());
+    ImGui::PushStyleColor(ImGuiCol_Text, StateColour(grp.state));
+    const bool open = ImGui::CollapsingHeader(grp.headerLabel.c_str());
     ImGui::PopStyleColor();
-    GroupsDrawn()[rule] =
-        RequirementGroupDrawn{rule, st, open, std::move(grpIds)};
-    if (open && !grpRows.empty())
-      DrawRequirementTable("###req_table_rule_" + rule, grpRows, state);
+    GroupsDrawn()[grp.rule] =
+        RequirementGroupDrawn{grp.rule, grp.state, open, grp.ids};
+    if (open && !grp.rowIndices.empty())
+      DrawRequirementTable("###req_table_rule_" + grp.rule, grp.rowIndices,
+                           cache.rows, state);
   }
   std::erase_if(LastGroupState(),
                 [&](const auto& kv) { return !liveRules.contains(kv.first); });

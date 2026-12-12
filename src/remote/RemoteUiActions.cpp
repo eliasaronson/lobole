@@ -1153,6 +1153,10 @@ size_t RemoteServer::ProcessPending(ui::AppState& state) {
   // even if the client never polls for it — this is the RPC pump's own
   // main-thread join point, and it applies before it answers.
   ui::ReapBackgroundJobs(state);
+  // Immediately start any queued next heavy feature build and trigger deferred
+  // route solves so RPC callers polling `background_jobs` see no empty-tick
+  // gap.
+  ui::PollFeatureBuilds(state);
   // A study job dies with the connection that started it, unless it was
   // asked to outlive it (docs/simulation/README.md#studies-as-jobs).
   {
