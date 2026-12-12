@@ -61,7 +61,7 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from smoke_app import launch  # noqa: E402
+from smoke_app import NoRendererError, launch  # noqa: E402
 
 
 def expect(condition, message):
@@ -408,6 +408,41 @@ def main():
             expect("no_renderer" in said and
                    "initialise the mesh renderer" in said,
                    "no mesh renderer and no retry: refused, naming it")
+
+        # The launcher's renders=True skips only a machine with no
+        # renderer to give; a bring-up that broke fails the smoke. Each in a
+        # state dir of its own: the launcher kills an instance it gives up
+        # on, and what that leaves is not the later cases' to read.
+        own = os.path.join(scratch, "renders-state")
+        try:
+            with launch(binary, extra_args=["--autosave", "0"],
+                        env=dict(faulty, LOBOLE_SOFTWARE_DRIVER="none",
+                                 LOBOLE_FAULT="renderer_init:mesh",
+                                 XDG_STATE_HOME=own + "-broke"),
+                        renders=True):
+                pass
+            outcome = "started"
+        except NoRendererError as e:
+            outcome = f"skipped ({e})"
+        except RuntimeError as e:
+            outcome = "failed" if "initialise the mesh renderer" in str(e) \
+                else f"failed without naming the step ({e})"
+        expect(outcome == "failed",
+               f"renders=True: a renderer that broke fails, not skips "
+               f"({outcome[:300]})")
+        try:
+            with launch(binary, extra_args=["--autosave", "0"],
+                        env=dict(base, **no_driver,
+                                 XDG_STATE_HOME=own + "-none"),
+                        renders=True):
+                pass
+            outcome = "started"
+        except NoRendererError:
+            outcome = "skipped"
+        except RuntimeError as e:
+            outcome = f"failed ({e})"
+        expect(outcome == "skipped",
+               f"renders=True: no driver at all skips ({outcome[:300]})")
 
         # 5 -------------------------------------------------------------
         with launch(binary, extra_args=["--autosave", "0"],

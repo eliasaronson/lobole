@@ -604,9 +604,13 @@ kind is broken.
   default, with `LOBOLE_RENDERER=none` unless its env names the variable: it
   cannot pay for a device, and a pixel call is refused as `no_renderer`. A
   smoke that draws passes `renders=True`, which leaves the variable unset
-  and asks `renderer_start` once the app listens; where no renderer can be
-  had that raises `NoRendererError`, which an uncaught one turns into exit
-  77, a skip. Its ctest carries `SKIP_RETURN_CODE 77` and `RESOURCE_LOCK
+  and asks `renderer_start` once the app listens. Where the machine has no
+  renderer to give -- `ping`'s `renderer.unavailable` names no Vulkan
+  loader, an instance with no driver (`VK_ERROR_INCOMPATIBLE_DRIVER`) or no
+  device -- that raises `NoRendererError`, which an uncaught one turns into
+  exit 77, a skip; a refusal at any later step (a device that will not be
+  created, a renderer that will not initialise) is a bring-up that broke,
+  and fails the smoke (`tests/startup_failure_smoke.py` holds both). Its ctest carries `SKIP_RETURN_CODE 77` and `RESOURCE_LOCK
   gpu` (`test_conventions.cpp` holds every `renders=True` smoke to both).
   The first rendering call's timeout, not the launch's, takes
   `SANITIZED_LAUNCH_SLOWDOWN`: that is where the renderer starts.

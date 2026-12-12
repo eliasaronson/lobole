@@ -463,9 +463,31 @@ def check_cost(binary, cond, msg, expect):
 RENDERER_START_TIMEOUT = 60.0
 
 
+# The start-up steps (src/app/StartupReport.h, startup::step) at which a
+# machine simply HAS no renderer: no Vulkan loader, no driver (an instance
+# with no ICD answers VK_ERROR_INCOMPATIBLE_DRIVER) or no device. Only these
+# skip a smoke; a failure past them -- a device that will not be created, a
+# renderer that will not initialise -- is the app's own regression, and
+# fails it.
+_NO_RENDERER_STEPS = ("load Vulkan", "find a graphics device")
+_NO_DRIVER_AT = ("create the Vulkan instance", "VK_ERROR_INCOMPATIBLE_DRIVER")
+
+
+def machine_has_no_renderer(unavailable):
+    """True when ping's `renderer.unavailable` {step, result, ...} says the
+    machine has no renderer to give, rather than that bringing one up broke."""
+    if not unavailable:
+        return False
+    step = unavailable.get("step", "")
+    return (step in _NO_RENDERER_STEPS or
+            (step, unavailable.get("result", "")) == _NO_DRIVER_AT)
+
+
 def _start_renderer(binary, proc, port, log_path, tmp):
-    """renders=True: ask renderer_start, raising NoRendererError where no
-    renderer can be had (the smoke skips, 77)."""
+    """renders=True: ask renderer_start. Where the machine has no renderer
+    (no loader, no driver, no device: machine_has_no_renderer) raise
+    NoRendererError, which skips the smoke (77); any other no_renderer is a
+    start-up that broke, raised as a failure naming its step."""
     from lobole.client import Client
     timeout = RENDERER_START_TIMEOUT
     if sanitized(binary):
@@ -476,9 +498,20 @@ def _start_renderer(binary, proc, port, log_path, tmp):
     except RuntimeError as e:
         if "no_renderer" not in str(e):
             raise
+        unavailable = None
+        with contextlib.suppress(Exception):
+            unavailable = c.request("ping", {})["renderer"]["unavailable"]
         with contextlib.suppress(Exception):
             proc.kill()
+        said = ""
+        with contextlib.suppress(OSError), open(log_path) as f:
+            said = f.read().strip()
         shutil.rmtree(tmp, ignore_errors=True)
+        if not machine_has_no_renderer(unavailable):
+            raise RuntimeError(
+                "the renderer failed to start on a machine that has one "
+                f"(renderer.unavailable: {unavailable}): {e}\nIt said:\n"
+                + (said or "  (nothing)")) from None
         raise NoRendererError(f"no usable Vulkan device: {e}") from None
     finally:
         with contextlib.suppress(Exception):
