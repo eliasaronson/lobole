@@ -1519,9 +1519,10 @@ static constexpr MethodDoc ModelingMethods[] = {
      remote::NeedsPart, remote::Returns<SketchOpAnswer>()},
     {"sketch_hull",
      "Add the 2D convex hull of `points` ([[u, v], ...] in sketch mm) or "
-     "existing sketch `entities` ([entity ids]) as a closed chain of lines "
-     "joined by coincident constraints {sketch_id (or sketch), points | "
-     "entities, construction?}. Refuses fewer than 3 non-collinear points. "
+     "existing sketch `entities` ([entity ids]; the hull holds their whole "
+     "curves, not only their end and centre points) as a closed chain of "
+     "lines joined by coincident constraints {sketch_id (or sketch), points "
+     "| entities, construction?}. Refuses fewer than 3 non-collinear points. "
      "Returns generated (line entity ids), dof, regen, digest.",
      "construction?:bool, entities?:int[], points?:any[], "
      "sketch?:int>=1, sketch_id?:int>=1",

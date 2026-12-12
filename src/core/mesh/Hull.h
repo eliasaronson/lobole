@@ -25,6 +25,12 @@ struct Hull {
   std::vector<Face> faces; // merged planar polygon faces, normal-sorted
 };
 
+// The order Compute3D sorts its faces in, and so names them by: outward
+// normal (x, y, z), then offset, each rounded to 1e-9 first. Rounding, not a
+// tolerance: "equal within 1e-9" is no strict weak ordering (a ~ b and
+// b ~ c while a < c), which std::sort is undefined on.
+bool FaceOrderLess(const Face& a, const Face& b);
+
 // Computes the 3D convex hull of `points` in double precision. Merges coplanar
 // triangles into single planar polygon faces and sorts them deterministically
 // by outward normal. Refuses fewer than 4 non-coplanar points.

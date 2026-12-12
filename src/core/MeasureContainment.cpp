@@ -99,6 +99,21 @@ std::vector<gp_Pnt> Samples(const TopoDS_Shape& piece) {
   return pts;
 }
 
+// Every face a plane and every edge a line: the solid is a polyhedron.
+bool AllPlanar(const TopoDS_Shape& solid) {
+  for (TopExp_Explorer ex(solid, TopAbs_FACE); ex.More(); ex.Next())
+    if (BRepAdaptor_Surface(TopoDS::Face(ex.Current()), false).GetType() !=
+        GeomAbs_Plane)
+      return false;
+  for (TopExp_Explorer ex(solid, TopAbs_EDGE); ex.More(); ex.Next()) {
+    const TopoDS_Edge& e = TopoDS::Edge(ex.Current());
+    if (!BRep_Tool::Degenerated(e) &&
+        BRepAdaptor_Curve(e).GetType() != GeomAbs_Line)
+      return false;
+  }
+  return true;
+}
+
 bool IsUnmodifiedHull(const Body& body) {
   if (body.reference || body.hullPlanes.empty() || body.createdBy == 0 ||
       body.shape.GetShape().IsNull())
@@ -142,30 +157,36 @@ Containment(const std::vector<Body>& bodiesA, const std::vector<Body>& bodiesB,
         std::string("the volume has no solid to be inside of"));
   ContainmentReport r;
   try {
-    // Fast path against a single unmodified ConvexHull body: evaluate the
-    // largest plane excess over A's vertices and edge/face samples with no
-    // boolean.
+    // Fast path against a single unmodified ConvexHull body: a solid whose
+    // faces are all planes reaches furthest out of a convex volume at a
+    // vertex, so every vertex under every hull plane is the part inside
+    // with no boolean. Anything else -- a vertex past a plane, a curved
+    // face whose extremes no sample is sure to find -- takes the exact
+    // path below, which measures the volume outside and the Euclidean
+    // distance (a plane's excess is the distance only off a face's middle:
+    // off a corner it reads up to sqrt(3) short).
     if (B.size() == 1) {
       if (const Body* hullBody = SingleHullBody(bodiesB)) {
+        bool inside = std::all_of(A.begin(), A.end(), AllPlanar);
         for (const TopoDS_Shape& a : A) {
-          for (const gp_Pnt& p : Samples(a)) {
+          if (!inside)
+            break;
+          TopTools_IndexedMapOfShape verts;
+          TopExp::MapShapes(a, TopAbs_VERTEX, verts);
+          for (int i = 1; i <= verts.Extent() && inside; i++) {
             if (cancel && cancel->load())
               return std::unexpected(std::string("cancelled"));
+            const gp_Pnt p = BRep_Tool::Pnt(TopoDS::Vertex(verts(i)));
             const glm::dvec3 pt(p.X(), p.Y(), p.Z());
-            double excess = -std::numeric_limits<double>::infinity();
             for (const Body::HullPlane& hp : hullBody->hullPlanes)
-              excess = std::max(excess, glm::dot(hp.normal, pt) - hp.offset);
-            if (excess > 1e-6) {
-              r.inside = false;
-              r.points++;
-              if (excess > r.protrusionMm) {
-                r.protrusionMm = excess;
-                r.worstAt = pt;
+              if (glm::dot(hp.normal, pt) - hp.offset > 1e-6) {
+                inside = false;
+                break;
               }
-            }
           }
         }
-        return r;
+        if (inside)
+          return r;
       }
     }
     // What of each solid of A lies outside every solid of B: each cut by

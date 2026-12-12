@@ -17,14 +17,15 @@
 #include "core/sketch/SketchProfile.h"
 #include "core/sketch/SketchSelection.h"
 #include "core/sketch/SketchSolver.h"
+#include "core/sketch/SketchSpline.h"
 #include "core/sketch/SketchText.h"
 #include "render/Camera.h"
 #include "render/MeshRenderer.h" // LineVertex3D
 #include "ui/DocumentSlots.h"
 #include "ui/ExprComplete.h" // variable completion in the dim editors
 #include "ui/SceneOverlays.h"
-#include "ui/SketchOverlay.h" // SelectFeature
-#include "ui/SketchToolbar.h" // BeginSketchExtrude/Revolve (Shift+E/R)
+#include "ui/SketchOverlay.h"   // SelectFeature
+#include "ui/SketchToolbar.h"   // BeginSketchExtrude/Revolve (Shift+E/R)
 #include "ui/VariableActions.h" // name = value: a project variable
 
 #include "imgui.h"
@@ -1135,6 +1136,80 @@ bool ApplyTextEdit(AppState& state) {
   return true;
 }
 
+namespace {
+
+// Corners of a polygon tangent to the conic C + a cos t û + b sin t v̂ over
+// t in [t0, t0 + sweep], with its two ends: the curve lies inside their
+// hull. A polygon tangent to a circle maps to one tangent to the ellipse it
+// is the affine image of, so one rule serves both.
+void TangentChain(const glm::dvec2& c, double a, double b, double rotation,
+                  double t0, double sweep, bool closed,
+                  std::vector<glm::dvec2>& out) {
+  constexpr double kStep = 2.0 * M_PI / 64.0;
+  const int m = std::max(1, static_cast<int>(std::ceil(sweep / kStep - 1e-9)));
+  const double step = sweep / m;
+  const double grow = 1.0 / std::cos(0.5 * step);
+  const glm::dvec2 u(std::cos(rotation), std::sin(rotation));
+  const glm::dvec2 v(-u.y, u.x);
+  const auto at = [&](double t, double scale) {
+    return c + scale * (a * std::cos(t) * u + b * std::sin(t) * v);
+  };
+  if (!closed) {
+    out.push_back(at(t0, 1.0));
+    out.push_back(at(t0 + sweep, 1.0));
+  }
+  for (int i = 0; i < m; i++)
+    out.push_back(at(t0 + (i + 0.5) * step, grow));
+}
+
+// Points whose convex hull holds the entity's whole curve -- not the points
+// it is picked by, which give a circle only its centre: a circle's or an
+// ellipse's tangent polygon, an arc's tangent chain between its ends, a
+// spline's control polygon refined by knot insertion (a B-spline lies in
+// its poles' hull, and inserting knots closes the poles in on it), a
+// label's glyph outlines as drawn.
+std::vector<glm::dvec2> HullPointsOf(const sketch::Entity& e) {
+  std::vector<glm::dvec2> out;
+  if (const auto* p = std::get_if<sketch::Point>(&e)) {
+    out.push_back(p->p);
+  } else if (const auto* l = std::get_if<sketch::Line>(&e)) {
+    out = {l->a, l->b};
+  } else if (const auto* c = std::get_if<sketch::Circle>(&e)) {
+    TangentChain(c->center, c->radius, c->radius, 0.0, 0.0, 2.0 * M_PI, true,
+                 out);
+  } else if (const auto* a = std::get_if<sketch::Arc>(&e)) {
+    TangentChain(a->center, a->radius, a->radius, 0.0, a->startAngle,
+                 a->endAngle - a->startAngle, false, out);
+  } else if (const auto* el = std::get_if<sketch::Ellipse>(&e)) {
+    TangentChain(el->center, el->rMajor, el->rMinor, el->rotation, 0.0,
+                 2.0 * M_PI, true, out);
+  } else if (const auto* ea = std::get_if<sketch::EllipseArc>(&e)) {
+    TangentChain(ea->center, ea->rMajor, ea->rMinor, ea->rotation,
+                 ea->startParam, ea->endParam - ea->startParam, false, out);
+  } else if (const auto* bs = std::get_if<sketch::BSpline>(&e)) {
+    const int p = sketch::BSplineDegree(*bs);
+    std::vector<glm::dvec2> poles = bs->poles;
+    if (p >= 2) {
+      std::vector<double> knots = sketch::SplineKnots(*bs);
+      const std::vector<double> spans = knots;
+      for (size_t i = 0; i + 1 < spans.size(); i++) {
+        const double lo = spans[i], hi = spans[i + 1];
+        if (hi <= lo)
+          continue;
+        for (int k = 1; k < 8; k++)
+          sketch::InsertKnot(knots, poles, p, lo + (hi - lo) * k / 8.0);
+      }
+    }
+    out = std::move(poles);
+  } else {
+    for (const auto& line : sketch::TessellateEntityPolylines(e))
+      out.insert(out.end(), line.begin(), line.end());
+  }
+  return out;
+}
+
+} // namespace
+
 std::expected<std::vector<uint32_t>, std::string>
 AddSketchHull(SketchFeature& sketch, const std::vector<glm::dvec2>& points,
               const std::vector<uint32_t>& entities, bool construction) {
@@ -1145,10 +1220,8 @@ AddSketchHull(SketchFeature& sketch, const std::vector<glm::dvec2>& points,
       if (idx == SIZE_MAX)
         return std::unexpected("sketch_hull: unknown entity id " +
                                std::to_string(eid));
-      for (const auto& [which, uv] : EntityPoints(sketch.entities[idx])) {
-        (void)which;
-        pts.push_back(uv);
-      }
+      const std::vector<glm::dvec2> more = HullPointsOf(sketch.entities[idx]);
+      pts.insert(pts.end(), more.begin(), more.end());
     }
   }
   const auto hullPts = hull::Compute2D(pts);

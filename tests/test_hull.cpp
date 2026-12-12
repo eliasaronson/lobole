@@ -16,6 +16,7 @@
 #include "core/features/ImportFeature.h"
 #include "core/features/SketchFeature.h"
 #include "core/mesh/Hull.h"
+#include "core/sketch/SketchProfile.h"
 #include "ui/SketchInteraction.h"
 
 #include <BRepPrimAPI_MakeCone.hxx>
@@ -27,6 +28,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <filesystem>
 #include <set>
@@ -94,6 +96,35 @@ TEST_CASE("hull::Compute3D merges coplanar triangles on a cube with interior "
   for (const hull::Face& f : res->faces) {
     CHECK(f.loop.size() == 4);
     CHECK(std::abs(glm::length(f.normal) - 1.0) < 1e-12);
+  }
+}
+
+// The face order is a strict weak ordering: faces whose normals differ by
+// less than the old sort's tolerance, chained (0, 0.6e-9, 1.2e-9 apart in
+// x), are never "equal" to both neighbours while one is less than the other
+// -- which std::sort is undefined on, and which named faces by the order
+// the points came in.
+TEST_CASE("hull::FaceOrderLess is a strict weak ordering", "[hull]") {
+  std::vector<hull::Face> faces;
+  for (int k = 0; k < 6; k++) {
+    hull::Face f;
+    const double y = std::cos(0.3 * k);
+    f.normal = glm::normalize(glm::dvec3(0.6e-9 * k, y, std::sin(0.3 * k)));
+    f.offset = 10.0;
+    faces.push_back(f);
+  }
+  const auto equiv = [](const hull::Face& a, const hull::Face& b) {
+    return !hull::FaceOrderLess(a, b) && !hull::FaceOrderLess(b, a);
+  };
+  for (const hull::Face& a : faces) {
+    CHECK_FALSE(hull::FaceOrderLess(a, a));
+    for (const hull::Face& b : faces)
+      for (const hull::Face& c : faces) {
+        if (hull::FaceOrderLess(a, b) && hull::FaceOrderLess(b, c))
+          CHECK(hull::FaceOrderLess(a, c));
+        if (equiv(a, b) && equiv(b, c))
+          CHECK(equiv(a, c));
+      }
   }
 }
 
@@ -323,6 +354,54 @@ TEST_CASE("Measure::Containment fast path against ConvexHull matches exact "
   CHECK_THAT(rPlaced->protrusionMm, WithinAbs(0.0, 1e-6));
 }
 
+// Off a hull's corner a plane's excess is not the distance: a box poking
+// 1 mm out along each axis sticks sqrt(3) mm out, and the part outside has
+// a volume. And a curved part's extremes fall between any fixed samples.
+TEST_CASE("Measure::Containment against a ConvexHull reads a corner's "
+          "distance, the volume outside, and a curved part exactly",
+          "[hull][measure]") {
+  Document doc;
+  auto* b1 = Add(
+      doc, std::make_unique<BoxFeature>("B1", glm::dvec3{0, 0, 0}, 10, 10, 10));
+  auto* b2 = Add(doc, std::make_unique<BoxFeature>("B2", glm::dvec3{20, 0, 0},
+                                                   10, 10, 10));
+  auto* hull =
+      Add(doc, std::make_unique<ConvexHullFeature>(
+                   "Env", std::vector<uint64_t>{b1->GetId(), b2->GetId()}));
+  doc.Regenerate();
+  const Body* hb = FindHullBody(doc, hull->GetId());
+  REQUIRE(hb != nullptr);
+
+  // [21, 31] x [1, 11] x [1, 11] against the hull [0, 30] x [0, 10] x [0, 10].
+  Document cornerDoc;
+  auto* corner = Add(
+      cornerDoc,
+      std::make_unique<BoxFeature>("Corner", glm::dvec3{21, 1, 1}, 10, 10, 10));
+  cornerDoc.Regenerate();
+  const Body* bc = FindHullBody(cornerDoc, corner->GetId());
+  REQUIRE(bc != nullptr);
+  const auto rc = Measure::Containment({*bc}, {*hb});
+  REQUIRE(rc.has_value());
+  CHECK_FALSE(rc->inside);
+  CHECK_THAT(rc->protrusionMm, WithinAbs(std::sqrt(3.0), 1e-4));
+  CHECK_THAT(rc->outsideVolumeMm3, WithinAbs(1000.0 - 729.0, 1e-3));
+
+  // A cylinder of radius 5 along Z whose side passes y = 10 by 0.05 mm
+  // where no edge or face sample of a fixed count lies.
+  Document cylDoc;
+  auto* cyl = Add(
+      cylDoc, std::make_unique<CylinderFeature>("Cyl", glm::dvec3{15, 5.05, 2},
+                                                glm::dvec3{0, 0, 1}, 5.0, 6.0));
+  cylDoc.Regenerate();
+  const Body* bcyl = FindHullBody(cylDoc, cyl->GetId());
+  REQUIRE(bcyl != nullptr);
+  const auto rcyl = Measure::Containment({*bcyl}, {*hb});
+  REQUIRE(rcyl.has_value());
+  CHECK_FALSE(rcyl->inside);
+  CHECK_THAT(rcyl->protrusionMm, WithinAbs(0.05, 2e-3));
+  CHECK(rcyl->outsideVolumeMm3 > 0.0);
+}
+
 TEST_CASE("ConvexHull builds valid solids across kernel shape classes",
           "[hull]") {
   const std::vector<std::pair<std::string, TopoDS_Shape>> shapes = {
@@ -414,4 +493,70 @@ TEST_CASE("hull::Compute2D and AddSketchHull close a 2D polygon cleanly",
     REQUIRE(idx != SIZE_MAX);
     CHECK(sketch::IsConstruction(sk2.entities[idx]));
   }
+}
+
+// The hull of a sketch's curves holds the curves, not only the points they
+// are picked by (a circle's centre): two holes' hull holds both holes.
+TEST_CASE("AddSketchHull holds every curve of the entities it is given",
+          "[hull][sketch]") {
+  SketchFeature sk("HullCurves", SketchPlane{PlaneType::XY});
+  std::vector<uint32_t> ids;
+  ids.push_back(sk.AddEntity(sketch::Circle{{0, 0}, 5.0}));
+  ids.push_back(sk.AddEntity(sketch::Circle{{30, 0}, 3.0}));
+  ids.push_back(sk.AddEntity(sketch::Arc{{15, 10}, 4.0, 0.2, 2.9}));
+  ids.push_back(sk.AddEntity(sketch::Ellipse{{15, -12}, 6.0, 2.0, 0.4}));
+  ids.push_back(sk.AddEntity(
+      sketch::BSpline{{{-8, 12}, {-12, 20}, {0, 26}, {6, 18}}, 3}));
+  const std::vector<sketch::Entity> curves = sk.entities;
+
+  const auto lines = ui::AddSketchHull(sk, {}, ids, true);
+  REQUIRE(lines.has_value());
+  std::vector<glm::dvec2> poly;
+  for (uint32_t lid : *lines) {
+    const size_t idx = sk.IndexOfEntity(lid);
+    REQUIRE(idx != SIZE_MAX);
+    poly.push_back(std::get<sketch::Line>(sk.entities[idx]).a);
+  }
+  REQUIRE(poly.size() >= 3);
+  double area2 = 0.0;
+  for (size_t i = 0; i < poly.size(); i++) {
+    const glm::dvec2 a = poly[i], b = poly[(i + 1) % poly.size()];
+    area2 += a.x * b.y - a.y * b.x;
+  }
+  const double orient = area2 > 0.0 ? 1.0 : -1.0;
+
+  // Dense points ON every curve, each inside (or on) the hull.
+  std::vector<glm::dvec2> allOn;
+  for (const sketch::Entity& e : curves) {
+    std::vector<glm::dvec2> on;
+    if (const auto* c = std::get_if<sketch::Circle>(&e)) {
+      for (int k = 0; k < 3600; k++) {
+        const double t = 2.0 * M_PI * k / 3600.0;
+        on.push_back(c->center +
+                     c->radius * glm::dvec2(std::cos(t), std::sin(t)));
+      }
+    } else {
+      on = sketch::TessellateEntity(e);
+    }
+    double worst = -1e300;
+    for (const glm::dvec2& pt : on)
+      for (size_t i = 0; i < poly.size(); i++) {
+        const glm::dvec2 a = poly[i], b = poly[(i + 1) % poly.size()];
+        const glm::dvec2 ab = b - a, ap = pt - a;
+        const double outside =
+            -orient * (ab.x * ap.y - ab.y * ap.x) / glm::length(ab);
+        worst = std::max(worst, outside);
+      }
+    CHECK(worst <= 1e-9);
+    allOn.insert(allOn.end(), on.begin(), on.end());
+  }
+  // And tight: within a percent of the area of the curves' own hull.
+  const auto onHull = hull::Compute2D(allOn);
+  REQUIRE(onHull.has_value());
+  double onArea2 = 0.0;
+  for (size_t i = 0; i < onHull->size(); i++) {
+    const glm::dvec2 a = (*onHull)[i], b = (*onHull)[(i + 1) % onHull->size()];
+    onArea2 += a.x * b.y - a.y * b.x;
+  }
+  CHECK(std::abs(area2) <= 1.01 * std::abs(onArea2));
 }

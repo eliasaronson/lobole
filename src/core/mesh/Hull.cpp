@@ -4,6 +4,7 @@
 #include "core/mesh/Hull.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 #include <map>
@@ -187,6 +188,15 @@ Compute2D(const std::vector<glm::dvec2>& points) {
         "2D hull needs at least 3 non-collinear points (points are collinear)");
 
   return hull;
+}
+
+bool FaceOrderLess(const Face& a, const Face& b) {
+  const auto keyOf = [](const Face& f) {
+    const auto q = [](double v) { return std::llround(v * 1e9); };
+    return std::array<long long, 4>{q(f.normal.x), q(f.normal.y), q(f.normal.z),
+                                    q(f.offset)};
+  };
+  return keyOf(a) < keyOf(b);
 }
 
 std::expected<Hull, std::string>
@@ -671,21 +681,7 @@ Compute3D(const std::vector<glm::dvec3>& points) {
     out.faces.push_back(std::move(hf));
   }
 
-  // Sort faces deterministically by outward normal (x, y, z) and offset.
-  const auto snapZero = [](double v) { return std::abs(v) < 1e-12 ? 0.0 : v; };
-  std::sort(out.faces.begin(), out.faces.end(),
-            [&](const Face& a, const Face& b) {
-              const double ax = snapZero(a.normal.x), bx = snapZero(b.normal.x);
-              if (std::abs(ax - bx) > 1e-9)
-                return ax < bx;
-              const double ay = snapZero(a.normal.y), by = snapZero(b.normal.y);
-              if (std::abs(ay - by) > 1e-9)
-                return ay < by;
-              const double az = snapZero(a.normal.z), bz = snapZero(b.normal.z);
-              if (std::abs(az - bz) > 1e-9)
-                return az < bz;
-              return a.offset < b.offset;
-            });
+  std::stable_sort(out.faces.begin(), out.faces.end(), FaceOrderLess);
 
   // Rotate each face loop to start at its smallest vertex index for
   // deterministic vertex order too.

@@ -888,9 +888,13 @@ overlap read as outside, and the reach was measured to the volume's FACES
 eye bolt each of whose bodies was inside its zone read 73 mm outside it.
 The reach is the distance to the nearest solid of `b`, each loaded as a
 solid (`test_measure_containment.cpp`). When `b` is a single `ConvexHull`
-body carrying its exact `hullPlanes`, `Measure::Containment` skips the
-boolean and takes the largest positive `dot(normal, p) - offset` over `a`'s
-vertices, 8 edge samples and 5 x 5 face samples directly (`test_hull.cpp`).
+body carrying its exact `hullPlanes` and every face of `a` is a plane,
+`Measure::Containment` answers "inside" with no boolean when every vertex of
+`a` lies under every hull plane (a polyhedron reaches furthest out of a
+convex volume at a vertex). Anything else takes the boolean: a plane's
+excess is the distance only off a face's middle (off a corner it reads up
+to sqrt(3) short), it has no volume outside, and a curved face's extremes
+fall between any fixed samples (`test_hull.cpp`).
 The requirement kind `contained_in`
 ([requirements](../requirements/README.md#inside-a-volume)) bounds
 `protrusion_mm`, off the frame on copies.
