@@ -231,6 +231,71 @@ def main():
         why = findings(a)
         expect(any("too short" in w for w in why),
                f"16 mm does not span two 20 mm plates: {why}")
+
+        # ---- Through a point: agrees with the rim joint --------------------
+        a.new()
+        lo_p = a.part("lo")
+        lo_p.box("Top", width=60, depth=60, height=20, at=(-30, -30),
+                 centered=False, name="Lo")
+        up_p = a.part("up")
+        up_p.box("Top", width=60, depth=60, height=20, at=(-30, -30),
+                 centered=False, name="Up")
+        rig = a.assembly("rig")
+        rig.place(lo_p, fixed=True)
+        up_occ = rig.place(up_p, at=(0, 0, 20), fixed=True)
+        # require fails on plain plates without drilling.
+        req_why = None
+        try:
+            a.fit_fastener(
+                through={"occurrence": up_occ.id, "at_mm": [0, 0, 40]},
+                size="M10", nut="iso4032", holes="require")
+        except Exception as e:
+            req_why = str(e)
+        expect(req_why is not None and "up" in req_why,
+               f"through+require refuses plain plate: {req_why}")
+        # dry_run returns the drill plan without touching parts.
+        dry = a.fit_fastener(
+            through={"occurrence": up_occ.id, "at_mm": [0, 0, 40]},
+            size="M10", nut="iso4032", holes="drill", dry_run=True)
+        expect(len(dry["layers"]) == 2
+               and all(l["status"] == "drill" for l in dry["layers"])
+               and abs(sum(l["thickness_mm"] for l in dry["layers"]) - 40.0) < 1e-3
+               and dry["grip_mm"] > 40.0,
+               f"unexpected dry_run through plan: {dry}")
+        through_fit = a.fit_fastener(
+            through={"occurrence": up_occ.id, "at_mm": [0, 0, 40]},
+            size="M10", nut="iso4032", holes="drill")
+        expect(through_fit["grip_mm"] > 40.0
+               and through_fit["length_mm"] >= through_fit["grip_mm"]
+               and len(through_fit["mates"]) == 1
+               and findings(a) == [],
+               f"through drill joint mismatch: {through_fit}, {findings(a)}")
+
+        # ---- Along an edge: drills both plates and bolts every kept site --
+        a.new()
+        lo_row = a.part("lo_row")
+        lo_row.box("Top", width=100, depth=40, height=8, at=(0, 0),
+                   centered=False, name="Lo")
+        up_row = a.part("up_row")
+        up_row.box("Top", width=100, depth=40, height=8, at=(0, 0),
+                   centered=False, name="Up")
+        row_rig = a.assembly("row_rig")
+        row_rig.place(lo_row, fixed=True)
+        up_row_occ = row_rig.place(up_row, at=(0, 0, 8), fixed=True)
+        front_edges = up_row.body().edges(
+            where=lambda e: e.kind == "line" and e.midpoint is not None
+            and abs(e.midpoint.y) < 1e-3 and abs(e.midpoint.z - 8.0) < 1e-3)
+        expect(len(front_edges) == 1,
+               f"expected one top front edge: {len(front_edges)}")
+        along_fit = a.fit_fastener(
+            along={"occurrence": up_row_occ.id, "edge": front_edges[0].ref,
+                   "pitch_mm": 25.0},
+            size="M6", nut="iso4032")
+        expect(len(along_fit["fits"]) >= 3
+               and along_fit.get("pattern")
+               and findings(a) == [],
+               f"along edge joint mismatch: {along_fit}, {findings(a)}")
+
         print("fastener_stack_smoke: ok")
     finally:
         app.terminate()

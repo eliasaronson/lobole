@@ -3,6 +3,7 @@
 
 #include "ui/FastenerTool.h"
 
+#include "cad/CADKernel.h"
 #include "cad/CADMeshConverter.h"
 #include "core/Document.h"
 #include "core/features/FastenerFeature.h"
@@ -47,9 +48,21 @@ FastenerRequest RequestOf(const AppState::FastenerTool& tool, bool dryRun) {
   r.nut = tool.nut;
   r.washerUnderHead = tool.washerUnderHead;
   r.washerUnderNut = tool.washerUnderNut;
+  if (tool.throughMode)
+    r.size = tool.size;
   r.dryRun = dryRun;
   r.farEnd = RimPick{tool.farOccurrence, tool.farElement};
   return r;
+}
+
+ThroughPick ThroughPickOf(const AppState::FastenerTool& tool) {
+  ThroughPick p;
+  p.occurrence = tool.throughOccurrence;
+  p.innerPath = tool.throughInner;
+  p.atMm = tool.throughPoint;
+  p.holes = tool.drillMissing ? "drill" : "require";
+  p.fit = tool.fit;
+  return p;
 }
 
 void ClearPatternOffer(AppState::FastenerTool& tool) {
@@ -110,6 +123,15 @@ void ArmFastenerFarEnd(AppState& state) {
       "thread bears on"};
 }
 
+void ArmFastenerPoint(AppState& state) {
+  state.slotPick = {kFastenerToolSlot,
+                    static_cast<int>(PickSlot::FastenerThroughPoint),
+                    SelectionKindBit(SelectionItem::Kind::Face),
+                    /*multi=*/false,
+                    "Click a face where the bolt head bears — traverses and "
+                    "drills the stack"};
+}
+
 void OpenFastenerTool(AppState& state) {
   state.fastenerTool = AppState::FastenerTool{};
   state.fastenerTool.open = true;
@@ -121,6 +143,7 @@ void OpenFastenerTool(AppState& state) {
 void CloseFastenerTool(AppState& state) {
   state.fastenerTool.open = false;
   state.fastenerTool.plan.clear(); // SyncFastenerGhost drops the instances
+  state.fastenerTool.throughLayers.clear();
   ClearPatternOffer(state.fastenerTool);
   if (state.slotPick.featureId == kFastenerToolSlot)
     state.slotPick = {};
@@ -132,7 +155,20 @@ void RefreshFastenerFit(AppState& state) {
   tool.summary.clear();
   tool.why.clear();
   tool.plan.clear();
+  tool.throughLayers.clear();
   ClearPatternOffer(tool);
+  if (tool.throughMode) {
+    if (!tool.hasThroughPoint || tool.throughOccurrence == 0)
+      return;
+    const FastenerFit fit = FitFastenerThrough(
+        state, ThroughPickOf(tool), RequestOf(tool, /*dryRun=*/true));
+    tool.ok = fit.ok;
+    tool.summary = fit.summary;
+    tool.why = fit.why;
+    tool.plan = fit.plan;
+    tool.throughLayers = fit.layers;
+    return;
+  }
   if (!tool.rimElement.IsSet())
     return;
   const FastenerFit fit =
@@ -146,6 +182,21 @@ void RefreshFastenerFit(AppState& state) {
 }
 
 void FastenerRimPicked(AppState& state, const SelectionItem& item) {
+  if (state.slotPick.slot == static_cast<int>(PickSlot::FastenerThroughPoint)) {
+    if (item.kind != SelectionItem::Kind::Face || item.id == 0) {
+      state.slotPick.miss =
+          "that is not a face of a placed part — click a face where the bolt "
+          "head sits";
+      return;
+    }
+    state.fastenerTool.throughOccurrence = item.id;
+    state.fastenerTool.throughInner = item.innerPath;
+    state.fastenerTool.throughPoint = state.slotPick.hitPoint;
+    state.fastenerTool.hasThroughPoint = true;
+    state.slotPick = {};
+    RefreshFastenerFit(state);
+    return;
+  }
   const bool farEnd =
       state.slotPick.slot == static_cast<int>(PickSlot::FastenerFarEnd);
   if (item.kind != SelectionItem::Kind::Edge || !item.element.IsSet()) {
@@ -178,7 +229,9 @@ namespace {
 // What the ghost is currently drawing, as a string. Compared rather than
 // diffed: four parts is not worth a smarter reconciliation, and a key that
 // covers every input means no drift is possible.
-std::string GhostKey(const std::vector<PlannedPart>& plan) {
+std::string
+GhostKey(const std::vector<PlannedPart>& plan,
+         const std::vector<FastenerFit::ThroughLayerResult>& layers) {
   std::string key;
   for (const PlannedPart& p : plan) {
     key += p.standard + "/" + p.size + "/" + std::to_string(p.length) + "@";
@@ -188,6 +241,15 @@ std::string GhostKey(const std::vector<PlannedPart>& plan) {
            std::to_string(p.orientation.x) + "," +
            std::to_string(p.orientation.y) + "," +
            std::to_string(p.orientation.z) + "|";
+  }
+  for (const auto& l : layers) {
+    if (l.status != "drill" || l.ghostLength <= 0.0 || l.diameterMm <= 0.0)
+      continue;
+    key += "H:" + std::to_string(l.diameterMm) + "/" +
+           std::to_string(l.ghostLength) + "@" +
+           std::to_string(l.ghostOrigin.x) + "," +
+           std::to_string(l.ghostOrigin.y) + "," +
+           std::to_string(l.ghostOrigin.z) + ";";
   }
   return key;
 }
@@ -215,7 +277,9 @@ void SyncFastenerGhost(AppState& state) {
       ClearFastenerGhost(state);
     return;
   }
-  const std::string key = GhostKey(plan);
+  const std::string key = GhostKey(
+      plan, tool.throughMode ? tool.throughLayers
+                             : std::vector<FastenerFit::ThroughLayerResult>{});
   if (key == state.gpu.fastenerGhostKey)
     return; // nothing moved; the every-frame path does nothing, as designed
   ClearFastenerGhost(state);
@@ -248,6 +312,31 @@ void SyncFastenerGhost(AppState& state) {
     state.meshRenderer->SetInstanceGhost(id, 0.55f); // after colour: sets alpha
     state.gpu.fastenerGhostInstances.push_back(id);
   }
+  if (tool.throughMode) {
+    const glm::vec3 kHoleTint(1.0f, 0.55f, 0.2f);
+    for (const auto& l : tool.throughLayers) {
+      if (l.status != "drill" || l.ghostLength <= 0.0 || l.diameterMm <= 0.0 ||
+          glm::length(l.ghostAxis) < 1e-9)
+        continue;
+      const CADShape cyl = CADKernel::Instance().CreateCylinder(
+          l.ghostOrigin, glm::normalize(l.ghostAxis), l.diameterMm * 0.5,
+          l.ghostLength);
+      if (!cyl.IsValid())
+        continue;
+      const CADShape::Mesh mesh = cyl.GenerateMesh();
+      if (mesh.vertices.empty())
+        continue;
+      const uint32_t asset = state.meshRenderer->CreateAsset(
+          CADMeshConverter::ConvertCADMeshToVertices(mesh), mesh.indices);
+      if (asset == 0)
+        continue;
+      const uint32_t id =
+          state.meshRenderer->AddInstance(asset, glm::mat4(1.0f));
+      state.meshRenderer->SetInstanceColor(id, kHoleTint);
+      state.meshRenderer->SetInstanceGhost(id, 0.45f);
+      state.gpu.fastenerGhostInstances.push_back(id);
+    }
+  }
   state.gpu.fastenerGhostKey = key;
 }
 
@@ -268,23 +357,71 @@ void DrawFastenerToolWindow(AppState& state) {
   const bool armedRim =
       state.slotPick.featureId == kFastenerToolSlot &&
       state.slotPick.slot == static_cast<int>(PickSlot::FastenerRim);
+  const bool armedPoint =
+      state.slotPick.featureId == kFastenerToolSlot &&
+      state.slotPick.slot == static_cast<int>(PickSlot::FastenerThroughPoint);
   const bool armedFar =
       state.slotPick.featureId == kFastenerToolSlot &&
       state.slotPick.slot == static_cast<int>(PickSlot::FastenerFarEnd);
-  const bool havePick = tool.rimElement.IsSet();
+  const bool havePick =
+      tool.throughMode ? tool.hasThroughPoint : tool.rimElement.IsSet();
 
-  ImGui::TextDisabled("Hole");
-  if (ImGui::Button(havePick ? "Re-pick rim###fastener_pick"
-                             : "Pick rim###fastener_pick"))
+  ImGui::BeginDisabled(!tool.throughMode);
+  if (ImGui::Button("From a rim###fastener_mode_rim")) {
+    tool.throughMode = false;
+    tool.hasThroughPoint = false;
+    tool.throughOccurrence = 0;
+    tool.throughLayers.clear();
+    tool.farElement = {};
+    tool.farOccurrence = 0;
     ArmFastenerRim(state);
+    RefreshFastenerFit(state);
+  }
+  ImGui::EndDisabled();
   ImGui::SameLine();
-  if (armedRim)
-    ImGui::TextDisabled("click a hole's rim…");
-  else if (havePick)
-    ImGui::Text("occurrence %llu",
-                static_cast<unsigned long long>(tool.rimOccurrence));
-  else
-    ImGui::TextDisabled("nothing picked");
+  ImGui::BeginDisabled(tool.throughMode);
+  if (ImGui::Button("Through a point###fastener_mode_through")) {
+    tool.throughMode = true;
+    tool.rimElement = {};
+    tool.rimOccurrence = 0;
+    tool.farElement = {};
+    tool.farOccurrence = 0;
+    ClearPatternOffer(tool);
+    ArmFastenerPoint(state);
+    RefreshFastenerFit(state);
+  }
+  ImGui::EndDisabled();
+  ImGui::Separator();
+
+  if (tool.throughMode) {
+    ImGui::TextDisabled("Point");
+    if (ImGui::Button(havePick ? "Re-pick point###fastener_pick_point"
+                               : "Pick point###fastener_pick_point"))
+      ArmFastenerPoint(state);
+    ImGui::SameLine();
+    if (armedPoint)
+      ImGui::TextDisabled("click a face…");
+    else if (havePick)
+      ImGui::Text("occ %llu (%.1f, %.1f, %.1f)",
+                  static_cast<unsigned long long>(tool.throughOccurrence),
+                  tool.throughPoint.x, tool.throughPoint.y,
+                  tool.throughPoint.z);
+    else
+      ImGui::TextDisabled("nothing picked");
+  } else {
+    ImGui::TextDisabled("Hole");
+    if (ImGui::Button(havePick ? "Re-pick rim###fastener_pick"
+                               : "Pick rim###fastener_pick"))
+      ArmFastenerRim(state);
+    ImGui::SameLine();
+    if (armedRim)
+      ImGui::TextDisabled("click a hole's rim…");
+    else if (havePick)
+      ImGui::Text("occurrence %llu",
+                  static_cast<unsigned long long>(tool.rimOccurrence));
+    else
+      ImGui::TextDisabled("nothing picked");
+  }
 
   // The optional SECOND pick, offered only once there is an axis for it to
   // mean something on. One pick derives — that is the verb — and this is for
@@ -320,6 +457,21 @@ void DrawFastenerToolWindow(AppState& state) {
   // test (or an agent) cannot address the choice at all — which cost a round
   // in the CAM work-origin work. One stable id per standard.
   bool changed = false;
+  if (tool.throughMode) {
+    ImGui::TextDisabled("Size");
+    for (const char* sz : {"M3", "M4", "M5", "M6", "M8", "M10", "M12"}) {
+      if (std::string(sz) != "M3")
+        ImGui::SameLine();
+      const bool active = tool.size == sz;
+      ImGui::BeginDisabled(active);
+      const std::string bid = std::string(sz) + "###fastener_size_" + sz;
+      if (ImGui::Button(bid.c_str())) {
+        tool.size = sz;
+        changed = true;
+      }
+      ImGui::EndDisabled();
+    }
+  }
   const std::vector<const parts::Profile*> standards = OfferedStandards();
   for (const parts::Profile* profile : standards) {
     const parts::Profile& p = *profile;
@@ -342,6 +494,25 @@ void DrawFastenerToolWindow(AppState& state) {
 
   ImGui::Separator();
   ImGui::TextDisabled("Joint");
+  if (tool.throughMode) {
+    changed |= ImGui::Checkbox("Drill missing holes###fastener_drill",
+                               &tool.drillMissing);
+    if (tool.drillMissing) {
+      ImGui::TextDisabled("Fit");
+      for (const char* f : {"close", "normal", "loose"}) {
+        if (std::string(f) != "close")
+          ImGui::SameLine();
+        const bool active = tool.fit == f;
+        ImGui::BeginDisabled(active);
+        const std::string fid = std::string(f) + "###fastener_fit_" + f;
+        if (ImGui::Button(fid.c_str())) {
+          tool.fit = f;
+          changed = true;
+        }
+        ImGui::EndDisabled();
+      }
+    }
+  }
   changed |= ImGui::Checkbox("Washer under head###fastener_washer_head",
                              &tool.washerUnderHead);
   bool wantNut = !tool.nut.empty();
@@ -363,14 +534,29 @@ void DrawFastenerToolWindow(AppState& state) {
   if (changed)
     RefreshFastenerFit(state);
   if (!havePick) {
-    ImGui::TextDisabled("Pick the rim of a hole; the size and length follow "
-                        "from it.");
+    ImGui::TextDisabled(
+        tool.throughMode
+            ? "Click a face where the bolt head bears; the stack and holes "
+              "follow from it."
+            : "Pick the rim of a hole; the size and length follow from it.");
   } else if (tool.ok) {
     ImGui::TextWrapped("%s", tool.summary.c_str());
   } else {
     ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.95f, 0.75f, 0.25f, 1.0f));
     ImGui::TextWrapped("%s", tool.why.c_str());
     ImGui::PopStyleColor();
+  }
+  if (tool.throughMode && !tool.throughLayers.empty()) {
+    for (const auto& l : tool.throughLayers) {
+      if (l.status == "drill")
+        ImGui::Text("  %s: drill %.4g mm (%s%s)", l.part.c_str(), l.diameterMm,
+                    l.fit.c_str(), l.passes > 1 ? ", twice" : "");
+      else if (l.status == "has_hole")
+        ImGui::Text("  %s: has hole (%.4g mm)", l.part.c_str(), l.diameterMm);
+      else
+        ImGui::TextColored(ImVec4(0.95f, 0.75f, 0.25f, 1.0f), "  %s: %s",
+                           l.part.c_str(), l.reason.c_str());
+    }
   }
   if (!state.slotPick.miss.empty()) {
     ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.95f, 0.75f, 0.25f, 1.0f));
@@ -392,10 +578,13 @@ void DrawFastenerToolWindow(AppState& state) {
   ImGui::Separator();
   ImGui::BeginDisabled(!tool.ok);
   if (ImGui::Button("Place###fastener_place")) {
-    std::string error;
     const FastenerFit fit =
-        FitFastenerToHole(state, RimPick{tool.rimOccurrence, tool.rimElement},
-                          RequestOf(tool, /*dryRun=*/false));
+        tool.throughMode
+            ? FitFastenerThrough(state, ThroughPickOf(tool),
+                                 RequestOf(tool, /*dryRun=*/false))
+            : FitFastenerToHole(state,
+                                RimPick{tool.rimOccurrence, tool.rimElement},
+                                RequestOf(tool, /*dryRun=*/false));
     if (fit.ok) {
       tool.placed++;
       tool.joined += static_cast<int>(fit.mates.size());
@@ -404,6 +593,10 @@ void DrawFastenerToolWindow(AppState& state) {
       // the next hole in a pattern takes the same screw.
       tool.rimElement = {};
       tool.rimOccurrence = 0;
+      tool.hasThroughPoint = false;
+      tool.throughOccurrence = 0;
+      tool.throughInner.clear();
+      tool.throughLayers.clear();
       // The far end goes with the rim it belonged to: it names an element on
       // a specific axis, and carrying it to the next hole would truncate a
       // joint against a face that is nowhere near it.
@@ -413,7 +606,10 @@ void DrawFastenerToolWindow(AppState& state) {
       tool.ok = false;
       tool.plan.clear();
       ClearPatternOffer(tool);
-      ArmFastenerRim(state);
+      if (tool.throughMode)
+        ArmFastenerPoint(state);
+      else
+        ArmFastenerRim(state);
     } else {
       tool.ok = false;
       tool.why = fit.why;

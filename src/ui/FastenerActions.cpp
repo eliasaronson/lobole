@@ -22,6 +22,7 @@
 #include "common/Logger.h"
 #include "core/AssemblySolve.h"
 #include "core/Command.h"
+#include "core/DatumFrame.h"
 #include "core/ElementOrigin.h"
 #include "core/Feature.h"
 #include "core/MassProps.h"
@@ -32,17 +33,22 @@
 #include "core/drawing/DrawingExport.h"
 #include "core/drawing/DrawingProjection.h"
 #include "core/drawing/DrawingRender.h"
+#include "core/features/BearingFeature.h"
 #include "core/features/BooleanFeature.h"
 #include "core/features/DatumAxisFeature.h"
 #include "core/features/DatumPlaneFeature.h"
 #include "core/features/ExtrudeFeature.h"
 #include "core/features/FastenerFeature.h"
 #include "core/features/FilletFeature.h"
+#include "core/features/FrameFeature.h"
 #include "core/features/HoleFeature.h"
 #include "core/features/HolePatternFeature.h"
+#include "core/features/RetainingRingFeature.h"
+#include "core/features/SphericalFeatures.h"
 #include "core/io/Autosaver.h"
 #include "core/io/GitVault.h"
 #include "core/io/ImportAssembly.h"
+#include "core/io/ReadContext.h"
 #include "core/io/Serialization.h"
 #include "core/parts/AxisStack.h"
 #include "core/parts/FastenerProfile.h"
@@ -55,15 +61,19 @@
 #include "render/RayTracingRenderer.h"
 #include "render/SketchRenderer.h"
 #include "render/VulkanCommon.h"
+#include "ui/DerivedActions.h"
 #include "ui/DragMath.h"
+#include "ui/JointTool.h"
 #include "ui/PatternMateActions.h" // PlacedPatterns
 
+#include "core/features/DerivedFeature.h"
 #include "core/features/PatternFeature.h"
 #include "core/features/RevolveFeature.h"
 #include "core/features/SketchFeature.h"
 #include "core/sketch/SketchProfile.h"
 #include "ui/PreviewFeature.h"
 #include "ui/SketchInteraction.h" // SketchUVToScreen
+#include <functional>
 #include <nlohmann/json.hpp>
 
 #include <glm/gtc/matrix_transform.hpp> // glm::translate
@@ -476,34 +486,29 @@ FastenerCoversOn(AppState& state, const AssemblyDocument& assembly,
 }
 
 namespace {
-// FitFastenerToHole's body. `ownStep` is whether a placement takes its own
-// undo step: a lone fit does, a pattern's fits share ONE taken before the
-// first (docs/parts/README.md#placing-is-one-undo-step).
-FastenerFit FitOne(AppState& state, const RimPick& rim,
-                   const FastenerRequest& request, bool ownStep) {
-  FastenerFit fit;
-  const auto fail = [&](const std::string& why) -> FastenerFit {
-    fit.ok = false;
-    fit.why = why;
-    return fit;
-  };
-  if (state.assembly == nullptr)
-    return fail("a fastener goes in an ASSEMBLY — switch to the assembly tab "
-                "and pick the rim of the hole it passes through");
-
-  const parts::Profile* screwProfile = parts::ProfileFor(request.standard);
-  if (screwProfile == nullptr)
-    return fail("\"" + request.standard +
-                "\" is not a standard this build makes — it makes " +
-                parts::KnownStandards());
-  if (screwProfile->kind != parts::Kind::Screw)
-    return fail(screwProfile->designation + " is a " + screwProfile->what +
-                ", which does not pass through a hole — ask for a screw and "
-                "put this on it with `nut` or `washer`");
-  // An inch screw is fitted with inch hardware and read against the inch
-  // clearance table (docs/parts/README.md#inch-joints); a metric nut or
-  // washer on it is refused by name rather than by a table that does not
-  // stock "1/4-20".
+// Shared validation for rim, through, and along paths: checks active assembly,
+// screw standard, and series compatibility of nut/washers.
+bool ValidateFastenerRequest(AppState& state, const FastenerRequest& request,
+                             const parts::Profile*& screwProfile,
+                             std::string& why) {
+  if (state.assembly == nullptr) {
+    why = "a fastener goes in an ASSEMBLY — switch to the assembly tab "
+          "and pick the rim of the hole it passes through";
+    return false;
+  }
+  screwProfile = parts::ProfileFor(request.standard);
+  if (screwProfile == nullptr) {
+    why = "\"" + request.standard +
+          "\" is not a standard this build makes — it makes " +
+          parts::KnownStandards();
+    return false;
+  }
+  if (screwProfile->kind != parts::Kind::Screw) {
+    why = screwProfile->designation + " is a " + screwProfile->what +
+          ", which does not pass through a hole — ask for a screw and "
+          "put this on it with `nut` or `washer`";
+    return false;
+  }
   const auto sameSeries = [&](const std::string& standard,
                               const char* what) -> std::string {
     const parts::Profile* p = parts::ProfileFor(standard);
@@ -519,12 +524,213 @@ FastenerFit FitOne(AppState& state, const RimPick& rim,
     return screwProfile->designation + " is a metric screw and " +
            p->designation + " an inch " + what;
   };
-  if (!request.nut.empty())
-    if (std::string why = sameSeries(request.nut, "nut"); !why.empty())
-      return fail(why);
-  if (request.washerUnderHead || request.washerUnderNut)
-    if (std::string why = sameSeries(request.washer, "washer"); !why.empty())
-      return fail(why);
+  if (!request.nut.empty()) {
+    if (why = sameSeries(request.nut, "nut"); !why.empty())
+      return false;
+  }
+  if (request.washerUnderHead || request.washerUnderNut) {
+    if (why = sameSeries(request.washer, "washer"); !why.empty())
+      return false;
+  }
+  return true;
+}
+
+bool ResolveFarEnd(const std::vector<assembly::FlatInstance>& flat,
+                   const RimPick& farEnd, const glm::dvec3& centre,
+                   const glm::dvec3& into, double& truncate, std::string& why) {
+  truncate = 0.0;
+  if (!farEnd.element.IsSet())
+    return true;
+  std::vector<const assembly::FlatInstance*> carry;
+  std::vector<glm::dvec3> where;
+  for (const assembly::FlatInstance& inst : flat) {
+    if (inst.part == nullptr || !inst.visible)
+      continue;
+    if (farEnd.occurrence != 0 && inst.rootOccurrenceId != farEnd.occurrence)
+      continue;
+    if (!farEnd.innerPath.empty() && inst.innerIds != farEnd.innerPath)
+      continue;
+    if (const std::optional<glm::dvec3> c =
+            Measure::CentreOf(inst.part->GetBodies(), farEnd.element)) {
+      carry.push_back(&inst);
+      where.push_back(*c);
+    }
+  }
+  if (carry.size() > 1) {
+    std::string names;
+    for (const assembly::FlatInstance* inst : carry)
+      names += (names.empty() ? "" : ", ") + inst->path + " (occurrence " +
+               std::to_string(inst->rootOccurrenceId) + ")";
+    why = "that far end is on " + std::to_string(carry.size()) +
+          " placements — " + names +
+          ". Say which occurrence you mean: the second pick takes one "
+          "the same way the rim does.";
+    return false;
+  }
+  if (where.empty()) {
+    why = "the far end you picked is not on any visible part — pick "
+          "the rim the fastener should stop at";
+    return false;
+  }
+  const glm::dvec3 end =
+      glm::dvec3(carry.front()->world * glm::dvec4(where.front(), 1.0));
+  const glm::dvec3 alongAxis = end - centre;
+  truncate = glm::dot(alongAxis, into);
+  const double offLine = glm::length(alongAxis - into * truncate);
+  if (offLine > 1.0) {
+    why = "that far end is " + Mm(offLine) +
+          " off this hole's axis — the second pick says where the "
+          "joint ENDS, so it has to be on the same line as the rim "
+          "you started from.";
+    return false;
+  }
+  if (truncate <= 1e-3) {
+    why = "that far end is on the head's side of the rim — it names "
+          "where the fastener stops, which has to be past where it "
+          "starts.";
+    return false;
+  }
+  return true;
+}
+
+bool CommitFastenerJoint(AppState& state,
+                         const std::vector<assembly::FlatInstance>& flat,
+                         const FastenerRequest& request,
+                         const glm::dvec3& centre, const glm::dvec3& axis,
+                         double radius,
+                         const std::vector<parts::StackSegment>& stack,
+                         double joinEnds, bool ownStep, FastenerFit& fit) {
+  if (ownStep)
+    SnapshotAssembly(state);
+  for (size_t i = 0; i < fit.plan.size(); i++) {
+    const PlannedPart& part = fit.plan[i];
+    std::string loose;
+    const uint64_t id =
+        PlaceFastener(state, part.standard, part.size, part.length,
+                      i == 0 ? request.drive : std::string{}, part.position,
+                      part.orientation, &fit.why, part.ridesOn, &loose, false);
+    if (id == 0) {
+      if (fit.placed.empty() && ownStep)
+        DropAssemblySnapshot(state);
+      fit.ok = false;
+      return false;
+    }
+    if (!loose.empty())
+      fit.warnings.push_back(std::move(loose));
+    fit.placed.push_back(id);
+    for (const Occurrence& o : state.assembly->GetOccurrences())
+      if (o.id == id)
+        fit.parts.push_back(o.name);
+  }
+  fit.occurrence = fit.placed.front();
+
+  const auto inJoint = [&](const parts::StackSegment& seg) {
+    return seg.enter < joinEnds - 1e-3;
+  };
+  const auto instFor = [&](uint64_t occ,
+                           uint64_t partId) -> const assembly::FlatInstance* {
+    for (const assembly::FlatInstance& inst : flat)
+      if (inst.rootOccurrenceId == occ && inst.partId == partId &&
+          inst.part != nullptr)
+        return &inst;
+    for (const assembly::FlatInstance& inst : flat)
+      if (inst.rootOccurrenceId == occ && inst.part != nullptr)
+        return &inst;
+    return nullptr;
+  };
+  std::vector<const parts::StackSegment*> spanned;
+  for (const parts::StackSegment& seg : stack) {
+    if (!inJoint(seg))
+      continue;
+    const assembly::FlatInstance* si = instFor(seg.occurrence, seg.partId);
+    if (si != nullptr && SoleFastenerOf(si->part) != nullptr)
+      continue;
+    if (!spanned.empty() && spanned.back()->occurrence == seg.occurrence &&
+        spanned.back()->partId == seg.partId)
+      continue;
+    spanned.push_back(&seg);
+  }
+  struct Located {
+    uint64_t mate = 0;
+    Connector a, b;
+  };
+  std::vector<Located> located;
+  if (std::any_of(state.assembly->GetMates().begin(),
+                  state.assembly->GetMates().end(),
+                  [](const Mate& m) { return assembly::IsPatternMate(m); })) {
+    const std::vector<PlacedPattern> patterns = PlacedPatterns(state);
+    const auto sideOf = [&](const Connector& c) -> const PlacedPattern* {
+      for (const PlacedPattern& pp : patterns)
+        if (pp.occurrence == c.occurrenceId && pp.innerPath == c.innerPath &&
+            pp.pattern != nullptr && pp.pattern->GetId() == c.anchor.patternId)
+          return &pp;
+      return nullptr;
+    };
+    const auto onAxis = [&](const PlacedPattern& pp) {
+      if (std::abs(glm::dot(pp.axis, axis)) < std::cos(glm::radians(1.0)))
+        return false;
+      for (const PlacedPattern::Hole& h : pp.holes) {
+        const glm::dvec3 d = h.world - centre;
+        if (glm::length(d - glm::dot(d, axis) * axis) <= radius)
+          return true;
+      }
+      return false;
+    };
+    for (const Mate& m : state.assembly->GetMates()) {
+      if (!assembly::IsPatternMate(m))
+        continue;
+      const PlacedPattern* pa = sideOf(m.a);
+      const PlacedPattern* pb = sideOf(m.b);
+      if (pa != nullptr && pb != nullptr && (onAxis(*pa) || onAxis(*pb)))
+        located.push_back({m.id, m.a, m.b});
+    }
+  }
+  const auto leafIs = [](const assembly::FlatInstance& f, const Connector& c) {
+    return f.rootOccurrenceId == c.occurrenceId && f.innerIds == c.innerPath;
+  };
+  for (size_t i = 0; i + 1 < spanned.size(); i++) {
+    const parts::StackSegment& nearSeg = *spanned[i];
+    const parts::StackSegment& next = *spanned[i + 1];
+    if (nearSeg.occurrence == next.occurrence && nearSeg.partId == next.partId)
+      continue;
+    const assembly::FlatInstance* a =
+        instFor(nearSeg.occurrence, nearSeg.partId);
+    const assembly::FlatInstance* b = instFor(next.occurrence, next.partId);
+    if (a == nullptr || b == nullptr)
+      continue;
+    const auto by =
+        std::find_if(located.begin(), located.end(), [&](const Located& l) {
+          return (leafIs(*a, l.a) && leafIs(*b, l.b)) ||
+                 (leafIs(*a, l.b) && leafIs(*b, l.a));
+        });
+    if (by != located.end()) {
+      if (fit.locatedBy == 0)
+        fit.locatedBy = by->mate;
+      continue;
+    }
+    if (const uint64_t id = JoinAcrossInterface(state, *a, nearSeg.exit, *b,
+                                                next.enter, centre, axis))
+      fit.mates.push_back(id);
+  }
+  fit.ok = true;
+  return true;
+}
+
+// FitFastenerToHole's body. `ownStep` is whether a placement takes its own
+// undo step: a lone fit does, a pattern's fits share ONE taken before the
+// first (docs/parts/README.md#placing-is-one-undo-step).
+FastenerFit FitOne(AppState& state, const RimPick& rim,
+                   const FastenerRequest& request, bool ownStep) {
+  FastenerFit fit;
+  const auto fail = [&](const std::string& why) -> FastenerFit {
+    fit.ok = false;
+    fit.why = why;
+    return fit;
+  };
+  const parts::Profile* screwProfile = nullptr;
+  if (std::string why;
+      !ValidateFastenerRequest(state, request, screwProfile, why))
+    return fail(why);
 
   // Every placed leaf, once: the rim is on one of them and the stack is made
   // of the rest.
@@ -805,62 +1011,9 @@ FastenerFit FitOne(AppState& state, const RimPick& rim,
   // — a point off the line is a mis-pick and says so rather than silently
   // sizing the screw to its shadow.
   double truncate = 0.0; // 0 = span everything on the axis
-  if (request.farEnd.element.IsSet()) {
-    // Every placement that answers to this name, not the first of them. A
-    // name is unique within a PART, so both cart sides of a grill — mirror
-    // parts built by the same code, so the same feature ids and the same
-    // mapped names — carry it, and taking the first answered a bolt on the
-    // right-hand side with the left-hand side's hole, 624 mm away. The rim
-    // above has always refused that; this said it resolved "the same way"
-    // and did not.
-    std::vector<const assembly::FlatInstance*> carry;
-    std::vector<glm::dvec3> where;
-    for (const assembly::FlatInstance& inst : flat) {
-      if (inst.part == nullptr || !inst.visible)
-        continue;
-      if (request.farEnd.occurrence != 0 &&
-          inst.rootOccurrenceId != request.farEnd.occurrence)
-        continue;
-      if (!request.farEnd.innerPath.empty() &&
-          inst.innerIds != request.farEnd.innerPath)
-        continue;
-      if (const std::optional<glm::dvec3> c = Measure::CentreOf(
-              inst.part->GetBodies(), request.farEnd.element)) {
-        carry.push_back(&inst);
-        where.push_back(*c);
-      }
-    }
-    if (carry.size() > 1) {
-      std::string names;
-      for (const assembly::FlatInstance* inst : carry)
-        names += (names.empty() ? "" : ", ") + inst->path + " (occurrence " +
-                 std::to_string(inst->rootOccurrenceId) + ")";
-      return fail("that far end is on " + std::to_string(carry.size()) +
-                  " placements — " + names +
-                  ". Say which occurrence you mean: the second pick takes one "
-                  "the same way the rim does.");
-    }
-    const assembly::FlatInstance* on = carry.empty() ? nullptr : carry.front();
-    std::optional<glm::dvec3> local;
-    if (!where.empty())
-      local = where.front();
-    if (!local)
-      return fail("the far end you picked is not on any visible part — pick "
-                  "the rim the fastener should stop at");
-    const glm::dvec3 end = glm::dvec3(on->world * glm::dvec4(*local, 1.0));
-    const glm::dvec3 alongAxis = end - centre;
-    truncate = glm::dot(alongAxis, -axis);
-    const double offLine = glm::length(alongAxis - (-axis) * truncate);
-    if (offLine > 1.0)
-      return fail("that far end is " + Mm(offLine) +
-                  " off this hole's axis — the second pick says where the "
-                  "joint ENDS, so it has to be on the same line as the rim "
-                  "you started from.");
-    if (truncate <= 1e-3)
-      return fail("that far end is on the head's side of the rim — it names "
-                  "where the fastener stops, which has to be past where it "
-                  "starts.");
-  }
+  if (std::string farWhy;
+      !ResolveFarEnd(flat, request.farEnd, centre, -axis, truncate, farWhy))
+    return fail(farWhy);
 
   // The bundle above measured PLATE THICKNESS. What stops the screw is a
   // different question, and needs the on-axis ray the bundle deliberately does
@@ -1165,153 +1318,10 @@ FastenerFit FitOne(AppState& state, const RimPick& rim,
   }
 
   const auto tPhasePlan = std::chrono::steady_clock::now();
-  // The whole joint is one undo step: the screw, its washers, its nut and
-  // the mates that hold the parts
-  // (docs/parts/README.md#placing-is-one-undo-step).
-  if (ownStep)
-    SnapshotAssembly(state);
-  // The commit just walks the plan. It used to recompute the same arithmetic
-  // a second time, which is how a preview and a placement come to disagree.
-  for (size_t i = 0; i < fit.plan.size(); i++) {
-    const PlannedPart& part = fit.plan[i];
-    // The drive is the SCREW's — it is first — because a washer has no recess
-    // and handing it one is refused by the standard that does not have it.
-    std::string loose;
-    const uint64_t id =
-        PlaceFastener(state, part.standard, part.size, part.length,
-                      i == 0 ? request.drive : std::string{}, part.position,
-                      part.orientation, &fit.why, part.ridesOn, &loose, false);
-    if (id == 0) {
-      if (fit.placed.empty() && ownStep) // nothing changed: no undo step
-        DropAssemblySnapshot(state);
-      return fail(fit.why);
-    }
-    if (!loose.empty())
-      fit.warnings.push_back(std::move(loose));
-    fit.placed.push_back(id);
-    for (const Occurrence& o : state.assembly->GetOccurrences())
-      if (o.id == id)
-        fit.parts.push_back(o.name);
-  }
-  fit.occurrence = fit.placed.front();
+  if (!CommitFastenerJoint(state, flat, request, centre, axis, radius, stack,
+                           joinEnds, ownStep, fit))
+    return fit;
   const auto tPhaseParts = std::chrono::steady_clock::now();
-
-  // And the joint itself. Placing the hardware is not the same as holding the
-  // parts together: the screw rides its plate, the nut rides the far one, and
-  // until this the parts were still free of each other — drag one and the
-  // bolt tore in half.
-  //
-  // Every INTERFACE the joint spans, not just its two ends. Three plates
-  // bolted together are two interfaces, and mating only the outer two leaves
-  // the middle one floating — the alternator's stator, clamped between two
-  // housings and joined to neither, which is the reported bug one layer in.
-  // Consecutive pairs are a chain, so this stays a tree the solver can place.
-  //
-  // Once per bolt AND per interface. Every bolt across an interface gets its
-  // own mate, anchored at ITS hole — so deleting one bolt leaves the parts
-  // held by the others, which is what a bolt pattern means.
-  //
-  // This used to stop at the first bolt, because a mate between an
-  // already-connected pair closes a loop and A3 reported a loop as
-  // over-constrained rather than solving it. A6 closes loops, and a bolt
-  // pattern is the redundant-BUT-CONSISTENT case it exists to handle: the
-  // extra mates are satisfied, add no constraint, and `solve_assembly` names
-  // them in `redundant_mates` instead of erroring
-  // (docs/assemblies/solver.md#closing-loops).
-  {
-    const auto instFor = [&](uint64_t occ) -> const assembly::FlatInstance* {
-      for (const assembly::FlatInstance& inst : flat)
-        if (inst.rootOccurrenceId == occ && inst.part != nullptr)
-          return &inst;
-      return nullptr;
-    };
-    // The parts the joint actually spans, in axis order — hardware excluded
-    // (a washer from an earlier bolt down this same hole is not a part being
-    // clamped) and everything past a second pick's cut left out, because
-    // that is precisely what the second pick said.
-    std::vector<const parts::StackSegment*> spanned;
-    for (const parts::StackSegment& seg : stack) {
-      if (!inJoint(seg))
-        continue;
-      // the live part: being a fastener is not a configuration's
-      if (SoleFastenerOf(PartDocById(state, seg.partId)) != nullptr)
-        continue;
-      if (!spanned.empty() && spanned.back()->occurrence == seg.occurrence)
-        continue;
-      spanned.push_back(&seg);
-    }
-    // ONLY HARDWARE where a pattern mate already locates the two parts by
-    // their holes (docs/assemblies/README.md#fasteners-in-a-pattern): an
-    // interface whose two leaves a pattern mate joins, with a hole of its
-    // patterns on this axis, gets no Bolted mate -- the pattern mate is the
-    // joint, and a second mate held where the parts happen to stand would
-    // only fight it. The fit names it as `locatedBy`.
-    struct Located { // copies: adding a mate below moves the mate list
-      uint64_t mate = 0;
-      Connector a, b;
-    };
-    std::vector<Located> located;
-    if (std::any_of(state.assembly->GetMates().begin(),
-                    state.assembly->GetMates().end(),
-                    [](const Mate& m) { return assembly::IsPatternMate(m); })) {
-      const std::vector<PlacedPattern> patterns = PlacedPatterns(state);
-      const auto sideOf = [&](const Connector& c) -> const PlacedPattern* {
-        for (const PlacedPattern& pp : patterns)
-          if (pp.occurrence == c.occurrenceId && pp.innerPath == c.innerPath &&
-              pp.pattern != nullptr &&
-              pp.pattern->GetId() == c.anchor.patternId)
-            return &pp;
-        return nullptr;
-      };
-      const auto onAxis = [&](const PlacedPattern& pp) {
-        if (std::abs(glm::dot(pp.axis, axis)) < std::cos(glm::radians(1.0)))
-          return false;
-        for (const PlacedPattern::Hole& h : pp.holes) {
-          const glm::dvec3 d = h.world - centre;
-          if (glm::length(d - glm::dot(d, axis) * axis) <= radius)
-            return true;
-        }
-        return false;
-      };
-      for (const Mate& m : state.assembly->GetMates()) {
-        if (!assembly::IsPatternMate(m))
-          continue;
-        const PlacedPattern* pa = sideOf(m.a);
-        const PlacedPattern* pb = sideOf(m.b);
-        if (pa != nullptr && pb != nullptr && (onAxis(*pa) || onAxis(*pb)))
-          located.push_back({m.id, m.a, m.b});
-      }
-    }
-    const auto leafIs = [](const assembly::FlatInstance& f,
-                           const Connector& c) {
-      return f.rootOccurrenceId == c.occurrenceId && f.innerIds == c.innerPath;
-    };
-    for (size_t i = 0; i + 1 < spanned.size(); i++) {
-      const parts::StackSegment& nearSeg = *spanned[i];
-      const parts::StackSegment& next = *spanned[i + 1];
-      if (nearSeg.occurrence == next.occurrence)
-        continue; // the same part twice down the axis is not an interface
-      const assembly::FlatInstance* a = instFor(nearSeg.occurrence);
-      const assembly::FlatInstance* b = instFor(next.occurrence);
-      if (a == nullptr || b == nullptr)
-        continue;
-      const auto by =
-          std::find_if(located.begin(), located.end(), [&](const Located& l) {
-            return (leafIs(*a, l.a) && leafIs(*b, l.b)) ||
-                   (leafIs(*a, l.b) && leafIs(*b, l.a));
-          });
-      if (by != located.end()) {
-        if (fit.locatedBy == 0)
-          fit.locatedBy = by->mate;
-        continue;
-      }
-      if (const uint64_t id = JoinAcrossInterface(state, *a, nearSeg.exit, *b,
-                                                  next.enter, centre, axis))
-        fit.mates.push_back(id);
-    }
-  }
-
-  fit.ok = true;
   {
     const auto ms = [](auto a, auto b) {
       return std::chrono::duration<double, std::milli>(b - a).count();
@@ -1723,6 +1733,1988 @@ PatternFastenerFit FitFastenersToPattern(AppState& state,
     done.push_back(std::move(f));
   }
   out.fits = std::move(done);
+  out.ok = true;
+  return out;
+}
+
+namespace {
+
+CommandStack* CommandsOfPart(AppState& state, Document& part) {
+  if (state.document.get() == &part)
+    return state.commands.get();
+  for (PartSlot& slot : state.parts)
+    if (slot.doc.get() == &part) {
+      if (!slot.commands)
+        slot.commands = std::make_unique<CommandStack>();
+      return slot.commands.get();
+    }
+  return nullptr;
+}
+
+struct BatchFeature {
+  std::unique_ptr<Feature> feature;
+  std::function<void(Feature&)> prepare;
+};
+
+class PreparedAddFeatureCommand : public Command {
+public:
+  PreparedAddFeatureCommand(std::unique_ptr<Feature> feature,
+                            std::function<void(Feature&)> prepare)
+      : m_feature(std::move(feature)), m_prepare(std::move(prepare)) {}
+
+  std::string Description() const override { return m_desc; }
+
+  bool Execute(Document& doc) override {
+    if (!m_prepared && m_prepare) {
+      m_prepare(*m_feature);
+      m_prepared = true;
+    }
+    m_desc = "Add " + m_feature->TypeName();
+    m_index = doc.FeatureCount();
+    doc.AddFeature(std::move(m_feature));
+    return true;
+  }
+
+  void Undo(Document& doc) override { m_feature = doc.RemoveFeature(m_index); }
+
+private:
+  std::unique_ptr<Feature> m_feature;
+  std::function<void(Feature&)> m_prepare;
+  bool m_prepared = false;
+  std::string m_desc;
+  size_t m_index = 0;
+};
+
+bool ExecuteFeatureBatch(AppState& state, Document& doc,
+                         std::vector<BatchFeature> features,
+                         const std::string& label, std::string& why) {
+  CommandStack* cmds = CommandsOfPart(state, doc);
+  if (cmds == nullptr) {
+    why = "that part has no undo history";
+    return false;
+  }
+  const size_t beforeCount = doc.FeatureCount();
+  std::vector<std::unique_ptr<Command>> steps;
+  steps.reserve(features.size());
+  for (auto& item : features)
+    steps.push_back(std::make_unique<PreparedAddFeatureCommand>(
+        std::move(item.feature), std::move(item.prepare)));
+  auto composite = std::make_unique<CompositeCommand>(std::move(steps), label);
+  if (!cmds->Execute(std::move(composite), doc)) {
+    why = "could not add features to part";
+    return false;
+  }
+  if (!doc.Regenerate()) {
+    // Roll back on regen error.
+    (void)cmds->Undo(doc);
+    why = "hole regeneration failed";
+    return false;
+  }
+  for (size_t i = beforeCount; i < doc.FeatureCount(); i++) {
+    const Feature* f = doc.GetFeature(i);
+    if (f != nullptr && !f->GetError().empty()) {
+      why = f->GetError();
+      (void)cmds->Undo(doc);
+      return false;
+    }
+  }
+  return true;
+}
+
+std::string NonDrillableReason(const Document* doc,
+                               const std::string& displayName) {
+  if (doc == nullptr)
+    return displayName + " has no loaded part";
+  if (SoleFastenerOf(doc) != nullptr || SoleBearingOf(doc) != nullptr ||
+      SoleSphericalBearingOf(doc) != nullptr || SoleRodEndOf(doc) != nullptr ||
+      SoleInnerRingOf(doc) != nullptr || SoleRetainingRingOf(doc) != nullptr)
+    return displayName + " is a standard part and cannot be drilled";
+  if (doc->RouteOwnerOf().IsSet())
+    return displayName + " is a route part and cannot be drilled";
+  if (doc->PartSource().kind == partsource::Kind::Bought) {
+    const partsource::Source& src = doc->PartSource();
+    std::string detail;
+    if (!src.vendor.empty() || !src.partNumber.empty())
+      detail = " (" + src.vendor +
+               (!src.vendor.empty() && !src.partNumber.empty() ? " " : "") +
+               src.partNumber + ")";
+    return displayName + " is a bought part" + detail +
+           " and cannot be drilled";
+  }
+  for (const Body& b : doc->GetBodies())
+    if (!b.reference && b.IsMesh())
+      return MeshBodyRefusal(b, "drilling " + displayName);
+  return {};
+}
+
+std::vector<parts::PlacedBody>
+BuildPlacedBodies(const std::vector<assembly::FlatInstance>& flat) {
+  std::vector<parts::PlacedBody> placed;
+  for (const assembly::FlatInstance& inst : flat) {
+    if (inst.part == nullptr || !inst.visible)
+      continue;
+    for (const Body& body : inst.part->GetBodies()) {
+      if (body.reference)
+        continue;
+      parts::PlacedBody pb;
+      pb.body = &body;
+      pb.world = inst.world;
+      pb.part = inst.path.empty() ? body.name : inst.path;
+      pb.partId = inst.partId;
+      pb.occurrence = inst.rootOccurrenceId;
+      placed.push_back(pb);
+    }
+  }
+  return placed;
+}
+
+const assembly::FlatInstance*
+FindFlatLeaf(const std::vector<assembly::FlatInstance>& flat,
+             uint64_t occurrence, const std::vector<uint64_t>& innerPath,
+             const AssemblyDocument& asmDoc, std::string& why) {
+  const Occurrence* occ = asmDoc.FindById(occurrence);
+  if (occ == nullptr) {
+    why =
+        "occurrence " + std::to_string(occurrence) + " is not in this assembly";
+    return nullptr;
+  }
+  const assembly::FlatInstance* found = nullptr;
+  int under = 0;
+  for (const assembly::FlatInstance& f : flat) {
+    if (f.rootOccurrenceId == occurrence) {
+      under++;
+      if (f.innerIds == innerPath)
+        found = &f;
+    }
+  }
+  if (found == nullptr || found->part == nullptr) {
+    why = (innerPath.empty() && under > 1)
+              ? "'" + occ->name +
+                    "' places a sub-assembly: pass `inner_path` down to a part"
+              : "'" + occ->name + "' names no visible part";
+    return nullptr;
+  }
+  return found;
+}
+
+std::vector<std::string>
+OtherPlacementsOf(const std::vector<assembly::FlatInstance>& flat,
+                  uint64_t partId, uint64_t occId,
+                  const std::vector<uint64_t>& innerPath) {
+  std::vector<std::string> out;
+  for (const assembly::FlatInstance& inst : flat) {
+    if (inst.part == nullptr || !inst.visible || inst.partId != partId)
+      continue;
+    if (inst.rootOccurrenceId == occId && inst.innerIds == innerPath)
+      continue;
+    out.push_back(inst.path.empty() ? std::to_string(inst.rootOccurrenceId)
+                                    : inst.path);
+  }
+  return out;
+}
+
+std::optional<std::pair<std::string, std::string>>
+PatternMateCrossing(AppState& state, const assembly::FlatInstance& a,
+                    const assembly::FlatInstance& b) {
+  if (!state.assembly)
+    return std::nullopt;
+  const auto leafIs = [](const assembly::FlatInstance& f, const Connector& c) {
+    return f.rootOccurrenceId == c.occurrenceId && f.innerIds == c.innerPath;
+  };
+  const auto patName = [&](const assembly::FlatInstance& f,
+                           uint64_t pid) -> std::string {
+    if (f.part)
+      if (const Feature* feat = f.part->FindFeatureById(pid))
+        return feat->GetName();
+    return std::to_string(pid);
+  };
+  for (const Mate& m : state.assembly->GetMates()) {
+    if (!assembly::IsPatternMate(m))
+      continue;
+    if (leafIs(a, m.a) && leafIs(b, m.b))
+      return std::make_pair(m.name, patName(a, m.a.anchor.patternId));
+    if (leafIs(a, m.b) && leafIs(b, m.a))
+      return std::make_pair(m.name, patName(a, m.b.anchor.patternId));
+  }
+  return std::nullopt;
+}
+
+bool HasMaterialPastExit(const Document& doc, const glm::dvec3& localOrigin,
+                         const glm::dvec3& localDir, double exitDist,
+                         double probeRadius) {
+  std::vector<parts::PlacedBody> own;
+  for (const Body& b : doc.GetBodies()) {
+    if (b.reference || !b.shape.IsValid())
+      continue;
+    parts::PlacedBody pb;
+    pb.body = &b;
+    pb.world = glm::dmat4(1.0);
+    own.push_back(pb);
+  }
+  for (const parts::StackSegment& seg :
+       parts::TraverseAxis(own, localOrigin, localDir, probeRadius, 10000.0)) {
+    if (seg.exit > exitDist + 1e-2)
+      return true;
+  }
+  return false;
+}
+
+std::string FmtDia(double v) {
+  std::ostringstream s;
+  s.precision(4);
+  s << v;
+  return s.str();
+}
+
+} // namespace
+
+FastenerFit FitFastenerThrough(AppState& state, const ThroughPick& through,
+                               const FastenerRequest& request) {
+  FastenerFit fit;
+  const auto fail = [&](const std::string& why) -> FastenerFit {
+    fit.ok = false;
+    fit.why = why;
+    return fit;
+  };
+  const parts::Profile* screwProfile = nullptr;
+  if (std::string why;
+      !ValidateFastenerRequest(state, request, screwProfile, why))
+    return fail(why);
+
+  if (through.holes != "require" && through.holes != "drill")
+    return fail("\"" + through.holes +
+                "\" is not a valid `holes` mode — accepted: require, drill");
+  if (through.fit != "close" && through.fit != "normal" &&
+      through.fit != "loose")
+    return fail("\"" + through.fit +
+                "\" is not a valid `fit` — accepted: close, normal, loose");
+  const bool wantDrill = through.holes == "drill";
+
+  if (!std::isfinite(through.atMm.x) || !std::isfinite(through.atMm.y) ||
+      !std::isfinite(through.atMm.z))
+    return fail("through.at_mm must hold finite numbers");
+  if (through.direction && (!std::isfinite(through.direction->x) ||
+                            !std::isfinite(through.direction->y) ||
+                            !std::isfinite(through.direction->z) ||
+                            glm::length(*through.direction) < 1e-9))
+    return fail("through.direction must be a non-zero [dx, dy, dz] vector");
+
+  if (request.size.empty())
+    return fail("fit_fastener {through} requires `size` (e.g. \"M6\")");
+  const std::optional<double> nominal = parts::NominalDiameter(request.size);
+  if (!nominal)
+    return fail("\"" + request.size + "\" is not a valid thread size");
+  std::string why;
+  if (!parts::Dimensions(screwProfile->stem, request.size, &why))
+    return fail(why);
+
+  const parts::Fit clearanceFitEnum = *parts::FitFromName(through.fit);
+  double clearanceDrillDia = 0.0;
+  if (wantDrill) {
+    const auto d =
+        parts::HoleDiameter(request.size, clearanceFitEnum, 0.0, &why);
+    if (!d)
+      return fail(why);
+    clearanceDrillDia = *d;
+  }
+
+  double underHead = 0.0, underNut = 0.0, nutHeight = 0.0;
+  if (request.washerUnderHead) {
+    const auto h = CompanionDim(request.washer, parts::Kind::Washer,
+                                request.size, {"h", "h_max"}, &why);
+    if (!h)
+      return fail(why);
+    underHead = *h;
+  }
+  if (!request.nut.empty()) {
+    const auto m = CompanionDim(request.nut, parts::Kind::Nut, request.size,
+                                {"m", "h_max"}, &why);
+    if (!m)
+      return fail(why);
+    nutHeight = *m;
+    if (request.washerUnderNut) {
+      const auto h = CompanionDim(request.washer, parts::Kind::Washer,
+                                  request.size, {"h", "h_max"}, &why);
+      if (!h)
+        return fail(why);
+      underNut = *h;
+    }
+  } else if (request.washerUnderNut) {
+    return fail("a washer under the nut needs a nut — ask for one (nut: "
+                "\"iso4032\"), or drop the washer.");
+  }
+
+  std::vector<assembly::FlatInstance> flat = FlattenActiveAssembly(state);
+  const assembly::FlatInstance* startLeaf = FindFlatLeaf(
+      flat, through.occurrence, through.innerPath, *state.assembly, why);
+  if (startLeaf == nullptr)
+    return fail(why);
+
+  Connector headConn;
+  headConn.occurrenceId = through.occurrence;
+  headConn.innerPath = through.innerPath;
+  const std::optional<glm::dvec3> toward =
+      through.direction
+          ? std::optional<glm::dvec3>(-glm::normalize(*through.direction))
+          : std::nullopt;
+  const FaceAtPointResult faceRes =
+      FaceAtPoint(state, headConn, through.atMm, toward);
+  if (!faceRes.face.IsSet())
+    return fail(faceRes.why);
+
+  const glm::dvec3 dir =
+      through.direction ? glm::normalize(*through.direction) : -faceRes.normal;
+  if (through.direction && glm::dot(dir, faceRes.normal) > -1e-6)
+    return fail("through.direction points out of the face on '" +
+                startLeaf->path + "', not into the material");
+
+  glm::dvec3 origin = through.atMm;
+  for (const Body& b : startLeaf->part->GetBodies()) {
+    if (b.reference || b.createdBy != faceRes.face.featureId)
+      continue;
+    if (const auto idx = b.elementMap.Resolve(faceRes.face.name)) {
+      glm::dvec3 fo(0.0), fn(0.0), fx(0.0);
+      if (b.shape.FacePlane(*idx, fo, fn, fx)) {
+        const glm::dvec3 wo =
+            glm::dvec3(startLeaf->world * glm::dvec4(fo, 1.0));
+        const glm::dvec3 wn =
+            glm::normalize(glm::dvec3(startLeaf->world * glm::dvec4(fn, 0.0)));
+        origin -= wn * glm::dot(origin - wo, wn);
+      }
+      break;
+    }
+  }
+
+  const std::vector<parts::PlacedBody> placed = BuildPlacedBodies(flat);
+  const double widest =
+      parts::WidestClearance(request.size, nullptr).value_or(*nominal);
+  const double probeRadius = std::max(widest * 0.5, clearanceDrillDia * 0.5);
+  const double reach = 10000.0;
+  std::vector<parts::StackSegment> stack =
+      parts::TraverseAxis(placed, origin, dir, probeRadius, reach);
+  const std::vector<parts::StackSegment> onAxis =
+      parts::TraverseAxis(placed, origin, dir, 0.0, reach);
+
+  const auto startsInStartLeaf = [&] {
+    return std::any_of(stack.begin(), stack.end(), [&](const auto& seg) {
+      return seg.partId == startLeaf->partId &&
+             seg.occurrence == startLeaf->rootOccurrenceId &&
+             seg.enter < 1e-3 && seg.thickness() > 1e-3;
+    });
+  };
+  if (!startsInStartLeaf())
+    return fail("the axis from that point does not pass through '" +
+                startLeaf->path + "'");
+
+  double truncate = 0.0;
+  if (!ResolveFarEnd(flat, request.farEnd, origin, dir, truncate, why))
+    return fail(why);
+
+  const std::string threadName =
+      screwProfile->inch ? request.size + " UNC" : request.size;
+  const double threadEnds =
+      parts::ThreadEndAlong(placed, origin, dir, threadName);
+  const auto range =
+      parts::LengthRange(screwProfile->stem, request.size, nullptr);
+  const double maxSpan = range ? range->second : 0.0;
+
+  // Clip stack at far_end, at a gap > maxSpan, or (when nut is empty) at an
+  // existing thread end.
+  double bound = truncate > 0.0 ? truncate : 1e30;
+  if (request.nut.empty() && threadEnds > 0.0)
+    bound = std::min(bound, threadEnds);
+  if (maxSpan > 0.0) {
+    double reached = -1.0;
+    for (const parts::StackSegment& seg : stack) {
+      if (seg.enter >= bound - 1e-6)
+        break;
+      if (reached >= 0.0 && seg.enter - reached > maxSpan) {
+        bound = std::min(bound, reached);
+        break;
+      }
+      reached = std::max(reached, seg.exit);
+    }
+  }
+
+  std::vector<parts::StackSegment> jointSegs;
+  std::string beyond;
+  for (const parts::StackSegment& seg : stack) {
+    if (seg.enter >= bound - 1e-6) {
+      beyond += (beyond.empty() ? "" : ", ") + seg.part;
+      continue;
+    }
+    jointSegs.push_back(seg);
+  }
+  if (jointSegs.empty())
+    return fail("no layers lie within the joint bounds");
+
+  // Filter `onAxis` to find real blind floors (stopping inside a segment, past
+  // its entry face) vs entry hits (meaning "no hole yet").
+  std::vector<parts::StackSegment> blindAxis;
+  for (const parts::StackSegment& oa : onAxis) {
+    if (oa.enter >= bound - 1e-6)
+      continue;
+    const parts::StackSegment* host = parts::SegmentAt(jointSegs, oa.enter);
+    if (host != nullptr && oa.enter > parts::PartEnter(jointSegs, *host) + 1e-3)
+      blindAxis.push_back(oa);
+  }
+  // Skip unused `JointEnd` here (`groups` + `bores` below track blind stops).
+  (void)blindAxis;
+
+  // Group joint segments into contiguous layer runs per leaf placement (so a
+  // round tube's two walls are one layer with passes = 2).
+  struct LayerGroup {
+    const assembly::FlatInstance* inst = nullptr;
+    std::vector<parts::StackSegment> segs;
+    double enter = 0.0;
+    double exit = 0.0;
+    bool existingBlindFloor = false;
+    double blindFloorAt = 0.0;
+    bool existingTapped = false;
+  };
+  std::vector<LayerGroup> groups;
+  const auto instForSeg = [&](const parts::StackSegment& s) {
+    for (const assembly::FlatInstance& inst : flat)
+      if (inst.rootOccurrenceId == s.occurrence && inst.partId == s.partId &&
+          inst.part != nullptr)
+        return &inst;
+    return static_cast<const assembly::FlatInstance*>(nullptr);
+  };
+  for (const parts::StackSegment& seg : jointSegs) {
+    const assembly::FlatInstance* inst = instForSeg(seg);
+    if (inst == nullptr)
+      continue;
+    // Skip already-placed fastener hardware in the stack past layer 0.
+    if (!groups.empty() && SoleFastenerOf(inst->part) != nullptr)
+      continue;
+    const double segEnd =
+        (truncate > 0.0 && seg.exit > truncate) ? truncate : seg.exit;
+    if (!groups.empty() &&
+        groups.back().inst->rootOccurrenceId == inst->rootOccurrenceId &&
+        groups.back().inst->innerIds == inst->innerIds &&
+        groups.back().inst->partId == inst->partId) {
+      groups.back().segs.push_back(seg);
+      groups.back().exit = std::max(groups.back().exit, segEnd);
+    } else {
+      LayerGroup g;
+      g.inst = inst;
+      g.segs.push_back(seg);
+      g.enter = seg.enter;
+      g.exit = segEnd;
+      groups.push_back(std::move(g));
+    }
+  }
+  if (groups.empty())
+    return fail("no solid layers found along that axis");
+
+  // Pending drill operation (deduplicated per partId + local axis line).
+  struct DrillPlan {
+    uint64_t partId = 0;
+    std::string holeName;
+    glm::dvec3 localOrigin{0.0};
+    glm::dvec3 localDir{0.0};
+    double enter = 0.0;
+    double exit = 0.0;
+    double drillDia = 0.0;
+    std::string fitKind;
+    bool tapped = false;
+    bool throughBody = false;
+    parts::AxisFaceHit entryHit;
+    bool sheetMetal = false;
+    bool allowFaceRef = false;
+  };
+  std::vector<DrillPlan> drillPlans;
+  std::vector<std::string> allSharedBy;
+  std::string firstRefusal;
+  const auto recordRefusal = [&](const std::string& r) {
+    if (firstRefusal.empty())
+      firstRefusal = r;
+  };
+
+  const std::string screwDesignation = [&] {
+    std::string d = screwProfile->designation + " " + request.size;
+    return d;
+  }();
+
+  fit.layers.reserve(groups.size());
+  double jointLimitEnd = groups.back().exit;
+  bool jointBlind = false;
+
+  for (size_t gi = 0; gi < groups.size(); gi++) {
+    LayerGroup& g = groups[gi];
+    const bool isLast = (gi + 1 == groups.size());
+    FastenerFit::ThroughLayerResult lr;
+    lr.part = g.inst->path;
+    lr.occurrence = g.inst->rootOccurrenceId;
+    lr.thicknessMm = g.exit - g.enter;
+    lr.passes = static_cast<int>(g.segs.size());
+
+    // Placed bodies of this single leaf only.
+    std::vector<parts::PlacedBody> ownPlaced;
+    for (const Body& b : g.inst->part->GetBodies()) {
+      if (b.reference)
+        continue;
+      parts::PlacedBody pb;
+      pb.body = &b;
+      pb.world = g.inst->world;
+      pb.part = g.inst->path;
+      pb.partId = g.inst->partId;
+      pb.occurrence = g.inst->rootOccurrenceId;
+      ownPlaced.push_back(pb);
+    }
+    const std::vector<parts::BoreOnAxis> bores = parts::BoresOnAxis(
+        ownPlaced, origin, dir, g.exit + 1.0, *nominal * 0.5);
+
+    // Inspect each interval of this layer.
+    int undrilledIntervals = 0;
+    double undrilledEnter = 1e30, undrilledExit = -1e30;
+    std::string layerError;
+    double existingDia = 0.0;
+    std::string existingFit;
+    bool existingTapped = false;
+    std::string existingFeature;
+
+    for (const parts::StackSegment& seg : g.segs) {
+      bool hitEntrySolid = false;
+      bool hitFloorInside = false;
+      double floorAt = 0.0;
+      for (const parts::StackSegment& oa : onAxis) {
+        if (oa.occurrence != seg.occurrence || oa.partId != seg.partId)
+          continue;
+        if (oa.enter <= seg.enter + 1e-3 && oa.exit > seg.enter + 1e-3) {
+          hitEntrySolid = true;
+          break;
+        }
+        if (oa.enter > seg.enter + 1e-3 && oa.enter < seg.exit - 1e-3) {
+          hitFloorInside = true;
+          floorAt = oa.enter;
+          break;
+        }
+      }
+      // Look for the bore covering [seg.enter, seg.exit].
+      const parts::BoreOnAxis* matchingBore = nullptr;
+      for (const parts::BoreOnAxis& b : bores) {
+        if (b.exit > seg.enter + 1e-3 && b.enter < seg.exit - 1e-3) {
+          matchingBore = &b;
+          break;
+        }
+      }
+      // On a curved/angled wall (like a round tube's inner cylinder), the
+      // perimeter probe enters slightly earlier than the centre ray while no
+      // cylindrical bore exists on the axis — solid undrilled material.
+      if (hitFloorInside && matchingBore == nullptr) {
+        hitEntrySolid = true;
+        hitFloorInside = false;
+      }
+      if (hitEntrySolid) {
+        undrilledIntervals++;
+        undrilledEnter = std::min(undrilledEnter, seg.enter);
+        undrilledExit = std::max(undrilledExit, seg.exit);
+        continue;
+      }
+      if (matchingBore != nullptr) {
+        existingFeature = matchingBore->feature;
+        existingDia = matchingBore->diameter;
+        if (matchingBore->tapped) {
+          if (!matchingBore->thread.empty() &&
+              matchingBore->thread != request.size &&
+              matchingBore->thread != threadName) {
+            layerError = "existing hole in " + g.inst->path +
+                         " is tapped for " + matchingBore->thread + ", not " +
+                         request.size;
+            break;
+          }
+          if (matchingBore->offset > 0.01) {
+            layerError = "existing tapped hole in " + g.inst->path + " is " +
+                         FmtDia(matchingBore->offset) +
+                         " mm off this axis (misaligned)";
+            break;
+          }
+          if (!isLast || !request.nut.empty()) {
+            layerError = "existing hole in " + g.inst->path +
+                         " is tapped for " + request.size +
+                         ", which cannot be passed through to " +
+                         (request.nut.empty() ? "layers beyond" : "a nut");
+            break;
+          }
+          existingTapped = true;
+          existingFit = "tapped";
+          g.existingTapped = true;
+          if (hitFloorInside) {
+            g.existingBlindFloor = true;
+            g.blindFloorAt = floorAt;
+            jointBlind = true;
+            jointLimitEnd = floorAt;
+          } else {
+            jointBlind = true;
+            jointLimitEnd = std::min(jointLimitEnd, matchingBore->exit);
+          }
+        } else {
+          if (matchingBore->diameter < *nominal - 1e-3) {
+            layerError = "existing hole in " + g.inst->path + " is " +
+                         Mm(matchingBore->diameter) +
+                         " across, which is too small for " + request.size;
+            break;
+          }
+          const double radialClr =
+              std::max(0.0, (matchingBore->diameter - *nominal) * 0.5);
+          if (matchingBore->offset > radialClr + 0.01) {
+            layerError = "existing hole in " + g.inst->path + " (" +
+                         Mm(matchingBore->diameter) + ") stands " +
+                         FmtDia(matchingBore->offset) +
+                         " mm off this axis (misaligned)";
+            break;
+          }
+          if (hitFloorInside) {
+            layerError =
+                isLast ? "the blind hole in " + g.inst->path +
+                             " is a clearance hole, not tapped — tap it or "
+                             "drill through with a nut"
+                       : "the hole in " + g.inst->path +
+                             " does not go all the way through";
+            break;
+          }
+        }
+      } else if (hitFloorInside) {
+        layerError = g.inst->path + " has an obstruction on the axis " +
+                     Mm(floorAt - g.enter) + " into the part";
+        break;
+      }
+    }
+
+    if (!layerError.empty()) {
+      lr.status = "refused";
+      lr.reason = layerError;
+      if (existingDia > 0.0)
+        lr.diameterMm = existingDia;
+      recordRefusal(layerError);
+      fit.layers.push_back(std::move(lr));
+      continue;
+    }
+
+    if (undrilledIntervals == 0) {
+      lr.status = "has_hole";
+      lr.diameterMm = existingDia;
+      lr.tapped = existingTapped;
+      lr.fit = existingFit;
+      lr.holeFeature = existingFeature;
+      fit.layers.push_back(std::move(lr));
+      continue;
+    }
+
+    // Layer needs drilling.
+    if (!wantDrill) {
+      lr.status = "refused";
+      lr.reason = g.inst->path +
+                  " has no hole on this axis (pass holes: \"drill\" to "
+                  "match-drill it)";
+      recordRefusal(lr.reason);
+      fit.layers.push_back(std::move(lr));
+      continue;
+    }
+
+    const Document* liveDoc = PartDocById(state, g.inst->partId);
+    if (const std::string nonDrill = NonDrillableReason(liveDoc, g.inst->path);
+        !nonDrill.empty()) {
+      lr.status = "refused";
+      lr.reason = nonDrill;
+      recordRefusal(nonDrill);
+      fit.layers.push_back(std::move(lr));
+      continue;
+    }
+
+    // Check pattern mates across either adjacent interface.
+    std::string patRefusal;
+    if (gi > 0) {
+      if (const auto pm =
+              PatternMateCrossing(state, *groups[gi - 1].inst, *g.inst))
+        patRefusal = g.inst->path + " carries hole pattern '" + pm->second +
+                     "' for pattern mate '" + pm->first +
+                     "' across its interface with " +
+                     groups[gi - 1].inst->path +
+                     " — add the hole to the pattern instead";
+    }
+    if (patRefusal.empty() && gi + 1 < groups.size()) {
+      if (const auto pm =
+              PatternMateCrossing(state, *g.inst, *groups[gi + 1].inst))
+        patRefusal = g.inst->path + " carries hole pattern '" + pm->second +
+                     "' for pattern mate '" + pm->first +
+                     "' across its interface with " +
+                     groups[gi + 1].inst->path +
+                     " — add the hole to the pattern instead";
+    }
+    if (!patRefusal.empty()) {
+      lr.status = "refused";
+      lr.reason = patRefusal;
+      recordRefusal(patRefusal);
+      fit.layers.push_back(std::move(lr));
+      continue;
+    }
+
+    // Check feature room on the target part.
+    if (const std::string room = readctx::CheckFeatureRoom(*liveDoc, 2);
+        !room.empty()) {
+      lr.status = "refused";
+      lr.reason = room;
+      recordRefusal(room);
+      fit.layers.push_back(std::move(lr));
+      continue;
+    }
+
+    // Map axis into unmirrored part space for drilling & sheet-metal checks.
+    const glm::dmat4 toInstLocal = glm::inverse(g.inst->world);
+    const glm::dvec3 instLocalOrigin =
+        glm::dvec3(toInstLocal * glm::dvec4(origin, 1.0));
+    const glm::dvec3 instLocalDir =
+        glm::normalize(glm::dvec3(toInstLocal * glm::dvec4(dir, 0.0)));
+    const glm::dvec3 docOrigin =
+        assembly::HandedPoint(instLocalOrigin, g.inst->mirrored);
+    const glm::dvec3 docDir =
+        glm::normalize(assembly::HandedPoint(instLocalDir, g.inst->mirrored));
+
+    parts::AxisFaceHit entryHit, exitHit;
+    parts::RayIntervalFaces(liveDoc->GetBodies(), docOrigin, docDir,
+                            undrilledEnter, undrilledExit, probeRadius,
+                            &entryHit, &exitHit);
+
+    const bool isSheet =
+        liveDoc->SheetMetal().has_value() ||
+        std::any_of(liveDoc->GetBodies().begin(), liveDoc->GetBodies().end(),
+                    [](const Body& b) { return !b.bends.empty(); });
+    if (isSheet) {
+      if (entryHit.isBend || exitHit.isBend) {
+        lr.status = "refused";
+        lr.reason = "the axis crosses a bend in " + g.inst->path +
+                    " — a sheet-metal hole cannot be drilled on a bend";
+        recordRefusal(lr.reason);
+        fit.layers.push_back(std::move(lr));
+        continue;
+      }
+      if (!entryHit.planar) {
+        lr.status = "refused";
+        lr.reason =
+            "the axis does not meet a flat panel face in " + g.inst->path;
+        recordRefusal(lr.reason);
+        fit.layers.push_back(std::move(lr));
+        continue;
+      }
+    }
+
+    const bool layerTapped = (isLast && request.nut.empty());
+    const parts::Fit layerFitEnum =
+        layerTapped ? parts::Fit::Tapped : clearanceFitEnum;
+    const auto drillDiaOpt =
+        parts::HoleDiameter(request.size, layerFitEnum, 0.0, &why);
+    if (!drillDiaOpt) {
+      lr.status = "refused";
+      lr.reason = why;
+      recordRefusal(why);
+      fit.layers.push_back(std::move(lr));
+      continue;
+    }
+    const double drillDia = *drillDiaOpt;
+    if (layerTapped && (undrilledExit - undrilledEnter) < *nominal - 1e-3) {
+      lr.status = "refused";
+      lr.reason = "last layer " + g.inst->path + " is only " +
+                  Mm(undrilledExit - undrilledEnter) +
+                  " thick, less than the " + Mm(*nominal) +
+                  " of thread engagement an " + request.size +
+                  " needs — add a nut";
+      recordRefusal(lr.reason);
+      fit.layers.push_back(std::move(lr));
+      continue;
+    }
+
+    // Check whether we can cut `through = true` (single body, single segment,
+    // no material beyond exit in this part) or strictly bounded to
+    // [undrilledEnter, undrilledExit].
+    const bool singleBody =
+        std::count_if(liveDoc->GetBodies().begin(), liveDoc->GetBodies().end(),
+                      [](const Body& b) { return !b.reference; }) == 1;
+    const bool hasBeyond = HasMaterialPastExit(*liveDoc, docOrigin, docDir,
+                                               undrilledExit, probeRadius);
+    const bool parallelToEntry =
+        entryHit.planar &&
+        glm::dot(-entryHit.localNormal, docDir) > std::cos(glm::radians(1.0));
+    const bool useFaceRef = entryHit.planar && !entryHit.elementName.empty() &&
+                            entryHit.createdBy != 0 &&
+                            (isSheet || parallelToEntry);
+    const bool throughBody =
+        singleBody && g.segs.size() == 1 && !hasBeyond && useFaceRef;
+
+    const std::vector<std::string> shared = OtherPlacementsOf(
+        flat, g.inst->partId, g.inst->rootOccurrenceId, g.inst->innerIds);
+    for (const std::string& sh : shared)
+      if (std::find(allSharedBy.begin(), allSharedBy.end(), sh) ==
+          allSharedBy.end())
+        allSharedBy.push_back(sh);
+
+    const std::string holeName = screwDesignation + " hole " +
+                                 std::to_string(liveDoc->FeatureCount() + 1);
+
+    // Deduplicate drill operations when the same part is placed multiple times
+    // along the same local axis.
+    bool alreadyPlanned = false;
+    for (const DrillPlan& dp : drillPlans) {
+      if (dp.partId != g.inst->partId)
+        continue;
+      if (std::abs(std::abs(glm::dot(dp.localDir, docDir)) - 1.0) > 1e-4)
+        continue;
+      const glm::dvec3 pDiff = (docOrigin + docDir * undrilledEnter) -
+                               (dp.localOrigin + dp.localDir * dp.enter);
+      if (glm::length(pDiff - glm::dot(pDiff, dp.localDir) * dp.localDir) <
+              1e-3 &&
+          dp.tapped == layerTapped) {
+        alreadyPlanned = true;
+        lr.holeFeature = dp.holeName;
+        break;
+      }
+    }
+    if (!alreadyPlanned) {
+      DrillPlan dp;
+      dp.partId = g.inst->partId;
+      dp.holeName = holeName;
+      dp.localOrigin = docOrigin;
+      dp.localDir = docDir;
+      dp.enter = undrilledEnter;
+      dp.exit = undrilledExit;
+      dp.drillDia = drillDia;
+      dp.fitKind = layerTapped ? "tapped" : through.fit;
+      dp.tapped = layerTapped;
+      dp.throughBody = throughBody;
+      dp.entryHit = entryHit;
+      dp.sheetMetal = isSheet;
+      dp.allowFaceRef = useFaceRef;
+      drillPlans.push_back(std::move(dp));
+      lr.holeFeature = holeName;
+    }
+
+    lr.status = "drill";
+    lr.diameterMm = drillDia;
+    lr.fit = layerTapped ? "tapped" : through.fit;
+    lr.tapped = layerTapped;
+    lr.passes = undrilledIntervals;
+    lr.sharedBy = shared;
+    lr.ghostOrigin = origin + dir * undrilledEnter;
+    lr.ghostAxis = dir;
+    lr.ghostLength = undrilledExit - undrilledEnter;
+    fit.layers.push_back(std::move(lr));
+  }
+
+  // Compute sizing & fastener plan (even on dry_run with a refusal if geometry
+  // allows, so dry_run returns the full picture).
+  const double stackEnd = jointBlind ? jointLimitEnd : groups.back().exit;
+  if (!request.nut.empty() && jointBlind) {
+    recordRefusal("there is no far side to put a nut on — the axis stops "
+                  "inside " +
+                  groups.back().inst->path + ", which is a blind tapped hole");
+  }
+
+  std::optional<double> length;
+  fit.size = request.size;
+  fit.clearance = wantDrill ? parts::FitName(clearanceFitEnum)
+                            : (!fit.layers.empty() ? fit.layers.front().fit
+                                                   : std::string{});
+  fit.blind = request.nut.empty();
+  if (!request.nut.empty()) {
+    fit.grip = underHead + stackEnd + underNut + nutHeight;
+    length = parts::SnapLength(request.standard, fit.size, fit.grip, &why);
+  } else {
+    const LayerGroup& lastG = groups.back();
+    const double lastEnter = lastG.enter;
+    const double engagement = *nominal;
+    fit.grip = underHead + stackEnd;
+    if (stackEnd - lastEnter < engagement - 1e-3) {
+      recordRefusal("the thread depth in " + lastG.inst->path + " (" +
+                    Mm(stackEnd - lastEnter) + ") is less than the " +
+                    Mm(engagement) + " an " + fit.size + " needs to hold");
+    } else {
+      length =
+          parts::SnapLengthDown(request.standard, fit.size, fit.grip, &why);
+      if (length && *length < underHead + lastEnter + engagement - 1e-3) {
+        recordRefusal("no stocked " + fit.size + " length reaches " +
+                      lastG.inst->path + " with " + Mm(engagement) +
+                      " of thread engagement; longest fitting screw is " +
+                      Mm(*length));
+        length.reset();
+      }
+    }
+  }
+  if (!length && firstRefusal.empty())
+    recordRefusal(why);
+  if (length) {
+    fit.length = *length;
+    // Validate the screw standard/length/drive before mutating anything.
+    FastenerFeature probe("", request.standard, fit.size, fit.length);
+    probe.drive = request.drive;
+    Document scratch;
+    scratch.AddFeature(std::make_unique<FastenerFeature>(probe));
+    if (scratch.GetBodies().empty())
+      recordRefusal(scratch.GetFeature(0)->GetError());
+  }
+
+  // Build summary string.
+  {
+    std::ostringstream head;
+    head.precision(4);
+    if (fit.length > 0.0) {
+      if (screwProfile->inch)
+        head << fit.size << " x " << InchLength(fit.length / 25.4);
+      else
+        head << fit.size << "x" << fit.length;
+    } else {
+      head << fit.size;
+    }
+    head << " — grip " << fit.grip << ": ";
+    if (underHead > 0.0)
+      head << "washer " << underHead << ", ";
+    double prevExit = 0.0;
+    for (size_t i = 0; i < groups.size(); i++) {
+      const LayerGroup& g = groups[i];
+      const FastenerFit::ThroughLayerResult& lr = fit.layers[i];
+      if (i > 0 && g.enter - prevExit > 1e-3)
+        head << ", gap " << (g.enter - prevExit);
+      if (i > 0)
+        head << ", ";
+      head << g.inst->path << " " << lr.thicknessMm;
+      if (lr.status == "drill") {
+        head << " (drilled " << FmtDia(lr.diameterMm);
+        if (lr.passes > 1)
+          head << " twice";
+        if (lr.tapped)
+          head << " tapped";
+        head << ")";
+      } else if (lr.status == "has_hole" && lr.diameterMm > 0.0) {
+        head << " (hole " << FmtDia(lr.diameterMm);
+        if (lr.tapped)
+          head << " tapped";
+        head << ")";
+      }
+      prevExit = g.exit;
+    }
+    if (underNut > 0.0)
+      head << ", washer " << underNut;
+    if (nutHeight > 0.0)
+      head << ", nut " << nutHeight;
+    if (!beyond.empty())
+      head << "; the axis carries on into " << beyond;
+    fit.summary = head.str();
+  }
+
+  if (fit.length > 0.0) {
+    const glm::dvec3 into = dir;
+    const glm::dvec3 outHead = -dir;
+    const glm::dquat down = AlignZTo(into);
+    const glm::dquat up = AlignZTo(outHead);
+    const glm::dvec3 exitPt = origin + into * stackEnd;
+    const uint64_t headOn = startLeaf->rootOccurrenceId;
+    const uint64_t farOn = groups.back().inst->rootOccurrenceId;
+    fit.plan.push_back({request.standard, fit.size, fit.length,
+                        origin - into * underHead, down, headOn});
+    if (underHead > 0.0)
+      fit.plan.push_back({request.washer, fit.size, 0.0, origin, down, headOn});
+    if (underNut > 0.0)
+      fit.plan.push_back({request.washer, fit.size, 0.0, exitPt, up, farOn});
+    if (!request.nut.empty())
+      fit.plan.push_back({request.nut, fit.size, 0.0,
+                          exitPt + outHead * -underNut, up, farOn});
+  }
+  fit.sharedBy = std::move(allSharedBy);
+
+  if (request.dryRun) {
+    fit.refusal = firstRefusal;
+    fit.why = firstRefusal;
+    fit.ok = firstRefusal.empty();
+    return fit;
+  }
+
+  if (!firstRefusal.empty())
+    return fail(firstRefusal);
+
+  // Commit phase: drill all pending parts first, rolling back all parts if any
+  // feature fails to build.
+  std::vector<Document*> drilledDocs;
+  for (const DrillPlan& dp : drillPlans) {
+    // Edit the live part document when drilling holes.
+    Document* doc = PartDocById(state, dp.partId);
+    if (doc == nullptr) {
+      for (Document* prev : drilledDocs)
+        if (CommandStack* cs = CommandsOfPart(state, *prev))
+          (void)cs->Undo(*prev);
+      return fail("target part disappeared before drilling");
+    }
+    const bool needsMargin =
+        !dp.throughBody && !dp.entryHit.planar &&
+        !HasMaterialPastExit(*doc, dp.localOrigin, dp.localDir, dp.exit,
+                             probeRadius);
+    const double safeStart = [&] {
+      if (!needsMargin)
+        return dp.enter;
+      const double shifted = dp.enter - 0.5;
+      for (const Body& b : doc->GetBodies())
+        if (!b.reference && b.shape.IsValid() &&
+            b.shape.ContainsPoint(dp.localOrigin + dp.localDir * shifted))
+          return dp.enter;
+      return shifted;
+    }();
+    const double safeDepth = (dp.exit - safeStart) + (needsMargin ? 0.5 : 0.0);
+
+    const glm::dvec3 pStart = dp.localOrigin + dp.localDir * safeStart;
+    glm::dvec3 skNormal = -dp.localDir;
+    if (dp.sheetMetal && dp.entryHit.planar)
+      skNormal = dp.entryHit.localNormal;
+    const glm::dvec3 nUnit = glm::normalize(skNormal);
+    const glm::dvec3 upHint =
+        std::abs(nUnit.z) < 0.9 ? glm::dvec3(0, 0, 1) : glm::dvec3(1, 0, 0);
+    const glm::dvec3 skX = glm::normalize(glm::cross(upHint, nUnit));
+    SketchPlane skPlane(pStart, nUnit, skX);
+    auto sk = std::make_unique<SketchFeature>(dp.holeName + " sketch", skPlane);
+    glm::dvec2 uv(0.0);
+    if (dp.allowFaceRef) {
+      sk->faceRef = ElementRef{dp.entryHit.createdBy, dp.entryHit.elementName};
+      for (const Body& b : doc->GetBodies()) {
+        if (b.createdBy != dp.entryHit.createdBy)
+          continue;
+        if (const auto idx = b.elementMap.Resolve(dp.entryHit.elementName)) {
+          glm::dvec3 fo(0.0), fn(0.0), fx(0.0);
+          if (b.shape.FacePlane(*idx, fo, fn, fx)) {
+            const SketchPlane fp(fo, fn, fx);
+            uv = fp.WorldToPlane(pStart);
+          }
+          break;
+        }
+      }
+    }
+    sk->AddEntity(sketch::Point{uv, 1});
+    SketchFeature* skRaw = sk.get();
+
+    auto hole = std::make_unique<HoleFeature>(dp.holeName, 0, HoleKind::Simple,
+                                              dp.drillDia, safeDepth);
+    hole->fitThread = request.size;
+    hole->fitKind = dp.fitKind;
+    hole->through = dp.throughBody;
+    if (!dp.throughBody) {
+      hole->pointAngleDeg = 180.0;
+      if (dp.tapped)
+        hole->threadDepth = safeDepth;
+    }
+
+    std::vector<BatchFeature> batch;
+    batch.push_back({std::move(sk), nullptr});
+    batch.push_back({std::move(hole), [skRaw](Feature& f) {
+                       static_cast<HoleFeature&>(f).sketchId = skRaw->GetId();
+                     }});
+    std::string drillWhy;
+    if (!ExecuteFeatureBatch(state, *doc, std::move(batch),
+                             "Drill " + dp.holeName, drillWhy)) {
+      for (Document* prev : drilledDocs)
+        if (CommandStack* cs = CommandsOfPart(state, *prev))
+          (void)cs->Undo(*prev);
+      return fail("drilling " + dp.holeName + " failed: " + drillWhy);
+    }
+    drilledDocs.push_back(doc);
+  }
+  if (!drilledDocs.empty()) {
+    RefreshLinks(state, /*notice=*/false, /*follow=*/true);
+    flat = FlattenActiveAssembly(state);
+    const std::vector<parts::PlacedBody> newPlaced = BuildPlacedBodies(flat);
+    stack = parts::TraverseAxis(newPlaced, origin, dir, probeRadius, reach);
+  }
+
+  if (!CommitFastenerJoint(state, flat, request, origin, -dir,
+                           std::max(*nominal * 0.5, clearanceDrillDia * 0.5),
+                           stack, stackEnd, /*ownStep=*/true, fit))
+    return fit;
+  return fit;
+}
+
+// ---- Stage 4: A row of fasteners (fit_fastener {along}) ---------------------
+
+AlongFastenerFit FitFastenersAlong(AppState& state, const AlongPick& along,
+                                   const FastenerRequest& request) {
+  AlongFastenerFit out;
+  const auto fail = [&](const std::string& why) -> AlongFastenerFit {
+    out.ok = false;
+    out.why = why;
+    return out;
+  };
+  const parts::Profile* screwProfile = nullptr;
+  if (std::string why;
+      !ValidateFastenerRequest(state, request, screwProfile, why))
+    return fail(why);
+
+  if (along.edge.IsSet() == along.face.IsSet())
+    return fail(along.edge.IsSet()
+                    ? "fit_fastener {along} takes `edge` or `face`, not both"
+                    : "fit_fastener {along} needs `edge` or `face`");
+  if (along.pitchMm.has_value() == along.count.has_value())
+    return fail(along.pitchMm.has_value()
+                    ? "fit_fastener {along} takes `pitch_mm` or `count`, not "
+                      "both"
+                    : "fit_fastener {along} requires `pitch_mm` or `count`");
+  if (along.pitchMm &&
+      (!std::isfinite(*along.pitchMm) || *along.pitchMm <= 0.0))
+    return fail("along.pitch_mm must be positive");
+  if (along.count && *along.count < 1)
+    return fail("along.count must be at least 1");
+  if (along.edgeDistanceMm &&
+      (!std::isfinite(*along.edgeDistanceMm) || *along.edgeDistanceMm < 0.0))
+    return fail("along.edge_distance_mm must be non-negative");
+  if (along.endDistanceMm &&
+      (!std::isfinite(*along.endDistanceMm) || *along.endDistanceMm < 0.0))
+    return fail("along.end_distance_mm must be non-negative");
+  if (along.holes != "drill" && along.holes != "require")
+    return fail("\"" + along.holes +
+                "\" is not a valid `holes` mode — accepted: drill, require");
+  if (along.fit != "close" && along.fit != "normal" && along.fit != "loose")
+    return fail("\"" + along.fit +
+                "\" is not a valid `fit` — accepted: close, normal, loose");
+
+  if (request.size.empty())
+    return fail("fit_fastener {along} requires `size` (e.g. \"M5\")");
+  const std::optional<double> nominal = parts::NominalDiameter(request.size);
+  if (!nominal)
+    return fail("\"" + request.size + "\" is not a valid thread size");
+  std::string why;
+  if (!parts::Dimensions(screwProfile->stem, request.size, &why))
+    return fail(why);
+  const parts::Fit clearanceFitEnum = *parts::FitFromName(along.fit);
+  const auto holeDiaOpt =
+      parts::HoleDiameter(request.size, clearanceFitEnum, 0.0, &why);
+  if (!holeDiaOpt)
+    return fail(why);
+  const double holeDia = *holeDiaOpt;
+  const double holeR = holeDia * 0.5;
+
+  // Bearing footprints for clearance checks against edges & openings.
+  double headFootR = holeR;
+  if (request.washerUnderHead) {
+    const auto b =
+        BearingOf(FastenerFeature("", request.washer, request.size, 0.0));
+    if (!b)
+      return fail("washer \"" + request.washer + "\" has no dimensions for " +
+                  request.size);
+    headFootR = std::max(headFootR, b->radius);
+  } else if (const auto b = BearingOf(
+                 FastenerFeature("", request.standard, request.size, 10.0))) {
+    headFootR = std::max(headFootR, b->radius);
+  }
+  double farFootR = holeR;
+  if (!request.nut.empty()) {
+    if (request.washerUnderNut) {
+      const auto b =
+          BearingOf(FastenerFeature("", request.washer, request.size, 0.0));
+      if (!b)
+        return fail("washer \"" + request.washer + "\" has no dimensions for " +
+                    request.size);
+      farFootR = std::max(farFootR, b->radius);
+    } else if (const auto b = BearingOf(
+                   FastenerFeature("", request.nut, request.size, 0.0))) {
+      farFootR = std::max(farFootR, b->radius);
+    }
+  } else if (request.washerUnderNut) {
+    return fail("a washer under the nut needs a nut — ask for one (nut: "
+                "\"iso4032\"), or drop the washer.");
+  }
+
+  const std::vector<assembly::FlatInstance> flat = FlattenActiveAssembly(state);
+  const assembly::FlatInstance* ownerLeaf = FindFlatLeaf(
+      flat, along.occurrence, along.innerPath, *state.assembly, why);
+  if (ownerLeaf == nullptr)
+    return fail(why);
+  // Check drillability on the live part document.
+  const Document* ownerLiveDoc = PartDocById(state, ownerLeaf->partId);
+  if (const std::string nonDrill =
+          NonDrillableReason(ownerLiveDoc, ownerLeaf->path);
+      along.holes == "drill" && !nonDrill.empty())
+    return fail(nonDrill);
+
+  const std::vector<parts::PlacedBody> placed = BuildPlacedBodies(flat);
+  const double widest =
+      parts::WidestClearance(request.size, nullptr).value_or(*nominal);
+  const double probeRadius = std::max(widest * 0.5, holeR);
+  const auto range =
+      parts::LengthRange(screwProfile->stem, request.size, nullptr);
+  const double maxSpan = range ? range->second : 0.0;
+
+  // Candidate sites in `ownerLeaf->part`'s frame (the instance's geometry,
+  // before world transform).
+  struct CandidateSite {
+    glm::dvec3 localPt{0.0};
+    glm::dvec3 worldPt{0.0};
+  };
+  std::vector<CandidateSite> candidates;
+  glm::dvec3 localHeadNormal{0.0};
+  int panelBodyIdx = -1;
+  int panelFaceIdx = -1;
+  ElementRef panelFaceRef;
+  double headBodyThickness = 0.0;
+
+  const auto makeStations = [&](double spanLen, double endDist,
+                                bool userEndDist) -> std::vector<double> {
+    std::vector<double> s;
+    if (along.count) {
+      const int n = *along.count;
+      if (n == 1) {
+        s.push_back(0.5 * spanLen);
+      } else {
+        const double effEnd = (!userEndDist && spanLen < 2.0 * endDist)
+                                  ? 0.5 * spanLen * 0.25
+                                  : endDist;
+        const double usable = spanLen - 2.0 * effEnd;
+        if (usable >= 0.0) {
+          for (int k = 0; k < n; k++)
+            s.push_back(effEnd + usable * k / (n - 1));
+        } else if (!userEndDist) {
+          s.push_back(0.5 * spanLen);
+        }
+      }
+      return s;
+    }
+    const double pitch = *along.pitchMm;
+    const double usable = spanLen - 2.0 * endDist;
+    if (usable < -1e-6) {
+      if (!userEndDist && spanLen > 1e-6)
+        s.push_back(0.5 * spanLen);
+      return s;
+    }
+    const int n = static_cast<int>(std::floor(usable / pitch + 1e-6)) + 1;
+    const double used = (n - 1) * pitch;
+    const double start = 0.5 * (spanLen - used);
+    for (int k = 0; k < n; k++)
+      s.push_back(start + k * pitch);
+    return s;
+  };
+
+  const double defaultDist = 2.0 * *nominal;
+  const double endDist = along.endDistanceMm.value_or(defaultDist);
+  const bool userEdgeDist = along.edgeDistanceMm.has_value();
+  const double edgeDist = along.edgeDistanceMm.value_or(defaultDist);
+
+  if (along.edge.IsSet()) {
+    int edgeBodyIdx = -1, edgeIdx = -1;
+    for (size_t bi = 0; bi < ownerLeaf->part->GetBodies().size(); bi++) {
+      const Body& b = ownerLeaf->part->GetBodies()[bi];
+      if (b.reference || b.createdBy != along.edge.featureId)
+        continue;
+      if (const auto idx = b.elementMap.ResolveEdge(along.edge.name)) {
+        edgeBodyIdx = static_cast<int>(bi);
+        edgeIdx = *idx;
+        break;
+      }
+    }
+    if (edgeIdx < 0)
+      return fail("edge '" + along.edge.name + "' does not resolve on '" +
+                  ownerLeaf->path + "'");
+    const Body& body =
+        ownerLeaf->part->GetBodies()[static_cast<size_t>(edgeBodyIdx)];
+    const std::vector<int> adj = Measure::AdjacentFaceIndices(body, edgeIdx);
+    struct CandFace {
+      int faceIdx = -1;
+      double area = 0.0;
+      glm::dvec3 normal{0.0};
+      bool hitsSecondPart = false;
+    };
+    std::vector<CandFace> planarCands;
+    for (int fi : adj) {
+      glm::dvec3 fo(0.0), fn(0.0), fx(0.0);
+      if (!body.shape.FacePlane(fi, fo, fn, fx))
+        continue;
+      const auto info = Measure::DescribeFaceAt(body, fi);
+      if (!info)
+        continue;
+      CandFace cf{fi, info->area, fn, false};
+      if (const auto mid = Measure::SampleEdgeOnFace(body, edgeIdx, fi, 0.5)) {
+        const auto sMid = Measure::SampleEdgeOnFace(body, edgeIdx, fi,
+                                                    0.5 * mid->totalLengthMm);
+        if (sMid) {
+          const glm::dvec3 pLocal =
+              sMid->point + sMid->inward * std::min(edgeDist, 2.0);
+          const glm::dvec3 pWorld =
+              glm::dvec3(ownerLeaf->world * glm::dvec4(pLocal, 1.0));
+          const glm::dvec3 dWorld = glm::normalize(
+              glm::dvec3(ownerLeaf->world * glm::dvec4(-fn, 0.0)));
+          std::set<uint64_t> occs;
+          for (const parts::StackSegment& seg :
+               parts::TraverseAxis(placed, pWorld, dWorld, probeRadius,
+                                   maxSpan > 0.0 ? maxSpan : 1000.0)) {
+            const Document* segDoc = nullptr;
+            for (const assembly::FlatInstance& f : flat)
+              if (f.rootOccurrenceId == seg.occurrence &&
+                  f.partId == seg.partId) {
+                segDoc = f.part;
+                break;
+              }
+            if (SoleFastenerOf(segDoc) == nullptr)
+              occs.insert(seg.occurrence);
+          }
+          cf.hitsSecondPart = occs.size() >= 2;
+        }
+      }
+      planarCands.push_back(cf);
+    }
+    if (planarCands.empty())
+      return fail("edge '" + along.edge.name + "' of '" + ownerLeaf->path +
+                  "' does not border a flat panel face");
+    std::sort(planarCands.begin(), planarCands.end(),
+              [](const CandFace& a, const CandFace& b) {
+                if (a.hitsSecondPart != b.hitsSecondPart)
+                  return a.hitsSecondPart > b.hitsSecondPart;
+                return a.area > b.area;
+              });
+    panelBodyIdx = edgeBodyIdx;
+    panelFaceIdx = planarCands.front().faceIdx;
+    localHeadNormal = planarCands.front().normal;
+    if (const std::string* fn = body.elementMap.NameOf(panelFaceIdx))
+      panelFaceRef = ElementRef{body.createdBy, *fn};
+
+    const auto midSample =
+        Measure::SampleEdgeOnFace(body, edgeIdx, panelFaceIdx, 0.0);
+    if (!midSample)
+      return fail("could not sample edge '" + along.edge.name + "'");
+    const double edgeLen = midSample->totalLengthMm;
+    // Determine effective inward offset: defaults to 2*d, or the centre of the
+    // overlap when the overlap under the edge is narrower than 2 * (2*d).
+    // Sample multiple stations so a single mid-span cutout does not skew the
+    // whole row inward.
+    double effEdgeDist = edgeDist;
+    if (!userEdgeDist) {
+      double inLo = -1.0, inHi = -1.0;
+      const glm::dvec3 dWorld = glm::normalize(
+          glm::dvec3(ownerLeaf->world * glm::dvec4(-localHeadNormal, 0.0)));
+      for (double frac : {0.2, 0.5, 0.8}) {
+        const auto smp = Measure::SampleEdgeOnFace(body, edgeIdx, panelFaceIdx,
+                                                   frac * edgeLen);
+        if (!smp)
+          continue;
+        double sLo = -1.0, sHi = -1.0;
+        for (double probeIn = 0.5; probeIn <= edgeDist * 2.5; probeIn += 1.0) {
+          const glm::dvec3 pLocal = smp->point + smp->inward * probeIn;
+          const glm::dvec3 pWorld =
+              glm::dvec3(ownerLeaf->world * glm::dvec4(pLocal, 1.0));
+          const auto segs = parts::TraverseAxis(
+              placed, pWorld, dWorld, 0.0, maxSpan > 0.0 ? maxSpan : 1000.0);
+          std::set<uint64_t> occs;
+          for (const auto& sg : segs) {
+            const Document* sgDoc = nullptr;
+            for (const assembly::FlatInstance& f : flat)
+              if (f.rootOccurrenceId == sg.occurrence &&
+                  f.partId == sg.partId) {
+                sgDoc = f.part;
+                break;
+              }
+            if (SoleFastenerOf(sgDoc) == nullptr)
+              occs.insert(sg.occurrence);
+          }
+          if (occs.size() >= 2) {
+            if (sLo < 0.0)
+              sLo = probeIn;
+            sHi = probeIn;
+          } else if (sHi >= 0.0) {
+            break;
+          }
+        }
+        if (sLo >= 0.0) {
+          inLo = (inLo < 0.0) ? sLo : std::min(inLo, sLo);
+          inHi = (inHi < 0.0) ? sHi : std::max(inHi, sHi);
+        }
+      }
+      if (inLo >= 0.0 && (inHi - inLo) < 2.0 * edgeDist) {
+        effEdgeDist = 0.5 * (inLo + inHi);
+      }
+    }
+
+    for (double s :
+         makeStations(edgeLen, endDist, along.endDistanceMm.has_value())) {
+      const auto smp =
+          Measure::SampleEdgeOnFace(body, edgeIdx, panelFaceIdx, s);
+      if (!smp)
+        continue;
+      const glm::dvec3 lp = smp->point + smp->inward * effEdgeDist;
+      const glm::dvec3 wp = glm::dvec3(ownerLeaf->world * glm::dvec4(lp, 1.0));
+      candidates.push_back({lp, wp});
+    }
+  } else {
+    for (size_t bi = 0; bi < ownerLeaf->part->GetBodies().size(); bi++) {
+      const Body& b = ownerLeaf->part->GetBodies()[bi];
+      if (b.reference || b.createdBy != along.face.featureId)
+        continue;
+      if (const auto idx = b.elementMap.Resolve(along.face.name)) {
+        panelBodyIdx = static_cast<int>(bi);
+        panelFaceIdx = *idx;
+        break;
+      }
+    }
+    if (panelFaceIdx < 0)
+      return fail("face '" + along.face.name + "' does not resolve on '" +
+                  ownerLeaf->path + "'");
+    const Body& body =
+        ownerLeaf->part->GetBodies()[static_cast<size_t>(panelBodyIdx)];
+    const auto span = Measure::PlanarFaceAxis(body, panelFaceIdx);
+    if (!span)
+      return fail("face '" + along.face.name + "' on '" + ownerLeaf->path +
+                  "' is not planar");
+    panelFaceRef = along.face;
+    localHeadNormal = span->normal;
+    const double faceLen = span->maxS - span->minS;
+    const double midW = 0.5 * (span->minW + span->maxW);
+    for (double s :
+         makeStations(faceLen, endDist, along.endDistanceMm.has_value())) {
+      const double absS = span->minS + s;
+      const glm::dvec3 lp =
+          span->origin + span->longDir * absS + span->perpDir * midW;
+      const glm::dvec3 wp = glm::dvec3(ownerLeaf->world * glm::dvec4(lp, 1.0));
+      candidates.push_back({lp, wp});
+    }
+  }
+
+  if (candidates.empty())
+    return fail("no candidate fastener sites fit along that span");
+
+  const glm::dvec3 worldDrillDir = glm::normalize(
+      glm::dvec3(ownerLeaf->world * glm::dvec4(-localHeadNormal, 0.0)));
+
+  // Evaluate each candidate site.
+  struct KeptSite {
+    glm::dvec3 localPt{0.0};
+    glm::dvec3 worldPt{0.0};
+    std::vector<const assembly::FlatInstance*> layerInsts;
+    std::vector<parts::StackSegment> layerSegs;
+    FastenerFit dryFit;
+  };
+  std::vector<KeptSite> kept;
+  std::vector<std::string> allSharedBy;
+
+  for (const CandidateSite& cand : candidates) {
+    const auto skip = [&](const std::string& reason) {
+      out.skipped.push_back({cand.worldPt, reason});
+    };
+    const std::vector<parts::StackSegment> stack = parts::TraverseAxis(
+        placed, cand.worldPt, worldDrillDir, probeRadius, 10000.0);
+    const bool inOwner =
+        std::any_of(stack.begin(), stack.end(), [&](const auto& seg) {
+          return seg.partId == ownerLeaf->partId &&
+                 seg.occurrence == ownerLeaf->rootOccurrenceId &&
+                 seg.enter < 1e-3 && seg.thickness() > 1e-3;
+        });
+    if (!inOwner) {
+      skip("site misses " + ownerLeaf->path + " (over an opening or off face)");
+      continue;
+    }
+
+    // Clip to maxSpan gap.
+    std::vector<parts::StackSegment> jointSegs;
+    double reached = -1.0;
+    for (const parts::StackSegment& seg : stack) {
+      if (maxSpan > 0.0 && reached >= 0.0 && seg.enter - reached > maxSpan)
+        break;
+      jointSegs.push_back(seg);
+      reached = std::max(reached, seg.exit);
+    }
+
+    // Group contiguous layers (non-fastener).
+    struct SiteLayer {
+      const assembly::FlatInstance* inst = nullptr;
+      double enter = 0.0, exit = 0.0;
+      int segCount = 0;
+    };
+    std::vector<SiteLayer> siteLayers;
+    for (const parts::StackSegment& seg : jointSegs) {
+      const assembly::FlatInstance* inst = nullptr;
+      for (const assembly::FlatInstance& f : flat)
+        if (f.rootOccurrenceId == seg.occurrence && f.partId == seg.partId &&
+            f.part != nullptr) {
+          inst = &f;
+          break;
+        }
+      if (inst == nullptr || SoleFastenerOf(inst->part) != nullptr)
+        continue;
+      if (!siteLayers.empty() &&
+          siteLayers.back().inst->rootOccurrenceId == inst->rootOccurrenceId &&
+          siteLayers.back().inst->innerIds == inst->innerIds &&
+          siteLayers.back().inst->partId == inst->partId) {
+        siteLayers.back().exit = std::max(siteLayers.back().exit, seg.exit);
+        siteLayers.back().segCount++;
+      } else {
+        siteLayers.push_back({inst, seg.enter, seg.exit, 1});
+      }
+    }
+    if (siteLayers.size() < 2) {
+      skip("crosses only " + ownerLeaf->path + " (needs at least two parts)");
+      continue;
+    }
+    if (headBodyThickness <= 0.0)
+      headBodyThickness = siteLayers.front().exit - siteLayers.front().enter;
+
+    // Check every layer's boundary/opening clearance +
+    // sheet-metal/drillability.
+    std::string siteSkip;
+    for (size_t li = 0; li < siteLayers.size(); li++) {
+      const SiteLayer& sl = siteLayers[li];
+      const Document* liveDoc = PartDocById(state, sl.inst->partId);
+      if (along.holes == "drill") {
+        if (const std::string nd = NonDrillableReason(liveDoc, sl.inst->path);
+            !nd.empty()) {
+          siteSkip = nd;
+          break;
+        }
+      }
+      const glm::dmat4 toInst = glm::inverse(sl.inst->world);
+      const glm::dvec3 instOrigin =
+          glm::dvec3(toInst * glm::dvec4(cand.worldPt, 1.0));
+      const glm::dvec3 instDir =
+          glm::normalize(glm::dvec3(toInst * glm::dvec4(worldDrillDir, 0.0)));
+      const glm::dvec3 docOrigin =
+          assembly::HandedPoint(instOrigin, sl.inst->mirrored);
+      const glm::dvec3 docDir =
+          glm::normalize(assembly::HandedPoint(instDir, sl.inst->mirrored));
+
+      parts::AxisFaceHit eHit, xHit;
+      parts::RayIntervalFaces(liveDoc->GetBodies(), docOrigin, docDir, sl.enter,
+                              sl.exit, probeRadius, &eHit, &xHit);
+      const bool isSheet =
+          liveDoc->SheetMetal().has_value() ||
+          std::any_of(liveDoc->GetBodies().begin(), liveDoc->GetBodies().end(),
+                      [](const Body& b) { return !b.bends.empty(); });
+      if (isSheet && (eHit.isBend || xHit.isBend)) {
+        siteSkip = "crosses a sheet-metal bend in " + sl.inst->path;
+        break;
+      }
+
+      const double reqR =
+          (li == 0) ? headFootR
+                    : (li + 1 == siteLayers.size() ? farFootR : holeR);
+      for (const parts::AxisFaceHit* hit : {&eHit, &xHit}) {
+        if (hit->bodyIndex < 0 || hit->faceIndex < 0)
+          continue;
+        const Body& b =
+            liveDoc->GetBodies()[static_cast<size_t>(hit->bodyIndex)];
+        const auto clr =
+            Measure::FacePointClearance(b, hit->faceIndex, hit->localPoint);
+        if (!clr)
+          continue;
+        if (!clr->inside) {
+          siteSkip = "over an opening or outside boundary of " + sl.inst->path;
+          break;
+        }
+        if (clr->clearanceMm < reqR - 1e-3) {
+          siteSkip = "in " + sl.inst->path + ", clearance " +
+                     Mm(clr->clearanceMm) + " is less than footprint " +
+                     Mm(reqR);
+          break;
+        }
+      }
+      if (!siteSkip.empty())
+        break;
+    }
+    if (!siteSkip.empty()) {
+      skip(siteSkip);
+      continue;
+    }
+
+    // Dry-run sizing & layer check using Through logic.
+    ThroughPick tp;
+    tp.occurrence = along.occurrence;
+    tp.innerPath = along.innerPath;
+    tp.atMm = cand.worldPt;
+    tp.direction = worldDrillDir;
+    tp.holes = along.holes;
+    tp.fit = along.fit;
+    FastenerRequest dryReq = request;
+    dryReq.dryRun = true;
+    const FastenerFit dryFit = FitFastenerThrough(state, tp, dryReq);
+    if (!dryFit.ok) {
+      skip(dryFit.why);
+      continue;
+    }
+
+    KeptSite ks;
+    ks.localPt = cand.localPt;
+    ks.worldPt = cand.worldPt;
+    for (const SiteLayer& sl : siteLayers) {
+      ks.layerInsts.push_back(sl.inst);
+      ks.layerSegs.push_back({sl.inst->path, sl.inst->partId,
+                              sl.inst->rootOccurrenceId, sl.enter, sl.exit});
+      for (const std::string& sh :
+           OtherPlacementsOf(flat, sl.inst->partId, sl.inst->rootOccurrenceId,
+                             sl.inst->innerIds))
+        if (std::find(allSharedBy.begin(), allSharedBy.end(), sh) ==
+            allSharedBy.end())
+          allSharedBy.push_back(sh);
+    }
+    ks.dryFit = dryFit;
+    kept.push_back(std::move(ks));
+  }
+
+  out.sharedBy = std::move(allSharedBy);
+  if (kept.empty()) {
+    if (request.dryRun) {
+      out.ok = true;
+      return out;
+    }
+    std::string msg = "no site along that row cleared the stack";
+    if (!out.skipped.empty())
+      msg += " (first skipped: " + out.skipped.front().reason + ")";
+    return fail(msg);
+  }
+
+  if (request.dryRun) {
+    out.fits.reserve(kept.size());
+    for (const KeptSite& ks : kept)
+      out.fits.push_back(ks.dryFit);
+    out.ok = true;
+    return out;
+  }
+
+  if (along.holes == "require") {
+    // All layers already have holes: place via FitFastenerThrough per site.
+    for (const KeptSite& ks : kept) {
+      ThroughPick tp;
+      tp.occurrence = along.occurrence;
+      tp.innerPath = along.innerPath;
+      tp.atMm = ks.worldPt;
+      tp.direction = worldDrillDir;
+      tp.holes = "require";
+      tp.fit = along.fit;
+      FastenerRequest r = request;
+      r.dryRun = false;
+      FastenerFit f = FitFastenerThrough(state, tp, r);
+      if (!f.ok)
+        return fail(f.why);
+      if (out.locatedBy == 0 && f.locatedBy != 0)
+        out.locatedBy = f.locatedBy;
+      out.fits.push_back(std::move(f));
+    }
+    out.ok = true;
+    return out;
+  }
+
+  // Create HolePattern on owner part (meeting face or Frame), copy into each
+  // subsequent layer, drill Hole on each, and fill with FitFastenersToPattern.
+  // Add HolePattern on the live part.
+  Document* ownerDoc = PartDocById(state, ownerLeaf->partId);
+  if (ownerDoc == nullptr)
+    return fail("owner part disappeared");
+  if (const std::string room = readctx::CheckFeatureRoom(*ownerDoc, 3);
+      !room.empty())
+    return fail(room);
+
+  // Determine the owner part's meeting face (exit face of first layer along
+  // worldDrillDir).
+  const glm::dmat4 toOwnerInst = glm::inverse(ownerLeaf->world);
+  const glm::dvec3 ownerInstOrigin =
+      glm::dvec3(toOwnerInst * glm::dvec4(kept.front().worldPt, 1.0));
+  const glm::dvec3 ownerInstDir =
+      glm::normalize(glm::dvec3(toOwnerInst * glm::dvec4(worldDrillDir, 0.0)));
+  const glm::dvec3 ownerDocOrigin =
+      assembly::HandedPoint(ownerInstOrigin, ownerLeaf->mirrored);
+  const glm::dvec3 ownerDocDir =
+      glm::normalize(assembly::HandedPoint(ownerInstDir, ownerLeaf->mirrored));
+  parts::AxisFaceHit ownerEntryHit, ownerExitHit;
+  parts::RayIntervalFaces(ownerDoc->GetBodies(), ownerDocOrigin, ownerDocDir,
+                          0.0, headBodyThickness, probeRadius, &ownerEntryHit,
+                          &ownerExitHit);
+
+  // Align the joint frame's +X with the row direction so straight-row sites
+  // lie on v = 0 (symmetric under copy's v -> -v).
+  std::vector<glm::dvec3> docSites;
+  docSites.reserve(kept.size());
+  for (const KeptSite& ks : kept) {
+    const glm::dvec3 il = glm::dvec3(toOwnerInst * glm::dvec4(ks.worldPt, 1.0));
+    docSites.push_back(assembly::HandedPoint(il, ownerLeaf->mirrored));
+  }
+  glm::dvec3 rowX(1.0, 0.0, 0.0);
+  if (docSites.size() >= 2) {
+    const glm::dvec3 span = docSites.back() - docSites.front();
+    const glm::dvec3 proj = span - ownerDocDir * glm::dot(span, ownerDocDir);
+    if (glm::length(proj) > 1e-6)
+      rowX = glm::normalize(proj);
+  }
+
+  std::vector<Document*> modifiedDocs;
+  const auto rollbackAll = [&] {
+    for (Document* d : modifiedDocs)
+      if (CommandStack* cs = CommandsOfPart(state, *d))
+        (void)cs->Undo(*d);
+  };
+
+  std::vector<BatchFeature> ownerBatch;
+  const std::string patBaseName =
+      request.size + " row " + std::to_string(ownerDoc->FeatureCount() + 1);
+  auto ownerPat = std::make_unique<HolePatternFeature>(patBaseName);
+  glm::dmat4 anchorFrame(1.0);
+  bool ownerUsesFace = false;
+  if (ownerExitHit.planar && !ownerExitHit.elementName.empty() &&
+      ownerExitHit.createdBy != 0) {
+    for (const Body& b : ownerDoc->GetBodies()) {
+      if (b.createdBy != ownerExitHit.createdBy)
+        continue;
+      uint64_t splitBy = 0;
+      if (const auto idx = assembly::FollowedFace(
+              b.elementMap, ownerExitHit.elementName, &splitBy)) {
+        if (const auto jf = datumframe::JointFaceFrame(b.shape, *idx)) {
+          ownerPat->face =
+              ElementRef{ownerExitHit.createdBy, ownerExitHit.elementName};
+          anchorFrame = *jf;
+          ownerUsesFace = true;
+        }
+      }
+      break;
+    }
+  }
+  FrameFeature* ownerFrameRaw = nullptr;
+  if (!ownerUsesFace) {
+    auto fr = std::make_unique<FrameFeature>(patBaseName + " frame",
+                                             FrameKind::Explicit);
+    const glm::dvec3 pExit = docSites.front() + ownerDocDir * headBodyThickness;
+    fr->origin[0] = pExit.x;
+    fr->origin[1] = pExit.y;
+    fr->origin[2] = pExit.z;
+    fr->zAxis = ownerDocDir;
+    fr->xAxis = rowX;
+    ownerFrameRaw = fr.get();
+    anchorFrame[0] = glm::dvec4(rowX, 0.0);
+    anchorFrame[2] = glm::dvec4(ownerDocDir, 0.0);
+    anchorFrame[1] =
+        glm::dvec4(glm::normalize(glm::cross(ownerDocDir, rowX)), 0.0);
+    anchorFrame[3] = glm::dvec4(pExit, 1.0);
+    ownerBatch.push_back({std::move(fr), nullptr});
+  }
+
+  // Position joint frame origin at docSites[0] projected onto anchor plane,
+  // rotated so joint X aligns with rowX.
+  const glm::dvec3 axX(anchorFrame[0]), axY(anchorFrame[1]),
+      axO(anchorFrame[3]);
+  const glm::dvec3 d0 = docSites.front() - axO;
+  ownerPat->origin[0] = glm::dot(d0, axX);
+  ownerPat->origin[1] = glm::dot(d0, axY);
+  const glm::dvec3 rowProj =
+      rowX -
+      glm::dvec3(anchorFrame[2]) * glm::dot(rowX, glm::dvec3(anchorFrame[2]));
+  const double rotRad =
+      std::atan2(glm::dot(rowProj, axY), glm::dot(rowProj, axX));
+  ownerPat->rotationDeg = ExprValue(glm::degrees(rotRad));
+  ownerPat->thread = request.size;
+
+  const glm::dvec3 jOrigin =
+      axO + axX * ownerPat->origin[0] + axY * ownerPat->origin[1];
+  const glm::dvec3 jX =
+      glm::normalize(axX * std::cos(rotRad) + axY * std::sin(rotRad));
+  const glm::dvec3 jY =
+      glm::normalize(glm::cross(glm::dvec3(anchorFrame[2]), jX));
+  for (const glm::dvec3& ds : docSites) {
+    const glm::dvec3 rel = ds - jOrigin;
+    ownerPat->points.emplace_back(glm::dot(rel, jX), glm::dot(rel, jY));
+  }
+  ownerPat->pointExprs.assign(ownerPat->points.size(), Vec2Exprs{});
+  HolePatternFeature* ownerPatRaw = ownerPat.get();
+
+  const bool ownerSingleBody =
+      std::count_if(ownerDoc->GetBodies().begin(), ownerDoc->GetBodies().end(),
+                    [](const Body& b) { return !b.reference; }) == 1;
+  const bool ownerThrough =
+      ownerSingleBody &&
+      !HasMaterialPastExit(*ownerDoc, ownerDocOrigin, ownerDocDir,
+                           headBodyThickness, probeRadius);
+  auto ownerHole = std::make_unique<HoleFeature>(
+      patBaseName + " holes", 0, HoleKind::Simple, holeDia, headBodyThickness);
+  ownerHole->fitKind = along.fit;
+  ownerHole->through = ownerThrough;
+  if (!ownerThrough)
+    ownerHole->pointAngleDeg = 180.0;
+  const std::string ownerHoleName = ownerHole->GetName();
+
+  ownerBatch.push_back({std::move(ownerPat), [ownerFrameRaw](Feature& f) {
+                          if (ownerFrameRaw != nullptr)
+                            static_cast<HolePatternFeature&>(f).frameId =
+                                ownerFrameRaw->GetId();
+                        }});
+  ownerBatch.push_back({std::move(ownerHole), [ownerPatRaw](Feature& f) {
+                          static_cast<HoleFeature&>(f).patternId =
+                              ownerPatRaw->GetId();
+                        }});
+  if (!ExecuteFeatureBatch(state, *ownerDoc, std::move(ownerBatch),
+                           "Row pattern " + patBaseName, why))
+    return fail("creating hole pattern on " + ownerLeaf->path +
+                " failed: " + why);
+  const uint64_t ownerPatId = ownerPatRaw->GetId();
+  modifiedDocs.push_back(ownerDoc);
+  out.holesCut.push_back(ownerLeaf->path + ": " + ownerHoleName);
+  out.patternId = ownerPatId;
+
+  // World joint frame of the owner pattern.
+  const glm::dvec3 worldJOrigin = glm::dvec3(
+      ownerLeaf->world *
+      glm::dvec4(assembly::HandedPoint(jOrigin, ownerLeaf->mirrored), 1.0));
+  const glm::dvec3 worldJX = glm::normalize(glm::dvec3(
+      ownerLeaf->world *
+      glm::dvec4(assembly::HandedPoint(jX, ownerLeaf->mirrored), 0.0)));
+
+  // Copy into every other layer touched by the kept sites (deduplicated by
+  // partId).
+  std::set<uint64_t> copiedParts{ownerLeaf->partId};
+  const auto& firstLayers = kept.front().layerInsts;
+  for (size_t li = 1; li < firstLayers.size(); li++) {
+    const assembly::FlatInstance* inst = firstLayers[li];
+    if (copiedParts.contains(inst->partId))
+      continue;
+    copiedParts.insert(inst->partId);
+    // Edit the live part document when copying the pattern.
+    Document* docK = PartDocById(state, inst->partId);
+    if (docK == nullptr) {
+      rollbackAll();
+      return fail("layer part '" + inst->path + "' not loaded");
+    }
+    if (const std::string room = readctx::CheckFeatureRoom(*docK, 3);
+        !room.empty()) {
+      rollbackAll();
+      return fail(room);
+    }
+
+    const parts::StackSegment& segK = kept.front().layerSegs[li];
+    const glm::dmat4 toK = glm::inverse(inst->world);
+    const glm::dvec3 kPt = assembly::HandedPoint(
+        glm::dvec3(toK * glm::dvec4(worldJOrigin, 1.0)), inst->mirrored);
+    const glm::dvec3 kDrillDir = glm::normalize(assembly::HandedPoint(
+        glm::dvec3(toK * glm::dvec4(worldDrillDir, 0.0)), inst->mirrored));
+    const glm::dvec3 kRowX = glm::normalize(assembly::HandedPoint(
+        glm::dvec3(toK * glm::dvec4(worldJX, 0.0)), inst->mirrored));
+    const glm::dvec3 kSite0 = assembly::HandedPoint(
+        glm::dvec3(toK * glm::dvec4(kept.front().worldPt, 1.0)),
+        inst->mirrored);
+
+    parts::AxisFaceHit kEntryHit, kExitHit;
+    parts::RayIntervalFaces(docK->GetBodies(), kSite0, kDrillDir, segK.enter,
+                            segK.exit, probeRadius, &kEntryHit, &kExitHit);
+
+    const std::string copyName =
+        patBaseName + " copy " + std::to_string(docK->FeatureCount() + 1);
+    auto copyPat = std::make_unique<HolePatternFeature>(copyName);
+    copyPat->facing = HolePatternFeature::Facing::Opposed;
+    std::vector<BatchFeature> kBatch;
+
+    glm::dmat4 kAnchor(1.0);
+    bool kUsesFace = false;
+    if (kEntryHit.planar && !kEntryHit.elementName.empty() &&
+        kEntryHit.createdBy != 0) {
+      for (const Body& b : docK->GetBodies()) {
+        if (b.createdBy != kEntryHit.createdBy)
+          continue;
+        uint64_t splitBy = 0;
+        if (const auto idx = assembly::FollowedFace(
+                b.elementMap, kEntryHit.elementName, &splitBy)) {
+          if (const auto jf = datumframe::JointFaceFrame(b.shape, *idx)) {
+            copyPat->face =
+                ElementRef{kEntryHit.createdBy, kEntryHit.elementName};
+            kAnchor = *jf;
+            kUsesFace = true;
+          }
+        }
+        break;
+      }
+    }
+    FrameFeature* kFrameRaw = nullptr;
+    if (!kUsesFace) {
+      auto fr = std::make_unique<FrameFeature>(copyName + " frame",
+                                               FrameKind::Explicit);
+      const glm::dvec3 pAt = kSite0 + kDrillDir * segK.enter;
+      fr->origin[0] = pAt.x;
+      fr->origin[1] = pAt.y;
+      fr->origin[2] = pAt.z;
+      fr->zAxis = -kDrillDir;
+      fr->xAxis = kRowX;
+      kFrameRaw = fr.get();
+      kAnchor[0] = glm::dvec4(kRowX, 0.0);
+      kAnchor[2] = glm::dvec4(-kDrillDir, 0.0);
+      kAnchor[1] =
+          glm::dvec4(glm::normalize(glm::cross(-kDrillDir, kRowX)), 0.0);
+      kAnchor[3] = glm::dvec4(pAt, 1.0);
+      kBatch.push_back({std::move(fr), nullptr});
+    }
+
+    const glm::dvec3 kaX(kAnchor[0]), kaY(kAnchor[1]), kaZ(kAnchor[2]),
+        kaO(kAnchor[3]);
+    const glm::dvec3 kd = kPt - kaO;
+    copyPat->origin[0] = glm::dot(kd, kaX);
+    copyPat->origin[1] = glm::dot(kd, kaY);
+    const glm::dvec3 kxProj = kRowX - kaZ * glm::dot(kRowX, kaZ);
+    const double kRot =
+        std::atan2(glm::dot(kxProj, kaY), glm::dot(kxProj, kaX));
+    copyPat->rotationDeg = ExprValue(glm::degrees(kRot));
+
+    copyPat->copy = true;
+    copyPat->sourcePart = ownerLeaf->partId;
+    copyPat->sourcePattern = ownerPatId;
+    for (const PartSlot& slot : state.parts) {
+      if (slot.id == ownerLeaf->partId) {
+        copyPat->sourceName = slot.name;
+        break;
+      }
+    }
+    if (copyPat->sourceName.empty())
+      copyPat->sourceName = ownerLeaf->path;
+    if (const std::string pWhy =
+            derived::TakePatternSnapshot(*copyPat, *ownerDoc);
+        !pWhy.empty()) {
+      rollbackAll();
+      return fail("copying pattern into " + inst->path + " failed: " + pWhy);
+    }
+    HolePatternFeature* copyPatRaw = copyPat.get();
+
+    const bool isLast = (li + 1 == firstLayers.size());
+    const bool kTapped = isLast && request.nut.empty();
+    const bool kSingleBody =
+        std::count_if(docK->GetBodies().begin(), docK->GetBodies().end(),
+                      [](const Body& b) { return !b.reference; }) == 1;
+    const bool kThrough =
+        kSingleBody &&
+        !HasMaterialPastExit(*docK, kSite0, kDrillDir, segK.exit, probeRadius);
+    const double kDepth = segK.exit - segK.enter;
+    auto kHole = std::make_unique<HoleFeature>(
+        copyName + " holes", 0, HoleKind::Simple, holeDia, kDepth);
+    kHole->fitKind = kTapped ? "tapped" : along.fit;
+    kHole->through = kThrough;
+    if (!kThrough) {
+      kHole->pointAngleDeg = 180.0;
+      if (kTapped)
+        kHole->threadDepth = kDepth;
+    }
+    const std::string kHoleName = kHole->GetName();
+
+    kBatch.push_back({std::move(copyPat), [kFrameRaw](Feature& f) {
+                        if (kFrameRaw != nullptr)
+                          static_cast<HolePatternFeature&>(f).frameId =
+                              kFrameRaw->GetId();
+                      }});
+    kBatch.push_back({std::move(kHole), [copyPatRaw](Feature& f) {
+                        static_cast<HoleFeature&>(f).patternId =
+                            copyPatRaw->GetId();
+                      }});
+    if (!ExecuteFeatureBatch(state, *docK, std::move(kBatch),
+                             "Copy row pattern " + copyName, why)) {
+      rollbackAll();
+      return fail("drilling copied pattern in " + inst->path +
+                  " failed: " + why);
+    }
+    modifiedDocs.push_back(docK);
+    out.holesCut.push_back(inst->path + ": " + kHoleName);
+  }
+
+  RefreshLinks(state, /*notice=*/false, /*follow=*/true);
+
+  FastenerRequest patReq = request;
+  patReq.dryRun = false;
+  patReq.farEnd = {};
+  const PatternFastenerFit pf = FitFastenersToPattern(
+      state, {ownerLeaf->rootOccurrenceId, ownerLeaf->innerIds, ownerPatId},
+      patReq);
+  if (!pf.ok) {
+    rollbackAll();
+    return fail(pf.why);
+  }
+  out.pattern = pf.label;
+  out.fits = pf.fits;
+  out.locatedBy = pf.locatedBy;
   out.ok = true;
   return out;
 }

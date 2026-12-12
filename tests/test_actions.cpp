@@ -62,11 +62,16 @@
 #include "core/Measure.h"
 #include "core/Occurrence.h"
 #include "core/PartMeasures.h"
+#include "core/PartSource.h"
 #include "core/drawing/DrawingDocument.h"
+#include "core/features/BaseFlangeFeature.h"
 #include "core/features/BooleanFeature.h"
+#include "core/features/EdgeFlangeFeature.h"
 #include "core/features/ExtrudeFeature.h"
 #include "core/features/FilletFeature.h"
+#include "core/features/FrameFeature.h"
 #include "core/features/HoleFeature.h"
+#include "core/features/HolePatternFeature.h"
 #include "core/features/SketchFeature.h"
 #include "core/features/SplitFeature.h"
 #include "core/fem/FemStudy.h"
@@ -84,6 +89,8 @@
 #include "ui/ImportJob.h"
 #include "ui/JobActions.h"
 #include "ui/Overlays.h"
+#include "ui/PatternMateActions.h"
+#include "ui/RouteActions.h"
 #include "ui/SimulationActions.h"
 #include "ui/SketchInteraction.h" // UpdateSketchStatus
 #include "ui/SyncJob.h"
@@ -4165,4 +4172,637 @@ TEST_CASE("a saved drawing reopens drawn from its saved projections",
     CHECK(HlrCalls(again.drawingRenders.at(otherView)) == 0);
   }
   fs::remove_all(dir);
+}
+
+namespace {
+
+ElementRef FindFaceNear(const Document& doc, const glm::dvec3& normal,
+                        const glm::dvec3& point, double tol = 0.25) {
+  for (const Body& b : doc.GetBodies()) {
+    for (const auto& [idx, name] : b.elementMap.names) {
+      auto info = Measure::DescribeFaceAt(b, idx);
+      if (!info)
+        continue;
+      if (glm::dot(info->normal, normal) > 0.9 &&
+          glm::length(info->centroid - point) < tol)
+        return ElementRef{b.createdBy, name};
+    }
+  }
+  return {};
+}
+
+ElementRef FindLineEdgeNear(const Document& doc, const glm::dvec3& a,
+                            const glm::dvec3& b, double tol = 0.25) {
+  const glm::dvec3 mid = 0.5 * (a + b);
+  for (const Body& body : doc.GetBodies()) {
+    for (const auto& [idx, name] : body.elementMap.edgeNames) {
+      auto info = Measure::DescribeEdgeAt(body, idx);
+      if (!info || info->kind != "line")
+        continue;
+      if (glm::length(info->midpoint - mid) < tol)
+        return ElementRef{body.createdBy, name};
+    }
+  }
+  return {};
+}
+
+int CountFeaturesOfType(const Document& doc, const std::string& type) {
+  int count = 0;
+  for (const auto& f : doc.GetFeatures()) {
+    if (f && f->TypeName() == type)
+      ++count;
+  }
+  return count;
+}
+
+uint64_t AddPlainPlatePart(ui::AppState& state, const std::string& name,
+                           double w, double d, double thickness) {
+  const size_t tab = ui::AddPart(state, name);
+  ui::SetActivePart(state, tab);
+  AddBox(*state.document, glm::vec3(0.0f), w, d, thickness);
+  return state.parts[tab].id;
+}
+
+Document* FindPartDoc(ui::AppState& state, uint64_t partId) {
+  for (size_t i = 0; i < state.parts.size(); ++i) {
+    if (state.parts[i].id == partId) {
+      return static_cast<int>(i) == state.activePart && state.document
+                 ? state.document.get()
+                 : state.parts[i].doc.get();
+    }
+  }
+  return nullptr;
+}
+
+size_t TabIndexByName(const ui::AppState& state, const std::string& name) {
+  for (size_t i = 0; i < state.parts.size(); ++i) {
+    if (state.parts[i].name == name)
+      return i;
+  }
+  return 0;
+}
+
+} // namespace
+
+TEST_CASE("fit_fastener through drills plain stack and matches rim fit",
+          "[actions][parts][attachment]") {
+  ui::AppState state = MakeHeadlessState();
+  const uint64_t lowerId = AddPlainPlatePart(state, "Lower", 60.0, 60.0, 10.0);
+  const uint64_t upperId = AddPlainPlatePart(state, "Upper", 60.0, 60.0, 10.0);
+
+  const size_t asmTab = ui::AddAssembly(state, "Stack");
+  ui::SetActivePart(state, asmTab);
+  const auto place = [&](uint64_t partId, const char* name, float z,
+                         bool fixed) {
+    Occurrence occ;
+    occ.partId = partId;
+    occ.name = name;
+    occ.fixed = fixed;
+    occ.position = glm::vec3(0.0f, 0.0f, z);
+    return state.assembly->AddOccurrence(occ);
+  };
+  const uint64_t lo = place(lowerId, "Lower", 0.0f, true);
+  const uint64_t up = place(upperId, "Upper", 10.0f, false);
+
+  ui::ThroughPick pick;
+  pick.occurrence = up;
+  pick.atMm = glm::dvec3(30.0, 30.0, 20.0);
+  pick.holes = "require";
+
+  ui::FastenerRequest req;
+  req.standard = "iso4762";
+  req.size = "M6";
+  req.nut = "iso4032";
+  req.dryRun = true;
+
+  // Without holes: require refuses and names the first layer without a hole.
+  ui::FastenerFit fit = ui::FitFastenerThrough(state, pick, req);
+  CHECK_FALSE(fit.ok);
+  CHECK(fit.why.find("Upper") != std::string::npos);
+
+  // dry_run with holes: "drill" plans both layers without mutating parts.
+  pick.holes = "drill";
+  fit = ui::FitFastenerThrough(state, pick, req);
+  INFO(fit.why << " / " << fit.summary);
+  REQUIRE(fit.ok);
+  REQUIRE(fit.layers.size() == 2);
+  CHECK(fit.layers[0].status == "drill");
+  CHECK(fit.layers[1].status == "drill");
+  CHECK_THAT(fit.grip, WithinAbs(25.2, 1e-3));
+  CHECK(fit.length >= 25.0);
+  CHECK(CountFeaturesOfType(*FindPartDoc(state, upperId), "Hole") == 0);
+  CHECK(CountFeaturesOfType(*FindPartDoc(state, lowerId), "Hole") == 0);
+
+  // Commit places hardware, drills both parts, creates a Bolted mate, and
+  // leaves CheckFasteners clean.
+  req.dryRun = false;
+  req.washerUnderHead = true;
+  req.washerUnderNut = true;
+  fit = ui::FitFastenerThrough(state, pick, req);
+  INFO(fit.why << " / " << fit.summary);
+  REQUIRE(fit.ok);
+  CHECK(fit.placed.size() == 4);
+  CHECK(fit.mates.size() == 1);
+  CHECK(CountFeaturesOfType(*FindPartDoc(state, upperId), "Hole") == 1);
+  CHECK(CountFeaturesOfType(*FindPartDoc(state, lowerId), "Hole") == 1);
+  CHECK(ui::CheckFasteners(state).findings.empty());
+  CHECK(state.assembly->GetMates().back().bolted);
+
+  // A thickness edit on the single-wall plate keeps its through hole honest.
+  {
+    Document* upperDoc = FindPartDoc(state, upperId);
+    REQUIRE(upperDoc != nullptr);
+    auto* box = dynamic_cast<BoxFeature*>(upperDoc->GetFeature(0));
+    REQUIRE(box != nullptr);
+    box->height = 11.0;
+    upperDoc->Regenerate();
+    ui::SolveActiveAssembly(state);
+  }
+  const ui::FastenerReport afterThickness = ui::CheckFasteners(state);
+  CHECK(afterThickness.findings.empty());
+}
+
+TEST_CASE("fit_fastener through round tube, tapped end, and too-small bore",
+          "[actions][parts]") {
+  ui::AppState state = MakeHeadlessState();
+
+  // Round tube along X: OD 24 mm (R=12), ID 18 mm (R=9), 60 mm long.
+  const size_t tubeTab = ui::AddPart(state, "Tube");
+  ui::SetActivePart(state, tubeTab);
+  {
+    Document& d = *state.document;
+    d.AddFeature(std::make_unique<CylinderFeature>(
+        "Outer", glm::vec3(0.0f), glm::vec3(1, 0, 0), 12.0, 60.0));
+    d.AddFeature(std::make_unique<CylinderFeature>(
+        "Inner", glm::vec3(-1.0f, 0.0f, 0.0f), glm::vec3(1, 0, 0), 9.0, 62.0));
+    d.AddFeature(std::make_unique<BooleanFeature>(
+        "Hollow", d.GetFeature(0)->GetId(), d.GetFeature(1)->GetId(),
+        BooleanOp::Subtract));
+  }
+  const uint64_t tubeId = state.parts[tubeTab].id;
+  const uint64_t upperId = AddPlainPlatePart(state, "Upper", 60.0, 60.0, 8.0);
+  const uint64_t blindBaseId =
+      AddPlainPlatePart(state, "BlindBase", 60.0, 60.0, 20.0);
+  const DrilledPlate smallBore =
+      MakePlate(state, "SmallBore", 10.0, 5.5, -1.0, 0.0);
+
+  ui::SetActivePart(state, ui::AddAssembly(state, "Shop"));
+  const auto placeAt = [&](uint64_t partId, const char* name, glm::vec3 pos) {
+    Occurrence occ;
+    occ.partId = partId;
+    occ.name = name;
+    occ.fixed = true;
+    occ.position = pos;
+    return state.assembly->AddOccurrence(occ);
+  };
+
+  // 1. Round tube: two wall passes become ONE bounded Hole feature.
+  const uint64_t tubeOcc = placeAt(tubeId, "Tube", glm::vec3(0.0f));
+  {
+    ui::ThroughPick pick;
+    pick.occurrence = tubeOcc;
+    pick.atMm = glm::dvec3(30.0, 0.0, 12.0);
+    pick.direction = glm::dvec3(0.0, 0.0, -1.0);
+    pick.holes = "drill";
+    ui::FastenerRequest req;
+    req.size = "M6";
+    req.nut = "iso4032";
+    const ui::FastenerFit fit = ui::FitFastenerThrough(state, pick, req);
+    INFO(fit.why << " / " << fit.summary);
+    REQUIRE(fit.ok);
+    REQUIRE(fit.layers.size() == 1);
+    CHECK(fit.layers[0].passes == 2);
+    CHECK(CountFeaturesOfType(*FindPartDoc(state, tubeId), "Hole") == 1);
+    CHECK(ui::CheckFasteners(state).findings.empty());
+  }
+
+  // 2. Last layer without a nut is tapped and screw length snaps down inside.
+  state.assembly->RemoveOccurrence(tubeOcc);
+  const uint64_t blindOcc =
+      placeAt(blindBaseId, "BlindBase", glm::vec3(0.0f, 0.0f, 0.0f));
+  const uint64_t upperOcc =
+      placeAt(upperId, "Upper", glm::vec3(0.0f, 0.0f, 20.0f));
+  {
+    ui::ThroughPick pick;
+    pick.occurrence = upperOcc;
+    pick.atMm = glm::dvec3(30.0, 30.0, 28.0);
+    pick.holes = "drill";
+    ui::FastenerRequest req;
+    req.size = "M6";
+    // No nut -> tapped last layer.
+    const ui::FastenerFit fit = ui::FitFastenerThrough(state, pick, req);
+    INFO(fit.why << " / " << fit.summary);
+    REQUIRE(fit.ok);
+    REQUIRE(fit.layers.size() == 2);
+    CHECK_FALSE(fit.layers[0].tapped);
+    CHECK(fit.layers[1].tapped);
+    CHECK(fit.length < 28.0);
+    CHECK(ui::CheckFasteners(state).findings.empty());
+  }
+
+  // 3. Existing bore on the axis too small for requested size is refused
+  // naming it and drills nothing new on the upper plate.
+  state.assembly->RemoveOccurrence(blindOcc);
+  state.assembly->RemoveOccurrence(upperOcc);
+  placeAt(smallBore.partId, "SmallBore", glm::vec3(15.0f, 0.0f, 0.0f));
+  const uint64_t upOverSmall =
+      placeAt(upperId, "Upper", glm::vec3(-30.0f, -30.0f, 10.0f));
+  const int upperHolesBefore =
+      CountFeaturesOfType(*FindPartDoc(state, upperId), "Hole");
+  {
+    ui::ThroughPick pick;
+    pick.occurrence = upOverSmall;
+    pick.atMm = glm::dvec3(15.0, 0.0, 18.0);
+    pick.holes = "drill";
+    ui::FastenerRequest req;
+    req.size = "M8";
+    const ui::FastenerFit fit = ui::FitFastenerThrough(state, pick, req);
+    INFO(fit.why);
+    CHECK_FALSE(fit.ok);
+    CHECK(fit.why.find("SmallBore") != std::string::npos);
+    CHECK(fit.why.find("5.5") != std::string::npos);
+    CHECK(CountFeaturesOfType(*FindPartDoc(state, upperId), "Hole") ==
+          upperHolesBefore);
+  }
+}
+
+TEST_CASE("fit_fastener through refusals, sheet metal, and shared part",
+          "[actions][parts]") {
+  ui::AppState state = MakeHeadlessState();
+
+  // Plain plates + bought plate + sheet metal bracket + route fittings.
+  const uint64_t plainId = AddPlainPlatePart(state, "Plain", 60.0, 60.0, 8.0);
+  const uint64_t boughtId = AddPlainPlatePart(state, "Bought", 60.0, 60.0, 8.0);
+  {
+    Document* bd = FindPartDoc(state, boughtId);
+    partsource::Source src;
+    src.kind = partsource::Kind::Bought;
+    src.vendor = "Acme";
+    src.partNumber = "B-42";
+    bd->SetPartSource(src);
+  }
+
+  // Sheet metal panel + 90-degree edge flange (has a bend cylinder).
+  const size_t sheetTab = ui::AddPart(state, "Bracket");
+  ui::SetActivePart(state, sheetTab);
+  const uint64_t sheetId = state.parts[sheetTab].id;
+  {
+    Document& d = *state.document;
+    sheet::SheetMetalRules rules;
+    rules.material = "aluminum_6061_t6";
+    rules.gauge = "1.5mm";
+    rules.thickness = 1.5;
+    d.SetSheetMetal(rules);
+    auto sk = std::make_unique<SketchFeature>(
+        "Blank",
+        SketchPlane(glm::vec3(0.0f), glm::vec3(0, 0, 1), glm::vec3(1, 0, 0)));
+    sk->AddEntity(sketch::Line{{0, 0}, {60, 0}, 1});
+    sk->AddEntity(sketch::Line{{60, 0}, {60, 40}, 2});
+    sk->AddEntity(sketch::Line{{60, 40}, {0, 40}, 3});
+    sk->AddEntity(sketch::Line{{0, 40}, {0, 0}, 4});
+    d.AddFeature(std::move(sk));
+    const uint64_t skId = d.GetFeature(0)->GetId();
+    d.AddFeature(std::make_unique<BaseFlangeFeature>("Base", skId));
+    const uint64_t baseId = d.GetFeature(1)->GetId();
+    const ElementRef edge =
+        FindLineEdgeNear(d, glm::dvec3(0, 40, 1.5), glm::dvec3(60, 40, 1.5));
+    REQUIRE(edge.IsSet());
+    auto fl = std::make_unique<EdgeFlangeFeature>(
+        "Flange", std::vector<ElementRef>{edge}, 20.0, 90.0);
+    fl->position = FlangePosition::BendOutside;
+    d.AddFeature(std::move(fl));
+    REQUIRE(d.GetBodies().size() == 1);
+    REQUIRE_FALSE(d.GetBodies()[0].bends.empty());
+  }
+
+  // Fitting parts for a route obstacle.
+  const size_t fitATab = ui::AddPart(state, "FittingA");
+  ui::SetActivePart(state, fitATab);
+  const uint64_t fitAId = state.parts[fitATab].id;
+  {
+    auto pf = std::make_unique<FrameFeature>("Port", FrameKind::Explicit);
+    pf->zAxis = glm::dvec3(1, 0, 0);
+    pf->xAxis = glm::dvec3(0, 0, 1);
+    pf->route = FrameRoute{ExprValue{6.0}, std::nullopt, std::nullopt};
+    state.document->AddFeature(std::move(pf));
+  }
+  const size_t fitBTab = ui::AddPart(state, "FittingB");
+  ui::SetActivePart(state, fitBTab);
+  const uint64_t fitBId = state.parts[fitBTab].id;
+  {
+    auto pf = std::make_unique<FrameFeature>("Port", FrameKind::Explicit);
+    pf->zAxis = glm::dvec3(-1, 0, 0);
+    pf->xAxis = glm::dvec3(0, 0, 1);
+    pf->route = FrameRoute{ExprValue{6.0}, std::nullopt, std::nullopt};
+    state.document->AddFeature(std::move(pf));
+  }
+
+  ui::SetActivePart(state, ui::AddAssembly(state, "Checks"));
+  const auto clearAssembly = [&]() {
+    auto& routes = state.assembly->GetRoutes();
+    while (!routes.empty())
+      state.assembly->RemoveRoute(routes.back().id);
+    while (!state.assembly->GetMates().empty())
+      state.assembly->RemoveMate(state.assembly->GetMates().back().id);
+    while (!state.assembly->GetOccurrences().empty())
+      state.assembly->RemoveOccurrence(
+          state.assembly->GetOccurrences().back().id);
+  };
+  const auto place = [&](uint64_t partId, const char* name, glm::vec3 pos) {
+    Occurrence occ;
+    occ.partId = partId;
+    occ.name = name;
+    occ.fixed = true;
+    occ.position = pos;
+    return state.assembly->AddOccurrence(occ);
+  };
+
+  // 1. Bought layer in stack refuses and drills nothing on Plain.
+  const uint64_t plainOcc = place(plainId, "Plain", glm::vec3(0, 0, 8));
+  place(boughtId, "Bought", glm::vec3(0, 0, 0));
+  {
+    ui::ThroughPick pick;
+    pick.occurrence = plainOcc;
+    pick.atMm = glm::dvec3(30, 30, 16);
+    pick.holes = "drill";
+    ui::FastenerRequest req;
+    req.size = "M6";
+    const ui::FastenerFit fit = ui::FitFastenerThrough(state, pick, req);
+    CHECK_FALSE(fit.ok);
+    CHECK(fit.why.find("Bought") != std::string::npos);
+    CHECK(CountFeaturesOfType(*FindPartDoc(state, plainId), "Hole") == 0);
+  }
+
+  // 2. Route in stack refuses and drills nothing.
+  clearAssembly();
+  const uint64_t pOverRoute = place(plainId, "Plain", glm::vec3(0, 0, 10));
+  const uint64_t fA = place(fitAId, "FitA", glm::vec3(-80, 30, 4));
+  const uint64_t fB = place(fitBId, "FitB", glm::vec3(140, 30, 4));
+  {
+    Route r;
+    r.name = "Hose";
+    r.kind = RouteKind::Hose;
+    r.section.odMm = 8.0;
+    r.section.wallMm = 1.5;
+    r.section.minBendRadiusMm = 30.0;
+    RouteNode n1, n2;
+    n1.id = 1;
+    n1.name = "A";
+    n1.kind = RouteNodeKind::Stop;
+    n1.at.occurrenceId = fA;
+    n1.at.anchor.frameId = 1;
+    n2.id = 2;
+    n2.name = "B";
+    n2.kind = RouteNodeKind::Stop;
+    n2.at.occurrenceId = fB;
+    n2.at.anchor.frameId = 1;
+    r.nodes = {n1, n2};
+    std::string routeErr;
+    REQUIRE(ui::AddRoute(state, std::move(r), &routeErr) != 0);
+    INFO(routeErr);
+
+    ui::ThroughPick pick;
+    pick.occurrence = pOverRoute;
+    pick.atMm = glm::dvec3(30, 30, 18);
+    pick.holes = "drill";
+    ui::FastenerRequest req;
+    req.size = "M6";
+    const ui::FastenerFit fit = ui::FitFastenerThrough(state, pick, req);
+    CHECK_FALSE(fit.ok);
+    CHECK(fit.why.find("Hose") != std::string::npos);
+    CHECK(CountFeaturesOfType(*FindPartDoc(state, plainId), "Hole") == 0);
+  }
+
+  // 3. Sheet metal panel drills square; picking a bend refuses.
+  clearAssembly();
+  const uint64_t shOcc = place(sheetId, "Bracket", glm::vec3(0, 0, 0));
+  {
+    const Document& sd = *FindPartDoc(state, sheetId);
+    const Body& sb = sd.GetBodies()[0];
+    const auto& bend = sb.bends[0];
+    // Find an exact surface point on one of the bend's cylindrical faces.
+    glm::dvec3 bendPoint(30.0, bend.axisOrigin.y, bend.axisOrigin.z);
+    for (const auto& [idx, name] : sb.elementMap.names) {
+      auto info = Measure::DescribeFaceAt(sb, idx);
+      if (!info || info->kind != "cylinder" || !info->hasRadius)
+        continue;
+      const glm::dvec3 rel = info->centroid - bend.axisOrigin;
+      const glm::dvec3 radial =
+          rel - bend.axisDir * glm::dot(rel, bend.axisDir);
+      if (glm::length(radial) > 1e-3) {
+        const glm::dvec3 onAxis =
+            bend.axisOrigin + bend.axisDir * glm::dot(rel, bend.axisDir);
+        bendPoint = onAxis + glm::normalize(radial) * info->radius;
+        break;
+      }
+    }
+    ui::ThroughPick bendPick;
+    bendPick.occurrence = shOcc;
+    bendPick.atMm = bendPoint;
+    bendPick.holes = "drill";
+    ui::FastenerRequest req;
+    req.size = "M4";
+    req.nut = "iso4032";
+    const ui::FastenerFit bendFit =
+        ui::FitFastenerThrough(state, bendPick, req);
+    INFO(bendFit.why);
+    CHECK_FALSE(bendFit.ok);
+    CHECK(bendFit.why.find("bend") != std::string::npos);
+    CHECK(CountFeaturesOfType(sd, "Hole") == 0);
+
+    ui::ThroughPick panelPick;
+    panelPick.occurrence = shOcc;
+    panelPick.atMm = glm::dvec3(30, 20, 1.5);
+    panelPick.holes = "drill";
+    const ui::FastenerFit panelFit =
+        ui::FitFastenerThrough(state, panelPick, req);
+    INFO(panelFit.why << " / " << panelFit.summary);
+    REQUIRE(panelFit.ok);
+    CHECK(CountFeaturesOfType(sd, "Hole") == 1);
+    CHECK(ui::CheckFasteners(state).findings.empty());
+  }
+
+  // 4. Pattern mate across interface refuses drilling into that pattern's
+  // layer.
+  clearAssembly();
+  const uint64_t pAId = AddPlainPlatePart(state, "PatA", 60.0, 60.0, 8.0);
+  const uint64_t pBId = AddPlainPlatePart(state, "PatB", 60.0, 60.0, 8.0);
+  uint64_t patA = 0, patB = 0;
+  for (uint64_t pid : {pAId, pBId}) {
+    Document* pd = FindPartDoc(state, pid);
+    const ElementRef face =
+        FindFaceNear(*pd, glm::dvec3(0, 0, pid == pAId ? 1 : -1),
+                     glm::dvec3(30, 30, pid == pAId ? 8 : 0));
+    REQUIRE(face.IsSet());
+    auto hp = std::make_unique<HolePatternFeature>("Pat");
+    hp->face = face;
+    hp->points = {{-15.0, 0.0}, {15.0, 0.0}};
+    hp->pointExprs.assign(hp->points.size(), Vec2Exprs{});
+    pd->AddFeature(std::move(hp));
+    if (pid == pAId)
+      patA = pd->GetFeatures().back()->GetId();
+    else
+      patB = pd->GetFeatures().back()->GetId();
+  }
+  ui::SetActivePart(state, TabIndexByName(state, "Checks"));
+  const uint64_t occA = place(pAId, "PatA", glm::vec3(0, 0, 0));
+  const uint64_t occB = place(pBId, "PatB", glm::vec3(0, 0, 8));
+  {
+    ui::PatternPair pair;
+    pair.a.occurrenceId = occA;
+    pair.a.anchor.patternId = patA;
+    pair.b.occurrenceId = occB;
+    pair.b.anchor.patternId = patB;
+    const ui::PatternMatePlan pplan =
+        ui::PlanPatternMates(state, {pair}, false);
+    REQUIRE(pplan.ok);
+    REQUIRE_FALSE(
+        ui::AddPatternMates(state, {pair}, pplan, "Pat", 0.0, "", false)
+            .empty());
+
+    ui::ThroughPick pick;
+    pick.occurrence = occB;
+    pick.atMm = glm::dvec3(30, 30, 16);
+    pick.holes = "drill";
+    ui::FastenerRequest req;
+    req.size = "M6";
+    req.nut = "iso4032";
+    const ui::FastenerFit fit = ui::FitFastenerThrough(state, pick, req);
+    CHECK_FALSE(fit.ok);
+    CHECK(fit.why.find("pattern") != std::string::npos);
+    CHECK(CountFeaturesOfType(*FindPartDoc(state, pAId), "Hole") == 0);
+    CHECK(CountFeaturesOfType(*FindPartDoc(state, pBId), "Hole") == 0);
+  }
+
+  // 5. Same part placed twice: drilled once and reports shared_by.
+  clearAssembly();
+  const uint64_t dupId = AddPlainPlatePart(state, "DupPlate", 60.0, 60.0, 8.0);
+  ui::SetActivePart(state, TabIndexByName(state, "Checks"));
+  const uint64_t d1 = place(dupId, "Dup 1", glm::vec3(0, 0, 0));
+  const uint64_t d2 = place(dupId, "Dup 2", glm::vec3(0, 0, 8));
+  (void)d1;
+  {
+    ui::ThroughPick pick;
+    pick.occurrence = d2;
+    pick.atMm = glm::dvec3(30, 30, 16);
+    pick.holes = "drill";
+    ui::FastenerRequest req;
+    req.size = "M6";
+    req.nut = "iso4032";
+    const ui::FastenerFit fit = ui::FitFastenerThrough(state, pick, req);
+    INFO(fit.why << " / " << fit.summary);
+    REQUIRE(fit.ok);
+    CHECK(CountFeaturesOfType(*FindPartDoc(state, dupId), "Hole") == 1);
+    CHECK_FALSE(fit.sharedBy.empty());
+    CHECK(ui::CheckFasteners(state).findings.empty());
+  }
+}
+
+TEST_CASE("fit_fastener along places row, skips opening, centers narrow face",
+          "[actions][parts][attachment]") {
+  ui::AppState state = MakeHeadlessState();
+
+  // Upper: 120x40x8 plain plate.
+  // Lower: 120x40x8 plate with a 12 mm cutout centred at x=60 along y=[0,20].
+  const uint64_t upperId =
+      AddPlainPlatePart(state, "UpperPanel", 120.0, 40.0, 8.0);
+  const size_t lowerTab = ui::AddPart(state, "LowerPanel");
+  ui::SetActivePart(state, lowerTab);
+  const uint64_t lowerId = state.parts[lowerTab].id;
+  {
+    Document& d = *state.document;
+    const uint64_t b = AddBox(d, glm::vec3(0.0f), 120.0, 40.0, 8.0);
+    const uint64_t c =
+        AddBox(d, glm::vec3(54.0f, -1.0f, -1.0f), 12.0, 21.0, 10.0);
+    d.AddFeature(
+        std::make_unique<BooleanFeature>("Notch", b, c, BooleanOp::Subtract));
+    d.Regenerate();
+  }
+
+  // Narrow flange plate (18 mm wide in Y, 80 mm long in X, 6 mm thick) for
+  // narrow width centering check + its partner.
+  const uint64_t narrowAId =
+      AddPlainPlatePart(state, "NarrowFlange", 80.0, 18.0, 6.0);
+  const uint64_t narrowBId =
+      AddPlainPlatePart(state, "NarrowPartner", 80.0, 18.0, 6.0);
+
+  ui::SetActivePart(state, ui::AddAssembly(state, "RowRig"));
+  const auto place = [&](uint64_t partId, const char* name, glm::vec3 pos) {
+    Occurrence occ;
+    occ.partId = partId;
+    occ.name = name;
+    occ.fixed = true;
+    occ.position = pos;
+    return state.assembly->AddOccurrence(occ);
+  };
+
+  // 1. Edge row with opening in the middle: missing site is skipped with
+  // reason.
+  const uint64_t loOcc = place(lowerId, "LowerPanel", glm::vec3(0, 0, 0));
+  const uint64_t upOcc = place(upperId, "UpperPanel", glm::vec3(0, 0, 8));
+  (void)loOcc;
+  {
+    const ElementRef edge =
+        FindLineEdgeNear(*FindPartDoc(state, upperId), glm::dvec3(0, 0, 8),
+                         glm::dvec3(120, 0, 8));
+    REQUIRE(edge.IsSet());
+
+    ui::AlongPick along;
+    along.occurrence = upOcc;
+    along.edge = edge;
+    ui::FastenerRequest req;
+    req.size = "M6";
+    req.nut = "iso4032";
+
+    // Refuses when neither pitch_mm nor count is given.
+    ui::AlongFastenerFit fit = ui::FitFastenersAlong(state, along, req);
+    CHECK_FALSE(fit.ok);
+    CHECK(CountFeaturesOfType(*FindPartDoc(state, upperId), "HolePattern") ==
+          0);
+
+    // With pitchMm = 20: site at x=50 hits the notch -> skipped with reason.
+    along.pitchMm = 20.0;
+    fit = ui::FitFastenersAlong(state, along, req);
+    INFO(fit.why);
+    REQUIRE(fit.ok);
+    CHECK(fit.patternId != 0);
+    REQUIRE_FALSE(fit.skipped.empty());
+    CHECK_FALSE(fit.skipped.front().reason.empty());
+    CHECK(fit.fits.size() >= 3);
+    CHECK(CountFeaturesOfType(*FindPartDoc(state, upperId), "HolePattern") ==
+          1);
+    CHECK(CountFeaturesOfType(*FindPartDoc(state, lowerId), "HolePattern") ==
+          1);
+    CHECK(ui::CheckFasteners(state).findings.empty());
+  }
+
+  // 2. Narrow flange face (18 mm < 2 * 12 mm default edge clearance) centres
+  // along Y and places `count = 3` screws.
+  while (!state.assembly->GetMates().empty())
+    state.assembly->RemoveMate(state.assembly->GetMates().back().id);
+  while (!state.assembly->GetOccurrences().empty())
+    state.assembly->RemoveOccurrence(
+        state.assembly->GetOccurrences().back().id);
+  place(narrowBId, "NarrowPartner", glm::vec3(0, 0, 0));
+  const uint64_t naOcc = place(narrowAId, "NarrowFlange", glm::vec3(0, 0, 6));
+  {
+    const ElementRef topFace =
+        FindFaceNear(*FindPartDoc(state, narrowAId), glm::dvec3(0, 0, 1),
+                     glm::dvec3(40, 9, 6));
+    REQUIRE(topFace.IsSet());
+    ui::AlongPick along;
+    along.occurrence = naOcc;
+    along.face = topFace;
+    along.count = 3;
+    ui::FastenerRequest req;
+    req.size = "M6";
+    req.nut = "iso4032";
+    const ui::AlongFastenerFit fit = ui::FitFastenersAlong(state, along, req);
+    INFO(fit.why);
+    REQUIRE(fit.ok);
+    REQUIRE(fit.fits.size() == 3);
+    for (const auto& f : fit.fits)
+      CHECK_THAT(f.plan.front().position.y, WithinAbs(9.0, 1e-3));
+    CHECK(ui::CheckFasteners(state).findings.empty());
+  }
 }

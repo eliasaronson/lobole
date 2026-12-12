@@ -298,6 +298,34 @@ inch screw: its nut and washer toggles place the metric ones.
 - `dry_run` derives without placing. `FastenerFit::plan` lists every piece
   (screw, washers, nut) with its position and orientation on both paths; the
   commit walks it.
+- **Through a point** (`fit_fastener {through: {occurrence, inner_path?, at_mm,
+  direction?}, holes?: "require" | "drill", fit?: "close" | "normal" |
+  "loose", ...}`, `ui::FitFastenerThrough`): starts at `at_mm` on a face of
+  `occurrence` (default `direction`: the inward face normal) and walks the stack
+  with `parts::TraverseAxis`. Existing aligned bores on the axis are reused
+  (one too small for `size` is refused naming it). With `holes: "require"`
+  (the default), any undrilled layer refuses naming it; with `holes: "drill"`,
+  `dry_run` returns every layer (`layers`) as `drill`, `has_hole`, or `refused`
+  without mutating. Otherwise every layer is checked before committing
+  (`ExecuteFeatureBatch`): bought/standard/route layers are refused naming the
+  part, layers across a pattern mate refuse naming the pattern mate, and
+  sheet-metal bends refuse while flat panels are cut square. Single-wall plates
+  take a through `Hole` feature (`through: true` so thickness edits keep
+  `check_fasteners` clean); multi-wall layers such as a round tube take one
+  bounded `Hole` from entry to exit (`passes: 2`); the last layer without a
+  `nut` gets a `tapped` hole (`length` snapped down inside it). A part placed
+  more than once in the stack is drilled once and listed under `shared_by`.
+- **A row of fasteners** (`fit_fastener {along: {occurrence, inner_path?,
+  edge | face, pitch_mm? | count?, edge_distance_mm?, end_distance_mm?},
+  holes?: "drill" | "require", fit?, ...}`, `ui::FitFastenersAlong`): lays out
+  sites along a panel `edge` (`edge_distance_mm` inside the edge) or a flange
+  `face` (its longer centreline), defaulting edge and end clearance to twice the
+  nominal diameter (centring on a narrow flange), requiring `pitch_mm` or
+  `count`. Sites that cross fewer than two parts or whose hole + washer/bearing
+  footprint encroaches on a layer edge or opening (`Measure::FacePointClearance`)
+  are reported under `skipped` with a reason; the kept sites become a
+  `HolePattern` on the owning part, copied into each crossed layer, drilled when
+  `holes: "drill"`, and bolted with `FitFastenersToPattern`.
 
 ### Attached, and mated
 
@@ -480,7 +508,12 @@ the occurrence's designation — the same string the BOM carries.
 
 - **Fastener tool** (`###tb_fastener` on the assembly toolbar, command
   `assembly.fastener`; `src/ui/FastenerTool.{h,cpp}`): a tool session, not a
-  form. It opens with the rim pick armed; the window offers the screw
+  form. It opens in **From a rim** with the rim pick armed, and offers a mode
+  switch to **Through a point** (`###fastener_mode_through`), which arms a face
+  point pick (`###fastener_pick_point`), adds size buttons (`M3`..`M12`), a
+  **Drill missing holes** toggle (`###fastener_drill`) with hole fit buttons
+  (`close` / `normal` / `loose`), and a live per-layer breakdown (`drill`,
+  existing hole, or refusal). The window offers the screw
   standards whose head stands proud as buttons labelled with what each is
   (countersunk `iso10642` is reached through `fit_fastener`), washer and nut
   toggles, and
@@ -495,8 +528,10 @@ the occurrence's designation — the same string the BOM carries.
   saying why when a hole refuses
   ([fasteners in a pattern](../assemblies/README.md#fasteners-in-a-pattern)).
 - **Ghost preview**: `SyncFastenerGhost`, called every frame, draws the
-  planned pieces as translucent blue instances through the mesh renderer's
-  ghost pass, rebuilt only when the plan or options change and removed when the
+  planned pieces (plus translucent drill cylinders in **Through a point** mode
+  for each `drill` layer) as translucent blue instances through the mesh
+  renderer's ghost pass, rebuilt only when the plan or options change and
+  removed when the
   session ends. It follows tool state, which no document version tracks, so it
   cannot live in the version-gated renderer resync. The offline ray tracer
   (`render_still`) does not draw it; `screenshot` does.
@@ -994,10 +1029,15 @@ orientation?}`, `fit_retaining_ring {groove, dry_run?}`;
 right_hand?, min_bore_mm?}`, `add_rod_end {designation, position?,
 orientation?}`, `fit_rod_end {thread, designation?, series?, dry_run?}`;
 `add_fastener {standard, size, length?, drive?, position?, orientation?}`
-(places where told), `fit_fastener {rim | pattern, standard?, drive?,
-size?, nut?, washer_under_head?, washer_under_nut?, washer?, far_end?,
-dry_run?}` (`pattern` {occurrence, inner_path?, feature_id} fills every hole
-of a hole pattern: [fasteners in a pattern](../assemblies/README.md#fasteners-in-a-pattern)),
+(places where told), `fit_fastener {rim | pattern | through | along, standard?,
+drive?, size?, nut?, washer_under_head?, washer_under_nut?, washer?, far_end?,
+holes?, fit?, dry_run?}` (`pattern` {occurrence, inner_path?, feature_id} fills
+every hole of a hole pattern:
+[fasteners in a pattern](../assemblies/README.md#fasteners-in-a-pattern);
+`through` {occurrence, inner_path?, at_mm, direction?} traverses a stack from a
+face point and optionally match-drills missing layers; `along` {occurrence,
+inner_path?, edge | face, pitch_mm? | count?, edge_distance_mm?,
+end_distance_mm?} places a row into a new `HolePattern` copied across layers),
 `check_fasteners`, `bom` (`src/remote/RemoteAssembly.cpp`).
 
 ## Tests
@@ -1025,9 +1065,13 @@ M12 and an M20x180 ISO 4014, an inch joint through a 0.281 in hole, and
 unknown size, and BOUGHT in a parts list),
 `tests/test_faceselector.cpp` (a head-on rim pick takes the near rim),
 `tests/test_pattern_fastener.cpp` (a pattern filled, `no_hole`,
-`misaligned`, the fastener mate's mark), GUI
-`parts/a_fastener_is_placed_by_picking_a_rim` (arm, refuse, pick, far end,
-ghost count tracks the options, place, joined, check) and
+`misaligned`, the fastener mate's mark), `tests/test_actions.cpp`
+(`fit_fastener` through plates/round tube/sheet metal/shared part/refusals,
+`fit_fastener` along an edge and a narrow flange), `tests/fastener_stack_smoke.py`
+and `tests/refused_calls_smoke.py` (RPC `through`/`along` parity and refusals),
+GUI `parts/a_fastener_is_placed_by_picking_a_rim` (arm, refuse, pick, far end,
+ghost count tracks the options, place, joined, check),
+`parts/a_bolt_through_a_point_drills_its_stack` and
 `parts/fill_the_pattern_places_every_screw`. Goldens
 `v69-fastener`, `v70-fastener-kinds`, `v266-fastener-iso4014`,
 `assembly/v157-attach-seat`.

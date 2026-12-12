@@ -83,14 +83,14 @@ struct GLFWwindow;
 
 namespace ui {
 
-struct OpenJob;   // ui/OpenJob.h
-struct TopoJob;   // ui/TopoJob.h
-struct StudyJob;  // ui/TopoJob.h
-struct MeshJob;   // ui/TopoJob.h
-struct RouteSession;    // ui/RouteTool.h
-struct PatternMateTool; // ui/PatternMateActions.h
+struct OpenJob;          // ui/OpenJob.h
+struct TopoJob;          // ui/TopoJob.h
+struct StudyJob;         // ui/TopoJob.h
+struct MeshJob;          // ui/TopoJob.h
+struct RouteSession;     // ui/RouteTool.h
+struct PatternMateTool;  // ui/PatternMateActions.h
 struct JointToolSetPlan; // ui/JointTool.h
-class DiskPoller; // ui/DiskPoller.h
+class DiskPoller;        // ui/DiskPoller.h
 
 // Per-part tessellation + GPU asset cache; see AppState::partRenderCache.
 // Defined in AppActionsInternal.h, where Vertex3D is complete.
@@ -1361,6 +1361,26 @@ struct PlannedPart {
   uint64_t ridesOn = 0;
 };
 
+// Stage 3 (`through`): per-layer plan/outcome returned by FitFastenerThrough
+// and cached on FastenerTool so the viewport ghost can draw planned holes.
+struct ThroughLayerResult {
+  std::string part;
+  uint64_t occurrence = 0;
+  double thicknessMm = 0.0;
+  std::string status; // "drill" | "has_hole" | "refused"
+  double diameterMm = 0.0;
+  std::string fit;
+  bool tapped = false;
+  int passes = 1;
+  std::string holeFeature;
+  std::vector<std::string> sharedBy;
+  std::string reason;
+  // World geometry of the hole to be cut (for FastenerTool ghost preview).
+  glm::dvec3 ghostOrigin{0.0};
+  glm::dvec3 ghostAxis{0.0};
+  double ghostLength = 0.0;
+};
+
 struct SelectionItem {
   enum class Kind : uint8_t {
     Face,
@@ -1791,10 +1811,10 @@ struct AppState {
       double teeth = 0.0;         // 0 = not given yet
     };
     Kind kind = Kind::Gear;
-    Member a, b;        // gear, internal gear, linear
-    double ratio = 1.0; // linear
+    Member a, b;              // gear, internal gear, linear
+    double ratio = 1.0;       // linear
     bool linearTurns = false; // a linear between two turns, else two slides
-    double phase = 0.0; // b's unit; an epicyclic's constant
+    double phase = 0.0;       // b's unit; an epicyclic's constant
     Member sun, ring, carrier;
     std::vector<Member> planets;
     // Stepped planets: the planet's gear meshing the sun and the one meshing
@@ -2522,6 +2542,17 @@ struct AppState {
     bool patternOk = false;
     std::string patternWhy;
     std::vector<PlannedPart> patternPlan;
+    // "Through a point" mode (docs/plans/auto-attachment.md stage 3): pick a
+    // face point to traverse and (when `drillMissing`) match-drill the stack.
+    bool throughMode = false;
+    uint64_t throughOccurrence = 0;
+    std::vector<uint64_t> throughInner;
+    glm::dvec3 throughPoint{0.0};
+    bool hasThroughPoint = false;
+    std::string size = "M6";
+    bool drillMissing = true;
+    std::string fit = "normal";
+    std::vector<ThroughLayerResult> throughLayers;
   } fastenerTool;
 
   // The translucent preview of the joint about to be placed, and the key it

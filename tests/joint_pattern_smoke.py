@@ -270,7 +270,7 @@ def main():
         # change nothing, then every hole filled, the hardware only.
         count = len(d.call("list_occurrences")["occurrences"])
         fill = {"occurrence": panel_occ, "feature_id": copy}
-        refused(d, "fit_fastener", "not both", pattern=fill,
+        refused(d, "fit_fastener", "exactly one", pattern=fill,
                 rim={"feature_id": 1, "element": "x"})
         refused(d, "fit_fastener", "far end", pattern=fill,
                 far_end={"feature_id": 1, "element": "x"})

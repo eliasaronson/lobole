@@ -1567,7 +1567,11 @@ finds fastener mates redundant under a pattern mate added later, judges
 `no_hole` and `misaligned`, and reads the mark from the golden and from an
 older file's name; `tests/joint_pattern_smoke.py` fills one over the RPC
 (the screws following a moved hole and riding with the panel, the check
-clean); the GUI test `parts/fill_the_pattern_places_every_screw` clicks it.
+clean); `tests/fastener_stack_smoke.py` and `tests/test_actions.cpp` cover
+`fit_fastener {through}` and `fit_fastener {along}` (stack traversal, match
+drilling, edge/opening skipping, pattern creation and copying); the GUI tests
+`parts/fill_the_pattern_places_every_screw` and
+`parts/a_bolt_through_a_point_drills_its_stack` click them.
 
 ## Joints and attachment
 

@@ -152,7 +152,7 @@
   "fetch": ["remote"],
   "fillet": ["entity1", "entity2", "near", "radius", "sketch_id"],
   "fit_bearing": ["designation", "dry_run", "mate_other", "name", "seat", "series"],
-  "fit_fastener": ["drive", "dry_run", "far_end", "name", "nut", "pattern", "rim", "size", "standard", "washer", "washer_under_head", "washer_under_nut"],
+  "fit_fastener": ["along", "drive", "dry_run", "far_end", "fit", "holes", "name", "nut", "pattern", "rim", "size", "standard", "through", "washer", "washer_under_head", "washer_under_nut"],
   "fit_primitive": ["axis", "axis_tolerance_deg", "clip_sigma", "feature_id", "kind", "part", "point_mm", "radius_mm", "side", "tolerance_mm", "within"],
   "fit_retaining_ring": ["dry_run", "groove", "name"],
   "fit_rod_end": ["designation", "dry_run", "name", "series", "thread"],

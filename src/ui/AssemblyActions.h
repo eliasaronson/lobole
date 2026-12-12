@@ -154,8 +154,8 @@ struct BomWireSpool {
 struct BomTable {
   std::vector<BomRow> rows;
   std::vector<BomWireSpool> wires; // empty without a loom
-  bool massKnown = true;   // false when any row's mass is unknown
-  double totalMassG = 0.0; // valid when massKnown
+  bool massKnown = true;           // false when any row's mass is unknown
+  double totalMassG = 0.0;         // valid when massKnown
   // The whole as made: each printed row's printed mass, each other row's
   // solid; valid when madeMassKnown.
   bool madeMassKnown = true;
@@ -540,6 +540,12 @@ struct FastenerFit {
   // its part at a fixed offset will not follow the hole if the part changes
   // (docs/parts/README.md#attached-and-mated), and the fit says so.
   std::vector<std::string> warnings;
+  // Stage 3 (`through`): per-layer plan/outcome, other placements sharing a
+  // drilled part, and any refusal when dry_run returns the full stack plan.
+  using ThroughLayerResult = ui::ThroughLayerResult;
+  std::vector<ThroughLayerResult> layers;
+  std::vector<std::string> sharedBy;
+  std::string refusal;
 };
 
 // What to put on the axis
@@ -608,6 +614,54 @@ struct FastenerRequest {
 // too short, and it looks exactly right in the viewport.
 FastenerFit FitFastenerToHole(AppState& state, const RimPick& rim,
                               const FastenerRequest& request);
+
+// Bolt through a stack starting at `atMm` on a face of `occurrence`:
+// traverses the solid layers, reuses existing holes or (when `holes` is
+// "drill") cuts bounded Hole features per layer before placing hardware +
+// Bolted mates.
+struct ThroughPick {
+  uint64_t occurrence = 0;
+  std::vector<uint64_t> innerPath;
+  glm::dvec3 atMm{0.0};
+  std::optional<glm::dvec3> direction;
+  std::string holes = "require"; // "require" | "drill"
+  std::string fit = "normal";    // "close" | "normal" | "loose"
+};
+FastenerFit FitFastenerThrough(AppState& state, const ThroughPick& through,
+                               const FastenerRequest& request);
+
+// Stage 4: a row of fasteners along a panel edge or flange face, turned into a
+// HolePattern on the owning part, copied into each crossed layer, and filled
+// via FitFastenersToPattern.
+struct AlongPick {
+  uint64_t occurrence = 0;
+  std::vector<uint64_t> innerPath;
+  ElementRef edge; // one of edge or face
+  ElementRef face;
+  std::optional<double> pitchMm;
+  std::optional<int> count;
+  std::optional<double> edgeDistanceMm;
+  std::optional<double> endDistanceMm;
+  std::string holes = "drill"; // "drill" | "require"
+  std::string fit = "normal";  // "close" | "normal" | "loose"
+};
+struct AlongSkippedSite {
+  glm::dvec3 atMm{0.0};
+  std::string reason;
+};
+struct AlongFastenerFit {
+  bool ok = false;
+  std::string why;
+  std::string pattern;
+  uint64_t patternId = 0;
+  std::vector<std::string> holesCut;
+  std::vector<FastenerFit> fits;
+  std::vector<AlongSkippedSite> skipped;
+  std::vector<std::string> sharedBy;
+  uint64_t locatedBy = 0;
+};
+AlongFastenerFit FitFastenersAlong(AppState& state, const AlongPick& along,
+                                   const FastenerRequest& request);
 
 // ---- Fasteners in a pattern
 // (docs/assemblies/README.md#fasteners-in-a-pattern)

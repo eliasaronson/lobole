@@ -58,6 +58,7 @@
 #include <Extrema_ExtAlgo.hxx>
 #include <Extrema_ExtFlag.hxx>
 #include <Extrema_ExtPC.hxx>
+#include <GCPnts_AbscissaPoint.hxx>
 #include <GProp_GProps.hxx>
 #include <Geom2d_Curve.hxx>
 #include <GeomAPI_ProjectPointOnSurf.hxx>
@@ -4241,6 +4242,303 @@ std::vector<ThreadSpan> ThreadSpansOf(const Body& body,
 
 // The placed shape a target resolves to, for meshmeasure::Distance.
 TopoDS_Shape ResolveTargetShape(const Target& t) { return ResolveTarget(t); }
+
+namespace {
+
+std::optional<TopoDS_Face> FaceAtIndex(const Body& body, int faceIndex) {
+  if (body.reference || !body.shape.IsValid() || faceIndex < 0)
+    return std::nullopt;
+  int i = 0;
+  for (TopExp_Explorer ex(body.shape.GetShape(), TopAbs_FACE); ex.More();
+       ex.Next(), ++i)
+    if (i == faceIndex)
+      return TopoDS::Face(ex.Current());
+  return std::nullopt;
+}
+
+std::optional<TopoDS_Edge> EdgeAtIndex(const Body& body, int edgeIndex) {
+  if (body.reference || !body.shape.IsValid() || edgeIndex < 0)
+    return std::nullopt;
+  TopTools_IndexedMapOfShape edges;
+  TopExp::MapShapes(body.shape.GetShape(), TopAbs_EDGE, edges);
+  if (edgeIndex + 1 > edges.Extent())
+    return std::nullopt;
+  return TopoDS::Edge(edges(edgeIndex + 1));
+}
+
+} // namespace
+
+std::optional<FaceClearance> FacePointClearance(const Body& body, int faceIndex,
+                                                const glm::dvec3& localPoint) {
+  const std::optional<TopoDS_Face> face = FaceAtIndex(body, faceIndex);
+  if (!face)
+    return std::nullopt;
+  try {
+    const Handle(Geom_Surface) surf = BRep_Tool::Surface(*face);
+    if (surf.IsNull())
+      return std::nullopt;
+    const gp_Pnt pt(localPoint.x, localPoint.y, localPoint.z);
+    GeomAPI_ProjectPointOnSurf proj(pt, surf);
+    if (!proj.IsDone() || proj.NbPoints() == 0)
+      return std::nullopt;
+    double u = 0.0, v = 0.0;
+    proj.LowerDistanceParameters(u, v);
+    BRepTopAdaptor_FClass2d inside(*face, Precision::PConfusion());
+    const TopAbs_State st = inside.Perform(gp_Pnt2d(u, v));
+    const TopoDS_Vertex vtx = BRepBuilderAPI_MakeVertex(pt).Vertex();
+    double minDist = std::numeric_limits<double>::infinity();
+    for (TopExp_Explorer ex(*face, TopAbs_EDGE); ex.More(); ex.Next()) {
+      const TopoDS_Edge& e = TopoDS::Edge(ex.Current());
+      if (BRep_Tool::Degenerated(e) || BRep_Tool::IsClosed(e, *face))
+        continue;
+      BRepExtrema_DistShapeShape dist(vtx, e, Extrema_ExtFlag_MIN);
+      if (dist.IsDone() && dist.NbSolution() > 0)
+        minDist = std::min(minDist, dist.Value());
+    }
+    if (!std::isfinite(minDist))
+      minDist = 1.0e9;
+    FaceClearance out;
+    if (st == TopAbs_IN) {
+      out.inside = true;
+      out.clearanceMm = minDist;
+    } else if (st == TopAbs_ON) {
+      out.inside = true;
+      out.clearanceMm = 0.0;
+    } else {
+      out.inside = false;
+      out.clearanceMm = -minDist;
+    }
+    return out;
+  } catch (const Standard_Failure&) {
+    return std::nullopt;
+  }
+}
+
+std::optional<PlanarFaceSpan> PlanarFaceAxis(const Body& body, int faceIndex) {
+  const std::optional<TopoDS_Face> face = FaceAtIndex(body, faceIndex);
+  if (!face)
+    return std::nullopt;
+  glm::dvec3 origin(0.0), normal(0.0), xHint(0.0);
+  if (!body.shape.FacePlane(faceIndex, origin, normal, xHint))
+    return std::nullopt;
+  const glm::dvec3 uAxis = glm::normalize(xHint);
+  const glm::dvec3 vAxis = glm::normalize(glm::cross(normal, uAxis));
+  std::vector<glm::dvec2> pts;
+  std::vector<glm::dvec2> dirs = {{1.0, 0.0}, {0.0, 1.0}};
+  try {
+    const TopoDS_Wire outer = BRepTools::OuterWire(*face);
+    for (TopExp_Explorer ex(outer, TopAbs_EDGE); ex.More(); ex.Next()) {
+      const TopoDS_Edge& e = TopoDS::Edge(ex.Current());
+      if (BRep_Tool::Degenerated(e))
+        continue;
+      BRepAdaptor_Curve c(e);
+      const double f = c.FirstParameter(), l = c.LastParameter();
+      const int n = c.GetType() == GeomAbs_Line ? 1 : 24;
+      for (int k = 0; k <= n; k++) {
+        const gp_Pnt p = c.Value(f + (l - f) * k / n);
+        const glm::dvec3 d = glm::dvec3(p.X(), p.Y(), p.Z()) - origin;
+        pts.emplace_back(glm::dot(d, uAxis), glm::dot(d, vAxis));
+      }
+      if (c.GetType() == GeomAbs_Line) {
+        const gp_Pnt pa = c.Value(f), pb = c.Value(l);
+        const glm::dvec3 dv(pb.X() - pa.X(), pb.Y() - pa.Y(), pb.Z() - pa.Z());
+        const glm::dvec2 d2(glm::dot(dv, uAxis), glm::dot(dv, vAxis));
+        if (glm::length(d2) > 1e-9)
+          dirs.push_back(glm::normalize(d2));
+      }
+    }
+  } catch (const Standard_Failure&) {
+    return std::nullopt;
+  }
+  if (pts.size() < 2)
+    return std::nullopt;
+  // Principal axis as an extra candidate when boundaries are curved.
+  glm::dvec2 mean(0.0);
+  for (const glm::dvec2& q : pts)
+    mean += q;
+  mean /= static_cast<double>(pts.size());
+  double cxx = 0.0, cxy = 0.0, cyy = 0.0;
+  for (const glm::dvec2& q : pts) {
+    const glm::dvec2 d = q - mean;
+    cxx += d.x * d.x;
+    cxy += d.x * d.y;
+    cyy += d.y * d.y;
+  }
+  if (std::abs(cxy) > 1e-12 || std::abs(cxx - cyy) > 1e-12) {
+    const double ang = 0.5 * std::atan2(2.0 * cxy, cxx - cyy);
+    dirs.emplace_back(std::cos(ang), std::sin(ang));
+  }
+  double bestW = 1e30, bestL = -1.0;
+  glm::dvec2 bestDir(1.0, 0.0);
+  double bestMinS = 0.0, bestMaxS = 0.0, bestMinW = 0.0, bestMaxW = 0.0;
+  for (const glm::dvec2& d : dirs) {
+    const glm::dvec2 p(-d.y, d.x);
+    double minS = 1e30, maxS = -1e30, minW = 1e30, maxW = -1e30;
+    for (const glm::dvec2& q : pts) {
+      const double s = glm::dot(q, d);
+      const double w = glm::dot(q, p);
+      minS = std::min(minS, s);
+      maxS = std::max(maxS, s);
+      minW = std::min(minW, w);
+      maxW = std::max(maxW, w);
+    }
+    const double spanL = maxS - minS;
+    const double spanW = maxW - minW;
+    if (spanW < bestW - 1e-6 ||
+        (std::abs(spanW - bestW) <= 1e-6 && spanL > bestL)) {
+      bestW = spanW;
+      bestL = spanL;
+      bestDir = d;
+      bestMinS = minS;
+      bestMaxS = maxS;
+      bestMinW = minW;
+      bestMaxW = maxW;
+    }
+  }
+  if (bestMaxS - bestMinS < bestMaxW - bestMinW) {
+    bestDir = glm::dvec2(-bestDir.y, bestDir.x);
+    const glm::dvec2 p(-bestDir.y, bestDir.x);
+    bestMinS = 1e30;
+    bestMaxS = -1e30;
+    bestMinW = 1e30;
+    bestMaxW = -1e30;
+    for (const glm::dvec2& q : pts) {
+      bestMinS = std::min(bestMinS, glm::dot(q, bestDir));
+      bestMaxS = std::max(bestMaxS, glm::dot(q, bestDir));
+      bestMinW = std::min(bestMinW, glm::dot(q, p));
+      bestMaxW = std::max(bestMaxW, glm::dot(q, p));
+    }
+  }
+  PlanarFaceSpan out;
+  out.origin = origin;
+  out.longDir = glm::normalize(uAxis * bestDir.x + vAxis * bestDir.y);
+  out.perpDir = glm::normalize(glm::cross(normal, out.longDir));
+  out.normal = normal;
+  out.minS = bestMinS;
+  out.maxS = bestMaxS;
+  out.minW = bestMinW;
+  out.maxW = bestMaxW;
+  return out;
+}
+
+std::vector<int> AdjacentFaceIndices(const Body& body, int edgeIndex) {
+  std::vector<int> out;
+  const std::optional<TopoDS_Edge> edge = EdgeAtIndex(body, edgeIndex);
+  if (!edge)
+    return out;
+  std::vector<TopoDS_Face> bodyFaces;
+  for (TopExp_Explorer ex(body.shape.GetShape(), TopAbs_FACE); ex.More();
+       ex.Next())
+    bodyFaces.push_back(TopoDS::Face(ex.Current()));
+  TopTools_IndexedDataMapOfShapeListOfShape map;
+  TopExp::MapShapesAndAncestors(body.shape.GetShape(), TopAbs_EDGE, TopAbs_FACE,
+                                map);
+  if (!map.Contains(*edge))
+    return out;
+  const TopTools_ListOfShape& faces = map.FindFromKey(*edge);
+  for (TopTools_ListIteratorOfListOfShape it(faces); it.More(); it.Next()) {
+    const TopoDS_Face& f = TopoDS::Face(it.Value());
+    for (size_t i = 0; i < bodyFaces.size(); i++) {
+      if (bodyFaces[i].IsSame(f) &&
+          std::find(out.begin(), out.end(), static_cast<int>(i)) == out.end()) {
+        out.push_back(static_cast<int>(i));
+        break;
+      }
+    }
+  }
+  return out;
+}
+
+std::optional<EdgeSample> SampleEdgeOnFace(const Body& body, int edgeIndex,
+                                           int faceIndex, double sMm) {
+  const std::optional<TopoDS_Edge> edge = EdgeAtIndex(body, edgeIndex);
+  const std::optional<TopoDS_Face> face = FaceAtIndex(body, faceIndex);
+  if (!edge || !face)
+    return std::nullopt;
+  glm::dvec3 fOrig(0.0), fNorm(0.0), fX(0.0);
+  if (!body.shape.FacePlane(faceIndex, fOrig, fNorm, fX))
+    return std::nullopt;
+  try {
+    BRepAdaptor_Curve c(*edge);
+    const double total = GCPnts_AbscissaPoint::Length(c);
+    if (total <= 1e-9)
+      return std::nullopt;
+    const double clamped = std::clamp(sMm, 0.0, total);
+    double u = c.FirstParameter();
+    if (clamped >= total - 1e-9) {
+      u = c.LastParameter();
+    } else if (clamped > 1e-9) {
+      GCPnts_AbscissaPoint ab(c, clamped, c.FirstParameter());
+      if (!ab.IsDone())
+        return std::nullopt;
+      u = ab.Parameter();
+    }
+    gp_Pnt p;
+    gp_Vec d1;
+    c.D1(u, p, d1);
+    const glm::dvec3 tRaw(d1.X(), d1.Y(), d1.Z());
+    if (glm::length(tRaw) < 1e-12)
+      return std::nullopt;
+    const glm::dvec3 tangent = glm::normalize(tRaw);
+    const glm::dvec3 pt(p.X(), p.Y(), p.Z());
+    const glm::dvec3 perp = glm::normalize(glm::cross(fNorm, tangent));
+    const Handle(Geom_Surface) surf = BRep_Tool::Surface(*face);
+    if (surf.IsNull())
+      return std::nullopt;
+    BRepTopAdaptor_FClass2d inside(*face, Precision::PConfusion());
+    glm::dvec3 inward = perp;
+    bool resolved = false;
+    // If sMm sits on an endpoint vertex, probing perpendicular to the edge
+    // lands on the adjacent boundary edge (`TopAbs_ON`); evaluate inward at
+    // an inset point along the edge when the exact point is on a vertex.
+    const auto tryPoint = [&](const glm::dvec3& base,
+                              const glm::dvec3& dirPerp) {
+      for (const double eps : {0.05, 0.005, 0.2}) {
+        for (const double sign : {1.0, -1.0}) {
+          const glm::dvec3 probe = base + dirPerp * (eps * sign);
+          GeomAPI_ProjectPointOnSurf proj(gp_Pnt(probe.x, probe.y, probe.z),
+                                          surf);
+          if (!proj.IsDone() || proj.NbPoints() == 0)
+            continue;
+          double pu = 0.0, pv = 0.0;
+          proj.LowerDistanceParameters(pu, pv);
+          if (inside.Perform(gp_Pnt2d(pu, pv)) == TopAbs_IN) {
+            inward = dirPerp * sign;
+            resolved = true;
+            return true;
+          }
+        }
+      }
+      return false;
+    };
+    if (!tryPoint(pt, perp) && total > 1e-4) {
+      const double inset = std::clamp(clamped, std::min(0.5, total * 0.25),
+                                      std::max(total - 0.5, total * 0.75));
+      GCPnts_AbscissaPoint abIn(c, inset, c.FirstParameter());
+      if (abIn.IsDone()) {
+        gp_Pnt pIn;
+        gp_Vec dIn;
+        c.D1(abIn.Parameter(), pIn, dIn);
+        const glm::dvec3 tIn(dIn.X(), dIn.Y(), dIn.Z());
+        if (glm::length(tIn) > 1e-12) {
+          const glm::dvec3 perpIn =
+              glm::normalize(glm::cross(fNorm, glm::normalize(tIn)));
+          (void)tryPoint(glm::dvec3(pIn.X(), pIn.Y(), pIn.Z()), perpIn);
+        }
+      }
+    }
+    if (!resolved)
+      return std::nullopt;
+    EdgeSample out;
+    out.totalLengthMm = total;
+    out.point = pt;
+    out.tangent = tangent;
+    out.inward = inward;
+    return out;
+  } catch (const Standard_Failure&) {
+    return std::nullopt;
+  }
+}
 
 } // namespace Measure
 

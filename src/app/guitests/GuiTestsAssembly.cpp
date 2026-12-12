@@ -4393,6 +4393,107 @@ void RegisterAssemblyGuiTests(ImGuiTestEngine* engine) {
     IM_CHECK_EQ(s_App->assembly->GetOccurrences().size(), before);
   };
 
+  // Stage 3 ("Through a point"): pick a point on two un-drilled stacked
+  // plates, see the drill ghost + stack breakdown, toggle nut, place, and
+  // verify holes are drilled + hardware + Bolted mate pass CheckFasteners.
+  t = IM_REGISTER_TEST(engine, "parts",
+                       "a_bolt_through_a_point_drills_its_stack");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    ctx->SetRef("//##MainMenuBar");
+    ctx->MenuClick("File/New");
+    ctx->Yield();
+
+    Document& loDoc = *Doc();
+    loDoc.AddFeature(std::make_unique<BoxFeature>(
+        "Lower", glm::vec3(-30.0f, -30.0f, 0.0f), 60.0, 60.0, 10.0));
+    loDoc.GetFeature(0)->SetMaterial("steel");
+    loDoc.Regenerate();
+    const uint64_t lowerId = s_App->parts[0].id;
+
+    const size_t upIdx = ui::AddPart(*s_App, "Upper");
+    ui::SetActivePart(*s_App, upIdx);
+    Document& upDoc = *Doc();
+    upDoc.AddFeature(std::make_unique<BoxFeature>(
+        "Upper", glm::vec3(-30.0f, -30.0f, 0.0f), 60.0, 60.0, 10.0));
+    upDoc.GetFeature(0)->SetMaterial("steel");
+    upDoc.Regenerate();
+    const uint64_t upperId = s_App->parts[upIdx].id;
+
+    const size_t asmIdx = ui::AddAssembly(*s_App, "Stack");
+    ui::SetActivePart(*s_App, asmIdx);
+    const auto addPlate = [&](const char* name, uint64_t pid, float z) {
+      Occurrence o;
+      o.name = name;
+      o.partId = pid;
+      o.fixed = true;
+      o.position = glm::vec3(0.0f, 0.0f, z);
+      return s_App->assembly->AddOccurrence(o);
+    };
+    addPlate("Lower", lowerId, 0.0f);
+    addPlate("Upper", upperId, 10.0f);
+    ctx->Yield(4);
+    const size_t before = s_App->assembly->GetOccurrences().size();
+    IM_CHECK_EQ(before, (size_t)2);
+
+    const glm::vec3 target(0.0f, 0.0f, 20.0f);
+    s_App->camera->StopAnimation();
+    s_App->camera->SetTarget(target);
+    s_App->camera->SetUp(glm::vec3(0, 0, 1));
+    s_App->camera->SetPosition(target + glm::vec3(28.0f, -28.0f, 28.0f));
+    ctx->Yield(3);
+
+    ToolbarClick(ctx, "###tb_fastener");
+    ctx->Yield(2);
+    IM_CHECK(s_App->fastenerTool.open);
+
+    ctx->ItemClick("//Fastener###ToolWindow/###fastener_mode_through");
+    ctx->Yield(2);
+    IM_CHECK(s_App->fastenerTool.throughMode);
+
+    ctx->MouseMoveToPos(WorldToWindow(target));
+    ctx->Yield();
+    ctx->MouseClick(ImGuiMouseButton_Left);
+    ctx->Yield(3);
+    IM_CHECK(s_App->fastenerTool.hasThroughPoint);
+    IM_CHECK(s_App->fastenerTool.ok);
+    IM_CHECK_EQ(s_App->fastenerTool.throughLayers.size(), (size_t)2);
+    IM_CHECK(s_App->fastenerTool.throughLayers[0].status == "drill");
+    IM_CHECK(s_App->fastenerTool.throughLayers[1].status == "drill");
+
+    ctx->ItemClick("//Fastener###ToolWindow/###fastener_size_M6");
+    ctx->Yield(2);
+    ctx->ItemClick("//Fastener###ToolWindow/###fastener_nut");
+    ctx->Yield(2);
+    // Ghost shows screw + nut (2) plus 2 planned drill cylinders (2) = 4.
+    IM_CHECK_EQ(s_App->gpu.fastenerGhostInstances.size(), (size_t)4);
+
+    ctx->ItemClick("//Fastener###ToolWindow/###fastener_place");
+    ctx->Yield(4);
+    IM_CHECK_EQ(s_App->assembly->GetOccurrences().size(), before + 2);
+    IM_CHECK_EQ(s_App->assembly->MateCount(), (size_t)1);
+    IM_CHECK(s_App->gpu.fastenerGhostInstances.empty());
+
+    const auto countHoles = [](const Document* doc) {
+      int n = 0;
+      for (const auto& f : doc->GetFeatures()) {
+        if (f && f->TypeName() == "Hole")
+          ++n;
+      }
+      return n;
+    };
+    IM_CHECK_EQ(countHoles(s_App->parts[0].doc.get()), 1);
+    IM_CHECK_EQ(countHoles(s_App->parts[upIdx].doc.get()), 1);
+    IM_CHECK(ui::CheckFasteners(*s_App).findings.empty());
+
+    ctx->ItemClick("//Fastener###ToolWindow/###fastener_done");
+    ctx->Yield(2);
+    IM_CHECK(s_App->gpu.fastenerGhostInstances.empty());
+
+    ctx->KeyPress(ImGuiMod_Ctrl | ImGuiKey_Z);
+    ctx->Yield(3);
+    IM_CHECK_EQ(s_App->assembly->GetOccurrences().size(), before);
+  };
+
   // A project variable is edited from an assembly tab, by clicking.
   //
   // Reported 2026-09-01: File > Save did nothing on an assembly tab because

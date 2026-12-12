@@ -158,12 +158,32 @@ struct BoreOnAxis {
   uint64_t occurrence = 0;
   std::string feature;            // the Hole; empty for a hole no Hole drilled
   double diameter = 0.0;          // the wall's, as modelled
-  bool tapped = false;            // a Hole's tapped fit
+  bool tapped = false;            // a Hole's tapped fit or internal ThreadMark
+  std::string thread;             // thread designation when tapped ("M6")
   double offset = 0.0;            // mm between the bore's axis and the screw's
   double enter = 0.0, exit = 0.0; // the bore's span along the screw's axis
 };
 [[nodiscard]] std::vector<BoreOnAxis>
 BoresOnAxis(const std::vector<PlacedBody>& placed, const glm::dvec3& origin,
             const glm::dvec3& direction, double maxDist, double reach);
+
+// Which face of a part's bodies the axis enters or leaves an interval at, in
+// the part's own frame. Used to anchor a drilled Hole on a planar entry face,
+// check face boundary clearances, and refuse sheet-metal bends.
+struct AxisFaceHit {
+  int bodyIndex = -1;
+  int faceIndex = -1;
+  uint64_t createdBy = 0;
+  std::string elementName;
+  bool planar = false;
+  glm::dvec3 localNormal{0.0}; // outward unit normal at the crossing
+  glm::dvec3 localPoint{0.0};  // crossing point on the face
+  double distance = 0.0;       // along the ray from `localOrigin`
+  bool isBend = false;         // crosses a recorded BendRegion
+};
+void RayIntervalFaces(const std::vector<Body>& bodies,
+                      const glm::dvec3& localOrigin, const glm::dvec3& localDir,
+                      double enter, double exit, double probeRadius,
+                      AxisFaceHit* outEntry, AxisFaceHit* outExit);
 
 } // namespace parts

@@ -8,8 +8,12 @@
 
 #include <BRepAdaptor_Surface.hxx>
 #include <BRepClass3d_SolidClassifier.hxx>
+#include <BRepTools.hxx>
+#include <BRep_Tool.hxx>
+#include <GeomLProp_SLProps.hxx>
 #include <Standard_Failure.hxx>
 #include <TopExp_Explorer.hxx>
+#include <TopTools_IndexedMapOfShape.hxx>
 #include <TopoDS.hxx>
 #include <TopoDS_Face.hxx>
 #include <gp_Cylinder.hxx>
@@ -523,12 +527,19 @@ std::vector<BoreOnAxis> BoresOnAxis(const std::vector<PlacedBody>& placed,
       if (const std::optional<int> idx =
               p.body->elementMap.Resolve(h.bore.name))
         marks[*idx] = &h;
+    std::map<int, const ThreadMark*> threadMarks;
+    for (const ThreadMark& tm : p.body->threads)
+      if (!tm.external)
+        if (const std::optional<int> idx =
+                p.body->elementMap.Resolve(tm.face.name))
+          threadMarks[*idx] = &tm;
     // Every cylinder of the body, a face at a time; a hole's wall may be
     // two half faces, so how far round is summed over the faces on one
     // axis at one radius.
     struct Wall {
       Cyl c;
       const HoleMark* mark = nullptr;
+      const ThreadMark* threadMark = nullptr;
     };
     std::vector<Wall> walls;
     int index = 0;
@@ -536,7 +547,9 @@ std::vector<BoreOnAxis> BoresOnAxis(const std::vector<PlacedBody>& placed,
          ex.Next(), index++)
       if (std::optional<Cyl> c = CylinderOf(TopoDS::Face(ex.Current()))) {
         const auto mark = marks.find(index);
-        walls.push_back({*c, mark == marks.end() ? nullptr : mark->second});
+        const auto tm = threadMarks.find(index);
+        walls.push_back({*c, mark == marks.end() ? nullptr : mark->second,
+                         tm == threadMarks.end() ? nullptr : tm->second});
       }
     const auto sameLine = [](const Cyl& x, const Cyl& y) {
       if (std::abs(x.radius - y.radius) > 1e-6 ||
@@ -592,7 +605,14 @@ std::vector<BoreOnAxis> BoresOnAxis(const std::vector<PlacedBody>& placed,
       b.occurrence = p.occurrence;
       b.feature = h != nullptr ? h->feature : std::string();
       b.diameter = 2.0 * c.radius;
-      b.tapped = h != nullptr && !h->thread.empty();
+      const ThreadMark* tm = walls[w].threadMark;
+      if (h != nullptr && !h->thread.empty()) {
+        b.tapped = true;
+        b.thread = h->thread;
+      } else if (tm != nullptr) {
+        b.tapped = true;
+        b.thread = tm->designation;
+      }
       b.offset = offset;
       b.enter = enter;
       b.exit = exit;
@@ -604,6 +624,159 @@ std::vector<BoreOnAxis> BoresOnAxis(const std::vector<PlacedBody>& placed,
               return x.enter < y.enter;
             });
   return out;
+}
+
+namespace {
+
+std::optional<glm::dvec3> FaceOutwardNormal(const TopoDS_Face& face, double u,
+                                            double v) {
+  try {
+    const Handle(Geom_Surface) surf = BRep_Tool::Surface(face);
+    if (surf.IsNull())
+      return std::nullopt;
+    GeomLProp_SLProps props(surf, u, v, 1, 1e-9);
+    if (!props.IsNormalDefined())
+      return std::nullopt;
+    gp_Dir n = props.Normal();
+    if (face.Orientation() == TopAbs_REVERSED)
+      n.Reverse();
+    return glm::dvec3(n.X(), n.Y(), n.Z());
+  } catch (const Standard_Failure&) {
+    return std::nullopt;
+  }
+}
+
+bool FaceIsBend(const Body& body, const TopoDS_Face& face,
+                const std::string& elemName) {
+  if (body.bends.empty())
+    return false;
+  const auto matchesRef = [&](const ElementRef& ref) {
+    if (ref.name.empty())
+      return false;
+    if (elemName == ref.name)
+      return true;
+    return elemName.size() > ref.name.size() &&
+           elemName.compare(0, ref.name.size(), ref.name) == 0 &&
+           elemName[ref.name.size()] == ';';
+  };
+  for (const BendRegion& bend : body.bends)
+    if (matchesRef(bend.innerFace) || matchesRef(bend.outerFace))
+      return true;
+  if (const std::optional<Cyl> c = CylinderOf(face)) {
+    for (const BendRegion& bend : body.bends) {
+      if (glm::length(bend.axisDir) < 1e-9)
+        continue;
+      const glm::dvec3 bd = glm::normalize(bend.axisDir);
+      if (std::abs(std::abs(glm::dot(c->axis, bd)) - 1.0) > 1e-4)
+        continue;
+      const glm::dvec3 d = c->point - bend.axisOrigin;
+      if (glm::length(d - glm::dot(d, bd) * bd) < 0.05)
+        return true;
+    }
+  }
+  return false;
+}
+
+} // namespace
+
+void RayIntervalFaces(const std::vector<Body>& bodies,
+                      const glm::dvec3& localOrigin, const glm::dvec3& localDir,
+                      double enter, double exit, double probeRadius,
+                      AxisFaceHit* outEntry, AxisFaceHit* outExit) {
+  if (outEntry)
+    *outEntry = {};
+  if (outExit)
+    *outExit = {};
+  const double len = glm::length(localDir);
+  if (len < 1e-12)
+    return;
+  const glm::dvec3 dir = localDir / len;
+  glm::dvec3 u =
+      glm::abs(dir.z) < 0.9 ? glm::dvec3(0, 0, 1) : glm::dvec3(1, 0, 0);
+  u = glm::normalize(glm::cross(dir, u));
+  const glm::dvec3 v = glm::normalize(glm::cross(dir, u));
+  std::vector<glm::dvec3> origins = {localOrigin};
+  if (probeRadius > 1e-9) {
+    const double off = probeRadius * 1.05 + 0.05;
+    origins.push_back(localOrigin + u * off);
+    origins.push_back(localOrigin - u * off);
+    origins.push_back(localOrigin + v * off);
+    origins.push_back(localOrigin - v * off);
+  }
+  double bestEntryDist = 1e30;
+  double bestExitDist = 1e30;
+  for (size_t bi = 0; bi < bodies.size(); bi++) {
+    const Body& body = bodies[bi];
+    if (body.reference || !body.shape.IsValid())
+      continue;
+    TopTools_IndexedMapOfShape faceMap;
+    // TopExp_Explorer order matches elementMap face indices (0-based).
+    std::vector<TopoDS_Face> bodyFaces;
+    for (TopExp_Explorer ex(body.shape.GetShape(), TopAbs_FACE); ex.More();
+         ex.Next())
+      bodyFaces.push_back(TopoDS::Face(ex.Current()));
+    const auto indexOf = [&](const TopoDS_Face& f) -> int {
+      for (size_t i = 0; i < bodyFaces.size(); i++)
+        if (bodyFaces[i].IsSame(f))
+          return static_cast<int>(i);
+      return -1;
+    };
+    for (const glm::dvec3& ro : origins) {
+      BRepIntCurveSurface_Inter inter;
+      inter.Init(body.shape.GetShape(),
+                 gp_Lin(gp_Pnt(ro.x, ro.y, ro.z), gp_Dir(dir.x, dir.y, dir.z)),
+                 1.0e-6);
+      for (; inter.More(); inter.Next()) {
+        const double w = inter.W();
+        const TopoDS_Face& f = inter.Face();
+        const int fi = indexOf(f);
+        if (fi < 0)
+          continue;
+        int into = 0;
+        switch (inter.Transition()) {
+        case IntCurveSurface_In:
+          into = 1;
+          break;
+        case IntCurveSurface_Out:
+          into = -1;
+          break;
+        default:
+          break;
+        }
+        if (f.Orientation() == TopAbs_REVERSED)
+          into = -into;
+        const auto populate = [&](AxisFaceHit& hit) {
+          hit.bodyIndex = static_cast<int>(bi);
+          hit.faceIndex = fi;
+          hit.createdBy = body.createdBy;
+          if (const std::string* nm = body.elementMap.NameOf(fi))
+            hit.elementName = *nm;
+          glm::dvec3 fo, fn, fx;
+          hit.planar = body.shape.FacePlane(fi, fo, fn, fx);
+          if (hit.planar) {
+            hit.localNormal = fn;
+          } else if (const auto n =
+                         FaceOutwardNormal(f, inter.U(), inter.V())) {
+            hit.localNormal = *n;
+          }
+          const gp_Pnt pt = inter.Pnt();
+          hit.localPoint = glm::dvec3(pt.X(), pt.Y(), pt.Z());
+          hit.distance = w;
+          hit.isBend = FaceIsBend(body, f, hit.elementName);
+        };
+        const double dEnter = std::abs(w - enter);
+        if (outEntry && into > 0 && dEnter < 1.0 && dEnter < bestEntryDist) {
+          bestEntryDist = dEnter;
+          populate(*outEntry);
+        }
+        const double dExit = std::abs(w - exit);
+        if (outExit && into < 0 && dExit < 1.0 && dExit < bestExitDist) {
+          bestExitDist = dExit;
+          populate(*outExit);
+        }
+      }
+    }
+  }
 }
 
 } // namespace parts

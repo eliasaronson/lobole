@@ -842,4 +842,42 @@ SectionCaps(const std::vector<Body>& bodies, const glm::dvec3& origin,
             const std::vector<glm::dvec4>& trimPlanes = {},
             SectionCapCache* cache = nullptr);
 
+// Distance from a point on (or near) a face of `body` to the face's nearest
+// boundary edge (outer outline or inner opening). `inside` is true when the
+// point projects inside the face; when false (outside or inside an opening)
+// `clearanceMm` is negative (-distance to boundary).
+struct FaceClearance {
+  bool inside = false;
+  double clearanceMm = 0.0;
+};
+std::optional<FaceClearance> FacePointClearance(const Body& body, int faceIndex,
+                                                const glm::dvec3& localPoint);
+
+// Longer-direction frame of a planar face in body-local space, from its
+// minimum-width oriented bounding rectangle.
+struct PlanarFaceSpan {
+  glm::dvec3 origin{0.0};
+  glm::dvec3 longDir{1.0, 0.0, 0.0};
+  glm::dvec3 perpDir{0.0, 1.0, 0.0};
+  glm::dvec3 normal{0.0, 0.0, 1.0};
+  double minS = 0.0, maxS = 0.0;
+  double minW = 0.0, maxW = 0.0;
+};
+std::optional<PlanarFaceSpan> PlanarFaceAxis(const Body& body, int faceIndex);
+
+// Face indices (0-based TopExp_Explorer order) sharing `edgeIndex` (0-based
+// TopExp::MapShapes order).
+std::vector<int> AdjacentFaceIndices(const Body& body, int edgeIndex);
+
+// Sample `edgeIndex` at arc length `sMm` (in [0, totalLengthMm]) and compute
+// the unit tangent and the in-plane direction pointing INTO `faceIndex`.
+struct EdgeSample {
+  double totalLengthMm = 0.0;
+  glm::dvec3 point{0.0};
+  glm::dvec3 tangent{0.0};
+  glm::dvec3 inward{0.0};
+};
+std::optional<EdgeSample> SampleEdgeOnFace(const Body& body, int edgeIndex,
+                                           int faceIndex, double sMm);
+
 } // namespace Measure

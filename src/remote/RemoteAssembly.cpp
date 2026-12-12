@@ -820,9 +820,32 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "for a hole a placed screw already runs through, and with `far_end`. "
      "Placed as one undo step, it answers `pattern` (its path), `fits` "
      "[{hole, ...the rim path's keys}] and `located_by`; `name` names hole "
-     "k's screw \"<name> k\".",
-     "drive, dry_run, far_end, name, nut, pattern, rim, size, standard, "
-     "washer, washer_under_head, washer_under_nut",
+     "k's screw \"<name> k\". "
+     "In place of `rim`/`pattern`, `through` {occurrence (id or name), "
+     "inner_path?, at_mm: [x,y,z] (millimetres in the assembly frame), "
+     "direction?: [dx,dy,dz]} bolts through a stack at a point (`size` "
+     "required; `direction` defaults to the face's inward normal). "
+     "`holes` (\"require\" default | \"drill\") reuses existing aligned "
+     "holes or match-drills each undrilled layer with a Hole feature at `fit` "
+     "(\"close\" | \"normal\" default | \"loose\", or \"tapped\" on the "
+     "last layer without a nut), bounded to each layer's entry/exit faces "
+     "(sheet-metal bends, standard/route/bought parts, and layers carrying a "
+     "pattern mate across that interface are refused; a part placed twice is "
+     "drilled once and lists other placements in `shared_by`). Returns "
+     "`layers` [{part, occurrence, thickness_mm, status, diameter_mm?, fit?, "
+     "tapped?, passes?, hole_feature?, shared_by?, reason?}]; `dry_run` "
+     "returns every layer including refusals without mutating any part. "
+     "In place of `rim`/`pattern`/`through`, `along` {occurrence (id or name), "
+     "inner_path?, edge | face ({feature_id, element}), pitch_mm? | count?, "
+     "edge_distance_mm?, end_distance_mm?} (all distances in mm; edge/end "
+     "default to 2*d or centre of narrow overlap) places a row of bolts "
+     "along a panel edge or flange centerline where at least two parts cross "
+     "and the hole+washer footprint clears edges and openings (others listed "
+     "under `skipped` [{at_mm, reason}]), turning kept sites into a "
+     "HolePattern on the owner part, copied into other layers, and filled "
+     "via `pattern` (`holes_cut`, `fits`, `skipped`, `pattern_id`).",
+     "along, drive, dry_run, far_end, fit, holes, name, nut, pattern, rim, "
+     "size, standard, through, washer, washer_under_head, washer_under_nut",
      remote::NotInBatch, remote::Returns<FastenerFitted>()},
     {"bom",
      "Bill of materials (aggregated part counts, masses): one row per (part, "
@@ -4011,17 +4034,26 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
   }
   if (m == "fit_fastener") {
     const auto placedName = PlacedName(p);
-    // One hole's rim, or every hole of a pattern
-    // (docs/assemblies/README.md#fasteners-in-a-pattern) -- exactly one.
+    // One of: rim, pattern, through, or along -- exactly one.
+    const bool byRim = p.contains("rim");
     const bool byPattern = p.contains("pattern");
-    if (byPattern == p.contains("rim"))
+    const bool byThrough = p.contains("through");
+    const bool byAlong = p.contains("along");
+    const int modeCount = (byRim ? 1 : 0) + (byPattern ? 1 : 0) +
+                          (byThrough ? 1 : 0) + (byAlong ? 1 : 0);
+    if (modeCount != 1)
       throw std::runtime_error(
-          byPattern ? "fit_fastener takes `rim` (one hole) or `pattern` "
-                      "(every hole of a hole pattern), not both"
-                    : "fit_fastener needs `rim` {feature_id, element, "
-                      "occurrence?} -- the hole's rim -- or `pattern` "
-                      "{occurrence, inner_path?, feature_id} to fill every "
-                      "hole of a hole pattern");
+          modeCount > 1
+              ? "fit_fastener takes exactly one of `rim`, `pattern`, "
+                "`through`, or `along`"
+              : "fit_fastener needs `rim` {feature_id, element, "
+                "occurrence?}, `pattern` {occurrence, inner_path?, "
+                "feature_id}, `through` {occurrence, at_mm, direction?}, or "
+                "`along` {occurrence, edge | face, pitch_mm | count}");
+    if ((byRim || byPattern) && (p.contains("holes") || p.contains("fit")))
+      throw std::runtime_error(
+          "`holes` and `fit` apply to `through` and `along`, not `rim` or "
+          "`pattern`");
     ui::FastenerRequest request;
     request.standard = p.value("standard", std::string("iso4762"));
     request.drive = p.value("drive", std::string{});
@@ -4040,6 +4072,23 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
             e.at("inner_path").get<std::vector<uint64_t>>();
     }
     request.dryRun = p.value("dry_run", false);
+    const auto resolveOcc = [&](const json& oj) -> uint64_t {
+      const Occurrence* o = nullptr;
+      if (oj.is_number_unsigned())
+        o = state.assembly->FindById(oj.get<uint64_t>());
+      else if (oj.is_string())
+        o = UniqueNamed(
+            state.assembly->GetOccurrences(), oj.get<std::string>(),
+            "occurrence",
+            [](const Occurrence& x) -> const std::string& { return x.name; },
+            [](const Occurrence& x) { return x.id; });
+      if (o == nullptr)
+        throw std::runtime_error("fit_fastener: occurrence " + oj.dump() +
+                                 " names nothing in this assembly. "
+                                 "Occurrences: " +
+                                 OccurrenceCandidates(*state.assembly));
+      return o->id;
+    };
     const auto jointOf = [](const ui::FastenerFit& fit) {
       FastenerJoint j;
       j.occurrence = fit.occurrence;
@@ -4066,6 +4115,193 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
                                                     ? fit.parts[i]
                                                     : std::string{}));
     };
+    if (byThrough) {
+      const json& tj = p.at("through");
+      if (!tj.is_object())
+        throw std::runtime_error("fit_fastener `through` is {occurrence, "
+                                 "inner_path?, at_mm, direction?}, not " +
+                                 tj.dump());
+      for (auto it = tj.begin(); it != tj.end(); ++it)
+        if (it.key() != "occurrence" && it.key() != "inner_path" &&
+            it.key() != "at_mm" && it.key() != "direction")
+          throw std::runtime_error("fit_fastener `through` has no key '" +
+                                   it.key() +
+                                   "': it takes occurrence, inner_path, at_mm "
+                                   "and direction");
+      if (!state.assembly)
+        throw std::runtime_error(
+            "a fastener goes in an ASSEMBLY -- switch tabs with "
+            "set_active_part (see list_parts)");
+      if (!tj.contains("occurrence") || !tj.contains("at_mm"))
+        throw std::runtime_error(
+            "fit_fastener `through` needs `occurrence` and `at_mm`");
+      ui::ThroughPick tp;
+      tp.occurrence = resolveOcc(tj.at("occurrence"));
+      if (tj.contains("inner_path"))
+        tp.innerPath = tj.at("inner_path").get<std::vector<uint64_t>>();
+      tp.atMm = remote::Vec3Param(tj.at("at_mm"), "through.at_mm");
+      if (tj.contains("direction"))
+        tp.direction =
+            remote::Vec3Param(tj.at("direction"), "through.direction");
+      if (p.contains("holes")) {
+        if (!p.at("holes").is_string())
+          throw std::runtime_error("fit_fastener `holes` must be a string "
+                                   "(\"require\" or \"drill\")");
+        tp.holes = p.at("holes").get<std::string>();
+      }
+      if (p.contains("fit")) {
+        if (!p.at("fit").is_string())
+          throw std::runtime_error("fit_fastener `fit` must be a string "
+                                   "(\"close\", \"normal\", or \"loose\")");
+        tp.fit = p.at("fit").get<std::string>();
+      }
+      const ui::FastenerFit fit = ui::FitFastenerThrough(state, tp, request);
+      if (!fit.ok && !request.dryRun)
+        throw std::runtime_error(fit.why);
+      if (!fit.ok && request.dryRun && fit.layers.empty())
+        throw std::runtime_error(fit.why);
+      if (placedName && !fit.placed.empty())
+        nameJoint(fit, *placedName);
+      FastenerFitted out;
+      if (fit.occurrence != 0)
+        out.occurrence = fit.occurrence;
+      if (!fit.size.empty())
+        out.size = fit.size;
+      if (!fit.clearance.empty())
+        out.clearance = fit.clearance;
+      if (fit.grip > 0.0)
+        out.grip_mm = fit.grip;
+      if (fit.length > 0.0)
+        out.length_mm = fit.length;
+      out.blind = fit.blind;
+      if (!fit.summary.empty())
+        out.summary = fit.summary;
+      if (!fit.placed.empty())
+        out.placed = fit.placed;
+      if (!fit.parts.empty())
+        out.parts = fit.parts;
+      if (!fit.mates.empty())
+        out.mates = fit.mates;
+      if (!fit.warnings.empty())
+        out.warnings = fit.warnings;
+      if (fit.locatedBy != 0)
+        out.located_by = fit.locatedBy;
+      std::vector<FastenerThroughLayer> layers;
+      for (const auto& l : fit.layers) {
+        FastenerThroughLayer row;
+        row.part = l.part;
+        row.occurrence = l.occurrence;
+        row.thickness_mm = l.thicknessMm;
+        row.status = l.status;
+        if (l.diameterMm > 0.0)
+          row.diameter_mm = l.diameterMm;
+        if (!l.fit.empty())
+          row.fit = l.fit;
+        if (l.status == "drill" || l.tapped)
+          row.tapped = l.tapped;
+        if (l.passes > 1)
+          row.passes = l.passes;
+        if (!l.holeFeature.empty())
+          row.hole_feature = l.holeFeature;
+        if (!l.sharedBy.empty())
+          row.shared_by = l.sharedBy;
+        if (!l.reason.empty())
+          row.reason = l.reason;
+        layers.push_back(std::move(row));
+      }
+      out.layers = std::move(layers);
+      if (!fit.sharedBy.empty())
+        out.shared_by = fit.sharedBy;
+      if (!fit.refusal.empty())
+        out.refusal = fit.refusal;
+      return remote::Answer(out);
+    }
+    if (byAlong) {
+      if (p.contains("far_end"))
+        throw std::runtime_error(
+            "fit_fastener `along` places a row across many axes and does not "
+            "take `far_end`");
+      const json& aj = p.at("along");
+      if (!aj.is_object())
+        throw std::runtime_error("fit_fastener `along` is {occurrence, "
+                                 "edge | face, pitch_mm | count, ...}, not " +
+                                 aj.dump());
+      for (auto it = aj.begin(); it != aj.end(); ++it)
+        if (it.key() != "occurrence" && it.key() != "inner_path" &&
+            it.key() != "edge" && it.key() != "face" &&
+            it.key() != "pitch_mm" && it.key() != "count" &&
+            it.key() != "edge_distance_mm" && it.key() != "end_distance_mm")
+          throw std::runtime_error(
+              "fit_fastener `along` has no key '" + it.key() +
+              "': it takes occurrence, inner_path, edge, face, pitch_mm, "
+              "count, edge_distance_mm and end_distance_mm");
+      if (!state.assembly)
+        throw std::runtime_error(
+            "a fastener goes in an ASSEMBLY -- switch tabs with "
+            "set_active_part (see list_parts)");
+      if (!aj.contains("occurrence"))
+        throw std::runtime_error("fit_fastener `along` needs `occurrence`");
+      ui::AlongPick ap;
+      ap.occurrence = resolveOcc(aj.at("occurrence"));
+      if (aj.contains("inner_path"))
+        ap.innerPath = aj.at("inner_path").get<std::vector<uint64_t>>();
+      if (aj.contains("edge")) {
+        std::tie(ap.edge.featureId, ap.edge.name) =
+            remote::ElementParam(aj.at("edge"), "along.edge");
+      }
+      if (aj.contains("face")) {
+        std::tie(ap.face.featureId, ap.face.name) =
+            remote::ElementParam(aj.at("face"), "along.face");
+      }
+      if (aj.contains("pitch_mm"))
+        ap.pitchMm = aj.at("pitch_mm").get<double>();
+      if (aj.contains("count"))
+        ap.count = remote::IntParam(aj.at("count"), "along.count");
+      if (aj.contains("edge_distance_mm"))
+        ap.edgeDistanceMm = aj.at("edge_distance_mm").get<double>();
+      if (aj.contains("end_distance_mm"))
+        ap.endDistanceMm = aj.at("end_distance_mm").get<double>();
+      if (p.contains("holes")) {
+        if (!p.at("holes").is_string())
+          throw std::runtime_error("fit_fastener `holes` must be a string "
+                                   "(\"drill\" or \"require\")");
+        ap.holes = p.at("holes").get<std::string>();
+      }
+      if (p.contains("fit")) {
+        if (!p.at("fit").is_string())
+          throw std::runtime_error("fit_fastener `fit` must be a string "
+                                   "(\"close\", \"normal\", or \"loose\")");
+        ap.fit = p.at("fit").get<std::string>();
+      }
+      const ui::AlongFastenerFit af = ui::FitFastenersAlong(state, ap, request);
+      if (!af.ok)
+        throw std::runtime_error(af.why);
+      FastenerFitted out;
+      if (!af.pattern.empty())
+        out.pattern = af.pattern;
+      if (af.patternId != 0)
+        out.pattern_id = af.patternId;
+      if (!af.holesCut.empty())
+        out.holes_cut = af.holesCut;
+      std::vector<FastenerJoint> rows;
+      for (size_t k = 0; k < af.fits.size(); k++) {
+        if (placedName && !af.fits[k].placed.empty())
+          nameJoint(af.fits[k], *placedName + " " + std::to_string(k + 1));
+        FastenerJoint j = jointOf(af.fits[k]);
+        j.hole = static_cast<uint32_t>(k);
+        rows.push_back(std::move(j));
+      }
+      out.fits = std::move(rows);
+      std::vector<FastenerSkippedSite> skippedRows;
+      for (const auto& sk : af.skipped)
+        skippedRows.push_back({{sk.atMm.x, sk.atMm.y, sk.atMm.z}, sk.reason});
+      out.skipped = std::move(skippedRows);
+      if (!af.sharedBy.empty())
+        out.shared_by = af.sharedBy;
+      if (af.locatedBy != 0)
+        out.located_by = af.locatedBy;
+      return remote::Answer(out);
+    }
     if (byPattern) {
       const json& pj = p.at("pattern");
       if (!pj.is_object())
@@ -4090,22 +4326,7 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
             "pattern is on, an id or a name) and `feature_id` (the "
             "HolePattern's id in its part; list_patterns lists both)");
       ui::PatternPick pick;
-      const json& oj = pj.at("occurrence");
-      const Occurrence* o = nullptr;
-      if (oj.is_number_unsigned())
-        o = state.assembly->FindById(oj.get<uint64_t>());
-      else if (oj.is_string())
-        o = UniqueNamed(
-            state.assembly->GetOccurrences(), oj.get<std::string>(),
-            "occurrence",
-            [](const Occurrence& x) -> const std::string& { return x.name; },
-            [](const Occurrence& x) { return x.id; });
-      if (o == nullptr)
-        throw std::runtime_error("fit_fastener: occurrence " + oj.dump() +
-                                 " names nothing in this assembly. "
-                                 "Occurrences: " +
-                                 OccurrenceCandidates(*state.assembly));
-      pick.occurrence = o->id;
+      pick.occurrence = resolveOcc(pj.at("occurrence"));
       if (pj.contains("inner_path"))
         pick.innerPath = pj.at("inner_path").get<std::vector<uint64_t>>();
       pick.featureId = pj.at("feature_id").get<uint64_t>();

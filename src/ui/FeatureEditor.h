@@ -114,6 +114,9 @@ enum class PickSlot : int {
   PatternPartB,
   // ConvexHull source bodies (Body, multi).
   ConvexHullSources,
+  // Fastener tool "Through a point" mode: a face click giving occurrence +
+  // hit point where the bolt head bears.
+  FastenerThroughPoint,
 };
 
 // SlotPickState.featureId sentinel for the mate session's connector slots —

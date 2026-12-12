@@ -125,7 +125,11 @@ the joint. Reference geometry, like a Frame — it cuts nothing; a
 holes: two patterns' joint frames brought face to face, the layouts checked
 to line up; `fit_fastener {pattern}`
 [fills every hole](../assemblies/README.md#fasteners-in-a-pattern) with
-hardware alone.
+hardware alone; `fit_fastener {through}` with `holes: "drill"` cuts a `Hole`
+through un-drilled layers along an assembly ray; and `fit_fastener {along}`
+lays out a row along an edge or flange, creates a `HolePattern` (`points_mm`)
+on the owning part, copies it into each crossed layer, cuts the `Hole`
+features, and fills the row.
 
 - **Anchor.** `anchor: {face: {feature_id, element}}`, a flat face, or
   `{frame: id}`, a Frame, DatumPlane or DatumAxis (`datumframe::Find`; over

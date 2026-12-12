@@ -35,6 +35,9 @@ void ArmFastenerRim(AppState& state);
 // into material the fastener was never meant to span (docs/parts/README.md).
 void ArmFastenerFarEnd(AppState& state);
 
+// Arm the face-point pick for "Through a point" mode.
+void ArmFastenerPoint(AppState& state);
+
 // Routed from SlotPickClicked for kFastenerToolSlot — for BOTH of the tool's
 // slots, which the armed slot tells apart. An assembly Edge item carries the
 // occurrence in `id`, which is exactly what tells two placements of one part

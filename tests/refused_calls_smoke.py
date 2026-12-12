@@ -1669,6 +1669,29 @@ def main():
                   {"joint": {"kind": "weld"}, "a": [rocc]},
                   needle="needs at least two", tab="Asm")
 
+            # fit_fastener {through} / {along} refusals leave all parts and
+            # the assembly untouched.
+            check("fit_fastener through and rim mutually exclusive",
+                  "fit_fastener",
+                  {"through": {"occurrence": rocc, "at_mm": [20, 15, 20]},
+                   "rim": {"occurrence": rocc,
+                           "element": {"feature_id": 1, "element": "e"}},
+                   "size": "M6"},
+                  needle="exactly one", tab="Asm")
+            check("fit_fastener through unknown fit", "fit_fastener",
+                  {"through": {"occurrence": rocc, "at_mm": [20, 15, 20]},
+                   "size": "M6", "holes": "drill", "fit": "tight"},
+                  needle="fit", tab="Asm")
+            check("fit_fastener through point off part", "fit_fastener",
+                  {"through": {"occurrence": rocc, "at_mm": [999, 0, 0]},
+                   "size": "M6", "holes": "drill"},
+                  needle="mm", tab="Asm")
+            check("fit_fastener along missing pitch and count", "fit_fastener",
+                  {"along": {"occurrence": rocc,
+                             "face": {"feature_id": 1, "element": "top"}},
+                   "size": "M6"},
+                  needle="pitch_mm", tab="Asm")
+
             if problems:
                 print("refused_calls_smoke: FAILED")
                 for p in problems:

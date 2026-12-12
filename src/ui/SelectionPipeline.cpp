@@ -307,9 +307,10 @@ std::vector<Candidate> Candidates(AppState& state, const Ray& ray,
         if (state.assembly) {
           if (auto af = AssemblyElementAt(state, face.meshId, face.faceIndex,
                                           /*edge=*/false)) {
-            Candidate fc{{SelectionItem::Kind::Face, af->occurrenceId, af->ref},
-                         face.meshId,
-                         face.faceIndex};
+            SelectionItem item{SelectionItem::Kind::Face, af->occurrenceId,
+                               af->ref};
+            item.innerPath = af->innerPath;
+            Candidate fc{std::move(item), face.meshId, face.faceIndex};
             fc.hitPoint = face.point;
             fc.hitNormal = face.normal;
             out.push_back(std::move(fc));

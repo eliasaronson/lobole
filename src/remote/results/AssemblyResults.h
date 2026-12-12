@@ -1256,10 +1256,33 @@ struct FastenerJoint {
 LOBOLE_RESULT(FastenerJoint, occurrence, size, clearance, grip_mm, length_mm,
               blind, summary, placed, parts, mates, warnings, hole, located_by)
 
+struct FastenerThroughLayer {
+  std::string part;
+  uint64_t occurrence;
+  double thickness_mm;
+  std::string status;
+  std::optional<double> diameter_mm;
+  std::optional<std::string> fit;
+  std::optional<bool> tapped;
+  std::optional<int> passes;
+  std::optional<std::string> hole_feature;
+  std::optional<std::vector<std::string>> shared_by;
+  std::optional<std::string> reason;
+};
+LOBOLE_RESULT(FastenerThroughLayer, part, occurrence, thickness_mm, status,
+              diameter_mm, fit, tapped, passes, hole_feature, shared_by, reason)
+
+struct FastenerSkippedSite {
+  std::array<double, 3> at_mm;
+  std::string reason;
+};
+LOBOLE_RESULT(FastenerSkippedSite, at_mm, reason)
+
 // fit_fastener: on the rim path one joint's keys at the top level; on the
 // pattern path `fits` (one joint per hole) and none of them. `located_by` is
 // the pattern mate that locates the joint, whose interfaces got no Bolted
-// mate.
+// mate. `through` adds `layers`, `shared_by`, and on `dry_run` any `refusal`;
+// `along` adds `holes_cut`, `skipped`, `shared_by`, and `pattern_id`.
 struct FastenerFitted : ProjectEdit {
   std::optional<uint64_t> occurrence;
   std::optional<std::string> size;
@@ -1275,10 +1298,17 @@ struct FastenerFitted : ProjectEdit {
   std::optional<std::vector<FastenerJoint>> fits;
   std::optional<std::string> pattern;
   std::optional<uint64_t> located_by;
+  std::optional<std::vector<FastenerThroughLayer>> layers;
+  std::optional<std::vector<std::string>> shared_by;
+  std::optional<std::string> refusal;
+  std::optional<std::vector<std::string>> holes_cut;
+  std::optional<std::vector<FastenerSkippedSite>> skipped;
+  std::optional<uint64_t> pattern_id;
 };
 LOBOLE_RESULT_EXTENDS(FastenerFitted, ProjectEdit, occurrence, size, clearance,
                       grip_mm, length_mm, blind, summary, placed, parts, mates,
-                      warnings, fits, pattern, located_by)
+                      warnings, fits, pattern, located_by, layers, shared_by,
+                      refusal, holes_cut, skipped, pattern_id)
 
 // --- the bill of materials ---------------------------------------------------
 
