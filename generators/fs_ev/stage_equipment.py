@@ -321,15 +321,11 @@ def clash(d):
         if e.get("state") in ("clear", "touching"):
             continue
         a, b = lc.get("a") or "", lc.get("b") or ""
+        # (every tube a screw passes is drilled for it: a screw in a tube
+        # is a clash to resolve, not an excuse)
         why = None
-        screw = any(x.split("/")[-1].startswith(("ISO 4762", "ISO 4017"))
-                    for x in (a, b))
-        tube = any(k in a + b for k in ("Push bar frame", "Hand cart frame",
-                                        "Charger stand"))
-        if screw and tube:
-            why = "a screw through a tube whose hole is not drawn"
         if "Car references" in a + b or "reference" in a + b:
-            why = why or "against a reference of the car"
+            why = "against a reference of the car"
         rows.append({"a": a, "b": b, "state": e.get("state"),
                      "volume_mm3": round(e.get("volume_mm3") or 0.0, 1),
                      "why": why, "error": e.get("error")})

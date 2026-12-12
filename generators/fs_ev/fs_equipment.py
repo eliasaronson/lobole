@@ -901,6 +901,26 @@ CART = {"o": (0.0, 1900.0),      # its centre in plan, beside the car
         "firewall_from": 345.0, "fw_t": 1.5, "pc_t": 4.0}
 
 
+def _drill_tubes(bodies, screws):
+    """Each tube body (`cyl`) drilled for every screw whose shank passes
+    through it: (origin, axis, hole d, length) rows, cut by stage_systems
+    after the tube's sweep. A screw crossing two tubes where they meet (a
+    rail beside a side, a rail across a post) drills both."""
+    for b in bodies:
+        if b.get("k") != "cyl":
+            continue
+        a, c = np.asarray(b["a"], float), np.asarray(b["b"], float)
+        ab = c - a
+        L2 = float(ab @ ab)
+        for o, ax, dd, dist in screws:
+            o_, u = np.asarray(o, float), unit(np.asarray(ax, float))
+            pts = o_ + np.linspace(0.0, dist, 41)[:, None] * u
+            t = np.clip((pts - a) @ ab / L2, 0.0, 1.0)
+            near = np.linalg.norm(pts - (a + t[:, None] * ab), axis=1)
+            if float(near.min()) < b["r"] + dd / 2.0:
+                b.setdefault("holes", []).append((o, ax, dd, dist))
+
+
 def hand_cart(D, C):
     cx, cy = CART["o"]
     L, W = CART["L"], CART["W"]
@@ -927,36 +947,29 @@ def hand_cart(D, C):
     x_front_bolts = min(b[0] for b in bolts)
     y_rear = max(abs(b[1]) for b in bolts)
     x_rear_bolts = max(b[0] for b in bolts)
-    # the deck's M6s down through the sides (the deck below), each tube
-    # drilled where a screw passes it
+    # the deck's M6s down through the sides (the deck below); every tube
+    # a screw passes is drilled for it at the end (`_drill_tubes`)
     deck_x = (-180.0, 180.0)
+    screws = [((X(x), Y(y), zt + r + 2.0), (0, 0, -1), HOLE["M6"],
+               2 * r + 4.0) for x in deck_x for y in ys]
+    screws += [((X(bx), Y(by), zt + r + 2.0), (0, 0, -1), HOLE["M8"],
+                2 * r + 4.0) for bx, by in bolts]
     for k, y in enumerate(ys):
-        b = looked(cyl(f"side {k}", (X(xs[0] - r), Y(y), zt),
-                       (X(xs[1] + r), Y(y), zt), r, r - wall),
-                   SH.SATIN_BLACK)
-        b["holes"] = [((X(x), Y(y), zt + r + 2.0), (0, 0, -1), HOLE["M6"],
-                       2 * r + 4.0) for x in deck_x]
-        D.body(FR, b)
+        D.body(FR, looked(cyl(f"side {k}", (X(xs[0] - r), Y(y), zt),
+                              (X(xs[1] + r), Y(y), zt), r, r - wall),
+                          SH.SATIN_BLACK))
     for k, x in enumerate(xs):
         D.body(FR, looked(cyl(f"end {k}", (X(x), Y(ys[0]), zt),
                               (X(x), Y(ys[1]), zt), r, r - wall),
                           SH.SATIN_BLACK))
     for s in (1.0, -1.0):
-        b = looked(cyl(f"inner rail {s:+.0f}",
-                       (X(xs[0]), Y(s * y_rear), zt),
-                       (X(xs[1]), Y(s * y_rear), zt), r, r - wall),
-                   SH.SATIN_BLACK)
-        b["holes"] = [((X(bx), Y(by), zt + r + 2.0), (0, 0, -1), HOLE["M8"],
-                       2 * r + 4.0)
-                      for bx, by in bolts if abs(by - s * y_rear) < 1e-6]
-        D.body(FR, b)
-    fc = looked(cyl("front cross", (X(x_front_bolts), Y(ys[0]), zt),
-                    (X(x_front_bolts), Y(ys[1]), zt), r, r - wall),
-                SH.SATIN_BLACK)
-    fc["holes"] = [((X(bx), Y(by), zt + r + 2.0), (0, 0, -1), HOLE["M8"],
-                    2 * r + 4.0)
-                   for bx, by in bolts if abs(bx - x_front_bolts) < 1e-6]
-    D.body(FR, fc)
+        D.body(FR, looked(cyl(f"inner rail {s:+.0f}",
+                              (X(xs[0]), Y(s * y_rear), zt),
+                              (X(xs[1]), Y(s * y_rear), zt), r, r - wall),
+                          SH.SATIN_BLACK))
+    D.body(FR, looked(cyl("front cross", (X(x_front_bolts), Y(ys[0]), zt),
+                          (X(x_front_bolts), Y(ys[1]), zt), r, r - wall),
+                      SH.SATIN_BLACK))
     # the castor plates under the corners, in from the ends so a 13 mm
     # socket (18 mm round) on each M8's nut clears the end tube by 4 mm
     CASTOR_IN = t["castor_holes"][0] / 2.0 + r + 18.0 / 2.0 + 4.0
@@ -980,13 +993,12 @@ def hand_cart(D, C):
     fw_al_zs = (t["firewall_from"] + 40.0, 700.0,
                 t["transparent_from"] - 40.0)
     fw_pc_zs = (zf_top - 40.0,)
+    screws += [((X(xf) - r - 2.0, Y(y), z_), (1, 0, 0), HOLE["M5"],
+                2 * r + 4.0) for y in ys for z_ in fw_al_zs + fw_pc_zs]
     for k, y in enumerate(ys):
-        b = looked(cyl(f"post {k}", (X(xf), Y(y), zt),
-                       (X(xf), Y(y), zf_top), r, r - wall),
-                   SH.SATIN_BLACK)
-        b["holes"] = [((X(xf) - r - 2.0, Y(y), z_), (1, 0, 0), HOLE["M5"],
-                       2 * r + 4.0) for z_ in fw_al_zs + fw_pc_zs]
-        D.body(FR, b)
+        D.body(FR, looked(cyl(f"post {k}", (X(xf), Y(y), zt),
+                              (X(xf), Y(y), zf_top), r, r - wall),
+                          SH.SATIN_BLACK))
     for z in (t["firewall_from"] + 40.0, t["transparent_from"], zf_top):
         D.body(FR, looked(cyl(f"firewall rail {z:.0f}",
                               (X(xf), Y(ys[0]), z), (X(xf), Y(ys[1]), z),
@@ -1255,6 +1267,7 @@ def hand_cart(D, C):
     D.joint("clip", (SP, (seat_x, ysp, zt - r), "plane", None, (0, 0, 1.0)),
             (FR, (seat_x, ysp, zt - r), "cylinder", r, None),
             "the spring's top against the frame's inner rail")
+    _drill_tubes(D.parts[FR]["bodies"], screws)
     return {"centre": (cx, cy), "deck_z": z0, "tsac_top": z0 + lz,
             "tsac_plan": {"x": (X(-lx / 2 - 0.0), X(lx / 2)),
                           "y": (Y(-ly / 2), Y(ly / 2)),
