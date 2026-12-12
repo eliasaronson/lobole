@@ -12,6 +12,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -77,12 +78,34 @@ void LandRouteSolves(AppState& state);
 void PollDeferredRouteSolves(AppState& state);
 // Whether some assembly's route solve waits for heavy feature builds.
 [[nodiscard]] bool RouteSolvesDeferred(const AppState& state);
+// Whether the route solve of the assembly in slot `asmSlotId` waits for
+// them.
+[[nodiscard]] bool RouteSolveDeferred(const AppState& state,
+                                      uint64_t asmSlotId);
+// The part slots whose heavy feature build can change a route of `asmDoc`
+// (docs/assemblies/routing.md#solving-off-the-frame): the parts placed by
+// the occurrences its nodes name, and by every occurrence a mate, a
+// relation or an attachment ties to one of those (what can move them) --
+// every occurrence's when a route keeps a clearance -- with the parts those
+// copy from (Derived and hole pattern links). Empty with no routes.
+[[nodiscard]] std::set<uint64_t>
+RouteInputParts(AppState& state, const AssemblyDocument& asmDoc);
+// Whether one of RouteInputParts has a heavy feature waiting or building
+// off the frame: SyncRoutes defers then, and only then.
+[[nodiscard]] bool RouteInputsBuilding(AppState& state,
+                                       const AssemblyDocument& asmDoc);
+// Whether the routes of the assembly in slot `asmSlotId` would be answered
+// from a run that is not current: its solve is deferred, or a part they read
+// builds. AnyRoutesPending: of any assembly in the project.
+[[nodiscard]] bool RoutesPending(AppState& state, uint64_t asmSlotId);
+[[nodiscard]] bool AnyRoutesPending(AppState& state);
 // Whether an RPC of `method` reads or edits routes (their runs, their
-// parts, their checks): while route solves are deferred, or the assembly in
-// front has routes and a heavy feature builds, such a call waits PARKED
-// until the builds land and the routes are solved
-// (docs/architecture.md#requests-that-wait), rather than answer from the
-// run before the edit.
+// parts, their checks): while the routes it reads are pending
+// (RoutesPending), such a call waits PARKED until the builds land and the
+// routes are solved (docs/architecture.md#requests-that-wait), rather than
+// answer from the run before the edit. Which routes a call reads is the
+// gate's (RemoteUiActions.cpp, WaitsForRouteBuilds): get_state only those
+// of the route part it reads, if it reads one.
 [[nodiscard]] bool ReadsRoutes(const std::string& method);
 // How long the `route` job's worker holds before it solves (tests only;
 // LOBOLE_TEST_ROUTE_MS in the environment), so a test can send a call while

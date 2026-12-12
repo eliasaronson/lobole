@@ -12,10 +12,15 @@ docs/assemblies/routing.md#over-a-motion, #checks, #solving-off-the-frame.
   (`poses[].nodes`), held at one direction over the whole swing, and the
   advice per failing sample, built as the motion builds it.
 - `directions` on a hard line says why there is no row.
-- With a part still building a heavy feature (LOBOLE_TEST_HEAVY_FORCE and
-  a held worker), a route edit and a route read wait for it and answer the
-  routes solved after it -- not the run from before -- and a move that
-  could not solve them says so in its own answer (`routes_pending`).
+- With a part a route's stop sits on still building a heavy feature
+  (LOBOLE_TEST_HEAVY_FORCE and a held worker), a route edit, a route read
+  and get_state of the route's part wait for it and answer the routes
+  solved after it -- not the run from before -- and a move that could not
+  solve them says so in its own answer (`routes_pending`).
+- The same build holds nothing that does not read those routes: list_routes
+  of an assembly whose routes do not touch the building part, get_state of
+  an ordinary part and of that assembly's route part answer while it
+  builds.
 
 Usage: route_spans_smoke.py <path-to-designer-binary>
 """
@@ -168,6 +173,7 @@ def waits_for_builds(binary):
             frame(d, "b", [0, 0, 0], [-1, 0, 0])
             d.call("add_part", name="Heavy")
             d.call("set_active_part", name="Heavy")
+            frame(d, "c", [0, 15, 10], [-1, 0, 0])
             blk = box(d, [0, 0, 0], [40, 30, 20], name="Block")["id"]
             cylinder(d, [20, 15, -1], "z", 5.0, 22.0, name="Bore",
                      mode="cut")
@@ -177,19 +183,31 @@ def waits_for_builds(binary):
             d.call("add_feature", feature={
                 "type": "DeleteFace", "name": "Fill", "body_id": blk,
                 "faces": [{"feature_id": blk, "element": m[0]["element"]}]})
+            # Run: the hose's far stop sits on the part that builds.
             d.call("add_assembly", name="Run")
             d.call("set_active_part", name="Run")
             pa = d.call("add_occurrence", part="Ports", fixed=True)["id"]
-            pb = d.call("add_occurrence", part="Ports", fixed=True,
+            ph = d.call("add_occurrence", part="Heavy", fixed=True,
+                        transform={"position": [300, 100, 0],
+                                   "orientation": [0, 0, 0, 1]})["id"]
+            d.call("add_route", kind="hose", name="Hose", od_mm=8.0,
+                   wall_mm=1.5, min_bend_radius_mm=30.0, slack_pct=5.0,
+                   nodes=[{"stop": {"occurrence": pa, "frame": "a"}},
+                          {"stop": {"occurrence": ph, "frame": "c"}}])
+            # Free: the part that builds is placed, but no route reads it.
+            d.call("add_assembly", name="Free")
+            d.call("set_active_part", name="Free")
+            fa = d.call("add_occurrence", part="Ports", fixed=True)["id"]
+            fb = d.call("add_occurrence", part="Ports", fixed=True,
                         transform={"position": [300, 100, 0],
                                    "orientation": [0, 0, 0, 1]})["id"]
             d.call("add_occurrence", part="Heavy", fixed=True,
                    transform={"position": [100, -200, 0],
                               "orientation": [0, 0, 0, 1]})
-            d.call("add_route", kind="hose", name="Hose", od_mm=8.0,
+            d.call("add_route", kind="hose", name="Loose", od_mm=8.0,
                    wall_mm=1.5, min_bend_radius_mm=30.0, slack_pct=5.0,
-                   nodes=[{"stop": {"occurrence": pa, "frame": "a"}},
-                          {"stop": {"occurrence": pb, "frame": "b"}}])
+                   nodes=[{"stop": {"occurrence": fa, "frame": "a"}},
+                          {"stop": {"occurrence": fb, "frame": "b"}}])
             d.call("save_project", path=project)
         # the heavy feature rebuilt on open, its worker held
         for root, dirs, _ in os.walk(project):
@@ -203,9 +221,9 @@ def waits_for_builds(binary):
             opening = Call(d, "open_project", {"path": project})
             wait_for(lambda: feature_jobs(other), "the rebuild's job")
             other.call("set_active_part", name="Run")
-            pb = [o for o in other.call("list_occurrences")["occurrences"]
-                  if o["name"].startswith("Ports")][1]["id"]
-            moved = other.call("set_occurrence_transform", occurrence=pb,
+            ph = [o for o in other.call("list_occurrences")["occurrences"]
+                  if o["name"].startswith("Heavy")][0]["id"]
+            moved = other.call("set_occurrence_transform", occurrence=ph,
                                transform={"position": [300, 160, 0],
                                           "orientation": [0, 0, 0, 1]})
             building = bool(feature_jobs(other))
@@ -242,6 +260,31 @@ def waits_for_builds(binary):
             expect(abs(edited["length_mm"] - fresh["length_mm"]) < 1e-9,
                    f"the edit's answer is the route as solved "
                    f"({edited['length_mm']} vs {fresh['length_mm']})")
+            other.close()
+
+        # Reads of routes the build does not touch answer while it builds;
+        # get_state of the route part of one it does waits for it.
+        with launch(binary, env=env) as app:
+            d = app.client
+            other = Client.wait_for(app.port)
+            opening = Call(d, "open_project", {"path": project})
+            wait_for(lambda: feature_jobs(other), "the rebuild's job")
+            other.call("set_active_part", name="Free")
+            loose = other.call("list_routes")["routes"][0]
+            expect(feature_jobs(other) and loose.get("length_mm"),
+                   "list_routes of routes the build does not touch answered "
+                   "while it builds")
+            other.call("get_state", part="Ports")
+            other.call("get_state", part="Loose")
+            expect(feature_jobs(other),
+                   "get_state of a part and of an untouched route's part "
+                   "answered while it builds")
+            hose = other.call("get_state", part="Hose")
+            expect(not feature_jobs(other) and hose["bodies"],
+                   "get_state of the touched route's part answered once "
+                   "the build landed")
+            opening.join()
+            expect(opening.error is None, f"open: {opening.error}")
             other.close()
 
 

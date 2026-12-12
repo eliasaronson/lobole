@@ -836,44 +836,98 @@ public:
 // after the open held the frame for the whole solve, and a background_jobs
 // poll for the whole tessellation (10 s). Dispatched once nothing it would
 // wait for works; the landing then only applies what was done.
-// A call that reads or edits routes while their solve waits for heavy
-// feature builds -- or would itself be deferred, the assembly in front
-// having routes while a part builds one -- waits for the builds and the
-// solve after them (ui::ReadsRoutes): answered at once it would give the run
-// from before the edit.
-bool WaitsForRouteBuilds(ui::AppState& state, const std::string& method) {
-  if (!ui::ReadsRoutes(method))
-    return false;
-  if (ui::RouteSolvesDeferred(state))
-    return true;
-  return state.assembly && !state.assembly->GetRoutes().empty() &&
-         ui::AnyFeatureBuildPending(state);
+// A call that reads or edits routes while they are pending -- their solve
+// deferred, or a part they read building a heavy feature (ui::RoutesPending)
+// -- waits for the builds and the solve after them (ui::ReadsRoutes):
+// answered at once it would give the run from before the edit. Only the
+// routes it reads hold it (docs/architecture.md#requests-that-wait): a build
+// of a part no route reads holds nothing.
+
+// The part get_state reads, without the resolver's side effects (the link
+// audit, EnsureParts): null when it names none this way -- the handler then
+// answers or refuses as it would.
+const Document* StatePartRead(ui::AppState& state, const json& params) {
+  if (!params.is_object() || !params.contains("part")) {
+    if (state.assembly || state.drawing || state.job || state.sim)
+      return nullptr;
+    return state.document.get();
+  }
+  const json& part = params.at("part");
+  uint64_t id = 0;
+  std::optional<size_t> index;
+  if (part.is_number_unsigned() || part.is_number_integer()) {
+    if (part.is_number_integer() && part.get<int64_t>() < 0)
+      return nullptr;
+    id = part.get<uint64_t>();
+    index = static_cast<size_t>(id);
+  } else if (part.is_string()) {
+    id = ui::PartIdByName(state, part.get<std::string>());
+  }
+  if (const Document* d = id != 0 ? ui::FeatureBuildDoc(state, id) : nullptr)
+    return d;
+  if (index && *index < state.parts.size())
+    return ui::FeatureBuildDoc(state, state.parts[*index].id);
+  return nullptr;
 }
 
-bool HeldByJobs(ui::AppState& state, const std::string& method) {
+// Which routes a route-reading call reads, and whether they are pending.
+bool RoutesItReadsPending(ui::AppState& state, const std::string& method,
+                          const json& params) {
+  // get_state has no route section: it reads a route only as the bodies of
+  // the route part it describes. Any other part it answers at once.
+  if (method == "get_state") {
+    const Document* d = StatePartRead(state, params);
+    return d != nullptr && d->RouteOwnerOf().IsSet() &&
+           ui::RoutesPending(state, d->RouteOwnerOf().assembly);
+  }
+  // The route verbs read and edit the assembly in front's. One that may
+  // name new nodes -- on occurrences no route reads yet, whose parts the
+  // gate cannot know before the call is parsed -- waits for any build
+  // (conservative: these are edits, not the hot polls).
+  if (method == "add_route" || method == "set_route" ||
+      method == "insert_route_node")
+    if (state.assembly && ui::AnyFeatureBuildPending(state))
+      return true;
+  if (method.find("route") != std::string::npos)
+    return state.assembly && ui::RoutesPending(state, ui::ActiveSlotId(state));
+  // The BOM, the requirements, a sheet: any assembly's (conservative).
+  return ui::AnyRoutesPending(state);
+}
+
+bool WaitsForRouteBuilds(ui::AppState& state, const std::string& method,
+                         const json& params) {
+  return ui::ReadsRoutes(method) && RoutesItReadsPending(state, method, params);
+}
+
+bool HeldByJobs(ui::AppState& state, const std::string& method,
+                const json& params) {
   return (ui::RouteSolvesRunning(state) && ui::LandsRouteSolves(method)) ||
-         WaitsForRouteBuilds(state, method) ||
+         WaitsForRouteBuilds(state, method, params) ||
          (ui::WaitsForTessellation(method) &&
           ui::TessellationJobsWorking(state));
 }
 
 class JobGate : public remote::Parking {
 public:
-  explicit JobGate(std::string method) : m_method(std::move(method)) {}
+  JobGate(std::string method, json params)
+      : m_method(std::move(method)), m_params(std::move(params)) {}
   Next Poll(ui::AppState& state, const remote::RpcParams&, json&) override {
-    return HeldByJobs(state, m_method) ? Next::Wait : Next::Dispatch;
+    m_routes = WaitsForRouteBuilds(state, m_method, m_params);
+    return HeldByJobs(state, m_method, m_params) ? Next::Wait : Next::Dispatch;
   }
   std::string Waiting(const ui::AppState& state) const override {
     if (ui::RouteSolvesRunning(state) && ui::LandsRouteSolves(m_method))
       return "routes still solving off the frame";
-    if (ui::ReadsRoutes(m_method) &&
-        (ui::RouteSolvesDeferred(state) || state.assembly != nullptr))
-      return "routes waiting for heavy features still building";
+    if (m_routes)
+      return "routes waiting for heavy features still building in the "
+             "parts they read";
     return "the assembly's parts still meshing (the tessellation job)";
   }
 
 private:
   std::string m_method;
+  json m_params;
+  bool m_routes = false; // the last poll found the routes it reads pending
 };
 
 bool ActivePartBuilding(const ui::AppState& state) {
@@ -1370,12 +1424,13 @@ size_t RemoteServer::ProcessPending(ui::AppState& state) {
     // (JobGate, above). A tab switch away from a meshing assembly stops the
     // job instead: its parts have nowhere to go once the tab is left.
     (void)remote::LeaveAssemblyMeshing(state, request.method, request.params);
-    if (HeldByJobs(state, request.method)) {
+    if (HeldByJobs(state, request.method, request.params)) {
       auto parked = std::make_shared<Parked>();
       parked->request = std::move(request);
       parked->params =
           std::make_unique<remote::RpcParams>(parked->request.params);
-      parked->wait = std::make_unique<JobGate>(parked->request.method);
+      parked->wait = std::make_unique<JobGate>(parked->request.method,
+                                               parked->request.params);
       parked->gate = true;
       m_parked.push_back(std::move(parked));
       continue;
@@ -1616,7 +1671,8 @@ size_t RemoteServer::ProcessPending(ui::AppState& state) {
             // Solved once the heavy features building land: what they
             // would say now is the run before this call
             // (docs/assemblies/routing.md#solving-off-the-frame).
-            if (ui::RouteSolvesDeferred(state)) {
+            if (state.assembly &&
+                ui::RouteSolveDeferred(state, ui::ActiveSlotId(state))) {
               at["routes_pending"] =
                   "the routes are solved once the heavy features still "
                   "building land: list_routes or route_report answers "

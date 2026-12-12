@@ -458,9 +458,11 @@ Before any of them, a request that would wait on the main thread for a
 job's workers waits parked instead (`JobGate`): one that would land a
 `route` job still solving off the frame (landing joins its worker;
 [routing](assemblies/routing.md#solving-off-the-frame)); one that reads
-or edits routes while their solve waits for a part's heavy feature build
-(`ui::ReadsRoutes`; it waits for the build and the solve after it, so it
-never answers the run from before the edit); and one that
+or edits routes while their solve waits for the heavy feature build of a
+part those routes read (`ui::ReadsRoutes`, `ui::RoutesPending`; it waits
+for the build and the solve after it, so it never answers the run from
+before the edit, and a build of a part no route reads holds no call:
+[routing](assemblies/routing.md#solving-off-the-frame)); and one that
 would finish the tessellation jobs a big open starts
 ([opening a big assembly](assemblies/README.md#opening-a-big-assembly)).
 Joined on the main thread, a call after the FS car's windowed open held

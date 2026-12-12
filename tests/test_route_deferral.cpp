@@ -2,10 +2,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 // Routes wait for heavy feature builds (docs/assemblies/routing.md
-// #solving-off-the-frame): a route solve asked while a part still builds a
-// heavy feature off the frame solves nothing -- the bodies are about to
-// change -- and is solved once the builds land, for whichever assembly
-// asked: the one in front, one behind it, or with a part's tab in front.
+// #solving-off-the-frame): a route solve asked while a part the routes read
+// still builds a heavy feature off the frame solves nothing -- the bodies
+// are about to change -- and is solved once the builds land, for whichever
+// assembly asked: the one in front, one behind it, or with a part's tab in
+// front. A part they read is one a stop sits on, or one tied to it by a
+// mate chain or an attachment; a build of any other part holds nothing.
 
 #include "core/Command.h"
 #include "core/Document.h"
@@ -64,12 +66,13 @@ struct Forced {
 };
 
 // A project: a fitting and a block, each with a port; assembly "Car"
-// placing them with a hose between; and a part "Heavy" whose block has a
-// bore a Delete Face fills (built off the frame when asked).
+// placing them with a hose between; and a part "Heavy", placed in Car apart
+// from the hose's parts, with a port and a block whose bore a Delete Face
+// fills (built off the frame when asked).
 struct Project {
   ui::AppState state;
   uint64_t fitting = 0, block = 0, heavyPart = 0;
-  uint64_t occA = 0, occB = 0, route = 0;
+  uint64_t occA = 0, occB = 0, occH = 0, route = 0;
   uint64_t carSlot = 0;
   size_t fittingIndex = 0;
 
@@ -86,6 +89,7 @@ struct Project {
     ui::AddPart(state, "Heavy");
     heavyPart = state.parts.at(2).id;
     Document& h = *state.document;
+    AddPort(h, "Port", {0, 0, 1});
     h.AddFeature(
         std::make_unique<BoxFeature>("Block", glm::dvec3(0.0), 40, 30, 20));
     const uint64_t blk = h.GetFeature(h.FeatureCount() - 1)->GetId();
@@ -107,6 +111,12 @@ struct Project {
     ob.fixed = true;
     ob.position = {300, 100, 0};
     occB = a.AddOccurrence(ob);
+    Occurrence oh;
+    oh.name = "Heavy";
+    oh.partId = heavyPart;
+    oh.fixed = true;
+    oh.position = {100, -200, 0};
+    occH = a.AddOccurrence(oh);
     ui::SolveActiveAssembly(state);
     Route r;
     r.name = "Hose";
@@ -170,6 +180,17 @@ struct Project {
     REQUIRE(h.Regenerate());
     REQUIRE_FALSE(ui::AnyFeatureBuildPending(state));
   }
+  // A fastened mate between two occurrences of Car, at their origins (never
+  // solved here: what counts is that it ties them).
+  void Tie(uint64_t a, uint64_t b) {
+    Mate m;
+    m.type = MateType::Fastened;
+    m.a.occurrenceId = a;
+    m.a.anchor.origin = true;
+    m.b.occurrenceId = b;
+    m.b.anchor.origin = true;
+    Car().AddMate(m);
+  }
   // Moves the block in Car (not through a solve: the test asks for the
   // route sync itself).
   void MoveBlock(glm::dvec3 to) {
@@ -186,6 +207,7 @@ TEST_CASE("A route solve asked while a heavy feature builds waits for it, "
   const Forced forced;
   Project p;
   const double before = p.Length();
+  p.Tie(p.occH, p.occB); // the block is mated to the part that builds
   p.StartBuild();
   p.MoveBlock({300, 160, 0});
   const ui::RouteSyncReport rep = ui::SyncRoutes(p.state, p.Car(), p.carSlot);
@@ -216,6 +238,7 @@ TEST_CASE("A deferred route solve lands for an assembly that is not in "
   // Another assembly in front, then a part's tab: Car is behind both.
   ui::AddAssembly(p.state, "Other");
   REQUIRE(p.state.assembly.get() != &p.Car());
+  p.Tie(p.occH, p.occB);
   p.StartBuild();
   p.MoveBlock({300, 160, 0});
   CHECK(ui::SyncRoutes(p.state, p.Car(), p.carSlot).deferred);
@@ -228,4 +251,71 @@ TEST_CASE("A deferred route solve lands for an assembly that is not in "
   ui::PollDeferredRouteSolves(p.state);
   CHECK_FALSE(ui::RouteSolvesDeferred(p.state));
   CHECK(p.Length() > before + 10.0);
+}
+
+TEST_CASE("A heavy build of a part no route reads holds no route", "[route]") {
+  const Forced forced;
+  Project p;
+  const double before = p.Length();
+  // Heavy is placed in Car, but no stop sits on it and nothing ties it to
+  // the parts the hose's stops sit on.
+  CHECK_FALSE(ui::RouteInputParts(p.state, p.Car()).contains(p.heavyPart));
+  p.StartBuild();
+  CHECK_FALSE(ui::RouteInputsBuilding(p.state, p.Car()));
+  CHECK_FALSE(ui::RoutesPending(p.state, p.carSlot));
+  CHECK_FALSE(ui::AnyRoutesPending(p.state));
+  p.MoveBlock({300, 160, 0});
+  const ui::RouteSyncReport rep = ui::SyncRoutes(p.state, p.Car(), p.carSlot);
+  CHECK_FALSE(rep.deferred);
+  CHECK_FALSE(ui::RouteSolvesDeferred(p.state));
+  ui::LandRouteSolves(p.state);
+  CHECK(p.Length() > before + 10.0); // solved at once, the build running
+  CHECK(p.Heavy().PendingBuild() != nullptr);
+}
+
+TEST_CASE("A heavy build of a part a route's stop sits on, or of one tied "
+          "to it by mates or an attachment, holds the routes",
+          "[route]") {
+  const Forced forced;
+  Project p;
+  SECTION("a stop on the part") {
+    p.Car().FindRouteById(p.route)->nodes[1] =
+        Stop(2, p.occH, p.FrameOf(p.heavyPart));
+  }
+  SECTION("a mate chain to the part a stop sits on") {
+    Occurrence spacer;
+    spacer.name = "Spacer";
+    spacer.partId = p.fitting;
+    spacer.position = {200, -100, 0};
+    const uint64_t mid = p.Car().AddOccurrence(spacer);
+    p.Tie(p.occH, mid);
+    p.Tie(mid, p.occB);
+  }
+  SECTION("the part a stop sits on rides on it") {
+    p.Car().FindById(p.occB)->attachedTo = p.occH;
+  }
+  CHECK(ui::RouteInputParts(p.state, p.Car()).contains(p.heavyPart));
+  CHECK_FALSE(ui::RoutesPending(p.state, p.carSlot)); // nothing builds yet
+  p.StartBuild();
+  CHECK(ui::RouteInputsBuilding(p.state, p.Car()));
+  CHECK(ui::RoutesPending(p.state, p.carSlot)); // before any sync asks
+  CHECK(ui::AnyRoutesPending(p.state));
+  p.Car().BumpVersion();
+  CHECK(ui::SyncRoutes(p.state, p.Car(), p.carSlot).deferred);
+  CHECK(ui::RouteSolveDeferred(p.state, p.carSlot));
+  p.LandBuild();
+  ui::PollDeferredRouteSolves(p.state);
+  ui::LandRouteSolves(p.state);
+  CHECK_FALSE(ui::RoutesPending(p.state, p.carSlot));
+  CHECK_FALSE(ui::AnyRoutesPending(p.state));
+  const Route* r = p.Car().FindRouteById(p.route);
+  REQUIRE(r != nullptr);
+  CHECK(r->solved != nullptr);
+}
+
+TEST_CASE("A route keeping a clearance reads every part its assembly places",
+          "[route]") {
+  Project p;
+  p.Car().FindRouteById(p.route)->clearanceMm = 2.0;
+  CHECK(ui::RouteInputParts(p.state, p.Car()).contains(p.heavyPart));
 }

@@ -13,6 +13,7 @@
 #include "core/RouteField.h"
 #include "core/RouteSolve.h"
 #include "core/features/CurveFeature.h"
+#include "core/features/DerivedFeature.h"
 #include "core/features/FrameFeature.h"
 #include "core/features/PipeFeature.h"
 #include "ui/AppActionsInternal.h" // SlotAssembly
@@ -592,6 +593,152 @@ bool RouteSolvesDeferred(const AppState& state) {
          state.projectGeneration == g_deferredProjectGeneration;
 }
 
+bool RouteSolveDeferred(const AppState& state, uint64_t asmSlotId) {
+  return RouteSolvesDeferred(state) && g_deferredSlots.contains(asmSlotId);
+}
+
+namespace {
+
+// Union-find over one assembly's occurrence ids.
+struct OccurrenceGroups {
+  std::map<uint64_t, uint64_t> parent;
+  uint64_t Find(uint64_t x) {
+    auto it = parent.try_emplace(x, x).first;
+    while (it->second != x) {
+      x = it->second;
+      it = parent.try_emplace(x, x).first;
+    }
+    return x;
+  }
+  void Join(uint64_t a, uint64_t b) {
+    if (a == 0 || b == 0)
+      return;
+    parent[Find(a)] = Find(b);
+  }
+};
+
+// Every part slot an occurrence of `ref` places: the part, or each part
+// anywhere under a placed sub-assembly.
+void CollectPlacedParts(AppState& state, OccurrenceRef kind, uint64_t id,
+                        std::set<uint64_t>& parts,
+                        std::set<uint64_t>& assemblies) {
+  if (kind == OccurrenceRef::Part) {
+    parts.insert(id);
+    return;
+  }
+  if (!assemblies.insert(id).second)
+    return;
+  if (const AssemblyDocument* sub = AssemblyDocById(state, id))
+    for (const Occurrence& o : sub->GetOccurrences())
+      CollectPlacedParts(state, o.refKind, o.partId, parts, assemblies);
+}
+
+} // namespace
+
+std::set<uint64_t> RouteInputParts(AppState& state,
+                                   const AssemblyDocument& asmDoc) {
+  std::set<uint64_t> parts;
+  if (asmDoc.GetRoutes().empty())
+    return parts;
+  // What a route reads (docs/assemblies/routing.md#solving-off-the-frame):
+  // the frames and points of the occurrences its nodes name, where those
+  // occurrences stand, and -- keeping a clearance -- every body its box can
+  // reach. Where they stand is the mate solve's: an occurrence is moved by
+  // whatever its mates, the relations coupling those mates and its
+  // attachment tie it to, and those read the geometry of the parts on their
+  // other side, so a node's whole group of occurrences tied that way counts
+  // (fixed or not: conservative). A clearance route counts every
+  // occurrence, since which bodies fall in its box is the solve's answer.
+  // Anything else that places an occurrence and is not listed here (a
+  // motion's pose is not a solve input) would be a gap: add it here.
+  OccurrenceGroups groups;
+  for (const Occurrence& o : asmDoc.GetOccurrences()) {
+    groups.Find(o.id);
+    groups.Join(o.id, o.attachedTo);
+  }
+  for (const Mate& m : asmDoc.GetMates())
+    groups.Join(m.a.occurrenceId, m.b.occurrenceId);
+  // A relation's members: a mate of this document ties its two sides; one
+  // inside a flexible placement ties the placement (the path's first id).
+  const auto memberOcc = [&](uint64_t mate,
+                             const std::vector<uint64_t>& path) -> uint64_t {
+    if (!path.empty())
+      return path.front();
+    const Mate* m = asmDoc.FindMateById(mate);
+    return m ? m->a.occurrenceId : 0;
+  };
+  for (const Relation& r : asmDoc.GetRelations()) {
+    std::vector<uint64_t> members = {memberOcc(r.mateA, r.mateAPath),
+                                     memberOcc(r.mateB, r.mateBPath)};
+    for (const RelationTerm& t : r.terms)
+      members.push_back(memberOcc(t.mate, t.path));
+    uint64_t first = 0;
+    for (const uint64_t o : members)
+      if (o != 0) {
+        if (first == 0)
+          first = o;
+        else
+          groups.Join(first, o);
+      }
+  }
+  bool everything = false;
+  std::set<uint64_t> roots;
+  for (const Route& r : asmDoc.GetRoutes()) {
+    if (r.clearanceMm)
+      everything = true;
+    for (const RouteNode& n : r.nodes)
+      roots.insert(groups.Find(n.at.occurrenceId));
+  }
+  std::set<uint64_t> assemblies;
+  for (const Occurrence& o : asmDoc.GetOccurrences())
+    if (everything || roots.contains(groups.Find(o.id)))
+      CollectPlacedParts(state, o.refKind, o.partId, parts, assemblies);
+  // A part copying another (a Derived or a hole pattern link) changes when
+  // its source does: the source counts too, and its sources in turn.
+  std::vector<uint64_t> open(parts.begin(), parts.end());
+  while (!open.empty()) {
+    const uint64_t slot = open.back();
+    open.pop_back();
+    const Document* d = FeatureBuildDoc(state, slot);
+    if (d == nullptr)
+      continue;
+    for (const auto& f : d->GetFeatures())
+      if (const uint64_t src = derived::LinkSource(*f);
+          src != 0 && parts.insert(src).second)
+        open.push_back(src);
+  }
+  return parts;
+}
+
+bool RouteInputsBuilding(AppState& state, const AssemblyDocument& asmDoc) {
+  if (asmDoc.GetRoutes().empty() || !AnyFeatureBuildPending(state))
+    return false;
+  for (const uint64_t slot : RouteInputParts(state, asmDoc))
+    if (const Document* d = FeatureBuildDoc(state, slot);
+        d != nullptr && d->PendingBuild() != nullptr)
+      return true;
+  return false;
+}
+
+bool RoutesPending(AppState& state, uint64_t asmSlotId) {
+  if (RouteSolveDeferred(state, asmSlotId))
+    return true;
+  const AssemblyDocument* a = AssemblyDocById(state, asmSlotId);
+  return a != nullptr && RouteInputsBuilding(state, *a);
+}
+
+bool AnyRoutesPending(AppState& state) {
+  if (RouteSolvesDeferred(state))
+    return true;
+  if (!AnyFeatureBuildPending(state))
+    return false;
+  for (size_t i = 0; i < state.parts.size(); i++)
+    if (const AssemblyDocument* a = SlotAssembly(state, i);
+        a != nullptr && RouteInputsBuilding(state, *a))
+      return true;
+  return false;
+}
+
 bool ReadsRoutes(const std::string& method) {
   static const std::set<std::string> kMethods = {
       "add_route",         "set_route",
@@ -611,10 +758,20 @@ void PollDeferredRouteSolves(AppState& state) {
     g_deferredSlots.clear();
     return;
   }
-  if (AnyFeatureBuildPending(state))
+  // Each assembly whose routes no part they read still builds for; the
+  // rest keep waiting.
+  std::set<uint64_t> slots;
+  for (auto it = g_deferredSlots.begin(); it != g_deferredSlots.end();) {
+    const AssemblyDocument* a = AssemblyDocById(state, *it);
+    if (a != nullptr && RouteInputsBuilding(state, *a)) {
+      ++it;
+      continue;
+    }
+    slots.insert(*it);
+    it = g_deferredSlots.erase(it);
+  }
+  if (slots.empty())
     return;
-  const std::set<uint64_t> slots = std::move(g_deferredSlots);
-  g_deferredSlots.clear();
   // Each assembly that asked: one not in front solved in place, as it was
   // asked; the one in front off the frame, last, so the in-place solves
   // join no job of its.
@@ -640,12 +797,13 @@ RouteSyncReport SyncRoutes(AppState& state, AssemblyDocument& asmDoc,
   // solved are current then, and are not solved twice.
   if (!g_offFrame)
     LandRouteSolves(state);
-  if (AnyFeatureBuildPending(state)) {
-    // Parts with unbuilt heavy features still lack their finished bodies and
-    // landing each feature moves WorldStamp anyway: this assembly's routes
-    // are solved when they land (PollDeferredRouteSolves), never against
-    // unbuilt bodies. Meanwhile a request that reads or edits routes waits
-    // parked (RouteSolvesDeferred, docs/architecture.md#requests-that-wait),
+  if (RouteInputsBuilding(state, asmDoc)) {
+    // A part the routes read (RouteInputParts) still lacks its finished
+    // bodies and landing its feature moves WorldStamp anyway: this
+    // assembly's routes are solved when it lands (PollDeferredRouteSolves),
+    // never against unbuilt bodies. A part building that no route reads
+    // holds nothing up. Meanwhile a request that reads or edits routes waits
+    // parked (RoutesPending, docs/architecture.md#requests-that-wait),
     // so nothing answers from the run before the edit.
     if (g_deferredProjectGeneration != state.projectGeneration)
       g_deferredSlots.clear();

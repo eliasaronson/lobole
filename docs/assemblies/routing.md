@@ -784,26 +784,41 @@ of the Routes section, which also cancels it.
   the job with `LOBOLE_TEST_ROUTE_MS` and counts a second connection's
   pings answered while a `list_routes` waits). `open_project` itself
   solves in place: its caller asked for the project as it stands.
-- **Nothing is solved against a part still building.** While any part
-  builds a heavy feature off the frame
+- **Nothing is solved against a part still building.** While a part the
+  routes read builds a heavy feature off the frame
   ([heavy features](../ui/long-operations.md#heavy-features)),
   `SyncRoutes` solves nothing and says so (`RouteSyncReport::deferred`):
-  the bodies are about to change, and each that lands moves the world
-  again. The assembly that asked is remembered, and once no part builds
-  one `ui::PollDeferredRouteSolves` solves every assembly that asked --
-  the one in front off the frame, any other (a variable's edit follows
-  them all) in place, whichever tab is in front. Meanwhile a call that
-  reads or edits routes (`ui::ReadsRoutes`: the route calls, `get_state`,
-  the BOM, requirements and drawings) waits PARKED for the builds and the
-  solve after them, as for a running job -- also when the assembly in
-  front has routes and a part builds, since such a call would itself be
-  deferred -- so `add_route` and `set_route` answer the run they made and
-  `list_routes` never the one from before the edit. A call that moved
-  parts while its routes waited says so in its own answer
-  (`routes_pending`, beside `errored_mates`) rather than list routes it
-  did not solve. A harness view drawn meanwhile shows the run before
-  until the solve lands; the requests for its sheet wait
-  (`tests/route_spans_smoke.py`, `tests/test_route_deferral.cpp`).
+  those bodies are about to change, and landing moves the world again.
+  The parts an assembly's routes read (`ui::RouteInputParts`) are those
+  placed by the occurrences their nodes name, and by every occurrence a
+  mate, a relation or an attachment ties to one of those, however long
+  the chain -- what can move a stop -- with the parts any of them copies
+  from (Derived and hole pattern links); a route keeping a
+  [clearance](#clearance) reads every part its assembly places. The rule
+  is conservative where it cannot tell (a tied occurrence counts though
+  it is fixed); a build of any other part holds nothing up, and the
+  routes are solved at once. The assembly that asked is remembered, and
+  once none of its parts builds one `ui::PollDeferredRouteSolves` solves
+  it -- the one in front off the frame, any other (a variable's edit
+  follows them all) in place, whichever tab is in front.
+- **A call waits only for the routes it reads.** While an assembly's
+  routes are pending (`ui::RoutesPending`: its solve deferred, or a part
+  they read building), a call that reads or edits them
+  (`ui::ReadsRoutes`) waits PARKED for the builds and the solve after
+  them, as for a running job, so `add_route` and `set_route` answer the
+  run they made and `list_routes` never the one from before the edit.
+  The route verbs read the assembly in front's routes (`add_route`,
+  `set_route` and `insert_route_node`, which may name new stops, wait for
+  any build while an assembly is in front); the BOM, requirements and
+  drawing calls any assembly's. `get_state` has no route section: it
+  reads a route only as the bodies of a route part, so it waits only when
+  the part it describes is the route part of pending routes, and answers
+  every other part at once. A call that moved parts while its routes
+  waited says so in its own answer (`routes_pending`, beside
+  `errored_mates`) rather than list routes it did not solve. A harness
+  view drawn meanwhile shows the run before until the solve lands; the
+  requests for its sheet wait (`tests/route_spans_smoke.py`,
+  `tests/test_route_deferral.cpp`).
 
 ## Errors
 
