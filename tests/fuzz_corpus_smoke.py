@@ -11,8 +11,10 @@ of the minimised design. Each case is replayed twice into a headless
 instance of its own, `new_project` between them:
 
   - the design, with every check of tools/fuzz_design.py after each step
-    and at the end. A case passes when every check holds: the bug it was
-    found by no longer happens;
+    and at the end -- and the metamorphic end checks too when it was found
+    by one (fd.METAMORPHIC_CLASSES: a turned copy, a STEP round trip, ...),
+    which is the only place that class shows. A case passes when every
+    check holds: the bug it was found by no longer happens;
   - the session as recorded, through python/lobole/replay.py (which skips
     the header): the literal calls still run, as a person replaying it by
     hand would see.
@@ -54,7 +56,9 @@ def main():
             d.scratch_path = os.path.join(app.tmp, "fuzz.lob")
             # The checks first, on the fresh instance; then the literal
             # session, after a new_project.
-            outcome = fd.run_design(d, header["design"])
+            meta = header.get("class") in fd.METAMORPHIC_CLASSES
+            outcome = fd.run_design(d, header["design"], metamorphic=meta,
+                                    seed=header.get("seed", 0))
             if outcome["class"] != "clean":
                 bad.append(f"{name} (found as {header['class']}: "
                            f"{header['gist']}): {outcome['class']} at step "

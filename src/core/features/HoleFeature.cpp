@@ -27,6 +27,7 @@
 #include <BRepBuilderAPI_MakeFace.hxx>
 #include <BRepBuilderAPI_MakeWire.hxx>
 #include <BRepPrimAPI_MakeCone.hxx>
+#include <BRepPrimAPI_MakeCylinder.hxx>
 #include <BRepPrimAPI_MakePrism.hxx>
 #include <BRepTools.hxx>
 #include <GC_MakeArcOfCircle.hxx>
@@ -137,6 +138,51 @@ double FitPitch(const std::string& thread, double stated) {
     return stated;
   const std::optional<threads::Standard> table = threads::Lookup(thread);
   return table ? table->pitch : 0.0;
+}
+
+// A round tool's axis system, its X -- where OpenCASCADE puts a cylinder's
+// or a cone's seam -- fixed to the hole's own frame (`frame`'s columns: the
+// sketch plane's u, v and normal, or a pattern's joint frame) rather than to
+// the world. gp_Ax2(P, V) picks X from V's WORLD components, so the same
+// hole on a part turned with its sketch put its seam elsewhere round the
+// bore, and a bore that runs through an edge split into another number of
+// faces. X here is the choice gp_Ax2 makes for the axis written in the
+// frame's own coordinates, carried back into the world: on a frame that is
+// the world's (a sketch on XY) it is the seam it always was.
+gp_Ax2 ToolAxes(const glm::dvec3& p, const glm::dvec3& axis,
+                const glm::dmat3& frame) {
+  const glm::dvec3 local = glm::transpose(frame) * axis;
+  const gp_Dir lx =
+      gp_Ax2(gp_Pnt(0, 0, 0), gp_Dir(local.x, local.y, local.z)).XDirection();
+  glm::dvec3 x = frame * glm::dvec3(lx.X(), lx.Y(), lx.Z());
+  x = glm::normalize(x - axis * glm::dot(x, axis));
+  return gp_Ax2(gp_Pnt(p.x, p.y, p.z), gp_Dir(axis.x, axis.y, axis.z),
+                gp_Dir(x.x, x.y, x.z));
+}
+
+CADShape ToolCylinder(const gp_Ax2& ax, double r, double h) {
+  if (r <= Precision::Confusion() || h <= Precision::Confusion())
+    return CADShape();
+  try {
+    BRepPrimAPI_MakeCylinder make(ax, r, h);
+    make.Build();
+    return make.IsDone() ? CADShape(make.Shape()) : CADShape();
+  } catch (const Standard_Failure&) {
+    return CADShape();
+  }
+}
+
+CADShape ToolCone(const gp_Ax2& ax, double r1, double r2, double h) {
+  if (h <= Precision::Confusion() ||
+      (r1 <= Precision::Confusion() && r2 <= Precision::Confusion()))
+    return CADShape();
+  try {
+    BRepPrimAPI_MakeCone make(ax, r1, r2, h);
+    make.Build();
+    return make.IsDone() ? CADShape(make.Shape()) : CADShape();
+  } catch (const Standard_Failure&) {
+    return CADShape();
+  }
 }
 
 // A printed hole's section
@@ -399,13 +445,15 @@ bool HoleFeature::Execute(RegenContext& ctx) {
   std::vector<glm::dvec3> centers;
   // The sketch entity each centre came from, or the pattern's hole id.
   std::vector<uint32_t> entities;
-  glm::dvec3 axis(0.0); // drill into the material
+  glm::dvec3 axis(0.0);  // drill into the material
+  glm::dmat3 frame(1.0); // the holes' own frame: where their seams sit
   if (pat != nullptr) {
     for (const PatternHole& h : pat->Holes()) {
       centers.push_back(h.position);
       entities.push_back(h.id);
     }
     axis = pat->DrillAxis();
+    frame = glm::dmat3(pat->JointFrame());
   } else {
     const auto add = [&](const glm::dvec2& uv, uint32_t entity) {
       const glm::dvec3 w = sk->plane.PlaneToWorld(uv);
@@ -424,6 +472,8 @@ bool HoleFeature::Execute(RegenContext& ctx) {
         add(a->center, a->id);
     }
     axis = -sk->plane.GetNormal();
+    frame = glm::dmat3(sk->plane.GetUAxis(), sk->plane.GetVAxis(),
+                       sk->plane.GetNormal());
   }
   if (centers.empty()) {
     SetError("hole sketch has no points or circles to place holes at");
@@ -524,7 +574,7 @@ bool HoleFeature::Execute(RegenContext& ctx) {
     const glm::dvec3& c = centers[site];
     const bool tear = printed != HolePrinted::Round;
     CADShape hole = tear ? TeardropBore(c, axis, m_roofUp, r, boreDepth, flatAt)
-                         : kernel.CreateCylinder(c, axis, r, boreDepth);
+                         : ToolCylinder(ToolAxes(c, axis, frame), r, boreDepth);
     // Only where the floor is in material: a hole drilled on into a pocket
     // or out of the far side has no floor for a point to be on, and a cone
     // in the air would only rename the faces it touches.
@@ -539,15 +589,9 @@ bool HoleFeature::Execute(RegenContext& ctx) {
     if (pointed && !floorInMaterial)
       m_unpointed.push_back(entities[site]);
     if (pointed && floorInMaterial && hole.IsValid()) {
-      try {
-        BRepPrimAPI_MakeCone cone(gp_Ax2(gp_Pnt(floor.x, floor.y, floor.z),
-                                         gp_Dir(axis.x, axis.y, axis.z)),
-                                  r, 0.0, pointHeight);
-        cone.Build();
-        hole = cone.IsDone() ? hole.Union(CADShape(cone.Shape())) : CADShape();
-      } catch (const Standard_Failure&) {
-        hole = CADShape();
-      }
+      const CADShape cone =
+          ToolCone(ToolAxes(floor, axis, frame), r, 0.0, pointHeight);
+      hole = cone.IsValid() ? hole.Union(cone) : CADShape();
     }
     if (kind == HoleKind::Counterbore && cbDiameter > diameter &&
         cbDepth > 1e-9) {
@@ -555,12 +599,12 @@ bool HoleFeature::Execute(RegenContext& ctx) {
       const double cr = cbDiameter / 2.0;
       hole = hole.Union(
           tear ? TeardropBore(c, axis, m_roofUp, cr, cbDepth, RoofAt(cr))
-               : kernel.CreateCylinder(c, axis, cr, cbDepth));
+               : ToolCylinder(ToolAxes(c, axis, frame), cr, cbDepth));
     } else if (kind == HoleKind::Countersink && csDiameter > diameter &&
                csDepth > 1e-9) {
       // Cone from the surface (csDiameter/2) tapering down to the bore radius.
-      hole =
-          hole.Union(kernel.CreateCone(c, axis, csDiameter / 2.0, r, csDepth));
+      hole = hole.Union(
+          ToolCone(ToolAxes(c, axis, frame), csDiameter / 2.0, r, csDepth));
     }
     if (!hole.IsValid()) {
       SetError("hole tool construction failed");

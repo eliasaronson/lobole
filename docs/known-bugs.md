@@ -202,74 +202,68 @@ strip cannot give to a sphere of R262.
   `17439-cylinder-cavity-along-x-touching-the-floor`,
   `17439-cylinder-cavity-touching-two-walls-along-lines`.
 
-### A Hole's bore and point seam turn with the world, not the body
+### A sphere placed on a face of a turned part cuts or adds another volume
 
-- **Symptom:** replaying a design with a `Hole` translated `(1000, -700, 300)` mm
-  and turned 37° (`--metamorphic` `moved` check) shifts cylindrical bore and
-  conical drill-point seam edges relative to adjacent faces, changing face
-  counts (`face count 15 vs 17`, `18 vs 17`) or moving a blend edge off its
-  rotated pick (`no edge at ...`).
-- **Cause:** `HoleFeature::Execute` passes `(center, axis)` without a
-  body-fixed reference direction to `CADKernel::CreateCylinder`,
-  `CADKernel::CreateCone`, and two-argument `gp_Ax2(origin, dir)` for blind
-  drill points, so OpenCASCADE picks a world-aligned X/Y seam direction.
-- **Where:** `HoleFeature::Execute` (`src/core/features/HoleFeature.cpp`),
-  `CADKernel::CreateCylinder` and `CADKernel::CreateCone`
-  (`src/cad/CADKernel.cpp`).
-- **Likely fix:** pass an explicit X reference direction derived from the
-  sketch/feature plane when building cylindrical and conical hole tools.
-- **Cases:** `tests/fuzz/open/moved-2.jsonl`, `moved-17.jsonl`,
-  `moved-22.jsonl`, `moved-35.jsonl`, `moved-39.jsonl`.
+- **Symptom:** under `--metamorphic`'s `moved` transform (the design
+  replayed translated `(1000, -700, 300)` mm and turned 37°), a `Sphere`
+  placed `on` a face with an `offset` -- added to a half ring
+  (`moved-38.jsonl`: 5166.67 against 5136.82 mm³) or cut from a chamfered,
+  drilled and filleted block (`moved-3.jsonl`: 20607.24 against
+  20584.71 mm³) -- leaves a volume 0.1-0.6 % away from the unturned
+  build's, far past what the two B-Reps' tolerances allow (0.02 and
+  1.5 mm³). Every earlier step agrees.
+- **Cause:** not traced. Both cases end in a sphere whose surface meets
+  the part's edges (the inner wall and the end face of the half ring; the
+  fillet and the holes of the block). `CADKernel::CreateSphere` builds the
+  sphere about the world's axes, so its poles and seam turn with the world
+  and not with the part, the shape of fault a `Hole`'s bore had; that it
+  is the cause here is not shown.
+- **Where:** `SphereFeature::Execute` (`src/core/Feature.cpp`),
+  `CADKernel::CreateSphere` (`src/cad/CADKernel.cpp`), the boolean after it.
+- **Likely fix:** first find which of the two builds is right (the volume
+  of the sphere's part outside the half ring, worked out by hand on
+  `moved-38`), then build the sphere about axes from the face it stands on.
+- **Cases:** `tests/fuzz/open/moved-38.jsonl`, `moved-3.jsonl`.
 
-### Shell and curved blend volumes vary under a 37° turn
+### A chamfer's result depends on the order of its edges
 
-- **Symptom:** under `--metamorphic`'s `moved` transform, a `Shell` that
-  builds unrotated refuses once turned (`wall too thick`, largest wall
-  0.563 mm on `moved-18.jsonl`), and filleted, revolved, or sphere-cut bodies
-  change volume past `1e-9` relative (`moved-14.jsonl`, `moved-38.jsonl`, up to
-  `1.15e-7` relative on seed 151).
-- **Cause:** NURBS surface intersections, shell offsets, and Gauss-quadrature
-  integration vary numerically once faces are no longer axis-aligned.
-- **Where:** feature builders and `CADShape::Volume` (`src/cad/CADKernel.cpp`).
-- **Likely fix:** isolate why rotated `Shell` wall sizing tightens past the
-  body's geometry, and stabilise blend quadrature under rigid turns.
-- **Cases:** `tests/fuzz/open/moved-14.jsonl`, `moved-18.jsonl`,
-  `moved-38.jsonl`.
+- **Symptom:** a 1 mm chamfer on three inner edges of a box shelled open at
+  its floor (1.4 mm walls), one of them the wall's rim on the open floor,
+  builds in both orders, but with the edges listed one way the result
+  reaches 0.296 mm BELOW the floor (`bbox_min` z -0.296), the other way it
+  stops at the floor (-1e-7): one chamfer, two solids (`--metamorphic`'s
+  `order` check).
+- **Cause:** not traced. The rim edge's chamfer runs out of the open face;
+  which edge the blend builder starts from decides how that end is closed.
+- **Where:** `ChamferFeature` and `BRepFilletAPI_MakeChamfer`.
+- **Likely fix:** find which order builds the chamfer the geometry asks
+  for, and add the edges in an order that does not depend on how they were
+  picked (or refuse the one that runs out of the floor).
+- **Cases:** `tests/fuzz/open/order-7.jsonl`.
 
 ### A self-boolean nudged by 1e-6 mm fails, bloats, or turns invalid
 
-- **Symptom:** across 200 seeds under `--metamorphic`, `38` fail `self`:
-  37 fail `A u A''` when `A''` is translated `1e-6 mm` along a seeded
-  direction (wrong-face `BooleanRefusal`, `INVALID` `self-intersecting wire` /
-  `intersecting wires` / `bad wire nesting` / `unorientable shape`, lost
-  material `18508.0 mm3 to 0.0 mm3`, empty solid, `+4.92 mm³` extra material
-  on `self-16.jsonl`, or volume slightly below `V(A)` on `self-26.jsonl`),
-  and `self-139.jsonl` fails exact overlap `A n A'` as `bad shell nesting`.
-- **Cause:** a `1e-6 mm` displacement falls inside OpenCASCADE's fusion and
-  fuzzy-boolean tolerances on curved/revolved seams and sliver faces.
-- **Where:** `ApplyBodyMode` (`src/core/BodyMode.cpp`) and boolean execution.
-- **Likely fix:** keep `self` failures open while coincident/near-coincident
-  sliver unions produce invalid shells or stray material.
+- **Symptom:** under `--metamorphic`, the union of a body with its copy
+  moved `1e-6 mm` along a seeded direction (`A u A''`) fails on 16 of the
+  40 seeds `fuzz_seeds_smoke` runs: the fuse is refused for leaving a face
+  inside the tool, comes out `INVALID` (`self-intersecting wire`,
+  `intersecting wires`, `bad wire nesting`, `unorientable shape`), loses
+  the body (`18508.0 mm3 to 0.0 mm3`) or grows it (`+4.92 mm³` on
+  `self-16.jsonl`, `+5.9 mm³` on seed 14) past the `area * 1e-6` the nudge
+  can add; `self-139.jsonl` fails the exact overlap `A n A'` as
+  `bad shell nesting`.
+- **Cause:** a displacement ten times OpenCASCADE's Confusion (1e-7 mm)
+  leaves every face of the copy nearly coincident with its original, and
+  the boolean's face-face intersection breaks down there, on curved and
+  revolved faces and slivers most of all.
+- **Where:** `ApplyBodyMode` (`src/core/BodyMode.cpp`) and the boolean it
+  runs.
+- **Likely fix:** a fuzzy value on the union above the nudge, tried when
+  the plain one leaves a face inside the tool, as the add already retries
+  an invalid result.
 - **Cases:** `tests/fuzz/open/self-0.jsonl`, `self-6.jsonl`, `self-9.jsonl`,
-  `self-15.jsonl`, `self-16.jsonl`, `self-19.jsonl`, `self-26.jsonl`,
-  `self-27.jsonl`, `self-30.jsonl`, `self-34.jsonl`, `self-139.jsonl`.
-
-### Split pieces and mirrored curved bodies drift in volume past 1e-9
-
-- **Symptom:** `Split` across the mid-plane of a revolved, drafted,
-  shelled, or filleted body produces valid pieces whose volumes miss the
-  original body past `1e-9` relative (`split-7.jsonl`, `split-24.jsonl`,
-  `split-37.jsonl`, up to `7.7e-6` relative / `0.081 mm³` on
-  `split-165.jsonl`); mirroring a revolved + drafted + filleted body gives
-  `2.3e-9` relative volume mismatch against `2 * V(a)` (`mirror-58.jsonl`).
-- **Cause:** planar splitting and reflection across NURBS fillets and revolved
-  faces perturb trim p-curves and quadrature bounds beyond `1e-9`.
-- **Where:** `SplitFeature`, `PatternFeature`, and `CADShape::Volume`
-  (`src/cad/CADKernel.cpp`).
-- **Likely fix:** tighten curved-face trimming and volume quadrature
-  consistency across `Split` and mirror `Pattern`.
-- **Cases:** `tests/fuzz/open/split-7.jsonl`, `split-24.jsonl`,
-  `split-37.jsonl`, `split-165.jsonl`, `tests/fuzz/open/mirror-58.jsonl`.
+  `self-15.jsonl`, `self-16.jsonl`, `self-19.jsonl`, `self-27.jsonl`,
+  `self-30.jsonl`, `self-34.jsonl`, `self-139.jsonl`.
 
 ## Interchange
 
@@ -302,8 +296,8 @@ strip cannot give to a sphere of R262.
   as an invalid `unorientable shape` (`bad_faces: 1`, `step-5.jsonl`); and
   sphere-cut or blended bodies lose volume while passing `BRepCheck`
   (`step-46.jsonl` drops from `43133.18 mm³` to `34951.95 mm³` — the exact
-  `8181.23 mm³` volume of its Ø25 sphere cut — seed 163 drops `220.9 mm³`,
-  and `step-3.jsonl` shifts by `1.17e-8` relative).
+  `8181.23 mm³` volume of its Ø25 sphere cut — and seed 163 drops
+  `220.9 mm³`).
 - **Cause:** `CADKernel::SaveSTEP` (`STEPControl_Writer` with
   `STEPControl_AsIs`) and `CADKernel::LoadSTEPStructured` / `ModelFromXcaf` do
   not preserve separate solids inside a single shape and mis-orient or drop
@@ -312,7 +306,7 @@ strip cannot give to a sphere of R262.
   `ModelFromXcaf`, and `CADShape::SolidCount` (`src/cad/CADKernel.cpp`).
 - **Likely fix:** write each solid explicitly in the STEP product tree and
   repair spherical/trimmed face orientation on STEP import.
-- **Cases:** `tests/fuzz/open/step-3.jsonl`, `step-5.jsonl`, `step-25.jsonl`,
+- **Cases:** `tests/fuzz/open/step-5.jsonl`, `step-25.jsonl`,
   `step-46.jsonl`.
 
 ## Kernel

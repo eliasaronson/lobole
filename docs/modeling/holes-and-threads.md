@@ -108,6 +108,13 @@ face, cosmetic by default; a modelled one cuts the real helical groove.
   removes material elsewhere. The warning reminds that sketch coordinates are
   measured from the sketch plane's origin.
 - Reference (Derived ghost) bodies are never drilled.
+- **Turns with its part.** A bore's cylinder, its counterbore, countersink
+  and drill point are built about the hole's own frame (the sketch plane's
+  u, v and normal, or the pattern's joint frame), so their seams sit where
+  they did when the part is turned: built about the world's axes, a bore
+  through an edge of a turned part split into another number of faces
+  (`HoleFeature.cpp`, `ToolAxes`; `tests/fuzz/cases/moved-2.jsonl` and
+  `moved-22.jsonl`, replayed with the turned copy by `fuzz_corpus_smoke`).
 
 GUI: the Hole tool (`###tb_hole`: pick a flat face, click the centres). The
 editor's **Drilled for** combo lists the clearance table's own sizes (so it

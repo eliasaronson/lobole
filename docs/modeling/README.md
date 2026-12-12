@@ -2759,26 +2759,40 @@ of the seven `--metamorphic` classes:
 
 - `moved`: replay every accepted step translated `(1000, -700, 300)` mm and
   turned `37°` about `(1, 2, 3)` (world planes mapped to a `DatumPlane` where
-  supported): refusal/acceptance, volume to `1e-9` relative, solid count and
-  face count must match.
+  supported): refusal/acceptance, volume within the two builds' slack
+  (below), solid count and face count must match.
 - `mirror`: a mirror `Pattern` of the final body must leave a valid copy with
-  `2 * V(a)` to `1e-9` relative and matching face counts by surface kind.
+  `2 * V(a)` within the slack and matching face counts by surface kind.
 - `order`: each `Fillet` or `Chamfer` of two or more edges rebuilt with its
-  edges reversed must match outcome, volume to `1e-9` relative, and element
-  names.
+  edges reversed must match outcome, volume within the slack, bbox, and
+  element names.
 - `self`: `A - A'` empty, `A u A'` and `A n A'` single valid solids of `V(A)`
-  to `1e-9` relative, and `A u A''` (`A''` translated `1e-6` mm along a
+  within A's slack, and `A u A''` (`A''` translated `1e-6` mm along a
   seeded unit direction) valid in `[V(A), V(A) + area * 1e-6]`.
 - `split`: a `Split` at the mid-plane of the largest extent produces valid
-  pieces whose volumes sum to `V(A)` to `1e-9` relative.
+  pieces whose volumes sum to `V(A)` within the slack.
 - `step`: `export_step` + `import_step(keep_origin: true)` preserves validity,
-  body count, volumes to `1e-9` relative, solid and face counts, and the last
+  body count, volumes within the slack, solid and face counts, and the last
   `Fillet`/`Chamfer` replayed onto the pre-blend STEP import matches the
   built result.
 - `scan`: stepping the base height and first sized later feature across 50
   values `0.01 mm` apart checks the base against its closed-form volume to
   `1e-9` relative, and checks later steps for mid-range refusals or volume
   jumps.
+
+**The slack.** Each of these builds one solid twice, by another path, and
+two valid B-Reps of one solid are not one number: OpenCASCADE holds each to
+its tolerance (approximated intersections and blends, edges known to within
+their tolerance, never less than Confusion, 1e-7 mm), and each volume is
+integrated with the uncertainty `cad::Integrate` reports. So two volumes
+agree when they differ by no more than the sum of each body's `area *
+max(tolerance, 1e-7 mm) + volume_uncertainty` (`mass_properties`'
+`surface_area_mm2` and `volume_uncertainty_mm3`, `check_geometry`'s
+`max_tolerance_mm`; `_volume_slack` in `tools/fuzz_design.py`). A fixed
+`1e-9` relative held a sphere cut or a fillet tighter than its own B-Rep is
+defined; doubles at a metre (2e-13 mm) and STEP's 12-digit reals (5e-10 mm
+at a metre) sit far under it. A face count, a solid count and a refusal are
+still held exactly.
 
 `--metamorphic` draws any randomness from a second `random.Random(seed)`, so no
 seed builds another design and `GENERATOR_VERSION` stays untouched.
@@ -2812,7 +2826,8 @@ class, gist, generator, design, conditions?}}`, then the minimised design's
 that depends on timing is replayed under `tools/with-cpu-load.sh`.
 
 A fixed case lands in `tests/fuzz/cases/<class>-<seed>.jsonl`, which
-`fuzz_corpus_smoke` replays (both as recorded and with every check); one not
+`fuzz_corpus_smoke` replays (both as recorded and with every check, the
+metamorphic ones too for a case one of them found); one not
 fixed goes to [known-bugs.md](../known-bugs.md) with its case in
 `tests/fuzz/open/`, which nothing runs until it moves. `tools/fuzz.py case
 RUN/<seed>.json` writes a case cut at its failing step, for a failure fixed

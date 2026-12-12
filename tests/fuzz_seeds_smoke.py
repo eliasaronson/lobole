@@ -41,35 +41,33 @@ GENERATOR = 1
 # baseline rows on SEEDS.
 SEEDS = list(range(40))
 
-# Seeds moved to tests/fuzz/open/<class>-<seed>.jsonl (and docs/known-bugs.md)
-# under --metamorphic: they still run the base checks and boolean identities
-# here, and skip the seven metamorphic end checks until their open case fixes
-# and moves to tests/fuzz/cases/.
+# Seeds that fail a metamorphic check, by the first class each fails, for a
+# bug in docs/known-bugs.md with its case in tests/fuzz/open/ (self: the
+# nudged self-union; step: the STEP round trip; order: a chamfer's edge
+# order). They still run the base checks and boolean identities here, and
+# skip the seven metamorphic end checks until that bug is fixed. A seed
+# failing self in one run and not the next (what the kernel builds depends
+# on what the process built before) stays listed.
 OPEN_METAMORPHIC = {
     0: "self",
-    2: "moved",
-    3: "step",
+    2: "self",
+    3: "self",
     5: "step",
     6: "self",
-    7: "split",
+    7: "order",
     9: "self",
-    14: "moved",
+    14: "self",
     15: "self",
-    16: "self",
-    17: "moved",
-    18: "moved",
+    17: "self",
+    18: "self",
     19: "self",
-    22: "moved",
-    24: "split",
     25: "step",
-    26: "self",
     27: "self",
     30: "self",
     34: "self",
-    35: "moved",
-    37: "split",
-    38: "moved",
-    39: "moved",
+    35: "self",
+    38: "self",
+    39: "self",
 }
 
 # OpenCASCADE version prefix -> {seed: the class that kernel fails it as}.

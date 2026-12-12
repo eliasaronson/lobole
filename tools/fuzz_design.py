@@ -645,7 +645,10 @@ def check_step(step, before, answer, geometry, part_volume, boxes=None):
 
 
 def same_bodies(a, b, rel=1e-9, what="rebuild"):
-    """Two digests' bodies agree: the same set, volume, bbox and solids."""
+    """Two digests' bodies agree: the same set, volume, bbox and solids.
+    Bodies that carry `slack_mm3` (_with_slack: two builds of one solid
+    that took different paths) agree in volume within it (CONFUSION_MM);
+    the rest to `rel`."""
     ka = {x["created_by"]: x for x in a}
     kb = {x["created_by"]: x for x in b}
     if set(ka) != set(kb):
@@ -653,7 +656,12 @@ def same_bodies(a, b, rel=1e-9, what="rebuild"):
     for c in ka:
         x, y = ka[c], kb[c]
         scale = max(abs(x["volume_mm3"]), 1.0)
-        if abs(x["volume_mm3"] - y["volume_mm3"]) > rel * scale:
+        if "slack_mm3" in x and "slack_mm3" in y:
+            agree = _same_volume(x["volume_mm3"], x["slack_mm3"],
+                                 y["volume_mm3"], y["slack_mm3"])
+        else:
+            agree = abs(x["volume_mm3"] - y["volume_mm3"]) <= rel * scale
+        if not agree:
             raise Failure(what, f"body {x.get('name')} volume "
                           f"{x['volume_mm3']!r} vs {y['volume_mm3']!r}")
         size = max(max(abs(v) for v in x["bbox_max"] + x["bbox_min"]), 1.0)
@@ -829,13 +837,72 @@ def _solids(b):
     return 1 if s is None else s
 
 
-def _body_metrics(bodies, els):
-    """Per creating-feature sorted list of (volume_mm3, solids, face_count)."""
+# How far two volumes of the SAME solid, built two ways, may honestly
+# differ. The metamorphic checks build a body twice -- turned 37 degrees and
+# moved a metre, written to STEP and read back, cut into pieces, mirrored, or
+# fused with itself -- and compare the volumes. They are not two roundings
+# of one number:
+#
+# - each build is a B-Rep that OpenCASCADE holds to its TOLERANCE, not
+#   exactly: an intersection or a blend's surface is approximated, and the
+#   edges and vertices are known only to within their tolerance (never less
+#   than Precision::Confusion, 1e-7 mm). Two valid B-Reps of one solid can
+#   therefore enclose volumes that differ by up to the surface area times
+#   that tolerance, on each side: A * t. A box's planes intersect exactly,
+#   so its t stays at 1e-7 mm; a fillet's or a sphere cut's edges carry
+#   1e-6..1e-4 mm, which on a few thousand mm^2 is 1e-3..1e-1 mm^3;
+# - each volume is integrated face by face with an uncertainty the
+#   integrator reports (cad::Integrate, volume_uncertainty_mm3), near zero
+#   where its fixed rule is exact;
+# - the rest is far below both: doubles at a metre round at 2e-13 mm, and
+#   STEP's reals are written to 12 significant digits (6.28318530718), 5e-10
+#   mm at a metre, under Confusion; a relative 1e-12 covers the sums.
+#
+# So a pair agrees when |Va - Vb| <= slack(a) + slack(b), each body's
+# slack = A * max(t, 1e-7) + U, read off the body as built (_volume_slack).
+# A fixed 1e-9 relative held a sphere cut or a fillet to less than its own
+# B-Rep defines; a wrong answer (a lost cut, a missing piece) still misses
+# by orders of magnitude more, and a face count or a refusal that differs is
+# held exactly, whatever the volume.
+CONFUSION_MM = 1e-7
+
+
+def _volume_slack(run):
+    """Per body, in get_state's order: area * max(tolerance, 1e-7 mm) +
+    the integrator's volume uncertainty, mm^3 (see CONFUSION_MM)."""
+    tol = {}
+    for row in run.call("check_geometry", {}).get("bodies", []):
+        tol[row.get("body", -1)] = row.get("max_tolerance_mm") or 0.0
     out = {}
-    for b, eb in zip(bodies, els.get("bodies", [])):
+    for row in run.call("mass_properties", {}).get("bodies", []):
+        i = row.get("body", -1)
+        t = max(tol.get(i, 0.0), CONFUSION_MM)
+        out[i] = (row.get("surface_area_mm2", 0.0) * t +
+                  (row.get("volume_uncertainty_mm3") or 0.0))
+    return [out.get(i, 0.0) for i in range(max(out, default=-1) + 1)]
+
+
+def _with_slack(run, bodies):
+    """`bodies` (run.bodies()) each with its `slack_mm3`."""
+    slack = _volume_slack(run)
+    return [dict(b, slack_mm3=slack[i] if i < len(slack) else 0.0)
+            for i, b in enumerate(bodies)]
+
+
+def _same_volume(va, sa, vb, sb):
+    """Two volumes of one solid agree within their slacks (CONFUSION_MM)."""
+    return abs(va - vb) <= sa + sb + 1e-12 * max(abs(va), abs(vb), 1.0)
+
+
+def _body_metrics(bodies, els, slack=None):
+    """Per creating-feature sorted list of (volume_mm3, solids, face_count,
+    slack_mm3); slack per body as _volume_slack gives it (0 without)."""
+    out = {}
+    for i, (b, eb) in enumerate(zip(bodies, els.get("bodies", []))):
         nfaces = len(eb.get("faces", [])) + eb.get("unnamed_faces", 0)
+        sl = slack[i] if slack is not None and i < len(slack) else 0.0
         out.setdefault(b["created_by"], []).append(
-            (b["volume_mm3"], _solids(b), nfaces))
+            (b["volume_mm3"], _solids(b), nfaces, sl))
     for rows in out.values():
         rows.sort()
     return out
@@ -916,11 +983,14 @@ def check_moved_step(orig_info, moved_limit, moved_metrics, step_k=None):
                 "moved",
                 f"step {step_k}: body count for {cid}: {len(o_rows)} vs "
                 f"{len(m_rows)}", step_k)
-        for (vo, so, fo), (vm, sm, fm) in zip(o_rows, m_rows):
-            if abs(vo - vm) > 1e-9 * max(abs(vo), 1.0):
+        for o_row, m_row in zip(o_rows, m_rows):
+            vo, so, fo, lo = (tuple(o_row) + (0.0,))[:4]
+            vm, sm, fm, lm = (tuple(m_row) + (0.0,))[:4]
+            if not _same_volume(vo, lo, vm, lm):
                 raise Failure(
                     "moved",
-                    f"step {step_k}: volume {vo!r} vs {vm!r}", step_k)
+                    f"step {step_k}: volume {vo!r} vs {vm!r} (slack "
+                    f"{lo + lm:.3g} mm3)", step_k)
             if so != sm:
                 raise Failure(
                     "moved",
@@ -1084,38 +1154,48 @@ def check_moved(run, d, design, step_records):
                 run.call("undo", {}, k)
             check_moved_step(orig_info, moved_limit, None, k)
             continue
-        moved_metrics = _body_metrics(run.bodies(), run.elements())
+        moved_metrics = _body_metrics(run.bodies(), run.elements(),
+                                      _volume_slack(run))
         check_moved_step(orig_info, None, moved_metrics, k)
         before = after
 
 
 def check_mirror_result(orig_vol, orig_kinds, mirror_bodies, mirror_els,
-                        pat_id, ax, offset):
-    """Verify mirrored copy has identical volume and face counts by kind."""
+                        pat_id, ax, offset, orig_slack=0.0, mirror_slack=None):
+    """Verify mirrored copy has identical volume and face counts by kind.
+    Volumes agree within each side's slack (CONFUSION_MM): `orig_slack`
+    the source's, `mirror_slack` per body of `mirror_bodies`."""
     from collections import Counter
-    paired = [(b, eb) for b, eb in zip(mirror_bodies, mirror_els.get("bodies", []))
+    slack = list(mirror_slack or [])
+    paired = [(b, eb, slack[i] if i < len(slack) else 0.0)
+              for i, (b, eb) in enumerate(zip(mirror_bodies,
+                                              mirror_els.get("bodies", [])))
               if b["created_by"] == pat_id]
     if len(paired) < 2:
         raise Failure("mirror", f"mirror produced {len(paired)} bodies, "
                       f"expected >= 2")
-    total_vol = sum(b["volume_mm3"] for b, _ in paired)
-    tol = 1e-9 * max(abs(orig_vol), 1.0)
-    if abs(total_vol - 2.0 * orig_vol) > 2.0 * tol:
+    total_vol = sum(b["volume_mm3"] for b, _, _ in paired)
+    total_slack = sum(sl for _, _, sl in paired)
+    if not _same_volume(total_vol, total_slack, 2.0 * orig_vol,
+                        2.0 * orig_slack):
         raise Failure("mirror", f"mirrored pair volume {total_vol!r} vs "
                       f"2 * {orig_vol!r}")
-    mirrored = [(b, eb) for b, eb in paired
+    mirrored = [(b, eb, sl) for b, eb, sl in paired
                 if b["bbox_min"][ax] >= offset - 1e-4]
     if not mirrored:
         raise Failure("mirror", f"no mirrored copy past plane at {offset}")
-    mir_vol = sum(b["volume_mm3"] for b, _ in mirrored)
-    if abs(mir_vol - orig_vol) > tol:
+    mir_vol = sum(b["volume_mm3"] for b, _, _ in mirrored)
+    if not _same_volume(mir_vol, sum(sl for _, _, sl in mirrored), orig_vol,
+                        orig_slack):
         raise Failure("mirror", f"mirrored copy volume {mir_vol!r} vs "
                       f"{orig_vol!r}")
-    mir_kinds = Counter(f["kind"] for _, eb in mirrored for f in eb["faces"])
+    mir_kinds = Counter(f["kind"] for _, eb, _ in mirrored
+                        for f in eb["faces"])
     if mir_kinds != orig_kinds:
         raise Failure("mirror", f"face kinds {dict(mir_kinds)} vs "
                       f"{dict(orig_kinds)}")
-    all_kinds = Counter(f["kind"] for _, eb in paired for f in eb["faces"])
+    all_kinds = Counter(f["kind"] for _, eb, _ in paired
+                        for f in eb["faces"])
     want_all = {k: 2 * v for k, v in orig_kinds.items()}
     if dict(all_kinds) != want_all:
         raise Failure("mirror", f"pair face kinds {dict(all_kinds)} vs "
@@ -1130,6 +1210,9 @@ def check_mirror(run, mrng, final, orig_els):
     src_ids = sorted({b["created_by"] for b in final})
     src_id = mrng.choice(src_ids)
     orig_vol = sum(b["volume_mm3"] for b in final if b["created_by"] == src_id)
+    final_slack = _volume_slack(run)
+    orig_slack = sum(final_slack[i] for i, b in enumerate(final)
+                     if b["created_by"] == src_id and i < len(final_slack))
     orig_kinds = Counter(
         f["kind"] for b in orig_els.get("bodies", [])
         if b["created_by"] == src_id for f in b.get("faces", []))
@@ -1156,7 +1239,7 @@ def check_mirror(run, mrng, final, orig_els):
         if not geom.get("valid", True):
             raise Failure("mirror", f"mirror invalid: {geom.get('bodies')}")
         check_mirror_result(orig_vol, orig_kinds, run.bodies(), run.elements(),
-                            pat_id, ax, offset)
+                            pat_id, ax, offset, orig_slack, _volume_slack(run))
     except Failure as f:
         if f.cls in ("crash", "hang", "internal", "nonfinite", "mirror"):
             raise
@@ -1231,7 +1314,7 @@ def check_order(run, d, design):
             raise Failure("order", f"step {k} reversed: {f.cls}: {f.message}", k)
         rev_bodies = rev_names = None
         if rev_limit is None:
-            rev_bodies = run.bodies()
+            rev_bodies = _with_slack(run, run.bodies())
             rev_names = _element_name_map(run.elements())
             for _ in rev_sent:
                 run.call("undo", {}, k)
@@ -1241,7 +1324,7 @@ def check_order(run, d, design):
         _, after, orig_limit = run.run_step(k, orig_step, before)
         orig_bodies = orig_names = None
         if orig_limit is None:
-            orig_bodies = run.bodies()
+            orig_bodies = _with_slack(run, run.bodies())
             orig_names = _element_name_map(run.elements())
         check_order_pair(orig_limit, rev_limit, orig_bodies, rev_bodies,
                          orig_names, rev_names, k)
@@ -1281,13 +1364,16 @@ def _shift_ids(obj, offset):
 
 
 def check_self_results(va, area_a, a_solids, sub_ans, union_bodies, union_geom,
-                       inter_bodies, inter_geom, nudged_bodies, nudged_geom):
-    """Check A - A' empty, A u A' == V(A), A n A' == V(A), and A u A'' bounds."""
+                       inter_bodies, inter_geom, nudged_bodies, nudged_geom,
+                       slack_a=0.0):
+    """Check A - A' empty, A u A' == V(A), A n A' == V(A), and A u A'' bounds.
+    A result's volume agrees with V(A) within A's slack (CONFUSION_MM) on
+    each side: it is a third B-Rep of the same solid."""
     sub_failed = sub_ans.get("regen", {}).get("failed", [])
     if not sub_failed or "empty" not in (
             sub_failed[0].get("error") or "").lower():
         raise Failure("self", f"A - A' was not refused as empty: {sub_ans}")
-    tol = 1e-9 * max(abs(va), 1.0)
+    tol = 2.0 * slack_a + 1e-12 * max(abs(va), 1.0)
     for label, bodies, geom in (("A u A'", union_bodies, union_geom),
                                 ("A n A'", inter_bodies, inter_geom)):
         if not geom.get("valid", True):
@@ -1315,7 +1401,7 @@ def check_self_results(va, area_a, a_solids, sub_ans, union_bodies, union_geom,
                       f"[{va!r}, {hi!r}]")
 
 
-def check_self(run, d, mrng, sent_all, final, area_map):
+def check_self(run, d, mrng, sent_all, final, area_map, slack_map=None):
     """Self-boolean checks: A - A' empty, A u A' and A n A' equal A,
     and A u A'' (moved 1e-6 mm) in [V(A), V(A) + area * 1e-6]."""
     if not final or not sent_all:
@@ -1331,6 +1417,7 @@ def check_self(run, d, mrng, sent_all, final, area_map):
     va = target["volume_mm3"]
     a_solids = _solids(target)
     area_a = area_map.get(a_id, 0.0)
+    slack_a = (slack_map or {}).get(a_id, 0.0)
     offset = 10000
     a_prime_id = a_id + offset
 
@@ -1435,11 +1522,15 @@ def check_self(run, d, mrng, sent_all, final, area_map):
         raise Failure("self", f"{f.cls}: {f.message}")
 
     check_self_results(va, area_a, a_solids, sub_ans, union_bodies, union_geom,
-                       inter_bodies, inter_geom, nudged_bodies, nudged_geom)
+                       inter_bodies, inter_geom, nudged_bodies, nudged_geom,
+                       slack_a)
 
 
-def check_split_result(orig_vol, pieces, geom):
-    """Verify split pieces are valid, >= 2, and sum to original volume."""
+def check_split_result(orig_vol, pieces, geom, orig_slack=0.0,
+                       pieces_slack=0.0):
+    """Verify split pieces are valid, >= 2, and sum to original volume
+    within the body's and the pieces' slacks (CONFUSION_MM): each piece is
+    a new B-Rep, its cut faces exact but its old ones re-trimmed."""
     if not geom.get("valid", True):
         raise Failure("split", f"split invalid: {geom.get('bodies')}")
     if len(pieces) < 2:
@@ -1448,7 +1539,7 @@ def check_split_result(orig_vol, pieces, geom):
         if p.get("volume_mm3", 0.0) <= 0.0 or _solids(p) < 1:
             raise Failure("split", f"bad split piece: {p}")
     tot = sum(p["volume_mm3"] for p in pieces)
-    if abs(tot - orig_vol) > 1e-9 * max(abs(orig_vol), 1.0):
+    if not _same_volume(tot, pieces_slack, orig_vol, orig_slack):
         raise Failure("split", f"pieces sum to {tot!r}, expected {orig_vol!r}")
 
 
@@ -1471,6 +1562,9 @@ def check_split(run, final):
     offset = 0.5 * (target["bbox_min"][ax] + target["bbox_max"][ax])
     split_id = 60
     added = 0
+    final_slack = _volume_slack(run)
+    orig_slack = next((final_slack[i] for i, b in enumerate(final)
+                       if b is target and i < len(final_slack)), 0.0)
     try:
         ans = run.call("add_feature", {"feature": {
             "type": "Split", "name": "MetaSplit", "id": split_id,
@@ -1484,8 +1578,14 @@ def check_split(run, final):
                 return
             raise Failure("split", f"split failed: {msg}")
         geom = run.call("check_geometry", {})
-        pieces = [b for b in run.bodies() if b["created_by"] == split_id]
-        check_split_result(target["volume_mm3"], pieces, geom)
+        now = run.bodies()
+        now_slack = _volume_slack(run)
+        pieces = [b for b in now if b["created_by"] == split_id]
+        pieces_slack = sum(now_slack[i] for i, b in enumerate(now)
+                           if b["created_by"] == split_id
+                           and i < len(now_slack))
+        check_split_result(target["volume_mm3"], pieces, geom, orig_slack,
+                           pieces_slack)
     except Failure as f:
         if f.cls in ("crash", "hang", "internal", "nonfinite", "split"):
             raise
@@ -1505,8 +1605,10 @@ def check_step_roundtrip_pair(orig_info, reimp_info, geom):
     if len(orig_info) != len(reimp_info):
         raise Failure("step", f"body count {len(orig_info)} vs "
                       f"{len(reimp_info)}")
-    for (vo, so, fo), (vr, sr, fr) in zip(orig_info, reimp_info):
-        if abs(vo - vr) > 1e-9 * max(abs(vo), 1.0):
+    for o_row, r_row in zip(orig_info, reimp_info):
+        vo, so, fo, lo = (tuple(o_row) + (0.0,))[:4]
+        vr, sr, fr, lr = (tuple(r_row) + (0.0,))[:4]
+        if not _same_volume(vo, lo, vr, lr):
             raise Failure("step", f"volume {vo!r} vs re-imported {vr!r}")
         if so != sr:
             raise Failure("step", f"solids {so} vs re-imported {sr}")
@@ -1514,8 +1616,10 @@ def check_step_roundtrip_pair(orig_info, reimp_info, geom):
             raise Failure("step", f"face count {fo} vs re-imported {fr}")
 
 
-def check_step_blend_pair(orig_limit, reimp_limit, orig_vol, reimp_vol, geom):
-    """Compare last Fillet/Chamfer on built body vs re-imported STEP body."""
+def check_step_blend_pair(orig_limit, reimp_limit, orig_vol, reimp_vol, geom,
+                          orig_slack=0.0, reimp_slack=0.0):
+    """Compare last Fillet/Chamfer on built body vs re-imported STEP body,
+    the volumes within their slacks (CONFUSION_MM)."""
     if (orig_limit is not None) != (reimp_limit is not None):
         raise Failure(
             "step",
@@ -1525,16 +1629,17 @@ def check_step_blend_pair(orig_limit, reimp_limit, orig_vol, reimp_vol, geom):
         return
     if geom is not None and not geom.get("valid", True):
         raise Failure("step", f"blend on STEP invalid: {geom.get('bodies')}")
-    if abs(orig_vol - reimp_vol) > 1e-9 * max(abs(orig_vol), 1.0):
+    if not _same_volume(orig_vol, orig_slack, reimp_vol, reimp_slack):
         raise Failure("step", f"blend volume built={orig_vol!r} vs "
                       f"step={reimp_vol!r}")
 
 
-def _sorted_step_info(bodies, els):
+def _sorted_step_info(bodies, els, slack=None):
     rows = []
-    for b, eb in zip(bodies, els.get("bodies", [])):
+    for i, (b, eb) in enumerate(zip(bodies, els.get("bodies", []))):
         nfaces = len(eb.get("faces", [])) + eb.get("unnamed_faces", 0)
-        rows.append((b["volume_mm3"], _solids(b), nfaces))
+        sl = slack[i] if slack is not None and i < len(slack) else 0.0
+        rows.append((b["volume_mm3"], _solids(b), nfaces, sl))
     rows.sort()
     return rows
 
@@ -1550,13 +1655,14 @@ def check_step_metamorphic(run, d, design, final, orig_els, step_records):
     fd2_, pre_path = tempfile.mkstemp(prefix="lobole-fuzz-pre-", suffix=".step")
     os.close(fd2_)
     try:
-        orig_info = _sorted_step_info(final, orig_els)
+        orig_info = _sorted_step_info(final, orig_els, _volume_slack(run))
         run.call("export_step", {"path": step_path})
         run.call("add_part", {"name": "StepFinal"})
         run.call("set_active_part", {"part": "StepFinal"})
         run.call("import_step", {"path": step_path, "keep_origin": True})
         geom = run.call("check_geometry", {})
-        reimp_info = _sorted_step_info(run.bodies(), run.elements())
+        reimp_info = _sorted_step_info(run.bodies(), run.elements(),
+                                       _volume_slack(run))
         check_step_roundtrip_pair(orig_info, reimp_info, geom)
 
         blends = [s for s in design if s["op"] in ("fillet", "chamfer")]
@@ -1603,8 +1709,13 @@ def check_step_metamorphic(run, d, design, final, orig_els, step_records):
         reimp_vol = (0.0 if reimp_limit is not None else
                      sum(b["volume_mm3"] for b in after))
         b_geom = None if reimp_limit is not None else run.call("check_geometry", {})
+        orig_slack = (0.0 if orig_limit is not None else
+                      sum((tuple(m) + (0.0,))[3]
+                          for ms in blend_rec["bodies"].values() for m in ms))
+        reimp_slack = (0.0 if reimp_limit is not None else
+                       sum(_volume_slack(run)))
         check_step_blend_pair(orig_limit, reimp_limit, orig_vol, reimp_vol,
-                              b_geom)
+                              b_geom, orig_slack, reimp_slack)
     except Failure as f:
         if f.cls in ("crash", "hang", "internal", "nonfinite", "step"):
             raise
@@ -1803,13 +1914,17 @@ def metamorphic_checks(run, d, seed, design, sent_all, final, step_records):
         idx = row.get("body", -1)
         if 0 <= idx < len(final) and "surface_area_mm2" in row:
             area_map[final[idx]["created_by"]] = row["surface_area_mm2"]
+    # Read now: the checks below rebuild the project before check_self.
+    slack = _volume_slack(run)
+    slack_map = {b["created_by"]: slack[i] for i, b in enumerate(final)
+                 if i < len(slack)}
 
     check_mirror(run, mrng, final, orig_els)
     check_split(run, final)
     check_step_metamorphic(run, d, design, final, orig_els, step_records)
     check_moved(run, d, design, step_records)
     check_order(run, d, design)
-    check_self(run, d, mrng, sent_all, final, area_map)
+    check_self(run, d, mrng, sent_all, final, area_map, slack_map)
     check_scan(run, d, design)
 
 
@@ -1857,7 +1972,8 @@ def generate_and_run(d, seed, max_steps=8, log=None, metamorphic=None):
                 prev_els = run.elements()
                 step_records.append({
                     "k": k, "limit": None, "sent": sent,
-                    "bodies": _body_metrics(run.bodies(), prev_els)})
+                    "bodies": _body_metrics(run.bodies(), prev_els,
+                                            _volume_slack(run))})
             else:
                 prev_els = None
         end_checks(run, d, sent_all, before)
@@ -1898,7 +2014,8 @@ def run_design(d, design, log=None, metamorphic=None, seed=0):
             if use_meta:
                 step_records.append({
                     "k": k, "limit": None, "sent": sent,
-                    "bodies": _body_metrics(run.bodies(), run.elements())})
+                    "bodies": _body_metrics(run.bodies(), run.elements(),
+                                            _volume_slack(run))})
         end_checks(run, d, sent_all, before)
         if use_meta:
             metamorphic_checks(run, d, seed, design, sent_all, before,
@@ -2116,6 +2233,11 @@ def self_test():
         m_orig, None, {100: [(1000.0, 1, 7)]}, 0))
     expect_class("moved", lambda: check_moved_step(
         m_orig, "fillet refused", None, 1))
+    # Within the two bodies' slacks it holds; past their sum it does not.
+    s_orig = {"limit": None, "bodies": {100: [(1000.0, 1, 6, 1e-3)]}}
+    check_moved_step(s_orig, None, {100: [(1000.0015, 1, 6, 1e-3)]}, 0)
+    expect_class("moved", lambda: check_moved_step(
+        s_orig, None, {100: [(1000.0025, 1, 6, 1e-3)]}, 0))
     # 2. mirror
     m_seed = dict(box, created_by=51, bbox_min=[0, 0, 0], bbox_max=[10, 10, 10])
     m_copy = dict(box, created_by=51, bbox_min=[30, 0, 0], bbox_max=[40, 10, 10])
