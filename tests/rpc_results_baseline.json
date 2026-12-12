@@ -76,16 +76,6 @@
    "why": "a JSON Schema document (draft 2020-12), made from the row's grammar: its own language, not an answer's keys"
   },
   {
-   "struct": "FeatureAdded",
-   "field": "report",
-   "why": "a feature's own report (ReportJson: a worm's, wheel's, cam profile's, cradle's, boolean's or snap hook's), one shape per type, as StateFeature.more carries it; to type: a variant over the feature types' reports"
-  },
-  {
-   "struct": "FeatureModified",
-   "field": "report",
-   "why": "a snap hook's report (SnapHookFeature::ReportJson), as add_feature answers it; to type: with add_feature's, a variant over the feature types' reports"
-  },
-  {
    "struct": "MotionTrace",
    "field": "points_mm",
    "why": "one [x, y, z] mm per sample, or null where the sample did not solve: the row grammar has no array of a nullable (number[3]|null[])"

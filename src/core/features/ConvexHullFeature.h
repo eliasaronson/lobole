@@ -54,15 +54,7 @@ public:
   }
 
   [[nodiscard]] nlohmann::json ReportJson() const;
-
-  // Feature ids of sources (bodies by producing feature id, SketchFeature ids,
-  // FrameFeature ids).
-  std::vector<uint64_t> sources;
-  bool reference = false;
-  bool hasDeflection = false;
-  ExprValue deflectionMm{0.0};
-
-private:
+  // Session-only, rebuilt by Execute: what it built (ReportJson's).
   struct Report {
     bool built = false;
     double deflectionMm = 0.0;
@@ -70,5 +62,12 @@ private:
     size_t faces = 0;
     std::string summary;
   };
-  Report m_report;
+  Report report;
+
+  // Feature ids of sources (bodies by producing feature id, SketchFeature ids,
+  // FrameFeature ids).
+  std::vector<uint64_t> sources;
+  bool reference = false;
+  bool hasDeflection = false;
+  ExprValue deflectionMm{0.0};
 };

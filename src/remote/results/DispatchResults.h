@@ -196,11 +196,198 @@ struct StateJointFrame {
 };
 LOBOLE_RESULT(StateJointFrame, origin, x, y, z)
 
+// --- a feature's report ------------------------------------------------------
+//
+// What a feature says about what it built (its ReportJson), one struct per
+// feature type that reports, read back strictly from the feature's JSON
+// (remote::FeatureReportOf): add_feature answers it, modify_feature a snap
+// hook's, get_state a worm's, wheel's, cam profile's or snap hook's.
+// Lengths in mm, angles in degrees.
+
+// A worm pair's self-locking at one friction.
+struct WormLockingRow {
+  std::string condition;
+  double mu;
+  double friction_angle_deg;
+  bool self_locking;
+  double efficiency;
+};
+LOBOLE_RESULT(WormLockingRow, condition, mu, friction_angle_deg, self_locking,
+              efficiency)
+
+// A Worm (WormFeature::ReportJson).
+struct WormReport {
+  double module;
+  double pitch_diameter;
+  double diameter_quotient;
+  double tip_diameter;
+  double root_diameter;
+  double axial_pitch;
+  double lead;
+  double lead_angle_deg;
+  double length;
+  std::vector<WormLockingRow> locking;
+};
+LOBOLE_RESULT(WormReport, module, pitch_diameter, diameter_quotient,
+              tip_diameter, root_diameter, axial_pitch, lead, lead_angle_deg,
+              length, locking)
+
+// A WormWheel (WormWheelFeature::ReportJson).
+struct WormWheelReport {
+  double module;
+  int teeth;
+  double pitch_diameter;
+  double centre_distance;
+  double throat_diameter;
+  double tip_diameter;
+  double tip_crest;
+  double tip_crest_z;
+  double tip_crest_diameter;
+  double root_diameter;
+  double throat_arc_deg;
+  double face_width;
+  double worm_pitch_diameter;
+  double lead_angle_deg;
+  double ratio;
+  std::vector<WormLockingRow> locking;
+  int sections;
+  double hob_seconds;
+  std::string teeth_cut;
+  bool reused;
+  std::optional<std::string> note;
+};
+LOBOLE_RESULT(WormWheelReport, module, teeth, pitch_diameter, centre_distance,
+              throat_diameter, tip_diameter, tip_crest, tip_crest_z,
+              tip_crest_diameter, root_diameter, throat_arc_deg, face_width,
+              worm_pitch_diameter, lead_angle_deg, ratio, locking, sections,
+              hob_seconds, teeth_cut, reused, note)
+
+// A cam's drop: where, and by how much (mm, or degrees for a follower
+// that turns).
+struct CamDropRow {
+  double at_deg;
+  std::optional<double> height_mm;
+  std::optional<double> height_deg;
+};
+LOBOLE_RESULT(CamDropRow, at_deg, height_mm, height_deg)
+
+struct CamFollowerRow {
+  std::string kind;
+  std::string motion;
+  double radius_mm;
+};
+LOBOLE_RESULT(CamFollowerRow, kind, motion, radius_mm)
+
+// A CamProfile (CamProfileFeature::ReportJson): its rise in mm, or in
+// degrees for a follower that turns.
+struct CamProfileReport {
+  double base_radius_mm;
+  double width_mm;
+  double max_radius_mm;
+  std::optional<double> rise_mm;
+  std::optional<double> rise_deg;
+  double fit_deviation_mm;
+  double max_pressure_angle_deg;
+  double max_pressure_at_deg;
+  double min_convex_radius_mm;
+  std::optional<double> min_concave_radius_mm;
+  std::optional<double> flat_face_width_mm;
+  std::vector<CamDropRow> drops;
+  CamFollowerRow follower;
+  std::vector<std::string> derived;
+};
+LOBOLE_RESULT(CamProfileReport, base_radius_mm, width_mm, max_radius_mm,
+              rise_mm, rise_deg, fit_deviation_mm, max_pressure_angle_deg,
+              max_pressure_at_deg, min_convex_radius_mm, min_concave_radius_mm,
+              flat_face_width_mm, drops, follower, derived)
+
+// A Cradle (CradleFeature::ReportJson).
+struct CradleReport {
+  double clearance_mm;
+  std::string clearance_from;
+  double resolution_mm;
+  std::optional<std::string> resolution_note;
+  double deviation_mm;
+  size_t cells;
+  double estimate_s;
+  size_t triangles;
+  std::optional<double> tool_deflection_mm;
+  std::optional<double> target_deflection_mm;
+};
+LOBOLE_RESULT(CradleReport, clearance_mm, clearance_from, resolution_mm,
+              resolution_note, deviation_mm, cells, estimate_s, triangles,
+              tool_deflection_mm, target_deflection_mm)
+
+// A mesh Boolean (BooleanFeature::ReportJson): its B-Rep operands'
+// tessellation; a B-Rep boolean reports nothing.
+struct BooleanMeshReport {
+  bool mesh;
+  size_t triangles;
+  std::optional<double> target_deflection_mm;
+  std::optional<double> tool_deflection_mm;
+};
+LOBOLE_RESULT(BooleanMeshReport, mesh, triangles, target_deflection_mm,
+              tool_deflection_mm)
+
+// A ConvexHull (ConvexHullFeature::ReportJson).
+struct ConvexHullReport {
+  double deflection_mm;
+  size_t points;
+  size_t faces;
+  std::string sources;
+};
+LOBOLE_RESULT(ConvexHullReport, deflection_mm, points, faces, sources)
+
+// A SnapHook (SnapHookFeature::ReportJson): its sizes, where it stands,
+// its root's strain, and -- printed -- the limit it is held to and the
+// forces.
+struct SnapHookReport {
+  double length_mm;
+  double thickness_mm;
+  double tip_thickness_mm;
+  double width_mm;
+  double undercut_mm;
+  double lip_mm;
+  double root_radius_mm;
+  double insertion_deg;
+  double retention_deg;
+  std::array<double, 3> at_mm;
+  std::array<double, 3> axis;
+  std::array<double, 3> toward;
+  std::vector<std::string> derived;
+  double nominal_strain_pct;
+  double concentration;
+  double root_strain_pct;
+  double tip_slope_deg;
+  double elastica_deflection_mm;
+  double linear_overstates_pct;
+  std::optional<std::string> flex_plane;
+  std::optional<double> limit_pct;
+  std::optional<std::string> limit_from;
+  std::optional<std::string> limit_source;
+  std::optional<double> design_factor;
+  std::optional<double> permissible_strain_pct;
+  std::optional<bool> within_limit;
+  std::optional<double> deflection_force_n;
+  std::optional<double> insertion_force_n;
+  std::optional<remote::Nullable<double>> removal_force_n;
+  std::optional<double> friction;
+  std::optional<std::string> friction_from;
+};
+LOBOLE_RESULT(SnapHookReport, length_mm, thickness_mm, tip_thickness_mm,
+              width_mm, undercut_mm, lip_mm, root_radius_mm, insertion_deg,
+              retention_deg, at_mm, axis, toward, derived, nominal_strain_pct,
+              concentration, root_strain_pct, tip_slope_deg,
+              elastica_deflection_mm, linear_overstates_pct, flex_plane,
+              limit_pct, limit_from, limit_source, design_factor,
+              permissible_strain_pct, within_limit, deflection_force_n,
+              insertion_force_n, removal_force_n, friction, friction_from)
+
 // A feature row: the keys every feature's serializer writes, then what
-// get_state adds. The rest -- each feature type's own parameters
-// (DocumentIO::FeatureToJson, one shape per type), a worm's, wheel's, cam
-// profile's or snap hook's `report` and a fitted datum's `fitted` -- is in
-// `more`.
+// get_state adds (a worm's, wheel's, cam profile's or snap hook's
+// `report`). The rest -- each feature type's own parameters
+// (DocumentIO::FeatureToJson, one shape per type) and a fitted datum's
+// `fitted` -- is in `more`.
 struct StateFeature {
   std::string type;
   std::string name;
@@ -224,13 +411,17 @@ struct StateFeature {
   std::optional<StateRecognition> recognition;
   std::optional<std::vector<StateHole>> holes;
   std::optional<StateJointFrame> joint_frame;
+  std::optional<std::variant<WormReport, WormWheelReport, CamProfileReport,
+                             SnapHookReport>>
+      report;
   remote::FreeObject more;
 };
 LOBOLE_RESULT_OPEN(StateFeature, type, name, id, material, mass_override,
                    appearance, face_appearance, suppressed, index, error,
                    after_earlier_failure, build, warning,
                    face_appearance_unresolved, stale, stale_reason, follow,
-                   template_changed, expanded, recognition, holes, joint_frame)
+                   template_changed, expanded, recognition, holes, joint_frame,
+                   report)
 
 // What a guarded write names as expect_revision (remote::PartRevision).
 struct StateRevision {

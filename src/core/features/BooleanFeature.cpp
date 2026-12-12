@@ -45,7 +45,7 @@ bool BooleanFeature::Execute(RegenContext& ctx) {
     return false;
   }
 
-  m_meshReport = MeshReport{};
+  meshReport = MeshReport{};
   // A mesh operand runs on triangles, through manifold.
   if (target->IsMesh() || tool->IsMesh())
     return ExecuteMesh(ctx, target, tool);
@@ -169,10 +169,10 @@ bool BooleanFeature::ExecuteMesh(RegenContext& ctx,
                      "intersect the target"
                    : "union added no material — the bodies are disjoint or "
                      "the tool is inside the target");
-  m_meshReport.mesh = true;
-  m_meshReport.targetDeflectionMm = dTarget;
-  m_meshReport.toolDeflectionMm = dTool;
-  m_meshReport.triangles = result.TriangleCount();
+  meshReport.mesh = true;
+  meshReport.targetDeflectionMm = dTarget;
+  meshReport.toolDeflectionMm = dTool;
+  meshReport.triangles = result.TriangleCount();
   // The target's meshSince carries on; a B-Rep target is made a mesh here.
   const std::string since = target->IsMesh()
                                 ? target->meshSince
@@ -195,12 +195,12 @@ bool BooleanFeature::ExecuteMesh(RegenContext& ctx,
 }
 
 nlohmann::json BooleanFeature::ReportJson() const {
-  if (!m_meshReport.mesh)
+  if (!meshReport.mesh)
     return nullptr;
-  nlohmann::json j = {{"mesh", true}, {"triangles", m_meshReport.triangles}};
-  if (m_meshReport.targetDeflectionMm > 0.0)
-    j["target_deflection_mm"] = m_meshReport.targetDeflectionMm;
-  if (m_meshReport.toolDeflectionMm > 0.0)
-    j["tool_deflection_mm"] = m_meshReport.toolDeflectionMm;
+  nlohmann::json j = {{"mesh", true}, {"triangles", meshReport.triangles}};
+  if (meshReport.targetDeflectionMm > 0.0)
+    j["target_deflection_mm"] = meshReport.targetDeflectionMm;
+  if (meshReport.toolDeflectionMm > 0.0)
+    j["tool_deflection_mm"] = meshReport.toolDeflectionMm;
   return j;
 }

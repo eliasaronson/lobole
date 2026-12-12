@@ -264,7 +264,7 @@ double CradleFeature::BuildCostS(const std::vector<Body>& input,
 }
 
 bool CradleFeature::Execute(RegenContext& ctx) {
-  m_report = Report{};
+  report = Report{};
   const Plan plan = MakePlan(ctx.bodies, ctx.print);
   if (!plan.refusal.empty()) {
     SetError(plan.refusal);
@@ -327,17 +327,17 @@ bool CradleFeature::Execute(RegenContext& ctx) {
   Body& body = *std::find_if(ctx.bodies.begin(), ctx.bodies.end(),
                              [&](const Body& b) { return &b == plan.target; });
   const bool wasBrep = !body.IsMesh();
-  m_report.built = true;
-  m_report.clearanceMm = plan.clearanceMm;
-  m_report.clearanceFrom = plan.clearanceFrom;
-  m_report.resolutionMm = plan.cellMm;
-  m_report.coarsened = plan.coarsened;
-  m_report.deviationMm = mesh::PocketDeviationMm(plan.cellMm) + usedTool;
-  m_report.cells = stats.grid.Cells();
-  m_report.estimateS = plan.estimateS;
-  m_report.toolDeflectionMm = usedTool;
-  m_report.targetDeflectionMm = usedTarget;
-  m_report.triangles = result.TriangleCount();
+  report.built = true;
+  report.clearanceMm = plan.clearanceMm;
+  report.clearanceFrom = plan.clearanceFrom;
+  report.resolutionMm = plan.cellMm;
+  report.coarsened = plan.coarsened;
+  report.deviationMm = mesh::PocketDeviationMm(plan.cellMm) + usedTool;
+  report.cells = stats.grid.Cells();
+  report.estimateS = plan.estimateS;
+  report.toolDeflectionMm = usedTool;
+  report.targetDeflectionMm = usedTarget;
+  report.triangles = result.TriangleCount();
   body.mesh = std::make_shared<const mesh::TriMesh>(std::move(result));
   body.shape = CADShape();
   body.elementMap = ElementMap{};
@@ -358,23 +358,23 @@ bool CradleFeature::Execute(RegenContext& ctx) {
 }
 
 nlohmann::json CradleFeature::ReportJson() const {
-  if (!m_report.built)
+  if (!report.built)
     return nullptr;
   nlohmann::json j = {
-      {"clearance_mm", m_report.clearanceMm},
-      {"clearance_from", m_report.clearanceFrom},
-      {"resolution_mm", m_report.resolutionMm},
-      {"deviation_mm", m_report.deviationMm},
-      {"cells", m_report.cells},
-      {"estimate_s", m_report.estimateS},
-      {"triangles", m_report.triangles},
+      {"clearance_mm", report.clearanceMm},
+      {"clearance_from", report.clearanceFrom},
+      {"resolution_mm", report.resolutionMm},
+      {"deviation_mm", report.deviationMm},
+      {"cells", report.cells},
+      {"estimate_s", report.estimateS},
+      {"triangles", report.triangles},
   };
-  if (m_report.coarsened)
+  if (report.coarsened)
     j["resolution_note"] =
         "coarsened from half the clearance to fit the cost budget";
-  if (m_report.toolDeflectionMm > 0.0)
-    j["tool_deflection_mm"] = m_report.toolDeflectionMm;
-  if (m_report.targetDeflectionMm > 0.0)
-    j["target_deflection_mm"] = m_report.targetDeflectionMm;
+  if (report.toolDeflectionMm > 0.0)
+    j["tool_deflection_mm"] = report.toolDeflectionMm;
+  if (report.targetDeflectionMm > 0.0)
+    j["target_deflection_mm"] = report.targetDeflectionMm;
   return j;
 }

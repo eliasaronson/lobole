@@ -74,6 +74,21 @@ public:
   // and where it came from, the resolution and the deviation it implies,
   // the grid, a B-Rep operand's tessellation.
   [[nodiscard]] nlohmann::json ReportJson() const;
+  // Session-only, rebuilt by Execute: what it built (ReportJson's).
+  struct Report {
+    bool built = false;
+    double clearanceMm = 0.0;
+    std::string clearanceFrom;
+    double resolutionMm = 0.0;
+    bool coarsened = false;
+    double deviationMm = 0.0;
+    size_t cells = 0;
+    double estimateS = 0.0;
+    double toolDeflectionMm = 0.0;   // 0: a mesh body
+    double targetDeflectionMm = 0.0; // 0: a mesh body
+    size_t triangles = 0;            // the result's
+  };
+  Report report;
 
   uint64_t targetId = 0; // producing-feature id of the block
   uint64_t toolId = 0;   // ... of the scan
@@ -107,22 +122,6 @@ public:
   };
   [[nodiscard]] Plan MakePlan(const std::vector<Body>& bodies,
                               const printfit::Process* print) const;
-
-private:
-  struct Report {
-    bool built = false;
-    double clearanceMm = 0.0;
-    std::string clearanceFrom;
-    double resolutionMm = 0.0;
-    bool coarsened = false;
-    double deviationMm = 0.0;
-    size_t cells = 0;
-    double estimateS = 0.0;
-    double toolDeflectionMm = 0.0;   // 0: a mesh body
-    double targetDeflectionMm = 0.0; // 0: a mesh body
-    size_t triangles = 0;            // the result's
-  };
-  Report m_report;
 };
 
 namespace cradle {

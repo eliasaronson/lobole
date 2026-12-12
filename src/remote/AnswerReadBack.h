@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <string>
 
+class Feature;
 namespace ui {
 struct AppState;
 }
@@ -70,6 +71,11 @@ nlohmann::json PrintJobSummary(const nlohmann::json& summary,
 // add_feature's and import_step's `recognition`: interchange::RecognitionJson
 // with its lists, into ImportRecognitionRow (RemoteModeling.cpp).
 nlohmann::json ImportRecognition(const nlohmann::json& recognition);
+
+// add_feature's, modify_feature's and get_state's `report`: the feature's
+// ReportJson into its type's struct (remote::FeatureReportOf,
+// FeatureReports.h), null for a feature that reports nothing.
+nlohmann::json FeatureReport(const Feature& feature);
 
 // align_import's `fit`: importalign::Result::report into the struct of
 // its mode ("floor" .. "best_fit"), AlignFitFloor .. AlignFitBestFit

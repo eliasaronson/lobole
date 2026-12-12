@@ -123,7 +123,7 @@ void AppendBodyPoints(const Body& body, double deflectionMm,
 } // namespace
 
 bool ConvexHullFeature::Execute(RegenContext& ctx) {
-  m_report = {};
+  report = {};
   if (sources.empty()) {
     SetError("ConvexHull: pick at least one body, sketch or frame");
     return false;
@@ -402,11 +402,11 @@ bool ConvexHullFeature::Execute(RegenContext& ctx) {
 
     ctx.bodies.push_back(std::move(body));
 
-    m_report.built = true;
-    m_report.deflectionMm = defl;
-    m_report.points = points.size();
-    m_report.faces = hullRes->faces.size();
-    m_report.summary = summary;
+    report.built = true;
+    report.deflectionMm = defl;
+    report.points = points.size();
+    report.faces = hullRes->faces.size();
+    report.summary = summary;
   } catch (const Standard_Failure& e) {
     SetError(std::string("ConvexHull: kernel failure: ") +
              (e.GetMessageString() ? e.GetMessageString() : "OpenCASCADE"));
@@ -416,10 +416,10 @@ bool ConvexHullFeature::Execute(RegenContext& ctx) {
 }
 
 nlohmann::json ConvexHullFeature::ReportJson() const {
-  if (!m_report.built)
+  if (!report.built)
     return nullptr;
-  return {{"deflection_mm", m_report.deflectionMm},
-          {"points", m_report.points},
-          {"faces", m_report.faces},
-          {"sources", m_report.summary}};
+  return {{"deflection_mm", report.deflectionMm},
+          {"points", report.points},
+          {"faces", report.faces},
+          {"sources", report.summary}};
 }

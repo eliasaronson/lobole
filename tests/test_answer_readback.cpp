@@ -26,7 +26,13 @@
 #include "core/SheetMetal.h"
 #include "core/catalog/Catalog.h"
 #include "core/features/BearingFeature.h"
+#include "core/features/BooleanFeature.h"
+#include "core/features/CamProfileFeature.h"
+#include "core/features/ConvexHullFeature.h"
+#include "core/features/CradleFeature.h"
 #include "core/features/ImportFeature.h"
+#include "core/features/SnapHookFeature.h"
+#include "core/features/WormFeature.h"
 #include "core/fem/FemCheck.h"
 #include "core/fem/SimDocument.h"
 #include "core/io/RecognitionJson.h"
@@ -35,6 +41,7 @@
 #include "core/io/Settings.h"
 #include "core/tube/Rules.h"
 #include "remote/AnswerReadBack.h"
+#include "remote/FeatureReports.h"
 #include "remote/RemoteAssembly.h"
 #include "remote/RemoteHelpers.h"
 #include "remote/results/AssemblyResults.h"
@@ -1019,6 +1026,145 @@ TEST_CASE("align_import's fit answers its mode's struct on every branch",
                                                            {"factor", 2.0},
                                                            {"undeclared", 1}}),
                   std::logic_error);
+}
+
+// --- a feature's report ----------------------------------------------------
+
+namespace {
+// The paths of every alternative of a variant, each under its own name.
+template <class V> struct ReportPaths;
+template <class... R> struct ReportPaths<std::variant<R...>> {
+  static std::set<std::string> Of(size_t index) {
+    std::set<std::string> out;
+    size_t k = 0;
+    ((k++ == index ? (void)(out = StructPaths<R>("")) : (void)0), ...);
+    return out;
+  }
+};
+} // namespace
+
+TEST_CASE("A feature's report answers its type's struct on every branch",
+          "[remote][contract]") {
+  // Every type of remote::ReportingFeatureTypes (the table FeatureReportOf
+  // reads), its report filled over each branch of its ReportJson: a key the
+  // feature writes that its struct lacks throws, here before in a call.
+  const ElementRef face{1, "1/face0"};
+  for (size_t index = 0; index < remote::ReportingFeatureTypes().size();
+       ++index) {
+    const std::string type(remote::ReportingFeatureTypes()[index]);
+    INFO(type);
+    std::set<std::string> reached;
+    size_t reports = 0;
+    const auto read = [&](const Feature& f) {
+      REQUIRE(f.TypeName() == type);
+      json answer;
+      REQUIRE_NOTHROW(answer = remote::readback::FeatureReport(f));
+      INFO(answer.dump());
+      REQUIRE(answer.is_object());
+      const auto rep = remote::FeatureReportOf(f);
+      REQUIRE(rep);
+      CHECK(rep->index() == index);
+      JsonPaths(answer, "", reached);
+      reports++;
+    };
+    for (const bool branch : {false, true}) {
+      if (type == "Worm" || type == "WormWheel") {
+        worm::PairSpec spec;
+        spec.module = 1.5;
+        spec.starts = 1;
+        spec.teeth = 30;
+        spec.wormPitchDia = 15.0;
+        if (type == "Worm") {
+          WormFeature w("Worm", face);
+          w.report.valid = true;
+          w.report.spec = spec;
+          w.report.sizes = worm::Size(spec);
+          w.report.length = 20.0;
+          read(w);
+        } else {
+          WormWheelFeature w("Wheel", face);
+          w.report.valid = true;
+          w.report.spec = spec;
+          w.report.sizes = worm::Size(spec);
+          w.report.hob.tipRadius = w.report.sizes.wheelTipRadius;
+          // Past 0.67 d1 the face is noted.
+          w.report.faceWidth = branch ? 0.8 * spec.wormPitchDia : 6.0;
+          w.report.replicated = branch;
+          read(w);
+        }
+      } else if (type == "CamProfile") {
+        CamProfileFeature c("Cam", face);
+        c.report.valid = true;
+        c.report.baseRadius = 20.0;
+        c.report.width = 8.0;
+        // A follower that turns reads in degrees; a flat one has a face.
+        c.report.follower.motion = branch ? cammech::FollowerMotion::Turn
+                                          : cammech::FollowerMotion::Slide;
+        c.report.follower.kind = branch ? cammech::FollowerKind::Flat
+                                        : cammech::FollowerKind::Roller;
+        c.report.motion.segments = {{180.0, 5.0}, {360.0, -5.0}};
+        c.report.profile.drops = {{90.0, 5.0, 0.0}};
+        c.report.profile.minConcaveRadiusMm = branch ? 30.0 : 0.0;
+        c.report.derived = {"base_radius"};
+        read(c);
+      } else if (type == "Cradle") {
+        CradleFeature c("Cradle", 1, 2);
+        c.report.built = true;
+        c.report.clearanceMm = 0.3;
+        c.report.clearanceFrom = "clearance_mm";
+        c.report.coarsened = branch;
+        c.report.toolDeflectionMm = branch ? 0.02 : 0.0;
+        c.report.targetDeflectionMm = branch ? 0.03 : 0.0;
+        read(c);
+      } else if (type == "Boolean") {
+        BooleanFeature b("Boolean", 1, 2, BooleanOp::Subtract);
+        b.meshReport.mesh = true;
+        b.meshReport.triangles = 1200;
+        b.meshReport.targetDeflectionMm = branch ? 0.02 : 0.0;
+        b.meshReport.toolDeflectionMm = branch ? 0.03 : 0.0;
+        read(b);
+      } else if (type == "ConvexHull") {
+        ConvexHullFeature h("Hull", {1});
+        h.report.built = true;
+        h.report.deflectionMm = 0.05;
+        h.report.summary = "1 body";
+        read(h);
+      } else if (type == "SnapHook") {
+        SnapHookFeature h("Hook", face);
+        h.report.valid = true;
+        h.report.length = 12.0;
+        h.report.undercut = 1.0;
+        h.report.elastica.deflectionMm = branch ? 0.9 : 0.0;
+        h.report.derived = {"thickness_mm"};
+        // Printed: the limit it is held to and the forces; a catch that
+        // locks has no removal force.
+        if (branch) {
+          h.report.flexPlane = "in_layer";
+          h.report.limitPct = 4.0;
+          h.report.limitFrom = "PLA";
+          h.report.limitSource = "material";
+          h.report.designFactor = 1.5;
+          h.report.permissiblePct = 2.7;
+          h.report.deflectionForceN = 3.0;
+          h.report.insertionForceN = 5.0;
+          h.report.removalForceN = 9.0;
+          read(h);
+          h.report.removalForceN.reset();
+          read(h);
+        } else {
+          read(h);
+        }
+      } else {
+        FAIL("a reporting feature type this test does not fill: add it");
+      }
+    }
+    CHECK(reports >= 2);
+    CHECK(Unreached(ReportPaths<remote::FeatureReport>::Of(index), reached) ==
+          std::set<std::string>{});
+  }
+  // A feature that reports nothing answers no report.
+  CradleFeature unbuilt("Cradle", 1, 2);
+  CHECK(remote::readback::FeatureReport(unbuilt).is_null());
 }
 
 // --- fit_primitive, min_radius ----------------------------------------------

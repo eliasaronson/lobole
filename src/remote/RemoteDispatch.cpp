@@ -5,6 +5,7 @@
 #include "remote/AnswerReadBack.h"
 #include "remote/ApiVersion.h"
 #include "remote/ElementQuery.h"
+#include "remote/FeatureReports.h"
 #include "remote/InspectionContracts.h"
 #include "remote/RemoteCatalog.h"
 #include "remote/RemoteServer.h"
@@ -602,7 +603,11 @@ static constexpr remote::MethodDoc kServerMethods[] = {
      "set_material, set_mass_override, batch) names as expect_revision. A "
      "datum fitted to a body (from_fit) carries `fitted`, what its last "
      "regeneration fitted "
-     "(fit_primitive's reply).",
+     "(fit_primitive's reply). A Worm, WormWheel, CamProfile or SnapHook "
+     "carries its `report`, as add_feature answers it (a worm's or wheel's "
+     "sizes in mm: pitch_diameter, tip_diameter, root_diameter, "
+     "axial_pitch, length, centre_distance, throat_diameter, "
+     "tip_crest_diameter, face_width, worm_pitch_diameter).",
      "part?:string|int", remote::NoFlags,
      remote::Returns<remote::GetStateAnswer>()},
     {"undo",
@@ -1573,18 +1578,15 @@ StateFeature StateFeatureOf(ui::AppState& state, Document& doc, size_t i) {
                                     v(glm::dvec3(m[1])), v(z)};
   }
   // A worm, a wheel, a cam profile or a snap hook says what it built: a
-  // report of its own shape per type, in the open part.
-  json report;
-  if (auto* w = dynamic_cast<const WormFeature*>(&feature))
-    report = w->ReportJson();
-  if (auto* w = dynamic_cast<const WormWheelFeature*>(&feature))
-    report = w->ReportJson();
-  if (auto* c = dynamic_cast<const CamProfileFeature*>(&feature))
-    report = c->ReportJson();
-  if (auto* h = dynamic_cast<const SnapHookFeature*>(&feature))
-    report = h->ReportJson();
-  if (!report.is_null())
-    f.more.value["report"] = std::move(report);
+  // report of its own shape per type (FeatureReports.h).
+  if (auto report = FeatureReportOf(feature))
+    std::visit(
+        [&f](const auto& r) {
+          if constexpr (std::is_constructible_v<decltype(f.report),
+                                                decltype(r)>)
+            f.report = r;
+        },
+        *report);
   // What a mesh import became: counts only here; the import's own
   // reply lists every surface.
   if (auto* imp = dynamic_cast<const ImportFeature*>(&feature))

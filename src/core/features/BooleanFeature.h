@@ -57,6 +57,16 @@ public:
   // that made it (null for a B-Rep boolean).
   [[nodiscard]] nlohmann::json ReportJson() const;
 
+  // Session-only, rebuilt by Execute: a mesh boolean's tessellation of its
+  // B-Rep operands (ReportJson's).
+  struct MeshReport {
+    bool mesh = false;
+    double targetDeflectionMm = 0.0; // 0: a mesh body
+    double toolDeflectionMm = 0.0;
+    size_t triangles = 0;
+  };
+  MeshReport meshReport;
+
   uint64_t targetId = 0; // producing-feature id of operand A
   uint64_t toolId = 0;   // producing-feature id of operand B
   BooleanOp op = BooleanOp::Union;
@@ -64,11 +74,4 @@ public:
 private:
   bool ExecuteMesh(RegenContext& ctx, std::vector<Body>::iterator target,
                    std::vector<Body>::iterator tool);
-  struct MeshReport {
-    bool mesh = false;
-    double targetDeflectionMm = 0.0; // 0: a mesh body
-    double toolDeflectionMm = 0.0;
-    size_t triangles = 0;
-  };
-  MeshReport m_meshReport;
 };

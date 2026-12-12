@@ -450,7 +450,10 @@ struct FeatureAdded : GuardedPartEdit {
   std::optional<ImportPlacementRow> placement;
   std::optional<double> scale;
   std::optional<ImportRecognitionRow> recognition;
-  std::optional<remote::FreeObject> report;
+  std::optional<
+      std::variant<WormReport, WormWheelReport, CamProfileReport, CradleReport,
+                   BooleanMeshReport, ConvexHullReport, SnapHookReport>>
+      report;
   std::optional<PrintedThreadRow> print;
   std::optional<FitReduced> reduced;
   std::optional<ElementsResolved> resolved;
@@ -463,7 +466,7 @@ LOBOLE_RESULT_EXTENDS(FeatureAdded, GuardedPartEdit, index, id, ids, features,
 // what a query chose.
 struct FeatureModified : GuardedPartEdit {
   std::optional<PrintedThreadRow> print;
-  std::optional<remote::FreeObject> report;
+  std::optional<SnapHookReport> report;
   std::optional<FitReduced> reduced;
   std::optional<ElementsResolved> resolved;
 };

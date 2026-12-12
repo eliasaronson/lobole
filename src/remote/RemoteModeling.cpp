@@ -7,6 +7,7 @@
 #include "core/features/ImportFeature.h"
 #include "remote/ElementQuery.h"
 #include "remote/ExprArgs.h"
+#include "remote/FeatureReports.h"
 #include "remote/RemoteServerInternal.h" // TakeReportedEcho
 #include "ui/SelectionPipeline.h"
 
@@ -558,13 +559,33 @@ std::optional<ImportRecognitionRow> RecognitionOf(const ImportFeature& imp) {
 
 namespace {
 
-// A feature's report (ReportJson: a worm's, wheel's, cam profile's,
-// cradle's, boolean's or snap hook's), as it writes it.
-std::optional<remote::FreeObject> ReportOf(const json& rep) {
+// A feature type's report, read back strictly as its struct.
+template <class F, class R>
+std::optional<remote::FeatureReport> ReadReport(const Feature& f) {
+  const auto* typed = dynamic_cast<const F*>(&f);
+  if (typed == nullptr)
+    return std::nullopt;
+  const json rep = typed->ReportJson();
   if (rep.is_null())
     return std::nullopt;
-  return remote::FreeObject{rep};
+  return remote::ReadBackStrict<R>(rep, std::string("the ") + f.TypeName() +
+                                            " report");
 }
+
+struct ReportingType {
+  std::string_view type;
+  std::optional<remote::FeatureReport> (*read)(const Feature&);
+};
+// Every feature type with a ReportJson, and the struct it reads as.
+constexpr ReportingType kReportingTypes[] = {
+    {"Worm", &ReadReport<WormFeature, WormReport>},
+    {"WormWheel", &ReadReport<WormWheelFeature, WormWheelReport>},
+    {"CamProfile", &ReadReport<CamProfileFeature, CamProfileReport>},
+    {"Cradle", &ReadReport<CradleFeature, CradleReport>},
+    {"Boolean", &ReadReport<BooleanFeature, BooleanMeshReport>},
+    {"ConvexHull", &ReadReport<ConvexHullFeature, ConvexHullReport>},
+    {"SnapHook", &ReadReport<SnapHookFeature, SnapHookReport>},
+};
 
 // A face or an edge named by a handle read BEFORE a later feature modified
 // it -- an SDK Body's faces read, then a fillet on the face's rim -- no
@@ -848,6 +869,28 @@ std::string FeatureCandidates(Document& doc, bool sketchesOnly) {
 }
 } // namespace
 
+std::span<const std::string_view> ReportingFeatureTypes() {
+  static const auto types = [] {
+    std::array<std::string_view, std::size(kReportingTypes)> out{};
+    for (size_t i = 0; i < out.size(); ++i)
+      out[i] = kReportingTypes[i].type;
+    return out;
+  }();
+  return types;
+}
+
+std::optional<FeatureReport> FeatureReportOf(const Feature& f) {
+  for (const ReportingType& r : kReportingTypes)
+    if (r.type == f.TypeName())
+      return r.read(f);
+  return std::nullopt;
+}
+
+json readback::FeatureReport(const Feature& f) {
+  const auto rep = FeatureReportOf(f);
+  return rep ? result::Encode(*rep) : json(nullptr);
+}
+
 json readback::ImportRecognition(const json& recognition) {
   return Answer(RecognitionRowOf(recognition));
 }
@@ -1000,7 +1043,13 @@ static constexpr MethodDoc ModelingMethods[] = {
      "`report` {clearance_mm, clearance_from, resolution_mm, deviation_mm, "
      "cells, estimate_s, triangles}, and a Boolean with a mesh operand "
      "{mesh, triangles, target_deflection_mm?, tool_deflection_mm?} "
-     "(docs/modeling/README.md#cradle). A heavy feature (a DeleteFace of "
+     "(docs/modeling/README.md#cradle); a Worm or WormWheel its sizes in "
+     "mm (pitch_diameter, tip_diameter, root_diameter, axial_pitch, length; "
+     "a wheel's centre_distance, throat_diameter, tip_crest_diameter, "
+     "face_width, worm_pitch_diameter) and self-locking "
+     "(docs/modeling/worm-gears.md), and a CamProfile, ConvexHull or "
+     "SnapHook what it built, each its type's own struct. A heavy feature (a "
+     "DeleteFace of "
      "many faces, a Cradle) builds off the frame as a `feature` job and "
      "the call answers when it lands; cancelled (cancel_background_job "
      "{kind: \"feature\"}) the call is rolled back and refused "
@@ -2599,34 +2648,11 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
       // What a mesh became, in the call that made it.
       resp.recognition = RecognitionOf(*imp);
     }
-    // A worm or a wheel says what it built, in the call that built it.
-    if (auto* w = dynamic_cast<const WormFeature*>(doc->GetFeature(index)))
-      if (auto rep = ReportOf(w->ReportJson()))
-        resp.report = rep;
-    if (auto* w = dynamic_cast<const WormWheelFeature*>(doc->GetFeature(index)))
-      if (auto rep = ReportOf(w->ReportJson()))
-        resp.report = rep;
-    if (auto* c =
-            dynamic_cast<const CamProfileFeature*>(doc->GetFeature(index)))
-      if (auto rep = ReportOf(c->ReportJson()))
-        resp.report = rep;
-    // A Cradle says what clearance and resolution it cut at, and the
-    // deviation that implies (docs/modeling/README.md#cradle).
-    if (auto* c = dynamic_cast<const CradleFeature*>(doc->GetFeature(index)))
-      if (auto rep = ReportOf(c->ReportJson()))
-        resp.report = rep;
-    if (auto* b = dynamic_cast<const BooleanFeature*>(doc->GetFeature(index)))
-      if (auto rep = ReportOf(b->ReportJson()))
-        resp.report = rep;
-    if (auto* ch =
-            dynamic_cast<const ConvexHullFeature*>(doc->GetFeature(index)))
-      if (auto rep = ReportOf(ch->ReportJson()))
-        resp.report = rep;
-    // A snap hook says what it built and what that does to its root
-    // (docs/modeling/README.md#snap-hook).
-    if (auto* h = dynamic_cast<const SnapHookFeature*>(doc->GetFeature(index)))
-      if (auto rep = ReportOf(h->ReportJson()))
-        resp.report = rep;
+    // A worm or a wheel, a cam profile, a cradle (its clearance and
+    // resolution, docs/modeling/README.md#cradle), a mesh boolean, a hull or
+    // a snap hook (docs/modeling/README.md#snap-hook) says what it built, in
+    // the call that built it.
+    resp.report = remote::FeatureReportOf(*doc->GetFeature(index));
     // A Thread on a PRINTED part says, in the call that made it, what the
     // print wants it modelled at (docs/tolerances/README.md#printed-parts) —
     // the basic profile it cuts prints tight.
@@ -3025,7 +3051,8 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
         resp.print = PrintedThreadOf(*r);
     // An edited snap hook says what it now is, as an added one does.
     if (auto* h = dynamic_cast<const SnapHookFeature*>(doc->GetFeature(index)))
-      resp.report = ReportOf(h->ReportJson());
+      if (auto rep = remote::FeatureReportOf(*h))
+        resp.report = std::get<SnapHookReport>(*rep);
     resp.reduced = reduced;
     resp.resolved = resolved;
     return remote::Answer(resp);
