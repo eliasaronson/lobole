@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <ctime>
 #include <map>
 #include <memory>
@@ -402,6 +403,172 @@ TEST_CASE("Graze refinement on both sides of a tangent cylinder", "[sight]") {
   CHECK_FALSE(rOut.hit);
 }
 
+namespace {
+
+std::unique_ptr<Document> PostDoc(double radius) {
+  auto doc = std::make_unique<Document>();
+  doc->AddFeature(std::make_unique<CylinderFeature>(
+      "Post", glm::dvec3(0, 0, -50), glm::dvec3(0, 0, 1), radius, 100.0));
+  doc->Regenerate();
+  return doc;
+}
+
+} // namespace
+
+// The graze refinement's face cache is the evaluation's own: kept past it,
+// a second scene's graze was settled against the first scene's face of the
+// same index, so a post that had shrunk still blocked at its old radius.
+TEST_CASE("Graze refinement answers each scene against its own faces",
+          "[sight]") {
+  const double R = 20.0;
+  const double alpha = std::numbers::pi / 32.0;
+  const glm::dvec3 dir(std::cos(alpha), std::sin(alpha), 0.0);
+  const glm::dvec3 perp(-std::sin(alpha), std::cos(alpha), 0.0);
+
+  World big;
+  big.parts[1] = PostDoc(R);
+  AssemblyDocument top;
+  top.AddOccurrence(Place("Post", 1, OccurrenceRef::Part, {0, 0, 0}));
+  const auto sceneBig = sight::Scene::Build(top, big.PartById(), big.AsmById());
+  REQUIRE(sceneBig);
+  const double eps = std::min(0.03, 0.25 * sceneBig->MaxDeflection());
+
+  World small;
+  small.parts[1] = PostDoc(R - 2.0 * eps);
+  const auto sceneSmall =
+      sight::Scene::Build(top, small.PartById(), small.AsmById());
+  REQUIRE(sceneSmall);
+
+  // A line eps inside the big post, so eps outside the small one: both
+  // settled on the B-Rep (the chord sags further).
+  const glm::dvec3 mid = perp * (R - eps);
+  const auto evalOn = [&](const sight::Scene& scene) {
+    sight::SightQuery q;
+    q.fromSamples.push_back({mid - dir * 50.0, {}, false, 0.0, 0});
+    q.toSamples.push_back({mid + dir * 50.0, {}, false, 0.0, 0});
+    q.expect = sight::SightExpect::Clear;
+    return scene.EvaluateLineOfSight(q);
+  };
+  const auto onBig = evalOn(*sceneBig);
+  REQUIRE(onBig);
+  CHECK(onBig->refined == 1);
+  CHECK(onBig->failing == 1);
+  const auto onSmall = evalOn(*sceneSmall);
+  REQUIRE(onSmall);
+  CHECK(onSmall->refined == 1);
+  CHECK(onSmall->failing == 0);
+
+  // ray_cast the same way round.
+  const sight::RayQuery ray{mid - dir * 50.0, dir, 100.0, false, {}};
+  CHECK(sceneBig->CastRay(ray).hit);
+  CHECK_FALSE(sceneSmall->CastRay(ray).hit);
+}
+
+// A line through the sliver between a hole's rim and the chords that mesh
+// it first crosses the body's triangles in a graze the B-Rep clears; the
+// same body's wall further on must still block it.
+TEST_CASE("A wall behind a grazed hole still blocks the line", "[sight]") {
+  World w;
+  auto doc = std::make_unique<Document>();
+  const auto add = [&](std::unique_ptr<Feature> f) {
+    Feature* raw = f.get();
+    doc->AddFeature(std::move(f));
+    return raw->GetId();
+  };
+  const double R = 15.0;
+  const uint64_t front = add(std::make_unique<BoxFeature>(
+      "Front", glm::dvec3(45, -50, -50), 10, 100, 100));
+  const uint64_t back = add(std::make_unique<BoxFeature>(
+      "Back", glm::dvec3(145, -50, -50), 10, 100, 100));
+  const uint64_t bar = add(std::make_unique<BoxFeature>(
+      "Bar", glm::dvec3(50, -50, -50), 100, 10, 100));
+  const uint64_t frontBar = add(std::make_unique<BooleanFeature>(
+      "FrontBar", front, bar, BooleanOp::Union));
+  const uint64_t frame = add(std::make_unique<BooleanFeature>(
+      "Frame", frontBar, back, BooleanOp::Union));
+  const uint64_t hole = add(std::make_unique<CylinderFeature>(
+      "HoleTool", glm::dvec3(40, 0, 0), glm::dvec3(1, 0, 0), R, 20.0));
+  add(std::make_unique<BooleanFeature>("Holed", frame, hole,
+                                       BooleanOp::Subtract));
+  doc->Regenerate();
+  REQUIRE(doc->GetBodies().size() == 1);
+  w.parts[1] = std::move(doc);
+
+  AssemblyDocument top;
+  top.AddOccurrence(Place("Frame", 1, OccurrenceRef::Part, {0, 0, 0}));
+  const auto scene = sight::Scene::Build(top, w.PartById(), w.AsmById());
+  REQUIRE(scene);
+
+  // Lines along +X through the hole a hair inside its rim, all the way
+  // round: every one of them meets the back wall.
+  const double r = R - 0.01;
+  sight::SightQuery q;
+  q.expect = sight::SightExpect::Clear;
+  q.toSamples.push_back({{300, 0, 0}, {}, false, 0.0, 0});
+  constexpr int kAround = 720;
+  size_t blocked = 0, refined = 0;
+  for (int k = 0; k < kAround; k++) {
+    const double th = 2.0 * std::numbers::pi * k / kAround;
+    const glm::dvec3 at(0.0, r * std::cos(th), r * std::sin(th));
+    q.fromSamples = {{at + glm::dvec3(-50, 0, 0), {}, false, 0.0, 0}};
+    q.toSamples = {{at + glm::dvec3(300, 0, 0), {}, false, 0.0, 0}};
+    const auto res = scene->EvaluateLineOfSight(q);
+    REQUIRE(res);
+    blocked += res->failing;
+    refined += res->refined;
+    if (res->failing == 1 && !res->worst.empty() && res->worst[0].hit) {
+      CHECK(res->worst[0].hit->x > 144.0);
+    }
+  }
+  CHECK(refined > 0); // some lines did run through the sliver
+  CHECK(blocked == kAround);
+}
+
+// A group holds at its first eye that holds, and the eyes after it are not
+// counted -- however many cores split the work.
+TEST_CASE("Grouped line_of_sight answers the same on one core as on many",
+          "[sight]") {
+  World w;
+  w.parts[1] = BoxDoc("Wall", {95, -10, -50}, 10, 20, 100);
+  AssemblyDocument top;
+  top.AddOccurrence(Place("Wall", 1, OccurrenceRef::Part, {0, 0, 0}));
+  const auto scene = sight::Scene::Build(top, w.PartById(), w.AsmById());
+  REQUIRE(scene);
+
+  sight::SightQuery q;
+  q.expect = sight::SightExpect::Clear;
+  q.hasGroups = true;
+  for (int t = 0; t < 4; t++)
+    q.toSamples.push_back({{200, 0, -15.0 + 10.0 * t}, {}, false, 0.0, 0});
+  for (int g = 0; g < 3; g++) {
+    sight::SightGroupInput gi;
+    // The first eye sees past the wall; the others are behind it.
+    gi.points = {{0, 60.0 + g, 0}, {0, 0, 0}, {0, 1, 0}, {0, -1, 0}};
+    q.fromGroups.push_back(gi);
+  }
+
+  const char* was = std::getenv("LOBOLE_SWEEP_THREADS");
+  const std::string saved = was ? was : "";
+  const auto runWith = [&](const char* threads) {
+    ::setenv("LOBOLE_SWEEP_THREADS", threads, 1);
+    auto r = scene->EvaluateLineOfSight(q);
+    REQUIRE(r);
+    return *r;
+  };
+  const sight::SightResult one = runWith("1");
+  const sight::SightResult many = runWith("64");
+  if (was)
+    ::setenv("LOBOLE_SWEEP_THREADS", saved.c_str(), 1);
+  else
+    ::unsetenv("LOBOLE_SWEEP_THREADS");
+
+  CHECK(one.failing == 0);
+  CHECK(many.failing == 0);
+  CHECK(one.lines == 3 * q.toSamples.size()); // the first eye of each group
+  CHECK(many.lines == one.lines);
+  CHECK(many.refined == one.refined);
+}
+
 TEST_CASE("Mesh bodies answer through mesh::Bvh::Ray in Scene", "[sight]") {
   // Closed tetrahedral/box mesh body placed in the assembly.
   std::vector<glm::dvec3> soup = {
@@ -616,6 +783,7 @@ TEST_CASE("TSAL-sized cost check: 20 000 points x 100 samples over 200+ "
   INFO("20 000 x 100 over " << top.GetOccurrences().size()
                             << " occurrences: " << cpuTaken << " CPU-s ("
                             << wallTaken << " s wall)");
-  // CPU-time budget: 15.0 CPU-s (typically < 1 CPU-s).
-  CHECK_COST(cpuTaken < 15.0);
+  // About 0.75 CPU-s on the 22-thread development machine under load (0.08 s
+  // wall); the budget is three times that.
+  CHECK_COST(cpuTaken < 2.5);
 }

@@ -25,7 +25,9 @@
 #include <cmath>
 #include <limits>
 #include <map>
+#include <mutex>
 #include <numbers>
+#include <optional>
 #include <set>
 #include <unordered_map>
 #include <unordered_set>
@@ -149,6 +151,48 @@ struct IntersectorCache {
   }
 };
 
+// The intersector caches of ONE evaluation. A cache is keyed on (item, face
+// index), which names a face only within the scene it was built for: kept
+// past the call (it was a thread_local once) it answered the next scene's
+// grazes against the faces of the last one, so a cylinder grown since was
+// still checked at its old radius. A task borrows a cache, uses it alone,
+// and gives it back; every cache dies with the pool.
+class IntersectorPool {
+public:
+  class Lease {
+  public:
+    Lease(IntersectorPool& pool, std::unique_ptr<IntersectorCache> cache)
+        : m_pool(pool), m_cache(std::move(cache)) {}
+    Lease(const Lease&) = delete;
+    Lease& operator=(const Lease&) = delete;
+    ~Lease() { m_pool.Give(std::move(m_cache)); }
+    IntersectorCache& operator*() { return *m_cache; }
+    IntersectorCache* operator->() { return m_cache.get(); }
+
+  private:
+    IntersectorPool& m_pool;
+    std::unique_ptr<IntersectorCache> m_cache;
+  };
+
+  Lease Take() {
+    std::lock_guard lock(m_mutex);
+    if (m_free.empty())
+      return Lease(*this, std::make_unique<IntersectorCache>());
+    std::unique_ptr<IntersectorCache> c = std::move(m_free.back());
+    m_free.pop_back();
+    return Lease(*this, std::move(c));
+  }
+
+private:
+  void Give(std::unique_ptr<IntersectorCache> c) {
+    std::lock_guard lock(m_mutex);
+    m_free.push_back(std::move(c));
+  }
+
+  std::mutex m_mutex;
+  std::vector<std::unique_ptr<IntersectorCache>> m_free;
+};
+
 struct GrazeCandidate {
   size_t itemIndex = 0;
   double boxEntryT = 0.0;
@@ -202,6 +246,25 @@ inline bool GrazeSegmentForItem(const EndpointGrazeGuard* guard, size_t idx,
   outP = pLoc + dLoc * t0;
   outQ = pLoc + dLoc * t1;
   return true;
+}
+
+// The first crossing of `mesh` past a graze hit `first` that is not itself a
+// graze: a wall of the same body crossed in its interior further along. The
+// refinement settles only the faces near the graze, so without it a body
+// whose first crossing was a graze that the B-Rep cleared (a line through
+// the sliver between a hole's rim and its chords) lost every later
+// crossing, and a wall behind the hole read clear.
+std::optional<collide::Mesh::RayHit>
+SolidCrossingAfter(const collide::Mesh& mesh,
+                   const collide::Mesh::RayHit& first, const glm::dvec3& p,
+                   const glm::dvec3& q, double deflection) {
+  for (const collide::Mesh::RayHit& h : mesh.SegmentAll(p, q)) {
+    if (h.t <= first.t)
+      continue;
+    if (!mesh.IsGrazeHit(h, p, q, deflection))
+      return h;
+  }
+  return std::nullopt;
 }
 
 // Evaluates [A, B] against a BVH of items, skipping `isIgnored(itemIndex)`.
@@ -269,11 +332,12 @@ void MeshEvalSegment(const std::vector<Scene::Item>& items,
         if (!item.collideMesh)
           continue;
 
-        const glm::dvec3 qLocPruned = pLoc + (qLocEnd - pLoc) * solidBest.t;
+        const double tScale = solidBest.t;
+        const glm::dvec3 qLocPruned = pLoc + (qLocEnd - pLoc) * tScale;
         const collide::Mesh::RayHit h =
             item.collideMesh->Segment(pLoc, qLocPruned);
         if (h.hit) {
-          const double tWorld = h.t * solidBest.t;
+          const double tWorld = h.t * tScale;
           if (!item.collideMesh->IsGrazeHit(h, pLoc, qLocPruned,
                                             item.deflection)) {
             if (tWorld <= solidBest.t) {
@@ -291,6 +355,17 @@ void MeshEvalSegment(const std::vector<Scene::Item>& items,
                 faceScratch.end())
               faceScratch.push_back(h.face);
             grazes.push_back({idx, boxT, faceScratch});
+            if (const auto later = SolidCrossingAfter(
+                    *item.collideMesh, h, pLoc, qLocPruned, item.deflection)) {
+              const double tLater = later->t * tScale;
+              if (tLater <= solidBest.t) {
+                solidBest.hit = true;
+                solidBest.t = tLater;
+                solidBest.itemIndex = idx;
+                solidBest.face = later->face;
+                solidBest.point = a + dir * tLater;
+              }
+            }
           }
         } else {
           glm::dvec3 pGraze, qGraze;
@@ -373,10 +448,11 @@ void MeshEvalList(const std::vector<Scene::Item>& items,
     }
     if (!item.collideMesh)
       continue;
-    const glm::dvec3 qLocPruned = pLoc + (qLocEnd - pLoc) * solidBest.t;
+    const double tScale = solidBest.t;
+    const glm::dvec3 qLocPruned = pLoc + (qLocEnd - pLoc) * tScale;
     const collide::Mesh::RayHit h = item.collideMesh->Segment(pLoc, qLocPruned);
     if (h.hit) {
-      const double tWorld = h.t * solidBest.t;
+      const double tWorld = h.t * tScale;
       if (!item.collideMesh->IsGrazeHit(h, pLoc, qLocPruned, item.deflection)) {
         if (tWorld <= solidBest.t) {
           solidBest.hit = true;
@@ -393,6 +469,17 @@ void MeshEvalList(const std::vector<Scene::Item>& items,
             faceScratch.end())
           faceScratch.push_back(h.face);
         grazes.push_back({idx, boxT, faceScratch});
+        if (const auto later = SolidCrossingAfter(
+                *item.collideMesh, h, pLoc, qLocPruned, item.deflection)) {
+          const double tLater = later->t * tScale;
+          if (tLater <= solidBest.t) {
+            solidBest.hit = true;
+            solidBest.t = tLater;
+            solidBest.itemIndex = idx;
+            solidBest.face = later->face;
+            solidBest.point = a + dir * tLater;
+          }
+        }
       }
     } else {
       glm::dvec3 pGraze, qGraze;
@@ -1296,12 +1383,11 @@ Scene::CastRays(const std::vector<RayQuery>& queries) const {
       for (const GrazeCandidate& g : works[qi].grazes)
         EnsureFaces(g.itemIndex);
 
+    IntersectorPool pool;
     parallel::For(
         grazedIndices.size(),
         [&](size_t gi) {
-          thread_local std::unique_ptr<IntersectorCache> cache;
-          if (!cache)
-            cache = std::make_unique<IntersectorCache>();
+          IntersectorPool::Lease cache = pool.Take();
           const size_t qi = grazedIndices[gi];
           const RayQuery& q = queries[qi];
           RayWork& w = works[qi];
@@ -1568,26 +1654,41 @@ Scene::EvaluateLineOfSight(const SightQuery& query) const {
     }
   };
 
-  // When `hasGroups` has many groups (e.g. TSAL 360 degree slices), evaluate
-  // each group in order and stop at its first passing eye, deterministically.
-  // Otherwise parallelize across every point.
-  const bool groupLevelParallel =
-      query.hasGroups && query.fromGroups.size() >= 2 * parallel::Workers();
-  if (groupLevelParallel) {
-    std::vector<size_t> groupOffsets(query.fromGroups.size() + 1, 0);
+  // A group holds at its first eye (in point order) that holds on the meshes
+  // alone, and the eyes after it are not asked. With many groups (TSAL's
+  // 360 slices) each group runs in order on one worker and stops there;
+  // otherwise every point runs in parallel and the eyes past that one are
+  // dropped afterwards -- so `lines` and `refined` are the same whichever
+  // way the work was split, on any number of cores.
+  const auto holdsOnMeshes = [](const PointOutcome& po) {
+    return po.grazeTasks.empty() && po.activeLines > 0 && po.failedLines == 0;
+  };
+  std::vector<size_t> groupOffsets;
+  if (query.hasGroups) {
+    groupOffsets.assign(query.fromGroups.size() + 1, 0);
     for (size_t gi = 0; gi < query.fromGroups.size(); gi++)
       groupOffsets[gi + 1] =
           groupOffsets[gi] + query.fromGroups[gi].points.size();
+  }
+  const bool groupLevelParallel =
+      query.hasGroups && query.fromGroups.size() >= 2 * parallel::Workers();
+  if (groupLevelParallel) {
     parallel::For(query.fromGroups.size(), [&](size_t gi) {
       for (size_t pi = groupOffsets[gi]; pi < groupOffsets[gi + 1]; pi++) {
         evalPoint(pi);
-        const PointOutcome& po = outcomes[pi];
-        if (po.grazeTasks.empty() && po.activeLines > 0 && po.failedLines == 0)
+        if (holdsOnMeshes(outcomes[pi]))
           break; // this group already holds
       }
     });
   } else {
     parallel::For(numFromPts, evalPoint);
+    for (size_t gi = 0; gi + 1 < groupOffsets.size(); gi++)
+      for (size_t pi = groupOffsets[gi]; pi < groupOffsets[gi + 1]; pi++)
+        if (holdsOnMeshes(outcomes[pi])) {
+          for (size_t later = pi + 1; later < groupOffsets[gi + 1]; later++)
+            outcomes[later] = PointOutcome{};
+          break;
+        }
   }
 
   // Phase 2: settle every grazed ray on the B-Rep.
@@ -1605,12 +1706,11 @@ Scene::EvaluateLineOfSight(const SightQuery& query) const {
       RawHit hit;
     };
     std::vector<GrazeVerdict> verdicts(allGrazes.size());
+    IntersectorPool pool;
     parallel::For(
         allGrazes.size(),
         [&](size_t k) {
-          thread_local std::unique_ptr<IntersectorCache> cache;
-          if (!cache)
-            cache = std::make_unique<IntersectorCache>();
+          IntersectorPool::Lease cache = pool.Take();
           const GrazeTask& gt = *allGrazes[k];
           const RawHit ref = RefineGrazesFirst(m_items, gt.a, gt.b, gt.grazes,
                                                gt.solidBest.t, *cache);
@@ -1668,10 +1768,6 @@ Scene::EvaluateLineOfSight(const SightQuery& query) const {
   if (query.hasGroups) {
     const size_t nGroups = query.fromGroups.size();
     res.groups.resize(nGroups);
-    std::vector<size_t> groupOffsets(nGroups + 1, 0);
-    for (size_t gi = 0; gi < nGroups; gi++)
-      groupOffsets[gi + 1] =
-          groupOffsets[gi] + query.fromGroups[gi].points.size();
 
     std::vector<size_t> failingGroups;
     for (size_t gi = 0; gi < nGroups; gi++) {

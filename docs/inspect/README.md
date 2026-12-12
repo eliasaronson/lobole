@@ -1732,7 +1732,12 @@ the active assembly (`src/core/MeasureSight.{h,cpp}`,
   tessellation deflection without crossing it, or crosses within that
   deflection of a face boundary or curved silhouette, is refined against the
   candidate B-Rep faces with `IntCurvesFace_ShapeIntersector` on private
-  copies (`refined`).
+  copies (`refined`). The body's first crossing past the graze that is not
+  one still counts: a line through the sliver between a hole's rim and the
+  chords that mesh it is cleared by the B-Rep there, and the same body's
+  wall further on blocks it. The intersectors are cached for one evaluation
+  only -- they are keyed on a face's index, which names a face only in the
+  scene they were built from.
 - **`ray_cast`** takes a single ray `{origin_mm, direction | to_mm, max_mm?,
   all?, ignore?}`, `rays: [...]`, or `origins_mm` with `directions: {sphere:
   n}` (evenly over the unit sphere). Each ray reports `hit`, and when hit,
@@ -1744,7 +1749,9 @@ the active assembly (`src/core/MeasureSight.{h,cpp}`,
   `{occurrence, bodies}`, `{occurrence, faces: [{feature_id, element}]}`, or a
   list union, each with an optional `clip {origin_mm, normal}`. `from` may also
   be `groups: [{name?, points_mm, ignore?}]`, where a group holds when any of
-  its points holds against the whole of `to`. Geometry regions are sampled on
+  its points holds against the whole of `to`; its eyes are asked in order
+  and those after the first that holds on the meshes alone are not counted
+  in `lines` or `refined`, so both are the same on any number of cores. Geometry regions are sampled on
   their tessellation vertices and triangle interiors at `spacing_mm`
   (defaulting from the region's own box), counting only samples that face the
   other end and ending a deflection short of the target so a body's own cap
@@ -1964,8 +1971,10 @@ for a snap hook's nose `test_snap_hook.cpp` and `snap_hook_smoke`
 ([press fits](../tolerances/README.md#tests)). Line of sight: `test_sight.cpp`
 (`Segment`, `AnyHit`, lamp behind post with exact shadow angles, holed plate
 clear and shield checks, mirrored occurrence, sub-assembly path, graze
-refinement on both sides of a tangent cylinder, clip plane and own-body cap,
-and a 20 000 x 100 CPU-time cost check over 200+ occurrences) and
+refinement on both sides of a tangent cylinder and against each scene's own
+faces, a wall behind a grazed hole, groups answering alike on one core and
+many, clip plane and own-body cap, and a 20 000 x 100 CPU-time cost check
+over 200+ occurrences) and
 `sight_smoke.py`. GUI: the `measure/*` and `section/*` cases in the
 GUI suite, and the measure parity phase in `remote_smoke`.
 
