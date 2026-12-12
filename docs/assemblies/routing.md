@@ -639,6 +639,145 @@ The route parts are left out of a motion study's own clash sweep: there
 they are fixed solids while their clips move, and their clearance over the
 motion is this check's.
 
+## Clip sites
+
+`route_clip_sites` answers where clips can hold a run; `clip_route` puts
+them there (`src/core/RouteSites.h`, pure over a solved route and its
+fields; `src/ui/RouteClips.cpp` in the app).
+
+```
+route_clip_sites {route, on: [occurrence paths], spacing_mm?, from?, to?,
+                  clip?: {part, frame, seat, bolt?} | reach_mm + width_mm
+                  (+ bore_mm?), max_stand_off_mm?, keep_clear?: [paths],
+                  study?, rejected?}
+```
+
+- **How many supports, and where along the run.** The supports wanted are
+  the fewest that leave no stretch between two holds longer than
+  `spacing_mm` (unset: the route's `max_unsupported_mm`; neither stated is
+  refused). The holds are the stops, as `clip_spacing` counts them; a via
+  end of a chain holds nothing and asks nothing. On a tree a breakout is
+  held at half the spacing either side of it: the path between two stops
+  through it then keeps the spacing however its other branches are clipped
+  (conservative, see [known limits](#known-limits)). Between two holds `L`
+  apart with `k` supports, support `i` has a **window** -- the places it
+  may stand and still leave a spacing a placement of the others can keep:
+  no earlier than the far hold less `k - i` spacings, no later than the
+  near hold plus `i - 1`.
+- **The clip.** `clip` names a part: `frame` its bore (a Frame with a route
+  bore; the run passes along its Z), `seat` a Frame on the face it is fixed
+  by, its Z out of that face toward what it is fixed to (square to the
+  bore within a degree), and `bolt` -- to bolt it -- where the bolt's head
+  bears, its Z along the bolt. Its **reach** is the bore's axis to the
+  seat's plane, its **width** its box along the bore, its bore the bore
+  frame's. Without `clip`, `reach_mm` and `width_mm` are stated (`bore_mm`
+  optional: unset, the run's own diameter).
+- **Where a clip may sit at all.** The run is walked at half the clip's
+  width in each window. A place is turned down (each with its `rule`):
+  within a stop's stub and half the clip's width of it (`stub`); where the
+  run turns, over the clip's width, more than the **play** the bore leaves
+  it (`atan((bore - od) / width)`, at least clip_off_straight's 1 degree)
+  -- on a hard line that is anywhere but a straight, so its sites keep off
+  each bend by the bend's tangent length and half the clip (`bend`), on a
+  hose or cable `turn`.
+- **What it is fixed to.** At each place every body under `on` is asked
+  through the route's field (`route::Field`, the meshes the clearance
+  check uses) for its nearest point (`collide::Mesh::ClosestTo`, which
+  also says when that point is where triangles meet at more than 30
+  degrees). The place is a candidate on that body when the run is outside
+  it (`inside`), the point is on a face rather than an edge or corner
+  (`edge`), the surface's normal is square to the run within the play
+  (`square`), and the surface is no nearer than the clip's reach less a
+  joint's touch (0.1 mm) or the mesh's deflection (`too_near`: the clip
+  would stand in it) and no further than the reach plus
+  `max_stand_off_mm` (unset: the reach; `too_far`). Further than the reach
+  it **stands off** by the difference: what a spacer or a tab must make
+  up. With a clip part, its mesh placed there -- bore on the run, Z along
+  it, seat toward the surface, seated on the surface when it seats -- is
+  measured against every body under `keep_clear` (unset: every body)
+  but the one it sits on, and one that would run into a body is turned
+  down (`clearance`); the gap is in the answer.
+- **The answer** is per support: its window, its candidates best first
+  (seated before stood off, then nearest the window's middle), and
+  `chosen`: one per support such that every stretch keeps the spacing --
+  a search best first that backs up a window when the next has nothing
+  within the spacing of it; when no choice keeps it, the best of each
+  window in order. Each candidate answers `{at_mm, s_mm (along its
+  branch), branch, direction, on, foot_mm, normal, offset_mm,
+  stand_off_mm, clearance_mm?, clear_of?, spans_mm: [before, after]}`, the
+  spans to the holds either side as chosen. A window with no candidate is
+  listed under `unsupported` with the nearest surface, why it was not
+  taken and the stretch left unheld; `longest_mm` is the longest stretch
+  the chosen sites leave. `rejected: true` lists every place turned down
+  with its `rule` and `reason`.
+- The search reads the model and changes nothing (`describe` row
+  Deferrable; the document's version and undo stack are as they were).
+
+### Clip sites over a motion
+
+With `study` (a motion study whose stored run is current and every sample
+solved, as `route_report {study}` asks), a candidate on a body that moves
+relative to the run's stops is scored over the samples
+(`route::ClipSitesOverMotion`): the route with a stop there is solved
+where the parts stand, held as a motion holds it
+([over a motion](#over-a-motion): cut once), and built at every sample with
+the clip riding its body (its frame in that body's frame) and every other
+node where `route::ResolveHeld` puts it. The first sample where that run
+does not build, or where a span to the clip bends under its radius,
+rejects it (`motion`, `sample`, the reason naming the sample); a window
+left with none says so. A candidate on a body that keeps its place
+relative to every stop is not built again (`over_motion: true`, as on any
+candidate scored). Those builds are blind: they do not steer for a
+clearance, which `route_report {study}` measures once the clips are in.
+
+### Placing clips
+
+```
+clip_route {route, clip: {part, frame, seat, bolt?},
+            sites?: [{at_mm, on}] | on + spacing_mm?, from?, to?,
+            max_stand_off_mm?, keep_clear?, spacer?: {part, frame},
+            fasten?: {size, standard?}, study?, dry_run?}
+```
+
+- **The sites** are `sites`, each judged again where it is (the run's
+  nearest point to `at_mm`, the body under `on` nearest it there) and
+  refused naming the rule it breaks; or, without, the ones
+  `route_clip_sites` chooses for `on` -- a support with no site refuses the
+  call, naming it.
+- **Each clip** is an occurrence of the clip part, placed with its bore on
+  the run (its Z along it) and its seat on the surface: the surface's
+  point under the run is found again exactly on the B-Rep (the mesh's is
+  within its deflection), and the clip set at the reach off it, so a
+  seat lands within a joint's touch. A site that stands off is refused
+  unless `spacer` names what fills it: a part whose `frame` is on its face
+  against the surface, Z toward the clip, as thick along that Z as the
+  stand-off to within half the run's diameter; the spacer is placed on
+  the surface and the clip on the spacer.
+- **The stop.** The clip's bore frame is inserted into the route where it
+  falls (`insert_route_node`): a hose then runs through the clip; a stop
+  inside a stated span is refused, as insert_route_node refuses it.
+- **What holds it.** A `clip` joint mate where the clip touches the
+  surface ([joints and attachment](README.md#joints-and-attachment), its
+  faces found where they touch), and the spacer's own to the surface; or,
+  with `fasten`, a bolt through the clip's `bolt` frame and the holes
+  already in the clip and the surface (`fit_fastener {through}`, its size
+  and standard), whose fastened mates hold it. Drilling them is refused
+  here: a drilled hole is an edit of its own part, outside this one undo
+  step -- `fit_fastener {through, holes: drill}` first. Either makes the surface's part
+  an input of the route ([solving off the frame](#solving-off-the-frame)):
+  the joint or the bolt ties the clip's occurrence to it, so a heavy
+  feature building in that part holds the route's solve, and
+  `route_clip_sites` and `clip_route` themselves wait, as `add_route`
+  does, for any build while an assembly is in front (they read the bodies
+  of the parts `on` names).
+- **One undo step**: the clips, spacers, stops and joints (or bolts), each
+  step folded into the first; a refusal part way -- a joint whose faces do
+  not touch, a bolt that does not fit -- takes the whole step back and
+  says which clip. `dry_run` answers where each clip would go and places
+  nothing. The answer is `clips` [{at_mm, s_mm, on, stand_off_mm,
+  position_mm, occurrence, spacer?, node, mates, fasteners?}] beside the
+  route as `list_routes` gives it, with its checks.
+
 ## The route part
 
 The assembly document has no features of its own, so a route writes a PART,
@@ -876,8 +1015,8 @@ Beside a route's file the directory form keeps its last run, derived
 
 `add_route`, `set_route`, `insert_route_node`, `remove_route`,
 `list_routes`, `route_report`, `list_route_types`, `add_route_type`,
-`set_route_wires` and `export_route_cut_list`
-(`src/remote/RemoteRouting.cpp`); `add_harness_view` draws one flat on a
+`set_route_wires`, `export_route_cut_list`, `route_clip_sites` and
+`clip_route` ([clip sites](#clip-sites)) (`src/remote/RemoteRouting.cpp`); `add_harness_view` draws one flat on a
 sheet ([the harness drawing](#the-harness-drawing)); `bom` carries the lengths and the
 spools; `describe` and `help('add_route')` carry
 their rows. Every route answer is the route as `list_routes` gives it:
@@ -893,7 +1032,8 @@ max_unsupported_mm=, **section)`, a node `occ.stop("barb")` or
 `occ.at(x, y, z)`, a port as `Part.frame(..., route_bore_mm=...,
 route_internal_mm=...)`; `segments=`, `wires=`, `sleeve=`, `fill=` make a
 loom; the route it answers has `.insert(node, after=None)`,
-`.wires(wires, sleeve=)`, `.cut_list(path)` and `.report()`.
+`.wires(wires, sleeve=)`, `.cut_list(path)`, `.report()`, `.sites(on, clip=)`
+(route_clip_sites) and `.clip(clip, on=)` (clip_route).
 
 ## In the GUI
 
@@ -1019,6 +1159,27 @@ panel `src/ui/RoutePanel.cpp`).
   facing the camera off it; the route is re-solved live and set once on
   release (`set_route`, one step, refused naming why). A soft via's ball is
   drawn as a faint ring of its radius.
+- **Find clip sites.** Under a route's failing `clip_spacing` row the
+  panel offers the clip parts that fit the run (`ui::ClipPartsFor`: a part
+  with a Frame whose route bore passes the run's diameter and a Frame
+  square to it standing out from it -- its seat; the tightest bore first)
+  and **Find clip sites** (`###route_find_clips_<id>`): `route_clip_sites`
+  at the route's own spacing, with that clip, on every placed occurrence
+  but the route parts and the clip's own (`ui::FindClipSitesInPanel`). Each
+  site is drawn on the run as a ring where the clip's bore would be, with a
+  line to the surface it is fixed to; the chosen ones solid, the others
+  ghosts, and only sites at least a clip's width apart (every candidate is
+  half a width from the next). A click on one chooses it, letting go of
+  its support's other; a click on a chosen one lets it go. **Place**
+  (`###route_place_clips_<id>`) runs `clip_route` over the chosen sites
+  (`ui::PlaceChosenClips`: one undo step, refused under the route naming
+  why); **Clear** drops them. Sites found for the assembly as it was --
+  any edit since, an undo -- are dropped rather than drawn or placed.
+- **Span rows.** A hose or cable with more than one span lists them under
+  **Spans**, each with its length and taut length, and **Shared** (its
+  share of the route's slack or length), **Slack** (its own, starting at
+  the route's) or **Length** (its own, starting at the length it has),
+  then the value: each change one `set_route {spans}`.
 - **The panel** ([panels](../ui/panels.md#assembly-tab-the-model-panel)):
   a Routes section beside Mates. A route that does not build is red with
   its reason, and the section header says some do not; the Route window
@@ -1043,11 +1204,27 @@ panel `src/ui/RoutePanel.cpp`).
 
 ## Known limits
 
+- **A clip site is judged on the meshes.** The nearest surface, its
+  normal and whether it is an edge come from the field's meshes (a crease
+  is triangles meeting at more than 30 degrees), so a finely curved face
+  can read as square where the B-Rep is a little off; the seat itself is
+  placed on the B-Rep (`clip_route`).
+- **A tree's breakout is held at half the spacing**, which is safe but
+  asks a clip near each breakout that a careful placement on the branches
+  might not need; `from`/`to` bound only a chain's search.
+- **Sites over a motion are built blind.** Each candidate on a moving body
+  is built at every sample without steering for a clearance; the clips
+  placed are then measured by `route_report {study}` with the route's own
+  clearance.
+- **A clip is bolted only through holes already there.** `clip_route
+  {fasten}` requires the holes in the clip and the surface; drilling them
+  (`fit_fastener {through, holes: drill}`) edits the parts, outside the
+  clip's one undo step.
 - **The car still splits its hoses.** The coolant hoses to the hub
   motors are two routes each, split at their last clip so the moving tail
   alone carries a cut length; a span stating its length does that in one
   route, and the generator adopts it with the clip sites
-  ([../plans/route-clip-sites.md](../plans/route-clip-sites.md), stage 8).
+  ([../plans/route-clip-sites.md](../plans/route-clip-sites.md)).
 - **A swivel turns blind, then keeps clear.** A stop with `swivel_deg` is
   turned against the run's bends first; with a clearance its branch turns
   it again scored against the bodies near the blind run, and steering
@@ -1120,12 +1297,10 @@ edit with its routes against the same car without them. In the GUI: a
 branching loom is not drawn out port by port
 (`segments` through the RPC), and a hose dropped onto a frame that is not
 a clip is not told apart from one that is. Removing or moving a node has no
-RPC of its own (`set_route` with the `nodes`). A span's length and a
-stop's swivel have no field in the Route panel: they are set with
-`set_route {spans}` and a node's `swivel_deg` (the panel shows the route's
-own length mode, the rest of the run, and a turned stop where it points);
-the span rows and the clip-site search are
-[../plans/route-clip-sites.md](../plans/route-clip-sites.md)'s stage 7.
+RPC of its own (`set_route` with the `nodes`). A stop's swivel has no
+field in the Route panel: it is set with a node's `swivel_deg` (the panel
+shows a turned stop where it points). Find clip sites places clips by a
+clip joint only: a spacer and a bolt are `clip_route`'s.
 
 ## Tests
 
@@ -1137,6 +1312,11 @@ step, and a drag released on a part goes on from a via),
 `routes/dragging_a_clip_reroutes_live` (the live line passes the clip mid-drag
 and the part is untouched until release), `routes/a_via_handle_moves_the_via`,
 `routes/panel_edits_are_undone` and `routes/wire_table_cells_edit_and_undo`;
+`routes/clip_sites_are_found_and_placed` (the search from the failing
+row changes nothing, a click lets a site go and takes it back, Place clips
+the run so `clip_spacing` passes, one Ctrl+Z takes clips, stops and joints
+back) and `routes/a_span_takes_its_own_slack` (a span given 10 % is 10 %
+longer than taut while the other keeps the route's, each edit one step);
 `routes/ports_are_dots_until_aimed_at` (a dot until the cursor is near, the
 arrow the same pixels from three times as far and still grabbed there, the
 ports a dragged run fits ringed), `routes/panel_removes_and_moves_nodes`
@@ -1146,6 +1326,22 @@ solve on its worker across the thing they do:
 `routes/a_new_project_mid_solve_ends_it` (the worker stopped and joined,
 none alive after) and `routes/an_undo_under_a_via_drag_drops_it` (the drag
 dropped, the undo kept, the solve in flight never drawn).
+`tests/test_route_sites.cpp` (`[route_sites]`): a hose 20 mm over a 1 m
+plate gets three seated supports at 250 and two at 400, the spans within
+the spacing, stood off by what the clip does not reach, refused nearer
+than its reach; a gap in the plate moves a site to its window's edge
+(the edge rejected); a window with no surface `unsupported` with the
+stretch it leaves; a hard line's sites off its bend by the tangent length
+and half the clip; a surface turned 30 degrees from square rejected;
+no spacing refused; and over a motion, a site on a plate that drops away
+from the run rejected naming its sample while one on the still plate
+holds. `tests/test_route_clip.cpp` (`[route_sites]`): `route_clip_sites`
+leaves the version and undo stack as they were; `clip_route` places three
+clips with clip joints, the run through them passes `clip_spacing`, the
+plate becomes a route input, one undo takes it all back; a stand-off
+refused without a spacer, changing nothing, a dry run with one, and
+placed with one; given sites judged again; `fasten` without a `bolt`
+frame refused.
 `tests/test_route_live.cpp` (`[route]`): the solver gives the run `Build`
 gives, a run that does not build its reason; destroyed with a solve in
 flight it joins its worker; clearing drops the one in flight and the one
