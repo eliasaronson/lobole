@@ -1297,9 +1297,9 @@
       "source": "tests/golden/v277-convex-hull.json"
     },
     {
-      "design": "golden/vNEXT-sight-and-formula-requirements",
+      "design": "golden/v278-sight-and-formula-requirements",
       "kind": "golden",
-      "source": "tests/golden/vNEXT-sight-and-formula-requirements.json"
+      "source": "tests/golden/v278-sight-and-formula-requirements.json"
     },
     {
       "design": "generator/gear",
