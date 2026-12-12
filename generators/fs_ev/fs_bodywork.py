@@ -2136,8 +2136,8 @@ def fasteners(g, P, floor=None):
     items = list(P.items()) + ([("Floor closeout", floor)] if floor else [])
     if floor and floor.get("front"):
         items.append((FLOOR_FRONT, floor["front"]))
-    nodes = [np.asarray(m["points"][k], float) for m in g.members
-             for k in (0, -1)]
+    nodes = np.asarray([np.asarray(m["points"][k], float)
+                        for m in g.members for k in (0, -1)])
     # a bent member's arcs: its polyline's corner is not on the tube (the
     # bend cuts inside it), so no tab within the arc's reach of a corner
     # (a tab there stood 1.4-3.5 mm off the front hoop: no weld)
@@ -2168,7 +2168,8 @@ def fasteners(g, P, floor=None):
                 continue
             for t in np.arange(0.0, 1.0, min(1.0, 10.0 / max(L, 1.0))):
                 q = a + t * (b - a)
-                if min(np.linalg.norm(q - nd) for nd in nodes) < NODE_CLEAR:
+                if np.sqrt(((nodes - q) ** 2).sum(axis=1)).min() < \
+                        NODE_CLEAR:
                     continue
                 if any(bn == mn and np.linalg.norm(q - bv) < reach
                        for bn, bv, reach in bends):

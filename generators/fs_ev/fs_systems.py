@@ -2024,10 +2024,29 @@ def _sheet_cutouts(D, o, u, v, n, t, poly, skip, margin=3.0, g=None,
     return out, who
 
 
+_DENSE = {}
+
+
 def _dense_samples(b, step=2.0):
     """Points through one body of the layout (a plate's faces and middle
     on a grid, a pipe's or cylinder's rings of 16, a revolve's by
-    fs_hv._samples): enough to take its section where a sheet cuts it."""
+    fs_hv._samples): enough to take its section where a sheet cuts it.
+    Memoized on the body's whole content (every sheet samples every body:
+    17000 calls for some hundreds of bodies), and read only."""
+    import pickle
+    try:
+        key = pickle.dumps((b, step))
+    except Exception:                  # noqa: BLE001 - not data: not kept
+        return _dense_samples_of(b, step)
+    P = _DENSE.get(key)
+    if P is None:
+        P = np.array(_dense_samples_of(b, step))
+        P.setflags(write=False)
+        _DENSE[key] = P
+    return P
+
+
+def _dense_samples_of(b, step):
     import fs_hv as HV
     k = b["k"]
     if k == "plate":
