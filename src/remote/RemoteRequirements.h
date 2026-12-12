@@ -6,7 +6,6 @@
 #include "remote/RemoteHelpers.h"
 #include "remote/RemoteParking.h"
 #include "remote/RpcParams.h"
-#include "remote/results/RequirementsResults.h"
 #include <nlohmann/json.hpp>
 
 #include <memory>
@@ -29,6 +28,10 @@ struct AppState;
 // Returns the result json when `method` is one of them, std::nullopt
 // otherwise.
 namespace remote {
+
+// In results/RequirementsResults.h, which this header leaves to the files
+// that answer one.
+struct ExpectAnswer;
 
 std::optional<nlohmann::json> HandleRequirementsRpc(ui::AppState& state,
                                                     const std::string& method,

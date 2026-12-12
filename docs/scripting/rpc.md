@@ -1163,11 +1163,11 @@ failed, how it was measured -- is the evidence's `detail`, saved with it in
 the project. Each measure kind writes one shape (or two, told apart by a key
 of their own: a probe of one face or a formula's `readings`, a seal or
 `why` none, a line of sight on its own or over a motion study's `samples`),
-declared as a struct in `results/RequirementsResults.h`; a kind that is
+declared as a struct in `results/RequirementRowResults.h`; a kind that is
 another method's answer reuses its struct (`insertion`, `contained_in`,
 `assembly_sequence`, `min_radius`, a `follower`'s `check_followers` row
-without its per-sample table). `kDetailKinds` (src/remote/RemoteRequirements.cpp)
-gives each kind its reader; `mass`, `volume`, `body_count` and `bbox` write
+without its per-sample table). `kDetailKinds`
+(src/remote/RemoteRequirementDetail.cpp) gives each kind its reader; `mass`, `volume`, `body_count` and `bbox` write
 none. The detail is read strictly when a measure is judged and again when a
 row is answered, so a key a measure writes that its struct lacks, or a
 detail an older file saved with a key no kind writes any more, throws

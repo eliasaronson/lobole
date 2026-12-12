@@ -571,13 +571,17 @@ template <class V> std::array<double, 3> Xyz(const V& v) {
   std::make_tuple(::remote::result::MakeField(#m, &T::m)),
 
 #define LOBOLE_RESULT_BODY_(T, BASE, OPEN, ...)                                \
-  [[maybe_unused]] inline auto LoboleResultFields(const T*) {                  \
+  /* Templates, so a file that includes the struct and never encodes it */     \
+  /* instantiates neither its field tuple nor its encoder. */                  \
+  template <class Self_>                                                       \
+    requires std::is_same_v<Self_, T>                                          \
+  [[maybe_unused]] auto LoboleResultFields(const Self_*) {                     \
     return std::tuple_cat(::remote::result::BaseFields<BASE>(),                \
                           LOBOLE_PP_FOR_EACH(LOBOLE_RESULT_FIELD_, T,          \
                                              __VA_ARGS__) std::tuple<>{});     \
   }                                                                            \
   [[maybe_unused]] constexpr bool LoboleResultOpen(const T*) { return OPEN; }  \
-  [[maybe_unused]] inline void to_json(nlohmann::json& j, const T& v) {        \
+  template <class Json> [[maybe_unused]] void to_json(Json& j, const T& v) {   \
     ::remote::result::ToJson(j, v);                                            \
   }
 
