@@ -40,6 +40,36 @@ struct StudyProblem {
   std::string fixNote;
 };
 
+// Every fix a problem can offer: its method and the shape of its params,
+// null where the caller still has to choose. FemCheck, the assembly check
+// (SimStudy.cpp) and the stale-mesh row (SimRunActions.cpp) offer a fix only
+// through OfferFix, so this enum is the whole list check_study's typed row
+// (remote::StudyFixParams) has to read back, and its test iterates it.
+enum class FixShape {
+  SetStudy,           // set_study {id}: the message names the setting
+  SetStudyLoadCases,  // set_study {id, load_cases: null}
+  SetStudyNotFree,    // set_study {id, free: false}
+  SetStudyMaterial,   // set_study {id, material: null}
+  SetBodyMaterial,    // set_material {body_name, material: null}
+  RemoveLoad,         // remove_load {study, id}
+  RemoveRefinement,   // remove_refinement {study, face}
+  AddSupport,         // add_load {study, type: fixed, face: null}
+  AddAssemblySupport, // add_load {study, type: fixed, face: null,
+                      //           occurrence: null}
+  AddHeldTemperature, // add_load {study, type: temperature, face: null,
+                      //           temperature_c: null}
+  MeshStudy,          // mesh_study {id}
+  Count
+};
+// What a shape fills in: the study, the load, the body or face's name.
+struct FixArgs {
+  uint64_t study = 0;
+  uint64_t load = 0;
+  std::string name;
+};
+// Sets `p`'s fixMethod and fixParams to `shape`'s, filled from `args`.
+void OfferFix(StudyProblem& p, FixShape shape, const FixArgs& args);
+
 // A mesh of one of the study's bodies, by reference.
 struct CheckMesh {
   int bodyIndex = -1;

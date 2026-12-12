@@ -1924,6 +1924,47 @@ TEST_CASE("every boolean in Measure.cpp is built through BuildQuery",
   CHECK(text.find("op.SetNonDestructive(Standard_True);") != std::string::npos);
 }
 
+TEST_CASE("a check offers a fix only through fem::OfferFix", "[convention]") {
+  // check_study's typed row reads every fix's params back strictly
+  // (remote::StudyFixParams), and its test iterates fem::FixShape: a params
+  // object built anywhere else is a shape that test never sees, refused
+  // only when a user's study first hits it.
+  std::vector<std::string> offenders;
+  // A member written through an object (`p.fixParams = `), not the
+  // declaration's own default.
+  static const std::regex assign(
+      R"((\.|->)fix(Params|Method)\s*(=[^=]|\[|\.(push_back|emplace|update|merge_patch)))");
+  for (const std::string& ext : {".cpp", ".h"})
+    for (const SourceFile& src : SourcesUnder("src", ext)) {
+      const bool home = Relative(src.path) == "src/core/fem/FemCheck.cpp";
+      bool inOffer = false;
+      size_t line = 1;
+      for (size_t i = 0, start = 0; i <= src.text.size(); i++) {
+        if (i != src.text.size() && src.text[i] != '\n')
+          continue;
+        std::string row = src.text.substr(start, i - start);
+        start = i + 1;
+        const size_t n = line++;
+        if (home && row.rfind("void OfferFix(", 0) == 0)
+          inOffer = true;
+        else if (inOffer && row.rfind("}", 0) == 0)
+          inOffer = false;
+        if (const size_t c = row.find("//"); c != std::string::npos)
+          row.erase(c);
+        if (!inOffer && std::regex_search(row, assign))
+          offenders.push_back(Relative(src.path) + ":" + std::to_string(n) +
+                              ": " + row);
+      }
+    }
+  INFO("build a fix with fem::OfferFix (a new shape is a FixShape):\n" + [&] {
+    std::string s;
+    for (const std::string& o : offenders)
+      s += "  " + o + "\n";
+    return s;
+  }());
+  CHECK(offenders.empty());
+}
+
 TEST_CASE("nothing in src/ is named `near` or `far`", "[convention]") {
   // `windows.h` defines both as EMPTY macros — `#define far` / `#define near`,
   // unconditionally, in minwindef.h — and OpenCASCADE's headers pull it in on

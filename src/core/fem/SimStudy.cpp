@@ -701,11 +701,7 @@ std::vector<StudyProblem> CheckSimStudy(const SimContext& ctx, uint64_t studyId,
     StudyProblem p;
     p.code = "no_loads";
     p.message = "the study has no loads or supports";
-    p.fixMethod = "add_load";
-    p.fixParams = {{"study", studyId},
-                   {"type", "fixed"},
-                   {"face", nullptr},
-                   {"occurrence", nullptr}};
+    OfferFix(p, FixShape::AddAssemblySupport, {.study = studyId});
     p.fixNote = "face and occurrence: the face that is held and whose it "
                 "is; or contact_with a rigid participant";
     out.push_back(std::move(p));

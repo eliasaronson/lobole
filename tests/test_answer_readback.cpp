@@ -25,6 +25,7 @@
 #include "core/catalog/Catalog.h"
 #include "core/features/BearingFeature.h"
 #include "core/features/ImportFeature.h"
+#include "core/fem/FemCheck.h"
 #include "core/fem/SimDocument.h"
 #include "core/io/RecognitionJson.h"
 #include "core/io/Serialization.h"
@@ -999,38 +1000,27 @@ TEST_CASE("A layup answers its struct with every material's keys",
 
 TEST_CASE("StudyFixParams reads back every check_study fix shape cleanly",
           "[rpc][results]") {
-  const std::vector<json> shapes = {
-      // SimRunActions.cpp
-      json{{"id", 1}},
-      // SimStudy.cpp (assembly no_loads)
-      json{{"study", 2},
-           {"type", "fixed"},
-           {"face", nullptr},
-           {"occurrence", nullptr}},
-      // FemCheck.cpp (load_cases, setup, freeFree, material, refinement, etc.)
-      json{{"id", 1}, {"load_cases", nullptr}},
-      json{{"id", 1}, {"free", false}},
-      json{{"body_name", "Bracket"}, {"material", nullptr}},
-      json{{"id", 1}, {"material", nullptr}},
-      json{{"study", 1}, {"id", 4}},
-      json{{"study", 1}, {"face", "Face1"}},
-      json{{"study", 1},
-           {"type", "temperature"},
-           {"face", nullptr},
-           {"temperature_c", nullptr}},
-      // Populated load_cases covers the nested StudyLoadCaseRow fields too.
-      json{{"id", 1}, {"load_cases", {{{"name", "case1"}, {"weight", 1.0}}}}},
-  };
+  // Every fix a check can offer goes through fem::OfferFix (FemCheck.cpp;
+  // test_conventions.cpp holds the producers to it), so iterating its
+  // shapes is every params object check_study can read back.
+  const fem::FixArgs args{.study = 2, .load = 7, .name = "Bracket"};
   std::set<std::string> reached;
-  for (const json& j : shapes) {
-    INFO(j.dump());
+  for (int k = 0; k < static_cast<int>(fem::FixShape::Count); ++k) {
+    fem::StudyProblem p;
+    fem::OfferFix(p, static_cast<fem::FixShape>(k), args);
+    INFO("shape " << k << ": " << p.fixMethod << " " << p.fixParams.dump());
+    REQUIRE_FALSE(p.fixMethod.empty());
     json out;
-    REQUIRE_NOTHROW(out = remote::readback::StudyFixParams(j));
-    CHECK(out == j);
+    REQUIRE_NOTHROW(out = remote::readback::StudyFixParams(p.fixParams));
+    CHECK(out == p.fixParams);
     JsonPaths(out, "", reached);
   }
-  const std::set<std::string> declared =
-      StructPaths<remote::StudyFixParams>("");
+  // `load_cases` is offered null alone (the caller writes the list), so the
+  // rows inside it, set_study's own, are never read back from a fix.
+  std::set<std::string> declared;
+  for (const std::string& path : StructPaths<remote::StudyFixParams>(""))
+    if (path.rfind("load_cases[]", 0) != 0)
+      declared.insert(path);
   CHECK(Unreached(declared, reached) == std::set<std::string>{});
   CHECK_THROWS_AS(remote::readback::StudyFixParams(json{{"bogus", 1}}),
                   std::logic_error);

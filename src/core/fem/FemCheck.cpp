@@ -16,6 +16,66 @@
 
 namespace fem {
 
+void OfferFix(StudyProblem& p, FixShape shape, const FixArgs& a) {
+  using json = nlohmann::json;
+  switch (shape) {
+  case FixShape::SetStudy:
+    p.fixMethod = "set_study";
+    p.fixParams = {{"id", a.study}};
+    return;
+  case FixShape::SetStudyLoadCases:
+    p.fixMethod = "set_study";
+    p.fixParams = {{"id", a.study}, {"load_cases", nullptr}};
+    return;
+  case FixShape::SetStudyNotFree:
+    p.fixMethod = "set_study";
+    p.fixParams = {{"id", a.study}, {"free", false}};
+    return;
+  case FixShape::SetStudyMaterial:
+    p.fixMethod = "set_study";
+    p.fixParams = {{"id", a.study}, {"material", nullptr}};
+    return;
+  case FixShape::SetBodyMaterial:
+    p.fixMethod = "set_material";
+    p.fixParams = {{"body_name", a.name}, {"material", nullptr}};
+    return;
+  case FixShape::RemoveLoad:
+    p.fixMethod = "remove_load";
+    p.fixParams = {{"study", a.study}, {"id", a.load}};
+    return;
+  case FixShape::RemoveRefinement:
+    p.fixMethod = "remove_refinement";
+    p.fixParams = {{"study", a.study}, {"face", a.name}};
+    return;
+  case FixShape::AddSupport:
+    p.fixMethod = "add_load";
+    p.fixParams = {{"study", a.study}, {"type", "fixed"}, {"face", nullptr}};
+    return;
+  case FixShape::AddAssemblySupport:
+    p.fixMethod = "add_load";
+    p.fixParams = {{"study", a.study},
+                   {"type", "fixed"},
+                   {"face", nullptr},
+                   {"occurrence", nullptr}};
+    return;
+  case FixShape::AddHeldTemperature:
+    p.fixMethod = "add_load";
+    p.fixParams = {{"study", a.study},
+                   {"type", "temperature"},
+                   {"face", nullptr},
+                   {"temperature_c", nullptr}};
+    return;
+  case FixShape::MeshStudy:
+    p.fixMethod = "mesh_study";
+    p.fixParams = {{"id", a.study}};
+    return;
+  case FixShape::Count:
+    break;
+  }
+  p.fixMethod.clear();
+  p.fixParams = json::object();
+}
+
 namespace {
 
 using json = nlohmann::json;
@@ -55,21 +115,18 @@ std::vector<StudyProblem> CheckStudy(const Document& doc, const Study& original,
   err.clear();
   if (!ValidateLoadCases(study, &err)) {
     StudyProblem& p = add("load_cases", err);
-    p.fixMethod = "set_study";
-    p.fixParams = {{"id", sid}, {"load_cases", nullptr}};
+    OfferFix(p, FixShape::SetStudyLoadCases, {.study = sid});
     p.fixNote = "load_cases: the list of {name, weight} every load's `case` "
                 "names";
   }
   if (const std::string why = ContactRefusal(study); !why.empty()) {
     StudyProblem& p = add("setup", why);
-    p.fixMethod = "set_study";
-    p.fixParams = {{"id", sid}};
+    OfferFix(p, FixShape::SetStudy, {.study = sid});
     p.fixNote = "the message names the setting to change";
   }
   if (const std::string why = ThermalRefusal(study); !why.empty()) {
     StudyProblem& p = add("setup", why);
-    p.fixMethod = "set_study";
-    p.fixParams = {{"id", sid}};
+    OfferFix(p, FixShape::SetStudy, {.study = sid});
     p.fixNote = "the message names the setting to change";
   }
   // A roller, held or cylindrical support that cannot mean what it says
@@ -85,8 +142,7 @@ std::vector<StudyProblem> CheckStudy(const Document& doc, const Study& original,
       p.loadId = l.id;
       p.hasFace = true;
       p.face = l.face;
-      p.fixMethod = "remove_load";
-      p.fixParams = {{"study", sid}, {"id", l.id}};
+      OfferFix(p, FixShape::RemoveLoad, {.study = sid, .load = l.id});
       p.fixNote = "then add_load it again with what the message says it "
                   "takes";
     }
@@ -96,8 +152,7 @@ std::vector<StudyProblem> CheckStudy(const Document& doc, const Study& original,
   // nothing holds it, and nothing may.
   if (const std::string why = FreeFreeRefusal(study); !why.empty()) {
     StudyProblem& p = add("setup", why);
-    p.fixMethod = "set_study";
-    p.fixParams = {{"id", sid}, {"free", false}};
+    OfferFix(p, FixShape::SetStudyNotFree, {.study = sid});
     p.fixNote = "or remove its loads and supports to keep it free";
   }
   if (study.freeFree && study.loads.empty()) {
@@ -115,16 +170,14 @@ std::vector<StudyProblem> CheckStudy(const Document& doc, const Study& original,
                           (body.material.empty() ? "default" : body.material) +
                           "' " + why);
       p.body = body.name;
-      p.fixMethod = "set_material";
-      p.fixParams = {{"body_name", body.name}, {"material", nullptr}};
+      OfferFix(p, FixShape::SetBodyMaterial, {.name = body.name});
       p.fixNote = "material: a library material that has the property";
     }
     return out;
   }
   if (study.loads.empty()) {
     StudyProblem& p = add("no_loads", "the study has no loads or supports");
-    p.fixMethod = "add_load";
-    p.fixParams = {{"study", sid}, {"type", "fixed"}, {"face", nullptr}};
+    OfferFix(p, FixShape::AddSupport, {.study = sid});
     p.fixNote = "face: the face that is held (list_elements names them); "
                 "then a force, pressure, torque or remote load the same way";
     return out;
@@ -154,8 +207,7 @@ std::vector<StudyProblem> CheckStudy(const Document& doc, const Study& original,
                                          : ": more than one body is named '") +
                               l.body + "'");
         p.loadId = l.id;
-        p.fixMethod = "remove_load";
-        p.fixParams = {{"study", sid}, {"id", l.id}};
+        OfferFix(p, FixShape::RemoveLoad, {.study = sid, .load = l.id});
         p.fixNote = "then add_load it again with `body` naming one body";
         continue;
       }
@@ -166,8 +218,7 @@ std::vector<StudyProblem> CheckStudy(const Document& doc, const Study& original,
     if (!ResolveFace(doc, l.face, "load " + std::to_string(i + 1), rf, &err)) {
       StudyProblem& p = add("anchor", err);
       p.loadId = l.id;
-      p.fixMethod = "remove_load";
-      p.fixParams = {{"study", sid}, {"id", l.id}};
+      OfferFix(p, FixShape::RemoveLoad, {.study = sid, .load = l.id});
       p.fixNote = "its face is gone from the part; then add_load it again "
                   "on a face that exists (list_elements names them)";
       continue;
@@ -180,8 +231,8 @@ std::vector<StudyProblem> CheckStudy(const Document& doc, const Study& original,
     if (!ResolveFace(doc, study.refinements[i].face,
                      "refinement " + std::to_string(i + 1), rf, &err)) {
       StudyProblem& p = add("refinement_anchor", err);
-      p.fixMethod = "remove_refinement";
-      p.fixParams = {{"study", sid}, {"face", study.refinements[i].face.name}};
+      OfferFix(p, FixShape::RemoveRefinement,
+               {.study = sid, .name = study.refinements[i].face.name});
       p.fixNote = "its face is gone from the part";
     }
   }
@@ -195,15 +246,13 @@ std::vector<StudyProblem> CheckStudy(const Document& doc, const Study& original,
     const auto material = [&](std::string why) {
       StudyProblem& p = add("material", std::move(why));
       p.body = body.name;
-      p.fixMethod = "set_material";
-      p.fixParams = {{"body_name", body.name}, {"material", nullptr}};
+      OfferFix(p, FixShape::SetBodyMaterial, {.name = body.name});
       p.fixNote = "material: a library material that has the property "
                   "(describe's `materials` lists each one's numbers)";
       // The study states its own material: the number is the study's to
       // give, not the body's.
       if (study.material) {
-        p.fixMethod = "set_study";
-        p.fixParams = {{"id", sid}, {"material", nullptr}};
+        OfferFix(p, FixShape::SetStudyMaterial, {.study = sid});
         p.fixNote = "material: the study's own constants with the missing "
                     "one stated (young_gpa, poisson, density_kg_m3, ...), "
                     "or null for each body's library material";
@@ -236,11 +285,7 @@ std::vector<StudyProblem> CheckStudy(const Document& doc, const Study& original,
                   "a temperature or cooled by convection, so its temperature "
                   "is not determined");
       p.body = body.name;
-      p.fixMethod = "add_load";
-      p.fixParams = {{"study", sid},
-                     {"type", "temperature"},
-                     {"face", nullptr},
-                     {"temperature_c", nullptr}};
+      OfferFix(p, FixShape::AddHeldTemperature, {.study = sid});
       p.fixNote = "face and temperature_c: the face that is held and what "
                   "at; or a convection load {film_w_m2k, ambient_c}";
     }
@@ -249,8 +294,7 @@ std::vector<StudyProblem> CheckStudy(const Document& doc, const Study& original,
                                               "' has loads but no fixed "
                                               "support");
       p.body = body.name;
-      p.fixMethod = "add_load";
-      p.fixParams = {{"study", sid}, {"type", "fixed"}, {"face", nullptr}};
+      OfferFix(p, FixShape::AddSupport, {.study = sid});
       p.fixNote = "face: the face of '" + body.name +
                   "' that is held (list_elements names them)";
     }
@@ -268,8 +312,7 @@ std::vector<StudyProblem> CheckStudy(const Document& doc, const Study& original,
         p.loadId = l.id;
         p.hasFace = true;
         p.face = l.face;
-        p.fixMethod = "remove_load";
-        p.fixParams = {{"study", sid}, {"id", l.id}};
+        OfferFix(p, FixShape::RemoveLoad, {.study = sid, .load = l.id});
         p.fixNote = "then add_load {type: fixed} on the same face";
       }
       if (l.type != LoadType::Contact) {
@@ -281,8 +324,7 @@ std::vector<StudyProblem> CheckStudy(const Document& doc, const Study& original,
           p.loadId = l.id;
           p.hasFace = true;
           p.face = l.face;
-          p.fixMethod = "remove_load";
-          p.fixParams = {{"study", sid}, {"id", l.id}};
+          OfferFix(p, FixShape::RemoveLoad, {.study = sid, .load = l.id});
           p.fixNote =
               l.type == LoadType::Torque
                   ? "then add_load {type: torque} again with axis_origin_mm "
@@ -321,8 +363,7 @@ std::vector<StudyProblem> CheckStudy(const Document& doc, const Study& original,
             p.loadId = l.id;
             p.hasFace = true;
             p.face = l.face;
-            p.fixMethod = "remove_load";
-            p.fixParams = {{"study", sid}, {"id", l.id}};
+            OfferFix(p, FixShape::RemoveLoad, {.study = sid, .load = l.id});
             p.fixNote = "then add_load it again with a `region` that "
                         "reaches the face, or a finer mesh there "
                         "(add_refinement)";

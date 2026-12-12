@@ -586,8 +586,7 @@ CheckSimStudyNow(AppState& state, uint64_t simSlotId, uint64_t studyId) {
     p.message = "the mesh on show was made before the subject or the mesh "
                 "settings changed: a run meshes again, and what is drawn is "
                 "not what it will solve";
-    p.fixMethod = "mesh_study";
-    p.fixParams = {{"id", s->id}};
+    fem::OfferFix(p, fem::FixShape::MeshStudy, {.study = s->id});
     out.push_back(std::move(p));
   }
   const fem::Study effective = sim->Effective(*s);
