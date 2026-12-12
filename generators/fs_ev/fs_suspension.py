@@ -1245,6 +1245,12 @@ def build_parts(B, axle, g, J):
             B.frame("axis", pv[0]["c"], H.unit(pv[1]["c"] - pv[0]["c"]))
             B.frame("bj", jb["c"], kp)
             row = jb["row"]
+            if abs(float(row["D_mm"]) - H.GE12E_D_MM) > 1e-6:
+                # (fs_hardpoints holds the housings off the tubes at this
+                # size: a different ring would stand where it never looked)
+                raise SystemExit(f"{row['designation']}: D {row['D_mm']} "
+                                 f"mm, fs_hardpoints.GE12E_D_MM is "
+                                 f"{H.GE12E_D_MM}")
             od = row["D_mm"] + 2 * HW.HOUSING_WALL
             for j in pv + [jb]:
                 B.ring(f"housing {j['key']}", j["c"], j["axis"], od,

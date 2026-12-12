@@ -2153,6 +2153,39 @@ def pivot_tab_clearance(g, k):
     return best
 
 
+# GE 12 E's outer ring (ISO 12240-1: d 12, D 22): the wishbones' inboard
+# housings are this plus susp_hardware.HOUSING_WALL a side, as
+# fs_suspension builds them (it refuses a catalogue row that disagrees)
+GE12E_D_MM = 22.0
+
+
+def housing_clearance(g, k):
+    """mm between a wishbone's inboard housing as built (the GE 12 E's ring
+    plus its wall, INBOARD_HOUSING_W long on the pivot axis) and the
+    nearest frame tube. `standoff` reads the pivot's point only: at 15.2 mm
+    the front upper wishbone's rear housing, 14 in radius and 9 either side
+    of its point, stood 0.4 mm into the front hoop."""
+    import susp_hardware as HW
+    other = {"UIF": "UIR", "UIR": "UIF", "LIF": "LIR", "LIR": "LIF"}[k]
+    p = np.asarray(g[k], float)
+    u = unit(np.asarray(g[other], float) - p)
+    r = GE12E_D_MM / 2 + HW.HOUSING_WALL
+    h = HW.INBOARD_HOUSING_W / 2
+    v = unit(np.cross(u, [0.0, 0.0, 1.0] if abs(u[2]) < 0.9
+                      else [1.0, 0.0, 0.0]))
+    w = np.cross(u, v)
+    ang = np.linspace(0.0, 2 * math.pi, 48, endpoint=False)
+    ring = r * (np.cos(ang)[:, None] * v + np.sin(ang)[:, None] * w)
+    P = np.concatenate([p + s * h * u + ring
+                        for s in np.linspace(-1.0, 1.0, 5)])
+    A, B, R = _frame_segs()
+    best = 1e9
+    for a, b, rb in zip(A, B, R):
+        best = min(best, float(_cyl_dist(P, a, b, rb).min()),
+                   _pair_clear(p - u * h, p + u * h, r, a, b, rb))
+    return best
+
+
 def stage_slide(axle, sol):
     """Stand each frame pickup the wishbones and the steering own off the
     tube it tabs to (STANDOFF_MM), by the smallest slide along its own line
@@ -2181,10 +2214,17 @@ def stage_slide(axle, sol):
                              np.asarray(gg[bj], float), 15.88 / 2)
             if lo <= d <= hi and leg >= PART_GAP and _bolt_line_clear(
                     gg, k) and _ear_meets(gg, k) and \
-                    pivot_tab_clearance(gg, k) >= PART_GAP:
+                    pivot_tab_clearance(gg, k) >= PART_GAP and \
+                    housing_clearance(gg, k) >= PART_GAP:
                 best = sv
                 break
         if best is None:      # no slide in reach: keep, report
+            gg = apply_slides(dict(g), {k: 0.0})
+            print(f"{axle} {k}: no slide in reach holds its tab; kept at "
+                  f"0 (standoff {standoff(gg[k]):.1f} mm, tab "
+                  f"{pivot_tab_clearance(gg, k):.1f}, housing "
+                  f"{housing_clearance(gg, k):.1f} against {PART_GAP})",
+                  file=sys.stderr)
             best = 0.0
         if best:
             out[k] = float(best)
