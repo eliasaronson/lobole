@@ -55,6 +55,27 @@ def default_binary():
     return os.path.join(ROOT, "build", "lobole")
 
 
+def build_lock_shared(binary):
+    """The binary's build directory's lock, held SHARED (as tools/ctest holds
+    it; tools/build-lock.sh is the other side) until the fd is closed: a
+    build or a merge waits for the run rather than relinking the binary
+    under it, which failed every instance a worker started after it. The
+    fd, or -1 where there is no build directory."""
+    import fcntl
+    path = os.path.join(os.path.dirname(os.path.abspath(binary)),
+                        ".build.lock")
+    if not os.path.isdir(os.path.dirname(path)):
+        return -1
+    fd_ = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
+    try:
+        fcntl.flock(fd_, fcntl.LOCK_SH | fcntl.LOCK_NB)
+    except BlockingIOError:
+        print(f"fuzz: waiting for the lock on {os.path.dirname(path)} "
+              f"(a build or a merge holds it)", file=sys.stderr, flush=True)
+        fcntl.flock(fd_, fcntl.LOCK_SH)
+    return fd_
+
+
 def default_jobs():
     try:
         out = subprocess.run([os.path.join(ROOT, "tools", "build-jobs"),
@@ -146,28 +167,62 @@ def run_one(inst, seed):
     return outcome, design, time.time() - t0
 
 
-def worker(binary, seeds, out, timeout):
+def harness_failure(cls, exc):
+    """A seed's record when the run itself failed it -- `launch`: no
+    instance could be started (a build relinking the binary, out of memory);
+    `harness`: this script raised. The run says so by seed, where a dying
+    worker used to leave every seed it had left without a file (`missing`),
+    which a reader took for passing."""
+    msg = f"{type(exc).__name__}: {exc}"
+    return {"class": cls, "message": msg, "gist": fd.gist(cls, msg),
+            "step": None, "limits": []}
+
+
+def attempt(start, inst, seed, run):
+    """`run` (run_one) on `inst`, or on a new instance from `start` when
+    `inst` is None. (outcome, design, seconds, the instance or None)."""
+    try:
+        inst = inst or start()
+    except Exception as e:  # noqa: BLE001 -- recorded for the seed
+        return harness_failure("launch", e), [], 0.0, None
+    try:
+        outcome, design, secs = run(inst, seed)
+    except Exception as e:  # noqa: BLE001 -- recorded for the seed
+        inst.stop()
+        return harness_failure("harness", e), [], 0.0, None
+    return outcome, design, secs, inst
+
+
+def worker(binary, seeds, out, timeout, instance=None, run=None):
     """Run `seeds` on one instance, replacing it every REPLACE_EVERY seeds
-    and after any failure; a failing seed is rerun fresh."""
+    and after any failure; a failing seed is rerun fresh. A seed the run
+    itself cannot run is `launch` or `harness` (harness_failure), and the
+    next one starts a new instance. `instance` and `run` (the self-test's)
+    stand in for Instance and run_one."""
+    run = run or run_one
+
+    def start():
+        return (instance or Instance)(binary, timeout)
     inst = None
     used = 0
     previous = None
     try:
         for seed in seeds:
-            if inst is None or used >= REPLACE_EVERY:
-                if inst:
-                    inst.stop()
-                inst = Instance(binary, timeout)
+            if inst is not None and used >= REPLACE_EVERY:
+                inst.stop()
+                inst = None
+            if inst is None:
                 used = 0
-            outcome, design, secs = run_one(inst, seed)
+            outcome, design, secs, inst = attempt(start, inst, seed, run)
             used += 1
-            if outcome["class"] not in ("clean",):
+            if outcome["class"] not in ("clean", "launch", "harness"):
                 # Fresh, and once more: clean there is state the previous
                 # seed left behind.
-                inst.stop()
-                inst = Instance(binary, timeout)
-                again, design2, secs2 = run_one(inst, seed)
-                inst.stop()
+                if inst:
+                    inst.stop()
+                again, design2, secs2, inst = attempt(start, None, seed, run)
+                if inst:
+                    inst.stop()
                 inst = None
                 if again["class"] == "clean" and used > 1:
                     outcome = {"class": "leak", "step": outcome["step"],
@@ -178,6 +233,9 @@ def worker(binary, seeds, out, timeout):
                                "gist": fd.gist("leak", outcome["gist"]),
                                "limits": outcome["limits"],
                                "after_seed": previous}
+                elif again["class"] in ("launch", "harness"):
+                    outcome["message"] += (f" (not run again fresh: "
+                                           f"{again['message']})")
                 else:
                     outcome, design, secs = again, design2, secs2
             report = outcome.pop("crash_report", "")
@@ -195,6 +253,10 @@ def worker(binary, seeds, out, timeout):
     finally:
         if inst:
             inst.stop()
+
+
+# Outcomes that say nothing about the app: the seed did not run to an answer.
+NOT_RUN = ("missing", "launch", "harness")
 
 
 def report(out, seeds, started):
@@ -221,8 +283,16 @@ def report(out, seeds, started):
              "| outcome | seeds | a finding? |", "|---|---|---|"]
     for cls in sorted(by_class, key=lambda c: -len(by_class[c])):
         finding = ("yes" if cls in fd.FINDINGS else
-                   "the generator's" if cls == "generator" else "no")
+                   "the generator's" if cls == "generator" else
+                   "NOT RUN: the run's own failure" if cls in NOT_RUN
+                   else "no")
         lines.append(f"| `{cls}` | {len(by_class[cls])} | {finding} |")
+    not_run = [r for r in rows if r["class"] in NOT_RUN]
+    if not_run:
+        lines += ["", f"**{len(not_run)} seeds did not run, so they did not "
+                  f"pass**: {', '.join(str(r['seed']) for r in not_run)}. "
+                  f"First: {not_run[0]['class']} "
+                  f"{not_run[0].get('message') or '(no file written)'}"]
     lines += ["", "## By gist", "", "| count | gist | seeds |",
               "|---|---|---|"]
     for g, ss in sorted(gists.items(), key=lambda kv: -len(kv[1])):
@@ -239,12 +309,67 @@ def report(out, seeds, started):
     return text, by_class
 
 
+def harness_self_test():
+    """A seed the run cannot run is reported as not run, and the worker goes
+    on. A worker used to die on an instance that would not start (a build
+    relinking the binary under the run): its remaining seeds had no file,
+    the report counted them `missing`, and three of them were read as
+    seeds that had stopped failing."""
+    class Fake:
+        def stop(self):
+            pass
+
+    starts = []
+
+    def instance(binary, timeout):
+        starts.append(binary)
+        if len(starts) in (2, 3):
+            raise OSError(26, "Text file busy", binary)
+        return Fake()
+
+    def run(inst, seed):
+        cls = "self" if seed == 1 else "clean"
+        return ({"class": cls, "message": "planted" if seed == 1 else "",
+                 "gist": cls, "step": None, "limits": []}, [], 0.0)
+
+    problems = []
+    with tempfile.TemporaryDirectory() as out:
+        worker("lobole", [1, 2, 3], out, 1.0, instance=instance, run=run)
+        got = {}
+        for seed in (1, 2, 3):
+            try:
+                with open(os.path.join(out, f"{seed}.json")) as f:
+                    got[seed] = json.load(f)
+            except OSError:
+                problems.append(f"seed {seed} has no file: the worker died")
+        want = {1: "self", 2: "launch", 3: "clean"}
+        for seed, cls in want.items():
+            if seed in got and got[seed]["class"] != cls:
+                problems.append(f"seed {seed} came out {got[seed]['class']}, "
+                                f"not {cls}")
+        if 1 in got and "not run again fresh" not in got[1]["message"]:
+            problems.append(f"seed 1 does not say its fresh rerun could not "
+                            f"start: {got[1]['message']}")
+        text, by_class = report(out, [1, 2, 3, 4], time.time())
+        if "4 seeds did not run" in text or "did not run" not in text or \
+                "2, 4" not in text:
+            problems.append("the report does not name seeds 2 (launch) and 4 "
+                            "(no file) as not run:\n" + text)
+    for p in problems:
+        print(f"fuzz harness self-test: {p}")
+    if not problems:
+        print("fuzz harness self-test: a seed that cannot run is reported "
+              "as not run")
+    return 1 if problems else 0
+
+
 def cmd_run(args):
     seeds = list(range(args.start, args.start + args.count))
     out = args.out or os.path.join(ROOT, "scratch", "fuzz",
                                    time.strftime("%Y%m%d-%H%M%S"))
     os.makedirs(out, exist_ok=True)
     jobs = max(1, min(args.jobs or default_jobs(), len(seeds)))
+    lock = build_lock_shared(args.binary)
     started = time.time()
     procs = []
     for j in range(jobs):
@@ -267,11 +392,18 @@ def cmd_run(args):
         for p in procs:
             p.send_signal(signal.SIGTERM)
         raise
+    finally:
+        if lock >= 0:
+            os.close(lock)
     text, by_class = report(out, seeds, started)
     print(text)
+    for p in procs:
+        if p.returncode != 0:
+            print(f"fuzz: worker {p.pid} exited {p.returncode}; its traceback "
+                  f"is above", file=sys.stderr)
     bad = sum(len(v) for k, v in by_class.items()
-              if k in fd.FINDINGS or k in ("generator", "missing"))
-    return 1 if bad else 0
+              if k in fd.FINDINGS or k in ("generator",) + NOT_RUN)
+    return 1 if bad or any(p.returncode for p in procs) else 0
 
 
 def _collect_picks(obj, out):
@@ -636,7 +768,7 @@ def main():
     if args.cmd == "case":
         return cmd_case(args)
     if args.cmd == "self-test":
-        return fd.self_test()
+        return fd.self_test() or harness_self_test()
     worker(args.binary, [int(s) for s in args.seeds.split(",")], args.out,
            args.timeout)
     return 0

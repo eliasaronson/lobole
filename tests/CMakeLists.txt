@@ -2341,6 +2341,11 @@ add_test(NAME fuzz_corpus_smoke
          COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/fuzz_corpus_smoke.py
                  $<TARGET_FILE:designer>)
 set_tests_properties(fuzz_corpus_smoke PROPERTIES TIMEOUT 180)
+# The checks against planted answers, and the run's own failures (an instance
+# that will not start) reported per seed rather than taken for passes.
+add_test(NAME fuzz_selftest
+         COMMAND python3 ${CMAKE_SOURCE_DIR}/tools/fuzz.py self-test)
+set_tests_properties(fuzz_selftest PROPERTIES TIMEOUT 60)
 
 # The kernel case corpus (docs/modeling/README.md#kernel-cases): small cases
 # with answers worked out by hand, built over the RPC from their command

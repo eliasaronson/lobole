@@ -2815,7 +2815,13 @@ failure; a failing seed is run again fresh before it is reported. `--jobs`
 comes from free memory, never the core count. It writes one JSON per seed,
 the crash handler's report beside a seed that crashed, and `report.md` (the
 outcome table, the gists by count, the slowest seeds) under untracked
-`scratch/fuzz/`. A run longer than the 600 s tool cap goes in the
+`scratch/fuzz/`. It holds the build directory's lock shared, as
+`tools/ctest` does, so a build waits for it instead of relinking the binary
+under it. A seed the run itself could not run is `launch` (no instance
+would start) or `harness` (the script raised), and one with no file is
+`missing`; the report names all three by seed as NOT RUN, and the run exits
+non-zero. A worker used to die on the first instance that would not start,
+and the seeds it had left read as seeds that had stopped failing. A run longer than the 600 s tool cap goes in the
 background. `one --minimise` drops steps (with the steps that name them)
 while the failure keeps its class and gist, then rounds the numbers, queries
 `query_geometry` on the failing step's picks (`dihedral_deg`, `tolerance_mm`,
