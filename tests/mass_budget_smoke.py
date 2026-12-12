@@ -4,14 +4,16 @@
 
 """A design's mass budget over JSON-RPC (docs/inspect/README.md#a-parts-mass,
 docs/assemblies/README.md#mass-items,
-docs/assemblies/README.md#mass-groups).
+docs/assemblies/README.md#mass-groups,
+docs/requirements/README.md#mass-budgets).
 
 A motor part of two bodies and a steel bracket, placed in an assembly:
 set_part_mass shares a datasheet mass among the motor's bodies, follows its
 source's catalogue mass, says where each number came from (basis,
 by_source); mass items at a point, riding on an occurrence and spread
 over one weigh in the assembly's total; mass groups and a selection
-read it in parts that sum to it; refused calls change nothing; undo
+read it in parts that sum to it, and requirements on them make a budget
+that goes stale when it moves; refused calls change nothing; undo
 takes each verb back.
 
 Usage: mass_budget_smoke.py <path-to-designer-binary>
@@ -289,6 +291,67 @@ def mass_groups(d, motor, bracket):
     return ids
 
 
+def mass_budget_requirements(d, motor, bracket, groups):
+    """A mass budget as requirements (stage 4)."""
+    car = next(p["id"] for p in d.call("list_parts")["parts"]
+               if p["name"] == "car")
+    mp = d.call("mass_properties")
+    drive = next(s for s in mp["groups"] if s["id"] == groups["drive"])
+
+    # --- refused calls change nothing -----------------------------------
+    refused(d, "add_requirement", "not both", name="x", measure={
+        "kind": "mass", "document": car, "group": groups["drive"],
+        "except": [bracket["id"]]}, bound={"kind": "at_most", "value": 1})
+    refused(d, "add_requirement", "axis", name="x", measure={
+        "kind": "centre_of_mass", "document": car},
+        bound={"kind": "at_most", "value": 1})
+    expect(d.call("list_requirements")["requirements"] == [],
+           "refusals add nothing")
+
+    # --- a group's budget: pass, then stale when an item moves -----------
+    budget = d.call("add_requirement", name="drive budget", measure={
+        "kind": "mass", "document": car, "group": groups["drive"]},
+        bound={"kind": "at_most", "value": drive["mass_g"] + 50.0})["id"]
+    cog = d.call("add_requirement", name="drive cog x", measure={
+        "kind": "centre_of_mass", "document": car,
+        "group": groups["drive"], "axis": "x"},
+        bound={"kind": "at_most", "value": 1000.0})["id"]
+    roll = d.call("add_requirement", name="all but the bracket, roll",
+                  measure={"kind": "moment_of_inertia", "document": car,
+                           "except": [bracket["id"]], "axis": "xx"},
+                  bound={"kind": "at_least", "value": 0.0})["id"]
+    rows = {r["id"]: r for r in d.call("check_requirements")["requirements"]}
+    expect(rows[budget]["state"] == "pass" and
+           close(rows[budget]["value"], drive["mass_g"]), f"{rows[budget]}")
+    expect(rows[cog]["state"] == "pass" and
+           close(rows[cog]["value"], drive["center_of_mass_mm"][0]),
+           f"{rows[cog]}")
+    sel = d.call("mass_properties", **{"except": [bracket["id"]]})
+    expect(rows[roll]["state"] == "pass" and
+           close(rows[roll]["value"],
+                 sel["selection"]["inertia_g_mm2"][0][0] * 1e-9),
+           f"kg m2: {rows[roll]}")
+
+    wiring = next(i for i in d.call("list_mass_items")["items"]
+                  if i["name"] == "Wiring")
+    d.call("set_mass_item", id=wiring["id"], mass_g=600.0)
+    rows = {r["id"]: r for r in d.call("list_requirements")["requirements"]}
+    expect(rows[budget]["state"] == "stale", f"an item moved: {rows[budget]}")
+    rows = {r["id"]: r for r in
+            d.call("check_requirements", ids=[budget])["requirements"]}
+    expect(rows[budget]["state"] == "fail", f"over budget: {rows[budget]}")
+    d.call("undo")
+
+    # A group that is gone leaves it unresolved, naming it.
+    d.call("set_mass_groups", groups=[])
+    rows = {r["id"]: r for r in
+            d.call("check_requirements", ids=[budget])["requirements"]}
+    expect(rows[budget]["state"] == "unresolved", f"{rows[budget]}")
+    d.call("undo")
+    for rid in (budget, cog, roll):
+        d.call("remove_requirement", id=rid)
+
+
 def main():
     binary = sys.argv[1]
     env = dict(os.environ)
@@ -303,7 +366,8 @@ def main():
         d.call("new_project")
         part_mass(d)
         motor, bracket = mass_items(d)
-        mass_groups(d, motor, bracket)
+        groups = mass_groups(d, motor, bracket)
+        mass_budget_requirements(d, motor, bracket, groups)
         print("mass_budget_smoke: ok")
     finally:
         app.terminate()

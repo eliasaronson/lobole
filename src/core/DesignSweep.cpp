@@ -1159,16 +1159,25 @@ PointReading MeasureOn(const Inputs& in, Worker& w, const req::Requirement& r) {
       const Document* doc = DocById(in, w, r.Document());
       if (doc == nullptr) {
         why = "its part is not rebuilt";
-      } else if (kind == "mass" || kind == "volume") {
+      } else if (kind == "mass" || kind == "volume" ||
+                 kind == "centre_of_mass" || kind == "moment_of_inertia") {
         const Measure::DocumentMass m = partmeasure::MassOf(*doc);
+        const std::string axis = r.measure.value("axis", std::string());
         if (kind == "volume") {
           value = m.volume;
           unit = "mm3";
-        } else if (m.massKnown) {
+        } else if (!m.massKnown) {
+          why = "no mass: a body has no material density";
+        } else if (kind == "mass") {
           value = m.massG;
           unit = "g";
+        } else if (kind == "centre_of_mass") {
+          value = m.centerOfMass[axis == "x" ? 0 : axis == "y" ? 1 : 2];
+          unit = "mm";
         } else {
-          why = "no mass: a body has no material density";
+          const int k = axis == "xx" ? 0 : axis == "yy" ? 1 : 2;
+          value = m.inertiaGmm2[k][k] * 1e-9; // g mm2 -> kg m2
+          unit = "kg m2";
         }
       } else if (kind == "section_area") {
         value = partmeasure::SectionAreaMeasure(*doc, r.measure).value;

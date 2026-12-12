@@ -1869,10 +1869,11 @@ add_test(NAME mass_override_smoke
 set_tests_properties(mass_override_smoke PROPERTIES TIMEOUT 120)
 
 # A design's mass budget: the part mass (from its source too), basis and
-# by_source, mass items, mass groups; refusals and undo of each verb
-# (docs/inspect/README.md#a-parts-mass,
+# by_source, mass items, mass groups and budgets on them; refusals and undo
+# of each verb (docs/inspect/README.md#a-parts-mass,
 # docs/assemblies/README.md#mass-items,
-# docs/assemblies/README.md#mass-groups).
+# docs/assemblies/README.md#mass-groups,
+# docs/requirements/README.md#mass-budgets).
 add_test(NAME mass_budget_smoke
          COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/mass_budget_smoke.py
                  $<TARGET_FILE:designer>)

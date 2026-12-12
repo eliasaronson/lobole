@@ -52,7 +52,9 @@ and the call a person would make agree by construction.
 | `seal` | assembly | `check_seal` | mm, the widest closed ring's narrowest trace (0 when none closes) | `a`, `b` ([occurrences](#pairs-of-occurrences)), `motion_study?` (the worst of its samples) |
 | `insertion` | assembly | `check_insertion` | verdict: `a` reaches its seat with no more travel under interference than its own press ([insertion](../inspect/README.md#insertion)) | `a` (the occurrence slid on), `b` (the one it goes on), `entry`: positive \| negative \| either, `mate?` (a mate id; else the one mate joining them) or `axis?` {`origin_mm`, `direction`} (the path for a pair no mate joins; not both), `allowance_mm?`, `samples?`, `rotations?`, `lead_in_mm?` |
 | `assembly_sequence` | assembly | `check_assembly_sequence` | verdict: every step of the assembly's sequence goes home against everything placed before it, and none is missed ([sequences](../assemblies/README.md#assembly-sequences)) | |
-| `mass`, `volume` | part or assembly | `mass_properties` | g, mm3 | |
+| `mass`, `volume` | part or assembly | `mass_properties` | g, mm3 | on an assembly, `mass` takes `group?` or `occurrences?` / `except?` ([mass budgets](#mass-budgets)) |
+| `centre_of_mass` | part or assembly | `mass_properties` | mm, the centre's coordinate | `axis`: x \| y \| z, and on an assembly `group?` or `occurrences?` / `except?` ([mass budgets](#mass-budgets)) |
+| `moment_of_inertia` | part or assembly | `mass_properties` | kg m2, about the share's own centre | `axis`: xx \| yy \| zz, and on an assembly `group?` or `occurrences?` / `except?` ([mass budgets](#mass-budgets)) |
 | `body_count` | part | the part's bodies | a count (`bodies`), reference bodies not counted | |
 | `bbox` | part | the digest's measured box (`BodyBounds`, tight) | mm, its size along `axis` over every body that is not a reference | `axis`: x \| y \| z |
 | `fit_class` | assembly | `check_fits` | verdict | `mate`, `class`: clearance \| transition \| interference |
@@ -439,6 +441,32 @@ the checks and each failing one's note. `clearance_to` narrows the bodies
 a clearance is measured against, as route_report's does. A study makes it
 a motion measure: a sweep does not take it.
 
+### Mass budgets
+
+A budget is a list of requirements, one per group with its target, checked
+with everything else and stale when a part changes. `mass`,
+`centre_of_mass` and `moment_of_inertia` read the total of a part or an
+assembly, or on an assembly one share of it, through `mass_properties`
+([mass groups](../assemblies/README.md#mass-groups)):
+
+- `group`: a mass group's id (`get_mass_groups`); a group that is gone
+  leaves the requirement unresolved, naming it;
+- or `occurrences` and/or `except`: lists of occurrence ids or id chains,
+  checked when the requirement is written (`req::OccurrenceChain`) and
+  when it is checked: the leaves under any of `occurrences` and none of
+  `except`, with the mass items riding on them.
+
+A group and a selection together are refused, and so is either on a part.
+`centre_of_mass` reads the centre's coordinate along `axis` (x, y, z) in
+mm; `moment_of_inertia` the moment about the share's own centre of mass
+along `axis` (xx, yy, zz) in **kg m2**, its row's unit, since g mm2 is
+unreadable at a car's size. Both are refused where the mass is unknown: a
+volume centroid is not a centre of mass. The key on an assembly is its
+content's (as `mass`'s) with every mass item and group of it and of each
+sub-assembly it places, so an item moved or a group edited makes it stale.
+A design sweep reads all three on a rebuilt part
+(`partmeasure::MassOf`), not on an assembly.
+
 ## Reported
 
 A value or verdict computed outside the app (a datasheet margin, hand
@@ -607,7 +635,8 @@ exactly what the measure reads:
 | `route` | the assembly's content (any part may be its neighbour), and with `study` the motion study's too |
 | `clearance`, `contact`, `seal` | the two occurrences as saved and what each places |
 | the other assembly measures | the assembly's content through every sub-assembly and every placed part's bodies (`motion::AssemblyInputKey`), with each placed part's tolerances and print process |
-| `mass`, `volume` of a part | its bodies, tolerances and print process |
+| `mass`, `volume`, `centre_of_mass`, `moment_of_inertia` of a part | its bodies, tolerances and print process, and its part mass |
+| `mass`, `centre_of_mass`, `moment_of_inertia` of an assembly | as the other assembly measures, with the mass items and mass groups of it and of every sub-assembly it places |
 | `check_literals` | the part's features, bodies and variables, and the project's variables |
 | `cam_verify` | the job's parts (each part's key) and setups as saved |
 | `expression` | the names and values its expressions read in its scope, the configuration, and the cells of every table a `lookup` names ([expression](#expression)) |

@@ -169,7 +169,13 @@ const MethodDoc RequirementMethods[] = {
      "sequence goes home against everything placed before it, and no "
      "occurrence is missed; check_assembly_sequence), "
      "mass / volume {document: part "
-     "or assembly}, body_count {document: part} (its bodies, reference "
+     "or assembly}, centre_of_mass {document, axis: x|y|z} (mm), "
+     "moment_of_inertia {document, axis: xx|yy|zz} (kg m2, about the "
+     "share's own centre); on an assembly mass, centre_of_mass and "
+     "moment_of_inertia take group? (a mass group id) or occurrences? / "
+     "except? (occurrence ids or id chains), not both: one share of the "
+     "total (docs/requirements/README.md#mass-budgets), body_count {document: "
+     "part} (its bodies, reference "
      "ones not counted), bbox {document: part, axis: x|y|z} (mm: the size "
      "of its measured box along that axis, the digest's bbox_min..bbox_max "
      "over every body that is not a reference), fit_class {document, mate, "
@@ -895,10 +901,11 @@ uint64_t CurrentHash(ui::AppState& state, const req::Requirement& r,
     }
     // An occurrence id, or an id chain into a sub-assembly
     // (docs/requirements/README.md#pairs-of-occurrences).
-    const auto needOcc = [&](const char* key) {
+    const auto needOcc = [&](const char* key, const json* value = nullptr) {
       std::string gone;
-      if (ui::OccurrenceAtChain(state, *a, req::OccurrenceChain(m.at(key), key),
-                                &gone) == nullptr) {
+      if (ui::OccurrenceAtChain(
+              state, *a, req::OccurrenceChain(value ? *value : m.at(key), key),
+              &gone) == nullptr) {
         why = gone + " from '" + state.parts[*slot].name + "' (" + key + ")";
         return false;
       }
@@ -1159,6 +1166,32 @@ uint64_t CurrentHash(ui::AppState& state, const req::Requirement& r,
       h.U64(ui::SourcesStamp(state));
     } else {
       h.U64(AssemblyKey(state, *a));
+      if (kind == "mass" || kind == "centre_of_mass" ||
+          kind == "moment_of_inertia") {
+        // What a mass reads beyond the bodies: the mass items and groups of
+        // the assembly and of every sub-assembly it places, the selection,
+        // and a named group that is gone
+        // (docs/requirements/README.md#mass-budgets).
+        for (const assembly::AssemblyPlacement& pl :
+             assembly::AssemblyPlacements(*a, ui::PartResolverFor(state),
+                                          ui::AssemblyResolverFor(state))) {
+          h.Json(pl.chain);
+          for (const MassItem& item : pl.doc->GetMassItems())
+            h.Json(DocumentIO::MassItemToJson(item));
+          h.Json(DocumentIO::MassGroupsToJson(pl.doc->GetMassGroups()));
+        }
+        if (m.contains("group") &&
+            a->FindMassGroupById(m.at("group").get<uint64_t>()) == nullptr) {
+          why = "mass group " + m.at("group").dump() + " is gone from '" +
+                state.parts[*slot].name + "' (get_mass_groups)";
+          return 0;
+        }
+        for (const char* key : {"occurrences", "except"})
+          if (m.contains(key))
+            for (const json& v : m.at(key))
+              if (!needOcc(key, &v))
+                return 0;
+      }
     }
     return h.Digest();
   }
@@ -2600,6 +2633,84 @@ Taken MeasureMass(ui::AppState& state, const json& m, bool mass) {
   return t;
 }
 
+// mass, centre_of_mass and moment_of_inertia
+// (docs/requirements/README.md#mass-budgets): the total's, a mass group's
+// or a selection's, through mass_properties.
+Taken MeasureMassShare(ui::AppState& state, const json& m,
+                       const std::string& kind) {
+  const bool selects =
+      m.contains("group") || m.contains("occurrences") || m.contains("except");
+  const auto slot = ui::SlotIndexById(state, m.at("document").get<uint64_t>());
+  const bool assembly =
+      slot && state.parts[*slot].kind == ui::DocKind::Assembly;
+  if (selects && !assembly)
+    throw std::runtime_error("a mass group or a selection of occurrences is "
+                             "an assembly's; this document is a part");
+  if (kind == "mass" && !selects)
+    return MeasureMass(state, m, true);
+  json params{{"part", m.at("document")}};
+  for (const char* key : {"occurrences", "except"})
+    if (m.contains(key))
+      params[key] = m.at(key);
+  const json r = Call(state, "mass_properties", params);
+  json row = r.at("total");
+  std::string what = "the total";
+  if (m.contains("group")) {
+    const uint64_t id = m.at("group").get<uint64_t>();
+    bool found = false;
+    for (const json& g : r.value("groups", json::array()))
+      if (g.value("id", uint64_t{0}) == id) {
+        row = g;
+        found = true;
+      }
+    if (!found)
+      throw std::runtime_error("mass group " + std::to_string(id) +
+                               " is gone (get_mass_groups)");
+    what = "mass group '" + row.value("name", std::string()) + "'";
+  } else if (selects) {
+    row = r.at("selection");
+    what = "the selection";
+  }
+  Taken t;
+  if (!row.contains("mass_g") || row.at("mass_g").is_null()) {
+    std::string unknown;
+    for (const json& u : row.value("unknown", json::array()))
+      unknown += (unknown.empty() ? "" : "; ") + u.get<std::string>();
+    throw std::runtime_error(
+        "no mass for " + what + (unknown.empty() ? "" : " (" + unknown + ")") +
+        (kind == "centre_of_mass"
+             ? ": its centre would be a volume centroid, not a centre of mass"
+             : ""));
+  }
+  if (kind == "mass") {
+    t.value = row.at("mass_g").get<double>();
+    t.unit = "g";
+  } else if (kind == "centre_of_mass") {
+    if (!row.contains("center_of_mass_mm"))
+      throw std::runtime_error(what + " weighs nothing: it has no centre");
+    const std::string axis = m.at("axis").get<std::string>();
+    t.value = row.at("center_of_mass_mm")
+                  .at(axis == "x"   ? 0
+                      : axis == "y" ? 1
+                                    : 2)
+                  .get<double>();
+    t.unit = "mm";
+  } else {
+    if (!row.contains("inertia_g_mm2"))
+      throw std::runtime_error(
+          what + " has no inertia: " +
+          row.value("inertia_why", std::string("it "
+                                               "weighs "
+                                               "nothing")));
+    const std::string axis = m.at("axis").get<std::string>();
+    const int k = axis == "xx" ? 0 : axis == "yy" ? 1 : 2;
+    // g mm2 to kg m2: a car's is millions of g mm2 per kg m2.
+    t.value = row.at("inertia_g_mm2").at(k).at(k).get<double>() * 1e-9;
+    t.unit = "kg m2";
+  }
+  return t;
+}
+
 // A part's own document, read where it is, without visiting its tab: what
 // body_count and bbox measure (and a batch's `expect`, which must not move
 // the caller's tab).
@@ -3454,8 +3565,10 @@ Taken MeasureOn(ui::AppState& state, const req::Requirement& r,
     return MeasureInsertion(state, m, ctx);
   if (kind == "assembly_sequence")
     return MeasureSequence(state, ctx);
-  if (kind == "mass" || kind == "volume")
-    return MeasureMass(state, m, kind == "mass");
+  if (kind == "mass" || kind == "centre_of_mass" || kind == "moment_of_inertia")
+    return MeasureMassShare(state, m, kind);
+  if (kind == "volume")
+    return MeasureMass(state, m, false);
   if (kind == "body_count")
     return MeasureBodyCount(state, m);
   if (kind == "bbox")
@@ -4734,7 +4847,8 @@ PlannedModel PlanModelEffects(ui::AppState& state, const RpcParams& p,
         why = "its part is not rebuilt, so none of the swept variables "
               "reaches it";
     } else if (kind == "mass" || kind == "volume" || kind == "section_area" ||
-               kind == "body_count" || kind == "bbox" || kind == "min_radius") {
+               kind == "body_count" || kind == "bbox" || kind == "min_radius" ||
+               kind == "centre_of_mass" || kind == "moment_of_inertia") {
       const auto slot = ui::SlotIndexById(state, r.Document());
       if (slot && state.parts[*slot].kind == ui::DocKind::Assembly)
         why = "an assembly reads every part it places; only assembly "

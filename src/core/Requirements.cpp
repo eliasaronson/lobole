@@ -72,7 +72,24 @@ const std::vector<KindSpec>& Specs() {
         "samples", "rotations", "lead_in_mm"},
        {"document", "a", "b", "entry"}},
       {"assembly_sequence", false, "assembly", {"document"}, {"document"}},
-      {"mass", true, "part|assembly", {"document"}, {"document"}},
+      // A share of an assembly's mass: a mass group, or the leaves under
+      // `occurrences` but none of `except`
+      // (docs/requirements/README.md#mass-budgets).
+      {"mass",
+       true,
+       "part|assembly",
+       {"document", "group", "occurrences", "except"},
+       {"document"}},
+      {"centre_of_mass",
+       true,
+       "part|assembly",
+       {"document", "axis", "group", "occurrences", "except"},
+       {"document", "axis"}},
+      {"moment_of_inertia",
+       true,
+       "part|assembly",
+       {"document", "axis", "group", "occurrences", "except"},
+       {"document", "axis"}},
       {"volume", true, "part|assembly", {"document"}, {"document"}},
       {"body_count", true, "part", {"document"}, {"document"}},
       {"bbox", true, "part", {"document", "axis"}, {"document", "axis"}},
@@ -259,7 +276,8 @@ void ValidateTypes(const std::string& kind, const char* document,
       {"motion_study", "a motion study id (list_motion_studies)"},
       {"setup", "a CAM setup id (list_cam_setups)"},
       {"configuration", "a configuration id of the part (list_configurations "
-                        "{part}), 0 for the base"}};
+                        "{part}), 0 for the base"},
+      {"group", "a mass group id (get_mass_groups)"}};
   if (m.contains("document") && !id(m.at("document")))
     refuse("document", doc);
   for (const IdKey& k : ids)
@@ -343,8 +361,26 @@ void ValidateValues(const std::string& kind, const json& m) {
     throw std::runtime_error(kind + ": unknown " + key + " '" + v +
                              "' (accepted: " + list + ")");
   };
-  if (kind == "bbox")
+  if (kind == "bbox" || kind == "centre_of_mass")
     oneOf("axis", {"x", "y", "z"});
+  if (kind == "moment_of_inertia")
+    oneOf("axis", {"xx", "yy", "zz"});
+  if (kind == "mass" || kind == "centre_of_mass" ||
+      kind == "moment_of_inertia") {
+    if (m.contains("group") &&
+        (m.contains("occurrences") || m.contains("except")))
+      throw std::runtime_error(kind + ": a mass group OR occurrences/except, "
+                                      "not both");
+    for (const char* key : {"occurrences", "except"})
+      if (m.contains(key)) {
+        if (!m.at(key).is_array() || m.at(key).empty())
+          throw std::runtime_error(kind + ": `" + key +
+                                   "` is a list of occurrence ids or id "
+                                   "chains (\"2/17\")");
+        for (const json& v : m.at(key))
+          (void)OccurrenceChain(v, key);
+      }
+  }
   if (kind == "study_probe") {
     oneOf("quantity", {"translation", "rotation", "displacement_at",
                        "von_mises_max", "von_mises_mean", "principal_max",
