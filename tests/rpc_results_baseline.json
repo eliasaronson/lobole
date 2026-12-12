@@ -3,7 +3,7 @@
   {
    "struct": "AlignImportAnswer",
    "field": "fit",
-   "why": "the fit's report as importalign writes it, whose keys are the mode's (a point, a plane, a best fit: residuals, scores, the runner-up)"
+   "why": "the fit's report as importalign writes it, whose keys are the mode's (a point, a plane, a best fit: residuals, scores, the runner-up); to type: a variant over the modes' reports"
   },
   {
    "struct": "AlignImportAnswer",
@@ -83,12 +83,12 @@
   {
    "struct": "FeatureAdded",
    "field": "report",
-   "why": "a feature's own report (ReportJson: a worm's, wheel's, cam profile's, cradle's, boolean's or snap hook's), one shape per type, as StateFeature.more carries it"
+   "why": "a feature's own report (ReportJson: a worm's, wheel's, cam profile's, cradle's, boolean's or snap hook's), one shape per type, as StateFeature.more carries it; to type: a variant over the feature types' reports"
   },
   {
    "struct": "FeatureModified",
    "field": "report",
-   "why": "a snap hook's report (SnapHookFeature::ReportJson), as add_feature answers it"
+   "why": "a snap hook's report (SnapHookFeature::ReportJson), as add_feature answers it; to type: with add_feature's, a variant over the feature types' reports"
   },
   {
    "struct": "MotionTrace",
@@ -98,7 +98,7 @@
   {
    "struct": "RequirementRow",
    "field": "detail",
-   "why": "evidence whose shape is the measure kind's (about 30 kinds), saved in the project and read back from older files"
+   "why": "evidence whose shape is the measure kind's (about 30 kinds), saved in the project and read back from older files; to type: a variant over the kinds' details"
   },
   {
    "struct": "RequirementRow",
@@ -108,7 +108,7 @@
   {
    "struct": "StateFeature",
    "field": "more",
-   "why": "a feature's per-type parameters from DocumentIO::FeatureToJson (dozens of types), plus a gear's, cam's or snap hook's report and a fitted datum's fit"
+   "why": "a feature's per-type parameters from DocumentIO::FeatureToJson (dozens of types), plus a gear's, cam's or snap hook's report and a fitted datum's fit; to type: a variant by feature type"
   },
   {
    "struct": "TemplateDefinition",

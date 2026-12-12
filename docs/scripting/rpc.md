@@ -1123,10 +1123,16 @@ so it keeps the `requirements` the dispatcher attaches after the handler,
 which a closed answer would otherwise drop; an answer with no keys is
 `remote::Done`. Every row is struct-backed.
 
-A field whose data is open -- what a caller supplied and gets back as
-given, or keys a caller named (where no single schema describes all variants)
--- is a `FreeObject`/`AnyValue`, listed with why in
-`tests/rpc_results_baseline.json`.
+A field whose data is open is a `FreeObject`/`AnyValue`, listed with why in
+`tests/rpc_results_baseline.json`. Most are open by nature: what a caller
+supplied and gets back as given, or another method's own answer (a batch
+call's `result`). A few are not -- data the app builds, one shape per kind,
+left open so far and still to be typed, each marked "to type" in the
+baseline: `RequirementRow.detail` (per measure kind), `StateFeature.more`
+(per feature type), `FeatureAdded.report` and `FeatureModified.report` (a
+feature's report) and `AlignImportAnswer.fit` (per alignment mode). Each
+wants a variant by its kind
+([the plan](../plans/typed-rpc-variants.md)).
 
 Everything made from the rows is made without a build, so
 `tools/rpc_results_scan.py` reads the headers as the macro does (they hold
