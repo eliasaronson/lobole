@@ -71,6 +71,11 @@ nlohmann::json PrintJobSummary(const nlohmann::json& summary,
 // with its lists, into ImportRecognitionRow (RemoteModeling.cpp).
 nlohmann::json ImportRecognition(const nlohmann::json& recognition);
 
+// align_import's `fit`: importalign::Result::report into the struct of
+// its mode ("floor" .. "best_fit"), AlignFitFloor .. AlignFitBestFit
+// (RemoteModeling.cpp).
+nlohmann::json AlignFit(const std::string& mode, const nlohmann::json& report);
+
 // fit_primitive: meshfit::ResultJson (which a fitted datum keeps too) with
 // the feature fitted, into FitPrimitiveRow (RemoteMeasure.cpp).
 nlohmann::json FitPrimitive(const meshfit::Result& result, uint64_t featureId);

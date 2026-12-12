@@ -852,6 +852,36 @@ json readback::ImportRecognition(const json& recognition) {
   return Answer(RecognitionRowOf(recognition));
 }
 
+namespace {
+using AlignFit = decltype(AlignImportAnswer::fit);
+
+// align_import's `fit`: importalign's report read back strictly as its
+// mode's struct, so a key the fit writes that the struct lacks throws.
+AlignFit AlignFitOf(importalign::Mode mode, const json& report) {
+  const char* where = "align_import fit";
+  switch (mode) {
+  case importalign::Mode::Floor:
+    return ReadBackStrict<AlignFitFloor>(report, where);
+  case importalign::Mode::ThreePoints:
+    return ReadBackStrict<AlignFitThreePoints>(report, where);
+  case importalign::Mode::Principal:
+    return ReadBackStrict<AlignFitPrincipal>(report, where);
+  case importalign::Mode::Scale:
+    return ReadBackStrict<AlignFitScale>(report, where);
+  case importalign::Mode::BestFit:
+    return ReadBackStrict<AlignFitBestFit>(report, where);
+  }
+  throw std::logic_error("align_import fit: a mode with no struct");
+}
+} // namespace
+
+json readback::AlignFit(const std::string& mode, const json& report) {
+  const auto m = importalign::ModeFromString(mode);
+  if (!m)
+    throw std::logic_error("align_import fit: no mode '" + mode + "'");
+  return result::Encode(AlignFitOf(*m, report));
+}
+
 // Modeling / feature-tree RPCs (select_feature..list_variables) carved out of
 // RemoteServer::HandleSemantic. All act on the active part document.
 // Sketch constraint kinds accepted by add_constraint(s), also served by the
@@ -3230,7 +3260,8 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
       AlignImportAnswer resp = echo;
       resp.placement = PlacementOf(aligned.placement);
       resp.scale = aligned.placement.scale;
-      resp.fit = remote::FreeObject{aligned.report};
+      resp.fit =
+          AlignFitOf(*importalign::ModeFromString(echo.mode), aligned.report);
       SetRegen(resp, *target, preDigest);
       return resp;
     };

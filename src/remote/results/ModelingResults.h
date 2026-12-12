@@ -588,8 +588,84 @@ LOBOLE_RESULT_EXTENDS(EntityDeleted, PartEdit, dropped_constraints)
 
 // --- align_import ------------------------------------------------------------
 
+// What each mode fitted (importalign::Result::report), one struct per mode
+// (importalign::Mode), read back strictly from the report by its mode.
+
+// floor: the plane fitted at the point, from the region of triangles grown
+// around it or from the rim of an open scan's hole, and its normal where
+// it stood before.
+struct AlignFitFloor {
+  std::string fitted;
+  std::string body;
+  std::optional<size_t> loop_vertices;
+  std::optional<size_t> triangles;
+  std::optional<double> area_mm2;
+  double rms_mm;
+  double max_mm;
+  double tolerance_mm;
+  std::array<double, 3> normal;
+};
+LOBOLE_RESULT(AlignFitFloor, fitted, body, loop_vertices, triangles, area_mm2,
+              rms_mm, max_mm, tolerance_mm, normal)
+
+// three_points: the plane's normal, where it stood before.
+struct AlignFitThreePoints {
+  std::array<double, 3> normal;
+};
+LOBOLE_RESULT(AlignFitThreePoints, normal)
+
+// principal: the spread along each new axis, and a note when two are alike.
+struct AlignFitPrincipal {
+  std::array<double, 3> spread_mm;
+  std::optional<std::string> note;
+};
+LOBOLE_RESULT(AlignFitPrincipal, spread_mm, note)
+
+// scale: the distance measured between the points, and the factor applied.
+struct AlignFitScale {
+  double measured_mm;
+  double factor;
+};
+LOBOLE_RESULT(AlignFitScale, measured_mm, factor)
+
+// best_fit: the best start that ended somewhere else.
+struct AlignFitRunnerUp {
+  double score_mm;
+  double turn_deg;
+  double move_mm;
+};
+LOBOLE_RESULT(AlignFitRunnerUp, score_mm, turn_deg, move_mm)
+
+// best_fit: the motion applied and how closely the import lies on the body
+// (docs/interchange/README.md#laying-a-scan-onto-a-body).
+struct AlignFitBestFit {
+  std::string onto;
+  std::array<double, 3> rotate_deg;
+  std::array<double, 3> translate_mm;
+  double moved_mm;
+  double mean_mm;
+  double p95_mm;
+  double within_mm;
+  double within;
+  double unmatched;
+  size_t samples;
+  size_t starts;
+  std::string winner;
+  std::optional<double> chord_mm;
+  std::optional<AlignFitRunnerUp> runner_up;
+  std::optional<double> score_mm;
+  std::optional<bool> ambiguous;
+  std::optional<double> pairs_scale_differ;
+  std::optional<std::string> note;
+};
+LOBOLE_RESULT(AlignFitBestFit, onto, rotate_deg, translate_mm, moved_mm,
+              mean_mm, p95_mm, within_mm, within, unmatched, samples, starts,
+              winner, chord_mm, runner_up, score_mm, ambiguous,
+              pairs_scale_differ, note)
+
 // What was asked, as asked (the points, pairs, onto and region the caller
-// gave), and the placement the fit found with its report.
+// gave), and the placement the fit found with what it fitted (`fit`, by
+// `mode`).
 struct AlignImportAnswer : PartEdit {
   uint64_t feature_id;
   std::string mode;
@@ -602,7 +678,9 @@ struct AlignImportAnswer : PartEdit {
   std::optional<double> tolerance_mm;
   ImportPlacementRow placement;
   double scale;
-  remote::FreeObject fit;
+  std::variant<AlignFitFloor, AlignFitThreePoints, AlignFitPrincipal,
+               AlignFitScale, AlignFitBestFit>
+      fit;
 };
 LOBOLE_RESULT_EXTENDS(AlignImportAnswer, PartEdit, feature_id, mode, point_mm,
                       points_mm, onto, pairs_mm, region, distance_mm,

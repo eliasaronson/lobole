@@ -2,11 +2,6 @@
  "free_fields": [
   {
    "struct": "AlignImportAnswer",
-   "field": "fit",
-   "why": "the fit's report as importalign writes it, whose keys are the mode's (a point, a plane, a best fit: residuals, scores, the runner-up); to type: a variant over the modes' reports"
-  },
-  {
-   "struct": "AlignImportAnswer",
    "field": "onto",
    "why": "the `onto` the caller gave align_import, answered as given"
   },

@@ -13,10 +13,12 @@
 
 #include "bearing_fixtures.h"
 #include "mesh_fixtures.h"
+#include "mesh_organic.h"
 
 #include "core/Attachment.h"
 #include "core/Command.h"
 #include "core/Feature.h"
+#include "core/ImportAlign.h"
 #include "core/MeasureRadius.h"
 #include "core/MeshFit.h"
 #include "core/PartMeasures.h"
@@ -863,6 +865,159 @@ TEST_CASE("export_print_job's summary answers its struct on every branch",
   CHECK(Unreached(declared, reached) == std::set<std::string>{});
   CHECK_THROWS_AS(remote::readback::PrintJobSummary(
                       json{{"name", "j"}, {"undeclared", 1}}, "/tmp/x.3mf"),
+                  std::logic_error);
+}
+
+// --- align_import's fit ---------------------------------------------------
+
+TEST_CASE("align_import's fit answers its mode's struct on every branch",
+          "[remote][contract][import][align][mesh_body]") {
+  // Every mode of importalign::Mode, through the real fit (Align, BestFit),
+  // over each branch its report has: a fit that writes a key its mode's
+  // struct lacks throws, here before in a call.
+  std::map<std::string, std::set<std::string>> reached;
+  const auto read = [&](importalign::Mode mode, const json& report) {
+    const std::string name = importalign::ToString(mode);
+    INFO(name << ": " << report.dump());
+    json answer;
+    REQUIRE_NOTHROW(answer = remote::readback::AlignFit(name, report));
+    CHECK(answer == report);
+    JsonPaths(answer, "", reached[name]);
+  };
+  const auto importOf = [](const mesh::TriMesh& m, const std::string& tag,
+                           Document& doc) {
+    const auto stl = fixtures::WriteStl(m, tag);
+    auto imp = std::make_unique<ImportFeature>("scan", stl.string());
+    imp->upAxis = interchange::UpAxis::None;
+    imp->representation = mesh::Representation::Mesh;
+    doc.AddFeature(std::move(imp));
+    std::filesystem::remove(stl);
+    REQUIRE(doc.GetBodies().size() == 1);
+    return dynamic_cast<ImportFeature*>(doc.GetFeature(0));
+  };
+  const auto align = [&](Document& doc, const ImportFeature& imp,
+                         const importalign::Request& rq) {
+    importalign::Result res;
+    std::string why;
+    REQUIRE(importalign::Align(importalign::ImportBodies(doc, imp),
+                               imp.placement, rq, res, why));
+    read(rq.mode, res.report);
+  };
+  const auto bestFit = [&](const importalign::BestFitInput& in,
+                           const importalign::Request& rq) {
+    importalign::Result res;
+    std::string why;
+    REQUIRE(importalign::BestFit(in, {}, rq, {}, res, why));
+    REQUIRE_FALSE(res.cancelled);
+    read(rq.mode, res.report);
+  };
+  const auto share = [](mesh::TriMesh m) {
+    return std::make_shared<const mesh::TriMesh>(std::move(m));
+  };
+
+  const fixtures::Block block = fixtures::ScannedBlock(0.5, 0.0);
+  Document blockDoc;
+  const ImportFeature* blockImp =
+      importOf(block.organic.mesh, "readback-align-block", blockDoc);
+  for (int k = 0; k <= static_cast<int>(importalign::Mode::BestFit); ++k) {
+    const auto mode = static_cast<importalign::Mode>(k);
+    DYNAMIC_SECTION(importalign::ToString(mode)) {
+      importalign::Request rq;
+      rq.mode = mode;
+      switch (mode) {
+      case importalign::Mode::Floor: {
+        // A grown region on the block's flat bottom...
+        rq.pointsMm = {block.ToWorld({0.0, 0.0, -block.half.z})};
+        align(blockDoc, *blockImp, rq);
+        // ...and the rim of an open scan's hole.
+        const fixtures::Organic cut = fixtures::CutFigurine(4000);
+        Document doc;
+        const ImportFeature* imp =
+            importOf(cut.mesh, "readback-align-open", doc);
+        const mesh::TriMesh& m = *doc.GetBodies()[0].mesh;
+        uint32_t rim = mesh::kNone;
+        for (uint32_t t = 0; t < m.triangles.size() && rim == mesh::kNone; t++)
+          for (int e = 0; e < 3; e++)
+            if (m.neighbour[t][e] == mesh::kNone)
+              rim = t;
+        REQUIRE(rim != mesh::kNone);
+        rq.pointsMm = {
+            (m.Corner(rim, 0) + m.Corner(rim, 1) + m.Corner(rim, 2)) / 3.0};
+        align(doc, *imp, rq);
+        break;
+      }
+      case importalign::Mode::ThreePoints:
+        rq.pointsMm = {block.ToWorld({-8.0, -6.0, -block.half.z}),
+                       block.ToWorld({8.0, -6.0, -block.half.z}),
+                       block.ToWorld({0.0, 6.0, -block.half.z})};
+        align(blockDoc, *blockImp, rq);
+        break;
+      case importalign::Mode::Principal: {
+        // A block's three spreads differ; a sphere's are alike, and noted.
+        align(blockDoc, *blockImp, rq);
+        Document doc;
+        const ImportFeature* imp = importOf(
+            fixtures::NoisySphere(2000, 20.0).mesh, "readback-align-ball", doc);
+        align(doc, *imp, rq);
+        break;
+      }
+      case importalign::Mode::Scale:
+        rq.pointsMm = {block.ToWorld({-10.0, 0.0, -block.half.z}),
+                       block.ToWorld({10.0, 0.0, -block.half.z})};
+        rq.distanceMm = 50.0;
+        align(blockDoc, *blockImp, rq);
+        break;
+      case importalign::Mode::BestFit: {
+        // A plate: the closest other attitude, on its back, well behind.
+        const fixtures::Solid plate =
+            fixtures::ScannedSolid(fixtures::SolidShape::Plate, 0.5, 0.03);
+        importalign::BestFitInput in;
+        in.scan = {share(plate.scan.mesh)};
+        in.onto = {share(plate.body)};
+        in.ontoName = "plate";
+        // As a B-Rep's tessellation would say it.
+        in.ontoChordMm = 0.01;
+        bestFit(in, rq);
+        // A block its own half turns lay on itself: ambiguous, and noted.
+        const fixtures::Block scan = fixtures::ScannedBlock(0.5, 0.05);
+        in.scan = {share(scan.organic.mesh)};
+        in.onto = {share(block.organic.mesh)};
+        in.ontoName = "block";
+        in.ontoChordMm = 0.0;
+        bestFit(in, rq);
+        // Three pairs whose distances differ: a scale a best fit keeps.
+        importalign::Request pairs = rq;
+        for (const glm::dvec3& l : {glm::dvec3(-10.0, -8.0, block.half.z),
+                                    glm::dvec3(10.0, -8.0, block.half.z),
+                                    glm::dvec3(-10.0, 8.0, block.half.z)})
+          pairs.pairsMm.push_back({block.ToWorld(1.1 * l), block.ToWorld(l)});
+        bestFit(in, pairs);
+        break;
+      }
+      default:
+        FAIL("a mode this test does not drive: add it");
+      }
+    }
+  }
+  // Each mode's struct, reached by its mode's reports.
+  const auto check = [&](importalign::Mode mode,
+                         const std::set<std::string>& declared) {
+    const std::string name = importalign::ToString(mode);
+    if (reached.count(name)) {
+      INFO(name);
+      CHECK(Unreached(declared, reached[name]) == std::set<std::string>{});
+    }
+  };
+  check(importalign::Mode::Floor, StructPaths<remote::AlignFitFloor>(""));
+  check(importalign::Mode::ThreePoints,
+        StructPaths<remote::AlignFitThreePoints>(""));
+  check(importalign::Mode::Principal,
+        StructPaths<remote::AlignFitPrincipal>(""));
+  check(importalign::Mode::Scale, StructPaths<remote::AlignFitScale>(""));
+  check(importalign::Mode::BestFit, StructPaths<remote::AlignFitBestFit>(""));
+  CHECK_THROWS_AS(remote::readback::AlignFit("scale", json{{"measured_mm", 1.0},
+                                                           {"factor", 2.0},
+                                                           {"undeclared", 1}}),
                   std::logic_error);
 }
 
