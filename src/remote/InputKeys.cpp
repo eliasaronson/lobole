@@ -72,6 +72,10 @@ uint64_t ContentStamp(ui::AppState& state) {
       s = a->SaveStamp() * 37 + 1;
     else if (const cam::JobDocument* j = ui::SlotJob(state, i))
       s = j->SaveStamp() * 41 + 2;
+    else if (const fem::SimDocument* sim = ui::SlotSim(state, i))
+      s = sim->SaveStamp() * 43 + 3; // a study's load, mesh or settings
+    else if (const DrawingDocument* dr = ui::SlotDrawing(state, i))
+      s = dr->Version() * 47 + 4;
     h = h * 1099511628211ull ^ (s + state.parts[i].id);
   }
   // The project's values: a variable no part reads still moves a bound.

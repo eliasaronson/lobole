@@ -189,6 +189,7 @@ struct CachedRowView {
   const nlohmann::json* jsonRow = nullptr;
   uint64_t id = 0;
   std::string state;
+  std::string stateText; // "pass (reported)" for a script's pass
   std::string rowLabel;
   std::string valueText;
   std::string boundText;
@@ -240,6 +241,10 @@ void RebuildViewCache(const nlohmann::json& out, uint64_t version) {
     v.jsonRow = &row;
     v.id = row.value("id", uint64_t{0});
     v.state = row.value("state", std::string());
+    const bool reported =
+        row.at("measure").value("kind", std::string()) == "reported";
+    // A pass on a script's word is not drawn as a measured one.
+    v.stateText = reported && v.state == "pass" ? "pass (reported)" : v.state;
     v.rowLabel =
         row.value("name", std::string()) + "###req_row" + std::to_string(v.id);
     if (row.contains("value")) {
@@ -252,8 +257,7 @@ void RebuildViewCache(const nlohmann::json& out, uint64_t version) {
     v.boundText = req::BoundText(row);
     for (const std::string& line : req::FindingLines(row))
       v.finding += (v.finding.empty() ? "" : "\n") + line;
-    if (row.at("measure").value("kind", std::string()) == "reported" &&
-        v.state != "pass" && v.state != "fail")
+    if (reported && v.state != "pass" && v.state != "fail")
       waitScript++;
 
     const size_t idx = cache.rows.size();
@@ -270,12 +274,17 @@ void RebuildViewCache(const nlohmann::json& out, uint64_t version) {
                         ": reading the model…";
   } else {
     char buf[256];
-    std::snprintf(buf, sizeof buf,
-                  "%d pass, %d fail, %d stale, %d unresolved, %d unchecked",
-                  sum.value("pass", 0), sum.value("fail", 0),
-                  sum.value("stale", 0), sum.value("unresolved", 0),
-                  sum.value("unchecked", 0));
+    const int reportedPasses = sum.value("pass_reported", 0);
+    std::snprintf(buf, sizeof buf, "%d pass, ", sum.value("pass", 0));
     cache.summaryLine = buf;
+    if (reportedPasses > 0)
+      cache.summaryLine +=
+          std::to_string(reportedPasses) + " pass (reported), ";
+    std::snprintf(buf, sizeof buf,
+                  "%d fail, %d stale, %d unresolved, %d unchecked",
+                  sum.value("fail", 0), sum.value("stale", 0),
+                  sum.value("unresolved", 0), sum.value("unchecked", 0));
+    cache.summaryLine += buf;
     if (waitScript > 0)
       cache.summaryLine += waitScript == 1 ? " (1 waits for its script)"
                                            : " (" + std::to_string(waitScript) +
@@ -300,7 +309,10 @@ void RebuildViewCache(const nlohmann::json& out, uint64_t version) {
             g.rowIndices.push_back(it->second);
         }
       }
-      g.headerLabel = g.rule + " - " + g.state + " (" +
+      std::string shown = g.state;
+      if (const int n = grp.value("pass_reported", 0); n > 0)
+        shown += " (" + std::to_string(n) + " reported)";
+      g.headerLabel = g.rule + " - " + shown + " (" +
                       std::to_string(g.rowIndices.size()) + ")###req_rule_" +
                       g.rule;
       cache.groups.push_back(std::move(g));
@@ -333,7 +345,8 @@ void DrawRequirementTable(const std::string& tableId,
     RequirementRowDrawn& drawn = Drawn()[rv.id];
     ImGui::TableNextRow();
     ImGui::TableNextColumn();
-    ImGui::TextColored(StateColour(st), "%s", st.c_str());
+    drawn.state = rv.stateText;
+    ImGui::TextColored(StateColour(st), "%s", rv.stateText.c_str());
     ImGui::TableNextColumn();
     ImGui::Selectable(rv.rowLabel.c_str(), false,
                       ImGuiSelectableFlags_SpanAllColumns);

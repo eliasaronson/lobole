@@ -25,12 +25,15 @@ struct RequirementReported {
 LOBOLE_RESULT(RequirementReported, by, version)
 
 // One rule clause's roll-up over the requirements that carry it.
+// A rule whose members all pass but some only on a script's word says how
+// many (`pass_reported`): the roll-up does not read as measured.
 struct RuleSummary {
   std::vector<uint64_t> requirements;
   std::string rule;
   std::string state;
+  std::optional<int> pass_reported;
 };
-LOBOLE_RESULT(RuleSummary, requirements, rule, state)
+LOBOLE_RESULT(RuleSummary, requirements, rule, state, pass_reported)
 
 // A non-current `reported` requirement left for its external script during
 // `check_requirements`.
@@ -76,15 +79,18 @@ LOBOLE_RESULT(RequirementRow, bound, id, measure, name, note, revision, rule,
               evidence_revision, input_hash, limit, limit_max, limit_min,
               reported, unit, value)
 
-// How many rows are in each state.
+// How many rows are in each state: `pass` measured by the app,
+// `pass_reported` passing on a script's reported evidence.
 struct RequirementsSummary {
   int fail;
   int pass;
+  int pass_reported;
   int stale;
   int unchecked;
   int unresolved;
 };
-LOBOLE_RESULT(RequirementsSummary, fail, pass, stale, unchecked, unresolved)
+LOBOLE_RESULT(RequirementsSummary, fail, pass, pass_reported, stale, unchecked,
+              unresolved)
 
 // A row judged on a study peak that has not settled, and why.
 struct RequirementUnsettled {

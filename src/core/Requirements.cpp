@@ -1000,6 +1000,20 @@ void Validate(const json& measure, const Bound& bound) {
       throw std::runtime_error(
           "measure reported is a number when bound is `" + bound.kind +
           "`: set a non-empty `unit` (or bound `pass` for a verdict)");
+    // What it was computed from: a row with no input never goes stale, so
+    // its pass would outlive every edit to the design it judges.
+    bool anyInput = false;
+    if (measure.contains("inputs") && measure.at("inputs").is_object())
+      for (const char* k :
+           {"documents", "studies", "motion_studies", "variables"})
+        anyInput = anyInput || (measure.at("inputs").contains(k) &&
+                                measure.at("inputs").at(k).is_array() &&
+                                !measure.at("inputs").at(k).empty());
+    if (!anyInput)
+      throw std::runtime_error(
+          "measure reported: `inputs` must name at least one document, "
+          "study, motion study or variable it was computed from (a row "
+          "with none never goes stale)");
   } else {
     if (spec->numeric && bound.kind == "pass")
       throw std::runtime_error(

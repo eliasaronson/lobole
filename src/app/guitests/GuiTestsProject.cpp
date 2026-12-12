@@ -3523,6 +3523,12 @@ void RegisterProjectGuiTests(ImGuiTestEngine* engine) {
     IM_CHECK_STR_EQ(grp->state.c_str(), "pass");
     IM_CHECK(!grp->open); // collapsed when passing
     IM_CHECK_EQ(grp->requirements.size(), (size_t)2);
+    // A script's pass is drawn and counted as one, not as a measured pass.
+    const auto* passDrawn = ui::RequirementRowDrawnForTest(repId);
+    IM_CHECK(passDrawn != nullptr);
+    IM_CHECK_STR_EQ(passDrawn->state.c_str(), "pass (reported)");
+    IM_CHECK(ui::RequirementsSummaryDrawnForTest().find(
+                 "1 pass, 1 pass (reported),") != std::string::npos);
 
     // Edit the declared part: group and reported row turn stale and expand.
     auto* box = dynamic_cast<BoxFeature*>(Doc()->GetFeature(0));

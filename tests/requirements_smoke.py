@@ -40,7 +40,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "generators"))
 sys.path.insert(0, HERE)
 from lobole.client import Client  # noqa: E402
-from lobole.errors import CallTimedOut  # noqa: E402
+from lobole.errors import CallTimedOut, SdkError  # noqa: E402
 from lobole.sdk import connect  # noqa: E402
 from fem_smoke import build_bar  # noqa: E402
 from slider_crank import build as build_crank  # noqa: E402
@@ -1013,23 +1013,71 @@ def reported_requirement(binary):
                 val = load_n * (length ** 3) / (3.0 * e_mpa * inertia)
                 return load_n, val
 
-            load0, delta0 = calc_deflection()
-            res = a.report(
-                "tip deflection",
-                value=delta0,
-                unit="mm",
-                by="bar_calc",
-                inputs={"documents": [bar_tab], "variables": ["load_n"]},
-                values={"load_n": load0, "E_mpa": e_mpa},
-                at_most=delta0 + 0.5,
-                rule="Bar 1.1",
-                version="1.0",
-            )
+            # Outside reporting() a report needs the hash read BEFORE the
+            # value was computed; without it nothing is stated.
+            n_before = len(d.call("list_requirements")["requirements"])
+            try:
+                a.report("tip deflection", value=1.0, unit="mm", by="bar_calc",
+                         inputs={"documents": [bar_tab]}, at_most=2.0)
+                expect(False, "report outside reporting() without input_hash")
+            except SdkError as e:
+                expect("input_hash" in str(e), str(e))
+            expect(len(d.call("list_requirements")["requirements"])
+                   == n_before, "a refused report stated a requirement")
+
+            with a.reporting(by="bar_calc", version="1.0") as rep0:
+                load0, delta0 = calc_deflection()
+                a.report(
+                    "tip deflection",
+                    value=delta0,
+                    unit="mm",
+                    inputs={"documents": [bar_tab], "variables": ["load_n"]},
+                    values={"load_n": load0, "E_mpa": e_mpa},
+                    at_most=delta0 + 0.5,
+                    rule="Bar 1.1",
+                )
+            res = rep0.result
             expect(res["all_pass"], res)
             expect(res["receipt"]["standing"] == "provisional", res["receipt"])
             expect(res["receipt"]["claims"][0]["basis"] == "reported", res["receipt"])
             expect(res["receipt"]["claims"][0]["oracle"] == {
                 "id": "script/bar_calc", "version": "1.0"}, res["receipt"])
+
+            # A hash read before computing guards a one-off report: the
+            # load moved while "computing", so the report is refused stale.
+            h_before = a.input_hash_of("tip deflection")
+            d.call("set_variable", name="load_n", expression=str(load0 * 2.0))
+            try:
+                a.report("tip deflection", value=delta0, unit="mm",
+                         by="bar_calc", input_hash=h_before,
+                         inputs={"documents": [bar_tab],
+                                 "variables": ["load_n"]},
+                         values={"load_n": load0, "E_mpa": e_mpa},
+                         at_most=delta0 + 0.5, rule="Bar 1.1")
+                expect(False, "a report over moved inputs was accepted")
+            except Exception as e:
+                expect("stale" in str(e), str(e))
+            d.call("set_variable", name="load_n", expression=str(load0))
+            tip = next(r for r in d.call("list_requirements")["requirements"]
+                       if r["name"] == "tip deflection")
+            expect(tip["state"] == "pass", f"load restored, evidence holds: {tip}")
+
+            # A requirement the app measures is never turned into a
+            # script's pass by reporting under its name.
+            d.call("add_requirement", name="bar volume",
+                   measure={"kind": "volume", "document": bar_id},
+                   bound={"kind": "at_most", "value": 1e9})
+            with a.reporting(by="bar_calc") as rep_bad:
+                try:
+                    a.report("bar volume", passed=True,
+                             inputs={"documents": [bar_tab]})
+                    expect(False, "report over a measured requirement")
+                except SdkError as e:
+                    expect("measured by the app" in str(e), str(e))
+            vol_row = next(r for r in d.call("list_requirements")
+                           ["requirements"] if r["name"] == "bar volume")
+            expect(vol_row["measure"]["kind"] == "volume", vol_row)
+            d.call("remove_requirement", id=vol_row["id"])
 
             # Raise the load variable -> its OWN response carries stale row.
             bump = d.call("set_variable", name="load_n", expression=str(load0 * 5.0))

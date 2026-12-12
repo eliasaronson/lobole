@@ -709,15 +709,24 @@ class App(_RpcSurface):
         source="",
         bound=None,
         error=None,
+        input_hash=None,
         **bound_kw,
     ):
         """State or update a `reported` requirement of `name` and record its
         externally computed outcome (`value=` or `passed=` or `error=`).
 
         Accepts SDK handles (`Part`, `Asm`, `Param`, or study dicts/pairs) in
-        `inputs`. Inside `with app.reporting(by=..., version=...):`, inherits
-        `by`/`version` and queues the row to flush in one `report_evidence`
-        batch on exit."""
+        `inputs` (at least one: a row naming nothing it read never goes
+        stale). Inside `with app.reporting(by=..., version=...):`, inherits
+        `by`/`version`, takes each row's input hash as it stood on ENTRY
+        (before the value was computed), and queues the row to flush in one
+        `report_evidence` batch on exit. Outside one, pass `input_hash=` as
+        read BEFORE computing (`app.input_hash_of(name)`); without it the
+        call is refused, since a hash read after computing would vouch for
+        inputs that changed meanwhile.
+
+        A requirement of `name` that the app measures itself (any kind but
+        `reported`) is refused, never turned into a script's pass."""
         stack = getattr(self, "_reporting_stack", ())
         ctx = stack[-1] if stack else None
         if by is None and ctx is not None:
@@ -740,11 +749,25 @@ class App(_RpcSurface):
         if unit is not None:
             measure["unit"] = unit
 
+        if ctx is None and input_hash is None:
+            raise SdkError(
+                f"report('{name}') outside app.reporting(): pass input_hash= "
+                "as read BEFORE computing (app.input_hash_of(name)), or "
+                "compute inside `with app.reporting(by=...)`, which reads it "
+                "on entry; a hash read now would vouch for inputs that may "
+                "have changed while the value was computed")
         rows_by_name = (
             ctx._rows if ctx is not None
             else {r["name"]: r for r in self.call("list_requirements")["requirements"]}
         )
         r = rows_by_name.get(name)
+        if r is not None and (r.get("measure") or {}).get("kind") != "reported":
+            raise SdkError(
+                f"requirement '{name}' ({r['id']}) is measured by the app "
+                f"(kind '{(r.get('measure') or {}).get('kind')}'): report() "
+                "states only `reported` requirements; give the script's "
+                "number another name, or remove_requirement first")
+        entry_hash = r.get("current_input_hash") if r is not None else None
         if (r is not None and r["measure"] == measure and r["bound"] == bound_spec
                 and r.get("source", "") == source and r.get("rule", "") == rule):
             req_row = r
@@ -761,7 +784,12 @@ class App(_RpcSurface):
             req_row = self.call("add_requirement", **kw)["requirement"]
             rows_by_name[name] = req_row
 
-        input_hash = req_row.get("current_input_hash")
+        if input_hash is None:
+            # Inside reporting(): the hash on entry, when the row existed
+            # with the inputs it still has; a row stated or restated in
+            # the block is guarded from its statement on.
+            input_hash = (entry_hash if req_row is r
+                          else req_row.get("current_input_hash"))
         if not input_hash:
             note = req_row.get("note", "unresolved")
             raise SdkError(
@@ -790,6 +818,22 @@ class App(_RpcSurface):
             ctx._pending.append(ev_row)
             return ev_row
         return self.call("report_evidence", rows=[ev_row])
+
+    def input_hash_of(self, name) -> str:
+        """The current input hash of the `reported` requirement `name`:
+        read it BEFORE computing the value a later `report(name, ...,
+        input_hash=)` records, so a change to its inputs meanwhile is
+        refused as `stale_revision` rather than vouched for."""
+        for r in self.call("list_requirements")["requirements"]:
+            if r["name"] == name:
+                h = r.get("current_input_hash")
+                if not h:
+                    raise SdkError(
+                        f"requirement '{name}' has no current input hash: "
+                        f"{r.get('note', r.get('state'))}")
+                return h
+        raise SdkError(f"no requirement named '{name}': state it first "
+                       "(report inside app.reporting(), or require())")
 
     def verify_requirements(self, ids=None, recompute=False, poll=1.0,
                            timeout=3600.0,

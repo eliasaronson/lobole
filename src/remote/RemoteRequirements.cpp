@@ -82,6 +82,7 @@
 #include <memory>
 #include <set>
 #include <thread>
+#include <unordered_map>
 
 #include <Standard_Failure.hxx>
 #include <unistd.h> // getpid: a sweep's copies' directory
@@ -324,8 +325,8 @@ const MethodDoc RequirementMethods[] = {
      "error?}]}. All or nothing: every row is checked before any is written. "
      "`input_hash` must match the requirement's current input hash (else "
      "`stale_revision`); numeric requirements take `value` (judged by the "
-     "app's bound), verdict requirements take `pass`. A row with neither "
-     "declared `inputs` nor `values` is refused unless `error` is set. "
+     "app's bound), verdict requirements take `pass`. A row whose "
+     "requirement declares no `inputs` is refused unless `error` is set. "
      "Answers the requirements list, `rules` roll-up, summary and a receipt.",
      "rows", NotInBatch, Returns<ReportedEvidenceAnswer>()},
     {"design_sweep",
@@ -718,6 +719,8 @@ const fem::SimDocument* SimulationHolding(ui::AppState& state, uint64_t docId,
   return fem::SimulationHoldingStudy(sims, docId, studyId);
 }
 
+std::atomic<uint64_t> g_reportedHashesTaken{0};
+
 uint64_t CurrentHash(ui::AppState& state, const req::Requirement& r,
                      std::string& why) {
   why.clear();
@@ -769,16 +772,44 @@ uint64_t CurrentHash(ui::AppState& state, const req::Requirement& r,
   for (const std::string& name : ExpressionNames(r))
     HashVariable(h, state, name);
   if (kind == "reported") {
+    // Every reported row is hashed before and after each mutating call
+    // (SnapshotReportedStates), and a generator's rows mostly name the same
+    // documents: one hash per input set while the project's content stands
+    // (ContentStamp), not one per row per call.
+    struct Memo {
+      const ui::AppState* owner = nullptr;
+      uint64_t stamp = ~0ull;
+      std::unordered_map<std::string, std::pair<uint64_t, std::string>> hashes;
+    };
+    static Memo memo;
+    const uint64_t now = ContentStamp(state);
+    if (memo.stamp != now || memo.owner != &state) {
+      memo.owner = &state;
+      memo.stamp = now;
+      memo.hashes.clear();
+    }
+    std::string key = m.value("by", std::string());
+    key += '\n';
+    if (m.contains("inputs"))
+      key += m.at("inputs").dump();
+    if (const auto it = memo.hashes.find(key); it != memo.hashes.end()) {
+      why = it->second.second;
+      return it->second.first;
+    }
+    g_reportedHashesTaken++;
     h.Str(m.value("by", std::string()));
+    uint64_t digest = 0;
     if (m.contains("inputs")) {
       ResolvedInputRefs refs;
-      if (!ResolveInputRefs(state, m.at("inputs"), "measure reported.inputs",
-                            false, refs, why))
-        return 0;
-      if (!HashInputRefs(h, state, refs, why))
-        return 0;
+      if (ResolveInputRefs(state, m.at("inputs"), "measure reported.inputs",
+                           false, refs, why) &&
+          HashInputRefs(h, state, refs, why))
+        digest = h.Digest();
+    } else {
+      digest = h.Digest();
     }
-    return h.Digest();
+    memo.hashes.emplace(std::move(key), std::make_pair(digest, why));
+    return digest;
   }
   if (kind == "check_literals" && m.contains("documents")) {
     for (const json& id : m.at("documents")) {
@@ -1243,23 +1274,31 @@ json Row(ui::AppState& state, const req::Requirement& r,
 }
 
 // The panel's: a row may read "checking" while its digests are taken.
+// A pass on a script's word is counted apart from a measured one, wherever
+// passes are summed (docs/requirements/README.md#reported).
+bool IsReportedKind(const json& measure) {
+  return measure.is_object() &&
+         measure.value("kind", std::string()) == "reported";
+}
+
 json Summary(const json& rows) {
-  json s{{"pass", 0},
-         {"fail", 0},
-         {"stale", 0},
-         {"unresolved", 0},
-         {"unchecked", 0}};
+  json s{{"pass", 0},  {"pass_reported", 0}, {"fail", 0},
+         {"stale", 0}, {"unresolved", 0},    {"unchecked", 0}};
   for (const json& r : rows) {
-    const std::string st = r.at("state").get<std::string>();
+    std::string st = r.at("state").get<std::string>();
+    if (st == "pass" && IsReportedKind(r.at("measure")))
+      st = "pass_reported";
     s[st] = s.value(st, 0) + 1; // "checking" only while the panel waits
   }
   return s;
 }
 
 RequirementsSummary SummaryOf(const std::vector<RequirementRow>& rows) {
-  RequirementsSummary s{0, 0, 0, 0, 0};
+  RequirementsSummary s{0, 0, 0, 0, 0, 0};
   for (const RequirementRow& r : rows) {
-    if (r.state == "pass")
+    if (r.state == "pass" && IsReportedKind(r.measure.value))
+      s.pass_reported++;
+    else if (r.state == "pass")
       s.pass++;
     else if (r.state == "fail")
       s.fail++;
@@ -1306,6 +1345,8 @@ std::vector<RuleSummary> RulesOf(const std::vector<RequirementRow>& rows) {
     g.requirements.push_back(r.id);
     if (RuleStateRank(r.state) > RuleStateRank(g.state))
       g.state = r.state;
+    if (r.state == "pass" && IsReportedKind(r.measure.value))
+      g.pass_reported = g.pass_reported.value_or(0) + 1;
   }
   return out;
 }
@@ -6692,6 +6733,7 @@ json RequirementRows(ui::AppState& state) { return RowsJson(state, nullptr); }
 namespace testing {
 nlohmann::json PanelRowsNow(ui::AppState& state) { return PanelRows(state); }
 void SetPanelDigestMinimum(size_t n) { g_panelWarmMin = n == 0 ? 16 : n; }
+uint64_t ReportedInputHashesTaken() { return g_reportedHashesTaken.load(); }
 uint64_t RequirementInputHash(ui::AppState& state, uint64_t id) {
   for (const req::Requirement& r : state.requirements)
     if (r.id == id) {
@@ -6930,7 +6972,6 @@ ReportedEvidenceAnswer ReportEvidence(ui::AppState& state, const RpcParams& p) {
             " `detail.findings` must be a list of strings");
     }
 
-    bool hasValues = false;
     if (raw.contains("values")) {
       const json& vals = raw.at("values");
       if (!vals.is_object())
@@ -6950,7 +6991,6 @@ ReportedEvidenceAnswer ReportEvidence(ui::AppState& state, const RpcParams& p) {
               "report_evidence: requirement " + std::to_string(id) +
               " names `values` both at top level and in `detail.values`");
         detail["values"] = vals;
-        hasValues = true;
       }
     }
 
@@ -6968,12 +7008,14 @@ ReportedEvidenceAnswer ReportEvidence(ui::AppState& state, const RpcParams& p) {
       ev.pass = false;
       ev.detail = std::move(detail);
     } else {
-      if (!HasDeclaredInputs(live) && !hasValues)
+      // `values` are numbers the script held, not something the app can
+      // watch: only declared inputs make the row go stale when they move.
+      if (!HasDeclaredInputs(live))
         throw std::runtime_error(
             "report_evidence: requirement " + std::to_string(id) + " ('" +
             live.name +
-            "') declares no `inputs` and reports no `values`: name what it "
-            "was computed from");
+            "') declares no `inputs`: name the documents, studies or "
+            "variables it was computed from (set_requirement)");
 
       if (live.IsNumeric()) {
         if (raw.contains("pass"))

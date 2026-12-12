@@ -99,6 +99,10 @@ nlohmann::json PanelRowsNow(ui::AppState& state);
 void SetPanelDigestMinimum(size_t n);
 // Requirement `id`'s input hash as the model stands (0: unresolved).
 uint64_t RequirementInputHash(ui::AppState& state, uint64_t id);
+// How many `reported` input sets have been hashed in this process: one per
+// distinct input set while the project's content stands, however many rows
+// name it and however often they are read.
+uint64_t ReportedInputHashesTaken();
 } // namespace testing
 
 // Starts a check of every requirement as a job (the panel's Check). Returns

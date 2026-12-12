@@ -835,15 +835,10 @@ def main():
                            measure={"kind": "reported",
                                     "by": "ref_script",
                                     "inputs": {"variables": ["rep_var"]}})
-            rep_bare = d.call("add_requirement",
-                              name="rep_bare",
-                              measure={"kind": "reported", "by": "ref_script"})
             rep_num_id = rep_doc["id"]
             rep_v_id = rep_v["id"]
-            rep_bare_id = rep_bare["id"]
             rep_num_hash = rep_doc["requirement"]["current_input_hash"]
             rep_v_hash = rep_v["requirement"]["current_input_hash"]
-            rep_bare_hash = rep_bare["requirement"]["current_input_hash"]
             wall_id = d.call("list_requirements")["requirements"][0]["id"]
 
             check("delete variable read by reported input", "delete_variable",
@@ -877,11 +872,11 @@ def main():
                              "input_hash": rep_v_hash,
                              "value": 1.0}]},
                   needle="report `pass`", tab=part["name"])
-            check("report_evidence neither inputs nor values", "report_evidence",
-                  {"rows": [{"id": rep_bare_id,
-                             "input_hash": rep_bare_hash,
-                             "pass": True}]},
-                  needle="declares no `inputs`", tab=part["name"])
+            check("reported naming no input", "add_requirement",
+                  {"name": "rep_bare",
+                   "measure": {"kind": "reported", "by": "ref_script"},
+                   "bound": {"kind": "pass"}},
+                  needle="must name at least one document", tab=part["name"])
             check("report_evidence on non-reported kind", "report_evidence",
                   {"rows": [{"id": wall_id,
                              "input_hash": rep_num_hash,
@@ -891,12 +886,11 @@ def main():
                   "report_evidence",
                   {"rows": [{"id": rep_v_id, "input_hash": rep_v_hash,
                              "pass": True},
-                            {"id": rep_bare_id, "input_hash": rep_bare_hash,
+                            {"id": rep_num_id, "input_hash": rep_num_hash,
                              "pass": True}]},
-                  needle="declares no `inputs`", tab=part["name"])
+                  needle="report `value`", tab=part["name"])
             d.call("remove_requirement", id=rep_num_id)
             d.call("remove_requirement", id=rep_v_id)
-            d.call("remove_requirement", id=rep_bare_id)
             d.call("delete_variable", name="rep_var")
             span = {"name": "seat_bore", "min": 10, "max": 20}
             for label, params, needle in [

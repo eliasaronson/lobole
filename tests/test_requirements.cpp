@@ -869,9 +869,22 @@ TEST_CASE("reported requirement validation and refusals name what is accepted",
                                    {"by", "fs_ev/fs_frame"},
                                    {"inputs", {{"documents", {part}}}}},
                                   {{"kind", "pass"}});
-  const uint64_t bareId =
-      app.Add("bare report", {{"kind", "reported"}, {"by", "fs_ev/fs_frame"}},
-              {{"kind", "pass"}});
+  // A row naming nothing it was computed from would never go stale: refused
+  // when stated, whatever `values` a report might carry later.
+  CHECK_THAT(app.Refusal(
+                 "add_requirement",
+                 {{"name", "bare report"},
+                  {"measure", {{"kind", "reported"}, {"by", "fs_ev/fs_frame"}}},
+                  {"bound", {{"kind", "pass"}}}}),
+             ContainsSubstring("must name at least one document"));
+  CHECK_THAT(app.Refusal("add_requirement",
+                         {{"name", "empty report"},
+                          {"measure",
+                           {{"kind", "reported"},
+                            {"by", "fs_ev/fs_frame"},
+                            {"inputs", {{"variables", json::array()}}}}},
+                          {"bound", {{"kind", "pass"}}}}),
+             ContainsSubstring("must name at least one document"));
   const uint64_t appVolId =
       app.Add("vol", {{"kind", "volume"}, {"document", part}},
               {{"kind", "at_most"}, {"value", 1e6}});
@@ -880,8 +893,6 @@ TEST_CASE("reported requirement validation and refusals name what is accepted",
       app.Row(numId).at("current_input_hash").get<std::string>();
   const std::string verdHash =
       app.Row(verdId).at("current_input_hash").get<std::string>();
-  const std::string bareHash =
-      app.Row(bareId).at("current_input_hash").get<std::string>();
 
   // Type mismatches & missing provenance.
   CHECK_THAT(
@@ -896,12 +907,6 @@ TEST_CASE("reported requirement validation and refusals name what is accepted",
           {{"rows",
             {{{"id", verdId}, {"input_hash", verdHash}, {"value", 1.0}}}}}),
       ContainsSubstring("report `pass`, not `value`"));
-  CHECK_THAT(
-      app.Refusal(
-          "report_evidence",
-          {{"rows",
-            {{{"id", bareId}, {"input_hash", bareHash}, {"pass", true}}}}}),
-      ContainsSubstring("declares no `inputs` and reports no `values`"));
   CHECK_THAT(
       app.Refusal(
           "report_evidence",
@@ -936,8 +941,8 @@ TEST_CASE("reported requirement validation and refusals name what is accepted",
           "report_evidence",
           {{"rows",
             {{{"id", verdId}, {"input_hash", verdHash}, {"pass", true}},
-             {{"id", bareId}, {"input_hash", bareHash}, {"pass", true}}}}}),
-      ContainsSubstring("declares no `inputs`"));
+             {{"id", numId}, {"input_hash", numHash}, {"pass", true}}}}}),
+      ContainsSubstring("report `value`, not `pass`"));
   CHECK(app.Row(verdId).at("state") == "unchecked");
 }
 
@@ -1072,6 +1077,13 @@ TEST_CASE("reported requirements track staleness, bounds, receipts, variables, "
   const json chkAll = app.Call("check_requirements", json::object());
   CHECK(chkAll.at("all_pass") == true);
   CHECK(chkAll.at("rules")[0].at("state") == "pass");
+  // The script's pass is counted apart from the measured one, in the summary
+  // and in its rule's roll-up; all_pass counts both (a stated requirement
+  // with current evidence), and the receipt stands provisional.
+  CHECK(chkAll.at("summary").at("pass") == 1);
+  CHECK(chkAll.at("summary").at("pass_reported") == 1);
+  CHECK(chkAll.at("rules")[0].at("pass_reported") == 1);
+  CHECK(chkAll.at("receipt").at("standing") == "provisional");
   CHECK_FALSE(chkAll.contains("needs_script"));
 
   // Editing an undeclared part leaves repId pass.
@@ -1101,13 +1113,23 @@ TEST_CASE("reported requirements track staleness, bounds, receipts, variables, "
            {{"rows", {{{"id", repId}, {"input_hash", h3}, {"value", 63.0}}}}});
   CHECK(app.Row(repId).at("state") == "pass");
 
-  // Editing the declared FEM study's load makes it stale.
+  // Editing the declared FEM study's load makes it stale -- in the panel's
+  // cached rows too, which are kept until the project's content moves.
+  const auto panelState = [&](uint64_t id) {
+    const json rows = remote::testing::PanelRowsNow(state);
+    for (const json& r : rows.at("requirements"))
+      if (r.at("id") == id)
+        return r.at("state").get<std::string>();
+    return std::string("missing");
+  };
+  CHECK(panelState(repId) == "pass");
   fem::SimDocument* liveSim = ui::SimBySlotId(state, state.parts[simIdx].id);
   REQUIRE(liveSim != nullptr);
   fem::Study editedStudy = *liveSim->FindStudy(studyId);
   editedStudy.loads[1].magnitude = 900.0;
   REQUIRE(liveSim->ReplaceStudy(editedStudy));
   CHECK(app.Row(repId).at("state") == "stale");
+  CHECK(panelState(repId) == "stale");
 
   // check_requirements skips reported, lists needs_script, receipt Unverified.
   const json chkStale = app.Call("check_requirements", json::object());
@@ -1192,4 +1214,48 @@ TEST_CASE("the v276 reported golden round-trips with its evidence current",
   CHECK(after.at("requirements")[0].at("state") == "pass");
   CHECK(after.at("requirements")[1].at("state") == "pass");
   CHECK(after.at("requirements")[2].at("rule") == "T 2.9.3");
+}
+
+// Every reported row is read before and after each mutating call, to say
+// which of them the call turned stale (SnapshotReportedStates). A generator
+// states hundreds against the same documents: their inputs are hashed once
+// per input set while the content stands, not once a row per call. A COST
+// check, by count (docs/ui/testing.md#tests-that-time-things).
+TEST_CASE("reported rows hash each input set once per change",
+          "[requirements]") {
+  ReqApp app;
+  ui::AppState& state = app.state;
+  state.document->AddFeature(std::make_unique<BoxFeature>(
+      "Block", glm::dvec3(0, 0, 0), 10.0, 10.0, 10.0));
+  REQUIRE(state.document->Regenerate());
+  const uint64_t part = app.PartId();
+  REQUIRE(ui::SetProjectVariable(state, "load_n", "500", ""));
+  constexpr int kRows = 200;
+  for (int i = 0; i < kRows; i++)
+    app.Add("r" + std::to_string(i),
+            {{"kind", "reported"},
+             {"by", "calc"},
+             {"inputs", {{"documents", {part}}, {"variables", {"load_n"}}}}},
+            {{"kind", "pass"}});
+  const uint64_t other = app.Add("other",
+                                 {{"kind", "reported"},
+                                  {"by", "calc"},
+                                  {"inputs", {{"variables", {"load_n"}}}}},
+                                 {{"kind", "pass"}});
+
+  auto snap = remote::SnapshotReportedStates(state);
+  REQUIRE(snap.size() == kRows + 1);
+  const uint64_t once = remote::testing::ReportedInputHashesTaken();
+  for (int call = 0; call < 10; call++)
+    snap = remote::SnapshotReportedStates(state);
+  CHECK(remote::testing::ReportedInputHashesTaken() == once);
+
+  // The variable moved: two input sets, hashed once each, and every row
+  // that names it reads the new hash.
+  const uint64_t before = remote::testing::RequirementInputHash(state, other);
+  REQUIRE(ui::SetProjectVariable(state, "load_n", "750", ""));
+  snap = remote::SnapshotReportedStates(state);
+  snap = remote::SnapshotReportedStates(state);
+  CHECK(remote::testing::ReportedInputHashesTaken() - once == 2);
+  CHECK(remote::testing::RequirementInputHash(state, other) != before);
 }

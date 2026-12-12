@@ -58,6 +58,7 @@ void DrawRequirementsPanel(AppState& state);
 // line under the row (whole, wrapped) with the width it was wrapped in.
 // Null when the row was not drawn.
 struct RequirementRowDrawn {
+  std::string state; // as drawn: "pass (reported)" for a script's pass
   std::string value;
   float valueTextWidth = 0.0f, valueCellWidth = 0.0f;
   std::string finding;

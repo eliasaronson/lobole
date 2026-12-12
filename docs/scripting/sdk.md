@@ -236,8 +236,13 @@ Only what `describe` cannot express:
   at_least= | within=)` states and records a `reported` requirement in one
   call (`inputs` accepts SDK handles such as `Part`, `Asm`, `Param`, and
   study dicts/pairs); `with app.reporting(by=, version=):` reads every
-  row's `current_input_hash` in one `list_requirements` on entry and sends
-  collected `app.report(...)` calls as one `report_evidence` batch on exit.
+  row's `current_input_hash` in one `list_requirements` on entry -- before
+  the values are computed, so inputs that move meanwhile make the report
+  `stale_revision` -- and sends collected `app.report(...)` calls as one
+  `report_evidence` batch on exit. Outside such a block `report` needs
+  `input_hash=`, read first with `app.input_hash_of(name)`. A requirement of
+  that name the app measures (any kind but `reported`) is refused, never
+  turned into a script's pass.
   `app.verify_requirements()` checks them as a job, waits, and raises naming
   every one that is not `pass` (stale, unresolved and unchecked included), or
   returns the rows with `raise_on_failure=False`. `app.sweep({name: (min, max)},

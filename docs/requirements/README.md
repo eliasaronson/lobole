@@ -456,8 +456,11 @@ requirement:
 ```
 
 - **`by`** is required and non-empty (who computes it; shown, never executed).
-- **`inputs`** uses the same vocabulary and keys (`src/remote/InputKeys.{h,cpp}`)
-  as `input_hashes` ([input hashes](../scripting/rpc.md#input-hashes)).
+- **`inputs`** is required and names at least one document, study, motion
+  study or variable: a row that names nothing it read would never go stale,
+  so its pass would outlive every edit. It uses the same vocabulary and keys
+  (`src/remote/InputKeys.{h,cpp}`) as `input_hashes`
+  ([input hashes](../scripting/rpc.md#input-hashes)).
   Unresolvable document, study, motion study, or variable references are
   refused on statement and leave the requirement `unresolved` later.
   Renaming a declared project variable rewrites `inputs.variables`; deleting
@@ -474,12 +477,26 @@ values?, detail?, version?, error?}]}` records evidence all-or-nothing:
   which may be an expression); verdict requirements require `pass`.
 - `values` (`{name: number | string}`) record script-held numbers such as
   datasheet ratings under `detail.values` and appear in failing lines the
-  way `expression` inputs do.
-- A row that neither declares any `inputs` nor reports `values` is refused
-  (unless `error` is set, which records `unresolved`).
+  way `expression` inputs do. They are not inputs: the app cannot watch
+  them, so they never make a row current on their own.
+- A row whose requirement declares no `inputs` (one stated before they were
+  required) is refused, unless `error` is set, which records `unresolved`.
 - Claims carry oracle `"script/<by>"`, `version`, and basis **`Reported`**
   (`src/core/Receipt.h`), rolling up `Provisional` on passes and
   `Unverifiable` when not current.
+
+**A reported pass is counted apart.** Its row's state is `pass`, but no
+summary of passes reads it as measured: `summary.pass` counts the rows the
+app measured, `summary.pass_reported` the ones passing on a script's word, a
+`rules` group whose members include reported passes carries
+`pass_reported: N`, and the panel draws the row "pass (reported)" and the
+footer "N pass (reported)". `all_pass` counts both: a project that states a
+requirement as a script's is asking for that script's verdict, and a
+reported row is only `pass` while its evidence is current against every
+input it names (stale the moment one moves). The receipt is what tells them
+apart for a caller deciding how much to trust the result: a reported pass
+is a `Reported` claim and leaves the receipt `provisional`, never
+`verified`.
 
 **Checking and sweeps.** `check_requirements` cannot run external scripts: it
 answers current `reported` rows from their evidence and passes over non-current
@@ -812,9 +829,11 @@ hook the RPC module installs (`ui::SetRequirementsEngine`), and are cached
 on the documents' save stamps. Requirements are stated over the RPC, the
 SDK or MCP; the panel shows and checks them. For `reported` rows, tooltips
 show who computes it (`by`), script version, declared inputs by name, and
-`detail.values`; stale or unchecked reported rows display their `"computed
-by ..."` note under the row in the state's colour, and the summary appends
-`"N wait for their script"` (`"1 waits for its script"`). Rows carrying a
+`detail.values`; a passing one reads "pass (reported)" and is counted
+apart in the footer ([reported](#reported)); stale or unchecked reported
+rows display their `"computed by ..."` note under the row in the state's
+colour, and the summary appends `"N wait for their script"` (`"1 waits for
+its script"`). Rows carrying a
 `rule` are grouped under collapsing headers showing the clause and its
 rolled-up worst state (`fail` > `unresolved` > `stale` > `unchecked` >
 `pass`), collapsed when passing.
@@ -830,6 +849,16 @@ and the panel's rows after an edit -- went from 1.1 s to 0.04-0.08 s.
 `tests/test_requirements.cpp`, "A requirements table keys its assembly
 once per change, and still goes stale after an edit", counts the keys
 taken.
+
+The same holds for `reported` rows, which every mutating call reads before
+and after it runs (to say in its own response which it turned stale): a
+row's hash is kept per input set (`by` and `inputs`) for the content it was
+taken from, so 300 rows naming one part cost one hash per change rather
+than 300 per call (4 ms a call, twice). The cache key, `ContentStamp`, moves
+with every part, assembly, job, simulation and drawing tab -- a study's load
+edited over the RPC turns the panel's row stale as it does
+`list_requirements`'. "reported rows hash each input set once per change"
+counts them.
 
 **The panel takes the bodies' digests off the frame.** The first key of a
 session reads every placed body's digest (`inputhash::ShapeDigest`, a few
@@ -1188,7 +1217,10 @@ The SDK (`python/lobole/sdk.py`): `App.require(name, measure, at_most= |
 at_least= | within=(lo, hi), source=, rule=)` states one, or edits the one of
 that name, so a generator re-run states the same set; `App.report(...)` states
 and reports a `reported` requirement in one call (`App.reporting(by=, version=)`
-batches `report` calls into one `report_evidence`); `App.verify_requirements()`
+batches `report` calls into one `report_evidence`, reading each row's input
+hash on entry, before the values are computed; outside it a `report` takes
+`input_hash=` read beforehand with `App.input_hash_of(name)`, and is refused
+without one, or over a requirement of that name the app measures itself); `App.verify_requirements()`
 checks as a job, waits, and raises naming every requirement that is not
 `pass`; `App.sweep(...)` runs a design sweep and waits for its table. The
 MCP workflow prompt says to state requirements (and report externally computed
