@@ -24,6 +24,7 @@
 #include "core/MeshFit.h"
 #include "core/PartMeasures.h"
 #include "core/PrintAllowance.h"
+#include "core/Requirements.h"
 #include "core/SheetMetal.h"
 #include "core/catalog/Catalog.h"
 #include "core/features/BearingFeature.h"
@@ -1482,5 +1483,36 @@ TEST_CASE("The read-back decoder refuses every way JSON can miss its struct",
   CHECK(partial.ok);
   CHECK(partial.x_mm == 9.0);
   CHECK_THROWS_AS(remote::ReadBackPartial(json{{"ok", 1}}, partial),
+                  std::logic_error);
+}
+
+// A requirement's detail is its measure kind's struct, read by the kind:
+// every kind of the kind table has a row, each struct it may answer reads
+// back as it was written, and a key its struct lacks throws -- but a
+// reported requirement's, whose other keys are the caller's.
+TEST_CASE("A requirement's detail answers its measure kind's struct",
+          "[remote][requirements]") {
+  using remote::readback::RequirementDetail;
+  for (const char* kind : req::kMeasureKinds) {
+    DYNAMIC_SECTION(kind) {
+      const std::vector<json> shapes =
+          remote::readback::RequirementDetailShapes(kind);
+      CHECK(RequirementDetail(kind, json::object()).is_null());
+      if (shapes.empty())
+        CHECK_THROWS_AS(RequirementDetail(kind, json{{"anything", 1}}),
+                        std::logic_error);
+      for (const json& shape : shapes) {
+        if (!shape.empty())
+          CHECK(RequirementDetail(kind, shape) == shape);
+        json planted = shape;
+        planted["no_such_key"] = 1;
+        if (std::string(kind) == "reported")
+          CHECK(RequirementDetail(kind, planted) == planted);
+        else
+          CHECK_THROWS_AS(RequirementDetail(kind, planted), std::logic_error);
+      }
+    }
+  }
+  CHECK_THROWS_AS(RequirementDetail("no_such_kind", json{{"a", 1}}),
                   std::logic_error);
 }

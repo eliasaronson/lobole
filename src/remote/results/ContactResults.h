@@ -809,13 +809,14 @@ struct SightLine {
 };
 LOBOLE_RESULT(SightLine, from_mm, to_mm, blocked, occurrence, body, hit_mm)
 
-struct LineOfSightAnswer {
+// line_of_sight's answer but its `samples`, which a line_of_sight
+// requirement over a motion study answers as the poses it read.
+struct LineOfSightCore {
   bool pass;
   size_t lines;
   size_t failing;
   size_t refined;
   double spacing_mm;
-  SightSampleCounts samples;
   double deflection_mm;
   bool sampled;
   std::optional<std::vector<SightPointRow>> points;
@@ -823,8 +824,12 @@ struct LineOfSightAnswer {
   std::vector<SightBlocker> blocked_by;
   std::vector<SightLine> worst;
 };
-LOBOLE_RESULT(LineOfSightAnswer, pass, lines, failing, refined, spacing_mm,
-              samples, deflection_mm, sampled, points, groups, blocked_by,
-              worst)
+LOBOLE_RESULT(LineOfSightCore, pass, lines, failing, refined, spacing_mm,
+              deflection_mm, sampled, points, groups, blocked_by, worst)
+
+struct LineOfSightAnswer : LineOfSightCore {
+  SightSampleCounts samples;
+};
+LOBOLE_RESULT_EXTENDS(LineOfSightAnswer, LineOfSightCore, samples)
 
 } // namespace remote

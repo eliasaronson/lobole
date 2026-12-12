@@ -11,6 +11,7 @@
 #include "core/features/SnapHookFeature.h"
 #include "core/fem/SimDocument.h"
 #include "core/fem/SimMigration.h"
+#include "remote/AnswerReadBack.h"
 #include "remote/InputKeys.h"
 #include "remote/RemoteRouting.h"
 #include "remote/RemoteSources.h"
@@ -261,14 +262,26 @@ const MethodDoc RequirementMethods[] = {
      "refused naming the accepted ones; a document, study or occurrence "
      "that does not exist is refused. Units: mm, deg, MPa, g, mm2, mm3 as the "
      "measure reports them; an expression's or reported measure's as its "
-     "`unit` says.",
+     "`unit` says."
+     " A row's `detail` is its measure kind's struct "
+     "(docs/scripting/rpc.md#a-requirements-detail): a follower's is "
+     "check_followers' relation row (`pressure_angle` in degrees, `gravity`'s "
+     "speeds in rpm, `holds_at_speed` a yes or no at its rpm), a contact's "
+     "`distance` in mm, an insertion's `expected_gap` a yes or no, a section's "
+     "`material_area` in mm2.",
      "bound, measure, name, rule, source", NotInBatch,
      Returns<RequirementAdded>()},
     {"set_requirement",
      "Edit a requirement {id, name?, source?, rule?, measure?, bound?}. Any "
      "edit bumps its revision and DROPS its evidence: a check of the old "
      "requirement says nothing about the new one, so it reads unchecked "
-     "until checked again.",
+     "until checked again."
+     " A row's `detail` is its measure kind's struct "
+     "(docs/scripting/rpc.md#a-requirements-detail): a follower's is "
+     "check_followers' relation row (`pressure_angle` in degrees, `gravity`'s "
+     "speeds in rpm, `holds_at_speed` a yes or no at its rpm), a contact's "
+     "`distance` in mm, an insertion's `expected_gap` a yes or no, a section's "
+     "`material_area` in mm2.",
      "bound, id, measure, name, rule, source", NotInBatch,
      Returns<RequirementSet>()},
     {"remove_requirement", "Remove a requirement {id}.", "id", NotInBatch,
@@ -324,7 +337,13 @@ const MethodDoc RequirementMethods[] = {
      "met with yield; docs/simulation/README.md#buckling), its warnings "
      "(a mode local at a load's edge, one element through a wall) in the "
      "detail. A study requirement whose study was never run is `unchecked`: "
-     "not met.",
+     "not met."
+     " A row's `detail` is its measure kind's struct "
+     "(docs/scripting/rpc.md#a-requirements-detail): a follower's is "
+     "check_followers' relation row (`pressure_angle` in degrees, `gravity`'s "
+     "speeds in rpm, `holds_at_speed` a yes or no at its rpm), a contact's "
+     "`distance` in mm, an insertion's `expected_gap` a yes or no, a section's "
+     "`material_area` in mm2.",
      "async, ids, outlive_client, recompute", NotInBatch,
      Returns<RequirementsCheck>()},
     {"report_evidence",
@@ -335,7 +354,13 @@ const MethodDoc RequirementMethods[] = {
      "`stale_revision`); numeric requirements take `value` (judged by the "
      "app's bound), verdict requirements take `pass`. A row whose "
      "requirement declares no `inputs` is refused unless `error` is set. "
-     "Answers the requirements list, `rules` roll-up, summary and a receipt.",
+     "Answers the requirements list, `rules` roll-up, summary and a receipt."
+     " A row's `detail` is its measure kind's struct "
+     "(docs/scripting/rpc.md#a-requirements-detail): a follower's is "
+     "check_followers' relation row (`pressure_angle` in degrees, `gravity`'s "
+     "speeds in rpm, `holds_at_speed` a yes or no at its rpm), a contact's "
+     "`distance` in mm, an insertion's `expected_gap` a yes or no, a section's "
+     "`material_area` in mm2.",
      "rows", NotInBatch, Returns<ReportedEvidenceAnswer>()},
     {"design_sweep",
      "Regenerate the model over ranges of its variables, on copies, and say "
@@ -1270,6 +1295,101 @@ RequirementBound BoundOf(const req::Bound& b) {
   return out;
 }
 
+// ---- A requirement's detail, read by its kind
+// (docs/scripting/rpc.md#a-requirements-detail): what each measure kind
+// writes, read back strictly into its struct, so a key a measure writes
+// that its struct lacks throws rather than reaching a caller untyped.
+
+using Detail = decltype(RequirementRow::detail)::value_type;
+
+template <class T> Detail ReadDetail(const json& d) {
+  return Detail{ReadBackStrict<T>(d, "requirement detail")};
+}
+
+// The kinds with more than one shape tell them apart by a key of their own.
+Detail ReadStudyProbeDetail(const json& d) {
+  return d.contains("readings") ? ReadDetail<ReqStudyProbeReadings>(d)
+                                : ReadDetail<ReqStudyProbeFace>(d);
+}
+Detail ReadSealDetail(const json& d) {
+  return d.contains("why") ? ReadDetail<ReqSealNone>(d)
+                           : ReadDetail<ReqSeal>(d);
+}
+Detail ReadSightDetail(const json& d) {
+  return d.contains("samples") && d.at("samples").is_object()
+             ? ReadDetail<LineOfSightAnswer>(d)
+             : ReadDetail<ReqLineOfSightOverStudy>(d);
+}
+
+// Every measure kind's detail: its reader, and the empty value of each
+// struct it may answer (what the test drives each reader with). A kind with
+// no reader writes no detail.
+struct DetailKind {
+  std::string_view kind;
+  Detail (*read)(const json&);
+  std::vector<Detail> (*shapes)();
+};
+
+template <class... T> std::vector<Detail> Shapes() { return {Detail{T{}}...}; }
+
+constexpr DetailKind kDetailKinds[] = {
+    {"study_probe", ReadStudyProbeDetail,
+     Shapes<ReqStudyProbeFace, ReqStudyProbeReadings>},
+    {"flexure", ReadDetail<ReqFlexure>, Shapes<ReqFlexure>},
+    {"study_result", ReadDetail<ReqStudyResult>, Shapes<ReqStudyResult>},
+    {"clearance", ReadDetail<ReqClearance>, Shapes<ReqClearance>},
+    {"contact", ReadDetail<ReqContact>, Shapes<ReqContact>},
+    {"seal", ReadSealDetail, Shapes<ReqSeal, ReqSealNone>},
+    {"insertion", ReadDetail<InsertionAnswer>, Shapes<InsertionAnswer>},
+    {"assembly_sequence", ReadDetail<SequenceAnswer>, Shapes<SequenceAnswer>},
+    {"mass", nullptr, Shapes<>},
+    {"volume", nullptr, Shapes<>},
+    {"body_count", nullptr, Shapes<>},
+    {"bbox", nullptr, Shapes<>},
+    {"fit_class", ReadDetail<ReqFitClass>, Shapes<ReqFitClass>},
+    {"check_fits", ReadDetail<ReqCheckFits>, Shapes<ReqCheckFits>},
+    {"check_seat", ReadDetail<ReqCheckSeat>, Shapes<ReqCheckSeat>},
+    {"bearing_bore", ReadDetail<ReqBearingBore>, Shapes<ReqBearingBore>},
+    {"section_area", ReadDetail<ReqSectionArea>, Shapes<ReqSectionArea>},
+    {"check_fasteners", ReadDetail<ReqCheckFasteners>,
+     Shapes<ReqCheckFasteners>},
+    {"sourced", ReadDetail<ReqSourced>, Shapes<ReqSourced>},
+    {"attached", ReadDetail<ReqAttached>, Shapes<ReqAttached>},
+    {"check_literals", ReadDetail<ReqCheckLiterals>, Shapes<ReqCheckLiterals>},
+    {"motion_clean", ReadDetail<ReqMotionClean>, Shapes<ReqMotionClean>},
+    {"follower", ReadDetail<FollowerRelationCore>,
+     Shapes<FollowerRelationCore>},
+    {"route", ReadDetail<ReqRoute>, Shapes<ReqRoute>},
+    {"motion_value", ReadDetail<ReqMotionValue>, Shapes<ReqMotionValue>},
+    {"min_radius", ReadDetail<MinRadiusRow>, Shapes<MinRadiusRow>},
+    {"contained_in", ReadDetail<ContainmentAnswer>, Shapes<ContainmentAnswer>},
+    {"line_of_sight", ReadSightDetail,
+     Shapes<LineOfSightAnswer, ReqLineOfSightOverStudy>},
+    {"cam_verify", ReadDetail<ReqCamVerify>, Shapes<ReqCamVerify>},
+    {"expression", ReadDetail<ReqExpression>, Shapes<ReqExpression>},
+    {"reported", ReadDetail<ReqReported>, Shapes<ReqReported>},
+};
+
+const DetailKind& DetailKindOf(const std::string& kind) {
+  for (const DetailKind& k : kDetailKinds)
+    if (k.kind == kind)
+      return k;
+  throw std::logic_error("requirement detail: measure kind '" + kind +
+                         "' has no row in kDetailKinds");
+}
+
+// A requirement's detail as its kind's struct; nullopt when it has none.
+std::optional<Detail> DetailOf(const std::string& kind, const json& detail) {
+  const DetailKind& k = DetailKindOf(kind);
+  if (detail.is_null() || detail.empty())
+    return std::nullopt;
+  if (k.read == nullptr)
+    throw std::logic_error("requirement detail: a " + kind +
+                           " measure writes no detail, and this one has " +
+                           detail.dump());
+  return k.read(detail);
+}
+
 // `checking`: the row's state while its input hash is not taken yet (the
 // panel's digests off the frame); null, the state it has.
 RequirementRow RowOf(ui::AppState& state, const req::Requirement& r,
@@ -1301,8 +1421,7 @@ RequirementRow RowOf(ui::AppState& state, const req::Requirement& r,
     row.limit = e.limit;
     row.limit_min = e.limitMin;
     row.limit_max = e.limitMax;
-    if (!e.detail.is_null() && !e.detail.empty())
-      row.detail = FreeObject{e.detail};
+    row.detail = DetailOf(r.Kind(), e.detail);
     if (!e.checkedAt.empty())
       row.checked_at = e.checkedAt;
     row.input_hash = inputhash::Hex(e.inputHash);
@@ -1434,11 +1553,12 @@ RequirementList RowsOf(ui::AppState& state, const std::vector<uint64_t>* only) {
   // green row that rests on one is not hidden among the settled.
   std::vector<RequirementUnsettled> unsettled;
   for (const RequirementRow& r : out.requirements) {
-    if (req::NotConvergedText(Answer(r)).empty())
+    const json row = Answer(r);
+    if (req::NotConvergedText(row).empty())
       continue;
-    unsettled.push_back({r.id, r.name,
-                         r.detail->value.at("not_converged").get<std::string>(),
-                         r.state});
+    unsettled.push_back(
+        {r.id, r.name, row.at("detail").at("not_converged").get<std::string>(),
+         r.state});
   }
   if (!unsettled.empty())
     out.not_converged = std::move(unsettled);
@@ -3689,6 +3809,7 @@ void Judge(ui::AppState& state, const req::Requirement& r, const Taken& t,
            req::Evidence& e) {
   e.value = t.value;
   e.unit = t.unit;
+  (void)DetailOf(r.Kind(), t.detail); // what it wrote, its struct holds
   e.detail = t.detail;
   if (!r.IsNumeric()) {
     e.pass = t.pass;
@@ -7146,10 +7267,26 @@ ReportedEvidenceAnswer ReportEvidence(ui::AppState& state, const RpcParams& p) {
                                  std::to_string(id) +
                                  " `detail` must be a JSON object");
       detail = raw.at("detail");
-      if (detail.contains("findings") && !detail.at("findings").is_array())
-        throw std::runtime_error(
-            "report_evidence: requirement " + std::to_string(id) +
-            " `detail.findings` must be a list of strings");
+      if (detail.contains("findings")) {
+        const json& f = detail.at("findings");
+        if (!f.is_array() ||
+            !std::all_of(f.begin(), f.end(),
+                         [](const json& s) { return s.is_string(); }))
+          throw std::runtime_error(
+              "report_evidence: requirement " + std::to_string(id) +
+              " `detail.findings` must be a list of strings");
+      }
+      if (detail.contains("values")) {
+        const json& v = detail.at("values");
+        if (!v.is_object() ||
+            !std::all_of(v.begin(), v.end(), [](const json& x) {
+              return (x.is_number() && std::isfinite(x.get<double>())) ||
+                     x.is_string();
+            }))
+          throw std::runtime_error(
+              "report_evidence: requirement " + std::to_string(id) +
+              " `detail.values` must be an object {name: number | string}");
+      }
     }
 
     if (raw.contains("values")) {
@@ -7579,6 +7716,18 @@ std::optional<json> HandleRequirementsRpc(ui::AppState& state,
     return remote::Answer(out);
   }
   return std::nullopt;
+}
+
+json readback::RequirementDetail(const std::string& kind, const json& detail) {
+  const auto d = DetailOf(kind, detail);
+  return d ? result::Encode(*d) : json(nullptr);
+}
+
+std::vector<json> readback::RequirementDetailShapes(const std::string& kind) {
+  std::vector<json> out;
+  for (const Detail& d : DetailKindOf(kind).shapes())
+    out.push_back(result::Encode(d));
+  return out;
 }
 
 } // namespace remote

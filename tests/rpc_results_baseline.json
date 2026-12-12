@@ -81,9 +81,9 @@
    "why": "one [x, y, z] mm per sample, or null where the sample did not solve: the row grammar has no array of a nullable (number[3]|null[])"
   },
   {
-   "struct": "RequirementRow",
-   "field": "detail",
-   "why": "evidence whose shape is the measure kind's (about 30 kinds), saved in the project and read back from older files; to type: a variant over the kinds' details"
+   "struct": "ReqReported",
+   "field": "more",
+   "why": "a reported requirement's detail beyond its findings and values: what the script that computed it said, given to report_evidence and answered as given"
   },
   {
    "struct": "RequirementRow",

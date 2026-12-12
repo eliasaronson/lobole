@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 class Feature;
 namespace ui {
@@ -117,5 +118,15 @@ nlohmann::json StudyFixParams(const nlohmann::json& params);
 // kind (a kind with none throws) go through remote::AttachmentJson
 // (RemoteAssembly.h), which the same test runs over every mate type and
 // every hold kind.
+
+// A requirement's evidence detail as its measure kind's struct
+// (RemoteRequirements.cpp's kDetailKinds), strictly: null for a kind that
+// writes none, and std::logic_error for a key the kind's struct lacks, a
+// detail on a kind that writes none, or a kind with no row.
+nlohmann::json RequirementDetail(const std::string& kind,
+                                 const nlohmann::json& detail);
+// The empty value of each struct `kind`'s detail may be (none for a kind
+// that writes no detail), encoded: what the test drives the reader with.
+std::vector<nlohmann::json> RequirementDetailShapes(const std::string& kind);
 
 } // namespace remote::readback

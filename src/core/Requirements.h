@@ -46,6 +46,7 @@ namespace req {
 inline constexpr const char* kMeasureKinds[] = {
     "study_probe",  // probe_study: a face's motion, or a formula over several
     "study_result", // study_results: peak displacement / stress, FoS
+    "flexure",      // a member meant to bend: its root strain, permitted
     "clearance",    // the gap between two occurrences (over a motion study)
     "contact",      // interference: clear | touching | not_clashing
     "seal",         // check_seal: the widest closed ring's least width, mm

@@ -185,7 +185,9 @@ struct FollowerForcesUnchecked {
 };
 LOBOLE_RESULT(FollowerForcesUnchecked, checked, why)
 
-struct FollowerRelationRow {
+// A relation's check but its per-sample table: what a follower
+// requirement keeps as its detail.
+struct FollowerRelationCore {
   uint64_t relation;
   uint64_t cam;
   uint64_t follower;
@@ -199,7 +201,6 @@ struct FollowerRelationRow {
   double tolerance_mm;
   std::vector<FollowerFailure> failures;
   std::vector<size_t> study_clashes;
-  std::vector<FollowerSampleRow> per_sample;
   std::optional<std::string> touching_why;
   FollowerPressureAngle pressure_angle;
   FollowerCurvature curvature;
@@ -213,12 +214,17 @@ struct FollowerRelationRow {
   std::optional<bool> holds_at_speed;
   std::variant<FollowerForces, FollowerForcesUnchecked> forces;
 };
-LOBOLE_RESULT(FollowerRelationRow, relation, cam, follower, samples,
+LOBOLE_RESULT(FollowerRelationCore, relation, cam, follower, samples,
               samples_in_drops, touching, clash_mm, clash_deg, gap_mm, gap_deg,
-              tolerance_mm, failures, study_clashes, per_sample, touching_why,
+              tolerance_mm, failures, study_clashes, touching_why,
               pressure_angle, curvature, deviation_mm, deviation_deg,
               deviation_at_cam_deg, fit_deviation_mm, mate_zero_mm,
               mate_zero_deg, gravity, holds_at_speed, forces)
+
+struct FollowerRelationRow : FollowerRelationCore {
+  std::vector<FollowerSampleRow> per_sample;
+};
+LOBOLE_RESULT_EXTENDS(FollowerRelationRow, FollowerRelationCore, per_sample)
 
 struct FollowerDriverTorqueSample {
   size_t sample;
