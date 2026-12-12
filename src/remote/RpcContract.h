@@ -106,7 +106,10 @@ struct ResultAlt {
   std::vector<int> outer; // further array levels, innermost first; -1 = []
   bool literal = false;   // an object literal {...}
   std::vector<ResultField> fields;
-  bool open = false; // the literal ends in `*`
+  bool open = false; // the literal ends in `*` (or `*feature`)
+  // `*feature`: the other keys are the feature type's that its `type`
+  // names (kFeatureTypes' contract), one closed object per type.
+  bool feature = false;
   // A map `{*:T}`: an object keyed by names the caller chose, each value
   // one of these (`fields` is empty).
   bool map = false;
@@ -121,6 +124,7 @@ struct ResultField {
 struct ResultContract {
   std::vector<ResultField> fields;
   bool open = false;
+  bool feature = false; // ends in `*feature`, as ResultAlt
 };
 
 // The contract of a typed `returns` column. `{}` is an answer with no

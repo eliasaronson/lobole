@@ -20,6 +20,10 @@ def build(app: App, revision: Revision) -> None:
     app.batch(calls=[{"method": "undo"}], expect_revision=revision)
     app.solve_assembly(_timeout=30)
     print(state["features"])
+    # A feature row is its type's spec, told apart by `type`.
+    for feature in state["features"]:
+        if feature["type"] == "Extrude":
+            print(feature.get("distance"))
     # Answers are typed too (docs/scripting/rpc.md#typed-results).
     names: list[str] = [p["name"] for p in app.list_parts()["parts"]]
     volume: float = app.mass_properties()["total"]["volume_mm3"]

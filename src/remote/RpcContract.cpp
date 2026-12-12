@@ -5,9 +5,16 @@
 
 #include "remote/results/CommonResults.h"
 
+#include "core/io/Serialization.h" // FeatureTypes
+
+#include <algorithm>
+
 #include <cctype>
 #include <cstdlib>
 #include <stdexcept>
+
+// A get_state row's schema by its feature type (RemoteDispatch.cpp).
+const nlohmann::json* StateFeatureSchemaOf(const std::string& type);
 
 namespace remote::contract {
 
@@ -362,7 +369,8 @@ std::vector<int> ArrayDims(const std::string& key, const std::string& a,
   return dims;
 }
 
-std::vector<ResultField> ResultEntries(std::string_view column, bool& open);
+std::vector<ResultField> ResultEntries(std::string_view column, bool& open,
+                                       bool& feature);
 
 ResultAlt ParseResultAlt(const std::string& key, const std::string& a) {
   ResultAlt alt;
@@ -386,7 +394,7 @@ ResultAlt ParseResultAlt(const std::string& key, const std::string& a) {
       if (alt.values.empty())
         Fail(key, "a map {*:T} names no value type");
     } else {
-      alt.fields = ResultEntries(a.substr(1, close - 1), alt.open);
+      alt.fields = ResultEntries(a.substr(1, close - 1), alt.open, alt.feature);
     }
     dims = ArrayDims(key, a, close + 1);
   } else if (a.front() == '\'' || a.front() == '@') {
@@ -406,11 +414,13 @@ ResultAlt ParseResultAlt(const std::string& key, const std::string& a) {
   return alt;
 }
 
-std::vector<ResultField> ResultEntries(std::string_view column, bool& open) {
+std::vector<ResultField> ResultEntries(std::string_view column, bool& open,
+                                       bool& feature) {
   std::vector<std::string> entries = SplitTop(column, ',');
   for (std::string& e : entries)
     e = Trim(e);
-  open = !entries.empty() && entries.back() == "*";
+  feature = !entries.empty() && entries.back() == "*feature";
+  open = feature || (!entries.empty() && entries.back() == "*");
   if (open)
     entries.pop_back();
   std::vector<ResultField> out;
@@ -457,7 +467,7 @@ bool TypedEntry(const std::string& e) {
 }
 
 nlohmann::json ResultObjectSchema(const std::vector<ResultField>& fields,
-                                  bool open);
+                                  bool open, bool feature = false);
 
 nlohmann::json AltsSchema(const std::vector<ResultAlt>& alts);
 
@@ -467,7 +477,7 @@ nlohmann::json ResultAltSchema(const ResultAlt& alt) {
     s = alt.map
             ? nlohmann::json{{"type", "object"},
                              {"additionalProperties", AltsSchema(alt.values)}}
-            : ResultObjectSchema(alt.fields, alt.open);
+            : ResultObjectSchema(alt.fields, alt.open, alt.feature);
     if (alt.base.array) {
       s = {{"type", "array"}, {"items", s}};
       if (alt.base.length >= 0)
@@ -503,8 +513,37 @@ nlohmann::json AltsSchema(const std::vector<ResultAlt>& in) {
   return alts.size() == 1 ? alts.front() : nlohmann::json{{"anyOf", alts}};
 }
 
+// `{..., *feature}`: one closed object per feature type, in kFeatureTypes'
+// order -- the type's get_state schema (StateFeatureSchemaOf: its spec's, or
+// a primitive's stored dialect) with the listed keys laid
+// over it, the listed `type` excepted (the spec's names the one type).
+// tools/rpc_contract.py's _feature_rows_schema is the same reading.
+nlohmann::json FeatureRowsSchema(const std::vector<ResultField>& fields) {
+  const nlohmann::json listed = ResultObjectSchema(fields, false);
+  nlohmann::json alts = nlohmann::json::array();
+  for (const DocumentIO::FeatureTypeInfo& info : DocumentIO::FeatureTypes()) {
+    const nlohmann::json* spec = ::StateFeatureSchemaOf(info.type);
+    if (spec == nullptr)
+      throw std::logic_error(std::string("feature type '") + info.type +
+                             "' has no spec schema");
+    nlohmann::json s = *spec;
+    for (auto it = listed["properties"].begin();
+         it != listed["properties"].end(); ++it)
+      if (it.key() != "type")
+        s["properties"][it.key()] = it.value();
+    for (const nlohmann::json& key : listed["required"])
+      if (std::find(s["required"].begin(), s["required"].end(), key) ==
+          s["required"].end())
+        s["required"].push_back(key);
+    alts.push_back(std::move(s));
+  }
+  return {{"anyOf", std::move(alts)}};
+}
+
 nlohmann::json ResultObjectSchema(const std::vector<ResultField>& fields,
-                                  bool open) {
+                                  bool open, bool feature) {
+  if (feature)
+    return FeatureRowsSchema(fields);
   nlohmann::json props = nlohmann::json::object();
   nlohmann::json required = nlohmann::json::array();
   for (const ResultField& f : fields) {
@@ -529,12 +568,12 @@ ResultContract ParseResultColumn(std::string_view column) {
     return ResultContract{}; // an answer with no keys: remote::Done
   for (std::string e : SplitTop(all, ',')) {
     e = Trim(e);
-    if (e != "*" && !TypedEntry(e))
+    if (e != "*" && e != "*feature" && !TypedEntry(e))
       throw std::invalid_argument("returns entry '" + e +
                                   "' is not 'key:type'");
   }
   ResultContract c;
-  c.fields = ResultEntries(all, c.open);
+  c.fields = ResultEntries(all, c.open, c.feature);
   return c;
 }
 
@@ -552,7 +591,8 @@ nlohmann::json LinksUpdatedSchema() {
 }
 
 nlohmann::json ResultSchema(const ResultContract& contract) {
-  nlohmann::json out = ResultObjectSchema(contract.fields, contract.open);
+  nlohmann::json out =
+      ResultObjectSchema(contract.fields, contract.open, contract.feature);
   const nlohmann::json envelope =
       ResultObjectSchema(EnvelopeContract().fields, false);
   for (auto it = envelope["properties"].begin();

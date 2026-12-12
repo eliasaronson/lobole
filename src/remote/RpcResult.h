@@ -53,6 +53,8 @@
 //                                      ply material)
 //   remote::FreeObject, AnyValue       object, any (open data, named in
 //                                      tests/rpc_results_gate.py's list)
+//   remote::FeatureParams (`more`)     `, *feature`: a feature type's own
+//                                      keys (LOBOLE_RESULT_OPEN)
 //
 // A member is named as its JSON key; a key that is a C++ keyword (`class`,
 // `default`) is spelt with a trailing underscore, which the macro drops.
@@ -75,6 +77,14 @@ struct FreeObject {
 // A value of any JSON type, listed the same way.
 struct AnyValue {
   nlohmann::json value;
+};
+// The keys of a feature type's own spec, on a row beside the keys it lists
+// (get_state's features): an open struct's `more`, whose column ends in
+// `*feature` where a FreeObject `more` ends in `*` -- the keys
+// kFeatureTypes' contract gives the type the row's `type` names
+// (docs/scripting/rpc.md#typed-feature-specs). Never a member's type.
+struct FeatureParams {
+  nlohmann::json value = nlohmann::json::object();
 };
 
 // A key always present, null when empty: `T|null`.
@@ -252,7 +262,15 @@ template <class T> std::string TypeText() {
   }
 }
 
-// The struct's `returns` text: `key:type, key?:type`, `, *` when open.
+// What an open struct's column ends in: `*`, or `*feature` for a feature
+// row's own keys.
+template <class T> constexpr const char* OpenTail() {
+  using More = std::decay_t<decltype(std::declval<const T&>().more)>;
+  return std::is_same_v<More, FeatureParams> ? "*feature" : "*";
+}
+
+// The struct's `returns` text: `key:type, key?:type`, `, *` when open
+// (`, *feature` for a feature row's).
 template <class T> std::string Column() {
   std::string out;
   std::apply(
@@ -275,7 +293,7 @@ template <class T> std::string Column() {
       },
       LoboleResultFields(static_cast<const T*>(nullptr)));
   if constexpr (IsOpen<T>())
-    out += out.empty() ? "*" : ", *";
+    out += std::string(out.empty() ? "" : ", ") + OpenTail<T>();
   return out;
 }
 
@@ -573,6 +591,7 @@ template <class V> std::array<double, 3> Xyz(const V& v) {
 
 // The one `{..., *}` shape: an object carrying more keys than it lists.
 // The struct holds them in a `remote::FreeObject more;` member, not in the
-// field list, whose keys go on the wire beside the listed ones.
+// field list, whose keys go on the wire beside the listed ones -- or, for a
+// feature's row, `remote::FeatureParams more;` (`{..., *feature}`).
 #define LOBOLE_RESULT_OPEN(T, ...)                                             \
   LOBOLE_RESULT_BODY_(T, void, true, __VA_ARGS__)

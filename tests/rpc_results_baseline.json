@@ -91,11 +91,6 @@
    "why": "the measure spec the caller gave add_requirement, stored and answered as given"
   },
   {
-   "struct": "StateFeature",
-   "field": "more",
-   "why": "a feature's per-type parameters from DocumentIO::FeatureToJson (dozens of types), plus a gear's, cam's or snap hook's report and a fitted datum's fit; to type: a variant by feature type"
-  },
-  {
    "struct": "TemplateDefinition",
    "field": "features",
    "why": "each a feature's own JSON as the document wrote it (any type), with local ids and nulls where bindings go, answered as saved"

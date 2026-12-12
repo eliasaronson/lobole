@@ -383,11 +383,63 @@ LOBOLE_RESULT(SnapHookReport, length_mm, thickness_mm, tip_thickness_mm,
               permissible_strain_pct, within_limit, deflection_force_n,
               insertion_force_n, removal_force_n, friction, friction_from)
 
+// A kind auto grew: its area and rms, or why it did not fit.
+struct FitTried {
+  std::string kind;
+  bool fitted;
+  std::optional<double> area_mm2;
+  std::optional<double> rms_mm;
+  std::optional<std::string> why;
+};
+LOBOLE_RESULT(FitTried, kind, fitted, area_mm2, rms_mm, why)
+
+// What a fit found (meshfit::ResultJson): fit_primitive's answer without
+// the feature fitted, and what a datum fitted to a body keeps.
+struct FitResultRow {
+  std::string kind;
+  std::optional<std::array<double, 3>> origin_mm;
+  std::optional<std::array<double, 3>> normal;
+  std::optional<std::array<double, 3>> axis;
+  std::optional<std::array<double, 3>> apex_mm;
+  std::optional<std::array<double, 3>> centre_mm;
+  std::optional<double> radius_mm;
+  std::optional<double> half_angle_deg;
+  std::optional<double> major_radius_mm;
+  std::optional<double> minor_radius_mm;
+  std::optional<bool> concave;
+  double rms_mm;
+  double max_mm;
+  double sigma_mm;
+  double form_mm;
+  size_t used;
+  std::variant<int, std::string> clip_sigma;
+  std::optional<double> diameter_min_mm;
+  std::optional<double> diameter_max_mm;
+  std::optional<double> length_mm;
+  std::optional<double> arc_deg;
+  std::optional<std::array<double, 2>> extent_mm;
+  std::optional<std::vector<std::string>> warnings;
+  std::optional<size_t> seeds_tried;
+  double tolerance_mm;
+  size_t triangles;
+  double area_mm2;
+  std::string body;
+  double seed_distance_mm;
+  std::optional<std::vector<FitTried>> tried;
+};
+LOBOLE_RESULT(FitResultRow, kind, origin_mm, normal, axis, apex_mm, centre_mm,
+              radius_mm, half_angle_deg, major_radius_mm, minor_radius_mm,
+              concave, rms_mm, max_mm, sigma_mm, form_mm, used, clip_sigma,
+              diameter_min_mm, diameter_max_mm, length_mm, arc_deg, extent_mm,
+              warnings, seeds_tried, tolerance_mm, triangles, area_mm2, body,
+              seed_distance_mm, tried)
+
 // A feature row: the keys every feature's serializer writes, then what
 // get_state adds (a worm's, wheel's, cam profile's or snap hook's
-// `report`). The rest -- each feature type's own parameters
-// (DocumentIO::FeatureToJson, one shape per type) and a fitted datum's
-// `fitted` -- is in `more`.
+// `report`, a fitted datum's `fitted`). The rest -- each feature type's own
+// parameters (DocumentIO::FeatureToJson) -- is in `more`, its keys those of
+// the type's spec (`*feature`: kFeatureTypes' contract,
+// docs/scripting/rpc.md#typed-feature-specs).
 struct StateFeature {
   std::string type;
   std::string name;
@@ -414,14 +466,15 @@ struct StateFeature {
   std::optional<std::variant<WormReport, WormWheelReport, CamProfileReport,
                              SnapHookReport>>
       report;
-  remote::FreeObject more;
+  std::optional<FitResultRow> fitted;
+  remote::FeatureParams more;
 };
 LOBOLE_RESULT_OPEN(StateFeature, type, name, id, material, mass_override,
                    appearance, face_appearance, suppressed, index, error,
                    after_earlier_failure, build, warning,
                    face_appearance_unresolved, stale, stale_reason, follow,
                    template_changed, expanded, recognition, holes, joint_frame,
-                   report)
+                   report, fitted)
 
 // What a guarded write names as expect_revision (remote::PartRevision).
 struct StateRevision {

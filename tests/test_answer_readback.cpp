@@ -11,6 +11,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
+#include "TestPaths.h"
 #include "bearing_fixtures.h"
 #include "mesh_fixtures.h"
 #include "mesh_organic.h"
@@ -30,7 +31,9 @@
 #include "core/features/CamProfileFeature.h"
 #include "core/features/ConvexHullFeature.h"
 #include "core/features/CradleFeature.h"
+#include "core/features/DraftFeature.h"
 #include "core/features/ImportFeature.h"
+#include "core/features/ShellFeature.h"
 #include "core/features/SnapHookFeature.h"
 #include "core/features/WormFeature.h"
 #include "core/fem/FemCheck.h"
@@ -701,6 +704,72 @@ TEST_CASE("get_state's recognition and revision answer their structs",
   CHECK(revision.at("part_id") == 7);
 }
 
+// --- get_state's feature rows -----------------------------------------------
+
+TEST_CASE("get_state's feature rows hold to their types' specs",
+          "[remote][contract][serialization]") {
+  // Every feature type of kFeatureTypes as the serializer writes it
+  // (DocumentIO::FeatureToJson, get_state's row): every feature of every
+  // part golden, read alone, and the types no golden holds, as each is made.
+  // A key or a value its type's contract does not take throws, here before
+  // in a get_state.
+  std::set<std::string> seen;
+  const auto check = [&](const Feature& f) {
+    const json written = DocumentIO::FeatureToJson(f);
+    INFO(written.dump());
+    json row;
+    CHECK_NOTHROW(row = remote::readback::StateFeatureParams(written));
+    CHECK(row == written);
+    seen.insert(f.TypeName());
+  };
+  size_t parts = 0;
+  for (const auto& e : std::filesystem::directory_iterator(
+           std::filesystem::path(TestSourceDir()) / "tests" / "golden")) {
+    const std::string name = e.path().filename().string();
+    if (!e.is_regular_file() || !name.ends_with(".json") ||
+        name.ends_with(".expect.json"))
+      continue;
+    INFO(name);
+    json j;
+    {
+      std::ifstream in(e.path());
+      j = json::parse(in);
+    }
+    if (!j.is_object() || !j.contains("features") ||
+        !j.at("features").is_array())
+      continue;
+    parts++;
+    for (const json& fj : j.at("features")) {
+      // One an older era wrote that only the document's migration reads
+      // is skipped; a later golden holds its type.
+      std::unique_ptr<Feature> f;
+      try {
+        f = DocumentIO::FeatureFromJson(fj);
+      } catch (const std::exception&) {
+        continue;
+      }
+      check(*f);
+    }
+  }
+  REQUIRE(parts > 50);
+  check(WormWheelFeature("Wheel", ElementRef{1, "1/face0"}));
+  check(ShellFeature("Shell", 1, {ElementRef{1, "1/face0"}}, 1.0));
+  check(DraftFeature("Draft", 1, {ElementRef{1, "1/face0"}}, 3.0));
+  for (const DocumentIO::FeatureTypeInfo& info : DocumentIO::FeatureTypes()) {
+    INFO("no golden holds a " << info.type << ": add one, or make one here");
+    CHECK(seen.contains(info.type));
+  }
+  // A key its spec lacks, and a type no row names, are refused.
+  json bogus = DocumentIO::FeatureToJson(
+      WormWheelFeature("Wheel", ElementRef{1, "1/face0"}));
+  bogus["undeclared"] = 1;
+  CHECK_THROWS_AS(remote::readback::StateFeatureParams(bogus),
+                  std::logic_error);
+  CHECK_THROWS_AS(remote::readback::StateFeatureParams(
+                      json{{"type", "Sprocket"}, {"name", "s"}}),
+                  std::logic_error);
+}
+
 // --- an import's recognition, a catalog record, a print job ---------------
 
 TEST_CASE("An import's recognition answers its struct with every list",
@@ -1202,6 +1271,9 @@ TEST_CASE("fit_primitive answers its struct for every kind and branch",
                                       "no torus there", false}};
       json answer;
       REQUIRE_NOTHROW(answer = remote::readback::FitPrimitive(r, 42));
+      // What a datum fitted to a body keeps, get_state's `fitted`.
+      CHECK(remote::readback::DatumFit(meshfit::ResultJson(r)) ==
+            meshfit::ResultJson(r));
       json expect = meshfit::ResultJson(r);
       expect["feature_id"] = 42;
       CHECK(answer == expect);

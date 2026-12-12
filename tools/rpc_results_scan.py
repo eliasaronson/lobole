@@ -32,7 +32,10 @@ INTS = {"int", "int64_t", "uint64_t", "size_t", "std::int64_t",
         "std::uint64_t", "std::size_t"}
 SCALARS = {"double": "number", "bool": "bool", "std::string": "string",
            "FreeObject": "object", "remote::FreeObject": "object",
-           "AnyValue": "any", "remote::AnyValue": "any"}
+           "AnyValue": "any", "remote::AnyValue": "any",
+           # An open row's other keys, those of its feature type: never a
+           # member's type, only an open struct's `more` (`*feature`).
+           "FeatureParams": "feature", "remote::FeatureParams": "feature"}
 MACRO_RE = re.compile(r"LOBOLE_RESULT(_EXTENDS|_OPEN)?\s*\(")
 
 
@@ -240,19 +243,28 @@ class Results:
                 "LOBOLE_RESULT_EXTENDS")
         declared = [m[0] for m in s["members"]]
         own = [m for m in declared if not (kind == "_OPEN" and m == "more")]
+        tail = None
         if kind == "_OPEN":
             more = [m for m in s["members"] if m[0] == "more"]
             if not more or more[0][1].kind != "scalar" or \
-                    more[0][1].text != "object":
+                    more[0][1].text not in ("object", "feature"):
                 raise ResultSyntaxError(
                     f"{where}: an open result keeps its other keys in "
-                    "`remote::FreeObject more;`")
+                    "`remote::FreeObject more;` (or, a feature's, "
+                    "`remote::FeatureParams more;`)")
+            tail = "*feature" if more[0][1].text == "feature" else "*"
+        for m in s["members"]:
+            if m[1].kind == "scalar" and m[1].text == "feature" and \
+                    not (kind == "_OPEN" and m[0] == "more"):
+                raise ResultSyntaxError(
+                    f"{m[2]}: remote::FeatureParams is an open result's "
+                    "`more`, not a member")
         if sorted(fields) != sorted(own) or len(set(fields)) != len(fields):
             raise ResultSyntaxError(
                 f"{where}: {name}'s field list ({', '.join(fields)}) is not "
                 f"its members ({', '.join(own)}): a member left out would "
                 "never be answered, one named twice answered twice")
-        s["macro"] = {"kind": kind, "fields": fields}
+        s["macro"] = {"kind": kind, "fields": fields, "tail": tail}
 
     # --- the column text -------------------------------------------------
 
@@ -310,6 +322,10 @@ class Results:
     def is_open(self, name):
         return self.structs[name]["macro"]["kind"] == "_OPEN"
 
+    def open_tail(self, name):
+        """`*`, `*feature` or None: what an open struct's column ends in."""
+        return self.structs[name]["macro"]["tail"]
+
     def column(self, name):
         """The struct's `returns` text, as remote::result::Column<T> makes
         it."""
@@ -321,7 +337,7 @@ class Results:
             parts = [f"{k}{'' if req else '?'}:{t}"
                      for k, req, t in self.fields(name)]
             if self.is_open(name):
-                parts.append("*")
+                parts.append(self.open_tail(name))
             self._cache[name] = ", ".join(parts)
         if self._cache[name] is None:
             raise ResultSyntaxError(f"result struct {name} contains itself")

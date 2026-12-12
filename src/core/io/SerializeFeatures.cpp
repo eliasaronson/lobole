@@ -2427,7 +2427,8 @@ static constexpr FeatureTypeInfo kFeatureTypes[] = {
      "...}], name?, "
      "face_ref? {feature_id, element} (sketch ON a body face), plane_ref? "
      "(the id of a DatumPlane, another Sketch or a Frame whose plane this "
-     "one follows), external? "
+     "one follows; or a Derived's id, with plane_ref_sketch? the id of the "
+     "copied sketch it follows), external? "
      "[{feature_id, element, kind: face|edge, fingerprint?} | {kind: "
      "section, fit: polyline|arcs|spline, bodies?, tolerance_mm?}] — live "
      "projected construction geometry of another body, the same thing "
@@ -2442,8 +2443,9 @@ static constexpr FeatureTypeInfo kFeatureTypes[] = {
      "tolerance_mm (absent = derived from their size), what project_section "
      "adds",
      "plane:object, entities?:object[], constraints?:object[], "
-     "face_ref?:object, plane_ref?:int>=0, external?:object[], "
-     "derived_ops?:object[], images?:object[], next_image_id?:int"},
+     "face_ref?:object, plane_ref?:int>=0, plane_ref_sketch?:int>=0, "
+     "external?:object[], derived_ops?:object[], images?:object[], "
+     "next_image_id?:int, traced?:object[]"},
     {"Extrude", 1,
      "sketch_id, distance (+_expr), mode: new_body|add|cut, end_mode?: "
      "blind|symmetric|two_sided|up_to_face|through_all, distance2? (+_expr), "

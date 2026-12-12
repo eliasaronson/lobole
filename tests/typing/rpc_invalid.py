@@ -17,3 +17,4 @@ def mistakes(app: App) -> None:
     app.list_parts()["parts"][0]["nmae"]  # type-error
     count: int = app.mass_properties()["total"]["volume_mm3"]  # type-error
     app.route_report()["routes"][0]["segments"][0]["lenght_mm"]  # type-error
+    app.get_state()["features"][0]["distanse"]  # type-error

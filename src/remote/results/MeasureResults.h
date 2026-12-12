@@ -328,55 +328,12 @@ LOBOLE_RESULT(ThreadReadingRow, pitch_mm, pitch_sigma_mm, major_diameter_mm,
 
 // --- fit_primitive -----------------------------------------------------------
 
-// A kind auto grew: its area and rms, or why it did not fit.
-struct FitTried {
-  std::string kind;
-  bool fitted;
-  std::optional<double> area_mm2;
-  std::optional<double> rms_mm;
-  std::optional<std::string> why;
-};
-LOBOLE_RESULT(FitTried, kind, fitted, area_mm2, rms_mm, why)
-
-struct FitPrimitiveRow {
-  std::string kind;
-  std::optional<std::array<double, 3>> origin_mm;
-  std::optional<std::array<double, 3>> normal;
-  std::optional<std::array<double, 3>> axis;
-  std::optional<std::array<double, 3>> apex_mm;
-  std::optional<std::array<double, 3>> centre_mm;
-  std::optional<double> radius_mm;
-  std::optional<double> half_angle_deg;
-  std::optional<double> major_radius_mm;
-  std::optional<double> minor_radius_mm;
-  std::optional<bool> concave;
-  double rms_mm;
-  double max_mm;
-  double sigma_mm;
-  double form_mm;
-  size_t used;
-  std::variant<int, std::string> clip_sigma;
-  std::optional<double> diameter_min_mm;
-  std::optional<double> diameter_max_mm;
-  std::optional<double> length_mm;
-  std::optional<double> arc_deg;
-  std::optional<std::array<double, 2>> extent_mm;
-  std::optional<std::vector<std::string>> warnings;
-  std::optional<size_t> seeds_tried;
-  double tolerance_mm;
-  size_t triangles;
-  double area_mm2;
-  std::string body;
-  double seed_distance_mm;
-  std::optional<std::vector<FitTried>> tried;
+// fit_primitive's answer: the fit (FitResultRow, which a fitted datum keeps
+// too) and the feature fitted.
+struct FitPrimitiveRow : FitResultRow {
   uint64_t feature_id;
 };
-LOBOLE_RESULT(FitPrimitiveRow, kind, origin_mm, normal, axis, apex_mm,
-              centre_mm, radius_mm, half_angle_deg, major_radius_mm,
-              minor_radius_mm, concave, rms_mm, max_mm, sigma_mm, form_mm, used,
-              clip_sigma, diameter_min_mm, diameter_max_mm, length_mm, arc_deg,
-              extent_mm, warnings, seeds_tried, tolerance_mm, triangles,
-              area_mm2, body, seed_distance_mm, tried, feature_id)
+LOBOLE_RESULT_EXTENDS(FitPrimitiveRow, FitResultRow, feature_id)
 
 // --- list_elements -----------------------------------------------------------
 

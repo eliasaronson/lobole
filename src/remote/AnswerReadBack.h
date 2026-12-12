@@ -86,6 +86,17 @@ nlohmann::json AlignFit(const std::string& mode, const nlohmann::json& report);
 // the feature fitted, into FitPrimitiveRow (RemoteMeasure.cpp).
 nlohmann::json FitPrimitive(const meshfit::Result& result, uint64_t featureId);
 
+// get_state's `fitted`: a fitted datum's FitReport (meshfit::ResultJson)
+// into FitResultRow, the same way (RemoteDispatch.cpp).
+nlohmann::json DatumFit(const nlohmann::json& fit);
+
+// get_state's feature row as DocumentIO::FeatureToJson writes it, held to
+// its type's spec (kFeatureTypes' contract, or a stored primitive's
+// dialect) beside the keys StateFeature lists: a key or a value it does not
+// take, or a type no row names, throws (RemoteDispatch.cpp). Answers the row
+// as given.
+nlohmann::json StateFeatureParams(const nlohmann::json& written);
+
 // min_radius: partmeasure::MinRadius's detail and radius into MinRadiusRow
 // (RemoteMeasure.cpp).
 nlohmann::json MinRadius(const partmeasure::RadiusReading& reading);

@@ -1469,6 +1469,9 @@ std::unique_ptr<Parking> ParkSettingsRequest(ui::AppState& state,
 }
 } // namespace remote
 
+// A get_state row's schema by its feature type (below).
+const nlohmann::json* StateFeatureSchemaOf(const std::string& type);
+
 // --- the answers of the typed rows above (results/DispatchResults.h) -------
 namespace remote {
 namespace {
@@ -1501,7 +1504,8 @@ StateLook StateLookOf(const Appearance& look) {
 StateFeature StateFeatureOf(ui::AppState& state, Document& doc, size_t i) {
   const Feature& feature = *doc.GetFeature(i);
   StateFeature f;
-  f.more.value = DocumentIO::FeatureToJson(feature);
+  f.more.value =
+      readback::StateFeatureParams(DocumentIO::FeatureToJson(feature));
   ReadBackPartial(f.more.value, f);
   f.index = i;
   // Regeneration errors, so remote callers see WHY a feature contributed
@@ -1527,13 +1531,15 @@ StateFeature StateFeatureOf(ui::AppState& state, Document& doc, size_t i) {
     f.face_appearance_unresolved = feature.UnresolvedFaceLooks();
   // A datum fitted to a body says what the last regeneration fitted
   // (docs/modeling/README.md#datums-on-a-scan): fit_primitive's reply, kept
-  // by the feature as JSON -- a per-type key, in the open part.
+  // by the feature as JSON.
   if (const auto* dp = dynamic_cast<const DatumPlaneFeature*>(&feature);
       dp != nullptr && dp->FitReport().is_object())
-    f.more.value["fitted"] = dp->FitReport();
+    f.fitted =
+        ReadBackStrict<FitResultRow>(dp->FitReport(), "get_state fitted");
   if (const auto* da = dynamic_cast<const DatumAxisFeature*>(&feature);
       da != nullptr && da->FitReport().is_object())
-    f.more.value["fitted"] = da->FitReport();
+    f.fitted =
+        ReadBackStrict<FitResultRow>(da->FitReport(), "get_state fitted");
   // A Derived copy says whether its source has moved (v84): true/false,
   // or null when the source is not loaded — unknown is not fresh.
   // A hole-pattern copy says the same
@@ -1767,6 +1773,33 @@ void RefuseReportedKeys(const json& spec) {
           "a new feature has nothing to report yet, so leave it out "
           "(docs/scripting/rpc.md#a-row-sent-back)");
 }
+json readback::DatumFit(const json& fit) {
+  return Answer(ReadBackStrict<FitResultRow>(fit, "get_state fitted"));
+}
+
+json readback::StateFeatureParams(const json& written) {
+  const std::string type = written.value("type", std::string());
+  const json* schema = ::StateFeatureSchemaOf(type);
+  if (schema == nullptr)
+    throw std::logic_error("get_state: feature type '" + type +
+                           "' has no kFeatureTypes row");
+  // The keys StateFeature lists are typed by it; the rest are the spec's.
+  json spec = written;
+  std::apply(
+      [&](const auto&... f) {
+        ((f.name == "type" ? (void)0 : (void)spec.erase(std::string(f.name))),
+         ...);
+      },
+      LoboleResultFields(static_cast<const StateFeature*>(nullptr)));
+  try {
+    ValidateInspectionValue(*schema, spec, "get_state", "/feature");
+  } catch (const ContractError& e) {
+    throw std::logic_error("get_state: the " + type +
+                           " row breaks its spec: " + e.what());
+  }
+  return written;
+}
+
 json readback::StateRecognition(const json& recognition) {
   return Answer(ReadBackStrict<remote::StateRecognition>(
       recognition, "get_state recognition"));
@@ -3860,6 +3893,41 @@ const json* FeatureSchemaOf(const std::string& type) {
   }();
   const auto it = schemas.find(type);
   return it == schemas.end() ? nullptr : &it->second;
+}
+
+// What get_state answers of a primitive: the stored world-coordinate
+// dialect an older document holds (DocumentIO::kPrimitiveRetiredKeys), since
+// a primitive asked for now is stored as a Sketch and an Extrude or Revolve
+// and never as a Box, Sphere or Cylinder. tools/rpc_contract.py reads this
+// table for the same schema.
+constexpr std::pair<std::string_view, std::string_view>
+    kStoredPrimitiveContracts[] = {
+        {"Box", "position:number[3], position_expr?:string[3], "
+                "width:number, width_expr?:string, height:number, "
+                "height_expr?:string, depth:number, depth_expr?:string"},
+        {"Sphere", "center:number[3], center_expr?:string[3], "
+                   "radius:number, radius_expr?:string"},
+        {"Cylinder", "center:number[3], center_expr?:string[3], "
+                     "direction:number[3], radius:number, "
+                     "radius_expr?:string, height:number, "
+                     "height_expr?:string"},
+};
+
+// A get_state row's schema, by its type: its spec's, or a primitive's
+// stored dialect.
+const json* StateFeatureSchemaOf(const std::string& type) {
+  static const std::map<std::string, json> stored = [] {
+    std::map<std::string, json> out;
+    for (const auto& [name, contract] : kStoredPrimitiveContracts)
+      out[std::string(name)] = remote::contract::RequestSchema(
+          *remote::contract::ParseColumn("type:'" + std::string(name) + "', " +
+                                         DocumentIO::kFeatureCommonContract +
+                                         ", " + std::string(contract)),
+          ContractVocabulary);
+    return out;
+  }();
+  const auto it = stored.find(type);
+  return it != stored.end() ? &it->second : FeatureSchemaOf(type);
 }
 
 std::string FeatureContractColumn(const DocumentIO::FeatureTypeInfo& info) {

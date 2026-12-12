@@ -23,8 +23,10 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 
 from method_doc_scan import literal, method_docs  # noqa: E402
-from rpc_contract import (one_of_groups, parse_column, parse_result_column,  # noqa: E402
-                          request_schema, result_schema)
+from rpc_contract import (feature_contracts, one_of_groups,  # noqa: E402
+                          state_feature_contracts,
+                          parse_column, parse_result_column, request_schema,
+                          result_schema)
 from rpc_results_scan import Results  # noqa: E402
 
 OUT = ROOT / "python/lobole/rpc.py"
@@ -49,28 +51,6 @@ def _header_literal(name):
     if not m:
         raise SystemExit(f"no {name} in Serialization.h")
     return m.group(1)
-
-
-def feature_contracts():
-    """{type: whole contract column} from kFeatureTypes' rows
-    (docs/scripting/rpc.md#typed-feature-specs), each with its `type` and
-    the keys every spec may carry, as the server composes it."""
-    common = literal(_header_literal("kFeatureCommonContract"))
-    src = (ROOT / "src/core/io/SerializeFeatures.cpp").read_text()
-    table = src[src.index("kFeatureTypes[] = {"):]
-    table = table[:table.index("\n};")]
-    out = {}
-    # A row's version is a number, or the pending constant on a branch
-    # whose format bump has not landed (docs/versioning/format.md). Spelt
-    # in two halves: the landing (tools/format-version.py) numbers that
-    # constant on every line a branch adds, and once numbered here the
-    # pattern stopped matching the next branch's rows.
-    pending = "kVersion" + "NEXT"
-    for m in re.finditer(r'\{\s*"([A-Za-z0-9]+)",\s*(?:\d+|' + pending + r'\d*),((?:\s*"(?:[^"\\]|\\.)*")+)'
-                         r'\s*,((?:\s*"(?:[^"\\]|\\.)*")+)\s*\}', table):
-        out[m.group(1)] = (f"type:'{m.group(1)}', {common}, "
-                           + literal(m.group(3)))
-    return out
 
 
 def results():
@@ -135,6 +115,41 @@ def _struct_order(res):
     for name in sorted(res.structs):
         visit(name)
     return order
+
+
+def _feature_rows(cls, res, features):
+    """A `{..., *feature}` struct: one TypedDict per feature type, the
+    struct's listed keys and the type's own spec (its `type` the one
+    literal), and their union under the struct's name -- the server's
+    schema, as types (rpc_contract._feature_rows_schema)."""
+    listed = res.field_specs(cls)
+    names = {k for k, _, _ in listed}
+    lines, variants = [], []
+    for ftype, column in features.items():
+        name = cls + ftype
+        if name in res.structs:
+            raise SystemExit(f"{name}: a result struct already has the name "
+                             f"the {cls} row of a {ftype} takes")
+        fields = [f"    'type': Literal[{ftype!r}],"]
+        for key, req, t in listed:
+            if key == "type":
+                continue
+            pt = _py_struct_type(t)
+            fields.append(f"    {key!r}: "
+                          + (pt if req else f"NotRequired[{pt}]") + ",")
+        for prm in parse_column(column):
+            if prm["name"] in names:
+                continue
+            t = py_type(prm)
+            # A choice (`key^group`) is one key of the group, each optional
+            # on its own.
+            fields.append(f"    {prm['name']!r}: "
+                          + (t if prm["required"] else f"NotRequired[{t}]")
+                          + ",")
+        variants.append(name)
+        lines += [f"{name} = TypedDict({name!r}, {{"] + fields + ["})"]
+    lines.append(f"{cls} = " + " | ".join(variants))
+    return lines
 
 
 def _alt_type(alt):
@@ -281,7 +296,9 @@ def generate():
             fields.append(f"    {key!r}: "
                           + (pt if req else f"NotRequired[{pt}]") + ",")
         lines.append("")
-        if fields:
+        if res.is_open(cls) and res.open_tail(cls) == "*feature":
+            lines += _feature_rows(cls, res, state_feature_contracts())
+        elif fields:
             lines += [f"{cls} = TypedDict({cls!r}, {{"] + fields + ["})"]
         else:
             lines.append(f"{cls} = TypedDict({cls!r}, {{}})")

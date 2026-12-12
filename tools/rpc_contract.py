@@ -29,6 +29,11 @@ import re
 BASES = ("int", "number", "bool", "string", "object", "null", "any",
          "revision")
 
+# The tail of an object that carries more keys than it lists: `*`, any keys
+# (open), or `*feature`, the keys of the feature type its `type` names
+# (kFeatureTypes' contract, docs/scripting/rpc.md#typed-feature-specs).
+OPEN_TAILS = {"*": True, "*feature": "feature"}
+
 
 class ContractSyntaxError(ValueError):
     pass
@@ -152,7 +157,8 @@ def parse_result_column(column):
     if not entries:
         raise ContractSyntaxError("returns column is empty")
     for e in entries:
-        if e != "*" and not re.match(r"^[A-Za-z_][A-Za-z0-9_]*\??\s*:", e):
+        if e not in OPEN_TAILS and \
+                not re.match(r"^[A-Za-z_][A-Za-z0-9_]*\??\s*:", e):
             raise ContractSyntaxError(
                 f"returns entry '{e}' is not 'key:type'")
     return _entries(column, objects=True)
@@ -160,8 +166,9 @@ def parse_result_column(column):
 
 def _entries(column, objects=False):
     entries = [e.strip() for e in split_top(column, ",")]
-    is_open = objects and entries and entries[-1] == "*"
-    if is_open:
+    is_open = False
+    if objects and entries and entries[-1] in OPEN_TAILS:
+        is_open = OPEN_TAILS[entries[-1]]
         entries = entries[:-1]
     params, seen = [], set()
     for e in entries:
@@ -191,7 +198,7 @@ def _entries(column, objects=False):
                        **({"one_of": group} if group else {}),
                        "alts": [_alt(name, a.strip(), objects)
                                 for a in split_top(typ, "|")]})
-    return {"entries": params, "open": bool(is_open)}
+    return {"entries": params, "open": is_open}
 
 
 def one_of_groups(params):
@@ -294,7 +301,94 @@ def _alts_schema(in_alts, vocab):
     return alts[0] if len(alts) == 1 else {"anyOf": alts}
 
 
+def feature_contracts():
+    """{type: whole contract column} from kFeatureTypes' rows
+    (docs/scripting/rpc.md#typed-feature-specs), each with its `type` and
+    the keys every spec may carry, as the server composes it
+    (FeatureContractColumn)."""
+    global _FEATURE_CONTRACTS
+    if _FEATURE_CONTRACTS is not None:
+        return _FEATURE_CONTRACTS
+    import os
+    from method_doc_scan import literal
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    with open(os.path.join(root, "src/core/io/Serialization.h")) as f:
+        header = f.read()
+    m = re.search(r"kFeatureCommonContract\s*=\s*(.*?);", header, re.S)
+    if not m:
+        raise SystemExit("no kFeatureCommonContract in Serialization.h")
+    common = literal(m.group(1))
+    with open(os.path.join(root, "src/core/io/SerializeFeatures.cpp")) as f:
+        src = f.read()
+    table = src[src.index("kFeatureTypes[] = {"):]
+    table = table[:table.index("\n};")]
+    out = {}
+    # A row's version is a number, or the pending constant on a branch
+    # whose format bump has not landed (docs/versioning/format.md). Spelt
+    # in two halves: the landing (tools/format-version.py) numbers that
+    # constant on every line a branch adds, and once numbered here the
+    # pattern stopped matching the next branch's rows.
+    pending = "kVersion" + "NEXT"
+    for m in re.finditer(r'\{\s*"([A-Za-z0-9]+)",\s*(?:\d+|' + pending +
+                         r'\d*),((?:\s*"(?:[^"\\]|\\.)*")+)'
+                         r'\s*,((?:\s*"(?:[^"\\]|\\.)*")+)\s*\}', table):
+        out[m.group(1)] = (f"type:'{m.group(1)}', {common}, "
+                           + literal(m.group(3)))
+    _FEATURE_CONTRACTS = out
+    return out
+
+
+_FEATURE_CONTRACTS = None
+
+
+def state_feature_contracts():
+    """{type: contract column} of what get_state answers of a feature: its
+    spec's (feature_contracts), or for a Box, Sphere or Cylinder the stored
+    world-coordinate dialect an older document holds, which RemoteDispatch.cpp's
+    kStoredPrimitiveContracts names (a primitive asked for now is stored as a
+    Sketch and an Extrude or Revolve)."""
+    import os
+    from method_doc_scan import literal
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    with open(os.path.join(root, "src/remote/RemoteDispatch.cpp")) as f:
+        src = f.read()
+    table = src[src.index("kStoredPrimitiveContracts[] = {"):]
+    table = table[:table.index("\n};")]
+    with open(os.path.join(root, "src/core/io/Serialization.h")) as f:
+        header = f.read()
+    common = literal(re.search(r"kFeatureCommonContract\s*=\s*(.*?);",
+                               header, re.S).group(1))
+    out = dict(feature_contracts())
+    for m in re.finditer(r'\{\s*"([A-Za-z0-9]+)",((?:\s*"(?:[^"\\]|\\.)*")+)'
+                         r'\s*\}', table):
+        if m.group(1) not in out:
+            raise SystemExit(f"kStoredPrimitiveContracts: {m.group(1)} is "
+                             "not a feature type")
+        out[m.group(1)] = (f"type:'{m.group(1)}', {common}, "
+                           + literal(m.group(2)))
+    return out
+
+
+def _feature_rows_schema(params, vocab):
+    """`{..., *feature}`: one closed object per feature type, its spec's
+    schema with the listed keys laid over it (the listed `type` excepted:
+    the spec's names the one type), in kFeatureTypes' order."""
+    listed = _object_schema(params, False, vocab)
+    alts = []
+    for column in state_feature_contracts().values():
+        s = request_schema(parse_column(column), None)
+        for key, schema in listed["properties"].items():
+            if key != "type":
+                s["properties"][key] = schema
+        s["required"] += [k for k in listed["required"]
+                          if k not in s["required"]]
+        alts.append(s)
+    return {"anyOf": alts}
+
+
 def _object_schema(params, is_open, vocab):
+    if is_open == "feature":
+        return _feature_rows_schema(params, vocab)
     props, required = {}, []
     for p in params:
         props[p["name"]] = _alts_schema(p["alts"], vocab)
