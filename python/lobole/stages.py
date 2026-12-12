@@ -503,7 +503,9 @@ class StageContext:
             else:
                 for bucket in ("assemblies", "jobs", "drawings"):
                     for item in regen.get(bucket) or []:
-                        doc_name = item.get("name") or item.get(bucket[:-1], "?")
+                        doc_name = item.get("name") or item.get(
+                            {"assemblies": "assembly", "jobs": "job",
+                             "drawings": "drawing"}[bucket], "?")
                         for sub in item.get("failed") or []:
                             self.fail(
                                 f"{method}: {doc_name}/{sub.get('owner', '?')}",
