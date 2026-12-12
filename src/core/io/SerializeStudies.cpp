@@ -1236,6 +1236,17 @@ json FieldsToJson(const fem::FemResults& r, ResultArrayWriter& w) {
     }
     out["reactions"] = std::move(rs);
   }
+  // vNEXT2: a bonded group's interface forces.
+  if (r.interfacesRead) {
+    json is = json::array();
+    for (const fem::FemResults::InterfaceForce& f : r.interfaces)
+      is.push_back({{"a", f.occurrenceA},
+                    {"b", f.occurrenceB},
+                    {"force_n", Vec3ToJson(f.forceN)},
+                    {"moment_n_mm", Vec3ToJson(f.momentNmm)},
+                    {"nodes", f.nodes}});
+    out["interfaces"] = std::move(is);
+  }
   if (r.supportEdgePeak.flagged)
     out["support_edge_peak"] = {
         {"support", r.supportEdgePeak.support},
@@ -1356,6 +1367,22 @@ fem::FemResults FieldsFromJson(const json& j, const FieldReader& f) {
     sr.contactAreaMm2 = rj.value("contact_area_mm2", 0.0);
     sr.faceAreaMm2 = rj.value("face_area_mm2", 0.0);
     r.reactions.push_back(sr);
+  }
+  if (j.contains("interfaces")) { // vNEXT2
+    const json& is = j.at("interfaces");
+    if (!is.is_array())
+      throw std::runtime_error("a result's interfaces is a list of {a, b, "
+                               "force_n, moment_n_mm, nodes}");
+    for (const json& ij : is) {
+      fem::FemResults::InterfaceForce f;
+      f.occurrenceA = ij.at("a").get<uint64_t>();
+      f.occurrenceB = ij.at("b").get<uint64_t>();
+      f.forceN = Vec3FromJson(ij.at("force_n"));
+      f.momentNmm = Vec3FromJson(ij.at("moment_n_mm"));
+      f.nodes = ij.value("nodes", 0);
+      r.interfaces.push_back(f);
+    }
+    r.interfacesRead = true;
   }
   if (j.contains("support_edge_peak")) { // v196
     const json& pj = j.at("support_edge_peak");

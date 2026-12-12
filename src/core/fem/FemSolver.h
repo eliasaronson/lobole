@@ -242,6 +242,25 @@ struct FemResults {
     double faceAreaMm2 = 0.0;
   };
   std::vector<SupportReaction> reactions;
+  // A bonded group's interfaces
+  // (docs/simulation/README.md#interface-forces): for every two members
+  // whose meshes share nodes, the force on B from A (N) and its moment
+  // about the world origin (N mm), summed from B's elements' internal
+  // forces at the nodes they share -- what a bolt group across that
+  // interface carries (docs/parts/README.md#what-a-bolt-carries). A, B are
+  // the members' occurrences, the lower id A.
+  // `interfacesRead` is set on a linear static solve of a bonded group, an
+  // empty list then meaning no two members touch; a result solved before vNEXT2
+  // carries neither.
+  struct InterfaceForce {
+    uint64_t occurrenceA = 0;
+    uint64_t occurrenceB = 0;
+    glm::dvec3 forceN{0.0};
+    glm::dvec3 momentNmm{0.0};
+    int nodes = 0; // the shared nodes summed
+  };
+  std::vector<InterfaceForce> interfaces;
+  bool interfacesRead = false;
   // The peak von Mises near a support's edge
   // (docs/simulation/README.md#a-peak-on-a-supports-edge): `flagged` with
   // the support and the largest von Mises farther than that support's reach
@@ -488,6 +507,15 @@ SolveCases(const FemMesh& mesh, const std::vector<Material>& byDomain,
            const std::vector<std::vector<FaceLoad>>& cases, std::string* error,
            const glm::dvec3& gravityAccel = glm::dvec3(0, 0, 0),
            const SolveOptions& options = {}, SolveReport* report = nullptr);
+
+// A bonded group's interface forces under one solved displacement
+// (FemResults::interfaces): `domainOccurrence` maps each mesh domain to its
+// member's occurrence. Linear and isothermal: the element forces are K_e
+// u_e, with no thermal strain.
+[[nodiscard]] std::vector<FemResults::InterfaceForce>
+InterfaceForces(const FemMesh& mesh, const std::vector<Material>& byDomain,
+                const std::vector<glm::dvec3>& displacement,
+                const std::vector<uint64_t>& domainOccurrence);
 
 // Whether constraints leave a rigid motion free: each held direction `d` at
 // a point `x` is the row [d, x x d] against the six rigid motions (a tie the
@@ -1209,6 +1237,9 @@ struct StudyJobBody {
   // A bonded group (S2): one material per mesh domain, derived by
   // MeshPlannedStudy from the plan's members. Empty = `mat` throughout.
   std::vector<Material> materials;
+  // A bonded group: each mesh domain's member occurrence (0 for none),
+  // what its interface forces are keyed on. Empty otherwise.
+  std::vector<uint64_t> domainOccurrence;
   std::vector<int> fixedNodes;
   // Every support's facets (fixed and pin), for the reactions and the
   // support-edge flag, and each pin's axis (docs/simulation/README.md
@@ -1330,6 +1361,7 @@ struct StudyBodyPlan {
     TopoDS_Shape solid;
     Material mat;
     std::string name;
+    uint64_t occurrence = 0; // its assembly occurrence's id
   };
   std::vector<Member> members;
   // A static study of a topology result (ShapeSource): the mesh to solve,

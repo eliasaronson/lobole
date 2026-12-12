@@ -352,7 +352,7 @@ bool PlanAssemblyStudy(const AssemblyDocument& asmDoc, Study& study,
   const Participant* meshed = nullptr;
   const Occurrence* meshedOcc = nullptr;
   std::vector<RigidSet> rigid;
-  std::vector<RigidSet> bonded; // S2: meshed AND glued to the group
+  std::vector<RigidSet> bonded;   // S2: meshed AND glued to the group
   std::vector<RigidSet> touching; // meshed apart, in contact with it
   for (const Participant& pt : study.participants) {
     const Occurrence* occ = asmDoc.FindById(pt.occurrenceId);
@@ -1123,7 +1123,7 @@ static bool PlanBondedGroup(const AssemblyDocument& asmDoc, Study& study,
   bp.settings.maxSize =
       meshed->meshSize > 0.0 ? meshed->meshSize : study.meshSize;
   for (const GroupMember& m : members) {
-    bp.members.push_back({m.imprinted, m.mat, m.occ->name});
+    bp.members.push_back({m.imprinted, m.mat, m.occ->name, m.occ->id});
     // A bonded member's own mesh size lands on every face of its solid.
     if (m.p != meshed && m.p->meshSize > 0.0)
       for (TopExp_Explorer ex(m.imprinted, TopAbs_FACE); ex.More(); ex.Next())

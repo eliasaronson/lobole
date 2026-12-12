@@ -3348,4 +3348,114 @@ uint64_t BucklingMemoryEstimate(size_t freeDofs) {
        kCoefficient * std::pow(static_cast<double>(freeDofs), kExponent)));
 }
 
+std::vector<FemResults::InterfaceForce>
+InterfaceForces(const FemMesh& mesh, const std::vector<Material>& byDomain,
+                const std::vector<glm::dvec3>& displacement,
+                const std::vector<uint64_t>& domainOccurrence) {
+  std::vector<FemResults::InterfaceForce> out;
+  const size_t nNodes = mesh.nodes.size();
+  if (mesh.tetDomain.size() != mesh.tets.size() || byDomain.empty() ||
+      displacement.size() != nNodes)
+    return out;
+  const size_t domains = domainOccurrence.size();
+  // Which domains each node belongs to: a node of two or more lies on an
+  // interface between them.
+  std::vector<std::vector<int>> domainsOf(nNodes);
+  for (size_t t = 0; t < mesh.tets.size(); ++t) {
+    const int d = mesh.tetDomain[t];
+    for (int n : mesh.tets[t]) {
+      std::vector<int>& ds = domainsOf[n];
+      if (std::find(ds.begin(), ds.end(), d) == ds.end())
+        ds.push_back(d);
+    }
+  }
+  // Each domain's own internal force at its interface nodes, f = K_e u_e
+  // summed over its elements: the force the other side puts on it there.
+  std::map<std::pair<int, int>, Vector3d> own; // (node, domain)
+  std::vector<Eigen::Matrix<double, 6, 6>> Ds;
+  for (const Material& m : byDomain)
+    Ds.push_back(Elasticity(m.youngMPa, m.poisson));
+  for (size_t t = 0; t < mesh.tets.size(); ++t) {
+    const auto& tet = mesh.tets[t];
+    bool touches = false;
+    for (int n : tet)
+      touches = touches || domainsOf[n].size() > 1;
+    if (!touches)
+      continue;
+    const int d = mesh.tetDomain[t];
+    const Eigen::Matrix<double, 6, 6>& D =
+        Ds[std::min(static_cast<size_t>(d), Ds.size() - 1)];
+    Vector3d X[10];
+    Eigen::Matrix<double, 30, 1> ue;
+    for (int i = 0; i < 10; ++i) {
+      const glm::dvec3& p = mesh.nodes[tet[i]];
+      X[i] = Vector3d(p.x, p.y, p.z);
+      const glm::dvec3& u = displacement[tet[i]];
+      ue.segment<3>(3 * i) = Vector3d(u.x, u.y, u.z);
+    }
+    Eigen::Matrix<double, 30, 1> fe = Eigen::Matrix<double, 30, 1>::Zero();
+    for (const auto& g : kTetGauss) {
+      Eigen::Matrix<double, 6, 30> B;
+      const double detJ = StrainDisp(X, g[0], g[1], g[2], B);
+      fe += (kTetW * std::abs(detJ)) * (B.transpose() * (D * (B * ue)));
+    }
+    for (int i = 0; i < 10; ++i)
+      if (domainsOf[tet[i]].size() > 1) {
+        auto [it, fresh] = own.try_emplace({tet[i], d}, Vector3d::Zero());
+        it->second += fe.segment<3>(3 * i);
+      }
+  }
+  // Per pair (A, B), A < B by domain: the force on B from A at the nodes
+  // the two share. A node shared by three domains is shared by each pair.
+  std::map<std::pair<int, int>, FemResults::InterfaceForce> pairs;
+  for (const auto& [key, f] : own) {
+    const auto [n, b] = key;
+    for (int a : domainsOf[n]) {
+      if (a == b)
+        continue;
+      const bool bIsSecond = a < b;
+      const std::pair<int, int> pk =
+          bIsSecond ? std::pair{a, b} : std::pair{b, a};
+      FemResults::InterfaceForce& r = pairs[pk];
+      // The force on the pair's second member from its first: B's own
+      // internal force, or minus A's (the first's) at the same node.
+      const Vector3d fb = bIsSecond ? f : Vector3d(-f);
+      const glm::dvec3 F(fb(0), fb(1), fb(2));
+      const glm::dvec3& x = mesh.nodes[n];
+      // Summed from both sides: each node's force counted twice, halved
+      // below. The two agree to the solve's residual.
+      r.forceN += F;
+      r.momentNmm += glm::cross(x, F);
+      if (bIsSecond)
+        r.nodes++;
+    }
+  }
+  // Per pair of occurrences, the lower id first: a member of several bodies
+  // is several domains, all one side of its interfaces.
+  std::map<std::pair<uint64_t, uint64_t>, FemResults::InterfaceForce> byOcc;
+  for (auto& [pk, r] : pairs) {
+    const auto occ = [&](int d) -> uint64_t {
+      return d >= 0 && static_cast<size_t>(d) < domains ? domainOccurrence[d]
+                                                        : 0;
+    };
+    uint64_t a = occ(pk.first), b = occ(pk.second);
+    if (a == 0 || b == 0 || a == b)
+      continue; // two domains of one member: not an interface between parts
+    double sign = 0.5; // each node summed from both sides, above
+    if (b < a) {
+      std::swap(a, b);
+      sign = -0.5;
+    }
+    FemResults::InterfaceForce& m = byOcc[{a, b}];
+    m.occurrenceA = a;
+    m.occurrenceB = b;
+    m.forceN += sign * r.forceN;
+    m.momentNmm += sign * r.momentNmm;
+    m.nodes += r.nodes;
+  }
+  for (auto& [k, r] : byOcc)
+    out.push_back(r);
+  return out;
+}
+
 } // namespace fem

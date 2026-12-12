@@ -2957,7 +2957,7 @@ bool MeshPlannedStudy(const StudyPlan& plan, StudyJobInput& out,
         for (int t : c.slaveTris)
           for (int v : mesh->boundary[t].nodes)
             hold(v);
-      std::map<int, std::set<int>> freeFaces; // piece -> its faces
+      std::map<int, std::set<int>> freeFaces;              // piece -> its faces
       std::map<int, std::pair<glm::dvec3, double>> freeAt; // area-weighted
       std::set<int> pieces;
       for (const auto& tri : mesh->boundary) {
@@ -3020,6 +3020,9 @@ bool MeshPlannedStudy(const StudyPlan& plan, StudyJobInput& out,
     jb.bodyName = bp.bodyName;
     jb.mat = bp.mat;
     jb.materials = std::move(materials);
+    for (int mi : memberOfDomain)
+      jb.domainOccurrence.push_back(
+          mi >= 0 ? bp.members[static_cast<size_t>(mi)].occurrence : 0);
     jb.fixedNodes.assign(fixedSet.begin(), fixedSet.end());
     jb.faceLoads = std::move(faceLoads);
     jb.caseLoads = std::move(caseLoads);
@@ -4232,6 +4235,16 @@ bool SolvePreparedStudy(StudyJobInput& in, StudyRuntime& rt, std::string* error,
         sbr.thermal.stressFreeC = field->stressFreeC;
         sbr.thermal.fromStudy = jb.thermalLoad.fromStudy;
       }
+      // A bonded group's interfaces, on a linear isothermal solve: what a
+      // bolt group across one carries
+      // (docs/simulation/README.md#interface-forces).
+      if (!jb.domainOccurrence.empty() && in.type == AnalysisType::Static &&
+          !in.nonlinear.On() && jb.contacts.empty() && !field)
+        for (FemResults& c : *all) {
+          c.interfaces = InterfaceForces(jb.mesh, mats, c.displacement,
+                                         jb.domainOccurrence);
+          c.interfacesRead = true;
+        }
       for (FemResults& c : *all) {
         FinishSupports(jb, sbr.supportEdgeZone, sbr.edgeOwners, c);
         // A contact support carried what its pair says it pressed with
