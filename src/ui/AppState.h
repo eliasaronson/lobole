@@ -2420,6 +2420,10 @@ struct AppState {
     // ...and a version alone is not freshness either: editing a
     // configuration the part does not have active moves no version.
     uint64_t configurationsRevision = 0;
+    // ...nor are the symbols the copy holds: a variable only a study reads
+    // moves neither (Document::SymbolsRevision). Refreshed in place, so the
+    // copy keeps its identity and its render cache.
+    uint64_t symbolsRevision = 0;
     std::unique_ptr<Document> doc;
   };
   std::map<std::pair<uint64_t, uint64_t>, ConfiguredSource> configuredSources;

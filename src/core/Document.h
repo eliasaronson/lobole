@@ -346,6 +346,15 @@ public:
   // a project value that moved, which must still see a variable just added
   // (docs/variables/README.md#editing-a-project-variable). Version() stays.
   void RefreshSymbols() { EvaluateParameters(); }
+  // Moves whenever Symbols() comes out different from the last evaluation
+  // (a project variable moved, one was added or renamed). Version() does
+  // not follow it -- a part that reads nothing that moved keeps its
+  // geometry and its render cache -- so a copy that holds this document's
+  // symbols (a configured copy, an analysis part) keys on this too: what a
+  // study's loads read is the copy's table
+  // (docs/variables/README.md#editing-a-project-variable). Session-local,
+  // not copied.
+  uint64_t SymbolsRevision() const { return m_symbolsRevision; }
 
   // The effective scope as it would be in `configuration` (0 = base),
   // whichever is active, without regenerating: the variables only, which is
@@ -944,6 +953,14 @@ private:
   // m_symbols. Failures (parse error, unknown name, cycle) set the affected
   // parameters' `error` and keep their last good values.
   void EvaluateParameters();
+  // A hash of every bound expression of the document evaluated in each
+  // configuration that is NOT the active one (base included when another is
+  // active); 0 for a document without configurations. The active one's are
+  // in the chain hash already. A configured copy (ConfiguredPartDocument)
+  // and a Derived link to a configuration key on Version(), so a
+  // regeneration that changes what another configuration evaluates to must
+  // move it even when the active result is the same.
+  size_t OtherConfigurationsKey();
   // EvaluateParameters' body: `params` evaluated into `out` under `cfg`
   // (null = base), against this document's project scope and tables.
   void EvaluateInto(const Configuration* cfg, std::vector<Parameter>& params,
@@ -978,6 +995,12 @@ private:
   const std::vector<Parameter>* m_projectParameters = nullptr;
   uint64_t m_version = 0;
   uint64_t m_configurationsRevision = 0;
+  uint64_t m_symbolsRevision = 0; // see SymbolsRevision()
+  size_t m_symbolsHash = 0;       // Symbols() as SymbolsRevision() last saw it
+  // What every configuration but the active one evaluates its expressions
+  // to (OtherConfigurationsKey), as of the last regeneration: what a
+  // regeneration that leaves Version() alone compares against.
+  size_t m_otherConfigsKey = 0;
   uint64_t m_edits = 0; // saved-state edits that did not regenerate
   // Handed out once per instance by NextInstanceId(); see InstanceId().
   const uint64_t m_instanceId = NextInstanceId();

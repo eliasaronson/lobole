@@ -193,6 +193,7 @@ add_executable(designer_tests
     test_requirements.cpp
     test_design_sweep.cpp
     test_variables.cpp
+    test_scope_sync_configs.cpp
     test_datum.cpp
     test_datum_points.cpp
     test_primitives.cpp

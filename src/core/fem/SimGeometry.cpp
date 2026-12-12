@@ -188,6 +188,7 @@ AnalysisPartCache::Get(const Document& part, std::vector<uint64_t> features,
   for (size_t i = 0; i < m_entries.size(); ++i) {
     const Entry& e = m_entries[i];
     if (e.instance == part.InstanceId() && e.version == part.Version() &&
+        e.symbols == part.SymbolsRevision() &&
         e.configuration == part.ActiveConfiguration() &&
         e.features == features) {
       Entry hit = e;
@@ -201,6 +202,7 @@ AnalysisPartCache::Get(const Document& part, std::vector<uint64_t> features,
   Entry e;
   e.instance = part.InstanceId();
   e.version = part.Version();
+  e.symbols = part.SymbolsRevision();
   e.configuration = part.ActiveConfiguration();
   e.features = features;
   e.doc = AnalysisPart(part, features, &e.error);

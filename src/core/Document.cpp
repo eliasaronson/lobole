@@ -26,6 +26,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <cctype>
 #include <chrono>
 #include <cstdlib>
@@ -721,6 +722,15 @@ bool Document::RegenerateImpl(bool bumpVersionIfUnchanged) {
           }
         }
       }
+    }
+    // What the configurations that are not active evaluate to: a value one
+    // of their overrides reads moved, and the copy that shows it is keyed
+    // on Version() (docs/variables/README.md#editing-a-project-variable).
+    const size_t others = OtherConfigurationsKey();
+    if (others != m_otherConfigsKey) {
+      if (!bumpVersionIfUnchanged)
+        moved = true;
+      m_otherConfigsKey = others;
     }
     if (moved)
       m_version++;
@@ -2135,8 +2145,71 @@ void Document::SetReference(bool reference) {
   Regenerate();
 }
 
+namespace {
+// Order-free (the table is unordered), exact on the bits: a NaN that stays
+// a NaN does not read as a move.
+size_t HashSymbols(const SymbolTable& table) {
+  size_t sum = 0x53594d42ULL; // "SYMB"
+  for (const auto& [name, value] : table) {
+    size_t h = std::hash<std::string>{}(name);
+    HashMixU64(h, std::bit_cast<uint64_t>(value));
+    sum += h * 0x9E3779B97F4A7C15ULL + (h >> 29);
+  }
+  HashMixU64(sum, table.size());
+  return sum;
+}
+} // namespace
+
 void Document::EvaluateParameters() {
   EvaluateInto(ActiveConfig(), m_parameters, m_symbols);
+  const size_t h = HashSymbols(m_symbols);
+  if (h != m_symbolsHash) {
+    m_symbolsHash = h;
+    m_symbolsRevision++;
+  }
+}
+
+size_t Document::OtherConfigurationsKey() {
+  if (m_configurations.empty())
+    return 0;
+  // Compiled once, evaluated in each configuration. One that does not
+  // compile evaluates to nothing in every one of them.
+  const auto& engine = ExpressionEngine::Default();
+  std::vector<std::unique_ptr<CompiledExpr>> exprs;
+  VisitDocumentExprs([&](const std::string&, const ExprSlot& slot) {
+    if (!slot.Bound())
+      return;
+    if (auto compiled = engine.Compile(slot.Expr()))
+      exprs.push_back(std::move(*compiled));
+  });
+  size_t key = 0x434f4e46ULL; // "CONF"
+  // A configuration without overrides evaluates exactly as base: one table
+  // for all of them.
+  std::optional<SymbolTable> base;
+  const auto hashIn = [&](uint64_t id, const SymbolTable& table) {
+    HashMixU64(key, id);
+    for (const std::unique_ptr<CompiledExpr>& e : exprs) {
+      const auto v = e->Evaluate(table);
+      HashMixU64(key, v.has_value() ? std::bit_cast<uint64_t>(*v)
+                                    : 0x6e6f6e65ULL); // "none"
+    }
+  };
+  const auto baseTable = [&]() -> const SymbolTable& {
+    if (!base)
+      base = SymbolsIn(0);
+    return *base;
+  };
+  if (m_activeConfiguration != 0)
+    hashIn(0, baseTable());
+  for (const Configuration& cfg : m_configurations) {
+    if (cfg.id == m_activeConfiguration)
+      continue;
+    if (cfg.parameterOverrides.empty())
+      hashIn(cfg.id, baseTable());
+    else
+      hashIn(cfg.id, SymbolsIn(cfg.id));
+  }
+  return key == 0 ? 1 : key;
 }
 
 SymbolTable Document::SymbolsIn(uint64_t configuration) const {

@@ -334,7 +334,28 @@ In `SyncProjectScopeFor`, parts regenerate via
 `Document::RegeneratePreservingUnchanged()`, which keeps `Version()` and
 `SaveStamp()` intact when regeneration changes no chain hash, bodies, datums,
 or feature diagnostics — so an untouched part stays clean for autosave and
-retains its `PartRenderCacheStore` entry across assemblies. `SyncProjectScopeFor`
+retains its `PartRenderCacheStore` entry across assemblies. What the part
+builds in a configuration it does NOT have active counts too: every
+regeneration hashes each bound expression evaluated in every other
+configuration (`Document::OtherConfigurationsKey`), and a change moves
+`Version()`. Otherwise a variable only a configuration's override reads
+left the configured copy (`ConfiguredPartDocument`, keyed on the part's
+`Version()`) at the old value, and with it an occurrence placed in that
+configuration, a Derived copy of it and a drawing view of it. An override
+that reads the variable without its value changing (`max(k, floor)`) moves
+nothing.
+
+A part's `Version()` says nothing about its symbols, which move on every
+variable edit: `Document::SymbolsRevision()` does. A copy that holds the
+part's symbols keys on it as well: the configured copy re-evaluates its
+table in place (`RefreshSymbols`, keeping the copy and its render cache),
+and a simulation's analysis part (`fem::AnalysisPartCache`) is taken again.
+A study's loads are evaluated against that copy's table, so before this a
+variable only a study read was evaluated at its old value, its input hash
+matched, and `AdoptStoredSimResults` stamped the old result current. The
+study check's cache keys on the study's stamp, which
+`InvalidateStudyStamps` moves, so it re-checks too
+(`tests/test_scope_sync_configs.cpp`). `SyncProjectScopeFor`
 also leaves `state.gpu.syncedDocumentVersion` intact rather than resetting it
 to `UINT64_MAX`, so `ActiveRenderVersion` (which folds the active part's
 `Version()` together with any `inContext` assembly's `Version()`) re-syncs

@@ -51,7 +51,10 @@ public:
 
 private:
   struct Entry {
-    uint64_t instance = 0, version = 0, configuration = 0;
+    // `symbols`: Document::SymbolsRevision, because the copy's table is
+    // what the study's loads are evaluated against, and a variable only the
+    // study reads moves no Version().
+    uint64_t instance = 0, version = 0, configuration = 0, symbols = 0;
     std::vector<uint64_t> features;
     std::shared_ptr<const Document> doc;
     std::string error;

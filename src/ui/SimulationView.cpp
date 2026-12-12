@@ -1189,6 +1189,9 @@ const StudyCheck& CachedStudyCheck(AppState& state, uint64_t studyId) {
   uint64_t key = std::hash<std::string>{}(DocumentIO::StudyToJson(*s).dump());
   key = Mix(key, host.Version());
   key = Mix(key, studyId);
+  // ...and the study's stamp: a project variable only its loads read moves
+  // it (SimDocument::InvalidateStudyStamps) and nothing above.
+  key = Mix(key, host.sim->StudyStamp(studyId));
   // The subject as it is now: an edit to the part (or the assembly) the
   // check reads moves it.
   key = Mix(key, SimStampOf(state, host.sim->Subject().docId));

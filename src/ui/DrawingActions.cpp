@@ -1951,6 +1951,13 @@ const Document* ConfiguredPartDocument(AppState& state, uint64_t partId,
       hit->second.sourceInstance == live->InstanceId() &&
       hit->second.sourceVersion == live->Version() &&
       hit->second.configurationsRevision == live->ConfigurationsRevision();
+  if (fresh && hit->second.symbolsRevision != live->SymbolsRevision()) {
+    // The variables moved and nothing this configuration builds did (the
+    // live part's Version() would have, Document::OtherConfigurationsKey):
+    // the copy's table follows, the copy stays.
+    hit->second.doc->RefreshSymbols();
+    hit->second.symbolsRevision = live->SymbolsRevision();
+  }
   if (!fresh) {
     auto copy = std::make_unique<Document>(*live);
     copy->SetActiveConfiguration(configuration);
@@ -1972,6 +1979,7 @@ const Document* ConfiguredPartDocument(AppState& state, uint64_t partId,
     cached.sourceInstance = live->InstanceId();
     cached.sourceVersion = live->Version();
     cached.configurationsRevision = live->ConfigurationsRevision();
+    cached.symbolsRevision = live->SymbolsRevision();
     return cached.doc.get();
   }
   return hit->second.doc.get();
