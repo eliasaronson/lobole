@@ -72,6 +72,8 @@ struct PatternMatePlan {
   std::string conflictText;
   // Fewer than two holes locate a part (named here) in all.
   bool oneHole = false;
+  // The holes that would locate it all lie on one axis (named here).
+  bool oneAxis = false;
 };
 // Plans `pairs`, each mate standing `offset` mm along a's joint Z. With
 // `replaceFastenerMates` the conflicting Bolted mates do not refuse the

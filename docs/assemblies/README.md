@@ -498,7 +498,11 @@ src/ui/PatternMateActions.cpp, which the GUI tool shares):
   when the part located (b's, unless b is fixed and a is not) would be
   located by one hole in all, counting the pairs named and the pattern mates
   it already has; the refusal says to name a second pair or use a revolute
-  mate on the hole.
+  mate on the hole. Two holes or more ON ONE AXIS -- every hole's axis
+  parallel and every hole on the one line along it, as two single-hole
+  mates at the two ends of one pin are -- fix that line and not the turn
+  about it, and are refused the same way, naming the axis (a point of it
+  and its direction, in the assembly).
 - **Existing fastener mates.** A fastener mate (`fit_fastener`'s, marked
   `bolted`, [below](#fasteners)) on the same two leaves that holds them somewhere the pattern would not put them
   -- its relative placement against the pattern mate's, measured at b's

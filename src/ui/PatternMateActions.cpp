@@ -24,6 +24,7 @@
 #include <cmath>
 #include <format>
 #include <map>
+#include <optional>
 #include <set>
 
 namespace ui {
@@ -56,6 +57,26 @@ HolesInOccurrence(const assembly::PlacedPatternSide& s) {
 glm::dmat4 Relative(const glm::dmat4& fa, const glm::dmat4& adjust,
                     const glm::dmat4& fb) {
   return fa * adjust * glm::inverse(fb);
+}
+
+// The one line every hole lies on along its own axis -- {a point of it, its
+// direction} -- or nullopt when they do not. Holes like that (two
+// single-hole mates at the two ends of one pin) fix the line and not the
+// turn about it, however many there are.
+std::optional<std::pair<glm::dvec3, glm::dvec3>>
+CommonHoleAxis(const std::vector<std::pair<glm::dvec3, glm::dvec3>>& holes) {
+  if (holes.size() < 2)
+    return std::nullopt;
+  const glm::dvec3 p0 = holes.front().first;
+  const glm::dvec3 d = glm::normalize(holes.front().second);
+  constexpr double kParallelSin = 1e-6;
+  for (const auto& [p, axis] : holes) {
+    if (glm::length(glm::cross(glm::normalize(axis), d)) > kParallelSin)
+      return std::nullopt;
+    if (glm::length(glm::cross(p - p0, d)) > assembly::kPatternAlignMm)
+      return std::nullopt;
+  }
+  return std::make_pair(p0, d);
 }
 
 int HolesOfMate(AppState& state, const Mate& m) {
@@ -199,6 +220,43 @@ PatternMatePlan PlanPatternMates(AppState& state,
                     "' would be located by one hole in all: one hole fixes "
                     "a point and not the turn about it. Name a second pair, "
                     "or use a revolute mate on the hole");
+    }
+    // Two holes or more, but all on one axis: the part still turns about it.
+    std::vector<std::pair<glm::dvec3, glm::dvec3>> located_holes;
+    const auto collect = [&](const assembly::PlacedPatternSide& side) {
+      const glm::dvec3 axis(assembly::PlacedJointFrame(side)[2]);
+      for (const glm::dvec3& q : HolesInOccurrence(side))
+        located_holes.emplace_back(q, axis);
+    };
+    for (size_t j = 0; j < pairs.size(); j++) {
+      if (pairs[j].a.occurrenceId == located)
+        collect(sidesA[j]);
+      else if (pairs[j].b.occurrenceId == located)
+        collect(sidesB[j]);
+    }
+    for (const Mate& m : doc.GetMates()) {
+      if (!assembly::IsPatternMate(m) ||
+          (m.a.occurrenceId != located && m.b.occurrenceId != located))
+        continue;
+      const auto side = assembly::ResolveConnectorPattern(
+          m.a.occurrenceId == located ? m.a : m.b, doc, partById, asmById);
+      if (side)
+        collect(*side);
+    }
+    if (const auto line = CommonHoleAxis(located_holes)) {
+      plan.oneAxis = true;
+      const Occurrence* o = doc.FindById(located);
+      const glm::dmat4 place = o ? o->Rigid() : glm::dmat4(1.0);
+      const glm::dvec3 at(place * glm::dvec4(line->first, 1.0));
+      const glm::dvec3 along =
+          glm::normalize(glm::dvec3(place * glm::dvec4(line->second, 0.0)));
+      return refuse(std::format(
+          "{}'{}' would be located by {} holes all on one axis, through "
+          "({:.2f}, {:.2f}, {:.2f}) mm along ({:.3f}, {:.3f}, {:.3f}) in the "
+          "assembly: holes on one axis fix that line and not the turn about "
+          "it. Name a pair off that axis, or use a revolute mate on it",
+          pairName(k), o ? o->name : std::string("?"), located_holes.size(),
+          at.x, at.y, at.z, along.x, along.y, along.z));
     }
   }
 

@@ -398,6 +398,66 @@ TEST_CASE("add_mate {patterns}' plan refuses before anything is made",
     CHECK_THAT(plan.why, ContainsSubstring("one hole in all"));
     CHECK_THAT(plan.why, ContainsSubstring("revolute"));
   }
+  SECTION("holes all on one axis, however many") {
+    // A single hole through the tab, a pattern on each face of it, and the
+    // panel's two on each of its faces: two pairs, two holes, one axis --
+    // two mates at the ends of one pin, about which the panel still turns.
+    const auto single = [&](Document& doc, uint64_t box, glm::dvec3 n,
+                            glm::dvec2 at, const char* name) {
+      auto hp = std::make_unique<HolePatternFeature>(name);
+      hp->face = {box, FaceFacing(doc.GetBodies()[0], n)};
+      hp->points = {at};
+      hp->pointExprs.assign(1, Vec2Exprs{});
+      hp->thread = "M5";
+      doc.AddFeature(std::move(hp));
+      REQUIRE(doc.Regenerate());
+      return LastId(doc);
+    };
+    ui::SetActivePart(state, 0);
+    const uint64_t tabBox = state.document->GetFeatures().front()->GetId();
+    const uint64_t top =
+        single(*state.document, tabBox, {0, 0, 1}, {0, 0}, "Top");
+    const uint64_t under =
+        single(*state.document, tabBox, {0, 0, -1}, {0, 0}, "Under");
+    ui::SetActivePart(state, panelSlot);
+    state.document->AddFeature(std::make_unique<BoxFeature>(
+        "Panel", glm::vec3(-40, -30, 0), 80, 60, 2));
+    const uint64_t panelBox = LastId(*state.document);
+    const uint64_t below =
+        single(*state.document, panelBox, {0, 0, -1}, {0, 0}, "Below");
+    const uint64_t above =
+        single(*state.document, panelBox, {0, 0, 1}, {0, 0}, "Above");
+    const Rig r = MakeRig(state, tab, panel);
+    const ui::PatternMatePlan plan =
+        ui::PlanPatternMates(state,
+                             {{On(r.tab, top), On(r.panel, below)},
+                              {On(r.tab, under), On(r.panel, above)}},
+                             false);
+    CHECK_FALSE(plan.ok);
+    CHECK_FALSE(plan.oneHole);
+    CHECK(plan.oneAxis);
+    CHECK_THAT(plan.why, ContainsSubstring("'Panel' would be located by 2 "
+                                           "holes all on one axis"));
+    CHECK_THAT(plan.why, ContainsSubstring("revolute"));
+    CHECK(state.assembly->MateCount() == 0);
+
+    // Off the axis, the same two single holes locate it.
+    ui::SetActivePart(state, panelSlot);
+    const uint64_t aside =
+        single(*state.document, panelBox, {0, 0, 1}, {10, 0}, "Aside");
+    ui::SetActivePart(state, 0);
+    const uint64_t tabAside =
+        single(*state.document, tabBox, {0, 0, -1}, {10, 0}, "Tab aside");
+    ui::SetActivePart(state, r.slot);
+    const ui::PatternMatePlan off =
+        ui::PlanPatternMates(state,
+                             {{On(r.tab, top), On(r.panel, below)},
+                              {On(r.tab, tabAside), On(r.panel, aside)}},
+                             false);
+    INFO(off.why);
+    CHECK(off.ok);
+    CHECK_FALSE(off.oneAxis);
+  }
   SECTION("Bolted mates that hold the parts elsewhere") {
     const auto [copy, holeB] = PanelWithCopy(state, tab, pat);
     (void)holeB;
