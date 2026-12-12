@@ -1,9 +1,4 @@
-# Kernel case corpus: what is left
-
-Stages D (metamorphic checks), E (`check_geometry` tolerance watch and `deep`
-check, `query_geometry` conditions, and `fuzz.py one --minimise` `conditions`),
-and F (`tools/bench_workloads.py` scaling rows) have landed. Only Stage C
-remains.
+# Kernel case corpus: a pinned STEP manifest
 
 ## The problem
 
@@ -11,7 +6,7 @@ remains.
 pinned public STEP manifest naming which corpora to run, their SHA-256 digests,
 and their reference volumes.
 
-## Stage C (remaining)
+## The shape of the fix
 
 - Add a pinned manifest for `tools/step-bakeoff.py`
   (`docs/interchange/README.md#the-step-bake-off`): which public STEP corpora,

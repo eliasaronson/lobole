@@ -16,94 +16,20 @@ but writes its answer as variables and reference geometry that the parts
 read live, so a hardpoint changed in the GUI or over RPC regenerates what
 depends on it and the app says what no longer holds.
 
-## What the app already does
+## What it builds on
 
-Measured by the pre-study (`generators/fs_ev/prestudy_skeleton.py`, which
-rebuilds the front-left lower wishbone of `corner_on_suspension.lob` on a
-skeleton and moves its front inboard pickup 5 mm, over RPC and in the
-Variables panel, then times two edits on a copy of `car.lob`; it writes
-`scratch/fs_ev/prestudy-skeleton.md`):
-
-- **A part reads the skeleton's numbers directly.** Project variables are
-  one table every part, assembly, drawing and job resolves against
-  (docs/variables/README.md:12). A Frame's origin, a `Curve3D` point
-  (`points_expr`) and a mate's offsets take expressions; a sketch stands on
-  a Frame (`plane_ref`), so a housing on a Frame whose origin is
-  `hp_f_lca_f_* + offset` moves with the pickup, and a leg's path written
-  with a part variable `lca_f_len = sqrt(...)` follows both ends. In the
-  pre-study the moved pickup changed exactly the two lca_FL bodies that
-  touch it, broke no feature, and every digest returned when the value
-  went back.
-- **A mate to a Frame carries a part along.** The tab, unfixed and
-  fastened to the skeleton's Frame, moved 5 mm with the variable, and the
-  bolt, washer, nut and bearing inner ring fastened to it followed.
-- **The app says what no longer holds, through loops.** The bearing's outer
-  ring, fastened to lca_FL by literal offsets, stayed; the joint's loop
-  answered `Swivel: loop does not close (off by 4.938 mm)`. Bound to the
-  variables, the loop closed.
-- **A variable nothing reads costs nothing.** On the car (450 parts, 23
-  assemblies, 178 drawings) `set_variable` of an unread variable answers in
-  0.06-0.19 s: `SyncProjectScope` regenerates every part, but a part
-  opened from baked geometry with nothing changed resumes from the bake.
-- **A datum stands on another's point.** A `Frame` of kind `through`
-  aims from one point at another, and a `Curve3D`, `DatumAxis` or
-  `DatumPlane` point may be a Frame's origin
-  (docs/modeling/README.md#datums-on-datums). Rerun with the pivot axis on
-  them (`prestudy_skeleton.py corner --through`), the +5 mm at the front
-  pickup tilts lca_FL's `axis`, its two pivot housings and chassis_front's
-  `lca_L` by 1.22°, where they kept the old axis before.
-- **Reference geometry on variables, cross-part copies, reference bodies,
-  tubes, holding mates** are as before: a `Frame` (explicit or offset), a
-  `DatumAxis` and `DatumPlane` take expressions
-  (src/core/features/FrameFeature.h:71, DatumAxisFeature.h:55,
-  DatumPlaneFeature.h:54); a `Derived` copies bodies and sketches
-  (docs/modeling/derived.md#copies-that-keep-up); `Body::reference` is
-  read by mass, BOM, export, FEM and the renderers
-  (docs/modeling/derived.md#reference-bodies-ghosts); a joint mate with
-  both sides placed answers `held_apart`
-  (docs/assemblies/solver.md#holding-mates).
-
-## What is missing
-
-Each item is one the pre-study hit; the numbers are its.
-
-1. **A mate's connectors cannot be changed in place.** `set_mate` edits
-   numbers only; re-anchoring is remove and add, a new id. The wishbone's
-   revolute is named by two relations, three motion studies and five
-   configurations, so it could not be moved onto the skeleton (the
-   pre-study put the chassis-side Frame on the variables instead). Every
-   mate the generator made with literal offsets from a part's origin (the
-   bearings, the clevis hardware) is the same case.
-2. **A part of nothing but datums is a BOM row.** The body-less `Skeleton`
-   placed in the assembly is listed: quantity 1, unsourced, 0 g. Its
-   Frames are not drawn in the assembly.
-3. **One moved node rebuilds the whole frame part.** Binding the first path
-   of the car's `Frame` part (97 paths, 97 pipes, 92 copes) to a variable
-   and moving it costs 12-20 s wall, 14-22 s CPU per edit. Under
-   `tools/profile.sh --app` 87% of the main thread is `CopeFeature::Execute`
-   (13% of it the volume check, `CADShape::Volume`): the chain hash
-   (docs/modeling/README.md:67) re-runs every cope after feature 1.
-4. **The window pays for every part on a variable edit.** `SyncProjectScope`
-   ends by forcing a full renderer resync (`syncedDocumentVersion =
-   UINT64_MAX`): an edit that changed two bodies re-meshed all 92 parts of
-   the corner (1.8 s wall, 7.9 s CPU), and an edit of a variable nothing
-   reads re-meshed all 500 parts (2192 bodies) of the car, 4.5-5.5 s on 8
-   threads. The same edit marks every part dirty, and autosave rewrites
-   all 450.
-5. **The generator replaces projects.** Feature ids are what mates, routes
-   and Derived filters name; a rebuilt skeleton would dangle every one.
-
-Two observations to settle in stage 4 rather than gaps of their own: a
-part opened from baked geometry changes its input hash on its first
-regeneration even when only a datum moved (results keyed on it read stale
-after the first edit of an opened project), and a part's input hash does
-not cover its Frames, so the `Skeleton`'s hash never changes.
-
-Not hit, so not planned here: a Derived that copies datums (a part reads
-the variables itself; it returns if stage 6 finds three names per point
-unworkable), a design sweep through a link, a reference Import, and
-capped tube ends (the frame area, stage 6.2, plans it if its conversion
-needs it).
+The app pieces are in place: project variables every part resolves
+(docs/variables/README.md), Frames, datums and paths on expressions and
+datums on datums (docs/modeling/README.md#datums-on-datums), `set_mate {a?,
+b?}` re-anchoring a mate in place and a variable edit's `regen` naming the
+assemblies it broke (docs/assemblies/README.md), reference parts
+(docs/modeling/derived.md#reference-parts), dependency keys so a moved node
+rebuilds only what reads it (docs/modeling/README.md), and the skeleton
+Frame gizmo with coordinate folding (docs/variables/README.md). The
+pre-study (`generators/fs_ev/prestudy_skeleton.py`) is the corner this was
+measured on. What is left is the generator: `generators/fs_ev/` still
+replaces projects, and feature ids are what mates, routes and Derived
+filters name, so a rebuilt skeleton would dangle every one.
 
 ## Shape of the fix
 
@@ -117,7 +43,7 @@ needs it).
 - **The skeleton is a part document**, `Skeleton`, in the car's project: a
   Frame per hardpoint and node on those variables, axes and planes on the
   Frames (pivot axes, axle planes, the ground), layout sketches and
-  envelope bodies. It is a reference part (stage 3), placed fixed at the
+  envelope bodies. It is a reference part, placed fixed at the
   identity in `Car` and in each sub-assembly that mates to it.
 - **A part takes its shape from the variables**: its own Frames on the
   point's variables, a datum through two of them for an axis, its
@@ -138,71 +64,7 @@ needs it).
   whose recorded values no longer match the project: the "did not follow"
   list, without an app feature.
 
-The order below puts first what makes the pre-study's own run honest
-(stage 2) and what makes each edit cheap enough to iterate on (stage 4).
-
-### Stage 2: assemblies follow their parts
-
-An assembly already follows a part a variable changed
-(docs/assemblies/README.md#assemblies-follow-their-parts). Left:
-
-- The answer's `regen` names an assembly the follow-up solve left with
-  errored or held-apart mates, as a part's broken features are named
-  (CLAUDE.md, "Refuse, don't substitute").
-- `set_mate {a?, b?}` replaces a mate's connectors in place (a `pattern`
-  anchor among them, docs/assemblies/README.md#pattern-mates), keeping its
-  id, so relations, motion studies and configurations that name it keep
-  resolving; a connector that does not resolve is refused naming what the
-  occurrence's part has, and nothing changes. One undo step.
-
-### Stage 3: reference parts
-
-A part document's `reference: true` (`set_part_reference`, a checkbox in
-the Variables panel beside Source): every body of the part is stamped
-reference at the end of regeneration, and a part with no body counts as
-one. Its occurrences are no BOM row and need no source (`check_sources`
-skips them); mass, clash, contact, attachment, FEM, export and drawing
-views already skip its bodies. In an assembly a reference body is drawn as
-a part tab draws one (translucent, no outline, pickable for a mate) when
-the view's **Reference geometry** option is on, the default in the
-viewport; a `render_still` and `export_visual` never draw it. A reference
-part's Frames are drawn as triads under the same option, so the skeleton
-is visible in the car.
-
-Format: vNEXT (the part's `reference`).
-
-### Stage 4: an edit costs what it changes
-
-- **Dependency keys for the tube features.** A feature that declares what
-  it reads (`Curve3D`, `Pipe`, `Cope`, the datums) keys on its own JSON
-  plus the keys of the features and bodies it reads (`VisitFeatureRefs`,
-  its target bodies) instead of everything before it; the rest keep the
-  chain. A moved node then rebuilds its members and the copes on them, not
-  the frame's 92 copes. The cope's volume check is reused when its inputs'
-  keys are.
-- **The renderer re-syncs what changed.** `SyncProjectScope` stops forcing
-  a full resync; the assembly renderer keeps every part whose document
-  version did not move, as an edit in a part tab does.
-- **A variable edit dirties what it changed.** A part whose regeneration
-  changed nothing is not marked edited, so autosave writes only the parts
-  the edit reached.
-- The two hash observations above: a regenerated part whose bodies equal
-  its baked ones keeps its hash, and the assembly's hash already covers
-  connectors through placements, which is enough for results keyed on it;
-  a test pins both.
-
-### Stage 5: moving a point in the viewport
-
-A skeleton Frame whose origin coordinates are each a bare variable name
-gets a translate gizmo in the part tab and, for a reference part's Frame,
-in the assembly: dragging writes the three variables as one undo step and
-syncs the project once on release (a preview moves the triad only). A
-coordinate that is a longer expression is locked on that axis, saying why.
-The Variables panel folds names by their prefix up to the last `_x/_y/_z`,
-so 400 coordinates read as 130 points. It needs stage 4: a release that
-re-meshes the car is 5 s.
-
-### Stage 6: the generator writes into a project
+### The generator writes into a project
 
 `generators/fs_ev/fs_skeleton.py`: the names (`hp_<axle>_<point>`,
 `node_<name>`), `sync(d, solution)` that sets variables and adds a missing
@@ -211,7 +73,7 @@ Frame but never deletes or recreates one (ids are what everything names),
 the per-part record and `--stale`. A stage that used to start from
 `new_project` opens the car's project and updates it; `--force` still
 rebuilds an area from nothing, re-binding by Frame name. Existing mates
-move onto skeleton Frames with stage 2's `set_mate`, so the relations,
+move onto skeleton Frames with `set_mate {a, b}`, so the relations,
 motion studies and configurations that name them survive.
 
 Each area then lands by itself and leaves the others baked:
@@ -238,33 +100,12 @@ Each area then lands by itself and leaves the others baked:
 
 ## Files
 
-- Pre-study: `generators/fs_ev/prestudy_skeleton.py`; output in
-  `scratch/fs_ev/prestudy/` and `scratch/fs_ev/prestudy-skeleton.md`.
-- Stage 2: src/remote/RemoteAssembly.cpp (`set_mate` and its row),
-  src/remote/RemoteProject.cpp (`set_variable`'s `regen`),
-  src/ui/AssemblyActions.cpp; tests/test_assembly.cpp,
-  tests/regen_honesty_smoke.py; docs/assemblies/README.md.
-- Stage 3: src/core/Document.{h,cpp}, src/core/io/Serialization.cpp,
-  src/ui/Bom.cpp, src/ui/PartSources.cpp, src/ui/RendererSync.cpp,
-  src/ui/SourcePanel.cpp, src/ui/ViewActions.cpp,
-  src/remote/RemoteModeling.cpp, RemoteSources.cpp; tests/bom_smoke.py,
-  test_derived.cpp, a GUI test; docs/modeling/derived.md,
-  docs/assemblies/README.md, format.md.
-- Stage 4: src/core/Document.{h,cpp} (the key), src/core/features/
-  CopeFeature.cpp, PipeFeature.cpp, CurveFeature.cpp, src/ui/VariableActions.cpp,
-  src/ui/RendererSync.cpp, src/core/io/GeometryCache.{h,cpp}, the autosave
-  dirty flag; tests/test_document.cpp, test_tube.cpp, test_variables.cpp,
-  a cost check in tests/open_big_assembly_smoke.py's shape;
-  docs/modeling/README.md, docs/performance/README.md (a `tools/bench.py`
-  workload: the pre-study's two car edits).
-- Stage 5: src/ui/GizmoInput.cpp, src/ui/Overlays.cpp,
-  src/ui/VariableActions.cpp, VariablesPanel.cpp; GUI tests;
-  docs/variables/README.md.
-- Stage 6: generators/fs_ev/fs_skeleton.py, fs_hardpoints.py,
-  fs_suspension.py, susp_hardware.py, stage_suspension.py, fs_frame.py,
-  stage_frame.py, fs_mount.py, stage_systems.py, fs_systems.py,
-  stage_accumulator.py, fs_aero.py, fs_bodywork.py, stage_controls.py,
-  stage_car.py, build.py, README.md.
+generators/fs_ev/fs_skeleton.py, fs_hardpoints.py, fs_suspension.py,
+susp_hardware.py, stage_suspension.py, fs_frame.py, stage_frame.py,
+fs_mount.py, stage_systems.py, fs_systems.py, stage_accumulator.py,
+fs_aero.py, fs_bodywork.py, stage_controls.py, stage_car.py, build.py,
+README.md; `generators/fs_ev/skeleton_follow.py` (below), grown from
+`prestudy_skeleton.py`.
 
 ## Verification
 
@@ -273,26 +114,16 @@ Each area then lands by itself and leaves the others baked:
   fixed set of points 5 mm by `set_variable`; every part the record says
   depends on it has a new digest or is on `--stale`'s list, no other part
   changed, every occurrence mated to a moved Frame moved without a
-  `solve_assembly`, the call's own `regen` names anything it (stage 2)
-  broke, joint mates off their tubes answer `held_apart`; set it back and
-  every digest returns. The GUI path once per area: the same point through
-  the Variables panel and, after stage 5, dragged.
+  `solve_assembly`, the call's own `regen` names anything it broke, joint
+  mates off their tubes answer `held_apart`; set it back and every digest
+  returns. The GUI path once per area: the same point through the
+  Variables panel and dragged.
 - **Receipts unchanged.** With no variable moved, each converted area's
   receipts (`suspension.json`'s requirements and motion values, the frame's
   rule checks and `check_frame`, the car's clash list, BOM and mass, the
   route clearances) equal the ones from before its conversion; the
   skeleton adds no BOM row, no mass and no clash.
-- **Regeneration bounded.** The pre-study's numbers are the baseline: an
-  unread variable 0.06-0.19 s, the frame's first node 12-20 s, a window
-  re-meshing the car 4.5-5.5 s. After stage 4 the frame node answers in
-  the time of its members and their copes, an unread variable re-meshes
-  nothing, and the `bench.py` workload holds both against its own history.
-- **App features.** Stage 2: `set_mate`
-  re-anchors a mate a relation names and the relation still drives it; a
-  connector that does not resolve is refused with nothing changed. Stage 3:
-  a reference part weighs nothing, is no BOM row, clashes with nothing, is
-  absent from a still and present in the viewport. A v272 golden for the
-  format change (`v272-reference-part`) with their rows in format.md's pending table.
-- `tools/test-fast.sh`, `tools/ctest -L 'sketch|solver|assembly|tube'`,
-  the GUI suite, `tools/ctest -L pygui -j1`, the action matrix, and the
-  fs_ev generator.
+- **Regeneration bounded.** A frame node moved answers in the time of its
+  members and their copes, and an unread variable re-meshes nothing, on the
+  converted car as on the pre-study's corner.
+- The fs_ev generator, and `tools/ctest -L pygui -j1`.
