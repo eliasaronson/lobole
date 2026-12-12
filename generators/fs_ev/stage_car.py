@@ -412,7 +412,7 @@ def splits(data):
         "how": "front = (wheelbase - x_cog) / wheelbase; left = 0.5 + "
         "y_cog / track at the CoG's x (tracks interpolated front to rear)",
         "target_front_pct": [lo, hi],
-        "front_in_target": lo <= 100 * front <= hi}
+        "front_in_target": bool(lo <= 100 * front <= hi)}
 
 
 def clearance(d, data, rows):
