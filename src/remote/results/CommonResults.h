@@ -123,6 +123,32 @@ struct RegenSummary {
 LOBOLE_RESULT(RegenSummary, ok, failed, warnings, owners, unbuilt, assemblies,
               executed, cached)
 
+struct ProjectRegenJobFailed {
+  std::string owner;
+  std::string error;
+};
+LOBOLE_RESULT(ProjectRegenJobFailed, owner, error)
+
+struct ProjectRegenJob {
+  std::string job;
+  std::vector<ProjectRegenJobFailed> failed;
+};
+LOBOLE_RESULT(ProjectRegenJob, job, failed)
+
+struct ProjectRegenDrawing {
+  std::string drawing;
+  std::vector<RegenAssemblyFailed> failed;
+};
+LOBOLE_RESULT(ProjectRegenDrawing, drawing, failed)
+
+// The active part's regen, and beside it every assembly, job and drawing
+// whose expressions no longer stand after a project-scope edit.
+struct ProjectRegenSummary : RegenSummary {
+  std::optional<std::vector<ProjectRegenJob>> jobs;
+  std::optional<std::vector<ProjectRegenDrawing>> drawings;
+};
+LOBOLE_RESULT_EXTENDS(ProjectRegenSummary, RegenSummary, jobs, drawings)
+
 // --- the digest: what a mutating verb built, beside its regen ------------
 
 struct DigestMesh {

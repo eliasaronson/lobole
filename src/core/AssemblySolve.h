@@ -639,6 +639,22 @@ std::expected<PathHit, std::string> ResolvePath(const AssemblyDocument& top,
                                                 const AssemblyResolver& asmById,
                                                 int maxDepth = 8);
 
+// Resolves an occurrence chain of ids (e.g. [2, 17] for "2/17") down into
+// sub-assemblies. Sets `flexible` if any ancestor along the chain is a
+// flexible placement; returns nullptr and fills `why` when a step is gone.
+const Occurrence* OccurrenceAtChain(const AssemblyDocument& top,
+                                    const std::vector<uint64_t>& chain,
+                                    const AssemblyResolver& asmById,
+                                    std::string* why = nullptr,
+                                    bool* flexible = nullptr);
+
+// The visible, non-reference bodies placed at or under an occurrence chain,
+// transformed into `top`'s world frame.
+std::vector<Body> OccurrenceChainBodies(const AssemblyDocument& top,
+                                        const PartResolver& partById,
+                                        const AssemblyResolver& asmById,
+                                        const std::vector<uint64_t>& chain);
+
 // Would placing `refId` (of kind `kind`) into `host` close a cycle? Used to
 // refuse the occurrence at add time instead of discovering it at render time.
 bool WouldCycle(const AssemblyDocument& host, uint64_t hostSlotId,

@@ -13,9 +13,20 @@
 #include <memory>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
+class AssemblyDocument;
+
 namespace ui {
+
+// Every unique (partId, configurationId) and assembly slot id reachable
+// beneath `root` (matching MotionRun's CopySubtree walk).
+struct SubtreeRefs {
+  std::vector<std::pair<uint64_t, uint64_t>> partConfigs;
+  std::vector<uint64_t> assemblies;
+};
+SubtreeRefs WalkSubtree(AppState& state, const AssemblyDocument& root);
 
 struct AppState;
 

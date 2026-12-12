@@ -892,6 +892,8 @@ ProjectExprProblems ProjectExprProblemsOf(ui::AppState& state) {
   return out;
 }
 
+} // namespace
+
 // Adds them to `regen` (a bare ok one when the edit had no part to
 // regenerate), which is then not ok. Silent when every one stands.
 void AddProjectRegen(ui::AppState& state,
@@ -909,6 +911,8 @@ void AddProjectRegen(ui::AppState& state,
     regen->drawings = std::move(pr.drawings);
   regen->ok = false;
 }
+
+namespace {
 
 // A variable or table edit's regen and digest: the active part's against
 // `before`, and every assembly, job and drawing it broke.

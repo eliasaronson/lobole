@@ -124,31 +124,8 @@ struct TableList {
 LOBOLE_RESULT(TableList, tables)
 
 // A job's number whose expression does not stand.
-struct ProjectRegenJobFailed {
-  std::string owner;
-  std::string error;
-};
-LOBOLE_RESULT(ProjectRegenJobFailed, owner, error)
-
-struct ProjectRegenJob {
-  std::string job;
-  std::vector<ProjectRegenJobFailed> failed;
-};
-LOBOLE_RESULT(ProjectRegenJob, job, failed)
-
-struct ProjectRegenDrawing {
-  std::string drawing;
-  std::vector<RegenAssemblyFailed> failed;
-};
-LOBOLE_RESULT(ProjectRegenDrawing, drawing, failed)
-
-// The active part's regen, and beside it every assembly, job and drawing
-// whose expressions no longer stand after a project-scope edit.
-struct ProjectRegenSummary : RegenSummary {
-  std::optional<std::vector<ProjectRegenJob>> jobs;
-  std::optional<std::vector<ProjectRegenDrawing>> drawings;
-};
-LOBOLE_RESULT_EXTENDS(ProjectRegenSummary, RegenSummary, jobs, drawings)
+// ProjectRegenJobFailed..ProjectRegenSummary live in CommonResults.h so
+// RequirementsResults.h (which ProjectResults.h includes) can share them.
 
 // A call that edits the project's variables or tables: the active part's
 // regen and digest (absent with no part open; `regen` then only when an

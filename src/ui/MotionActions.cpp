@@ -30,6 +30,23 @@
 #include <thread>
 
 namespace ui {
+
+SubtreeRefs WalkSubtree(AppState& state, const AssemblyDocument& root) {
+  SubtreeRefs refs;
+  const assembly::PartResolver resolve = PartResolverFor(state);
+  const assembly::AssemblyResolver asmResolve = AssemblyResolverFor(state);
+  refs.partConfigs = assembly::SubtreePartConfigurations(root, asmResolve);
+  std::set<uint64_t> seenAssemblies;
+  for (const auto& [slotId, version] :
+       assembly::SubtreeVersions(root, resolve, asmResolve)) {
+    (void)version;
+    if (AssemblyDocById(state, slotId) != nullptr &&
+        seenAssemblies.insert(slotId).second)
+      refs.assemblies.push_back(slotId);
+  }
+  return refs;
+}
+
 namespace {
 
 std::string RevisionOf(AppState& state, const AssemblyDocument& asmDoc,
@@ -78,22 +95,18 @@ struct MotionRun {
 // Copies of every document under the assembly, and a resolver over them.
 void CopySubtree(AppState& state, MotionRun& run) {
   const assembly::PartResolver resolve = PartResolverFor(state);
+  const SubtreeRefs refs = WalkSubtree(state, *state.assembly);
   // One copy per (part, configuration), not per occurrence: a part placed
   // four times built four Documents to overwrite each other (16 copies for
   // 10 parts on the SO-101 gripper). CopyWithGeometry, not a plain copy: a
   // plain one ends in a Regenerate that re-executes every boolean in the
   // part -- 54% of a profile of this call -- and the run only READS it.
-  for (const auto& key : assembly::SubtreePartConfigurations(
-           *state.assembly, AssemblyResolverFor(state)))
+  for (const auto& key : refs.partConfigs)
     if (const Document* pd = resolve(key.first, key.second))
       run.parts[key] = Document::CopyWithGeometry(*pd);
-  for (const auto& [slotId, version] : assembly::SubtreeVersions(
-           *state.assembly, resolve, AssemblyResolverFor(state))) {
-    (void)version;
-    if (run.assemblies.count(slotId) == 0)
-      if (const AssemblyDocument* ad = AssemblyDocById(state, slotId))
-        run.assemblies[slotId] = std::make_unique<AssemblyDocument>(*ad);
-  }
+  for (const uint64_t slotId : refs.assemblies)
+    if (const AssemblyDocument* ad = AssemblyDocById(state, slotId))
+      run.assemblies[slotId] = std::make_unique<AssemblyDocument>(*ad);
 }
 
 assembly::PartResolver PartsOf(MotionRun& run) {
@@ -886,7 +899,7 @@ bool StartMotionPlayback(AppState& state, uint64_t studyId, std::string* why) {
     state.motionPlaybackPos = 0.0; // a new study starts at its beginning
   state.motionPlaybackStudy = studyId;
   state.motionPlaying = true;
-  state.motionPlaybackLastTick = -1.0;      // the first tick sets the clock
+  state.motionPlaybackLastTick = -1.0;          // the first tick sets the clock
   state.gpu.syncedDocumentVersion = UINT64_MAX; // pickers follow the pose
   return true;
 }

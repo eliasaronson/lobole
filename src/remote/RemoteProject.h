@@ -6,6 +6,7 @@
 #include "remote/RemoteHelpers.h"
 #include "remote/RemoteParking.h"
 #include "remote/RpcParams.h"
+#include "remote/results/CommonResults.h"
 #include <nlohmann/json.hpp>
 
 #include <memory>
@@ -54,5 +55,10 @@ std::unique_ptr<Parking> ParkImportRequest(ui::AppState& state,
 
 // One row per RPC this module dispatches (for the describe endpoint).
 std::span<const MethodDoc> ProjectMethodDocs();
+
+// Attaches any broken assembly/job/drawing expression problems to `regen`
+// (creating it with ok: true first when absent).
+void AddProjectRegen(ui::AppState& state,
+                     std::optional<ProjectRegenSummary>& regen);
 
 } // namespace remote
