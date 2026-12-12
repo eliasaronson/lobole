@@ -424,6 +424,7 @@ set(core_sources
     src/core/PrintSettings.cpp
     src/core/PrintedMass.cpp
     src/core/PartSource.cpp
+    src/core/MassBasis.cpp
     src/core/SheetMetal.cpp
     src/core/features/BaseFlangeFeature.cpp
     src/core/features/EdgeFlangeFeature.cpp

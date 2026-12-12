@@ -1239,7 +1239,7 @@ int TowardFromGravity(const AssemblyDocument& asmDoc, const Relation& r,
     if (!part)
       continue;
     std::string err;
-    const auto mass = Measure::MassOfBodies(part->GetBodies(), &err);
+    const auto mass = Measure::MassOfPart(*part, &err);
     if (!mass)
       continue;
     // The weight: grams where a material says, else the volume (the sign

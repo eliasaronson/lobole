@@ -349,8 +349,8 @@ BomTable ComputeBomOf(AppState& state,
     } else if (const Measure::LaidUpBodies laid =
                    LaidUpOf(state, inst.partId, inst.configurationId, *part,
                             inst.material, fresh.partName, &table.warnings);
-               const auto mass = Measure::MassOfBodies(
-                   part->GetBodies(), nullptr, inst.material, &laid)) {
+               const auto mass =
+                   Measure::MassOfPart(*part, nullptr, inst.material, &laid)) {
       fresh.unitVolume = mass->volume;
       fresh.massKnown = mass->massKnown;
       fresh.unitMassG = mass->massG;
@@ -463,8 +463,8 @@ BomTable ComputeBomOf(AppState& state,
     }
     Folded& f = folded[*into];
     f.balls++;
-    const auto mass = Measure::MassOfBodies(b.inst->part->GetBodies(), nullptr,
-                                            b.inst->material);
+    const auto mass =
+        Measure::MassOfPart(*b.inst->part, nullptr, b.inst->material);
     if (!mass || !mass->massKnown) {
       table.rows[*into].massKnown = false;
       continue;

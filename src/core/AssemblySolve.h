@@ -699,6 +699,8 @@ struct OccurrenceMass {
   std::vector<std::string> overridden;
   // Its bodies weighed as laid up (Measure::DocumentMass::laidUp).
   std::vector<std::string> laidUp;
+  // Grams by source (Measure::DocumentMass::bySource); valid when massKnown.
+  std::map<std::string, double> bySource;
 };
 
 // The inertia of masses about their common centre, world axes, g mm^2: each
@@ -735,6 +737,8 @@ struct AssemblyMass {
   std::vector<std::string> overridden;
   // "<occurrence path>/<body>" for every body weighed as laid up.
   std::vector<std::string> laidUp;
+  // Grams by source, every occurrence's summed; valid when massKnown.
+  std::map<std::string, double> bySource;
 };
 
 // The bodies of a leaf that a simulation lays up, by body index: what

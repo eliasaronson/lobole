@@ -80,7 +80,9 @@ def main():
         mp = d.call("mass_properties")
         row = mp["bodies"][0]
         expect(row["mass_source"] == "mass_override", f"source: {row}")
-        expect(row["mass_override"] == {"mass_g": 900.0}, f"given: {row}")
+        # No basis given: reported as unset, never as one of the three.
+        expect(row["mass_override"] == {"mass_g": 900.0, "basis": "unset"},
+               f"given: {row}")
         expect(row["material"] == "rubber", f"still rubber: {row}")
         expect(close(row["mass_g"], 900.0), f"mass: {row}")
         expect(close(row["density"], 900.0 / 1e-6 / 1000.0),

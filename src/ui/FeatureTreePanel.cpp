@@ -66,10 +66,12 @@ void DrawMassPropertiesSection(AppState& state) {
   static const void* cachedDoc = nullptr;
   static uint64_t cachedVersion = UINT64_MAX;
   static bool cachedOk = false;
-  const uint64_t version = state.document->Version();
+  // The save stamp, not the Version: a part mass, a mass override and the
+  // source's catalogue mass move what the part weighs without a rebuild.
+  const uint64_t version = state.document->SaveStamp();
   if (cachedDoc != static_cast<const void*>(state.document.get()) ||
       cachedVersion != version) {
-    const auto m = Measure::MassOfBodies(state.document->GetBodies());
+    const auto m = Measure::MassOfPart(*state.document);
     cachedOk = m.has_value();
     if (cachedOk)
       cache = *m;
@@ -97,6 +99,18 @@ void DrawMassPropertiesSection(AppState& state) {
     for (const std::string& n : cache.overridden)
       names += (names.empty() ? "" : ", ") + n;
     TextDisabledWrapped("Includes a mass override: " + names);
+  }
+  // Where the total came from, when that is more than the materials
+  // (docs/inspect/README.md#where-a-number-came-from).
+  if (cache.massKnown &&
+      !(cache.bySource.size() == 1 && cache.bySource.count("material"))) {
+    std::string parts;
+    for (const auto& [source, g] : cache.bySource) {
+      char buf[64];
+      snprintf(buf, sizeof buf, "%.1f g", g);
+      parts += (parts.empty() ? "" : ", ") + source + " " + buf;
+    }
+    TextDisabledWrapped("By source: " + parts);
   }
   ImGui::Text("Center of mass:");
   ImGui::Text("  (%.3f, %.3f, %.3f)", cache.centerOfMass.x,

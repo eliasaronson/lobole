@@ -472,7 +472,17 @@ static constexpr MethodDoc MeasureMethods[] = {
      "`laid_up`, `laid_up` {simulation, solid_mass_g}, its centre and "
      "inertia the solid's scaled to that mass; `total.laid_up` (and an "
      "assembly occurrence's `laid_up`) names those bodies "
-     "(docs/simulation/README.md#laid-up-mass). The bbox here is MEASURED off "
+     "(docs/simulation/README.md#laid-up-mass). A part mass (set_part_mass) "
+     "is shared among the part's bodies by volume: each such body says "
+     "`mass_source` `part_mass`, and the part's `total.part_mass` says "
+     "{mass_g | from_source + catalogue_mass_g, basis, note?} "
+     "(docs/inspect/README.md#a-parts-mass). A declared mass's body row "
+     "says its `basis` (measured, datasheet, estimate or unset), and every "
+     "total whose mass is known has `by_source`: grams by `material`, "
+     "`laid_up` and each basis of what was declared, summing to the total "
+     "(`total.printed.by_source` adds `printed`) "
+     "(docs/inspect/README.md#where-a-number-came-from). The bbox here is "
+     "MEASURED off "
      "the surfaces, the same "
      "box "
      "get_state and the digest report. "
@@ -2387,6 +2397,7 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
       std::vector<assembly::PointInertia> built;
       std::vector<std::string> printedNames, solidNames;
       std::string builtWhy;
+      std::map<std::string, double> builtBySource; // as built, by source
       bool anyPrinted = false;
       std::vector<MassOccurrence> rows;
       for (size_t k = 0; k < am.occurrences.size(); k++) {
@@ -2415,8 +2426,8 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
         bool printedPart = false;
         if (const assembly::FlatInstance* inst = leafOf[k]) {
           std::string err;
-          const auto mass = Measure::MassOfBodies(inst->part->GetBodies(), &err,
-                                                  inst->material);
+          const auto mass =
+              Measure::MassOfPart(*inst->part, &err, inst->material);
           size_t i = 0;
           for (const Body& b : inst->part->GetBodies()) {
             if (b.reference)
@@ -2461,6 +2472,7 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
             printed.center_of_mass_mm = Xyz(world);
             printed.estimate = true;
             built.push_back({g, world, I});
+            builtBySource["printed"] += g;
           } else if (printedPart) {
             entry.printed.emplace().why = why;
           }
@@ -2474,9 +2486,11 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
         } else {
           entry.mass_from = "solid";
           solidNames.push_back(om.name);
-          if (om.massKnown)
+          if (om.massKnown) {
             built.push_back({om.massG, om.centerOfMass, om.inertiaGmm2});
-          else if (builtWhy.empty())
+            for (const auto& [key, g] : om.bySource)
+              builtBySource[key] += g;
+          } else if (builtWhy.empty())
             builtWhy = om.name + ": its solid mass is unknown (a body with "
                                  "no material)";
         }
@@ -2489,8 +2503,8 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
         for (const assembly::FlatInstance& inst : *flat)
           if (inst.visible && inst.part != nullptr) {
             AddMeasuredBox(all, inst.part->GetBodies(), inst.world);
-            const auto mass = Measure::MassOfBodies(inst.part->GetBodies(),
-                                                    nullptr, inst.material);
+            const auto mass =
+                Measure::MassOfPart(*inst.part, nullptr, inst.material);
             if (!mass)
               continue;
             size_t i = 0;
@@ -2517,6 +2531,8 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
         total.overridden = am.overridden;
       if (!am.laidUp.empty())
         total.laid_up = am.laidUp;
+      if (am.massKnown)
+        total.by_source = am.bySource;
       // The solid total's inertia about that centre of mass: each
       // occurrence's own carried there (parallel axis).
       if (am.massKnown) {
@@ -2548,6 +2564,7 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
           tp.center_of_mass_mm = Xyz(c);
           tp.inertia_g_mm2 = Mat3Of(assembly::InertiaAbout(built, c));
           tp.estimate = true;
+          tp.by_source = builtBySource;
         } else {
           tp.why = builtWhy;
         }
@@ -2572,6 +2589,7 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
     // Laid up as the BOM weighs it (docs/simulation/README.md#laid-up-mass),
     // by index in the list weighed.
     Measure::LaidUpBodies laid = ui::LaidUpOf(state, *massDoc);
+    const Measure::LaidUpBodies laidAll = laid;
     if (only >= 0) {
       Measure::LaidUpBodies one;
       if (const auto it = laid.find(static_cast<size_t>(only));
@@ -2583,8 +2601,25 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
       throw std::runtime_error(
           "this is a reference part, which weighs nothing; call "
           "set_part_reference {reference: false} to weigh it");
-    const std::optional<Measure::DocumentMass> mass =
-        partmeasure::MassOf(only >= 0 ? subset : bodies, &laid);
+    // The part's mass (set_part_mass), shared among its bodies: one body
+    // asked for is its share of the whole part's reading.
+    std::string shareWhy;
+    const std::optional<Measure::PartShare> share =
+        Measure::PartShareOf(*massDoc, &shareWhy);
+    if (!shareWhy.empty())
+      throw std::runtime_error("mass_properties: " + shareWhy);
+    std::optional<Measure::DocumentMass> mass;
+    if (only >= 0 && share && !bodies[only].reference) {
+      const Measure::DocumentMass all =
+          partmeasure::MassOf(bodies, &laidAll, &*share);
+      size_t at = 0;
+      for (int k = 0; k < only; k++)
+        at += bodies[k].reference ? 0 : 1;
+      mass = Measure::OnlyBody(all, at);
+    } else {
+      mass = partmeasure::MassOf(only >= 0 ? subset : bodies, &laid,
+                                 share ? &*share : nullptr);
+    }
     // The bodies MassOfBodies weighed, in its order (it skips references),
     // and each one's index among the part's bodies: a reference body before
     // a real one shifts every row after it.
@@ -2651,11 +2686,19 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
         lu.simulation = bm.laidUpIn;
         if (bm.solidMassG > 0.0)
           lu.solid_mass_g = bm.solidMassG;
-      } else if (bm.massSource != "material" && i < weighed.size()) {
+      } else if (bm.massSource != "material" && bm.massSource != "part_mass" &&
+                 i < weighed.size()) {
+        const MassOverride& mo = weighed[i]->massOverride;
         MassOverrideRow& o = entry.mass_override.emplace();
-        o.density_kg_m3 = weighed[i]->massOverride.densityKgM3;
-        o.mass_g = weighed[i]->massOverride.massG;
+        o.density_kg_m3 = mo.densityKgM3;
+        o.mass_g = mo.massG;
+        o.basis = MassBasisName(mo.basis);
+        if (!mo.note.empty())
+          o.note = mo.note;
       }
+      // Where a declared mass came from (unset where it does not say).
+      if (bm.massSource != "material" && bm.massSource != "laid_up")
+        entry.basis = MassBasisName(bm.basis);
       if (bm.massKnown) {
         entry.density = bm.density;
         entry.mass_g.emplace(bm.massG);
@@ -2703,6 +2746,19 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
     if (!mass->laidUp.empty())
       total.laid_up = mass->laidUp; // weighed as a simulation lays up
     if (mass->massKnown)
+      total.by_source = mass->bySource;
+    if (const PartMass& pm = massDoc->GetPartMass(); pm.Any()) {
+      MassPartMass& row = total.part_mass.emplace();
+      row.mass_g = pm.massG;
+      if (pm.fromSource) {
+        row.from_source = true;
+        row.catalogue_mass_g = massDoc->PartSource().catalogueMassG;
+      }
+      row.basis = MassBasisName(pm.basis);
+      if (!pm.note.empty())
+        row.note = pm.note;
+    }
+    if (mass->massKnown)
       total.inertia_g_mm2 = Mat3Of(mass->inertiaGmm2);
     else
       total.inertia_why = "a body has no material (set_material), so its "
@@ -2713,6 +2769,7 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
         tp.mass_g = printedG;
         tp.center_of_mass_mm = Xyz(printedMoment / printedG);
         tp.estimate = true;
+        tp.by_source = std::map<std::string, double>{{"printed", printedG}};
       } else {
         tp.why = printedWhy;
       }

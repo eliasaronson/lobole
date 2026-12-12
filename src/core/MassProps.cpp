@@ -4,7 +4,11 @@
 #include "core/MassProps.h"
 
 #include "cad/CADMaterials.h"
+#include "core/Document.h"
 #include "core/mesh/TriMesh.h"
+
+#include <algorithm>
+#include <cmath>
 
 namespace Measure {
 
@@ -31,7 +35,8 @@ std::optional<double> OverrideDensity(const Body& body, double volumeMm3) {
 std::optional<DocumentMass> MassOfBodies(const std::vector<Body>& bodies,
                                          std::string* error,
                                          const std::string& materialOverride,
-                                         const LaidUpBodies* laidUp) {
+                                         const LaidUpBodies* laidUp,
+                                         const PartShare* partShare) {
   DocumentMass out;
   // Both moments, because which one is the centre is known only at the end:
   // by mass when every body's density is known, else the volume centroid
@@ -138,15 +143,93 @@ std::optional<DocumentMass> MassOfBodies(const std::vector<Body>& bodies,
       for (int r = 0; r < 3; r++)
         for (int c = 0; c < 3; c++)
           bm.inertiaGmm2[c][r] = mp.inertia[r][c] * density * 1e-6;
-      out.massG += bm.massG;
-      massMoment += bm.centerOfMass * bm.massG;
-    } else {
-      out.massKnown = false;
     }
+    if (bm.massSource == "density_override" || bm.massSource == "mass_override")
+      bm.basis = body.massOverride.basis;
     out.volume += mp.volume;
     volumeMoment += bm.centerOfMass * mp.volume;
     out.bodies.push_back(std::move(bm));
   }
+  // The part's mass (PartMass), shared by volume among every body that
+  // does not state its own mass_g: those keep theirs, the rest weigh what
+  // is left, whatever their material or density says.
+  if (partShare != nullptr) {
+    double fixed = 0.0, shareVolume = 0.0;
+    for (const BodyMass& bm : out.bodies)
+      if (bm.massSource == "mass_override")
+        fixed += bm.massG;
+      else
+        shareVolume += bm.volume;
+    const double left = partShare->massG - fixed;
+    if (left < -1e-9 * partShare->massG) {
+      if (error)
+        *error = "the part weighs " + std::to_string(partShare->massG) +
+                 " g (its part mass), less than the " + std::to_string(fixed) +
+                 " g its bodies' own mass_g overrides state";
+      return std::nullopt;
+    }
+    if (!(shareVolume > 0.0) && left > 1e-9 * partShare->massG) {
+      if (error)
+        *error = "the part weighs " + std::to_string(partShare->massG) +
+                 " g (its part mass), but every body states its own mass_g "
+                 "(" +
+                 std::to_string(fixed) + " g): no body is left to take the " +
+                 std::to_string(left) + " g between them";
+      return std::nullopt;
+    }
+    std::vector<std::string> overridden;
+    for (BodyMass& bm : out.bodies) {
+      if (bm.massSource == "mass_override") {
+        overridden.push_back(bm.name);
+        continue;
+      }
+      if (bm.massSource == "laid_up") // the part's mass wins over it
+        out.laidUp.erase(
+            std::remove(out.laidUp.begin(), out.laidUp.end(), bm.name),
+            out.laidUp.end());
+      bm.massSource = "part_mass";
+      bm.basis = partShare->basis;
+      bm.laidUpIn.clear();
+      bm.massKnown = true;
+      bm.massG = shareVolume > 0.0 ? left * bm.volume / shareVolume : 0.0;
+      bm.density = bm.volume > 0.0 ? bm.massG / (bm.volume * 1e-6) : 0.0;
+      for (int r = 0; r < 3; r++)
+        for (int c = 0; c < 3; c++)
+          bm.inertiaGmm2[c][r] = bm.inertia[r][c] * bm.density * 1e-6;
+      // A mass past what a double can spread over a body's volume: refused
+      // rather than weighed as infinite (or NaN downstream).
+      bool finite = std::isfinite(bm.density);
+      for (int r = 0; r < 3; r++)
+        for (int c = 0; c < 3; c++)
+          finite = finite && std::isfinite(bm.inertiaGmm2[c][r]);
+      if (!finite) {
+        if (error)
+          *error = "the part weighs " + std::to_string(partShare->massG) +
+                   " g (its part mass): over body '" + bm.name +
+                   "' that is a density and an inertia past any number";
+        return std::nullopt;
+      }
+      overridden.push_back(bm.name);
+    }
+    out.overridden = std::move(overridden);
+  }
+  for (const BodyMass& bm : out.bodies) {
+    if (!bm.massKnown) {
+      out.massKnown = false;
+      continue;
+    }
+    out.massG += bm.massG;
+    massMoment += bm.centerOfMass * bm.massG;
+    // What part of the total each source is (by_source): the material's,
+    // a laid-up one, or a declared one by its basis.
+    const std::string key =
+        bm.massSource == "material" || bm.massSource == "laid_up"
+            ? bm.massSource
+            : std::string(MassBasisName(bm.basis));
+    out.bySource[key] += bm.massG;
+  }
+  if (!out.massKnown)
+    out.bySource.clear();
   if (out.massKnown && out.massG > 0.0) {
     out.centerOfMass = massMoment / out.massG;
     // Each body's own, carried to the common centre (parallel axis).
@@ -161,6 +244,56 @@ std::optional<DocumentMass> MassOfBodies(const std::vector<Body>& bodies,
         out.volume > 0.0 ? volumeMoment / out.volume : glm::dvec3(0.0);
   if (!out.massKnown)
     out.massG = 0.0;
+  return out;
+}
+
+std::optional<PartShare> PartShareOf(const Document& part, std::string* why) {
+  const PartMass& pm = part.GetPartMass();
+  if (!pm.Any())
+    return std::nullopt;
+  if (pm.massG)
+    return PartShare{*pm.massG, pm.basis};
+  const partsource::Source& src = part.PartSource();
+  if (src.kind == partsource::Kind::Bought && src.catalogueMassG)
+    return PartShare{*src.catalogueMassG, pm.basis};
+  if (why)
+    *why = "the part weighs its source's catalogue mass (set_part_mass "
+           "from_source), and its source gives none: set one with "
+           "set_part_source catalogue_mass_g, or state the mass";
+  return std::nullopt;
+}
+
+std::optional<DocumentMass> MassOfPart(const Document& part, std::string* error,
+                                       const std::string& materialOverride,
+                                       const LaidUpBodies* laidUp) {
+  std::string why;
+  const std::optional<PartShare> share = PartShareOf(part, &why);
+  if (!why.empty()) {
+    if (error)
+      *error = why;
+    return std::nullopt;
+  }
+  return MassOfBodies(part.GetBodies(), error, materialOverride, laidUp,
+                      share ? &*share : nullptr);
+}
+
+DocumentMass OnlyBody(const DocumentMass& all, size_t i) {
+  DocumentMass out;
+  const BodyMass& bm = all.bodies.at(i);
+  out.bodies = {bm};
+  out.volume = bm.volume;
+  out.centerOfMass = bm.centerOfMass;
+  out.massKnown = bm.massKnown;
+  out.massG = bm.massKnown ? bm.massG : 0.0;
+  out.inertiaGmm2 = bm.inertiaGmm2;
+  if (bm.massSource != "material" && bm.massSource != "laid_up")
+    out.overridden = {bm.name};
+  if (bm.massSource == "laid_up")
+    out.laidUp = {bm.name};
+  if (bm.massKnown)
+    out.bySource[bm.massSource == "material" || bm.massSource == "laid_up"
+                     ? bm.massSource
+                     : std::string(MassBasisName(bm.basis))] = bm.massG;
   return out;
 }
 

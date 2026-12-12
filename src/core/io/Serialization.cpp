@@ -432,6 +432,18 @@ json DocumentEnvelope(const Document& doc) {
   // (docs/assemblies/README.md#part-sources).
   if (doc.PartSource().IsSet())
     j["source"] = partsource::ToJson(doc.PartSource());
+  if (const PartMass& pm = doc.GetPartMass(); pm.Any()) { // vNEXT
+    json m = json::object();
+    if (pm.massG)
+      m["mass_g"] = *pm.massG;
+    if (pm.fromSource)
+      m["from_source"] = true;
+    if (pm.basis != MassBasis::Unset)
+      m["basis"] = MassBasisName(pm.basis);
+    if (!pm.note.empty())
+      m["note"] = pm.note;
+    j["part_mass"] = m;
+  }
   if (doc.RouteOwnerOf().IsSet()) // v260
     j["route"] = {{"assembly", doc.RouteOwnerOf().assembly},
                   {"route", doc.RouteOwnerOf().route}};
@@ -1199,6 +1211,7 @@ constexpr std::initializer_list<std::string_view> kPartEnvelopeKeys = {
     "print_settings",
     "hand_names",
     "source",
+    "part_mass",
     "route",
     "reference",
     "features",
@@ -1296,6 +1309,34 @@ void ReadPartEnvelope(const json& j, Document& doc) {
   }
   if (j.contains("source")) // v249
     doc.SetPartSource(partsource::FromJson(j.at("source")));
+  if (j.contains("part_mass")) { // vNEXT: what the whole part weighs
+    const json& mj = j.at("part_mass");
+    readctx::RefuseUnknownKeys(mj, {"mass_g", "from_source", "basis", "note"},
+                               "part_mass");
+    PartMass pm;
+    if (mj.contains("mass_g"))
+      pm.massG = mj.at("mass_g").get<double>();
+    if (mj.contains("from_source")) {
+      if (!mj.at("from_source").is_boolean() ||
+          !mj.at("from_source").get<bool>())
+        throw std::runtime_error("part_mass.from_source is true or absent");
+      pm.fromSource = true;
+    }
+    if (mj.contains("basis")) {
+      const std::string b = mj.at("basis").get<std::string>();
+      if (!MassBasisFromString(b, pm.basis))
+        throw std::runtime_error("part_mass: basis '" + b +
+                                 "' is not one of: " + MassBasisList());
+    }
+    if (mj.contains("note"))
+      pm.note = mj.at("note").get<std::string>();
+    if (!pm.Any())
+      throw std::runtime_error("part_mass sets neither mass_g nor "
+                               "from_source");
+    if (const std::string why = PartMassRefusal(pm); !why.empty())
+      throw std::runtime_error("part_mass: " + why);
+    doc.SetPartMass(std::move(pm));
+  }
   if (j.contains("route")) { // v260: the route this part is the output of
     const json& rj = j.at("route");
     readctx::RefuseUnknownKeys(rj, {"assembly", "route"}, "route owner");

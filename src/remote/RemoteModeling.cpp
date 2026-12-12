@@ -22,6 +22,7 @@
 #include "core/HeavyBuild.h"
 #include "core/ImportAlign.h"
 #include "core/Literals.h"
+#include "core/MassProps.h"
 #include "core/Primitives.h"
 #include "core/PrintSplit.h"
 #include "core/Units.h"
@@ -1196,8 +1197,13 @@ static constexpr MethodDoc ModelingMethods[] = {
      "of mass, inertia_g_mm2; each body row says mass_source: material | "
      "density_override | mass_override, a total lists `overridden`), the "
      "BOM, requirements, motion, an occurrence's material, and a study's "
-     "density (modal, gravity). Returns regen and digest.",
-     "density_kg_m3?:number, mass_g?:number, feature_id?:int>=0, "
+     "density (modal, gravity). basis (measured, datasheet or estimate) "
+     "and note say where the number came from (unset is reported as "
+     "unset); only with a value. Under a part mass (set_part_mass) a "
+     "mass_g that would weigh more than the part is refused. Returns regen "
+     "and digest.",
+     "density_kg_m3?:number, mass_g?:number, basis?:string, note?:string, "
+     "feature_id?:int>=0, "
      "body?:int>=0, body_name?:string, expect_revision?:revision",
      remote::NeedsPart | remote::Deferrable,
      remote::Returns<GuardedPartEdit>()},
@@ -3364,8 +3370,27 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
       o.densityKgM3 = p.at("density_kg_m3").get<double>();
     if (p.contains("mass_g"))
       o.massG = p.at("mass_g").get<double>();
+    if (p.contains("basis")) {
+      const std::string b = p.at("basis").get<std::string>();
+      if (!MassBasisFromString(b, o.basis))
+        throw std::runtime_error("set_mass_override: basis '" + b +
+                                 "' is not one of: " + MassBasisList());
+    }
+    if (p.contains("note"))
+      o.note = p.at("note").get<std::string>();
     if (std::string why = MassOverrideRefusal(o); !why.empty())
       throw std::runtime_error(why);
+    // Under a part mass, the bodies' own mass_g may not weigh more than the
+    // part (docs/inspect/README.md#a-parts-mass): weighed as it would be.
+    if (const auto share = Measure::PartShareOf(*doc); share) {
+      std::vector<Body> trial = doc->GetBodies();
+      for (Body& b : trial)
+        if (b.createdBy == f->GetId())
+          b.massOverride = o;
+      std::string err;
+      if (!Measure::MassOfBodies(trial, &err, {}, nullptr, &*share))
+        throw std::runtime_error("set_mass_override: " + err);
+    }
     // An open body has no volume and no centre: a mass put on it would sit
     // at a centre nothing defines (docs/inspect/README.md#mass-overrides).
     for (const Body& b : doc->GetBodies())

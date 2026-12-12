@@ -1,0 +1,58 @@
+{
+  "format": "designer-document",
+  "version": 280,
+  "part_mass": {
+    "mass_g": 3550.0,
+    "basis": "datasheet",
+    "note": "AMK DD5-14-10 datasheet"
+  },
+  "features": [
+    {
+      "type": "Box",
+      "name": "Housing",
+      "id": 1,
+      "material": "aluminum_6061_t6",
+      "position": [
+        0,
+        0,
+        0
+      ],
+      "width": 100.0,
+      "height": 100.0,
+      "depth": 10.0
+    },
+    {
+      "type": "Box",
+      "name": "Cover",
+      "id": 2,
+      "material": "aluminum_6061_t6",
+      "position": [
+        200,
+        0,
+        0
+      ],
+      "width": 100.0,
+      "height": 100.0,
+      "depth": 20.0
+    },
+    {
+      "type": "Box",
+      "name": "Plate",
+      "id": 3,
+      "material": "steel",
+      "mass_override": {
+        "mass_g": 550.0,
+        "basis": "measured",
+        "note": "weighed on the bench"
+      },
+      "position": [
+        400,
+        0,
+        0
+      ],
+      "width": 100.0,
+      "height": 100.0,
+      "depth": 10.0
+    }
+  ]
+}

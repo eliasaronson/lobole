@@ -7,6 +7,7 @@
 #include "core/ElementMap.h"
 #include "core/ExprValue.h"
 #include "core/Expression.h"
+#include "core/MassBasis.h"
 #include "core/SheetMetal.h"
 #include "core/Units.h"
 
@@ -57,6 +58,10 @@ struct Appearance {
 struct MassOverride {
   std::optional<double> densityKgM3;
   std::optional<double> massG;
+  // Where the number came from (vNEXT, docs/inspect/README.md
+  // #where-a-number-came-from); only with a value.
+  MassBasis basis = MassBasis::Unset;
+  std::string note;
   bool Any() const { return densityKgM3.has_value() || massG.has_value(); }
   bool operator==(const MassOverride&) const = default;
 };

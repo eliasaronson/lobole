@@ -271,6 +271,9 @@ std::string MassOverrideRefusal(const MassOverride& o) {
   if (o.massG && bad(*o.massG))
     return "mass_g must be a positive number (grams), got " +
            std::to_string(*o.massG);
+  if (!o.Any() && (o.basis != MassBasis::Unset || !o.note.empty()))
+    return "a basis or a note says where a body's mass came from: give "
+           "density_kg_m3 or mass_g with it";
   return {};
 }
 

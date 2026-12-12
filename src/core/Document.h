@@ -581,6 +581,17 @@ public:
     MarkEdited();
   }
 
+  // ---- Part mass (vNEXT, docs/inspect/README.md#a-parts-mass) -----------
+  // What the whole part weighs (PartMass): shared among its bodies by
+  // volume at every reading. Drives no geometry, so setting it moves the
+  // save stamp and not the Version; a reader that keeps a mass keys on
+  // SaveStamp(). The caller has already refused what PartMassRefusal does.
+  const PartMass& GetPartMass() const { return m_partMass; }
+  void SetPartMass(PartMass m) {
+    m_partMass = std::move(m);
+    MarkEdited();
+  }
+
   // ---- Reference part (v275, docs/modeling/derived.md#reference-parts) ---
   // Layout / construction geometry (a skeleton, an envelope): regeneration
   // stamps every body the part makes with Body::reference = true, and a
@@ -1034,6 +1045,7 @@ private:
   std::set<uint64_t> m_kernelFaulted; // see KernelFaulted()
   HandNames m_handNames;              // saved; see GetHandNames()
   partsource::Source m_partSource;    // saved; see PartSource()
+  PartMass m_partMass;                // saved; see GetPartMass()
   bool m_reference = false;           // saved; see IsReference()
   // Mirrored()'s cache: the opposite hand and the Version it was built at.
   // Not copied (a copy builds its own), not saved.

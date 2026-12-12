@@ -124,16 +124,29 @@ struct MassPrintedTotal {
   std::optional<std::string> why;
   std::optional<std::vector<std::string>> printed;
   std::optional<std::vector<std::string>> solid;
+  std::optional<std::map<std::string, double>> by_source;
 };
 LOBOLE_RESULT(MassPrintedTotal, mass_g, center_of_mass_mm, inertia_g_mm2,
-              estimate, why, printed, solid)
+              estimate, why, printed, solid, by_source)
 
 // The override a body was weighed by (set_mass_override).
 struct MassOverrideRow {
   std::optional<double> density_kg_m3;
   std::optional<double> mass_g;
+  std::string basis;
+  std::optional<std::string> note;
 };
-LOBOLE_RESULT(MassOverrideRow, density_kg_m3, mass_g)
+LOBOLE_RESULT(MassOverrideRow, density_kg_m3, mass_g, basis, note)
+
+// The part's own mass (set_part_mass) a total was weighed by.
+struct MassPartMass {
+  std::optional<double> mass_g;
+  std::optional<bool> from_source;
+  std::optional<double> catalogue_mass_g;
+  std::string basis;
+  std::optional<std::string> note;
+};
+LOBOLE_RESULT(MassPartMass, mass_g, from_source, catalogue_mass_g, basis, note)
 
 // A body a part simulation's shells lay up.
 struct MassLaidUp {
@@ -161,13 +174,14 @@ struct MassBody {
   std::optional<remote::Nullable<MassPrintedBody>> printed;
   std::optional<remote::Nullable<MassOrientedBox>> obox_mm;
   std::string mass_source;
+  std::optional<std::string> basis;
   std::optional<MassOverrideRow> mass_override;
   std::optional<MassLaidUp> laid_up;
 };
 LOBOLE_RESULT(MassBody, bbox_max, bbox_min, body, center_of_mass_mm, inertia,
               inertia_g_mm2, inertia_why, mass_g, material, name,
               surface_area_mm2, volume_mm3, density, volume_uncertainty_mm3,
-              area_uncertainty_mm2, printed, obox_mm, mass_source,
+              area_uncertainty_mm2, printed, obox_mm, mass_source, basis,
               mass_override, laid_up)
 
 struct MassTotal {
@@ -180,10 +194,12 @@ struct MassTotal {
   std::optional<MassPrintedTotal> printed;
   std::optional<std::vector<std::string>> overridden;
   std::optional<std::vector<std::string>> laid_up;
+  std::optional<std::map<std::string, double>> by_source;
+  std::optional<MassPartMass> part_mass;
 };
 LOBOLE_RESULT(MassTotal, center_of_mass_mm, center_of_mass_from, mass_g,
               volume_mm3, inertia_g_mm2, inertia_why, printed, overridden,
-              laid_up)
+              laid_up, by_source, part_mass)
 
 // An assembly's occurrence, weighed in world space.
 struct MassOccurrence {

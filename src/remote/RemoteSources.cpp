@@ -7,6 +7,7 @@
 #include "core/AssemblySolve.h"
 #include "core/Command.h"
 #include "core/Document.h"
+#include "core/MassProps.h"
 #include "core/PartSource.h"
 #include "remote/RemoteHelpers.h"
 #include "remote/RemoteProject.h" // ResolveSlotIndex
@@ -71,6 +72,29 @@ static constexpr MethodDoc SourcesMethods[] = {
      "`failing` names the rows that do not. The `sourced` requirement "
      "reads this.",
      "assembly", NoFlags, remote::Returns<SourcesCheck>()},
+    {"set_part_mass",
+     "Say what a whole PART weighs (docs/inspect/README.md#a-parts-mass): "
+     "mass_g (grams), or from_source: true -- the catalogue_mass_g its "
+     "bought source gives (set_part_source), read at every reading so the "
+     "mass and the purchase order cannot drift apart. Shared among the "
+     "part's bodies by volume at every reading, so a body added later "
+     "takes its share and the centre of mass and inertia follow the "
+     "bodies; a body with a mass_g override of its own keeps it and is "
+     "left out of the sharing. Each body row of mass_properties then says "
+     "mass_source: part_mass, the total names it in `part_mass`, and the "
+     "mirrored hand weighs the same. basis (measured, datasheet or "
+     "estimate) and note say where the number came from; unset is "
+     "reported as unset. Neither mass_g nor from_source clears it. "
+     "REFUSED: both forms, a mass that is not positive, an unknown basis, "
+     "a basis or note with no mass, from_source on a part whose source "
+     "gives no catalogue mass, a mass below what its bodies' own mass_g "
+     "overrides state, a part with no body to weigh, a reference part. "
+     "Drives no geometry (out of the regen hash); undoable in that part's "
+     "history. `part` (name, stable id or slot index) sets it on any part, "
+     "else the active one.",
+     "mass_g?:number, from_source?:bool, basis?:string, note?:string, "
+     "part?:string|int",
+     NoFlags, remote::Returns<PartMassAnswer>()},
     {"set_part_reference",
      "Mark or unmark a PART as reference geometry "
      "(docs/modeling/derived.md#reference-parts): {reference: true|false, "
@@ -129,10 +153,11 @@ std::pair<uint64_t, std::string> SlotOf(ui::AppState& state,
   return {0, ""};
 }
 
-std::string Text(const RpcParams& p, const char* key) {
+std::string Text(const RpcParams& p, const char* key,
+                 const char* method = "set_part_source") {
   const json& v = p.at(key);
   if (!v.is_string())
-    throw std::runtime_error(std::string("set_part_source: `") + key +
+    throw std::runtime_error(std::string(method) + ": `" + key +
                              "` is text, not " + v.dump());
   return v.get<std::string>();
 }
@@ -240,11 +265,104 @@ bool HandleSourcesRpc(ui::AppState& state, Document* doc, const std::string& m,
             "set_part_source: process '" + process +
             "' is not one of: " + partsource::ProcessList());
     }
+    // A part that weighs its source's catalogue mass keeps one: losing it
+    // would leave the part's mass unknown (docs/inspect/README.md
+    // #a-parts-mass).
+    if (part.GetPartMass().fromSource &&
+        (next.kind != partsource::Kind::Bought || !next.catalogueMassG))
+      throw std::runtime_error(
+          "set_part_source: this part weighs its source's catalogue mass "
+          "(set_part_mass from_source), so its source keeps a "
+          "catalogue_mass_g; state the mass with set_part_mass first, or "
+          "clear it");
     // The same source again is no edit: no undo step.
     if (!(part.PartSource() == next))
       CommandsOf(state, part)
           .Execute(std::make_unique<SetPartSourceCommand>(next), part);
     out = remote::Answer(Describe(state, part));
+    return true;
+  }
+  if (m == "set_part_mass") {
+    // Every parameter read and checked before the part is touched.
+    // rpc-params: part
+    Document& part = PartOf(state, doc, p, "set_part_mass");
+    PartMass next;
+    if (p.contains("mass_g")) {
+      const json& v = p.at("mass_g");
+      if (!v.is_number())
+        throw std::runtime_error("set_part_mass: `mass_g` is grams, a "
+                                 "number, not " +
+                                 v.dump());
+      next.massG = v.get<double>();
+    }
+    if (p.contains("from_source")) {
+      const json& v = p.at("from_source");
+      if (!v.is_boolean())
+        throw std::runtime_error("set_part_mass: `from_source` is true or "
+                                 "false, not " +
+                                 v.dump());
+      next.fromSource = v.get<bool>();
+    }
+    if (p.contains("basis")) {
+      const std::string b = Text(p, "basis", "set_part_mass");
+      if (!MassBasisFromString(b, next.basis))
+        throw std::runtime_error("set_part_mass: basis '" + b +
+                                 "' is not one of: " + MassBasisList());
+    }
+    if (p.contains("note"))
+      next.note = Text(p, "note", "set_part_mass");
+    if (const std::string why = PartMassRefusal(next); !why.empty())
+      throw std::runtime_error("set_part_mass: " + why);
+    if (next.Any()) {
+      if (part.IsReference())
+        throw std::runtime_error(
+            "set_part_mass: this is a reference part, which weighs nothing; "
+            "call set_part_reference {reference: false} first");
+      if (next.fromSource) {
+        const partsource::Source& src = part.PartSource();
+        if (src.kind != partsource::Kind::Bought || !src.catalogueMassG)
+          throw std::runtime_error(
+              "set_part_mass: from_source reads the catalogue_mass_g of a "
+              "bought part's source, and this part's source gives none "
+              "(set_part_source {source: bought, ..., catalogue_mass_g})");
+      }
+      bool anyBody = false;
+      for (const Body& b : part.GetBodies())
+        anyBody = anyBody || !b.reference;
+      if (!anyBody)
+        throw std::runtime_error("set_part_mass: the part has no body to "
+                                 "share a mass among");
+      // Weighed as it would be: refused where its bodies' own mass_g
+      // overrides weigh more, or leave no body to take the rest.
+      Measure::PartShare share{next.massG ? *next.massG
+                                          : *part.PartSource().catalogueMassG,
+                               next.basis};
+      std::string err;
+      if (!Measure::MassOfBodies(part.GetBodies(), &err, {}, nullptr, &share))
+        throw std::runtime_error("set_part_mass: " + err);
+    }
+    if (!(part.GetPartMass() == next))
+      CommandsOf(state, part)
+          .Execute(std::make_unique<SetPartMassCommand>(next), part);
+    PartMassAnswer out_;
+    out_.part = SlotOf(state, part).second;
+    if (next.Any()) {
+      PartMassDeclared d;
+      d.mass_g = next.massG;
+      if (next.fromSource)
+        d.from_source = true;
+      d.basis = MassBasisName(next.basis);
+      if (!next.note.empty())
+        d.note = next.note;
+      out_.part_mass = d;
+    }
+    std::string err;
+    if (const auto mass = Measure::MassOfPart(part, &err);
+        mass && mass->massKnown) {
+      out_.mass_g = mass->massG;
+      out_.by_source = mass->bySource;
+    }
+    out = remote::Answer(out_);
     return true;
   }
   if (m == "get_part_source") {

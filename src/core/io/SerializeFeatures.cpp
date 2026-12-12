@@ -1342,17 +1342,30 @@ json MassOverrideToJson(const MassOverride& o) {
     j["density_kg_m3"] = *o.densityKgM3;
   if (o.massG)
     j["mass_g"] = *o.massG;
+  if (o.basis != MassBasis::Unset) // vNEXT
+    j["basis"] = MassBasisName(o.basis);
+  if (!o.note.empty())
+    j["note"] = o.note;
   return j;
 }
 
 // Refuses an unknown key, both forms, and a value that is not positive.
 MassOverride MassOverrideFromJson(const json& j, std::string_view what) {
-  readctx::RefuseUnknownKeys(j, {"density_kg_m3", "mass_g"}, what);
+  readctx::RefuseUnknownKeys(j, {"density_kg_m3", "mass_g", "basis", "note"},
+                             what);
   MassOverride o;
   if (j.contains("density_kg_m3"))
     o.densityKgM3 = j.at("density_kg_m3").get<double>();
   if (j.contains("mass_g"))
     o.massG = j.at("mass_g").get<double>();
+  if (j.contains("basis")) { // vNEXT
+    const std::string b = j.at("basis").get<std::string>();
+    if (!MassBasisFromString(b, o.basis))
+      throw std::runtime_error(std::string(what) + ": basis '" + b +
+                               "' is not one of: " + MassBasisList());
+  }
+  if (j.contains("note"))
+    o.note = j.at("note").get<std::string>();
   if (!o.Any())
     throw std::runtime_error(std::string(what) +
                              " sets neither density_kg_m3 nor mass_g");

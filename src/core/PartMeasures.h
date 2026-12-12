@@ -38,7 +38,13 @@ std::set<uint64_t> ResolveBodies(const Document& doc,
 // Measure::MassOfBodies over `bodies`, refused as mass_properties refuses:
 // a computation that failed, no bodies, or only reference bodies.
 // `laidUp` weighs those bodies as laid up (Measure::LaidUp).
+// `share` is the part's mass to share among them (Measure::PartShareOf).
 Measure::DocumentMass MassOf(const std::vector<Body>& bodies,
+                             const Measure::LaidUpBodies* laidUp = nullptr,
+                             const Measure::PartShare* share = nullptr);
+// The same over a whole part, its part mass included: what a requirement
+// and a sweep's point read.
+Measure::DocumentMass MassOf(const Document& part,
                              const Measure::LaidUpBodies* laidUp = nullptr);
 
 // The area a plane cuts through `bodies`, and -- `enclosed` -- the area the

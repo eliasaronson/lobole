@@ -3086,8 +3086,8 @@ AssemblyMass MassProperties(const AssemblyDocument& asmDoc,
     std::string err;
     const Measure::LaidUpBodies laid =
         laidUpOf ? laidUpOf(inst) : Measure::LaidUpBodies{};
-    const auto mass = Measure::MassOfBodies(inst.part->GetBodies(), &err,
-                                            inst.material, &laid);
+    const auto mass =
+        Measure::MassOfPart(*inst.part, &err, inst.material, &laid);
     if (!mass) {
       out.skipped.push_back(inst.path + " (" + err + ")");
       out.massKnown = false;
@@ -3118,6 +3118,9 @@ AssemblyMass MassProperties(const AssemblyDocument& asmDoc,
     om.laidUp = mass->laidUp;
     for (const std::string& body : mass->laidUp)
       out.laidUp.push_back(inst.path + "/" + body);
+    om.bySource = mass->bySource;
+    for (const auto& [key, g] : mass->bySource)
+      out.bySource[key] += g;
     out.occurrences.push_back(om);
 
     out.volume += mass->volume;
@@ -3138,8 +3141,10 @@ AssemblyMass MassProperties(const AssemblyDocument& asmDoc,
   } else
     out.centerOfMass =
         out.volume > 0.0 ? volumeMoment / out.volume : glm::dvec3(0.0);
-  if (!out.massKnown)
+  if (!out.massKnown) {
     out.massG = 0.0;
+    out.bySource.clear();
+  }
   return out;
 }
 

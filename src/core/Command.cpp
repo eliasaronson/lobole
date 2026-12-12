@@ -314,6 +314,25 @@ bool SetPartSourceCommand::Execute(Document& doc) {
 
 void SetPartSourceCommand::Undo(Document& doc) { doc.SetPartSource(m_before); }
 
+SetPartMassCommand::SetPartMassCommand(PartMass mass)
+    : m_after(std::move(mass)) {}
+
+std::string SetPartMassCommand::Description() const {
+  if (m_after.fromSource)
+    return "Part mass from its source";
+  if (m_after.massG)
+    return "Part mass " + std::to_string(*m_after.massG) + " g";
+  return "Clear part mass";
+}
+
+bool SetPartMassCommand::Execute(Document& doc) {
+  m_before = doc.GetPartMass();
+  doc.SetPartMass(m_after);
+  return true;
+}
+
+void SetPartMassCommand::Undo(Document& doc) { doc.SetPartMass(m_before); }
+
 SetPartReferenceCommand::SetPartReferenceCommand(bool reference)
     : m_after(reference) {}
 

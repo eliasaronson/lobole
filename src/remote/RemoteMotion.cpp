@@ -1111,7 +1111,7 @@ OwnMass MassOf(ui::AppState& state, const Occurrence& o) {
     return out;
   }
   std::string err;
-  const auto mass = Measure::MassOfBodies(part->GetBodies(), &err, o.material);
+  const auto mass = Measure::MassOfPart(*part, &err, o.material);
   std::vector<assembly::PointInertia> bodies;
   bool printed = false;
   size_t i = 0;

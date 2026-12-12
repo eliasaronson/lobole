@@ -36,6 +36,24 @@ struct PartSourceAnswer {
 LOBOLE_RESULT(PartSourceAnswer, part, source, effective, designation, output,
               missing)
 
+// What a part weighs after set_part_mass: the declaration (null when
+// cleared), and the part's mass and sources as mass_properties reads them.
+struct PartMassDeclared {
+  std::optional<double> mass_g;
+  std::optional<bool> from_source;
+  std::string basis;
+  std::optional<std::string> note;
+};
+LOBOLE_RESULT(PartMassDeclared, mass_g, from_source, basis, note)
+
+struct PartMassAnswer {
+  std::string part;
+  remote::Nullable<PartMassDeclared> part_mass;
+  remote::Nullable<double> mass_g;
+  std::map<std::string, double> by_source;
+};
+LOBOLE_RESULT(PartMassAnswer, part, part_mass, mass_g, by_source)
+
 // --- check_sources -----------------------------------------------------------
 
 // One thing checked about a row.

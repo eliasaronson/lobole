@@ -278,6 +278,21 @@ private:
   partsource::Source m_before;
 };
 
+// Sets what a whole part weighs (PartMass, set_part_mass); an empty one
+// clears it. Drives no geometry.
+class SetPartMassCommand : public Command {
+public:
+  explicit SetPartMassCommand(PartMass mass);
+
+  std::string Description() const override;
+  bool Execute(Document& doc) override;
+  void Undo(Document& doc) override;
+
+private:
+  PartMass m_after;
+  PartMass m_before;
+};
+
 // Marks or unmarks a part as a reference part (Skeleton Modelling stage 3).
 class SetPartReferenceCommand : public Command {
 public:

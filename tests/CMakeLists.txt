@@ -126,6 +126,7 @@ add_executable(designer_tests
     test_body_material.cpp
     test_element_query.cpp
     test_mass_override.cpp
+    test_mass_budget.cpp
     test_tone_curve.cpp
     test_shell.cpp
     test_loft.cpp
@@ -1866,6 +1867,14 @@ add_test(NAME mass_override_smoke
          COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/mass_override_smoke.py
                  $<TARGET_FILE:designer>)
 set_tests_properties(mass_override_smoke PROPERTIES TIMEOUT 120)
+
+# A design's mass budget: the part mass (from its source too), basis and
+# by_source; refusals and undo of each verb
+# (docs/inspect/README.md#a-parts-mass).
+add_test(NAME mass_budget_smoke
+         COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/mass_budget_smoke.py
+                 $<TARGET_FILE:designer>)
+set_tests_properties(mass_budget_smoke PROPERTIES TIMEOUT 120)
 
 # FEM stress study: fix + load a steel bar, solve, iterate (S3-style loop).
 # Needs meshing; self-skips (77) at runtime on a build without Netgen.

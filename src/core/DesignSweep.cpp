@@ -1160,7 +1160,7 @@ PointReading MeasureOn(const Inputs& in, Worker& w, const req::Requirement& r) {
       if (doc == nullptr) {
         why = "its part is not rebuilt";
       } else if (kind == "mass" || kind == "volume") {
-        const Measure::DocumentMass m = partmeasure::MassOf(doc->GetBodies());
+        const Measure::DocumentMass m = partmeasure::MassOf(*doc);
         if (kind == "volume") {
           value = m.volume;
           unit = "mm3";
@@ -1339,7 +1339,7 @@ PointEval EvaluatePoint(const Inputs& in, Worker& w,
     if (!sketches.empty())
       p["sketches"] = sketches;
     try {
-      const Measure::DocumentMass m = partmeasure::MassOf(doc.GetBodies());
+      const Measure::DocumentMass m = partmeasure::MassOf(doc);
       p["volume_mm3"] = m.volume;
       p["mass_g"] = m.massKnown ? json(m.massG) : json(nullptr);
     } catch (const std::exception& e) {

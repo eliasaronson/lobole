@@ -45,6 +45,15 @@ void HashPartExtras(inputhash::Hasher& h, const Document& doc) {
     if (t.printedPress) // v179; only when set, so others keep their hash
       h.Str("printed_press");
   }
+  // What the whole part weighs (set_part_mass): it moves no body, so the
+  // bodies' digest cannot see it; from its source, the catalogue mass it
+  // reads. Only when set, so other parts keep their hash.
+  if (const PartMass& pm = doc.GetPartMass(); pm.Any()) {
+    h.Str("part_mass");
+    h.F64(pm.massG.value_or(0.0));
+    h.F64(pm.fromSource ? doc.PartSource().catalogueMassG.value_or(-1.0) : 0.0);
+    h.Str(MassBasisName(pm.basis));
+  }
   if (const auto& pp = doc.PrintProcess()) {
     // The rows' content (v169): a profile edited under the same name
     // changes what a printed fit is judged at.

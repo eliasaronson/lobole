@@ -2574,8 +2574,7 @@ Taken MeasureMass(ui::AppState& state, const json& m, bool mass) {
     if (doc == nullptr)
       throw std::runtime_error("the part is not loaded");
     const Measure::LaidUpBodies laid = ui::LaidUpOf(state, *doc);
-    const Measure::DocumentMass dm =
-        partmeasure::MassOf(doc->GetBodies(), &laid);
+    const Measure::DocumentMass dm = partmeasure::MassOf(*doc, &laid);
     volume = dm.volume;
     if (dm.massKnown)
       grams = dm.massG;

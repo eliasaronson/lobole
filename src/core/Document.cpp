@@ -232,6 +232,7 @@ const Document& Document::Mirrored() const {
   m_mirrored->m_handNames = m_handNames;
   m_mirrored->m_partSource = m_partSource; // the opposite hand is bought
                                            // or made the same way
+  m_mirrored->m_partMass = m_partMass;     // and weighs the same
   m_mirrored->m_reference = m_reference;
   return *m_mirrored;
 }
@@ -320,7 +321,7 @@ Document::Document(const Document& other, bool reuseGeometry)
       m_projectParameters(other.m_projectParameters), m_nextId(other.m_nextId),
       m_rollback(other.m_rollback), m_commitGeometry(other.m_commitGeometry),
       m_handNames(other.m_handNames), m_partSource(other.m_partSource),
-      m_reference(other.m_reference) {
+      m_partMass(other.m_partMass), m_reference(other.m_reference) {
   // A copy is built whole, inline: it is a trial, a snapshot or a
   // configured view, and nobody starts a job for it
   // (docs/ui/long-operations.md#heavy-features).

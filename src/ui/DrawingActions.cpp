@@ -1982,7 +1982,16 @@ const Document* ConfiguredPartDocument(AppState& state, uint64_t partId,
     cached.symbolsRevision = live->SymbolsRevision();
     return cached.doc.get();
   }
-  return hit->second.doc.get();
+  // What the part weighs and where it comes from move no Version: the copy
+  // takes the live part's at every read, as the opposite hand does
+  // (Document::Mirrored), or its mass goes stale
+  // (docs/inspect/README.md#a-parts-mass).
+  Document& copy = *hit->second.doc;
+  if (!(copy.GetPartMass() == live->GetPartMass()))
+    copy.SetPartMass(live->GetPartMass());
+  if (!(copy.PartSource() == live->PartSource()))
+    copy.SetPartSource(live->PartSource());
+  return &copy;
 }
 
 const Document* DrawingViewDocument(AppState& state, const DrawingView& view,

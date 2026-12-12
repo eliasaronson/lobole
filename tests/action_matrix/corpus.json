@@ -1302,6 +1302,11 @@
       "source": "tests/golden/v278-sight-and-formula-requirements.json"
     },
     {
+      "design": "golden/vNEXT-part-mass",
+      "kind": "golden",
+      "source": "tests/golden/vNEXT-part-mass.json"
+    },
+    {
       "design": "generator/gear",
       "kind": "generator",
       "source": "generators/gear.py"

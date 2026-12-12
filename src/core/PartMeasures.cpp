@@ -76,9 +76,10 @@ std::set<uint64_t> ResolveBodies(const Document& doc,
 }
 
 Measure::DocumentMass MassOf(const std::vector<Body>& bodies,
-                             const Measure::LaidUpBodies* laidUp) {
+                             const Measure::LaidUpBodies* laidUp,
+                             const Measure::PartShare* share) {
   std::string err;
-  const auto mass = Measure::MassOfBodies(bodies, &err, {}, laidUp);
+  const auto mass = Measure::MassOfBodies(bodies, &err, {}, laidUp, share);
   if (!mass)
     throw std::runtime_error(err);
   if (mass->bodies.empty())
@@ -88,6 +89,16 @@ Measure::DocumentMass MassOf(const std::vector<Body>& bodies,
                          "weigh nothing here; set reference: false on the "
                          "Derived feature to count one");
   return *mass;
+}
+
+Measure::DocumentMass MassOf(const Document& part,
+                             const Measure::LaidUpBodies* laidUp) {
+  std::string why;
+  const std::optional<Measure::PartShare> share =
+      Measure::PartShareOf(part, &why);
+  if (!why.empty())
+    throw std::runtime_error(why);
+  return MassOf(part.GetBodies(), laidUp, share ? &*share : nullptr);
 }
 
 Section SectionOf(const std::vector<Body>& bodies, const glm::dvec3& origin,

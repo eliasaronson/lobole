@@ -506,6 +506,55 @@ override still wins over it.
 The override is out of the regen chain hash, as the material is: setting
 one is a cache hit and a restamp, never a rebuild.
 
+### A part's mass
+
+A bought part weighs its datasheet's mass, and it usually has several
+bodies (a motor's housing, its cover, its plate). `set_part_mass {part?,
+mass_g | from_source: true, basis?, note?}` says what the WHOLE part
+weighs (`PartMass`, `src/core/MassBasis.h`, held by the part document and
+saved as its `part_mass`). It is shared among the part's weighed bodies by
+volume at every reading (`Measure::MassOfBodies` with the part's share,
+`Measure::MassOfPart` for a whole part), so a body added later takes its
+share and the centre of mass and the inertia follow the bodies: each body
+weighs its share spread as its volume is. A body with a `mass_g` override
+of its own keeps it and is left out of the sharing; a part mass smaller
+than those overrides is refused, as is one where every body states its own
+and none is left to take the rest (and `set_mass_override` refuses a
+`mass_g` that would weigh more than the part). It wins over the bodies'
+materials, density overrides, an occurrence's material and a laid-up mass.
+
+`from_source: true` instead of `mass_g` is the
+[source's](../assemblies/README.md#part-sources) `catalogue_mass_g`, read
+at every reading, so the mass and the purchase order cannot drift apart:
+editing the catalogue mass moves the part's mass at the next read.
+`set_part_mass` refuses it on a part whose source gives none, and
+`set_part_source` refuses to drop the catalogue mass a part weighs by.
+
+Each body row of `mass_properties` says `mass_source: "part_mass"` and the
+part's `total.part_mass` names what it was ({`mass_g` | `from_source` with
+`catalogue_mass_g`, `basis`, `note`}); the overridden lists name those
+bodies, so the BOM stars the part's mass. The mirrored hand weighs the
+same, its centre reflected. Like an override it drives no geometry and is
+out of the regen hash: setting it moves the save stamp, not the Version, so
+a reader that keeps a mass (the Properties dock) keys on the save stamp.
+Every reader that weighs a part goes through `Measure::MassOfPart`: an
+assembly's total, the BOM, a requirement and a sweep on a mass, motion and
+contact. A study does not: it weighs its elements by the materials and
+overrides (`fem::StudyMaterialRow`).
+
+### Where a number came from
+
+A mass override, a part mass and a mass item
+each take `basis`: `measured`, `datasheet` or `estimate`, with a `note`.
+None is `unset`, and is reported as unset, never as one of the three; a
+basis or a note with no mass is refused, as is a basis that is not one of
+the three (`MassBasis`). A body row with a declared mass says its `basis`.
+Every total whose mass is known has `by_source`: grams by `material`,
+`laid_up`, and by each basis of what was declared (`measured`,
+`datasheet`, `estimate`, `unset`), summing to its `mass_g`; an as-built
+printed total adds `printed`. How much of a total is somebody's estimate
+is one read.
+
 ### The oriented box
 
 Beside every world box, `obox_mm` is a box along the body's OWN axes:
