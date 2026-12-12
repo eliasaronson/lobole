@@ -199,6 +199,11 @@ ExplodedView ExplodedViewFromJson(const nlohmann::json& j);
 // step with no occurrence or a direction that is not three numbers is
 // refused, naming what is accepted.
 nlohmann::json AssemblySequenceToJson(const AssemblySequence& s);
+// A mass item (vNEXT, docs/assemblies/README.md#mass-items); the reader
+// refuses an unknown key, an unknown basis and an item MassItemRefusal
+// refuses.
+nlohmann::json MassItemToJson(const MassItem& item);
+MassItem MassItemFromJson(const nlohmann::json& j);
 AssemblySequence AssemblySequenceFromJson(const nlohmann::json& j);
 
 // Single-relation (de)serialization (v83, docs/assemblies/relations.md);

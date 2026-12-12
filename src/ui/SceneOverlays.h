@@ -181,6 +181,9 @@ void AppendOriginGizmo(const AppState& state, std::vector<LineVertex3D>& lines);
 // Appends the center-of-gravity marker (C3): a small amber 3-axis cross at
 // state.cogWorld, when state.showCog is set by the mass-properties panel.
 void AppendCogMarker(const AppState& state, std::vector<LineVertex3D>& lines);
+// The active assembly's mass items at a point, each a small diamond where it
+// is (docs/assemblies/README.md#mass-items), through the parts.
+void AppendMassItemMarkers(AppState& state, std::vector<LineVertex3D>& lines);
 
 // Appends the last `line_of_sight` failing lines end-to-end (red where
 // blocked, with a marker at the hit point).

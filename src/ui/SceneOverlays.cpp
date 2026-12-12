@@ -417,6 +417,42 @@ void AppendCogMarker(const AppState& state, std::vector<LineVertex3D>& lines) {
   }
 }
 
+void AppendMassItemMarkers(AppState& state, std::vector<LineVertex3D>& lines) {
+  if (!state.assembly || state.assembly->GetMassItems().empty())
+    return;
+  // Where each stands, walked again only when the assembly changes.
+  static const AssemblyDocument* cachedFor = nullptr;
+  static uint64_t cachedVersion = ~0ull, cachedStamp = ~0ull;
+  static std::vector<glm::vec3> at;
+  const AssemblyDocument& a = *state.assembly;
+  if (cachedFor != &a || cachedVersion != a.Version() ||
+      cachedStamp != a.SaveStamp()) {
+    cachedFor = &a;
+    cachedVersion = a.Version();
+    cachedStamp = a.SaveStamp();
+    at.clear();
+    const std::vector<assembly::FlatInstance> flat =
+        FlattenActiveAssembly(state);
+    for (const MassItem& item : a.GetMassItems())
+      if (const auto w = assembly::MassItemWorld(item, flat))
+        at.push_back(glm::vec3(*w));
+  }
+  const float L =
+      state.camera ? std::max(0.03f * state.camera->GetDistance(), 0.1f) : 1.0f;
+  const glm::vec3 col(0.80f, 0.45f, 0.95f); // violet, beside the amber CoG
+  const glm::vec3 ax[3] = {{L, 0, 0}, {0, L, 0}, {0, 0, L}};
+  for (const glm::vec3& c : at)
+    for (int i = 0; i < 3; i++)
+      for (int k = i + 1; k < 3; k++)
+        for (const float s1 : {1.0f, -1.0f}) {
+          // An octahedron's edges: each pair of axis tips joined.
+          lines.push_back(LineVertex(c + ax[i], col));
+          lines.push_back(LineVertex(c + s1 * ax[k], col));
+          lines.push_back(LineVertex(c - ax[i], col));
+          lines.push_back(LineVertex(c + s1 * ax[k], col));
+        }
+}
+
 // Whether datum quads should render this frame. Unlike base planes, datums are
 // user-created reference geometry, so they follow showPlanes but do NOT
 // auto-hide once bodies exist; always shown while picking a plane.

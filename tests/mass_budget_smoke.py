@@ -2,11 +2,15 @@
 # SPDX-FileCopyrightText: Elias Högbom Aronsson and Loböle contributors
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-"""A design's mass budget over JSON-RPC (docs/inspect/README.md#a-parts-mass).
+"""A design's mass budget over JSON-RPC (docs/inspect/README.md#a-parts-mass,
+docs/assemblies/README.md#mass-items).
 
-A motor part of two bodies: set_part_mass shares a datasheet mass among the motor's bodies, follows its
+A motor part of two bodies and a steel bracket, placed in an assembly:
+set_part_mass shares a datasheet mass among the motor's bodies, follows its
 source's catalogue mass, says where each number came from (basis,
-by_source); refused calls change nothing; undo takes each verb back.
+by_source); mass items at a point, riding on an occurrence and spread
+over one weigh in the assembly's total; refused calls change nothing; undo
+takes each verb back.
 
 Usage: mass_budget_smoke.py <path-to-designer-binary>
 """
@@ -126,6 +130,99 @@ def part_mass(d):
     return housing, cover
 
 
+def mass_items(d):
+    """Mass with no body in an assembly (stage 2)."""
+    d.call("add_part", name="bracket")
+    b = box(d, (0, 0, 0), (10, 10, 10), "Bracket")
+    d.call("set_material", feature_id=b["id"], material="steel")
+    d.call("add_assembly", name="car")
+    d.call("set_active_part", part="car")
+    motor = d.call("add_occurrence", part="motor", name="motor", fixed=True)
+    bracket = d.call("add_occurrence", part="bracket", name="bracket",
+                     fixed=True, transform={"position": [100, 0, 0]})
+    # A placement in another configuration weighs a configured copy of the
+    # part: a part mass set afterwards reaches it too (it moves no Version).
+    d.call("set_active_part", part="motor")
+    d.call("add_configuration", name="light")
+    d.call("set_active_part", part="car")
+    light = d.call("add_occurrence", part="motor", name="motor light",
+                   fixed=True, configuration="light",
+                   transform={"position": [0, 300, 0]})
+    two = d.call("mass_properties")["total"]["mass_g"]
+    d.call("set_part_mass", part="motor", mass_g=5000.0, basis="datasheet")
+    expect(close(d.call("mass_properties")["total"]["mass_g"], two + 2000.0),
+           "both placements, the configured one too, weigh the new mass")
+    d.call("set_part_mass", part="motor", mass_g=4000.0, basis="datasheet")
+    d.call("remove_occurrence", id=light["id"])
+    bare = d.call("mass_properties")["total"]
+
+    # --- refused calls change nothing -----------------------------------
+    refused(d, "add_mass_item", "none is assumed", name="w", mass_g=10.0)
+    refused(d, "add_mass_item", "never assumed", name="w", mass_g=10.0,
+            at={})
+    refused(d, "add_mass_item", "not both", name="w", mass_g=10.0,
+            at={"position_mm": [0, 0, 0]}, spread_over=[bracket["id"]])
+    refused(d, "add_mass_item", "measured, datasheet, estimate", name="w",
+            mass_g=10.0, basis="hunch", at={"position_mm": [0, 0, 0]})
+    refused(d, "add_mass_item", "is gone", name="w", mass_g=10.0,
+            at={"occurrence": 9999, "position_mm": [0, 0, 0]})
+    refused(d, "add_mass_item", "has no Frame", name="w", mass_g=10.0,
+            at={"occurrence": bracket["id"], "frame": "Nope"})
+    refused(d, "add_mass_item", "symmetric", name="w", mass_g=10.0,
+            at={"position_mm": [0, 0, 0]},
+            inertia_g_mm2=[[1, 2, 0], [0, 1, 0], [0, 0, 1]])
+    expect(d.call("list_mass_items")["items"] == [], "nothing was added")
+
+    # --- at a point, on an occurrence, spread -----------------------------
+    w = d.call("add_mass_item", name="Wiring", mass_g=500.0, basis="estimate",
+               at={"position_mm": [50, 0, 0]})["item"]
+    s = d.call("add_mass_item", name="Sensor", mass_g=20.0,
+               basis="datasheet",
+               at={"occurrence": bracket["id"], "position_mm": [1, 2, 3]}
+               )["item"]
+    expect(s["world_mm"] == [101, 2, 3], f"rides on the bracket: {s}")
+    p = d.call("add_mass_item", name="Paint", mass_g=7.85, basis="measured",
+               spread_over=[bracket["id"]])["item"]
+    mp = d.call("mass_properties")
+    total = mp["total"]
+    expect(close(total["mass_g"], bare["mass_g"] + 500.0 + 20.0 + 7.85),
+           f"the items weigh: {total}")
+    expect(close(total["by_source"]["estimate"], 500.0), f"{total}")
+    expect(close(total["by_source"]["measured"], 7.85), f"{total}")
+    items = {i["name"]: i for i in mp["items"]}
+    expect(close(items["Paint"]["factor"], 2.0), f"paint doubles: {items}")
+    alone = d.call("mass_properties", items=False)["total"]
+    expect(close(alone["mass_g"], bare["mass_g"]), "items: false")
+
+    # Moving the bracket carries its sensor.
+    d.call("set_occurrence_transform", id=bracket["id"],
+           transform={"position": [100, 50, 0]})
+    s2 = {i["name"]: i for i in d.call("list_mass_items")["items"]}["Sensor"]
+    expect(s2["world_mm"] == [101, 52, 3], f"moved with it: {s2}")
+
+    # --- set, delete, undo ----------------------------------------------
+    d.call("set_mass_item", id=w["id"], mass_g=600.0, note="loom")
+    expect(close(d.call("mass_properties")["total"]["by_source"]["estimate"],
+                 600.0), "set")
+    d.call("delete_mass_item", id=p["id"])
+    expect(len(d.call("list_mass_items")["items"]) == 2, "deleted")
+    d.call("undo")
+    d.call("undo")
+    items = {i["name"]: i for i in d.call("list_mass_items")["items"]}
+    expect(set(items) == {"Wiring", "Sensor", "Paint"} and
+           close(items["Wiring"]["mass_g"], 500.0), f"undone: {items}")
+
+    # Gone from under it: unresolved, and the mass unknown -- not dropped.
+    d.call("remove_occurrence", id=bracket["id"])
+    total = d.call("mass_properties")["total"]
+    expect(total.get("mass_g") is None, f"unknown: {total}")
+    expect(any("Sensor" in u for u in total["unknown"]), f"{total}")
+    d.call("undo")
+    expect(d.call("mass_properties")["total"].get("mass_g") is not None,
+           "undo brings it back")
+    return motor, bracket
+
+
 def main():
     binary = sys.argv[1]
     env = dict(os.environ)
@@ -139,6 +236,7 @@ def main():
         d = Client.wait_for(app.port)
         d.call("new_project")
         part_mass(d)
+        mass_items(d)
         print("mass_budget_smoke: ok")
     finally:
         app.terminate()

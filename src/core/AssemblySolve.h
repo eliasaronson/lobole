@@ -701,6 +701,36 @@ struct OccurrenceMass {
   std::vector<std::string> laidUp;
   // Grams by source (Measure::DocumentMass::bySource); valid when massKnown.
   std::map<std::string, double> bySource;
+  // The whole id chain from the weighed assembly to this leaf (the root
+  // occurrence, then every id below it): what a mass group names.
+  std::vector<uint64_t> chain;
+  // A spread mass item's factor on it (1 = none).
+  double spreadFactor = 1.0;
+};
+
+// A mass item as weighed (docs/assemblies/README.md#mass-items): where it
+// landed in the world, through the placement of the (sub-)assembly that
+// holds it.
+struct ItemMass {
+  uint64_t id = 0;
+  std::string name;
+  std::string path;          // the sub-assembly placement it came through
+  std::vector<uint64_t> via; // that placement's id chain (empty: the top)
+  double massG = 0.0;
+  MassBasis basis = MassBasis::Unset;
+  std::string note;
+  std::string place;            // "at" | "on" | "spread"
+  glm::dvec3 centerOfMass{0.0}; // world; a spread item's: what it is on
+  glm::dmat3 inertiaGmm2{0.0};  // about centerOfMass, world axes
+  double factor = 1.0;          // a spread item's scale on what it is on
+  bool resolved = true;
+  bool hidden = false; // on a hidden or suppressed occurrence: weighs nothing
+  std::string why;     // why it is unresolved
+};
+
+// What MassProperties weighs beyond the visible leaves.
+struct MassOptions {
+  bool items = true; // the mass items (mass_properties {items: false})
 };
 
 // The inertia of masses about their common centre, world axes, g mm^2: each
@@ -739,6 +769,10 @@ struct AssemblyMass {
   std::vector<std::string> laidUp;
   // Grams by source, every occurrence's summed; valid when massKnown.
   std::map<std::string, double> bySource;
+  // The mass items weighed (MassOptions::items), and every one that could
+  // not be (`unknown` names them: the total's mass is then unknown).
+  std::vector<ItemMass> items;
+  std::vector<std::string> unknown;
 };
 
 // The bodies of a leaf that a simulation lays up, by body index: what
@@ -757,6 +791,32 @@ using LaidUpResolver =
 AssemblyMass MassProperties(const AssemblyDocument& asmDoc,
                             const PartResolver& partById,
                             const AssemblyResolver& asmById = nullptr,
-                            const LaidUpResolver& laidUpOf = nullptr);
+                            const LaidUpResolver& laidUpOf = nullptr,
+                            const MassOptions& options = {});
+
+// Every placement of a sub-assembly under `top` (and `top` itself first,
+// with an empty chain): its document, where it stands, its id chain from
+// `top`, its path of names, whether its insides are reflected (the parity of
+// the mirrors down to it) and whether it is shown. What a mass item of a
+// sub-assembly is placed through.
+struct AssemblyPlacement {
+  const AssemblyDocument* doc = nullptr;
+  uint64_t assemblyId = 0; // its slot id; 0 for `top`
+  glm::dmat4 world{1.0};
+  std::vector<uint64_t> chain;
+  std::string path;
+  bool mirrored = false;
+  bool visible = true;
+};
+std::vector<AssemblyPlacement>
+AssemblyPlacements(const AssemblyDocument& top, const PartResolver& partById,
+                   const AssemblyResolver& asmById);
+
+// Where a mass item of `asmDoc` at a point stands in its world (`flat` is
+// asmDoc's Flatten), or nullopt with `why`: a spread item has no point of its
+// own, and an occurrence or Frame that is gone none either.
+std::optional<glm::dvec3> MassItemWorld(const MassItem& item,
+                                        const std::vector<FlatInstance>& flat,
+                                        std::string* why = nullptr);
 
 } // namespace assembly

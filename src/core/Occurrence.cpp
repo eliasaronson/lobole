@@ -333,6 +333,94 @@ ClearanceAssertion* AssemblyDocument::FindAssertionById(uint64_t id) {
   return nullptr;
 }
 
+std::string MassItemRefusal(const MassItem& item) {
+  if (item.name.empty())
+    return "a mass item needs a name";
+  if (!std::isfinite(item.massG) || item.massG <= 0.0)
+    return "mass_g must be a positive number (grams), got " +
+           std::to_string(item.massG);
+  for (int k = 0; k < 3; k++)
+    if (!std::isfinite(item.positionMm[k]))
+      return "position_mm must be three finite numbers (mm)";
+  switch (item.place) {
+  case MassItem::Place::At:
+    if (!item.occurrence.empty() || item.frameId != 0 ||
+        !item.spreadOver.empty())
+      return "an item at a point of the assembly names no occurrence";
+    break;
+  case MassItem::Place::On:
+    if (item.occurrence.empty())
+      return "an item riding on an occurrence names it";
+    if (!item.spreadOver.empty())
+      return "an item is at a point or spread_over occurrences, not both";
+    break;
+  case MassItem::Place::Spread:
+    if (item.spreadOver.empty())
+      return "spread_over names at least one occurrence";
+    for (const auto& chain : item.spreadOver)
+      if (chain.empty())
+        return "spread_over names an empty occurrence chain";
+    if (!item.occurrence.empty() || item.frameId != 0)
+      return "an item is at a point or spread_over occurrences, not both";
+    if (item.inertiaGmm2)
+      return "a spread item has no inertia of its own: what it is spread "
+             "over carries it";
+    break;
+  }
+  if (item.inertiaGmm2) {
+    const glm::dmat3& I = *item.inertiaGmm2;
+    for (int r = 0; r < 3; r++)
+      for (int c = 0; c < 3; c++) {
+        if (!std::isfinite(I[c][r]))
+          return "inertia_g_mm2 must be finite";
+        if (std::abs(I[c][r] - I[r][c]) >
+            1e-9 * std::max(1.0, std::abs(I[c][r])))
+          return "inertia_g_mm2 must be symmetric (an inertia tensor)";
+      }
+    for (int k = 0; k < 3; k++)
+      if (I[k][k] < 0.0)
+        return "inertia_g_mm2's diagonal (its moments) must not be negative";
+  }
+  return {};
+}
+
+uint64_t AssemblyDocument::AddMassItem(MassItem item) {
+  item.id = m_nextId++;
+  m_massItems.push_back(std::move(item));
+  m_version++;
+  return m_massItems.back().id;
+}
+
+void AssemblyDocument::RestoreMassItem(MassItem item) {
+  EnsureNextIdAtLeast(item.id + 1);
+  m_massItems.push_back(std::move(item));
+  m_version++;
+}
+
+bool AssemblyDocument::RemoveMassItem(uint64_t id) {
+  const auto it = std::find_if(m_massItems.begin(), m_massItems.end(),
+                               [id](const MassItem& m) { return m.id == id; });
+  if (it == m_massItems.end())
+    return false;
+  m_massItems.erase(it);
+  m_version++;
+  return true;
+}
+
+MassItem* AssemblyDocument::FindMassItemById(uint64_t id) {
+  for (MassItem& m : m_massItems)
+    if (m.id == id)
+      return &m;
+  return nullptr;
+}
+
+const MassItem* AssemblyDocument::FindMassItemById(uint64_t id) const {
+  for (const MassItem& m : m_massItems)
+    if (m.id == id)
+      return &m;
+  return nullptr;
+}
+
 uint64_t AssemblyDocument::AddRoute(Route route) {
   route.id = m_nextId++;
   m_routes.push_back(std::move(route));

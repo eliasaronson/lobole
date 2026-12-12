@@ -1149,6 +1149,7 @@ void DrawUI(AppState& state) {
     // Markers that are not handles keep the no-depth 1 px line channel.
     std::vector<LineVertex3D> gizmo;
     AppendCogMarker(state, gizmo); // mass-props CoG cross (no-depth channel)
+    AppendMassItemMarkers(state, gizmo); // docs/assemblies/README.md#mass-items
     // The selected mate's limits: at its axis, usually inside the parts it
     // joins (a hinge pin in its knuckle), so drawn through them.
     AppendMateLimitOverlay(state, gizmo);

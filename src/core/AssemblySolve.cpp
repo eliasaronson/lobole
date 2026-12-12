@@ -3060,27 +3060,145 @@ glm::dmat3 InertiaAbout(const std::vector<PointInertia>& parts,
   return out;
 }
 
+namespace {
+
+void PlacementsInto(const AssemblyDocument& doc, const glm::dmat4& world,
+                    const std::vector<uint64_t>& chain, const std::string& path,
+                    bool mirrored, bool visible, uint64_t configurationId,
+                    const Occurrence* owner, const PartResolver& partById,
+                    const AssemblyResolver& asmById,
+                    std::vector<uint64_t>& stack,
+                    std::vector<AssemblyPlacement>& out) {
+  if (stack.size() > 32)
+    return; // Flatten refuses the tree, and says so
+  for (const Occurrence& occ : doc.GetOccurrences()) {
+    if (occ.refKind != OccurrenceRef::Assembly)
+      continue;
+    const AssemblyDocument* sub = asmById ? asmById(occ.partId) : nullptr;
+    if (sub == nullptr ||
+        std::find(stack.begin(), stack.end(), occ.partId) != stack.end())
+      continue; // dangling, or a cycle Flatten names
+    const bool vis = visible && occ.visible &&
+                     !doc.OccurrenceSuppressedIn(configurationId, occ.id);
+    const HandedPlacement handed =
+        HandedStep(owner != nullptr ? InnerPlacement(*owner, occ) : occ.Rigid(),
+                   mirrored, occ, partById);
+    AssemblyPlacement pl;
+    pl.doc = sub;
+    pl.assemblyId = occ.partId;
+    pl.world = world * handed.local;
+    pl.chain = chain;
+    pl.chain.push_back(occ.id);
+    pl.path = path.empty() ? occ.name : path + "/" + occ.name;
+    pl.mirrored = handed.mirrored;
+    pl.visible = vis;
+    out.push_back(pl);
+    stack.push_back(occ.partId);
+    PlacementsInto(*sub, pl.world, pl.chain, pl.path, pl.mirrored, vis,
+                   occ.configurationId, occ.flexible ? &occ : nullptr, partById,
+                   asmById, stack, out);
+    stack.pop_back();
+  }
+}
+
+// S as a 3x3: a point or a tensor of a reflected (opposite-hand) frame.
+glm::dmat3 Reflection3() { return glm::dmat3(hand::Reflection()); }
+
+std::string ChainText(const std::vector<uint64_t>& chain) {
+  std::string t;
+  for (const uint64_t id : chain)
+    t += (t.empty() ? "" : "/") + std::to_string(id);
+  return t;
+}
+
+bool StartsWith(const std::vector<uint64_t>& chain,
+                const std::vector<uint64_t>& prefix) {
+  return chain.size() >= prefix.size() &&
+         std::equal(prefix.begin(), prefix.end(), chain.begin());
+}
+
+} // namespace
+
+std::vector<AssemblyPlacement>
+AssemblyPlacements(const AssemblyDocument& top, const PartResolver& partById,
+                   const AssemblyResolver& asmById) {
+  std::vector<AssemblyPlacement> out;
+  AssemblyPlacement self;
+  self.doc = &top;
+  out.push_back(self);
+  std::vector<uint64_t> stack;
+  PlacementsInto(top, glm::dmat4(1.0), {}, "", false, true, 0, nullptr,
+                 partById, asmById, stack, out);
+  return out;
+}
+
+std::optional<glm::dvec3> MassItemWorld(const MassItem& item,
+                                        const std::vector<FlatInstance>& flat,
+                                        std::string* why) {
+  const auto fail = [&](std::string w) -> std::optional<glm::dvec3> {
+    if (why)
+      *why = std::move(w);
+    return std::nullopt;
+  };
+  if (item.place == MassItem::Place::At)
+    return item.positionMm;
+  if (item.place == MassItem::Place::Spread)
+    return fail("a spread item is where what it is spread over is");
+  for (const FlatInstance& inst : flat) {
+    if (inst.rootOccurrenceId != item.occurrence.front() ||
+        inst.innerIds.size() + 1 != item.occurrence.size() ||
+        !std::equal(inst.innerIds.begin(), inst.innerIds.end(),
+                    item.occurrence.begin() + 1))
+      continue;
+    glm::dmat4 frame = inst.world;
+    if (item.frameId != 0) {
+      const auto* f = dynamic_cast<const FrameFeature*>(
+          inst.part->FindFeatureById(item.frameId));
+      if (f == nullptr)
+        return fail("its Frame (" + std::to_string(item.frameId) +
+                    ") is gone from the part");
+      frame = inst.mirrored ? frame * hand::Reflection() * f->Matrix() *
+                                  hand::Reflection()
+                            : frame * f->Matrix();
+    }
+    glm::dvec3 local = item.positionMm;
+    if (inst.mirrored)
+      local.y = -local.y;
+    return glm::dvec3(frame * glm::dvec4(local, 1.0));
+  }
+  return fail("occurrence " + ChainText(item.occurrence) + " is gone");
+}
+
 AssemblyMass MassProperties(const AssemblyDocument& asmDoc,
                             const PartResolver& partById,
                             const AssemblyResolver& asmById,
-                            const LaidUpResolver& laidUpOf) {
+                            const LaidUpResolver& laidUpOf,
+                            const MassOptions& options) {
   AssemblyMass out;
   // By mass when every occurrence's is known; else the volume centroid,
   // which `massKnown` false labels (the RPC says `center_of_mass_from`).
-  glm::dvec3 volumeMoment(0.0), massMoment(0.0);
+  glm::dvec3 volumeMoment(0.0);
   // A5: aggregate over the LEAF parts of the tree. A resolver that finds no
   // assemblies flattens to exactly the top-level occurrences, which is the
   // pre-A5 behaviour.
   const AssemblyResolver none = [](uint64_t) -> const AssemblyDocument* {
     return nullptr;
   };
-  auto flat = Flatten(asmDoc, partById, asmById ? asmById : none);
+  const AssemblyResolver& subs = asmById ? asmById : none;
+  auto flat = Flatten(asmDoc, partById, subs);
   if (!flat) {
     out.skipped.push_back(flat.error());
     out.massKnown = false;
     return out;
   }
+  // Each leaf's whole id chain, and the row it weighs in (or none).
+  std::vector<std::vector<uint64_t>> chains;
+  std::vector<int> rowOf;
   for (const FlatInstance& inst : *flat) {
+    std::vector<uint64_t> chain{inst.rootOccurrenceId};
+    chain.insert(chain.end(), inst.innerIds.begin(), inst.innerIds.end());
+    chains.push_back(chain);
+    rowOf.push_back(-1);
     if (!inst.visible || (inst.part && inst.part->IsReference()))
       continue; // hidden/suppressed or reference parts weigh nothing
     std::string err;
@@ -3103,6 +3221,7 @@ AssemblyMass MassProperties(const AssemblyDocument& asmDoc,
     om.occurrenceId = inst.rootOccurrenceId;
     om.name = inst.path;
     om.partId = inst.partId;
+    om.chain = chain;
     om.volume = mass->volume; // volume is rigid-transform invariant
     om.centerOfMass = worldCom;
     om.massKnown = mass->massKnown; // mass is rigid-transform invariant
@@ -3119,25 +3238,190 @@ AssemblyMass MassProperties(const AssemblyDocument& asmDoc,
     for (const std::string& body : mass->laidUp)
       out.laidUp.push_back(inst.path + "/" + body);
     om.bySource = mass->bySource;
-    for (const auto& [key, g] : mass->bySource)
-      out.bySource[key] += g;
+    rowOf.back() = static_cast<int>(out.occurrences.size());
     out.occurrences.push_back(om);
 
     out.volume += mass->volume;
     volumeMoment += worldCom * mass->volume;
-    if (mass->massKnown) {
-      out.massG += mass->massG;
-      massMoment += worldCom * mass->massG;
-    } else {
+    if (!mass->massKnown)
       out.massKnown = false;
+  }
+
+  // The mass items (docs/assemblies/README.md#mass-items): the top's, and
+  // each sub-assembly's through every placement of it.
+  std::vector<PointInertia> points; // the items at a point, as weighed
+  if (options.items) {
+    // What each occurrence weighed before any spread item: each item takes
+    // its share of these, so two items over one part add, not compound.
+    std::vector<double> baseMass;
+    std::vector<glm::dmat3> baseInertia;
+    for (const OccurrenceMass& om : out.occurrences) {
+      baseMass.push_back(om.massKnown ? om.massG : 0.0);
+      baseInertia.push_back(om.inertiaGmm2);
     }
+    const glm::dmat3 S = Reflection3();
+    for (const AssemblyPlacement& pl :
+         AssemblyPlacements(asmDoc, partById, subs)) {
+      for (const MassItem& item : pl.doc->GetMassItems()) {
+        ItemMass im;
+        im.id = item.id;
+        im.name = item.name;
+        im.path = pl.path;
+        im.via = pl.chain;
+        im.massG = item.massG;
+        im.basis = item.basis;
+        im.note = item.note;
+        const std::string who = pl.path.empty()
+                                    ? "'" + item.name + "'"
+                                    : "'" + pl.path + "/" + item.name + "'";
+        const auto unresolved = [&](std::string why) {
+          im.resolved = false;
+          im.why = std::move(why);
+          out.unknown.push_back(who + ": " + im.why);
+          out.massKnown = false;
+        };
+        if (item.place == MassItem::Place::Spread) {
+          im.place = "spread";
+          // The visible leaves under each named occurrence.
+          std::vector<size_t> leaves;
+          for (const auto& c : item.spreadOver) {
+            std::vector<uint64_t> full = pl.chain;
+            full.insert(full.end(), c.begin(), c.end());
+            size_t found = 0;
+            for (size_t k = 0; k < flat->size(); k++)
+              if (StartsWith(chains[k], full)) {
+                found++;
+                if (rowOf[k] >= 0 &&
+                    std::find(leaves.begin(), leaves.end(), k) == leaves.end())
+                  leaves.push_back(k);
+              }
+            if (found == 0 &&
+                OccurrenceAtChain(asmDoc, full, subs) == nullptr) {
+              unresolved("spread over occurrence " + ChainText(c) +
+                         ", which is gone");
+              break;
+            }
+          }
+          if (!im.resolved) {
+            out.items.push_back(im);
+            continue;
+          }
+          double sum = 0.0;
+          glm::dvec3 moment(0.0);
+          bool unknown = false;
+          for (const size_t k : leaves) {
+            const OccurrenceMass& om = out.occurrences[rowOf[k]];
+            if (!om.massKnown)
+              unknown = true;
+            sum += baseMass[rowOf[k]];
+            moment += baseMass[rowOf[k]] * om.centerOfMass;
+          }
+          if (unknown) {
+            unresolved("what it is spread over has an unknown mass");
+          } else if (sum <= 0.0 || !pl.visible) {
+            im.hidden = true; // hidden or suppressed: nothing to carry it
+          } else {
+            im.centerOfMass = moment / sum;
+            im.factor = 1.0 + item.massG / sum;
+            for (const size_t k : leaves) {
+              OccurrenceMass& om = out.occurrences[rowOf[k]];
+              const double share = item.massG / sum;
+              om.massG += baseMass[rowOf[k]] * share;
+              om.inertiaGmm2 += baseInertia[rowOf[k]] * share;
+              om.spreadFactor += share;
+              om.bySource[MassBasisName(item.basis)] +=
+                  baseMass[rowOf[k]] * share;
+            }
+          }
+          out.items.push_back(im);
+          continue;
+        }
+        // At a point: of the assembly that holds it, or riding on a leaf.
+        glm::dmat4 frame = pl.world; // the frame `positionMm` is in
+        bool reflected = pl.mirrored;
+        bool shown = pl.visible;
+        im.place = item.place == MassItem::Place::On ? "on" : "at";
+        if (item.place == MassItem::Place::On) {
+          std::vector<uint64_t> full = pl.chain;
+          full.insert(full.end(), item.occurrence.begin(),
+                      item.occurrence.end());
+          const FlatInstance* leaf = nullptr;
+          for (size_t k = 0; k < flat->size() && !leaf; k++)
+            if (chains[k] == full)
+              leaf = &(*flat)[k];
+          if (leaf == nullptr) {
+            std::string why;
+            const Occurrence* occ = OccurrenceAtChain(asmDoc, full, subs, &why);
+            unresolved(occ == nullptr
+                           ? why
+                           : "occurrence " + ChainText(item.occurrence) +
+                                 " is a sub-assembly; an item rides on a "
+                                 "part");
+            out.items.push_back(im);
+            continue;
+          }
+          frame = leaf->world;
+          reflected = leaf->mirrored;
+          shown = leaf->visible && !leaf->part->IsReference();
+          if (item.frameId != 0) {
+            const auto* f = dynamic_cast<const FrameFeature*>(
+                leaf->part->FindFeatureById(item.frameId));
+            if (f == nullptr) {
+              unresolved("its Frame (" + std::to_string(item.frameId) +
+                         ") is gone from the part");
+              out.items.push_back(im);
+              continue;
+            }
+            // In the part's own frame: the Frame's placement. On the
+            // opposite hand the part's bodies are reflected, and the
+            // Frame with them.
+            frame = reflected ? frame * hand::Reflection() * f->Matrix() *
+                                    hand::Reflection()
+                              : frame * f->Matrix();
+          }
+        }
+        const glm::dvec3 local =
+            reflected ? glm::dvec3(item.positionMm.x, -item.positionMm.y,
+                                   item.positionMm.z)
+                      : item.positionMm;
+        im.centerOfMass = glm::dvec3(frame * glm::dvec4(local, 1.0));
+        glm::dmat3 rot(frame);
+        if (reflected)
+          rot = rot * S; // a tensor given in the hand the part was drawn in
+        if (item.inertiaGmm2)
+          im.inertiaGmm2 = rot * *item.inertiaGmm2 * glm::transpose(rot);
+        if (!shown) {
+          im.hidden = true;
+        } else {
+          points.push_back({item.massG, im.centerOfMass, im.inertiaGmm2});
+          out.bySource[MassBasisName(item.basis)] += item.massG;
+        }
+        out.items.push_back(im);
+      }
+    }
+  }
+
+  // The totals: every leaf as weighed (spread items in them), then the
+  // items at a point.
+  std::vector<PointInertia> all;
+  glm::dvec3 massMoment(0.0);
+  for (const OccurrenceMass& om : out.occurrences) {
+    if (!om.massKnown)
+      continue;
+    out.massG += om.massG;
+    massMoment += om.centerOfMass * om.massG;
+    all.push_back({om.massG, om.centerOfMass, om.inertiaGmm2});
+    for (const auto& [key, g] : om.bySource)
+      out.bySource[key] += g;
+  }
+  for (const PointInertia& pt : points) {
+    out.massG += pt.massG;
+    massMoment += pt.centre * pt.massG;
+    all.push_back(pt);
   }
   if (out.massKnown && out.massG > 0.0) {
     out.centerOfMass = massMoment / out.massG;
-    std::vector<PointInertia> parts;
-    for (const OccurrenceMass& om : out.occurrences)
-      parts.push_back({om.massG, om.centerOfMass, om.inertiaGmm2});
-    out.inertiaGmm2 = InertiaAbout(parts, out.centerOfMass);
+    out.inertiaGmm2 = InertiaAbout(all, out.centerOfMass);
   } else
     out.centerOfMass =
         out.volume > 0.0 ? volumeMoment / out.volume : glm::dvec3(0.0);

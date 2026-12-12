@@ -676,6 +676,114 @@ json AssemblySequenceToJson(const AssemblySequence& seq) {
   return j;
 }
 
+json MassItemToJson(const MassItem& item) {
+  json j;
+  j["id"] = item.id;
+  j["name"] = item.name;
+  j["mass_g"] = item.massG;
+  if (item.basis != MassBasis::Unset)
+    j["basis"] = MassBasisName(item.basis);
+  if (!item.note.empty())
+    j["note"] = item.note;
+  switch (item.place) {
+  case MassItem::Place::At:
+    j["place"] = "at";
+    break;
+  case MassItem::Place::On:
+    j["place"] = "on";
+    j["occurrence"] = item.occurrence;
+    if (item.frameId != 0)
+      j["frame"] = item.frameId;
+    break;
+  case MassItem::Place::Spread:
+    j["place"] = "spread";
+    j["spread_over"] = item.spreadOver;
+    break;
+  }
+  if (item.place != MassItem::Place::Spread)
+    j["position_mm"] = {item.positionMm.x, item.positionMm.y,
+                        item.positionMm.z};
+  if (item.inertiaGmm2) {
+    json rows = json::array();
+    for (int r = 0; r < 3; r++)
+      rows.push_back({(*item.inertiaGmm2)[0][r], (*item.inertiaGmm2)[1][r],
+                      (*item.inertiaGmm2)[2][r]});
+    j["inertia_g_mm2"] = rows;
+  }
+  return j;
+}
+
+MassItem MassItemFromJson(const json& j) {
+  if (!j.is_object())
+    throw std::runtime_error("a mass item is an object");
+  static const char* kKeys[] = {"id",          "name",         "mass_g",
+                                "basis",       "note",         "place",
+                                "occurrence",  "frame",        "spread_over",
+                                "position_mm", "inertia_g_mm2"};
+  for (auto it = j.begin(); it != j.end(); ++it)
+    if (std::none_of(std::begin(kKeys), std::end(kKeys),
+                     [&](const char* k) { return it.key() == k; }))
+      throw std::runtime_error(
+          "unknown mass item key '" + it.key() +
+          "' (accepted: id, name, mass_g, basis, note, place, occurrence, "
+          "frame, spread_over, position_mm, inertia_g_mm2)");
+  MassItem item;
+  item.id = j.at("id").get<uint64_t>();
+  item.name = j.at("name").get<std::string>();
+  item.massG = j.at("mass_g").get<double>();
+  if (j.contains("basis") &&
+      !MassBasisFromString(j.at("basis").get<std::string>(), item.basis))
+    throw std::runtime_error("mass item '" + item.name + "': unknown basis '" +
+                             j.at("basis").get<std::string>() +
+                             "' (accepted: " + MassBasisList() + ")");
+  item.note = j.value("note", std::string());
+  const std::string place = j.at("place").get<std::string>();
+  if (place == "at")
+    item.place = MassItem::Place::At;
+  else if (place == "on")
+    item.place = MassItem::Place::On;
+  else if (place == "spread")
+    item.place = MassItem::Place::Spread;
+  else
+    throw std::runtime_error("mass item '" + item.name + "': unknown place '" +
+                             place + "' (accepted: at, on, spread)");
+  if (j.contains("occurrence"))
+    item.occurrence = j.at("occurrence").get<std::vector<uint64_t>>();
+  item.frameId = j.value("frame", uint64_t{0});
+  if (j.contains("spread_over"))
+    item.spreadOver =
+        j.at("spread_over").get<std::vector<std::vector<uint64_t>>>();
+  if (j.contains("position_mm")) {
+    const json& v = j.at("position_mm");
+    if (!v.is_array() || v.size() != 3)
+      throw std::runtime_error("mass item '" + item.name +
+                               "': position_mm is three numbers");
+    item.positionMm = {v[0].get<double>(), v[1].get<double>(),
+                       v[2].get<double>()};
+  } else if (item.place != MassItem::Place::Spread) {
+    throw std::runtime_error("mass item '" + item.name +
+                             "' has no position_mm");
+  }
+  if (j.contains("inertia_g_mm2")) {
+    const json& m = j.at("inertia_g_mm2");
+    if (!m.is_array() || m.size() != 3)
+      throw std::runtime_error("mass item '" + item.name +
+                               "': inertia_g_mm2 is a 3x3 array");
+    glm::dmat3 I(0.0);
+    for (int r = 0; r < 3; r++) {
+      if (!m[r].is_array() || m[r].size() != 3)
+        throw std::runtime_error("mass item '" + item.name +
+                                 "': inertia_g_mm2 is a 3x3 array");
+      for (int c = 0; c < 3; c++)
+        I[c][r] = m[r][c].get<double>();
+    }
+    item.inertiaGmm2 = I;
+  }
+  if (const std::string why = MassItemRefusal(item); !why.empty())
+    throw std::runtime_error("mass item '" + item.name + "': " + why);
+  return item;
+}
+
 AssemblySequence AssemblySequenceFromJson(const json& j) {
   AssemblySequence seq;
   if (!j.is_object())

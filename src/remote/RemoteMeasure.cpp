@@ -523,8 +523,15 @@ static constexpr MethodDoc MeasureMethods[] = {
      "(axes_from inertia_and_outline); all three (a cube, a sphere) take "
      "the world axis, Z then Y then X, giving the smallest box and that "
      "rectangle (world_and_outline); each says so in `note` "
-     "(docs/inspect/README.md#the-oriented-box).",
-     "part?:string|int, body?:int", remote::NoFlags, Returns<MassProperties>()},
+     "(docs/inspect/README.md#the-oriented-box). "
+     "An assembly's mass items (add_mass_item) are in its total, its "
+     "by_source under their basis, and listed in `items` [{id, name, "
+     "path?, mass_g, basis, note?, place, center_of_mass_mm?, factor? (a "
+     "spread item's), hidden?, why? (unresolved: the total's mass is then "
+     "unknown and `total.unknown` names it)}]; items: false weighs the "
+     "modelled design alone (docs/assemblies/README.md#mass-items).",
+     "part?:string|int, body?:int, items?:bool", remote::NoFlags,
+     Returns<MassProperties>()},
     // This row said "point/distance/angle/radius" for a year and the handler
     // implemented distance. `describe` is what an agent trusts INSTEAD of
     // guessing, so a row that promises a branch nobody wrote is the
@@ -2375,9 +2382,13 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
       const assembly::PartResolver resolve = ui::PartResolverFor(state);
       // Laid up as the BOM weighs it (docs/simulation/README.md
       // #laid-up-mass).
+      // The mass items with it, unless asked for the modelled design alone
+      // (docs/assemblies/README.md#mass-items).
+      assembly::MassOptions options;
+      options.items = p.value("items", true);
       const assembly::AssemblyMass am = assembly::MassProperties(
           weighed, resolve, ui::AssemblyResolverFor(state),
-          ui::LaidUpResolverFor(state));
+          ui::LaidUpResolverFor(state), options);
       const auto flat =
           assembly::Flatten(weighed, resolve, ui::AssemblyResolverFor(state));
       // Each occurrence's printed estimate, by its leaf: MassProperties
@@ -2464,9 +2475,12 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
             const glm::dvec3 local = g > 0.0 ? moment / g : glm::dvec3(0.0);
             const glm::dmat3 rot(inst->world);
             const glm::dmat3 I = rot * assembly::InertiaAbout(bodies, local) *
-                                 glm::transpose(rot);
+                                 glm::transpose(rot) * om.spreadFactor;
             const glm::dvec3 world =
                 glm::dvec3(inst->world * glm::dvec4(local, 1.0));
+            // A spread mass item carried by this leaf scales what it
+            // weighs printed too.
+            g *= om.spreadFactor;
             MassPrintedTotal& printed = entry.printed.emplace();
             printed.mass_g = g;
             printed.center_of_mass_mm = Xyz(world);
@@ -2493,6 +2507,34 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
           } else if (builtWhy.empty())
             builtWhy = om.name + ": its solid mass is unknown (a body with "
                                  "no material)";
+        }
+      }
+      // The mass items at a point weigh the same printed or solid.
+      std::vector<MassItemRow> itemRows;
+      for (const assembly::ItemMass& im : am.items) {
+        MassItemRow& row = itemRows.emplace_back();
+        row.id = im.id;
+        row.name = im.name;
+        if (!im.path.empty())
+          row.path = im.path;
+        row.mass_g = im.massG;
+        row.basis = MassBasisName(im.basis);
+        if (!im.note.empty())
+          row.note = im.note;
+        row.place = im.place;
+        if (im.resolved && !im.hidden)
+          row.center_of_mass_mm = Xyz(im.centerOfMass);
+        if (im.place == "spread" && im.resolved && !im.hidden)
+          row.factor = im.factor;
+        if (im.hidden)
+          row.hidden = true;
+        if (!im.resolved)
+          row.why = im.why;
+        if (im.resolved && !im.hidden && im.place != "spread") {
+          built.push_back({im.massG, im.centerOfMass, im.inertiaGmm2});
+          builtBySource[MassBasisName(im.basis)] += im.massG;
+        } else if (!im.resolved && builtWhy.empty()) {
+          builtWhy = "mass item '" + im.name + "': " + im.why;
         }
       }
       // Everything weighed, together: every visible leaf where the solve
@@ -2546,6 +2588,8 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
           }
         if (why.empty() && !am.skipped.empty())
           why = am.skipped.front() + " could not be weighed";
+        if (why.empty() && !am.unknown.empty())
+          why = "mass item " + am.unknown.front();
         total.inertia_why = why;
       }
       if (anyPrinted) {
@@ -2571,6 +2615,10 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
       }
       if (!am.skipped.empty())
         answer.skipped = am.skipped;
+      if (options.items && !itemRows.empty())
+        answer.items = std::move(itemRows);
+      if (!am.unknown.empty())
+        total.unknown = am.unknown;
       return remote::Answer(answer);
     }
     const auto& bodies = RequirePartDoc(massDoc, "mass_properties").GetBodies();

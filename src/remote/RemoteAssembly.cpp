@@ -12,8 +12,11 @@
 #include "core/ContactFollower.h"
 #include "core/DatumFrame.h"
 #include "core/Document.h"
+#include "core/Handedness.h"
+#include "core/MassProps.h"
 #include "core/Measure.h"
 #include "core/MeshCollide.h"
+#include "core/Requirements.h"
 #include "core/ThreadStandards.h"
 #include "core/WormGear.h"
 #include "core/catalog/Catalog.h"
@@ -1238,6 +1241,44 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "Set the live explode factor (0..1); auto-activates the only view, "
      "errors if ambiguous. view: 0 deactivates.",
      "factor, view", remote::NoFlags, remote::Returns<ExplodeDisplayAnswer>()},
+    {"add_mass_item",
+     "Add mass with no body to the active assembly "
+     "(docs/assemblies/README.md#mass-items): {name, mass_g, basis?: "
+     "measured | datasheet | estimate, note?, and where it is, one of: at: "
+     "{position_mm: [x, y, z]} a point of the assembly, or at: {occurrence: "
+     "a part's occurrence id or id chain \"2/17\", position_mm?: a point of "
+     "its part, frame?: a Frame of the part (id or name; position_mm then "
+     "along its axes from its origin)} riding on it, or spread_over: "
+     "[occurrences] each one's mass scaled by one factor; inertia_g_mm2?: "
+     "3x3 about its point, in the frame it is given in (none: a point "
+     "mass)}. mass_properties on the assembly weighs it in the total, its "
+     "`by_source` under its basis, and lists it in `items`. Refused before "
+     "anything changes: both places or neither, a missing position, an "
+     "occurrence that is gone or is not a part's, a Frame the part does not "
+     "have, an empty spread_over, a mass that is not positive, an unknown "
+     "basis, an inertia that is not a symmetric 3x3. One undo step.",
+     "name:string, mass_g:number>0, basis?:string, note?:string, "
+     "at?:object, spread_over?:any[], inertia_g_mm2?:any[]",
+     remote::NoFlags, remote::Returns<MassItemAnswer>()},
+    {"set_mass_item",
+     "Change a mass item of the active assembly: {id, and any of "
+     "add_mass_item's fields}; the fields given replace those, `at` and "
+     "`spread_over` each other; inertia_g_mm2: null makes it a point again. "
+     "Refused as add_mass_item's, and an id that is not a mass item. One "
+     "undo step.",
+     "id:int>=0, name?:string, mass_g?:number>0, basis?:string, "
+     "note?:string, at?:object, spread_over?:any[], "
+     "inertia_g_mm2?:any[]|null",
+     remote::NoFlags, remote::Returns<MassItemAnswer>()},
+    {"delete_mass_item",
+     "Delete a mass item of the active assembly: {id}. One undo step.",
+     "id:int>=0", remote::NoFlags, remote::Returns<MassItemDeleted>()},
+    {"list_mass_items",
+     "The active assembly's mass items as add_mass_item states them, each "
+     "with `world_mm`, where it is now (the solved placement of what it "
+     "rides on), or `why` it cannot be placed. A sub-assembly's own items "
+     "are its own (open it), and are weighed through each placement of it.",
+     "", remote::NoFlags, remote::Returns<MassItemsList>()},
     {"set_assembly_sequence",
      "State the order the active assembly goes together in, and how "
      "(docs/assemblies/README.md#assembly-sequences): {steps: [{occurrence: "
@@ -3881,6 +3922,246 @@ std::unique_ptr<Parking> ParkAssemblyRequest(ui::AppState& state,
   }
 }
 
+namespace {
+
+// --- mass items (docs/assemblies/README.md#mass-items) ---------------------
+
+std::array<double, 3> Xyz3(const glm::dvec3& v) { return {v.x, v.y, v.z}; }
+
+std::string ChainString(const std::vector<uint64_t>& chain) {
+  std::string t;
+  for (const uint64_t id : chain)
+    t += (t.empty() ? "" : "/") + std::to_string(id);
+  return t;
+}
+
+// The part document a chain names in `a`, or a refusal naming why not.
+const Document* ItemPartAt(ui::AppState& state, const AssemblyDocument& a,
+                           const std::vector<uint64_t>& chain,
+                           const std::string& what) {
+  std::string why;
+  const Occurrence* occ = ui::OccurrenceAtChain(state, a, chain, &why);
+  if (occ == nullptr)
+    throw std::runtime_error(what + ": " + why);
+  if (occ->refKind != OccurrenceRef::Part)
+    throw std::runtime_error(what + ": occurrence " + ChainString(chain) +
+                             " ('" + occ->name +
+                             "') is a sub-assembly; an item rides on a part");
+  const Document* part =
+      ui::PartResolverFor(state)(occ->partId, occ->configurationId);
+  if (part == nullptr)
+    throw std::runtime_error(what + ": occurrence " + ChainString(chain) +
+                             " ('" + occ->name + "') has no part loaded");
+  return part;
+}
+
+glm::dvec3 ReadPosition(const nlohmann::json& v, const std::string& what) {
+  if (!v.is_array() || v.size() != 3 ||
+      !std::all_of(v.begin(), v.end(),
+                   [](const nlohmann::json& e) { return e.is_number(); }))
+    throw std::runtime_error(what + " is three numbers [x, y, z] in mm");
+  return {v[0].get<double>(), v[1].get<double>(), v[2].get<double>()};
+}
+
+// Reads `p`'s fields onto `item`: every one given replaces the item's.
+// Checks every reference before the caller changes anything.
+void ReadMassItem(ui::AppState& state, const AssemblyDocument& a,
+                  const RpcParams& p, MassItem& item) {
+  if (p.contains("name"))
+    item.name = p.at("name").get<std::string>();
+  if (p.contains("mass_g"))
+    item.massG = p.at("mass_g").get<double>();
+  if (p.contains("basis") &&
+      !MassBasisFromString(p.at("basis").get<std::string>(), item.basis))
+    throw std::runtime_error("unknown basis '" +
+                             p.at("basis").get<std::string>() +
+                             "' (accepted: " + MassBasisList() + ")");
+  if (p.contains("note"))
+    item.note = p.at("note").get<std::string>();
+  if (p.contains("at") && p.contains("spread_over"))
+    throw std::runtime_error("an item is `at` a point or `spread_over` "
+                             "occurrences, not both");
+  if (p.contains("at")) {
+    const nlohmann::json& at = p.at("at");
+    if (!at.is_object())
+      throw std::runtime_error("`at` is {position_mm} or {occurrence, "
+                               "position_mm?, frame?}");
+    for (auto it = at.begin(); it != at.end(); ++it)
+      if (it.key() != "position_mm" && it.key() != "occurrence" &&
+          it.key() != "frame")
+        throw std::runtime_error("unknown `at` key '" + it.key() +
+                                 "' (accepted: position_mm, occurrence, "
+                                 "frame)");
+    item.spreadOver.clear();
+    item.occurrence.clear();
+    item.frameId = 0;
+    item.positionMm = glm::dvec3(0.0);
+    if (at.contains("occurrence")) {
+      item.place = MassItem::Place::On;
+      item.occurrence =
+          req::OccurrenceChain(at.at("occurrence"), "at.occurrence");
+      const Document* part =
+          ItemPartAt(state, a, item.occurrence, "at.occurrence");
+      if (at.contains("frame")) {
+        const nlohmann::json& f = at.at("frame");
+        const FrameFeature* frame = nullptr;
+        std::string names;
+        for (const auto& feat : part->GetFeatures())
+          if (const auto* ff = dynamic_cast<const FrameFeature*>(feat.get())) {
+            names += (names.empty() ? "" : ", ") + ff->GetName();
+            if ((f.is_number_integer() && ff->GetId() == f.get<uint64_t>()) ||
+                (f.is_string() && ff->GetName() == f.get<std::string>()))
+              frame = ff;
+          }
+        if (frame == nullptr)
+          throw std::runtime_error(
+              "at.frame: the part has no Frame " + f.dump() +
+              (names.empty() ? std::string(" (it has none)")
+                             : " (it has: " + names + ")"));
+        item.frameId = frame->GetId();
+      } else if (!at.contains("position_mm")) {
+        throw std::runtime_error(
+            "at.position_mm: where on the part (in its own frame), or "
+            "at.frame; a position is never assumed");
+      }
+    } else {
+      if (at.contains("frame"))
+        throw std::runtime_error("at.frame is a Frame of a part: name the "
+                                 "occurrence too");
+      if (!at.contains("position_mm"))
+        throw std::runtime_error("at.position_mm: where in the assembly; a "
+                                 "position is never assumed");
+      item.place = MassItem::Place::At;
+    }
+    if (at.contains("position_mm"))
+      item.positionMm = ReadPosition(at.at("position_mm"), "at.position_mm");
+  }
+  if (p.contains("spread_over")) {
+    const nlohmann::json& list = p.at("spread_over");
+    if (!list.is_array() || list.empty())
+      throw std::runtime_error("spread_over names at least one occurrence");
+    item.place = MassItem::Place::Spread;
+    item.occurrence.clear();
+    item.frameId = 0;
+    item.positionMm = glm::dvec3(0.0);
+    item.spreadOver.clear();
+    for (const nlohmann::json& v : list) {
+      std::vector<uint64_t> chain = req::OccurrenceChain(v, "spread_over");
+      std::string why;
+      if (ui::OccurrenceAtChain(state, a, chain, &why) == nullptr)
+        throw std::runtime_error("spread_over: " + why);
+      if (std::find(item.spreadOver.begin(), item.spreadOver.end(), chain) !=
+          item.spreadOver.end())
+        throw std::runtime_error("spread_over names occurrence " +
+                                 ChainString(chain) + " twice");
+      item.spreadOver.push_back(std::move(chain));
+    }
+  }
+  if (p.contains("inertia_g_mm2")) {
+    const nlohmann::json& m = p.at("inertia_g_mm2");
+    if (m.is_null()) {
+      item.inertiaGmm2.reset();
+    } else {
+      if (!m.is_array() || m.size() != 3)
+        throw std::runtime_error("inertia_g_mm2 is a 3x3 array (g mm^2)");
+      glm::dmat3 I(0.0);
+      for (int r = 0; r < 3; r++) {
+        if (!m[r].is_array() || m[r].size() != 3)
+          throw std::runtime_error("inertia_g_mm2 is a 3x3 array (g mm^2)");
+        for (int c = 0; c < 3; c++)
+          I[c][r] = m[r][c].get<double>();
+      }
+      item.inertiaGmm2 = I;
+    }
+  }
+  if (const std::string why = MassItemRefusal(item); !why.empty())
+    throw std::runtime_error(why);
+}
+
+MassItemDef MassItemDefOf(ui::AppState& state, const AssemblyDocument& a,
+                          const MassItem& item) {
+  MassItemDef d;
+  d.id = item.id;
+  d.name = item.name;
+  d.mass_g = item.massG;
+  d.basis = MassBasisName(item.basis);
+  if (!item.note.empty())
+    d.note = item.note;
+  d.place = item.place == MassItem::Place::At   ? "at"
+            : item.place == MassItem::Place::On ? "on"
+                                                : "spread";
+  if (item.place != MassItem::Place::Spread)
+    d.position_mm = Xyz3(item.positionMm);
+  if (item.place == MassItem::Place::On)
+    d.occurrence = ChainString(item.occurrence);
+  if (item.frameId != 0)
+    d.frame = item.frameId;
+  if (item.place == MassItem::Place::Spread) {
+    std::vector<std::string> over;
+    for (const auto& c : item.spreadOver)
+      over.push_back(ChainString(c));
+    d.spread_over = over;
+  }
+  if (item.inertiaGmm2) {
+    std::array<std::array<double, 3>, 3> rows{};
+    for (int r = 0; r < 3; r++)
+      for (int c = 0; c < 3; c++)
+        rows[r][c] = (*item.inertiaGmm2)[c][r];
+    d.inertia_g_mm2 = rows;
+  }
+  // Where it is now: the assembly's own placement of it.
+  if (item.place == MassItem::Place::At) {
+    d.world_mm = Xyz3(item.positionMm);
+    return d;
+  }
+  const auto flat = assembly::Flatten(a, ui::PartResolverFor(state),
+                                      ui::AssemblyResolverFor(state));
+  if (!flat) {
+    d.why = flat.error();
+    return d;
+  }
+  if (item.place == MassItem::Place::Spread) {
+    // The centre of what it is spread over, weighed.
+    assembly::MassOptions none;
+    none.items = false;
+    const assembly::AssemblyMass am = assembly::MassProperties(
+        a, ui::PartResolverFor(state), ui::AssemblyResolverFor(state),
+        ui::LaidUpResolverFor(state), none);
+    double g = 0.0;
+    glm::dvec3 moment(0.0);
+    for (const assembly::OccurrenceMass& om : am.occurrences)
+      for (const auto& c : item.spreadOver)
+        if (om.chain.size() >= c.size() &&
+            std::equal(c.begin(), c.end(), om.chain.begin()) && om.massKnown) {
+          g += om.massG;
+          moment += om.massG * om.centerOfMass;
+          break;
+        }
+    if (g > 0.0)
+      d.world_mm = Xyz3(moment / g);
+    else
+      d.why = "what it is spread over weighs nothing here (hidden, or of "
+              "unknown mass)";
+    return d;
+  }
+  std::string why;
+  if (const auto w = assembly::MassItemWorld(item, *flat, &why))
+    d.world_mm = Xyz3(*w);
+  else
+    d.why = why;
+  return d;
+}
+
+AssemblyDocument& ActiveAssemblyFor(ui::AppState& state, const std::string& m) {
+  if (!state.assembly)
+    throw std::runtime_error(m + ": the active document is not an assembly "
+                                 "-- switch tabs with set_active_part (see "
+                                 "list_parts)");
+  return *state.assembly;
+}
+
+} // namespace
+
 std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
                                       const RpcParams& p) {
   // An assembly's literals, a part's being RemoteModeling's
@@ -3999,6 +4280,58 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
     throw std::runtime_error(m + " works on a part or an assembly: switch to "
                                  "one (set_active_part), or name one with "
                                  "`part`");
+  if (m == "add_mass_item") {
+    AssemblyDocument& a = ActiveAssemblyFor(state, m);
+    if (!p.contains("name") || !p.contains("mass_g"))
+      throw std::runtime_error("add_mass_item: name and mass_g are required");
+    if (!p.contains("at") && !p.contains("spread_over"))
+      throw std::runtime_error(
+          "add_mass_item: where it is -- at {position_mm} or {occurrence, "
+          "position_mm?, frame?}, or spread_over [occurrences]; a mass "
+          "with no place cannot move a centre, so none is assumed");
+    MassItem item;
+    ReadMassItem(state, a, p, item);
+    ui::SnapshotAssembly(state);
+    const uint64_t id = a.AddMassItem(std::move(item));
+    return remote::Answer(
+        MassItemAnswer{MassItemDefOf(state, a, *a.FindMassItemById(id))});
+  }
+  if (m == "set_mass_item") {
+    AssemblyDocument& a = ActiveAssemblyFor(state, m);
+    const uint64_t id = p.at("id").get<uint64_t>();
+    const MassItem* was = a.FindMassItemById(id);
+    if (was == nullptr)
+      throw std::runtime_error("set_mass_item: " + std::to_string(id) +
+                               " is not a mass item of this assembly "
+                               "(list_mass_items)");
+    MassItem item = *was;
+    ReadMassItem(state, a, p, item);
+    if (item == *was)
+      return remote::Answer(MassItemAnswer{MassItemDefOf(state, a, *was)});
+    ui::SnapshotAssembly(state);
+    *a.FindMassItemById(id) = std::move(item);
+    a.BumpVersion();
+    return remote::Answer(
+        MassItemAnswer{MassItemDefOf(state, a, *a.FindMassItemById(id))});
+  }
+  if (m == "delete_mass_item") {
+    AssemblyDocument& a = ActiveAssemblyFor(state, m);
+    const uint64_t id = p.at("id").get<uint64_t>();
+    if (a.FindMassItemById(id) == nullptr)
+      throw std::runtime_error("delete_mass_item: " + std::to_string(id) +
+                               " is not a mass item of this assembly "
+                               "(list_mass_items)");
+    ui::SnapshotAssembly(state);
+    a.RemoveMassItem(id);
+    return remote::Answer(MassItemDeleted{id});
+  }
+  if (m == "list_mass_items") {
+    AssemblyDocument& a = ActiveAssemblyFor(state, m);
+    MassItemsList out;
+    for (const MassItem& item : a.GetMassItems())
+      out.items.push_back(MassItemDefOf(state, a, item));
+    return remote::Answer(out);
+  }
   if (m == "set_assembly_sequence") {
     // rpc-params: allowance_mm_expr
     // (and inside steps: distance_mm_expr, turn_deg_expr, and a pose

@@ -1704,6 +1704,10 @@ void DrawViewportOccurrenceMenu(AppState& state) {
 // The occurrence list + properties editor, drawn in the "Model" panel (where a
 // part tab shows its feature tree) when an assembly tab is active. Edits
 // snapshot for undo; a drag is one undo step (snapshot on IsItemActivated).
+namespace {
+void DrawMassItemsSection(AppState& state);
+} // namespace
+
 void DrawOccurrencePanel(AppState& state) {
   BeginModelPanel();
   PanelHeading(kPanelModel);
@@ -1808,10 +1812,110 @@ void DrawOccurrencePanel(AppState& state) {
 
   DrawMatesSection(state);
   DrawRoutesSection(state); // docs/assemblies/routing.md#in-the-gui
+  DrawMassItemsSection(state);
   DrawRelationsSection(state);
 
   ImGui::End();
 }
+
+namespace {
+
+// The assembly's mass items (docs/assemblies/README.md#mass-items): a row
+// each, its mass and basis at the right; the open one's name, mass, basis
+// and note edited in place (each an undo step) and a delete. They are added
+// by add_mass_item, which says where: a position is never assumed, so the
+// panel has no "add here".
+void DrawMassItemsSection(AppState& state) {
+  AssemblyDocument& asmDoc = *state.assembly;
+  std::vector<MassItem>& items = asmDoc.GetMassItems();
+  if (!SectionHeader("Mass items###mass_items_section",
+                     static_cast<int>(items.size()), false))
+    return;
+  if (items.empty()) {
+    TextDisabledWrapped("None. Mass with no body -- what is not modelled "
+                        "yet: add_mass_item names its mass and where it "
+                        "is.");
+    return;
+  }
+  static uint64_t open = 0;
+  uint64_t doomed = 0;
+  for (size_t k = 0; k < items.size(); k++) {
+    MassItem& item = items[k];
+    const std::string id = std::to_string(item.id);
+    ListRowSpec row;
+    row.label = item.name + "###mass_item_" + id;
+    row.selected = open == item.id;
+    char tail[64];
+    snprintf(tail, sizeof tail, "%.0f g, %s", item.massG,
+             MassBasisName(item.basis));
+    row.tail = tail;
+    row.tooltip = item.place == MassItem::Place::Spread
+                      ? "Spread over what it names: their mass scaled"
+                  : item.place == MassItem::Place::On
+                      ? "At a point of a part, moving with it"
+                      : "At a point of the assembly";
+    if (!item.note.empty())
+      row.tooltip += "\n" + item.note;
+    const ListRowResult res = ListRow(row);
+    if (res.clicked)
+      open = open == item.id ? 0 : item.id;
+    if (open != item.id)
+      continue;
+    ImGui::Indent();
+    char name[128];
+    snprintf(name, sizeof name, "%s", item.name.c_str());
+    LeftLabel("Name");
+    if (ImGui::InputText(("###mass_item_name_" + id).c_str(), name, sizeof name,
+                         ImGuiInputTextFlags_EnterReturnsTrue) &&
+        name[0] != '\0' && item.name != name) {
+      SnapshotAssembly(state);
+      item.name = name;
+      asmDoc.BumpVersion();
+    }
+    double g = item.massG;
+    LeftLabel("Mass (g)");
+    if (ImGui::InputDouble(("###mass_item_mass_" + id).c_str(), &g, 0.0, 0.0,
+                           "%.1f", ImGuiInputTextFlags_EnterReturnsTrue) &&
+        g > 0.0 && std::isfinite(g) && g != item.massG) {
+      SnapshotAssembly(state);
+      item.massG = g;
+      asmDoc.BumpVersion();
+    }
+    LeftLabel("Basis");
+    if (ImGui::BeginCombo(("###mass_item_basis_" + id).c_str(),
+                          MassBasisName(item.basis))) {
+      for (const MassBasis b : {MassBasis::Unset, MassBasis::Measured,
+                                MassBasis::Datasheet, MassBasis::Estimate})
+        if (ImGui::Selectable(MassBasisName(b), item.basis == b) &&
+            item.basis != b) {
+          SnapshotAssembly(state);
+          item.basis = b;
+          asmDoc.BumpVersion();
+        }
+      ImGui::EndCombo();
+    }
+    char note[256];
+    snprintf(note, sizeof note, "%s", item.note.c_str());
+    LeftLabel("Note");
+    if (ImGui::InputText(("###mass_item_note_" + id).c_str(), note, sizeof note,
+                         ImGuiInputTextFlags_EnterReturnsTrue) &&
+        item.note != note) {
+      SnapshotAssembly(state);
+      item.note = note;
+      asmDoc.BumpVersion();
+    }
+    if (ImGui::SmallButton(("Delete###mass_item_delete_" + id).c_str()))
+      doomed = item.id;
+    ImGui::Unindent();
+  }
+  if (doomed != 0) {
+    SnapshotAssembly(state);
+    asmDoc.RemoveMassItem(doomed);
+    open = 0;
+  }
+}
+
+} // namespace
 
 // The mate session's Tool-window contents (U7c): two connector slot rows
 // (same "###slotN" convention as the feature dialogs), then the preview's

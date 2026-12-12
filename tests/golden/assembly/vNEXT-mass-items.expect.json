@@ -1,0 +1,10 @@
+{
+  "items": [
+    {"id": 3, "name": "Wiring", "mass_g": 500.0, "place": "at",
+     "world_mm": [50.0, 0.0, 0.0]},
+    {"id": 4, "name": "Sensor", "mass_g": 20.0, "place": "on",
+     "world_mm": [101.0, 2.0, 3.0]},
+    {"id": 5, "name": "Paint", "mass_g": 7.85, "place": "spread",
+     "factor": 1.5}
+  ]
+}

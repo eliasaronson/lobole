@@ -1478,4 +1478,42 @@ struct ExplodeDisplayAnswer {
 };
 LOBOLE_RESULT(ExplodeDisplayAnswer, active, factor)
 
+// --- mass items (docs/assemblies/README.md#mass-items) ---------------------
+
+// A mass item as declared, and where it stands now.
+struct MassItemDef {
+  uint64_t id;
+  std::string name;
+  double mass_g;
+  std::string basis;
+  std::optional<std::string> note;
+  std::string place; // at | on | spread
+  std::optional<std::array<double, 3>> position_mm;
+  std::optional<std::string> occurrence;
+  std::optional<uint64_t> frame;
+  std::optional<std::vector<std::string>> spread_over;
+  std::optional<std::array<std::array<double, 3>, 3>> inertia_g_mm2;
+  // Where it is in the world now (the assembly's own placement of it), or
+  // why it cannot be placed.
+  std::optional<std::array<double, 3>> world_mm;
+  std::optional<std::string> why;
+};
+LOBOLE_RESULT(MassItemDef, id, name, mass_g, basis, note, place, position_mm,
+              occurrence, frame, spread_over, inertia_g_mm2, world_mm, why)
+
+struct MassItemAnswer {
+  MassItemDef item;
+};
+LOBOLE_RESULT(MassItemAnswer, item)
+
+struct MassItemDeleted {
+  uint64_t deleted;
+};
+LOBOLE_RESULT(MassItemDeleted, deleted)
+
+struct MassItemsList {
+  std::vector<MassItemDef> items;
+};
+LOBOLE_RESULT(MassItemsList, items)
+
 } // namespace remote

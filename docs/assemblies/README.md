@@ -1470,6 +1470,74 @@ vendor and a part number; a made part shows what makes it, or what is
 missing. A drawing's parts list says `BOUGHT`, the process (`SHEET`,
 `PRINTED`, ...) or `UNSOURCED` in its KIND column.
 
+## Mass items
+
+A design's mass is more than what is modelled: a gearbox not yet drawn,
+the wiring not routed, the paint. A **mass item** is mass with no body,
+held by an assembly beside its occurrences (`MassItem`,
+`src/core/Occurrence.h`, in the assembly's id space and its undo, saved as
+its `mass_items`): a `name`, `mass_g`, a `basis` (`measured`, `datasheet`,
+`estimate`; [where a number came from](../inspect/README.md#where-a-number-came-from))
+and a `note`, and where it is, one of:
+
+- `at {position_mm}`: a point of the assembly;
+- `at {occurrence, position_mm?, frame?}`: riding on a part's occurrence
+  (an id or an id chain "2/17" into a sub-assembly): a point of its part
+  (`position_mm`), or a Frame of the part (`frame`, its id or name, kept as
+  the id), its origin plus `position_mm` along its axes. It moves with the
+  occurrence: a mate, a motion study, and a mirrored occurrence, on which
+  it lands at the mirror image;
+- `spread_over [occurrences]`: mass that lies along things already
+  modelled (paint on the bodywork, wire not routed): each named
+  occurrence's mass (a sub-assembly's, every leaf under it) is scaled by
+  the same factor, so their centres stay where they were and their
+  inertias carry it.
+
+A position is required for the first two forms and never assumed: a mass
+with no place cannot move a centre, and putting it at the centre of mass
+would make it invisible there. `inertia_g_mm2` (3x3, about its own point,
+in the frame it rides: the assembly's, or the part's or the Frame's) is
+optional; without it the item is a point.
+
+`assembly::MassProperties` adds the items after the leaves: the total's
+mass, centre, inertia and `by_source` include them; a sub-assembly's items
+come through each of its placements (reflected in a mirrored one, as its
+parts are), so a sub-assembly placed twice counts its items twice. The
+answer lists them in `items` [{`id`, `name`, `mass_g`, `basis`, `note`?,
+`place`, `center_of_mass_mm` (world; for a spread item the centre of what
+it is spread over), `path` (the sub-assembly placement it came through),
+`factor`? (a spread item's), `hidden`? (on a hidden occurrence),
+`why`? (unresolved)}], so a reader sees what
+was not modelled. `mass_properties {items: false}` leaves them out: the
+measured design alone. They are not in the BOM (nothing is bought under
+them), not in a clash and not in a study. An item riding on an occurrence
+that is gone, or spread over one, is **unresolved**: named in the item's
+`why` and the total's `unknown`, and the total's mass is unknown, as it is
+for a body with no material. An item on a hidden or suppressed occurrence
+weighs nothing, as that occurrence does. Each occurrence row a spread item
+is on weighs it (its mass and inertia scaled, its centre kept); two items
+spread over one occurrence add, they do not compound.
+
+RPCs (`src/remote/RemoteAssembly.cpp`), each on the active assembly, each
+one undo step: `add_mass_item {name,
+mass_g, basis?, note?, at | spread_over, inertia_g_mm2?}`, `set_mass_item
+{id, ...}` (the fields given replace those; `at` and `spread_over` replace
+each other), `delete_mass_item {id}`,
+`list_mass_items` (each with where it is now). Refused: both places or
+neither, a position missing from `at`, an occurrence that is not a part's
+or does not resolve, a Frame the part does not have, an empty
+`spread_over`, a mass that is not positive, an unknown basis, an inertia
+that is not a symmetric 3x3.
+
+In the GUI they are rows of a **Mass items** section of the assembly's
+occurrence panel (`DrawMassItemsSection`, `src/ui/OccurrencePanel.cpp`),
+each with its mass and basis; the open one's name, mass, basis and note are
+edited in place and it can be deleted, each an undo step. There is no "add"
+there: an item is added by the RPC, which says where, since a position is
+never assumed. Each item at a point is drawn as a small violet octahedron
+where it stands, through the parts (`AppendMassItemMarkers`,
+`src/ui/SceneOverlays.cpp`).
+
 ## In-context editing
 
 Double-clicking an occurrence (or "Edit in context", or `edit_in_context`)
@@ -2179,6 +2247,9 @@ In `src/remote/RemoteAssembly.cpp` and `src/remote/RemoteMotion.cpp`; the
 - BOM and hardware: `bom`, `export_bom`, `add_fastener`, `fit_fastener`,
   `check_fasteners`.
 - Part sources: `set_part_source`, `get_part_source`, `check_sources`, in
+  `src/remote/RemoteSources.cpp`.
+- Mass: `add_mass_item`, `set_mass_item`, `delete_mass_item`,
+  `list_mass_items` ([mass items](#mass-items)); `set_part_mass` is in
   `src/remote/RemoteSources.cpp`.
 - Attachment: `check_attachment` (joints are mates: `add_mate {joint}`).
 - Clearances: `add_assertion`, `list_assertions`, `remove_assertion`,

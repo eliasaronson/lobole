@@ -6,6 +6,7 @@
 #include "core/Configuration.h"
 #include "core/ElementMap.h"
 #include "core/ExprValue.h"
+#include "core/MassBasis.h"
 #include "core/Route.h"
 #include "core/Units.h"
 #include "core/sketch/ExternalPrint.h"
@@ -987,6 +988,37 @@ struct AssemblyExprProblem {
   std::string error;
 };
 
+// Mass with no body (vNEXT, docs/assemblies/README.md#mass-items): held by
+// an assembly beside its occurrences, in its id space and its undo. Where it
+// is, one of: AT a point of the assembly; ON a part's occurrence (a point of
+// its part, or a Frame of the part's origin plus an offset along its axes),
+// moving with it; SPREAD over occurrences, each of whose mass is scaled by
+// one factor, so their centres stay and their inertias carry it. A position
+// is never assumed: a mass with no place cannot move a centre.
+struct MassItem {
+  enum class Place { At, On, Spread };
+  uint64_t id = 0;
+  std::string name;
+  double massG = 0.0;
+  MassBasis basis = MassBasis::Unset;
+  std::string note;
+  Place place = Place::At;
+  // At: in the assembly's frame. On: in the part's frame, or along the
+  // Frame's axes from its origin when `frameId` is set.
+  glm::dvec3 positionMm{0.0};
+  std::vector<uint64_t> occurrence; // On: the id chain it rides on
+  uint64_t frameId = 0;             // On: a Frame feature of the part, or 0
+  std::vector<std::vector<uint64_t>> spreadOver; // Spread: id chains
+  // About its own point, in the frame it rides (the assembly's, the part's
+  // or the Frame's), g mm^2; none = a point mass.
+  std::optional<glm::dmat3> inertiaGmm2;
+  bool operator==(const MassItem&) const = default;
+};
+// Why `item` cannot be held, or "": a name, a positive finite mass, a
+// symmetric inertia, a place of its form (Spread naming something, On an
+// occurrence). Whether the occurrences resolve is the caller's to check.
+std::string MassItemRefusal(const MassItem& item);
+
 class AssemblyDocument {
 public:
   // Every number that takes an expression, with who holds it ("mate
@@ -1101,6 +1133,16 @@ public:
   bool RemoveMotionStudy(uint64_t id);
   MotionStudy* FindMotionStudyById(uint64_t id);
   const MotionStudy* FindMotionStudyById(uint64_t id) const;
+
+  // Mass items (vNEXT): the same id space and discipline.
+  const std::vector<MassItem>& GetMassItems() const { return m_massItems; }
+  std::vector<MassItem>& GetMassItems() { return m_massItems; }
+  uint64_t AddMassItem(MassItem item);
+  bool RemoveMassItem(uint64_t id);
+  MassItem* FindMassItemById(uint64_t id);
+  const MassItem* FindMassItemById(uint64_t id) const;
+  // For the loader and undo: keeps the item's id.
+  void RestoreMassItem(MassItem item);
 
   // Directly set the next-id counter (used by the loader so restored ids are
   // never reissued). No-op if `next` is not greater than the current counter.
@@ -1221,6 +1263,7 @@ private:
   std::vector<MotionStudy> m_motionStudies;
   std::vector<ClearanceAssertion> m_assertions;
   std::vector<Route> m_routes;
+  std::vector<MassItem> m_massItems;
   std::vector<Configuration> m_configurations;
   std::shared_ptr<fem::OldStudies> m_oldStudies;      // TakeOldStudies
   std::shared_ptr<MotionResultCache> m_motionResults; // see MotionResult

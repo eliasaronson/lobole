@@ -419,7 +419,7 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
-| vNEXT | A part may carry `part_mass` {`mass_g` \| `from_source`: true, `basis`?, `note`?}: what the whole part weighs, shared among its bodies by volume ([a part's mass](../inspect/README.md#a-parts-mass)); a mass override takes `basis` (`measured`, `datasheet`, `estimate`) and `note` ([where a number came from](../inspect/README.md#where-a-number-came-from)). Both forms, neither, a mass that is not positive, `from_source` other than true, an unknown basis and a basis or note with no mass are refused; an older build refuses the keys. Golden `vNEXT-part-mass` |
+| vNEXT | A part may carry `part_mass` {`mass_g` \| `from_source`: true, `basis`?, `note`?}: what the whole part weighs, shared among its bodies by volume ([a part's mass](../inspect/README.md#a-parts-mass)); a mass override takes `basis` (`measured`, `datasheet`, `estimate`) and `note` ([where a number came from](../inspect/README.md#where-a-number-came-from)). Both forms, neither, a mass that is not positive, `from_source` other than true, an unknown basis and a basis or note with no mass are refused; an older build refuses the keys. An assembly may carry `mass_items` [{`id`, `name`, `mass_g`, `basis`?, `note`?, `place`: at \| on \| spread, `position_mm`, `occurrence`?, `frame`?, `spread_over`?, `inertia_g_mm2`?}]: mass with no body ([mass items](../assemblies/README.md#mass-items)); an unknown key, place or basis, and an item with no name, no positive mass, no position or no occurrence for its place, are refused. Goldens `vNEXT-part-mass`, `assembly/vNEXT-mass-items` |
 
 ## Paths in a project
 

@@ -1,0 +1,67 @@
+{
+  "format": "designer-document",
+  "version": 280,
+  "kind": "assembly",
+  "occurrences": [
+    {
+      "type": "Occurrence",
+      "id": 1,
+      "name": "Block A",
+      "part_id": 2,
+      "ref_kind": "part",
+      "configuration_id": 0,
+      "part_version": null,
+      "transform": {
+        "position": [0.0, 0.0, 0.0],
+        "orientation": [0.0, 0.0, 0.0, 1.0]
+      },
+      "visible": true,
+      "fixed": true
+    },
+    {
+      "type": "Occurrence",
+      "id": 2,
+      "name": "Block B",
+      "part_id": 3,
+      "ref_kind": "part",
+      "configuration_id": 0,
+      "part_version": null,
+      "transform": {
+        "position": [100.0, 0.0, 0.0],
+        "orientation": [0.0, 0.0, 0.0, 1.0]
+      },
+      "visible": true,
+      "fixed": true
+    }
+  ],
+  "mates": [],
+  "mass_items": [
+    {
+      "id": 3,
+      "name": "Wiring",
+      "mass_g": 500.0,
+      "basis": "estimate",
+      "note": "not routed yet",
+      "place": "at",
+      "position_mm": [50.0, 0.0, 0.0]
+    },
+    {
+      "id": 4,
+      "name": "Sensor",
+      "mass_g": 20.0,
+      "basis": "datasheet",
+      "place": "on",
+      "occurrence": [2],
+      "position_mm": [1.0, 2.0, 3.0],
+      "inertia_g_mm2": [[10.0, 0.0, 0.0], [0.0, 20.0, 0.0], [0.0, 0.0, 30.0]]
+    },
+    {
+      "id": 5,
+      "name": "Paint",
+      "mass_g": 7.85,
+      "basis": "measured",
+      "place": "spread",
+      "spread_over": [[1], [2]]
+    }
+  ]
+}

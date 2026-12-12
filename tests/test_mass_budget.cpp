@@ -1,8 +1,9 @@
 // SPDX-FileCopyrightText: Elias Högbom Aronsson and Loböle contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-// A design's mass budget (docs/inspect/README.md#a-parts-mass): what a
-// whole part weighs and where each number came from. Each checked through
+// A design's mass budget (docs/inspect/README.md#a-parts-mass,
+// docs/assemblies/README.md#mass-items): what a whole part weighs, where
+// each number came from, and mass with no body. Each checked through
 // Measure::MassOfPart and assembly::MassProperties, the functions
 // mass_properties, the BOM and a requirement read.
 
@@ -16,6 +17,8 @@
 #include "core/MassProps.h"
 #include "core/Occurrence.h"
 #include "core/io/Serialization.h"
+
+#include "TestPaths.h"
 
 #include <filesystem>
 #include <fstream>
@@ -201,4 +204,289 @@ TEST_CASE("An assembly's total weighs a part mass and says by source",
   CHECK_THAT(am.bySource.at("datasheet"), WithinRel(1000.0, 1e-12));
   CHECK_THAT(am.bySource.at("material"), WithinRel(steel, 1e-9));
   CHECK(am.overridden.size() == 1);
+}
+
+namespace {
+
+// Two blocks of steel, 1000 mm3 each (7.85 g), one at the origin and one at
+// x = 100: the modelled design a mass item is added to.
+struct TwoBlocks {
+  Document a, b;
+  AssemblyDocument asmDoc;
+  uint64_t occA = 0, occB = 0;
+  assembly::PartResolver resolve;
+  TwoBlocks() {
+    AddBlock(a, "A", {0, 0, 0}, {10, 10, 10});
+    REQUIRE(a.Regenerate());
+    AddBlock(b, "B", {0, 0, 0}, {10, 10, 10});
+    REQUIRE(b.Regenerate());
+    resolve = [this](uint64_t id, uint64_t) -> const Document* {
+      return id == 1 ? &a : id == 2 ? &b : nullptr;
+    };
+    Occurrence oa;
+    oa.partId = 1;
+    oa.name = "A";
+    oa.fixed = true;
+    occA = asmDoc.AddOccurrence(oa);
+    Occurrence ob;
+    ob.partId = 2;
+    ob.name = "B";
+    ob.position = {100, 0, 0};
+    ob.fixed = true;
+    occB = asmDoc.AddOccurrence(ob);
+  }
+  assembly::AssemblyMass Weigh(bool items = true) const {
+    assembly::MassOptions o;
+    o.items = items;
+    return assembly::MassProperties(asmDoc, resolve, nullptr, nullptr, o);
+  }
+};
+
+constexpr double kBlockG = 7850.0 * 1e-3; // a 10 mm steel cube
+
+MassItem PointItem(const char* name, double g, glm::dvec3 at) {
+  MassItem item;
+  item.name = name;
+  item.massG = g;
+  item.basis = MassBasis::Estimate;
+  item.place = MassItem::Place::At;
+  item.positionMm = at;
+  return item;
+}
+
+} // namespace
+
+TEST_CASE("A mass item at a point moves the total, its centre and inertia",
+          "[mass][mass_budget][assembly]") {
+  TwoBlocks t;
+  const assembly::AssemblyMass bare = t.Weigh();
+  REQUIRE(bare.massKnown);
+  t.asmDoc.AddMassItem(PointItem("Wiring", 100.0, {0, 50, 0}));
+  const assembly::AssemblyMass am = t.Weigh();
+  REQUIRE(am.massKnown);
+  CHECK_THAT(am.massG, WithinRel(2 * kBlockG + 100.0, 1e-9));
+  // The centre: every mass's moment over the total.
+  const glm::dvec3 cA(5, 5, 5), cB(105, 5, 5), cI(0, 50, 0);
+  const glm::dvec3 c =
+      (kBlockG * cA + kBlockG * cB + 100.0 * cI) / (2 * kBlockG + 100.0);
+  CHECK_THAT(am.centerOfMass.x, WithinRel(c.x, 1e-9));
+  CHECK_THAT(am.centerOfMass.y, WithinRel(c.y, 1e-9));
+  // A point mass adds m d^2 about the new centre: Izz grows by at least
+  // the item's own share.
+  const double dz2 = (cI.x - c.x) * (cI.x - c.x) + (cI.y - c.y) * (cI.y - c.y);
+  CHECK(am.inertiaGmm2[2][2] > bare.inertiaGmm2[2][2] + 100.0 * dz2 * 0.99);
+  CHECK_THAT(am.bySource.at("estimate"), WithinRel(100.0, 1e-12));
+  CHECK_THAT(am.bySource.at("material"), WithinRel(2 * kBlockG, 1e-9));
+  REQUIRE(am.items.size() == 1);
+  CHECK(am.items[0].place == "at");
+  // items: false weighs the modelled design alone.
+  const assembly::AssemblyMass modelled = t.Weigh(false);
+  CHECK_THAT(modelled.massG, WithinRel(bare.massG, 1e-12));
+  CHECK(modelled.items.empty());
+}
+
+TEST_CASE("A mass item riding on an occurrence moves with it, and lands at "
+          "the mirror image on a mirrored one",
+          "[mass][mass_budget][assembly]") {
+  TwoBlocks t;
+  MassItem item = PointItem("Sensor", 50.0, {2, 3, 4});
+  item.place = MassItem::Place::On;
+  item.occurrence = {t.occB};
+  const uint64_t id = t.asmDoc.AddMassItem(item);
+  {
+    const assembly::AssemblyMass am = t.Weigh();
+    REQUIRE(am.items.size() == 1);
+    CHECK(am.items[0].id == id);
+    CHECK_THAT(am.items[0].centerOfMass.x, WithinAbs(102.0, 1e-9));
+    CHECK_THAT(am.items[0].centerOfMass.y, WithinAbs(3.0, 1e-9));
+  }
+  // Moved: the item goes with it.
+  t.asmDoc.FindById(t.occB)->position = {100, 200, 0};
+  {
+    const assembly::AssemblyMass am = t.Weigh();
+    CHECK_THAT(am.items[0].centerOfMass.y, WithinAbs(203.0, 1e-9));
+  }
+  // Mirrored: its part is reflected about its own XZ plane, the item too.
+  t.asmDoc.FindById(t.occB)->mirror = true;
+  {
+    const assembly::AssemblyMass am = t.Weigh();
+    CHECK_THAT(am.items[0].centerOfMass.y, WithinAbs(197.0, 1e-9));
+    CHECK(am.massKnown);
+  }
+  // Hidden: it weighs nothing, as its occurrence does.
+  t.asmDoc.FindById(t.occB)->visible = false;
+  {
+    const assembly::AssemblyMass am = t.Weigh();
+    CHECK(am.items[0].hidden);
+    CHECK_THAT(am.massG, WithinRel(kBlockG, 1e-9));
+  }
+  // Gone: unresolved, named, and the total's mass unknown.
+  t.asmDoc.FindById(t.occB)->visible = true;
+  t.asmDoc.RemoveOccurrence(t.occB);
+  {
+    const assembly::AssemblyMass am = t.Weigh();
+    CHECK_FALSE(am.massKnown);
+    REQUIRE(am.unknown.size() == 1);
+    CHECK_THAT(am.unknown[0], ContainsSubstring("Sensor"));
+    CHECK_FALSE(am.items[0].resolved);
+  }
+}
+
+TEST_CASE("A spread mass item scales what it is spread over, keeping its "
+          "centre",
+          "[mass][mass_budget][assembly]") {
+  TwoBlocks t;
+  MassItem paint;
+  paint.name = "Paint";
+  paint.massG = kBlockG; // doubles B
+  paint.basis = MassBasis::Measured;
+  paint.place = MassItem::Place::Spread;
+  paint.spreadOver = {{t.occB}};
+  t.asmDoc.AddMassItem(paint);
+  const assembly::AssemblyMass am = t.Weigh();
+  REQUIRE(am.massKnown);
+  CHECK_THAT(am.massG, WithinRel(3 * kBlockG, 1e-9));
+  REQUIRE(am.items.size() == 1);
+  CHECK_THAT(am.items[0].factor, WithinRel(2.0, 1e-12));
+  CHECK_THAT(am.items[0].centerOfMass.x, WithinAbs(105.0, 1e-9));
+  // B's row carries it: twice the mass, the same centre.
+  const assembly::OccurrenceMass& rowB = am.occurrences[1];
+  CHECK_THAT(rowB.massG, WithinRel(2 * kBlockG, 1e-9));
+  CHECK_THAT(rowB.centerOfMass.x, WithinAbs(105.0, 1e-9));
+  CHECK_THAT(am.bySource.at("measured"), WithinRel(kBlockG, 1e-9));
+  // Two items over one occurrence add, they do not compound.
+  t.asmDoc.AddMassItem(paint);
+  CHECK_THAT(t.Weigh().massG, WithinRel(4 * kBlockG, 1e-9));
+}
+
+TEST_CASE("A sub-assembly's mass items come through each placement of it",
+          "[mass][mass_budget][assembly]") {
+  TwoBlocks t;
+  AssemblyDocument corner;
+  Occurrence inner;
+  inner.partId = 1;
+  inner.name = "Upright";
+  inner.fixed = true;
+  const uint64_t upright = corner.AddOccurrence(inner);
+  MassItem brake = PointItem("Brake", 200.0, {0, 30, 0});
+  corner.AddMassItem(brake);
+  MassItem sensor = PointItem("Sensor", 10.0, {1, 2, 3});
+  sensor.place = MassItem::Place::On;
+  sensor.occurrence = {upright};
+  corner.AddMassItem(sensor);
+  AssemblyDocument car;
+  Occurrence left;
+  left.refKind = OccurrenceRef::Assembly;
+  left.partId = 9;
+  left.name = "Left";
+  left.position = {0, 500, 0};
+  left.fixed = true;
+  car.AddOccurrence(left);
+  Occurrence right = left;
+  right.name = "Right";
+  right.position = {0, -500, 0};
+  right.mirror = true;
+  car.AddOccurrence(right);
+  const assembly::AssemblyResolver subs =
+      [&](uint64_t id) -> const AssemblyDocument* {
+    return id == 9 ? &corner : nullptr;
+  };
+  const assembly::AssemblyMass am =
+      assembly::MassProperties(car, t.resolve, subs);
+  REQUIRE(am.massKnown);
+  CHECK_THAT(am.massG, WithinRel(2 * (kBlockG + 210.0), 1e-9));
+  REQUIRE(am.items.size() == 4);
+  // The left one as placed, the right one its mirror image about the car's
+  // centre plane: the whole car is symmetric, so its centre is on y = 0.
+  double yLeft = 0.0, yRight = 0.0;
+  for (const assembly::ItemMass& im : am.items)
+    if (im.name == "Brake")
+      (im.path == "Left" ? yLeft : yRight) = im.centerOfMass.y;
+  CHECK_THAT(yLeft, WithinAbs(530.0, 1e-9));
+  CHECK_THAT(yRight, WithinAbs(-530.0, 1e-9));
+  CHECK_THAT(am.centerOfMass.y, WithinAbs(0.0, 1e-9));
+}
+
+TEST_CASE("A mass item saves, loads and refuses what it cannot hold",
+          "[mass][mass_budget][assembly][serialization]") {
+  MassItem item = PointItem("Gearbox", 2500.0, {10, 20, 30});
+  item.place = MassItem::Place::On;
+  item.occurrence = {4, 17};
+  item.frameId = 23;
+  item.note = "planetary, from the supplier's sheet";
+  item.basis = MassBasis::Datasheet;
+  glm::dmat3 I(0.0);
+  I[0][0] = 1e5;
+  I[1][1] = 2e5;
+  I[2][2] = 3e5;
+  I[0][1] = I[1][0] = 50.0;
+  item.inertiaGmm2 = I;
+  item.id = 31;
+  const MassItem back =
+      DocumentIO::MassItemFromJson(DocumentIO::MassItemToJson(item));
+  CHECK(back == item);
+  MassItem spread;
+  spread.id = 32;
+  spread.name = "Paint";
+  spread.massG = 300.0;
+  spread.place = MassItem::Place::Spread;
+  spread.spreadOver = {{1}, {2, 5}};
+  CHECK(DocumentIO::MassItemFromJson(DocumentIO::MassItemToJson(spread)) ==
+        spread);
+  // Refused: an unknown key, an unknown basis, no mass, no place.
+  nlohmann::json j = DocumentIO::MassItemToJson(item);
+  j["colour"] = "red";
+  CHECK_THROWS_WITH(DocumentIO::MassItemFromJson(j),
+                    ContainsSubstring("unknown mass item key 'colour'"));
+  j = DocumentIO::MassItemToJson(item);
+  j["basis"] = "guess";
+  CHECK_THROWS_WITH(DocumentIO::MassItemFromJson(j),
+                    ContainsSubstring("unknown basis 'guess'"));
+  j = DocumentIO::MassItemToJson(item);
+  j["mass_g"] = 0.0;
+  CHECK_THROWS_WITH(DocumentIO::MassItemFromJson(j),
+                    ContainsSubstring("positive"));
+  j = DocumentIO::MassItemToJson(spread);
+  j["spread_over"] = nlohmann::json::array();
+  CHECK_THROWS_WITH(DocumentIO::MassItemFromJson(j),
+                    ContainsSubstring("spread_over"));
+  MassItem bad = item;
+  bad.inertiaGmm2->operator[](0)[1] = 7.0; // not symmetric
+  CHECK_THAT(MassItemRefusal(bad), ContainsSubstring("symmetric"));
+}
+
+TEST_CASE("The mass items golden loads and weighs as its expect file says",
+          "[mass][mass_budget][assembly][golden]") {
+  namespace fs = std::filesystem;
+  const fs::path golden = fs::path(TestSourceDir()) / "tests" / "golden" /
+                          "assembly" / "vNEXT-mass-items.json";
+  fs::path expectPath = golden;
+  expectPath.replace_extension(".expect.json");
+  nlohmann::json expect;
+  std::ifstream(expectPath) >> expect;
+  auto loaded = DocumentIO::LoadAssembly(golden.string());
+  REQUIRE(loaded.has_value());
+  const AssemblyDocument& a = **loaded;
+  TwoBlocks t; // the two blocks the golden places, as parts 2 and 3
+  const assembly::PartResolver resolve = [&](uint64_t id,
+                                             uint64_t) -> const Document* {
+    return id == 2 ? &t.a : id == 3 ? &t.b : nullptr;
+  };
+  const assembly::AssemblyMass am = assembly::MassProperties(a, resolve);
+  REQUIRE(am.massKnown);
+  REQUIRE(am.items.size() == expect.at("items").size());
+  for (size_t k = 0; k < am.items.size(); k++) {
+    const nlohmann::json& e = expect.at("items").at(k);
+    const assembly::ItemMass& im = am.items[k];
+    CHECK(im.id == e.at("id").get<uint64_t>());
+    CHECK(im.name == e.at("name").get<std::string>());
+    CHECK(im.place == e.at("place").get<std::string>());
+    CHECK_THAT(im.massG, WithinRel(e.at("mass_g").get<double>(), 1e-12));
+    if (e.contains("world_mm"))
+      for (int i = 0; i < 3; i++)
+        CHECK_THAT(im.centerOfMass[i],
+                   WithinAbs(e.at("world_mm").at(i).get<double>(), 1e-9));
+    if (e.contains("factor"))
+      CHECK_THAT(im.factor, WithinRel(e.at("factor").get<double>(), 1e-9));
+  }
 }

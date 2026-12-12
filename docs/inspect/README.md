@@ -544,8 +544,8 @@ overrides (`fem::StudyMaterialRow`).
 
 ### Where a number came from
 
-A mass override, a part mass and a mass item
-each take `basis`: `measured`, `datasheet` or `estimate`, with a `note`.
+A mass override, a part mass and a
+[mass item](../assemblies/README.md#mass-items) each take `basis`: `measured`, `datasheet` or `estimate`, with a `note`.
 None is `unset`, and is reported as unset, never as one of the three; a
 basis or a note with no mass is refused, as is a basis that is not one of
 the three (`MassBasis`). A body row with a declared mass says its `basis`.

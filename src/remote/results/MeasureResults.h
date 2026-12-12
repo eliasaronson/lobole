@@ -196,10 +196,11 @@ struct MassTotal {
   std::optional<std::vector<std::string>> laid_up;
   std::optional<std::map<std::string, double>> by_source;
   std::optional<MassPartMass> part_mass;
+  std::optional<std::vector<std::string>> unknown;
 };
 LOBOLE_RESULT(MassTotal, center_of_mass_mm, center_of_mass_from, mass_g,
               volume_mm3, inertia_g_mm2, inertia_why, printed, overridden,
-              laid_up, by_source, part_mass)
+              laid_up, by_source, part_mass, unknown)
 
 // An assembly's occurrence, weighed in world space.
 struct MassOccurrence {
@@ -221,6 +222,23 @@ LOBOLE_RESULT(MassOccurrence, center_of_mass_mm, center_of_mass_from, mass_g,
               name, occurrence, part_id, inertia_g_mm2, inertia_why, volume_mm3,
               mass_from, printed, overridden, laid_up)
 
+// A mass item as weighed (docs/assemblies/README.md#mass-items).
+struct MassItemRow {
+  uint64_t id;
+  std::string name;
+  std::optional<std::string> path;
+  double mass_g;
+  std::string basis;
+  std::optional<std::string> note;
+  std::string place;
+  std::optional<std::array<double, 3>> center_of_mass_mm;
+  std::optional<double> factor;
+  std::optional<bool> hidden;
+  std::optional<std::string> why;
+};
+LOBOLE_RESULT(MassItemRow, id, name, path, mass_g, basis, note, place,
+              center_of_mass_mm, factor, hidden, why)
+
 struct MassProperties {
   std::optional<std::vector<MassBody>> bodies;
   std::optional<std::vector<std::string>> warnings;
@@ -229,9 +247,10 @@ struct MassProperties {
   MassTotal total;
   std::optional<std::vector<MassOccurrence>> occurrences;
   std::optional<std::vector<std::string>> skipped;
+  std::optional<std::vector<MassItemRow>> items;
 };
 LOBOLE_RESULT(MassProperties, bodies, warnings, bbox_mm, obox_mm, total,
-              occurrences, skipped)
+              occurrences, skipped, items)
 
 // --- read_round, read_thread -------------------------------------------------
 
