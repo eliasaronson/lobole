@@ -1694,6 +1694,17 @@ def main():
                   "insert_route_node",
                   {"route": sp, "node": q[3], "after": 2},
                   needle="stated span", tab="Asm")
+            # Clip sites (docs/assemblies/routing.md#clip-sites): a run
+            # with no spacing stated anywhere, and a clip with no seat, place
+            # nothing.
+            clip = {"part": part["name"], "frame": "P1", "seat": "P2"}
+            check("clips at no spacing", "clip_route",
+                  {"route": rt, "clip": clip, "on": [rocc]},
+                  needle="max_unsupported_mm", tab="Asm")
+            check("a clip with no seat", "clip_route",
+                  {"route": rt, "clip": {"part": part["name"], "frame": "P1"},
+                   "on": [rocc], "spacing_mm": 10.0},
+                  needle="seat", tab="Asm")
             d.call("remove_route", route=sp)
             d.call("set_active_part", part="Asm")
             d.call("remove_route", route=rt)

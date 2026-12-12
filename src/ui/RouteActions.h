@@ -16,7 +16,14 @@
 #include <string>
 #include <vector>
 
+#include <glm/glm.hpp>
+
 class Document;
+
+namespace route {
+struct Sites;
+struct ClipShape;
+} // namespace route
 
 namespace ui {
 
@@ -153,6 +160,86 @@ bool RemoveRouteNode(AppState& state, uint64_t id, uint64_t node,
 // order is its `segments`) and as SetRoute refuses.
 bool MoveRouteNode(AppState& state, uint64_t id, uint64_t node, uint64_t onto,
                    std::string* error);
+// ---- Clip sites (docs/assemblies/routing.md#clip-sites)
+
+// A clip (or a spacer) as a part: its bore Frame (the run passes along its
+// Z; its route block's bore), its `seat` Frame (origin on the face it is
+// fixed by, Z out of that face toward what it is fixed to) and, to bolt it,
+// its `bolt` Frame (origin where the head bears, Z along the bolt). A
+// spacer names only `frame`: its face against the surface, Z toward the
+// clip.
+struct ClipPart {
+  uint64_t partId = 0;
+  uint64_t frameId = 0;
+  uint64_t seatId = 0;
+  uint64_t boltId = 0;
+};
+// The clip's shape read off its part: reach (the bore's axis to the seat's
+// plane), width (its box along the bore), bore, stub, mesh. "" or why not.
+std::string ReadClipShape(AppState& state, const ClipPart& clip,
+                          route::ClipShape& out);
+
+// What route_clip_sites asks: the route (in the assembly in front), the
+// occurrence paths a clip may be fixed to, the spacing (unset: the route's
+// max_unsupported_mm), the clip -- a part, or reach and width stated -- the
+// bodies its clip keeps clear of (unset: every body but the one it sits
+// on), the stand-off allowed (unset: the clip's reach), and a motion study
+// to score the sites over.
+struct ClipSiteAsk {
+  uint64_t route = 0;
+  std::vector<std::vector<uint64_t>> on;
+  std::optional<double> spacingMm;
+  std::optional<uint64_t> from, to;
+  std::optional<ClipPart> clip;
+  std::optional<double> reachMm, widthMm, boreMm, maxStandOffMm;
+  std::optional<std::vector<std::vector<uint64_t>>> keepClear;
+  std::optional<uint64_t> study;
+};
+// The sites, read only: false with `why` when refused (no spacing, no
+// solved run, a stale study, a clip that is not one).
+bool FindRouteClipSites(AppState& state, const ClipSiteAsk& ask,
+                        route::Sites& out, std::string* why);
+
+// What clip_route asks: the sites -- each a point near the run and the
+// occurrence path of the body it is fixed to, as route_clip_sites answers
+// them -- or, with none, the sites `search` chooses; the clip part (with
+// `seat`); a spacer for a site that stands off; a bolt to fasten each clip
+// through its `bolt` frame (fit_fastener {through}) instead of a clip joint.
+struct ClipRouteAsk {
+  ClipSiteAsk search;
+  struct Site {
+    glm::dvec3 atMm{0.0};
+    std::vector<uint64_t> on;
+  };
+  std::vector<Site> sites;
+  std::optional<ClipPart> spacer;
+  struct Fasten {
+    std::string size;
+    std::string standard = "iso4762";
+  };
+  std::optional<Fasten> fasten;
+  bool dryRun = false;
+};
+struct ClipPlaced {
+  glm::dvec3 atMm{0.0};
+  double sMm = 0.0;
+  std::string on;
+  double standOffMm = 0.0;
+  glm::dmat4 clipAt{1.0};   // the clip occurrence's placement
+  glm::dmat4 spacerAt{1.0}; // the spacer's, when it has one
+  uint64_t clip = 0, spacer = 0, node = 0;
+  std::vector<uint64_t> mates;     // the joints (or the bolt's mates)
+  std::vector<uint64_t> fasteners; // the bolt's occurrences
+};
+// Places a clip at each site: an occurrence of the clip part with its bore
+// on the run and its seat on the surface (on a spacer, when it stands off),
+// the route's stop inserted there (insert_route_node), and a `clip` joint
+// mate where they touch -- or, with `fasten`, a bolt through its `bolt`
+// frame. One undo step; refused whole, changing nothing, when any site is.
+// `out` holds what was (or, dry, would be) placed.
+bool ClipRoute(AppState& state, const ClipRouteAsk& ask,
+               std::vector<ClipPlaced>& out, std::string* why);
+
 // Removes route `id`, its occurrence and its part.
 bool RemoveRoute(AppState& state, uint64_t id, std::string* error);
 

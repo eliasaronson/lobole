@@ -37,6 +37,7 @@ add_executable(designer_tests
     test_route_saved.cpp
     test_route_spans.cpp
     test_route_sites.cpp
+    test_route_clip.cpp
     test_route_deferral.cpp
     test_harness_drawing.cpp
     test_step_export.cpp

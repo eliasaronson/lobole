@@ -1,0 +1,302 @@
+// SPDX-FileCopyrightText: Elias Högbom Aronsson and Loböle contributors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+// clip_route and route_clip_sites in the app (docs/assemblies/routing.md
+// #clip-sites): a hose 20 mm over a plate, a clip part with its bore and
+// seat Frames. The search changes nothing; the clips it chooses are placed,
+// each a stop of the run and held by a clip joint, the run's spacing then
+// kept, the plate a route input; one undo takes clips, stops and joints;
+// a site that stands off is refused with nothing placed, and placed on a
+// spacer that fills it.
+
+#include "core/Command.h"
+#include "core/Document.h"
+#include "core/Occurrence.h"
+#include "core/RouteSites.h"
+#include "core/RouteSolve.h"
+#include "core/features/FrameFeature.h"
+#include "remote/RemoteRouting.h"
+#include "ui/AppActionsInternal.h"
+#include "ui/AppState.h"
+#include "ui/AssemblyActions.h"
+#include "ui/DocumentSlots.h"
+#include "ui/RouteActions.h"
+
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
+#include <nlohmann/json.hpp>
+
+#include <cmath>
+#include <string>
+
+using Catch::Matchers::ContainsSubstring;
+using Catch::Matchers::WithinAbs;
+using nlohmann::json;
+
+namespace {
+
+void AddFrame(Document& d, const std::string& name, glm::dvec3 origin,
+              glm::dvec3 z, double bore) {
+  auto f = std::make_unique<FrameFeature>(name, FrameKind::Explicit);
+  for (int i = 0; i < 3; i++)
+    f->origin[i] = origin[i];
+  f->zAxis = z;
+  f->xAxis = std::abs(z.z) < 0.9 ? glm::dvec3(0, 0, 1) : glm::dvec3(1, 0, 0);
+  if (bore > 0.0)
+    f->route = FrameRoute{ExprValue{bore}, std::nullopt, std::nullopt};
+  d.AddFeature(std::move(f));
+}
+
+// Ports 1000 mm apart along X, a 1200 mm plate whose top is 20 mm under the
+// run, and a clip: a 10 mm wide block round a 12 mm bore along X, its seat
+// `seatMm` under the bore's axis.
+struct Rig {
+  ui::AppState state;
+  uint64_t occA = 0, occB = 0, plateOcc = 0, platePart = 0;
+  uint64_t clipPart = 0, spacerPart = 0;
+  uint64_t asmSlot = 0;
+  uint64_t route = 0;
+
+  explicit Rig(double seatMm = 20.0) {
+    state.document = std::make_unique<Document>();
+    state.commands = std::make_unique<CommandStack>();
+    ui::EnsureParts(state);
+    state.parts.at(0).name = "Fitting";
+    AddFrame(*state.document, "Outlet", {0, 0, 0}, {1, 0, 0}, 12.0);
+    const uint64_t partA = state.parts.at(0).id;
+    ui::AddPart(state, "Block");
+    AddFrame(*state.document, "Inlet", {0, 0, 0}, {-1, 0, 0}, 12.0);
+    const uint64_t partB = state.parts.back().id;
+    ui::AddPart(state, "Plate");
+    state.document->AddFeature(std::make_unique<BoxFeature>(
+        "Plate", glm::dvec3(-100, -30, -50), 1200.0, 10.0, 100.0));
+    state.document->Regenerate();
+    platePart = state.parts.back().id;
+    ui::AddPart(state, "P-clip");
+    AddFrame(*state.document, "Bore", {0, 0, 0}, {1, 0, 0}, 12.0);
+    AddFrame(*state.document, "Seat", {0, -seatMm, 0}, {0, -1, 0}, 0.0);
+    state.document->AddFeature(std::make_unique<BoxFeature>(
+        "Clip", glm::dvec3(-5, -seatMm, -8), 10.0, seatMm + 8.0, 16.0));
+    state.document->Regenerate();
+    clipPart = state.parts.back().id;
+    ui::AddPart(state, "Spacer");
+    AddFrame(*state.document, "Foot", {0, 0, 0}, {0, 0, 1}, 0.0);
+    state.document->AddFeature(std::make_unique<BoxFeature>(
+        "Spacer", glm::dvec3(-6, -8, 0), 12.0, 16.0, 5.0));
+    state.document->Regenerate();
+    spacerPart = state.parts.back().id;
+    asmSlot = ui::AddAssembly(state, "Rig");
+    AssemblyDocument& a = *state.assembly;
+    Occurrence oa;
+    oa.name = "Fitting";
+    oa.partId = partA;
+    oa.fixed = true;
+    occA = a.AddOccurrence(oa);
+    Occurrence ob;
+    ob.name = "Block";
+    ob.partId = partB;
+    ob.fixed = true;
+    ob.position = {1000, 0, 0};
+    occB = a.AddOccurrence(ob);
+    Occurrence op;
+    op.name = "Plate";
+    op.partId = platePart;
+    op.fixed = true;
+    plateOcc = a.AddOccurrence(op);
+    ui::SolveActiveAssembly(state);
+    Route h;
+    h.name = "Hose";
+    h.kind = RouteKind::Hose;
+    h.section.odMm = 10.0;
+    h.section.wallMm = 2.0;
+    h.section.minBendRadiusMm = 40.0;
+    h.maxUnsupportedMm = 250.0;
+    RouteNode n1;
+    n1.id = 1;
+    n1.name = "Outlet";
+    n1.kind = RouteNodeKind::Stop;
+    n1.at.occurrenceId = occA;
+    n1.at.anchor.frameId = 1;
+    RouteNode n2 = n1;
+    n2.id = 2;
+    n2.name = "Inlet";
+    n2.at.occurrenceId = occB;
+    h.nodes = {n1, n2};
+    std::string why;
+    route = ui::AddRoute(state, h, &why);
+    INFO(why);
+    REQUIRE(route != 0);
+  }
+  json Call(const std::string& m, const json& params) {
+    const auto out =
+        remote::HandleRoutingRpc(state, m, remote::RpcParams(params));
+    REQUIRE(out);
+    return *out;
+  }
+  json Clip() const {
+    return {{"part", "P-clip"}, {"frame", "Bore"}, {"seat", "Seat"}};
+  }
+  const Route& R() const { return *state.assembly->FindRouteById(route); }
+};
+
+const route::Check* CheckOf(const Route& r, const std::string& name) {
+  for (const route::Check& c : r.solved->checks)
+    if (c.name == name)
+      return &c;
+  return nullptr;
+}
+
+} // namespace
+
+TEST_CASE("route_clip_sites finds where clips hold a hose and changes "
+          "nothing",
+          "[route][route_sites]") {
+  Rig r;
+  const uint64_t version = r.state.assembly->Version();
+  const size_t undo = r.state.assemblyHistory.undo.size();
+  const json out = r.Call("route_clip_sites", {{"route", "Hose"},
+                                               {"on", {"Plate"}},
+                                               {"clip", r.Clip()},
+                                               {"rejected", true}});
+  CHECK(r.state.assembly->Version() == version);
+  CHECK(r.state.assemblyHistory.undo.size() == undo);
+  CHECK_THAT(out.at("spacing_mm").get<double>(), WithinAbs(250.0, 1e-9));
+  CHECK_THAT(out.at("reach_mm").get<double>(), WithinAbs(20.0, 1e-9));
+  CHECK_THAT(out.at("width_mm").get<double>(), WithinAbs(10.0, 1e-9));
+  REQUIRE(out.at("supports").size() == 3);
+  REQUIRE(out.at("chosen").size() == 3);
+  CHECK(out.at("unsupported").empty());
+  for (const json& c : out.at("chosen")) {
+    CHECK(c.at("on") == "Plate");
+    CHECK(c.at("stand_off_mm").get<double>() == 0.0);
+  }
+  CHECK(out.at("longest_mm").get<double>() <= 250.0 + 1e-6);
+  // every place turned down says by which rule (here, past the plate's
+  // ends there is no surface at all; on it, none is)
+  for (const json& c : out.at("rejected")) {
+    CHECK(!c.at("rule").get<std::string>().empty());
+    CHECK(c.contains("reason"));
+  }
+  // neither a spacing nor the route's: refused
+  json p = {{"route", "Hose"},
+            {"on", {"Plate"}},
+            {"reach_mm", 20.0},
+            {"width_mm", 10.0}};
+  r.state.assembly->FindRouteById(r.route)->maxUnsupportedMm.reset();
+  CHECK_THROWS_WITH(r.Call("route_clip_sites", p),
+                    ContainsSubstring("spacing_mm"));
+}
+
+TEST_CASE("clip_route places the chosen clips, each a stop held by a clip "
+          "joint, as one undo step",
+          "[route][route_sites]") {
+  Rig r;
+  const size_t occs = r.state.assembly->GetOccurrences().size();
+  const size_t mates = r.state.assembly->GetMates().size();
+  REQUIRE(CheckOf(r.R(), "clip_spacing")->status == "fail");
+  CHECK_FALSE(
+      ui::RouteInputParts(r.state, *r.state.assembly).contains(r.platePart));
+  const json out = r.Call(
+      "clip_route", {{"route", "Hose"}, {"on", {"Plate"}}, {"clip", r.Clip()}});
+  REQUIRE(out.at("clips").size() == 3);
+  const Route& h = r.R();
+  REQUIRE(h.error.empty());
+  CHECK(h.nodes.size() == 5);
+  CHECK(CheckOf(h, "clip_spacing")->status == "pass");
+  for (const route::Check& c : h.solved->checks)
+    if (c.name == "fit")
+      CHECK(c.status == "pass");
+  CHECK(r.state.assembly->GetOccurrences().size() == occs + 3);
+  for (const json& c : out.at("clips")) {
+    const uint64_t occ = c.at("occurrence").get<uint64_t>();
+    REQUIRE(c.at("mates").size() == 1);
+    const Mate* m =
+        r.state.assembly->FindMateById(c.at("mates")[0].get<uint64_t>());
+    REQUIRE(m != nullptr);
+    REQUIRE(m->joint);
+    CHECK(m->joint->kind == JointKind::Clip);
+    CHECK(m->hold != HoldState::HeldApart);
+    CHECK((m->a.occurrenceId == occ || m->b.occurrenceId == occ));
+    // the clip's seat on the plate: its bore 20 mm over it
+    CHECK_THAT(c.at("position_mm")[1].get<double>(), WithinAbs(0.0, 1e-6));
+  }
+  // a clip joined to the plate makes the plate an input of the route
+  CHECK(ui::RouteInputParts(r.state, *r.state.assembly).contains(r.platePart));
+  // one undo takes the clips, their stops and their joints
+  REQUIRE(ui::UndoAssembly(r.state));
+  CHECK(r.state.assembly->GetOccurrences().size() == occs);
+  CHECK(r.state.assembly->GetMates().size() == mates);
+  CHECK(r.R().nodes.size() == 2);
+}
+
+TEST_CASE("A site that stands off is refused with nothing placed, and "
+          "placed on a spacer that fills it",
+          "[route][route_sites]") {
+  Rig r(15.0); // the seat 15 mm under the bore: 5 mm short of the plate
+  const uint64_t version = r.state.assembly->Version();
+  const size_t occs = r.state.assembly->GetOccurrences().size();
+  const size_t undo = r.state.assemblyHistory.undo.size();
+  CHECK_THROWS_WITH(
+      r.Call("clip_route",
+             {{"route", "Hose"}, {"on", {"Plate"}}, {"clip", r.Clip()}}),
+      ContainsSubstring("spacer"));
+  CHECK(r.state.assembly->Version() == version);
+  CHECK(r.state.assembly->GetOccurrences().size() == occs);
+  CHECK(r.state.assemblyHistory.undo.size() == undo);
+  CHECK(r.R().nodes.size() == 2);
+  // dry, with the spacer: where each would go, nothing placed
+  const json dry =
+      r.Call("clip_route", {{"route", "Hose"},
+                            {"on", {"Plate"}},
+                            {"clip", r.Clip()},
+                            {"spacer", {{"part", "Spacer"}, {"frame", "Foot"}}},
+                            {"dry_run", true}});
+  CHECK(dry.at("dry_run") == true);
+  REQUIRE(dry.at("clips").size() == 3);
+  CHECK_THAT(dry.at("clips")[0].at("stand_off_mm").get<double>(),
+             WithinAbs(5.0, 1e-6));
+  CHECK(r.state.assembly->GetOccurrences().size() == occs);
+  const json out = r.Call(
+      "clip_route", {{"route", "Hose"},
+                     {"on", {"Plate"}},
+                     {"clip", r.Clip()},
+                     {"spacer", {{"part", "Spacer"}, {"frame", "Foot"}}}});
+  REQUIRE(out.at("clips").size() == 3);
+  CHECK(r.state.assembly->GetOccurrences().size() == occs + 6);
+  for (const json& c : out.at("clips")) {
+    CHECK(c.contains("spacer"));
+    CHECK(c.at("mates").size() == 2);
+  }
+  CHECK(CheckOf(r.R(), "clip_spacing")->status == "pass");
+}
+
+TEST_CASE("clip_route re-examines the sites it is handed",
+          "[route][route_sites]") {
+  Rig r;
+  const json sites =
+      r.Call("route_clip_sites",
+             {{"route", "Hose"}, {"on", {"Plate"}}, {"clip", r.Clip()}});
+  json given = json::array();
+  for (const json& c : sites.at("chosen"))
+    given.push_back({{"at_mm", c.at("at_mm")}, {"on", "Plate"}});
+  // a site inside the outlet's stub is refused, naming the rule
+  json bad = given;
+  bad.push_back({{"at_mm", {5.0, 0.0, 0.0}}, {"on", "Plate"}});
+  const size_t occs = r.state.assembly->GetOccurrences().size();
+  CHECK_THROWS_WITH(
+      r.Call("clip_route",
+             {{"route", "Hose"}, {"sites", bad}, {"clip", r.Clip()}}),
+      ContainsSubstring("stub"));
+  CHECK(r.state.assembly->GetOccurrences().size() == occs);
+  const json out = r.Call(
+      "clip_route", {{"route", "Hose"}, {"sites", given}, {"clip", r.Clip()}});
+  CHECK(out.at("clips").size() == 3);
+  // a bolt needs the clip's bolt frame
+  Rig b;
+  CHECK_THROWS_WITH(b.Call("clip_route", {{"route", "Hose"},
+                                          {"on", {"Plate"}},
+                                          {"clip", b.Clip()},
+                                          {"fasten", {{"size", "M5"}}}}),
+                    ContainsSubstring("bolt"));
+}

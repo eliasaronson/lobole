@@ -747,7 +747,8 @@ bool ReadsRoutes(const std::string& method) {
       "insert_route_node", "export_route_cut_list",
       "get_state",         "bom",
       "export_bom",        "check_requirements",
-      "render_sheet",      "export_drawing"};
+      "render_sheet",      "export_drawing",
+      "route_clip_sites",  "clip_route"};
   return kMethods.contains(method);
 }
 

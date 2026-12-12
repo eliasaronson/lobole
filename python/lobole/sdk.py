@@ -4618,6 +4618,77 @@ class Route(dict):
             kw["fill"] = float(fill)
         return self._refresh(self._asm.app.set_route_wires(**kw))
 
+    @staticmethod
+    def _clip_args(kw, on, clip, spacing_mm, keep_clear, max_stand_off_mm,
+                   study):
+        def ref(o):
+            if isinstance(o, (int, str)):
+                return o
+            return "/".join(str(i) for i in getattr(o, "path", [o.id]))
+        if on is not None:
+            kw["on"] = [ref(o) for o in on]
+        if clip is not None:
+            kw["clip"] = dict(clip)
+        if spacing_mm is not None:
+            kw["spacing_mm"] = float(spacing_mm)
+        if keep_clear is not None:
+            kw["keep_clear"] = [ref(o) for o in keep_clear]
+        if max_stand_off_mm is not None:
+            kw["max_stand_off_mm"] = float(max_stand_off_mm)
+        if study is not None:
+            kw["study"] = int(study["id"] if isinstance(study, dict)
+                              else study)
+        return kw
+
+    def sites(self, on, clip=None, spacing_mm=None, keep_clear=None,
+              max_stand_off_mm=None, study=None, reach_mm=None,
+              width_mm=None, rejected=False) -> dict[str, Any]:
+        """Where clips can hold it (route_clip_sites,
+        docs/assemblies/routing.md#clip-sites): `on` the occurrences a clip
+        may be fixed to (occurrences, paths or ids), `clip` {part, frame,
+        seat, bolt?} -- or `reach_mm` and `width_mm` -- at `spacing_mm`
+        (unset: its max_unsupported_mm). Reads only: `supports`, `chosen`,
+        `unsupported`, `longest_mm`."""
+        self._asm.activate()
+        kw = self._clip_args({"route": self["id"]}, on, clip, spacing_mm,
+                             keep_clear, max_stand_off_mm, study)
+        if reach_mm is not None:
+            kw["reach_mm"] = float(reach_mm)
+        if width_mm is not None:
+            kw["width_mm"] = float(width_mm)
+        if rejected:
+            kw["rejected"] = True
+        return self._asm.app.route_clip_sites(**kw)
+
+    def clip(self, clip, on=None, sites=None, spacing_mm=None,
+             keep_clear=None, max_stand_off_mm=None, spacer=None,
+             fasten=None, study=None, dry_run=False) -> "Route":
+        """Place clip part `clip` {part, frame, seat, bolt?} along it
+        (clip_route): at `sites` [{at_mm, on}] (route_clip_sites'
+        candidates) or at the sites the search chooses `on` those
+        occurrences; `spacer` {part, frame} fills a stand-off, `fasten`
+        {size, standard?} bolts each clip instead of a clip joint. One undo
+        step. The answer's `clips` say what was placed; `dry_run=True`
+        places nothing."""
+        self._asm.activate()
+        kw = self._clip_args({"route": self["id"]}, on, clip, spacing_mm,
+                             keep_clear, max_stand_off_mm, study)
+        if sites is not None:
+            kw["sites"] = list(sites)
+        if spacer is not None:
+            kw["spacer"] = dict(spacer)
+        if fasten is not None:
+            kw["fasten"] = dict(fasten)
+        if dry_run:
+            kw["dry_run"] = True
+        answer = self._asm.app.clip_route(**kw)
+        if dry_run:
+            return answer
+        clips = answer.get("clips", [])
+        self._refresh(answer)
+        self["clips"] = clips
+        return self
+
     def cut_list(self, path) -> dict[str, Any]:
         """Write its wire cut list as CSV (export_route_cut_list)."""
         self._asm.activate()

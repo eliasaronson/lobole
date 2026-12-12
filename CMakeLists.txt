@@ -1159,6 +1159,7 @@ set(app_sources
     src/ui/FastenerActions.cpp
     src/ui/BoltLoads.cpp
     src/ui/RouteActions.cpp
+    src/ui/RouteClips.cpp
     src/ui/HarnessDrawing.cpp
     src/ui/RoutePanel.cpp
     src/ui/RouteLive.cpp

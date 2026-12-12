@@ -363,4 +363,97 @@ struct RouteTypeAdded {
 };
 LOBOLE_RESULT(RouteTypeAdded, name, types)
 
+// --- route_clip_sites / clip_route ------------------------------------------
+
+// A place a clip may sit (docs/assemblies/routing.md#clip-sites): the run
+// there and the surface under it; `rule` and `reason` when it was turned
+// down (listed with `rejected: true`).
+struct RouteClipSite {
+  std::array<double, 3> at_mm;
+  double s_mm;
+  size_t branch;
+  std::array<double, 3> direction;
+  std::optional<std::string> on;
+  std::optional<std::array<double, 3>> foot_mm;
+  std::optional<std::array<double, 3>> normal;
+  std::optional<double> offset_mm;
+  std::optional<double> stand_off_mm;
+  std::optional<double> clearance_mm;
+  std::optional<std::string> clear_of;
+  std::optional<std::array<double, 2>> spans_mm;
+  std::optional<bool> over_motion;
+  std::optional<std::string> rule;
+  std::optional<std::string> reason;
+  std::optional<int> sample;
+};
+LOBOLE_RESULT(RouteClipSite, at_mm, s_mm, branch, direction, on, foot_mm,
+              normal, offset_mm, stand_off_mm, clearance_mm, clear_of, spans_mm,
+              over_motion, rule, reason, sample)
+
+// One support the route wants: its window, its candidates best first and
+// the one chosen.
+struct RouteClipSupport {
+  size_t branch;
+  std::array<double, 2> window_mm;
+  uint64_t from;
+  uint64_t to;
+  std::vector<RouteClipSite> candidates;
+  std::optional<size_t> chosen;
+};
+LOBOLE_RESULT(RouteClipSupport, branch, window_mm, from, to, candidates, chosen)
+
+// A support no clip can hold: the nearest surface, why it was not taken,
+// and the stretch left unheld.
+struct RouteClipUnsupported {
+  size_t support;
+  std::array<double, 2> window_mm;
+  std::string why;
+  std::optional<std::string> nearest;
+  std::optional<double> nearest_mm;
+  double stretch_mm;
+};
+LOBOLE_RESULT(RouteClipUnsupported, support, window_mm, why, nearest,
+              nearest_mm, stretch_mm)
+
+struct RouteClipSites {
+  uint64_t route;
+  double spacing_mm;
+  double reach_mm;
+  double width_mm;
+  double step_mm;
+  double play_deg;
+  std::vector<RouteClipSupport> supports;
+  std::vector<RouteClipSite> chosen;
+  std::vector<RouteClipUnsupported> unsupported;
+  double longest_mm;
+  std::optional<uint64_t> study;
+  std::optional<std::vector<RouteClipSite>> rejected;
+};
+LOBOLE_RESULT(RouteClipSites, route, spacing_mm, reach_mm, width_mm, step_mm,
+              play_deg, supports, chosen, unsupported, longest_mm, study,
+              rejected)
+
+// A clip clip_route placed (or, dry, would place).
+struct RouteClipPlaced {
+  std::array<double, 3> at_mm;
+  double s_mm;
+  std::string on;
+  double stand_off_mm;
+  std::array<double, 3> position_mm;
+  std::optional<uint64_t> occurrence;
+  std::optional<uint64_t> spacer;
+  std::optional<uint64_t> node;
+  std::optional<std::vector<uint64_t>> mates;
+  std::optional<std::vector<uint64_t>> fasteners;
+};
+LOBOLE_RESULT(RouteClipPlaced, at_mm, s_mm, on, stand_off_mm, position_mm,
+              occurrence, spacer, node, mates, fasteners)
+
+// clip_route: the clips, and the route as list_routes gives it.
+struct RouteClipped : RouteAnswer {
+  std::vector<RouteClipPlaced> clips;
+  bool dry_run;
+};
+LOBOLE_RESULT_EXTENDS(RouteClipped, RouteAnswer, clips, dry_run)
+
 } // namespace remote

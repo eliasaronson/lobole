@@ -11,11 +11,13 @@
 #include "core/MotionStudy.h"
 #include "core/Route.h"
 #include "core/RouteMotion.h"
+#include "core/RouteSites.h"
 #include "core/RouteSolve.h"
 #include "core/features/FrameFeature.h"
 #include "ui/AppActionsInternal.h"
 #include "ui/AppState.h"
 #include "ui/AssemblyActions.h"
+#include "ui/DocumentSlots.h" // PartIdByName
 #include "ui/MotionActions.h"
 #include "ui/RouteActions.h"
 #include "ui/VariableActions.h"
@@ -206,6 +208,79 @@ static constexpr MethodDoc RoutingMethods[] = {
      "route?:int|string, study?:int, centreline?:bool, "
      "clearance_to?:any[], directions?:bool",
      Deferrable, Returns<RouteReport>()},
+    {"route_clip_sites",
+     "Where clips can hold route `route` (id or name) of the active "
+     "assembly (docs/assemblies/routing.md#clip-sites). Reads only. The "
+     "supports wanted are the fewest that leave no stretch between holds "
+     "(stops; a breakout of a tree counts half the spacing either side) "
+     "longer than `spacing_mm` (unset: the route's max_unsupported_mm; "
+     "neither is refused), each with its window along the centreline. In "
+     "each window the run is walked at half the clip's width, and every "
+     "body under `on` [occurrence paths or ids] is asked for its nearest "
+     "point: a place is a candidate when it is outside every stop's stub "
+     "(and half the clip), the run turns there no more than the clip's "
+     "bore allows over its width (a hard line: on a straight, off its "
+     "bends), the surface is a face (not an edge), square to the run "
+     "within that play (at least 1 degree), no nearer than the clip's "
+     "reach and no further than reach plus `max_stand_off_mm` (unset: the "
+     "reach), and the clip there keeps clear of `keep_clear` [paths] "
+     "(unset: every body but the one it sits on). The clip is `clip` "
+     "{part, frame (its bore, a Frame with a route bore), seat (a Frame on "
+     "the face it is fixed by, Z out of it), bolt?}: its reach (bore axis "
+     "to seat plane), width (its box along the bore) and bore read off the "
+     "part -- or `reach_mm` and `width_mm` (and `bore_mm?`) stated. `from`/"
+     "`to` (node ids or names) bound a chain's search. Answers `supports` "
+     "[{window_mm, from, to, candidates best first (seated before stood "
+     "off, then nearest the window's middle) {at_mm, s_mm, branch, "
+     "direction, on, foot_mm, normal, offset_mm, stand_off_mm (0 when it "
+     "seats), clearance_mm?, clear_of?, spans_mm [before, after]}, "
+     "chosen?}], `chosen` (one per support, keeping the spacing where any "
+     "choice can), `unsupported` [{support, window_mm, why, nearest?, "
+     "nearest_mm?, stretch_mm}] and `longest_mm`; `rejected: true` lists "
+     "every place turned down with its `rule` (stub, turn, bend, square, "
+     "edge, inside, too_near, too_far, clearance, motion) and `reason`. "
+     "`study` (a motion study, its run stored and current) scores a "
+     "candidate on a body moving relative to the run's stops over its "
+     "samples: clipped there, the run held as cut and built at each sample "
+     "with the clip riding its body, it is rejected (`motion`, `sample`) "
+     "where it does not build or a span to the clip bends under its radius "
+     "(docs/assemblies/routing.md#clip-sites-over-a-motion).",
+     "route:int|string, on:any[], spacing_mm?:number>0, from?:int|string, "
+     "to?:int|string, clip?:object, reach_mm?:number>0, "
+     "width_mm?:number>0, bore_mm?:number>0, "
+     "max_stand_off_mm?:number>=0, keep_clear?:any[], study?:int, "
+     "rejected?:bool",
+     Deferrable, Returns<RouteClipSites>()},
+    {"clip_route",
+     "Clip route `route` (id or name) of the active assembly "
+     "(docs/assemblies/routing.md#clip-sites): at each site an occurrence "
+     "of the clip part `clip` {part, frame, seat, bolt?} is placed with "
+     "its bore on the run (its Z along it) and its seat on the surface, the "
+     "route's stop inserted there (insert_route_node), and the clip held "
+     "by a `clip` joint mate where it touches the surface -- or, with "
+     "`fasten` {size, standard? (iso4762)}, bolted through its `bolt` "
+     "frame and the holes already there (fit_fastener {through}). The sites "
+     "are "
+     "`sites` [{at_mm, on}] (route_clip_sites' candidates: each judged "
+     "again where it is, refused naming the rule it breaks), or, without, "
+     "the ones route_clip_sites chooses for `on` and `spacing_mm` (a "
+     "support with no site refuses the call, naming it). A site that "
+     "stands off its surface is refused unless `spacer` {part, frame (on "
+     "its face against the surface, Z toward the clip)} fills it: its "
+     "thickness along that Z within half the run's diameter of the "
+     "stand-off; it is joined to the surface and the clip to it. `study` "
+     "scores the sites over a motion as route_clip_sites does. One undo "
+     "step; refused whole, changing nothing, when any site, joint or bolt "
+     "is. `dry_run` answers where each clip would go and places nothing. "
+     "Returns `clips` [{at_mm, s_mm, on, stand_off_mm, position_mm, "
+     "occurrence, spacer?, node, mates, fasteners?}] and the route as "
+     "list_routes gives it, with its checks. Not in a batch: its rollback "
+     "is its own undo step.",
+     "route:int|string, clip:object, sites?:object[], on?:any[], "
+     "spacing_mm?:number>0, from?:int|string, to?:int|string, "
+     "max_stand_off_mm?:number>=0, keep_clear?:any[], spacer?:object, "
+     "fasten?:object, study?:int, dry_run?:bool",
+     NotInBatch, Returns<RouteClipped>()},
     {"remove_route",
      "Remove route `route` (id or name), with its part and that part's "
      "placement. One undo step brings all three back. Not in a batch: it "
@@ -1035,6 +1110,188 @@ void AttachBrokenRoutes(ui::AppState& state, const Document& part, json& out) {
 
 namespace {
 
+// Occurrence paths (names or ids, "a/b" or [ids]) as id paths from the top.
+std::vector<std::vector<uint64_t>> PathsArg(ui::AppState& state,
+                                            const AssemblyDocument& a,
+                                            const json& v,
+                                            const std::string& what) {
+  if (!v.is_array())
+    throw std::runtime_error(what + " is a list of occurrence paths or ids");
+  std::vector<std::vector<uint64_t>> out;
+  for (const json& ref : v) {
+    const std::string text =
+        ref.is_string() ? ref.get<std::string>() : ref.dump();
+    const auto hit = assembly::ResolvePath(a, text, ui::PartResolverFor(state),
+                                           ui::AssemblyResolverFor(state));
+    if (!hit)
+      throw std::runtime_error(what + " " + ref.dump() + ": " + hit.error());
+    std::vector<uint64_t> ids;
+    std::string part;
+    for (const char c : hit->path + "/") {
+      if (c == '/') {
+        if (!part.empty())
+          ids.push_back(std::stoull(part));
+        part.clear();
+      } else {
+        part += c;
+      }
+    }
+    out.push_back(std::move(ids));
+  }
+  return out;
+}
+
+// {part, frame, seat?, bolt?}: a clip (or, `spacer`, a spacer) as a part.
+ui::ClipPart ClipPartArg(ui::AppState& state, const json& v,
+                         const std::string& what, bool spacer) {
+  if (!v.is_object())
+    throw std::runtime_error(what + (spacer
+                                         ? " is {part, frame}"
+                                         : " is {part, frame, seat, bolt?}"));
+  const std::vector<std::string> keys =
+      spacer ? std::vector<std::string>{"part", "frame"}
+             : std::vector<std::string>{"part", "frame", "seat", "bolt"};
+  for (auto it = v.begin(); it != v.end(); ++it)
+    if (std::find(keys.begin(), keys.end(), it.key()) == keys.end())
+      throw std::runtime_error(what + ": unknown key '" + it.key() +
+                               "' (it takes " + KnownList(keys) + ")");
+  if (!v.contains("part") || !v.contains("frame") ||
+      (!spacer && !v.contains("seat")))
+    throw std::runtime_error(
+        what + (spacer ? " needs `part` and `frame`"
+                       : " needs `part`, `frame` (its bore) and `seat` (the "
+                         "face it is fixed by)"));
+  ui::ClipPart c;
+  const json& pv = v.at("part");
+  if (pv.is_number_unsigned()) {
+    const uint64_t id = pv.get<uint64_t>();
+    for (const ui::PartSlot& slot : state.parts)
+      if (slot.id == id && slot.kind == ui::DocKind::Part)
+        c.partId = id;
+  } else if (pv.is_string()) {
+    c.partId = ui::PartIdByName(state, pv.get<std::string>());
+  }
+  if (c.partId == 0)
+    throw std::runtime_error(what + ": no part " + pv.dump() + " (list_parts)");
+  const Document* part = ui::PartDocById(state, c.partId);
+  if (part == nullptr)
+    throw std::runtime_error(what + ": part " + pv.dump() + " is not loaded");
+  const auto frameArg = [&](const char* key) -> uint64_t {
+    if (!v.contains(key))
+      return 0;
+    std::string frames;
+    const Feature* hit = datumframe::Find(*part, v.at(key), frames);
+    if (hit == nullptr || dynamic_cast<const FrameFeature*>(hit) == nullptr)
+      throw std::runtime_error(
+          what + "." + key + ": no Frame " + v.at(key).dump() + " on " +
+          pv.dump() + "; there: " + (frames.empty() ? "none" : frames));
+    return hit->GetId();
+  };
+  c.frameId = frameArg("frame");
+  c.seatId = frameArg("seat");
+  c.boltId = frameArg("bolt");
+  return c;
+}
+
+// What route_clip_sites and clip_route read alike: the route, the spacing,
+// the stretch, the stand-off, what to keep clear of and the study. `on` and
+// the clip are each method's own (required by one, not the other).
+ui::ClipSiteAsk ClipSiteAskArg(ui::AppState& state, const RpcParams& p) {
+  AssemblyDocument& a = ActiveAssembly(state);
+  const Route& r = RouteArg(a, p.at("route"));
+  ui::ClipSiteAsk ask;
+  ask.route = r.id;
+  if (p.contains("spacing_mm"))
+    ask.spacingMm = p.at("spacing_mm").get<double>();
+  if (p.contains("from"))
+    ask.from = NodeRef(r, p.at("from"), "from");
+  if (p.contains("to"))
+    ask.to = NodeRef(r, p.at("to"), "to");
+  if (p.contains("max_stand_off_mm"))
+    ask.maxStandOffMm = p.at("max_stand_off_mm").get<double>();
+  if (p.contains("keep_clear"))
+    ask.keepClear = PathsArg(state, a, p.at("keep_clear"), "keep_clear");
+  if (p.contains("study"))
+    ask.study = p.at("study").get<uint64_t>();
+  return ask;
+}
+
+RouteClipSite ClipSiteOf(const route::SiteCandidate& c) {
+  RouteClipSite o;
+  o.at_mm = Xyz(c.at);
+  o.s_mm = c.sMm;
+  o.branch = c.branch;
+  o.direction = Xyz(c.direction);
+  if (!c.on.empty()) {
+    o.on = c.on;
+    o.foot_mm = Xyz(c.foot);
+    o.normal = Xyz(c.normal);
+    o.offset_mm = c.offsetMm;
+    o.stand_off_mm = c.standOffMm;
+  }
+  if (c.clearanceMm) {
+    o.clearance_mm = *c.clearanceMm;
+    o.clear_of = c.clearOf;
+  }
+  if (c.rule.empty())
+    o.spans_mm = std::array<double, 2>{c.spanBeforeMm, c.spanAfterMm};
+  if (c.checkedOverMotion)
+    o.over_motion = c.rule.empty();
+  if (!c.rule.empty()) {
+    o.rule = c.rule;
+    o.reason = c.rejected;
+  }
+  if (c.sample >= 0)
+    o.sample = c.sample;
+  return o;
+}
+
+RouteClipSites ClipSitesOf(const ui::ClipSiteAsk& ask, const route::Sites& s,
+                           const route::ClipShape& clip, bool rejected) {
+  RouteClipSites out;
+  out.route = ask.route;
+  out.spacing_mm = s.spacingMm;
+  out.reach_mm = clip.reachMm;
+  out.width_mm = clip.widthMm;
+  out.step_mm = s.stepMm;
+  out.play_deg = s.playDeg;
+  out.longest_mm = s.longestMm;
+  for (size_t i = 0; i < s.supports.size(); i++) {
+    const route::SiteWindow& w = s.supports[i];
+    RouteClipSupport& sj = out.supports.emplace_back();
+    sj.branch = w.branch;
+    sj.window_mm = {w.loMm, w.hiMm};
+    sj.from = w.fromNode;
+    sj.to = w.toNode;
+    for (const route::SiteCandidate& c : w.candidates)
+      sj.candidates.push_back(ClipSiteOf(c));
+    if (w.chosen >= 0) {
+      sj.chosen = static_cast<size_t>(w.chosen);
+      out.chosen.push_back(
+          ClipSiteOf(w.candidates[static_cast<size_t>(w.chosen)]));
+    } else {
+      RouteClipUnsupported& u = out.unsupported.emplace_back();
+      u.support = i;
+      u.window_mm = {w.loMm, w.hiMm};
+      u.why = w.why;
+      if (!w.nearestBody.empty()) {
+        u.nearest = w.nearestBody;
+        u.nearest_mm = w.nearestMm;
+      }
+      u.stretch_mm = w.stretchMm;
+    }
+  }
+  if (ask.study)
+    out.study = *ask.study;
+  if (rejected) {
+    std::vector<RouteClipSite> rj;
+    for (const route::SiteCandidate& c : s.rejected)
+      rj.push_back(ClipSiteOf(c));
+    out.rejected = std::move(rj);
+  }
+  return out;
+}
+
 // route_report's `directions` (docs/assemblies/routing.md#checks): per stop
 // ending a failing span, the turn that raises its tightest radius most --
 // where its parts stand now, or with `motion` at each sample whose
@@ -1572,6 +1829,123 @@ std::optional<json> HandleRoutingRpc(ui::AppState& state, const std::string& m,
          {"route", "study", "centreline", "clearance_to", "directions"})
       (void)p.contains(k); // read by RouteReportJson, from the same params
     return remote::Answer(RouteReportOf(state, p.raw_view()));
+  }
+  if (m == "route_clip_sites") {
+    ui::ClipSiteAsk ask = ClipSiteAskArg(state, p);
+    ask.on = PathsArg(state, ActiveAssembly(state), p.at("on"), "on");
+    if (p.contains("clip"))
+      ask.clip = ClipPartArg(state, p.at("clip"), "clip", false);
+    if (p.contains("reach_mm"))
+      ask.reachMm = p.at("reach_mm").get<double>();
+    if (p.contains("width_mm"))
+      ask.widthMm = p.at("width_mm").get<double>();
+    if (p.contains("bore_mm"))
+      ask.boreMm = p.at("bore_mm").get<double>();
+    const bool rejected = p.value("rejected", false);
+    route::Sites sites;
+    std::string why;
+    if (!ui::FindRouteClipSites(state, ask, sites, &why))
+      throw std::runtime_error("route_clip_sites: " + why);
+    route::ClipShape clip;
+    if (ask.clip)
+      (void)ui::ReadClipShape(state, *ask.clip, clip);
+    else {
+      clip.reachMm = *ask.reachMm;
+      clip.widthMm = *ask.widthMm;
+    }
+    return remote::Answer(ClipSitesOf(ask, sites, clip, rejected));
+  }
+  if (m == "clip_route") {
+    ui::ClipRouteAsk ask;
+    ask.search = ClipSiteAskArg(state, p);
+    AssemblyDocument& a = ActiveAssembly(state);
+    ask.search.clip = ClipPartArg(state, p.at("clip"), "clip", false);
+    if (p.contains("on"))
+      ask.search.on = PathsArg(state, a, p.at("on"), "on");
+    if (p.contains("sites")) {
+      const json& v = p.at("sites");
+      if (!v.is_array() || v.empty())
+        throw std::runtime_error("clip_route: `sites` is a list of {at_mm, "
+                                 "on}, as route_clip_sites answers them");
+      if (p.contains("spacing_mm"))
+        throw std::runtime_error("clip_route: give `sites`, or `spacing_mm` "
+                                 "(and `on`) for the search to choose them, "
+                                 "not both");
+      for (size_t i = 0; i < v.size(); i++) {
+        const json& sj = v[i];
+        const std::string what = "sites[" + std::to_string(i) + "]";
+        if (!sj.is_object() || !sj.contains("at_mm") || !sj.contains("on"))
+          throw std::runtime_error(what + " is {at_mm, on}");
+        for (auto it = sj.begin(); it != sj.end(); ++it)
+          if (it.key() != "at_mm" && it.key() != "on")
+            throw std::runtime_error(what + ": unknown key '" + it.key() +
+                                     "' (it takes at_mm and on)");
+        const json& at = sj.at("at_mm");
+        if (!at.is_array() || at.size() != 3 ||
+            !std::all_of(at.begin(), at.end(),
+                         [](const json& x) { return x.is_number(); }))
+          throw std::runtime_error(what + ".at_mm is [x, y, z]");
+        ui::ClipRouteAsk::Site site;
+        site.atMm = {at[0].get<double>(), at[1].get<double>(),
+                     at[2].get<double>()};
+        site.on = PathsArg(state, a, json::array({sj.at("on")}), what + ".on")
+                      .front();
+        ask.sites.push_back(std::move(site));
+      }
+    } else if (ask.search.on.empty()) {
+      throw std::runtime_error("clip_route: give `sites`, or `on` (and "
+                               "`spacing_mm` unless the route states "
+                               "max_unsupported_mm) for the search to "
+                               "choose them");
+    }
+    if (p.contains("spacer"))
+      ask.spacer = ClipPartArg(state, p.at("spacer"), "spacer", true);
+    if (p.contains("fasten")) {
+      const json& f = p.at("fasten");
+      if (!f.is_object() || !f.contains("size") || !f.at("size").is_string())
+        throw std::runtime_error("fasten is {size, standard?}");
+      for (auto it = f.begin(); it != f.end(); ++it)
+        if (it.key() == "holes")
+          throw std::runtime_error(
+              "fasten: the bolt goes through holes already there (a clip's "
+              "and its surface's); drilling them is fit_fastener {through, "
+              "holes: drill}'s, whose holes are edits of their own parts and "
+              "not of this one undo step");
+        else if (it.key() != "size" && it.key() != "standard")
+          throw std::runtime_error("fasten: unknown key '" + it.key() +
+                                   "' (it takes size and standard)");
+      ui::ClipRouteAsk::Fasten fa;
+      fa.size = f.at("size").get<std::string>();
+      if (f.contains("standard"))
+        fa.standard = f.at("standard").get<std::string>();
+      ask.fasten = fa;
+    }
+    ask.dryRun = p.value("dry_run", false);
+    std::vector<ui::ClipPlaced> placed;
+    std::string why;
+    if (!ui::ClipRoute(state, ask, placed, &why))
+      throw std::runtime_error("clip_route: " + why);
+    RouteClipped out;
+    static_cast<RouteAnswer&>(out) = RouteAnswerOf(state, ask.search.route);
+    out.dry_run = ask.dryRun;
+    for (const ui::ClipPlaced& c : placed) {
+      RouteClipPlaced& cj = out.clips.emplace_back();
+      cj.at_mm = Xyz(c.atMm);
+      cj.s_mm = c.sMm;
+      cj.on = c.on;
+      cj.stand_off_mm = c.standOffMm;
+      cj.position_mm = Xyz(glm::dvec3(c.clipAt[3]));
+      if (c.clip != 0) {
+        cj.occurrence = c.clip;
+        cj.node = c.node;
+        cj.mates = c.mates;
+      }
+      if (c.spacer != 0)
+        cj.spacer = c.spacer;
+      if (!c.fasteners.empty())
+        cj.fasteners = c.fasteners;
+    }
+    return remote::Answer(out);
   }
   if (m == "remove_route") {
     AssemblyDocument& a = ActiveAssembly(state);

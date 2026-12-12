@@ -883,9 +883,12 @@ bool RoutesItReadsPending(ui::AppState& state, const std::string& method,
   // The route verbs read and edit the assembly in front's. One that may
   // name new nodes -- on occurrences no route reads yet, whose parts the
   // gate cannot know before the call is parsed -- waits for any build
-  // (conservative: these are edits, not the hot polls).
+  // (conservative: these are edits, not the hot polls). The clip-site
+  // search reads the bodies of the parts its `on` names, and clip_route
+  // makes them route inputs (a clip joined or bolted to one): the same.
   if (method == "add_route" || method == "set_route" ||
-      method == "insert_route_node")
+      method == "insert_route_node" || method == "route_clip_sites" ||
+      method == "clip_route")
     if (state.assembly && ui::AnyFeatureBuildPending(state))
       return true;
   if (method.find("route") != std::string::npos)
