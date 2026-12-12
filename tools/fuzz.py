@@ -525,10 +525,17 @@ def extract_conditions(d, design, outcome):
                 arow = {"index": af["index"]}
                 if af.get("element"):
                     arow["element"] = af["element"]
+                # What a round on the edge meets in this face: how far it
+                # runs before its boundary, and its radius toward a round
+                # (blend_measures).
+                for key in ("width_mm", "concave_radius_mm"):
+                    if key in af:
+                        arow[key] = af[key]
                 fm = fmap.get(af["index"])
-                if fm and "min_curvature_radius_mm" in fm:
-                    arow["min_curvature_radius_mm"] = fm[
-                        "min_curvature_radius_mm"]
+                for key in ("min_curvature_radius_mm",
+                            "min_curvature_radius_signed_mm"):
+                    if fm and key in fm:
+                        arow[key] = fm[key]
                 adj_rows.append(arow)
             if adj_rows:
                 entry["adjacent_faces"] = adj_rows
@@ -557,9 +564,10 @@ def extract_conditions(d, design, outcome):
                 entry["element"] = match["element"]
             if match.get("kind"):
                 entry["geometry_type"] = match["kind"]
-            if "min_curvature_radius_mm" in match:
-                entry["min_curvature_radius_mm"] = match[
-                    "min_curvature_radius_mm"]
+            for key in ("min_curvature_radius_mm",
+                        "min_curvature_radius_signed_mm"):
+                if key in match:
+                    entry[key] = match[key]
             picks.append(entry)
 
     return {"step": fail_step["k"], "op": fail_step.get("op"),
@@ -664,8 +672,13 @@ def cmd_one(args):
             holder["inst"] = Instance(binary, args.timeout, env=env)
         holder["inst"].deadline = time.time() + args.timeout
         conditions = extract_conditions(holder["inst"].timed, small, outcome)
-    except Exception:  # noqa: BLE001 -- conditions never block recording a case
-        conditions = None
+    except (fd.Failure, ConnectionError, OSError, TimeoutError) as e:
+        # The case is still recorded, and says why it has no conditions
+        # rather than leaving them out: replaying the minimised design can
+        # crash or hang the instance as the design did.
+        print(f"fuzz: no conditions for the case: {type(e).__name__}: {e}",
+              file=sys.stderr)
+        conditions = {"error": f"{type(e).__name__}: {e}"}
     finally:
         if holder["inst"]:
             holder["inst"].deadline = None

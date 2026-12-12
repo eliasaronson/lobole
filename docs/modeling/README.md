@@ -2825,8 +2825,13 @@ and the seeds it had left read as seeds that had stopped failing. A run longer t
 background. `one --minimise` drops steps (with the steps that name them)
 while the failure keeps its class and gist, then rounds the numbers, queries
 `query_geometry` on the failing step's picks (`dihedral_deg`, `tolerance_mm`,
-`min_curvature_radius_mm`), and writes the case: a header `{"fuzz": {seed,
-class, gist, generator, design, conditions?}}`, then the minimised design's
+the signed and unsigned `min_curvature_radius_mm`, and for each face beside
+a picked edge the `width_mm` and `concave_radius_mm` a round there meets;
+`fuzz_conditions_smoke` holds them to a real blend), and writes the case: a
+header `{"fuzz": {seed,
+class, gist, generator, design, conditions?}}` (`conditions` is `{error}`
+when the replay that asks for them crashed or hung the instance), then the
+minimised design's
 `--record` session, which
 `python/lobole/replay.py` plays by hand (it skips the header). A failure
 that depends on timing is replayed under `tools/with-cpu-load.sh`.
