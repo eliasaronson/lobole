@@ -6,7 +6,7 @@
 // everything that evaluates the part that way
 // (docs/variables/README.md#editing-a-project-variable): an occurrence
 // placed in the configuration, a Derived copy of it, a drawing view of it,
-// and a study on it.
+// a study on it, and the reference frames an assembly draws from it.
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
@@ -19,6 +19,7 @@
 #include "core/drawing/DrawingDocument.h"
 #include "core/features/DerivedFeature.h"
 #include "core/features/ExtrudeFeature.h"
+#include "core/features/FrameFeature.h"
 #include "core/features/SketchFeature.h"
 #include "core/fem/FemSolver.h" // StudyRuntime
 #include "core/fem/SimDocument.h"
@@ -29,11 +30,14 @@
 #include "ui/DerivedActions.h"
 #include "ui/DocumentSlots.h"
 #include "ui/DrawingActions.h"
+#include "ui/RendererSync.h"
+#include "ui/SceneOverlays.h"
 #include "ui/SimRunActions.h"
 #include "ui/VariableActions.h"
 
 #include <memory>
 
+using Catch::Matchers::WithinAbs;
 using Catch::Matchers::WithinRel;
 
 namespace {
@@ -261,4 +265,49 @@ TEST_CASE("A variable only a study reads makes its stored result stale on a "
       CHECK_FALSE(ui::SimStudyStale(state, *sim, studyId));
     }
   }
+}
+
+TEST_CASE("Reference frames drawn from a configured placement follow an edit "
+          "to that configuration",
+          "[variables][configurations][assembly]") {
+  ui::AppState state = MakeState();
+  const uint64_t partId = state.parts[0].id;
+  Document& part = *ui::SlotDoc(state, 0);
+  Wire(state, part);
+  REQUIRE(part.SetParameter("fx", "5"));
+  {
+    auto fr = std::make_unique<FrameFeature>("Mount", FrameKind::Explicit);
+    fr->originExpr[0] = "fx";
+    part.AddFeature(std::move(fr));
+  }
+  REQUIRE(part.Regenerate());
+  part.SetReference(true);
+  const uint64_t shifted = AddOverride(part, "Shifted", "fx", "50");
+
+  const size_t asmIdx = ui::AddAssembly(state, "Asm");
+  {
+    Occurrence occ;
+    occ.name = "Shifted";
+    occ.partId = partId;
+    occ.configurationId = shifted;
+    occ.fixed = true;
+    ui::SlotAssembly(state, asmIdx)->AddOccurrence(occ);
+  }
+  ui::SetActivePart(state, asmIdx);
+  state.showReferenceGeometry = true;
+  state.suppressReferenceGeometry = false;
+  const auto originX = [&] {
+    const std::vector<ui::FrameTriadInfo> triads =
+        ui::VisibleFrameTriads(state);
+    REQUIRE(triads.size() == 1);
+    return triads[0].worldFrame[3].x;
+  };
+  CHECK_THAT(originX(), WithinAbs(50.0, 1e-9));
+
+  // The configuration edited behind the assembly: its copy is replaced, and
+  // no version the triads' memo read moved.
+  Configuration c = *part.FindConfiguration(shifted);
+  c.parameterOverrides = {{"fx", "70"}};
+  REQUIRE(part.ReplaceConfiguration(c));
+  CHECK_THAT(originX(), WithinAbs(70.0, 1e-9));
 }

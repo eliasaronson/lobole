@@ -590,7 +590,11 @@ std::vector<FrameTriadInfo> VisibleFrameTriads(AppState& state) {
   // Memoize the subset of placed reference-part instances against the
   // assembly and slot document versions: assemblies with hundreds of parts and
   // zero reference parts (like the FS car) otherwise pay a full tree flatten
-  // multiple times every frame during draw and hover picking.
+  // multiple times every frame during draw and hover picking. The memo keeps
+  // WHICH instances, never their documents: an instance placed in a
+  // configuration the part does not have active reads a configured copy
+  // (state.configuredSources), which an edit to that configuration replaces
+  // without moving any version here, so each one is resolved again below.
   struct RefInstancesMemo {
     uint64_t projectGeneration = 0;
     const AssemblyDocument* asmDoc = nullptr;
@@ -602,7 +606,10 @@ std::vector<FrameTriadInfo> VisibleFrameTriads(AppState& state) {
   for (size_t i = 0; i < state.parts.size(); i++) {
     uint64_t s = 0;
     if (const Document* d = SlotDoc(state, i))
-      s = (d->Version() << 1) | (d->IsReference() ? 1ull : 0ull);
+      s = (((d->Version() * 0x9E3779B97F4A7C15ull) ^ d->InstanceId() ^
+            (d->ConfigurationsRevision() << 32))
+           << 1) |
+          (d->IsReference() ? 1ull : 0ull);
     else if (const AssemblyDocument* a = SlotAssembly(state, i))
       s = a->Version() * 37ull + 1;
     refStamp = (refStamp * 1099511628211ull) ^ (s + state.parts[i].id);
@@ -614,23 +621,30 @@ std::vector<FrameTriadInfo> VisibleFrameTriads(AppState& state) {
     s_refMemo.stamp = refStamp;
     s_refMemo.refs.clear();
     for (assembly::FlatInstance& inst : FlattenActiveAssembly(state)) {
-      if (inst.visible && inst.part != nullptr && inst.part->IsReference())
+      if (inst.visible && inst.part != nullptr && inst.part->IsReference()) {
+        inst.part = nullptr; // resolved where it is read: see above
         s_refMemo.refs.push_back(std::move(inst));
+      }
     }
   }
+  const assembly::PartResolver resolve = PartResolverFor(state);
   for (const assembly::FlatInstance& inst : s_refMemo.refs) {
     const Occurrence* rootOcc = state.assembly->FindById(inst.rootOccurrenceId);
     if (rootOcc == nullptr)
+      continue;
+    const Document* part = resolve(inst.partId, inst.configurationId);
+    if (part != nullptr && inst.mirrored)
+      part = &part->Mirrored();
+    if (part == nullptr || !part->IsReference())
       continue;
     const glm::dmat4 leafWorld =
         DrawnLeafWorld(state, *rootOcc, inst.world, inst.innerIds);
     const bool selectedOcc = state.selection.Has(
         SelectionItem{SelectionItem::Kind::Occurrence, inst.rootOccurrenceId});
-    for (size_t i = 0; i < inst.part->FeatureCount(); i++) {
-      if (inst.part->EffectiveSuppressed(i))
+    for (size_t i = 0; i < part->FeatureCount(); i++) {
+      if (part->EffectiveSuppressed(i))
         continue;
-      const auto* fr =
-          dynamic_cast<const FrameFeature*>(inst.part->GetFeature(i));
+      const auto* fr = dynamic_cast<const FrameFeature*>(part->GetFeature(i));
       if (!fr || !fr->GetError().empty())
         continue;
       const glm::dvec3 delta = FramePreviewDeltaFor(
@@ -652,7 +666,7 @@ std::vector<FrameTriadInfo> VisibleFrameTriads(AppState& state) {
       info.innerPath = inst.innerIds;
       info.frameId = fr->GetId();
       info.partId = inst.partId;
-      info.doc = inst.part;
+      info.doc = part;
       info.mirrored = inst.mirrored;
       info.leafWorld = leafWorld;
       info.worldFrame = leafWorld * frameM;
