@@ -2159,6 +2159,16 @@ def pivot_tab_clearance(g, k):
 GE12E_D_MM = 22.0
 
 
+def housing_gap():
+    """mm a wishbone's inboard housing keeps from a frame tube: what the
+    tab's ears keep from it either side (susp_hardware.INBOARD_GAP). It
+    turns on its own axis only, so not a moving part's PART_GAP: at 3 mm
+    the front upper rear pivot slid onto the next tube, and its tab's leg
+    room cut the plate off the hoop."""
+    import susp_hardware as HW
+    return (HW.INBOARD_GAP - HW.INBOARD_HOUSING_W) / 2.0
+
+
 def housing_clearance(g, k):
     """mm between a wishbone's inboard housing as built (the GE 12 E's ring
     plus its wall, INBOARD_HOUSING_W long on the pivot axis) and the
@@ -2215,15 +2225,16 @@ def stage_slide(axle, sol):
             if lo <= d <= hi and leg >= PART_GAP and _bolt_line_clear(
                     gg, k) and _ear_meets(gg, k) and \
                     pivot_tab_clearance(gg, k) >= PART_GAP and \
-                    housing_clearance(gg, k) >= PART_GAP:
+                    housing_clearance(gg, k) >= housing_gap():
                 best = sv
                 break
         if best is None:      # no slide in reach: keep, report
             gg = apply_slides(dict(g), {k: 0.0})
             print(f"{axle} {k}: no slide in reach holds its tab; kept at "
                   f"0 (standoff {standoff(gg[k]):.1f} mm, tab "
-                  f"{pivot_tab_clearance(gg, k):.1f}, housing "
-                  f"{housing_clearance(gg, k):.1f} against {PART_GAP})",
+                  f"{pivot_tab_clearance(gg, k):.1f} against "
+                  f"{PART_GAP}, housing {housing_clearance(gg, k):.1f} "
+                  f"against {housing_gap()})",
                   file=sys.stderr)
             best = 0.0
         if best:
