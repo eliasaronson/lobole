@@ -41,6 +41,7 @@ word ASSUMPTION:
   knee (0.05 m/s) and the slope past it (0.10-0.25 m/s) against the target
   damping at the wheel over the motion ratio squared.
 """
+import functools
 import json
 import math
 import os
@@ -511,6 +512,9 @@ def _v_of_f(tab, F):
     return v1 + (F - f1) * (v1 - v0) / max(f1 - f0, 1e-9)
 
 
+# (a pure function of its arguments and the curves, which are read once: the
+# adjusters' search asks the same few settings thousands of times)
+@functools.lru_cache(maxsize=None)
 def damper_force(side, clicks, turns, vel):
     """The force (N) at shaft velocity `vel` (m/s) on one side
     ('rebound' / 'compression') at `clicks` low speed and `turns` high
@@ -678,9 +682,11 @@ def _judge(key, val):
     return lo - 1e-9 <= val <= hi + 1e-9
 
 
-def evaluate(I, setup, sens=MU_SENS):
+def evaluate(I, setup, sens=MU_SENS, damped=True):
     """Every target's achieved value(s) for `setup`: {key: [(label, value,
-    pass)]}, and the detail."""
+    pass)]}, and the detail. `damped=False` leaves the damping's rows out
+    (the springs' and bars' search discards them: they were 2/3 of its
+    time)."""
     rows = {}
     rd = ride(I, setup)
     rows["ride_hz_front"] = [("front", rd["front"]["ride_hz"])]
@@ -703,7 +709,7 @@ def evaluate(I, setup, sens=MU_SENS):
             "lltd_front"] * 100.0))
     rows["arb_span_front_pct"] = [(span[0][0], span[0][1]),
                                   (span[1][0], span[1][1])]
-    dm = damping(I, setup)
+    dm = damping(I, setup) if damped else None
     if dm:
         rows["zeta_ls_rebound"] = [(a, dm[a]["rebound"]["zeta_ls"])
                                    for a in AXLES]
@@ -859,7 +865,7 @@ def _eval_no_damping(I, st):
     """The rows the springs and bars are chosen on: not the damping's
     (the clicks are chosen after), and not the bars' span over their
     holes (a check of the adjustment the choice leaves, reported)."""
-    j, d = evaluate(I, st)
+    j, d = evaluate(I, st, damped=False)
     return {k: v for k, v in j.items() if not k.startswith("zeta")
             and k != "arb_span_front_pct"}, d
 
