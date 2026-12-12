@@ -2101,3 +2101,103 @@ TEST_CASE("a face frame is remembered by the body's identity, to the bit",
         static_cast<size_t>(2 * faces));
   CHECK_FALSE(same(there, cold));
 }
+
+// --- what a B-spline is read as (TryCircleEdge, FacePlaneComputed) ----------
+// A lofted panel's flat side is a B-spline surface and its hole's rim a
+// B-spline circle, so both are read by what they ARE, not by their type. The
+// other half of that: a spline that is NOT a circle or NOT flat is refused,
+// or every measure and query would take an ellipse for a hole and a curved
+// skin for a seat.
+#include <BRepBuilderAPI_MakeEdge.hxx>
+#include <BRepBuilderAPI_MakeFace.hxx>
+#include <GeomAPI_PointsToBSpline.hxx>
+#include <GeomAPI_PointsToBSplineSurface.hxx>
+#include <GeomConvert.hxx>
+#include <Geom_BSplineCurve.hxx>
+#include <Geom_BSplineSurface.hxx>
+#include <Geom_Circle.hxx>
+#include <Geom_Ellipse.hxx>
+#include <Geom_TrimmedCurve.hxx>
+#include <TColgp_Array1OfPnt.hxx>
+#include <TColgp_Array2OfPnt.hxx>
+#include <functional>
+#include <gp_Circ.hxx>
+#include <gp_Elips.hxx>
+
+namespace {
+TopoDS_Edge SplineEdge(const Handle(Geom_Curve) & c, double t0, double t1) {
+  Handle(Geom_TrimmedCurve) tc = new Geom_TrimmedCurve(c, t0, t1);
+  Handle(Geom_BSplineCurve) bs = GeomConvert::CurveToBSplineCurve(tc);
+  return BRepBuilderAPI_MakeEdge(bs).Edge();
+}
+
+// A B-spline patch through a grid over 60 x 40 mm, z = bulge(x, y).
+TopoDS_Face SplineFace(const std::function<double(double, double)>& bulge) {
+  TColgp_Array2OfPnt grid(1, 7, 1, 5);
+  for (int i = 1; i <= 7; i++)
+    for (int j = 1; j <= 5; j++) {
+      const double x = (i - 1) * 10.0, y = (j - 1) * 10.0;
+      grid.SetValue(i, j, gp_Pnt(x, y, 5.0 + bulge(x, y)));
+    }
+  Handle(Geom_BSplineSurface) s = GeomAPI_PointsToBSplineSurface(grid);
+  return BRepBuilderAPI_MakeFace(s, 1e-7).Face();
+}
+} // namespace
+
+TEST_CASE("TryCircleEdge reads a B-spline circle and refuses a spline that "
+          "is not one",
+          "[cad][measure]") {
+  const gp_Ax2 ax(gp_Pnt(3, -2, 7), gp_Dir(0, 0, 1), gp_Dir(1, 0, 0));
+  gp_Circ circ;
+  double span = 0.0;
+  // A circle as a spline, whole and as a 3/4 arc: read, with its radius and
+  // what it covers.
+  Handle(Geom_Circle) c = new Geom_Circle(ax, 4.0);
+  REQUIRE(TryCircleEdge(SplineEdge(c, 0.0, 2.0 * M_PI), circ, &span));
+  CHECK_THAT(circ.Radius(), WithinAbs(4.0, 1e-5));
+  CHECK_THAT(circ.Location().Distance(gp_Pnt(3, -2, 7)), WithinAbs(0, 1e-5));
+  CHECK_THAT(span, WithinAbs(2.0 * M_PI, 1e-3));
+  REQUIRE(TryCircleEdge(SplineEdge(c, 0.0, 1.5 * M_PI), circ, &span));
+  CHECK_THAT(span, WithinAbs(1.5 * M_PI, 1e-3));
+
+  // An ellipse as a spline, whole and in part: three of its points always
+  // lie on SOME circle, and the rest are off it.
+  Handle(Geom_Ellipse) e = new Geom_Ellipse(gp_Elips(ax, 6.0, 4.0));
+  CHECK_FALSE(TryCircleEdge(SplineEdge(e, 0.0, 2.0 * M_PI), circ));
+  CHECK_FALSE(TryCircleEdge(SplineEdge(e, 0.3, 2.0), circ));
+  // Nearly round, 0.05 mm out over a 5 mm radius: still not a circle.
+  Handle(Geom_Ellipse) near = new Geom_Ellipse(gp_Elips(ax, 5.05, 5.0));
+  CHECK_FALSE(TryCircleEdge(SplineEdge(near, 0.0, 2.0 * M_PI), circ));
+  // A spline wave through points of no circle, and a straight spline.
+  TColgp_Array1OfPnt wave(1, 5);
+  for (int i = 1; i <= 5; i++)
+    wave.SetValue(i, gp_Pnt(i * 10.0, (i % 2) * 4.0, 0.0));
+  Handle(Geom_BSplineCurve) w = GeomAPI_PointsToBSpline(wave);
+  CHECK_FALSE(TryCircleEdge(BRepBuilderAPI_MakeEdge(w).Edge(), circ));
+  TColgp_Array1OfPnt line(1, 3);
+  for (int i = 1; i <= 3; i++)
+    line.SetValue(i, gp_Pnt(i * 10.0, 0.0, 0.0));
+  Handle(Geom_BSplineCurve) l = GeomAPI_PointsToBSpline(line);
+  CHECK_FALSE(TryCircleEdge(BRepBuilderAPI_MakeEdge(l).Edge(), circ));
+}
+
+TEST_CASE("FacePlaneComputed takes a flat B-spline face and refuses a curved "
+          "one",
+          "[cad][measure]") {
+  glm::dvec3 c, n, u;
+  // Flat: a plane, whatever its surface type says.
+  const CADShape flat(SplineFace([](double, double) { return 0.0; }));
+  REQUIRE(flat.FaceCount() == 1);
+  REQUIRE(flat.FacePlaneComputed(0, c, n, u));
+  CHECK_THAT(std::abs(n.z), WithinAbs(1.0, 1e-9));
+  CHECK_THAT(c.z, WithinAbs(5.0, 1e-6));
+  // Curved: a skin bowed 3 mm, and one bowed 0.05 mm over 60 -- a
+  // lofted panel's that is not quite flat -- are not planes.
+  const CADShape bowed(SplineFace(
+      [](double x, double) { return 3.0 * std::sin(M_PI * x / 60.0); }));
+  CHECK_FALSE(bowed.FacePlaneComputed(0, c, n, u));
+  const CADShape slight(SplineFace([](double x, double y) {
+    return 0.05 * std::sin(M_PI * x / 60.0) * std::sin(M_PI * y / 40.0);
+  }));
+  CHECK_FALSE(slight.FacePlaneComputed(0, c, n, u));
+}

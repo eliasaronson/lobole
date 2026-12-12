@@ -281,6 +281,34 @@ TEST_CASE("fit_fastener {pattern} fills every hole of a joint a pattern mate "
   CHECK(Occurrences(state) == 2);
 }
 
+TEST_CASE("PlacedScrewLines reads the screws and not their nuts or washers",
+          "[parts][pattern][assembly]") {
+  // A nut and the washers under it stand on the screw's axis, each a
+  // fastener leaf of its own: read as screws, each would be a "screw" whose
+  // shank starts at its own face and runs on past the joint.
+  ui::AppState state = MakeState();
+  const Rig r = MakeRig(state);
+  ui::FastenerRequest request;
+  request.nut = "iso4032";
+  request.washerUnderHead = true;
+  request.washerUnderNut = true;
+  const ui::PatternFastenerFit placed = ui::FitFastenersToPattern(
+      state, ui::PatternPick{r.panel, {}, r.panelPattern}, request);
+  INFO(placed.why);
+  REQUIRE(placed.ok);
+  REQUIRE(placed.fits.size() == 3);
+  for (const ui::FastenerFit& f : placed.fits)
+    CHECK(f.placed.size() == 4); // screw, two washers, nut
+  const std::vector<ui::ScrewLine> lines = ui::PlacedScrewLines(state);
+  REQUIRE(lines.size() == 3);
+  for (const ui::ScrewLine& line : lines) {
+    INFO(line.name);
+    CHECK_THAT(line.name, ContainsSubstring("4762"));
+    CHECK(line.length > 0.0);
+    CHECK_THAT(line.radius, WithinAbs(2.5, 1e-9)); // M5
+  }
+}
+
 TEST_CASE("ScrewThrough bounds finite screws to their shank length",
           "[parts][pattern][assembly]") {
   ui::ScrewLine screw;
