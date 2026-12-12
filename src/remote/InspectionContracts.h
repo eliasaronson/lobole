@@ -172,6 +172,13 @@ inline void ValidateInspectionValue(const nlohmann::json& schema,
       e.diagnostic["accepted"] = accepted;
     throw e;
   };
+  // Every part holds (a get_state feature row: the keys StateFeature lists,
+  // and its type's spec; docs/scripting/rpc.md#typed-results).
+  if (schema.contains("allOf")) {
+    for (const auto& part : schema["allOf"])
+      ValidateInspectionValue(part, value, operation, path);
+    return;
+  }
   if (schema.contains("anyOf")) {
     for (const auto& alt : schema["anyOf"])
       if (SchemaAccepts(alt, value))

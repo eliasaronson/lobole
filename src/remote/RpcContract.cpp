@@ -513,13 +513,17 @@ nlohmann::json AltsSchema(const std::vector<ResultAlt>& in) {
   return alts.size() == 1 ? alts.front() : nlohmann::json{{"anyOf", alts}};
 }
 
-// `{..., *feature}`: one closed object per feature type, in kFeatureTypes'
-// order -- the type's get_state schema (StateFeatureSchemaOf: its spec's, or
-// a primitive's stored dialect) with the listed keys laid
-// over it, the listed `type` excepted (the spec's names the one type).
+// `{..., *feature}`: all of the listed keys (an open object) and one of a
+// closed object per feature type, in kFeatureTypes' order -- the type's
+// get_state schema (StateFeatureSchemaOf: its spec's, or a primitive's
+// stored dialect) taking the listed keys beside it, the listed `type`
+// excepted (the spec's names the one type). Checked once rather than laid
+// over each type, the listed keys keep the schema a fifteenth of the size.
 // tools/rpc_contract.py's _feature_rows_schema is the same reading.
 nlohmann::json FeatureRowsSchema(const std::vector<ResultField>& fields) {
-  const nlohmann::json listed = ResultObjectSchema(fields, false);
+  // The listed keys are checked once, by the open object; each type's
+  // alternative takes them as any value beside its spec's own.
+  const nlohmann::json listed = ResultObjectSchema(fields, true);
   nlohmann::json alts = nlohmann::json::array();
   for (const DocumentIO::FeatureTypeInfo& info : DocumentIO::FeatureTypes()) {
     const nlohmann::json* spec = ::StateFeatureSchemaOf(info.type);
@@ -530,14 +534,11 @@ nlohmann::json FeatureRowsSchema(const std::vector<ResultField>& fields) {
     for (auto it = listed["properties"].begin();
          it != listed["properties"].end(); ++it)
       if (it.key() != "type")
-        s["properties"][it.key()] = it.value();
-    for (const nlohmann::json& key : listed["required"])
-      if (std::find(s["required"].begin(), s["required"].end(), key) ==
-          s["required"].end())
-        s["required"].push_back(key);
+        s["properties"][it.key()] = nlohmann::json::object();
     alts.push_back(std::move(s));
   }
-  return {{"anyOf", std::move(alts)}};
+  return {
+      {"allOf", nlohmann::json::array({listed, {{"anyOf", std::move(alts)}}})}};
 }
 
 nlohmann::json ResultObjectSchema(const std::vector<ResultField>& fields,

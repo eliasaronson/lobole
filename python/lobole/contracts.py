@@ -115,6 +115,12 @@ def validate(schema, value, operation, path='/params'):
             f'got {_shown(value)}' + (f'. {hint}' if hint else ''),
             _accepted(expected))
 
+    # Every part holds (a get_state feature row: the keys StateFeature
+    # lists, and its type's spec).
+    if 'allOf' in schema:
+        for part in schema['allOf']:
+            validate(part, value, operation, path)
+        return
     if 'anyOf' in schema:
         if any(accepts(alt, value) for alt in schema['anyOf']):
             return

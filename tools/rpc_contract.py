@@ -370,20 +370,20 @@ def state_feature_contracts():
 
 
 def _feature_rows_schema(params, vocab):
-    """`{..., *feature}`: one closed object per feature type, its spec's
-    schema with the listed keys laid over it (the listed `type` excepted:
-    the spec's names the one type), in kFeatureTypes' order."""
-    listed = _object_schema(params, False, vocab)
+    """`{..., *feature}`: all of the listed keys (an open object) and one of
+    a closed object per feature type, in kFeatureTypes' order, its
+    get_state schema taking the listed keys beside its own (the listed
+    `type` excepted: the spec's names the one type) -- RpcContract.cpp's
+    FeatureRowsSchema."""
+    listed = _object_schema(params, True, vocab)
     alts = []
     for column in state_feature_contracts().values():
         s = request_schema(parse_column(column), None)
-        for key, schema in listed["properties"].items():
+        for key in listed["properties"]:
             if key != "type":
-                s["properties"][key] = schema
-        s["required"] += [k for k in listed["required"]
-                          if k not in s["required"]]
+                s["properties"][key] = {}
         alts.append(s)
-    return {"anyOf": alts}
+    return {"allOf": [listed, {"anyOf": alts}]}
 
 
 def _object_schema(params, is_open, vocab):

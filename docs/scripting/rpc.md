@@ -1143,9 +1143,11 @@ from its keys:
 
 `{…, *feature}` is the open tail of an object whose other keys are a feature
 spec of its `type`: `StateFeature`'s `more` is a `remote::FeatureParams`, so
-its row ends in `*feature`, and the schema made of it is one alternative per
-row of `kFeatureTypes`, that type's contract with the row's listed keys laid
-over it (`RpcContract.cpp`, and `tools/rpc_contract.py` alike). A Box,
+its row ends in `*feature`, and the schema made of it is `allOf` the listed
+keys (an open object, checked once) and `anyOf` one closed object per row of
+`kFeatureTypes`, that type's contract taking the listed keys beside its own
+(`RpcContract.cpp`, and `tools/rpc_contract.py` alike; both validators, the
+server's and `lobole.contracts`, read `allOf` as every part holding). A Box,
 Sphere or Cylinder answers the world-coordinate dialect an older document
 stored (`kStoredPrimitiveContracts`, src/remote/RemoteDispatch.cpp): one
 asked for now is stored as a Sketch and an Extrude or Revolve. The SDK's
