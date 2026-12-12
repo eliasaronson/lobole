@@ -36,6 +36,7 @@
 #include <glm/gtc/quaternion.hpp>
 
 #include <algorithm>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <memory>
@@ -748,6 +749,80 @@ TEST_CASE("check_fasteners finds a screw through a plate with no hole, and "
     CHECK(c.layer == "Panel");
     REQUIRE(c.overlapMm);
     CHECK_THAT(*c.overlapMm, WithinAbs(2.0, 1e-6));
+  }
+}
+
+TEST_CASE("check_fasteners judges its screws side by side and answers as one "
+          "thread does",
+          "[parts][pattern][assembly]") {
+  ui::AppState state = MakeState();
+  const Rig r = MakeRig(state);
+  const ui::PatternPick pick{r.panel, {}, r.panelPattern};
+  ui::FastenerRequest request;
+  request.nut = "iso4032";
+  const ui::PatternFastenerFit placed =
+      ui::FitFastenersToPattern(state, pick, request);
+  INFO(placed.why);
+  REQUIRE(placed.ok);
+  REQUIRE(placed.fits.size() == 3);
+  // Two screws that are wrong, after the three that are right: one through
+  // the panel where it has no hole, one 1 mm off its hole.
+  const Occurrence* first =
+      state.assembly->FindById(placed.fits.front().occurrence);
+  REQUIRE(first != nullptr);
+  const glm::dvec3 at = first->position;
+  const glm::dquat turn = first->orientation;
+  const glm::dvec3 x = turn * glm::dvec3(1, 0, 0);
+  std::string error;
+  REQUIRE(ui::AddFastener(state, "iso4762", "M5", 8.0, "", at + x * 12.0, turn,
+                          &error) != 0);
+  REQUIRE(ui::AddFastener(state, "iso4762", "M5", 8.0, "", at + x * 1.0, turn,
+                          &error) != 0);
+
+  // Pins parallel::Workers() for one run, restoring what was there.
+  struct Threads {
+    explicit Threads(const char* n) {
+      if (const char* was = std::getenv("LOBOLE_SWEEP_THREADS"))
+        m_was = was;
+      setenv("LOBOLE_SWEEP_THREADS", n, 1);
+    }
+    ~Threads() {
+      if (m_was.empty())
+        unsetenv("LOBOLE_SWEEP_THREADS");
+      else
+        setenv("LOBOLE_SWEEP_THREADS", m_was.c_str(), 1);
+    }
+    std::string m_was;
+  };
+  const auto run = [&](const char* n) {
+    Threads pin(n);
+    return ui::CheckFasteners(state);
+  };
+  const ui::FastenerReport serial = run("1");
+  REQUIRE(serial.examined == 5);
+  // (and the fitted screw in hole 0, which the one 1 mm off now crowds)
+  const auto has = [&](const char* kind) {
+    return std::any_of(
+        serial.findings.begin(), serial.findings.end(),
+        [&](const ui::FastenerCheck& c) { return c.kind == kind; });
+  };
+  REQUIRE(serial.findings.size() >= 2);
+  CHECK(has("no_hole"));
+  CHECK(has("misaligned"));
+  for (const char* n : {"2", "4"}) {
+    const ui::FastenerReport side = run(n);
+    INFO(n << " threads");
+    CHECK(side.examined == serial.examined);
+    CHECK(side.skipped == serial.skipped);
+    REQUIRE(side.findings.size() == serial.findings.size());
+    for (size_t k = 0; k < serial.findings.size(); k++) {
+      CHECK(side.findings[k].occurrence == serial.findings[k].occurrence);
+      CHECK(side.findings[k].kind == serial.findings[k].kind);
+      CHECK(side.findings[k].why == serial.findings[k].why);
+      CHECK(side.findings[k].layer == serial.findings[k].layer);
+      CHECK(side.findings[k].overlapMm == serial.findings[k].overlapMm);
+      CHECK(side.findings[k].distanceMm == serial.findings[k].distanceMm);
+    }
   }
 }
 

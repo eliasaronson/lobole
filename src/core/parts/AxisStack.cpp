@@ -4,7 +4,9 @@
 #include "core/parts/AxisStack.h"
 
 #include "cad/CADKernel.h"
+#include "cad/KernelThreads.h"
 #include "core/Measure.h"
+#include "core/Parallel.h"
 
 #include <BRepAdaptor_Surface.hxx>
 #include <BRepClass3d_SolidClassifier.hxx>
@@ -27,6 +29,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <exception>
 #include <glm/gtc/matrix_inverse.hpp>
 #include <map>
 
@@ -111,9 +114,13 @@ std::vector<StackSegment> TraverseAxis(const std::vector<PlacedBody>& placed,
   u = glm::normalize(glm::cross(dir, u));
   const glm::dvec3 v = glm::normalize(glm::cross(dir, u));
   const double offset = holeRadius > 1e-9 ? holeRadius * 1.05 + 0.05 : 0.0;
-  const std::vector<glm::dvec3> origins = {
-      origin + u * offset, origin - u * offset, origin + v * offset,
-      origin - v * offset};
+  // On the axis itself (no hole radius) the four are one ray: cast it once,
+  // not four times over the same faces for the same union.
+  const std::vector<glm::dvec3> origins =
+      offset > 0.0
+          ? std::vector<glm::dvec3>{origin + u * offset, origin - u * offset,
+                                    origin + v * offset, origin - v * offset}
+          : std::vector<glm::dvec3>{origin};
 
   // The BOX first. `placed` is every body of every leaf in the assembly —
   // 300-odd on an engine — and a bolt's axis crosses three or four of them.
@@ -146,26 +153,46 @@ std::vector<StackSegment> TraverseAxis(const std::vector<PlacedBody>& placed,
     return true;
   };
 
+  // The bodies whose box the bundle can reach, in `placed` order: the box
+  // read here, single-threaded, fills its memo on the shape before any
+  // worker reads it (core/Parallel.h).
+  struct Candidate {
+    const PlacedBody* p = nullptr;
+    glm::dmat4 toLocal{1.0};
+    glm::dvec3 localDir{0.0}, lo{0.0}, hi{0.0};
+  };
+  std::vector<Candidate> candidates;
   for (const PlacedBody& p : placed) {
     if (p.body == nullptr || !p.body->shape.IsValid())
       continue;
     // The ray into the body's own frame, not the body into the world: these
     // placements are rigid, so the distances along the ray are identical and
     // this copies no geometry.
-    const glm::dmat4 toLocal = glm::inverse(p.world);
-    const glm::dvec3 localDir =
-        glm::normalize(glm::dvec3(toLocal * glm::dvec4(dir, 0.0)));
-
-    // The union of what the bundle finds: a body is entered where the FIRST
-    // ray enters it and left where the LAST leaves, so a counterbore or a
-    // chamfer on one side does not shorten the plate.
-    glm::dvec3 lo(0.0), hi(0.0);
-    p.body->shape.GetBoundingBox(lo, hi);
+    Candidate c;
+    c.p = &p;
+    c.toLocal = glm::inverse(p.world);
+    c.localDir = glm::normalize(glm::dvec3(c.toLocal * glm::dvec4(dir, 0.0)));
+    p.body->shape.GetBoundingBox(c.lo, c.hi);
     // A hair of slack: the bundle sits a hole-radius off the axis and a
     // conservative box is already generous, but a ray grazing a face at the
     // box boundary must not be pruned.
-    lo -= glm::dvec3(1e-3);
-    hi += glm::dvec3(1e-3);
+    c.lo -= glm::dvec3(1e-3);
+    c.hi += glm::dvec3(1e-3);
+    if (std::any_of(origins.begin(), origins.end(), [&](const glm::dvec3& o) {
+          return reaches(glm::dvec3(c.toLocal * glm::dvec4(o, 1.0)), c.localDir,
+                         c.lo, c.hi);
+        }))
+      candidates.push_back(c);
+  }
+
+  // One body's material along the bundle, merged.
+  const auto materialOf =
+      [&](const Candidate& c) -> std::vector<std::pair<double, double>> {
+    const PlacedBody& p = *c.p;
+    const glm::dmat4& toLocal = c.toLocal;
+    const glm::dvec3& localDir = c.localDir;
+    const glm::dvec3& lo = c.lo;
+    const glm::dvec3& hi = c.hi;
 
     // Every interval of MATERIAL the bundle finds, not one span from the
     // first entry to the last exit. A folded part is crossed twice by one
@@ -285,7 +312,7 @@ std::vector<StackSegment> TraverseAxis(const std::vector<PlacedBody>& placed,
       }
     }
     if (spans.empty())
-      continue;
+      return {};
     // The four rays see the same plate four times, and a chamfer or a
     // counterbore on one side makes one of them start late: intervals that
     // overlap or abut are the same piece of material and merge, which is the
@@ -298,7 +325,42 @@ std::vector<StackSegment> TraverseAxis(const std::vector<PlacedBody>& placed,
       else
         merged.push_back(span);
     }
-    for (const auto& span : merged) {
+    return merged;
+  };
+
+  // Body by body, side by side when the axis reaches several: a car-long
+  // axis crosses dozens of bodies, each a ray cast and a classifier. The
+  // rays and classifiers only READ the shapes. Collected by candidate and
+  // put together in `placed` order, the first body's exception (by that
+  // order) rethrown, so the answer is the serial loop's.
+  std::vector<std::vector<std::pair<double, double>>> material(
+      candidates.size());
+  std::vector<std::exception_ptr> failed(candidates.size());
+  const auto one = [&](size_t k) {
+    try {
+      material[k] = materialOf(candidates[k]);
+    } catch (...) {
+      failed[k] = std::current_exception();
+    }
+  };
+  if (candidates.size() < 4) {
+    for (size_t k = 0; k < candidates.size(); k++)
+      one(k);
+  } else {
+    const size_t budget = parallel::Workers();
+    parallel::For(
+        candidates.size(),
+        [&](size_t k) {
+          ArmOccSignalHandlers();
+          one(k);
+        },
+        std::min(budget, cad::BooleanWorkers(budget)));
+  }
+  for (size_t k = 0; k < candidates.size(); k++) {
+    if (failed[k])
+      std::rethrow_exception(failed[k]);
+    const PlacedBody& p = *candidates[k].p;
+    for (const auto& span : material[k]) {
       if (span.second - span.first <= 1.0e-6)
         continue;
       StackSegment seg;

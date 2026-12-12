@@ -16,6 +16,7 @@
 
 #include <BRepBndLib.hxx>
 #include <BRepPrimAPI_MakeBox.hxx>
+#include <BRepPrimAPI_MakeCylinder.hxx>
 #include <BRepTools.hxx>
 #include <BRep_Builder.hxx>
 #include <Bnd_Box.hxx>
@@ -26,6 +27,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -86,6 +88,67 @@ TEST_CASE("Axis traversal keeps material when the ray has one crossing",
     REQUIRE(spans.size() == 1);
     CHECK_THAT(spans[0].enter, WithinAbs(0, 1e-6));
     CHECK_THAT(spans[0].exit, WithinAbs(15, 1e-6));
+  }
+}
+
+TEST_CASE("Axis traversal casts its bodies side by side and answers as one "
+          "thread does",
+          "[parts][axis]") {
+  // Twelve plates down one axis, every third with a hole the bundle runs
+  // round and some turned: enough bodies that the rays go to workers.
+  std::vector<Body> bodies(12);
+  std::vector<parts::PlacedBody> placed;
+  for (size_t i = 0; i < bodies.size(); i++) {
+    TopoDS_Shape plate = BRepPrimAPI_MakeBox(gp_Pnt(-20, -20, 0), 40, 40,
+                                             1.0 + 0.5 * static_cast<double>(i))
+                             .Shape();
+    if (i % 3 == 0)
+      plate = CADShape(plate)
+                  .Difference(CADShape(
+                      BRepPrimAPI_MakeCylinder(
+                          gp_Ax2(gp_Pnt(0, 0, -1), gp_Dir(0, 0, 1)), 3.0, 50.0)
+                          .Shape()))
+                  .GetShape();
+    bodies[i].shape = CADShape(plate);
+    const glm::dmat4 world =
+        glm::translate(glm::dmat4(1), glm::dvec3(0, 0, 10.0 * i)) *
+        glm::rotate(glm::dmat4(1), 0.3 * static_cast<double>(i),
+                    glm::dvec3(0, 0, 1));
+    placed.push_back({&bodies[i], world, "plate " + std::to_string(i), i, i});
+  }
+  struct Threads {
+    explicit Threads(const char* n) {
+      if (const char* was = std::getenv("LOBOLE_SWEEP_THREADS"))
+        m_was = was;
+      setenv("LOBOLE_SWEEP_THREADS", n, 1);
+    }
+    ~Threads() {
+      if (m_was.empty())
+        unsetenv("LOBOLE_SWEEP_THREADS");
+      else
+        setenv("LOBOLE_SWEEP_THREADS", m_was.c_str(), 1);
+    }
+    std::string m_was;
+  };
+  for (const double probe : {0.0, 3.0}) {
+    const auto traverse = [&](const char* n) {
+      Threads pin(n);
+      return parts::TraverseAxis(placed, {0, 0, -5}, {0, 0, 1}, probe, 10000);
+    };
+    const auto serial = traverse("1");
+    INFO("probe " << probe);
+    // On the axis the holed plates are not crossed; round it, every one is.
+    CHECK(serial.size() == (probe > 0.0 ? 12u : 8u));
+    for (const char* n : {"3", "8"}) {
+      const auto side = traverse(n);
+      REQUIRE(side.size() == serial.size());
+      for (size_t k = 0; k < serial.size(); k++) {
+        CHECK(side[k].part == serial[k].part);
+        CHECK(side[k].occurrence == serial[k].occurrence);
+        CHECK(side[k].enter == serial[k].enter);
+        CHECK(side[k].exit == serial[k].exit);
+      }
+    }
   }
 }
 

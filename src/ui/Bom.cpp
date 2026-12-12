@@ -22,6 +22,7 @@
 #include "cad/CADMaterials.h"
 #include "cad/CADMeshConverter.h"
 #include "cad/FaceSelector.h"
+#include "cad/KernelThreads.h" // BooleanWorkers (the screws side by side)
 #include "common/Logger.h"
 #include "core/AssemblySolve.h"
 #include "core/Command.h"
@@ -83,6 +84,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <limits>
@@ -585,6 +587,10 @@ FastenerReport CheckFasteners(AppState& state) {
     }
   }
 
+  // Which fasteners are judged, in the order their findings are reported:
+  // a screw this build can size. A nut or a washer spans nothing; the
+  // screw is the claim.
+  std::vector<size_t> screws;
   for (size_t i = 0; i < flat.size(); i++) {
     const FastenerFeature* screw = SoleFastenerOf(flat[i].part);
     if (screw == nullptr || !flat[i].visible ||
@@ -592,15 +598,24 @@ FastenerReport CheckFasteners(AppState& state) {
       continue;
     const parts::Profile* profile = parts::ProfileFor(screw->standard);
     if (profile == nullptr || profile->kind != parts::Kind::Screw)
-      continue; // a nut or a washer spans nothing; the screw is the claim
-    const std::optional<double> nominal = parts::NominalDiameter(screw->size);
-    if (!nominal) {
+      continue;
+    if (!parts::NominalDiameter(screw->size)) {
       // A screw this build cannot size. Not a finding — nothing is known to
       // be wrong — but not an examination either.
       report.skipped++;
       continue;
     }
     report.examined++;
+    screws.push_back(i);
+  }
+
+  // One screw's judgement: what is wrong with it, or nothing. It reads the
+  // document and writes nothing, so the screws are judged side by side
+  // (below).
+  const auto judge = [&](size_t i) -> std::optional<FastenerCheck> {
+    const FastenerFeature* screw = SoleFastenerOf(flat[i].part);
+    const parts::Profile* profile = parts::ProfileFor(screw->standard);
+    const std::optional<double> nominal = parts::NominalDiameter(screw->size);
     // Probed past the LOOSEST hole this size is drilled to, not past the
     // thread: a placed fastener knows its size and its axis but not the bore
     // it went through, and a ray offset by the thread radius runs down the
@@ -633,8 +648,7 @@ FastenerReport CheckFasteners(AppState& state) {
       finding.why = "spans nothing — there is no material on its axis, so it "
                     "is holding the two halves of the air together";
       finding.kind = "spans_nothing";
-      out.push_back(finding);
-      continue;
+      return finding;
     }
     // Everything the shank has to reach through, WASHERS AND NUT INCLUDED:
     // they are occurrences on the same axis, so re-traversing finds them the
@@ -752,8 +766,7 @@ FastenerReport CheckFasteners(AppState& state) {
         }
       }
       if (!finding.why.empty()) {
-        out.push_back(finding);
-        continue;
+        return finding;
       }
     }
     // ITS nut: the FIRST one along the axis, and any jam nut tight against
@@ -816,8 +829,7 @@ FastenerReport CheckFasteners(AppState& state) {
         break;
       }
       if (!finding.why.empty()) {
-        out.push_back(finding);
-        continue;
+        return finding;
       }
     }
     // TWO DIFFERENT RULES, and applying the through one to a blind joint is
@@ -836,8 +848,7 @@ FastenerReport CheckFasteners(AppState& state) {
                       " and it is " + Mm(screw->length) +
                       " under the head. Re-fit it, or re-derive from the rim.";
         finding.kind = "too_short";
-        out.push_back(finding);
-        continue;
+        return finding;
       }
       // The other way a stack changes under a screw: it got THINNER (a
       // plate made thinner, the nut following its face in), and the screw
@@ -852,17 +863,16 @@ FastenerReport CheckFasteners(AppState& state) {
                       " under the head, and a stocked " + Mm(*needed) +
                       " spans it. Re-fit it from the rim.";
         finding.kind = "too_long";
-        out.push_back(finding);
+        return finding;
       }
-      continue;
+      return std::nullopt;
     }
     if (screw->length > grip + 1e-3) {
       finding.why = "bottoms out: the hole is " + Mm(grip) +
                     " deep and the screw is " + Mm(screw->length) +
                     " long, so it lands on the floor and clamps nothing.";
       finding.kind = "bottoms_out";
-      out.push_back(finding);
-      continue;
+      return finding;
     }
     // Enough thread in the part it threads into — the same bar fit_fastener
     // holds a derivation to (~1x the nominal diameter), asked of the screw
@@ -878,9 +888,44 @@ FastenerReport CheckFasteners(AppState& state) {
                       Mm(grip - enter) +
                       " deep. Use a longer screw, or drill and tap deeper.";
         finding.kind = "thread_short";
-        out.push_back(finding);
+        return finding;
       }
     }
+    return std::nullopt;
+  };
+
+  // Side by side: each screw casts its rays down a 10 m axis through the
+  // whole assembly, and a car's 615 took 230 s one after another. Nothing
+  // here writes to a shape -- rays and classifiers only read them, as the
+  // attachment check's screws do on its workers -- once the boxes the rays
+  // are pruned by, memoized ON the shape, are filled here, single-threaded
+  // (core/Parallel.h). The findings go back in screw order, and the first
+  // screw's exception (by that order) is the one rethrown, so the answer is
+  // the serial loop's whatever the thread count.
+  for (const parts::PlacedBody& pb : all) {
+    glm::dvec3 lo, hi;
+    if (pb.body != nullptr && pb.body->shape.IsValid())
+      pb.body->shape.GetBoundingBox(lo, hi);
+  }
+  std::vector<std::optional<FastenerCheck>> judged(screws.size());
+  std::vector<std::exception_ptr> failed(screws.size());
+  const size_t budget = parallel::Workers();
+  parallel::For(
+      screws.size(),
+      [&](size_t k) {
+        ArmOccSignalHandlers();
+        try {
+          judged[k] = judge(screws[k]);
+        } catch (...) {
+          failed[k] = std::current_exception();
+        }
+      },
+      std::min(budget, cad::BooleanWorkers(budget)));
+  for (size_t k = 0; k < screws.size(); k++) {
+    if (failed[k])
+      std::rethrow_exception(failed[k]);
+    if (judged[k])
+      out.push_back(std::move(*judged[k]));
   }
   return report;
 }
