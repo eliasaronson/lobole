@@ -927,25 +927,41 @@ def hand_cart(D, C):
     x_front_bolts = min(b[0] for b in bolts)
     y_rear = max(abs(b[1]) for b in bolts)
     x_rear_bolts = max(b[0] for b in bolts)
+    # the deck's M6s down through the sides (the deck below), each tube
+    # drilled where a screw passes it
+    deck_x = (-180.0, 180.0)
     for k, y in enumerate(ys):
-        D.body(FR, looked(cyl(f"side {k}", (X(xs[0] - r), Y(y), zt),
-                              (X(xs[1] + r), Y(y), zt), r, r - wall),
-                          SH.SATIN_BLACK))
+        b = looked(cyl(f"side {k}", (X(xs[0] - r), Y(y), zt),
+                       (X(xs[1] + r), Y(y), zt), r, r - wall),
+                   SH.SATIN_BLACK)
+        b["holes"] = [((X(x), Y(y), zt + r + 2.0), (0, 0, -1), HOLE["M6"],
+                       2 * r + 4.0) for x in deck_x]
+        D.body(FR, b)
     for k, x in enumerate(xs):
         D.body(FR, looked(cyl(f"end {k}", (X(x), Y(ys[0]), zt),
                               (X(x), Y(ys[1]), zt), r, r - wall),
                           SH.SATIN_BLACK))
     for s in (1.0, -1.0):
-        D.body(FR, looked(cyl(f"inner rail {s:+.0f}",
-                              (X(xs[0]), Y(s * y_rear), zt),
-                              (X(xs[1]), Y(s * y_rear), zt), r, r - wall),
-                          SH.SATIN_BLACK))
-    D.body(FR, looked(cyl("front cross", (X(x_front_bolts), Y(ys[0]), zt),
-                          (X(x_front_bolts), Y(ys[1]), zt), r, r - wall),
-                      SH.SATIN_BLACK))
-    # the castor plates under the corners
+        b = looked(cyl(f"inner rail {s:+.0f}",
+                       (X(xs[0]), Y(s * y_rear), zt),
+                       (X(xs[1]), Y(s * y_rear), zt), r, r - wall),
+                   SH.SATIN_BLACK)
+        b["holes"] = [((X(bx), Y(by), zt + r + 2.0), (0, 0, -1), HOLE["M8"],
+                       2 * r + 4.0)
+                      for bx, by in bolts if abs(by - s * y_rear) < 1e-6]
+        D.body(FR, b)
+    fc = looked(cyl("front cross", (X(x_front_bolts), Y(ys[0]), zt),
+                    (X(x_front_bolts), Y(ys[1]), zt), r, r - wall),
+                SH.SATIN_BLACK)
+    fc["holes"] = [((X(bx), Y(by), zt + r + 2.0), (0, 0, -1), HOLE["M8"],
+                    2 * r + 4.0)
+                   for bx, by in bolts if abs(bx - x_front_bolts) < 1e-6]
+    D.body(FR, fc)
+    # the castor plates under the corners, in from the ends so a 13 mm
+    # socket (18 mm round) on each M8's nut clears the end tube by 4 mm
+    CASTOR_IN = t["castor_holes"][0] / 2.0 + r + 18.0 / 2.0 + 4.0
     cpos = []
-    for i, x in enumerate((xs[0] + 60.0, xs[1] - 60.0)):
+    for i, x in enumerate((xs[0] + CASTOR_IN, xs[1] - CASTOR_IN)):
         for j, y in enumerate((ys[0] + 25.0, ys[1] - 25.0)):
             cpos.append((x, y, i))
             D.body(FR, flat(f"castor plate {i}{j}",
@@ -959,10 +975,18 @@ def hand_cart(D, C):
     # the firewall's posts at the handle end, rising past the handle
     xf = xs[1]
     zf_top = t["firewall_top"]
+    # the firewall's M5s into the posts (below): the aluminium sheet's
+    # three, the window's one
+    fw_al_zs = (t["firewall_from"] + 40.0, 700.0,
+                t["transparent_from"] - 40.0)
+    fw_pc_zs = (zf_top - 40.0,)
     for k, y in enumerate(ys):
-        D.body(FR, looked(cyl(f"post {k}", (X(xf), Y(y), zt),
-                              (X(xf), Y(y), zf_top), r, r - wall),
-                          SH.SATIN_BLACK))
+        b = looked(cyl(f"post {k}", (X(xf), Y(y), zt),
+                       (X(xf), Y(y), zf_top), r, r - wall),
+                   SH.SATIN_BLACK)
+        b["holes"] = [((X(xf) - r - 2.0, Y(y), z_), (1, 0, 0), HOLE["M5"],
+                       2 * r + 4.0) for z_ in fw_al_zs + fw_pc_zs]
+        D.body(FR, b)
     for z in (t["firewall_from"] + 40.0, t["transparent_from"], zf_top):
         D.body(FR, looked(cyl(f"firewall rail {z:.0f}",
                               (X(xf), Y(ys[0]), z), (X(xf), Y(ys[1]), z),
@@ -982,8 +1006,7 @@ def hand_cart(D, C):
     D.part(DK, "aluminum_6061_t6", made("sheet", "3 mm 5083 checker "
            "plate, laser-cut"), sheet={"material": "aluminum_6061_t6",
                                       "gauge": "3mm"})
-    dhol = [(X(x), Y(y), HOLE["M6"]) for x in (-180.0, 180.0)
-            for y in ys]
+    dhol = [(X(x), Y(y), HOLE["M6"]) for x in deck_x for y in ys]
     bh = [(X(bx), Y(by), HOLE["M8"]) for bx, by in bolts]
     dx0, dx1 = X(xs[0] - r), X(xf - r) - FS.WELD_GAP - 3.0
     D.body(DK, flat("deck", rect(dx0, dx1, Y(ys[0] - r), Y(ys[1] + r)),
@@ -1083,9 +1106,7 @@ def hand_cart(D, C):
     D.part(FW, "aluminum_6061_t6", made("sheet", "1.5 mm 5754, laser-cut: "
            "non-combustible (T 1.2.1), grounded to the frame"),
            sheet={"material": "aluminum_6061_t6", "gauge": "1.5mm"})
-    fw_holes = [(Y(y), z, HOLE["M5"]) for y in ys
-                for z in (t["firewall_from"] + 40.0, 700.0,
-                          t["transparent_from"] - 40.0)]
+    fw_holes = [(Y(y), z, HOLE["M5"]) for y in ys for z in fw_al_zs]
     D.body(FW, plate("firewall", (xfw, Y(0.0), 0.0), (0, 1, 0), (0, 0, 1),
                      rect(fy[0], fy[1], t["firewall_from"],
                           t["transparent_from"]), t["fw_t"],
@@ -1101,7 +1122,7 @@ def hand_cart(D, C):
         "Covestro", "Makrolon UV FR (UL94 V-0) 4 mm sheet, cut to size",
         None, None, "a fire-retardant transparent sheet (T 1.2.1: UL94 "
         "V-0 at 4 mm); the grade not checked this round", verified=False))
-    pc_holes = [(Y(y), zf_top - 40.0, HOLE["M5"]) for y in ys]
+    pc_holes = [(Y(y), z, HOLE["M5"]) for y in ys for z in fw_pc_zs]
     D.body(PC, plate("window", (xfw - t["pc_t"], 0.0, 0.0), (0, 1, 0),
                      (0, 0, 1), rect(Y(fy[0]), Y(fy[1]),
                                      t["transparent_from"], zf_top + 20.0),
@@ -1138,7 +1159,7 @@ def hand_cart(D, C):
            "arms to the pivot, the shoes' backing plates; drawing"),
            drawing=True)
     wr = t["wheel"][0] / 2.0
-    xw = X(xs[1] - 60.0)                         # the fixed wheels' axle
+    xw = X(xs[1] - CASTOR_IN)                    # the fixed wheels' axle
     # the shoe bears on the tread 70 mm ahead of the axle (clear of the
     # castor's fork), tangent there: n the tread's normal, tg along it
     off_ = 70.0
@@ -1275,17 +1296,26 @@ def charger(D, C):
                               (X(0.0), Y(y), CH["stand_h"]), r, r - 2.0),
                           SH.SATIN_BLACK))
     rails = {"charger": (300.0, 300.0 + 200.0), "box": (950.0, 1150.0)}
+    lx, ly, lz = CH["charger"]
+    # the M6s through the rails: the charger's ears' (EAR_OUT beyond its
+    # sides) and the control box's (BOX_BOLT_Y each side of the middle);
+    # the rails drilled where they are
+    EAR_OUT, BOX_BOLT_Y = 12.0, 150.0
+    rail_y = {"charger": (-(ly / 2 + EAR_OUT), ly / 2 + EAR_OUT),
+              "box": (-BOX_BOLT_Y, BOX_BOLT_Y)}
     for nm_, zz in rails.items():
         for z in zz:
-            D.body(ST, looked(cyl(f"{nm_} rail {z:.0f}",
-                                  (X(0.0), Y(ys[0]), z),
-                                  (X(0.0), Y(ys[1]), z), r, r - 2.0),
-                              SH.SATIN_BLACK))
+            b = looked(cyl(f"{nm_} rail {z:.0f}",
+                           (X(0.0), Y(ys[0]), z),
+                           (X(0.0), Y(ys[1]), z), r, r - 2.0),
+                       SH.SATIN_BLACK)
+            b["holes"] = [((X(r + 2.0), Y(yy), z), (-1, 0, 0), HOLE["M6"],
+                           2 * r + 4.0) for yy in rail_y[nm_]]
+            D.body(ST, b)
     D.body(ST, looked(cyl("top", (X(0.0), Y(ys[0]), CH["stand_h"]),
                           (X(0.0), Y(ys[1]), CH["stand_h"]), r, r - 2.0),
                       SH.SATIN_BLACK))
     # the charger: bought, on its four ears to the lower rails' front
-    lx, ly, lz = CH["charger"]
     CG = "Charger (TC Charger HK-LF-540-12, 6.6 kW)"
     D.part(CG, "aluminum_6061_t6", bought(
         "TC Charger (Elcon)", "HK-LF-540-12 (6.6 kW, CAN bus)",
@@ -1301,7 +1331,7 @@ def charger(D, C):
     D.body(CG, SH.rplate("body", (xc0, Y(-ly / 2), z_c[0]), (0, 1, 0),
                          (0, 0, 1), rect(0, ly, 0, lx), lz, 8.0,
                          look=SH.ALU))
-    ears = [(Y(s * (ly / 2 + 12.0)), z) for s in (-1, 1)
+    ears = [(Y(yy), z) for yy in rail_y["charger"]
             for z in rails["charger"]]
     for k, (y_, z_) in enumerate(ears):
         s = 1.0 if y_ > Y(0.0) else -1.0
@@ -1326,7 +1356,7 @@ def charger(D, C):
     bt = 1.5                                   # the enclosure's sheet
     D.body(BX, plate("back", (xb0, 0.0, 0.0), (0, 1, 0), (0, 0, 1),
                      rect(Y(-bw / 2), Y(bw / 2), zb0, zb0 + bh), bt,
-                     [(Y(yy), z, HOLE["M6"]) for yy in (-150.0, 150.0)
+                     [(Y(yy), z, HOLE["M6"]) for yy in rail_y["box"]
                       for z in rails["box"]]))
     D.parts[BX]["bodies"][-1]["look"] = SH.WHITE
     for k, (y0_, y1_, z0_, z1_) in enumerate((
@@ -1349,7 +1379,7 @@ def charger(D, C):
                      (0, 0, 1), rect(0, bw, 0, bh), 2.0, door_holes))
     D.parts[BX]["bodies"][-1]["look"] = SH.WHITE
     # a hole for the charging lead's gland in the box's floor
-    for yy in (-150.0, 150.0):
+    for yy in rail_y["box"]:
         for z in rails["box"]:
             D.bolt((xb0 + bt, Y(yy), z), (-1, 0, 0),
                    bt + 2 * r + FS.WELD_GAP,

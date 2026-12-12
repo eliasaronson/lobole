@@ -264,7 +264,7 @@ def build_body(d, b):
                     f["wall_thickness"] = float(wall)
                     fid = add(d, f)
                 b["rb_used"] = rb
-                return fid
+                break
             except (SystemExit, Exception) as e:   # noqa: BLE001
                 msg = str(e)
                 fits = ("incomplete" in msg or "sweep failed" in msg or
@@ -290,6 +290,22 @@ def build_body(d, b):
                 dropped.append(pts.pop(k_))
                 b["points_dropped"] = dropped
                 rb = rb0
+        # the holes drilled where a screw passes the tube (outside the
+        # former's retries: a hole that fails is the body's refusal)
+        for k_, (o_, ax, dd, dist) in enumerate(b.get("holes") or ()):
+            ax_ = np.asarray(ax, float)
+            ax_ = ax_ / np.linalg.norm(ax_)
+            u_ = SH.any_perp(ax_)
+            sk = add(d, {"type": "Sketch",
+                         "name": f"{b['name']} hole {k_ + 1}",
+                         "plane": {"origin": [float(c) for c in o_],
+                                   "normal": [float(c) for c in ax_],
+                                   "uAxis": [float(c) for c in u_]},
+                         "entities": [_circle((0.0, 0.0), float(dd))]})
+            add(d, {"type": "Extrude", "name": f"{b['name']} hole {k_ + 1}",
+                    "sketch_id": sk, "distance": float(dist),
+                    "mode": "cut", "end_mode": "blind"})
+        return fid
     raise SystemExit(f"unknown body kind {k}")
 
 
