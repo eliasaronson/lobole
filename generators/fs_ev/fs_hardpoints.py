@@ -2162,9 +2162,7 @@ GE12E_D_MM = 22.0
 def housing_gap():
     """mm a wishbone's inboard housing keeps from a frame tube: what the
     tab's ears keep from it either side (susp_hardware.INBOARD_GAP). It
-    turns on its own axis only, so not a moving part's PART_GAP: at 3 mm
-    the front upper rear pivot slid onto the next tube, and its tab's leg
-    room cut the plate off the hoop."""
+    turns on its own axis only, so not a moving part's PART_GAP."""
     import susp_hardware as HW
     return (HW.INBOARD_GAP - HW.INBOARD_HOUSING_W) / 2.0
 
@@ -2173,8 +2171,8 @@ def housing_clearance(g, k):
     """mm between a wishbone's inboard housing as built (the GE 12 E's ring
     plus its wall, INBOARD_HOUSING_W long on the pivot axis) and the
     nearest frame tube. `standoff` reads the pivot's point only: at 15.2 mm
-    the front upper wishbone's rear housing, 14 in radius and 9 either side
-    of its point, stood 0.4 mm into the front hoop."""
+    a searched front upper rear housing, 14 in radius and 9 either side of
+    its point, stood 0.4 mm into the front hoop."""
     import susp_hardware as HW
     other = {"UIF": "UIR", "UIR": "UIF", "LIF": "LIR", "LIR": "LIF"}[k]
     p = np.asarray(g[k], float)

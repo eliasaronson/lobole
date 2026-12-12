@@ -8,12 +8,18 @@ did not close.
 
 ## The problem
 
-- **The roll's damping ratio is ~1.0 against 0.6-0.9** with the ride's
+- **The front roll centre's migration is -16.2 mm per degree against 15**
+  (its heave slope -1.09 against -1 +- 0.08: the same number). No front
+  geometry the wishbone search found holds the migration and keeps the
+  upper wishbone's front leg off the motor's end cap at full bump; the
+  cap's rim is now on the sleeve's last millimetre and the sleeve's edge
+  chamfered (README "The corner in motion"), which frees the leg ~1 mm,
+  but stage A has not been searched again with it.
+- **The roll's damping ratio is ~0.99 against 0.6-0.9** with the ride's
   low-speed damping on its targets: the sprung roll inertia about the
   roll axis (~31 kg m^2) is light for the roll stiffness the gradient
-  asks. A target change, not a setup one, and one to argue rather than
-  to make a row pass.
-- **The bars' three holes reach 49.2-51.9 % front, not 46-54**: bars as
+  asks. A target change, not a setup one.
+- **The bars' three holes reach 49.7-51.5 % front, not 46-54**: bars as
   small as the gradient and the distribution want cannot move the
   distribution far; the hole spacing, or a stiffer bar run softer, is the
   choice.
@@ -45,22 +51,31 @@ did not close.
 
 ## The shape of the fix
 
-1. **The damping and bar targets** restated for this inertia and these
-   bars, with the reason, or a hole spacing the gradient's bars can reach.
-2. **The front tails and the lead**: their clips and ends moved where
+1. **Stage A again** with the cap and sleeve as built
+   (`fs_hardpoints.py --search --axle front`), its motor term the new
+   rim's; then stage C (the front rocker) and the frame's posts. Stage A
+   must hold the upper rear housing off the front hoop
+   (`housing_clearance`) and that pivot's tab off the damper's frame tab:
+   without them it holds the migration at -13.4 and leaves no slide that
+   packages the pivot.
+2. **The damping and bar targets** restated for this inertia and these
+   bars, or a hole spacing the gradient's bars can reach.
+3. **The front tails and the lead**: their clips and ends moved where
    the steering swings little (above), each checked with the app's
    `route_report` over the motion studies as `routes_over_motion` sets
    them up, one at a time.
-3. **Öhlins' damper as a reference**: an app way to keep an open import
+4. **Öhlins' damper as a reference**: an app way to keep an open import
    beside the weighed solid (a reference body, as a Derived ghost is).
 
 ## Files
 
-`fs_dynamics.py`, `fs_systems.py` (`ELBOW_TO`, `TAIL_VIAS`, `TAIL_LEN`, the shroud's clips,
-`PHASE_FRONT_*`, the gland), `fs_hv.py` (the duct's end),
-`stage_systems.routes_over_motion`; the app for item 3.
+`fs_hardpoints.py` (+ `.json`), `fs_dynamics.py`, `fs_systems.py`
+(`ELBOW_TO`, `TAIL_VIAS`, `TAIL_LEN`, the shroud's clips, `PHASE_FRONT_*`,
+the gland), `fs_hv.py` (the duct's end); the app for item 4.
 
 ## Verification
 
-`python3 generators/fs_ev/build.py --port <port> --studies`: every
-`dynamics.json` row passes; `T 7.2` and the phase cables' row pass; the car's clash sweep has nothing to resolve.
+`python3 generators/fs_ev/build.py --port <port> --studies`: the
+suspension's 325 requirements pass (the two front roll-centre rows among
+them); every `dynamics.json` row passes; `T 7.2` and the phase cables' row
+pass; the car's clash sweep has nothing to resolve.

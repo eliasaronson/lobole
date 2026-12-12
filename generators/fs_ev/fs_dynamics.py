@@ -775,11 +775,11 @@ def cost(judged):
 # suspension stage builds the springs and the bars from it.
 SETUP = {
     "front": {"spring": "Hyperco 18FS350", "collar_mm": 35.5,
-              "bar_mm": 8.5, "hole_mm": 60.0,
+              "bar_mm": 9.0, "hole_mm": 60.0,
               "lsc": 4, "hsc": 4.0, "lsr": 4, "hsr": 4.0},
-    "rear": {"spring": "Hyperco 18FS300", "collar_mm": 40.0,
-             "bar_mm": 9.0, "hole_mm": 60.0,
-             "lsc": 4, "hsc": 4.0, "lsr": 4, "hsr": 4.0},
+    "rear": {"spring": "Hyperco 18FS350", "collar_mm": 37.0,
+             "bar_mm": 6.0, "hole_mm": 60.0,
+             "lsc": 4, "hsc": 4.3, "lsr": 4, "hsr": 4.0},
 }
 
 
