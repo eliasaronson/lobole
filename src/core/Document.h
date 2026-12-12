@@ -581,7 +581,7 @@ public:
     MarkEdited();
   }
 
-  // ---- Part mass (vNEXT, docs/inspect/README.md#a-parts-mass) -----------
+  // ---- Part mass (v280, docs/inspect/README.md#a-parts-mass) -----------
   // What the whole part weighs (PartMass): shared among its bodies by
   // volume at every reading. Drives no geometry, so setting it moves the
   // save stamp and not the Version; a reader that keeps a mass keys on

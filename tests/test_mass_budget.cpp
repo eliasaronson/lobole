@@ -460,7 +460,7 @@ TEST_CASE("The mass items golden loads and weighs as its expect file says",
           "[mass][mass_budget][assembly][golden]") {
   namespace fs = std::filesystem;
   const fs::path golden = fs::path(TestSourceDir()) / "tests" / "golden" /
-                          "assembly" / "vNEXT-mass-items.json";
+                          "assembly" / "v280-mass-items.json";
   fs::path expectPath = golden;
   expectPath.replace_extension(".expect.json");
   nlohmann::json expect;
@@ -584,7 +584,7 @@ TEST_CASE("The mass groups golden loads and weighs as its expect file says",
           "[mass][mass_budget][assembly][golden]") {
   namespace fs = std::filesystem;
   const fs::path golden = fs::path(TestSourceDir()) / "tests" / "golden" /
-                          "assembly" / "vNEXT-mass-groups.json";
+                          "assembly" / "v280-mass-groups.json";
   fs::path expectPath = golden;
   expectPath.replace_extension(".expect.json");
   nlohmann::json expect;

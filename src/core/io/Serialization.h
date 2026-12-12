@@ -199,12 +199,12 @@ ExplodedView ExplodedViewFromJson(const nlohmann::json& j);
 // step with no occurrence or a direction that is not three numbers is
 // refused, naming what is accepted.
 nlohmann::json AssemblySequenceToJson(const AssemblySequence& s);
-// A mass item (vNEXT, docs/assemblies/README.md#mass-items); the reader
+// A mass item (v280, docs/assemblies/README.md#mass-items); the reader
 // refuses an unknown key, an unknown basis and an item MassItemRefusal
 // refuses.
 nlohmann::json MassItemToJson(const MassItem& item);
 MassItem MassItemFromJson(const nlohmann::json& j);
-// The mass groups (vNEXT, docs/assemblies/README.md#mass-groups):
+// The mass groups (v280, docs/assemblies/README.md#mass-groups):
 // [{name, members: ["2/17" | {item: id}]}]; the reader refuses what
 // MassGroupsRefusal refuses.
 nlohmann::json MassGroupsToJson(const std::vector<MassGroup>& groups);

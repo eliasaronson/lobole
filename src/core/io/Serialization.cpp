@@ -432,7 +432,7 @@ json DocumentEnvelope(const Document& doc) {
   // (docs/assemblies/README.md#part-sources).
   if (doc.PartSource().IsSet())
     j["source"] = partsource::ToJson(doc.PartSource());
-  if (const PartMass& pm = doc.GetPartMass(); pm.Any()) { // vNEXT
+  if (const PartMass& pm = doc.GetPartMass(); pm.Any()) { // v280
     json m = json::object();
     if (pm.massG)
       m["mass_g"] = *pm.massG;
@@ -1309,7 +1309,7 @@ void ReadPartEnvelope(const json& j, Document& doc) {
   }
   if (j.contains("source")) // v249
     doc.SetPartSource(partsource::FromJson(j.at("source")));
-  if (j.contains("part_mass")) { // vNEXT: what the whole part weighs
+  if (j.contains("part_mass")) { // v280: what the whole part weighs
     const json& mj = j.at("part_mass");
     readctx::RefuseUnknownKeys(mj, {"mass_g", "from_source", "basis", "note"},
                                "part_mass");
@@ -1686,13 +1686,13 @@ bool SaveAssemblyDir(const AssemblyDocument& asmDoc, const std::string& dirPath,
     // The sequence (v187): in the index, absent when it has no steps.
     if (!asmDoc.GetSequence().Empty())
       index["sequence"] = AssemblySequenceToJson(asmDoc.GetSequence());
-    // Mass items (vNEXT): in the index, absent when there are none.
+    // Mass items (v280): in the index, absent when there are none.
     if (!asmDoc.GetMassItems().empty()) {
       index["mass_items"] = json::array();
       for (const MassItem& item : asmDoc.GetMassItems())
         index["mass_items"].push_back(MassItemToJson(item));
     }
-    if (!asmDoc.GetMassGroups().empty()) // vNEXT
+    if (!asmDoc.GetMassGroups().empty()) // v280
       index["mass_groups"] = MassGroupsToJson(asmDoc.GetMassGroups());
 
     // Configurations (v31): file-per-config + active id in the index; absent
@@ -1929,9 +1929,9 @@ std::unique_ptr<AssemblyDocument> LoadAssemblyDir(const std::string& dirPath,
       SetActive(*asmDoc, index);
       if (index.contains("sequence")) // v187
         asmDoc->SetSequence(AssemblySequenceFromJson(index.at("sequence")));
-      for (const json& x : index.value("mass_items", json::array())) // vNEXT
+      for (const json& x : index.value("mass_items", json::array())) // v280
         asmDoc->RestoreMassItem(MassItemFromJson(x));
-      if (index.contains("mass_groups")) // vNEXT
+      if (index.contains("mass_groups")) // v280
         asmDoc->SetMassGroups(MassGroupsFromJson(index.at("mass_groups")));
       asmDoc->SetUnits(UnitsFromEnvelope(index)); // v64
     });
@@ -2221,12 +2221,12 @@ static bool SaveAssemblyImpl(const AssemblyDocument& asmDoc,
     }
     if (!asmDoc.GetSequence().Empty()) // v187
       j["sequence"] = AssemblySequenceToJson(asmDoc.GetSequence());
-    if (!asmDoc.GetMassItems().empty()) { // vNEXT
+    if (!asmDoc.GetMassItems().empty()) { // v280
       j["mass_items"] = json::array();
       for (const MassItem& item : asmDoc.GetMassItems())
         j["mass_items"].push_back(MassItemToJson(item));
     }
-    if (!asmDoc.GetMassGroups().empty()) // vNEXT
+    if (!asmDoc.GetMassGroups().empty()) // v280
       j["mass_groups"] = MassGroupsToJson(asmDoc.GetMassGroups());
     if (asmDoc.ActiveConfiguration() != 0) // v31
       j["active_configuration"] = asmDoc.ActiveConfiguration();
@@ -2335,10 +2335,10 @@ LoadAssemblyImpl(const std::string& path, std::string* error) {
           SetActive(*asmDoc, j);
           if (j.contains("sequence")) // v187
             asmDoc->SetSequence(AssemblySequenceFromJson(j.at("sequence")));
-          each("mass_items", [&](const json& x) { // vNEXT
+          each("mass_items", [&](const json& x) { // v280
             asmDoc->RestoreMassItem(MassItemFromJson(x));
           });
-          if (j.contains("mass_groups")) // vNEXT
+          if (j.contains("mass_groups")) // v280
             asmDoc->SetMassGroups(MassGroupsFromJson(j.at("mass_groups")));
           asmDoc->SetUnits(UnitsFromEnvelope(j)); // v64
           PrintsFrom(*asmDoc, j.value("version", 0));

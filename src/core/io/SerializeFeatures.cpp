@@ -1342,7 +1342,7 @@ json MassOverrideToJson(const MassOverride& o) {
     j["density_kg_m3"] = *o.densityKgM3;
   if (o.massG)
     j["mass_g"] = *o.massG;
-  if (o.basis != MassBasis::Unset) // vNEXT
+  if (o.basis != MassBasis::Unset) // v280
     j["basis"] = MassBasisName(o.basis);
   if (!o.note.empty())
     j["note"] = o.note;
@@ -1358,7 +1358,7 @@ MassOverride MassOverrideFromJson(const json& j, std::string_view what) {
     o.densityKgM3 = j.at("density_kg_m3").get<double>();
   if (j.contains("mass_g"))
     o.massG = j.at("mass_g").get<double>();
-  if (j.contains("basis")) { // vNEXT
+  if (j.contains("basis")) { // v280
     const std::string b = j.at("basis").get<std::string>();
     if (!MassBasisFromString(b, o.basis))
       throw std::runtime_error(std::string(what) + ": basis '" + b +

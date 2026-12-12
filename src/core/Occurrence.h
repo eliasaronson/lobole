@@ -988,7 +988,7 @@ struct AssemblyExprProblem {
   std::string error;
 };
 
-// Mass with no body (vNEXT, docs/assemblies/README.md#mass-items): held by
+// Mass with no body (v280, docs/assemblies/README.md#mass-items): held by
 // an assembly beside its occurrences, in its id space and its undo. Where it
 // is, one of: AT a point of the assembly; ON a part's occurrence (a point of
 // its part, or a Frame of the part's origin plus an offset along its axes),
@@ -1019,7 +1019,7 @@ struct MassItem {
 // occurrence). Whether the occurrences resolve is the caller's to check.
 std::string MassItemRefusal(const MassItem& item);
 
-// A mass group (vNEXT, docs/assemblies/README.md#mass-groups): an id (in
+// A mass group (v280, docs/assemblies/README.md#mass-groups): an id (in
 // the assembly's id space: what a requirement names), a name and what it
 // holds -- occurrences (an id chain each: a sub-assembly takes every leaf
 // under it) and the assembly's own mass items by id. A leaf belongs to the
@@ -1158,7 +1158,7 @@ public:
   MotionStudy* FindMotionStudyById(uint64_t id);
   const MotionStudy* FindMotionStudyById(uint64_t id) const;
 
-  // Mass items (vNEXT): the same id space and discipline.
+  // Mass items (v280): the same id space and discipline.
   const std::vector<MassItem>& GetMassItems() const { return m_massItems; }
   std::vector<MassItem>& GetMassItems() { return m_massItems; }
   uint64_t AddMassItem(MassItem item);
@@ -1167,7 +1167,7 @@ public:
   const MassItem* FindMassItemById(uint64_t id) const;
   // For the loader and undo: keeps the item's id.
   void RestoreMassItem(MassItem item);
-  // Mass groups (vNEXT): replaced whole.
+  // Mass groups (v280): replaced whole.
   const std::vector<MassGroup>& GetMassGroups() const { return m_massGroups; }
   void SetMassGroups(std::vector<MassGroup> groups) {
     for (const MassGroup& g : groups)

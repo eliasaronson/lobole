@@ -58,7 +58,7 @@ struct Appearance {
 struct MassOverride {
   std::optional<double> densityKgM3;
   std::optional<double> massG;
-  // Where the number came from (vNEXT, docs/inspect/README.md
+  // Where the number came from (v280, docs/inspect/README.md
   // #where-a-number-came-from); only with a value.
   MassBasis basis = MassBasis::Unset;
   std::string note;

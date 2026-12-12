@@ -32,7 +32,7 @@ std::string MassBasisList(); // "measured, datasheet, estimate"
 // out of the sharing. Either a stated `massG` or `fromSource` (the part
 // source's catalogue_mass_g, read at every reading, so the mass and the
 // purchase order cannot drift apart), never both. Held by the part
-// document (Document::GetPartMass, saved as `part_mass`, vNEXT); drives no
+// document (Document::GetPartMass, saved as `part_mass`, v280); drives no
 // geometry and is out of the regen hash, as a mass override is.
 struct PartMass {
   std::optional<double> massG;
