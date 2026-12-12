@@ -88,9 +88,21 @@ system and in total is compared with the real thing's catalogue or measured
 mass before anyone quotes it. `set_mass_override` is for what geometry cannot
 carry, such as the internals of a bought sealed unit modelled by its outside;
 it is never the fix for a part modelled as its envelope: model the part.
+A bought part with a datasheet mass weighs it as a whole
+(`set_part_mass`, `from_source: true` to read its source's catalogue
+mass). Mass that has no body yet -- wiring not routed, a gearbox not
+modelled, fasteners counted but not placed -- is a mass item
+(`add_mass_item`) at the place it will be, never a number beside the
+total: it moves the centre and the inertia as the real one will, and its
+`basis` (`estimate`) says it is not measured. A mass item is never the fix
+for something that should be modelled either. A system's target is a
+requirement on its mass group (`set_mass_groups`,
+[mass budgets](../requirements/README.md#mass-budgets)).
 
 Checked by: `mass_properties` (each body's `mass_source` says where a mass
-came from, and `overridden` lists the overrides); `bom` with no `warnings`.
+came from, `overridden` lists the overrides, `items` the mass items, and
+`by_source` how much of the total is measured, a datasheet's or an
+estimate); `bom` with no `warnings`.
 
 ## Every load the part sees
 
