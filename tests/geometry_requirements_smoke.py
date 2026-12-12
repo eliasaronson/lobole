@@ -227,6 +227,39 @@ def motion_values(d, app):
     expect(got["state"] == "fail", got)
     close(got["value"], -22 * math.pi / 180, 2e-3, "the new speed")
 
+    # Constructed point + formula reading as motion_value requirements, and
+    # project-variable staleness on the formula requirement.
+    d.call("run_motion_study", study=q1)
+    d.call("run_motion_study", study=half)
+    bx45_22 = 22 * math.cos(theta45) + math.sqrt(L * L - (22 * math.sin(theta45)) ** 2)
+    ic_req = add(d, "rod instant centre at 45", {
+        "kind": "motion_value", "document": asm, "study": q1,
+        "reading": {"quantity": "position", "a": ic_rod, "along": [0, 0, 1]},
+        "take": "at", "at": 45},
+        {"kind": "at_most", "value": 0})
+    form_req = add(d, "scaled pin height", {
+        "kind": "motion_value", "document": asm, "study": half,
+        "readings": {"px": piston_x, "pz": pin_z},
+        "expression": "px + k_scale * pz", "unit": "mm",
+        "take": "at", "at": 90},
+        {"kind": "within", "min": 0, "max": 100})
+    got = check(d, ic_req, form_req)
+    expect(got["rod instant centre at 45"]["state"] == "pass",
+           got["rod instant centre at 45"])
+    close(got["rod instant centre at 45"]["value"], -bx45_22, 5e-2,
+          "ic requirement value")
+    expect(got["scaled pin height"]["state"] == "pass",
+           got["scaled pin height"])
+    close(got["scaled pin height"]["value"], math.sqrt(L * L - 22 * 22) - 2 * 22,
+          5e-2, "formula requirement value")
+    d.call("set_variable", name="k_scale", expression="3", scope="project")
+    expect(rows(d)["scaled pin height"]["state"] == "stale",
+           "changing k_scale marks formula requirement stale")
+    got = check(d, form_req)["scaled pin height"]
+    expect(got["unit"] == "mm", got)
+    close(got["value"], math.sqrt(L * L - 22 * 22) - 3 * 22, 5e-2,
+          "updated formula requirement value")
+
 
 def edge_radius(d):
     d.call("add_part", name="plate")

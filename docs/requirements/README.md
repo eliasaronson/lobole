@@ -66,7 +66,7 @@ and the call a person would make agree by construction.
 | `check_literals` | part, parts, or none | `check_literals` | verdict | `documents?` (several parts); neither: every part |
 | `motion_clean` | assembly | `run_motion_study` | verdict | `study`, `whole_range?` ([a mate's whole range](#a-mates-whole-range)) |
 | `follower` | assembly | `run_motion_study`, `check_followers` | rpm, deg, mm (the quantity's) | `relation` (a contact relation), `study`, `quantity`: liftoff_rpm \| drop_rpm \| pressure_angle_deg \| deviation_mm \| deviation_deg \| gap_mm \| gap_deg, `speed_rpm?`, `max_pressure_angle_deg?` ([follower](#follower)) |
-| `motion_value` | assembly | `run_motion_study`, `motion_value` | deg, mm, or their ratio for a slope (the reading's) | `study`, `reading`, `against?`, `take`: at \| slope \| min \| max \| span, `at?` ([motion values](#motion-values)) |
+| `motion_value` | assembly | `run_motion_study`, `motion_value` | deg, mm, their ratio for a slope, or as `unit` says | `study`, `reading` (or `readings`, `expression`, `unit?`), `against?`, `take`: at \| slope \| min \| max \| span, `at?` ([motion values](#motion-values)) |
 | `min_radius` | part | `min_radius` (`partmeasure::MinRadius`) | mm, the sharpest convex turn of the surface, 0 at a sharp edge | `bodies?`, `facing?` [x, y, z] or `away_from?` {origin_mm, direction?}, with `within_deg?` ([edge radius](#edge-radius)) |
 | `contained_in` | assembly | `check_containment` | mm, how far `a` reaches outside `b`, 0 inside | `a`, `b` ([occurrences](#pairs-of-occurrences)) ([inside a volume](#inside-a-volume)) |
 | `line_of_sight` | assembly | `line_of_sight` | failing lines/groups count (default `at_most` 0; `detail` carries the RPC answer) | `from`, `to`, `expect`, `by`?, `ignore`?, `spacing_mm`?, `motion_study`? |
@@ -299,14 +299,34 @@ that curve.
 | `mate` | `mate` | a revolute's deg or a slider's mm at the sample |
 
 A point is `{occurrence, point_mm}` in the part's own coordinates (as a
-study's `trace` takes it) or `{occurrence, anchor}`, a mate anchor — `{frame:
+study's `trace` takes it), `{occurrence, anchor}`, a mate anchor — `{frame:
 id}`, `{origin: true}`, `{face: {feature_id, element}, snap_edge?,
-snap_edge2?}` — whose origin it is. A direction is `[x, y, z]` in the
+snap_edge2?}` — whose origin it is, or a construction evaluated at every
+sample from other points and directions. A direction is `[x, y, z]` in the
 assembly's frame (fixed), `{occurrence, direction}` in the part's
-coordinates, or `{occurrence, anchor}`, its Z. An anchor resolves through
-`ConnectorLocalFrame`, as a mate's does, so a face or a Frame moved in its
-part moves the reading; a literal `point_mm` stays where it was written in
-the part.
+coordinates, `{occurrence, anchor}`, its Z, or a construction. An anchor
+resolves through `ConnectorLocalFrame`, as a mate's does, so a face or a
+Frame moved in its part moves the reading; a literal `point_mm` stays where it
+was written in the part.
+
+| construction | keys | is |
+|---|---|---|
+| a line | `{through: [point, point]}` or `{point, direction}` | an operand of `intersect` |
+| `intersect` | `{intersect: [line, line], plane: {normal, through?}}` (or `{intersect: {a, b, plane}}`) | the point where the lines, projected into the plane, cross; unresolved when parallel within `1e-9` |
+| `velocity` | `{velocity: {of: point, relative_to?: occurrence}}` | a direction: the point's move per unit of driver, from the parabola through the three samples round it (what `take: slope` fits) |
+| `square_to` | `{square_to: {direction, in: {normal}}}` | the direction turned a quarter in the plane: the line from a point toward its instant centre |
+| `instant_centre` | `{instant_centre: {of: occurrence, relative_to?, plane}}` | the point of the body's plane motion that does not move, from its pose's rate at the sample; unresolved where it only translates, saying so |
+| `lowest_on` | `{lowest_on: {circle: {centre, axis, radius_mm}, along}}` | the circle's point farthest along a direction: a tyre's contact patch from its hub |
+| `mirror` | `{mirror: {point, plane}}` or `{mirror: {direction, plane}}` | its mirror image across the plane (`{normal, through?}`) |
+
+**A formula over named readings** (`readings` + `expression` + optional
+`unit`, default `unitless`): `readings` maps parameter names to readings, and
+`expression` is evaluated per sample alongside the project's variables (trig
+in degrees) before `take` and `against` are applied — e.g. anti-dive percent
+over a side-view angle reading and wheelbase / CG height variables. When a
+reading constructs points, the `motion_value` RPC also answers `points_mm`
+beside `samples` (one `[x, y, z]` world coordinate per sample) so its path
+can be drawn.
 
 `take` is what is held: `at` (the reading where `against` is `at`, linear
 between the samples either side), `slope` (d reading / d against at `at`,
@@ -321,8 +341,9 @@ passes twice (read it over a study that moves it one way).
 The sampling is a clearance over a motion study's (above): the study is run,
 or its result reused, first; a sample that did not solve makes the reading
 unresolved; only top-level placements are followed. The input hash is the
-study's, which covers every part it places, so a pickup moved anywhere in
-the mechanism makes the requirement stale.
+study's (which covers every part it places) plus any project variables read
+by `expression` or `bound`, so a pickup or variable moved anywhere makes the
+requirement stale.
 
 Camber gain at ride height, on a left wheel whose hub bore is the spin
 axis (`face` its cylinder), against the wheel centre's height:
@@ -338,9 +359,9 @@ axis (`face` its cylinder), against the wheel centre's height:
 
 A motion ratio is the slope of the damper's length (`distance` between its
 two eyes) against the same height; bump steer the `span` of toe (`angle`
-about Z) over a heave study. Not covered: a roll centre and other points
-constructed from the links (an instant centre is the intersection of two
-lines through four moving points), and a reading inside a flexible
+about Z) over a heave study; a roll centre is `intersect` of the two
+contact-patch lines (`lowest_on` + `square_to` of `velocity`, or `mirror` on
+a half model) in the front plane. Not covered: a reading inside a flexible
 placement. A sweep does not measure it.
 
 ### Edge radius
@@ -1111,9 +1132,15 @@ ones) and check them before delivering.
   written by hand (an arm turning about Z), a position is its sine and its
   slope the cosine per degree, one reading's slope on another is -cot t, an
   angle about an axis is signed and followed through 180 (a span of 360
-  over a turn), and a value outside the samples, one an against passes
-  twice, an unsolved sample and an occurrence that is gone are refused, as
-  is every malformed spec, naming what is accepted.
+  over a turn); on a four-bar linkage, the coupler's `instant_centre`
+  agrees with the cranks' `intersect` and the `intersect` of
+  `square_to`-`velocity` lines at every sample and refuses at a
+  parallelogram; on a symmetric double wishbone built from Frames, roll-centre
+  height and migration slope agree with the closed form and finite difference;
+  `lowest_on`, `mirror`, and `readings` + `expression` agree with closed
+  forms; and a value outside the samples, one an against passes twice, an
+  unsolved sample and an occurrence that is gone are refused, as is every
+  malformed spec, naming what is accepted.
 - `tests/test_measure_radius.cpp` and `tests/test_measure_containment.cpp`
   ([inspect](../inspect/README.md#how-it-is-tested)).
 - `tests/geometry_requirements_smoke.py`: on the slider-crank, the
@@ -1143,8 +1170,6 @@ ones) and check them before delivering.
   studies only, and an assembly study's input hash needs its context.
 - A clearance over a motion study, and a motion value, do not follow a
   flexible placement's inner poses.
-- A motion value reads points and directions on the links, not points
-  constructed from them: no roll centre or instant centre.
 - `contained_in` is not taken over a motion study.
 - The panel shows and checks; it does not state or edit a requirement.
 - A formula's `unit` is declared, not derived from its expression, and a

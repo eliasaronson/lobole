@@ -144,8 +144,9 @@ const std::vector<KindSpec>& Specs() {
       {"motion_value",
        true,
        "assembly",
-       {"document", "study", "reading", "against", "take", "at"},
-       {"document", "study", "reading", "take"}},
+       {"document", "study", "reading", "readings", "expression", "unit",
+        "against", "take", "at"},
+       {"document", "study", "take"}},
       // The sharpest convex turn of a part's surface, mm
       // (docs/requirements/README.md#edge-radius).
       {"min_radius",
@@ -1467,6 +1468,19 @@ std::set<std::string> LookupTablesOf(const std::string& text) {
 }
 
 bool ReadsName(const Requirement& r, const std::string& name) {
+  const bool shadowedInMeasure = r.Kind() == "motion_value" &&
+                                 r.measure.contains("readings") &&
+                                 r.measure.at("readings").is_object() &&
+                                 r.measure.at("readings").contains(name);
+  if (shadowedInMeasure) {
+    Bound bound = r.bound;
+    bool hit = false;
+    bound.VisitExprs([&](const ExprSlot& slot) {
+      if (slot.Bound() && IdentifiersOf(slot.Expr()).contains(name))
+        hit = true;
+    });
+    return hit;
+  }
   for (const std::string& t : ExpressionTexts(r))
     if (IdentifiersOf(t).contains(name))
       return true;
@@ -1501,7 +1515,11 @@ bool RenameIn(Requirement& r, const std::string& from, const std::string& to) {
     }
   };
   r.bound.VisitExprs([&](const ExprSlot& slot) { rename(slot.Expr()); });
-  if (r.measure.contains("expression") &&
+  const bool shadowedInMeasure = r.Kind() == "motion_value" &&
+                                 r.measure.contains("readings") &&
+                                 r.measure.at("readings").is_object() &&
+                                 r.measure.at("readings").contains(from);
+  if (!shadowedInMeasure && r.measure.contains("expression") &&
       r.measure.at("expression").is_string()) {
     std::string text = r.measure.at("expression").get<std::string>();
     rename(text);

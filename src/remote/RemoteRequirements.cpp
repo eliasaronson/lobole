@@ -209,11 +209,14 @@ const MethodDoc RequirementMethods[] = {
      "slowest drop's landing speed, the worst pressure angle, the realised "
      "motion against the CamProfile's, the worst stand-off or entry), "
      "motion_value {document: assembly, study: a motion study id, "
-     "reading, against?, take: at|slope|min|max|span, at?} (a reading at "
-     "every sample of the study and one number of its curve: camber, toe, "
-     "a damper's length as a function of the driver or of a wheel centre's "
-     "height, its slope there for a camber gain or a motion ratio, its span "
-     "for bump steer; the reading, against and at are motion_value's, "
+     "reading | (readings, expression, unit?), against?, take: "
+     "at|slope|min|max|span, at?} (a reading, constructed points/directions, "
+     "or a formula over named readings and project variables at every sample "
+     "of the study and one number of its curve: camber, toe, a damper's "
+     "length, a roll centre or instant centre, as a function of the driver "
+     "or of a wheel centre's height, its slope there for a camber gain or a "
+     "motion ratio, its span for bump steer; the reading, readings, "
+     "expression, unit, against and at are motion_value's, "
      "docs/requirements/README.md#motion-values; the study is run or its "
      "result reused first, and an unsolved sample is unresolved), "
      "min_radius {document: part, bodies?, facing?: [x, y, z] | "
@@ -468,8 +471,9 @@ ElementRef FaceOf(const json& r) {
 // ---- Expressions
 // -------------------------------------------------------------
 
-// The identifiers the requirement's expressions read: its bound's and a
-// study_probe's formula and `at`. Their values are inputs to the evidence,
+// The identifiers the requirement's expressions read: its bound's, a
+// study_probe's formula and `at`, and a motion_value formula's expression
+// (excluding local reading names). Their values are inputs to the evidence,
 // so a variable that moves makes it stale.
 std::set<std::string> ExpressionNames(const req::Requirement& r) {
   std::set<std::string> names;
@@ -485,8 +489,16 @@ std::set<std::string> ExpressionNames(const req::Requirement& r) {
   add(r.bound.min.expr);
   add(r.bound.max.expr);
   const json& m = r.measure;
-  if (m.contains("expression") && m.at("expression").is_string())
-    add(m.at("expression").get<std::string>());
+  if (m.contains("expression") && m.at("expression").is_string()) {
+    auto c = ExpressionEngine::Default().Compile(
+        m.at("expression").get<std::string>());
+    const bool mv = r.Kind() == "motion_value" && m.contains("readings") &&
+                    m.at("readings").is_object();
+    if (c)
+      for (const std::string& d : (*c)->Dependencies())
+        if (!mv || !m.at("readings").contains(d))
+          names.insert(d);
+  }
   const auto addAt = [&](const json& at) {
     if (at.is_array())
       for (const json& v : at)
@@ -1372,7 +1384,7 @@ void RefuseUnresolvable(ui::AppState& state, const req::Requirement& r) {
   if (r.measure.contains("readings"))
     for (const auto& [name, rd] : r.measure.at("readings").items())
       if (!ExpressionEngine::Default().IsValidParameterName(name))
-        throw std::runtime_error("study_probe reading '" + name +
+        throw std::runtime_error(kind + " reading '" + name +
                                  "' is not a name an expression can use");
   CurrentHash(state, r, why);
   if (!why.empty())
@@ -3143,7 +3155,8 @@ Taken MeasureMotionValue(ui::AppState& state, const json& m, const Ctx& ctx) {
   if ((t.waitJob = RunStudy(state, "run_motion_study", "study", sid, ctx)))
     return t;
   json p = {{"study", sid}};
-  for (const char* k : {"reading", "against", "take", "at"})
+  for (const char* k :
+       {"reading", "readings", "expression", "unit", "against", "take", "at"})
     if (m.contains(k))
       p[k] = m.at(k);
   const json r = Call(state, "motion_value", p);

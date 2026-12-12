@@ -15,6 +15,7 @@
 #include "core/MotionStudy.h"
 #include "core/MotionValue.h"
 #include "core/Occurrence.h"
+#include "core/Requirements.h"
 #include "core/features/FrameFeature.h"
 
 #include <glm/gtc/matrix_transform.hpp>
@@ -846,4 +847,32 @@ TEST_CASE("constructed motion value refusals name accepted constructions",
       {"b", {1, 0, 0}}};
   CHECK_THROWS_WITH(Run(r, {{"reading", sqSame}}),
                     ContainsSubstring("plane's normal"));
+}
+
+TEST_CASE("motion_value requirements accept formula readings and respect "
+          "shadowing",
+          "[motion][requirements]") {
+  const json px = {{"quantity", "position"},
+                   {"a", {{"occurrence", 2}, {"point_mm", {10, 0, 0}}}},
+                   {"along", {1, 0, 0}}};
+  req::Requirement req;
+  req.id = 1;
+  req.name = "formula mv";
+  req.bound.kind = "at_most";
+  req.bound.value = 100.0;
+  req.measure = {{"kind", "motion_value"},
+                 {"document", 1},
+                 {"study", 99},
+                 {"readings", {{"x", px}}},
+                 {"expression", "x * k_scale"},
+                 {"unit", "mm"},
+                 {"take", "at"},
+                 {"at", 30.0}};
+  req::Validate(req.measure, req.bound);
+  CHECK(req::ReadsName(req, "k_scale"));
+  CHECK_FALSE(req::ReadsName(req, "x")); // `x` is shadowed by readings.x
+  CHECK(req::RenameIn(req, "k_scale", "k_new"));
+  CHECK(req.measure.at("expression").get<std::string>() == "x * k_new");
+  CHECK_FALSE(req::RenameIn(req, "x", "x_proj"));
+  CHECK(req.measure.at("expression").get<std::string>() == "x * k_new");
 }
