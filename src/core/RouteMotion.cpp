@@ -120,6 +120,90 @@ Neighbours::Gap Neighbours::Clearance(const Route& r, const Solved& s,
   return field->Worst(r, s, res.nodes, horizonMm, nearest);
 }
 
+namespace {
+
+// Whether segment `g` lies in span `sp` (either way round).
+bool InSpan(const Solved::Segment& g, const RouteSpan& sp) {
+  return g.span && ((g.span->first == sp.from && g.span->second == sp.to) ||
+                    (g.span->first == sp.to && g.span->second == sp.from));
+}
+
+} // namespace
+
+Held HoldOverMotion(const Route& r) {
+  Held h;
+  h.route = r;
+  const bool chain = IsChain(r);
+  if (r.kind == RouteKind::Rigid) {
+    h.mode = "bent";
+    h.lengthMm = r.solved ? r.solved->lengthMm : 0.0;
+    return h;
+  }
+  if (r.fixedLengthMm) {
+    h.mode = "fixed";
+    h.lengthMm = *r.fixedLengthMm;
+  } else {
+    // a hose is cut once: at every pose it is the length it has now; a
+    // tree has no one cut length, each branch takes its slack again
+    h.mode = chain ? "as cut" : "slack";
+    h.lengthMm = r.solved ? r.solved->lengthMm : 0.0;
+  }
+  if (!chain || !r.solved)
+    return h;
+  // each span stating slack cut to the length it has now
+  for (RouteSpan& sp : h.route.spans) {
+    if (sp.lengthMm)
+      continue;
+    double cut = 0.0;
+    for (const Solved::Segment& g : r.solved->segments)
+      if (InSpan(g, sp))
+        cut += g.lengthMm;
+    sp.lengthMm = cut;
+    sp.slackPct.reset();
+  }
+  if (r.fixedLengthMm)
+    return h;
+  h.route.slackPct.reset();
+  if (r.spans.empty()) {
+    h.route.fixedLengthMm = r.solved->lengthMm;
+    return h;
+  }
+  // the rest of the run cut to what it has now: the spans' own lengths and
+  // what the unstated ones have (none: the spans are the whole run)
+  double stated = 0.0, rest = 0.0;
+  bool unstated = false;
+  for (const RouteSpan& sp : h.route.spans)
+    stated += *sp.lengthMm;
+  for (const Solved::Segment& g : r.solved->segments) {
+    bool covered = false;
+    for (const RouteSpan& sp : r.spans)
+      covered = covered || InSpan(g, sp);
+    if (!covered) {
+      unstated = true;
+      rest += g.lengthMm;
+    }
+  }
+  if (unstated)
+    h.route.fixedLengthMm = stated + rest;
+  return h;
+}
+
+Resolution ResolveHeld(const RouteMotion& m, const AssemblyDocument& posed,
+                       const Section& section,
+                       const assembly::PartResolver& parts,
+                       const assembly::AssemblyResolver& assemblies) {
+  Resolution res = Resolve(posed, m.heldRoute, section, parts, assemblies);
+  if (!res.error.empty())
+    return res;
+  for (ResolvedNode& nd : res.nodes)
+    for (const auto& [id, local] : m.heldZ)
+      if (nd.id == id) {
+        nd.z = glm::normalize(glm::dmat3(nd.frame) * local);
+        nd.swivelDeg = 0.0;
+      }
+  return res;
+}
+
 std::vector<RouteMotion> OverMotion(const MotionIn& in) {
   std::vector<RouteMotion> out(in.routes.size());
   const AssemblyDocument& asmDoc = *in.asmDoc;
@@ -142,9 +226,7 @@ std::vector<RouteMotion> OverMotion(const MotionIn& in) {
     size_t moveAt = 0;
     bool chain = true;
     bool hasSwivel = false;
-    bool hasHeldSwivel = false;
-    std::vector<glm::dvec3> heldLocalZ; // indexed by node index in route
-    std::vector<double> heldTurnedDeg;
+    std::map<uint64_t, double> heldTurnedDeg; // by node id
     std::vector<SpanStat> spanStats;
     bool hasUnstated = false;
     double unstatedHeldMm = 0.0;
@@ -189,72 +271,43 @@ std::vector<RouteMotion> OverMotion(const MotionIn& in) {
       o.error = per[k].res0.error;
       continue;
     }
-    Route held = r;
     per[k].chain = IsChain(r);
     for (const RouteNode& n : r.nodes)
       if (n.kind == RouteNodeKind::Stop && n.swivelDeg > 0.0)
         per[k].hasSwivel = true;
     anySwivel = anySwivel || per[k].hasSwivel;
-    if (r.kind == RouteKind::Rigid) {
-      o.held = "bent";
-      o.heldLengthMm = r.solved ? r.solved->lengthMm : 0.0;
-    } else if (r.fixedLengthMm) {
-      o.held = "fixed";
-      o.heldLengthMm = *r.fixedLengthMm;
-    } else if (per[k].chain) {
-      // a hose is cut once: at every pose it is the length it has now
-      o.held = "as cut";
-      o.heldLengthMm = r.solved->lengthMm;
-      held.fixedLengthMm = r.solved->lengthMm;
-      held.slackPct.reset();
-    } else {
-      // a tree has no one cut length: each branch takes its slack again
-      o.held = "slack";
-      o.heldLengthMm = r.solved->lengthMm;
-    }
+    Held held = HoldOverMotion(r);
+    o.held = held.mode;
+    o.heldLengthMm = held.lengthMm;
     if (!r.spans.empty() && r.kind != RouteKind::Rigid) {
       double statedHeldSum = 0.0;
-      for (size_t si = 0; si < r.spans.size(); si++) {
-        const RouteSpan& sp = r.spans[si];
+      for (const RouteSpan& sp : held.route.spans) {
         SpanStat st;
         st.from = sp.from;
         st.to = sp.to;
+        st.fixed = sp.lengthMm.has_value();
+        for (const RouteSpan& own : r.spans)
+          if (own.from == sp.from && own.to == sp.to)
+            st.fixed = own.lengthMm.has_value();
         if (sp.lengthMm) {
           st.heldMm = *sp.lengthMm;
           st.hasHeld = true;
-          st.fixed = true;
           statedHeldSum += st.heldMm;
-        } else if (per[k].chain && r.solved) {
-          double cut = 0.0;
-          for (const Solved::Segment& g : r.solved->segments)
-            if (g.span &&
-                ((g.span->first == sp.from && g.span->second == sp.to) ||
-                 (g.span->first == sp.to && g.span->second == sp.from)))
-              cut += g.lengthMm;
-          st.heldMm = cut;
-          st.hasHeld = true;
-          held.spans[si].lengthMm = cut;
-          held.spans[si].slackPct.reset();
-          statedHeldSum += cut;
         }
         per[k].spanStats.push_back(st);
       }
-      if (r.solved) {
+      if (r.solved)
         for (const Solved::Segment& g : r.solved->segments) {
           bool covered = false;
-          if (g.span)
-            for (const RouteSpan& sp : r.spans)
-              if ((g.span->first == sp.from && g.span->second == sp.to) ||
-                  (g.span->first == sp.to && g.span->second == sp.from))
-                covered = true;
-          if (!covered)
-            per[k].hasUnstated = true;
+          for (const RouteSpan& sp : r.spans)
+            covered = covered || InSpan(g, sp);
+          per[k].hasUnstated = per[k].hasUnstated || !covered;
         }
-      }
       if (per[k].chain)
         per[k].unstatedHeldMm = o.heldLengthMm - statedHeldSum;
     }
-    per[k].held = std::move(held);
+    o.heldRoute = held.route;
+    per[k].held = std::move(held.route);
     anyClearance = anyClearance || (in.clearance && r.clearanceMm);
   }
   // Swivel direction is chosen once, for the worst sample, and held across
@@ -366,20 +419,16 @@ std::vector<RouteMotion> OverMotion(const MotionIn& in) {
         taut.spans.clear();
         built = Build(taut, *p.section, res, &why);
       }
-      if (built && built->nodes.size() == res.nodes.size()) {
-        p.heldLocalZ.resize(res.nodes.size(), glm::dvec3(0, 0, 1));
-        p.heldTurnedDeg.resize(res.nodes.size(), 0.0);
-        for (size_t i = 0; i < res.nodes.size(); i++) {
+      if (built && built->nodes.size() == res.nodes.size())
+        for (size_t i = 0; i < res.nodes.size(); i++)
           if (res.nodes[i].stop && res.nodes[i].swivelDeg > 0.0 &&
               built->nodes[i].z) {
-            p.heldLocalZ[i] = glm::normalize(
-                glm::dvec3(glm::inverse(glm::dmat3(res.nodes[i].frame)) *
-                           *built->nodes[i].z));
-            p.heldTurnedDeg[i] = built->nodes[i].turnedDeg;
+            out[k].heldZ.push_back(
+                {res.nodes[i].id,
+                 glm::normalize(glm::inverse(glm::dmat3(res.nodes[i].frame)) *
+                                *built->nodes[i].z)});
+            p.heldTurnedDeg[res.nodes[i].id] = built->nodes[i].turnedDeg;
           }
-        }
-        p.hasHeldSwivel = true;
-      }
     }
   }
   const auto worse = [](const Check& a, const Check& b) {
@@ -421,20 +470,12 @@ std::vector<RouteMotion> OverMotion(const MotionIn& in) {
       }
       if (!posed)
         posed = PosedAt(asmDoc, smp);
-      Resolution res =
-          Resolve(*posed, p.held, *p.section, in.parts, in.assemblies);
+      const Resolution res =
+          ResolveHeld(o, *posed, *p.section, in.parts, in.assemblies);
       if (!res.error.empty()) {
         row.error = res.error;
         o.poses.push_back(row);
         continue;
-      }
-      if (p.hasHeldSwivel) {
-        for (size_t i = 0; i < res.nodes.size(); i++)
-          if (res.nodes[i].stop && res.nodes[i].swivelDeg > 0.0) {
-            res.nodes[i].z = glm::normalize(glm::dmat3(res.nodes[i].frame) *
-                                            p.heldLocalZ[i]);
-            res.nodes[i].swivelDeg = 0.0;
-          }
       }
       const double mv = RelativeMove(p.res0, res);
       if (mv > p.moveMax) {
@@ -535,11 +576,13 @@ std::vector<RouteMotion> OverMotion(const MotionIn& in) {
       row.lengthMm = built->lengthMm;
       row.minRadiusMm = built->minRadiusMm;
       row.steered = built->steered.size();
-      row.nodes = built->nodes;
-      if (p.hasHeldSwivel && row.nodes.size() == p.heldTurnedDeg.size())
-        for (size_t i = 0; i < row.nodes.size(); i++)
-          if (p.heldTurnedDeg[i] > 0.0)
-            row.nodes[i].turnedDeg = p.heldTurnedDeg[i];
+      for (const SolvedNode& sn : built->nodes)
+        if (const auto it = p.heldTurnedDeg.find(sn.id);
+            it != p.heldTurnedDeg.end()) {
+          SolvedNode t = sn;
+          t.turnedDeg = it->second;
+          row.turned.push_back(t);
+        }
       std::vector<Check> rows;
       for (const Check& c : built->checks)
         if (c.name == "bend_radius" || c.name == "clip_spacing" ||

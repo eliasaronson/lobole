@@ -1083,6 +1083,15 @@ TEST_CASE("Per-span lengths allocate extra length where asked and refuse "
           .value_or(json::object());
   REQUIRE(listed["routes"].size() == 1);
   CHECK(listed["routes"][0]["spans"].size() == 1);
+  // A stated span's end is not removed from under it, nor is a stop put
+  // inside it: each refused naming the span, the route as it was.
+  CHECK_FALSE(ui::RemoveRouteNode(r.state, idSpan, 4, &why));
+  CHECK_THAT(why, ContainsSubstring("stated span"));
+  CHECK(ui::InsertRouteNode(r.state, idSpan, Stop(0, occC2, 1, "C2 again"), 3,
+                            &why) == 0);
+  CHECK_THAT(why, ContainsSubstring("stated span"));
+  CHECK(r.state.assembly->FindRouteById(idSpan)->nodes.size() == 4);
+  CHECK(r.state.assembly->FindRouteById(idSpan)->spans.size() == 1);
 
   // Refusals: non-consecutive stops, via endpoint, span shorter than reach,
   // fixed length leaving remainder shorter than its reach.

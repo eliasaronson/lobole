@@ -817,6 +817,33 @@ bool SetRoute(AppState& state, uint64_t id, Route r, std::string* error) {
   return true;
 }
 
+namespace {
+
+// A stated span (docs/assemblies/routing.md#flexible-routes) that `r` --
+// the route with stop `node` inserted -- no longer has between consecutive
+// stops: the refusal naming it, else "".
+std::string SpanSplitBy(const Route& r, const RouteNode& node) {
+  if (node.kind != RouteNodeKind::Stop)
+    return {};
+  const auto label = [&](uint64_t id) {
+    const RouteNode* n = r.FindNode(id);
+    return n == nullptr || n->name.empty() ? "node " + std::to_string(id)
+                                           : "'" + n->name + "'";
+  };
+  for (size_t i = 0; i < r.spans.size(); i++) {
+    Route probe = r;
+    probe.spans = {r.spans[i]};
+    if (route::ShapeRefusal(probe).rfind("spans[", 0) == 0)
+      return "the stop falls inside stated span " + label(r.spans[i].from) +
+             " to " + label(r.spans[i].to) + " (spans[" + std::to_string(i) +
+             "]), which then no longer runs between consecutive stops: "
+             "set_route the route's `spans` with the stop in them";
+  }
+  return {};
+}
+
+} // namespace
+
 uint64_t InsertRouteNode(AppState& state, uint64_t id, RouteNode node,
                          std::optional<uint64_t> after, std::string* error) {
   const auto fail = [&](const std::string& why) {
@@ -892,6 +919,8 @@ uint64_t InsertRouteNode(AppState& state, uint64_t id, RouteNode node,
       return fail("route '" + r.name + "': no segment between nodes " +
                   std::to_string(a) + " and " + std::to_string(b));
     r.nodes.push_back(node);
+    if (const std::string why = SpanSplitBy(r, node); !why.empty())
+      return fail(why);
     if (!SetRoute(state, id, std::move(r), error))
       return 0;
     return next;
@@ -934,6 +963,8 @@ uint64_t InsertRouteNode(AppState& state, uint64_t id, RouteNode node,
         at = i + 1;
   }
   r.nodes.insert(r.nodes.begin() + static_cast<std::ptrdiff_t>(at), node);
+  if (const std::string why = SpanSplitBy(r, node); !why.empty())
+    return fail(why);
   if (!SetRoute(state, id, std::move(r), error))
     return 0;
   return next;
@@ -963,6 +994,13 @@ bool RemoveRouteNode(AppState& state, uint64_t id, uint64_t node,
     if (w.from == node || w.to == node)
       return fail("wire '" + w.name + "' ends at node " + std::to_string(node) +
                   ": give it another end first");
+  for (size_t i = 0; i < r.spans.size(); i++)
+    if (r.spans[i].from == node || r.spans[i].to == node)
+      return fail("stated span " + std::to_string(r.spans[i].from) + " to " +
+                  std::to_string(r.spans[i].to) + " (spans[" +
+                  std::to_string(i) + "]) ends at node " +
+                  std::to_string(node) +
+                  ": set_route the route's `spans` without it first");
   if (!r.segments.empty()) {
     // A tree: only a node two segments meet at leaves one run behind.
     std::vector<size_t> at;

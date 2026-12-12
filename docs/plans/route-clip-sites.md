@@ -1,11 +1,11 @@
-# Clip sites and slack per span
+# Clip sites
 
 ## Problem
 
 A route knows how far apart its supports may be (`max_unsupported_mm`, the
 `clip_spacing` check) and how much longer than taut it is, and that is all
-it can do about either ([routing](../assemblies/routing.md),
-[roadmap](../roadmap.md): "slack per span; a search for clip sites").
+it can do about where its supports go ([routing](../assemblies/routing.md),
+[roadmap](../roadmap.md): "a search for clip sites").
 
 - **Where a clip can go is searched outside the app.**
   `generators/fs_ev/fs_loom._candidates` walks a run in 10 mm steps and, at
@@ -17,75 +17,15 @@ it can do about either ([routing](../assemblies/routing.md),
   line's clips on its straights, between its bends' tangent lengths. All
   of it runs on the generator's copy of the frame and the walls, before
   the route exists.
-- **Slack goes where the solve puts it.** A hose's extra length is given
-  to the span that bends least taking it, blind to which span the designer
-  meant. A hose from its last clip to a moving upright needs the length in
-  that tail; the car splits such hoses into two routes at the clip so the
-  tail alone carries a cut length.
-- **An end's direction decides whether slack fits, and nothing says which
-  direction would.** Two stops pointing along their chord can only fold. A
-  few degrees of a port's turn moved a lead between refused, 13 mm and
-  44 mm bends; the passing layout was found by trying directions in
-  15 degree steps.
 
 ## Shape of the fix
 
-Three additions to the route, none changing a route that uses none of
-them.
+A span's own length (`spans`), the direction advice (`route_report
+{directions}`) and a stop free to turn (`swivel_deg`) are built
+([routing](../assemblies/routing.md#flexible-routes)). What is left: where
+clips can go, putting them there, the GUI for all of it, and the car.
 
-### 1. Length per span
-
-A **span** is the run between two consecutive stops (ports and clips; via
-points lie inside a span, as `clip_spacing` already counts). A route
-states lengths for some of them:
-
-```
-spans: [{from: <node>, to: <node>, slack_pct? | length_mm?}]
-```
-
-- `from` and `to` are stops with no stop between them; anything else is
-  refused naming the stops that are.
-- A stated span is solved alone at its length: its taut length times
-  1 + `slack_pct`, or `length_mm` (which stays when its ends move, so the
-  span is the cut tail). The route's own `slack_pct` is shared among the
-  spans that state nothing, by the existing rule; a route `fixed_length_mm`
-  less the stated spans is what the rest share, and a remainder under
-  their reach is `does_not_reach` naming them.
-- A stated span shorter than its reach is refused at the call and errored
-  after a move, as a fixed length is. One that can only fold is refused
-  where it folds, as today.
-- On a tree a span lies within one branch.
-- `route_report`'s `segments` rows gain `span`, and its motion rows
-  (`length_change`, `does_not_reach`) are answered per span that states a
-  length, so "this tail must cover 170 to 330 mm" is one row.
-- vNEXT: a route may write `spans`. The route key reads them.
-
-In the GUI a span's row in the Route panel takes a slack or a length; the
-route's own field is "the rest".
-
-### 2. Which way an end should point
-
-A stop may be free to turn: `swivel_deg` on a route node that is a stop,
-the half-angle of a cone about the frame's Z (a banjo, a swivel fitting, a
-P-clip that can be turned on its screw; 180 with `about` an axis of the
-frame for a fitting that turns about one axis only).
-
-- The solve turns the stop's direction inside the cone to the one whose
-  spans bend least tightly, scored as a via's direction is (violation
-  first with a clearance, then radius), by the same two-angle search. The
-  node answers `z` as turned and `turned_deg`.
-- Over a motion the direction is chosen once, for the worst sample, and
-  held: a fitting is tightened once.
-- Without `swivel_deg` nothing turns, and the report advises instead:
-  `route_report {directions: true}` gives, per stop that ends a span whose
-  `bend_radius` or `builds` row fails or which folded, the direction
-  within 90 degrees of its Z that would raise the tightest radius most,
-  the radius it would give and the angle from where it points now. A
-  fold's error says the same in words ("turned 40 degrees toward +Y this
-  span takes its length on a 34 mm radius").
-- vNEXT: a stop node may write `swivel_deg` and `about`.
-
-### 3. Clip sites
+### Clip sites
 
 `route_clip_sites` answers where clips can hold a run; `clip_route` puts
 them there.
@@ -150,26 +90,18 @@ the chosen ones solid; a click toggles one, and Place runs `clip_route`.
 
 ## Files
 
-1. Spans and swivel: src/core/Occurrence.h (`Route::spans`, a stop's
-   `swivelDeg`), src/core/RouteSolve.{h,cpp} and RouteHermite.{h,cpp} (a
-   stated span's length, the cone search), src/core/RouteMotion.{h,cpp}
-   (per-span rows, the direction held), src/core/Route.cpp (the key),
-   src/core/io/SerializeAssembly.cpp and SerializeRouteSolutions.cpp,
-   SerializationInternal.h (`kVersionPending`, `route::kSolverRevision`),
-   docs/versioning/format.md (Pending changes), goldens
-   `assembly/vNEXT-route-spans.json`, `vNEXT-route-swivel.json`.
-2. Sites: src/core/RouteSites.{h,cpp} (windows, the rules, candidates:
+1. Sites: src/core/RouteSites.{h,cpp} (windows, the rules, candidates:
    pure, reading a `route::Field`), src/core/RouteField.{h,cpp} (nearest
    point with its normal and face), src/ui/RouteActions.{h,cpp}
    (`ClipRoute`), src/remote/RemoteRouting.cpp (`route_clip_sites`,
-   `clip_route`, `route_report {directions}`, `set_route {spans}`).
-3. GUI: src/ui/RoutePanel.cpp, src/ui/RouteTool.cpp, src/ui/RouteLive.cpp.
-4. Docs: docs/assemblies/routing.md (flexible routes, checks, known
+   `clip_route`).
+2. GUI: src/ui/RoutePanel.cpp, src/ui/RouteTool.cpp, src/ui/RouteLive.cpp.
+3. Docs: docs/assemblies/routing.md (flexible routes, checks, known
    limits, not built), docs/roadmap.md (the routes line),
    docs/requirements/README.md (the route kind's rows);
    api/rpc-surface.json and python/lobole regenerated (`Route.sites()`,
    `Route.clip()`).
-5. The generator: fs_loom.py (`_candidates` and its callers),
+4. The generator: fs_loom.py (`_candidates` and its callers),
    fs_systems.py (`clips`, `route_clip`, `wall_clip`, `plate_clip`),
    fs_brakes.py (`line_plan`'s clips, `straight_point`, `line_clip`),
    stage_systems.py (the hoses split at their last clip become one route
@@ -179,9 +111,6 @@ the chosen ones solid; a click toggles one, and Place runs `clip_route`.
 
 | stage | what | agent-days |
 |---|---|---|
-| 1 | length per span, its report and motion rows, format | 4 |
-| 2 | `directions` advice in the report and the fold's error | 2 |
-| 3 | `swivel_deg`, held over a motion | 3 |
 | 4 | `route_clip_sites`: windows, rules, candidates on surfaces | 5 |
 | 5 | `clip_route`, stand-offs, the joint or bolt | 3 |
 | 6 | sites over a motion study | 2 |
@@ -190,20 +119,6 @@ the chosen ones solid; a click toggles one, and Place runs `clip_route`.
 
 ## Verification
 
-- `tests/test_route.cpp`: a hose through two clips with 40 mm stated on
-  its tail puts the 40 mm there and leaves the other spans taut; the same
-  length as route slack lands where it did before (a route without
-  `spans` solves bit for bit as it does now, on the car's runs too). A
-  span between two non-consecutive stops refused naming the stops; a
-  stated span under its reach refused; `fixed_length_mm` less the stated
-  spans under the rest's reach is `does_not_reach`.
-- `tests/test_route_motion.cpp`: `length_change` per stated span; a
-  swivel's direction chosen at the worst sample and the same at every
-  sample.
-- Directions: two facing coaxial ports with slack report the turn that
-  takes it, and turning the port by that angle builds at the radius
-  reported, within 5 %. A stop with `swivel_deg` builds where the fixed
-  one folds, and never turns past its cone.
 - `tests/test_route_sites.cpp`: a hose running 20 mm beside a 1 m plate
   with `spacing_mm` 250 gets three supports, each seated, spans within the
   spacing; a gap in the plate moves a site to its window's edge; a window
@@ -216,8 +131,6 @@ the chosen ones solid; a click toggles one, and Place runs `clip_route`.
   held in `check_attachment`, one undo removes clips, stops and joints
   together; a site needing a spacer refused with nothing placed
   (`refused_calls_smoke`).
-- The vNEXT goldens round-trip; a saved solution from before the revision
-  is read as none.
 - GUI: `route/clip_sites_are_found_and_placed`,
   `route/a_span_takes_its_own_slack`.
 - fs_ev: the loom's and hoses' clips come from `route_clip_sites` on the

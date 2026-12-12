@@ -106,7 +106,9 @@ static constexpr MethodDoc RoutingMethods[] = {
      "build. `slack_pct` or `fixed_length_mm` replaces the length mode "
      "(slack_pct 0: taut). `nodes` without `segments` makes it a chain "
      "again; `segments` replaces the tree; `spans` replaces per-span "
-     "lengths (`spans: []` clears); `wires`, `sleeve`, `fill` as "
+     "lengths (`spans: []` clears); new `nodes` keep the stated spans, "
+     "by node id, and are refused naming a span they no longer fit; "
+     "`wires`, `sleeve`, `fill` as "
      "set_route_wires. `clearance_mm` is kept by the solve, as add_route "
      "says. Returns the route, as add_route does.",
      "route:int|string, kind?:@route_kinds, nodes?:object[], "
@@ -150,7 +152,8 @@ static constexpr MethodDoc RoutingMethods[] = {
      "(the nearest point of the centreline, by arc length; the ends stay "
      "the ends): a clip dropped on a hose. On a tree the node goes where it "
      "falls on the nearest branch, its segment split, and `after` is "
-     "refused. Refused, changing nothing, when "
+     "refused. A stop inside a stated span is refused naming the span "
+     "(set_route its `spans` with the stop). Refused, changing nothing, when "
      "the route would not build. Returns the route with `node`, the new "
      "node's id.",
      "route:int|string, node:object, after?:int", NoFlags,
@@ -175,10 +178,15 @@ static constexpr MethodDoc RoutingMethods[] = {
      "narrows the bodies a clearance is measured against in this report "
      "(the run is the document's: it is not steered again). `centreline: "
      "true` adds each branch's sampled centreline {nodes, points_mm}. "
-     "`directions: true` adds per stop ending a failing (`bend_radius`, "
-     "`builds`) or folded span {node, direction, angle_deg, radius_mm, "
-     "sample?}: the direction within 90 degrees of its Z raising the "
-     "tightest radius most. "
+     "`directions: true` adds per stop ending a span under its bend "
+     "radius or folded {node, direction, angle_deg, radius_mm?, sample?}: "
+     "the direction within 90 degrees of where it points (as turned, with "
+     "swivel_deg) that raises the tightest radius of its spans most, each "
+     "turn built as the solve builds it (radius_mm absent: straight); with "
+     "`study`, at each sample whose bend_radius or builds row fails, the "
+     "route held as the motion holds it. A stop no turn helps has no row, "
+     "and `directions_note` says why there is none (a hard line, nothing "
+     "fails, or no turn helps). "
      "`study` (a motion study id, its run stored and current) checks "
      "them OVER THE MOTION instead (docs/assemblies/routing.md"
      "#over-a-motion): at every sample the assembly is posed as the run "
@@ -1027,6 +1035,92 @@ void AttachBrokenRoutes(ui::AppState& state, const Document& part, json& out) {
 
 namespace {
 
+// route_report's `directions` (docs/assemblies/routing.md#checks): per stop
+// ending a failing span, the turn that raises its tightest radius most --
+// where its parts stand now, or with `motion` at each sample whose
+// `bend_radius` or `builds` row fails, built as the motion builds it there
+// (ResolveHeld). `directions_note` says why there is no row.
+void AdviseInto(ui::AppState& state, const AssemblyDocument& a, const Route& r,
+                const std::vector<RouteCheck>& checks,
+                const motion::Result* run, const route::RouteMotion* motion,
+                RouteReportRow& row) {
+  std::vector<RouteDirectionAdvice> rows;
+  const auto add = [&](const route::DirectionAdvice& adv, int sample) {
+    for (const RouteDirectionAdvice& ex : rows)
+      if (ex.node == adv.node && ex.sample.value_or(-1) == sample)
+        return;
+    RouteDirectionAdvice da;
+    da.node = adv.node;
+    da.direction = Xyz(adv.direction);
+    da.angle_deg = adv.angleDeg;
+    if (std::isfinite(adv.radiusMm))
+      da.radius_mm = adv.radiusMm;
+    if (sample >= 0)
+      da.sample = sample;
+    rows.push_back(da);
+  };
+  if (r.kind == RouteKind::Rigid) {
+    row.directions = std::move(rows);
+    row.directions_note = "a hard line's stops hold their frames' "
+                          "directions: it bends where its via points are, "
+                          "so no turn is advised";
+    return;
+  }
+  std::string why;
+  const auto sec = route::ResolveSection(r, state.projectRouteTypes, &why);
+  bool failing = false;
+  if (!sec) {
+    row.directions = std::move(rows);
+    row.directions_note = why;
+    return;
+  }
+  if (motion == nullptr) {
+    failing = !r.error.empty() || !r.solved;
+    for (const RouteCheck& ck : checks)
+      failing = failing || (ck.name == "bend_radius" && ck.status == "fail");
+    if (failing) {
+      const route::Resolution res =
+          route::Resolve(a, r, *sec, ui::PartResolverFor(state),
+                         ui::AssemblyResolverFor(state));
+      if (res.error.empty())
+        for (const route::DirectionAdvice& adv : route::AdviseDirections(
+                 r, *sec, res, r.solved ? r.solved.get() : nullptr))
+          add(adv, -1);
+    }
+  } else if (motion->error.empty()) {
+    std::vector<int> samples;
+    for (const route::Check& ck : motion->checks)
+      if ((ck.name == "bend_radius" || ck.name == "builds") &&
+          ck.status == "fail" && ck.sample >= 0 &&
+          std::find(samples.begin(), samples.end(), ck.sample) == samples.end())
+        samples.push_back(ck.sample);
+    failing = !samples.empty();
+    for (const int si : samples) {
+      if (static_cast<size_t>(si) >= run->samples.size() ||
+          !run->samples[si].solved)
+        continue;
+      const AssemblyDocument posed = route::PosedAt(a, run->samples[si]);
+      const route::Resolution res =
+          route::ResolveHeld(*motion, posed, *sec, ui::PartResolverFor(state),
+                             ui::AssemblyResolverFor(state));
+      if (!res.error.empty())
+        continue;
+      for (const route::DirectionAdvice& adv :
+           route::AdviseDirections(motion->heldRoute, *sec, res, nullptr))
+        add(adv, si);
+    }
+  }
+  if (!failing)
+    row.directions_note = "no span fails its bend radius or folds: no turn "
+                          "is needed";
+  else if (rows.empty())
+    row.directions_note =
+        "no stop ending a failing span raises its tightest radius by "
+        "turning within 90 degrees of where it points: move a node, or add "
+        "a via point off the line";
+  row.directions = std::move(rows);
+}
+
 RouteReport RouteReportOf(ui::AppState& state, const json& params) {
   const RpcParams p(params);
   {
@@ -1212,6 +1306,13 @@ RouteReport RouteReportOf(ui::AppState& state, const json& params) {
             }
             if (pr.steered > 0)
               pj.steered = pr.steered;
+            if (!pr.turned.empty()) {
+              std::vector<RoutePoseStop> stops;
+              for (const route::SolvedNode& sn : pr.turned)
+                stops.push_back(
+                    {sn.id, Xyz(sn.z.value_or(glm::dvec3(0.0))), sn.turnedDeg});
+              pj.nodes = std::move(stops);
+            }
           }
           row.poses = std::move(poses);
         }
@@ -1226,99 +1327,8 @@ RouteReport RouteReportOf(ui::AppState& state, const json& params) {
         }
         row.centreline = std::move(cl);
       }
-      if (directions && r->kind != RouteKind::Rigid) {
-        std::vector<RouteDirectionAdvice> dirAdvice;
-        std::string dw;
-        const auto sec =
-            route::ResolveSection(*r, state.projectRouteTypes, &dw);
-        if (sec) {
-          if (run == nullptr) {
-            bool need = !r->error.empty() || !r->solved;
-            for (const RouteCheck& ck : checks)
-              if (ck.name == "bend_radius" && ck.status == "fail")
-                need = true;
-            if (need) {
-              const route::Resolution res =
-                  route::Resolve(a, *r, *sec, ui::PartResolverFor(state),
-                                 ui::AssemblyResolverFor(state));
-              if (res.error.empty()) {
-                for (const route::DirectionAdvice& adv :
-                     route::AdviseDirections(*r, *sec, res,
-                                             r->solved ? r->solved.get()
-                                                       : nullptr)) {
-                  RouteDirectionAdvice da;
-                  da.node = adv.node;
-                  da.direction = Xyz(adv.direction);
-                  da.angle_deg = adv.angleDeg;
-                  da.radius_mm = adv.radiusMm;
-                  dirAdvice.push_back(da);
-                }
-              }
-            }
-          } else {
-            const route::RouteMotion& mo = motions[k];
-            if (mo.error.empty()) {
-              std::vector<int> failSamples;
-              for (const route::Check& ck : mo.checks)
-                if ((ck.name == "bend_radius" || ck.name == "builds") &&
-                    ck.status == "fail" && ck.sample >= 0) {
-                  if (std::find(failSamples.begin(), failSamples.end(),
-                                ck.sample) == failSamples.end())
-                    failSamples.push_back(ck.sample);
-                }
-              Route held = *r;
-              if (!held.fixedLengthMm && held.segments.empty() && r->solved) {
-                held.fixedLengthMm = r->solved->lengthMm;
-                held.slackPct.reset();
-                for (RouteSpan& sp : held.spans) {
-                  if (sp.lengthMm)
-                    continue;
-                  double cut = 0.0;
-                  for (const route::Solved::Segment& sg : r->solved->segments)
-                    if (sg.span && ((sg.span->first == sp.from &&
-                                     sg.span->second == sp.to) ||
-                                    (sg.span->first == sp.to &&
-                                     sg.span->second == sp.from)))
-                      cut += sg.lengthMm;
-                  if (cut > 0.0) {
-                    sp.lengthMm = cut;
-                    sp.slackPct.reset();
-                  }
-                }
-              }
-              for (const int si : failSamples) {
-                if (si < 0 || static_cast<size_t>(si) >= run->samples.size() ||
-                    !run->samples[si].solved)
-                  continue;
-                const AssemblyDocument posed =
-                    route::PosedAt(a, run->samples[si]);
-                const route::Resolution res = route::Resolve(
-                    posed, held, *sec, ui::PartResolverFor(state),
-                    ui::AssemblyResolverFor(state));
-                if (!res.error.empty())
-                  continue;
-                for (const route::DirectionAdvice& adv :
-                     route::AdviseDirections(held, *sec, res, nullptr)) {
-                  bool seen = false;
-                  for (const RouteDirectionAdvice& ex : dirAdvice)
-                    if (ex.node == adv.node && ex.sample == si)
-                      seen = true;
-                  if (!seen) {
-                    RouteDirectionAdvice da;
-                    da.node = adv.node;
-                    da.direction = Xyz(adv.direction);
-                    da.angle_deg = adv.angleDeg;
-                    da.radius_mm = adv.radiusMm;
-                    da.sample = si;
-                    dirAdvice.push_back(da);
-                  }
-                }
-              }
-            }
-          }
-        }
-        row.directions = std::move(dirAdvice);
-      }
+      if (directions)
+        AdviseInto(state, a, *r, checks, run, run ? &motions[k] : nullptr, row);
       row.pass = pass;
       all = all && pass;
     }
@@ -1452,9 +1462,17 @@ std::optional<json> HandleRoutingRpc(ui::AppState& state, const std::string& m,
     if (p.contains("nodes")) {
       r.nodes = NodesArg(state, a, p.at("nodes"));
       r.segments.clear(); // a chain again, unless `segments` says otherwise
-      r.spans.clear();
     }
     ReadRouteFields(p, r, false);
+    // New nodes keep the route's stated spans (by node id); one they no
+    // longer fit is refused, not dropped.
+    if (p.contains("nodes") && !p.contains("spans") && !r.spans.empty())
+      if (const std::string why = route::ShapeRefusal(r);
+          why.rfind("spans[", 0) == 0)
+        throw std::runtime_error(
+            "set_route: the route's stated `spans` do not fit the new "
+            "`nodes`: " +
+            why + " -- give `spans` with the nodes (`spans: []` drops them)");
     std::string why;
     if (!ui::SetRoute(state, id, std::move(r), &why))
       throw std::runtime_error("set_route: " + why);

@@ -201,13 +201,29 @@ that family that bends least:
   the shortfall, and a route left so by a move is errored with it.
 - **Per-span lengths (`spans`).** A flexible route may list `{from, to,
   slack_pct? | length_mm?}` on consecutive stops with no stop between them
-  (on a tree, lying within one branch; non-consecutive or invalid pairs
-  are refused naming the valid consecutive stops). Each stated span is
-  solved alone at its own length (`taut * (1 + slack_pct / 100)` or
-  `length_mm`, errored if shorter than reach), and the unstated spans
-  share the route's `slack_pct` or remaining `fixed_length_mm` (`does_not_reach`
-  naming the remaining spans if short). Routes without `spans` take the
-  unchanged path above.
+  (via points inside are its own; on a tree, within one branch; any other
+  pair is refused naming the consecutive stops). Each stated span is given
+  its own length -- its taut length (stubs included) times 1 +
+  `slack_pct`/100, or `length_mm`, which stays when its ends move (the cut
+  tail to a moving end) -- placed over its segments by the same rule as
+  above, its vias turning to take it; one shorter than its reach is
+  `does_not_reach`, naming it. The rest of the run shares the route's
+  `slack_pct`, or its `fixed_length_mm` less the stated spans (a remainder
+  under the rest's reach is `does_not_reach` naming those spans; with
+  every span stated, the fixed length must equal theirs). The route's
+  `length_mode` is its own, the rest's. A route that states no span solves
+  exactly as before spans existed (`tests/test_route_spans.cpp` holds its
+  runs bit for bit). New `nodes` keep the stated spans, by node id: a span
+  they no longer fit is refused, named, not dropped; a stop inserted
+  inside a span, or the removal of a span's end, is refused naming it.
+- **A stop free to turn (`swivel_deg`).** Its direction is searched within
+  its cone (or about its `about` axis) by two angles in turn, each
+  candidate built as the solve builds the whole branch, and the one whose
+  spans bend least tightly -- keeping a clearance first -- is taken, a
+  little in favour of the smaller turn; then the branch is solved with it
+  held there, so a soft via near it relaxes against the turned stub, and a
+  tree is solved again so a breakout's trunk runs from where its ends
+  point. The node answers `z` as turned and `turned_deg`.
 - **A fold.** A span whose direction turns back on itself -- the slack a
   span between two coaxial clips can only take by running past the second
   and back -- has radius 0, not "straight" (`hermite::MinRadius` reads a
@@ -384,10 +400,24 @@ design finding, not an error: the line is built.
 the segments ({from, to, length_mm, taut_mm, reach_mm, min_radius_mm,
 diameter_mm, branch, span?}), the length mode and a loom's wires and
 branches; `centreline: true` adds each branch's sampled centreline;
-`directions: true` adds `directions` advice per stop ending a span whose
-`bend_radius` or `builds` check fails or which folded (best direction
-within 90 degrees of its Z raising its tightest radius most, `radius_mm`,
-and `angle_deg`); `study` checks them [over a motion](#over-a-motion).
+`study` checks them [over a motion](#over-a-motion).
+
+**Which way a stop should point.** `directions: true` adds a row
+{node, direction, angle_deg, radius_mm?, sample?} per stop ending a span
+that bends under its radius or folds (`route::AdviseDirections`): the
+direction within 90 degrees of where the stop points -- where the solve
+turned it, for one with `swivel_deg` -- that raises the tightest radius of
+its spans most without making another span tighter, and that radius
+(absent: its spans run straight). Each direction tried is built as the
+solve builds the route (its own length allocation, the same two-angle
+search a swivel uses), so turning the stop's frame by `angle_deg` toward
+`direction` builds its spans at `radius_mm`. A stop no turn helps has no
+row; `directions_note` says why the list holds none or lacks one: a hard
+line (its stops hold their frames), nothing fails, or no turn helps. With
+`study` the advice is per sample whose `bend_radius` or `builds` row
+fails, the route held as the motion holds it there (`route::ResolveHeld`).
+A fold's error says the same in words: "... ; 'Inlet' turned 40 degrees
+toward +Y this span takes its length on a 34 mm radius".
 The `route` requirement kind is route_report's verdict for one route
 ([requirements](../requirements/README.md#route)).
 
@@ -560,15 +590,21 @@ each route at every sample
   placement), so a stop on a part that moves -- inside a flexible
   sub-assembly too -- moves with it;
 - the route is resolved there and built at the length it was cut to
-  (`held`): its fixed length, else the length it has now, since a hose is
-  cut once ("as cut"); when `spans` states per-span lengths, each stated
-  span keeps its own cut length while the unstated spans share the
-  remaining cut length, and `does_not_reach` and `length_change` report per
-  stated span (plus the unstated remainder). A tree has no one cut
-  length: its branches take their slack again at each sample ("slack");
-  any stop carrying `swivel_deg` picks its turned direction once at the
-  worst sample and holds that direction in its frame across all samples
-  (`poses[].nodes[].turned_deg`);
+  (`held`, `route::HoldOverMotion`): its fixed length, else the length it
+  has now, since a hose is cut once ("as cut"). With `spans`, a span
+  stating a length keeps it, one stating slack is cut to the length it has
+  now, and the rest of the run to what it has -- the spans' lengths and
+  its own, so a run whose every span states one is held at those alone,
+  never at a total the built spans must meet to the micron.
+  `does_not_reach` and `length_change` are then per stated span (`span`)
+  plus one for the rest. A tree has no one cut length: its branches take
+  their slack again at each sample ("slack");
+- a stop with `swivel_deg` is turned once, as the **worst sample** wants
+  it -- each sample solved with the stop free, the worst the one that
+  does not build, then the one keeping its clearance least, then the
+  tightest -- and held there, in its frame, at every sample: a fitting is
+  tightened once. Each pose answers it, `poses[].nodes` [{id, z,
+  turned_deg}];
 - each check keeps its worst sample, `sample`, `t` and the driver
   (`driver_deg` or `driver_mm`), and the rows a motion adds:
   `does_not_reach` (the cut length against the largest reach over the
@@ -596,7 +632,8 @@ each route at every sample
   should keep";
 - `poses` gives every sample: built, its length, its tightest radius,
   taut and reach, its clearance and nearest body, how many steering
-  points it took (`steered`), or why it did not build.
+  points it took (`steered`), each turned stop (`nodes`), or why it did
+  not build.
 
 The route parts are left out of a motion study's own clash sweep: there
 they are fixed solids while their clips move, and their clearance over the
@@ -971,6 +1008,16 @@ panel `src/ui/RoutePanel.cpp`).
 
 ## Known limits
 
+- **The car still splits its hoses.** The coolant hoses to the hub
+  motors are two routes each, split at their last clip so the moving tail
+  alone carries a cut length; a span stating its length does that in one
+  route, and the generator adopts it with the clip sites
+  ([../plans/route-clip-sites.md](../plans/route-clip-sites.md), stage 8).
+- **A swivel turns blind, then keeps clear.** A stop with `swivel_deg` is
+  turned against the run's bends first; with a clearance its branch turns
+  it again scored against the bodies near the blind run, and steering
+  starts from there. A turn that would take the run outside that region
+  is scored against what is in it.
 - **Only a route that states `clearance_mm` keeps clear**, and only of
   bodies: routes do not avoid each other (a run steered by another's
   would depend on the order they solve in). A dodge larger than the steer
@@ -1038,7 +1085,12 @@ edit with its routes against the same car without them. In the GUI: a
 branching loom is not drawn out port by port
 (`segments` through the RPC), and a hose dropped onto a frame that is not
 a clip is not told apart from one that is. Removing or moving a node has no
-RPC of its own (`set_route` with the `nodes`).
+RPC of its own (`set_route` with the `nodes`). A span's length and a
+stop's swivel have no field in the Route panel: they are set with
+`set_route {spans}` and a node's `swivel_deg` (the panel shows the route's
+own length mode, the rest of the run, and a turned stop where it points);
+the span rows and the clip-site search are
+[../plans/route-clip-sites.md](../plans/route-clip-sites.md)'s stage 7.
 
 ## Tests
 

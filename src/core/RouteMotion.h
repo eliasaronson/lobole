@@ -84,8 +84,23 @@ struct PoseRow {
   std::optional<double> clearanceMm;
   std::string nearest;
   size_t steered = 0; // the steering points the run took at this sample
-  std::vector<SolvedNode> nodes;
+  // each stop with `swivel_deg`: its id, `z` as held, and `turnedDeg`
+  std::vector<SolvedNode> turned;
 };
+
+// The route as a motion holds it (docs/assemblies/routing.md
+// #over-a-motion): cut once. A chain keeps the lengths it has now -- each
+// span stating slack is cut to the length it has, and the rest of the run,
+// when any span states nothing, to what it has (a fixed length stays). A
+// tree takes its slack again at every sample. `r.solved` is read; without
+// one only a fixed length can be held.
+struct Held {
+  Route route;
+  std::string mode;      // "bent", "fixed", "as cut", "slack"
+  double lengthMm = 0.0; // the whole run's
+};
+Held HoldOverMotion(const Route& r);
+
 struct RouteMotion {
   uint64_t route = 0;
   std::string error;  // the route could not be checked at all
@@ -94,7 +109,19 @@ struct RouteMotion {
   std::string held; // "fixed", "as cut" (slack or taut), "slack" (a tree)
   std::vector<Check> checks;
   std::vector<PoseRow> poses;
+  // What every sample built: the route held (HoldOverMotion), and each stop
+  // with `swivel_deg` the direction chosen at the worst sample, in its
+  // frame's coordinates, by node id (ResolveHeld applies them).
+  Route heldRoute;
+  std::vector<std::pair<uint64_t, glm::dvec3>> heldZ;
 };
 std::vector<RouteMotion> OverMotion(const MotionIn& in);
+
+// The held route resolved at a pose, its turned stops pointing as the
+// motion holds them (swivel spent): what OverMotion builds at that sample.
+Resolution ResolveHeld(const RouteMotion& m, const AssemblyDocument& posed,
+                       const Section& section,
+                       const assembly::PartResolver& parts,
+                       const assembly::AssemblyResolver& assemblies);
 
 } // namespace route

@@ -163,7 +163,8 @@ them:
   flexible placement; compound planets in `epicyclic`; parts from another
   project; nested tab folders (the tab bar and the format); a reference
   occurrence left out of the BOM; a quantity per sourced part.
-- **Routes:** slack per span; a search for clip sites; clearance between
+- **Routes:** a search for clip sites, and the Route panel's span rows
+  ([plans/route-clip-sites.md](plans/route-clip-sites.md)); clearance between
   routes, which do not avoid each other, waits on deciding what a route
   must clear ([routing](assemblies/routing.md)).
 - **Frame joins:** a bare pipe end joins only the nearest path, and a

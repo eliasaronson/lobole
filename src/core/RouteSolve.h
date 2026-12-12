@@ -112,9 +112,14 @@ Reach BlindReads(const Route& r, const Section& section,
 // as the solve kept it in Solved::nodeFrames).
 std::vector<SteerSeed> CarrySteering(const Solved& s, const Resolution& to);
 
-// Direction advice for a stop ending a span whose `bend_radius` or `builds`
-// row fails or which folded: the direction within 90 degrees of its Z that
-// raises the tightest radius most, the resulting radius and the angle turned.
+// Which way a stop should point (docs/assemblies/routing.md#checks): per
+// stop ending a span under its bend radius or folded, the direction within
+// 90 degrees of where it points -- where the solve turned it, for one with
+// `swivel_deg` -- that raises the tightest radius of its spans most without
+// making another span tighter, each candidate built as the solve builds it
+// (its own length allocation). A stop no turn helps is left out. `solved`:
+// the run the document has, read for which spans fail (else a blind solve's).
+// `radiusMm` infinite: its spans run straight. `sample` is the caller's.
 struct DirectionAdvice {
   uint64_t node = 0;
   glm::dvec3 direction{0.0};

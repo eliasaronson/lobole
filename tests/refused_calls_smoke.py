@@ -1634,6 +1634,32 @@ def main():
                              {"stop": {"occurrence": rocc, "frame": "P3"}}],
                    "type": "brake_hose_3_ptfe"},
                   needle="about", tab="Asm")
+            # A route with a stated span: new nodes it no longer fits, and
+            # a stop inserted inside it, are refused naming it -- the span
+            # is never dropped quietly.
+            d.call("set_active_part", part=part["name"])
+            for fname, orig, zax in (("Q1", [0, 40, 0], [1, 0, 0]),
+                                     ("Q2", [80, 40, 0], [1, 0, 0]),
+                                     ("Q3", [200, 100, 0], [-1, 0, 0]),
+                                     ("Q4", [140, 70, 0], [1, 0, 0])):
+                d.call("add_feature",
+                       feature={"type": "Frame", "name": fname,
+                                "kind": "explicit", "origin": orig,
+                                "z_axis": zax, "x_axis": [0, 0, 1]})
+            d.call("set_active_part", part="Asm")
+            q = [{"stop": {"occurrence": rocc, "frame": f}}
+                 for f in ("Q1", "Q2", "Q3", "Q4")]
+            sp = d.call("add_route", kind="hose", nodes=q[:3],
+                        type="brake_hose_3_ptfe",
+                        spans=[{"from": 2, "to": 3, "slack_pct": 10.0}])["id"]
+            check("new nodes a stated span no longer fits", "set_route",
+                  {"route": sp, "nodes": [q[0], q[2]]},
+                  needle="spans", tab="Asm")
+            check("a stop inserted inside a stated span",
+                  "insert_route_node",
+                  {"route": sp, "node": q[3], "after": 2},
+                  needle="stated span", tab="Asm")
+            d.call("remove_route", route=sp)
             d.call("set_active_part", part="Asm")
             d.call("remove_route", route=rt)
 

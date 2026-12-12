@@ -237,6 +237,16 @@ struct RouteCentreline {
 };
 LOBOLE_RESULT(RouteCentreline, nodes, points_mm)
 
+// A stop with `swivel_deg` at one sample of a motion study: the direction
+// it is held in there (chosen once, at the worst sample) and how far that
+// is turned from its frame's Z.
+struct RoutePoseStop {
+  uint64_t id;
+  std::array<double, 3> z;
+  double turned_deg;
+};
+LOBOLE_RESULT(RoutePoseStop, id, z, turned_deg)
+
 // The route at one sample of a motion study.
 struct RoutePose {
   size_t sample;
@@ -252,17 +262,20 @@ struct RoutePose {
   std::optional<double> clearance_mm;
   std::optional<std::string> nearest;
   std::optional<size_t> steered;
+  std::optional<std::vector<RoutePoseStop>> nodes;
 };
 LOBOLE_RESULT(RoutePose, sample, t, built, driver_deg, driver_mm, error,
               length_mm, min_radius_mm, taut_mm, reach_mm, clearance_mm,
-              nearest, steered)
+              nearest, steered, nodes)
 
-// Direction advice for a stop ending a failing or folded span.
+// Direction advice for a stop ending a failing or folded span: the
+// direction, the angle from where it points now, and the tightest radius
+// of its spans turned so (absent: they run straight).
 struct RouteDirectionAdvice {
   uint64_t node;
   std::array<double, 3> direction;
   double angle_deg;
-  double radius_mm;
+  std::optional<double> radius_mm;
   std::optional<int> sample;
 };
 LOBOLE_RESULT(RouteDirectionAdvice, node, direction, angle_deg, radius_mm,
@@ -293,11 +306,14 @@ struct RouteReportRow {
   std::optional<bool> moves;
   std::optional<std::vector<RoutePose>> poses;
   std::optional<std::vector<RouteDirectionAdvice>> directions;
+  // why `directions` holds no row for a stop: a hard line, nothing fails,
+  // or no turn helps
+  std::optional<std::string> directions_note;
 };
 LOBOLE_RESULT(RouteReportRow, id, name, kind, pass, checks, length_mm,
               length_mode, taut_mm, reach_mm, segments, configuration, error,
               wires, branches, mass_g, clearance_mm, nearest, centreline, study,
-              held, held_length_mm, moves, poses, directions)
+              held, held_length_mm, moves, poses, directions, directions_note)
 
 struct RouteReportStudy {
   uint64_t id;

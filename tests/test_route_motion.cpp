@@ -22,6 +22,7 @@
 #include <glm/gtc/quaternion.hpp>
 
 #include <cmath>
+#include <limits>
 #include <memory>
 
 using Catch::Matchers::ContainsSubstring;
@@ -535,8 +536,46 @@ TEST_CASE("Per-span lengths and swivel_deg work over a motion study",
     CHECK(dnr23->status == "fail");
   }
 
-  SECTION(
-      "swivel_deg selects one frame direction at worst sample and holds it") {
+  SECTION("every span stated holds over the motion at its cut lengths") {
+    // Both spans state a length, the first above taut so it is built at a
+    // length met to the solve's tolerance, not exactly: the run is held at
+    // its spans' lengths, not at a total the spans must add up to.
+    // a clip off the port's axis, so the first span can take a length
+    AddFrame(*sc->ground, "clip2", {150, 140, 0}, {0, -1, 0}, 12.0);
+    sc->ground->Regenerate();
+    RouteNode offClip = gClip;
+    offClip.at.anchor.frameId = FrameId(*sc->ground, 5);
+    Route h = Hose(*sc, std::nullopt);
+    h.section.minBendRadiusMm = 15.0;
+    h.nodes = {gPort, offClip, sPort};
+    SolveHere(*sc, h);
+    const double taut12 = h.solved->segments[0].tautMm;
+    h.spans = {{1, 2, std::nullopt, taut12 + 4.0}, {2, 3, 30.0, std::nullopt}};
+    SolveHere(*sc, h);
+    const double cut23 = h.solved->segments[1].lengthMm;
+    // the premise: the first span is built to its length only to the
+    // solve's tolerance, so a held total would not add up exactly
+    CHECK(h.solved->segments[0].lengthMm != taut12 + 4.0);
+
+    route::MotionIn in;
+    in.asmDoc = &sc->asmDoc;
+    in.parts = sc->Parts();
+    in.run = &run;
+    in.routes = {&h};
+    const auto m = route::OverMotion(in);
+    REQUIRE(m.size() == 1);
+    REQUIRE(m[0].error.empty());
+    CHECK_FALSE(m[0].heldRoute.fixedLengthMm.has_value());
+    REQUIRE(m[0].heldRoute.spans.size() == 2);
+    CHECK(*m[0].heldRoute.spans[1].lengthMm == cut23);
+    for (const route::PoseRow& p : m[0].poses) {
+      INFO("sample " << p.index << ": " << p.error);
+      CHECK(p.built);
+      CHECK(p.error.find("no span left") == std::string::npos);
+    }
+  }
+
+  SECTION("swivel_deg turns once, as the worst sample wants, and holds it") {
     Route h = Hose(*sc, std::nullopt);
     h.section.minBendRadiusMm = 80.0;
     h.slackPct = 10.0;
@@ -553,20 +592,52 @@ TEST_CASE("Per-span lengths and swivel_deg work over a motion study",
     REQUIRE(m[0].error.empty());
     REQUIRE(m[0].poses.size() == run.samples.size());
 
-    // Node 1 sits on fixed Ground so its held world direction and turnedDeg are
-    // identical at every built sample.
-    REQUIRE_FALSE(m[0].poses[0].nodes.empty());
-    REQUIRE(m[0].poses[0].nodes[0].z.has_value());
-    const glm::dvec3 firstZ = *m[0].poses[0].nodes[0].z;
-    const double firstDeg = m[0].poses[0].nodes[0].turnedDeg;
+    // Each sample solved on its own, the stop free to turn there: the
+    // worst is the one whose own best bends tightest.
+    std::string why;
+    const auto sec = route::ResolveSection(h, {}, &why);
+    REQUIRE(sec);
+    const route::Held held = route::HoldOverMotion(h);
+    size_t worst = 0;
+    double worstR = std::numeric_limits<double>::infinity();
+    std::vector<glm::dvec3> ownZ(run.samples.size());
+    for (size_t si = 0; si < run.samples.size(); si++) {
+      const AssemblyDocument posed =
+          route::PosedAt(sc->asmDoc, run.samples[si]);
+      const route::Resolution res =
+          route::Resolve(posed, held.route, *sec, sc->Parts(), nullptr);
+      REQUIRE(res.error.empty());
+      const auto s = route::Build(held.route, *sec, res, &why);
+      INFO(why);
+      REQUIRE(s);
+      REQUIRE(s->nodes[0].z);
+      ownZ[si] = *s->nodes[0].z;
+      const double r = s->minRadiusMm > 0.0
+                           ? s->minRadiusMm
+                           : std::numeric_limits<double>::infinity();
+      if (r < worstR) {
+        worstR = r;
+        worst = si;
+      }
+    }
+    // Node 1 sits on fixed Ground: held in its frame is held in the world,
+    // the same at every sample, and the worst sample's own choice.
+    const double firstDeg = m[0].poses[0].turned.at(0).turnedDeg;
     CHECK(firstDeg > 0.0);
     CHECK(firstDeg <= 45.0 + 1e-6);
     for (const route::PoseRow& p : m[0].poses) {
       REQUIRE(p.built);
-      REQUIRE(p.nodes.size() >= 1);
-      REQUIRE(p.nodes[0].z.has_value());
-      CHECK_THAT(p.nodes[0].turnedDeg, WithinAbs(firstDeg, 1e-9));
-      CHECK_THAT(glm::length(*p.nodes[0].z - firstZ), WithinAbs(0.0, 1e-6));
+      REQUIRE(p.turned.size() == 1);
+      REQUIRE(p.turned[0].z.has_value());
+      CHECK(p.turned[0].id == 1);
+      CHECK_THAT(p.turned[0].turnedDeg, WithinAbs(firstDeg, 1e-9));
+      CHECK_THAT(glm::length(*p.turned[0].z - ownZ[worst]),
+                 WithinAbs(0.0, 1e-9));
     }
+    // and it is a choice: another sample alone would turn it elsewhere
+    bool differs = false;
+    for (size_t si = 0; si < ownZ.size(); si++)
+      differs = differs || glm::length(ownZ[si] - ownZ[worst]) > 1e-6;
+    CHECK(differs);
   }
 }

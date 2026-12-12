@@ -906,6 +906,9 @@ struct ChainOut {
     double deg = 0.0;
   };
   std::vector<Turned> turned;
+  bool placed = false; // a span was given more than its taut length
+  // the segment a run that does not build folds at, when it folds
+  std::optional<size_t> foldAt;
 };
 
 void AddSampleTo(Solved::Branch& b, const glm::dvec3& p) {
@@ -1193,269 +1196,101 @@ struct StatedGroup {
   double targetCurve = 0.0, targetTotal = 0.0;
 };
 
-struct StopDirResult {
+// A direction a stop may turn to (docs/assemblies/routing.md
+// #flexible-routes): within `maxDeg` of `base` (a cone), or about `*axis` up
+// to `maxDeg` either way. `score` rates one, lower better; the search is
+// MinimiseScalar's on each of two angles in turn, a little in favour of the
+// smaller turn. The best is taken only when it scores under `current`, the
+// direction the stop has now.
+struct Turn {
   glm::dvec3 dir{0.0};
-  double minR = 0.0;
-  double angleDeg = 0.0;
   bool improved = false;
 };
-
-// Best direction for stop `k` within `maxAngleDeg` of `zBase` (or about
-// `*aboutAxis` when set): minimizes clearance violation first (when `cf` is
-// non-null), then maximizes the tightest radius of its adjacent spans.
-StopDirResult BestStopDirection(
-    const Route& r, const ChainIn& in, const std::vector<glm::dvec3>& P,
-    const std::vector<glm::dvec3>& T, double stubA, double stubB, size_t k,
-    const glm::dvec3& zBase, double maxAngleDeg, const glm::dvec3* aboutAxis,
-    const std::vector<int>& segGroup, const std::vector<StatedGroup>& groups,
-    const std::vector<double>& taut, const std::vector<double>& reach,
-    double uStubs, double uTautSum, double uReachSum, double statedSumTotal,
-    const std::function<double(size_t, const hermite::Pieces&, double, bool*)>&
-        spanViol,
-    const ChainField* cf) {
-  const std::vector<ResolvedNode>& nodes = in.nodes;
-  const size_t n = nodes.size();
-  const auto dirVec = [](const glm::dvec3& v, const glm::dvec3& fallback) {
-    const double l = glm::length(v);
-    return l > 1e-9 ? v / l : fallback;
-  };
-  const double maxRad = angles::ToRadians(maxAngleDeg);
-  const int nSamples = maxRad > 0.55 * M_PI ? 16 : 8;
-
-  // Orthonormal basis for 2D cone, or Rodrigues rotation about `*aboutAxis`.
+Turn SearchCone(const glm::dvec3& base, double maxDeg, const glm::dvec3* axis,
+                const glm::dvec3& current,
+                const std::function<double(const glm::dvec3&)>& score) {
+  const double maxRad = angles::ToRadians(maxDeg);
+  const int samples = maxRad > 0.55 * M_PI ? 16 : 8;
   const glm::dvec3 e1 = glm::normalize(
-      glm::cross(zBase, std::abs(zBase.z) < 0.9 ? glm::dvec3(0, 0, 1)
-                                                : glm::dvec3(1, 0, 0)));
-  const glm::dvec3 e2 = glm::normalize(glm::cross(zBase, e1));
-  const auto dirCone = [&](double a, double b) {
-    const double rad = std::hypot(a, b);
-    if (rad < 1e-8) {
-      const double sc = 1.0 - rad * rad / 6.0;
-      return glm::normalize(std::cos(rad) * zBase + sc * (a * e1 + b * e2));
+      glm::cross(base, std::abs(base.z) < 0.9 ? glm::dvec3(0, 0, 1)
+                                              : glm::dvec3(1, 0, 0)));
+  const glm::dvec3 e2 = glm::normalize(glm::cross(base, e1));
+  const auto dirAt = [&](double a, double b) {
+    if (axis) {
+      const glm::dvec3 ax = *axis;
+      return glm::normalize(std::cos(a) * base +
+                            std::sin(a) * glm::cross(ax, base) +
+                            (1.0 - std::cos(a)) * glm::dot(ax, base) * ax);
     }
-    return glm::normalize(std::cos(rad) * zBase +
+    const double rad = std::hypot(a, b);
+    if (rad < 1e-12)
+      return base;
+    return glm::normalize(std::cos(rad) * base +
                           (std::sin(rad) / rad) * (a * e1 + b * e2));
   };
-  const auto dirAxis = [&](double theta) {
-    const glm::dvec3 ax = *aboutAxis;
-    return glm::normalize(std::cos(theta) * zBase +
-                          std::sin(theta) * glm::cross(ax, zBase) +
-                          (1.0 - std::cos(theta)) * glm::dot(ax, zBase) * ax);
+  const auto turnOf = [&](const glm::dvec3& d) {
+    return std::acos(std::clamp(glm::dot(base, d), -1.0, 1.0));
   };
-
-  std::vector<size_t> touched;
-  if (k == 0) {
-    touched.push_back(0);
-    if (n > 2 && !nodes[1].stop && stubA > 1e-9)
-      touched.push_back(1);
-  } else if (k + 1 == n) {
-    touched.push_back(n - 2);
-    if (n > 2 && !nodes[n - 2].stop && stubB > 1e-9)
-      touched.push_back(n - 3);
+  std::map<std::pair<double, double>, double> memo;
+  const auto at = [&](double a, double b) {
+    const auto [it, fresh] = memo.try_emplace({a, b});
+    if (fresh)
+      it->second = score(dirAt(a, b)) + 1e-6 * (a * a + b * b);
+    return it->second;
+  };
+  double ga = 0.0, gb = 0.0;
+  if (axis) {
+    ga = MinimiseScalar([&](double a, double) { return at(a, 0.0); }, -maxRad,
+                        maxRad, samples);
   } else {
-    touched.push_back(k - 1);
-    touched.push_back(k);
-  }
-
-  const auto targetLenFor = [&](size_t i, double tautNew, double reachNew,
-                                bool& reachable) {
-    reachable = true;
-    if (segGroup[i] >= 0) {
-      const StatedGroup& g = groups[static_cast<size_t>(segGroup[i])];
-      const double otherTaut = g.tautCurve - taut[i];
-      const double otherReach = g.reachCurve - reach[i];
-      if (g.lengthMm) {
-        const double remG = *g.lengthMm - g.stubs;
-        if (reachNew + otherReach > remG + 1e-6) {
-          reachable = false;
-          return 0.0;
-        }
-        if (g.hi - g.lo == 1)
-          return remG;
-        const double tot = tautNew + otherTaut;
-        return std::max(reachNew, tot > 1e-9 ? remG * tautNew / tot : remG);
-      }
-      const double tot = tautNew + otherTaut;
-      const double remG =
-          (tot + g.stubs) * (1.0 + *g.slackPct / 100.0) - g.stubs;
-      if (g.hi - g.lo == 1)
-        return remG;
-      return tot > 1e-9 ? remG * tautNew / tot : tautNew;
-    }
-    const double otherTaut = uTautSum - taut[i];
-    const double otherReach = uReachSum - reach[i];
-    if (r.fixedLengthMm) {
-      const double remU = *r.fixedLengthMm - statedSumTotal - uStubs;
-      if (reachNew + otherReach > remU + 1e-6) {
-        reachable = false;
-        return 0.0;
-      }
-      const double tot = tautNew + otherTaut;
-      return std::max(reachNew, tot > 1e-9 ? remU * tautNew / tot : remU);
-    }
-    if (r.slackPct && *r.slackPct > 0.0) {
-      const double tot = tautNew + otherTaut;
-      const double remU = (tot + uStubs) * (1.0 + *r.slackPct / 100.0) - uStubs;
-      return tot > 1e-9 ? remU * tautNew / tot : tautNew;
-    }
-    return tautNew;
-  };
-
-  struct EvalOut {
-    double score = 1e12;
-    double minR = 0.0;
-    bool exact = true;
-  };
-
-  const auto evalDir = [&](const glm::dvec3& d, double reg, double against) {
-    EvalOut res;
-    std::vector<glm::dvec3> Pd = P, Td = T;
-    if (k == 0) {
-      Pd[0] = nodes[0].at + d * stubA;
-      Td[0] = d;
-      if (n > 2 && !nodes[1].stop && stubA > 1e-9)
-        Td[1] = dirVec(Pd[2] - Pd[0], Td[1]);
-    } else if (k + 1 == n) {
-      Pd[n - 1] = nodes[n - 1].at + d * stubB;
-      Td[n - 1] = -d;
-      if (n > 2 && !nodes[n - 2].stop && stubB > 1e-9)
-        Td[n - 2] = dirVec(Pd[n - 1] - Pd[n - 3], Td[n - 2]);
-    } else {
-      Td[k] = glm::dot(d, P[k + 1] - P[k - 1]) >= 0.0 ? d : -d;
-    }
-    double minR = kInfinity;
-    std::vector<std::pair<size_t, hermite::Pieces>> built;
-    built.reserve(touched.size());
-    for (const size_t i : touched) {
-      if (glm::length(Pd[i + 1] - Pd[i]) < 1e-6)
-        return res;
-      const hermite::Ends e{Pd[i], Td[i], Pd[i + 1], Td[i + 1]};
-      const hermite::Span tautSp = hermite::Taut(e);
-      const double tautLen = hermite::Length(tautSp);
-      const hermite::Csc c =
-          hermite::ArcStraightArc(e, std::max(in.rMin, 1e-3));
-      const double reachLen = c.ok ? std::min(c.lengthMm, tautLen) : tautLen;
-      bool reachable = true;
-      const double L = targetLenFor(i, tautLen, reachLen, reachable);
-      if (!reachable)
-        return res;
-      hermite::Pieces pieces;
-      if (std::abs(L - tautLen) > 1e-6 ||
-          (in.rMin > 0.0 && hermite::MinRadius(tautSp) < in.rMin)) {
-        bool met = false;
-        pieces = ShapeAt(e, tautSp, L, in.rMin, &met);
-        if (!met)
-          return res;
-      } else {
-        pieces = {tautSp};
-      }
-      const double rSeg = hermite::MinRadius(pieces);
-      minR = std::min(minR, rSeg);
-      if (cf)
-        built.push_back({i, std::move(pieces)});
-    }
-    res.minR = minR;
-    const double cap = 1e9;
-    const double rTerm = std::min(minR, cap);
-    double viol = 0.0;
-    if (cf) {
-      const double vStop = std::isfinite(against)
-                               ? std::max(0.0, (against + cap - reg) / 1e6)
-                               : kInfinity;
-      bool stopped = false;
-      for (const auto& [i, pcs] : built) {
-        const double v = spanViol(i, pcs, vStop, &stopped);
-        if (stopped) {
-          const double bnd = 1e6 * v - cap + reg;
-          if (bnd > against) {
-            res.exact = false;
-            res.score = bnd;
-            return res;
-          }
-          viol = std::max(viol, spanViol(i, pcs, kInfinity, nullptr));
-        } else {
-          viol = std::max(viol, v);
-        }
-      }
-    }
-    res.score = 1e6 * viol - rTerm + reg;
-    return res;
-  };
-
-  glm::dvec3 bestDir = zBase;
-  double bestMinR = evalDir(zBase, 0.0, kInfinity).minR;
-  double stillScore = evalDir(zBase, 0.0, kInfinity).score;
-  double bestScore = stillScore;
-  if (aboutAxis) {
-    struct Scored {
-      double value = 0.0;
-      bool exact = false;
-    };
-    std::map<double, Scored> memo;
-    const auto score = [&](double th, double against) {
-      const auto [it, fresh] = memo.try_emplace(th);
-      if (fresh || (!it->second.exact && !(it->second.value > against))) {
-        const EvalOut ev = evalDir(dirAxis(th), 1e-6 * th * th, against);
-        it->second = {ev.score, ev.exact};
-      }
-      return it->second.value;
-    };
-    const double g =
-        MinimiseScalar([&](double th, double vs) { return score(th, vs); },
-                       -maxRad, maxRad, nSamples);
-    const glm::dvec3 cand = dirAxis(g);
-    const EvalOut ev = evalDir(cand, 1e-6 * g * g, kInfinity);
-    if (ev.score < stillScore - 1e-9) {
-      bestDir = cand;
-      bestMinR = ev.minR;
-      bestScore = ev.score;
-    }
-  } else {
-    struct Scored {
-      double value = 0.0;
-      bool exact = false;
-    };
-    std::map<std::pair<double, double>, Scored> memo;
-    const auto score = [&](double a, double b, double against) {
-      const auto [it, fresh] = memo.try_emplace({a, b});
-      if (fresh || (!it->second.exact && !(it->second.value > against))) {
-        const EvalOut ev =
-            evalDir(dirCone(a, b), 1e-6 * (a * a + b * b), against);
-        it->second = {ev.score, ev.exact};
-      }
-      return it->second.value;
-    };
-    double ga = 0.0, gb = 0.0;
-    ga = MinimiseScalar([&](double a, double vs) { return score(a, gb, vs); },
-                        -maxRad, maxRad, nSamples);
+    ga = MinimiseScalar([&](double a, double) { return at(a, gb); }, -maxRad,
+                        maxRad, samples);
     const double bLim = std::sqrt(std::max(0.0, maxRad * maxRad - ga * ga));
     if (bLim > 1e-9)
-      gb = MinimiseScalar([&](double b, double vs) { return score(ga, b, vs); },
-                          -bLim, bLim, nSamples);
+      gb = MinimiseScalar([&](double b, double) { return at(ga, b); }, -bLim,
+                          bLim, samples);
     const double aLim = std::sqrt(std::max(0.0, maxRad * maxRad - gb * gb));
     if (aLim > 1e-9)
-      ga = MinimiseScalar([&](double a, double vs) { return score(a, gb, vs); },
-                          -aLim, aLim, nSamples);
-    if (std::abs(ga) > 1e-4 && std::abs(gb) > 1e-4 && bLim > 1e-9) {
-      const double bLim2 = std::sqrt(std::max(0.0, maxRad * maxRad - ga * ga));
-      if (bLim2 > 1e-9)
-        gb = MinimiseScalar(
-            [&](double b, double vs) { return score(ga, b, vs); }, -bLim2,
-            bLim2, nSamples);
-    }
-    const glm::dvec3 cand = dirCone(ga, gb);
-    const EvalOut ev = evalDir(cand, 1e-6 * (ga * ga + gb * gb), kInfinity);
-    if (ev.score < stillScore - 1e-9) {
-      bestDir = cand;
-      bestMinR = ev.minR;
-      bestScore = ev.score;
-    }
+      ga = MinimiseScalar([&](double a, double) { return at(a, gb); }, -aLim,
+                          aLim, samples);
   }
-
-  const double angDeg = angles::ToDegrees(
-      std::acos(std::clamp(glm::dot(zBase, bestDir), -1.0, 1.0)));
-  return {bestDir, bestMinR, angDeg, bestScore < stillScore - 1e-9};
+  const double t = turnOf(current);
+  const double still = score(current) + 1e-6 * t * t;
+  Turn out;
+  out.dir = current;
+  if (at(ga, gb) < still - 1e-9) {
+    out.dir = dirAt(ga, gb);
+    out.improved = true;
+  }
+  return out;
 }
+
+// Each node's stop at or before it and at or after it (SIZE_MAX: none): a
+// segment i lies in the span from prev[i] to next[i + 1].
+struct StopsAround {
+  std::vector<size_t> prev, next;
+};
+StopsAround StopsOf(const std::vector<ResolvedNode>& nodes) {
+  const size_t n = nodes.size();
+  StopsAround s{std::vector<size_t>(n, SIZE_MAX),
+                std::vector<size_t>(n, SIZE_MAX)};
+  for (size_t i = 0; i < n; i++) {
+    if (nodes[i].stop)
+      s.prev[i] = i;
+    else if (i > 0)
+      s.prev[i] = s.prev[i - 1];
+  }
+  for (size_t i = n; i-- > 0;) {
+    if (nodes[i].stop)
+      s.next[i] = i;
+    else if (i + 1 < n)
+      s.next[i] = s.next[i + 1];
+  }
+  return s;
+}
+
+bool SolveSwivelled(const Route& r, const ChainIn& in, ChainOut& out,
+                    std::string* why, const ChainField* cf, bool allowFold);
 
 std::string TowardText(const glm::dvec3& z0, const glm::dvec3& d) {
   glm::dvec3 p = d - glm::dot(d, z0) * z0;
@@ -1477,6 +1312,9 @@ bool SolveChain(const Route& r, const ChainIn& in, ChainOut& out,
                 bool allowFold = false) {
   const std::vector<ResolvedNode>& nodes = in.nodes;
   const size_t n = nodes.size();
+  for (const ResolvedNode& nd : nodes)
+    if (nd.stop && nd.swivelDeg > 0.0)
+      return SolveSwivelled(r, in, out, why, cf, allowFold);
   const double defaultStub = 1.5 * in.odMm;
   // What of span i the clearance does not measure, from each end: a stop's
   // stub and a diameter, less the end stub the span starts past
@@ -1615,7 +1453,273 @@ bool SolveChain(const Route& r, const ChainIn& in, ChainOut& out,
   };
   recomputeEnds();
 
-  // Map stated spans onto this branch's segments `0 .. n-2`.
+  const double stubs = stubA + stubB;
+  const double tautTotal = tautSum + stubs;
+  const double reachTotal = reachSum + stubs;
+  out.tautTotal = tautTotal;
+  out.reachTotal = reachTotal;
+  // The route's own length mode: a stated span's length is its own
+  // (docs/assemblies/routing.md#flexible-routes).
+  out.lengthMode = r.fixedLengthMm                     ? "fixed"
+                   : (r.slackPct && *r.slackPct > 0.0) ? "slack"
+                                                       : "taut";
+
+  // Each span's length (`target`), group by group: the stated spans each
+  // at their own, the rest sharing the route's. `shortened`: a span cut
+  // between its reach and taut.
+  std::vector<double> target = taut;
+  std::vector<char> shortened(n - 1, 0);
+  // The length `groupTarget` placed over the segments `idx` (taut
+  // `groupTaut`, reach `groupReach` between them). Shorter than taut: each
+  // between its reach and taut by the same fraction of the difference.
+  // Longer: a via point holds the run's position, not its direction -- each
+  // via inside the group turns (two angles, golden sections) to the
+  // direction whose two spans, sharing their length, bend least tightly (a
+  // cubic whose ends are held along its chord could only take the length by
+  // folding); then the extra goes in equal steps, each to the span whose
+  // taking it leaves the group's tightest radius largest (violation first,
+  // keeping a clearance).
+  const auto place = [&](const std::vector<size_t>& idx, double groupTarget,
+                         double groupTaut, double groupReach) {
+    if (idx.empty())
+      return;
+    if (groupTarget < groupTaut - 1e-6) {
+      const double frac =
+          groupTaut - groupReach > 1e-9
+              ? (groupTarget - groupReach) / (groupTaut - groupReach)
+              : 1.0;
+      for (const size_t i : idx) {
+        target[i] = reach[i] + (taut[i] - reach[i]) * frac;
+        shortened[i] = 1;
+      }
+      return;
+    }
+    double curTaut = groupTaut;
+    if (groupTarget - curTaut > 1e-6 && idx.size() > 1) {
+      const std::vector<glm::dvec3> crT = T;
+      std::vector<double> share(n - 1, 0.0);
+      for (const size_t i : idx)
+        share[i] = taut[i] * groupTarget / std::max(curTaut, 1e-9);
+      for (size_t pos = 0; pos + 1 < idx.size(); pos++) {
+        if (idx[pos] + 1 != idx[pos + 1])
+          continue;
+        const size_t v = idx[pos + 1];
+        if (nodes[v].stop)
+          continue;
+        const glm::dvec3 cr = T[v];
+        const glm::dvec3 e1 = glm::normalize(
+            glm::cross(cr, std::abs(cr.z) < 0.9 ? glm::dvec3(0, 0, 1)
+                                                : glm::dvec3(1, 0, 0)));
+        const glm::dvec3 e2 = glm::cross(cr, e1);
+        const double both = share[v - 1] + share[v];
+        const size_t v0 = v - 1;
+        double ga = 0.0, gb = 0.0;
+        // `against`: as MinimiseScalar asks (exact when no greater than it,
+        // else a value above it the score is no less than): a place that
+        // violates more than a score of `against` allows is answered as
+        // soon as its spans' probes say so. Scored cheaply: the length
+        // split by the chords, each span with equal magnitudes; the shapes
+        // are solved properly below.
+        const auto scoreOf = [&](double a, double b, double against,
+                                 bool& exact) {
+          exact = true;
+          const glm::dvec3 d =
+              glm::normalize(cr + std::tan(a) * e1 + std::tan(b) * e2);
+          const hermite::Ends e0{P[v - 1], T[v - 1], P[v], d};
+          const hermite::Ends e1_{P[v], d, P[v + 1], T[v + 1]};
+          const double c0 = glm::length(P[v] - P[v - 1]),
+                       c1 = glm::length(P[v + 1] - P[v]);
+          const hermite::Span even0{e0.p0, e0.p1, e0.t0, e0.t1};
+          const hermite::Span even1{e1_.p0, e1_.p1, e1_.t0, e1_.t1};
+          const auto a0 =
+              hermite::AtLength(e0, both * c0 / (c0 + c1), 0.0, &even0);
+          const auto a1 =
+              hermite::AtLength(e1_, both * c1 / (c0 + c1), 0.0, &even1);
+          if (!a0.met || !a1.met)
+            return 1e12;
+          const double cap = 10.0 * both;
+          const double reg = 1e-6 * (a * a + b * b);
+          double vl = 0.0;
+          if (cf) {
+            // keeping a clearance: the two spans' violation first, each
+            // asked to stop once it is more than a score under `against`
+            // can have
+            const double vStop =
+                std::isfinite(against)
+                    ? std::max(0.0, (against + cap - reg) / 1e6)
+                    : kInfinity;
+            const auto above = [&](double lb) {
+              const double bound = 1e6 * lb - cap + reg;
+              return bound > against ? std::optional<double>(bound)
+                                     : std::nullopt;
+            };
+            bool stopped = false;
+            const double first = spanViol(v0, {a0.span}, vStop, &stopped);
+            if (stopped) {
+              if (const auto bnd = above(first)) {
+                exact = false;
+                return *bnd;
+              }
+            } else {
+              const double second =
+                  spanViol(v0 + 1, {a1.span}, vStop, &stopped);
+              if (!stopped) {
+                vl = std::max(first, second);
+              } else if (const auto bnd = above(second)) {
+                exact = false;
+                return *bnd;
+              }
+            }
+            if (stopped)
+              vl = std::max(spanViol(v0, {a0.span}, kInfinity, nullptr),
+                            spanViol(v0 + 1, {a1.span}, kInfinity, nullptr));
+          }
+          return 1e6 * vl -
+                 std::min({hermite::MinRadius(a0.span),
+                           hermite::MinRadius(a1.span), cap}) +
+                 reg;
+        };
+        struct Scored {
+          double value = 0.0;
+          bool exact = false;
+        };
+        std::map<std::pair<double, double>, Scored> scored;
+        const auto score = [&](double a, double b, double against) {
+          const auto [it, fresh] = scored.try_emplace({a, b});
+          if (fresh || (!it->second.exact && !(it->second.value > against))) {
+            bool exact = true;
+            it->second.value = scoreOf(a, b, against, exact);
+            it->second.exact = exact;
+          }
+          return it->second.value;
+        };
+        constexpr double kTurn = 1.2;
+        ga = MinimiseScalar(
+            [&](double a, double vs) { return score(a, gb, vs); }, -kTurn,
+            kTurn);
+        gb = MinimiseScalar(
+            [&](double b, double vs) { return score(ga, b, vs); }, -kTurn,
+            kTurn);
+        ga = MinimiseScalar(
+            [&](double a, double vs) { return score(a, gb, vs); }, -kTurn,
+            kTurn);
+        const double still = score(0.0, 0.0, kInfinity);
+        if (score(ga, gb, still) < still)
+          T[v] = glm::normalize(cr + std::tan(ga) * e1 + std::tan(gb) * e2);
+      }
+      auto ends2 = ends;
+      auto spans2 = spans;
+      auto taut2 = taut;
+      double sum2 = 0.0;
+      for (const size_t i : idx) {
+        if (T[i] != crT[i] || T[i + 1] != crT[i + 1]) {
+          ends2[i] = {P[i], T[i], P[i + 1], T[i + 1]};
+          spans2[i] = hermite::Taut(ends2[i]);
+          taut2[i] = hermite::Length(spans2[i]);
+        }
+        sum2 += taut2[i];
+      }
+      if (sum2 < groupTarget - 1e-6) {
+        for (const size_t i : idx) {
+          ends[i] = ends2[i];
+          spans[i] = spans2[i];
+          taut[i] = taut2[i];
+        }
+        curTaut = sum2;
+      } else {
+        T = crT;
+      }
+    }
+    for (const size_t i : idx)
+      target[i] = taut[i];
+    const double extra = groupTarget - curTaut;
+    if (!(extra > 1e-6))
+      return;
+    std::vector<double> rr(n - 1, 0.0), vv(n - 1, 0.0);
+    for (const size_t i : idx) {
+      rr[i] = hermite::MinRadius(spans[i]);
+      vv[i] = cf == nullptr ? 0.0 : spanViol(i, {spans[i]}, kInfinity, nullptr);
+    }
+    struct Next {
+      bool known = false, met = true;
+      hermite::Span shape;
+      double r = 0.0;
+      bool vKnown = false, bound = false;
+      double v = 0.0;
+    };
+    std::vector<Next> next(n - 1);
+    const auto stepOn = [&](size_t i, double L,
+                            double stopAbove) -> const Next& {
+      Next& x = next[i];
+      if (!x.known) {
+        if (L <= taut[i] + 1e-9) {
+          x.shape = spans[i];
+        } else {
+          const auto at = hermite::AtLength(ends[i], L, 0.0, &spans[i]);
+          x.met = at.met;
+          x.shape = at.span;
+        }
+        x.r = x.met ? hermite::MinRadius(x.shape) : 0.0;
+        x.known = true;
+      }
+      if (cf == nullptr || !x.met) {
+        x.v = cf == nullptr ? 0.0 : kInfinity;
+        return x;
+      }
+      if (x.vKnown && (!x.bound || x.v > stopAbove))
+        return x;
+      bool stopped = false;
+      x.v = spanViol(i, {x.shape}, stopAbove, &stopped);
+      if (stopped && !(x.v > stopAbove)) {
+        x.v = spanViol(i, {x.shape}, kInfinity, nullptr);
+        stopped = false;
+      }
+      x.bound = stopped;
+      x.vKnown = true;
+      return x;
+    };
+    // (Shared in proportion to taut length, a long near-straight span took
+    // most of it, and a cubic whose ends point along its chord can only
+    // lengthen by folding back: a cusp.)
+    constexpr int kSteps = 24;
+    const double step = extra / kSteps;
+    for (int k = 0; k < kSteps; k++) {
+      size_t best = idx[0];
+      double bestMin = -1.0, bestOwn = -1.0, bestR = 0.0;
+      double bestV = kInfinity, bestVj = 0.0;
+      for (const size_t j : idx) {
+        const double stopAbove =
+            cf != nullptr && std::isfinite(bestV) ? bestV + 1e-9 : kInfinity;
+        const Next at = stepOn(j, target[j] + step, stopAbove);
+        const double rj = at.r, vj = at.v;
+        double m = rj, mv = vj;
+        for (const size_t i : idx)
+          if (i != j) {
+            m = std::min(m, rr[i]);
+            mv = std::max(mv, vv[i]);
+          }
+        const bool fewer = cf != nullptr && mv < bestV - 1e-9;
+        const bool same = cf == nullptr || mv <= bestV + 1e-9;
+        if (fewer ||
+            (same && (m > bestMin * (1.0 + 1e-9) ||
+                      (m >= bestMin * (1.0 - 1e-9) && rj > bestOwn)))) {
+          best = j;
+          bestMin = m;
+          bestOwn = rj;
+          bestR = rj;
+          bestV = mv;
+          bestVj = vj;
+        }
+      }
+      target[best] += step;
+      rr[best] = bestR;
+      vv[best] = bestVj;
+      next[best] = Next{};
+    }
+  };
+
+  // Stated spans (docs/assemblies/routing.md#flexible-routes) mapped onto
+  // this branch's segments `0 .. n-2`.
   std::vector<int> segGroup(n - 1, -1);
   std::vector<StatedGroup> groups;
   for (const RouteSpan& sp : r.spans) {
@@ -1628,120 +1732,54 @@ bool SolveChain(const Route& r, const ChainIn& in, ChainOut& out,
     }
     if (ia == SIZE_MAX || ib == SIZE_MAX)
       continue;
-    const size_t lo = std::min(ia, ib), hi = std::max(ia, ib);
     StatedGroup g;
-    g.lo = lo;
-    g.hi = hi;
+    g.lo = std::min(ia, ib);
+    g.hi = std::max(ia, ib);
     g.from = sp.from;
     g.to = sp.to;
     g.slackPct = sp.slackPct;
     g.lengthMm = sp.lengthMm;
-    g.stubs = (lo == 0 ? stubA : 0.0) + (hi == n - 1 ? stubB : 0.0);
-    const int gi = static_cast<int>(groups.size());
-    for (size_t i = lo; i < hi; i++)
-      segGroup[i] = gi;
+    g.stubs = (g.lo == 0 ? stubA : 0.0) + (g.hi == n - 1 ? stubB : 0.0);
+    for (size_t i = g.lo; i < g.hi; i++) {
+      segGroup[i] = static_cast<int>(groups.size());
+      g.tautCurve += taut[i];
+      g.reachCurve += reach[i];
+    }
+    g.targetTotal = g.lengthMm ? *g.lengthMm
+                               : (g.tautCurve + g.stubs) *
+                                     (1.0 + g.slackPct.value_or(0.0) / 100.0);
+    g.targetCurve = g.targetTotal - g.stubs;
     groups.push_back(g);
   }
-  const double uStubs =
-      (segGroup[0] < 0 ? stubA : 0.0) + (segGroup[n - 2] < 0 ? stubB : 0.0);
-  const auto updateGroupStats = [&](double& uTautSum, double& uReachSum,
-                                    double& statedSumTotal) {
-    uTautSum = 0.0;
-    uReachSum = 0.0;
-    statedSumTotal = 0.0;
-    for (StatedGroup& g : groups) {
-      g.tautCurve = 0.0;
-      g.reachCurve = 0.0;
-      for (size_t i = g.lo; i < g.hi; i++) {
-        g.tautCurve += taut[i];
-        g.reachCurve += reach[i];
+
+  if (groups.empty()) {
+    // The whole branch one group: a route that states no span solves as
+    // before spans existed, bit for bit.
+    double spanTotal = tautSum;
+    if (r.fixedLengthMm) {
+      if (*r.fixedLengthMm < reachTotal - 1e-6) {
+        if (why)
+          *why = "does_not_reach: its fixed length " + Fmt(*r.fixedLengthMm) +
+                 " mm is " + Fmt(reachTotal - *r.fixedLengthMm) +
+                 " mm short of the " + Fmt(reachTotal) +
+                 " mm the shortest run keeping its " + Fmt(Rmin) +
+                 " mm radius takes where its parts stand now (arc, straight, "
+                 "arc): cut it longer, or move its ends closer";
+        return false;
       }
-      if (g.lengthMm) {
-        g.targetTotal = *g.lengthMm;
-      } else {
-        g.targetTotal =
-            (g.tautCurve + g.stubs) * (1.0 + g.slackPct.value_or(0.0) / 100.0);
-      }
-      g.targetCurve = g.targetTotal - g.stubs;
-      statedSumTotal += g.targetTotal;
+      spanTotal = *r.fixedLengthMm - stubs;
+    } else if (r.slackPct && *r.slackPct > 0.0) {
+      spanTotal = tautTotal * (1.0 + *r.slackPct / 100.0) - stubs;
     }
+    std::vector<size_t> all(n - 1);
     for (size_t i = 0; i + 1 < n; i++)
-      if (segGroup[i] < 0) {
-        uTautSum += taut[i];
-        uReachSum += reach[i];
-      }
-  };
-
-  // Swivel stops (`swivel_deg`): turn each within its cone (or about `about`)
-  // to minimize clearance violation first, then maximize tightest radius.
-  size_t swivelCount = 0;
-  for (size_t i = 0; i < n; i++)
-    if (nodes[i].stop && nodes[i].swivelDeg > 0.0)
-      swivelCount++;
-  if (swivelCount > 0) {
-    std::vector<glm::dvec3> zCur(n);
-    std::vector<double> turnedDeg(n, 0.0);
-    for (size_t i = 0; i < n; i++)
-      zCur[i] = nodes[i].z;
-    const int sweeps = swivelCount > 1 ? 2 : 1;
-    for (int sw = 0; sw < sweeps; sw++) {
-      bool anyMoved = false;
-      for (size_t k = 0; k < n; k++) {
-        if (!nodes[k].stop || !(nodes[k].swivelDeg > 0.0))
-          continue;
-        double uTaut = 0.0, uReach = 0.0, statedSum = 0.0;
-        updateGroupStats(uTaut, uReach, statedSum);
-        const StopDirResult res = BestStopDirection(
-            r, in, P, T, stubA, stubB, k, nodes[k].z, nodes[k].swivelDeg,
-            nodes[k].hasSwivelAxis ? &nodes[k].swivelAxis : nullptr, segGroup,
-            groups, taut, reach, uStubs, uTaut, uReach, statedSum, spanViol,
-            cf);
-        if (res.improved && glm::length(res.dir - zCur[k]) > 1e-7) {
-          zCur[k] = res.dir;
-          turnedDeg[k] = res.angleDeg;
-          if (k == 0) {
-            P[0] = nodes[0].at + res.dir * stubA;
-            T[0] = res.dir;
-            if (n > 2 && !nodes[1].stop && stubA > 1e-9)
-              T[1] = dir(P[2] - P[0], T[1]);
-          } else if (k + 1 == n) {
-            P[n - 1] = nodes[n - 1].at + res.dir * stubB;
-            T[n - 1] = -res.dir;
-            if (n > 2 && !nodes[n - 2].stop && stubB > 1e-9)
-              T[n - 2] = dir(P[n - 1] - P[n - 3], T[n - 2]);
-          } else {
-            T[k] = glm::dot(res.dir, P[k + 1] - P[k - 1]) >= 0.0 ? res.dir
-                                                                 : -res.dir;
-          }
-          recomputeEnds();
-          anyMoved = true;
-        }
-      }
-      if (!anyMoved)
-        break;
-    }
-    for (size_t k = 0; k < n; k++)
-      if (nodes[k].stop && nodes[k].swivelDeg > 0.0)
-        out.turned.push_back({nodes[k].id, zCur[k], turnedDeg[k]});
-  }
-
-  const double stubs = stubA + stubB;
-  const double tautTotal = tautSum + stubs;
-  const double reachTotal = reachSum + stubs;
-  out.tautTotal = tautTotal;
-  out.reachTotal = reachTotal;
-  std::vector<hermite::Pieces> shape(n - 1);
-  for (size_t i = 0; i + 1 < n; i++)
-    shape[i] = {spans[i]};
-
-  if (!groups.empty()) {
-    double uTautSum = 0.0, uReachSum = 0.0, statedSumTotal = 0.0;
-    updateGroupStats(uTautSum, uReachSum, statedSumTotal);
+      all[i] = i;
+    place(all, spanTotal, tautSum, reachSum);
+  } else {
+    double statedTotal = 0.0, uTaut = 0.0, uReach = 0.0;
     std::vector<size_t> unstated;
-    for (size_t i = 0; i + 1 < n; i++)
-      if (segGroup[i] < 0)
-        unstated.push_back(i);
     for (const StatedGroup& g : groups) {
+      statedTotal += g.targetTotal;
       const double gReachTotal = g.reachCurve + g.stubs;
       if (g.lengthMm && *g.lengthMm < gReachTotal - 1e-6) {
         if (why)
@@ -1755,598 +1793,80 @@ bool SolveChain(const Route& r, const ChainIn& in, ChainOut& out,
         return false;
       }
     }
-    double uTargetCurve = uTautSum;
+    for (size_t i = 0; i + 1 < n; i++)
+      if (segGroup[i] < 0) {
+        unstated.push_back(i);
+        uTaut += taut[i];
+        uReach += reach[i];
+      }
+    const double uStubs =
+        (segGroup[0] < 0 ? stubA : 0.0) + (segGroup[n - 2] < 0 ? stubB : 0.0);
+    double uTarget = uTaut;
     if (r.fixedLengthMm) {
-      out.lengthMode = "fixed";
-      const double remTotal = *r.fixedLengthMm - statedSumTotal;
+      const double rest = *r.fixedLengthMm - statedTotal;
       if (unstated.empty()) {
-        if (remTotal < -1e-6) {
+        if (std::abs(rest) > 1e-6) {
           if (why)
-            *why = "does_not_reach: its fixed length " + Fmt(*r.fixedLengthMm) +
-                   " mm is " + Fmt(-remTotal) +
-                   " mm short of the stated spans (" + Fmt(statedSumTotal) +
-                   " mm)";
+            *why = rest < 0.0
+                       ? "does_not_reach: its fixed length " +
+                             Fmt(*r.fixedLengthMm) + " mm is " + Fmt(-rest) +
+                             " mm short of its stated spans (" +
+                             Fmt(statedTotal) + " mm)"
+                       : "its fixed length " + Fmt(*r.fixedLengthMm) +
+                             " mm leaves " + Fmt(rest) +
+                             " mm with no span left to take it: every span "
+                             "states its own length (drop `fixed_length_mm`, "
+                             "or a span's)";
           return false;
         }
-        if (remTotal > 1e-6) {
-          if (why)
-            *why = "its fixed length " + Fmt(*r.fixedLengthMm) + " mm leaves " +
-                   Fmt(remTotal) + " mm with no unstated span to take it";
-          return false;
-        }
-        uTargetCurve = 0.0;
       } else {
-        const double uReachTotal = uReachSum + uStubs;
-        if (remTotal < uReachTotal - 1e-6) {
+        const double uReachTotal = uReach + uStubs;
+        if (rest < uReachTotal - 1e-6) {
           std::string names;
-          for (size_t k = 0; k < unstated.size(); k++) {
-            if (k > 0)
-              names += ", ";
-            names += nodes[unstated[k]].label + " to " +
+          for (size_t k = 0; k < unstated.size(); k++)
+            names += (k > 0 ? ", " : "") + nodes[unstated[k]].label + " to " +
                      nodes[unstated[k] + 1].label;
-          }
           if (why)
             *why = "does_not_reach: fixed_length_mm " + Fmt(*r.fixedLengthMm) +
-                   " mm less the stated spans (" + Fmt(statedSumTotal) +
-                   " mm) leaves " + Fmt(remTotal) +
+                   " mm less the stated spans (" + Fmt(statedTotal) +
+                   " mm) leaves " + Fmt(rest) +
                    " mm for the remaining spans (" + names + "), which is " +
-                   Fmt(uReachTotal - remTotal) + " mm short of the " +
+                   Fmt(uReachTotal - rest) + " mm short of the " +
                    Fmt(uReachTotal) + " mm their shortest run keeping its " +
                    Fmt(Rmin) + " mm radius takes";
           return false;
         }
-        uTargetCurve = remTotal - uStubs;
+        uTarget = rest - uStubs;
       }
     } else if (r.slackPct && *r.slackPct > 0.0) {
-      out.lengthMode = "slack";
-      uTargetCurve = (uTautSum + uStubs) * (1.0 + *r.slackPct / 100.0) - uStubs;
-    } else {
-      bool anyFixed = false, anySlack = false;
-      for (const StatedGroup& g : groups) {
-        anyFixed = anyFixed || g.lengthMm.has_value();
-        anySlack = anySlack || (g.slackPct && *g.slackPct > 0.0);
-      }
-      out.lengthMode = anyFixed ? "fixed" : (anySlack ? "slack" : "taut");
+      uTarget = (uTaut + uStubs) * (1.0 + *r.slackPct / 100.0) - uStubs;
     }
-
-    // Turn vias inside any group that has length to place, and allocate extra
-    // length per group independently.
-    const auto solveGroup = [&](const std::vector<size_t>& idx,
-                                double groupTarget, double groupTaut,
-                                double groupReach,
-                                std::vector<double>& target) -> bool {
-      if (idx.empty())
-        return true;
-      if (groupTarget < groupTaut - 1e-6) {
-        const double frac =
-            groupTaut - groupReach > 1e-9
-                ? (groupTarget - groupReach) / (groupTaut - groupReach)
-                : 1.0;
-        for (const size_t i : idx)
-          target[i] = reach[i] + (taut[i] - reach[i]) * frac;
-        return true;
-      }
-      double curTaut = groupTaut;
-      if (groupTarget - curTaut > 1e-6 && idx.size() > 1) {
-        const std::vector<glm::dvec3> crT = T;
-        std::vector<double> share(n - 1, 0.0);
-        for (const size_t i : idx)
-          share[i] = taut[i] * groupTarget / std::max(curTaut, 1e-9);
-        for (size_t pos = 0; pos + 1 < idx.size(); pos++) {
-          if (idx[pos] + 1 != idx[pos + 1])
-            continue;
-          const size_t v = idx[pos + 1];
-          if (nodes[v].stop)
-            continue;
-          const glm::dvec3 cr = T[v];
-          const glm::dvec3 e1 = glm::normalize(
-              glm::cross(cr, std::abs(cr.z) < 0.9 ? glm::dvec3(0, 0, 1)
-                                                  : glm::dvec3(1, 0, 0)));
-          const glm::dvec3 e2 = glm::cross(cr, e1);
-          const double both = share[v - 1] + share[v];
-          const size_t v0 = v - 1;
-          double ga = 0.0, gb = 0.0;
-          const auto scoreOf = [&](double a, double b, double against,
-                                   bool& exact) {
-            exact = true;
-            const glm::dvec3 d =
-                glm::normalize(cr + std::tan(a) * e1 + std::tan(b) * e2);
-            const hermite::Ends e0{P[v - 1], T[v - 1], P[v], d};
-            const hermite::Ends e1_{P[v], d, P[v + 1], T[v + 1]};
-            const double c0 = glm::length(P[v] - P[v - 1]),
-                         c1 = glm::length(P[v + 1] - P[v]);
-            const hermite::Span even0{e0.p0, e0.p1, e0.t0, e0.t1};
-            const hermite::Span even1{e1_.p0, e1_.p1, e1_.t0, e1_.t1};
-            const auto a0 =
-                hermite::AtLength(e0, both * c0 / (c0 + c1), 0.0, &even0);
-            const auto a1 =
-                hermite::AtLength(e1_, both * c1 / (c0 + c1), 0.0, &even1);
-            if (!a0.met || !a1.met)
-              return 1e12;
-            const double cap = 10.0 * both;
-            const double reg = 1e-6 * (a * a + b * b);
-            double vl = 0.0;
-            if (cf) {
-              const double vStop =
-                  std::isfinite(against)
-                      ? std::max(0.0, (against + cap - reg) / 1e6)
-                      : kInfinity;
-              const auto above = [&](double lb) {
-                const double bound = 1e6 * lb - cap + reg;
-                return bound > against ? std::optional<double>(bound)
-                                       : std::nullopt;
-              };
-              bool stopped = false;
-              const double first = spanViol(v0, {a0.span}, vStop, &stopped);
-              if (stopped) {
-                if (const auto bnd = above(first)) {
-                  exact = false;
-                  return *bnd;
-                }
-              } else {
-                const double second =
-                    spanViol(v0 + 1, {a1.span}, vStop, &stopped);
-                if (!stopped) {
-                  vl = std::max(first, second);
-                } else if (const auto bnd = above(second)) {
-                  exact = false;
-                  return *bnd;
-                }
-              }
-              if (stopped)
-                vl = std::max(spanViol(v0, {a0.span}, kInfinity, nullptr),
-                              spanViol(v0 + 1, {a1.span}, kInfinity, nullptr));
-            }
-            return 1e6 * vl -
-                   std::min({hermite::MinRadius(a0.span),
-                             hermite::MinRadius(a1.span), cap}) +
-                   reg;
-          };
-          struct Scored {
-            double value = 0.0;
-            bool exact = false;
-          };
-          std::map<std::pair<double, double>, Scored> scored;
-          const auto score = [&](double a, double b, double against) {
-            const auto [it, fresh] = scored.try_emplace({a, b});
-            if (fresh || (!it->second.exact && !(it->second.value > against))) {
-              bool exact = true;
-              it->second.value = scoreOf(a, b, against, exact);
-              it->second.exact = exact;
-            }
-            return it->second.value;
-          };
-          constexpr double kTurn = 1.2;
-          ga = MinimiseScalar(
-              [&](double a, double vs) { return score(a, gb, vs); }, -kTurn,
-              kTurn);
-          gb = MinimiseScalar(
-              [&](double b, double vs) { return score(ga, b, vs); }, -kTurn,
-              kTurn);
-          ga = MinimiseScalar(
-              [&](double a, double vs) { return score(a, gb, vs); }, -kTurn,
-              kTurn);
-          const double still = score(0.0, 0.0, kInfinity);
-          if (score(ga, gb, still) < still)
-            T[v] = glm::normalize(cr + std::tan(ga) * e1 + std::tan(gb) * e2);
-        }
-        auto ends2 = ends;
-        auto spans2 = spans;
-        auto taut2 = taut;
-        double sum2 = 0.0;
-        for (const size_t i : idx) {
-          if (T[i] != crT[i] || T[i + 1] != crT[i + 1]) {
-            ends2[i] = {P[i], T[i], P[i + 1], T[i + 1]};
-            spans2[i] = hermite::Taut(ends2[i]);
-            taut2[i] = hermite::Length(spans2[i]);
-          }
-          sum2 += taut2[i];
-        }
-        if (sum2 < groupTarget - 1e-6) {
-          for (const size_t i : idx) {
-            ends[i] = ends2[i];
-            spans[i] = spans2[i];
-            taut[i] = taut2[i];
-          }
-          curTaut = sum2;
-        } else {
-          T = crT;
-        }
-      }
-      for (const size_t i : idx)
-        target[i] = taut[i];
-      const double extra = groupTarget - curTaut;
-      if (extra > 1e-6) {
-        if (idx.size() == 1) {
-          target[idx[0]] = groupTarget;
-          return true;
-        }
-        std::vector<double> rr(n - 1, 0.0), vv(n - 1, 0.0);
-        for (const size_t i : idx) {
-          rr[i] = hermite::MinRadius(spans[i]);
-          vv[i] =
-              cf == nullptr ? 0.0 : spanViol(i, {spans[i]}, kInfinity, nullptr);
-        }
-        struct Next {
-          bool known = false, met = true;
-          hermite::Span shape;
-          double r = 0.0;
-          bool vKnown = false, bound = false;
-          double v = 0.0;
-        };
-        std::vector<Next> next(n - 1);
-        const auto stepOn = [&](size_t i, double L,
-                                double stopAbove) -> const Next& {
-          Next& x = next[i];
-          if (!x.known) {
-            if (L <= taut[i] + 1e-9) {
-              x.shape = spans[i];
-            } else {
-              const auto at = hermite::AtLength(ends[i], L, 0.0, &spans[i]);
-              x.met = at.met;
-              x.shape = at.span;
-            }
-            x.r = x.met ? hermite::MinRadius(x.shape) : 0.0;
-            x.known = true;
-          }
-          if (cf == nullptr || !x.met) {
-            x.v = cf == nullptr ? 0.0 : kInfinity;
-            return x;
-          }
-          if (x.vKnown && (!x.bound || x.v > stopAbove))
-            return x;
-          bool stopped = false;
-          x.v = spanViol(i, {x.shape}, stopAbove, &stopped);
-          if (stopped && !(x.v > stopAbove)) {
-            x.v = spanViol(i, {x.shape}, kInfinity, nullptr);
-            stopped = false;
-          }
-          x.bound = stopped;
-          x.vKnown = true;
-          return x;
-        };
-        constexpr int kSteps = 24;
-        const double step = extra / kSteps;
-        for (int k = 0; k < kSteps; k++) {
-          size_t best = idx[0];
-          double bestMin = -1.0, bestOwn = -1.0, bestR = 0.0;
-          double bestV = kInfinity, bestVj = 0.0;
-          for (const size_t j : idx) {
-            const double stopAbove = cf != nullptr && std::isfinite(bestV)
-                                         ? bestV + 1e-9
-                                         : kInfinity;
-            const Next at = stepOn(j, target[j] + step, stopAbove);
-            const double rj = at.r, vj = at.v;
-            double m = rj, mv = vj;
-            for (const size_t i : idx)
-              if (i != j) {
-                m = std::min(m, rr[i]);
-                mv = std::max(mv, vv[i]);
-              }
-            const bool fewer = cf != nullptr && mv < bestV - 1e-9;
-            const bool same = cf == nullptr || mv <= bestV + 1e-9;
-            if (fewer ||
-                (same && (m > bestMin * (1.0 + 1e-9) ||
-                          (m >= bestMin * (1.0 - 1e-9) && rj > bestOwn)))) {
-              best = j;
-              bestMin = m;
-              bestOwn = rj;
-              bestR = rj;
-              bestV = mv;
-              bestVj = vj;
-            }
-          }
-          target[best] += step;
-          rr[best] = bestR;
-          vv[best] = bestVj;
-          next[best] = Next{};
-        }
-      }
-      return true;
-    };
-
-    std::vector<double> target = taut;
     for (const StatedGroup& g : groups) {
       std::vector<size_t> idx;
       for (size_t i = g.lo; i < g.hi; i++)
         idx.push_back(i);
-      (void)solveGroup(idx, g.targetCurve, g.tautCurve, g.reachCurve, target);
+      place(idx, g.targetCurve, g.tautCurve, g.reachCurve);
     }
-    (void)solveGroup(unstated, uTargetCurve, uTautSum, uReachSum, target);
-    for (size_t i = 0; i + 1 < n; i++) {
-      shape[i] = {spans[i]};
-      if (std::abs(target[i] - taut[i]) > 1e-6) {
-        bool met = false;
-        shape[i] = ShapeAt(ends[i], spans[i], target[i], Rmin, &met);
-        if (!met) {
-          if (why)
-            *why = "the span from " + nodes[i].label + " to " +
-                   nodes[i + 1].label + " cannot be made " + Fmt(target[i]) +
-                   " mm long";
-          return false;
-        }
-      } else if (Rmin > 0.0 && hermite::MinRadius(spans[i]) < Rmin) {
-        bool met = false;
-        shape[i] = ShapeAt(ends[i], spans[i], taut[i], Rmin, &met);
-      }
-    }
-  } else {
-    double spanTotal = tautSum;
-    bool shorter = false; // a fixed length between the reach and taut
-    if (r.fixedLengthMm) {
-      out.lengthMode = "fixed";
-      if (*r.fixedLengthMm < reachTotal - 1e-6) {
+    place(unstated, uTarget, uTaut, uReach);
+  }
+  // Each span's shape at its length.
+  std::vector<hermite::Pieces> shape(n - 1);
+  for (size_t i = 0; i + 1 < n; i++) {
+    shape[i] = {spans[i]};
+    if (shortened[i] || target[i] > taut[i] + 1e-6) {
+      out.placed = out.placed || !shortened[i];
+      bool met = false;
+      shape[i] = ShapeAt(ends[i], spans[i], target[i], Rmin, &met);
+      if (!met) {
         if (why)
-          *why = "does_not_reach: its fixed length " + Fmt(*r.fixedLengthMm) +
-                 " mm is " + Fmt(reachTotal - *r.fixedLengthMm) +
-                 " mm short of the " + Fmt(reachTotal) +
-                 " mm the shortest run keeping its " + Fmt(Rmin) +
-                 " mm radius takes where its parts stand now (arc, straight, "
-                 "arc): cut it longer, or move its ends closer";
+          *why = "the span from " + nodes[i].label + " to " +
+                 nodes[i + 1].label + " cannot be made " + Fmt(target[i]) +
+                 " mm long";
         return false;
       }
-      spanTotal = *r.fixedLengthMm - stubs;
-      shorter = spanTotal < tautSum - 1e-6;
-    } else if (r.slackPct && *r.slackPct > 0.0) {
-      out.lengthMode = "slack";
-      spanTotal = tautTotal * (1.0 + *r.slackPct / 100.0) - stubs;
-    } else {
-      out.lengthMode = "taut";
-    }
-    if (shorter) {
-      const double frac = tautSum - reachSum > 1e-9
-                              ? (spanTotal - reachSum) / (tautSum - reachSum)
-                              : 1.0;
-      for (size_t i = 0; i + 1 < n; i++) {
-        const double L = reach[i] + (taut[i] - reach[i]) * frac;
-        bool met = false;
-        shape[i] = ShapeAt(ends[i], spans[i], L, Rmin, &met);
-        if (!met) {
-          if (why)
-            *why = "the span from " + nodes[i].label + " to " +
-                   nodes[i + 1].label + " cannot be made " + Fmt(L) +
-                   " mm long";
-          return false;
-        }
-      }
-    } else {
-      if (spanTotal - tautSum > 1e-6) {
-        const std::vector<glm::dvec3> crT = T;
-        std::vector<double> share(n - 1);
-        for (size_t i = 0; i + 1 < n; i++)
-          share[i] = taut[i] * spanTotal / std::max(tautSum, 1e-9);
-        for (size_t v = 1; v + 1 < n; v++) {
-          if (nodes[v].stop)
-            continue;
-          const glm::dvec3 cr = T[v];
-          const glm::dvec3 e1 = glm::normalize(
-              glm::cross(cr, std::abs(cr.z) < 0.9 ? glm::dvec3(0, 0, 1)
-                                                  : glm::dvec3(1, 0, 0)));
-          const glm::dvec3 e2 = glm::cross(cr, e1);
-          const double both = share[v - 1] + share[v];
-          const size_t v0 = v - 1;
-          double ga = 0.0, gb = 0.0;
-          const auto scoreOf = [&](double a, double b, double against,
-                                   bool& exact) {
-            exact = true;
-            const glm::dvec3 d =
-                glm::normalize(cr + std::tan(a) * e1 + std::tan(b) * e2);
-            const hermite::Ends e0{P[v - 1], T[v - 1], P[v], d};
-            const hermite::Ends e1_{P[v], d, P[v + 1], T[v + 1]};
-            const double c0 = glm::length(P[v] - P[v - 1]),
-                         c1 = glm::length(P[v + 1] - P[v]);
-            const hermite::Span even0{e0.p0, e0.p1, e0.t0, e0.t1};
-            const hermite::Span even1{e1_.p0, e1_.p1, e1_.t0, e1_.t1};
-            const auto a0 =
-                hermite::AtLength(e0, both * c0 / (c0 + c1), 0.0, &even0);
-            const auto a1 =
-                hermite::AtLength(e1_, both * c1 / (c0 + c1), 0.0, &even1);
-            if (!a0.met || !a1.met)
-              return 1e12;
-            const double cap = 10.0 * both;
-            const double reg = 1e-6 * (a * a + b * b);
-            double vl = 0.0;
-            if (cf) {
-              const double vStop =
-                  std::isfinite(against)
-                      ? std::max(0.0, (against + cap - reg) / 1e6)
-                      : kInfinity;
-              const auto above = [&](double lb) {
-                const double bound = 1e6 * lb - cap + reg;
-                return bound > against ? std::optional<double>(bound)
-                                       : std::nullopt;
-              };
-              bool stopped = false;
-              const double first = spanViol(v0, {a0.span}, vStop, &stopped);
-              if (stopped) {
-                if (const auto bnd = above(first)) {
-                  exact = false;
-                  return *bnd;
-                }
-              } else {
-                const double second =
-                    spanViol(v0 + 1, {a1.span}, vStop, &stopped);
-                if (!stopped) {
-                  vl = std::max(first, second);
-                } else if (const auto bnd = above(second)) {
-                  exact = false;
-                  return *bnd;
-                }
-              }
-              if (stopped)
-                vl = std::max(spanViol(v0, {a0.span}, kInfinity, nullptr),
-                              spanViol(v0 + 1, {a1.span}, kInfinity, nullptr));
-            }
-            return 1e6 * vl -
-                   std::min({hermite::MinRadius(a0.span),
-                             hermite::MinRadius(a1.span), cap}) +
-                   reg;
-          };
-          struct Scored {
-            double value = 0.0;
-            bool exact = false;
-          };
-          std::map<std::pair<double, double>, Scored> scored;
-          const auto score = [&](double a, double b, double against) {
-            const auto [it, fresh] = scored.try_emplace({a, b});
-            if (fresh || (!it->second.exact && !(it->second.value > against))) {
-              bool exact = true;
-              it->second.value = scoreOf(a, b, against, exact);
-              it->second.exact = exact;
-            }
-            return it->second.value;
-          };
-          constexpr double kTurn = 1.2;
-          ga = MinimiseScalar(
-              [&](double a, double vs) { return score(a, gb, vs); }, -kTurn,
-              kTurn);
-          gb = MinimiseScalar(
-              [&](double b, double vs) { return score(ga, b, vs); }, -kTurn,
-              kTurn);
-          ga = MinimiseScalar(
-              [&](double a, double vs) { return score(a, gb, vs); }, -kTurn,
-              kTurn);
-          const double still = score(0.0, 0.0, kInfinity);
-          if (score(ga, gb, still) < still)
-            T[v] = glm::normalize(cr + std::tan(ga) * e1 + std::tan(gb) * e2);
-        }
-        auto ends2 = ends;
-        auto spans2 = spans;
-        auto taut2 = taut;
-        double sum2 = 0.0;
-        for (size_t i = 0; i + 1 < n; i++) {
-          if (T[i] != crT[i] || T[i + 1] != crT[i + 1]) {
-            ends2[i] = {P[i], T[i], P[i + 1], T[i + 1]};
-            spans2[i] = hermite::Taut(ends2[i]);
-            taut2[i] = hermite::Length(spans2[i]);
-          }
-          sum2 += taut2[i];
-        }
-        if (sum2 < spanTotal - 1e-6) {
-          ends = std::move(ends2);
-          spans = std::move(spans2);
-          taut = std::move(taut2);
-          tautSum = sum2;
-        } else {
-          T = crT;
-        }
-      }
-      std::vector<double> target = taut;
-      const double extra = spanTotal - tautSum;
-      if (extra > 1e-6) {
-        const auto radiusAt = [&](size_t i, double L) {
-          if (L <= taut[i] + 1e-9)
-            return hermite::MinRadius(spans[i]);
-          const auto at = hermite::AtLength(ends[i], L, 0.0, &spans[i]);
-          return at.met ? hermite::MinRadius(at.span) : 0.0;
-        };
-        const auto violAt = [&](size_t i, double L) {
-          if (cf == nullptr)
-            return 0.0;
-          if (L <= taut[i] + 1e-9)
-            return spanViol(i, {spans[i]}, kInfinity, nullptr);
-          const auto at = hermite::AtLength(ends[i], L, 0.0, &spans[i]);
-          return at.met ? spanViol(i, {at.span}, kInfinity, nullptr)
-                        : std::numeric_limits<double>::infinity();
-        };
-        std::vector<double> rr(n - 1), vv(n - 1, 0.0);
-        for (size_t i = 0; i + 1 < n; i++) {
-          rr[i] = radiusAt(i, target[i]);
-          vv[i] = violAt(i, target[i]);
-        }
-        struct Next {
-          bool known = false, met = true;
-          hermite::Span shape;
-          double r = 0.0;
-          bool vKnown = false, bound = false;
-          double v = 0.0;
-        };
-        std::vector<Next> next(n - 1);
-        const auto stepOn = [&](size_t i, double L,
-                                double stopAbove) -> const Next& {
-          Next& x = next[i];
-          if (!x.known) {
-            if (L <= taut[i] + 1e-9) {
-              x.shape = spans[i];
-            } else {
-              const auto at = hermite::AtLength(ends[i], L, 0.0, &spans[i]);
-              x.met = at.met;
-              x.shape = at.span;
-            }
-            x.r = x.met ? hermite::MinRadius(x.shape) : 0.0;
-            x.known = true;
-          }
-          if (cf == nullptr || !x.met) {
-            x.v = cf == nullptr ? 0.0 : std::numeric_limits<double>::infinity();
-            return x;
-          }
-          if (x.vKnown && (!x.bound || x.v > stopAbove))
-            return x;
-          bool stopped = false;
-          x.v = spanViol(i, {x.shape}, stopAbove, &stopped);
-          if (stopped && !(x.v > stopAbove)) {
-            x.v = spanViol(i, {x.shape}, kInfinity, nullptr);
-            stopped = false;
-          }
-          x.bound = stopped;
-          x.vKnown = true;
-          return x;
-        };
-        constexpr int kSteps = 24;
-        const double step = extra / kSteps;
-        for (int k = 0; k < kSteps; k++) {
-          size_t best = 0;
-          double bestMin = -1.0, bestOwn = -1.0, bestR = 0.0;
-          double bestV = std::numeric_limits<double>::infinity(), bestVj = 0.0;
-          for (size_t j = 0; j + 1 < n; j++) {
-            const double stopAbove = cf != nullptr && std::isfinite(bestV)
-                                         ? bestV + 1e-9
-                                         : kInfinity;
-            const Next at = stepOn(j, target[j] + step, stopAbove);
-            const double rj = at.r;
-            const double vj = at.v;
-            double m = rj, mv = vj;
-            for (size_t i = 0; i + 1 < n; i++)
-              if (i != j) {
-                m = std::min(m, rr[i]);
-                mv = std::max(mv, vv[i]);
-              }
-            const bool fewer = cf != nullptr && mv < bestV - 1e-9;
-            const bool same = cf == nullptr || mv <= bestV + 1e-9;
-            if (fewer ||
-                (same && (m > bestMin * (1.0 + 1e-9) ||
-                          (m >= bestMin * (1.0 - 1e-9) && rj > bestOwn)))) {
-              best = j;
-              bestMin = m;
-              bestOwn = rj;
-              bestR = rj;
-              bestV = mv;
-              bestVj = vj;
-            }
-          }
-          target[best] += step;
-          rr[best] = bestR;
-          vv[best] = bestVj;
-          next[best] = Next{};
-        }
-      }
-      for (size_t i = 0; i + 1 < n; i++) {
-        shape[i] = {spans[i]};
-        if (target[i] > taut[i] + 1e-6) {
-          bool met = false;
-          shape[i] = ShapeAt(ends[i], spans[i], target[i], Rmin, &met);
-          if (!met) {
-            if (why)
-              *why = "the span from " + nodes[i].label + " to " +
-                     nodes[i + 1].label + " cannot be made " + Fmt(target[i]) +
-                     " mm long";
-            return false;
-          }
-        } else if (Rmin > 0.0 && hermite::MinRadius(spans[i]) < Rmin) {
-          bool met = false;
-          shape[i] = ShapeAt(ends[i], spans[i], taut[i], Rmin, &met);
-        }
-      }
+    } else if (Rmin > 0.0 && hermite::MinRadius(spans[i]) < Rmin) {
+      bool met = false;
+      shape[i] = ShapeAt(ends[i], spans[i], taut[i], Rmin, &met);
     }
   }
 
@@ -2364,21 +1884,8 @@ bool SolveChain(const Route& r, const ChainIn& in, ChainOut& out,
     ht.push_back(glm::dvec3(0.0));
     AddSampleTo(b, nodes.front().at);
   }
-  // Stop-to-stop span for each segment (ignoring non-stop / steering nodes).
-  std::vector<size_t> prevStop(n, SIZE_MAX), nextStop(n, SIZE_MAX);
-  for (size_t i = 0; i < n; i++) {
-    if (nodes[i].stop)
-      prevStop[i] = i;
-    else if (i > 0)
-      prevStop[i] = prevStop[i - 1];
-  }
-  for (size_t i = n; i-- > 0;) {
-    if (nodes[i].stop)
-      nextStop[i] = i;
-    else if (i + 1 < n)
-      nextStop[i] = nextStop[i + 1];
-  }
-
+  // each segment's span: the stops before and after it
+  const StopsAround around = StopsOf(nodes);
   double minR = std::numeric_limits<double>::infinity();
   glm::dvec3 minAt = P.front();
   size_t minSpanIdx = 0;
@@ -2410,8 +1917,8 @@ bool SolveChain(const Route& r, const ChainIn& in, ChainOut& out,
     seg.minRadiusMm = std::isinf(rad) ? 0.0 : rad;
     if (!std::isinf(rad))
       seg.tightestAt = where;
-    if (prevStop[i] != SIZE_MAX && nextStop[i + 1] != SIZE_MAX)
-      seg.span = {nodes[prevStop[i]].id, nodes[nextStop[i + 1]].id};
+    if (around.prev[i] != SIZE_MAX && around.next[i + 1] != SIZE_MAX)
+      seg.span = {nodes[around.prev[i]].id, nodes[around.next[i + 1]].id};
     out.segs.push_back(seg);
     if (rad < minR) {
       minR = rad;
@@ -2447,7 +1954,7 @@ bool SolveChain(const Route& r, const ChainIn& in, ChainOut& out,
                           : "), tighter than its own " + Fmt(in.odMm / 2.0) +
                                 " mm radius") +
              ": the tube would fold through itself -- " +
-             (out.lengthMode == "taut"
+             (out.lengthMode == "taut" && !out.placed
                   ? std::string("move a node so the run turns more gently "
                                 "there")
                   : std::string("its length cannot be placed without a "
@@ -2455,35 +1962,153 @@ bool SolveChain(const Route& r, const ChainIn& in, ChainOut& out,
                                 "chord, as between two coaxial clips, "
                                 "lengthens only by folding back): add a via "
                                 "point off the line, or cut it shorter"));
-      // Advise which stop turn within 90 degrees avoids the fold.
-      double uTaut = 0.0, uReach = 0.0, statedSum = 0.0;
-      updateGroupStats(uTaut, uReach, statedSum);
-      std::vector<size_t> candStops;
-      if (prevStop[minSpanIdx] != SIZE_MAX)
-        candStops.push_back(prevStop[minSpanIdx]);
-      if (nextStop[minSpanIdx + 1] != SIZE_MAX &&
-          (candStops.empty() || candStops.back() != nextStop[minSpanIdx + 1]))
-        candStops.push_back(nextStop[minSpanIdx + 1]);
-      std::string advice;
-      double bestAdviceR = 1.05 * in.odMm / 2.0;
-      for (const size_t sk : candStops) {
-        const StopDirResult adv =
-            BestStopDirection(r, in, P, T, stubA, stubB, sk, nodes[sk].z, 90.0,
-                              nullptr, segGroup, groups, taut, reach, uStubs,
-                              uTaut, uReach, statedSum, spanViol, nullptr);
-        if (adv.improved && adv.angleDeg > 1e-3 && adv.minR >= bestAdviceR) {
-          bestAdviceR = adv.minR;
-          advice = "; " + nodes[sk].label + " turned " + Fmt(adv.angleDeg) +
-                   " degrees toward " + TowardText(nodes[sk].z, adv.dir) +
-                   " this span takes its length on a " + Fmt(adv.minR) +
-                   " mm radius";
-        }
-      }
-      *why += advice;
     }
+    // which turn of a stop would take it: BuildFlexible asks (FoldAdvice)
+    out.foldAt = minSpanIdx;
     return false;
   }
   return true;
+}
+
+// How a branch builds with its stop `k` pointing along `d`, solved as
+// SolveChain solves it (each span at the length its own allocation gives):
+// its violation first (with `cf`), then the tightest radius of the spans
+// `k` ends -- and of any other span the turn makes tighter than `base` has
+// it. A run that does not build scores worst.
+struct TurnScore {
+  double score = 1e12;
+  double radius = 0.0; // infinite: its spans run straight
+  bool built = false;
+};
+TurnScore ScoreTurn(const Route& r, ChainIn c, size_t k, const glm::dvec3& d,
+                    const ChainOut& base, const ChainField* cf) {
+  c.nodes[k].z = d;
+  ChainOut o;
+  if (!SolveChain(r, c, o, nullptr, cf, /*allowFold=*/true))
+    return {};
+  const StopsAround around = StopsOf(c.nodes);
+  double rad = kInfinity;
+  for (size_t i = 0; i < o.segs.size(); i++) {
+    const double ri = o.segs[i].tightestAt ? o.segs[i].minRadiusMm : kInfinity;
+    if (around.prev[i] == k || around.next[i + 1] == k) {
+      rad = std::min(rad, ri);
+    } else if (i < base.segs.size()) {
+      const double bi =
+          base.segs[i].tightestAt ? base.segs[i].minRadiusMm : kInfinity;
+      if (ri < bi * (1.0 - 1e-9))
+        rad = std::min(rad, ri);
+    }
+  }
+  TurnScore t;
+  t.built = true;
+  t.radius = rad;
+  const double viol = cf ? cf->Violation(BranchProbes(o.branch, c.nodes)) : 0.0;
+  t.score = 1e6 * viol - std::min(rad, 1e9);
+  return t;
+}
+
+// A branch with stops free to turn (`swivel_deg`): each turned in turn,
+// within its cone, to the direction ScoreTurn rates best with the others
+// where they are (twice round when there are several), then the branch
+// solved with them held there -- its soft vias placed against the turned
+// stubs. `out.turned` says where each points, also when that run fails.
+bool SolveSwivelled(const Route& r, const ChainIn& in, ChainOut& out,
+                    std::string* why, const ChainField* cf, bool allowFold) {
+  ChainIn held = in;
+  std::vector<size_t> free;
+  for (size_t i = 0; i < in.nodes.size(); i++)
+    if (in.nodes[i].stop && in.nodes[i].swivelDeg > 0.0) {
+      free.push_back(i);
+      held.nodes[i].swivelDeg = 0.0;
+    }
+  const int sweeps = free.size() > 1 ? 2 : 1;
+  for (int sw = 0; sw < sweeps; sw++) {
+    bool moved = false;
+    for (const size_t k : free) {
+      ChainOut base;
+      if (!SolveChain(r, held, base, nullptr, cf, /*allowFold=*/true))
+        base = ChainOut{};
+      const ResolvedNode& nd = in.nodes[k];
+      const Turn t = SearchCone(
+          nd.z, nd.swivelDeg, nd.hasSwivelAxis ? &nd.swivelAxis : nullptr,
+          held.nodes[k].z, [&](const glm::dvec3& d) {
+            return ScoreTurn(r, held, k, d, base, cf).score;
+          });
+      if (t.improved && glm::length(t.dir - held.nodes[k].z) > 1e-12) {
+        held.nodes[k].z = t.dir;
+        moved = true;
+      }
+    }
+    if (!moved)
+      break;
+  }
+  const bool ok = SolveChain(r, held, out, why, cf, allowFold);
+  for (const size_t k : free)
+    out.turned.push_back(
+        {in.nodes[k].id, held.nodes[k].z,
+         angles::ToDegrees(std::acos(std::clamp(
+             glm::dot(in.nodes[k].z, held.nodes[k].z), -1.0, 1.0)))});
+  return ok;
+}
+
+// The turn of stop `k` within 90 degrees of where it points that raises the
+// tightest radius of its spans most (ScoreTurn, blind), when one raises it:
+// docs/assemblies/routing.md#checks. `base`: the branch as it builds now.
+std::optional<DirectionAdvice> AdviseStop(const Route& r, const ChainIn& in,
+                                          size_t k, const ChainOut& base) {
+  const glm::dvec3 z = in.nodes[k].z;
+  const TurnScore now = ScoreTurn(r, in, k, z, base, nullptr);
+  const Turn t = SearchCone(z, 90.0, nullptr, z, [&](const glm::dvec3& d) {
+    return ScoreTurn(r, in, k, d, base, nullptr).score;
+  });
+  if (!t.improved)
+    return std::nullopt;
+  const TurnScore got = ScoreTurn(r, in, k, t.dir, base, nullptr);
+  const double angle =
+      angles::ToDegrees(std::acos(std::clamp(glm::dot(z, t.dir), -1.0, 1.0)));
+  if (!got.built || angle < 1e-3 ||
+      !(got.radius > (now.built ? now.radius : 0.0) * (1.0 + 1e-6) + 1e-9))
+    return std::nullopt;
+  DirectionAdvice a;
+  a.node = in.nodes[k].id;
+  a.direction = t.dir;
+  a.angleDeg = angle;
+  a.radiusMm = got.radius;
+  return a;
+}
+
+// The words a fold's error adds: the turn of a stop ending the span that
+// folds (`foldAt`) that lets it take its length, when one does.
+std::string FoldAdvice(const Route& r, ChainIn in, const ChainOut& failed) {
+  if (!failed.foldAt)
+    return {};
+  for (const ChainOut::Turned& tn : failed.turned)
+    for (ResolvedNode& nd : in.nodes)
+      if (nd.id == tn.id) {
+        nd.z = tn.z;
+        nd.swivelDeg = 0.0;
+      }
+  ChainOut base;
+  if (!SolveChain(r, in, base, nullptr, nullptr, /*allowFold=*/true))
+    return {};
+  const StopsAround around = StopsOf(in.nodes);
+  const size_t seg = *failed.foldAt;
+  std::string advice;
+  double best = 1.05 * in.odMm / 2.0;
+  for (const size_t k : {around.prev[seg], around.next[seg + 1]}) {
+    if (k == SIZE_MAX)
+      continue;
+    const auto a = AdviseStop(r, in, k, base);
+    if (!a || !(a->radiusMm >= best))
+      continue;
+    best = a->radiusMm;
+    advice = "; " + in.nodes[k].label + " turned " + Fmt(a->angleDeg) +
+             " degrees toward " + TowardText(in.nodes[k].z, a->direction) +
+             (std::isinf(a->radiusMm) ? std::string(" this span runs straight")
+                                      : " this span takes its length on a " +
+                                            Fmt(a->radiusMm) + " mm radius");
+  }
+  return advice;
 }
 
 // A steering point's node id: above any a route gives its own nodes.
@@ -2843,39 +2468,44 @@ Check BendCheck(const Route& r, double minR, const glm::dvec3& minAt,
   return c;
 }
 
-// A hose or a cable: its tree in branches, each a chain solved on its own
-// (docs/assemblies/routing.md#branching). A breakout's trunk -- its first
-// two segments -- passes through it along the Catmull-Rom direction of its
-// two neighbours; every further branch leaves it in the direction that
-// bends it least. A loom's branch takes the bundle of the wires through it.
-// With `around` (a route keeping a clearance) each branch is solved blind,
-// the field is asked for the box those runs can read, and a branch that
-// comes too near a body is steered (SteerChain); `field` gets the field.
-std::shared_ptr<Solved> BuildFlexible(const Route& r, const Section& section,
-                                      const std::vector<ResolvedNode>& nodes,
-                                      std::shared_ptr<Solved> solved,
-                                      std::string* why, const FieldFor* around,
-                                      std::shared_ptr<const Field>* field,
-                                      SteerBudget& budget,
-                                      const std::vector<SteerSeed>* seeds) {
-  std::vector<uint64_t> ids;
-  for (const ResolvedNode& nd : nodes)
-    ids.push_back(nd.id);
-  const auto tree = MakeTree(ids, r.segments, why);
-  if (!tree)
-    return nullptr;
-  const size_t n = nodes.size();
-  const Tree& t = *tree;
-  const auto other = [&](size_t e, size_t u) {
-    return t.edges[e].first == u ? t.edges[e].second : t.edges[e].first;
-  };
-  // The branches: from the first node that is not a run's middle, each
-  // walked from a junction (an end or a breakout) to the next.
+// A hose's or a cable's tree in branches (docs/assemblies/routing.md
+// #branching): from the first node that is not a run's middle, each walked
+// from a junction (an end or a breakout) to the next, with the wires
+// through each, its diameter and bend, and the chain each is solved as. A
+// breakout's trunk -- its first two segments -- passes through it along the
+// Catmull-Rom direction of its two neighbours (a leaf stop's span starts
+// at its stub's end, along the direction it points); every further branch
+// leaves it in the direction that bends it least.
+struct Decomposition {
+  Tree t;
   struct Br {
     std::vector<size_t> idx, edges;
   };
   std::vector<Br> brs;
-  std::vector<size_t> edgeBranch(t.edges.size(), SIZE_MAX);
+  std::vector<size_t> edgeBranch;
+  // each wire's path through the tree, its edges, and each branch's wires
+  std::vector<std::vector<size_t>> wirePath, wireEdges, brWires;
+  std::vector<double> brD, brR;
+  std::vector<ChainIn> ins;
+};
+std::optional<Decomposition> Decompose(const Route& r, const Section& section,
+                                       const std::vector<ResolvedNode>& nodes,
+                                       std::string* why) {
+  std::vector<uint64_t> ids;
+  for (const ResolvedNode& nd : nodes)
+    ids.push_back(nd.id);
+  auto tree = MakeTree(ids, r.segments, why);
+  if (!tree)
+    return std::nullopt;
+  Decomposition d;
+  d.t = std::move(*tree);
+  const Tree& t = d.t;
+  const size_t n = nodes.size();
+  const auto other = [&](size_t e, size_t u) {
+    return t.edges[e].first == u ? t.edges[e].second : t.edges[e].first;
+  };
+  auto& brs = d.brs;
+  d.edgeBranch.assign(t.edges.size(), SIZE_MAX);
   {
     size_t root = 0;
     while (root < n && t.Degree(root) == 2)
@@ -2884,16 +2514,16 @@ std::shared_ptr<Solved> BuildFlexible(const Route& r, const Section& section,
     for (size_t qi = 0; qi < queue.size(); qi++) {
       const size_t j = queue[qi];
       for (const size_t e0 : t.touching[j]) {
-        if (edgeBranch[e0] != SIZE_MAX)
+        if (d.edgeBranch[e0] != SIZE_MAX)
           continue;
-        Br b;
+        Decomposition::Br b;
         b.idx.push_back(j);
         size_t cur = j, e = e0;
         for (;;) {
           const size_t next = other(e, cur);
           b.idx.push_back(next);
           b.edges.push_back(e);
-          edgeBranch[e] = brs.size();
+          d.edgeBranch[e] = brs.size();
           if (t.Degree(next) != 2) {
             queue.push_back(next);
             break;
@@ -2907,18 +2537,25 @@ std::shared_ptr<Solved> BuildFlexible(const Route& r, const Section& section,
     }
   }
   // Each wire's path: the unique one through the tree.
-  std::vector<std::vector<size_t>> wirePath(section.wires.size()),
-      wireEdges(section.wires.size());
-  std::vector<std::vector<size_t>> brWires(brs.size());
   const auto indexOf = [&](uint64_t id) {
     for (size_t i = 0; i < n; i++)
       if (nodes[i].id == id)
         return i;
     return SIZE_MAX;
   };
+  d.wirePath.resize(section.wires.size());
+  d.wireEdges.resize(section.wires.size());
+  d.brWires.resize(brs.size());
   for (size_t w = 0; w < section.wires.size(); w++) {
     const size_t a = indexOf(section.wires[w].from),
                  z = indexOf(section.wires[w].to);
+    if (a == SIZE_MAX || z == SIZE_MAX) {
+      if (why)
+        *why = "wire '" + section.wires[w].name +
+               "' ends at a node the "
+               "route does not have";
+      return std::nullopt;
+    }
     std::vector<size_t> parentEdge(n, SIZE_MAX);
     std::vector<bool> seen(n, false);
     std::vector<size_t> stack{a};
@@ -2936,49 +2573,48 @@ std::shared_ptr<Solved> BuildFlexible(const Route& r, const Section& section,
       }
     }
     for (size_t v = z; v != a; v = other(parentEdge[v], v)) {
-      wirePath[w].push_back(v);
-      wireEdges[w].push_back(parentEdge[v]);
+      d.wirePath[w].push_back(v);
+      d.wireEdges[w].push_back(parentEdge[v]);
     }
-    wirePath[w].push_back(a);
-    std::reverse(wirePath[w].begin(), wirePath[w].end());
-    for (const size_t e : wireEdges[w]) {
-      auto& list = brWires[edgeBranch[e]];
+    d.wirePath[w].push_back(a);
+    std::reverse(d.wirePath[w].begin(), d.wirePath[w].end());
+    for (const size_t e : d.wireEdges[w]) {
+      auto& list = d.brWires[d.edgeBranch[e]];
       if (list.empty() || list.back() != w)
         list.push_back(w);
     }
   }
   // Each branch's diameter and how tight it may bend.
-  std::vector<double> brD(brs.size()), brR(brs.size());
+  d.brD.resize(brs.size());
+  d.brR.resize(brs.size());
   for (size_t k = 0; k < brs.size(); k++) {
     if (section.Loom()) {
-      if (brWires[k].empty()) {
+      if (d.brWires[k].empty()) {
         if (why)
           *why = "the branch from " + nodes[brs[k].idx.front()].label + " to " +
                  nodes[brs[k].idx.back()].label +
                  " carries no wire: every branch of a loom carries one (give "
                  "a wire that ends there)";
-        return nullptr;
+        return std::nullopt;
       }
-      brD[k] = section.BundleMm(brWires[k]);
-      brR[k] = section.BundleBendMm(brWires[k]);
+      d.brD[k] = section.BundleMm(d.brWires[k]);
+      d.brR[k] = section.BundleBendMm(d.brWires[k]);
     } else {
-      brD[k] = section.odMm;
-      brR[k] = section.minBendRadiusMm;
+      d.brD[k] = section.odMm;
+      d.brR[k] = section.minBendRadiusMm;
     }
   }
-  // A breakout's trunk direction: from its first segment's neighbour to its
-  // second's (a leaf stop's span starts at its stub's end).
   const auto spanEnd = [&](size_t v, size_t e) {
     if (nodes[v].stop && t.Degree(v) == 1)
-      return nodes[v].at +
-             nodes[v].z * nodes[v].stubMm.value_or(1.5 * brD[edgeBranch[e]]);
+      return nodes[v].at + nodes[v].z * nodes[v].stubMm.value_or(
+                                            1.5 * d.brD[d.edgeBranch[e]]);
     return nodes[v].at;
   };
   const auto trunk = [&](size_t b) {
     const size_t e1 = t.touching[b][0], e2 = t.touching[b][1];
-    const glm::dvec3 d = spanEnd(other(e2, b), e2) - spanEnd(other(e1, b), e1);
-    const double l = glm::length(d);
-    return l > 1e-9 ? d / l : glm::dvec3(1, 0, 0);
+    const glm::dvec3 v = spanEnd(other(e2, b), e2) - spanEnd(other(e1, b), e1);
+    const double l = glm::length(v);
+    return l > 1e-9 ? v / l : glm::dvec3(1, 0, 0);
   };
   // the direction leaving breakout b along edge e, when e is its trunk's
   const auto outOf = [&](size_t b, size_t e) -> std::optional<glm::dvec3> {
@@ -2990,30 +2626,104 @@ std::shared_ptr<Solved> BuildFlexible(const Route& r, const Section& section,
       return trunk(b);
     return std::nullopt;
   };
-  std::vector<ChainOut> outs(brs.size());
-  std::vector<ChainIn> ins(brs.size());
-  std::vector<size_t> segOfEdge(t.edges.size());
+  d.ins.resize(brs.size());
   for (size_t k = 0; k < brs.size(); k++) {
-    const Br& b = brs[k];
-    ChainIn& in = ins[k];
+    const Decomposition::Br& b = brs[k];
+    ChainIn& in = d.ins[k];
     for (const size_t i : b.idx)
       in.nodes.push_back(nodes[i]);
-    in.odMm = brD[k];
-    in.rMin = brR[k];
+    in.odMm = d.brD[k];
+    in.rMin = d.brR[k];
     const size_t a = b.idx.front(), z = b.idx.back();
     if (t.Degree(a) >= 3) {
       in.t0 = outOf(a, b.edges.front());
       in.free0 = !in.t0;
     }
     if (t.Degree(z) >= 3) {
-      if (const auto d = outOf(z, b.edges.back()))
-        in.t1 = -*d;
+      if (const auto dz = outOf(z, b.edges.back()))
+        in.t1 = -*dz;
       else
         in.free1 = true;
     }
-    if (!SolveChain(r, in, outs[k], why))
-      return nullptr;
   }
+  return d;
+}
+
+// The nodes with each turned stop held where it was turned to
+// (`swivel_deg` spent): what the rest of a build, and its advice, start
+// from.
+std::vector<ResolvedNode>
+HeldTurns(std::vector<ResolvedNode> nodes,
+          const std::map<uint64_t, ChainOut::Turned>& turned) {
+  for (ResolvedNode& nd : nodes)
+    if (const auto it = turned.find(nd.id); it != turned.end()) {
+      nd.z = it->second.z;
+      nd.swivelDeg = 0.0;
+    }
+  return nodes;
+}
+
+// A hose or a cable: each branch of its tree (Decompose) a chain solved on
+// its own. A loom's branch takes the bundle of the wires through it. A stop
+// free to turn is turned in its branch's solve, and a tree is then solved
+// again with it held there, so a breakout's trunk runs from where it points.
+// With `around` (a route keeping a clearance) each branch is solved blind,
+// the field is asked for the box those runs can read, a branch with a stop
+// free to turn turns it again scored against the bodies, and a branch that
+// comes too near a body is steered (SteerChain); `field` gets the field.
+std::shared_ptr<Solved> BuildFlexible(const Route& r, const Section& section,
+                                      const std::vector<ResolvedNode>& nodes,
+                                      std::shared_ptr<Solved> solved,
+                                      std::string* why, const FieldFor* around,
+                                      std::shared_ptr<const Field>* field,
+                                      SteerBudget& budget,
+                                      const std::vector<SteerSeed>* seeds) {
+  auto dec = Decompose(r, section, nodes, why);
+  if (!dec)
+    return nullptr;
+  const size_t n = nodes.size();
+  const auto solveAll = [&](std::vector<ChainOut>& outs) {
+    outs.assign(dec->brs.size(), ChainOut{});
+    for (size_t k = 0; k < dec->brs.size(); k++)
+      if (!SolveChain(r, dec->ins[k], outs[k], why)) {
+        if (why)
+          *why += FoldAdvice(r, dec->ins[k], outs[k]);
+        return false;
+      }
+    return true;
+  };
+  std::vector<ChainOut> outs;
+  if (!solveAll(outs))
+    return nullptr;
+  // where each stop free to turn was turned
+  std::map<uint64_t, ChainOut::Turned> turned;
+  for (const ChainOut& o : outs)
+    for (const ChainOut::Turned& tn : o.turned)
+      turned[tn.id] = tn;
+  if (!turned.empty()) {
+    if (dec->brs.size() > 1) {
+      dec = Decompose(r, section, HeldTurns(nodes, turned), why);
+      if (!dec || !solveAll(outs))
+        return nullptr;
+    } else {
+      dec->ins[0].nodes = HeldTurns(dec->ins[0].nodes, turned);
+    }
+  }
+  const Tree& t = dec->t;
+  const auto& brs = dec->brs;
+  const auto& brD = dec->brD;
+  const auto& brR = dec->brR;
+  const auto& brWires = dec->brWires;
+  const auto& wirePath = dec->wirePath;
+  const auto& wireEdges = dec->wireEdges;
+  std::vector<ChainIn>& ins = dec->ins;
+  const auto indexOf = [&](uint64_t id) {
+    for (size_t i = 0; i < n; i++)
+      if (nodes[i].id == id)
+        return i;
+    return SIZE_MAX;
+  };
+  std::vector<size_t> segOfEdge(t.edges.size());
   // The box a steered run can read: the blind runs grown by how far a
   // steering point may move them (twice the stiffest branch's minimum
   // radius), the clearance, the tube's radius and the horizon.
@@ -3035,6 +2745,27 @@ std::shared_ptr<Solved> BuildFlexible(const Route& r, const Section& section,
       cf.field = field->get();
       cf.own = (*field)->Own(r);
       cf.clearance = *r.clearanceMm;
+      // A stop free to turn turns again, scored against the bodies
+      // (clearance first, radius second); steering starts from there.
+      for (size_t k = 0; k < brs.size() && !turned.empty(); k++) {
+        ChainIn freeIn = ins[k];
+        bool any = false;
+        for (ResolvedNode& nd : freeIn.nodes)
+          for (const ResolvedNode& orig : nodes)
+            if (orig.id == nd.id && orig.stop && orig.swivelDeg > 0.0) {
+              nd.z = orig.z;
+              nd.swivelDeg = orig.swivelDeg;
+              any = true;
+            }
+        ChainOut o;
+        std::string w;
+        if (!any || !SolveChain(r, freeIn, o, &w, &cf))
+          continue;
+        for (const ChainOut::Turned& tn : o.turned)
+          turned[tn.id] = tn;
+        ins[k].nodes = HeldTurns(ins[k].nodes, turned);
+        outs[k] = std::move(o);
+      }
       // A loom's branches steered at once, each with the whole budget left
       // (the field is immutable, a branch touches nothing of another's);
       // then taken in branch order, as one after another would spend the
@@ -3088,7 +2819,7 @@ std::shared_ptr<Solved> BuildFlexible(const Route& r, const Section& section,
     }
   }
   for (size_t k = 0; k < brs.size(); k++) {
-    const Br& b = brs[k];
+    const Decomposition::Br& b = brs[k];
     for (const auto& [id, at] : outs[k].moved)
       for (SolvedNode& sn : solved->nodes)
         if (sn.id == id) {
@@ -3096,12 +2827,11 @@ std::shared_ptr<Solved> BuildFlexible(const Route& r, const Section& section,
           sn.offsetMm = glm::length(at - sn.at);
           sn.at = at;
         }
-    for (const ChainOut::Turned& tn : outs[k].turned)
-      for (SolvedNode& sn : solved->nodes)
-        if (sn.id == tn.id) {
-          sn.z = tn.z;
-          sn.turnedDeg = tn.deg;
-        }
+    for (SolvedNode& sn : solved->nodes)
+      if (const auto it = turned.find(sn.id); it != turned.end()) {
+        sn.z = it->second.z;
+        sn.turnedDeg = it->second.deg;
+      }
     for (size_t i = 0; i < b.edges.size(); i++)
       segOfEdge[b.edges[i]] = solved->segments.size() + i;
     for (Solved::Segment g : outs[k].segs) {
@@ -3159,14 +2889,15 @@ std::shared_ptr<Solved> BuildFlexible(const Route& r, const Section& section,
   }
 
   if (brs.size() == 1) {
-    solved->checks.push_back(BendCheck(r, outs[0].minR, outs[0].minAt, brR[0],
-                                       solved->lengthMode, ""));
+    solved->checks.push_back(
+        BendCheck(r, outs[0].minR, outs[0].minAt, brR[0],
+                  outs[0].placed ? "placed" : solved->lengthMode, ""));
   } else {
     for (size_t k = 0; k < brs.size(); k++) {
-      Check c =
-          BendCheck(r, outs[k].minR, outs[k].minAt, brR[k], solved->lengthMode,
-                    "the branch from " + nodes[brs[k].idx.front()].label +
-                        " to " + nodes[brs[k].idx.back()].label + ": ");
+      Check c = BendCheck(r, outs[k].minR, outs[k].minAt, brR[k],
+                          outs[k].placed ? "placed" : solved->lengthMode,
+                          "the branch from " + nodes[brs[k].idx.front()].label +
+                              " to " + nodes[brs[k].idx.back()].label + ": ");
       c.node = nodes[brs[k].idx.back()].id;
       solved->checks.push_back(c);
     }
@@ -3717,304 +3448,51 @@ std::vector<DirectionAdvice> AdviseDirections(const Route& r,
                                               const Resolution& res,
                                               const Solved* solved) {
   std::vector<DirectionAdvice> out;
-  if (r.kind == RouteKind::Rigid)
+  if (r.kind == RouteKind::Rigid || res.nodes.size() < 2)
     return out;
-  const auto& nodes = res.nodes;
-  if (nodes.size() < 2)
-    return out;
-  std::vector<uint64_t> ids;
-  ids.reserve(nodes.size());
-  for (const ResolvedNode& nd : nodes)
-    ids.push_back(nd.id);
   std::string why;
-  const auto tree = MakeTree(ids, r.segments, &why);
-  if (!tree)
+  const auto dec = Decompose(r, section, res.nodes, &why);
+  if (!dec)
     return out;
-  const Tree& t = *tree;
-  const size_t n = nodes.size();
-  const auto other = [&](size_t e, size_t u) {
-    return t.edges[e].first == u ? t.edges[e].second : t.edges[e].first;
-  };
-  struct Br {
-    std::vector<size_t> idx, edges;
-  };
-  std::vector<Br> brs;
-  std::vector<size_t> edgeBranch(t.edges.size(), SIZE_MAX);
-  {
-    size_t root = 0;
-    while (root < n && t.Degree(root) == 2)
-      root++;
-    std::vector<size_t> queue{root};
-    for (size_t qi = 0; qi < queue.size(); qi++) {
-      const size_t j = queue[qi];
-      for (const size_t e0 : t.touching[j]) {
-        if (edgeBranch[e0] != SIZE_MAX)
-          continue;
-        Br b;
-        b.idx.push_back(j);
-        size_t cur = j, e = e0;
-        for (;;) {
-          const size_t next = other(e, cur);
-          b.idx.push_back(next);
-          b.edges.push_back(e);
-          edgeBranch[e] = brs.size();
-          if (t.Degree(next) != 2) {
-            queue.push_back(next);
-            break;
-          }
-          e = t.touching[next][0] == e ? t.touching[next][1]
-                                       : t.touching[next][0];
-          cur = next;
-        }
-        brs.push_back(std::move(b));
-      }
-    }
-  }
-  const auto indexOf = [&](uint64_t id) {
-    for (size_t i = 0; i < n; i++)
-      if (nodes[i].id == id)
-        return i;
-    return SIZE_MAX;
-  };
-  std::vector<std::vector<size_t>> brWires(brs.size());
-  for (size_t w = 0; w < section.wires.size(); w++) {
-    const size_t a = indexOf(section.wires[w].from),
-                 z = indexOf(section.wires[w].to);
-    if (a == SIZE_MAX || z == SIZE_MAX)
+  for (size_t k = 0; k < dec->brs.size(); k++) {
+    ChainIn in = dec->ins[k];
+    ChainOut base;
+    if (!SolveChain(r, in, base, &why, nullptr, /*allowFold=*/true))
       continue;
-    std::vector<size_t> parentEdge(n, SIZE_MAX);
-    std::vector<bool> seen(n, false);
-    std::vector<size_t> stack{a};
-    seen[a] = true;
-    while (!stack.empty()) {
-      const size_t u = stack.back();
-      stack.pop_back();
-      for (const size_t e : t.touching[u]) {
-        const size_t v = other(e, u);
-        if (seen[v])
-          continue;
-        seen[v] = true;
-        parentEdge[v] = e;
-        stack.push_back(v);
-      }
-    }
-    for (size_t v = z; v != a && parentEdge[v] != SIZE_MAX;
-         v = other(parentEdge[v], v)) {
-      auto& list = brWires[edgeBranch[parentEdge[v]]];
-      if (list.empty() || list.back() != w)
-        list.push_back(w);
-    }
-  }
-  std::vector<double> brD(brs.size()), brR(brs.size());
-  for (size_t k = 0; k < brs.size(); k++) {
-    if (section.Loom()) {
-      if (brWires[k].empty())
-        return out;
-      brD[k] = section.BundleMm(brWires[k]);
-      brR[k] = section.BundleBendMm(brWires[k]);
-    } else {
-      brD[k] = section.odMm;
-      brR[k] = section.minBendRadiusMm;
-    }
-  }
-  const auto spanEnd = [&](size_t v, size_t e) {
-    if (nodes[v].stop && t.Degree(v) == 1)
-      return nodes[v].at +
-             nodes[v].z * nodes[v].stubMm.value_or(1.5 * brD[edgeBranch[e]]);
-    return nodes[v].at;
-  };
-  const auto trunk = [&](size_t b) {
-    const size_t e1 = t.touching[b][0], e2 = t.touching[b][1];
-    const glm::dvec3 d = spanEnd(other(e2, b), e2) - spanEnd(other(e1, b), e1);
-    const double l = glm::length(d);
-    return l > 1e-9 ? d / l : glm::dvec3(1, 0, 0);
-  };
-  const auto outOf = [&](size_t b, size_t e) -> std::optional<glm::dvec3> {
-    if (t.Degree(b) < 3)
-      return std::nullopt;
-    if (e == t.touching[b][0])
-      return -trunk(b);
-    if (e == t.touching[b][1])
-      return trunk(b);
-    return std::nullopt;
-  };
-
-  for (size_t k = 0; k < brs.size(); k++) {
-    const Br& b = brs[k];
-    ChainIn in;
-    for (const size_t i : b.idx)
-      in.nodes.push_back(nodes[i]);
-    in.odMm = brD[k];
-    in.rMin = brR[k];
-    const size_t a = b.idx.front(), z = b.idx.back();
-    if (t.Degree(a) >= 3) {
-      in.t0 = outOf(a, b.edges.front());
-      in.free0 = !in.t0;
-    }
-    if (t.Degree(z) >= 3) {
-      if (const auto d = outOf(z, b.edges.back()))
-        in.t1 = -*d;
-      else
-        in.free1 = true;
-    }
-    // Check which segments on branch `k` failed bend_radius or folded.
-    ChainOut diag;
-    std::string dw;
-    if (!SolveChain(r, in, diag, &dw, nullptr, /*allowFold=*/true))
-      continue;
-    std::vector<double> segR(diag.segs.size(), 0.0);
-    if (solved && k < solved->branches.size()) {
-      for (size_t si = 0; si < diag.segs.size(); si++) {
-        double rSeg = diag.segs[si].minRadiusMm;
+    // A stop free to turn is advised from where the solve turned it.
+    std::map<uint64_t, ChainOut::Turned> turned;
+    for (const ChainOut::Turned& tn : base.turned)
+      turned[tn.id] = tn;
+    in.nodes = HeldTurns(std::move(in.nodes), turned);
+    // The spans that fail (under the bend radius, or folded): the
+    // document's run's where it has them (steered, as it was built), else
+    // this blind solve's.
+    const StopsAround around = StopsOf(in.nodes);
+    std::vector<char> advise(in.nodes.size(), 0);
+    for (size_t i = 0; i < base.segs.size(); i++) {
+      const Solved::Segment* g = &base.segs[i];
+      if (solved)
         for (const Solved::Segment& sg : solved->segments)
-          if (sg.branch == k && sg.from == diag.segs[si].from &&
-              sg.to == diag.segs[si].to) {
-            rSeg = sg.minRadiusMm;
+          if (sg.from == g->from && sg.to == g->to) {
+            g = &sg;
             break;
           }
-        segR[si] = rSeg;
-      }
-    } else {
-      for (size_t si = 0; si < diag.segs.size(); si++)
-        segR[si] = diag.segs[si].minRadiusMm;
-    }
-    const size_t bn = in.nodes.size();
-    std::vector<size_t> prevStop(bn, SIZE_MAX), nextStop(bn, SIZE_MAX);
-    for (size_t i = 0; i < bn; i++) {
-      if (in.nodes[i].stop)
-        prevStop[i] = i;
-      else if (i > 0)
-        prevStop[i] = prevStop[i - 1];
-    }
-    for (size_t i = bn; i-- > 0;) {
-      if (in.nodes[i].stop)
-        nextStop[i] = i;
-      else if (i + 1 < bn)
-        nextStop[i] = nextStop[i + 1];
-    }
-    std::vector<char> adviseStop(bn, 0);
-    const double foldLim = 1.05 * in.odMm / 2.0;
-    for (size_t si = 0; si < diag.segs.size(); si++) {
-      const double sr = segR[si];
-      const bool segFailed =
-          (sr > 0.0 && sr < brR[k] - 1e-6) ||
-          (diag.segs[si].tightestAt.has_value() && sr < foldLim);
-      if (!segFailed)
+      if (!g->tightestAt || !(g->minRadiusMm < in.rMin - 1e-6))
         continue;
-      if (prevStop[si] != SIZE_MAX)
-        adviseStop[prevStop[si]] = 1;
-      if (nextStop[si + 1] != SIZE_MAX)
-        adviseStop[nextStop[si + 1]] = 1;
+      for (const size_t sk : {around.prev[i], around.next[i + 1]})
+        if (sk != SIZE_MAX)
+          advise[sk] = 1;
     }
-    // Prepare P, T, groups, etc., at the solved state for BestStopDirection.
-    const double defaultStub = 1.5 * in.odMm;
-    std::vector<glm::dvec3> P(bn), T(bn);
-    double stubA = 0.0, stubB = 0.0;
-    for (size_t i = 0; i < bn; i++) {
-      P[i] = in.nodes[i].at;
-      if (in.nodes[i].stop && (i == 0 || i + 1 == bn)) {
-        const double st = in.nodes[i].stubMm.value_or(defaultStub);
-        P[i] = in.nodes[i].at + in.nodes[i].z * st;
-        (i == 0 ? stubA : stubB) = st;
-      }
-    }
-    const auto dirV = [](const glm::dvec3& v, const glm::dvec3& fallback) {
-      const double l = glm::length(v);
-      return l > 1e-9 ? v / l : fallback;
-    };
-    for (size_t i = 0; i < bn; i++) {
-      const glm::dvec3 prev = P[i > 0 ? i - 1 : i],
-                       next = P[i + 1 < bn ? i + 1 : i];
-      if (in.nodes[i].stop && i == 0)
-        T[i] = in.nodes[i].z;
-      else if (in.nodes[i].stop && i + 1 == bn)
-        T[i] = -in.nodes[i].z;
-      else if (in.nodes[i].stop)
-        T[i] = glm::dot(in.nodes[i].z, next - prev) >= 0.0 ? in.nodes[i].z
-                                                           : -in.nodes[i].z;
-      else if (i == 0 && in.t0)
-        T[i] = *in.t0;
-      else if (i + 1 == bn && in.t1)
-        T[i] = *in.t1;
-      else
-        T[i] = dirV(next - prev, glm::dvec3(1, 0, 0));
-    }
-    if (in.free0)
-      T[0] = FreeDirection(P[0], P[1], T[1], true);
-    if (in.free1)
-      T[bn - 1] = FreeDirection(P[bn - 2], P[bn - 1], T[bn - 2], false);
-    std::vector<double> taut(bn - 1), reach(bn - 1);
-    for (size_t i = 0; i + 1 < bn; i++) {
-      const hermite::Ends e{P[i], T[i], P[i + 1], T[i + 1]};
-      const hermite::Span sp = hermite::Taut(e);
-      taut[i] = hermite::Length(sp);
-      const hermite::Csc c =
-          hermite::ArcStraightArc(e, std::max(in.rMin, 1e-3));
-      reach[i] = c.ok ? std::min(c.lengthMm, taut[i]) : taut[i];
-    }
-    std::vector<int> segGroup(bn - 1, -1);
-    std::vector<StatedGroup> groups;
-    for (const RouteSpan& sp : r.spans) {
-      size_t ia = SIZE_MAX, ib = SIZE_MAX;
-      for (size_t i = 0; i < bn; i++) {
-        if (in.nodes[i].id == sp.from)
-          ia = i;
-        if (in.nodes[i].id == sp.to)
-          ib = i;
-      }
-      if (ia == SIZE_MAX || ib == SIZE_MAX)
+    for (size_t sk = 0; sk < in.nodes.size(); sk++) {
+      if (!advise[sk])
         continue;
-      const size_t lo = std::min(ia, ib), hi = std::max(ia, ib);
-      StatedGroup g;
-      g.lo = lo;
-      g.hi = hi;
-      g.from = sp.from;
-      g.to = sp.to;
-      g.slackPct = sp.slackPct;
-      g.lengthMm = sp.lengthMm;
-      g.stubs = (lo == 0 ? stubA : 0.0) + (hi == bn - 1 ? stubB : 0.0);
-      for (size_t i = lo; i < hi; i++) {
-        segGroup[i] = static_cast<int>(groups.size());
-        g.tautCurve += taut[i];
-        g.reachCurve += reach[i];
-      }
-      g.targetTotal = g.lengthMm ? *g.lengthMm
-                                 : (g.tautCurve + g.stubs) *
-                                       (1.0 + g.slackPct.value_or(0.0) / 100.0);
-      g.targetCurve = g.targetTotal - g.stubs;
-      groups.push_back(g);
-    }
-    double uTaut = 0.0, uReach = 0.0, statedSum = 0.0;
-    for (const StatedGroup& g : groups)
-      statedSum += g.targetTotal;
-    for (size_t i = 0; i + 1 < bn; i++)
-      if (segGroup[i] < 0) {
-        uTaut += taut[i];
-        uReach += reach[i];
-      }
-    const double uStubs =
-        (segGroup[0] < 0 ? stubA : 0.0) + (segGroup[bn - 2] < 0 ? stubB : 0.0);
-    const std::function<double(size_t, const hermite::Pieces&, double, bool*)>
-        noViol;
-    for (size_t sk = 0; sk < bn; sk++) {
-      if (!adviseStop[sk])
+      bool seen = false;
+      for (const DirectionAdvice& a : out)
+        seen = seen || a.node == in.nodes[sk].id;
+      if (seen)
         continue;
-      const StopDirResult adv =
-          BestStopDirection(r, in, P, T, stubA, stubB, sk, in.nodes[sk].z, 90.0,
-                            nullptr, segGroup, groups, taut, reach, uStubs,
-                            uTaut, uReach, statedSum, noViol, nullptr);
-      bool dup = false;
-      for (const DirectionAdvice& ex : out)
-        if (ex.node == in.nodes[sk].id)
-          dup = true;
-      if (!dup) {
-        DirectionAdvice d;
-        d.node = in.nodes[sk].id;
-        d.direction = adv.dir;
-        d.angleDeg = adv.angleDeg;
-        d.radiusMm = std::isinf(adv.minR) ? 0.0 : adv.minR;
-        out.push_back(d);
-      }
+      if (const auto a = AdviseStop(r, in, sk, base))
+        out.push_back(*a);
     }
   }
   return out;
