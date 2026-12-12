@@ -131,10 +131,16 @@ The feature tree (`src/ui/FeatureTreePanel.cpp`):
   Right-click: Remove. A click opens the route under its row: its type
   (`###route_type_<id>`, the library's entries of its kind), its length
   mode (`###route_length_mode_<id>`: taut, slack `###route_slack_<id>`, or
-  a cut length `###route_fixed_<id>`) with the length, taut and reach, its
-  clearance (`###route_clear_on_<id>` switches it on at the tube's radius,
+  a cut length `###route_fixed_<id>`) with the length, taut and reach, a
+  hose's or cable's spans when it has more than one (a row each:
+  `###route_span_shared_<id>_<from>_<to>`, `..._slack_...` or
+  `..._length_...`, and its value `###route_span_value_<id>_<from>_<to>`),
+  its clearance (`###route_clear_on_<id>` switches it on at the tube's radius,
   `###route_clearance_<id>` types it; the clearance row's note under it,
-  naming the nearest body), its checks coloured by verdict (a click frames the worst place and marks it),
+  naming the nearest body), its checks coloured by verdict (a click frames the worst place and marks it;
+  under a failing `clip_spacing` row the clip part `###route_clip_part_<id>`,
+  **Find clip sites** `###route_find_clips_<id>`, then **Place**
+  `###route_place_clips_<id>` and **Clear** `###route_clear_clips_<id>`),
   its nodes (a row each, `###route_node_<id>_<node>`: dragged onto another
   to move it there in a chain, removed by its x
   `###route_node_remove_<id>_<node>`; a via's **Soft**
