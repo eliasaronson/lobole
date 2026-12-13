@@ -1652,7 +1652,7 @@ bool SaveAssemblyDir(const AssemblyDocument& asmDoc, const std::string& dirPath,
     }
     PruneCollection(routeDir, wantedRoute);
 
-    // Openings (vNEXT): file-per-opening under openings/.
+    // Openings (v283): file-per-opening under openings/.
     const fs::path openingDir = dir / "openings";
     if (!asmDoc.GetOpenings().empty()) {
       index["openings"] = json::array();
@@ -1896,7 +1896,7 @@ std::unique_ptr<AssemblyDocument> LoadAssemblyDir(const std::string& dirPath,
         asmDoc->GetRoutes().push_back(std::move(rt));
       }
     }
-    // Openings (vNEXT).
+    // Openings (v283).
     convertAll("openings", "openings", "opening", [&](const json& j) {
       Opening o = OpeningFromJson(j);
       maxId = std::max(maxId, o.id);
@@ -2244,7 +2244,7 @@ static bool SaveAssemblyImpl(const AssemblyDocument& asmDoc,
       for (const Route& rt : asmDoc.GetRoutes())
         j["routes"].push_back(RouteToJson(rt));
     }
-    if (!asmDoc.GetOpenings().empty()) { // absent when none (vNEXT)
+    if (!asmDoc.GetOpenings().empty()) { // absent when none (v283)
       j["openings"] = json::array();
       for (const Opening& o : asmDoc.GetOpenings())
         j["openings"].push_back(OpeningToJson(o));
@@ -2358,7 +2358,7 @@ LoadAssemblyImpl(const std::string& path, std::string* error) {
             maxId = std::max(maxId, rt.id);
             asmDoc->GetRoutes().push_back(std::move(rt));
           });
-          each("openings", [&](const json& x) { // vNEXT
+          each("openings", [&](const json& x) { // v283
             Opening o = OpeningFromJson(x);
             maxId = std::max(maxId, o.id);
             asmDoc->GetOpenings().push_back(std::move(o));

@@ -41,7 +41,7 @@ occurrence is seated at the crossing (the opening's centre on the panel's
 face, its axis the face's normal), attached to the panel as a fastener
 rides its hole, and the route's `fit` row reads its `bore_mm` there.
 Without `part`, `mm` states what the trim adds to the clearance.
-Format: `allowance` on an opening and `panel_hole_mm` on a Frame (vNEXT,
+Format: `allowance` on an opening and `panel_hole_mm` on a Frame (v283,
 goldens with them).
 
 ### The GUI tool (stage 6)

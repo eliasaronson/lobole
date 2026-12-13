@@ -2871,7 +2871,7 @@ static constexpr FeatureTypeInfo kFeatureTypes[] = {
      "an extrude cut goes straight along the sketch normal and comes out "
      "slanted to the metal on a bend or a leaning wall",
      "sketch_id:int>=0, body_id?:int>=0, regions?:any[]"},
-    {"Opening", kVersionNEXT,
+    {"Opening", 283,
      "owner {assembly}, body_id, key, cuts [{plane {origin, normal, x_dir}, "
      "depth_mm, openings [ids], loops [{circle {center, radius} | points "
      "[[u, v], ...]}]}] - the openings an assembly cuts through one body "
@@ -5021,7 +5021,7 @@ std::unique_ptr<Feature> FeatureFromJson(const json& j) {
     cr->size = j.value("size", 0.0);
     cr->size.expr = ReadExprText(j, "size");
     out = std::move(cr);
-  } else if (type == "Opening") { // vNEXT
+  } else if (type == "Opening") { // v283
     auto op = std::make_unique<OpeningFeature>(name);
     const json& owner = j.at("owner");
     readctx::RefuseUnknownKeys(owner, {"assembly"}, "opening owner");

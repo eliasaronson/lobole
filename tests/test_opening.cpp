@@ -393,7 +393,7 @@ TEST_CASE("The opening golden reads as its expect file says",
           "[opening][assembly][golden]") {
   namespace fs = std::filesystem;
   const fs::path golden = fs::path(TestSourceDir()) / "tests" / "golden" /
-                          "assembly" / "vNEXT-opening.json";
+                          "assembly" / "v283-opening.json";
   fs::path expectPath = golden;
   expectPath.replace_extension(".expect.json");
   nlohmann::json expect;

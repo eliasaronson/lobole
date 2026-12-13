@@ -253,7 +253,7 @@ IntermittentTableFromJson(const nlohmann::json& j);
 // refused.
 nlohmann::json RouteToJson(const Route& route);
 Route RouteFromJson(const nlohmann::json& j);
-// An opening (vNEXT, docs/assemblies/routing.md#saved-form): its panel, what
+// An opening (v283, docs/assemblies/routing.md#saved-form): its panel, what
 // passes, its clearance, shape and web. An unknown shape, a `through` that
 // names neither a route nor an occurrence (or both) and a negative
 // clearance are refused.

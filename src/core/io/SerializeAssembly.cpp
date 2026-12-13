@@ -1864,7 +1864,7 @@ Route RouteFromJson(const json& j) {
   return r;
 }
 
-// An opening (vNEXT, docs/assemblies/routing.md#saved-form): its panel, what
+// An opening (v283, docs/assemblies/routing.md#saved-form): its panel, what
 // passes through it, its clearance, shape and web.
 json OpeningToJson(const Opening& o) {
   json j;
