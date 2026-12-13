@@ -82,6 +82,11 @@ void Remember(const std::pair<const void*, uint64_t>& key,
 uint64_t ShapeDigest(const CADShape& shape) {
   if (!shape.IsValid())
     return 0;
+  // A shape read back from baked geometry carries the digest it was built
+  // with, which its own bytes cannot give back (CADShape::BuiltDigest; the
+  // read-back below is not idempotent for every shape).
+  if (shape.BuiltDigest() != 0)
+    return shape.BuiltDigest();
   const std::pair<const void*, uint64_t> key{shape.GeometryId(),
                                              shape.PlacementId()};
   ShapeMemo& memo = Memo();
@@ -158,9 +163,11 @@ void Hasher::Json(const nlohmann::json& j) { Str(j.dump()); }
 
 void Hasher::Shape(const CADShape& shape) { U64(ShapeDigest(shape)); }
 
+uint64_t DigestOf(const CADShape& shape) { return ShapeDigest(shape); }
+
 bool KnowsShapeDigest(const CADShape& shape) {
-  if (!shape.IsValid())
-    return true; // 0, without asking
+  if (!shape.IsValid() || shape.BuiltDigest() != 0)
+    return true; // 0 or the carried digest, without asking
   ShapeMemo& memo = Memo();
   std::lock_guard lock(memo.mutex);
   const auto it = memo.entries.find({shape.GeometryId(), shape.PlacementId()});

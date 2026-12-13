@@ -153,6 +153,8 @@ CADShape::~CADShape() {}
 void CADShape::SetShape(const TopoDS_Shape& shape) {
   m_shape = shape;
   m_boxValid[0] = m_boxValid[1] = false;
+  m_builtDigest = 0;
+  m_readBack = false;
 }
 
 bool CADShape::IsValid() const { return !m_shape.IsNull(); }

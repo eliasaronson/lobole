@@ -4,13 +4,20 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
+#include "TestIO.h"
 #include "core/Angles.h"
 #include "core/Document.h"
+#include "core/InputHash.h"
 #include "core/features/CopeFeature.h"
 #include "core/features/CurveFeature.h"
 #include "core/features/PipeFeature.h"
 
+#include <BinTools.hxx>
+#include <TopoDS_Shape.hxx>
+
 #include <cmath>
+#include <filesystem>
+#include <sstream>
 #include <string>
 
 using Catch::Matchers::WithinAbs;
@@ -336,4 +343,66 @@ TEST_CASE("A cope whose overlap an earlier cut already took is accepted",
     doc.AddFeature(std::move(cope));
     CHECK_FALSE(doc.Regenerate());
   }
+}
+
+// Reading a B-Rep back is not idempotent: each read rebuilds a curve's or a
+// surface's frame from its normal and X direction, and for some frames the
+// X walks a last place per read without repeating for a long time. This
+// straight tube, drawn at 5 degrees, is one: its digest taken from the
+// bytes (a read-back cycle, inputhash::ShapeDigestOf) is not the one it was
+// built with once it has been read from baked geometry, and an FS frame of
+// such members opened every requirement over it stale. The save writes the
+// digest as built beside the bytes, and the body read back carries it.
+TEST_CASE("a tube whose read-back drifts hashes the same after save and reopen",
+          "[tube][cope][hash]") {
+  namespace fs = std::filesystem;
+  const double t = angles::ToRadians(5.0);
+  Document doc;
+  AddLongTube(doc, "Brace",
+              {static_cast<float>(400.0 * std::cos(t)), 0.0f,
+               static_cast<float>(400.0 * std::sin(t))},
+              {0, 0, 0}, 25.9, 1.6);
+  REQUIRE(doc.Regenerate());
+  REQUIRE(doc.GetBodies().size() == 1);
+  const CADShape& built = doc.GetBodies()[0].shape;
+  inputhash::Hasher before;
+  before.Bodies(doc.GetBodies());
+
+  // The mechanism, where this OCC shows it: the bytes the save writes, read
+  // back, digest otherwise than the shape built.
+  {
+    std::stringstream bytes;
+    BinTools::Write(built.GetShape(), bytes);
+    TopoDS_Shape back;
+    BinTools::Read(back, bytes);
+    if (inputhash::ShapeDigestOf(back) == inputhash::DigestOf(built))
+      WARN("this OCC reads the tube back to the same digest: the case no "
+           "longer reproduces the drift it was written for");
+  }
+
+  const fs::path dir = fs::temp_directory_path() / "lobole_drifting_tube.lob";
+  const fs::path again =
+      fs::temp_directory_path() / "lobole_drifting_tube2.lob";
+  fs::remove_all(dir);
+  fs::remove_all(again);
+  REQUIRE(testio::Save(doc, dir.string()));
+  auto reopened = testio::Load(dir.string());
+  REQUIRE(reopened != nullptr);
+  REQUIRE(reopened->GetBodies().size() == 1);
+  CHECK(reopened->GetBodies()[0].shape.BuiltDigest() ==
+        inputhash::DigestOf(built));
+  inputhash::Hasher after;
+  after.Bodies(reopened->GetBodies());
+  CHECK(after.Digest() == before.Digest());
+
+  // Saved again from what was read back (another file, so the blob is
+  // written), it keeps the digest it was built with.
+  REQUIRE(testio::Save(*reopened, again.string()));
+  auto twice = testio::Load(again.string());
+  REQUIRE(twice != nullptr);
+  inputhash::Hasher third;
+  third.Bodies(twice->GetBodies());
+  CHECK(third.Digest() == before.Digest());
+  fs::remove_all(dir);
+  fs::remove_all(again);
 }

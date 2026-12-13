@@ -659,7 +659,8 @@ exactly what the measure reads:
 | `cam_verify` | the job's parts (each part's key) and setups as saved |
 | `expression` | the names and values its expressions read in its scope, the configuration, and the cells of every table a `lookup` names ([expression](#expression)) |
 
-A body's B-Rep is hashed as a reopened project reads it back
+A body's B-Rep is hashed as a reopened project reads it back, and a body
+read back from baked geometry carries the digest it was built with
 ([studies as jobs](../simulation/README.md#studies-as-jobs)), so evidence
 saved with the project reads current after the reopen.
 
@@ -924,6 +925,9 @@ the frames run, and remembered under the original
 `checking`, with its last evidence, and the summary says the model is
 being read; then the rows are taken from the warm memo. `list_requirements`
 still answers from the model as it stands, on its own call.
+Bodies read from baked geometry carry their digests
+([studies as jobs](../simulation/README.md#studies-as-jobs)), so after a
+baked open only the bodies rebuilt since are taken.
 `tests/test_requirements.cpp`, "The requirements panel takes the bodies'
 digests off the frame", counts the digests the main thread computed
 (`inputhash::ShapeDigestsComputedOnThisThread`): none.

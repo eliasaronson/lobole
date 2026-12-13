@@ -76,6 +76,15 @@ void RememberShapeDigest(const CADShape& shape, uint64_t digest);
 // frame.
 [[nodiscard]] size_t ShapeDigestsComputedOnThisThread();
 
+// The digest Hasher::Shape writes for `shape`, memoized as it is: what
+// baked geometry saves beside a body so the body read back hashes as the
+// one built (CADShape::BuiltDigest).
+[[nodiscard]] uint64_t DigestOf(const CADShape& shape);
+// What DigestOf computes, versioned: a digest saved under another scheme is
+// not this build's digest of that shape, so a reader ignores it. Raise it
+// with any change to what ShapeDigestOf hashes.
+inline constexpr int kShapeDigestScheme = 1;
+
 // How many shapes' digests Hasher::Shape remembers (oldest out first): a
 // caller warming the memo for a walk over more would push out its own.
 inline constexpr size_t kShapeMemoCapacity = 4096;

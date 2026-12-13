@@ -681,6 +681,26 @@ or three, but the engine's one-piece camshaft (tapered lobes) drifts for
 more than eight, and hashed within eight it opened every requirement over
 the engine stale.
 
+Some shapes do not repeat within any count worth paying for. An ellipse's
+frame is rebuilt the same way on every read, and the 5 m by 13 mm ellipses
+on the FS frame's tubes walk their X direction a last place per read, one
+way, for more than 200 reads; a straight 25.9 mm tube drawn at 5 degrees
+repeats only after 132. Seventeen of the frame's 97 members reached the
+32-read bound, where the member read back stands one read further on, and
+the frame's requirement rows opened stale. No bound on the reads makes the
+regenerated shape and the one read back one input. So the digest is not
+taken from a shape read back from baked geometry at all: the save writes
+each body's digest as built beside its bytes (`shape_digest`, under
+`shape_digest_scheme`:
+[baked geometry](../versioning/README.md#baked-geometry)), and the body
+read back carries it (`CADShape::BuiltDigest`), which
+`inputhash::ShapeDigest` answers without reading the shape. A blob from
+before has none, and its bodies hash from their bytes as before; a save
+after the part is rebuilt writes them. A body read back without one is
+never saved with its own digest (`CADShape::ReadBack`), which is not the one
+it was built with. `tests/test_cope.cpp`, "a tube whose read-back drifts
+hashes the same after save and reopen".
+
 A version string leads each hash (`motion/3`, `fem/3`); a change to what a
 run computes bumps it. The solver a run picks (GPU or CPU, direct or
 iterative) is not an input: every one is held to the same residual. A finished whole run is kept by its hash in the session

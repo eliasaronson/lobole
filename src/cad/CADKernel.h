@@ -341,6 +341,23 @@ public:
   // instead or hand the second occurrence the first one's geometry.
   [[nodiscard]] uint64_t PlacementId() const;
 
+  // The input digest this shape had when its feature BUILT it
+  // (inputhash::Hasher::Shape), carried by a shape read back from baked
+  // geometry, which saves it beside the bytes. Reading a B-Rep is not
+  // idempotent -- every read rebuilds an ellipse's or a plane's frame from
+  // its normal and X direction, which can walk a last place per read without
+  // ever repeating -- so the digest of a shape read back cannot be derived
+  // from the shape: it is remembered from when it was built
+  // (docs/simulation/README.md#studies-as-jobs). 0 when none is carried.
+  // `ReadBack` marks a shape read from baked geometry that carried no
+  // digest (an older save): its own digest is not the one it was built
+  // with, so a save must not write it down as that. Copies keep both;
+  // replacing the shape (SetShape, every in-place transform) forgets both.
+  [[nodiscard]] uint64_t BuiltDigest() const { return m_builtDigest; }
+  void SetBuiltDigest(uint64_t digest) { m_builtDigest = digest; }
+  [[nodiscard]] bool ReadBack() const { return m_readBack; }
+  void MarkReadBack() { m_readBack = true; }
+
   // Connector inference (A2.5): every snap candidate a face offers, in ONE
   // pass — each non-degenerate bounding edge's index in the deduplicated
   // TopExp::MapShapes(EDGE) order (the ElementMap::edgeNames convention), its
@@ -466,6 +483,10 @@ private:
   mutable bool m_boxValid[2] = {false, false};
   mutable glm::dvec3 m_boxMin[2] = {glm::dvec3(0.0), glm::dvec3(0.0)};
   mutable glm::dvec3 m_boxMax[2] = {glm::dvec3(0.0), glm::dvec3(0.0)};
+
+  // See BuiltDigest.
+  uint64_t m_builtDigest = 0;
+  bool m_readBack = false;
 };
 
 class CADKernel {
@@ -765,6 +786,10 @@ public:
     return std::vector<bool>(p.size(), false);
   }
   uint64_t PlacementId() const { return 0; }
+  uint64_t BuiltDigest() const { return 0; }
+  void SetBuiltDigest(uint64_t) {}
+  bool ReadBack() const { return false; }
+  void MarkReadBack() {}
 };
 
 class CADKernel {

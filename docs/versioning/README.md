@@ -292,10 +292,12 @@ beside it (`src/core/io/GeometryCache.{h,cpp}`):
 
 ```
 <part>.lob/geometry/
-  index.json    geometry_format, chain_hash, occ_version, and per body its
-                name, material, producing feature, element map, and what
-                the features stamped on it (bends, thread regions, ring
-                grips, thread and hole marks, a Derived copy's source body)
+  index.json    geometry_format, chain_hash, occ_version,
+                shape_digest_scheme, and per body its name, material,
+                producing feature, element map, its input digest as built
+                (shape_digest), and what the features stamped on it (bends,
+                thread regions, ring grips, thread and hole marks, a Derived
+                copy's source body)
   0.brep …      one binary B-Rep per body (BinTools)
   1.mesh …      a mesh body's own triangles: a header, the counts, double
                 positions, uint32 triangles; named by `mesh` in the index
@@ -361,6 +363,13 @@ Consequences:
   what a contact check [relieves](../inspect/README.md#a-snap-hooks-nose)). A baked open re-derives none of them, and
   without the threads every screw in a reopened tapped hole read as an exact
   clash.
+- **A body's input digest travels with it** (`shape_digest`): the digest
+  studies and requirements key on, taken from the body as built. Reading the
+  bytes back can move a frame a last place on every read, so the body read
+  back cannot give that digest again; it carries the saved one
+  ([studies as jobs](../simulation/README.md#studies-as-jobs)). Digests of
+  another `shape_digest_scheme` are ignored. An older build ignores the
+  keys, so they moved no `geometry_format`.
 - **A different OCC version loads the blob anyway**, with a log line.
   Rebuilding could reorder faces and move the element names that dimensions
   and mates reference; the geometry the author saw is the geometry loaded.

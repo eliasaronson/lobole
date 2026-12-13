@@ -10,6 +10,7 @@
 #include "common/Logger.h"
 #include "core/Document.h"
 #include "core/Feature.h"
+#include "core/InputHash.h"
 #include "core/mesh/TriMesh.h"
 
 #include <nlohmann/json.hpp>
@@ -451,6 +452,7 @@ bool SaveGeometry(const Document& doc, const std::string& dir,
     json index{{"geometry_format", kGeometryFormat},
                {"chain_hash", hash},
                {"occ_version", std::string(OCC_VERSION_COMPLETE)},
+               {"shape_digest_scheme", inputhash::kShapeDigestScheme},
                {"bodies", json::array()}};
     // Advisories are products of execution, and a baked open executes
     // nothing; carry them so a model does not lose its warnings on reopen.
@@ -499,6 +501,18 @@ bool SaveGeometry(const Document& doc, const std::string& dir,
                  {"material", body.material},
                  {"created_by", body.createdBy},
                  {"element_map", ElementMapToJson(body.elementMap)}};
+      // The body's input digest as built, so the body read back hashes as
+      // this one does (CADShape::BuiltDigest): the bytes cannot say it, as
+      // reading them moves some frames a last place. A shape read back
+      // without one (an older save) is not written down with its own,
+      // which is not the digest it was built with.
+      if (!body.IsMesh()) {
+        if (body.shape.BuiltDigest() != 0)
+          entry["shape_digest"] = inputhash::Hex(body.shape.BuiltDigest());
+        else if (!body.shape.ReadBack())
+          entry["shape_digest"] =
+              inputhash::Hex(inputhash::DigestOf(body.shape));
+      }
       if (body.hasDisplayColor) {
         entry["display_color"] = {body.displayColor.x, body.displayColor.y,
                                   body.displayColor.z};
@@ -668,6 +682,10 @@ bool LoadGeometry(Document& doc, const std::string& dir) {
         j.at("content_hash").get<std::string>() != ContentHash(j, blobs))
       return ignore("index.json",
                     "it does not match its content hash (edited or damaged)");
+    // Digests of another scheme are not this build's: ignored, so those
+    // bodies hash from their bytes as before.
+    const bool digests =
+        j.value("shape_digest_scheme", 0) == inputhash::kShapeDigestScheme;
     std::vector<Body> bodies;
     size_t i = 0;
     for (const json& bj : j.value("bodies", json::array())) {
@@ -686,6 +704,14 @@ bool LoadGeometry(Document& doc, const std::string& dir) {
         if (shape.IsNull())
           return ignore(file, "it is unreadable");
         body.shape = CADShape(shape);
+        uint64_t digest = 0;
+        const auto saved = bj.find("shape_digest");
+        if (digests && saved != bj.end() && saved->is_string() &&
+            inputhash::FromHex(saved->get<std::string>(), digest) &&
+            digest != 0)
+          body.shape.SetBuiltDigest(digest);
+        else
+          body.shape.MarkReadBack();
       }
       body.name = bj.value("name", std::string{});
       body.material = bj.value("material", std::string{});
