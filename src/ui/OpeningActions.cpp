@@ -336,6 +336,24 @@ std::string Clearances(const AssemblyDocument& asmDoc, const Opening& o,
   return {};
 }
 
+// A sheet-metal body's bends, named by the features that made them.
+std::vector<opening::Bend> BendsOf(const Document& part, const Body& body) {
+  std::vector<opening::Bend> out;
+  for (const BendRegion& b : body.bends) {
+    if (b.flat)
+      continue;
+    opening::Bend nb;
+    const Feature* f = part.FindFeatureById(b.featureId);
+    nb.name = f != nullptr ? f->GetName()
+                           : "made by feature " + std::to_string(b.featureId);
+    nb.axisOrigin = b.axisOrigin;
+    nb.axisDir = b.axisDir;
+    nb.radiusMm = b.radius;
+    out.push_back(std::move(nb));
+  }
+  return out;
+}
+
 // What one group (one body of one part) solves to.
 struct GroupSolve {
   std::vector<std::shared_ptr<opening::Report>> reports; // per member
@@ -376,6 +394,9 @@ GroupSolve SolveGroup(const AssemblyDocument& asmDoc,
       opening::Ask ask;
       ask.panel = body->shape;
       ask.panelName = m.panelName;
+      ask.bends = BendsOf(*m.placed, *body);
+      if (m.placed->SheetMetal())
+        ask.sheetThicknessMm = m.placed->SheetMetal()->thickness;
       ask.passing = {m.passing[i]};
       ask.clearanceMm = clearance[i];
       opening::Solved one = opening::Build(ask);

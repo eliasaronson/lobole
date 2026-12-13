@@ -8,6 +8,7 @@
 #include "core/MeshCollide.h"
 #include "core/Occurrence.h"
 #include "core/RouteSolve.h"
+#include "core/features/OpeningFeature.h"
 
 #include <algorithm>
 #include <atomic>
@@ -61,8 +62,76 @@ std::vector<char> Field::Own(const Route& r) const {
         if (m_leaves[i].root == n.at.occurrenceId &&
             m_leaves[i].inner == n.at.innerPath)
           own[i] = 1;
+  for (size_t i = 0; i < m_leaves.size(); i++)
+    if (!own[i] &&
+        std::find(m_leaves[i].passedBy.begin(), m_leaves[i].passedBy.end(),
+                  r.id) != m_leaves[i].passedBy.end())
+      own[i] = 2;
   return own;
 }
+
+namespace {
+
+// Which probes of `pts` a run through its opening in leaf `l` is not
+// measured against `l` at: the stretches whose centreline is inside the
+// panel, each widened along the run by (r + horizon) / sin(angle to the
+// face) -- the reach within which the tube's surface comes nearer the
+// face's plane than the clearance only because it is passing through the
+// hole there. Beyond it, the panel is measured as any body is.
+std::vector<char> Crossed(const FieldLeaf& l, const std::vector<Probe>& pts,
+                          double horizonMm) {
+  std::vector<char> skip(pts.size(), 0);
+  std::vector<char> inside(pts.size(), 0);
+  std::vector<double> arc(pts.size(), 0.0);
+  bool any = false;
+  for (size_t i = 0; i < pts.size(); i++) {
+    if (i > 0)
+      arc[i] = arc[i - 1] + glm::length(pts[i].p - pts[i - 1].p);
+    const glm::dvec3& q = pts[i].p;
+    if (q.x < l.box.lo.x || q.x > l.box.hi.x || q.y < l.box.lo.y ||
+        q.y > l.box.hi.y || q.z < l.box.lo.z || q.z > l.box.hi.z)
+      continue;
+    const glm::dvec3 local = glm::dvec3(l.inverse * glm::dvec4(pts[i].p, 1.0));
+    inside[i] = l.mesh->Contains(local) ? 1 : 0;
+    any = any || inside[i];
+  }
+  if (!any)
+    return skip;
+  for (size_t i = 0; i < pts.size();) {
+    if (!inside[i]) {
+      i++;
+      continue;
+    }
+    size_t j = i;
+    while (j + 1 < pts.size() && inside[j + 1])
+      j++;
+    // The run's direction across the stretch, and the face's normal at its
+    // middle: the nearest surface from inside the wall.
+    const size_t a = i > 0 ? i - 1 : i, b = j + 1 < pts.size() ? j + 1 : j;
+    glm::dvec3 dir = pts[b].p - pts[a].p;
+    const size_t m = (i + j) / 2;
+    const glm::dvec3 local = glm::dvec3(l.inverse * glm::dvec4(pts[m].p, 1.0));
+    const collide::Mesh::PointHit c = l.mesh->ClosestTo(local);
+    double sinA = 1.0;
+    if (c.found && glm::length(dir) > 1e-9) {
+      glm::dvec3 n = glm::dmat3(l.world) * (local - c.point);
+      if (glm::length(n) > 1e-9)
+        sinA = std::abs(glm::dot(glm::normalize(dir), glm::normalize(n)));
+    }
+    const double reach = (pts[m].radius + horizonMm) / std::max(sinA, 0.1);
+    // Probes are at most a couple of millimetres apart: a step either side.
+    const double step =
+        std::max(a < i ? arc[i] - arc[a] : 0.0, b > j ? arc[b] - arc[j] : 0.0);
+    const double lo = arc[i] - reach - step, hi = arc[j] + reach + step;
+    for (size_t k = 0; k < pts.size(); k++)
+      if (arc[k] >= lo && arc[k] <= hi)
+        skip[k] = 1;
+    i = j + 1;
+  }
+  return skip;
+}
+
+} // namespace
 
 FieldGap Field::Least(const std::vector<Probe>& pts, double horizonMm,
                       const std::vector<char>& own,
@@ -83,9 +152,11 @@ FieldGap Field::Least(const std::vector<Probe>& pts, double horizonMm,
   const Box within = run.Grown(reachOut);
   for (size_t li = 0; li < m_leaves.size(); li++) {
     const FieldLeaf& l = m_leaves[li];
-    if ((li < own.size() && own[li]) || !l.box.Meets(within) || !l.mesh ||
-        l.mesh->Empty())
+    const char mark = li < own.size() ? own[li] : 0;
+    if (mark == 1 || !l.box.Meets(within) || !l.mesh || l.mesh->Empty())
       continue;
+    const std::vector<char> crossed =
+        mark == 2 ? Crossed(l, pts, horizonMm) : std::vector<char>{};
     const double defl = l.mesh->Deflection();
     const Box lb = l.box.Grown(reachOut);
     FieldGap g;
@@ -106,7 +177,12 @@ FieldGap Field::Least(const std::vector<Probe>& pts, double horizonMm,
     bool chain = false, chainInside = false;
     glm::dvec3 chainAt{0.0};
     double chainBelow = 0.0;
-    for (const Probe& pt : pts) {
+    for (size_t pi = 0; pi < pts.size(); pi++) {
+      const Probe& pt = pts[pi];
+      if (!crossed.empty() && crossed[pi]) {
+        chain = false;
+        continue;
+      }
       // points beyond the body's box by more than the horizon
       if (pt.p.x < lb.lo.x || pt.p.x > lb.hi.x || pt.p.y < lb.lo.y ||
           pt.p.y > lb.hi.y || pt.p.z < lb.lo.z || pt.p.z > lb.hi.z) {
@@ -294,7 +370,22 @@ Leaves::Leaves(const AssemblyDocument& asmDoc,
     if (!inst.visible || inst.part == nullptr ||
         inst.part->RouteOwnerOf().IsSet() || !under(inst))
       continue;
-    const std::vector<Body>& bodies = inst.part->GetBodies();
+    // A panel the assembly cuts openings in is measured as it is before
+    // them: a run through its opening never depends on the cut
+    // (docs/assemblies/routing.md#a-route-through-its-opening).
+    const std::vector<Body>* input = &inst.part->GetBodies();
+    uint64_t content = inst.part->TipChainHash();
+    for (size_t k = 0; k < inst.part->FeatureCount(); k++)
+      if (dynamic_cast<const OpeningFeature*>(inst.part->GetFeature(k))) {
+        if (k > 0)
+          if (const std::vector<Body>* before =
+                  inst.part->CachedBodiesAfter(k - 1)) {
+            input = before;
+            content = inst.part->ChainHashAt(k - 1);
+          }
+        break;
+      }
+    const std::vector<Body>& bodies = *input;
     for (size_t bi = 0; bi < bodies.size(); bi++) {
       const Body& b = bodies[bi];
       if (b.reference || !b.shape.IsValid())
@@ -312,7 +403,8 @@ Leaves::Leaves(const AssemblyDocument& asmDoc,
       l.local.Add(hi);
       if (const Occurrence* root = asmDoc.FindById(inst.rootOccurrenceId))
         l.rootAt = root->Rigid();
-      l.content = inst.part->TipChainHash();
+      l.content = content;
+      l.createdBy = b.createdBy;
       l.instance = inst.part->InstanceId();
       l.version = inst.part->Version();
       l.mirrored = inst.mirrored;
@@ -320,6 +412,24 @@ Leaves::Leaves(const AssemblyDocument& asmDoc,
       m_leaves.push_back(std::move(l));
     }
   }
+  // The routes each panel's openings let through.
+  bool passed = false;
+  for (const Opening& o : asmDoc.GetOpenings())
+    for (L& l : m_leaves)
+      if (l.leaf.root == o.panelOccurrence && l.leaf.inner == o.panelPath &&
+          (o.panelBody == 0 || o.panelBody == l.createdBy))
+        for (const OpeningThrough& t : o.through)
+          if (t.route != 0 &&
+              std::find(l.leaf.passedBy.begin(), l.leaf.passedBy.end(),
+                        t.route) == l.leaf.passedBy.end()) {
+            l.leaf.passedBy.push_back(t.route);
+            passed = true;
+          }
+  if (passed)
+    for (L& l : m_leaves) {
+      std::sort(l.leaf.passedBy.begin(), l.leaf.passedBy.end());
+      Place(l);
+    }
   std::stable_sort(
       m_leaves.begin(), m_leaves.end(),
       [](const L& a, const L& b) { return LeafBefore(a.leaf, b.leaf); });
@@ -348,6 +458,8 @@ void Leaves::Place(L& l) {
   }
   h.U64(l.mirrored ? 1 : 0);
   h.U64(l.leaf.body);
+  for (const uint64_t r : l.leaf.passedBy)
+    h.U64(r);
   for (int c = 0; c < 4; c++)
     for (int rr = 0; rr < 4; rr++)
       h.F64(w[c][rr]);

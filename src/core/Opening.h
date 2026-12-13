@@ -65,11 +65,21 @@ struct Crossing {
   double faceAreaMm2 = 0.0;
 };
 
+// A sheet-metal panel's bend, in the part's frame: a crossing on it is
+// refused naming it.
+struct Bend {
+  std::string name; // the feature that made it
+  glm::dvec3 axisOrigin{0.0}, axisDir{0.0, 0.0, 1.0};
+  double radiusMm = 0.0; // inside
+};
+
 struct Ask {
   CADShape panel; // the body as it is before the opening's feature
   std::string panelName;
   std::vector<Passing> passing;
   double clearanceMm = 0.0;
+  std::vector<Bend> bends; // a sheet-metal body's
+  double sheetThicknessMm = 0.0;
 };
 
 struct Solved {

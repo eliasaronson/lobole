@@ -928,6 +928,32 @@ measured on the built panel near the crossing, 0 where they touch), its
 `open_fraction` of the face, `merged`), `also_shown_by` and `error`;
 `errored_openings` beside it.
 
+### A route through its opening
+
+A route keeping a `clearance_mm` would fail it against the panel it
+crosses, or be steered round it, before the opening exists and after: the
+panel is in the way where the run passes, and the cut is the run's
+consequence, not its input. So the clearance field
+(`route::Field`, `src/core/RouteField.cpp`) treats a panel an opening lets
+the route through apart (`Field::Own` marks it 2):
+
+- It is measured as its body is BEFORE the openings' feature
+  (`Document::CachedBodiesAfter`), keyed by the history up to it, so the
+  run never depends on the cut and one pass settles -- mates, routes,
+  openings, the panel's regeneration. (A part opened from its saved
+  geometry has no such cache: its cut body is measured until it is
+  regenerated.)
+- Along the run, the stretch whose centreline is inside the panel, widened
+  either way by (r + clearance) / sin(angle to the face), is not measured
+  against it: within that reach the tube comes near the face's plane only
+  because it passes through the hole there. Beyond it the panel is measured
+  as any body is, so a run that then lies along the panel still fails its
+  clearance naming it.
+- Which routes an opening lets through is part of the field's key: adding
+  or removing one solves the route again.
+
+The gap the run actually has in the hole is the opening's own `gap_mm`.
+
 A call that reads or edits openings waits, as the route verbs do, while a
 part they read builds (`RouteInputParts` holds every panel and every part
 let through); `get_state` of a panel part waits for its assemblies'

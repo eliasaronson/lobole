@@ -5,7 +5,14 @@
 
 #include "cad/SketchPlane.h"
 #include "core/BodyMode.h"
+#include "core/sheet/Unfold.h"
 #include "core/sketch/SketchProfile.h"
+
+#include <BRepAdaptor_Surface.hxx>
+#include <TopExp_Explorer.hxx>
+#include <TopoDS.hxx>
+#include <TopoDS_Face.hxx>
+#include <gp_Pln.hxx>
 
 #include <algorithm>
 
@@ -50,6 +57,47 @@ bool OpeningFeature::Execute(RegenContext& ctx) {
   for (const opening::Cut& cut : cuts) {
     if (cut.loops.empty())
       continue;
+    if (ctx.sheetMetal != nullptr) {
+      // Sheet metal: cut as NormalCut does, square to the metal, so the
+      // part still knows its bends and the flat pattern carries the opening
+      // (docs/sheetmetal/README.md#openings).
+      const SketchPlane face(cut.plane.origin, cut.plane.normal,
+                             cut.plane.xDir);
+      const CADShape cap = sketch::BuildPrism(face, ProfileOf(cut), 1.0, false);
+      std::vector<TopoDS_Face> profiles;
+      const glm::dvec3& n = cut.plane.normal;
+      const gp_Dir normal(n.x, n.y, n.z);
+      const gp_Pnt origin(cut.plane.origin.x, cut.plane.origin.y,
+                          cut.plane.origin.z);
+      if (cap.IsValid())
+        for (TopExp_Explorer ex(cap.GetShape(), TopAbs_FACE); ex.More();
+             ex.Next()) {
+          const TopoDS_Face f = TopoDS::Face(ex.Current());
+          BRepAdaptor_Surface surf(f);
+          if (surf.GetType() != GeomAbs_Plane)
+            continue;
+          const gp_Pln pln = surf.Plane();
+          if (pln.Axis().Direction().IsParallel(normal, 1e-6) &&
+              pln.Distance(origin) < 1e-4)
+            profiles.push_back(f);
+        }
+      if (profiles.empty()) {
+        SetError("an opening's outline could not be made a face");
+        return false;
+      }
+      std::string why;
+      auto res = sheet::NormalCut(*body, *ctx.sheetMetal, profiles, normal,
+                                  GetId(), &why);
+      if (!res) {
+        SetError(why.empty() ? "the opening's cut through the sheet failed"
+                             : why);
+        return false;
+      }
+      body->shape = std::move(res->shape);
+      body->elementMap = std::move(res->map);
+      body->bends = std::move(res->bends);
+      continue;
+    }
     // From half the wall outside the face to half past the far one.
     const double depth = std::max(cut.depthMm, 1e-3);
     const SketchPlane plane(cut.plane.origin + cut.plane.normal * (depth / 2.0),

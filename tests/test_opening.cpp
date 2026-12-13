@@ -11,8 +11,15 @@
 #include "core/Document.h"
 #include "core/Occurrence.h"
 #include "core/Opening.h"
+#include "core/RouteField.h"
+#include "core/SheetMetal.h"
+#include "core/features/BaseFlangeFeature.h"
+#include "core/features/EdgeFlangeFeature.h"
+#include "core/features/FlatPatternFeature.h"
 #include "core/features/FrameFeature.h"
 #include "core/features/OpeningFeature.h"
+#include "core/features/SketchFeature.h"
+#include "core/io/ExportDxf.h"
 #include "core/io/Serialization.h"
 #include "ui/AppActionsInternal.h"
 #include "ui/AppState.h"
@@ -20,6 +27,11 @@
 #include "ui/DocumentSlots.h"
 #include "ui/OpeningActions.h"
 #include "ui/RouteActions.h"
+
+#include <BRepAdaptor_Curve.hxx>
+#include <TopExp.hxx>
+#include <TopTools_IndexedMapOfShape.hxx>
+#include <TopoDS.hxx>
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
@@ -29,6 +41,7 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <sstream>
 
 using Catch::Matchers::ContainsSubstring;
 using Catch::Matchers::WithinAbs;
@@ -591,4 +604,245 @@ TEST_CASE("A panel placed twice is cut once, and says where else it shows",
   for (const auto& ft : r.PlateDoc().GetFeatures())
     features += dynamic_cast<const OpeningFeature*>(ft.get()) != nullptr;
   CHECK(features == 1);
+}
+
+namespace {
+
+constexpr double kT = 1.5;
+
+// A 100 x 60 x 1.5 aluminium blank in XY with a 20 mm wall bent up along
+// its y = 0 edge (tests/test_normal_cut.cpp's): the sheet's base id.
+uint64_t SheetPan(Document& doc) {
+  sheet::SheetMetalRules r;
+  r.material = "aluminum_6061_t6";
+  r.gauge = "1.5mm";
+  r.thickness = kT;
+  doc.SetSheetMetal(r);
+  auto sk = std::make_unique<SketchFeature>(
+      "Blank",
+      SketchPlane(glm::vec3(0, 0, 0), glm::vec3(0, 0, 1), glm::vec3(1, 0, 0)));
+  sk->AddEntity(sketch::Line{{0, 0}, {100, 0}, 1});
+  sk->AddEntity(sketch::Line{{100, 0}, {100, 60}, 2});
+  sk->AddEntity(sketch::Line{{100, 60}, {0, 60}, 3});
+  sk->AddEntity(sketch::Line{{0, 60}, {0, 0}, 4});
+  doc.AddFeature(std::move(sk));
+  doc.AddFeature(std::make_unique<BaseFlangeFeature>(
+      "Base", doc.GetFeature(doc.FeatureCount() - 1)->GetId()));
+  const uint64_t base = doc.GetFeature(doc.FeatureCount() - 1)->GetId();
+  TopTools_IndexedMapOfShape edges;
+  const Body& body = doc.GetBodies()[0];
+  TopExp::MapShapes(body.shape.GetShape(), TopAbs_EDGE, edges);
+  std::string name;
+  for (int i = 1; i <= edges.Extent() && name.empty(); ++i) {
+    BRepAdaptor_Curve c(TopoDS::Edge(edges(i)));
+    const gp_Pnt a = c.Value(c.FirstParameter());
+    const gp_Pnt b = c.Value(c.LastParameter());
+    if (c.GetType() == GeomAbs_Line && std::abs(a.Y()) < 1e-6 &&
+        std::abs(b.Y()) < 1e-6 && std::abs(a.Z() - kT) < 1e-6 &&
+        std::abs(b.Z() - kT) < 1e-6)
+      if (const std::string* n = body.elementMap.EdgeNameOf(i - 1))
+        name = *n;
+  }
+  REQUIRE_FALSE(name.empty());
+  auto f = std::make_unique<EdgeFlangeFeature>(
+      "Wall", std::vector<ElementRef>{ElementRef{base, name}}, 20.0, 90.0);
+  f->position = FlangePosition::BendOutside;
+  doc.AddFeature(std::move(f));
+  REQUIRE(doc.GetFeature(doc.FeatureCount() - 1)->GetError().empty());
+  return base;
+}
+
+size_t Count(const std::string& text, const std::string& needle) {
+  size_t n = 0;
+  for (size_t at = text.find(needle); at != std::string::npos;
+       at = text.find(needle, at + 1))
+    n++;
+  return n;
+}
+
+} // namespace
+
+TEST_CASE("An opening through a sheet-metal panel is in its flat pattern "
+          "and its DXF",
+          "[opening][route][sheetmetal]") {
+  // The line straight up through the pan's base, 50 x 30 in from its corner.
+  Rig r({0, 0, 300});
+  const size_t asmIndex = static_cast<size_t>(r.state.activePart);
+  ui::AddPart(r.state, "Pan");
+  Document& pan = *r.state.document;
+  const uint64_t base = SheetPan(pan);
+  pan.AddFeature(std::make_unique<FlatPatternFeature>("Flat", base));
+  REQUIRE(pan.GetFeature(pan.FeatureCount() - 1)->GetError().empty());
+  const double flatWhole = pan.GetBodies()[0].shape.Volume();
+  const uint64_t panSlot =
+      r.state.parts.at(static_cast<size_t>(r.state.activePart)).id;
+  ui::SetActivePart(r.state, asmIndex);
+  Occurrence o;
+  o.name = "Pan";
+  o.partId = panSlot;
+  o.fixed = true;
+  o.position = {-50, -30, 150};
+  const uint64_t occ = r.state.assembly->AddOccurrence(o);
+  ui::SolveActiveAssembly(r.state);
+
+  Opening op = r.Through(2.0);
+  op.panelOccurrence = occ;
+  std::string why;
+  const uint64_t id = ui::AddOpening(r.state, op, &why);
+  INFO(why);
+  REQUIRE(id != 0);
+  Document& part = *ui::PartDocById(r.state, panSlot);
+  // Before the flat pattern, which stays last.
+  REQUIRE(part.FeatureCount() == 5);
+  CHECK(dynamic_cast<const OpeningFeature*>(part.GetFeature(3)) != nullptr);
+  CHECK(dynamic_cast<const FlatPatternFeature*>(part.GetFeature(4)) != nullptr);
+  for (size_t i = 0; i < part.FeatureCount(); i++) {
+    INFO(part.GetFeature(i)->GetName());
+    CHECK(part.GetFeature(i)->GetError().empty());
+  }
+  // The flat blank lost the hole, through its thickness.
+  const Body& flat = part.GetBodies()[0];
+  CHECK_THAT(flatWhole - flat.shape.Volume(),
+             WithinRel(M_PI * 49.0 * kT, 1e-3));
+  CHECK(flat.bends.size() == 1);
+  // And the DXF draws it.
+  const auto path = std::filesystem::temp_directory_path() / "opening_pan.dxf";
+  REQUIRE(
+      dxf::WriteFlatPattern({flat.shape, flat.bends}, path.string()).empty());
+  std::stringstream text;
+  text << std::ifstream(path).rdbuf();
+  std::filesystem::remove(path);
+  CHECK(Count(text.str(), "CIRCLE\n") == 1);
+}
+
+TEST_CASE("A crossing at a sheet's bend is refused naming the bend",
+          "[opening][sheetmetal]") {
+  Document pan;
+  SheetPan(pan);
+  const Body& body = pan.GetBodies()[0];
+  REQUIRE(body.bends.size() == 1);
+  const BendRegion& b = body.bends[0];
+  opening::Ask ask;
+  ask.panel = body.shape;
+  ask.panelName = "Pan";
+  ask.clearanceMm = 1.0;
+  ask.sheetThicknessMm = kT;
+  opening::Bend nb;
+  nb.name = "Wall";
+  nb.axisOrigin = b.axisOrigin;
+  nb.axisDir = b.axisDir;
+  nb.radiusMm = b.radius;
+  ask.bends = {nb};
+  // Lines through the bend's axis, square to it, every 15 degrees round:
+  // those that meet the bend's metal cross it there.
+  const glm::dvec3 d = glm::normalize(b.axisDir);
+  const glm::dvec3 u = glm::normalize(glm::cross(
+      d, std::abs(d.z) < 0.9 ? glm::dvec3(0, 0, 1) : glm::dvec3(1, 0, 0)));
+  const glm::dvec3 v = glm::cross(d, u);
+  const glm::dvec3 at =
+      b.axisOrigin + d * (50.0 - glm::dot(b.axisOrigin, d)); // mid-width
+  int refused = 0;
+  for (int k = 0; k < 24; k++) {
+    const double a = k * M_PI / 12.0;
+    const glm::dvec3 dir = std::cos(a) * u + std::sin(a) * v;
+    opening::Passing p;
+    p.what = "the line";
+    p.radiusMm = 1.0;
+    p.lines = {{at - dir * 50.0, at, at + dir * 50.0}};
+    ask.passing = {p};
+    const opening::Solved s = opening::Build(ask);
+    if (s.error.find("at the bend 'Wall'") != std::string::npos)
+      refused++;
+  }
+  CHECK(refused > 0);
+}
+
+TEST_CASE("A route through its own opening is not measured against the "
+          "panel where it crosses, and is elsewhere",
+          "[opening][route][route_field]") {
+  auto plate = std::make_unique<Document>();
+  plate->AddFeature(std::make_unique<BoxFeature>("Sheet", glm::dvec3(0.0), 3.0,
+                                                 200.0, 200.0));
+  AssemblyDocument a;
+  Occurrence po;
+  po.name = "Plate";
+  po.partId = 1;
+  po.fixed = true;
+  po.position = {150, -100, -100};
+  const uint64_t occ = a.AddOccurrence(po);
+  const assembly::PartResolver parts = [&](uint64_t id,
+                                           uint64_t) -> const Document* {
+    return id == 1 ? plate.get() : nullptr;
+  };
+  route::Reach all;
+  route::Box everywhere;
+  everywhere.Add(glm::dvec3(-1e4));
+  everywhere.Add(glm::dvec3(1e4));
+  all.boxes = {everywhere};
+  Route line;
+  line.id = 9;
+  const auto probes = [](std::vector<glm::dvec3> corners) {
+    std::vector<route::Probe> pts;
+    for (size_t i = 0; i + 1 < corners.size(); i++) {
+      const glm::dvec3 d = corners[i + 1] - corners[i];
+      const int n = static_cast<int>(std::ceil(glm::length(d)));
+      for (int k = 0; k < n; k++)
+        pts.push_back({corners[i] + d * (double(k) / n), 5.0});
+    }
+    pts.push_back({corners.back(), 5.0});
+    return pts;
+  };
+  const auto square = probes({{0, 0, 0}, {300, 0, 0}});
+  // Through, then along the plate 7 mm off its far face: 2 mm of gap.
+  const auto along = probes({{0, 0, 0}, {160, 0, 0}, {160, 80, 0}});
+
+  const route::Leaves before(a, parts, nullptr);
+  const uint64_t keyBefore = before.Key(all);
+  {
+    const auto field = before.Take(all);
+    const auto own = field->Own(line);
+    CHECK(own == std::vector<char>{0});
+    const route::FieldGap g = field->Least(square, 3.0, own);
+    CHECK(g.any);
+    CHECK(g.inside);
+  }
+
+  Opening o;
+  o.id = 20;
+  o.panelOccurrence = occ;
+  OpeningThrough t;
+  t.route = 9;
+  o.through = {t};
+  a.GetOpenings().push_back(o);
+  const route::Leaves with(a, parts, nullptr);
+  const auto field = with.Take(all);
+  const auto own = field->Own(line);
+  CHECK(own == std::vector<char>{2});
+  CHECK_FALSE(field->Least(square, 3.0, own).any);
+  const route::FieldGap g = field->Least(along, 3.0, own);
+  REQUIRE(g.any);
+  CHECK(g.body == "Plate");
+  CHECK_THAT(g.gapMm, WithinAbs(2.0, 0.05));
+  CHECK(g.at.y > 1.0); // on the leg along the plate, past the crossing
+  // The key moved with the opening, and does not move with its cut.
+  const uint64_t keyWith = with.Key(all);
+  CHECK(keyWith != keyBefore);
+  auto cut = std::make_unique<OpeningFeature>("Openings (test)");
+  cut->assembly = 1;
+  cut->bodyId = plate->GetFeature(0)->GetId();
+  opening::Cut c;
+  c.plane.origin = {0, 100, 100};
+  c.plane.normal = {-1, 0, 0};
+  c.plane.xDir = {0, 0, 1};
+  c.depthMm = 3.0;
+  opening::Loop l;
+  l.circle = true;
+  l.radius = 7.0;
+  c.loops = {l};
+  c.openings = {20};
+  cut->cuts = {c};
+  plate->AddFeature(std::move(cut));
+  REQUIRE(plate->GetFeature(1)->GetError().empty());
+  const route::Leaves cutLeaves(a, parts, nullptr);
+  CHECK(cutLeaves.Key(all) == keyWith);
 }

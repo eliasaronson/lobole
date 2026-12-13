@@ -48,6 +48,10 @@ struct FieldLeaf {
   glm::dmat4 world{1.0}, inverse{1.0};
   Box box; // the body's box, placed
   std::shared_ptr<const collide::Mesh> mesh;
+  // The routes an opening of the assembly lets through this body
+  // (docs/assemblies/routing.md#a-route-through-its-opening): Own marks it
+  // 2 for them, and the clearance leaves it out where the run crosses it.
+  std::vector<uint64_t> passedBy;
 };
 
 // A run's gap to the bodies: its tube's surface to theirs, less the mesh's
@@ -77,7 +81,10 @@ public:
   const std::vector<FieldLeaf>& Leaves() const { return m_leaves; }
 
   // Which leaves a route does not measure: those a stop of it is a frame
-  // of (the fitting that holds the run there), by index.
+  // of (the fitting that holds the run there), by index, marked 1; and,
+  // marked 2, the panels an opening lets it through, which it does not
+  // measure where it crosses them (docs/assemblies/routing.md
+  // #a-route-through-its-opening).
   std::vector<char> Own(const Route& r) const;
 
   // The least gap of `pts` to the bodies, looked for within `horizonMm` of
@@ -182,6 +189,7 @@ private:
     uint64_t content = 0;
     uint64_t instance = 0, version = 0;
     bool mirrored = false;
+    uint64_t createdBy = 0; // the feature that made its body
   };
   // `l`'s inverse, box and identity from its world placement
   static void Place(L& l);

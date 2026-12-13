@@ -274,6 +274,27 @@ double Distance(const TopoDS_Shape& a, const TopoDS_Shape& b) {
 
 // The panel's crossings of one run (its branches' centrelines), or an error
 // naming it.
+// The bend `at` lies on, if any: within the sheet's band round its axis.
+const Bend* BendAt(const Ask& ask, const glm::dvec3& at) {
+  for (const Bend& b : ask.bends) {
+    const glm::dvec3 d = glm::normalize(b.axisDir);
+    const glm::dvec3 off = at - b.axisOrigin;
+    const double r = glm::length(off - d * glm::dot(off, d));
+    const double t =
+        ask.sheetThicknessMm > 0.0 ? ask.sheetThicknessMm : b.radiusMm;
+    if (r > b.radiusMm - 1e-3 && r < b.radiusMm + t + 1e-3)
+      return &b;
+  }
+  return nullptr;
+}
+
+std::string AtBend(const Ask& ask, const std::string& what, const Bend& b) {
+  return what + " crosses '" + ask.panelName + "' at the bend '" + b.name +
+         "' (inside radius " + Fmt(b.radiusMm) +
+         " mm): an opening is cut through a flat panel of the sheet, not a "
+         "bend";
+}
+
 std::string RunCrossings(const Ask& ask, const Passing& p,
                          std::vector<Crossing>& out) {
   const TopoDS_Shape& panel = ask.panel.GetShape();
@@ -318,6 +339,11 @@ std::string RunCrossings(const Ask& ask, const Passing& p,
       const glm::dvec3 dir = run / runLen;
       const auto inPln = PlaneOf(in.face);
       const auto outPln = PlaneOf(outHit.face);
+      if (!inPln || !outPln) {
+        const glm::dvec3 mid = (in.at + outHit.at) / 2.0;
+        if (const Bend* b = BendAt(ask, mid))
+          return AtBend(ask, p.what, *b);
+      }
       if (!inPln || !outPln)
         return p.what + " crosses '" + ask.panelName +
                "' through a face that is not flat, at (" + Fmt(in.at.x) + ", " +
@@ -537,6 +563,8 @@ std::string PartCrossings(const Ask& ask, const Passing& p,
     for (const TopoDS_Shape& piece : pieces) {
       const glm::dvec3 centre = cad::Integrate(piece).centerOfMass;
       const Slab slab = SlabThrough(panel, centre);
+      if (const Bend* b = !slab.found ? BendAt(ask, centre) : nullptr)
+        return AtBend(ask, p.what, *b);
       if (!slab.found)
         return p.what + " passes through '" + ask.panelName + "' at (" +
                Fmt(centre.x) + ", " + Fmt(centre.y) + ", " + Fmt(centre.z) +

@@ -266,6 +266,18 @@ all samples on one planar face is a panel cut with no unfold, and `Flat()` is
 forced only when they are not. `tests/test_normal_cut.cpp` asserts twelve holes
 in one sketch give the same body as twelve sketches cut one at a time.
 
+## Openings
+
+An assembly's [opening](../assemblies/routing.md#openings) through a
+sheet-metal panel -- a hose through a firewall, a bracket through a shield
+-- is cut by its `Opening` feature as `NormalCut` cuts: each outline laid
+on the face it crosses and cut square to the metal (`sheet::NormalCut`),
+so the body keeps its bends and the flat pattern and its DXF carry the
+hole where it is on the folded part. The feature goes before a
+`FlatPattern` that ends the part. A crossing at a bend is refused naming
+the bend: an opening is cut through a flat panel of the sheet
+(`tests/test_opening.cpp`).
+
 ## Checks and data
 
 - A sheet part is a shell's to analyse: `set_sim_geometry {shells:
