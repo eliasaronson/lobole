@@ -104,6 +104,13 @@ glm::dmat4 ClipBoreFrame(const ClipShape& clip, const glm::dvec3& origin,
   return out;
 }
 
+glm::dvec3 ClipAxis(const Route& r, const glm::dvec3& t, const glm::dvec3& n) {
+  if (r.kind == RouteKind::Rigid)
+    return t;
+  const glm::dvec3 s = t - glm::dot(t, n) * n;
+  return glm::length(s) > 1e-9 ? glm::normalize(s) : t;
+}
+
 double ClipPlayDeg(const ClipShape& clip, double odMm) {
   const double bore = clip.boreMm > 0.0 ? clip.boreMm : odMm;
   const double play =
@@ -115,13 +122,25 @@ double ClipPlayDeg(const ClipShape& clip, double odMm) {
 
 namespace {
 
+// The run's diameter on branch `bi`: a loom's branch is the bundle of the
+// wires through it, thinner than the route's whole section.
+double BranchOd(const SitesIn& in, size_t bi) {
+  const Solved::Branch& b = in.solved->branches[bi];
+  return b.diameterMm > 0.0 ? b.diameterMm : in.solved->section.odMm;
+}
+
 // The body-free rules at arc length `s` of branch `bi`: "" when a clip may
 // sit there, else the rule, with `why`.
 std::string RunRule(const SitesIn& in, size_t bi, double s, double playDeg,
                     std::string* why) {
   const Solved::Branch& b = in.solved->branches[bi];
   const double half = 0.5 * in.clip.widthMm;
-  const double od = b.diameterMm > 0.0 ? b.diameterMm : in.solved->section.odMm;
+  const double od = BranchOd(in, bi);
+  if (in.clip.boreMm > 0.0 && in.clip.boreMm + 1e-9 < od) {
+    *why = "the clip's " + Mm(in.clip.boreMm) + " bore does not pass the " +
+           Mm(od) + " run here";
+    return "fit";
+  }
   for (size_t i = 0; i < b.nodes.size(); i++) {
     const ResolvedNode* n = NodeById(*in.nodes, b.nodes[i]);
     if (n == nullptr || !n->stop)
@@ -183,7 +202,8 @@ SiteCandidate Judge(const SitesIn& in, size_t bi, double s, size_t li,
                  ? out / c.offsetMm
                  : glm::normalize(
                        glm::dvec3(leaf.world * glm::dvec4(hit.normal, 0.0)));
-  c.boreFrame = ClipBoreFrame(in.clip, a.p, a.t, c.normal);
+  c.boreFrame =
+      ClipBoreFrame(in.clip, a.p, ClipAxis(*in.route, a.t, c.normal), c.normal);
   std::string why;
   if (const std::string r = RunRule(in, bi, s, playDeg, &why); !r.empty()) {
     c.rule = r;
@@ -232,7 +252,7 @@ SiteCandidate Judge(const SitesIn& in, size_t bi, double s, size_t li,
   } else {
     // seated: the bore stands the clip's reach off the surface, on it
     c.boreFrame = ClipBoreFrame(in.clip, c.foot + c.normal * in.clip.reachMm,
-                                a.t, c.normal);
+                                ClipAxis(*in.route, a.t, c.normal), c.normal);
   }
   if (in.clip.mesh && in.keepClear) {
     const glm::dmat4 xf = c.boreFrame * in.clip.meshToBore;
@@ -306,8 +326,7 @@ SiteCandidate SiteAt(const SitesIn& in, const glm::dvec3& point, size_t leaf,
   }
   if (!std::isfinite(bestD))
     return best;
-  const double od = in.solved->section.odMm;
-  return Judge(in, bi, s, leaf, ClipPlayDeg(in.clip, od), found);
+  return Judge(in, bi, s, leaf, ClipPlayDeg(in.clip, BranchOd(in, bi)), found);
 }
 
 Sites FindClipSites(const SitesIn& in) {
@@ -352,6 +371,8 @@ Sites FindClipSites(const SitesIn& in) {
     const Solved::Branch& b = in.solved->branches[bi];
     if (b.nodes.size() < 2 || b.samples.size() < 2)
       continue;
+    // the play the bore leaves this branch's bundle
+    const double playDeg = ClipPlayDeg(in.clip, BranchOd(in, bi));
     std::vector<Hold> holds;
     for (size_t i = 0; i < b.nodes.size(); i++) {
       const ResolvedNode* n = NodeById(*in.nodes, b.nodes[i]);
@@ -406,10 +427,10 @@ Sites FindClipSites(const SitesIn& in) {
           const double s = w.loMm + (w.hiMm - w.loMm) * j / n;
           bool anyBody = false;
           std::string runWhy;
-          const std::string runRule = RunRule(in, bi, s, out.playDeg, &runWhy);
+          const std::string runRule = RunRule(in, bi, s, playDeg, &runWhy);
           for (size_t li = 0; li < in.on->Leaves().size(); li++) {
             bool found = false;
-            SiteCandidate c = Judge(in, bi, s, li, out.playDeg, &found);
+            SiteCandidate c = Judge(in, bi, s, li, playDeg, &found);
             if (!found)
               continue;
             anyBody = true;

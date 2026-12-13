@@ -230,9 +230,15 @@ bool Prepare(AppState& state, const ClipSiteAsk& ask, Search& s,
     clip.widthMm = *ask.widthMm;
     clip.boreMm = ask.boreMm.value_or(0.0);
   }
-  if (clip.boreMm > 0.0 && clip.boreMm + 1e-9 < s.section.odMm)
+  // (a loom's branches are thinner than its section: a bore passing the
+  // thinnest may clip that one, each site judged on its own branch)
+  double thinnest = s.section.odMm;
+  for (const route::Solved::Branch& b : r.solved->branches)
+    if (b.diameterMm > 0.0)
+      thinnest = std::min(thinnest, b.diameterMm);
+  if (clip.boreMm > 0.0 && clip.boreMm + 1e-9 < thinnest)
     return fail("the clip's " + Mm(clip.boreMm) + " bore does not pass the " +
-                Mm(s.section.odMm) + " run");
+                Mm(thinnest) + " run");
   // the bodies near the run: its samples grown by what a site reaches
   const double stand = ask.maxStandOffMm.value_or(clip.reachMm);
   route::Reach reach;
@@ -381,10 +387,14 @@ bool ClipRoute(AppState& state, const ClipRouteAsk& ask,
         if (path.size() < site.on.size() ||
             !std::equal(site.on.begin(), site.on.end(), path.begin()))
           continue;
-        // the body under it nearest the run there
+        // the body under it nearest the run there that holds it, as the
+        // search chose (a nearer body it may not stand on does not refuse
+        // the site); the nearest of all when none does, to say why
         bool found = false;
         route::SiteCandidate c = route::SiteAt(s.in, site.atMm, k, &found);
-        if (found && c.offsetMm < bestOffset) {
+        const bool holds = found && c.rule.empty();
+        const bool held = leaf != SIZE_MAX && best.rule.empty();
+        if (found && (holds != held ? holds : c.offsetMm < bestOffset)) {
           bestOffset = c.offsetMm;
           leaf = k;
           best = std::move(c);
@@ -470,7 +480,8 @@ bool ClipRoute(AppState& state, const ClipRouteAsk& ask,
       lift += spacerT;
       // the spacer's face on the surface, its Z toward the clip, its X
       // along the run
-      glm::dvec3 x = c.direction - glm::dot(c.direction, n) * n;
+      glm::dvec3 x = route::ClipAxis(r, c.direction, n);
+      x = x - glm::dot(x, n) * n;
       x = glm::length(x) > 1e-9
               ? glm::normalize(x)
               : glm::normalize(glm::cross(n, std::abs(n.z) < 0.9
@@ -483,8 +494,8 @@ bool ClipRoute(AppState& state, const ClipRouteAsk& ask,
       w[3] = glm::dvec4(f, 1.0);
       p.spacerAt = w * glm::inverse(spacerFrame);
     }
-    const glm::dmat4 bore =
-        route::ClipBoreFrame(clip, f + n * lift, c.direction, n);
+    const glm::dmat4 bore = route::ClipBoreFrame(
+        clip, f + n * lift, route::ClipAxis(r, c.direction, n), n);
     p.clipAt = bore * glm::inverse(boreF->Matrix());
     out.push_back(p);
   }

@@ -58,7 +58,7 @@ struct Rig {
   uint64_t asmSlot = 0;
   uint64_t route = 0;
 
-  explicit Rig(double seatMm = 20.0) {
+  explicit Rig(double seatMm = 20.0, bool block = false) {
     state.document = std::make_unique<Document>();
     state.commands = std::make_unique<CommandStack>();
     ui::EnsureParts(state);
@@ -71,6 +71,9 @@ struct Rig {
     ui::AddPart(state, "Plate");
     state.document->AddFeature(std::make_unique<BoxFeature>(
         "Plate", glm::dvec3(-100, -30, -50), 1200.0, 10.0, 100.0));
+    if (block) // a second body of the plate's, 18 mm from the run at x 500
+      state.document->AddFeature(std::make_unique<BoxFeature>(
+          "Slab", glm::dvec3(470, -18, 10), 60.0, 3.0, 20.0));
     state.document->Regenerate();
     platePart = state.parts.back().id;
     ui::AddPart(state, "P-clip");
@@ -299,4 +302,52 @@ TEST_CASE("clip_route re-examines the sites it is handed",
                                           {"clip", b.Clip()},
                                           {"fasten", {{"size", "M5"}}}}),
                     ContainsSubstring("bolt"));
+}
+
+TEST_CASE("A hose's clip sits flat on a surface it leans to within its play",
+          "[route][route_sites]") {
+  Rig r;
+  // the plate turned 3 degrees about Z round the run's middle: its top leans
+  // along the run, inside the 11 degrees the clip's 12 mm bore leaves the
+  // 10 mm hose over its 10 mm width
+  const glm::dquat q = glm::angleAxis(3.0 * M_PI / 180.0, glm::dvec3(0, 0, 1));
+  const glm::dvec3 c(500.0, -20.0, 0.0);
+  Occurrence* plate = r.state.assembly->FindById(r.plateOcc);
+  plate->orientation = q;
+  plate->position = c - q * c;
+  ui::SolveActiveAssembly(r.state);
+  const json out =
+      r.Call("clip_route",
+             {{"route", "Hose"},
+              {"clip", r.Clip()},
+              {"sites", {{{"at_mm", {500.0, 0.0, 0.0}}, {"on", "Plate"}}}}});
+  REQUIRE(out.at("clips").size() == 1);
+  const json& placed = out.at("clips")[0];
+  // seated on the plate, held by a clip joint where its seat lies on it
+  CHECK(placed.at("mates").size() >= 1);
+  const Occurrence* clip =
+      r.state.assembly->FindById(placed.at("occurrence").get<uint64_t>());
+  REQUIRE(clip != nullptr);
+  const glm::dvec3 seat = clip->orientation * glm::dvec3(0, -1, 0);
+  const glm::dvec3 into = q * glm::dvec3(0, -1, 0);
+  CHECK_THAT(glm::dot(seat, into), WithinAbs(1.0, 1e-9));
+  // its bore lies in the plate's plane: turned 3 degrees off the run
+  const glm::dvec3 bore = clip->orientation * glm::dvec3(1, 0, 0);
+  CHECK_THAT(glm::dot(bore, into), WithinAbs(0.0, 1e-9));
+}
+
+TEST_CASE("A site given on a part is held by the body of it that holds the "
+          "run, not a nearer one that cannot",
+          "[route][route_sites]") {
+  Rig r(20.0, true);
+  // the block's edge is 18 mm from the run's axis, nearer than the clip's
+  // 20 mm reach; under it the plate holds the clip as the search finds
+  const json out =
+      r.Call("clip_route",
+             {{"route", "Hose"},
+              {"clip", r.Clip()},
+              {"sites", {{{"at_mm", {500.0, 0.0, 0.0}}, {"on", "Plate"}}}}});
+  REQUIRE(out.at("clips").size() == 1);
+  CHECK_THAT(out.at("clips")[0].at("stand_off_mm").get<double>(),
+             WithinAbs(0.0, 1e-6));
 }

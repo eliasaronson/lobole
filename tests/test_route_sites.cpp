@@ -414,3 +414,72 @@ TEST_CASE("No clip sits on a stop's stub", "[route][route_sites]") {
     CHECK(c.sMm <= 280.0 + 1e-6);
   }
 }
+
+TEST_CASE("A loom's sites are judged on the bundle of the branch they are on",
+          "[route][route_sites]") {
+  // A trunk from A along +X to B carrying six 1.5 mm2 wires, and a branch
+  // from a breakout at (500, 0) up to C carrying one 0.5 mm2 wire: the
+  // trunk's bundle is 9.2 mm across, the branch's 4.0. A 6 mm clip passes
+  // the branch and not the trunk, and leaves the branch's bundle 11 degrees
+  // of play where the whole loom's section would leave it none.
+  Bench b;
+  b.Port({0, 0, 0}, {1, 0, 0});
+  b.Port({1000, 0, 0}, {-1, 0, 0});
+  b.Port({500, 600, 0}, {0, -1, 0});
+  b.r.id = 1;
+  b.r.name = "Loom";
+  b.r.kind = RouteKind::Cable;
+  b.r.nodes = {b.Stop(1, 0), b.Stop(2, 1), b.Stop(3, 2), b.Via(4, {500, 0, 0})};
+  b.r.segments = {{1, 4}, {4, 2}, {4, 3}};
+  for (int i = 0; i < 6; i++) {
+    RouteWire w;
+    w.name = "P" + std::to_string(i);
+    w.from = 1;
+    w.to = 2;
+    w.type = "flry_b_1_5";
+    b.r.wires.push_back(w);
+  }
+  RouteWire sig;
+  sig.name = "SIG";
+  sig.from = 1;
+  sig.to = 3;
+  sig.type = "flry_b_0_5";
+  b.r.wires.push_back(sig);
+  b.r.sleeve = "dr25_tw_sleeve";
+  // under the trunk, and beside the branch at each of its windows, turned 8
+  // degrees about Z: their faces 8 degrees off square to the branch
+  PlateUnder(b, "Under", -100, 1100);
+  for (const double y : {112.5, 362.5})
+    b.Plate("Beside", {-5, -40, -50}, {10, 80, 100}, {535, y, 0},
+            glm::angleAxis(8.0 * M_PI / 180.0, glm::dvec3(0, 0, 1)));
+  b.Solve();
+  route::SitesIn in;
+  in.route = &b.r;
+  in.solved = b.solved.get();
+  in.nodes = &b.res.nodes;
+  in.spacingMm = 250.0;
+  in.clip.reachMm = 20.0;
+  in.clip.widthMm = 10.0;
+  in.clip.boreMm = 6.0;
+  in.maxStandOffMm = 20.0;
+  in.on = b.field.get();
+  const route::Sites s = route::FindClipSites(in);
+  REQUIRE(s.error.empty());
+  bool fit = false;
+  for (const route::SiteCandidate& c : s.rejected)
+    fit = fit || c.rule == "fit";
+  CHECK(fit);
+  int onBranch = 0;
+  for (const route::SiteWindow& w : s.supports) {
+    const double od = b.solved->branches[w.branch].diameterMm;
+    INFO("branch " << w.branch << " " << od << " mm: " << w.why);
+    if (od > 6.0) {
+      CHECK(w.candidates.empty());
+      continue;
+    }
+    REQUIRE(w.chosen >= 0);
+    CHECK(Chosen(w).on == "Beside");
+    onBranch++;
+  }
+  CHECK(onBranch == 2);
+}

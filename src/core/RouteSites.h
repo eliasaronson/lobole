@@ -62,6 +62,14 @@ double ClipPlayDeg(const ClipShape& clip, double odMm);
 glm::dmat4 ClipBoreFrame(const ClipShape& clip, const glm::dvec3& origin,
                          const glm::dvec3& t, const glm::dvec3& n);
 
+// The axis a clip's bore is placed along at a site: the run's direction
+// `t`, and for a hose or cable -- which follows its clip -- that direction
+// turned square to the surface's normal `n` (by no more than the bore's
+// play: the square rule), so the clip's seat lies flat on the surface, or
+// on a spacer standing square off it, and the run passes straight through
+// its bore. A hard line's clip lies along its straight.
+glm::dvec3 ClipAxis(const Route& r, const glm::dvec3& t, const glm::dvec3& n);
+
 // One place a clip may sit: at arc length `sMm` along branch `branch` (from
 // its first node), the run there and the surface under it.
 struct SiteCandidate {

@@ -680,7 +680,11 @@ route_clip_sites {route, on: [occurrence paths], spacing_mm?, from?, to?,
   it (`atan((bore - od) / width)`, at least clip_off_straight's 1 degree)
   -- on a hard line that is anywhere but a straight, so its sites keep off
   each bend by the bend's tangent length and half the clip (`bend`), on a
-  hose or cable `turn`.
+  hose or cable `turn`. The `od` is the branch's own: on a loom's tree a
+  branch is the bundle of the wires it carries, so a clip sized to a thin
+  branch is judged there and turned down on a thicker one, whose bundle
+  its bore does not pass (`fit`). `clip_route` refuses a clip whose bore
+  passes no branch of the run.
 - **What it is fixed to.** At each place every body under `on` is asked
   through the route's field (`route::Field`, the meshes the clearance
   check uses) for its nearest point (`collide::Mesh::ClosestTo`, which
@@ -741,12 +745,18 @@ clip_route {route, clip: {part, frame, seat, bolt?},
 ```
 
 - **The sites** are `sites`, each judged again where it is (the run's
-  nearest point to `at_mm`, the body under `on` nearest it there) and
-  refused naming the rule it breaks; or, without, the ones
+  nearest point to `at_mm`; of the bodies under `on`, the nearest there
+  that holds it, as the search chose -- a nearer one it cannot stand on,
+  an edge or a tube turned off square, does not refuse it) and refused
+  naming the rule it breaks when none does; or, without, the ones
   `route_clip_sites` chooses for `on` -- a support with no site refuses the
   call, naming it.
 - **Each clip** is an occurrence of the clip part, placed with its bore on
-  the run (its Z along it) and its seat on the surface: the surface's
+  the run (its Z along it) and its seat on the surface -- on a hose or a
+  cable, which follows its clip, the bore's Z is the run's direction
+  turned square to the surface's normal (no more than the play: the
+  `square` rule), so the seat lies flat on the surface or on a spacer
+  standing square off it; a hard line's clip lies along its straight: the surface's
   point under the run is found again exactly on the B-Rep (the mesh's is
   within its deflection), and the clip set at the reach off it, so a
   seat lands within a joint's touch. A site that stands off is refused
@@ -1589,7 +1599,9 @@ the spacing, stood off by what the clip does not reach, refused nearer
 than its reach; a gap in the plate moves a site to its window's edge
 (the edge rejected); a window with no surface `unsupported` with the
 stretch it leaves; a hard line's sites off its bend by the tangent length
-and half the clip; a surface turned 30 degrees from square rejected;
+and half the clip; a surface turned 30 degrees from square rejected; a loom's sites judged
+on the bundle of their branch (the trunk's turned down `fit` for a clip
+sized to the branch);
 no spacing refused; and over a motion, a site on a plate that drops away
 from the run rejected naming its sample while one on the still plate
 holds. `tests/test_route_clip.cpp` (`[route_sites]`): `route_clip_sites`
@@ -1598,7 +1610,9 @@ clips with clip joints, the run through them passes `clip_spacing`, the
 plate becomes a route input, one undo takes it all back; a stand-off
 refused without a spacer, changing nothing, a dry run with one, and
 placed with one; given sites judged again; `fasten` without a `bolt`
-frame refused.
+frame refused; a hose's clip on a plate leaning 3 degrees along the run
+seated flat on it, its bore in the plate's plane; a site given on a part
+held by the body of it that holds the run, not a nearer edge.
 `tests/test_route_live.cpp` (`[route]`): the solver gives the run `Build`
 gives, a run that does not build its reason; destroyed with a solve in
 flight it joins its worker; clearing drops the one in flight and the one
