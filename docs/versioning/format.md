@@ -414,6 +414,7 @@ here; the golden corpus and git history cover them.
 | 281 | A screw's property class and a placed screw's tightening ([what a bolt carries](../parts/README.md#what-a-bolt-carries)): a Fastener feature's `property_class` (`8.8`, `10.9`, `12.9`, `A2-70`, `A4-80`; an unknown one, one on a nut or washer, or one past the class's sizes refused at regeneration), and an occurrence's `tightening` {`preload_n` \| `torque_n_m` with `friction`}, refused when it states both, a torque without its friction, a friction of 1 or more, or a number not over 0. Older files carry neither. Golden `v281-fastener-class`, `assembly/v281-fastener-preload`. |
 | 282 | A static result's `interfaces` [{`a`, `b`, `force_n`, `moment_n_mm`, `nodes`}]: a bonded group's interface forces ([interface forces](../simulation/README.md#interface-forces)), its presence saying they were read; and the requirement kind `fasteners` {`document`, `loads`, `slip_friction`?, `allow_unchecked`?} ([fasteners](../requirements/README.md#fasteners)). An older build refuses the kind; a result without `interfaces` is one solved before them, refused by a bolt check that would read them. Golden `v282-fasteners-requirement`. |
 | 283 | Openings ([routing.md](../assemblies/routing.md#openings)): an assembly writes `openings/`, one file each (`{type: "Opening", id, name, panel {occurrence, inner_path?, body_id?}, through [{route, branch?} \| {occurrence, inner_path?}], clearance_mm?, shape?, min_web_mm?}`; inline `openings` in the single-file form), and a part may hold an `Opening` feature (`owner {assembly}, body_id, key, cuts`) its assembly writes. Goldens `assembly/v283-opening` and `v283-opening-feature`. |
+| 284 | An assembly's opening takes `study` (a motion study it passes over) and `allowance {for: grommet \| edge_trim, part?, mm?}`; a Frame's route block takes `panel_hole_mm`, a grommet's hole in a panel (docs/assemblies/routing.md#allowance-and-the-grommet). Golden `v284-opening-allowance` |
 
 ## Pending changes
 
@@ -423,7 +424,6 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
-| vNEXT | An assembly's opening takes `study` (a motion study it passes over) and `allowance {for: grommet \| edge_trim, part?, mm?}`; a Frame's route block takes `panel_hole_mm`, a grommet's hole in a panel (docs/assemblies/routing.md#allowance-and-the-grommet). Golden `vNEXT-opening-allowance` |
 
 ## Paths in a project
 

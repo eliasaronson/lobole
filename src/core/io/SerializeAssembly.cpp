@@ -1899,9 +1899,9 @@ json OpeningToJson(const Opening& o) {
     j["shape"] = opening::ShapeName(*o.shape);
   if (o.minWebMm)
     j["min_web_mm"] = *o.minWebMm;
-  if (o.study != 0) // vNEXT: over a motion study
+  if (o.study != 0) // v284: over a motion study
     j["study"] = o.study;
-  if (o.allowance) { // vNEXT: a grommet or an edge trim
+  if (o.allowance) { // v284: a grommet or an edge trim
     json a = {{"for", opening::AllowanceName(o.allowance->kind)}};
     if (o.allowance->part != 0)
       a["part"] = o.allowance->part;

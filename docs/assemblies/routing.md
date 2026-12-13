@@ -1235,12 +1235,12 @@ An assembly writes `openings/`, one file per opening (inline `openings` in
 the single-file form), each `{type: "Opening", id, name, panel
 {occurrence, inner_path?, body_id?}, through [{route, branch?} |
 {occurrence, inner_path?}], clearance_mm?, shape?, min_web_mm?, study?,
-allowance? {for, part?, mm?}}` (`study` and `allowance` vNEXT); a panel
+allowance? {for, part?, mm?}}` (`study` and `allowance` v284); a panel
 part writes its `Opening` features ([the Opening feature](#the-opening-feature)).
 An unknown shape or allowance, a `through` naming both or neither, a
 negative clearance, and an allowance with both or neither of `part` and
 `mm` are refused on load. A Frame's route block takes `panel_hole_mm`
-(vNEXT), refused when it is no wider than `bore_mm`.
+(v284), refused when it is no wider than `bore_mm`.
 
 ## RPCs
 

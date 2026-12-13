@@ -394,7 +394,7 @@ TEST_CASE("The opening goldens read as their expect files say",
           "[opening][assembly][golden]") {
   namespace fs = std::filesystem;
   for (const char* name :
-       {"v283-opening.json", "vNEXT-opening-allowance.json"}) {
+       {"v283-opening.json", "v284-opening-allowance.json"}) {
     INFO(name);
     const fs::path golden =
         fs::path(TestSourceDir()) / "tests" / "golden" / "assembly" / name;
@@ -414,7 +414,7 @@ TEST_CASE("The opening goldens read as their expect files say",
       CHECK(o.through.size() == e.at("through").get<size_t>());
       CHECK(opening::ShapeName(o.shape.value_or(OpeningShape::Round)) ==
             e.at("shape").get<std::string>());
-      // vNEXT: over a study, and an allowance
+      // v284: over a study, and an allowance
       CHECK(o.study == e.value("study", uint64_t{0}));
       CHECK(o.allowance.has_value() == e.contains("allowance"));
       if (o.allowance) {

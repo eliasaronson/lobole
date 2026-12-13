@@ -1972,7 +1972,7 @@ json FeatureToJson(const Feature& feature) {
         WriteExpr(rb, "stub_mm", *fr->route->stubMm);
       if (fr->route->internalMm)
         WriteExpr(rb, "internal_mm", *fr->route->internalMm);
-      if (fr->route->panelHoleMm) // vNEXT: a grommet's
+      if (fr->route->panelHoleMm) // v284: a grommet's
         WriteExpr(rb, "panel_hole_mm", *fr->route->panelHoleMm);
       j["route"] = std::move(rb);
     }
