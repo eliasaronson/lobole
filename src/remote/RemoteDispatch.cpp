@@ -1469,8 +1469,10 @@ std::unique_ptr<Parking> ParkSettingsRequest(ui::AppState& state,
 }
 } // namespace remote
 
-// A get_state row's schema by its feature type (below).
+// A get_state row's schema by its feature type (below), and the same taking
+// the keys StateFeature lists as any value.
 const nlohmann::json* StateFeatureSchemaOf(const std::string& type);
+const nlohmann::json* StateFeatureRowSchemaOf(const std::string& type);
 
 // --- the answers of the typed rows above (results/DispatchResults.h) -------
 namespace remote {
@@ -1779,20 +1781,13 @@ json readback::DatumFit(const json& fit) {
 
 json readback::StateFeatureParams(const json& written) {
   const std::string type = written.value("type", std::string());
-  const json* schema = ::StateFeatureSchemaOf(type);
+  // The keys StateFeature lists are typed by it; the rest are the spec's.
+  const json* schema = ::StateFeatureRowSchemaOf(type);
   if (schema == nullptr)
     throw std::logic_error("get_state: feature type '" + type +
                            "' has no kFeatureTypes row");
-  // The keys StateFeature lists are typed by it; the rest are the spec's.
-  json spec = written;
-  std::apply(
-      [&](const auto&... f) {
-        ((f.name == "type" ? (void)0 : (void)spec.erase(std::string(f.name))),
-         ...);
-      },
-      LoboleResultFields(static_cast<const StateFeature*>(nullptr)));
   try {
-    ValidateInspectionValue(*schema, spec, "get_state", "/feature");
+    ValidateInspectionValue(*schema, written, "get_state", "/feature");
   } catch (const ContractError& e) {
     throw std::logic_error("get_state: the " + type +
                            " row breaks its spec: " + e.what());
@@ -3928,6 +3923,35 @@ const json* StateFeatureSchemaOf(const std::string& type) {
   }();
   const auto it = stored.find(type);
   return it != stored.end() ? &it->second : FeatureSchemaOf(type);
+}
+
+// Built once: a 50 000-feature get_state holds every row to it.
+const json* StateFeatureRowSchemaOf(const std::string& type) {
+  static const std::map<std::string, json> rows = [] {
+    std::vector<std::string> types;
+    for (const DocumentIO::FeatureTypeInfo& info : DocumentIO::FeatureTypes())
+      types.emplace_back(info.type);
+    for (const auto& [name, contract] : kStoredPrimitiveContracts)
+      types.emplace_back(name);
+    std::map<std::string, json> out;
+    for (const std::string& t : types)
+      if (const json* spec = StateFeatureSchemaOf(t)) {
+        json s = *spec;
+        std::apply(
+            [&](const auto&... f) {
+              ((f.name == "type" ? (void)0
+                                 : (void)(s["properties"][std::string(f.name)] =
+                                              json::object())),
+               ...);
+            },
+            LoboleResultFields(
+                static_cast<const remote::StateFeature*>(nullptr)));
+        out[t] = std::move(s);
+      }
+    return out;
+  }();
+  const auto it = rows.find(type);
+  return it != rows.end() ? &it->second : nullptr;
 }
 
 std::string FeatureContractColumn(const DocumentIO::FeatureTypeInfo& info) {

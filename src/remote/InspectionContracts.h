@@ -180,9 +180,22 @@ inline void ValidateInspectionValue(const nlohmann::json& schema,
     return;
   }
   if (schema.contains("anyOf")) {
-    for (const auto& alt : schema["anyOf"])
+    // An alternative whose literal `type` the value's contradicts is passed
+    // over unwalked: a get_state feature row meets every feature type's
+    // spec, and walking each to its failure (an exception apiece) made a
+    // 50 000-feature answer take minutes. It would have failed anyway.
+    const auto typeOf = value.is_object() ? value.find("type") : value.end();
+    for (const auto& alt : schema["anyOf"]) {
+      if (typeOf != value.end() && alt.contains("properties")) {
+        const auto& props = alt["properties"];
+        const auto t = props.find("type");
+        if (t != props.end() && t->contains("enum") &&
+            (*t)["enum"].size() == 1 && (*t)["enum"][0] != *typeOf)
+          continue;
+      }
       if (SchemaAccepts(alt, value))
         return;
+    }
     fail(schema);
   }
   if (schema.contains("type")) {

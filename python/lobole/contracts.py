@@ -103,7 +103,34 @@ def accepts(schema, value):
         return False
 
 
+_BY_TYPE = {}
+
+
+def _candidates(schema, kind):
+    """The alternatives of `schema`'s anyOf that a value whose `type` is
+    `kind` can meet: those with that literal `type`, and those with none."""
+    alts = schema['anyOf']
+    if not isinstance(kind, str):
+        return alts
+    entry = _BY_TYPE.get(id(alts))
+    if entry is None or entry[0] is not alts:
+        by, free = {}, []
+        for alt in alts:
+            lit = alt.get('properties', {}).get('type', {}).get('enum')
+            if lit is not None and len(lit) == 1:
+                by.setdefault(lit[0], []).append(alt)
+            else:
+                free.append(alt)
+        entry = (alts, by, free)
+        _BY_TYPE[id(alts)] = entry
+    _, by, free = entry
+    return by.get(kind, []) + free
+
+
 def validate(schema, value, operation, path='/params'):
+    if not schema:  # any value (a listed key inside a feature row's spec)
+        return
+
     def fail(expected=schema):
         # A vocabulary's remedy for the usual mistake rides as `description`.
         hint = expected.get('description') or next(
@@ -122,7 +149,10 @@ def validate(schema, value, operation, path='/params'):
             validate(part, value, operation, path)
         return
     if 'anyOf' in schema:
-        if any(accepts(alt, value) for alt in schema['anyOf']):
+        # Only the alternatives the value's `type` does not contradict are
+        # walked (a get_state feature row against every type's spec).
+        kind = value.get('type') if isinstance(value, dict) else None
+        if any(accepts(alt, value) for alt in _candidates(schema, kind)):
             return
         fail()
     number = _is_number(value)
