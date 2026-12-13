@@ -261,7 +261,11 @@ Jacobian and a factorization.
 - **Precision.** Evaluation runs in double, as the placements and mate values
   it starts from and writes back are. A float chain of matrices carried
   ~1e-3 mm of noise at 100 mm scale, which a finite difference at small h
-  turns into a useless Jacobian.
+  turns into a useless Jacobian. A loop that is already closed takes no
+  step and writes back exactly the values it started from, a ball's
+  rotation included (normalizing it again moved its last digit, and with it
+  the assembly's input key:
+  [input hashes read the design](../requirements/README.md#input-hashes-read-the-design)).
 - **Jacobian:** forward differences, one tree walk per column
   (h = 1e-7 · max(1, |q|)). It cannot disagree with the forward map.
 - **Solve:** Levenberg–Marquardt from the stored values, at most 100
