@@ -6,9 +6,11 @@
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include "cad/CADKernel.h"
+#include "core/AssemblySolve.h"
 #include "core/Document.h"
 #include "core/Feature.h"
 #include "core/MeasureContainment.h"
+#include "core/Occurrence.h"
 #include "core/features/ConvexHullFeature.h"
 #include "core/features/DerivedFeature.h"
 #include "core/features/FilletFeature.h"
@@ -352,6 +354,66 @@ TEST_CASE("Measure::Containment fast path against ConvexHull matches exact "
   REQUIRE(rPlaced.has_value());
   CHECK(rPlaced->inside);
   CHECK_THAT(rPlaced->protrusionMm, WithinAbs(0.0, 1e-6));
+}
+
+// An envelope is a reference part's hull (the RPE of a car's frame): it
+// weighs and clashes nothing, so an occurrence of it places no matter, yet a
+// containment is measured against it. Its hull is the volume, not the
+// reference copies it was taken over.
+TEST_CASE("A reference part's hull is the volume a containment reads",
+          "[hull][measure]") {
+  Document env;
+  auto* b1 = Add(
+      env, std::make_unique<BoxFeature>("B1", glm::dvec3{0, 0, 0}, 10, 10, 10));
+  auto* b2 = Add(env, std::make_unique<BoxFeature>("B2", glm::dvec3{20, 0, 0},
+                                                   10, 10, 10));
+  Add(env, std::make_unique<ConvexHullFeature>(
+               "Env", std::vector<uint64_t>{b1->GetId(), b2->GetId()}));
+  env.SetReference(true);
+  env.Regenerate();
+  Document probe;
+  Add(probe,
+      std::make_unique<BoxFeature>("Probe", glm::dvec3{12, 2, 2}, 4, 6, 6));
+  probe.Regenerate();
+
+  AssemblyDocument top;
+  Occurrence oe;
+  oe.name = "Envelope";
+  oe.partId = 1;
+  oe.position = {5, 0, 0};
+  const uint64_t envId = top.AddOccurrence(oe);
+  Occurrence op;
+  op.name = "Probe";
+  op.partId = 2;
+  const uint64_t probeId = top.AddOccurrence(op);
+  const assembly::PartResolver parts = [&](uint64_t id,
+                                           uint64_t) -> const Document* {
+    return id == 1 ? &env : id == 2 ? &probe : nullptr;
+  };
+  const assembly::AssemblyResolver asms = [](uint64_t) {
+    return static_cast<const AssemblyDocument*>(nullptr);
+  };
+  // as matter, the envelope is nothing; as a volume, its hull alone
+  CHECK(assembly::OccurrenceChainBodies(top, parts, asms, {envId}).empty());
+  const std::vector<Body> vol =
+      assembly::OccurrenceChainBodies(top, parts, asms, {envId}, true);
+  REQUIRE(vol.size() == 1);
+  CHECK_FALSE(vol[0].reference);
+  CHECK_FALSE(vol[0].hullPlanes.empty());
+  const std::vector<Body> a =
+      assembly::OccurrenceChainBodies(top, parts, asms, {probeId});
+  REQUIRE(a.size() == 1);
+  // the probe (x 12-16) inside the hull placed at x 5-35
+  const auto in = Measure::Containment(a, vol);
+  REQUIRE(in.has_value());
+  CHECK(in->inside);
+  // the hull moved to x 13-43: the probe reaches 1 mm out of it
+  top.FindById(envId)->position = {13, 0, 0};
+  const auto out = Measure::Containment(
+      a, assembly::OccurrenceChainBodies(top, parts, asms, {envId}, true));
+  REQUIRE(out.has_value());
+  CHECK_FALSE(out->inside);
+  CHECK_THAT(out->protrusionMm, WithinAbs(1.0, 1e-5));
 }
 
 // Off a hull's corner a plane's excess is not the distance: a box poking

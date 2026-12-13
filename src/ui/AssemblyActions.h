@@ -860,6 +860,14 @@ const Occurrence* OccurrenceAtChain(AppState& state,
 std::vector<Body> OccurrenceChainBodies(AppState& state,
                                         const std::vector<uint64_t>& chain);
 
+// The volume a containment measures against at an id chain: its visible
+// matter, or -- when it places none -- the convex hulls among its reference
+// bodies (an envelope: a ConvexHull in a reference part, which weighs and
+// clashes nothing), taken as matter
+// (docs/requirements/README.md#inside-a-volume).
+std::vector<Body> OccurrenceChainVolume(AppState& state,
+                                        const std::vector<uint64_t>& chain);
+
 // The placement a mesh renders at (solved ∘ explode), exposed for tests and
 // for anything that has to reproduce the live-drag composition.
 glm::dmat4 DisplayMatrixOf(const AppState& state, const Occurrence& o);

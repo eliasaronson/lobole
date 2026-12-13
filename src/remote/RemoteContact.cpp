@@ -3400,7 +3400,7 @@ std::optional<json> HandleContactRpc(ui::AppState& state, Document* docIn,
                                               "check_containment");
     RefuseSameSide(a, b);
     const auto r = Measure::Containment(ui::OccurrenceChainBodies(state, a),
-                                        ui::OccurrenceChainBodies(state, b));
+                                        ui::OccurrenceChainVolume(state, b));
     if (!r)
       throw std::runtime_error("check_containment: " + r.error());
     return remote::Answer(ContainmentOf(*r));

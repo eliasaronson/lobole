@@ -946,7 +946,10 @@ to sqrt(3) short), it has no volume outside, and a curved face's extremes
 fall between any fixed samples (`test_hull.cpp`).
 The requirement kind `contained_in`
 ([requirements](../requirements/README.md#inside-a-volume)) bounds
-`protrusion_mm`, off the frame on copies.
+`protrusion_mm`, off the frame on copies. A `b` that places no matter --
+a reference part's envelope -- is read as its `ConvexHull` bodies
+(`ui::OccurrenceChainVolume`), so a rollover envelope kept out of the
+mass and the clash sweep still bounds what must lie inside it.
 
 ### Insertion
 
@@ -1818,7 +1821,13 @@ the active assembly (`src/core/MeasureSight.{h,cpp}`,
   their tessellation vertices and triangle interiors at `spacing_mm`
   (defaulting from the region's own box), counting only samples that face the
   other end and ending a deflection short of the target so a body's own cap
-  can hide its face. Every reference is resolved before the first cast, and a
+  can hide its face. A sample sits on a chord of its face, up to a
+  deflection inside the true surface, so a line leaves it (and arrives at
+  it) a deflection out along the face's normal as well as along the line:
+  from inside the surface a grazing line to an eye it faces otherwise met
+  its own curved face first, and a lens read as hidden by itself
+  (`test_sight.cpp`, "A lens's own face never hides it from an eye it
+  faces"). Every reference is resolved before the first cast, and a
   region resolving to no surface is refused naming it.
 - **Requirement & viewport.** Assembly requirement kind `line_of_sight`
   checks the same measure (default bound `at_most` 0 failing lines/groups,

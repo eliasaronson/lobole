@@ -3397,14 +3397,18 @@ Taken MeasureContainedIn(ui::AppState& state, const json& m, const Ctx& ctx) {
   t.unit = "mm";
   auto in = std::make_shared<ContainmentInputs>();
   for (const auto& [key, side] :
-       {std::pair{"a", &in->A}, std::pair{"b", &in->B}})
-    for (const Body& body : ui::OccurrenceChainBodies(
-             state, req::OccurrenceChain(m.at(key), key))) {
+       {std::pair{"a", &in->A}, std::pair{"b", &in->B}}) {
+    // the volume may be an envelope: a reference part's hull
+    const std::vector<uint64_t> chain = req::OccurrenceChain(m.at(key), key);
+    for (const Body& body : side == &in->B
+                                ? ui::OccurrenceChainVolume(state, chain)
+                                : ui::OccurrenceChainBodies(state, chain)) {
       Body nb = body;
       if (ctx.async)
         nb.shape = body.shape.DetachedUnlocated().LocatedLike(body.shape);
       side->push_back(std::move(nb));
     }
+  }
   if (in->A.empty() || in->B.empty())
     throw std::runtime_error("one side places no visible matter (hidden, or "
                              "a part with no bodies), so nothing is inside "

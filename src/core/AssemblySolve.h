@@ -651,11 +651,15 @@ const Occurrence* OccurrenceAtChain(const AssemblyDocument& top,
                                     bool* flexible = nullptr);
 
 // The visible, non-reference bodies placed at or under an occurrence chain,
-// transformed into `top`'s world frame.
+// transformed into `top`'s world frame. `referenceHulls`: instead, its
+// reference bodies a ConvexHull made (an envelope's hull, not the copies it
+// was taken over), as matter: the volume a containment is measured against
+// (docs/requirements/README.md#inside-a-volume).
 std::vector<Body> OccurrenceChainBodies(const AssemblyDocument& top,
                                         const PartResolver& partById,
                                         const AssemblyResolver& asmById,
-                                        const std::vector<uint64_t>& chain);
+                                        const std::vector<uint64_t>& chain,
+                                        bool referenceHulls = false);
 
 // Would placing `refId` (of kind `kind`) into `host` close a cycle? Used to
 // refuse the occurrence at add time instead of discovering it at render time.

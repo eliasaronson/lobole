@@ -775,6 +775,16 @@ std::vector<Body> OccurrenceChainBodies(AppState& state,
                                          AssemblyResolverFor(state), chain);
 }
 
+std::vector<Body> OccurrenceChainVolume(AppState& state,
+                                        const std::vector<uint64_t>& chain) {
+  std::vector<Body> out = OccurrenceChainBodies(state, chain);
+  if (!out.empty() || !state.assembly)
+    return out;
+  return assembly::OccurrenceChainBodies(
+      *state.assembly, PartResolverFor(state), AssemblyResolverFor(state),
+      chain, /*referenceHulls=*/true);
+}
+
 std::vector<assembly::FlatInstance> FlattenActiveAssembly(AppState& state) {
   if (!state.assembly)
     return {};

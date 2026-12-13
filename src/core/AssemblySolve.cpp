@@ -3569,7 +3569,8 @@ const Occurrence* OccurrenceAtChain(const AssemblyDocument& top,
 std::vector<Body> OccurrenceChainBodies(const AssemblyDocument& top,
                                         const PartResolver& partById,
                                         const AssemblyResolver& asmById,
-                                        const std::vector<uint64_t>& chain) {
+                                        const std::vector<uint64_t>& chain,
+                                        bool referenceHulls) {
   if (chain.empty())
     return {};
   const auto flat = Flatten(top, partById, asmById);
@@ -3583,6 +3584,14 @@ std::vector<Body> OccurrenceChainBodies(const AssemblyDocument& top,
         !std::equal(chain.begin() + 1, chain.end(), inst.innerIds.begin()))
       continue;
     for (const Body& b : inst.part->GetBodies()) {
+      if (referenceHulls) {
+        if (!b.reference || b.hullPlanes.empty())
+          continue;
+        Body nb = PlacedBody(b, inst.world);
+        nb.reference = false; // the envelope is the volume's matter
+        out.push_back(std::move(nb));
+        continue;
+      }
       if (b.reference)
         continue; // a derived ghost is not the occurrence's matter
       out.push_back(PlacedBody(b, inst.world));

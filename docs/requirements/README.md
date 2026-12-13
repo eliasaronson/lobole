@@ -463,8 +463,14 @@ modelled part), [occurrences](#pairs-of-occurrences) of an assembly. It reads ho
 material reaches outside b, mm ([containment](../inspect/README.md#containment)),
 0 inside, and is bounded `at_most` 0 (or a tolerance); its detail says
 `outside_volume_mm3` and where the worst point is. The volume must be a
-solid and visible (a hidden occurrence places no matter). It is not taken
-over a motion study.
+solid and visible (a hidden occurrence places no matter). An envelope is
+the usual exception: a `ConvexHull` in a [reference
+part](../modeling/derived.md#reference-parts) (a rollover envelope over a
+Derived copy of the frame) places no matter -- it weighs and clashes
+nothing -- so when `b` places none, its reference hulls are the volume,
+and nothing else of that part is (`ui::OccurrenceChainVolume`;
+`check_containment` reads `b` the same way). It is not taken over a
+motion study.
 
 ### Route
 

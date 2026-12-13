@@ -256,7 +256,10 @@ a reference part is part of the assembly's layout:
   reference part refuses cleanly), and are omitted from clash/contact
   sweeps (`clash`, `contact_report`, `interference` — without appearing in
   `skipped`), `check_attachment`, FEM studies, STEP/STL/`export_visual` exports,
-  and drawing views.
+  and drawing views. The one place its geometry is read as solid is a
+  containment's volume: its `ConvexHull` bodies are what `contained_in` and
+  `check_containment` measure `a` against
+  ([inside a volume](../requirements/README.md#inside-a-volume)).
 - **Assembly viewport:** while **Show Reference Geometry** is enabled
   (default on; **View > Show Reference Geometry**, command
   `view.toggle_reference_geometry`, and the assembly toolbar eye button), a
