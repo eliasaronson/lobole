@@ -286,44 +286,31 @@ static constexpr MethodDoc RoutingMethods[] = {
      "fasten?:object, study?:int, dry_run?:bool",
      NotInBatch, Returns<RouteClipped>()},
     {"add_opening",
-     "Cut an opening through `panel` where `through` passes it "
-     "(docs/assemblies/routing.md#openings): panel {occurrence (id or name), "
-     "inner_path?, body_id? (the feature that made the body, needed in a "
-     "part of several)}, through [{route (id or name), branch?} | "
-     "{occurrence, inner_path?}]. `clearance_mm` is the gap left all round; "
-     "unset, a route's own clearance_mm; with neither the call is refused. "
-     "`shape` round (a route's default: the smallest circle round the "
-     "section), outline (a part's default: the section grown by the "
-     "clearance) or rect (its box in the face's directions). Openings of "
-     "one body nearer than `min_web_mm` (unset: twice the wall) are made "
-     "one; an outline past the face's edge is a notch. The assembly writes "
-     "the cut into the panel's part as an Opening feature, rewritten when "
-     "what passes moves. Refused, changing nothing, when it would not solve "
-     "(nothing crosses: named, with its distance). Returns the opening with "
-     "its crossings {at_mm, normal, angle_deg, thickness_mm, gap_mm (the "
-     "gap actually left, on the built panel)} and outlines {area_mm2, notch, "
-     "web_to_edge_mm, web_to_other_mm, open_fraction}, and the assembly's "
-     "errored_openings. Not in a batch: it rewrites the panel's part.",
+     "Cut an opening through `panel` {occurrence, inner_path?, body_id?} "
+     "where `through` [{route, branch?} | {occurrence, inner_path?}] "
+     "passes it (docs/assemblies/routing.md#openings), `clearance_mm` all "
+     "round (unset: the route's; neither is refused); `shape` round, "
+     "outline or rect; openings nearer than `min_web_mm` merge. The "
+     "assembly writes the cut into the panel's part and moves it with what "
+     "passes. Refused, changing nothing, when it would not solve. Returns "
+     "the opening (crossings with gap_mm, outlines) and errored_openings. "
+     "Not in a batch: it rewrites the panel's part.",
      "panel:object, through:object[], name?:string, "
      "clearance_mm?:number>=0, shape?:@opening_shapes, "
      "min_web_mm?:number>0",
      NotInBatch, Returns<OpeningAnswer>()},
     {"set_opening",
-     "Change opening `opening` (id or name): any of add_opening's fields; "
-     "`through` replaces the list. Refused, changing nothing, as "
-     "add_opening. Returns the opening, as add_opening does.",
+     "Change opening `opening` (id or name): add_opening's fields. Refused, "
+     "changing nothing, as add_opening is.",
      "opening:int|string, panel?:object, through?:object[], name?:string, "
      "clearance_mm?:number>=0, shape?:@opening_shapes, "
      "min_web_mm?:number>0",
      NotInBatch, Returns<OpeningAnswer>()},
     {"remove_opening",
-     "Remove opening `opening` (id or name): its cut leaves the panel's "
-     "part, and the Opening feature with it when it cut nothing else. One "
-     "undo step. Not in a batch: it rewrites the panel's part.",
+     "Remove opening `opening` (id or name) and its cut. One undo step; not "
+     "in a batch.",
      "opening:int|string", NotInBatch, Returns<OpeningRemoved>()},
-    {"list_openings",
-     "The active assembly's openings, each as add_opening answers it, and "
-     "the errored ones with why (an opening in error keeps its last cut).",
+    {"list_openings", "The active assembly's openings, and the errored ones.",
      "", Deferrable, Returns<OpeningList>()},
     {"remove_route",
      "Remove route `route` (id or name), with its part and that part's "
