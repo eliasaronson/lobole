@@ -17,8 +17,8 @@ vertex tolerance of 1.3e154 mm, and fillets there, on
 `golden/v238-snap-hook` and on the hinge box that leave 1 to 85 mm.
 
 What the record found (`tools/geometry_record.py summary` over the kernel
-cases' and the matrix's `build/records/`, a 200-seed fuzz run and the
-NIST bake-off; about 30300 bodies):
+cases and the matrix run with `--deep`, a 200-seed fuzz run and the NIST
+bake-off; about 30300 bodies):
 
 | tolerance band (mm) | bodies | with a loose entry | failing deep |
 |---|---|---|---|
@@ -85,7 +85,8 @@ NIST bake-off; about 30300 bodies):
 
 - The planted loose plate fails `valid`; a body at 0.05 mm that reaches
   nothing does not.
-- The kernel cases and the action matrix run with the thresholds, every
+- The kernel cases and the action matrix run with the thresholds (and
+  `--deep`, for the record to set the next ones from), every
   new failure rowed or explained (the hem-inset Draft and the snap hook
   and hinge box fillets are the ones the record already names), and the
   baseline moves only where a row is.

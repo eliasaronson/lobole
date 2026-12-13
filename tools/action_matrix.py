@@ -9,7 +9,7 @@ over the RPC, each outcome held to a committed baseline.
     tools/action_matrix.py run [--sample] [--shard K/N] [--design PAT]
                                [--actions a,b] [--jobs N] [--out DIR]
                                [--determinism] [--bless] [--profile]
-                               [--binary B]
+                               [--deep] [--binary B]
     tools/action_matrix.py bless --from DIR    # merge shard outputs
     tools/action_matrix.py replay CASE.json    # one action, judged
     tools/action_matrix.py self-test
@@ -54,6 +54,12 @@ for p in (HERE, TESTS, os.path.join(ROOT, "python")):
 
 import fuzz_design as fd  # noqa: E402
 import geometry_record  # noqa: E402
+
+# `run --deep`: the geometry record asks check_geometry's deep check of every
+# body an accepted action changed, which doubled the matrix's time; without
+# it the record is read off the check the action is judged by, for nothing
+# (docs/inspect/README.md#the-record-of-real-parts).
+DEEP = False
 
 MATRIX = os.path.join(TESTS, "action_matrix")
 CORPUS = os.path.join(MATRIX, "corpus.json")
@@ -1009,22 +1015,30 @@ def judge_accepted(src, act, answer, ctx, record=True):
     st, after = bodies_of(src)
     digest = body_digest(after, ctx.bodies)
     result = judge_built(src, act, regen, geometry, st, after, digest, ctx)
-    # What the tolerance watch and the deep check find on the bodies the
-    # action made or changed, beside the outcome, which it does not move
-    # (docs/inspect/README.md#the-record-of-real-parts).
+    # What the tolerance watch (and with --deep the deep check) finds on the
+    # bodies the action made or changed, beside the outcome, which it does
+    # not move (docs/inspect/README.md#the-record-of-real-parts).
     if record:
-        result["geometry"] = changed_record(src, after, ctx.bodies)
+        changed = changed_bodies(after, ctx.bodies)
+        result["geometry"] = (
+            changed_record(src, changed) if DEEP else
+            geometry_record.from_answer(geometry, only=set(changed)))
     return result
 
 
-def changed_record(src, after, before):
-    """The geometry record of each body in `after` that is not, by its
-    feature, volume and box, one of `before`: one deep check per body the
-    action touched, not of the whole part again."""
+def changed_bodies(after, before):
+    """The indices of the bodies in `after` that are not, by their feature,
+    volume and box, one of `before`."""
     def key(b):
         return (b["created_by"], b["volume_mm3"],
                 tuple(b.get("bbox_min") or ()), tuple(b.get("bbox_max") or ()))
     old = {key(b) for b in before}
+    return [i for i, b in enumerate(after) if key(b) not in old]
+
+
+def changed_record(src, changed):
+    """The deep geometry record of each body index in `changed`: one deep
+    check per body the action touched, not of the whole part again."""
     def send(m, p):
         # Its own timeout, not the action's: the deep check's budget is
         # not held to the second (geometry_record.RECORD_TIMEOUT_S).
@@ -1032,8 +1046,7 @@ def changed_record(src, after, before):
             return src.request(m, p, timeout=geometry_record.RECORD_TIMEOUT_S)
         return src.request(m, p)
     return geometry_record.merge(
-        geometry_record.record(send, i)
-        for i, b in enumerate(after) if key(b) not in old)
+        geometry_record.record(send, i) for i in changed)
 
 
 def judge_built(src, act, regen, geometry, st, after, digest, ctx):
@@ -1179,7 +1192,7 @@ class Worker:
         # The unit's bodies as built, recorded once
         # (docs/inspect/README.md#the-record-of-real-parts).
         built = geometry_record.record(lambda m, p: inst.request(
-            m, p, timeout=geometry_record.RECORD_TIMEOUT_S))
+            m, p, timeout=geometry_record.RECORD_TIMEOUT_S), deep=DEEP)
         plan, info = plan_actions(
             els, ctx.state,
             grow=lambda refs: inst.request("grow_faces", {"faces": refs}))
@@ -1688,6 +1701,8 @@ def cmd_run(args):
             cmd += ["--actions", args.actions]
         if args.shard:
             cmd += ["--shard", args.shard]
+        if args.deep:
+            cmd.append("--deep")
         procs.append(subprocess.Popen(cmd))
     print(f"action_matrix: {len(rows)} designs on {len(procs)} workers "
           f"(pids {' '.join(str(p.pid) for p in procs)}) into {out}",
@@ -2280,6 +2295,9 @@ def main():
     r.add_argument("--determinism", action="store_true")
     r.add_argument("--bless", action="store_true")
     r.add_argument("--profile", action="store_true")
+    r.add_argument("--deep", action="store_true",
+                   help="the geometry record takes check_geometry's deep "
+                   "check of every body an action changed (twice the time)")
     b = sub.add_parser("bless")
     b.add_argument("--from", dest="from_dir", required=True)
     sub.add_parser("self-test")
@@ -2303,7 +2321,10 @@ def main():
     w.add_argument("--designs", required=True)
     w.add_argument("--actions", default="")
     w.add_argument("--shard", default="")
+    w.add_argument("--deep", action="store_true")
     args = ap.parse_args()
+    global DEEP
+    DEEP = getattr(args, "deep", False)
     if hasattr(args, "binary"):
         args.binary = os.path.abspath(args.binary)
     if args.cmd == "run":

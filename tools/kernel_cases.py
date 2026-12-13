@@ -15,7 +15,7 @@ it, and holds the whole corpus to tests/kernel_cases/status.json.
     tools/kernel_cases.py vendor --from SOLIDCRAFT [--solidcore SOLIDCORE]
     tools/kernel_cases.py run BINARY [--ladder [--quick] | --area A ...]
                               [-k TEXT ...] [--only FILE]
-                              [--shard K/N] [--jobs N] [--write-page]
+                              [--shard K/N] [--jobs N] [--write-page] [--deep]
     tools/kernel_cases.py bless BINARY [--jobs N]
     tools/kernel_cases.py replay BINARY CASE
     tools/kernel_cases.py self-test
@@ -27,8 +27,9 @@ untranslated case that now translates, a case with no row. `bless` rewrites
 every row but the `known` ones, and refuses while a failing case has none.
 `replay` prints one case's calls and its expected values against what was
 measured. `--results` writes every outcome, each built case's with the
-`geometry` record of its bodies (`check_geometry {deep: true}`'s tolerance
-watch and deep verdict, docs/inspect/README.md#the-record-of-real-parts). `--jobs` instances run side by side, each with smoke_app's
+`geometry` record of its bodies (check_geometry's tolerance watch, and
+with `--deep` its deep verdict,
+docs/inspect/README.md#the-record-of-real-parts). `--jobs` instances run side by side, each with smoke_app's
 isolation; an instance is stopped by its pid, and one that outlives a
 case's budget is a `hang`.
 """
@@ -63,6 +64,10 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(ROOT, "python"))
 
 import geometry_record  # noqa: E402
+
+# `run --deep`: the geometry record asks check_geometry {deep: true} of every
+# built case, about a third of the corpus's time.
+DEEP = False
 import kernel_cases_translate as kt  # noqa: E402
 from kernel_cases_translate import Untranslated  # noqa: E402
 
@@ -526,9 +531,12 @@ def measure(d, exp, scratch, digest):
     return out
 
 
-def validity(d):
-    """'' when every body is valid and closed, else why not."""
+def validity(d, answers=None):
+    """'' when every body is valid and closed, else why not. The answer
+    goes into `answers` when given (the cheap geometry record reads it)."""
     g = d.call("check_geometry")
+    if answers is not None:
+        answers.append(g)
     bad = []
     for b in g.get("bodies", []):
         if not b.get("valid", False) or b.get("free_edges", 0):
@@ -675,12 +683,15 @@ def run_case(d, case, scratch):
                        "not read", str(e), seconds=time.time() - t0,
                        calls=tr.log)
     if run["refusal"] is None:
-        run["invalid"] = validity(d)
-        # The tolerance watch and the deep check, recorded beside the
-        # outcome, which they do not change
-        # (docs/inspect/README.md#the-record-of-real-parts).
+        answers = []
+        run["invalid"] = validity(d, answers)
+        # The tolerance watch, and with --deep the deep check, recorded
+        # beside the outcome, which they do not change
+        # (docs/inspect/README.md#the-record-of-real-parts). Without it the
+        # record is read off the validity check above, at no cost.
         run["geometry"] = geometry_record.record(
-            getattr(d, "record_request", d.request))
+            getattr(d, "record_request", d.request)) if DEEP else \
+            geometry_record.from_answer(answers[0])
         run["measured"] = measure(d, exp, scratch, tr.digest)
     else:
         # A refused call leaves the bodies as they were (a feature that
@@ -802,7 +813,7 @@ def default_jobs():
         return 1
 
 
-def run_cases(binary, cases, jobs):
+def run_cases(binary, cases, jobs, deep=False):
     """{case: outcome json}, the cases dealt round the workers."""
     jobs = max(1, min(jobs or default_jobs(), len(cases) or 1))
     out_dir = tempfile.mkdtemp(prefix="kernel_cases_run_")
@@ -816,7 +827,8 @@ def run_cases(binary, cases, jobs):
             out = os.path.join(out_dir, f"out{j}.json")
             procs.append((subprocess.Popen(
                 [sys.executable, os.path.abspath(__file__), "worker",
-                 binary, listing, out]), mine, out))
+                 binary, listing, out] + (["--deep"] if deep else [])),
+                mine, out))
         results = {}
         broken = False
         for proc, mine, out in procs:
@@ -1090,7 +1102,7 @@ def cmd_run(args):
         print("no case matches")
         return 2
     t0 = time.time()
-    results = run_cases(args.binary, cases, args.jobs)
+    results = run_cases(args.binary, cases, args.jobs, args.deep)
     counts = print_outcomes(results, args.verbose)
     partial = bool(args.k or args.only)
     bad = ratchet(status, results)
@@ -1255,6 +1267,8 @@ def main():
     r.add_argument("--write-page", action="store_true")
     r.add_argument("--verbose", "-v", action="store_true")
     r.add_argument("--results", help="write every outcome to this file")
+    r.add_argument("--deep", action="store_true", help="the geometry "
+                   "record takes check_geometry's deep check of each case")
     b = sub.add_parser("bless")
     b.add_argument("binary")
     b.add_argument("--jobs", type=int, default=0)
@@ -1271,7 +1285,10 @@ def main():
     w.add_argument("binary")
     w.add_argument("listing")
     w.add_argument("out")
+    w.add_argument("--deep", action="store_true")
     args = ap.parse_args()
+    global DEEP
+    DEEP = getattr(args, "deep", False)
     try:
         if args.cmd == "vendor":
             return vendor(args)

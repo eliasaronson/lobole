@@ -15,6 +15,10 @@ and the action matrix, and each tool's own result row must carry what
   through each other. Every face and edge is well formed, so the plain
   check passes it; the deep check must not.
 
+The kernel cases and the matrix take the deep check only with `--deep`:
+the loose plate goes through them without it (its record read off the
+plain check they make anyway), the coil with it.
+
     geometry_record_smoke.py <designer-binary>
 """
 import json
@@ -81,12 +85,17 @@ def body_of(rec):
     return bodies[0] if bodies else {}
 
 
-def check(tool, which, rec):
-    """`rec` is the record `tool` kept of planted body `which`."""
+def check(tool, which, rec, deep=True):
+    """`rec` is the record `tool` kept of planted body `which`; `deep`
+    whether it took the deep check (the coil needs it)."""
     if not rec or "bodies" not in rec:
         expect(False, f"{tool}: no geometry record for {which}: {rec}")
         return
     b = body_of(rec)
+    if not deep:
+        expect("deep" not in b and not rec.get("deep"),
+               f"{tool}: without --deep the record takes no deep check: "
+               f"{rec}")
     deep = b.get("deep") or {}
     if which == "loose":
         loose = b.get("loose") or []
@@ -135,7 +144,10 @@ def kernel_cases(binary, plants, work):
     kc.CORPUS = corpus
     inst = kc.Instance(binary)
     try:
+        # The loose plate without --deep (the watch comes with the plain
+        # check), the self-crossing coil with it.
         for which in ("loose", "coil"):
+            kc.DEEP = which == "coil"
             inst.deadline = kc.time.time() + 120
             got = kc.run_case(inst.d, f"planted/{which}", inst.scratch)
             row = got.to_json()
@@ -143,7 +155,7 @@ def kernel_cases(binary, plants, work):
                    f"kernel_cases: the planted {which} case passes (the "
                    f"record moves no outcome): {row['status']} "
                    f"{row['detail']}")
-            check("kernel_cases", which, row.get("geometry"))
+            check("kernel_cases", which, row.get("geometry"), kc.DEEP)
     finally:
         inst.stop()
 
@@ -174,13 +186,15 @@ def action_matrix(binary, plants, work):
     try:
         w.inst = am.Instance(binary)
         for which in ("loose", "coil"):
+            am.DEEP = which == "coil"
             w.inst.call("new_project")
             w.inst.call("import_step", path=os.path.join(
                 plants, which + ".brep"), keep_origin=True)
             meta = {"units": {}}
             rows = w.run_unit(None, None, f"planted/{which}", meta)
             check("action_matrix (the unit as built)", which,
-                  meta["units"][f"planted/{which}"].get("geometry"))
+                  meta["units"][f"planted/{which}"].get("geometry"),
+                  am.DEEP)
             split = [r for r in rows if r["action"] == "body.split"]
             expect(split and all("geometry" in r for r in split
                                  if r["outcome"] in ("pass", "fail")),
@@ -191,6 +205,11 @@ def action_matrix(binary, plants, work):
                 expect(built and len(built[0]["geometry"]["bodies"]) == 2,
                        "action_matrix: the split's record holds its two "
                        f"pieces: {split}")
+                if built:
+                    check("action_matrix (the split, read off its check)",
+                          which, {"bodies": [
+                              b for b in built[0]["geometry"]["bodies"]
+                              if b.get("loose")][:1] or [{}]}, False)
     finally:
         w.close()
 

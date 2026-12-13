@@ -1506,28 +1506,50 @@ cavity cases (`tests/fuzz/cases/rebuild-139.jsonl`) still refuse.
 ### The record of real parts
 
 The four tools that build many real bodies keep what the tolerance watch
-and the deep check say of them, beside each row's own outcome, which the
-record does not change: the [kernel case runner](../modeling/README.md#kernel-cases)
-(each built case), the [fuzzer](../modeling/README.md#random-designs) (the
-finished design, before its end checks), the
-[STEP bake-off](../interchange/README.md#the-step-bake-off) (each file) and
-the [action matrix](../modeling/README.md#action-matrix) (each unit as
-built, and each body an accepted action made or changed). Each asks
-`check_geometry {deep: true}` (one body at a time in the matrix) through
-`tools/geometry_record.py`, and writes `geometry: {seconds, bodies[]
-{body, name, valid, max_tolerance_mm, loose, deep, reasons?}}` into its
+(and, where asked, the deep check) says of them, beside each row's own
+outcome, which the record does not change: the
+[kernel case runner](../modeling/README.md#kernel-cases) (each built
+case), the [fuzzer](../modeling/README.md#random-designs) (the finished
+design, before its end checks), the
+[STEP bake-off](../interchange/README.md#the-step-bake-off) (each file)
+and the [action matrix](../modeling/README.md#action-matrix) (each unit as
+built, and each body an accepted action made or changed). They go through
+`tools/geometry_record.py` and write `geometry: {seconds, deep, bodies[]
+{body, name, valid, max_tolerance_mm, loose, deep?, reasons?}}` into the
 row; a refused call is `{error}`, and a dead instance is the tool's own
-crash or hang. `tools/geometry_record.py summary PATH...` reads the record
-out of any of their outputs (the kernel cases' `--results`, a fuzz run's
-seed files, the matrix's JSONL, the bake-off's `--json`; the configuration
-runs of the kernel cases and the matrix keep theirs under
-`build/records/`) and prints the distribution of max tolerance, the loose
-entries, the deep failures and what the deep call cost per body.
-`geometry_record_smoke` puts two planted bodies through each tool and
-fails unless each row carries them: a plate whose corner vertex carries
-1.5 mm of tolerance past the face 1 mm above it, and a `Pipe` along a
-helix of a pitch smaller than its diameter, whose turns run through each
-other -- a `Pipe` builds it, and the plain check passes it.
+crash or hang.
+
+The watch comes with every `check_geometry`, so where a tool already makes
+one -- the kernel cases' validity check, the check each matrix action is
+judged by -- the record is read off that answer and costs nothing. The
+deep check costs: it was half of the action matrix's time (6300 s of
+12600 s across its shards) and a third of the kernel cases', so those two
+take it only with `--deep`, and their ctest configurations run without it.
+The fuzzer (5 % of a run) and the bake-off (an audit already) always take
+it. Run the deep record before a release, after a change to the kernel
+layer, or when setting the thresholds
+([the plan](../plans/kernel-case-corpus.md)):
+
+    tools/kernel_cases.py run build/lobole --deep --results OUT.json
+    tools/action_matrix.py run --deep --out DIR [--shard K/N]
+    tools/geometry_record.py summary OUT.json DIR
+
+The deep check's 10 s budget a body is polled only between the analyzer's
+stages (one call ran 65 s), so the record's calls carry their own timeout
+and spend none of a case's, a seed's or an action's.
+
+`tools/geometry_record.py summary PATH...` reads the record out of any of
+their outputs (the kernel cases' `--results`, a fuzz run's seed files, the
+matrix's JSONL, the bake-off's `--json`; the configuration runs of the
+kernel cases and the matrix keep theirs under `build/records/`) and prints
+the distribution of max tolerance, the loose entries, the deep failures
+and what the record's own calls cost per body. `geometry_record_smoke`
+puts two planted bodies through each tool and fails unless each row
+carries them: a plate whose corner vertex carries 1.5 mm of tolerance past
+the face 1 mm above it (through the kernel cases and the matrix without
+`--deep`), and a `Pipe` along a helix of a pitch smaller than its
+diameter, whose turns run through each other -- a `Pipe` builds it, and
+the plain check passes it (with `--deep`).
 ## Finding and naming geometry
 
 - `list_elements {body?, part?, max_faces?, made_by?, role?, entity?, via?, walls?}`

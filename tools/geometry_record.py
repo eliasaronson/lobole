@@ -2,12 +2,15 @@
 # SPDX-FileCopyrightText: Elias Högbom Aronsson and Loböle contributors
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-"""What `check_geometry {deep: true}` says of the bodies a tool finishes
+"""What `check_geometry` says of the bodies a tool finishes
 (docs/inspect/README.md#the-record-of-real-parts): each body's
-`max_tolerance_mm`, every `loose` entry and the deep verdict, written into
-the tool's own result row beside its outcome. The kernel case runner, the
-fuzzer's end checks, the STEP bake-off and the action matrix keep one; the
-record changes no outcome.
+`max_tolerance_mm`, every `loose` entry and, where the tool takes it, the
+deep verdict, written into the tool's own result row beside its outcome.
+The kernel case runner, the fuzzer's end checks, the STEP bake-off and the
+action matrix keep one; the record changes no outcome. The tolerance watch
+comes with every check_geometry, so the plain answer a tool already asks
+for is the cheap record; `deep` costs as much as the rest of the tool on
+the matrix, and the matrix and the kernel cases take it only with `--deep`.
 
     tools/geometry_record.py summary PATH...   the record in any of their
                                               outputs (files or directories)
@@ -15,7 +18,7 @@ record changes no outcome.
 `summary` walks every JSON or JSONL file it is given (or finds under a
 directory) for the records the four tools write, and prints the
 distribution of max tolerance, the loose entries, the deep failures and
-the cost of the deep call per body.
+what the record's own calls cost per body.
 """
 import argparse
 import json
@@ -34,13 +37,14 @@ RECORD_TIMEOUT_S = 600.0
 KEPT = ("body", "name", "valid", "max_tolerance_mm", "loose", "deep")
 
 
-def record(request, body=None):
-    """`check_geometry {deep: true}` of every body (or of body index `body`)
-    through `request(method, params)`. Returns {seconds, bodies[]}; a
-    refusal is recorded as {error} rather than raised, so it never changes
-    the caller's outcome. A dead or hung instance (ConnectionError,
-    OSError, TimeoutError) is the caller's to classify, as for any call."""
-    params = {"deep": True}
+def record(request, body=None, deep=True):
+    """`check_geometry {deep: true}` (or plain, `deep=False`) of every body
+    (or of body index `body`) through `request(method, params)`. Returns
+    {seconds, deep, bodies[]}; a refusal is recorded as {error} rather than
+    raised, so it never changes the caller's outcome. A dead or hung
+    instance (ConnectionError, OSError, TimeoutError) is the caller's to
+    classify, as for any call."""
+    params = {"deep": True} if deep else {}
     if body is not None:
         params["body"] = body
     t0 = time.time()
@@ -51,8 +55,18 @@ def record(request, body=None):
     except Exception as e:  # noqa: BLE001 -- a refusal, recorded
         return {"error": f"{type(e).__name__}: {e}"[:400],
                 "seconds": round(time.time() - t0, 4)}
+    out = from_answer(g, only=None)
+    out["seconds"] = round(time.time() - t0, 4)
+    return out
+
+
+def from_answer(g, only=None):
+    """The record out of a check_geometry answer the tool already has (no
+    call, no cost): of every body, or of the body indices in `only`."""
     bodies = []
-    for b in (g or {}).get("bodies", []):
+    for i, b in enumerate((g or {}).get("bodies", [])):
+        if only is not None and b.get("body", i) not in only:
+            continue
         if "mesh" in b:
             bodies.append({"body": b.get("body"), "name": b.get("name"),
                            "mesh": True})
@@ -61,7 +75,7 @@ def record(request, body=None):
         if b.get("deep", {}).get("reasons") or not b.get("valid", True):
             row["reasons"] = b.get("reasons", [])
         bodies.append(row)
-    return {"seconds": round(time.time() - t0, 4), "bodies": bodies}
+    return {"seconds": 0.0, "deep": "deep" in (g or {}), "bodies": bodies}
 
 
 def off_the_clock(owner, send, method, params=None):
@@ -78,8 +92,9 @@ def off_the_clock(owner, send, method, params=None):
 
 def merge(records):
     """Several records (one call per body) as one."""
-    out = {"seconds": 0.0, "bodies": []}
+    out = {"seconds": 0.0, "deep": True, "bodies": []}
     for r in records:
+        out["deep"] = out["deep"] and r.get("deep", False)
         out["seconds"] = round(out["seconds"] + r.get("seconds", 0.0), 4)
         if "error" in r:
             out.setdefault("errors", []).append(r["error"])
@@ -189,7 +204,9 @@ def summary(records):
     unchecked = [(w, b) for w, b, _ in bodies
                  if b.get("deep") and not b["deep"].get("checked")]
     lines.append("")
-    lines.append(f"deep: {len(deep_bad)} bodies fail, {len(unchecked)} "
+    asked = sum(1 for _, b, _ in bodies if "deep" in b)
+    lines.append(f"deep: asked of {asked} bodies; {len(deep_bad)} fail, "
+                 f"{len(unchecked)} "
                  "not checked (over budget)")
     for w, b in (deep_bad + unchecked)[:40]:
         lines.append(f"  {w} body {b.get('body')} ({b.get('name')}): "
@@ -199,7 +216,8 @@ def summary(records):
                 for _, r in records if r.get("bodies")]
     secs = [r.get("seconds", 0.0) for _, r in records]
     lines.append("")
-    lines.append(f"deep check: {sum(secs):.1f} s over {calls} calls")
+    lines.append(f"record calls: {sum(secs):.1f} s over {calls} (a record "
+                 "read off a check the tool made anyway costs 0)")
     for q, v in _quantiles(per_body).items():
         lines.append(f"  per body q{q:g}: {v:.3g} s")
     for w, r in sorted(records, key=lambda x: -x[1].get("seconds", 0.0))[:8]:

@@ -2963,7 +2963,8 @@ the exports to other formats are not translated.
 A built case's outcome also carries the
 [geometry record](../inspect/README.md#the-record-of-real-parts) of its
 bodies (`--results`, and every shard of the configuration run under
-`build/records/`), which grades nothing.
+`build/records/`), which grades nothing; `run --deep` adds the deep check
+to it.
 
 **A failure stays visible, and fails when it stops.**
 `tests/kernel_cases/status.json` holds one sorted line per case: `pass`,
@@ -3212,8 +3213,9 @@ the calls sent, seconds, and the
 body an accepted action made or changed; the design's meta line holds each
 unit's as built) and `report.md` (rates by action and by design, messages
 by gist) under untracked `scratch/action_matrix/`; a configuration shard
-keeps its own under `build/records/`. The record moves no outcome and no
-baseline row. Sampling is by a
+keeps its own under `build/records/`. The record is read off the check
+the action is judged by; `run --deep` adds a deep check of each changed
+body, which doubles the run. It moves no outcome and no baseline row. Sampling is by a
 stable hash of (design, action, family or entity): one in 32 for `--sample`,
 which takes the reference parts, the first eight seeds and the gear. Designs
 are sharded by a stable hash of their name, except a generator's: its parts

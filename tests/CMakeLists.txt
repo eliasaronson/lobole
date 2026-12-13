@@ -2363,7 +2363,10 @@ set_tests_properties(hostile_params_selftest PROPERTIES TIMEOUT 120)
 #   tools/ctest -C action_matrix -L action_matrix -j4
 # runs them. With -j4 the whole run took 967 s on this machine after the
 # matrix fixes (the longest shard 480 s, the determinism check 308 s); a
-# loaded machine takes longer, hence the shards' 3000 s.
+# loaded machine takes longer, hence the shards' 3000 s. The geometry
+# record here is read off the check each action is judged by; its deep
+# check doubled the shards' time, so it is `action_matrix.py run --deep`'s
+# (docs/inspect/README.md#the-record-of-real-parts).
 add_test(NAME action_matrix_sample
          COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/action_matrix_smoke.py
                  $<TARGET_FILE:designer> --sample)
