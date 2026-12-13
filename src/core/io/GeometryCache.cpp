@@ -11,6 +11,7 @@
 #include "core/Document.h"
 #include "core/Feature.h"
 #include "core/InputHash.h"
+#include "core/mesh/MeshBlob.h"
 #include "core/mesh/TriMesh.h"
 
 #include <nlohmann/json.hpp>
@@ -75,61 +76,10 @@ namespace {
 // would have read its latch riding over its catch as a clash.
 constexpr int kGeometryFormat = 9;
 
-// A mesh body's blob: a header, the counts, double positions and uint32
-// triangles, little-endian as written (the blob is this machine's cache,
-// and a foreign one is rebuilt, not read). Checked whole before any of it
-// is used: the counts against the size, every index against the count.
-constexpr char kMeshMagic[8] = {'L', 'O', 'B', 'M', 'E', 'S', 'H', '1'};
-
-std::string MeshBlob(const mesh::TriMesh& m) {
-  const uint64_t nv = m.positions.size(), nt = m.triangles.size();
-  std::string out;
-  out.reserve(8 + 24 + nv * 24 + nt * 12);
-  out.append(kMeshMagic, 8);
-  const auto put = [&](const void* p, size_t n) {
-    out.append(static_cast<const char*>(p), n);
-  };
-  put(&nv, 8);
-  put(&nt, 8);
-  put(&m.quantum, 8);
-  put(m.positions.data(), nv * sizeof(glm::dvec3));
-  put(m.triangles.data(), nt * sizeof(m.triangles[0]));
-  return out;
-}
-
-// False with `why` on anything that is not a whole blob of ours.
+// A mesh body's blob is mesh::ToBlob's (core/mesh/MeshBlob.h).
+std::string MeshBlob(const mesh::TriMesh& m) { return mesh::ToBlob(m); }
 bool MeshFromBlob(const std::string& blob, mesh::TriMesh& m, std::string& why) {
-  if (blob.size() < 32 || std::memcmp(blob.data(), kMeshMagic, 8) != 0) {
-    why = "it is not a mesh blob";
-    return false;
-  }
-  uint64_t nv = 0, nt = 0;
-  std::memcpy(&nv, blob.data() + 8, 8);
-  std::memcpy(&nt, blob.data() + 16, 8);
-  std::memcpy(&m.quantum, blob.data() + 24, 8);
-  // Each count bounded by the size before it is multiplied.
-  if (nv > blob.size() / 24 || nt > blob.size() / 12 ||
-      blob.size() != 32 + nv * 24 + nt * 12 || nt == 0) {
-    why = "its counts do not match its size";
-    return false;
-  }
-  m.positions.resize(nv);
-  m.triangles.resize(nt);
-  std::memcpy(m.positions.data(), blob.data() + 32, nv * 24);
-  std::memcpy(m.triangles.data(), blob.data() + 32 + nv * 24, nt * 12);
-  for (const glm::dvec3& p : m.positions)
-    if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z)) {
-      why = "it holds a position that is not a number";
-      return false;
-    }
-  for (const auto& t : m.triangles)
-    for (uint32_t v : t)
-      if (v >= nv) {
-        why = "a triangle names a vertex it does not hold";
-        return false;
-      }
-  mesh::BuildAdjacency(m);
-  return true;
+  return mesh::FromBlob(blob, m, why);
 }
 
 // What the index's `content_hash` covers: the index itself without that key

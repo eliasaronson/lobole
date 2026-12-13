@@ -580,6 +580,7 @@ set(core_sources
     src/core/ImportPlacement.cpp
     src/core/mesh/Align.cpp
     src/core/mesh/TriMesh.cpp
+    src/core/mesh/MeshBlob.cpp
     src/core/mesh/MeshReaders.cpp
     src/core/mesh/ScanReaders.cpp
     src/thirdparty/miniply.cpp
@@ -596,6 +597,7 @@ set(core_sources
     src/core/io/RecognitionJson.cpp
     src/core/MotionStudy.cpp
     src/core/MotionValue.cpp
+    src/core/MotionSweep.cpp
     src/core/MateReactions.cpp
     src/core/InputHash.cpp
     src/core/io/GlbAnimation.cpp

@@ -217,14 +217,52 @@ bool Pocket(const TriMesh& toolIn, const PocketOptions& o, TriMesh& out,
     return false;
   }
 
-  // 4. The iso-surface at the clearance. Positive inside the pocket, as
-  // LevelSet wants: c - f.
+  // 4. The iso-surface at the clearance; past the band the field reads
+  // farther than it.
+  TriMesh result;
+  bool levelCancelled = false;
+  const double t1 = Now();
+  const bool ok = Contour(
+      field, grid, c, band, [&] { return checkCancel(); },
+      [&](double f) { report(kFieldShare + kLevelShare * f); }, toolIn.quantum,
+      result, levelCancelled, error);
+  stats.levelSetS = Now() - t1;
+  if (levelCancelled || stop) {
+    stats.cancelled = true;
+    return false;
+  }
+  if (!ok)
+    return false;
+  if (result.triangles.empty()) {
+    error = "the tool, grown by the clearance, does not reach the target";
+    return false;
+  }
+  out = std::move(result);
+  return true;
+}
+
+bool Contour(const std::vector<float>& field, const PocketGrid& grid,
+             double level, double outside,
+             const std::function<bool()>& cancelled,
+             const std::function<void(double)>& progress, double quantum,
+             TriMesh& out, bool& wasCancelled, std::string& error) {
+  wasCancelled = false;
+  out = TriMesh{};
+  const double h = grid.cellMm;
+  const int nx = grid.nodes.x, ny = grid.nodes.y, nz = grid.nodes.z;
+  bool stop = false;
+  const auto checkCancel = [&] {
+    if (!stop && cancelled && cancelled())
+      stop = true;
+    return stop;
+  };
+  // Positive inside, as LevelSet wants: level - f.
   const auto sample = [&](const manifold::vec3& q) -> double {
     const double x = (q.x - grid.origin.x) / h, y = (q.y - grid.origin.y) / h,
                  z = (q.z - grid.origin.z) / h;
     if (!(x >= 0.0 && y >= 0.0 && z >= 0.0 && x <= nx - 1 && y <= ny - 1 &&
           z <= nz - 1))
-      return -band;
+      return level - outside;
     const int i = std::min(int(x), nx - 2), j = std::min(int(y), ny - 2),
               k = std::min(int(z), nz - 2);
     const double fx = x - i, fy = y - j, fz = z - k;
@@ -237,14 +275,13 @@ bool Pocket(const TriMesh& toolIn, const PocketOptions& o, TriMesh& out,
                  c11 = at(1, 1, 0) * (1 - fz) + at(1, 1, 1) * fz;
     const double f = (c00 * (1 - fx) + c10 * fx) * (1 - fy) +
                      (c01 * (1 - fx) + c11 * fx) * fy;
-    return c - f;
+    return level - f;
   };
   // One LevelSet, on the calling thread. Slabs of it on every core,
   // overlapping by a cell and unioned, were measured slower: the union of
   // the seams cost more than the threads saved
   // (docs/modeling/README.md#what-a-cradle-costs). A cancel reaches it
   // through its own samples.
-  const double t1 = Now();
   // LevelSet's grid matches the field's: its spacing is bounds / (n - 1)
   // with n = bounds / edge + 1 truncated, so the edge is a hair under h.
   const double edge = h * (1.0 - 1e-9);
@@ -261,30 +298,28 @@ bool Pocket(const TriMesh& toolIn, const PocketOptions& o, TriMesh& out,
     if ((++calls & 0xffff) == 0) {
       if (checkCancel())
         ctx.Cancel();
-      report(kFieldShare +
-             kLevelShare * std::min(1.0, double(calls) / expected));
+      if (progress)
+        progress(std::min(1.0, double(calls) / expected));
     }
     return sample(q);
   };
   // canParallel off: manifold is built serial (MANIFOLD_PAR off).
-  const manifold::Manifold pocket =
+  const manifold::Manifold solid =
       ctx.LevelSet(sdf, box, edge, 0.0, -1.0, false);
-  if (stop || checkCancel()) {
-    stats.cancelled = true;
+  if (checkCancel()) {
+    wasCancelled = true;
     return false;
   }
-  if (pocket.Status() != manifold::Manifold::Error::NoError) {
+  if (solid.Status() != manifold::Manifold::Error::NoError) {
     error = "the level set failed";
     return false;
   }
-  const manifold::MeshGL64 gl = pocket.GetMeshGL64();
-  stats.levelSetS = Now() - t1;
-  if (gl.NumTri() == 0) {
-    error = "the tool, grown by the clearance, does not reach the target";
-    return false;
-  }
+  const manifold::MeshGL64 gl = solid.GetMeshGL64();
+  if (gl.NumTri() == 0)
+    return true;
+  const bool identity = grid.toFrame == glm::dmat3(1.0);
   TriMesh result;
-  result.quantum = toolIn.quantum;
+  result.quantum = quantum;
   const glm::dmat3 toWorld = glm::transpose(grid.toFrame);
   result.positions.reserve(gl.NumVert());
   for (size_t v = 0; v < gl.NumVert(); v++) {

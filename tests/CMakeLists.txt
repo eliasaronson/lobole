@@ -76,6 +76,7 @@ add_executable(designer_tests
     test_hull.cpp
     test_sight.cpp
     test_motion_value.cpp
+    test_motion_sweep.cpp
     test_mate_reactions.cpp
     test_measure_extents.cpp
     test_measure_insertion.cpp

@@ -85,6 +85,21 @@ struct PocketStats {
 bool Pocket(const TriMesh& tool, const PocketOptions& options, TriMesh& out,
             PocketStats& stats, std::string& error);
 
+// A field sampled on `grid` -- one float a node, column-contiguous: node
+// (i, j, k) at (j * nx + i) * nz + k -- contoured by manifold's LevelSet into
+// the closed mesh of { p : f(p) < level }, trilinearly between the nodes,
+// carried back out of the grid's frame. Off the grid the field reads
+// `outside` (more than `level`). Runs on the calling thread, which alone
+// polls `cancelled` and gets `progress` (0..1). An empty `out` (true
+// returned) when the level is crossed nowhere; false with `error` when
+// LevelSet fails, false with `wasCancelled` when it was cancelled. What a
+// pocket (Pocket) and a swept volume (motion::SweptField) share.
+bool Contour(const std::vector<float>& field, const PocketGrid& grid,
+             double level, double outside,
+             const std::function<bool()>& cancelled,
+             const std::function<void(double)>& progress, double quantum,
+             TriMesh& out, bool& wasCancelled, std::string& error);
+
 // The memory a pocket on `grid` takes at its peak: the field (a float a
 // node) and LevelSet's voxels -- manifold pads each axis to a power of two
 // past n + 2, and holds two doubles a padded node (body-centred).
