@@ -131,7 +131,7 @@ chain:
 | `car_parts` | the suspension's materials, then the frame, accumulator, cockpit, wings, bodywork, driver and the systems' parts, from the stages' build functions | `corner_on_suspension.lob` -> `cache/car_parts.lob` | the project; the systems' part and occurrence ids (`ids`) |
 | `car_assemble` | `Car` and `Car with driver`, the stand-ins hidden, the parts the motors carry, the systems' tabs welded to the frame | -> `cache/car_premount.lob` | the project |
 | `car_mount` | `fs_car_mount.mount_car`: what holds every part, and every part's source | -> `cache/car_mount.lob` | the project |
-| `car_joints` | the routes, the accelerator's pivot, the cockpit's, systems' and harness joints, the tab folders | -> `cache/car_joints.lob` (what the systems stage opens) | the project |
+| `car_joints` | the routes, the accelerator's pivot, the cockpit's, systems' and harness joints, the tab folders; then every requirement the car's stages moved checked again (the suspension's and the corner's rows, checked where they were made, are about parts the car later gives materials, masses, sources and fittings) | -> `cache/car_joints.lob` (what the systems stage opens) | the project |
 | `car_mass` | the planetary weighed in `corner.lob`; mass, CoG, inertia, splits, tilt, ground clearance, the car's targets | `car_joints`', saves nothing | its numbers, the project's input hash it read |
 | `car_dynamics` | `fs_dynamics.check()` on `car_mass`'s numbers, a requirement row per achieved value (no app) | nothing | its numbers |
 | `car_checks` | the clash sweep, the wheels at lock x travel, the BOM and its nuts, `check_fasteners`, `attached` and `sourced` | `car_joints`', saves nothing | its findings, the project's input hash it read |

@@ -8,9 +8,15 @@
 Opens car_mount's project and adds the brake lines and hoses (before the
 joints: a joint may hold a part to a hose), the accelerator's pivot, the
 cockpit's and the systems' joints, the driver's harness joints, then files
-every tab in its folder. Saves cache/car_joints.lob: the car as built,
-which the numbers, the checks, the renders and the systems stage open, and
-car_rules saves as car.lob with its rules.
+every tab in its folder. Then checks again every requirement the car's
+stages moved: the suspension's and the corner's rows were checked where
+they were made, and the car gives their parts materials, masses and
+sources and hangs fittings on the corners, so their evidence is about a
+design that is not the car's
+(docs/requirements/README.md#input-hashes-read-the-design).
+Saves cache/car_joints.lob: the car as built, which the numbers, the
+checks, the renders and the systems stage open, and car_rules saves as
+car.lob with its rules.
 """
 import os
 import sys
@@ -41,6 +47,19 @@ def failures(s):
     return out
 
 
+def recheck(d):
+    """Check every requirement whose evidence the car's stages moved (the
+    app measures only those; a `reported` row is its script's to state),
+    and count what they read now."""
+    chk = d.request("check_requirements", {}, timeout=3600)
+    states = {}
+    for r in chk.get("requirements", []):
+        states[r.get("state")] = states.get(r.get("state"), 0) + 1
+    return {"checked": chk.get("checked"), "states": states,
+            "needs_script": [r.get("name")
+                             for r in chk.get("needs_script") or []]}
+
+
 def main():
     st = CS.context("car_joints")
     d = CS.client(st)
@@ -69,6 +88,8 @@ def main():
             CS.WITH_DRIVER, [top_d["Car"], top["Systems (car)"]])
         d.call("set_active_part", part="Car")
     tabs = FF.file_tabs(d)
+    with st.step("the requirements the car moved, checked again"):
+        s["recheck"] = recheck(d)
     bad = failures(s)
     for f in bad:
         st.fail("build_failures", f)
