@@ -1,25 +1,12 @@
 # Shell elements: what is left
 
 Isotropic shells (B) have landed: docs/simulation/README.md#shell-studies
-describes them, and laminates and sandwich cores since. What follows is
-not built yet: the parts of B left out of the first round.
+describes them, with laminates, sandwich cores, CalculiX's S6, forces at
+points, the convergence check and the Shell tool since. What follows is
+not built yet.
 
 ## Left out of B
 
-- **CalculiX**: the deck writes `S3` with `*SHELL SECTION` (and its
-  `OFFSET`), so `solver: calculix` runs the same model; refused today
-  (`fem::ShellStudyRefusal`). Verification: the shell reference cases'
-  CalculiX column.
-- **A Shell tool** in the simulation toolbar's geometry step: pick faces,
-  the wall defaulted as `fem::ResolveShells` defaults it, listed in the
-  tree's Geometry group. GUI test `simulation/shell_from_sheet_metal`
-  picks a sheet part's side, runs, and shows the top surface's field
-  (`set_result_display {surface}` exists).
-- **Point loads**, and with them the pinched cylinder and hemisphere as
-  reference cases through the RPC (they are checked on structured meshes
-  in `tests/test_fem_shell.cpp`).
-- **The convergence check on a shell**: `SolveConverged` reports it not
-  checked; `MeshShellFaces` already sizes a refined face.
 - **Shell and solid elements in one body**: a filled root or a solid
   trailing fill is left out of a shell model (the result says how much,
   `over_fill`, `filled_volume_mm3`), and where the load goes through it
@@ -31,3 +18,7 @@ not built yet: the parts of B left out of the first round.
   node to nearest node) does not converge with the shell's mesh: a thick
   wall meets a thin one along a line. Spreading the tie over the thick
   wall's footprint (each skin node within it tied) would.
+- **CalculiX on what it is refused today**: a laminate (`*SHELL SECTION,
+  COMPOSITE`), walls of different thickness meeting (their ties as
+  `*EQUATION`s), a tied solid, and a modal study. Each is refused naming
+  `in_house` (docs/simulation/README.md#a-shell-study-on-calculix).
