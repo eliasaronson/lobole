@@ -121,7 +121,9 @@ def car_inputs(g=None):
     if g is None:
         import fs_frame as F
         g = F.design()
-    car = S.read_stage_data("car")
+    # (the car's mass and CoG: car_mass's receipt, which the stage runs
+    # after; car.json carries the same numbers once the car's stage merged)
+    car = S.read_stage_data("car_mass") or S.read_stage_data("car")
     aero = S.read_stage_data("aero")
     acc = S.read_stage_data("accumulator")
     up = FS.member(g, "Rear upright L")

@@ -7,7 +7,8 @@
     tools/nix-run 'python3 generators/fs_ev/build.py --port <port> --only car'
     tools/nix-run 'python3 generators/fs_ev/build.py --only report'
 
-Runs frame, suspension, corner, accumulator, controls, aero, car, equipment
+Runs frame, suspension, corner, accumulator, controls, aero, the car's chain
+(car_parts .. car_present, then car: README "The car's stages"), equipment
 and systems via ``lobole.stages.Pipeline``. Each stage is skipped when its
 traced module closure and upstream stage hashes have not changed since its
 last receipt; `--force` runs anyway.
@@ -44,6 +45,14 @@ NAMES = [
     "systems",
 ]
 UNCHECKED = "unchecked (studies not run)"
+CAR_SUBSTAGES = ("car_parts", "car_assemble", "car_mount", "car_joints",
+                 "car_mass", "car_dynamics", "car_checks", "car_present")
+
+
+def _digest(data):
+    import hashlib
+    return hashlib.sha256(json.dumps(data, sort_keys=True, default=str)
+                          .encode()).hexdigest()
 
 # who owns what is not checked by any receipt (the plan's phases)
 OWNER_IF_UNCHECKED = {
@@ -67,18 +76,44 @@ def build_pipeline(out_dir=None):
     p.stage("controls", script="stage_controls.py", after=("corner",),
             saves="controls.lob", cap_s=1800)
     p.stage("aero", script="stage_aero.py", saves="aero.lob", cap_s=3600)
-    p.stage("car", script="stage_car.py",
+    # the car: a chain of sub-stages, each opening the project the one
+    # before saved, so an edit reruns only the steps that read it and a
+    # step that rebuilds the same project stops the chain (README: the
+    # car's stages)
+    p.stage("car_parts", script="stage_car_parts.py",
             after=("frame", "suspension", "corner",
                    "accumulator", "controls", "aero"),
-            saves="car.lob", cap_s=3600)
+            saves="cache/car_parts.lob", cap_s=2400)
+    p.stage("car_assemble", script="stage_car_assemble.py",
+            after=("car_parts",), saves="cache/car_premount.lob", cap_s=900)
+    p.stage("car_mount", script="stage_car_mount.py",
+            after=("car_assemble",), saves="cache/car_mount.lob", cap_s=1800)
+    p.stage("car_joints", script="stage_car_joints.py",
+            after=("car_mount",), saves="car.lob", cap_s=1800)
+    # the numbers, the checks and the pictures read car.lob and save
+    # nothing: what each hands on is its receipt's data
+    p.stage("car_mass", script="stage_car_mass.py",
+            after=("car_joints", "corner", "frame"), cap_s=900)
+    p.stage("car_dynamics", script="stage_car_dynamics.py",
+            after=("car_mass", "suspension", "aero"), app=False, cap_s=900)
+    p.stage("car_checks", script="stage_car_checks.py",
+            after=("car_joints",), cap_s=1800)
+    p.stage("car_present", script="stage_car_present.py",
+            after=("car_joints", "car_mass"), cap_s=1800)
+    # car.json, merged in the shape its readers know (no app); its params
+    # are the sub-stages' data, so a receipt-only change still remerges
+    p.stage("car", script="stage_car.py", after=CAR_SUBSTAGES, app=False,
+            params=lambda: {s: (_load(f"{s}.json", out) and _digest(
+                _load(f"{s}.json", out))) for s in CAR_SUBSTAGES},
+            cap_s=300)
     # the team's equipment (push bar, jacks, TSAC hand cart, charger) in its
-    # own project, from the car's numbers; aero.lob opened read only
+    # own project, from the car's mass (car_mass); aero.lob opened read only
     p.stage("equipment", script="stage_equipment.py",
-            after=("car", "aero", "accumulator"),
+            after=("car_mass", "aero", "accumulator"),
             saves="equipment.lob", cap_s=900)
     # the systems are built in the car (fs_car.build_systems); this stage
     # checks them there: sources, attachment, the rules' zones, the TSAL
-    p.stage("systems", script="stage_systems.py", after=("car",),
+    p.stage("systems", script="stage_systems.py", after=("car_joints",),
             saves="systems.lob", cap_s=1800)
     return p
 
@@ -210,8 +245,8 @@ def rules_report(out_dir=None):
            "fs_rules_rows": len(rows), "totals": tot,
            "extra_rules_totals": {s: sum(1 for r in extra.values()
                                          if r["status"] == s)
-                                  for s in {r["status"] for r in
-                                            extra.values()}},
+                                  for s in sorted({r["status"] for r in
+                                                   extra.values()})},
            "rules": list(rows.values()), "extra_rules": list(extra.values())}
     with open(os.path.join(out, "rules_report.json"), "w") as fh:
         json.dump(rep, fh, indent=1, default=str)

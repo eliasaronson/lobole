@@ -585,6 +585,21 @@ def vendor_dir():
         "fs_ev", "vendor"))
 
 
+def code_memo(name, fn):
+    """fn() once for every stage of the pipeline: lobole.stages'
+    code_memo, reused while every file its code read is unchanged (fn: a
+    module-level function of no arguments that asks no app). Outside a
+    pipeline, just fn()."""
+    try:
+        from lobole import stages
+        st = stages.current()
+    except ImportError:
+        st = None
+    if st is None:
+        return fn()
+    return st.code_memo(name, fn)
+
+
 def read_stage_data(name):
     """Load `name`.json's stage payload (unwrapping lobole.stage-receipt/1 `data`)."""
     p = os.path.join(out_dir(), f"{name}.json")

@@ -50,8 +50,12 @@ RHO = 1.20            # air, kg/m^3 (25 deg C)
 
 
 def _car():
+    """The car's measured mass and CoG: car_mass's receipt (the car's
+    sub-stage that weighs it, so the dynamics after it read this run's
+    car), else car.json."""
     try:
-        return S.read_stage_data("car") or {}
+        return (S.read_stage_data("car_mass")
+                or S.read_stage_data("car") or {})
     except (OSError, ValueError):
         return {}
 

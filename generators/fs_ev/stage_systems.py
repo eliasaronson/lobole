@@ -2110,10 +2110,9 @@ def main():
         d = st.app._remote
         st.data["rules_edition"] = S.RULES
     data = st.data
-    import fs_frame as F
-    g = F.design()
-    F.place_templates(g)
-    D = SY.design(g)
+    import fs_car as K
+    g = K.stage_graph()
+    D = K.systems_design()
     data["design"] = {"parts": len(D["parts"]),
                       "fasteners": len(D["fasteners"]),
                       "routes": [{k: r[k] for k in ("name", "kind", "od",
@@ -2132,7 +2131,7 @@ def main():
             "rated_w": {"TSAC fans 4 x 60": 240.0,
                         "radiator fans 2 x 55.2": 110.4},
             "total_w": 350.4, "limit_w": 500.0, "pass": 350.4 <= 500.0}
-    src = (st.saved("car") if not isinstance(st, _StandaloneCtx)
+    src = (st.saved("car_joints") if not isinstance(st, _StandaloneCtx)
            else None) or os.path.join(out_dir, "car.lob")
     dst = os.path.join(out_dir, "systems.lob")
     with st.step("open a copy of the car"):

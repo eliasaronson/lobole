@@ -443,7 +443,9 @@ def design(pickups=None):
     """The node graph. Returns a Graph with every member, its role (T 3.2.1
     row) and kind (what the rules call it). Designed once a process (its
     post settling is ~20 s, and a car stage asked for it six times): a
-    copy of the first, until the JSON it reads changes."""
+    copy of the first, until the JSON it reads changes; and once for every
+    stage of build.py's pipeline (S.code_memo: reused while the code and
+    the files the design read are unchanged)."""
     if pickups is not None:
         return _design(pickups)
     import copy
@@ -453,8 +455,14 @@ def design(pickups=None):
                    "fs_hardpoints_frame.json")
                   if os.path.exists(os.path.join(here, f)))
     if _DESIGNED.get("stamp") != stamp:
-        _DESIGNED.update(stamp=stamp, g=_design(None))
+        _DESIGNED.update(stamp=stamp,
+                         g=S.code_memo("fs_frame.design", designed))
     return copy.deepcopy(_DESIGNED["g"])
+
+
+def designed():
+    """The node graph from the stored pickups (design()'s memo)."""
+    return _design(None)
 
 
 def _design(pickups=None):

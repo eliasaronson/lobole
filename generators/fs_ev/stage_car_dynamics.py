@@ -1,0 +1,96 @@
+# SPDX-FileCopyrightText: Elias Högbom Aronsson and Loböle contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+"""The car's dynamics on its measured numbers (fs_dynamics.check).
+
+    tools/nix-run 'python3 generators/fs_ev/build.py --only car_dynamics'
+
+Needs no app and no car: fs_dynamics.check() runs on car_mass's receipt
+(the mass, CoG and roll inertia, the front wing's lowest point) and the
+suspension's. Writes dynamics.json, a rules row per target
+(`extra_rules`), and holds every achieved value to its target
+(fs_dynamics.TARGETS) as a requirement row in the receipt: the bound the
+car's `dyn_*` requirements had, judged the way the app judges one
+(Requirements.cpp Holds: the bounds inclusive, a value that is not a
+number fails) on the value as the variable carried it (6 significant
+digits).
+"""
+import math
+import os
+import re
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+
+import car_stage as CS            # noqa: E402
+import fs_dynamics as DY          # noqa: E402
+
+
+def bound_of(k, r, tgt):
+    """The requirement's bound for row r of target k (tgt: its TARGETS
+    row, None for the rows that hold the committed SETUP)."""
+    if tgt is None:                      # the committed SETUP is the solve's
+        return {"kind": "within", "min": 0.5, "max": 1.5}
+    if k == "arb_span_front_pct":        # the holes reach the band's ends
+        lo_, hi_ = tgt["target"]
+        return ({"kind": "at_least", "value": hi_}
+                if "stiffest" in r["at"] else {"kind": "at_most", "value": lo_})
+    tv, tol = tgt["target"], tgt["tol"]
+    if tol is not None:
+        return {"kind": "within", "min": tv - tol, "max": tv + tol}
+    if isinstance(tv[0], str):
+        return {"kind": "at_least" if tv[0] == ">=" else "at_most",
+                "value": tv[1]}
+    return {"kind": "within", "min": tv[0], "max": tv[1]}
+
+
+def holds(bound, value):
+    """Requirements.cpp Holds() for an at_most / at_least / within bound."""
+    if not math.isfinite(value):
+        return False
+    if bound["kind"] == "at_most":
+        return value <= bound["value"]
+    if bound["kind"] == "at_least":
+        return value >= bound["value"]
+    return bound["min"] <= value <= bound["max"]
+
+
+def requirements(out):
+    """A requirement per achieved value: its variable (`dyn_<target>_<at>`,
+    the value to 6 significant digits), its bound and its state."""
+    rows = []
+    for k, rs in out["rows"].items():
+        tgt = out["targets"].get(k)
+        for r in rs:
+            var = "dyn_" + re.sub(r"[^a-z0-9]+", "_",
+                                  f"{k}_{r['at']}".lower()).strip("_")
+            value = float(f"{r['value']:.6g}")
+            b = bound_of(k, r, tgt)
+            rows.append({"name": f"dynamics: {k} ({r['at']})",
+                         "variable": var, "value": value, "bound": b,
+                         "state": "pass" if holds(b, value) else "fail"})
+    return rows
+
+
+def main():
+    st = CS.context("car_dynamics")
+    car = CS.data_of("car_mass")
+    with st.step("dynamics (fs_dynamics: ride, roll, damping, balance)"):
+        out = DY.check(car=car)
+    rows = requirements(out)
+    states = {}
+    for r in rows:
+        states[r["state"]] = states.get(r["state"], 0) + 1
+    CS.finish(st, {
+        "extra_rules": DY.rule_rows(out),
+        "dynamics": {"pass": out["pass"], "setup": out["setup"],
+                     "requirements": states,
+                     "failing": {k: v for k, v in out["rows"].items()
+                                 if not all(x["pass"] for x in v)},
+                     "lat_grip": out["lat_grip"]},
+        "requirement_rows": rows})
+
+
+if __name__ == "__main__":
+    main()

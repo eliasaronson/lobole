@@ -1,0 +1,81 @@
+# SPDX-FileCopyrightText: Elias Högbom Aronsson and Loböle contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+"""The car, step 4 of 4: the routes and the joints they carry.
+
+    tools/nix-run 'python3 generators/fs_ev/build.py --port <port> --only car_joints'
+
+Opens car_mount's project and adds the brake lines and hoses (before the
+joints: a joint may hold a part to a hose), the accelerator's pivot, the
+cockpit's and the systems' joints, the driver's harness joints, then files
+every tab in its folder. Saves car.lob: the car as built, which the checks,
+the renders and the systems stage open.
+"""
+import os
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+
+import car_stage as CS            # noqa: E402
+import fs_car as K                # noqa: E402
+import fs_fit as FIT              # noqa: E402
+import fs_folders as FF           # noqa: E402
+import stage_systems as SS        # noqa: E402
+
+
+def failures(s):
+    """The routes and joints the app refused (car.json build_failures)."""
+    out = []
+    for e in s.get("joint_errors") or []:
+        out.append(f"joint '{e.get('why', '?')}' ({e.get('hand', '')}): "
+                   f"{str(e.get('error'))[:160]}")
+    for rows in (s.get("routes"), s.get("driver_joints")):
+        if isinstance(rows, list):
+            for r in rows:
+                if isinstance(r, dict) and r.get("error"):
+                    who = ("route " + str(r["route"]) if "route" in r
+                           else "joint " + repr(r.get("why")))
+                    out.append(f"{who}: {str(r['error'])[:160]}")
+    return out
+
+
+def main():
+    st = CS.context("car_joints")
+    d = CS.client(st)
+    ids = CS.data_of("car_assemble")["ids"]
+    with st.step("open the mounted car"):
+        CS.open_saved(st, "car_mount")
+    top = CS.occurrence_ids(d, "Car")
+    top_d = CS.occurrence_ids(d, CS.WITH_DRIVER)
+    d.call("set_active_part", part="Car")
+    systems = [top["Systems (car)"]]
+    D_sys = K.systems_design()
+    s = {}
+    with st.step("systems: the routes (brake lines, hoses)"):
+        s["routes"] = SS.make_routes(d, D_sys, ids, "Car", systems)
+        d.call("set_active_part", part="Car")
+    with st.step("systems: the accelerator's pivot"):
+        s["accelerator_pivot"] = SS.accelerator_pivot(d, D_sys)
+        s["cockpit_joints"] = SS.mount_cockpit_joints(d, D_sys)
+        SS._FACES.clear()
+        jr = SS.make_joints(d, D_sys, ids, "Car", systems)
+        s["joints"] = len([r for r in jr if r.get("gap_mm") is not None])
+        s["joint_errors"] = [r for r in jr if r.get("error")]
+        # the harness holds the driver: its joints in `Car with driver`
+        s["driver_joints"] = SS.make_joints(
+            d, {"joints": D_sys.get("joints_driver", [])}, ids,
+            CS.WITH_DRIVER, [top_d["Car"], top["Systems (car)"]])
+        d.call("set_active_part", part="Car")
+    tabs = FF.file_tabs(d)
+    bad = failures(s)
+    for f in bad:
+        st.fail("build_failures", f)
+    CS.finish(st, {"build": {"systems": s, "tab_folders": tabs},
+                   "fit_log": list(FIT.LOG)})
+    if bad:
+        raise SystemExit(f"{len(bad)} route(s) or joint(s) the app refused")
+
+
+if __name__ == "__main__":
+    main()

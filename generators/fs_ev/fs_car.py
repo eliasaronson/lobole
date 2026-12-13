@@ -21,8 +21,8 @@ and places the results:
   with a segmented 75 kg body).
 
 The measurements (mass, CoG, inertia, splits) are in this module too, since
-they read the app's per-part rows and combine them; stage_car.py runs it all
-and writes the receipt.
+they read the app's per-part rows and combine them; the car's sub-stages
+(stage_car_*.py, build.py) run it and stage_car.py merges their receipts.
 """
 import copy
 import math
@@ -111,45 +111,16 @@ def stage_graph():
 
 
 # ---------------------------------------------------------------------------
-def gearbox_masses(d, out_dir=None):
-    """The planetary (scratch/fs_ev/corner.lob, not placed in the car: the
-    corner stage models it in its own project) weighed per corner."""
-    corner_lob = os.path.join(out_dir or S.out_dir(), "corner.lob")
-    d.call("open_project", path=corner_lob)
-    rows = {}
-    occ = d.call("list_parts")["parts"]
-    names = [p["name"] for p in occ]
-    for nm in ("sun", "planet", "ring", "carrier"):
-        if nm not in names:
-            continue
-        with S.probe_muted(d):
-            try:
-                mp = d.call("mass_properties", part=nm)
-            except Exception as e:     # noqa: BLE001 - a receipt row
-                rows[nm] = {"mass_g": 0.0, "volume_mm3": 0.0,
-                            "note": f"not weighed: {e}"}
-                continue
-        t = mp["total"]
-        rows[nm] = {"mass_g": t.get("mass_g"), "volume_mm3": t["volume_mm3"],
-                    "material": sorted({b.get("material") for b in
-                                        mp["bodies"]})}
-    d.call("set_active_part", part="gearbox")
-    lo = d.call("list_occurrences")["occurrences"]
-    count = {}
-    for o in lo:
-        pn = [p["name"] for p in occ if p["id"] == o["part_id"]]
-        if pn:
-            count[pn[0]] = count.get(pn[0], 0) + 1
-    kg = 0.0
-    for nm, r in rows.items():
-        m = r["mass_g"] if r["mass_g"] is not None else r["volume_mm3"] \
-            * 7850e-6
-        r["count"] = count.get(nm, 1)
-        r["mass_kg_each"] = round(m / 1000.0, 3)
-        kg += r["count"] * m / 1000.0
-    return {"parts": rows, "kg_per_corner": round(kg, 3),
-            "source": "scratch/fs_ev/corner.lob 'gearbox' (app mass, "
-                      "steel where the part has no material)"}
+def _systems_design():
+    import fs_systems as SY
+    return SY.design(stage_graph())
+
+
+def systems_design():
+    """fs_systems.design() on stage_graph()'s frame, designed once for
+    every stage that reads it (S.code_memo: the car's sub-stages and the
+    systems stage), not once a process (~40 s with the frame)."""
+    return S.code_memo("fs_systems.design", _systems_design)
 
 
 # ---------------------------------------------------------------------------
@@ -326,9 +297,8 @@ def build_systems(d, g, out):
     builder) in 'Systems (car)'. Returns the design and what was built
     (for the welds, which the car assembly makes once both the frame and
     the systems are placed in it)."""
-    import fs_systems as SY
     import stage_systems as SS
-    D = SY.design(g)
+    D = systems_design()
     SS.BUILD_ERRORS.clear()
     built = SS.build_systems(d, D, log=lambda *a: None)
     out["systems"] = {"parts": len(D["parts"]),
