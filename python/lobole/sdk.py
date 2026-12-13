@@ -3005,6 +3005,34 @@ class Part(_Tab):
             raise SdkError("pattern takes linear= or circular= (an axis)")
         return self._feature(f)
 
+    def mirror(self, sources=None, plane="yz", all_bodies=False,
+               name="Mirror") -> Feature:
+        """A mirror Pattern: each body of `sources` (one feature or a list)
+        reflected about `plane` ("xy", "xz", "yz" or a datum plane feature)
+        and KEPT beside its seed, or every body with `all_bodies=True`. The
+        seeds stay their features' (names, references, mass); the copies are
+        "<body> #m" (docs/modeling/README.md#mirror)."""
+        f = {"type": "Pattern", "name": name, "kind": "mirror"}
+        if all_bodies:
+            if sources is not None:
+                raise SdkError("mirror: sources or all_bodies, not both")
+            f["all_bodies"] = True
+        elif sources is None:
+            raise SdkError("mirror: give sources (a feature or a list) or "
+                           "all_bodies=True")
+        elif isinstance(sources, (list, tuple)):
+            f["sources"] = [ref_of(x) for x in sources]
+        else:
+            f["source_id"] = ref_of(sources)
+        if isinstance(plane, str):
+            if plane.lower() not in ("xy", "xz", "yz"):
+                raise SdkError(f"mirror: plane {plane!r} is not xy, xz, yz "
+                               f"or a datum plane")
+            f["base_plane"] = plane.lower()
+        else:
+            f["parent_id"] = ref_of(plane)
+        return self._feature(f)
+
     @_renamed(start_angle=("start_deg",
                            "DEGREES (the old name took radians)"))
     def bolt_circle(self, plane, n, pcd, d, start_deg=0.0, name="Bolt holes",

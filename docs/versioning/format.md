@@ -427,6 +427,7 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
+| vNEXT | A `Pattern` mirror takes `sources` [feature ids] or `all_bodies`: true in place of `source_id`, and KEEPS its seeds, adding each reflection as a body of its own (or fusing it into the seed it touches) ([mirror](../modeling/README.md#mirror)); more than one of the three, an empty list, or `sources` on a linear or circular pattern are refused. Goldens `vNEXT-pattern-mirror-sources` |
 
 ## Paths in a project
 

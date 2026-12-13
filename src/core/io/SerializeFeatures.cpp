@@ -2504,6 +2504,10 @@ json FeatureToJson(const Feature& feature) {
   } else if (auto* pat = dynamic_cast<const PatternFeature*>(&feature)) {
     j["kind"] = PatternKindToString(pat->kind);
     j["source_id"] = pat->sourceId;
+    if (!pat->sources.empty()) // vNEXT
+      j["sources"] = pat->sources;
+    if (pat->allBodies) // vNEXT
+      j["all_bodies"] = true;
     if (pat->kind == PatternKind::Mirror) {
       if (pat->planeId != 0)
         j["parent_id"] = pat->planeId;
@@ -3348,9 +3352,13 @@ static constexpr FeatureTypeInfo kFeatureTypes[] = {
      "circular: angle_deg (+_expr), the STEP between instances (six round a "
      "circle is 60; one that lands every copy on the seed is refused); "
      "mirror: the plane, base_plane: xy|xz|yz "
-     "or parent_id (a datum plane). axis is the same {kind: x|y|z|"
+     "or parent_id (a datum plane); a mirror KEEPS its seeds and adds "
+     "'<body> #m' beside each (faces '#m'; fused into the seed's body "
+     "where they touch), and takes source_id, sources (several ids) or "
+     "all_bodies: true. axis is the same {kind: x|y|z|"
      "sketch_line|datum_axis|custom} as Revolve's",
-     "kind:'linear'|'circular'|'mirror', source_id:int>=0, "
+     "kind:'linear'|'circular'|'mirror', source_id?:int>=0, "
+     "sources?:int[], all_bodies?:bool, "
      "parent_id?:int>=0, count?:int, count_expr?:string, "
      "spacing?:number, spacing_expr?:string, angle_deg?:number, "
      "angle_expr?:string, base_plane?:'xy'|'xz'|'yz', axis?:object"},
@@ -3647,9 +3655,9 @@ std::unique_ptr<Feature> FeatureFromJson(const json& j) {
             {"Draft",
              {"body_id", "angle_deg", "angle_expr", "neutral_plane", "faces"}},
             {"Pattern",
-             {"kind", "source_id", "parent_id", "base_plane", "axis", "count",
-              "count_expr", "spacing", "spacing_expr", "angle_deg",
-              "angle_expr"}},
+             {"kind", "source_id", "sources", "all_bodies", "parent_id",
+              "base_plane", "axis", "count", "count_expr", "spacing",
+              "spacing_expr", "angle_deg", "angle_expr"}},
             {"Cope", {"member_id", "against", "mitre", "gap", "gap_expr"}},
         };
     std::vector<std::string_view> accepted = {"type",
@@ -5816,9 +5824,26 @@ std::unique_ptr<Feature> FeatureFromJson(const json& j) {
     // here loaded a Cope without its id, material or appearance.
     out = std::move(cope);
   } else if (type == "Pattern") {
+    const bool many = j.contains("sources") || j.value("all_bodies", false);
     auto pat = std::make_unique<PatternFeature>(
         name, PatternKindFromString(j.at("kind").get<std::string>()),
-        IdField(j, "source_id", true));
+        IdField(j, "source_id", !many));
+    if (j.contains("sources"))
+      pat->sources = UniqueIds(j.at("sources"), "sources");
+    pat->allBodies = j.value("all_bodies", false);
+    if (many && pat->kind != PatternKind::Mirror)
+      throw std::runtime_error(
+          "Pattern: `sources` and `all_bodies` are a mirror's (kind: "
+          "mirror); a linear or circular pattern repeats one source_id");
+    if (int(pat->sourceId != 0) + int(!pat->sources.empty()) +
+            int(pat->allBodies) >
+        1)
+      throw std::runtime_error(
+          "Pattern: give one of source_id, sources or all_bodies");
+    if (j.contains("sources") && pat->sources.empty())
+      throw std::runtime_error(
+          "Pattern: `sources` is empty; list the features whose bodies to "
+          "mirror, or pass all_bodies: true");
     if (pat->kind == PatternKind::Mirror) {
       pat->planeId = IdField(j, "parent_id", false);
       if (j.contains("base_plane"))

@@ -244,7 +244,36 @@ std::string PatternFeature::WhyRefusedOn(const std::vector<Body>& input,
                         : out;
 }
 
+std::vector<uint64_t>
+PatternFeature::MirrorSeeds(const std::vector<Body>& bodies) const {
+  std::vector<uint64_t> out;
+  if (allBodies) {
+    for (const Body& b : bodies)
+      if (!b.reference && b.createdBy != 0 &&
+          std::find(out.begin(), out.end(), b.createdBy) == out.end())
+        out.push_back(b.createdBy);
+    return out;
+  }
+  if (!sources.empty())
+    return sources;
+  if (sourceId != 0)
+    out.push_back(sourceId);
+  return out;
+}
+
 bool PatternFeature::Execute(RegenContext& ctx) {
+  if (kind == PatternKind::Mirror && (allBodies || !sources.empty()))
+    return ExecuteMirror(ctx);
+  if (kind == PatternKind::Mirror)
+    for (const Body& b : ctx.bodies)
+      if (b.createdBy == sourceId) {
+        if (const Feature* seed = ctx.FindById(sourceId))
+          if (std::string why = HolePatternRefusal(kind, *seed); !why.empty()) {
+            SetError(why);
+            return false;
+          }
+        return ExecuteMirror(ctx);
+      }
   // Collect the seed body/bodies produced by the referenced feature, each
   // with its names — an instance that arrives unnamed leaves unnamed, and a
   // face with no name cannot be picked, threaded, filleted or fitted.
@@ -384,6 +413,133 @@ bool PatternFeature::Execute(RegenContext& ctx) {
   else
     CarryMarks(ctx.bodies, marks, tags, true, GetId());
   return ok;
+}
+
+// A mirror keeps its seeds (docs/modeling/README.md#mirror). Each seed body
+// stays where it is, its feature's: created_by, element names, marks and
+// every reference to them unchanged. Its reflection is a body of this
+// Pattern named "<seed body> #m", faces suffixed "#m", Body::mirrorOf naming
+// the seed so Document's stamp gives it the seed's material and mass_g;
+// where the reflection touches its own seed (a part split by the plane, a
+// bracket welded to its other hand) the two fuse into the seed's body,
+// which then holds two shares of its mass_g. A reflection is never fused
+// with another seed's body: two bodies that touch stay two bodies, as they
+// were before the mirror.
+bool PatternFeature::ExecuteMirror(RegenContext& ctx) {
+  const std::vector<uint64_t> seeds = MirrorSeeds(ctx.bodies);
+  if (seeds.empty()) {
+    SetError(allBodies ? "all_bodies: the part has no body before this "
+                         "mirror to reflect"
+                       : "pick the bodies to mirror (sources)");
+    return false;
+  }
+  // Every seed checked before anything changes.
+  for (uint64_t id : seeds) {
+    const Feature* seed = ctx.FindById(id);
+    if (seed != nullptr)
+      if (std::string why = HolePatternRefusal(kind, *seed); !why.empty()) {
+        SetError(why);
+        return false;
+      }
+    if (id == GetId()) {
+      SetError("a mirror cannot list itself as a source");
+      return false;
+    }
+    bool any = false;
+    for (const Body& b : ctx.bodies) {
+      if (b.createdBy != id || b.reference)
+        continue;
+      any = true;
+      if (b.IsMesh() || !b.shape.IsValid()) {
+        SetError(MeshBodyRefusal(b, "a mirror"));
+        return false;
+      }
+    }
+    if (!any) {
+      SetError("source " +
+               (seed != nullptr ? seed->TypeName() + " '" + seed->GetName() +
+                                      "' (" + std::to_string(id) + ")"
+                                : "feature " + std::to_string(id)) +
+               " has no body here to mirror (it made none, failed, or a "
+               "later feature took its body over: mirror that feature's "
+               "body by its created_by)");
+      return false;
+    }
+  }
+  const auto plane = ResolveParentPlane(ctx, planeId, basePlane);
+  if (!plane) {
+    SetError("mirror plane not found");
+    return false;
+  }
+  const glm::dvec3 o = plane->GetOrigin();
+  const glm::dvec3 n = plane->GetNormal();
+  const std::set<std::string> tags{"m"};
+
+  std::vector<Body> copies;
+  const size_t before = ctx.bodies.size();
+  for (size_t i = 0; i < before; i++) {
+    Body& seed = ctx.bodies[i];
+    if (seed.reference ||
+        std::find(seeds.begin(), seeds.end(), seed.createdBy) == seeds.end())
+      continue;
+    SeedMarks marks{seed.holes, seed.threads, seed.threadRegions};
+    CADShape reflected = seed.shape;
+    reflected.Mirror(o, n);
+    ElementMap reflectedMap = Suffixed(seed.elementMap, "m");
+    // Touching is decided by the union: one boolean only where the boxes
+    // meet (a reflection across a plane the seed does not reach is the
+    // common case, and costs none).
+    glm::dvec3 amin, amax, bmin, bmax;
+    seed.shape.GetBoundingBox(amin, amax);
+    reflected.GetBoundingBox(bmin, bmax);
+    constexpr double kTouch = 1e-6;
+    const bool boxesMeet =
+        amin.x <= bmax.x + kTouch && bmin.x <= amax.x + kTouch &&
+        amin.y <= bmax.y + kTouch && bmin.y <= amax.y + kTouch &&
+        amin.z <= bmax.z + kTouch && bmin.z <= amax.z + kTouch;
+    if (boxesMeet) {
+      ElementMap fusedMap;
+      std::string err;
+      CADShape fused =
+          topo::BooleanNamed(BooleanOp::Union, seed.shape, seed.elementMap,
+                             reflected, reflectedMap, GetId(), fusedMap, &err);
+      if (!fused.IsValid()) {
+        SetError("fusing '" + seed.name + "' with its reflection failed" +
+                 (err.empty() ? std::string{} : ": " + err));
+        return false;
+      }
+      const size_t parts =
+          seed.shape.SplitSolids().size() + reflected.SplitSolids().size();
+      if (fused.SplitSolids().size() < parts) {
+        seed.shape = std::move(fused);
+        seed.elementMap = std::move(fusedMap);
+        seed.massShares *= 2;
+        std::vector<Body> one;
+        one.push_back(std::move(seed));
+        CarryMarks(one, marks, tags, false, 0);
+        seed = std::move(one.front());
+        continue;
+      }
+    }
+    Body copy;
+    copy.name = seed.name + " #m";
+    copy.shape = std::move(reflected);
+    copy.material = m_material.empty() ? seed.material : m_material;
+    copy.createdBy = GetId();
+    copy.mirrorOf = seed.createdBy;
+    copy.massShares = seed.massShares;
+    copy.elementMap = std::move(reflectedMap);
+    copy.appearance = seed.appearance;
+    copy.hasDisplayColor = seed.hasDisplayColor;
+    copy.displayColor = seed.displayColor;
+    std::vector<Body> one;
+    one.push_back(std::move(copy));
+    CarryMarks(one, marks, tags, false, 0);
+    copies.push_back(std::move(one.front()));
+  }
+  for (Body& c : copies)
+    ctx.bodies.push_back(std::move(c));
+  return true;
 }
 
 bool PatternFeature::ExecuteToolPattern(RegenContext& ctx, const CADShape& tool,

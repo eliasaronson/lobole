@@ -488,9 +488,10 @@ ring of n is 360/n, and 360 puts every copy on the seed (the cut "removed no
 material"). A pattern makes at most 10 000 copies, its angle is within ±360,
 and a linear one reaches no further than the model space (below).
 
-- A **body source**: every instance (seed plus copies) is fused and split back
-  into connected solids, so touching instances merge and disjoint ones become
-  separate bodies. The seed is consumed.
+- A **body source** of a linear or circular pattern: every instance (seed
+  plus copies) is fused and split back into connected solids, so touching
+  instances merge and disjoint ones become separate bodies. The seed is
+  consumed. A mirror keeps it ([mirror](#mirror)).
 - A **cut, add or Hole source** — an Extrude, a Revolve (which a Sphere placed
   on a body is), a Box or Cylinder in add or cut mode, a Hole — leaves no
   body of its own, so the pattern
@@ -506,6 +507,41 @@ and a linear one reaches no further than the model space (below).
 - Every instance carries the source's element names with an instance suffix
   (`4/g7` becomes `4/g7#2`, a mirror's `#m`), so a face of the third copy is as
   referenceable as one of the first.
+
+### Mirror
+
+A `Pattern` of kind `mirror` reflects bodies about a plane (`base_plane`
+or a plane feature, `parent_id`) and KEEPS what it reflects. It takes one
+source (`source_id`), several (`sources` [feature ids]) or every body the
+part has so far (`all_bodies`: true) -- one of the three; a seed that is a
+mesh, a hole pattern, the mirror itself or a feature with no body here is
+refused naming it. A cut or Hole source still mirrors its tool, as above.
+
+- **The seed stays the seed's.** Its body keeps its `created_by`, its name
+  and its element names, so every reference to its faces -- a joint, a
+  sketch, a fastener's seat -- still resolves after a mirror is added.
+- **The reflection is the mirror's**, named `<seed body> #m`, its faces
+  the seed's with `#m` (`4/g7#m`), and `Body::mirrorOf` records the seed.
+  It is a body of its own unless it touches its seed: then the two fuse
+  into ONE body, the seed's, which weighs both shares
+  (`Body::massShares` 2); the seed's faces the fusion cuts are renamed as
+  a Boolean renames what it modifies (`;M<mirror>`), and the rest keep
+  their names. Reflections of different seeds are never fused
+  with each other, so a seed that crosses the plane and one beside it
+  stay two bodies.
+- **It weighs what its seed weighs.** The copy's mass override and
+  material are read from its seed at every regeneration, through
+  `mirrorOf`, unless the mirror has its own: a seed's `mass_g` of 750 g is
+  750 g on each hand, and setting it on a mirrored seed is a cache hit
+  that moves both ([mass overrides](../inspect/README.md#mass-overrides)).
+  The geometry cache keeps `mirror_of` and `mass_shares`
+  (`kGeometryFormat` 10).
+
+The SDK's `Part.mirror(sources=None, plane="yz", all_bodies=False)` builds
+one. `tests/test_pattern.cpp`: several seeds and `all_bodies` each kept
+and named, a `mass_g` kept on both hands and following an edit, a fused
+pair weighing both shares, the refusals and the round trip; golden
+`vNEXT-pattern-mirror-sources`.
 
 ### Rib
 

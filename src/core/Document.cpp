@@ -884,10 +884,30 @@ bool Document::RegenerateImpl(bool bumpVersionIfUnchanged) {
           b.massOverride = m_features[owner]->GetMassOverride();
         continue;
       }
+      // A mirror's copy is its seed's reflection: the seed's material and
+      // its mass (a mass_g weighs the copy the same, congruent as it is),
+      // unless the mirror sets its own (docs/modeling/README.md#mirror).
+      if (b.mirrorOf != 0)
+        if (const Feature* seed = FindFeatureById(b.mirrorOf)) {
+          std::optional<MassOverride> o = f->GetMassOverride().Any()
+                                              ? f->GetMassOverride()
+                                              : overrideOf(seed, b);
+          b.massOverride = o ? *o : MassOverride{};
+          if (b.massOverride.massG && b.massShares > 1)
+            *b.massOverride.massG *= b.massShares;
+          if (!f->GetMaterial().empty())
+            b.material = f->GetMaterial();
+          else if (const std::optional<std::string> m = materialOf(seed))
+            b.material = *m;
+          continue;
+        }
       // Always written, so a cached body never keeps a cleared override. A
       // Derived copy with none of its own takes its source body's; a chain
       // that ends anywhere else without one has none.
       std::optional<MassOverride> o = overrideOf(f, b);
+      // A seed fused with its own reflection is two congruent shares.
+      if (o && o->massG && b.massShares > 1)
+        *o->massG *= b.massShares;
       if (!o) {
         o = MassOverride{};
         if (const auto* d = dynamic_cast<const DerivedFeature*>(f))

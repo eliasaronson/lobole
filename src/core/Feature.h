@@ -367,6 +367,15 @@ struct Body {
   // feature: what a plate's piece reads its source part's per-body print
   // settings by (core/PrintSettings.h).
   uint64_t derivedFrom = 0;
+  // A mirror Pattern's copy (docs/modeling/README.md#patterns): the feature
+  // whose body this reflects, so the copy takes that body's material and
+  // mass_g as the seed's change, not the Pattern's (0 for every other
+  // body). Stamped by PatternFeature, kept in the baked geometry.
+  uint64_t mirrorOf = 0;
+  // How many congruent shares of its creating feature's mass_g this body
+  // holds: 2 for a seed fused with its own mirror copy, 1 otherwise. The
+  // stamp multiplies a mass_g by it (a density needs no help).
+  int massShares = 1;
 
   // A MESH BODY's triangles (docs/interchange/README.md#mesh-bodies): an
   // imported mesh kept as it is, in the part's coordinates. `shape` is then

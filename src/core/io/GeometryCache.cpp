@@ -74,7 +74,11 @@ namespace {
 // 9: snap noses. A SnapHook's SnapNose (what of the hook may pass through
 // another part) is stamped by its feature the same way, so a reopened lid
 // would have read its latch riding over its catch as a clash.
-constexpr int kGeometryFormat = 9;
+// 10: mirror copies. A mirror keeps its seed and adds a copy beside it
+// (`mirror_of`: the seed whose material and mass the copy takes; a seed
+// fused with its reflection holds `mass_shares` of its mass_g). A 9 blob
+// was a mirror that consumed its seed.
+constexpr int kGeometryFormat = 10;
 
 // A mesh body's blob is mesh::ToBlob's (core/mesh/MeshBlob.h).
 std::string MeshBlob(const mesh::TriMesh& m) { return mesh::ToBlob(m); }
@@ -473,6 +477,10 @@ bool SaveGeometry(const Document& doc, const std::string& dir,
         entry["reference"] = true;
       if (body.derivedFrom != 0)
         entry["derived_from"] = body.derivedFrom;
+      if (body.mirrorOf != 0)
+        entry["mirror_of"] = body.mirrorOf;
+      if (body.massShares != 1)
+        entry["mass_shares"] = body.massShares;
       if (!body.bends.empty()) {
         json bends = json::array();
         for (const BendRegion& b : body.bends)
@@ -676,6 +684,8 @@ bool LoadGeometry(Document& doc, const std::string& dir) {
       }
       body.reference = bj.value("reference", false);
       body.derivedFrom = bj.value("derived_from", uint64_t{0});
+      body.mirrorOf = bj.value("mirror_of", uint64_t{0});
+      body.massShares = bj.value("mass_shares", 1);
       for (const json& bendJson : bj.value("bends", json::array()))
         body.bends.push_back(BendFromJson(bendJson));
       for (const json& t : bj.value("thread_regions", json::array()))

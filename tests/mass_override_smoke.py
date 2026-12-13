@@ -92,6 +92,24 @@ def main():
         expect(close(mp["total"]["inertia_g_mm2"][0][0], 900.0 * 100 / 6),
                f"inertia: {mp['total']}")
 
+        # --- an override on a feature whose body a later one took ----------
+        # (docs/inspect/README.md#mass-overrides): refused naming the owner,
+        # and the document as it was.
+        d.call("add_part", name="row")
+        seed = box(d, (0, 0, 0), (10, 10, 10), "Seed")
+        row_pat = d.call("add_feature", feature={
+            "type": "Pattern", "name": "Row", "kind": "linear",
+            "source_id": seed["id"], "axis": {"kind": "x"}, "count": 2,
+            "spacing": 20.0})
+        before = d.call("mass_properties")["total"]
+        refused(d, "set_mass_override", "'Row'", feature_id=seed["id"],
+                mass_g=500.0)
+        expect(d.call("mass_properties")["total"] == before,
+               "the refused override changed nothing")
+        d.call("set_mass_override", feature_id=row_pat["id"], mass_g=500.0)
+        expect(close(d.call("mass_properties")["total"]["mass_g"], 1000.0),
+               "set where the body is, it weighs each copy")
+
         # --- the assembly's centre of mass and the BOM ----------------------
         d.call("add_assembly", name="car")
         d.call("add_occurrence", part="block", fixed=True)

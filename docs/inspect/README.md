@@ -476,9 +476,17 @@ now).
   bought motor drilled for its mounts still weighs its catalogue mass:
   what the tool adds or removes is not weighed), and a Split shares it
   among its pieces by their volumes (a Split of a 9 kg motor is two halves
-  of 9 kg, not two 9 kg halves). A body pattern or mirror of it, or a body
-  further down from a Split of it, has a share that cannot be told and
-  carries none; a Derived copy, which is the same body, does.
+  of 9 kg, not two 9 kg halves). A mirror keeps it on the seed and
+  weighs the reflection the same, and a seed fused with its own
+  reflection both shares ([mirror](../modeling/README.md#mirror)). A
+  linear or circular body pattern of it, or a body further down from a
+  Split of it, has a share that cannot be told and carries none; a
+  Derived copy, which is the same body, does.
+
+An override on a feature whose body a later feature took over (a Boolean
+target, a linear pattern's seed) would change nothing, so
+`set_mass_override` refuses it, naming the body and the feature that
+holds it now, and leaves the document as it was.
 
 `Measure::MassOfBodies` is the one reader, so everything that weighs a
 body follows it: `mass_properties` (a body, a part, an occurrence, an

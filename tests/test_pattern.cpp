@@ -3,10 +3,13 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 
 #include "TestIO.h"
 #include "core/Document.h"
+#include "core/ElementHistory.h"
 #include "core/Feature.h"
+#include "core/MassProps.h"
 #include "core/features/ExtrudeFeature.h"
 #include "core/features/HoleFeature.h"
 #include "core/features/PatternFeature.h"
@@ -382,4 +385,175 @@ TEST_CASE("Circular pattern about a custom axis off the origin", "[pattern]") {
     CHECK(std::abs((lo.x + hi.x) / 2 - 10.0) < 3.0);
     CHECK(std::abs((lo.y + hi.y) / 2) < 3.0);
   }
+}
+
+// --- A mirror keeps its seeds (docs/modeling/README.md#mirror) --------------
+
+namespace {
+
+double MassOf(const std::vector<Body>& bodies) {
+  std::string err;
+  const auto m = Measure::MassOfBodies(bodies, &err);
+  INFO(err);
+  REQUIRE(m.has_value());
+  return m->massG;
+}
+
+// Every face of `b` carries the mirror's suffix.
+bool AllFacesSuffixed(const Body& b) {
+  if (b.elementMap.names.empty())
+    return false;
+  for (const auto& [i, n] : b.elementMap.names)
+    if (n.size() < 2 || n.substr(n.size() - 2) != "#m")
+      return false;
+  return true;
+}
+
+} // namespace
+
+TEST_CASE("A mirror of several bodies keeps each seed and names each copy",
+          "[pattern]") {
+  Document doc;
+  const uint64_t a = AddBox(doc, "A", {1, 0, 0}, 2.0);    // vol 8
+  const uint64_t b = AddBox(doc, "B", {4, 0, 0}, 1.0);    // vol 1
+  const uint64_t c = AddBox(doc, "C", {1, 5, 0}, 3.0);    // vol 27
+  const uint64_t keep = AddBox(doc, "D", {1, 9, 0}, 1.0); // not mirrored
+  const std::vector<Body> before = doc.GetBodies();
+  const auto seedFace = before[0].elementMap.names.begin()->second;
+
+  auto pat = std::make_unique<PatternFeature>("Mir", PatternKind::Mirror, 0);
+  pat->basePlane = PlaneType::YZ;
+  SECTION("by sources") { pat->sources = {a, b, c}; }
+  SECTION("all_bodies, which also takes D") { pat->allBodies = true; }
+  const bool all = pat->allBodies;
+  doc.AddFeature(std::move(pat));
+  REQUIRE(doc.Regenerate());
+  const uint64_t mir = doc.GetFeature(doc.FeatureCount() - 1)->GetId();
+
+  const auto& bodies = doc.GetBodies();
+  REQUIRE(bodies.size() == (all ? 8u : 7u));
+  CHECK_THAT(TotalVolume(doc), WithinRel(all ? 74.0 : 73.0, 1e-6));
+  // The seeds are as they were: their feature's, their names.
+  for (size_t i = 0; i < before.size(); i++) {
+    CHECK(bodies[i].createdBy == before[i].createdBy);
+    CHECK(bodies[i].name == before[i].name);
+    CHECK(bodies[i].elementMap.names == before[i].elementMap.names);
+  }
+  // A reference to a seed's face still finds it on the seed's body.
+  std::string why;
+  CHECK(topo::FindOwningBody(bodies, ElementRef{a, seedFace},
+                             topo::ElementKind::Face, "face",
+                             &why) == &bodies[0]);
+  // Each copy is the Pattern's, named after its seed, its faces "#m".
+  for (size_t i = before.size(); i < bodies.size(); i++) {
+    const Body& copy = bodies[i];
+    CHECK(copy.createdBy == mir);
+    const size_t seed = i - before.size();
+    CHECK(copy.name == before[seed].name + " #m");
+    CHECK(copy.mirrorOf == before[seed].createdBy);
+    CHECK(AllFacesSuffixed(copy));
+    CHECK_THAT(copy.shape.Volume(),
+               WithinRel(before[seed].shape.Volume(), 1e-6));
+  }
+  (void)keep;
+}
+
+TEST_CASE("A mirror's seed keeps its mass_g and the copy weighs the same",
+          "[pattern][mass]") {
+  Document doc;
+  const uint64_t a = AddBox(doc, "Strap", {1, 0, 0}, 2.0);
+  doc.FindFeatureById(a)->SetMaterial("brass");
+  doc.FindFeatureById(a)->SetMassOverride(MassOverride{{}, 750.0});
+  auto pat = std::make_unique<PatternFeature>("Mir", PatternKind::Mirror, a);
+  pat->basePlane = PlaneType::YZ;
+  SECTION("the single-source mirror") {}
+  SECTION("by sources") {
+    pat->sourceId = 0;
+    pat->sources = {a};
+  }
+  doc.AddFeature(std::move(pat));
+  REQUIRE(doc.Regenerate());
+  REQUIRE(doc.GetBodies().size() == 2);
+  CHECK_THAT(MassOf({doc.GetBodies()[0]}), WithinRel(750.0, 1e-9));
+  CHECK_THAT(MassOf({doc.GetBodies()[1]}), WithinRel(750.0, 1e-9));
+  CHECK(doc.GetBodies()[1].material == "brass");
+  // Changed on the seed after the mirror exists (a cache hit): both follow.
+  doc.FindFeatureById(a)->SetMassOverride(MassOverride{{}, 400.0});
+  doc.FindFeatureById(a)->SetMaterial("steel");
+  REQUIRE(doc.Regenerate());
+  CHECK_THAT(MassOf(doc.GetBodies()), WithinRel(800.0, 1e-9));
+  CHECK(doc.GetBodies()[1].material == "steel");
+}
+
+TEST_CASE("A seed fused with its reflection stays the seed's and weighs both "
+          "shares",
+          "[pattern][mass]") {
+  Document doc;
+  const uint64_t a = AddBox(doc, "Tab", {0, 0, 0}, 2.0); // a face on x = 0
+  doc.FindFeatureById(a)->SetMassOverride(MassOverride{{}, 30.0});
+  std::vector<std::string> faces;
+  for (const auto& [i, n] : doc.GetBodies()[0].elementMap.names)
+    faces.push_back(n);
+  auto pat = std::make_unique<PatternFeature>("Mir", PatternKind::Mirror, a);
+  pat->basePlane = PlaneType::YZ;
+  doc.AddFeature(std::move(pat));
+  REQUIRE(doc.Regenerate());
+  REQUIRE(doc.GetBodies().size() == 1);
+  const Body& fused = doc.GetBodies()[0];
+  CHECK(fused.createdBy == a);
+  CHECK(fused.name == "Tab");
+  CHECK_THAT(fused.shape.Volume(), WithinRel(16.0, 1e-6));
+  CHECK_THAT(MassOf(doc.GetBodies()), WithinRel(60.0, 1e-9));
+  bool copied = false;
+  for (const auto& [i, n] : fused.elementMap.names)
+    copied = copied || n.find("#m") != std::string::npos;
+  CHECK(copied);
+  // The face clear of the plane is untouched and still resolves; the four
+  // sides the fusion cut are renamed as any Boolean renames what it
+  // modifies (";M<mirror>"), and the face on the plane is gone.
+  int resolved = 0;
+  for (const std::string& face : faces) {
+    std::string why;
+    resolved +=
+        topo::FindOwningBody(doc.GetBodies(), ElementRef{a, face},
+                             topo::ElementKind::Face, "face", &why) != nullptr;
+  }
+  CHECK(resolved == 1);
+  const std::string modified =
+      ";M" + std::to_string(doc.GetFeature(1)->GetId());
+  int renamed = 0;
+  for (const auto& [i, n] : fused.elementMap.names)
+    renamed += n.ends_with(modified) && n.find("#m") == std::string::npos;
+  CHECK(renamed == 4);
+}
+
+TEST_CASE("A mirror's sources round-trip, and a bad set is refused",
+          "[pattern][serialization]") {
+  Document doc;
+  const uint64_t a = AddBox(doc, "A", {1, 0, 0}, 2.0);
+  const uint64_t b = AddBox(doc, "B", {4, 0, 0}, 1.0);
+  auto pat = std::make_unique<PatternFeature>("Mir", PatternKind::Mirror, 0);
+  pat->basePlane = PlaneType::YZ;
+  pat->sources = {a, b};
+  doc.AddFeature(std::move(pat));
+  REQUIRE(doc.Regenerate());
+  auto j = DocumentIO::FeatureToJson(*doc.GetFeature(2));
+  CHECK(j.at("sources") == nlohmann::json({a, b}));
+  auto back = DocumentIO::FeatureFromJson(j);
+  const auto* p = dynamic_cast<const PatternFeature*>(back.get());
+  REQUIRE(p != nullptr);
+  CHECK(p->sources == std::vector<uint64_t>{a, b});
+
+  auto both = j;
+  both["all_bodies"] = true;
+  CHECK_THROWS_WITH(DocumentIO::FeatureFromJson(both),
+                    Catch::Matchers::ContainsSubstring("one of source_id"));
+  auto linear = j;
+  linear["kind"] = "linear";
+  linear["axis"] = {{"kind", "x"}};
+  CHECK_THROWS_WITH(DocumentIO::FeatureFromJson(linear),
+                    Catch::Matchers::ContainsSubstring("a mirror's"));
+  auto empty = j;
+  empty["sources"] = nlohmann::json::array();
+  CHECK_THROWS(DocumentIO::FeatureFromJson(empty));
 }

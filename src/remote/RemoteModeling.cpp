@@ -3494,8 +3494,49 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
             "part by a solid modelled for it");
     const auto preDigest = BodyDigestJson(*doc);
     auto before = DocumentIO::FeatureToJson(*f);
+    const MassOverride was = f->GetMassOverride();
+    std::vector<MassOverride> stamped;
+    for (const Body& b : doc->GetBodies())
+      stamped.push_back(b.massOverride);
     f->SetMassOverride(o);
     doc->Regenerate(); // out of the chain hash: a cache hit and a restamp
+    // An override no body takes up -- a feature whose body a later one
+    // consumed (a pattern, a Split further on) -- would be accepted and
+    // weigh nothing: refused, naming who holds the body, and put back.
+    if (!(was == o)) {
+      bool taken = false;
+      const auto& now = doc->GetBodies();
+      for (size_t i = 0; i < now.size() && !taken; i++)
+        taken = i >= stamped.size() || !(now[i].massOverride == stamped[i]);
+      if (!taken) {
+        f->SetMassOverride(was);
+        doc->Regenerate();
+        std::vector<std::string> holders;
+        for (const Body& b : now) {
+          bool mine = b.createdBy == f->GetId();
+          for (const auto& [face, name] : b.elementMap.names)
+            if (topo::DecodeElementName(name).madeBy == f->GetId())
+              mine = true;
+          if (!mine)
+            continue;
+          const Feature* owner = doc->FindFeatureById(b.createdBy);
+          holders.push_back(
+              "'" + b.name + "', created by feature_id " +
+              std::to_string(b.createdBy) +
+              (owner ? " (" + owner->TypeName() + " '" + owner->GetName() + "')"
+                     : std::string{}));
+        }
+        throw std::runtime_error(
+            "set_mass_override: feature " + std::to_string(f->GetId()) + " ('" +
+            f->GetName() + "') no longer owns a body that would " +
+            "carry it -- a later feature took its body over" +
+            (holders.empty() ? std::string{}
+                             : ": " + KnownList(holders) +
+                                   " holds it; set the override there") +
+            " (docs/inspect/README.md#mass-overrides); the document is "
+            "unchanged");
+      }
+    }
     auto after = DocumentIO::FeatureToJson(*f);
     state.commands->Execute(
         std::make_unique<ModifyFeatureCommand>(index, before, after), *doc);

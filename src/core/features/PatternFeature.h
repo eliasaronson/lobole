@@ -16,10 +16,19 @@ enum class PatternKind { Mirror, Linear, Circular };
 
 // Mirrors or arrays a source body (modeling M5). The source is referenced by
 // the id of the feature that produced it (Body::createdBy) — whole-body,
-// toponaming-free. Every instance (the seed plus its transformed copies) is
+// toponaming-free.
+//
+// Linear/Circular: every instance (the seed plus its transformed copies) is
 // fused, then split back into connected solids: instances that touch merge
 // into one body, disjoint ones become separate bodies (the mainstream CAD
 // behavior). The seed body is consumed into the result.
+//
+// Mirror KEEPS its seeds (docs/modeling/README.md#mirror): each seed body
+// stays its feature's, names and all, and its reflection beside it is a
+// body of the Pattern named "<seed body> #m" (faces suffixed "#m",
+// Body::mirrorOf naming the seed), or, where the two touch, fused into the
+// seed's body. A mirror takes one source, several (`sources`), or every
+// body the part has at that point (`allBodies`).
 //
 // Mirror reflects across a plane (base plane or datum plane). Linear/Circular
 // array along/around an AxisRef (global axis, sketch line, or datum axis).
@@ -42,11 +51,18 @@ public:
   bool Execute(RegenContext& ctx) override;
   [[nodiscard]] std::string WhyRefusedOn(const std::vector<Body>& input,
                                          const Document& doc) const override;
-  uint64_t MaterialSource() const override { return sourceId; }
+  // A mirror's own copies take their seed's material and mass through
+  // Body::mirrorOf (Document's stamp); the chain, for a feature built on a
+  // copy, follows the first seed.
+  uint64_t MaterialSource() const override {
+    return sourceId != 0 || sources.empty() ? sourceId : sources.front();
+  }
 
   void VisitFeatureRefs(const RefVisitor& visit) const override {
     visit(sourceId); // the seed, by its producing feature
-    visit(planeId);  // Mirror kind
+    for (uint64_t s : sources)
+      visit(s);
+    visit(planeId); // Mirror kind
     VisitRefs(axis, visit);
   }
 
@@ -58,10 +74,20 @@ private:
   // transformed copy (the original cut already made instance 0).
   bool ExecuteToolPattern(RegenContext& ctx, const CADShape& tool,
                           const ElementMap& toolMap, bool adds);
+  // The body path of a mirror: every seed kept, a reflection beside it.
+  bool ExecuteMirror(RegenContext& ctx);
+
+public:
+  // The features whose bodies a mirror reflects, in order: every body's
+  // creator for `allBodies`, else `sources`, else the one `sourceId`.
+  [[nodiscard]] std::vector<uint64_t>
+  MirrorSeeds(const std::vector<Body>& bodies) const;
 
 public:
   [[nodiscard]] std::string WhyIncomplete() const override {
-    return sourceId == 0 ? "pick the body (or cut) to pattern" : "";
+    return sourceId == 0 && sources.empty() && !allBodies
+               ? "pick the body (or cut) to pattern"
+               : "";
   }
 
   void VisitExprs(const ExprVisitor& visit) override {
@@ -76,6 +102,9 @@ public:
 
   PatternKind kind = PatternKind::Linear;
   uint64_t sourceId = 0; // producing-feature id of the seed body
+  // Mirror only, in place of sourceId: several seeds, or every body.
+  std::vector<uint64_t> sources;
+  bool allBodies = false;
 
   // Mirror: the reflection plane (0 = a base plane, else an earlier datum).
   uint64_t planeId = 0;

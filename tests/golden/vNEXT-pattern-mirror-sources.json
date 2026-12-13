@@ -1,0 +1,43 @@
+{
+  "features": [
+    {
+      "type": "Box",
+      "name": "A",
+      "id": 1,
+      "position": [
+        2,
+        0,
+        0
+      ],
+      "width": 1,
+      "height": 1,
+      "depth": 1
+    },
+    {
+      "type": "Box",
+      "name": "B",
+      "id": 2,
+      "position": [
+        4,
+        0,
+        0
+      ],
+      "width": 2,
+      "height": 1,
+      "depth": 1
+    },
+    {
+      "type": "Pattern",
+      "name": "Other hand",
+      "id": 3,
+      "kind": "mirror",
+      "sources": [
+        1,
+        2
+      ],
+      "base_plane": "yz"
+    }
+  ],
+  "format": "designer-document",
+  "version": 285
+}
