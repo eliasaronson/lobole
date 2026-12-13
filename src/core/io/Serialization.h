@@ -213,7 +213,7 @@ nlohmann::json AssemblySequenceToJson(const AssemblySequence& s);
 // refuses.
 nlohmann::json MassItemToJson(const MassItem& item);
 MassItem MassItemFromJson(const nlohmann::json& j);
-// A reaction case (vNEXT, docs/assemblies/README.md#reaction-cases): {id,
+// A reaction case (v285, docs/assemblies/README.md#reaction-cases): {id,
 // name, loads?, gravity?, acceleration_g?, hold?, motion_study?, sample?},
 // the request's keys as mate_reactions takes them. The reader refuses an
 // unknown key, a case with no name and what reactions::ParseRequest

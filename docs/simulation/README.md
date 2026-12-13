@@ -110,7 +110,7 @@ their own rather than forces picked tooth by tooth.
   remote load without a point is refused, on load and by `add_load`.
   `moment_n_mm` puts a moment beside the force at the point (`M` above
   gains it), so a joint's whole wrench is one load; it is saved as
-  `moment_n_mm` (format vNEXT) and refused on any other type.
+  `moment_n_mm` (format v285) and refused on any other type.
 
 Both are assembled in `AssembleFaceLoads` (`FemSolverInternal.h`), which the
 static solve and topology optimisation share, at the same Gauss points that
@@ -172,7 +172,7 @@ there are several); a mate between two fixed occurrences is left out and
 listed in `skipped`. The supports stay the study's own.
 
 Saved as `mate_reaction` with `assembly`, `reaction_case`, `mate`, `side`
-and `face` when given (format vNEXT). Tests:
+and `face` when given (format v285). Tests:
 `tests/reaction_loads_smoke.py` (a bar held at its tip and loaded by its
 root mate answers the same stress as a remote load typed in with that
 wrench, its support carries the press, it goes stale when the case moves
@@ -4240,7 +4240,7 @@ variables, so a moved mount moves it. `fem::beam::SpreadForces`
 orthogonal decomposition, using the nodes the points landed on; a moment
 the points cannot carry (one point, or all on the line the moment turns
 about) is refused with what is left, never dropped. Saved as `spread` with
-`point_mm` (`point_mm_expr`), `force_n` and `moment_n_mm` (format vNEXT).
+`point_mm` (`point_mm_expr`), `force_n` and `moment_n_mm` (format v285).
 Tests: `tests/test_fem_beam.cpp` (the share generators/fs_ev's
 `bolt_group` computes with numpy for five bolts, and with a moment the
 sum and moment), `tests/reaction_loads_smoke.py` (the support carries its

@@ -1713,7 +1713,7 @@ bool SaveAssemblyDir(const AssemblyDocument& asmDoc, const std::string& dirPath,
     }
     if (!asmDoc.GetMassGroups().empty()) // v280
       index["mass_groups"] = MassGroupsToJson(asmDoc.GetMassGroups());
-    if (!asmDoc.GetReactionCases().empty()) { // vNEXT
+    if (!asmDoc.GetReactionCases().empty()) { // v285
       index["reaction_cases"] = json::array();
       for (const ReactionCase& c : asmDoc.GetReactionCases())
         index["reaction_cases"].push_back(ReactionCaseToJson(c));
@@ -1964,7 +1964,7 @@ std::unique_ptr<AssemblyDocument> LoadAssemblyDir(const std::string& dirPath,
       if (index.contains("mass_groups")) // v280
         asmDoc->SetMassGroups(MassGroupsFromJson(index.at("mass_groups")));
       for (const json& x : index.value("reaction_cases", json::array()))
-        asmDoc->RestoreReactionCase(ReactionCaseFromJson(x)); // vNEXT
+        asmDoc->RestoreReactionCase(ReactionCaseFromJson(x)); // v285
       asmDoc->SetUnits(UnitsFromEnvelope(index));             // v64
     });
     PrintsFrom(*asmDoc, index.value("version", 0));
@@ -2265,7 +2265,7 @@ static bool SaveAssemblyImpl(const AssemblyDocument& asmDoc,
     }
     if (!asmDoc.GetMassGroups().empty()) // v280
       j["mass_groups"] = MassGroupsToJson(asmDoc.GetMassGroups());
-    if (!asmDoc.GetReactionCases().empty()) { // vNEXT
+    if (!asmDoc.GetReactionCases().empty()) { // v285
       j["reaction_cases"] = json::array();
       for (const ReactionCase& c : asmDoc.GetReactionCases())
         j["reaction_cases"].push_back(ReactionCaseToJson(c));
@@ -2387,7 +2387,7 @@ LoadAssemblyImpl(const std::string& path, std::string* error) {
           });
           if (j.contains("mass_groups")) // v280
             asmDoc->SetMassGroups(MassGroupsFromJson(j.at("mass_groups")));
-          each("reaction_cases", [&](const json& x) { // vNEXT
+          each("reaction_cases", [&](const json& x) { // v285
             asmDoc->RestoreReactionCase(ReactionCaseFromJson(x));
           });
           asmDoc->SetUnits(UnitsFromEnvelope(j)); // v64

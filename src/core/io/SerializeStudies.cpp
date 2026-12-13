@@ -294,11 +294,11 @@ json StudyToJson(const fem::Study& s) {
         if (l.link)
           lj["link"] = true;
       } else if (l.type == fem::LoadType::MateReaction) {
-        if (!l.face.name.empty()) // vNEXT: empty, the mate's connector face
+        if (!l.face.name.empty()) // v285: empty, the mate's connector face
           lj["face"] = ElementRefJson(l.face);
       } else if (l.type != fem::LoadType::HeatGeneration)
         lj["face"] = ElementRefJson(l.face);
-      // vNEXT: a mate_reaction load's source, a spread load's point and
+      // v285: a mate_reaction load's source, a spread load's point and
       // wrench, a remote load's moment.
       if (l.type == fem::LoadType::MateReaction) {
         lj["assembly"] = l.reaction.assembly;
@@ -991,7 +991,7 @@ fem::Study StudyFromJson(const json& j) {
                                  ": body is a heat_generation's");
       l.body = lj.at("body").get<std::string>();
     }
-    // vNEXT: each type's own keys.
+    // v285: each type's own keys.
     const auto onlyOn = [&](const char* key, bool ok, const char* whose) {
       if (lj.contains(key) && !ok)
         throw std::runtime_error("load " + std::to_string(l.id) + ": " + key +

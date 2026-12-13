@@ -1046,7 +1046,7 @@ struct Request {
 
 } // namespace reactions
 
-// A reaction case (vNEXT, docs/assemblies/README.md#reaction-cases): a named
+// A reaction case (v285, docs/assemblies/README.md#reaction-cases): a named
 // mate_reactions request the assembly keeps, solved on demand where the
 // assembly stands or at one sample of a motion study's stored run. What a
 // study load, a requirement and the panel read the mates' reactions from.
@@ -1298,7 +1298,7 @@ public:
   const MassItem* FindMassItemById(uint64_t id) const;
   // For the loader and undo: keeps the item's id.
   void RestoreMassItem(MassItem item);
-  // Reaction cases (vNEXT): the same id space and discipline.
+  // Reaction cases (v285): the same id space and discipline.
   const std::vector<ReactionCase>& GetReactionCases() const {
     return m_reactionCases;
   }

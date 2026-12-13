@@ -2400,7 +2400,7 @@ TEST_CASE("Simulation golden corpus loads and round-trips",
             CHECK(l->pointsMm[row[2].get<size_t>()][row[3].get<int>()].expr ==
                   row[4].get<std::string>());
           }
-        // vNEXT: a mate_reaction load's source, [study, load, assembly,
+        // v285: a mate_reaction load's source, [study, load, assembly,
         // reaction case, mate, side ("" for none), its face's element ("" for
         // the mate's own)]; a load's own wrench, [study, load, force_n,
         // moment_n_mm, a spread load's point_mm]; a spread point's

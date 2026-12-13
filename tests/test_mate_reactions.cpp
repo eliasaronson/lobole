@@ -746,7 +746,7 @@ TEST_CASE("A reaction case reads back as written and refuses what it does "
           "[assembly][reactions][golden]") {
   namespace fs = std::filesystem;
   const fs::path golden = fs::path(TestSourceDir()) / "tests" / "golden" /
-                          "assembly" / "vNEXT-reaction-cases.json";
+                          "assembly" / "v285-reaction-cases.json";
   fs::path expectPath = golden;
   expectPath.replace_extension(".expect.json");
   nlohmann::json expect;

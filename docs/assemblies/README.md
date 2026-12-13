@@ -1203,7 +1203,7 @@ does. Removing a case a study load reads is refused, naming the studies.
 
 They are what a part study's [`mate_reaction` load](../simulation/README.md#a-load-from-a-reaction-case)
 and a [`mate_reaction` requirement](../requirements/README.md#mate-reactions)
-read. Saved in the assembly's index as `reaction_cases` (format vNEXT;
+read. Saved in the assembly's index as `reaction_cases` (format v285;
 `src/core/io/SerializeAssembly.cpp`), a key it does not know refused
 naming those it does.
 
@@ -1237,7 +1237,7 @@ load); `acceleration_g` and gravity on a steel block at its centre of
 gravity; a gear relation's torque by virtual work; the request's
 refusals; a case solved where it stands and at a motion sample, and its
 refusals; the reaction cases' golden
-(`tests/golden/assembly/vNEXT-reaction-cases.json`) and the reader's
+(`tests/golden/assembly/v285-reaction-cases.json`) and the reader's
 refusals. `tests/mate_reactions_smoke.py` drives the RPC, the cases
 included (saved, reopened, undone); the GUI test
 `assembly/reaction_cases_panel` opens a case and counts its arrows.
