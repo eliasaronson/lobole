@@ -8,9 +8,10 @@
 The car is built and judged by a chain of sub-stages (build.py), each a
 script that opens the project the one before it saved:
 
-    car_parts -> car_assemble -> car_mount -> car_joints   (car.lob)
+    car_parts -> car_assemble -> car_mount -> car_joints
     car_joints -> car_mass -> car_dynamics
     car_joints -> car_checks;  car_joints + car_mass -> car_present
+    car_joints + car_mass + car_dynamics + car_checks -> car_rules (car.lob)
 
 This stage needs no app: it merges their receipts into car.json in the
 shape every reader has (rules_report, fs_dynamics.inputs, fs_laptime,
@@ -28,7 +29,8 @@ import fs_fit as FIT              # noqa: E402
 import fs_spec as S               # noqa: E402
 
 BUILD = ("car_parts", "car_assemble", "car_mount", "car_joints")
-SUBSTAGES = BUILD + ("car_mass", "car_dynamics", "car_checks", "car_present")
+SUBSTAGES = BUILD + ("car_mass", "car_dynamics", "car_checks", "car_rules",
+                     "car_present")
 
 
 def build_failures(build):
@@ -90,6 +92,8 @@ def merge(sub):
     data["held"] = dict(checks["held"], mounting=mount["mounting"])
     for k in ("renders", "film"):
         data[k] = present[k]
+    # the car's rules as car.lob holds them (car_rules: the app's rows)
+    data["rule_requirements"] = sub["car_rules"]["rule_requirements"]
     data["build_failures"] = build_failures(build)
     return data
 

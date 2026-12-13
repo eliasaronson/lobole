@@ -56,12 +56,28 @@ def holds(bound, value):
     return bound["min"] <= value <= bound["max"]
 
 
+# each target's unit (a number the app judges carries one)
+UNITS = {"ride_hz_front": "Hz", "ride_hz_rear": "Hz",
+         "jounce_braking_mm": "mm", "wing_clearance_braking_mm": "mm",
+         "roll_gradient_deg_per_g": "deg/g", "lltd_front_pct": "%",
+         "arb_span_front_pct": "%", "zeta_ls_rebound": "1",
+         "zeta_ls_compression": "1", "zeta_hs": "1", "zeta_hop": "1",
+         "zeta_roll": "1", "understeer_deg_per_g": "deg/g",
+         "limit_front_first_pct": "%", "spring_clear_of_solid_mm": "mm",
+         "collar_on_thread_mm": "mm", "bar_shear_mpa": "MPa",
+         "setup_is_the_solve": "1"}
+
+
 def requirements(out):
     """A requirement per achieved value: its variable (`dyn_<target>_<at>`,
-    the value to 6 significant digits), its bound and its state."""
+    the value to 6 significant digits), its bound, its unit, its rule
+    (`dyn <target>`: the target's rows roll up under it) and its state."""
     rows = []
     for k, rs in out["rows"].items():
         tgt = out["targets"].get(k)
+        if k not in UNITS:
+            raise SystemExit(f"dynamics target {k!r} has no unit; "
+                             f"UNITS carries {sorted(UNITS)}")
         for r in rs:
             var = "dyn_" + re.sub(r"[^a-z0-9]+", "_",
                                   f"{k}_{r['at']}".lower()).strip("_")
@@ -69,6 +85,8 @@ def requirements(out):
             b = bound_of(k, r, tgt)
             rows.append({"name": f"dynamics: {k} ({r['at']})",
                          "variable": var, "value": value, "bound": b,
+                         "unit": UNITS[k], "rule": f"dyn {k}",
+                         "summary": (tgt or {}).get("why") or k,
                          "state": "pass" if holds(b, value) else "fail"})
     return rows
 

@@ -5,7 +5,7 @@
 
     tools/nix-run 'python3 generators/fs_ev/build.py --port <port> --only car_mass'
 
-Weighs the planetary in corner.lob, then opens car.lob (car_joints') and
+Weighs the planetary in corner.lob, then opens car_joints' project and
 asks the app for the mass with and without the driver, the centre of mass,
 the weight splits at static ride height and the inertia (the app's totals
 of `Car` and `Car with driver`, the planetaries added as point masses),
@@ -361,6 +361,7 @@ def main():
         data["gearbox"] = gearbox_masses(d, str(st.out))
     with st.step("open the car"):
         CS.open_saved(st, "car_joints")
+        data["read_project"] = CS.project_hash(d)
     with st.step("mass, CoG, inertia"):
         rows = measure(d, data)
         splits(data)

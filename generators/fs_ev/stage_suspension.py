@@ -356,7 +356,7 @@ def travel_requirements(d, axle, occ, fids, studies, g):
                    measure={"kind": "motion_value", "document":
                             occ["_assembly"], "study": studies["travel"],
                             "reading": reading, "take": take},
-                   bound=bound, source="T 2.5.1")
+                   bound=bound, source="T 2.5.1", rule="T 2.5.1")
         out[f"{axle} {key}"] = r.get("id")
     return out
 
@@ -731,8 +731,12 @@ def main():
         {"name": r.get("name"), "state": r.get("state"), "value": r.get("value")}
         for r in chk.get("requirements", [])]
     receipt["requirements_summary"] = chk.get("summary")
+    # T 2.5.1 is the travel requirements' clause (their `rule`): the app
+    # rolls them up; the row here is the receipt's summary of them
     row = t251_row(receipt)
     receipt["rules"] = [row] if row else []
+    import fs_rules as R
+    receipt["rule_requirements"] = R.record(R.as_app(d))
     receipt["tab_folders"] = FF.file_tabs(d)
     receipt["total_s"] = round(time.time() - t0, 1)
     if st is not None:

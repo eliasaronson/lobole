@@ -402,15 +402,245 @@ def rule(rid):
     return BY_ID[rid]
 
 
+# A requirement that checks a whole clause counts for each rule the table
+# carries under it: "T 8.2 front wing inside the aero box" is the heights,
+# the widths and the lengths at once (build.rules_report).
+COVERS = {
+    "T 2.1.3": ("T 2.1.3b", "T 2.1.3c"),
+    "T 4.1": ("T 4.1.1",),
+    "T 8.2": ("T 8.2.1", "T 8.2.2", "T 8.2.3"),
+}
+
+UNCHECKED = "unchecked (studies not run)"
+RESULTS = ("pass", "FAIL", "not checked", UNCHECKED)
+
+
 def report(rid, passed, value=None, note="", by=None):
     """One line of the rules report: the rule, pass/fail, the value that
-    decided it. `passed` None means not checked, and `note` says why."""
+    decided it. `passed` None means not checked, and `note` says why.
+    A stage hands its lines to `publish`, which makes each a requirement
+    of its project."""
     r = rule(rid)
     return {"id": rid, "summary": r.summary, "kind": r.kind,
             "module": by or r.module,
             "result": ("not checked" if passed is None
                        else "pass" if passed else "FAIL"),
             "value": value, "limit": r.values, "note": note}
+
+
+# ---------------------------------------------------------------------------
+# the rows as requirements of the stage's project
+#
+# Each line a stage computes (`report`'s, its `extra_rules`, its
+# `extra_checks`) becomes a `reported` requirement of the project the stage
+# saves (docs/requirements/README.md#reported): the app keeps the verdict
+# against the hash of the documents and variables the line was computed
+# from, so an edit in the app afterwards turns it stale rather than leaving
+# it `pass` in a file, and the requirements panel shows it beside what the
+# app measures, grouped under its clause (`rule`).
+
+def lines(data, stage, restated=()):
+    """A stage's lines in `report`'s shape: data["rules"], then its
+    `extra_rules` and `extra_checks` (rules the table does not carry).
+    `restated`: rule ids whose data["rules"] line only summarises the
+    app's own requirements, which carry the rule themselves (left out:
+    the app's rows are the evidence). Refuses a result it does not know,
+    naming the ones it does."""
+    out = []
+    for r in data.get("rules") or []:
+        if r["id"] in restated:
+            continue
+        out.append(dict(r))
+    for r in data.get("extra_rules") or []:
+        res = r.get("result")
+        if res == "fail":
+            res = "FAIL"
+        out.append({"id": r["id"], "summary": r.get("summary") or "",
+                    "kind": None, "module": r.get("module") or stage,
+                    "result": res, "value": r.get("value"),
+                    "limit": None,
+                    "note": r.get("how") or r.get("note") or ""})
+    for k, v in (data.get("extra_checks") or {}).items():
+        out.append({"id": k, "summary": v.get("how") or "", "kind": None,
+                    "module": stage,
+                    "result": "pass" if v.get("pass") else "FAIL",
+                    "value": {kk: vv for kk, vv in v.items()
+                              if kk not in ("rows", "pass", "how")},
+                    "limit": None, "note": v.get("how") or ""})
+    for r in out:
+        if r["result"] not in RESULTS:
+            raise ValueError(f"{stage}: rule {r['id']!r} has result "
+                             f"{r['result']!r}; a line is one of {RESULTS}")
+    return out
+
+
+def _scalar(v, n=240):
+    if isinstance(v, bool):
+        return "yes" if v else "no"
+    if isinstance(v, (int, float)):
+        return v if v == v and abs(v) != float("inf") else str(v)
+    if v is None:
+        return "-"
+    s = v if isinstance(v, str) else __import__("json").dumps(v, default=str)
+    return s if len(s) <= n else s[:n - 1] + "\u2026"
+
+
+def values_of(line):
+    """What the script read, as the evidence's `values` (numbers or
+    strings): the line's value, flattened one level, and the rule's
+    limits."""
+    out = {}
+    v = line.get("value")
+    if isinstance(v, dict):
+        for k, x in v.items():
+            out[str(k)[:80]] = _scalar(x)
+    elif v is not None:
+        out["value"] = _scalar(v)
+    for k, x in (line.get("limit") or {}).items():
+        out["limit " + str(k)] = _scalar(x)
+    return out
+
+
+def as_app(d):
+    """The SDK's App over a stage's client (a raw Client is wrapped)."""
+    from lobole.sdk import App
+    return d if isinstance(d, App) else App(d)
+
+
+def doc_ids(app, names):
+    """Document names -> ids in the open project; refuses a name that is
+    not one, naming those that are."""
+    have = {p["name"]: p["id"] for p in app.call("list_parts")["parts"]}
+    missing = [n for n in names if n not in have]
+    if missing:
+        raise KeyError(f"no document {missing} in the project; it has "
+                       + ", ".join(sorted(have)))
+    return [have[n] for n in names]
+
+
+def resolve_inputs(app, inputs):
+    """`inputs` in the app's vocabulary, documents given by name."""
+    out = dict(inputs)
+    if out.get("documents"):
+        out["documents"] = [d if isinstance(d, int) else doc_ids(app, [d])[0]
+                            for d in out["documents"]]
+    if out.get("studies"):
+        out["studies"] = [dict(s, document=s["document"]
+                               if isinstance(s["document"], int)
+                               else doc_ids(app, [s["document"]])[0])
+                          for s in out["studies"]]
+    return {k: v for k, v in out.items() if v}
+
+
+def publish(app, lines_, inputs, stage):
+    """State every line as a `reported` requirement of the open project and
+    report its verdict, in one `report_evidence` (App.reporting).
+
+    `inputs` is what the lines were computed from, in the app's vocabulary
+    ({documents: [names or ids], studies, motion_studies, variables}): a
+    dict for every line, or a function of the line. A line `not checked`
+    is reported as the error it is (the requirement reads `unresolved`,
+    its note saying why); one whose study was not run is stated and left
+    `unchecked`. Documentation-only rules (`doc`) are no requirement: the
+    rules report lists them from this table. Returns {name: id}."""
+    named = {}
+    seen = {}
+    todo = []
+    for ln in lines_:
+        if ln.get("kind") == "doc":
+            continue
+        by = "fs_ev/" + str(ln.get("module") or stage)
+        base = f"{ln['id']} by {by[len('fs_ev/'):]}"
+        seen[base] = seen.get(base, 0) + 1
+        name = base if seen[base] == 1 else f"{base} #{seen[base]}"
+        inp = inputs(ln) if callable(inputs) else inputs
+        todo.append((name, by, ln, resolve_inputs(app, inp)))
+    with app.reporting(by=f"fs_ev/{stage}"):
+        for name, by, ln, inp in todo:
+            src = (ln.get("summary") or "")[:200]
+            det = {"note": ln.get("note") or ""}
+            if ln["result"] == "FAIL":
+                det["findings"] = [
+                    f"{ln['id']}: {ln.get('note') or ln.get('summary') or ''}"
+                    f" ({_scalar(ln.get('value'), 160)})"]
+            kw = dict(by=by, inputs=inp, rule=ln["id"], source=src,
+                      values=values_of(ln) or None, detail=det)
+            if ln["result"] == UNCHECKED:
+                meas = {"kind": "reported", "by": by, "inputs": inp}
+                named[name] = app.require(name, meas, rule=ln["id"],
+                                          source=src)
+                continue
+            if ln["result"] == "not checked":
+                kw.pop("values")
+                kw.pop("detail")
+                row = app.report(name, error="not checked: "
+                                 + (ln.get("note") or "no reason given"),
+                                 **kw)
+            else:
+                row = app.report(name, passed=ln["result"] == "pass", **kw)
+            named[name] = row["id"]
+    return named
+
+
+def publish_numbers(app, rows, stage):
+    """Numbers a stage computed, each a `reported` requirement the APP
+    judges against its bound (a script does not report its own pass on
+    a number). A row: {name, rule, value, unit, at_least | at_most |
+    within, inputs, by?, source?, values?}; a value that is not a number
+    is reported as the error it is. Returns {name: id}."""
+    named = {}
+    bounds = ("at_least", "at_most", "within")
+    with app.reporting(by=f"fs_ev/{stage}"):
+        for r in rows:
+            kw = {k: r[k] for k in bounds if k in r}
+            if len(kw) != 1:
+                raise ValueError(f"{r['name']}: one of {bounds}, got "
+                                 f"{sorted(kw)}")
+            kw.update(by=r.get("by") or f"fs_ev/{stage}",
+                      inputs=resolve_inputs(app, r["inputs"]),
+                      rule=r.get("rule", ""), source=r.get("source", ""),
+                      unit=r["unit"])
+            v = r.get("value")
+            if isinstance(v, (int, float)) and not isinstance(v, bool) \
+                    and v == v:
+                if r.get("values"):
+                    kw["values"] = {k: _scalar(x) for k, x in
+                                    r["values"].items()}
+                row = app.report(r["name"], value=float(v), **kw)
+            else:
+                row = app.report(r["name"], error=f"no value ({v!r})", **kw)
+            named[r["name"]] = row["id"]
+    return named
+
+
+def requirement_ids(app):
+    """The ids of the open project's requirements (what a stage that opens
+    another stage's project inherits)."""
+    return {r["id"] for r in app.call("list_requirements")["requirements"]}
+
+
+def record(app, inherited=()):
+    """The open project's requirements that carry a rule, as the app
+    answers them, for the rules report (build.rules_report): every row
+    but the ones the project inherited from the one it was opened from
+    (`inherited`, requirement_ids' before the stage stated its own), and
+    the app's own `rules` roll-up over the whole project."""
+    out = app.call("list_requirements")
+    rows = []
+    for r in out["requirements"]:
+        if not r.get("rule") or r["id"] in inherited:
+            continue
+        m = r.get("measure") or {}
+        det = r.get("detail") if isinstance(r.get("detail"), dict) else {}
+        rows.append({k: v for k, v in {
+            "id": r["id"], "name": r["name"], "rule": r["rule"],
+            "state": r.get("state"), "kind": m.get("kind"),
+            "by": m.get("by"), "value": r.get("value"),
+            "unit": m.get("unit"), "bound": r.get("bound"),
+            "note": r.get("note"),
+            "values": det.get("values") if m.get("kind") == "reported"
+            else None}.items() if v is not None})
+    return {"rows": rows, "rules": out.get("rules") or []}
 
 
 def section_props(od, wall):

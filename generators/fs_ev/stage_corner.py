@@ -44,6 +44,7 @@ from gear import involute_profile  # noqa: E402
 import fs_corner as C  # noqa: E402
 import fs_hardpoints as H  # noqa: E402
 import fs_spec as S  # noqa: E402
+import fs_rules as R  # noqa: E402
 from lobole import stages  # noqa: E402
 
 PRESSURE_DEG = 20.0
@@ -277,6 +278,42 @@ def assemble_gearbox(d, g, ph, clock, name, planet1_off):
             "seconds": r.get("seconds")}
 
 
+def lines(rec, out):
+    """The corner's rules lines: T 2.6.4 and T 2.8.3 over lock x travel
+    (corner_motion), and the rest of the corner (upright, motor, end cap,
+    caliper, disc) against the links and the frame over the same studies:
+    packaging, no rule, but a clash in motion all the same."""
+    mo = out.get("motion", {})
+    rec["rules"] = mo.get("rules", [])
+    rows = [r for ax in ("front", "rear")
+            for r in (mo.get(ax) or {}).get("requirements", [])
+            if not r["wheel"]]
+    bad = [f"{r['name']}: {r['state']} {r['value']}" for r in rows
+           if r["state"] != "pass"]
+    rec["extra_checks"] = {
+        "corner in motion (packaging)": {
+            "pass": bool(rows) and not bad, "pairs": len(rows),
+            "bound_mm": 2.0, "failing": bad,
+            "how": "corner_motion: clearance requirements over the "
+                   "rack stop to stop at full rebound, ride height and "
+                   "full bump (front), travel and roll (rear)"}}
+    return R.lines(rec, "stage_corner")
+
+
+def publish(d, rec, out):
+    """The lines as requirements of corner_on_suspension.lob, read off
+    both suspensions over their lock x travel studies."""
+    mo = out.get("motion", {})
+    asms = [f"susp_{ax}" for ax in ("front", "rear") if ax in mo]
+    app = R.as_app(d)
+    ids = R.doc_ids(app, asms)
+    studies = [{"document": i, "study": v["id"]}
+               for i, ax in zip(ids, [a[len("susp_"):] for a in asms])
+               for v in mo[ax]["studies"].values()]
+    R.publish(app, lines(rec, out), {"documents": asms,
+                                     "motion_studies": studies}, "corner")
+
+
 def main():
     st = stages.current()
     ap = argparse.ArgumentParser()
@@ -352,25 +389,10 @@ def main():
         # on the suspension's project (saved under its own name there)
         with step("corner on suspension"):
             import corner_assembly as CA
-            rec["corner"] = CA.run(d, g, clock, st=st)
-            # T 2.6.4 and T 2.8.3 over lock x travel (corner_motion)
-            rec["rules"] = rec["corner"].get("motion", {}).get("rules", [])
-            # the rest of the corner (upright, motor, end cap, caliper, disc)
-            # against the links and the frame over the same studies: packaging,
-            # no rule, but a clash in motion all the same
-            mo = rec["corner"].get("motion", {})
-            rows = [r for ax in ("front", "rear")
-                    for r in (mo.get(ax) or {}).get("requirements", [])
-                    if not r["wheel"]]
-            bad = [f"{r['name']}: {r['state']} {r['value']}" for r in rows
-                   if r["state"] != "pass"]
-            rec["extra_checks"] = {
-                "corner in motion (packaging)": {
-                    "pass": bool(rows) and not bad, "pairs": len(rows),
-                    "bound_mm": 2.0, "failing": bad,
-                    "how": "corner_motion: clearance requirements over the "
-                           "rack stop to stop at full rebound, ride height and "
-                           "full bump (front), travel and roll (rear)"}}
+            rec["corner"] = CA.run(d, g, clock, st=st,
+                                   before_save=lambda out: publish(d, rec,
+                                                                   out))
+            rec["rule_requirements"] = rec["corner"].pop("rule_requirements")
             rec["corner_note"] = ("corner: both axles' corners placed on the "
                                   "suspension's left uprights, "
                                   "corner_on_suspension.lob")

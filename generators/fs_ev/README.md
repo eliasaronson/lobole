@@ -120,7 +120,7 @@ bodywork 67 -> 38 s). The stage is now a chain of sub-stages:
 
 ### The car's stages
 
-The car is built and judged by eight sub-stages and a merge, each a script
+The car is built and judged by nine sub-stages and a merge, each a script
 (`stage_car_*.py`) that opens the project the one before it saved, so an
 edit reruns only the sub-stages that read the edited module, and a
 sub-stage that rebuilds the same project (or the same numbers) stops the
@@ -131,11 +131,12 @@ chain:
 | `car_parts` | the suspension's materials, then the frame, accumulator, cockpit, wings, bodywork, driver and the systems' parts, from the stages' build functions | `corner_on_suspension.lob` -> `cache/car_parts.lob` | the project; the systems' part and occurrence ids (`ids`) |
 | `car_assemble` | `Car` and `Car with driver`, the stand-ins hidden, the parts the motors carry, the systems' tabs welded to the frame | -> `cache/car_premount.lob` | the project |
 | `car_mount` | `fs_car_mount.mount_car`: what holds every part, and every part's source | -> `cache/car_mount.lob` | the project |
-| `car_joints` | the routes, the accelerator's pivot, the cockpit's, systems' and harness joints, the tab folders | -> `car.lob` (what the systems stage opens) | the project |
-| `car_mass` | the planetary weighed in `corner.lob`; mass, CoG, inertia, splits, tilt, ground clearance, the car's targets | `car.lob`, saves nothing | its numbers |
+| `car_joints` | the routes, the accelerator's pivot, the cockpit's, systems' and harness joints, the tab folders | -> `cache/car_joints.lob` (what the systems stage opens) | the project |
+| `car_mass` | the planetary weighed in `corner.lob`; mass, CoG, inertia, splits, tilt, ground clearance, the car's targets | `car_joints`', saves nothing | its numbers, the project's input hash it read |
 | `car_dynamics` | `fs_dynamics.check()` on `car_mass`'s numbers, a requirement row per achieved value (no app) | nothing | its numbers |
-| `car_checks` | the clash sweep, the wheels at lock x travel, the BOM and its nuts, `check_fasteners`, `attached` and `sourced` | `car.lob`, saves nothing | its findings |
-| `car_present` | the renders and the film, memoized on the documents and the views | `car.lob`, saves nothing | its files |
+| `car_checks` | the clash sweep, the wheels at lock x travel, the BOM and its nuts, `check_fasteners`, `attached` and `sourced` | `car_joints`', saves nothing | its findings, the project's input hash it read |
+| `car_rules` | what `car_mass`, `car_dynamics` and `car_checks` computed, as `reported` requirements of the car ([the rules as requirements](#the-rules-as-requirements)) | `car_joints`' -> `car.lob` | the app's rows |
+| `car_present` | the renders and the film, memoized on the documents and the views | `car_joints`', saves nothing | its files |
 | `car` | `car.json` in the shape every reader has (no app), `fit_fastener` summed over the build, `build_failures` | nothing | `car.json` |
 
 What crosses a boundary crosses as a project or a receipt the next stage
@@ -147,11 +148,25 @@ a process: the controls stage 77 -> 13 s, the car's ~120 s of Python that
 recomputed them in each sub-stage gone. A sub-stage that fails (a body the
 app refused, a weld or a joint that did not attach, a route that did not
 solve) fails there, and every stage after it gets a failed receipt naming
-it. The dynamics' targets are judged in `car_dynamics`' receipt
-(`requirement_rows`, the bound the app's `expression` requirement had and
-its rule: inclusive bounds, the value to 6 significant digits), not as
-`dyn_*` variables in `car.lob`, so the car's checks and pictures do not wait
-on them. `equipment` reads the car's mass from `car_mass` and runs after it.
+it. The dynamics' achieved values are `car_dynamics`' receipt
+(`requirement_rows`: the value to 6 significant digits, its bound, unit and
+rule), which `car_rules` reports into `car.lob` for the app to judge, not
+`dyn_*` variables written into the project the checks and pictures read, so
+they do not wait on them. `equipment` reads the car's mass from `car_mass`
+and runs after it.
+
+**Why `car_rules` saves `car.lob`.** A reported requirement must live in a
+project that holds what it declares it read (the car with its driver, the
+suspension's variables), and a stage that saved over `car_joints`' project
+would make `car_joints` itself stale (its saved file moved) and rerun the
+whole chain. So `car_joints` saves `cache/car_joints.lob`, which the
+numbers, the checks, the pictures and the systems open, and `car_rules`,
+after the three stages whose lines it reports, opens it, holds it to the
+input hash `car_mass` and `car_checks` recorded as they opened it (a car
+that moved since is refused, not reported on), states the rows and saves
+`car.lob`: the same car (requirements are not in a project's input hash)
+with its rules. The pictures are not among its inputs, so a camera moved
+reruns `car_present` and the merge as before.
 
 Measured 2026-12-13 (`build.py --port P` on a shared machine, load average
 12-34, studies off):
@@ -164,8 +179,14 @@ Measured 2026-12-13 (`build.py --port P` on a shared machine, load average
   clash `to_resolve` 0, every `check_fasteners` finding, the
   `fit_fastener` counts, the rules report byte for byte (128 pass, 9
   unchecked, 1 fail; extra 57 pass, 4 fail).
+- **The rules reported** (the next build the same day, load ~20-30):
+  `car_rules` 19.7 s (opening `car_joints`' project 9.2 s, the 40 rows
+  3.1 s, the save the rest); every other stage's reporting 0.1-0.4 s.
+  The chain then: `car_parts` 429, `car_assemble` 18, `car_mount` 156,
+  `car_joints` 78, `car_mass` 94, `car_dynamics` 44, `car_checks` 186,
+  `car_present` 5.8.
 - **A camera moved** (`stage_car_present.py`): `car_present` and the merge,
-  32 s.
+  32 s; `--dry-run` still names only `car_present` with `car_rules` in.
 - **A comment in `fs_car_mount.py`**: `car_mount` reruns, `rebuilt,
   unchanged`, and nothing after it but the merge: 105-170 s.
 - **The dash's cowl lip** (`fs_cockpit.py`, a real change, 12 -> 14 mm):
@@ -237,20 +258,27 @@ Everything lands in `scratch/fs_ev/` (generated, untracked):
 
 - `<stage>.json` per stage (`lobole.stage-receipt/1`): stage `standing`,
   input/output hashes, `studies`, `memos`, `steps`, `failures`, and domain
-  `data` (including checks and `fs_rules.report` `rules` rows).
+  `data` (including checks, the `fs_rules.report` `rules` lines the stage
+  computed, and `rule_requirements`: its project's requirements that carry
+  a rule, as the app answered them, [the rules as
+  requirements](#the-rules-as-requirements)).
 - `fs_ev.json` (`lobole.pipeline-summary/1`): per stage `ran`, `standing`,
   `wall_s`, study totals and `headline` numbers; the car's targets table; the
   rules report's totals.
 - `rules_report.md` / `.json`: every row of `fs_rules.py` with pass / fail /
-  not checked / not checkable and the stage and value that decided it, and
-  the rules the stages checked that `fs_rules.py` does not carry.
+  unchecked / stale / not checked / not checkable and the stage and value
+  that decided it, and the rules the stages checked that `fs_rules.py` does
+  not carry: read from the projects' requirements (`rule_requirements`),
+  not from the lines in the receipts.
 - `car.json`: the car's mass (as modelled and corrected), CoG, inertia,
   splits, tilt, ground clearance, the clash sweep, the BOM, the renders:
   the `car` stage's merge of its sub-stages' receipts (`car_parts.json` ..
   `car_present.json`), whose projects are `cache/car_parts.lob`,
-  `cache/car_premount.lob`, `cache/car_mount.lob` and `car.lob`.
-- `car.lob` (the car), `fs_ev_bom.csv`, `renders/` (3/4 front, side, top, a
-  section through the cockpit, `front_steer.mp4`).
+  `cache/car_premount.lob`, `cache/car_mount.lob`, `cache/car_joints.lob`
+  and `car.lob`.
+- `car.lob` (the car with its rules as requirements, `car_rules`),
+  `fs_ev_bom.csv`, `renders/` (3/4 front, side, top, a section through the
+  cockpit, `front_steer.mp4`).
 - `systems.json`: the systems' check in a copy of the car (`systems.lob`):
   `check_sources` on `Systems (car)`, `check_attachment` with the frame as
   the ground, the rules' zones as requirements, the TSAL's rays, EV 4.4.3's
@@ -267,6 +295,55 @@ Everything lands in `scratch/fs_ev/` (generated, untracked):
   (the stage runs it when it is older than its modules).
 - `friction-*.md`: what the app made hard, per stage; `coordination.md`:
   what the stages asked of each other.
+
+### The rules as requirements
+
+A rule a stage checks is a requirement of the project that stage saves,
+with the rule's clause as its `rule`
+([reported requirements](../../docs/requirements/README.md#reported)).
+What the app measures itself (a clearance, a beam case, a zone, a hose's
+expression) is stated with `rule=` as before; what a stage computes in
+Python (`fs_rules.report`'s lines, `extra_rules`, `extra_checks`, the
+dynamics' targets) is reported through `fs_rules.publish`, a `reported`
+row named `<clause> by <module>`, `by` `fs_ev/<module>`, carrying the
+line's values (and its limits as `limit <key>`) and declaring the
+documents it read:
+
+| stage | project | declares |
+|---|---|---|
+| `frame` | `frame.lob` | `Frame and templates` (the beam rows and T 3.16.1 the frame part) |
+| `suspension` | `suspension.lob` | app rows only (T 2.5.1's travel) |
+| `corner` | `corner.lob` | both suspensions' assemblies and their motion studies |
+| `accumulator` | `accumulator.lob` | `Accumulator in frame`, and its structural study for EV 5.5.8 |
+| `controls` | `controls.lob` | `Cockpit` |
+| `aero` | `aero.lob` | `Aero in the car`; the panels' edge radii as numbers (mm, at least the rule's) on each panel |
+| `car_rules` | `car.lob` | the car's mass and tilt lines and the dynamics on `Car with driver` (the dynamics also on `susp_{f,r}_rc_height_mm` and `susp_{f,r}_anti_pct`), the checks on `Car` |
+| `equipment` | `equipment.lob` | `Team equipment` |
+| `systems` | `systems.lob` | `Car` |
+
+A line `fs_rules.py` marks unchecked (its study not run) is stated and
+left unchecked rather than reported; a `not checked` line is reported as
+an error, so it reads `unresolved` with its reason; a `doc` line is not a
+requirement and the report lists it from the table. A line that only
+restates a clause another row already holds (the aero's T 8.2.x, the
+accumulator's EV 5.3.4) is not reported twice.
+
+Each stage puts `rule_requirements` in its receipt: its project's rows
+that carry a rule, as `list_requirements` answered them after the
+reporting, and the `rules` roll-up. Rows a project inherited from the one
+it opened (the corner's in `car.lob`) are left out, so a rule is counted
+where it was checked. `build.rules_report` reads only those: a clause is
+`fail` if any row fails, else `unchecked` (studies not run), `stale`, or
+`pass` with the stages and value that showed it; `fs_rules.COVERS` lets a
+row under `T 8.2` answer `T 8.2.1`-`.3`. The corner re-checks its own
+app-measured rows that went stale while it built the other axle before
+it records them.
+
+What a row declared is what makes it stale: in `car.lob`, raising
+`susp_f_rc_height_mm` moves the input hash of the 32 dynamics rows and of
+no other reported row (the tilt, mass and checks rows read only the
+assembly), and the suspension's own `front rc_height_mm` expression row
+turns `fail`.
 
 ## How the car is put together
 
@@ -711,21 +788,21 @@ points a kg the round is worth 0.2 points. What it found is worth more:
 ### Rules
 
 `rules_report.md` (the systems round, 2026-12-07, a build without
-studies, on main after the bought-parts round): of the 141 rows in
+studies, on main after the bought-parts round; the same totals
+2026-12-13 read from the projects' requirements, but for EV 5.1.2, which
+the name of the accumulator's EV 5.3.4 row only cited for the cell
+energy it uses): of the 141 rows in
 `fs_rules.py` 128 pass, 3 are not checkable by the app, 9 are unchecked
 (their studies not run: the frame's beam cases, EV 5.5.8, T 4.5.3/4,
 T 5.5.2, T 5.7.3; this worktree's study caches did not carry over) and 1
 fails: EV 4.10.8 (the TSAL, read per direction: [the TSAL](#the-tsal-and-ev-4108s-reading)).
 T 7.2.3 passes ([the plain water's cover](#the-plain-waters-cover-t-723)).
-Of the rules the stages check beyond `fs_rules.py` 34 pass, 5 are
-unchecked, 2 not checked, and 4 fail, all but one from the real motor's
-rear end (the motor's packaging is the other plan's item 13, with the
-roll centres, which moves the links anyway):
-- the corner in motion: the motor's rear cover against the tie rod and
-  the upper wishbone ([the corner in motion](#the-corner-in-motion));
-- T 6.1.8 hoses: the front brake hose, its union in the end cap's ear now
-  13 mm further inboard: at 400 mm it does not reach at the worst pose
-  (409 taut), at 415 it bends on 42 mm against 50.8;
+Of the rules the stages check beyond `fs_rules.py` 56 pass, 2 are not
+checked (T 2.8.4, T 6.1.13: the controls' lines, `unresolved` in the
+project) and 4 fail: two of the dynamics' targets (the front bar's span,
+the roll damping), and two from the real motor's rear end (the motor's
+packaging is the other plan's item 13, with the roll centres, which moves
+the links anyway):
 - the phase cables over the motion: the front motor's lead out of the
   motor's own gland (in the rear cover's face) folds on 25.5 mm (43.2
   allowed) even cut to 275 (its worst reach 267);
@@ -3652,8 +3729,11 @@ dampers' clicks against targets, and checks them on the car as measured;
 the `car_dynamics` stage runs `check()` and writes
 `scratch/fs_ev/dynamics.json`, a rules row per target (`dyn ...` in the
 rules report) and each achieved value held to its target
-(`fs_dynamics.TARGETS`) as a requirement row in its receipt
-(`requirement_rows`: the variable name, the value, the bound, the state). `python3 fs_dynamics.py
+(`fs_dynamics.TARGETS`) as a row in its receipt (`requirement_rows`:
+the value, its bound, unit and rule), which `car_rules` reports into
+`car.lob` as a `reported` requirement the app judges against the bound,
+declaring the car with its driver and the four roll-centre and anti
+variables it read. `python3 fs_dynamics.py
 --solve` chooses the setup from the catalogues; `SETUP` is the committed
 choice the suspension stage builds from (it reads no receipt), and a row
 fails when the solve would choose another.

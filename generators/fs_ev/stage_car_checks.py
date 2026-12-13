@@ -5,10 +5,10 @@
 
     tools/nix-run 'python3 generators/fs_ev/build.py --port <port> --only car_checks'
 
-Opens car.lob (car_joints') and asks the app what the car is checked on:
-the clash sweep (each confirmed overlap classed touching, designed or TO
-RESOLVE), each corner over its travel at both locks against the wings, the
-bodywork and the frame (T 2.8.3), the BOM and its nuts (T 10.2.1),
+Opens car_joints' project (cache/car_joints.lob) and asks the app what the
+car is checked on: the clash sweep (each confirmed overlap classed
+touching, designed or TO RESOLVE), each corner over its travel at both
+locks against the wings, the bodywork and the frame (T 2.8.3), the BOM and its nuts (T 10.2.1),
 check_fasteners, and the mounting round's `attached` and `sourced`
 requirements. Saves nothing (the configurations and evidence it adds stay
 in the app). The app's answers to the clash sweep and the requirements are
@@ -274,6 +274,7 @@ def main():
     data = {"rules": []}
     with st.step("open the car"):
         CS.open_saved(st, "car_joints")
+        data["read_project"] = CS.project_hash(d)
     with st.step("clash sweep"):
         clash(d, data, st)
     # T 2.8.3 / T 2.6.4 in the car: each corner over the travel at both

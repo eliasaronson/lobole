@@ -1004,8 +1004,10 @@ def main():
         reqs = []
 
         def req(name, measure, bound, src, expect, rid=None):
+            # a negative control checks no clause: it rolls up under none
+            kw = {"rule": rid} if rid and expect == "pass" else {}
             r = d.call("add_requirement", name=name, measure=measure,
-                       bound=bound, source=src)
+                       bound=bound, source=src, **kw)
             if r.get("error"):
                 raise SystemExit(f"{name}: {r}")
             reqs.append({"id": r.get("id"), "name": name, "expect": expect,
@@ -1049,7 +1051,7 @@ def main():
             req(name, {"kind": "clearance", "document": doc, "a": o_car[a],
                        "b": o_car[b], "mode": "exact"},
                 {"kind": "at_least", "value": val}, "T 3.15.3", expect,
-                "T 3.15.3")
+                "T 3.15.3" if name.startswith("T 3.15.3") else None)
         data["requirements_defined"] = reqs
 
     with st.step("check requirements"):
@@ -1265,6 +1267,16 @@ def main():
     data["rules_summary"] = {r["id"]: r["result"] for r in rules}
     data["tab_folders"] = FF.file_tabs(d)
     st.verify(recompute=False)
+    with st.step("the rules as requirements (reported)"):
+        app = R.as_app(d)
+        # EV 5.3.4 and T 3.15.3 are the app's requirements above, which
+        # carry their rules: the lines here only summarise them
+        R.publish(app, R.lines(data, "stage_accumulator",
+                               restated=("EV 5.3.4", "T 3.15.3")),
+                  lambda ln: {"documents": ["Accumulator in frame"] + (
+                      ["TSAC structure (FEM)"] if ln["id"].startswith(
+                          "EV 5.5.8") else [])}, "accumulator")
+        data["rule_requirements"] = R.record(app)
     if isinstance(st, _StandaloneCtx):
         save_p = args.save or os.path.join(out_dir, "accumulator.lob")
         d.call("save_project", path=save_p)

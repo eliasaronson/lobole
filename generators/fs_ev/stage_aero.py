@@ -824,19 +824,21 @@ def main():
         doc = pid["Aero in the car"]
         reqs = []
 
-        def req_m(name, measure, bound, rid, expect="pass"):
+        def req_m(name, measure, bound, rid, expect="pass", rule=""):
+            kw = {"rule": rule} if rule else {}
             r = d.call("add_requirement", name=name, measure=measure,
-                       bound=bound, source=rid)
+                       bound=bound, source=rid, **kw)
             if r.get("error"):
                 raise SystemExit(f"{name}: {r}")
             reqs.append({"id": r.get("id"), "name": name, "rule": rid,
                          "expect": expect})
 
-        def req(name, a, b, val, rid, expect="pass"):
+        def req(name, a, b, val, rid, expect="pass", rule=""):
+            kw = {"rule": rule} if rule else {}
             r = d.call("add_requirement", name=name, measure={
                 "kind": "clearance", "document": doc, "a": occ[a],
                 "b": occ[b], "mode": "exact"},
-                bound={"kind": "at_least", "value": val}, source=rid)
+                bound={"kind": "at_least", "value": val}, source=rid, **kw)
             if r.get("error"):
                 raise SystemExit(f"{name}: {r}")
             reqs.append({"id": r.get("id"), "name": name, "rule": rid,
@@ -844,15 +846,15 @@ def main():
         for w in ("front", "rear"):
             W = "front wing" if w == "front" else "rear wing"
             req(f"T 8.2 {W} inside the aero box", w, "box", 0.5,
-                "T 8.2.1/8.2.2/8.2.3")
+                "T 8.2.1/8.2.2/8.2.3", rule="T 8.2")
             req(f"T 2.1.3 {W} clear of the tire keep-out zones", w, "koz",
-                0.5, "T 2.1.3b/c")
+                0.5, "T 2.1.3b/c", rule="T 2.1.3")
             req(f"T 2.2.1 {W} >= 30 mm above the road", w, "ground", 30.0,
-                "T 2.2.1")
+                "T 2.2.1", rule="T 2.2.1")
             req(f"{W} clear of the frame near it", w, "frame_" + w, 0.5,
                 "fit (tabs bridge the gaps)")
         req("T 2.1.4 front wing leaves the variable keep-out free", "front",
-            "var", 0.5, "T 2.1.4")
+            "var", 0.5, "T 2.1.4", rule="T 2.1.4")
         req("front wing clear of the IA envelope", "front", "ia", 0.5,
             "T 3.17.2 / T 3.19.4")
         # the bodywork: the undertray and the sidepods are aero devices
@@ -860,13 +862,13 @@ def main():
         # is bodywork in front of the wheels
         for w, W in (("under", "undertray"), ("pods", "sidepods")):
             req(f"T 8.2 {W} inside the aero box", w, "box", 0.5,
-                "T 8.2.1/8.2.2/8.2.3")
+                "T 8.2.1/8.2.2/8.2.3", rule="T 8.2")
         for w, W in (("under", "undertray"), ("pods", "sidepods"),
                      ("nose", "nose")):
             req(f"T 2.1.3 {W} clear of the tire keep-out zones", w, "koz",
-                0.5, "T 2.1.3b/c")
+                0.5, "T 2.1.3b/c", rule="T 2.1.3")
             req(f"T 2.2.1 {W} >= 30 mm above the road", w, "ground", 30.0,
-                "T 2.2.1")
+                "T 2.2.1", rule="T 2.2.1")
         req("undertray clear of the frame (1.3 mm under the rails)", "under",
             "frame", 1.0, "fit (tabs bridge the gap)")
         req("sidepods clear of the frame", "pods", "frame", 5.0, "fit")
@@ -890,7 +892,7 @@ def main():
             req_m(f"T 2.4.1 {pn}: forward-facing edges >= 3 mm", {
                 "kind": "min_radius", "document": pid[pn],
                 "facing": [-1.0, 0.0, 0.0], "within_deg": 30.0},
-                at_least(B.EDGE_FWD), "T 2.4.1")
+                at_least(B.EDGE_FWD), "T 2.4.1", rule="T 2.4.1")
         okey = {"Nose": "nose", "Sidepods": "pods", "Undertray": "under"}
         for pn in B.body_parts(DB) + ["Nose", "Sidepods", "Undertray"]:
             if pn == B.TABS_PART:
@@ -899,13 +901,13 @@ def main():
                   {"kind": "contained_in", "document": doc,
                    "a": occ[okey.get(pn, pn)],
                    "b": occ["envelope"]}, {"kind": "at_most", "value": 0.0},
-                  "T 2.1.3/T 2.1.4/T 2.2.1")
+                  "T 2.1.3/T 2.1.4/T 2.2.1", rule="T 2.1.3")
         for w, W in (("front", "front wing"), ("rear", "rear wing"),
                      ("under", "undertray"), ("pods", "sidepods")):
             req_m(f"T 8.2 {W} inside the aero allowed volume (contained)",
                   {"kind": "contained_in", "document": doc, "a": occ[w],
                    "b": occ["aero_volume"]}, {"kind": "at_most", "value": 0.0},
-                  "T 8.2.1/8.2.2/8.2.3")
+                  "T 8.2.1/8.2.2/8.2.3", rule="T 8.2")
         req_m("T 2.2.1 undertray lowered 10 mm inside the envelope (negative "
               "control)", {"kind": "contained_in", "document": doc,
                            "a": occ["lowered"], "b": occ["envelope"]},
@@ -924,7 +926,8 @@ def main():
         req("TS cover clear of the rear wing", "TS cover", "rear", 3.0, "fit")
         for sd in ("L", "R"):
             req(f"T 4.1 cockpit surround {sd} outside the opening template",
-                f"Cockpit surround {sd}", "opening", 1.0, "T 4.1.1")
+                f"Cockpit surround {sd}", "opening", 1.0, "T 4.1.1",
+                rule="T 4.1")
         req("floor closeout clear of the undertray", B.FLOOR_PART, "under",
             0.2, "fit")
         reqs_contact = [("floor closeout on the lower rails (touching, not "
@@ -954,6 +957,8 @@ def main():
                 if q["id"] is not None:
                     d.call("remove_requirement", id=q["id"])
             print(f"   {stt!s:8s} {r.get('value')!s:>12.12s}  {q['name']}")
+        numbers = []
+        data["reported_numbers"] = numbers
         # T 2.4.1's outer edges, a panel's screw holes drilled: a hole's
         # rim under a button head is no edge a pedestrian reaches, so the
         # app's min_radius leaves out what the assembly's fasteners cover
@@ -969,6 +974,16 @@ def main():
                         "value": v, "expect": "pass",
                         "as_expected": stt == "pass",
                         "covered_edges": r.get("covered_edges")})
+            # the app's min_radius with the screw heads' rims covered is
+            # no requirement kind: the stage reports it as one
+            numbers.append({
+                "name": name, "rule": "T 2.4.1", "value": v,
+                "unit": "mm", "at_least": B.EDGE_OTHER,
+                "by": "fs_ev/stage_aero (min_radius covered_in)",
+                "source": "T 2.4.1: outward-facing edges rounded",
+                "inputs": {"documents": [pn, "Bodywork: panels"]},
+                "values": {"facing_deg": 60.0, "covered_edges":
+                           r.get("covered_edges") or 0}})
             print(f"   {stt!s:8s} {v!s:>12.12s}  {name}")
         data["requirements"] = out
 
@@ -1151,6 +1166,15 @@ def main():
     data["friction"] = ["scratch/fs_ev/friction-controls-aero.md"]
     data["tab_folders"] = FF.file_tabs(d)
     st.verify(recompute=False)
+    with st.step("the rules as requirements (reported)"):
+        app = R.as_app(d)
+        # the wings' and the bodywork's clearances carry their rules
+        # (T 8.2, T 2.1.3, T 2.2.1): the lines here only summarise them
+        R.publish(app, R.lines(data, "stage_aero", restated=(
+            "T 8.2.1", "T 8.2.2", "T 8.2.3", "T 2.1.3b", "T 2.1.3c",
+            "T 2.2.1")), {"documents": ["Aero in the car"]}, "aero")
+        R.publish_numbers(app, data.pop("reported_numbers"), "aero")
+        data["rule_requirements"] = R.record(app)
     if isinstance(st, _StandaloneCtx):
         with st.step("save"):
             d.call("save_project",

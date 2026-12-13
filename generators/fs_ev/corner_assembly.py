@@ -162,11 +162,19 @@ def build_parts(app, pts, sx):
     return made
 
 
-def run(d, g_gear, clock, axles=("front", "rear"), st=None):
+def run(d, g_gear, clock, axles=("front", "rear"), st=None,
+        before_save=None):
+    """The corners on the suspension's project, saved as
+    corner_on_suspension.lob; `before_save(out)` runs on the open project
+    first (the stage's rules as requirements: stage_corner)."""
     app = App(d)
     susp_lob = (st.saved("suspension") if st is not None
                 else Path(S.out_dir()) / "suspension.lob")
     d.call("open_project", path=str(susp_lob))
+    import fs_rules as R
+    # what this project inherits: the rules report counts a requirement
+    # in the project that stated it (suspension.lob's are the suspension's)
+    inherited = R.requirement_ids(app)
     out = {}
     for axle in axles:
         out[axle] = run_axle(app, d, g_gear, clock, axle)
@@ -196,6 +204,18 @@ def run(d, g_gear, clock, axles=("front", "rear"), st=None):
     out["motion"] = CM.run(d, axles, clock, recompute=recompute_motion)
     import fs_folders as FF
     out["tab_folders"] = FF.file_tabs(d)
+    if before_save is not None:
+        before_save(out)
+    # the corner's own rule rows were checked as each axle was placed; the
+    # right corners and the fastening after them moved the assemblies, so
+    # what reads stale is checked again on the corner as saved
+    stale = [r["id"] for r in d.call("list_requirements")["requirements"]
+             if r.get("rule") and r["id"] not in inherited
+             and r.get("state") == "stale"
+             and (r.get("measure") or {}).get("kind") != "reported"]
+    if stale:
+        d.request("check_requirements", {"ids": stale}, timeout=1800)
+    out["rule_requirements"] = R.record(app, inherited)
     # (saved under the pipeline as well: the car stage opens it, and a
     # corner stage that left it unsaved built the car on a stale
     # suspension)
@@ -301,7 +321,7 @@ def run_axle(app, d, g_gear, clock, axle):
             f"rim clears {part} T 2.6.4",
             {"kind": "clearance", "document": asm_id,
              "a": occs[f"rim_{sx}"], "b": new[part], "mode": "exact"},
-            at_least=5.0, source="T 2.6.4"))
+            at_least=5.0, source="T 2.6.4", rule="T 2.6.4"))
     # the caliper ends inside the wheel: >= 3 mm to the wheel's centre
     reqs.append(app.require(
         f"{sx} caliper clears the wheel centre",
@@ -344,7 +364,7 @@ def run_axle(app, d, g_gear, clock, axle):
                             "(T 7.3.4)",
                             {"kind": "expression",
                              "expression": f"corner_{sx.lower()}_shield_wall_mm"},
-                            at_least=2.0, source="T 7.3.4"))
+                            at_least=2.0, source="T 7.3.4", rule="T 7.3.4"))
     gw = U.MACH["ring_wall"]
     d.call("set_variable", name=f"corner_{sx.lower()}_gearbox_wall_mm",
            expression=f"{gw:.4f}", scope="project",
@@ -353,7 +373,7 @@ def run_axle(app, d, g_gear, clock, axle):
                             "6061-T6)",
                             {"kind": "expression",
                              "expression": f"corner_{sx.lower()}_gearbox_wall_mm"},
-                            at_least=3.0, source="T 7.3.2"))
+                            at_least=3.0, source="T 7.3.2", rule="T 7.3.2"))
     chk = d.request("check_requirements", {"ids": reqs}, timeout=3600)
     clock(f"corner {axle}: requirements", t0)
     rows = [{"name": r.get("name"), "state": r.get("state"),

@@ -46,7 +46,8 @@ NAMES = [
 ]
 UNCHECKED = "unchecked (studies not run)"
 CAR_SUBSTAGES = ("car_parts", "car_assemble", "car_mount", "car_joints",
-                 "car_mass", "car_dynamics", "car_checks", "car_present")
+                 "car_mass", "car_dynamics", "car_checks", "car_rules",
+                 "car_present")
 
 
 def _digest(data):
@@ -89,15 +90,20 @@ def build_pipeline(out_dir=None):
     p.stage("car_mount", script="stage_car_mount.py",
             after=("car_assemble",), saves="cache/car_mount.lob", cap_s=1800)
     p.stage("car_joints", script="stage_car_joints.py",
-            after=("car_mount",), saves="car.lob", cap_s=1800)
-    # the numbers, the checks and the pictures read car.lob and save
-    # nothing: what each hands on is its receipt's data
+            after=("car_mount",), saves="cache/car_joints.lob", cap_s=1800)
+    # the numbers, the checks and the pictures read car_joints' project
+    # and save nothing: what each hands on is its receipt's data
     p.stage("car_mass", script="stage_car_mass.py",
             after=("car_joints", "corner", "frame"), cap_s=900)
     p.stage("car_dynamics", script="stage_car_dynamics.py",
             after=("car_mass", "suspension", "aero"), app=False, cap_s=900)
     p.stage("car_checks", script="stage_car_checks.py",
             after=("car_joints",), cap_s=1800)
+    # what they computed, as requirements of the car: car_joints' project
+    # with its rules, saved as car.lob (a picture is not among its inputs)
+    p.stage("car_rules", script="stage_car_rules.py",
+            after=("car_joints", "car_mass", "car_dynamics", "car_checks"),
+            saves="car.lob", cap_s=900)
     p.stage("car_present", script="stage_car_present.py",
             after=("car_joints", "car_mass"), cap_s=1800)
     # car.json, merged in the shape its readers know (no app); its params
@@ -131,24 +137,43 @@ def _load(name, out_dir=None):
     return raw if isinstance(raw, dict) else {}
 
 
-def _req_rows(rec, stage):
-    """Requirement rows that name a rule id: (rule id, row)."""
-    import re
-    out = []
-    pat = re.compile(r"\b((?:T|EV|IN|D|A) \d+(?:\.\d+)+[a-z]?)\b")
-    rows = list(rec.get("requirements") or [])
-    for ax in (rec.get("corner") or {}).values():
-        rows += ax.get("requirements") or []
-    for r in rows:
-        nm = r.get("name") or ""
-        for m in pat.findall(nm):
-            out.append((m, {"stage": stage, "name": nm,
-                            "state": r.get("state"),
-                            "value": r.get("value")}))
-    return out
+# a requirement's state as the report words it: `unresolved` is a
+# requirement its script could not compute (a reported error), which the
+# report has always called `not checked`
+STATE = {"pass": "pass", "fail": "FAIL", "unchecked": UNCHECKED,
+         "stale": "stale", "unresolved": "not checked"}
+# how a rule's rows decide it, worst first
+ORDER = ("FAIL", UNCHECKED, "stale", "pass")
+
+
+def _evidence(stage, row):
+    """One requirement row (fs_rules.record's) as a line of evidence."""
+    if row["state"] not in STATE:
+        raise ValueError(f"{stage}: requirement {row['name']!r} reads "
+                         f"{row['state']!r}; the report knows "
+                         f"{sorted(STATE)}")
+    if row.get("kind") == "reported" and row.get("value") is None:
+        value = row.get("values")
+    elif row.get("unit"):
+        value = f"{row.get('value')} {row['unit']}"
+    else:
+        value = row.get("value")
+    note = (row.get("note") or "") if row["state"] != "pass" else ""
+    who = row.get("by") or "app"
+    return {"stage": stage, "result": STATE[row["state"]], "value": value,
+            "requirement": row["name"], "by": who,
+            "note": note or f"{row['name']} ({who})"}
 
 
 def rules_report(out_dir=None):
+    """Every rule fs_rules.py carries, and every other clause a project's
+    requirement names, decided from the projects' requirements as the app
+    answered them: each stage records its project's rows that carry a
+    `rule` (fs_rules.record: the app's measurements and the stage's
+    `reported` lines alike, a project's inherited rows left to the project
+    that stated them). A rule fails if any row fails, else is unchecked if
+    any row is, else stale, else passes; a rule only documentation can
+    show is listed from the table."""
     import fs_rules as R
     out = out_dir or OUT
     os.makedirs(out, exist_ok=True)
@@ -156,86 +181,41 @@ def rules_report(out_dir=None):
     rows = {r.id: {"id": r.id, "summary": r.summary, "kind": r.kind,
                    "module": r.module, "evidence": []} for r in R.RULES}
     extra = {}
+    unrecorded = [s for s, rec in recs.items()
+                  if "rule_requirements" not in rec]
     for stage, rec in recs.items():
-        for r in rec.get("rules") or []:
-            e = {"stage": stage, "result": r.get("result"),
-                 "value": r.get("value"), "note": r.get("note"),
-                 "by": r.get("module")}
-            if r["id"] in rows:
-                rows[r["id"]]["evidence"].append(e)
-            else:
-                extra.setdefault(r["id"], {"id": r["id"], "summary":
-                                           r.get("summary"), "evidence": []}
-                                 )["evidence"].append(e)
-        for r in rec.get("extra_rules") or []:
-            res = r.get("result", "")
-            e = {"stage": stage, "result": res if isinstance(res, str) and
-                 res in ("pass", "FAIL", UNCHECKED) else
-                 ("FAIL" if str(res).lower() == "fail" else
-                  "not checked" if "not" in str(res) else str(res)),
-                 "value": r.get("value"), "note": r.get("how") or str(res)}
-            tgt = rows if r["id"] in rows else extra
-            tgt.setdefault(r["id"], {"id": r["id"], "summary":
-                                     r.get("summary"), "evidence": []})
-            tgt[r["id"]]["evidence"].append(e)
-        for k, v in (rec.get("extra_checks") or {}).items():
-            e = {"stage": stage, "result": "pass" if v.get("pass") else
-                 "FAIL", "value": {kk: vv for kk, vv in v.items()
-                                   if kk not in ("rows",)}, "note": ""}
-            tgt = rows if k in rows else extra
-            tgt.setdefault(k, {"id": k, "summary": None, "evidence": []})
-            tgt[k]["evidence"].append(e)
-        for rid, row in _req_rows(rec, stage):
-            e = {"stage": stage, "result": "pass" if row["state"] == "pass"
-                 else ("FAIL" if row["state"] == "fail" else
-                       UNCHECKED if row["state"] == UNCHECKED else
-                       str(row["state"])), "value": row["value"],
-                 "note": "app requirement: " + row["name"]}
-            if "negative control" in row["name"] or "(control" in \
-                    row["name"]:
-                continue
-            # a requirement naming a rule's parent (T 2.1.3, T 8.2) is
-            # evidence for each fs_rules row under it
-            under = [k for k in rows if k.startswith(rid) and
-                     k[len(rid):len(rid) + 1] in ("", ".", "a", "b", "c")]
-            if rid not in rows and under and rid not in ("T 4.3",):
+        for row in (rec.get("rule_requirements") or {}).get("rows") or []:
+            e = _evidence(stage, row)
+            rid = row["rule"]
+            under = [k for k in R.COVERS.get(rid, ()) if k in rows]
+            if rid in rows:
+                rows[rid]["evidence"].append(e)
+            elif under:
                 for k in under:
                     rows[k]["evidence"].append(e)
-                continue
-            tgt = rows if rid in rows else extra
-            tgt.setdefault(rid, {"id": rid, "summary": None,
-                                 "evidence": []})
-            tgt[rid]["evidence"].append(e)
-    # the car's own
-    car = recs.get("car") or {}
-    if car.get("ground_clearance"):
-        gc = car["ground_clearance"]
-        # the car's own first: the rule reads "any portion of the vehicle"
-        # (the frame's row is one portion of it)
-        rows["T 2.2.1"]["evidence"].insert(0, {
-            "stage": "car", "result": "pass" if gc["pass"] else "FAIL",
-            "value": {"lowest_non_tire_mm": gc["lowest_non_tire_mm"],
-                      "part": gc["part"]},
-            "note": "the whole car, static with driver (app world bounds)"})
+            else:
+                extra.setdefault(rid, {"id": rid, "summary": None,
+                                       "evidence": []})["evidence"].append(e)
     # decide each row
     for r in list(rows.values()) + list(extra.values()):
-        res = [e["result"] for e in r["evidence"]]
-        if any(x == "FAIL" for x in res):
+        res = {e["result"] for e in r["evidence"]}
+        worst = next((x for x in ORDER if x in res), None)
+        if worst == "FAIL":
             r["status"] = "fail"
-        elif any(x == UNCHECKED for x in res):
+        elif worst == UNCHECKED:
             # a study-backed row whose study was not run: never pass
             r["status"] = UNCHECKED
-            r["why"] = "its study was not run and has no matching cache"
-        elif any(x == "pass" for x in res):
-            r["status"] = "pass"
+            r["why"] = "; ".join(sorted({e["note"] for e in r["evidence"]
+                                         if e["result"] == UNCHECKED}))
+        elif worst is not None:
+            r["status"] = worst
         elif r.get("kind") == "doc" or r["id"] in OWNER_IF_UNCHECKED:
             r["status"] = "not checkable by the app"
             r["why"] = OWNER_IF_UNCHECKED.get(r["id"], "documentation only")
         else:
             r["status"] = "not checked"
-            notes = [e.get("note") for e in r["evidence"] if e.get("note")]
-            r["why"] = "; ".join(n for n in notes if n) or \
-                "no receipt reports it"
+            r["why"] = "; ".join(e["note"] for e in r["evidence"]) or \
+                "no project's requirement carries it"
         r["proved_by"] = sorted({e["stage"] for e in r["evidence"]
                                  if e["result"] == "pass"})
     tot = {}
@@ -247,6 +227,7 @@ def rules_report(out_dir=None):
                                          if r["status"] == s)
                                   for s in sorted({r["status"] for r in
                                                    extra.values()})},
+           "stages_without_rows": unrecorded,
            "rules": list(rows.values()), "extra_rules": list(extra.values())}
     with open(os.path.join(out, "rules_report.json"), "w") as fh:
         json.dump(rep, fh, indent=1, default=str)
@@ -263,13 +244,21 @@ def write_md(rep, out_dir=None):
     out = out_dir or OUT
     L = ["# Formula Student EV: the rules report", "",
          f"FS Rules 2027 v1.1. Generated by generators/fs_ev/build.py from "
-         f"every stage's receipt in scratch/fs_ev/. {rep['fs_rules_rows']} "
+         f"the requirements of every stage's project in scratch/fs_ev/, as "
+         f"the app answered them. {rep['fs_rules_rows']} "
          f"rules carried by fs_rules.py: " + ", ".join(
              f"{v} {k}" for k, v in sorted(rep["totals"].items())) + ".", "",
-         "A rule passes when a receipt proves it and none fails it; the "
-         "proof is the stage and the value. Several rows of one rule (a "
-         "load case per direction, a clearance per part) are summarised by "
-         "the first passing one.", "",
+         "A rule passes when a project's requirement under it passes and "
+         "none fails; the proof is the stage and the value. A requirement "
+         "the app measures and one a stage computed and reported (its "
+         "`reported` rows, stale once what they declare they read moves) "
+         "count alike. Several rows of one rule (a load case per direction, "
+         "a clearance per part) are summarised by the first passing one."]
+    if rep.get("stages_without_rows"):
+        L += ["", "**Not recorded** (a receipt from before the rules were "
+              "requirements, or none): " + ", ".join(
+                  rep["stages_without_rows"]) + "."]
+    L += ["",
          "| rule | status | proved by | value | note |",
          "|---|---|---|---|---|"]
     for r in rep["rules"]:

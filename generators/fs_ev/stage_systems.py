@@ -2139,6 +2139,10 @@ def main():
             shutil.rmtree(dst)
         shutil.copytree(src, dst)
         ok(d.call("open_project", path=dst), "open")
+        import fs_rules as FR
+        # the car's requirements are the car's: the rules report counts
+        # this project's own
+        inherited = FR.requirement_ids(FR.as_app(d))
     with st.step("check_sources on Systems (car)"):
         r = d.call("check_sources", assembly=ASM)
         data["sources"] = {"ok": r["ok"], "by_source": r["by_source"],
@@ -2321,6 +2325,13 @@ def main():
                                 loom_w)
     data["cov2"] = cv
     data["rules"] += cv_rows
+    with st.step("the rules as requirements (reported)"):
+        sdk = FR.as_app(d)
+        # what each line read: the car with its systems (the HV, the
+        # cov2 round, the routes and the dash are all built in it)
+        FR.publish(sdk, FR.lines(data, "stage_systems"),
+                  {"documents": ["Car"]}, "systems")
+        data["rule_requirements"] = FR.record(sdk, inherited)
     with st.step("save"):
         data["tab_folders"] = FF.file_tabs(d)
         # the rules' zones (zone_requirements' bodies): this project's own
@@ -2457,7 +2468,7 @@ def zone_requirements(d, g, D):
                                             "document": rules_id,
                                             "a": placed[key], "b": zid},
                            bound={"kind": "at_most", "value": 0.0},
-                           source=why)
+                           source=why, rule=rule)
                 rows.append({"name": f"{rule}: {key} in its zone",
                              "id": r.get("id"), "zone": b, "why": why})
     ids = [r["id"] for r in rows if r.get("id") is not None]

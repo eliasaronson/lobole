@@ -1454,29 +1454,30 @@ def main():
         reqs = []
 
         def req(name, a, b, bound, rid, expect="pass", kind="clearance",
-                mode="exact"):
+                mode="exact", rule=""):
             meas = {"kind": kind, "document": doc, "a": occ[a],
                     "b": occ[b]}
             if kind == "clearance":
                 meas["mode"] = mode
             else:
                 meas["expect"] = bound
+            kw = {"rule": rule} if rule else {}
             r = d.call("add_requirement", name=name, measure=meas,
                        bound=bound if kind == "clearance" else
-                       {"kind": "pass"}, source=rid)
+                       {"kind": "pass"}, source=rid, **kw)
             if r.get("error"):
                 raise SystemExit(f"{name}: {r}")
             reqs.append({"id": r.get("id"), "name": name, "rule": rid,
                          "expect": expect})
         least = lambda v: {"kind": "at_least", "value": v}   # noqa: E731
         req("T 3.20.1 master cylinders >= 25 mm behind the AIP",
-            C.MC_PART, "aip", least(25.0), "T 3.20.1")
+            C.MC_PART, "aip", least(25.0), "T 3.20.1", rule="T 3.20.1")
         req("T 3.20.1 reservoirs >= 25 mm behind the AIP",
-            C.RES_PART, "aip", least(25.0), "T 3.20.1")
+            C.RES_PART, "aip", least(25.0), "T 3.20.1", rule="T 3.20.1")
         req("T 3.20.1 pedals >= 25 mm behind the AIP", "Brake pedal",
-            "aip", least(25.0), "T 3.20.1")
+            "aip", least(25.0), "T 3.20.1", rule="T 3.20.1")
         req("T 3.20.1 pedal box >= 25 mm behind the AIP", "Pedal box",
-            "aip", least(25.0), "T 3.20.1")
+            "aip", least(25.0), "T 3.20.1", rule="T 3.20.1")
         req("T 3.20.1 master cylinders 10 mm forward (negative control)",
             "mc_fwd", "aip", least(25.0), "T 3.20.1", "fail")
         req("pedal box clear of the footwell members", "Brake pedal",
@@ -1494,14 +1495,15 @@ def main():
         req("steering wheel clear of the cockpit members", "Steering wheel",
             "cockpit", least(1.0), "fit")
         req("T 4.3 Percy sits on the seat (touching, not into it)", "Seat",
-            "percy", "not_clashing", "T 4.3.4", kind="contact")
+            "percy", "not_clashing", "T 4.3.4", kind="contact",
+            rule="T 4.3")
         req("seat clear of the cockpit members", "Seat", "cockpit",
             "not_clashing", "fit (it sits on the seat cross)",
             kind="contact")
         req("T 5.7.2 helmet <= 25 mm from the head restraint",
             "Head restraint pad", "helmet", {"kind": "within", "min": 0.5,
                                              "max": C.HR_GAP_MAX + 0.5},
-            "T 5.7.2 / T 4.3.4")
+            "T 5.7.2 / T 4.3.4", rule="T 5.7.2")
         req("head restraint support on the main hoop (not into it)",
             "Head restraint support", "cockpit", "not_clashing", "fit",
             kind="contact")
@@ -1752,6 +1754,11 @@ def main():
     data["friction"] = ["scratch/fs_ev/friction-controls-aero.md"]
     data["tab_folders"] = FF.file_tabs(d)
     st.verify(recompute=False)
+    with st.step("the rules as requirements (reported)"):
+        app = R.as_app(d)
+        R.publish(app, R.lines(data, "stage_controls"),
+                  {"documents": ["Cockpit"]}, "controls")
+        data["rule_requirements"] = R.record(app)
     if isinstance(st, _StandaloneCtx):
         with st.step("save"):
             d.call("save_project",

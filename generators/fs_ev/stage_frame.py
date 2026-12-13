@@ -257,31 +257,39 @@ def assembly_and_requirements(d, g, rec, made):
         occ[part] = d.call("add_occurrence", part=part, fixed=True)["id"]
     asm = slot_id(d, "Frame and templates")
     rod = T.ROD_R
+    # (name, a, b, bound, value, source, expected, the rule it checks:
+    # a negative control checks none, so it rolls up under no clause)
     reqs = [
         ("T 4.3.1a helmet to the MH-FH line", "Percy helmet",
          "Helmet line front", "at_least", T.HELMET_LINE_MIN - rod,
-         "T 4.3.1: >= 50 mm (the line drawn as a 0.5 mm rod)", "pass"),
+         "T 4.3.1: >= 50 mm (the line drawn as a 0.5 mm rod)", "pass",
+         "T 4.3.1a"),
         ("T 4.3.1b helmet to the MH-brace line", "Percy helmet",
          "Helmet line brace", "at_least", T.HELMET_LINE_MIN - rod,
-         "T 4.3.1: >= 50 mm (the line drawn as a 0.5 mm rod)", "pass"),
+         "T 4.3.1: >= 50 mm (the line drawn as a 0.5 mm rod)", "pass",
+         "T 4.3.1b"),
         ("T 4.1.1 opening template clear of the frame", "Frame",
-         "Opening template", "at_least", 0.1, "T 4.1.1", "pass"),
+         "Opening template", "at_least", 0.1, "T 4.1.1", "pass", "T 4.1.1"),
         ("T 4.2.1 cross-section template clear of the frame", "Frame",
-         "Cross-section template", "at_least", 0.1, "T 4.2.1", "pass"),
+         "Cross-section template", "at_least", 0.1, "T 4.2.1", "pass",
+         "T 4.2.1"),
         ("T 2.1.3 tire keep-out clear of the frame", "Frame",
-         "Tire keep-out", "at_least", 0.1, "T 2.1.3 b/c", "pass"),
+         "Tire keep-out", "at_least", 0.1, "T 2.1.3 b/c", "pass",
+         "T 2.1.3"),
         ("T 4.2.3 Percy clear of the frame", "Frame", "Percy", "at_least",
-         0.1, "the driver template fits inside the frame", "pass"),
+         0.1, "the driver template fits inside the frame", "pass", ""),
         ("T 4.3.1a helmet, main hoop 10 mm low (negative control)",
          "Percy helmet", "Helmet line front (MH -10)", "at_least",
-         T.HELMET_LINE_MIN - rod, "negative control: must FAIL", "fail"),
+         T.HELMET_LINE_MIN - rod, "negative control: must FAIL", "fail",
+         ""),
     ]
     out = []
-    for name, a, b, kind, val, src, expect in reqs:
+    for name, a, b, kind, val, src, expect, rule in reqs:
+        kw = {"rule": rule} if rule else {}
         r = d.call("add_requirement", name=name,
                    measure={"kind": "clearance", "document": asm,
                             "a": occ[a], "b": occ[b], "mode": "exact"},
-                   bound={"kind": kind, "value": val}, source=src)
+                   bound={"kind": kind, "value": val}, source=src, **kw)
         out.append((r.get("id"), name, expect))
     # the beam model's numbers, as variables an expression requirement holds
     return occ, asm, out
@@ -496,12 +504,14 @@ def beam_studies(d, g, data, rules, st):
 
     reqs = []
 
-    def req(name, doc_id, study, quantity, bound, source, **extra):
+    def req(name, doc_id, study, quantity, bound, source, rule="",
+            **extra):
         m = {"kind": "study_result", "document": doc_id, "study": study,
              "quantity": quantity}
         m.update(extra)
+        kw = {"rule": rule} if rule else {}
         r = d.call("add_requirement", name=name, measure=m, bound=bound,
-                   source=source)
+                   source=source, **kw)
         reqs.append((r.get("id"), name, "pass"))
 
     req("frame torsional stiffness (beam study)", doc, sids["torsion"],
@@ -512,7 +522,8 @@ def beam_studies(d, g, data, rules, st):
     for key in [k for k in sids if str(k).startswith("car ")]:
         req(f"{key}: least member factor (4130, beam study)", doc, sids[key],
             "factor_of_safety", {"kind": "at_least", "value": B.DESIGN_FOS},
-            "a design case: 4130's 435 MPa over 1.5")
+            "a design case: 4130's 435 MPa over 1.5",
+            rule=design_rule_id(key))
     for name in cases["rules"]:
         rid = sids["rule_ids"][name]
         if name.startswith(B.ULTIMATE_RULES):
@@ -520,19 +531,21 @@ def beam_studies(d, g, data, rules, st):
                 sids["rules"], "max_von_mises",
                 {"kind": "at_most", "value": B.WELDED_ULTIMATE},
                 f"{rid}: the anchorage supports its load (T 3.2.4 welded "
-                "ultimate)", case=name)
+                "ultimate)", rule=rid, case=name)
         else:
             req(f"{name}: least member factor (welded yield)", sdoc,
                 sids["rules"], "factor_of_safety",
                 {"kind": "at_least", "value": B.RULE_FOS},
-                f"{rid}, T 3.2.4 welded yield 180 MPa", case=name)
+                f"{rid}, T 3.2.4 welded yield 180 MPa", rule=rid, case=name)
     ses = [n for n in cases["rules"] if n.startswith("SES")][0]
     req("SES main hoop: the main hoop itself (member factor)", sdoc,
         sids["rules"], "member_fos", {"kind": "at_least", "value": 1.0},
-        "SES MH at the welded yield", member="Main hoop", case=ses)
+        "SES MH at the welded yield", rule="SES MH", member="Main hoop",
+        case=ses)
     req("SES main hoop: the top moves <= 25 mm", sdoc, sids["rules"],
         "displacement_at", {"kind": "at_most", "value": B.SES_MH_MAX_MM},
-        "SES MH deflection limit", at=list(B.ses_point(g)), case=ses)
+        "SES MH deflection limit", rule="SES MH", at=list(B.ses_point(g)),
+        case=ses)
 
     t = time.time()
     results = {}
@@ -552,14 +565,10 @@ def beam_studies(d, g, data, rules, st):
     wall = time.time() - t
 
     if unchecked:
+        # the rule and design cases' own requirements carry their rules
+        # and read `unchecked` while their study has no result
         data["beam"] = {"state": UNCHECKED}
         data["torsion"] = {"state": UNCHECKED}
-        for rid in sorted({r for _, r, _ in B.rule_cases(g)} |
-                          set(DESIGN_RULE_IDS)):
-            rules.append(dict(R.report(rid, None, None,
-                                       "its beam study was not run",
-                                       by="stage_frame (app)"),
-                              result=UNCHECKED))
         return None
     return _collect_beam_outputs(d, g, results, sids, cases, data, rules, reqs,
                                  st=st, wall=wall)
@@ -979,21 +988,10 @@ def main():
         data["mass"]["frame_with_tabs_kg"] = round(
             data["mass"]["frame_kg"] + tabs_kg, 2)
     with st.step("check requirements (exact clearances)"):
+        # the clearances carry their rules (T 2.1.3's keep-out among them);
+        # the aero box (T 8.2) and the accumulator's envelope (EV 5.3.4,
+        # 5.5.5, 5.5.9) are checked where their parts are built
         rows = check_reqs(d, data, reqs, st=st, drop_negative=True)
-        koz = [r for r in rows if r["requirement"].startswith("T 2.1.3")][0]
-        for rid in ("T 2.1.3b", "T 2.1.3c"):
-            rules.append(R.report(rid, koz["state"] == "pass",
-                                  {"frame_clearance_mm": koz["value"]},
-                                  "app clearance requirement, exact",
-                                  by="stage_frame (app)"))
-        for rid in ("T 8.2.1", "T 8.2.2", "T 8.2.3"):
-            rules.append(R.report(rid, None, None, "the aero box is built "
-                                  "(part 'Aero box'); fs_aero.py checks its "
-                                  "wings against it"))
-        for rid in ("EV 5.3.4", "EV 5.5.5", "EV 5.5.9"):
-            rules.append(R.report(rid, None, None, "fs_accumulator.py: the "
-                                  "frame reserves its envelope "
-                                  "(fs_spec.ACCUMULATOR_BOX)"))
         for r in rows:
             print(f"   {r['state']!s:8s} {r['value']!s:>10.10s}  "
                   f"{r['requirement']}")
@@ -1034,6 +1032,16 @@ def main():
                         if r["result"] == "not checked"]}
     data["tab_folders"] = FF.file_tabs(d)
     st.verify(recompute=False)
+    with st.step("the rules as requirements (reported)"):
+        app = R.as_app(d)
+        beam = ({r for _, r, _ in B.rule_cases(g)} | set(DESIGN_RULE_IDS)
+                | {"T 3.16.1"})
+        # what each line read: the frame and its templates as built from
+        # the node graph; a beam case's also the structural members' part
+        R.publish(app, R.lines(data, "stage_frame"), lambda ln: {
+            "documents": ["Frame and templates"] + (
+                [STRUCTURAL_PART] if ln["id"] in beam else [])}, "frame")
+        data["rule_requirements"] = R.record(app)
     if isinstance(st, _StandaloneCtx):
         if args.save:
             d.call("save_project", path=args.save)

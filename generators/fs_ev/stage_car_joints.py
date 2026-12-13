@@ -8,8 +8,9 @@
 Opens car_mount's project and adds the brake lines and hoses (before the
 joints: a joint may hold a part to a hose), the accelerator's pivot, the
 cockpit's and the systems' joints, the driver's harness joints, then files
-every tab in its folder. Saves car.lob: the car as built, which the checks,
-the renders and the systems stage open.
+every tab in its folder. Saves cache/car_joints.lob: the car as built,
+which the numbers, the checks, the renders and the systems stage open, and
+car_rules saves as car.lob with its rules.
 """
 import os
 import sys

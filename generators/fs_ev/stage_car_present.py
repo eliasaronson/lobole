@@ -5,8 +5,8 @@
 
     tools/nix-run 'python3 generators/fs_ev/build.py --port <port> --only car_present'
 
-Opens car.lob (car_joints') and renders the car with its driver from three
-sides and in section through the cockpit (path traced, quick where the
+Opens car_joints' project (cache/car_joints.lob) and renders the car with
+its driver from three sides and in section through the cockpit (path traced, quick where the
 build has no ray tracing), and films the front suspension steering lock to
 lock. Each is memoized on the documents' input hashes and on the views it
 asks for, so an unchanged car with unchanged views renders nothing;

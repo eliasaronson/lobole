@@ -769,6 +769,13 @@ def main():
     with st.step("rules"):
         data["rules"] = rules_rows(EQD, app)
         data["extra_rules"] = []
+    with st.step("the rules as requirements (reported)"):
+        sdk = R.as_app(d)
+        # what each line read: the team's equipment as built (EV 7.1.2,
+        # documentation only, is no requirement)
+        R.publish(sdk, R.lines(data, "stage_equipment"),
+                  {"documents": [TOP]}, "equipment")
+        data["rule_requirements"] = R.record(sdk)
     with st.step("folders and save"):
         folders = {}
         for p in d.call("list_parts")["parts"]:

@@ -54,6 +54,13 @@ def open_saved(st, stage):
     ok(client(st).call("open_project", path=str(path)), f"open {path}")
 
 
+def project_hash(d):
+    """The open project's input hash (every document and variable): what a
+    sub-stage computed its numbers from, which `car_rules` holds car.lob
+    to before it reports them there."""
+    return d.call("input_hashes")["project"]
+
+
 def data_of(stage):
     """A sub-stage's receipt data; only for a stage this one runs after,
     so the pipeline reruns it when that stage's output moves."""
