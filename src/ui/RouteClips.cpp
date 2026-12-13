@@ -463,6 +463,11 @@ bool ClipRoute(AppState& state, const ClipRouteAsk& ask,
     const glm::dvec3 f = foot.value_or(c.foot);
     glm::dvec3 n = c.at - f;
     n = glm::length(n) > 1e-12 ? glm::normalize(n) : c.normal;
+    // a site that stands off, measured again to the exact surface (the
+    // mesh's foot is within its deflection): what a spacer cut to length
+    // fills, so a hard line's clip lands on its straight
+    if (c.standOffMm > 0.0 && foot)
+      p.standOffMm = std::max(0.0, glm::length(c.at - f) - clip.reachMm);
     double lift = clip.reachMm;
     if (c.standOffMm > 0.0) {
       if (!ask.spacer)

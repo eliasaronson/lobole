@@ -790,7 +790,11 @@ clip_route {route, clip: {part, frame, seat, bolt?},
   says which clip. `dry_run` answers where each clip would go and places
   nothing. The answer is `clips` [{at_mm, s_mm, on, stand_off_mm,
   position_mm, occurrence, spacer?, node, mates, fasteners?}] beside the
-  route as `list_routes` gives it, with its checks.
+  route as `list_routes` gives it, with its checks; a clip's
+  `stand_off_mm` is measured to the exact surface (the search's, to the
+  mesh, is within its deflection), so a dry run says what a spacer cut to
+  length fills -- a hard line's clip off its straight by the difference
+  fails `clip_off_straight`.
 
 ## The route part
 
@@ -1617,7 +1621,8 @@ frame refused; a hose's clip on a plate leaning 3 degrees along the run
 seated flat on it, its bore in the plate's plane; a site given on a part
 held by the body of it that holds the run, not a nearer edge; a hard
 line's clip over that leaning plate along its straight, its spacer
-leaning with it.
+leaning with it; a site over a tube answering its stand-off to the exact
+surface.
 `tests/test_route_live.cpp` (`[route]`): the solver gives the run `Build`
 gives, a run that does not build its reason; destroyed with a solve in
 flight it joins its worker; clearing drops the one in flight and the one

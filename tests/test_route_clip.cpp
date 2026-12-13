@@ -59,7 +59,7 @@ struct Rig {
   uint64_t route = 0;
 
   explicit Rig(double seatMm = 20.0, bool block = false,
-               RouteKind kind = RouteKind::Hose) {
+               RouteKind kind = RouteKind::Hose, bool tube = false) {
     state.document = std::make_unique<Document>();
     state.commands = std::make_unique<CommandStack>();
     ui::EnsureParts(state);
@@ -70,8 +70,13 @@ struct Rig {
     AddFrame(*state.document, "Inlet", {0, 0, 0}, {-1, 0, 0}, 12.0);
     const uint64_t partB = state.parts.back().id;
     ui::AddPart(state, "Plate");
-    state.document->AddFeature(std::make_unique<BoxFeature>(
-        "Plate", glm::dvec3(-100, -30, -50), 1200.0, 10.0, 100.0));
+    if (tube) // a 37 mm tube along the run, its top 21.5 mm under it
+      state.document->AddFeature(
+          std::make_unique<CylinderFeature>("Plate", glm::dvec3(-100, -40, 0.3),
+                                            glm::dvec3(1, 0, 0), 18.5, 1200.0));
+    else
+      state.document->AddFeature(std::make_unique<BoxFeature>(
+          "Plate", glm::dvec3(-100, -30, -50), 1200.0, 10.0, 100.0));
     if (block) // a second body of the plate's, 18 mm from the run at x 500
       state.document->AddFeature(std::make_unique<BoxFeature>(
           "Slab", glm::dvec3(470, -18, 10), 60.0, 3.0, 20.0));
@@ -392,4 +397,25 @@ TEST_CASE("A hard line's clip lies along its straight, and its spacer leans "
   const glm::dvec3 top = q * glm::dvec3(0, 1, 0);
   CHECK_THAT(glm::dot(foot - c, top), WithinAbs(0.0, 0.05));
   CHECK(placed.at("mates").size() == 2);
+}
+
+TEST_CASE("A site that stands off a curved surface reports its stand-off to "
+          "the exact surface, not the mesh's",
+          "[route][route_sites]") {
+  Rig r(15.0, false, RouteKind::Rigid, true);
+  // the run 40 mm over the tube's axis, 0.3 mm to its side: 21.5 mm off
+  // its surface, so the clip whose seat is 15 mm under its bore stands
+  // 6.5 mm off; the mesh's facets lie inside the surface
+  const glm::dvec3 at(500.0, 0.0, 0.0);
+  const double exact = glm::length(at - glm::dvec3(500.0, -40.0, 0.3)) - 18.5;
+  const json dry =
+      r.Call("clip_route",
+             {{"route", "Hose"},
+              {"clip", r.Clip()},
+              {"spacer", {{"part", "Spacer"}, {"frame", "Foot"}}},
+              {"sites", {{{"at_mm", {at.x, at.y, at.z}}, {"on", "Plate"}}}},
+              {"dry_run", true}});
+  REQUIRE(dry.at("clips").size() == 1);
+  CHECK_THAT(dry.at("clips")[0].at("stand_off_mm").get<double>(),
+             WithinAbs(exact - 15.0, 1e-6));
 }
