@@ -112,6 +112,12 @@ def flexure(d, sid, body, faces, rep, per_mm):
     expect(fold["state"] == "fail" and "plastic" in fold["detail"]
            and abs(fold["detail"]["turn_deg"] - 90) < 1e-6,
            f"a fold of the same beam: {fold}")
+    # The fold's own shape of the detail, as the measure wrote it and the
+    # row read it back (ReqFlexure): degrees where a deflection has mm.
+    fdet = fold["detail"]
+    expect(fdet["fold_deg"] == 90 and fdet["studied_deg"] > 0
+           and "deflection_mm" not in fdet and "studied_mm" not in fdet,
+           f"a fold says its turn in degrees: {fdet}")
     for more, word in (({}, "deflection_mm"),
                        ({"deflection_mm": y, "fold_deg": 10}, "exactly one"),
                        ({"deflection_mm": 0}, "more than 0"),

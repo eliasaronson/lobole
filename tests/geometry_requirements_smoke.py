@@ -22,6 +22,8 @@
   The same pod as a leaf of a sub-assembly, named by its id chain
   ("unit/leaf"), reads the same 7; moved inside its sub-assembly, the
   requirement goes stale and then passes; deleted, it is unresolved.
+- A gasket ring 4 mm wide pressed on a plate seals it 4 mm wide; lifted
+  off, nothing touches: 0, with `detail.why`.
 
 Usage: geometry_requirements_smoke.py <path-to-designer-binary>
 """
@@ -410,6 +412,55 @@ def nested_containment(d, asm, allowed):
     expect(row["state"] == "unresolved" and "gone" in str(row), row)
 
 
+def seals(d):
+    """A `seal` requirement read off what check_seal finds
+    (docs/requirements/README.md, "A seal"): a gasket ring pressed flat on a
+    plate closes all the way round, as wide as the ring's wall; lifted clear
+    of it nothing touches, which reads 0 with the reason in `detail.why` --
+    the detail's other shape, read back strictly from the measure's own
+    answer."""
+    d.call("add_part", name="seat plate")
+    box(d, (-30, -30, 0), (60, 60, 5), "Seat")
+    d.call("add_part", name="gasket")
+    sk = d.call("add_feature", feature={
+        "type": "Sketch", "name": "Ring",
+        "plane": {"origin": [0, 0, 0], "normal": [0, 0, 1],
+                  "uAxis": [1, 0, 0]},
+        "entities": [{"type": "circle", "center": [0, 0], "radius": 20},
+                     {"type": "circle", "center": [0, 0], "radius": 16}]})
+    d.call("add_feature", feature={
+        "type": "Extrude", "name": "Gasket", "sketch_id": sk["id"],
+        "distance": 3.0, "mode": "new_body"})
+    d.call("add_assembly", name="lid")
+    asm = next(p["id"] for p in d.call("list_parts")["parts"]
+               if p["name"] == "lid")
+    d.call("set_active_part", part=asm)
+    seat = d.call("add_occurrence", part="seat plate", fixed=True)["id"]
+    ring = d.call("add_occurrence", part="gasket", name="gasket",
+                  transform={"position": [0, 0, 5]})["id"]
+    name = "the gasket seals the plate"
+    rid = add(d, name, {"kind": "seal", "document": asm, "a": ring,
+                        "b": seat}, {"kind": "at_least", "value": 3})
+    got = check(d, rid)[name]
+    det = got["detail"]
+    expect(got["state"] == "pass" and det["sealed"] and "why" not in det,
+           got)
+    close(got["value"], 4.0, 1e-3, "the ring's wall is the seal's width")
+    close(det["rings"][0]["least_width_mm"], 4.0, 1e-3, "and its ring's")
+    # Lifted 2 mm off the plate: nothing touches, so there is no seal --
+    # a reading of 0 and why, never a pass.
+    d.call("set_occurrence_transform", id=ring,
+           transform={"position": [0, 0, 7]})
+    expect(rows(d)[name]["state"] == "stale", "the gasket moved")
+    got = check(d, rid)[name]
+    det = got["detail"]
+    expect(got["state"] == "fail" and got["value"] == 0.0
+           and det["sealed"] is False and det["least_width_mm"] == 0.0
+           and det["why"], f"nothing touching is no seal, saying why: {got}")
+    expect(set(det) == {"sealed", "least_width_mm", "why"},
+           f"the none-found shape, and only it: {det}")
+
+
 def main():
     binary = sys.argv[1]
     with launch(binary) as app:
@@ -418,6 +469,8 @@ def main():
         d.call("new_project")
         edge_radius(d)
         containment(d)
+        d.call("new_project")
+        seals(d)
     print("geometry_requirements_smoke: ok")
     return 0
 

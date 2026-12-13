@@ -2022,7 +2022,9 @@ solid is refused). Both through the RPCs and requirements in
 `geometry_requirements_smoke`. Seals: `test_measure_seal.cpp` (a skirt flat on a
 shoulder is a ring as wide as it lands, a notch opens it where it is, a
 pressed gasket is a ring with its interference, and two that do not touch
-are refused); the jar generator states two and fails a notched skirt.
+are refused); the jar generator states two and fails a notched skirt;
+`geometry_requirements_smoke` holds a `seal` requirement on a gasket ring
+pressed on a plate and lifted off it (0, with `detail.why`).
 Insertion: `test_measure_insertion.cpp` (a D bore forced over a round
 pivot to a D that stops short of the end fails at every orientation, a D
 run out through the end the part goes on from passes pressed its own
