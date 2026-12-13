@@ -11,9 +11,11 @@ and the action matrix, and each tool's own result row must carry what
 - `loose`: a 10 x 10 x 1 box whose corner vertex was given a tolerance of
   1.5 mm in its BREP, past the face 1 mm above it, which it does not bound:
   a `loose` entry, `max_tolerance_mm` 1.5.
-- `coil`: a 5 mm circle swept along a helix of pitch 3, its turns running
-  through each other (a `Pipe` refuses that path; a `Sweep` does not ask). Every face and edge is well formed, so the plain
-  check passes it; the deep check must not.
+- `coil`: a 5 mm circle swept along a spline through the points of a helix
+  of pitch 3, its turns running through each other (a `Pipe` refuses that
+  path, and a `Sweep` along the helix itself; along a spline the sweep does
+  not ask). Every face and edge is well formed, so the plain check passes
+  it; the deep check must not.
 
 The kernel cases and the matrix take the deep check only with `--deep`:
 the loose plate goes through them without it (its record read off the
@@ -69,13 +71,15 @@ def plant(binary, out):
             f.write(text.replace(mark, "Ve\n1.5\n", 1))
         os.remove(clean)
         d.call("new_project")
+        # A Pipe refuses a helix tighter than the tube, and so does a Sweep
+        # along the helix; along a spline through its points the Sweep does
+        # not ask. The path starts at (11, 0, 0), heading (0, 2 pi 11, 3):
+        # the ring stands square to it there.
+        points = [[11 * math.cos(a), 11 * math.sin(a), 3 * a / (2 * math.pi)]
+                  for a in (2 * math.pi * k / 24 for k in range(37))]
         helix = d.call("add_feature", feature={
-            "type": "Curve3D", "name": "Helix", "kind": "helix",
-            "origin": [0, 0, 0], "axis": [0, 0, 1], "radius": 11,
-            "pitch": 3, "turns": 1.5})
-        # A Pipe refuses a helix tighter than the tube; a Sweep of the same
-        # circle does not ask. The helix starts at (11, 0, 0), heading
-        # (0, 2 pi 11, 3): the ring stands square to it there.
+            "type": "Curve3D", "name": "Helix", "kind": "fit_spline",
+            "points": points})
         t = (0.0, 2 * math.pi * 11, 3.0)
         n = math.sqrt(sum(x * x for x in t))
         ring = d.call("add_feature", feature={

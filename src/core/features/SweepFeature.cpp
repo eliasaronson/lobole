@@ -4,6 +4,7 @@
 #include "core/features/SweepFeature.h"
 
 #include "common/Logger.h"
+#include "core/Angles.h"
 #include "core/BodyMode.h"
 #include "core/ElementHistory.h"
 #include "core/Measure.h"
@@ -11,17 +12,29 @@
 #include "core/features/SketchFeature.h"
 #include "core/sketch/SketchProfile.h"
 
+#include <BRepAdaptor_Curve.hxx>
 #include <BRepAlgoAPI_Cut.hxx>
 #include <BRepBuilderAPI_MakeFace.hxx>
 #include <BRepBuilderAPI_MakeWire.hxx>
 #include <BRepFill_TypeOfContact.hxx>
 #include <BRepOffsetAPI_MakePipeShell.hxx>
+#include <BRepTools_WireExplorer.hxx>
+#include <BRep_Tool.hxx>
+#include <GCPnts_UniformAbscissa.hxx>
+#include <GeomFill_CorrectedFrenet.hxx>
+#include <GeomFill_Frenet.hxx>
 #include <Standard_Failure.hxx>
 #include <TopExp_Explorer.hxx>
 #include <TopoDS.hxx>
 #include <TopoDS_Edge.hxx>
 #include <TopoDS_Face.hxx>
 #include <TopoDS_Wire.hxx>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <optional>
+#include <vector>
 
 TopoDS_Wire ResolveSweepPathWire(const RegenContext& ctx, uint64_t pathId) {
   const Feature* f = ctx.FindById(pathId);
@@ -118,6 +131,216 @@ CADShape SweepProfileAlongSpine(const TopoDS_Wire& profile,
                                  binormal);
 }
 
+// Where the turns of a sweep along a helix run into one another. In the
+// axis' cylindrical frame a point at (r, phi, z), phi counted on along the
+// turns, has the screw height z' = z - pitch phi / 2pi: a turn of the helix
+// keeps z', and the next turn round crosses the same half-plane through the
+// axis a pitch higher. The section at each place along the path, carried
+// there by the sweep's own trihedron law (corrected Frenet turns it about
+// the path as it goes; Frenet carries it unturned), throws a shadow Q in
+// (r, z'), and the section one turn on throws Q'; the turns meet where Q
+// and Q' + pitch do, at one radius. What counts is the reach ALONG the
+// axis: a flat profile (wide across the axis, short along it) passes
+// however far it reaches out, which a bounding radius against the pitch
+// would refuse. The path is sampled 64 times a turn and each shadow sliced
+// at 256 radii; a profile round the axis is not asked.
+struct HelixTurnsMeet {
+  double span = 0.0;   // the section's reach along the axis at `radius`
+  double radius = 0.0; // the distance from the axis where it is
+  double turnsIn = 0.0;
+  double twistDeg = 0.0; // how far the frame turns the section, end to end
+};
+static std::optional<HelixTurnsMeet>
+HelixSweepTurnsMeet(const TopoDS_Wire& profile, const TopoDS_Wire& spine,
+                    const CurveFeature& helix, SweepFrame frame) {
+  const double pitch = helix.pitch;
+  const double turns = helix.turns;
+  if (turns <= 1.0 || pitch <= 1e-9)
+    return std::nullopt;
+  TopoDS_Edge edge;
+  int edges = 0;
+  for (TopExp_Explorer ex(spine, TopAbs_EDGE); ex.More(); ex.Next(), edges++)
+    edge = TopoDS::Edge(ex.Current());
+  if (edges != 1)
+    return std::nullopt;
+  const glm::dvec3 d = glm::length(helix.axisDir) > 1e-9
+                           ? glm::normalize(helix.axisDir)
+                           : glm::dvec3(0, 0, 1);
+  const glm::dvec3 axisX = HelixReference(d);
+  const glm::dvec3 axisY = glm::cross(d, axisX);
+  const double hand = helix.rightHanded ? 1.0 : -1.0;
+  const auto vec = [](const gp_XYZ& p) {
+    return glm::dvec3(p.X(), p.Y(), p.Z());
+  };
+
+  // The profile's boundary, in order.
+  std::vector<glm::dvec3> boundary;
+  for (BRepTools_WireExplorer ex(profile); ex.More(); ex.Next()) {
+    if (BRep_Tool::Degenerated(ex.Current()))
+      continue;
+    BRepAdaptor_Curve c(ex.Current());
+    const bool reversed = ex.Orientation() == TopAbs_REVERSED;
+    const int n = c.GetType() == GeomAbs_Line ? 1 : 64;
+    for (int k = 0; k < n; k++) {
+      const double f = static_cast<double>(k) / n;
+      const double t0 = reversed ? c.LastParameter() : c.FirstParameter();
+      const double t1 = reversed ? c.FirstParameter() : c.LastParameter();
+      boundary.push_back(vec(c.Value(t0 + f * (t1 - t0)).XYZ()));
+    }
+  }
+  if (boundary.size() < 3)
+    return std::nullopt;
+
+  // The frames the sweep carries the section by: MakePipeShell's default
+  // law (SweepFrame::Fixed) is the corrected Frenet one.
+  Handle(GeomFill_TrihedronLaw) law;
+  if (frame == SweepFrame::Frenet)
+    law = new GeomFill_Frenet();
+  else if (frame == SweepFrame::CorrectedFrenet || frame == SweepFrame::Fixed)
+    law = new GeomFill_CorrectedFrenet();
+  else
+    return std::nullopt;
+  Handle(BRepAdaptor_Curve) curve = new BRepAdaptor_Curve(edge);
+  const int perTurn = 64;
+  const int samples = static_cast<int>(std::ceil(turns * perTurn)) + 1;
+  try {
+    // SetCurve answers whether the law stayed plain Frenet (corrected
+    // Frenet's "false" is that it corrects), not whether it failed.
+    law->SetCurve(curve);
+    GCPnts_UniformAbscissa uni(*curve, samples);
+    if (!uni.IsDone() || uni.NbPoints() != samples)
+      return std::nullopt;
+    // One sample a turn on, by arc length (a helix's is even in angle).
+    const double step = (turns * perTurn) / (samples - 1);
+    const int turn = static_cast<int>(std::lround(perTurn / step));
+
+    std::vector<std::vector<glm::dvec2>> shadows(samples);
+    glm::dvec3 t0, n0, b0, o0;
+    double phiPath = 0.0, phiPrev = 0.0;
+    for (int i = 0; i < samples; i++) {
+      const double u = uni.Parameter(i + 1);
+      gp_Vec tv, nv, bv;
+      law->D0(u, tv, nv, bv);
+      const glm::dvec3 o = vec(curve->Value(u).XYZ());
+      const glm::dvec3 t = glm::normalize(vec(tv.XYZ()));
+      const glm::dvec3 n = glm::normalize(vec(nv.XYZ()));
+      const glm::dvec3 b = glm::normalize(vec(bv.XYZ()));
+      if (i == 0) {
+        t0 = t, n0 = n, b0 = b, o0 = o;
+      }
+      const glm::dvec3 ov = o - helix.axisOrigin;
+      const double phi = std::atan2(glm::dot(ov, axisY), glm::dot(ov, axisX));
+      if (i > 0) {
+        double dphi = phi - phiPrev;
+        dphi -= 2.0 * M_PI * std::round(dphi / (2.0 * M_PI));
+        phiPath += dphi;
+      }
+      phiPrev = phi;
+      std::vector<glm::dvec2>& q = shadows[i];
+      double winding = 0.0, prevOff = 0.0, firstOff = 0.0;
+      for (size_t k = 0; k < boundary.size(); k++) {
+        const glm::dvec3 l = boundary[k] - o0;
+        const glm::dvec3 v = o + glm::dot(l, t0) * t + glm::dot(l, n0) * n +
+                             glm::dot(l, b0) * b - helix.axisOrigin;
+        const double x = glm::dot(v, axisX), y = glm::dot(v, axisY);
+        double off = std::atan2(y, x) - phi;
+        off -= 2.0 * M_PI * std::round(off / (2.0 * M_PI));
+        if (k > 0) {
+          double dw = off - prevOff;
+          dw -= 2.0 * M_PI * std::round(dw / (2.0 * M_PI));
+          winding += dw;
+          off = prevOff + dw;
+        } else {
+          firstOff = off;
+        }
+        prevOff = off;
+        q.push_back(
+            {std::hypot(x, y),
+             glm::dot(v, d) - hand * pitch * (phiPath + off) / (2.0 * M_PI)});
+      }
+      // A section round the axis has no shadow on one half-plane: its
+      // angle about the axis winds a whole turn on the way round.
+      double back = firstOff - prevOff;
+      back -= 2.0 * M_PI * std::round(back / (2.0 * M_PI));
+      if (std::abs(winding + back) > M_PI)
+        return std::nullopt;
+    }
+
+    // The stretches of z' a shadow covers at radius r, in pairs.
+    const auto stretches = [](const std::vector<glm::dvec2>& q, double r,
+                              double shift, std::vector<double>& zs) {
+      zs.clear();
+      for (size_t k = 0; k < q.size(); k++) {
+        const glm::dvec2& a = q[k];
+        const glm::dvec2& b = q[(k + 1) % q.size()];
+        if ((a.x <= r) != (b.x <= r))
+          zs.push_back(shift + a.y + (b.y - a.y) * (r - a.x) / (b.x - a.x));
+      }
+      std::sort(zs.begin(), zs.end());
+    };
+    const auto rRange = [](const std::vector<glm::dvec2>& q) {
+      glm::dvec2 out(q[0].x, q[0].x);
+      for (const glm::dvec2& a : q)
+        out = {std::min(out.x, a.x), std::max(out.y, a.x)};
+      return out;
+    };
+    std::optional<HelixTurnsMeet> worst;
+    constexpr int kSlices = 256;
+    std::vector<double> lo, hi;
+    for (int i = 0; i + turn < samples; i++) {
+      const std::vector<glm::dvec2>& qa = shadows[i];
+      const std::vector<glm::dvec2>& qb = shadows[i + turn];
+      const glm::dvec2 ra = rRange(qa), rb = rRange(qb);
+      const double r0 = std::max(ra.x, rb.x), r1 = std::min(ra.y, rb.y);
+      if (r1 <= r0)
+        continue;
+      for (int k = 0; k < kSlices; k++) {
+        const double r = r0 + (k + 0.5) * (r1 - r0) / kSlices;
+        stretches(qa, r, 0.0, lo);
+        stretches(qb, r, pitch, hi);
+        bool meet = false;
+        for (size_t a = 0; a + 1 < lo.size() && !meet; a += 2)
+          for (size_t b = 0; b + 1 < hi.size() && !meet; b += 2)
+            meet = hi[b] <= lo[a + 1] + 1e-9 * pitch &&
+                   lo[a] <= hi[b + 1] + 1e-9 * pitch;
+        if (!meet)
+          continue;
+        const double span =
+            std::max(lo.back() - lo.front(), hi.back() - hi.front());
+        if (!worst || span > worst->span)
+          worst = HelixTurnsMeet{span, r, i * step / perTurn, 0.0};
+      }
+    }
+    if (worst && frame != SweepFrame::Frenet) {
+      // How far the frame turned the section by the end, against Frenet's.
+      GeomFill_Frenet frenet;
+      {
+        frenet.SetCurve(curve);
+        const auto turned = [&](double u) {
+          gp_Vec t, n, b, ft, fn, fb;
+          law->D0(u, t, n, b);
+          frenet.D0(u, ft, fn, fb);
+          return std::atan2(n.Dot(fb), n.Dot(fn));
+        };
+        // Summed over the samples, so a turn past half a revolution counts.
+        double twist = 0.0;
+        double prev = turned(uni.Parameter(1));
+        for (int i = 2; i <= samples; i++) {
+          const double now = turned(uni.Parameter(i));
+          double dw = now - prev;
+          dw -= 2.0 * M_PI * std::round(dw / (2.0 * M_PI));
+          twist += dw;
+          prev = now;
+        }
+        worst->twistDeg = angles::ToDegrees(std::abs(twist));
+      }
+    }
+    return worst;
+  } catch (const Standard_Failure&) {
+    return std::nullopt;
+  }
+}
+
 SweepFeature::SweepFeature(const std::string& name, uint64_t profileSketchId,
                            uint64_t pathSketchId, ExtrudeMode mode)
     : profileSketchId(profileSketchId), pathSketchId(pathSketchId), mode(mode) {
@@ -160,6 +383,37 @@ bool SweepFeature::Execute(RegenContext& ctx) {
     guide = ResolveSweepPathWire(ctx, guideId);
     if (guide.IsNull()) {
       SetError(SweepPathError(ctx, guideId, "sweep guide"));
+      return false;
+    }
+  }
+
+  // Along a helix, the turns a pitch apart must clear the profile: the
+  // sweep builds them through each other without complaint, and BRepCheck
+  // passes the solid (only check_geometry's deep check sees it). A guide
+  // carries the section its own way, so it is not asked.
+  if (const auto* helix =
+          dynamic_cast<const CurveFeature*>(ctx.FindById(pathSketchId));
+      helix != nullptr && helix->kind == Curve3DKind::Helix && guide.IsNull()) {
+    if (const std::optional<HelixTurnsMeet> meet =
+            HelixSweepTurnsMeet(profileWire, spine, *helix, frame)) {
+      char buf[560];
+      int n = std::snprintf(
+          buf, sizeof buf,
+          "sweep runs into itself: the turns of helix '%s' are its pitch, "
+          "%.4g mm, apart along its axis, and the profile spans %.4g mm along "
+          "it (%.4g mm from the axis, %.3g turns in), so one turn runs into "
+          "the next; give the helix a pitch over %.4g mm, or a profile "
+          "shorter along the axis",
+          helix->GetName().c_str(), helix->pitch.value, meet->span,
+          meet->radius, meet->turnsIn, meet->span);
+      if (meet->twistDeg > 1.0 && n > 0 && n < static_cast<int>(sizeof buf))
+        std::snprintf(buf + n, sizeof buf - n,
+                      " (the %s frame turns the profile %.3g degrees about "
+                      "the path by the end; frame 'frenet' carries it "
+                      "unturned)",
+                      frame == SweepFrame::Fixed ? "fixed" : "corrected_frenet",
+                      meet->twistDeg);
+      SetError(buf);
       return false;
     }
   }

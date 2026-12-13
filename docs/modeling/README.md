@@ -551,13 +551,28 @@ interference checks: [holes-and-threads.md](holes-and-threads.md#thread).
   corner of the path is mitred (`BRepBuilderAPI_RightCorner`: the pieces
   meet on the corner's bisecting plane), for a Loft along a path and a Pipe
   too. A rounded corner is a path with an arc in it (or a `bent_path`).
-  `frame`: `corrected_frenet` (default; cannot self-twist
-  on a helix), `frenet`, `fixed`. An optional `guide_id` reorients the section
+  `frame`: `corrected_frenet` (default; it does not flip where the
+  curvature vanishes, but on a helix it turns the section about the path),
+  `frenet` (on a helix, carries the section unturned), `fixed` (OCC's
+  default law, which is corrected Frenet). An optional `guide_id` reorients the section
   along a second curve (`BRepFill_NoContact`). A profile with inner loops
   (a ring, a duct's wall) sweeps each loop the same way and cuts it from
   the outer sweep, so the ring stays a ring along the path as an Extrude
   keeps it; a loop that does not sweep or cut refuses the feature, naming
   which (`tests/test_sweep.cpp`).
+  Along a helix (more than one turn, no guide) a profile whose turns would
+  meet is refused, naming the pitch and how far the profile reaches along
+  the axis: the sweep built such a body without complaint and BRepCheck
+  passed it. Each place on the path carries the profile by the sweep's own
+  trihedron law (`GeomFill_Frenet` / `GeomFill_CorrectedFrenet`), its points
+  taken to (distance from the axis, height less pitch × angle / 2π); the
+  turns meet where that shadow and the one a turn on, raised a pitch,
+  overlap at one radius. So a flat profile wide across the axis (an auger's
+  flight) passes however far it reaches out, where a bounding radius
+  against the pitch would refuse it. The corrected Frenet frame turned a
+  section 93° over three turns of radius 10 and pitch 5, which stands a
+  flat profile on edge: the refusal then says how far, and that `frenet`
+  carries the profile unturned. A circle is unchanged by the turn.
 - **`Loft`** skins `sketch_ids` (two or more sections, in order) with
   `BRepOffsetAPI_ThruSections`. With `path_id` the sections are instead swept
   along that spine by `MakePipeShell` with several sections, and an optional

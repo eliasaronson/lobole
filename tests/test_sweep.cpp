@@ -3,16 +3,24 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 
 #include "core/Document.h"
 #include "core/Feature.h"
+#include "core/Measure.h"
 #include "core/features/CurveFeature.h"
 #include "core/features/SketchFeature.h"
 #include "core/features/SweepFeature.h"
 
+#include "core/sketch/SketchProfile.h"
+#include <BRepBuilderAPI_MakeWire.hxx>
+#include <TopoDS.hxx>
 #include <cmath>
+#include <memory>
+#include <utility>
 #include <vector>
 
+using Catch::Matchers::ContainsSubstring;
 using Catch::Matchers::WithinRel;
 
 namespace {
@@ -235,5 +243,94 @@ TEST_CASE("A profile with an inner loop sweeps as a ring, straight or bent",
     const double len = 50.0 + 0.5 * M_PI * 30.0 + 50.0;
     // Pappus: the ring's centroid is on the path
     CHECK_THAT(doc.GetBodies()[0].shape.Volume(), WithinRel(area * len, 1e-2));
+  }
+}
+
+namespace {
+// A profile square to a helix of radius 10 and pitch 5 about Z, 3 turns, at
+// its start (10, 0, 0); a w x h rectangle is w across the axis, h along the
+// path's binormal (nearly the axis).
+struct HelixSweep {
+  std::unique_ptr<Document> doc = std::make_unique<Document>();
+  SweepFeature* sweep = nullptr;
+};
+HelixSweep SweepAlongHelix(const std::vector<sketch::Entity>& profile,
+                           SweepFrame frame = SweepFrame::CorrectedFrenet) {
+  HelixSweep out;
+  auto cv = std::make_unique<CurveFeature>("Coil", Curve3DKind::Helix);
+  cv->radius = 10.0;
+  cv->pitch = 5.0;
+  cv->turns = 3.0;
+  out.doc->AddFeature(std::move(cv));
+  const uint64_t path =
+      out.doc->GetFeature(out.doc->FeatureCount() - 1)->GetId();
+  const glm::vec3 tangent =
+      glm::normalize(glm::vec3(0, 2.0 * M_PI * 10.0, 5.0));
+  const uint64_t prof = AddSketch(
+      *out.doc, SketchPlane(glm::vec3(10, 0, 0), tangent, glm::vec3(1, 0, 0)),
+      "Prof", profile);
+  auto sw = std::make_unique<SweepFeature>("Flight", prof, path);
+  sw->frame = frame;
+  out.sweep = sw.get();
+  out.doc->AddFeature(std::move(sw));
+  return out;
+}
+HelixSweep SweepRectAlongHelix(double w, double h,
+                               SweepFrame frame = SweepFrame::CorrectedFrenet) {
+  const double u = w / 2, v = h / 2;
+  return SweepAlongHelix(
+      {sketch::Line{{-u, -v}, {u, -v}}, sketch::Line{{u, -v}, {u, v}},
+       sketch::Line{{u, v}, {-u, v}}, sketch::Line{{-u, v}, {-u, -v}}},
+      frame);
+}
+} // namespace
+
+// Along a helix the turns stand a pitch apart, so a profile reaching
+// further than that along the axis sweeps each turn into the next: one
+// solid that crosses itself, which the sweep built and BRepCheck passed
+// (check_geometry's deep check is what sees it). What counts is the reach
+// ALONG the axis, not across it: a flat profile 16 mm wide on a pitch of 5
+// is an auger's flight. With frame 'frenet' the section keeps its attitude
+// to the axis, and the rectangle 6 mm along the path's binormal reaches
+// 6 / cos(helix angle) = 6.02 mm along the axis; the profile is square to
+// the path, so a body's volume is the rectangle's area times its centre's
+// path (Pappus). The default corrected Frenet frame turns the section about
+// the path, 93 degrees over these three turns, which stands the flat
+// profile on edge: refused too, saying so. A circle turns into itself.
+TEST_CASE("A sweep along a helix whose turns would meet is refused",
+          "[sweep][curve3d]") {
+  const double path = 3.0 * std::hypot(2.0 * M_PI * 10.0, 5.0);
+  for (const auto& [w, h] : {std::pair{4.0, 4.0}, std::pair{16.0, 2.0}}) {
+    auto s = SweepRectAlongHelix(w, h, SweepFrame::Frenet);
+    REQUIRE(s.doc->Regenerate());
+    REQUIRE(s.doc->GetBodies().size() == 1);
+    const CADShape& body = s.doc->GetBodies()[0].shape;
+    CHECK_THAT(body.Volume(), WithinRel(w * h * path, 1e-3));
+    if (w > h) // what a bounding radius against the pitch would refuse
+      CHECK(Measure::CheckGeometry(body, {.deep = true}).valid);
+  }
+  {
+    auto s = SweepRectAlongHelix(4.0, 6.0, SweepFrame::Frenet);
+    CHECK_FALSE(s.doc->Regenerate());
+    const std::string why = s.sweep->GetError();
+    CHECK_THAT(why, ContainsSubstring("its pitch, 5 mm"));
+    CHECK_THAT(why, ContainsSubstring("the profile spans 6.0"));
+    CHECK(s.doc->GetBodies().empty());
+  }
+  {
+    auto s = SweepRectAlongHelix(16.0, 2.0);
+    CHECK_FALSE(s.doc->Regenerate());
+    const std::string why = s.sweep->GetError();
+    CHECK_THAT(why, ContainsSubstring("its pitch, 5 mm"));
+    CHECK_THAT(why, ContainsSubstring("the corrected_frenet frame turns the "
+                                      "profile 92.6 degrees"));
+    CHECK(s.doc->GetBodies().empty());
+  }
+  {
+    auto s = SweepAlongHelix({sketch::Circle{{0, 0}, 2.0}});
+    REQUIRE(s.doc->Regenerate());
+    REQUIRE(s.doc->GetBodies().size() == 1);
+    const CADShape& body = s.doc->GetBodies()[0].shape;
+    CHECK_THAT(body.Volume(), WithinRel(M_PI * 4.0 * path, 1e-3));
   }
 }
