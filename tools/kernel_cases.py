@@ -679,7 +679,8 @@ def run_case(d, case, scratch):
         # The tolerance watch and the deep check, recorded beside the
         # outcome, which they do not change
         # (docs/inspect/README.md#the-record-of-real-parts).
-        run["geometry"] = geometry_record.record(d.request)
+        run["geometry"] = geometry_record.record(
+            getattr(d, "record_request", d.request))
         run["measured"] = measure(d, exp, scratch, tr.digest)
     else:
         # A refused call leaves the bodies as they were (a feature that
@@ -690,7 +691,10 @@ def run_case(d, case, scratch):
         run["refusal"]["changed"] = now != sorted(
             (b[0], b[2]) for b in before)
     status, detail, rows = judge(exp, run)
-    return Outcome(status, detail, rows, time.time() - t0, tr.log,
+    # The case's seconds are its own (slow.json is read from them), not the
+    # record's, which keeps its own.
+    spent = (run.get("geometry") or {}).get("seconds", 0.0)
+    return Outcome(status, detail, rows, time.time() - t0 - spent, tr.log,
                    run.get("measured"), run.get("geometry"))
 
 
@@ -716,6 +720,11 @@ class Instance:
 
             def call(self, method, **params):
                 return self.request(method, params)
+
+            def record_request(self, method, params=None):
+                return geometry_record.off_the_clock(
+                    outer, lambda m, p, t: outer.client.request(
+                        m, p, timeout=t), method, params)
 
         self.d = Timed()
         self.scratch = tempfile.mkdtemp(prefix="kernel_cases_")

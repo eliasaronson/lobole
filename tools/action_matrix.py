@@ -867,7 +867,7 @@ def judge_message(message):
     return None
 
 
-def run_action(src, act, ctx):
+def run_action(src, act, ctx, record=True):
     """One action on `src` (a client, or the self-test's fake), judged; the
     part is put back with `undo`. Returns (outcome dict, restore) where
     restore says the part is no longer as `ctx` has it ('rebuild') or the
@@ -894,7 +894,7 @@ def run_action(src, act, ctx):
     except Refused as e:
         return judge_refusal(src, e, batch, ctx)
     try:
-        result = judge_accepted(src, act, answer, ctx)
+        result = judge_accepted(src, act, answer, ctx, record)
     except TimeoutError as e:
         return outcome("finding", "hang", f"after {method}: {e}"), "restart"
     except NonFiniteError as e:
@@ -977,7 +977,7 @@ def judge_refusal(src, e, batch, ctx):
     return outcome("refuse", "", msg), None
 
 
-def judge_accepted(src, act, answer, ctx):
+def judge_accepted(src, act, answer, ctx, record=True):
     answer = answer if isinstance(answer, dict) else {}
     regen = answer.get("regen", {}) or {}
     failed = [f for f in regen.get("failed", [])
@@ -1012,7 +1012,8 @@ def judge_accepted(src, act, answer, ctx):
     # What the tolerance watch and the deep check find on the bodies the
     # action made or changed, beside the outcome, which it does not move
     # (docs/inspect/README.md#the-record-of-real-parts).
-    result["geometry"] = changed_record(src, after, ctx.bodies)
+    if record:
+        result["geometry"] = changed_record(src, after, ctx.bodies)
     return result
 
 
@@ -1024,8 +1025,14 @@ def changed_record(src, after, before):
         return (b["created_by"], b["volume_mm3"],
                 tuple(b.get("bbox_min") or ()), tuple(b.get("bbox_max") or ()))
     old = {key(b) for b in before}
+    def send(m, p):
+        # Its own timeout, not the action's: the deep check's budget is
+        # not held to the second (geometry_record.RECORD_TIMEOUT_S).
+        if isinstance(src, Instance):
+            return src.request(m, p, timeout=geometry_record.RECORD_TIMEOUT_S)
+        return src.request(m, p)
     return geometry_record.merge(
-        geometry_record.record(src.request, i)
+        geometry_record.record(send, i)
         for i, b in enumerate(after) if key(b) not in old)
 
 
@@ -1171,8 +1178,8 @@ class Worker:
         ctx = Context(inst)
         # The unit's bodies as built, recorded once
         # (docs/inspect/README.md#the-record-of-real-parts).
-        built = geometry_record.record(
-            lambda m, p: inst.request(m, p, timeout=300))
+        built = geometry_record.record(lambda m, p: inst.request(
+            m, p, timeout=geometry_record.RECORD_TIMEOUT_S))
         plan, info = plan_actions(
             els, ctx.state,
             grow=lambda refs: inst.request("grow_faces", {"faces": refs}))
@@ -1203,10 +1210,13 @@ class Worker:
                 self.restart()
             if restore:
                 self.reenter(row, part, ctx)
+            # The action's seconds (the baseline's slow table is read from
+            # them) less its record's, which keeps its own.
+            spent = (result.get("geometry") or {}).get("seconds", 0.0)
             out.append({"unit": unit, "entity": act["entity"],
                         "family": act["family"], "action": act["action"],
                         **result, "call": act["calls"],
-                        "seconds": round(time.time() - t, 3)})
+                        "seconds": round(time.time() - t - spent, 3)})
         return out
 
     def reenter(self, row, part, ctx):
@@ -1890,7 +1900,10 @@ def cmd_determinism(args, corpus):
                             continue
                         twice = []
                         for _ in range(2):
-                            res, restore = run_action(w.inst, act, ctx)
+                            # No geometry record: this asks whether the
+                            # answers repeat, and the shards keep it.
+                            res, restore = run_action(w.inst, act, ctx,
+                                                      record=False)
                             twice.append((res["outcome"], res["class"],
                                           res["digest"]))
                             if restore == "restart":

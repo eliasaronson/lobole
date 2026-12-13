@@ -24,6 +24,12 @@ import os
 import sys
 import time
 
+# The record's own timeout. The deep check's budget is 10 s a body, but
+# BOPAlgo_ArgumentAnalyzer polls it only between its stages, and one stage
+# on a large part ran 55 s past it: under a tool's per-call deadline that
+# was a hang the record had made, in a row whose outcome it must not move.
+RECORD_TIMEOUT_S = 600.0
+
 # A body's fields the record keeps: what the thresholds would be set from.
 KEPT = ("body", "name", "valid", "max_tolerance_mm", "loose", "deep")
 
@@ -56,6 +62,18 @@ def record(request, body=None):
             row["reasons"] = b.get("reasons", [])
         bodies.append(row)
     return {"seconds": round(time.time() - t0, 4), "bodies": bodies}
+
+
+def off_the_clock(owner, send, method, params=None):
+    """`send(method, params, timeout)` with RECORD_TIMEOUT_S, the time it
+    took added to `owner.deadline` (when it has one), so the record spends
+    none of the time a case or a seed is given."""
+    t0 = time.time()
+    try:
+        return send(method, params or {}, RECORD_TIMEOUT_S)
+    finally:
+        if getattr(owner, "deadline", None) is not None:
+            owner.deadline += time.time() - t0
 
 
 def merge(records):
@@ -128,8 +146,13 @@ def _quantiles(xs, qs=(0.5, 0.9, 0.99, 0.999, 1.0)):
             for q in qs}
 
 
+def _short(where, n=110):
+    return where if len(where) <= n else where[:n - 3] + "..."
+
+
 def summary(records):
     lines = []
+    records = [(_short(w), r) for w, r in records]
     bodies = [(w, b, r) for w, r in records for b in r.get("bodies", [])
               if not b.get("mesh")]
     calls = len(records)

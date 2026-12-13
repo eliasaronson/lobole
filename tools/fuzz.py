@@ -111,6 +111,11 @@ class Instance:
                     max(1.0, outer.deadline - time.time())
                 return outer.d.request(method, params or {}, timeout=left)
 
+            def record_request(self, method, params=None):
+                return fd.geometry_record.off_the_clock(
+                    outer, lambda m, p, t: outer.d.request(m, p, timeout=t),
+                    method, params)
+
         self.timed = Timed()
 
     def stop(self):

@@ -2044,7 +2044,8 @@ def finished_record(d, sent):
     if not sent:
         return None
     try:
-        return geometry_record.record(d.request)
+        return geometry_record.record(getattr(d, "record_request",
+                                              d.request))
     except TimeoutError as e:
         raise Failure("hang", f"check_geometry deep: {e}")
     except (ConnectionError, OSError) as e:
