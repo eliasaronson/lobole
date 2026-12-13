@@ -27,6 +27,51 @@ TOP = ("Frame (car)", "susp_front", "susp_rear", "Accumulator",
        "Cockpit (car)", "Aero (car)", "Bodywork (car)", "Systems (car)")
 
 
+def car_requirements(d, top):
+    """The rows the car inherits that read what it no longer has:
+
+    - the suspension's weld contacts (a tab welded to its tube) name the
+      chassis stand-in, which the car hides: each is pointed at the real
+      frame in `Car` (the tab through its suspension's placement against
+      the frame), as the car welds it (fs_car_mount);
+    - the corner stage's `reported` rows of the corner in motion read the
+      suspensions as the corner stage left them: the car states its own
+      (corner_motion's `(car)` row, car_checks), so their copies go.
+
+    Returns what was done to which rows."""
+    parts = {p["name"]: p["id"] for p in d.call("list_parts")["parts"]}
+    d.call("set_active_part", part="Frame (car)")
+    frame = [o["id"] for o in d.call("list_occurrences")["occurrences"]
+             if o["name"] == "Frame"][0]
+    hidden = {}
+    for asm in ("susp_front", "susp_rear"):
+        d.call("set_active_part", part=asm)
+        for o in d.call("list_occurrences")["occurrences"]:
+            if o["name"].startswith(("chassis_front", "chassis_rear")):
+                hidden[(parts[asm], o["id"])] = asm
+    moved, dropped = [], []
+    for r in d.call("list_requirements")["requirements"]:
+        m = r.get("measure") or {}
+        if m.get("kind") == "contact" and r.get("source") == "joint":
+            for side, other in (("b", "a"), ("a", "b")):
+                asm = hidden.get((m.get("document"), m.get(side)))
+                if asm is None:
+                    continue
+                m2 = dict(m, document=parts["Car"])
+                m2[side] = f"{top['Frame (car)']}/{frame}"
+                m2[other] = f"{top[asm]}/{m[other]}"
+                CS.ok(d.call("set_requirement", id=r["id"], measure=m2),
+                      r["name"])
+                moved.append(r["name"])
+                break
+        elif m.get("kind") == "reported" and (r.get("reported") or {}).get(
+                "by") in ("fs_ev/corner_motion", "fs_ev/stage_corner"):
+            CS.ok(d.call("remove_requirement", id=r["id"]), r["name"])
+            dropped.append(r["name"])
+    return {"weld_contacts_on_the_frame": len(moved),
+            "corner_rows_dropped": dropped}
+
+
 def main():
     st = CS.context("car_assemble")
     d = CS.client(st)
@@ -48,6 +93,7 @@ def main():
                                  visible=False), o["name"])
                     hidden.append(f"{asm}/{o['name']}")
         out["hidden"] = hidden
+        out["requirements"] = car_requirements(d, top)
         # the car and its driver: the driver is no part of the car (not a
         # BOM row, nothing bought or made), so `Car` is the car and `Car
         # with driver` places it and the driver, whom the harness holds
