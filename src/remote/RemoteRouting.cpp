@@ -93,8 +93,14 @@ static constexpr MethodDoc RoutingMethods[] = {
      "slack_pct? | length_mm?}] states per-span lengths between consecutive "
      "stops on one branch (each solved alone at its length; the route's "
      "slack_pct or remaining fixed_length_mm is shared among the rest). "
+     "`mirror_of` {route, plane: \"XY\"|\"XZ\"|\"YZ\"|{origin_mm, "
+     "normal}} in place of everything else is the route's OTHER HAND: its "
+     "nodes reflected, each stop on the Frame standing at its reflection "
+     "(refused naming the stop where none is), re-derived from the source "
+     "on every solve (docs/assemblies/routing.md#a-routes-other-hand). "
      "Not in a batch: it makes a tab.",
-     "kind:@route_kinds, nodes:object[], name?:string, "
+     "kind?:@route_kinds, nodes?:object[], name?:string, "
+     "mirror_of?:object, "
      "type?:string, od_mm?:number>0, wall_mm?:number>=0, "
      "min_bend_radius_mm?:number>0, min_bend_ratio?:number>0, "
      "former_radius_mm?:number>0, kg_per_m?:number>0, material?:string, "
@@ -1116,6 +1122,8 @@ RouteRow RouteRowOf(ui::AppState& state, const AssemblyDocument& a,
   j.name = r.name;
   j.kind = route::KindName(r.kind);
   j.part_id = r.partId;
+  if (r.mirrorOf)
+    j.mirror_of = r.mirrorOf->route;
   j.occurrence = r.occurrenceId;
   const Configuration* cfg = a.ActiveConfig();
   j.configuration = cfg != nullptr ? cfg->name : std::string("base");
@@ -2028,6 +2036,74 @@ std::optional<json> HandleRoutingRpc(ui::AppState& state, const std::string& m,
       out.routes.push_back(RouteRowOf(state, a, r));
     out.errored_routes = ErroredRoutesOf(state);
     return remote::Answer(out);
+  }
+  if (m == "add_route" && p.contains("mirror_of")) {
+    AssemblyDocument& a = ActiveAssembly(state);
+    for (const auto& [key, value] : p.raw_view().items())
+      if (key != "mirror_of" && key != "name")
+        throw std::runtime_error(
+            "add_route: `mirror_of` takes the source's whole definition; "
+            "drop `" +
+            key + "` (it takes mirror_of and name)");
+    const json& mo = p.at("mirror_of");
+    if (!mo.is_object() || !mo.contains("route") || !mo.contains("plane"))
+      throw std::runtime_error(
+          "add_route: mirror_of is {route, plane}: the route to reflect and "
+          "the plane to reflect it about");
+    for (const auto& [key, value] : mo.items())
+      if (key != "route" && key != "plane")
+        throw std::runtime_error("add_route: mirror_of: unknown key '" + key +
+                                 "' (it takes route, plane)");
+    const Route& src = RouteArg(a, mo.at("route"));
+    Route r;
+    r.mirrorOf = Route::Mirror{src.id, {0.0, 0.0, 0.0}, {0.0, 0.0, 0.0}};
+    const json& pl = mo.at("plane");
+    if (pl.is_string()) {
+      const std::string name = pl.get<std::string>();
+      if (name == "XY")
+        r.mirrorOf->normal = {0, 0, 1};
+      else if (name == "XZ")
+        r.mirrorOf->normal = {0, 1, 0};
+      else if (name == "YZ")
+        r.mirrorOf->normal = {1, 0, 0};
+      else
+        throw std::runtime_error("add_route: mirror_of.plane: unknown plane '" +
+                                 name +
+                                 "' (accepted: \"XY\", \"XZ\", \"YZ\", "
+                                 "or {origin_mm, normal})");
+    } else if (pl.is_object()) {
+      for (const auto& [key, value] : pl.items())
+        if (key != "origin_mm" && key != "normal")
+          throw std::runtime_error("add_route: mirror_of.plane: unknown key '" +
+                                   key + "' (it takes origin_mm, normal)");
+      if (!pl.contains("normal"))
+        throw std::runtime_error("add_route: mirror_of.plane needs `normal`");
+      r.mirrorOf->normal =
+          remote::Vec3Param(pl.at("normal"), "mirror_of.plane.normal");
+      if (!(glm::length(r.mirrorOf->normal) > 1e-12))
+        throw std::runtime_error(
+            "add_route: mirror_of.plane.normal is zero: no plane");
+      if (pl.contains("origin_mm"))
+        r.mirrorOf->originMm =
+            remote::Vec3Param(pl.at("origin_mm"), "mirror_of.plane.origin_mm");
+    } else {
+      throw std::runtime_error("add_route: mirror_of.plane is \"XY\", "
+                               "\"XZ\", \"YZ\" or {origin_mm, normal}");
+    }
+    if (src.mirrorOf)
+      throw std::runtime_error("add_route: '" + src.name +
+                               "' is itself the other hand of a route: "
+                               "mirror its source");
+    r.name = p.value("name", src.name + " (mirrored)");
+    std::string why;
+    if (!route::DeriveMirror(a, r, ui::PartResolverFor(state),
+                             ui::AssemblyResolverFor(state), &why))
+      throw std::runtime_error("add_route: mirror of '" + src.name +
+                               "': " + why);
+    const uint64_t id = ui::AddRoute(state, std::move(r), &why);
+    if (id == 0)
+      throw std::runtime_error("add_route: " + why);
+    return remote::Answer(RouteAnswerOf(state, id));
   }
   if (m == "add_route") {
     AssemblyDocument& a = ActiveAssembly(state);

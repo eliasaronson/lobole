@@ -551,6 +551,18 @@ struct Route {
   std::optional<double> fill;
   uint64_t partId = 0;       // the part slot it writes
   uint64_t occurrenceId = 0; // that part's placement here
+  // vNEXT: the OTHER HAND of route `route`
+  // (docs/assemblies/routing.md#a-routes-other-hand): its definition is the
+  // source's, its nodes reflected about the plane (a point and a normal,
+  // assembly frame) and each stop re-resolved on the Frame standing at its
+  // reflection -- re-derived before every solve (route::DeriveMirror).
+  struct Mirror {
+    uint64_t route = 0;
+    glm::dvec3 originMm{0.0};
+    glm::dvec3 normal{0.0};
+    bool operator==(const Mirror&) const = default;
+  };
+  std::optional<Mirror> mirrorOf;
 
   // Transient (never saved; the way a mate's error is). `error`: why it does
   // not build at this pose -- its part keeps the last good run. `solved`:

@@ -1213,6 +1213,12 @@ add_test(NAME route_spans_smoke
 set_tests_properties(route_spans_smoke PROPERTIES LABELS "route"
                      TIMEOUT 300)
 
+add_test(NAME route_mirror_smoke
+         COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/route_mirror_smoke.py
+                 $<TARGET_FILE:designer>)
+set_tests_properties(route_mirror_smoke PROPERTIES LABELS "route;mirror"
+                     TIMEOUT 300)
+
 add_test(NAME requirements_smoke
          COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/requirements_smoke.py
                  $<TARGET_FILE:designer>)

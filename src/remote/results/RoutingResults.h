@@ -173,13 +173,16 @@ struct RouteRow {
   std::optional<double> mass_g;
   std::optional<std::vector<RouteSteered>> steered;
   std::optional<std::vector<RouteSpanRow>> spans;
+  // The route this one is the other hand of
+  // (docs/assemblies/routing.md#a-routes-other-hand).
+  std::optional<uint64_t> mirror_of;
 };
 LOBOLE_RESULT(RouteRow, id, name, kind, nodes, part_id, occurrence,
               configuration, diameter_mm, wall_mm, min_bend_radius_mm,
               length_mm, former_radius_mm, min_radius_mm, bends, checks, type,
               section, error, length_mode, segments, slack_pct, fixed_length_mm,
               max_unsupported_mm, clearance_mm, taut_mm, reach_mm, branches,
-              wires, sleeve, fill, mass_g, steered, spans)
+              wires, sleeve, fill, mass_g, steered, spans, mirror_of)
 
 // A route of the assembly that does not build where its parts stand.
 struct ErroredRoute {

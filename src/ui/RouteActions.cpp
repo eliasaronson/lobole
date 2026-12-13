@@ -928,6 +928,15 @@ RouteSyncReport SyncRoutes(AppState& state, AssemblyDocument& asmDoc,
   };
   for (Route& r : asmDoc.GetRoutes()) {
     std::string why;
+    // The other hand of a route takes its source's definition, reflected,
+    // before anything reads it (docs/assemblies/routing.md
+    // #a-routes-other-hand).
+    if (r.mirrorOf &&
+        !route::DeriveMirror(asmDoc, r, parts, assemblies, &why)) {
+      r.error = why;
+      report.errored++;
+      continue;
+    }
     const auto section =
         route::ResolveSection(r, state.projectRouteTypes, &why);
     if (!section) {
@@ -1059,6 +1068,17 @@ std::string RouteBuildRefusal(AppState& state, const Route& r) {
   return {};
 }
 
+static std::string MirroredRouteRefusal(const AssemblyDocument& asmDoc,
+                                        const Route& r) {
+  std::string src = "route " + std::to_string(r.mirrorOf->route);
+  for (const Route& x : asmDoc.GetRoutes())
+    if (x.id == r.mirrorOf->route)
+      src = "'" + x.name + "'";
+  return "route '" + r.name + "' is the other hand of " + src +
+         ": it takes its nodes and section from there, so edit " + src +
+         " (docs/assemblies/routing.md#a-routes-other-hand)";
+}
+
 uint64_t AddRoute(AppState& state, Route r, std::string* error) {
   if (std::string why = RouteBuildRefusal(state, r); !why.empty()) {
     if (error)
@@ -1094,6 +1114,11 @@ bool SetRoute(AppState& state, uint64_t id, Route r, std::string* error) {
   r.id = id;
   r.partId = old->partId;
   r.occurrenceId = old->occurrenceId;
+  if (old->mirrorOf) {
+    if (error)
+      *error = MirroredRouteRefusal(*state.assembly, *old);
+    return false;
+  }
   if (std::string why = RouteBuildRefusal(state, r); !why.empty()) {
     if (error)
       *error = why;
@@ -1144,6 +1169,8 @@ uint64_t InsertRouteNode(AppState& state, uint64_t id, RouteNode node,
       state.assembly ? state.assembly->FindRouteById(id) : nullptr;
   if (old == nullptr)
     return fail("no route " + std::to_string(id) + " here (list_routes)");
+  if (old->mirrorOf)
+    return fail(MirroredRouteRefusal(*state.assembly, *old));
   Route r = *old;
   uint64_t next = 1;
   for (const RouteNode& n : r.nodes)
@@ -1270,6 +1297,8 @@ bool RemoveRouteNode(AppState& state, uint64_t id, uint64_t node,
       state.assembly ? state.assembly->FindRouteById(id) : nullptr;
   if (old == nullptr)
     return fail("no route " + std::to_string(id) + " here (list_routes)");
+  if (old->mirrorOf)
+    return fail(MirroredRouteRefusal(*state.assembly, *old));
   Route r = *old;
   const auto it =
       std::find_if(r.nodes.begin(), r.nodes.end(),
@@ -1322,6 +1351,8 @@ bool MoveRouteNode(AppState& state, uint64_t id, uint64_t node, uint64_t onto,
       state.assembly ? state.assembly->FindRouteById(id) : nullptr;
   if (old == nullptr)
     return fail("no route " + std::to_string(id) + " here (list_routes)");
+  if (old->mirrorOf)
+    return fail(MirroredRouteRefusal(*state.assembly, *old));
   Route r = *old;
   if (!r.segments.empty())
     return fail("route '" + r.name +

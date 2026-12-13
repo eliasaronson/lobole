@@ -326,6 +326,33 @@ with no stop between them, through breakouts; its place is between the
 two. `insert_route_node` on a tree puts the node where it falls on the
 nearest branch and splits that segment; `after` is a chain's.
 
+## A route's other hand
+
+`add_route {mirror_of: {route, plane}, name?}` places the other hand of a
+route: its nodes reflected about `plane` (`"XY"`, `"XZ"`, `"YZ"`, or
+{`origin_mm`, `normal`}), each stop re-resolved on the Frame that stands
+at the reflected stop with its Z reflected (to 0.01 mm), on whichever
+placement holds it -- the other hand of the part, a mirrored occurrence,
+or the same part when the port sits on the plane. A stop with no Frame
+there is refused naming it (place the other hand first:
+`add_occurrence {mirror_of}`), and one with two there as ambiguous. A via
+goes to the other hand of its part when one stands mirrored across the
+plane, otherwise stays on its own part at the reflected point. Nothing
+else is given: its type, section, slack, spans, segments, wires and
+clearance are the source's (`route::DeriveMirror`,
+`src/core/RouteMirror.cpp`).
+
+It is a route like any other: solved and checked, with a part of its own,
+a BOM row with its length, `route_report` rows. It is also derived:
+`Route::mirrorOf` (saved as `mirror_of` {route, origin_mm, normal}) makes
+every sync re-derive it from its source before solving, so a change to
+the source's type, nodes or slack changes both, and a mirror whose port is
+gone errors naming it. Editing it is refused, naming its source
+(`set_route`, `insert_route_node`, moving or removing a node): edit the
+source. A mirror of a mirror is refused. Its `list_routes` row carries
+`mirror_of`. `tests/route_mirror_smoke.py`, golden
+`assembly/vNEXT-route-mirror`.
+
 ## Wires and bundles
 
 A cable's `wires` (`set_route_wires`, or on `add_route`): {`name` (its

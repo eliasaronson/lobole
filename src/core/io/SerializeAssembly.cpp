@@ -1714,18 +1714,22 @@ json RouteToJson(const Route& r) {
     j["fill"] = *r.fill;
   j["part_id"] = r.partId;
   j["occurrence"] = r.occurrenceId;
+  if (r.mirrorOf) // vNEXT: the other hand of a route
+    j["mirror_of"] = {{"route", r.mirrorOf->route},
+                      {"origin_mm", Vec3ToJson(r.mirrorOf->originMm)},
+                      {"normal", Vec3ToJson(r.mirrorOf->normal)}};
   return j;
 }
 
 Route RouteFromJson(const json& j) {
   readctx::RequireTag(j, "Route", "route");
-  readctx::RefuseUnknownKeys(j,
-                             {"type", "id", "name", "kind", "route_type",
-                              "section", "nodes", "part_id", "occurrence",
-                              "slack_pct", "fixed_length_mm",
-                              "max_unsupported_mm", "segments", "spans",
-                              "wires", "sleeve", "fill", "clearance_mm"},
-                             "route");
+  readctx::RefuseUnknownKeys(
+      j,
+      {"type", "id", "name", "kind", "route_type", "section", "nodes",
+       "part_id", "occurrence", "slack_pct", "fixed_length_mm",
+       "max_unsupported_mm", "segments", "spans", "wires", "sleeve", "fill",
+       "clearance_mm", "mirror_of"},
+      "route");
   Route r;
   r.id = j.at("id").get<uint64_t>();
   r.name = j.value("name", std::string{});
@@ -1906,6 +1910,19 @@ Route RouteFromJson(const json& j) {
                                     "`max_unsupported_mm` are above 0");
   r.partId = j.at("part_id").get<uint64_t>();
   r.occurrenceId = j.at("occurrence").get<uint64_t>();
+  if (j.contains("mirror_of")) { // vNEXT
+    const json& m = j.at("mirror_of");
+    readctx::RefuseUnknownKeys(m, {"route", "origin_mm", "normal"},
+                               "route mirror_of");
+    Route::Mirror mo;
+    mo.route = m.at("route").get<uint64_t>();
+    mo.originMm = Vec3FromJson(m.at("origin_mm"));
+    mo.normal = Vec3FromJson(m.at("normal"));
+    if (mo.route == r.id || !(glm::length(mo.normal) > 1e-12))
+      throw std::runtime_error(what + ": `mirror_of` names another route "
+                                      "and a plane with a normal");
+    r.mirrorOf = mo;
+  }
   // its tree, its spans, its swivels and its wires: what no solve could build
   // from is refused here
   if (!r.segments.empty() || !r.wires.empty() || !r.spans.empty() || anySwivel)

@@ -137,6 +137,19 @@ std::vector<DirectionAdvice> AdviseDirections(const Route& r,
 // line has no use for, slack and a fixed length both. "" when it can.
 std::string ShapeRefusal(const Route& r);
 
+// The other hand of a route (Route::mirrorOf,
+// docs/assemblies/routing.md#a-routes-other-hand): `r` takes its source's
+// definition -- kind, section, lengths, tree, wires -- with every node
+// reflected: a stop onto the Frame standing at its reflection and pointing
+// its reflected way (of several, the one named as the source's; none, or
+// two alike, is the refusal naming the stop), a via onto the other hand of
+// its part where one stands there, else its own part at the reflected
+// point. True with nothing to do for a route that mirrors nothing; false
+// with `why`, `r` unchanged, when it cannot be derived.
+bool DeriveMirror(const AssemblyDocument& asmDoc, Route& r,
+                  const assembly::PartResolver& parts,
+                  const assembly::AssemblyResolver& subs, std::string* why);
+
 // The tree a route's segments make -- or, with none, the chain of its nodes
 // in order -- as indices into `nodes`: each edge, and per node the edges
 // touching it in segment order (a breakout's first two are its trunk).

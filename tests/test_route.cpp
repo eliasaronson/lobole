@@ -1298,12 +1298,14 @@ TEST_CASE("Stop swivel_deg and about turn within cone and round-trip",
   CHECK_THAT(why, ContainsSubstring("swivel_deg"));
 }
 
-TEST_CASE("Route spans and swivel goldens match expect files and round-trip",
-          "[route][golden]") {
+TEST_CASE(
+    "Route spans, swivel and mirror goldens match expect files and round-trip",
+    "[route][golden]") {
   namespace fs = std::filesystem;
   const fs::path dir =
       fs::path(TestSourceDir()) / "tests" / "golden" / "assembly";
-  for (const char* name : {"v279-route-spans", "v279-route-swivel"}) {
+  for (const char* name :
+       {"v279-route-spans", "v279-route-swivel", "vNEXT-route-mirror"}) {
     DYNAMIC_SECTION(name) {
       const fs::path golden = dir / (std::string(name) + ".json");
       fs::path expectPath = golden;
@@ -1343,9 +1345,21 @@ TEST_CASE("Route spans and swivel goldens match expect files and round-trip",
             CHECK(nd->about == sw.at("about").get<std::string>());
         }
       }
+      if (expect.contains("mirrors")) {
+        for (const json& em : expect.at("mirrors")) {
+          const Route* m =
+              (*loaded)->FindRouteById(em.at("route").get<uint64_t>());
+          REQUIRE(m != nullptr);
+          REQUIRE(m->mirrorOf);
+          CHECK(m->mirrorOf->route == em.at("of").get<uint64_t>());
+          CHECK(m->mirrorOf->normal.x == em.at("normal")[0].get<double>());
+        }
+      }
       // Round-trip Route through RouteToJson / RouteFromJson.
-      const json rj = DocumentIO::RouteToJson(rt);
-      CHECK(DocumentIO::RouteToJson(DocumentIO::RouteFromJson(rj)) == rj);
+      for (const Route& each : (*loaded)->GetRoutes()) {
+        const json rj = DocumentIO::RouteToJson(each);
+        CHECK(DocumentIO::RouteToJson(DocumentIO::RouteFromJson(rj)) == rj);
+      }
     }
   }
 }

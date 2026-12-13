@@ -427,7 +427,7 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
-| vNEXT | A `Pattern` mirror takes `sources` [feature ids] or `all_bodies`: true in place of `source_id`, and KEEPS its seeds, adding each reflection as a body of its own (or fusing it into the seed it touches) ([mirror](../modeling/README.md#mirror)); more than one of the three, an empty list, or `sources` on a linear or circular pattern are refused. Goldens `vNEXT-pattern-mirror-sources` |
+| vNEXT | A `Pattern` mirror takes `sources` [feature ids] or `all_bodies`: true in place of `source_id`, and KEEPS its seeds, adding each reflection as a body of its own (or fusing it into the seed it touches) ([mirror](../modeling/README.md#mirror)); more than one of the three, an empty list, or `sources` on a linear or circular pattern are refused. An assembly's route may carry `mirror_of` {`route`, `origin_mm`, `normal`}: the other hand of a route, its nodes derived from the source's ([a route's other hand](../assemblies/routing.md#a-routes-other-hand)); a route naming itself or a zero normal is refused. Goldens `vNEXT-pattern-mirror-sources`, `assembly/vNEXT-route-mirror` |
 
 ## Paths in a project
 
