@@ -97,15 +97,15 @@ const HoseClampRow* FindHoseClamp(const std::string& sizeIn, std::string* why) {
     // The nearest: the rows whose range starts closest to what was asked.
     double lo = 0.0;
     std::sscanf(size.c_str(), "%lf", &lo);
-    std::vector<const HoseClampRow*> near;
+    std::vector<const HoseClampRow*> closest;
     for (const HoseClampRow& r : *rows)
-      near.push_back(&r);
-    std::stable_sort(near.begin(), near.end(), [&](auto* a, auto* b) {
+      closest.push_back(&r);
+    std::stable_sort(closest.begin(), closest.end(), [&](auto* a, auto* b) {
       return std::abs(a->dMin - lo) < std::abs(b->dMin - lo);
     });
     *why = "DIN 3017-1 carries no hose clamp \"" + sizeIn +
-           "\" -- the nearest are " + near[0]->size + " and " + near[1]->size +
-           "; it carries " + AllSizes(*rows);
+           "\" -- the nearest are " + closest[0]->size + " and " +
+           closest[1]->size + "; it carries " + AllSizes(*rows);
   }
   return nullptr;
 }

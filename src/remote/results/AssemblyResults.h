@@ -771,17 +771,21 @@ struct RetainingRingList {
 LOBOLE_RESULT(RetainingRingList, rings, source, standard)
 
 // --- hose clamps (docs/parts/README.md#hose-clamps) --------------------------
+// fit_hose_clamp: the size and designation chosen, the hose's od_mm the band
+// is closed on, where it stands, and the occurrence (null on a dry run).
+// list_hose_clamps: band_thickness_mm is the standard's range; torque_n_m
+// the installation torque, proof_torque_n_m the proof torque, both maxima.
 
 struct HoseClampFitAnswer {
-  std::string designation; // "DIN 3017 A 20-32x9"
-  std::string size;        // "20-32x9"
-  double od_mm;            // the hose's, the band closed on it
+  std::string designation;
+  std::string size;
+  double od_mm;
   uint64_t route;
   uint64_t node;
   std::array<double, 3> position;
   std::array<double, 3> axis;
   std::array<double, 4> orientation;
-  remote::Nullable<uint64_t> occurrence; // null on a dry run
+  remote::Nullable<uint64_t> occurrence;
   std::string part;
   bool dry_run;
 };
@@ -794,12 +798,12 @@ struct HoseClampListRow {
   double d_min_mm;
   double d_max_mm;
   double band_mm;
-  std::array<double, 2> band_thickness_mm; // the standard's range
+  std::array<double, 2> band_thickness_mm;
   double housing_width_mm;
   double housing_height_mm;
   double hex_mm;
-  double torque_n_m;       // installation, max
-  double proof_torque_n_m; // max
+  double torque_n_m;
+  double proof_torque_n_m;
 };
 LOBOLE_RESULT(HoseClampListRow, size, designation, d_min_mm, d_max_mm, band_mm,
               band_thickness_mm, housing_width_mm, housing_height_mm, hex_mm,

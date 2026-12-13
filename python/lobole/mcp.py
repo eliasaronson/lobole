@@ -744,13 +744,13 @@ FEATURE_INDEX = """Feature types, by family:
   expected_count), Draft, Shell (faces, the same), Hole (at a sketch's
   points), Thread, Pattern (mirror, linear, circular copies), Split,
   Refine.
-- Direct edits of faces (an imported body too): DeleteFace, OffsetFace,
+- Direct face edits (an imported body too): DeleteFace, OffsetFace,
   MoveFace, ReplaceFace.
 - Sheet metal: BaseFlange, EdgeFlange, Hem, Jog, Fold, CornerRelief,
   NormalCut, Unfold, Refold, FlatPattern.
 - Mechanisms and frames: Worm, WormWheel, CamProfile, SnapHook, Cope (a
   member cut to what it meets), Cradle (a holder for a scan), SweptVolume.
-- Standard parts from their tables: Fastener, Bearing, RodEnd /
+- Standard parts (tables): Fastener, Bearing, RodEnd /
   SphericalBearing / SphericalInnerRing, RetainingRing,
   RetainingRingGroove, HoseClamp.
 - From elsewhere: Import (a 3D file), Derived (another part's bodies or
