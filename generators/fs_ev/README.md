@@ -485,11 +485,11 @@ out of the mass.
 
 - **A joint lives in the lowest assembly that holds both its parts.**
   Every joint the generator makes goes through one helper,
-  `fs_mount.add_joint`: given the two sides as id chains from the
+  `fs_mount.join`: given the two sides as paths of names from the
   assembly it was asked in (the `Car`, `Car with driver`, a suspension,
   `Team equipment`), it authors the joint in the deepest sub-assembly
-  both chains pass through, in that sub-assembly's own document, the
-  chains shortened to start there. Two walls of the TSAC box are welded
+  every path passes through, in that sub-assembly's own document, the
+  paths shortened to start there. Two walls of the TSAC box are welded
   in `TSAC box`, a tab of the frame to its tube in `Frame (car)`, a hose
   on its barb in its system's sub-assembly; only a joint between two of
   the `Car`'s placements (a suspension tab on the frame, a system's part
@@ -535,13 +535,25 @@ cut through a face renames it, and a joint made on it before no longer
 finds it. Fasteners are standard parts (ISO 4017/4762/7380 and lock nuts, ISO
 7042 all-metal from M5 and ISO 7040 nylon insert at M4, 8.8 or better:
 T 10's critical fasteners), each fastened to
-the part it rides on so the suspension's studies carry it.
+the part it rides on so the suspension's studies carry it. Every weld,
+bond, press fit, clamp and clip is the app's joined sets
+(`fs_mount.join`: `add_mate {joint, a: [...], b: [...]}`, in the lowest
+sub-assembly holding both sides): the app finds the faces where the
+parts touch, a mate a face pair, and names any leaf -- or with
+`per_body` any body -- that touches nothing, which the receipt lists as
+a problem; the generator looks up no face by a point. A declared
+systems joint (`Design.joint`) is the same call on its two parts
+(`stage_systems.join_declared`).
 
 - **The frame's tabs** (the suspension's 30, the accumulator's four, the
   body panels') are welded to every tube they touch; a suspension tab or
   a panel's tab by each of its bodies (an ear, a web), so an ear standing
   off its tube is a problem in the receipt, not a tab welded by its other
-  ear. Steel parts that sit
+  ear. A body that meets its tube on an edge only (within the weld's 0.1
+  mm, no face of it facing the tube's) is not welded either: the four
+  rail tabs of the floor closeout and the front brake union tabs are,
+  and the receipt names them (`car_mount`'s `problems`, `car_assemble`'s
+  `weld_edges`); each is a part another body of which is welded. Steel parts that sit
   on a tube are welded; an aluminium or CFRP part is bolted to steel tabs
   welded beside the tube (no frame tube is drilled): `fs_mount.tube_tab`
   lays a 4 mm plate beside a horizontal tube, its face flush with the
@@ -1485,8 +1497,9 @@ stage, checks them in a copy of the car (`scratch/fs_ev/systems.json`,
 **Nothing floats.** Every part is bolted -- a standard screw through
 clearance holes, an ISO 7089 washer and an ISO 4032 nut (a nyloc in
 practice, T 10.2; the library has the plain nut's geometry) -- to a steel
-tab that lies on a frame tube 0.05 mm off it and is WELDED to it (an
-`add_joint` weld per tab, both hands), or to a part that is. A part set
+tab that lies on a frame tube 0.05 mm off it and is WELDED to it (the
+joined sets: every body of every weld-on tab on the frame,
+`stage_systems.weld_tabs`), or to a part that is. A part set
 further off its tab than the tab's face stands on a turned spacer. Where
 no screw holds, a joint says what does: a hose's end on its barb (`clamp`,
 the worm-drive clip), a cable's end on its terminal, a button in its panel
@@ -4242,9 +4255,6 @@ stages the round's edits made stale again, every study solved again):
   back within its bend radius, fails ("incomplete", "sweep failed");
   `fs_systems.hose` adds straight leads off each barb and prunes collinear
   points, and `stage_systems` retries a failed pipe at a tighter bend.
-- **Joints to drilled faces**: a face a later cut made (a port drilled in
-  a boss) is named by the cut, not by the body, so `stage_systems` names
-  the body's own feature (`body_fid`) when it joins one.
 
 ## Open design questions
 

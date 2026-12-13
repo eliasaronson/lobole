@@ -240,68 +240,17 @@ def build(d, EQD, log=print):
 
 
 def make_joints(d, EQD, built):
-    """Each declared joint in `Team equipment`, both sides by their path
-    (the item's sub-assembly, the part's occurrence), each face the one
-    passing nearest the declared point (stage_systems.face_candidates)."""
-    rows = []
-    for j in EQD["joints"]:
-        hands = [("L", False)] + ([("R", True)] if j["mirror"] else [])
-        for hand, mirr in hands:
-            sides = []
-            err = None
-            for part, pt, kind, rad, nrm in (j["a"], j["b"]):
-                oid = built["occ"].get(part + (" (R)" if mirr else ""))
-                q, nn = pt, nrm
-                if oid is None and mirr:
-                    oid = built["occ"].get(part)
-                    q = np.array(pt, float) * np.array([1, -1, 1.0])
-                    nn = (None if nrm is None else np.array(nrm) *
-                          np.array([1, -1, 1.0]))
-                if oid is None:
-                    err = f"{part} is not placed"
-                    break
-                cands = SY.face_candidates(SY.part_faces(d, part), q, kind,
-                                           rad, nn)
-                if not cands:
-                    err = f"no face of {part} near {pt}"
-                    break
-                sides.append(({"occurrence": oid[0], "inner_path":
-                               [oid[1]]}, cands))
-            if err:
-                rows.append({"why": j["why"], "hand": hand, "error": err})
-                continue
-            d.call("set_active_part", part=TOP)
-            done, last = None, None
-            for fa in sides[0][1]:
-                for fb in sides[1][1]:
-                    a = dict(sides[0][0], face={
-                        "feature_id": fa.get("body_fid") or fa["made_by"],
-                        "element": fa["name"]})
-                    b = dict(sides[1][0], face={
-                        "feature_id": fb.get("body_fid") or fb["made_by"],
-                        "element": fb["name"]})
-                    try:
-                        done = M.add_joint(
-                            d, TOP, j["kind"],
-                            f"{j['kind']} {j['why'][:40]} {hand}", a, b)
-                        break
-                    except Exception as e:          # noqa: BLE001
-                        last = str(e)[:200]
-                if done:
-                    break
-            if not done:
-                # where they touch (the app finds the faces)
-                try:
-                    done = M.add_joint(
-                        d, TOP, j["kind"],
-                        f"{j['kind']} {j['why'][:40]} {hand}", sides[0][0],
-                        sides[1][0])
-                except Exception as e:              # noqa: BLE001
-                    last = (last or "") + " | touch: " + str(e)[:200]
-            rows.append({"why": j["why"], "kind": j["kind"], "hand": hand,
-                         "gap_mm": done.get("gap_mm") if done else None,
-                         "error": None if done else last})
-    return rows
+    """Each declared joint in `Team equipment` (stage_systems.
+    join_declared): both sides by their occurrence (the item's
+    sub-assembly, the part's occurrence), joined where they touch."""
+    paths = SY.leaf_paths(d, TOP)
+
+    def path_of(part, mirr):
+        oid = built["occ"].get(part + (" (R)" if mirr else ""))
+        if oid is None and mirr:
+            oid = built["occ"].get(part)
+        return None if oid is None else paths.get(tuple(oid))
+    return SY.join_declared(d, EQD["joints"], TOP, path_of)
 
 
 def clash(d):

@@ -10,7 +10,7 @@ parts, the dash and the accelerator, the harness.
 fs_systems.py lays them out (data), fs_systems_calc.py chose them (numbers);
 `build_systems` here builds them into a document's `Systems (car)` assembly
 -- fs_car.build_systems calls it, so the car carries them -- and `weld_tabs`
-welds every weld-on tab to its frame tube (add_joint, kind weld).
+welds every weld-on tab to its frame tubes (fs_mount.join, kind weld).
 
 The stage itself runs after the car: it opens scratch/fs_ev/car.lob and
 checks the systems there, where everything they could hit is placed --
@@ -627,52 +627,6 @@ def part_chain(built, systems_path, name):
 
 
 # ---------------------------------------------------------------------------
-_FACES = {}
-
-
-def part_faces(d, part):
-    if part not in _FACES:
-        d.call("set_active_part", part=part)
-        # each face with the feature that made its BODY: a face a later
-        # cut renamed (a drilled port's) is made by the cut, and a joint
-        # names a face by its body's feature
-        _FACES[part] = [dict(f, body_fid=b.get("created_by"))
-                        for b in d.call("list_elements")["bodies"]
-                        for f in b.get("faces", [])]
-    return _FACES[part]
-
-
-def face_candidates(faces, point, kind=None, radius=None, normal=None):
-    """Faces of a part ranked by how near their surface passes the point:
-    a plane by its distance along its normal, a cylinder by its distance
-    from its axis less its radius (the centroid's distance breaks ties)."""
-    P = np.asarray(point, float)
-    out = []
-    for f in faces:
-        k = f.get("kind")
-        if kind and k != kind:
-            continue
-        if radius is not None and abs((f.get("radius") or -9) - radius) > 0.3:
-            continue
-        n = f.get("normal")
-        if normal is not None and (not n or float(np.dot(n, normal)) < 0.99):
-            continue
-        c = np.array(f.get("centroid") or [1e9, 0, 0], float)
-        if k == "plane" and n:
-            sc = abs(float((P - c) @ np.array(n))) + 0.02 * float(
-                np.linalg.norm(P - c))
-        elif k == "cylinder" and f.get("axis"):
-            ax = np.array(f["axis"], float)
-            v = P - c
-            sc = abs(float(np.linalg.norm(v - (v @ ax) * ax)) - f["radius"]) \
-                + 0.02 * abs(float(v @ ax))
-        else:
-            sc = float(np.linalg.norm(P - c))
-        out.append((sc, f))
-    out.sort(key=lambda t: t[0])
-    return [f for _, f in out[:4]]
-
-
 def resolve_path(d, top, names):
     """Occurrence ids from `top` down the occurrence names, and the part
     the last one places."""
@@ -711,88 +665,74 @@ def ext_pose(d, top, names):
     return R0, p0
 
 
-def make_joints(d, D, built, top, systems_path):
-    """Every declared joint (fs_systems Design.joint) as add_joint in the
-    assembly `top` where both sides are placed."""
-    rows = []
-    for j in D.get("joints", []):
+def join_declared(d, joints, top, path_of):
+    """Every declared joint (fs_systems Design.joint) as a joined set
+    (fs_mount.join, in the lowest assembly holding both sides): the two
+    parts joined wherever they touch, a mate a face pair. A side's point
+    and face kind say where the design means it; the app finds the faces
+    that touch. path_of(part, mirrored): the side's occurrence path of
+    names from `top` (None: not placed); a mirrored joint's right hand
+    joins the parts' (R) twins. Returns a row per joint and hand."""
+    rows, seen = [], set()
+    for j in joints:
         hands = [("L", False)] + ([("R", True)] if j["mirror"] else [])
         for hand, mirr in hands:
-            sides = []
-            err = None
-            for part, pt, kind, rad, nrm in (j["a"], j["b"]):
-                if isinstance(part, dict):          # outside the systems
-                    try:
-                        names = part.get("ext_r", part["ext"]) if mirr \
-                            else part["ext"]
-                        ids, pn = resolve_path(d, top, names)
-                    except KeyError as e:
-                        err = f"no {e}"
-                        break
-                    q = np.array(pt, float) * (np.array([1, -1, 1.0])
-                                               if mirr else 1.0)
-                    nn = (np.array(nrm) * np.array([1, -1, 1.0])
-                          if (mirr and nrm is not None) else nrm)
-                    # a placed part (a caliper on its corner): its faces
-                    # are in its own frame
-                    Rx, px = ext_pose(d, top, names)
-                    if not (np.allclose(Rx, np.eye(3)) and
-                            np.allclose(px, 0.0)):
-                        q = Rx.T @ (q - px)
-                        nn = None if nn is None else Rx.T @ np.asarray(
-                            nn, float)
-                    cands = face_candidates(part_faces(d, pn), q, kind, rad,
-                                            nn)
-                    side = {"occurrence": ids[0], "inner_path": ids[1:]}
-                else:
-                    oid = part_chain(built, systems_path,
-                                     part + (" (R)" if mirr else ""))
-                    q, nn = pt, nrm
-                    if oid is None and mirr:
-                        # a centred part (not mirrored): the right side's
-                        # joint is on its own right-hand face
-                        oid = part_chain(built, systems_path, part)
-                        q = np.array(pt, float) * np.array([1, -1, 1.0])
-                        nn = (None if nrm is None else np.array(nrm)
-                              * np.array([1, -1, 1.0]))
-                    if oid is None:
-                        err = f"{part} is not placed"
-                        break
-                    cands = face_candidates(part_faces(d, part), q, kind,
-                                            rad, nn)
-                    side = {"occurrence": oid[0], "inner_path": oid[1:]}
-                if not cands:
-                    err = f"no face of {part} near {pt}"
-                    break
-                sides.append((side, cands))
-            if err:
-                rows.append({"why": j["why"], "hand": hand, "error": err})
+            pa, pb = path_of(j["a"][0], mirr), path_of(j["b"][0], mirr)
+            row = {"why": j["why"], "kind": j["kind"], "hand": hand}
+            if pa is None or pb is None:
+                miss = j["a"][0] if pa is None else j["b"][0]
+                rows.append(dict(row, error=f"{miss} is not placed"))
                 continue
-            d.call("set_active_part", part=top)
-            done = None
-            last = None
-            for fa in sides[0][1]:
-                for fb in sides[1][1]:
-                    a = dict(sides[0][0], face={
-                        "feature_id": fa.get("body_fid") or fa["made_by"],
-                        "element": fa["name"]})
-                    b = dict(sides[1][0], face={
-                        "feature_id": fb.get("body_fid") or fb["made_by"],
-                        "element": fb["name"]})
-                    try:
-                        with S.probe_muted(d):
-                            done = FM.add_joint(
-                                d, top, j["kind"],
-                                f"{j['kind']} {j['why'][:40]} {hand}", a, b)
-                        break
-                    except Exception as e:      # noqa: BLE001
-                        last = str(e)[:200]
-                if done:
-                    break
-            rows.append({"why": j["why"], "kind": j["kind"], "hand": hand,
-                         "gap_mm": done.get("gap_mm") if done else None,
-                         "error": None if done else last})
+            if (pa, pb) in seen:        # a centred part: one join holds
+                continue
+            seen.add((pa, pb))
+            try:
+                with S.probe_muted(d):
+                    r = FM.join(d, top, j["kind"],
+                                f"{j['kind']} {j['why'][:40]} {hand}",
+                                [pa], [pb])
+            except SystemExit as e:
+                rows.append(dict(row, error=str(e)[:200]))
+                continue
+            ms = r.get("mates", [])
+            rows.append(dict(
+                row, joints=len(ms),
+                gap_mm=max(m["gap_mm"] for m in ms) if ms else None,
+                error=None if ms else
+                f"apart: {[(x.get('nearest'), x.get('gap_mm')) for x in r.get('apart', [])]}"))
     return rows
+
+
+def leaf_paths(d, top):
+    """Every leaf under `top` by its id chain: its path of names."""
+    import fs_tree as TR
+    ps = d.call("list_parts")["parts"]
+    out = {}
+    for lf in TR.leaves(d, top, {p["id"]: p["name"] for p in ps},
+                        {p["name"]: p["type"] for p in ps}):
+        out.setdefault(tuple(lf["ids"]),
+                       "/".join(lf["path"] + (lf["occurrence"],)))
+    d.call("set_active_part", part=top)
+    return out
+
+
+def make_joints(d, D, built, top, systems_path):
+    """Every declared joint (fs_systems Design.joint) in the assembly
+    `top` (join_declared): a systems part by its occurrence, one outside
+    them ('ext') by its path."""
+    paths = leaf_paths(d, top)
+
+    def path_of(part, mirr):
+        if isinstance(part, dict):          # outside the systems
+            return "/".join(part.get("ext_r", part["ext"]) if mirr
+                            else part["ext"])
+        oid = part_chain(built, systems_path,
+                         part + (" (R)" if mirr else ""))
+        if oid is None and mirr:
+            # a centred part (not mirrored): both hands' joints on it
+            oid = part_chain(built, systems_path, part)
+        return None if oid is None else paths.get(tuple(oid))
+    return join_declared(d, D.get("joints", []), top, path_of)
 
 
 def _along(pts, P):
@@ -990,175 +930,35 @@ def accelerator_pivot(d, D):
     return {"bolt": "M12 8.8", "grip_mm": 2 * h}
 
 
-def tab_bodies(D):
-    """Every weld-on tab: (part, body index, its plate) -- the parts named
-    '... (frame weld-on)'."""
-    out = []
-    for p in D["parts"].values():
-        if "weld-on" not in p["name"]:
-            continue
-        for i, b in enumerate(p["bodies"]):
-            out.append((p["name"], i, b))
-    return out
-
-
-def _face_near(faces, normal, point, kinds=None):
-    best = None
-    for f in faces:
-        c = np.array(f.get("centroid") or [0, 0, 0], float)
-        if normal is not None:
-            n = f.get("normal")
-            if not n or float(np.dot(n, normal)) < 0.99:
-                continue
-        if kinds and f.get("kind") not in kinds:
-            continue
-        dd = float(np.linalg.norm(c - point))
-        if best is None or dd < best[0]:
-            best = (dd, f)
-    return best[1] if best else None
-
-
-def weld_tabs(d, D, g, top, frame_path, systems_path, built):
-    """A weld joint (add_joint kind weld) between every weld-on tab and the
-    frame tube it lies on, in the assembly `top`: the tab's underside face
-    and the tube's face nearest the contact. frame_path / systems_path:
-    the occurrence id chains, from `top`, to the frame part and to the
-    Systems assembly."""
-    import fs_frame as F
-    d.call("set_active_part", part="Frame")
-    fr_bodies = d.call("list_elements")["bodies"]
-    rows = []
-    for pn, i, b in tab_bodies(D):
-        fid = built["fids"][pn][i]
-        n = np.array(b["n"])
-        o = np.array(b["o"])
-        # the contact point: the tab's underside over its tube
-        d.call("set_active_part", part=pn)
-        bodies = [x for x in d.call("list_elements")["bodies"]
-                  if x.get("created_by") == fid]
-        if not bodies:
-            rows.append({"tab": pn, "body": i, "error": "no body"})
-            continue
-        under = _face_near(bodies[0]["faces"], -n, o)
-        if under is not None:
-            under = dict(under, ref_id=under.get("made_by", fid))
-        mname = b["name"]
-        best = frame_face(fr_bodies, o)
-        alts = frame_faces(fr_bodies, o)
-        if not under or not best:
-            rows.append({"tab": pn, "body": i, "error": "faces not found"})
-            continue
-        _, fb, ff = best
-        a = {"occurrence": frame_path[0], "face": {
-            "feature_id": ff["made_by"], "element": ff["name"]}}
-        if len(frame_path) > 1:
-            a["inner_path"] = frame_path[1:]
-        occ_ids = [built["occ"][pn]]
-        rows_ = []
-        for oid, mirror in ((built["occ"][pn], False),
-                            (built["occ"].get(pn + " (R)"), True)):
-            if oid is None:
-                continue
-            fa = a
-            if mirror:
-                # the right twin's tab lies on the mirrored tube
-                rows_.append(("R", oid))
-            else:
-                rows_.append(("L", oid))
-        for hand, oid in rows_:
-            bb = {"occurrence": systems_path[0], "inner_path":
-                  systems_path[1:] + list(oid),
-                  "face": {"feature_id": under["ref_id"],
-                           "element": under["name"]}}
-            src = alts if hand == "L" else frame_faces(
-                fr_bodies, o * np.array([1.0, -1.0, 1.0]))
-            d.call("set_active_part", part=top)
-            tries = [dict(a, face={"feature_id": f2["made_by"],
-                                   "element": f2["name"]}) for f2 in src]
-            res = None
-            for fa_ in tries:
-                try:
-                    with S.probe_muted(d):
-                        r = FM.add_joint(d, top, "weld",
-                                         f"weld {pn} {i} {hand}", fa_, bb)
-                    res = {"tab": pn, "body": i, "hand": hand,
-                           "tube": fa_["face"]["element"],
-                           "gap_mm": r.get("gap_mm")}
-                    break
-                except Exception as e:      # noqa: BLE001 - a receipt row
-                    res = {"tab": pn, "body": i, "hand": hand,
-                           "tube": fa_["face"]["element"],
-                           "error": str(e)[:200]}
-            rows.append(res)
+def weld_tabs(d, top, frame, systems):
+    """A weld (a joint mate a face pair) between every weld-on tab (the
+    parts named '... (frame weld-on)') and the frame tubes it lies on, in
+    the assembly `top`: the app's joined sets (fs_mount.join), every body
+    of a tab on a tube. frame / systems: the paths of names, from `top`,
+    to the frame part and to the systems' assembly. Returns a row per
+    mate (tab, gap_mm) and one per body apart (tab, body, and an error,
+    or a warning where it meets its tube on an edge within reach)."""
+    T_ = FM.Tree(d, top)
+    tabs = sorted(k for k, lf in T_.leaves.items()
+                  if k.startswith(systems + "/") and
+                  "weld-on" in lf["part"])
+    r = FM.join(d, top, "weld", "weld-on tabs on the frame", tabs, [frame],
+                per_body=True)
+    rows = [{"tab": m["a"], "gap_mm": m.get("gap_mm")}
+            for m in r.get("mates", [])]
+    for x in r.get("apart", []):
+        # within the weld's reach but no face facing the tube's: the tab
+        # meets the tube on an edge (a tube inclined under it), held by
+        # the part's other welds; further off, it is not welded at all
+        gap = x.get("gap_mm")
+        edge = gap is not None and gap <= FM.JOINT_TOUCH_MM
+        rows.append({"tab": x["path"], "body": x.get("body"),
+                     "warning" if edge else "error":
+                     f"{'on an edge only' if edge else 'apart'}: nearest "
+                     f"{x.get('nearest')} {gap} mm"})
     return rows
 
 
-def frame_face(fr_bodies, o):
-    """The frame's outer tube face (a cylinder) whose surface passes
-    nearest the point o: |distance to its axis - radius|, the nearer
-    centroid breaking ties along colinear tubes."""
-    best = None
-    o = np.asarray(o, float)
-    for fb in fr_bodies:
-        for f in fb.get("faces", []):
-            if f.get("kind") != "cylinder" or not f.get("axis"):
-                continue
-            ax = np.array(f["axis"], float)
-            c = np.array(f["centroid"], float)
-            v = o - c
-            dist = float(np.linalg.norm(v - (v @ ax) * ax))
-            score = abs(dist - f["radius"]) + 1e-3 * float(abs(v @ ax))
-            if best is None or score < best[0]:
-                best = (score, fb, f)
-    return best
-
-
-def frame_faces(fr_bodies, o):
-    """The frame's tube faces passing nearest o, best first."""
-    o = np.asarray(o, float)
-    out = []
-    for fb in fr_bodies:
-        for f in fb.get("faces", []):
-            if f.get("kind") != "cylinder" or not f.get("axis"):
-                continue
-            ax = np.array(f["axis"], float)
-            c = np.array(f["centroid"], float)
-            v = o - c
-            dist = float(np.linalg.norm(v - (v @ ax) * ax))
-            out.append((abs(dist - f["radius"]) + 1e-3 * float(abs(v @ ax)),
-                        f))
-    out.sort(key=lambda t: t[0])
-    # a face a tube's copes split is listed as several names joined; add_
-    # joint does not take those (friction-systems.md 1): the plain faces
-    # of the same tube first, then the rest, while they still touch
-    near = [(sc, f) for sc, f in out[:16] if sc < 0.5]
-    near.sort(key=lambda t: ("," in t[1]["name"], t[0]))
-    return [f for _, f in near] + [f for _, f in out[:6]
-                                  if (_, f) not in near]
-
-
-def _mirror_frame_face(fr_bodies, ff, a):
-    """The frame face mirroring ff across y = 0 (the frame is symmetric)."""
-    c = np.array(ff.get("centroid"), float) * np.array([1, -1, 1.0])
-    best = None
-    for fb in fr_bodies:
-        for f in fb.get("faces", []):
-            if f.get("kind") != ff.get("kind"):
-                continue
-            cc = np.array(f.get("centroid") or [1e9, 0, 0], float)
-            dd = float(np.linalg.norm(cc - c))
-            if best is None or dd < best[0]:
-                best = (dd, fb, f)
-    if not best or best[0] > 15.0:
-        return None
-    _, fb, f = best
-    out = dict(a)
-    out["face"] = {"feature_id": f["made_by"], "element": f["name"]}
-    return out
-
-
-# ---------------------------------------------------------------------------
-# the checks (on scratch/fs_ev/car.lob's copy)
 def zones(g, info):
     """Boxes the rules allow a part in (generator readings of the rules,
     each stated): (zone name, rule, box, the parts that must lie in it)."""

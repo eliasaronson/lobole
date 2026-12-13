@@ -34,7 +34,7 @@ import fs_spec as S                  # noqa: E402
 import fs_systems_calc as SC         # noqa: E402
 
 WELD_GAP = 0.08       # a tab's face off its tube: the weld bridges it
-#                       (add_joint holds a weld to 0.1)
+#                       (a joint holds a weld to 0.1)
 TAB_T = 3.0           # weld-on tab, steel, unless stated
 TAB_W = 24.0          # its width along the tube
 SHIELD_T = 1.0        # the coolant shield's sheet (T 7.2.3: coolant_shield)
@@ -216,10 +216,11 @@ class Design:
         return b
 
     def joint(self, kind, a, b, why, mirror=False):
-        """A joint (add_joint) between two parts' faces where no fastener
-        holds: each side (part, point, face kind, radius?, normal?) picks
-        the part's face passing nearest the point; a side's part may be
-        outside the systems ('ext': its occurrence path from the car)."""
+        """A joint between two parts where no fastener holds, made where
+        they touch (stage_systems.join_declared: the app finds the faces);
+        each side (part, point, face kind, radius?, normal?) says where
+        the design means it; a side's part may be outside the systems
+        ('ext': its occurrence path from the car)."""
         self.joints.append({"kind": kind, "a": a, "b": b, "why": why,
                             "mirror": mirror})
 

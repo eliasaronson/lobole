@@ -43,25 +43,13 @@ PROBLEMS = []
 
 
 class Frame:
-    """The frame part's bodies (one per member), for measuring a part
-    against the tube it sits on rather than the whole frame (0.07 s
-    against 14 s a measure)."""
+    """The frame part's members by the feature that made each one's body
+    (a joint's face names its body by it)."""
 
     def __init__(self, d):
         d.call("set_active_part", part="Frame")
-        self.bodies = [(b["created_by"], b["name"], np.array(b["bbox_min"]),
-                        np.array(b["bbox_max"]))
-                       for b in d.call("get_state")["bodies"]]
-
-    def near(self, lo, hi, pad=3.0):
-        return [(fid, nm) for fid, nm, a, b in self.bodies
-                if np.all(a <= hi + pad) and np.all(lo <= b + pad)]
-
-    def body(self, name):
-        for fid, nm, _, _ in self.bodies:
-            if nm == name:
-                return {"feature_id": fid, "part": "Frame"}
-        raise SystemExit(f"no frame member '{name}'")
+        self.member = {b["created_by"]: b["name"]
+                       for b in d.call("get_state")["bodies"]}
 
 
 def soft(fn, *a, **k):
@@ -74,71 +62,67 @@ def soft(fn, *a, **k):
         return None
 
 
-def world_box(d, lf, body=None):
-    mp = d.call("mass_properties", part=lf["part"])
-    bs = [b for b in mp["bodies"] if body is None or b.get("name") == body]
-    lo = np.array([b["bbox_min"] for b in bs]).min(0)
-    hi = np.array([b["bbox_max"] for b in bs]).max(0)
-    c = np.array([[x, y, z] for x in (lo[0], hi[0]) for y in (lo[1], hi[1])
-                  for z in (lo[2], hi[2])])
-    w = (lf["R"] @ c.T).T + lf["p"]
-    return w.min(0), w.max(0)
+def edge_or_apart(x):
+    """Why a leaf or body of a join's `apart` row is not welded: within a
+    weld's reach of the frame but meeting it on an edge only (no face of
+    it faces a tube's: the joined sets join facing faces), or apart."""
+    gap = x.get("gap_mm")
+    if gap is not None and gap <= M.JOINT_TOUCH_MM:
+        return (f"meets {x.get('nearest')} on an edge only ({gap:.3f} mm): "
+                "no face of it faces a tube")
+    return f"touches no frame tube; nearest {x.get('nearest')} {gap} mm"
 
 
-def weld_to_frame(d, T, fr, path, kind="weld", side_body=None, rows=None,
-                  name=None):
-    """Weld leaf `path` (or one body of it, {feature_id, part, name}: a
-    part placed at the identity) to every frame tube it touches."""
-    lf = T[path]
-    lo, hi = world_box(d, lf, side_body and side_body.get("name"))
-    a = ({"feature_id": side_body["feature_id"], "part": lf["part"]}
-         if side_body else {"occurrence": path})
-    done = []
-    gaps = []
-    d.call("set_active_part", part=T.asm)
-    apart = []  # proven apart by the meshes: measured only to report
-    for fid, member in fr.near(lo, hi):
-        tube = {"feature_id": fid, "part": "Frame"}
-        near = M.touching(d, a, tube)
-        if near is None:
-            apart.append((member, tube))
-            continue
-        dist, pa, pb = near
-        if dist <= M.JOINT_TOUCH_MM:
-            nm = f"{name or path.split('/')[-1]} on {member}"
-            M.joint(d, kind, nm, lf, pa, T[FRAME], pb)
-            done.append(member)
-        else:
-            gaps.append((member, round(dist, 3)))
-    if not done:
-        for member, tube in apart:
-            gaps.append((member, round(M.contact(d, a, tube)[0], 3)))
-        PROBLEMS.append(f"{name or path}: touches no frame tube; nearest "
-                        f"{sorted(gaps, key=lambda x: x[1])[:3]}")
-    if rows is not None and done:
-        rows.append({"part": name or path, "kind": kind, "on": done})
-    return done
+def weld_to_frame(d, T, fr, paths, kind="weld", rows=None, name=None,
+                  per_body=False, report=True):
+    """Weld each leaf of `paths` (one path or a list) to every frame tube
+    it touches, in one call (M.join: a joint a face pair where it touches
+    the frame). `per_body`: every body of a leaf (a tab of a part of
+    tabs) must touch a tube, else it is a problem. Returns the app's
+    answer (None on a refusal)."""
+    if isinstance(paths, str):
+        paths = [paths]
+    nm = name or ", ".join(p.split("/")[-1] for p in paths)[:60]
+    r = soft(M.join, d, T.asm, kind, f"{nm} on the frame", paths, [FRAME],
+             per_body=per_body)
+    if r is None:
+        return None
+    on = {}
+    for m in r.get("mates", []):
+        on.setdefault(M.full_path(r, m["a"]), set()).add(
+            fr.member.get(m["face_b"]["feature_id"], "?"))
+    if report:
+        apart = set()
+        for x in r.get("apart", []):
+            apart.add(M.full_path(r, x["path"]))
+            what = x["path"] + (f" ({x['body']})" if x.get("body") else "")
+            PROBLEMS.append(f"{what}: {edge_or_apart(x)}")
+        for p in paths:
+            if p not in on and p not in apart:
+                PROBLEMS.append(f"{p}: touches no frame tube")
+    if rows is not None:
+        for k, members in sorted(on.items()):
+            rows.append({"part": k, "kind": kind, "on": sorted(members)})
+    return r
 
 
 # ---------------------------------------------------------------------------
 def mount_frame_tabs(d, T, fr):
     """Every tab on the frame's tubes: the accumulator's four (Frame
-    (car)), the suspension's 30 (susp_front / susp_rear tab_*) and the
-    body panels' (one part, a weld per tab body)."""
+    (car)) and the suspension's 30 (susp_front / susp_rear tab_*), each
+    body (each ear, or a bracket) on a tube: a tab welded by one ear while
+    its other stood 9 mm off the tube passed as welded; and the body
+    panels' (one part, a weld per tab body)."""
     rows = []
-    for path in sorted(T.leaves):
-        top = path.split("/")[0]
-        leaf = path.split("/")[-1]
-        if top == "Frame (car)" and leaf.startswith("Tab "):
-            weld_to_frame(d, T, fr, path, rows=rows)
-        elif top.startswith("susp_") and leaf.startswith("tab_"):
-            # a weld per body (each ear, or a bracket): a tab welded by one
-            # ear while its other stood 9 mm off the tube passed as welded
-            d.call("set_active_part", part=T[path]["part"])
-            for b in d.call("get_state")["bodies"]:
-                weld_to_frame(d, T, fr, path, side_body={
-                    "feature_id": b["created_by"], "name": b["name"]},
-                    rows=rows, name=f"{leaf} ({b['name']})")
+    # (two calls: a joint of the frame's own tabs lives in Frame (car))
+    weld_to_frame(d, T, fr, [p for p in sorted(T.leaves)
+                             if p.split("/")[0] == "Frame (car)" and
+                             p.split("/")[-1].startswith("Tab ")],
+                  rows=rows, name="frame tabs")
+    weld_to_frame(d, T, fr, [p for p in sorted(T.leaves)
+                             if p.split("/")[0].startswith("susp_") and
+                             p.split("/")[-1].startswith("tab_")],
+                  rows=rows, name="suspension tabs", per_body=True)
     path = "Bodywork (car)/Body panels/Bodywork tabs"
     if path in T.leaves:
         # a tab is a plate under its panel and, where its tube sits deeper,
@@ -149,16 +133,17 @@ def mount_frame_tabs(d, T, fr):
         d.call("set_active_part", part="Bodywork tabs")
         groups = {}
         for b in d.call("get_state")["bodies"]:
-            key = re.sub(r" \(.*\)$| web$", "", b["name"])
-            n0 = len(PROBLEMS)
-            done = weld_to_frame(d, T, fr, path, side_body={
-                "feature_id": b["created_by"], "name": b["name"]},
-                rows=rows, name=f"Bodywork tab {b['name']}")
-            del PROBLEMS[n0:]
-            groups.setdefault(key, []).extend(done)
-        for key, done in groups.items():
-            if not done:
-                PROBLEMS.append(f"{key}: no body of it touches a tube")
+            groups.setdefault(re.sub(r" \(.*\)$| web$", "", b["name"]),
+                              set()).add(b["name"])
+        r = weld_to_frame(d, T, fr, path, rows=rows, name="Bodywork tabs",
+                          per_body=True, report=False)
+        apart = {x.get("body"): x for x in (r or {}).get("apart", [])}
+        for key, bodies in groups.items():
+            if bodies <= set(apart):
+                x = min((apart[b] for b in bodies),
+                        key=lambda x: x.get("gap_mm") or 1e9)
+                PROBLEMS.append(f"{key}: no body of it welded; the nearest "
+                                f"{edge_or_apart(x)}")
     return rows
 
 
@@ -170,20 +155,10 @@ def _occ_ids(d, asm):
 
 
 def weld_touching_pairs(d, T, paths, kind, prefix, rows):
-    """A joint between every two of `paths` that touch (a sheet box's
-    walls and floor: welded where they meet)."""
-    d.call("set_active_part", part=T.asm)
-    n = 0
-    for i, a in enumerate(paths):
-        for b in paths[i + 1:]:
-            near = M.touching(d, {"occurrence": a}, {"occurrence": b})
-            if near is None:
-                continue
-            dist, pa, pb = near
-            if dist <= M.JOINT_TOUCH_MM:
-                M.joint(d, kind, f"{prefix}: {a.split('/')[-1]} to "
-                        f"{b.split('/')[-1]}", T[a], pa, T[b], pb)
-                n += 1
+    """A joint wherever two of `paths` touch (a sheet box's walls and
+    floor: welded where they meet)."""
+    r = soft(M.join, d, T.asm, kind, prefix, paths)
+    n = len((r or {}).get("mates", []))
     rows.append({"what": prefix, "kind": kind, "joints": n})
     return n
 
@@ -414,25 +389,16 @@ def mount_accumulator(d, T, fr):
     floor = f"{opn}/{A.PARTS['floor']}"
     # the brackets: welded to the wall they stand on, gussets to them
     mounts_ = sorted(k for k in acc if "/TSAC mounts/" in k)
-    for k in mounts_:
-        leaf = k.split("/")[-1]
-        if leaf.startswith("Gusset"):
-            br = k.rsplit(" ", 1)[0].replace("Gusset", "Bracket")
-            soft(M.join_touching, d, "weld", f"{leaf} on its bracket",
-                 T[k], T[br])
-        else:
-            n = 0
-            for s in sheets:
-                near = M.touching(d, {"occurrence": k}, {"occurrence": s})
-                if near is None:
-                    continue
-                dist, pa, pb = near
-                if dist <= M.JOINT_TOUCH_MM:
-                    M.joint(d, "weld", f"{leaf} on {s.split('/')[-1]}",
-                            T[k], pa, T[s], pb)
-                    n += 1
-            if not n:
-                PROBLEMS.append(f"{k}: touches no wall")
+    gussets = [k for k in mounts_ if k.split("/")[-1].startswith("Gusset")]
+    brackets = [k for k in mounts_ if k not in gussets]
+    r = soft(M.join, d, T.asm, "weld", "gussets on their brackets",
+             gussets, brackets)
+    for x in (r or {}).get("apart", []):
+        PROBLEMS.append(f"{x['path']}: touches no bracket")
+    r = soft(M.join, d, T.asm, "weld", "brackets on the walls", brackets,
+             sheets)
+    for x in (r or {}).get("apart", []):
+        PROBLEMS.append(f"{x['path']}: touches no wall")
     soft(M.join_touching, d, "bond", "liners on the floor",
          T[f"{opn}/{A.PARTS['liners']}"], T[floor])
     soft(M.join_touching, d, "bond", "AIR box on the floor",
@@ -448,23 +414,14 @@ def mount_accumulator(d, T, fr):
                  T[f"{opn}/{A.PARTS['side']}"])
     # the maintenance plugs: each clipped on its segment's top cover (the
     # pack end's on the partition's front face)
-    n = 0
     targets = [k for k in sorted(acc) if k.startswith(box + "/Segment")] + \
         [f"{opn}/{A.PARTS['partition']}"]
-    for name, _ in A.plug_placements():
-        pl = T[f"{box}/{name}"]
-        done = False
-        for k in targets:
-            dist, pa, pb = M.contact(d, {"occurrence": pl["key"]},
-                                     {"occurrence": k})
-            if dist <= M.JOINT_TOUCH_MM:
-                M.joint(d, "clip", f"{name} on {k.split('/')[-1]}", pl, pa,
-                        T[k], pb)
-                n += 1
-                done = True
-                break
-        if not done:
-            PROBLEMS.append(f"{name}: touches no segment nor the partition")
+    plugs = [f"{box}/{name}" for name, _ in A.plug_placements()]
+    r = soft(M.join, d, T.asm, "clip", "maintenance plugs", plugs, targets)
+    n = len((r or {}).get("mates", []))
+    for x in (r or {}).get("apart", []):
+        PROBLEMS.append(f"{x['path']}: touches no segment nor the "
+                        "partition")
     rows.append({"what": "maintenance plugs", "kind": "clip", "joints": n})
     # brackets on the frame's tabs cross Frame (car) <-> Accumulator: fit in Car
     d.call("set_active_part", part="Car")
@@ -626,11 +583,8 @@ def mount_cockpit(d, T, fr):
           S_SEAT_T() + 1.0, std="iso7380")
     # weld them (each body on its tube)
     T2 = M.Tree(d, "Car")
-    d.call("set_active_part", part=FRAME_TABS)
-    for b in d.call("get_state")["bodies"]:
-        weld_to_frame(d, T2, fr, f"Frame (car)/{FRAME_TABS}", side_body={
-            "feature_id": b["created_by"], "name": b["name"]}, rows=rows,
-            name=b["name"])
+    weld_to_frame(d, T2, fr, f"Frame (car)/{FRAME_TABS}", rows=rows,
+                  per_body=True)
     rows.append({"what": "tabs", "tabs": len(tabs), "bolts": "M6 8.8"})
     # the brake pedal's pivot: an M12 bolt through the clevises and the
     # pedal's bore, in place of the modelled shaft
@@ -926,12 +880,7 @@ def build_mount_parts(d, rows):
 def weld_part_bodies(d, T, fr, path, rows, kind="weld"):
     """A joint from every body of a multi-body part to the tube it sits
     on (each tab welded on its own)."""
-    part = T[path]["part"]
-    d.call("set_active_part", part=part)
-    for b in d.call("get_state")["bodies"]:
-        weld_to_frame(d, T, fr, path, kind=kind, side_body={
-            "feature_id": b["created_by"], "name": b["name"]}, rows=rows,
-            name=b["name"])
+    weld_to_frame(d, T, fr, path, kind=kind, rows=rows, per_body=True)
 
 
 def sidepod_screws(d, g):

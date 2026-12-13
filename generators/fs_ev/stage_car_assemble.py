@@ -107,18 +107,15 @@ def main():
         out["systems"]["on_motors"] = SS.place_on_motors(d, D_sys, ids, top)
         d.call("set_active_part", part="Car")
     with st.step("systems: weld the tabs to the frame"):
-        d.call("set_active_part", part="Frame (car)")
-        fo = [o["id"] for o in d.call("list_occurrences")["occurrences"]
-              if o["name"] == "Frame"][0]
-        rows = SS.weld_tabs(d, D_sys, None, "Car", [top["Frame (car)"], fo],
-                            [top["Systems (car)"]], ids)
+        rows = SS.weld_tabs(d, "Car", "Frame (car)/Frame", "Systems (car)")
         out["systems"]["welds"] = len([r for r in rows
                                        if r.get("gap_mm") is not None])
         errors = [r for r in rows if r.get("error")]
         out["systems"]["weld_errors"] = errors
+        out["systems"]["weld_edges"] = [r for r in rows if r.get("warning")]
         d.call("set_active_part", part="Car")
     for e in errors:
-        st.fail("weld", f"'{e.get('why', '?')}' ({e.get('hand', '')}): "
+        st.fail("weld", f"'{e['tab']}' ({e.get('body') or ''}): "
                 f"{str(e.get('error'))[:160]}")
     CS.finish(st, {"build": out, "ids": ids, "fit_log": list(FIT.LOG)})
     if errors:

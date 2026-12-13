@@ -10,14 +10,10 @@ project, after fs_car has assembled it (fs_car_mount.mount_car):
 
 - `Tree`: the leaves of an assembly with their world placement and the id
   chain a joint names them by;
-- `contact`: where two placed things are closest (the app's measure);
-- `face_at`: the face of a placed part at a world point (query_geometry
-  on the part, in the part's own frame);
-- `joint`: a weld / bond / press / clamp / clip between two faces that
-  touch, refused by the app over 0.1 mm;
-- `add_joint`: the one place a joint is authored (every caller's
-  add_joint goes through it), in the lowest sub-assembly holding both
-  sides;
+- `join`: a weld / bond / press / clamp / clip wherever the leaves of
+  two sets touch (add_mate {joint, a: [...], b: [...]}: the app finds the
+  faces, refused by it over 0.1 mm), in the lowest sub-assembly holding
+  both sets; `join_touching` the same for two leaves that must touch;
 - `bolt`: a screw and its nut (ISO 4017/4762/7380 + 4032) on an axis,
   through fit_fastener where the hole agrees (fs_fit);
 - `drill`: a through hole in a part, in the part's own frame.
@@ -89,75 +85,16 @@ class Tree:
         return lf["R"] @ np.asarray(v, float)
 
 
-def contact(d, a, b):
-    """The app's minimum distance between two measure sides ({occurrence:
-    path} or {feature_id, part}); (distance, point on a, point on b)."""
-    r = ok(d.call("measure", a=a, b=b), f"measure {a} {b}")
-    return r["distance"], np.array(r["point_a"]), np.array(r["point_b"])
-
-
-def touching(d, a, b):
-    """`contact` for a caller that only joins what touches: (distance,
-    point on a, point on b) when a and b may be within JOINT_TOUCH_MM, None
-    when their meshes prove them further apart. The exact distance between
-    two far sheets is the slow question (two parallel perforated walls
-    116 mm apart: every face pair ties, 1-3 s), and asking it of every
-    pair of a box's walls cost the car's mounting 20 s for joints it then
-    did not make. The meshes' floor (distance less both deflections) is
-    never above the exact distance, so nothing that touches is passed
-    over. Both sides whole (an occurrence or a body). The meshes are asked
-    only whether the two come within JOINT_TOUCH_MM (`within_mm`: the walk
-    stops at the first pair that might, where the minimum visits every
-    pair: docs/inspect/README.md#within-a-distance)."""
-    r = ok(d.call("measure", a=a, b=b, mode="mesh",
-                  within_mm=JOINT_TOUCH_MM), f"measure (mesh) {a} {b}")
-    if not r["within"]:
-        return None
-    return contact(d, a, b)
-
-
-def face_at(d, lf, w, toward=None, tol=0.05):
-    """The face of leaf `lf` through world point `w`; where several meet
-    there (an edge), the one whose outward normal points most along
-    `toward` (world)."""
-    q = Tree.local(lf, w)
-    r = d.call("query_geometry", part=lf["part"], element_type="face",
-               on_point=[float(v) for v in q], max_distance=tol)
-    m = [x for x in r.get("matches", []) if x.get("element")]
-    if not m:
-        raise SystemExit(f"no named face of {lf['part']} at {np.round(q, 3)} "
-                         f"(world {np.round(w, 2)}): {r}")
-    if len(m) > 1 and toward is not None:
-        t = lf["R"].T @ np.asarray(toward, float)
-
-        def score(x):
-            n = x.get("normal")
-            if n is None or x.get("kind") != "plane":
-                return 0.0
-            return float(np.dot(n, t))
-        m.sort(key=score, reverse=True)
-    return {"feature_id": m[0]["created_by"], "element": m[0]["element"]}
-
-
-def side(lf, face):
-    ids = list(lf["ids"])
-    s = {"occurrence": ids[0], "face": face}
-    if len(ids) > 1:
-        s["inner_path"] = ids[1:]
-    return s
-
-
 class _Docs:
-    """The project's assemblies as add_joint needs them: each assembly's
-    occurrences by id (the part each places and whether that part is an
-    assembly) and how many times each assembly is placed. Read once per
-    project and again when a chain names an occurrence not yet seen (a
-    fastener added since). Loading leaves another assembly active: the
-    caller (add_joint) sets the one it needs."""
+    """The project's assemblies as `join` needs them: each assembly's
+    occurrences by name (the parts they place) and how many times each
+    assembly is placed. Read once per project and again when a path names
+    an occurrence not yet seen. Loading leaves another assembly active:
+    the caller (join) sets the one it needs."""
 
     def __init__(self):
         self.key = None
-        self.occ = {}
+        self.named = {}
         self.kinds = {}
         self.placed = {}
 
@@ -165,17 +102,18 @@ class _Docs:
         parts = parts or d.call("list_parts")["parts"]
         by_id = {p["id"]: p["name"] for p in parts}
         self.kinds = {p["name"]: p["type"] for p in parts}
-        self.occ, self.placed = {}, {}
+        self.named, self.placed = {}, {}
         for n, k in self.kinds.items():
             if k != "assembly":
                 continue
             d.call("set_active_part", part=n)
-            self.occ[n] = {o["id"]: by_id[o["part_id"]] for o in
-                           d.call("list_occurrences")["occurrences"]}
-        for occ in self.occ.values():
-            for pn in occ.values():
+            named = {}
+            for o in d.call("list_occurrences")["occurrences"]:
+                pn = by_id[o["part_id"]]
+                named.setdefault(o["name"], []).append(pn)
                 if self.kinds.get(pn) == "assembly":
                     self.placed[pn] = self.placed.get(pn, 0) + 1
+            self.named[n] = named
         self.key = self._key(d, parts)
 
     @staticmethod
@@ -189,99 +127,83 @@ class _Docs:
         if self._key(d, parts) != self.key:
             self.load(d, parts)
 
-    def part_of(self, d, asm, oid):
-        if oid not in self.occ.get(asm, {}):
-            self.load(d)
-        return self.occ.get(asm, {}).get(oid)
-
 
 _DOCS = _Docs()
 
 
-def _chain(s):
-    return [s["occurrence"]] + list(s.get("inner_path") or [])
-
-
-def _rebased(s, k):
-    """Side `s` with its id chain started k ids further in."""
-    c = _chain(s)[k:]
-    out = {kk: v for kk, v in s.items()
-           if kk not in ("occurrence", "inner_path")}
-    out["occurrence"] = c[0]
-    if len(c) > 1:
-        out["inner_path"] = c[1:]
-    return out
-
-
-def joint_home(d, top, a, b):
-    """Where a joint between sides a and b (id chains from assembly `top`)
-    belongs: the lowest sub-assembly both chains pass through, placed once
-    in the project (a sub-assembly placed twice would carry the joint into
-    both placements). Returns (that assembly's name, ids to drop)."""
-    ca, cb = _chain(a), _chain(b)
+def path_home(d, top, paths):
+    """Where a joint between leaves named by `paths` (paths of names from
+    assembly `top`) belongs: the lowest sub-assembly every path passes
+    through, placed once in the project (a sub-assembly placed twice
+    would carry the joint into both placements). Returns (that assembly's name, names to drop)."""
+    parts = [p.split("/") for p in paths]
     _DOCS.fresh(d)
     home, k = top, 0
-    while k < min(len(ca), len(cb)) - 1 and ca[k] == cb[k]:
-        if not isinstance(ca[k], int):
-            break                       # a name, not an id: stay
-        pn = _DOCS.part_of(d, home, ca[k])
-        if pn is None or _DOCS.kinds.get(pn) != "assembly" or \
-                _DOCS.placed.get(pn, 0) != 1:
+    while all(len(p) > k + 1 for p in parts) and \
+            len({p[k] for p in parts}) == 1:
+        if parts[0][k] not in _DOCS.named.get(home, {}):
+            _DOCS.load(d)               # placed since it was read
+        pn = _DOCS.named.get(home, {}).get(parts[0][k], [])
+        if len(pn) != 1 or _DOCS.kinds.get(pn[0]) != "assembly" or \
+                _DOCS.placed.get(pn[0], 0) != 1:
             break
-        home, k = pn, k + 1
+        home, k = pn[0], k + 1
     return home, k
 
 
-def add_joint(d, top, kind, name, a, b, **extra):
-    """The one place the car's joints are authored: a joint mate between
-    sides a and b ({occurrence, inner_path?, face?}, ids from assembly
-    `top`) in the lowest common sub-assembly's own document
-    (`joint_home`), not in `top`, when both sides lie in one placement:
-    a joint inside a rigid placement belongs to what is placed. Raises
-    the app's refusal (lobole's error). Returns the app's answer with
-    `home`, the assembly it went into. `extra` (all, weld) passes on."""
-    home, k = joint_home(d, top, a, b)
+def join(d, top, kind, name, a, b=None, all=True, per_body=False,
+         dry_run=False):
+    """A joint mate (weld, bond, press, clamp, clip) wherever a leaf under
+    one of the paths `a` touches one under `b` (paths of names from
+    assembly `top`; `b` None joins `a`'s leaves with each other): the
+    app's joined sets (add_mate {joint, a: [...], b: [...]},
+    docs/assemblies/README.md#joints-and-attachment) find the touching
+    faces, one mate a face pair with `all`. Authored in the lowest
+    sub-assembly holding every path (`path_home`). `per_body`: every body
+    of each leaf of `a` must touch, else it is in `apart`; `dry_run`
+    answers the plan and makes nothing. Returns the
+    app's answer (`mates`, `apart`, ...: their paths from `home`) with
+    `home` and `prefix`, the path from `top` to it; a refusal raises
+    SystemExit."""
+    home, k = path_home(d, top, list(a) + list(b or []))
+
+    def rel(p):
+        return "/".join(p.split("/")[k:])
+    params = {"name": name, "joint": {"kind": kind},
+              "a": [rel(p) for p in a]}
+    if b is not None:
+        params["b"] = [rel(p) for p in b]
+    if all:
+        params["all"] = True
+    if per_body:
+        params["per_body"] = True
+    if dry_run:
+        params["dry_run"] = True
     d.call("set_active_part", part=home)
     try:
-        weld = extra.pop("weld", None)
-        r = d.request("add_mate", dict(
-            {"name": name, "a": _rebased(a, k), "b": _rebased(b, k),
-             "joint": dict({"kind": kind},
-                           **({"weld": weld} if weld else {}))}, **extra))
+        r = d.request("add_mate", params, timeout=600)
+    except Exception as e:      # noqa: BLE001 - a refusal, as before
+        raise SystemExit(f"joint {name}: {e}")
     finally:
         d.call("set_active_part", part=top)
-    if isinstance(r, dict):
-        r["home"] = home
+    r["home"] = home
+    r["prefix"] = "/".join(list(a)[0].split("/")[:k])
     return r
 
 
-def joint(d, kind, name, la, pa, lb, pb):
-    """A joint between leaf la at world point pa and leaf lb at pb (the
-    two points where they touch, from `contact`), authored where both
-    leaves are placed (`add_joint`; their id chains start from the
-    Tree's assembly)."""
-    n = np.asarray(pb, float) - np.asarray(pa, float)
-    fa = face_at(d, la, pa, toward=n if np.linalg.norm(n) > 1e-9 else None)
-    fb = face_at(d, lb, pb, toward=-n if np.linalg.norm(n) > 1e-9 else None)
-    try:
-        return add_joint(d, la["top"], kind, name, side(la, fa),
-                         side(lb, fb))
-    except SystemExit:
-        raise
-    except Exception as e:      # noqa: BLE001 - a refusal, as before
-        raise SystemExit(f"joint {name}: {e}")
+def full_path(r, p):
+    """A path in a `join` answer as a path from the caller's `top`."""
+    return f"{r['prefix']}/{p}" if r.get("prefix") else p
 
 
-def join_touching(d, kind, name, la, lb, a_body=None, b_body=None):
-    """A joint where two leaves (or one body of each, {feature_id, part}:
-    only for a leaf placed at the identity) touch; refused when they are
-    apart, naming the gap."""
-    A = a_body or {"occurrence": la["key"]}
-    B = b_body or {"occurrence": lb["key"]}
-    dist, pa, pb = contact(d, A, B)
-    if dist > JOINT_TOUCH_MM:
-        raise SystemExit(f"{name}: {dist:.3f} mm apart at {np.round(pa, 1)}")
-    return joint(d, kind, name, la, pa, lb, pb)
+def join_touching(d, kind, name, la, lb):
+    """A joint where two leaves (Tree leaves) touch, every face pair they
+    touch on; refused when they are apart, naming the gap."""
+    r = join(d, la["top"], kind, name, [la["key"]], [lb["key"]])
+    if not r.get("mates"):
+        gap = [x.get("gap_mm") for x in r.get("apart", [])]
+        raise SystemExit(f"{name}: apart ({gap} mm)")
+    return r
 
 
 def bolt(d, head, out, size, grip, std="iso4017", nut=True, length=None,

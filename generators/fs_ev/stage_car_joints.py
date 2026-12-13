@@ -79,7 +79,6 @@ def main():
     with st.step("systems: the accelerator's pivot"):
         s["accelerator_pivot"] = SS.accelerator_pivot(d, D_sys)
         s["cockpit_joints"] = SS.mount_cockpit_joints(d, D_sys)
-        SS._FACES.clear()
         jr = SS.make_joints(d, D_sys, ids, "Car", systems)
         s["joints"] = len([r for r in jr if r.get("gap_mm") is not None])
         s["joint_errors"] = [r for r in jr if r.get("error")]
