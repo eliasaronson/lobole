@@ -475,7 +475,15 @@ the stack. Two prunes keep that proportional to what the bolt goes through:
 - **Axis traversal** (`parts::TraverseAxis`, `src/core/parts/AxisStack.cpp`)
   slab-tests the four-ray bundle, in each body's local frame, against the
   body's memoized bounds and skips bodies no ray can reach (the viewport hover
-  pick's prune), and builds one `BRepClass3d_SolidClassifier` per body.
+  pick's prune), and builds one `BRepClass3d_SolidClassifier` per body. On
+  the axis itself (no hole radius) the four rays are one, cast once.
+- **Bodies side by side.** The bodies the bundle reaches are cast on workers
+  (`parallel::For`) when there are four or more: the rays and classifiers
+  only read the shapes, and the boxes they are pruned by are filled first,
+  single-threaded. Segments go back in the bodies' order and the first
+  body's exception by that order is rethrown, so the stack is the one a
+  single thread derives ("Axis traversal casts its bodies side by side",
+  `tests/test_parts.cpp`, compares them).
 
 What remains is exact OCC ray-shape intersection: a mesh first pass would
 trade exactness in the one number a fastener must get right, its length.
@@ -504,7 +512,11 @@ depends on other documents' geometry is kept honest: regeneration cannot bind
 it, so it is reported. Returns `examined`, `skipped` (a standard this build
 cannot size is not judged), `ok` and `findings`, each with its `kind`
 (`not_in_hole`, `spans_nothing`, `nut_buried`, `too_short`, `too_long`,
-`bottoms_out`, `thread_short`, and the two below).
+`bottoms_out`, `thread_short`, and the two below). The screws are judged on
+workers, each against the whole assembly as it stands, and their findings
+reported in the screws' order: the answer is a single thread's
+(`tests/test_pattern_fastener.cpp` compares them), and a car's 615 screws
+are 21 s rather than 230.
 
 Two findings judge the HOLES a screw runs through rather than its length,
 over the layers its shank crosses, hardware left out, and before the length

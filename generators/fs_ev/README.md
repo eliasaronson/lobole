@@ -99,6 +99,18 @@ What the mounting still spends: ~23 s of exact measures (the steering column
 and the damper springs ~1 s each), 14 s of bolt-hole cuts, 11 s of drawing
 views (the rear wing's 4 s), the BOM 5 s.
 
+A forced car run, timed per RPC (2026-12-13, memos cleared, a shared
+machine): 1345 -> 764 s, the receipt identical but for its timings.
+`check_fasteners` judges the car's 615 screws side by side (298 -> 16 s),
+and the axis traversal every `fit_fastener` derives from casts the bodies
+it reaches side by side (620 fits, 129 -> 61 s)
+([fitting a fastener](../../docs/parts/README.md#fitting-a-fastener-what-the-axis-crosses));
+`fs_dynamics`' spring search no longer computes the damping it discards
+(135 -> 34 s); the systems' sheets sample each layout body once and the
+panels' tabs test the frame's nodes in one pass (systems 169 -> 61 s,
+bodywork 67 -> 38 s). How the stage would split so an edit reruns only
+what follows it: [the plan](../../docs/plans/car-stage-split.md).
+
 ## Modules
 
 | module | what |
