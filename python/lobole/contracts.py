@@ -103,7 +103,7 @@ def accepts(schema, value):
         return False
 
 
-_BY_TYPE = {}
+_BY_TYPE: dict[int, tuple[list, dict, list]] = {}
 
 
 def _candidates(schema, kind):
