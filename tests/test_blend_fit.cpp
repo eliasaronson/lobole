@@ -657,11 +657,13 @@ TEST_CASE("The size that fits a tee's joint builds a round's volume",
   });
   REQUIRE_FALSE(joint.empty());
   FilletFeature* f = AddBlend(doc, joint, 0.143);
-  // The size the search named before: valid, and refused for its volume.
+  // The size the search named before: valid to BRepCheck, and refused,
+  // for the 30 mm tolerance it leaves on a vertex at the branch's end
+  // before its volume is asked
+  // (docs/modeling/README.md#a-blend-that-leaves-a-gap-is-refused).
   CHECK_FALSE(doc.Regenerate());
   INFO(f->GetError());
-  CHECK(f->GetError().find("OpenCASCADE's blend builder built a wrong "
-                           "solid") != std::string::npos);
+  CHECK(f->GetError().find("crosses itself") != std::string::npos);
   // At R2 the search keeps no wrong solid either: whatever it names builds
   // a round's volume, more than the union (the joint is concave) and under
   // the case's bound, 2 L 0.858 r^2.

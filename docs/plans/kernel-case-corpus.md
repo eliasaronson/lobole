@@ -12,9 +12,12 @@ a caller may ask for into checks with thresholds.
 body can pass every check a tool makes and be wrong. The record shows it
 happens on rows that pass: every one of the 65 matrix bodies with a loose
 entry and every one of its 160 deep failures came from an action the matrix
-judged `pass`. Among them a Draft on `golden/v116-hem-inset` that leaves a
-vertex tolerance of 1.3e154 mm, and fillets there, on
-`golden/v238-snap-hook` and on the hinge box that leave 1 to 85 mm.
+judged `pass`. A Fillet, Chamfer or Draft now refuses its own result on
+a loose entry past 1e-3 mm
+([modeling](../modeling/README.md#a-blend-that-leaves-a-gap-is-refused)),
+so its blend and draft rows among them are refused or (the hinge box's
+rounds) build clean; the
+shells, offsets and imports are what is left for the thresholds.
 
 What the record found (`tools/geometry_record.py summary` over the kernel
 cases and the matrix run with `--deep`, a 200-seed fuzz run and the NIST
@@ -87,6 +90,5 @@ bake-off; about 30300 bodies):
   nothing does not.
 - The kernel cases and the action matrix run with the thresholds (and
   `--deep`, for the record to set the next ones from), every
-  new failure rowed or explained (the hem-inset Draft and the snap hook
-  and hinge box fillets are the ones the record already names), and the
-  baseline moves only where a row is.
+  new failure rowed or explained, and the baseline moves only where a row
+  is.

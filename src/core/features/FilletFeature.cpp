@@ -25,9 +25,13 @@
 #include <TopoDS_Edge.hxx>
 #include <TopoDS_Face.hxx>
 #include <TopoDS_Vertex.hxx>
+#include <gp_Pnt.hxx>
 
 #include <algorithm>
+#include <array>
+#include <cstdio>
 #include <map>
+#include <optional>
 
 FilletFeature::FilletFeature(const std::string& name,
                              std::vector<ElementRef> edges, double radius,
@@ -37,6 +41,63 @@ FilletFeature::FilletFeature(const std::string& name,
 }
 
 namespace {
+
+// Where a picked edge ends on a seam between two faces that meet
+// tangentially (Measure::SmoothEdges), the seam not one the blend runs on:
+// "edge 'E' ends at (x, y, z) on the seam where faces 'A' and 'B' meet
+// tangentially", or empty. The end OpenCASCADE's blend builder cannot make
+// (a snap hook's flank edge on its root round, a sheet-metal relief's edge
+// on the bend's tangent line): it closes it with a vertex whose tolerance
+// reaches faces it does not bound, at every size.
+std::string TangentSeamAtEnd(const Body& body, const std::vector<int>& indices,
+                             const std::vector<std::string>& names) {
+  const TopoDS_Shape& shape = body.shape.GetShape();
+  TopTools_IndexedMapOfShape edges;
+  TopExp::MapShapes(shape, TopAbs_EDGE, edges);
+  TopTools_IndexedDataMapOfShapeListOfShape vertexEdges;
+  TopExp::MapShapesAndAncestors(shape, TopAbs_VERTEX, TopAbs_EDGE, vertexEdges);
+  const std::vector<bool> smooth = Measure::SmoothEdges(body);
+  const std::vector<topo::BlendContour> contours =
+      topo::EdgeBlendContours(body.shape, indices, EdgeBlendOp::Fillet);
+  const auto onBlend = [&](int e) {
+    if (std::find(indices.begin(), indices.end(), e) != indices.end())
+      return true;
+    for (const topo::BlendContour& c : contours)
+      if (std::find(c.edges.begin(), c.edges.end(), e) != c.edges.end())
+        return true;
+    return false;
+  };
+  for (size_t k = 0; k < indices.size(); k++) {
+    if (indices[k] < 0 || indices[k] >= edges.Extent())
+      continue;
+    TopoDS_Vertex ends[2];
+    TopExp::Vertices(TopoDS::Edge(edges(indices[k] + 1)), ends[0], ends[1]);
+    for (const TopoDS_Vertex& v : ends) {
+      if (v.IsNull() || !vertexEdges.Contains(v))
+        continue;
+      for (const TopoDS_Shape& e : vertexEdges.FindFromKey(v)) {
+        const int at = edges.FindIndex(e) - 1;
+        if (at < 0 || at >= static_cast<int>(smooth.size()) || !smooth[at] ||
+            onBlend(at))
+          continue;
+        const std::optional<std::array<int, 2>> two =
+            Measure::FacesOfEdgeAt(body, at);
+        if (!two || (*two)[0] == (*two)[1])
+          continue; // a seam of one face, or a degenerated edge
+        const std::string* a = body.elementMap.NameOf((*two)[0]);
+        const std::string* b = body.elementMap.NameOf((*two)[1]);
+        const gp_Pnt p = BRep_Tool::Pnt(v);
+        char buf[96];
+        std::snprintf(buf, sizeof buf, "(%.3f, %.3f, %.3f)", p.X(), p.Y(),
+                      p.Z());
+        return "edge '" + names[k] + "' ends at " + buf +
+               " on the seam where faces '" + (a ? *a : "?") + "' and '" +
+               (b ? *b : "?") + "' meet tangentially";
+      }
+    }
+  }
+  return {};
+}
 
 // What the blend builder would make of the picked edges, asked the way it
 // asks (ChFi3d_Builder::PerformElement): an edge with a face on one side
@@ -372,6 +433,15 @@ bool FilletFeature::Execute(RegenContext& ctx) {
   const auto unkept = [&](const CADShape& built, double size) -> std::string {
     if (const std::string bad = Measure::InvalidReasons(built); !bad.empty())
       return std::string(what) + " produced an invalid solid (" + bad + ")";
+    // Valid to BRepCheck and wrong: a round ending where two faces meet
+    // tangentially (a snap hook's flank on its root round) left a vertex
+    // whose tolerance spans the end the builder could not make
+    // (docs/modeling/README.md#a-blend-that-leaves-a-gap-is-refused).
+    if (const std::string gap =
+            Measure::LooseGap(built, Measure::kBuilderGapFloorMm);
+        !gap.empty())
+      return std::string(what) + " left a solid that crosses itself (" + gap +
+             ")";
     return wrongVolume(built, size);
   };
   // The blend at the asked size, its splits merged or (`merge` false) the
@@ -534,7 +604,20 @@ bool FilletFeature::Execute(RegenContext& ctx) {
         [&](const std::vector<size_t>& ks) {
           return subsetBuilds(ks, answer->fails);
         });
-  if (past)
+  // Nothing builds, every size leaving a solid that crosses itself where a
+  // picked edge ends on a tangent seam: that end is what to change.
+  std::string seam;
+  if (!past && !answer->fits && !answer->alsoBuilds && !answer->stopped &&
+      culprits.empty() && cause.find("crosses itself") != std::string::npos)
+    seam = TangentSeamAtEnd(*body, indices, names);
+  if (!seam.empty())
+    SetError(std::string(what) + " of " + seam +
+                 ", and OpenCASCADE's blend builder cannot end a " + what +
+                 " there at any size (down to " + fit::Mm(answer->fails) +
+                 " mm, each " + cause + "); make the " + what +
+                 " before the faces that meet there, or leave that edge sharp",
+             fit::HintOf(*answer));
+  else if (past)
     SetError(fit::BoundSentence(op, *answer, *past, failure.places) + culprits,
              fit::BoundHint(*answer));
   else

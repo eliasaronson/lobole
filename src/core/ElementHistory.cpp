@@ -19,6 +19,7 @@
 #include <BRepBuilderAPI_Copy.hxx>
 #include <BRepFilletAPI_MakeChamfer.hxx>
 #include <BRepFilletAPI_MakeFillet.hxx>
+#include <BRepLib.hxx>
 #include <BRepTools_History.hxx>
 #include <BRep_Builder.hxx>
 #include <BRep_Tool.hxx>
@@ -1030,6 +1031,22 @@ bool AddBlendEdges(Maker& mk, const TopoDS_Shape& shape,
   return false;
 }
 
+// What a blend builds on: a topology copy of the body (the builder writes
+// onto its input;
+// docs/modeling/README.md#kernel-calls-build-on-a-copy-of-the-cached-body) with
+// the continuity of every edge between faces that meet tangentially recorded on
+// it (BRepLib::EncodeRegularity). Nothing that makes a body records it, and
+// ChFi3d reads it where its own geometric test does not reach: a round of a
+// hinge knuckle's rim, whose arc runs on tangentially into the straight edge of
+// the flat the knuckle is tangent to, ended at that vertex instead of running
+// on, and left a 1.08 mm tolerance and a solid that crossed itself there. The
+// copy keeps the explorer order, and with it every index-keyed name.
+TopoDS_Shape BlendCopy(const TopoDS_Shape& shape) {
+  TopoDS_Shape copy = BRepBuilderAPI_Copy(shape, false, false).Shape();
+  BRepLib::EncodeRegularity(copy);
+  return copy;
+}
+
 // Names an edge of the builder's input by its index there: through the
 // merge's history back to the body's edge (`copy` indexes `bodyMap`).
 std::function<std::string(int)>
@@ -1065,8 +1082,7 @@ std::string EdgeBlendRefusal(const CADShape& body, const ElementMap& bodyMap,
   if (!body.IsValid() || edgeIndices.empty())
     return {};
   try {
-    const TopoDS_Shape shape =
-        BRepBuilderAPI_Copy(body.GetShape(), false, false).Shape();
+    const TopoDS_Shape shape = BlendCopy(body.GetShape());
     TopTools_IndexedMapOfShape edges;
     TopExp::MapShapes(shape, TopAbs_EDGE, edges);
     for (int idx : edgeIndices)
@@ -1114,8 +1130,7 @@ std::vector<BlendContour> EdgeBlendContours(const CADShape& body,
   try {
     // On a copy, as the build: the builder is not trusted with its input.
     // The copy keeps the edge map's order, so its indices are the body's.
-    const TopoDS_Shape shape =
-        BRepBuilderAPI_Copy(body.GetShape(), false, false).Shape();
+    const TopoDS_Shape shape = BlendCopy(body.GetShape());
     TopTools_IndexedMapOfShape edges;
     TopExp::MapShapes(shape, TopAbs_EDGE, edges);
     const auto collect = [&](auto& mk) {
@@ -1308,7 +1323,7 @@ MergedForBlend MergeBesideBlend(const TopoDS_Shape& shape,
                                        /*ConcatBSplines=*/false);
     unify.KeepShapes(keep);
     unify.Build();
-    const TopoDS_Shape merged = unify.Shape();
+    TopoDS_Shape merged = unify.Shape();
     const Handle(BRepTools_History) history = unify.History();
     if (merged.IsNull() || history.IsNull())
       return out;
@@ -1331,6 +1346,9 @@ MergedForBlend MergeBesideBlend(const TopoDS_Shape& shape,
         return out; // a picked edge the merge took: build as it is
       now.push_back(at - 1);
     }
+    // The unifier makes the faces it merges anew, without the continuity
+    // the copy was given (BlendCopy).
+    BRepLib::EncodeRegularity(merged);
     out.merged = merged;
     out.edges = std::move(now);
     out.history = history;
@@ -1345,8 +1363,7 @@ Body BlendBody(const Body& body, const std::vector<int>& edgeIndices,
   edges = edgeIndices;
   if (!body.shape.IsValid() || edgeIndices.empty())
     return body;
-  const TopoDS_Shape copy =
-      BRepBuilderAPI_Copy(body.shape.GetShape(), false, false).Shape();
+  const TopoDS_Shape copy = BlendCopy(body.shape.GetShape());
   MergedForBlend m = MergeBesideBlend(copy, edgeIndices, op);
   if (m.history.IsNull())
     return body;
@@ -1376,8 +1393,7 @@ CADShape EdgeBlendUnnamed(const CADShape& body,
     return CADShape();
   try {
     // On a copy, as EdgeBlendNamed: the builder writes onto its input.
-    const TopoDS_Shape copy =
-        BRepBuilderAPI_Copy(body.GetShape(), false, false).Shape();
+    const TopoDS_Shape copy = BlendCopy(body.GetShape());
     {
       TopTools_IndexedMapOfShape all;
       TopExp::MapShapes(copy, TopAbs_EDGE, all);
@@ -1434,8 +1450,7 @@ CADShape EdgeBlendNamed(const CADShape& body, const ElementMap& bodyMap,
     // pieces after a fillet had been tried on it (random design 33), and a
     // build that faulted part-way left it half-written for undo to serve. A
     // copy keeps the explorer order, and with it every index-keyed name.
-    const TopoDS_Shape copy =
-        BRepBuilderAPI_Copy(body.GetShape(), false, false).Shape();
+    const TopoDS_Shape copy = BlendCopy(body.GetShape());
     {
       TopTools_IndexedMapOfShape all;
       TopExp::MapShapes(copy, TopAbs_EDGE, all);

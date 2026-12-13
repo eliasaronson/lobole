@@ -1391,7 +1391,9 @@ reaches a face or edge it does not bound (`BRepExtrema_DistShapeShape` against
 non-incident faces and edges), carrying `{kind, element?, tolerance_mm,
 vertex_mm?, reason}` ("a tolerance of X mm at (x, y, z) reaches face 'N',
 which it does not bound"); `loose` is diagnostic only and does not yet fail
-`valid` or emit a `regen` warning. The watch is the RPC's alone: the
+`valid` or emit a `regen` warning; a Fillet or Chamfer refuses its
+own result on it, past 1e-3 mm
+([modeling](../modeling/README.md#a-blend-that-leaves-a-gap-is-refused)). The watch is the RPC's alone: the
 validity check every regeneration runs (`Measure::CheckGeometry` without
 `GeometryChecks::tolerances`, after a boolean, a sweep, an import) skips
 it, since it costs a distance query per loose sub-shape against every face

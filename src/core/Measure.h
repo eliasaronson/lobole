@@ -404,6 +404,19 @@ GeometryReport CheckGeometry(const CADShape& shape,
 // reshapes a body (a blend, a shell, a draft) checks before it keeps the
 // result: their builders report success on solids that cross themselves.
 std::string InvalidReasons(const CADShape& shape);
+// The `loose` watch as a builder's check (check_geometry's at its own
+// floor): the first vertex or edge whose tolerance passes `floorMm` and
+// reaches a face or edge it does not bound, as "a tolerance of 1.77 mm at
+// (2.700, 1.583, 6.000) reaches a face it does not bound"; empty if none.
+// A blend or a draft that leaves one built a solid that crosses itself
+// there, which BRepCheck passes
+// (docs/modeling/README.md#a-reshaping-feature-keeps-only-a-valid-solid).
+std::string LooseGap(const CADShape& shape, double floorMm);
+// That floor: ten times the blend builder's approximation tolerance
+// (ChFi3d_Builder's tolapp3d, 1e-4 mm). Under it a tolerance is the
+// builder's approximation; past it, on the blends and the draft the
+// geometry record found, the solid crossed itself where the tolerance was.
+inline constexpr double kBuilderGapFloorMm = 1e-3;
 
 // Tolerance (mm) stored on the edge at `edgeIndex` (MapShapes 0-based).
 std::optional<double> EdgeToleranceAt(const Body& body, int edgeIndex);

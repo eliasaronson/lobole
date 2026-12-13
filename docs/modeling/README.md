@@ -2235,8 +2235,31 @@ and what it removes grows as 22 d, not as d^2 (0.902, 0.654, 0.438, 0.320
 mm3 at 0.04, 0.029, 0.02, 0.0147 mm), so it is not a section swept along
 the edges; fuzz/24 is the sweep's.
 `tests/test_blend_fit.cpp` plants wrong volumes against a box edge's reach
-and holds the tee through the feature: R0.143 is refused for its volume,
+and holds the tee through the feature: R0.143 is refused (for the 30 mm
+tolerance it leaves, [below](#a-blend-that-leaves-a-gap-is-refused), before its
+volume is asked),
 and nothing it builds at R2 or under is kept.
+
+### A blend that leaves a gap is refused
+
+A blend can pass BRepCheck and be a solid that crosses itself: where the
+builder cannot make the blend's end, it closes it with a vertex whose
+tolerance spans what it could not build, and the tolerance reaches faces
+the vertex does not bound. `check_geometry` reports such a vertex as
+`loose` ([inspect](../inspect/README.md#geometry-checks)); a Fillet or
+Chamfer result with one past `Measure::kBuilderGapFloorMm` (1e-3 mm, ten
+times the builder's approximation tolerance) is not kept, as an invalid
+one is not (`Measure::LooseGap`), at the size asked and at every size the
+[search](#the-size-that-fits) tries. The case is a picked edge that ends on
+the seam between two faces meeting tangentially, which the edge crosses
+rather than runs on into: a snap hook's flank edge on its root round
+(golden `v238-snap-hook`, 1.77 mm at R0.61), a sheet-metal relief's edge on
+a bend's tangent line (golden `v116-hem-inset`, 84.7 mm at R0.04). No size
+builds there, and the error says which seam: "fillet of edge 'E' ends at
+(x, y, z) on the seam where faces 'A' and 'B' meet tangentially, and
+OpenCASCADE's blend builder cannot end a fillet there at any size ...;
+make the fillet before the faces that meet there, or leave that edge
+sharp" (`tests/test_fillet.cpp`).
 
 ## Kernel calls build on a copy of the cached body
 
@@ -2251,7 +2274,14 @@ tried on it (plain OpenCASCADE does the same on the exported body). Booleans
 chamfers, drafts and shells therefore build on a topology copy
 (`BRepBuilderAPI_Copy`, the geometry shared, the explorer order and so every
 index-keyed name kept), and a split runs non-destructive (its pieces are
-named fresh).
+named fresh). A blend's copy also records which edges join faces that meet
+tangentially (`BRepLib::EncodeRegularity`; nothing that makes a body
+records it): `ChFi3d` reads that where its own geometric test does not
+reach, and without it a round of the hinge box's knuckle rim, whose arc
+runs on tangentially into the edge of the flat the knuckle is tangent to,
+stopped at that vertex and left a solid crossing itself under a 1.08 mm
+tolerance; with it the round runs on along the flat's edge, as a tangent
+chain does (`tests/test_fillet.cpp`).
 
 ## One blend at a time
 

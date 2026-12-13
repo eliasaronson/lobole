@@ -2494,8 +2494,12 @@ bool CavityReachesOutside(const TopoDS_Shape& s) {
   return false;
 }
 
-std::vector<LooseTolerance> CollectLooseTolerances(const TopoDS_Shape& s) {
-  constexpr double kLooseTol = 100.0 * Precision::Confusion();
+// Every vertex and edge whose tolerance passes `kLooseTol` and reaches a
+// face or edge it does not bound; the first only when `firstOnly`.
+std::vector<LooseTolerance>
+CollectLooseTolerances(const TopoDS_Shape& s,
+                       const double kLooseTol = 100.0 * Precision::Confusion(),
+                       const bool firstOnly = false) {
   TopTools_IndexedMapOfShape vertices;
   TopTools_IndexedMapOfShape edges;
   TopExp::MapShapes(s, TopAbs_VERTEX, vertices);
@@ -2633,7 +2637,8 @@ std::vector<LooseTolerance> CollectLooseTolerances(const TopoDS_Shape& s) {
     out.push_back(std::move(item));
   };
 
-  for (int i = 1; i <= vertices.Extent(); i++) {
+  const auto done = [&] { return firstOnly && !out.empty(); };
+  for (int i = 1; i <= vertices.Extent() && !done(); i++) {
     const TopoDS_Vertex& v = TopoDS::Vertex(vertices(i));
     const double tol = BRep_Tool::Tolerance(v);
     if (tol <= kLooseTol)
@@ -2649,7 +2654,7 @@ std::vector<LooseTolerance> CollectLooseTolerances(const TopoDS_Shape& s) {
              incFaces, incEdges);
   }
 
-  for (int i = 1; i <= edges.Extent(); i++) {
+  for (int i = 1; i <= edges.Extent() && !done(); i++) {
     const TopoDS_Edge& e = TopoDS::Edge(edges(i));
     if (BRep_Tool::Degenerated(e))
       continue;
@@ -2836,6 +2841,28 @@ GeometryReport CheckGeometry(const CADShape& shape,
   }
   out.reasons.assign(reasons.begin(), reasons.end());
   return out;
+}
+
+std::string LooseGap(const CADShape& shape, double floorMm) {
+  const TopoDS_Shape& s = shape.GetShape();
+  if (s.IsNull())
+    return {};
+  try {
+    const std::vector<LooseTolerance> loose =
+        CollectLooseTolerances(s, floorMm, /*firstOnly=*/true);
+    if (loose.empty())
+      return {};
+    const LooseTolerance& l = loose.front();
+    char buf[200];
+    std::snprintf(buf, sizeof buf,
+                  "a tolerance of %.3g mm at (%.3f, %.3f, %.3f) reaches a%s "
+                  "it does not bound",
+                  l.toleranceMm, l.atMm.x, l.atMm.y, l.atMm.z,
+                  l.targetKind == "face" ? " face" : "n edge");
+    return buf;
+  } catch (const Standard_Failure&) {
+    return {};
+  }
 }
 
 std::string InvalidReasons(const CADShape& shape) {

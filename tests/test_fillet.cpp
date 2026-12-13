@@ -3,16 +3,23 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 
 #include "TestIO.h"
+#include "TestPaths.h"
 #include "core/Document.h"
 #include "core/ElementHistory.h"
 #include "core/HeavyBuild.h"
+#include "core/Measure.h"
 #include "core/features/ExtrudeFeature.h"
 #include "core/features/FilletFeature.h"
 #include "core/features/RevolveFeature.h"
 #include "core/features/SketchFeature.h"
 #include "core/io/Serialization.h"
+
+#include <BRepTools.hxx>
+#include <BRep_Builder.hxx>
+#include <ShapeAnalysis_ShapeTolerance.hxx>
 
 #include <algorithm>
 #include <array>
@@ -24,6 +31,7 @@
 #include <numbers>
 #include <string>
 
+using Catch::Matchers::ContainsSubstring;
 using Catch::Matchers::WithinAbs;
 using Catch::Matchers::WithinRel;
 namespace fs = std::filesystem;
@@ -775,4 +783,102 @@ TEST_CASE("A fillet beside spline faces is costed heavy, a box's is not",
   // naming them.
   const FilletFeature gone("F", {{pad, "no-such-edge"}}, 0.3);
   CHECK(gone.BuildCostS(box.GetBodies(), nullptr) == 0.0);
+}
+
+namespace {
+// The body's tolerance, vertices, edges and faces: what check_geometry
+// reports as max_tolerance_mm.
+double MaxTolerance(const CADShape& s) {
+  return ShapeAnalysis_ShapeTolerance().Tolerance(s.GetShape(), 1);
+}
+} // namespace
+
+// The hinge box's knuckle (generators/hinge_box): a round of its end rim,
+// R1.02. The rim's arc runs on, tangentially, into the straight edge of the
+// 45-degree flat the knuckle is tangent to, but no body records that the
+// knuckle and the flat meet tangentially, and the builder ended the round at
+// that vertex instead of running on: 10.08 mm3 removed, a vertex tolerance of
+// 1.08 mm, and a solid that crossed itself there. With the continuity
+// recorded on the builder's copy the round runs on along the flat's edge,
+// as a round of a tangent chain does.
+TEST_CASE("A round of a knuckle's rim runs on along the flat it is tangent to",
+          "[fillet]") {
+  TopoDS_Shape shape;
+  BRep_Builder builder;
+  REQUIRE(BRepTools::Read(shape,
+                          (fs::path(TestSourceDir()) /
+                           "tests/fixtures/occ/fillet-knuckle-tangent-run.brep")
+                              .string()
+                              .c_str(),
+                          builder));
+  Body body;
+  body.createdBy = 1;
+  body.shape = CADShape(shape);
+  topo::NamePrimitiveElements(body.shape, "1", body.elementMap);
+  const double r = 1.02;
+  ElementMap map;
+  std::string error;
+  const CADShape out =
+      topo::EdgeBlendNamed(body.shape, body.elementMap, {91},
+                           EdgeBlendOp::Fillet, r, 9, map, &error);
+  REQUIRE(out.IsValid());
+  CHECK(Measure::InvalidReasons(out).empty());
+  CHECK(Measure::LooseGap(out, Measure::kBuilderGapFloorMm).empty());
+  CHECK(MaxTolerance(out) < 1e-3);
+  // By hand: the corner of a 90-degree edge, r^2 (1 - pi/4), swept round the
+  // knuckle's 225-degree, R10.2 rim at its centroid's radius (Pappus; the
+  // centroid sits r (10 - 3 pi) / (12 - 3 pi) in from the corner), and along
+  // the 4.225 mm of the flat's edge the round runs on to.
+  const double section = r * r * (1.0 - std::numbers::pi / 4.0);
+  const double inset =
+      r * (10.0 - 3.0 * std::numbers::pi) / (12.0 - 3.0 * std::numbers::pi);
+  const double arc = 40.0553 / 10.2; // the rim's angle
+  const double removed = section * ((10.2 - inset) * arc + 4.22498);
+  CHECK_THAT(body.shape.Volume() - out.Volume(), WithinRel(removed, 0.02));
+}
+
+// golden/v238-snap-hook: the hook's flank edge ends at its root round, on
+// the seam where the flank meets that round tangentially. The builder cannot
+// end a round there: at every size it closed the end with a vertex whose
+// tolerance (1.77 mm at R0.61) reached faces it does not bound, a solid
+// that crossed itself, which BRepCheck passed and the part went on with.
+// So is the hem-inset golden's relief edge, ending on a bend's tangent line
+// (84.7 mm at R0.04; its chamfer BRepCheck fails). Each is refused, naming
+// the seam.
+TEST_CASE("A round that ends on a tangent seam is refused and names it",
+          "[fillet]") {
+  struct Case {
+    const char* golden;
+    const char* edge;
+    double radius;
+    const char* seam;
+  };
+  for (const Case& c :
+       {Case{"v238-snap-hook.json", "3/flank_front;U3", 0.606881,
+             "'3/root_fillet_front' and '3/flank_front' meet tangentially"},
+        Case{"v116-hem-inset.json", "3/f1/face4;U3;M3", 0.039887,
+             "meet tangentially"}}) {
+    for (const EdgeBlendOp op : {EdgeBlendOp::Fillet, EdgeBlendOp::Chamfer}) {
+      // The hem's chamfer was refused already: BRepCheck fails it.
+      if (op == EdgeBlendOp::Chamfer && c.radius < 0.1)
+        continue;
+      INFO(c.golden << " "
+                    << (op == EdgeBlendOp::Chamfer ? "chamfer" : "fillet"));
+      auto doc = testio::Load(std::string(TestSourceDir()) + "/tests/golden/" +
+                              c.golden);
+      REQUIRE(doc != nullptr);
+      REQUIRE(doc->Regenerate());
+      const double before = doc->GetBodies().at(0).shape.Volume();
+      doc->AddFeature(std::make_unique<FilletFeature>(
+          "Round", std::vector<ElementRef>{{2, c.edge}}, c.radius, op));
+      CHECK_FALSE(doc->Regenerate());
+      const std::string why =
+          doc->GetFeature(doc->FeatureCount() - 1)->GetError();
+      CHECK_THAT(why, ContainsSubstring(c.seam));
+      CHECK_THAT(why, ContainsSubstring("crosses itself"));
+      const Body& b = doc->GetBodies().at(0);
+      CHECK(b.shape.Volume() == before);
+      CHECK(MaxTolerance(b.shape) < 1e-6);
+    }
+  }
 }
