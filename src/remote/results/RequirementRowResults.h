@@ -4,6 +4,7 @@
 #pragma once
 
 #include "remote/RpcResult.h"
+#include "remote/results/AssemblyResults.h"
 #include "remote/results/CommonResults.h"
 #include "remote/results/ContactResults.h"
 #include "remote/results/MeasureResults.h"
@@ -232,6 +233,36 @@ struct ReqCheckFasteners {
 };
 LOBOLE_RESULT(ReqCheckFasteners, examined, skipped, findings, allowed, note)
 
+// fasteners: a loaded bolt's row that did not pass, as check_fasteners
+// {loads} answered it.
+struct ReqBoltRow {
+  uint64_t occurrence;
+  std::string part;
+  std::string check;
+  std::optional<double> value;
+  std::optional<double> limit;
+  std::optional<std::string> unit;
+  std::optional<std::string> why;
+  std::optional<std::string> layer;
+  std::optional<int> plane;
+};
+LOBOLE_RESULT(ReqBoltRow, occurrence, part, check, value, limit, unit, why,
+              layer, plane)
+
+// fasteners: how many bolts were loaded, their rows counted, the study and
+// load case read, and the rows that failed or were left unchecked.
+struct ReqFasteners {
+  size_t bolts;
+  BoltRowCounts rows;
+  std::optional<std::string> study;
+  std::optional<std::string> load_case;
+  std::optional<std::vector<ReqBoltRow>> failing;
+  std::optional<std::vector<ReqBoltRow>> unchecked;
+  std::optional<std::string> note;
+};
+LOBOLE_RESULT(ReqFasteners, bolts, rows, study, load_case, failing, unchecked,
+              note)
+
 struct ReqSourceFailing {
   std::string part;
   std::string why;
@@ -374,7 +405,7 @@ struct RequirementRow {
       ReqStudyProbeFace, ReqStudyProbeReadings, ReqFlexure, ReqStudyResult,
       ReqClearance, ReqContact, ReqSeal, ReqSealNone, InsertionAnswer,
       SequenceAnswer, ReqCheckFits, ReqFitClass, ReqCheckSeat, ReqBearingBore,
-      ReqSectionArea, ReqCheckFasteners, ReqSourced, ReqAttached,
+      ReqSectionArea, ReqCheckFasteners, ReqFasteners, ReqSourced, ReqAttached,
       ReqCheckLiterals, FollowerRelationCore, ReqMotionValue, MinRadiusRow,
       ContainmentAnswer, LineOfSightAnswer, ReqLineOfSightOverStudy, ReqRoute,
       ReqMotionClean, ReqCamVerify, ReqExpression, ReqReported>>

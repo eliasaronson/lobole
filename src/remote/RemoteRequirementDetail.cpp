@@ -76,6 +76,7 @@ constexpr DetailKind kDetailKinds[] = {
     {"section_area", ReadDetail<ReqSectionArea>, Shapes<ReqSectionArea>},
     {"check_fasteners", ReadDetail<ReqCheckFasteners>,
      Shapes<ReqCheckFasteners>},
+    {"fasteners", ReadDetail<ReqFasteners>, Shapes<ReqFasteners>},
     {"sourced", ReadDetail<ReqSourced>, Shapes<ReqSourced>},
     {"attached", ReadDetail<ReqAttached>, Shapes<ReqAttached>},
     {"check_literals", ReadDetail<ReqCheckLiterals>, Shapes<ReqCheckLiterals>},
