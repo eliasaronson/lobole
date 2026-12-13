@@ -121,7 +121,11 @@ nobody ordered.
   paths; two that share no node, or run in line, are refused.
 - `gap` opens either cut for the weld root: a cope on the radius, a mitre by
   moving the plane back along the member. A gap against a neighbour that is
-  not a tube is refused.
+  not a tube is refused, and so is one that makes the cutter reach itself:
+  the neighbour's own path clears its diameter (a Pipe that does not is
+  refused), but grown by the gap the cutter can run through itself where
+  the path comes back near itself, and the refusal names where and the gap
+  that would clear.
 
 Which cut a joint wants is TOPOLOGY the caller holds, not geometry the
 feature reads. A plane through the very end of a tube only shaves a wedge off
@@ -303,7 +307,7 @@ GUI: the 3D Curve and Pipe toolbar tools make members. There is no GUI for
 `tests/test_tube.cpp` (stock table, D/t rule, thinning, derived rules, die
 set, validation, every `check_tube` kind), `tests/test_cope.cpp` (neighbour
 survives, hollow neighbour cuts as solid, a cope that meets nothing, a gap on
-a non-tube, a cope onto a bend, mitres and their angles, a cope whose overlap
+a non-tube, a gap that makes the cutter cross itself, a cope onto a bend, mitres and their angles, a cope whose overlap
 an earlier cut took), `tests/test_frame.cpp`
 (every `check_frame` kind, a capped corner reported clean, a shallow coped
 diagonal triangulating its bay), `tests/test_curve3d.cpp` (bent path), and the

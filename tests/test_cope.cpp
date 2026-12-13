@@ -216,6 +216,52 @@ TEST_CASE("A cope onto a BEND says so, not 'tangent'", "[tube][cope]") {
   }
 }
 
+// A cope cuts with the neighbour's OUTSIDE grown by the gap, rebuilt from
+// its path. The run's last leg climbs from (100, 200, 0) to (100, -100, 30)
+// and passes over its first leg (along X at the origin's height), nearest
+// it 30 x 200 / hypot(300, 30) = 19.90 mm away: a 19.05 mm tube clears
+// itself there, and the run builds. Opened by a 1 mm gap the cutter is a 21.05
+// mm tube, which runs through itself; cutting with that solid is not a cope.
+// Refused, naming the gap and the place; without the gap the same cope
+// cuts.
+TEST_CASE("A cope whose gap makes the neighbour's cutter cross itself is "
+          "refused",
+          "[tube][cope]") {
+  const auto frame = [](double gap) {
+    auto doc = std::make_unique<Document>();
+    auto path = std::make_unique<CurveFeature>("Run CL", Curve3DKind::BentPath);
+    path->points = {
+        {0, 0, 0}, {200, 0, 0}, {200, 200, 0}, {100, 200, 0}, {100, -100, 30}};
+    path->radius = 30.0;
+    doc->AddFeature(std::move(path));
+    const uint64_t pathId = doc->GetFeature(doc->FeatureCount() - 1)->GetId();
+    doc->AddFeature(std::make_unique<PipeFeature>("Run", pathId, 19.05, 1.65));
+    const uint64_t run = doc->GetFeature(doc->FeatureCount() - 1)->GetId();
+    const uint64_t brace =
+        AddTube(*doc, "Brace", {50, 0, -300}, {50, 0, 0}, 12.7, 1.65);
+    REQUIRE(doc->Regenerate());
+    auto cope = std::make_unique<CopeFeature>("Cope", brace,
+                                              std::vector<uint64_t>{run});
+    cope->gap = gap;
+    doc->AddFeature(std::move(cope));
+    doc->Regenerate();
+    return doc;
+  };
+  {
+    auto doc = frame(0.0);
+    CHECK(doc->GetFeature(doc->FeatureCount() - 1)->GetError().empty());
+  }
+  {
+    auto doc = frame(1.0);
+    const std::string why =
+        doc->GetFeature(doc->FeatureCount() - 1)->GetError();
+    INFO(why);
+    CHECK(why.find("passes 19.9") != std::string::npos);
+    CHECK(why.find("with the 1 mm gap the cut is a 21.05 mm tube") !=
+          std::string::npos);
+  }
+}
+
 // ---- mitres: the cut a CORNER needs ---------------------------------------
 
 namespace {

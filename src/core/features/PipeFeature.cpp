@@ -252,6 +252,21 @@ CADShape PipeOuterSolid(const RegenContext& ctx, uint64_t pathId,
   const TopoDS_Wire spine = ResolveSweepPathWire(ctx, pathId);
   if (spine.IsNull())
     return fail(SweepPathError(ctx, pathId, "the tube's path"));
+  // The tube itself was refused if its path came back within its diameter
+  // (PipeFeature::Execute); grown by a gap, the cutter can reach itself
+  // where the tube does not, and a cut by a solid that crosses itself is
+  // not a cope.
+  if (const std::optional<SelfApproach> self = PipeSelfApproach(spine, r)) {
+    char buf[400];
+    std::snprintf(
+        buf, sizeof buf,
+        "the tube's path passes %.4g mm from itself, between %s and "
+        "%s, and with the %.4g mm gap the cut is a %.4g mm tube, "
+        "which runs through itself there: give a gap under about %.3g mm",
+        self->distance, At(self->a).c_str(), At(self->b).c_str(), extra,
+        2.0 * r, std::max(0.0, 0.5 * self->distance - 0.5 * outerDiameter));
+    return fail(buf);
+  }
   const TopoDS_Wire section = StartSectionCircle(spine, r);
   if (section.IsNull())
     return fail("could not build a section at the tube path's start");
