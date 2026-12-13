@@ -13,6 +13,7 @@
 #include "core/Feature.h"
 #include "core/MotionStudy.h"
 #include "core/MotionSweep.h"
+#include "core/MotionValue.h"
 #include "core/Occurrence.h"
 #include "core/features/SweptVolumeFeature.h"
 #include "core/io/Serialization.h"
@@ -458,5 +459,44 @@ TEST_CASE("a SweptVolume builds its envelope from the snapshot it holds",
     bad = j;
     bad["snapshot"]["extra"] = 1;
     CHECK_THROWS(DocumentIO::FeatureFromJson(bad));
+  }
+}
+
+TEST_CASE("extent: a turning bar's reach is its closed form at every sample",
+          "[motion][requirements]") {
+  // A bar 40 long, 2 square, from the axle along +X, turned 0..90 degrees:
+  // its reach along +Y is 40 sin a + cos a (the corner at (40, 1)).
+  World w;
+  w.parts[1] = BoxPart({0, -1, -1}, 40, 2, 2);
+  const uint64_t bar = w.Place("bar", 1);
+  const motion::Result run = TurnRun(bar, 0, 90.0, 10);
+  MotionStudy study;
+  study.id = 1;
+  study.driverDof = MateDof::Rotation;
+  const nlohmann::json reading = {
+      {"quantity", "extent"}, {"of", bar}, {"along", {0, 1, 0}}};
+  const motionvalue::Spec spec =
+      motionvalue::ParseSpec({{"reading", reading}, {"take", "max"}}, true);
+  const motionvalue::Series s =
+      motionvalue::Evaluate(w.asmDoc, w.Parts(), nullptr, study, run, spec);
+  REQUIRE(s.y.size() == 10);
+  CHECK(s.yUnit == "mm");
+  for (size_t i = 0; i < s.y.size(); i++) {
+    const double a = glm::radians(90.0 * double(i) / 9.0);
+    CHECK(s.y[i] == Approx(40 * std::sin(a) + std::cos(a)).margin(1e-3));
+  }
+  CHECK(motionvalue::TakeOf(s, spec).value == Approx(40.0).margin(1e-3));
+  SECTION("refused: no `along`, or an unknown key") {
+    CHECK_THROWS_WITH(
+        motionvalue::ParseSpec(
+            {{"reading", {{"quantity", "extent"}, {"of", bar}}}}, false),
+        ContainsSubstring("along"));
+    CHECK_THROWS_WITH(motionvalue::ParseSpec({{"reading",
+                                               {{"quantity", "extent"},
+                                                {"of", bar},
+                                                {"along", {0, 1, 0}},
+                                                {"at", 1}}}},
+                                             false),
+                      ContainsSubstring("at"));
   }
 }

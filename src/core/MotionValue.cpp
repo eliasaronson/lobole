@@ -3,6 +3,15 @@
 
 #include "core/MotionValue.h"
 
+#include "cad/CADKernel.h"
+#include "core/Requirements.h"
+#include "core/RouteMotion.h"
+#include "core/mesh/TriMesh.h"
+
+#include <TopLoc_Location.hxx>
+#include <gp_Quaternion.hxx>
+#include <gp_Trsf.hxx>
+
 #include "core/Angles.h"
 #include "core/io/Serialization.h"
 
@@ -403,6 +412,22 @@ Reading ReadingOf(const json& j, const std::string& what) {
              "`mate` is a mate id (list_mates), not " + j.at("mate").dump());
     r.quantity = Quantity::Mate;
     r.mate = j.at("mate").get<uint64_t>();
+  } else if (q == "extent") {
+    OnlyKeys(j, {"quantity", "of", "along"}, what);
+    need("of", "an occurrence id or id chain \"2/17\", or a list of them");
+    need("along", "the direction [x, y, z] in the assembly's frame the "
+                  "reach is measured along");
+    r.quantity = Quantity::Extent;
+    const json& of = j.at("of");
+    if (of.is_array()) {
+      if (of.empty())
+        Refuse(what, "`of` names at least one occurrence");
+      for (const json& c : of)
+        r.of.push_back(req::OccurrenceChain(c, what + ".of"));
+    } else {
+      r.of.push_back(req::OccurrenceChain(of, what + ".of"));
+    }
+    r.axis = Vec3(j.at("along"), what + ".along", true);
   } else {
     Refuse(what,
            "unknown quantity '" + q + "' (accepted: " + kQuantities + ")");
@@ -416,6 +441,7 @@ std::string UnitOf(const Reading& r, const AssemblyDocument& asmDoc) {
     return "deg";
   case Quantity::Distance:
   case Quantity::Position:
+  case Quantity::Extent:
     return "mm";
   case Quantity::Mate:
     break;
@@ -505,6 +531,10 @@ void Occurrences(const Reading& r, std::vector<uint64_t>& out) {
     OccurrencesIn(r.pa, out);
     break;
   case Quantity::Mate:
+    break;
+  case Quantity::Extent:
+    for (const std::vector<uint64_t>& chain : r.of)
+      out.push_back(chain.front());
     break;
   }
 }
@@ -660,6 +690,8 @@ ResolvedReading ResolveReading(const Reading& r, EvalContext& ctx,
     rr.mateTurns = m->type == MateType::Revolute;
     break;
   }
+  case Quantity::Extent:
+    break;
   }
   return rr;
 }
@@ -927,6 +959,55 @@ double AngleDeg(glm::dvec3 a, glm::dvec3 b,
   return angles::ToDegrees(std::acos(std::clamp(c, -1.0, 1.0)));
 }
 
+// The farthest the bodies under `r.of` reach along `r.axis` at sample `i`:
+// the assembly posed there, each body turned so the axis is X, and its
+// tight box's far side (a B-Rep's exact to its tolerance; a mesh body's
+// farthest vertex).
+double ExtentAt(const Reading& r, size_t i, EvalContext& ctx,
+                const std::string& what) {
+  const AssemblyDocument posed =
+      route::PosedAt(ctx.frames.asmDoc, *ctx.samples[i]);
+  // world -> a frame whose X is the axis: rows are the frame's axes.
+  const glm::dvec3 x = glm::normalize(*r.axis);
+  const glm::dvec3 seed =
+      std::abs(x.x) < 0.9 ? glm::dvec3(1, 0, 0) : glm::dvec3(0, 1, 0);
+  const glm::dvec3 y = glm::normalize(glm::cross(x, seed));
+  const glm::dvec3 z = glm::cross(x, y);
+  const glm::dmat3 toAxis = glm::transpose(glm::dmat3(x, y, z));
+  const glm::dquat q = glm::normalize(glm::quat_cast(toAxis));
+  gp_Trsf turn;
+  turn.SetRotation(gp_Quaternion(q.x, q.y, q.z, q.w));
+  bool any = false;
+  double reach = -std::numeric_limits<double>::max();
+  for (const std::vector<uint64_t>& chain : r.of) {
+    std::string why;
+    if (assembly::OccurrenceAtChain(posed, chain, ctx.frames.assemblies,
+                                    &why) == nullptr)
+      throw std::runtime_error(what + ": occurrence " +
+                               req::OccurrenceChainText(chain) +
+                               " does not resolve: " + why);
+    for (const Body& b : assembly::OccurrenceChainBodies(
+             posed, ctx.frames.parts, ctx.frames.assemblies, chain)) {
+      if (b.IsMesh()) {
+        for (const glm::dvec3& p : b.mesh->positions) {
+          reach = std::max(reach, glm::dot(p, x));
+          any = true;
+        }
+      } else if (!b.shape.GetShape().IsNull()) {
+        const CADShape turned(b.shape.GetShape().Moved(TopLoc_Location(turn)));
+        glm::dvec3 lo, hi;
+        turned.GetBoundingBox(lo, hi, true);
+        reach = std::max(reach, hi.x);
+        any = true;
+      }
+    }
+  }
+  if (!any)
+    throw std::runtime_error(what + ": nothing visible under the occurrences "
+                                    "it reads");
+  return reach;
+}
+
 double ReadAt(const ResolvedReading& rr, size_t i, EvalContext& ctx) {
   const Reading& r = *rr.reading;
   switch (r.quantity) {
@@ -944,6 +1025,8 @@ double ReadAt(const ResolvedReading& rr, size_t i, EvalContext& ctx) {
     const glm::dvec3 a = EvalPoint(r.pa, i, ctx, rr.what + ".a");
     return glm::dot(a, *r.axis);
   }
+  case Quantity::Extent:
+    return ExtentAt(r, i, ctx, rr.what);
   case Quantity::Mate:
     for (const motion::Sample::MateValue& mv : ctx.samples[i]->mates)
       if (mv.path.empty() && mv.mate == r.mate)

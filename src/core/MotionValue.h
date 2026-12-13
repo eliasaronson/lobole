@@ -117,7 +117,7 @@ struct Direction {
   std::variant<World, Occurrence, Velocity, SquareTo, Mirror> value;
 };
 
-enum class Quantity { Angle, Distance, Position, Mate };
+enum class Quantity { Angle, Distance, Position, Mate, Extent };
 
 struct Reading {
   Quantity quantity = Quantity::Angle;
@@ -125,6 +125,9 @@ struct Reading {
   Direction da, db;               // angle
   std::optional<glm::dvec3> axis; // angle: about; distance/position: along
   uint64_t mate = 0;              // mate
+  // extent: the occurrence chains ({12}, {2, 17}) whose bodies' farthest
+  // reach along `axis` is read (docs/requirements/README.md#motion-values)
+  std::vector<std::vector<uint64_t>> of;
 };
 
 enum class Take { At, Slope, Min, Max, Span };
@@ -140,7 +143,8 @@ struct Spec {
 };
 
 // The accepted words, for refusals.
-inline constexpr const char* kQuantities = "angle, distance, position, mate";
+inline constexpr const char* kQuantities =
+    "angle, distance, position, mate, extent";
 inline constexpr const char* kTakes = "at, slope, min, max, span";
 inline constexpr const char* kPointConstructions =
     "intersect, instant_centre, lowest_on, mirror";
