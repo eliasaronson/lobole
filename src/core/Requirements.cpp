@@ -1243,6 +1243,12 @@ json ToJson(const Requirement& r) {
   return j;
 }
 
+namespace {
+constinit DetailCheck s_detailCheck = nullptr;
+} // namespace
+
+void InstallDetailCheck(DetailCheck check) { s_detailCheck = check; }
+
 Requirement FromJson(const json& j) {
   Requirement r;
   try {
@@ -1267,6 +1273,27 @@ Requirement FromJson(const json& j) {
     Validate(r.measure, r.bound);
     if (j.contains("evidence"))
       r.evidence = EvidenceFromJson(j.at("evidence"));
+    // Evidence whose detail this build cannot read is the record of a
+    // check made by an older measure: dropped and reported, so the row
+    // reads as never checked until it is measured again -- not kept to
+    // throw when the row is answered. A `reported` row's evidence came
+    // from the caller's script, which nothing here can measure again, so
+    // its drop is not derived (it blocks a save over the file).
+    if (s_detailCheck != nullptr && r.evidence.taken &&
+        !r.evidence.detail.is_null()) {
+      try {
+        s_detailCheck(r.Kind(), r.evidence.detail);
+      } catch (const std::exception& e) {
+        readctx::Dropped("",
+                         "requirement " + std::to_string(r.id) + " '" + r.name +
+                             "': its evidence, whose detail " + e.what() +
+                             (r.Kind() == "reported"
+                                  ? "; report it again (report_evidence)"
+                                  : "; check_requirements measures it again"),
+                         r.Kind() != "reported");
+        r.evidence = Evidence{};
+      }
+    }
   } catch (const std::exception& e) {
     throw std::runtime_error("requirement " +
                              (j.is_object() && j.contains("id")

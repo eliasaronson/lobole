@@ -13,8 +13,7 @@
      "bound": {"kind": "at_least", "value": 120.0},
      "evidence": {"pass": true, "value": 151.2, "unit": "rpm",
                   "input_hash": "0x0123456789abcdef", "revision": 1,
-                  "checked_at": "2026-10-27T12:00:00Z",
-                  "detail": {"relation": 21, "touching": true}}}
+                  "checked_at": "2026-10-27T12:00:00Z"}}
   ],
   "features": [
     {"type": "Sketch", "name": "Base", "id": 1, "next_entity_id": 5,

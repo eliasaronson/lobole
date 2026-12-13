@@ -40,13 +40,7 @@
     "pass": true,
     "input_hash": "0x0123456789abcdef",
     "revision": 1,
-    "checked_at": "2026-10-18T12:00:00Z",
-    "detail": {
-     "pass": true,
-     "entry": "positive",
-     "press_mm": 10.0,
-     "interfering_mm": 9.8
-    }
+    "checked_at": "2026-10-18T12:00:00Z"
    }
   }
  ],

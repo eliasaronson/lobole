@@ -1170,9 +1170,23 @@ without its per-sample table). `kDetailKinds`
 (src/remote/RemoteRequirementDetail.cpp) gives each kind its reader; `mass`,
 `centre_of_mass`, `moment_of_inertia`, `volume`, `body_count` and `bbox`
 write none. The detail is read strictly when a measure is judged and again when a
-row is answered, so a key a measure writes that its struct lacks, or a
-detail an older file saved with a key no kind writes any more, throws
-`std::logic_error` rather than reaching a caller untyped. A `reported`
+row is answered, so a key a measure writes that its struct lacks throws
+`std::logic_error` rather than reaching a caller untyped: drift in our own
+code. A detail a FILE holds is data, not drift, and is read the same way as
+the file loads (`req::FromJson`, through the check
+RemoteRequirementDetail.cpp installs with `req::InstallDetailCheck`). Evidence
+whose detail an older build wrote in a shape no measure writes now -- a key
+none writes any more, or one every measure of the kind now writes missing --
+is DROPPED there and reported (`readctx::Dropped`, in `open_project`'s
+`dropped`), naming the requirement and the key, and the row reads as never
+checked until `check_requirements` measures it again
+(`tests/reader_cases/requirement-detail-key-no-measure-writes`). Not the
+detail alone: it is the record of the check the evidence's verdict rests
+on (a failed row's findings), so a verdict kept without it would be a
+verdict nothing can show. And not a refusal of the file: the evidence is a
+measurement this build takes again, like a saved study result that does not
+read, so its drop is derived and does not block a save -- except a
+`reported` row's, which only the caller's script can report again. A `reported`
 requirement's detail is the caller's (`report_evidence`): its `findings`
 (strings) and `values` (numbers or strings) are typed and checked when it is
 reported, the rest is answered as given.

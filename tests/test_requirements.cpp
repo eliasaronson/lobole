@@ -17,6 +17,7 @@
 #include "core/Requirements.h"
 #include "core/fem/FemStudy.h"
 #include "core/fem/SimDocument.h"
+#include "core/io/ReadContext.h"
 #include "core/io/Serialization.h"
 #include "remote/RemoteRequirements.h"
 #include "remote/RpcErrors.h"
@@ -324,7 +325,6 @@ TEST_CASE("the saved form round-trips, evidence and expressions included",
   r.evidence.revision = 4;
   r.evidence.limitMin = 120;
   r.evidence.limitMax = 200;
-  r.evidence.detail = {{"bodies", 3}};
   const json j = req::ToJson(r);
   CHECK(j.at("evidence").at("input_hash") == "0xfedcba9876543210");
   const req::Requirement back = req::FromJson(j);
@@ -337,6 +337,42 @@ TEST_CASE("the saved form round-trips, evidence and expressions included",
   json bad = j;
   bad["measure"]["kind"] = "massive";
   CHECK_THROWS_WITH(req::FromJson(bad), ContainsSubstring("massive"));
+  // Evidence holding a detail its measure does not write (a mass writes
+  // none) is the record of a check this build cannot read: dropped and
+  // reported, naming the requirement, and the row is unchecked
+  // (docs/scripting/rpc.md#a-requirements-detail).
+  json stray = j;
+  stray["evidence"]["detail"] = {{"bodies", 3}};
+  {
+    readctx::CollectDrops collect;
+    const req::Requirement dropped = req::FromJson(stray);
+    CHECK_FALSE(dropped.evidence.taken);
+    CHECK(req::ToJson(dropped).contains("evidence") == false);
+    const readctx::LoadReport report = collect.Take();
+    REQUIRE(report.drops.size() == 1);
+    CHECK(report.drops[0].derived);
+    CHECK_THAT(report.drops[0].reason,
+               ContainsSubstring("requirement 3 'mass'") &&
+                   ContainsSubstring("writes no detail"));
+  }
+  // A key the kind's struct does not hold is named.
+  json old = j;
+  old["measure"] = {{"kind", "expression"}, {"expression", "1"}};
+  old["bound"] = {{"kind", "at_least"}, {"value", 0}};
+  old["evidence"]["detail"] = {
+      {"scope", "project"}, {"inputs", json::object()}, {"worst_input", "od"}};
+  {
+    readctx::CollectDrops collect;
+    CHECK_FALSE(req::FromJson(old).evidence.taken);
+    const readctx::LoadReport report = collect.Take();
+    REQUIRE(report.drops.size() == 1);
+    CHECK_THAT(report.drops[0].reason,
+               ContainsSubstring("`worst_input`") &&
+                   ContainsSubstring("expression measure"));
+  }
+  // And what the measure does write loads with its evidence.
+  old["evidence"]["detail"].erase("worst_input");
+  CHECK(req::FromJson(old).evidence.taken);
   json dup = json::array({j, j});
   CHECK_THROWS_WITH(req::ListFromJson(dup), ContainsSubstring("share id"));
 }

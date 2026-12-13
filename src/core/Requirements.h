@@ -195,6 +195,20 @@ Evidence EvidenceFromJson(const nlohmann::json& j);
 // The saved form: {id, name, source?, revision, measure, bound, evidence?}.
 // FromJson refuses what Validate refuses: a file naming a measure this
 // build does not know loads as an error, never as some other measure.
+// Evidence whose `detail` is not what the measure kind writes
+// (docs/scripting/rpc.md#a-requirements-detail) -- the record of a check an
+// older build made, which this one would read as the kind's struct when the
+// row is answered -- is dropped as the file loads and reported
+// (readctx::Dropped, naming the requirement and the key), so the row reads
+// as never checked until it is measured again.
+//
+// The structs are the remote layer's (remote/RequirementDetail.h), which
+// installs the check (RemoteRequirementDetail.cpp); a binary without that
+// layer reads the detail as given. The check throws, naming what it could
+// not read.
+using DetailCheck = void (*)(const std::string& kind,
+                             const nlohmann::json& detail);
+void InstallDetailCheck(DetailCheck check);
 nlohmann::json ToJson(const Requirement& r);
 Requirement FromJson(const nlohmann::json& j);
 std::vector<Requirement> ListFromJson(const nlohmann::json& j);

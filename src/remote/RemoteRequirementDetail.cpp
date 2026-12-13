@@ -9,6 +9,7 @@
 // their encoders and decoders are instantiated here once, and the files that
 // answer a row (RemoteRequirements.cpp) take them from here
 // (RequirementDetail.h's extern templates).
+#include "core/Requirements.h"
 #include "remote/AnswerReadBack.h"
 #include "remote/RequirementDetail.h"
 
@@ -115,6 +116,33 @@ std::optional<Detail> RequirementDetailOf(const std::string& kind,
                            detail.dump());
   return k.read(detail);
 }
+
+namespace {
+
+// A detail saved in a file, checked as it loads (req::InstallDetailCheck):
+// the record of a check made by some build, which this one reads as the
+// kind's struct whenever the row is answered. A key no measure writes any
+// more, or one it now always writes missing, is data from the file, not
+// drift in our code, so it is said as a runtime_error naming the key (the
+// reader drops that evidence) instead of the logic_error the answer would
+// throw.
+void CheckSavedDetail(const std::string& kind, const json& detail) {
+  try {
+    (void)RequirementDetailOf(kind, detail);
+  } catch (const std::logic_error& e) {
+    std::string why = e.what();
+    constexpr std::string_view kAdvice = ": add the member";
+    if (why.ends_with(kAdvice))
+      why.resize(why.size() - kAdvice.size());
+    throw std::runtime_error("is not what the " + kind + " measure writes (" +
+                             why + ")");
+  }
+}
+
+[[maybe_unused]] const bool kDetailCheckInstalled =
+    (req::InstallDetailCheck(&CheckSavedDetail), true);
+
+} // namespace
 
 json readback::RequirementDetail(const std::string& kind, const json& detail) {
   const auto d = RequirementDetailOf(kind, detail);

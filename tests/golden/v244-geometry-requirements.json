@@ -16,8 +16,6 @@
      "evidence": {"pass": true, "value": -0.02, "unit": "deg/mm",
                   "input_hash": "0x0123456789abcdef", "revision": 1,
                   "limit_min": -0.03, "limit_max": -0.01,
-                  "detail": {"take": "slope", "at": 230.0, "sample": 12,
-                             "samples": 25},
                   "checked_at": "2026-11-29T12:00:00Z"}},
     {"id": 2, "name": "forward edges rounded (T 2.4.1)", "revision": 1,
      "measure": {"kind": "min_radius", "document": 7, "facing": [1, 0, 0],

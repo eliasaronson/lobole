@@ -835,7 +835,11 @@ branches touches two files. A lone part's file carries the list as
 `requirements` in its envelope, and reopens with them pointed at it (its
 file names no document id); a requirement naming another document keeps the
 project in the directory form. Field detail and the version are in
-[the format](../versioning/format.md).
+[the format](../versioning/format.md). Evidence whose `detail` is not what
+its measure kind writes now -- a key an older build wrote and no measure
+does -- is dropped as the file loads and reported, naming the requirement
+and the key; the row reads as never checked until it is checked again
+([a requirement's detail](../scripting/rpc.md#a-requirements-detail)).
 
 Requirements are project state, like catalogs and tab folders: an edit or a
 check marks the project dirty (`projectMetaDirty`) and is not on any tab's

@@ -1,0 +1,8 @@
+{
+  "expect": "loads",
+  "family": "part",
+  "input": "v189-expression-requirement.json",
+  "dropped": [
+    "v189-expression-requirement.json"
+  ]
+}
