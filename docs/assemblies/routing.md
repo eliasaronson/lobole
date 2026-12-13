@@ -756,7 +756,10 @@ clip_route {route, clip: {part, frame, seat, bolt?},
   cable, which follows its clip, the bore's Z is the run's direction
   turned square to the surface's normal (no more than the play: the
   `square` rule), so the seat lies flat on the surface or on a spacer
-  standing square off it; a hard line's clip lies along its straight: the surface's
+  standing square off it; a hard line's clip lies along its straight, and
+  its spacer leans with it (welded or bonded at that angle, its Z the
+  seat's normal) so the bolt through the clip's ear stays on the spacer's
+  hole: the surface's
   point under the run is found again exactly on the B-Rep (the mesh's is
   within its deflection), and the clip set at the reach off it, so a
   seat lands within a joint's touch. A site that stands off is refused
@@ -1612,7 +1615,9 @@ refused without a spacer, changing nothing, a dry run with one, and
 placed with one; given sites judged again; `fasten` without a `bolt`
 frame refused; a hose's clip on a plate leaning 3 degrees along the run
 seated flat on it, its bore in the plate's plane; a site given on a part
-held by the body of it that holds the run, not a nearer edge.
+held by the body of it that holds the run, not a nearer edge; a hard
+line's clip over that leaning plate along its straight, its spacer
+leaning with it.
 `tests/test_route_live.cpp` (`[route]`): the solver gives the run `Build`
 gives, a run that does not build its reason; destroyed with a solve in
 flight it joins its worker; clearing drops the one in flight and the one

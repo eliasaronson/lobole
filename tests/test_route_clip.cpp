@@ -58,7 +58,8 @@ struct Rig {
   uint64_t asmSlot = 0;
   uint64_t route = 0;
 
-  explicit Rig(double seatMm = 20.0, bool block = false) {
+  explicit Rig(double seatMm = 20.0, bool block = false,
+               RouteKind kind = RouteKind::Hose) {
     state.document = std::make_unique<Document>();
     state.commands = std::make_unique<CommandStack>();
     ui::EnsureParts(state);
@@ -110,7 +111,7 @@ struct Rig {
     ui::SolveActiveAssembly(state);
     Route h;
     h.name = "Hose";
-    h.kind = RouteKind::Hose;
+    h.kind = kind;
     h.section.odMm = 10.0;
     h.section.wallMm = 2.0;
     h.section.minBendRadiusMm = 40.0;
@@ -350,4 +351,45 @@ TEST_CASE("A site given on a part is held by the body of it that holds the "
   REQUIRE(out.at("clips").size() == 1);
   CHECK_THAT(out.at("clips")[0].at("stand_off_mm").get<double>(),
              WithinAbs(0.0, 1e-6));
+}
+
+TEST_CASE("A hard line's clip lies along its straight, and its spacer leans "
+          "with it",
+          "[route][route_sites]") {
+  // the seat 15 mm under the bore: a 5 mm spacer fills it; the plate turned
+  // 3 degrees about Z, so the straight leans off its top
+  Rig r(15.0, false, RouteKind::Rigid);
+  const glm::dquat q = glm::angleAxis(3.0 * M_PI / 180.0, glm::dvec3(0, 0, 1));
+  const glm::dvec3 c(500.0, -20.0, 0.0);
+  Occurrence* plate = r.state.assembly->FindById(r.plateOcc);
+  plate->orientation = q;
+  plate->position = c - q * c;
+  ui::SolveActiveAssembly(r.state);
+  const json out =
+      r.Call("clip_route",
+             {{"route", "Hose"},
+              {"clip", r.Clip()},
+              {"spacer", {{"part", "Spacer"}, {"frame", "Foot"}}},
+              {"sites", {{{"at_mm", {500.0, 0.0, 0.0}}, {"on", "Plate"}}}}});
+  REQUIRE(out.at("clips").size() == 1);
+  const json& placed = out.at("clips")[0];
+  REQUIRE(placed.contains("spacer"));
+  const Occurrence* clip =
+      r.state.assembly->FindById(placed.at("occurrence").get<uint64_t>());
+  const Occurrence* spacer =
+      r.state.assembly->FindById(placed.at("spacer").get<uint64_t>());
+  REQUIRE(clip != nullptr);
+  REQUIRE(spacer != nullptr);
+  // the bore along the straight (X), not turned onto the plate
+  const glm::dvec3 bore = clip->orientation * glm::dvec3(1, 0, 0);
+  CHECK_THAT(bore.x, WithinAbs(1.0, 1e-9));
+  // the spacer's Z is the clip seat's normal, so a bolt through the seat
+  // runs down the spacer's axis; its foot on the plate
+  const glm::dvec3 seat = clip->orientation * glm::dvec3(0, -1, 0);
+  const glm::dvec3 up = spacer->orientation * glm::dvec3(0, 0, 1);
+  CHECK_THAT(glm::dot(up, -seat), WithinAbs(1.0, 1e-9));
+  const glm::dvec3 foot = spacer->position;
+  const glm::dvec3 top = q * glm::dvec3(0, 1, 0);
+  CHECK_THAT(glm::dot(foot - c, top), WithinAbs(0.0, 0.05));
+  CHECK(placed.at("mates").size() == 2);
 }

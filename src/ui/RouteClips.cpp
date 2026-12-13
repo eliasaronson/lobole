@@ -479,9 +479,16 @@ bool ClipRoute(AppState& state, const ClipRouteAsk& ask,
             Mm(std::abs(c.standOffMm - spacerT))));
       lift += spacerT;
       // the spacer's face on the surface, its Z toward the clip, its X
-      // along the run
-      glm::dvec3 x = route::ClipAxis(r, c.direction, n);
-      x = x - glm::dot(x, n) * n;
+      // along the run. Its Z is the clip seat's normal: a hard line's clip
+      // lies along its straight, leaning off the surface by as much as the
+      // run does, and the spacer leans with it (welded or bonded at that
+      // angle) so the bolt through the clip's ear stays on the spacer's
+      // hole; a hose's or cable's clip is turned square (ClipAxis), and the
+      // spacer stands square off the surface.
+      const glm::dvec3 ax = route::ClipAxis(r, c.direction, n);
+      glm::dvec3 ns = n - glm::dot(n, ax) * ax;
+      ns = glm::length(ns) > 1e-9 ? glm::normalize(ns) : n;
+      glm::dvec3 x = ax - glm::dot(ax, ns) * ns;
       x = glm::length(x) > 1e-9
               ? glm::normalize(x)
               : glm::normalize(glm::cross(n, std::abs(n.z) < 0.9
@@ -489,9 +496,9 @@ bool ClipRoute(AppState& state, const ClipRouteAsk& ask,
                                                  : glm::dvec3(1, 0, 0)));
       glm::dmat4 w(1.0);
       w[0] = glm::dvec4(x, 0.0);
-      w[1] = glm::dvec4(glm::cross(n, x), 0.0);
-      w[2] = glm::dvec4(n, 0.0);
-      w[3] = glm::dvec4(f, 1.0);
+      w[1] = glm::dvec4(glm::cross(ns, x), 0.0);
+      w[2] = glm::dvec4(ns, 0.0);
+      w[3] = glm::dvec4(f + n * lift - ns * lift, 1.0);
       p.spacerAt = w * glm::inverse(spacerFrame);
     }
     const glm::dmat4 bore = route::ClipBoreFrame(
