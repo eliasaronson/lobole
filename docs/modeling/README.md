@@ -569,7 +569,14 @@ interference checks: [holes-and-threads.md](holes-and-threads.md#thread).
   each section's outer loop only, and lofting those alone would fill the
   rings.
 - **`Pipe`** is a circle of `outer_diameter` (hollow when `wall_thickness` >
-  0) swept along a path.
+  0) swept along a path. A path that bends tighter than the tube's radius is
+  refused, and so is one that comes back within the tube's diameter of
+  itself further along (more than half a turn of the tightest bend, pi r,
+  away along the path), naming the two places: the turns of a helix whose
+  pitch is under the diameter, where the error also names the helix's
+  pitch. `MakePipeShell` swept that tube without complaint and BRepCheck
+  passed it; it was a solid that crosses itself, which only
+  `check_geometry {deep: true}` saw (`tests/test_pipe.cpp`).
 
 All four share `SweepSectionsAlongSpine` (`SweepFeature.h`). A path or guide
 that gives no spine is reported by `SweepPathError`: when the path feature is

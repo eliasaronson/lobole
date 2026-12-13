@@ -11,8 +11,8 @@ and the action matrix, and each tool's own result row must carry what
 - `loose`: a 10 x 10 x 1 box whose corner vertex was given a tolerance of
   1.5 mm in its BREP, past the face 1 mm above it, which it does not bound:
   a `loose` entry, `max_tolerance_mm` 1.5.
-- `coil`: a pipe of 5 mm along a helix of pitch 3, its turns running
-  through each other. Every face and edge is well formed, so the plain
+- `coil`: a 5 mm circle swept along a helix of pitch 3, its turns running
+  through each other (a `Pipe` refuses that path; a `Sweep` does not ask). Every face and edge is well formed, so the plain
   check passes it; the deep check must not.
 
 The kernel cases and the matrix take the deep check only with `--deep`:
@@ -22,6 +22,7 @@ plain check they make anyway), the coil with it.
     geometry_record_smoke.py <designer-binary>
 """
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -72,9 +73,20 @@ def plant(binary, out):
             "type": "Curve3D", "name": "Helix", "kind": "helix",
             "origin": [0, 0, 0], "axis": [0, 0, 1], "radius": 11,
             "pitch": 3, "turns": 1.5})
+        # A Pipe refuses a helix tighter than the tube; a Sweep of the same
+        # circle does not ask. The helix starts at (11, 0, 0), heading
+        # (0, 2 pi 11, 3): the ring stands square to it there.
+        t = (0.0, 2 * math.pi * 11, 3.0)
+        n = math.sqrt(sum(x * x for x in t))
+        ring = d.call("add_feature", feature={
+            "type": "Sketch", "name": "Ring",
+            "plane": {"origin": [11, 0, 0], "normal": [x / n for x in t],
+                      "uAxis": [1, 0, 0]},
+            "entities": [{"type": "circle", "id": 1, "center": [0, 0],
+                          "radius": 2.5}]})
         d.call("add_feature", feature={
-            "type": "Pipe", "name": "Coil", "path_id": helix["id"],
-            "outer_diameter": 5})
+            "type": "Sweep", "name": "Coil", "profile_id": ring["id"],
+            "path_id": helix["id"]})
         g = d.call("check_geometry")
         expect(g["valid"], f"the coil passes the plain check: {g['bodies']}")
         d.call("export_brep", body=0, path=os.path.join(out, "coil.brep"))

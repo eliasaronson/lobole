@@ -1549,9 +1549,10 @@ and what the record's own calls cost per body. `geometry_record_smoke`
 puts two planted bodies through each tool and fails unless each row
 carries them: a plate whose corner vertex carries 1.5 mm of tolerance past
 the face 1 mm above it (through the kernel cases and the matrix without
-`--deep`), and a `Pipe` along a helix of a pitch smaller than its
-diameter, whose turns run through each other -- a `Pipe` builds it, and
-the plain check passes it (with `--deep`).
+`--deep`), and a 5 mm circle swept along a helix of pitch 3, whose turns
+run through each other -- a `Sweep` builds it (a `Pipe` refuses that
+path, [modeling](../modeling/README.md#3d-curves-sweep-loft-and-pipe)),
+and the plain check passes it (with `--deep`).
 ## Finding and naming geometry
 
 - `list_elements {body?, part?, max_faces?, made_by?, role?, entity?, via?, walls?}`

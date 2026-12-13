@@ -3,6 +3,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 
 #include "core/Document.h"
 #include "core/Feature.h"
@@ -13,6 +14,7 @@
 #include <cmath>
 #include <memory>
 
+using Catch::Matchers::ContainsSubstring;
 using Catch::Matchers::WithinRel;
 
 namespace {
@@ -125,4 +127,45 @@ TEST_CASE("Pipe rejects a wall thicker than the radius", "[pipe]") {
   doc.AddFeature(std::make_unique<PipeFeature>("Bad", path, 2.0, 1.5));
   CHECK_FALSE(doc.Regenerate());
   CHECK(!doc.GetFeature(doc.FeatureCount() - 1)->GetError().empty());
+}
+
+namespace {
+// A pipe of `od` along a 1.5-turn, R11 helix of `pitch`.
+std::unique_ptr<Document> Coil(double pitch, double od) {
+  auto doc = std::make_unique<Document>();
+  auto cv = std::make_unique<CurveFeature>("Helix", Curve3DKind::Helix);
+  cv->radius = 11.0;
+  cv->pitch = pitch;
+  cv->turns = 1.5;
+  doc->AddFeature(std::move(cv));
+  const uint64_t path = doc->GetFeature(doc->FeatureCount() - 1)->GetId();
+  doc->AddFeature(std::make_unique<PipeFeature>("Coil", path, od));
+  return doc;
+}
+} // namespace
+
+// The turns of a helix stand its pitch apart, so a tube wider than the
+// pitch runs through the turn before it. The sweep built that solid and
+// BRepCheck passed it; only check_geometry's deep check saw it cross itself.
+// Refused, with the pitch and the diameter; a pitch over the diameter
+// builds the tube, of the section's area times the helix's length.
+TEST_CASE("A pipe along a helix tighter than the tube is refused", "[pipe]") {
+  {
+    auto doc = Coil(3.0, 5.0);
+    CHECK_FALSE(doc->Regenerate());
+    const std::string why =
+        doc->GetFeature(doc->FeatureCount() - 1)->GetError();
+    CHECK_THAT(why, ContainsSubstring("runs through itself"));
+    CHECK_THAT(why, ContainsSubstring("its pitch, 3 mm"));
+    CHECK_THAT(why, ContainsSubstring("5 mm outer diameter"));
+    CHECK(doc->GetBodies().empty());
+  }
+  for (const double pitch : {5.2, 6.0}) {
+    auto doc = Coil(pitch, 5.0);
+    REQUIRE(doc->Regenerate());
+    REQUIRE(doc->GetBodies().size() == 1);
+    const double length = 1.5 * std::hypot(2.0 * M_PI * 11.0, pitch);
+    CHECK_THAT(doc->GetBodies()[0].shape.Volume(),
+               WithinRel(M_PI * 2.5 * 2.5 * length, 1e-4));
+  }
 }
