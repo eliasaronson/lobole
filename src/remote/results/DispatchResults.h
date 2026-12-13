@@ -318,6 +318,24 @@ LOBOLE_RESULT(CradleReport, clearance_mm, clearance_from, resolution_mm,
               resolution_note, deviation_mm, cells, estimate_s, triangles,
               tool_deflection_mm, target_deflection_mm)
 
+// A SweptVolume (SweptVolumeFeature::ReportJson): the clearance, the
+// resolution and the deviation it implies, what was swept and what it made.
+struct SweptVolumeReport {
+  double clearance_mm;
+  double resolution_mm;
+  std::optional<std::string> resolution_note;
+  double deviation_mm;
+  size_t bodies;
+  size_t poses;
+  size_t cells;
+  double estimate_s;
+  size_t triangles;
+  double volume_mm3;
+};
+LOBOLE_RESULT(SweptVolumeReport, clearance_mm, resolution_mm, resolution_note,
+              deviation_mm, bodies, poses, cells, estimate_s, triangles,
+              volume_mm3)
+
 // A mesh Boolean (BooleanFeature::ReportJson): its B-Rep operands'
 // tessellation; a B-Rep boolean reports nothing.
 struct BooleanMeshReport {

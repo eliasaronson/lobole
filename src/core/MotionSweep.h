@@ -45,6 +45,7 @@ struct SweptBody {
   std::string name; // "<occurrence path>/<body>", for messages
   std::shared_ptr<const mesh::TriMesh> mesh;
   double deflectionMm = 0.0; // what its tessellation stands off the B-Rep
+  uint64_t partId = 0;       // the part slot it is a body of (not in the bytes)
   std::vector<std::vector<glm::dmat4>> paths;
 };
 

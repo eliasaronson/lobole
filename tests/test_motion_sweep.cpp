@@ -14,6 +14,8 @@
 #include "core/MotionStudy.h"
 #include "core/MotionSweep.h"
 #include "core/Occurrence.h"
+#include "core/features/SweptVolumeFeature.h"
+#include "core/io/Serialization.h"
 #include "core/mesh/MeshBvh.h"
 
 #include <catch2/catch_approx.hpp>
@@ -381,4 +383,80 @@ TEST_CASE("a sweep's snapshot reads back as written, and refuses damage",
     CHECK_FALSE(motion::DecodeSwept(bytes.substr(0, cut), back, why));
   CHECK_FALSE(motion::DecodeSwept(bytes + "x", back, why));
   CHECK(back.empty());
+}
+
+TEST_CASE("a SweptVolume builds its envelope from the snapshot it holds",
+          "[motion][mesh][modeling]") {
+  const double R = 50.0, r = 10.0, theta = kPi / 2;
+  World w;
+  w.parts[1] = SpherePart({R, 0, 0}, r);
+  const uint64_t arm = w.Place("arm", 1);
+  const motion::Result run = TurnRun(arm, 0, 90.0, 7);
+  motion::SweepSource src;
+  src.of = {{arm}};
+  std::vector<motion::SweptBody> bodies;
+  REQUIRE(motion::Collect(w.asmDoc, w.Parts(), nullptr, {&run}, src, bodies)
+              .empty());
+  const std::string bytes = motion::EncodeSwept(bodies);
+
+  Document part;
+  auto sv = std::make_unique<SweptVolumeFeature>("Envelope");
+  sv->assembly = 7;
+  sv->studies = {3};
+  sv->of = {{arm}};
+  sv->hasClearance = true;
+  sv->clearanceMm = 2.0;
+  sv->sourceKey = SweptVolumeFeature::KeyOf(bytes);
+  sv->asset = SweptVolumeFeature::AssetNameFor(sv->sourceKey);
+  sv->assemblyName = "Arm";
+  part.SetAsset(sv->asset,
+                std::vector<unsigned char>(bytes.begin(), bytes.end()));
+  // Through the file form, so what is built is what a reopen builds.
+  const nlohmann::json j = DocumentIO::FeatureToJson(*sv);
+  CHECK(j.at("of") == nlohmann::json::array({arm}));
+  part.AddFeature(DocumentIO::FeatureFromJson(j));
+  const Feature* f = part.GetFeature(0);
+  INFO(f->GetError());
+  REQUIRE(f->GetError().empty());
+  REQUIRE(part.GetBodies().size() == 1);
+  const Body& body = part.GetBodies().front();
+  REQUIRE(body.IsMesh());
+  CHECK(body.reference); // by default: drawn and measured, never matter
+  const auto& rep = static_cast<const SweptVolumeFeature*>(f)->report;
+  CHECK(rep.built);
+  CHECK(rep.poses >= 7);
+  CHECK(std::abs(body.mesh->Volume() - PappusVolume(R, r + 2.0, theta)) <=
+        PappusArea(R, r + 2.0, theta) * rep.deviationMm);
+
+  SECTION("a snapshot that is not in the document fails it, naming it") {
+    Document bare;
+    bare.AddFeature(DocumentIO::FeatureFromJson(j));
+    CHECK_THAT(bare.GetFeature(0)->GetError(),
+               ContainsSubstring("cannot be read"));
+  }
+  SECTION("a refused take fails it with the reason") {
+    nlohmann::json refused = j;
+    refused["snapshot"] = {{"assembly_name", "Arm"},
+                           {"refusal", "sample 3 of run 1 did not solve"}};
+    Document d;
+    d.AddFeature(DocumentIO::FeatureFromJson(refused));
+    CHECK_THAT(d.GetFeature(0)->GetError(),
+               ContainsSubstring("sample 3 of run 1 did not solve"));
+  }
+  SECTION("what the file form refuses") {
+    nlohmann::json bad = j;
+    bad["of"] = nlohmann::json::array();
+    CHECK_THROWS_WITH(DocumentIO::FeatureFromJson(bad),
+                      ContainsSubstring("`of`"));
+    bad = j;
+    bad["of"] = {"arm"};
+    CHECK_THROWS(DocumentIO::FeatureFromJson(bad));
+    bad = j;
+    bad["snapshot"]["source_key"] = "0x0000000000000001";
+    CHECK_THROWS_WITH(DocumentIO::FeatureFromJson(bad),
+                      ContainsSubstring("source_key"));
+    bad = j;
+    bad["snapshot"]["extra"] = 1;
+    CHECK_THROWS(DocumentIO::FeatureFromJson(bad));
+  }
 }

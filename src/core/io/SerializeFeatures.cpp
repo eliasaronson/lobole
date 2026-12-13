@@ -8,6 +8,7 @@
 #include "core/Angles.h"
 #include "core/Feature.h"
 #include "core/InputHash.h"
+#include "core/Requirements.h"
 #include "core/ThreadStandards.h"
 #include "core/features/BaseFlangeFeature.h"
 #include "core/features/BearingFeature.h"
@@ -54,6 +55,7 @@
 #include "core/features/SphericalFeatures.h"
 #include "core/features/SplitFeature.h"
 #include "core/features/SweepFeature.h"
+#include "core/features/SweptVolumeFeature.h"
 #include "core/features/TemplateFeature.h"
 #include "core/features/ThreadFeature.h"
 #include "core/features/UnfoldFeature.h"
@@ -2045,6 +2047,37 @@ json FeatureToJson(const Feature& feature) {
       j["reference"] = true;
     if (ch->hasDeflection)
       WriteExpr(j, "deflection_mm", ch->deflectionMm);
+  } else if (auto* sv = dynamic_cast<const SweptVolumeFeature*>(&feature)) {
+    // vNEXT
+    const auto chain = [](const std::vector<uint64_t>& c) -> json {
+      if (c.size() == 1)
+        return c.front();
+      return req::OccurrenceChainText(c);
+    };
+    j["assembly"] = sv->assembly;
+    j["studies"] = sv->studies;
+    json of = json::array();
+    for (const std::vector<uint64_t>& c : sv->of)
+      of.push_back(chain(c));
+    j["of"] = of;
+    if (!sv->frame.empty())
+      j["frame"] = chain(sv->frame);
+    if (sv->hasClearance)
+      WriteExpr(j, "clearance_mm", sv->clearanceMm);
+    if (sv->hasResolution)
+      WriteExpr(j, "resolution_mm", sv->resolutionMm);
+    if (!sv->reference)
+      j["reference"] = false;
+    if (!sv->asset.empty() || !sv->refusal.empty()) {
+      json snap = {{"assembly_name", sv->assemblyName}};
+      if (!sv->asset.empty()) {
+        snap["asset"] = sv->asset;
+        snap["source_key"] = inputhash::Hex(sv->sourceKey);
+      }
+      if (!sv->refusal.empty())
+        snap["refusal"] = sv->refusal;
+      j["snapshot"] = snap;
+    }
   } else if (auto* sp = dynamic_cast<const SplitFeature*>(&feature)) {
     j["body_id"] = sp->bodyId;
     if (sp->knife == SplitKnifeKind::Face) {
@@ -3096,6 +3129,26 @@ static constexpr FeatureTypeInfo kFeatureTypes[] = {
      "clearance_mm_expr?:string, direction?:number[3], "
      "direction_expr?:string[], sweep?:bool, "
      "resolution_mm?:number, resolution_mm_expr?:string"},
+    {"SweptVolume", kVersionNEXT,
+     "assembly (an assembly slot id), studies (its motion study ids: the "
+     "union of their runs), of (occurrence ids or id chains \"2/17\": what "
+     "moves), frame? (an occurrence id or chain: every pose is taken "
+     "relative to it, so the sweep of a crank in its housing's frame is the "
+     "space the housing must leave free; absent = the assembly's frame), "
+     "clearance_mm? (+_expr; default 0, the swept surface itself: the "
+     "envelope grown by it), resolution_mm? (+_expr; default a hundredth "
+     "of the envelope's box diagonal; refused past the memory bound, naming "
+     "the one that fits), reference? (default true: drawn and measured, "
+     "left out of mass, BOM, FEM and export). One mesh body: the space the "
+     "occurrences pass through over the runs, poses added along the screw "
+     "between samples until no point moves more than a cell. The motion is "
+     "a snapshot taken at the gates, which run a study whose stored result "
+     "is not current; regeneration reads the snapshot, never the assembly. "
+     "Builds off the frame (docs/assemblies/README.md#swept-volumes)",
+     "assembly:int>=0, studies:int[], of:any[], frame?:int|string, "
+     "clearance_mm?:number, clearance_mm_expr?:string, "
+     "resolution_mm?:number, resolution_mm_expr?:string, reference?:bool, "
+     "snapshot?:any"},
     {"ConvexHull", 277,
      "sources (feature ids: bodies of the part including Derived and "
      "reference bodies, sketches with points, or Frames whose origins are "
@@ -3506,6 +3559,10 @@ std::unique_ptr<Feature> FeatureFromJson(const json& j) {
               "resolution_mm_expr"}},
             {"ConvexHull",
              {"sources", "reference", "deflection_mm", "deflection_mm_expr"}},
+            {"SweptVolume",
+             {"assembly", "studies", "of", "frame", "clearance_mm",
+              "clearance_mm_expr", "resolution_mm", "resolution_mm_expr",
+              "reference", "snapshot"}},
             {"Split",
              {"body_id", "knife", "face", "datum_id", "base_plane", "offset",
               "offset_expr"}},
@@ -4804,6 +4861,67 @@ std::unique_ptr<Feature> FeatureFromJson(const json& j) {
       cr->resolutionMm.expr = ReadExprText(j, "resolution_mm");
     }
     out = std::move(cr);
+  } else if (type == "SweptVolume") { // vNEXT
+    auto sv = std::make_unique<SweptVolumeFeature>(name);
+    sv->assembly = IdField(j, "assembly", true);
+    if (!j.contains("studies") || !j.at("studies").is_array())
+      throw std::runtime_error("SweptVolume requires `studies`: a list of the "
+                               "assembly's motion study ids");
+    sv->studies = UniqueIds(j.at("studies"), "studies");
+    if (!j.contains("of") || !j.at("of").is_array() || j.at("of").empty())
+      throw std::runtime_error(
+          "SweptVolume requires `of`: a non-empty list of occurrence ids or "
+          "id chains such as \"2/17\" (what moves)");
+    for (const json& c : j.at("of")) {
+      std::vector<uint64_t> chain = req::OccurrenceChain(c, "of");
+      if (std::find(sv->of.begin(), sv->of.end(), chain) != sv->of.end())
+        throw std::runtime_error("SweptVolume `of` names " +
+                                 req::OccurrenceChainText(chain) + " twice");
+      sv->of.push_back(std::move(chain));
+    }
+    if (j.contains("frame"))
+      sv->frame = req::OccurrenceChain(j.at("frame"), "frame");
+    const auto length = [&](const char* key, bool& has, ExprValue& v) {
+      const std::string k = key;
+      if (!j.contains(k) && !j.contains(k + "_expr"))
+        return;
+      has = true;
+      if (j.contains(k) && !j.at(k).is_number())
+        throw std::runtime_error("SweptVolume " + k +
+                                 " is a number (mm), not " + j.at(k).dump());
+      v = j.value(k, 0.0);
+      v.expr = ReadExprText(j, key);
+    };
+    length("clearance_mm", sv->hasClearance, sv->clearanceMm);
+    length("resolution_mm", sv->hasResolution, sv->resolutionMm);
+    if (j.contains("reference")) {
+      if (!j.at("reference").is_boolean())
+        throw std::runtime_error(
+            "SweptVolume reference is true or false, not " +
+            j.at("reference").dump());
+      sv->reference = j.at("reference").get<bool>();
+    }
+    if (j.contains("snapshot")) {
+      const json& snap = j.at("snapshot");
+      if (!snap.is_object())
+        throw std::runtime_error("SweptVolume snapshot is an object");
+      readctx::RefuseUnknownKeys(
+          snap, {"assembly_name", "asset", "source_key", "refusal"},
+          "snapshot");
+      sv->assemblyName = snap.value("assembly_name", std::string{});
+      sv->refusal = snap.value("refusal", std::string{});
+      if (snap.contains("asset")) {
+        sv->asset = snap.at("asset").get<std::string>();
+        if (!snap.contains("source_key") ||
+            !inputhash::FromHex(snap.at("source_key").get<std::string>(),
+                                sv->sourceKey) ||
+            sv->asset != SweptVolumeFeature::AssetNameFor(sv->sourceKey))
+          throw std::runtime_error(
+              "SweptVolume '" + name +
+              "': its snapshot's source_key does not name its asset");
+      }
+    }
+    out = std::move(sv);
   } else if (type == "ConvexHull") { // v277
     if (!j.contains("sources"))
       throw std::runtime_error(

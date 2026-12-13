@@ -12,6 +12,7 @@
 
 #include "core/features/DerivedFeature.h"
 #include "core/features/HolePatternFeature.h"
+#include "core/features/SweptVolumeFeature.h"
 #include "ui/AppState.h"
 
 #include <glm/glm.hpp>
@@ -137,6 +138,20 @@ struct LinkUpdate {
 // for a caller that solves them itself with what else it changed.
 std::vector<LinkUpdate> RefreshLinks(AppState& state, bool notice = true,
                                      bool follow = true);
+// A SweptVolume's snapshot (docs/assemblies/README.md#swept-volumes): the
+// motion of the occurrences it sweeps, taken from its assembly into `host`
+// (the part it lives in). Each study's run is its stored one when that is
+// current, else one run here, on the main thread, without the clash check
+// (kept in the session by its inputs, never installed as the study's own).
+// Refuses, in words: an assembly that is not the project's, a study it does
+// not have (naming the ones it has) or that cannot run, and everything
+// motion::Collect refuses -- and a sweep of the part it lives in, whose
+// envelope would sweep itself. On success the feature holds the snapshot
+// (asset, key, the decoded bodies) and `host` the asset; on a refusal
+// neither is touched.
+[[nodiscard]] std::string
+TakeSweep(AppState& state, SweptVolumeFeature& feature, Document& host);
+
 // "Bracket updated from Plate: Hole 2 failed" -- one line for them all.
 std::string LinksNoticeText(AppState& state,
                             const std::vector<LinkUpdate>& updates);

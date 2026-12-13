@@ -913,6 +913,13 @@ add_test(NAME motion_smoke
                  $<TARGET_FILE:designer>)
 set_tests_properties(motion_smoke PROPERTIES TIMEOUT 300)
 
+# Swept volumes (docs/assemblies/README.md#swept-volumes): an arm's sweep
+# through the real solver, the gate retaking it, the refusals.
+add_test(NAME swept_volume_smoke
+         COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/swept_volume_smoke.py
+                 $<TARGET_FILE:designer>)
+set_tests_properties(swept_volume_smoke PROPERTIES TIMEOUT 300)
+
 # What the PES pump relies on (generators/pes_pump/README.md#how-it-moves): custom axes, a
 # helix's start, a study's configuration and mate values, one clash
 # vocabulary, the section's kept half, and the Python verbs.

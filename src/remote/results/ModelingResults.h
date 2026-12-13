@@ -450,9 +450,9 @@ struct FeatureAdded : GuardedPartEdit {
   std::optional<ImportPlacementRow> placement;
   std::optional<double> scale;
   std::optional<ImportRecognitionRow> recognition;
-  std::optional<
-      std::variant<WormReport, WormWheelReport, CamProfileReport, CradleReport,
-                   BooleanMeshReport, ConvexHullReport, SnapHookReport>>
+  std::optional<std::variant<WormReport, WormWheelReport, CamProfileReport,
+                             CradleReport, BooleanMeshReport, ConvexHullReport,
+                             SnapHookReport, SweptVolumeReport>>
       report;
   std::optional<PrintedThreadRow> print;
   std::optional<FitReduced> reduced;

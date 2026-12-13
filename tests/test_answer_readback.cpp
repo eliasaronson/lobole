@@ -36,6 +36,7 @@
 #include "core/features/ImportFeature.h"
 #include "core/features/ShellFeature.h"
 #include "core/features/SnapHookFeature.h"
+#include "core/features/SweptVolumeFeature.h"
 #include "core/features/WormFeature.h"
 #include "core/fem/FemCheck.h"
 #include "core/fem/SimDocument.h"
@@ -1224,6 +1225,12 @@ TEST_CASE("A feature's report answers its type's struct on every branch",
         } else {
           read(h);
         }
+      } else if (type == "SweptVolume") {
+        SweptVolumeFeature v("Swept");
+        v.report.built = true;
+        v.report.clearanceMm = 2.0;
+        v.report.derivedResolution = branch;
+        read(v);
       } else {
         FAIL("a reporting feature type this test does not fill: add it");
       }

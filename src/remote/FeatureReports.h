@@ -21,7 +21,8 @@ namespace remote {
 
 using FeatureReport =
     std::variant<WormReport, WormWheelReport, CamProfileReport, CradleReport,
-                 BooleanMeshReport, ConvexHullReport, SnapHookReport>;
+                 BooleanMeshReport, ConvexHullReport, SnapHookReport,
+                 SweptVolumeReport>;
 
 // The feature types that report, each read as its alternative of
 // FeatureReport: the table FeatureReportOf reads, and its test iterates.

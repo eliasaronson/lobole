@@ -745,7 +745,8 @@ public:
   // type -- reaches heavy::kOffFrameS. Its Execute must read only the context's
   // bodies, the features it references (VisitFeatureRefs), the symbols and
   // the configuration, sheet-metal and print context; of the assets, only
-  // an Import's stored copy of its file (heavy::Request::assets).
+  // an Import's stored copy of its file (heavy::Request::assets) and what
+  // SeeAssets decoded into the feature.
   // `print` is the part's print process (RegenContext::print), or null: a
   // feature whose size comes from it (a Cradle's clearance) is costed at it.
   [[nodiscard]] virtual bool MayBuildOffFrame() const { return false; }
@@ -755,6 +756,15 @@ public:
     (void)input;
     (void)print;
     return 0.0;
+  }
+  // A feature whose Execute reads a document asset of its own (a
+  // SweptVolume's snapshot) decodes it here: Document::Regenerate hands its
+  // assets over before it asks BuildCostS, so the estimate, and a build off
+  // the frame (which runs on a clone, without the document), have what the
+  // feature reads. Default: it reads none.
+  virtual void
+  SeeAssets(const std::map<std::string, std::vector<unsigned char>>& assets) {
+    (void)assets;
   }
 
   // The tool solid a feature that CUTS or ADDS swept on its last Execute, for

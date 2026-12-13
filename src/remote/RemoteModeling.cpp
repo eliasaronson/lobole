@@ -43,6 +43,7 @@
 #include "core/features/ShellFeature.h"
 #include "core/features/SketchFeature.h"
 #include "core/features/SnapHookFeature.h"
+#include "core/features/SweptVolumeFeature.h"
 #include "core/features/ThreadFeature.h"
 #include "core/features/WormFeature.h"
 #include "core/io/MeshImportCost.h"
@@ -585,6 +586,7 @@ constexpr ReportingType kReportingTypes[] = {
     {"Boolean", &ReadReport<BooleanFeature, BooleanMeshReport>},
     {"ConvexHull", &ReadReport<ConvexHullFeature, ConvexHullReport>},
     {"SnapHook", &ReadReport<SnapHookFeature, SnapHookReport>},
+    {"SweptVolume", &ReadReport<SweptVolumeFeature, SweptVolumeReport>},
 };
 
 // A face or an edge named by a handle read BEFORE a later feature modified
@@ -1041,7 +1043,10 @@ static constexpr MethodDoc ModelingMethods[] = {
      "(docs/modeling/toponaming.md#following-a-modified-name). A Cradle "
      "returns "
      "`report` {clearance_mm, clearance_from, resolution_mm, deviation_mm, "
-     "cells, estimate_s, triangles}, and a Boolean with a mesh operand "
+     "cells, estimate_s, triangles}, a SweptVolume {clearance_mm, "
+     "resolution_mm, deviation_mm, bodies, poses, cells, estimate_s, "
+     "triangles, volume_mm3} (docs/assemblies/README.md#swept-volumes), and "
+     "a Boolean with a mesh operand "
      "{mesh, triangles, target_deflection_mm?, tool_deflection_mm?} "
      "(docs/modeling/README.md#cradle); a Worm or WormWheel its sizes in "
      "mm (pitch_diameter, tip_diameter, root_diameter, axial_pitch, length; "
@@ -2589,6 +2594,18 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
           !why.empty())
         throw std::runtime_error("Derived: " + why);
     }
+    // A swept volume likewise: its motion is taken from the assembly here
+    // (docs/assemblies/README.md#swept-volumes), a study run when its
+    // stored result is not current.
+    if (auto* sv = dynamic_cast<SweptVolumeFeature*>(feature.get())) {
+      if (fj.contains("snapshot"))
+        throw std::runtime_error(
+            "SweptVolume: `snapshot` is what the app takes from the "
+            "assembly, not an input: leave it out");
+      if (const std::string why = ui::TakeSweep(state, *sv, *doc); !why.empty())
+        throw std::runtime_error("SweptVolume: " + why +
+                                 ". The document is unchanged");
+    }
     // A hole-pattern copy likewise: the handler takes the source's holes
     // (docs/modeling/holes-and-threads.md#a-copy-from-another-part).
     if (auto* hp = dynamic_cast<HolePatternFeature*>(feature.get());
@@ -2935,6 +2952,22 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
                                      ". The document is unchanged");
           spec["snapshot"] = DocumentIO::FeatureToJson(*hp).at("snapshot");
           spec["source_name"] = hp->sourceName;
+        }
+      }
+      // A swept volume is taken again from its assembly when what it sweeps
+      // changed, or when it is sent without its snapshot; sent back as
+      // get_state gave it, it keeps what it holds.
+      if (auto* sv = dynamic_cast<SweptVolumeFeature*>(probe.get())) {
+        const auto* was = dynamic_cast<const SweptVolumeFeature*>(feature);
+        const bool same = was != nullptr && was->assembly == sv->assembly &&
+                          was->studies == sv->studies && was->of == sv->of &&
+                          was->frame == sv->frame;
+        if (!spec.contains("snapshot") || !same) {
+          if (const std::string why = ui::TakeSweep(state, *sv, *doc);
+              !why.empty())
+            throw std::runtime_error("SweptVolume: " + why +
+                                     ". The document is unchanged");
+          spec["snapshot"] = DocumentIO::FeatureToJson(*sv).at("snapshot");
         }
       }
       RefuseThread(*probe);

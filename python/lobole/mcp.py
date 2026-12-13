@@ -194,6 +194,17 @@ FEATURE_ROWS: list[tuple[tuple[str, ...], str]] = [
   becomes a mesh body, so do fillets and bosses BEFORE it. Builds off the
   frame; refused past its cost budget naming the resolution or triangle
   count that fits; the reply's report gives the resolution and deviation."""),
+    (("SweptVolume",), f"""- SweptVolume: {{"type": "SweptVolume", "name": str, "assembly":
+  <assembly slot id>, "studies": [<motion study ids>], "of": [<occurrence id
+  or id chain "2/17">], "frame"?: <occurrence id or chain> (poses taken
+  relative to it: the space a housing must leave free round a crank),
+  "clearance_mm"?: number (default 0, the swept surface), "resolution_mm"?:
+  number (default a hundredth of the envelope's diagonal), "reference"?:
+  bool (default true)}} — the space the occurrences pass through over the
+  studies' runs, one mesh body in this part. The motion is taken from the
+  assembly when added and at every gate (a study whose run is not current
+  is run then); a sample that did not solve is refused. Builds off the
+  frame; the reply's report gives the resolution and deviation."""),
     (("Pattern",), f"""- Pattern: {{"type": "Pattern", "name": str,
   "kind": "mirror"|"linear"|"circular", "source_id": <feature id>, ...}}
   source either CREATES a new body (Box, Revolve, a new-body Extrude, ...) —
@@ -728,7 +739,7 @@ FEATURE_INDEX = """Feature types, by family:
 - Sheet metal: BaseFlange, EdgeFlange, Hem, Jog, Fold, CornerRelief,
   NormalCut, Unfold, Refold, FlatPattern.
 - Mechanisms and frames: Worm, WormWheel, CamProfile, SnapHook, Cope (a
-  frame member cut to what it meets), Cradle (a holder shaped to a scan).
+  member cut to what it meets), Cradle (a holder for a scan), SweptVolume.
 - Standard parts from their tables: Fastener, Bearing, RodEnd /
   SphericalBearing / SphericalInnerRing, RetainingRing,
   RetainingRingGroove.

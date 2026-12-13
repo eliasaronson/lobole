@@ -426,6 +426,7 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
+| vNEXT | `SweptVolume` feature (`assembly`, `studies`, `of` [occurrence ids or id chains], `frame`?, `clearance_mm`? + `_expr`, `resolution_mm`? + `_expr`, `reference`?, `snapshot` {`assembly_name`, `asset`, `source_key`, `refusal`?}); its snapshot is an asset `swept-<key>.bin` (bodies and poses, `motion::EncodeSwept`), its body a mesh named `<id>/mesh`. Golden `vNEXT-swept-volume` |
 
 ## Paths in a project
 

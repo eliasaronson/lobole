@@ -1335,6 +1335,8 @@ bool Document::RegenerateImpl(bool bumpVersionIfUnchanged) {
       // document, a job or an earlier history already paid for is installed
       // like a hit; a document that builds off the frame stops here and asks
       // for one (docs/ui/long-operations.md#heavy-features).
+      if (!suppressed)
+        f.SeeAssets(m_assets);
       const bool heavyHere =
           !suppressed &&
           heavy::BuildsOffFrame(f, m_bodies, m_print ? &*m_print : nullptr);

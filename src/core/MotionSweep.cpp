@@ -568,6 +568,7 @@ std::string Collect(const AssemblyDocument& asmDoc,
           if (fresh) {
             SweptBody sb;
             sb.name = inst.path + "/" + body.name;
+            sb.partId = inst.partId;
             double used = 0.0;
             sb.mesh = meshop::Triangles(body, 0.0, used);
             sb.deflectionMm = used;

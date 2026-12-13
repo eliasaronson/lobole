@@ -10,11 +10,14 @@
 #include "core/Command.h"
 #include "core/DatumFrame.h"
 #include "core/Document.h"
+#include "core/InputHash.h"
+#include "core/MotionSweep.h"
 #include "core/features/HoleFeature.h"
 #include "core/features/SketchFeature.h"
 #include "core/io/ReadContext.h"
 #include "core/io/Serialization.h"
 #include "ui/AssemblyActions.h"
+#include "ui/MotionActions.h"
 #include "ui/PreviewFeature.h"
 #include "ui/SketchInteraction.h" // BeginPreparedSketch
 #include "ui/VariableActions.h"   // SolveAssembliesPlacing
@@ -917,7 +920,260 @@ std::string DerivedSketchBefore(AppState& state, uint64_t sourcePart,
   return {};
 }
 
+// ---- Swept volumes
+// -----------------------------------------------------------
+
+namespace {
+
+// The run of `study` the sweep reads: the session's or the saved one when
+// its inputs hash as they do now, else one run now without the clash check.
+std::shared_ptr<const motion::Result> CurrentRun(AppState& state,
+                                                 const AssemblyDocument& asmDoc,
+                                                 const MotionStudy& study,
+                                                 std::string& why) {
+  const assembly::PartResolver parts = PartResolverFor(state);
+  const assembly::AssemblyResolver asms = AssemblyResolverFor(state);
+  const uint64_t key = motion::InputKey(asmDoc, parts, asms, study);
+  if (auto hit = state.motionResultsByInput.Find(key))
+    return hit;
+  if (auto saved = asmDoc.MotionResult(study.id);
+      saved && saved->inputHash == key && saved->error.empty() &&
+      !saved->cancelled)
+    return saved;
+  if (const std::string no = motion::WhyNot(asmDoc, study, asms); !no.empty()) {
+    why = "study " + std::to_string(study.id) + " cannot run: " + no;
+    return nullptr;
+  }
+  // The poses are all a sweep reads: the clash check is not run for it.
+  MotionStudy poses = study;
+  poses.checkClash = false;
+  const uint64_t poseKey = motion::InputKey(asmDoc, parts, asms, poses);
+  if (auto hit = state.motionResultsByInput.Find(poseKey))
+    return hit;
+  motion::Result r =
+      motion::Run(asmDoc, parts, asms, poses, state.rpcCallerGone);
+  if (r.cancelled) {
+    why = "study " + std::to_string(study.id) + "'s run was cancelled";
+    return nullptr;
+  }
+  if (!r.error.empty()) {
+    why = "study " + std::to_string(study.id) + ": " + r.error;
+    return nullptr;
+  }
+  r.inputHash = poseKey;
+  auto run = std::make_shared<const motion::Result>(std::move(r));
+  state.motionResultsByInput.Put(poseKey, run);
+  LOG_INFO("swept volume: ran study {} ({} samples) for its poses", study.id,
+           run->samples.size());
+  return run;
+}
+
+// What a take of `f` reads, hashed: its own inputs and each study's input
+// key. Equal when nothing a take reads has moved. 0: the assembly is gone.
+uint64_t SweepStamp(AppState& state, const SweptVolumeFeature& f) {
+  const AssemblyDocument* a = AssemblyDocById(state, f.assembly);
+  if (a == nullptr)
+    return 0;
+  const assembly::PartResolver parts = PartResolverFor(state);
+  const assembly::AssemblyResolver asms = AssemblyResolverFor(state);
+  inputhash::Hasher h;
+  h.Str("sweep-stamp/1");
+  h.U64(f.assembly);
+  for (uint64_t id : f.studies) {
+    h.U64(id);
+    const MotionStudy* s = a->FindMotionStudyById(id);
+    h.U64(s ? motion::InputKey(*a, parts, asms, *s) : 0);
+  }
+  for (const auto& chain : f.of) {
+    h.Str("of");
+    for (uint64_t id : chain)
+      h.U64(id);
+  }
+  h.Str("frame");
+  for (uint64_t id : f.frame)
+    h.U64(id);
+  return h.Digest();
+}
+
+// What the last take of a feature saw, per (part instance, feature id): the
+// stamp, and what the feature held after it -- an undo that puts an older
+// snapshot back is then taken again.
+struct SweepMemo {
+  uint64_t stamp = 0;
+  uint64_t key = 0;
+  std::string refusal;
+};
+std::map<std::pair<uint64_t, uint64_t>, SweepMemo>& SweepMemos() {
+  static std::map<std::pair<uint64_t, uint64_t>, SweepMemo> memos;
+  return memos;
+}
+
+std::string AssemblyNames(AppState& state) {
+  std::string names;
+  for (const PartSlot& s : state.parts)
+    if (s.kind == DocKind::Assembly)
+      names += (names.empty() ? "" : ", ") + s.name + " (" +
+               std::to_string(s.id) + ")";
+  return names.empty() ? std::string("none") : names;
+}
+
+} // namespace
+
+std::string TakeSweep(AppState& state, SweptVolumeFeature& feature,
+                      Document& host) {
+  const Quiet quiet;
+  if (const std::string why = feature.WhyIncomplete(); !why.empty())
+    return why;
+  const AssemblyDocument* a = AssemblyDocById(state, feature.assembly);
+  if (a == nullptr)
+    return "assembly " + std::to_string(feature.assembly) +
+           " is not an assembly of this project (it has: " +
+           AssemblyNames(state) + ")";
+  std::vector<std::shared_ptr<const motion::Result>> held;
+  std::vector<const motion::Result*> runs;
+  for (uint64_t id : feature.studies) {
+    const MotionStudy* s = a->FindMotionStudyById(id);
+    if (s == nullptr) {
+      std::string have;
+      for (const MotionStudy& m : a->GetMotionStudies())
+        have += (have.empty() ? "" : ", ") + m.name + " (" +
+                std::to_string(m.id) + ")";
+      return "the assembly has no motion study " + std::to_string(id) +
+             " (it has: " + (have.empty() ? std::string("none") : have) + ")";
+    }
+    std::string why;
+    auto run = CurrentRun(state, *a, *s, why);
+    if (!run)
+      return why;
+    runs.push_back(run.get());
+    held.push_back(std::move(run));
+  }
+  motion::SweepSource src;
+  src.of = feature.of;
+  src.frame = feature.frame;
+  auto bodies = std::make_shared<std::vector<motion::SweptBody>>();
+  if (const std::string why =
+          motion::Collect(*a, PartResolverFor(state),
+                          AssemblyResolverFor(state), runs, src, *bodies);
+      !why.empty())
+    return why;
+  // Its own part among what it sweeps: the envelope, a body of that part,
+  // would be swept the next time it is taken.
+  const uint64_t hostSlot = SlotIdOf(state, host);
+  for (const motion::SweptBody& b : *bodies)
+    if (hostSlot != 0 && b.partId == hostSlot)
+      return "'" + b.name +
+             "' is this part: a part cannot hold the sweep "
+             "of itself (put the swept volume in another part)";
+  const std::string bytes = motion::EncodeSwept(*bodies);
+  const uint64_t key = SweptVolumeFeature::KeyOf(bytes);
+  const std::string name = SweptVolumeFeature::AssetNameFor(key);
+  if (host.GetAsset(name) == nullptr)
+    host.SetAsset(name, std::vector<unsigned char>(bytes.begin(), bytes.end()));
+  feature.asset = name;
+  feature.sourceKey = key;
+  feature.assemblyName = SlotName(state, feature.assembly);
+  feature.refusal.clear();
+  feature.SetSnapshot(std::move(bodies));
+  return {};
+}
+
+namespace {
+
+// Brings every SweptVolume of the project up to date with its assembly
+// (the gate's second half; RefreshLinks). A take is asked only when what it
+// reads has moved (SweepStamp); a take that gives the snapshot the feature
+// holds changes nothing, one that is refused fails the feature with why.
+void RefreshSweeps(AppState& state, std::vector<LinkUpdate>& out) {
+  const Quiet quiet;
+  for (const PartSlot& slot : state.parts) {
+    if (slot.kind != DocKind::Part)
+      continue;
+    Document* host = RawPart(state, slot.id);
+    if (host == nullptr)
+      continue;
+    std::vector<const SweptVolumeFeature*> sweeps;
+    for (const auto& f : host->GetFeatures())
+      if (const auto* sv = dynamic_cast<const SweptVolumeFeature*>(f.get()))
+        sweeps.push_back(sv);
+    if (sweeps.empty())
+      continue;
+    if (host == state.document.get() && ActivePartBusy(state))
+      continue;
+    Replacements replacements;
+    for (const SweptVolumeFeature* sv : sweeps) {
+      const uint64_t stamp = SweepStamp(state, *sv);
+      if (stamp == 0)
+        continue; // the assembly is not loaded: kept as taken
+      const std::pair<uint64_t, uint64_t> memoKey{host->InstanceId(),
+                                                  sv->GetId()};
+      auto& memos = SweepMemos();
+      if (const auto it = memos.find(memoKey);
+          it != memos.end() && it->second.stamp == stamp &&
+          it->second.key == sv->sourceKey && it->second.refusal == sv->refusal)
+        continue; // nothing it reads has moved since it was taken
+      auto updated = std::unique_ptr<SweptVolumeFeature>(
+          static_cast<SweptVolumeFeature*>(sv->Clone().release()));
+      if (const std::string why = TakeSweep(state, *updated, *host);
+          !why.empty()) {
+        updated->refusal = why;
+        updated->asset.clear();
+        updated->sourceKey = 0;
+        LOG_WARN("swept volume '{}' in '{}' not taken: {}", sv->GetName(),
+                 slot.name, why);
+      }
+      memos[memoKey] = {stamp, updated->sourceKey, updated->refusal};
+      if (updated->sourceKey == sv->sourceKey &&
+          updated->refusal == sv->refusal)
+        continue; // the same snapshot
+      replacements.emplace_back(sv->GetId(), std::move(updated));
+    }
+    if (replacements.empty())
+      continue;
+    std::map<uint64_t, std::string> errorsBefore;
+    for (const auto& f : host->GetFeatures())
+      errorsBefore[f->GetId()] = f->GetError();
+    LinkUpdate update;
+    update.partId = slot.id;
+    update.partName = slot.name;
+    for (const auto& r : replacements)
+      update.features.push_back(r.first);
+    if (const std::string why = ReplaceAll(
+            state, *host, replacements,
+            "Update " + std::to_string(replacements.size()) + " swept volumes");
+        !why.empty()) {
+      LOG_WARN("swept volumes of '{}' not updated: {}", slot.name, why);
+      continue;
+    }
+    for (const auto& f : host->GetFeatures()) {
+      const auto it = errorsBefore.find(f->GetId());
+      if (!f->GetError().empty() &&
+          (it == errorsBefore.end() || it->second.empty()))
+        update.broken.push_back({f->GetId(), f->GetName(), f->GetError()});
+    }
+    // The features retaken, after the links of the same part if any.
+    auto same = std::find_if(out.begin(), out.end(), [&](const LinkUpdate& u) {
+      return u.partId == slot.id;
+    });
+    if (same == out.end()) {
+      out.push_back(std::move(update));
+    } else {
+      same->features.insert(same->features.end(), update.features.begin(),
+                            update.features.end());
+      same->broken.insert(same->broken.end(), update.broken.begin(),
+                          update.broken.end());
+    }
+  }
+}
+
+} // namespace
+
 // ---- The gate ---------------------------------------------------------------
+
+namespace {
+std::vector<LinkUpdate> FinishGate(AppState& state, std::vector<LinkUpdate> out,
+                                   bool notice, bool follow);
+} // namespace
 
 std::vector<LinkUpdate> RefreshLinks(AppState& state, bool notice,
                                      bool follow) {
@@ -941,8 +1197,10 @@ std::vector<LinkUpdate> RefreshLinks(AppState& state, bool notice,
           RawPart(state, src) != nullptr)
         needs[slot.id].insert(src);
   }
-  if (needs.empty())
-    return out;
+  if (needs.empty()) {
+    RefreshSweeps(state, out);
+    return FinishGate(state, std::move(out), notice, follow);
+  }
   std::vector<uint64_t> order;
   std::set<uint64_t> done;
   for (bool progress = true; progress;) {
@@ -1024,6 +1282,14 @@ std::vector<LinkUpdate> RefreshLinks(AppState& state, bool notice,
                  : ", " + std::to_string(update.broken.size()) + " broken");
     out.push_back(std::move(update));
   }
+  RefreshSweeps(state, out);
+  return FinishGate(state, std::move(out), notice, follow);
+}
+
+namespace {
+
+std::vector<LinkUpdate> FinishGate(AppState& state, std::vector<LinkUpdate> out,
+                                   bool notice, bool follow) {
   // An assembly placing a part the gate updated follows it, as it follows
   // a variable edit (docs/assemblies/README.md#assemblies-follow-their-parts):
   // a pattern copy that moved its holes moves the part a pattern mate places.
@@ -1044,6 +1310,8 @@ std::vector<LinkUpdate> RefreshLinks(AppState& state, bool notice,
   return out;
 }
 
+} // namespace
+
 std::string LinksNoticeText(AppState& state,
                             const std::vector<LinkUpdate>& updates) {
   std::string text;
@@ -1054,6 +1322,8 @@ std::string LinksNoticeText(AppState& state,
         if (const Feature* d = host->FindFeatureById(id);
             d != nullptr && derived::IsLink(*d))
           sources.insert(derived::LinkSourceName(*d));
+        else if (const auto* sv = dynamic_cast<const SweptVolumeFeature*>(d))
+          sources.insert(sv->assemblyName);
     std::string from;
     for (const std::string& s : sources)
       from += (from.empty() ? "" : ", ") + s;

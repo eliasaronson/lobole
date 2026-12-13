@@ -31,6 +31,7 @@
 #include "core/features/ShellFeature.h"
 #include "core/features/SketchFeature.h"
 #include "core/features/SweepFeature.h"
+#include "core/features/SweptVolumeFeature.h"
 #include "core/fem/FemSolver.h"
 
 #include <nlohmann/json.hpp>
@@ -611,6 +612,10 @@ std::set<std::string> ReferencedAssets(const Feature& f) {
   if (auto* d = dynamic_cast<const DerivedFeature*>(&f))
     for (const DerivedBody& b : d->snapshot)
       names.insert(b.asset);
+  // A SweptVolume's snapshot of the motion it sweeps (vNEXT).
+  if (auto* sv = dynamic_cast<const SweptVolumeFeature*>(&f);
+      sv != nullptr && !sv->asset.empty())
+    names.insert(sv->asset);
   // An Import's copy of its file (v267).
   if (auto* imp = dynamic_cast<const ImportFeature*>(&f);
       imp != nullptr && !imp->stored.empty())
