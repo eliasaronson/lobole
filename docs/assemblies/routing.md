@@ -1355,6 +1355,17 @@ panel `src/ui/RoutePanel.cpp`).
 
 ## Known limits
 
+- **An opening's loops are lines and whole circles.** A part's outline is
+  its section's polygon grown by the clearance (round joins drawn as short
+  lines, within a micron outside the true arc); an arc of a circle is not
+  kept as an arc. A run crossing at an angle leaves the hull of its entry
+  and exit ellipses, which is what the wall needs, not one ellipse.
+- **An opening is solved at the pose the assembly stands in.** Over a
+  motion study, with a grommet's allowance, or from a tool in the GUI it
+  is not yet built ([the plan](../plans/pass-through-cutouts.md)); a face
+  the cut splits is not reported with the mates on it.
+- **The panel's body is named by the feature that made it** (`body_id`),
+  as `NormalCut` names its body, not by a body name.
 - **A clip site is judged on the meshes.** The nearest surface, its
   normal and whether it is an edge come from the field's meshes (a crease
   is triangles meeting at more than 30 degrees), so a finely curved face
