@@ -1211,8 +1211,33 @@ SolveStatic(const Model& m, const std::vector<Hold>& holds,
   }
   if (!CheckTies(m, holds, error))
     return std::nullopt;
+  const size_t nn = m.nodes.size();
+  // Another program's translations (Options::given): every node's
+  // translation is held where it was given, and only the rotations solved.
+  const std::vector<Given>* given = options.given;
+  std::vector<Hold> solveHolds = holds;
+  if (given) {
+    if (!m.ties.empty() || m.solid.On()) {
+      Fail(error, "a given answer is for a shell model with no ties and no "
+                  "solid elements");
+      return std::nullopt;
+    }
+    if (given->size() != cases.size()) {
+      Fail(error, "the given answer has " + std::to_string(given->size()) +
+                      " cases, and the study " + std::to_string(cases.size()));
+      return std::nullopt;
+    }
+    for (const Given& g : *given)
+      if (g.translation.size() != nn || g.reactionN.size() != nn) {
+        Fail(error, "the given answer does not cover every node");
+        return std::nullopt;
+      }
+    for (size_t i = 0; i < nn; ++i)
+      solveHolds.push_back(
+          {static_cast<int>(i), {true, true, true, false, false, false}});
+  }
   const auto t0 = std::chrono::steady_clock::now();
-  const Numbering num = Number(m, holds);
+  const Numbering num = Number(m, solveHolds);
   st.dofs = static_cast<size_t>(num.dofs);
   std::vector<Mat18> ke(m.tris.size());
   for (size_t e = 0; e < m.tris.size(); ++e)
@@ -1222,10 +1247,9 @@ SolveStatic(const Model& m, const std::vector<Hold>& holds,
   AddSolids(m, num, K);
   st.assembleSeconds = Since(t0);
   Ldlt ldlt;
-  if (!Factor(m, holds, K, ldlt, options, st, error))
+  if (num.dofs > 0 && !Factor(m, holds, K, ldlt, options, st, error))
     return std::nullopt;
 
-  const size_t nn = m.nodes.size();
   std::vector<CaseResult> out;
   for (const Case& c : cases) {
     if (options.cancelled && options.cancelled()) {
@@ -1302,12 +1326,28 @@ SolveStatic(const Model& m, const std::vector<Hold>& holds,
       CarryLoad(num.arm[t.slave], f[t.slave].data(), fc[t.master].data());
       fc[t.slave] = Dof6{};
     }
+    // The given translations' forces on the free rotations, moved to the
+    // load's side.
+    const size_t caseIndex = out.size();
+    if (given)
+      for (size_t e = 0; e < m.tris.size(); ++e) {
+        const std::array<int, 3>& t = m.tris[e];
+        for (int a = 0; a < 18; ++a) {
+          double s = 0.0;
+          for (int b = 0; b < 18; ++b)
+            if (b % 6 < 3)
+              s += ke[e][a * 18 + b] *
+                   (*given)[caseIndex].translation[t[b / 6]][b % 6];
+          fc[t[a / 6]][a % 6] -= s;
+        }
+      }
     Eigen::VectorXd F = Eigen::VectorXd::Zero(num.dofs);
     for (size_t i = 0; i < nn; ++i)
       for (int k = 0; k < 6; ++k)
         if (num.index[i][k] >= 0)
           F(num.index[i][k]) += fc[i][k];
-    Eigen::VectorXd x = ldlt.solve(F);
+    Eigen::VectorXd x =
+        num.dofs > 0 ? Eigen::VectorXd(ldlt.solve(F)) : Eigen::VectorXd();
     // Iterative refinement on the same factor: a wall many times another's
     // (an endplate beside a skin) puts K's condition where the factor's
     // rounding shows; a step or two takes it back to the arithmetic's.
@@ -1322,7 +1362,10 @@ SolveStatic(const Model& m, const std::vector<Hold>& holds,
       Fail(error, "the shell's solve did not finish (a value not finite)");
       return std::nullopt;
     }
-    const Eigen::VectorXd res = K.selfadjointView<Eigen::Lower>() * x - F;
+    const Eigen::VectorXd res =
+        num.dofs > 0
+            ? Eigen::VectorXd(K.selfadjointView<Eigen::Lower>() * x - F)
+            : Eigen::VectorXd();
     r.residual = fn > 0.0 ? res.norm() / fn : 0.0;
     if (r.residual > 1e-6) {
       char buf[240];
@@ -1338,6 +1381,10 @@ SolveStatic(const Model& m, const std::vector<Hold>& holds,
       for (int k = 0; k < 6; ++k)
         if (num.index[i][k] >= 0)
           r.u[i][k] = x(num.index[i][k]);
+    if (given)
+      for (size_t i = 0; i < nn; ++i)
+        for (int k = 0; k < 3; ++k)
+          r.u[i][k] = (*given)[caseIndex].translation[i][k];
     for (const Tie& t : m.ties)
       Carried(num.arm[t.slave], r.u[t.master].data(), r.u[t.slave].data());
 
@@ -1615,7 +1662,9 @@ SolveStatic(const Model& m, const std::vector<Hold>& holds,
     for (const Hold& h : holds)
       for (int k = 0; k < 6; ++k)
         if (h.dof[k])
-          r.reaction[h.node][k] = fint[h.node][k] - f[h.node][k];
+          r.reaction[h.node][k] = given && k < 3
+                                      ? (*given)[caseIndex].reactionN[h.node][k]
+                                      : fint[h.node][k] - f[h.node][k];
     r.top.resize(nn);
     r.mid.resize(nn);
     r.bottom.resize(nn);

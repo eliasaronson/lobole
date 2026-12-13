@@ -30,6 +30,7 @@
 #include "core/features/FrameFeature.h"
 #include "core/fem/Calculix.h"
 #include "core/fem/FemBeam.h"
+#include "core/fem/FemShell.h"
 #include "core/fem/FemSolver.h"
 #include "core/fem/FemStudy.h"
 #include "core/fem/FemThermal.h"
@@ -3566,4 +3567,244 @@ TEST_CASE("CalculiX solves a beam study's frame on B32R beams, beside the "
     CHECK(Rel(theirsEll.cases[0].u[n][k], ownEll.cases[0].u[n][k]) < 0.03);
   // Solved, the run directories are gone.
   CHECK(EntriesIn(scratch.dir / "runs") == 0);
+}
+
+// A shell study on CalculiX (docs/simulation/README.md
+// #a-shell-study-on-calculix): S6 decks of structured meshes, beside the
+// in-house shell and against the published answers the in-house element is
+// checked on (tests/test_fem_shell.cpp).
+namespace {
+
+struct ShellGrid {
+  fem::shell::Model model;
+  int n = 0;
+  int Node(int i, int j) const { return j * (n + 1) + i; }
+};
+ShellGrid MakeShellGrid(int n,
+                        const std::function<glm::dvec3(double, double)>& at,
+                        double e, double nu, double t) {
+  ShellGrid g;
+  g.n = n;
+  for (int j = 0; j <= n; ++j)
+    for (int i = 0; i <= n; ++i)
+      g.model.nodes.push_back(at(double(i) / n, double(j) / n));
+  for (int j = 0; j < n; ++j)
+    for (int i = 0; i < n; ++i) {
+      const int a = g.Node(i, j), b = g.Node(i + 1, j),
+                c = g.Node(i + 1, j + 1), d = g.Node(i, j + 1);
+      if ((i + j) % 2 == 0) {
+        g.model.tris.push_back({a, b, c});
+        g.model.tris.push_back({a, c, d});
+      } else {
+        g.model.tris.push_back({a, b, d});
+        g.model.tris.push_back({b, c, d});
+      }
+    }
+  g.model.normals.assign(g.model.nodes.size(), glm::dvec3(0.0));
+  for (const auto& tr : g.model.tris) {
+    const glm::dvec3 nn =
+        glm::cross(g.model.nodes[tr[1]] - g.model.nodes[tr[0]],
+                   g.model.nodes[tr[2]] - g.model.nodes[tr[0]]);
+    for (int k = 0; k < 3; ++k)
+      g.model.normals[tr[k]] += nn;
+  }
+  for (glm::dvec3& v : g.model.normals)
+    v = glm::normalize(v);
+  fem::Material m;
+  m.youngMPa = e;
+  m.poisson = nu;
+  g.model.sections = {fem::shell::Section::Isotropic(m, t)};
+  g.model.triSection.assign(g.model.tris.size(), 0);
+  return g;
+}
+
+fem::shell::Hold ShellHold(int node, std::initializer_list<int> dofs) {
+  fem::shell::Hold h;
+  h.node = node;
+  for (const int d : dofs)
+    h.dof[d] = true;
+  return h;
+}
+
+// CalculiX's answer completed by the in-house element, and the in-house
+// answer, for one case.
+struct ShellPair {
+  fem::shell::CaseResult theirs, own;
+};
+ShellPair SolveShellBoth(const fem::CalculixInstall& ccx, const fs::path& root,
+                         const fem::shell::Model& m,
+                         const std::vector<fem::shell::Hold>& holds,
+                         const fem::shell::Case& c) {
+  std::string err;
+  fem::SolveOptions options;
+  options.calculix = RunWith(ccx, root);
+  std::vector<fem::shell::Given> given;
+  const bool ran = fem::ShellOnCalculix(m, holds, {c}, options, given, &err);
+  INFO(err);
+  REQUIRE(ran);
+  fem::shell::Options so;
+  so.given = &given;
+  auto theirs = fem::shell::SolveStatic(m, holds, {c}, &err, so);
+  INFO(err);
+  REQUIRE(theirs);
+  auto own = fem::shell::SolveStatic(m, holds, {c}, &err);
+  REQUIRE(own);
+  return {theirs->front(), own->front()};
+}
+
+glm::dvec3 ReactionSum(const fem::shell::CaseResult& r) {
+  glm::dvec3 s(0.0);
+  for (const auto& v : r.reaction)
+    s += glm::dvec3(v[0], v[1], v[2]);
+  return s;
+}
+
+} // namespace
+
+TEST_CASE("CalculiX solves a shell model on S6: a simply supported plate",
+          "[fem][calculix][shells]") {
+  REQUIRE_CCX(ccx);
+  Scratch scratch;
+  // Timoshenko & Woinowsky-Krieger table 8: w = 0.00406 q a^4 / D.
+  const double a = 100.0, E = 210000.0, nu = 0.3, t = 1.0, q = 0.01;
+  const int n = 16;
+  ShellGrid g = MakeShellGrid(
+      n, [&](double u, double v) { return glm::dvec3(a * u, a * v, 0.0); }, E,
+      nu, t);
+  std::vector<fem::shell::Hold> holds;
+  for (int k = 0; k <= n; ++k)
+    for (const int node :
+         {g.Node(k, 0), g.Node(k, n), g.Node(0, k), g.Node(n, k)})
+      holds.push_back(ShellHold(node, {2}));
+  holds.push_back(ShellHold(g.Node(0, 0), {0, 1}));
+  holds.push_back(ShellHold(g.Node(n, 0), {1}));
+  fem::shell::Case c;
+  for (size_t e = 0; e < g.model.tris.size(); ++e)
+    c.pressure.push_back({static_cast<int>(e), q});
+  const ShellPair r =
+      SolveShellBoth(*ccx, scratch.dir / "runs", g.model, holds, c);
+  const double D = E * t * t * t / (12.0 * (1.0 - nu * nu));
+  const int mid = g.Node(n / 2, n / 2);
+  const double wTheirs = -r.theirs.u[mid][2] / (q * a * a * a * a / D);
+  const double wOwn = -r.own.u[mid][2] / (q * a * a * a * a / D);
+  std::printf("calculix shell plate: %.6g (S6), %.6g (in-house), 0.00406\n",
+              wTheirs, wOwn);
+  CHECK(wTheirs == Catch::Approx(0.00406).epsilon(0.02));
+  CHECK(Rel(wTheirs, wOwn) < 0.02);
+  // The pressure pushes against the top (+z here): down. The reactions
+  // carry all of it, read from ccx.
+  CHECK(r.theirs.u[mid][2] < 0.0);
+  CHECK(ReactionSum(r.theirs).z == Catch::Approx(q * a * a).epsilon(1e-6));
+  CHECK(std::abs(ReactionSum(r.theirs).x) < 1e-6 * q * a * a);
+  // The rotations are this element's answer to ccx's translations: at a
+  // simply supported edge's middle, the slope of the deflection.
+  CHECK(Rel(r.theirs.u[g.Node(0, n / 2)][4], r.own.u[g.Node(0, n / 2)][4]) <
+        0.03);
+}
+
+TEST_CASE("CalculiX solves a shell model on S6: MacNeal and Harder's pinched "
+          "cylinder and hemisphere",
+          "[fem][calculix][shells][slow]") {
+  REQUIRE_CCX(ccx);
+  Scratch scratch;
+  constexpr double kPi = 3.14159265358979323846;
+  SECTION("pinched cylinder with diaphragms") {
+    // R 300, L 600, t 3, E 3e6, nu 0.3, a unit pinch; 1.8248e-5 under it.
+    // An eighth, y along the axis.
+    const double R = 300.0, L = 600.0;
+    const int n = 32;
+    ShellGrid g = MakeShellGrid(
+        n,
+        [&](double u, double v) {
+          const double phi = 0.5 * kPi * v;
+          return glm::dvec3(R * std::cos(phi), 0.5 * L * u, R * std::sin(phi));
+        },
+        3e6, 0.3, 3.0);
+    std::vector<fem::shell::Hold> holds;
+    for (int j = 0; j <= n; ++j) {
+      holds.push_back(ShellHold(g.Node(0, j), {0, 2, 4})); // the diaphragm
+      holds.push_back(ShellHold(g.Node(n, j), {1, 3, 5})); // y = L/2
+    }
+    for (int i = 0; i <= n; ++i) {
+      holds.push_back(ShellHold(g.Node(i, 0), {2, 3, 4})); // z = 0
+      holds.push_back(ShellHold(g.Node(i, n), {0, 4, 5})); // x = 0
+    }
+    fem::shell::Case c;
+    c.nodal.push_back({g.Node(n, n), {0, 0, -0.25, 0, 0, 0}});
+    const ShellPair r =
+        SolveShellBoth(*ccx, scratch.dir / "runs", g.model, holds, c);
+    const double wT = -r.theirs.u[g.Node(n, n)][2];
+    const double wO = -r.own.u[g.Node(n, n)][2];
+    std::printf("calculix pinched cylinder: %.6g (S6), %.6g (in-house), "
+                "1.8248e-5\n",
+                wT, wO);
+    CHECK(wT == Catch::Approx(1.8248e-5).epsilon(0.06));
+  }
+  SECTION("pinched hemisphere with an 18 degree hole") {
+    // R 10, t 0.04, E 6.825e7, nu 0.3, forces of 2 in and out a quarter
+    // turn apart; 0.094 along the load. A quarter.
+    const double R = 10.0;
+    const int n = 32;
+    ShellGrid g = MakeShellGrid(
+        n,
+        [&](double u, double v) {
+          const double th = 0.5 * kPi * u;
+          const double ph = kPi / 2 - (kPi / 2 - 18.0 * kPi / 180.0) * v;
+          return glm::dvec3(R * std::sin(ph) * std::cos(th),
+                            R * std::sin(ph) * std::sin(th), R * std::cos(ph));
+        },
+        6.825e7, 0.3, 0.04);
+    std::vector<fem::shell::Hold> holds;
+    for (int j = 0; j <= n; ++j) {
+      holds.push_back(ShellHold(g.Node(0, j), {1, 3, 5})); // y = 0
+      holds.push_back(ShellHold(g.Node(n, j), {0, 4, 5})); // x = 0
+    }
+    holds.push_back(ShellHold(g.Node(n / 2, 0), {2}));
+    fem::shell::Case c;
+    c.nodal.push_back({g.Node(0, 0), {1.0, 0, 0, 0, 0, 0}});
+    c.nodal.push_back({g.Node(n, 0), {0, -1.0, 0, 0, 0, 0}});
+    const ShellPair r =
+        SolveShellBoth(*ccx, scratch.dir / "runs", g.model, holds, c);
+    const double wT = r.theirs.u[g.Node(0, 0)][0];
+    const double wO = r.own.u[g.Node(0, 0)][0];
+    std::printf("calculix hemisphere: %.6g (S6), %.6g (in-house), 0.094\n", wT,
+                wO);
+    CHECK(wT == Catch::Approx(0.094).epsilon(0.03));
+  }
+}
+
+TEST_CASE("CalculiX refuses a shell model it cannot write, naming what it "
+          "runs",
+          "[fem][calculix][shells]") {
+  ShellGrid g = MakeShellGrid(
+      2, [](double u, double v) { return glm::dvec3(10 * u, 10 * v, 0.0); },
+      210000.0, 0.3, 1.0);
+  CHECK(fem::ShellCalculixRefusal(g.model).empty());
+  std::string err;
+  std::ostringstream deck;
+  fem::shell::Case c;
+  fem::shell::Hold h = ShellHold(0, {0, 1, 2, 3, 4, 5});
+  REQUIRE(fem::WriteShellDeck(deck, g.model, {h}, c, "t", &err));
+  CHECK(deck.str().find("TYPE=S6") != std::string::npos);
+  CHECK(deck.str().find("*SHELL SECTION") != std::string::npos);
+  SECTION("a tie") {
+    g.model.ties.push_back({1, 0});
+    CHECK_FALSE(fem::WriteShellDeck(deck, g.model, {h}, c, "t", &err));
+    CHECK_THAT(err, Catch::Matchers::ContainsSubstring("in-house"));
+  }
+  SECTION("a laminate") {
+    fem::shell::PlyMaterial pm;
+    pm.e1 = pm.e2 = 1000;
+    pm.g12 = pm.g13 = pm.g23 = 400;
+    pm.nu12 = 0.3;
+    g.model.sections = {fem::shell::Section::Laminate({pm}, {{0, 1.0, 0.0}},
+                                                      glm::dvec3(1, 0, 0))};
+    CHECK_FALSE(fem::WriteShellDeck(deck, g.model, {h}, c, "t", &err));
+    CHECK_THAT(err, Catch::Matchers::ContainsSubstring("laminate"));
+  }
+  SECTION("a moment at a node") {
+    c.nodal.push_back({4, {0, 0, 0, 1.0, 0, 0}});
+    CHECK_FALSE(fem::WriteShellDeck(deck, g.model, {h}, c, "t", &err));
+    CHECK_THAT(err, Catch::Matchers::ContainsSubstring("moment"));
+  }
 }

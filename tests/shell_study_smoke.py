@@ -10,7 +10,8 @@ flange): set_sim_geometry {shells: [{body}]} takes one side of the sheet
 (every face joined smoothly to its largest) at the gauge's thickness, and
 list_simulations answers what that resolves to. The bracket clamped at its
 base's far rim and pushed at its flange's top rim solves as shells and as
-tet10 solids, and the two deflections agree; the result says what the
+tet10 solids (and on CalculiX's S6 where there is a ccx), and the
+deflections agree; the result says what the
 model is and what it leaves out, and survives a save and reopen. Refused,
 changing nothing: a stated wall the bracket does not have, a buckling
 study, a load a shell does not take, a shell modelling under half of a
@@ -142,6 +143,22 @@ def main():
         expect(abs(reaction[0] - 50.0) < 1e-6 * 50, reaction)
         expect("shell" in shell["receipt"]["verified_by"]["procedure"],
                shell["receipt"])
+
+        # On CalculiX's S6 shells, where this build finds a ccx: the same
+        # model, a second answer (docs/simulation/README.md
+        # #a-shell-study-on-calculix).
+        if d.call("ping").get("features", {}).get("calculix"):
+            d.call("set_study", id=sid, solver="calculix")
+            ccx = d.call("run_study", id=sid, recompute=True)
+            expect(ccx["solver"].startswith("calculix"), ccx["solver"])
+            dc = ccx["max_displacement_mm"]["value"]
+            print(f"shell_study_smoke: on CalculiX {dc:.5g} mm "
+                  f"({100 * (dc / dsh - 1):+.2f} % on the in-house shell)")
+            expect(abs(dc / dsh - 1) < 0.03, (dsh, dc))
+            rc = ccx["bodies"][0]["reactions"][0]["force_n"]
+            expect(abs(rc[0] - 50.0) < 1e-3 * 50, rc)
+            d.call("set_study", id=sid, solver="auto")
+            d.call("run_study", id=sid, recompute=True)
 
         # A study a shell does not take.
         bk = d.call("add_study", name="Buckle")["id"]

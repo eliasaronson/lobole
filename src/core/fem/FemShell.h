@@ -226,10 +226,24 @@ struct CaseResult {
   double residual = 0.0; // |K u - f| / |f| on the free DOF
 };
 
+// Another program's answer to a case (CalculiX's: docs/simulation/README.md
+// #a-shell-study-on-calculix): every node's translation, and the force the
+// supports exert at each node (N; zero where nothing holds). It prints no
+// rotations: SolveStatic solves them, each free rotation with every
+// translation held where it was given, and reads the stresses, and the
+// moments a clamp exerts, from the element as for its own answer.
+struct Given {
+  std::vector<glm::dvec3> translation;
+  std::vector<glm::dvec3> reactionN;
+};
+
 struct Options {
   // Past this many bytes the direct factor is refused before it is made
   // (its non-zeros counted exactly from the ordering); 0 = no limit.
   uint64_t factorLimitBytes = 0;
+  // One a case: the translations are these, not solved (a model with no
+  // ties and no solid elements).
+  const std::vector<Given>* given = nullptr;
   std::function<bool()> cancelled;
   // Reported what the factor will take, before it is made.
   std::function<void(uint64_t factorBytes, size_t dofs)> sized;
@@ -246,7 +260,8 @@ struct SolveStats {
 // `error`) when the supports leave the shell a rigid motion (named), when
 // the factor would not fit the limit, when an element is degenerate, when
 // a tie is malformed (a slave tied twice, a master that is a slave, a held
-// slave), or when an answer misses |K u - f| <= 1e-6 |f|.
+// slave), or when an answer misses |K u - f| <= 1e-6 |f| (with
+// `options.given`, on the rotations' rows).
 std::optional<std::vector<CaseResult>>
 SolveStatic(const Model& model, const std::vector<Hold>& holds,
             const std::vector<Case>& cases, std::string* error,

@@ -4741,7 +4741,7 @@ over the rim's area along its edge); gravity is the section's mass. Each
 support's reaction is the nodal internal force less the load over its
 nodes, with its moment. Refused, naming what is accepted
 (`fem::ShellStudyRefusal`): a buckling, thermal or topology study, a
-free-free one, CalculiX, a nonlinear or thermally loaded one, and any other
+free-free one, a modal one on CalculiX, a nonlinear or thermally loaded one, and any other
 load (torque, remote, bearing, pin, contact, a held support in a datum's
 frame or with a motion); a shell body in a bonded group, beside a contact,
 or under a symmetry cut (a roller on the cut face is the shell's way).
@@ -5043,6 +5043,64 @@ on its underside, 10 N across the plate's top: the tied model 1.2048 mm at
 tied model +0.73 % over the finest -- and a built-in Timoshenko beam
 1.1908 (the block's turn at the root is the difference).
 
+### A shell study on CalculiX
+
+`solver: calculix` runs a static shell study on ccx as a second answer
+(`fem::ShellOnCalculix`, `src/core/fem/Calculix.cpp`), as a solid's runs
+([CalculiX](#calculix)): the model -- the mesh, the sections, the holds
+and the loads -- is the one the in-house solve takes, written as a deck.
+
+- **The element is S6**, not S3: each triangle with a node at the middle
+  of each edge (shared with its neighbour, on the straight edge), its
+  normal turned to the model's top, one ELSET and `*SHELL SECTION` a
+  section. The model's nodes are the mid-surface already, so no `OFFSET`.
+  ccx expands a shell into a layer of solid elements, and S3's wedges lock
+  in bending: a simply supported square plate 16 across read 11 % of
+  Timoshenko's deflection on S3 and 0.15 % under it on S6.
+- **The loads** are worked out as the S6 takes them and written as
+  `*CLOAD`: a pressure and gravity a third of the element's to each
+  midside node, an edge load a sixth to each corner and two thirds to its
+  middle, a force at a node on the node. So the reaction at a held node is
+  what ccx prints (`RF`) less the load the deck put there; a held midside
+  node's goes half to each corner.
+- **The holds**: a midside node holds what both its corners hold. ccx holds
+  a shell node's rotation through a mean rotation MPC, which holds no
+  drilling rotation (about the normal) unless all three are held (its
+  manual, 6.2.14), and a rotation held about a world axis with the normal
+  in it holds the element's in-plane shear instead: a pinched cylinder's
+  symmetry planes held so read a fifth of its deflection. So a node holding
+  two of its rotations (a roller, a symmetry plane) holds the one that lies
+  across its normal -- about the line across both the normal and the free
+  axis, the edge's own where the wall meets the plane square -- in a
+  `*TRANSFORM` of its own whose other axes carry its held translations, its
+  load turned into that frame. One rotation held about an axis near the
+  normal is refused.
+- **What is read back**: each corner's translation and each held node's
+  reaction, printed in world axes (`GLOBAL=YES`). ccx prints no rotation of
+  a shell node, so the rotations are this element's answer to ccx's
+  translations (`shell::Options::given`: each free rotation solved with
+  every translation held where ccx put it), and the stresses and a clamp's
+  moments are read from them as for the in-house answer. The reactions'
+  forces are ccx's. The result's solver is ccx's (`calculix 2.23`), and
+  its `in_house_agreement` says how far the in-house shell's answer is.
+- **Refused**, naming in_house (`fem::ShellCalculixRefusal`, and
+  `PlanSimShells` before anything is meshed): a laminate (ccx's composite
+  shell is a layered expansion of its own, not this section), a tie --
+  walls of different thickness meeting, two walls the solid joins, a tied
+  solid -- since an expanded shell has no rotation to carry it, a moment at
+  a node, and a modal study (ccx runs static studies here). The memory a
+  run takes is estimated from its expanded DOF (nine an S6 node) and
+  refused past what is free, as a solid's is.
+
+**Measured** (`[calculix][shells]`, structured meshes, the in-house
+element beside it): the simply supported plate 16 across 0.0040668 (ours
+0.0040607, Timoshenko 0.00406); MacNeal and Harder's pinched cylinder, an
+eighth 32 across, 1.8404e-5 (ours 1.7998e-5, published 1.8248e-5), and
+hemisphere, a quarter 32 across, 0.092708 (ours 0.092713, published
+0.094). Through the RPC, the `shell_plate` and `shell_roof` reference
+cases' CalculiX column: the plate simply supported -0.35 % and clamped
+-1.06 %, the roof -0.12 %.
+
 ### Coarse tet10 on a thin wall
 
 A thin wall a static, modal or buckling study meshes as tet10 one element
@@ -5169,7 +5227,8 @@ plane, through the study's own mesh and solve; the tied wedge tube and the
 T-beam against tet10, `[slow]`), `tests/shell_study_smoke.py` (the bracket
 through the RPCs: the sheet's side resolved, shell against tet10, the
 result reopened, the refusals, both sides of a wall), the `shell_plate`, `shell_roof` and
-`shell_modal` reference cases, and the golden
+`shell_modal` reference cases (the first two also on CalculiX, and
+`[calculix][shells]` the S6 deck's own), and the golden
 `tests/golden/simulation/v247-shell-geometry.json`; laminates, junctions
 and ties: `[shells]`'s `laminate: ...` cases (CLT, the indices, the Navier
 plate), the `shell_laminate`, `shell_step` and `shell_solid_t` reference

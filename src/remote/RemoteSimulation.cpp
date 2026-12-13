@@ -1673,9 +1673,13 @@ static constexpr MethodDoc SimulationMethods[] = {
      "not modelled -- the answer's `shells[].left_out` names those faces "
      "(a web inside a skin, a solid fill) and the volume modelled against "
      "the body's, and under half the body is refused. A part simulation's, "
-     "static or modal, in-house, with fixed supports, forces, pressures and "
+     "static or modal, with fixed supports, forces, pressures and "
      "gravity on whole faces; a face of the wall's other side holds or loads "
-     "the shell under it, a rim face the shell's edge.",
+     "the shell under it, a rim face the shell's edge. solver: calculix "
+     "runs a static shell on ccx's S6 (#a-shell-study-on-calculix): an "
+     "isotropic wall with no tie (no laminate, no walls of different "
+     "thickness meeting, no tied solid), refused naming in_house "
+     "otherwise.",
      "flip, part, shells, simulation, suppress, symmetry, unsuppress",
      remote::NoFlags, remote::Returns<SimGeometryEdited>()},
     {"check_sim_geometry",
@@ -1803,7 +1807,8 @@ static constexpr MethodDoc SimulationMethods[] = {
      "at run_study when no ccx is found, naming how to install one) on the "
      "same mesh, loads and supports, as a second, independent answer whose "
      "displacement is checked against this study's own stiffness "
-     "(docs/simulation/README.md#calculix); it solves a BUCKLING study "
+     "(docs/simulation/README.md#calculix), a shell body's on S6 shells "
+     "(#a-shell-study-on-calculix); it solves a BUCKLING study "
      "there too (*BUCKLE). A buckling study takes no `load_cases` (a factor "
      "scales one load set). `converge` is a static or buckling (its base "
      "state) study's: auto (the default) | always | never -- whether a run "

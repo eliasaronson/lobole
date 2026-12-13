@@ -1,7 +1,7 @@
 {
   "title": "MacNeal and Harder's Scordelis-Lo roof, as shells",
   "procedure": "static shell",
-  "calculix": false,
+  "calculix": true,
   "model": "a cylindrical roof, mid-surface radius 25, 50 long, 80 degrees of arc, 0.25 thick, E 4.32e8 and nu 0 stated by the study (its units read as mm and MPa); its outer face solved as shell elements under 90 a unit of mid-surface area downwards; its curved end held across the axis (a diaphragm), its straight sides free, half its length with a roller on the middle (a symmetry plane); 1.5 mm elements; the vertical motion of a free edge's middle",
   "quantities": {
     "w_free_edge": {

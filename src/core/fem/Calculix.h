@@ -33,6 +33,13 @@
 
 namespace fem {
 
+namespace shell {
+struct Model;
+struct Hold;
+struct Case;
+struct Given;
+} // namespace shell
+
 namespace beam {
 struct FrameModel;
 struct Support;
@@ -430,5 +437,40 @@ bool BeamOnCalculix(const beam::FrameModel& model,
                     const std::vector<beam::CaseLoads>& cases,
                     const SolveOptions& options, beam::Solution& out,
                     std::string* error);
+
+// A shell study on CalculiX (docs/simulation/README.md
+// #a-shell-study-on-calculix). The deck for one case: the model's nodes
+// (node k is k + 1), each element an S6 -- its three corners and a node at
+// the middle of each edge, shared with the neighbour -- in one ELSET per
+// section with its *SHELL SECTION (the nodes are the mid-surface already:
+// no OFFSET), turned so its normal is the model's top; the holds as
+// *BOUNDARY, a midside node holding what both its corners hold; and the
+// case's loads as *CLOAD, worked out here as the S6 takes them (a pressure
+// and gravity a third of the element's to each midside node, an edge load
+// a sixth to each corner and two thirds to its middle) so the reaction is
+// what ccx prints less the load at the node. One *STATIC step printing U
+// at the corners and RF at the held nodes. S6 rather than S3: ccx expands
+// a shell into a layer of solid elements, and S3's wedges lock in bending
+// (a simply supported plate 16 across read 11 % of Timoshenko's
+// deflection; S6 0.15 % under it). Refused, before anything is written:
+// a laminate's section, a tie, solid elements, a moment at a node, a model
+// over its node count limits.
+bool WriteShellDeck(std::ostream& out, const shell::Model& model,
+                    const std::vector<shell::Hold>& holds,
+                    const shell::Case& loads, const std::string& title,
+                    std::string* error);
+// Why `model` does not solve on CalculiX, empty when it does: a laminate's
+// section, a tie, solid elements.
+std::string ShellCalculixRefusal(const shell::Model& model);
+// Every case of a shell model solved on CalculiX, one run each in a run
+// directory of its own as a static run's: the corners' translations read
+// from the .dat, and each held node's reaction (RF less the load the deck
+// put there; a held midside node's split between its corners) -- what
+// shell::SolveStatic completes with the rotations (shell::Options::given).
+bool ShellOnCalculix(const shell::Model& model,
+                     const std::vector<shell::Hold>& holds,
+                     const std::vector<shell::Case>& cases,
+                     const SolveOptions& options,
+                     std::vector<shell::Given>& out, std::string* error);
 
 } // namespace fem

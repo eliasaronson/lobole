@@ -348,9 +348,9 @@ std::string ShellStudyRefusal(const Study& study) {
   if (study.freeFree)
     return "a free-free study is a solid's: a shell model is solved held "
            "by its supports";
-  if (study.solver == Solver::Calculix)
-    return "a shell model solves in-house (solver: auto or in_house): "
-           "CalculiX does not run it yet";
+  if (study.solver == Solver::Calculix && study.type != AnalysisType::Static)
+    return "a shell model's modes solve in-house (solver: auto or "
+           "in_house): CalculiX runs a static one";
   if (study.nonlinear.On())
     return "a shell model is linear: large deformation, contact and "
            "plasticity are a solid's";
@@ -814,6 +814,20 @@ bool PlanSimShells(const Document& part, const SimGeometry& geometry,
         return Refuse(error, "body '" + bp.bodyName +
                                  "' is a shell, and a shell is solved alone: "
                                  "not in a bonded group or beside a contact");
+      if (study.solver == Solver::Calculix) {
+        if (std::any_of(rs.plan.faceLayup.begin(), rs.plan.faceLayup.end(),
+                        [](int l) { return l >= 0; }))
+          return Refuse(error, "body '" + bp.bodyName +
+                                   "' is a shell with a laminate, which "
+                                   "solves in-house (solver: auto or "
+                                   "in_house): CalculiX runs an isotropic "
+                                   "wall");
+        if (!rs.plan.tied.empty())
+          return Refuse(error, "body '" + bp.bodyName +
+                                   "' is a shell tied to a solid, which "
+                                   "solves in-house (solver: auto or "
+                                   "in_house)");
+      }
       bp.shell = std::make_shared<const ShellPlan>(rs.plan);
       if (!rs.plan.tied.empty() && study.type != AnalysisType::Static &&
           study.type != AnalysisType::Modal)
@@ -1645,6 +1659,17 @@ bool SolveShellWith(const StudyJobInput& in, StudyJobBody& jb,
     const glm::dvec3 g = in.gravity * 1000.0; // m/s^2 -> mm/s^2
     for (shell::Case& c : cases)
       c.gravity = g;
+    // On CalculiX (docs/simulation/README.md#a-shell-study-on-calculix): its
+    // translations and reactions, the rotations and everything after them
+    // this element's.
+    std::vector<shell::Given> given;
+    if (in.solver == Solver::Calculix) {
+      if (!ShellOnCalculix(model ? *model : job.model,
+                           holds ? *holds : job.holds, cases, options, given,
+                           &err))
+        return Refuse(error, who + err);
+      so.given = &given;
+    }
     const auto all =
         shell::SolveStatic(model ? *model : job.model,
                            holds ? *holds : job.holds, cases, &err, so, &stats);
@@ -1783,7 +1808,10 @@ bool SolveShellWith(const StudyJobInput& in, StudyJobBody& jb,
     if (!in.caseNames.empty())
       sbr.cases = std::move(results);
   }
-  if (rt.solver.empty() || rt.solver == kDirectSolverName)
+  if (in.solver == Solver::Calculix && in.type == AnalysisType::Static &&
+      options.calculix)
+    rt.solver = options.calculix->ccx.Name();
+  else if (rt.solver.empty() || rt.solver == kDirectSolverName)
     rt.solver = shell::kShellSolverName;
   LOG_INFO("fem shell solve: {} elements, {} DOF, factor {} non-zeros "
            "({:.2f} GB), assembled in {:.2f} s, factored in {:.2f} s",

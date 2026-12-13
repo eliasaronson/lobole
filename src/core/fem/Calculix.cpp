@@ -6,6 +6,7 @@
 
 #include "core/fem/Calculix.h"
 #include "core/fem/FemBeam.h"
+#include "core/fem/FemShell.h"
 #include "core/fem/FemThermal.h"
 
 #include "common/ChildProcess.h"
@@ -3565,6 +3566,514 @@ bool BeamOnCalculix(const beam::FrameModel& model,
   }
   return beam::CompleteGiven(model, supports, cases, given, run.ccx.Name(), out,
                              error);
+}
+
+// A shell study on CalculiX (docs/simulation/README.md
+// #a-shell-study-on-calculix).
+
+namespace {
+
+// The deck's numbering of a shell model: node k is k + 1, and each element
+// edge's middle node after them.
+struct ShellDeckMap {
+  size_t corners = 0;
+  std::map<std::pair<int, int>, int> mid; // corner pair (low, high) -> number
+  std::vector<std::array<int, 3>> order;  // each element's corners, turned
+  // Each S6 node's load (N), corner or midside, by deck number.
+  std::map<int, glm::dvec3> load;
+  // Each held deck node's held translations and its corners (a corner: one).
+  // `dof` are in the node's own axes when `framed` (*TRANSFORM, rows x y z
+  // of `axes`), else the world's.
+  struct Held {
+    std::array<bool, 6> dof{};
+    std::array<int, 2> corners{-1, -1};
+    bool framed = false;
+    std::array<glm::dvec3, 3> axes{};
+  };
+  std::map<int, Held> held;
+  int Mid(int a, int b) const {
+    return mid.at({std::min(a, b), std::max(a, b)});
+  }
+};
+
+// ccx holds a shell node's rotation through a mean rotation MPC, which
+// cannot hold a drilling rotation (about the normal) unless all three are
+// held (its manual, 6.2.14). A rotation held about a world axis with the
+// normal in it holds the element's in-plane shear: a pinched cylinder's
+// symmetry planes so held read a fifth of its deflection. So a node that
+// holds two of its rotations -- a roller's, a symmetry plane's -- holds
+// the one of them that lies across its normal, the line across both the
+// normal and the free axis (the edge's own, where the wall meets the plane
+// square), in a frame of its own whose x is that line and whose other axes
+// carry the held translations.
+bool FrameShellHold(ShellDeckMap::Held& hd, const glm::dvec3& n,
+                    const glm::dvec3& at, std::string* error) {
+  const auto fail = [&](const std::string& why) {
+    if (error)
+      *error = why;
+    return false;
+  };
+  int rot = 0, trans = 0;
+  for (int k = 0; k < 3; ++k) {
+    rot += hd.dof[3 + k];
+    trans += hd.dof[k];
+  }
+  if (rot == 0 || rot == 3)
+    return true;
+  const glm::dvec3 world[3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+  const auto where = [&]() {
+    char b[160];
+    std::snprintf(b, sizeof b, " at (%.4g, %.4g, %.4g)", at.x, at.y, at.z);
+    return std::string(b);
+  };
+  if (!(glm::dot(n, n) > 0.0))
+    return fail("a shell node holding some of its rotations has no normal" +
+                where());
+  if (rot == 1) {
+    int k = 0;
+    while (!hd.dof[3 + k])
+      ++k;
+    // About an axis across the normal: held as it is.
+    if (std::abs(glm::dot(world[k], n)) < 0.1)
+      return true;
+    return fail("a shell node holds its rotation about the world's " +
+                std::string(1, char('x' + k)) +
+                " axis alone, which is near its normal" + where() +
+                ": CalculiX's shell holds no drilling rotation (hold all "
+                "three, or solve in-house)");
+  }
+  int freeAxis = 0;
+  while (hd.dof[3 + freeAxis])
+    ++freeAxis;
+  glm::dvec3 d = glm::cross(world[freeAxis], n);
+  if (glm::length(d) < 0.1)
+    return true; // the normal is the free axis: both held lie across it
+  d = glm::normalize(d);
+  // y: a held translation across d (the plane's normal, for a roller),
+  // else any line across d.
+  glm::dvec3 y(0.0);
+  if (trans != 3)
+    for (int k = 0; k < 3; ++k)
+      if (hd.dof[k] && std::abs(glm::dot(world[k], d)) < 1e-9) {
+        y = world[k];
+        break;
+      }
+  if (glm::length(y) < 0.5)
+    y = glm::cross(n, d);
+  if (glm::length(y) < 0.5 || std::abs(glm::dot(y, d)) > 1e-9)
+    return fail("a shell node holds a rotation and translations CalculiX "
+                "cannot hold in one frame" +
+                where() + ": solve it in-house");
+  y = glm::normalize(y);
+  const glm::dvec3 z = glm::cross(d, y);
+  const glm::dvec3 axes[3] = {d, y, z};
+  std::array<bool, 6> local{};
+  for (int k = 0; k < 3; ++k) {
+    if (!hd.dof[k])
+      continue;
+    bool found = false;
+    for (int a = 0; a < 3 && !found; ++a)
+      if (std::abs(std::abs(glm::dot(axes[a], world[k])) - 1.0) < 1e-9) {
+        local[a] = true;
+        found = true;
+      }
+    if (!found && trans != 3)
+      return fail("a shell node holds a rotation and translations "
+                  "CalculiX cannot hold in one frame" +
+                  where() + ": solve it in-house");
+  }
+  if (trans == 3)
+    local[0] = local[1] = local[2] = true;
+  local[3] = true; // about d
+  hd.dof = local;
+  hd.framed = true;
+  hd.axes = {d, y, z};
+  return true;
+}
+
+bool BuildShellDeck(const shell::Model& m,
+                    const std::vector<shell::Hold>& holds, const shell::Case& c,
+                    ShellDeckMap& map, std::string* error) {
+  const auto fail = [&](const std::string& why) {
+    if (error)
+      *error = why;
+    return false;
+  };
+  if (const std::string why = ShellCalculixRefusal(m); !why.empty())
+    return fail(why);
+  map = ShellDeckMap{};
+  const int nn = static_cast<int>(m.nodes.size());
+  map.corners = m.nodes.size();
+  int next = nn + 1;
+  map.order.resize(m.tris.size());
+  for (size_t e = 0; e < m.tris.size(); ++e) {
+    std::array<int, 3> t = m.tris[e];
+    for (const int n : t)
+      if (n < 0 || n >= nn)
+        return fail("a shell element names a node the model does not have");
+    const glm::dvec3 nrm = glm::cross(m.nodes[t[1]] - m.nodes[t[0]],
+                                      m.nodes[t[2]] - m.nodes[t[0]]);
+    glm::dvec3 hint(0.0);
+    if (!m.normals.empty())
+      hint = m.normals[t[0]] + m.normals[t[1]] + m.normals[t[2]];
+    if (glm::dot(nrm, hint) < 0.0)
+      std::swap(t[1], t[2]);
+    map.order[e] = t;
+    for (int k = 0; k < 3; ++k) {
+      const int a = t[k], b = t[(k + 1) % 3];
+      const std::pair<int, int> key{std::min(a, b), std::max(a, b)};
+      if (!map.mid.count(key))
+        map.mid[key] = next++;
+    }
+  }
+  // The loads, as the S6 takes them.
+  const auto add = [&](int deckNode, const glm::dvec3& f) {
+    map.load[deckNode] += f;
+  };
+  for (const auto& [node, v] : c.nodal) {
+    if (node < 0 || node >= nn)
+      return fail("a shell load names a node the model does not have");
+    if (v[3] != 0.0 || v[4] != 0.0 || v[5] != 0.0)
+      return fail("a moment at a shell node solves in-house: CalculiX's "
+                  "expanded shells take forces");
+    add(node + 1, glm::dvec3(v[0], v[1], v[2]));
+  }
+  for (const shell::EdgeLoad& el : c.edges) {
+    const auto it = map.mid.find({std::min(el.a, el.b), std::max(el.a, el.b)});
+    if (it == map.mid.end())
+      return fail("a shell edge load lies along no element's edge");
+    const glm::dvec3 F =
+        glm::length(m.nodes[el.b] - m.nodes[el.a]) * el.forcePerMm;
+    add(el.a + 1, F / 6.0);
+    add(el.b + 1, F / 6.0);
+    add(it->second, F * (2.0 / 3.0));
+  }
+  const auto areaNormal = [&](size_t e) {
+    const std::array<int, 3>& t = map.order[e];
+    return 0.5 * glm::cross(m.nodes[t[1]] - m.nodes[t[0]],
+                            m.nodes[t[2]] - m.nodes[t[0]]);
+  };
+  const auto toMids = [&](size_t e, const glm::dvec3& F) {
+    const std::array<int, 3>& t = map.order[e];
+    for (int k = 0; k < 3; ++k)
+      add(map.Mid(t[k], t[(k + 1) % 3]), F / 3.0);
+  };
+  for (const auto& [e, p] : c.pressure) {
+    if (e < 0 || static_cast<size_t>(e) >= m.tris.size())
+      return fail("a shell pressure names an element the model does not have");
+    toMids(static_cast<size_t>(e), -p * areaNormal(static_cast<size_t>(e)));
+  }
+  if (glm::dot(c.gravity, c.gravity) > 0.0)
+    for (size_t e = 0; e < m.tris.size(); ++e) {
+      const int si = m.triSection.empty() ? 0 : m.triSection[e];
+      toMids(e, m.sections[si].massPerArea * glm::length(areaNormal(e)) *
+                    c.gravity);
+    }
+  // The holds: a corner's own, a midside node what both its corners hold.
+  std::vector<std::array<bool, 6>> h(nn);
+  for (std::array<bool, 6>& x : h)
+    x.fill(false);
+  for (const shell::Hold& hd : holds) {
+    if (hd.node < 0 || hd.node >= nn)
+      return fail("a shell support names a node the model does not have");
+    for (int k = 0; k < 6; ++k)
+      h[hd.node][k] = h[hd.node][k] || hd.dof[k];
+  }
+  const auto normalAt = [&](int a, int b) {
+    if (m.normals.empty())
+      return glm::dvec3(0.0);
+    const glm::dvec3 v = b < 0 ? m.normals[a] : m.normals[a] + m.normals[b];
+    const double l = glm::length(v);
+    return l > 0.0 ? v / l : glm::dvec3(0.0);
+  };
+  for (int i = 0; i < nn; ++i)
+    if (std::any_of(h[i].begin(), h[i].end(), [](bool b) { return b; })) {
+      ShellDeckMap::Held hd;
+      hd.dof = h[i];
+      hd.corners = {i, -1};
+      if (!FrameShellHold(hd, normalAt(i, -1), m.nodes[i], error))
+        return false;
+      map.held[i + 1] = hd;
+    }
+  for (const auto& [key, num] : map.mid) {
+    ShellDeckMap::Held hm;
+    bool any = false;
+    for (int k = 0; k < 6; ++k) {
+      hm.dof[k] = h[key.first][k] && h[key.second][k];
+      any = any || hm.dof[k];
+    }
+    if (any) {
+      hm.corners = {key.first, key.second};
+      if (!FrameShellHold(hm, normalAt(key.first, key.second),
+                          0.5 * (m.nodes[key.first] + m.nodes[key.second]),
+                          error))
+        return false;
+      map.held[num] = hm;
+    }
+  }
+  return true;
+}
+
+void WriteShellDeckMapped(std::ostream& out, const shell::Model& m,
+                          const ShellDeckMap& map, const std::string& title) {
+  out << "** " << title << "\n** written by lobole: S6 shells, mm N MPa\n";
+  out << "*NODE, NSET=NALLSHELL\n";
+  for (size_t i = 0; i < m.nodes.size(); ++i)
+    out << i + 1 << ", " << Num(m.nodes[i].x) << ", " << Num(m.nodes[i].y)
+        << ", " << Num(m.nodes[i].z) << "\n";
+  for (const auto& [key, num] : map.mid) {
+    const glm::dvec3 p = 0.5 * (m.nodes[key.first] + m.nodes[key.second]);
+    out << num << ", " << Num(p.x) << ", " << Num(p.y) << ", " << Num(p.z)
+        << "\n";
+  }
+  out << "*NSET, NSET=NCORNER, GENERATE\n1, " << map.corners << ", 1\n";
+  for (size_t s = 0; s < m.sections.size(); ++s) {
+    bool any = false;
+    for (size_t e = 0; e < m.tris.size() && !any; ++e)
+      any = (m.triSection.empty() ? 0 : m.triSection[e]) == int(s);
+    if (!any)
+      continue;
+    out << "*ELEMENT, TYPE=S6, ELSET=SEC" << s + 1 << "\n";
+    for (size_t e = 0; e < m.tris.size(); ++e) {
+      if ((m.triSection.empty() ? 0 : m.triSection[e]) != int(s))
+        continue;
+      const std::array<int, 3>& t = map.order[e];
+      out << e + 1 << ", " << t[0] + 1 << ", " << t[1] + 1 << ", " << t[2] + 1
+          << ", " << map.Mid(t[0], t[1]) << ", " << map.Mid(t[1], t[2]) << ", "
+          << map.Mid(t[2], t[0]) << "\n";
+    }
+    const Material& mat = m.sections[s].material;
+    out << "*MATERIAL, NAME=MAT" << s + 1 << "\n*ELASTIC\n"
+        << Num(mat.youngMPa) << ", " << Num(mat.poisson) << "\n";
+    out << "*SHELL SECTION, ELSET=SEC" << s + 1 << ", MATERIAL=MAT" << s + 1
+        << "\n"
+        << Num(m.sections[s].thicknessMm) << "\n";
+  }
+  if (!map.held.empty()) {
+    out << "*NSET, NSET=NHELD\n";
+    for (const auto& [num, hd] : map.held)
+      out << num << ",\n";
+    for (const auto& [num, hd] : map.held)
+      if (hd.framed) {
+        const glm::dvec3 &a = hd.axes[0], &b = hd.axes[1];
+        out << "*NSET, NSET=NF" << num << "\n"
+            << num << "\n*TRANSFORM, NSET=NF" << num << ", TYPE=R\n"
+            << Num(a.x) << ", " << Num(a.y) << ", " << Num(a.z) << ", "
+            << Num(b.x) << ", " << Num(b.y) << ", " << Num(b.z) << "\n";
+      }
+    out << "*BOUNDARY\n";
+    for (const auto& [num, hd] : map.held)
+      for (int k = 0; k < 6; ++k)
+        if (hd.dof[k])
+          out << num << ", " << k + 1 << ", " << k + 1 << "\n";
+  }
+  out << "*STEP\n*STATIC\n";
+  bool cload = false;
+  for (const auto& [num, fw] : map.load) {
+    // A node in a frame of its own takes its load in that frame.
+    glm::dvec3 f = fw;
+    if (const auto h = map.held.find(num);
+        h != map.held.end() && h->second.framed)
+      for (int k = 0; k < 3; ++k)
+        f[k] = glm::dot(fw, h->second.axes[k]);
+    for (int k = 0; k < 3; ++k)
+      if (f[k] != 0.0) {
+        if (!cload)
+          out << "*CLOAD\n";
+        cload = true;
+        out << num << ", " << k + 1 << ", " << Num(f[k]) << "\n";
+      }
+  }
+  out << "*NODE PRINT, NSET=NCORNER, GLOBAL=YES\nU\n";
+  if (!map.held.empty())
+    out << "*NODE PRINT, NSET=NHELD, GLOBAL=YES\nRF\n";
+  out << "*END STEP\n";
+}
+
+// One vector block of a ccx .dat whose header line holds `header`: node
+// number -> (x, y, z). False with `error` when the file has no such block.
+bool ReadDatVectors(const std::string& path, const std::string& header,
+                    std::map<int, glm::dvec3>& out, std::string* error) {
+  std::ifstream in(path);
+  if (!in) {
+    if (error)
+      *error = "CalculiX wrote no " + fs::path(path).filename().string();
+    return false;
+  }
+  out.clear();
+  std::string line;
+  bool inBlock = false, started = false;
+  while (std::getline(in, line)) {
+    if (!inBlock) {
+      inBlock = line.find(header) != std::string::npos;
+      continue;
+    }
+    std::istringstream ls(line);
+    std::string a, b, c, d;
+    if (!(ls >> a)) {
+      if (started)
+        break;
+      continue;
+    }
+    if (!(ls >> b >> c >> d))
+      break;
+    char* end = nullptr;
+    const long node = std::strtol(a.c_str(), &end, 10);
+    double x = 0, y = 0, z = 0;
+    if (*end != '\0' || !ParseFortran(b, x) || !ParseFortran(c, y) ||
+        !ParseFortran(d, z))
+      break;
+    started = true;
+    out[static_cast<int>(node)] = glm::dvec3(x, y, z);
+  }
+  if (!started) {
+    if (error)
+      *error = "CalculiX's " + fs::path(path).filename().string() +
+               " holds no " + header;
+    return false;
+  }
+  return true;
+}
+
+} // namespace
+
+std::string ShellCalculixRefusal(const shell::Model& model) {
+  for (const shell::Section& s : model.sections)
+    if (s.Layered())
+      return "a laminate solves in-house (solver: auto or in_house): "
+             "CalculiX runs an isotropic wall";
+  if (!model.ties.empty())
+    return "this shell model ties walls together (walls of different "
+           "thickness meeting, or two walls the solid joins), which solves "
+           "in-house (solver: auto or in_house): CalculiX's expanded shells "
+           "carry no rotation to tie";
+  if (model.solid.On())
+    return "a shell tied to a solid solves in-house (solver: auto or "
+           "in_house)";
+  return {};
+}
+
+bool WriteShellDeck(std::ostream& out, const shell::Model& model,
+                    const std::vector<shell::Hold>& holds,
+                    const shell::Case& loads, const std::string& title,
+                    std::string* error) {
+  ShellDeckMap map;
+  if (!BuildShellDeck(model, holds, loads, map, error))
+    return false;
+  WriteShellDeckMapped(out, model, map, title);
+  return true;
+}
+
+bool ShellOnCalculix(const shell::Model& model,
+                     const std::vector<shell::Hold>& holds,
+                     const std::vector<shell::Case>& cases,
+                     const SolveOptions& options,
+                     std::vector<shell::Given>& out, std::string* error) {
+  const auto fail = [&](const std::string& m) {
+    if (error)
+      *error = m;
+    return false;
+  };
+  if (!options.calculix)
+    return fail("this study solves on CalculiX, and the run was given none");
+  const CalculixRun& run = *options.calculix;
+  // A rigid motion is named as the in-house solve names it, not left to
+  // ccx's singular matrix.
+  if (const std::string free = shell::FreeRigidMotion(model, holds);
+      !free.empty())
+    return fail("the shell " + free + ": hold it with another support");
+  out.clear();
+  std::string err;
+  for (size_t ci = 0; ci < cases.size(); ++ci) {
+    if (options.cancelled && options.cancelled())
+      return fail("cancelled");
+    ShellDeckMap map;
+    if (!BuildShellDeck(model, holds, cases[ci], map, &err))
+      return fail(err);
+    // Each S6 node is three of the expanded solid's, three DOF each.
+    const size_t dofs = 9 * (map.corners + map.mid.size());
+    const uint64_t estimate = CalculixStaticMemoryEstimate(dofs);
+    if (run.estimated)
+      run.estimated(estimate);
+    const uint64_t available =
+        run.availableBytes ? run.availableBytes : AvailableMemoryBytes();
+    if (available > 0 && estimate > available)
+      return fail("CalculiX would need about " + Gb(estimate) + " for the " +
+                  std::to_string(dofs) +
+                  " degrees of freedom of its expanded shells, and " +
+                  Gb(available) +
+                  " is free: its solver has no out-of-core mode, so the run "
+                  "was not started. A coarser mesh_size, or the in-house "
+                  "solver, solves it");
+    std::error_code ec;
+    fs::path dir;
+    if (!MakeRunDir(run, dir, &err))
+      return fail(err);
+    if (options.solving)
+      options.solving("calculix: writing the deck");
+    {
+      std::ofstream deck(dir / "job.inp");
+      std::string title = "shell";
+      if (cases.size() > 1)
+        title += ", load case " + std::to_string(ci + 1);
+      WriteShellDeckMapped(deck, model, map, title);
+    }
+    if (options.solving)
+      options.solving("calculix: solving");
+    std::map<int, glm::dvec3> u, rf;
+    bool keep = true;
+    if (!RunCcx(run, dir, options, keep, &err, [&](std::string* why) {
+          return ReadDatVectors((dir / "job.dat").string(),
+                                "displacements (vx,vy,vz)", u, why) &&
+                 (map.held.empty() ||
+                  ReadDatVectors((dir / "job.dat").string(),
+                                 "forces (fx,fy,fz)", rf, why));
+        })) {
+      if (!keep) {
+        fs::remove_all(dir, ec);
+        return fail(err);
+      }
+      return fail(err + " (the run is kept in " + dir.string() + ")");
+    }
+    shell::Given g;
+    g.translation.assign(map.corners, glm::dvec3(0.0));
+    g.reactionN.assign(map.corners, glm::dvec3(0.0));
+    for (size_t i = 0; i < map.corners; ++i) {
+      const auto it = u.find(static_cast<int>(i) + 1);
+      if (it == u.end())
+        return fail("CalculiX printed no displacement for node " +
+                    std::to_string(i + 1) + " (the run is kept in " +
+                    dir.string() + ")");
+      g.translation[i] = it->second;
+    }
+    for (const auto& [num, hd] : map.held) {
+      const auto it = rf.find(num);
+      if (it == rf.end())
+        return fail("CalculiX printed no reaction at node " +
+                    std::to_string(num) + " (the run is kept in " +
+                    dir.string() + ")");
+      const auto lt = map.load.find(num);
+      const glm::dvec3 full =
+          it->second - (lt == map.load.end() ? glm::dvec3(0.0) : lt->second);
+      // What the held directions carry: the world's, or the frame's.
+      glm::dvec3 r(0.0);
+      for (int k = 0; k < 3; ++k)
+        if (hd.dof[k]) {
+          const glm::dvec3 axis =
+              hd.framed ? hd.axes[k] : glm::dvec3(k == 0, k == 1, k == 2);
+          r += glm::dot(full, axis) * axis;
+        }
+      if (hd.corners[1] < 0)
+        g.reactionN[hd.corners[0]] += r;
+      else {
+        g.reactionN[hd.corners[0]] += 0.5 * r;
+        g.reactionN[hd.corners[1]] += 0.5 * r;
+      }
+    }
+    out.push_back(std::move(g));
+    fs::remove_all(dir, ec);
+  }
+  return true;
 }
 
 } // namespace fem

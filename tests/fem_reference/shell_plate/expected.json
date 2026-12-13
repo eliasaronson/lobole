@@ -1,7 +1,7 @@
 {
   "title": "A square plate under pressure, as shells",
   "procedure": "static shell",
-  "calculix": false,
+  "calculix": true,
   "model": "a 100 x 100 x 1 mm steel plate (E 210 GPa, nu 0.3), its top face solved as shell elements, 0.01 MPa on it; simply supported (each rim held across the plate) and clamped (each rim fixed); 4 mm elements; the middle's deflection over q a^4 / D",
   "quantities": {
     "simply_supported": {
