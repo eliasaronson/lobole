@@ -202,7 +202,8 @@ LOBOLE_RESULT(ReqCheckSeat, bearings)
 struct ReqBoreRow {
   uint64_t occurrence;
   std::string designation;
-  double d; // the bore, mm
+  // the bore, mm
+  double d;
 };
 LOBOLE_RESULT(ReqBoreRow, occurrence, designation, d)
 

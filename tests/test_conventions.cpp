@@ -2505,8 +2505,9 @@ TEST_CASE("a deliberate refusal throws std::runtime_error", "[convention]") {
       // #an-answer-is-a-struct)
       "src/remote/RpcResult.h", "src/remote/RemoteAssembly.cpp",
       "src/remote/RemoteCatalog.cpp", "src/remote/RemoteMeasure.cpp",
-      "src/remote/RemoteModeling.cpp", "src/remote/RemotePrint.cpp",
-      "src/remote/RemoteSheetMetal.cpp", "src/remote/RemoteTube.cpp"};
+      "src/remote/RemoteRequirementDetail.cpp", "src/remote/RemoteModeling.cpp",
+      "src/remote/RemotePrint.cpp", "src/remote/RemoteSheetMetal.cpp",
+      "src/remote/RemoteTube.cpp"};
   static const std::regex logicThrow(
       R"(throw\s+std::(logic_error|invalid_argument|out_of_range|)"
       R"(length_error|domain_error)\b)");

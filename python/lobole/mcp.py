@@ -93,7 +93,8 @@ FEATURE_ROWS: list[tuple[tuple[str, ...], str]] = [
     (("Sketch",), f"""- Sketch: {{"type": "Sketch", "name": str,
   "plane": {{"origin": [x,y,z], "normal": [x,y,z], "uAxis": [x,y,z]}},
   "plane_ref"?: <the id of a DatumPlane, another Sketch or a Frame (its XY
-  plane, X as u) — follows it instead of baking>,
+  plane, X as u) — follows it instead of baking; or a Derived's id, with
+  "plane_ref_sketch": the id of the copied sketch it follows>,
   "face_ref"?: {{"feature_id": id, "element": name}} (a planar body face —
   the sketch takes its frame and follows it),
   "entities": [<entity>, ...], "constraints"?: [<constraint>, ...] (as
@@ -102,7 +103,9 @@ FEATURE_ROWS: list[tuple[tuple[str, ...], str]] = [
   construction geometry of another body, as project_geometry adds) or
   {{"kind": "section", "fit"?: "polyline"|"arcs"|"spline", "bodies"?: [ids],
   "tolerance_mm"?}} (where the sketch's plane cuts the bodies -- a scan's
-  outline -- as project_section adds)}} .
+  outline -- as project_section adds)}}, "traced"?: [{{"entity", "section",
+  "chain", "from", "to"}}] (which entities were traced over which section's
+  chain, as get_state reads them back) .
   Entity formats (2D UV coords on the plane):
     {{"type": "point", "p": [u,v]}}
     {{"type": "line", "a": [u,v], "b": [u,v]}}
