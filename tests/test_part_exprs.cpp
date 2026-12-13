@@ -471,6 +471,11 @@ const std::vector<std::pair<std::string, std::string>> kNotBindable = {
     {"Derived/sketches/*", "an id"},
     {"ConvexHull/sources/*", "an id"},
     {"Derived/snapshot/**", "the copy taken: derived outputs"},
+    {"SweptVolume/assembly", "an id"},
+    {"SweptVolume/studies/*", "an id"},
+    {"SweptVolume/of/*", "an occurrence id (or a chain's text)"},
+    {"SweptVolume/frame", "an occurrence id (or a chain's text)"},
+    {"SweptVolume/snapshot/**", "the motion taken: derived outputs"},
     {"Template/**",
      "an instance's parameters are its template's variables, set by name; "
      "the rest are ids"},

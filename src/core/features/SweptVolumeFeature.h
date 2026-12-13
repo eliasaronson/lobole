@@ -123,3 +123,14 @@ private:
   std::shared_ptr<const std::vector<motion::SweptBody>> m_snapshot;
   std::string m_snapshotAsset;
 };
+
+class Document;
+
+// Points `feature` at the snapshot `bytes` (motion::EncodeSwept) of
+// `bodies`, storing the bytes as the host's asset under their key when it
+// does not hold them yet. Content-addressed, as a Derived copy's assets are
+// (TakeSnapshot): a take a batch rolls back leaves at most an orphan the
+// next save prunes, never a document that reads differently.
+void TakeSweptSnapshot(SweptVolumeFeature& feature, Document& host,
+                       const std::string& bytes,
+                       std::shared_ptr<std::vector<motion::SweptBody>> bodies);

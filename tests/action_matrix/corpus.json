@@ -1322,6 +1322,11 @@
       "source": "tests/golden/v283-opening-feature.json"
     },
     {
+      "design": "golden/vNEXT-swept-volume",
+      "kind": "golden",
+      "source": "tests/golden/vNEXT-swept-volume.json"
+    },
+    {
       "design": "generator/gear",
       "kind": "generator",
       "source": "generators/gear.py"

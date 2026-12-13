@@ -1065,16 +1065,9 @@ std::string TakeSweep(AppState& state, SweptVolumeFeature& feature,
       return "'" + b.name +
              "' is this part: a part cannot hold the sweep "
              "of itself (put the swept volume in another part)";
-  const std::string bytes = motion::EncodeSwept(*bodies);
-  const uint64_t key = SweptVolumeFeature::KeyOf(bytes);
-  const std::string name = SweptVolumeFeature::AssetNameFor(key);
-  if (host.GetAsset(name) == nullptr)
-    host.SetAsset(name, std::vector<unsigned char>(bytes.begin(), bytes.end()));
-  feature.asset = name;
-  feature.sourceKey = key;
   feature.assemblyName = SlotName(state, feature.assembly);
-  feature.refusal.clear();
-  feature.SetSnapshot(std::move(bodies));
+  const std::string bytes = motion::EncodeSwept(*bodies);
+  TakeSweptSnapshot(feature, host, bytes, std::move(bodies));
   return {};
 }
 

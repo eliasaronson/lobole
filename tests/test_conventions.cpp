@@ -1217,7 +1217,10 @@ TEST_CASE("every feature reference is reported by VisitFeatureRefs",
       "planeRefSketch",      // Sketch: a SOURCE sketch id, within the
                              // Derived its planeRef names (reported)
       "assembly",            // Opening: the assembly's part SLOT that
-                             // writes it, not a feature
+                             // writes it, not a feature; SweptVolume: the
+                             // assembly it sweeps
+      "studies",             // SweptVolume: motion studies OF the assembly
+      "frame",               // SweptVolume: an occurrence chain of it
   };
 
   std::vector<std::string> problems;
@@ -1635,6 +1638,11 @@ TEST_CASE("the model is double: no float type in a model header",
       // mesh it colours (docs/inspect/README.md#the-map).
       {"src/core/mesh/Deviation.h", "std::vector<float> distanceMm;",
        "a scan's per-vertex distance, which the map colours by"},
+      // A sampled distance field contoured into a mesh: bulk derived data,
+      // a float a node like the mesh it becomes
+      // (docs/assemblies/README.md#swept-volumes).
+      {"src/core/mesh/Field.h", "bool Contour(const std::vector<float>& field,",
+       "a sampled distance field, contoured into a mesh"},
       {"src/core/cam/CamStockMesh.h", "glm::vec3 position;",
        "the simulated stock's mesh"},
       {"src/core/cam/CamStockMesh.h", "glm::vec3 normal;",

@@ -4,6 +4,7 @@
 #include "core/features/SweptVolumeFeature.h"
 
 #include "common/Logger.h"
+#include "core/Document.h"
 #include "core/HeavyBuild.h"
 #include "core/InputHash.h"
 
@@ -159,4 +160,17 @@ nlohmann::json SweptVolumeFeature::ReportJson() const {
   if (report.derivedResolution)
     j["resolution_note"] = "a hundredth of the envelope's box diagonal";
   return j;
+}
+
+void TakeSweptSnapshot(SweptVolumeFeature& feature, Document& host,
+                       const std::string& bytes,
+                       std::shared_ptr<std::vector<motion::SweptBody>> bodies) {
+  const uint64_t key = SweptVolumeFeature::KeyOf(bytes);
+  const std::string name = SweptVolumeFeature::AssetNameFor(key);
+  if (host.GetAsset(name) == nullptr)
+    host.SetAsset(name, std::vector<unsigned char>(bytes.begin(), bytes.end()));
+  feature.asset = name;
+  feature.sourceKey = key;
+  feature.refusal.clear();
+  feature.SetSnapshot(std::move(bodies));
 }
