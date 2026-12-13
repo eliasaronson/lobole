@@ -189,6 +189,8 @@ Mate MateFromJson(const nlohmann::json& j);
 // (and a motion value's point or direction names its anchor). Throws on
 // malformed input, naming the keys accepted.
 Connector ParseConnector(const nlohmann::json& j);
+// ...and written, as ParseConnector reads it.
+nlohmann::json ConnectorJson(const Connector& c);
 
 // The vocabulary itself, from the SAME table the parser refuses against, so
 // `describe` cannot drift from what add_mate/add_relation accept. An agent

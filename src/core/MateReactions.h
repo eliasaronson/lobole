@@ -1,0 +1,227 @@
+// SPDX-FileCopyrightText: Elias Högbom Aronsson and Loböle contributors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+#pragma once
+
+#include "core/AssemblySolve.h"
+#include "core/Occurrence.h"
+
+#include <glm/glm.hpp>
+#include <nlohmann/json_fwd.hpp>
+
+#include <array>
+#include <cstdint>
+#include <functional>
+#include <optional>
+#include <string>
+#include <vector>
+
+// The statics of a posed assembly (docs/assemblies/README.md#mate-reactions):
+// loads in, a wrench per mate out. Every top-level occurrence is a rigid
+// body; the fixed ones are ground. A mate carries the wrench components its
+// type does not leave free -- a ball three forces, a revolute five, a slider
+// five, a cylindrical four, a planar three, a fastened mate (or a joint) six
+// -- and a HELD mate carries its free ones too, which is the force or torque
+// that holds it. A linear relation (a gear, a rack, a screw, ...) carries
+// load between the mates it ties, by its ratio. Six equations a body, solved
+// rank-revealing: a unique answer is determinate; where the mates
+// over-constrain the bodies the answer is the least-norm one and the mates
+// sharing it are listed. A free degree of freedom the loads do work on is
+// refused, naming the mate and the generalised force on it.
+//
+// Pure: no document is changed. Errors are refusals (std::runtime_error),
+// worded for the caller.
+namespace reactions {
+
+// ---- the request ------------------------------------------------------------
+
+// A force and a moment at a point on an occurrence: the point in its part's
+// coordinates (`pointMm`) or a mate anchor's origin (`anchor`). The vectors
+// are in the assembly's frame, or with `inPart` in the part's, turning with
+// it over a motion study.
+struct LoadSpec {
+  std::string name;
+  uint64_t occurrence = 0;
+  std::optional<glm::dvec3> pointMm;
+  std::optional<Connector> anchor;
+  glm::dvec3 forceN{0.0};
+  glm::dvec3 momentNmm{0.0};
+  bool inPart = false;
+  // Connector has no ==: the anchors compare as they are written.
+  bool operator==(const LoadSpec& o) const;
+};
+
+// A mate whose free degrees of freedom are held for the case: its reaction
+// along them is the force or torque that holds it (a damper's slide).
+struct HoldSpec {
+  uint64_t mate = 0;
+  bool operator==(const HoldSpec&) const = default;
+};
+
+struct Request {
+  std::vector<LoadSpec> loads;
+  bool gravity = false;          // each moving body's weight, -Z
+  glm::dvec3 accelerationG{0.0}; // the assembly accelerating, in g
+  std::vector<HoldSpec> hold;
+  bool operator==(const Request&) const = default;
+};
+
+// Reads {loads?, gravity?, acceleration_g?, hold?} out of `j`, refusing an
+// unknown key inside a load or a hold and a malformed value, naming what is
+// accepted. Keys of `j` other than these four are not looked at.
+Request ParseRequest(const nlohmann::json& j);
+// The request as ParseRequest reads it.
+nlohmann::json RequestJson(const Request& r);
+
+// ---- the problem ------------------------------------------------------------
+
+// The wrench components of a mate, in its connector axes at its joint
+// point: 0..2 forces along X, Y, Z; 3..5 moments about X, Y, Z.
+using Components = std::array<bool, 6>;
+// What the type carries (not free) / leaves free.
+Components Carried(MateType type);
+Components Free(MateType type);
+// The component a mate DOF moves along: Rotation -> 5, Offset -> 2.
+int ComponentOf(MateDof dof);
+
+struct Body {
+  uint64_t occurrence = 0;
+  std::string name;
+  bool ground = false;
+  glm::dmat4 world{1.0};
+};
+
+// A mate between two bodies at the pose. `pointMm` is the joint point (b's
+// connector origin) and `axes` a's connector axes (columns), both world.
+struct Joint {
+  uint64_t mate = 0;
+  std::string name;
+  MateType type = MateType::Fastened;
+  bool joint = false; // a weld, a bond, ...: carries six, as fastened
+  uint64_t a = 0, b = 0;
+  glm::dvec3 pointMm{0.0};
+  glm::dmat3 axes{1.0};
+  bool held = false;
+};
+
+// A linear relation: sum(coefficient * dof) = constant over its terms, each
+// term a joint (an index into Problem::joints) and the DOF it moves.
+struct Coupling {
+  uint64_t relation = 0;
+  std::string name;
+  struct Term {
+    size_t joint = 0;
+    MateDof dof = MateDof::Rotation;
+    double coefficient = 1.0;
+  };
+  std::vector<Term> terms;
+};
+
+// A load at the pose, world.
+struct Load {
+  uint64_t occurrence = 0;
+  std::string name;
+  glm::dvec3 pointMm{0.0};
+  glm::dvec3 forceN{0.0};
+  glm::dvec3 momentNmm{0.0};
+};
+
+struct Problem {
+  std::vector<Body> bodies;
+  std::vector<Joint> joints;
+  std::vector<Coupling> couplings;
+  std::vector<Load> loads;
+};
+
+// ---- the answer -------------------------------------------------------------
+
+struct JointReaction {
+  // What a exerts on b, at the joint point, world.
+  glm::dvec3 forceN{0.0};
+  glm::dvec3 momentNmm{0.0};
+  // Some of its components are shared with other mates by least norm.
+  bool indeterminate = false;
+  // Not solved: no load reaches the part of the assembly it is in.
+  bool unloaded = false;
+  // A held mate's free components, in a's connector axes (the others 0):
+  // a revolute's holding torque is heldMomentNmm.z, a slider's force
+  // heldForceN.z.
+  glm::dvec3 heldForceN{0.0};
+  glm::dvec3 heldMomentNmm{0.0};
+  // What a relation passes along the mate's free DOFs, in a's connector
+  // axes: a gear's torque about a revolute's Z. Not in forceN/momentNmm,
+  // which are what the mate itself (and its hold) carries. The relation is
+  // an ideal coupling of the DOFs: a gear mesh's separating force is not
+  // modelled.
+  glm::dvec3 relationForceN{0.0};
+  glm::dvec3 relationMomentNmm{0.0};
+};
+
+struct Solution {
+  std::vector<JointReaction> joints; // parallel to Problem::joints
+  // The loads on the moving bodies, and what the ground puts on them, as
+  // a force and a moment about the assembly's origin: they balance.
+  glm::dvec3 appliedForceN{0.0}, appliedMomentNmm{0.0};
+  glm::dvec3 groundForceN{0.0}, groundMomentNmm{0.0};
+  // The worst body's equilibrium left over.
+  double residualN = 0.0, residualNmm = 0.0;
+  bool determinate = true;
+  std::vector<uint64_t> sharedAmong; // mates with an indeterminate component
+};
+
+Solution Solve(const Problem& problem);
+
+// ---- from an assembly
+// ---------------------------------------------------------
+
+// What does not move between poses: the bodies, each mate's connector frames
+// in its parts, the relations, the loads and the masses in part coordinates.
+struct Prepared {
+  struct PBody {
+    uint64_t occurrence = 0;
+    std::string name;
+    bool ground = false;
+    bool mirrored = false;
+    double massG = 0.0;
+    glm::dvec3 comLocal{0.0}; // placement coordinates
+  };
+  struct PJoint {
+    Joint joint; // without the pose
+    glm::dmat4 localA{1.0}, localB{1.0};
+  };
+  struct PLoad {
+    LoadSpec spec;
+    glm::dvec3 localPoint{0.0};
+  };
+  std::vector<PBody> bodies;
+  std::vector<PJoint> joints;
+  std::vector<Coupling> couplings;
+  std::vector<PLoad> loads;
+  bool gravity = false;
+  glm::dvec3 accelerationG{0.0};
+};
+
+// Refuses an assembly it cannot answer for (nothing fixed, a flexible
+// placement, a mate in error, a relation that is not linear) and a request
+// naming what is not there. `mass` is the assembly's MassProperties at the
+// pose it stands in, needed when the request has gravity or an
+// acceleration.
+Prepared Prepare(const AssemblyDocument& asmDoc,
+                 const assembly::PartResolver& parts,
+                 const assembly::AssemblyResolver& asms, const Request& request,
+                 const assembly::AssemblyMass* mass);
+
+// The problem at a pose: `worldOf` places each top-level occurrence.
+Problem At(const Prepared& prepared,
+           const std::function<glm::dmat4(uint64_t occurrence)>& worldOf);
+
+// A world point, force and moment carried into an occurrence's part
+// coordinates -- the part as modelled, so a mirrored placement's are
+// reflected back (a moment, an axial vector, changes sign under it).
+struct InPart {
+  glm::dvec3 pointMm{0.0}, forceN{0.0}, momentNmm{0.0};
+};
+InPart ToPart(const glm::dmat4& world, bool mirrored, const glm::dvec3& point,
+              const glm::dvec3& force, const glm::dvec3& moment);
+
+} // namespace reactions

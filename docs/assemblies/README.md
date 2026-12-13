@@ -1106,6 +1106,94 @@ capture in `src/app/main.cpp` (`ViewportFrameCapture`),
 `src/common/ChildProcess.{h,cpp}` (PATH lookup and a child fed on stdin:
 `posix_spawn`, or `CreateProcessW` on Windows).
 
+## Mate reactions
+
+What a mechanism carries where it stands: `mate_reactions` puts loads on
+the posed assembly and answers, per mate, the force and moment it carries,
+so a part study or a bolt check reads its loads from the document rather
+than from statics done by hand at one pose (`src/core/MateReactions.{h,cpp}`,
+the RPC in `src/remote/RemoteReactions.cpp`). It changes nothing.
+
+- **Bodies.** Every top-level occurrence is a rigid body; the fixed ones
+  are ground, and an assembly with nothing fixed is refused (nothing reacts
+  the loads). A mate between two fixed occurrences carries nothing the
+  statics can know and is not listed. A suppressed occurrence or mate is
+  out; a mate in error, a flexible placement and a mate of one are refused.
+- **What a mate carries** is what its type does not leave free, in its a
+  side's connector axes at b's connector origin (the joint point): a ball
+  three forces, a revolute five components (no torque about Z), a slider
+  five (no force along Z), a cylindrical four, a planar three (the force
+  along Z, the moments about X and Y), a fastened mate or a
+  [joint](#joints-and-attachment) six.
+- **Loads.** `loads: [{occurrence, point_mm | anchor, force_n?,
+  moment_n_mm?, frame?, name?}]`: a point in the part's coordinates (the
+  part as modelled, on a mirrored placement) or a mate anchor's origin,
+  the vectors in the assembly's frame, or with `frame: 'part'` in the
+  part's, turning with it over a study. `gravity: true` puts each moving
+  part's weight (9.81 m/s² down −Z) at its centre of mass;
+  `acceleration_g: [x, y, z]` puts each moving part's mass against the
+  assembly accelerating, `m (g − a)` together: the inertial cases a rule
+  states (braking, cornering, bump). Masses come from
+  [mass properties](#mass-items) (a mass item on or through an occurrence
+  rides with it; one at a point of the assembly is on the ground); a moving
+  part whose mass is unknown is refused, naming it. A load on a fixed
+  occurrence is refused: it would go straight to ground.
+- **What holds a free DOF.** A free DOF carries no load along it. `hold:
+  [{mate}]` holds a mate's free DOFs for the case (a damper's slide, a
+  motor's shaft), and its answer's `held` is the force or torque that holds
+  it. A linear relation (gear, rack, screw, linear, chain, worm, linear_n,
+  epicyclic, planet) carries load between the mates it ties, by its
+  ratio: an ideal coupling of the DOFs, so the mate's `relation` is what it
+  passes along them, while a gear mesh's separating force is not modelled
+  (the bearings carry no tooth load). Any other relation (a cam, a contact,
+  a freewheel) is refused, naming it; a cam's contact forces are
+  [`check_followers`'](relations.md#contact-forces). A free DOF the loads
+  do work on is refused, naming the mate and the generalised force on it
+  ("mate 'pin' (revolute) turns under them about its connector's Z with
+  6000 N*mm on it").
+- **The solve.** Six equations a moving body (moments about the loads'
+  and joints' centre, divided by their spread so every row is in newtons),
+  the unknowns the mates' components and one per relation, solved by SVD;
+  parts of the assembly the ground separates are solved apart, and one no
+  load reaches is not solved (its rows are `unloaded`, zero). Where the
+  mates over-constrain the bodies -- two revolutes on one axis, a plate on
+  four bolts, any planar loop in 3D (its out-of-plane rows) -- rigid
+  statics cannot split the load: the answer is the least-norm one (moments
+  weighed at the assembly's size), each component the null space reaches
+  makes its mate `indeterminate: true`, and `shared_among` lists them. The
+  residual of every body's balance is answered (`residual_n`,
+  `residual_n_mm`), and `applied` (the loads on moving parts) and `ground`
+  (what the ground puts on them), each a force and a moment about the
+  origin, balance.
+- **The answer**, per mate: `force_n` and `moment_n_mm` (what a puts on b,
+  at `point_mm`, world), their magnitudes, `axial_n` and `torque_n_mm`
+  along a's connector Z, `shear_n` and `bending_n_mm` across it (a bolt's
+  shear, a pin's bending), and `on_a`/`on_b`: the same wrench on each side
+  in that part's own coordinates, opposite -- what a part study of it
+  loads. `held` and `relation` are in a's connector axes, the free
+  components only.
+- **Over a motion study.** `study` with `sample` or `samples` (omitted:
+  every sample) answers at a stored, current run's poses (a stale or
+  missing run is refused, as `motion_value` refuses one): a load on a
+  moving part moves with it, each pose carries its `sample` and `driver`
+  (deg or mm, `driver_unit`), and `worst` names per mate the sample where
+  its force is largest.
+
+Not here: springs and dampers with a rate (a held DOF stands in), friction,
+dynamics beyond a stated acceleration, and reactions inside a flexible
+placement (ask in its own assembly).
+
+Tests: `tests/test_mate_reactions.cpp` -- a lever on a pin and a strut
+against the closed form, its hold; a slider; a four-bar with its crank held,
+the holding torque against virtual work read from neighbouring samples of a
+motion study at every sample; a double-wishbone corner (two-force upper
+legs, a rigid lower arm on two pivots, tie rod, push rod, rocker and a held
+damper) against the seven-unknown statics written by hand for four tyre
+forces; a plate on four bolts (`indeterminate`, the four summing to the
+load); `acceleration_g` and gravity on a steel block at its centre of
+gravity; a gear relation's torque by virtual work; the request's
+refusals. `tests/mate_reactions_smoke.py` drives the RPC.
+
 ## Assembly sequences
 
 How the parts go together, in order: a document object on the assembly
@@ -2292,6 +2380,8 @@ In `src/remote/RemoteAssembly.cpp` and `src/remote/RemoteMotion.cpp`; the
   `list_motion_studies`, `run_motion_study`, `motion_status`,
   `check_followers`, `set_motion_pose`, `export_motion`, `export_motion_video`,
   `motion_video_status`.
+- Statics: `mate_reactions` ([mate reactions](#mate-reactions)), in
+  `src/remote/RemoteReactions.cpp`.
 - Exploded views: `add_exploded_view`, `remove_exploded_view`,
   `list_exploded_views`, `set_explode_step`, `auto_explode`, `set_explode`.
 - Sequences: `set_assembly_sequence`, `get_assembly_sequence`;
@@ -2331,6 +2421,7 @@ one.
 | `src/core/Attachment.{h,cpp}` | the attachment graph: joint mates, screws, seats and seated mates credited against the geometry; ground; `Weldments`; `JointMates` (every joint mate of the tree, by path) |
 | `src/core/MateLimits.cpp` | mate limits: what a type takes, `MateRangeProblem`, `RangeRefusal`, `ClampToRange`, `ClampToCone` |
 | `src/core/MotionStudy.{h,cpp}` | running a motion study |
+| `src/core/MateReactions.{h,cpp}` | [mate reactions](#mate-reactions): the request, the problem at a pose, the statics |
 | `src/core/ContactFollower.{h,cpp}` | the contact relation: sections, the first touch, the table and its cache |
 | `src/core/FollowerCheck.{h,cpp}` | the follower check: the cuts across the width, pressure angle, deviation, gravity and drops |
 | `src/core/SequenceTimeline.{h,cpp}` | an assembly sequence's timeline: each step's parts in time along their path |

@@ -210,6 +210,13 @@ them:
   beams, a bent tube's flexibility (Karman) and thinning, and the panel's
   pinned, moment and couple tools are not.
 
+- **Mate reactions, further** ([mate reactions](assemblies/README.md#mate-reactions)):
+  reaction cases kept in the assembly, a study load and a requirement read
+  from them, and a load shared over bolt points are planned
+  ([plans/linkage-reactions.md](plans/linkage-reactions.md)); reactions
+  inside a flexible placement, through a cam or a contact relation, and a
+  gear mesh's separating force on its bearings are not.
+
 - **Studies, smaller:** bolt preload as a load on a study (a bolt check
   reads a study's interface forces and changes none); peak filters at re-entrant corners;
   beam studies with several materials; a live residual in `study_status`;

@@ -3243,10 +3243,13 @@ TEST_CASE("the mirror reflection is applied only to geometry",
   // stand (assembly::HandedPoint), which is geometry; AssemblySolve.cpp
   // puts a mass item, its point and its inertia tensor, where a mirrored
   // placement carries it (docs/assemblies/README.md#mass-items).
+  // MateReactions.cpp carries a load's point and vectors between a mirrored
+  // placement and the part as modelled (docs/assemblies/README.md
+  // #mate-reactions), which is geometry too.
   const std::set<std::string> allowed = {
-      "src/core/Handedness.h", "src/core/Document.cpp",
+      "src/core/Handedness.h",      "src/core/Document.cpp",
       "src/ui/FlexibleActions.cpp", "src/core/PatternMate.cpp",
-      "src/core/AssemblySolve.cpp"};
+      "src/core/AssemblySolve.cpp", "src/core/MateReactions.cpp"};
   // And no file keeps a write-back of its own: DecomposeRigid refuses a
   // reflection, a local copy would not.
   const std::regex localDecompose(R"(\bvoid\s+Decompose\s*\()");

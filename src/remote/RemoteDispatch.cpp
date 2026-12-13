@@ -64,6 +64,7 @@
 #include "remote/RemotePrint.h"
 #include "remote/RemotePrintFit.h"
 #include "remote/RemoteProject.h"
+#include "remote/RemoteReactions.h"
 #include "remote/RemoteRequirements.h"
 #include "remote/RemoteRouting.h"
 #include "remote/RemoteSheetMetal.h"
@@ -900,6 +901,7 @@ std::span<const std::span<const remote::MethodDoc>> AllMethodTables() {
       remote::TemplateMethodDocs(),
       remote::AssemblyMethodDocs(),
       remote::MotionMethodDocs(),
+      remote::ReactionsMethodDocs(),
       remote::RoutingMethodDocs(),
       remote::MeasureMethodDocs(),
       remote::ContactMethodDocs(),
@@ -2726,6 +2728,8 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
   if (auto r = remote::HandleDrawingRpc(state, m, p))
     return *r;
   if (auto r = remote::HandleMotionRpc(state, m, p))
+    return *r;
+  if (auto r = remote::HandleReactionsRpc(state, m, p))
     return *r;
   if (auto r = remote::HandleRoutingRpc(state, m, p))
     return *r;

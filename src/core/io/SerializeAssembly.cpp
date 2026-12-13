@@ -530,6 +530,7 @@ Connector ConnectorFromJson(const json& j) {
 } // namespace
 
 Connector ParseConnector(const json& j) { return ConnectorFromJson(j); }
+json ConnectorJson(const Connector& c) { return ConnectorToJson(c); }
 
 MateType MateTypeNamed(const std::string& s) { return MateTypeFromString(s); }
 

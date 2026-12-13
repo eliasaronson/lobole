@@ -596,6 +596,7 @@ set(core_sources
     src/core/io/RecognitionJson.cpp
     src/core/MotionStudy.cpp
     src/core/MotionValue.cpp
+    src/core/MateReactions.cpp
     src/core/InputHash.cpp
     src/core/io/GlbAnimation.cpp
     src/core/BodyMode.cpp
@@ -1232,6 +1233,7 @@ set(app_sources
     src/remote/RemoteDrawings.cpp
     src/remote/RemoteAssembly.cpp
     src/remote/RemoteMotion.cpp
+    src/remote/RemoteReactions.cpp
     src/remote/RemoteProject.cpp
     src/remote/RemoteTemplates.cpp
 )

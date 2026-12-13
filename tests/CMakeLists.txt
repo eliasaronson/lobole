@@ -76,6 +76,7 @@ add_executable(designer_tests
     test_hull.cpp
     test_sight.cpp
     test_motion_value.cpp
+    test_mate_reactions.cpp
     test_measure_extents.cpp
     test_measure_insertion.cpp
     test_print_job.cpp
@@ -863,6 +864,13 @@ add_test(NAME assembly_loops_smoke
          COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/assembly_loops_smoke.py
                  $<TARGET_FILE:designer>)
 set_tests_properties(assembly_loops_smoke PROPERTIES TIMEOUT 120)
+
+# Mate reactions (docs/assemblies/README.md#mate-reactions) over the RPC:
+# a lever's closed form, a hold, the refusals, a motion study's samples.
+add_test(NAME mate_reactions_smoke
+         COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/mate_reactions_smoke.py
+                 $<TARGET_FILE:designer>)
+set_tests_properties(mate_reactions_smoke PROPERTIES TIMEOUT 120)
 
 # Relations (v83): a gear pair's ratio derived from tooth counts and driven
 # from either side, a rack, the refusals — over the RPC, headless.
