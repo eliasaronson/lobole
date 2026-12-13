@@ -1361,6 +1361,12 @@ ones) and check them before delivering.
 - The engine (`generators/engine`) states its valve clearances and both
   studies clean as requirements, and reopens the saved project to see every
   one read `pass` unmeasured (`generator_engine`).
+- The Formula Student car (`generators/fs_ev`) reports every rule its
+  stages compute in python as `reported` rows of the project each stage
+  saves, and its rules report reads only the app's rows; in `car.lob`, a
+  roll-centre variable raised moves the 32 dynamics rows that declared it
+  and no other reported row
+  ([the rules as requirements](../../generators/fs_ev/README.md#the-rules-as-requirements)).
 - `tests/test_motion_value.cpp` (`[motion][requirements]`): on a run
   written by hand (an arm turning about Z), a position is its sine and its
   slope the cosine per degree, one reading's slope on another is -cot t, an
