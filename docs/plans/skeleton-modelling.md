@@ -82,8 +82,12 @@ Per area, as the suspension's (generators/fs_ev/README.md#the-skeleton):
   part changed, every occurrence on a moved Skeleton Frame moved without a
   solve, the edit's answer names the rows it turned stale, joint mates
   off their tubes answer `held_apart` (`--solve`), and set back every
-  hash returns. Once through the Variables panel (`skeleton_follow.py
-  gui`) and once dragged.
+  part's hash and every placement returns. Once through the Variables
+  panel (`skeleton_follow.py gui`). A drag of a Skeleton Frame's gizmo
+  needs the Frame's point on the screen, which no RPC answers yet (one
+  that projects a world point through the viewport camera would do);
+  until then the drag is the GUI suite's
+  (`properties/assembly_ref_frame_triad_pick_and_drag_moves_mate`).
 - **Receipts unchanged** with no variable moved: the area's receipts, the
   rules report's totals, the car's clash list, BOM and mass; the skeleton
   adds no BOM row, no mass and no clash.
