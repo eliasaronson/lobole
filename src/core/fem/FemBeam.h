@@ -243,6 +243,17 @@ bool CompleteGiven(const FrameModel& model,
                    const std::string& solverName, Solution& out,
                    std::string* error);
 
+// The forces at `points` that carry `force` and `moment` acting at `at`,
+// least norm: their sum is the force and their moments about `at` the
+// moment, as a bolt group shares a load (forces only). Empty with `error`
+// when the points cannot carry the moment (one point under a moment, or
+// points on a line under a moment about it).
+std::vector<glm::dvec3> SpreadForces(const std::vector<glm::dvec3>& points,
+                                     const glm::dvec3& at,
+                                     const glm::dvec3& force,
+                                     const glm::dvec3& moment,
+                                     std::string* error);
+
 // Equal forces at `points` that sum to `torqueNmm` about the axis through
 // `origin` along `axis`. Without a `direction`, each is square to the axis
 // and to its lever; with one, each is along it, signed by its lever (how a

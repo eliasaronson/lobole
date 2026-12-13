@@ -30,6 +30,7 @@
 #include "ui/PanelLayout.h" // LeftLabel / WrapRow (readable at dock width)
 #include "ui/PanelTitles.h"
 #include "ui/PreviewFeature.h" // BeginToolWindowFrame (mate session window)
+#include "ui/ReactionActions.h"
 #include "ui/RoutePanel.h"
 #include "ui/SelectionPipeline.h"
 #include "ui/SequencePlayback.h"
@@ -1768,6 +1769,7 @@ void DrawViewportOccurrenceMenu(AppState& state) {
 // snapshot for undo; a drag is one undo step (snapshot on IsItemActivated).
 namespace {
 void DrawMassItemsSection(AppState& state);
+void DrawReactionCasesSection(AppState& state);
 } // namespace
 
 void DrawOccurrencePanel(AppState& state) {
@@ -1876,6 +1878,7 @@ void DrawOccurrencePanel(AppState& state) {
   DrawMatesSection(state);
   DrawRoutesSection(state); // docs/assemblies/routing.md#in-the-gui
   DrawMassItemsSection(state);
+  DrawReactionCasesSection(state);
   DrawRelationsSection(state);
 
   ImGui::End();
@@ -1975,6 +1978,91 @@ void DrawMassItemsSection(AppState& state) {
     SnapshotAssembly(state);
     asmDoc.RemoveMassItem(doomed);
     open = 0;
+  }
+}
+
+// The assembly's reaction cases (docs/assemblies/README.md
+// #reaction-cases-in-the-gui): a row each saying whether it balances and
+// whether a mate's share is least-norm; the open one lists what each mate
+// carries, draws it in the viewport (AppendReactionCaseArrows) and can be
+// deleted. They are written by add_reaction_case, which says what loads
+// them: a load is never assumed, so the panel has no "add".
+void DrawReactionCasesSection(AppState& state) {
+  AssemblyDocument& asmDoc = *state.assembly;
+  const std::vector<ReactionCase>& cases = asmDoc.GetReactionCases();
+  if (!SectionHeader("Reaction cases###reaction_cases_section",
+                     static_cast<int>(cases.size()), false))
+    return;
+  if (cases.empty()) {
+    TextDisabledWrapped("None. What each mate carries under stated loads, "
+                        "gravity or an acceleration: add_reaction_case "
+                        "names them.");
+    return;
+  }
+  const uint64_t open = ShownReactionCase(state);
+  uint64_t doomed = 0;
+  for (const ReactionCase& c : cases) {
+    const std::string id = std::to_string(c.id);
+    std::string why;
+    const auto solved = SolvedReactionCase(state, asmDoc, c, &why);
+    ListRowSpec row;
+    row.label = c.name + "###reaction_case_" + id;
+    row.selected = open == c.id;
+    row.tail = !solved ? "refused"
+               : solved->solution.determinate
+                   ? "balanced"
+                   : "shared by " +
+                         std::to_string(solved->solution.sharedAmong.size());
+    row.tooltip = !solved ? why
+                  : solved->solution.determinate
+                      ? std::string("Every mate's share is the statics' own")
+                      : std::string("Some mates share a load the statics "
+                                    "cannot split: their shares are the "
+                                    "least-norm one");
+    if (c.motionStudy != 0)
+      row.tooltip += "\nAt sample " + std::to_string(c.sample) +
+                     " of motion study " + std::to_string(c.motionStudy);
+    const ListRowResult res = ListRow(row);
+    if (res.clicked)
+      ShowReactionCase(state, open == c.id ? 0 : c.id);
+    if (open != c.id)
+      continue;
+    ImGui::Indent();
+    if (!solved) {
+      TextDisabledWrapped(why.c_str());
+    } else {
+      for (size_t k = 0; k < solved->problem.joints.size(); k++) {
+        const reactions::Joint& j = solved->problem.joints[k];
+        const reactions::JointReaction& r = solved->solution.joints[k];
+        char line[200];
+        snprintf(line, sizeof line, "%s  %.1f N  %.0f N*mm%s", j.name.c_str(),
+                 glm::length(r.forceN), glm::length(r.momentNmm),
+                 r.indeterminate ? "  (least-norm)" : "");
+        ImGui::TextUnformatted(line);
+      }
+      char balance[96];
+      snprintf(balance, sizeof balance, "Left over: %.2g N, %.2g N*mm",
+               solved->solution.residualN, solved->solution.residualNmm);
+      ImGui::TextDisabled("%s", balance);
+    }
+    const std::vector<std::string> readers = ReactionCaseReaders(state, c.id);
+    ImGui::BeginDisabled(!readers.empty());
+    if (ImGui::SmallButton(("Delete###reaction_case_delete_" + id).c_str()))
+      doomed = c.id;
+    ImGui::EndDisabled();
+    if (!readers.empty() &&
+        ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+      std::string tip = "A study's load reads it:";
+      for (const std::string& r : readers)
+        tip += "\n" + r;
+      ImGui::SetTooltip("%s", tip.c_str());
+    }
+    ImGui::Unindent();
+  }
+  if (doomed != 0) {
+    SnapshotAssembly(state);
+    asmDoc.RemoveReactionCase(doomed);
+    ShowReactionCase(state, 0);
   }
 }
 

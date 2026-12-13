@@ -12,6 +12,7 @@
 #include "ui/AppState.h"
 #include "ui/AssemblyActions.h"
 #include "ui/MotionActions.h"
+#include "ui/ReactionActions.h"
 
 #include <glm/glm.hpp>
 
@@ -52,15 +53,54 @@ constexpr MethodDoc ReactionsMethods[] = {
      "over-constrain: least-norm, in `shared_among`); `applied` and "
      "`ground` (about the origin) balance. Changes nothing.",
      "loads?:object[], gravity?:bool, acceleration_g?:number[3], "
-     "hold?:object[], study?:int>=0, sample?:int>=0, samples?:int[]",
+     "hold?:object[], study?:int>=0, sample?:int>=0, samples?:int[], "
+     "case?:int>=0",
      remote::NoFlags, remote::Returns<MateReactionsAnswer>()},
+    {"add_reaction_case",
+     "Keep a mate_reactions request as a named reaction case. It is what "
+     "a study's mate_reaction load, a mate_reaction requirement and the "
+     "panel read (docs/assemblies/README.md#reaction-cases): {name, loads?, "
+     "gravity?, acceleration_g? (g), hold?} as "
+     "mate_reactions takes them (`gravity`: each moving part's weight, 9.81 "
+     "m/s^2 down -Z), and motion_study? with sample? (the pose: "
+     "that sample of the study's stored run; omitted, where the assembly "
+     "stands). Solved now and answered as mate_reactions answers a pose; a "
+     "case that does not solve is refused, naming why. One undo step.",
+     "name:string, loads?:object[], gravity?:bool, "
+     "acceleration_g?:number[3], hold?:object[], motion_study?:int>=0, "
+     "sample?:int>=0",
+     remote::NoFlags, remote::Returns<ReactionCaseAnswer>()},
+    {"set_reaction_case",
+     "Change a reaction case of the active assembly. {id, and any of "
+     "add_reaction_case's fields}, each given replacing its own (loads and "
+     "hold whole; `gravity` each moving part's weight, 9.81 m/s^2 down -Z); "
+     "motion_study 0 stands the case where the assembly "
+     "stands. Refused as add_reaction_case is, and an id that is not a "
+     "case. One undo step.",
+     "id:int>=0, name?:string, loads?:object[], gravity?:bool, "
+     "acceleration_g?:number[3], hold?:object[], motion_study?:int>=0, "
+     "sample?:int>=0",
+     remote::NoFlags, remote::Returns<ReactionCaseAnswer>()},
+    {"remove_reaction_case",
+     "Remove a reaction case of the active assembly: {id}. One undo step. "
+     "Refused while a study's mate_reaction load reads it, naming the "
+     "studies; a mate_reaction requirement reading it becomes unresolved.",
+     "id:int>=0", remote::NoFlags, remote::Returns<ReactionCaseRemoved>()},
+    {"list_reaction_cases",
+     "The active assembly's reaction cases, each solved now. Each as "
+     "add_reaction_case states it, with `determinate`, `shared_among` (the "
+     "mates "
+     "sharing a load by least norm), `applied` (the loads' total about the "
+     "origin, N and N*mm) and `residual_n`; or `refused`, why it does not "
+     "solve now (a mate gone, a run gone stale).",
+     "", remote::NoFlags, remote::Returns<ReactionCasesList>()},
 };
 
-AssemblyDocument& NeedAssembly(ui::AppState& state) {
+AssemblyDocument& NeedAssembly(ui::AppState& state, const std::string& m) {
   if (!state.assembly)
     throw std::runtime_error(
-        "mate_reactions answers for an assembly, and the active document is "
-        "not one: switch tabs with set_active_part (see list_parts)");
+        m + " answers for an assembly, and the active document is not one: "
+            "switch tabs with set_active_part (see list_parts)");
   return *state.assembly;
 }
 
@@ -150,6 +190,115 @@ ReactionPose PoseOf(const reactions::Prepared& prep,
   return out;
 }
 
+ReactionCaseDef DefOf(const ReactionCase& c) {
+  ReactionCaseDef d{.id = c.id,
+                    .name = c.name,
+                    .loads = {},
+                    .gravity = c.request.gravity,
+                    .acceleration_g = A3(c.request.accelerationG),
+                    .hold = {},
+                    .motion_study = {},
+                    .sample = {}};
+  const json wire = reactions::RequestJson(c.request);
+  for (size_t i = 0; i < c.request.loads.size(); i++) {
+    const reactions::LoadSpec& l = c.request.loads[i];
+    ReactionCaseLoad row{.occurrence = l.occurrence,
+                         .point_mm = {},
+                         .anchor = {},
+                         .force_n = A3(l.forceN),
+                         .moment_n_mm = A3(l.momentNmm),
+                         .frame = l.inPart ? "part" : "assembly",
+                         .name = {}};
+    if (l.pointMm)
+      row.point_mm = A3(*l.pointMm);
+    else
+      row.anchor = FreeObject{wire.at("loads").at(i).at("anchor")};
+    if (!l.name.empty())
+      row.name = l.name;
+    d.loads.push_back(std::move(row));
+  }
+  for (const reactions::HoldSpec& h : c.request.hold)
+    d.hold.push_back(h.mate);
+  if (c.motionStudy != 0) {
+    d.motion_study = c.motionStudy;
+    d.sample = c.sample;
+  }
+  return d;
+}
+
+// The case's fields `p` gives, read into `c`: the request's four keys
+// (each replacing its own) and the pose; `name`, when given, its name (the
+// branch reads it: add_reaction_case requires one, set_reaction_case not).
+void ReadCase(const RpcParams& p, const AssemblyDocument& asmDoc,
+              ReactionCase& c, const std::optional<std::string>& name) {
+  // rpc-params: loads, gravity, acceleration_g, hold, motion_study, sample
+  if (name) {
+    c.name = *name;
+    if (c.name.empty())
+      throw std::runtime_error("a reaction case needs a name");
+    for (const ReactionCase& o : asmDoc.GetReactionCases())
+      if (o.id != c.id && o.name == c.name)
+        throw std::runtime_error("the assembly has a reaction case named '" +
+                                 c.name + "' already (id " +
+                                 std::to_string(o.id) + ")");
+  }
+  json req = reactions::RequestJson(c.request);
+  for (const char* k : {"loads", "gravity", "acceleration_g", "hold"})
+    if (p.contains(k))
+      req[k] = p.at(k);
+  c.request = reactions::ParseRequest(req);
+  if (p.contains("motion_study")) {
+    c.motionStudy = p.at("motion_study").get<uint64_t>();
+    if (c.motionStudy == 0) {
+      if (p.contains("sample"))
+        throw std::runtime_error("sample is a motion study's: with "
+                                 "motion_study 0 the case stands where the "
+                                 "assembly stands");
+      c.sample = 0;
+    } else {
+      if (asmDoc.FindMotionStudyById(c.motionStudy) == nullptr) {
+        std::string have;
+        for (const MotionStudy& s : asmDoc.GetMotionStudies())
+          have += (have.empty() ? "" : ", ") + std::to_string(s.id) + " (" +
+                  s.name + ")";
+        throw std::runtime_error(
+            "no motion study with id " + std::to_string(c.motionStudy) +
+            "; studies here: " + (have.empty() ? "none" : have));
+      }
+      if (!p.contains("sample"))
+        throw std::runtime_error("a case on a motion study stands at one of "
+                                 "its run's samples: give `sample`");
+    }
+  }
+  if (p.contains("sample")) {
+    if (c.motionStudy == 0)
+      throw std::runtime_error("sample indexes a motion study's run: name "
+                               "the `motion_study`");
+    const int64_t i = p.at("sample").get<int64_t>();
+    if (i < 0)
+      throw std::runtime_error("sample is a sample's index, 0 or more");
+    c.sample = static_cast<size_t>(i);
+  }
+}
+
+// The case solved now, or refused with its own words.
+std::shared_ptr<const reactions::SolvedCase>
+SolveOrRefuse(ui::AppState& state, const AssemblyDocument& asmDoc,
+              const ReactionCase& c) {
+  std::string why;
+  auto solved = ui::SolvedReactionCase(state, asmDoc, c, &why);
+  if (!solved)
+    throw std::runtime_error("reaction case '" + c.name + "': " + why);
+  return solved;
+}
+
+ReactionPose CasePose(const ReactionCase& c, const reactions::SolvedCase& s) {
+  ReactionPose pose = PoseOf(s.prepared, s.problem, s.solution);
+  if (c.motionStudy != 0)
+    pose.sample = c.sample;
+  return pose;
+}
+
 } // namespace
 
 std::span<const MethodDoc> ReactionsMethodDocs() { return ReactionsMethods; }
@@ -157,9 +306,111 @@ std::span<const MethodDoc> ReactionsMethodDocs() { return ReactionsMethods; }
 std::optional<json> HandleReactionsRpc(ui::AppState& state,
                                        const std::string& m,
                                        const RpcParams& p) {
+  if (m == "mate_reactions" && p.contains("case")) {
+    // rpc-params: case
+    AssemblyDocument& asmDoc = NeedAssembly(state, m);
+    for (const char* k : {"loads", "gravity", "acceleration_g", "hold", "study",
+                          "sample", "samples"})
+      if (p.contains(k))
+        throw std::runtime_error(
+            std::string("`case` is the request and its pose: `") + k +
+            "` beside it would be a second one; set_reaction_case changes "
+            "the case");
+    const uint64_t id = p.at("case").get<uint64_t>();
+    const ReactionCase* c = asmDoc.FindReactionCaseById(id);
+    if (c == nullptr)
+      throw std::runtime_error("no reaction case with id " +
+                               std::to_string(id) + " (list_reaction_cases)");
+    const auto solved = SolveOrRefuse(state, asmDoc, *c);
+    MateReactionsAnswer out;
+    out.case_ = c->id;
+    out.poses.push_back(CasePose(*c, *solved));
+    return remote::Answer(out);
+  }
+  if (m == "add_reaction_case") {
+    // rpc-params: loads, gravity, acceleration_g
+    // rpc-params: hold, motion_study, sample
+    AssemblyDocument& asmDoc = NeedAssembly(state, m);
+    ReactionCase c;
+    ReadCase(p, asmDoc, c, p.at("name").get<std::string>());
+    const auto solved = SolveOrRefuse(state, asmDoc, c);
+    ui::SnapshotAssembly(state);
+    c.id = asmDoc.AddReactionCase(c);
+    return remote::Answer(ReactionCaseAnswer{DefOf(c), CasePose(c, *solved)});
+  }
+  if (m == "set_reaction_case") {
+    // rpc-params: loads, gravity, acceleration_g
+    // rpc-params: hold, motion_study, sample
+    AssemblyDocument& asmDoc = NeedAssembly(state, m);
+    const uint64_t id = p.at("id").get<uint64_t>();
+    const ReactionCase* was = asmDoc.FindReactionCaseById(id);
+    if (was == nullptr)
+      throw std::runtime_error("set_reaction_case: " + std::to_string(id) +
+                               " is not a reaction case of this assembly "
+                               "(list_reaction_cases)");
+    ReactionCase c = *was;
+    ReadCase(p, asmDoc, c,
+             p.contains("name")
+                 ? std::optional<std::string>(p.at("name").get<std::string>())
+                 : std::nullopt);
+    const auto solved = SolveOrRefuse(state, asmDoc, c);
+    if (!(c == *was)) {
+      ui::SnapshotAssembly(state);
+      *asmDoc.FindReactionCaseById(id) = c;
+      asmDoc.BumpVersion();
+    }
+    return remote::Answer(ReactionCaseAnswer{DefOf(c), CasePose(c, *solved)});
+  }
+  if (m == "remove_reaction_case") {
+    // rpc-params: id
+    AssemblyDocument& asmDoc = NeedAssembly(state, m);
+    const uint64_t id = p.at("id").get<uint64_t>();
+    if (asmDoc.FindReactionCaseById(id) == nullptr)
+      throw std::runtime_error("remove_reaction_case: " + std::to_string(id) +
+                               " is not a reaction case of this assembly "
+                               "(list_reaction_cases)");
+    if (const std::vector<std::string> readers =
+            ui::ReactionCaseReaders(state, id);
+        !readers.empty()) {
+      std::string list;
+      for (const std::string& r : readers)
+        list += (list.empty() ? "" : ", ") + r;
+      throw std::runtime_error(
+          "remove_reaction_case: a study's mate_reaction load reads it (" +
+          list + "): remove those loads first");
+    }
+    ui::SnapshotAssembly(state);
+    asmDoc.RemoveReactionCase(id);
+    return remote::Answer(ReactionCaseRemoved{id});
+  }
+  if (m == "list_reaction_cases") {
+    // rpc-params: none
+    AssemblyDocument& asmDoc = NeedAssembly(state, m);
+    ReactionCasesList out;
+    for (const ReactionCase& c : asmDoc.GetReactionCases()) {
+      ReactionCaseState row{.case_ = DefOf(c),
+                            .determinate = {},
+                            .shared_among = {},
+                            .applied = {},
+                            .residual_n = {},
+                            .refused = {}};
+      std::string why;
+      if (const auto s = ui::SolvedReactionCase(state, asmDoc, c, &why)) {
+        row.determinate = s->solution.determinate;
+        row.shared_among = s->solution.sharedAmong;
+        row.applied = ReactionTotal{A3(s->solution.appliedForceN),
+                                    A3(s->solution.appliedMomentNmm)};
+        row.residual_n = s->solution.residualN;
+      } else {
+        row.refused = why;
+      }
+      out.cases.push_back(std::move(row));
+    }
+    return remote::Answer(out);
+  }
   if (m == "mate_reactions") {
     // rpc-params: loads, gravity, acceleration_g, hold
-    AssemblyDocument& asmDoc = NeedAssembly(state);
+    AssemblyDocument& asmDoc = NeedAssembly(state, m);
     for (const char* k : {"loads", "gravity", "acceleration_g", "hold"})
       if (p.contains(k))
         (void)p.at(k);

@@ -91,6 +91,7 @@ constexpr DetailKind kDetailKinds[] = {
     {"line_of_sight", ReadSightDetail,
      Shapes<LineOfSightAnswer, ReqLineOfSightOverStudy>},
     {"cam_verify", ReadDetail<ReqCamVerify>, Shapes<ReqCamVerify>},
+    {"mate_reaction", ReadDetail<ReqMateReaction>, Shapes<ReqMateReaction>},
     {"expression", ReadDetail<ReqExpression>, Shapes<ReqExpression>},
     {"reported", ReadDetail<ReqReported>, Shapes<ReqReported>},
 };

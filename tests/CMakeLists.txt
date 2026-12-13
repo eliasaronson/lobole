@@ -2021,6 +2021,17 @@ add_test(NAME sim_loads_results_smoke
 set_tests_properties(sim_loads_results_smoke PROPERTIES TIMEOUT 240
                      SKIP_RETURN_CODE 77)
 
+# Loads read from an assembly's reaction cases
+# (docs/simulation/README.md#a-load-from-a-reaction-case): a solid and a beam
+# study loaded by a mate's reaction against the same wrench by hand, stale
+# when the case moves, load cases per reaction case, a spread load and the
+# mate_reaction requirement.
+add_test(NAME reaction_loads_smoke
+         COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/reaction_loads_smoke.py
+                 $<TARGET_FILE:designer>)
+set_tests_properties(reaction_loads_smoke PROPERTIES TIMEOUT 240
+                     SKIP_RETURN_CODE 77)
+
 # A nonlinear static study over the RPCs alone
 # (docs/simulation/README.md#nonlinear-static): large deformation with its
 # deck and progress, a column's snap-through peak below its linear factor,

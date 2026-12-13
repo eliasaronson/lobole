@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <limits>
 #include <map>
 #include <numbers>
@@ -491,6 +492,62 @@ PartMembers MembersOfPart(const Document& doc) {
 }
 
 // --- the solve -------------------------------------------------------
+
+std::vector<glm::dvec3> SpreadForces(const std::vector<glm::dvec3>& points,
+                                     const glm::dvec3& at,
+                                     const glm::dvec3& force,
+                                     const glm::dvec3& moment,
+                                     std::string* error) {
+  const size_t n = points.size();
+  if (n == 0) {
+    if (error)
+      *error = "a spread load needs a point to carry it";
+    return {};
+  }
+  Eigen::MatrixXd A =
+      Eigen::MatrixXd::Zero(6, 3 * static_cast<Eigen::Index>(n));
+  double reach = 0.0;
+  for (size_t i = 0; i < n; i++) {
+    const glm::dvec3 r = points[i] - at;
+    reach = std::max(reach, glm::length(r));
+    const Eigen::Index c = 3 * static_cast<Eigen::Index>(i);
+    A.block<3, 3>(0, c).setIdentity();
+    // (r x f): the cross-product matrix of r.
+    A(3, c + 1) = -r.z;
+    A(3, c + 2) = r.y;
+    A(4, c + 0) = r.z;
+    A(4, c + 2) = -r.x;
+    A(5, c + 0) = -r.y;
+    A(5, c + 1) = r.x;
+  }
+  Eigen::VectorXd b(6);
+  b << force.x, force.y, force.z, moment.x, moment.y, moment.z;
+  const Eigen::VectorXd x = A.completeOrthogonalDecomposition().solve(b);
+  // A moment the points cannot carry is left over: refused, not dropped.
+  const Eigen::VectorXd left = A * x - b;
+  const double scale =
+      glm::length(force) + glm::length(moment) / std::max(reach, 1.0);
+  if (left.tail<3>().norm() >
+          1e-9 * std::max(scale, 1.0) * std::max(reach, 1.0) ||
+      left.head<3>().norm() > 1e-9 * std::max(scale, 1.0)) {
+    if (error) {
+      char buf[160];
+      std::snprintf(buf, sizeof(buf),
+                    "its points cannot carry its moment by forces alone "
+                    "(%.4g N*mm of it is left: %s)",
+                    left.tail<3>().norm(),
+                    n == 1 ? "one point carries no moment"
+                           : "the points lie on a line the moment turns "
+                             "about");
+      *error = buf;
+    }
+    return {};
+  }
+  std::vector<glm::dvec3> out(n);
+  for (size_t i = 0; i < n; i++)
+    out[i] = {x(3 * i), x(3 * i + 1), x(3 * i + 2)};
+  return out;
+}
 
 std::vector<glm::dvec3> CoupleForces(const std::vector<glm::dvec3>& points,
                                      const glm::dvec3& origin,

@@ -1,0 +1,8 @@
+{
+  "reaction_cases": [
+    {"id": 3, "name": "Hand", "loads": 2, "gravity": false, "hold": [9],
+     "motion_study": 0, "sample": 0},
+    {"id": 4, "name": "Braking", "loads": 0, "gravity": true, "hold": [],
+     "motion_study": 8, "sample": 12}
+  ]
+}

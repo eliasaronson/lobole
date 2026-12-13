@@ -88,10 +88,69 @@ LOBOLE_RESULT(MateReactionWorst, mate, name, sample, force_magnitude_n,
 
 struct MateReactionsAnswer {
   std::optional<uint64_t> study;
+  std::optional<uint64_t> case_;
   std::optional<std::string> driver_unit;
   std::vector<ReactionPose> poses;
   std::optional<std::vector<MateReactionWorst>> worst;
 };
-LOBOLE_RESULT(MateReactionsAnswer, study, driver_unit, poses, worst)
+LOBOLE_RESULT(MateReactionsAnswer, study, case_, driver_unit, poses, worst)
+
+// A reaction case as add_reaction_case states it
+// (docs/assemblies/README.md#reaction-cases): its loads as mate_reactions
+// takes them, each at `point_mm` or at `anchor` (a mate anchor, as given).
+struct ReactionCaseLoad {
+  uint64_t occurrence;
+  std::optional<std::array<double, 3>> point_mm;
+  std::optional<FreeObject> anchor;
+  std::array<double, 3> force_n;
+  std::array<double, 3> moment_n_mm;
+  std::string frame;
+  std::optional<std::string> name;
+};
+LOBOLE_RESULT(ReactionCaseLoad, occurrence, point_mm, anchor, force_n,
+              moment_n_mm, frame, name)
+
+struct ReactionCaseDef {
+  uint64_t id;
+  std::string name;
+  std::vector<ReactionCaseLoad> loads;
+  bool gravity;
+  std::array<double, 3> acceleration_g;
+  std::vector<uint64_t> hold;
+  std::optional<uint64_t> motion_study;
+  std::optional<size_t> sample;
+};
+LOBOLE_RESULT(ReactionCaseDef, id, name, loads, gravity, acceleration_g, hold,
+              motion_study, sample)
+
+// add_reaction_case and set_reaction_case: the case, solved.
+struct ReactionCaseAnswer {
+  ReactionCaseDef case_;
+  ReactionPose pose;
+};
+LOBOLE_RESULT(ReactionCaseAnswer, case_, pose)
+
+// A case as list_reaction_cases reads it now: solved, its balance and the
+// mates sharing a load by least norm; or why it is refused.
+struct ReactionCaseState {
+  ReactionCaseDef case_;
+  std::optional<bool> determinate;
+  std::optional<std::vector<uint64_t>> shared_among;
+  std::optional<ReactionTotal> applied;
+  std::optional<double> residual_n;
+  std::optional<std::string> refused;
+};
+LOBOLE_RESULT(ReactionCaseState, case_, determinate, shared_among, applied,
+              residual_n, refused)
+
+struct ReactionCasesList {
+  std::vector<ReactionCaseState> cases;
+};
+LOBOLE_RESULT(ReactionCasesList, cases)
+
+struct ReactionCaseRemoved {
+  uint64_t removed;
+};
+LOBOLE_RESULT(ReactionCaseRemoved, removed)
 
 } // namespace remote

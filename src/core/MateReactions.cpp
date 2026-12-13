@@ -995,4 +995,69 @@ InPart ToPart(const glm::dmat4& world, bool mirrored, const glm::dvec3& point,
   return out;
 }
 
+bool NeedsMass(const Request& r) {
+  return r.gravity || r.accelerationG != glm::dvec3(0.0);
+}
+
+SolvedCase SolveCase(const AssemblyDocument& asmDoc,
+                     const assembly::PartResolver& parts,
+                     const assembly::AssemblyResolver& asms,
+                     const ReactionCase& c, const assembly::AssemblyMass* mass,
+                     const motion::Result* run) {
+  SolvedCase out;
+  out.prepared = Prepare(asmDoc, parts, asms, c.request, mass);
+  const motion::Sample* sample = nullptr;
+  if (c.motionStudy != 0) {
+    const MotionStudy* study = asmDoc.FindMotionStudyById(c.motionStudy);
+    if (study == nullptr)
+      Refuse("the case stands at motion study " +
+             std::to_string(c.motionStudy) +
+             ", which the assembly no longer has");
+    if (run == nullptr)
+      Refuse("the case stands at a sample of motion study '" + study->name +
+             "', which has no current run: run_motion_study first");
+    if (c.sample >= run->samples.size())
+      Refuse("the case stands at sample " + std::to_string(c.sample) +
+             " of motion study '" + study->name + "', whose run has " +
+             std::to_string(run->samples.size()));
+    sample = &run->samples[c.sample];
+    if (!sample->solved)
+      Refuse("sample " + std::to_string(c.sample) + " of motion study '" +
+             study->name + "' did not solve, so it has no pose to load");
+  }
+  out.problem = At(out.prepared, [&](uint64_t id) {
+    if (sample != nullptr)
+      for (const auto& [occ, w] : sample->worlds)
+        if (occ == id)
+          return w;
+    return asmDoc.FindById(id)->Rigid();
+  });
+  out.solution = Solve(out.problem);
+  return out;
+}
+
+InPart OnSide(const SolvedCase& s, size_t k, bool onA) {
+  const Joint& j = s.problem.joints.at(k);
+  const JointReaction& r = s.solution.joints.at(k);
+  const uint64_t occ = onA ? j.a : j.b;
+  glm::dmat4 world(1.0);
+  for (const Body& b : s.problem.bodies)
+    if (b.occurrence == occ)
+      world = b.world;
+  bool mirrored = false;
+  for (const Prepared::PBody& b : s.prepared.bodies)
+    if (b.occurrence == occ)
+      mirrored = b.mirrored;
+  const double sign = onA ? -1.0 : 1.0;
+  return ToPart(world, mirrored, j.pointMm, sign * r.forceN,
+                sign * r.momentNmm);
+}
+
+int JointOf(const SolvedCase& s, uint64_t mate) {
+  for (size_t k = 0; k < s.problem.joints.size(); k++)
+    if (s.problem.joints[k].mate == mate)
+      return static_cast<int>(k);
+  return -1;
+}
+
 } // namespace reactions

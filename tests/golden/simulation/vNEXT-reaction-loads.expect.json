@@ -1,0 +1,17 @@
+{
+  "subject": {"kind": "part", "document": 2, "name": "Bar"},
+  "studies": [[10, "From the rig", true], [20, "Hung", true]],
+  "beam_studies": [[20, "beam", "static"]],
+  "reaction_loads": [[10, 12, 3, 7, 5, "b", ""], [20, 22, 3, 8, 6, "", ""]],
+  "load_wrenches": [
+    [10, 13, [0.0, 0.0, 0.0], [0.0, 8000.0, 0.0], [0.0, 0.0, 0.0]],
+    [20, 23, [0.0, 0.0, -90.0], [0.0, 900.0, 0.0], [250.0, 0.0, 0.0]]
+  ],
+  "beam_loads": [
+    [20, 23, "spread", [[100.0, 0.0, 0.0], [200.0, 0.0, 0.0],
+                        [300.0, 0.0, 0.0]], false, ["", ""],
+     [false, false, false, false, false, false]]
+  ],
+  "spread_point_exprs": [[20, 23, 0, "half"]],
+  "next_id_above": 23
+}

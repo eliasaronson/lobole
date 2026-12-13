@@ -443,6 +443,44 @@ void AssemblyDocument::RestoreMassItem(MassItem item) {
   m_version++;
 }
 
+uint64_t AssemblyDocument::AddReactionCase(ReactionCase c) {
+  c.id = m_nextId++;
+  m_reactionCases.push_back(std::move(c));
+  m_version++;
+  return m_reactionCases.back().id;
+}
+
+void AssemblyDocument::RestoreReactionCase(ReactionCase c) {
+  EnsureNextIdAtLeast(c.id + 1);
+  m_reactionCases.push_back(std::move(c));
+  m_version++;
+}
+
+bool AssemblyDocument::RemoveReactionCase(uint64_t id) {
+  const auto it =
+      std::find_if(m_reactionCases.begin(), m_reactionCases.end(),
+                   [id](const ReactionCase& c) { return c.id == id; });
+  if (it == m_reactionCases.end())
+    return false;
+  m_reactionCases.erase(it);
+  m_version++;
+  return true;
+}
+
+ReactionCase* AssemblyDocument::FindReactionCaseById(uint64_t id) {
+  for (ReactionCase& c : m_reactionCases)
+    if (c.id == id)
+      return &c;
+  return nullptr;
+}
+
+const ReactionCase* AssemblyDocument::FindReactionCaseById(uint64_t id) const {
+  for (const ReactionCase& c : m_reactionCases)
+    if (c.id == id)
+      return &c;
+  return nullptr;
+}
+
 bool AssemblyDocument::RemoveMassItem(uint64_t id) {
   const auto it = std::find_if(m_massItems.begin(), m_massItems.end(),
                                [id](const MassItem& m) { return m.id == id; });

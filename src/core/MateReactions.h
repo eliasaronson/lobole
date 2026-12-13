@@ -4,6 +4,7 @@
 #pragma once
 
 #include "core/AssemblySolve.h"
+#include "core/MotionStudy.h"
 #include "core/Occurrence.h"
 
 #include <glm/glm.hpp>
@@ -35,36 +36,8 @@ namespace reactions {
 
 // ---- the request ------------------------------------------------------------
 
-// A force and a moment at a point on an occurrence: the point in its part's
-// coordinates (`pointMm`) or a mate anchor's origin (`anchor`). The vectors
-// are in the assembly's frame, or with `inPart` in the part's, turning with
-// it over a motion study.
-struct LoadSpec {
-  std::string name;
-  uint64_t occurrence = 0;
-  std::optional<glm::dvec3> pointMm;
-  std::optional<Connector> anchor;
-  glm::dvec3 forceN{0.0};
-  glm::dvec3 momentNmm{0.0};
-  bool inPart = false;
-  // Connector has no ==: the anchors compare as they are written.
-  bool operator==(const LoadSpec& o) const;
-};
-
-// A mate whose free degrees of freedom are held for the case: its reaction
-// along them is the force or torque that holds it (a damper's slide).
-struct HoldSpec {
-  uint64_t mate = 0;
-  bool operator==(const HoldSpec&) const = default;
-};
-
-struct Request {
-  std::vector<LoadSpec> loads;
-  bool gravity = false;          // each moving body's weight, -Z
-  glm::dvec3 accelerationG{0.0}; // the assembly accelerating, in g
-  std::vector<HoldSpec> hold;
-  bool operator==(const Request&) const = default;
-};
+// LoadSpec, HoldSpec and Request: core/Occurrence.h, which keeps them as an
+// assembly's reaction cases.
 
 // Reads {loads?, gravity?, acceleration_g?, hold?} out of `j`, refusing an
 // unknown key inside a load or a hold and a malformed value, naming what is
@@ -223,5 +196,33 @@ struct InPart {
 };
 InPart ToPart(const glm::dmat4& world, bool mirrored, const glm::dvec3& point,
               const glm::dvec3& force, const glm::dvec3& moment);
+
+// ---- a reaction case --------------------------------------------------------
+
+// A reaction case solved (docs/assemblies/README.md#reaction-cases): where
+// the assembly stands, or, for a case on a motion study, at its sample of
+// `run` -- that study's stored run, which the caller has found current
+// (null: refused, naming the study). `mass` as Prepare takes it. Refuses
+// as Prepare and Solve do, and a sample the run does not have or did not
+// solve.
+struct SolvedCase {
+  Prepared prepared;
+  Problem problem;
+  Solution solution;
+};
+SolvedCase SolveCase(const AssemblyDocument& asmDoc,
+                     const assembly::PartResolver& parts,
+                     const assembly::AssemblyResolver& asms,
+                     const ReactionCase& c, const assembly::AssemblyMass* mass,
+                     const motion::Result* run);
+// Whether solving `c` needs the assembly's mass properties.
+bool NeedsMass(const Request& r);
+
+// What joint `k` of a solved case puts on its b side (or, `onA`, its a
+// side), in that part's coordinates: the force and moment at the joint
+// point, the part as modelled.
+InPart OnSide(const SolvedCase& s, size_t k, bool onA);
+// The joint of `mate` in a solved case, or -1.
+int JointOf(const SolvedCase& s, uint64_t mate);
 
 } // namespace reactions

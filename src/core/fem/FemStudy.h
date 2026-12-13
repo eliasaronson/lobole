@@ -78,20 +78,28 @@ enum class LoadType {
   Pinned, // a support holding the point's three translations
   Moment, // a moment (N*mm) at the point, `magnitude` along `direction`
   Couple, // `magnitude` (N*mm) about the axis, as equal forces at the points
+  // A force and a moment at `atMm` carried to the points by forces alone,
+  // least norm (a bolt group: docs/simulation/README.md#a-spread-load).
+  Spread,
+  // What a reaction case of an assembly puts on the part through one mate
+  // (docs/simulation/README.md#a-load-from-a-reaction-case): a remote load
+  // on a solid study, a force and a moment at the joint point on a beam
+  // study, made where the study is planned.
+  MateReaction,
 };
 // Whose load a type is: a beam study's alone, or one both models take
 // (fixed, force, held), anchored on a point on a beam study and a face on a
 // solid one.
 inline bool IsBeamOnlyLoad(LoadType t) {
   return t == LoadType::Pinned || t == LoadType::Moment ||
-         t == LoadType::Couple;
+         t == LoadType::Couple || t == LoadType::Spread;
 }
 inline bool IsBeamLoad(LoadType t) {
   return IsBeamOnlyLoad(t) || t == LoadType::Fixed || t == LoadType::Force ||
-         t == LoadType::Held;
+         t == LoadType::Held || t == LoadType::MateReaction;
 }
 inline constexpr const char* kBeamLoadTypeNames =
-    "fixed, pinned, held, force, moment, couple";
+    "fixed, pinned, held, force, moment, couple, spread, mate_reaction";
 // The names of a beam support's six held DOF.
 inline constexpr const char* kBeamDofNames[6] = {"x",  "y",  "z",
                                                  "rx", "ry", "rz"};
@@ -279,6 +287,24 @@ struct Load {
   std::vector<std::array<ExprValue, 3>> pointsMm;
   std::array<std::string, 2> joint;
   bool link = false;
+  // A spread load's point (`pointsMm` are the points it is carried to),
+  // each coordinate value+expr, and its force (N); its moment is
+  // `momentNmm`.
+  std::array<ExprValue, 3> atMm{};
+  glm::dvec3 forceN{0.0};
+  // A remote load's moment (N*mm) beside its force, and a spread load's.
+  glm::dvec3 momentNmm{0.0};
+  // A mate_reaction load's source: reaction case `reactionCase` of the
+  // assembly whose tab's stable id is `assembly`, through `mate`, on its
+  // side `side` ('a' or 'b'; 0: the side that places the study's part).
+  // `face` (a solid study's; empty: the mate's connector face on that
+  // side) is where it lands.
+  struct ReactionRef {
+    uint64_t assembly = 0, reactionCase = 0, mate = 0;
+    char side = 0;
+    bool operator==(const ReactionRef&) const = default;
+  };
+  ReactionRef reaction;
   bool OnJoint() const { return !joint[0].empty(); }
   // A held beam support's rotations, beside `hold`'s translations.
   std::array<bool, 3> holdRotation{false, false, false};
@@ -650,7 +676,7 @@ inline constexpr const char* kLoadTypeNames =
     "fixed, force, pressure, torque, remote, bearing, pin, contact, roller, "
     "held, "
     "cylindrical, temperature, heat_flux, convection, heat_generation, "
-    "pinned, moment, couple";
+    "pinned, moment, couple, spread, mate_reaction";
 inline constexpr const char* kThermalLoadTypeNames =
     "temperature, heat_flux, convection, heat_generation";
 [[nodiscard]] bool LoadTypeFromString(const std::string& s, LoadType& out);

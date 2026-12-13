@@ -211,11 +211,15 @@ them:
   pinned, moment and couple tools are not.
 
 - **Mate reactions, further** ([mate reactions](assemblies/README.md#mate-reactions)):
-  reaction cases kept in the assembly, a study load and a requirement read
-  from them, and a load shared over bolt points are planned
-  ([plans/linkage-reactions.md](plans/linkage-reactions.md)); reactions
-  inside a flexible placement, through a cam or a contact relation, and a
-  gear mesh's separating force on its bearings are not.
+  reaction cases, the study load and requirement read from them and the
+  beam study's spread load are built; the FS car still types its loads in
+  by hand (generators/fs_ev's `corner_loads`, `joint_loads`,
+  `mount_loads` and `bolt_group` are to become reaction cases,
+  `load_cases_from_reactions`, `mate_reaction` requirements and `spread`
+  loads, [plans/linkage-reactions.md](plans/linkage-reactions.md));
+  reactions inside a flexible placement, through a cam or a
+  contact relation, and a gear mesh's separating force on its bearings are
+  not.
 
 - **Studies, smaller:** bolt preload as a load on a study (a bolt check
   reads a study's interface forces and changes none); peak filters at re-entrant corners;

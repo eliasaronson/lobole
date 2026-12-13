@@ -293,8 +293,37 @@ json StudyToJson(const fem::Study& s) {
         }
         if (l.link)
           lj["link"] = true;
+      } else if (l.type == fem::LoadType::MateReaction) {
+        if (!l.face.name.empty()) // vNEXT: empty, the mate's connector face
+          lj["face"] = ElementRefJson(l.face);
       } else if (l.type != fem::LoadType::HeatGeneration)
         lj["face"] = ElementRefJson(l.face);
+      // vNEXT: a mate_reaction load's source, a spread load's point and
+      // wrench, a remote load's moment.
+      if (l.type == fem::LoadType::MateReaction) {
+        lj["assembly"] = l.reaction.assembly;
+        lj["reaction_case"] = l.reaction.reactionCase;
+        lj["mate"] = l.reaction.mate;
+        if (l.reaction.side != 0)
+          lj["side"] = std::string(1, l.reaction.side);
+      }
+      if (l.type == fem::LoadType::Spread) {
+        json at = json::array(), ex = json::array();
+        bool bound = false;
+        for (int k = 0; k < 3; ++k) {
+          at.push_back(l.atMm[k].value);
+          ex.push_back(l.atMm[k].expr);
+          bound = bound || l.atMm[k].Bound();
+        }
+        lj["point_mm"] = std::move(at);
+        if (bound)
+          lj["point_mm_expr"] = std::move(ex);
+        lj["force_n"] = {l.forceN.x, l.forceN.y, l.forceN.z};
+      }
+      if ((l.type == fem::LoadType::Remote ||
+           l.type == fem::LoadType::Spread) &&
+          l.momentNmm != glm::dvec3(0.0))
+        lj["moment_n_mm"] = {l.momentNmm.x, l.momentNmm.y, l.momentNmm.z};
       if (l.occurrenceId != 0)
         lj["occurrence"] = l.occurrenceId;
       WriteExprText(lj, "magnitude", l.magnitude.expr);
@@ -697,7 +726,9 @@ fem::Study StudyFromJson(const json& j) {
              "body",         "hold",         "dx_mm",          "dx_mm_expr",
              "dy_mm",        "dy_mm_expr",   "dz_mm",          "dz_mm_expr",
              "frame",        "points_mm",    "points_mm_expr", "joint",
-             "link"},
+             "link",         "assembly",     "reaction_case",  "mate",
+             "side",         "point_mm",     "point_mm_expr",  "force_n",
+             "moment_n_mm"},
         "study load");
     fem::Load l;
     l.id = lj.at("id").get<uint64_t>();
@@ -764,6 +795,16 @@ fem::Study StudyFromJson(const json& j) {
       throw std::runtime_error("load " + std::to_string(l.id) +
                                ": points_mm, joint and link anchor a beam "
                                "study's load (model: beam)");
+    } else if (l.type == fem::LoadType::MateReaction) {
+      if (l.contactWith != 0)
+        throw std::runtime_error("load " + std::to_string(l.id) +
+                                 ": a mate_reaction load lands on a face, "
+                                 "not a contact");
+      if (lj.contains("face")) {
+        readctx::RefuseUnknownKeys(lj.at("face"), {"feature_id", "element"},
+                                   "study load face");
+        l.face = ElementRefFromJson(lj.at("face"));
+      }
     } else if (l.type == fem::LoadType::HeatGeneration) {
       if (lj.contains("face") || l.contactWith != 0)
         throw std::runtime_error("load " + std::to_string(l.id) +
@@ -950,6 +991,62 @@ fem::Study StudyFromJson(const json& j) {
                                  ": body is a heat_generation's");
       l.body = lj.at("body").get<std::string>();
     }
+    // vNEXT: each type's own keys.
+    const auto onlyOn = [&](const char* key, bool ok, const char* whose) {
+      if (lj.contains(key) && !ok)
+        throw std::runtime_error("load " + std::to_string(l.id) + ": " + key +
+                                 " is " + whose);
+    };
+    const bool reaction = l.type == LT::MateReaction;
+    const bool spread = l.type == LT::Spread;
+    for (const char* key : {"assembly", "reaction_case", "mate", "side"})
+      onlyOn(key, reaction, "a mate_reaction load's");
+    for (const char* key : {"point_mm", "point_mm_expr", "force_n"})
+      onlyOn(key, spread, "a spread load's");
+    onlyOn("moment_n_mm", spread || l.type == LT::Remote,
+           "a remote or a spread load's");
+    if (reaction) {
+      for (const char* key : {"assembly", "reaction_case", "mate"})
+        if (!lj.contains(key) || !lj.at(key).is_number_unsigned() ||
+            lj.at(key).get<uint64_t>() == 0)
+          throw std::runtime_error("load " + std::to_string(l.id) +
+                                   ": a mate_reaction load names its " + key +
+                                   " (an id)");
+      l.reaction.assembly = lj.at("assembly").get<uint64_t>();
+      l.reaction.reactionCase = lj.at("reaction_case").get<uint64_t>();
+      l.reaction.mate = lj.at("mate").get<uint64_t>();
+      if (lj.contains("side")) {
+        const json& sd = lj.at("side");
+        if (!sd.is_string() ||
+            (sd.get<std::string>() != "a" && sd.get<std::string>() != "b"))
+          throw std::runtime_error("load " + std::to_string(l.id) +
+                                   ": side is 'a' or 'b'; got " + sd.dump());
+        l.reaction.side = sd.get<std::string>()[0];
+      }
+    }
+    if (spread) {
+      if (!lj.contains("point_mm") || !lj.contains("force_n"))
+        throw std::runtime_error("load " + std::to_string(l.id) +
+                                 ": a spread load needs point_mm and force_n");
+      const glm::dvec3 at = point("point_mm");
+      for (int k = 0; k < 3; ++k)
+        l.atMm[k] = ExprValue(at[k]);
+      if (lj.contains("point_mm_expr")) {
+        const json& ex = lj.at("point_mm_expr");
+        if (!ex.is_array() || ex.size() != 3)
+          throw std::runtime_error("load " + std::to_string(l.id) +
+                                   ": point_mm_expr is three texts");
+        for (int k = 0; k < 3; ++k) {
+          if (!ex[k].is_string())
+            throw std::runtime_error("load " + std::to_string(l.id) +
+                                     ": point_mm_expr is three texts");
+          l.atMm[k].expr = ex[k].get<std::string>();
+        }
+      }
+      l.forceN = point("force_n");
+    }
+    if (lj.contains("moment_n_mm"))
+      l.momentNmm = point("moment_n_mm");
     if (const std::string why = fem::LoadModelRefusal(s.model, l); !why.empty())
       throw std::runtime_error("load " + std::to_string(l.id) + ": " + why);
     s.loads.push_back(std::move(l));

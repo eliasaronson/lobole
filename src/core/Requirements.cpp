@@ -193,6 +193,13 @@ const std::vector<KindSpec>& Specs() {
        {"document", "from", "to", "expect", "by", "ignore", "spacing_mm",
         "motion_study"},
        {"document", "from", "to", "expect"}},
+      // What a mate carries in an assembly's reaction cases, the largest
+      // over them (docs/requirements/README.md#mate-reactions).
+      {"mate_reaction",
+       true,
+       "assembly",
+       {"document", "case", "cases", "mate", "quantity"},
+       {"document", "mate", "quantity"}},
       {"cam_verify",
        false,
        "job",
@@ -459,6 +466,30 @@ void ValidateValues(const std::string& kind, const json& m) {
     if (m.contains("clearance_to") && !m.at("clearance_to").is_array())
       throw std::runtime_error("route's `clearance_to` is a list of "
                                "occurrence paths");
+  } else if (kind == "mate_reaction") {
+    oneOf("quantity",
+          {"force", "shear", "axial", "moment", "bending", "torque", "hold"});
+    if (m.contains("case") == m.contains("cases"))
+      throw std::runtime_error(
+          "mate_reaction reads one reaction case (`case`, its id) or the "
+          "largest over several (`cases`, their ids): exactly one of the "
+          "two");
+    if (m.contains("case") && !m.at("case").is_number_unsigned())
+      throw std::runtime_error("mate_reaction's `case` is a reaction case's "
+                               "id (list_reaction_cases)");
+    if (m.contains("cases")) {
+      const json& cs = m.at("cases");
+      if (!cs.is_array() || cs.empty())
+        throw std::runtime_error("mate_reaction's `cases` is a list of "
+                                 "reaction case ids, one or more");
+      for (const json& c : cs)
+        if (!c.is_number_unsigned())
+          throw std::runtime_error("mate_reaction's `cases` is a list of "
+                                   "reaction case ids, not " +
+                                   c.dump());
+    }
+    if (!m.at("mate").is_number_unsigned())
+      throw std::runtime_error("mate_reaction's `mate` is the mate's id");
   } else if (kind == "follower") {
     oneOf("quantity", {"liftoff_rpm", "drop_rpm", "pressure_angle_deg",
                        "deviation_mm", "deviation_deg", "gap_mm", "gap_deg"});

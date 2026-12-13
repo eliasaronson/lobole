@@ -27,6 +27,7 @@
 #include "remote/RemoteProject.h" // RequireFreshTabName
 #include "remote/RemoteShell.h"
 #include "remote/results/SimulationResults.h"
+#include "ui/AppActionsInternal.h" // SlotAssembly
 #include "ui/AppState.h"
 #include "ui/AssemblyActions.h" // PartDocById, SnapshotAssembly, OccurrenceMatrix
 #include "ui/BackgroundJobs.h"
@@ -34,6 +35,7 @@
 #include "ui/DrawingActions.h" // ConfiguredPartDocument
 #include "ui/ImportActions.h"
 #include "ui/ProjectActions.h"
+#include "ui/ReactionActions.h"
 #include "ui/SimRunActions.h"
 #include "ui/SimulationActions.h"
 #include "ui/SimulationView.h"
@@ -731,6 +733,55 @@ std::vector<fem::Participant> ParticipantsOf(const AssemblyDocument* asmDoc,
 // subject -- a part, or an assembly -- is read through `part` and `asmDoc`
 // and never edited here. Every edit is a SimSlotUndoGuard step on the
 // simulation's own tab, whether or not it is in front.
+// The assembly tab, reaction case and mate a mate_reaction load names
+// (docs/simulation/README.md#a-load-from-a-reaction-case), each by id or
+// name, refused naming what there is.
+struct ReactionSource {
+  const AssemblyDocument* asmDoc = nullptr;
+  uint64_t assembly = 0;
+  const ReactionCase* reactionCase = nullptr;
+};
+ReactionSource ReactionSourceOf(ui::AppState& state, const json& assemblyArg,
+                                const json* caseArg) {
+  ReactionSource out;
+  const size_t slot = ResolveSlotIndex(state, assemblyArg);
+  out.asmDoc = ui::SlotAssembly(state, slot);
+  if (out.asmDoc == nullptr)
+    throw std::runtime_error("'" + state.parts[slot].name +
+                             "' is not an assembly: a reaction case is an "
+                             "assembly's");
+  out.assembly = state.parts[slot].id;
+  if (caseArg == nullptr)
+    return out;
+  for (const ReactionCase& c : out.asmDoc->GetReactionCases())
+    if ((caseArg->is_string() && c.name == caseArg->get<std::string>()) ||
+        (caseArg->is_number_unsigned() && c.id == caseArg->get<uint64_t>()))
+      out.reactionCase = &c;
+  if (out.reactionCase == nullptr) {
+    std::string have;
+    for (const ReactionCase& c : out.asmDoc->GetReactionCases())
+      have += (have.empty() ? "" : ", ") + std::to_string(c.id) + " (" +
+              c.name + ")";
+    throw std::runtime_error("'" + state.parts[slot].name +
+                             "' has no reaction case " + caseArg->dump() +
+                             "; its cases: " + (have.empty() ? "none" : have));
+  }
+  return out;
+}
+
+const Mate& MateNamed(const AssemblyDocument& asmDoc, const json& arg) {
+  for (const Mate& m : asmDoc.GetMates())
+    if ((arg.is_string() && m.name == arg.get<std::string>()) ||
+        (arg.is_number_unsigned() && m.id == arg.get<uint64_t>()))
+      return m;
+  std::string have;
+  for (const Mate& m : asmDoc.GetMates())
+    have +=
+        (have.empty() ? "" : ", ") + std::to_string(m.id) + " (" + m.name + ")";
+  throw std::runtime_error("the assembly has no mate " + arg.dump() +
+                           "; its mates: " + (have.empty() ? "none" : have));
+}
+
 struct Host {
   ui::AppState& state;
   Document* part = nullptr;                 // the subject, when a part
@@ -1319,6 +1370,23 @@ StudyLoadRow StudyLoadRowOf(Host& host, const fem::Load& l) {
   if (l.type == fem::LoadType::Remote) {
     lj.force_n = l.magnitude.value;
     lj.point_mm = remote::Xyz(l.point);
+    if (l.momentNmm != glm::dvec3(0.0))
+      lj.moment_n_mm = remote::Xyz(l.momentNmm);
+  }
+  if (l.type == fem::LoadType::Spread) {
+    lj.point_mm = remote::Xyz(
+        glm::dvec3(l.atMm[0].value, l.atMm[1].value, l.atMm[2].value));
+    lj.force_xyz_n = remote::Xyz(l.forceN);
+    lj.moment_n_mm = remote::Xyz(l.momentNmm);
+  }
+  if (l.type == fem::LoadType::MateReaction) {
+    lj.assembly = l.reaction.assembly;
+    lj.reaction_case = l.reaction.reactionCase;
+    lj.mate = l.reaction.mate;
+    if (l.reaction.side != 0)
+      lj.side = std::string(1, l.reaction.side);
+    if (l.face.name.empty())
+      lj.face.reset();
   }
   if (!l.loadCase.empty())
     lj.case_ = l.loadCase;
@@ -1952,15 +2020,40 @@ static constexpr MethodDoc SimulationMethods[] = {
      "torque_nmm (N*mm), axis_origin_mm, axis_dir, direction?}: equal "
      "forces at the points summing to the torque about the axis, each "
      "square to the axis and its lever, or with `direction` each along it "
-     "signed by its lever (a frame twisted through vertical wheel loads). "
-     "A load names its `case` as on a solid study.",
-     "ambient_c, axis_dir, axis_origin_mm, body, case, contact_with, "
-     "direction, dx_mm, dx_mm_expr, dy_mm, dy_mm_expr, dz_mm, dz_mm_expr, "
-     "face, film_w_m2k, fix_rotation, flux_w_m2, force_n, force_n_expr, "
-     "frame, friction, hold, joint, link, magnitude, magnitude_expr, "
-     "moment_nmm, occurrence, point_mm, points_mm, power_w, region, study, "
+     "signed by its lever (a frame twisted through vertical wheel loads); "
+     "`spread` {point_mm, force_n [x, y, z] N, moment_nmm? N*mm, "
+     "points_mm, link?}: that wrench at point_mm carried to the points by "
+     "forces alone, least norm (a bolt group); points that cannot carry the "
+     "moment are refused (docs/simulation/README.md#a-spread-load). "
+     "A load names its `case` as on a solid study. "
+     "A `mate_reaction` load {assembly, reaction_case, mate (each name or "
+     "id), side? (a | b, when the mate joins two placements of the part), "
+     "face?, case?, region?} is what that assembly's reaction case puts on "
+     "the part through the mate, read at every run (stale exactly when it "
+     "moves): on a solid study a remote load on the mate's connector face "
+     "(`face` for a Frame-anchored mate), on a beam study a force and "
+     "moment at the joint point, linked; static part studies only "
+     "(docs/simulation/README.md#a-load-from-a-reaction-case). A "
+     "`remote` load takes `moment_n_mm` [x, y, z] (N*mm) beside its force.",
+     "ambient_c, assembly, axis_dir, axis_origin_mm, body, case, "
+     "contact_with, direction, dx_mm, dx_mm_expr, dy_mm, dy_mm_expr, dz_mm, "
+     "dz_mm_expr, face, film_w_m2k, fix_rotation, flux_w_m2, force_n, "
+     "force_n_expr, frame, friction, hold, joint, link, magnitude, "
+     "magnitude_expr, mate, moment_n_mm, moment_nmm, occurrence, point_mm, "
+     "points_mm, power_w, reaction_case, region, side, study, "
      "temperature_c, torque_nmm, torque_nmm_expr, type, simulation",
      remote::NoFlags, remote::Returns<StudyLoadAdded>()},
+    {"load_cases_from_reactions",
+     "Load a part's static study from an assembly's reaction cases. {study, "
+     "assembly, cases? (names or ids; omitted, all), occurrence? (when the "
+     "part is placed twice)}: a load case per reaction case, named after "
+     "it, with a `mate_reaction` load for each mate of the part; `skipped` "
+     "names mates between two fixed occurrences. A case that does not "
+     "solve, a case name the study has, a Frame-anchored mate on a solid "
+     "study or a load in no case refuses it "
+     "(docs/simulation/README.md#a-load-from-a-reaction-case).",
+     "assembly, cases, occurrence, study, simulation", remote::NoFlags,
+     remote::Returns<LoadCasesFromReactions>()},
     {"remove_load",
      "Remove a load from a study {study, id}. `load` is accepted for the "
      "same thing. It is the load's ID, as `add_load` and `list_studies` "
@@ -5524,6 +5617,163 @@ std::optional<json> HandleSimulationRpc(ui::AppState& state, Document* doc,
     }
     return remote::Answer(SimEdit{});
   }
+  // One load case per reaction case, with a mate_reaction load for every
+  // mate that carries the study's part in it
+  // (docs/simulation/README.md#a-load-from-a-reaction-case).
+  if (m == "load_cases_from_reactions") {
+    const uint64_t id = p.at("study").get<uint64_t>();
+    if (host.part == nullptr)
+      throw std::runtime_error(
+          "load_cases_from_reactions is a part simulation's: on an "
+          "assembly's simulation the parts' own neighbours carry the load "
+          "across each joint");
+    const fem::Study& st = host.Require(id);
+    if (st.type != fem::AnalysisType::Static)
+      throw std::runtime_error(
+          std::string("a mate_reaction load is a static study's; this "
+                      "study is ") +
+          fem::AnalysisTypeToString(st.type));
+    const ReactionSource src =
+        ReactionSourceOf(state, p.at("assembly"), nullptr);
+    const AssemblyDocument& asmDoc = *src.asmDoc;
+    // Which cases: every one, or those named.
+    std::vector<const ReactionCase*> cases;
+    if (p.contains("cases")) {
+      const json& list = p.at("cases");
+      if (!list.is_array() || list.empty())
+        throw std::runtime_error("cases is a list of reaction cases (names "
+                                 "or ids), one or more; omit it for every "
+                                 "case");
+      for (const json& c : list) {
+        const ReactionCase* rc =
+            ReactionSourceOf(state, p.at("assembly"), &c).reactionCase;
+        for (const ReactionCase* have : cases)
+          if (have == rc)
+            throw std::runtime_error("reaction case '" + rc->name +
+                                     "' is listed twice");
+        cases.push_back(rc);
+      }
+    } else {
+      for (const ReactionCase& c : asmDoc.GetReactionCases())
+        cases.push_back(&c);
+      if (cases.empty())
+        throw std::runtime_error("the assembly has no reaction cases "
+                                 "(add_reaction_case)");
+    }
+    // Which placement of the part: the one there is, or the one named.
+    const uint64_t partId = host.sim->Subject().docId;
+    const Occurrence* occ = nullptr;
+    if (p.contains("occurrence")) {
+      const json& o = p.at("occurrence");
+      for (const Occurrence& have : asmDoc.GetOccurrences())
+        if ((o.is_string() && have.name == o.get<std::string>()) ||
+            (o.is_number_unsigned() && have.id == o.get<uint64_t>()))
+          occ = &have;
+      if (occ == nullptr)
+        throw std::runtime_error("the assembly has no occurrence " + o.dump());
+      if (occ->refKind != OccurrenceRef::Part || occ->partId != partId)
+        throw std::runtime_error("occurrence '" + occ->name +
+                                 "' does not place the study's part");
+    } else {
+      std::string names;
+      for (const Occurrence& have : asmDoc.GetOccurrences())
+        if (have.refKind == OccurrenceRef::Part && have.partId == partId) {
+          names += (names.empty() ? "'" : ", '") + have.name + "'";
+          if (occ != nullptr)
+            throw std::runtime_error(
+                "the assembly places the study's part more than once (" +
+                names + ", ...): name the `occurrence` whose loads it takes");
+          occ = &have;
+        }
+      if (occ == nullptr)
+        throw std::runtime_error(
+            "the assembly does not place the study's part at its top level");
+    }
+    // Its mates, each with the side it is on.
+    std::vector<std::pair<uint64_t, char>> mates;
+    for (const Mate& mt : asmDoc.GetMates()) {
+      const bool onA = mt.a.occurrenceId == occ->id && mt.a.innerPath.empty();
+      const bool onB = mt.b.occurrenceId == occ->id && mt.b.innerPath.empty();
+      if (onA != onB)
+        mates.push_back({mt.id, onA ? 'a' : 'b'});
+    }
+    if (mates.empty())
+      throw std::runtime_error("occurrence '" + occ->name +
+                               "' is in no mate: nothing carries a load to "
+                               "it");
+    // Every load read now: refused before anything changes.
+    LoadCasesFromReactions out;
+    std::vector<fem::LoadCase> newCases;
+    std::vector<fem::Load> loads;
+    for (const ReactionCase* rc : cases) {
+      if (st.FindLoadCase(rc->name) >= 0)
+        throw std::runtime_error("the study has a load case '" + rc->name +
+                                 "' already");
+      fem::LoadCase lc;
+      lc.name = rc->name;
+      newCases.push_back(lc);
+      std::string why;
+      const auto solved = ui::SolvedReactionCase(state, asmDoc, *rc, &why);
+      if (!solved)
+        throw std::runtime_error("reaction case '" + rc->name +
+                                 "' does not solve: " + why);
+      for (const auto& [mateId, side] : mates) {
+        // A mate between two fixed occurrences carries what the statics
+        // cannot know: it is left out, and the answer says so.
+        if (reactions::JointOf(*solved, mateId) < 0) {
+          const std::string name = asmDoc.FindMateById(mateId)->name;
+          if (std::find(out.skipped.begin(), out.skipped.end(), name) ==
+              out.skipped.end())
+            out.skipped.push_back(name);
+          continue;
+        }
+        fem::Load l;
+        l.type = fem::LoadType::MateReaction;
+        l.reaction = {src.assembly, rc->id, mateId, side};
+        l.loadCase = rc->name;
+        const fem::ReactionOnPart r =
+            ui::ReactionOnPartFor(state, l.reaction, partId);
+        if (!r.error.empty())
+          throw std::runtime_error("reaction case '" + rc->name +
+                                   "': " + r.error);
+        if (!st.IsBeam() && r.face.name.empty())
+          throw std::runtime_error(
+              "mate '" + r.mateName +
+              "' is anchored on the part by a Frame, the origin or a "
+              "pattern, not a face: add its load by hand, naming the face "
+              "(add_load type: mate_reaction, face)");
+        loads.push_back(std::move(l));
+      }
+    }
+    if (st.loadCases.empty()) {
+      // A study with loads outside any case would have them refused.
+      for (const fem::Load& l : st.loads)
+        if (!fem::IsSupport(l.type))
+          throw std::runtime_error(
+              "load " + std::to_string(l.id) +
+              " is in no load case: a study with load cases puts every load "
+              "in one (add_load case), so move it first or start from a "
+              "study with supports only");
+    }
+    if (loads.empty())
+      throw std::runtime_error("occurrence '" + occ->name +
+                               "' is fixed, and so is every part it is "
+                               "mated to: the statics knows no load on it");
+    for (fem::Load& l : loads) {
+      l.id = host.AllocateId();
+      out.loads.push_back(l.id);
+    }
+    modifyStudy(id, "Load cases from reactions", [&](fem::Study& s) {
+      for (fem::LoadCase& c : newCases)
+        s.loadCases.push_back(c);
+      for (fem::Load& l : loads)
+        s.loads.push_back(l);
+    });
+    for (const fem::LoadCase& c : newCases)
+      out.cases.push_back(c.name);
+    out.occurrence = occ->name;
+    return remote::Answer(out);
+  }
   if (m == "add_load") {
     const uint64_t id = p.at("study").get<uint64_t>();
     fem::Load l;
@@ -5550,6 +5800,91 @@ std::optional<json> HandleSimulationRpc(ui::AppState& state, Document* doc,
       throw std::runtime_error("unknown load type '" +
                                p.at("type").get<std::string>() +
                                "' (accepted: " + fem::kLoadTypeNames + ")");
+    // A load from an assembly's reaction case
+    // (docs/simulation/README.md#a-load-from-a-reaction-case).
+    if (l.type == fem::LoadType::MateReaction) {
+      // rpc-params: assembly, reaction_case, mate, side, face, case, region
+      for (const char* key :
+           {"magnitude", "magnitude_expr", "direction", "force_n",
+            "force_n_expr", "torque_nmm", "point_mm", "points_mm", "joint",
+            "link", "moment_n_mm", "moment_nmm", "axis_origin_mm", "axis_dir",
+            "occurrence", "contact_with", "fix_rotation", "friction", "hold"})
+        if (p.contains(key))
+          throw std::runtime_error(
+              std::string("a mate_reaction load takes its force, moment and "
+                          "point from the reaction case: it does not take `") +
+              key + "`");
+      if (host.part == nullptr)
+        throw std::runtime_error(
+            "a mate_reaction load is a part simulation's: on an assembly's "
+            "simulation the parts' own neighbours carry the load across "
+            "each joint");
+      const fem::Study& st = host.Require(id);
+      if (st.type != fem::AnalysisType::Static)
+        throw std::runtime_error(
+            std::string("a mate_reaction load is a static study's; this "
+                        "study is ") +
+            fem::AnalysisTypeToString(st.type));
+      const auto caseArg = p.at("reaction_case");
+      const ReactionSource src =
+          ReactionSourceOf(state, p.at("assembly"), &caseArg);
+      l.reaction.assembly = src.assembly;
+      l.reaction.reactionCase = src.reactionCase->id;
+      l.reaction.mate = MateNamed(*src.asmDoc, p.at("mate")).id;
+      if (p.contains("side")) {
+        const json& sd = p.at("side");
+        if (!sd.is_string() ||
+            (sd.get<std::string>() != "a" && sd.get<std::string>() != "b"))
+          throw std::runtime_error("side is 'a' or 'b', the mate's side "
+                                   "whose part the load is on; got " +
+                                   sd.dump());
+        l.reaction.side = sd.get<std::string>()[0];
+      }
+      if (st.IsBeam()) {
+        if (p.contains("face") || p.contains("region"))
+          throw std::runtime_error(
+              "a mate_reaction load on a beam study acts at the joint "
+              "point, linked to the nearest member: it takes no face or "
+              "region");
+      } else {
+        if (p.contains("face")) {
+          l.face = studyFaceOf(p.at("face"));
+          fem::ResolvedFace rf;
+          std::string why;
+          if (!fem::ResolveFace(*host.part, l.face, "load", rf, &why))
+            throw std::runtime_error(why);
+        }
+        if (p.contains("region"))
+          l.region = DocumentIO::LoadRegionFromJson(p.at("region"), "add_load");
+      }
+      if (p.contains("case")) {
+        l.loadCase = p.at("case").get<std::string>();
+        if (st.FindLoadCase(l.loadCase) < 0) {
+          std::vector<std::string> names;
+          for (const fem::LoadCase& c : st.loadCases)
+            names.push_back(c.name);
+          CaseIndex(names, p.at("case")); // refuses, naming the cases
+        }
+      }
+      // What the run will read, read now: refused before anything changes.
+      const fem::ReactionOnPart r =
+          ui::ReactionOnPartFor(state, l.reaction, host.sim->Subject().docId);
+      if (!r.error.empty())
+        throw std::runtime_error(r.error);
+      if (!st.IsBeam() && l.face.name.empty() && r.face.name.empty())
+        throw std::runtime_error(
+            "mate '" + r.mateName +
+            "' is anchored on the part by a Frame, the origin or a pattern, "
+            "not a face, so the load has no face to land on: name one "
+            "(`face`)");
+      if (const std::string why = fem::LoadModelRefusal(st.model, l);
+          !why.empty())
+        throw std::runtime_error(why);
+      if (!st.IsBeam())
+        refuseSuppressedFace(l);
+      modifyStudy(id, "Add load", [&](fem::Study& s) { s.loads.push_back(l); });
+      return remote::Answer(StudyLoadAddedOf(l.id));
+    }
     // A thermal study's load (docs/simulation/README.md#thermal): its own
     // keys, each in the unit its name says, and nothing a structural load
     // takes.
@@ -5773,6 +6108,11 @@ std::optional<json> HandleSimulationRpc(ui::AppState& state, Document* doc,
     if (remote) {
       l.point = vec3("point_mm");
       l.hasPoint = true;
+      // rpc-params: moment_n_mm
+      if (p.contains("moment_n_mm"))
+        l.momentNmm = vec3("moment_n_mm");
+    } else {
+      refuseKey("moment_n_mm", "");
     }
     // An assembly study's anchor (S1): a face on a named occurrence, or —
     // for a fixed support — the CONTACT with a rigid occurrence, which has

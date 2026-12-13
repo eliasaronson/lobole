@@ -1642,7 +1642,7 @@ AdoptProjectResults(AppState& state, const std::string& path) {
           sim->StoreMesh(meshKey, mesh);
       const fem::SimContext ctx = SimContextFor(state, *sim);
       fem::StoreSimStudyResult(*sim, t.studyId, it->second.rt, key,
-                               ctx.subjectStamps);
+                               fem::SimStampsFor(ctx, t.studyId));
       if (const fem::StudyRuntime* stored = sim->StudyResults(t.studyId))
         RememberStudyResult(state, *stored);
       row.adopted = true;

@@ -6,6 +6,7 @@
 
 #include "cad/CADMaterials.h"
 #include "core/InputHash.h"
+#include "core/MateReactions.h"
 #include "core/MotionStudy.h"
 #include "core/Occurrence.h"
 #include "core/Opening.h"
@@ -844,6 +845,54 @@ MassItem MassItemFromJson(const json& j) {
   if (const std::string why = MassItemRefusal(item); !why.empty())
     throw std::runtime_error("mass item '" + item.name + "': " + why);
   return item;
+}
+
+json ReactionCaseToJson(const ReactionCase& c) {
+  json j = reactions::RequestJson(c.request);
+  j["id"] = c.id;
+  j["name"] = c.name;
+  if (c.motionStudy != 0) {
+    j["motion_study"] = c.motionStudy;
+    j["sample"] = c.sample;
+  }
+  return j;
+}
+
+ReactionCase ReactionCaseFromJson(const json& j) {
+  if (!j.is_object())
+    throw std::runtime_error("a reaction case is an object");
+  static const char* kKeys[] = {"id",           "name",           "loads",
+                                "gravity",      "acceleration_g", "hold",
+                                "motion_study", "sample"};
+  for (auto it = j.begin(); it != j.end(); ++it)
+    if (std::none_of(std::begin(kKeys), std::end(kKeys),
+                     [&](const char* k) { return it.key() == k; }))
+      throw std::runtime_error(
+          "unknown reaction case key '" + it.key() +
+          "' (accepted: id, name, loads, gravity, acceleration_g, hold, "
+          "motion_study, sample)");
+  ReactionCase c;
+  c.id = j.at("id").get<uint64_t>();
+  c.name = j.at("name").get<std::string>();
+  if (c.name.empty())
+    throw std::runtime_error("reaction case " + std::to_string(c.id) +
+                             " has no name");
+  try {
+    c.request = reactions::ParseRequest(j);
+  } catch (const std::exception& e) {
+    throw std::runtime_error("reaction case '" + c.name + "': " + e.what());
+  }
+  if (j.contains("motion_study") != j.contains("sample"))
+    throw std::runtime_error("reaction case '" + c.name +
+                             "': motion_study and sample go together");
+  if (j.contains("motion_study")) {
+    c.motionStudy = j.at("motion_study").get<uint64_t>();
+    c.sample = j.at("sample").get<size_t>();
+    if (c.motionStudy == 0)
+      throw std::runtime_error("reaction case '" + c.name +
+                               "': motion_study is a study id, not 0");
+  }
+  return c;
 }
 
 json MassGroupsToJson(const std::vector<MassGroup>& groups) {

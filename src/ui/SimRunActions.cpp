@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 #include "ui/SimRunActions.h"
+#include "ui/ReactionActions.h"
 
 #include "cad/CADKernel.h" // ArmOccSignalHandlers
 #include "common/Logger.h"
@@ -116,6 +117,12 @@ fem::SimContext SimContextFor(AppState& state, const fem::SimDocument& sim) {
       ctx.symbols = &ctx.part->Symbols();
     ctx.subjectStamps.push_back(
         {subject.docId, SimStampOf(state, subject.docId)});
+    // A mate_reaction load's reaction case, solved in the app
+    // (docs/simulation/README.md#a-load-from-a-reaction-case).
+    ctx.reaction = [&state](const fem::Load::ReactionRef& ref,
+                            uint64_t partId) {
+      return ReactionOnPartFor(state, ref, partId);
+    };
     return ctx;
   }
   const AssemblyDocument* asmDoc = AssemblyDocById(state, subject.docId);
@@ -173,7 +180,10 @@ fem::SimContext SimContextFor(AppState& state, const fem::SimDocument& sim) {
 bool SimStudyStale(AppState& state, const fem::SimDocument& sim,
                    uint64_t studyId) {
   return sim.StudyResultsStale(
-      studyId, [&state](uint64_t docId) { return SimStampOf(state, docId); });
+      studyId, [&state](uint64_t docId) { return SimStampOf(state, docId); },
+      [&state, &sim](uint64_t id) {
+        return fem::SimReactionDigest(SimContextFor(state, sim), id);
+      });
 }
 
 uint64_t SimStudyInputHash(AppState& state, const fem::SimDocument& sim,
@@ -212,7 +222,8 @@ bool ReuseSimStudyResult(AppState& state, uint64_t simSlotId, uint64_t studyId,
   if (!stored || stored->cancelled)
     return false;
   const fem::SimContext ctx = SimContextFor(state, *sim);
-  fem::StoreSimStudyResult(*sim, studyId, *stored, hash, ctx.subjectStamps);
+  fem::StoreSimStudyResult(*sim, studyId, *stored, hash,
+                           fem::SimStampsFor(ctx, studyId));
   if (job != nullptr)
     job->reused = true;
   return true;
@@ -265,7 +276,8 @@ bool RunSimStudyAndCache(AppState& state, uint64_t simSlotId, uint64_t studyId,
   rt.solveSeconds = Seconds(started);
   rt.solver = SolverOf(rt, effective.type);
   RememberStudyResult(state, rt); // whole, before the store cuts it
-  fem::StoreSimStudyResult(*sim, studyId, rt, inputHash, ctx.subjectStamps);
+  fem::StoreSimStudyResult(*sim, studyId, rt, inputHash,
+                           fem::SimStampsFor(ctx, studyId));
   return true;
 }
 
@@ -311,7 +323,7 @@ bool StartSimStudyRun(AppState& state, uint64_t simSlotId, uint64_t studyId,
   }
   job->studyId = studyId;
   job->simSlotId = simSlotId;
-  job->partVersions = ctx.subjectStamps;
+  job->partVersions = fem::SimStampsFor(ctx, studyId);
   job->started = std::chrono::steady_clock::now();
 
   auto bg = std::make_unique<BackgroundJob>();
@@ -396,7 +408,7 @@ bool StartSimTopologyRun(AppState& state, uint64_t simSlotId, uint64_t studyId,
   bg->owner = jobStart ? jobStart->owner : 0;
   LaunchTopologyWorker(*bg, job);
   bg->finish = [job, inputHash, simSlotId,
-                stamps = ctx.subjectStamps](AppState& st) {
+                stamps = fem::SimStampsFor(ctx, studyId)](AppState& st) {
     TopoJob& j = *job;
     if (fem::SimDocument* target =
             LandingSim(st, simSlotId, "topology optimization")) {
@@ -710,7 +722,7 @@ bool StartSimTopologyCheck(AppState& state, uint64_t simSlotId, uint64_t topoId,
     piece.inputHash = SimStudyInputHash(state, *sim, sid);
     if (!fem::PlanSimStudy(ctx, sid, piece.plan, error))
       return false;
-    job->stamps = ctx.subjectStamps;
+    job->stamps = fem::SimStampsFor(ctx, sid);
     job->pieces.push_back(std::move(piece));
   }
   if (job->pieces.empty()) {

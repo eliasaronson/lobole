@@ -10,6 +10,7 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include "TestPaths.h"
 #include "core/AssemblySolve.h"
 #include "core/Conventions.h"
 #include "core/Document.h"
@@ -19,11 +20,15 @@
 #include "core/features/ExtrudeFeature.h"
 #include "core/features/FrameFeature.h"
 #include "core/features/SketchFeature.h"
+#include "core/fem/FemStudy.h"
+#include "core/io/Serialization.h"
 
 #include <Eigen/Dense>
 #include <nlohmann/json.hpp>
 
 #include <cmath>
+#include <filesystem>
+#include <fstream>
 #include <map>
 #include <memory>
 #include <string>
@@ -671,4 +676,197 @@ TEST_CASE("A wrench carried into a mirrored placement's part reads as the "
   CheckVec(mirrored.pointMm, {1, -2, 3}, 1e-12);
   CheckVec(mirrored.forceN, {4, -5, 6}, 1e-12);
   CheckVec(mirrored.momentNmm, {-7, 8, -9}, 1e-12);
+}
+
+// ---------------------------------------------------------------------------
+// Reaction cases (docs/assemblies/README.md#reaction-cases).
+// ---------------------------------------------------------------------------
+
+TEST_CASE("A reaction case solves as its request does, where the assembly "
+          "stands and at a motion study's sample",
+          "[assembly][reactions][motion]") {
+  Rig r;
+  r.Body("ground", {{"pin", {0, 0, 0}}}, true);
+  r.Body("lever", {{"pin", {0, 0, 0}}});
+  r.Join("pin", MateType::Revolute, "ground", "pin", "lever", "pin");
+  r.SolveOk();
+  ReactionCase c;
+  c.name = "hand";
+  c.request.loads.push_back(
+      PointLoad(r.occ["lever"], {60, 0, 0}, {0, -100, 0}));
+  c.request.hold.push_back({r.mate["pin"]});
+  const reactions::SolvedCase here =
+      reactions::SolveCase(r.asmDoc, r.Parts(), nullptr, c, nullptr, nullptr);
+  const int k = reactions::JointOf(here, r.mate["pin"]);
+  REQUIRE(k >= 0);
+  CHECK_THAT(here.solution.joints[k].heldMomentNmm.z, WithinAbs(6000.0, 1e-6));
+  // Each side's wrench in its part's coordinates, opposite.
+  const reactions::InPart onLever = reactions::OnSide(here, k, false);
+  const reactions::InPart onGround = reactions::OnSide(here, k, true);
+  CheckVec(onLever.forceN, {0, 100, 0}, 1e-9);
+  CheckVec(onGround.forceN, {0, -100, 0}, 1e-9);
+  CHECK(reactions::JointOf(here, 999) == -1);
+
+  // At a motion study's sample: the lever turned 60 degrees, the torque
+  // halves (the load turns with nothing: it is in the assembly's frame).
+  MotionStudy study;
+  study.driverMate = r.mate["pin"];
+  study.driverDof = MateDof::Rotation;
+  study.from = 0.0;
+  study.to = glm::radians(60.0);
+  study.samples = 3;
+  study.checkClash = false;
+  c.motionStudy = r.asmDoc.AddMotionStudy(study);
+  const motion::Result run =
+      motion::Run(r.asmDoc, r.Parts(), nullptr,
+                  *r.asmDoc.FindMotionStudyById(c.motionStudy));
+  REQUIRE(run.error.empty());
+  c.sample = 2;
+  const reactions::SolvedCase at =
+      reactions::SolveCase(r.asmDoc, r.Parts(), nullptr, c, nullptr, &run);
+  CHECK_THAT(
+      at.solution.joints[reactions::JointOf(at, r.mate["pin"])].heldMomentNmm.z,
+      WithinAbs(3000.0, 1e-6));
+  // Refused: no run, a sample past it, a study gone.
+  CHECK_THROWS_WITH(
+      reactions::SolveCase(r.asmDoc, r.Parts(), nullptr, c, nullptr, nullptr),
+      ContainsSubstring("run_motion_study first"));
+  c.sample = 3;
+  CHECK_THROWS_WITH(
+      reactions::SolveCase(r.asmDoc, r.Parts(), nullptr, c, nullptr, &run),
+      ContainsSubstring("whose run has 3"));
+  c.motionStudy = 999;
+  CHECK_THROWS_WITH(
+      reactions::SolveCase(r.asmDoc, r.Parts(), nullptr, c, nullptr, &run),
+      ContainsSubstring("no longer has"));
+}
+
+TEST_CASE("A reaction case reads back as written and refuses what it does "
+          "not know",
+          "[assembly][reactions][golden]") {
+  namespace fs = std::filesystem;
+  const fs::path golden = fs::path(TestSourceDir()) / "tests" / "golden" /
+                          "assembly" / "vNEXT-reaction-cases.json";
+  fs::path expectPath = golden;
+  expectPath.replace_extension(".expect.json");
+  nlohmann::json expect;
+  std::ifstream(expectPath) >> expect;
+  auto loaded = DocumentIO::LoadAssembly(golden.string());
+  REQUIRE(loaded.has_value());
+  const std::vector<ReactionCase>& cases = (*loaded)->GetReactionCases();
+  REQUIRE(cases.size() == expect.at("reaction_cases").size());
+  for (size_t i = 0; i < cases.size(); i++) {
+    const nlohmann::json& e = expect.at("reaction_cases").at(i);
+    CHECK(cases[i].id == e.at("id").get<uint64_t>());
+    CHECK(cases[i].name == e.at("name").get<std::string>());
+    CHECK(cases[i].request.loads.size() == e.at("loads").get<size_t>());
+    CHECK(cases[i].request.gravity == e.at("gravity").get<bool>());
+    std::vector<uint64_t> hold;
+    for (const reactions::HoldSpec& h : cases[i].request.hold)
+      hold.push_back(h.mate);
+    CHECK(hold == e.at("hold").get<std::vector<uint64_t>>());
+    CHECK(cases[i].motionStudy == e.at("motion_study").get<uint64_t>());
+    CHECK(cases[i].sample == e.at("sample").get<size_t>());
+    CHECK(DocumentIO::ReactionCaseFromJson(
+              DocumentIO::ReactionCaseToJson(cases[i])) == cases[i]);
+  }
+  // A new case takes an id past the loaded ones.
+  CHECK((*loaded)->AddReactionCase(ReactionCase{.name = "next"}) > 4);
+
+  const auto refusal = [](const char* text) {
+    try {
+      (void)DocumentIO::ReactionCaseFromJson(nlohmann::json::parse(text));
+    } catch (const std::exception& e) {
+      return std::string(e.what());
+    }
+    return std::string();
+  };
+  CHECK_THAT(refusal(R"({"id": 1, "name": "a", "graviy": true})"),
+             ContainsSubstring("unknown reaction case key 'graviy'") &&
+                 ContainsSubstring("gravity"));
+  CHECK_THAT(refusal(R"({"id": 1, "name": ""})"),
+             ContainsSubstring("has no name"));
+  CHECK_THAT(refusal(R"({"id": 1, "name": "a", "motion_study": 2})"),
+             ContainsSubstring("go together"));
+  CHECK_THAT(
+      refusal(R"({"id": 1, "name": "a", "motion_study": 0, "sample": 0})"),
+      ContainsSubstring("not 0"));
+  CHECK_THAT(refusal(R"({"id": 1, "name": "a", "hold": [{"mate": 1,
+                        "dof": "x"}]})"),
+             ContainsSubstring("reaction case 'a'") &&
+                 ContainsSubstring("unknown key 'dof'"));
+}
+
+TEST_CASE("A study's reaction and spread loads refuse what they do not take",
+          "[fem][reactions][golden]") {
+  // Each a study as the file holds it, with one load changed.
+  const auto refusal = [](const char* model, const char* load) {
+    nlohmann::json j = {
+        {"id", 10},
+        {"name", "S"},
+        {"type", "Study"},
+        {"mesh_size", 4.0},
+        {"loads", nlohmann::json::array({nlohmann::json::parse(load)})}};
+    if (std::string(model) == "beam")
+      j["model"] = "beam";
+    try {
+      (void)DocumentIO::StudyFromJson(j);
+    } catch (const std::exception& e) {
+      return std::string(e.what());
+    }
+    return std::string();
+  };
+  const char* reaction =
+      R"({"id": 1, "type": "mate_reaction", "magnitude": 0.0,
+          "assembly": 3, "reaction_case": 7, "mate": 5)";
+  const auto with = [&](const char* rest) {
+    static std::string s;
+    s = std::string(reaction) + rest;
+    return s.c_str();
+  };
+  CHECK(refusal("solid", with("}")).empty());
+  CHECK(refusal("beam", with("}")).empty());
+  CHECK_THAT(refusal("solid", with(R"(, "side": "c"})")),
+             ContainsSubstring("side is 'a' or 'b'"));
+  CHECK_THAT(refusal("solid", with(R"(, "force_n": [1, 0, 0]})")),
+             ContainsSubstring("force_n is a spread load's"));
+  CHECK_THAT(refusal("solid", R"({"id": 1, "type": "mate_reaction",
+                                  "magnitude": 0.0, "assembly": 3,
+                                  "mate": 5})"),
+             ContainsSubstring("names its reaction_case"));
+  CHECK_THAT(refusal("beam", with(R"(, "points_mm": [[0, 0, 0]]})")),
+             ContainsSubstring("takes no point, joint or face"));
+  CHECK_THAT(refusal("solid", R"({"id": 1, "type": "force", "magnitude": 1.0,
+                                  "direction": [1, 0, 0], "mate": 5,
+                                  "face": {"feature_id": 1,
+                                           "element": "f"}})"),
+             ContainsSubstring("mate is a mate_reaction load's"));
+  CHECK_THAT(refusal("solid", R"({"id": 1, "type": "pressure",
+                                  "magnitude": 1.0, "moment_n_mm": [1, 0, 0],
+                                  "face": {"feature_id": 1,
+                                           "element": "f"}})"),
+             ContainsSubstring("moment_n_mm is a remote or a spread load's"));
+  const char* spread =
+      R"({"id": 1, "type": "spread", "magnitude": 0.0,
+          "points_mm": [[0, 0, 0], [100, 0, 0], [0, 100, 0]])";
+  const auto spreadWith = [&](const char* rest) {
+    static std::string s;
+    s = std::string(spread) + rest;
+    return s.c_str();
+  };
+  CHECK(refusal("beam", spreadWith(R"(, "point_mm": [10, 10, 10],
+                                    "force_n": [0, 0, -1]})"))
+            .empty());
+  CHECK_THAT(refusal("beam", spreadWith(R"(, "force_n": [0, 0, -1]})")),
+             ContainsSubstring("needs point_mm and force_n"));
+  CHECK_THAT(refusal("beam", spreadWith(R"(, "point_mm": [10, 10, 10],
+                                          "force_n": [0, 0, -1],
+                                          "point_mm_expr": ["a", "b"]})")),
+             ContainsSubstring("point_mm_expr is three texts"));
+  CHECK_THAT(refusal("solid", R"({"id": 1, "type": "spread",
+                                  "magnitude": 0.0, "point_mm": [0, 0, 0],
+                                  "force_n": [0, 0, -1],
+                                  "face": {"feature_id": 1,
+                                           "element": "f"}})"),
+             ContainsSubstring("beam"));
 }

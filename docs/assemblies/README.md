@@ -1179,6 +1179,49 @@ the RPC in `src/remote/RemoteReactions.cpp`). It changes nothing.
   (deg or mm, `driver_unit`), and `worst` names per mate the sample where
   its force is largest.
 
+### Reaction cases
+
+A request worth keeping is kept: the assembly holds named **reaction
+cases** (`ReactionCase` in `src/core/Occurrence.h`), each a `mate_reactions`
+request -- `loads`, `gravity`, `acceleration_g`, `hold` -- with a name and
+an optional pose, `motion_study` with `sample` (that sample of the study's
+stored run; omitted, where the assembly stands). `add_reaction_case`,
+`set_reaction_case`, `remove_reaction_case` and `list_reaction_cases` edit
+and list them, each edit one undo step, and `mate_reactions {case}` answers
+one (beside the request's own keys it is refused: that would be a second
+request). A case is solved when something reads it and never stored: the
+solve is memoised in the app on the project's content
+(`ui::SolvedReactionCase`, `src/ui/ReactionActions.cpp`), so a frame that
+reads a case twice solves it once and any edit solves it again. A case
+that does not solve is refused by `add_reaction_case` and
+`set_reaction_case`, naming why; one that stops solving later (a mate
+removed, a motion run gone stale) says so wherever it is read --
+`list_reaction_cases` answers its `refused`, a study load reading it is
+refused at the run, a requirement is unresolved. A case at a motion
+sample needs that study's run to be current, as `mate_reactions {study}`
+does. Removing a case a study load reads is refused, naming the studies.
+
+They are what a part study's [`mate_reaction` load](../simulation/README.md#a-load-from-a-reaction-case)
+and a [`mate_reaction` requirement](../requirements/README.md#mate-reactions)
+read. Saved in the assembly's index as `reaction_cases` (format vNEXT;
+`src/core/io/SerializeAssembly.cpp`), a key it does not know refused
+naming those it does.
+
+### Reaction cases in the GUI
+
+The assembly's Model panel lists the cases under **Reaction cases**, each
+row saying whether it balances with every split the statics' own
+(`balanced`), how many mates share a load the statics cannot split
+(`shared by N`, their shares least-norm) or that it is `refused`, with the
+reason in its tooltip. Opening a case lists what each mate carries (force,
+moment, `least-norm` where it is shared) and what is left of the balance,
+and draws each mate's force in the viewport as an arrow at its joint point
+along what a puts on b -- teal where the split is determined, amber where
+it is least-norm -- with the largest a fixed share of the view and the
+handles' arrow shape (`AppendReactionCaseArrows`). A case is deleted there
+(one undo step) unless a study load reads it. The panel adds none: a load
+is never assumed, so `add_reaction_case` states them.
+
 Not here: springs and dampers with a rate (a held DOF stands in), friction,
 dynamics beyond a stated acceleration, and reactions inside a flexible
 placement (ask in its own assembly).
@@ -1192,7 +1235,12 @@ damper) against the seven-unknown statics written by hand for four tyre
 forces; a plate on four bolts (`indeterminate`, the four summing to the
 load); `acceleration_g` and gravity on a steel block at its centre of
 gravity; a gear relation's torque by virtual work; the request's
-refusals. `tests/mate_reactions_smoke.py` drives the RPC.
+refusals; a case solved where it stands and at a motion sample, and its
+refusals; the reaction cases' golden
+(`tests/golden/assembly/vNEXT-reaction-cases.json`) and the reader's
+refusals. `tests/mate_reactions_smoke.py` drives the RPC, the cases
+included (saved, reopened, undone); the GUI test
+`assembly/reaction_cases_panel` opens a case and counts its arrows.
 
 ## Assembly sequences
 

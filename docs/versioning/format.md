@@ -424,6 +424,7 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
+| vNEXT | An assembly may carry `reaction_cases` [{`id`, `name`, `loads`?, `gravity`?, `acceleration_g`?, `hold`?, `motion_study`? with `sample`?}]: mate_reactions requests kept by name ([reaction cases](../assemblies/README.md#reaction-cases)). An unknown key, a case with no name, a `motion_study` without its `sample` (or of 0), and what `mate_reactions` refuses in a request are refused; an older build refuses the key. Golden `assembly/vNEXT-reaction-cases`. A study's loads gain `mate_reaction` {`assembly`, `reaction_case`, `mate`, `side`?, `face`?} ([a load from a reaction case](../simulation/README.md#a-load-from-a-reaction-case)) and, on a beam study, `spread` {`point_mm`, `point_mm_expr`?, `force_n`, `moment_n_mm`?, `points_mm`} ([a spread load](../simulation/README.md#a-spread-load)); a `remote` load may carry `moment_n_mm`. Each key on another type, a `side` other than a or b and a source id of 0 are refused. Golden `simulation/vNEXT-reaction-loads`. A requirement's measure kind `mate_reaction` ([mate reactions](../requirements/README.md#mate-reactions)) is new; an older build refuses the kind |
 
 ## Paths in a project
 

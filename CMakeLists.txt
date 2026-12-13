@@ -1170,6 +1170,7 @@ set(app_sources
     src/ui/OpeningTool.cpp
     src/ui/RouteTool.cpp
     src/ui/MotionActions.cpp
+    src/ui/ReactionActions.cpp
     src/ui/MotionVideo.cpp
     src/ui/SequencePlayback.cpp
     src/ui/JobActions.cpp

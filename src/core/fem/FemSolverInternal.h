@@ -406,9 +406,9 @@ inline FaceIntegrals IntegrateFace(const FemMesh& mesh,
 //   Torque   t = (T/J) a x (x - o), J the polar moment of the face about the
 //            axis: exactly T about it, and no net force on a face symmetric
 //            about it;
-//   Remote   t = F/A + (I^-1 M) x (x - c), M = (p - c) x F, I the face's area
-//            inertia about its centroid c: the force F at the point p, the
-//            way an RBE3 spreads it.
+//   Remote   t = F/A + (I^-1 M) x (x - c), M = (p - c) x F + M0, I the
+//            face's area inertia about its centroid c: the force F at the
+//            point p with a moment M0 there, the way an RBE3 spreads it.
 //   Bearing  t = p0 w m, m the unit radial direction from the axis pointing
 //            INTO the material (out of a bore's hole, into a shaft), w =
 //            max(0, m . d) the cosine from the force's direction d: a
@@ -525,7 +525,8 @@ inline bool AssembleFaceLoads(const FemMesh& mesh,
         return fail("a torque's face has no polar moment about its axis "
                     "(the face lies on the axis)");
     } else if (load.type == LoadType::Remote) {
-      const Vector3d M = (origin - in.centroid).cross(load.magnitude * dir);
+      const Vector3d M =
+          (origin - in.centroid).cross(load.magnitude * dir) + vec(load.moment);
       const double tr = in.inertia.trace();
       if (!(tr > 0) ||
           std::abs(in.inertia.determinant()) <= 1e-12 * tr * tr * tr)

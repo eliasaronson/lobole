@@ -69,6 +69,7 @@ and the call a person would make agree by construction.
 | `check_literals` | part, parts, or none | `check_literals` | verdict | `documents?` (several parts); neither: every part |
 | `motion_clean` | assembly | `run_motion_study` | verdict | `study`, `whole_range?` ([a mate's whole range](#a-mates-whole-range)) |
 | `follower` | assembly | `run_motion_study`, `check_followers` | rpm, deg, mm (the quantity's) | `relation` (a contact relation), `study`, `quantity`: liftoff_rpm \| drop_rpm \| pressure_angle_deg \| deviation_mm \| deviation_deg \| gap_mm \| gap_deg, `speed_rpm?`, `max_pressure_angle_deg?` ([follower](#follower)) |
+| `mate_reaction` | assembly | `mate_reactions {case}` (`run_motion_study` first for a case at a sample) | N or N·mm, the largest over the cases | `case` \| `cases` (reaction case ids), `mate`, `quantity`: force \| shear \| axial \| moment \| bending \| torque \| hold ([mate reactions](#mate-reactions)) |
 | `motion_value` | assembly | `run_motion_study`, `motion_value` | deg, mm, their ratio for a slope, or as `unit` says | `study`, `reading` (or `readings`, `expression`, `unit?`), `against?`, `take`: at \| slope \| min \| max \| span, `at?` ([motion values](#motion-values)) |
 | `min_radius` | part | `min_radius` (`partmeasure::MinRadius`) | mm, the sharpest convex turn of the surface, 0 at a sharp edge | `bodies?`, `facing?` [x, y, z] or `away_from?` {origin_mm, direction?}, with `within_deg?` ([edge radius](#edge-radius)) |
 | `contained_in` | assembly | `check_containment` | mm, how far `a` reaches outside `b`, 0 inside | `a`, `b` ([occurrences](#pairs-of-occurrences)) ([inside a volume](#inside-a-volume)) |
@@ -366,6 +367,31 @@ about Z) over a heave study; a roll centre is `intersect` of the two
 contact-patch lines (`lowest_on` + `square_to` of `velocity`, or `mirror` on
 a half model) in the front plane. Not covered: a reading inside a flexible
 placement. A sweep does not measure it.
+
+### Mate reactions
+
+What a bolt or a tab carries is a `mate_reaction` requirement on the
+assembly: one mate's load in the assembly's
+[reaction cases](../assemblies/README.md#reaction-cases), the largest over
+`cases` (or the one `case`), read from `mate_reactions {case}`'s row for the
+mate. `quantity` picks the number: `force` (|force_n|, N), `shear`
+(`shear_n`, across a's connector Z), `axial` (|`axial_n`|), `moment`
+(|moment_n_mm|, N·mm), `bending` (`bending_n_mm`), `torque`
+(|`torque_n_mm`|), or `hold`, the magnitude of the force holding a held
+mate's free DOFs (N; a mate not held is refused). A bolt's allowable is
+the bound's expression. Its detail (`ReqMateReaction`) lists each case's
+value and `worst_case`; a share the statics cannot split is still evidence,
+`indeterminate` with the finding that it is the least-norm split, which
+the parts' stiffness may not follow. A case standing at a motion sample
+runs its study first, as a motion value does.
+
+The input hash is the mate's solved wrench in each case (its force,
+moment, held components and axis), so the evidence goes stale exactly when
+what the mate carries moves -- a moved pickup, a heavier part, a changed
+case -- and a renamed mate or an edit elsewhere leaves it current. A case
+or mate that is gone leaves it unresolved. Tests:
+`tests/reaction_loads_smoke.py` (the worst of two cases, its unit, stale
+when a case moves and not when the mate is renamed, the refusals).
 
 ### Edge radius
 

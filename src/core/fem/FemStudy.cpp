@@ -86,6 +86,10 @@ const char* LoadTypeToString(LoadType type) {
     return "moment";
   case LoadType::Couple:
     return "couple";
+  case LoadType::Spread:
+    return "spread";
+  case LoadType::MateReaction:
+    return "mate_reaction";
   }
   return "fixed";
 }
@@ -124,15 +128,27 @@ std::string LoadModelRefusal(StudyModel model, const Load& load) {
     if (!IsBeamLoad(load.type))
       return what + " is a solid study's; a beam study takes " +
              kBeamLoadTypeNames + ", each at a point on the frame";
+    if (load.type == LoadType::MateReaction) {
+      if (!load.pointsMm.empty() || load.OnJoint() || !load.face.name.empty())
+        return "a mate_reaction load on a beam study acts at its mate's "
+               "joint point, linked to the nearest member: it takes no "
+               "point, joint or face";
+      return {};
+    }
     if (load.pointsMm.empty() && !load.OnJoint())
       return what + " on a beam study is anchored at a point (point_mm, "
                     "or points_mm for a couple) or a joint (joint: [member, "
                     "member])";
-    if (load.type == LoadType::Couple && load.OnJoint())
-      return "a couple acts through its points (points_mm), not a joint";
-    if (load.type != LoadType::Couple && load.pointsMm.size() > 1)
+    if ((load.type == LoadType::Couple || load.type == LoadType::Spread) &&
+        load.OnJoint())
+      return what + " acts through its points (points_mm), not a joint";
+    if (load.type == LoadType::Spread && load.pointsMm.empty())
+      return "a spread load is carried to its points (points_mm), one or "
+             "more";
+    if (load.type != LoadType::Couple && load.type != LoadType::Spread &&
+        load.pointsMm.size() > 1)
       return what + " acts at one point (point_mm); points_mm is a "
-                    "couple's";
+                    "couple's or a spread load's";
     if (load.type == LoadType::Couple && load.pointsMm.size() < 2)
       return "a couple needs two points or more (points_mm), whose forces "
              "make its torque";
@@ -157,6 +173,9 @@ std::string LoadModelRefusal(StudyModel model, const Load& load) {
   if (!load.pointsMm.empty() || load.OnJoint() || load.link)
     return what + " on a solid study is anchored on a face; a point "
                   "(point_mm, joint, link) anchors a beam study's";
+  if (load.momentNmm != glm::dvec3(0.0) && load.type != LoadType::Remote)
+    return what + " takes no moment_n_mm: a remote load's moment is beside "
+                  "its force at its point";
   return {};
 }
 
@@ -215,6 +234,14 @@ bool LoadTypeFromString(const std::string& s, LoadType& out) {
   }
   if (s == "couple") {
     out = LoadType::Couple;
+    return true;
+  }
+  if (s == "spread") {
+    out = LoadType::Spread;
+    return true;
+  }
+  if (s == "mate_reaction") {
+    out = LoadType::MateReaction;
     return true;
   }
   if (s == "temperature") {
@@ -852,6 +879,12 @@ void Study::VisitExprs(const ExprVisitor& visit) {
         visit({loads[i].pointsMm[p][k], ExprQuantity::Length,
                "loads/" + std::to_string(i) + "/points_mm/" +
                    std::to_string(p) + "/" + kHeldAxisNames[k]});
+    // A spread load's point.
+    if (loads[i].type == LoadType::Spread)
+      for (int k = 0; k < 3; ++k)
+        visit(
+            {loads[i].atMm[k], ExprQuantity::Length,
+             "loads/" + std::to_string(i) + "/point_mm/" + kHeldAxisNames[k]});
     // A held support's displacements, on the directions it holds.
     if (loads[i].type == LoadType::Held)
       for (int k = 0; k < 3; ++k)
@@ -1479,6 +1512,7 @@ FaceLoad MakeFaceLoad(const Load& load) {
     fl.axis = load.axisDirection;
   } else if (load.type == LoadType::Remote) {
     fl.origin = load.point;
+    fl.moment = load.momentNmm;
   }
   return fl;
 }

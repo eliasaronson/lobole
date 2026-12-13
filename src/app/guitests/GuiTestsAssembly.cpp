@@ -20,14 +20,16 @@
 #include "ui/MotionActions.h"
 #include "ui/PatternMateActions.h"
 #include "ui/ProjectActions.h" // SaveProject, OpenProject
-#include "ui/RendererSync.h"   // ProjectionPending, SyncRenderersToDocument
+#include "ui/ReactionActions.h"
+#include "ui/RendererSync.h" // ProjectionPending, SyncRenderersToDocument
 #include "ui/SelectionPipeline.h"
 #include "ui/SequencePlayback.h"
 #include "ui/ViewActions.h"
 
 #include "core/Literals.h"
-#include "render/MeshRenderer.h" // InstanceHighlightRanges (the step's)
-#include "render/StockRenderer.h" // Viewport(): what the last frame drew into
+#include "render/MeshRenderer.h"   // InstanceHighlightRanges (the step's)
+#include "render/SketchRenderer.h" // PrimVertex (the reaction arrows)
+#include "render/StockRenderer.h"  // Viewport(): what the last frame drew into
 #include "thirdparty/stb_image.h"
 #include "ui/ImportJob.h"
 #include "ui/VariableActions.h"
@@ -3637,6 +3639,50 @@ void RegisterAssemblyGuiTests(ImGuiTestEngine* engine) {
   // Out of the BOM (docs/assemblies/README.md#not-in-the-bom): the
   // occurrence editor's In BOM checkbox, the action set_occurrence_in_bom
   // is -- one undo step, the row's quantity down, and nothing else moved.
+  // Reaction cases in the Model panel (docs/assemblies/README.md
+  // #reaction-cases-in-the-gui): opening one draws its mates' forces, and
+  // it is deleted as one undo step.
+  t = IM_REGISTER_TEST(engine, "assembly", "reaction_cases_panel");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    const std::vector<uint64_t> mates = RelationRig(ctx, 1, false);
+    AssemblyDocument& a = *s_App->assembly;
+    uint64_t wheel = 0;
+    for (const Occurrence& o : a.GetOccurrences())
+      if (!o.fixed)
+        wheel = o.id;
+    ReactionCase c;
+    c.name = "Push";
+    reactions::LoadSpec load;
+    load.occurrence = wheel;
+    load.pointMm = glm::dvec3(0.0);
+    load.forceN = glm::dvec3(10.0, 0.0, 0.0);
+    c.request.loads.push_back(load);
+    const uint64_t id = a.AddReactionCase(c);
+    ctx->Yield(2);
+    ctx->ItemOpen("//###Model/###reaction_cases_section");
+    ctx->Yield(2);
+    std::vector<PrimVertex> arrows;
+    IM_CHECK_EQ(ui::AppendReactionCaseArrows(*s_App, arrows), size_t{0});
+    ctx->ItemClick(
+        ("//###Model/###reaction_case_" + std::to_string(id)).c_str());
+    ctx->Yield(2);
+    IM_CHECK_EQ(ui::ShownReactionCase(*s_App), id);
+    // One mate, one arrow: the revolute carries the push.
+    IM_CHECK_EQ(ui::AppendReactionCaseArrows(*s_App, arrows), mates.size());
+    IM_CHECK(!arrows.empty());
+
+    const size_t undo0 = s_App->assemblyHistory.undo.size();
+    ctx->ItemClick(
+        ("//###Model/###reaction_case_delete_" + std::to_string(id)).c_str());
+    ctx->Yield(2);
+    IM_CHECK(s_App->assembly->FindReactionCaseById(id) == nullptr);
+    IM_CHECK_EQ(ui::ShownReactionCase(*s_App), uint64_t{0});
+    IM_CHECK_EQ(s_App->assemblyHistory.undo.size(), undo0 + 1);
+    ctx->KeyPress(ImGuiMod_Ctrl | ImGuiKey_Z);
+    ctx->Yield(3);
+    IM_CHECK(s_App->assembly->FindReactionCaseById(id) != nullptr);
+  };
+
   t = IM_REGISTER_TEST(engine, "assembly",
                        "in_bom_unticked_keeps_a_stand_in_out");
   t->TestFunc = [](ImGuiTestContext* ctx) {

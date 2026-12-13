@@ -1008,6 +1008,57 @@ struct Result;
 // MotionResult).
 struct MotionResultCache;
 
+// A mate_reactions request (core/MateReactions.h solves it;
+// docs/assemblies/README.md#mate-reactions), here because an assembly keeps
+// requests as reaction cases.
+namespace reactions {
+
+// A force and a moment at a point on an occurrence: the point in its part's
+// coordinates (`pointMm`) or a mate anchor's origin (`anchor`). The vectors
+// are in the assembly's frame, or with `inPart` in the part's, turning with
+// it over a motion study.
+struct LoadSpec {
+  std::string name;
+  uint64_t occurrence = 0;
+  std::optional<glm::dvec3> pointMm;
+  std::optional<Connector> anchor;
+  glm::dvec3 forceN{0.0};
+  glm::dvec3 momentNmm{0.0};
+  bool inPart = false;
+  // Connector has no ==: the anchors compare as they are written.
+  bool operator==(const LoadSpec& o) const;
+};
+
+// A mate whose free degrees of freedom are held for the case: its reaction
+// along them is the force or torque that holds it (a damper's slide).
+struct HoldSpec {
+  uint64_t mate = 0;
+  bool operator==(const HoldSpec&) const = default;
+};
+
+struct Request {
+  std::vector<LoadSpec> loads;
+  bool gravity = false;          // each moving body's weight, -Z
+  glm::dvec3 accelerationG{0.0}; // the assembly accelerating, in g
+  std::vector<HoldSpec> hold;
+  bool operator==(const Request&) const = default;
+};
+
+} // namespace reactions
+
+// A reaction case (vNEXT, docs/assemblies/README.md#reaction-cases): a named
+// mate_reactions request the assembly keeps, solved on demand where the
+// assembly stands or at one sample of a motion study's stored run. What a
+// study load, a requirement and the panel read the mates' reactions from.
+struct ReactionCase {
+  uint64_t id = 0; // stable, shares the assembly's id counter
+  std::string name;
+  reactions::Request request;
+  uint64_t motionStudy = 0; // 0: where the assembly stands
+  size_t sample = 0;        // with motionStudy: the run's sample
+  bool operator==(const ReactionCase&) const = default;
+};
+
 // One mate value a pose step sets
 // (docs/assemblies/README.md#assembly-sequences): a revolute's or cylindrical's
 // angle, a slider's or cylindrical's travel.
@@ -1247,6 +1298,16 @@ public:
   const MassItem* FindMassItemById(uint64_t id) const;
   // For the loader and undo: keeps the item's id.
   void RestoreMassItem(MassItem item);
+  // Reaction cases (vNEXT): the same id space and discipline.
+  const std::vector<ReactionCase>& GetReactionCases() const {
+    return m_reactionCases;
+  }
+  uint64_t AddReactionCase(ReactionCase c);
+  bool RemoveReactionCase(uint64_t id);
+  ReactionCase* FindReactionCaseById(uint64_t id);
+  const ReactionCase* FindReactionCaseById(uint64_t id) const;
+  // For the loader: keeps the case's id.
+  void RestoreReactionCase(ReactionCase c);
   // Mass groups (v280): replaced whole.
   const std::vector<MassGroup>& GetMassGroups() const { return m_massGroups; }
   void SetMassGroups(std::vector<MassGroup> groups) {
@@ -1384,6 +1445,7 @@ private:
   std::vector<Opening> m_openings;
   std::vector<MassItem> m_massItems;
   std::vector<MassGroup> m_massGroups;
+  std::vector<ReactionCase> m_reactionCases;
   std::vector<Configuration> m_configurations;
   std::shared_ptr<fem::OldStudies> m_oldStudies;      // TakeOldStudies
   std::shared_ptr<MotionResultCache> m_motionResults; // see MotionResult

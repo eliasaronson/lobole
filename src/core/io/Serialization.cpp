@@ -1713,6 +1713,11 @@ bool SaveAssemblyDir(const AssemblyDocument& asmDoc, const std::string& dirPath,
     }
     if (!asmDoc.GetMassGroups().empty()) // v280
       index["mass_groups"] = MassGroupsToJson(asmDoc.GetMassGroups());
+    if (!asmDoc.GetReactionCases().empty()) { // vNEXT
+      index["reaction_cases"] = json::array();
+      for (const ReactionCase& c : asmDoc.GetReactionCases())
+        index["reaction_cases"].push_back(ReactionCaseToJson(c));
+    }
 
     // Configurations (v31): file-per-config + active id in the index; absent
     // when none so older assemblies stay byte-identical.
@@ -1762,7 +1767,7 @@ constexpr std::initializer_list<std::string_view> kAssemblyEnvelopeKeys = {
     "studies",     "assertions",     "joints",
     "routes",      "configurations", "active_configuration",
     "sequence",    "exploded_views", "mass_items",
-    "mass_groups", "openings"};
+    "mass_groups", "openings",       "reaction_cases"};
 
 // A mate's connectors read from a file older than prints (v201) take none:
 // the face under a name may already be another than the one picked, and
@@ -1958,7 +1963,9 @@ std::unique_ptr<AssemblyDocument> LoadAssemblyDir(const std::string& dirPath,
         asmDoc->RestoreMassItem(MassItemFromJson(x));
       if (index.contains("mass_groups")) // v280
         asmDoc->SetMassGroups(MassGroupsFromJson(index.at("mass_groups")));
-      asmDoc->SetUnits(UnitsFromEnvelope(index)); // v64
+      for (const json& x : index.value("reaction_cases", json::array()))
+        asmDoc->RestoreReactionCase(ReactionCaseFromJson(x)); // vNEXT
+      asmDoc->SetUnits(UnitsFromEnvelope(index));             // v64
     });
     PrintsFrom(*asmDoc, index.value("version", 0));
     BoltedFromNames(*asmDoc, index.value("version", 0));
@@ -2258,6 +2265,11 @@ static bool SaveAssemblyImpl(const AssemblyDocument& asmDoc,
     }
     if (!asmDoc.GetMassGroups().empty()) // v280
       j["mass_groups"] = MassGroupsToJson(asmDoc.GetMassGroups());
+    if (!asmDoc.GetReactionCases().empty()) { // vNEXT
+      j["reaction_cases"] = json::array();
+      for (const ReactionCase& c : asmDoc.GetReactionCases())
+        j["reaction_cases"].push_back(ReactionCaseToJson(c));
+    }
     if (asmDoc.ActiveConfiguration() != 0) // v31
       j["active_configuration"] = asmDoc.ActiveConfiguration();
     if (!asmDoc.GetConfigurations().empty()) {
@@ -2375,6 +2387,9 @@ LoadAssemblyImpl(const std::string& path, std::string* error) {
           });
           if (j.contains("mass_groups")) // v280
             asmDoc->SetMassGroups(MassGroupsFromJson(j.at("mass_groups")));
+          each("reaction_cases", [&](const json& x) { // vNEXT
+            asmDoc->RestoreReactionCase(ReactionCaseFromJson(x));
+          });
           asmDoc->SetUnits(UnitsFromEnvelope(j)); // v64
           PrintsFrom(*asmDoc, j.value("version", 0));
           BoltedFromNames(*asmDoc, j.value("version", 0));

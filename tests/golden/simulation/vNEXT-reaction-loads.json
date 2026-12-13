@@ -1,0 +1,81 @@
+{
+  "format": "designer-document",
+  "version": 285,
+  "kind": "simulation",
+  "subject": {
+    "kind": "part",
+    "document": 2,
+    "name": "Bar"
+  },
+  "mesh": {
+    "size": 4.0
+  },
+  "studies": [
+    {
+      "id": 10,
+      "loads": [
+        {
+          "face": {"element": "1/face0", "feature_id": 1},
+          "id": 11,
+          "magnitude": 0.0,
+          "type": "fixed"
+        },
+        {
+          "assembly": 3,
+          "id": 12,
+          "magnitude": 0.0,
+          "mate": 5,
+          "reaction_case": 7,
+          "side": "b",
+          "type": "mate_reaction"
+        },
+        {
+          "direction": [0.0, 0.0, 1.0],
+          "face": {"element": "1/face1", "feature_id": 1},
+          "id": 13,
+          "magnitude": 100.0,
+          "moment_n_mm": [0.0, 8000.0, 0.0],
+          "point": [0.0, 10.0, 5.0],
+          "type": "remote"
+        }
+      ],
+      "mesh_size": 0.0,
+      "name": "From the rig",
+      "type": "Study"
+    },
+    {
+      "id": 20,
+      "loads": [
+        {
+          "id": 21,
+          "magnitude": 0.0,
+          "points_mm": [[500.0, 0.0, 0.0]],
+          "type": "fixed"
+        },
+        {
+          "assembly": 3,
+          "id": 22,
+          "magnitude": 0.0,
+          "mate": 6,
+          "reaction_case": 8,
+          "type": "mate_reaction"
+        },
+        {
+          "force_n": [0.0, 0.0, -90.0],
+          "id": 23,
+          "magnitude": 0.0,
+          "moment_n_mm": [0.0, 900.0, 0.0],
+          "point_mm": [250.0, 0.0, 0.0],
+          "point_mm_expr": ["half", "", ""],
+          "points_mm": [[100.0, 0.0, 0.0], [200.0, 0.0, 0.0],
+                        [300.0, 0.0, 0.0]],
+          "type": "spread"
+        }
+      ],
+      "mesh_size": 0.0,
+      "model": "beam",
+      "name": "Hung",
+      "type": "Study"
+    }
+  ]
+}

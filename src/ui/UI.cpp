@@ -9,6 +9,7 @@
 #include "ui/OpeningTool.h"
 #include "ui/Overlays.h"
 #include "ui/PatternMateActions.h"
+#include "ui/ReactionActions.h"
 #include "ui/RouteTool.h"
 #include "ui/SimulationActions.h"
 #include "ui/StudyPanel.h"
@@ -1247,6 +1248,9 @@ void DrawUI(AppState& state) {
     // force arrows.
     AppendRouteOverlay(state, measurePrims); // a run being drawn, live runs
     AppendSightOverlay(state, measurePrims); // last line_of_sight failing lines
+    // The reaction case the Model panel shows: each mate's force.
+    if (state.assembly)
+      AppendReactionCaseArrows(state, measurePrims);
     DrawViewportHandles(state, measurePrims);
     measurePrims.insert(measurePrims.end(), handleDecor.begin(),
                         handleDecor.end());

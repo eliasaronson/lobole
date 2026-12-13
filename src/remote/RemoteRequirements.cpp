@@ -54,6 +54,7 @@
 #include "remote/RemoteMotion.h"
 #include "remote/RemotePrintFit.h"
 #include "remote/RemoteProject.h"
+#include "remote/RemoteReactions.h"
 #include "remote/RemoteSimulation.h"
 #include "ui/AppActionsInternal.h"
 #include "ui/AppState.h"
@@ -63,6 +64,7 @@
 #include "ui/DerivedActions.h"
 #include "ui/DocumentSlots.h"
 #include "ui/MotionActions.h"
+#include "ui/ReactionActions.h"
 #include "ui/RequirementsPanel.h"
 #include "ui/VariableActions.h"
 
@@ -233,6 +235,10 @@ const MethodDoc RequirementMethods[] = {
      "expression, unit, against and at are motion_value's, "
      "docs/requirements/README.md#motion-values; the study is run or its "
      "result reused first, and an unsolved sample is unresolved), "
+     "mate_reaction {document: assembly, case | cases: reaction case ids, "
+     "mate, quantity: force | shear | axial | moment | bending | torque | "
+     "hold} (what the mate carries, the largest over the cases, N or N*mm; "
+     "docs/requirements/README.md#mate-reactions), "
      "min_radius {document: part, bodies?, facing?: [x, y, z] | "
      "away_from?: {origin_mm, direction?}, within_deg?} (mm: the sharpest "
      "convex turn of the surface, 0 at a sharp edge, holes not counted, "
@@ -740,6 +746,14 @@ uint64_t SequenceInputKey(ui::AppState& state, const AssemblyDocument& asmDoc) {
 
 namespace {
 
+// The reaction cases a mate_reaction requirement reads: `case`, or
+// `cases` (docs/requirements/README.md#mate-reactions).
+std::vector<uint64_t> MateReactionCaseIds(const json& m) {
+  if (m.contains("case"))
+    return {m.at("case").get<uint64_t>()};
+  return m.at("cases").get<std::vector<uint64_t>>();
+}
+
 // Whether the requirement's references resolve now, and the input hash of
 // what it would measure. `why` non-empty: unresolved.
 // The simulation of document `docId` that holds study `studyId`, or null.
@@ -1140,6 +1154,50 @@ uint64_t CurrentHash(ui::AppState& state, const req::Requirement& r,
                             : "study");
       if (!study)
         return 0;
+    }
+    if (kind == "mate_reaction") {
+      // What the mate carries in each case, as solved now: stale when, and
+      // only when, that moves (docs/requirements/README.md#mate-reactions).
+      const uint64_t mateId = m.at("mate").get<uint64_t>();
+      if (a->FindMateById(mateId) == nullptr) {
+        why = "mate " + m.at("mate").dump() + " is gone from '" +
+              state.parts[*slot].name + "'";
+        return 0;
+      }
+      for (const uint64_t cid : MateReactionCaseIds(m)) {
+        const ReactionCase* c = a->FindReactionCaseById(cid);
+        if (c == nullptr) {
+          why = "reaction case " + std::to_string(cid) + " is gone from '" +
+                state.parts[*slot].name + "'";
+          return 0;
+        }
+        h.U64(cid);
+        std::string err;
+        const auto solved = ui::SolvedReactionCase(state, *a, *c, &err);
+        if (!solved) {
+          // Unsolved (a motion run not current, a refusal): what it would
+          // be read from.
+          h.Str(err);
+          h.Json(DocumentIO::ReactionCaseToJson(*c));
+          if (c->motionStudy != 0)
+            if (const MotionStudy* ms = a->FindMotionStudyById(c->motionStudy))
+              h.U64(MotionStudyKey(state, *a, *ms));
+          continue;
+        }
+        const int k = reactions::JointOf(*solved, mateId);
+        h.U64(static_cast<uint64_t>(k));
+        if (k < 0)
+          continue;
+        const reactions::Joint& j = solved->problem.joints[size_t(k)];
+        const reactions::JointReaction& jr = solved->solution.joints[size_t(k)];
+        for (const glm::dvec3& v : {jr.forceN, jr.momentNmm, jr.heldForceN,
+                                    jr.heldMomentNmm, j.axes[2]})
+          for (int i = 0; i < 3; ++i)
+            h.F64(v[i]);
+        h.U64(jr.indeterminate ? 1 : 0);
+        h.U64(j.held ? 1 : 0);
+      }
+      return h.Digest();
     }
     if (kind == "route") {
       // the route as saved and everything it runs past (any part may be a
@@ -1609,6 +1667,8 @@ json Call(ui::AppState& state, const std::string& method,
   if (auto r = HandleRoutingRpc(state, method, p))
     return *r;
   if (auto r = HandleAssemblyRpc(state, method, p))
+    return *r;
+  if (auto r = HandleReactionsRpc(state, method, p))
     return *r;
   if (json out; HandleSourcesRpc(state, doc, method, p, out))
     return out;
@@ -3189,6 +3249,93 @@ Taken MeasureFollower(ui::AppState& state, const json& m, const Ctx& ctx) {
   return t;
 }
 
+// What a mate carries in an assembly's reaction cases, the largest over
+// them (docs/requirements/README.md#mate-reactions): mate_reactions' row
+// for the mate in each case.
+Taken MeasureMateReaction(ui::AppState& state, const json& m, const Ctx& ctx) {
+  Taken t;
+  const uint64_t mateId = m.at("mate").get<uint64_t>();
+  const std::string q = m.at("quantity").get<std::string>();
+  const AssemblyDocument* a = state.assembly.get();
+  if (a == nullptr)
+    throw std::runtime_error("mate_reaction measures an assembly");
+  // A case standing at a motion study's sample reads its run: run first.
+  for (const uint64_t cid : MateReactionCaseIds(m))
+    if (const ReactionCase* c = a->FindReactionCaseById(cid);
+        c != nullptr && c->motionStudy != 0 &&
+        a->FindMotionStudyById(c->motionStudy) != nullptr &&
+        !ui::CurrentMotionRun(state, *a, c->motionStudy))
+      if ((t.waitJob = RunStudy(state, "run_motion_study", "study",
+                                c->motionStudy, ctx)))
+        return t;
+  ReqMateReaction d{};
+  d.mate = mateId;
+  d.quantity = q;
+  d.indeterminate = false;
+  double worst = -1.0;
+  for (const uint64_t cid : MateReactionCaseIds(m)) {
+    const json r = Call(state, "mate_reactions", {{"case", cid}});
+    const json* row = nullptr;
+    for (const json& mr : r.at("poses").at(0).at("mates"))
+      if (mr.at("mate").get<uint64_t>() == mateId)
+        row = &mr;
+    if (row == nullptr)
+      throw std::runtime_error(
+          "mate " + std::to_string(mateId) +
+          " carries nothing the statics can know in reaction case " +
+          std::to_string(cid) +
+          " (suppressed, or between two fixed occurrences)");
+    d.mate_name = row->at("name").get<std::string>();
+    const auto mag = [](const json& v) {
+      return std::hypot(v[0].get<double>(), v[1].get<double>(),
+                        v[2].get<double>());
+    };
+    double v = 0.0;
+    if (q == "force")
+      v = row->at("force_magnitude_n").get<double>();
+    else if (q == "shear")
+      v = row->at("shear_n").get<double>();
+    else if (q == "axial")
+      v = std::abs(row->at("axial_n").get<double>());
+    else if (q == "moment")
+      v = row->at("moment_magnitude_n_mm").get<double>();
+    else if (q == "bending")
+      v = row->at("bending_n_mm").get<double>();
+    else if (q == "torque")
+      v = std::abs(row->at("torque_n_mm").get<double>());
+    else { // hold
+      if (!row->contains("held"))
+        throw std::runtime_error("mate '" + d.mate_name +
+                                 "' is not held in reaction case " +
+                                 std::to_string(cid) +
+                                 ": `hold` reads what a held mate carries "
+                                 "along its free DOFs");
+      v = mag(row->at("held").at("force_n"));
+    }
+    const bool shared = row->at("indeterminate").get<bool>();
+    d.indeterminate = d.indeterminate || shared;
+    d.cases.push_back(
+        ReqMateReactionCase{.case_ = cid,
+                            .name = a->FindReactionCaseById(cid) != nullptr
+                                        ? a->FindReactionCaseById(cid)->name
+                                        : std::string(),
+                            .value = v,
+                            .indeterminate = shared});
+    if (v > worst) {
+      worst = v;
+      d.worst_case = cid;
+    }
+  }
+  t.value = worst;
+  t.unit = q == "moment" || q == "bending" || q == "torque" ? "N*mm" : "N";
+  if (d.indeterminate)
+    d.finding = "the mate shares a load with another (indeterminate): its "
+                "share is the least-norm split, which the parts' "
+                "stiffness may not follow";
+  t.detail = remote::result::Encode(d);
+  return t;
+}
+
 // A reading over a motion study's run, and one number of its curve
 // (docs/requirements/README.md#motion-values): the study is run, or its
 // result reused, then read by motion_value.
@@ -3688,6 +3835,8 @@ Taken MeasureOn(ui::AppState& state, const req::Requirement& r,
     return MeasureRoute(state, m, ctx);
   if (kind == "motion_value")
     return MeasureMotionValue(state, m, ctx);
+  if (kind == "mate_reaction")
+    return MeasureMateReaction(state, m, ctx);
   if (kind == "min_radius")
     return MeasureMinRadius(state, m);
   if (kind == "contained_in")

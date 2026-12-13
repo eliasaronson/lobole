@@ -217,19 +217,26 @@ uint64_t SimDocument::StudyStamp(uint64_t studyId) const {
 }
 
 bool SimDocument::StudyResultsStale(
-    uint64_t studyId,
-    const std::function<uint64_t(uint64_t docId)>& stampOf) const {
+    uint64_t studyId, const std::function<uint64_t(uint64_t docId)>& stampOf,
+    const std::function<uint64_t(uint64_t studyId)>& reactionsOf) const {
   const StudyRuntime* rt = StudyResults(studyId);
   if (!rt || rt->solvedAtVersion != StudyStamp(studyId))
     return true;
-  for (const auto& [docId, stamp] : rt->solvedPartVersions)
+  for (const auto& [docId, stamp] : rt->solvedPartVersions) {
+    if (docId == 0) { // the reactions it read
+      if (!reactionsOf || reactionsOf(studyId) != stamp)
+        return true;
+      continue;
+    }
     if (!stampOf || stampOf(docId) != stamp)
       return true;
+  }
   const Study* s = FindStudy(studyId);
   if (s == nullptr || s->shapeFrom.study == 0 || s->shapeFrom.study == studyId)
     return false;
   const StudyRuntime* src = StudyResults(s->shapeFrom.study);
-  return src == nullptr || StudyResultsStale(s->shapeFrom.study, stampOf) ||
+  return src == nullptr ||
+         StudyResultsStale(s->shapeFrom.study, stampOf, reactionsOf) ||
          src->densityDigest != rt->sourceDigest;
 }
 

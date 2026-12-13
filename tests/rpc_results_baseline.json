@@ -81,6 +81,11 @@
    "why": "one [x, y, z] mm per sample, or null where the sample did not solve: the row grammar has no array of a nullable (number[3]|null[])"
   },
   {
+   "struct": "ReactionCaseLoad",
+   "field": "anchor",
+   "why": "a load's mate anchor, as add_reaction_case was given it"
+  },
+  {
    "struct": "ReqReported",
    "field": "more",
    "why": "a reported requirement's detail beyond its findings and values: what the script that computed it said, given to report_evidence and answered as given"

@@ -104,7 +104,8 @@ struct FaceLoad {
   glm::dvec3 direction{0, 0, 0}; // Force, Remote (need not be normalized)
   // Torque: a point on the axis; Remote: the point the force acts at (mm).
   glm::dvec3 origin{0, 0, 0};
-  glm::dvec3 axis{0, 0, 0}; // Torque: the axis direction (need not be unit)
+  glm::dvec3 axis{0, 0, 0};   // Torque: the axis direction (need not be unit)
+  glm::dvec3 moment{0, 0, 0}; // Remote: a moment (N*mm) beside the force
 };
 
 // A load's traction as the solver takes it, its triangles left to the caller.

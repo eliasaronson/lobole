@@ -291,9 +291,13 @@ public:
   // Stale when solved at another stamp, when a subject document it read has
   // moved (`stampOf` answers a document id with its stamp now), or when the
   // topology result a shape study was cut from is stale or another.
+  // A result that read reaction cases (a mate_reaction load) holds the
+  // digest of what it read as the stamp of document 0, which no document
+  // is: `reactionsOf` answers a study with that digest now
+  // (SimReactionDigest, SimStudy.h); without one such a result is stale.
   bool StudyResultsStale(
-      uint64_t studyId,
-      const std::function<uint64_t(uint64_t docId)>& stampOf) const;
+      uint64_t studyId, const std::function<uint64_t(uint64_t docId)>& stampOf,
+      const std::function<uint64_t(uint64_t studyId)>& reactionsOf = {}) const;
   // A result read back from a file or moved from a part or an assembly
   // (SimMigration.h): stored as it is, and stale until RestampSimByInputs
   // (SimStudy.h) finds its inputs hash as they did when it was solved.

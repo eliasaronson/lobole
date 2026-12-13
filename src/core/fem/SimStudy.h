@@ -55,6 +55,18 @@ struct SimPart {
   uint64_t partId = 0; // its stable project-document id (SuppressedFeature)
 };
 
+// What a reaction case puts on one side of a mate, in that part's
+// coordinates: the force and moment at the joint point, and the side's
+// connector face (empty when it is anchored on a Frame, the origin or a
+// pattern). `error` non-empty: it cannot be read, and why.
+struct ReactionOnPart {
+  std::string error;
+  char side = 'b';
+  glm::dvec3 pointMm{0.0}, forceN{0.0}, momentNmm{0.0};
+  ElementRef face;
+  std::string mateName, caseName;
+};
+
 // What a simulation's study is planned against: the subject, resolved by the
 // caller (the simulation names it by stable id; the project owns it).
 struct SimContext {
@@ -73,6 +85,12 @@ struct SimContext {
   // is solved against, so an edit to any of them reads it stale
   // (SimDocument::StudyResultsStale).
   std::vector<std::pair<uint64_t, uint64_t>> subjectStamps;
+  // What a mate_reaction load reads
+  // (docs/simulation/README.md#a-load-from-a-reaction-case): the reaction
+  // case's wrench on one side of one mate, for the part with stable id
+  // `partId`. Null: none can be read, and such a load is refused.
+  std::function<ReactionOnPart(const Load::ReactionRef&, uint64_t partId)>
+      reaction;
   // Where the analysis parts (the subject without the features suppressed
   // for the analysis, SimGeometry.h) are kept between plans. Null: each
   // plan regenerates its own.
@@ -85,6 +103,18 @@ struct SimContext {
 // yet meshes every solid body (mesh_study).
 bool PlanSimStudy(const SimContext& ctx, uint64_t studyId, StudyPlan& out,
                   std::string* error, bool meshOnly = false);
+
+// The digest of what study `studyId`'s mate_reaction loads read now (each
+// one's wrench, point and face, or why it cannot be read); 0 for a study
+// with none. A result keeps it as the stamp of document 0
+// (SimDocument::StudyResultsStale), so the study goes stale when, and only
+// when, a reaction it reads moves.
+uint64_t SimReactionDigest(const SimContext& ctx, uint64_t studyId);
+// The stamps a result of `studyId` is stored with: the subject documents'
+// (ctx.subjectStamps) and, for a study reading reaction cases, its digest
+// as document 0's.
+std::vector<std::pair<uint64_t, uint64_t>> SimStampsFor(const SimContext& ctx,
+                                                        uint64_t studyId);
 
 // The input hash of a run of study `studyId`: StudyInputKey on the part
 // path, AssemblyStudyInputKey beside neighbours. 0 when it would be refused.

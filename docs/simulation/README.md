@@ -108,6 +108,9 @@ their own rather than forces picked tooth by tooth.
   area "inertia" `∫ (|r|² E − r rᵀ) dA` about its centroid `c`: the face's
   share of the force plus the linear traction that carries the moment. A
   remote load without a point is refused, on load and by `add_load`.
+  `moment_n_mm` puts a moment beside the force at the point (`M` above
+  gains it), so a joint's whole wrench is one load; it is saved as
+  `moment_n_mm` (format vNEXT) and refused on any other type.
 
 Both are assembled in `AssembleFaceLoads` (`FemSolverInternal.h`), which the
 static solve and topology optimisation share, at the same Gauss points that
@@ -124,6 +127,58 @@ end twists by `TL/GJ` and its surface carries `√3·Tr/J`; a torque on a
 cylinder's side through `RunStudy` twists the end by `TL/2GJ`; a remote
 force's nodal loads are `F` and `(p − c) × F`, and the reactions at the
 clamp answer them; the refusals.
+
+### A load from a reaction case
+
+What a mate carries in an assembly's [reaction case](../assemblies/README.md#reaction-cases)
+is a part study's load: `add_load {type: mate_reaction, assembly,
+reaction_case, mate, side?, face?, case?, region?}` on a static study of a
+part the mate joins (the assembly, case and mate each by name or id). It
+holds only where to read; at every plan of the study (`RouteOf`,
+`src/core/fem/SimStudy.cpp`, through `SimContext::reaction`, which the app
+resolves in `ui::ReactionOnPartFor`) the case is solved and the wrench on
+the study's part -- its side of the mate, in the part's own coordinates,
+the `on_a`/`on_b` of [`mate_reactions`](../assemblies/README.md#mate-reactions) --
+becomes:
+
+- on a **solid** study, a [remote load](#torque-and-remote-loads) on the
+  mate's connector face (the face its anchor names on that part; `face`
+  when the anchor is a Frame, the origin or a pattern, which name none):
+  the force at the joint point with its moment;
+- on a **beam** study, a force and a moment at the joint point linked to
+  the nearest member, as `link: true` does.
+
+`side` is needed only when the mate joins two placements of the part.
+Everything the run will read is read by `add_load`: a case that does not
+solve, a mate that does not touch the part, a mate between two fixed
+occurrences or a frame-anchored mate without `face` is refused there, and
+the same is refused by the run of a file whose source moved, naming the
+load and why. A simulation of an assembly refuses the load: there the
+parts' own neighbours carry each joint.
+
+**Staleness, and only then.** The input hash covers the load as expanded,
+so the study's key moves with the wrench. Its result also keeps, beside
+each subject document's stamp, a digest of every reaction it read (point,
+force, moment, face, or why it could not be read) as the stamp of
+document 0 (`fem::SimReactionDigest`, `SimStampsFor`;
+`SimDocument::StudyResultsStale` asks for it). So a result goes stale when
+the assembly's pose, masses, loads or mates move what that mate carries,
+and only then: renaming a mate or editing a part the mate does not reach
+leaves it current, where keying on the whole assembly would cry wolf.
+`load_cases_from_reactions {study, assembly, cases?, occurrence?}` makes
+one load case per reaction case, named after it, with a `mate_reaction`
+load for every mate of the part (the placement named by `occurrence` when
+there are several); a mate between two fixed occurrences is left out and
+listed in `skipped`. The supports stay the study's own.
+
+Saved as `mate_reaction` with `assembly`, `reaction_case`, `mate`, `side`
+and `face` when given (format vNEXT). Tests:
+`tests/reaction_loads_smoke.py` (a bar held at its tip and loaded by its
+root mate answers the same stress as a remote load typed in with that
+wrench, its support carries the press, it goes stale when the case moves
+and not when the mate is renamed, the rerun balances; the same on a beam
+study; load cases from reactions), and the readers' refusals in
+`tests/test_mate_reactions.cpp`.
 
 ### Bearing loads
 
@@ -4163,12 +4218,33 @@ the point tied to that nearest point by a rigid link (a tab, exact).
   direction?}`: equal forces at the points summing to the torque about the
   axis, each square to the axis and its lever, or, with `direction`, each
   along it signed by its lever (a frame twisted through vertical wheel
-  loads). Load cases group them as on a solid study.
+  loads). Load cases group them as on a solid study. A `mate_reaction`
+  load ([a load from a reaction case](#a-load-from-a-reaction-case)) is a
+  force and a moment at its mate's joint point.
 - A face load type (pressure, torque, bearing, ...) on a beam study and a
   point, joint, link, `pinned`, `moment` or `couple` on a solid study are
   refused, naming what the model takes; modal and buckling beam studies are
   refused (the element would need its consistent mass and geometric
   stiffness).
+
+### A spread load
+
+`spread {point_mm, force_n, moment_nmm?, points_mm, link?}`: the force
+and moment acting at `point_mm` carried to the points by forces alone, the
+least-norm share -- their sum the force, their moments about the point the
+moment -- as a bolt group shares a load (a battery box's inertia over its
+mounting bolts). Each point lands on the frame as a point load does
+(`link` for one off the paths), and the point takes expressions of the
+variables, so a moved mount moves it. `fem::beam::SpreadForces`
+(`src/core/fem/FemBeam.cpp`) solves `A f = [F; M]` by a complete
+orthogonal decomposition, using the nodes the points landed on; a moment
+the points cannot carry (one point, or all on the line the moment turns
+about) is refused with what is left, never dropped. Saved as `spread` with
+`point_mm` (`point_mm_expr`), `force_n` and `moment_n_mm` (format vNEXT).
+Tests: `tests/test_fem_beam.cpp` (the share generators/fs_ev's
+`bolt_group` computes with numpy for five bolts, and with a moment the
+sum and moment), `tests/reaction_loads_smoke.py` (the support carries its
+force and moment).
 
 ### Supports per load case
 

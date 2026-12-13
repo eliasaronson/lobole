@@ -204,6 +204,21 @@ bool Prepare(const Document& doc, const Study& studyIn, Prepared& out,
               {nodes[k], {forces[k].x, forces[k].y, forces[k].z, 0, 0, 0}});
         couples.push_back({l.id, l.axisOrigin, glm::normalize(l.axisDirection),
                            l.magnitude.value, nodes});
+      } else if (l.type == LoadType::Spread) {
+        // A bolt group: the wrench at the point carried to the nodes the
+        // points landed on (docs/simulation/README.md#a-spread-load).
+        std::vector<glm::dvec3> at;
+        for (const int n : nodes)
+          at.push_back(run->model.nodes[n].p);
+        const glm::dvec3 from(l.atMm[0].value, l.atMm[1].value,
+                              l.atMm[2].value);
+        const std::vector<glm::dvec3> forces =
+            SpreadForces(at, from, l.forceN, l.momentNmm, &err);
+        if (forces.empty())
+          return fail("load " + std::to_string(l.id) + ": " + err);
+        for (size_t k = 0; k < nodes.size(); k++)
+          c.nodal.push_back(
+              {nodes[k], {forces[k].x, forces[k].y, forces[k].z, 0, 0, 0}});
       }
     }
     run->couples.push_back(std::move(couples));

@@ -1,0 +1,59 @@
+{
+  "format": "designer-document",
+  "version": 285,
+  "kind": "assembly",
+  "occurrences": [
+    {
+      "type": "Occurrence",
+      "id": 1,
+      "name": "Ground",
+      "part_id": 2,
+      "ref_kind": "part",
+      "configuration_id": 0,
+      "part_version": null,
+      "transform": {
+        "position": [0.0, 0.0, 0.0],
+        "orientation": [0.0, 0.0, 0.0, 1.0]
+      },
+      "visible": true,
+      "fixed": true
+    },
+    {
+      "type": "Occurrence",
+      "id": 2,
+      "name": "Lever",
+      "part_id": 3,
+      "ref_kind": "part",
+      "configuration_id": 0,
+      "part_version": null,
+      "transform": {
+        "position": [0.0, 0.0, 0.0],
+        "orientation": [0.0, 0.0, 0.0, 1.0]
+      },
+      "visible": true,
+      "fixed": false
+    }
+  ],
+  "mates": [],
+  "reaction_cases": [
+    {
+      "id": 3,
+      "name": "Hand",
+      "loads": [
+        {"occurrence": 2, "point_mm": [60.0, 0.0, 0.0],
+         "force_n": [0.0, -100.0, 0.0], "name": "push"},
+        {"occurrence": 2, "anchor": {"frame": 7},
+         "moment_n_mm": [0.0, 0.0, 5.0], "frame": "part"}
+      ],
+      "hold": [{"mate": 9}]
+    },
+    {
+      "id": 4,
+      "name": "Braking",
+      "gravity": true,
+      "acceleration_g": [-1.5, 0.0, 0.0],
+      "motion_study": 8,
+      "sample": 12
+    }
+  ]
+}

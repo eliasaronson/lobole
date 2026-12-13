@@ -317,6 +317,28 @@ struct ReqMotionValue {
 LOBOLE_RESULT(ReqMotionValue, take, at, sample, at_driver, driver_unit, x_unit,
               y_unit, x_range, y_range, samples)
 
+// mate_reaction: what the mate carries in each reaction case read, the
+// worst of them, and whether any share is indeterminate (least-norm).
+struct ReqMateReactionCase {
+  uint64_t case_;
+  std::string name;
+  double value;
+  bool indeterminate;
+};
+LOBOLE_RESULT(ReqMateReactionCase, case_, name, value, indeterminate)
+
+struct ReqMateReaction {
+  uint64_t mate;
+  std::string mate_name;
+  std::string quantity;
+  uint64_t worst_case;
+  std::vector<ReqMateReactionCase> cases;
+  bool indeterminate;
+  std::optional<std::string> finding;
+};
+LOBOLE_RESULT(ReqMateReaction, mate, mate_name, quantity, worst_case, cases,
+              indeterminate, finding)
+
 // line_of_sight over a motion study: line_of_sight's answer at the worst
 // pose, `samples` the poses and the driver value of the worst.
 struct ReqLineOfSightOverStudy : LineOfSightCore {
@@ -408,7 +430,8 @@ struct RequirementRow {
       ReqSectionArea, ReqCheckFasteners, ReqFasteners, ReqSourced, ReqAttached,
       ReqCheckLiterals, FollowerRelationCore, ReqMotionValue, MinRadiusRow,
       ContainmentAnswer, LineOfSightAnswer, ReqLineOfSightOverStudy, ReqRoute,
-      ReqMotionClean, ReqCamVerify, ReqExpression, ReqReported>>
+      ReqMotionClean, ReqCamVerify, ReqMateReaction, ReqExpression,
+      ReqReported>>
       detail;
   std::optional<int> evidence_revision;
   std::optional<std::string> input_hash;

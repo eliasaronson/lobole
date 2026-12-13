@@ -81,57 +81,99 @@ void ReadBeamLoad(const RpcParams& p, fem::Load& l, const Document& part,
         "force_n_expr"})
     refuse(key, "");
 
-  // --- the anchor -----------------------------------------------------
-  const int anchors = (p.contains("point_mm") ? 1 : 0) +
-                      (p.contains("points_mm") ? 1 : 0) +
-                      (p.contains("joint") ? 1 : 0);
-  if (anchors != 1)
-    throw std::runtime_error(
-        std::string("a ") + type +
-        " load on a beam study is anchored by exactly one of point_mm "
-        "([x, y, z], mm), points_mm (a couple's points) or joint ([member, "
-        "member])");
-  if (l.type == LT::Couple && !p.contains("points_mm"))
-    throw std::runtime_error("a couple acts through two points or more: "
-                             "points_mm [[x, y, z], ...] (mm)");
-  if (l.type != LT::Couple && p.contains("points_mm"))
-    throw std::runtime_error(std::string("points_mm is a couple's; a ") + type +
-                             " acts at one point (point_mm)");
-  if (p.contains("point_mm"))
-    l.pointsMm.push_back(PointOf(p.at("point_mm"), symbols, "point_mm"));
-  if (p.contains("points_mm")) {
+  // --- a spread load: a wrench at a point, carried to points ----------
+  if (l.type == LT::Spread) {
+    for (const char* key : {"joint", "hold", "torque_nmm", "torque_nmm_expr",
+                            "axis_origin_mm", "axis_dir", "direction"})
+      refuse(key, "a spread load is {point_mm, force_n, moment_nmm?, "
+                  "points_mm, link?}");
+    if (!p.contains("point_mm") || !p.contains("points_mm") ||
+        !p.contains("force_n"))
+      throw std::runtime_error(
+          "a spread load is the force (force_n [x, y, z], N) and moment "
+          "(moment_nmm, N*mm, optional) acting at point_mm, carried to "
+          "points_mm by forces alone: all of point_mm, force_n and "
+          "points_mm");
+    l.atMm = PointOf(p.at("point_mm"), symbols, "point_mm");
     const json& pts = p.at("points_mm");
-    if (!pts.is_array())
-      throw std::runtime_error("points_mm is a list of [x, y, z] (mm)");
+    if (!pts.is_array() || pts.empty())
+      throw std::runtime_error("points_mm is a list of [x, y, z] (mm), one "
+                               "or more");
     for (size_t i = 0; i < pts.size(); i++)
       l.pointsMm.push_back(
           PointOf(pts[i], symbols, "points_mm[" + std::to_string(i) + "]"));
-  }
-  if (p.contains("joint")) {
-    const json& j = p.at("joint");
-    if (!j.is_array() || j.size() != 2 || !j[0].is_string() ||
-        !j[1].is_string())
-      throw std::runtime_error("joint is [member, member]: two members by "
-                               "name (their bodies' or their Pipes')");
-    l.joint = {j[0].get<std::string>(), j[1].get<std::string>()};
-  }
-  if (p.contains("link")) {
-    if (!p.at("link").is_boolean())
-      throw std::runtime_error("link is true or false");
-    if (p.contains("joint"))
-      throw std::runtime_error("link ties a point to the frame; a joint is "
-                               "on it already");
-    l.link = p.at("link").get<bool>();
+    l.forceN = Vec3Param(p.at("force_n"), "force_n");
+    if (p.contains("moment_nmm"))
+      l.momentNmm = Vec3Param(p.at("moment_nmm"), "moment_nmm");
+    // What the run would refuse, refused now: points that cannot carry
+    // the moment.
+    std::vector<glm::dvec3> at;
+    for (const auto& pt : l.pointsMm)
+      at.push_back({pt[0].value, pt[1].value, pt[2].value});
+    std::string why;
+    if (fem::beam::SpreadForces(
+            at, {l.atMm[0].value, l.atMm[1].value, l.atMm[2].value}, l.forceN,
+            l.momentNmm, &why)
+            .empty())
+      throw std::runtime_error("a spread load: " + why);
+    if (p.contains("link")) {
+      if (!p.at("link").is_boolean())
+        throw std::runtime_error("link is true or false");
+      l.link = p.at("link").get<bool>();
+    }
+  } else {
+    // --- the anchor -----------------------------------------------------
+    const int anchors = (p.contains("point_mm") ? 1 : 0) +
+                        (p.contains("points_mm") ? 1 : 0) +
+                        (p.contains("joint") ? 1 : 0);
+    if (anchors != 1)
+      throw std::runtime_error(
+          std::string("a ") + type +
+          " load on a beam study is anchored by exactly one of point_mm "
+          "([x, y, z], mm), points_mm (a couple's points) or joint ([member, "
+          "member])");
+    if (l.type == LT::Couple && !p.contains("points_mm"))
+      throw std::runtime_error("a couple acts through two points or more: "
+                               "points_mm [[x, y, z], ...] (mm)");
+    if (l.type != LT::Couple && p.contains("points_mm"))
+      throw std::runtime_error(std::string("points_mm is a couple's; a ") +
+                               type + " acts at one point (point_mm)");
+    if (p.contains("point_mm"))
+      l.pointsMm.push_back(PointOf(p.at("point_mm"), symbols, "point_mm"));
+    if (p.contains("points_mm")) {
+      const json& pts = p.at("points_mm");
+      if (!pts.is_array())
+        throw std::runtime_error("points_mm is a list of [x, y, z] (mm)");
+      for (size_t i = 0; i < pts.size(); i++)
+        l.pointsMm.push_back(
+            PointOf(pts[i], symbols, "points_mm[" + std::to_string(i) + "]"));
+    }
+    if (p.contains("joint")) {
+      const json& j = p.at("joint");
+      if (!j.is_array() || j.size() != 2 || !j[0].is_string() ||
+          !j[1].is_string())
+        throw std::runtime_error("joint is [member, member]: two members by "
+                                 "name (their bodies' or their Pipes')");
+      l.joint = {j[0].get<std::string>(), j[1].get<std::string>()};
+    }
+    if (p.contains("link")) {
+      if (!p.at("link").is_boolean())
+        throw std::runtime_error("link is true or false");
+      if (p.contains("joint"))
+        throw std::runtime_error("link ties a point to the frame; a joint is "
+                                 "on it already");
+      l.link = p.at("link").get<bool>();
+    }
   }
 
   // --- the type's own -------------------------------------------------
   if (l.type != LT::Held)
     refuse("hold", "hold is a held support's");
-  if (l.type != LT::Force)
-    refuse("force_n", "force_n is a force's");
-  if (l.type != LT::Moment)
-    refuse("moment_nmm", "moment_nmm is a moment's");
-  if (l.type != LT::Couple)
+  if (l.type != LT::Force && l.type != LT::Spread)
+    refuse("force_n", "force_n is a force's or a spread load's");
+  if (l.type != LT::Moment && l.type != LT::Spread)
+    refuse("moment_nmm", "moment_nmm is a moment's or a spread load's");
+  if (l.type != LT::Couple && l.type != LT::Spread)
     for (const char* key : {"torque_nmm", "torque_nmm_expr", "axis_origin_mm",
                             "axis_dir", "direction"})
       refuse(key, std::string(key).starts_with("direction")

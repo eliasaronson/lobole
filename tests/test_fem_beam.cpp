@@ -349,6 +349,50 @@ TEST_CASE("Beam: a couple through points, and the rotation it reads back",
   CHECK(g[1].y == Approx(50.0));
 }
 
+TEST_CASE("Beam: a spread load is the bolt group's least-norm share",
+          "[fem][beam]") {
+  std::string err;
+  const std::vector<glm::dvec3> p = {
+      {0, 0, 0}, {120, 0, 0}, {120, 80, 0}, {0, 80, 0}, {60, 40, 0}};
+  const glm::dvec3 at(70, 30, 95), force(392.4, -196.2, -785);
+  // A force alone: generators/fs_ev's bolt_group (numpy's lstsq) answers
+  // these for the same bolts.
+  const auto f = SpreadForces(p, at, force, glm::dvec3(0.0), &err);
+  REQUIRE(f.size() == 5);
+  const double want[5][3] = {{82.2530769231, -44.8996153846, -134.522916667},
+                             {82.2530769231, -33.5803846154, -510.589583333},
+                             {74.7069230769, -33.5803846154, -179.477083333},
+                             {74.7069230769, -44.8996153846, 196.589583333},
+                             {78.48, -39.24, -157}};
+  for (size_t i = 0; i < 5; i++)
+    for (int k = 0; k < 3; k++)
+      CHECK(f[i][k] == Approx(want[i][k]).epsilon(1e-9));
+  // With a moment: the sum is the force, the moments about the point the
+  // moment.
+  const glm::dvec3 moment(1e4, -2e4, 3e4);
+  const auto g = SpreadForces(p, at, force, moment, &err);
+  REQUIRE(g.size() == 5);
+  glm::dvec3 sum(0.0), turn(0.0);
+  for (size_t i = 0; i < 5; i++) {
+    sum += g[i];
+    turn += glm::cross(p[i] - at, g[i]);
+  }
+  CHECK(glm::length(sum - force) < 1e-9 * glm::length(force));
+  CHECK(glm::length(turn - moment) < 1e-9 * glm::length(moment));
+  // One point carries no moment; points on a line none about it: refused.
+  CHECK(SpreadForces({{0, 0, 0}}, at, force, glm::dvec3(0.0), &err).empty());
+  CHECK(err.find("one point carries no moment") != std::string::npos);
+  CHECK(SpreadForces({{0, 0, 0}, {100, 0, 0}}, {50, 0, 0}, glm::dvec3(0.0),
+                     {100, 0, 0}, &err)
+            .empty());
+  CHECK(err.find("on a line") != std::string::npos);
+  // One point under a force at itself carries it.
+  const auto one =
+      SpreadForces({{5, 5, 5}}, {5, 5, 5}, force, glm::dvec3(0.0), &err);
+  REQUIRE(one.size() == 1);
+  CHECK(glm::length(one[0] - force) < 1e-9 * glm::length(force));
+}
+
 TEST_CASE("Beam: the section's von Mises is its true maximum round the tube",
           "[fem][beam]") {
   const Section s = Section::Tube(25.4, 1.65, 0.3);

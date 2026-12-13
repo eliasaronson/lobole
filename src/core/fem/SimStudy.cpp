@@ -143,6 +143,83 @@ bool SymmetryOf(const SimContext& ctx, const Route& route, CutPlane& out,
   return ResolveSymmetryPlane(*route.doc, plane, out, error);
 }
 
+// Each mate_reaction load of `study` as the solver takes it
+// (docs/simulation/README.md#a-load-from-a-reaction-case): on a solid study
+// a remote load on its face, the wrench's force at the joint point with its
+// moment; on a beam study a force and a moment at the joint point, linked
+// to the nearest member. `partId` is the part the study stands on.
+bool ExpandReactionLoads(const SimContext& ctx, uint64_t partId, Study& study,
+                         std::string* error) {
+  uint64_t nextId = 0;
+  for (const Load& l : study.loads)
+    nextId = std::max(nextId, l.id + 1);
+  std::vector<Load> out;
+  for (const Load& l : study.loads) {
+    if (l.type != LoadType::MateReaction) {
+      out.push_back(l);
+      continue;
+    }
+    if (!ctx.reaction)
+      return Refuse(error, LoadName(l) +
+                               " reads an assembly's reaction case, and "
+                               "nothing here reads one");
+    const ReactionOnPart r = ctx.reaction(l.reaction, partId);
+    if (!r.error.empty())
+      return Refuse(error, LoadName(l) + ": " + r.error);
+    const double f = glm::length(r.forceN), m = glm::length(r.momentNmm);
+    if (study.IsBeam()) {
+      Load base = l;
+      base.reaction = {};
+      base.face = {};
+      base.pointsMm = {{ExprValue(r.pointMm.x), ExprValue(r.pointMm.y),
+                        ExprValue(r.pointMm.z)}};
+      base.link = true;
+      if (f > 0.0) {
+        Load force = base;
+        force.type = LoadType::Force;
+        force.direction = r.forceN / f;
+        force.magnitude = ExprValue(f);
+        out.push_back(std::move(force));
+      }
+      if (m > 0.0) {
+        Load moment = base;
+        moment.type = LoadType::Moment;
+        moment.id = f > 0.0 ? nextId++ : l.id;
+        moment.direction = r.momentNmm / m;
+        moment.magnitude = ExprValue(m);
+        out.push_back(std::move(moment));
+      }
+      continue;
+    }
+    Load remote = l;
+    remote.type = LoadType::Remote;
+    remote.reaction = {};
+    if (remote.face.name.empty())
+      remote.face = r.face;
+    if (remote.face.name.empty())
+      return Refuse(error, LoadName(l) + ": mate '" + r.mateName +
+                               "' is anchored on its part by a Frame, the "
+                               "origin or a pattern, not a face, so the "
+                               "load has no face of its own to land on: "
+                               "name one (`face`)");
+    remote.point = r.pointMm;
+    remote.hasPoint = true;
+    remote.direction = f > 0.0 ? r.forceN / f : glm::dvec3(0.0, 0.0, 1.0);
+    remote.magnitude = ExprValue(f);
+    remote.momentNmm = r.momentNmm;
+    out.push_back(std::move(remote));
+  }
+  study.loads = std::move(out);
+  return true;
+}
+
+bool HasReactionLoad(const Study& study) {
+  for (const Load& l : study.loads)
+    if (l.type == LoadType::MateReaction)
+      return true;
+  return false;
+}
+
 bool RouteOf(const SimContext& ctx, uint64_t studyId, Route& route,
              std::string* error) {
   if (ctx.sim == nullptr)
@@ -168,8 +245,14 @@ bool RouteOf(const SimContext& ctx, uint64_t studyId, Route& route,
                                  "subject is a part");
     route.part = true;
     route.doc = ctx.part;
+    if (!ExpandReactionLoads(ctx, subject.docId, route.study, error))
+      return false;
     return UseAnalysisPart(ctx, route, 0, error);
   }
+  if (HasReactionLoad(route.study))
+    return Refuse(error, "a mate_reaction load is a part simulation's: on an "
+                         "assembly's simulation the parts' own neighbours "
+                         "carry the load across each joint");
   // A symmetry cut is a part's: its plane is a datum or a face of one part,
   // and an assembly's parts are each placed their own way.
   if (ctx.sim->Geometry().symmetry.On())
@@ -304,7 +387,8 @@ StudySiblings SiblingsOf(const SimContext& ctx) {
   };
   sib.results = [&ctx](uint64_t id) { return ctx.sim->StudyResults(id); };
   sib.stale = [&ctx, stampOf](uint64_t id) {
-    return ctx.sim->StudyResultsStale(id, stampOf);
+    return ctx.sim->StudyResultsStale(
+        id, stampOf, [&ctx](uint64_t s) { return SimReactionDigest(ctx, s); });
   };
   sib.all = [&ctx]() {
     std::vector<const Study*> out;
@@ -416,6 +500,46 @@ uint64_t SimStudyInputKey(const SimContext& ctx, uint64_t studyId) {
   return h.Digest();
 }
 
+uint64_t SimReactionDigest(const SimContext& ctx, uint64_t studyId) {
+  if (ctx.sim == nullptr)
+    return 0;
+  const Study* study = ctx.sim->FindStudy(studyId);
+  if (study == nullptr || !HasReactionLoad(*study))
+    return 0;
+  const uint64_t partId = ctx.sim->Subject().kind == SubjectKind::Part
+                              ? ctx.sim->Subject().docId
+                              : 0;
+  inputhash::Hasher h;
+  h.Str("reactions/1");
+  for (const Load& l : study->loads) {
+    if (l.type != LoadType::MateReaction)
+      continue;
+    h.U64(l.id);
+    if (!ctx.reaction) {
+      h.Str("none");
+      continue;
+    }
+    const ReactionOnPart r = ctx.reaction(l.reaction, partId);
+    h.Str(r.error);
+    h.U64(static_cast<uint64_t>(r.side));
+    for (const glm::dvec3& v : {r.pointMm, r.forceN, r.momentNmm})
+      for (int k = 0; k < 3; ++k)
+        h.F64(v[k]);
+    h.U64(r.face.featureId);
+    h.Str(r.face.name);
+  }
+  const uint64_t d = h.Digest();
+  return d == 0 ? 1 : d;
+}
+
+std::vector<std::pair<uint64_t, uint64_t>> SimStampsFor(const SimContext& ctx,
+                                                        uint64_t studyId) {
+  std::vector<std::pair<uint64_t, uint64_t>> out = ctx.subjectStamps;
+  if (const uint64_t d = SimReactionDigest(ctx, studyId); d != 0)
+    out.push_back({0, d});
+  return out;
+}
+
 void StoreSimStudyResult(
     SimDocument& sim, uint64_t studyId, StudyRuntime rt, uint64_t inputHash,
     std::vector<std::pair<uint64_t, uint64_t>> subjectStamps) {
@@ -498,8 +622,8 @@ bool RunSimStudy(SimDocument& sim, SimContext ctx, uint64_t studyId,
     if (!beam::RunBeamStudy(*route.doc, route.study, rt, &err, options))
       return fail(err);
     rt.inputHash = SimStudyInputKey(ctx, studyId);
-    rt.solvedPartVersions = ctx.subjectStamps;
-    StoreSimStudyResult(sim, studyId, rt, rt.inputHash, ctx.subjectStamps);
+    StoreSimStudyResult(sim, studyId, rt, rt.inputHash,
+                        SimStampsFor(ctx, studyId));
     return true;
   }
   if (study->type == AnalysisType::Topology) {
@@ -514,8 +638,8 @@ bool RunSimStudy(SimDocument& sim, SimContext ctx, uint64_t studyId,
     if (!RunTopology(*route.doc, route.study, rt, &err))
       return fail(err);
     rt.inputHash = SimStudyInputKey(ctx, studyId);
-    rt.solvedPartVersions = ctx.subjectStamps;
-    StoreSimStudyResult(sim, studyId, rt, rt.inputHash, ctx.subjectStamps);
+    StoreSimStudyResult(sim, studyId, rt, rt.inputHash,
+                        SimStampsFor(ctx, studyId));
     return true;
   }
   StudyPlan plan;
@@ -529,8 +653,8 @@ bool RunSimStudy(SimDocument& sim, SimContext ctx, uint64_t studyId,
   if (meshesMade)
     *meshesMade = made;
   rt.inputHash = SimStudyInputKey(ctx, studyId);
-  rt.solvedPartVersions = ctx.subjectStamps;
-  StoreSimStudyResult(sim, studyId, rt, rt.inputHash, ctx.subjectStamps);
+  StoreSimStudyResult(sim, studyId, rt, rt.inputHash,
+                      SimStampsFor(ctx, studyId));
   return true;
 }
 
@@ -890,10 +1014,12 @@ int RestampSimByInputs(SimDocument& sim, SimContext ctx) {
         continue;
       const StudyRuntime* rt = sim.StudyResults(id);
       if (rt == nullptr || rt->inputHash == 0 ||
-          !sim.StudyResultsStale(id, stampOf))
+          !sim.StudyResultsStale(id, stampOf, [&](uint64_t s) {
+            return SimReactionDigest(ctx, s);
+          }))
         continue;
       if (SimStudyInputKey(ctx, id) == rt->inputHash &&
-          sim.MarkStudyResultsCurrent(id, ctx.subjectStamps))
+          sim.MarkStudyResultsCurrent(id, SimStampsFor(ctx, id)))
         ++stamped;
     }
   return stamped;

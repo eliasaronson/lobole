@@ -295,6 +295,15 @@ struct StudyLoadRow {
   std::optional<bool> axis_from_face;
   std::optional<double> force_n;
   std::optional<std::array<double, 3>> point_mm;
+  // A remote load's moment beside its force; a spread load's wrench.
+  std::optional<std::array<double, 3>> moment_n_mm;
+  std::optional<std::array<double, 3>> force_xyz_n;
+  // A mate_reaction load's source: the assembly tab, its reaction case and
+  // mate (ids), and the side named, if one is.
+  std::optional<uint64_t> assembly;
+  std::optional<uint64_t> reaction_case;
+  std::optional<uint64_t> mate;
+  std::optional<std::string> side;
   std::optional<std::string> case_;
   std::optional<std::variant<StudyRegionBand, StudyRegionSphere>> region;
 };
@@ -303,7 +312,8 @@ LOBOLE_RESULT(StudyLoadRow, id, type, contact_with, contact_with_name, face,
               film_w_m2k, ambient_c, body, magnitude, fix_rotation, friction,
               hold, dx_mm, dx_mm_expr, dy_mm, dy_mm_expr, dz_mm, dz_mm_expr,
               frame, direction, torque_nmm, axis_origin_mm, axis_dir,
-              axis_from_face, force_n, point_mm, case_, region)
+              axis_from_face, force_n, point_mm, moment_n_mm, force_xyz_n,
+              assembly, reaction_case, mate, side, case_, region)
 
 // A topology study's keep-out: a body by name, or a box.
 struct StudyKeepOutRow {
@@ -590,6 +600,19 @@ struct StudyLoadAdded : SimEdit {
   uint64_t id;
 };
 LOBOLE_RESULT_EXTENDS(StudyLoadAdded, SimEdit, id)
+
+// load_cases_from_reactions: the load cases it added, the loads in them
+// and the placement whose mates they are.
+struct LoadCasesFromReactions : SimEdit {
+  std::vector<std::string> cases;
+  std::vector<uint64_t> loads;
+  std::string occurrence;
+  // Its mates left out: each between two fixed occurrences, carrying what
+  // the statics cannot know.
+  std::vector<std::string> skipped;
+};
+LOBOLE_RESULT_EXTENDS(LoadCasesFromReactions, SimEdit, cases, loads, occurrence,
+                      skipped)
 
 // add_keep_out: the new keep-out's index in the study's list.
 struct StudyKeepOutAdded : SimEdit {

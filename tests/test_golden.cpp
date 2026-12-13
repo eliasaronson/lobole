@@ -2400,6 +2400,42 @@ TEST_CASE("Simulation golden corpus loads and round-trips",
             CHECK(l->pointsMm[row[2].get<size_t>()][row[3].get<int>()].expr ==
                   row[4].get<std::string>());
           }
+        // vNEXT: a mate_reaction load's source, [study, load, assembly,
+        // reaction case, mate, side ("" for none), its face's element ("" for
+        // the mate's own)]; a load's own wrench, [study, load, force_n,
+        // moment_n_mm, a spread load's point_mm]; a spread point's
+        // expression, [study, load, axis, text].
+        if (expect.contains("reaction_loads"))
+          for (const nlohmann::json& row : expect.at("reaction_loads")) {
+            const fem::Load* l =
+                loadOf(row[0].get<uint64_t>(), row[1].get<uint64_t>());
+            REQUIRE(l != nullptr);
+            CHECK(l->type == fem::LoadType::MateReaction);
+            CHECK(l->reaction.assembly == row[2].get<uint64_t>());
+            CHECK(l->reaction.reactionCase == row[3].get<uint64_t>());
+            CHECK(l->reaction.mate == row[4].get<uint64_t>());
+            const std::string side = row[5].get<std::string>();
+            CHECK(l->reaction.side == (side.empty() ? 0 : side[0]));
+            CHECK(l->face.name == row[6].get<std::string>());
+          }
+        if (expect.contains("load_wrenches"))
+          for (const nlohmann::json& row : expect.at("load_wrenches")) {
+            const fem::Load* l =
+                loadOf(row[0].get<uint64_t>(), row[1].get<uint64_t>());
+            REQUIRE(l != nullptr);
+            for (int k = 0; k < 3; ++k) {
+              CHECK(l->forceN[k] == row[2][k].get<double>());
+              CHECK(l->momentNmm[k] == row[3][k].get<double>());
+              CHECK(l->atMm[k].value == row[4][k].get<double>());
+            }
+          }
+        if (expect.contains("spread_point_exprs"))
+          for (const nlohmann::json& row : expect.at("spread_point_exprs")) {
+            const fem::Load* l =
+                loadOf(row[0].get<uint64_t>(), row[1].get<uint64_t>());
+            REQUIRE(l != nullptr);
+            CHECK(l->atMm[row[2].get<int>()].expr == row[3].get<std::string>());
+          }
         if (expect.contains("beam_couple_direction"))
           for (const nlohmann::json& row : expect.at("beam_couple_direction")) {
             const fem::Load* l =

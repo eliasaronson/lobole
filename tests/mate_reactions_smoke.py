@@ -144,6 +144,72 @@ def main():
         expect([p["sample"] for p in one["poses"]] == [3], f"{one}")
         refused(d, "mate_reactions", "outside the run", loads=[load],
                 hold=[{"mate": pin}], study=study, samples=[1, 9])
+
+        # Reaction cases (docs/assemblies/README.md#reaction-cases): kept,
+        # listed, solved as mate_reactions solves the same request.
+        here = d.call("add_reaction_case", name="hand", loads=[load],
+                      hold=[{"mate": pin}])
+        case = here["case"]["id"]
+        expect(here["case"]["name"] == "hand" and
+               here["case"]["hold"] == [pin] and
+               here["case"]["loads"][0]["frame"] == "assembly",
+               f"the case as stated: {here['case']}")
+        rows = {m["mate"]: m for m in here["pose"]["mates"]}
+        expect(abs(rows[pin]["held"]["moment_n_mm"][2] - 6000) < 1e-6,
+               f"solved as added: {rows[pin]}")
+        r = d.call("mate_reactions", case=case)
+        expect(r["case"] == case and r["poses"][0] == here["pose"],
+               f"mate_reactions {{case}} answers the case: {r}")
+        at = d.call("add_reaction_case", name="at 60", loads=[load],
+                    hold=[{"mate": pin}], motion_study=study, sample=6)
+        rows = {m["mate"]: m for m in at["pose"]["mates"]}
+        expect(at["pose"]["sample"] == 6 and
+               abs(rows[pin]["held"]["moment_n_mm"][2] - 3000) < 1e-6,
+               f"at the run's last sample: {at['pose']}")
+        listed = d.call("list_reaction_cases")["cases"]
+        expect([c["case"]["name"] for c in listed] == ["hand", "at 60"] and
+               all("refused" not in c and c["determinate"] for c in listed),
+               f"listed: {listed}")
+        d.call("set_reaction_case", id=case, loads=[dict(load,
+               force_n=[0, -200, 0])])
+        r = d.call("mate_reactions", case=case)
+        rows = {m["mate"]: m for m in r["poses"][0]["mates"]}
+        expect(abs(rows[pin]["held"]["moment_n_mm"][2] - 12000) < 1e-6,
+               f"the set case: {rows[pin]}")
+        d.call("undo")
+        r = d.call("mate_reactions", case=case)
+        rows = {m["mate"]: m for m in r["poses"][0]["mates"]}
+        expect(abs(rows[pin]["held"]["moment_n_mm"][2] - 6000) < 1e-6,
+               f"undone: {rows[pin]}")
+        # Refused before anything changes, naming what is accepted.
+        refused(d, "add_reaction_case", "mate 'pin'", name="free",
+                loads=[load])
+        refused(d, "add_reaction_case", "named 'hand' already", name="hand",
+                loads=[load], hold=[{"mate": pin}])
+        refused(d, "add_reaction_case", "unknown key 'force'", name="x",
+                loads=[{"occurrence": lv, "point_mm": [0, 0, 0],
+                        "force": [1, 0, 0]}])
+        refused(d, "add_reaction_case", "give `sample`", name="x",
+                loads=[load], hold=[{"mate": pin}], motion_study=study)
+        refused(d, "add_reaction_case", "whose run has 7", name="x",
+                loads=[load], hold=[{"mate": pin}], motion_study=study,
+                sample=7)
+        refused(d, "mate_reactions", "beside it", case=case, gravity=True)
+        refused(d, "mate_reactions", "no reaction case with id", case=999)
+        expect(len(d.call("list_reaction_cases")["cases"]) == 2,
+               "a refused add keeps nothing")
+        # Saved and opened again, the cases read back as they were.
+        path = os.path.join(tmp, "cases.lob")
+        d.call("save_project", path=path)
+        d.call("open_project", path=path)
+        d.call("set_active_part", part="lever rig")
+        back = d.call("list_reaction_cases")["cases"]
+        expect([c["case"] for c in back] == [c["case"] for c in listed],
+               f"reopened: {back} against {listed}")
+        d.call("remove_reaction_case", id=case)
+        expect([c["case"]["name"]
+                for c in d.call("list_reaction_cases")["cases"]] == ["at 60"],
+               "removed")
         print("mate_reactions_smoke: ok")
     finally:
         app.terminate()
