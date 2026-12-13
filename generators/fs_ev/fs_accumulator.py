@@ -1526,14 +1526,13 @@ def _set_source(d, part, src):
     check(d.call("set_part_source", part=part, **kw), f"{part} source")
 
 
-def _mass_override(d, part, mass_g):
-    """The item's mass on its envelope (each body's share by volume)."""
-    mp = d.call("mass_properties", part=part)
-    v = sum(b["volume_mm3"] for b in mp["bodies"])
-    d.call("set_active_part", part=part)
-    for b in mp["bodies"]:
-        check(d.call("set_mass_override", body_name=b["name"],
-                     mass_g=mass_g * b["volume_mm3"] / v), f"{part} mass")
+def _weigh(d, part, mass_g, src):
+    """The item's mass over its envelope's bodies by volume (set_part_mass):
+    the catalogue's where its source gives one, read from the source."""
+    cat = src.get("catalogue_mass_g")
+    S.weigh_part(d, part, None if cat else mass_g,
+                 basis="datasheet" if src.get("source") == "bought"
+                 and src.get("_verified", True) else "estimate")
 
 
 def _look(d, fid, rgb, rough=0.5, metal=0.0):
@@ -1716,11 +1715,11 @@ def build_envelopes(d):
         _item_shape(d, it)
         for i in range(len(d.call("get_state")["bodies"])):
             d.call("set_material", body=i, material="plastic_black")
-        _mass_override(d, it["part"], it["mass_g"])
         src = dict(it["source"])
         if src.get("_catalogue_mass"):
             src["catalogue_mass_g"] = it["mass_g"]
         _set_source(d, it["part"], src)
+        _weigh(d, it["part"], it["mass_g"], src)
         rows.append({"part": it["part"], "placed": len(it["at"]),
                      "mass_g": it["mass_g"], "why": it["why"]})
     return rows
@@ -1770,8 +1769,8 @@ def build_plugs(d):
     for f_ in posts + [bar]:
         d.call("set_appearance", feature_id=f_, **SH.ORANGE)
     del base
-    _mass_override(d, PLUG_PART, 1000.0 * PLUG_KG)
     _set_source(d, PLUG_PART, PLUG_SOURCE)
+    _weigh(d, PLUG_PART, 1000.0 * PLUG_KG, PLUG_SOURCE)
     return [{"part": PLUG_PART, "placed": len(plug_boxes()),
              "mass_g": 1000.0 * PLUG_KG}]
 

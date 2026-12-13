@@ -300,6 +300,28 @@ def lines(rec, out):
     return R.lines(rec, "stage_corner")
 
 
+def planetary_mass(d):
+    """The planetary as modelled here (the gearbox assembly of corner.lob:
+    the sun, the planets, the ring, the carrier), weighed by the app: what
+    each corner's mass item carries in the car (corner_assembly.run)."""
+    parts = {p["id"]: p["name"] for p in d.call("list_parts")["parts"]}
+    d.call("set_active_part", part="gearbox")
+    rows = {}
+    for o in d.call("list_occurrences")["occurrences"]:
+        nm = parts.get(o["part_id"])
+        if nm not in ("sun", "planet", "ring", "carrier"):
+            continue
+        if nm not in rows:
+            t = d.call("mass_properties", part=nm)["total"]
+            if t.get("mass_g") is None:
+                raise SystemExit(f"the planetary's {nm} has no mass: {t}")
+            rows[nm] = {"mass_g": round(t["mass_g"], 1), "count": 0}
+        rows[nm]["count"] += 1
+    g = sum(r["mass_g"] * r["count"] for r in rows.values())
+    return {"parts": rows, "mass_g": round(g, 1),
+            "source": "corner.lob 'gearbox', the app's mass of each gear"}
+
+
 def publish(d, rec, out):
     """The lines as requirements of corner_on_suspension.lob, read off
     both suspensions over their lock x travel studies."""
@@ -386,10 +408,12 @@ def main():
         d.call("save_project", path=str(proj))
         clock("save", t0)
     if "corner" in steps:
+        rec["gearbox_mass"] = planetary_mass(d)
         # on the suspension's project (saved under its own name there)
         with step("corner on suspension"):
             import corner_assembly as CA
             rec["corner"] = CA.run(d, g, clock, st=st,
+                                   planetary_g=rec["gearbox_mass"]["mass_g"],
                                    before_save=lambda out: publish(d, rec,
                                                                    out))
             rec["rule_requirements"] = rec["corner"].pop("rule_requirements")

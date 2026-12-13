@@ -63,10 +63,10 @@ def merge(sub):
     systems = dict(parts["systems"])
     systems.update(asm["systems"])
     systems.update(joints["systems"])
-    build = {"gearbox": mass["gearbox"]}
-    build.update({k: v for k, v in parts.items() if k != "systems"})
+    build = {k: v for k, v in parts.items() if k != "systems"}
     build["systems"] = systems
     build["hidden"] = asm["hidden"]
+    build["inherited_requirements"] = asm.get("requirements")
     build["mounting"] = mount["mounting"]
     build["tab_folders"] = joints["tab_folders"]
     # the bolted joints: how many went through fit_fastener (and the

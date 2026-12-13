@@ -163,10 +163,12 @@ def build_parts(app, pts, sx):
 
 
 def run(d, g_gear, clock, axles=("front", "rear"), st=None,
-        before_save=None):
+        before_save=None, planetary_g=None):
     """The corners on the suspension's project, saved as
     corner_on_suspension.lob; `before_save(out)` runs on the open project
-    first (the stage's rules as requirements: stage_corner)."""
+    first (the stage's rules as requirements: stage_corner). The planetary
+    (`planetary_g`, modelled in corner.lob) rides in each corner as a mass
+    item on its upright at the wheel centre."""
     app = App(d)
     susp_lob = (st.saved("suspension") if st is not None
                 else Path(S.out_dir()) / "suspension.lob")
@@ -181,6 +183,8 @@ def run(d, g_gear, clock, axles=("front", "rear"), st=None,
         t0 = time.time()
         out[axle]["right"] = right_corner(d, axle)
         clock(f"corner {axle}: right corner (mirrored occurrences)", t0)
+        if planetary_g:
+            out[axle]["planetary"] = planetary_items(d, axle, planetary_g)
         t0 = time.time()
         out[axle]["upright_joints"] = upright_contacts(app, d, axle)
         clock(f"corner {axle}: the joints on the uprights", t0)
@@ -222,6 +226,31 @@ def run(d, g_gear, clock, axles=("front", "rear"), st=None,
     d.call("save_project",
            path=str(Path(S.out_dir()) / "corner_on_suspension.lob"))
     return out
+
+
+def planetary_items(d, axle, mass_g):
+    """The planetary in each corner of `axle`: a mass item riding on the
+    machined upright at its `spin` Frame (the wheel centre), so each
+    corner's placement carries its own and the mirrored one its mirror
+    image (docs/assemblies/README.md#mass-items). The gears are modelled in
+    corner.lob, not placed here: the upright's bore is drawn round them."""
+    sx = U.SUFFIX[axle]
+    d.call("set_active_part", part=f"susp_{axle}")
+    occs = {o["name"]: o["id"]
+            for o in d.call("list_occurrences")["occurrences"]}
+    ids = []
+    for side in (sx, sx[0] + "R"):
+        r = d.call("add_mass_item", name=f"planetary {side}",
+                   mass_g=float(mass_g), basis="datasheet",
+                   note="the stepped planetary (sun, three planets, ring, "
+                   "carrier) as modelled in corner.lob, weighed by the app; "
+                   "at the wheel centre",
+                   at={"occurrence": occs[f"upright_mach_{side}"],
+                       "frame": "spin"})
+        if r.get("error"):
+            raise SystemExit(f"planetary {side}: {r}")
+        ids.append(r["item"]["id"])
+    return ids
 
 
 def right_corner(d, axle):

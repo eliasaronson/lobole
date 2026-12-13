@@ -376,23 +376,30 @@ def build_part(d, p, log=print):
                 b["look"], feature_id=fid)})
     if calls:
         d.request("batch", {"calls": calls}, timeout=300.0)
-    if p.get("mass_g") and n:
-        mp = d.call("mass_properties", part=p["name"])["bodies"]
-        split = p.get("mass_split")
-        per = [b.get("mass_g") for b in p["bodies"]]
-        if split:
-            vals = [split.get(b["name"]) for b in p["bodies"]]
-        elif all(v for v in per) and len(per) == len(mp):
-            vals = per
-        else:
-            vt = sum(b["volume_mm3"] for b in mp)
-            vals = [p["mass_g"] * b["volume_mm3"] / vt for b in mp]
-        for i, v in enumerate(vals):
-            if v:
-                ok(d.call("set_mass_override", body=i, mass_g=float(v)),
-                   p["name"] + " mass")
     src = {k: v for k, v in p["source"].items() if not k.startswith("_")}
     ok(d.call("set_part_source", part=p["name"], **src), p["name"] + " src")
+    if p.get("mass_g") and n:
+        split = p.get("mass_split")
+        per = [b.get("mass_g") for b in p["bodies"]]
+        if split or (all(v for v in per) and len(per) == n):
+            # each body its own stated mass (a unit and its connector)
+            vals = ([split.get(b["name"]) for b in p["bodies"]] if split
+                    else per)
+            d.call("set_active_part", part=p["name"])
+            for i, v in enumerate(vals):
+                if v:
+                    ok(d.call("set_mass_override", body=i, mass_g=float(v)),
+                       p["name"] + " mass")
+        else:
+            # the whole part's mass, shared by volume at every reading: the
+            # catalogue's where its source gives it, so the two cannot drift
+            cat = src.get("catalogue_mass_g")
+            bought = src.get("source") == "bought"
+            basis = ("datasheet" if bought and p["source"].get(
+                "_verified", True) else "estimate")
+            S.weigh_part(d, p["name"], None if cat and abs(
+                cat - p["mass_g"]) <= 1e-6 * p["mass_g"] else p["mass_g"],
+                basis=basis)
     return fids
 
 
@@ -686,7 +693,7 @@ def ext_pose(d, top, names):
     """The world rotation and position of the part the occurrence names
     place (each level's transform composed, a mirrored one's reflection
     included): a point q in the world is R.T (q - p) in the part."""
-    import fs_car_mass as KM
+    import fs_tree as TR
     parts = {p["id"]: p["name"] for p in d.call("list_parts")["parts"]}
     R0, p0 = np.eye(3), np.zeros(3)
     asm = top
@@ -695,7 +702,7 @@ def ext_pose(d, top, names):
         o = [x for x in d.call("list_occurrences")["occurrences"]
              if x["name"] == nm][0]
         tr = o["transform"]
-        R = R0 @ KM.quat_R(tr["orientation"])
+        R = R0 @ TR.quat_R(tr["orientation"])
         if tr.get("mirror") or o.get("mirrored"):
             R = R @ np.diag([1.0, -1.0, 1.0])
         p0 = R0 @ np.array(tr["position"], float) + p0

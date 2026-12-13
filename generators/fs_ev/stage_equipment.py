@@ -193,12 +193,8 @@ def build_part(d, p, log=print):
                 b["look"], feature_id=fid)})
     d.request("batch", {"calls": calls}, timeout=300.0)
     if p.get("mass_g") and n:
-        mp = d.call("mass_properties", part=p["name"])["bodies"]
-        vt = sum(b["volume_mm3"] for b in mp)
-        for i, b in enumerate(mp):
-            ok(d.call("set_mass_override", body=i,
-                      mass_g=float(p["mass_g"] * b["volume_mm3"] / vt)),
-               p["name"] + " mass")
+        # the whole part's mass, shared by volume at every reading
+        S.weigh_part(d, p["name"], p["mass_g"])
     return fids
 
 

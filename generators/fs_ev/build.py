@@ -94,7 +94,7 @@ def build_pipeline(out_dir=None):
     # the numbers, the checks and the pictures read car_joints' project
     # and save nothing: what each hands on is its receipt's data
     p.stage("car_mass", script="stage_car_mass.py",
-            after=("car_joints", "corner", "frame"), cap_s=900)
+            after=("car_joints", "frame"), cap_s=900)
     p.stage("car_dynamics", script="stage_car_dynamics.py",
             after=("car_mass", "suspension", "aero"), app=False, cap_s=900)
     p.stage("car_checks", script="stage_car_checks.py",

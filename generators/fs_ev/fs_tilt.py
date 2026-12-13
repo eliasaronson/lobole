@@ -9,8 +9,8 @@ fluids at their maximum fill level." IN 7.1.3 "The vehicle is placed upon
 the tilt table and to an angle of 60 deg ... all wheels must remain in
 contact with the tilt table surface."
 
-What the car stage's mass model (fs_car_mass) gives, changed to the test's
-car:
+What the app weighs the car as (car_mass: its total with the driver, its
+mass groups), changed to the test's car:
 
 - the driver: the model's driver is Percy-sized (T 4.3's 95th percentile
   male; fs_car.build_driver) but weighs fs_spec.DRIVER_KG (75 kg, the
@@ -251,10 +251,10 @@ def _tip_angle(fn):
 
 
 def tilt(mass, rows=None, angle_deg=60.0):
-    """The tilt test (T 2.9.3, IN 7.1) from the car stage's mass model:
-    `mass` its rec.r["mass"] (with_driver, by_system), `rows` its mass rows
-    (each {part, system, bodies: [[kg, centre, ...]]}; for the fluids'
-    places). Returns the receipt row: the car as tested, the rates, each
+    """The tilt test (T 2.9.3, IN 7.1) from the car's mass as the app
+    weighs it: `mass` car_mass's receipt `mass` (with_driver, by_system:
+    the mass groups and the driver), `rows` its leaves (each {part,
+    bodies: [[kg, centre]]}; for the fluids' places). Returns the receipt row: the car as tested, the rates, each
     axle's load transfer at 60 deg as a fraction of what lifts its uphill
     wheel, the angle each lifts at (compliant and rigid), `pass`, and
     `rule`, the fs_rules.report row."""

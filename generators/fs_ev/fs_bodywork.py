@@ -2883,14 +2883,14 @@ def snapshot_hardware(d):
     changes: `python3 fs_bodywork.py --snapshot --port P` with car.lob
     open)."""
     import json
-    import fs_car_mass as KM
+    import fs_tree as TR
     ids = d.call("list_parts")["parts"]
     by_id = {p["id"]: p["name"] for p in ids}
     kinds = {p["name"]: p["type"] for p in ids}
     out = []
     cache = {}
     for top in ("susp_front", "susp_rear"):
-        for lf in KM.leaves(d, top, by_id, kinds, path=(top,)):
+        for lf in TR.leaves(d, top, by_id, kinds, path=(top,)):
             pn = lf["part"]
             if not (pn.startswith(("tab_", "ISO ", "ASME ", "bracket", "GE ",
                                    "SAKAC", "SALKAC", "spacer")) or "tab" in pn):

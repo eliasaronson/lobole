@@ -716,7 +716,7 @@ def main():
         U = DB["undertray"]
         body["Undertray"]["layup"] = {
             "note": "the app weighs the panel as solid CFRP; the car weighs "
-            "it by its layup (fs_car_mass): zone areas (generator, from the "
+            "it by its layup (fs_car.weigh_laid_up): zone areas (generator, from the "
             "outlines it builds) x areal mass",
             "areas_m2": {k: round(v, 4) for k, v in U["areas_m2"].items()},
             "kg_m2": {"5 mm sandwich": round(B.sandwich_kg_m2(B.THIN), 3),

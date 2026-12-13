@@ -131,8 +131,8 @@ chain:
 | `car_parts` | the suspension's materials, then the frame, accumulator, cockpit, wings, bodywork, driver and the systems' parts, from the stages' build functions | `corner_on_suspension.lob` -> `cache/car_parts.lob` | the project; the systems' part and occurrence ids (`ids`) |
 | `car_assemble` | `Car` and `Car with driver`, the stand-ins hidden, the parts the motors carry, the systems' tabs welded to the frame | -> `cache/car_premount.lob` | the project |
 | `car_mount` | `fs_car_mount.mount_car`: what holds every part, and every part's source | -> `cache/car_mount.lob` | the project |
-| `car_joints` | the routes, the accelerator's pivot, the cockpit's, systems' and harness joints, the tab folders; then every requirement the car's stages moved checked again (the suspension's and the corner's rows, checked where they were made, are about parts the car later gives materials, masses, sources and fittings) | -> `cache/car_joints.lob` (what the systems stage opens) | the project |
-| `car_mass` | the planetary weighed in `corner.lob`; mass, CoG, inertia, splits, tilt, ground clearance, the car's targets | `car_joints`', saves nothing | its numbers, the project's input hash it read |
+| `car_joints` | the routes, the accelerator's pivot, the cockpit's, systems' and harness joints, the tab folders, the mass budget's groups and requirements ([the mass budget](#the-mass-budget)); then every requirement the car's stages moved checked again (the suspension's and the corner's rows, checked where they were made, are about parts the car later gives materials, masses, sources and fittings) | -> `cache/car_joints.lob` (what the systems stage opens) | the project |
+| `car_mass` | the app's mass, CoG and inertia of `Car` and `Car with driver`, its groups and the budget's requirements; splits, tilt, ground clearance | `car_joints`', saves nothing | its numbers, the project's input hash it read |
 | `car_dynamics` | `fs_dynamics.check()` on `car_mass`'s numbers, a requirement row per achieved value (no app) | nothing | its numbers |
 | `car_checks` | the clash sweep, the wheels at lock x travel, the BOM and its nuts, `check_fasteners`, `attached` and `sourced` | `car_joints`', saves nothing | its findings, the project's input hash it read |
 | `car_rules` | what `car_mass`, `car_dynamics` and `car_checks` computed, as `reported` requirements of the car ([the rules as requirements](#the-rules-as-requirements)) | `car_joints`' -> `car.lob` | the app's rows |
@@ -259,7 +259,7 @@ cannot take parts from another ([importing parts](../../docs/plans/import-parts.
 | `fs_laptime.py` | the generator's own lap-time, energy and cell-heating model (point-mass QSS) behind the accumulator and power-map decision; no app |
 | `cfd/` | the car's aerodynamics in OpenFOAM (external): the case made from the app's export of the car, its runs, forces and pictures; `cfd/aero_cfd.json` is what fs_laptime and the aero stage read ([its README](cfd/README.md), [aero](#aero-cfd)) |
 | `fs_car_mount.py`, `fs_mount.py`, `corner_mounting.py` | what holds every part to the frame (welds, bolts, press fits, clamps, the tabs and brackets they need) and where every part comes from (bought or made, with its output), as the car stage's last build step ([How the car is held together](#how-the-car-is-held-together)) |
-| `fs_car_mass.py` | the car's mass budget rows: the app's per-part rows (each envelope weighs what it should by a mass override set where its part is built) sorted into the budget's systems and combined as the cross-check of the app's own total |
+| `fs_tree.py` | the leaves of an assembly with their world placement and id chain (the mounting's `Tree`, the ground clearance's walk) |
 | `stage_*.py` | one script per stage: build, check, write the receipt |
 | `build.py` | every stage in order, the overall receipt, the rules report |
 
@@ -506,7 +506,7 @@ out of the mass.
   `derive: pose`; the right one mirrored on the right cap), so their
   joints to the cap are the suspension's own and the suspension's studies
   carry them. They stay in their systems' rows of the mass budget and the
-  BOM (by name: `fs_car_mass.system_of`) and in the systems'
+  BOM (by name: `fs_systems.group_of`) and in the systems'
   `check_attachment`. A part clamped to both motors on its side could
   follow neither.
 
@@ -517,9 +517,11 @@ out of the mass.
   discs 200 mm, helmet 300 mm), legs to the pedal face, hands on the wheel's
   rim. Its 75 kg is set per segment by Winter's fractions in the mass model,
   not by a material.
-- **The planetaries** live in the corner stage's own project; the car weighs
-  them as a point mass at each wheel centre (sun, 3 planets on their pins,
-  ring: 1.81 kg a corner; the carrier's plate is the hub's).
+- **The planetaries** live in the corner stage's own project; the car
+  carries them as a mass item each (`add_mass_item`, at the upright's spin
+  frame: `corner_assembly.planetary_items`), the app's mass of the
+  gearbox's sun, 3 planets on their pins, ring and carrier in
+  `corner.lob` (`stage_corner.planetary_mass`: 1.81 kg a corner).
 
 ## How the car is held together
 
@@ -639,9 +641,9 @@ mass override.
 ## The car as measured (2026-12-07, the frame round)
 
 Mass, CoG and inertia are the app's: the assembly totals of `Car` and
-`Car with driver` (`stage_car_mass.measure`), with the four planetaries'
-point masses at the wheel centres added (they are not modelled yet). What
-a solid weighs where it is an envelope is a mass override set where its
+`Car with driver` (`stage_car_mass.measure`), the planetaries' and the
+accumulator's mass items included ([the mass budget](#the-mass-budget)).
+What a solid weighs where it is an envelope is a mass override set where its
 part is built, so the app's total is the car's: the motor 3.55 kg and the
 caliper and the Hoosier by their catalogue masses, the seat and the body
 panels by their layups' densities (`fs_spec.set_part_density`), the head
@@ -650,17 +652,39 @@ accumulator at their datasheet masses (`stage_accumulator.real_masses`),
 the wings and the undertray at the laid-up mass the aero stage's shell
 studies give, shared by mass (`fs_car.weigh_laid_up`), and the driver's
 segments at the Winter fractions of 75 kg (`fs_car.driver_masses`, the
-neck sharing the head's). The receipt's `unweighed_parts` names any part
-whose mass the app cannot give (it stops the stage), `overrides` every
-part that carries one, and the client-side combination of the same rows
-(`fs_car_mass.mass_model`, the right corners being mirrored occurrences)
-is kept beside it as the cross-check: it matches the app's total to 0.0 %
-on every axis.
+neck sharing the head's). A bought part weighs its source's catalogue
+mass (`set_part_mass {from_source}`: `fs_spec.weigh_part`), a made one
+its estimate where its solid is an envelope.
+
+### The mass budget
+
+The budget is the app's own: mass items, groups and requirements
+([mass budgets](../../docs/requirements/README.md#mass-budgets)), so the
+total the app shows for `Car` is the receipt's.
+
+- **What is not a solid** is a mass item: each corner's planetary at its
+  upright's spin frame (above), and the 0.7 kg the accumulator's split
+  parts no longer carry (its internal HV leads, busbars and AMS harness:
+  `fs_car.NOT_MODELLED`) spread over the segments, so it sits in the CoG
+  where it is.
+- **The systems** are groups of `Car` (`fs_car.mass_groups`, called by
+  `car_joints`): each leaf's group by its folder or part name
+  (`fs_systems.group_of`), a sub-assembly named for the group most of its
+  leaves are in. `car_mass` reads `mass_properties`' `groups` as the
+  receipt's `by_system` and the driver as a selection of
+  `Car with driver`.
+- **The targets** are requirements (`fs_car.mass_budget`): the car's mass
+  <= 205 kg, the frame's group <= 30 kg, the accumulator's <= the 51 kg
+  the frame's EV 5.5.8 case carries, and with the driver the CoG's z <=
+  270 mm and its x in 51-55 % of the wheelbase (45-49 % on the front
+  axle). `car_mass` reports their states; the car and the frame miss
+  (the car by 50.6 kg, the frame by 13.9: [Mass round](#mass-round)
+  says why), the others pass.
 
 | what | value | target | result |
 |---|---|---|---|
 | mass without driver, modelled parts | 249.2 kg | <= 205 (the spec); 241 is this layout's ([Mass round](#mass-round)) | miss |
-| the same plus a 0.7 kg allowance for what is not modelled | 249.9 kg | <= 205 | miss |
+| the same plus a 0.7 kg allowance for what is not modelled (since the mass budget, a mass item in the total) | 249.9 kg | <= 205 | miss |
 | mass with driver | 324.2 kg | | |
 | CoG with driver (x from the front axle, z up) | 812.6, 2.1, 261.7 mm | z <= 270 | pass |
 | CoG without driver | 895.1, 2.7, 230.5 mm | | |
@@ -710,7 +734,7 @@ round 4's 248.0, of which 3.7 kg is design and 3.3 kg envelopes that were
 weighed as solids ([Mass round](#mass-round)). Round 4 against round 3 (242.7
 kg modelled, 246.7 with its 4 kg allowance): +5.3 kg modelled, +2.0 with
 the allowance, which went from 4 kg (brake lines 1, belts and IA 3) to
-0.7 (`fs_car_mass.NOT_MODELLED_KG`, an estimate: the TSAC's internal HV
+0.7 (`fs_car.NOT_MODELLED`, an estimate: the TSAC's internal HV
 leads, busbars and AMS harness, which its split parts no longer carry).
 What came in: the IA, its AIP and front plate 1.84 kg (the AIP alone 1.37:
 the allowance had no AIP), the harness and its anchors 1.8, the jacking
@@ -927,7 +951,7 @@ the links anyway):
   return's 3.2 mm against its 3.5 and, over the motion, a pose where it
   passes the radiator on the other side.
 
-**Mass**: the first build on main read 280 kg because `fs_car_mass`
+**Mass**: the first build on main read 280 kg because the mass model
 gave every body of `motor_*` the datasheet's 3.55 kg: the real motor has
 three bodies (housing, rear cover, plate), so each weighed 10.65 kg (+28.4
 kg on the four). Fixed: the datasheet's mass shared by volume.
@@ -2566,7 +2590,7 @@ the real part gives the same solid.
   and their fasteners: TS bay and inverters, LV system, Cooling, Shutdown
   circuit and lights, Dash and driver controls, Harness, Driver safety
   IA and jacking, Brake lines; the mass budget's rows read the folder
-  (`fs_car_mass.SYSTEM_FOLDERS`). `Bodywork (car)` (166 leaves) is two:
+  (`fs_systems.FOLDER_GROUP`). `Bodywork (car)` (166 leaves) is two:
   the body panels with their tabs, floor and screws, and the undertray,
   nose and sidepods with theirs. The suspension assemblies (262 leaves,
   most of them fasteners) keep their shape: their mates and motion
@@ -3436,7 +3460,8 @@ sum is 47.9), CoG (1460.8, -1.9, 157.0), 84.3 mm over the box's floor:
 The structure added 1.04 kg (the thicker walls and doublers); the split
 took 1.12 kg out, round 3's envelopes' estimate of the TSAC's internal
 HV leads, busbars and AMS harness, which no part models now: the car's
-allowance carries it (`fs_car_mass.NOT_MODELLED_KG`, 0.7 kg). The frame's
+allowance carries it (`fs_car.NOT_MODELLED`, 0.7 kg, a mass item spread
+over the segments). The frame's
 EV 5.5.8 case carries 51 kg (`fs_frame_beam.TSAC_KG`); the lap model
 weighs the car as built.
 

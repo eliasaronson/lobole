@@ -8,8 +8,9 @@
 Opens car_mount's project and adds the brake lines and hoses (before the
 joints: a joint may hold a part to a hose), the accelerator's pivot, the
 cockpit's and the systems' joints, the driver's harness joints, then files
-every tab in its folder. Then checks again every requirement the car's
-stages moved: the suspension's and the corner's rows were checked where
+every tab in its folder and states the mass budget (`Car`'s mass groups,
+its targets as mass requirements: fs_car.mass_groups, mass_budget). Then
+checks again every requirement the car's stages moved: the suspension's and the corner's rows were checked where
 they were made, and the car gives their parts materials, masses and
 sources and hangs fittings on the corners, so their evidence is about a
 design that is not the car's
@@ -88,12 +89,17 @@ def main():
             CS.WITH_DRIVER, [top_d["Car"], top["Systems (car)"]])
         d.call("set_active_part", part="Car")
     tabs = FF.file_tabs(d)
+    with st.step("the mass budget: groups and targets"):
+        groups = K.mass_groups(d, "Car")
+        budget = K.mass_budget(d, groups, CS.WITH_DRIVER)
+        d.call("set_active_part", part="Car")
     with st.step("the requirements the car moved, checked again"):
         s["recheck"] = recheck(d)
     bad = failures(s)
     for f in bad:
         st.fail("build_failures", f)
     CS.finish(st, {"build": {"systems": s, "tab_folders": tabs},
+                   "mass_groups": groups, "budget": budget,
                    "fit_log": list(FIT.LOG)})
     if bad:
         raise SystemExit(f"{len(bad)} route(s) or joint(s) the app refused")

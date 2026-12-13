@@ -683,3 +683,26 @@ def share_part_mass(d, part, mass_g, by="volume"):
         if wi > 0:
             _override(d, part, b["body"], mass_g=mass_g * wi / sum(w))
     return len(rows)
+
+
+def weigh_part(d, part, mass_g=None, basis=None, note=None):
+    """What the whole of `part` weighs (set_part_mass,
+    docs/inspect/README.md#a-parts-mass), shared among its bodies by volume
+    at every reading: `mass_g`, or with none the catalogue mass its bought
+    source gives (`from_source`, read at every reading, so the mass and the
+    purchase order cannot drift apart). A body's own mass override from
+    where the part was drawn is cleared first: it would keep its own mass
+    and stay out of the sharing."""
+    for b in part_bodies(d, part):
+        if b.get("mass_source") == "mass_override":
+            _override(d, part, b["body"])
+    kw = {"mass_g": float(mass_g)} if mass_g is not None else \
+        {"from_source": True}
+    if basis:
+        kw["basis"] = basis
+    if note:
+        kw["note"] = note
+    r = d.call("set_part_mass", part=part, **kw)
+    if not isinstance(r, dict) or r.get("error"):
+        raise SystemExit(f"{part} part mass: {r}")
+    return r

@@ -31,7 +31,7 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
-import fs_car_mass as KM          # noqa: E402
+import fs_tree as TR              # noqa: E402
 import fs_fit as FIT              # noqa: E402
 import susp_hardware as HW        # noqa: E402
 
@@ -55,7 +55,7 @@ class Tree:
         self.by_id = {p["id"]: p["name"] for p in ids}
         self.kinds = {p["name"]: p["type"] for p in ids}
         self.leaves = {}
-        for lf in KM.leaves(d, asm, self.by_id, self.kinds):
+        for lf in TR.leaves(d, asm, self.by_id, self.kinds):
             key = "/".join(lf["path"] + (lf["occurrence"],))
             lf["key"] = key
             lf["top"] = asm         # the assembly `ids` start from

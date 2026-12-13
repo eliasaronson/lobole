@@ -4982,17 +4982,61 @@ def design(g=None):
 
 
 # the systems' sub-assemblies, in the order they are built, and the mass
-# budget's row each is weighed in (fs_car_mass.SYSTEM_FOLDERS keeps the
-# same table so weighing imports nothing of the layout)
+# group each is weighed in (`FOLDER_GROUP`; fs_car.mass_groups)
 GROUPS = ["TS bay and inverters", "LV system", "Cooling",
           "Shutdown circuit and lights", "Dash and driver controls",
           "Harness", "Driver safety, IA and jacking", "Brake lines"]
+FOLDER_GROUP = {
+    "TS bay and inverters": "inverters",
+    "LV system": "LV and shutdown",
+    "Shutdown circuit and lights": "LV and shutdown",
+    "Cooling": "cooling",
+    "Dash and driver controls": "dash and controls",
+    "Harness": "harness",
+    "Driver safety, IA and jacking": "safety (IA, AIP, harness, jacking)",
+    "Brake lines": "brake lines",
+}
+
+# the systems' parts by name, for those placed outside their folder (a
+# route's own part in the car, what a motor carries in its suspension):
+# which mass group
+PART_GROUPS = [
+    ("inverters", ("AMK 2WD inverter", "Inverter enclosure", "TS bay",
+                   "Cold plate pipes", "TS junction box", "HVD", "Data logger",
+                   "Discharge", "TSMP resistor", "Cable gland", "TSAL red",
+                   "Spacer 12 (TS junction box)")),
+    ("cooling", ("Radiator", "Coolant", "Header tank", "Pump tabs", "hose ",
+                 "Spacer 10 (radiator)", "Motor coolant fittings")),
+    ("LV and shutdown", ("LV ", "VCU", "DC-DC", "BSPD", "Shutdown circuit",
+                         "Inertia switch", "Spacer 10 x 5", "Master switch",
+                         "Spacer 10 (master switch",
+                         "Battery isolator", "TS measuring", "Side shutdown",
+                         "Shutdown button", "TSAL", "Brake light")),
+    ("dash and controls", ("Dash", "Display", "Cockpit shutdown", "TS on",
+                           "Ready-to-drive", "AMS indicator",
+                           "IMD indicator", "TS off", "Steering quick",
+                           "Accelerator", "APPS", "BSE", "Brake pressure")),
+    ("harness", ("HV ", "Phase cables", "TS duct", "TSMP lead",
+                 "LV harness", "Ground strap", "Ground stud", "LVS ground",
+                 "IMD chassis", "GND measuring", "BSPD current sensor",
+                 "P-clip", "Harness clip", "Spacer 10 (harness",
+                 "Motor lead gland")),
+    ("brake lines", ("Brake line", "Brake hose", "Brake union", "Brake tee",
+                     "Spacer 10 (brake")),
+    ("safety (IA, AIP, harness, jacking)", ("AIP", "Impact attenuator",
+                                            "Driver harness", "Harness ",
+                                            "Rear jacking bar",
+                                            "Push bar eyes")),
+]
 
 
 def group_of(part):
-    """The mass budget's row (fs_car_mass keeps the table)."""
-    import fs_car_mass as KM
-    return KM.systems_group(part)
+    """The mass group a systems part is weighed in, by its name: one of
+    PART_GROUPS', `fasteners` (a standard part), else `other`."""
+    for g_, pre in PART_GROUPS:
+        if part.startswith(pre):
+            return g_
+    return "fasteners" if part.startswith(("ISO ", "ASME ")) else "other"
 
 
 SIDEPOD_INLET = {"y": (305.0, 440.0), "z": (80.0, 330.0), "r": 20.0}

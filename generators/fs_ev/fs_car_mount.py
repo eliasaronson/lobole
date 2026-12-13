@@ -31,6 +31,7 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
+import fs_spec as S              # noqa: E402
 import fs_mount as M            # noqa: E402
 import fs_dynamics as _DY       # noqa: E402
 
@@ -1392,17 +1393,6 @@ def _flat_patterns(d, part):
     return n
 
 
-def _catalogue_override(d, part, mass_g):
-    """A bought part's envelope weighed at its catalogue mass: each body's
-    share by volume (a mass override)."""
-    mp = d.call("mass_properties", part=part)
-    v = sum(b["volume_mm3"] for b in mp["bodies"])
-    d.call("set_active_part", part=part)
-    for b in mp["bodies"]:
-        M.ok(d.call("set_mass_override", body_name=b["name"],
-                    mass_g=mass_g * b["volume_mm3"] / v), f"{part} mass")
-
-
 def _drawing(d, part):
     """A drawing with one view of the part (a made part's output), once."""
     nm = f"{part} (drawing)"
@@ -1445,10 +1435,12 @@ def source_parts(d, asm="Car"):
         if spec["source"] == "bought":
             kw = {k: spec[k] for k in ("vendor", "part_number", "url",
                                        "catalogue_mass_g") if spec.get(k)}
-            if spec.get("catalogue_mass_g"):
-                _catalogue_override(d, part, spec["catalogue_mass_g"])
             M.ok(d.call("set_part_source", part=part, source="bought", **kw),
                  f"{part} source")
+            if spec.get("catalogue_mass_g"):
+                # the envelope weighs the catalogue's mass, read from its
+                # source at every reading (set_part_mass from_source)
+                S.weigh_part(d, part, basis="datasheet")
         else:
             proc = spec["process"]
             if proc == "sheet":

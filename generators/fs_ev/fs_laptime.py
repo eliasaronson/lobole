@@ -33,7 +33,6 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import fs_spec as S  # noqa: E402
 import fs_corner as C  # noqa: E402
-import fs_car_mass as CM  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(HERE))
 OUT = S.out_dir()
@@ -41,10 +40,10 @@ G = S.G
 RHO = 1.20            # air, kg/m^3 (25 deg C)
 
 # --- the car ----------------------------------------------------------------
-# Mass: the car stage's corrected mass of the modelled parts plus the
-# allowance for what is not modelled (fs_car_mass.NOT_MODELLED_KG), plus the
-# 75 kg driver. That car carries pack C as built (the P50B 140s3p in six
-# sections, fs_accumulator): each pack's d_mass_kg below is its difference
+# Mass: the car's mass as the app weighs it (car_mass: the modelled parts
+# and the mass items for what is not modelled), plus the 75 kg driver.
+# That car carries pack C as built (the P50B 140s3p in six sections,
+# fs_accumulator): each pack's d_mass_kg below is its difference
 # from pack C, so C adds nothing (until round 4 C added its 1.4 kg over the
 # first round's pack A a second time).
 
@@ -62,10 +61,9 @@ def _car():
 
 def car_mass_kg():
     try:
-        m = _car()["mass"]["without_driver"]["mass_kg"]
+        return _car()["mass"]["without_driver"]["mass_kg"]
     except KeyError:
-        m = S.TARGET["car_mass_kg"] - sum(CM.NOT_MODELLED_KG.values())
-    return m + sum(CM.NOT_MODELLED_KG.values())
+        return S.TARGET["car_mass_kg"]
 
 
 CFD_JSON = os.path.join(HERE, "cfd", "aero_cfd.json")

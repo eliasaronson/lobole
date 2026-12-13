@@ -20,8 +20,9 @@ and places the results:
   diffuser, nose, sidepods) and a driver body (built here: Percy's points
   with a segmented 75 kg body).
 
-The measurements (mass, CoG, inertia, splits) are in this module too, since
-they read the app's per-part rows and combine them; the car's sub-stages
+The mass budget is stated here too: the allowance for what is not modelled
+as a mass item of the accumulator, the groups `Car` is read in and its
+targets as mass requirements; the app weighs them. The car's sub-stages
 (stage_car_*.py, build.py) run it and stage_car.py merges their receipts.
 """
 import copy
@@ -138,14 +139,182 @@ def build_accumulator(d, g, out):
     rec_d = {}
     made, ms = SA.build_accumulator_parts(d, g, rec_d)
     SA.place_open(d)
-    SA.place_box(d)
+    box = SA.place_box(d)
     SA.place_mounts(d, ms)
     d.call("add_assembly", name="Accumulator")
     d.call("set_active_part", part="Accumulator")
-    SA.occ(d, "TSAC box", "TSAC box")
+    box_id = SA.occ(d, "TSAC box", "TSAC box")
     SA.occ(d, "TSAC mounts", "TSAC mounts")
+    # what the pack has that is not modelled, spread over its segments so
+    # it sits where the cells are (docs/assemblies/README.md#mass-items)
+    segs = [f"{box_id}/{box[k]}" for k in sorted(box)
+            if k.startswith("seg")]
+    for name, (g_, note) in NOT_MODELLED.items():
+        ok(d.call("add_mass_item", name=name, mass_g=g_, basis="estimate",
+                  note=note, spread_over=segs), name)
     out["accumulator_build"] = rec_d.get("parts_build")
     return ms
+
+
+# what the model does not have (an ESTIMATE, not measured and not from a
+# datasheet), held by the accumulator as a mass item: the TSAC's internal HV
+# leads and busbars and the AMS's harness, which round 3's two envelopes
+# carried as 1.1 kg of estimate and the split parts (one per purchase,
+# fs_accumulator.electrical_items) do not. Every other allowance the car
+# once carried is modelled now (the systems, the bodywork, the fasteners
+# and tabs, the brake lines, the belts, the IA and its AIP).
+NOT_MODELLED = {
+    "TSAC internal HV leads, busbars and AMS harness": (
+        700.0, "an estimate: round 3's envelopes carried 1.1 kg of it, the "
+        "split parts carry none; spread over the segments"),
+}
+
+
+# ---------------------------------------------------------------------------
+# the mass budget: the groups `Car` is read in, and its targets as mass
+# requirements (docs/assemblies/README.md#mass-groups,
+# docs/requirements/README.md#mass-budgets)
+CORNER_PARTS = ("upright_mach", "motor", "bearings", "hub", "disc",
+                "caliper", "rim", "tire", "wheelcentre", "Motor end cap")
+
+
+def group_of(lf):
+    """The mass group a leaf of `Car` is weighed in (None: ungrouped)."""
+    import fs_systems as SY
+    top = lf["path"][0] if lf["path"] else lf["occurrence"]
+    part = lf["part"]
+    if top.startswith("Frame"):
+        return "frame"
+    if top.startswith("susp_"):
+        if SY.group_of(part) not in ("other", "fasteners"):
+            # a systems part its motor carries (fs_systems on_motor):
+            # its system's group, where it is placed notwithstanding
+            return "systems: " + SY.group_of(part)
+        if part.startswith(CORNER_PARTS):
+            return "corners"
+        return "suspension"
+    for pre, g_ in (("Accumulator", "accumulator"), ("Cockpit", "controls"),
+                    ("Aero", "aero"), ("Bodywork", "bodywork")):
+        if top.startswith(pre):
+            return g_
+    if not lf["path"] and SY.group_of(part) not in ("other", "fasteners"):
+        # a route's own part (docs/assemblies/routing.md#the-route-part),
+        # placed in the car itself: its system's group by its name
+        return "systems: " + SY.group_of(part)
+    if top.startswith("Systems"):
+        # the system's sub-assembly (fs_systems.GROUPS) names its group
+        sub = lf["path"][1] if len(lf["path"]) > 1 else None
+        if sub in SY.FOLDER_GROUP:
+            return "systems: " + SY.FOLDER_GROUP[sub]
+        return "systems: " + SY.group_of(part)
+    return None
+
+
+def mass_groups(d, asm="Car"):
+    """`asm`'s mass groups (set_mass_groups): every leaf's group
+    (`group_of`), each named by the occurrence nearest it up the tree that
+    holds no leaf of another group, so a suspension is one member and its
+    corners' parts members of their own. What no group holds (a fastener
+    a joint between two of the car's placements put in the car itself)
+    is `ungrouped`. Returns {group name: id}."""
+    import fs_tree as TR
+    parts = d.call("list_parts")["parts"]
+    by_id = {p["id"]: p["name"] for p in parts}
+    kinds = {p["name"]: p["type"] for p in parts}
+    refs = {p["name"] for p in parts if p.get("reference")}
+    tree = {}
+    for lf in TR.leaves(d, asm, by_id, kinds):
+        if lf["part"] in refs:
+            continue                  # weighs nothing (the Skeleton)
+        node = tree
+        for i in lf["ids"][:-1]:
+            node = node.setdefault(i, {})
+        node[lf["ids"][-1]] = group_of(lf)
+    members = {}
+
+    def count(node, n):
+        if not isinstance(node, dict):
+            n[node] = n.get(node, 0) + 1
+        else:
+            for v in node.values():
+                count(v, n)
+        return n
+
+    def walk(node, chain, held):
+        # name a node for its group where every leaf under it is that
+        # group's; where they differ, name it for its most numerous one
+        # and go down to the rest
+        for k, v in node.items():
+            c = chain + (k,)
+            n = count(v, {})
+            if set(n) == {held}:
+                continue
+            if None in n:
+                if held is not None or not isinstance(v, dict):
+                    raise SystemExit(f"{asm} leaf chain {c}: ungrouped "
+                                     f"leaves under a grouped one")
+                walk(v, c, None)
+                continue
+            top_ = max(n, key=n.get)
+            if top_ != held:
+                members.setdefault(top_, []).append(c)
+            if len(n) > 1:
+                walk(v, c, top_)
+    walk(tree, (), None)
+    names = sorted(members)
+    d.call("set_active_part", part=asm)
+    ok(d.call("set_mass_groups", groups=[
+        {"name": n, "members": ["/".join(str(i) for i in c)
+                                for c in members[n]]} for n in names]),
+       "mass groups")
+    return {g_["name"]: g_["id"]
+            for g_ in d.call("get_mass_groups")["groups"]}
+
+
+def mass_budget(d, groups, with_driver):
+    """The car's targets (fs_spec.TARGET) and the accumulator's budget as
+    requirements the app checks: the car's mass without its driver, the
+    frame's and the pack's groups, the centre of mass with the driver (its
+    height, and x for the front axle's share at static ride height).
+    Returns their ids by key."""
+    import fs_frame_beam as FB
+    T_ = S.TARGET
+    wb = S.WHEELBASE_MM
+    lo, hi = T_["front_weight_pct"]
+    rows = [
+        ("car_mass", "mass budget: the car without its driver",
+         {"kind": "mass", "document": "Car"},
+         {"kind": "at_most", "value": 1000.0 * T_["car_mass_kg"]},
+         "fs_spec.TARGET car_mass_kg"),
+        ("frame_mass", "mass budget: the frame and what is welded to it",
+         {"kind": "mass", "document": "Car", "group": groups["frame"]},
+         {"kind": "at_most", "value": 1000.0 * T_["frame_mass_kg"]},
+         "fs_spec.TARGET frame_mass_kg"),
+        ("accumulator_mass", "mass budget: the accumulator",
+         {"kind": "mass", "document": "Car",
+          "group": groups["accumulator"]},
+         {"kind": "at_most", "value": 1000.0 * FB.TSAC_KG},
+         "the frame's EV 5.5.8 case carries at least the pack as built "
+         "(fs_frame_beam.TSAC_KG)"),
+        ("cog_height", "centre of mass height with the driver",
+         {"kind": "centre_of_mass", "document": with_driver, "axis": "z"},
+         {"kind": "at_most", "value": T_["cog_height_mm"]},
+         "fs_spec.TARGET cog_height_mm, at static ride height"),
+        ("cog_x", f"centre of mass x with the driver: {lo:g}-{hi:g} % "
+         "on the front axle",
+         {"kind": "centre_of_mass", "document": with_driver, "axis": "x"},
+         {"kind": "within", "min": wb * (1 - hi / 100.0),
+          "max": wb * (1 - lo / 100.0)},
+         "fs_spec.TARGET front_weight_pct: front = (wheelbase - x) / "
+         "wheelbase, x from the front axle"),
+    ]
+    docs = {p["name"]: p["id"] for p in d.call("list_parts")["parts"]}
+    out = {}
+    for key, name, meas, bound, src in rows:
+        meas = dict(meas, document=docs[meas["document"]])
+        out[key] = ok(d.call("add_requirement", name=name, measure=meas,
+                             bound=bound, source=src), name)["id"]
+    return out
 
 
 def frame_assembly(d, g_frame, out):

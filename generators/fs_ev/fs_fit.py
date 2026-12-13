@@ -27,7 +27,7 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
-import fs_car_mass as KM          # noqa: E402
+import fs_tree as TR              # noqa: E402
 import fs_spec as S               # noqa: E402
 
 GRIP_TOL_MM = 0.5        # the fit's grip against the designed one
@@ -128,7 +128,7 @@ class _Seats:
                 continue
             name = by_id[o["part_id"]]
             tr = o["transform"]
-            R = R0 @ KM.quat_R(tr["orientation"])
+            R = R0 @ TR.quat_R(tr["orientation"])
             if tr.get("mirror") or o.get("mirrored"):
                 R = R @ np.diag([1.0, -1.0, 1.0])
             p = R0 @ np.array(tr["position"], float) + p0

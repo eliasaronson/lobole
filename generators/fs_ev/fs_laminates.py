@@ -4,8 +4,8 @@
 """The car's CFRP as its plies: the materials a layup states, the layups
 of the wings, the endplates, the pylons and the undertray's sandwich, and
 what each weighs a square metre. The shell studies (stage_aero) state
-them as `layup`s (docs/simulation/README.md#laminates); the mass model
-(fs_car_mass) weighs the laminated parts by them, as the app's BOM weighs
+them as `layup`s (docs/simulation/README.md#laminates); the car
+(fs_car.weigh_laid_up) weighs the laminated parts by them, as the app's BOM weighs
 a part its simulation lays up (docs/simulation/README.md#laid-up-mass).
 """
 
