@@ -1606,6 +1606,17 @@ add_test(NAME unsaved_work_smoke
 set_tests_properties(unsaved_work_smoke PROPERTIES LABELS "gui;pygui"
                      TIMEOUT 300 SKIP_RETURN_CODE 77)
 
+# A reference Frame picked in the assembly viewport is reported by
+# get_state as a `ref_frame` item carrying the Frame's feature id, and that id
+# is the one modify_feature edits (docs/variables/README.md). The pick needs
+# the windowed app, hence pygui.
+add_test(NAME ref_frame_pick_smoke
+         COMMAND ${XVFB_EXEC} python3
+                 ${CMAKE_CURRENT_SOURCE_DIR}/ref_frame_pick_smoke.py
+                 $<TARGET_FILE:designer>)
+set_tests_properties(ref_frame_pick_smoke PROPERTIES LABELS "gui;pygui"
+                     TIMEOUT 300)
+
 # A call arriving while routes solve off the frame waits parked, and the
 # frame goes on (docs/assemblies/routing.md#solving-off-the-frame): windowed,
 # since only a person's open leaves the routes to a job.

@@ -630,7 +630,8 @@ spellings stay accepted as aliases: a string where a study's number goes
   and the undo are `tests/test_variables.cpp`. `get_state`'s
   `selection_items` names a picked reference Frame as `ref_frame` with `id`
   the placement, `path` the occurrences below it, and `element.feature_id`
-  the Frame.
+  the Frame -- the id `modify_feature` edits (`ref_frame_pick_smoke` picks
+  one through `viewport_click` and edits it by that id).
 - **Tables** is a section of the same panel (`src/ui/TablesPanel.cpp`,
   `DrawTablesSection`): "+ Add table", each table as a grid of key and
   columns with every cell, key, column name and the table's name editable
