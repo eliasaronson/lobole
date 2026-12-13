@@ -112,6 +112,10 @@ enum class PickSlot : int {
   // (docs/assemblies/README.md#pattern-mates).
   PatternPartA,
   PatternPartB,
+  // The Opening tool's panel, then what passes through it
+  // (docs/assemblies/routing.md#openings-in-the-gui).
+  OpeningPanel,
+  OpeningThrough,
   // ConvexHull source bodies (Body, multi).
   ConvexHullSources,
   // Fastener tool "Through a point" mode: a face click giving occurrence +
@@ -160,6 +164,9 @@ inline constexpr uint64_t kJointToolSlot = ~7ull;
 // part names the side whose pattern is paired. SlotPickClicked routes these
 // to PatternMatePartPicked.
 inline constexpr uint64_t kPatternMateToolSlot = ~8ull;
+// And the Opening tool (ui/OpeningTool.h): the panel, then each route or
+// part let through. SlotPickClicked routes these to OpeningToolPicked.
+inline constexpr uint64_t kOpeningToolSlot = ~9ull;
 
 // --- the tool-session registry ----------------------------------------------
 //

@@ -382,6 +382,10 @@ const Binding kDefaults[] = {
     {"assembly.route", Context::Assembly,
      "Route (a hose, cable or hard line: drag from port to port)", "Routes",
      "R"},
+    // docs/assemblies/routing.md#openings-in-the-gui: a panel, then what
+    // passes through it.
+    {"assembly.opening", Context::Assembly,
+     "Opening (a hole where something passes through a panel)", "Routes", ""},
 
     // The two viewport modes (docs/ui/panels.md#assembly-tab-the-model-panel).
     // "X" for the explode, "M" for motion; both open the floating tool window,

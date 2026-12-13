@@ -6,6 +6,7 @@
 #include "ui/DesignSweepPanel.h"
 #include "ui/DrawingPanel.h"
 #include "ui/OccurrencePanel.h"
+#include "ui/OpeningTool.h"
 #include "ui/Overlays.h"
 #include "ui/PatternMateActions.h"
 #include "ui/RouteTool.h"
@@ -1143,6 +1144,8 @@ void DrawUI(AppState& state) {
     // Ports and via handles (docs/assemblies/routing.md#in-the-gui), and the
     // routes re-solved live while something is dragged.
     UpdateLiveRoutes(state);
+    // the openings those runs pass, where they cross now
+    UpdateOpeningPreviews(state);
     PublishRouteHandles(state);
     std::vector<PrimVertex> handleDecor;
     BuildPreviewHandleOverlay(state, handleDecor);
@@ -1156,6 +1159,9 @@ void DrawUI(AppState& state) {
     // Every placed hole pattern while Fasten by pattern is open
     // (docs/assemblies/README.md#pattern-mates), through the parts.
     AppendPatternMarks(state, gizmo);
+    // An opening's outline before it is added, and where a dragged run
+    // crosses its panel (docs/assemblies/routing.md#openings-in-the-gui).
+    AppendOpeningOverlay(state, gizmo);
     AppendStudyMarker(state, gizmo); // FEM peak-field cross (no-depth channel)
 
     // CAM's decision-time drawings (docs/cam/gui.md#what-the-viewport-draws):

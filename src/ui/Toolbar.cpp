@@ -4,6 +4,7 @@
 #include "ui/Toolbar.h"
 #include "ui/AssemblyActions.h"
 #include "ui/JobActions.h" // ActiveCamSetup
+#include "ui/OpeningTool.h"
 #include "ui/RouteTool.h"
 #include "ui/SimulationActions.h"
 #include "ui/SimulationView.h" // SimStoredBytesOf
@@ -1335,6 +1336,12 @@ void DrawAssemblyToolbar(AppState& state) {
                 "Route (drag from a port to another: a hose, cable or hard "
                 "line, sized from the port's bore)",
                 RouteToolOpen(state));
+  // A hole cut where a route or a part passes through a panel
+  // (docs/assemblies/routing.md#openings-in-the-gui).
+  CommandButton(state, "###tb_opening", "assembly.opening",
+                "Opening (pick a panel, then what passes through it: the "
+                "hole is cut and follows it)",
+                OpeningToolOpen(state));
   Divider();
   // The two viewport modes. They open the floating tool window rather than a
   // panel section, so they belong on the bar with the other tools that do

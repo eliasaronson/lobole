@@ -1167,6 +1167,7 @@ set(app_sources
     src/ui/HarnessDrawing.cpp
     src/ui/RoutePanel.cpp
     src/ui/RouteLive.cpp
+    src/ui/OpeningTool.cpp
     src/ui/RouteTool.cpp
     src/ui/MotionActions.cpp
     src/ui/MotionVideo.cpp

@@ -25,6 +25,8 @@
 #include "ui/JointTool.h"
 #include "ui/ListSelection.h"
 #include "ui/MotionActions.h"
+#include "ui/OpeningActions.h"
+#include "ui/OpeningTool.h"
 #include "ui/PanelLayout.h" // LeftLabel / WrapRow (readable at dock width)
 #include "ui/PanelTitles.h"
 #include "ui/PreviewFeature.h" // BeginToolWindowFrame (mate session window)
@@ -382,6 +384,66 @@ void DrawFlexibleChildren(AppState& state, const Occurrence& F) {
     ImGui::Unindent();
   }
   ImGui::Unindent();
+}
+
+// The openings cut in a panel (docs/assemblies/routing.md
+// #openings-in-the-gui), under the panel's row: what passes, an error said
+// in the row; a click opens it in the Opening tool, the menu removes it.
+void DrawOpeningChildren(AppState& state, const Occurrence& panel) {
+  AssemblyDocument& a = *state.assembly;
+  std::vector<uint64_t> ids;
+  for (const Opening& op : a.GetOpenings())
+    if (op.panelOccurrence == panel.id)
+      ids.push_back(op.id);
+  if (ids.empty())
+    return;
+  ImGui::Indent();
+  uint64_t remove = 0;
+  for (const uint64_t id : ids) {
+    const Opening& op = *a.FindOpeningById(id);
+    const std::string sid = std::to_string(id);
+    ListRowSpec row;
+    row.glyph = ICON_FA_DOOR_OPEN;
+    row.label = (op.name.empty() ? "Opening " + sid : op.name) +
+                "###occ_opening_" + sid;
+    row.selected = OpeningToolOpen(state) && state.openingSession &&
+                   state.openingSession->editing == id;
+    std::string what;
+    for (const OpeningThrough& t : op.through) {
+      if (!what.empty())
+        what += ", ";
+      if (t.route != 0) {
+        const Route* r = a.FindRouteById(t.route);
+        what += "route '" + (r ? r->name : sid) + "'";
+      } else {
+        const Occurrence* o = a.FindById(t.occurrenceId);
+        what += "'" + (o ? o->name : std::to_string(t.occurrenceId)) + "'";
+      }
+    }
+    if (!op.error.empty()) {
+      row.tail = "error";
+      row.labelColor = ImVec4(0.95f, 0.45f, 0.40f, 1.0f);
+    } else if (op.study != 0) {
+      row.tail = "over a motion";
+    } else if (op.allowance && op.allowance->part != 0) {
+      row.tail = "grommet";
+    }
+    row.tooltip = "Cut where " + what + " passes" +
+                  (op.error.empty() ? "" : "\n" + op.error) +
+                  "\nClick to change it in the Opening tool";
+    row.menuId = "###occ_opening_ctx_" + sid;
+    row.menu = [&remove, id]() {
+      if (ImGui::MenuItem("Remove opening###occ_opening_rm"))
+        remove = id;
+    };
+    if (ListRow(row).clicked)
+      EditOpeningInTool(state, id);
+  }
+  ImGui::Unindent();
+  if (remove != 0) {
+    std::string why;
+    (void)RemoveOpening(state, remove, &why);
+  }
 }
 
 void DrawMatesSection(AppState& state) {
@@ -1803,6 +1865,7 @@ void DrawOccurrencePanel(AppState& state) {
         break; // the list, or the document, is about to change
       if (o.flexible)
         DrawFlexibleChildren(state, o);
+      DrawOpeningChildren(state, o);
     }
     if (ApplyOccurrenceMenu(state, choice)) {
       ImGui::End();

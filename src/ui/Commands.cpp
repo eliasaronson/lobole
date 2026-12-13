@@ -8,6 +8,7 @@
 #include "ui/CamPanel.h"    // RefreshCamToolpaths
 #include "ui/CamPlayback.h" // BeginCamPlayback
 #include "ui/CamTool.h"     // StartCamVerb, the job verbs
+#include "ui/OpeningTool.h"
 #include "ui/RouteTool.h"
 #include "ui/SimRunActions.h"
 
@@ -817,6 +818,17 @@ const std::vector<Command>& Table() {
             CloseRouteTool(s);
           else
             OpenRouteTool(s);
+        });
+
+    // docs/assemblies/routing.md#openings-in-the-gui: a toggle, as the
+    // Route command is.
+    add(
+        "assembly.opening", [](AppState& s) { return s.assembly != nullptr; },
+        [](AppState& s) {
+          if (OpeningToolOpen(s))
+            CloseOpeningTool(s);
+          else
+            OpenOpeningTool(s);
         });
 
     // The two viewport modes (docs/ui/panels.md#assembly-tab-the-model-panel).

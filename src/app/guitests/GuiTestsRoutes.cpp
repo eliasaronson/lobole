@@ -9,6 +9,8 @@
 #include "ui/Commands.h" // RunCommand
 #include "ui/DocumentSlots.h"
 #include "ui/DrawingActions.h"
+#include "ui/OpeningActions.h"
+#include "ui/OpeningTool.h"
 #include "ui/RouteActions.h"
 #include "ui/RouteLive.h"
 #include "ui/RouteTool.h"
@@ -598,6 +600,157 @@ void RegisterRouteGuiTests(ImGuiTestEngine* engine) {
   };
 
   // A via handle drags the via; the route is set once, on release.
+  // The Opening tool (docs/assemblies/routing.md#openings-in-the-gui): a
+  // panel and the hose through it chosen in the tool, the outline drawn
+  // before Add; then the clip the hose runs through dragged up, and the
+  // opening drawn where the live run crosses the panel, the cut written
+  // only on release.
+  t = IM_REGISTER_TEST(engine, "assembly",
+                       "an_opening_follows_a_dragged_route");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    const Rig r = BuildRig(ctx, {160.0, 60.0, 20.0});
+    RouteNode clipStop;
+    clipStop.kind = RouteNodeKind::Stop;
+    clipStop.at.occurrenceId = r.clipOcc;
+    clipStop.at.anchor.frameId = r.clipFrame;
+    const uint64_t hose = AddHose(r, {clipStop});
+    IM_CHECK_NE(hose, uint64_t{0});
+    // A 3 mm panel across the run at x = 100.
+    const size_t asmIndex = static_cast<size_t>(s_App->activePart);
+    ui::AddPart(*s_App, "Panel");
+    Doc()->AddFeature(std::make_unique<BoxFeature>("Sheet", glm::dvec3(0.0),
+                                                   3.0, 300.0, 250.0));
+    Doc()->Regenerate();
+    const uint64_t panelPart = s_App->parts.back().id;
+    ui::SetActivePart(*s_App, asmIndex);
+    Occurrence po;
+    po.name = "Panel";
+    po.partId = panelPart;
+    po.fixed = true;
+    po.position = {100.0, -60.0, -80.0};
+    const uint64_t panelOcc = s_App->assembly->AddOccurrence(po);
+    ui::SolveActiveAssembly(*s_App);
+    ctx->Yield(3);
+
+    ToolbarClick(ctx, "###tb_opening");
+    ctx->Yield(2);
+    IM_CHECK(ui::OpeningToolOpen(*s_App));
+    ctx->SetRef("//###ToolWindow");
+    ctx->ComboClick(
+        ("###open_panel/###open_panel_" + std::to_string(panelOcc)).c_str());
+    ctx->ComboClick(
+        ("###open_add_through/###open_through_r" + std::to_string(hose))
+            .c_str());
+    ctx->SetRef("//##MainMenuBar");
+    IM_CHECK(WaitFor(ctx, "the outline before Add", [&] {
+      return !s_App->openingSession->candidate.loops.empty();
+    }));
+    IM_CHECK(s_App->openingSession->candidate.error.empty());
+    // a tenth of the hose's diameter, derived: none was typed
+    IM_CHECK(s_App->openingSession->clearanceMm > 0.0);
+    GuiShot(ctx, "opening_tool_preview");
+    ctx->ItemClick("//###ToolWindow/###open_add");
+    ctx->Yield(3);
+    IM_CHECK_EQ(s_App->assembly->GetOpenings().size(), size_t{1});
+    const uint64_t id = s_App->assembly->GetOpenings().front().id;
+    {
+      const Opening& o = *s_App->assembly->FindOpeningById(id);
+      IM_CHECK(o.error.empty());
+    }
+    ui::CloseOpeningTool(*s_App);
+    ctx->Yield(2);
+    const Document* panel = ui::PartDocById(*s_App, panelPart);
+    IM_CHECK_SILENT(panel != nullptr);
+    const uint64_t panelVersion = panel->Version();
+    // Where a run's centreline crosses the plane x = const.
+    const auto YAtX = [](const std::vector<std::vector<glm::dvec3>>& lines,
+                         double x) -> std::optional<double> {
+      for (const auto& line : lines)
+        for (size_t i = 1; i < line.size(); i++) {
+          const glm::dvec3 a = line[i - 1], b = line[i];
+          if ((a.x - x) * (b.x - x) <= 0.0 && a.x != b.x)
+            return a.y + (b.y - a.y) * (x - a.x) / (b.x - a.x);
+        }
+      return std::nullopt;
+    };
+    // The middle of a loop's span in Y.
+    const auto centreY = [](const std::vector<glm::dvec3>& loop) {
+      double lo = 1e300, hi = -1e300;
+      for (const glm::dvec3& p : loop) {
+        lo = std::min(lo, p.y);
+        hi = std::max(hi, p.y);
+      }
+      return 0.5 * (lo + hi);
+    };
+    double y0 = 0.0;
+    {
+      std::vector<std::vector<glm::dvec3>> loops;
+      IM_CHECK(ui::PreviewOpening(*s_App, *s_App->assembly->FindOpeningById(id),
+                                  {}, loops)
+                   .empty());
+      IM_CHECK_EQ(loops.size(), size_t{1});
+      y0 = centreY(loops.front());
+    }
+
+    // The clip dragged 40 up: the run, and the opening with it.
+    ui::SelectOccurrence(*s_App, r.clipOcc);
+    ctx->Yield(3);
+    const ui::ViewportHandle* y = GizmoArrow(1);
+    IM_CHECK_SILENT(y != nullptr);
+    const glm::vec3 grab = y->origin + y->dir * (0.6f * y->length);
+    ctx->MouseMoveToPos(WorldToWindow(grab));
+    ctx->Yield(2);
+    ctx->MouseDown(ImGuiMouseButton_Left);
+    ctx->Yield();
+    for (int i = 1; i <= 6; i++) {
+      ctx->MouseMoveToPos(
+          WorldToWindow(grab + glm::vec3(0.0f, 40.0f * i / 6.0f, 0.0f)));
+      ctx->Yield();
+    }
+    IM_CHECK(s_App->gizmoDrag.active);
+    double yLive = 0.0;
+    const bool crossed =
+        WaitFor(ctx, "the opening where the live run crosses", [&] {
+          const auto it = s_App->routeSession->live.find(hose);
+          if (it == s_App->routeSession->live.end() ||
+              s_App->routeSession->solver->InFlight(hose) != 0 ||
+              it->second.lines.empty() || !s_App->openingSession)
+            return false;
+          const auto m = s_App->openingSession->moving.find(id);
+          if (m == s_App->openingSession->moving.end() ||
+              m->second.loops.empty())
+            return false;
+          // the loop round where the live run crosses the panel, half
+          // way through its 3 mm (a slanted run leaves the hull of its
+          // entry and exit sections)
+          const auto& loop = m->second.loops.front();
+          const std::optional<double> runY =
+              YAtX(it->second.lines, loop.front().x + 1.5);
+          yLive = centreY(loop);
+          return runY && std::abs(yLive - *runY) < 0.5 && yLive > y0 + 1.0;
+        });
+    IM_CHECK(crossed);
+    GuiShot(ctx, "opening_follows_live_run");
+    // the panel as it was: a drag writes no cut
+    IM_CHECK_EQ(ui::PartDocById(*s_App, panelPart)->Version(), panelVersion);
+    ctx->MouseUp(ImGuiMouseButton_Left);
+    ctx->Yield(3);
+    IM_CHECK(ui::PartDocById(*s_App, panelPart)->Version() != panelVersion);
+    {
+      const Opening& o = *s_App->assembly->FindOpeningById(id);
+      IM_CHECK(o.error.empty());
+      std::vector<std::vector<glm::dvec3>> loops;
+      IM_CHECK(ui::PreviewOpening(*s_App, o, {}, loops).empty());
+      IM_CHECK_EQ(loops.size(), size_t{1});
+      IM_CHECK(std::abs(centreY(loops.front()) - yLive) < 2.0);
+    }
+    IM_CHECK(s_App->openingSession->moving.empty());
+    // the panel lists it under its row
+    ctx->Yield(2);
+    IM_CHECK(ctx->ItemExists(
+        ("//###Model/###occ_opening_" + std::to_string(id)).c_str()));
+  };
+
   t = IM_REGISTER_TEST(engine, "routes", "a_via_handle_moves_the_via");
   t->TestFunc = [](ImGuiTestContext* ctx) {
     const Rig r = BuildRig(ctx, {150.0, 300.0, 20.0});

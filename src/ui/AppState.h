@@ -89,6 +89,7 @@ struct StudyJob;         // ui/TopoJob.h
 struct MeshJob;          // ui/TopoJob.h
 struct RouteSession;     // ui/RouteTool.h
 struct PatternMateTool;  // ui/PatternMateActions.h
+struct OpeningSession;   // ui/OpeningTool.h
 struct JointToolSetPlan; // ui/JointTool.h
 class DiskPoller;        // ui/DiskPoller.h
 
@@ -2636,6 +2637,11 @@ struct AppState {
   // docs/assemblies/README.md#pattern-mates): null while it has never been
   // opened, behind a pointer as the route session is.
   std::shared_ptr<PatternMateTool> patternMateTool;
+
+  // The Opening command and its previews (ui/OpeningTool.h,
+  // docs/assemblies/routing.md#openings-in-the-gui), behind a pointer as
+  // the route session is.
+  std::shared_ptr<OpeningSession> openingSession;
 
   // The last "Check attachment" answer (docs/assemblies/README.md
   // #joints-and-attachment): each TOP-LEVEL occurrence holding a floating

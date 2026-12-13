@@ -6,6 +6,7 @@
 #include "ui/AlignTool.h"
 #include "ui/FitTool.h"
 #include "ui/FloatingWindow.h"
+#include "ui/OpeningTool.h"
 #include "ui/RouteTool.h"
 #include "ui/ScanCompareTool.h"
 #include "ui/SectionToSketch.h"
@@ -14,7 +15,7 @@
 
 #include "ui/DrawingAnnotate.h" // the frame, datum and detail sessions
 #include "ui/DrawingPanel.h"    // DrawAddViewToolWindow
-#include "ui/ExprInput.h"    // expression-capable numeric fields
+#include "ui/ExprInput.h"       // expression-capable numeric fields
 #include "ui/OccurrencePanel.h"
 
 #include "cad/SketchPlane.h"
@@ -700,6 +701,8 @@ void DrawToolWindow(AppState& state) {
     else if (PatternMateToolOpen(state))
       DrawPatternMateToolWindow(
           state); // docs/assemblies/README.md#pattern-mates
+    else if (OpeningToolOpen(state))
+      DrawOpeningToolWindow(state); // routing.md#openings-in-the-gui
     else if (RouteToolOpen(state))
       DrawRouteToolWindow(state); // docs/assemblies/routing.md#in-the-gui
     else if (state.assembly &&
