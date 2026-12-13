@@ -29,14 +29,19 @@ tools/headless-preview.sh --stop $port
 ```
 
 `build.py` runs the stages in pipeline order (frame, suspension, corner,
-accumulator, controls, aero, car, equipment, systems) through
+accumulator, controls, aero, the car's chain of sub-stages and its merge
+`car` ([the car's stages](#the-cars-stages)), equipment, systems) through
 [staged pipelines](../../docs/scripting/sdk.md#staged-pipelines)
 (`lobole.stages.Pipeline`). Each stage runs in its own subprocess with module
 and file tracing enabled: `Pipeline` hashes the Python modules and files read
 under `generators/`, the stage parameters, the mode, and the upstream stage
 outputs (`after=`), and skips any stage whose receipt is still fresh. So an
 edit re-runs only the stages that read the edited file or sit downstream of a
-changed stage: editing `fs_aero.py` re-runs aero, car, equipment and systems.
+changed stage: editing `fs_aero.py` re-runs aero, the car's chain, equipment
+and systems. A stage whose rerun hands on the same output (`rebuilt,
+unchanged`: the same project, or for a stage that saves none the same
+numbers) stops the chain there, and `--dry-run` names every stage that waits
+on a stale one.
 
 **Studies are off by default.** Iterating on geometry, `st.study(...)` and
 `st.motion(...)` adopt matching cached study results from the stage's previous
@@ -55,16 +60,18 @@ pass.
 - `build.py --port P --recompute --force`: clean rebuild solving every study
   and memo again (`--force` with no names forces all stages; `--recompute`
   re-solves studies and memos).
-- `--only car,report` / `--from car` / `--skip equipment` select subsets of the
-  DAG; `--only report` rebuilds the rules report from existing receipts
-  without an app instance.
+- `--only car_checks,report` / `--from car_parts` / `--skip equipment`
+  select subsets of the DAG (`--only car` runs only the car's merge; the
+  whole car is `--from car_parts`); `--only report` rebuilds the rules
+  report from existing receipts without an app instance.
 - `--force frame` runs a named stage whose inputs did not change.
 - `--keep-going` continues independent stages after a failure.
 - `--dry-run` prints `fresh` / `stale` per stage and exits without running or
   writing receipts (`LOBOLE_SCRATCH=/path` isolates outputs outside
   `scratch/fs_ev/`).
-- Each stage runs standalone too (`python3 generators/fs_ev/stage_<x>.py
-  --port <port>`), and `--studies` / `--recompute` / `--check` are supported
+- Each stage but the car's runs standalone too (`python3
+  generators/fs_ev/stage_<x>.py --port <port>`); the car's sub-stages read
+  each other's receipts and run only in the pipeline (`--only <name>`), and `--studies` / `--recompute` / `--check` are supported
   where studies live (`frame`, `accumulator`, `controls`, `aero`, `corner`).
 
 **What a build costs** (measured on this machine, a full `--studies`
@@ -108,8 +115,70 @@ it reaches side by side (620 fits, 129 -> 61 s)
 `fs_dynamics`' spring search no longer computes the damping it discards
 (135 -> 34 s); the systems' sheets sample each layout body once and the
 panels' tabs test the frame's nodes in one pass (systems 169 -> 61 s,
-bodywork 67 -> 38 s). How the stage would split so an edit reruns only
-what follows it: [the plan](../../docs/plans/car-stage-split.md).
+bodywork 67 -> 38 s). The stage is now a chain of sub-stages:
+[the car's stages](#the-cars-stages).
+
+### The car's stages
+
+The car is built and judged by eight sub-stages and a merge, each a script
+(`stage_car_*.py`) that opens the project the one before it saved, so an
+edit reruns only the sub-stages that read the edited module, and a
+sub-stage that rebuilds the same project (or the same numbers) stops the
+chain:
+
+| stage | what | opens -> saves | hands on |
+|---|---|---|---|
+| `car_parts` | the suspension's materials, then the frame, accumulator, cockpit, wings, bodywork, driver and the systems' parts, from the stages' build functions | `corner_on_suspension.lob` -> `cache/car_parts.lob` | the project; the systems' part and occurrence ids (`ids`) |
+| `car_assemble` | `Car` and `Car with driver`, the stand-ins hidden, the parts the motors carry, the systems' tabs welded to the frame | -> `cache/car_premount.lob` | the project |
+| `car_mount` | `fs_car_mount.mount_car`: what holds every part, and every part's source | -> `cache/car_mount.lob` | the project |
+| `car_joints` | the routes, the accelerator's pivot, the cockpit's, systems' and harness joints, the tab folders | -> `car.lob` (what the systems stage opens) | the project |
+| `car_mass` | the planetary weighed in `corner.lob`; mass, CoG, inertia, splits, tilt, ground clearance, the car's targets | `car.lob`, saves nothing | its numbers |
+| `car_dynamics` | `fs_dynamics.check()` on `car_mass`'s numbers, a requirement row per achieved value (no app) | nothing | its numbers |
+| `car_checks` | the clash sweep, the wheels at lock x travel, the BOM and its nuts, `check_fasteners`, `attached` and `sourced` | `car.lob`, saves nothing | its findings |
+| `car_present` | the renders and the film, memoized on the documents and the views | `car.lob`, saves nothing | its files |
+| `car` | `car.json` in the shape every reader has (no app), `fit_fastener` summed over the build, `build_failures` | nothing | `car.json` |
+
+What crosses a boundary crosses as a project or a receipt the next stage
+runs `after`; nothing is carried in Python. `fs_frame.design` (its post
+settling) and `fs_systems.design`, which half the stages need, are
+computed once for the whole pipeline (`code_memo`,
+[staged pipelines](../../docs/scripting/sdk.md#staged-pipelines)), not once
+a process: the controls stage 77 -> 13 s, the car's ~120 s of Python that
+recomputed them in each sub-stage gone. A sub-stage that fails (a body the
+app refused, a weld or a joint that did not attach, a route that did not
+solve) fails there, and every stage after it gets a failed receipt naming
+it. The dynamics' targets are judged in `car_dynamics`' receipt
+(`requirement_rows`, the bound the app's `expression` requirement had and
+its rule: inclusive bounds, the value to 6 significant digits), not as
+`dyn_*` variables in `car.lob`, so the car's checks and pictures do not wait
+on them. `equipment` reads the car's mass from `car_mass` and runs after it.
+
+Measured 2026-12-13 (`build.py --port P` on a shared machine, load average
+12-34, studies off):
+
+- **A full build** 1930 s (2245 s before the split, the same day). The car's
+  chain 632 s (the single car stage 807 s): `car_parts` 241, `car_assemble`
+  18, `car_mount` 118, `car_joints` 45, `car_mass` 36, `car_dynamics` 19,
+  `car_checks` 130, `car_present` 25, `car` 0.1. The receipts are the
+  single stage's but for timings: mass 329.89 kg with the driver, the CoG,
+  clash `to_resolve` 0, every `check_fasteners` finding, the
+  `fit_fastener` counts, the rules report byte for byte (128 pass, 9
+  unchecked, 1 fail; extra 57 pass, 4 fail).
+- **A camera moved** (`stage_car_present.py`): `car_present` and the merge,
+  32 s.
+- **A comment in `fs_car_mount.py`**: `car_mount` reruns, `rebuilt,
+  unchanged`, and nothing after it but the merge: 105-170 s.
+- **The dash's cowl lip** (`fs_cockpit.py`, a real change, 12 -> 14 mm):
+  it enters at `car_parts` (the systems' layout reads it) and `systems`;
+  `--dry-run` names `car_parts`, `car_assemble`, `car_joints` and `systems`
+  stale and every other car stage waiting. The chain runs to the end,
+  `car_dynamics` and `equipment` `rebuilt, unchanged` (the mass did not
+  move at 10 g): 1011 s with the machine at load ~30, where the single
+  car stage and the equipment and systems after it were ~1170 s.
+
+The parts' step is what is left: `car_parts` rebuilds the frame, the wings
+and the cockpit that the earlier stages saved (~160 s), because a project
+cannot take parts from another ([importing parts](../../docs/plans/import-parts.md)).
 
 ## Modules
 
@@ -141,8 +210,8 @@ what follows it: [the plan](../../docs/plans/car-stage-split.md).
 | `fs_joints.py` | the frame's bolted joints (spigots: T 3.16.1's 30 kN in any direction as capacity, T 3.16.3/3.16.4's fasteners), the harness's anchors (T 4.5.2, 4.5.3) and the head restraint's plate at its corners (T 5.7.3), by hand; stage_frame reports them |
 | `fs_fit.py` | every bolted joint through `fit_fastener` (the hole's rim nearest the stated head over every part there, dry-run, placed when it agrees with the designed grip, so the parts it clamps are mated where they stand; where the axis carries on past the joint -- a nut in a fan's open corner, a box's far wall behind its front -- the fit is ended at the rim on the stack's far face, `far_end`), else placed as stated with `add_fastener`; the corner, car and equipment receipts' `fit_fastener` count the joints fitted, their mates and why the rest were not, each fallback joint named with where its head bears. A part's own thread is a tapped hole (`fs_mount.tap`, `fs_systems.plate(taps=...)`: a Hole with a tapped fit, which ends the joint at its thread); a Hole drills every body down its axis, so a thread meant to stop inside one body is drilled short of the next. The suspension's pivot bolts, the pedal pivots, the clevis pins, the wing-stay turnbuckles and the accumulator's pre-drilled brackets/rivnuts/inserts stay direct `add_fastener` / point fits where pattern mates do not apply (mechanisms, blind inserts or pre-drilled parts shared across stage documents). Every pattern-compatible bolted joint across the bodywork panels/shells, cockpit (tabs and master cylinders), aero mounts, brakes, HV, loom, cooling and systems uses hole patterns: `fill` fills one (`fit_fastener {pattern}`), and `pattern_joint` / `pattern_batch` draws each joint in the part that owns it (a Frame at the face the parts meet, an M-size HolePattern, drilled), copies it into each mating/spacer part (`facing: same`), mates them by `add_mate {patterns}` in the lowest assembly holding both and fills every hole there (the body panels' own patterns are `fs_bodywork`'s). Those pattern joints have no coordinate fallback: a refusal stops the build |
 | `fs_cov2.py` | the coverage round's rows from the systems' layout (no app): the TSAL (one lamp, hard-wired), the BOTS and the springs, the guards, the sound, the wheel's outline, the footwell's covers, the padding, the RPE and the surface envelope (T 1.1.18), the hoops' plates, the plain water's lines to the driver; stage_systems reports them |
-| `fs_dynamics.py` | the springs, the bars and the dampers' clicks (`SETUP`, chosen by `--solve` from Hyperco's and Öhlins' catalogues) against ride frequency, platform, roll gradient, load transfer distribution, damping and balance targets; `check()` on the car as measured (no app); stage_car reports it ([Dynamics](#dynamics)) |
-| `fs_tilt.py` | T 2.9.3 / IN 7: the tilt table with the tallest driver, the fluids full and the roll the springs, bars and tires allow (no app); stage_car reports it |
+| `fs_dynamics.py` | the springs, the bars and the dampers' clicks (`SETUP`, chosen by `--solve` from Hyperco's and Öhlins' catalogues) against ride frequency, platform, roll gradient, load transfer distribution, damping and balance targets; `check()` on the car as measured (no app); the `car_dynamics` stage reports it ([Dynamics](#dynamics)) |
+| `fs_tilt.py` | T 2.9.3 / IN 7: the tilt table with the tallest driver, the fluids full and the roll the springs, bars and tires allow (no app); the `car_mass` stage reports it |
 | `corner_motion.py` | each corner held off what moves relative to its upright over the lock and the travel (T 2.6.4, T 2.8.3), in the corner stage, and in the car against the wings, the bodywork and the frame |
 | `fs_equipment.py`, `stage_equipment.py` | the team's equipment in its own project (`equipment.lob`): the push bar with the gloves, the meter and the HVD's dummy, the two lever jacks, the TSAC hand cart, the charger; fs_systems data from the car's numbers, built and checked by its stage ([team equipment](#team-equipment-t-13-ev-71-ev-81)) |
 | `fs_shapes.py` | the shapes bought and made parts are drawn with (a revolved profile about any axis, a prism with rounded corners) and the parts made of them: hose barbs and spigots, worm-drive clamps, AN fittings, Eaton M22 pilot devices, connectors, housings with ears; their looks |
@@ -154,7 +223,7 @@ what follows it: [the plan](../../docs/plans/car-stage-split.md).
 | `fs_folders.py` | the bottom tab bar's folders: every stage files its tabs by subsystem before it saves ([Folders](#folders)) |
 | `fs_systems_calc.py` | the numbers that chose them: the motors' and inverters' losses on the lap model's endurance lap, the cooling circuit through endurance, the pump against the loop, the LV budget, the cables' masses; no app |
 | `fs_snapshots.py` | reads `snapshots/bodywork_systems.json` (what the systems ask of the bodywork and the controls: the sidepods' inlet, the panels' and the firewall's pass-throughs, the pedal tray's holes), so the reader imports nothing of the writer |
-| `fs_car.py` | the whole car in one project, from the stages' build functions (below) |
+| `fs_car.py` | the whole car in one project, from the stages' build functions (below); the car's sub-stages (`stage_car_*.py`, [the car's stages](#the-cars-stages)) run it, `car_stage.py` holds what they share |
 | `fs_laptime.py` | the generator's own lap-time, energy and cell-heating model (point-mass QSS) behind the accumulator and power-map decision; no app |
 | `cfd/` | the car's aerodynamics in OpenFOAM (external): the case made from the app's export of the car, its runs, forces and pictures; `cfd/aero_cfd.json` is what fs_laptime and the aero stage read ([its README](cfd/README.md), [aero](#aero-cfd)) |
 | `fs_car_mount.py`, `fs_mount.py`, `corner_mounting.py` | what holds every part to the frame (welds, bolts, press fits, clamps, the tabs and brackets they need) and where every part comes from (bought or made, with its output), as the car stage's last build step ([How the car is held together](#how-the-car-is-held-together)) |
@@ -176,7 +245,10 @@ Everything lands in `scratch/fs_ev/` (generated, untracked):
   not checked / not checkable and the stage and value that decided it, and
   the rules the stages checked that `fs_rules.py` does not carry.
 - `car.json`: the car's mass (as modelled and corrected), CoG, inertia,
-  splits, tilt, ground clearance, the clash sweep, the BOM, the renders.
+  splits, tilt, ground clearance, the clash sweep, the BOM, the renders:
+  the `car` stage's merge of its sub-stages' receipts (`car_parts.json` ..
+  `car_present.json`), whose projects are `cache/car_parts.lob`,
+  `cache/car_premount.lob`, `cache/car_mount.lob` and `car.lob`.
 - `car.lob` (the car), `fs_ev_bom.csv`, `renders/` (3/4 front, side, top, a
   section through the cockpit, `front_steer.mp4`).
 - `systems.json`: the systems' check in a copy of the car (`systems.lob`):
@@ -373,7 +445,7 @@ mass override.
 ## The car as measured (2026-12-07, the frame round)
 
 Mass, CoG and inertia are the app's: the assembly totals of `Car` and
-`Car with driver` (`stage_car.measure`), with the four planetaries'
+`Car with driver` (`stage_car_mass.measure`), with the four planetaries'
 point masses at the wheel centres added (they are not modelled yet). What
 a solid weighs where it is an envelope is a mass override set where its
 part is built, so the app's total is the car's: the motor 3.55 kg and the
@@ -1126,7 +1198,7 @@ builds and checks them (`controls.json`), the car builds the same.
 The whole car at static: a mesh-screened sweep over every level of the tree,
 then the exact boolean for each flagged pair, resolved to its leaves by
 their id chains (a bought bolt's occurrences all share its name): ~750 leaf
-pairs, ~5 min. Ten overlaps are by design (`stage_car.DESIGNED`: each
+pairs, ~5 min. Ten overlaps are by design (`stage_car_checks.DESIGNED`: each
 damper's shaft in its body, the pedal box's master cylinders, the driver
 stand-in, matched by its whole occurrence name: a substring match also
 exempted the `Driver safety` system and the `Driver harness`). 311 pairs touch: the suspension's joints (every ball on its
@@ -3091,7 +3163,7 @@ shaft eye. The mass stays Öhlins' 394 g without the spring (353 + 41, by
 override: the file is surfaces). The spherical bearings and pins in
 Öhlins' eyes are left out of the import (the joints' own GE 8 E and bolts
 are them; the overlap with Öhlins' 15.97 / 15.98 bores is a DESIGNED pair
-in `stage_car`), and the frame tab's clevis is opened to the eye's 12.7
+in `stage_car_checks`), and the frame tab's clevis is opened to the eye's 12.7
 mm lug plus 1 mm.
 
 **The layout is cleared on it** (`fs_hardpoints.DAMPER_ENV`, its shells'
@@ -3577,16 +3649,17 @@ the posts move.)
 
 `fs_dynamics.py` (no app) sets the springs, the anti-roll bars and the
 dampers' clicks against targets, and checks them on the car as measured;
-the car stage runs `check()` and writes `scratch/fs_ev/dynamics.json`, a
-rules row per target (`dyn ...` in the rules report) and each achieved
-value as a `dyn_*` project variable held by an `expression` requirement
-in the car (source `fs_dynamics.TARGETS`). `python3 fs_dynamics.py
+the `car_dynamics` stage runs `check()` and writes
+`scratch/fs_ev/dynamics.json`, a rules row per target (`dyn ...` in the
+rules report) and each achieved value held to its target
+(`fs_dynamics.TARGETS`) as a requirement row in its receipt
+(`requirement_rows`: the variable name, the value, the bound, the state). `python3 fs_dynamics.py
 --solve` chooses the setup from the catalogues; `SETUP` is the committed
 choice the suspension stage builds from (it reads no receipt), and a row
 fails when the solve would choose another.
 
-**Inputs**: the car stage's mass, CoG and roll inertia with the driver
-(car.json), the corners' mass and 35 % of the suspension's as unsprung
+**Inputs**: the car's mass, CoG and roll inertia with the driver
+(`car_mass`' receipt), the corners' mass and 35 % of the suspension's as unsprung
 (`fs_tilt`), the suspension stage's motion ratios, roll centres, roll
 camber and bar twist (the app's motion studies, suspension.json), the
 CFD's ClA and front share (cfd/aero_cfd.json), the tire's 114 N/mm
