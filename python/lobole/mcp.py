@@ -211,7 +211,10 @@ FEATURE_ROWS: list[tuple[tuple[str, ...], str]] = [
   the bodies are replicated — or is a cut or add Extrude or a Hole, whose
   tool is replicated and each copy cut or fused, so a hole patterns as a
   hole.
-  mirror: "parent_id"?: <DatumPlane id> or "base_plane": "xy"|"xz"|"yz"
+  mirror: "parent_id"?: <DatumPlane id> or "base_plane": "xy"|"xz"|"yz";
+          "sources"?: [<feature id>, ...] or "all_bodies"?: true in place of
+          source_id. A mirror KEEPS its seeds (their names, references and
+          mass); each copy is "<body> #m" (docs/modeling/README.md#mirror)
   linear: "axis": <axis ref>, "count": int, "count_expr"?: str,
           "spacing": num, "spacing_expr"?: str
   circular: "axis": <axis ref>, "count": int, "count_expr"?: str,

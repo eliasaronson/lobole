@@ -1164,16 +1164,20 @@ def check_moved(run, d, design, step_records):
 
 
 def check_mirror_result(orig_vol, orig_kinds, mirror_bodies, mirror_els,
-                        pat_id, ax, offset, orig_slack=0.0, mirror_slack=None):
+                        pat_id, ax, offset, orig_slack=0.0, mirror_slack=None,
+                        src_id=None):
     """Verify mirrored copy has identical volume and face counts by kind.
     Volumes agree within each side's slack (CONFUSION_MM): `orig_slack`
-    the source's, `mirror_slack` per body of `mirror_bodies`."""
+    the source's, `mirror_slack` per body of `mirror_bodies`. A mirror keeps
+    its seed (docs/modeling/README.md#mirror): the pair is the seed's bodies
+    (`src_id`'s) and the copies (`pat_id`'s)."""
     from collections import Counter
     slack = list(mirror_slack or [])
+    owners = {pat_id} if src_id is None else {pat_id, src_id}
     paired = [(b, eb, slack[i] if i < len(slack) else 0.0)
               for i, (b, eb) in enumerate(zip(mirror_bodies,
                                               mirror_els.get("bodies", [])))
-              if b["created_by"] == pat_id]
+              if b["created_by"] in owners]
     if len(paired) < 2:
         raise Failure("mirror", f"mirror produced {len(paired)} bodies, "
                       f"expected >= 2")
@@ -1242,7 +1246,8 @@ def check_mirror(run, mrng, final, orig_els):
         if not geom.get("valid", True):
             raise Failure("mirror", f"mirror invalid: {geom.get('bodies')}")
         check_mirror_result(orig_vol, orig_kinds, run.bodies(), run.elements(),
-                            pat_id, ax, offset, orig_slack, _volume_slack(run))
+                            pat_id, ax, offset, orig_slack, _volume_slack(run),
+                            src_id)
     except Failure as f:
         if f.cls in ("crash", "hang", "internal", "nonfinite", "mirror"):
             raise
@@ -2272,6 +2277,17 @@ def self_test():
         s_orig, None, {100: [(1000.0025, 1, 6, 1e-3)]}, 0))
     # 2. mirror
     m_seed = dict(box, created_by=51, bbox_min=[0, 0, 0], bbox_max=[10, 10, 10])
+    # The seed kept as its own feature's, the copy the mirror's.
+    check_mirror_result(1000.0, Counter({"plane": 6}),
+                        [dict(m_seed, created_by=100),
+                         dict(box, created_by=51, bbox_min=[30, 0, 0],
+                              bbox_max=[40, 10, 10])],
+                        {"bodies": [
+                            {"created_by": 100,
+                             "faces": [{"kind": "plane"}] * 6},
+                            {"created_by": 51,
+                             "faces": [{"kind": "plane"}] * 6}]},
+                        51, 0, 20.0, src_id=100)
     m_copy = dict(box, created_by=51, bbox_min=[30, 0, 0], bbox_max=[40, 10, 10])
     m_els = {"bodies": [
         {"created_by": 51, "faces": [{"kind": "plane"}] * 6},

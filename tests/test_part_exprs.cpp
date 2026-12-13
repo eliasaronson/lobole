@@ -470,6 +470,7 @@ const std::vector<std::pair<std::string, std::string>> kNotBindable = {
     {"Derived/bodies/*", "an id"},
     {"Derived/sketches/*", "an id"},
     {"ConvexHull/sources/*", "an id"},
+    {"Pattern/sources/*", "an id: a mirror's seeds"},
     {"Derived/snapshot/**", "the copy taken: derived outputs"},
     {"SweptVolume/assembly", "an id"},
     {"SweptVolume/studies/*", "an id"},
