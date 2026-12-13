@@ -755,6 +755,48 @@ TEST_CASE("A lens's own face never hides it from an eye it faces", "[sight]") {
   CHECK(res->lines > 0);
 }
 
+// A stated spacing is the samples' spacing: a finely tessellated body (a
+// sphere, every vertex once a sample) is sampled about once per cell of
+// that size and facing, and every fine sample still has one near it that
+// faces its way.
+TEST_CASE("A stated spacing thins a fine tessellation to that spacing",
+          "[sight]") {
+  World w;
+  auto doc = std::make_unique<Document>();
+  doc->AddFeature(
+      std::make_unique<SphereFeature>("Ball", glm::dvec3(0, 0, 0), 100.0));
+  doc->Regenerate();
+  w.parts[1] = std::move(doc);
+  AssemblyDocument top;
+  const uint64_t ballId =
+      top.AddOccurrence(Place("Ball", 1, OccurrenceRef::Part, {0, 0, 0}));
+  const auto scene = sight::Scene::Build(top, w.PartById(), w.AsmById());
+  REQUIRE(scene);
+  const auto items =
+      scene->ResolveItems({ballId}, {}, {}, false, false, "Ball");
+  REQUIRE(items);
+  sight::ResolvedRegion reg;
+  for (const size_t i : *items)
+    reg.leaves.push_back({i, {}, false});
+  reg.label = "ball";
+  std::vector<sight::SurfaceSample> fine, thin;
+  REQUIRE(scene->SampleRegions({reg}, 0.0, fine));
+  REQUIRE(scene->SampleRegions({reg}, 25.0, thin));
+  const double area = 4.0 * std::numbers::pi * 100.0 * 100.0;
+  INFO("fine " << fine.size() << ", thinned " << thin.size());
+  CHECK(thin.size() * 3 < fine.size());
+  CHECK(static_cast<double>(thin.size()) >= area / (25.0 * 25.0) / 2.0);
+  CHECK(static_cast<double>(thin.size()) <= 8.0 * area / (25.0 * 25.0));
+  for (const sight::SurfaceSample& f : fine) {
+    const bool near = std::any_of(
+        thin.begin(), thin.end(), [&](const sight::SurfaceSample& t) {
+          return glm::length(t.pos - f.pos) <= 25.0 * std::sqrt(3.0) + 1e-6 &&
+                 glm::dot(t.normal, f.normal) > 0.5;
+        });
+    REQUIRE(near);
+  }
+}
+
 TEST_CASE("TSAL-sized cost check: 20 000 points x 100 samples over 200+ "
           "occurrences",
           "[sight][slow]") {
@@ -793,8 +835,9 @@ TEST_CASE("TSAL-sized cost check: 20 000 points x 100 samples over 200+ "
   toReg.leaves = *leaves;
   toReg.label = "Lamp";
   std::vector<sight::SurfaceSample> toSamples;
-  // ~100 samples on the 10 x 10 lens face -> spacing ~1.1 mm gives 100 samples.
-  auto sp = scene->SampleRegions({toReg}, 1.1, toSamples);
+  // 100 samples on the 10 x 10 lens face: a stated spacing is one sample a
+  // cell, and 1 mm cells over it give at least 100.
+  auto sp = scene->SampleRegions({toReg}, 1.0, toSamples);
   REQUIRE(sp);
   // Trim or verify ~100 samples.
   if (toSamples.size() > 100)

@@ -1136,13 +1136,34 @@ Scene::SampleRegions(const std::vector<ResolvedRegion>& regions,
 
   std::unordered_set<SampleQuantKey, SampleQuantHash> seen;
   seen.reserve(tris.size() * 3);
+  // A spacing the caller states is the samples' spacing: one sample per
+  // cell of that size and per facing (the normal to half a unit, so the two
+  // faces of a sheet and the sides of a cable stay apart). Without it every
+  // tessellation vertex was a sample too, and a finely tessellated part --
+  // a driver's limbs, a box's glands -- gave tens of thousands whatever the
+  // spacing (docs/inspect/README.md#line-of-sight). A defaulted spacing
+  // keeps them all: it is a region's box over ten, coarser than its
+  // features.
+  const bool thin = spacingMm > 0.0;
+  const auto keyOf = [&](const glm::dvec3& pos, const glm::dvec3& un) {
+    if (!thin)
+      return QuantizeSample(pos, un);
+    const auto cell = [&](double v) {
+      return static_cast<int64_t>(std::floor(v / usedSpacing));
+    };
+    const auto face = [](double v) {
+      return static_cast<int64_t>(std::llround(v * 2.0));
+    };
+    return SampleQuantKey{cell(pos.x), cell(pos.y), cell(pos.z),
+                          face(un.x),  face(un.y),  face(un.z)};
+  };
   const auto emit = [&](const glm::dvec3& pos, const glm::dvec3& norm,
                         double defl, size_t itemIndex) {
     const double nl = glm::length(norm);
     if (nl <= 1e-12)
       return;
     const glm::dvec3 un = norm / nl;
-    if (!seen.emplace(QuantizeSample(pos, un)).second)
+    if (!seen.emplace(keyOf(pos, un)).second)
       return;
     SurfaceSample s;
     s.pos = pos;

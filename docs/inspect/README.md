@@ -1819,7 +1819,11 @@ the active assembly (`src/core/MeasureSight.{h,cpp}`,
   and those after the first that holds on the meshes alone are not counted
   in `lines` or `refined`, so both are the same on any number of cores. Geometry regions are sampled on
   their tessellation vertices and triangle interiors at `spacing_mm`
-  (defaulting from the region's own box), counting only samples that face the
+  (defaulting from the region's own box); a spacing the caller states is
+  the samples' spacing, one sample per cell of that size and facing (the
+  normal to half a unit), where every vertex of a finely tessellated part
+  -- a driver's limbs, a box's glands -- was once a sample whatever the
+  spacing (18 000 off one junction box at 25 mm), counting only samples that face the
   other end and ending a deflection short of the target so a body's own cap
   can hide its face. A sample sits on a chord of its face, up to a
   deflection inside the true surface, so a line leaves it (and arrives at
