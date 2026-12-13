@@ -10,6 +10,7 @@
 #include "remote/RemoteCatalog.h"
 #include "remote/RemoteServer.h"
 #include "remote/results/ProjectResults.h"
+#include "ui/OpeningActions.h"
 #include "ui/SimRunActions.h"
 
 #include "remote/InstanceRegistry.h"
@@ -32,6 +33,7 @@
 #include "core/Expression.h"
 #include "core/MassProps.h"
 #include "core/Measure.h"
+#include "core/Opening.h"
 #include "core/drawing/DrawingExport.h"
 #include "core/features/CamProfileFeature.h"
 #include "core/features/DatumAxisFeature.h"
@@ -1955,6 +1957,7 @@ json RemoteServer::HandleSemantic(const Request& request, ui::AppState& state,
     out.joint_kinds = DocumentIO::JointKindNames();
     out.route_kinds = ContractVocabulary("route_kinds")->values;
     out.route_type_kinds = ContractVocabulary("route_type_kinds")->values;
+    out.opening_shapes = ContractVocabulary("opening_shapes")->values;
     {
       std::map<std::string, std::string>& units =
           out.constraint_value_units.emplace();
@@ -3554,13 +3557,18 @@ remote::BatchAnswer RemoteServer::RunBatch(ui::AppState& state,
       subRequest.params = subParams;
       const Document* subDoc = state.document.get();
       const uint64_t subStamp = subDoc ? subDoc->SaveStamp() : 0;
+      const uint64_t subOpenings =
+          subDoc ? ui::OpeningFeaturesDigest(*subDoc) : 0;
       json r = HandleSemantic(subRequest, state, subHandled, subP);
-      // A route's part is its route's to write, inside a batch too.
-      if (state.document.get() == subDoc)
-        if (const std::string why =
-                remote::RoutePartEditRefusal(state, subDoc, subStamp);
-            !why.empty())
+      // A route's part is its route's to write, and an opening's feature
+      // its assembly's, inside a batch too.
+      if (state.document.get() == subDoc) {
+        std::string why = remote::RoutePartEditRefusal(state, subDoc, subStamp);
+        if (why.empty())
+          why = ui::OpeningEditRefusal(state, subDoc, subOpenings);
+        if (!why.empty())
           throw std::runtime_error(why);
+      }
       if (!subHandled)
         throw std::runtime_error(
             "'" + sub +
@@ -3829,6 +3837,10 @@ const remote::contract::Vocabulary* ContractVocabulary(std::string_view name) {
                                   route::KindName(RouteKind::Rigid), "wire",
                                   "sleeve"},
                                  ""};
+        v["opening_shapes"] = {{opening::ShapeName(OpeningShape::Round),
+                                opening::ShapeName(OpeningShape::Outline),
+                                opening::ShapeName(OpeningShape::Rect)},
+                               ""};
         v["material_slugs"] = {CADMaterials::MaterialLibrary::AllSlugs(), ""};
         std::vector<std::string> views;
         for (const conv::NamedView& view : conv::kNamedViews)

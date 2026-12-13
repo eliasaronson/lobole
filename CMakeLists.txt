@@ -435,6 +435,7 @@ set(core_sources
     src/core/features/FoldFeature.cpp
     src/core/features/CornerReliefFeature.cpp
     src/core/features/NormalCutFeature.cpp
+    src/core/features/OpeningFeature.cpp
     src/core/features/RefoldFeature.cpp
     src/core/sheet/Unfold.cpp
     src/core/sheet/Flange.cpp
@@ -455,6 +456,7 @@ set(core_sources
     src/core/Route.cpp
     src/core/RouteSolve.cpp
     src/core/RouteField.cpp
+    src/core/Opening.cpp
     src/core/RouteSites.cpp
     src/core/RouteMotion.cpp
     src/core/RouteHermite.cpp
@@ -1159,6 +1161,7 @@ set(app_sources
     src/ui/FastenerActions.cpp
     src/ui/BoltLoads.cpp
     src/ui/RouteActions.cpp
+    src/ui/OpeningActions.cpp
     src/ui/RouteClips.cpp
     src/ui/HarnessDrawing.cpp
     src/ui/RoutePanel.cpp

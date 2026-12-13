@@ -7,6 +7,7 @@
 #include "core/ElementMap.h"
 #include "core/ExprValue.h"
 #include "core/MassBasis.h"
+#include "core/OpeningCut.h"
 #include "core/Route.h"
 #include "core/Units.h"
 #include "core/sketch/ExternalPrint.h"
@@ -570,6 +571,54 @@ struct Route {
         return &n;
     return nullptr;
   }
+};
+
+namespace opening {
+struct Report; // core/Opening.h
+}
+
+// What passes through an opening: a route of this assembly (a tree's one
+// `branch`, by its index in the solve's branches, or all of it), or a placed
+// part -- or a sub-assembly, for everything in it.
+struct OpeningThrough {
+  uint64_t route = 0;
+  std::optional<size_t> branch;
+  uint64_t occurrenceId = 0; // when `route` is 0
+  std::vector<uint64_t> innerPath;
+  bool operator==(const OpeningThrough&) const = default;
+};
+
+// An OPENING (docs/assemblies/routing.md#openings): a hole in a panel where
+// something passes through it, sized to what passes with a gap round it. An
+// object of the assembly like a route, in the same id space, snapshotted by
+// assembly undo; solved after the mates and the routes, and written into
+// the panel's part as its Opening feature (ui::SyncOpenings).
+struct Opening {
+  uint64_t id = 0;
+  std::string name;
+  // The panel: the occurrence that places it (a part, or with `panelPath`
+  // a part inside a sub-assembly), and in a part of several bodies the one
+  // cut, by the id of the feature that created it (0: the one crossed).
+  uint64_t panelOccurrence = 0;
+  std::vector<uint64_t> panelPath;
+  uint64_t panelBody = 0;
+  std::vector<OpeningThrough> through;
+  // The gap left all round. Unset: a route's own clearance_mm; with
+  // neither stated it is refused.
+  std::optional<double> clearanceMm;
+  // Unset: round for a route, outline for a part.
+  std::optional<OpeningShape> shape;
+  // Two outlines of one panel with less material between them are made
+  // one. Unset: twice the panel's thickness there.
+  std::optional<double> minWebMm;
+
+  // Transient (never saved). `error`: why it does not solve where things
+  // now stand -- the feature keeps its last outline. `solvedKey`: the hash
+  // of what its last solve read; unchanged, nothing is solved or written.
+  // `report`: that solve's crossings, outlines and checks.
+  std::string error;
+  uint64_t solvedKey = 0;
+  std::shared_ptr<const opening::Report> report;
 };
 
 // A weld or a braze makes the two one piece (a weldment): what the BOM and an
@@ -1166,6 +1215,15 @@ public:
   Route* FindRouteById(uint64_t id);
   const Route* FindRouteById(uint64_t id) const;
 
+  // Openings (docs/assemblies/routing.md#openings): the same id space and
+  // discipline.
+  const std::vector<Opening>& GetOpenings() const { return m_openings; }
+  std::vector<Opening>& GetOpenings() { return m_openings; }
+  uint64_t AddOpening(Opening opening);
+  bool RemoveOpening(uint64_t id);
+  Opening* FindOpeningById(uint64_t id);
+  const Opening* FindOpeningById(uint64_t id) const;
+
   const std::vector<MotionStudy>& GetMotionStudies() const {
     return m_motionStudies;
   }
@@ -1318,6 +1376,7 @@ private:
   std::vector<MotionStudy> m_motionStudies;
   std::vector<ClearanceAssertion> m_assertions;
   std::vector<Route> m_routes;
+  std::vector<Opening> m_openings;
   std::vector<MassItem> m_massItems;
   std::vector<MassGroup> m_massGroups;
   std::vector<Configuration> m_configurations;

@@ -1216,6 +1216,8 @@ TEST_CASE("every feature reference is reported by VisitFeatureRefs",
       "key",                 // derived::Taken: the same content key
       "planeRefSketch",      // Sketch: a SOURCE sketch id, within the
                              // Derived its planeRef names (reported)
+      "assembly",            // Opening: the assembly's part SLOT that
+                             // writes it, not a feature
   };
 
   std::vector<std::string> problems;

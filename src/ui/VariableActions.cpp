@@ -183,9 +183,8 @@ size_t SolveAssembliesPlacing(AppState& state, std::set<uint64_t> changed,
     } else {
       (void)assembly::Solve(*a, partById, asmById);
       a->BumpVersion();
-      // Its routes follow the placements that moved.
-      if (!a->GetRoutes().empty())
-        (void)SyncRoutes(state, *a, state.parts[i].id);
+      // Its routes and openings follow the placements that moved.
+      (void)SyncRoutes(state, *a, state.parts[i].id);
     }
     changed.insert(state.parts[i].id);
   }

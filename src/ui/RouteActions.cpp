@@ -23,6 +23,7 @@
 #include "ui/BackgroundJobs.h"
 #include "ui/DocumentSlots.h"
 #include "ui/FeatureBuildJob.h"
+#include "ui/OpeningActions.h"
 
 #include <algorithm>
 #include <atomic>
@@ -546,6 +547,9 @@ void ApplyRouteJob(AppState& state, RouteJob& job, bool cancelled,
     asmDoc.BumpVersion(); // what it places changed shape: resync
   LOG_INFO("routes: {} solved off the frame landed, {} written, {} errored",
            solved, report.written, report.errored);
+  // The openings these runs pass through
+  // (docs/assemblies/routing.md#openings).
+  (void)SyncOpenings(state, asmDoc, slot);
 }
 
 } // namespace
@@ -638,7 +642,7 @@ void CollectPlacedParts(AppState& state, OccurrenceRef kind, uint64_t id,
 std::set<uint64_t> RouteInputParts(AppState& state,
                                    const AssemblyDocument& asmDoc) {
   std::set<uint64_t> parts;
-  if (asmDoc.GetRoutes().empty())
+  if (asmDoc.GetRoutes().empty() && asmDoc.GetOpenings().empty())
     return parts;
   // What a route reads (docs/assemblies/routing.md#solving-off-the-frame):
   // the frames and points of the occurrences its nodes name, where those
@@ -689,6 +693,11 @@ std::set<uint64_t> RouteInputParts(AppState& state,
     for (const RouteNode& n : r.nodes)
       roots.insert(groups.Find(n.at.occurrenceId));
   }
+  // An opening reads its panel's body and the bodies of the parts it lets
+  // through, where they stand (docs/assemblies/routing.md#openings); the
+  // routes it lets through are routes above.
+  for (const uint64_t occ : OpeningOccurrences(asmDoc))
+    roots.insert(groups.Find(occ));
   std::set<uint64_t> assemblies;
   for (const Occurrence& o : asmDoc.GetOccurrences())
     if (everything || roots.contains(groups.Find(o.id)))
@@ -711,7 +720,8 @@ std::set<uint64_t> RouteInputParts(AppState& state,
 }
 
 bool RouteInputsBuilding(AppState& state, const AssemblyDocument& asmDoc) {
-  if (asmDoc.GetRoutes().empty() || !AnyFeatureBuildPending(state))
+  if ((asmDoc.GetRoutes().empty() && asmDoc.GetOpenings().empty()) ||
+      !AnyFeatureBuildPending(state))
     return false;
   for (const uint64_t slot : RouteInputParts(state, asmDoc))
     if (const Document* d = FeatureBuildDoc(state, slot);
@@ -748,7 +758,9 @@ bool ReadsRoutes(const std::string& method) {
       "get_state",         "bom",
       "export_bom",        "check_requirements",
       "render_sheet",      "export_drawing",
-      "route_clip_sites",  "clip_route"};
+      "route_clip_sites",  "clip_route",
+      "add_opening",       "set_opening",
+      "remove_opening",    "list_openings"};
   return kMethods.contains(method);
 }
 
@@ -792,11 +804,15 @@ void PollDeferredRouteSolves(AppState& state) {
 RouteSyncReport SyncRoutes(AppState& state, AssemblyDocument& asmDoc,
                            uint64_t asmSlotId) {
   RouteSyncReport report;
-  if (asmDoc.GetRoutes().empty())
+  // The openings after the routes they let through
+  // (docs/assemblies/routing.md#openings); none of either costs a test.
+  if (asmDoc.GetRoutes().empty() && asmDoc.GetOpenings().empty()) {
+    (void)SyncOpenings(state, asmDoc, asmSlotId);
     return report;
+  }
   // A solve in place first lands one running off the frame: the routes it
   // solved are current then, and are not solved twice.
-  if (!g_offFrame)
+  if (!g_offFrame && !asmDoc.GetRoutes().empty())
     LandRouteSolves(state);
   if (RouteInputsBuilding(state, asmDoc)) {
     // A part the routes read (RouteInputParts) still lacks its finished
@@ -924,6 +940,8 @@ RouteSyncReport SyncRoutes(AppState& state, AssemblyDocument& asmDoc,
   if (!deferred.empty())
     StartRouteJob(state, asmDoc, asmSlotId, std::move(deferred),
                   leaves ? &*leaves : nullptr);
+  else // with routes still solving, when their job lands
+    (void)SyncOpenings(state, asmDoc, asmSlotId);
   if (built > 0)
     LOG_INFO("routes: {} of {} solved, {} written, in {:.1f} ms (the "
              "bodies flattened in {:.1f} ms)",

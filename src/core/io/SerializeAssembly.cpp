@@ -8,6 +8,7 @@
 #include "core/InputHash.h"
 #include "core/MotionStudy.h"
 #include "core/Occurrence.h"
+#include "core/Opening.h"
 #include "core/PatternMate.h" // IsPatternMate
 #include "core/RouteSolve.h"
 
@@ -1861,6 +1862,104 @@ Route RouteFromJson(const json& j) {
     if (std::string why = route::ShapeRefusal(r); !why.empty())
       throw std::runtime_error(what + ": " + why);
   return r;
+}
+
+// An opening (vNEXT, docs/assemblies/routing.md#saved-form): its panel, what
+// passes through it, its clearance, shape and web.
+json OpeningToJson(const Opening& o) {
+  json j;
+  j["type"] = "Opening";
+  j["id"] = o.id;
+  j["name"] = o.name;
+  json panel = {{"occurrence", o.panelOccurrence}};
+  if (!o.panelPath.empty())
+    panel["inner_path"] = o.panelPath;
+  if (o.panelBody != 0)
+    panel["body_id"] = o.panelBody;
+  j["panel"] = std::move(panel);
+  json through = json::array();
+  for (const OpeningThrough& t : o.through) {
+    json tj;
+    if (t.route != 0) {
+      tj["route"] = t.route;
+      if (t.branch)
+        tj["branch"] = *t.branch;
+    } else {
+      tj["occurrence"] = t.occurrenceId;
+      if (!t.innerPath.empty())
+        tj["inner_path"] = t.innerPath;
+    }
+    through.push_back(std::move(tj));
+  }
+  j["through"] = std::move(through);
+  if (o.clearanceMm)
+    j["clearance_mm"] = *o.clearanceMm;
+  if (o.shape)
+    j["shape"] = opening::ShapeName(*o.shape);
+  if (o.minWebMm)
+    j["min_web_mm"] = *o.minWebMm;
+  return j;
+}
+
+Opening OpeningFromJson(const json& j) {
+  readctx::RequireTag(j, "Opening", "opening");
+  readctx::RefuseUnknownKeys(j,
+                             {"type", "id", "name", "panel", "through",
+                              "clearance_mm", "shape", "min_web_mm"},
+                             "opening");
+  Opening o;
+  o.id = j.at("id").get<uint64_t>();
+  o.name = j.value("name", std::string{});
+  const std::string what = "opening " + std::to_string(o.id);
+  const json& pj = j.at("panel");
+  readctx::RefuseUnknownKeys(pj, {"occurrence", "inner_path", "body_id"},
+                             what + " panel");
+  o.panelOccurrence = pj.at("occurrence").get<uint64_t>();
+  if (pj.contains("inner_path"))
+    o.panelPath = pj.at("inner_path").get<std::vector<uint64_t>>();
+  o.panelBody = pj.value("body_id", uint64_t{0});
+  for (const json& tj : j.at("through")) {
+    readctx::RefuseUnknownKeys(
+        tj, {"route", "branch", "occurrence", "inner_path"}, what + " through");
+    OpeningThrough t;
+    if (tj.contains("route") == tj.contains("occurrence"))
+      throw std::runtime_error(what + ": each of `through` names a `route` "
+                                      "or an `occurrence`, one of them");
+    if (tj.contains("route")) {
+      t.route = tj.at("route").get<uint64_t>();
+      if (tj.contains("branch"))
+        t.branch = tj.at("branch").get<size_t>();
+      if (tj.contains("inner_path"))
+        throw std::runtime_error(what + ": a route takes no `inner_path`");
+    } else {
+      t.occurrenceId = tj.at("occurrence").get<uint64_t>();
+      if (tj.contains("branch"))
+        throw std::runtime_error(what + ": a part takes no `branch`");
+      if (tj.contains("inner_path"))
+        t.innerPath = tj.at("inner_path").get<std::vector<uint64_t>>();
+    }
+    o.through.push_back(std::move(t));
+  }
+  if (o.through.empty())
+    throw std::runtime_error(what + ": nothing passes through it");
+  if (j.contains("clearance_mm")) {
+    o.clearanceMm = j.at("clearance_mm").get<double>();
+    if (!(*o.clearanceMm >= 0.0))
+      throw std::runtime_error(what + ": clearance_mm is 0 or more");
+  }
+  if (j.contains("shape")) {
+    const std::string sh = j.at("shape").get<std::string>();
+    o.shape = opening::ShapeFromName(sh);
+    if (!o.shape)
+      throw std::runtime_error(what + ": unknown shape '" + sh +
+                               "' (expected " + opening::ShapeNames() + ")");
+  }
+  if (j.contains("min_web_mm")) {
+    o.minWebMm = j.at("min_web_mm").get<double>();
+    if (!(*o.minWebMm > 0.0))
+      throw std::runtime_error(what + ": min_web_mm is over 0");
+  }
+  return o;
 }
 
 json MotionStudyToJson(const MotionStudy& s) {

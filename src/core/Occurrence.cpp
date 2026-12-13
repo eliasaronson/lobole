@@ -498,6 +498,37 @@ const Route* AssemblyDocument::FindRouteById(uint64_t id) const {
   return nullptr;
 }
 
+uint64_t AssemblyDocument::AddOpening(Opening opening) {
+  opening.id = m_nextId++;
+  m_openings.push_back(std::move(opening));
+  m_version++;
+  return m_openings.back().id;
+}
+
+bool AssemblyDocument::RemoveOpening(uint64_t id) {
+  const auto it = std::find_if(m_openings.begin(), m_openings.end(),
+                               [id](const Opening& o) { return o.id == id; });
+  if (it == m_openings.end())
+    return false;
+  m_openings.erase(it);
+  m_version++;
+  return true;
+}
+
+Opening* AssemblyDocument::FindOpeningById(uint64_t id) {
+  for (Opening& o : m_openings)
+    if (o.id == id)
+      return &o;
+  return nullptr;
+}
+
+const Opening* AssemblyDocument::FindOpeningById(uint64_t id) const {
+  for (const Opening& o : m_openings)
+    if (o.id == id)
+      return &o;
+  return nullptr;
+}
+
 uint64_t AssemblyDocument::AddMotionStudy(MotionStudy study) {
   study.id = m_nextId++;
   m_motionStudies.push_back(std::move(study));

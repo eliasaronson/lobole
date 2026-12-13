@@ -1122,6 +1122,7 @@ struct DescribeAnswer {
   std::optional<std::vector<std::string>> joint_kinds;
   std::optional<std::vector<std::string>> route_kinds;
   std::optional<std::vector<std::string>> route_type_kinds;
+  std::optional<std::vector<std::string>> opening_shapes;
   std::optional<std::map<std::string, std::string>> constraint_value_units;
   std::optional<std::vector<std::string>> extrude_modes;
   std::optional<std::vector<std::string>> extrude_end_modes;
@@ -1134,8 +1135,8 @@ struct DescribeAnswer {
 LOBOLE_RESULT(DescribeAnswer, app, api_version, document_format_version,
               methods, inspection_contract, feature_types, sketch_entity_types,
               constraint_kinds, mate_types, relation_kinds, joint_kinds,
-              route_kinds, route_type_kinds, constraint_value_units,
-              extrude_modes, extrude_end_modes, drawing_dim_kinds, axis_kinds,
-              material_slugs, materials, views)
+              route_kinds, route_type_kinds, opening_shapes,
+              constraint_value_units, extrude_modes, extrude_end_modes,
+              drawing_dim_kinds, axis_kinds, material_slugs, materials, views)
 
 } // namespace remote

@@ -3977,6 +3977,42 @@ class Asm(_Tab):
                 kw[k] = float(v)
         return Route(self, self.app.add_route(**kw))
 
+    def opening(self, panel, *through, clearance_mm=None, shape=None,
+                min_web_mm=None, name=None, body_id=None) -> dict[str, Any]:
+        """Cut an opening through `panel` (an occurrence) where each of
+        `through` -- a Route, an occurrence, or a dict `{route, branch?}` /
+        `{occurrence, inner_path?}` -- passes it
+        (docs/assemblies/routing.md#openings). `clearance_mm` is the gap
+        left all round (unset: a route's own clearance_mm; with neither it
+        is refused); `shape` round, outline or rect; `body_id` names the
+        body in a part of several. The assembly writes the cut into the
+        panel's part and moves it when what passes moves. Returns the
+        opening as add_opening answers it: its crossings (with `gap_mm`,
+        the gap actually left) and outlines."""
+        self.activate()
+
+        def ref(x):
+            if isinstance(x, dict) and ("route" in x or "occurrence" in x):
+                return dict(x)
+            if isinstance(x, Route):
+                return {"route": x["id"]}
+            return {"occurrence": getattr(x, "id", x)}
+
+        p = {"occurrence": getattr(panel, "id", panel)}
+        if body_id is not None:
+            p["body_id"] = int(body_id)
+        kw: dict[str, Any] = {"panel": p,
+                              "through": [ref(t) for t in through]}
+        if name:
+            kw["name"] = name
+        if shape:
+            kw["shape"] = shape
+        for k, v in (("clearance_mm", clearance_mm),
+                     ("min_web_mm", min_web_mm)):
+            if v is not None:
+                kw[k] = float(v)
+        return self.app.add_opening(**kw)
+
     def solve(self) -> SolveAssemblyResult:
         """Run the mate solver. Always answers errored_mates, placed,
         occurrences, placed_by_mates, placed_by_transform and mates[]; the

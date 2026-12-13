@@ -1830,6 +1830,10 @@ public:
 
   void Undo(Document& doc) override { m_feature = doc.RemoveFeature(m_index); }
 
+  void ShiftFeatureIndices(size_t at, int delta) override {
+    ShiftIndex(m_index, at, delta);
+  }
+
 private:
   std::unique_ptr<Feature> m_feature;
   std::function<void(Feature&)> m_prepare;

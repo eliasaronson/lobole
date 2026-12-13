@@ -9,16 +9,19 @@
 #include "core/DatumFrame.h"
 #include "core/Document.h"
 #include "core/MotionStudy.h"
+#include "core/Opening.h"
 #include "core/Route.h"
 #include "core/RouteMotion.h"
 #include "core/RouteSites.h"
 #include "core/RouteSolve.h"
 #include "core/features/FrameFeature.h"
+#include "core/features/OpeningFeature.h"
 #include "ui/AppActionsInternal.h"
 #include "ui/AppState.h"
 #include "ui/AssemblyActions.h"
 #include "ui/DocumentSlots.h" // PartIdByName
 #include "ui/MotionActions.h"
+#include "ui/OpeningActions.h"
 #include "ui/RouteActions.h"
 #include "ui/VariableActions.h"
 
@@ -282,6 +285,46 @@ static constexpr MethodDoc RoutingMethods[] = {
      "max_stand_off_mm?:number>=0, keep_clear?:any[], spacer?:object, "
      "fasten?:object, study?:int, dry_run?:bool",
      NotInBatch, Returns<RouteClipped>()},
+    {"add_opening",
+     "Cut an opening through `panel` where `through` passes it "
+     "(docs/assemblies/routing.md#openings): panel {occurrence (id or name), "
+     "inner_path?, body_id? (the feature that made the body, needed in a "
+     "part of several)}, through [{route (id or name), branch?} | "
+     "{occurrence, inner_path?}]. `clearance_mm` is the gap left all round; "
+     "unset, a route's own clearance_mm; with neither the call is refused. "
+     "`shape` round (a route's default: the smallest circle round the "
+     "section), outline (a part's default: the section grown by the "
+     "clearance) or rect (its box in the face's directions). Openings of "
+     "one body nearer than `min_web_mm` (unset: twice the wall) are made "
+     "one; an outline past the face's edge is a notch. The assembly writes "
+     "the cut into the panel's part as an Opening feature, rewritten when "
+     "what passes moves. Refused, changing nothing, when it would not solve "
+     "(nothing crosses: named, with its distance). Returns the opening with "
+     "its crossings {at_mm, normal, angle_deg, thickness_mm, gap_mm (the "
+     "gap actually left, on the built panel)} and outlines {area_mm2, notch, "
+     "web_to_edge_mm, web_to_other_mm, open_fraction}, and the assembly's "
+     "errored_openings. Not in a batch: it rewrites the panel's part.",
+     "panel:object, through:object[], name?:string, "
+     "clearance_mm?:number>=0, shape?:@opening_shapes, "
+     "min_web_mm?:number>0",
+     NotInBatch, Returns<OpeningAnswer>()},
+    {"set_opening",
+     "Change opening `opening` (id or name): any of add_opening's fields; "
+     "`through` replaces the list. Refused, changing nothing, as "
+     "add_opening. Returns the opening, as add_opening does.",
+     "opening:int|string, panel?:object, through?:object[], name?:string, "
+     "clearance_mm?:number>=0, shape?:@opening_shapes, "
+     "min_web_mm?:number>0",
+     NotInBatch, Returns<OpeningAnswer>()},
+    {"remove_opening",
+     "Remove opening `opening` (id or name): its cut leaves the panel's "
+     "part, and the Opening feature with it when it cut nothing else. One "
+     "undo step. Not in a batch: it rewrites the panel's part.",
+     "opening:int|string", NotInBatch, Returns<OpeningRemoved>()},
+    {"list_openings",
+     "The active assembly's openings, each as add_opening answers it, and "
+     "the errored ones with why (an opening in error keeps its last cut).",
+     "", Deferrable, Returns<OpeningList>()},
     {"remove_route",
      "Remove route `route` (id or name), with its part and that part's "
      "placement. One undo step brings all three back. Not in a batch: it "
@@ -766,6 +809,215 @@ const Route& RouteArg(const AssemblyDocument& a, const json& v) {
         (have.empty() ? std::string("none") : KnownList(have)));
   }
   return *r;
+}
+
+// --- openings ---------------------------------------------------------------
+
+std::array<double, 3> Arr(const glm::dvec3& v) { return {v.x, v.y, v.z}; }
+
+std::vector<ErroredOpening> ErroredOpeningsOf(const ui::AppState& state) {
+  std::vector<ErroredOpening> out;
+  if (state.assembly)
+    for (const Opening& o : state.assembly->GetOpenings())
+      if (!o.error.empty())
+        out.push_back({o.id, o.name, o.error});
+  return out;
+}
+
+const Opening& OpeningArg(const AssemblyDocument& a, const json& v) {
+  const Opening* o = nullptr;
+  if (v.is_number_unsigned())
+    o = a.FindOpeningById(v.get<uint64_t>());
+  else if (v.is_string())
+    o = UniqueNamed(
+        a.GetOpenings(), v.get<std::string>(), "opening",
+        [](const Opening& x) -> const std::string& { return x.name; },
+        [](const Opening& x) { return x.id; });
+  if (o == nullptr) {
+    std::vector<std::string> have;
+    for (const Opening& x : a.GetOpenings())
+      have.push_back(std::to_string(x.id) + " '" + x.name + "'");
+    throw std::runtime_error(
+        "no opening " + v.dump() + " here; openings: " +
+        (have.empty() ? std::string("none") : KnownList(have)));
+  }
+  return *o;
+}
+
+std::vector<uint64_t> InnerPathArg(const json& v, const std::string& what) {
+  if (!v.is_array())
+    throw std::runtime_error(what + ": inner_path is a list of ids");
+  std::vector<uint64_t> out;
+  for (const json& x : v) {
+    if (!x.is_number_unsigned())
+      throw std::runtime_error(what + ": inner_path is a list of ids");
+    out.push_back(x.get<uint64_t>());
+  }
+  return out;
+}
+
+void RefuseKeys(const json& j, const std::vector<std::string>& keys,
+                const std::string& what) {
+  if (!j.is_object())
+    throw std::runtime_error(what + " is an object of " + KnownList(keys));
+  for (auto it = j.begin(); it != j.end(); ++it)
+    if (std::find(keys.begin(), keys.end(), it.key()) == keys.end())
+      throw std::runtime_error(what + ": unknown key '" + it.key() +
+                               "' (it takes " + KnownList(keys) + ")");
+}
+
+// An opening's `panel`.
+void ReadPanel(const AssemblyDocument& a, const json& j, Opening& o) {
+  RefuseKeys(j, {"occurrence", "inner_path", "body_id"}, "panel");
+  if (!j.contains("occurrence"))
+    throw std::runtime_error("panel needs `occurrence`");
+  o.panelOccurrence = OccurrenceArg(a, j.at("occurrence"), "panel")->id;
+  o.panelPath = j.contains("inner_path")
+                    ? InnerPathArg(j.at("inner_path"), "panel")
+                    : std::vector<uint64_t>{};
+  o.panelBody = 0;
+  if (j.contains("body_id")) {
+    if (!j.at("body_id").is_number_unsigned())
+      throw std::runtime_error("panel: body_id is a feature id");
+    o.panelBody = j.at("body_id").get<uint64_t>();
+  }
+}
+
+// An opening's `through`, replacing the list.
+void ReadThrough(const AssemblyDocument& a, const json& list, Opening& o) {
+  if (!list.is_array() || list.empty())
+    throw std::runtime_error(
+        "through is a list of {route, branch?} and {occurrence, "
+        "inner_path?}, at least one");
+  o.through.clear();
+  for (size_t i = 0; i < list.size(); i++) {
+    const json& j = list[i];
+    const std::string what = "through[" + std::to_string(i) + "]";
+    if (!j.is_object() || j.contains("route") == j.contains("occurrence"))
+      throw std::runtime_error(what + " is {route, branch?} or "
+                                      "{occurrence, inner_path?}");
+    OpeningThrough t;
+    if (j.contains("route")) {
+      RefuseKeys(j, {"route", "branch"}, what);
+      t.route = RouteArg(a, j.at("route")).id;
+      if (j.contains("branch")) {
+        if (!j.at("branch").is_number_unsigned())
+          throw std::runtime_error(what + ": branch is an index");
+        t.branch = j.at("branch").get<size_t>();
+      }
+    } else {
+      RefuseKeys(j, {"occurrence", "inner_path"}, what);
+      t.occurrenceId = OccurrenceArg(a, j.at("occurrence"), what)->id;
+      if (j.contains("inner_path"))
+        t.innerPath = InnerPathArg(j.at("inner_path"), what);
+    }
+    o.through.push_back(std::move(t));
+  }
+}
+
+// The rest of an opening's fields, each when given.
+void ReadOpeningFields(const RpcParams& p, Opening& o) {
+  if (p.contains("name"))
+    o.name = p.at("name").get<std::string>();
+  if (p.contains("clearance_mm"))
+    o.clearanceMm = p.at("clearance_mm").get<double>();
+  if (p.contains("shape")) {
+    const std::string sh = p.at("shape").get<std::string>();
+    o.shape = opening::ShapeFromName(sh);
+    if (!o.shape)
+      throw std::runtime_error("shape is one of " + opening::ShapeNames() +
+                               ", not '" + sh + "'");
+  }
+  if (p.contains("min_web_mm"))
+    o.minWebMm = p.at("min_web_mm").get<double>();
+}
+
+OpeningRow OpeningRowOf(ui::AppState& state, AssemblyDocument& a, Opening& o) {
+  const uint64_t asmSlot =
+      state.parts[static_cast<size_t>(state.activePart)].id;
+  ui::EnsureOpeningReport(state, a, asmSlot, o);
+  OpeningRow row;
+  row.id = o.id;
+  row.name = o.name;
+  row.panel.occurrence = o.panelOccurrence;
+  if (!o.panelPath.empty())
+    row.panel.inner_path = o.panelPath;
+  if (o.panelBody != 0)
+    row.panel.body_id = o.panelBody;
+  for (const OpeningThrough& t : o.through) {
+    OpeningThroughRow tr;
+    if (t.route != 0) {
+      tr.route = t.route;
+      if (t.branch)
+        tr.branch = *t.branch;
+    } else {
+      tr.occurrence = t.occurrenceId;
+      if (!t.innerPath.empty())
+        tr.inner_path = t.innerPath;
+    }
+    row.through.push_back(std::move(tr));
+  }
+  row.clearance_mm = o.clearanceMm;
+  if (o.shape)
+    row.shape = opening::ShapeName(*o.shape);
+  row.min_web_mm = o.minWebMm;
+  if (!o.error.empty())
+    row.error = o.error;
+  if (const opening::Report* rep = o.report.get()) {
+    row.part_id = rep->partSlot;
+    row.body_id = rep->bodyId;
+    if (const Document* part = ui::PartDocById(state, rep->partSlot))
+      for (const auto& f : part->GetFeatures())
+        if (const auto* op = dynamic_cast<const OpeningFeature*>(f.get());
+            op != nullptr && op->assembly == asmSlot &&
+            op->bodyId == rep->bodyId)
+          row.feature = op->GetName();
+    const glm::dmat3 rot(rep->world);
+    for (size_t c = 0; c < rep->crossings.size(); c++) {
+      const opening::Crossing& cr = rep->crossings[c];
+      OpeningCrossingRow cj;
+      cj.through = cr.through;
+      cj.what = cr.what;
+      cj.shape = opening::ShapeName(cr.shape);
+      cj.at_mm = Arr(glm::dvec3(rep->world * glm::dvec4(cr.at, 1.0)));
+      cj.normal = Arr(glm::normalize(rot * cr.plane.normal));
+      cj.angle_deg = cr.angleDeg;
+      cj.thickness_mm = cr.thicknessMm;
+      if (c < rep->gapMm.size())
+        cj.gap_mm = rep->gapMm[c];
+      row.crossings.push_back(std::move(cj));
+    }
+    for (size_t i = 0; i < rep->outlines.size(); i++) {
+      const opening::Outline& ol = rep->outlines[i];
+      const opening::Measured& m = rep->measured[i];
+      OpeningOutlineRow oj;
+      oj.cut = ol.cut;
+      oj.loops = ol.loops.size();
+      oj.area_mm2 = m.areaMm2;
+      oj.notch = m.notch;
+      oj.web_to_edge_mm = m.webToEdgeMm;
+      oj.web_to_other_mm = m.webToOtherMm;
+      oj.open_fraction = m.openFraction;
+      // Merged with another opening's: its loop cuts both.
+      bool shared = false;
+      if (ol.cut < rep->cuts.size())
+        for (const uint64_t id : rep->cuts[ol.cut].openings)
+          shared = shared || id != o.id;
+      if (shared)
+        oj.merged = true;
+      row.outlines.push_back(std::move(oj));
+    }
+    row.also_shown_by = rep->alsoShownBy;
+  }
+  return row;
+}
+
+OpeningAnswer OpeningAnswerOf(ui::AppState& state, uint64_t id) {
+  AssemblyDocument& a = *state.assembly;
+  OpeningAnswer out;
+  out.opening = OpeningRowOf(state, a, *a.FindOpeningById(id));
+  out.errored_openings = ErroredOpeningsOf(state);
+  return out;
 }
 
 // The assembly's routes that do not build where their parts stand.
@@ -1953,6 +2205,51 @@ std::optional<json> HandleRoutingRpc(ui::AppState& state, const std::string& m,
         cj.fasteners = c.fasteners;
     }
     return remote::Answer(out);
+  }
+  if (m == "list_openings") {
+    AssemblyDocument& a = ActiveAssembly(state);
+    OpeningList out;
+    for (Opening& o : a.GetOpenings())
+      out.openings.push_back(OpeningRowOf(state, a, o));
+    out.errored_openings = ErroredOpeningsOf(state);
+    return remote::Answer(out);
+  }
+  if (m == "add_opening") {
+    AssemblyDocument& a = ActiveAssembly(state);
+    Opening o;
+    ReadPanel(a, p.at("panel"), o);
+    ReadThrough(a, p.at("through"), o);
+    ReadOpeningFields(p, o);
+    std::string why;
+    const uint64_t id = ui::AddOpening(state, std::move(o), &why);
+    if (id == 0)
+      throw std::runtime_error("add_opening: " + why);
+    return remote::Answer(OpeningAnswerOf(state, id));
+  }
+  if (m == "set_opening") {
+    AssemblyDocument& a = ActiveAssembly(state);
+    Opening o = OpeningArg(a, p.at("opening"));
+    const uint64_t id = o.id;
+    o.error.clear();
+    o.solvedKey = 0;
+    o.report = nullptr;
+    if (p.contains("panel"))
+      ReadPanel(a, p.at("panel"), o);
+    if (p.contains("through"))
+      ReadThrough(a, p.at("through"), o);
+    ReadOpeningFields(p, o);
+    std::string why;
+    if (!ui::SetOpening(state, id, std::move(o), &why))
+      throw std::runtime_error("set_opening: " + why);
+    return remote::Answer(OpeningAnswerOf(state, id));
+  }
+  if (m == "remove_opening") {
+    AssemblyDocument& a = ActiveAssembly(state);
+    const uint64_t id = OpeningArg(a, p.at("opening")).id;
+    std::string why;
+    if (!ui::RemoveOpening(state, id, &why))
+      throw std::runtime_error("remove_opening: " + why);
+    return remote::Answer(OpeningRemoved{id, ErroredOpeningsOf(state)});
   }
   if (m == "remove_route") {
     AssemblyDocument& a = ActiveAssembly(state);

@@ -521,6 +521,13 @@ FEATURE_ROWS: list[tuple[tuple[str, ...], str]] = [
   "body_id"?: <sheet body>, "regions"?: [...]}} — use it instead of an
   Extrude cut on sheet metal: an extrude cut through a bend comes out
   slanted to the metal. Sketch it where it sees only the face to cut."""),
+    (("Opening",), f"""- Opening (WRITTEN by an assembly's openings, never added or edited by hand
+  -- add_opening on the assembly): {{"type": "Opening", "name": str,
+  "owner": {{"assembly": <the assembly's part slot>}}, "body_id": <the
+  body cut>, "key": int, "cuts": [{{"plane": {{"origin", "normal",
+  "x_dir"}}, "depth_mm": num, "openings": [ids], "loops": [{{"circle":
+  {{"center", "radius"}}}} | {{"points": [[u, v], ...]}}]}}]}} — an edit of it
+  is refused naming the opening to change instead."""),
     (("Unfold",), f"""- Unfold (lay sheet bends flat so the next features cut in the flat):
   {{"type": "Unfold", "name": str, "body_id": <the sheet body's
   created_by>, "fixed_face"?: {{"feature_id": ..., "element": ...}},
@@ -723,8 +730,8 @@ FEATURE_INDEX = """Feature types, by family:
 - Standard parts from their tables: Fastener, Bearing, RodEnd /
   SphericalBearing / SphericalInnerRing, RetainingRing,
   RetainingRingGroove.
-- From elsewhere: Import (STEP, IGES, STL, OBJ, PLY, glTF, BREP), Derived
-  (another part's bodies or sketches), Template (a saved composite).
+- From elsewhere: Import (a 3D file), Derived (another part's bodies or
+  sketches), Template (a saved composite), Opening (add_opening writes it).
 The format of a type: help('feature/<Type>'), several in one call:
 help('feature/Sketch,Extrude,Fillet')."""
 

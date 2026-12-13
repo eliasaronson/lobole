@@ -387,7 +387,9 @@ assembly::SolveReport SolveActiveAssemblyReport(AppState& state,
   // (docs/assemblies/routing.md#where-the-solve-runs). No routes: one test.
   // While the gizmo drags a mate, the routes are re-solved live as lines
   // (UpdateLiveRoutes) and swept once at release: a drag never sweeps.
-  if (!state.assembly->GetRoutes().empty() && !RoutesHeldForDrag(state))
+  // The openings follow them (docs/assemblies/routing.md#openings), and an
+  // assembly with neither pays a test.
+  if (!RoutesHeldForDrag(state))
     (void)SyncRoutes(state, *state.assembly,
                      state.parts[static_cast<size_t>(state.activePart)].id);
   // Stamp the referenced parts' versions (A4): AssemblyPartsStale compares

@@ -56,6 +56,10 @@ public:
       doc.InsertFeature(std::move(m_instance), m_index);
   }
 
+  void ShiftFeatureIndices(size_t at, int delta) override {
+    ShiftIndex(m_index, at, delta);
+  }
+
 private:
   size_t m_index;
   std::vector<nlohmann::json> m_features;

@@ -1597,6 +1597,10 @@ after which they are the part's own numbers: `derive_occurrence` (a
 ghost is) and `derive_pattern` (a
 [copy of a neighbour's hole pattern](../modeling/holes-and-threads.md#a-copy-from-another-part)
 on the face that touches it, its origin and turn read off the placement).
+The one exception is written by the assembly, not read by the part: an
+[opening](routing.md#openings) cuts a panel where a route or a part passes
+through it, as an `Opening` feature the assembly keeps current and the part
+holds as a snapshot.
 
 ## Fasteners
 

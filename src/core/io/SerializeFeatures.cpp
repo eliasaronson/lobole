@@ -38,6 +38,7 @@
 #include "core/features/MoveFaceFeature.h"
 #include "core/features/NormalCutFeature.h"
 #include "core/features/OffsetFaceFeature.h"
+#include "core/features/OpeningFeature.h"
 #include "core/features/PatternFeature.h"
 #include "core/features/PipeFeature.h"
 #include "core/features/RefineFeature.h"
@@ -76,6 +77,89 @@
 using nlohmann::json;
 
 namespace {
+
+// An Opening feature's cuts (docs/assemblies/routing.md#the-opening-feature).
+json OpeningCutsToJson(const std::vector<opening::Cut>& cuts) {
+  json out = json::array();
+  for (const opening::Cut& c : cuts) {
+    json loops = json::array();
+    for (const opening::Loop& l : c.loops) {
+      if (l.circle) {
+        loops.push_back(
+            {{"circle",
+              {{"center", {l.center.x, l.center.y}}, {"radius", l.radius}}}});
+      } else {
+        json pts = json::array();
+        for (const glm::dvec2& p : l.points)
+          pts.push_back({p.x, p.y});
+        loops.push_back({{"points", std::move(pts)}});
+      }
+    }
+    out.push_back({{"plane",
+                    {{"origin", Vec3ToJson(c.plane.origin)},
+                     {"normal", Vec3ToJson(c.plane.normal)},
+                     {"x_dir", Vec3ToJson(c.plane.xDir)}}},
+                   {"depth_mm", c.depthMm},
+                   {"openings", c.openings},
+                   {"loops", std::move(loops)}});
+  }
+  return out;
+}
+
+glm::dvec2 UvFromJson(const json& j) {
+  RequireArrayOf(j, 2, "[u, v]");
+  return {j.at(0).get<double>(), j.at(1).get<double>()};
+}
+
+std::vector<opening::Cut> OpeningCutsFromJson(const json& j) {
+  if (!j.is_array())
+    throw std::runtime_error("an Opening's `cuts` is a list");
+  std::vector<opening::Cut> out;
+  for (const json& cj : j) {
+    readctx::RefuseUnknownKeys(cj, {"plane", "depth_mm", "openings", "loops"},
+                               "opening cut");
+    opening::Cut c;
+    const json& pj = cj.at("plane");
+    readctx::RefuseUnknownKeys(pj, {"origin", "normal", "x_dir"},
+                               "opening cut plane");
+    c.plane.origin = Vec3FromJson(pj.at("origin"));
+    c.plane.normal = Vec3FromJson(pj.at("normal"));
+    c.plane.xDir = Vec3FromJson(pj.at("x_dir"));
+    if (std::abs(glm::length(c.plane.normal) - 1.0) > 1e-6 ||
+        std::abs(glm::length(c.plane.xDir) - 1.0) > 1e-6 ||
+        std::abs(glm::dot(c.plane.normal, c.plane.xDir)) > 1e-6)
+      throw std::runtime_error("an opening cut's plane needs a unit normal "
+                               "and a unit x_dir square to it");
+    c.depthMm = cj.at("depth_mm").get<double>();
+    if (!(c.depthMm > 0.0))
+      throw std::runtime_error("an opening cut's depth_mm must be over 0");
+    c.openings = cj.at("openings").get<std::vector<uint64_t>>();
+    for (const json& lj : cj.at("loops")) {
+      readctx::RefuseUnknownKeys(lj, {"circle", "points"}, "opening loop");
+      opening::Loop l;
+      if (lj.contains("circle") == lj.contains("points"))
+        throw std::runtime_error(
+            "an opening loop is a `circle` or `points`, one of them");
+      if (lj.contains("circle")) {
+        const json& k = lj.at("circle");
+        readctx::RefuseUnknownKeys(k, {"center", "radius"}, "opening circle");
+        l.circle = true;
+        l.center = UvFromJson(k.at("center"));
+        l.radius = k.at("radius").get<double>();
+        if (!(l.radius > 0.0))
+          throw std::runtime_error("an opening circle's radius must be over 0");
+      } else {
+        for (const json& q : lj.at("points"))
+          l.points.push_back(UvFromJson(q));
+        if (l.points.size() < 3)
+          throw std::runtime_error("an opening outline needs three points");
+      }
+      c.loops.push_back(std::move(l));
+    }
+    out.push_back(std::move(c));
+  }
+  return out;
+}
 
 // A snap hook's sizes with their keys, for the writer and the reader alike.
 template <class Hook> auto SnapHookSizes(Hook& h) {
@@ -2077,6 +2161,11 @@ json FeatureToJson(const Feature& feature) {
     if (cr->size > 0.0)
       j["size"] = cr->size.value;
     WriteExprText(j, "size", cr->size.expr);
+  } else if (auto* op = dynamic_cast<const OpeningFeature*>(&feature)) {
+    j["owner"] = {{"assembly", op->assembly}};
+    j["body_id"] = op->bodyId;
+    j["key"] = op->key;
+    j["cuts"] = OpeningCutsToJson(op->cuts);
   } else if (auto* nc = dynamic_cast<const NormalCutFeature*>(&feature)) {
     j["sketch_id"] = nc->sketchId;
     if (nc->bodyId != 0)
@@ -2782,6 +2871,14 @@ static constexpr FeatureTypeInfo kFeatureTypes[] = {
      "an extrude cut goes straight along the sketch normal and comes out "
      "slanted to the metal on a bend or a leaning wall",
      "sketch_id:int>=0, body_id?:int>=0, regions?:any[]"},
+    {"Opening", kVersionNEXT,
+     "owner {assembly}, body_id, key, cuts [{plane {origin, normal, x_dir}, "
+     "depth_mm, openings [ids], loops [{circle {center, radius} | points "
+     "[[u, v], ...]}]}] - the openings an assembly cuts through one body "
+     "where something passes (docs/assemblies/routing.md#openings). "
+     "WRITTEN by the assembly's solve (add_opening), never by hand: adding, "
+     "editing or removing one is refused naming the opening",
+     "owner:object, body_id:int>=0, key:int>=0, cuts:object[]"},
     {"Import", 1,
      "path (STEP/IGES/STL/OBJ/PLY/glTF/BREP file); units?: the length unit "
      "an STL, OBJ, PLY or BREP was drawn in — mm (default), cm, m, in — "
@@ -3434,6 +3531,7 @@ std::unique_ptr<Feature> FeatureFromJson(const json& j) {
               "radius_mm_expr", "position", "side", "side_at_mm", "reverse"}},
             {"CornerRelief", {"body_id", "style", "size", "size_expr"}},
             {"NormalCut", {"sketch_id", "body_id", "regions"}},
+            {"Opening", {"owner", "body_id", "key", "cuts"}},
             {"Shell", {"body_id", "thickness", "thickness_expr", "open_faces"}},
             {"Loft", {"sketch_ids", "path_id", "guide_id", "mode"}},
             {"Sweep", {"profile_id", "path_id", "guide_id", "mode", "frame"}},
@@ -4923,6 +5021,15 @@ std::unique_ptr<Feature> FeatureFromJson(const json& j) {
     cr->size = j.value("size", 0.0);
     cr->size.expr = ReadExprText(j, "size");
     out = std::move(cr);
+  } else if (type == "Opening") { // vNEXT
+    auto op = std::make_unique<OpeningFeature>(name);
+    const json& owner = j.at("owner");
+    readctx::RefuseUnknownKeys(owner, {"assembly"}, "opening owner");
+    op->assembly = owner.at("assembly").get<uint64_t>();
+    op->bodyId = IdField(j, "body_id", true);
+    op->key = j.value("key", uint64_t{0});
+    op->cuts = OpeningCutsFromJson(j.at("cuts"));
+    out = std::move(op);
   } else if (type == "NormalCut") { // v114
     auto nc =
         std::make_unique<NormalCutFeature>(name, IdField(j, "sketch_id", true));

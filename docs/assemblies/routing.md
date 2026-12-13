@@ -818,6 +818,105 @@ the way `add_fastener` does (`src/ui/RouteActions.cpp`):
   (`tests/route_part_ids_smoke.py`). Only a change in the number of
   branches rebuilds the part with new ids.
 
+## Openings
+
+A hose through a firewall, a loom through a cover, a bracket through a
+shield: each needs a hole in the panel, sized to what passes with a gap
+round it, that moves when what passes moves. A part cannot read the
+assembly ([in-context editing](README.md#in-context-editing)), so the
+assembly writes it: an **opening** is an object of the assembly, like a
+route, that names a panel and what passes through it, is solved after the
+mates and the routes, and writes its cut into the panel's part as one
+feature (`src/core/Opening.{h,cpp}` solves; `src/ui/OpeningActions.cpp`
+keeps the part in step).
+
+`Opening` (`src/core/Occurrence.h`, beside `Route`, the same id space,
+snapshotted by assembly undo):
+
+- `panel {occurrence, inner_path?, body_id?}`: the placed part that is cut
+  and, in a part of several bodies, the one (by the feature that made it).
+  A panel placed mirrored, a sub-assembly without the part named in it, and
+  a route's own part are refused.
+- `through`: `{route, branch?}` (every branch of a tree, or the one) and
+  `{occurrence, inner_path?}` (a part, or everything in a sub-assembly).
+- `clearance_mm`: the gap left all round. Unset, a route's own
+  `clearance_mm`; with neither the call is refused: no gap is right for
+  every panel.
+- `shape`: `round` (the smallest circle round the passing region),
+  `outline` (the region itself) or `rect` (its box in the face's own
+  directions). A route defaults to `round`, a part to `outline`.
+- `min_web_mm`: openings of one body left with less material between them
+  are made one. Unset, twice the wall there.
+
+### How an opening is solved
+
+`opening::Build` crosses each branch's solved centreline (in the panel
+part's frame) with the panel body: each entry and exit is a crossing, its
+faces flat and parallel (a curved face or a wall that is not one thickness
+there is refused naming it; so is a run grazing the face). The passing
+region on the entry face is the hull of the tube's section, grown by the
+clearance, where it enters and where it leaves, so a run crossing at an
+angle leaves the hull of two ellipses offset along its lean, not one
+ellipse. `round` is exactly the circle of the diameter plus twice the
+clearance for a square crossing, else the smallest circle round that hull;
+the regions are polygons in the face's plane (Clipper2). Something in
+`through` that does not cross the panel is the opening's error, naming it
+and its distance from the panel; the feature keeps its last cut, as a
+route's part keeps its last run.
+
+It solves against the panel's body as it is BEFORE the opening's feature
+(`Document::CachedBodiesAfter` of the feature before it, or a rolled-back
+copy for a part an open installed from saved geometry), so the cut never
+reads itself. Its key is the opening's definition, the panel's placement,
+the panel's history up to the feature (`Document::ChainHashAt`) and what
+passes (a route's solve key, a part's tip chain hash, configuration and
+placement): a solve that moves none of them does no work, and one whose
+outlines come out the same writes nothing.
+
+### The Opening feature
+
+One `Opening` feature per panel body holds every opening of it from one
+assembly (`owner {assembly}`, `body_id`, `cuts`: per face crossed, a plane,
+the wall's depth, the openings it serves and its loops, whole circles or
+closed polylines, in the part's frame; `key`, the solve it came from).
+`Execute` reads only that: each cut's loops are a prism through the wall
+from half a wall outside the face, subtracted from the body. So the part
+opens, exports and draws without the assembly.
+
+- It goes last in the part, before a `FlatPattern` that ends it. A new one
+  or one taken out shifts the indices the part's undo stack holds
+  (`Command::ShiftFeatureIndices`), so the part's undo is unaffected.
+- It is rewritten in place, never replaced, and only when its cuts differ
+  from what the part holds at 0.01 mm (`opening::SameCuts`). The assembly's
+  write asks for no second solve: the written parts' versions are recorded
+  as solved, as a route's part is.
+- On open, a feature whose `key` matches what the solve would read is
+  taken as current without solving; its report is made when
+  `list_openings` asks.
+- Its content is the assembly's: an RPC that changes it is rolled back and
+  refused naming the opening and the assembly (`ui::OpeningEditRefusal`,
+  after every call and every call of a batch, beside the route part's
+  check).
+- A panel part placed more than once is cut once; `also_shown_by` names
+  the other placements. A panel in two assemblies takes a feature from
+  each.
+- An opening removed takes its cut out; the feature goes with its last
+  opening.
+
+The answer (`add_opening`, `set_opening`, `list_openings`) gives each
+opening its panel's `part_id`, `body_id` and `feature`, its `crossings`
+(`at_mm` and `normal` in the assembly's frame, `angle_deg` from the
+normal, `thickness_mm`, and `gap_mm`: the least gap actually left,
+measured on the built panel near the crossing, 0 where they touch), its
+`outlines` (`area_mm2`, `notch`, `web_to_edge_mm`, `web_to_other_mm`,
+`open_fraction` of the face, `merged`), `also_shown_by` and `error`;
+`errored_openings` beside it.
+
+A call that reads or edits openings waits, as the route verbs do, while a
+part they read builds (`RouteInputParts` holds every panel and every part
+let through); `get_state` of a panel part waits for its assemblies'
+openings.
+
 ## Where the solve runs
 
 Routes solve after `assembly::Solve`, in `ui::SolveActiveAssemblyReport`,
@@ -1011,12 +1110,22 @@ an unknown key ([../versioning/format.md](../versioning/format.md)).
 Beside a route's file the directory form keeps its last run, derived
 ([a saved solution](#a-saved-solution)).
 
+An assembly writes `openings/`, one file per opening (inline `openings` in
+the single-file form), each `{type: "Opening", id, name, panel
+{occurrence, inner_path?, body_id?}, through [{route, branch?} |
+{occurrence, inner_path?}], clearance_mm?, shape?, min_web_mm?}`; a panel
+part writes its `Opening` features ([the Opening feature](#the-opening-feature)).
+An unknown shape, a `through` naming both or neither, and a negative
+clearance are refused on load.
+
 ## RPCs
 
 `add_route`, `set_route`, `insert_route_node`, `remove_route`,
 `list_routes`, `route_report`, `list_route_types`, `add_route_type`,
 `set_route_wires`, `export_route_cut_list`, `route_clip_sites` and
-`clip_route` ([clip sites](#clip-sites)) (`src/remote/RemoteRouting.cpp`); `add_harness_view` draws one flat on a
+`clip_route` ([clip sites](#clip-sites)), `add_opening`, `set_opening`,
+`remove_opening` and `list_openings` ([openings](#openings))
+(`src/remote/RemoteRouting.cpp`); `add_harness_view` draws one flat on a
 sheet ([the harness drawing](#the-harness-drawing)); `bom` carries the lengths and the
 spools; `describe` and `help('add_route')` carry
 their rows. Every route answer is the route as `list_routes` gives it:

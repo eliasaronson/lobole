@@ -642,3 +642,12 @@ size_t CommandStack::RollbackSince(size_t depth, Document& doc) {
   doc.MarkEdited();
   return undone;
 }
+
+void CommandStack::ShiftFeatureIndices(size_t at, int delta) {
+  for (auto& c : m_undo)
+    c->ShiftFeatureIndices(at, delta);
+  for (auto& c : m_redo)
+    c->ShiftFeatureIndices(at, delta);
+  for (auto& c : m_clearedRedo)
+    c->ShiftFeatureIndices(at, delta);
+}

@@ -162,6 +162,7 @@ const char* FeatureIcon(const std::string& type) {
       {"EdgeFlange", "part.sheet_edge_flange"},
       {"FlatPattern", "part.sheet_flat_pattern"},
       {"NormalCut", "part.sheet_normal_cut"},
+      {"Opening", "part.hole"},
       {"CornerRelief", "part.sheet_corner_relief"},
       {"Hem", "part.sheet_hem"},
       {"Jog", "part.sheet_jog"},

@@ -478,6 +478,9 @@ const std::vector<std::pair<std::string, std::string>> kNotBindable = {
      "how a mesh is read (the fewest sides a recognised circle has), not "
      "where it is put"},
     {"Import/color/*", "an appearance, not a dimension"},
+    {"Opening/**",
+     "an assembly's openings, written by its solve: a snapshot of what "
+     "passes through the part, never a dimension of the part's own"},
     {"ReplaceFace/**", "ids and fingerprints"},
     {"DeleteFace/**", "ids and fingerprints"},
     {"MoveFace/axis/origin/*", "a slot when custom (axis/origin)"},

@@ -1,0 +1,16 @@
+{
+  "openings": [
+    {
+      "id": 6,
+      "name": "Firewall pass",
+      "through": 1,
+      "shape": "round"
+    },
+    {
+      "id": 7,
+      "name": "Plate edge",
+      "through": 1,
+      "shape": "rect"
+    }
+  ]
+}

@@ -847,6 +847,13 @@ public:
   // saved geometry can be tagged with it (and a load can ask "is this blob
   // still the answer?"). 0 before the first regeneration or with no features.
   size_t TipChainHash() const { return m_tipHash; }
+  // The chain hash of feature `index` as of the last regeneration -- the
+  // key of the history up to and including it, the same in every process
+  // -- or 0 beyond what that regeneration covered. What an Opening feature's
+  // solve keys the body it cuts on (docs/assemblies/routing.md#openings).
+  size_t ChainHashAt(size_t index) const {
+    return index < m_chain.size() ? m_chain[index] : 0;
+  }
   // Whether the bodies in memory were INSTALLED from the geometry blob at
   // `source` (the directory a baked open read) carrying `hash`, with nothing
   // executed since. A save may skip rewriting a blob that carries the

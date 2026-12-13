@@ -253,6 +253,12 @@ IntermittentTableFromJson(const nlohmann::json& j);
 // refused.
 nlohmann::json RouteToJson(const Route& route);
 Route RouteFromJson(const nlohmann::json& j);
+// An opening (vNEXT, docs/assemblies/routing.md#saved-form): its panel, what
+// passes, its clearance, shape and web. An unknown shape, a `through` that
+// names neither a route nor an occurrence (or both) and a negative
+// clearance are refused.
+nlohmann::json OpeningToJson(const Opening& opening);
+Opening OpeningFromJson(const nlohmann::json& j);
 // A joint as files before v269 held it (v250,
 // docs/assemblies/README.md#joints-and-attachment): a `Joint` object, read
 // as the joint MATE it is now -- fastened, its id kept, its pose derived at

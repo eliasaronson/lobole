@@ -179,6 +179,7 @@ holds a spec to ([typed feature specs](../scripting/rpc.md#typed-feature-specs))
 | `Template` | an instance of a feature template; see [templates.md](templates.md) |
 | `Fastener` | a generated standard part; only in a part of its own, placed in an assembly (the parts area) |
 | `DeleteFace`, `OffsetFace`, `MoveFace`, `ReplaceFace` | change a body's faces where they are; see [Direct edit](#direct-edit) |
+| `Opening` | written by an assembly's openings, never by hand: the cuts where something passes through the part; see [openings](../assemblies/routing.md#the-opening-feature) |
 
 Sheet-metal features (`BaseFlange`, `EdgeFlange`, `Hem`, `Jog`, `Fold`,
 `Unfold`, `Refold`, `FlatPattern`, `CornerRelief`, `NormalCut`) and `Cope` are

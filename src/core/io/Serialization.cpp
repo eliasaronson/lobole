@@ -1652,6 +1652,25 @@ bool SaveAssemblyDir(const AssemblyDocument& asmDoc, const std::string& dirPath,
     }
     PruneCollection(routeDir, wantedRoute);
 
+    // Openings (vNEXT): file-per-opening under openings/.
+    const fs::path openingDir = dir / "openings";
+    if (!asmDoc.GetOpenings().empty()) {
+      index["openings"] = json::array();
+      fs::create_directories(openingDir);
+    }
+    std::set<std::string> wantedOpening;
+    for (const Opening& o : asmDoc.GetOpenings()) {
+      const std::string file =
+          std::to_string(IdForFile(o.id, "opening", o.name)) + "-" +
+          LabelSlug(o.name) + ".json";
+      if (!WriteTextAtomic(openingDir / file, OpeningToJson(o).dump(2) + "\n",
+                           error))
+        return false;
+      index["openings"].push_back(o.id);
+      wantedOpening.insert(file);
+    }
+    PruneCollection(openingDir, wantedOpening);
+
     // Motion studies (v87) mirror relations: file-per-study under motion/.
     const fs::path motionDir = dir / "motion";
     if (!asmDoc.GetMotionStudies().empty()) {
@@ -1737,13 +1756,13 @@ bool SaveAssemblyDir(const AssemblyDocument& asmDoc, const std::string& dirPath,
 // carries its collections inline). `exploded_views` is a key some v55-v57
 // files carry, always empty, that no build ever read.
 constexpr std::initializer_list<std::string_view> kAssemblyEnvelopeKeys = {
-    "format",     "version",        "kind",
-    "units",      "occurrences",    "mates",
-    "exploded",   "relations",      "motion",
-    "studies",    "assertions",     "joints",
-    "routes",     "configurations", "active_configuration",
-    "sequence",   "exploded_views", "mass_items",
-    "mass_groups"};
+    "format",      "version",        "kind",
+    "units",       "occurrences",    "mates",
+    "exploded",    "relations",      "motion",
+    "studies",     "assertions",     "joints",
+    "routes",      "configurations", "active_configuration",
+    "sequence",    "exploded_views", "mass_items",
+    "mass_groups", "openings"};
 
 // A mate's connectors read from a file older than prints (v201) take none:
 // the face under a name may already be another than the one picked, and
@@ -1877,6 +1896,12 @@ std::unique_ptr<AssemblyDocument> LoadAssemblyDir(const std::string& dirPath,
         asmDoc->GetRoutes().push_back(std::move(rt));
       }
     }
+    // Openings (vNEXT).
+    convertAll("openings", "openings", "opening", [&](const json& j) {
+      Opening o = OpeningFromJson(j);
+      maxId = std::max(maxId, o.id);
+      asmDoc->GetOpenings().push_back(std::move(o));
+    });
     // Motion studies (v87); a result (v153) beside its study, read current
     // or stale by the app, which can resolve the parts its input hash reads
     // (ui::AdoptSavedMotionResults).
@@ -2219,6 +2244,11 @@ static bool SaveAssemblyImpl(const AssemblyDocument& asmDoc,
       for (const Route& rt : asmDoc.GetRoutes())
         j["routes"].push_back(RouteToJson(rt));
     }
+    if (!asmDoc.GetOpenings().empty()) { // absent when none (vNEXT)
+      j["openings"] = json::array();
+      for (const Opening& o : asmDoc.GetOpenings())
+        j["openings"].push_back(OpeningToJson(o));
+    }
     if (!asmDoc.GetSequence().Empty()) // v187
       j["sequence"] = AssemblySequenceToJson(asmDoc.GetSequence());
     if (!asmDoc.GetMassItems().empty()) { // v280
@@ -2327,6 +2357,11 @@ LoadAssemblyImpl(const std::string& path, std::string* error) {
             Route rt = RouteFromJson(x);
             maxId = std::max(maxId, rt.id);
             asmDoc->GetRoutes().push_back(std::move(rt));
+          });
+          each("openings", [&](const json& x) { // vNEXT
+            Opening o = OpeningFromJson(x);
+            maxId = std::max(maxId, o.id);
+            asmDoc->GetOpenings().push_back(std::move(o));
           });
           asmDoc->EnsureNextIdAtLeast(maxId + 1);
           each("configurations", [&](const json& x) { // v31

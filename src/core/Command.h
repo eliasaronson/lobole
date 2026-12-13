@@ -41,6 +41,24 @@ public:
   uint64_t CausedBuild() const { return m_causedBuild; }
   void SetCausedBuild(uint64_t serial) { m_causedBuild = serial; }
 
+  // A feature was put into the document at index `at` (`delta` +1), or the
+  // one there taken out (-1), by something that is not on this stack: an
+  // assembly's write of a part's Opening feature
+  // (docs/assemblies/routing.md#the-opening-feature). A command that names
+  // features by index moves every index past it, so its undo and redo still
+  // name the features they meant, as though that one had always been there.
+  virtual void ShiftFeatureIndices(size_t at, int delta) {
+    (void)at;
+    (void)delta;
+  }
+  // The rule every index follows under ShiftFeatureIndices.
+  static void ShiftIndex(size_t& index, size_t at, int delta) {
+    if (delta > 0 && index >= at)
+      index += static_cast<size_t>(delta);
+    else if (delta < 0 && index > at)
+      index -= static_cast<size_t>(-delta);
+  }
+
 private:
   uint64_t m_stamp = 0;
   uint64_t m_causedBuild = 0;
@@ -53,6 +71,9 @@ public:
   std::string Description() const override;
   bool Execute(Document& doc) override;
   void Undo(Document& doc) override;
+  void ShiftFeatureIndices(size_t at, int delta) override {
+    ShiftIndex(m_index, at, delta);
+  }
 
 private:
   // Held here while not applied; moved into the document on Execute and
@@ -69,6 +90,9 @@ public:
   std::string Description() const override;
   bool Execute(Document& doc) override;
   void Undo(Document& doc) override;
+  void ShiftFeatureIndices(size_t at, int delta) override {
+    ShiftIndex(m_index, at, delta);
+  }
 
 private:
   size_t m_index;
@@ -89,6 +113,10 @@ public:
   std::string Description() const override;
   bool Execute(Document& doc) override;
   void Undo(Document& doc) override;
+  void ShiftFeatureIndices(size_t at, int delta) override {
+    for (size_t& i : m_indices)
+      ShiftIndex(i, at, delta);
+  }
 
 private:
   std::vector<size_t> m_indices; // sorted ascending after Execute
@@ -108,6 +136,10 @@ public:
   std::string Description() const override;
   bool Execute(Document& doc) override;
   void Undo(Document& doc) override;
+  void ShiftFeatureIndices(size_t at, int delta) override {
+    ShiftIndex(m_from, at, delta);
+    ShiftIndex(m_to, at, delta);
+  }
 
   // After a rejected Execute: the name of the feature the move would break
   // (empty when the move succeeded, or failed for a non-dependency reason).
@@ -130,6 +162,9 @@ public:
   std::string Description() const override;
   bool Execute(Document& doc) override;
   void Undo(Document& doc) override;
+  void ShiftFeatureIndices(size_t at, int delta) override {
+    ShiftIndex(m_index, at, delta);
+  }
 
 private:
   size_t m_index;
@@ -395,6 +430,10 @@ public:
   std::string Description() const override { return m_description; }
   bool Execute(Document& doc) override;
   void Undo(Document& doc) override;
+  void ShiftFeatureIndices(size_t at, int delta) override {
+    for (auto& c : m_parts)
+      c->ShiftFeatureIndices(at, delta);
+  }
 
   size_t Size() const { return m_parts.size(); }
 
@@ -469,6 +508,9 @@ public:
 
   std::string UndoDescription() const;
   std::string RedoDescription() const;
+
+  // Command::ShiftFeatureIndices over every command it holds, undo and redo.
+  void ShiftFeatureIndices(size_t at, int delta);
 
 private:
   // What a new edit does to redo: clears it, into m_clearedRedo while a

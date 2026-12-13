@@ -456,4 +456,101 @@ struct RouteClipped : RouteAnswer {
 };
 LOBOLE_RESULT_EXTENDS(RouteClipped, RouteAnswer, clips, dry_run)
 
+// --- openings (docs/assemblies/routing.md#openings) ------------------------
+
+// Its panel: the placed part and the body cut.
+struct OpeningPanelRow {
+  uint64_t occurrence;
+  std::optional<std::vector<uint64_t>> inner_path;
+  std::optional<uint64_t> body_id;
+};
+LOBOLE_RESULT(OpeningPanelRow, occurrence, inner_path, body_id)
+
+// One thing let through: a route (a branch of it) or a placed part.
+struct OpeningThroughRow {
+  std::optional<uint64_t> route;
+  std::optional<uint64_t> branch;
+  std::optional<uint64_t> occurrence;
+  std::optional<std::vector<uint64_t>> inner_path;
+};
+LOBOLE_RESULT(OpeningThroughRow, route, branch, occurrence, inner_path)
+
+// Where something passes the panel: which of `through` (its index), in the
+// assembly's frame, the wall it crosses there, and the gap the cut actually
+// leaves it.
+struct OpeningCrossingRow {
+  uint64_t through;
+  std::string what;
+  std::string shape;
+  std::array<double, 3> at_mm;
+  std::array<double, 3> normal;
+  double angle_deg;
+  double thickness_mm;
+  std::optional<double> gap_mm;
+};
+LOBOLE_RESULT(OpeningCrossingRow, through, what, shape, at_mm, normal,
+              angle_deg, thickness_mm, gap_mm)
+
+// One outline of the cut: its size and what is left around it.
+struct OpeningOutlineRow {
+  uint64_t cut;
+  uint64_t loops;
+  double area_mm2;
+  bool notch;
+  double web_to_edge_mm;
+  std::optional<double> web_to_other_mm;
+  double open_fraction;
+  std::optional<bool> merged;
+};
+LOBOLE_RESULT(OpeningOutlineRow, cut, loops, area_mm2, notch, web_to_edge_mm,
+              web_to_other_mm, open_fraction, merged)
+
+struct OpeningRow {
+  uint64_t id;
+  std::string name;
+  OpeningPanelRow panel;
+  std::vector<OpeningThroughRow> through;
+  std::optional<double> clearance_mm;
+  std::optional<std::string> shape;
+  std::optional<double> min_web_mm;
+  // The part and body cut, and the feature that cuts it.
+  std::optional<uint64_t> part_id;
+  std::optional<uint64_t> body_id;
+  std::optional<std::string> feature;
+  std::vector<OpeningCrossingRow> crossings;
+  std::vector<OpeningOutlineRow> outlines;
+  std::vector<uint64_t> also_shown_by;
+  std::optional<std::string> error;
+};
+LOBOLE_RESULT(OpeningRow, id, name, panel, through, clearance_mm, shape,
+              min_web_mm, part_id, body_id, feature, crossings, outlines,
+              also_shown_by, error)
+
+struct ErroredOpening {
+  uint64_t id;
+  std::string name;
+  std::string error;
+};
+LOBOLE_RESULT(ErroredOpening, id, name, error)
+
+// add_opening, set_opening: the opening, and the assembly's errored
+// openings beside it.
+struct OpeningAnswer {
+  OpeningRow opening;
+  std::vector<ErroredOpening> errored_openings;
+};
+LOBOLE_RESULT(OpeningAnswer, opening, errored_openings)
+
+struct OpeningList {
+  std::vector<OpeningRow> openings;
+  std::vector<ErroredOpening> errored_openings;
+};
+LOBOLE_RESULT(OpeningList, openings, errored_openings)
+
+struct OpeningRemoved {
+  uint64_t removed;
+  std::vector<ErroredOpening> errored_openings;
+};
+LOBOLE_RESULT(OpeningRemoved, removed, errored_openings)
+
 } // namespace remote

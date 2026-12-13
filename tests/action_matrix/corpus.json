@@ -1317,6 +1317,11 @@
       "source": "tests/golden/v282-fasteners-requirement.json"
     },
     {
+      "design": "golden/vNEXT-opening-feature",
+      "kind": "golden",
+      "source": "tests/golden/vNEXT-opening-feature.json"
+    },
+    {
       "design": "generator/gear",
       "kind": "generator",
       "source": "generators/gear.py"

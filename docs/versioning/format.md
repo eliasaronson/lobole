@@ -422,6 +422,7 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
+| vNEXT | Openings ([routing.md](../assemblies/routing.md#openings)): an assembly writes `openings/`, one file each (`{type: "Opening", id, name, panel {occurrence, inner_path?, body_id?}, through [{route, branch?} \| {occurrence, inner_path?}], clearance_mm?, shape?, min_web_mm?}`; inline `openings` in the single-file form), and a part may hold an `Opening` feature (`owner {assembly}, body_id, key, cuts`) its assembly writes. Goldens `assembly/vNEXT-opening` and `vNEXT-opening-feature`. |
 
 ## Paths in a project
 

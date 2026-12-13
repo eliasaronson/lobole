@@ -33,6 +33,7 @@ add_executable(designer_tests
     test_route_live_bench.cpp
     test_warm_memos.cpp
     test_route_field.cpp
+    test_opening.cpp
     test_route_motion.cpp
     test_route_saved.cpp
     test_route_spans.cpp
@@ -1172,6 +1173,14 @@ add_test(NAME route_part_ids_smoke
          COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/route_part_ids_smoke.py
                  $<TARGET_FILE:designer>)
 set_tests_properties(route_part_ids_smoke PROPERTIES LABELS "route"
+                     TIMEOUT 120)
+
+# Openings over the RPCs: the answer, the cut following the panel, the edit
+# refusal (docs/assemblies/routing.md#openings). Headless.
+add_test(NAME opening_smoke
+         COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/opening_smoke.py
+                 $<TARGET_FILE:designer>)
+set_tests_properties(opening_smoke PROPERTIES LABELS "route;opening"
                      TIMEOUT 120)
 
 add_test(NAME route_results_smoke

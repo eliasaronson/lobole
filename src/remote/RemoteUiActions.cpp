@@ -59,6 +59,7 @@
 #include "ui/DerivedActions.h"
 #include "ui/DocumentSlots.h"
 #include "ui/FeatureBuildJob.h"
+#include "ui/OpeningActions.h"
 #include "ui/PreviewFeature.h"
 #include "ui/ProjectActions.h"
 #include "ui/RendererSync.h"
@@ -877,9 +878,26 @@ bool RoutesItReadsPending(ui::AppState& state, const std::string& method,
   // the route part it describes. Any other part it answers at once.
   if (method == "get_state") {
     const Document* d = StatePartRead(state, params);
-    return d != nullptr && d->RouteOwnerOf().IsSet() &&
-           ui::RoutesPending(state, d->RouteOwnerOf().assembly);
+    if (d == nullptr)
+      return false;
+    if (d->RouteOwnerOf().IsSet() &&
+        ui::RoutesPending(state, d->RouteOwnerOf().assembly))
+      return true;
+    // A panel's bodies carry the openings its assemblies cut
+    // (docs/assemblies/routing.md#openings).
+    for (const uint64_t a : ui::OpeningAssembliesOf(*d))
+      if (ui::RoutesPending(state, a))
+        return true;
+    return false;
   }
+  // The opening verbs name occurrences whose parts the gate cannot know
+  // before the call is parsed: any build (as add_route).
+  if (method == "add_opening" || method == "set_opening" ||
+      method == "remove_opening")
+    if (state.assembly && ui::AnyFeatureBuildPending(state))
+      return true;
+  if (method == "list_openings")
+    return state.assembly && ui::RoutesPending(state, ui::ActiveSlotId(state));
   // The route verbs read and edit the assembly in front's. One that may
   // name new nodes -- on occurrences no route reads yet, whose parts the
   // gate cannot know before the call is parsed -- waits for any build
@@ -1577,6 +1595,8 @@ size_t RemoteServer::ProcessPending(ui::AppState& state) {
       const Document* docBefore = state.document.get();
       const uint64_t saveStampBefore =
           docBefore != nullptr ? docBefore->SaveStamp() : 0;
+      const uint64_t openingsBefore =
+          docBefore != nullptr ? ui::OpeningFeaturesDigest(*docBefore) : 0;
       const uint64_t serialBefore =
           docBefore != nullptr ? docBefore->PendingSerial() : 0;
       const json preDigestHeavy = MayBuildHeavy(docBefore, request.method)
@@ -1650,9 +1670,13 @@ size_t RemoteServer::ProcessPending(ui::AppState& state) {
         // (docs/assemblies/routing.md#the-route-part): an edit that changed
         // one is taken back whole and refused, naming the route.
         if (state.document.get() == docBefore) {
-          if (const std::string why = remote::RoutePartEditRefusal(
-                  state, docBefore, saveStampBefore);
-              !why.empty()) {
+          std::string why =
+              remote::RoutePartEditRefusal(state, docBefore, saveStampBefore);
+          // An assembly's openings are its own to write
+          // (docs/assemblies/routing.md#the-opening-feature).
+          if (why.empty())
+            why = ui::OpeningEditRefusal(state, docBefore, openingsBefore);
+          if (!why.empty()) {
             RespondError(request.client, request.id,
                          why + (marks ? rolledBack()
                                       : std::string(" The call had already "
