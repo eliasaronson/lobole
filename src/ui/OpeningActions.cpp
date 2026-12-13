@@ -495,11 +495,14 @@ bool WriteFeature(AppState& state, Document& part, uint64_t asmSlot,
 // nothing.
 std::set<uint64_t> g_mayHold;
 uint64_t g_mayHoldGeneration = UINT64_MAX;
+const AppState* g_mayHoldState = nullptr;
 
 bool MayHoldFeatures(AppState& state, uint64_t asmSlot) {
-  if (g_mayHoldGeneration != state.projectGeneration) {
+  if (g_mayHoldGeneration != state.projectGeneration ||
+      g_mayHoldState != &state) {
     g_mayHold.clear();
     g_mayHoldGeneration = state.projectGeneration;
+    g_mayHoldState = &state;
     // An opened project: whatever its parts hold.
     for (size_t i = 0; i < state.parts.size(); i++)
       if (const Document* d = SlotDoc(state, i))
