@@ -864,6 +864,22 @@ the regions are polygons in the face's plane (Clipper2). Something in
 and its distance from the panel; the feature keeps its last cut, as a
 route's part keeps its last run.
 
+A part passing through is measured where it overlaps the panel's body
+(a non-destructive common): at each overlapping piece the wall is the
+thinnest span of the body's planar faces through it, and what of the part
+lies between the wall's two faces is meshed and projected onto the face
+(`opening::Build`, `Shadow`); each island of that shadow is a crossing, its
+outer boundary grown by the clearance (and by the mesh's chord deflection
+where the part has curved faces). A part that only touches the panel is
+refused saying so; one clear of it names its distance.
+
+Openings of one body nearer than the larger of their `min_web_mm` (unset,
+twice the wall) are united, and an outline holding another takes it in
+(`opening::Merge`); the gap between two that are merged is filled, so the
+web left is never a sliver. An outline that reaches past the face's outer
+edge is a notch: the cut removes what it covers, and the answer says
+`notch: true` with `web_to_edge_mm` 0.
+
 It solves against the panel's body as it is BEFORE the opening's feature
 (`Document::CachedBodiesAfter` of the feature before it, or a rolled-back
 copy for a part an open installed from saved geometry), so the cut never

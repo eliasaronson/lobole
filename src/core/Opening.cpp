@@ -575,8 +575,15 @@ std::string PartCrossings(const Ask& ask, const Passing& p,
         continue;
       // A mesh finer than the wall and the part: its chords are inside
       // curved faces by at most this, which the region is grown by.
+      bool curved = false;
+      for (TopExp_Explorer ex(inSlab.Shape(), TopAbs_FACE);
+           ex.More() && !curved; ex.Next())
+        curved = BRepAdaptor_Surface(TopoDS::Face(ex.Current())).GetType() !=
+                 GeomAbs_Plane;
       const double deflection = std::clamp(
           std::min(slab.thicknessMm, glm::length(hi - lo)) / 50.0, 1e-3, 0.05);
+      // A part of flat faces meshes exactly: nothing to grow by.
+      const double chordGrowth = curved ? deflection : 0.0;
       const Clipper2Lib::PathsD shadow = Shadow(inSlab.Shape(), pl, deflection);
       // Each island of it is a crossing of its own.
       Clipper2Lib::PolyTreeD tree;
@@ -590,8 +597,9 @@ std::string PartCrossings(const Ask& ask, const Passing& p,
         for (size_t h = 0; h < island.Count(); h++)
           section.push_back(island[h]->Polygon());
         const Clipper2Lib::PathsD grown = Clipper2Lib::InflatePaths(
-            section, ask.clearanceMm + deflection, Clipper2Lib::JoinType::Round,
-            Clipper2Lib::EndType::Polygon, 2.0, kPrecision, 1e-3);
+            section, ask.clearanceMm + chordGrowth,
+            Clipper2Lib::JoinType::Round, Clipper2Lib::EndType::Polygon, 2.0,
+            kPrecision, 1e-3);
         if (grown.empty())
           continue;
         any = true;
