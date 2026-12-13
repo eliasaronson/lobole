@@ -4454,11 +4454,26 @@ GoverningPeak PeakOfField(const std::vector<double>& field,
   return away;
 }
 
+// The plan's body a result's body is: the same place, unless a shell's tied
+// solids were answered after it (docs/simulation/README.md
+// #a-shell-tied-to-a-solid), when it is the one of the same index in the
+// part.
+size_t PlanBodyOf(const StudyRuntime& rt, const StudyPlan& plan, size_t b) {
+  if (b < plan.bodies.size() &&
+      plan.bodies[b].bodyIndex == rt.bodies[b].bodyIndex)
+    return b;
+  for (size_t i = 0; i < plan.bodies.size(); ++i)
+    if (plan.bodies[i].bodyIndex == rt.bodies[b].bodyIndex)
+      return i;
+  return b;
+}
+
 std::vector<GoverningPeak> GoverningPeaks(const StudyRuntime& rt,
                                           const StudyPlan& plan,
                                           const ConvergeOptions& converge) {
   std::vector<GoverningPeak> out;
   for (size_t b = 0; b < rt.bodies.size(); ++b) {
+    const size_t pb = PlanBodyOf(rt, plan, b);
     const StudyBodyResult& body = rt.bodies[b];
     if (body.thermal.solved) {
       // A thermal body's peak temperature RISE over its lowest held or
@@ -4475,7 +4490,7 @@ std::vector<GoverningPeak> GoverningPeaks(const StudyRuntime& rt,
       continue;
     }
     const bool printed =
-        b < plan.bodies.size() && plan.bodies[b].interlayerMPa > 0.0;
+        pb < plan.bodies.size() && plan.bodies[pb].interlayerMPa > 0.0;
     const char* layers =
         converge.hasLayerNormal ? "across_layers" : "max_principal";
     GoverningPeak vm, il;
@@ -4567,6 +4582,23 @@ double FaceElementSize(const FemMesh& mesh, int face) {
   return n > 0 ? sum / n : 0.0;
 }
 
+// The size the elements round `node` have now: the mean corner-to-corner
+// edge of the facets it is on.
+double NodeElementSize(const FemMesh& mesh, int node) {
+  double sum = 0.0;
+  int n = 0;
+  for (const FemMesh::BoundaryTri& t : mesh.boundary) {
+    if (std::find(t.nodes.begin(), t.nodes.end(), node) == t.nodes.end())
+      continue;
+    for (int k = 0; k < 3; ++k) {
+      sum += glm::length(mesh.nodes[t.nodes[k]] -
+                         mesh.nodes[t.nodes[(k + 1) % 3]]);
+      ++n;
+    }
+  }
+  return n > 0 ? sum / n : 0.0;
+}
+
 std::size_t NodeCount(const StudyRuntime& rt) {
   std::size_t n = 0;
   for (const StudyBodyResult& b : rt.bodies)
@@ -4622,7 +4654,7 @@ bool SolveConverged(const StudyPlan& planIn, StudyJobInput& in,
     conv.why = why;
     rt.convergence = conv;
     for (size_t i = 0; i < rt.bodies.size() && i < planIn.bodies.size(); ++i)
-      rt.bodies[i].meshKey = planIn.bodies[i].meshKey;
+      rt.bodies[i].meshKey = planIn.bodies[PlanBodyOf(rt, planIn, i)].meshKey;
     return true;
   };
   if (planIn.type != AnalysisType::Static &&
@@ -4643,10 +4675,6 @@ bool SolveConverged(const StudyPlan& planIn, StudyJobInput& in,
     return notChecked("a contact's peak lies on a contact face whose partner "
                       "is meshed apart from it, and refining one side of a "
                       "contact does not settle it");
-  for (const StudyBodyPlan& bp : planIn.bodies)
-    if (bp.shell)
-      return notChecked("a shell model's peak is not refined round yet: its "
-                        "mesh size is the one it is solved at");
   for (const StudyBodyPlan& bp : planIn.bodies)
     if (bp.premeshed)
       return notChecked("a static study of a topology result solves the "
@@ -4682,6 +4710,51 @@ bool SolveConverged(const StudyPlan& planIn, StudyJobInput& in,
     ConvergenceStep rec;
     std::vector<std::pair<int, int>> where; // (body, face), each once
     for (const GoverningPeak& p : peaks) {
+      if (rt.bodies[p.body].shell.on) {
+        // A shell's face is often its whole wall: halving it would refine
+        // all of it. The size is halved at the peak's nodes instead, and
+        // Netgen grades it out from each.
+        const FemMesh& mesh = rt.bodies[p.body].mesh;
+        const FaceLookup faces(mesh);
+        std::vector<int> nodes{p.node};
+        for (int n : p.hot)
+          if (n != p.node)
+            nodes.push_back(n);
+        auto& points =
+            next.bodies[PlanBodyOf(rt, next, static_cast<size_t>(p.body))]
+                .settings.pointSizes;
+        std::vector<std::pair<glm::dvec3, double>> added;
+        for (int n : nodes) {
+          const double size = 0.5 * NodeElementSize(mesh, n);
+          if (size <= 0.0)
+            continue;
+          // One point to an element's reach: the hot nodes of one peak
+          // are its neighbours.
+          bool close = false;
+          for (const auto& [at, h] : added)
+            close = close || glm::length(at - mesh.nodes[n]) < 2.0 * h;
+          if (close)
+            continue;
+          added.emplace_back(mesh.nodes[n], size);
+          // A patch, not a point: the stress's gradient there spans the
+          // elements round it, and a point's size alone refined one ring
+          // (a clamped plate's rim crept 2-5 % a step, unsettled after
+          // four). Every node within two of the present elements of it.
+          for (size_t m = 0; m < mesh.nodes.size(); ++m)
+            if (glm::length(mesh.nodes[m] - mesh.nodes[n]) <= 4.0 * size)
+              points.emplace_back(mesh.nodes[m], size);
+          const int face = faces.Face(n);
+          bool dup = false;
+          for (ConvergenceRefinement& r : rec.refined)
+            if (r.body == rt.bodies[p.body].bodyName && r.face == face) {
+              r.sizeMm = std::min(r.sizeMm, size);
+              dup = true;
+            }
+          if (!dup)
+            rec.refined.push_back({rt.bodies[p.body].bodyName, face, size});
+        }
+        continue;
+      }
       const FaceLookup faces(rt.bodies[p.body].mesh);
       std::vector<int> nodes{p.node};
       for (int n : p.hot)
@@ -4705,7 +4778,8 @@ bool SolveConverged(const StudyPlan& planIn, StudyJobInput& in,
         dup = dup || (r.body == bodyName && r.face == face);
       if (dup)
         continue;
-      auto& sizes = next.bodies[body].settings.faceSizes;
+      auto& sizes = next.bodies[PlanBodyOf(rt, next, static_cast<size_t>(body))]
+                        .settings.faceSizes;
       bool set = false;
       for (auto& [f, s] : sizes)
         if (f == face) {
@@ -4764,8 +4838,9 @@ bool SolveConverged(const StudyPlan& planIn, StudyJobInput& in,
   // (docs/simulation/README.md#a-full-result).
   const bool refined = conv.steps.size() > 1;
   for (size_t i = 0; i < rt.bodies.size() && i < planIn.bodies.size(); ++i) {
-    rt.bodies[i].meshKey = refined ? 0 : planIn.bodies[i].meshKey;
-    rt.bodies[i].parentMeshKey = refined ? planIn.bodies[i].meshKey : 0;
+    const uint64_t key = planIn.bodies[PlanBodyOf(rt, planIn, i)].meshKey;
+    rt.bodies[i].meshKey = refined ? 0 : key;
+    rt.bodies[i].parentMeshKey = refined ? key : 0;
   }
   rt.convergence = std::move(conv);
   rt.meshKeys = meshKeys;

@@ -699,20 +699,82 @@ TEST_CASE("shell study: a force at a point of the wall", "[fem][shells]") {
     REQUIRE(b.results.reactions.size() == 1);
     CHECK(b.results.reactions[0].forceN.z == Approx(P).epsilon(1e-6));
   }
+  {
+    // Its peak is a singularity (the moment under a point grows as the log
+    // of the mesh): the convergence check refines round it and does not
+    // call it settled.
+    fem::ConvergeOptions always;
+    always.mode = fem::ConvergeMode::Always;
+    fem::StudyJobInput in;
+    fem::StudyRuntime rt;
+    std::string err;
+    REQUIRE(fem::SolveConverged(plan({50.0, 50.0, 0.5}), in, rt, always, &err));
+    const fem::Convergence& c = rt.convergence;
+    REQUIRE(c.checked);
+    INFO("last change " << c.lastChangePct << " %");
+    CHECK_FALSE(c.converged);
+    CHECK(c.stopped == "steps");
+  }
+  fem::StudyJobInput in;
+  std::string err;
+  CHECK_FALSE(fem::MeshPlannedStudy(plan({50.0, 50.0, 5.0}), in, &err));
+  CHECK(err.find("mm from the mid-surface") != std::string::npos);
+}
+
+// The convergence check refines a shell as it does a solid
+// (docs/simulation/README.md#a-peak-that-has-settled): the faces under the
+// peak meshed at half the size, until it moves under 2 %. A clamped square
+// plate under a pressure peaks at the middle of each clamped rim, where
+// Timoshenko's Table 35 gives M = 0.0513 q a^2 (nu = 0.3): 6 M / t^2 across
+// the rim and nu of it along it (the rim does not curve along itself).
+TEST_CASE("shell study: the convergence check refines a shell's face",
+          "[fem][shells][converge]") {
+#ifndef HAVE_NETGEN
+  SKIP("built without Netgen: no study mesh");
+#endif
+  const double q = 0.01, a = 100.0;
+  const fem::StudyPlan plan = PlatePlan(
+      [&](const TopoDS_Shape& s) {
+        std::vector<std::pair<int, fem::Load>> l;
+        for (const glm::dvec3 n : {glm::dvec3(1, 0, 0), glm::dvec3(-1, 0, 0),
+                                   glm::dvec3(0, 1, 0), glm::dvec3(0, -1, 0)})
+          l.push_back({FaceAlong(s, n), LoadOf(fem::LoadType::Fixed, 1)});
+        l.push_back(
+            {FaceAlong(s, {0, 0, 1}), LoadOf(fem::LoadType::Pressure, 2, q)});
+        return l;
+      },
+      6.0);
+  fem::ConvergeOptions always;
+  always.mode = fem::ConvergeMode::Always;
   fem::StudyJobInput in;
   fem::StudyRuntime rt;
   std::string err;
-  REQUIRE(fem::SolveConverged(plan({50.0, 50.0, 0.5}), in, rt, always, &err));
+  const bool ok = fem::SolveConverged(plan, in, rt, always, &err);
+  INFO(err);
+  REQUIRE(ok);
   const fem::Convergence& c = rt.convergence;
+  INFO(c.why);
   REQUIRE(c.checked);
-  INFO("last change " << c.lastChangePct << " %");
-  CHECK_FALSE(c.converged);
-  CHECK(c.stopped == "steps");
-}
-fem::StudyJobInput in;
-std::string err;
-CHECK_FALSE(fem::MeshPlannedStudy(plan({50.0, 50.0, 5.0}), in, &err));
-CHECK(err.find("mm from the mid-surface") != std::string::npos);
+  REQUIRE(c.steps.size() >= 2);
+  // The shell's own face, refined, and the mesh finer for it.
+  CHECK(c.steps[1].refined.size() == 1);
+  CHECK(c.steps[1].refined[0].face ==
+        FaceAlong(BRepPrimAPI_MakeBox(100.0, 100.0, 1.0).Shape(), {0, 0, 1}));
+  CHECK(c.steps.back().nodes > c.steps.front().nodes);
+  REQUIRE(rt.bodies.size() == 1);
+  CHECK(rt.bodies[0].shell.on);
+  CHECK(rt.bodies[0].mesh.tets.empty());
+  const double sx = 6.0 * 0.0513 * q * a * a, sy = 0.3 * sx;
+  const double vm = std::sqrt(sx * sx - sx * sy + sy * sy);
+  std::vector<double> peaks;
+  for (const fem::ConvergenceStep& st : c.steps)
+    peaks.push_back(st.peaks.at(0).mpa);
+  INFO("peaks " << peaks.front() << " .. " << peaks.back() << " against " << vm
+                << " MPa, last change " << c.lastChangePct << " %");
+  CHECK(c.converged);
+  CHECK(rt.bodies[0].results.maxVonMises == Approx(vm).epsilon(0.03));
+  // The coarse mesh's peak was further from it.
+  CHECK(std::abs(peaks.front() - vm) > std::abs(peaks.back() - vm));
 }
 
 namespace {

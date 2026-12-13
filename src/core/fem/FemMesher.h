@@ -145,6 +145,11 @@ struct MeshSettings {
   // edges and the volume behind it; any refinement also takes Netgen's
   // grading from 0.3 to 0.2.
   std::vector<std::pair<int, double>> faceSizes;
+  // Sizes at points (mm, mm), graded out from each as a face's is: how the
+  // convergence check refines a shell's peak, whose face is often the
+  // whole wall (docs/simulation/README.md#a-peak-that-has-settled). Read by
+  // MeshShellFaces only.
+  std::vector<std::pair<glm::dvec3, double>> pointSizes;
   // Not what the mesh is (no mesh key reads them): with `walls` set, Mesh()
   // estimates the mesh again after its surface phase and does not start the
   // volume phase past kMeshRefuseShare of `availableBytes`

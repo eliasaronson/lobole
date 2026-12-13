@@ -47,6 +47,14 @@ uint64_t MeshKey(const TopoDS_Shape& shape, const MeshSettings& settings) {
     h.U64(static_cast<uint64_t>(face));
     h.F64(size);
   }
+  // Only a refinement's (never stored) sets these: an empty list hashes as
+  // nothing, so every key from before them is the same.
+  for (const auto& [at, size] : settings.pointSizes) {
+    h.F64(at.x);
+    h.F64(at.y);
+    h.F64(at.z);
+    h.F64(size);
+  }
   const uint64_t d = h.Digest();
   return d == 0 ? 1 : d;
 }

@@ -1321,7 +1321,13 @@ seconds. So a static run refines where its peak is
    refining one only moved the peak to its twin, which read as settled
    (0.7 % on one step, 3.7 % low).
 3. Halve that face's element size, starting from the size its elements have
-   now (the mean edge length of its facets), and re-mesh and re-solve.
+   now (the mean edge length of its facets), and re-mesh and re-solve. A
+   shell body's face is often its whole wall, so on a shell the size is
+   halved round the peak's nodes instead (`MeshSettings::pointSizes`): at
+   every node within two of the present elements of each (the size there
+   the mean edge of the facets round the peak node; a point alone refined
+   one ring, and a clamped rim crept 2-5 % a step), Netgen grading it out,
+   and the face is reported as refined at the smallest size.
 4. Stop when every governing peak moves by less than 2 %, or after four
    refinements.
 
@@ -4787,8 +4793,13 @@ of the two surfaces, beside `stressTop` and `stressBottom`
 Mises and where}. `set_result_display {surface: worst|top|mid|bottom}`
 picks the surface every stress field and the factor of safety read
 (`FieldInputs::surface`). The receipt's `verified_by` names `static shell`
-or `modal shell`. The convergence check does not refine a shell yet
-(`convergence.why` says so).
+or `modal shell`. The convergence check refines a shell round its peak
+([a peak that has settled](#a-peak-that-has-settled)); the peak of a force
+at a point is a singularity (a point load's moment grows as the log of the
+mesh), which the check reports as not settled (`stopped: "steps"`; the
+clamped plate's last step still moved it 17 %). A clamped square plate's
+rim peak settles in four steps from 6 mm, 1.6 % on the last, at 26.67 MPa
+against Timoshenko's 27.36 (-2.5 %).
 
 ### Laminates
 

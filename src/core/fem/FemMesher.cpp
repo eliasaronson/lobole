@@ -797,6 +797,13 @@ std::optional<ShellFaceMesh> MeshShellFaces(const TopoDS_Shape& shape,
       prop.maxh = std::min(prop.maxh, size);
       refined = true;
     }
+    for (const auto& [at, size] : settings.pointSizes) {
+      if (size <= 0)
+        continue;
+      mp.meshsize_points.Append(netgen::MeshingParameters::MeshSizePoint(
+          netgen::Point<3>(at.x, at.y, at.z), size));
+      refined = true;
+    }
     if (refined)
       mp.grading = 0.2;
     gNetgenRuns.fetch_add(1);
