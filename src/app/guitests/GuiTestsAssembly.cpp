@@ -4025,6 +4025,83 @@ void RegisterAssemblyGuiTests(ImGuiTestEngine* engine) {
     IM_CHECK_EQ(s_App->assembly->MateCount(), (size_t)0);
   };
 
+  // A copied pattern's editor retakes the copy: "Update from source" replaces
+  // the feature object, and the editor drew the rest of the pattern's rows
+  // from the one it had freed (a use-after-free ASan names; the same shape
+  // as the Model panel's Derived verbs, which crashed the GUI suite).
+  t = IM_REGISTER_TEST(engine, "pattern", "copy_editor_updates_from_source");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    ctx->SetRef("//##MainMenuBar");
+    ctx->MenuClick("File/New");
+    ctx->Yield();
+    const auto topFace = [](const Document& d) {
+      for (const auto& [idx, name] : d.GetBodies()[0].elementMap.names) {
+        glm::dvec3 c, nrm, u;
+        if (d.GetBodies()[0].shape.FacePlane(idx, c, nrm, u) &&
+            nrm.z > 1 - 1e-9)
+          return name;
+      }
+      return std::string();
+    };
+    Document& tabDoc = *Doc();
+    tabDoc.AddFeature(std::make_unique<BoxFeature>(
+        "Tab", glm::dvec3(-30.0, -20.0, 0.0), 60.0, 40.0, 6.0));
+    tabDoc.Regenerate();
+    auto hp = std::make_unique<HolePatternFeature>("Tab holes");
+    hp->face = {tabDoc.GetFeature(0)->GetId(), topFace(tabDoc)};
+    hp->points = {{-12.0, 4.0}, {12.0, 4.0}};
+    hp->pointExprs.assign(2, Vec2Exprs{});
+    tabDoc.AddFeature(std::move(hp));
+    tabDoc.Regenerate();
+    const uint64_t pat = tabDoc.GetFeature(1)->GetId();
+    const uint64_t tabPart = s_App->parts[0].id;
+
+    // The panel's copy does not follow, so the source's next change waits
+    // for the verb.
+    ui::AddPart(*s_App, "Panel");
+    Document& panelDoc = *Doc();
+    panelDoc.AddFeature(std::make_unique<BoxFeature>(
+        "Panel", glm::dvec3(-40.0, -30.0, 0.0), 80.0, 60.0, 2.0));
+    panelDoc.Regenerate();
+    auto cp = std::make_unique<HolePatternFeature>("Panel holes");
+    cp->face = {panelDoc.GetFeature(0)->GetId(), topFace(panelDoc)};
+    IM_CHECK(ui::PointPatternAt(*s_App, *cp, tabPart, pat).empty());
+    cp->follow = false;
+    panelDoc.AddFeature(std::move(cp));
+    panelDoc.Regenerate();
+    const uint64_t copy = panelDoc.GetFeature(1)->GetId();
+    const auto copyHoles = [&] {
+      return dynamic_cast<const HolePatternFeature*>(
+                 Doc()->FindFeatureById(copy))
+          ->Holes()
+          .size();
+    };
+    IM_CHECK_EQ(copyHoles(), (size_t)2);
+
+    // The source grows a third hole.
+    ui::SetActivePart(*s_App, 0);
+    ctx->Yield(2);
+    auto* src = dynamic_cast<HolePatternFeature*>(Doc()->FindFeatureById(pat));
+    IM_CHECK(src != nullptr);
+    src->points.push_back({0.0, -8.0});
+    src->pointExprs.push_back(Vec2Exprs{});
+    Doc()->Regenerate();
+    IM_CHECK_EQ(src->Holes().size(), (size_t)3);
+    ui::SetActivePart(*s_App, 1);
+    ctx->Yield(2);
+    IM_CHECK_EQ(copyHoles(), (size_t)2);
+
+    ui::OpenFeatureEditor(*s_App, copy);
+    ctx->Yield(2);
+    ctx->ItemClick("//###ToolWindow/###pattern_update");
+    ctx->Yield(2);
+    IM_CHECK_STR_EQ(s_App->sketchEdit.actionMsg.c_str(), "");
+    IM_CHECK_EQ(copyHoles(), (size_t)3);
+    // The editor is still on the copy, drawn from the new object.
+    IM_CHECK_EQ(s_App->editFeatureId, copy);
+    IM_CHECK(ctx->ItemExists("//###ToolWindow/###pattern_update"));
+  };
+
   // A fastener is placed by clicking a hole's rim (docs/parts/README.md).
   //
   // The whole verb: arm from the toolbar, click the rim in the viewport, and

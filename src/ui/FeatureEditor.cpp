@@ -2128,8 +2128,11 @@ void SlotPickClicked(AppState& state, const SelectionItem& item,
 // A hole-pattern copy's source (docs/modeling/holes-and-threads.md
 // #a-copy-from-another-part): what it copies, whether it is behind, Follow
 // source and Update from source, as a Derived's editor has them.
-void DrawPatternCopySource(AppState& state, HolePatternFeature& hp,
-                           size_t index, bool commit) {
+// True when "Update from source" replaced the feature: `hp` is freed, and
+// the caller must not draw another row from it.
+[[nodiscard]] static bool DrawPatternCopySource(AppState& state,
+                                                HolePatternFeature& hp,
+                                                size_t index, bool commit) {
   const Document* srcDoc = nullptr;
   for (const PartSlot& slot : state.parts)
     if (slot.id == hp.sourcePart)
@@ -2142,7 +2145,7 @@ void DrawPatternCopySource(AppState& state, HolePatternFeature& hp,
     ImGui::Text("Copy of %s / %s", hp.sourceName.c_str(),
                 srcPat != nullptr ? srcPat->GetName().c_str() : "(missing)");
   if (hp.sourcePart == 0)
-    return;
+    return false;
   std::string staleWhy;
   const std::optional<bool> stale =
       DerivedStale(state, hp, state.document.get(), &staleWhy);
@@ -2167,7 +2170,9 @@ void DrawPatternCopySource(AppState& state, HolePatternFeature& hp,
   if (commit && ImGui::Button("Update from source###pattern_update")) {
     if (const std::string why = UpdateDerived(state, hp.GetId()); !why.empty())
       state.sketchEdit.actionMsg = why;
+    return true;
   }
+  return false;
 }
 
 void DrawDerivedParams(AppState& state, DerivedFeature& d, size_t index,
@@ -3478,8 +3483,8 @@ void DrawFeatureParamWidgets(AppState& state, Feature& feature, size_t index,
     // A joint's layout (docs/modeling/holes-and-threads.md#hole-patterns):
     // what it stands on, where on it, and the holes. A copy's source first
     // (docs/modeling/holes-and-threads.md#a-copy-from-another-part).
-    if (hp->copy)
-      DrawPatternCopySource(state, *hp, index, commit);
+    if (hp->copy && DrawPatternCopySource(state, *hp, index, commit))
+      return; // the feature object was replaced
     LeftLabel("Anchor");
     if (hp->frameId != 0) {
       const Feature* fr = state.document->FindFeatureById(hp->frameId);

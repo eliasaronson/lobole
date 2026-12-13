@@ -639,32 +639,29 @@ void DrawFeatureTreePanel(AppState& state) {
         // A Derived copy's verbs (docs/modeling/derived.md), and a
         // hole-pattern copy's: retake the snapshot (one undo step), or
         // freeze it as an unlinked copy. Both replace the feature object (a
-        // ModifyFeatureCommand), so `feature` is dangling afterwards: leave
-        // the row like Delete does.
+        // ModifyFeatureCommand), so `feature` is dangling afterwards: read
+        // what the items need first, run at most one verb, and leave the row
+        // like Delete does. (Reading the follow flag AFTER "Update from
+        // source" had replaced the feature crashed the GUI suite in
+        // LinkFollows' dynamic_cast.)
         if (isLink && derived::LinkSource(*feature) != 0) {
-          bool replaced = false;
-          if (ImGui::MenuItem("Update from source###feat_derived_update")) {
-            if (const std::string why = UpdateDerived(state, feature->GetId());
-                !why.empty())
-              state.sketchEdit.actionMsg = why;
-            replaced = true;
-          }
+          const uint64_t linkId = feature->GetId();
           const bool following = derived::LinkFollows(*feature);
-          if (ImGui::MenuItem("Follow source###feat_derived_follow", nullptr,
-                              following)) {
-            if (const std::string why =
-                    SetDerivedFollow(state, feature->GetId(), !following);
-                !why.empty())
-              state.sketchEdit.actionMsg = why;
+          bool replaced = false;
+          std::string why;
+          if (ImGui::MenuItem("Update from source###feat_derived_update")) {
+            why = UpdateDerived(state, linkId);
+            replaced = true;
+          } else if (ImGui::MenuItem("Follow source###feat_derived_follow",
+                                     nullptr, following)) {
+            why = SetDerivedFollow(state, linkId, !following);
+            replaced = true;
+          } else if (ImGui::MenuItem("Break link###feat_derived_break")) {
+            why = BreakDerivedLink(state, linkId);
             replaced = true;
           }
-          if (ImGui::MenuItem("Break link###feat_derived_break")) {
-            if (const std::string why =
-                    BreakDerivedLink(state, feature->GetId());
-                !why.empty())
-              state.sketchEdit.actionMsg = why;
-            replaced = true;
-          }
+          if (!why.empty())
+            state.sketchEdit.actionMsg = why;
           if (replaced) {
             ImGui::EndPopup();
             break; // feature list changed; redraw next frame
