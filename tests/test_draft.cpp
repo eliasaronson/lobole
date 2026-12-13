@@ -3,19 +3,24 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 
 #include "TestIO.h"
+#include "TestPaths.h"
 #include "core/Document.h"
 #include "core/Feature.h"
 #include "core/Measure.h"
 #include "core/features/DraftFeature.h"
 #include "core/io/Serialization.h"
 
+#include <ShapeAnalysis_ShapeTolerance.hxx>
+
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <numbers>
 
+using Catch::Matchers::ContainsSubstring;
 using Catch::Matchers::WithinRel;
 
 namespace {
@@ -140,4 +145,35 @@ TEST_CASE("Draft errors on a missing body and round-trips (v22)", "[draft]") {
   CHECK(rt->bodyId == id);
   CHECK_THAT(loaded->GetBodies()[0].shape.Volume(), WithinRel(v, 1e-9));
   std::filesystem::remove(path);
+}
+
+// golden/v116-hem-inset: the wall's end face and the blank's end face below
+// it are one plane, split by the bend's tangent line. Drafted alone about
+// the YZ plane, the wall's end tilts and the blank's does not, and the edge
+// between them is where the two planes meet, 99 mm away at the neutral
+// plane: the builder put its vertices there and covered the distance with a
+// tolerance of 1.3e154 mm, and BRepCheck passed the solid. Refused, naming
+// the face it goes on into; the body is left as it was.
+TEST_CASE("A draft of a face that goes on into an undrafted one is refused",
+          "[draft]") {
+  auto doc = testio::Load(std::string(TestSourceDir()) +
+                          "/tests/golden/v116-hem-inset.json");
+  REQUIRE(doc != nullptr);
+  REQUIRE(doc->Regenerate());
+  const double before = doc->GetBodies().at(0).shape.Volume();
+  const std::vector<ElementRef> faces{{2, "3/f1/face1;M3"}, {2, "3/f1/face5"}};
+  {
+    const DraftFeature draft("Taper", 2, faces, 2.0, PlaneType::YZ);
+    CHECK_THAT(draft.WhyRefusedOn(doc->GetBodies(), *doc),
+               ContainsSubstring("into face '2/g2;M3;M3', which is not "
+                                 "drafted"));
+  }
+  doc->AddFeature(
+      std::make_unique<DraftFeature>("Taper", 2, faces, 2.0, PlaneType::YZ));
+  CHECK_FALSE(doc->Regenerate());
+  CHECK_THAT(doc->GetFeature(doc->FeatureCount() - 1)->GetError(),
+             ContainsSubstring("goes on, on its own plane"));
+  const Body& b = doc->GetBodies().at(0);
+  CHECK(b.shape.Volume() == before);
+  CHECK(ShapeAnalysis_ShapeTolerance().Tolerance(b.shape.GetShape(), 1) < 1e-6);
 }

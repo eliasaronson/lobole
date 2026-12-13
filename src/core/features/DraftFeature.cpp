@@ -9,18 +9,27 @@
 #include "common/Logger.h"
 #include "core/ElementHistory.h"
 
+#include <BRepAdaptor_Surface.hxx>
 #include <BRepBndLib.hxx>
 #include <BRepBuilderAPI_Copy.hxx>
 #include <BRepOffsetAPI_DraftAngle.hxx>
 #include <BRepTools_History.hxx>
+#include <BRep_Tool.hxx>
 #include <Bnd_Box.hxx>
 #include <Standard_Failure.hxx>
 #include <Standard_Type.hxx>
+#include <TopExp.hxx>
 #include <TopExp_Explorer.hxx>
+#include <TopTools_IndexedDataMapOfShapeListOfShape.hxx>
+#include <TopTools_IndexedMapOfShape.hxx>
 #include <TopTools_ListOfShape.hxx>
 #include <TopoDS.hxx>
+#include <TopoDS_Edge.hxx>
 #include <TopoDS_Face.hxx>
+#include <TopoDS_Vertex.hxx>
+#include <gp_Cylinder.hxx>
 #include <gp_Dir.hxx>
+#include <gp_Lin.hxx>
 #include <gp_Pln.hxx>
 #include <gp_Pnt.hxx>
 
@@ -68,6 +77,95 @@ static std::string PerpendicularFace(const Body& body,
   return {};
 }
 
+// Two faces on one surface: coplanar planes, or coaxial cylinders of one
+// radius. What an `add` leaves split until a Refine.
+static bool OnOneSurface(const TopoDS_Face& a, const TopoDS_Face& b) {
+  const BRepAdaptor_Surface sa(a, false), sb(b, false);
+  if (sa.GetType() != sb.GetType())
+    return false;
+  constexpr double lin = 1e-5, ang = 1e-9;
+  if (sa.GetType() == GeomAbs_Plane) {
+    const gp_Pln pa = sa.Plane(), pb = sb.Plane();
+    return pa.Axis().Direction().IsParallel(pb.Axis().Direction(), ang) &&
+           pa.Distance(pb.Location()) <= lin;
+  }
+  if (sa.GetType() == GeomAbs_Cylinder) {
+    const gp_Cylinder ca = sa.Cylinder(), cb = sb.Cylinder();
+    return std::abs(ca.Radius() - cb.Radius()) <= lin &&
+           ca.Axis().Direction().IsParallel(cb.Axis().Direction(), ang) &&
+           gp_Lin(ca.Axis()).Distance(cb.Location()) <= lin;
+  }
+  return false;
+}
+
+// A drafted face that goes on, on its own surface, into a face the draft
+// leaves (a sheet-metal wall's end face and the blank's below it, split by
+// the bend's tangent line): tilting the one about the neutral plane, the
+// edge between them is where the tilted surface meets the untilted one,
+// which is at the neutral plane, not near the edge. The builder put that
+// edge's vertices there and covered the distance with their tolerance,
+// 1.3e154 mm on the hem-inset golden's wall, and BRepCheck passed the solid
+// that made. Only an edge on the neutral plane itself stays put.
+static std::string SplitFromUndrafted(const Body& body,
+                                      const std::vector<int>& idx,
+                                      const std::vector<ElementRef>& faces,
+                                      const gp_Pln& neutral) {
+  const TopoDS_Shape& shape = body.shape.GetShape();
+  std::vector<TopoDS_Face> all;
+  for (TopExp_Explorer ex(shape, TopAbs_FACE); ex.More(); ex.Next())
+    all.push_back(TopoDS::Face(ex.Current()));
+  const auto indexOf = [&](const TopoDS_Shape& f) {
+    for (size_t i = 0; i < all.size(); i++)
+      if (all[i].IsSame(f))
+        return static_cast<int>(i);
+    return -1;
+  };
+  TopTools_IndexedDataMapOfShapeListOfShape edgeFaces;
+  TopExp::MapShapesAndAncestors(shape, TopAbs_EDGE, TopAbs_FACE, edgeFaces);
+  for (size_t k = 0; k < idx.size(); k++) {
+    if (idx[k] < 0 || idx[k] >= static_cast<int>(all.size()))
+      continue;
+    const TopoDS_Face& face = all[static_cast<size_t>(idx[k])];
+    for (TopExp_Explorer ex(face, TopAbs_EDGE); ex.More(); ex.Next()) {
+      const TopoDS_Edge& edge = TopoDS::Edge(ex.Current());
+      if (BRep_Tool::Degenerated(edge) || !edgeFaces.Contains(edge))
+        continue;
+      TopoDS_Vertex v0, v1;
+      TopExp::Vertices(edge, v0, v1);
+      if (!v0.IsNull() && !v1.IsNull() &&
+          neutral.Distance(BRep_Tool::Pnt(v0)) <= 1e-6 &&
+          neutral.Distance(BRep_Tool::Pnt(v1)) <= 1e-6)
+        continue; // the hinge of the tilt
+      for (const TopoDS_Shape& other : edgeFaces.FindFromKey(edge)) {
+        const int at = indexOf(other);
+        if (other.IsSame(face) || at < 0 ||
+            std::find(idx.begin(), idx.end(), at) != idx.end() ||
+            !OnOneSurface(face, TopoDS::Face(other)))
+          continue;
+        const std::string* name = body.elementMap.NameOf(at);
+        return "the drafted face '" + faces[k].name + "' goes on, on its own " +
+               (BRepAdaptor_Surface(face, false).GetType() == GeomAbs_Plane
+                    ? "plane"
+                    : "cylinder") +
+               ", into face '" + (name != nullptr ? *name : "?") +
+               "', which is not drafted: a draft cannot tilt one without the "
+               "other (draft that face as well, or Refine the body so they "
+               "are one face)";
+      }
+    }
+  }
+  return {};
+}
+
+// The neutral plane: at the body's bbox min along the pull axis, so the
+// base stays put and faces taper away from it.
+static gp_Pln NeutralPlaneOf(const Body& body, const glm::dvec3& n) {
+  glm::dvec3 bmin, bmax;
+  body.shape.GetBoundingBox(bmin, bmax);
+  const glm::dvec3 base = n * glm::dot(bmin, n); // point on the pull axis
+  return gp_Pln(gp_Pnt(base.x, base.y, base.z), gp_Dir(n.x, n.y, n.z));
+}
+
 std::string DraftFeature::WhyRefusedOn(const std::vector<Body>& input,
                                        const Document& doc) const {
   (void)doc;
@@ -84,7 +182,10 @@ std::string DraftFeature::WhyRefusedOn(const std::vector<Body>& input,
   std::vector<int> idx;
   for (const ElementRef& ref : faces)
     idx.push_back(*body->elementMap.Resolve(ref.name));
-  return PerpendicularFace(*body, idx, faces, PlaneNormal(neutralPlane));
+  const glm::dvec3 n = PlaneNormal(neutralPlane);
+  if (std::string no = PerpendicularFace(*body, idx, faces, n); !no.empty())
+    return no;
+  return SplitFromUndrafted(*body, idx, faces, NeutralPlaneOf(*body, n));
 }
 
 bool DraftFeature::Execute(RegenContext& ctx) {
@@ -123,6 +224,12 @@ bool DraftFeature::Execute(RegenContext& ctx) {
     SetError(no);
     return false;
   }
+  if (std::string no = SplitFromUndrafted(
+          *body, idx, faces, NeutralPlaneOf(*body, PlaneNormal(neutralPlane)));
+      !no.empty()) {
+    SetError(no);
+    return false;
+  }
 
   // On a copy, topology only, as Shell's and the blend's are: the body is
   // the previous feature's cached result, which the draft builder writes its
@@ -133,12 +240,7 @@ bool DraftFeature::Execute(RegenContext& ctx) {
       BRepBuilderAPI_Copy(body->shape.GetShape(), false, false).Shape();
   const glm::dvec3 n = PlaneNormal(neutralPlane);
   const gp_Dir pull(n.x, n.y, n.z);
-  // Neutral plane at the body's bbox min along the pull axis: the base stays
-  // put and faces taper away from it.
-  glm::dvec3 bmin, bmax;
-  body->shape.GetBoundingBox(bmin, bmax);
-  const glm::dvec3 base = n * glm::dot(bmin, n); // point on the pull axis
-  const gp_Pln neutral(gp_Pnt(base.x, base.y, base.z), pull);
+  const gp_Pln neutral = NeutralPlaneOf(*body, n);
   const double angleRad = angles::ToRadians(angleDeg);
   const double volumeBefore = body->shape.Volume();
   // How far the taper actually travels: the face's extent along the pull axis
@@ -211,6 +313,17 @@ bool DraftFeature::Execute(RegenContext& ctx) {
       SetError("draft produced an invalid solid (" + bad +
                "); a smaller angle, or the faces one at a time, usually "
                "builds");
+      return false;
+    }
+    // Valid to BRepCheck and wrong: an edge the builder could not place,
+    // its vertices' tolerance covering the distance
+    // (docs/modeling/README.md#a-reshaping-feature-keeps-only-a-valid-solid).
+    if (const std::string gap =
+            Measure::LooseGap(result, Measure::kBuilderGapFloorMm);
+        !gap.empty()) {
+      SetError("draft left a solid that crosses itself (" + gap +
+               "): a face it tilts meets one it leaves there; draft that "
+               "face as well");
       return false;
     }
     // A draft that reshapes a large part of the body is valid geometry and

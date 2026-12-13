@@ -2366,7 +2366,18 @@ a solid that crosses itself is refused with `Measure::InvalidReasons` ("draft
 produced an invalid solid (self-intersecting wire, unorientable shape)"),
 and the body is left as it was; check_geometry would have called it invalid.
 A Fillet or Chamfer refused so searches for the size that does build
-([the size that fits](#the-size-that-fits)). A Shell that reaches past the body's own measured outside — the offset
+([the size that fits](#the-size-that-fits)). A Draft that leaves a `loose`
+vertex or edge past `Measure::kBuilderGapFloorMm` is refused too, as a
+blend is ([below](#a-blend-that-leaves-a-gap-is-refused)). Before it
+builds, a Draft refuses a drafted face that goes on, on its own plane or
+cylinder, into a face it does not draft (the hem-inset golden's wall end
+and the blank's end below it, split by the bend's tangent line): the edge
+between them is where the tilted surface meets the untilted one, which is
+at the neutral plane, and the builder put the edge's vertices there under
+a tolerance of 1.3e154 mm. The error names the other face; drafting it as
+well, or a Refine that makes them one face, is what to change. An edge
+lying on the neutral plane is the tilt's hinge and is not refused
+(`tests/test_draft.cpp`). A Shell that reaches past the body's own measured outside — the offset
 builder moving a face outward — is refused too: a shell hollows inward.
 
 Stock OpenCASCADE's offset builder answers by where its input lives in

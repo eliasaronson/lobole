@@ -26,6 +26,7 @@
 #include "core/features/ShellFeature.h"
 
 #include <BRepBuilderAPI_Copy.hxx>
+#include <BRepOffsetAPI_DraftAngle.hxx>
 #include <BRepOffsetAPI_MakeThickSolid.hxx>
 #include <BRepTools.hxx>
 #include <BRep_Builder.hxx>
@@ -33,12 +34,17 @@
 #include <Geom_Curve.hxx>
 #include <Message_ProgressIndicator.hxx>
 #include <Standard_ErrorHandler.hxx>
+#include <Standard_Failure.hxx>
+#include <Standard_Type.hxx>
 #include <TopExp.hxx>
 #include <TopExp_Explorer.hxx>
 #include <TopTools_IndexedMapOfShape.hxx>
 #include <TopTools_ListOfShape.hxx>
 #include <TopoDS.hxx>
 #include <TopoDS_Edge.hxx>
+#include <gp_Dir.hxx>
+#include <gp_Pln.hxx>
+#include <gp_Pnt.hxx>
 
 #include <algorithm>
 #include <chrono>
@@ -180,10 +186,31 @@ TEST_CASE("A draft whose edge runs parallel to a face fails without throwing",
   // reference/37-union: an Extrema_ExtCS that found the curve parallel had
   // a distance and no points, and Perform read the first point.
   REQUIRE_PATCH("occt-draft-null-curve-and-parallel");
-  const std::string why = DraftError(Fixture("draft-parallel-extrema.brep"),
-                                     {0, 3, 4, 5}, PlaneType::YZ);
-  CHECK_THAT(why, ContainsSubstring("draft failed"));
-  CHECK_THAT(why, !ContainsSubstring("Standard_OutOfRange"));
+  const Body body = Fixture("draft-parallel-extrema.brep");
+  // The feature refuses it before the builder now: face 3 goes on, on its
+  // own plane, into face 8, which it does not draft
+  // (docs/modeling/README.md#a-reshaping-feature-keeps-only-a-valid-solid).
+  const std::string why = DraftError(body, {0, 3, 4, 5}, PlaneType::YZ);
+  CHECK_THAT(why, ContainsSubstring("into face '1/face8'"));
+  // The builder asked the same answers without reading the absent point.
+  const TopoDS_Shape shape =
+      BRepBuilderAPI_Copy(body.shape.GetShape(), false, false).Shape();
+  glm::dvec3 lo, hi;
+  body.shape.GetBoundingBox(lo, hi);
+  const gp_Pln neutral(gp_Pnt(lo.x, 0, 0), gp_Dir(1, 0, 0));
+  std::string threw;
+  try {
+    BRepOffsetAPI_DraftAngle draft(shape);
+    int k = 0;
+    for (TopExp_Explorer ex(shape, TopAbs_FACE); ex.More(); ex.Next(), k++)
+      if (k == 0 || (k >= 3 && k <= 5))
+        draft.Add(TopoDS::Face(ex.Current()), gp_Dir(1, 0, 0),
+                  2.0 * M_PI / 180.0, neutral);
+    draft.Build();
+  } catch (const Standard_Failure& e) {
+    threw = e.DynamicType()->Name();
+  }
+  CHECK(threw != "Standard_OutOfRange");
 }
 
 TEST_CASE("The modelled thread's end-cap fillet fails without a fault",
