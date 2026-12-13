@@ -545,7 +545,7 @@ tightening torque and EN 1993-1-8's minimum edge distance.
 `add_fastener` and `fit_fastener` take `property_class`: `8.8`, `10.9`,
 `12.9` (ISO 898-1:2013 Table 3) or `A2-70`, `A4-80` (ISO 3506-1:2009
 Table 3, austenitic stainless). It is part of the spec
-(`FastenerFeature::propertyClass`, saved as `property_class`, vNEXT), so of
+(`FastenerFeature::propertyClass`, saved as `property_class`, v281), so of
 the part and of its designation, `ISO 4762 M8x30 - 8.8`: an 8.8 and a 10.9
 of one size are two BOM rows. A stainless class makes the screw of
 `stainless_steel` when no material is stated. The table is
@@ -565,7 +565,7 @@ class.
 
 `set_fastener_preload {occurrence, preload_n | torque_n_m with friction,
 friction?, clear?}` states how a screw is tightened, saved on its
-occurrence as `tightening` (vNEXT), one undo step. A torque gives the
+occurrence as `tightening` (v281), one undo step. A torque gives the
 preload by VDI 2230 Part 1's relation, M_A = F_M (0.16 P + 0.58 d2 mu_G +
 mu_K D_Km / 2), with the one stated friction for the thread and under the
 head (no table knows a joint's lubrication) and D_Km the mean of the head's
@@ -1252,8 +1252,8 @@ refusals, and the study path: two plates pulled apart carry the pull
 across their bonded interface, shared equally by their two bolts, and a
 stale result is refused). Goldens
 `v69-fastener`, `v70-fastener-kinds`, `v266-fastener-iso4014`,
-`vNEXT-fastener-class`, `assembly/v157-attach-seat`,
-`assembly/vNEXT-fastener-preload`.
+`v281-fastener-class`, `assembly/v157-attach-seat`,
+`assembly/v281-fastener-preload`.
 
 ## Not built
 

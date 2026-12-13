@@ -250,7 +250,7 @@ struct FemResults {
   // interface carries (docs/parts/README.md#what-a-bolt-carries). A, B are
   // the members' occurrences, the lower id A.
   // `interfacesRead` is set on a linear static solve of a bonded group, an
-  // empty list then meaning no two members touch; a result solved before vNEXT2
+  // empty list then meaning no two members touch; a result solved before v282
   // carries neither.
   struct InterfaceForce {
     uint64_t occurrenceA = 0;

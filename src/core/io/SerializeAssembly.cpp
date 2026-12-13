@@ -49,7 +49,7 @@ json OccurrenceToJson(const Occurrence& o) {
   // (docs/assemblies/README.md#not-in-the-bom), written only when it is.
   if (!o.inBom)
     j["in_bom"] = false;
-  // vNEXT: how a screw is tightened
+  // v281: how a screw is tightened
   // (docs/parts/README.md#what-a-bolt-carries), written only when stated.
   if (o.tightening.IsSet()) {
     json t = json::object();
@@ -224,7 +224,7 @@ Occurrence OccurrenceFromJson(const json& j) {
                                "': in_bom must be true or false");
     o.inBom = j.at("in_bom").get<bool>();
   }
-  if (j.contains("tightening")) // vNEXT
+  if (j.contains("tightening")) // v281
     o.tightening =
         TighteningFromJson(j.at("tightening"), "occurrence '" + o.name + "'");
   o.attachedTo = j.value("attached_to", uint64_t{0}); // v72

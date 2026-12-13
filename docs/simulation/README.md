@@ -3200,7 +3200,7 @@ copy meshes. Topology optimization is refused beside a neighbour.
 A linear static solve of a bonded group keeps, per load case, the force
 and moment carried across every interface between two members
 (`FemResults::interfaces`, `fem::InterfaceForces` in
-src/core/fem/FemSolver.cpp; saved as the result's `interfaces`, vNEXT2).
+src/core/fem/FemSolver.cpp; saved as the result's `interfaces`, v282).
 For each pair of occurrences whose meshes share nodes it is the force on
 the higher id's member from the lower's (N) and its moment about the
 world origin (N mm): the internal forces K_e u_e of one side's elements
@@ -3212,7 +3212,7 @@ that interface carries
 ([loads from a study](../parts/README.md#loads-from-a-study)). It is not
 kept for a nonlinear, contact or thermally loaded solve, whose element
 forces are not K u, nor for modal and buckling studies; a result solved
-before vNEXT2 has none, and `interfacesRead` tells that apart from a
+before v282 has none, and `interfacesRead` tells that apart from a
 group whose members touch nowhere. Linear and isothermal, the two sides
 agree; the test pulls two bonded plates apart and reads the whole pull
 across their interface (tests/test_bolt_loads.cpp).

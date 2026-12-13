@@ -78,7 +78,7 @@ struct AttachSeat {
   bool IsSet() const { return face.IsSet() && axis.IsSet(); }
 };
 
-// How a screw's occurrence is tightened (vNEXT,
+// How a screw's occurrence is tightened (v281,
 // docs/parts/README.md#what-a-bolt-carries): a preload (N), or a torque
 // (N m) with the friction it is applied at (the thread's and the head's,
 // one coefficient, stated because no table knows a joint's lubrication).
@@ -138,7 +138,7 @@ struct Occurrence {
   // sub-assembly placed out of the BOM takes everything in it out.
   bool inBom = true;
 
-  // A screw's tightening (vNEXT): unset on everything else.
+  // A screw's tightening (v281): unset on everything else.
   BoltTightening tightening;
 
   // What this occurrence RIDES ON (docs/parts/README.md#attached-and-mated):

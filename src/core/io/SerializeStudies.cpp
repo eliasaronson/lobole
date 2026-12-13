@@ -1236,7 +1236,7 @@ json FieldsToJson(const fem::FemResults& r, ResultArrayWriter& w) {
     }
     out["reactions"] = std::move(rs);
   }
-  // vNEXT2: a bonded group's interface forces.
+  // v282: a bonded group's interface forces.
   if (r.interfacesRead) {
     json is = json::array();
     for (const fem::FemResults::InterfaceForce& f : r.interfaces)
@@ -1368,7 +1368,7 @@ fem::FemResults FieldsFromJson(const json& j, const FieldReader& f) {
     sr.faceAreaMm2 = rj.value("face_area_mm2", 0.0);
     r.reactions.push_back(sr);
   }
-  if (j.contains("interfaces")) { // vNEXT2
+  if (j.contains("interfaces")) { // v282
     const json& is = j.at("interfaces");
     if (!is.is_array())
       throw std::runtime_error("a result's interfaces is a list of {a, b, "

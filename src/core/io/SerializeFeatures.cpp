@@ -1595,7 +1595,7 @@ json FeatureToJson(const Feature& feature) {
     // recess is ever corrected.
     if (!fastener->drive.empty())
       j["drive"] = fastener->drive;
-    // vNEXT: the property class, written only when there is one
+    // v281: the property class, written only when there is one
     // (docs/parts/README.md#what-a-bolt-carries).
     if (!fastener->propertyClass.empty())
       j["property_class"] = fastener->propertyClass;
@@ -4042,7 +4042,7 @@ std::unique_ptr<Feature> FeatureFromJson(const json& j) {
         j.at("size").get<std::string>(), j.value("length", 0.0));
     fastener->length.expr = ReadExprText(j, "length");
     fastener->drive = j.value("drive", std::string{});
-    if (j.contains("property_class")) { // vNEXT
+    if (j.contains("property_class")) { // v281
       const json& c = j.at("property_class");
       if (!c.is_string() || c.get<std::string>().empty())
         throw std::runtime_error("Fastener '" + name +

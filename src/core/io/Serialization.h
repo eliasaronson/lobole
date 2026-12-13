@@ -173,7 +173,7 @@ LoadAssembly(const std::string& path);
 // (set_occurrence_transform) the way FeatureToJson serves ModifyFeatureCommand.
 nlohmann::json OccurrenceToJson(const Occurrence& occurrence);
 Occurrence OccurrenceFromJson(const nlohmann::json& j);
-// An occurrence's `tightening` {preload_n?, torque_n_m?, friction?} (vNEXT),
+// An occurrence's `tightening` {preload_n?, torque_n_m?, friction?} (v281),
 // refused naming what is accepted: both a preload and a torque, a torque
 // without its friction, a friction of 1 or more, a number not over 0, or
 // nothing. `who` names the owner in a refusal; set_fastener_preload reads
