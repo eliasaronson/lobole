@@ -1,60 +1,91 @@
-# Kernel case corpus: what is left
+# Kernel case corpus: the thresholds
 
-Two pieces of the corpus round are not built: a pinned STEP manifest for the
-bake-off, and the record that would turn `check_geometry`'s tolerance watch
-and deep check from things a caller may ask for into checks with thresholds.
+The record is built: the kernel cases, the fuzzer, the STEP bake-off and
+the action matrix keep what `check_geometry {deep: true}` says of every
+body they finish ([the record of real parts](../inspect/README.md#the-record-of-real-parts)).
+What is left is to turn the tolerance watch and the deep check from things
+a caller may ask for into checks with thresholds.
 
 ## The problem
 
-`tools/step-bakeoff.py` (`docs/interchange/README.md#the-step-bake-off`) has no
-pinned public STEP manifest naming which corpora to run, their SHA-256 digests,
-and their reference volumes.
+`loose` fails nothing, and `deep` fails nothing a regeneration runs, so a
+body can pass every check a tool makes and be wrong. The record shows it
+happens on rows that pass: every one of the 65 matrix bodies with a loose
+entry and every one of its 160 deep failures came from an action the matrix
+judged `pass`. Among them a Draft on `golden/v116-hem-inset` that leaves a
+vertex tolerance of 1.3e154 mm, and fillets there, on
+`golden/v238-snap-hook` and on the hinge box that leave 1 to 85 mm.
 
-`check_geometry` reports, per body, `max_tolerance_mm`, a `loose` list (a
-vertex or edge whose tolerance reaches a face or edge it does not bound),
-and with `deep: true` a self-interference test
-([geometry checks](../inspect/README.md#geometry-checks)). None of the tools
-that build many real bodies asks for either: the kernel case runner, the
-fuzzer's end checks, the bake-off and the action matrix call
-`check_geometry` without `deep` and drop `loose`. So nothing records what
-the watch flags on real parts, and without that record there is no
-threshold at which a `loose` entry should fail a body, nor a growth factor
-past which a regeneration should warn. A regeneration does not run the
-watch at all (`Measure::GeometryChecks` makes it opt-in, and only the RPC
-asks).
+What the record found (`tools/geometry_record.py summary` over the kernel
+cases' and the matrix's `build/records/`, a 200-seed fuzz run and the
+NIST bake-off; about 30300 bodies):
+
+| tolerance band (mm) | bodies | with a loose entry | failing deep |
+|---|---|---|---|
+| 1e-7 .. 1e-6 | 19083 | 0 | 15 |
+| 1e-6 .. 1e-5 | 351 | 0 | 1 |
+| 1e-5 .. 1e-4 | 631 | 1 | 1 |
+| 1e-4 .. 1e-3 | 6665 | 5 | 20 |
+| 1e-3 .. 1e-2 | 2634 | 12 | 73 |
+| 1e-2 .. 1e-1 | 875 | 14 | 21 |
+| 0.1 .. 1 | 44 | 15 | 16 |
+| over 1 | 21 | 20 | 20 |
+
+- Below 0.1 mm a loose entry is rare (32 bodies) and 31 of those bodies
+  fail deep as well: an offset, a shell or a blend whose new vertex lands
+  within 2e-4 to 1e-3 mm of a face it does not bound. One is noise: NIST's
+  `stc_06` has ten entries at exactly the watch's floor, 1e-5 mm.
+- At 0.1 mm and over, 35 of 65 bodies have loose entries and 36 fail deep.
+  Some of the rest are right: a kernel case's equal tee round carries
+  0.93 mm and passes its hand-worked volume, and fuzz seed 147 carries
+  1.19 mm with no loose entry and a clean deep check.
+- Most deep failures sit below 0.01 mm, and most of those are `Shell` (67
+  of the matrix's 160), then fillets and chamfers: shells of plain boxes
+  and cups (`reference/19-shell-box`, `21-shell-cup`), at the shell's
+  1e-3 mm tolerance. Whether the analyzer is right about them has not been
+  checked against a section, so deep cannot fail a body until it has been.
+- Growth over a feature's inputs separates nothing on its own: a blend on
+  a 1e-7 mm box routinely leaves 1e-4 to 1e-3 mm (a factor of 1e3 to 1e4,
+  the matrix's q0.9 to q0.99), and the grown bodies with a loose entry are
+  past 0.1 mm absolute anyway.
+- The record has no distance a loose entry reaches across, so the ratio
+  of tolerance to that distance cannot be read from it yet.
 
 ## The shape of the fix
 
-- A pinned manifest for `tools/step-bakeoff.py`: which public STEP
-  corpora, their SHA-256 digests, and reference volumes.
-- `tools/kernel_cases.py run`, `tools/fuzz.py run` (its end checks),
-  `tools/step-bakeoff.py` and `tools/action_matrix.py run` ask
-  `check_geometry {deep: true}` of every body they finish and write what
-  comes back -- each `loose` entry, `max_tolerance_mm`, and `deep`'s
-  verdict -- into their result rows, beside the row's own outcome.
-- From that record, a separate change sets the thresholds: the tolerance
-  (or its ratio to the distance it reaches across) past which a `loose`
-  entry makes a body invalid, and the factor of tolerance growth over a
-  feature's inputs past which a `regen` names a warning
-  (`src/remote/RemoteHelpers.h`). The action matrix's baseline moves only
-  where a row is explained.
+- A loose entry carries `reach_mm`, the distance from the sub-shape to the
+  element it reaches (`BRepExtrema_DistShapeShape` already finds it), so
+  the threshold can be a ratio.
+- A loose entry whose tolerance is at least 0.1 mm, or at least half its
+  `reach_mm`, fails `valid`: 0.1 mm is the band where a loose entry stops
+  being the exception.
+- A regeneration warns (`regen.warnings`, `src/remote/RemoteHelpers.h`)
+  when a feature leaves a body whose max tolerance is at least 0.1 mm and
+  100 times its inputs'. A growth factor alone would warn on every blend.
+- The watch's floor moves off `100 * Precision::Confusion()` exactly, so
+  an entry at 1e-5 mm is not reported.
+- `deep` stays diagnostic until its `Shell` failures are checked: a section
+  through each flagged shell shows the walls crossing, and shells get
+  fixed, or shows the analyzer wrong at 1e-3 mm, and deep then fails a body
+  only where it is right.
+- The deep check holds its 10 s budget: the analyzer is polled only
+  between its stages, and on NIST's `ctc_02` (AP203) it returned after
+  65 s, on a hinge box fillet after 48 s.
 
 ## Files
 
-- `tools/step-bakeoff.py` and its manifest.
-- `tools/kernel_cases.py`, `tools/fuzz.py`, `tools/fuzz_design.py`,
-  `tools/action_matrix.py` (the record).
-- `src/core/Measure.{h,cpp}`, `src/remote/RemoteHelpers.h` (the threshold
-  and the warning, in the later change).
-- docs/inspect/README.md#geometry-checks, docs/modeling/README.md (random
-  designs, the action matrix, kernel cases).
+- `src/core/Measure.{h,cpp}` (`reach_mm`, the threshold, the floor, the
+  deadline), `src/remote/RemoteMeasure.cpp` (the field; its row's
+  `describe` text kept to its length), `src/remote/RemoteHelpers.h` (the
+  warning).
+- `tests/test_measure.cpp`, `tests/geometry_record_smoke.py`.
+- docs/inspect/README.md#geometry-checks.
 
 ## Verified by
 
-- The bake-off runs the manifest and checks each file's digest before
-  reading it.
-- Each tool's rows carry the watch's findings: a planted body with a vertex
-  tolerance past a neighbouring edge shows in each tool's record, and a
-  planted self-crossing body fails `deep` there.
-- When the thresholds land: the action matrix and the kernel cases run with
-  them, every new failure rowed or explained.
+- The planted loose plate fails `valid`; a body at 0.05 mm that reaches
+  nothing does not.
+- The kernel cases and the action matrix run with the thresholds, every
+  new failure rowed or explained (the hem-inset Draft and the snap hook
+  and hinge box fillets are the ones the record already names), and the
+  baseline moves only where a row is.
