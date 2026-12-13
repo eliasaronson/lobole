@@ -209,8 +209,8 @@ static constexpr MethodDoc RoutingMethods[] = {
      "clearance_to?:any[], directions?:bool",
      Deferrable, Returns<RouteReport>()},
     {"route_clip_sites",
-     "Where clips can hold route `route` (id or name) of the active "
-     "assembly (docs/assemblies/routing.md#clip-sites). Reads only. The "
+     "Where clips can hold a route. Route `route` (id or name) of the "
+     "active assembly (docs/assemblies/routing.md#clip-sites); reads only. The "
      "supports wanted are the fewest that leave no stretch between holds "
      "(stops; a breakout of a tree counts half the spacing either side) "
      "longer than `spacing_mm` (unset: the route's max_unsupported_mm; "
@@ -252,9 +252,10 @@ static constexpr MethodDoc RoutingMethods[] = {
      "rejected?:bool",
      Deferrable, Returns<RouteClipSites>()},
     {"clip_route",
-     "Clip route `route` (id or name) of the active assembly "
-     "(docs/assemblies/routing.md#clip-sites): at each site an occurrence "
-     "of the clip part `clip` {part, frame, seat, bolt?} is placed with "
+     "Places clips along a route. Route `route` (id or name) of the active "
+     "assembly (docs/assemblies/routing.md#clip-sites): at each site an "
+     "occurrence of the clip part `clip` {part, frame, seat, bolt?} is "
+     "placed with "
      "its bore on the run (its Z along it) and its seat on the surface, the "
      "route's stop inserted there (insert_route_node), and the clip held "
      "by a `clip` joint mate where it touches the surface -- or, with "
