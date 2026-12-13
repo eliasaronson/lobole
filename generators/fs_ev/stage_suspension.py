@@ -32,6 +32,7 @@ import fs_hardpoints as H  # noqa: E402
 import fs_folders as FF  # noqa: E402
 import fs_spec as S  # noqa: E402
 import fs_suspension as FS  # noqa: E402
+import fs_skeleton as SK  # noqa: E402
 from lobole import stages  # noqa: E402
 
 SAMPLES = 25
@@ -465,6 +466,7 @@ def main():
     else:
         d = st.app._remote
     B = FS.Builder(d)
+    B.record = SK.Record()
     # the bought wheel and our centre: one part each, placed at all four
     # corners (corner_wheel)
     from lobole.sdk import App
@@ -494,9 +496,21 @@ def main():
     if st is not None and st.mode not in ("recompute", "check"):
         st.adopt()
     recompute_motion = (st is not None and st.mode in ("recompute", "check"))
+    # the search's hardpoints as the project's variables and the Skeleton's
+    # Frames, both axles first (a Frame added to the Skeleton later would
+    # move the input of what the first axle reported); everything after
+    # reads them back, so what is built beside the parts that stand on them
+    # reads the same numbers
+    geo = {}
+    with step("skeleton"):
+        for axle in args.axles.split(","):
+            g = FS.corner_geometry(axle)
+            SK.sync(d, axle, SK.rounded(SK.points_of(g)))
+            B.skel[axle] = SK.read(d, axle)
+            geo[axle] = SK.apply(g, B.skel[axle])
     for axle in args.axles.split(","):
         ax = axle[0].upper()
-        g = FS.corner_geometry(axle)
+        g = geo[axle]
         J = FS.resolve_joints(d, axle, g)
         with step(f"{axle}: parts"):
             fids = FS.build_parts(B, axle, g, J)
@@ -654,6 +668,14 @@ def main():
             rec["travel_requirements"] = travel_requirements(
                 d, axle, occ, fids, studies, g)
             MV = ("camber_gain_deg_per_mm", "bump_steer_deg", "motion_ratio")
+            # (the numbers this stage reads off the studies and its own
+            # geometry -- a roll centre, the anti, the static angles --
+            # reported on the variable and the axle's hardpoints they were
+            # computed from: a point moved in the app turns them stale,
+            # where an expression on the variable would still read the old
+            # number as true)
+            import fs_rules as R
+            nums = []
             for k, row in rows.items():
                 if row.get("app") is None or "target" not in row or k in MV:
                     continue
@@ -663,14 +685,19 @@ def main():
                        comment=f"{axle} {k}: from the app's motion studies "
                                f"(stage_suspension.py), python "
                                f"{row['python']:.4g}")
-                rid = d.call("add_requirement", name=f"{axle} {k}",
-                             measure={"kind": "expression",
-                                      "expression": vname},
-                             bound={"kind": "within",
-                                    "min": row["target"] - row["tol"],
-                                    "max": row["target"] + row["tol"]},
-                             source="fs_hardpoints.TARGETS")
-                reqs[k] = rid.get("id")
+                nums.append({
+                    "name": f"{axle} {k}", "value": float(row["app"]),
+                    "within": (row["target"] - row["tol"],
+                               row["target"] + row["tol"]),
+                    "unit": ("1" if k.endswith("_mm_per_mm") else "mm/deg"
+                             if k.endswith("_mm_per_deg") else "mm"
+                             if k.endswith("_mm") else "deg"
+                             if k.endswith("_deg") else "%"
+                             if k.endswith("_pct") else "1"),
+                    "source": "fs_hardpoints.TARGETS",
+                    "inputs": {"variables": [vname] + SK.variables(axle)}})
+            reqs.update({n.split(" ", 1)[1]: i for n, i in R.publish_numbers(
+                R.as_app(d), nums, "suspension").items()})
             rec["motion_value_requirements"] = sorted(
                 k for k in reqs if k.startswith("mv "))
             # every joint held together: a contact requirement per pair
@@ -738,6 +765,9 @@ def main():
     import fs_rules as R
     receipt["rule_requirements"] = R.record(R.as_app(d))
     receipt["tab_folders"] = FF.file_tabs(d)
+    # what stands on the skeleton, and what was computed beside it
+    # (fs_skeleton --stale reads scratch/fs_ev/skeleton.json)
+    receipt["skeleton"] = B.record.save("suspension")
     receipt["total_s"] = round(time.time() - t0, 1)
     if st is not None:
         st.data.update(S.plain_json(receipt))

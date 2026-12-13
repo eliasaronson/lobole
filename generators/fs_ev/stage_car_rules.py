@@ -13,7 +13,8 @@ reported on), then states what they and car_dynamics computed as
 the ground clearance, the wheels at lock x travel, the lock nuts, and a
 number per dynamics target the app judges against its bound. Each declares
 what it was read from (the car with its driver, the car, the suspension's
-roll centre and anti numbers as the car's variables), so an edit to any of
+roll centre and anti numbers as the car's variables, the hardpoints
+they came from), so an edit to any of
 them in the app turns the row stale. Saves car.lob: the car as built, with
 its rules.
 
@@ -29,12 +30,15 @@ sys.path.insert(0, HERE)
 
 import car_stage as CS            # noqa: E402
 import fs_rules as R              # noqa: E402
+import fs_skeleton as SK          # noqa: E402
 
 WITH_DRIVER = CS.WITH_DRIVER
 # the suspension's numbers fs_dynamics reads, as the car carries them
-# (stage_suspension writes them as project variables)
+# (stage_suspension writes them as project variables), and the hardpoints
+# they were computed from (the skeleton's variables): a point moved in the
+# app turns the dynamics stale even where no part's shape reads it
 DYN_VARIABLES = ["susp_f_rc_height_mm", "susp_r_rc_height_mm",
-                 "susp_f_anti_pct", "susp_r_anti_pct"]
+                 "susp_f_anti_pct", "susp_r_anti_pct"] + SK.variables()
 
 
 def ground_clearance_line(gc):

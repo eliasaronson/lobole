@@ -119,6 +119,10 @@ def measure(d, data):
     # the driver, placed beside the car in `Car with driver`
     lv += [lf for lf in KM.leaves(d, WITH_DRIVER, by_id, kinds)
            if not lf["path"] and lf["occurrence"] == "Driver"]
+    # a reference part (the Skeleton) is no matter: the app weighs it
+    # nothing and refuses to be asked
+    refs = {p["name"] for p in ids if p.get("reference")}
+    lv = [lf for lf in lv if lf["part"] not in refs]
     cache = {}
     rows = []
     for lf in lv:

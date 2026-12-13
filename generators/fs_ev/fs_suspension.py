@@ -43,6 +43,7 @@ import fs_dynamics as DY  # noqa: E402
 import fs_mount as M  # noqa: E402
 import vendor_step as VS  # noqa: E402
 import susp_hardware as HW  # noqa: E402
+import fs_skeleton as SK  # noqa: E402
 from _lib import arc_through  # noqa: E402
 
 # --- tubes and envelopes --------------------------------------------------
@@ -115,17 +116,38 @@ class Builder:
 
     def __init__(self, d):
         self.d = d
+        # the skeleton: {axle: points} (fs_skeleton), the anchors of each
+        # part that stands on them, and the active part's
+        self.skel = {}
+        self.anchors = {}
+        self.bind = None
 
     def _add(self, feature, what):
+        if self.bind is not None:
+            feature = self.bind.rewrite(feature)
         r = self.d.call("add_feature", feature=feature)
         failed = (r.get("regen") or {}).get("failed")
         if r.get("error") or failed:
             raise SystemExit(f"{what}: {failed or r}")
         return r
 
-    def part(self, name):
+    def part(self, name, axle=None, anchors=None):
+        """A new part, active. With `anchors` ([(point, side)]) its shape
+        stands on the skeleton's variables (fs_skeleton.Anchors)."""
         self.d.call("add_part", name=name)
+        self.bind = None
+        if anchors:
+            self.stand_on(name, axle, anchors)
         return name
+
+    def stand_on(self, name, axle, anchors):
+        """From here on the active part's features stand on `anchors`."""
+        self.bind = self.anchors[name] = SK.Anchors(
+            self.d, axle, self.skel[axle], anchors)
+
+    def activate(self, name):
+        self.d.call("set_active_part", part=name)
+        self.bind = self.anchors.get(name)
 
     def frame(self, name, origin, z, x=None):
         z = H.unit(np.asarray(z, float))
@@ -288,8 +310,10 @@ def _line(a, b):
 
 
 def corner_geometry(axle):
+    """The search's corner, with the hardpoints moved in the app and pulled
+    back (fs_skeleton --pull) put over it."""
     sol = H.load()["solution"][axle]
-    return H.corner(axle, sol)
+    return SK.with_moves(axle, H.corner(axle, sol))
 
 
 # --- the frame's tubes near the axle (the tabs are welded to them) ----------
@@ -1116,8 +1140,27 @@ def _import_placed(B, path, R, t, name):
     return r
 
 
+# a tab's point on the skeleton (the Frame it is placed on)
+TAB_POINT = {"lca_f": "lca_f", "lca_r": "lca_r", "uca_f": "uca_f",
+             "uca_r": "uca_r", "dmf": "dmf", "rka": "rka", "arbc": "arbc",
+             "tri": "tri"}
+
+
+def _note(B, part, axle, anchors=(), computed=(), why=""):
+    """fs_skeleton.Record: what the part follows (its anchors and the
+    points that turn them) and what Python computed of it."""
+    fol = []
+    for pt in anchors:
+        fol += [pt] + [q for q in SK.ORIENT[pt] if q]
+    B.record.note(part, axle, follows=fol, computed=computed,
+                  pts=B.skel[axle], why=why)
+
+
 def build_parts(B, axle, g, J):
-    """Every part of one axle (both sides), in the car frame."""
+    """Every part of one axle (both sides), in the car frame. Each part
+    stands on the skeleton's points it joins (Builder.part's anchors), but
+    the chassis' tubes and the tabs, which are placed on the skeleton's
+    Frames by mates (build_assembly)."""
     ax = axle[0].upper()
     front = axle == "front"
     d = B.d
@@ -1131,6 +1174,19 @@ def build_parts(B, axle, g, J):
     stubs = frame_members_near(tabs, bolted=True)
     for nm, a, b, od, wall in stubs:
         B.rod(nm, a, b, od, wall)
+    # the mates' frames (and the rack's housing) on the skeleton
+    ch_anchors = [(p, s) for s in SIDES
+                  for p in ("lca_f", "uca_f", "rka", "arbc")]
+    if front:
+        ch_anchors += [("tri", "L"), ("tri", "R")]
+    B.stand_on(ch, axle, ch_anchors)
+    # (its bodies are the tubes, which stand where the frame put them, and
+    # the rack's housing on the tie rods' inner points; the mates' Frames
+    # follow every anchor, but a Frame is no shape)
+    _note(B, ch, axle, anchors=["tri"] if front else [],
+          computed=sorted({TAB_POINT[k] for (k, _), j in J.items()
+                           if j["a"] == "tab"}),
+          why="the frame's tubes beside the tabs (the frame's area)")
     for s in SIDES:
         u_l = H.unit(g["LIR"] - g["LIF"])
         u_u = H.unit(g["UIR"] - g["UIF"])
@@ -1216,11 +1272,21 @@ def build_parts(B, axle, g, J):
                 bodies = damper_body_notch(B, key, g, s, bodies)
             if "_tap" in j:
                 B.tap(*j.pop("_tap"))
+        # where the skeleton's Frame of its point stands: the mate's
+        # (build_assembly)
+        pt = TAB_POINT[key]
+        m_ = SK.pose(axle, pt, s, B.skel[axle])
+        B.frame("skeleton", m_[:3, 3], m_[:3, 2], m_[:3, 0])
+        B.record.note(pn, axle, computed=[pt, SK.ORIENT[pt][0]] + (
+            [LEG_OF[key]] if key in LEG_OF else []), pts=B.skel[axle],
+            why="placed on its point's Frame; its ears, notches and cope "
+                "to its tube as computed")
         j["tab_part"] = pn
         j["tube"] = m["name"]
     # --- rack -------------------------------------------------------------
     if front:
-        B.part("rack_front")
+        B.part("rack_front", axle, [("tri", "L"), ("tri", "R")])
+        _note(B, "rack_front", axle, anchors=["tri"])
         c = np.array([g["TRI"][0], 0.0, g["TRI"][2]])
         B.frame("rack_slide", c, [0, 1.0, 0])
         end = g["TRI"][1] - 14.0
@@ -1239,7 +1305,12 @@ def build_parts(B, axle, g, J):
         # --- wishbones: legs welded to the GE 12 E housings ----------------
         for wb, pivots, bj in (("lca", ("lca_f", "lca_r"), "lbj"),
                                ("uca", ("uca_f", "uca_r"), "ubj")):
-            B.part(f"{wb}_{ax}{s}")
+            anc = list(pivots) + [bj] + (["prl"] if wb == "lca" else [])
+            B.part(f"{wb}_{ax}{s}", axle, [(k, s) for k in anc])
+            _note(B, f"{wb}_{ax}{s}", axle, anchors=anc,
+                  computed=anc if wb == "lca" else (),
+                  why="the pushrod's clevis reaches the nearer leg as "
+                  "computed" if wb == "lca" else "")
             pv = [jt(k) for k in pivots]
             jb = jt(bj)
             B.frame("axis", pv[0]["c"], H.unit(pv[1]["c"] - pv[0]["c"]))
@@ -1288,7 +1359,10 @@ def build_parts(B, axle, g, J):
                 clevis(B, "pushrod clevis", jp, jp["row"], HW.CLEVIS_T,
                        q - jp["c"], dist + 2.0)
         # --- upright stand-in ----------------------------------------------
-        B.part(f"upright_{ax}{s}")
+        B.part(f"upright_{ax}{s}", axle,
+               [(k, s) for k in ("ubj", "lbj", "tro", "wc")])
+        _note(B, f"upright_{ax}{s}", axle,
+              anchors=("ubj", "lbj", "tro", "wc"))
         B.frame("ubj", m("UBJ"), kp)
         B.frame("lbj", m("LBJ"), kp)
         B.frame("tro", m("TRO"), [0, 0, 1])
@@ -1305,7 +1379,8 @@ def build_parts(B, axle, g, J):
                                  ("pushrod", ("prl", "rkp"), PUSHROD_TUBE),
                                  ("droplink", ("rkb", "arbe"),
                                   DROP_LINK_TUBE)):
-            B.part(f"{link}_{ax}{s}")
+            B.part(f"{link}_{ax}{s}", axle, [(k, s) for k in ends])
+            _note(B, f"{link}_{ax}{s}", axle, anchors=ends)
             inner = []
             for k in ends:
                 j = jt(k)
@@ -1328,7 +1403,12 @@ def build_parts(B, axle, g, J):
             for k in ends:
                 B.frame(k, jt(k)["c"], [0, 0, 1])
         # --- rocker: two plates and the hub ---------------------------------
-        B.part(f"rocker_{ax}{s}")
+        rk = ("rka", "rkp", "rkd", "rkb")
+        B.part(f"rocker_{ax}{s}", axle, [(k, s) for k in rk])
+        _note(B, f"rocker_{ax}{s}", axle, anchors=rk,
+              computed=rk + ("rkx",),
+              why="its plates' outline, bosses and outrigger as computed, "
+              "each rigid with the nearest point")
         u = mir(g["RKU"], s)
         B.frame("axis", m("RKA"), u)
         for k in ("RKP", "RKD", "RKB"):
@@ -1342,7 +1422,11 @@ def build_parts(B, axle, g, J):
         ed = H.unit(g["DMF"] - g["RKD"])
         for part, k, sg, len_ in (("damper_body", "dmf", -1.0, None),
                                   ("damper_shaft", "rkd", 1.0, None)):
-            B.part(f"{part}_{ax}{s}")
+            B.part(f"{part}_{ax}{s}", axle,
+                   [(k, s), ("rkd" if k == "dmf" else "dmf", s)])
+            _note(B, f"{part}_{ax}{s}", axle, anchors=("dmf", "rkd"),
+                  computed=("dmf", "rkd"),
+                  why="its lengths from the eye-to-eye length as computed")
             j = jt(k)
             row = j["row"]
             od = row["D_mm"] + 2 * HW.HOUSING_WALL
@@ -1460,7 +1544,10 @@ def build_parts(B, axle, g, J):
                 B.cyl("bump rubber", j["c"] + dirn * (top - 10.0),
                       j["c"] + dirn * top, 20.0, 8.0)
         # the spring: a helix of 5 mm wire from the collar to the seat
-        B.part(f"damper_spring_{ax}{s}")
+        B.part(f"damper_spring_{ax}{s}", axle, [("dmf", s), ("rkd", s)])
+        _note(B, f"damper_spring_{ax}{s}", axle, anchors=("dmf", "rkd"),
+              computed=("dmf", "rkd"),
+              why="a helix: no path on Frames; its length as computed")
         sp_o, sp_ax, sp_len = spring_at
         B.frame("slide", m("DMF"), mir(-ed, s))
         spr = DY.SPRING[DY.SETUP[axle]["spring"]]
@@ -1478,7 +1565,8 @@ def build_parts(B, axle, g, J):
         B._add({"type": "Pipe", "name": "spring", "path_id": hx["id"],
                 "outer_diameter": float(w_)}, "spring")
         # --- ARB: the arm, its clevis, the bar on its journal --------------
-        B.part(f"arb_{ax}{s}")
+        B.part(f"arb_{ax}{s}", axle, [("arbc", s), ("arbe", s)])
+        _note(B, f"arb_{ax}{s}", axle, anchors=("arbc", "arbe"))
         B.frame("axis", m("ARBC"), mir([0, 1.0, 0], s))
         B.frame("end", m("ARBE"), [0, 0, 1])
         je = jt("arbe")
@@ -1514,6 +1602,13 @@ def build_parts(B, axle, g, J):
         cbar = m("ARBC").copy()
         cbar[1] = 2.0 if s == "L" else -2.0   # the halves meet at y = 0
         B.rod("bar", m("ARBC") - yin * ARB_ARM_D / 2, cbar, bar_d)
+    # a Frame at every joint in each part it joins: what its bought parts
+    # are fastened to (place_hardware), so they follow the joint's point
+    for (key, s), j in sorted(J.items()):
+        for pn in _part_of(j, ax):
+            B.activate(pn)
+            B.frame(f"j {key} {s}", j["c"], j["axis"])
+    B.bind = None
     return names
 
 
@@ -1700,9 +1795,11 @@ def build_assembly(d, axle, g, J, wheel_parts=("rim", "wheelcentre")):
         return r["id"]
 
     place(f"chassis_{axle}", fixed=True)
+    # the skeleton, fixed at the identity: the tabs are placed on its Frames
+    occ["Skeleton"] = SK.place(d, name)
     for (key, s), j in sorted(J.items()):
         if j.get("tab_part"):
-            place(j["tab_part"], fixed=True)
+            place(j["tab_part"])
     if front:
         place("rack_front")
     for s in SIDES:
@@ -1710,7 +1807,7 @@ def build_assembly(d, axle, g, J, wheel_parts=("rim", "wheelcentre")):
                   "damper_body", "damper_shaft", "damper_spring",
                   "droplink", "arb"):
             place(f"{p}_{ax}{s}")
-        a = mir(H.corner(axle, H.load()["solution"][axle])["axis"], s)
+        a = mir(g["axis"], s)
         wc = mir(g["WC"], s)
         q = HW.quat_from_basis(any_perp(a), np.cross(a, any_perp(a)), a)
         tr = {"position": L(wc), "orientation": q}
@@ -1728,6 +1825,11 @@ def build_assembly(d, axle, g, J, wheel_parts=("rim", "wheelcentre")):
                             "flipped": False, **kw}))
 
     ch = f"chassis_{axle}"
+    for (key, s), j in sorted(J.items()):
+        if j.get("tab_part"):
+            mate(f"skeleton {key} {s}", "fastened",
+                 ("Skeleton", SK.frame_name(axle, TAB_POINT[key], s)),
+                 (j["tab_part"], "skeleton"))
     lim = math.degrees(math.radians(12.0))
     if front:
         lock = H.load()["ACHIEVED"]["front"]["detail"]["rack_travel_lock_mm"]
@@ -1787,9 +1889,12 @@ def place_hardware(d, axle, occ, J):
     contacts = []
     placed = {}
 
-    def fasten(name, a_occ, b_occ):
-        r = d.call("add_mate", type="fastened", name=name,
-                   a={"occurrence": a_occ, "origin": True},
+    def fasten(name, a_occ, b_occ, frame=None):
+        # on the joint's Frame in the part (build_parts), so a bought part
+        # follows its joint's point when the part's shape moves it
+        a = {"occurrence": a_occ, "origin": True} if frame is None else \
+            {"occurrence": a_occ, "frame": frame}
+        r = d.call("add_mate", type="fastened", name=name, a=a,
                    b={"occurrence": b_occ, "origin": True}, derive="pose")
         if r.get("error"):
             raise SystemExit(f"{name}: {r}")
@@ -1800,6 +1905,7 @@ def place_hardware(d, axle, occ, J):
         a_name, b_name = _part_of(j, ax)
         A, Bo = occ[a_name], occ[b_name]
         tag = f"{key} {ax}{s}"
+        jf = f"j {key} {s}"
         rec = {"designation": j["part"], "a": a_name, "b": b_name}
         c, axis = j["c"], j["axis"]
         if row["kind"] in ("spherical", "rod_end"):
@@ -1827,8 +1933,8 @@ def place_hardware(d, axle, occ, J):
             rec.update(outer=r["occurrence"], ball=r["inner"],
                        swivel=r["mate"], static_tilt_deg=round(tilt, 2),
                        alpha_deg=row["alpha_deg"])
-            fasten(f"{tag} outer", Bo, r["occurrence"])
-            fasten(f"{tag} ball", A, r["inner"])
+            fasten(f"{tag} outer", Bo, r["occurrence"], jf)
+            fasten(f"{tag} ball", A, r["inner"], jf)
             contacts.append((f"{tag}: {j['part']} on {b_name}",
                              r["occurrence"], Bo))
             pin = r["inner"]
@@ -1844,7 +1950,7 @@ def place_hardware(d, axle, occ, J):
                            orientation=HW.quat_z(axis))
                 if r.get("error"):
                     raise SystemExit(f"{tag}: {r}")
-                fasten(f"{tag} bearing {i + 1}", A, r["occurrence"])
+                fasten(f"{tag} bearing {i + 1}", A, r["occurrence"], jf)
                 ids.append(r["occurrence"])
                 contacts.append((f"{tag}: {j['part']} ({i + 1}) in {b_name}",
                                  r["occurrence"], Bo))
@@ -1929,7 +2035,7 @@ def place_hardware(d, axle, occ, J):
                    orientation=HW.quat_z(-out))
         if b.get("error"):
             raise SystemExit(f"{tag} bolt: {b}")
-        fasten(f"{tag} bolt", A, b["occurrence"])
+        fasten(f"{tag} bolt", A, b["occurrence"], jf)
         rec["bolt"] = (b["occurrence"], b.get("part"))
         if nut is not None:
             # the washers under the nut (bolt_stack: 1-3 threads past it)
@@ -1938,7 +2044,7 @@ def place_hardware(d, axle, occ, J):
                             position=L(nut), orientation=HW.quat_z(out))
                 if wa.get("error"):
                     raise SystemExit(f"{tag} washer: {wa}")
-                fasten(f"{tag} washer {k + 1}", A, wa["occurrence"])
+                fasten(f"{tag} washer {k + 1}", A, wa["occurrence"], jf)
                 nut = nut - out * HW.WASHER_T[size]
             rec["washers"] = n_wash
             rec["thread_past_nut_mm"] = round(
@@ -1947,7 +2053,7 @@ def place_hardware(d, axle, occ, J):
             nu = d.call("add_fastener",
                         standard=HW.lock_nut(size, nut)[0], size=size,
                         position=L(nut), orientation=HW.quat_z(out))
-            fasten(f"{tag} nut", A, nu["occurrence"])
+            fasten(f"{tag} nut", A, nu["occurrence"], jf)
             rec["nut"] = nu["occurrence"]
         for p_ in (pin if isinstance(pin, list) else [pin]):
             contacts.append((f"{tag}: on its bolt", p_, b["occurrence"]))
