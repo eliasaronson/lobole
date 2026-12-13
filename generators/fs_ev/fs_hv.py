@@ -842,146 +842,6 @@ def tsmp_leads(D, ends, sockets):
 # ---------------------------------------------------------------------------
 # the RPE (T 1.1.16) and the lines of sight (T 4.8.2)
 # ---------------------------------------------------------------------------
-def rpe_planes(g):
-    """The rollover protection envelope as the convex hull of the primary
-    structure's centrelines (every member but the free ones), each face a
-    plane (n, d) with n outward; a point is inside when n.p - d <= the
-    tubes' radius for every face (their outer surfaces). The hull covers
-    the rule's planes from the main hoop's top to the front hoop's and to
-    the rearmost structure, and fills the concave parts (T 1.1.16's
-    'additional planes')."""
-    P = []
-    for m in g.members:
-        if m.get("role") == "free":
-            continue
-        P += [np.asarray(p, float) for p in m["points"]]
-    # (a hull's vertices are the segments' ends: no point inside a
-    # straight is ever one)
-    P = np.unique(np.round(np.array(P), 1), axis=0)
-    import itertools
-    idx = np.array(list(itertools.combinations(range(len(P)), 3)))
-    faces = []
-    for ch in np.array_split(idx, max(1, len(idx) // 50000)):
-        A_, B_, C_ = P[ch[:, 0]], P[ch[:, 1]], P[ch[:, 2]]
-        N = np.cross(B_ - A_, C_ - A_)
-        L = np.linalg.norm(N, axis=1)
-        good = L > 1e-6
-        N, A_ = N[good] / L[good][:, None], A_[good]
-        d = np.einsum("ij,ij->i", N, A_)
-        S = P @ N.T - d                  # every point against every plane
-        up = S.max(axis=0) <= 0.05
-        dn = S.min(axis=0) >= -0.05
-        for n_, d_ in zip(N[up], d[up]):
-            faces.append((n_, float(d_)))
-        for n_, d_ in zip(N[dn], d[dn]):
-            faces.append((-n_, -float(d_)))
-    # (each face found once per triple of its vertices: duplicates are
-    # harmless to the containment test)
-    return faces
-
-
-def rpe_contains(faces, pts, r=12.7):
-    """Each point's worst excess over the hull (mm, <= 0 inside)."""
-    pts = np.atleast_2d(np.asarray(pts, float))
-    N = np.array([f[0] for f in faces])
-    Dd = np.array([f[1] for f in faces])
-    return (pts @ N.T - Dd).max(axis=1) - r
-
-
-def driver_samples(g, st):
-    """The tallest driver's body as points (T 4.8.2: below a plane 100 mm
-    over the helmet's bottom): Percy's trunk, head, legs and arms as the
-    car's Driver part is built (fs_car.build_driver)."""
-    import fs_car as FC
-    import fs_controls as C
-    import fs_spec as S
-    L = g.lay
-    hip, sh, head, pedal, W = FC.driver_points(L, st)
-    p = C.percy()
-    z_cut = p["head"][1] - p["r_head"] + C.FIREWALL_ABOVE_HELMET
-    rods = [(hip, sh, 100.0), (sh, head + np.array([0, 0, -140.0]), 55.0)]
-    reach = np.linalg.norm(pedal - hip)
-    for sgn in (1.0, -1.0):
-        dy = np.array([0.0, sgn * 95.0, 0.0])
-        h = hip + dy
-        ball = pedal + dy + np.array([30.0, 0.0, 0.0])
-        lt = ls = reach / 2.0 + 12.0
-        knee = FC._knee(h, ball, lt, ls, np.array([0, 0, 1.0]))
-        rods += [(h, knee, 72.0), (knee, ball + np.array([20.0, 0, -40.0]),
-                                   48.0),
-                 (ball + np.array([45.0, 0, -95.0]),
-                  ball + np.array([-20.0, 0, 70.0]), 38.0)]
-        s = sh + np.array([0.0, sgn * 175.0, 0.0])
-        grip = W + np.array([0.0, sgn * (S.WHEEL_DIAMETER_MM / 2 - 5.0),
-                             0.0]) + np.array([40.0, 0, 0])
-        elbow = FC._knee(s, grip, 290.0, 280.0, np.array([0, sgn, -1.0]))
-        rods += [(s, elbow, 45.0), (elbow, grip, 37.0)]
-    out = []
-    for a, b, r in rods:
-        a, b = np.asarray(a, float), np.asarray(b, float)
-        w = unit(b - a)
-        e1 = SH.any_perp(w)
-        e2 = np.cross(w, e1)
-        for t in np.linspace(0.0, 1.0, 7):
-            c = a + t * (b - a)
-            for k in range(8):
-                ang = 2 * math.pi * k / 8
-                out.append(c + r * (math.cos(ang) * e1 + math.sin(ang) * e2))
-    for k in range(24):              # the helmet's lower half
-        for j in range(1, 4):
-            el = -math.pi / 2 * j / 4
-            ang = 2 * math.pi * k / 24
-            out.append(head + 150.0 * np.array([
-                math.cos(el) * math.cos(ang), math.cos(el) * math.sin(ang),
-                math.sin(el)]))
-    P = np.array(out)
-    return P[P[:, 2] <= z_cut], z_cut
-
-
-def _seg_poly_hits(S, Q, o, u, v, poly):
-    """For segments S->Q (arrays), whether each crosses the planar polygon
-    (o + a u + b v, poly in (a, b))."""
-    n = np.cross(u, v)
-    ds = (S - o) @ n
-    dq = (Q - o) @ n
-    cross = (ds * dq) < 0
-    t = np.where(cross, ds / np.where(cross, ds - dq, 1.0), 0.0)
-    X = S + t[:, None] * (Q - S)
-    a = (X - o) @ u
-    b = (X - o) @ v
-    inside = np.zeros(len(S), bool)
-    pa = np.array([p[0] for p in poly])
-    pb = np.array([p[1] for p in poly])
-    for i in range(len(poly)):
-        a1, b1 = pa[i], pb[i]
-        a2, b2 = pa[(i + 1) % len(poly)], pb[(i + 1) % len(poly)]
-        c = ((b1 > b) != (b2 > b)) & (
-            a < (a2 - a1) * (b - b1) / np.where(b2 != b1, b2 - b1, 1e-12)
-            + a1)
-        inside ^= c
-    return cross & inside
-
-
-def _seg_box_hits(S, Q, lo, hi):
-    """Segments S->Q that pass through the box (slab test)."""
-    d = Q - S
-    t0 = np.zeros(len(S))
-    t1 = np.ones(len(S))
-    for k in range(3):
-        dk = d[:, k]
-        with np.errstate(divide="ignore", invalid="ignore"):
-            a = (lo[k] - S[:, k]) / dk
-            b = (hi[k] - S[:, k]) / dk
-        par = np.abs(dk) < 1e-12
-        outside = par & ((S[:, k] < lo[k]) | (S[:, k] > hi[k]))
-        lo_t = np.where(par, -np.inf, np.minimum(a, b))
-        hi_t = np.where(par, np.inf, np.maximum(a, b))
-        t0 = np.maximum(t0, lo_t)
-        t1 = np.minimum(t1, hi_t)
-        t1 = np.where(outside, -1.0, t1)
-    return t0 <= t1
-
-
 def _samples(b, step=25.0):
     """Points over one body of the layout (its corners and along it)."""
     k = b["k"]
@@ -1040,162 +900,15 @@ def is_ts_part(name):
         "(frame weld-on)" not in name
 
 
-def firewall_occluders(D, info):
-    """The two-layer TS firewalls as (kind, geometry): the main firewall
-    (its outline in the plane x_fw), the TS bay's lid and front plate,
-    the front phase cables' duct segments and its footwell cover
-    (solid boxes)."""
-    fw = info["firewall"]
-    x_fw = fw["x"]
-    Dd = D if isinstance(D, dict) else {
-        "enc": D._enc, "front_x": D._front["x"],
-        "front_poly": D._front_poly,
-        "duct_boxes": getattr(D, "_duct_boxes", []),
-        "skirt": getattr(D, "_skirt", None)}
-    occ = [("poly", np.array([x_fw, 0.0, 0.0]), np.array([0.0, 1.0, 0.0]),
-            np.array([0.0, 0.0, 1.0]), fw["outline"], "main firewall")]
-    e = Dd["enc"]
-    zt = SY.ENC["lid_z"]          # the lid's underside: the front plate's
-    #                               top meets it there
-    occ.append(("poly", np.array([0.0, 0.0, zt]), np.array([1.0, 0, 0]),
-                np.array([0.0, 1.0, 0]),
-                rect(e["x0"] - 3.0, x_fw, -262.0, 262.0), "TS bay lid"))
-    # (the lid ends 2 mm short of the firewall's FR4, sealed to it: T
-    # 4.8.6)
-    # (its edge and the skirt's front end meet in the strip that seals the
-    # skirt round the SIS diagonal: the plate's outline to the skirt)
-    fp = [(float(np.sign(a)) * max(abs(a), 262.0 if Dd.get("skirt") and
-                                   a > 0 else abs(a)), b)
-          for a, b in Dd["front_poly"]]
-    occ.append(("poly", np.array([Dd["front_x"], 0.0, 0.0]),
-                np.array([0.0, 1.0, 0]), np.array([0.0, 0.0, 1.0]),
-                fp, "TS bay front plate"))
-    occ += list(Dd["duct_boxes"])
-    sk = Dd.get("skirt")
-    if sk:
-        # (the SIS diagonal through its band, sealed round it: the main
-        # firewall's tubes pass the same way, T 4.8.5)
-        occ.append(("poly", np.array([0.0, sk["y"], 0.0]),
-                    np.array([1.0, 0, 0]), np.array([0.0, 0, 1.0]),
-                    rect(sk["x"][0], sk["x"][1], sk["z"][0], sk["z"][1]),
-                    "TS bay side skirt"))
-    return occ
-
-
-def firewall_rays(D, g, info, rpe=None):
-    """T 4.8.2 from every TS part: a straight line from any point of a TS
-    part (or the LV battery) inside the RPE (T 4.8.9: outside it needs
-    none) to any point of the driver below the plane 100 mm over the
-    helmet's bottom must cross a two-layer firewall. Points inside the
-    duct or its footwell cover are inside the firewall itself. Returns
-    the lines that do not, by part."""
-    faces = rpe if rpe is not None else rpe_planes(g)
-    drv, z_cut = driver_samples(g, info["st"])
-    occ = firewall_occluders(D, info)
-    boxes = [(o[1], o[2], o[3]) for o in occ if o[0] == "obb"]
-    by_part = {}
-    total, missed = 0, 0
-    src_all = []
-    parts = D["parts"] if isinstance(D, dict) else D.parts
-    routes = D["routes"] if isinstance(D, dict) else D.routes
-    for p in parts.values():
-        if not is_ts_part(p["name"]):
-            continue
-        hands = [1.0, -1.0] if p["mirror"] else [1.0]
-        pts = []
-        for b in p["bodies"]:
-            pts += _samples(b)
-        if not pts:
-            continue
-        P = np.array(pts)
-        for s in hands:
-            Ph = P * np.array([1.0, s, 1.0])
-            inside = rpe_contains(faces, Ph) <= 0.0
-            enclosed = np.zeros(len(Ph), bool)
-            for c, R, hf in boxes:
-                enclosed |= np.all(np.abs((Ph - c) @ R) <= hf + 0.1,
-                                   axis=1)
-            keep = inside & ~enclosed
-            src_all.append((p["name"] + (" (R)" if s < 0 else ""),
-                            Ph[keep], int((~inside).sum()),
-                            int(enclosed.sum())))
-    for r in routes:
-        if r.get("app") and r["name"].startswith("Phase cables front"):
-            pts = _samples({"k": "pipe", "pts": r["points"], "od": r["od"]})
-            P = np.array(pts)
-            for s in (1.0, -1.0):
-                Ph = P * np.array([1.0, s, 1.0])
-                inside = rpe_contains(faces, Ph) <= 0.0
-                enclosed = np.zeros(len(Ph), bool)
-                for c, R, hf in boxes:
-                    enclosed |= np.all(np.abs((Ph - c) @ R) <= hf + 0.1,
-                                       axis=1)
-                keep = inside & ~enclosed
-                src_all.append((r["name"] + (" (R)" if s < 0 else ""),
-                                Ph[keep], int((~inside).sum()),
-                                int(enclosed.sum())))
-    # the TSAC: its container's faces toward the driver (front and top)
-    import fs_accumulator as A
-    xs = (A.XW0, A.XW1)
-    ys = (-A.YL, A.YL)
-    zs = (A.Z0, A.Z_TOP)
-    T = [np.array([xs[0], y, z]) for y in np.linspace(*ys, 7)
-         for z in np.linspace(*zs, 7)]
-    T += [np.array([x, y, zs[1]]) for x in np.linspace(*xs, 7)
-          for y in np.linspace(*ys, 7)]
-    src_all.append(("TSAC", np.array(T), 0, 0))
-    for name, S0, n_out, n_enc in src_all:
-        if not len(S0):
-            by_part[name] = {"points": 0, "outside_rpe": n_out,
-                             "enclosed": n_enc, "missed": 0}
-            continue
-        S = np.repeat(S0, len(drv), axis=0)
-        Q = np.tile(drv, (len(S0), 1))
-        blocked = np.zeros(len(S), bool)
-        for o in occ:
-            if o[0] == "poly":
-                blocked |= _seg_poly_hits(S, Q, o[1], o[2], o[3], o[4])
-            else:
-                c, R, hf = o[1], o[2], o[3]
-                blocked |= _seg_box_hits((S - c) @ R, (Q - c) @ R, -hf, hf)
-        m = int((~blocked).sum())
-        total += len(S)
-        missed += m
-        row = {"points": len(S0), "outside_rpe": n_out, "enclosed": n_enc,
-               "rays": len(S), "missed": m}
-        if m:
-            bad = S[~blocked]
-            row["worst_source"] = [round(float(v), 1) for v in bad[
-                np.argmax(bad[:, 2])]]
-        by_part[name] = row
-    return {"rays": total, "missed": missed, "driver_points": len(drv),
-            "driver_cut_z": round(z_cut, 1), "by_part": by_part,
-            "occluders": [o[-1] for o in occ],
-            "how": "generator rays from points on every TS part's bodies "
-            "(and the LV battery, the TSAC's front and top) inside the RPE "
-            "to points on the driver's segments below the cut, against the "
-            "main firewall's outline, the TS bay's lid and front plate, "
-            "the front duct and its footwell cover; a part outside the RPE "
-            "needs none (T 4.8.9)"}
-
-
-def hvd_checks(g, info, faces=None):
-    """EV 4.8.1: the HVD above 350 mm, the whole device inside the RPE
-    (EV 4.4.1: 'Part is the whole device such as the complete HVD'), and
-    reached from outside with the bodywork on: rays from a hemisphere of
-    hand positions 500 mm over the plug's lever to its top, against the
-    frame's tubes (the bodywork is all under the TS cover's plane, under
-    the box), and the plug's lift path 100 mm straight up clear of the
-    tubes."""
-    faces = faces if faces is not None else rpe_planes(g)
+def hvd_checks(g, info):
+    """EV 4.8.1: the HVD above 350 mm and reached from outside with the
+    bodywork on: rays from a hemisphere of hand positions 500 mm over the
+    plug's lever to its top, against the frame's tubes (the bodywork is
+    all under the TS cover's plane, under the box), and the plug's lift
+    path 100 mm straight up clear of the tubes. (The whole device inside
+    the RPE is the app's: fs_sight's contained_in.)"""
     jb = info["junction_box"]
     pl, rc = jb["hvd_plug"], jb["hvd_receptacle"]
-
-    def corners(b):
-        return np.array([[x, y, z] for x in b["x"] for y in b["y"]
-                         for z in b["z"]])
-    allc = np.vstack([corners(pl), corners(rc), corners(jb)])
-    excess = float(rpe_contains(faces, allc).max())
     low = min(pl["z"][0], rc["z"][0])
     top = np.array([(pl["x"][0] + pl["x"][1]) / 2.0,
                     (pl["y"][0] + pl["y"][1]) / 2.0, pl["z"][1]])
@@ -1237,13 +950,11 @@ def hvd_checks(g, info, faces=None):
                 if hit(p0, p0 + np.array([0, 0, 100.0]), a_, b_, rr):
                     lift.append(nm)
     return {"height_mm": round(low, 1), "height_pass": low > 350.0,
-            "rpe_excess_mm": round(excess, 1), "rpe_pass": excess <= 0.0,
             "reach": {"hand_directions": n_all, "clear": n_ok,
                       "blocked_by": by, "pass": n_ok >= n_all // 3},
             "lift_path_clear": not lift, "lift_blocked_by": sorted(set(lift)),
             "how": "the plug and the receptacle's lowest point over the "
-            "ground; their corners and the box's against the RPE hull "
-            "(rpe_planes); rays from 500 mm round the plug's lever (every "
+            "ground; rays from 500 mm round the plug's lever (every "
             "30 deg, 15-90 deg up) inflated by a hand's 40 mm against the "
             "frame's tubes; the lift: the plug's corners 100 mm up"}
 
@@ -1918,46 +1629,22 @@ def bay_skirt(D, g):
 # ---------------------------------------------------------------------------
 # the checks, as the rules report's rows (stage_systems calls it)
 # ---------------------------------------------------------------------------
-def rpe_rows(D, g, faces):
-    """EV 4.4.1: each TS part of the layout against the RPE; the wheel
-    motors' leads and glands outboard are EV 4.4.3's."""
-    out = {}
-    for p in D["parts"].values():
-        if not is_ts_part(p["name"]):
-            continue
-        pts = []
-        for b in p["bodies"]:
-            pts += _samples(b)
-        if not pts:
-            continue
-        P = np.array(pts)
-        hands = [1.0, -1.0] if p["mirror"] else [1.0]
-        worst = max(float(rpe_contains(faces, P * np.array([1.0, s, 1.0]))
-                          .max()) for s in hands)
-        allowed = p["name"].startswith(("Phase cables (LAPP",
-                                         "Motor lead gland"))
-        out[p["name"]] = {"excess_mm": round(worst, 1),
-                          "inside": worst <= 0.0,
-                          "ev_4_4_3": allowed}
-    return out
-
-
-def report(D, g, ground=None):
-    """Every HV check and its fs_rules rows: (hv receipt, rows)."""
+def report(D, g, ground=None, sight=None):
+    """Every HV check and its fs_rules rows: (hv receipt, rows). What the
+    app answers on the car (the RPE's contents, the firewalls' lines:
+    fs_sight) is `sight`'s, summarised by fs_sight.summary_rows."""
     import fs_rules as R
     import fs_controls as C
+    import fs_sight as V
     info = D["info"]
-    faces = rpe_planes(g)
     walk = rating_walk()
     dis = discharge()
     tm = tsmp()
-    hvd = hvd_checks(g, info, faces)
-    rays = firewall_rays(D, g, info, faces)
-    rpe = rpe_rows(D, g, faces)
+    hvd = hvd_checks(g, info)
     cells = cell_temperatures()
     jb = info["junction_box"]
     hv = {"rating_walk": walk, "discharge": dis, "tsmp": tm, "hvd": hvd,
-          "firewall_rays": rays, "rpe": rpe, "cell_temperatures": cells,
+          "cell_temperatures": cells,
           "sensors": SENSORS, "grounding": info.get("grounding"),
           "junction_box": jb, "duct": info.get("duct"),
           "footwell_cover": info.get("footwell_cover"),
@@ -1980,25 +1667,17 @@ def report(D, g, ground=None):
                          walk["ev_3_2_3"], walk["ev_3_2_3"]["how"]))
     rows.append(R.report("EV 4.1.1", MAX_TS_V <= 600.0,
                          {"max_ts_v": MAX_TS_V}, "140 s x 4.2 V"))
-    ts_out = {k: v for k, v in rpe.items() if not v["inside"] and
-              not v["ev_4_4_3"]}
-    rows.append(R.report("EV 4.4.1", not ts_out, {
-        "parts": len(rpe), "outside": ts_out,
-        "allowed_outboard": sorted(k for k, v in rpe.items()
-                                   if not v["inside"] and v["ev_4_4_3"])},
-        "every layout TS part's sample points against the RPE hull "
-        "(rpe_planes); the TSAC is EV 5.5.1's row"))
-    rows.append(R.report("EV 4.8.1", hvd["height_pass"] and hvd["rpe_pass"]
-                         and hvd["reach"]["pass"] and hvd["lift_path_clear"],
+    rows.append(R.report("EV 4.8.1", hvd["height_pass"] and
+                         hvd["reach"]["pass"] and hvd["lift_path_clear"],
                          {"lowest_mm": hvd["height_mm"],
-                          "rpe_excess_mm": hvd["rpe_excess_mm"],
                           "reach_clear": f"{hvd['reach']['clear']} of "
                           f"{hvd['reach']['hand_directions']}",
                           "lift_clear": hvd["lift_path_clear"]},
                          hvd["how"] + "; no tools (Amphenol's two-stage "
                          "lever), its HVIL in the SDC (EV 4.8.5), marked "
                          "'HVD' on the lid (EV 4.8.4); within 10 s (EV "
-                         "4.8.2) is a physical test"))
+                         "4.8.2) is a physical test; inside the RPE: the "
+                         "app's contained_in rows (fs_sight)"))
     lg = jb["logger"]
     rows.append(R.report("EV 4.6.4", True, {
         "where": "the TS junction box over the TSAC (outside it)",
@@ -2013,13 +1692,11 @@ def report(D, g, ground=None):
     tb = info["safety"]["tsmp_backs"]
     dmax = max(abs(tb[k][0] - ms["TSMS"][0]) + abs(tb[k][2] - ms["TSMS"][2])
                for k in tb)
-    sock_in = rpe.get("TS measuring point socket (4 mm, shrouded)", {})
-    rows.append(R.report("EV 4.7.1", dmax <= 150.0 and
-                         sock_in.get("inside", False),
-                         {"to_tsms_mm": round(dmax, 1),
-                          "rpe_excess_mm": sock_in.get("excess_mm")},
+    rows.append(R.report("EV 4.7.1", dmax <= 150.0,
+                         {"to_tsms_mm": round(dmax, 1)},
                          "the sockets on the master switch panel beside "
-                         "the TSMS (x + z distance), inside the RPE"))
+                         "the TSMS (x + z distance); inside the RPE: the "
+                         "app's contained_in row (fs_sight)"))
     rows.append(R.report("EV 4.7.5", True, {
         "cover": "TSMP cover (PETG, hinged)"}, "a printed PETG hood on a "
         "hinge pin, held to the panel (built)"))
@@ -2045,12 +1722,6 @@ def report(D, g, ground=None):
         "sensor": SENSORS["BSPD current (outside the TSAC)"]["part"],
         "where": SENSORS["BSPD current (outside the TSAC)"]["where"]},
         SENSORS["BSPD current (outside the TSAC)"]["rule"]))
-    rows.append(R.report("T 4.8.2", rays["missed"] == 0, {
-        "rays": rays["rays"], "missed": rays["missed"],
-        "firewall_top_z": info["firewall"]["z_top"],
-        "by_part_missed": {k: v["missed"] for k, v in
-                           rays["by_part"].items() if v.get("missed")}},
-        rays["how"]))
     layers = {"main firewall": (C.FW_AL, "FR4", C.FW_INSULATOR),
               "TS bay lid": (SY.ENC["lid"], "FR4", SY.ENC["fr4"]),
               "TS bay front plate": (0.5, "FR4", 1.5),
@@ -2098,4 +1769,7 @@ def report(D, g, ground=None):
         rows.append(R.report("EV 3.1.4", ground["pass"], {
             "conductive_within_100mm": ground["count"],
             "without_a_path": ground["missing"]}, ground["how"]))
+    if sight is not None:
+        rows += [r for r in V.summary_rows(sight)
+                 if r["id"] in ("EV 4.4.1", "T 4.8.2")]
     return hv, rows

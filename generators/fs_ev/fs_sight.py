@@ -1,0 +1,552 @@
+# SPDX-FileCopyrightText: Elias Högbom Aronsson and Loböle contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+"""The rules the app answers on the built car by lines of sight and convex
+hulls (docs/inspect/README.md#line-of-sight,
+docs/requirements/README.md#inside-a-volume): requirements of the systems
+stage's copy of the car, each with its clause as `rule`.
+
+- the rollover protection envelope (T 1.1.16) and the surface envelope (T
+  1.1.18) as `ConvexHull`s of a Derived copy of the frame's primary tubes
+  (and, for the surface, the tires' outer edges), each in a reference part
+  of its own placed in the car, and a `contained_in` row per part a rule
+  keeps inside one (EV 4.4.1, EV 4.7.1, EV 4.8.1, EV 4.10.7, T 11.7.2,
+  T 2.8.9, T 6.1.9, T 11.12.3);
+- EV 4.10.8: a `line_of_sight` from one group of eyes per degree round the
+  TSAL to its lens's lit face;
+- T 4.8.2 and T 7.2.3: a `line_of_sight` from each TS part (and the TSAC's
+  front and top) or plain-water part to the driver under the rule's plane,
+  `expect: blocked` by the firewalls (and the coolant covers);
+- T 2.3.1: `ray_cast` from a grid inside the cockpit over the sphere
+  against what closes the cockpit, its escapes sorted by where they left.
+
+What stays the generator's is the rules' reading (the eye grid, the car's
+plan, the 10 deg excuse, the driver's plane, which parts a rule names);
+the geometry is the model's.
+"""
+import math
+import time
+
+import numpy as np
+
+RPE_PART = "RPE (T 1.1.16)"
+SURFACE_PART = "Surface envelope (T 1.1.18)"
+FRAME_LEAF = "Frame (car)/Frame"
+
+
+def _chain(lf):
+    return "/".join(str(i) for i in lf["ids"])
+
+
+def primary_members(g):
+    """The frame's primary structure as T 1.1.16 builds the RPE on it:
+    every member of the frame graph but the free ones (the bodies of the
+    frame part carry the members' names)."""
+    return [m["name"] for m in g.members if m.get("role") != "free"]
+
+
+def tire_edges():
+    """T 1.1.18's 'outer edge of the tires': each tire's outer rim as 16
+    points, static, from the car's spec (the tire bought, the tracks, the
+    wheelbase), {+1: [(x, z)], -1: [...]} by side with its y."""
+    import fs_spec as S
+    r = S.TIRE_OD_MM / 2.0
+    out = {}
+    for x, t in ((0.0, S.TRACK_F_MM), (S.WHEELBASE_MM, S.TRACK_R_MM)):
+        yo = t / 2.0 + S.TIRE_WIDTH_MM / 2.0
+        for a in np.linspace(0, 2 * math.pi, 16, endpoint=False):
+            for sy in (1, -1):
+                out.setdefault(sy, {"y": sy * yo, "pts": []})["pts"].append(
+                    (x + r * math.cos(a), r + r * math.sin(a)))
+    return out
+
+
+def build_envelopes(d, g, T, car="Car"):
+    """The RPE and the surface envelope as reference parts placed in `car`
+    where the frame stands: a Derived copy of the frame part's primary
+    tubes and a ConvexHull over it (the surface's also over the tires'
+    outer edges, sketch points on each side's plane). Returns {part:
+    {occurrence, hull volume and faces, seconds}}."""
+    import fs_templates as TT
+    lf = T[FRAME_LEAF]
+    if not np.allclose(lf["R"], np.eye(3), atol=1e-9):
+        raise SystemExit(f"{FRAME_LEAF} is turned in {car}: the envelopes "
+                         "are placed at its position only")
+    ids = {p["name"]: p["id"] for p in d.call("list_parts")["parts"]}
+    frame_id = ids[lf["part"]]
+    prim = primary_members(g)
+    out = {}
+    for name in (RPE_PART, SURFACE_PART):
+        t0 = time.time()
+        d.call("add_part", name=name)
+        d.call("set_active_part", part=name)
+        dv = d.call("add_feature", feature={
+            "type": "Derived", "name": "primary structure (frame)",
+            "source_part": frame_id, "body_names": prim})
+        src = [dv["id"]]
+        if name == SURFACE_PART:
+            for sy, side in sorted(tire_edges().items()):
+                sk = d.call("add_feature", feature={
+                    "type": "Sketch",
+                    "name": f"tires' outer edges ({'left' if sy > 0 else 'right'})",
+                    "plane": TT._plane_xz(side["y"]),
+                    "entities": [{"type": "point", "p": [float(u), float(v)]}
+                                 for u, v in side["pts"]]})
+                src.append(sk["id"])
+        hull = d.call("add_feature", feature={
+            "type": "ConvexHull", "name": name, "sources": src})
+        d.call("set_part_reference", part=name, reference=True)
+        occ = d.call("set_active_part", part=car)
+        occ = d.call("add_occurrence", part=name, name=name, fixed=True,
+                     transform={"position": [float(v) for v in lf["p"]],
+                                "orientation": [0.0, 0.0, 0.0, 1.0]})
+        rep = hull.get("report") or {}
+        out[name] = {"occurrence": occ["id"], "hull_feature": hull["id"],
+                     "faces": rep.get("faces"),
+                     "volume_mm3": rep.get("volume_mm3"),
+                     "members": len(prim),
+                     "s": round(time.time() - t0, 1)}
+    return out
+
+
+# --- inside an envelope --------------------------------------------------
+# (rule, envelope, which leaves of the car, why): a leaf is named by its
+# part's name prefix; `exclude` prefixes that the rule lets stand outside
+EV_4_4_3 = ("Phase cables (LAPP", "Motor lead gland",
+            "Phase cables front (motor lead)")
+
+
+def _ts(part):
+    import fs_hv as HV
+    return HV.is_ts_part(part) or part.startswith("Phase cables front")
+
+
+CONTAINED = [
+    ("EV 4.4.1", RPE_PART, lambda p: _ts(p) and not p.startswith(
+        EV_4_4_3 + ("LV battery",)),
+     "every TS part outside the TSAC inside the RPE (the TSAC is EV "
+     "5.5.1's row; the outboard wheel motors' wiring is EV 4.4.3's, the "
+     "LV battery T 11.7.2's)"),
+    ("EV 4.7.1", RPE_PART,
+     lambda p: p.startswith("TS measuring point socket"),
+     "the TSMPs and the GND socket inside the RPE"),
+    ("EV 4.8.1", RPE_PART,
+     lambda p: p.startswith(("HVD (", "HVD receptacle")),
+     "the whole HVD (plug and receptacle) inside the RPE (EV 4.4.1: 'the "
+     "complete HVD')"),
+    ("EV 4.10.7", RPE_PART, lambda p: p.startswith("TSAL") and
+     "detection" not in p, "the TSAL and its mounting inside the RPE"),
+    ("T 11.7.2", RPE_PART, lambda p: p.startswith("LV battery"),
+     "the LV battery (its case, cells, feet and tabs) inside the RPE"),
+    ("T 2.8.9", RPE_PART, lambda p: p == "Rack mount",
+     "the steering's stationary parts inside the RPE: the rack's strip "
+     "and clamps (its housing is not a body of the model: the clamps' "
+     "straps close round it)"),
+    ("T 6.1.9", SURFACE_PART, lambda p: p.startswith((
+        "Master cylinder", "Brake reservoir", "Brake line", "Brake hose",
+        "Brake union", "Brake tee")),
+     "every part of the brake system outside the rims (the master "
+     "cylinders, reservoirs and their hoses, the lines, hoses, unions and "
+     "the tee) inside the surface envelope"),
+    ("T 11.12.3", SURFACE_PART, lambda p: p.startswith((
+        "APPS sensor", "Brake pressure sensor", "BSPD current sensor",
+        "Inertia switch", "BOTS")),
+     "every sensor and its housing inside the surface envelope"),
+]
+
+
+def containment(d, T, env, car="Car"):
+    """A `contained_in` requirement per (rule, leaf) of CONTAINED, in
+    `car`: the leaf (its id chain) inside its envelope's occurrence.
+    Returns the rows (name, rule, leaf, envelope, id)."""
+    car_id = {p["name"]: p["id"] for p in d.call("list_parts")["parts"]}[car]
+    rows = []
+    for rule, which, pick, why in CONTAINED:
+        for key, lf in sorted(T.leaves.items()):
+            if not pick(lf["part"]):
+                continue
+            name = f"{rule}: {key} inside the {which.split(' (')[0]}"
+            r = d.call("add_requirement", name=name, measure={
+                "kind": "contained_in", "document": car_id,
+                "a": _chain(lf), "b": env[which]["occurrence"]},
+                bound={"kind": "at_most", "value": 0.0}, source=why,
+                rule=rule)
+            rows.append({"name": name, "rule": rule, "leaf": key,
+                         "envelope": which, "id": r.get("id")})
+    return rows
+
+
+# --- EV 4.10.8 -----------------------------------------------------------
+def tsal_groups(c, step_deg, eye_step, reach, eye_z, plan, hoop_deg,
+                hoop_ignore):
+    """One group of eyes per direction round the lamp's centre `c`: eyes
+    `eye_z` over the ground every `eye_step` out to `reach`, those
+    outside the car's `plan` (x0, x1, half width); within `hoop_deg` of
+    the main hoop's plane the group ignores `hoop_ignore` (a direction
+    only the main hoop blocks is excused)."""
+    px0, px1, ph = plan
+    out = []
+    for k in range(int(round(360.0 / step_deg))):
+        deg = k * step_deg
+        az = math.radians(deg)
+        eyes = []
+        for dist in np.arange(eye_step, reach + 0.1, eye_step):
+            e = [float(c[0] + dist * math.cos(az)),
+                 float(c[1] + dist * math.sin(az)), float(eye_z)]
+            if px0 <= e[0] <= px1 and abs(e[1]) <= ph:
+                continue                         # inside the car's plan
+            eyes.append(e)
+        grp = {"name": f"{deg:g} deg", "points_mm": eyes}
+        if min(abs(deg - 90.0), abs(deg - 270.0)) < hoop_deg:
+            grp["ignore"] = hoop_ignore
+        out.append(grp)
+    return out
+
+
+def lens_face(d, part, body="lens"):
+    """The lens's lit face: the outer cylinder of its `body`."""
+    d.call("set_active_part", part=part)
+    feats = d.call("get_state")["features"]
+    fid = next(f["id"] for f in feats if f.get("name") == body)
+    r = d.call("list_elements", made_by=fid)
+    faces = [f for b in r["bodies"] if b["name"] == body for f in b["faces"]
+             if f.get("kind") == "cylinder"]
+    f = max(faces, key=lambda f: f.get("radius") or 0.0)
+    return {"feature_id": fid, "element": f["name"]}
+
+
+def check(d, ids, timeout=3000):
+    """Check the requirements `ids`; their rows as the app answers them."""
+    t0 = time.time()
+    d.request("check_requirements", {"ids": [i for i in ids if i]},
+              timeout=timeout)
+    lst = {x["id"]: x for x in d.call("list_requirements")["requirements"]}
+    return {i: lst.get(i, {}) for i in ids if i}, round(time.time() - t0, 1)
+
+
+def state_value(row):
+    return row.get("state"), row.get("value")
+
+
+# --- T 4.8.2 and T 7.2.3 -------------------------------------------------
+def leaves_named(T, prefixes, exclude=()):
+    """The leaves of `T` whose part's name starts with one of `prefixes`
+    (and with none of `exclude`), by key."""
+    return {k: lf for k, lf in sorted(T.leaves.items())
+            if lf["part"].startswith(tuple(prefixes))
+            and not lf["part"].startswith(tuple(exclude))}
+
+
+def blocked_rows(d, doc, sources, driver, z_cut, by, rule, what,
+                 spacing_mm, why):
+    """A `line_of_sight` requirement per source (name -> region): every
+    line from it to the driver's matter under z_cut crosses one of `by`
+    (occurrences, by id chain). Returns the rows (name, rule, source,
+    id)."""
+    to = {"occurrence": driver,
+          "clip": {"origin_mm": [0.0, 0.0, float(z_cut)],
+                   "normal": [0.0, 0.0, -1.0]}}
+    by_ = [{"occurrence": k} for k in by]
+    rows = []
+    for name, region in sources.items():
+        nm = f"{rule}: {name} {what}"
+        r = d.call("add_requirement", name=nm, measure={
+            "kind": "line_of_sight", "document": doc, "from": region,
+            "to": to, "expect": "blocked", "by": by_,
+            "spacing_mm": float(spacing_mm)},
+            source=why, rule=rule)
+        rows.append({"name": nm, "rule": rule, "source": name,
+                     "id": r.get("id")})
+    return rows
+
+
+# --- inside a body --------------------------------------------------------
+def inside_solid(d, origins, up=(0.0, 0.0, 1.0), ignore=None):
+    """Which origins stand inside a body of the active assembly (less
+    `ignore`): a ray up from each crosses some body an odd number of
+    times."""
+    q = {"rays": [{"origin_mm": [float(v) for v in o], "direction": list(up),
+                   "all": True} for o in origins]}
+    if ignore:
+        q["ignore"] = ignore
+    r = d.request("ray_cast", q, timeout=600)
+    out = []
+    for ray in r["rays"]:
+        n = {}
+        for h in ray.get("hits") or []:
+            k = (h.get("occurrence"), h.get("body"))
+            n[k] = n.get(k, 0) + 1
+        out.append(any(v % 2 for v in n.values()))
+    return out
+
+
+# --- the systems stage's rows, all of them --------------------------------
+WITH_DRIVER = "Car with driver"
+TSAL_LEAF = "Car/Systems (car)/Shutdown circuit and lights/TSAL"
+DRIVER = "Driver"
+# T 4.8.2's firewalls: two layers each (T 4.8.7), every one a leaf of the
+# car; the TS parts' lines to the driver must cross one
+FIREWALLS = ("Firewall aluminium (TS side)", "Firewall insulator (FR4",
+             "TS bay front plate", "TS bay lid", "TS bay side skirt",
+             "TS duct (", "TS duct footwell cover")
+# T 7.2.3's covers for the plain water: the firewalls, the coolant shields
+# over the radiators' hoses, the inverters' hose shrouds, the catch cans'
+# guards and the side bodywork
+WATER_COVERS = FIREWALLS + ("Coolant shield", "Inverter hose shroud",
+                            "Catch can guard", "Side panel front",
+                            "Slant panel", "Side panel rear")
+WATER_COVER_EXCLUDE = ("Coolant shield tabs", "Coolant shield spacers")
+# the plain water (T 7.2.3): the radiators, the pumps, the header tanks,
+# the catch cans, the fittings in the hoses and the hoses; the wheel
+# motors' hoses and fittings are the rule's exception
+WATER_PARTS = ("Header tank", "Coolant pump", "Coolant catch can",
+               "Coolant bulkhead union", "Coolant tee", "Coolant return Y")
+
+
+def is_water(part):
+    low = part.lower()
+    return (part == "Radiator" or part.startswith(WATER_PARTS)
+            or (low.startswith(("hose", "header ")) and "motor" not in low))
+
+
+# the TSAC: its container's front and top face the driver
+TSAC_SOURCES = ("TSAC wall U", "TSAC lid")
+SIGHT_SPACING_MM = 25.0
+
+
+def _z_cut():
+    """T 4.8.2's and T 7.2.3's plane: 100 mm over the tallest driver's
+    helmet's bottom."""
+    import fs_controls as C
+    p = C.percy()
+    return p["head"][1] - p["r_head"] + C.FIREWALL_ABOVE_HELMET
+
+
+def systems_sight(d, g, D):
+    """Every row this module adds to the systems stage's car, added and
+    checked: the envelopes and what they contain, EV 4.10.8's eyes, T
+    4.8.2's and T 7.2.3's lines to the driver. Returns the receipt's
+    `sight` (each row's state, value and what blocked it; the seconds)."""
+    import fs_mount as FM
+    import stage_systems as SS
+    t0 = time.time()
+    out = {}
+    T = FM.Tree(d, "Car")
+    env = build_envelopes(d, g, T)
+    out["envelopes"] = env
+    T = FM.Tree(d, "Car")
+    rows = containment(d, T, env)
+    # EV 4.10.8: on the car with its driver (the helmet stands in the way)
+    info = D["info"]
+    c = info["safety"]["tsal"]["centre"]
+    groups = tsal_groups(c, SS.TSAL_AZ_STEP_DEG, SS.TSAL_EYE_STEP_MM,
+                         SS.TSAL_REACH_MM, SS.TSAL_EYE_Z_MM, SS.car_plan(),
+                         SS.TSAL_HOOP_DEG,
+                         None)
+    TW = FM.Tree(d, WITH_DRIVER)
+    hoop = [{"occurrence": _chain(TW[f"Car/{FRAME_LEAF}"]),
+             "bodies": list(SS.TSAL_HOOP_MEMBERS)}]
+    for gr in groups:
+        if "ignore" in gr:
+            gr["ignore"] = hoop
+    lens = lens_face(d, TW[TSAL_LEAF]["part"])
+    wd = {p["name"]: p["id"] for p in d.call("list_parts")["parts"]}
+    d.call("set_active_part", part=WITH_DRIVER)
+    r = d.call("add_requirement", name="EV 4.10.8: the TSAL's lit face "
+               "seen from 1.6 m within 3 m", measure={
+                   "kind": "line_of_sight", "document": wd[WITH_DRIVER],
+                   "from": {"groups": groups},
+                   "to": {"occurrence": _chain(TW[TSAL_LEAF]),
+                          "faces": [lens]},
+                   "expect": "clear"},
+               source="for every degree round the lamp, one eye 1.6 m over "
+               "the ground every 50 mm out to 3 m (outside the car's "
+               "plan) sees the lens's whole lit face; within 10 deg of "
+               "the main hoop's plane the hoop itself is excused",
+               rule="EV 4.10.8")
+    rows.append({"name": "EV 4.10.8: the TSAL's lit face seen from 1.6 m "
+                 "within 3 m", "rule": "EV 4.10.8", "id": r.get("id")})
+    # T 4.8.2 and T 7.2.3: the driver under the plane
+    z = _z_cut()
+    fw = leaves_named(TW, FIREWALLS)
+    ts = {k: lf for k, lf in TW.leaves.items()
+          if (_ts(lf["part"]) and not lf["part"].startswith(EV_4_4_3))
+          or lf["part"].startswith(TSAC_SOURCES)}
+    # (by id chain: a leaf's name may repeat in its sub-assembly)
+    src = {k: {"occurrence": _chain(lf)} for k, lf in sorted(ts.items())}
+    fw = [_chain(lf) for lf in fw.values()]
+    rows += blocked_rows(
+        d, wd[WITH_DRIVER], src, DRIVER, z, fw, "T 4.8.2",
+        "behind a firewall from the driver", SIGHT_SPACING_MM,
+        "every straight line from the TS part (or the LV battery, or the "
+        "TSAC) to the tallest driver below 100 mm over the helmet's bottom "
+        "crosses a two-layer firewall; the outboard wheel motors' leads "
+        "are outside the RPE (T 4.8.9)")
+    wc = leaves_named(TW, WATER_COVERS, WATER_COVER_EXCLUDE)
+    wa = {k: lf for k, lf in sorted(TW.leaves.items())
+          if is_water(lf["part"])}
+    rows += blocked_rows(
+        d, wd[WITH_DRIVER], {k: {"occurrence": _chain(lf)}
+                             for k, lf in wa.items()}, DRIVER,
+        z, [_chain(lf) for lf in wc.values()], "T 7.2.3",
+        "covered from the driver",
+        SIGHT_SPACING_MM,
+        "every straight line from the plain-water part to the tallest "
+        "driver below 100 mm over the helmet's bottom crosses a firewall "
+        "or a cover")
+    out["added_s"] = round(time.time() - t0, 1)
+    res, s = check(d, [x["id"] for x in rows])
+    out["check_s"] = s
+    out["rows"] = []
+    for x in rows:
+        a = res.get(x["id"], {})
+        det = a.get("detail") or {}
+        out["rows"].append(x | {
+            "state": a.get("state"), "value": a.get("value"),
+            "note": (a.get("note") or "")[:300],
+            "blocked_by": det.get("blocked_by"),
+            "failing": det.get("failing"), "lines": det.get("lines")})
+    return out
+
+
+# the clauses whose every check is a row above: their data["rules"] line
+# summarises the app's rows for the receipt and is not published again
+RESTATED = ("EV 4.4.1", "T 11.7.2", "T 2.8.9", "T 6.1.9", "T 11.12.3",
+            "T 4.8.2", "T 7.2.3", "EV 4.10.8")
+
+
+def summary_rows(sight):
+    """The receipt's line per clause of RESTATED: pass when every one of
+    its app rows passes (a row not answered is not a pass), the failing
+    rows named with their value and what blocked them."""
+    import fs_rules as R
+    out = []
+    for rule in RESTATED:
+        rows = [x for x in sight["rows"] if x["rule"] == rule]
+        if not rows:
+            out.append(R.report(rule, None, None, "fs_sight added no row",
+                                by="stage_systems (app)"))
+            continue
+        bad = [x for x in rows if x.get("state") != "pass"]
+        val = {"rows": len(rows), "passing": len(rows) - len(bad)}
+        if bad:
+            val["not passing"] = {
+                x["name"]: {k: x.get(k) for k in (
+                    "state", "value", "failing", "blocked_by", "note")
+                    if x.get(k) not in (None, "", [])}
+                for x in bad}
+        else:
+            vals = [x["value"] for x in rows
+                    if isinstance(x.get("value"), (int, float))]
+            if vals:
+                val["worst value"] = max(vals)
+        out.append(R.report(rule, not bad, val,
+                            "the app's own requirements of the car carrying "
+                            "this rule (fs_sight): contained_in against a "
+                            "ConvexHull envelope, or line_of_sight",
+                            by="stage_systems (app)"))
+    return out
+
+
+# --- T 2.3.1 --------------------------------------------------------------
+# T 2.3.1's rays: n directions over the sphere from every origin
+COCKPIT_DIRECTIONS = 96
+# what closes the cockpit (a ray that meets anything else, a pedal or the
+# seat, still passes: an opening behind a part is an opening)
+COCKPIT_CLOSES = ("Firewall aluminium", "Firewall insulator", "AIP ")
+COCKPIT_BODYWORK = "Bodywork (car)/"
+
+
+def _closes(key, part):
+    """The frame, the bodywork's panels and skins (not its fasteners and
+    tabs), the firewall and the AIP."""
+    if part.startswith(("ISO ", "Bodywork tabs")):
+        return False
+    return key.startswith(COCKPIT_BODYWORK) or part == "Frame" or \
+        part.startswith(COCKPIT_CLOSES)
+
+
+def cockpit(d, g, car="Car"):
+    """T 2.3.1 on the built car: from a grid inside the cockpit
+    (fs_bodywork.cockpit_origins; an origin inside some body's material
+    dropped) a ray in each of COCKPIT_DIRECTIONS directions over the
+    sphere, cast by the app (`ray_cast`) against what closes the cockpit:
+    the frame, the bodywork, the firewall and the AIP (every other leaf
+    ignored). A ray that meets none left the car: up through the cockpit
+    opening, through an opening the panels are cut with round the
+    suspension and steering, or elsewhere, a LEAK
+    (fs_bodywork.cockpit_escapes sorts them by where they left). Returns
+    the receipt's row data."""
+    import fs_bodywork as B
+    import fs_mount as FM
+    t0 = time.time()
+    DB = B.design(g)
+    org = B.cockpit_origins(g)
+    T = FM.Tree(d, car)
+    closes = sorted(k for k, lf in T.leaves.items()
+                    if _closes(k, lf["part"]))
+    # (by id chain: a leaf's name may repeat in its sub-assembly)
+    ignore = sorted(_chain(lf) for k, lf in T.leaves.items()
+                    if k not in set(closes))
+    d.call("set_active_part", part=car)
+    inside = inside_solid(d, org, ignore=ignore)
+    O = [o for o, i in zip(org, inside) if not i]
+    r = d.request("ray_cast", {
+        "origins_mm": [[float(v) for v in o] for o in O],
+        "directions": {"sphere": COCKPIT_DIRECTIONS}, "ignore": ignore},
+        timeout=1800)
+    out = {"origins": len(org), "inside_a_body": len(org) - len(O),
+           "directions": COCKPIT_DIRECTIONS, "rays": len(r["rays"]),
+           "closed_by": closes, "blocked": 0, "blocked_by": {},
+           "cockpit_opening": 0, "allowed_openings": {}, "leaks": 0,
+           "leak_at": {}, "leak_rays": []}
+    esc = []
+    for ray in r["rays"]:
+        if ray.get("hit"):
+            out["blocked"] += 1
+            k = ray.get("occurrence") or "?"
+            out["blocked_by"][k] = out["blocked_by"].get(k, 0) + 1
+        else:
+            esc.append(ray)
+    kinds = B.cockpit_escapes(g, DB, [e["origin_mm"] for e in esc],
+                              [e["direction"] for e in esc])
+    for ray, (kind, where) in zip(esc, kinds):
+        o, dv = ray["origin_mm"], ray["direction"]
+        if kind == "opening":
+            out["cockpit_opening"] += 1
+        elif kind == "panel opening":
+            out["allowed_openings"][where] = \
+                out["allowed_openings"].get(where, 0) + 1
+        else:
+            out["leaks"] += 1
+            out["leak_at"][where] = out["leak_at"].get(where, 0) + 1
+            out["leak_rays"].append([[round(float(v), 1) for v in o],
+                                     [round(float(v), 3) for v in dv]])
+    out["leak_fraction"] = round(out["leaks"] / max(out["rays"], 1), 5)
+    out["leak_at"] = dict(sorted(out["leak_at"].items(),
+                                 key=lambda kv: -kv[1])[:20])
+    out["blocked_by"] = dict(sorted(out["blocked_by"].items(),
+                                    key=lambda kv: -kv[1])[:20])
+    lr = out["leak_rays"]
+    out["leak_rays"] = lr[::max(1, len(lr) // 12)][:12]
+    out["pass"] = out["leak_fraction"] <= B.LEAK_MAX
+    out["s"] = round(time.time() - t0, 1)
+    return out
+
+
+def cockpit_row(ck):
+    import fs_bodywork as B
+    import fs_rules as R
+    return R.report(
+        "T 2.3.1", ck["pass"],
+        {k: ck[k] for k in ("rays", "blocked", "cockpit_opening", "leaks",
+                            "leak_fraction")} | {
+            "allowed_openings": ck["allowed_openings"],
+            "leak_at": ck["leak_at"]},
+        f"the app's ray_cast from {ck['origins'] - ck['inside_a_body']} "
+        f"points inside the cockpit in {ck['directions']} directions "
+        "against the frame, the bodywork, the firewall and the AIP; a ray "
+        "that meets none and does not leave through the cockpit opening "
+        "or a panel's opening round a suspension or steering part is a "
+        f"leak (<= {B.LEAK_MAX:.2%}: the gaps T 2.3.2 reduces to a "
+        "minimum)", by="stage_systems (app)")

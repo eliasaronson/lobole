@@ -2776,23 +2776,15 @@ def _pip(px, py, poly):
     return inside
 
 
-def cockpit_rays(g, DB, n_dir=96):
-    """T 2.3.1 by rays (the generator's check: the app casts none). From a
-    grid of points inside the cockpit (the bulkhead to the firewall, inside
-    the frame) a ray in each of n_dir directions is followed until it
-    meets something that closes the cockpit: a panel (where it has no
-    opening), the floor closeout, the undertray, a sidepod, the AIP, the
-    firewall, or a frame tube. A ray that meets none leaves the car: up
-    through the cockpit opening (allowed), through one of the panels'
-    openings round the suspension and steering (allowed: "minimal
-    openings"), or elsewhere: a LEAK, reported with where it left."""
+def cockpit_origins(g):
+    """T 2.3.1's origins: a grid inside the cockpit (the bulkhead to the
+    firewall, inside the frame, clear of every tube by 15 mm), the
+    generator's reading of 'inside the cockpit'."""
     import fs_controls as C
     L = g.lay
     xb, xfh, xmh = L["x_bulkhead"], L["x_fh"], L["x_mh"]
-    fw = C.firewall(L)
-    x_fw = fw["x"]
+    x_fw = C.firewall(L)["x"]
     r = F_R(g, "Lower rail L")
-    # the origins: inside the frame, clear of every tube by 15 mm
     segs = [(np.asarray(m["points"][i], float),
              np.asarray(m["points"][i + 1], float), m["od"] / 2.0)
             for m in g.members for i in range(len(m["points"]) - 1)]
@@ -2806,157 +2798,74 @@ def cockpit_rays(g, DB, n_dir=96):
                 if all(_seg_pt_dist2(p, a, b) > rr + 15.0
                        for a, b, rr in segs):
                     org.append(p)
-    O = np.asarray(org)
-    # directions: a Fibonacci sphere
-    k = np.arange(n_dir) + 0.5
-    phi = np.arccos(1 - 2 * k / n_dir)
-    th = math.pi * (1 + 5 ** 0.5) * k
-    Dirs = np.stack([np.cos(th) * np.sin(phi), np.sin(th) * np.sin(phi),
-                     np.cos(phi)], axis=1)
-    slabs = []          # (name, plane, h, outline, openings, closes?)
-    # each panel at its inner face (where two meet at a fold, they meet)
-    for nm, p in DB["panels"].items():
-        slabs.append((nm, p["plane"], 0.0, p["outline"], p["openings"]))
-    for nm_, fl in floor_items(DB):
-        slabs.append((nm_, fl["plane"], 0.0, fl["outline"], []))
-    # the nose's rear rim, just ahead of the AIP
-    N = DB["nose"]
-    pn = Plane((-1, 0, 0), -(N["x"][1] - 1.0), (0, 1, 0))
-    hr = N["rear"]
-    slabs.append(("Nose", pn, 0.0, [pn.st((N["x"][1], y, z)) for y, z in (
-        (-hr["half"], hr["z"][0]), (hr["half"], hr["z"][0]),
-        (hr["half"], hr["z"][1]), (-hr["half"], hr["z"][1]))], []))
-    U = DB["undertray"]
-    pu = Plane((0, 0, -1), -(RIDE_Z + THIN / 2.0), (1, 0, 0))
-    upoly = [pu.st((x, y, 0)) for x, y in U["centre"]]
-    slabs.append(("Undertray (centre)", pu, 0.0, upoly, []))
-    for tag, poly in (("L", U["outer_l"]), ("R", U["outer_r"])):
-        slabs.append((f"Undertray ({tag})", pu, 0.0,
-                      [pu.st((x, y, 0)) for x, y in poly], []))
-    pa = Plane((-1, 0, 0), -(xb - r), (0, 1, 0))
-    import fs_frame as F
-    zb0, zb1 = L["z_bulk_low"] - r, F.BULK_TOP_Z + r
-    hb = F.BULK_HALF + r
-    aip = [pa.st((xb, y, z)) for y, z in (
-        (-hb, zb0), (hb, zb0), (hb, zb1), (-hb, zb1))]
-    slabs.append(("AIP", pa, 0.0, aip, []))
-    pf = Plane((1, 0, 0), x_fw, (0, 1, 0))
-    fpoly = [pf.st((x_fw, y, z)) for y, z in fw["outline"]]
-    slabs.append(("Firewall", pf, 0.0, fpoly, []))
-    pods = []
-    for s in (1.0, -1.0):
-        a, b = DB["sidepod"]
-        pods.append((s, a, b))
-    # the cockpit opening: above the SIS upper, between the hoops, inside
-    # the surrounds' inner edges
+    return np.asarray(org)
+
+
+def cockpit_escapes(g, DB, O, DV):
+    """Where each ray from O[i] along DV[i] that met nothing of the car
+    (the app's ray_cast) left it: ('opening', None) up through the cockpit
+    opening (over the SIS uppers between the hoops, inside the surrounds'
+    inner edges) or past the firewall's top behind the main hoop;
+    ('panel opening', what it passes) through one of the openings the
+    panels are cut with round the suspension and steering (T 2.3.1's
+    'minimal openings'); else ('leak', where it leaves the frame's box,
+    to 50 mm). Every ray at once, along each in 10 mm steps."""
+    import fs_controls as C
+    O = np.asarray(O, float).reshape(-1, 3)
+    DV = np.asarray(DV, float).reshape(-1, 3)
+    if not len(O):
+        return []
+    L = g.lay
+    xb, xfh, xmh = L["x_bulkhead"], L["x_fh"], L["x_mh"]
+    fw = C.firewall(L)
+    x_fw = fw["x"]
+    fr, rr = _member(g, "Lower rail L"), _member(g, "Rear lower rail L")
     up = _member(g, "SIS upper L")
-    z_op = L["z_sis"]          # the SIS upper's centreline
+    z_op = L["z_sis"]
     x_op = (xfh + RH_(g), xmh - _member(g, "Main hoop")["od"] / 2.0)
-    out = {"origins": int(len(O)), "directions": n_dir, "rays": 0,
-           "blocked": 0, "cockpit_opening": 0, "allowed_openings": {},
-           "leaks": 0, "leak_at": {}}
-    for dv in Dirs:
-        best = np.full(len(O), np.inf)
-        via = [set() for _ in range(len(O))]
-        for nm, pl, hm, poly, holes in slabs:
-            dn = float(dv @ pl.n)
-            if abs(dn) < 1e-9:
-                continue
-            ho = (O - pl.o) @ pl.n
-            t = (hm - ho) / dn
-            P = O + t[:, None] * dv
-            ss = (P - pl.o) @ pl.u
-            tt = (P - pl.o) @ pl.v
-            hit = (t > 0) & _pip(ss, tt, poly)
-            for j, h in enumerate(holes):
-                inh = hit & _pip(ss, tt, h["poly"])
-                for i in np.nonzero(inh)[0]:
-                    via[i].add(f"{nm}: {', '.join(h['through'])}")
-                hit &= ~inh
-            best = np.where(hit & (t < best), t, best)
-        for a, b, rr in segs:
-            ab = b - a
-            L2 = float(ab @ ab)
-            # ray vs infinite cylinder, then clipped to the segment
-            w = O - a
-            dpar = float(dv @ ab) / L2
-            dperp = dv - dpar * ab
-            wpar = (w @ ab) / L2
-            wperp = w - wpar[:, None] * ab
-            A_ = float(dperp @ dperp)
-            if A_ < 1e-12:
-                continue
-            B_ = 2.0 * (wperp @ dperp)
-            C_ = np.einsum("ij,ij->i", wperp, wperp) - rr * rr
-            disc = B_ * B_ - 4 * A_ * C_
-            ok_ = disc >= 0
-            sq = np.sqrt(np.where(ok_, disc, 0.0))
-            t1 = (-B_ - sq) / (2 * A_)
-            s1 = wpar + t1 * dpar
-            hit = ok_ & (t1 > 0) & (s1 >= 0) & (s1 <= 1)
-            best = np.where(hit & (t1 < best), t1, best)
-        for s, a, b in pods:
-            # the pod's box (its skin closes it but toward the frame)
-            lo = np.array([a["x"], s * min(a["y_in"], b["y_in"]) if s > 0
-                           else -max(a["y_out"], b["y_out"]), a["zb"]])
-            hi = np.array([b["x"], max(a["y_out"], b["y_out"]) if s > 0
-                           else -min(a["y_in"], b["y_in"]), max(a["zt"],
-                                                                b["zt"])])
-            with np.errstate(divide="ignore", invalid="ignore"):
-                t0 = (lo - O) / dv
-                t1 = (hi - O) / dv
-            tmin = np.nanmax(np.minimum(t0, t1), axis=1)
-            tmax = np.nanmin(np.maximum(t0, t1), axis=1)
-            hit = (tmax >= np.maximum(tmin, 0.0))
-            tt = np.maximum(tmin, 0.0)
-            best = np.where(hit & (tt < best), tt, best)
-        out["rays"] += len(O)
-        esc = ~np.isfinite(best)
-        out["blocked"] += int((~esc).sum())
-        for i in np.nonzero(esc)[0]:
-            o = O[i]
-            # where it leaves the frame's box
-            t = 1500.0
-            for tt_ in np.arange(0.0, 1500.0, 10.0):
-                q = o + tt_ * dv
-                if abs(q[1]) > rail_y(g, min(max(q[0], xb), xmh)) + 30.0 \
-                        or q[2] < 30.0 or q[2] > 700.0 or q[0] < xb - 30.0 \
-                        or q[0] > x_fw + 30.0:
-                    t = tt_
-                    break
-            q = o + t * dv
-            # through the cockpit opening: up through the prism over it
-            # (between the hoops, inside the surrounds' inner edges, above
-            # them), or up past the firewall's top behind the main hoop
-            thru = False
-            for tt_ in np.arange(0.0, t + 10.0, 10.0):
-                qq = o + tt_ * dv
-                if qq[2] > z_op and x_op[0] <= qq[0] <= x_op[1] and \
-                        abs(qq[1]) <= _y_on(up, qq[0]) - SURROUND_IN:
-                    thru = True
-                    break
-            if thru or (q[2] >= fw["z_top"] - 5.0 and
-                        x_op[1] <= q[0] <= x_fw + 200.0):
-                out["cockpit_opening"] += 1
-                continue
-            if via[i]:
-                for v in via[i]:
-                    out["allowed_openings"][v] = \
-                        out["allowed_openings"].get(v, 0) + 1
-                continue
-            out["leaks"] += 1
-            key = f"({50 * round(q[0] / 50):.0f}, {50 * round(q[1] / 50):.0f}, " \
-                f"{50 * round(q[2] / 50):.0f})"
-            out["leak_at"][key] = out["leak_at"].get(key, 0) + 1
-            out.setdefault("leak_rays", []).append(
-                [[round(float(v), 1) for v in o],
-                 [round(float(v), 3) for v in dv]])
-    out["leak_fraction"] = round(out["leaks"] / max(out["rays"], 1), 5)
-    out["leak_at"] = dict(sorted(out["leak_at"].items(),
-                                 key=lambda kv: -kv[1])[:20])
-    out["leak_rays"] = out.get("leak_rays", [])[:: max(1, len(out.get(
-        "leak_rays", [])) // 12)][:12]
-    return out
+    steps = np.arange(0.0, 1510.0, 10.0)           # 0 .. 1500
+    Q = O[:, None, :] + steps[None, :, None] * DV[:, None, :]
+    xr = np.clip(Q[..., 0], xb, xmh)
+    ry = np.where(xr <= rr["points"][0][0], _y_on(fr, xr), _y_on(rr, xr))
+    out = (np.abs(Q[..., 1]) > ry + 30.0) | (Q[..., 2] < 30.0) | \
+        (Q[..., 2] > 700.0) | (Q[..., 0] < xb - 30.0) | \
+        (Q[..., 0] > x_fw + 30.0)
+    out[:, -1] = True                               # 1500 when never out
+    k = out.argmax(axis=1)                          # the first step out
+    q = Q[np.arange(len(O)), k]
+    inside_op = (Q[..., 2] > z_op) & (Q[..., 0] >= x_op[0]) & \
+        (Q[..., 0] <= x_op[1]) & \
+        (np.abs(Q[..., 1]) <= _y_on(up, Q[..., 0]) - SURROUND_IN)
+    upto = np.arange(len(steps))[None, :] <= k[:, None]
+    opening = (inside_op & upto).any(axis=1) | (
+        (q[:, 2] >= fw["z_top"] - 5.0) & (x_op[1] <= q[:, 0]) &
+        (q[:, 0] <= x_fw + 200.0))
+    res = [None] * len(O)
+    for i in np.nonzero(opening)[0]:
+        res[i] = ("opening", None)
+    rest = np.nonzero(~opening)[0]
+    for nm, p in DB["panels"].items():
+        if not len(rest):
+            break
+        pl = p["plane"]
+        dn = DV[rest] @ pl.n
+        ok = np.abs(dn) >= 1e-9
+        tp = np.where(ok, -((O[rest] - pl.o) @ pl.n) / np.where(ok, dn, 1.0),
+                      -1.0)
+        P = O[rest] + tp[:, None] * DV[rest]
+        ss, tt = (P - pl.o) @ pl.u, (P - pl.o) @ pl.v
+        hit = np.zeros(len(rest), bool)
+        for h in p["openings"]:
+            m = (tp > 0) & ~hit & _pip(ss, tt, h["poly"])
+            for i in rest[m]:
+                res[i] = ("panel opening", f"{nm}: {', '.join(h['through'])}")
+            hit |= m
+        rest = rest[~hit]
+    for i in rest:
+        x, y, z = q[i]
+        res[i] = ("leak", f"({50 * round(x / 50):.0f}, "
+                  f"{50 * round(y / 50):.0f}, {50 * round(z / 50):.0f})")
+    return res
 
 
 # --- the suspension's frame-side hardware, as the car builds it --------------

@@ -990,13 +990,14 @@ DRIVER_HALF_W = 250.0        # half the driver's breadth for the line of
 #                              stated, the template is 2D)
 
 
-def firewall_rays(L, outline, x_fw, n=9):
-    """T 4.8.2: every straight line from the accumulator to the driver
-    (below 100 mm over the helmet's bottom) must hit the firewall. Rays
-    from a grid on the TSAC box's front and top faces to Percy's circles
-    (spread across DRIVER_HALF_W) are crossed with the firewall's plane;
-    returns how many there were, the highest crossing and whether every
-    one landed inside the outline."""
+def firewall_sizing(L, outline, x_fw, n=9):
+    """The firewall's height from T 4.8.2's lines: from a grid on the
+    TSAC box's front and top faces (and the TS boxes over it) to Percy's
+    circles below 100 mm over the helmet's bottom (spread across
+    DRIVER_HALF_W), crossed with the firewall's plane; returns how many
+    there were, the highest crossing and how many fell outside the
+    outline. Design arithmetic: the rule itself is the app's check on the
+    built car (fs_sight, the systems stage)."""
     p = L["percy"]
     acc = L["accumulator"]
     z_cut = p["head"][1] - p["r_head"] + FIREWALL_ABOVE_HELMET
@@ -1020,8 +1021,8 @@ def firewall_rays(L, outline, x_fw, n=9):
             src.append((x0, fy, fz))          # front face
             src.append((fx, fy, z1))          # top face
     # the TS parts over the TSAC: the junction box and the HVD's plug on
-    # it (fs_hv; every TS part's lines are stage_systems' check, this is
-    # what sets the firewall's height)
+    # it (fs_hv; every TS part's lines are the app's check on the built
+    # car, fs_sight: this is what sets the firewall's height)
     for (bx0, bx1), (by0, by1), (bz0, bz1) in ts_boxes_over_tsac():
         for i in range(n):
             for j in range(n):
@@ -1087,11 +1088,11 @@ def firewall(L):
     allows, plus 20 mm."""
     x_fw = L["x_mh"] + S.TUBE["main_hoop"][0] / 2.0 + FW_STANDOFF
     probe = firewall_outline(L, 1100.0)
-    r0 = firewall_rays(L, probe, x_fw)
+    r0 = firewall_sizing(L, probe, x_fw)
     z_top = math.ceil(r0["highest_crossing_z"] + 20.0)
     out = firewall_outline(L, z_top)
-    r1 = firewall_rays(L, out, x_fw)
-    return {"x": x_fw, "z_top": z_top, "outline": out, "rays": r1,
+    r1 = firewall_sizing(L, out, x_fw)
+    return {"x": x_fw, "z_top": z_top, "outline": out, "sizing": r1,
             "layers": {"insulator_mm": FW_INSULATOR, "al_mm": FW_AL}}
 
 

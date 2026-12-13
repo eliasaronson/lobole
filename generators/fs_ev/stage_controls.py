@@ -645,15 +645,15 @@ def build_pedals(d, pd, L):
     a30 = math.radians(30.0)
     ears = [(-k * out_y * sp_ * math.sin(a30), k * sp_ * math.cos(a30))
             for k in (-1.0, 1.0)]
-    pts_ = []
-    for (cy_, cz_), rr in ((ears[0], 12.0), (ears[1], 12.0),
-                           ((0.0, 0.0), r + 3.0)):
-        for kk in range(36):
-            t_ = 2 * math.pi * kk / 36
-            pts_.append((cy_ + rr * math.cos(t_), cz_ + rr * math.sin(t_)))
-    hull_ = SH.convex_hull(pts_)
-    mc_bodies.append(SH.rplate("flange", (xf, yc, bar[1]), (0, 1, 0),
-                               (0, 0, 1), hull_, fl[2], look=SH.ALU))
+    # the flange: the hull of the two ears and the body (the app's
+    # sketch_hull over the three circles)
+    mc_bodies.append({"k": "hull_plate", "name": "flange",
+                      "o": [float(xf), float(yc), float(bar[1])],
+                      "u": [0.0, 1.0, 0.0], "n": [1.0, 0.0, 0.0],
+                      "circles": [(ears[0][0], ears[0][1], 12.0),
+                                  (ears[1][0], ears[1][1], 12.0),
+                                  (0.0, 0.0, r + 3.0)],
+                      "t": float(fl[2]), "look": SH.ALU})
     mc_bodies.append(SH.rev("pushrod", (xf + fl[2], yc, bar[1]), ax_,
                             [(0.0, 0.0), (4.0, 0.0),
                              (4.0, x_clev - xf - fl[2]),
@@ -1592,15 +1592,6 @@ def main():
                               "steering parts inside the template's 50 mm "
                               "band on the centreline (Fig. 11): the app's "
                               "bbox of each body", by="fs_controls"))
-        extra.append({"id": "T 4.8.2", "summary": "the firewall covers "
-                      "every line from the TS (TSAC) to the driver below "
-                      "100 mm over the helmet's bottom (not in fs_rules)",
-                      "result": "pass" if fw["rays"]["missed"] == 0
-                      else "FAIL", "value": fw["rays"],
-                      "how": "generator ray check (fs_controls."
-                      "firewall_rays) against the outline the app builds; "
-                      f"the driver spread +-{C.DRIVER_HALF_W:.0f} mm; "
-                      "tube holes sealed by grommets"})
         extra.append({"id": "T 4.8.7", "summary": "TS firewall: 0.5 mm Al "
                       "on the TS side, an insulating fire-retardant non-"
                       "CFRP layer on the driver's (not in fs_rules)",

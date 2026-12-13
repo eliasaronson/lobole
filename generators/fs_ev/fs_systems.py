@@ -1915,7 +1915,7 @@ def fin_clip(D, g, mname, P, d, cdir, side=1.0, name=None, part_tab=None,
 # no lower than 75 mm under it, in the RPE, clear of the helmet): its lens's
 # axis TSAL_DX ahead of the hoop's plane and at TSAL_Y, its foot
 # TSAL_BELOW_TOP under the hoop's highest point. Found by the EV 4.10.8
-# rays (stage_systems.tsal_visibility) over dx -40..-100, y 0..140 (and
+# rays (the generator's before fs_sight) over dx -40..-100, y 0..140 (and
 # in the plane, and behind it), 41-44 mm: the fewest hidden directions
 # with the lamp inside the RPE (README, "The TSAL")
 TSAL_DX = -87.0

@@ -30,6 +30,7 @@ import os
 
 import numpy as np
 
+import fs_shapes as SH
 import fs_spec as S
 import fs_templates as T
 from fs_shapes import plane_face  # noqa: F401  (fs_bodywork's A.plane_face)
@@ -508,25 +509,6 @@ def inner_contour(outline, te, chord, keep=0.85):
     return [tuple(q) for q in Q[idx[0]:idx[-1] + 1:6]]
 
 
-def convex_hull(points):
-    p = sorted(set((round(x, 3), round(z, 3)) for x, z in points))
-    if len(p) < 3:
-        return p
-
-    def cross(o, a, b):
-        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
-    lo, up = [], []
-    for q in p:
-        while len(lo) >= 2 and cross(lo[-2], lo[-1], q) <= 0:
-            lo.pop()
-        lo.append(q)
-    for q in reversed(p):
-        while len(up) >= 2 and cross(up[-2], up[-1], q) <= 0:
-            up.pop()
-        up.append(q)
-    return lo[:-1] + up[:-1]
-
-
 def endplate_outline(secs, margin, z_min, x_min=-1e9, x_max=1e9):
     """An endplate round every element: the hull of their outlines grown
     by `margin`, the bottom no lower than z_min, as a polygon with a
@@ -538,7 +520,7 @@ def endplate_outline(secs, margin, z_min, x_min=-1e9, x_max=1e9):
     z1 = allp[:, 1].max() + margin
     # front edge vertical; the top runs back up the flap stack; a chamfer
     # at the lower rear and the upper front follows the stack's slope
-    hull = convex_hull([tuple(q) for q in allp])
+    hull = SH.convex_hull([tuple(q) for q in allp])
     zt_front = max(z for x, z in hull if x < x0 + margin + 60.0) + margin
     zb_rear = min(z for x, z in hull if x > x1 - margin - 60.0) - margin
     poly = [(x0, z0), (x1 - 40.0, z0), (x1, max(zb_rear, z0)), (x1, z1),
@@ -635,7 +617,7 @@ def design(pts=None, wings=None):
                     allp.append((x + dx, z + dz))
         out[w["name"]] = {"wing": w, "sections": secs, "endplate": ep,
                           "pylon": pylon_outline(w, secs),
-                          "stay": simplify(convex_hull(allp))}
+                          "stay": simplify(SH.convex_hull(allp))}
     return out
 
 

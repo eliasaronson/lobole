@@ -34,6 +34,10 @@ RULES = [
          {"height_mm": 700.0, "inboard_mm": 150.0}, "koz", "fs_templates"),
     Rule("T 2.2.1", "static ground clearance with driver, all but tires",
          {"min_mm": 30.0}, "geo", "fs_frame"),
+    Rule("T 2.3.1", "no openings through the bodywork into the cockpit but "
+         "the cockpit opening; minimal ones round the front suspension and "
+         "steering", {"max_leak_fraction": 0.001}, "geo",
+         "stage_systems"),
     Rule("T 2.8.6", "steering wheel no more than 250 mm behind the front "
          "hoop's rear surface", {"max_mm": 250.0}, "geo", "fs_frame"),
     Rule("T 2.8.8", "steering wheel top no higher than the front hoop's top",

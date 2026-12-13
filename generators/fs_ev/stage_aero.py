@@ -1001,32 +1001,10 @@ def main():
                               "the wings and the bodywork (app clearance "
                               "requirements)",
                               by="fs_aero"))
-    with st.step("T 2.3.1 rays, T 2.3.4 and T 4.7 (generator)"):
-        rays = B.cockpit_rays(g, DB)
-        data["cockpit_rays"] = rays
-        print(f"   T 2.3.1: {rays['rays']} rays, {rays['leaks']} leak "
-              f"({rays['leak_fraction'] * 100:.3f} %)")
     rad = [q for q in got("T 2.4.1 ") if q["expect"] == "pass"]
-    data["extra_rules"].append({
-        "id": "T 2.3.1", "summary": "no openings through the bodywork into "
-        "the cockpit but the cockpit opening; minimal ones round the front "
-        "suspension and steering (not in fs_rules)",
-        "result": "pass" if rays["leak_fraction"] <= B.LEAK_MAX else "FAIL",
-        "value": {k: rays[k] for k in ("rays", "blocked", "cockpit_opening",
-                                       "leaks", "leak_fraction")} |
-        {"openings": {nm: [(h["through"], h["area_mm2"]) for h in
-                           p["openings"]] for nm, p in DB["panels"].items()
-                      if p["openings"] and nm != "TS cover"},
-         "leak_at": rays["leak_at"]},
-        "how": "generator: rays from a grid inside the cockpit in "
-        f"{rays['directions']} directions, against the panels (less their "
-        "openings), the floor, the undertray, the sidepods, the nose's rim, "
-        "the AIP, the firewall and every frame tube; a ray that meets none "
-        "and does not leave through the cockpit opening or a panel's "
-        "opening round a suspension or steering part is a leak (they leak "
-        f"through the standoff gaps at grazing angles: <= {B.LEAK_MAX:.2%} "
-        "is the 2-5 mm a panel stands off its tubes, T 2.3.2's 'gaps "
-        "reduced to a minimum')"})
+    # T 2.3.1's rays are cast by the app on the built car
+    # (stage_car_checks.cockpit): the cockpit is closed by more than the
+    # bodywork this stage builds
     fl = DB["floor"]
     import fs_controls as CC
     fwx = g.lay["x_mh"] + S.TUBE["main_hoop"][0] / 2.0 + CC.FW_STANDOFF
