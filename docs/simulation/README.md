@@ -4765,7 +4765,7 @@ or under a symmetry cut (a roller on the cut face is the shell's way).
 ### A force at a point
 
 `add_load force {face, point_mm, magnitude, direction}`: the force acts at
-that point of the wall the face names (`Load::point`, saved: vNEXT) -- a
+that point of the wall the face names (`Load::point`, saved: v286) -- a
 pinch, a bolt's pull on a skin, MacNeal and Harder's point loads. It lands
 on the element of that wall nearest the point (`MeshShellBody`): its
 mid-surface's nearest point, the force split onto the element's corners by
@@ -5282,7 +5282,7 @@ result reopened, the refusals, both sides of a wall), the `shell_plate`, `shell_
 `[calculix][shells]` the S6 deck's own), the point forces in
 `shell_study_smoke.py`, the `shell_pinched_cylinder` and
 `shell_hemisphere` reference cases and the golden
-`tests/golden/simulation/vNEXT-shell-point-force.json`, and the golden
+`tests/golden/simulation/v286-shell-point-force.json`, and the golden
 `tests/golden/simulation/v247-shell-geometry.json`; laminates, junctions
 and ties: `[shells]`'s `laminate: ...` cases (CLT, the indices, the Navier
 plate), the `shell_laminate`, `shell_step` and `shell_solid_t` reference

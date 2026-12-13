@@ -416,6 +416,7 @@ here; the golden corpus and git history cover them.
 | 283 | Openings ([routing.md](../assemblies/routing.md#openings)): an assembly writes `openings/`, one file each (`{type: "Opening", id, name, panel {occurrence, inner_path?, body_id?}, through [{route, branch?} \| {occurrence, inner_path?}], clearance_mm?, shape?, min_web_mm?}`; inline `openings` in the single-file form), and a part may hold an `Opening` feature (`owner {assembly}, body_id, key, cuts`) its assembly writes. Goldens `assembly/v283-opening` and `v283-opening-feature`. |
 | 284 | An assembly's opening takes `study` (a motion study it passes over) and `allowance {for: grommet \| edge_trim, part?, mm?}`; a Frame's route block takes `panel_hole_mm`, a grommet's hole in a panel (docs/assemblies/routing.md#allowance-and-the-grommet). Golden `v284-opening-allowance` |
 | 285 | An assembly may carry `reaction_cases` [{`id`, `name`, `loads`?, `gravity`?, `acceleration_g`?, `hold`?, `motion_study`? with `sample`?}]: mate_reactions requests kept by name ([reaction cases](../assemblies/README.md#reaction-cases)). An unknown key, a case with no name, a `motion_study` without its `sample` (or of 0), and what `mate_reactions` refuses in a request are refused; an older build refuses the key. Golden `assembly/v285-reaction-cases`. A study's loads gain `mate_reaction` {`assembly`, `reaction_case`, `mate`, `side`?, `face`?} ([a load from a reaction case](../simulation/README.md#a-load-from-a-reaction-case)) and, on a beam study, `spread` {`point_mm`, `point_mm_expr`?, `force_n`, `moment_n_mm`?, `points_mm`} ([a spread load](../simulation/README.md#a-spread-load)); a `remote` load may carry `moment_n_mm`. Each key on another type, a `side` other than a or b and a source id of 0 are refused. Golden `simulation/v285-reaction-loads`. A requirement's measure kind `mate_reaction` ([mate reactions](../requirements/README.md#mate-reactions)) is new; an older build refuses the kind |
+| 286 | A `force` load may carry a `point` [x, y, z] mm: a force at that point of a shell body's wall (docs/simulation/README.md#a-force-at-a-point); with no region. Golden `v286-shell-point-force`. |
 
 ## Pending changes
 
@@ -425,7 +426,6 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
-| vNEXT | A `force` load may carry a `point` [x, y, z] mm: a force at that point of a shell body's wall (docs/simulation/README.md#a-force-at-a-point); with no region. Golden `vNEXT-shell-point-force`. |
 
 ## Paths in a project
 

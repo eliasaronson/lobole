@@ -2429,7 +2429,7 @@ TEST_CASE("Simulation golden corpus loads and round-trips",
               CHECK(l->atMm[k].value == row[4][k].get<double>());
             }
           }
-        if (expect.contains("point_forces")) // vNEXT
+        if (expect.contains("point_forces")) // v286
           for (const nlohmann::json& row : expect.at("point_forces")) {
             const fem::Load* l =
                 loadOf(row[0].get<uint64_t>(), row[1].get<uint64_t>());

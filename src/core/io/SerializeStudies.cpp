@@ -341,7 +341,7 @@ json StudyToJson(const fem::Study& s) {
         lj["axis_dir"] = {l.axisDirection.x, l.axisDirection.y,
                           l.axisDirection.z};
       }
-      // vNEXT: a force at a point of a shell (docs/simulation/README.md
+      // v286: a force at a point of a shell (docs/simulation/README.md
       // #a-force-at-a-point).
       if ((l.type == fem::LoadType::Remote || l.type == fem::LoadType::Force) &&
           l.hasPoint)
@@ -966,7 +966,7 @@ fem::Study StudyFromJson(const json& j) {
       l.point = point("point");
       l.hasPoint = true;
     } else if (l.type == fem::LoadType::Force && lj.contains("point")) {
-      // vNEXT: a force at a point of a shell.
+      // v286: a force at a point of a shell.
       l.point = point("point");
       l.hasPoint = true;
     }
