@@ -2376,6 +2376,17 @@ bool MeshPlannedStudy(const StudyPlan& plan, StudyJobInput& out,
       out.bodies.push_back(std::move(jb));
       continue;
     }
+    // A force at a point is a shell's (docs/simulation/README.md
+    // #a-force-at-a-point): on tets it is a singularity, whose peak the
+    // mesh sets.
+    for (const auto& [faceIndex, load] : bp.loads)
+      if (load.type == LoadType::Force && load.hasPoint)
+        return fail("body '" + bp.bodyName + "': force " +
+                    std::to_string(load.id) +
+                    " acts at a point (point_mm), which lands on a shell "
+                    "body's wall; a body solved as tets takes a force over "
+                    "a face or a region of one (a point on a solid is a "
+                    "singularity whose peak the mesh sets)");
     // A simulation's stored mesh of this shape under these settings
     // (docs/simulation/README.md#one-mesh-shared) is solved on as it is;
     // one made here for a keyed body is handed back for the simulation to

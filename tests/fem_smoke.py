@@ -325,7 +325,9 @@ def torque_and_probe(d, study, created_by, fixed_face):
     refused({"type": "remote", "force_n": 10}, ["point_mm"])
     refused({"type": "torque", "magnitude": 1000, "axis_dir": [1, 0, 0],
              "axis_origin_mm": [0, 5, 5]}, ["torque_nmm"])
-    refused({"type": "force", "magnitude": 1, "point_mm": [0, 0, 0]},
+    # A point is a remote load's, or a shell's force's
+    # (docs/simulation/README.md#a-force-at-a-point): a pressure's is refused.
+    refused({"type": "pressure", "magnitude": 1, "point_mm": [0, 0, 0]},
             ["point_mm"])
     refused({"type": "twist", "magnitude": 1}, ["torque", "remote"])
 

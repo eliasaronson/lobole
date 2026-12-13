@@ -222,6 +222,42 @@ double Distance(const glm::dvec3& p, const TopoDS_Shape& s) {
   return d.IsDone() ? d.Value() : 1e300;
 }
 
+// The point of triangle (a, b, c) nearest `p`, as its area coordinates
+// (Ericson, Real-Time Collision Detection, 5.1.5).
+glm::dvec3 NearestOnTriangle(const glm::dvec3& p, const glm::dvec3& a,
+                             const glm::dvec3& b, const glm::dvec3& c) {
+  const glm::dvec3 ab = b - a, ac = c - a, ap = p - a;
+  const double d1 = glm::dot(ab, ap), d2 = glm::dot(ac, ap);
+  if (d1 <= 0.0 && d2 <= 0.0)
+    return {1, 0, 0};
+  const glm::dvec3 bp = p - b;
+  const double d3 = glm::dot(ab, bp), d4 = glm::dot(ac, bp);
+  if (d3 >= 0.0 && d4 <= d3)
+    return {0, 1, 0};
+  const double vc = d1 * d4 - d3 * d2;
+  if (vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0) {
+    const double v = d1 / (d1 - d3);
+    return {1 - v, v, 0};
+  }
+  const glm::dvec3 cp = p - c;
+  const double d5 = glm::dot(ab, cp), d6 = glm::dot(ac, cp);
+  if (d6 >= 0.0 && d5 <= d6)
+    return {0, 0, 1};
+  const double vb = d5 * d2 - d1 * d6;
+  if (vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0) {
+    const double w = d2 / (d2 - d6);
+    return {1 - w, 0, w};
+  }
+  const double va = d3 * d6 - d5 * d4;
+  if (va <= 0.0 && (d4 - d3) >= 0.0 && (d5 - d6) >= 0.0) {
+    const double w = (d4 - d3) / ((d4 - d3) + (d5 - d6));
+    return {0, 1 - w, w};
+  }
+  const double den = 1.0 / (va + vb + vc);
+  const double v = vb * den, w = vc * den;
+  return {1 - v - w, v, w};
+}
+
 std::string FaceLabel(const ::Body& body, int face) {
   const std::string* n = body.elementMap.NameOf(face);
   return n ? "'" + *n + "'" : "face " + std::to_string(face);
@@ -1175,6 +1211,64 @@ bool MeshShellBody(const StudyPlan& plan, const StudyBodyPlan& bp,
                                  ? glm::normalize(load.direction)
                                  : glm::dvec3(0.0);
       const glm::dvec3 F = mag * dir;
+      if (load.hasPoint) {
+        // At a point (docs/simulation/README.md#a-force-at-a-point): on
+        // the element of the wall the face reaches that the point lies
+        // over, split onto its corners by the point's area coordinates
+        // there (a node's own, at a node).
+        std::vector<char> reached(nn, 0);
+        for (const int n : r.nodes)
+          reached[n] = 1;
+        double best = 1e300;
+        int bestTri = -1;
+        glm::dvec3 bestL(0.0);
+        for (size_t t = 0; t < tris.size(); ++t) {
+          const auto& q = tris[t];
+          if (!reached[q[0]] && !reached[q[1]] && !reached[q[2]])
+            continue;
+          const glm::dvec3 L = NearestOnTriangle(load.point, m.nodes[q[0]],
+                                                 m.nodes[q[1]], m.nodes[q[2]]);
+          const glm::dvec3 at =
+              L.x * m.nodes[q[0]] + L.y * m.nodes[q[1]] + L.z * m.nodes[q[2]];
+          const double d = glm::length(load.point - at);
+          if (d < best) {
+            best = d;
+            bestTri = static_cast<int>(t);
+            bestL = L;
+          }
+        }
+        if (bestTri < 0)
+          return Refuse(error, who + "force " + std::to_string(load.id) +
+                                   ": its face reaches no element of the "
+                                   "shell to put its point on");
+        const auto& q = tris[bestTri];
+        const double tWall =
+            bestL.x * wall[q[0]] + bestL.y * wall[q[1]] + bestL.z * wall[q[2]];
+        const double edge =
+            std::max({glm::length(m.nodes[q[1]] - m.nodes[q[0]]),
+                      glm::length(m.nodes[q[2]] - m.nodes[q[1]]),
+                      glm::length(m.nodes[q[0]] - m.nodes[q[2]])});
+        // Half the wall (a point on either face of it), and a twentieth of
+        // an element for the facets' sag on a curved wall.
+        if (best > 0.55 * tWall + 0.05 * edge)
+          return Refuse(
+              error,
+              who + "force " + std::to_string(load.id) + "'s point (" +
+                  std::format("{:.4g}, {:.4g}, {:.4g}", load.point.x,
+                              load.point.y, load.point.z) +
+                  ") is " + std::format("{:.3g}", best) +
+                  " mm from the mid-surface of the wall its face reaches, "
+                  "where the wall is " +
+                  std::format("{:.3g}", tWall) +
+                  " mm: a point load acts at a point of the wall, within "
+                  "half of it");
+        for (int k = 0; k < 3; ++k)
+          if (bestL[k] > 0.0) {
+            const glm::dvec3 f = bestL[k] * F;
+            c.nodal.push_back({q[k], {f.x, f.y, f.z, 0, 0, 0}});
+          }
+        continue;
+      }
       if (!r.tris.empty()) {
         for (const int t : r.tris) {
           const glm::dvec3 f = F * (area[t] / r.area / 3.0);

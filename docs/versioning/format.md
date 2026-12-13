@@ -425,6 +425,7 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
+| vNEXT | A `force` load may carry a `point` [x, y, z] mm: a force at that point of a shell body's wall (docs/simulation/README.md#a-force-at-a-point); with no region. Golden `vNEXT-shell-point-force`. |
 
 ## Paths in a project
 

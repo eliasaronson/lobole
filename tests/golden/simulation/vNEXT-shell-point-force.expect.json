@@ -1,0 +1,6 @@
+{
+  "subject": {"kind": "part", "document": 2, "name": "Bracket"},
+  "studies": [[10, "Pinched", true]],
+  "point_forces": [[10, 12, [0.0, 300.0, 300.0]]],
+  "next_id_above": 12
+}

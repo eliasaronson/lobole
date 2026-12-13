@@ -341,7 +341,10 @@ json StudyToJson(const fem::Study& s) {
         lj["axis_dir"] = {l.axisDirection.x, l.axisDirection.y,
                           l.axisDirection.z};
       }
-      if (l.type == fem::LoadType::Remote && l.hasPoint)
+      // vNEXT: a force at a point of a shell (docs/simulation/README.md
+      // #a-force-at-a-point).
+      if ((l.type == fem::LoadType::Remote || l.type == fem::LoadType::Force) &&
+          l.hasPoint)
         lj["point"] = {l.point.x, l.point.y, l.point.z};
       if (l.type == fem::LoadType::Pin && l.fixRotation) // v196
         lj["fix_rotation"] = true;
@@ -854,9 +857,14 @@ fem::Study StudyFromJson(const json& j) {
       if (const std::string why = fem::BearingDirectionRefusal(l); !why.empty())
         throw std::runtime_error("load " + std::to_string(l.id) + ": " + why);
     }
-    if (l.type != fem::LoadType::Remote && lj.contains("point"))
+    if (l.type != fem::LoadType::Remote && l.type != fem::LoadType::Force &&
+        lj.contains("point"))
       throw std::runtime_error("load " + std::to_string(l.id) +
-                               ": point is a remote load's");
+                               ": point is a remote load's or a force's");
+    if (l.type == fem::LoadType::Force && lj.contains("point") &&
+        lj.contains("region"))
+      throw std::runtime_error("load " + std::to_string(l.id) +
+                               ": a force at a point takes no region");
     if (lj.contains("fix_rotation")) { // v196
       if (l.type != fem::LoadType::Pin)
         throw std::runtime_error("load " + std::to_string(l.id) +
@@ -955,6 +963,10 @@ fem::Study StudyFromJson(const json& j) {
         throw std::runtime_error("load " + std::to_string(l.id) +
                                  ": a remote load needs the point it acts "
                                  "at");
+      l.point = point("point");
+      l.hasPoint = true;
+    } else if (l.type == fem::LoadType::Force && lj.contains("point")) {
+      // vNEXT: a force at a point of a shell.
       l.point = point("point");
       l.hasPoint = true;
     }

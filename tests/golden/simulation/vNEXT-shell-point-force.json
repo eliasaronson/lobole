@@ -1,0 +1,64 @@
+{
+  "format": "designer-document",
+  "version": 286,
+  "kind": "simulation",
+  "subject": {
+    "kind": "part",
+    "document": 2,
+    "name": "Bracket"
+  },
+  "mesh": {
+    "size": 4.0
+  },
+  "geometry": {
+    "shells": [
+      {
+        "faces": [
+          {
+            "element": "1/face5",
+            "feature_id": 1
+          }
+        ],
+        "thickness_mm": 2.0
+      }
+    ]
+  },
+  "studies": [
+    {
+      "id": 10,
+      "loads": [
+        {
+          "face": {
+            "element": "1/face1",
+            "feature_id": 1
+          },
+          "id": 11,
+          "magnitude": 0.0,
+          "type": "fixed"
+        },
+        {
+          "direction": [
+            0.0,
+            0.0,
+            -1.0
+          ],
+          "face": {
+            "element": "1/face5",
+            "feature_id": 1
+          },
+          "id": 12,
+          "magnitude": 0.25,
+          "point": [
+            0.0,
+            300.0,
+            300.0
+          ],
+          "type": "force"
+        }
+      ],
+      "mesh_size": 0.0,
+      "name": "Pinched",
+      "type": "Study"
+    }
+  ]
+}

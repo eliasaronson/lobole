@@ -541,12 +541,12 @@ fem::Load LoadOf(fem::LoadType type, uint64_t id, double mag = 0.0,
   return l;
 }
 
-// A 100 x 100 x 1 steel plate, its top face the shell, solved through the
-// study's own mesh and solve with `loads` (face, load).
-fem::StudyRuntime
-PlateStudy(const std::function<std::vector<std::pair<int, fem::Load>>(
-               const TopoDS_Shape&)>& loads,
-           double size = 4.0) {
+// A 100 x 100 x 1 steel plate, its top face the shell, with `loads`
+// (face, load): the plan a study makes of it.
+fem::StudyPlan
+PlatePlan(const std::function<std::vector<std::pair<int, fem::Load>>(
+              const TopoDS_Shape&)>& loads,
+          double size = 4.0) {
   const TopoDS_Shape box = BRepPrimAPI_MakeBox(100.0, 100.0, 1.0).Shape();
   fem::StudyPlan plan;
   plan.type = fem::AnalysisType::Static;
@@ -563,6 +563,15 @@ PlateStudy(const std::function<std::vector<std::pair<int, fem::Load>>(
   bp.shell = sp;
   bp.loads = loads(box);
   plan.bodies.push_back(bp);
+  return plan;
+}
+
+// The plate solved through the study's own mesh and solve.
+fem::StudyRuntime
+PlateStudy(const std::function<std::vector<std::pair<int, fem::Load>>(
+               const TopoDS_Shape&)>& loads,
+           double size = 4.0) {
+  const fem::StudyPlan plan = PlatePlan(loads, size);
   fem::StudyJobInput in;
   std::string err;
   REQUIRE(fem::MeshPlannedStudy(plan, in, &err));
@@ -642,6 +651,68 @@ TEST_CASE("shell study: a plate meshed by Netgen, held and loaded on faces",
   // The clamp holds the root's Poisson contraction: a little stiffer.
   CHECK(tip == Approx(1000.0 * 100.0 / (210000.0 * 100.0)).epsilon(0.02));
   CHECK(b.results.reactions[0].forceN.x == Approx(-1000.0).epsilon(1e-6));
+}
+
+// A force at a point of the wall (docs/simulation/README.md
+// #a-force-at-a-point) lands on the element under it: the clamped square
+// plate under a central load deflects 0.00560 P a^2 / D (Timoshenko, Table
+// 31), the clamps carry it all, and a point off the wall is refused.
+TEST_CASE("shell study: a force at a point of the wall", "[fem][shells]") {
+#ifndef HAVE_NETGEN
+  SKIP("built without Netgen: no study mesh");
+#endif
+  const double P = 10.0, a = 100.0, D = 210000.0 / (12.0 * (1 - 0.09));
+  const auto plan = [&](glm::dvec3 at) {
+    return PlatePlan([&](const TopoDS_Shape& s) {
+      std::vector<std::pair<int, fem::Load>> l;
+      for (const glm::dvec3 n : {glm::dvec3(1, 0, 0), glm::dvec3(-1, 0, 0),
+                                 glm::dvec3(0, 1, 0), glm::dvec3(0, -1, 0)})
+        l.push_back({FaceAlong(s, n), LoadOf(fem::LoadType::Fixed, 1)});
+      fem::Load f = LoadOf(fem::LoadType::Force, 2, P, {0, 0, -1});
+      f.point = at;
+      f.hasPoint = true;
+      l.push_back({FaceAlong(s, {0, 0, 1}), f});
+      return l;
+    });
+  };
+  {
+    fem::StudyJobInput in;
+    std::string err;
+    REQUIRE(fem::MeshPlannedStudy(plan({50.0, 50.0, 0.5}), in, &err));
+    fem::StudyRuntime rt;
+    const bool ok = fem::SolvePreparedStudy(in, rt, &err);
+    INFO(err);
+    REQUIRE(ok);
+    const fem::StudyBodyResult& b = rt.bodies[0];
+    double wMid = 0.0, best = 1e9;
+    for (size_t i = 0; i < b.mesh.nodes.size(); ++i) {
+      const double d =
+          glm::length(glm::dvec2(b.mesh.nodes[i]) - glm::dvec2(50.0, 50.0));
+      if (d < best) {
+        best = d;
+        wMid = b.results.displacement[i].z;
+      }
+    }
+    std::printf("Netgen plate, clamped, a force at its middle: %.6f\n",
+                -wMid / (P * a * a / D));
+    CHECK(-wMid / (P * a * a / D) == Approx(0.00560).epsilon(0.03));
+    REQUIRE(b.results.reactions.size() == 1);
+    CHECK(b.results.reactions[0].forceN.z == Approx(P).epsilon(1e-6));
+  }
+  fem::StudyJobInput in;
+  fem::StudyRuntime rt;
+  std::string err;
+  REQUIRE(fem::SolveConverged(plan({50.0, 50.0, 0.5}), in, rt, always, &err));
+  const fem::Convergence& c = rt.convergence;
+  REQUIRE(c.checked);
+  INFO("last change " << c.lastChangePct << " %");
+  CHECK_FALSE(c.converged);
+  CHECK(c.stopped == "steps");
+}
+fem::StudyJobInput in;
+std::string err;
+CHECK_FALSE(fem::MeshPlannedStudy(plan({50.0, 50.0, 5.0}), in, &err));
+CHECK(err.find("mm from the mid-surface") != std::string::npos);
 }
 
 namespace {

@@ -1367,6 +1367,8 @@ StudyLoadRow StudyLoadRowOf(Host& host, const fem::Load& l) {
       lj.axis_from_face = true;
     }
   }
+  if (l.type == fem::LoadType::Force && l.hasPoint)
+    lj.point_mm = remote::Xyz(l.point);
   if (l.type == fem::LoadType::Remote) {
     lj.force_n = l.magnitude.value;
     lj.point_mm = remote::Xyz(l.point);
@@ -1913,6 +1915,11 @@ static constexpr MethodDoc SimulationMethods[] = {
      "NEWTONS "
      "for a force -- the total on that face, spread over its area -- and MPa "
      "for a pressure, which pushes along the inward normal; `direction?`. "
+     "A force with `point_mm` ([x, y, z] mm, no region) acts at that point "
+     "of a SHELL body's wall, its face naming which wall: split onto the "
+     "corners of the element it lands in, refused farther than half the "
+     "wall from the mid-surface, and refused on a body solved as tets "
+     "(docs/simulation/README.md#a-force-at-a-point). "
      "`fixed` takes neither. A torque takes `torque_nmm` (N*mm, right-handed "
      "about the axis) and turns the face about `axis_origin_mm` + "
      "`axis_dir` -- both omitted on a cylindrical face, which lends its own "
@@ -6021,8 +6028,14 @@ std::optional<json> HandleSimulationRpc(ui::AppState& state, Document* doc,
     }
     if (!remote && !bearing)
       refuseKey("force_n", "");
-    if (!remote)
+    const bool pointForce =
+        l.type == fem::LoadType::Force && p.contains("point_mm");
+    if (!remote && !pointForce)
       refuseKey("point_mm", "");
+    if (pointForce && p.contains("region"))
+      throw std::runtime_error(
+          "a force at a point (point_mm) takes no region: it acts at the "
+          "point");
     if (bearing) {
       if (!p.contains("force_n"))
         throw std::runtime_error("a bearing load needs force_n (N, the total "
@@ -6109,6 +6122,12 @@ std::optional<json> HandleSimulationRpc(ui::AppState& state, Document* doc,
       if (!l.HasAxis())
         throw std::runtime_error("axis_dir is zero: a torque turns about a "
                                  "direction");
+    }
+    if (pointForce) {
+      // A force at a point of a shell (docs/simulation/README.md
+      // #a-force-at-a-point): its face says which wall.
+      l.point = vec3("point_mm");
+      l.hasPoint = true;
     }
     if (remote) {
       l.point = vec3("point_mm");

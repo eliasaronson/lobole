@@ -1,0 +1,16 @@
+{
+  "title": "MacNeal and Harder's pinched hemisphere, as shells",
+  "procedure": "static shell",
+  "calculix": true,
+  "model": "a hemisphere of mid-surface radius 10, 0.04 thick, E 6.825e7 and nu 0.3 stated by the study (its units read as mm and MPa), an 18 degree hole at its pole, its equator free, pulled out and pushed in by forces of 2 at the equator a quarter turn apart; a quarter of it, its cuts on rollers, held up and down at one point of the equator (a vertex at 45 degrees, the quarter made of two fused eighths), its outer face solved as shell elements, half of each force at the equator's ends (forces at points); 0.4 mm elements; the motion along the outward force",
+  "quantities": {
+    "u_load": {
+      "kind": "benchmark",
+      "source": "MacNeal & Harder, A proposed standard set of problems to test finite element accuracy, Finite Elements in Analysis and Design 1 (1985) 3-20, the pinched hemisphere with an 18 degree hole",
+      "value": 0.094,
+      "unit": "mm",
+      "tolerance": 0.03,
+      "reason": "a nearly inextensional bending of a thin shell (R/t 250), which a flat facet takes from below (-1.4 % at 32 a side on a structured quarter, tests/test_fem_shell.cpp); converged shell elements put it at 0.092-0.094, the published value being the upper end"
+    }
+  }
+}

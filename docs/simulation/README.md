@@ -4735,7 +4735,8 @@ support that reaches nothing says how far it missed`).
 frame, no prescribed motion), and `roller` on a flat face square to a world
 axis is a symmetry plane: the motion along the axis and the turns about the
 other two held. `force` spreads its total by area over the triangles it
-reaches, or by length over a rim's edges; `pressure` pushes into its face
+reaches, or by length over a rim's edges, or acts at a point ([a force at
+a point](#a-force-at-a-point)); `pressure` pushes into its face
 (a picked face's from the top, the other side's from the bottom; a rim's
 over the rim's area along its edge); gravity is the section's mass. Each
 support's reaction is the nodal internal force less the load over its
@@ -4745,6 +4746,33 @@ free-free one, a modal one on CalculiX, a nonlinear or thermally loaded one, and
 load (torque, remote, bearing, pin, contact, a held support in a datum's
 frame or with a motion); a shell body in a bonded group, beside a contact,
 or under a symmetry cut (a roller on the cut face is the shell's way).
+
+### A force at a point
+
+`add_load force {face, point_mm, magnitude, direction}`: the force acts at
+that point of the wall the face names (`Load::point`, saved: vNEXT) -- a
+pinch, a bolt's pull on a skin, MacNeal and Harder's point loads. It lands
+on the element of that wall nearest the point (`MeshShellBody`): its
+mid-surface's nearest point, the force split onto the element's corners by
+that point's area coordinates (a node's own at a node), the consistent load
+of a linear element. A point further from the mid-surface than half the wall
+(0.55 of it, and a twentieth of the element for the facets' sag) is refused, saying how far
+it is and what the wall is there; a region beside a point is refused at
+`add_load` and in a file. On a body solved as tets it is refused at the
+run (`MeshPlannedStudy`): a point on a solid is a singularity whose peak the
+mesh sets, and a face or a region carries it there.
+
+**Measured** through the RPC, as reference cases ([reference
+cases](reference-cases.md)): MacNeal and Harder's pinched cylinder with
+diaphragms, an eighth at 6 mm (`shell_pinched_cylinder`), 1.8377e-5 against
+1.8248e-5 (+0.71 %; CalculiX's S6 1.8722e-5, +2.60 %), and the pinched
+hemisphere with an 18 degree hole, a quarter at 0.4 mm (`shell_hemisphere`),
+0.093339 against 0.094 (-0.70 %; CalculiX 0.093263, -0.78 %). The
+hemisphere is held up and down at one point of its equator, as the paper
+holds it, on a vertex the model puts there (two fused eighths): held over
+the two or three nodes a small region finds it read 0.0116, an eighth of
+the answer, since holding the equator's slope there stops the inextensional
+mode that carries the load.
 
 ### What the result says
 
@@ -5147,7 +5175,10 @@ element alone):
 **Through the RPC on Netgen's meshes** ([reference cases](reference-cases.md),
 `static shell` and `modal shell`): the square plate simply supported
 (`held`) and clamped at 4 mm (+0.31 %, +0.19 %), the Scordelis-Lo roof's
-half at 1.5 mm (-0.97 %), and a 100 x 10 x 1 steel strip's first frequency
+half at 1.5 mm (-0.97 %), the pinched cylinder's eighth at 6 mm (+0.71 %)
+and the pinched hemisphere's quarter at 0.4 mm (-0.70 %), both under forces
+at points ([a force at a point](#a-force-at-a-point)), and a 100 x 10 x 1
+steel strip's first frequency
 (+0.65 % over Euler-Bernoulli, the clamp's hold of its Poisson curvature).
 
 **Against tet10 on the same part**: a 2 mm steel L-bracket made as sheet
@@ -5228,7 +5259,10 @@ T-beam against tet10, `[slow]`), `tests/shell_study_smoke.py` (the bracket
 through the RPCs: the sheet's side resolved, shell against tet10, the
 result reopened, the refusals, both sides of a wall), the `shell_plate`, `shell_roof` and
 `shell_modal` reference cases (the first two also on CalculiX, and
-`[calculix][shells]` the S6 deck's own), and the golden
+`[calculix][shells]` the S6 deck's own), the point forces in
+`shell_study_smoke.py`, the `shell_pinched_cylinder` and
+`shell_hemisphere` reference cases and the golden
+`tests/golden/simulation/vNEXT-shell-point-force.json`, and the golden
 `tests/golden/simulation/v247-shell-geometry.json`; laminates, junctions
 and ties: `[shells]`'s `laminate: ...` cases (CLT, the indices, the Navier
 plate), the `shell_laminate`, `shell_step` and `shell_solid_t` reference

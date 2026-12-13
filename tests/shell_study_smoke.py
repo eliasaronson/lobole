@@ -15,7 +15,9 @@ deflections agree; the result says what the
 model is and what it leaves out, and survives a save and reopen. Refused,
 changing nothing: a stated wall the bracket does not have, a buckling
 study, a load a shell does not take, a shell modelling under half of a
-block, and both sides of one wall picked.
+block, and both sides of one wall picked. A force at a point of the wall
+lands on it; a point off the wall, a region beside it, and a point on a
+body solved as tets are refused.
 
 Skips (exit 77) on a build without Netgen.
 
@@ -159,6 +161,36 @@ def main():
             expect(abs(rc[0] - 50.0) < 1e-3 * 50, rc)
             d.call("set_study", id=sid, solver="auto")
             d.call("run_study", id=sid, recompute=True)
+
+        # A force at a point of the wall (docs/simulation/README.md
+        # #a-force-at-a-point): the top rim's middle, on its face.
+        pf = d.call("add_study", name="Point")["id"]
+        d.call("set_study", id=pf, converge="never", mesh_size=2.0)
+        d.call("add_load", study=pf, type="fixed", face=rim)
+        at = top["centroid"]
+        d.call("add_load", study=pf, type="force", face=ref(top),
+               magnitude=50.0, direction=[-1, 0, 0], point_mm=at)
+        point = d.call("run_study", id=pf)
+        rp = point["bodies"][0]["reactions"][0]["force_n"]
+        expect(abs(rp[0] - 50.0) < 1e-6 * 50, rp)
+        loads = [st for st in d.call("list_studies")["studies"]
+                 if st["id"] == pf][0]["loads"]
+        expect(any(l.get("point_mm") == at for l in loads), loads)
+        print(f"shell_study_smoke: 50 N at the rim's middle moves it "
+              f"{point['max_displacement_mm']['value']:.5g} mm")
+        # Refused: a region beside the point, a point off the wall, and a
+        # point on a body solved as tets.
+        refused(d, "add_load", "takes no region", study=pf, type="force",
+                face=ref(top), magnitude=1.0, point_mm=at,
+                region={"center_mm": at, "radius_mm": 5.0})
+        off = d.call("add_load", study=pf, type="force", face=ref(top),
+                     magnitude=1.0, point_mm=[at[0], at[1], at[2] + 10.0])
+        refused(d, "run_study", "from the mid-surface", id=pf)
+        d.call("remove_load", study=pf, id=off["id"])
+        d.call("set_sim_geometry", shells=[])
+        refused(d, "run_study", "acts at a point", id=pf, recompute=True)
+        d.call("set_sim_geometry", shells=[{"body": body["name"]}])
+        d.call("remove_study", id=pf)
 
         # A study a shell does not take.
         bk = d.call("add_study", name="Buckle")["id"]

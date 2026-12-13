@@ -43,10 +43,12 @@ Published benchmarks and closed forms the solvers are run against, each through 
 | MacNeal and Harder's thick-walled cylinder, nearly incompressible (`mh_cylinder`) | u_r_nu_04999 | MacNeal & Harder, A proposed standard set of problems to test finite element accuracy, Finite Elements in Analysis and Design 1 (1985) 3-20, Table 5(c) (thick-walled cylinder, nu = 0.4999) | 0.0050623 mm | 0.0050501 | -0.24 % | <!-- ccx -->0.0050501 | -0.24 %<!-- /ccx --> | 0.5 % |
 | A cantilever's first frequency (`modal_beam`) | f1 | Euler-Bernoulli: f = (1.8751^2 / 2 pi) sqrt(E I / (rho A L^4)) (Blevins, Formulas for Natural Frequency and Mode Shape, 1979, ch. 8, the clamped-free beam) | 835.52 Hz | 833.44 | -0.25 % | <!-- ccx -->n/a | <!-- /ccx --> | 2 % |
 | A bar pressed past yield (`plastic_bar`) | plastic_strain | linear isotropic hardening under uniaxial stress: eps_p = (sigma - f_y) / H, H = E/99 (EN 1993-1-5:2006 Annex C.6(2), the library's curve) | 0.023571 | n/a |  | <!-- ccx -->0.023571 | 0.00 %<!-- /ccx --> | 0.2 % |
+| MacNeal and Harder's pinched hemisphere, as shells (`shell_hemisphere`) | u_load | MacNeal & Harder, A proposed standard set of problems to test finite element accuracy, Finite Elements in Analysis and Design 1 (1985) 3-20, the pinched hemisphere with an 18 degree hole | 0.094 mm | 0.093339 | -0.70 % | <!-- ccx -->0.093263 | -0.78 %<!-- /ccx --> | 3 % |
 | A cross-ply plate under pressure, as a laminated shell (`shell_laminate`) | w_middle | Navier's series of first-order shear deformation theory for a simply supported (SS-1) specially orthotropic plate under uniform load, m and n odd to 199 (Reddy, Mechanics of Laminated Composite Plates and Shells, 2nd ed. (2004), ch. 6), with classical laminate theory's D and 5/6 of the plies' transverse shear | 0.68331 mm | 0.6874 | +0.60 % | <!-- ccx -->n/a | <!-- /ccx --> | 2 % |
 | A cross-ply plate under pressure, as a laminated shell (`shell_laminate`) | sigma1_bottom_ply | the same series' curvatures at the middle through the bottom 0-degree ply's stiffness at z = -h/2: sigma1 = -z (Q11 kx + Q12 ky) | 82.285 MPa | 81.829 | -0.55 % | <!-- ccx -->n/a | <!-- /ccx --> | 3 % |
 | A cross-ply plate under pressure, as a laminated shell (`shell_laminate`) | tsai_wu_bottom_ply | Tsai-Wu (Tsai & Wu, J. Composite Materials 5 (1971) 58), F12 = -1/2 sqrt(F11 F22), as the inverse of the strength ratio, of the series' stresses in the bottom ply at the middle | 0.079785 | 0.079899 | +0.14 % | <!-- ccx -->n/a | <!-- /ccx --> | 3 % |
 | A cantilever strip's first frequency, as shells (`shell_modal`) | f1 | Euler-Bernoulli: f = (1.8751^2 / 2 pi) sqrt(E I / (rho A L^4)) (Blevins, Formulas for Natural Frequency and Mode Shape, 1979, ch. 8, the clamped-free beam) | 83.551 Hz | 84.098 | +0.65 % | <!-- ccx -->n/a | <!-- /ccx --> | 2 % |
+| MacNeal and Harder's pinched cylinder, as shells (`shell_pinched_cylinder`) | w_load | MacNeal & Harder, A proposed standard set of problems to test finite element accuracy, Finite Elements in Analysis and Design 1 (1985) 3-20, the pinched cylinder with diaphragms | 1.8248e-05 mm | 1.8377e-05 | +0.71 % | <!-- ccx -->1.8722e-05 | +2.60 %<!-- /ccx --> | 4 % |
 | A square plate under pressure, as shells (`shell_plate`) | simply_supported | Timoshenko & Woinowsky-Krieger, Theory of Plates and Shells, 2nd ed. (1959), table 8: the simply supported square plate under uniform load, w = 0.00406 q a^4 / D | 0.00406 | 0.0040726 | +0.31 % | <!-- ccx -->0.004046 | -0.35 %<!-- /ccx --> | 2 % |
 | A square plate under pressure, as shells (`shell_plate`) | clamped | Timoshenko & Woinowsky-Krieger, Theory of Plates and Shells, 2nd ed. (1959), table 35: the clamped square plate under uniform load, w = 0.00126 q a^4 / D | 0.00126 | 0.0012624 | +0.19 % | <!-- ccx -->0.0012467 | -1.06 %<!-- /ccx --> | 2 % |
 | MacNeal and Harder's Scordelis-Lo roof, as shells (`shell_roof`) | w_free_edge | MacNeal & Harder, A proposed standard set of problems to test finite element accuracy, Finite Elements in Analysis and Design 1 (1985) 3-20, the Scordelis-Lo roof | 0.3024 mm | 0.29948 | -0.97 % | <!-- ccx -->0.30203 | -0.12 %<!-- /ccx --> | 3 % |
@@ -190,6 +192,12 @@ Verifies plasticity (CalculiX). a 10 x 10 x 40 mm steel bar on rollers at x = 0,
 
 - **plastic_strain**, theory: the stress is uniform, so the element holds it exactly; what is left is CalculiX's increments, each converged to its residual, and the plastic strain carried from its integration points to the nodes.
 
+### MacNeal and Harder's pinched hemisphere, as shells (`shell_hemisphere`)
+
+Verifies static shell. a hemisphere of mid-surface radius 10, 0.04 thick, E 6.825e7 and nu 0.3 stated by the study (its units read as mm and MPa), an 18 degree hole at its pole, its equator free, pulled out and pushed in by forces of 2 at the equator a quarter turn apart; a quarter of it, its cuts on rollers, held up and down at one point of the equator (a vertex at 45 degrees, the quarter made of two fused eighths), its outer face solved as shell elements, half of each force at the equator's ends (forces at points); 0.4 mm elements; the motion along the outward force.
+
+- **u_load**, benchmark: a nearly inextensional bending of a thin shell (R/t 250), which a flat facet takes from below (-1.4 % at 32 a side on a structured quarter, tests/test_fem_shell.cpp); converged shell elements put it at 0.092-0.094, the published value being the upper end.
+
 ### A cross-ply plate under pressure, as a laminated shell (`shell_laminate`)
 
 Verifies static shell. a 100 x 100 x 1 mm plate, its top face a [0/90/90/0] laminate of four 0.25 mm plies of Reddy's material (E1 250, E2 10, G12 = G13 5, G23 2 GPa, nu12 0.25; Xt 1500, Xc 1200, Yt 50, Yc 250, S 70 MPa), the fibre reference along x, simply supported (each rim held across the plate), 0.01 MPa on its top; 4 mm elements; the middle's deflection and the bottom 0-degree ply's fibre stress and Tsai-Wu index (as the inverse of the strength ratio).
@@ -203,6 +211,12 @@ Verifies static shell. a 100 x 100 x 1 mm plate, its top face a [0/90/90/0] lami
 Verifies modal shell. a 100 x 10 x 1 mm steel strip (E 210 GPa, nu 0.3, 7850 kg/m^3) clamped at x = 0, its top face solved as shell elements; 2 mm elements.
 
 - **f1**, theory: a strip a tenth as wide as it is long bends nearly as a beam: the clamp's hold of its Poisson curvature stiffens it towards the plate's E / (1 - nu^2), 4.8 % for a wide plate and a fraction of a percent at b/L = 0.1; at nu = 0 the same strip is within 0.02 % (tests/test_fem_shell.cpp).
+
+### MacNeal and Harder's pinched cylinder, as shells (`shell_pinched_cylinder`)
+
+Verifies static shell. a cylinder of mid-surface radius 300, 600 long, 3 thick, E 3e6 and nu 0.3 stated by the study (its units read as mm and MPa), its ends on rigid diaphragms (held across the axis), pinched at mid-length by two unit forces a diameter apart; an eighth of it, its cuts on rollers, its outer face solved as shell elements, a quarter of a force at the cuts' corner (a force at a point); 6 mm elements; the motion under the load along it.
+
+- **w_load**, benchmark: a point load on a thin shell (R/t 100) is the slowest of MacNeal and Harder's shells to converge: the deflection gathers in a bending field round the load a few elements wide, which a flat facet takes from below (-1.4 % at 32 a side on a structured eighth, -6.6 % at 16, tests/test_fem_shell.cpp); Netgen's 6 mm elements put about 80 round the eighth's quarter arc.
 
 ### A square plate under pressure, as shells (`shell_plate`)
 

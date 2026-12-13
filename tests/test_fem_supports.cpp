@@ -613,3 +613,41 @@ TEST_CASE("held and cylindrical supports save, reopen and take expressions",
   CHECK_THROWS_WITH(DocumentIO::StudyFromJson(bad),
                     ContainsSubstring("holds x, y or z"));
 }
+
+// A force at a point of a shell (docs/simulation/README.md
+// #a-force-at-a-point) saves its point and reads it back; a point on a
+// load that takes none, and a region beside the point, are refused.
+TEST_CASE("a force at a point saves, reopens and refuses a region",
+          "[fem][supports][shells]") {
+  fem::Study s;
+  s.type = fem::AnalysisType::Static;
+  fem::Load f;
+  f.id = 3;
+  f.type = fem::LoadType::Force;
+  f.face = ElementRef{1, "g1"};
+  f.magnitude = 2.5;
+  f.direction = {0.0, 0.0, -1.0};
+  f.point = {10.0, 20.0, 0.5};
+  f.hasPoint = true;
+  s.loads.push_back(f);
+  fem::Load p = f;
+  p.id = 4;
+  p.type = fem::LoadType::Pressure;
+  p.hasPoint = false;
+  s.loads.push_back(p);
+  const auto j = DocumentIO::StudyToJson(s);
+  const fem::Study back = DocumentIO::StudyFromJson(j);
+  REQUIRE(back.loads.size() == 2);
+  CHECK(back.loads[0].hasPoint);
+  CHECK(back.loads[0].point == glm::dvec3(10.0, 20.0, 0.5));
+  CHECK_FALSE(back.loads[1].hasPoint);
+  auto bad = j;
+  bad["loads"][1]["point"] = {1.0, 2.0, 3.0};
+  CHECK_THROWS_WITH(DocumentIO::StudyFromJson(bad),
+                    ContainsSubstring("point is a remote load's or a force's"));
+  bad = j;
+  bad["loads"][0]["region"] = {{"center_mm", {10.0, 20.0, 0.5}},
+                               {"radius_mm", 2.0}};
+  CHECK_THROWS_WITH(DocumentIO::StudyFromJson(bad),
+                    ContainsSubstring("a force at a point takes no region"));
+}

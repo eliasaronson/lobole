@@ -1,0 +1,16 @@
+{
+  "title": "MacNeal and Harder's pinched cylinder, as shells",
+  "procedure": "static shell",
+  "calculix": true,
+  "model": "a cylinder of mid-surface radius 300, 600 long, 3 thick, E 3e6 and nu 0.3 stated by the study (its units read as mm and MPa), its ends on rigid diaphragms (held across the axis), pinched at mid-length by two unit forces a diameter apart; an eighth of it, its cuts on rollers, its outer face solved as shell elements, a quarter of a force at the cuts' corner (a force at a point); 6 mm elements; the motion under the load along it",
+  "quantities": {
+    "w_load": {
+      "kind": "benchmark",
+      "source": "MacNeal & Harder, A proposed standard set of problems to test finite element accuracy, Finite Elements in Analysis and Design 1 (1985) 3-20, the pinched cylinder with diaphragms",
+      "value": 1.8248e-5,
+      "unit": "mm",
+      "tolerance": 0.04,
+      "reason": "a point load on a thin shell (R/t 100) is the slowest of MacNeal and Harder's shells to converge: the deflection gathers in a bending field round the load a few elements wide, which a flat facet takes from below (-1.4 % at 32 a side on a structured eighth, -6.6 % at 16, tests/test_fem_shell.cpp); Netgen's 6 mm elements put about 80 round the eighth's quarter arc"
+    }
+  }
+}
