@@ -144,12 +144,6 @@ them:
   follower's guide rigid to each other: a barrel or face cam, a follower
   driven by another follower, and a roller that spins on its own pin are
   not built ([relations.md](assemblies/relations.md#contact)).
-- **The space a moving part sweeps, as geometry.** A motion study says
-  whether two parts clash at each sample; designing a part to clear a
-  housing over a whole stroke needs the region the housing leaves free in
-  the moving part's own frame (the intersection over the stroke), as a solid
-  or a section to sketch inside. A generator today samples the poses and
-  intersects the polygons itself.
 - **Undo for project-level edits.** Units, tube rules, the rollback marker,
   part renames and the folder verbs change the document with no undo step,
   so none of them can be undone, in the GUI or over RPC. A batch

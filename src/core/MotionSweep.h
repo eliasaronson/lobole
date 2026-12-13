@@ -3,11 +3,11 @@
 
 #pragma once
 
-// The space moving parts pass through (docs/assemblies/README.md#swept-
-// volumes): the union, over the runs of one or more motion studies, of
-// chosen leaves at their poses, in a chosen frame -- the assembly's, or an
-// occurrence's, where the sweep of a crank is the region a housing round it
-// must leave free.
+// The space moving parts pass through
+// (docs/assemblies/README.md#swept-volumes): the union, over the runs of one
+// or more motion studies, of chosen leaves at their poses, in a chosen
+// frame -- the assembly's, or an occurrence's, where the sweep of a crank is
+// the region a housing round it must leave free.
 //
 // Between two samples the relative motion is one screw; poses are added
 // along it until no point of the body's box moves more than a cell between

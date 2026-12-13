@@ -1106,6 +1106,84 @@ capture in `src/app/main.cpp` (`ViewportFrameCapture`),
 `src/common/ChildProcess.{h,cpp}` (PATH lookup and a child fed on stdin:
 `posix_spawn`, or `CreateProcessW` on Windows).
 
+## Swept volumes
+
+The space moving parts pass through, as geometry to design against: a
+panel's opening round a suspension, a housing round a crank, a keep-out
+round a steering wheel. A `SweptVolume` feature in a part
+(`add_feature {type: SweptVolume, assembly, studies, of, frame?,
+clearance_mm?, resolution_mm?, reference?}`) makes one mesh body: the union,
+over the runs of the assembly's motion `studies`, of the occurrences `of`
+(ids or id chains `"2/17"`, as requirements name them) at their poses.
+
+- **The frame.** By default the assembly's: the body stands where the
+  motion is, so the part is placed at the assembly's origin to see it there.
+  With `frame` an occurrence (an id or a chain), every pose is taken
+  relative to it: the sweep of a crank in its housing's frame is the space
+  the housing must leave free, and with `frame` the occurrence that places
+  this part the body lands in the part's own coordinates, ready to cut from
+  or sketch against. A frame that is, or holds, a swept occurrence is
+  refused: in its own frame it does not move.
+- **Between samples.** The relative motion from one sample to the next is
+  one screw; poses are added along it until no point of the body's box
+  moves more than a cell (`motion::ScrewStepCount`), so three samples of a
+  quarter turn sweep what nineteen do. Several studies are their union;
+  poses are never interpolated from one run into the next. A sample that
+  did not solve is refused, naming it: an unsolved pose is not the
+  mechanism.
+- **The field.** At each grid node, the least signed distance to the body
+  over the poses -- the node carried into the body's frame per pose and
+  asked of one `mesh::Bvh` within a band, signed by the winding number --
+  and the envelope is its level set at `clearance_mm` (default 0, the swept
+  surface), contoured by `mesh::Contour` as the
+  [Cradle's](../modeling/README.md#cradle) pocket is. `resolution_mm`
+  defaults to a hundredth of the envelope's box diagonal; a grid past the
+  memory bound a Cradle's is held to (2 GB, `mesh::PocketBytes`) is refused,
+  naming the resolution that fits. The report states `deviation_mm`, the
+  worst the envelope stands off the true swept surface: the grid's
+  (half a cell's diagonal), half a step between poses and the coarsest
+  body tessellation. It is a bound; on a smooth sweep the surface lands
+  within a tenth of a cell of the true one.
+- **A reference body by default**: drawn and measured, left out of mass,
+  BOM, FEM and export. `reference: false` makes it the part's matter (a
+  keep-out to cut with a mesh Boolean).
+
+It crosses a document boundary as a [Derived](../modeling/derived.md) copy
+does. Regeneration never reads the assembly: the swept bodies' triangles
+(each at its own derived deflection) and their poses relative to the frame
+are a SNAPSHOT, a document asset `swept-<key>.bin`
+(`motion::EncodeSwept`), taken by `add_feature`, by `modify_feature` when
+what it sweeps changes, and at the project's
+[gates](../modeling/derived.md#copies-that-keep-up) (`ui::RefreshLinks`),
+which retake it when what a take reads has moved -- the studies' input
+keys, which cover every mate value, the study's range and every placed
+part -- and answer `links_updated` when the snapshot changed. A study whose
+stored result is not current is run there, on the main thread, without its
+clash check (the poses are all a sweep reads; the run is kept in the
+session by its inputs, never installed as the study's own). A take that is
+refused fails the feature with the reason rather than keep an envelope of
+a motion that is no longer the assembly's; a sweep of the part it lives in
+is refused, since its envelope would be swept the next time. Execute builds
+the field from the snapshot -- a [heavy
+feature](../ui/long-operations.md#heavy-features): off the frame past its
+estimate, with progress and cancel, keyed by the snapshot so an unchanged
+motion rebuilds nothing.
+
+The farthest reach without a body is a number: `motion_value`'s `extent`
+reading ([motion values](../requirements/README.md#motion-values)).
+
+Code: `src/core/MotionSweep.{h,cpp}` (collecting, the screw, the plan, the
+field, the snapshot's bytes), `src/core/features/SweptVolumeFeature.{h,cpp}`,
+`TakeSweep` and the gate's `RefreshSweeps` in `src/ui/DerivedActions.cpp`.
+Tests: `tests/test_motion_sweep.cpp` (a sphere on a turning arm against
+the torus segment, Pappus and the distance to its arc; a block on a slider
+against the stretched block, nine samples and three; a still part in a
+moving occurrence's frame; the refusals; the snapshot's bytes; the feature
+from its file form; `extent` against a turning bar),
+`tests/swept_volume_smoke.py` (an arm's sweep through the solver, the gate
+retaking a changed range and taking nothing when nothing moved, the
+refusals).
+
 ## Mate reactions
 
 What a mechanism carries where it stands: `mate_reactions` puts loads on

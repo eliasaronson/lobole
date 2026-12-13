@@ -1192,6 +1192,16 @@ into a cradle; the goldens `v211-cradle` and `v211-mesh-boolean`;
 `cradle/a_block_cut_to_a_ball_off_the_frame` (the toolbar's defaults, one
 undo step, built as a job, undone) and `defaults/cradle`.
 
+### Swept volumes
+
+A `SweptVolume` is the other feature built from a level set: the space an
+assembly's moving parts pass through over its motion studies, as one mesh
+body of the part, with a clearance, a derived resolution, the same memory
+bound and a stated deviation. It is a reference body by default; with
+`reference: false` it is matter a [mesh boolean](#mesh-booleans) can cut
+with. What it reads, the frame it lands in and when the motion is taken:
+[swept volumes](../assemblies/README.md#swept-volumes).
+
 ## Fitting a primitive to a mesh
 
 `fit_primitive {feature_id, point_mm, kind?, tolerance_mm?, clip_sigma?,

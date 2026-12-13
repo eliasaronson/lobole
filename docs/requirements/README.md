@@ -301,6 +301,7 @@ that curve.
 | `distance` | `a`, `b` (points), `along?` [x, y, z] | mm: between them; with `along`, the signed component of a - b |
 | `position` | `a` (a point), `along` [x, y, z] | mm: its coordinate along `along` (a wheel centre's height: wheel travel) |
 | `mate` | `mate` | a revolute's deg or a slider's mm at the sample |
+| `extent` | `of` (an occurrence id or id chain `"2/17"`, or a list of them), `along` [x, y, z] | mm: the farthest the bodies under them reach along `along` at the sample -- a B-Rep's tight box, a mesh body's farthest vertex; `take: max` is a part's swept reach with no body made ([swept volumes](../assemblies/README.md#swept-volumes)) |
 
 A point is `{occurrence, point_mm}` in the part's own coordinates (as a
 study's `trace` takes it), `{occurrence, anchor}`, a mate anchor — `{frame:
