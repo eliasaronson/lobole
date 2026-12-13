@@ -1,0 +1,220 @@
+{
+ "corpus": "NIST MBE PMI CAD models, STEP files (US government work)",
+ "page": "https://www.nist.gov/ctl/smart-connected-systems-division/smart-connected-manufacturing-systems-group/mbe-pmi-0",
+ "archive": {
+  "url": "https://www.nist.gov/system/files/documents/noindex/2024/06/19/NIST-PMI-STEP-Files.zip",
+  "sha256": "8fa78429e6d8d9b0d7681d223b6aa9ec98c3772185c55b1a0e3679b21c181911"
+ },
+ "note": "Written by several CAD systems, their names removed by NIST. A reference is a volume the file itself states (a validation property), never one our reader measured. nist_stc_09's states 8.3276 in millimetres, the cubic-inch volume of the same part's nist_ftc_09 file: a unit the writer got wrong, so it is not pinned. Not reference files: NIST says some carry syntax errors.",
+ "files": [
+  {
+   "member": "NIST-PMI-STEP-Files/AP203 geometry only/nist_ctc_01_asme1_rd.stp",
+   "sha256": "e081d518484d5c708c6729353237f94a7d97da2b74a10d60d4c0d146d67a5855",
+   "bytes": 235171
+  },
+  {
+   "member": "NIST-PMI-STEP-Files/AP203 geometry only/nist_ctc_02_asme1_rc.stp",
+   "sha256": "e6df6d0ed68fd8a91bd3f8360c7047f2af3d61068b89050d84423fe8ddb93bcf",
+   "bytes": 1154600,
+   "reference": {
+    "volume_mm3": 47101527.47498,
+    "source": "the file's own validation property, written by the originating system"
+   }
+  },
+  {
+   "member": "NIST-PMI-STEP-Files/AP203 geometry only/nist_ctc_03_asme1_rc.stp",
+   "sha256": "95a775b1acdbc34de11319cb83b4cf6c6fdd7de8cbfc4af2d0afe5d3565cfdf8",
+   "bytes": 252128
+  },
+  {
+   "member": "NIST-PMI-STEP-Files/AP203 geometry only/nist_ctc_04_asme1_rd.stp",
+   "sha256": "cdb59a085a3364941b881f96b511265a7cb5f6e94180c4426bdc3025481f405a",
+   "bytes": 793048
+  },
+  {
+   "member": "NIST-PMI-STEP-Files/AP203 geometry only/nist_ctc_05_asme1_rd.stp",
+   "sha256": "5140b8f41fa1d0a069ea978e28c92a597f47220d0a11e667b79ff5f7c7243b86",
+   "bytes": 326817,
+   "reference": {
+    "volume_mm3": 12694914.686922,
+    "source": "the file's own validation property, written by the originating system in cubic inches (774.6912251592 in3)"
+   }
+  },
+  {
+   "member": "NIST-PMI-STEP-Files/AP203 geometry only/nist_ftc_06_asme1_rd.stp",
+   "sha256": "5e30f0903f9470c14a98e70395ca005fe90bcd3fb704c381a80a69958838f169",
+   "bytes": 222799
+  },
+  {
+   "member": "NIST-PMI-STEP-Files/AP203 geometry only/nist_ftc_07_asme1_rd.stp",
+   "sha256": "a0bc551656780b26d7a0ee1beedbc07d43f41efa092f74f3c2d8383417f04481",
+   "bytes": 402531
+  },
+  {
+   "member": "NIST-PMI-STEP-Files/AP203 geometry only/nist_ftc_08_asme1_rc.stp",
+   "sha256": "4b7011b0b86cf6301058aa954b76a9587d23478b6dee2660f4a80caf0dfe8b73",
+   "bytes": 450741
+  },
+  {
+   "member": "NIST-PMI-STEP-Files/AP203 geometry only/nist_ftc_09_asme1_rd.stp",
+   "sha256": "e29c09bd2d454601ff1a0d77c4c4ffaf2ed78eee71031ce49f7b7bb5a6d1d4e8",
+   "bytes": 263916,
+   "reference": {
+    "volume_mm3": 136445.104811,
+    "source": "the file's own validation property, written by the originating system in cubic inches (8.326391158987 in3)"
+   }
+  },
+  {
+   "member": "NIST-PMI-STEP-Files/AP203 geometry only/nist_ftc_10_asme1_rb.stp",
+   "sha256": "2bd726f9fe86aeb96ab517ce876e5696e7951310df5c4fbca36276d65879067b",
+   "bytes": 323601
+  },
+  {
+   "member": "NIST-PMI-STEP-Files/AP203 geometry only/nist_ftc_11_asme1_rb.stp",
+   "sha256": "a5abfea460499dc31bc812aca68917948a117565fea4f5a080e36eb32f39650d",
+   "bytes": 7634
+  },
+  {
+   "member": "NIST-PMI-STEP-Files/AP203 with PMI/nist_ctc_01_asme1_ap203.stp",
+   "sha256": "a3058f47323c7e0e24249eeaa19939867e66b243058805f67cd1b93c41f6c806",
+   "bytes": 1190836
+  },
+  {
+   "member": "NIST-PMI-STEP-Files/AP203 with PMI/nist_ctc_02_asme1_ap203.stp",
+   "sha256": "ae0049980cb11cb224447e1738b499d8e1c79423782b7a8e8489a4d5316660cc",
+   "bytes": 3361535
+  },
+  {
+   "member": "NIST-PMI-STEP-Files/AP203 with PMI/nist_ctc_03_asme1_ap203.stp",
+   "sha256": "294444aadbe1b427013250cd07ece07d9e6b6c718ebd570622deccf5702178de",
+   "bytes": 2020297
+  },
+  {
+   "member": "NIST-PMI-STEP-Files/AP203 with PMI/nist_ctc_04_asme1_ap203.stp",
+   "sha256": "d6d8f9b3439bb334b85b5c94edd613c02ccea2694407d9e79588991b068f1ebf",
+   "bytes": 1388915
+  },
+  {
+   "member": "NIST-PMI-STEP-Files/AP203 with PMI/nist_ctc_05_asme1_ap203.stp",
+   "sha256": "9df8bf141d5e5b50856021b7c209dea93393dd5406bf0e85ccc70bb15f7d70a2",
+   "bytes": 1069563
+  },
+  {
+   "member": "NIST-PMI-STEP-Files/nist_ctc_01_asme1_ap242-e1.stp",
+   "sha256": "85a5752da05f53c456ca3a9e038c90358e1d5a3141d1f0d6e5f0970f2356e821",
+   "bytes": 396445,
+   "reference": {
+    "volume_mm3": 14644822.636114,
+    "source": "the file's own validation property, written by the originating system"
+   }
+  },
+  {
+   "member": "NIST-PMI-STEP-Files/nist_ctc_02_asme1_ap242-e2.stp",
+   "sha256": "99a0a2079ddeb64d05c2432cbe931fa17c89da60d8b0bcb0b11bd0ed94fa2e68",
+   "bytes": 1981342,
+   "reference": {
+    "volume_mm3": 47106788.03218,
+    "source": "the file's own validation property, written by the originating system"
+   }
+  },
+  {
+   "member": "NIST-PMI-STEP-Files/nist_ctc_03_asme1_ap242-e2.stp",
+   "sha256": "196b665776e759282f80fc8fb27d7bceb995df77cf78b7ce48347535a4d6cb5f",
+   "bytes": 673846,
+   "reference": {
+    "volume_mm3": 332122.907626,
+    "source": "the file's own validation property, written by the originating system"
+   }
+  },
+  {
+   "member": "NIST-PMI-STEP-Files/nist_ctc_04_asme1_ap242-e1.stp",
+   "sha256": "20b43b54ce25d4ed17cff794084c406e831c687f5b62471d3371eef33669e355",
+   "bytes": 1287291,
+   "reference": {
+    "volume_mm3": 17519780.220394,
+    "source": "the file's own validation property, written by the originating system"
+   }
+  },
+  {
+   "member": "NIST-PMI-STEP-Files/nist_ctc_05_asme1_ap242-e1.stp",
+   "sha256": "59bbc09a34621c03106e4c1b2a5bc909fdb67463117c16c4965ee7a6fe5c1521",
+   "bytes": 878030
+  },
+  {
+   "member": "NIST-PMI-STEP-Files/nist_ftc_06_asme1_ap242-e2.stp",
+   "sha256": "b87afb7f25adc0d44d12e182209d50f0b085b533c0742fb8ffd58f4c87403447",
+   "bytes": 1971192,
+   "reference": {
+    "volume_mm3": 3323556.505261,
+    "source": "the file's own validation property, written by the originating system"
+   }
+  },
+  {
+   "member": "NIST-PMI-STEP-Files/nist_ftc_07_asme1_ap242-e2.stp",
+   "sha256": "aa8115c12e12a99cc439477cbfd222916f9ec629fbb3c9002b18e0c264c9a892",
+   "bytes": 1478375,
+   "reference": {
+    "volume_mm3": 1726247.570724,
+    "source": "the file's own validation property, written by the originating system in cubic inches (105.34209 in3)"
+   }
+  },
+  {
+   "member": "NIST-PMI-STEP-Files/nist_ftc_08_asme1_ap242-e1-tg.stp",
+   "sha256": "841a9ac51a32fe25b872f283b0b8770c77fee4e34adc8499f88a6e1bafd8e578",
+   "bytes": 2120356
+  },
+  {
+   "member": "NIST-PMI-STEP-Files/nist_ftc_08_asme1_ap242-e2.stp",
+   "sha256": "7b9283b4288d152fd181d76c39285d7c79fbba34fda1e14a41ac4a983f6d68b3",
+   "bytes": 4722264
+  },
+  {
+   "member": "NIST-PMI-STEP-Files/nist_ftc_09_asme1_ap242-e1.stp",
+   "sha256": "f1215fe15a78085a9fa78dd81714caf774b59071be92580b04ebfdc19f52a1bd",
+   "bytes": 6109836
+  },
+  {
+   "member": "NIST-PMI-STEP-Files/nist_ftc_10_asme1_ap242-e2.stp",
+   "sha256": "9d7711f48e81831c5d1838fdac5c11c0de1aa9b61f3c1d67930a7638b3b25e69",
+   "bytes": 1879881
+  },
+  {
+   "member": "NIST-PMI-STEP-Files/nist_ftc_11_asme1_ap242-e2.stp",
+   "sha256": "20a92edf514ae0989d556f9c7b9f065aed741cfbb361b7fe4cb7938a1eb5c232",
+   "bytes": 1946454
+  },
+  {
+   "member": "NIST-PMI-STEP-Files/nist_stc_06_asme1_ap242-e3.stp",
+   "sha256": "71777c28da76da0e8a667e4cbe792d5f72c09b5c56440c9744d3d50ca96ecc8d",
+   "bytes": 1006401
+  },
+  {
+   "member": "NIST-PMI-STEP-Files/nist_stc_07_asme1_ap242-e3.stp",
+   "sha256": "2dddf9b8894bc241f7ffddf3dc4502baa3d49c374e8784039d14b86473d54832",
+   "bytes": 1945387
+  },
+  {
+   "member": "NIST-PMI-STEP-Files/nist_stc_08_asme1_ap242-e3.stp",
+   "sha256": "64f24b914910ce8e20c9e4bd59637b4fd155715c7c7b51689466534ed7db1442",
+   "bytes": 2251152,
+   "reference": {
+    "volume_mm3": 503592.17524,
+    "source": "the file's own validation property, written by the originating system"
+   }
+  },
+  {
+   "member": "NIST-PMI-STEP-Files/nist_stc_09_asme1_ap242-e3.stp",
+   "sha256": "737423afcb223b87d92a4ea7646a97d8d55fb21cc24ba2fb72b952336bcf1fad",
+   "bytes": 5287678
+  },
+  {
+   "member": "NIST-PMI-STEP-Files/nist_stc_10_asme1_ap242-e2.stp",
+   "sha256": "fba4f46cab1ce1402362038036884631b4a41afe1c9efc5681d358c39db7ed5f",
+   "bytes": 4875056,
+   "reference": {
+    "volume_mm3": 188312.244641,
+    "source": "the file's own validation property, written by the originating system"
+   }
+  }
+ ]
+}

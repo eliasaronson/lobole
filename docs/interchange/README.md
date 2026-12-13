@@ -1358,8 +1358,16 @@ volume against the reference, the seconds, and the
 bodies (the largest tolerance, the loose entries, the deep check); `--dir
 DIR` runs a local directory (STEP, IGES or BREP) with no reference, `--json
 OUT` keeps the rows. `run` checks each cached file's SHA-256 again before
-it reads it. No manifest is
-committed yet: which public corpora to pin is still to choose.
+it reads it.
+
+The pinned corpus is `tools/step-bakeoff-manifests/nist-pmi.json`: the 33
+STEP files of NIST's MBE PMI test models (AP203 geometry only, AP203 and
+AP242 with PMI, one tessellated), written by several CAD systems whose
+names NIST removed, read out of NIST's own archive, which is pinned by its
+SHA-256 as each file is. A reference volume is pinned only where the file
+states one itself (a validation property its writer computed): eleven do,
+three of them in cubic inches. `nist_stc_09`'s states the cubic-inch volume
+of the same part labelled as millimetres, and is not pinned.
 
 ## RPCs
 

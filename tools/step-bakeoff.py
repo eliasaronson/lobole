@@ -9,9 +9,12 @@ tools/bench.py: how an OpenCASCADE upgrade or a reader patch is measured.
     tools/step-bakeoff.py fetch MANIFEST        the pinned files, into the cache
     tools/step-bakeoff.py run BINARY (MANIFEST | --dir DIR) [--json OUT]
 
-A MANIFEST is JSON: {"corpus": name, "files": [{"url", "sha256",
-"reference"?: {"volume_mm3", "solids"?}}]}. `fetch` downloads each file
-into ~/.cache/lobole/step-bakeoff/<sha256>.step, never the repository
+A MANIFEST is JSON: {"corpus": name, "archive"?: {"url", "sha256"},
+"files": [{"url" | "member", "sha256", "reference"?: {"volume_mm3",
+"solids"?, "source"}}]}: a file is downloaded from its `url`, or read out
+of the pinned `archive` by its `member` path. The pinned corpora are in
+tools/step-bakeoff-manifests/. `fetch` keeps each file
+in ~/.cache/lobole/step-bakeoff/<sha256>.step, never the repository
 (some corpora are not ours to redistribute), and refuses one whose bytes
 are not the pinned SHA-256. `run` imports each file (`import_step` with
 `keep_origin`) in a headless instance of its own and reports per file:
@@ -29,9 +32,11 @@ import glob
 import hashlib
 import json
 import os
+import shutil
 import sys
 import time
 import urllib.request
+import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -52,31 +57,57 @@ def sha256(path):
 
 
 def cached(entry):
-    ext = os.path.splitext(entry["url"].split("?")[0])[1].lower() or ".step"
+    name = entry.get("member") or entry["url"]
+    ext = os.path.splitext(name.split("?")[0])[1].lower() or ".step"
     return os.path.join(CACHE, entry["sha256"] + ext)
+
+
+def download(url, sha, out):
+    """`url` into `out` when its bytes are `sha`'s; False when they are
+    not (nothing is kept)."""
+    if os.path.exists(out) and sha256(out) == sha:
+        return True
+    tmp = out + ".part"
+    req = urllib.request.Request(url, headers={"User-Agent": "step-bakeoff"})
+    with urllib.request.urlopen(req, timeout=300) as r, open(tmp, "wb") as f:
+        shutil.copyfileobj(r, f)
+    if sha256(tmp) != sha:
+        os.remove(tmp)
+        print(f"refused {url}: not the pinned SHA-256 {sha}")
+        return False
+    os.replace(tmp, out)
+    return True
 
 
 def cmd_fetch(args):
     with open(args.manifest) as f:
         manifest = json.load(f)
     os.makedirs(CACHE, exist_ok=True)
+    archive = manifest.get("archive")
+    zf = None
+    if archive:
+        path = os.path.join(CACHE, archive["sha256"] + ".zip")
+        if not download(archive["url"], archive["sha256"], path):
+            return 1
+        zf = zipfile.ZipFile(path)
     bad = 0
     for e in manifest["files"]:
         out = cached(e)
         if os.path.exists(out) and sha256(out) == e["sha256"]:
             continue
-        tmp = out + ".part"
-        req = urllib.request.Request(e["url"],
-                                     headers={"User-Agent": "step-bakeoff"})
-        with urllib.request.urlopen(req, timeout=120) as r, \
-                open(tmp, "wb") as f:
-            f.write(r.read())
-        if sha256(tmp) != e["sha256"]:
-            os.remove(tmp)
-            print(f"refused {e['url']}: not the pinned SHA-256")
+        if "member" in e:
+            # Read from the pinned archive, never extracted as a tree: the
+            # member's own digest is checked before it is kept.
+            data = zf.read(e["member"]) if zf else b""
+            if hashlib.sha256(data).hexdigest() != e["sha256"]:
+                print(f"refused {e['member']}: not the pinned SHA-256")
+                bad += 1
+                continue
+            with open(out + ".part", "wb") as f:
+                f.write(data)
+            os.replace(out + ".part", out)
+        elif not download(e["url"], e["sha256"], out):
             bad += 1
-            continue
-        os.replace(tmp, out)
     print(f"fetched {len(manifest['files']) - bad} of "
           f"{len(manifest['files'])} into {CACHE}")
     return 1 if bad else 0
@@ -143,6 +174,7 @@ def watch_line(rec):
 
 def cmd_run(args):
     refs = {}
+    names = {}
     if args.manifest:
         with open(args.manifest) as f:
             manifest = json.load(f)
@@ -158,6 +190,7 @@ def cmd_run(args):
                 print(f"refused {p}: not the pinned SHA-256 {e['sha256']}")
                 return 2
             files.append(p)
+            names[p] = os.path.basename(e.get("member") or e["url"])
             if "reference" in e:
                 refs[e["sha256"]] = e["reference"]
     else:
@@ -168,13 +201,14 @@ def cmd_run(args):
     rows = []
     for p in files:
         row = import_one(os.path.abspath(args.binary), p)
+        row["name"] = names.get(p, os.path.basename(p))
         ref = refs.get(row["sha256"])
         if ref and row.get("opened"):
             want = ref["volume_mm3"]
             row["volume_rel"] = abs(row["volume_mm3"] - want) / max(
                 abs(want), 1e-12)
         rows.append(row)
-        print(f"{os.path.basename(p)[:48]:48s} "
+        print(f"{row['name'][:40]:40s} "
               f"{watch_line(row.get('geometry'))} "
               f"{'opened' if row.get('opened') else 'FAILED':6s} "
               f"{'valid' if row.get('valid') else 'invalid':7s} "
