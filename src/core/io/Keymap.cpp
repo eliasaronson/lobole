@@ -487,6 +487,8 @@ const Binding kDefaults[] = {
     {"sim.symmetry", Context::Simulation, "Symmetry plane", "Geometry", ""},
     {"sim.refine", Context::Simulation, "Refine the mesh on a face", "Geometry",
      ""},
+    {"sim.shell", Context::Simulation, "Model a wall as a shell", "Geometry",
+     ""},
     {"sim.mesh", Context::Simulation, "Mesh the study", "Mesh", "M"},
     {"sim.fixed", Context::Simulation, "Fixed support", "Supports", "1"},
     {"sim.pin", Context::Simulation, "Pin support", "Supports", ""},

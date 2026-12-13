@@ -439,16 +439,18 @@ bool DrawSubject(AppState& state, const StudyHost& host) {
 }
 
 // The geometry step's group (docs/simulation/README.md#the-geometry-step):
-// the features suppressed for the analysis, the symmetry plane and the
-// simulation mesh's refinements, one row each. Absent while there is
+// the features suppressed for the analysis, the symmetry plane, the
+// simulation mesh's refinements and the walls modelled as shells, one row
+// each. Absent while there is
 // nothing in it, as a study's loads are: the tools that put things here are
-// the toolbar's (Suppress, Symmetry, Refine). A click shows the group in the
-// tool window, with the geometry check.
+// the toolbar's (Suppress, Symmetry, Refine, Shell). A click shows the group in
+// the tool window, with the geometry check.
 void DrawGeometryGroup(AppState& state, const StudyHost& host) {
   const fem::SimGeometry& g = host.sim->Geometry();
   const std::vector<fem::Refinement>& refs = host.sim->Mesh().refinements;
   const int count = static_cast<int>(g.suppressed.size()) +
-                    (g.symmetry.On() ? 1 : 0) + static_cast<int>(refs.size());
+                    (g.symmetry.On() ? 1 : 0) + static_cast<int>(refs.size()) +
+                    static_cast<int>(g.shells.size());
   if (count == 0)
     return;
   ImGui::Spacing();
@@ -462,6 +464,8 @@ void DrawGeometryGroup(AppState& state, const StudyHost& host) {
     order.push_back(GeometryRowKey(GeometryRow::Symmetry));
   for (size_t i = 0; i < refs.size(); ++i)
     order.push_back(GeometryRowKey(GeometryRow::Refinement, i));
+  for (size_t i = 0; i < g.shells.size(); ++i)
+    order.push_back(GeometryRowKey(GeometryRow::Shell, i));
   bool remove = false;
   const auto draw = [&](ListRowSpec& row, uint64_t key, const char* noun) {
     row.selected = IsSelected(state, K::SimGeometry, key);
@@ -534,6 +538,35 @@ void DrawGeometryGroup(AppState& state, const StudyHost& host) {
                   ", in the simulation's mesh";
     row.menuId = "###sim_refinement_ctx_" + std::to_string(i);
     draw(row, GeometryRowKey(GeometryRow::Refinement, i), "refinement");
+  }
+  for (size_t i = 0; i < g.shells.size(); ++i) {
+    const fem::ShellRegion& r = g.shells[i];
+    ListRowSpec row;
+    row.glyph = CommandIcon("sim.shell");
+    const std::string what =
+        !r.faces.empty() ? ShortFace(r.faces[0].name) +
+                               (r.faces.size() > 1
+                                    ? " +" + std::to_string(r.faces.size() - 1)
+                                    : std::string())
+                         : "body " + r.body;
+    row.label = "Shell  " + what + "###sim_shell_" + std::to_string(i);
+    char tail[32];
+    if (r.layup.plies.empty() && r.thickness.value > 0.0)
+      std::snprintf(tail, sizeof(tail), "%.3g mm", r.thickness.value);
+    else
+      std::snprintf(tail, sizeof(tail), "%s",
+                    r.layup.plies.empty() ? "measured" : "laminate");
+    row.tail = tail;
+    row.tooltip = std::string("Solved as shells on ") +
+                  (r.smooth ? "this side of the wall and every face joined "
+                              "to it smoothly"
+                            : "these faces") +
+                  (r.layup.plies.empty() && !(r.thickness.value > 0.0)
+                       ? ", the wall measured across each face"
+                       : "") +
+                  ". The body's other faces are left out of the model.";
+    row.menuId = "###sim_shell_ctx_" + std::to_string(i);
+    draw(row, GeometryRowKey(GeometryRow::Shell, i), "shell");
   }
   if (remove)
     DeleteSelection(state);

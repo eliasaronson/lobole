@@ -646,6 +646,8 @@ uint64_t ResultOverlayKey(const AppState& state, const StudyHost& host,
       sim.field == SimulationState::Field::InterlayerFactor)
     for (int k = 0; k < 3; ++k)
       key = Mix(key, Bits(sim.layerNormal[k]));
+  // The surface a shell's stress is read on (FieldInputs::surface).
+  key = Mix(key, static_cast<uint64_t>(sim.shellSurface));
   // A half model's mirror image, about the plane as it is now.
   const bool mirror = sim.mirror && host.sim->Geometry().symmetry.On();
   key = Mix(key, mirror ? fem::GeometryHash(host.sim->Geometry()) : 0);

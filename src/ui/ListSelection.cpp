@@ -281,6 +281,15 @@ int DeleteSelection(AppState& state) {
           g.symmetry = {};
           removed++;
         }
+        // A shell taken away leaves its body solid, which every study
+        // takes (a force at a point left on it is refused at the run).
+        std::vector<fem::ShellRegion> shells;
+        for (size_t i = 0; i < g.shells.size(); ++i)
+          if (has(GeometryRow::Shell, i))
+            removed++;
+          else
+            shells.push_back(g.shells[i]);
+        g.shells = std::move(shells);
         if (!(g == state.sim->Geometry()))
           state.sim->SetGeometry(std::move(g));
         fem::SimMesh mesh = state.sim->Mesh();

@@ -343,7 +343,7 @@ bool SimulationGeometryPick(AppState& state, uint64_t occurrenceId,
   using T = SimulationState::Tool;
   SimulationState& sim = state.simulation;
   if (sim.tool != T::Suppress && sim.tool != T::Symmetry &&
-      sim.tool != T::Refine)
+      sim.tool != T::Refine && sim.tool != T::Shell)
     return false;
   const StudyHost host = StudyHostOf(state);
   if (!host)
@@ -400,6 +400,27 @@ bool SimulationGeometryPick(AppState& state, uint64_t occurrenceId,
     g.symmetry = {};
     g.symmetry.face = face;
     g.symmetry.flip = sim.pendingSymmetryFlip;
+    sim.placeRefusal = SetSimGeometry(state, g);
+    if (sim.placeRefusal.empty())
+      sim.tool = T::None;
+    return true;
+  }
+
+  if (sim.tool == T::Shell) {
+    // One side of a wall, grown over every face joined to it smoothly (a
+    // sheet's bends), its wall typed or measured: what set_sim_geometry's
+    // {faces, smooth: true} makes (docs/simulation/README.md
+    // #which-faces-and-how-thick). Refused as the step refuses it.
+    if (host.OnAssembly()) {
+      sim.placeRefusal = "A shell model is a part simulation's";
+      return true;
+    }
+    fem::ShellRegion r;
+    r.faces = {face};
+    r.smooth = true;
+    r.thickness = sim.pendingShellMm;
+    r.thickness.expr = sim.pendingShellExpr;
+    g.shells.push_back(std::move(r));
     sim.placeRefusal = SetSimGeometry(state, g);
     if (sim.placeRefusal.empty())
       sim.tool = T::None;
@@ -472,6 +493,18 @@ void DrawSimGeometryTool(AppState& state) {
                         "half the size the simulation meshes at.");
     Wrapped(kMuted, "Click a face: elements of this size there, in the "
                     "simulation's mesh.");
+  } else if (sim.tool == T::Shell) {
+    LeftLabel("Wall (mm)");
+    std::string expr;
+    if (ExprInputDouble(state, "###sim_shell_wall", &sim.pendingShellMm, "%.3g",
+                        &expr))
+      sim.pendingShellExpr = expr;
+    if (ImGui::IsItemHovered())
+      ImGui::SetTooltip("The wall's thickness. 0: measured across each face "
+                        "(a sheet part's gauge).");
+    Wrapped(kMuted, "Click one side of a thin wall: it and every face "
+                    "joined to it smoothly are solved as shells, the body's "
+                    "other faces left out of the model.");
   }
   if (!sim.placeRefusal.empty())
     Wrapped(kError, sim.placeRefusal);

@@ -146,6 +146,7 @@ constexpr std::array kIcons = std::to_array<CommandIconEntry>({
     {"sim.suppress", ICON_FA_EYE_SLASH},
     {"sim.symmetry", ICON_FA_ARROWS_LEFT_RIGHT_TO_LINE},
     {"sim.refine", ICON_FA_TABLE_CELLS_LARGE},
+    {"sim.shell", ICON_FA_NOTE_STICKY},
     {"sim.mesh", ICON_FA_VECTOR_SQUARE},
     {"sim.fixed", ICON_FA_LOCK},
     {"sim.pin", ICON_FA_THUMBTACK},

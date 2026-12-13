@@ -2417,6 +2417,8 @@ const char* ToolTitle(SimulationState::Tool t) {
     return "Symmetry plane";
   case T::Refine:
     return "Refine";
+  case T::Shell:
+    return "Shell";
   case T::None:
     break;
   }
@@ -2505,7 +2507,8 @@ void DrawSimulationToolWindow(AppState& state) {
       DrawProbes(state, *active);
     } else if (sim.tool == SimulationState::Tool::Suppress ||
                sim.tool == SimulationState::Tool::Symmetry ||
-               sim.tool == SimulationState::Tool::Refine) {
+               sim.tool == SimulationState::Tool::Refine ||
+               sim.tool == SimulationState::Tool::Shell) {
       DrawSimGeometryTool(state);
     } else {
       DrawArmedTool(state, *active);
@@ -2675,10 +2678,17 @@ std::string LegendFieldName(LegendField f) {
 struct LegendMore {
   bool deform = false, layers = false, threshold = false, range = false,
        yield = false, markers = false, mirror = false;
+  // A shell body's stress is read on one of its surfaces
+  // (docs/simulation/README.md#what-the-result-says).
+  bool surface = false;
   bool Any() const {
-    return deform || layers || threshold || range || markers || mirror;
+    return deform || layers || threshold || range || markers || mirror ||
+           surface;
   }
 };
+
+constexpr const char* kShellSurfaces[] = {"worse of top and bottom", "top",
+                                          "mid-surface", "bottom"};
 
 LegendMore LegendMoreOf(AppState& state, const fem::Study& s,
                         const ShownField* shown) {
@@ -2703,6 +2713,11 @@ LegendMore LegendMoreOf(AppState& state, const fem::Study& s,
                         sim.field == LegendField::FibreStress);
   const StudyHost host = StudyHostOf(state);
   m.mirror = host && host.sim->Geometry().symmetry.On();
+  // A stress field of a result with a shell body in it.
+  if (host && sim.field != LegendField::Displacement && !k.modal && !k.thermal)
+    if (const fem::StudyRuntime* rt = host.Results(s.id))
+      for (const fem::StudyBodyResult& b : rt->bodies)
+        m.surface = m.surface || b.shell.on;
   return m;
 }
 
@@ -2888,6 +2903,9 @@ std::string LegendSummary(const SimulationState& sim, const LegendMore& m) {
     parts.emplace_back("markers off");
   if (m.mirror && sim.mirror)
     parts.emplace_back("mirrored");
+  if (m.surface && sim.shellSurface != fem::ShellSurface::Worst)
+    parts.emplace_back(std::string("shell ") +
+                       kShellSurfaces[static_cast<int>(sim.shellSurface)]);
   std::string out;
   for (const std::string& p : parts)
     out += (out.empty() ? "" : " \xc2\xb7 ") + p;
@@ -2909,7 +2927,7 @@ void DrawLegendMoreRows(AppState& state, const fem::Study& s,
                                      ? "Range (" + shown->unit + ")"
                                      : std::string("Range");
   float labelW = 0.0f;
-  for (const char* t : {"Deform", "Layers", "Threshold", "Show"})
+  for (const char* t : {"Deform", "Layers", "Threshold", "Show", "Surface"})
     labelW = std::max(labelW, ImGui::CalcTextSize(t).x);
   if (m.range)
     labelW = std::max(labelW, ImGui::CalcTextSize(rangeLabel.c_str()).x);
@@ -2939,6 +2957,16 @@ void DrawLegendMoreRows(AppState& state, const fem::Study& s,
     if (ImGui::IsItemHovered())
       ImGui::SetTooltip("How many times the displacement the shape is drawn "
                         "deformed by. Ctrl+click to type a larger one.");
+  }
+  if (m.surface) {
+    int surface = static_cast<int>(sim.shellSurface);
+    label("Surface");
+    if (ImGui::Combo("###result_shell_surface", &surface, kShellSurfaces, 4))
+      sim.shellSurface = static_cast<fem::ShellSurface>(surface);
+    if (ImGui::IsItemHovered())
+      ImGui::SetTooltip("Which of a shell's surfaces its stress is read on: "
+                        "bending puts one in tension and the other in "
+                        "compression.");
   }
   // The build direction of the layered fields: a question asked of the
   // result, so it is here with the field.

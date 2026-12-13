@@ -988,7 +988,8 @@ SimulationState::Tool SimCommandTool(std::string_view command) {
       {"sim.probe", T::Probe},
       {"sim.suppress", T::Suppress},
       {"sim.symmetry", T::Symmetry},
-      {"sim.refine", T::Refine}};
+      {"sim.refine", T::Refine},
+      {"sim.shell", T::Shell}};
   for (const auto& [id, tool] : kTools)
     if (id == command)
       return tool;
@@ -1120,6 +1121,13 @@ std::string SimCommandRefusal(AppState& state, std::string_view command) {
     return host.OnAssembly() ? "A symmetry cut is a part simulation's: an "
                                "assembly's is solved whole"
                              : "";
+  case T::Shell:
+    if (host.OnAssembly())
+      return "A shell model is a part simulation's: an assembly's bodies "
+             "are solved as solids";
+    return s->shapeFrom.study != 0 ? "A study of a topology result meshes "
+                                     "its shape as solid tets"
+                                   : "";
   case T::None:
     break;
   }

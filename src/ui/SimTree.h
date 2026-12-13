@@ -43,12 +43,13 @@ inline std::pair<uint64_t, size_t> SimRowOf(uint64_t key) {
   return {key >> 20, static_cast<size_t>(key & 0xFFFFF)};
 }
 // A row of the Geometry group (SelectionItem::Kind::SimGeometry): the
-// suppressed feature, the symmetry plane or the refinement at `index` of
-// the simulation's lists.
+// suppressed feature, the symmetry plane, the refinement or the shell at
+// `index` of the simulation's lists.
 enum class GeometryRow : uint64_t {
   Suppressed = 1,
   Symmetry = 2,
-  Refinement = 3
+  Refinement = 3,
+  Shell = 4
 };
 inline uint64_t GeometryRowKey(GeometryRow row, size_t index = 0) {
   return (static_cast<uint64_t>(row) << 40) | static_cast<uint64_t>(index);

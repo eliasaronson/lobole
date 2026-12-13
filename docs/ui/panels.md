@@ -380,10 +380,11 @@ v Static 1                     27.1 MPa   (a dot: solved / stale / failed / solv
 - **Geometry** (`###sim_geometry`, [the geometry step](../simulation/README.md#the-geometry-step)):
   the features suppressed for the analysis
   (`###sim_suppressed_<document>_<feature>`, "suppressed"), the symmetry
-  plane (`###sim_symmetry`, "half" or "other half") and the simulation
-  mesh's refinements (`###sim_refinement_<i>`, their size). Not drawn while
-  it holds nothing: Suppress, Symmetry and Refine on the toolbar put things
-  in it. A row's click shows the group in the tool window with the geometry
+  plane (`###sim_symmetry`, "half" or "other half"), the simulation
+  mesh's refinements (`###sim_refinement_<i>`, their size) and the walls
+  modelled as shells (`###sim_shell_<i>`, their wall or "measured"). Not
+  drawn while it holds nothing: Suppress, Symmetry, Refine and Shell on the
+  toolbar put things in it. A row's click shows the group in the tool window with the geometry
   check; its menu (or Delete) removes it.
 - **Studies**, each with a disclosure (`###sim_study_open_<id>`), the glyph
   of the command that adds its kind, its name (`###study_sel_<id>`) and its
@@ -424,7 +425,11 @@ first study and an unnamed `add_study` are) | **Suppress**
 and it stays armed for the next), **Symmetry** (`###tb_sim_symmetry`: a
 flat face clicked, or a datum chosen in its window) and **Refine**
 (`###tb_sim_refine`: a face clicked takes elements of the size typed,
-half the simulation's to start with) -- the geometry the analysis sees,
+half the simulation's to start with) and **Shell** (`###tb_sim_shell`:
+one side of a thin wall clicked is modelled as a shell, the wall typed or
+measured: [which faces, and how
+thick](../simulation/README.md#which-faces-and-how-thick)) -- the geometry
+the analysis sees,
 before it is meshed -- **Mesh** (`###tb_sim_mesh`) | **Supports** (fixed, pin,
 contact, roller, held, cylindrical, temperature, convection) and **Loads**
 (force, pressure, torque, remote, bearing, heat flux, heat source), two

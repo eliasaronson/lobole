@@ -1562,6 +1562,10 @@ void DrawSimulationToolbar(AppState& state) {
             "Refine (click a face: smaller elements there, in the "
             "simulation's mesh)",
             sim.tool == SimulationState::Tool::Refine);
+  SimButton(state, "###tb_sim_shell", "sim.shell",
+            "Shell (click one side of a thin wall: the body is solved as "
+            "shells on it, the wall measured across the face or typed)",
+            sim.tool == SimulationState::Tool::Shell);
   SimButton(state, "###tb_sim_mesh", "sim.mesh",
             "Mesh the study and draw its elements (Run meshes by itself; "
             "this is for looking first)");

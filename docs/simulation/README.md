@@ -3631,7 +3631,8 @@ plane**. The subject itself is never changed. It is every study's input:
 where it is now) joins each study's input hash (`SimStudyInputKey`) and the
 mesh key (`SimMeshKeyNow`), and an empty step hashes as before, so a
 simulation without one keeps its results. It is set by `set_sim_geometry`
-and the toolbar's **Suppress**, **Symmetry** and **Refine**, before Mesh
+and the toolbar's **Suppress**, **Symmetry**, **Refine** and **Shell**
+([which faces, and how thick](#which-faces-and-how-thick)), before Mesh
 ([the simulation toolbar](../ui/panels.md#the-simulation-toolbar)), listed in
 the tree's Geometry group, and saved with the simulation (`geometry`,
 v228: [how a simulation is saved](#how-a-simulation-is-saved)). What
@@ -4567,7 +4568,15 @@ null clears it); each entry is a `fem::ShellRegion`
 (`src/core/fem/SimDocument.h`): `faces`, the faces of ONE side of the wall
 (element names or `{feature_id, element}`), or `body` alone, that body's
 largest face and every face joined to it smoothly; `smooth: true` grows
-each listed face the same way; `thickness_mm` (+`_expr`). Resolved by
+each listed face the same way; `thickness_mm` (+`_expr`). The toolbar's
+**Shell** (`###tb_sim_shell`) adds one entry per face clicked, `{faces:
+[it], smooth: true}`, its wall the one typed in its window
+(`###sim_shell_wall`) or, left at 0, measured; refused, naming why, as
+the call is, and listed in the tree's Geometry group (`###sim_shell_<i>`:
+its face, the wall or "measured"). A result with a shell body in it puts a
+**Surface** control in the legend's popover (`###result_shell_surface`,
+the worse of top and bottom, top, mid-surface or bottom), as
+`set_result_display {surface}` does. Resolved by
 `fem::ResolveShells` (`src/core/fem/FemShellStudy.{h,cpp}`):
 
 - **Smoothly joined** is across an edge where the two faces' outward

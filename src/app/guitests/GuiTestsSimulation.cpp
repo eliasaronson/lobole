@@ -3432,6 +3432,121 @@ void RegisterSimulationGuiTests(ImGuiTestEngine* engine) {
     ui::RemoveSection(*s_App, cut);
     ui::ExitSimulation(*s_App);
     ctx->Yield();
-#endif             // HAVE_NETGEN
+#endif // HAVE_NETGEN
+  };
+
+  // The Shell tool (docs/simulation/README.md#which-faces-and-how-thick): a
+  // sheet part's one side clicked is modelled as a shell, its bend and
+  // wall with it, at the sheet's gauge; it is listed in the Geometry group,
+  // runs as shells, and the legend reads a shell's top surface, whose
+  // peak lies between the worse surface's and the mid-surface's.
+  t = IM_REGISTER_TEST(engine, "sim", "shell_from_sheet_metal");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+#ifdef HAVE_NETGEN
+    ctx->SetRef("//##MainMenuBar");
+    SetupFor(ctx, Needs::SheetFlanged); // a 16 mm blank, 1.5 thick, a wall
+    ctx->Yield(2);
+    const Body& body = Doc()->GetBodies()[0];
+    // The base's side (the largest face), the wall's free rim (facing the
+    // way the side does, a gauge across), and the base's rim furthest from
+    // it.
+    ElementRef side, wallRim, farRim;
+    glm::dvec3 n(0.0), rimAt(0.0);
+    double largest = 0.0;
+    for (const auto& [index, name] : body.elementMap.names)
+      if (const auto f = Measure::DescribeFaceAt(body, index))
+        if (f->kind == "plane" && f->area > largest) {
+          largest = f->area;
+          side = ElementRef{body.createdBy, name};
+          n = f->normal;
+        }
+    for (const auto& [index, name] : body.elementMap.names)
+      if (const auto f = Measure::DescribeFaceAt(body, index))
+        if (f->kind == "plane" && std::abs(glm::dot(f->normal, n)) > 0.999 &&
+            f->area < 0.2 * largest) {
+          wallRim = ElementRef{body.createdBy, name};
+          rimAt = f->centroid;
+        }
+    double furthest = 0.0;
+    for (const auto& [index, name] : body.elementMap.names)
+      if (const auto f = Measure::DescribeFaceAt(body, index))
+        if (f->kind == "plane" && std::abs(glm::dot(f->normal, n)) < 1e-3 &&
+            glm::length(f->centroid - rimAt) > furthest) {
+          furthest = glm::length(f->centroid - rimAt);
+          farRim = ElementRef{body.createdBy, name};
+        }
+    IM_CHECK_SILENT(side.IsSet() && wallRim.IsSet() && farRim.IsSet());
+    ToolbarClick(ctx, "###tb_simulation");
+    ctx->Yield(3);
+    const uint64_t sid = s_App->simulation.activeStudyId;
+
+    ToolbarClick(ctx, "###tb_sim_shell");
+    IM_CHECK(s_App->simulation.tool == ui::SimulationState::Tool::Shell);
+    IM_CHECK(ctx->ItemExists("//###ToolWindow/**/###sim_shell_wall"));
+    ui::SimulationApplyToFace(*s_App, side);
+    ctx->Yield(2);
+    IM_CHECK_STR_EQ(s_App->simulation.placeRefusal.c_str(), "");
+    IM_CHECK_EQ(Sim()->Geometry().shells.size(), (size_t)1);
+    IM_CHECK(Sim()->Geometry().shells[0].smooth);
+    IM_CHECK(s_App->simulation.tool == ui::SimulationState::Tool::None);
+    for (const char* row : {"###sim_geometry", "###sim_shell_0"})
+      IM_CHECK(ctx->ItemExists((std::string("//###Model/**/") + row).c_str()));
+
+    // Held at the wall's rim, pushed across the base at its far rim.
+    ToolbarClick(ctx, "###tb_sim_fixed");
+    ui::SimulationApplyToFace(*s_App, wallRim);
+    ToolbarClick(ctx, "###tb_sim_force");
+    s_App->simulation.pendingMagnitude = 20.0;
+    s_App->simulation.directionOverridden = true;
+    s_App->simulation.pendingDirection = n;
+    ui::SimulationApplyToFace(*s_App, farRim);
+    ctx->Yield(2);
+    IM_CHECK_EQ(Sim()->FindStudy(sid)->loads.size(), (size_t)2);
+    ToolbarClick(ctx, "###tb_sim_run");
+    IM_CHECK(WaitForStudyResult(ctx, sid));
+    ctx->Yield(3);
+    const fem::StudyRuntime* rt = Sim()->StudyResults(sid);
+    IM_CHECK_SILENT(rt != nullptr && rt->bodies.size() == 1);
+    const fem::StudyBodyResult& b = rt->bodies[0];
+    IM_CHECK(b.shell.on);
+    IM_CHECK(b.mesh.tets.empty());
+    // The side, its bend and the wall: one flood, at the sheet's gauge.
+    IM_CHECK(b.shell.faceThickness.size() >= 3);
+    for (const auto& [face, wall] : b.shell.faceThickness)
+      IM_CHECK(std::abs(wall - 1.5) < 1e-6);
+
+    // The surfaces, chosen in the legend: the top's peak is no more than
+    // the worse surface's, and the mid-surface's (no bending) is less.
+    LegendChoose(ctx, "###result_field", "###field_von_mises");
+    const auto peakOn = [&](const char* surface) {
+      ctx->ItemClick(LegendMoreItem(ctx, "###result_shell_surface").c_str());
+      ctx->Yield();
+      IM_CHECK_SILENT_RETV(ctx->UiContext->OpenPopupStack.Size > 0, 0.0);
+      ctx->ItemClick((std::string("//") +
+                      ctx->UiContext->OpenPopupStack.back().Window->Name +
+                      "/**/" + surface)
+                         .c_str());
+      ctx->Yield(4);
+      const ui::ShownField* shown = s_App->simulation.shown.get();
+      IM_CHECK_SILENT_RETV(shown != nullptr, 0.0);
+      return shown->hi;
+    };
+    const double worst =
+        s_App->simulation.shown ? s_App->simulation.shown->hi : 0.0;
+    const double mid = peakOn("mid-surface");
+    IM_CHECK(s_App->simulation.shellSurface == fem::ShellSurface::Mid);
+    const double top = peakOn("top");
+    IM_CHECK(s_App->simulation.shellSurface == fem::ShellSurface::Top);
+    ctx->LogInfo("peak von Mises: worse %.4g, top %.4g, mid %.4g MPa", worst,
+                 top, mid);
+    IM_CHECK(worst > 0.0);
+    IM_CHECK(top > 0.0 && top <= worst * (1.0 + 1e-9));
+    IM_CHECK(mid < 0.9 * worst);
+    ctx->KeyPress(ImGuiKey_Escape);
+    SimWindowShot(ctx, "shell-from-sheet-metal-top");
+    s_App->simulation.shellSurface = fem::ShellSurface::Worst;
+    ui::ExitSimulation(*s_App);
+    ctx->Yield();
+#endif // HAVE_NETGEN
   };
 }

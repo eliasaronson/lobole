@@ -806,10 +806,12 @@ struct SimulationState {
     // #the-geometry-step): Suppress takes the feature that made the face
     // clicked out of the analysis (it stays armed, for the next hole);
     // Symmetry cuts the analysis on the plane clicked; Refine sets a local
-    // element size on the face clicked.
+    // element size on the face clicked; Shell models the wall the face
+    // clicked is one side of as a shell (#shell-studies).
     Suppress,
     Symmetry,
-    Refine
+    Refine,
+    Shell
   };
   Tool tool = Tool::None;
 
@@ -894,6 +896,11 @@ struct SimulationState {
   // element size the face would be meshed at (SimulationArmTool).
   double pendingRefineMm = 0.0;
   std::string pendingRefineExpr;
+  // The Shell tool's wall (mm), value+expr: 0 until typed, the wall then
+  // measured across each face (a sheet part's gauge), as fem::ResolveShells
+  // defaults it.
+  double pendingShellMm = 0.0;
+  std::string pendingShellExpr;
   // The Symmetry tool: keep the side the clicked face's normal points
   // away from.
   bool pendingSymmetryFlip = false;

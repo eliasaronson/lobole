@@ -958,7 +958,8 @@ const std::vector<Command>& Table() {
           "sim.held",    "sim.cylindrical", "sim.temperature", "sim.convection",
           "sim.force",   "sim.pressure",    "sim.torque",      "sim.remote",
           "sim.bearing", "sim.heat_flux",   "sim.heat_source", "sim.keep",
-          "sim.probe",   "sim.suppress",    "sim.symmetry",    "sim.refine"}) {
+          "sim.probe",   "sim.suppress",    "sim.symmetry",    "sim.refine",
+          "sim.shell"}) {
       const SimulationState::Tool t = SimCommandTool(id);
       simAdd(id, [t](AppState& s) {
         SimulationArmTool(

@@ -556,6 +556,8 @@ std::optional<ArmedContext> ActiveArmedContext(AppState& state) {
             ? "Pick the flat face the part is symmetric about - Esc cancels"
         : tool == SimulationState::Tool::Refine
             ? "Pick the face to mesh finer - Esc cancels"
+        : tool == SimulationState::Tool::Shell
+            ? "Pick one side of the wall to model as a shell - Esc cancels"
             : "Pick a face for the boundary condition - Esc cancels";
     return ArmedContext{KindBit(SelectionItem::Kind::Face), prompt,
                         ConsumeSimFace};
@@ -1408,6 +1410,8 @@ void PruneSelection(AppState& state) {
                 return !state.sim->Geometry().symmetry.On();
               case GeometryRow::Refinement:
                 return index >= state.sim->Mesh().refinements.size();
+              case GeometryRow::Shell:
+                return index >= state.sim->Geometry().shells.size();
               }
               return true;
             }

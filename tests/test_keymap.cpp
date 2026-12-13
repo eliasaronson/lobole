@@ -245,6 +245,7 @@ TEST_CASE("every command ships bound, or is on the list", "[keymap]") {
       "sim.suppress",
       "sim.symmetry",
       "sim.refine",
+      "sim.shell",
   };
   for (const keymap::Binding& b : keymap::Defaults()) {
     INFO(b.id);
