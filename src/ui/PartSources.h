@@ -82,8 +82,8 @@ struct SourcesReport {
 SourcesReport CheckSources(AppState& state, const BomTable& bom);
 
 // What a `sourced` requirement's answer depends on besides the assembly:
-// every part's source, print process and version, and every job's and
-// drawing's parts.
+// every part's source, print process and recipe (its chain hash, the same
+// in every session), and every job's and drawing's parts.
 uint64_t SourcesStamp(AppState& state);
 
 // The Source section of a part's Variables panel (SourcePanel.cpp).

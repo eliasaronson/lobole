@@ -1544,8 +1544,10 @@ fails, and `suggest` names the source the part looks like (a print process,
 sheet rules, a CAM job, tube rules, an Import as its first feature)
 without assuming it. `ok` only when every row passes; `failing` names the
 rows. The [`sourced` requirement](../requirements/README.md#measures) reads
-it, keyed on the assembly and every part's source, print process and version
-and every job's and drawing's parts (`ui::SourcesStamp`).
+it, keyed on the assembly and every part's source, print process and recipe
+(its chain hash: a session's instance and version counters made the row
+stale on every reopen) and every job's and drawing's parts
+(`ui::SourcesStamp`).
 
 `set_part_source {part?, source, vendor?, part_number?, url?,
 catalogue_mass_g?, process?}` sets it (a key of the other kind is refused,

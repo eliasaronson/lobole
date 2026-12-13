@@ -427,8 +427,12 @@ uint64_t SourcesStamp(AppState& state) {
     if (slot.kind == DocKind::Part) {
       if (const Document* d = PartDocById(state, slot.id)) {
         h.Json(partsource::ToJson(d->PartSource()));
-        h.U64(d->InstanceId());
-        h.U64(d->Version());
+        // The recipe (every feature, the active configuration's
+        // suppression, the sheet's rules), not the session's instance and
+        // version counters: those differ in every session, and a sourced
+        // requirement opened stale on every reopen.
+        h.U64(d->TipChainHash());
+        h.U64(d->Tube() ? 1 : 0); // what an unsourced row suggests
         h.Str(d->PrintProcess() ? printfit::Label(*d->PrintProcess()) : "");
         h.U64(d->SheetMetal() ? 1 : 0);
         h.U64(d->IsReference() ? 1 : 0);

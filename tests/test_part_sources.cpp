@@ -355,3 +355,28 @@ TEST_CASE("The BOM CSV carries the source columns", "[sources][bom]") {
     CHECK(columns(line) == columns(lines[0]));
   }
 }
+
+// A sourced requirement keys on this stamp
+// (docs/assemblies/README.md#part-sources), and the key is saved with its
+// evidence: it must name the parts' content, not the session's instance and
+// version counters, or the row opens stale on every reopen. Two sessions that
+// built the same project stamp alike, and an edit to a part moves the stamp.
+TEST_CASE("The sources stamp is the same in another session",
+          "[sources][hash]") {
+  const auto build = [](Project& p) {
+    const uint64_t id = p.Part("Block", Box);
+    p.Doc(id).SetPartSource(Made(partsource::Process::Machined));
+    return id;
+  };
+  Project one;
+  Project other;
+  build(one);
+  const uint64_t id = build(other);
+  CHECK(ui::SourcesStamp(one.state) == ui::SourcesStamp(other.state));
+
+  const uint64_t before = ui::SourcesStamp(other.state);
+  other.Doc(id).AddFeature(
+      std::make_unique<BoxFeature>("More", glm::dvec3(20.0), 5.0, 5.0, 5.0));
+  REQUIRE(other.Doc(id).Regenerate());
+  CHECK(ui::SourcesStamp(other.state) != before);
+}
