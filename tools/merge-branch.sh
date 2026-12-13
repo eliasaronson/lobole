@@ -38,6 +38,20 @@
 #
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+# One merge at a time on this checkout. build/'s lock is held only while the
+# tree changes and is shared during the suites, so a second merge started
+# mid-suite would pick, build and run its own suite in the same build tree,
+# and the two suites overwrite each other's temp files (a golden's
+# round-trip read back empty). A second merge waits for the first.
+if [ "${LOBOLE_MERGE_LOCKED:-}" != "1" ]; then
+  export LOBOLE_MERGE_LOCKED=1
+  mkdir -p "$root/build"
+  if ! flock -n "$root/build/.merge.lock" true; then
+    echo "merge-branch: another merge is running on this checkout; waiting for it" >&2
+  fi
+  exec flock "$root/build/.merge.lock" "$root/tools/merge-branch.sh" "$@"
+fi
 cd "$root"
 branch="" mode=fast no_skip=0 dry=0 pick=1 pick_only=0
 for a in "$@"; do

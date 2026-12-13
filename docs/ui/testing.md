@@ -331,6 +331,10 @@ and the stamps' verdicts against a three-way merge of the branch onto main,
 and changes nothing. The map is conservative: a path it does not know is
 code, and code runs everything the mode runs.
 
+One merge runs at a time on a checkout (`build/.merge.lock`): a second one
+started while the first is in its suite waits, because two suites in one
+build tree overwrite each other's temp files.
+
 | the branch changes | runs |
 |---|---|
 | only `docs/**` and `*.md` | the convention cases (`[docs]` among them), the format gates, the tests that read a page as input; the build only if the binaries are behind |
