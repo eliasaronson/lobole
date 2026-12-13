@@ -76,7 +76,7 @@ Any `Frame` can be a stop. What a route also wants to know about it goes in
 one optional block on the Frame (`src/core/features/FrameFeature.h`):
 
 ```
-route: { bore_mm, stub_mm?, internal_mm? }
+route: { bore_mm, stub_mm?, internal_mm?, panel_hole_mm? }
 ```
 
 | field | meaning |
@@ -84,6 +84,7 @@ route: { bore_mm, stub_mm?, internal_mm? }
 | `bore_mm` | the hole the run passes through: a clip's bore, a gland's seal; at a hose's end on a barb, the bore of the clamp's band it is clamped in (the hose's outside passes inside it) |
 | `stub_mm` | the straight the run keeps out of the frame before it may bend. Unset: 1.5 x the run's diameter |
 | `internal_mm` | the length inside a connector, added to the cut length of each wire ending there |
+| `panel_hole_mm` | a grommet's: the hole in a panel it is fitted in ([the grommet](#allowance-and-the-grommet)); wider than `bore_mm` |
 
 A Frame without the block can still be a stop: its fit is reported
 `unchecked`, not passed. A DatumPlane or DatumAxis cannot: the run needs a
@@ -847,6 +848,10 @@ snapshotted by assembly undo):
   directions). A route defaults to `round`, a part to `outline`.
 - `min_web_mm`: openings of one body left with less material between them
   are made one. Unset, twice the wall there.
+- `study`: a motion study of the assembly; the cut passes what passes at
+  every pose of it too ([over a motion](#an-opening-over-a-motion)).
+- `allowance {for: grommet | edge_trim, part?, mm?}`: what is fitted in the
+  cut ([the grommet](#allowance-and-the-grommet)).
 
 ### How an opening is solved
 
@@ -958,6 +963,80 @@ A call that reads or edits openings waits, as the route verbs do, while a
 part they read builds (`RouteInputParts` holds every panel and every part
 let through); `get_state` of a panel part waits for its assemblies'
 openings.
+
+### An opening over a motion
+
+A wishbone through the body needs the hole its whole swing passes, not
+the one at the pose the assembly stands in. With `study`, `opening::Build`
+runs at the standing pose and at every sample of the study: the assembly
+posed as the sample leaves it (`route::PosedAt`), each part let through
+where it stands there, each route held as a motion holds it and built
+there (`route::OverMotion`, `route::ResolveHeld`), all in the panel
+part's frame at that sample -- a panel that moves takes its hole with it.
+`opening::Unite` unites the regions per face: each sample's swept to the
+next sample's along the step between their centres (a Minkowski sum with
+that segment), so a coarse study still opens what passes between two
+samples; each island of the union is one crossing, shaped as the opening
+asks, and a face nothing moved on keeps its outline exactly. `gap_mm` is
+the least over every pose, `gap_sample` the sample it is at, `poses` how
+many were united.
+
+The poses are solved by the opening, not read from the study's stored
+run: that run's inputs hash the panel's bodies, so the cut it makes would
+leave it stale at once. The study runs without its clash check
+(`motion::Run`), keyed by the study's definition, the assemblies'
+placements, mates, relations and configurations, and every part's history
+up to its Opening features (`MotionKey`); openings over one study share
+the run, and a solve that moved none of that runs nothing. A sample that
+does not solve, a route that does not build at one, and a study removed
+are the opening's error; the cut keeps its last outline. Run the study
+again after the cut to see its clashes clear.
+
+### Allowance and the grommet
+
+A hose through a firewall goes through a grommet: the hole is the
+grommet's, not the hose's plus a gap. `allowance {for: "grommet", part}`
+names a placed part (a top-level occurrence) with one Frame whose route
+block states `panel_hole_mm`, the hole in a panel it is fitted in, beside
+its `bore_mm`, the hole the run passes ([route points](#route-points)).
+The opening lets one route through; its run is crossed bare and the hole
+is the circle of `panel_hole_mm` round the centre of the run's section
+there, which must lie inside it. `clearance_mm`, a shape other than round
+and a `study` are refused with it -- none is read. The grommet is seated
+there: its Frame's origin on the face the run enters, its Z out of the
+panel there, its X the face's own, riding the panel's occurrence as a
+fastener rides its hole (`attached_to`, no seat), so it moves with the
+panel and the next solve moves it with the run. A grommet fixed, mated,
+riding something else, or the panel itself is refused.
+
+The route's `fit` rows gain one at each grommet it passes, its run's
+diameter against the grommet's `bore_mm` (`ui::OpeningFitChecks`, in
+`list_routes`, `route_report` and the failing rows), and the opening's
+answer carries `grommet {occurrence, frame, panel_hole_mm, bore_mm,
+run_mm, fit}`. The clearance field does not measure the route against
+its grommet (`FieldLeaf::fitFor`, marked 1 as a stop's fitting is).
+
+Without a part, `mm` is what the trim adds to the clearance all round:
+an edge trim pushed onto the cut edge, or a grommet the model does not
+place.
+
+### Openings in the GUI
+
+**Opening** on the assembly toolbar (`###tb_opening`, `assembly.opening`;
+`src/ui/OpeningTool.{h,cpp}`) is a toggle with a tool window: pick the
+panel, then each route or part that passes through it (a second click
+takes one out), in the viewport or from the window's lists. The clearance
+is derived until one is typed -- a route's own `clearance_mm`, else a
+tenth of what passes across (a run's diameter, a part's smallest extent)
+-- and the shape is the kind's until one is chosen. The outline it would
+cut is drawn on the panel's face before Add (`ui::PreviewOpening`: the
+standing pose, unmerged, written nowhere), and Add is refused, saying
+why, while it does not solve. While a route is dragged, every opening it
+passes is drawn where the live run crosses the panel
+(`UpdateOpeningPreviews`, from `RouteSession::live`); the cut is written
+on release, as the route's part is. The Model panel lists each opening
+under its panel's row: a click opens it in the tool to change, the menu
+removes it. A study and an allowance are set through the RPCs or the SDK.
 
 ## Where the solve runs
 
@@ -1155,10 +1234,13 @@ Beside a route's file the directory form keeps its last run, derived
 An assembly writes `openings/`, one file per opening (inline `openings` in
 the single-file form), each `{type: "Opening", id, name, panel
 {occurrence, inner_path?, body_id?}, through [{route, branch?} |
-{occurrence, inner_path?}], clearance_mm?, shape?, min_web_mm?}`; a panel
+{occurrence, inner_path?}], clearance_mm?, shape?, min_web_mm?, study?,
+allowance? {for, part?, mm?}}` (`study` and `allowance` vNEXT); a panel
 part writes its `Opening` features ([the Opening feature](#the-opening-feature)).
-An unknown shape, a `through` naming both or neither, and a negative
-clearance are refused on load.
+An unknown shape or allowance, a `through` naming both or neither, a
+negative clearance, and an allowance with both or neither of `part` and
+`mm` are refused on load. A Frame's route block takes `panel_hole_mm`
+(vNEXT), refused when it is no wider than `bore_mm`.
 
 ## RPCs
 
@@ -1360,10 +1442,12 @@ panel `src/ui/RoutePanel.cpp`).
   lines, within a micron outside the true arc); an arc of a circle is not
   kept as an arc. A run crossing at an angle leaves the hull of its entry
   and exit ellipses, which is what the wall needs, not one ellipse.
-- **An opening is solved at the pose the assembly stands in.** Over a
-  motion study, with a grommet's allowance, or from a tool in the GUI it
-  is not yet built ([the plan](../plans/pass-through-cutouts.md)); a face
-  the cut splits is not reported with the mates on it.
+- **A face the cut splits is not reported with the mates on it.**
+- **Over a study, the sweep between samples is a translation.** A
+  section that turns a lot between two samples is opened by the union of
+  the two and the slide between them; a turn within the step is not
+  swept. Sample the study finer where it turns. The GUI's preview shows
+  the standing pose; the union is solved when it is written.
 - **The panel's body is named by the feature that made it** (`body_id`),
   as `NormalCut` names its body, not by a body name.
 - **A clip site is judged on the meshes.** The nearest surface, its
@@ -1487,7 +1571,18 @@ solve on its worker across the thing they do:
 `routes/a_tab_switch_mid_solve_ends_it` and
 `routes/a_new_project_mid_solve_ends_it` (the worker stopped and joined,
 none alive after) and `routes/an_undo_under_a_via_drag_drops_it` (the drag
-dropped, the undo kept, the solve in flight never drawn).
+dropped, the undo kept, the solve in flight never drawn);
+`assembly/an_opening_follows_a_dragged_route` (the Opening tool's outline
+before Add, the opening drawn where a live run crosses its panel while the
+clip is dragged, the cut written only on release, the panel's row).
+`tests/test_opening.cpp` (`[opening]`): a line square through a plate
+leaves a circle of its diameter plus the clearance and follows the line;
+a part leaves its section; openings merge, notch and cut sheet metal; a
+link swinging through a panel leaves the union of its sections, the same
+from a coarse study, its gap the clearance at the worst sample; a grommet
+makes the hole its `panel_hole_mm`, is seated at the crossing and rides to
+it when the hose moves, the route's fit row reading its bore; an edge
+trim adds its mm; every bad allowance refused by the loader and the rule.
 `tests/test_route_sites.cpp` (`[route_sites]`): a hose 20 mm over a 1 m
 plate gets three seated supports at 250 and two at 400, the spans within
 the spacing, stood off by what the clip does not reach, refused nearer
