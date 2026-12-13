@@ -19,7 +19,13 @@ study opening stage 1's project), covering:
 - caught broken feature (`regen.ok == False`) and caught `Refused`: fail the
   receipt, exit non-zero, and mark next run stale;
 - `cap_s` hang guard (both function stage and `script=` subprocess stage);
-- unknown stage name refused naming available stages, `--dry-run`, `LOBOLE_SCRATCH`.
+- unknown stage name refused naming available stages, `--dry-run`, `LOBOLE_SCRATCH`;
+- a stage that saves no project hands on its data's digest: the same data
+  is `rebuilt, unchanged` and stops the chain, new data runs the next one,
+  and `--dry-run` names the stage that waits on it; an `app=False` stage
+  runs without the app; a failed stage's dependents get a failed receipt
+  naming it; `st.code_memo` reuses a value across stages while the files
+  its code read are unchanged, and puts them in each stage's trace.
 
 Usage: stages_smoke.py <path-to-designer-binary>
 """
@@ -223,6 +229,84 @@ time.sleep(5.0)
 """
 
 
+CHAIN_PIPE_PY = """\
+import json
+import os
+import sys
+from pathlib import Path
+from lobole.stages import Pipeline
+
+cfg = json.loads(Path(os.environ["STAGES_SMOKE_CFG"]).read_text())
+pipe = Pipeline("chain", out=str(Path(__file__).resolve().parent / "out_chain"))
+pipe.stage("base", script="chain_base.py", saves="stages/base.lob")
+pipe.stage("calc", script="chain_calc.py", after=("base",))
+pipe.stage("report", script="chain_report.py", after=("calc",), app=False)
+pipe.stage("broken", script="chain_broken.py", after=("base",),
+           params=lambda: {"brk": cfg.get("chain_break", False)})
+pipe.stage("downstream", script="chain_report.py", after=("broken",),
+           app=False)
+
+if __name__ == "__main__":
+    pipe.main()
+"""
+
+CHAIN_BASE_PY = """\
+from lobole import stages
+import chain_memo
+
+st = stages.current()
+st.data["design"] = st.code_memo("chain design", chain_memo.design)
+st.app.part("Plate").box("Top", width=20, depth=20, height=2)
+"""
+
+CHAIN_CALC_PY = """\
+import json, os
+from pathlib import Path
+from lobole import stages
+import chain_memo
+
+st = stages.current()
+cfg = json.loads(Path(os.environ["STAGES_SMOKE_CFG"]).read_text())
+st.data["design"] = st.code_memo("chain design", chain_memo.design)
+st.app.open_project(path=str(st.saved("base")))
+st.data["value"] = cfg.get("chain_value", 1)
+"""
+
+CHAIN_REPORT_PY = """\
+import json
+from lobole import stages
+from lobole.errors import SdkError
+
+st = stages.current()
+try:
+    st.app.ping()
+    st.data["app_refused"] = False
+except SdkError:
+    st.data["app_refused"] = True
+calc = json.loads((st.out / "calc.json").read_text())["data"]
+st.data["twice"] = 2 * calc["value"]
+"""
+
+CHAIN_BROKEN_PY = """\
+import json, os
+from pathlib import Path
+from lobole import stages
+
+st = stages.current()
+if st.params.get("brk"):
+    raise SystemExit("the part did not build")
+"""
+
+CHAIN_MEMO_PY = """\
+import json
+from pathlib import Path
+
+def design():
+    src = Path(__file__).resolve().parent / "chain_input.json"
+    return {"ribs": json.loads(src.read_text())["ribs"] * 2}
+"""
+
+
 def run_cli(workdir: Path, script: Path, port: int, cfg_path: Path,
             *args: str, extra_env: dict[str, str] | None = None
             ) -> subprocess.CompletedProcess[str]:
@@ -255,6 +339,14 @@ def main() -> int:
         (pkg / "script_pipe.py").write_text(SCRIPT_PIPE_PY, encoding="utf-8")
         (pkg / "good_script.py").write_text(GOOD_SCRIPT_PY, encoding="utf-8")
         (pkg / "slow_script.py").write_text(SLOW_SCRIPT_PY, encoding="utf-8")
+        for fname, text in (("chain_pipe.py", CHAIN_PIPE_PY),
+                            ("chain_base.py", CHAIN_BASE_PY),
+                            ("chain_calc.py", CHAIN_CALC_PY),
+                            ("chain_report.py", CHAIN_REPORT_PY),
+                            ("chain_broken.py", CHAIN_BROKEN_PY),
+                            ("chain_memo.py", CHAIN_MEMO_PY),
+                            ("chain_input.json", '{"ribs": 3}')):
+            (pkg / fname).write_text(text, encoding="utf-8")
         cfg_path = work / "cfg.json"
         out_dir = pkg / "out"
         pipe_py = pkg / "pipe.py"
@@ -506,6 +598,78 @@ def main() -> int:
             expect(res.returncode == 0, res.stdout + res.stderr)
             expect((scratch_custom / "relpipe" / "s1.json").is_file(),
                    "LOBOLE_SCRATCH redirected out")
+
+            # 12. A stage that saves nothing hands on its data; app=False;
+            # a failed stage's dependents; code_memo across stages.
+            chain = pkg / "chain_pipe.py"
+            out_ch = pkg / "out_chain"
+            set_cfg(chain_value=1)
+            res = run_cli(work, chain, port, cfg_path, "--keep-going")
+            expect(res.returncode == 0, res.stdout + res.stderr)
+            rb = read_json(out_ch / "base.json")
+            rc = read_json(out_ch / "calc.json")
+            rr = read_json(out_ch / "report.json")
+            expect(rr["data"] == {"app_refused": True, "twice": 2}, rr)
+            expect(rc["outputs"].get("data") and
+                   rr["inputs"]["after"]["calc"] ==
+                   "data:" + rc["outputs"]["data"], (rc, rr))
+            # the design was computed once (base) and reused by calc, whose
+            # trace names the memo's module and the file its code read
+            expect([m["how"] for m in rb["memos"]] == ["computed"], rb)
+            expect([m["how"] for m in rc["memos"]] == ["reused"], rc)
+            expect(rc["data"]["design"] == {"ribs": 6}, rc)
+            mods = rc["inputs"]["modules"]
+            expect(any(k.endswith("chain_memo.py") for k in mods) and
+                   any(k.endswith("chain_input.json") for k in mods), mods)
+
+            # calc rebuilt to the same data: `rebuilt, unchanged`, report
+            # stays reused
+            (pkg / "chain_calc.py").write_text(
+                CHAIN_CALC_PY + "# a comment\n", encoding="utf-8")
+            res = run_cli(work, chain, port, cfg_path)
+            expect(res.returncode == 0, res.stdout + res.stderr)
+            expect(read_json(out_ch / "calc.json")["ran"] ==
+                   "rebuilt, unchanged", read_json(out_ch / "calc.json"))
+            expect(read_json(out_ch / "report.json")["ran"] == "reused",
+                   read_json(out_ch / "report.json"))
+
+            # new data: --dry-run names report as waiting on calc, and the
+            # run reruns it
+            set_cfg(chain_value=5)
+            (pkg / "chain_calc.py").write_text(CHAIN_CALC_PY, encoding="utf-8")
+            dry = run_cli(work, chain, port, cfg_path, "--dry-run")
+            expect("calc: stale (" in dry.stdout and
+                   "report: fresh, unless calc" in dry.stdout, dry.stdout)
+            res = run_cli(work, chain, port, cfg_path)
+            expect(res.returncode == 0, res.stdout + res.stderr)
+            expect(read_json(out_ch / "calc.json")["ran"] == "built",
+                   read_json(out_ch / "calc.json"))
+            expect(read_json(out_ch / "report.json")["data"]["twice"] == 10,
+                   read_json(out_ch / "report.json"))
+
+            # the memo's input moved: computed again, by the first stage
+            # that asks
+            (pkg / "chain_input.json").write_text('{"ribs": 4}',
+                                                  encoding="utf-8")
+            res = run_cli(work, chain, port, cfg_path)
+            expect(res.returncode == 0, res.stdout + res.stderr)
+            rb = read_json(out_ch / "base.json")
+            rc = read_json(out_ch / "calc.json")
+            expect([m["how"] for m in rb["memos"]] == ["computed"], rb)
+            expect(rc["data"]["design"] == {"ribs": 8} and
+                   [m["how"] for m in rc["memos"]] == ["reused"], rc)
+
+            # a failed stage: its dependent is not run, and its receipt
+            # says why
+            set_cfg(chain_value=5, chain_break=True)
+            res = run_cli(work, chain, port, cfg_path)
+            expect(res.returncode != 0, "a failed stage fails the run")
+            rd = read_json(out_ch / "downstream.json")
+            expect(rd["standing"] == "failed" and rd["ran"] == "skipped", rd)
+            expect("not run: broken failed" in rd["failures"][0]["error"] and
+                   "the part did not build" in rd["failures"][0]["error"], rd)
+            expect("downstream (not run: broken failed" in res.stdout,
+                   res.stdout)
 
         print("stages_smoke: ok")
         return 0

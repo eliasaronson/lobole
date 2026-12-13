@@ -564,6 +564,32 @@ reading `stages.current()`), both bounded optionally by `cap_s` seconds.
   rebuilds because a module changed and yields the exact same
   `input_hashes()["project"]`, it records `ran: "rebuilt, unchanged"` and
   unchanged downstream stages stay skipped.
+- **What a stage hands on.** A stage that saves a project hands the stages
+  after it that project's input hash (`outputs.project`). One that saves
+  none (`saves=None`: numbers read off a project another stage saved) hands
+  on the SHA-256 of its receipt's `data` (`outputs.data`): what it computed
+  is its output, so a rerun that computed the same data is `rebuilt,
+  unchanged` and the stages after it stay skipped, and one that computed
+  different data reruns them. Keep timings out of such a stage's `data`
+  (they are in `steps`), or every rerun moves it.
+- **Stages without the app.** `app=False` on a `script=` stage that saves
+  nothing runs it without connecting to the app (a stage that only reads
+  other stages' receipts); any use of `st.app` there is refused by name.
+- **A failure stops what follows it.** When a stage fails, every selected
+  stage after it (directly or not) is not run, and each gets a failed
+  receipt (`ran: "skipped"`) whose failure names the stage that failed and
+  its first failure, so a reader of that receipt sees why, and the next run
+  runs it. `--keep-going` still runs the stages that do not depend on it.
+- **Pure-Python work shared across stages.** `st.code_memo(name, fn)` runs
+  a module-level function of no arguments (a layout, a search: Python that
+  asks no app) once for the whole pipeline. On a miss it runs in a clean
+  child process under the module trace and its value is pickled to
+  `<out>/memos/code/<name>.pickle` beside the SHA-256 of every file it
+  imported or opened there (generator sources, their data files, other
+  stages' receipts). Any stage answers from it while each of those files is
+  unchanged, and hashing them puts them in that stage's own module trace,
+  exactly as if it had computed the value itself. `--recompute` and
+  `--check` compute it again.
 - **Modes.** By default, studies do not solve (`st.study()` / `st.motion()`
   return `how: "reused"` if an input-hash match exists, else `"unchecked"`, and
   `st.reading()` returns `"unchecked"`). `--studies` solves missing or moved
@@ -582,6 +608,9 @@ reading `stages.current()`), both bounded optionally by `cap_s` seconds.
 - **CLI.** `--port`, `--only`, `--from`, `--skip`, `--force`, `--studies`,
   `--recompute`, `--check`, `--dry-run`, `--keep-going`; `LOBOLE_SCRATCH` moves
   relative `scratch/` outputs. Unknown stage names are refused naming what
-  exists.
+  exists. `--dry-run` prints each stage `fresh` or `stale (why)`, and a
+  fresh stage after a stale one `fresh, unless <stage> hand(s) on a new
+  output`: it runs only if that stage's rerun moves its output, so the
+  lines name an edit's whole possible scope.
 
 `stages_smoke` gates it.

@@ -18,6 +18,7 @@ import hashlib
 import inspect
 import json
 import os
+import pickle
 import runpy
 import signal
 import subprocess
@@ -38,6 +39,7 @@ from lobole.sdk import App, connect
 RECEIPT_SCHEMA = "lobole.stage-receipt/1"
 SUMMARY_SCHEMA = "lobole.pipeline-summary/1"
 MEMO_SCHEMA = "lobole.stage-memo/1"
+CODE_MEMO_SCHEMA = "lobole.code-memo/1"
 
 MODES = ("default", "studies", "recompute", "check")
 
@@ -409,6 +411,18 @@ class StudyRow(dict[str, Any]):
         )
 
 
+class _NoApp:
+    """st.app of a stage declared app=False: any use is refused, by name."""
+
+    def __init__(self, stage: str) -> None:
+        self._stage = stage
+
+    def __getattr__(self, name: str) -> Any:
+        raise SdkError(
+            f"stage {self._stage!r} is declared app=False: it runs without "
+            f"the app, so st.app.{name} is not available")
+
+
 @dataclass
 class StageDef:
     name: str
@@ -420,6 +434,7 @@ class StageDef:
     cap_s: float | None = None
     extra_args: tuple[str, ...] = ()
     check_fn: Callable[[StageContext], Any] | None = None
+    app: bool = True
 
 
 class StageContext:
@@ -1009,6 +1024,82 @@ class StageContext:
         })
         return value
 
+    def code_memo(self, name: str, fn: Callable[[], Any]) -> Any:
+        """Memoize a pure-Python computation across the pipeline's stages.
+
+        `fn` is a module-level function of no arguments that talks to no
+        app: what it returns is decided by the code it runs and the files
+        it reads. On a miss it runs in a clean child process under the
+        module trace, so what it depends on is exactly what it imported
+        and opened there; its value is pickled to
+        <out>/memos/code/<name>.pickle beside the SHA-256 of each of those
+        files. Any stage answers from it while every one is unchanged, and
+        hashing them puts them in that stage's own module trace, as if it
+        had computed the value itself. `--recompute` and `--check` always
+        compute."""
+        mod_name = getattr(fn, "__module__", None)
+        qual = getattr(fn, "__qualname__", "")
+        if not mod_name or mod_name == "__main__" or "<" in qual:
+            raise SdkError(
+                f"code_memo {name!r}: {fn!r} is not a module-level function "
+                "(a child process imports it by name)")
+        path = (self.out / "memos" / "code"
+                / f"{_safe_filename(name)}.pickle")
+        if self.mode not in ("recompute", "check"):
+            got = self._code_memo_load(path)
+            if got is not None:
+                self._memos.append({"memo": name, "name": name,
+                                    "kind": "code", "input_hash": got[0],
+                                    "how": "reused"})
+                return got[1]
+        roots = self.pipeline.watch_roots
+        spec = {"module": mod_name, "qualname": qual, "path": str(path),
+                "name": name, "sys_path": list(sys.path),
+                "roots": [str(r) for r in roots], "out": str(self.out),
+                "anchor": str(self.pipeline.repo_root
+                              or self.pipeline.pipeline_dir)}
+        res = subprocess.run(
+            [sys.executable, "-c", "import sys, lobole.stages as s; "
+             "sys.exit(s._exec_code_memo(sys.argv[1]))", json.dumps(spec)],
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        if res.stdout:
+            print(res.stdout, end="", flush=True)
+        got = self._code_memo_load(path)
+        if res.returncode != 0 or got is None:
+            # not kept (a file edited while it ran, a value pickle refuses)
+            # or it raised: computed here, where an error is the caller's
+            value = fn()
+            self._memos.append({"memo": name, "name": name, "kind": "code",
+                                "input_hash": None,
+                                "how": "computed (not kept)"})
+            return value
+        self._memos.append({"memo": name, "name": name, "kind": "code",
+                            "input_hash": got[0], "how": "computed"})
+        return got[1]
+
+    def _code_memo_load(self, path: Path) -> tuple[str, Any] | None:
+        """(digest, value) when every file the memo read is unchanged; the
+        files are hashed by opening them, which this stage's trace sees."""
+        try:
+            with path.open("rb") as f:
+                head = pickle.load(f)
+                if not (isinstance(head, dict)
+                        and head.get("schema") == CODE_MEMO_SCHEMA
+                        and isinstance(head.get("files"), dict)):
+                    return None
+                for key, sha in head["files"].items():
+                    p = _resolve_module_key(key, self.pipeline.pipeline_dir,
+                                            self.pipeline.repo_root)
+                    try:
+                        if _sha256_file(p) != sha:
+                            return None
+                    except OSError:
+                        return None
+                return str(head.get("digest")), pickle.load(f)
+        except (OSError, EOFError, pickle.UnpicklingError, AttributeError,
+                ImportError, ValueError):
+            return None
+
     def verify(self, *, ids: Sequence[int] | None = None,
                recompute: bool | None = None) -> dict[str, Any]:
         """Run App.verify_requirements and record counts and non-passing rows.
@@ -1263,11 +1354,16 @@ class Pipeline:
         cap_s: float | None = None,
         extra_args: Sequence[str] = (),
         check: Callable[[StageContext], Any] | None = None,
+        app: bool = True,
     ) -> Callable[..., Any]:
         if name in self._by_name:
             raise SdkError(f"duplicate stage {name!r}")
         if fn is not None and script is not None:
             raise SdkError(f"stage {name!r}: pass either fn or script, not both")
+        if not app and (script is None or saves is not None):
+            raise SdkError(
+                f"stage {name!r}: app=False is for a script= stage that "
+                "saves no project (it runs without connecting to the app)")
 
         def _register(func: Callable[[StageContext], Any] | None) -> None:
             sd = StageDef(
@@ -1280,6 +1376,7 @@ class Pipeline:
                 cap_s=cap_s,
                 extra_args=tuple(extra_args),
                 check_fn=check,
+                app=app,
             )
             self._stages.append(sd)
             self._by_name[name] = sd
@@ -1393,13 +1490,17 @@ class Pipeline:
                 extra, set(tracer.read))
 
     def _after_hashes(self, stage: StageDef) -> dict[str, str]:
+        """What each `after` stage handed on: its saved project's input
+        hash, or (a stage that saves none) its receipt data's digest."""
         out: dict[str, str] = {}
         for dep in stage.after:
             rec = self._load_receipt(dep)
+            key = ("data" if self._by_name[dep].saves is None else "project")
             if rec and isinstance(rec.get("outputs"), dict):
-                proj = rec["outputs"].get("project")
+                proj = rec["outputs"].get(key)
                 if proj:
-                    out[dep] = str(proj)
+                    out[dep] = (f"data:{proj}" if key == "data"
+                                else str(proj))
                     continue
             saves_p = self._saves_path(self._by_name[dep])
             if saves_p is not None and saves_p.exists():
@@ -1694,6 +1795,7 @@ class Pipeline:
             },
             "receipt_path": str(receipt_p),
             "prev_receipt": prev_receipt,
+            "app": stage.app,
         }
         with os.fdopen(spec_fd, "w", encoding="utf-8") as f:
             json.dump(spec_data, f)
@@ -1863,13 +1965,23 @@ class Pipeline:
             force_set = set(_validate_names(force, "--force"))
 
         if dry_run:
+            # a fresh stage after one that runs runs too unless that one
+            # hands on the same output (`rebuilt, unchanged`): it waits
+            may_run: set[str] = set()
             for sd in selected:
                 fresh, moved, _, _, _ = self._freshness(sd, mode, force_set)
-                if fresh:
-                    print(f"  {sd.name}: fresh", flush=True)
-                else:
+                waits = [dep for dep in sd.after if dep in may_run]
+                if not fresh:
+                    may_run.add(sd.name)
                     why = ", ".join(moved)
                     print(f"  {sd.name}: stale ({why})", flush=True)
+                elif waits:
+                    may_run.add(sd.name)
+                    print(f"  {sd.name}: fresh, unless "
+                          f"{', '.join(waits)} hand(s) on a new output",
+                          flush=True)
+                else:
+                    print(f"  {sd.name}: fresh", flush=True)
             return 0
 
         self.out.mkdir(parents=True, exist_ok=True)
@@ -1898,21 +2010,38 @@ class Pipeline:
             run_port = int(port) if port is not None else int(
                 app._remote._address[1])  # type: ignore[union-attr]
 
+            def skip_dependents(failed: str, rest: list[StageDef]) -> None:
+                """Every selected stage after `failed` (directly or not)
+                is not run, and its receipt says why: a failed receipt
+                naming the stage that failed and its first failure."""
+                rec = self._load_receipt(failed) or {}
+                first = (rec.get("failures") or [{}])[0]
+                why = f"{failed} failed"
+                if first.get("error"):
+                    why += f" ({first.get('what')}: {first['error']})"
+                for sd in rest:
+                    if not any(dep in failed_upstream for dep in sd.after):
+                        continue
+                    failed_upstream.add(sd.name)
+                    emit(f"== {sd.name} (not run: {why})")
+                    _atomic_write_json(
+                        self._receipt_path(sd.name), _empty_failed_receipt(
+                            stage_name=sd.name, mode=mode, wall_s=0.0,
+                            after_h=self._after_hashes(sd),
+                            params_hash="", saves_p=self._saves_path(sd),
+                            what="upstream", error=f"not run: {why}",
+                            ran="skipped"))
+                    summary_stages[sd.name] = {
+                        "ran": "skipped",
+                        "standing": "failed",
+                        "wall_s": 0.0,
+                        "studies": {"solved": 0, "reused": 0,
+                                    "unchecked": 0},
+                    }
+
             try:
-                for sd in selected:
-                    if any(dep in failed_upstream for dep in sd.after):
-                        failed_upstream.add(sd.name)
-                        emit(f"== {sd.name} (skipped: upstream failed)")
-                        summary_stages[sd.name] = {
-                            "ran": "skipped",
-                            "standing": "failed",
-                            "wall_s": 0.0,
-                            "studies": {"solved": 0, "reused": 0,
-                                        "unchecked": 0},
-                        }
-                        any_failed = True
-                        if not keep_going:
-                            break
+                for i_sd, sd in enumerate(selected):
+                    if sd.name in failed_upstream:
                         continue
 
                     fresh, moved, params_val, params_hash, prev_rec = (
@@ -1993,6 +2122,7 @@ class Pipeline:
                     if rec["standing"] == "failed":
                         any_failed = True
                         failed_upstream.add(sd.name)
+                        skip_dependents(sd.name, selected[i_sd + 1:])
                         if not keep_going:
                             break
             finally:
@@ -2145,13 +2275,15 @@ def _empty_failed_receipt(
     saves_p: Path | None,
     what: str,
     error: str,
+    ran: str = "built",
 ) -> dict[str, Any]:
-    """Minimal failed receipt written when a subprocess stage stops early."""
+    """Minimal failed receipt: a subprocess stage that stopped early, or
+    (`ran: skipped`) a stage not run because one before it failed."""
     return {
         "schema": RECEIPT_SCHEMA,
         "stage": stage_name,
         "mode": mode,
-        "ran": "built",
+        "ran": ran,
         "wall_s": wall_s,
         "standing": "failed",
         "inputs": {
@@ -2181,7 +2313,7 @@ def _finalize_build_receipt(
     stage_name: str,
     receipt_path: Path,
     st: StageContext,
-    app: App,
+    app: App | None,
     mode: str,
     params_hash: str,
     after_h: dict[str, str],
@@ -2191,22 +2323,37 @@ def _finalize_build_receipt(
     t0: float,
     emit: Callable[[str], None] | None = None,
 ) -> dict[str, Any]:
-    """Save a built stage's project (when non-failed) and write its receipt."""
+    """Save a built stage's project (when non-failed) and write its receipt.
+
+    A stage that saves a project hands the next one its project's input
+    hash (`outputs.project`); one that saves none hands it its receipt's
+    data (`outputs.data`, a digest): what it computed is its output, and a
+    rerun that computed the same is `rebuilt, unchanged`."""
     if st.standing != "failed" and saves_p is not None:
         saves_p.parent.mkdir(parents=True, exist_ok=True)
+        assert app is not None
         app.save_project(path=str(saves_p), force=True)
 
-    outputs = _safe_input_hashes(app, saves_p, st)
+    if app is not None:
+        outputs = _safe_input_hashes(app, saves_p, st)
+    else:
+        outputs = {"project": None, "documents": [], "saves": None}
+    try:
+        outputs["data"] = _sha256_text(_canonical_json(st.data))
+    except (TypeError, ValueError) as exc:
+        st.fail("data", f"the receipt's data is not plain JSON: {exc}")
+        outputs["data"] = None
     standing = st.standing
     output_file = (_stamp_output(saves_p)
                    if saves_p is not None and standing != "failed" else None)
 
-    prev_proj = (prev_receipt.get("outputs", {}).get("project")
-                 if prev_receipt else None)
+    key = "project" if saves_p is not None else "data"
+    prev_out = (prev_receipt.get("outputs", {}).get(key)
+                if prev_receipt else None)
     if (standing != "failed" and prev_receipt is not None
             and prev_receipt.get("standing") != "failed"
-            and prev_proj is not None
-            and outputs.get("project") == prev_proj):
+            and prev_out is not None
+            and outputs.get(key) == prev_out):
         ran = "rebuilt, unchanged"
     else:
         ran = "built"
@@ -2239,6 +2386,67 @@ def _finalize_build_receipt(
     else:
         print(line, flush=True)
     return receipt
+
+
+def _exec_code_memo(spec_json: str) -> int:
+    """StageContext.code_memo's child: import the function by name, run it
+    under the module trace, and pickle its value beside the SHA-256 of
+    every file under the watched roots it imported or read."""
+    import importlib
+    spec = json.loads(spec_json)
+    sys.path[:] = list(spec["sys_path"])
+    roots = [Path(r).resolve() for r in spec["roots"]]
+    out = Path(spec["out"]).resolve()
+    anchor = Path(spec["anchor"])
+    _ensure_audit_hook()
+    tracer = _TraceState()
+    _ACTIVE_TRACERS.append(tracer)
+    t_start = time.time()
+    try:
+        obj: Any = importlib.import_module(spec["module"])
+        for part in spec["qualname"].split("."):
+            obj = getattr(obj, part)
+        value = obj()
+    finally:
+        _ACTIVE_TRACERS.pop()
+    cands: set[Path] = set()
+    for raw in tracer.read:
+        sp = _source_path_for(raw)
+        if sp is not None:
+            cands.add(sp)
+    for mod in list(sys.modules.values()):
+        mf = getattr(mod, "__file__", None)
+        sp = _source_path_for(mf) if mf else None
+        if sp is not None:
+            cands.add(sp)
+    written = {p for p in (_source_path_for(w) for w in tracer.written)
+               if p is not None}
+    # (a stage's output it read, under `out`, is kept as well: the memo
+    # must not be answered once that output moved)
+    shas: dict[str, str] = {}
+    for p in sorted(cands):
+        if p in written or not (p.is_relative_to(out) or any(
+                p.is_relative_to(rt) for rt in roots)):
+            continue
+        if p.stat().st_mtime > t_start:
+            print(f"code_memo {spec['name']}: {p} edited while it ran; "
+                  "not kept", flush=True)
+            return 1
+        try:
+            key = p.relative_to(anchor).as_posix()
+        except ValueError:
+            key = str(p)
+        shas[key] = _sha256_file(p)
+    path = Path(spec["path"])
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f"{path.name}.tmp{os.getpid()}")
+    with tmp.open("wb") as f:
+        pickle.dump({"schema": CODE_MEMO_SCHEMA, "name": spec["name"],
+                     "digest": _sha256_text(_canonical_json(shas)),
+                     "files": shas}, f)
+        pickle.dump(value, f, protocol=pickle.HIGHEST_PROTOCOL)
+    os.replace(tmp, path)
+    return 0
 
 
 def _exec_stage_subprocess(spec_path: str) -> int:
@@ -2276,9 +2484,11 @@ def _exec_stage_subprocess(spec_path: str) -> int:
     else:
         sd = pipe._by_name[stage_name]
 
-    app = connect(int(spec["port"]))
+    # an app=False stage runs without the app: st.app refuses every use
+    app = connect(int(spec["port"])) if spec.get("app", True) else None
     st = StageContext(
-        pipe, sd, app, mode=mode, building=True,
+        pipe, sd, app if app is not None else cast(App, _NoApp(stage_name)),
+        mode=mode, building=True,
         params_val=spec["params"], saves_path=saves_path,
         prev_saves_exists=saves_path is not None and saves_path.exists(),
         prev_receipt=prev_receipt,
@@ -2292,7 +2502,8 @@ def _exec_stage_subprocess(spec_path: str) -> int:
     global _ACTIVE_CURRENT
     prev_cur = _ACTIVE_CURRENT
     _ACTIVE_CURRENT = st
-    app._remote.observer = st._observe_rpc
+    if app is not None:
+        app._remote.observer = st._observe_rpc
     push_observer(st._observe_rpc)
 
     sys.argv = [str(script_path), "--port", str(spec["port"])] + list(
@@ -2301,7 +2512,8 @@ def _exec_stage_subprocess(spec_path: str) -> int:
         sys.path.insert(0, str(pipeline_dir))
 
     try:
-        app.new()
+        if app is not None:
+            app.new()
         runpy.run_path(str(script_path), run_name="__main__")
     except SystemExit as exc:
         if exc.code not in (None, 0):
@@ -2310,7 +2522,8 @@ def _exec_stage_subprocess(spec_path: str) -> int:
         st.fail(stage_name, str(exc))
     finally:
         pop_observer(st._observe_rpc)
-        app._remote.observer = None
+        if app is not None:
+            app._remote.observer = None
         _ACTIVE_CURRENT = prev_cur
         _ACTIVE_TRACERS.pop()
 
@@ -2342,7 +2555,8 @@ def _exec_stage_subprocess(spec_path: str) -> int:
             t0=t0,
         )
     finally:
-        app.close()
+        if app is not None:
+            app.close()
     return 1 if receipt["standing"] == "failed" else 0
 
 
