@@ -694,7 +694,8 @@ exactly what the measure reads:
 A body's B-Rep is hashed as a reopened project reads it back, and a body
 read back from baked geometry carries the digest it was built with
 ([studies as jobs](../simulation/README.md#studies-as-jobs)), so evidence
-saved with the project reads current after the reopen.
+saved with the project reads current after the reopen
+([input hashes read the design](#input-hashes-read-the-design)).
 
 `max_plastic_strain` is a [plastic](../simulation/README.md#plasticity)
 study's peak equivalent plastic strain (unitless; 0 where nothing yielded),
@@ -730,6 +731,26 @@ Every hash also takes the values of every variable a bound's or a formula's
 expression reads. So a heavier camera makes the yoke's deflection requirement stale (its
 study's loads read `load_kg`) and leaves the base plate's CAM requirement
 current.
+
+### Input hashes read the design
+
+An input hash is a function of the design, never of the session that took
+it: saved, reopened, solved again or checked again, an unchanged design
+hashes as it did, so its evidence stays current. A solve writes its mates'
+values back (a loop's output DOF), so when nothing moved it writes back
+exactly what it was given: a ball mate's rotation, normalized again on
+every solve, changed its last digit each time, and merely opening a
+suspension's tab (which solves it) turned every row over it, and over each
+assembly placing it, stale (`A ball a loop already closes is solved to
+exactly what it was`, tests/test_assembly_loops.cpp).
+
+A row is still stale when the design did change after its evidence was
+taken, however little the change touches what it measured: a material, a
+mass override or a part's source changes the part's key, and an occurrence
+added to an assembly changes every motion study over it. A pipeline that
+records evidence in one stage and edits the design in a later one checks
+again after its last edit (the FS car's `car_joints`:
+generators/fs_ev/README.md#the-cars-stages).
 
 ## States
 

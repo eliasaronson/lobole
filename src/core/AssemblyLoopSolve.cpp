@@ -277,10 +277,16 @@ std::vector<LoopMate> ApplyQ(const std::vector<LoopMate>& seed,
       m.dy = q[c + 1];
       m.rotation = q[c + 2];
       break;
-    case MateType::Ball:
-      m.ballRotation = glm::normalize(
-          seed[i].ballRotation * ExpSo3(glm::dvec3(q[c], q[c + 1], q[c + 2])));
+    case MateType::Ball: {
+      // No step leaves the seed as it is, bit for bit: normalized again, its
+      // last digit moved on every solve, and the solve writes it back, so a
+      // converged loop changed the assembly's input key each time it was
+      // solved (docs/requirements/README.md#input-hashes-read-the-design).
+      const glm::dvec3 w(q[c], q[c + 1], q[c + 2]);
+      if (w != glm::dvec3(0.0))
+        m.ballRotation = glm::normalize(seed[i].ballRotation * ExpSo3(w));
       break;
+    }
     case MateType::Fastened:
       break;
     }

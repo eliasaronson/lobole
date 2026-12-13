@@ -1297,6 +1297,42 @@ TEST_CASE("A ball's cone holds a loop at its tilt",
   CHECK_THAT(tilt(narrow.solved[0]), WithinAbs(20.0, 1e-6));
 }
 
+TEST_CASE("A ball a loop already closes is solved to exactly what it was",
+          "[assembly][solve][loops]") {
+  // A converged loop takes no step, and a ball must come back bit for bit:
+  // the solve writes its mates back, and a quaternion normalized again
+  // moved its last digit on every solve, so each re-solve of a suspension
+  // (two ball joints in loops) changed the assembly's input key and turned
+  // every requirement over it stale with nothing changed
+  // (docs/requirements/README.md#input-hashes-read-the-design).
+  const glm::dquat at(0.9445758498150831, 8.326672684688677e-17,
+                      1.6653345369377353e-16, 0.3282932590628597);
+  assembly::LoopProblem p;
+  assembly::LoopMate ball;
+  ball.id = 1;
+  ball.type = MateType::Ball;
+  ball.aOcc = 10;
+  ball.bOcc = 20;
+  ball.flipped = false;
+  ball.ballRotation = at;
+  p.mates.push_back(ball);
+  p.mates.push_back(
+      Fastened(2, 10, glm::mat4_cast(at) * AtX(50.0), 20, AtX(50.0)));
+  p.tree.push_back({0, 10, 20, false});
+  p.cut.push_back(1);
+  p.anchor.emplace_back(10, glm::dmat4(1.0));
+  for (int i = 0; i < 3; i++) {
+    const assembly::LoopSolution s = assembly::SolveLoops(p);
+    REQUIRE(s.converged);
+    const glm::dquat got = s.solved[0].ballRotation;
+    CHECK(got.w == at.w);
+    CHECK(got.x == at.x);
+    CHECK(got.y == at.y);
+    CHECK(got.z == at.z);
+    p.mates[0].ballRotation = got;
+  }
+}
+
 TEST_CASE("Solve names the limit that holds a loop on its mate, and a motion "
           "study stops at it",
           "[assembly][solve][loops][limits][motion]") {
