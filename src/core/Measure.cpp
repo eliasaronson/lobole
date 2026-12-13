@@ -52,6 +52,8 @@
 #include <BRepTopAdaptor_FClass2d.hxx>
 #include <BRep_Builder.hxx>
 #include <BRep_Tool.hxx>
+#include <BndLib_Add3dCurve.hxx>
+#include <BndLib_AddSurface.hxx>
 #include <Bnd_Box.hxx>
 #include <Bnd_OBB.hxx>
 #include <ElCLib.hxx>
@@ -64,7 +66,15 @@
 #include <GeomAPI_ProjectPointOnSurf.hxx>
 #include <GeomAbs_CurveType.hxx>
 #include <GeomAbs_SurfaceType.hxx>
+#include <GeomAdaptor_Curve.hxx>
+#include <GeomAdaptor_Surface.hxx>
+#include <GeomConvert.hxx>
 #include <GeomLProp_SLProps.hxx>
+#include <Geom_BSplineCurve.hxx>
+#include <Geom_BSplineSurface.hxx>
+#include <Geom_BezierCurve.hxx>
+#include <Geom_BezierSurface.hxx>
+#include <Geom_Curve.hxx>
 #include <Geom_Surface.hxx>
 #include <Precision.hxx>
 #include <ShapeAnalysis_ShapeTolerance.hxx>
@@ -2494,6 +2504,247 @@ bool CavityReachesOutside(const TopoDS_Shape& s) {
   return false;
 }
 
+// Boxes round the pieces of an edge's curve or a face's surface, split in
+// halves of their parameter range on demand: what lets the tolerance watch
+// below rule out a pair whose whole boxes overlap but whose shapes are far
+// apart -- the flanks of a modelled thread, each inside the others' boxes,
+// where every exact distance (BRepExtrema, a global search over two helical
+// B-splines) cost up to 70 ms and the check after one fillet 7-18 s.
+// Every piece's box contains the piece: a B-spline (a Bezier is made one)
+// is cut to the piece (Segment) and boxed by its poles, whose hull holds it
+// -- BndLib boxes a sub-range of a B-spline surface by the poles of its whole
+// knot span, which stops shrinking at one span; a line, conic or plane,
+// cylinder, cone, sphere or torus patch is boxed exactly by BndLib. Any other
+// curve or surface is boxed by sampling, which does not bound it, so it is
+// never split and the pair goes to the exact distance as before.
+class PieceBoxes {
+public:
+  static PieceBoxes Point(const Bnd_Box& box) {
+    PieceBoxes t;
+    t.nodes_.push_back(Node{box, 0, 0, 0, 0, -1, true, {}, {}});
+    return t;
+  }
+  static PieceBoxes Edge(const TopoDS_Edge& e, const Bnd_Box& whole) {
+    PieceBoxes t;
+    t.isCurve_ = true;
+    Node root{whole, 0, 0, 0, 0, -1, true, {}, {}};
+    try {
+      double f = 0.0, l = 0.0;
+      TopLoc_Location loc;
+      Handle(Geom_Curve) c = BRep_Tool::Curve(e, loc, f, l);
+      if (!c.IsNull() && l > f) {
+        if (!loc.IsIdentity())
+          c = Handle(Geom_Curve)::DownCast(
+              c->Transformed(loc.Transformation()));
+        root.u1 = f;
+        root.u2 = l;
+        t.curve_.Load(c, f, l);
+        switch (t.curve_.GetType()) {
+        case GeomAbs_Line:
+        case GeomAbs_Circle:
+        case GeomAbs_Ellipse:
+          root.leaf = false;
+          break;
+        case GeomAbs_BSplineCurve:
+        case GeomAbs_BezierCurve:
+          root.curve = BSplinePiece(c, f, l);
+          root.leaf = root.curve.IsNull();
+          break;
+        default:
+          break;
+        }
+      }
+    } catch (const Standard_Failure&) {
+      root.leaf = true;
+    }
+    t.nodes_.push_back(root);
+    return t;
+  }
+  static PieceBoxes Face(const TopoDS_Face& face, const Bnd_Box& whole) {
+    PieceBoxes t;
+    Node root{whole, 0, 0, 0, 0, -1, true, {}, {}};
+    try {
+      BRepTools::UVBounds(face, root.u1, root.u2, root.v1, root.v2);
+      TopLoc_Location loc;
+      Handle(Geom_Surface) s = BRep_Tool::Surface(face, loc);
+      if (!s.IsNull() && root.u2 > root.u1 && root.v2 > root.v1) {
+        if (!loc.IsIdentity())
+          s = Handle(Geom_Surface)::DownCast(
+              s->Transformed(loc.Transformation()));
+        t.surface_.Load(s, root.u1, root.u2, root.v1, root.v2);
+        switch (t.surface_.GetType()) {
+        case GeomAbs_Plane:
+        case GeomAbs_Cylinder:
+        case GeomAbs_Cone:
+        case GeomAbs_Sphere:
+        case GeomAbs_Torus:
+          root.leaf = false;
+          break;
+        case GeomAbs_BSplineSurface:
+        case GeomAbs_BezierSurface:
+          root.surface = BSplinePiece(s, root.u1, root.u2, root.v1, root.v2);
+          root.leaf = root.surface.IsNull();
+          break;
+        default:
+          break;
+        }
+      }
+    } catch (const Standard_Failure&) {
+      root.leaf = true;
+    }
+    t.nodes_.push_back(root);
+    return t;
+  }
+
+  // False when no piece of `a` comes within `tol` of a piece of `b`, so
+  // the shapes do not either; true when some pair might, for the exact
+  // distance to answer.
+  static bool MayComeWithin(PieceBoxes& a, PieceBoxes& b, double tol) {
+    return Within(a, 0, 0, b, 0, 0, tol);
+  }
+
+private:
+  struct Node {
+    Bnd_Box box;
+    double u1, u2, v1, v2;
+    int child; // the first of its two halves; -1 while unsplit
+    bool leaf; // never split
+    Handle(Geom_BSplineCurve) curve;     // a B-spline edge's piece
+    Handle(Geom_BSplineSurface) surface; // a B-spline face's patch
+  };
+  static constexpr int kMaxDepth = 10;
+
+  // A non-periodic B-spline copy of `c` cut to [f, l], or null when the
+  // range is not inside the curve's own: Segment past a B-spline's ends
+  // reads outside its knots (a SIGSEGV, not an exception).
+  static Handle(Geom_BSplineCurve)
+      BSplinePiece(const Handle(Geom_Curve) & c, double f, double l) {
+    Handle(Geom_BSplineCurve) b;
+    if (auto bs = Handle(Geom_BSplineCurve)::DownCast(c))
+      b = Handle(Geom_BSplineCurve)::DownCast(bs->Copy());
+    else if (auto bz = Handle(Geom_BezierCurve)::DownCast(c))
+      b = GeomConvert::CurveToBSplineCurve(bz);
+    if (b.IsNull())
+      return {};
+    if (b->IsPeriodic())
+      b->SetNotPeriodic();
+    const double eps = Precision::PConfusion();
+    if (f < b->FirstParameter() - eps || l > b->LastParameter() + eps)
+      return {};
+    b->Segment(std::max(f, b->FirstParameter()),
+               std::min(l, b->LastParameter()));
+    return b;
+  }
+  static Handle(Geom_BSplineSurface)
+      BSplinePiece(const Handle(Geom_Surface) & s, double u1, double u2,
+                   double v1, double v2) {
+    Handle(Geom_BSplineSurface) b;
+    if (auto bs = Handle(Geom_BSplineSurface)::DownCast(s))
+      b = Handle(Geom_BSplineSurface)::DownCast(bs->Copy());
+    else if (auto bz = Handle(Geom_BezierSurface)::DownCast(s))
+      b = GeomConvert::SurfaceToBSplineSurface(bz);
+    if (b.IsNull())
+      return {};
+    if (b->IsUPeriodic())
+      b->SetUNotPeriodic();
+    if (b->IsVPeriodic())
+      b->SetVNotPeriodic();
+    double bu1, bu2, bv1, bv2;
+    b->Bounds(bu1, bu2, bv1, bv2);
+    const double eps = Precision::PConfusion();
+    if (u1 < bu1 - eps || u2 > bu2 + eps || v1 < bv1 - eps || v2 > bv2 + eps)
+      return {};
+    b->Segment(std::max(u1, bu1), std::min(u2, bu2), std::max(v1, bv1),
+               std::min(v2, bv2));
+    return b;
+  }
+
+  static void AddPoles(const Handle(Geom_BSplineCurve) & c, Bnd_Box& box) {
+    for (int i = 1; i <= c->NbPoles(); ++i)
+      box.Add(c->Pole(i));
+  }
+  static void AddPoles(const Handle(Geom_BSplineSurface) & s, Bnd_Box& box) {
+    for (int i = 1; i <= s->NbUPoles(); ++i)
+      for (int j = 1; j <= s->NbVPoles(); ++j)
+        box.Add(s->Pole(i, j));
+  }
+
+  // Node `i`'s first half (split once, kept), or -1 when it is not split.
+  int Split(int i, int depth) {
+    if (nodes_[i].leaf || depth >= kMaxDepth)
+      return -1;
+    if (nodes_[i].child >= 0)
+      return nodes_[i].child;
+    const Node n = nodes_[i];
+    Node lo = n, hi = n;
+    // A surface's patch halves u at an even depth and v at an odd one.
+    if (isCurve_ || depth % 2 == 0)
+      lo.u2 = hi.u1 = 0.5 * (n.u1 + n.u2);
+    else
+      lo.v2 = hi.v1 = 0.5 * (n.v1 + n.v2);
+    try {
+      for (Node* p : {&lo, &hi}) {
+        p->box = Bnd_Box();
+        if (!n.curve.IsNull()) {
+          p->curve = Handle(Geom_BSplineCurve)::DownCast(n.curve->Copy());
+          p->curve->Segment(p->u1, p->u2);
+          AddPoles(p->curve, p->box);
+        } else if (!n.surface.IsNull()) {
+          p->surface = Handle(Geom_BSplineSurface)::DownCast(n.surface->Copy());
+          p->surface->Segment(p->u1, p->u2, p->v1, p->v2);
+          AddPoles(p->surface, p->box);
+        } else if (isCurve_) {
+          BndLib_Add3dCurve::Add(curve_, p->u1, p->u2, 0.0, p->box);
+        } else {
+          BndLib_AddSurface::Add(surface_, p->u1, p->u2, p->v1, p->v2, 0.0,
+                                 p->box);
+        }
+        if (p->box.IsVoid())
+          throw Standard_Failure("a piece with no box");
+        p->box.Enlarge(Precision::Confusion());
+      }
+    } catch (const Standard_Failure&) {
+      nodes_[i].leaf = true;
+      return -1;
+    }
+    // The parent's own copy is no longer needed once it has halves.
+    nodes_[i].curve.Nullify();
+    nodes_[i].surface.Nullify();
+    nodes_[i].child = static_cast<int>(nodes_.size());
+    nodes_.push_back(lo);
+    nodes_.push_back(hi);
+    return nodes_[i].child;
+  }
+
+  static bool Within(PieceBoxes& a, int ia, int da, PieceBoxes& b, int ib,
+                     int db, double tol) {
+    if (a.nodes_[ia].box.Distance(b.nodes_[ib].box) > tol)
+      return false;
+    // Split the side with the larger box, or the other when it cannot be.
+    const bool aFirst =
+        a.nodes_[ia].box.SquareExtent() >= b.nodes_[ib].box.SquareExtent();
+    for (const bool splitA : {aFirst, !aFirst}) {
+      if (splitA) {
+        const int c = a.Split(ia, da);
+        if (c >= 0)
+          return Within(a, c, da + 1, b, ib, db, tol) ||
+                 Within(a, c + 1, da + 1, b, ib, db, tol);
+      } else {
+        const int c = b.Split(ib, db);
+        if (c >= 0)
+          return Within(a, ia, da, b, c, db + 1, tol) ||
+                 Within(a, ia, da, b, c + 1, db + 1, tol);
+      }
+    }
+    return true;
+  }
+
+  std::vector<Node> nodes_;
+  bool isCurve_ = false;
+  GeomAdaptor_Curve curve_;
+  GeomAdaptor_Surface surface_;
+};
+
 // Every vertex and edge whose tolerance passes `kLooseTol` and reaches a
 // face or edge it does not bound; the first only when `firstOnly`.
 std::vector<LooseTolerance>
@@ -2538,6 +2789,20 @@ CollectLooseTolerances(const TopoDS_Shape& s,
     }
     BRepBndLib::Add(e, edgeBoxes[idx]);
   }
+  // Each face's and edge's piece boxes, made when a pair first needs them.
+  std::vector<std::optional<PieceBoxes>> facePieces(faces.size());
+  std::vector<std::optional<PieceBoxes>> edgePieces(edgeBoxes.size());
+  const auto faceTree = [&](size_t fi) -> PieceBoxes& {
+    if (!facePieces[fi])
+      facePieces[fi] = PieceBoxes::Face(faces[fi], faceBoxes[fi]);
+    return *facePieces[fi];
+  };
+  const auto edgeTree = [&](size_t ei) -> PieceBoxes& {
+    if (!edgePieces[ei])
+      edgePieces[ei] = PieceBoxes::Edge(
+          TopoDS::Edge(edges(static_cast<int>(ei) + 1)), edgeBoxes[ei]);
+    return *edgePieces[ei];
+  };
 
   TopTools_IndexedDataMapOfShapeListOfShape vEdges;
   TopTools_IndexedDataMapOfShapeListOfShape vFaces;
@@ -2560,7 +2825,7 @@ CollectLooseTolerances(const TopoDS_Shape& s,
   const auto checkSub = [&](const TopoDS_Shape& sub, const std::string& kind,
                             int edgeIdx, double tol,
                             const std::optional<glm::dvec3>& vertexPos,
-                            const Bnd_Box& subBox,
+                            const Bnd_Box& subBox, PieceBoxes& subPieces,
                             const TopTools_MapOfShape& incFaces,
                             const TopTools_MapOfShape& incEdges) {
     if (subBox.IsVoid())
@@ -2573,7 +2838,8 @@ CollectLooseTolerances(const TopoDS_Shape& s,
 
     for (size_t fi = 0; fi < faces.size(); fi++) {
       if (incFaces.Contains(faces[fi]) || faceBoxes[fi].IsVoid() ||
-          subBox.Distance(faceBoxes[fi]) > tol)
+          subBox.Distance(faceBoxes[fi]) > tol ||
+          !PieceBoxes::MayComeWithin(subPieces, faceTree(fi), tol))
         continue;
       try {
         BRepExtrema_DistShapeShape dist(sub, faces[fi], Extrema_ExtFlag_MIN);
@@ -2595,7 +2861,8 @@ CollectLooseTolerances(const TopoDS_Shape& s,
     for (int ei = 0; ei < edges.Extent(); ei++) {
       const size_t idx = static_cast<size_t>(ei);
       if (edgeDegenerated[idx] || incEdges.Contains(edges(ei + 1)) ||
-          edgeBoxes[idx].IsVoid() || subBox.Distance(edgeBoxes[idx]) > tol)
+          edgeBoxes[idx].IsVoid() || subBox.Distance(edgeBoxes[idx]) > tol ||
+          !PieceBoxes::MayComeWithin(subPieces, edgeTree(idx), tol))
         continue;
       try {
         BRepExtrema_DistShapeShape dist(sub, edges(ei + 1),
@@ -2650,7 +2917,8 @@ CollectLooseTolerances(const TopoDS_Shape& s,
     addAncestors(vFaces, v, incFaces);
     addAncestors(vEdges, v, incEdges);
     const gp_Pnt p = BRep_Tool::Pnt(v);
-    checkSub(v, "vertex", -1, tol, glm::dvec3(p.X(), p.Y(), p.Z()), vBox,
+    PieceBoxes point = PieceBoxes::Point(vBox);
+    checkSub(v, "vertex", -1, tol, glm::dvec3(p.X(), p.Y(), p.Z()), vBox, point,
              incFaces, incEdges);
   }
 
@@ -2670,7 +2938,8 @@ CollectLooseTolerances(const TopoDS_Shape& s,
       addAncestors(vEdges, vx.Current(), incEdges);
     }
     checkSub(e, "edge", i - 1, tol, std::nullopt,
-             edgeBoxes[static_cast<size_t>(i - 1)], incFaces, incEdges);
+             edgeBoxes[static_cast<size_t>(i - 1)],
+             edgeTree(static_cast<size_t>(i - 1)), incFaces, incEdges);
   }
   return out;
 }

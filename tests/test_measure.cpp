@@ -17,6 +17,7 @@
 #include <BRepAdaptor_Surface.hxx>
 #include <BRepAlgoAPI_Cut.hxx>
 #include <BRepAlgoAPI_Fuse.hxx>
+#include <BRepBndLib.hxx>
 #include <BRepBuilderAPI_Copy.hxx>
 #include <BRepBuilderAPI_MakeEdge.hxx>
 #include <BRepBuilderAPI_MakeFace.hxx>
@@ -38,6 +39,7 @@
 #include <BRepPrimAPI_MakeSphere.hxx>
 #include <BRepPrimAPI_MakeTorus.hxx>
 #include <BRep_Builder.hxx>
+#include <Bnd_Box.hxx>
 #include <GProp_GProps.hxx>
 #include <TopExp.hxx>
 #include <TopExp_Explorer.hxx>
@@ -2271,6 +2273,44 @@ TEST_CASE("check_geometry reports loose tolerances without failing validity",
   CHECK(plainRep.valid);
   CHECK(plainRep.loose.empty());
   CHECK(plainRep.maxToleranceMm == 0.0);
+}
+
+// The tolerance watch rules a pair out by boxes round pieces of each curve
+// and surface (a B-spline cut to the piece and boxed by its poles) before it
+// asks the exact distance; a box that did not hold its piece would drop a
+// loose entry. A B-spline tube with a 1 mm wall: its outer top rim, loose
+// by just over the wall, reaches the inner wall; by just under, nothing.
+TEST_CASE("the tolerance watch finds a loose edge across a B-spline wall, "
+          "and no further",
+          "[measure]") {
+  const TopoDS_Shape tube =
+      BRepAlgoAPI_Cut(BRepPrimAPI_MakeCylinder(5.0, 10.0).Shape(),
+                      BRepPrimAPI_MakeCylinder(4.0, 10.0).Shape())
+          .Shape();
+  const auto looseBy = [&](double tol) {
+    BRepBuilderAPI_NurbsConvert nurbs(tube, true);
+    const TopoDS_Shape s = nurbs.Shape();
+    BRep_Builder bb;
+    bool set = false;
+    for (TopExp_Explorer ex(s, TopAbs_EDGE); ex.More() && !set; ex.Next()) {
+      const TopoDS_Edge& e = TopoDS::Edge(ex.Current());
+      Bnd_Box box;
+      BRepBndLib::Add(e, box, false);
+      double x0, y0, z0, x1, y1, z1;
+      box.Get(x0, y0, z0, x1, y1, z1);
+      if (z0 > 9.9 && x1 - x0 > 9.9) { // the outer rim at the top
+        bb.UpdateEdge(e, tol);
+        for (TopExp_Explorer v(e, TopAbs_VERTEX); v.More(); v.Next())
+          bb.UpdateVertex(TopoDS::Vertex(v.Current()), tol);
+        set = true;
+      }
+    }
+    REQUIRE(set);
+    const Measure::GeometryChecks watch{.tolerances = true};
+    return Measure::CheckGeometry(CADShape(s), watch).loose;
+  };
+  CHECK_FALSE(looseBy(1.05).empty());
+  CHECK(looseBy(0.95).empty());
 }
 
 TEST_CASE("A single solid whose shell crosses itself fails deep "

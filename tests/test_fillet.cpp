@@ -882,3 +882,26 @@ TEST_CASE("A round that ends on a tangent seam is refused and names it",
     }
   }
 }
+
+// golden/v44-sweep-guide: a chamfer on the sweep's edge leaves a periodic
+// B-spline face whose UV bounds cross its seam. The tolerance watch's piece
+// boxes cut a B-spline to a face's bounds, and a cut past a B-spline's ends
+// read outside its knots (SIGSEGV in Geom_BSplineSurface::segment); such a
+// face is now left whole, for the exact distance.
+TEST_CASE("The tolerance watch survives a periodic B-spline face across its "
+          "seam",
+          "[fillet][measure]") {
+  auto doc = testio::Load(std::string(TestSourceDir()) +
+                          "/tests/golden/v44-sweep-guide.json");
+  REQUIRE(doc != nullptr);
+  REQUIRE(doc->Regenerate());
+  doc->AddFeature(std::make_unique<FilletFeature>(
+      "Chamfer", std::vector<ElementRef>{{4, "4/face2;U0"}}, 0.05,
+      EdgeBlendOp::Chamfer));
+  doc->Regenerate();
+  for (const Body& b : doc->GetBodies()) {
+    const Measure::GeometryChecks watch{.tolerances = true};
+    const Measure::GeometryReport r = Measure::CheckGeometry(b.shape, watch);
+    CHECK(r.valid);
+  }
+}

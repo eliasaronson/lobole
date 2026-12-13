@@ -1397,7 +1397,13 @@ own result on it, past 1e-3 mm
 validity check every regeneration runs (`Measure::CheckGeometry` without
 `GeometryChecks::tolerances`, after a boolean, a sweep, an import) skips
 it, since it costs a distance query per loose sub-shape against every face
-and edge near it. What would set its thresholds is
+and edge near it. "Near" is not the whole boxes: the flanks of a modelled
+thread each lie inside the others' boxes, and an exact distance between
+two helical B-splines is a global search, so a check after one fillet on a
+thread took 7-18 s. A pair is asked only when boxes round halves of each
+curve's and surface's parameter range, split on demand, still come within
+the tolerance; a B-spline piece is cut out and boxed by its poles, which
+hold it (any curve or surface BndLib cannot bound is not split). What would set its thresholds is
 [a plan](../plans/kernel-case-corpus.md). Passing `deep: true` runs
 `BOPAlgo_ArgumentAnalyzer`'s self-interference check on a non-destructive copy
 under a budget (`10 s` per body), answering `deep: {checked, reasons}` per body
