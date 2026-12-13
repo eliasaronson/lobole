@@ -248,6 +248,8 @@ cannot take parts from another ([importing parts](../../docs/plans/import-parts.
 | `fs_wheel.py` | the steering wheel's layout: its D plate, grips, buttons, rotary, paddles and connector, and its swept reach against the round rim the frame was drawn for |
 | `fs_wing_brace.py` | the rear wing's crossed stays, and the lateral load case both wings are checked under (the aero stage's studies) |
 | `closeups.py` | close-up renders of each subsystem (`scratch/fs_ev/<prefix>_<view>.png`), to look at against photographs |
+| `fs_skeleton.py` (+ `skeleton_moves.json`) | the skeleton: the hardpoints as project variables and the `Skeleton` part's Frames on them (`sync`, `read`), a part's shape on them (`Anchors`), the record of what stayed computed and `--stale`, `--pull` of a GUI edit back into the generator ([the skeleton](#the-skeleton)) |
+| `skeleton_follow.py` | a hardpoint moved 5 mm in a copy of a project and set back: what changed, what is stale, what moved, what the edit's answer named, and what a variable nothing reads costs ([the skeleton](#the-skeleton)) |
 | `prestudy_skeleton.py` | how far the app carries a skeleton today: one front wishbone rebuilt on hardpoint variables in a copy of `corner_on_suspension.lob`, a pickup moved over RPC and in the Variables panel, and the floor and ceiling of a variable edit on a copy of `car.lob`; writes `scratch/fs_ev/prestudy-skeleton.md` ([skeleton modelling](../../docs/plans/skeleton-modelling.md)) |
 | `mount_views.py` | a close-up of every suspension tab on the frame, from the joints themselves (`scratch/fs_ev/<prefix>_<corner>_<joint>.png`) |
 | `fs_folders.py` | the bottom tab bar's folders: every stage files its tabs by subsystem before it saves ([Folders](#folders)) |
@@ -321,12 +323,12 @@ documents it read:
 | stage | project | declares |
 |---|---|---|
 | `frame` | `frame.lob` | `Frame and templates` (the beam rows and T 3.16.1 the frame part) |
-| `suspension` | `suspension.lob` | app rows only (T 2.5.1's travel) |
+| `suspension` | `suspension.lob` | app rows (T 2.5.1's travel); its static numbers against `fs_hardpoints.TARGETS` (no rule) on the variable that carries each and the axle's hardpoints ([the skeleton](#the-skeleton)) |
 | `corner` | `corner.lob` | both suspensions' assemblies and their motion studies |
 | `accumulator` | `accumulator.lob` | `Accumulator in frame`, and its structural study for EV 5.5.8 |
 | `controls` | `controls.lob` | `Cockpit` |
 | `aero` | `aero.lob` | `Aero in the car`; the panels' edge radii as numbers (mm, at least the rule's) on each panel |
-| `car_rules` | `car.lob` | the car's mass and tilt lines and the dynamics on `Car with driver` (the dynamics also on `susp_{f,r}_rc_height_mm` and `susp_{f,r}_anti_pct`), the checks on `Car` |
+| `car_rules` | `car.lob` | the car's mass and tilt lines and the dynamics on `Car with driver` (the dynamics also on `susp_{f,r}_rc_height_mm`, `susp_{f,r}_anti_pct` and every hardpoint they came from), the checks on `Car` |
 | `equipment` | `equipment.lob` | `Team equipment` |
 | `systems` | `systems.lob` | `Car` |
 
@@ -349,10 +351,116 @@ app-measured rows that went stale while it built the other axle before
 it records them.
 
 What a row declared is what makes it stale: in `car.lob`, raising
-`susp_f_rc_height_mm` moves the input hash of the 32 dynamics rows and of
-no other reported row (the tilt, mass and checks rows read only the
-assembly), and the suspension's own `front rc_height_mm` expression row
-turns `fail`.
+`susp_f_rc_height_mm` moves the input hash of the 32 dynamics rows and the
+suspension's own `front rc_height_mm` row, and of no other reported row
+(the tilt, mass and checks rows read only the assembly); moving a front
+hardpoint turns the front axle's nine numbers stale and the dynamics with
+them.
+
+## The skeleton
+
+The car is becoming a top-down model ([skeleton
+modelling](../../docs/plans/skeleton-modelling.md) holds the areas left):
+Python still searches, but writes its answer as project variables and the
+`Skeleton` part's Frames, and the parts read them live, so a hardpoint
+moved in the app regenerates what stands on it and the app says what no
+longer holds. The suspension is converted; the frame, the systems and the
+rest are still baked.
+
+- **The variables are the design.** `fs_skeleton.py` writes one project
+  variable per coordinate of each suspension point,
+  `hp_<f|r>_<point>_<x|y|z>` (the left side, car frame, mm, six decimals;
+  the right side is its mirror): the pickups (`lca_f`, `lca_r`, `uca_f`,
+  `uca_r`), the ball joints, the tie rod's ends, the pushrod's lower end,
+  the rocker's pivot and its three eyes, the damper's frame eye, the ARB's
+  journal and arm end, the wheel centre, and the rocker's and the wheel's
+  axes as a second point 100 mm along each (`rkx`, `wcx`), so every
+  number the search chose is a point a person can drag. The suspension
+  stage writes them (`sync`: only what differs, in one batch) and reads
+  them back (`read`) before it builds or measures anything, so the Python
+  beside the live parts reads the numbers the parts do.
+- **The `Skeleton`** is a reference part (no BOM row, no mass, no clash)
+  with a `through` Frame per point and side, `<f|r>_<point>_<L|R>`: its
+  origin on the point's variables, Z toward a neighbour, X to another's
+  side (`fs_skeleton.ORIENT`: a pivot toward the other pivot of its
+  wishbone, a ball joint toward the other along the kingpin). It is placed
+  fixed at the identity in `susp_front` and `susp_rear`. `sync` adds a
+  missing Frame and never deletes or recreates one: the ids are what the
+  mates name. Both axles' Frames are added before anything is built.
+- **A part takes its shape from the variables.** `Builder.part(name, axle,
+  anchors)` gives the part its own copy of the Skeleton's Frames at the
+  points it joins (`@lca_f L`), and from then on every Frame of the part is
+  an Offset of the nearest one, every sketch stands on such a Frame and
+  every path's point is one (`fs_skeleton.Anchors`): with no variable moved
+  each feature is where the literals put it, and a moved point carries what
+  is nearest it, turned as its neighbours turn its Frame, and stretches a
+  path that runs to another point. The wishbones, the links, the upright
+  stand-ins, the rockers, the dampers' halves, the ARB's arms, the rack and
+  the chassis stand-in's mate Frames stand on their points.
+- **A part takes its place from the skeleton through a mate.** Each of the
+  30 frame tabs carries a Frame where the Skeleton's Frame of its point
+  stands and is fastened to it in its suspension, no longer fixed; what
+  the tab carries follows it. Every joint's bought parts (bearings, rod
+  ends, bolts, washers, nuts) are fastened to a Frame `j <joint> <side>` in
+  each part the joint joins, not to its origin, so they follow the joint's
+  point when the part's shape moves it.
+- **What stays computed is recorded.** A tab's ears, notches and cope to
+  its tube, the rocker's plates' outline, the dampers' lengths, the
+  spring's helix (a helix has no path on Frames), the pushrod's clevis on
+  the lower wishbone and the chassis stand-in's tubes are Python's. The
+  suspension stage records per part the variables it follows (`follows`)
+  and the ones its baked rest was computed from, with their values
+  (`computed`), in its receipt (`skeleton`) and in
+  `scratch/fs_ev/skeleton.json`; `fs_skeleton.py --stale [PROJECT.lob]`
+  (or `--port P` for an open instance) lists the parts whose computed
+  values no longer match the project's variables: the parts that did not
+  follow.
+- **The numbers stay Python's and read stale.** The suspension's roll
+  centres, anti, KPI, scrub, caster, trail and Ackermann are `reported`
+  rows on the variable that carries each and on the axle's hardpoints, and
+  the car's dynamics rows declare every hardpoint beside the four
+  suspension variables they read (`stage_car_rules.DYN_VARIABLES`): a point
+  moved turns them stale, where the expression rows they replace read the
+  old number as true. The `motion_value` rows (camber and its gain, bump
+  steer, the motion ratio, T 2.5.1's travel) re-read the studies and
+  answer the new geometry by themselves.
+- **A GUI edit back into the generator.** `fs_skeleton.py --pull --port P`
+  writes the hardpoints the open project holds that differ from the
+  search's into `skeleton_moves.json`, which `fs_suspension.corner_geometry`
+  puts over the search's answer: a file the pipeline hashes, so the stages
+  that read the suspension rerun from it. The stages keep starting from a
+  new project, as before: their builds are deterministic, so a rebuilt
+  suspension has the same feature, occurrence and mate ids as the last,
+  and the pipeline's freshness and hand-on are unchanged.
+
+`skeleton_follow.py --port P [--project scratch/fs_ev/car.lob]` holds a
+copy of a project to it: each of a fixed set of points (a front inboard
+pickup, a lower ball joint, a rocker eye, a rear pickup, a damper eye)
+moved 5 mm by `set_variable` and set back; every part the record says
+reads the variable changed its input hash or is on `--stale`'s list, no
+other part changed, every occurrence on a moved Skeleton Frame moved
+without a solve, the edit's own answer names the requirements it turned
+stale, and set back every part's hash and every occurrence's placement
+returns (an assembly whose loop the solver closed again from the moved
+state lands within its tolerance, not on the same bits, so its hash alone
+is reported, not failed); then a variable nothing reads re-meshes nothing.
+A route's part re-solves round what moved by itself and is listed apart
+(`routes_resolved`), as are the requirement rows each edit turned and
+whether they came back. `--solve` solves the top assembly after each edit
+and fails a joint held apart that the edit's own answer did not name.
+`skeleton_follow.py gui --port Q` does the first point through the
+Variables panel of a windowed instance.
+
+On the car a 5 mm move costs 2-4.5 s wall (most of it the routes), on the
+suspension alone 0.1-0.7 s, and a variable nothing reads about 0.1 s. A
+front inboard pickup moved changes the two wishbones it holds, moves its
+four tabs and re-solves ten routes (the brake lines and hoses, the phase
+cables, the motor's coolant), and turns 58 rows stale: the axle's nine
+numbers, the 32 dynamics rows, twelve bolt contacts and five rules that
+read the track and ride (T 2.2.1, T 2.8.3, T 2.9.3, T 10.2.1, T 10.2.4).
+A solve after it reports the frame tabs the move holds off their tubes,
+by name, in the edit's answer: the frame is still baked
+([skeleton modelling](../../docs/plans/skeleton-modelling.md), area 2).
 
 ## How the car is put together
 
