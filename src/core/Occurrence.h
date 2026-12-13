@@ -611,6 +611,11 @@ struct Opening {
   // Two outlines of one panel with less material between them are made
   // one. Unset: twice the panel's thickness there.
   std::optional<double> minWebMm;
+  // A motion study of this assembly (its id; 0: none): the cut passes what
+  // passes at every pose of it as well as where things stand
+  // (docs/assemblies/routing.md#an-opening-over-a-motion).
+  uint64_t study = 0;
+  std::optional<OpeningAllowance> allowance;
 
   // Transient (never saved). `error`: why it does not solve where things
   // now stand -- the feature keeps its last outline. `solvedKey`: the hash

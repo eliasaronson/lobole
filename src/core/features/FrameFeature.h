@@ -50,6 +50,9 @@ struct FrameRoute {
   ExprValue boreMm;
   std::optional<ExprValue> stubMm;
   std::optional<ExprValue> internalMm;
+  // A grommet's: the hole in a panel it is fitted in
+  // (docs/assemblies/routing.md#allowance-and-the-grommet).
+  std::optional<ExprValue> panelHoleMm;
   bool operator==(const FrameRoute&) const = default;
 };
 
@@ -128,6 +131,9 @@ public:
         visit({*route->stubMm, ExprQuantity::Length, "route/stub_mm"});
       if (route->internalMm)
         visit({*route->internalMm, ExprQuantity::Length, "route/internal_mm"});
+      if (route->panelHoleMm)
+        visit(
+            {*route->panelHoleMm, ExprQuantity::Length, "route/panel_hole_mm"});
     }
   }
 

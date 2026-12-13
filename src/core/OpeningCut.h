@@ -13,12 +13,26 @@
 #include <glm/glm.hpp>
 
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 // How an opening is shaped round what passes: the smallest circle round it,
 // its section offset by the clearance, or its box in the face's own
 // directions.
 enum class OpeningShape { Round, Outline, Rect };
+
+// What is fitted in an opening's cut (docs/assemblies/routing.md
+// #allowance-and-the-grommet): a grommet or an edge trim. With `part` (a
+// top-level occurrence of a part whose Frame states `panel_hole_mm`) the
+// hole is that part's and the part is seated in it; else `mm` is what the
+// trim adds to the clearance all round.
+enum class OpeningAllowanceKind { Grommet, EdgeTrim };
+struct OpeningAllowance {
+  OpeningAllowanceKind kind = OpeningAllowanceKind::Grommet;
+  uint64_t part = 0;
+  std::optional<double> mm;
+  bool operator==(const OpeningAllowance&) const = default;
+};
 
 namespace opening {
 

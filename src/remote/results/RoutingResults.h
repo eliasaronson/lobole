@@ -487,9 +487,37 @@ struct OpeningCrossingRow {
   double angle_deg;
   double thickness_mm;
   std::optional<double> gap_mm;
+  // Over a motion study: the poses united (the standing one and each
+  // sample), and the sample the least gap is at (absent: where things
+  // stand).
+  std::optional<uint64_t> poses;
+  std::optional<uint64_t> gap_sample;
 };
 LOBOLE_RESULT(OpeningCrossingRow, through, what, shape, at_mm, normal,
-              angle_deg, thickness_mm, gap_mm)
+              angle_deg, thickness_mm, gap_mm, poses, gap_sample)
+
+// What is fitted in the cut (`for`: grommet or edge_trim): a grommet (a
+// part) or a trim's `mm`.
+struct OpeningAllowanceRow {
+  std::string for_;
+  std::optional<uint64_t> part;
+  std::optional<double> mm;
+};
+LOBOLE_RESULT(OpeningAllowanceRow, for_, part, mm)
+
+// The grommet seated in the cut: its frame's hole and bore, and the run's
+// diameter through it (the route's fit row there: pass, fail or
+// unchecked).
+struct OpeningGrommetRow {
+  uint64_t occurrence;
+  std::string frame;
+  double panel_hole_mm;
+  std::optional<double> bore_mm;
+  double run_mm;
+  std::string fit;
+};
+LOBOLE_RESULT(OpeningGrommetRow, occurrence, frame, panel_hole_mm, bore_mm,
+              run_mm, fit)
 
 // One outline of the cut: its size and what is left around it.
 struct OpeningOutlineRow {
@@ -513,6 +541,8 @@ struct OpeningRow {
   std::optional<double> clearance_mm;
   std::optional<std::string> shape;
   std::optional<double> min_web_mm;
+  std::optional<uint64_t> study;
+  std::optional<OpeningAllowanceRow> allowance;
   // The part and body cut, and the feature that cuts it.
   std::optional<uint64_t> part_id;
   std::optional<uint64_t> body_id;
@@ -520,11 +550,12 @@ struct OpeningRow {
   std::vector<OpeningCrossingRow> crossings;
   std::vector<OpeningOutlineRow> outlines;
   std::vector<uint64_t> also_shown_by;
+  std::optional<OpeningGrommetRow> grommet;
   std::optional<std::string> error;
 };
 LOBOLE_RESULT(OpeningRow, id, name, panel, through, clearance_mm, shape,
-              min_web_mm, part_id, body_id, feature, crossings, outlines,
-              also_shown_by, error)
+              min_web_mm, study, allowance, part_id, body_id, feature,
+              crossings, outlines, also_shown_by, grommet, error)
 
 struct ErroredOpening {
   uint64_t id;

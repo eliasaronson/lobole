@@ -9,6 +9,7 @@
 #include "TestPaths.h"
 #include "core/Command.h"
 #include "core/Document.h"
+#include "core/MotionStudy.h"
 #include "core/Occurrence.h"
 #include "core/Opening.h"
 #include "core/RouteField.h"
@@ -389,31 +390,69 @@ TEST_CASE("The panel's part opens with its opening and without the "
   std::filesystem::remove(tmp);
 }
 
-TEST_CASE("The opening golden reads as its expect file says",
+TEST_CASE("The opening goldens read as their expect files say",
           "[opening][assembly][golden]") {
   namespace fs = std::filesystem;
-  const fs::path golden = fs::path(TestSourceDir()) / "tests" / "golden" /
-                          "assembly" / "v283-opening.json";
-  fs::path expectPath = golden;
-  expectPath.replace_extension(".expect.json");
-  nlohmann::json expect;
-  std::ifstream(expectPath) >> expect;
-  auto loaded = DocumentIO::LoadAssembly(golden.string());
-  REQUIRE(loaded.has_value());
-  const auto& openings = (*loaded)->GetOpenings();
-  REQUIRE(openings.size() == expect.at("openings").size());
-  for (size_t i = 0; i < openings.size(); i++) {
-    const nlohmann::json& e = expect.at("openings").at(i);
-    CHECK(openings[i].id == e.at("id").get<uint64_t>());
-    CHECK(openings[i].name == e.at("name").get<std::string>());
-    CHECK(openings[i].through.size() == e.at("through").get<size_t>());
-    CHECK(opening::ShapeName(openings[i].shape.value_or(OpeningShape::Round)) ==
-          e.at("shape").get<std::string>());
+  for (const char* name :
+       {"v283-opening.json", "vNEXT-opening-allowance.json"}) {
+    INFO(name);
+    const fs::path golden =
+        fs::path(TestSourceDir()) / "tests" / "golden" / "assembly" / name;
+    fs::path expectPath = golden;
+    expectPath.replace_extension(".expect.json");
+    nlohmann::json expect;
+    std::ifstream(expectPath) >> expect;
+    auto loaded = DocumentIO::LoadAssembly(golden.string());
+    REQUIRE(loaded.has_value());
+    const auto& openings = (*loaded)->GetOpenings();
+    REQUIRE(openings.size() == expect.at("openings").size());
+    for (size_t i = 0; i < openings.size(); i++) {
+      const nlohmann::json& e = expect.at("openings").at(i);
+      const Opening& o = openings[i];
+      CHECK(o.id == e.at("id").get<uint64_t>());
+      CHECK(o.name == e.at("name").get<std::string>());
+      CHECK(o.through.size() == e.at("through").get<size_t>());
+      CHECK(opening::ShapeName(o.shape.value_or(OpeningShape::Round)) ==
+            e.at("shape").get<std::string>());
+      // vNEXT: over a study, and an allowance
+      CHECK(o.study == e.value("study", uint64_t{0}));
+      CHECK(o.allowance.has_value() == e.contains("allowance"));
+      if (o.allowance) {
+        CHECK(opening::AllowanceName(o.allowance->kind) ==
+              e.at("allowance").get<std::string>());
+        CHECK(o.allowance->part == e.value("allowance_part", uint64_t{0}));
+        CHECK(o.allowance->mm.has_value() == e.contains("allowance_mm"));
+        if (o.allowance->mm)
+          CHECK(*o.allowance->mm == e.at("allowance_mm").get<double>());
+      }
+    }
+    // The writer writes what it read.
+    for (const Opening& o : openings)
+      CHECK(DocumentIO::OpeningToJson(DocumentIO::OpeningFromJson(
+                DocumentIO::OpeningToJson(o))) == DocumentIO::OpeningToJson(o));
   }
-  // The writer writes what it read.
-  for (const Opening& o : openings)
-    CHECK(DocumentIO::OpeningToJson(DocumentIO::OpeningFromJson(
-              DocumentIO::OpeningToJson(o))) == DocumentIO::OpeningToJson(o));
+}
+
+TEST_CASE("A Frame's panel_hole_mm round-trips, and one no wider than its "
+          "bore is refused",
+          "[opening][golden]") {
+  FrameFeature f("Seat", FrameKind::Explicit);
+  FrameRoute fr;
+  fr.boreMm = ExprValue{12.0};
+  fr.panelHoleMm = ExprValue{20.0};
+  f.route = fr;
+  const nlohmann::json j = DocumentIO::FeatureToJson(f);
+  CHECK(j.at("route").at("panel_hole_mm").get<double>() == 20.0);
+  auto back = DocumentIO::FeatureFromJson(j);
+  const auto* g = dynamic_cast<const FrameFeature*>(back.get());
+  REQUIRE(g != nullptr);
+  REQUIRE(g->route);
+  REQUIRE(g->route->panelHoleMm);
+  CHECK(g->route->panelHoleMm->value == 20.0);
+  nlohmann::json bad = j;
+  bad["route"]["panel_hole_mm"] = 10.0;
+  CHECK_THROWS_WITH(DocumentIO::FeatureFromJson(bad),
+                    ContainsSubstring("wider than its bore_mm"));
 }
 
 namespace {
@@ -845,4 +884,341 @@ TEST_CASE("A route through its own opening is not measured against the "
   REQUIRE(plate->GetFeature(1)->GetError().empty());
   const route::Leaves cutLeaves(a, parts, nullptr);
   CHECK(cutLeaves.Key(all) == keyWith);
+}
+
+// --- over a motion study
+// (docs/assemblies/routing.md#an-opening-over-a-motion)
+
+TEST_CASE("Unite sweeps each sample's region to the next and keeps a face "
+          "nothing moved on",
+          "[opening]") {
+  const auto square = [](glm::dvec2 lo, double size) {
+    opening::Crossing c;
+    c.plane.origin = {0, 0, 0};
+    c.plane.normal = {-1, 0, 0};
+    c.plane.xDir = {0, 1, 0};
+    c.thicknessMm = 3.0;
+    c.shape = OpeningShape::Outline;
+    c.region = {
+        {lo, {lo.x + size, lo.y}, lo + glm::dvec2(size), {lo.x, lo.y + size}}};
+    c.shaped.points = c.region.front();
+    return c;
+  };
+  // Standing at 0, samples at 0 and 20 (10 apart from the next square's
+  // end): the union is the 30 x 10 strip, the gap between them swept.
+  const opening::United u = opening::Unite(
+      {{square({0, 0}, 10)}, {square({0, 0}, 10)}, {square({20, 0}, 10)}});
+  REQUIRE(u.crossings.size() == 1);
+  CHECK_THAT(Area(u.crossings[0].shaped.points), WithinRel(300.0, 1e-6));
+  CHECK(u.from[0].size() == 3);
+  // Without the sweep two separate squares: a coarse study would leave
+  // the web between them in the swing's way.
+  const opening::United still =
+      opening::Unite({{square({0, 0}, 10)}, {square({0, 0}, 10)}});
+  REQUIRE(still.crossings.size() == 1);
+  CHECK(still.crossings[0].shaped.points.size() == 4); // as it was
+  CHECK_THAT(Area(still.crossings[0].shaped.points), WithinRel(100.0, 1e-9));
+}
+
+namespace {
+
+// A 300 mm bar of 10 x 10 on a revolute at (0, 100, -5), swinging about Z
+// through the Rig's plate at x = 150..153, and a study turning it from
+// -10 to +10 degrees in `samples` steps.
+struct Swing {
+  uint64_t link = 0, study = 0;
+};
+Swing AddSwing(Rig& r, int samples) {
+  Swing s;
+  const uint64_t hinge = PlaceBox(r, "Hinge", {0, 100, -5}, {4, 4, 4});
+  s.link = PlaceBox(r, "Link", {0, 100, -5}, {300, 10, 10});
+  r.state.assembly->FindById(s.link)->fixed = false;
+  Mate m;
+  m.name = "pivot";
+  m.type = MateType::Revolute;
+  m.a.occurrenceId = hinge;
+  m.a.anchor.origin = true;
+  m.b.occurrenceId = s.link;
+  m.b.anchor.origin = true;
+  m.flipped = false;
+  const uint64_t mate = r.state.assembly->AddMate(m);
+  ui::SolveActiveAssembly(r.state);
+  MotionStudy st;
+  st.name = "Swing";
+  st.driverMate = mate;
+  st.driverDof = MateDof::Rotation;
+  st.from = -10.0 * M_PI / 180.0;
+  st.to = 10.0 * M_PI / 180.0;
+  st.samples = samples;
+  s.study = r.state.assembly->AddMotionStudy(st);
+  return s;
+}
+
+// The loop's extent along the world's Y and Z, the plate placed at
+// (150, -100, -100) unturned.
+std::pair<double, double> SpanYZ(const opening::Cut& c,
+                                 const opening::Loop& l) {
+  glm::dvec2 lo(1e9), hi(-1e9);
+  for (const glm::dvec2& q : opening::LoopPath(l)) {
+    const glm::dvec3 p = c.plane.From(q);
+    lo = glm::min(lo, glm::dvec2(p.y, p.z));
+    hi = glm::max(hi, glm::dvec2(p.y, p.z));
+  }
+  return {hi.x - lo.x, hi.y - lo.y};
+}
+
+} // namespace
+
+TEST_CASE("A link swinging through a panel leaves the union of its "
+          "sections, and its gap holds at every sample",
+          "[opening][motion]") {
+  Rig r;
+  const Swing sw = AddSwing(r, 9);
+  Opening o = PartThrough(r, {sw.link}, 1.0);
+  // Standing (at 0 degrees): its own section, 10 x 10 grown by 1.
+  std::string why;
+  const uint64_t id = ui::AddOpening(r.state, o, &why);
+  INFO(why);
+  REQUIRE(id != 0);
+  REQUIRE(r.Feature() != nullptr);
+  {
+    const opening::Cut& c = r.Feature()->cuts.at(0);
+    const auto [y, z] = SpanYZ(c, c.loops.at(0));
+    CHECK_THAT(y, WithinAbs(12.0, 0.05));
+    CHECK_THAT(z, WithinAbs(12.0, 0.05));
+  }
+  // Over the swing: from the far face at -10 degrees (100 + 153 tan -10)
+  // to the far face at +10 plus the bar's slanted width (100 + 153 tan 10 +
+  // 10 / cos 10), grown by 1 either side; Z as it was.
+  o.study = sw.study;
+  REQUIRE(ui::SetOpening(r.state, id, o, &why));
+  const Opening& got = *r.state.assembly->FindOpeningById(id);
+  INFO(got.error);
+  REQUIRE(got.error.empty());
+  const opening::Cut& c = r.Feature()->cuts.at(0);
+  REQUIRE(c.loops.size() == 1);
+  const double t = std::tan(10.0 * M_PI / 180.0);
+  const double want = 2.0 * 153.0 * t + 10.0 / std::cos(10.0 * M_PI / 180.0);
+  const auto [y, z] = SpanYZ(c, c.loops[0]);
+  CHECK_THAT(y, WithinAbs(want + 2.0, 0.1));
+  CHECK_THAT(z, WithinAbs(12.0, 0.05));
+  REQUIRE(got.report != nullptr);
+  CHECK(got.report->poses == 10);
+  REQUIRE(got.report->crossings.size() == 1);
+  REQUIRE(got.report->gapMm.at(0).has_value());
+  // The least over every pose: the clearance, at an end of the swing.
+  CHECK_THAT(*got.report->gapMm[0], WithinAbs(1.0, 0.1));
+  CHECK(got.report->gapSample.at(0) >= 0);
+  // A coarse study (3 samples, 10 degrees apart) opens the same: each
+  // sample's section is swept to the next.
+  Rig r2;
+  const Swing coarse = AddSwing(r2, 3);
+  Opening o2 = PartThrough(r2, {coarse.link}, 1.0);
+  o2.study = coarse.study;
+  REQUIRE(ui::AddOpening(r2.state, o2, &why) != 0);
+  const opening::Cut& c2 = r2.Feature()->cuts.at(0);
+  CHECK_THAT(SpanYZ(c2, c2.loops.at(0)).first, WithinAbs(want + 2.0, 0.1));
+}
+
+TEST_CASE("An opening over a study that is gone errors and keeps its cut",
+          "[opening][motion]") {
+  Rig r;
+  const Swing sw = AddSwing(r, 5);
+  Opening o = PartThrough(r, {sw.link}, 1.0);
+  o.study = sw.study;
+  std::string why;
+  const uint64_t id = ui::AddOpening(r.state, o, &why);
+  REQUIRE(id != 0);
+  const auto cuts = r.Feature()->cuts;
+  REQUIRE(r.state.assembly->RemoveMotionStudy(sw.study));
+  ui::SolveActiveAssembly(r.state);
+  const Opening& got = *r.state.assembly->FindOpeningById(id);
+  CHECK_THAT(got.error, ContainsSubstring("motion study"));
+  CHECK(opening::SameCuts(r.Feature()->cuts, cuts));
+}
+
+// --- the grommet (docs/assemblies/routing.md#allowance-and-the-grommet) ---
+
+namespace {
+
+// A grommet part: a ring-ish block round a Frame at its origin whose route
+// block states the bore and the panel hole, placed free in the Rig.
+uint64_t PlaceGrommet(Rig& r, double bore, double hole) {
+  const size_t active = static_cast<size_t>(r.state.activePart);
+  ui::AddPart(r.state, "Grommet");
+  r.state.document->AddFeature(std::make_unique<BoxFeature>(
+      "Ring", glm::dvec3(-2.0, -15.0, -15.0), 4.0, 30.0, 30.0));
+  auto f = std::make_unique<FrameFeature>("Seat", FrameKind::Explicit);
+  f->zAxis = {0, 0, 1};
+  f->xAxis = {1, 0, 0};
+  FrameRoute fr;
+  fr.boreMm = ExprValue{bore};
+  fr.panelHoleMm = ExprValue{hole};
+  f->route = fr;
+  r.state.document->AddFeature(std::move(f));
+  const uint64_t slot =
+      r.state.parts.at(static_cast<size_t>(r.state.activePart)).id;
+  ui::SetActivePart(r.state, active);
+  Occurrence o;
+  o.name = "Grommet";
+  o.partId = slot;
+  o.position = {0, 300, 0};
+  const uint64_t id = r.state.assembly->AddOccurrence(o);
+  ui::SolveActiveAssembly(r.state);
+  return id;
+}
+
+Opening Grommeted(const Rig& r, uint64_t grommet) {
+  Opening o = r.Through(0.0);
+  o.clearanceMm.reset();
+  o.allowance = OpeningAllowance{OpeningAllowanceKind::Grommet, grommet, {}};
+  return o;
+}
+
+// Where the grommet's seat frame stands in the assembly: origin and Z.
+std::pair<glm::dvec3, glm::dvec3> SeatOf(Rig& r, uint64_t grommet) {
+  const Occurrence* occ = r.state.assembly->FindById(grommet);
+  const Document* doc = ui::PartDocById(r.state, occ->partId);
+  const FrameFeature* fr = nullptr;
+  for (const auto& f : doc->GetFeatures())
+    if (auto* x = dynamic_cast<const FrameFeature*>(f.get()))
+      fr = x;
+  const glm::dmat4 w = occ->Rigid() * fr->Matrix();
+  return {glm::dvec3(w[3]), glm::normalize(glm::dvec3(w[2]))};
+}
+
+} // namespace
+
+TEST_CASE("A grommet makes the hole its panel_hole_mm, is seated at the "
+          "crossing and rides to it when the hose moves; the route's fit "
+          "row reads its bore",
+          "[opening][route]") {
+  Rig r;
+  const uint64_t g = PlaceGrommet(r, 12.0, 20.0);
+  std::string why;
+  const uint64_t id = ui::AddOpening(r.state, Grommeted(r, g), &why);
+  INFO(why);
+  REQUIRE(id != 0);
+  const OpeningFeature* f = r.Feature();
+  REQUIRE(f != nullptr);
+  const opening::Loop& l = f->cuts.at(0).loops.at(0);
+  REQUIRE(l.circle);
+  CHECK_THAT(l.radius, WithinAbs(10.0, 1e-9));
+  // Seated on the face the run enters (x = 150), its Z out of the panel
+  // there, on the run's axis.
+  auto [at, z] = SeatOf(r, g);
+  CHECK_THAT(at.x, WithinAbs(150.0, 1e-6));
+  CHECK_THAT(at.y, WithinAbs(0.0, 1e-6));
+  CHECK_THAT(at.z, WithinAbs(0.0, 1e-6));
+  CHECK_THAT(z.x, WithinAbs(-1.0, 1e-9));
+  CHECK(r.state.assembly->FindById(g)->attachedTo == r.occPlate);
+  // The fit row: the 10 mm run through the 12 mm bore.
+  const Route& line = *r.state.assembly->FindRouteById(r.route);
+  auto fits = ui::OpeningFitChecks(*r.state.assembly, line);
+  REQUIRE(fits.size() == 1);
+  CHECK(fits[0].name == "fit");
+  CHECK(fits[0].status == "pass");
+  CHECK_THAT(fits[0].value, WithinAbs(10.0, 1e-9));
+  CHECK_THAT(fits[0].limit, WithinAbs(12.0, 1e-9));
+  const Opening& o = *r.state.assembly->FindOpeningById(id);
+  REQUIRE((o.report && o.report->grommet));
+  CHECK_THAT(o.report->grommet->holeMm, WithinAbs(20.0, 1e-9));
+
+  // The hose moves: the block it ends at moves 40 up, the run crosses
+  // higher, and the hole and the grommet follow it.
+  r.state.assembly->FindById(r.occBlock)->position = {300, 40, 0};
+  ui::SolveActiveAssembly(r.state);
+  const Opening& moved = *r.state.assembly->FindOpeningById(id);
+  INFO(moved.error);
+  REQUIRE(moved.error.empty());
+  REQUIRE(moved.report->crossings.size() == 1);
+  const glm::dvec3 cross = glm::dvec3(
+      moved.report->world * glm::dvec4(moved.report->crossings[0].at, 1.0));
+  CHECK(cross.y > 5.0);
+  std::tie(at, z) = SeatOf(r, g);
+  CHECK_THAT(at.x, WithinAbs(150.0, 1e-6));
+  CHECK_THAT(at.y, WithinAbs(cross.y, 1.0));
+  const opening::Loop& l2 = r.Feature()->cuts.at(0).loops.at(0);
+  CHECK_THAT(l2.radius, WithinAbs(10.0, 1e-9));
+}
+
+TEST_CASE("A grommet too small for the run fails its fit; one with a "
+          "clearance, a shape or a study is refused",
+          "[opening][route]") {
+  Rig r;
+  const uint64_t g = PlaceGrommet(r, 8.0, 20.0);
+  std::string why;
+  const uint64_t id = ui::AddOpening(r.state, Grommeted(r, g), &why);
+  REQUIRE(id != 0);
+  auto fits = ui::OpeningFitChecks(*r.state.assembly,
+                                   *r.state.assembly->FindRouteById(r.route));
+  REQUIRE(fits.size() == 1);
+  CHECK(fits[0].status == "fail");
+
+  Opening clear = Grommeted(r, g);
+  clear.clearanceMm = 1.0;
+  CHECK_THAT(ui::OpeningRefusal(r.state, clear),
+             ContainsSubstring("clearance_mm is not read"));
+  Opening rect = Grommeted(r, g);
+  rect.shape = OpeningShape::Rect;
+  CHECK_THAT(ui::OpeningRefusal(r.state, rect), ContainsSubstring("round"));
+  Opening panel = Grommeted(r, g);
+  panel.allowance->part = r.occPlate;
+  CHECK_THAT(ui::OpeningRefusal(r.state, panel),
+             ContainsSubstring("is its panel"));
+  // A run wider than the panel hole.
+  Rig r2;
+  const uint64_t tight = PlaceGrommet(r2, 6.0, 8.0);
+  CHECK_THAT(ui::OpeningRefusal(r2.state, Grommeted(r2, tight)),
+             ContainsSubstring("wider than grommet"));
+}
+
+TEST_CASE("An edge trim adds its mm to the clearance", "[opening]") {
+  Rig r;
+  Opening o = r.Through(1.0);
+  o.allowance = OpeningAllowance{OpeningAllowanceKind::EdgeTrim, 0, 2.0};
+  std::string why;
+  REQUIRE(ui::AddOpening(r.state, o, &why) != 0);
+  const opening::Loop& l = r.Feature()->cuts.at(0).loops.at(0);
+  REQUIRE(l.circle);
+  CHECK_THAT(l.radius, WithinAbs(5.0 + 1.0 + 2.0, 1e-9));
+}
+
+TEST_CASE("A bad allowance is refused by the loader and the rule both, "
+          "naming what is accepted",
+          "[opening]") {
+  struct Bad {
+    nlohmann::json allowance;
+    const char* says;
+  };
+  const std::vector<Bad> table = {
+      {{{"for", "gromet"}, {"mm", 1.0}}, "'grommet' or 'edge_trim'"},
+      {{{"for", "grommet"}}, "one of them"},
+      {{{"for", "grommet"}, {"part", 5}, {"mm", 1.0}}, "one of them"},
+      {{{"for", "edge_trim"}, {"part", 5}}, "a grommet's"},
+      {{{"for", "edge_trim"}, {"mm", -1.0}}, "0 or more"},
+      {{{"for", "grommet"}, {"mm", 1.0}, {"lip", 2}}, "lip"},
+  };
+  Opening base;
+  base.id = 7;
+  base.panelOccurrence = 1;
+  base.through = {OpeningThrough{2, std::nullopt, 0, {}}};
+  for (const Bad& b : table) {
+    nlohmann::json j = DocumentIO::OpeningToJson(base);
+    j["allowance"] = b.allowance;
+    INFO(j.dump());
+    CHECK_THROWS_WITH(DocumentIO::OpeningFromJson(j),
+                      ContainsSubstring(b.says));
+    // The same rule the RPC applies, where the loader got that far.
+    const auto kind =
+        opening::AllowanceFromName(b.allowance.value("for", std::string{}));
+    if (kind && !b.allowance.contains("lip")) {
+      OpeningAllowance a;
+      a.kind = *kind;
+      a.part = b.allowance.value("part", uint64_t{0});
+      if (b.allowance.contains("mm"))
+        a.mm = b.allowance.at("mm").get<double>();
+      CHECK_THAT(opening::AllowanceProblem(a), ContainsSubstring(b.says));
+    }
+  }
 }

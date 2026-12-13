@@ -423,6 +423,7 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
+| vNEXT | An assembly's opening takes `study` (a motion study it passes over) and `allowance {for: grommet \| edge_trim, part?, mm?}`; a Frame's route block takes `panel_hole_mm`, a grommet's hole in a panel (docs/assemblies/routing.md#allowance-and-the-grommet). Golden `vNEXT-opening-allowance` |
 
 ## Paths in a project
 

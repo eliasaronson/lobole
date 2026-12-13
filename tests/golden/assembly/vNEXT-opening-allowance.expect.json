@@ -1,0 +1,39 @@
+{
+  "openings": [
+    {
+      "id": 6,
+      "name": "Firewall pass",
+      "through": 1,
+      "shape": "round"
+    },
+    {
+      "id": 7,
+      "name": "Plate edge",
+      "through": 1,
+      "shape": "rect"
+    },
+    {
+      "id": 14,
+      "name": "Swing pass",
+      "through": 1,
+      "shape": "outline",
+      "study": 12
+    },
+    {
+      "id": 15,
+      "name": "Grommet pass",
+      "through": 1,
+      "shape": "round",
+      "allowance": "grommet",
+      "allowance_part": 13
+    },
+    {
+      "id": 16,
+      "name": "Trimmed pass",
+      "through": 1,
+      "shape": "round",
+      "allowance": "edge_trim",
+      "allowance_mm": 1.5
+    }
+  ]
+}

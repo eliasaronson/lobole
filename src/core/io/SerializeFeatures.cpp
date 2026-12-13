@@ -1972,6 +1972,8 @@ json FeatureToJson(const Feature& feature) {
         WriteExpr(rb, "stub_mm", *fr->route->stubMm);
       if (fr->route->internalMm)
         WriteExpr(rb, "internal_mm", *fr->route->internalMm);
+      if (fr->route->panelHoleMm) // vNEXT: a grommet's
+        WriteExpr(rb, "panel_hole_mm", *fr->route->panelHoleMm);
       j["route"] = std::move(rb);
     }
   } else if (auto* cv = dynamic_cast<const CurveFeature*>(&feature)) { // v42
@@ -4636,12 +4638,12 @@ std::unique_ptr<Feature> FeatureFromJson(const json& j) {
       if (!rb.is_object())
         throw std::runtime_error(std::string("Frame '") + name +
                                  "': route is {bore_mm, stub_mm?, "
-                                 "internal_mm?}");
-      readctx::RefuseUnknownKeys(rb,
-                                 {"bore_mm", "bore_mm_expr", "stub_mm",
-                                  "stub_mm_expr", "internal_mm",
-                                  "internal_mm_expr"},
-                                 "Frame route");
+                                 "internal_mm?, panel_hole_mm?}");
+      readctx::RefuseUnknownKeys(
+          rb,
+          {"bore_mm", "bore_mm_expr", "stub_mm", "stub_mm_expr", "internal_mm",
+           "internal_mm_expr", "panel_hole_mm", "panel_hole_mm_expr"},
+          "Frame route");
       FrameRoute r;
       (void)rb.at("bore_mm"); // required: the hole the run goes through
       ReadExpr(rb, "bore_mm", r.boreMm);
@@ -4649,6 +4651,14 @@ std::unique_ptr<Feature> FeatureFromJson(const json& j) {
         ReadExpr(rb, "stub_mm", r.stubMm.emplace());
       if (rb.contains("internal_mm"))
         ReadExpr(rb, "internal_mm", r.internalMm.emplace());
+      if (rb.contains("panel_hole_mm"))
+        ReadExpr(rb, "panel_hole_mm", r.panelHoleMm.emplace());
+      if (r.panelHoleMm &&
+          !(std::isfinite(*r.panelHoleMm) && *r.panelHoleMm > r.boreMm.value))
+        throw std::runtime_error(
+            std::string("Frame '") + name +
+            "': route's panel_hole_mm is the hole in the panel the part is "
+            "fitted in, wider than its bore_mm");
       if (!(std::isfinite(r.boreMm.value) && r.boreMm.value > 0.0) ||
           (r.stubMm && !(std::isfinite(*r.stubMm) && *r.stubMm >= 0.0)) ||
           (r.internalMm &&

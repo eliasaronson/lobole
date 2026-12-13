@@ -1899,6 +1899,16 @@ json OpeningToJson(const Opening& o) {
     j["shape"] = opening::ShapeName(*o.shape);
   if (o.minWebMm)
     j["min_web_mm"] = *o.minWebMm;
+  if (o.study != 0) // vNEXT: over a motion study
+    j["study"] = o.study;
+  if (o.allowance) { // vNEXT: a grommet or an edge trim
+    json a = {{"for", opening::AllowanceName(o.allowance->kind)}};
+    if (o.allowance->part != 0)
+      a["part"] = o.allowance->part;
+    if (o.allowance->mm)
+      a["mm"] = *o.allowance->mm;
+    j["allowance"] = std::move(a);
+  }
   return j;
 }
 
@@ -1906,7 +1916,8 @@ Opening OpeningFromJson(const json& j) {
   readctx::RequireTag(j, "Opening", "opening");
   readctx::RefuseUnknownKeys(j,
                              {"type", "id", "name", "panel", "through",
-                              "clearance_mm", "shape", "min_web_mm"},
+                              "clearance_mm", "shape", "min_web_mm", "study",
+                              "allowance"},
                              "opening");
   Opening o;
   o.id = j.at("id").get<uint64_t>();
@@ -1959,6 +1970,32 @@ Opening OpeningFromJson(const json& j) {
     o.minWebMm = j.at("min_web_mm").get<double>();
     if (!(*o.minWebMm > 0.0))
       throw std::runtime_error(what + ": min_web_mm is over 0");
+  }
+  if (j.contains("study")) {
+    if (!j.at("study").is_number_unsigned() ||
+        j.at("study").get<uint64_t>() == 0)
+      throw std::runtime_error(what + ": study is a motion study's id");
+    o.study = j.at("study").get<uint64_t>();
+  }
+  if (j.contains("allowance")) {
+    const json& aj = j.at("allowance");
+    if (!aj.is_object())
+      throw std::runtime_error(what + ": allowance is {for, part?, mm?}");
+    readctx::RefuseUnknownKeys(aj, {"for", "part", "mm"}, what + " allowance");
+    OpeningAllowance a;
+    const std::string kind = aj.at("for").get<std::string>();
+    const auto k = opening::AllowanceFromName(kind);
+    if (!k)
+      throw std::runtime_error(what + ": unknown allowance '" + kind +
+                               "' (expected " + opening::AllowanceNames() +
+                               ")");
+    a.kind = *k;
+    a.part = aj.value("part", uint64_t{0});
+    if (aj.contains("mm"))
+      a.mm = aj.at("mm").get<double>();
+    if (std::string why = opening::AllowanceProblem(a); !why.empty())
+      throw std::runtime_error(what + ": " + why);
+    o.allowance = a;
   }
   return o;
 }

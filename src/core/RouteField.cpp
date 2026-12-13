@@ -63,6 +63,10 @@ std::vector<char> Field::Own(const Route& r) const {
             m_leaves[i].inner == n.at.innerPath)
           own[i] = 1;
   for (size_t i = 0; i < m_leaves.size(); i++)
+    if (std::find(m_leaves[i].fitFor.begin(), m_leaves[i].fitFor.end(), r.id) !=
+        m_leaves[i].fitFor.end())
+      own[i] = 1;
+  for (size_t i = 0; i < m_leaves.size(); i++)
     if (!own[i] &&
         std::find(m_leaves[i].passedBy.begin(), m_leaves[i].passedBy.end(),
                   r.id) != m_leaves[i].passedBy.end())
@@ -425,9 +429,22 @@ Leaves::Leaves(const AssemblyDocument& asmDoc,
             l.leaf.passedBy.push_back(t.route);
             passed = true;
           }
+  // A grommet seated in an opening is the fitting its route passes.
+  for (const Opening& o : asmDoc.GetOpenings())
+    if (o.allowance && o.allowance->part != 0)
+      for (L& l : m_leaves)
+        if (l.leaf.root == o.allowance->part)
+          for (const OpeningThrough& t : o.through)
+            if (t.route != 0 &&
+                std::find(l.leaf.fitFor.begin(), l.leaf.fitFor.end(),
+                          t.route) == l.leaf.fitFor.end()) {
+              l.leaf.fitFor.push_back(t.route);
+              passed = true;
+            }
   if (passed)
     for (L& l : m_leaves) {
       std::sort(l.leaf.passedBy.begin(), l.leaf.passedBy.end());
+      std::sort(l.leaf.fitFor.begin(), l.leaf.fitFor.end());
       Place(l);
     }
   std::stable_sort(
@@ -459,6 +476,9 @@ void Leaves::Place(L& l) {
   h.U64(l.mirrored ? 1 : 0);
   h.U64(l.leaf.body);
   for (const uint64_t r : l.leaf.passedBy)
+    h.U64(r);
+  h.U64(l.leaf.fitFor.size());
+  for (const uint64_t r : l.leaf.fitFor)
     h.U64(r);
   for (int c = 0; c < 4; c++)
     for (int rr = 0; rr < 4; rr++)

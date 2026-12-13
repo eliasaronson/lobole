@@ -8,8 +8,12 @@
 #include "core/Command.h"
 #include "core/Document.h"
 #include "core/InputHash.h"
+#include "core/MotionStudy.h"
 #include "core/Opening.h"
+#include "core/RouteMotion.h"
+#include "core/RouteSolve.h"
 #include "core/features/FlatPatternFeature.h"
+#include "core/features/FrameFeature.h"
 #include "core/features/OpeningFeature.h"
 #include "core/io/Serialization.h"
 #include "ui/AppActionsInternal.h"
@@ -21,6 +25,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <deque>
 #include <map>
 #include <memory>
 #include <optional>
@@ -117,7 +122,115 @@ struct Resolved {
   const Document* placed = nullptr; // the panel as placed (its configuration)
   std::vector<opening::Passing> passing;
   std::vector<uint64_t> alsoShownBy;
+  // Over a motion study: the study, and once solved what passes at each of
+  // its samples (parallel to `passing`).
+  const MotionStudy* study = nullptr;
+  std::vector<std::vector<opening::Passing>> posed;
+  // A grommet seated in the cut: its occurrence, the Frame stating its
+  // hole and bore, and that frame in the grommet part's space.
+  struct Grommet {
+    Occurrence* occ = nullptr;
+    std::string frame;
+    double holeMm = 0.0;
+    std::optional<double> boreMm;
+    glm::dmat4 frameInPart{1.0};
+  };
+  std::optional<Grommet> grommet;
 };
+
+// A route's run as it stands at one pose, by route id: what Resolve reads
+// instead of the route's own solve when posing an opening over a study.
+using Runs = std::map<uint64_t, std::shared_ptr<const route::Solved>>;
+
+// A part's history as the openings read it: up to its first Opening
+// feature, so a cut written does not move what the motion is keyed by.
+uint64_t HistoryBeforeOpenings(const Document& doc) {
+  for (size_t i = 0; i < doc.FeatureCount(); i++)
+    if (dynamic_cast<const OpeningFeature*>(doc.GetFeature(i)) != nullptr)
+      return i > 0 ? doc.ChainHashAt(i - 1) : 1;
+  return doc.TipChainHash() != 0 ? doc.TipChainHash() : doc.InstanceId();
+}
+
+// What a study's poses depend on: its driver and range, and the
+// assembly's placements, mates, relations and configurations through every
+// sub-assembly, and every part placed by its history before the openings.
+// Not motion::InputKey: that hashes the parts' bodies, which the opening's
+// own cut changes, and the clash check, which the poses do not read.
+uint64_t MotionKey(AppState& state, const AssemblyDocument& asmDoc,
+                   const MotionStudy& study) {
+  inputhash::Hasher h;
+  h.Str("opening-motion/1");
+  nlohmann::json def = DocumentIO::MotionStudyToJson(study);
+  for (const char* k : {"id", "name", "check_clash", "clash_mode",
+                        "clash_deflection_mm", "clash_deflection_mm_expr"})
+    def.erase(k);
+  h.Json(def);
+  const auto kinematics = [&](const AssemblyDocument& d) {
+    for (const Occurrence& o : d.GetOccurrences())
+      h.Json(DocumentIO::OccurrenceToJson(o));
+    for (const Mate& m : d.GetMates())
+      h.Json(DocumentIO::MateToJson(m));
+    for (const Relation& r : d.GetRelations())
+      h.Json(DocumentIO::RelationToJson(r));
+    for (const Configuration& c : d.GetConfigurations())
+      h.Json(DocumentIO::ConfigurationToJson(c));
+    h.U64(d.ActiveConfiguration());
+  };
+  kinematics(asmDoc);
+  const assembly::PartResolver parts = PartResolverFor(state);
+  const assembly::AssemblyResolver assemblies = AssemblyResolverFor(state);
+  for (const auto& [id, version] :
+       assembly::SubtreeVersions(asmDoc, parts, assemblies)) {
+    (void)version;
+    if (const AssemblyDocument* sub = assemblies(id)) {
+      h.U64(id);
+      kinematics(*sub);
+    }
+  }
+  for (const auto& [part, configuration] :
+       assembly::SubtreePartConfigurations(asmDoc, assemblies)) {
+    h.U64(part);
+    h.U64(configuration);
+    const Document* doc = parts(part, configuration);
+    h.U64(doc ? HistoryBeforeOpenings(*doc) : 0);
+  }
+  return h.Digest();
+}
+
+// A study's poses, solved without its clash check, by MotionKey: the
+// openings over one study share one run, and a solve that moved nothing
+// the poses read runs nothing.
+std::shared_ptr<const motion::Result>
+MotionPoses(AppState& state, const AssemblyDocument& asmDoc,
+            const MotionStudy& study, uint64_t key, std::string* why) {
+  static std::deque<std::pair<uint64_t, std::shared_ptr<const motion::Result>>>
+      cache;
+  for (const auto& [k, run] : cache)
+    if (k == key)
+      return run;
+  MotionStudy poses = study;
+  poses.checkClash = false;
+  auto run = std::make_shared<const motion::Result>(motion::Run(
+      asmDoc, PartResolverFor(state), AssemblyResolverFor(state), poses));
+  if (!run->error.empty()) {
+    *why = "its motion study '" + study.name + "' does not run: " + run->error;
+    return nullptr;
+  }
+  size_t unsolved = 0;
+  for (const motion::Sample& smp : run->samples)
+    unsolved += smp.solved ? 0 : 1;
+  if (run->cancelled || run->samples.empty() || unsolved > 0) {
+    *why = "its motion study '" + study.name +
+           "': " + std::to_string(unsolved) + " of " +
+           std::to_string(run->samples.size()) +
+           " samples do not solve, so what passes there is unknown";
+    return nullptr;
+  }
+  cache.emplace_back(key, run);
+  if (cache.size() > 8)
+    cache.pop_front();
+  return run;
+}
 
 // What the panel's body was before the opening's feature: the input the
 // cut is solved against, and the history's key up to it.
@@ -150,9 +263,88 @@ Input InputOf(const Document& placed, uint64_t asmSlot, uint64_t bodyId) {
   return in;
 }
 
+// The grommet `o`'s allowance names, checked: one route passes, nothing
+// else sizes the hole, and the part is free to be seated -- a placed part,
+// not the panel, fixed, mated or riding anything else -- with one Frame
+// stating panel_hole_mm. "" or why not.
+std::string ResolveGrommet(const AssemblyDocument& asmDoc, Opening& o,
+                           const std::vector<assembly::FlatInstance>& flat,
+                           Resolved& r) {
+  if (o.through.size() != 1 || o.through.front().route == 0)
+    return "a grommet is seated where one route passes: `through` names "
+           "one route";
+  if (o.clearanceMm)
+    return "a grommet's hole is its own (its Frame's panel_hole_mm): "
+           "clearance_mm is not read, leave it unset";
+  if (o.shape && *o.shape != OpeningShape::Round)
+    return "a grommet's hole is round: leave shape unset";
+  if (o.study != 0)
+    return "a grommet's hole is its own size, so a motion moves the run in "
+           "it, not the hole: leave study unset";
+  const uint64_t id = o.allowance->part;
+  Occurrence* occ = const_cast<AssemblyDocument&>(asmDoc).FindById(id);
+  if (occ == nullptr)
+    return "its grommet's occurrence " + std::to_string(id) + " is gone";
+  const std::string name = "its grommet '" + occ->name + "'";
+  if (occ->refKind != OccurrenceRef::Part)
+    return name + " is a sub-assembly: a grommet is a placed part";
+  if (id == o.panelOccurrence)
+    return name + " is its panel";
+  if (occ->fixed)
+    return name + " is fixed: the opening places it, so it is not";
+  for (const Mate& m : asmDoc.GetMates())
+    if (m.a.occurrenceId == id || m.b.occurrenceId == id)
+      return name + " is placed by mate '" + m.name +
+             "': the opening places it, so nothing else does";
+  if (occ->attachedTo != 0 && occ->attachedTo != o.panelOccurrence) {
+    const Occurrence* other = asmDoc.FindById(occ->attachedTo);
+    return name + " rides '" + (other ? other->name : std::string("?")) +
+           "': the opening seats it on its panel";
+  }
+  if (const Occurrence* panel = asmDoc.FindById(o.panelOccurrence);
+      panel != nullptr && panel->attachedTo != 0)
+    return "its panel '" + panel->name +
+           "' rides another occurrence: a grommet rides a panel placed "
+           "itself";
+  const assembly::FlatInstance* inst = nullptr;
+  for (const assembly::FlatInstance& f : flat)
+    if (f.rootOccurrenceId == id && f.innerIds.empty())
+      inst = &f;
+  if (inst == nullptr || inst->part == nullptr)
+    return name + " places no part here (suppressed?)";
+  Resolved::Grommet g;
+  g.occ = occ;
+  std::vector<std::string> found;
+  for (const auto& f : inst->part->GetFeatures())
+    if (const auto* fr = dynamic_cast<const FrameFeature*>(f.get());
+        fr != nullptr && fr->route && fr->route->panelHoleMm) {
+      found.push_back(fr->GetName());
+      g.frame = fr->GetName();
+      g.holeMm = fr->route->panelHoleMm->value;
+      g.boreMm = fr->route->boreMm.value;
+      g.frameInPart = fr->Matrix();
+    }
+  if (found.empty())
+    return name + " has no Frame whose route block states panel_hole_mm, "
+                  "the hole it is fitted in";
+  if (found.size() > 1) {
+    std::string list;
+    for (const std::string& f : found)
+      list += (list.empty() ? "'" : ", '") + f + "'";
+    return name + " has " + std::to_string(found.size()) +
+           " Frames stating panel_hole_mm (" + list +
+           "): a grommet is seated by one";
+  }
+  r.grommet = std::move(g);
+  return {};
+}
+
+// `runs`, when given: the routes' runs at a pose of a study (PosePassing),
+// read instead of their own solves; the key and the study are not.
 Resolved Resolve(AppState& state, const AssemblyDocument& asmDoc,
                  uint64_t asmSlot, Opening& o,
-                 const std::vector<assembly::FlatInstance>& flat) {
+                 const std::vector<assembly::FlatInstance>& flat,
+                 const Runs* runs = nullptr) {
   Resolved r;
   r.o = &o;
   // The panel: a leaf part of the walk.
@@ -224,6 +416,32 @@ Resolved Resolve(AppState& state, const AssemblyDocument& asmDoc,
   h.U64(r.slot);
   h.U64(r.body);
   HashMat(h, r.world);
+  if (o.study != 0 && runs == nullptr) {
+    r.study = asmDoc.FindMotionStudyById(o.study);
+    if (r.study == nullptr) {
+      r.error = "its motion study " + std::to_string(o.study) + " is gone";
+      return r;
+    }
+    h.U64(MotionKey(state, asmDoc, *r.study));
+  }
+  if (o.allowance) {
+    if (std::string why = opening::AllowanceProblem(*o.allowance);
+        !why.empty()) {
+      r.error = why;
+      return r;
+    }
+    if (o.allowance->part != 0) {
+      r.error = ResolveGrommet(asmDoc, o, flat, r);
+      if (!r.error.empty())
+        return r;
+      const Resolved::Grommet& g = *r.grommet;
+      h.Json(DocumentIO::OccurrenceToJson(*g.occ));
+      h.Str(g.frame);
+      h.F64(g.holeMm);
+      h.F64(g.boreMm.value_or(-1.0));
+      HashMat(h, g.frameInPart);
+    }
+  }
   for (size_t i = 0; i < o.through.size(); i++) {
     const OpeningThrough& t = o.through[i];
     opening::Passing p;
@@ -236,12 +454,19 @@ Resolved Resolve(AppState& state, const AssemblyDocument& asmDoc,
         return r;
       }
       p.what = "route '" + route->name + "'";
-      if (!route->solved || !route->error.empty()) {
+      const route::Solved* run = route->solved.get();
+      if (runs != nullptr) {
+        const auto it = runs->find(t.route);
+        run = it == runs->end() ? nullptr : it->second.get();
+      } else if (!route->error.empty()) {
+        run = nullptr;
+      }
+      if (run == nullptr) {
         r.error = p.what + " does not build" +
                   (route->error.empty() ? std::string{} : ": " + route->error);
         return r;
       }
-      const route::Solved& s = *route->solved;
+      const route::Solved& s = *run;
       if (t.branch && *t.branch >= s.branches.size()) {
         r.error = p.what + " has " + std::to_string(s.branches.size()) +
                   " branches, no branch " + std::to_string(*t.branch);
@@ -318,14 +543,22 @@ Resolved Resolve(AppState& state, const AssemblyDocument& asmDoc,
 std::string Clearances(const AssemblyDocument& asmDoc, const Opening& o,
                        std::vector<double>& out) {
   out.clear();
+  // A grommet's hole is its own: the run is crossed bare and the hole set
+  // round it (SolveGroup).
+  if (o.allowance && o.allowance->part != 0) {
+    out.assign(o.through.size(), 0.0);
+    return {};
+  }
+  // A trim's allowance on top of the gap.
+  const double trim = o.allowance && o.allowance->mm ? *o.allowance->mm : 0.0;
   for (const OpeningThrough& t : o.through) {
     if (o.clearanceMm) {
-      out.push_back(*o.clearanceMm);
+      out.push_back(*o.clearanceMm + trim);
       continue;
     }
     const Route* r = t.route != 0 ? asmDoc.FindRouteById(t.route) : nullptr;
     if (r != nullptr && r->clearanceMm) {
-      out.push_back(*r->clearanceMm);
+      out.push_back(*r->clearanceMm + trim);
       continue;
     }
     return "no clearance: state the gap left all round (clearance_mm)" +
@@ -354,22 +587,200 @@ std::vector<opening::Bend> BendsOf(const Document& part, const Body& body) {
   return out;
 }
 
+// What passes through `m`'s panel at each sample of its study, in the
+// panel part's frame there: the assembly posed as the sample left it
+// (route::PosedAt), each route let through held as a motion holds it and
+// built there (route::OverMotion, route::ResolveHeld). "" or why not.
+std::string PosePassing(AppState& state, const AssemblyDocument& asmDoc,
+                        uint64_t asmSlot, Resolved& m) {
+  m.posed.clear();
+  const MotionStudy& study = *m.study;
+  std::string why;
+  const auto run =
+      MotionPoses(state, asmDoc, study, MotionKey(state, asmDoc, study), &why);
+  if (!run)
+    return why;
+  const assembly::PartResolver parts = PartResolverFor(state);
+  const assembly::AssemblyResolver assemblies = AssemblyResolverFor(state);
+  std::vector<const Route*> routes;
+  for (const OpeningThrough& t : m.o->through)
+    if (t.route != 0)
+      if (const Route* r = asmDoc.FindRouteById(t.route))
+        routes.push_back(r);
+  std::vector<route::RouteMotion> held;
+  std::vector<route::Section> sections;
+  if (!routes.empty()) {
+    route::MotionIn in;
+    in.asmDoc = &asmDoc;
+    in.parts = parts;
+    in.assemblies = assemblies;
+    in.run = run.get();
+    in.projectTypes = state.projectRouteTypes;
+    in.routes = routes;
+    in.clearance = false;
+    held = route::OverMotion(in);
+    for (size_t k = 0; k < routes.size(); k++) {
+      if (!held[k].error.empty())
+        return "route '" + routes[k]->name + "' over study '" + study.name +
+               "': " + held[k].error;
+      const auto sec =
+          route::ResolveSection(*routes[k], state.projectRouteTypes, &why);
+      if (!sec)
+        return "route '" + routes[k]->name + "': " + why;
+      sections.push_back(*sec);
+    }
+  }
+  for (size_t si = 0; si < run->samples.size(); si++) {
+    const motion::Sample& smp = run->samples[si];
+    const std::string at =
+        "at sample " + std::to_string(si) + " of study '" + study.name + "'";
+    const AssemblyDocument posed = route::PosedAt(asmDoc, smp);
+    auto flat = assembly::Flatten(posed, parts, assemblies);
+    if (!flat)
+      return at + " the assembly cannot be walked: " + flat.error();
+    Runs runs;
+    for (size_t k = 0; k < routes.size(); k++) {
+      const route::Resolution res =
+          route::ResolveHeld(held[k], posed, sections[k], parts, assemblies);
+      std::shared_ptr<const route::Solved> built =
+          res.error.empty()
+              ? route::Build(held[k].heldRoute, sections[k], res, &why)
+              : nullptr;
+      if (!built)
+        return "route '" + routes[k]->name + "' does not build " + at + ": " +
+               (res.error.empty() ? why : res.error);
+      runs[routes[k]->id] = std::move(built);
+    }
+    Resolved here = Resolve(state, posed, asmSlot, *m.o, *flat, &runs);
+    if (!here.error.empty())
+      return at + ", " + here.error;
+    if (here.slot != m.slot || here.body != m.body)
+      return at + ", its panel is another part";
+    m.posed.push_back(std::move(here.passing));
+  }
+  return {};
+}
+
+// Where a crossing's least gap is measured: each pose's crossing it
+// holds, with what passes there (`pose` 0: as things stand; s: the study's
+// sample s - 1).
+struct GapSource {
+  opening::Crossing crossing;
+  size_t pose = 0;
+};
+
+const opening::Passing* PassingAt(const Resolved& m, size_t pose,
+                                  size_t through) {
+  const std::vector<opening::Passing>& list =
+      pose == 0 ? m.passing : m.posed.at(pose - 1);
+  for (const opening::Passing& p : list)
+    if (p.through == through)
+      return &p;
+  return nullptr;
+}
+
+// The least gap at each of the report's crossings, over the poses it holds,
+// on the panel as built.
+void MeasureGaps(const Resolved& m,
+                 const std::vector<std::vector<GapSource>>& sources,
+                 const CADShape& built, opening::Report& rep) {
+  rep.gapMm.assign(rep.crossings.size(), std::nullopt);
+  rep.gapSample.assign(rep.crossings.size(), -1);
+  for (size_t c = 0; c < rep.crossings.size() && c < sources.size(); c++)
+    for (const GapSource& src : sources[c]) {
+      const opening::Passing* p = PassingAt(m, src.pose, src.crossing.through);
+      if (p == nullptr)
+        continue;
+      const std::optional<double> g = opening::GapAt(src.crossing, *p, built);
+      if (g && (!rep.gapMm[c] || *g < *rep.gapMm[c])) {
+        rep.gapMm[c] = g;
+        rep.gapSample[c] = static_cast<int>(src.pose) - 1;
+      }
+    }
+}
+
+// A grommet's hole in place of the run's own: one crossing, the circle of
+// its panel_hole_mm round the centre of the run's section there (crossed
+// bare, round), which must lie inside it. "" or why not.
+std::string SeatHole(const Resolved& m, std::vector<opening::Crossing>& cs,
+                     const std::vector<std::vector<GapSource>>& sources) {
+  (void)sources;
+  const Resolved::Grommet& g = *m.grommet;
+  if (cs.size() != 1)
+    return m.passing.front().what + " crosses '" + m.panelName + "' " +
+           std::to_string(cs.size()) +
+           " times: a grommet is seated where it crosses once";
+  opening::Crossing& c = cs.front();
+  if (!c.shaped.circle)
+    return "a grommet's hole is round";
+  if (2.0 * c.shaped.radius > g.holeMm + 1e-9)
+    return m.passing.front().what + "'s section through '" + m.panelName +
+           "' is " + std::to_string(2.0 * c.shaped.radius).substr(0, 6) +
+           " mm across, wider than grommet '" + g.occ->name + "''s " +
+           std::to_string(g.holeMm).substr(0, 6) + " mm panel hole";
+  c.shaped.radius = g.holeMm / 2.0;
+  c.region = {opening::LoopPath(c.shaped)};
+  return {};
+}
+
+// Seats `m`'s grommet in the hole crossing `c` made: its Frame's origin on
+// the face's centre of the hole, its Z the face's normal (out of the panel
+// on the side the run enters), its X the face's own; riding the panel's
+// occurrence as a fastener rides its hole, so it moves with the panel and
+// the next solve moves it with the run. True when it moved.
+bool SeatGrommet(AssemblyDocument& asmDoc, const Resolved& m,
+                 const opening::Crossing& c) {
+  const Resolved::Grommet& g = *m.grommet;
+  const Occurrence* root = asmDoc.FindById(m.o->panelOccurrence);
+  Occurrence* occ = asmDoc.FindById(g.occ->id);
+  if (root == nullptr || occ == nullptr || !c.shaped.circle)
+    return false;
+  const glm::dvec3 z = glm::normalize(c.plane.normal);
+  const glm::dvec3 x = glm::normalize(c.plane.xDir);
+  glm::dmat4 at(1.0);
+  at[0] = glm::dvec4(x, 0.0);
+  at[1] = glm::dvec4(glm::cross(z, x), 0.0);
+  at[2] = glm::dvec4(z, 0.0);
+  at[3] = glm::dvec4(c.plane.From(c.shaped.center), 1.0);
+  const glm::dmat4 world = m.world * at * glm::inverse(g.frameInPart);
+  const glm::dmat4 rel = glm::inverse(root->Rigid()) * world;
+  const glm::dvec3 offset(rel[3]);
+  const glm::dquat rot = glm::normalize(glm::quat_cast(glm::dmat3(rel)));
+  if (occ->attachedTo == root->id && !occ->attachSeat.IsSet() &&
+      glm::length(occ->attachOffset - offset) < 1e-7 &&
+      std::abs(glm::dot(occ->attachRotation, rot)) > 1.0 - 1e-12)
+    return false;
+  occ->attachedTo = root->id;
+  occ->attachOffset = offset;
+  occ->attachRotation = rot;
+  occ->attachSeat = AttachSeat{};
+  occ->attachSearched = true; // seated by the opening, not on a hole found
+  occ->attachError.clear();
+  occ->attachWarning.clear();
+  occ->position = glm::dvec3(world[3]);
+  occ->orientation = glm::normalize(glm::quat_cast(glm::dmat3(world)));
+  return true;
+}
+
 // What one group (one body of one part) solves to.
 struct GroupSolve {
   std::vector<std::shared_ptr<opening::Report>> reports; // per member
   std::vector<std::string> errors;                       // per member
   std::vector<opening::Solved> solved;                   // per member
+  // per member, parallel to its solved crossings
+  std::vector<std::vector<std::vector<GapSource>>> sources;
   opening::Merged merged;
   bool complete = true; // every member's crossings are in the merge
 };
 
-GroupSolve SolveGroup(const AssemblyDocument& asmDoc,
-                      const std::vector<Resolved*>& members,
+GroupSolve SolveGroup(AppState& state, const AssemblyDocument& asmDoc,
+                      uint64_t asmSlot, const std::vector<Resolved*>& members,
                       const std::vector<Body>& input, uint64_t bodyId) {
   GroupSolve g;
   g.reports.resize(members.size());
   g.errors.resize(members.size());
   g.solved.resize(members.size());
+  g.sources.resize(members.size());
   const auto body =
       std::find_if(input.begin(), input.end(),
                    [&](const Body& b) { return b.createdBy == bodyId; });
@@ -388,8 +799,21 @@ GroupSolve SolveGroup(const AssemblyDocument& asmDoc,
       g.complete = false;
       continue;
     }
-    // One ask per thing passing: each its own clearance.
+    if (m.study != nullptr)
+      if (std::string why = PosePassing(state, asmDoc, asmSlot, m);
+          !why.empty()) {
+        g.errors[k] = why;
+        if (m.o->report)
+          g.solved[k].crossings = m.o->report->crossings;
+        else
+          g.complete = false;
+        g.sources[k].resize(g.solved[k].crossings.size());
+        continue;
+      }
+    // One ask per thing passing: each its own clearance; over a study, at
+    // every pose, united.
     opening::Solved all;
+    std::vector<std::vector<GapSource>> sources;
     for (size_t i = 0; i < m.passing.size() && all.error.empty(); i++) {
       opening::Ask ask;
       ask.panel = body->shape;
@@ -397,16 +821,49 @@ GroupSolve SolveGroup(const AssemblyDocument& asmDoc,
       ask.bends = BendsOf(*m.placed, *body);
       if (m.placed->SheetMetal())
         ask.sheetThicknessMm = m.placed->SheetMetal()->thickness;
-      ask.passing = {m.passing[i]};
       ask.clearanceMm = clearance[i];
-      opening::Solved one = opening::Build(ask);
-      if (!one.error.empty())
-        all.error = one.error;
-      for (opening::Crossing& c : one.crossings)
-        all.crossings.push_back(std::move(c));
+      std::vector<std::vector<opening::Crossing>> poses;
+      for (size_t pose = 0; pose <= m.posed.size() && all.error.empty();
+           pose++) {
+        const opening::Passing* p = PassingAt(m, pose, m.passing[i].through);
+        if (p == nullptr) {
+          all.error = m.passing[i].what + " is not there at sample " +
+                      std::to_string(pose - 1);
+          break;
+        }
+        ask.passing = {*p};
+        opening::Solved one = opening::Build(ask);
+        if (!one.error.empty())
+          all.error = pose == 0 ? one.error
+                                : "at sample " + std::to_string(pose - 1) +
+                                      " of study '" + m.study->name +
+                                      "': " + one.error;
+        poses.push_back(std::move(one.crossings));
+      }
+      if (!all.error.empty())
+        break;
+      if (poses.size() == 1) {
+        for (opening::Crossing& c : poses.front()) {
+          sources.push_back({GapSource{c, 0}});
+          all.crossings.push_back(std::move(c));
+        }
+        continue;
+      }
+      opening::United u = opening::Unite(poses);
+      for (size_t c = 0; c < u.crossings.size(); c++) {
+        std::vector<GapSource> from;
+        for (const auto& [pose, idx] : u.from[c])
+          from.push_back({poses[pose][idx], pose});
+        sources.push_back(std::move(from));
+        all.crossings.push_back(std::move(u.crossings[c]));
+      }
     }
+    if (all.error.empty() && m.grommet)
+      all.error = SeatHole(m, all.crossings, sources);
     if (!all.error.empty()) {
       g.errors[k] = all.error;
+      all.crossings.clear();
+      sources.clear();
       // Its last outline stays: the crossings its last solve found.
       if (m.o->report)
         for (const opening::Crossing& c : m.o->report->crossings)
@@ -414,7 +871,9 @@ GroupSolve SolveGroup(const AssemblyDocument& asmDoc,
       else
         g.complete = false;
       all.error.clear();
+      sources.resize(all.crossings.size());
     }
+    g.sources[k] = std::move(sources);
     g.solved[k] = std::move(all);
   }
   for (size_t k = 0; k < members.size(); k++)
@@ -430,6 +889,16 @@ GroupSolve SolveGroup(const AssemblyDocument& asmDoc,
     rep->crossings = g.solved[k].crossings;
     rep->cuts = g.merged.cuts;
     rep->alsoShownBy = members[k]->alsoShownBy;
+    rep->poses = 1 + members[k]->posed.size();
+    if (const auto& gr = members[k]->grommet; gr && g.errors[k].empty()) {
+      opening::Report::Grommet rg;
+      rg.occurrence = gr->occ->id;
+      rg.frame = gr->frame;
+      rg.holeMm = gr->holeMm;
+      rg.boreMm = gr->boreMm;
+      rg.runMm = 2.0 * members[k]->passing.front().radiusMm;
+      rep->grommet = rg;
+    }
     for (const opening::Outline& ol : g.merged.outlines) {
       if (ol.opening != members[k]->o->id)
         continue;
@@ -447,6 +916,7 @@ GroupSolve SolveGroup(const AssemblyDocument& asmDoc,
                                   : opening::Measured{});
     }
     rep->gapMm.assign(rep->crossings.size(), std::nullopt);
+    rep->gapSample.assign(rep->crossings.size(), -1);
     g.reports[k] = std::move(rep);
   }
   return g;
@@ -581,6 +1051,43 @@ std::set<uint64_t> OpeningOccurrences(const AssemblyDocument& asmDoc) {
     for (const OpeningThrough& t : o.through)
       if (t.route == 0)
         out.insert(t.occurrenceId);
+    if (o.allowance && o.allowance->part != 0)
+      out.insert(o.allowance->part);
+  }
+  return out;
+}
+
+std::vector<route::Check> OpeningFitChecks(const AssemblyDocument& asmDoc,
+                                           const Route& r) {
+  std::vector<route::Check> out;
+  for (const Opening& o : asmDoc.GetOpenings()) {
+    if (!o.report || !o.report->grommet || o.through.size() != 1 ||
+        o.through.front().route != r.id)
+      continue;
+    const opening::Report::Grommet& g = *o.report->grommet;
+    const Occurrence* occ = asmDoc.FindById(g.occurrence);
+    const std::string name =
+        "grommet '" + (occ ? occ->name : std::to_string(g.occurrence)) + "'";
+    route::Check c;
+    c.name = "fit";
+    c.value = g.runMm;
+    if (!o.report->crossings.empty())
+      c.where = glm::dvec3(o.report->world *
+                           glm::dvec4(o.report->crossings.front().at, 1.0));
+    char buf[160];
+    if (!g.boreMm) {
+      c.status = "unchecked";
+      c.note = name + " states no route bore, so its fit is unchecked";
+    } else {
+      c.limit = *g.boreMm;
+      c.status = g.runMm <= *g.boreMm + 1e-9 ? "pass" : "fail";
+      std::snprintf(buf, sizeof buf,
+                    "the run's %.4g mm through %s's %.4g mm "
+                    "bore (opening '%s')",
+                    g.runMm, name.c_str(), *g.boreMm, o.name.c_str());
+      c.note = buf;
+    }
+    out.push_back(std::move(c));
   }
   return out;
 }
@@ -625,6 +1132,7 @@ OpeningSyncReport SyncOpenings(AppState& state, AssemblyDocument& asmDoc,
     if (!r.error.empty() && r.slot != 0)
       kept.insert({r.slot, r.body});
   std::set<uint64_t> writtenSlots;
+  int seated = 0; // grommets moved to their holes
   for (auto& [where, members] : groups) {
     const auto [slot, bodyId] = where;
     Document* live = PartDocById(state, slot);
@@ -656,7 +1164,8 @@ OpeningSyncReport SyncOpenings(AppState& state, AssemblyDocument& asmDoc,
       }
       continue;
     }
-    GroupSolve g = SolveGroup(asmDoc, members, input.bodies, bodyId);
+    GroupSolve g =
+        SolveGroup(state, asmDoc, asmSlotId, members, input.bodies, bodyId);
     for (size_t k = 0; k < members.size(); k++) {
       Opening& o = *members[k]->o;
       o.error = g.errors[k];
@@ -688,16 +1197,14 @@ OpeningSyncReport SyncOpenings(AppState& state, AssemblyDocument& asmDoc,
     for (size_t k = 0; k < members.size(); k++) {
       opening::Report& rep = *g.reports[k];
       if (built != nullptr && g.errors[k].empty())
-        for (size_t c = 0; c < rep.crossings.size(); c++) {
-          const opening::Crossing& cr = rep.crossings[c];
-          const auto& passing = members[k]->passing;
-          if (cr.through < passing.size())
-            rep.gapMm[c] =
-                opening::GapAt(cr, passing[cr.through], built->shape);
-        }
+        MeasureGaps(*members[k], g.sources[k], built->shape, rep);
       Opening& o = *members[k]->o;
       o.report = std::move(g.reports[k]);
       o.solvedKey = o.error.empty() ? members[k]->key : 0;
+      if (members[k]->grommet && o.error.empty() &&
+          o.report->crossings.size() == 1 &&
+          SeatGrommet(asmDoc, *members[k], o.report->crossings.front()))
+        seated++;
     }
   }
   // A feature of this assembly no opening reads any more: taken out, unless
@@ -729,6 +1236,8 @@ OpeningSyncReport SyncOpenings(AppState& state, AssemblyDocument& asmDoc,
       }
     }
   }
+  if (seated > 0 && report.written == 0)
+    asmDoc.BumpVersion(); // a grommet moved: resync
   if (report.written > 0) {
     asmDoc.BumpVersion(); // what it places changed shape: resync
     // The assembly's own write asks for no second solve, as a route's does
@@ -771,7 +1280,8 @@ void EnsureOpeningReport(AppState& state, AssemblyDocument& asmDoc,
   for (Resolved& r : resolved)
     members.push_back(&r);
   const Input input = InputOf(*mine.placed, asmSlotId, mine.body);
-  GroupSolve g = SolveGroup(asmDoc, members, input.bodies, mine.body);
+  GroupSolve g =
+      SolveGroup(state, asmDoc, asmSlotId, members, input.bodies, mine.body);
   const Document* live = PartDocById(state, mine.slot);
   const Body* built = nullptr;
   if (live != nullptr)
@@ -783,13 +1293,65 @@ void EnsureOpeningReport(AppState& state, AssemblyDocument& asmDoc,
       continue;
     opening::Report& rep = *g.reports[k];
     if (built != nullptr && g.errors[k].empty())
-      for (size_t c = 0; c < rep.crossings.size(); c++)
-        if (rep.crossings[c].through < members[k]->passing.size())
-          rep.gapMm[c] = opening::GapAt(
-              rep.crossings[c], members[k]->passing[rep.crossings[c].through],
-              built->shape);
+      MeasureGaps(*members[k], g.sources[k], built->shape, rep);
     o.report = std::move(g.reports[k]);
   }
+}
+
+std::string PreviewOpening(AppState& state, const Opening& candidate,
+                           const LiveRouteLines& live,
+                           std::vector<std::vector<glm::dvec3>>& loops) {
+  loops.clear();
+  if (!state.assembly)
+    return "the active document is not an assembly";
+  const AssemblyDocument& a = *state.assembly;
+  if (candidate.through.empty())
+    return "nothing passes through it yet";
+  if (a.FindById(candidate.panelOccurrence) == nullptr)
+    return "no panel yet";
+  const auto flat =
+      assembly::Flatten(a, PartResolverFor(state), AssemblyResolverFor(state));
+  if (!flat)
+    return "the assembly cannot be walked: " + flat.error();
+  // Each route as it runs now: its own solve, or the live run a drag has
+  // it on.
+  Runs runs;
+  for (const OpeningThrough& t : candidate.through) {
+    if (t.route == 0)
+      continue;
+    const Route* r = a.FindRouteById(t.route);
+    if (r == nullptr || !r->solved)
+      continue; // Resolve names it
+    auto s = std::make_shared<route::Solved>(*r->solved);
+    if (const auto it = live.find(t.route); it != live.end()) {
+      if (it->second.size() == s->branches.size())
+        for (size_t b = 0; b < s->branches.size(); b++)
+          s->branches[b].samples = it->second[b];
+      else if (!it->second.empty() && s->branches.size() == 1)
+        s->branches.front().samples = it->second.front();
+    }
+    runs[t.route] = std::move(s);
+  }
+  Opening o = candidate;
+  Resolved r = Resolve(state, a, ActiveSlotId(state), o, *flat, &runs);
+  if (!r.error.empty())
+    return r.error;
+  // Where things stand only: the union over a study is solved when it is
+  // written.
+  r.study = nullptr;
+  const Input input = InputOf(*r.placed, ActiveSlotId(state), r.body);
+  std::vector<Resolved*> members = {&r};
+  GroupSolve g =
+      SolveGroup(state, a, ActiveSlotId(state), members, input.bodies, r.body);
+  if (!g.errors.front().empty())
+    return g.errors.front();
+  for (const opening::Crossing& c : g.solved.front().crossings) {
+    std::vector<glm::dvec3> loop;
+    for (const glm::dvec2& q : opening::LoopPath(c.shaped))
+      loop.push_back(glm::dvec3(r.world * glm::dvec4(c.plane.From(q), 1.0)));
+    loops.push_back(std::move(loop));
+  }
+  return {};
 }
 
 std::string OpeningRefusal(AppState& state, const Opening& o) {
@@ -835,7 +1397,8 @@ std::string OpeningRefusal(AppState& state, const Opening& o) {
     return r.error;
   const Input input = InputOf(*r.placed, ActiveSlotId(state), r.body);
   std::vector<Resolved*> members = {&r};
-  GroupSolve g = SolveGroup(copy, members, input.bodies, r.body);
+  GroupSolve g = SolveGroup(state, copy, ActiveSlotId(state), members,
+                            input.bodies, r.body);
   if (!g.errors.front().empty())
     return g.errors.front();
   if (g.solved.front().crossings.empty())

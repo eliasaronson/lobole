@@ -2895,7 +2895,7 @@ class Part(_Tab):
     def frame(self, name, of=None, origin=None, z=(0, 0, 1), x=(1, 0, 0),
               parent=None, offset=(0, 0, 0), rotate_deg=(0, 0, 0),
               flip=False, route_bore_mm=None, route_stub_mm=None,
-              route_internal_mm=None) -> Frame:
+              route_internal_mm=None, route_panel_hole_mm=None) -> Frame:
         """A named datum frame (v86). `of=` one element, or several circular
         ones for a bolt circle; `parent=` another frame; otherwise explicit.
 
@@ -2935,10 +2935,15 @@ class Part(_Tab):
             if route_internal_mm is not None:
                 # inside the connector: added to each wire's cut length
                 f["route"]["internal_mm"] = float(route_internal_mm)
-        elif route_stub_mm is not None or route_internal_mm is not None:
-            raise SdkError("frame: route_stub_mm and route_internal_mm go "
-                           "with route_bore_mm, the bore the run passes "
-                           "through")
+            if route_panel_hole_mm is not None:
+                # a grommet's: the hole in a panel it is fitted in
+                # (docs/assemblies/routing.md#allowance-and-the-grommet)
+                f["route"]["panel_hole_mm"] = float(route_panel_hole_mm)
+        elif (route_stub_mm is not None or route_internal_mm is not None
+              or route_panel_hole_mm is not None):
+            raise SdkError("frame: route_stub_mm, route_internal_mm and "
+                           "route_panel_hole_mm go with route_bore_mm, the "
+                           "bore the run passes through")
         fid = self._add(f)["id"]
         return Frame.from_query(self, self.app.frame(frame=fid), id=fid,
                                 name=name)
@@ -3978,15 +3983,23 @@ class Asm(_Tab):
         return Route(self, self.app.add_route(**kw))
 
     def opening(self, panel, *through, clearance_mm=None, shape=None,
-                min_web_mm=None, name=None, body_id=None) -> dict[str, Any]:
+                min_web_mm=None, name=None, body_id=None, study=None,
+                grommet=None, trim_mm=None,
+                trim="edge_trim") -> dict[str, Any]:
         """Cut an opening through `panel` (an occurrence) where each of
         `through` -- a Route, an occurrence, or a dict `{route, branch?}` /
         `{occurrence, inner_path?}` -- passes it
         (docs/assemblies/routing.md#openings). `clearance_mm` is the gap
         left all round (unset: a route's own clearance_mm; with neither it
         is refused); `shape` round, outline or rect; `body_id` names the
-        body in a part of several. The assembly writes the cut into the
-        panel's part and moves it when what passes moves. Returns the
+        body in a part of several. `study` (a motion study or its id): the
+        cut passes what passes at every pose of it too. `grommet` (an
+        occurrence whose Frame states route_panel_hole_mm): the hole is
+        that, and the grommet is seated in it; `trim_mm`: what an edge
+        trim (or `trim="grommet"`) adds to the clearance
+        (docs/assemblies/routing.md#allowance-and-the-grommet). The
+        assembly writes the cut into the panel's part and moves it when
+        what passes moves. Returns the
         opening as add_opening answers it: its crossings (with `gap_mm`,
         the gap actually left) and outlines."""
         self.activate()
@@ -4011,6 +4024,17 @@ class Asm(_Tab):
                      ("min_web_mm", min_web_mm)):
             if v is not None:
                 kw[k] = float(v)
+        if study is not None:
+            kw["study"] = int(study["id"] if isinstance(study, dict)
+                              else getattr(study, "id", study))
+        if grommet is not None and trim_mm is not None:
+            raise SdkError("opening: a grommet's hole is its own; trim_mm "
+                           "is for a trim without a part")
+        if grommet is not None:
+            kw["allowance"] = {"for": "grommet",
+                               "part": getattr(grommet, "id", grommet)}
+        elif trim_mm is not None:
+            kw["allowance"] = {"for": trim, "mm": float(trim_mm)}
         return self.app.add_opening(**kw)
 
     def solve(self) -> SolveAssemblyResult:

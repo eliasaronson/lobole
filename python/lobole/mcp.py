@@ -241,7 +241,7 @@ FEATURE_ROWS: list[tuple[tuple[str, ...], str]] = [
             beside's side (without it, a fixed perpendicular). A pivot axis
             from one hardpoint Frame to another, which follows either;
             coincident or collinear points are refused naming them
-  any kind: "route"?: {{"bore_mm": n, "stub_mm"?: n, "internal_mm"?: n}}
+  any kind: "route"?: {{"bore_mm": n, "stub_mm"?: n, "internal_mm"?: n, "panel_hole_mm"?: n}}
             (each +"_expr") — what a route passing through it reads: the
             hole the run goes through, the straight it keeps before it may
             bend, the length inside a connector (help('add_route'))

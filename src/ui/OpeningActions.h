@@ -10,6 +10,10 @@
 
 #include "core/Occurrence.h"
 
+#include <glm/glm.hpp>
+
+#include <map>
+
 #include <cstdint>
 #include <set>
 #include <string>
@@ -53,6 +57,19 @@ bool SetOpening(AppState& state, uint64_t id, Opening o, std::string* error);
 // it, when it held nothing else).
 bool RemoveOpening(AppState& state, uint64_t id, std::string* error);
 
+// Each route's live run while a drag moves it (ui/RouteLive.h): its
+// branches' centrelines, by route id.
+using LiveRouteLines = std::map<uint64_t, std::vector<std::vector<glm::dvec3>>>;
+
+// The outlines `o` would cut where things stand -- each route in `live`
+// taken as running there -- one closed polyline per crossing, in the
+// assembly's frame, unmerged and written nowhere: what the Opening tool and
+// a route drag draw (docs/assemblies/routing.md#openings-in-the-gui). Over a
+// study, the pose things stand in only. "" or why it does not solve.
+std::string PreviewOpening(AppState& state, const Opening& o,
+                           const LiveRouteLines& live,
+                           std::vector<std::vector<glm::dvec3>>& loops);
+
 // Makes `o`'s report when its last solve was skipped (an open whose panel
 // already held what it would write) and the caller needs it (list_openings).
 void EnsureOpeningReport(AppState& state, AssemblyDocument& asmDoc,
@@ -63,6 +80,13 @@ void EnsureOpeningReport(AppState& state, AssemblyDocument& asmDoc,
 // these and their tied occurrences' parts).
 [[nodiscard]] std::set<uint64_t>
 OpeningOccurrences(const AssemblyDocument& asmDoc);
+
+// The fit rows of route `r` at the grommets seated in openings it passes
+// (docs/assemblies/routing.md#allowance-and-the-grommet): its run's
+// diameter against each grommet's bore_mm, as a stop's fit row reads it,
+// from the openings' last solves.
+[[nodiscard]] std::vector<route::Check>
+OpeningFitChecks(const AssemblyDocument& asmDoc, const Route& r);
 
 // The assemblies (slot ids) whose openings `doc` holds a feature of.
 [[nodiscard]] std::vector<uint64_t> OpeningAssembliesOf(const Document& doc);

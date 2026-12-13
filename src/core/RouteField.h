@@ -52,6 +52,10 @@ struct FieldLeaf {
   // (docs/assemblies/routing.md#a-route-through-its-opening): Own marks it
   // 2 for them, and the clearance leaves it out where the run crosses it.
   std::vector<uint64_t> passedBy;
+  // The routes this body is a grommet of, seated in an opening they pass
+  // (docs/assemblies/routing.md#allowance-and-the-grommet): Own marks it 1
+  // for them, as the fitting a stop is in.
+  std::vector<uint64_t> fitFor;
 };
 
 // A run's gap to the bodies: its tube's surface to theirs, less the mesh's
@@ -81,7 +85,8 @@ public:
   const std::vector<FieldLeaf>& Leaves() const { return m_leaves; }
 
   // Which leaves a route does not measure: those a stop of it is a frame
-  // of (the fitting that holds the run there), by index, marked 1; and,
+  // of (the fitting that holds the run there) or a grommet it passes, by
+  // index, marked 1; and,
   // marked 2, the panels an opening lets it through, which it does not
   // measure where it crosses them (docs/assemblies/routing.md
   // #a-route-through-its-opening).

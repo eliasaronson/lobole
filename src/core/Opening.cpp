@@ -743,6 +743,38 @@ std::optional<OpeningShape> ShapeFromName(const std::string& s) {
 
 std::string ShapeNames() { return "'round', 'outline' or 'rect'"; }
 
+const char* AllowanceName(OpeningAllowanceKind k) {
+  switch (k) {
+  case OpeningAllowanceKind::Grommet:
+    return "grommet";
+  case OpeningAllowanceKind::EdgeTrim:
+    return "edge_trim";
+  }
+  return "grommet";
+}
+
+std::optional<OpeningAllowanceKind> AllowanceFromName(const std::string& s) {
+  if (s == "grommet")
+    return OpeningAllowanceKind::Grommet;
+  if (s == "edge_trim")
+    return OpeningAllowanceKind::EdgeTrim;
+  return std::nullopt;
+}
+
+std::string AllowanceNames() { return "'grommet' or 'edge_trim'"; }
+
+std::string AllowanceProblem(const OpeningAllowance& a) {
+  if ((a.part != 0) == a.mm.has_value())
+    return "an allowance names the grommet seated in the hole (`part`) or "
+           "states what the trim adds to the clearance (`mm`), one of them";
+  if (a.part != 0 && a.kind != OpeningAllowanceKind::Grommet)
+    return std::string("a part seated in the hole is a grommet's: an ") +
+           AllowanceName(a.kind) + " states `mm`";
+  if (a.mm && !(std::isfinite(*a.mm) && *a.mm >= 0.0))
+    return "an allowance's mm is 0 or more";
+  return {};
+}
+
 Solved Build(const Ask& ask) {
   Solved out;
   if (ask.panel.GetShape().IsNull()) {
@@ -1108,6 +1140,176 @@ bool SameCuts(const std::vector<Cut>& a, const std::vector<Cut>& b,
     }
   }
   return true;
+}
+
+namespace {
+
+glm::dvec2 Centroid(const Path& p) {
+  glm::dvec2 c(0.0);
+  for (const glm::dvec2& q : p)
+    c += q;
+  return p.empty() ? c : c / static_cast<double>(p.size());
+}
+
+Path CarriedPath(const Path& p, const Plane& from, const Plane& to) {
+  Path out;
+  out.reserve(p.size());
+  for (const glm::dvec2& q : p)
+    out.push_back(to.To(from.From(q)));
+  return out;
+}
+
+bool SameLoop(const Loop& a, const Loop& b) {
+  if (a.circle != b.circle)
+    return false;
+  if (a.circle)
+    return glm::length(a.center - b.center) < 1e-6 &&
+           std::abs(a.radius - b.radius) < 1e-6;
+  if (a.points.size() != b.points.size())
+    return false;
+  for (size_t i = 0; i < a.points.size(); i++)
+    if (glm::length(a.points[i] - b.points[i]) >= 1e-6)
+      return false;
+  return true;
+}
+
+} // namespace
+
+United Unite(const std::vector<std::vector<Crossing>>& poses) {
+  United out;
+  // The crossings by face plane, the standing pose's first.
+  struct Face {
+    Plane plane;
+    std::vector<std::pair<size_t, size_t>> members; // (pose, index)
+  };
+  std::vector<Face> faces;
+  for (size_t p = 0; p < poses.size(); p++)
+    for (size_t i = 0; i < poses[p].size(); i++) {
+      const Crossing& c = poses[p][i];
+      auto f = std::find_if(faces.begin(), faces.end(), [&](const Face& x) {
+        return SamePlane(x.plane, c.plane);
+      });
+      if (f == faces.end()) {
+        faces.push_back({c.plane, {}});
+        f = faces.end() - 1;
+      }
+      f->members.push_back({p, i});
+    }
+  for (const Face& face : faces) {
+    // Every region on this face, in its plane's coordinates.
+    std::map<std::pair<size_t, size_t>, Path> region;
+    for (const auto& m : face.members) {
+      const Crossing& c = poses[m.first][m.second];
+      Path outer;
+      for (const Path& r : c.region)
+        if (outer.empty() ||
+            std::abs(SignedArea(r)) > std::abs(SignedArea(outer)))
+          outer = r;
+      region[m] = Ccw(CarriedPath(outer, c.plane, face.plane));
+    }
+    Clipper2Lib::PathsD all;
+    for (const auto& [m, path] : region)
+      all.push_back(ToClip(path));
+    // Each sample's region swept to the next sample's: the nearest of its
+    // crossings on this face, along the step between their centres.
+    for (const auto& a : face.members) {
+      if (a.first == 0 || a.first + 1 >= poses.size())
+        continue;
+      const Path& ra = region.at(a);
+      const glm::dvec2 ca = Centroid(ra);
+      const Path* nearest = nullptr;
+      double best = std::numeric_limits<double>::infinity();
+      for (const auto& b : face.members)
+        if (b.first == a.first + 1) {
+          const double d = glm::length(Centroid(region.at(b)) - ca);
+          if (d < best) {
+            best = d;
+            nearest = &region.at(b);
+          }
+        }
+      if (nearest == nullptr || best < 1e-9)
+        continue;
+      const glm::dvec2 step = Centroid(*nearest) - ca;
+      const Clipper2Lib::PathD line = {Clipper2Lib::PointD(0.0, 0.0),
+                                       Clipper2Lib::PointD(step.x, step.y)};
+      const Clipper2Lib::PathsD swept =
+          Clipper2Lib::MinkowskiSum(ToClip(ra), line, false, kPrecision);
+      all.insert(all.end(), swept.begin(), swept.end());
+    }
+    const Clipper2Lib::PathsD united =
+        Clipper2Lib::Union(all, Clipper2Lib::FillRule::NonZero, kPrecision);
+    // One crossing per island: its outer boundary (what is inside it would
+    // fall out).
+    std::vector<Path> islands;
+    for (const auto& path : united)
+      if (Clipper2Lib::Area(path) > 0.0)
+        islands.push_back(Ccw(FromClip(path)));
+    std::vector<std::vector<std::pair<size_t, size_t>>> held(islands.size());
+    for (const auto& m : face.members) {
+      const glm::dvec2 c = Centroid(region.at(m));
+      size_t at = 0;
+      double best = std::numeric_limits<double>::infinity();
+      for (size_t k = 0; k < islands.size(); k++) {
+        const auto inside = Clipper2Lib::PointInPolygon(
+            Clipper2Lib::PointD(c.x, c.y), ToClip(islands[k]));
+        const double d = inside == Clipper2Lib::PointInPolygonResult::IsOutside
+                             ? PathGap(region.at(m), islands[k]) + 1.0
+                             : 0.0;
+        if (d < best) {
+          best = d;
+          at = k;
+        }
+      }
+      if (!islands.empty())
+        held[at].push_back(m);
+    }
+    for (size_t k = 0; k < islands.size(); k++) {
+      if (held[k].empty())
+        continue;
+      std::sort(held[k].begin(), held[k].end());
+      const Crossing& rep =
+          poses[held[k].front().first][held[k].front().second];
+      // Drawn on the representative's own plane, where its face outline is.
+      Crossing c = rep;
+      const Path island = CarriedPath(islands[k], face.plane, rep.plane);
+      c.region = {island};
+      bool still = true;
+      for (const auto& m : held[k]) {
+        const Crossing& x = poses[m.first][m.second];
+        c.thicknessMm = std::max(c.thicknessMm, x.thicknessMm);
+        c.angleDeg = std::max(c.angleDeg, x.angleDeg);
+        still = still &&
+                SameLoop(Carried(x.shaped, x.plane, rep.plane), rep.shaped);
+      }
+      if (!still) { // something moved on this face: shaped round the union
+        c.shaped = Loop{};
+        switch (rep.shape) {
+        case OpeningShape::Round: {
+          const Circle2 sec = Smallest(Hull(island));
+          c.shaped.circle = true;
+          c.shaped.center = sec.c;
+          c.shaped.radius = sec.r;
+          break;
+        }
+        case OpeningShape::Outline:
+          c.shaped.points = island;
+          break;
+        case OpeningShape::Rect: {
+          glm::dvec2 l(std::numeric_limits<double>::infinity()), h(-l);
+          for (const glm::dvec2& q : island) {
+            l = glm::min(l, q);
+            h = glm::max(h, q);
+          }
+          c.shaped.points = {l, {h.x, l.y}, h, {l.x, h.y}};
+          break;
+        }
+        }
+      }
+      out.crossings.push_back(std::move(c));
+      out.from.push_back(std::move(held[k]));
+    }
+  }
+  return out;
 }
 
 } // namespace opening

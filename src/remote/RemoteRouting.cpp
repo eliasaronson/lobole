@@ -292,19 +292,23 @@ static constexpr MethodDoc RoutingMethods[] = {
      "round (unset: the route's; neither is refused); `shape` round, "
      "outline or rect; openings nearer than `min_web_mm` merge. The "
      "assembly writes the cut into the panel's part and moves it with what "
-     "passes. Refused, changing nothing, when it would not solve. Returns "
-     "the opening (crossings with gap_mm, outlines) and errored_openings. "
-     "Not in a batch: it rewrites the panel's part.",
+     "passes. `study` (a motion study's id): the cut passes it at every "
+     "pose too. `allowance` {for: grommet|edge_trim, part?, mm?}: a "
+     "grommet occurrence whose Frame states panel_hole_mm sets the hole and "
+     "is seated in it, or `mm` a trim adds to the clearance. Refused, "
+     "changing nothing, when it would not solve. Returns the opening "
+     "(crossings with gap_mm, outlines) and errored_openings. Not in a "
+     "batch: it rewrites the panel's part.",
      "panel:object, through:object[], name?:string, "
      "clearance_mm?:number>=0, shape?:@opening_shapes, "
-     "min_web_mm?:number>0",
+     "min_web_mm?:number>0, study?:int|null, allowance?:object|null",
      NotInBatch, Returns<OpeningAnswer>()},
     {"set_opening",
      "Change opening `opening` (id or name): add_opening's fields. Refused, "
      "changing nothing, as add_opening is.",
      "opening:int|string, panel?:object, through?:object[], name?:string, "
-     "clearance_mm?:number>=0, shape?:@opening_shapes, "
-     "min_web_mm?:number>0",
+     "clearance_mm?:number>=0|null, shape?:@opening_shapes, "
+     "min_web_mm?:number>0, study?:int|null, allowance?:object|null",
      NotInBatch, Returns<OpeningAnswer>()},
     {"remove_opening",
      "Remove opening `opening` (id or name) and its cut. One undo step; not "
@@ -902,12 +906,55 @@ void ReadThrough(const AssemblyDocument& a, const json& list, Opening& o) {
   }
 }
 
-// The rest of an opening's fields, each when given.
-void ReadOpeningFields(const RpcParams& p, Opening& o) {
+// The rest of an opening's fields, each when given; null clears one that
+// may be unset.
+void ReadOpeningFields(const AssemblyDocument& a, const RpcParams& p,
+                       Opening& o) {
   if (p.contains("name"))
     o.name = p.at("name").get<std::string>();
-  if (p.contains("clearance_mm"))
-    o.clearanceMm = p.at("clearance_mm").get<double>();
+  if (p.contains("clearance_mm")) {
+    if (p.at("clearance_mm").is_null())
+      o.clearanceMm.reset();
+    else
+      o.clearanceMm = p.at("clearance_mm").get<double>();
+  }
+  if (p.contains("study")) {
+    const json& v = p.at("study");
+    o.study = 0;
+    if (!v.is_null()) {
+      if (!v.is_number_unsigned() ||
+          a.FindMotionStudyById(v.get<uint64_t>()) == nullptr)
+        throw std::runtime_error("study: no motion study " + v.dump() +
+                                 " in this assembly (list_motion_studies)");
+      o.study = v.get<uint64_t>();
+    }
+  }
+  if (p.contains("allowance")) {
+    const json& v = p.at("allowance");
+    o.allowance.reset();
+    if (!v.is_null()) {
+      if (!v.is_object() || !v.contains("for"))
+        throw std::runtime_error(
+            "allowance is {for: " + opening::AllowanceNames() +
+            ", part?: a grommet's occurrence, mm?: what a trim adds}");
+      RefuseKeys(v, {"for", "part", "mm"}, "allowance");
+      OpeningAllowance al;
+      const std::string kind = v.at("for").get<std::string>();
+      const auto k = opening::AllowanceFromName(kind);
+      if (!k)
+        throw std::runtime_error("allowance: for is one of " +
+                                 opening::AllowanceNames() + ", not '" + kind +
+                                 "'");
+      al.kind = *k;
+      if (v.contains("part"))
+        al.part = OccurrenceArg(a, v.at("part"), "allowance part")->id;
+      if (v.contains("mm"))
+        al.mm = v.at("mm").get<double>();
+      if (std::string why = opening::AllowanceProblem(al); !why.empty())
+        throw std::runtime_error("allowance: " + why);
+      o.allowance = al;
+    }
+  }
   if (p.contains("shape")) {
     const std::string sh = p.at("shape").get<std::string>();
     o.shape = opening::ShapeFromName(sh);
@@ -948,6 +995,16 @@ OpeningRow OpeningRowOf(ui::AppState& state, AssemblyDocument& a, Opening& o) {
   if (o.shape)
     row.shape = opening::ShapeName(*o.shape);
   row.min_web_mm = o.minWebMm;
+  if (o.study != 0)
+    row.study = o.study;
+  if (o.allowance) {
+    OpeningAllowanceRow al;
+    al.for_ = opening::AllowanceName(o.allowance->kind);
+    if (o.allowance->part != 0)
+      al.part = o.allowance->part;
+    al.mm = o.allowance->mm;
+    row.allowance = std::move(al);
+  }
   if (!o.error.empty())
     row.error = o.error;
   if (const opening::Report* rep = o.report.get()) {
@@ -972,6 +1029,11 @@ OpeningRow OpeningRowOf(ui::AppState& state, AssemblyDocument& a, Opening& o) {
       cj.thickness_mm = cr.thicknessMm;
       if (c < rep->gapMm.size())
         cj.gap_mm = rep->gapMm[c];
+      if (rep->poses > 1) {
+        cj.poses = rep->poses;
+        if (c < rep->gapSample.size() && rep->gapSample[c] >= 0)
+          cj.gap_sample = static_cast<uint64_t>(rep->gapSample[c]);
+      }
       row.crossings.push_back(std::move(cj));
     }
     for (size_t i = 0; i < rep->outlines.size(); i++) {
@@ -995,6 +1057,18 @@ OpeningRow OpeningRowOf(ui::AppState& state, AssemblyDocument& a, Opening& o) {
       row.outlines.push_back(std::move(oj));
     }
     row.also_shown_by = rep->alsoShownBy;
+    if (rep->grommet) {
+      OpeningGrommetRow gr;
+      gr.occurrence = rep->grommet->occurrence;
+      gr.frame = rep->grommet->frame;
+      gr.panel_hole_mm = rep->grommet->holeMm;
+      gr.bore_mm = rep->grommet->boreMm;
+      gr.run_mm = rep->grommet->runMm;
+      gr.fit = !rep->grommet->boreMm ? "unchecked"
+               : rep->grommet->runMm <= *rep->grommet->boreMm + 1e-9 ? "pass"
+                                                                     : "fail";
+      row.grommet = std::move(gr);
+    }
   }
   return row;
 }
@@ -1215,6 +1289,9 @@ RouteRow RouteRowOf(ui::AppState& state, const AssemblyDocument& a,
     std::vector<RouteCheck> checks;
     for (const route::Check& c : s.checks)
       checks.push_back(CheckOf(c));
+    // the grommets it passes, seated in openings
+    for (const route::Check& c : ui::OpeningFitChecks(a, r))
+      checks.push_back(CheckOf(c));
     j.checks = std::move(checks);
     // where the solve steered the run off a body to keep its clearance
     if (!s.steered.empty()) {
@@ -1284,6 +1361,9 @@ json FailingRoutesJson(const ui::AppState& state) {
       continue;
     json rows = json::array();
     for (const route::Check& c : r.solved->checks)
+      if (c.status == "fail")
+        rows.push_back(Answer(CheckOf(c)));
+    for (const route::Check& c : ui::OpeningFitChecks(*state.assembly, r))
       if (c.status == "fail")
         rows.push_back(Answer(CheckOf(c)));
     if (!rows.empty())
@@ -1739,6 +1819,10 @@ RouteReport RouteReportOf(ui::AppState& state, const json& params) {
             pass = pass && c.status != "fail";
             checks.push_back(CheckOf(c));
           }
+        for (const route::Check& c : ui::OpeningFitChecks(a, *r)) {
+          pass = pass && c.status != "fail";
+          checks.push_back(CheckOf(c));
+        }
         // the clearance it declares, where its parts stand now: the solve's
         // own measure (route::Field::Worst), narrowed to `clearance_to`'s
         // bodies when it names some
@@ -2206,7 +2290,7 @@ std::optional<json> HandleRoutingRpc(ui::AppState& state, const std::string& m,
     Opening o;
     ReadPanel(a, p.at("panel"), o);
     ReadThrough(a, p.at("through"), o);
-    ReadOpeningFields(p, o);
+    ReadOpeningFields(a, p, o);
     std::string why;
     const uint64_t id = ui::AddOpening(state, std::move(o), &why);
     if (id == 0)
@@ -2224,7 +2308,7 @@ std::optional<json> HandleRoutingRpc(ui::AppState& state, const std::string& m,
       ReadPanel(a, p.at("panel"), o);
     if (p.contains("through"))
       ReadThrough(a, p.at("through"), o);
-    ReadOpeningFields(p, o);
+    ReadOpeningFields(a, p, o);
     std::string why;
     if (!ui::SetOpening(state, id, std::move(o), &why))
       throw std::runtime_error("set_opening: " + why);
