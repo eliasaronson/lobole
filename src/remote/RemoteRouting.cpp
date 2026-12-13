@@ -2047,7 +2047,8 @@ std::optional<json> HandleRoutingRpc(ui::AppState& state, const std::string& m,
   }
   if (m == "add_route" && p.contains("mirror_of")) {
     AssemblyDocument& a = ActiveAssembly(state);
-    for (const auto& [key, value] : p.raw_view().items())
+    const json& given = p.raw_view();
+    for (const auto& [key, value] : given.items())
       if (key != "mirror_of" && key != "name")
         throw std::runtime_error(
             "add_route: `mirror_of` takes the source's whole definition; "
@@ -2114,6 +2115,11 @@ std::optional<json> HandleRoutingRpc(ui::AppState& state, const std::string& m,
     return remote::Answer(RouteAnswerOf(state, id));
   }
   if (m == "add_route") {
+    // Without mirror_of (the branch above) a route is stated in full.
+    if (!p.contains("kind") || !p.contains("nodes"))
+      throw std::runtime_error(
+          "add_route needs `kind` and `nodes` -- or `mirror_of` {route, "
+          "plane} for the other hand of a route");
     AssemblyDocument& a = ActiveAssembly(state);
     Route r;
     r.kind = KindArg(p.at("kind"));
