@@ -453,7 +453,7 @@ void ValidateValues(const std::string& kind, const json& m) {
       static const std::vector<std::string> known = {
           "bend_radius",    "fit",       "clip_off_straight", "clip_spacing",
           "does_not_reach", "clearance", "length_change",     "builds",
-          "moves"};
+          "moves",          "clamp"};
       if (!m.at("checks").is_array() || m.at("checks").empty())
         throw std::runtime_error("route's `checks` is a list of check names: " +
                                  Join(known));

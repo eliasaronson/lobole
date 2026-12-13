@@ -521,6 +521,7 @@ set(core_sources
     src/core/parts/BearingSeat.cpp
     src/core/parts/BearingTable.cpp
     src/core/parts/RetainingRingTable.cpp
+    src/core/parts/HoseClampTable.cpp
     src/core/parts/SphericalTable.cpp
     src/core/parts/FastenerProfile.cpp
     src/core/parts/FastenerTable.cpp
@@ -563,6 +564,7 @@ set(core_sources
     src/core/features/BearingFeature.cpp
     src/core/features/SphericalFeatures.cpp
     src/core/features/RetainingRingFeature.cpp
+    src/core/features/HoseClampFeature.cpp
     src/core/features/RetainingRingGrooveFeature.cpp
     src/core/features/SnapHookFeature.cpp
     src/core/features/FastenerFeature.cpp
@@ -1163,6 +1165,7 @@ set(app_sources
     src/ui/BearingActions.cpp
     src/ui/SphericalActions.cpp
     src/ui/RetainingRingActions.cpp
+    src/ui/HoseClampActions.cpp
     src/ui/FastenerActions.cpp
     src/ui/BoltLoads.cpp
     src/ui/RouteActions.cpp

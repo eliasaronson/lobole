@@ -44,6 +44,7 @@
 #include "core/features/FastenerFeature.h"
 #include "core/features/FilletFeature.h"
 #include "core/features/HoleFeature.h"
+#include "core/features/HoseClampFeature.h"
 #include "core/features/RetainingRingFeature.h"
 #include "core/features/SphericalFeatures.h"
 #include "core/fem/FemShellStudy.h" // LaidUpMasses (a laminate row's mass)
@@ -147,6 +148,10 @@ bool StandardOf(const Document* part, std::string& standard,
   } else if (const RodEndFeature* rod = SoleRodEndOf(part)) {
     standard = "iso12240-4";
     designation = rod->designation;
+  } else if (const HoseClampFeature* clamp = SoleHoseClampOf(part)) {
+    // docs/parts/README.md#hose-clamps: "din3017-1", "A 20-32x9".
+    standard = "din3017-1";
+    designation = clamp->Designation();
   } else if (const RetainingRingFeature* ring = SoleRetainingRingOf(part)) {
     // docs/parts/README.md#retaining-rings: "din471", "25x1.2".
     parts::RetainingRingStandard which{};

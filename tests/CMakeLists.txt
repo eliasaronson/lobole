@@ -60,6 +60,7 @@ add_executable(designer_tests
     test_part_sources.cpp
     test_spherical.cpp
     test_retaining_rings.cpp
+    test_hose_clamps.cpp
     test_snap_hook.cpp
     test_hole_pattern.cpp
     test_pattern_copy.cpp
@@ -1217,6 +1218,12 @@ add_test(NAME route_mirror_smoke
          COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/route_mirror_smoke.py
                  $<TARGET_FILE:designer>)
 set_tests_properties(route_mirror_smoke PROPERTIES LABELS "route;mirror"
+                     TIMEOUT 300)
+
+add_test(NAME hose_clamp_smoke
+         COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/hose_clamp_smoke.py
+                 $<TARGET_FILE:designer>)
+set_tests_properties(hose_clamp_smoke PROPERTIES LABELS "route;hose_clamp"
                      TIMEOUT 300)
 
 add_test(NAME requirements_smoke

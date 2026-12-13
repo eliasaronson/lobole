@@ -25,6 +25,7 @@ is the one place the directory name is written, under `DataDir()`
 | `tap_hole_sizes.csv` (metric rows only), `clearance_hole_sizes_inch.csv` (inch rows #0 to 1-1/2, each drill as its diameter in inches) | bd_warehouse | Apache-2.0 |
 | `iso4014length.csv` | typed from ISO 4014:2011 Tables 1 and 2 ([partly threaded bolts](#partly-threaded-bolts)) | the standard's numbers |
 | `bolt_property_classes.csv`, `iso898_1_stress_area.csv` | typed from ISO 898-1:2013 Tables 3 and 4 and ISO 3506-1:2009 Table 3 ([what a bolt carries](#what-a-bolt-carries)) | the standards' numbers |
+| `din3017_1.csv` | typed from DIN 3017-1:1998-05 Tabellen 3 to 5 ([hose clamps](#hose-clamps)) | the standard's numbers |
 | `asmeb18_3def.csv`, `asmeb18_2_2def.csv`, `asmeb18_16_6def.csv` | typed from ASME B18.3-2012 Table 1, ASME B18.2.2's hex nuts, and ASME B18.16.6-2017 Type NM and Type NE nylon-insert lock nuts ([inch joints](#inch-joints)) | the standard's numbers |
 
 Each vendored file keeps its upstream name and content below a provenance
@@ -1181,6 +1182,65 @@ millimetre out of it or at another size, a groove on a printed shaft, and
 `check_seat` reading a seated ring as locating a 6005's inner ring (and not
 once its seat is lost). Golden `v156-retaining-ring`.
 
+## Hose clamps
+
+DIN 3017-1 form A worm-drive hose clamps: what holds a hose on its barb.
+
+**The table** (`assets/parts/din3017_1.csv`, read by
+`src/core/parts/HoseClampTable.{h,cpp}`) is typed from DIN 3017-1:1998-05,
+Tabellen 3 and 4 (9 mm band) and 5 (13 mm band), 8-12 to 140-160 mm, 37
+sizes. Per size: the clamping range d, band width b1 and its thickness s1
+(a range), the housing's width b2 and height h1 (maxima), the worm
+screw's hex s2, and the installation and proof torques. The standard's
+2021-09 edition has replaced this one and could not be read; a catalogue
+of the same clamps (NORMA's TORRO) sells a 12 mm band where the 1998 text
+has 13, and the table is the standard's. A fixed scope: a size it does not
+carry is refused naming the nearest and the list, never interpolated. The
+standard gives no masses, so a clamp weighs what its drawn steel does.
+
+**The clamp** (`HoseClampFeature`,
+`src/core/features/HoseClampFeature.{h,cpp}`, JSON type `HoseClamp`
+{size, clamp_d_mm}, vNEXT) is SIMPLIFIED: the band, b1 wide and s1 (the
+range's upper value) thick, its inside on `clamp_d_mm` -- the diameter it
+is closed on, within its range, refused outside it -- and the housing as
+an envelope b2 by b2 by h1 on +X, the two housing sizes the standard
+bounds (it does not give the housing's length round the band), hollow
+along the band with walls s1 thick, as the stamped housing is. No screw,
+no slots, and one turn of band with no overlap: its mass is the drawn
+steel's, an estimate, since the standard states none. Axis +Z, the band
+centred on z = 0; faces `<id>/bore` (the band's inside) and `/outside`,
+as a ring's. Steel. One generated part per size AND diameter
+("DIN 3017 A 20-32x9 on 25"), since a clamp closed on 25 mm is not the
+same solid as one closed on 30; the BOM row is the clamp, `standard`
+`din3017-1`, `designation` `A 20-32x9`, so both count in one row only
+when they are closed on one diameter. Like every standard part it keeps
+its hand in a mirrored unit and takes no drill.
+
+`add_hose_clamp {size, clamp_d_mm, position?, orientation?, name?}`
+(`ui::AddHoseClamp`, `src/ui/HoseClampActions.{h,cpp}`) places one where
+told. `fit_hose_clamp {route, node | end, band_mm?, dry_run?, name?}`
+clamps a HOSE's end stop: the hose's `od_mm` picks the range with the
+smallest upper end that holds it, of `band_mm` (9 or 13) or the
+narrowest band carried, the band is closed on that diameter, and the
+clamp is placed on the run's axis, its centre one band width in from the
+port -- inside the stop's stub, which must be at least that long. It is
+refused, placing nothing, for a route that is not a hose, a node that is
+not an end stop, a hose no range holds (naming the nearest), a band the
+table has not, and an end that already has a clamp; a placement is one
+undo step. `route_report`'s `clamp` rows then judge every hose end
+([checks](../assemblies/routing.md#checks)): unchecked with no clamp,
+failed when the hose has outgrown the clamp's range or the band is
+closed on another diameter. `list_hose_clamps {fits_od_mm?, band_mm?}`
+answers the table.
+
+`tests/test_hose_clamps.cpp` (`[hose_clamp]`): the table against the
+standard's rows, the refusals naming the nearest, the clamp's band and
+housing against its row, a hose between two barbs clamped at both ends
+on its axis (one BOM row of two, bought, weighed), a second clamp, a
+foreign band and a node that is no end refused changing nothing, and both
+clamps failing once the hose grows past their range. Golden
+`vNEXT-hose-clamp`.
+
 ## RPCs
 
 `list_bearings {series?, min_bore_mm?}` (the table's rows, smallest bore
@@ -1192,6 +1252,9 @@ designation?, series?, dry_run?}`, `check_seat {occurrence, catalog?,
 revision?, hash?, designation?}`; `list_retaining_rings {standard,
 min_size_mm?}`, `add_retaining_ring {standard, size, position?,
 orientation?}`, `fit_retaining_ring {groove, dry_run?}`;
+`list_hose_clamps {fits_od_mm?, band_mm?}`, `add_hose_clamp {size,
+clamp_d_mm, position?, orientation?, name?}`, `fit_hose_clamp {route,
+node | end, band_mm?, dry_run?, name?}`;
 `list_spherical_bearings {min_bore_mm?}`, `add_spherical_bearing
 {designation, position?, orientation?}`, `list_rod_ends {thread?, male?,
 right_hand?, min_bore_mm?}`, `add_rod_end {designation, position?,
@@ -1284,6 +1347,12 @@ go stale when its load is edited). Goldens
   cosmetic; a `Thread` feature on a part can model one).
 - Extrusions, motors, o-rings as generated parts; a searchable parts
   browser.
+- Rubber-lined P-clips (DIN 3016-1) and 37 degree flare adapters (SAE J514,
+  AN / JIC): no copy of either table could be read whole -- the P-clip's
+  hole and lug, the adapter's hex per dash size -- so neither is carried.
+  A hose clamp's worm screw and band slots, ranges past 160 mm, the
+  standard's 2021 edition, and the W2 to W5 stainless grades as their own
+  material.
 - Bearings past 100 mm bore, and other kinds (roller, thrust, double-row);
   shield and seal variants as their own designations; a bearing whose rings
   turn; abutment limits for angular-contact bearings; `fit_bearing`

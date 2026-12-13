@@ -43,6 +43,7 @@
 #include "core/features/FrameFeature.h"
 #include "core/features/HoleFeature.h"
 #include "core/features/HolePatternFeature.h"
+#include "core/features/HoseClampFeature.h"
 #include "core/features/RetainingRingFeature.h"
 #include "core/features/SphericalFeatures.h"
 #include "core/io/Autosaver.h"
@@ -1979,7 +1980,8 @@ std::string NonDrillableReason(const Document* doc,
     return displayName + " has no loaded part";
   if (SoleFastenerOf(doc) != nullptr || SoleBearingOf(doc) != nullptr ||
       SoleSphericalBearingOf(doc) != nullptr || SoleRodEndOf(doc) != nullptr ||
-      SoleInnerRingOf(doc) != nullptr || SoleRetainingRingOf(doc) != nullptr)
+      SoleInnerRingOf(doc) != nullptr || SoleRetainingRingOf(doc) != nullptr ||
+      SoleHoseClampOf(doc) != nullptr)
     return displayName + " is a standard part and cannot be drilled";
   if (doc->RouteOwnerOf().IsSet())
     return displayName + " is a route part and cannot be drilled";

@@ -770,6 +770,47 @@ struct RetainingRingList {
 };
 LOBOLE_RESULT(RetainingRingList, rings, source, standard)
 
+// --- hose clamps (docs/parts/README.md#hose-clamps) --------------------------
+
+struct HoseClampFitAnswer {
+  std::string designation; // "DIN 3017 A 20-32x9"
+  std::string size;        // "20-32x9"
+  double od_mm;            // the hose's, the band closed on it
+  uint64_t route;
+  uint64_t node;
+  std::array<double, 3> position;
+  std::array<double, 3> axis;
+  std::array<double, 4> orientation;
+  remote::Nullable<uint64_t> occurrence; // null on a dry run
+  std::string part;
+  bool dry_run;
+};
+LOBOLE_RESULT(HoseClampFitAnswer, designation, size, od_mm, route, node,
+              position, axis, orientation, occurrence, part, dry_run)
+
+struct HoseClampListRow {
+  std::string size;
+  std::string designation;
+  double d_min_mm;
+  double d_max_mm;
+  double band_mm;
+  std::array<double, 2> band_thickness_mm; // the standard's range
+  double housing_width_mm;
+  double housing_height_mm;
+  double hex_mm;
+  double torque_n_m;       // installation, max
+  double proof_torque_n_m; // max
+};
+LOBOLE_RESULT(HoseClampListRow, size, designation, d_min_mm, d_max_mm, band_mm,
+              band_thickness_mm, housing_width_mm, housing_height_mm, hex_mm,
+              torque_n_m, proof_torque_n_m)
+
+struct HoseClampList {
+  std::vector<HoseClampListRow> clamps;
+  std::string source;
+};
+LOBOLE_RESULT(HoseClampList, clamps, source)
+
 // --- check_seat, and fit_bearing's other ring -------------------------------
 
 // The supplier's abutment limits for the designation.

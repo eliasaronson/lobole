@@ -1,0 +1,62 @@
+# Typed from DIN 3017-1:1998-05 (Schlauchschellen, Teil 1: Schellen mit
+# Schneckentrieb, Form A; the edition with the March 1998 corrections to the
+# Spannbereich and Bandbreite columns), Tabelle 3 (Bandbreite 9 mm,
+# Spannbereiche ueber 8 bis 27), Tabelle 4 (Bandbreite 9 mm, Spannbereiche
+# 12 bis 160) and Tabelle 5 (Bandbreite 13 mm). The standard's text was read
+# from the copy krepcom.ru serves (DIN_3017-1.pdf); DIN 3017-1:2021-09 has
+# replaced it and was not available to read. Columns, Maße in mm:
+#   size   the designation's "Spannbereich x Bandbreite" (DIN 3017 - A - 40-60 x 9)
+#   d_min, d_max   Spannbereich d, the diameters it clamps
+#   b1     Bandbreite (+-1)        s1_min, s1_max   Banddicke, a range
+#   b2     Gehaeuse width, max     h1   Gehaeuse height, max
+#   h2     (+-1) and h3 (min): the Gehaeuse's other two dimensions
+#   n      worm-screw slot (+0.06/+0.31)      s2   worm-screw hex across flats
+#   t      slot depth (+-0.3)
+#   ad_nm  statisches Andrehmoment (installation torque, max)
+#   pd_nm  statisches Pruefdrehmoment (proof torque, max)
+# Tabelle 3 gives s2 as "6 oder 7" and Tabelle 5 as "7 oder 8" (C6, C8 in
+# the designation for the other one): the 7 is carried in both. Tabelle 3's 16-27 row repeats Tabelle 4's 16-27 at a thinner
+# band; one designation cannot be two clamps, so Tabelle 4's is the one
+# carried. The standard gives no masses ("Die Gewichte koennen ... nicht
+# angegeben werden"), so a clamp weighs what its drawn steel does. Ranges
+# above 160 mm, which the standard describes but does not tabulate, are not
+# carried. See docs/parts/README.md#hose-clamps.
+"DIN3017_1"
+"size","d_min","d_max","b1","s1_min","s1_max","b2","h1","h2","h3","n","s2","t","ad_nm","pd_nm"
+"8-12x9",8,12,9,0.4,0.8,14,14,8,4.0,1.2,7,1.6,2,2.6
+"10-16x9",10,16,9,0.4,0.8,14,14,8,4.0,1.2,7,1.6,2,2.6
+"12-18x9",12,18,9,0.4,0.8,14,14,8,4.0,1.2,7,1.6,2,2.6
+"12-22x9",12,22,9,0.5,1.0,14,14,8,4.0,1.2,7,1.6,3,4.0
+"16-27x9",16,27,9,0.5,1.0,14,14,8,4.0,1.2,7,1.6,3,4.0
+"20-32x9",20,32,9,0.5,1.0,14,14,8,4.0,1.2,7,1.6,3,4.0
+"25-40x9",25,40,9,0.5,1.0,14,14,8,4.0,1.2,7,1.6,3,4.0
+"30-45x9",30,45,9,0.5,1.0,14,14,8,4.0,1.2,7,1.6,3,4.0
+"35-50x9",35,50,9,0.5,1.0,14,14,8,4.0,1.2,7,1.6,3,4.0
+"40-60x9",40,60,9,0.5,1.0,14,14,8,4.0,1.2,7,1.6,3,4.0
+"50-70x9",50,70,9,0.5,1.0,14,14,8,4.0,1.2,7,1.6,3,4.0
+"60-80x9",60,80,9,0.5,1.0,14,14,8,4.0,1.2,7,1.6,3,4.0
+"70-90x9",70,90,9,0.5,1.0,14,14,8,4.0,1.2,7,1.6,3,4.0
+"80-100x9",80,100,9,0.5,1.0,14,14,8,4.0,1.2,7,1.6,3,4.0
+"90-110x9",90,110,9,0.5,1.0,14,14,8,4.0,1.2,7,1.6,3,4.0
+"100-120x9",100,120,9,0.5,1.0,14,14,8,4.0,1.2,7,1.6,3,4.0
+"110-130x9",110,130,9,0.5,1.0,14,14,8,4.0,1.2,7,1.6,3,4.0
+"120-140x9",120,140,9,0.5,1.0,14,14,8,4.0,1.2,7,1.6,3,4.0
+"130-150x9",130,150,9,0.5,1.0,14,14,8,4.0,1.2,7,1.6,3,4.0
+"140-160x9",140,160,9,0.5,1.0,14,14,8,4.0,1.2,7,1.6,3,4.0
+"12-22x13",12,22,13,0.5,1.0,20,16,8,4.0,1.2,7,1.6,5,6.5
+"16-27x13",16,27,13,0.5,1.0,20,16,8,4.0,1.2,7,1.6,5,6.5
+"20-32x13",20,32,13,0.5,1.0,20,16,8,4.0,1.2,7,1.6,5,6.5
+"25-40x13",25,40,13,0.5,1.0,20,16,8,4.0,1.2,7,1.6,5,6.5
+"30-45x13",30,45,13,0.5,1.0,20,16,8,4.0,1.2,7,1.6,5,6.5
+"35-50x13",35,50,13,0.5,1.0,20,16,8,4.0,1.2,7,1.6,5,6.5
+"40-60x13",40,60,13,0.5,1.0,20,16,8,4.0,1.2,7,1.6,5,6.5
+"50-70x13",50,70,13,0.5,1.0,20,16,8,4.0,1.2,7,1.6,5,6.5
+"60-80x13",60,80,13,0.5,1.0,20,16,8,4.0,1.2,7,1.6,5,6.5
+"70-90x13",70,90,13,0.5,1.0,20,16,8,4.0,1.2,7,1.6,5,6.5
+"80-100x13",80,100,13,0.5,1.0,20,16,8,4.0,1.2,7,1.6,5,6.5
+"90-110x13",90,110,13,0.5,1.0,20,16,8,4.0,1.2,7,1.6,5,6.5
+"100-120x13",100,120,13,0.5,1.0,20,16,8,4.0,1.2,7,1.6,5,6.5
+"110-130x13",110,130,13,0.5,1.0,20,16,8,4.0,1.2,7,1.6,5,6.5
+"120-140x13",120,140,13,0.5,1.0,20,16,8,4.0,1.2,7,1.6,5,6.5
+"130-150x13",130,150,13,0.5,1.0,20,16,8,4.0,1.2,7,1.6,5,6.5
+"140-160x13",140,160,13,0.5,1.0,20,16,8,4.0,1.2,7,1.6,5,6.5

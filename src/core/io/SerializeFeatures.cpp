@@ -34,6 +34,7 @@
 #include "core/features/HemFeature.h"
 #include "core/features/HoleFeature.h"
 #include "core/features/HolePatternFeature.h"
+#include "core/features/HoseClampFeature.h"
 #include "core/features/JogFeature.h"
 #include "core/features/LoftFeature.h"
 #include "core/features/MoveFaceFeature.h"
@@ -1695,6 +1696,9 @@ json FeatureToJson(const Feature& feature) {
   } else if (auto* ball =
                  dynamic_cast<const SphericalInnerRingFeature*>(&feature)) {
     j["designation"] = ball->designation; // v245
+  } else if (auto* clamp = dynamic_cast<const HoseClampFeature*>(&feature)) {
+    j["size"] = clamp->size; // vNEXT
+    WriteExpr(j, "clamp_d_mm", clamp->clampDMm);
   } else if (auto* ring = dynamic_cast<const RetainingRingFeature*>(&feature)) {
     j["standard"] = ring->standard; // v156
     WriteExpr(j, "size", ring->size);
@@ -2733,6 +2737,15 @@ static constexpr FeatureTypeInfo kFeatureTypes[] = {
      "it into its bearing's row. Centre on the origin, bore axis +Z; faces "
      "<id>/bore, /sphere, /side_a|b",
      "designation:string"},
+    {"HoseClamp", kVersionNEXT,
+     "size: a DIN 3017-1 form A worm-drive clamp's range x band ('20-32x9'; "
+     "list_hose_clamps lists them), clamp_d_mm (+_expr): the diameter it is "
+     "closed on, within its range. Read from the table, never "
+     "interpolated. SIMPLIFIED: the band and a housing envelope; band "
+     "inside <id>/bore on the diameter, axis +Z, centred on z = 0, "
+     "housing on +X. In an assembly add_hose_clamp or fit_hose_clamp "
+     "places one (docs/parts/README.md#hose-clamps)",
+     "size:string, clamp_d_mm?:number, clamp_d_mm_expr?:string"},
     {"RetainingRing", 156,
      "standard: din471 (external, for a shaft, sizes 3-56) | din472 "
      "(internal, for a bore, sizes 8-72); size: the nominal shaft or bore "
@@ -3493,6 +3506,7 @@ std::unique_ptr<Feature> FeatureFromJson(const json& j) {
             {"RodEnd", {"designation"}},
             {"SphericalInnerRing", {"designation"}},
             {"RetainingRing", {"standard", "size", "size_expr"}},
+            {"HoseClamp", {"size", "clamp_d_mm", "clamp_d_mm_expr"}},
             {"RetainingRingGroove",
              {"face", "from", "offset", "offset_expr", "standard"}},
             {"SnapHook",
@@ -4231,6 +4245,13 @@ std::unique_ptr<Feature> FeatureFromJson(const json& j) {
   } else if (type == "SphericalInnerRing") { // v245
     out = std::make_unique<SphericalInnerRingFeature>(
         name, j.at("designation").get<std::string>());
+  } else if (type == "HoseClamp") { // vNEXT
+    auto clamp = std::make_unique<HoseClampFeature>(
+        name, j.at("size").get<std::string>(), j.value("clamp_d_mm", 0.0));
+    if (!ReadExpr(j, "clamp_d_mm", clamp->clampDMm))
+      throw std::runtime_error("HoseClamp '" + name +
+                               "' needs clamp_d_mm (or clamp_d_mm_expr)");
+    out = std::move(clamp);
   } else if (type == "RetainingRing") { // v156
     // An unknown standard or size is refused by Execute, naming what is
     // carried — the same door add_feature and a file come in by.

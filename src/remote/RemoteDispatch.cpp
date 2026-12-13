@@ -956,8 +956,8 @@ std::span<const DescribeAreaDef> DescribeAreas() {
        false},
       {"assembly",
        "Assemblies: occurrences, mates, relations, solving, fasteners, "
-       "bearings, rod ends, retaining rings, BOM, exploded views, mass items, "
-       "assembly sequence, part sources.",
+       "bearings, rod ends, retaining rings, hose clamps, BOM, exploded "
+       "views, mass items, assembly sequence, part sources.",
        false},
       {"motion",
        "Motion studies, poses and videos, and the loads mates carry "
@@ -965,7 +965,7 @@ std::span<const DescribeAreaDef> DescribeAreas() {
        false},
       {"routing",
        "Routed hoses, pipes and wires: routes, nodes, route types, clips, "
-       "openings, cut lists.",
+       "hose clamps on hose ends, openings, cut lists.",
        false},
       {"catalog", "Part catalogues: preview, import, query and export them.",
        false},

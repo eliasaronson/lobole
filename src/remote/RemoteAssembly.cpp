@@ -26,6 +26,7 @@
 #include "core/parts/BearingTable.h"
 #include "core/parts/BoltJoint.h"
 #include "core/parts/FastenerProfile.h"
+#include "core/parts/HoseClampTable.h"
 #include "core/parts/RetainingRingTable.h"
 #include "core/parts/SphericalTable.h"
 #include "remote/RemoteHelpers.h"
@@ -45,6 +46,7 @@
 #include "ui/BearingActions.h"
 #include "ui/DrawingActions.h" // ConfiguredPartDocument
 #include "ui/FlexibleActions.h"
+#include "ui/HoseClampActions.h"
 #include "ui/JointTool.h"
 #include "ui/PatternMateActions.h"
 #include "ui/RetainingRingActions.h"
@@ -1114,6 +1116,38 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "names the housing and its ball as add_rod_end's does.",
      "designation, dry_run, name, series, thread", remote::NotInBatch,
      remote::Returns<RodEndFitAnswer>()},
+    {"add_hose_clamp",
+     "Place a DIN 3017-1 form A worm-drive hose clamp in the active "
+     "assembly where told (docs/parts/README.md#hose-clamps): `size` its "
+     "range x band ('20-32x9', list_hose_clamps), `clamp_d_mm` the "
+     "diameter it is closed on, within its range. One generated part per "
+     "size and diameter, in Standard parts; the BOM counts it bought "
+     "(standard din3017-1, designation 'A 20-32x9'). Its axis is local +Z, "
+     "the band centred on z = 0. fit_hose_clamp sizes and places one on a "
+     "hose's end; this places one where told.",
+     "clamp_d_mm, name, orientation, position, size", remote::NotInBatch,
+     remote::Returns<PartPlaced>()},
+    {"fit_hose_clamp",
+     "Clamp a HOSE route's end (docs/parts/README.md#hose-clamps): `node` "
+     "(id or name, an end stop) or `end` ('start' | 'end' of a chain). The "
+     "hose's outside diameter picks the DIN 3017-1 range with the smallest "
+     "upper end that holds it, of `band_mm` (9 or 13) or the narrowest band "
+     "carried; the clamp is closed on that diameter and centred on the "
+     "run's axis one band width in from the port. Refused, placing nothing: "
+     "not a hose, not an end stop, a diameter no range holds (naming the "
+     "nearest), an end already clamped, a stub shorter than the band. One "
+     "undo step; `dry_run` says what it would place. route_report's `clamp` "
+     "rows then judge it.",
+     "band_mm, dry_run, end, name, node, route", remote::NotInBatch,
+     remote::Returns<HoseClampFitAnswer>(), 1, "routing"},
+    {"list_hose_clamps",
+     "The DIN 3017-1 form A hose clamp table "
+     "(docs/parts/README.md#hose-clamps): each size's range, band (width "
+     "and the standard's thickness range), housing, hex and torques. "
+     "`fits_od_mm` narrows to the ranges holding that diameter, `band_mm` "
+     "to one band.",
+     "band_mm, fits_od_mm", remote::Deferrable,
+     remote::Returns<HoseClampList>()},
     {"add_retaining_ring",
      "Place a DIN 471 (external, for a shaft) or DIN 472 (internal, for a "
      "bore) retaining ring in the active assembly where told "
@@ -5288,6 +5322,130 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
     out.inner = fit.placed.inner;
     out.mate = fit.placed.mate;
     out.thread_mate = fit.threadMate;
+    return remote::Answer(out);
+  }
+  if (m == "add_hose_clamp") {
+    const auto placedName = PlacedName(p);
+    const std::string size = p.at("size").get<std::string>();
+    const double d = p.at("clamp_d_mm").get<double>();
+    glm::dvec3 position(0.0);
+    if (p.contains("position"))
+      position = remote::Vec3Param(p.at("position"), "position");
+    glm::dquat orientation(1.0, 0.0, 0.0, 0.0);
+    if (p.contains("orientation"))
+      orientation = remote::QuatParam(p.at("orientation"), "orientation");
+    std::string error;
+    const uint64_t id = ui::AddHoseClamp(state, size, d, position, orientation,
+                                         placedName.value_or(""), &error);
+    if (id == 0)
+      throw std::runtime_error("add_hose_clamp: " + error);
+    const Occurrence* placed = state.assembly->FindById(id);
+    PartPlaced out;
+    out.occurrence = id;
+    out.part = placed != nullptr ? placed->name : std::string{};
+    return remote::Answer(out);
+  }
+  if (m == "fit_hose_clamp") {
+    if (!state.assembly)
+      throw std::runtime_error("fit_hose_clamp: the active document is not an "
+                               "assembly (set_active_part)");
+    const auto placedName = PlacedName(p);
+    const json& rj = p.at("route");
+    const Route* r = nullptr;
+    for (const Route& x : state.assembly->GetRoutes())
+      if ((rj.is_number_unsigned() && x.id == rj.get<uint64_t>()) ||
+          (rj.is_string() && x.name == rj.get<std::string>()))
+        r = &x;
+    if (r == nullptr) {
+      std::string names;
+      for (const Route& x : state.assembly->GetRoutes())
+        names += (names.empty() ? "" : ", ") + x.name + " (" +
+                 std::to_string(x.id) + ")";
+      throw std::runtime_error(
+          "fit_hose_clamp: no route " + rj.dump() +
+          " here; routes: " + (names.empty() ? "none" : names));
+    }
+    if (p.contains("node") == p.contains("end"))
+      throw std::runtime_error("fit_hose_clamp: give `node` (an end stop, "
+                               "id or name) or `end` ('start' | 'end'), one");
+    uint64_t node = 0;
+    if (p.contains("end")) {
+      const std::string e = p.at("end").get<std::string>();
+      if (e != "start" && e != "end")
+        throw std::runtime_error("fit_hose_clamp: end '" + e +
+                                 "' is not 'start' or 'end'");
+      if (!r->segments.empty())
+        throw std::runtime_error("fit_hose_clamp: '" + r->name +
+                                 "' is a tree: name the end by `node`");
+      node = e == "start" ? r->nodes.front().id : r->nodes.back().id;
+    } else {
+      const json& nj = p.at("node");
+      for (const RouteNode& n : r->nodes)
+        if ((nj.is_number_unsigned() && n.id == nj.get<uint64_t>()) ||
+            (nj.is_string() && n.name == nj.get<std::string>()))
+          node = n.id;
+      if (node == 0)
+        throw std::runtime_error("fit_hose_clamp: route '" + r->name +
+                                 "' has no node " + nj.dump());
+    }
+    std::optional<double> band;
+    if (p.contains("band_mm"))
+      band = p.at("band_mm").get<double>();
+    const bool dry = p.value("dry_run", false);
+    const uint64_t routeId = r->id;
+    const ui::HoseClampFit fit = ui::FitHoseClamp(state, routeId, node, band,
+                                                  dry, placedName.value_or(""));
+    if (!fit.ok)
+      throw std::runtime_error("fit_hose_clamp: " + fit.why);
+    HoseClampFitAnswer out;
+    out.designation = fit.designation;
+    out.size = fit.size;
+    out.od_mm = fit.odMm;
+    out.route = routeId;
+    out.node = fit.node;
+    out.position = {fit.position.x, fit.position.y, fit.position.z};
+    out.axis = {fit.axis.x, fit.axis.y, fit.axis.z};
+    out.orientation = {fit.orientation.x, fit.orientation.y, fit.orientation.z,
+                       fit.orientation.w};
+    out.dry_run = dry;
+    if (fit.occurrence != 0) {
+      out.occurrence = fit.occurrence;
+      if (const Occurrence* o = state.assembly->FindById(fit.occurrence))
+        out.part = o->name;
+    }
+    return remote::Answer(out);
+  }
+  if (m == "list_hose_clamps") {
+    std::string why;
+    const std::vector<parts::HoseClampRow>* rows = parts::HoseClamps(&why);
+    if (rows == nullptr)
+      throw std::runtime_error("list_hose_clamps: " + why);
+    std::optional<double> fits, band;
+    if (p.contains("fits_od_mm"))
+      fits = p.at("fits_od_mm").get<double>();
+    if (p.contains("band_mm"))
+      band = p.at("band_mm").get<double>();
+    HoseClampList out;
+    out.source = "DIN 3017-1:1998-05, Tabellen 3 to 5 "
+                 "(assets/parts/din3017_1.csv)";
+    for (const parts::HoseClampRow& r : *rows) {
+      if (fits && (*fits < r.dMin - 1e-9 || *fits > r.dMax + 1e-9))
+        continue;
+      if (band && std::abs(*band - r.b1) > 1e-9)
+        continue;
+      HoseClampListRow& row = out.clamps.emplace_back();
+      row.size = r.size;
+      row.designation = parts::HoseClampDesignation(r);
+      row.d_min_mm = r.dMin;
+      row.d_max_mm = r.dMax;
+      row.band_mm = r.b1;
+      row.band_thickness_mm = {r.s1Min, r.s1Max};
+      row.housing_width_mm = r.b2;
+      row.housing_height_mm = r.h1;
+      row.hex_mm = r.s2;
+      row.torque_n_m = r.adNm;
+      row.proof_torque_n_m = r.pdNm;
+    }
     return remote::Answer(out);
   }
   if (m == "add_retaining_ring") {

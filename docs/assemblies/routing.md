@@ -420,6 +420,7 @@ design finding, not an error: the line is built.
 | `bend_radius` | rigid: the former against the section's minimum bend radius; hose and cable: the tightest radius of the curve, sampled, and where; a straight run passes. On a tree one row per branch, `node` its far end |
 | `fit` | each stop's `bore_mm` against the run's diameter there (a loom's: its branch's bundle): larger than the bore fails; `unchecked` without a route block |
 | `clip_off_straight` | rigid: a clip sits on a straight of the line, within 5 % of the diameter, its axis within 1 degree of the straight's |
+| `clamp` | `route_report` only, a hose: per end stop, `pass` where a [hose clamp](../parts/README.md#hose-clamps) on its axis within the stub holds the hose's `od_mm` and is closed on it, `fail` where its range no longer holds the hose or it is closed on another diameter (after the route's type changed), `unchecked` where none is there |
 | `clip_spacing` | with `max_unsupported_mm`: the longest run along the centreline between two consecutive stops (ports and clips; a via point, a breakout too, holds nothing) |
 | `does_not_reach` | with `fixed_length_mm`: the cut length against the [reach](#reach) here (failing it at the route's own pose is an error, not a row) |
 | `clearance` | with `clearance_mm`, at every solve: the [clearance](#clearance) of its tube to the bodies around it; a hose or cable is built to keep it, and the row fails, naming the body and what was tried, where no run within reach does; `unchecked` from a solve given no bodies (the live preview) |

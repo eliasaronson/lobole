@@ -650,6 +650,13 @@ FEATURE_ROWS: list[tuple[tuple[str, ...], str]] = [
   takes into it, seated on the groove's faces so it follows the groove
   (`add_retaining_ring` places one where told); `list_retaining_rings`
   answers the table, its groove dimensions included."""),
+    (("HoseClamp",), f"""- HoseClamp (a DIN 3017-1 worm-drive hose clamp, from the table):
+  {{"type": "HoseClamp", "name": str, "size": "20-32x9" (range x band),
+  "clamp_d_mm": num (the diameter it is closed on, within its range)}} —
+  in an ASSEMBLY, `fit_hose_clamp {{route, end | node}}` sizes one from the
+  hose and puts it on the hose's end (`add_hose_clamp` places one where
+  told); `list_hose_clamps` answers the table
+  (docs/parts/README.md#hose-clamps)."""),
     (("RetainingRingGroove",), f"""- RetainingRingGroove (the groove a ring sits in, cut in a part):
   {{"type": "RetainingRingGroove", "name": str, "face": {{"feature_id",
   "element"}} (a CYLINDRICAL face: a shaft takes din471, a bore din472),
@@ -742,7 +749,7 @@ FEATURE_INDEX = """Feature types, by family:
   member cut to what it meets), Cradle (a holder for a scan), SweptVolume.
 - Standard parts from their tables: Fastener, Bearing, RodEnd /
   SphericalBearing / SphericalInnerRing, RetainingRing,
-  RetainingRingGroove.
+  RetainingRingGroove, HoseClamp.
 - From elsewhere: Import (a 3D file), Derived (another part's bodies or
   sketches), Template (a saved composite), Opening (add_opening writes it).
 The format of a type: help('feature/<Type>'), several in one call:

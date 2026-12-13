@@ -1,0 +1,13 @@
+{
+  "features": [
+    {
+      "type": "HoseClamp",
+      "name": "DIN 3017 A 20-32x9 on 25",
+      "id": 1,
+      "size": "20-32x9",
+      "clamp_d_mm": 25.0
+    }
+  ],
+  "format": "designer-document",
+  "version": 285
+}

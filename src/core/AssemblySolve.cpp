@@ -10,6 +10,7 @@
 #include "core/features/BearingFeature.h"
 #include "core/features/CamProfileFeature.h"
 #include "core/features/FastenerFeature.h"
+#include "core/features/HoseClampFeature.h"
 #include "core/features/RetainingRingFeature.h"
 #include "core/features/SphericalFeatures.h"
 
@@ -63,7 +64,8 @@ bool KeepsHand(const Document* part) {
   return part != nullptr &&
          (SoleFastenerOf(part) || SoleBearingOf(part) ||
           SoleSphericalBearingOf(part) || SoleRodEndOf(part) ||
-          SoleInnerRingOf(part) || SoleRetainingRingOf(part));
+          SoleInnerRingOf(part) || SoleRetainingRingOf(part) ||
+          SoleHoseClampOf(part));
 }
 
 HandedPlacement HandedStep(const glm::dmat4& local, bool parentMirrored,

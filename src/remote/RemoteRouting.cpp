@@ -20,6 +20,7 @@
 #include "ui/AppState.h"
 #include "ui/AssemblyActions.h"
 #include "ui/DocumentSlots.h" // PartIdByName
+#include "ui/HoseClampActions.h"
 #include "ui/MotionActions.h"
 #include "ui/OpeningActions.h"
 #include "ui/RouteActions.h"
@@ -174,7 +175,8 @@ static constexpr MethodDoc RoutingMethods[] = {
      "name), where their parts stand now: per route `pass` (every check "
      "passes or is unchecked, and it builds), its checks {name, status "
      "pass|fail|unchecked, value, limit, node?, at_mm?, sample?, note} -- "
-     "bend_radius, fit, clip_off_straight (rigid), clip_spacing (with "
+     "bend_radius, fit, clip_off_straight (rigid), clamp (a hose end's, "
+     "unchecked with none), clip_spacing (with "
      "max_unsupported_mm), does_not_reach (with fixed_length_mm), "
      "clearance (with clearance_mm: the tube's surface to every other "
      "body's mesh, less its deflection (none to a plane, which meshes "
@@ -1831,6 +1833,12 @@ RouteReport RouteReportOf(ui::AppState& state, const json& params) {
           pass = pass && c.status != "fail";
           checks.push_back(CheckOf(c));
         }
+        // a hose's clamps, on its end stops (docs/parts/README.md#hose-clamps)
+        if (r->error.empty())
+          for (const route::Check& c : ui::HoseClampChecks(state, a, *r)) {
+            pass = pass && c.status != "fail";
+            checks.push_back(CheckOf(c));
+          }
         // the clearance it declares, where its parts stand now: the solve's
         // own measure (route::Field::Worst), narrowed to `clearance_to`'s
         // bodies when it names some
