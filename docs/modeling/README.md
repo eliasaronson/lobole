@@ -2742,7 +2742,10 @@ accepted steps replayed as one `batch` into a new part tab equal the
 incremental part (every body's volume, bbox and solid count to 1e-9
 relative, and the replay's own regeneration clean); undo to the start leaves
 no bodies and redo to the end gives the same bodies; and a save and reopen
-gives them again. **Three Boolean identities** per seed, from two primitives
+gives them again. Before those, the finished bodies' `check_geometry {deep:
+true}` goes into the seed's file as its `geometry`
+([the record](../inspect/README.md#the-record-of-real-parts)), which no
+outcome reads. **Three Boolean identities** per seed, from two primitives
 made as new bodies on the grid: `V(A∪B) + V(A∩B) = V(A) + V(B)` and
 `V(A−B) = V(A) − V(A∩B)` to 0.2 % (an empty intersect or subtract counts as
 0).
@@ -2956,6 +2959,11 @@ the exports to other formats are not translated.
   found no size at all is not compared. `solid_or_refused` takes either.
 - Never a crash, a hang (120 s a case, or its `timeout_s`; the instance is
   killed by pid), an `internal` error or a non-finite number.
+
+A built case's outcome also carries the
+[geometry record](../inspect/README.md#the-record-of-real-parts) of its
+bodies (`--results`, and every shard of the configuration run under
+`build/records/`), which grades nothing.
 
 **A failure stays visible, and fails when it stops.**
 `tests/kernel_cases/status.json` holds one sorted line per case: `pass`,
@@ -3199,8 +3207,13 @@ non-destructively, never on the cached shape itself.
 Each worker owns one headless instance (`smoke_app`'s isolation,
 `--autosave 0`), replaced every 25 designs; `--jobs` comes from free memory.
 A run writes one JSONL per design (entity, action, outcome, class, message,
-the calls sent, seconds) and `report.md` (rates by action and by design,
-messages by gist) under untracked `scratch/action_matrix/`. Sampling is by a
+the calls sent, seconds, and the
+[geometry record](../inspect/README.md#the-record-of-real-parts) of each
+body an accepted action made or changed; the design's meta line holds each
+unit's as built) and `report.md` (rates by action and by design, messages
+by gist) under untracked `scratch/action_matrix/`; a configuration shard
+keeps its own under `build/records/`. The record moves no outcome and no
+baseline row. Sampling is by a
 stable hash of (design, action, family or entity): one in 32 for `--sample`,
 which takes the reference parts, the first eight seeds and the gear. Designs
 are sharded by a stable hash of their name, except a generator's: its parts

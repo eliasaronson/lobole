@@ -1353,8 +1353,12 @@ are not ours to pass on, and refuses a file whose bytes are not the pinned
 ones. `run BINARY MANIFEST` imports each file with `keep_origin` in a
 headless instance of its own and prints per file whether it opened, the
 import's warning, whether it is valid and closed (`check_geometry`), its
-volume against the reference, and the seconds; `--dir DIR` runs a local
-directory with no reference, `--json OUT` keeps the rows. No manifest is
+volume against the reference, the seconds, and the
+[geometry record](../inspect/README.md#the-record-of-real-parts) of its
+bodies (the largest tolerance, the loose entries, the deep check); `--dir
+DIR` runs a local directory (STEP, IGES or BREP) with no reference, `--json
+OUT` keeps the rows. `run` checks each cached file's SHA-256 again before
+it reads it. No manifest is
 committed yet: which public corpora to pin is still to choose.
 
 ## RPCs

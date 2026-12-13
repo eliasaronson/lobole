@@ -53,6 +53,7 @@ for p in (HERE, TESTS, os.path.join(ROOT, "python")):
         sys.path.insert(0, p)
 
 import fuzz_design as fd  # noqa: E402
+import geometry_record  # noqa: E402
 
 MATRIX = os.path.join(TESTS, "action_matrix")
 CORPUS = os.path.join(MATRIX, "corpus.json")
@@ -1007,6 +1008,29 @@ def judge_accepted(src, act, answer, ctx):
     geometry = src.request("check_geometry", {})
     st, after = bodies_of(src)
     digest = body_digest(after, ctx.bodies)
+    result = judge_built(src, act, regen, geometry, st, after, digest, ctx)
+    # What the tolerance watch and the deep check find on the bodies the
+    # action made or changed, beside the outcome, which it does not move
+    # (docs/inspect/README.md#the-record-of-real-parts).
+    result["geometry"] = changed_record(src, after, ctx.bodies)
+    return result
+
+
+def changed_record(src, after, before):
+    """The geometry record of each body in `after` that is not, by its
+    feature, volume and box, one of `before`: one deep check per body the
+    action touched, not of the whole part again."""
+    def key(b):
+        return (b["created_by"], b["volume_mm3"],
+                tuple(b.get("bbox_min") or ()), tuple(b.get("bbox_max") or ()))
+    old = {key(b) for b in before}
+    return geometry_record.merge(
+        geometry_record.record(src.request, i)
+        for i, b in enumerate(after) if key(b) not in old)
+
+
+def judge_built(src, act, regen, geometry, st, after, digest, ctx):
+    """An accepted action's outcome from its result's geometry."""
     if not geometry.get("valid", True):
         bad = [(b.get("name"), b.get("reasons")) for b in
                geometry.get("bodies", []) if not b.get("valid", True)]
@@ -1145,10 +1169,15 @@ class Worker:
         els = inst.request("list_elements", {"max_faces": 1000000,
                                              "walls": True}, timeout=300)
         ctx = Context(inst)
+        # The unit's bodies as built, recorded once
+        # (docs/inspect/README.md#the-record-of-real-parts).
+        built = geometry_record.record(
+            lambda m, p: inst.request(m, p, timeout=300))
         plan, info = plan_actions(
             els, ctx.state,
             grow=lambda refs: inst.request("grow_faces", {"faces": refs}))
         info["list_s"] = round(time.time() - t, 3)
+        info["geometry"] = built
         named_edges = sum(len(b["edges"]) for b in els.get("bodies", []))
         edges = inst.call("query_geometry", element_type="edge",
                           max_results=0)["count"]

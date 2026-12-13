@@ -15,7 +15,7 @@ tests/kernel_cases/status.json, with the vendored files checked against
 SOURCE and the generated page (docs/modeling/kernel-cases.md) against the
 rows: the headless suite's share. --shard K/N is every case whose name
 hashes to K, on one instance (`slow;kernel_cases`); the shards together are
-the corpus. --self-test feeds the translator, the grader and the ratchet
+the corpus, each writing its outcomes to <build>/records/. --self-test feeds the translator, the grader and the ratchet
 planted recipes and answers.
 """
 import os
@@ -37,7 +37,13 @@ def main():
     if mode == ["--ladder"]:
         cmd += ["--ladder", "--quick"]
     elif len(mode) == 2 and mode[0] == "--shard":
-        cmd += ["--shard", mode[1]]
+        # The shard's outcomes, each with its geometry record
+        # (docs/inspect/README.md#the-record-of-real-parts), kept beside
+        # the binary for tools/geometry_record.py summary.
+        records = os.path.join(os.path.dirname(binary), "records")
+        os.makedirs(records, exist_ok=True)
+        cmd += ["--shard", mode[1], "--results", os.path.join(
+            records, "kernel_cases-" + mode[1].replace("/", "of") + ".json")]
     else:
         sys.exit(__doc__)
     return subprocess.call(cmd)

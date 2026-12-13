@@ -2422,6 +2422,15 @@ add_test(NAME kernel_cases_selftest
                  --self-test)
 set_tests_properties(kernel_cases_selftest PROPERTIES TIMEOUT 60)
 
+# The geometry record (docs/inspect/README.md#the-record-of-real-parts): a
+# planted loose vertex and a self-crossing coil, through the kernel case
+# runner, the fuzzer, the STEP bake-off and the action matrix, each of
+# whose rows must carry what check_geometry {deep: true} finds on them.
+add_test(NAME geometry_record_smoke
+         COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/geometry_record_smoke.py
+                 $<TARGET_FILE:designer>)
+set_tests_properties(geometry_record_smoke PROPERTIES TIMEOUT 180)
+
 # The GUI runner's partition, under the engine's own filter reading
 # (docs/ui/testing.md#running-them): planted names that reach each other.
 add_test(NAME gui_shard_selftest

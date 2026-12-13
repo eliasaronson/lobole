@@ -15,7 +15,8 @@ share. --shard K/N is every action on the designs whose name hashes to K,
 each shard on one instance of its own (`slow;action_matrix`). --determinism
 builds a sample twice in fresh instances and runs every action in it twice.
 --self-test feeds the classifier and the ratchet planted answers. Every run
-writes into a private directory, never the repo's scratch/.
+writes into a private directory, never the repo's scratch/; a shard's is
+<build>/records/action_matrix-KofN/, kept.
 """
 import os
 import shutil
@@ -34,7 +35,17 @@ def main():
     if len(args) < 2:
         sys.exit(__doc__)
     binary, mode = os.path.abspath(args[0]), args[1:]
-    out = tempfile.mkdtemp(prefix="action_matrix_smoke_")
+    keep = len(mode) == 2 and mode[0] == "--shard"
+    if keep:
+        # A shard's rows, each with its geometry record
+        # (docs/inspect/README.md#the-record-of-real-parts), are kept
+        # beside the binary for tools/geometry_record.py summary.
+        out = os.path.join(os.path.dirname(binary), "records",
+                           "action_matrix-" + mode[1].replace("/", "of"))
+        shutil.rmtree(out, ignore_errors=True)
+        os.makedirs(out)
+    else:
+        out = tempfile.mkdtemp(prefix="action_matrix_smoke_")
     try:
         cmd = [sys.executable, TOOL, "run", "--binary", binary, "--jobs", "1",
                "--out", out]
@@ -52,7 +63,8 @@ def main():
                 print(f.read()[:20000])
         return rc
     finally:
-        shutil.rmtree(out, ignore_errors=True)
+        if not keep:
+            shutil.rmtree(out, ignore_errors=True)
 
 
 if __name__ == "__main__":

@@ -26,7 +26,9 @@ a pass that fails, a known failure that passes or fails another way, an
 untranslated case that now translates, a case with no row. `bless` rewrites
 every row but the `known` ones, and refuses while a failing case has none.
 `replay` prints one case's calls and its expected values against what was
-measured. `--jobs` instances run side by side, each with smoke_app's
+measured. `--results` writes every outcome, each built case's with the
+`geometry` record of its bodies (`check_geometry {deep: true}`'s tolerance
+watch and deep verdict, docs/inspect/README.md#the-record-of-real-parts). `--jobs` instances run side by side, each with smoke_app's
 isolation; an instance is stopped by its pid, and one that outlives a
 case's budget is a `hang`.
 """
@@ -60,6 +62,7 @@ sys.path.insert(0, TESTS)
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(ROOT, "python"))
 
+import geometry_record  # noqa: E402
 import kernel_cases_translate as kt  # noqa: E402
 from kernel_cases_translate import Untranslated  # noqa: E402
 
@@ -554,8 +557,9 @@ class Outcome:
     quantities."""
 
     def __init__(self, status, detail="", rows=(), seconds=0.0, calls=(),
-                 measured=None):
+                 measured=None, geometry=None):
         self.measured = measured or {}
+        self.geometry = geometry
         self.status = status
         self.detail = detail
         self.rows = list(rows)
@@ -563,8 +567,11 @@ class Outcome:
         self.calls = list(calls)
 
     def to_json(self):
-        return {"status": self.status, "detail": self.detail,
-                "rows": self.rows, "seconds": self.seconds}
+        out = {"status": self.status, "detail": self.detail,
+               "rows": self.rows, "seconds": self.seconds}
+        if self.geometry is not None:
+            out["geometry"] = self.geometry
+        return out
 
 
 # "the largest radius that fits is 25.2": a size the source's refusal states.
@@ -669,6 +676,10 @@ def run_case(d, case, scratch):
                        calls=tr.log)
     if run["refusal"] is None:
         run["invalid"] = validity(d)
+        # The tolerance watch and the deep check, recorded beside the
+        # outcome, which they do not change
+        # (docs/inspect/README.md#the-record-of-real-parts).
+        run["geometry"] = geometry_record.record(d.request)
         run["measured"] = measure(d, exp, scratch, tr.digest)
     else:
         # A refused call leaves the bodies as they were (a feature that
@@ -680,7 +691,7 @@ def run_case(d, case, scratch):
             (b[0], b[2]) for b in before)
     status, detail, rows = judge(exp, run)
     return Outcome(status, detail, rows, time.time() - t0, tr.log,
-                   run.get("measured"))
+                   run.get("measured"), run.get("geometry"))
 
 
 # ----------------------------------------------------------- the instances
@@ -1162,6 +1173,8 @@ def cmd_replay(args):
         m = outcome.measured
         print(f"  uncertainty: volume +-{m.get('volume_uncertainty', 0.0):.3g}"
               f" mm3, area +-{m.get('area_uncertainty', 0.0):.3g} mm2")
+    if outcome.geometry is not None:
+        print("  geometry: " + json.dumps(outcome.geometry))
     print(f"{outcome.status} ({outcome.seconds:.1f} s)"
           + (f": {outcome.detail}" if outcome.detail else ""))
     print(f"status.json: {read_status().get(case)!r}")

@@ -37,6 +37,9 @@ import random
 import re
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import geometry_record  # noqa: E402
+
 # Bumped whenever a change makes a seed build something else: a seed list
 # (tests/fuzz_seeds_smoke.py) is only meaningful against one version.
 GENERATOR_VERSION = 1
@@ -1941,6 +1944,7 @@ def generate_and_run(d, seed, max_steps=8, log=None, metamorphic=None):
     d.request("new_project", {})
     before = []
     prev_els = None
+    geometry = None
     try:
         step = gen.base()
         n_steps = gen.rng.randint(1, max_steps)
@@ -1976,6 +1980,7 @@ def generate_and_run(d, seed, max_steps=8, log=None, metamorphic=None):
                                             _volume_slack(run))})
             else:
                 prev_els = None
+        geometry = finished_record(d, sent_all)
         end_checks(run, d, sent_all, before)
         if use_meta:
             metamorphic_checks(run, d, seed, design, sent_all, before,
@@ -1984,11 +1989,11 @@ def generate_and_run(d, seed, max_steps=8, log=None, metamorphic=None):
         for pair in pairs:
             identity(run, d, pair)
     except Failure as f:
-        return ({"class": f.cls, "message": f.message,
-                 "gist": gist(f.cls, f.message), "step": f.step,
-                 "limits": limits}, design)
-    return ({"class": "clean", "message": "", "gist": "", "step": None,
-             "limits": limits}, design)
+        return (with_record({"class": f.cls, "message": f.message,
+                             "gist": gist(f.cls, f.message), "step": f.step,
+                             "limits": limits}, geometry), design)
+    return (with_record({"class": "clean", "message": "", "gist": "",
+                         "step": None, "limits": limits}, geometry), design)
 
 
 def run_design(d, design, log=None, metamorphic=None, seed=0):
@@ -1999,6 +2004,7 @@ def run_design(d, design, log=None, metamorphic=None, seed=0):
     sent_all = []
     before = []
     step_records = []
+    geometry = None
     d.request("new_project", {})
     try:
         for step in design:
@@ -2016,14 +2022,39 @@ def run_design(d, design, log=None, metamorphic=None, seed=0):
                     "k": k, "limit": None, "sent": sent,
                     "bodies": _body_metrics(run.bodies(), run.elements(),
                                             _volume_slack(run))})
+        geometry = finished_record(d, sent_all)
         end_checks(run, d, sent_all, before)
         if use_meta:
             metamorphic_checks(run, d, seed, design, sent_all, before,
                                step_records)
     except Failure as f:
-        return {"class": f.cls, "message": f.message,
-                "gist": gist(f.cls, f.message), "step": f.step}
-    return {"class": "clean", "message": "", "gist": "", "step": None}
+        return with_record({"class": f.cls, "message": f.message,
+                            "gist": gist(f.cls, f.message), "step": f.step},
+                           geometry)
+    return with_record({"class": "clean", "message": "", "gist": "",
+                        "step": None}, geometry)
+
+
+def finished_record(d, sent):
+    """The finished design's bodies, before the end checks rebuild, undo
+    and reopen them: `check_geometry {deep: true}`'s tolerance watch and
+    deep verdict, recorded beside the outcome, which they do not change
+    (docs/inspect/README.md#the-record-of-real-parts). None for a design
+    that built nothing."""
+    if not sent:
+        return None
+    try:
+        return geometry_record.record(d.request)
+    except TimeoutError as e:
+        raise Failure("hang", f"check_geometry deep: {e}")
+    except (ConnectionError, OSError) as e:
+        raise Failure("crash", f"check_geometry deep: {e}")
+
+
+def with_record(outcome, geometry):
+    if geometry is not None:
+        outcome["geometry"] = geometry
+    return outcome
 
 
 def end_checks(run, d, sent, final):

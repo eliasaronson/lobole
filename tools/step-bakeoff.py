@@ -16,8 +16,12 @@ into ~/.cache/lobole/step-bakeoff/<sha256>.step, never the repository
 are not the pinned SHA-256. `run` imports each file (`import_step` with
 `keep_origin`) in a headless instance of its own and reports per file:
 opened, the import's warning, valid and closed (`check_geometry`), the
-volume against the reference keyed by the file's SHA-256, and seconds.
-`--dir` runs every .step/.stp/.igs/.iges under a directory instead, with
+volume against the reference keyed by the file's SHA-256, and seconds; and
+in `--json`, each body's `geometry` record (`check_geometry {deep: true}`'s
+max tolerance, loose entries and deep verdict,
+docs/inspect/README.md#the-record-of-real-parts). A cached file is checked
+against its pinned SHA-256 again before `run` reads it.
+`--dir` runs every .step/.stp/.igs/.iges/.brep under a directory instead, with
 no reference.
 """
 import argparse
@@ -33,6 +37,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(ROOT, "tests"))
 sys.path.insert(0, os.path.join(ROOT, "python"))
+sys.path.insert(0, HERE)
+import geometry_record  # noqa: E402
 CACHE = os.path.join(os.path.expanduser("~"), ".cache", "lobole",
                      "step-bakeoff")
 
@@ -102,6 +108,11 @@ def import_one(binary, path):
         out["valid"] = bool(g.get("valid"))
         out["closed"] = all(b.get("free_edges", 0) == 0
                             for b in g.get("bodies", []))
+        # The tolerance watch and the deep check, beside the verdicts above,
+        # which they do not change
+        # (docs/inspect/README.md#the-record-of-real-parts).
+        out["geometry"] = geometry_record.record(
+            lambda m, p: d.request(m, p, timeout=600))
         return out
     finally:
         app.terminate()  # by its pid: the Popen's
@@ -110,6 +121,24 @@ def import_one(binary, path):
         except Exception:  # noqa: BLE001
             app.kill()
             app.wait(timeout=10)
+
+
+def watch_line(rec):
+    """The record in a few columns: the largest tolerance, the loose
+    entries, and whether the deep check passed every body."""
+    if not rec:
+        return f"{'':28s}"
+    if "error" in rec:
+        return f"{'watch refused':28s}"
+    bodies = [b for b in rec["bodies"] if not b.get("mesh")]
+    tol = max((b.get("max_tolerance_mm", 0.0) for b in bodies), default=0.0)
+    loose = sum(len(b.get("loose") or []) for b in bodies)
+    deep = [b.get("deep") or {} for b in bodies]
+    verdict = ("deep ok" if all(x.get("checked") and not x.get("reasons")
+                                for x in deep) else
+               "DEEP" if any(x.get("reasons") and x.get("checked")
+                             for x in deep) else "deep ?")
+    return f"tol {tol:7.1e} loose {loose:3d} {verdict:7s}"
 
 
 def cmd_run(args):
@@ -123,6 +152,11 @@ def cmd_run(args):
             if not os.path.exists(p):
                 print(f"missing {p}: run `fetch` first")
                 return 2
+            # Checked before it is read: a cached file changed since it was
+            # fetched is not the pinned one.
+            if sha256(p) != e["sha256"]:
+                print(f"refused {p}: not the pinned SHA-256 {e['sha256']}")
+                return 2
             files.append(p)
             if "reference" in e:
                 refs[e["sha256"]] = e["reference"]
@@ -130,7 +164,7 @@ def cmd_run(args):
         files = sorted(p for p in glob.glob(os.path.join(args.dir, "**", "*"),
                                             recursive=True)
                        if os.path.splitext(p)[1].lower()
-                       in (".step", ".stp", ".igs", ".iges"))
+                       in (".step", ".stp", ".igs", ".iges", ".brep"))
     rows = []
     for p in files:
         row = import_one(os.path.abspath(args.binary), p)
@@ -141,6 +175,7 @@ def cmd_run(args):
                 abs(want), 1e-12)
         rows.append(row)
         print(f"{os.path.basename(p)[:48]:48s} "
+              f"{watch_line(row.get('geometry'))} "
               f"{'opened' if row.get('opened') else 'FAILED':6s} "
               f"{'valid' if row.get('valid') else 'invalid':7s} "
               f"{'closed' if row.get('closed') else 'open':6s} "
@@ -153,7 +188,9 @@ def cmd_run(args):
     print(f"step-bakeoff: {n} file(s): "
           f"{sum(bool(r.get('opened')) for r in rows)} opened, "
           f"{sum(bool(r.get('valid')) for r in rows)} valid, "
-          f"{sum(bool(r.get('closed')) for r in rows)} closed")
+          f"{sum(bool(r.get('closed')) for r in rows)} closed; "
+          f"{sum(1 for r in rows if 'DEEP' in watch_line(r.get('geometry')))}"
+          " fail the deep check")
     if args.json:
         with open(args.json, "w") as f:
             json.dump(rows, f, indent=1)
