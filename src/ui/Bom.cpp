@@ -541,7 +541,7 @@ BomTable ComputeBomOf(AppState& state,
   return table;
 }
 
-FastenerReport CheckFasteners(AppState& state) {
+FastenerReport CheckFasteners(AppState& state, const std::set<uint64_t>* only) {
   FastenerReport report;
   std::vector<FastenerCheck>& out = report.findings;
   if (!state.assembly)
@@ -551,7 +551,7 @@ FastenerReport CheckFasteners(AppState& state) {
   // axis now crosses is a measurement of the wrong place.
   std::set<uint64_t> lost;
   for (const Occurrence& o : state.assembly->GetOccurrences()) {
-    if (o.attachError.empty())
+    if (o.attachError.empty() || (only != nullptr && !only->contains(o.id)))
       continue;
     lost.insert(o.id);
     const FastenerFeature* f = SoleFastenerOf(OccurrencePartDoc(state, o));
@@ -594,7 +594,8 @@ FastenerReport CheckFasteners(AppState& state) {
   for (size_t i = 0; i < flat.size(); i++) {
     const FastenerFeature* screw = SoleFastenerOf(flat[i].part);
     if (screw == nullptr || !flat[i].visible ||
-        lost.contains(flat[i].rootOccurrenceId))
+        lost.contains(flat[i].rootOccurrenceId) ||
+        (only != nullptr && !only->contains(flat[i].rootOccurrenceId)))
       continue;
     const parts::Profile* profile = parts::ProfileFor(screw->standard);
     if (profile == nullptr || profile->kind != parts::Kind::Screw)

@@ -949,8 +949,9 @@ static constexpr MethodDoc AssemblyMethods[] = {
      "rule, why}: tension, separation, shear, combined, slip, bearing, "
      "edge_distance, stripping. What it cannot read (no property class, "
      "no material, no friction) is unchecked; `ok` is false while a row "
-     "fails or is unchecked.",
-     "loads, slip_friction", remote::NoFlags,
+     "fails or is unchecked. `occurrences` [top-level ids or names] "
+     "judges only the screws under them (a mirrored unit on its own).",
+     "loads, slip_friction, occurrences", remote::NoFlags,
      remote::Returns<FastenerCheckAnswer>()},
     {"set_fastener_preload",
      "States how a placed screw is tightened. "
@@ -8096,7 +8097,39 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
       if (!bolts)
         throw std::runtime_error(why);
     }
-    const ui::FastenerReport rep = ui::CheckFasteners(state);
+    // `occurrences`: judge only the screws under these top-level
+    // placements (a mirrored unit, without the whole car); every body
+    // still counts as a layer a screw may cross.
+    std::optional<std::set<uint64_t>> only;
+    if (p.contains("occurrences")) {
+      const json& list = p.at("occurrences");
+      if (!list.is_array() || list.empty())
+        throw std::runtime_error(
+            "check_fasteners: `occurrences` is a non-empty list of top-level "
+            "occurrences (ids or names), not " +
+            list.dump());
+      only.emplace();
+      for (const json& oj : list) {
+        const Occurrence* occ = nullptr;
+        if (oj.is_number_unsigned())
+          occ = state.assembly->FindById(oj.get<uint64_t>());
+        else if (oj.is_string())
+          occ = UniqueNamed(
+              state.assembly->GetOccurrences(), oj.get<std::string>(),
+              "occurrence",
+              [](const Occurrence& x) -> const std::string& { return x.name; },
+              [](const Occurrence& x) { return x.id; });
+        if (occ == nullptr)
+          throw std::runtime_error(
+              "check_fasteners: occurrence " + oj.dump() +
+              " is not a top-level placement of this assembly. "
+              "Occurrences: " +
+              OccurrenceCandidates(*state.assembly));
+        only->insert(occ->id);
+      }
+    }
+    const ui::FastenerReport rep =
+        ui::CheckFasteners(state, only ? &*only : nullptr);
     FastenerCheckAnswer out;
     for (const ui::FastenerCheck& c : rep.findings) {
       FastenerFinding f{c.occurrence, c.part, c.why, c.kind};

@@ -80,6 +80,21 @@ HandedPlacement HandedStep(const glm::dmat4& local, bool parentMirrored,
   return out;
 }
 
+std::string HandedName(const Occurrence& occ, bool parentMirrored,
+                       const PartResolver& partById) {
+  if (!parentMirrored || occ.mirror || occ.refKind != OccurrenceRef::Part ||
+      !partById)
+    return occ.name;
+  const Document* part = partById(occ.partId, occ.configurationId);
+  if (part == nullptr || KeepsHand(part))
+    return occ.name;
+  const Document::HandNames& h = part->GetHandNames();
+  if (h.asModelled.empty() || h.mirrored.empty() ||
+      occ.name.compare(0, h.asModelled.size(), h.asModelled) != 0)
+    return occ.name;
+  return h.mirrored + occ.name.substr(h.asModelled.size());
+}
+
 void DecomposeRigid(const glm::dmat4& m, glm::dvec3& position,
                     glm::dquat& orientation) {
   hand::RequireProper(m, "assembly::DecomposeRigid");
@@ -239,7 +254,9 @@ bool FlattenInto(FlattenCtx& ctx, const AssemblyDocument& asmDoc,
     fi.material = occ.material;
     fi.part = part;
     fi.world = world;
-    fi.path = prefix + occ.name;
+    // Inside a mirrored unit a part that declares its hands reads by its
+    // mirrored hand's name (docs/assemblies/README.md#mirroring-a-unit).
+    fi.path = prefix + HandedName(occ, mirrored, ctx.partById);
     fi.rootOccurrenceId = root;
     fi.innerIds = ctx.ids;
     if (!ctx.names.empty())
@@ -278,7 +295,9 @@ struct StepMatch {
   size_t next;
 };
 std::vector<StepMatch> StepsInto(const AssemblyDocument& doc,
-                                 const std::string& ref, size_t at) {
+                                 const std::string& ref, size_t at,
+                                 bool mirrored = false,
+                                 const PartResolver& partById = {}) {
   std::vector<StepMatch> out;
   const size_t slash = ref.find('/', at);
   const std::string first = ref.substr(
@@ -294,15 +313,21 @@ std::vector<StepMatch> StepsInto(const AssemblyDocument& doc,
         out.push_back({&o, after(at + first.size())});
   }
   for (const Occurrence& o : doc.GetOccurrences()) {
-    if (o.name.empty() || ref.compare(at, o.name.size(), o.name) != 0)
-      continue;
-    const size_t end = at + o.name.size();
-    const bool already =
-        std::any_of(out.begin(), out.end(), [&](const StepMatch& m) {
-          return m.occ == &o && m.next == after(end);
-        }); // named by its own id
-    if ((end == ref.size() || ref[end] == '/') && !already)
-      out.push_back({&o, after(end)});
+    // By its own name, or inside a mirrored unit by the name its path
+    // reads (HandedName): what a finding printed is an address.
+    std::string handed = HandedName(o, mirrored, partById);
+    for (const std::string* name :
+         std::initializer_list<const std::string*>{&o.name, &handed}) {
+      if (name->empty() || ref.compare(at, name->size(), *name) != 0)
+        continue;
+      const size_t end = at + name->size();
+      const bool already =
+          std::any_of(out.begin(), out.end(), [&](const StepMatch& m) {
+            return m.occ == &o && m.next == after(end);
+          }); // named by its own id, or both names alike
+      if ((end == ref.size() || ref[end] == '/') && !already)
+        out.push_back({&o, after(end)});
+    }
   }
   return out;
 }
@@ -315,8 +340,9 @@ using PathReading = std::vector<const Occurrence*>;
 void ReadPath(const AssemblyDocument& doc, const std::string& ref, size_t at,
               const AssemblyResolver& asmById, int depthLeft,
               PathReading& stack, std::vector<PathReading>& out,
-              std::string& deepest) {
-  for (const StepMatch& m : StepsInto(doc, ref, at)) {
+              std::string& deepest, bool mirrored,
+              const PartResolver& partById) {
+  for (const StepMatch& m : StepsInto(doc, ref, at, mirrored, partById)) {
     if (out.size() >= 2)
       return;
     stack.push_back(m.occ);
@@ -327,8 +353,10 @@ void ReadPath(const AssemblyDocument& doc, const std::string& ref, size_t at,
                                         ? asmById(m.occ->partId)
                                         : nullptr;
       if (sub != nullptr)
-        ReadPath(*sub, ref, m.next, asmById, depthLeft - 1, stack, out,
-                 deepest);
+        ReadPath(
+            *sub, ref, m.next, asmById, depthLeft - 1, stack, out, deepest,
+            HandedStep(glm::dmat4(1.0), mirrored, *m.occ, partById).mirrored,
+            partById);
       else if (deepest.empty())
         deepest = "'" + m.occ->name + "' is a part, so nothing is inside it";
     }
@@ -347,7 +375,8 @@ std::expected<PathHit, std::string> ResolvePath(const AssemblyDocument& top,
   std::vector<PathReading> readings;
   PathReading stack;
   std::string deepest;
-  ReadPath(top, ref, 0, asmById, maxDepth, stack, readings, deepest);
+  ReadPath(top, ref, 0, asmById, maxDepth, stack, readings, deepest, false,
+           partById);
   if (readings.size() > 1) {
     std::string a, b;
     for (const Occurrence* o : readings[0])

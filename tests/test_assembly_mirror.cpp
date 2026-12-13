@@ -773,3 +773,38 @@ TEST_CASE("Frozen v253 golden: a corner placed as modelled and mirrored",
   CHECK(right->mirror);
   CHECK_FALSE(left->mirror);
 }
+
+TEST_CASE("Inside a mirrored unit a part that declares its hands reads by "
+          "its mirrored hand's name, and that path is an address",
+          "[assembly][mirror]") {
+  const auto c = MakeCorner();
+  c->bracket->SetHandNames({"Upright", "Upright RH"});
+  AssemblyDocument top;
+  const glm::dmat4 at = Placement({100, 250, 40}, 0.6, {0.3, 0.2, 1});
+  const uint64_t left = PlaceCorner(top, at, false, "Corner FL");
+  const uint64_t right = PlaceCorner(top, at, true, "Corner FR");
+  const auto flat = assembly::Flatten(top, c->Parts(), c->Subs());
+  REQUIRE(flat);
+  // The left reads as modelled; the right's upright by its mirrored name.
+  CHECK(LeafIn(*flat, left, c->upright)->path == "Corner FL/Upright");
+  CHECK(LeafIn(*flat, right, c->upright)->path == "Corner FR/Upright RH");
+  // The hub is placed mirrored inside the corner, so in the mirrored
+  // corner it is as modelled and keeps its own name; the bought screw
+  // keeps its hand and its name.
+  CHECK(LeafIn(*flat, right, c->hub)->path == "Corner FR/Hub");
+  CHECK(LeafIn(*flat, right, c->screwOcc)->path == "Corner FR/Screw");
+
+  // The printed path resolves, to the same leaf as its own name.
+  const auto byHand =
+      assembly::ResolvePath(top, "Corner FR/Upright RH", c->Parts(), c->Subs());
+  REQUIRE(byHand);
+  CHECK(byHand->mirrored);
+  CHECK(byHand->world == LeafIn(*flat, right, c->upright)->world);
+  const auto byName =
+      assembly::ResolvePath(top, "Corner FR/Upright", c->Parts(), c->Subs());
+  REQUIRE(byName);
+  CHECK(byName->world == byHand->world);
+  // As-modelled, the mirrored hand's name names nothing.
+  CHECK_FALSE(assembly::ResolvePath(top, "Corner FL/Upright RH", c->Parts(),
+                                    c->Subs()));
+}

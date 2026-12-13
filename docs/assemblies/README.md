@@ -190,6 +190,33 @@ a flexible unit's poses) as well as a part; `transform.mirror` on
 placement's settings do the same. The drawing's "opposite hand" note reads
 the hand from `Flatten`, so a part inside a mirrored corner gets it too.
 
+### Mirroring a unit
+
+A part and what fastens it mirror together as a sub-assembly: gather the
+panel, its screws and its nuts in a unit and place that unit's other hand
+with `add_occurrence {mirror_of}`. Every screw and nut lands on the
+reflected seat, keeping its hand, and the BOM counts the panel's two
+hands and the screws as the same screws. There is no separate placement
+for this; the unit is the recipe.
+
+**Paths read the hand.** Inside a mirrored unit a part that declares its
+hand names (`set_hand_names`) is named by its mirrored hand in every path
+`Flatten` builds (`assembly::HandedName`): "Corner FR/Upright RH", where
+the unit placed as modelled has "Corner FL/Upright". Findings,
+`list_occurrences`, interference rows and the drawing read that path, and
+it is an address: `ResolvePath` takes it (and the occurrence's own name,
+for a path written before the hand names were). A part placed mirrored
+inside the unit is the as-modelled hand again and keeps its name, and a
+part with no hand names, or a standard part, keeps its own.
+
+**One unit at a time.** `check_fasteners {occurrences: [ids or names]}`
+judges only the fasteners in those top-level placements (and their lost
+seats), so a unit is checked without the whole assembly. The SDK's
+`Asm.mirror_of(occurrence, plane="YZ", name=None)` places the other hand.
+
+`tests/test_assembly_mirror.cpp` ("a part that declares its hands reads
+by its mirrored hand's name").
+
 ### Configurations per placement
 
 `configuration_id` says which configuration of the placed document an

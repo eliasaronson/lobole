@@ -71,7 +71,7 @@
   "check_containment": ["a", "b"],
   "check_drawing": ["drawing", "update"],
   "check_expect": ["bbox_mm", "body_count", "mass_g", "part", "tolerance_pct", "volume_mm3"],
-  "check_fasteners": ["loads", "slip_friction"],
+  "check_fasteners": ["loads", "occurrences", "slip_friction"],
   "check_fit": ["hole", "intent", "part", "shaft", "size"],
   "check_fits": [],
   "check_followers": ["max_pressure_angle_deg", "relations", "speed_rpm", "study"],

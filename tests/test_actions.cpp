@@ -1711,6 +1711,18 @@ TEST_CASE("A thread ends a joint the way a nut does",
     INFO(finding.part << ": " << finding.why);
   CHECK(report.examined == 1);
   CHECK(report.findings.empty());
+
+  // `occurrences` narrows it to the screws under the placements named
+  // (docs/assemblies/README.md#mirroring-a-unit): the screw's own placement
+  // judges it, the cover's (which holds no screw) judges none.
+  std::set<uint64_t> screw;
+  for (const Occurrence& o : state.assembly->GetOccurrences())
+    if (o.name != "Cover" && o.name != "Boss" && o.name != "Far")
+      screw.insert(o.id);
+  REQUIRE(screw.size() == 1);
+  CHECK(ui::CheckFasteners(state, &screw).examined == 1);
+  const std::set<uint64_t> cover_only{coverOcc};
+  CHECK(ui::CheckFasteners(state, &cover_only).examined == 0);
 }
 
 TEST_CASE("A thread that runs on into the next body of its part is one thread",

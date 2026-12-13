@@ -3490,6 +3490,20 @@ class Asm(_Tab):
         r = self.app.add_occurrence(**kw)
         return Occurrence(self, dict(r, name=r.get("name", name or "")))
 
+    def mirror_of(self, occurrence, plane="YZ", name=None) -> Occurrence:
+        """The other hand of a placed part or sub-assembly: `add_occurrence
+        {mirror_of: {occurrence, plane}}`. `plane` is "XY", "XZ", "YZ" or
+        {origin_mm, normal}. A unit (a panel with its screws and nuts in a
+        sub-assembly) mirrors whole, its fasteners keeping their hand
+        (docs/assemblies/README.md#mirroring-a-unit)."""
+        self.activate()
+        occ = occurrence.id if isinstance(occurrence, Occurrence) else occurrence
+        kw = {"mirror_of": {"occurrence": occ, "plane": plane}}
+        if name:
+            kw["name"] = name
+        r = self.app.add_occurrence(**kw)
+        return Occurrence(self, dict(r, name=r.get("name", name or "")))
+
     def occurrences(self) -> list[Occurrence]:
         self.activate()
         return [Occurrence(self, o)

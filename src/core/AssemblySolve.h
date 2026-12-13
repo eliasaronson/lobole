@@ -214,6 +214,16 @@ struct HandedPlacement {
 HandedPlacement HandedStep(const glm::dmat4& local, bool parentMirrored,
                            const Occurrence& occ, const PartResolver& partById);
 
+// The name a part placement reads by in a PATH: inside a mirrored unit
+// (`parentMirrored`), a part that declares its hands (Document::HandNames)
+// and is placed under its as-modelled name -- or a name starting with it --
+// reads by its mirrored hand's ("Side panel R" for "Side panel L"); every
+// other placement by its own name. Flatten writes it into FlatInstance::path
+// and ResolvePath accepts it, so a finding's path is an address
+// (docs/assemblies/README.md#mirroring-a-unit).
+std::string HandedName(const Occurrence& occ, bool parentMirrored,
+                       const PartResolver& partById);
+
 // A placement matrix back to position + orientation -- the one write-back
 // every solve, attachment and flexible pose goes through. A reflection here
 // is a bug, never an input (a mirrored occurrence's reflection lives in its

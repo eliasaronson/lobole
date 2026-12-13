@@ -12,6 +12,7 @@
 #include "ui/AppState.h"
 
 #include <optional>
+#include <set>
 
 class HolePatternFeature;
 
@@ -390,7 +391,10 @@ struct FastenerReport {
   size_t examined = 0;
   size_t skipped = 0;
 };
-[[nodiscard]] FastenerReport CheckFasteners(AppState& state);
+// `only`: judge just the screws under these top-level occurrences (every
+// body still a layer they may cross); null judges them all.
+[[nodiscard]] FastenerReport
+CheckFasteners(AppState& state, const std::set<uint64_t>* only = nullptr);
 
 // The table as CSV (quoted where needed); unknown masses are empty cells.
 std::string BomToCsv(const BomTable& bom);
