@@ -19,6 +19,7 @@
 #include "core/fem/FemSolver.h" // StudyRuntime, InterfaceForce
 #include "core/fem/SimDocument.h"
 #include "core/parts/BoltJoint.h"
+#include "remote/RemoteRequirements.h"
 #include "ui/AppState.h"
 #include "ui/AssemblyActions.h"
 #include "ui/BoltLoads.h"
@@ -31,6 +32,7 @@
 using Catch::Matchers::ContainsSubstring;
 using Catch::Matchers::WithinAbs;
 using Catch::Matchers::WithinRel;
+using nlohmann::json;
 
 namespace {
 
@@ -113,6 +115,44 @@ struct TwoPlateJoint {
     screw = screws.front();
   }
 };
+
+// The requirements RPCs in-process, as a client's call runs them.
+json ReqCall(ui::AppState& state, const std::string& method,
+             const json& params) {
+  remote::RpcParams p{params};
+  auto r = remote::HandleRequirementsRpc(state, method, p);
+  REQUIRE(r.has_value());
+  return *r;
+}
+
+// The requirement's row as list_requirements answers it: its detail read
+// back into ReqFasteners (remote/RequirementDetail.h), which throws on a key
+// the measure writes that the struct lacks.
+json ReqRow(ui::AppState& state, uint64_t id) {
+  const json listed = ReqCall(state, "list_requirements", json::object());
+  for (const json& r : listed.at("requirements"))
+    if (r.at("id") == id)
+      return r;
+  FAIL("no requirement " << id);
+  return {};
+}
+
+uint64_t AddFastenersReq(TwoPlateJoint& j, const std::string& name,
+                         json measure) {
+  measure["kind"] = "fasteners";
+  measure["document"] = j.state.parts[j.assemblyTab].id;
+  return ReqCall(j.state, "add_requirement",
+                 {{"name", name},
+                  {"measure", measure},
+                  {"bound", {{"kind", "pass"}}}})
+      .at("id")
+      .get<uint64_t>();
+}
+
+json CheckReq(TwoPlateJoint& j, uint64_t id) {
+  ReqCall(j.state, "check_requirements", {{"ids", {id}}});
+  return ReqRow(j.state, id);
+}
 
 } // namespace
 
@@ -223,6 +263,93 @@ TEST_CASE("Bolt loads refuse what they cannot read, and leave unchecked "
   CHECK(Row(b, "slip")->verdict == "unchecked");
   CHECK(Row(b, "bearing")->verdict == "pass");
   CHECK(rep->unchecked > 0);
+}
+
+// A `fasteners` requirement (docs/requirements/README.md#fasteners) judged
+// through check_requirements on stated loads: the joint that slips fails,
+// naming the row; the one that holds passes; and a tightening stated on the
+// screw makes the answer stale.
+TEST_CASE("A fasteners requirement holds a stated load, and fails the one "
+          "that slips",
+          "[bolts][requirements]") {
+  TwoPlateJoint j;
+  const json screws = json::array({j.screw});
+  // The first case above: 0.2 x (15 921 - (1 - C) 6000) of friction against
+  // 3000 N of shear, and slip is the one row that fails.
+  const uint64_t slips = AddFastenersReq(
+      j, "slips",
+      {{"loads",
+        {{{"screws", screws}, {"axial_n", 6000.0}, {"shear_n", 3000.0}}}},
+       {"slip_friction", 0.2}});
+  json row = CheckReq(j, slips);
+  INFO(row.dump());
+  CHECK(row.at("state") == "fail");
+  const json det = row.at("detail");
+  CHECK(det.at("bolts") == 1);
+  CHECK(det.at("rows").at("fail") == 1);
+  CHECK(det.at("rows").at("unchecked") == 0);
+  REQUIRE(det.at("failing").size() == 1);
+  CHECK(det.at("failing")[0].at("check") == "slip");
+  CHECK(det.at("failing")[0].at("occurrence") == j.screw);
+  CHECK(det.at("failing")[0].at("value") == 3000.0);
+  CHECK_FALSE(det.contains("unchecked"));
+  CHECK_FALSE(det.contains("note"));
+
+  // A tenth of the pull and no shear: every row holds.
+  const uint64_t holds =
+      AddFastenersReq(j, "holds",
+                      {{"loads", {{{"screws", screws}, {"axial_n", 600.0}}}},
+                       {"slip_friction", 0.2}});
+  row = CheckReq(j, holds);
+  INFO(row.dump());
+  CHECK(row.at("state") == "pass");
+  CHECK(row.at("detail").at("rows").at("fail") == 0);
+  CHECK(row.at("detail").at("rows").at("pass") > 0);
+  CHECK_FALSE(row.at("detail").contains("failing"));
+
+  // The screw's tightening is an input: stated, the answer is stale.
+  BoltTightening t;
+  t.torqueNm = 20.0;
+  t.friction = 0.12;
+  std::string why;
+  REQUIRE(ui::SetFastenerTightening(j.state, j.screw, t, &why));
+  CHECK(ReqRow(j.state, holds).at("state") == "stale");
+}
+
+// A screw with no property class leaves the rows that read one unchecked:
+// not a pass, unless the requirement says so -- and then the detail still
+// lists every one.
+TEST_CASE("A fasteners requirement fails on unchecked rows unless it allows "
+          "them",
+          "[bolts][requirements]") {
+  TwoPlateJoint j("");
+  const json loads = {{{"screws", json::array({j.screw})},
+                       {"axial_n", 1000.0},
+                       {"shear_n", 1000.0}}};
+  const uint64_t strict = AddFastenersReq(j, "strict", {{"loads", loads}});
+  json row = CheckReq(j, strict);
+  INFO(row.dump());
+  CHECK(row.at("state") == "fail");
+  const json det = row.at("detail");
+  CHECK(det.at("rows").at("fail") == 0);
+  REQUIRE(det.contains("unchecked"));
+  bool tension = false;
+  for (const json& u : det.at("unchecked"))
+    if (u.at("check") == "tension") {
+      tension = true;
+      CHECK_THAT(u.at("why").get<std::string>(),
+                 ContainsSubstring("no property class"));
+    }
+  CHECK(tension);
+  CHECK(det.at("unchecked").size() ==
+        det.at("rows").at("unchecked").get<size_t>());
+
+  const uint64_t allowed = AddFastenersReq(
+      j, "allowed", {{"loads", loads}, {"allow_unchecked", true}});
+  row = CheckReq(j, allowed);
+  INFO(row.dump());
+  CHECK(row.at("state") == "pass");
+  CHECK(row.at("detail").at("unchecked") == det.at("unchecked"));
 }
 
 #ifdef HAVE_NETGEN
@@ -341,5 +468,79 @@ TEST_CASE("Bolt loads read off a bonded assembly study share its interface",
   j.state.assembly->BumpVersion();
   CHECK_FALSE(ui::CheckBoltLoads(j.state, req, &why));
   CHECK_THAT(why, ContainsSubstring("stale"));
+}
+// The same pull held by a `fasteners` requirement whose loads come from the
+// study (docs/requirements/README.md#fasteners): check_requirements solves
+// the study first, the row passes with the study named, and an edit to the
+// study's load makes it stale -- the answer was read off a result that no
+// longer stands.
+TEST_CASE("A fasteners requirement reads its loads off a study it solves "
+          "first, and goes stale when the load is edited",
+          "[bolts][requirements][fem][slow]") {
+  TwoPlateJoint j("8.8",
+                  {glm::dvec3(15.0, 30.0, 20.0), glm::dvec3(45.0, 30.0, 20.0)});
+  const std::string bottom = PlateFaceAt(*PartDoc(j.state, j.lowerId), 0.0);
+  const std::string top = PlateFaceAt(*PartDoc(j.state, j.upperId), 10.0);
+  REQUIRE_FALSE(bottom.empty());
+  REQUIRE_FALSE(top.empty());
+  std::string why;
+  const size_t at = ui::OpenSimulationFor(j.state, j.assemblyTab, &why);
+  INFO(why);
+  REQUIRE(at != SIZE_MAX);
+  const uint64_t simSlot = j.state.parts[at].id;
+  fem::SimDocument* sim = ui::SimBySlotId(j.state, simSlot);
+  REQUIRE(sim != nullptr);
+  sim->SetRoles({{j.upper, fem::ParticipantRole::Meshed, ExprValue{0.0}},
+                 {j.lower, fem::ParticipantRole::Bonded, ExprValue{0.0}}});
+  sim->SetMesh({ExprValue{5.0}, {}});
+  fem::Study study;
+  study.name = "Pull";
+  study.converge = fem::ConvergeMode::Never;
+  fem::Load fixed;
+  fixed.id = 101;
+  fixed.type = fem::LoadType::Fixed;
+  fixed.face = ElementRef{0, bottom};
+  fixed.occurrenceId = j.lower;
+  study.loads.push_back(fixed);
+  fem::Load pull;
+  pull.id = 102;
+  pull.type = fem::LoadType::Force;
+  pull.face = ElementRef{0, top};
+  pull.magnitude = 4000.0;
+  pull.direction = glm::dvec3(0, 0, 1);
+  pull.occurrenceId = j.upper;
+  study.loads.push_back(pull);
+  const uint64_t studyId = sim->AddStudy(study.name).id;
+  study.id = studyId;
+  REQUIRE(sim->ReplaceStudy(fem::Study(study)));
+  ui::SetActivePart(j.state, j.assemblyTab);
+
+  // Never solved: the requirement runs it, then judges the bolts on it.
+  REQUIRE(sim->StudyResults(studyId) == nullptr);
+  const uint64_t id = AddFastenersReq(
+      j, "pull", {{"loads", {{"study", studyId}}}, {"slip_friction", 0.2}});
+  json row = CheckReq(j, id);
+  INFO(row.dump());
+  CHECK(sim->StudyResults(studyId) != nullptr);
+  CHECK(row.at("state") == "pass");
+  CHECK(row.at("detail").at("bolts") == 2);
+  CHECK(row.at("detail").at("study") == "Pull");
+  CHECK(row.at("detail").at("rows").at("fail") == 0);
+
+  // The pull edited: the result it was read off is not this study's any
+  // more.
+  study.loads[1].magnitude = 40000.0;
+  REQUIRE(sim->ReplaceStudy(fem::Study(study)));
+  CHECK(ReqRow(j.state, id).at("state") == "stale");
+  // Checked again, the study is solved again: 20 kN on each bolt, of which
+  // (1 - C) P ~ 17 kN reaches the joint against ~15.9 kN of preload, and
+  // the joint opens.
+  row = CheckReq(j, id);
+  INFO(row.dump());
+  CHECK(row.at("state") == "fail");
+  bool opens = false;
+  for (const json& f : row.at("detail").value("failing", json::array()))
+    opens = opens || f.at("check") == "separation";
+  CHECK(opens);
 }
 #endif

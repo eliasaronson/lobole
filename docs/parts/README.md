@@ -1262,7 +1262,11 @@ stripping and holding, a screw with no class unchecked) and
 joint constant under a stated load, a torque's preload and its undo, the
 refusals, and the study path: two plates pulled apart carry the pull
 across their bonded interface, shared equally by their two bolts, and a
-stale result is refused). Goldens
+stale result is refused; and a `fasteners` requirement through
+`check_requirements`: a stated load that slips fails naming the row, one
+that holds passes and goes stale when a tightening is stated, unchecked rows
+fail it unless `allow_unchecked`, and loads from the study solve it first and
+go stale when its load is edited). Goldens
 `v69-fastener`, `v70-fastener-kinds`, `v266-fastener-iso4014`,
 `v281-fastener-class`, `assembly/v157-attach-seat`,
 `assembly/v281-fastener-preload`.
