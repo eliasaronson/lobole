@@ -197,6 +197,14 @@ Measured 2026-12-13 (`build.py --port P` on a shared machine, load average
   move at 10 g): 1011 s with the machine at load ~30, where the single
   car stage and the equipment and systems after it were ~1170 s.
 
+- **The lines of sight on the app** (2026-12-13, load 13-20): the
+  stage modules every stage reads changed, so all but `car` ran: 3026 s
+  (`car_parts` 664, `aero` 466, `systems` 395, `corner` 309). Then
+  `stage_systems.py` alone (its steps reordered): `controls`, `car_parts`
+  to `car_joints`, `equipment` and `systems`, each `rebuilt, unchanged`
+  but the systems, 1559 s; `car_mass` to `car_present` reused (the car's
+  input hash had not moved).
+
 The parts' step is what is left: `car_parts` rebuilds the frame, the wings
 and the cockpit that the earlier stages saved (~160 s), because a project
 cannot take parts from another ([importing parts](../../docs/plans/import-parts.md)).
@@ -788,19 +796,18 @@ points a kg the round is worth 0.2 points. What it found is worth more:
 
 ### Rules
 
-`rules_report.md` (the systems round, 2026-12-07, a build without
-studies, on main after the bought-parts round; the same totals
-2026-12-13 read from the projects' requirements, but for EV 5.1.2, which
-the name of the accumulator's EV 5.3.4 row only cited for the cell
-energy it uses): of the 141 rows in
-`fs_rules.py` 128 pass, 3 are not checkable by the app, 9 are unchecked
+`rules_report.md` (a build without studies, 2026-12-13, the lines of
+sight and envelopes the app's): of the 142 rows in
+`fs_rules.py` 126 pass, 3 are not checkable by the app, 9 are unchecked
 (their studies not run: the frame's beam cases, EV 5.5.8, T 4.5.3/4,
-T 5.5.2, T 5.7.3; this worktree's study caches did not carry over) and 1
-fails: EV 4.10.8 (the TSAL, read per direction: [the TSAL](#the-tsal-and-ev-4108s-reading)).
-T 7.2.3 passes ([the plain water's cover](#the-plain-waters-cover-t-723)).
-Of the rules the stages check beyond `fs_rules.py` 56 pass, 2 are not
+T 5.5.2, T 5.7.3) and 4 fail: EV 4.10.8 (the TSAL, read per direction:
+[the TSAL](#the-tsal-and-ev-4108s-reading)), T 4.8.2, T 7.2.3 and T 2.3.1
+(the app's lines and rays on the built car:
+[lines of sight and envelopes](#lines-of-sight-and-envelopes)).
+Of the rules the stages check beyond `fs_rules.py` 54 pass, 2 are not
 checked (T 2.8.4, T 6.1.13: the controls' lines, `unresolved` in the
-project) and 4 fail: two of the dynamics' targets (the front bar's span,
+project) and 5 fail: EV 4.10.7 (the TSAL just outside the app's RPE),
+two of the dynamics' targets (the front bar's span,
 the roll damping), and two from the real motor's rear end (the motor's
 packaging is the other plan's item 13, with the roll centres, which moves
 the links anyway):
@@ -2227,8 +2234,8 @@ points sampled off its own descriptors.
 before cast against the firewall as its outline polygon, the TS bay's
 plates as rectangles, the covers and panels as slabs with their outline,
 the driver as rods (a trunk of radius 100) and each source as at most
-60 points off its descriptor. On the built car (`explore` copy of
-`systems.lob`, 2026-12-13):
+60 points off its descriptor. On the built car (the build of
+2026-12-13, studies off):
 
 - **EV 4.10.8**: 278 of 360 directions seen, 82 hidden (0-17, 31-59 and
   325-359 deg), every one by the main hoop (its bend over the lamp, and
@@ -2275,9 +2282,11 @@ the driver as rods (a trunk of radius 100) and each source as at most
 - The other envelope rows pass as before (EV 4.4.1, EV 4.7.1, EV 4.8.1,
   T 11.7.2, T 2.8.9, T 6.1.9, T 11.12.3).
 
-The stage's sight step takes ~10 s to add the rows and ~170 s to check
-them (each `line_of_sight` row builds its scene, ~2-18 s); the cockpit's
-cast ~55 s.
+The sight step adds its rows in 14 s and checks them in 178 s (each
+`line_of_sight` row builds its scene); the cockpit's cast takes 27 s, the
+systems stage 432 s. The step runs after the runs over the motion: their
+study and temporary routes change the car, and a row checked before them
+is recorded stale.
 
 ### What is checked, and where
 

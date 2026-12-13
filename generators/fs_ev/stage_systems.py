@@ -1840,16 +1840,6 @@ def main():
             "refused": r["refused"][:60]}
     with st.step("rule zones as requirements (contained_in)"):
         data["zones"] = zone_requirements(d, g, D)
-    # the envelopes and what they hold, EV 4.10.8's eyes, T 4.8.2's and
-    # T 7.2.3's lines to the driver: requirements the app answers
-    # (fs_sight)
-    import fs_sight as V
-    with st.step("envelopes and lines of sight (fs_sight)"):
-        data["sight"] = V.systems_sight(d, g, D)
-    # T 2.3.1: rays from inside the cockpit against what closes it (the
-    # AIP is the systems', so the whole car is needed)
-    with st.step("T 2.3.1: rays from inside the cockpit (ray_cast)"):
-        data["cockpit_rays"] = V.cockpit(d, g)
     data["ev_4_4_3"] = harness_lengths(D, g)
     data["requirements"] = data["zones"].get("rows", [])
     # the routes' own checks as built (docs/assemblies/routing.md#checks):
@@ -1954,6 +1944,18 @@ def main():
                   "track_seen_from_mm_ahead":
                   ck["over_the_hoop"]["ahead_of_the_front_axle_mm"]},
         "how": "fs_cockpit.check: side-view lines from the eye (generator)"})
+    # the envelopes and what they hold, EV 4.10.8's eyes, T 4.8.2's and
+    # T 7.2.3's lines to the driver: requirements the app answers
+    # (fs_sight). After the runs over the motion: their study and
+    # temporary routes change the car, and a row checked before them
+    # would be recorded stale
+    import fs_sight as V
+    with st.step("envelopes and lines of sight (fs_sight)"):
+        data["sight"] = V.systems_sight(d, g, D)
+    # T 2.3.1: rays from inside the cockpit against what closes it (the
+    # AIP is the systems', so the whole car is needed)
+    with st.step("T 2.3.1: rays from inside the cockpit (ray_cast)"):
+        data["cockpit_rays"] = V.cockpit(d, g)
     # the tractive system outside the TSAC (fs_hv): the rating walk, the
     # discharge, the TSMPs, the HVD, the RPE, every TS part's lines to the
     # driver, the grounding, and what conductive is within 100 mm of TS
