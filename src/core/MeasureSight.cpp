@@ -1596,11 +1596,31 @@ Scene::EvaluateLineOfSight(const SightQuery& query) const {
       if (P.hasNormal && glm::dot(P.normal, delta) <= 1e-9 * dist)
         continue;
 
-      out.activeLines++;
-      const glm::dvec3 dir = delta / dist;
       const double startOff = P.hasNormal ? std::max(P.deflection, 1e-4) : 0.0;
       const double endOff = Q.hasNormal ? std::max(Q.deflection, 1e-4) : 0.0;
-      if (startOff + endOff >= dist) {
+      // A sample lies on its tessellation, inside a curved face by up to the
+      // body's deflection, so each end leaves from a deflection out along its
+      // normal -- on or outside the true face, where a line that faces away
+      // from it never crosses it again -- and a deflection along the line,
+      // off a neighbouring face that meets it in an inside corner (a cap over
+      // a lens). Backed off along the line alone, a line leaving a chord near
+      // the silhouette crossed its own face on the B-Rep (a lamp's lens hid
+      // its own edge from every eye). A line that faces its sample only
+      // within that offset grazes it: not facing.
+      const glm::dvec3 dir = delta / dist;
+      const glm::dvec3 a =
+          P.hasNormal ? P.pos + (P.normal + dir) * startOff : P.pos;
+      const glm::dvec3 b =
+          Q.hasNormal ? Q.pos + (Q.normal - dir) * endOff : Q.pos;
+      const glm::dvec3 ab = b - a;
+      const double abLen = glm::length(ab);
+      if (abLen > 1e-12 &&
+          ((Q.hasNormal && glm::dot(Q.normal, -ab) <= 1e-9 * abLen) ||
+           (P.hasNormal && glm::dot(P.normal, ab) <= 1e-9 * abLen)))
+        continue;
+
+      out.activeLines++;
+      if (startOff + endOff >= dist || abLen <= 1e-12) {
         if (query.expect == SightExpect::Clear) {
           out.passedLines++;
         } else {
@@ -1612,11 +1632,9 @@ Scene::EvaluateLineOfSight(const SightQuery& query) const {
         continue;
       }
 
-      const glm::dvec3 a = P.pos + dir * startOff;
-      const glm::dvec3 b = Q.pos - dir * endOff;
-      const EndpointGrazeGuard guard{P.hasNormal, P.itemIndex,       P.normal,
-                                     Q.hasNormal, Q.itemIndex,       Q.normal,
-                                     dir,         glm::length(b - a)};
+      const EndpointGrazeGuard guard{P.hasNormal, P.itemIndex, P.normal,
+                                     Q.hasNormal, Q.itemIndex, Q.normal,
+                                     ab / abLen,  abLen};
 
       if (query.expect == SightExpect::Clear) {
         MeshEvalSegment(m_items, m_bvhItems, m_nodes, a, b, isIgnored,

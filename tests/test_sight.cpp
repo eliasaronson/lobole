@@ -711,6 +711,50 @@ TEST_CASE("Clip plane and own-body cap hiding lens", "[sight]") {
     CHECK(s.pos.z <= 100.0 + 1e-6);
 }
 
+// A curved face's samples lie on its chords, inside the true face. A line
+// from one near the silhouette, backed off along the line, crossed the face
+// on the B-Rep: a TSAL-sized lens hid its own edge from every eye round it.
+TEST_CASE("A lens's own face never hides it from an eye it faces", "[sight]") {
+  World w;
+  auto doc = std::make_unique<Document>();
+  doc->AddFeature(std::make_unique<CylinderFeature>(
+      "Lens", glm::dvec3(0, 0, 0), glm::dvec3(0, 0, 1), 16.0, 22.0));
+  doc->Regenerate();
+  w.parts[1] = std::move(doc);
+  AssemblyDocument top;
+  const uint64_t lensId =
+      top.AddOccurrence(Place("Lens", 1, OccurrenceRef::Part, {0, 0, 0}));
+  const auto scene = sight::Scene::Build(top, w.PartById(), w.AsmById());
+  REQUIRE(scene);
+
+  const auto side = scene->CastRay(
+      sight::RayQuery{{100, 0, 11}, {-1, 0, 0}, 200.0, false, {}});
+  REQUIRE(side.hit);
+  const uint64_t featId = w.parts[1]->GetBodies()[0].createdBy;
+  auto leaves = scene->ResolveFaces(
+      {lensId}, {ElementRef{featId, side.hits[0].element}}, "Lens");
+  REQUIRE(leaves);
+  sight::ResolvedRegion reg;
+  reg.leaves = *leaves;
+  reg.label = "lens";
+  sight::SightQuery q;
+  REQUIRE(scene->SampleRegions({reg}, 2.0, q.toSamples));
+  q.toIsGeometry = true;
+  q.expect = sight::SightExpect::Clear;
+  // eyes all round it, level with it and above it, near and far
+  for (int k = 0; k < 72; k++) {
+    const double az = 2.0 * std::numbers::pi * k / 72.0;
+    for (const double r : {60.0, 400.0, 3000.0})
+      for (const double z : {11.0, 120.0, 600.0})
+        q.fromSamples.push_back(
+            {{r * std::cos(az), r * std::sin(az), z}, {}, false, 0.0, 0});
+  }
+  const auto res = scene->EvaluateLineOfSight(q);
+  REQUIRE(res);
+  CHECK(res->failing == 0);
+  CHECK(res->lines > 0);
+}
+
 TEST_CASE("TSAL-sized cost check: 20 000 points x 100 samples over 200+ "
           "occurrences",
           "[sight][slow]") {
