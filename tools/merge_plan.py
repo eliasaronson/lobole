@@ -10,15 +10,17 @@
       writes the headless tests a subset plan runs, one exact name a line
       (ctest --tests-from-file), and prints how many and why
   merge_plan.py reuse --mode M --stamps WT_BUILD --build BUILD --tree TREE
-                      --delta OUT
+                      --delta OUT [--gui-categories A,B]
       which of the worktree's passing suites (WT_BUILD/suite-stamps) stand
       for TREE, main's tree after the pick; one `reuse-SUITE=` line each:
       `yes` (reuse it), `subset` (the headless tests OUT's paths reach, OUT
-      being the difference between the stamped tree and TREE) or `no`
+      being the difference between the stamped tree and TREE) or `no`;
+      with --gui-categories, the GUI suite's verdict is for a run cut to
+      those categories (a plain merge's)
 
 CHANGED is a file of repo-relative paths, one a line. M is `fast` (a plain
-merge: tools/test-fast.sh, and the area suites whose ground the merge
-touches), `full` (the headless suite and the GUI suite, and the heavy
+merge: tools/test-fast.sh, the area suites whose ground the merge touches,
+and the GUI categories its code reaches, GUI_AREAS), `full` (the headless suite and the GUI suite, and the heavy
 suites whose ground the merge touches) or `release` (every suite, whatever
 changed). --no-skip runs the mode's every suite, whatever changed.
 
@@ -83,6 +85,15 @@ smoke script registered with the label.
   heavy_photo      lobole.photo (python/lobole/photo/**, the package's
                    __init__) and OpenCV's and numpy's version (shell.nix,
                    nix/**); it never drives the app, so no code reaches it
+
+The GUI suite: `--full` and `--release` run it whole when code (or the
+runner) changed. A plain merge runs the GUI CATEGORIES its code reaches
+(`gui=categories`, `gui_categories=a,b`): each row of GUI_AREAS is an area
+of src/ and the categories whose tests drive it, a GUI test file runs the
+categories it registers, and the harness every test runs in (`*`), the
+runner's own files, --no-skip or no changed paths run the whole suite. The
+runner cuts its shards to them (gui-tests-xvfb.sh --categories). Two GUI
+failures landed through plain merges that ran none.
 """
 
 import fnmatch
@@ -135,6 +146,159 @@ AREAS = {
     "heavy_photo": ["python/lobole/photo/*", "python/lobole/__init__.py",
                     "shell.nix", "nix/*"],
 }
+# The GUI categories a plain merge runs (docs/ui/testing.md#what-a-merge-runs):
+# a code path runs the categories of every row it matches, through the GUI
+# runner's --categories (the shards of tools/gui_shard.py, cut to those
+# categories). `*` is the whole suite: the harness every GUI test runs in.
+# A GUI test's own file runs the categories it registers (gui_file_categories),
+# read from it. A code path no row matches runs no GUI category in a plain
+# merge; --full runs the whole suite. gui_coverage() (merge_reuse_selftest)
+# requires every file under src/ui and src/core to match a row or NO_GUI, so
+# a new area cannot land unmapped.
+MODELING = ["defaults", "defaults_scale", "curves", "document", "properties",
+            "pattern", "direct"]
+FEATURE_TOOLS = ["fillet", "chamfer", "hole", "thread", "shell", "draft",
+                 "rib", "revolve", "loft", "sweep", "primitive", "preview",
+                 "tree", "datum", "refine", "cradle", "snap_hook",
+                 "cam_profile", "split", "slots", "modeling", "handles"]
+SKETCH = ["sketch", "dims", "drag", "region", "trim", "mirror", "infer",
+          "constraints", "dimension", "split", "pick"]
+ASSEMBLY = ["assembly", "parts", "joint", "isolation", "flexible", "configs"]
+PROJECT = ["tabs", "history", "disk", "conflicts", "file", "autosave",
+           "crash", "templates", "parity", "derived", "requirements"]
+VIEWPORT = ["viewport", "view", "camera", "pick", "select", "selection",
+            "section", "handles", "render", "measure"]
+SHELL = ["app", "toolbar", "keys", "palette", "shortcuts", "help", "settings",
+         "tabs", "prompt", "frametime"]
+GUI_AREAS = [
+    ("the GUI test harness", ["src/app/GuiTests.*",
+                              "src/app/guitests/GuiTestsCommon*",
+                              "deps/imgui_test_engine*"], ["*"]),
+    ("features", ["src/core/features/*", "src/core/SweepCrossing*",
+                  "src/core/Feature.*", "src/core/HelicalSweep*",
+                  "src/core/BentPath*", "src/core/Primitives*",
+                  "src/core/HeavyBuild*", "src/core/BlendFit*",
+                  "src/core/BodyMode*", "src/core/Opening*",
+                  "src/core/tube/*", "src/core/InputHash*",
+                  "src/cad/*", "src/ui/CreateActions*",
+                  "src/ui/FeatureEditor*", "src/ui/PreviewFeature*",
+                  "src/ui/PreviewHandles*", "src/ui/PrimitiveTool*",
+                  "src/ui/FeatureTreePanel*", "src/ui/FeatureBuildJob*",
+                  "src/ui/Opening*", "src/ui/ViewportHandle*",
+                  "src/ui/BodyAppearance*"], MODELING + FEATURE_TOOLS),
+    ("the document", ["src/core/Document.*", "src/core/Command.*",
+                      "src/core/Element*", "src/core/Receipt*",
+                      "src/core/Conventions*", "src/core/ModelSpace*",
+                      "src/ui/UndoGuard*"],
+     MODELING + ["history", "selection", "tree"]),
+    ("worm gears", ["src/core/WormGear*", "src/core/features/Worm*"],
+     ["worm"]),
+    ("sheet metal", ["src/core/SheetMetal*", "src/core/sheet/*",
+                     "src/core/features/SheetMetal*", "src/ui/SheetMetal*"],
+     ["sheetmetal"]),
+    ("direct edits", ["src/core/DirectEdit*"], ["direct"]),
+    ("templates", ["src/core/Template*", "src/ui/Template*"], ["templates"]),
+    ("derived parts", ["src/core/features/Derived*", "src/core/PartSource*",
+                       "src/ui/DerivedActions*", "src/ui/PartSources*",
+                       "src/ui/SourcePanel*"], ["derived"]),
+    ("expressions and variables", [
+        "src/core/Expression*", "src/core/ExprValue*", "src/core/Literals*",
+        "src/core/LookupTable*", "src/core/Units*", "src/core/Angles*",
+        "src/core/AssemblyExprs*", "src/ui/Variable*", "src/ui/Literal*",
+        "src/ui/Expr*", "src/ui/LengthText*", "src/ui/TablesPanel*"],
+     ["variables", "properties", "document"]),
+    ("configurations", ["src/core/Configuration*",
+                        "src/ui/ConfigurationsPanel*"],
+     ["configs", "variables"]),
+    ("sketches", ["src/core/sketch/*", "src/ui/Sketch*",
+                  "src/ui/SectionToSketch*"], SKETCH),
+    ("assemblies", ["src/core/Assembly*", "src/core/Occurrence*",
+                    "src/core/Mate*", "src/core/PatternMate*",
+                    "src/core/ContactFollower*", "src/core/FollowerCheck*",
+                    "src/core/CollisionCache*", "src/core/Attachment*",
+                    "src/core/DatumFrame*", "src/core/FrameMath*",
+                    "src/core/AxisRef*", "src/core/Handedness*",
+                    "src/core/GeneratedComponent*", "src/core/parts/*",
+                    "src/core/catalog/*", "src/ui/Assembly*",
+                    "src/ui/Mate*", "src/ui/JointTool*",
+                    "src/ui/OccurrencePanel*", "src/ui/Bom*",
+                    "src/ui/Bearing*", "src/ui/Fastener*",
+                    "src/ui/RetainingRing*", "src/ui/Spherical*",
+                    "src/ui/HoseClamp*", "src/ui/PatternMate*",
+                    "src/ui/Reaction*", "src/ui/Placement*",
+                    "src/ui/GizmoInput*", "src/ui/Catalog*",
+                    "src/ui/Flexible*", "src/ui/BoltLoads*"],
+     ASSEMBLY + ["pattern"]),
+    ("motion", ["src/core/Motion*", "src/core/SequenceTimeline*",
+                "src/core/MotionClearance*", "src/ui/Motion*",
+                "src/ui/SequencePlayback*"], ["assembly", "capture"]),
+    ("routes", ["src/core/Route*", "src/ui/Route*", "src/ui/HarnessDrawing*"],
+     ["routes", "assembly"]),
+    ("tolerances and printing", [
+        "src/core/Tolerance*", "src/core/Fit*", "src/core/ThreadStandards*",
+        "src/core/Print*", "src/ui/Tolerance*", "src/ui/FitTool*",
+        "src/ui/Print*", "src/ui/MachineActions*"],
+     ["tolerance", "fit", "thread"]),
+    ("measure", ["src/core/Measure*", "src/core/MassProps*",
+                 "src/core/MassBasis*", "src/core/PartMeasures*",
+                 "src/core/MeshMeasure*", "src/ui/Measure*"],
+     ["measure", "section"]),
+    ("requirements", ["src/core/Requirements*", "src/core/DesignSweep*",
+                      "src/core/Optimize*", "src/ui/Requirements*",
+                      "src/ui/DesignSweep*"], ["requirements"]),
+    ("drawings", ["src/core/drawing/*", "src/ui/Drawing*"], ["drawing"]),
+    ("simulation", ["src/core/fem/*", "src/femgpu/*", "src/ui/Study*",
+                    "src/ui/Sim*", "src/ui/TopoJob*"], ["sim"]),
+    ("CAM", ["src/core/cam/*", "src/core/CamProfileMath*", "src/ui/Cam*"],
+     ["cam"]),
+    ("imports, scans and meshes", [
+        "src/core/Import*", "src/core/ScanCompare*", "src/core/MeshFit*",
+        "src/core/MeshOperand*", "src/core/MeshCollide*", "src/core/mesh/*",
+        "src/core/LightRig*", "src/ui/Import*", "src/ui/OpenJob*",
+        "src/ui/StepExport*", "src/ui/StlExport*", "src/ui/MeshReport*",
+        "src/ui/AlignTool*", "src/ui/ScanCompareTool*",
+        "src/ui/ScanRelations*"],
+     ["import", "align", "scan_compare", "fit", "section"]),
+    ("the project and its files", [
+        "src/core/io/*", "src/ui/ProjectActions*", "src/ui/DocumentSlots*",
+        "src/ui/DiskPoller*", "src/ui/HistoryPanel*", "src/ui/ConflictsPanel*",
+        "src/ui/FileDialogs*", "src/ui/SyncJob*", "src/ui/ListSelection*"],
+     PROJECT),
+    ("background jobs", ["src/ui/BackgroundJob*", "src/ui/JobActions*"],
+     ["frametime", "file", "disk", "cradle", "align", "import"]),
+    ("the viewport", ["src/ui/ViewActions*", "src/ui/ViewportInput*",
+                      "src/ui/SelectionPipeline*", "src/ui/RayMath*",
+                      "src/ui/DragMath*", "src/ui/SceneOverlays*",
+                      "src/ui/Overlays*", "src/ui/RendererSync*",
+                      "src/ui/TessellationCache*", "src/render/*",
+                      "src/shaders/*", "src/app/GpuOwners*",
+                      "src/app/FrameReuse*", "src/app/FramePacer*"],
+     VIEWPORT + ["app", "settings", "capture", "frametime"]),
+    ("the app's shell", ["src/app/main.cpp", "src/app/StartupReport*",
+                         "src/app/CrashHandler*", "src/ui/UI.*",
+                         "src/ui/Widgets*", "src/ui/Theme*",
+                         "src/ui/Toolbar*", "src/ui/MainMenuBar*",
+                         "src/ui/Commands*", "src/ui/CommandPalette*",
+                         "src/ui/DockLayout*", "src/ui/PanelLayout*",
+                         "src/ui/PanelTitles*", "src/ui/FloatingWindow*",
+                         "src/ui/Icons*", "src/ui/TextFit*",
+                         "src/ui/SettingsWindow*", "src/ui/PerfHud*",
+                         "src/core/io/Keymap*", "src/core/io/Settings*",
+                         "src/core/io/CrashReports*"], SHELL + ["crash"]),
+    ("the terminal", ["src/ui/TerminalPanel*", "src/common/PtySession*",
+                      "src/common/TerminalScreen*"], ["terminal"]),
+    ("the remote's GUI actions", ["src/remote/RemoteUiActions*"],
+     ["parity"]),
+]
+# Under src/ui and src/core, what no GUI category is for: no GUI test can
+# tell a change to it (a header of plain data, the shared action helpers,
+# whose behaviour is in the file that calls them). AppState.h is here
+# because it is a struct of fields every file reads: it changes about once
+# a day, and the behaviour of a field is in the .cpp that uses it, which
+# brings its own categories.
+NO_GUI = ["src/ui/AppState.h", "src/ui/AppActionsInternal.h",
+          "src/ui/BackgroundJob.h", "src/core/Parallel.h",
+          "src/core/ElementMap.h"]
 GENERATORS_NOT = ["src/app/guitests/*"]
 GENERATORS_ALSO = ["python/lobole/*", "generators/*", "tests/generator_runs.py",
                    "tools/generator_tests.py"]
@@ -182,6 +346,84 @@ def area_sources(label):
             found.add(scripts[m.group(1)])
     _AREA_SOURCES[label] = sorted(found)
     return _AREA_SOURCES[label]
+
+
+_GUI_FILE_CATEGORIES = {}
+
+
+def gui_file_categories(path):
+    """The categories a GUI test file registers (IM_REGISTER_TEST), read
+    from this checkout; a file that registers none is a helper of them all
+    (`*`)."""
+    if path not in _GUI_FILE_CATEGORIES:
+        try:
+            with open(os.path.join(ROOT, path), errors="replace") as fh:
+                text = fh.read()
+        except OSError:
+            text = ""
+        cats = sorted(set(re.findall(
+            r'IM_REGISTER_TEST\(\s*\w+\s*,\s*"([^"]+)"', text)))
+        _GUI_FILE_CATEGORIES[path] = cats or ["*"]
+    return _GUI_FILE_CATEGORIES[path]
+
+
+def gui_categories(changed):
+    """The GUI categories CHANGED reaches in a plain merge: {category:
+    [(area, path), ...]}, `*` for the whole suite."""
+    got = {}
+    for p in changed:
+        if kind(p) != "code":
+            continue
+        rows = []
+        if fnmatch.fnmatch(p, "src/app/guitests/*.cpp") or fnmatch.fnmatch(
+                p, "src/app/guitests/*.h"):
+            rows.append(("its own tests", gui_file_categories(p)))
+        for name, ground, cats in GUI_AREAS:
+            if match(p, ground):
+                rows.append((name, cats))
+        for name, cats in rows:
+            for c in cats:
+                got.setdefault(c, []).append((name, p))
+    return got
+
+
+def gui_times(path=None):
+    """Recorded seconds per GUI test (tools/gui-test-times.txt)."""
+    times = {}
+    try:
+        with open(path or os.path.join(ROOT, "tools", "gui-test-times.txt")) as f:
+            for line in f:
+                secs, _, name = line.rstrip("\n").partition("\t")
+                try:
+                    times[name] = float(secs)
+                except ValueError:
+                    continue
+    except OSError:
+        pass
+    return times
+
+
+def gui_estimate(categories):
+    """The recorded serial seconds of CATEGORIES' tests, and how many."""
+    times = gui_times()
+    hit = [t for c in categories for n, t in times.items()
+           if n.partition("/")[0] == c]
+    return sum(hit), len(hit)
+
+
+def gui_coverage(root=ROOT):
+    """The files under src/ui and src/core that no GUI row and no NO_GUI
+    entry covers."""
+    out = []
+    for top in ("src/ui", "src/core"):
+        for d, _, files in os.walk(os.path.join(root, top)):
+            for f in files:
+                p = os.path.relpath(os.path.join(d, f), root)
+                if match(p, NO_GUI):
+                    continue
+                if not any(match(p, g) for _, g, _ in GUI_AREAS):
+                    out.append(p)
+    return sorted(out)
 
 
 def area_hits(label, changed):
@@ -247,10 +489,51 @@ def classify(mode, no_skip, changed):
 
     gui_runner = any(os.path.basename(p) in GUI_RUNNER
                      for p in kinds.get("tools", []))
-    if mode == "fast":
-        out["gui"] = "no"
-    else:
+    out["gui_categories"] = ""
+    if mode != "fast":
         out["gui"] = "yes" if (code or gui_runner) else "no"
+    elif no_skip:
+        out["gui"] = "yes"
+        why.append("gui     whole: --no-skip")
+    elif not changed:
+        out["gui"] = "yes"
+        why.append("gui     whole: no changed paths to judge by")
+    elif gui_runner:
+        out["gui"] = "yes"
+        why.append("gui     whole: the GUI runner's own files changed")
+    else:
+        # A plain merge runs the GUI categories its code reaches
+        # (GUI_AREAS), not the suite: two GUI failures landed through plain
+        # merges that ran none.
+        cats = gui_categories(changed)
+        if "*" in cats:
+            out["gui"] = "yes"
+            why.append("gui     whole: %s (%s)" % (
+                cats["*"][0][1], cats["*"][0][0]))
+        elif cats:
+            out["gui"] = "categories"
+            out["gui_categories"] = ",".join(sorted(cats))
+            secs, n = gui_estimate(cats)
+            why.append("gui     %d categor%s, %d test(s) recorded at %.0f s "
+                       "serial: %s" % (len(cats), "y" if len(cats) == 1
+                                       else "ies", n, secs,
+                                       " ".join(sorted(cats))))
+            by_area = {}
+            for c, hits in cats.items():
+                for area, p in hits:
+                    by_area.setdefault(area, [set(), set()])
+                    by_area[area][0].add(c)
+                    by_area[area][1].add(p)
+            for area, (cs, ps) in sorted(by_area.items()):
+                ps = sorted(ps)
+                why.append("gui       %s, from %s%s: %s" % (
+                    area, " ".join(ps[:2]), " ..." if len(ps) > 2 else "",
+                    " ".join(sorted(cs))))
+        else:
+            out["gui"] = "no"
+            if code:
+                why.append("gui     none: no GUI category covers the code "
+                           "changed (--full runs the suite)")
 
     def heavy(name, ground, exclude=()):
         if mode == "release":
@@ -492,7 +775,28 @@ def git(*args):
                           text=True)
 
 
-def reuse(mode, stamps, build, tree, delta_path):
+def gui_category_stamps(stamps):
+    """The GUI runner's category passes in STAMPS (`gui-suite --categories
+    a,b`): [(set of categories, stamp)]."""
+    out = []
+    d = os.path.join(stamps, "suite-stamps")
+    try:
+        names = sorted(os.listdir(d))
+    except OSError:
+        return out
+    for n in names:
+        try:
+            with open(os.path.join(d, n)) as f:
+                st = json.load(f)
+        except (OSError, ValueError):
+            continue
+        key = st.get("key") or []
+        if len(key) == 3 and key[:2] == ["gui-suite", "--categories"]:
+            out.append((set(key[2].split(",")), st))
+    return out
+
+
+def reuse(mode, stamps, build, tree, delta_path, gui_cats=None):
     """Whether a worktree's pass stands for TREE, suite by suite.
 
     A pass on tree S says every test of the suite passed on S's bytes. On
@@ -505,7 +809,13 @@ def reuse(mode, stamps, build, tree, delta_path):
     branch's own changes need no second look: they are in S, and passed
     there. What main gained since S is the difference, and every test it
     can reach runs on TREE, beside the branch's change -- the interaction
-    a merge exists to catch."""
+    a merge exists to catch.
+
+    GUI_CATS, the categories a plain merge's GUI run is cut to: a pass of
+    the whole GUI suite stands for it, and so does a category pass that
+    holds every one of them; on another tree, the difference is mapped to
+    categories as a plain merge maps its changes, and the pass stands when
+    none of those is one the merge runs."""
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import suite_stamp
     tc = suite_stamp.toolchain(build)
@@ -517,8 +827,12 @@ def reuse(mode, stamps, build, tree, delta_path):
         if isinstance(keys, dict):
             keys = keys[mode]
         found, reason = None, "no stamp"
-        for key in keys:
-            s = suite_stamp.load(stamps, key)
+        candidates = [(key, suite_stamp.load(stamps, key)) for key in keys]
+        if suite == "gui" and mode == "fast" and gui_cats:
+            candidates += [(st["key"], st)
+                           for cats, st in gui_category_stamps(stamps)
+                           if gui_cats <= cats]
+        for key, s in candidates:
             if s is None:
                 continue
             if s.get("toolchain") != tc or not tc:
@@ -579,6 +893,25 @@ def reuse(mode, stamps, build, tree, delta_path):
                 out[suite] = "yes"
                 why.append("reuse %s yes  %s; nothing in its area differs (%s)"
                            % (label, what, shown))
+            continue
+        if suite == "gui" and mode == "fast" and gui_cats:
+            # As a plain merge maps its own changes (classify): the runner's
+            # files or the harness reach every category.
+            plan, _ = classify("fast", False, delta)
+            if plan["gui"] == "yes":
+                reached = set(gui_cats)
+            else:
+                reached = set(gui_categories(delta)) & gui_cats
+            if reached:
+                out[suite] = "no"
+                why.append("reuse %s no   %s; the tree after the pick differs "
+                           "where the categories it runs reach (%s: %s)"
+                           % (label, what, " ".join(sorted(reached)[:4]),
+                              shown))
+            else:
+                out[suite] = "yes"
+                why.append("reuse %s yes  %s; nothing the categories it runs "
+                           "cover differs (%s)" % (label, what, shown))
             continue
         plan, _ = classify("full", False, delta)
         if suite == "headless":
@@ -644,11 +977,14 @@ def main():
     if a[:1] == ["reuse"]:
         opts = dict(zip(a[1::2], a[2::2]))
         need = ("--mode", "--stamps", "--build", "--tree", "--delta")
-        if len(a) != 11 or any(k not in opts for k in need) or \
-                opts["--mode"] not in ("fast", "full", "release"):
+        if len(a) not in (11, 13) or any(k not in opts for k in need) or \
+                opts["--mode"] not in ("fast", "full", "release") or \
+                (len(a) == 13 and "--gui-categories" not in opts):
             sys.exit(__doc__)
+        cats = set(c for c in opts.get("--gui-categories", "").split(",")
+                   if c)
         out, why = reuse(opts["--mode"], opts["--stamps"], opts["--build"],
-                         opts["--tree"], opts["--delta"])
+                         opts["--tree"], opts["--delta"], cats or None)
         for w in why:
             print("merge-plan: " + w)
         for k, v in out.items():

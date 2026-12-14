@@ -4,10 +4,11 @@
 
 # Land a worktree branch on main: cherry-pick, build, test, remove the worktree.
 #
-#   tools/merge-branch.sh BRANCH            # test-fast after the build, and
+#   tools/merge-branch.sh BRANCH            # test-fast after the build,
 #                                           # the area suites (heavy_fem,
 #                                           # heavy_photo) whose ground the
-#                                           # branch touches
+#                                           # branch touches, and the GUI
+#                                           # categories its code reaches
 #   tools/merge-branch.sh BRANCH --full     # the headless suite and the GUI
 #                                           # suite, and the heavy suites
 #                                           # whose ground the branch touches
@@ -107,6 +108,9 @@ plan_args=(--mode "$mode")
 plan="$(python3 "$root/tools/merge_plan.py" classify "${plan_args[@]}" "$changed_file")"
 echo "$plan" | grep '^merge-plan:' || true
 plan_get() { echo "$plan" | sed -n "s/^$1=//p"; }
+# A plain merge's GUI run, cut to the categories the branch's code reaches
+# (tools/merge_plan.py GUI_AREAS); the plan's `gui` lines above say why.
+gui_cats="$(plan_get gui_categories)"
 # The area suites the plan names (tools/merge_plan.py AREAS): labels a few
 # long tests carry, which the fast lane leaves out.
 areas="$(echo "$plan" | sed -n 's/^\(heavy_[a-z0-9_]*\)=.*/\1/p')"
@@ -114,7 +118,9 @@ if [ "$dry" = 1 ]; then
   echo "merge-branch: --dry-run: $(wc -l < "$changed_file") path(s) in" \
        "$(echo "${pending:-}" | sed '/^$/d' | wc -l) commit(s); would run:"
   for k in build headless $areas gui generators action_matrix reader_fuzz_all fem_reference; do
-    printf '  %-16s %s\n' "$k" "$(plan_get "$k")"
+    v="$(plan_get "$k")"
+    [ "$k" != gui ] || [ -z "$gui_cats" ] || v="$v: $gui_cats"
+    printf '  %-16s %s\n' "$k" "$v"
   done
   # Main's tree after the pick, predicted by a three-way merge of the
   # branch onto main (before any vNEXT is numbered), against the stamps.
@@ -124,7 +130,8 @@ if [ "$dry" = 1 ]; then
        [ -n "$t" ]; then
     echo "  stamps against the predicted tree $(echo "$t" | cut -c1-12):"
     python3 "$root/tools/merge_plan.py" reuse --mode "$mode" --stamps "$wt/build" \
-      --build "$root/build" --tree "$t" --delta "$state/$branch.delta.dry" |
+      --build "$root/build" --tree "$t" --delta "$state/$branch.delta.dry" \
+      ${gui_cats:+--gui-categories "$gui_cats"} |
       sed -n 's/^merge-plan: reuse /    /p'
     rm -f "$state/$branch.delta.dry"
   else
@@ -269,7 +276,8 @@ reuse_out=""
 if [ -n "$wt" ] && [ -d "$wt/build/suite-stamps" ]; then
   reuse_out="$(python3 "$root/tools/merge_plan.py" reuse --mode "$mode" \
     --stamps "$wt/build" --build "$root/build" --tree "$reuse_tree" \
-    --delta "$delta_file")" || reuse_out=""
+    --delta "$delta_file" ${gui_cats:+--gui-categories "$gui_cats"})" ||
+    reuse_out=""
   echo "$reuse_out" | grep '^merge-plan: reuse' || true
 fi
 # The suite's whole output, a failing test's own included, is kept: the
@@ -362,20 +370,31 @@ elif [ "$(plan_get generators)" = yes ]; then
 else
   skipped+=("big generators: $(echo "$plan" | sed -n 's/^merge-plan: generators *no *//p')")
 fi
-if [ "$(plan_get gui)" = yes ] && stamped gui; then
+gui_plan="$(plan_get gui)"
+if { [ "$gui_plan" = yes ] || [ "$gui_plan" = categories ]; } && stamped gui; then
   :
-elif [ "$(plan_get gui)" = yes ]; then
+elif [ "$gui_plan" = yes ] || [ "$gui_plan" = categories ]; then
   # The verdict, and on a failure what failed and where it is archived with
   # its seed: the last line alone ("SOME FAILED") invites a re-run, which
   # passes and hides an order-dependent failure the archive can replay.
-  "$root/tools/gui-tests-xvfb.sh" |
-    grep -E '^--- shard|test failed|Error |archived:|^GUI tests: [0-9]+/|^MISMATCH|^shards:' |
+  gui_args=()
+  if [ "$gui_plan" = categories ]; then
+    gui_args=(--categories "$gui_cats")
+    echo "merge-branch: GUI categories, from the code the branch changes: $gui_cats"
+  fi
+  "$root/tools/gui-tests-xvfb.sh" "${gui_args[@]}" |
+    grep -E '^--- shard|test failed|Error |archived:|^GUI tests: [0-9]+/|^MISMATCH|^shards:|^categories:|^no GUI test' |
     sed 's/\x1b\[[0-9;]*m//g'
-  ran+=("GUI suite")
+  if [ "$gui_plan" = categories ]; then
+    ran+=("GUI categories $gui_cats")
+    skipped+=("the other GUI categories: the branch's code does not reach them (--full runs the suite)")
+  else
+    ran+=("GUI suite")
+  fi
 elif [ "$mode" != fast ]; then
   skipped+=("GUI suite: nothing the GUI tests run changed")
 else
-  skipped+=("GUI suite: not run by a default merge (--full runs it)")
+  skipped+=("GUI suite: no GUI category covers what the branch changes (--full runs it)")
 fi
 if [ "$(plan_get action_matrix)" = yes ] && stamped action_matrix; then
   :

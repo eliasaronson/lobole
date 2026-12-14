@@ -132,6 +132,18 @@ def build_units(tests):
     `defaults/pattern` and the whole `pattern` category). Only the units
     that must merge do, or a 25-test category like `defaults` would be one
     indivisible 42-second lump.
+
+    Nor must a test whose name is another category's (`demo/cam`, whose
+    `^cam$` selects the whole `cam` category) take that category with it:
+    that made the 74 CAM tests one 230-second unit, which set the floor of
+    the whole suite and of a merge's run of `cam`. Where every OTHER test
+    such a term reaches is addressable on its own (its term reaches only
+    itself) and no other term reaches the wide one, the wide test is a unit
+    of its own, printed as its term followed by an exclusion of each test
+    it would reach (`^cam$,-^a$,-^b$,...`). The shard puts such a unit
+    FIRST, so its exclusions come before the shard's other includes: the
+    last matching term decides, and a reached test the same shard runs on
+    its own is included again by its own term after them.
     """
     for t in tests:
         if t.partition("/")[2].lower() in KEYWORDS:
@@ -141,6 +153,14 @@ def build_units(tests):
     reach = {t: [u for u in tests if term_matches(term_of(t), u)]
              for t in tests}
     parent = {t: t for t in tests}
+    narrow = {t: reach[t] == [t] for t in tests}
+    reached_by = collections.defaultdict(set)
+    for t, hits in reach.items():
+        for u in hits:
+            reached_by[u].add(t)
+    isolate = {t for t in tests
+               if len(reach[t]) > 1 and reached_by[t] == {t} and
+               all(narrow[u] for u in reach[t] if u != t)}
 
     def find(t):
         while parent[t] != t:
@@ -149,6 +169,8 @@ def build_units(tests):
         return t
 
     for t, hits in reach.items():
+        if t in isolate:
+            continue
         for u in hits:
             parent[find(u)] = find(t)
     groups = collections.defaultdict(list)
@@ -156,6 +178,11 @@ def build_units(tests):
         groups[find(t)].append(t)
     units = {}
     for members in groups.values():
+        if members[0] in isolate:
+            t = members[0]
+            units[term_of(t) + "".join(
+                ",-" + term_of(u) for u in sorted(reach[t]) if u != t)] = [t]
+            continue
         need = set(members)
         terms = []
         # Widest term first; keep one only when it selects something new.
@@ -166,6 +193,27 @@ def build_units(tests):
                 terms.append(term_of(t))
         units[",".join(sorted(set(terms)))] = sorted(members)
     return units
+
+
+def shard_filter(tokens, excludes=""):
+    """One shard's filter: its units' tokens, a unit with exclusions of its
+    own first (build_units), then the run's exclusions."""
+    return ",".join(sorted(tokens, key=lambda k: (",-" not in k, k))) + \
+        excludes
+
+
+def cut_to_categories(units, inventory, want):
+    """The units holding a test of a category in WANT (lower case), and the
+    tests of INVENTORY outside them. Whole units only: a unit is the tests
+    one term cannot keep apart, so a category's test that shares its term
+    with another category's brings that one along (defaults/box,
+    defaults_scale/box) rather than a term that would run it unasked. The
+    tests outside need no exclusion term (none selects them), and the
+    partition check wants them run by no shard."""
+    kept = {token: members for token, members in units.items()
+            if any(t.partition("/")[0].lower() in want for t in members)}
+    chosen = {t for members in kept.values() for t in members}
+    return kept, {t for t in inventory if t not in chosen}
 
 
 def check_partition(tests, filters, skipped):
@@ -189,6 +237,9 @@ def main():
     ap.add_argument("--times", action="append", default=[],
                     help="recorded per-test times (repeatable; later wins)")
     ap.add_argument("--shards", type=int, default=4)
+    ap.add_argument("--categories", default=None,
+                    help="only these categories, comma-separated (a plain "
+                         "merge's GUI run: tools/merge_plan.py GUI_AREAS)")
     ap.add_argument("--slower-than", type=float, default=None,
                     help="skip tests recorded at or above this many seconds")
     ap.add_argument("--self-test", action="store_true",
@@ -234,6 +285,21 @@ def main():
             sys.exit("gui_shard: everything was filtered out")
 
     units = build_units(tests)
+    outside = set()
+    if args.categories is not None:
+        want = {c.strip().lower() for c in args.categories.split(",")
+                if c.strip()}
+        unknown = sorted(want - {t.partition("/")[0].lower()
+                                 for t in inventory})
+        if unknown:
+            print("# no GUI test is in categor%s %s" % (
+                "y" if len(unknown) == 1 else "ies", ", ".join(unknown)),
+                file=sys.stderr)
+        units, outside = cut_to_categories(units, inventory, want)
+        if not units:
+            sys.exit("gui_shard: no GUI test is in the categories %s"
+                     % args.categories)
+        tests = sorted(t for members in units.values() for t in members)
     weighted = sorted(
         ((sum(times.get(t, DEFAULT_WEIGHT) for t in members), token)
          for token, members in units.items()),
@@ -255,8 +321,8 @@ def main():
     # came out SLOWER than the full suite, because the shards were balanced
     # as though it would not.
     excludes = "".join("," + "-" + term_of(t) for t in sorted(skipped))
-    filters = [",".join(sorted(tokens)) + excludes for tokens in shards]
-    problems = check_partition(inventory, filters, set(skipped))
+    filters = [shard_filter(tokens, excludes) for tokens in shards]
+    problems = check_partition(inventory, filters, set(skipped) | outside)
     if problems:
         sys.exit("gui_shard: the partition is not exact under the engine's "
                  "filter:\n  " + "\n  ".join(problems))
@@ -268,7 +334,8 @@ def main():
     print("# tests: %d" % len(tests), file=sys.stderr)
     est = ", ".join("%.0fs" % l for l in load)
     print("# estimated per shard: %s (%d of %d tests timed)"
-          % (est, len(known), len(tests)), file=sys.stderr)
+          % (est, sum(t in times for t in tests), len(tests)),
+          file=sys.stderr)
 
 
 def self_test():
@@ -296,6 +363,25 @@ def self_test():
         "defaults/box", "defaults_scale/box",
         "ui/Select", "ui/select_delete",
     ] + ["filler/t%02d" % i for i in range(20)]
+    # A cut to categories: whole units, and a partition of them that runs
+    # nothing outside.
+    units, outside = cut_to_categories(build_units(planted), planted,
+                                       {"pattern", "modeling"})
+    kept = {t for m in units.values() for t in m}
+    check("the cut keeps its categories' tests",
+          {"pattern/stress", "pattern/small", "modeling/fillet",
+           "modeling/fillet_takes_the_scans_round"} <= kept)
+    check("a test named for the category stays out of its cut",
+          "defaults/pattern" not in kept)
+    check("the cut leaves the rest out",
+          not kept & {"x/round", "defaults/box", "filler/t00"})
+    units, outside = cut_to_categories(build_units(planted), planted,
+                                       {"defaults_scale"})
+    check("the cut brings a test that shares its term (defaults/box)",
+          {t for m in units.values() for t in m} ==
+          {"defaults/box", "defaults_scale/box"})
+    check("a cut's partition runs nothing outside it", not check_partition(
+        planted, [",".join(sorted(units))], outside))
     for shards in (1, 3, 8):
         for slower in (None, 0.5):
             times = {"pattern/stress": 58.0, "y/round_and_round": 1.0}
@@ -304,12 +390,13 @@ def self_test():
                 for t in members:
                     check("%s in one unit" % t,
                           sum(t in m for m in units.values()) == 1)
-            check("round reaches round_and_round",
-                  any("x/round" in m and "y/round_and_round" in m
-                      for m in units.values()))
-            check("pattern merges", any(
-                "defaults/pattern" in m and "pattern/stress" in m
-                for m in units.values()))
+            # A wide term whose reach is otherwise addressable is a unit
+            # of its own, excluding what it would reach.
+            check("round stands alone, excluding round_and_round",
+                  units.get("^round$,-^round_and_round$") == ["x/round"])
+            check("pattern stands alone, excluding its category",
+                  units.get("^pattern$,-^small$,-^stress$") ==
+                  ["defaults/pattern"])
             check("box merges", any(
                 "defaults/box" in m and "defaults_scale/box" in m
                 for m in units.values()))
@@ -328,7 +415,7 @@ def self_test():
             for i, terms in enumerate(sorted(units)):
                 dealt[i % len(dealt)].append(terms)
             excl = "".join(",-" + term_of(t) for t in sorted(skipped))
-            filters = [",".join(d) + excl for d in dealt]
+            filters = [shard_filter(d, excl) for d in dealt]
             problems = check_partition(planted, filters, set(skipped))
             check("exact partition, %d shards, slower %s: %s"
                   % (shards, slower, problems), not problems)

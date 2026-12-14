@@ -22,6 +22,9 @@
 #   ./tools/gui-tests-xvfb.sh -j 8         # exactly this many shards
 #   ./tools/gui-tests-xvfb.sh --serial     # one process (~335 s), for debugging
 #   ./tools/gui-tests-xvfb.sh -f fillet    # only matching cases, one process
+#   ./tools/gui-tests-xvfb.sh --categories sim,cam  # only these categories,
+#       sharded as the suite is: what a plain merge runs
+#       (tools/merge_plan.py GUI_AREAS; docs/ui/testing.md#what-a-merge-runs)
 #   ./tools/gui-tests-xvfb.sh -L gui       # all GUI-labeled ctest tests
 #   ./tools/gui-tests-xvfb.sh --shuffle 12345  # replay a recorded seed
 #   ./tools/gui-tests-xvfb.sh --in-order   # the declared order, no shuffle
@@ -130,6 +133,7 @@ run_shard() {
 }
 
 SHARDS=auto
+CATEGORIES=""
 SLOWER_THAN=""
 APP_EXTRA=""
 RECORD=0
@@ -153,6 +157,12 @@ while [ "$#" -gt 0 ]; do
       # changing order is noise rather than signal.
       SHUFFLE=0; shift ;;
     --fast) SLOWER_THAN="$FAST_LIMIT"; shift ;;
+    --categories)
+      # Only these categories' tests (comma-separated), in shards: a plain
+      # merge's GUI run. Whole units of the partition (tools/gui_shard.py),
+      # so a test sharing its term with one of them comes along.
+      CATEGORIES="$(echo "$2" | tr 'A-Z' 'a-z' | tr ',' '\n' | sed '/^$/d' |
+                    sort -u | paste -sd,)"; shift 2 ;;
     --slow-frames)
       # Every frame takes at least this many ms. The suite's load-only
       # failures were time counted in frames (a double-click that is two
@@ -262,12 +272,14 @@ cpu_claim "$SHARDS" $((SHARDS * 700)) "GUI suite"
 # twice or not at all, naming the tests (docs/ui/testing.md#running-them).
 if ! python3 "$ROOT/tools/gui_shard.py" --list "$WORK/list" --times "$TIMES" \
   --times "$RECORDED" --shards "$SHARDS" ${SLOWER_THAN:+--slower-than "$SLOWER_THAN"} \
+  ${CATEGORIES:+--categories "$CATEGORIES"} \
   > "$WORK/filters" 2> "$WORK/info"; then
   cat "$WORK/info" >&2
   exit 1
 fi
 EXPECTED="$(sed -n 's/^# tests: //p' "$WORK/info")"
-sed -n 's/^# estimated/estimated/p' "$WORK/info"
+sed -n 's/^# estimated/estimated/p; s/^# no GUI test/no GUI test/p' "$WORK/info"
+[ -z "$CATEGORIES" ] || echo "categories: $CATEGORIES ($EXPECTED tests)"
 
 # Distinct display numbers, not `xvfb-run -a`: concurrent -a runs race for the
 # same number, and the first to exit tears the server down under the others
@@ -440,13 +452,16 @@ fi
 # The whole suite, passed on a committed tree it read before and after:
 # stamped, as tools/ctest stamps a run (tools/suite_stamp.py), so a merge of
 # this exact tree need not run it again. --fast and the slowed runs are not
-# the suite.
+# the suite. A run cut to categories is stamped under its categories, and
+# stands for a plain merge whose categories it holds (merge_plan.py reuse).
+STAMP_KEY=(gui-suite)
+[ -z "$CATEGORIES" ] || STAMP_KEY=(gui-suite --categories "$CATEGORIES")
 if [ -n "$TREE0" ] && [ -z "$SLOWER_THAN" ] && [ -z "$APP_EXTRA" ]; then
   if [ "$failed" != 0 ]; then
-    python3 "$ROOT/tools/suite_stamp.py" forget "$ROOT/build" "$TREE0" gui-suite || true
+    python3 "$ROOT/tools/suite_stamp.py" forget "$ROOT/build" "$TREE0" "${STAMP_KEY[@]}" || true
   elif python3 "$ROOT/tools/suite_stamp.py" clean "$ROOT" 2>/dev/null &&
        [ "$(git -C "$ROOT" rev-parse 'HEAD^{tree}')" = "$TREE0" ]; then
-    python3 "$ROOT/tools/suite_stamp.py" write "$ROOT/build" "$TREE0" gui-suite || true
+    python3 "$ROOT/tools/suite_stamp.py" write "$ROOT/build" "$TREE0" "${STAMP_KEY[@]}" || true
   fi
 fi
 exit "$failed"

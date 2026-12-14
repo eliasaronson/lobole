@@ -18,6 +18,13 @@ docs/ui/testing.md#the-area-suites): a plain merge runs an area's label
 only when a path is in its ground -- its code or its own tests -- never for
 code elsewhere or for docs; --full and --release leave it to the whole
 headless suite, and run it by its ground when the suite is a subset.
+
+And the GUI categories a plain merge runs (GUI_AREAS): the code a branch
+changes picks them, the harness or the runner's own files run the whole
+suite, code no category covers runs none; --full is unchanged. Every file
+under src/ui and src/core is covered by a row or NO_GUI. A worktree's GUI
+pass, whole or cut to categories that hold the merge's, is reused where
+main's difference from its tree reaches none of the merge's categories.
 """
 import os
 import subprocess
@@ -75,14 +82,15 @@ def stamp(build, tree, *key, fill=False):
                    env=fill_env(fill))
 
 
-def reuse(repo, mode, stamps, build, tree, fill=False):
+def reuse(repo, mode, stamps, build, tree, fill=False, gui=None):
     delta = os.path.join(os.path.dirname(repo), "delta.txt")
     if os.path.exists(delta):
         os.remove(delta)
     r = subprocess.run([sys.executable, os.path.join(ROOT, "tools",
                                                      "merge_plan.py"),
                         "reuse", "--mode", mode, "--stamps", stamps,
-                        "--build", build, "--tree", tree, "--delta", delta],
+                        "--build", build, "--tree", tree, "--delta", delta]
+                       + (["--gui-categories", gui] if gui else []),
                        cwd=repo, capture_output=True, text=True,
                        env=fill_env(fill))
     if r.returncode != 0:
@@ -152,6 +160,65 @@ def classify_cases():
          {"heavy_fem": "yes", "heavy_photo": "yes"}, no_skip=True)
     case("no changed paths runs every area", "fast", [],
          {"heavy_fem": "yes", "heavy_photo": "yes"})
+
+    # The GUI categories of a plain merge.
+    features = ",".join(sorted(set(merge_plan.MODELING +
+                                   merge_plan.FEATURE_TOOLS)))
+    case("a feature's code runs the modeling categories", "fast",
+         ["src/core/features/FilletFeature.cpp"],
+         {"gui": "categories", "gui_categories": features})
+    for path in ("src/core/SweepCrossing.cpp", "src/ui/CreateActions.cpp",
+                 "src/ui/FeatureEditor.cpp"):
+        case("%s runs the modeling categories" % path, "fast", [path],
+             {"gui": "categories", "gui_categories": features})
+    case("the FEM runs sim", "fast", ["src/core/fem/Mesher.cpp"],
+         {"gui": "categories", "gui_categories": "sim"})
+    case("the study panel runs sim", "fast", ["src/ui/StudyPanel.cpp"],
+         {"gui": "categories", "gui_categories": "sim"})
+    case("CAM runs cam", "fast", ["src/core/cam/CamStrategies.cpp",
+                                  "src/ui/CamPanel.cpp"],
+         {"gui": "categories", "gui_categories": "cam"})
+    case("two areas run both", "fast", ["src/core/cam/CamSetup.cpp",
+                                        "src/core/fem/Mesher.cpp"],
+         {"gui": "categories", "gui_categories": "cam,sim"})
+    case("a sketch runs the sketch categories", "fast",
+         ["src/core/sketch/SketchSolver.cpp"],
+         {"gui": "categories",
+          "gui_categories": ",".join(sorted(set(merge_plan.SKETCH)))})
+    case("a drawing runs drawing", "fast", ["src/core/drawing/Views.cpp"],
+         {"gui": "categories", "gui_categories": "drawing"})
+    case("a GUI test file runs the categories it registers", "fast",
+         ["src/app/guitests/GuiTestsSimulation.cpp"],
+         {"gui": "categories"})
+    got, _ = merge_plan.classify(
+        "fast", False, ["src/app/guitests/GuiTestsSimulation.cpp"])
+    expect("... sim among them", {"sim": "sim" in
+                                   got["gui_categories"].split(",")},
+           {"sim": True})
+    case("the harness runs the whole suite", "fast",
+         ["src/app/guitests/GuiTestsCommon.cpp"], {"gui": "yes"})
+    case("the runner runs the whole suite", "fast",
+         ["tools/gui_shard.py"], {"gui": "yes"})
+    case("code no category covers runs none", "fast",
+         ["src/remote/RemoteRoute.cpp", "src/ui/AppState.h"], {"gui": "no"})
+    case("docs run no GUI", "fast", ["docs/ui/testing.md"], {"gui": "no"})
+    case("--no-skip runs the whole suite", "fast", ["guide/a.md"],
+         {"gui": "yes"}, no_skip=True)
+    case("--full runs the whole suite for any code", "full",
+         ["src/core/fem/Mesher.cpp"], {"gui": "yes", "gui_categories": ""})
+    case("--release runs it whatever changed", "release", ["guide/a.md"],
+         {"gui": "yes"})
+    missing = merge_plan.gui_coverage()
+    expect("every file under src/ui and src/core reaches a GUI row",
+           {"missing": missing}, {"missing": []})
+    guitests = os.path.join(ROOT, "src", "app", "guitests")
+    registered = {c for f in os.listdir(guitests) if f.endswith(".cpp")
+                  for c in merge_plan.gui_file_categories(
+                      "src/app/guitests/" + f)}
+    stray = [c for _, _, cats in merge_plan.GUI_AREAS for c in cats
+             if c != "*" and c not in registered]
+    expect("every category a row names is one a GUI test registers",
+           {"stray": sorted(set(stray))}, {"stray": []})
 
 
 def main():
@@ -301,6 +368,35 @@ def main():
         got, _, log = reuse(repo, "fast", wt6, main, s)
         expect("a filled pass does not stand for an unfilled run", got,
                {"headless": "no"}, log=log)
+
+        # A plain merge's GUI run, cut to categories: a whole-suite pass
+        # stands for it, and so does a category pass holding its
+        # categories; main's difference counts only where it reaches them.
+        wt7 = build_dir(os.path.join(tmp, "wt7-build"), repo)
+        stamp(wt7, s, "gui-suite", "--categories", "cam,sim")
+        got, _, log = reuse(repo, "fast", wt7, main, s, gui="sim")
+        expect("a category pass holding the merge's stands for it", got,
+               {"gui": "yes"}, log=log)
+        got, _, log = reuse(repo, "fast", wt7, main, s, gui="sim,drawing")
+        expect("a category pass missing one of them does not", got,
+               {"gui": "no"}, log=log)
+        got, _, log = reuse(repo, "full", wt7, main, s)
+        expect("a category pass is not the suite for --full", got,
+               {"gui": "no"}, log=log)
+        t = commit(repo, {"src/core/cam/CamSetup.cpp": "1"})
+        got, _, log = reuse(repo, "fast", wt7, main, t, gui="sim")
+        expect("CAM since: a sim run is reused", got, {"gui": "yes"},
+               log=log)
+        got, _, log = reuse(repo, "fast", wt, main, t, gui="cam")
+        expect("CAM since: a cam run is not, even from the whole suite",
+               got, {"gui": "no"}, log=log)
+        got, _, log = reuse(repo, "fast", wt, main, t, gui="sim")
+        expect("the whole suite's pass stands for a sim run", got,
+               {"gui": "yes"}, log=log)
+        t = commit(repo, {"src/app/guitests/GuiTestsCommon.cpp": "1"})
+        got, _, log = reuse(repo, "fast", wt, main, t, gui="sim")
+        expect("the harness since: no category is reused", got,
+               {"gui": "no"}, log=log)
 
         # The loader agrees with the stamp the writer made.
         assert suite_stamp.load(wt3, ["-LE", "gui"])["tree"] == s

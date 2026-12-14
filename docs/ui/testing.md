@@ -31,6 +31,7 @@ there is no compositor, occlusion or screen lock to throttle presentation.
 | `-j N` | exactly N shards |
 | `--fast` | skip tests recorded above a time threshold (a test with no recorded time always runs) |
 | `-f <pattern>` | matching cases only, one process |
+| `--categories a,b` | only these categories' tests, sharded as the suite is: a plain merge's GUI run ([what a merge runs](#what-a-merge-runs)) |
 | `--serial` | one process: the worst case for leaked state, and the way to find it |
 | `--shuffle <seed>` | replay a recorded order exactly |
 | `--in-order` | declared order, no shuffle |
@@ -53,7 +54,13 @@ there is no compositor, occlusion or screen lock to throttle presentation.
   the category, ignoring case, and `^a$` means "starts with a and ends with
   a" (so `a_takes_a` is selected too): tests whose terms reach each other go
   to one shard, and `--fast` keeps a slow test whose exclusion would take
-  another with it. `gui_shard_selftest` plants each case.
+  another with it. A test named like a category (`demo/cam`, whose `^cam$`
+  selects the whole `cam` category) is the exception when everything else
+  its term reaches can be named on its own: it goes alone, its term
+  followed by an exclusion of each test it reaches, at the head of its
+  shard's filter, so the last matching term still decides for the tests that
+  shard runs by name. Merged, the 74 CAM tests were one 230-second unit, the
+  floor of every run. `gui_shard_selftest` plants each case.
 - It reaps Xvfb servers orphaned by an earlier run.
 - Every sharded run times each test as its shard prints it and folds the
   times into `~/.cache/lobole-dev/gui-test-times.txt` (the mean of the old
@@ -387,10 +394,11 @@ build tree overwrite each other's temp files.
 | tests, `tools/**`, `python/lobole/**`, and docs | the cases a changed test file declares (from Catch2's own listing), a smoke script's entries, every python test for a helper or `python/lobole`, the tests that name a changed tool, the GUI suite for the GUI runner's files, and the conventions |
 | anything else | everything the mode runs |
 
-The modes: plain (`tools/test-fast.sh`, and the [area
-suites](#the-area-suites) the branch reaches), `--full` (the headless suite
-and the GUI suite), `--release` (every suite, whatever changed), and
-`--no-skip` to run a mode's every suite unnarrowed. The heavy suites run on `--full`
+The modes: plain (`tools/test-fast.sh`, the [area
+suites](#the-area-suites) the branch reaches, and the [GUI
+categories](#the-gui-categories-of-a-plain-merge) its code reaches),
+`--full` (the headless suite and the GUI suite), `--release` (every suite,
+whatever changed), and `--no-skip` to run a mode's every suite unnarrowed. The heavy suites run on `--full`
 only when the branch reaches what they cover, and always on `--release`:
 
 | suite | its ground |
@@ -418,6 +426,7 @@ suite by suite, what it reused and why:
 |---|---|
 | the same files | reused |
 | differs only in docs, tests, `tools/**` or `python/lobole/**` | headless: only the tests those paths reach (the subset rule above); the GUI and heavy suites: reused when the plan would not run them for those paths |
+| differs where a plain merge's GUI categories do not reach | its GUI run: reused |
 | differs in code | headless and GUI: run whole; a heavy suite: run when the difference touches its ground |
 | another toolchain, a tree the repository lacks, or `--release` with any difference | run |
 
@@ -446,6 +455,39 @@ before reporting ([filled](#freed-memory-is-overwritten), as the merge's
 run is), and main
 moves only in docs, tools or tests before the landing. That saves the fast
 lane (minutes of every free core) for a test subset of seconds.
+
+### The GUI categories of a plain merge
+
+A plain merge ran no GUI test, and two GUI failures landed that way. It
+runs the GUI categories the branch's code reaches: `GUI_AREAS` in
+`tools/merge_plan.py` maps each area of `src/` to the categories whose tests
+drive it, and the runner cuts its shards to them (`--categories`). The plan
+prints the categories, the recorded serial seconds of their tests, and which
+area and path brought each in.
+
+| the branch changes | GUI categories |
+|---|---|
+| features (`src/core/features/**`, `SweepCrossing`, the kernel layer `src/cad/**`, `CreateActions`, `FeatureEditor`, the preview) | `defaults`, `defaults_scale`, `curves`, `document`, `properties`, `pattern`, `direct` and each feature's own (`fillet`, `hole`, `thread`, ...) |
+| the FEM (`src/core/fem/**`, `src/femgpu/**`, `Study*`, `Sim*`) | `sim` |
+| CAM (`src/core/cam/**`, `Cam*`) | `cam` |
+| sketches, assemblies, motion, routes, drawings, measure, tolerances, imports and scans, the project and its files, the viewport and renderers, the app's shell, ... | their own categories |
+| a GUI test file | the categories it registers |
+| the harness (`src/app/GuiTests.*`, `GuiTestsCommon`), the runner's files, `--no-skip` | the whole suite |
+| code no row covers (`src/remote/**`, `AppState.h`) | none |
+
+`merge_reuse_selftest` requires every file under `src/ui` and `src/core` to
+match a row or `NO_GUI`, so a new area cannot land unmapped, and every
+category a row names to be one a GUI test registers. A row is a judgement
+of which tests can see a change, as the area suites are: a change that
+breaks a category its area does not list is caught by the next `--full`
+merge. Measured in five shards on a busy machine, `cam` (74 tests) took
+54 s, `sim` (45) 112 s and the features' categories (198) 113 s; the
+plan's own estimate is the recorded serial time, which the shards divide.
+
+A worktree's GUI pass is reused as the other suites' are: a pass of the
+whole suite, or of `--categories` that hold the merge's (stamped under its
+categories), stands for the merge's run when main's tree after the pick
+differs from the stamped one only where those categories do not reach.
 
 ## The area suites
 
