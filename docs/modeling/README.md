@@ -2283,6 +2283,19 @@ OpenCASCADE's blend builder cannot end a fillet there at any size ...;
 make the fillet before the faces that meet there, or leave that edge
 sharp" (`tests/test_fillet.cpp`).
 
+The other case is a round over a chain of edges where one is far shorter
+than the radius. A plate's opening cut as the convex hull of a ring of
+discs has sides of a few micrometres where two discs' points nearly meet,
+and its top edges rounded R3.2 in a 3.5 mm plate close that corner with a
+vertex whose tolerance (0.32 mm) reaches the plate's other face. The
+self-interference check (`check_geometry {deep: true}`) calls that result
+self-intersecting. Before this check, the FS car's side panels and TS cover
+were kept like that. The search then finds only a size small enough to fit
+the short side (0.0365 mm). The fix is in the outline: merge each side
+shorter than the round into its neighbours. The same opening rounds clean
+then (`tests/fixtures/occ/fillet-hole-short-sides.brep` and
+`fillet-hole-sides-merged.brep`, `tests/test_fillet.cpp`).
+
 ## Kernel calls build on a copy of the cached body
 
 The body a feature acts on is the previous feature's cached result, which

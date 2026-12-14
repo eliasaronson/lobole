@@ -19,7 +19,12 @@
 
 #include <BRepTools.hxx>
 #include <BRep_Builder.hxx>
+#include <BRep_Tool.hxx>
 #include <ShapeAnalysis_ShapeTolerance.hxx>
+#include <TopExp.hxx>
+#include <TopTools_IndexedMapOfShape.hxx>
+#include <TopoDS.hxx>
+#include <gp_Pnt.hxx>
 
 #include <algorithm>
 #include <array>
@@ -835,6 +840,106 @@ TEST_CASE("A round of a knuckle's rim runs on along the flat it is tangent to",
   const double arc = 40.0553 / 10.2; // the rim's angle
   const double removed = section * ((10.2 - inset) * arc + 4.22498);
   CHECK_THAT(body.shape.Volume() - out.Volume(), WithinRel(removed, 0.02));
+}
+
+namespace {
+// A 3.5 mm plate from tests/fixtures/occ, named, and the edges of the
+// opening through it on its top face: every edge at z = 3.5 not on the
+// plate's outline (its vertex bounds).
+std::pair<Body, std::vector<int>> PlateWithOpening(const char* fixture) {
+  TopoDS_Shape shape;
+  BRep_Builder builder;
+  REQUIRE(BRepTools::Read(
+      shape,
+      (fs::path(TestSourceDir()) / "tests/fixtures/occ" / fixture)
+          .string()
+          .c_str(),
+      builder));
+  Body body;
+  body.createdBy = 1;
+  body.shape = CADShape(shape);
+  topo::NamePrimitiveElements(body.shape, "1", body.elementMap);
+  TopTools_IndexedMapOfShape vertices, edges;
+  TopExp::MapShapes(shape, TopAbs_VERTEX, vertices);
+  TopExp::MapShapes(shape, TopAbs_EDGE, edges);
+  double lo[2] = {1e30, 1e30}, hi[2] = {-1e30, -1e30};
+  for (int i = 1; i <= vertices.Extent(); i++) {
+    const gp_Pnt p = BRep_Tool::Pnt(TopoDS::Vertex(vertices(i)));
+    for (int k = 0; k < 2; k++) {
+      lo[k] = std::min(lo[k], p.Coord(k + 1));
+      hi[k] = std::max(hi[k], p.Coord(k + 1));
+    }
+  }
+  const auto onOutline = [&](const gp_Pnt& p) {
+    for (int k = 0; k < 2; k++)
+      if (std::abs(p.Coord(k + 1) - lo[k]) < 1e-6 ||
+          std::abs(p.Coord(k + 1) - hi[k]) < 1e-6)
+        return true;
+    return false;
+  };
+  std::vector<int> opening;
+  for (int i = 1; i <= edges.Extent(); i++) {
+    TopoDS_Vertex a, b;
+    TopExp::Vertices(TopoDS::Edge(edges(i)), a, b);
+    const gp_Pnt pa = BRep_Tool::Pnt(a), pb = BRep_Tool::Pnt(b);
+    if (std::abs(pa.Z() - 3.5) < 1e-6 && std::abs(pb.Z() - 3.5) < 1e-6 &&
+        !(onOutline(pa) && onOutline(pb)))
+      opening.push_back(i - 1);
+  }
+  return {std::move(body), std::move(opening)};
+}
+} // namespace
+
+// The FS car's front side panel (generators/fs_ev): an opening cut as the
+// convex hull of the discs round a part passing through it, whose sides
+// came down to 4 um where two discs' points nearly met, its top edges
+// rounded R3.2 in a 3.5 mm plate. The builder reports success and BRepCheck
+// passes it, but where a side is far shorter than the round the builder
+// closes the corner with a vertex whose 0.32 mm tolerance reaches the
+// plate's other face: a solid that crosses itself, as the self-interference
+// check says, and refused for it
+// (docs/modeling/README.md#a-blend-that-leaves-a-gap-is-refused). The same
+// opening with each side shorter than the round merged into its neighbours
+// (the generator's hull) rounds clean.
+TEST_CASE("A round of an opening with sides far shorter than it is refused",
+          "[fillet]") {
+  const Measure::GeometryChecks deep{.tolerances = true, .deep = true};
+  {
+    auto [body, opening] = PlateWithOpening("fillet-hole-short-sides.brep");
+    REQUIRE(opening.size() == 38);
+    ElementMap map;
+    std::string error;
+    const CADShape out =
+        topo::EdgeBlendNamed(body.shape, body.elementMap, opening,
+                             EdgeBlendOp::Fillet, 3.2, 9, map, &error);
+    REQUIRE(out.IsValid());
+    CHECK(Measure::InvalidReasons(out).empty()); // BRepCheck passes it
+    CHECK_THAT(Measure::LooseGap(out, Measure::kBuilderGapFloorMm),
+               ContainsSubstring("reaches a face it does not bound"));
+    const Measure::GeometryReport r = Measure::CheckGeometry(out, deep);
+    REQUIRE(r.deep);
+    CHECK(r.deep->checked);
+    CHECK_THAT(r.deep->reasons.empty() ? std::string() : r.deep->reasons[0],
+               ContainsSubstring("self-intersecting"));
+    CHECK(r.maxToleranceMm > 0.3);
+  }
+  {
+    auto [body, opening] = PlateWithOpening("fillet-hole-sides-merged.brep");
+    REQUIRE(opening.size() == 22);
+    ElementMap map;
+    std::string error;
+    const CADShape out =
+        topo::EdgeBlendNamed(body.shape, body.elementMap, opening,
+                             EdgeBlendOp::Fillet, 3.2, 9, map, &error);
+    REQUIRE(out.IsValid());
+    CHECK(Measure::InvalidReasons(out).empty());
+    CHECK(Measure::LooseGap(out, Measure::kBuilderGapFloorMm).empty());
+    const Measure::GeometryReport r = Measure::CheckGeometry(out, deep);
+    REQUIRE(r.deep);
+    CHECK(r.deep->checked);
+    CHECK(r.deep->reasons.empty());
+    CHECK(r.loose.empty());
+  }
 }
 
 // golden/v238-snap-hook: the hook's flank edge ends at its root round, on
