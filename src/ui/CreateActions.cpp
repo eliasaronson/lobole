@@ -31,6 +31,7 @@
 #include "core/MassProps.h"
 #include "core/Measure.h"
 #include "core/PrintAllowance.h"
+#include "core/SweepCrossing.h" // PathSelfApproach (the Pipe's default size)
 #include "core/drawing/DrawingDimension.h"
 #include "core/drawing/DrawingExport.h"
 #include "core/drawing/DrawingProjection.h"
@@ -106,8 +107,10 @@
 #include "ui/SelectionPipeline.h" // ResolveFaceItem (Hole select-first)
 #include "ui/SimulationActions.h"
 #include "ui/SketchInteraction.h" // SketchUVToScreen
+#include <BRepBuilderAPI_MakeWire.hxx>
 #include <BRepGProp.hxx>
 #include <GProp_GProps.hxx>
+#include <TopoDS.hxx>
 #include <nlohmann/json.hpp>
 
 #include "thirdparty/stb_image.h" // stbi_info_from_memory (impl in IBL.cpp)
@@ -363,12 +366,24 @@ void CreatePipe(AppState& state) {
   // the bend's folds its inside through itself, and the Pipe refuses it (a
   // helix of radius 2 took a 5 mm tube). The bend read off the curve's own
   // polyline, each three points' circle.
+  //
+  // Nor wider than the path, coming back, leaves room for: the turns of a
+  // helix stand its pitch apart, and a tube over the pitch runs through the
+  // turn before it, which the Pipe refuses as well (a default helix of pitch
+  // 1 took a 2 mm tube). Read as the Pipe reads it
+  // (sweepcheck::PathSelfApproach), so the default is one it builds.
   const uint64_t path = LastPathId(state);
   double length = 0.0;
   double tightest = std::numeric_limits<double>::infinity();
+  TopoDS_Wire wire;
   if (state.document != nullptr)
     if (Feature* f = state.document->FindFeatureById(path)) {
       if (auto* cv = dynamic_cast<CurveFeature*>(f)) {
+        const TopoDS_Shape& shape = cv->EdgeShape().GetShape();
+        if (!shape.IsNull() && shape.ShapeType() == TopAbs_WIRE)
+          wire = TopoDS::Wire(shape);
+        else if (!shape.IsNull() && shape.ShapeType() == TopAbs_EDGE)
+          wire = BRepBuilderAPI_MakeWire(TopoDS::Edge(shape)).Wire();
         const auto& poly = cv->Polyline();
         for (size_t i = 1; i < poly.size(); i++)
           length += glm::length(poly[i] - poly[i - 1]);
@@ -381,8 +396,7 @@ void CreatePipe(AppState& state) {
                                        glm::length(c - a) / (2.0 * twiceArea));
         }
       } else if (auto* sk = dynamic_cast<SketchFeature*>(f)) {
-        const TopoDS_Wire wire =
-            sketch::BuildOpenPathWire(sk->plane, sk->entities);
+        wire = sketch::BuildOpenPathWire(sk->plane, sk->entities);
         if (!wire.IsNull()) {
           GProp_GProps props;
           BRepGProp::LinearProperties(wire, props);
@@ -396,6 +410,14 @@ void CreatePipe(AppState& state) {
       length > 0.0 ? length / 10.0 : 0.25 * double(DatumHalfExtent(state)));
   if (std::isfinite(tightest) && diameter > tightest)
     diameter = RoundDown125(tightest); // a radius of half the bend's
+  // A thinner tube asks about nearer stretches of the path (the pair must
+  // lie further apart along it than pi r), so it is asked again.
+  for (int i = 0; i < 4 && !wire.IsNull() && diameter > 0.0; i++) {
+    const auto self = sweepcheck::PathSelfApproach(wire, 0.5 * diameter);
+    if (!self)
+      break;
+    diameter = RoundDown125(0.9 * self->distance);
+  }
 
   auto pi =
       std::make_unique<PipeFeature>(NextName(state, "Pipe"), path, diameter);

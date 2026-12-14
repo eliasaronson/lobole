@@ -185,7 +185,12 @@ origin that misses the body. Examples in the code:
   world origin in an empty part) (`defaults/datum_axis_through_the_part`).
   A helix stands up the middle of it, its radius half the body's smaller
   XY extent and its pitch a quarter of its height, rounded, four turns. A
-  pipe's outside diameter is a tenth of its path's length, rounded.
+  pipe's outside diameter is a tenth of its path's length, rounded, and no
+  more than the path leaves room for: no wider than its tightest bend, and
+  under the nearest the path comes back to itself (a helix's pitch;
+  `sweepcheck::PathSelfApproach`, the Pipe's own test), so the default is
+  a tube the Pipe builds rather than one it refuses
+  (`curves/pipe_along_helix_makes_body`).
 - Pattern's spacing is 1.5 times the source's extent along the pattern's
   direction, with no floor. With no source body there is nothing to repeat:
   the spacing stays 0 and the preview names the missing source

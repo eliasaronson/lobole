@@ -693,13 +693,38 @@ void RegisterModelingGuiTests(ImGuiTestEngine* engine) {
     // A helix (now the most recent curve), then a pipe that defaults its path
     // to it. Body count is checked as a delta, so prior state doesn't matter.
     ToolbarCreateAccept(ctx, "###tb_curve3d");
+    const auto* helix = dynamic_cast<CurveFeature*>(
+        Doc()->GetFeature(Doc()->FeatureCount() - 1));
+    IM_CHECK_SILENT(helix != nullptr && helix->kind == Curve3DKind::Helix);
+    const double pitch = helix->pitch;
     const size_t bodiesBefore = Doc()->GetBodies().size();
     ToolbarCreateAccept(ctx, "###tb_pipe");
     auto* pi = dynamic_cast<PipeFeature*>(
         Doc()->GetFeature(Doc()->FeatureCount() - 1));
     IM_CHECK(pi != nullptr);
-    IM_CHECK(pi->pathId != 0); // seeded from the helix
+    IM_CHECK(pi->pathId == helix->GetId()); // seeded from the helix
+    // The default tube clears the turns: they stand the pitch apart, and a
+    // tube wider than that runs through the turn before it
+    // (docs/modeling/README.md#a-sweep-that-crosses-itself-is-refused).
+    IM_CHECK_LT(pi->outerDiameter.value, pitch);
+    IM_CHECK(pi->GetError().empty());
     IM_CHECK_EQ(Doc()->GetBodies().size(), bodiesBefore + 1); // a tube body
+
+    // Widened past the pitch in its editor, it is refused where it is
+    // edited, naming the pitch, and builds nothing.
+    const size_t index = Doc()->FeatureCount() - 1;
+    ctx->ItemDoubleClick(
+        ("//###Model/" + pi->GetName() + "##" + std::to_string(index)).c_str());
+    ctx->Yield();
+    ctx->ItemInputValue("//###ToolWindow/Outer dia/##Outer dia",
+                        static_cast<float>(2.0 * pitch));
+    ctx->Yield(2);
+    pi = dynamic_cast<PipeFeature*>(Doc()->GetFeature(index));
+    IM_CHECK(pi != nullptr);
+    IM_CHECK_EQ(pi->outerDiameter.value, 2.0 * pitch);
+    IM_CHECK(pi->GetError().find("runs through itself") != std::string::npos);
+    IM_CHECK(pi->GetError().find("its pitch") != std::string::npos);
+    IM_CHECK_EQ(Doc()->GetBodies().size(), bodiesBefore);
   };
 
   t = IM_REGISTER_TEST(engine, "document", "new_project_clears_features");
