@@ -338,6 +338,11 @@ def launch(binary, kind, scoped, cpus, what, env=None):
         scope = smoke_app.Scope(
             unit=f"lobole-bench-{os.getpid()}-{_seq}-{_slug(what)[:40]}")
     e = dict(os.environ)
+    # The self-checks smoke_app turns on for every smoke are off: they are
+    # tests, not what a user runs, and they cost (they doubled the
+    # startup's launch-to-ping and added 20 MiB to its peak).
+    e["LOBOLE_STRICT_RETURNS"] = "0"
+    e["LOBOLE_LINK_AUDIT"] = "0"
     e.update(env or {})
     if kind == "lazy":
         e.setdefault("LOBOLE_RENDERER", "")  # named: smoke_app leaves it
@@ -1217,6 +1222,9 @@ def cmd_ab(args):
             f"  B {fmt_s(b['median_s'])} "
             f"[{fmt_s(min(b['samples_s']))}..{fmt_s(max(b['samples_s']))}]"
             f"  {d / a['median_s'] * 100:+6.1f}%  B is {v}"
+            + (f"  peak A {a['memory_peak_bytes'] / 2**20:.0f} MiB"
+               f" B {b['memory_peak_bytes'] / 2**20:.0f} MiB"
+               if a["memory_peak_bytes"] and b["memory_peak_bytes"] else "")
             + ("  ASSERTIONS FAILED: A " + "; ".join(a["failures"])
                if a["failures"] else "")
             + ("  ASSERTIONS FAILED: B " + "; ".join(b["failures"])
@@ -1274,6 +1282,8 @@ def ab_one(runners, wl):
                         if wl.reset:
                             wl.reset(c)
                         s = r._one(c, wl, True)
+                        c.__dict__.setdefault("launch_peaks", []).append(
+                            memory_peak(app))
                 if s:
                     samples[k].append(s)
     except Exception as e:  # noqa: BLE001
@@ -1285,6 +1295,11 @@ def ab_one(runners, wl):
     for k, key in enumerate("ab"):
         res[key] = _summarize(samples[k])
         res[key]["failures"] = ctxs[k].failures
+        # The same peak `run` records: a startup row's VmHWM per launch, a
+        # scoped instance's memory.peak.
+        peaks = [p for p in getattr(ctxs[k], "launch_peaks", [])
+                 if p is not None]
+        res[key]["memory_peak_bytes"] = max(peaks) if peaks else None
     return res
 
 

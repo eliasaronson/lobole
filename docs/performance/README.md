@@ -73,6 +73,11 @@ wrapped in `systemd-run --user --scope -p MemoryMax=8G`:
   reads whatever an instance's state directory, so no other agent is handed
   it; and an instance missing from the registry is one no agent finds and
   drives in the middle of a measurement.
+- **Without the smokes' self-checks.** smoke_app turns on
+  `LOBOLE_STRICT_RETURNS` and `LOBOLE_LINK_AUDIT` for every app a smoke
+  launches; a benchmarked instance runs with both off, as a user's does.
+  They are not free: with them on, `startup/headless` took twice as long to
+  its first `ping` and peaked 20 MiB higher.
 - **The kernel picks the port** (`--remote 0`, bound in the process that
   keeps it), for the reason smoke_app's docstring gives: a port picked first
   and bound later is a race.
@@ -294,10 +299,24 @@ two processes, not two binaries. The verdict is read from the paired
 differences b_i − a_i: their median must pass the threshold above, computed
 with their own spread, and every pair must agree in sign, so a load spike
 that moves one pair moves no verdict. It prints each workload's two medians
-with their ranges and the verdict, exits 1 when B is slower, and records
-nothing in the history (`--json PATH` keeps the result). A wrapper script
-that sets an environment variable and execs the binary is a binary here,
-which is how a planted slowdown is A/B'd against the plain build.
+with their ranges, the verdict and each side's `memory_peak_bytes` (the
+largest launch's or scoped instance's, as `run` records it), exits 1 when B
+is slower, and records nothing in the history (`--json PATH` keeps the
+result). A wrapper script that sets an environment variable and execs the
+binary is a binary here, which is how a planted slowdown is A/B'd against
+the plain build.
+
+**Against a release.** The release's headless AppImage, extracted
+(`--appimage-extract`), is a binary here: its `AppRun` execs the app in
+place, so the pid and its peak are the app's. Two things differ from A/B-ing
+two builds of main. A release from before the typed results answers `ping`
+without fields the strict client now requires, so run it with
+`LOBOLE_REMOTE_STRICT=0`. And a release from before one launch mode renders
+only under `--offscreen`, so its side of `first-render/*` is a wrapper that
+turns `--headless` into `--offscreen`; 0.4.0's headless AppImage cannot
+render on NixOS at all (its loader, inside the AppImage's own `/nix`, sees no
+driver), so that comparison is made against v0.4.0 built from its tag
+instead.
 
 ## Injected slowdowns
 
