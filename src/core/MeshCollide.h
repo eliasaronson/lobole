@@ -19,6 +19,11 @@
 #include <utility>
 #include <vector>
 
+namespace mesh {
+struct TriMesh;
+class Bvh;
+} // namespace mesh
+
 // Do two placed solids overlap? Asked of TRIANGLES, not of the B-Rep
 // (docs/inspect/README.md#mesh-mode).
 //
@@ -200,6 +205,10 @@ public:
   // even though no triangle of theirs crosses.
   [[nodiscard]] bool Contains(const glm::dvec3& point) const;
 
+  // These triangles as a mesh::Bvh, in the same frame, built on first use:
+  // what a gap to a MESH BODY is measured with (MeshBodyDistance, below).
+  [[nodiscard]] std::shared_ptr<const mesh::Bvh> Tree() const;
+
   // Segment-mesh intersection in this mesh's local frame (`t` in [0, 1] from
   // `p` to `q`), read-only and thread-safe once built.
   struct RayHit {
@@ -295,6 +304,8 @@ private:
   // The grid once made, for Contains, which uses it where a distance query
   // has made it and never makes one itself: a clash check asks a body once.
   mutable std::atomic<const PointGrid*> m_gridMade{nullptr};
+  mutable std::once_flag m_treeOnce;
+  mutable std::shared_ptr<const mesh::Bvh> m_tree;
 
   std::vector<Tri> m_tris;
   std::vector<uint32_t> m_order;
@@ -346,6 +357,26 @@ Gap Distance(const CADShape& a, const glm::dmat4& xfA, const CADShape& b,
              const glm::dmat4& xfB,
              double below = std::numeric_limits<double>::infinity(),
              Mesh::TriSeed* seed = nullptr);
+
+// One side of a gap that may be a MESH BODY
+// (docs/inspect/README.md#mesh-bodies): a B-Rep `shape`, or a mesh body's
+// own triangles.
+struct Side {
+  const CADShape* shape = nullptr;
+  std::shared_ptr<const mesh::TriMesh> mesh;
+};
+
+// The gap between two placed sides, at least one a mesh body: MeshBvh's
+// distance between the triangles (what `measure` reads between a mesh body
+// and anything else), a B-Rep side being the shared cache's tessellation of
+// it. A side wholly inside the other reads 0, as triangles that meet do: the
+// winding number says so of a mesh body, the ray parity of a B-Rep's
+// tessellation. `tolerance` is the B-Rep side's deflection: a mesh body's
+// triangles are its geometry, so two mesh bodies measure exactly. `known`
+// is false when a side has no triangles. Builds a missing B-Rep mesh, as the
+// cache's other callers do.
+Gap MeshBodyDistance(const Side& a, const glm::dmat4& xfA, const Side& b,
+                     const glm::dmat4& xfB);
 
 // Whether two shapes may come within `margin`, off their cached meshes: some
 // triangle pair within `margin` plus both deflections (`within`), found by a

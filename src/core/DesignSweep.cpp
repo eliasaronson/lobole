@@ -114,6 +114,17 @@ Gap(const std::vector<Body>& A, const glm::dmat4& xa0,
         const glm::dmat4& xb = Of(perB, ib, xb0);
         collide::Mesh::TriSeed* seed = seeds ? &(*seeds)[k] : nullptr;
         ++k;
+        // A mesh body: its triangles against the other's, MeshBvh's
+        // distance (docs/inspect/README.md#mesh-bodies).
+        if (ba.IsMesh() || bb.IsMesh()) {
+          const collide::Gap g = collide::MeshBodyDistance(
+              {&ba.shape, ba.mesh}, xa, {&bb.shape, bb.mesh}, xb);
+          if (!g.known)
+            continue;
+          known = true;
+          best = std::min(best, g.distance - g.tolerance);
+          continue;
+        }
         const collide::Gap t =
             collide::Distance(ba.shape, xa, bb.shape, xb, 0.0);
         if (!t.known)

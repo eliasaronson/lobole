@@ -864,11 +864,10 @@ const Occurrence* OccurrenceAtChain(AppState& state,
 std::vector<Body> OccurrenceChainBodies(AppState& state,
                                         const std::vector<uint64_t>& chain);
 
-// The volume a containment measures against at an id chain: its visible
-// matter, or -- when it places none -- the convex hulls among its reference
-// bodies (an envelope: a ConvexHull in a reference part, which weighs and
-// clashes nothing), taken as matter
-// (docs/requirements/README.md#inside-a-volume).
+// What a side naming an id chain measures: its visible matter, or -- when it
+// places none -- its reference envelopes (a ConvexHull in a reference part,
+// a SweptVolume's mesh body: neither weighs nor clashes), taken as matter
+// (docs/requirements/README.md#pairs-of-occurrences).
 std::vector<Body> OccurrenceChainVolume(AppState& state,
                                         const std::vector<uint64_t>& chain);
 

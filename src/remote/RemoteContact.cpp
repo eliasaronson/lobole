@@ -647,7 +647,9 @@ static constexpr MethodDoc ContactMethods[] = {
      "distance over its vertices and samples along its edges and inside its "
      "faces, exact where that is a vertex; 0 inside), outside_volume_mm3, "
      "worst_at_mm (where), points (how many were measured)}. Flush with a "
-     "wall is inside. Refused when b has no solid. Runs on the frame. The "
+     "wall is inside. A mesh body (a swept volume) is read by its "
+     "triangles: mode mesh, tolerance_mm. Refused when b has no solid or "
+     "closed mesh. Runs on the frame. The "
      "requirement kind `contained_in` bounds protrusion_mm.",
      "a:int|string, b:int|string", remote::NoFlags,
      remote::Returns<ContainmentAnswer>()},
@@ -2462,6 +2464,10 @@ ContainmentAnswer ContainmentOf(const Measure::ContainmentReport& r) {
   out.points = r.points;
   if (!r.inside)
     out.worst_at_mm = Xyz(r.worstAt);
+  if (r.mesh) {
+    out.mode = "mesh";
+    out.tolerance_mm = r.toleranceMm;
+  }
   return out;
 }
 
@@ -3399,7 +3405,7 @@ std::optional<json> HandleContactRpc(ui::AppState& state, Document* docIn,
                                 b = CheckSide(state, p, "b",
                                               "check_containment");
     RefuseSameSide(a, b);
-    const auto r = Measure::Containment(ui::OccurrenceChainBodies(state, a),
+    const auto r = Measure::Containment(ui::OccurrenceChainVolume(state, a),
                                         ui::OccurrenceChainVolume(state, b));
     if (!r)
       throw std::runtime_error("check_containment: " + r.error());

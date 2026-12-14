@@ -21,7 +21,8 @@ std::vector<Body> Covered(const Measure::Target& t) {
   if (t.bodies == nullptr)
     return out;
   for (const Body& b : *t.bodies) {
-    if (b.reference)
+    // A reference body (a swept volume's envelope) is measured when named.
+    if (b.reference && t.ref.featureId == 0)
       continue;
     if (t.ref.featureId != 0 && b.createdBy != t.ref.featureId)
       continue;
@@ -52,7 +53,8 @@ bool HasMesh(const Measure::Target& t) {
   if (t.bodies == nullptr)
     return false;
   for (const Body& b : *t.bodies) {
-    if (!b.IsMesh() || b.reference)
+    // A reference body (a swept volume's envelope) is measured when named.
+    if (!b.IsMesh() || (b.reference && t.ref.featureId == 0))
       continue;
     if (t.ref.featureId != 0 && b.createdBy != t.ref.featureId)
       continue;
@@ -102,7 +104,8 @@ std::optional<Snap> SnapPoint(const std::vector<Body>& bodies,
                               std::string& why) {
   std::optional<Snap> best;
   for (const Body& b : bodies) {
-    if (b.reference || (featureId != 0 && b.createdBy != featureId))
+    if ((b.reference && featureId == 0) ||
+        (featureId != 0 && b.createdBy != featureId))
       continue;
     std::optional<glm::dvec3> q;
     if (b.IsMesh()) {
@@ -131,7 +134,8 @@ std::optional<Snap> SnapPoint(const std::vector<Body>& bodies,
   best->inside = false;
   if (best->moved > kOnSurfaceMm)
     for (const Body& b : bodies) {
-      if (b.reference || (featureId != 0 && b.createdBy != featureId))
+      if ((b.reference && featureId == 0) ||
+          (featureId != 0 && b.createdBy != featureId))
         continue;
       const bool in = b.IsMesh() ? TreeOf(b)->Winding(p) > 0.5
                       : b.shape.IsValid()

@@ -725,9 +725,11 @@ struct ContainmentAnswer {
   double outside_volume_mm3;
   std::optional<std::array<double, 3>> worst_at_mm;
   size_t points;
+  std::optional<std::string> mode;
+  std::optional<double> tolerance_mm;
 };
 LOBOLE_RESULT(ContainmentAnswer, inside, protrusion_mm, outside_volume_mm3,
-              worst_at_mm, points)
+              worst_at_mm, points, mode, tolerance_mm)
 
 // --- ray_cast ---------------------------------------------------------------
 

@@ -30,6 +30,7 @@
 #include "core/MeasureContainment.h"
 #include "core/MeasureSeal.h"
 #include "core/MeshCollide.h"
+#include "core/MeshMeasure.h"
 #include "core/MotionClearance.h"
 #include "core/MotionStudy.h"
 #include "core/MotionValue.h"
@@ -2449,8 +2450,8 @@ motion::ChainBodies SideBodies(ui::AppState& state,
       motion::BodiesUnder(*state.assembly, ui::PartResolverFor(state),
                           ui::AssemblyResolverFor(state), chain);
   if (out.bodies.empty() && volume) {
-    // An envelope: a reference part's hull, as contained_in takes it; it
-    // rides on the one leaf under the chain.
+    // An envelope: a reference part's hull or swept volume, as contained_in
+    // takes it; it rides on the one leaf under the chain.
     for (Body& b : ui::OccurrenceChainVolume(state, chain)) {
       out.bodies.push_back(std::move(b));
       out.leaves.push_back(chain);
@@ -2520,7 +2521,7 @@ void TakeSide(const motion::ChainBodies& from, bool copies,
               std::vector<Body>& to) {
   for (const Body& body : from.bodies) {
     Body nb = body;
-    if (copies)
+    if (copies && !body.IsMesh())
       nb.shape = body.shape.DetachedUnlocated().LocatedLike(body.shape);
     to.push_back(std::move(nb));
   }
@@ -2542,21 +2543,28 @@ Taken MeasureClearance(ui::AppState& state, const json& m, const Ctx& ctx) {
   if (!ctx.async)
     in->maxThreads = PosesCap();
   const std::vector<uint64_t> sids = StudiesOf(m);
+  // A side that places no matter is its reference envelopes: a swept
+  // volume, a hull (docs/requirements/README.md#pairs-of-occurrences).
   motion::ChainBodies sa, sb;
   if (sids.empty()) {
-    for (const Body& body : ui::OccurrenceChainBodies(state, a))
-      sa.bodies.push_back(body);
-    for (const Body& body : ui::OccurrenceChainBodies(state, b))
-      sb.bodies.push_back(body);
+    sa.bodies = ui::OccurrenceChainVolume(state, a);
+    sb.bodies = ui::OccurrenceChainVolume(state, b);
   } else {
-    sa = SideBodies(state, a);
-    sb = SideBodies(state, b);
+    sa = SideBodies(state, a, /*volume=*/true);
+    sb = SideBodies(state, b, /*volume=*/true);
   }
   TakeSide(sa, in->copies, in->A);
   TakeSide(sb, in->copies, in->B);
   if (in->A.empty() || in->B.empty())
     throw std::runtime_error("one side places no visible matter (hidden, or a "
                              "part with no bodies), so there is no gap");
+  // A mesh body's triangles are its geometry: the kernel has no faces of it
+  // to measure exactly.
+  if (!in->mesh)
+    for (const std::vector<Body>* side : {&in->A, &in->B})
+      if (const std::string why = meshmeasure::ExactRefusal(*side);
+          !why.empty())
+        throw std::runtime_error(why);
   if (sids.empty()) {
     in->poses.push_back({});
   } else {
@@ -3564,12 +3572,12 @@ Taken MeasureContainedIn(ui::AppState& state, const json& m, const Ctx& ctx) {
   const std::vector<uint64_t> ca = req::OccurrenceChain(m.at("a"), "a"),
                               cb = req::OccurrenceChain(m.at("b"), "b");
   motion::ChainBodies sa, sb;
+  // Either side may be an envelope: a reference part's hull or swept volume.
   if (sids.empty()) {
-    sa.bodies = ui::OccurrenceChainBodies(state, ca);
-    // the volume may be an envelope: a reference part's hull
+    sa.bodies = ui::OccurrenceChainVolume(state, ca);
     sb.bodies = ui::OccurrenceChainVolume(state, cb);
   } else {
-    sa = SideBodies(state, ca);
+    sa = SideBodies(state, ca, /*volume=*/true);
     sb = SideBodies(state, cb, /*volume=*/true);
   }
   TakeSide(sa, ctx.async, in->A);

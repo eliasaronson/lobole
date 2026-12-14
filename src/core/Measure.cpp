@@ -4901,7 +4901,8 @@ std::shared_ptr<const mesh::TriMesh> TargetTriangles(const Measure::Target& t,
   };
   bool brep = false;
   for (const Body& b : *t.bodies) {
-    if (b.reference || !b.IsMesh())
+    // A reference body (a swept volume's envelope) is measured when named.
+    if (!b.IsMesh() || (b.reference && t.ref.featureId == 0))
       continue;
     if (t.ref.featureId != 0 && b.createdBy != t.ref.featureId)
       continue;
@@ -4962,6 +4963,100 @@ std::optional<Gap> Distance(const Measure::Target& a, const Measure::Target& b,
   return out;
 }
 
+std::shared_ptr<const mesh::TriMesh> Triangles(const std::vector<Body>& bodies,
+                                               double& deflection) {
+  const Measure::Target t{&bodies, glm::dmat4(1.0), {}};
+  return TargetTriangles(t, deflection);
+}
+
+std::string ExactRefusal(const std::vector<Body>& bodies) {
+  for (const Body& b : bodies)
+    if (b.IsMesh())
+      return "exact mode needs a B-Rep, and body '" + b.name + "' is a mesh (" +
+             std::to_string(b.mesh->triangles.size()) +
+             " triangles, no faces): measure it in mode mesh, where its "
+             "triangles are its geometry";
+  return {};
+}
+
+namespace {
+
+// Welded, so a tessellated B-Rep (one block of vertices a face) closes.
+mesh::TriMesh Welded(const mesh::TriMesh& m) {
+  std::vector<glm::dvec3> soup;
+  soup.reserve(m.triangles.size() * 3);
+  for (uint32_t t = 0; t < m.triangles.size(); t++)
+    for (int c = 0; c < 3; c++)
+      soup.push_back(m.Corner(t, c));
+  return mesh::FromSoup(soup, mesh::Float32Quantum(m.positions));
+}
+
+std::string OpenMeshWhy(const std::vector<Body>& side, const char* what) {
+  for (const Body& x : side)
+    if (x.IsMesh() && !x.mesh->Closed())
+      return "body '" + x.name + "' is an open mesh, which bounds no volume " +
+             what + ": close its holes in MeshLab, Blender or the scanning app";
+  return {};
+}
+
+} // namespace
+
+std::optional<Outside> Containment(const std::vector<Body>& a,
+                                   const std::vector<Body>& b, std::string& why,
+                                   const std::atomic<bool>* cancel) {
+  if (why = OpenMeshWhy(b, "to be inside of"); !why.empty())
+    return std::nullopt;
+  double da = 0.0, db = 0.0;
+  const auto ma = Triangles(a, da), mb = Triangles(b, db);
+  if (!ma) {
+    why = "the part to contain has no geometry";
+    return std::nullopt;
+  }
+  if (!mb) {
+    why = "the volume has no geometry to be inside of";
+    return std::nullopt;
+  }
+  Outside out;
+  out.toleranceMm = da + db;
+  const mesh::Bvh tb(mb);
+  // How far each vertex and each triangle's middle of a lies outside b: a
+  // point the winding number puts inside is in.
+  const auto at = [&](const glm::dvec3& p) {
+    out.points++;
+    if (tb.Winding(p) > 0.5)
+      return;
+    const mesh::Bvh::Closest c = tb.ClosestPoint(p);
+    if (c.found && c.distance > out.protrusionMm) {
+      out.protrusionMm = c.distance;
+      out.worstAt = p;
+    }
+  };
+  for (const glm::dvec3& p : ma->positions) {
+    if (cancel != nullptr && cancel->load()) {
+      why = "cancelled";
+      return std::nullopt;
+    }
+    at(p);
+  }
+  for (uint32_t t = 0; t < ma->triangles.size(); t++)
+    at((ma->Corner(t, 0) + ma->Corner(t, 1) + ma->Corner(t, 2)) / 3.0);
+  if (out.protrusionMm <= 0.0)
+    return out;
+  // How much: a less what it shares with b, where a bounds a volume.
+  if (!OpenMeshWhy(a, "").empty())
+    return out;
+  const mesh::TriMesh wa = Welded(*ma), wb = Welded(*mb);
+  mesh::TriMesh common;
+  std::string err;
+  if (!mesh::Boolean(wa, wb, mesh::BooleanOp::Intersect, common, err)) {
+    why = "the volume outside could not be computed: " + err;
+    return std::nullopt;
+  }
+  out.outsideVolumeMm3 = std::max(
+      0.0, wa.Volume() - (common.triangles.empty() ? 0.0 : common.Volume()));
+  return out;
+}
+
 std::optional<Overlap> Interference(const std::vector<Body>& a,
                                     const std::vector<Body>& b,
                                     std::string& why) {
@@ -4986,16 +5081,7 @@ std::optional<Overlap> Interference(const std::vector<Body>& a,
   out.toleranceMm = da + db;
   const mesh::Bvh tra(ma), trb(mb);
   out.distance = tra.Distance(trb, glm::dmat4(1.0)).distance;
-  // Welded, so a tessellated B-Rep (one block of vertices a face) closes.
-  const auto weld = [](const mesh::TriMesh& m) {
-    std::vector<glm::dvec3> soup;
-    soup.reserve(m.triangles.size() * 3);
-    for (uint32_t t = 0; t < m.triangles.size(); t++)
-      for (int c = 0; c < 3; c++)
-        soup.push_back(m.Corner(t, c));
-    return mesh::FromSoup(soup, mesh::Float32Quantum(m.positions));
-  };
-  const mesh::TriMesh wa = weld(*ma), wb = weld(*mb);
+  const mesh::TriMesh wa = Welded(*ma), wb = Welded(*mb);
   mesh::TriMesh common;
   std::string err;
   if (!mesh::Boolean(wa, wb, mesh::BooleanOp::Intersect, common, err)) {

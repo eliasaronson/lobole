@@ -926,6 +926,14 @@ add_test(NAME swept_volume_smoke
                  $<TARGET_FILE:designer>)
 set_tests_properties(swept_volume_smoke PROPERTIES TIMEOUT 300)
 
+# Reading an envelope (docs/assemblies/README.md#reading-an-envelope): a
+# pin's slot cut from a block clears it, clearance and containment against
+# a swept volume, exact mode refused, the envelope on a sheet.
+add_test(NAME swept_clearance_smoke
+         COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/swept_clearance_smoke.py
+                 $<TARGET_FILE:designer>)
+set_tests_properties(swept_clearance_smoke PROPERTIES TIMEOUT 300)
+
 # What the PES pump relies on (generators/pes_pump/README.md#how-it-moves): custom axes, a
 # helix's start, a study's configuration and mate values, one clash
 # vocabulary, the section's kept half, and the Python verbs.

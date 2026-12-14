@@ -92,6 +92,10 @@ struct NearestLeaf {
   std::string name;         // the display path, "Corner/Upright"
   std::vector<Body> bodies; // where they stand now
   glm::dvec3 lo{0.0}, hi{0.0};
+  // The leaf's reference envelopes (a swept volume, a hull) as matter: a
+  // leaf apart from its part's matter, measured only when a chain names it
+  // and its part places nothing else, never by default.
+  bool envelope = false;
 };
 
 struct NearestIn {
@@ -140,9 +144,12 @@ struct NearestOut {
 
 // Gathers the leaves, the samples and the pairs on the main thread: `of`
 // (default: every leaf that moves over the runs) against `against`
-// (default: every visible leaf), `except` pairs of chains left out. Refuses
-// a chain that does not resolve or places no visible matter, an unsolved
-// sample, and a request with no pair left to measure, naming why.
+// (default: every visible leaf), `except` pairs of chains left out. A mesh
+// body is a leaf's matter like any other, measured by its triangles; a
+// chain whose parts place no matter is their reference envelopes, which no
+// default takes. Refuses a chain that does not resolve or places no visible
+// matter, a mesh body in exact mode (naming it), an unsolved sample, and a
+// request with no pair left to measure, naming why.
 struct NearestAsk {
   std::vector<std::vector<uint64_t>> of, against;
   std::vector<std::pair<std::vector<uint64_t>, std::vector<uint64_t>>> except;

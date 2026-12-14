@@ -6,6 +6,7 @@
 #include "core/Document.h"
 #include "core/Measure.h"
 #include "core/MeshCollide.h"
+#include "core/MeshMeasure.h"
 #include "core/Parallel.h"
 #include "core/RouteMotion.h"
 
@@ -58,6 +59,22 @@ void BoxOf(const glm::dvec3& lo, const glm::dvec3& hi, const glm::dmat4& m,
   }
 }
 
+// The box of placed bodies, a mesh body's as well as a B-Rep's.
+bool BoundsOf(const std::vector<Body>& bodies, glm::dvec3& lo, glm::dvec3& hi) {
+  lo = glm::dvec3(kInf);
+  hi = glm::dvec3(-kInf);
+  bool any = false;
+  for (const Body& b : bodies) {
+    glm::dvec3 bl, bh;
+    if (!BodyBounds(b, bl, bh))
+      continue;
+    lo = glm::min(lo, bl);
+    hi = glm::max(hi, bh);
+    any = true;
+  }
+  return any;
+}
+
 double BoxDistance(const glm::dvec3& aLo, const glm::dvec3& aHi,
                    const glm::dvec3& bLo, const glm::dvec3& bHi) {
   const glm::dvec3 d =
@@ -75,6 +92,19 @@ std::optional<double> MeshGap(const std::vector<Body>& A, const glm::dmat4& xa,
   bool known = false;
   for (const Body& ba : A)
     for (const Body& bb : B) {
+      if (ba.IsMesh() || bb.IsMesh()) {
+        // A mesh body's triangles, MeshBvh's distance
+        // (docs/inspect/README.md#mesh-bodies).
+        const collide::Gap g = collide::MeshBodyDistance(
+            {&ba.shape, ba.mesh}, xa, {&bb.shape, bb.mesh}, xb);
+        if (!g.known)
+          continue;
+        known = true;
+        if (tolerance)
+          *tolerance = std::max(*tolerance, g.tolerance);
+        best = std::min(best, g.distance - g.tolerance);
+        continue;
+      }
       if (ba.shape.GetShape().IsNull() || bb.shape.GetShape().IsNull())
         continue;
       const collide::Gap t = collide::Distance(ba.shape, xa, bb.shape, xb, 0.0);
@@ -92,6 +122,37 @@ std::optional<double> MeshGap(const std::vector<Body>& A, const glm::dmat4& xa,
   if (!known)
     return std::nullopt;
   return best;
+}
+
+bool AnyMesh(const std::vector<Body>& bodies) {
+  return std::any_of(bodies.begin(), bodies.end(),
+                     [](const Body& b) { return b.IsMesh(); });
+}
+
+// Where meshes meet: the exact overlap and gap, the kernel's for two
+// B-Reps, the triangles' intersected (manifold) when a mesh body is in it.
+std::optional<Measure::SetContact> ContactAt(const std::vector<Body>& A,
+                                             const glm::dmat4& xa,
+                                             const std::vector<Body>& B,
+                                             const glm::dmat4& xb) {
+  if (!AnyMesh(A) && !AnyMesh(B))
+    return Measure::ContactBetween(A, xa, B, xb, true);
+  const auto placed = [](const std::vector<Body>& side, const glm::dmat4& xf) {
+    std::vector<Body> out;
+    out.reserve(side.size());
+    for (const Body& b : side)
+      out.push_back(PlacedBody(b, xf));
+    return out;
+  };
+  std::string why;
+  const auto ov = meshmeasure::Interference(placed(A, xa), placed(B, xb), why);
+  if (!ov)
+    return std::nullopt;
+  Measure::SetContact c;
+  c.volume = ov->volume;
+  c.distance = ov->distance;
+  c.distanceKnown = true;
+  return c;
 }
 
 } // namespace
@@ -239,21 +300,27 @@ PrepareNearest(const AssemblyDocument& asmDoc,
   for (const assembly::FlatInstance& inst : *flat) {
     if (!inst.visible || inst.part == nullptr)
       continue;
-    NearestLeaf leaf;
-    leaf.key = KeyOf(inst);
-    leaf.name = inst.path;
+    // The leaf's matter, and apart from it its reference envelopes.
+    NearestLeaf leaf, envelope;
+    leaf.key = envelope.key = KeyOf(inst);
+    leaf.name = envelope.name = inst.path;
+    envelope.envelope = true;
     for (const Body& b : inst.part->GetBodies()) {
-      if (b.reference || b.shape.GetShape().IsNull())
+      const bool isEnvelope = assembly::IsReferenceEnvelope(b);
+      if ((b.reference && !isEnvelope) ||
+          (!b.IsMesh() && b.shape.GetShape().IsNull()))
         continue;
       Body nb = PlacedBody(b, inst.world);
-      if (copies)
+      nb.reference = false;
+      if (copies && !nb.IsMesh())
         nb.shape = nb.shape.DetachedUnlocated().LocatedLike(nb.shape);
-      leaf.bodies.push_back(std::move(nb));
+      (isEnvelope ? envelope : leaf).bodies.push_back(std::move(nb));
     }
-    if (leaf.bodies.empty() ||
-        !Measure::WorldBounds(leaf.bodies, glm::dmat4(1.0), leaf.lo, leaf.hi))
-      continue;
-    in.leaves.push_back(std::move(leaf));
+    for (NearestLeaf* l : {&leaf, &envelope}) {
+      if (l->bodies.empty() || !BoundsOf(l->bodies, l->lo, l->hi))
+        continue;
+      in.leaves.push_back(std::move(*l));
+    }
   }
   // Every chain asked for resolves and places matter, or the call is
   // refused naming it.
@@ -264,10 +331,16 @@ PrepareNearest(const AssemblyDocument& asmDoc,
     if (assembly::OccurrenceAtChain(asmDoc, chain, assemblies, &why) == nullptr)
       return std::unexpected(what + " " + ChainText(chain) +
                              " does not resolve: " + why);
+    // Its matter, or -- when it places none -- its envelopes.
     std::vector<size_t> out;
-    for (size_t i = 0; i < in.leaves.size(); i++)
-      if (Under(in.leaves[i].key, chain))
-        out.push_back(i);
+    for (const bool envelopes : {false, true}) {
+      for (size_t i = 0; i < in.leaves.size(); i++)
+        if (in.leaves[i].envelope == envelopes &&
+            Under(in.leaves[i].key, chain))
+          out.push_back(i);
+      if (!out.empty())
+        break;
+    }
     if (out.empty())
       return std::unexpected(what + " " + ChainText(chain) +
                              " places no visible matter (hidden, or a part "
@@ -319,17 +392,29 @@ PrepareNearest(const AssemblyDocument& asmDoc,
   }
   if (in.samples.empty())
     return std::unexpected("the studies have no samples to measure");
-  // By default: what MOVES over the runs, against everything.
+  // By default: what MOVES over the runs, against everything -- every
+  // leaf's matter, never an envelope, which is not.
   if (ask.of.empty())
     for (size_t i = 0; i < in.leaves.size(); i++)
       for (const NearestIn::At& at : in.samples)
-        if (!Same(at.move[i], in.samples.front().move[i])) {
+        if (!in.leaves[i].envelope &&
+            !Same(at.move[i], in.samples.front().move[i])) {
           of.insert(i);
           break;
         }
   if (ask.against.empty())
     for (size_t i = 0; i < in.leaves.size(); i++)
-      against.insert(i);
+      if (!in.leaves[i].envelope)
+        against.insert(i);
+  // A mesh body's triangles are its geometry: the kernel has no faces of it
+  // to measure exactly.
+  if (in.exact)
+    for (const std::set<size_t>* side : {&of, &against})
+      for (size_t i : *side)
+        if (const std::string why =
+                meshmeasure::ExactRefusal(in.leaves[i].bodies);
+            !why.empty())
+          return std::unexpected("'" + in.leaves[i].name + "': " + why);
   if (of.empty())
     return std::unexpected(
         "nothing moves over the studies' samples, so nothing comes nearer: "
@@ -468,8 +553,8 @@ NearestOut Nearest(const NearestIn& in, const std::atomic<bool>& cancel,
     p.b = c.b;
     bool have = false;
     const auto exactAt = [&](size_t s) -> std::optional<Measure::SetContact> {
-      return Measure::ContactBetween(A.bodies, in.samples[s].move[c.a],
-                                     B.bodies, in.samples[s].move[c.b], true);
+      return ContactAt(A.bodies, in.samples[s].move[c.a], B.bodies,
+                       in.samples[s].move[c.b]);
     };
     if (in.exact) {
       std::stable_sort(g.floors.begin(), g.floors.end());

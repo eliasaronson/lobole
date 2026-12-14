@@ -782,7 +782,7 @@ std::vector<Body> OccurrenceChainVolume(AppState& state,
     return out;
   return assembly::OccurrenceChainBodies(
       *state.assembly, PartResolverFor(state), AssemblyResolverFor(state),
-      chain, /*referenceHulls=*/true);
+      chain, /*referenceEnvelopes=*/true);
 }
 
 std::vector<assembly::FlatInstance> FlattenActiveAssembly(AppState& state) {

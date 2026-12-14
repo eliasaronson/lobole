@@ -14,6 +14,8 @@
 
 #include <glm/glm.hpp>
 
+#include <atomic>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -88,6 +90,35 @@ struct Overlap {
 std::optional<Overlap> Interference(const std::vector<Body>& a,
                                     const std::vector<Body>& b,
                                     std::string& why);
+
+// A body set as one triangle mesh in its frame: mesh bodies' own triangles,
+// a B-Rep's tessellated (on a copy) at a thousandth of its size, which
+// `deflection` reports. Reference bodies are left out. Null when there is
+// nothing. Defined in Measure.cpp.
+std::shared_ptr<const mesh::TriMesh> Triangles(const std::vector<Body>& bodies,
+                                               double& deflection);
+
+// Why exact mode cannot measure `bodies` -- one of them is a mesh body,
+// named -- or "" (docs/inspect/README.md#mesh-bodies).
+std::string ExactRefusal(const std::vector<Body>& bodies);
+
+// How far `a` reaches outside the volume `b`, at least one side holding a
+// mesh body (docs/inspect/README.md#containment): at each vertex and each
+// triangle's middle of a, 0 where b's winding number puts it inside, else
+// its distance to b's triangles; the largest is the protrusion. The volume
+// outside is a's less what it shares with b (manifold), when a closes. b
+// must close: an open mesh bounds no volume, refused naming it. A B-Rep
+// side is tessellated as for Distance, which `toleranceMm` sums.
+struct Outside {
+  double protrusionMm = 0.0;     // 0 inside
+  double outsideVolumeMm3 = 0.0; // 0 inside, or when a does not close
+  glm::dvec3 worstAt{0.0};
+  size_t points = 0;
+  double toleranceMm = 0.0;
+};
+std::optional<Outside> Containment(const std::vector<Body>& a,
+                                   const std::vector<Body>& b, std::string& why,
+                                   const std::atomic<bool>* cancel = nullptr);
 
 // A plane's cut through every mesh body of `bodies`: the summed area of the
 // closed loops, and the regions (an outer loop and the holes inside it),

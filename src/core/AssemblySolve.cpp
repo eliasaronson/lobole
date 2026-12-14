@@ -3661,11 +3661,15 @@ const Occurrence* OccurrenceAtChain(const AssemblyDocument& top,
   return occ;
 }
 
+bool IsReferenceEnvelope(const Body& body) {
+  return body.reference && (!body.hullPlanes.empty() || body.IsMesh());
+}
+
 std::vector<Body> OccurrenceChainBodies(const AssemblyDocument& top,
                                         const PartResolver& partById,
                                         const AssemblyResolver& asmById,
                                         const std::vector<uint64_t>& chain,
-                                        bool referenceHulls) {
+                                        bool referenceEnvelopes) {
   if (chain.empty())
     return {};
   const auto flat = Flatten(top, partById, asmById);
@@ -3679,8 +3683,8 @@ std::vector<Body> OccurrenceChainBodies(const AssemblyDocument& top,
         !std::equal(chain.begin() + 1, chain.end(), inst.innerIds.begin()))
       continue;
     for (const Body& b : inst.part->GetBodies()) {
-      if (referenceHulls) {
-        if (!b.reference || b.hullPlanes.empty())
+      if (referenceEnvelopes) {
+        if (!IsReferenceEnvelope(b))
           continue;
         Body nb = PlacedBody(b, inst.world);
         nb.reference = false; // the envelope is the volume's matter

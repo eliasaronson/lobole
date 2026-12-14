@@ -30,6 +30,11 @@ struct ContainmentReport {
   double outsideVolumeMm3 = 0.0; // of A outside B
   glm::dvec3 worstAt{0.0};       // the farthest point, when outside
   size_t points = 0;             // the points measured
+  // A mesh body on either side (docs/inspect/README.md#containment): read
+  // off the triangles (meshmeasure::Containment), good to `toleranceMm`,
+  // the B-Rep side's tessellation.
+  bool mesh = false;
+  double toleranceMm = 0.0;
 };
 
 // Both sets in world space. An error when either side is empty, B has no

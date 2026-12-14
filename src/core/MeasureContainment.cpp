@@ -6,6 +6,7 @@
 #include "cad/Integrate.h"
 #include "cad/NonDestructiveBoolean.h"
 #include "core/Feature.h"
+#include "core/MeshMeasure.h"
 
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
@@ -148,6 +149,27 @@ const Body* SingleHullBody(const std::vector<Body>& bodiesB) {
 std::expected<ContainmentReport, std::string>
 Containment(const std::vector<Body>& bodiesA, const std::vector<Body>& bodiesB,
             const std::atomic<bool>* cancel) {
+  // A mesh body on a side: its triangles are its geometry, and the boolean
+  // below has no faces to cut it with.
+  const auto anyMesh = [](const std::vector<Body>& side) {
+    return std::any_of(side.begin(), side.end(),
+                       [](const Body& b) { return b.IsMesh(); });
+  };
+  if (anyMesh(bodiesA) || anyMesh(bodiesB)) {
+    std::string why;
+    const auto m = meshmeasure::Containment(bodiesA, bodiesB, why, cancel);
+    if (!m)
+      return std::unexpected(why);
+    ContainmentReport r;
+    r.mesh = true;
+    r.toleranceMm = m->toleranceMm;
+    r.protrusionMm = m->protrusionMm;
+    r.outsideVolumeMm3 = m->outsideVolumeMm3;
+    r.inside = !(m->protrusionMm > 0.0);
+    r.worstAt = m->worstAt;
+    r.points = m->points;
+    return r;
+  }
   const std::vector<TopoDS_Shape> A = SolidsOf(bodiesA);
   const std::vector<TopoDS_Shape> B = SolidsOf(bodiesB);
   if (A.empty())

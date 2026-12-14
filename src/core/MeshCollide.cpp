@@ -5,6 +5,8 @@
 
 #include "core/Angles.h"
 #include "core/Parallel.h"
+#include "core/mesh/MeshBvh.h"
+#include "core/mesh/TriMesh.h"
 
 #include <algorithm>
 #include <array>
@@ -1677,6 +1679,23 @@ bool Mesh::SegmentNearFaces(const glm::dvec3& p, const glm::dvec3& q,
   return faces.size() > before;
 }
 
+std::shared_ptr<const mesh::Bvh> Mesh::Tree() const {
+  std::call_once(m_treeOnce, [this] {
+    auto soup = std::make_shared<mesh::TriMesh>();
+    soup->positions.reserve(m_tris.size() * 3);
+    soup->triangles.reserve(m_tris.size());
+    for (const Tri& t : m_tris) {
+      const auto k = static_cast<uint32_t>(soup->positions.size());
+      soup->positions.push_back(t.a);
+      soup->positions.push_back(t.b);
+      soup->positions.push_back(t.c);
+      soup->triangles.push_back({k, k + 1, k + 2});
+    }
+    m_tree = std::make_shared<const mesh::Bvh>(std::move(soup));
+  });
+  return m_tree;
+}
+
 bool Mesh::Contains(const glm::dvec3& point) const {
   if (m_tris.empty())
     return false;
@@ -1949,6 +1968,50 @@ Gap Distance(const CADShape& a, const glm::dmat4& xfA, const CADShape& b,
   out.tolerance = ma->Deflection() + mb->Deflection();
   out.known = true;
   out.distance = ma->Closest(xfA, *mb, xfB, below, seed).distance;
+  return out;
+}
+
+Gap MeshBodyDistance(const Side& a, const glm::dmat4& xfA, const Side& b,
+                     const glm::dmat4& xfB) {
+  struct Tree {
+    std::shared_ptr<const mesh::Bvh> bvh;
+    std::shared_ptr<const Mesh> brep; // the B-Rep's, for its parity
+    double deflection = 0.0;
+  };
+  const auto treeOf = [](const Side& s) {
+    Tree t;
+    if (s.mesh) {
+      if (!s.mesh->triangles.empty())
+        t.bvh = mesh::Bvh::For(s.mesh);
+    } else if (s.shape != nullptr && s.shape->IsValid()) {
+      t.brep = CachedMesh(*s.shape);
+      if (t.brep && !t.brep->Empty()) {
+        t.bvh = t.brep->Tree();
+        t.deflection = t.brep->Deflection();
+      }
+    }
+    return t;
+  };
+  Gap out;
+  const Tree ta = treeOf(a), tb = treeOf(b);
+  if (!ta.bvh || !tb.bvh || ta.bvh->Empty() || tb.bvh->Empty())
+    return out;
+  out.known = true;
+  out.deflection = std::max(ta.deflection, tb.deflection);
+  out.tolerance = ta.deflection + tb.deflection;
+  const glm::dmat4 bToA = glm::inverse(xfA) * xfB;
+  out.distance = ta.bvh->Distance(*tb.bvh, bToA).distance;
+  if (out.distance <= 0.0)
+    return out;
+  // Apart: one may still hold the other whole, with no triangles meeting.
+  const auto inside = [](const Tree& t, const glm::dvec3& p) {
+    return t.brep ? t.brep->Contains(p) : t.bvh->Winding(p) > 0.5;
+  };
+  const glm::dvec3 pb(bToA * glm::dvec4(tb.bvh->Mesh().positions.front(), 1.0));
+  const glm::dvec3 pa(glm::inverse(bToA) *
+                      glm::dvec4(ta.bvh->Mesh().positions.front(), 1.0));
+  if (inside(ta, pb) || inside(tb, pa))
+    out.distance = 0.0;
   return out;
 }
 

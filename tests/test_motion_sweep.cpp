@@ -11,6 +11,9 @@
 
 #include "core/Document.h"
 #include "core/Feature.h"
+#include "core/MeasureContainment.h"
+#include "core/MeshCollide.h"
+#include "core/MeshMeasure.h"
 #include "core/MotionStudy.h"
 #include "core/MotionSweep.h"
 #include "core/MotionValue.h"
@@ -499,4 +502,106 @@ TEST_CASE("extent: a turning bar's reach is its closed form at every sample",
                                              false),
                       ContainsSubstring("at"));
   }
+}
+
+// ---- Reading an envelope (docs/assemblies/README.md#swept-volumes) ---------
+
+namespace {
+
+// A closed, outward box of 12 triangles from `lo` to `hi`: a mesh body.
+std::shared_ptr<const mesh::TriMesh> MeshBox(glm::dvec3 lo, glm::dvec3 hi) {
+  auto m = std::make_shared<mesh::TriMesh>();
+  for (int k = 0; k < 8; k++)
+    m->positions.push_back(
+        {(k & 1) ? hi.x : lo.x, (k & 2) ? hi.y : lo.y, (k & 4) ? hi.z : lo.z});
+  m->triangles = {{0, 2, 1}, {1, 2, 3}, {4, 5, 6}, {5, 7, 6},
+                  {0, 1, 4}, {1, 5, 4}, {2, 6, 3}, {3, 6, 7},
+                  {0, 4, 2}, {2, 4, 6}, {1, 3, 5}, {3, 7, 5}};
+  mesh::BuildAdjacency(*m);
+  return m;
+}
+
+Body MeshBody(const char* name, glm::dvec3 lo, glm::dvec3 hi) {
+  Body b;
+  b.name = name;
+  b.mesh = MeshBox(lo, hi);
+  return b;
+}
+
+Body BRepBox(glm::dvec3 lo, glm::dvec3 size) {
+  Document d;
+  d.AddFeature(std::make_unique<BoxFeature>("B", lo, size.x, size.y, size.z));
+  d.Regenerate();
+  return d.GetBodies().front();
+}
+
+} // namespace
+
+TEST_CASE("a gap to a mesh body is its triangles', and inside reads 0",
+          "[motion][mesh]") {
+  const Body cube = MeshBody("cube", glm::dvec3(0.0), glm::dvec3(10.0));
+  REQUIRE(cube.mesh->Closed());
+  const Body block = BRepBox({15, 0, 0}, {5, 10, 10});
+  const glm::dmat4 I(1.0);
+  // A B-Rep: its tessellation, whose deflection is the tolerance.
+  const collide::Gap toBrep = collide::MeshBodyDistance(
+      {nullptr, cube.mesh}, I, {&block.shape, nullptr}, I);
+  REQUIRE(toBrep.known);
+  CHECK(toBrep.distance == Approx(5.0).margin(toBrep.tolerance + 1e-9));
+  CHECK(toBrep.tolerance > 0.0);
+  // Two meshes: exact, at their placements.
+  const glm::dmat4 moved =
+      glm::translate(glm::dmat4(1.0), glm::dvec3(12.0, 0.0, 0.0));
+  const collide::Gap two = collide::MeshBodyDistance(
+      {nullptr, cube.mesh}, I, {nullptr, cube.mesh}, moved);
+  REQUIRE(two.known);
+  CHECK(two.distance == Approx(2.0).margin(1e-9));
+  CHECK(two.tolerance == 0.0);
+  // Wholly inside, no triangle meeting: 0, either way round.
+  const Body small = BRepBox({4, 4, 4}, {2, 2, 2});
+  CHECK(collide::MeshBodyDistance({nullptr, cube.mesh}, I,
+                                  {&small.shape, nullptr}, I)
+            .distance == 0.0);
+  const Body inner = MeshBody("inner", glm::dvec3(4.0), glm::dvec3(6.0));
+  const Body big = BRepBox({-5, -5, -5}, {20, 20, 20});
+  CHECK(collide::MeshBodyDistance({nullptr, inner.mesh}, I,
+                                  {&big.shape, nullptr}, I)
+            .distance == 0.0);
+}
+
+TEST_CASE("containment in a mesh body reads its triangles", "[motion][mesh]") {
+  const std::vector<Body> volume{
+      MeshBody("envelope", glm::dvec3(0.0), glm::dvec3(10.0))};
+  {
+    const auto r =
+        Measure::Containment({BRepBox({2, 2, 2}, {4, 4, 4})}, volume);
+    REQUIRE(r);
+    CHECK(r->mesh);
+    CHECK(r->inside);
+    CHECK(r->protrusionMm == 0.0);
+  }
+  {
+    // 3 mm out along +X: the reach, and the 3 x 4 x 4 outside.
+    const auto r =
+        Measure::Containment({BRepBox({9, 2, 2}, {4, 4, 4})}, volume);
+    REQUIRE(r);
+    CHECK_FALSE(r->inside);
+    CHECK(r->protrusionMm == Approx(3.0).margin(r->toleranceMm + 1e-9));
+    CHECK(r->outsideVolumeMm3 == Approx(48.0).epsilon(0.01));
+  }
+  {
+    // An open mesh bounds nothing to be inside of: refused, named.
+    Body open = MeshBody("open", glm::dvec3(0.0), glm::dvec3(10.0));
+    auto m = std::make_shared<mesh::TriMesh>(*open.mesh);
+    m->triangles.pop_back();
+    mesh::BuildAdjacency(*m);
+    open.mesh = m;
+    const auto r = Measure::Containment({BRepBox({2, 2, 2}, {4, 4, 4})},
+                                        std::vector<Body>{open});
+    REQUIRE_FALSE(r);
+    CHECK_THAT(r.error(), ContainsSubstring("'open' is an open mesh"));
+  }
+  // Exact mode names the mesh body it cannot read.
+  CHECK_THAT(meshmeasure::ExactRefusal(volume),
+             ContainsSubstring("'envelope' is a mesh"));
 }
