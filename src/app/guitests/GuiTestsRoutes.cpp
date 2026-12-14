@@ -13,6 +13,7 @@
 #include "ui/Commands.h" // RunCommand
 #include "ui/DocumentSlots.h"
 #include "ui/DrawingActions.h"
+#include "ui/FeatureEditor.h"    // LastFrameComboRefusal
 #include "ui/FeatureTreePanel.h" // LastPublishedFrameRefusal
 #include "ui/OpeningActions.h"
 #include "ui/OpeningTool.h"
@@ -488,6 +489,107 @@ BarbRig BuildBarbRig(ImGuiTestContext* ctx) {
   ctx->Yield(3);
   BarbSideView(ctx);
   return r;
+}
+
+// A clip drawn as a feature template (docs/modeling/templates.md
+// #published-frames): a "T-clip" part whose foot, 10 x 16 and 4 high on
+// Top, carries one instance "Clip" -- a post 24 up from the foot's top,
+// its Frame `seat` on the foot's underside, Z out of it, and `bore` 20
+// above, square to it, with a 12 mm route bore. The ids are the Frames
+// the instance publishes. The active tab is left on the new part.
+struct TemplateClip {
+  uint64_t part = 0, instance = 0, bore = 0, seat = 0;
+  size_t slot = 0;
+};
+
+uint64_t ClipFoot(Document& d) {
+  const auto line = [](double ax, double ay, double bx, double by) {
+    return nlohmann::json{{"type", "line"}, {"a", {ax, ay}}, {"b", {bx, by}}};
+  };
+  const uint64_t sk = AddJson(d, {{"type", "Sketch"},
+                                  {"name", "Foot"},
+                                  {"plane", BarbPlane()},
+                                  {"entities",
+                                   {line(-5, -8, 5, -8), line(5, -8, 5, 8),
+                                    line(5, 8, -5, 8), line(-5, 8, -5, -8)}}});
+  return AddJson(d, {{"type", "Extrude"},
+                     {"name", "Foot"},
+                     {"sketch_id", sk},
+                     {"distance", 4.0},
+                     {"mode", "new_body"}});
+}
+
+tmpl::Template ClipTemplate() {
+  Document src;
+  (void)src.SetParameter("H", "24");
+  const uint64_t foot = ClipFoot(src);
+  const auto line = [](double ax, double ay, double bx, double by) {
+    return nlohmann::json{{"type", "line"}, {"a", {ax, ay}}, {"b", {bx, by}}};
+  };
+  const uint64_t sk = AddJson(
+      src, {{"type", "Sketch"},
+            {"name", "Post"},
+            {"plane", BarbPlane()},
+            {"face_ref", {{"feature_id", foot}, {"element", TopOf(foot)}}},
+            {"entities",
+             {line(-5, -8, 5, -8), line(5, -8, 5, 8), line(5, 8, -5, 8),
+              line(-5, 8, -5, -8)}}});
+  const uint64_t post = AddJson(src, {{"type", "Extrude"},
+                                      {"name", "Post"},
+                                      {"sketch_id", sk},
+                                      {"distance", 1.0},
+                                      {"distance_expr", "H"},
+                                      {"mode", "add"}});
+  const uint64_t seat =
+      AddJson(src, {{"type", "Frame"},
+                    {"name", "seat"},
+                    {"kind", "from_element"},
+                    {"elements",
+                     {{{"feature_id", foot},
+                       {"element", std::to_string(foot) + "/cap0"}}}}});
+  const uint64_t bore = AddJson(src, {{"type", "Frame"},
+                                      {"name", "bore"},
+                                      {"kind", "offset"},
+                                      {"parent_id", seat},
+                                      {"offset", {0.0, 0.0, -20.0}},
+                                      {"rotation_deg", {0.0, 90.0, 0.0}},
+                                      {"route", {{"bore_mm", 12.0}}}});
+  src.Regenerate();
+  tmpl::SaveSpec spec;
+  spec.name = "clip";
+  spec.featureIds = {sk, post, seat, bore};
+  return tmpl::FromFeatures(src, spec);
+}
+
+TemplateClip AddTemplateClip() {
+  TemplateClip c;
+  c.slot = static_cast<size_t>(ui::AddPart(*s_App, "T-clip"));
+  Document& d = *Doc();
+  const uint64_t foot = ClipFoot(d);
+  const tmpl::Template t = ClipTemplate();
+  const nlohmann::json on = {{"feature_id", foot}, {"element", TopOf(foot)}};
+  auto tf = std::make_unique<TemplateFeature>("Clip");
+  tf->templateName = t.name;
+  tf->definition = t;
+  tf->values = tmpl::ValuesFromRequest(
+      t,
+      {{"H", 24.0},
+       {"ref",
+        {{"feature_id", foot}, {"element", std::to_string(foot) + "/cap0"}}}},
+      &on);
+  tf->AssignIds([&] { return d.AllocateId(); });
+  d.AddFeature(std::move(tf));
+  d.Regenerate();
+  c.part = s_App->parts[c.slot].id;
+  c.instance = d.GetFeature(d.FeatureCount() - 1)->GetId();
+  std::string listing;
+  for (const char* name : {"bore", "seat"}) {
+    const Feature* f = datumframe::Find(
+        d, {{"instance", c.instance}, {"name", name}}, listing, true);
+    (std::string(name) == "bore" ? c.bore : c.seat) =
+        f != nullptr ? f->GetId() : 0;
+  }
+  return c;
 }
 
 int ChosenSites() {
@@ -1920,5 +2022,114 @@ void RegisterRouteGuiTests(ImGuiTestEngine* engine) {
              std::string::npos);
     IM_CHECK(s_App->selection.First(ui::SelectionItem::Kind::Feature) ==
              nullptr);
+  };
+
+  // A clip drawn as a template offers its published bore and seat
+  // (docs/modeling/templates.md#published-frames): the Route panel lists
+  // it, named "T-clip: Clip / bore", Find clip sites and Place clip the run
+  // on its published bore, one undo step.
+  t = IM_REGISTER_TEST(engine, "routes", "a_template_clip_is_offered");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    const ClipRig r = BuildClipRig(ctx);
+    IM_CHECK_NE(r.route, uint64_t{0});
+    const int rigSlot = s_App->activePart;
+    const TemplateClip c = AddTemplateClip();
+    IM_CHECK(c.bore != 0 && c.seat != 0);
+    ui::SetActivePart(*s_App, rigSlot);
+    ctx->Yield(3);
+    const Route* h = s_App->assembly->FindRouteById(r.route);
+    IM_CHECK_SILENT(h != nullptr);
+    bool offered = false;
+    for (const ui::ClipChoice& ch : ui::ClipPartsFor(*s_App, *h))
+      if (ch.part == c.part) {
+        offered = true;
+        IM_CHECK_EQ(ch.frame, c.bore);
+        IM_CHECK_EQ(ch.seat, c.seat);
+        IM_CHECK_STR_EQ(ch.name.c_str(), "T-clip: Clip / bore");
+        IM_CHECK(std::abs(ch.boreMm - 12.0) < 1e-9);
+      }
+    IM_CHECK(offered);
+    const std::string id = std::to_string(r.route);
+    ctx->ItemClick(("//###Model/###route_row_" + id).c_str());
+    ctx->Yield(2);
+    ctx->ItemClick(("//###Model/###route_clip_part_" + id).c_str());
+    ctx->Yield(2);
+    ctx->ItemClick(
+        ("//$FOCUSED/###route_clip_part_item_" + std::to_string(c.part))
+            .c_str());
+    ctx->Yield(2);
+    IM_CHECK_EQ(s_App->routeSession->clipPartFor[r.route], c.part);
+    const size_t undo0 = UndoDepth();
+    ctx->ItemClick(("//###Model/###route_find_clips_" + id).c_str());
+    ctx->Yield(3);
+    IM_CHECK_EQ(s_App->routeSession->clipSites.route, r.route);
+    IM_CHECK_EQ(s_App->routeSession->clipSites.clipFrame, c.bore);
+    IM_CHECK_EQ(ChosenSites(), 2);
+    ctx->ItemClick(("//###Model/###route_place_clips_" + id).c_str());
+    ctx->Yield(3);
+    h = s_App->assembly->FindRouteById(r.route);
+    IM_CHECK_EQ(h->nodes.size(), size_t{4});
+    IM_CHECK_STR_EQ(h->error.c_str(), "");
+    IM_CHECK_EQ(UndoDepth(), undo0 + 1);
+    // The two clips' stops stand on the published bore.
+    for (size_t k = 1; k + 1 < h->nodes.size(); k++)
+      IM_CHECK_EQ(h->nodes[k].at.anchor.frameId, c.bore);
+    GuiShot(ctx, "routes_template_clip_placed");
+  };
+
+  // A clip whose bore is a published Frame, let go on a hose, joins it on
+  // that Frame where it falls, in the drag's one undo step.
+  t = IM_REGISTER_TEST(engine, "routes",
+                       "a_dropped_template_clip_joins_the_hose");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    Rig r = BuildRig(ctx, {150.0, 300.0, 20.0});
+    const int rigSlot = s_App->activePart;
+    const TemplateClip c = AddTemplateClip();
+    ui::SetActivePart(*s_App, rigSlot);
+    ctx->Yield(2);
+    Occurrence o;
+    o.name = "T-clip";
+    o.partId = c.part;
+    const uint64_t clipOcc = s_App->assembly->AddOccurrence(o);
+    ui::SolveActiveAssembly(*s_App);
+    ctx->Yield(2);
+    const uint64_t hose = AddHose(r);
+    IM_CHECK_NE(hose, uint64_t{0});
+    const Route* h = s_App->assembly->FindRouteById(hose);
+    IM_CHECK_SILENT(h != nullptr && h->solved != nullptr);
+    const auto& sm = h->solved->samples;
+    const glm::dvec3 on = sm[sm.size() / 2];
+    // Its bore 80 mm off the hose's middle along +Y.
+    Occurrence* clip = s_App->assembly->FindById(clipOcc);
+    const ui::RoutePort port0 = PortOf(clipOcc, c.bore);
+    IM_CHECK_STR_EQ(port0.label.c_str(), "T-clip: Clip / bore");
+    clip->position += on + glm::dvec3(0, 80, 0) - port0.origin;
+    s_App->assembly->BumpVersion();
+    ui::SolveActiveAssembly(*s_App);
+    ui::SelectOccurrence(*s_App, clipOcc);
+    ctx->Yield(3);
+    const ui::ViewportHandle* y = GizmoArrow(1);
+    IM_CHECK_SILENT(y != nullptr);
+    const glm::vec3 grab = y->origin + y->dir * (0.6f * y->length);
+    const size_t undo0 = UndoDepth();
+    ctx->MouseMoveToPos(WorldToWindow(grab));
+    ctx->Yield(2);
+    ctx->MouseDown(ImGuiMouseButton_Left);
+    ctx->Yield();
+    for (int i = 1; i <= 8; i++) {
+      ctx->MouseMoveToPos(
+          WorldToWindow(grab - glm::vec3(0.0f, 80.0f * i / 8.0f, 0.0f)));
+      ctx->Yield();
+    }
+    IM_CHECK(s_App->gizmoDrag.active);
+    ctx->MouseUp(ImGuiMouseButton_Left);
+    ctx->Yield(3);
+    h = s_App->assembly->FindRouteById(hose);
+    IM_CHECK_EQ(h->nodes.size(), size_t{3});
+    IM_CHECK_EQ(h->nodes[1].at.occurrenceId, clipOcc);
+    IM_CHECK_EQ(h->nodes[1].at.anchor.frameId, c.bore);
+    IM_CHECK_STR_EQ(h->error.c_str(), "");
+    IM_CHECK_EQ(UndoDepth(), undo0 + 1);
+    GuiShot(ctx, "routes_template_clip_dropped");
   };
 }

@@ -11,7 +11,9 @@ the ids; the library exports, imports and survives a save and an open.
 A barb saved with its seat Frame and placed on a port face publishes the
 seat: a route takes it as a port, it keeps its id through an update, and it
 travels with the template through an export and an import
-(docs/modeling/templates.md#published-frames).
+(docs/modeling/templates.md#published-frames). A clip drawn as a
+template is placed by clip_route on its published bore and seat; a route
+between published Frames mirrors onto the other hands' ones.
 """
 import math
 import os
@@ -200,6 +202,122 @@ def published_frames(d, tmp):
     d.call("open_project", path=proj)
     d.call("set_active_part", name="Rig")
     expect(abs(port_z() - 55.0) < 1e-6, "opened, the route is on the seat")
+
+
+def clip_source(d):
+    """A clip: a foot 4 high with a post H up from its top; its Frame
+    `seat` on the foot's underside, Z out of it (what it is fixed by), and
+    `bore` 20 above, square to it, with a 12 mm route bore (what the run
+    passes through) -- both Frames of the template, published."""
+    d.call("set_variable", name="H", expression="24")
+    foot = box(d, (-5, -8, 0), (10, 16, 4), "Foot")["id"]
+    sk = d.call("add_feature", feature={
+        "type": "Sketch", "name": "Post",
+        "plane": {"origin": [0, 0, 0], "normal": [0, 0, 1],
+                  "uAxis": [1, 0, 0]},
+        "face_ref": {"feature_id": foot, "element": f"{foot}/cap1"},
+        "entities": [{"type": "line", "a": [-5, -8], "b": [5, -8]},
+                     {"type": "line", "a": [5, -8], "b": [5, 8]},
+                     {"type": "line", "a": [5, 8], "b": [-5, 8]},
+                     {"type": "line", "a": [-5, 8], "b": [-5, -8]}]})["id"]
+    post = d.call("add_feature", feature={
+        "type": "Extrude", "name": "Post", "sketch_id": sk, "distance": 1.0,
+        "distance_expr": "H", "mode": "add"})["id"]
+    seat = d.call("add_feature", feature={
+        "type": "Frame", "name": "seat", "kind": "from_element",
+        "elements": [{"feature_id": foot, "element": f"{foot}/cap0"}]})["id"]
+    bore = d.call("add_feature", feature={
+        "type": "Frame", "name": "bore", "kind": "offset", "parent_id": seat,
+        "offset": [0, 0, -20], "rotation_deg": [0, 90, 0],
+        "route": {"bore_mm": 12.0}})["id"]
+    return sk, post, seat, bore
+
+
+def published_clips_and_mirror(d):
+    """A clip drawn as a template offers its published bore and seat to
+    clip_route; a route on a published seat mirrors onto the other hand's
+    (docs/modeling/templates.md#published-frames)."""
+    d.call("new_project")
+    sk, post, seat, bore = clip_source(d)
+    d.call("save_template", name="clip", feature_ids=[sk, post, seat, bore])
+
+    d.call("add_part", name="P-clip")
+    foot = box(d, (-5, -8, 0), (10, 16, 4), "Foot")["id"]
+    inst = d.call("add_feature", feature={
+        "type": "Template", "template": "clip", "name": "Clip",
+        "on": {"feature_id": foot, "element": f"{foot}/cap1"},
+        "parameters": {"H": 24,
+                       "ref": {"feature_id": foot,
+                               "element": f"{foot}/cap0"}}})
+    expect(inst["regen"]["ok"], inst)
+    expect(sorted(f["name"] for f in inst["features"]
+                  if f["type"] == "Frame") == ["bore", "seat"], inst)
+    d.call("add_part", name="Fitting")
+    d.call("add_feature", feature={
+        "type": "Frame", "name": "outlet", "kind": "explicit",
+        "origin": [0, 0, 0], "z_axis": [1, 0, 0], "x_axis": [0, 0, 1],
+        "route": {"bore_mm": 12.0}})
+    d.call("add_part", name="Block")
+    d.call("add_feature", feature={
+        "type": "Frame", "name": "inlet", "kind": "explicit",
+        "origin": [0, 0, 0], "z_axis": [-1, 0, 0], "x_axis": [0, 0, 1],
+        "route": {"bore_mm": 12.0}})
+    d.call("add_part", name="Plate")
+    box(d, (-50, -30, -50), (700, 10, 100), "Plate")
+    d.call("add_assembly", name="Rig")
+    d.call("set_active_part", name="Rig")
+    a = d.call("add_occurrence", part="Fitting", fixed=True)["id"]
+    d.call("add_occurrence", part="Block", fixed=True,
+           transform={"position": [600, 0, 0],
+                      "orientation": [0, 0, 0, 1]})
+    plate = d.call("add_occurrence", part="Plate", fixed=True)["id"]
+    rt = d.call("add_route", name="Hose", kind="hose", od_mm=10.0,
+                wall_mm=2.0, min_bend_radius_mm=40.0,
+                max_unsupported_mm=250.0,
+                nodes=[{"stop": {"occurrence": a, "frame": "outlet"}},
+                       {"stop": {"occurrence": "Block", "frame": "inlet"}}])
+    clip = {"part": "P-clip", "frame": {"instance": "Clip", "name": "bore"},
+            "seat": {"instance": "Clip", "name": "seat"}}
+    sites = d.call("route_clip_sites", route=rt["id"], clip=clip, on=[plate])
+    expect(len(sites["chosen"]) == 2, sites)
+    placed = d.call("clip_route", route=rt["id"], clip=clip, on=[plate])
+    expect(len(placed["clips"]) == 2, placed)
+    bore_ids = {n["frame"] for n in placed["nodes"] if n.get("clip")}
+    expect(len(bore_ids) == 1 and not placed.get("error"), placed)
+    expect(any(c["name"] == "clip_spacing" and c["status"] == "pass"
+               for c in placed["checks"]), placed["checks"])
+
+    # Mirrored: a run between two clips' published bores, the clips'
+    # other hands placed across YZ, then the route's other hand -- each
+    # stop on the other hand's published bore, by its id.
+    bore_id = next(n["frame"] for n in placed["nodes"] if n.get("clip"))
+    c1 = d.call("add_occurrence", part="P-clip", fixed=True,
+                transform={"position": [100, 100, 0],
+                           "orientation": [0, 0, 0, 1]})["id"]
+    c2 = d.call("add_occurrence", part="P-clip", fixed=True,
+                transform={"position": [300, 100, 0],
+                           "orientation": [0, 0, 0, 1]})["id"]
+    bores = [{"stop": {"occurrence": c, "frame": {"instance": "Clip",
+                                                   "name": "bore"}}}
+             for c in (c1, c2)]
+    src = d.call("add_route", name="Jumper", kind="hose", od_mm=10.0,
+                 wall_mm=2.0, min_bend_radius_mm=40.0, slack_pct=5.0,
+                 nodes=bores)
+    expect(not src.get("error"), src)
+    refused(d, "add_route", "has no Frame on the other side",
+            name="Jumper R", mirror_of={"route": src["id"], "plane": "YZ"})
+    m1 = d.call("add_occurrence", mirror_of={"occurrence": c1,
+                                             "plane": "YZ"})["id"]
+    m2 = d.call("add_occurrence", mirror_of={"occurrence": c2,
+                                             "plane": "YZ"})["id"]
+    right = d.call("add_route", name="Jumper R",
+                   mirror_of={"route": src["id"], "plane": "YZ"})
+    expect(not right.get("error"), right)
+    expect([n["occurrence"] for n in right["nodes"]] == [m1, m2], right)
+    expect(all(n["frame"] == bore_id for n in right["nodes"]), right)
+    for s, m in zip(src["nodes"], right["nodes"]):
+        expect(near(m["at_mm"], [-s["at_mm"][0]] + s["at_mm"][1:], 1e-6),
+               (s, m))
 
 
 def main():
@@ -399,6 +517,7 @@ def main():
         expect(d.call("delete_template", name="bearing seat") == {}, "")
         expect(all(x["template_changed"] is None for x in rows(d)), rows(d))
         published_frames(d, tmp)
+        published_clips_and_mirror(d)
         print("templates_smoke: ok")
     finally:
         app.terminate()

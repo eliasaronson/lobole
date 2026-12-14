@@ -41,7 +41,7 @@ glm::dvec3 ReflectDir(const glm::dvec3& d, const Route::Mirror& m) {
 // names it.
 struct PlacedFrame {
   Connector at;
-  std::string name;  // the Frame feature's name
+  std::string name;  // the Frame's (datumframe::DisplayName)
   std::string where; // "<path>/<frame>", for a message
   glm::dvec3 origin{0.0}, z{0.0};
 };
@@ -70,8 +70,10 @@ std::vector<PlacedFrame> AllFrames(const AssemblyDocument& asmDoc,
       if (!local)
         continue;
       const glm::dmat4 world = root->Rigid() * *local;
-      out.push_back({c, fr->GetName(), leaf.path + "/" + fr->GetName(),
-                     glm::dvec3(world[3]),
+      // A published Frame by "<instance> / <name>": two instances' seats
+      // share the template's name.
+      const std::string name = datumframe::DisplayName(*leaf.part, fr->GetId());
+      out.push_back({c, name, leaf.path + "/" + name, glm::dvec3(world[3]),
                      glm::normalize(glm::dvec3(world[2]))});
     }
   }

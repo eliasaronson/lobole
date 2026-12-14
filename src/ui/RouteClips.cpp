@@ -9,6 +9,7 @@
 
 #include "cad/CADKernel.h"
 #include "core/Angles.h"
+#include "core/DatumFrame.h"
 #include "core/Document.h"
 #include "core/MeshCollide.h"
 #include "core/RouteField.h"
@@ -40,9 +41,19 @@ namespace ui {
 
 namespace {
 
+// The part's own Frame or one its Template instances publish
+// (docs/modeling/templates.md#published-frames), by id.
 const FrameFeature* FrameOf(Document& part, uint64_t id) {
   return id == 0 ? nullptr
-                 : dynamic_cast<const FrameFeature*>(part.FindFeatureById(id));
+                 : dynamic_cast<const FrameFeature*>(
+                       datumframe::FindById(part, id));
+}
+
+// " (Template instance 'Barb', which publishes it, is suppressed)" when
+// Frame `id` is one an instance would publish and does not; empty else.
+std::string Unpublished(const Document& part, uint64_t id) {
+  const std::string why = id == 0 ? "" : datumframe::WhyNotPublished(part, id);
+  return why.empty() ? why : " (" + why + ")";
 }
 
 std::string PartName(const AppState& state, uint64_t partId) {
@@ -126,11 +137,13 @@ std::string ReadClipShape(AppState& state, const ClipPart& clip,
   const std::string name = PartName(state, clip.partId);
   const FrameFeature* bore = FrameOf(*part, clip.frameId);
   if (bore == nullptr)
-    return "the clip's `frame` is no Frame of '" + name +
-           "': name the Frame its bore runs along";
+    return "the clip's `frame` is no Frame of '" + name + "'" +
+           Unpublished(*part, clip.frameId) +
+           ": name the Frame its bore runs along";
   const FrameFeature* seat = FrameOf(*part, clip.seatId);
   if (seat == nullptr)
-    return "the clip needs `seat`: a Frame of '" + name +
+    return "the clip needs `seat`" + Unpublished(*part, clip.seatId) +
+           ": a Frame of '" + name +
            "' on the face it is fixed by, its Z out of that face toward what "
            "it is fixed to";
   const glm::dvec3 bz = glm::normalize(bore->ZAxis());
@@ -646,11 +659,13 @@ std::vector<ClipChoice> ClipPartsFor(AppState& state, const Route& r) {
     Document* part = PartDocById(state, slot.id);
     if (part == nullptr)
       continue;
+    // Its own Frames and those its Template instances publish: a clip
+    // drawn as a template offers its bore and seat as a hand-made one does.
     std::vector<const FrameFeature*> frames;
-    for (int i = 0; i < part->FeatureCount(); i++)
-      if (const auto* f =
-              dynamic_cast<const FrameFeature*>(part->GetFeature(i)))
-        frames.push_back(f);
+    for (const Feature* f : datumframe::Frames(*part))
+      if (const auto* fr = dynamic_cast<const FrameFeature*>(f);
+          fr != nullptr && fr->GetError().empty())
+        frames.push_back(fr);
     for (const FrameFeature* bore : frames) {
       if (!bore->route || bore->route->boreMm.value + 1e-9 < od)
         continue;
@@ -666,7 +681,8 @@ std::vector<ClipChoice> ClipPartsFor(AppState& state, const Route& r) {
         c.part = slot.id;
         c.frame = bore->GetId();
         c.seat = seat->GetId();
-        c.name = slot.name + ": " + bore->GetName();
+        c.name =
+            slot.name + ": " + datumframe::DisplayName(*part, bore->GetId());
         c.boreMm = bore->route->boreMm.value;
         out.push_back(c);
         break;

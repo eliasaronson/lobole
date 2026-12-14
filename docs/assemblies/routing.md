@@ -344,7 +344,10 @@ goes to the other hand of its part when one stands mirrored across the
 plane, otherwise stays on its own part at the reflected point. Nothing
 else is given: its type, section, slack, spans, segments, wires and
 clearance are the source's (`route::DeriveMirror`,
-`src/core/RouteMirror.cpp`).
+`src/core/RouteMirror.cpp`). A stop on a Frame a Template instance
+publishes ([published frames](../modeling/templates.md#published-frames))
+goes to the other hand's Frame of the same id; of several at one place,
+the one of the same `<instance> / <name>` is taken.
 
 It is a route like any other: solved and checked, with a part of its own,
 a BOM row with its length, `route_report` rows. It is also derived:
@@ -354,7 +357,8 @@ the source's type, nodes or slack changes both, and a mirror whose port is
 gone errors naming it. Editing it is refused, naming its source
 (`set_route`, `insert_route_node`, moving or removing a node): edit the
 source. A mirror of a mirror is refused. Its `list_routes` row carries
-`mirror_of`. `tests/route_mirror_smoke.py`, golden
+`mirror_of`. `tests/route_mirror_smoke.py`, `tests/templates_smoke.py` (a route
+between two clips' published bores), golden
 `assembly/v288-route-mirror`.
 
 ## Wires and bundles
@@ -800,6 +804,12 @@ clip_route {route, clip: {part, frame, seat, bolt?},
   naming the rule it breaks when none does; or, without, the ones
   `route_clip_sites` chooses for `on` -- a support with no site refuses the
   call, naming it.
+- **The clip's Frames** (`frame`, `seat`, `bolt`, a spacer's `frame`) may
+  be ones a Template instance of the clip part publishes, by id, name or
+  `{instance, name}` ([published
+  frames](../modeling/templates.md#published-frames)): a clip drawn as a
+  template places as a hand-made one. One whose instance is suppressed or
+  did not build is refused saying so.
 - **Each clip** is an occurrence of the clip part, placed with its bore on
   the run (its Z along it) and its seat on the surface -- on a hose or a
   cable, which follows its clip, the bore's Z is the run's direction
@@ -1403,7 +1413,8 @@ panel `src/ui/RoutePanel.cpp`).
     nothing, Escape or a right click drops it.
 - **A clip joins a run by being dropped on it.** When a gizmo drag of an
   occurrence that moved is let go (`HandleGizmoInput`'s release), each of
-  its Frames lying within a run's diameter of a built run's centreline,
+  its Frames (its Template instances' published ones too) lying within a
+  run's diameter of a built run's centreline,
   and not already one of its stops, is inserted into the nearest such run
   as a stop where it falls (`ui::DropClipsOnRoutes`, `insert_route_node`).
   The insert folds into the drag's own undo step, so one Ctrl+Z takes the
@@ -1483,7 +1494,9 @@ panel `src/ui/RoutePanel.cpp`).
 - **Find clip sites.** Under a route's failing `clip_spacing` row the
   panel offers the clip parts that fit the run (`ui::ClipPartsFor`: a part
   with a Frame whose route bore passes the run's diameter and a Frame
-  square to it standing out from it -- its seat; the tightest bore first)
+  square to it standing out from it -- its seat; the tightest bore first;
+  a Template instance's published Frames count, named "T-clip: Clip /
+  bore")
   and **Find clip sites** (`###route_find_clips_<id>`): `route_clip_sites`
   at the route's own spacing, with that clip, on every placed occurrence
   but the route parts and the clip's own (`ui::FindClipSitesInPanel`). Each
@@ -1649,6 +1662,9 @@ is a port, named "Engine: Barb / seat", and a run dragged onto it ends
 there),
 `defaults/route` (the type from the bore, the refusals without one),
 `routes/dropping_a_clip_on_a_hose_inserts_it`,
+`routes/a_dropped_template_clip_joins_the_hose` (the same with a clip whose
+bore is a published Frame), `routes/a_template_clip_is_offered` (Find clip
+sites offers a template clip and places it on its published bore),
 `routes/dragging_a_clip_reroutes_live` (the live line passes the clip mid-drag
 and the part is untouched until release), `routes/a_via_handle_moves_the_via`,
 `routes/panel_edits_are_undone` and `routes/wire_table_cells_edit_and_undo`;
