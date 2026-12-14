@@ -8,6 +8,7 @@
 #include "core/BodyMode.h"
 #include "core/ElementHistory.h"
 #include "core/Measure.h"
+#include "core/SweepCrossing.h"
 #include "core/features/CurveFeature.h"
 #include "core/features/SketchFeature.h"
 #include "core/sketch/SketchProfile.h"
@@ -84,35 +85,9 @@ CADShape SweepSectionsAlongSpine(const std::vector<TopoDS_Wire>& profiles,
     // Multiple profiles skin a solid through all sections along the spine (the
     // guided-loft path, mirroring FreeCAD's PartDesign Pipe).
     BRepOffsetAPI_MakePipeShell shell(spine);
-    shell.SetTransitionMode(BRepBuilderAPI_RightCorner);
-    if (!guide.IsNull()) {
-      // A guide curve (auxiliary spine) supersedes the frame: it carries the
-      // sections as they travel — the "two directions" sweep/loft.
-      // ContactOnBorder makes them scale to touch the guide; NoContact only
-      // reorients them.
-      shell.SetMode(guide, /*CurvilinearEquivalence=*/Standard_True,
-                    scaleToGuide ? BRepFill_ContactOnBorder
-                                 : BRepFill_NoContact);
-    } else {
-      switch (frame) {
-      case SweepFrame::Frenet:
-        shell.SetMode(/*IsFrenet=*/Standard_True);
-        break;
-      case SweepFrame::CorrectedFrenet:
-        shell.SetMode(/*IsFrenet=*/Standard_False);
-        break;
-      case SweepFrame::Fixed:
-        break; // leave OCC's default discrete trihedron
-      case SweepFrame::Binormal:
-        shell.SetMode(binormal);
-        break;
-      }
-    }
-    for (const TopoDS_Wire& p : profiles) {
-      if (p.IsNull())
-        return CADShape();
-      shell.Add(p);
-    }
+    if (!sweepcheck::Configure(shell, profiles, frame, guide, scaleToGuide,
+                               binormal))
+      return CADShape();
     shell.Build();
     if (!shell.IsDone() || !shell.MakeSolid())
       return CADShape();
@@ -416,6 +391,21 @@ bool SweepFeature::Execute(RegenContext& ctx) {
       SetError(buf);
       return false;
     }
+  }
+
+  // Along any other path, the sections must not run into one another:
+  // the same silence from the sweep and BRepCheck
+  // (docs/modeling/README.md#a-sweep-that-crosses-itself-is-refused).
+  const auto* curve =
+      dynamic_cast<const CurveFeature*>(ctx.FindById(pathSketchId));
+  const bool helical =
+      curve != nullptr && curve->kind == Curve3DKind::Helix && guide.IsNull();
+  if (const std::optional<sweepcheck::Crossing> crossing =
+          helical
+              ? std::nullopt
+              : sweepcheck::CrossesItself({profileWire}, spine, frame, guide)) {
+    SetError(sweepcheck::Sentence(*crossing, "sweep"));
+    return false;
   }
 
   CADShape result = SweepProfileAlongSpine(profileWire, spine, frame, guide);

@@ -1565,9 +1565,10 @@ puts two planted bodies through each tool and fails unless each row
 carries them: a plate whose corner vertex carries 1.5 mm of tolerance past
 the face 1 mm above it (through the kernel cases and the matrix without
 `--deep`), and a 5 mm circle swept along a helix of pitch 3, whose turns
-run through each other -- a `Sweep` builds it (a `Pipe` refuses that
-path, [modeling](../modeling/README.md#3d-curves-sweep-loft-and-pipe)),
-and the plain check passes it (with `--deep`).
+run through each other -- every sweep in the app refuses it
+([modeling](../modeling/README.md#a-sweep-that-crosses-itself-is-refused)),
+so it is a fixture (`tests/fixtures/occ/sweep-coil-turns-meet.brep`), and
+the plain check passes it (with `--deep`).
 ## Finding and naming geometry
 
 - `list_elements {body?, part?, max_faces?, made_by?, role?, entity?, via?, walls?}`

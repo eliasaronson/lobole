@@ -12,9 +12,9 @@ and the action matrix, and each tool's own result row must carry what
   1.5 mm in its BREP, past the face 1 mm above it, which it does not bound:
   a `loose` entry, `max_tolerance_mm` 1.5.
 - `coil`: a 5 mm circle swept along a spline through the points of a helix
-  of pitch 3, its turns running through each other (a `Pipe` refuses that
-  path, and a `Sweep` along the helix itself; along a spline the sweep does
-  not ask). Every face and edge is well formed, so the plain check passes
+  of pitch 3, its turns running through each other
+  (tests/fixtures/occ/sweep-coil-turns-meet.brep: the app's own sweeps
+  refuse it). Every face and edge is well formed, so the plain check passes
   it; the deep check must not.
 
 The kernel cases and the matrix take the deep check only with `--deep`:
@@ -24,7 +24,6 @@ plain check they make anyway), the coil with it.
     geometry_record_smoke.py <designer-binary>
 """
 import json
-import math
 import os
 import shutil
 import subprocess
@@ -40,6 +39,7 @@ for p in (HERE, TOOLS, os.path.join(ROOT, "python")):
 
 from smoke_app import launch  # noqa: E402
 
+COIL = os.path.join(HERE, "fixtures", "occ", "sweep-coil-turns-meet.brep")
 PROBLEMS = []
 
 
@@ -70,30 +70,16 @@ def plant(binary, out):
         with open(os.path.join(out, "loose.brep"), "w") as f:
             f.write(text.replace(mark, "Ve\n1.5\n", 1))
         os.remove(clean)
+        # A Pipe, a Sweep and a Loft along a path all refuse a coil whose
+        # turns meet (docs/modeling/README.md#a-sweep-that-crosses-itself-is-refused),
+        # so the coil is a fixture: MakePipeShell's sweep of the ring along
+        # a spline through the helix's points, written once.
+        coil = os.path.join(out, "coil.brep")
+        shutil.copyfile(COIL, coil)
         d.call("new_project")
-        # A Pipe refuses a helix tighter than the tube, and so does a Sweep
-        # along the helix; along a spline through its points the Sweep does
-        # not ask. The path starts at (11, 0, 0), heading (0, 2 pi 11, 3):
-        # the ring stands square to it there.
-        points = [[11 * math.cos(a), 11 * math.sin(a), 3 * a / (2 * math.pi)]
-                  for a in (2 * math.pi * k / 24 for k in range(37))]
-        helix = d.call("add_feature", feature={
-            "type": "Curve3D", "name": "Helix", "kind": "fit_spline",
-            "points": points})
-        t = (0.0, 2 * math.pi * 11, 3.0)
-        n = math.sqrt(sum(x * x for x in t))
-        ring = d.call("add_feature", feature={
-            "type": "Sketch", "name": "Ring",
-            "plane": {"origin": [11, 0, 0], "normal": [x / n for x in t],
-                      "uAxis": [1, 0, 0]},
-            "entities": [{"type": "circle", "id": 1, "center": [0, 0],
-                          "radius": 2.5}]})
-        d.call("add_feature", feature={
-            "type": "Sweep", "name": "Coil", "profile_id": ring["id"],
-            "path_id": helix["id"]})
+        d.call("import_step", path=coil)
         g = d.call("check_geometry")
         expect(g["valid"], f"the coil passes the plain check: {g['bodies']}")
-        d.call("export_brep", body=0, path=os.path.join(out, "coil.brep"))
 
 
 def body_of(rec):

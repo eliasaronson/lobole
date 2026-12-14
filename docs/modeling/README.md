@@ -629,6 +629,71 @@ interference checks: [holes-and-threads.md](holes-and-threads.md#thread).
   passed it; it was a solid that crosses itself, which only
   `check_geometry {deep: true}` saw (`tests/test_pipe.cpp`).
 
+### A sweep that crosses itself is refused
+
+A Sweep along any path but a helix (the helix has its own check, above), and
+a Loft along a path, a helix included, are refused when the body would cross
+itself, because `MakePipeShell` builds such a body without complaint and
+BRepCheck passes it. Only `check_geometry {deep: true}` sees the crossing.
+`sweepcheck::CrossesItself` (`src/core/SweepCrossing.{h,cpp}`) runs before
+the build and answers in two stages.
+
+- **The path alone.** The sections' reach is how far the profile's
+  boundary lies from the point where it stands on the path. Suppose the path
+  bends no tighter than that reach and never comes back within twice it,
+  further along than half a turn of a bend that tight (the Pipe's test,
+  `sweepcheck::PathSelfApproach`, which the Pipe now shares). Then every
+  section lies in its own disc, square to the path, and no two discs meet.
+  The path is sampled a quarter of the reach apart, and the reach is
+  enlarged by half a step so a gap between samples cannot let a crossing
+  through. Most sweeps are answered here, in well under a millisecond on a
+  line or an arc and a few milliseconds on a spline.
+- **The sweep's own sections.** Otherwise, and always at a sharp corner or
+  with a guide, `MakePipeShell::Simulate` places the sweep's sections a
+  third of the reach apart along the path (at most 801 of them), carried by
+  the sweep's own law, so the frame, the guide and a loft's interpolation
+  are the kernel's. Their boundaries are sampled at matching points: 96
+  round a curved section and each straight edge in four. Three things are
+  then asked:
+  - **A fold.** A point of a section moves back against the way the path
+    goes, meaning the path bends tighter than the section reaches toward the
+    bend's centre.
+  - **A point inside the body.** A point of one section lies inside the
+    body that a stretch two or more bands away sweeps: between the two
+    neighbouring sections' planes, and inside the section interpolated
+    there. This catches two flat strips coiled into each other, whose faces
+    share their planes and whose sides never cross.
+  - **Crossing sides.** Two non-neighbouring triangles of the side mesh
+    cross.
+
+  A mitred corner is modelled as built. Each section near it is cut back to
+  the plane that bisects the corner, and the mitre goes in between, so a
+  frame's corner passes and a leg shorter than the profile is wide does not.
+
+A flat profile wide across a gentle bend passes, which a bounding radius
+would refuse. So do a clock spring's strips that clear their neighbours and
+a profile that reaches nearly to the centre of a bend. The refusals give
+numbers:
+
+- "sweep runs into itself: 11.78 mm along its 15.71 mm path, at (...), the
+  path bends on a 5 mm radius and the profile reaches 5.5 mm toward the
+  bend's centre, so the inside of the bend folds back through itself"
+- "loft runs into itself: at (...) the body swept 0 mm along its 189.1 mm
+  path passes through the body swept 64.78 mm along it"
+
+The agreement test (`tests/test_sweep.cpp`, "The self-crossing check agrees
+with the deep check") builds 24 cases without the check and holds each
+verdict to the deep check of the result: 24 of 24 agree. The cases are
+folds round an arc, hairpins, a looping spline, three clock springs, two
+mitred paths, and circles lofted along a helix.
+
+The check costs nothing measurable on a line, and a few milliseconds when
+the path alone answers on a spline. When the sections are sampled, the
+cost on a spline path is mostly `Simulate`, about 0.5 ms a section: 100-150
+ms for a three-turn clock spring or a loft along a three-turn helix, against
+15-80 ms to build it. A sweep along a helix, a modelled thread's and a
+worm's included, is not asked.
+
 All four share `SweepSectionsAlongSpine` (`SweepFeature.h`). A path or guide
 that gives no spine is reported by `SweepPathError`: when the path feature is
 itself broken (a bent path edited into one that cannot be bent) the consumer

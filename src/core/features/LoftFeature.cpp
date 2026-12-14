@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 #include "core/features/LoftFeature.h"
+#include "core/SweepCrossing.h"
 
 #include "common/Logger.h"
 #include "core/BodyMode.h"
@@ -81,6 +82,15 @@ bool LoftFeature::Execute(RegenContext& ctx) {
         SetError(SweepPathError(ctx, guideId, "loft guide"));
         return false;
       }
+    }
+    // Sections carried along a path can run into one another as a sweep's
+    // can (docs/modeling/README.md#a-sweep-that-crosses-itself-is-refused).
+    if (const std::optional<sweepcheck::Crossing> crossing =
+            sweepcheck::CrossesItself(wires, spine, SweepFrame::CorrectedFrenet,
+                                      guide,
+                                      /*scaleToGuide=*/true)) {
+      SetError(sweepcheck::Sentence(*crossing, "loft"));
+      return false;
     }
     CADShape result =
         SweepSectionsAlongSpine(wires, spine, SweepFrame::CorrectedFrenet,

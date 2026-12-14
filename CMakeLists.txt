@@ -619,6 +619,7 @@ set(core_sources
     src/core/features/ThreadFeature.cpp
     src/core/features/WormFeature.cpp
     src/core/HelicalSweep.cpp
+    src/core/SweepCrossing.cpp
     src/core/WormGear.cpp
     src/core/features/SweepFeature.cpp
     src/core/features/PipeFeature.cpp

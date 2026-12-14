@@ -7,6 +7,7 @@
 #include "core/Angles.h"
 #include "core/BodyMode.h"
 #include "core/ElementHistory.h"
+#include "core/SweepCrossing.h"
 #include "core/features/CurveFeature.h"
 #include "core/features/SweepFeature.h" // ResolveSweepPathWire, SweepProfileAlongSpine
 
@@ -149,93 +150,15 @@ static std::string PipeSpineProblem(const TopoDS_Wire& spine, double radius,
   return {};
 }
 
-// Where a tube of `radius` along `spine` runs through itself: two places on
-// the path closer than the tube's diameter that lie further apart along it
-// than pi r, half a turn of the tightest bend the tube can make
-// (PipeSpineProblem refuses a tighter one). Nearer than that along the path,
-// a bend no tighter than r keeps them 2r apart; further, nothing does: the
-// turns of a helix whose pitch is under the diameter, or a path that comes
-// back past itself. MakePipeShell sweeps such a tube without complaint and
-// BRepCheck passes it; it is a solid that crosses itself. The path is
-// sampled at most r/8 apart (up to 20000 points), so a pair found is
-// nearer than the diameter; one missed is within r/16 of clearing.
-struct SelfApproach {
-  double distance = 0.0;
-  gp_Pnt a, b;
-};
+// Where a tube of `radius` along `spine` runs through itself: the turns of
+// a helix whose pitch is under the diameter, or a path that comes back past
+// itself (sweepcheck::PathSelfApproach). MakePipeShell sweeps such a tube
+// without complaint and BRepCheck passes it; it is a solid that crosses
+// itself.
+using sweepcheck::SelfApproach;
 static std::optional<SelfApproach> PipeSelfApproach(const TopoDS_Wire& spine,
                                                     double radius) {
-  std::vector<BRepAdaptor_Curve> curves;
-  std::vector<double> lengths;
-  double total = 0.0;
-  for (BRepTools_WireExplorer ex(spine); ex.More(); ex.Next()) {
-    if (BRep_Tool::Degenerated(ex.Current()))
-      continue;
-    curves.emplace_back(ex.Current());
-    lengths.push_back(GCPnts_AbscissaPoint::Length(curves.back()));
-    total += lengths.back();
-  }
-  if (total <= 0.0)
-    return std::nullopt;
-  const double step = std::max(radius / 8.0, total / 20000.0);
-  std::vector<gp_Pnt> pts;
-  std::vector<double> at; // arc length from the path's start
-  double before = 0.0;
-  for (size_t k = 0; k < curves.size(); k++) {
-    const int n =
-        std::max(2, static_cast<int>(std::ceil(lengths[k] / step)) + 1);
-    GCPnts_UniformAbscissa uni(curves[k], n);
-    if (uni.IsDone()) {
-      // An edge's direction in the wire does not matter: only the distance
-      // along the path between samples does, and it is the edge's own.
-      for (int i = 1; i <= uni.NbPoints(); i++) {
-        const double u = uni.Parameter(i);
-        pts.push_back(curves[k].Value(u));
-        at.push_back(before + GCPnts_AbscissaPoint::Length(
-                                  curves[k], curves[k].FirstParameter(), u));
-      }
-    }
-    before += lengths[k];
-  }
-  const bool closed = pts.size() > 2 && pts.front().Distance(pts.back()) < 1e-7;
-  const double closer = 2.0 * radius * (1.0 - 1e-9);
-  const double apart = M_PI * radius;
-  // Cells a diameter wide: a pair nearer than that is in neighbouring ones.
-  const double cell = 2.0 * radius;
-  const auto key = [&](const gp_Pnt& p) {
-    const auto c = [&](double v) {
-      return static_cast<int64_t>(std::floor(v / cell)) & 0x1fffff;
-    };
-    return (c(p.X()) << 42) | (c(p.Y()) << 21) | c(p.Z());
-  };
-  std::unordered_map<int64_t, std::vector<size_t>> grid;
-  for (size_t i = 0; i < pts.size(); i++)
-    grid[key(pts[i])].push_back(i);
-  std::optional<SelfApproach> best;
-  for (size_t i = 0; i < pts.size(); i++) {
-    for (int dx = -1; dx <= 1; dx++)
-      for (int dy = -1; dy <= 1; dy++)
-        for (int dz = -1; dz <= 1; dz++) {
-          const gp_Pnt q(pts[i].X() + dx * cell, pts[i].Y() + dy * cell,
-                         pts[i].Z() + dz * cell);
-          const auto it = grid.find(key(q));
-          if (it == grid.end())
-            continue;
-          for (const size_t j : it->second) {
-            if (j <= i)
-              continue;
-            double along = std::abs(at[j] - at[i]);
-            if (closed)
-              along = std::min(along, total - along);
-            if (along <= apart)
-              continue;
-            const double d = pts[i].Distance(pts[j]);
-            if (d < closer && (!best || d < best->distance))
-              best = SelfApproach{d, pts[i], pts[j]};
-          }
-        }
-  }
-  return best;
+  return sweepcheck::PathSelfApproach(spine, radius);
 }
 
 CADShape PipeOuterSolid(const RegenContext& ctx, uint64_t pathId,
