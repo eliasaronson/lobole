@@ -1006,6 +1006,45 @@ bool MotionPlaybackLocal(AppState& state, const Occurrence& root,
   return true;
 }
 
+// --- Holds -------------------------------------------------------------------
+
+std::string WhyNotMotionHolds(AppState& state, const MotionStudy& study,
+                              const std::vector<MotionHold>& holds) {
+  if (!state.assembly)
+    return "no assembly tab is active";
+  MotionStudy probe = study;
+  probe.holds = holds;
+  for (size_t k = 0; k < holds.size(); k++)
+    if (std::string why = motion::WhyNotHold(*state.assembly, probe, k,
+                                             PartResolverFor(state),
+                                             AssemblyResolverFor(state));
+        !why.empty())
+      return why;
+  return {};
+}
+
+bool SetMotionHolds(AppState& state, uint64_t studyId,
+                    std::vector<MotionHold> holds, std::string* error) {
+  const auto fail = [&](std::string why) {
+    if (error)
+      *error = std::move(why);
+    return false;
+  };
+  if (!state.assembly)
+    return fail("no assembly tab is active");
+  MotionStudy* s = state.assembly->FindMotionStudyById(studyId);
+  if (s == nullptr)
+    return fail("no motion study " + std::to_string(studyId));
+  if (std::string why = WhyNotMotionHolds(state, *s, holds); !why.empty())
+    return fail(std::move(why));
+  SnapshotAssembly(state);
+  s = state.assembly->FindMotionStudyById(studyId);
+  s->holds = std::move(holds);
+  DropMotionResult(state, studyId);
+  state.assembly->BumpVersion();
+  return true;
+}
+
 // --- Nearest approach as a job ----------------------------------------------
 
 namespace {

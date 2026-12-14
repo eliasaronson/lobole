@@ -883,6 +883,92 @@ std::string OccurrenceLabel(const AppState& state,
 
 namespace {
 
+// A study's holds (docs/assemblies/README.md#holding-a-second-mate): a row
+// per hold -- the mate, its value in its own unit, Remove -- and an Add
+// that holds a mate where it stands. Each change goes through
+// SetMotionHolds, which refuses with the words set_motion_study uses, and
+// a refusal stays under the rows until the next change.
+void DrawMotionHolds(AppState& state, MotionStudy& sel) {
+  ImGui::TextDisabled("Holds");
+  const std::vector<MotionHold> had = sel.holds;
+  const auto apply = [&](std::vector<MotionHold> holds) {
+    std::string err;
+    if (SetMotionHolds(state, sel.id, std::move(holds), &err))
+      state.motionHoldRefusal.clear();
+    else
+      state.motionHoldRefusal = err;
+  };
+  std::optional<std::vector<MotionHold>> change;
+  for (size_t k = 0; k < had.size(); k++) {
+    const MotionHold& h = had[k];
+    const bool rot = h.dof == MateDof::Rotation;
+    const std::string id = std::to_string(k);
+    LeftLabel(MateLabelAt(state, h.path, h.mate).c_str());
+    double v = rot ? angles::ToDegrees(h.value) : h.value;
+    const float removeW = ButtonWidth("Remove");
+    ImGui::SetNextItemWidth(
+        std::max(40.0f, ImGui::GetContentRegionAvail().x - removeW -
+                            ImGui::GetStyle().ItemSpacing.x));
+    if (ExprInputDouble(state, ("###motion_hold_value_" + id).c_str(), &v,
+                        rot ? "%.4g deg" : "%.4g mm") &&
+        std::isfinite(v)) {
+      std::vector<MotionHold> next = had;
+      next[k].value = rot ? angles::ToRadians(v) : v;
+      if (next[k].value != h.value)
+        change = std::move(next);
+    }
+    ImGui::SameLine();
+    if (ImGui::SmallButton(("Remove###motion_hold_remove_" + id).c_str())) {
+      std::vector<MotionHold> next = had;
+      next.erase(next.begin() + static_cast<std::ptrdiff_t>(k));
+      change = std::move(next);
+    }
+    // A hold that no longer stands (its mate deleted, the configuration
+    // now holding it) says so on its row, as the run would refuse it.
+    if (const std::string whyNot =
+            motion::WhyNotHold(*state.assembly, sel, k, PartResolverFor(state),
+                               AssemblyResolverFor(state));
+        !whyNot.empty())
+      ImGui::TextColored(ImVec4(0.9f, 0.4f, 0.4f, 1.0f), "%s", whyNot.c_str());
+  }
+  // Add: any mate that turns or slides, held where it stands now. The
+  // driver and the mates already held are listed too, and refused in words,
+  // as the RPC refuses them.
+  LeftLabel("Hold");
+  if (ImGui::BeginCombo("###motion_hold_add", "Add a hold...")) {
+    for (const DofMateChoice& c : DofMateChoices(state))
+      for (const bool turn : {true, false}) {
+        if (turn ? !c.rotation : !c.offset)
+          continue;
+        std::string key = std::to_string(c.mate);
+        if (!c.path.empty())
+          key = std::to_string(c.path.front()) + "_" + key;
+        const std::string item =
+            c.label +
+            (c.rotation && c.offset ? (turn ? " (turn)" : " (slide)") : "") +
+            "###motion_hold_add_" + key + (turn ? "_r" : "_o");
+        if (ImGui::Selectable(item.c_str(), false)) {
+          MotionHold h;
+          h.mate = c.mate;
+          h.path = c.path;
+          h.dof = turn ? MateDof::Rotation : MateDof::Offset;
+          h.value = assembly::MateDofAt(*state.assembly, c.path, c.mate, h.dof,
+                                        AssemblyResolverFor(state))
+                        .value_or(0.0);
+          std::vector<MotionHold> next = had;
+          next.push_back(std::move(h));
+          change = std::move(next);
+        }
+      }
+    ImGui::EndCombo();
+  }
+  if (change)
+    apply(std::move(*change));
+  if (!state.motionHoldRefusal.empty())
+    ImGui::TextColored(ImVec4(0.9f, 0.4f, 0.4f, 1.0f), "%s",
+                       state.motionHoldRefusal.c_str());
+}
+
 // The Motion window's Nearest approach (docs/assemblies/README.md
 // #nearest-approach-over-a-motion): the study's moving parts against every
 // visible one, as a `motion_clearance` job. While it runs the button is its
@@ -1062,6 +1148,8 @@ void DrawMotionBody(AppState& state) {
       motion::WhyNot(asmDoc, *sel, AssemblyResolverFor(state));
   if (!why.empty())
     ImGui::TextColored(ImVec4(0.9f, 0.4f, 0.4f, 1.0f), "%s", why.c_str());
+
+  DrawMotionHolds(state, *sel);
 
   // The scrub: live, no snapshot.
   LeftLabel("Pose");

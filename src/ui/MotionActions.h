@@ -70,6 +70,18 @@ bool StartMotionRun(AppState& state, uint64_t studyId, std::string* error,
 motion::Result RunMotionNow(AppState& state, uint64_t studyId,
                             JobStart* job = nullptr);
 
+// --- Holds (docs/assemblies/README.md#holding-a-second-mate) ---------------
+//
+// Why `holds` cannot stand on `study` (motion::WhyNotHold for each, as the
+// run checks them), or empty. The Motion window and set_motion_study refuse
+// with the same words.
+std::string WhyNotMotionHolds(AppState& state, const MotionStudy& study,
+                              const std::vector<MotionHold>& holds);
+// Replace the study's holds: checked first (nothing changes on a refusal,
+// `error` says why), then one undo step, the stored result dropped.
+bool SetMotionHolds(AppState& state, uint64_t studyId,
+                    std::vector<MotionHold> holds, std::string* error);
+
 // --- Nearest approach as a job
 // (docs/assemblies/README.md#nearest-approach-over-a-motion) ----------------
 //

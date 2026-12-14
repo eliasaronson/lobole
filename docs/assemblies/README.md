@@ -987,6 +987,16 @@ touched. `holds: []` holds none. Refused, each naming what can be held
 - a DOF the study's configuration, or the placement's own, already holds;
 - the same DOF held twice.
 
+**In the Motion window** each hold is a row under the driver: the mate by
+name ("Pump / camshaft" inside a flexible placement), its value in its
+own unit (deg or mm, an expression allowed), and Remove. **Hold** adds
+any mate that turns or slides -- a cylindrical as its turn or its slide --
+held where it stands now. Every change goes through `ui::SetMotionHolds`
+(`src/ui/MotionActions.cpp`), one undo step, checked by `WhyNotHold` as
+`set_motion_study` checks it: a refusal changes nothing and its words stay
+under the rows until the next change, and a hold that no longer stands
+(its mate deleted) says why on its own row.
+
 A check over several such studies takes them all
 ([over several studies](../requirements/README.md#over-several-studies)).
 

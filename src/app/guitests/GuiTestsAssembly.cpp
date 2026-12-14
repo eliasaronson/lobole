@@ -1071,6 +1071,144 @@ void RegisterAssemblyGuiTests(ImGuiTestEngine* engine) {
     IM_CHECK(!s_App->motionToolOpen);
   };
 
+  // Holds in the Motion window (docs/assemblies/README.md
+  // #holding-a-second-mate): a study driving a crank holds a slide at a
+  // value -- added from the combo where it stands, edited in its row,
+  // refused visibly when it names the driver, removed -- and its Nearest
+  // approach runs as a job and lands its pairs.
+  t = IM_REGISTER_TEST(engine, "assembly",
+                       "a_motion_study_holds_a_second_mate");
+  t->TestFunc = [](ImGuiTestContext* ctx) {
+    ctx->SetRef("//##MainMenuBar");
+    AddFixtureBox(ctx);
+    ctx->Yield();
+    const uint64_t partId = s_App->parts[0].id;
+    const size_t asmIdx = ui::AddAssembly(*s_App, "Held");
+    ui::SetActivePart(*s_App, asmIdx);
+    glm::dvec3 lo, hi;
+    ui::PartDocById(*s_App, partId)
+        ->GetBodies()[0]
+        .shape.GetBoundingBox(lo, hi);
+    const double h = hi.z - lo.z;
+    Occurrence base;
+    base.name = "Base";
+    base.partId = partId;
+    base.fixed = true;
+    const uint64_t baseOcc = s_App->assembly->AddOccurrence(base);
+    Occurrence arm;
+    arm.name = "Arm";
+    arm.partId = partId;
+    const uint64_t armOcc = s_App->assembly->AddOccurrence(arm);
+    Occurrence block;
+    block.name = "Block";
+    block.partId = partId;
+    const uint64_t blockOcc = s_App->assembly->AddOccurrence(block);
+    const auto mate = [&](MateType type, const char* name, uint64_t b,
+                          double offset) {
+      Mate m;
+      m.type = type;
+      m.name = name;
+      m.a.occurrenceId = baseOcc;
+      m.a.anchor.origin = true;
+      m.b.occurrenceId = b;
+      m.b.anchor.origin = true;
+      m.flipped = false;
+      m.offset = offset;
+      return s_App->assembly->AddMate(m);
+    };
+    // The arm turns above the base (by the base's own height), the block
+    // slides along the base's axis.
+    const uint64_t axle = mate(MateType::Revolute, "axle", armOcc, h + 1.0);
+    const uint64_t slide = mate(MateType::Slider, "slide", blockOcc, 0.0);
+    ui::SolveActiveAssembly(*s_App);
+    ctx->Yield(3);
+
+    ToolbarClick(ctx, "###tb_asm_motion");
+    ctx->Yield(2);
+    ctx->ItemClick("//Motion###ToolWindow/###motion_add");
+    ctx->Yield(2);
+    IM_CHECK_EQ(s_App->assembly->GetMotionStudies().size(), (size_t)1);
+    const uint64_t sid = s_App->assembly->GetMotionStudies()[0].id;
+    const auto study = [&] {
+      return s_App->assembly->FindMotionStudyById(sid);
+    };
+    IM_CHECK_EQ(study()->driverMate, axle);
+    IM_CHECK(study()->holds.empty());
+
+    // Add: the slide, held where it stands (its offset now), one undo step.
+    const size_t undo0 = s_App->assemblyHistory.undo.size();
+    const double stands = s_App->assembly->FindMateById(slide)->offset;
+    ctx->SetRef("//Motion###ToolWindow");
+    ctx->ComboClick(("###motion_hold_add/###motion_hold_add_" +
+                     std::to_string(slide) + "_o")
+                        .c_str());
+    ctx->Yield(2);
+    IM_CHECK_EQ(study()->holds.size(), (size_t)1);
+    IM_CHECK_EQ(study()->holds[0].mate, slide);
+    IM_CHECK(study()->holds[0].dof == MateDof::Offset);
+    IM_CHECK(std::abs(study()->holds[0].value - stands) < 1e-9);
+    IM_CHECK_EQ(s_App->assemblyHistory.undo.size(), undo0 + 1);
+    IM_CHECK(s_App->motionHoldRefusal.empty());
+
+    // Edit its value in its row, mm.
+    ctx->ItemInputValue("###motion_hold_value_0", "7.5");
+    ctx->Yield(2);
+    IM_CHECK(std::abs(study()->holds[0].value - 7.5) < 1e-9);
+
+    // The driver cannot be held: refused in the RPC's words, shown under
+    // the rows, and nothing changes.
+    ctx->ComboClick(
+        ("###motion_hold_add/###motion_hold_add_" + std::to_string(axle) + "_r")
+            .c_str());
+    ctx->Yield(2);
+    IM_CHECK_EQ(study()->holds.size(), (size_t)1);
+    ctx->LogInfo("refusal: %s", s_App->motionHoldRefusal.c_str());
+    IM_CHECK(s_App->motionHoldRefusal.find("driver") != std::string::npos);
+    // ...and the same DOF twice.
+    ctx->ComboClick(("###motion_hold_add/###motion_hold_add_" +
+                     std::to_string(slide) + "_o")
+                        .c_str());
+    ctx->Yield(2);
+    IM_CHECK_EQ(study()->holds.size(), (size_t)1);
+    IM_CHECK(!s_App->motionHoldRefusal.empty());
+
+    // The run holds it: the block stands at 7.5 at every sample.
+    ctx->ItemClick("###motion_preview");
+    IM_CHECK(WaitFor(ctx, "the held run", [&] {
+      return !ui::BackgroundJobRunning(*s_App, "motion") &&
+             ui::MotionResultFor(*s_App, sid) != nullptr &&
+             !ui::MotionResultStale(*s_App, sid);
+    }));
+    {
+      const motion::Result* r = ui::MotionResultFor(*s_App, sid);
+      IM_CHECK(r != nullptr && r->error.empty());
+      for (const motion::Sample& smp : r->samples)
+        for (const motion::Sample::MateValue& mv : smp.mates)
+          if (mv.mate == slide)
+            IM_CHECK(std::abs(mv.offset - 7.5) < 1e-6);
+    }
+
+    // Nearest approach: a job, its bar while it runs, its pairs once it
+    // lands.
+    ctx->ItemClick("###motion_nearest");
+    IM_CHECK(WaitFor(ctx, "the nearest approach", [&] {
+      return !ui::BackgroundJobRunning(*s_App, "motion_clearance") &&
+             s_App->motionClearanceLast != nullptr;
+    }));
+    IM_CHECK(s_App->motionClearanceStudy == sid);
+    ctx->LogInfo("nearest: %s", s_App->motionClearanceLast->error.c_str());
+    IM_CHECK(s_App->motionClearanceLast->error.empty());
+
+    // Remove: no holds, the refusal gone with the next change.
+    ctx->ItemClick("###motion_hold_remove_0");
+    ctx->Yield(2);
+    IM_CHECK(study()->holds.empty());
+    IM_CHECK(s_App->motionHoldRefusal.empty());
+    ctx->SetRef("//##MainMenuBar");
+    ctx->ItemClick("//Motion###ToolWindow/###motion_close");
+    ctx->Yield(2);
+  };
+
   // Export animation (docs/assemblies/README.md#motion-video): the button
   // films the study, and each frame is the 3D VIEW — the model at the
   // viewport's size and aim — not the window with its panels. Only a
