@@ -1970,11 +1970,20 @@ spacer's way there, and a stand-off from a tube behind the firewall
 crossed both its sheets (docs/assemblies/routing.md#known-limits). Only
 a welded stand-off's foot may dip into its own tube, up to 1 mm3 (it
 leans with the line: the edge under the weld, as `stage_car_checks`
-DESIGNED reads it). A bolt through a panel has a nut and washer behind,
-else the nut alone, else none and the last layer tapped; under the pedal
-box's tray none of the three fits (the floor closeout's slope meets the
-washer and the nut, and at 1.5 mm it takes no thread), so a line there
-is clipped on another body or not at all. `car.json` `build.systems.clips` lists each clip,
+DESIGNED reads it). What can be told before a clip is placed is told
+first, since a placement is a route solve and the car's (4-13 s) and
+one taken back is lost: the spacer's way is cast along six rays
+(`spacer_way`; one crossing the TS duct refuses the site), and the
+bolt's axis through a panel is read off one `ray_cast` from where the
+bolt would bear (`bolt_axis`): where the panels it clamps end, a body
+within an M5's 50 mm beyond (a frame tube under the pedal box's tray,
+the seat behind the firewall) would be taken into the stack, so the
+bolt goes in from behind -- its head on the panel's far face, the nut on
+the clip's ear -- when the gap holds a screw and a nut, and the site is
+refused when it does not. Otherwise a nut and washer behind, else the
+nut alone, else the last layer tapped when it is 5 mm or more. Each is
+still checked placed, as above; a pair the meshes already prove apart
+(their distance past both deflections) is not asked exactly. `car.json` `build.systems.clips` lists each clip,
 its stand-off and fastener, the supports no made part holds (each with
 every site tried and why it was refused) and each route's checks after.
 **The loom's run from the dash's breakout aft along the TS duct has no

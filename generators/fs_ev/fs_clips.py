@@ -459,6 +459,24 @@ def place(d, kind, rid, row, keep_clear=None, log=print):
     if how == "weld":
         q["fasten"] = {"size": "M5", "standard": "iso4762"}
     d.call("set_active_part", part="Car")
+    pred = None
+    if how in ("weld", "block"):
+        way = spacer_way(d, c, S, hand, kind.rigid)
+        if way:
+            # (named as _meets names it: the next site is tried)
+            raise RuntimeError(f"clip_route: its spacer's way to the "
+                               f"clip crosses {way}")
+    if how != "weld":
+        # the bolt through the panel, decided on its axis before the clip
+        # is placed (placing one is a route solve and the car's: seconds)
+        pred = predicted_bolt(c, S, hand, kind.rigid)
+        ax = bolt_axis(d, *pred)
+        if not bolt_order(ax):
+            ro = ax["runs_on"]
+            raise RuntimeError(
+                f"clip_route: its bolt: past {ax['last']['occurrence']} the "
+                f"axis runs on {ro['gap_mm']:.1f} mm into {ro['occurrence']}"
+                f" ({ro['body']}), too near to put a screw in from behind")
     ids0 = _occ_ids(d)
     a = d.request("clip_route", q, timeout=1800)
     pc = a["clips"][0]
@@ -495,31 +513,48 @@ def place(d, kind, rid, row, keep_clear=None, log=print):
         # bolted through the panel: the ear's hole is the clip's, the
         # panel (and a block) drilled under it, a nut on the far face
         bf = bolt_frame(d, pc["occurrence"], S, hand)
-        # (a nut and its washer behind, else the nut alone, else none, the
-        # last layer tapped: under a tray what lies just below may leave
-        # no room for a nut)
-        for back in ("washer", "nut", "tapped"):
-            q_ = {"through": {"occurrence": pc["occurrence"],
-                              "at_mm": [float(v) for v in bf[0]],
-                              "direction": [float(v) for v in bf[1]]},
-                  "holes": "drill", "standard": "iso4762", "size": "M5"}
+        # (the prediction the site was judged on, against the clip placed)
+        out["bolt_predicted_off_mm"] = round(float(np.linalg.norm(
+            bf[0] - pred[0])), 2)
+        ax = bolt_axis(d, bf[0], bf[1])
+        if not bolt_order(ax):
+            d.request("undo", {})
+            raise RuntimeError("clip_route: its bolt: as placed, the axis "
+                               f"runs on past {ax['last']['occurrence']}")
+        for back in bolt_order(ax):
+            if back.startswith("behind"):
+                # the head on the panel's far face, the nut on the ear
+                ids = _ids_of(d, ax["last"]["occurrence"])
+                q_ = {"through": {"occurrence": ids[0],
+                                  "inner_path": ids[1:],
+                                  "at_mm": [float(v) for v in ax["far_mm"]],
+                                  "direction": [float(-v) for v in bf[1]]}}
+            else:
+                q_ = {"through": {"occurrence": pc["occurrence"],
+                                  "at_mm": [float(v) for v in bf[0]],
+                                  "direction": [float(v) for v in bf[1]]}}
+            q_.update({"holes": "drill", "standard": "iso4762",
+                       "size": "M5"})
             if back != "tapped":        # (no nut: the last layer tapped)
-                q_.update(nut="iso4032", washer_under_nut=back == "washer")
+                q_.update(nut="iso4032",
+                          washer_under_nut=back.endswith("washer"))
+            last = back == bolt_order(ax)[-1]
             try:
                 f = d.request("fit_fastener", q_, timeout=600)
             except (Exception, SystemExit) as e:      # noqa: BLE001 - tried again
-                # no bolt through there: the clip (clip_route's one undo
-                # step) goes, and the next site is tried
-                d.call("set_active_part", part="Car")
+                # no bolt through there from the clip's side: the clip
+                # (clip_route's one undo step) goes, and the next site is
+                # tried; from behind, the clip's side is tried next
+                if back.startswith("behind") and not last:
+                    continue
                 d.request("undo", {})
                 raise RuntimeError(f"clip_route: its bolt: {e}") from e
             bolt = sorted(_occ_ids(d) - ids1)
             hit = _meets(d, bolt, c["at_mm"])
-            d.call("set_active_part", part="Car")
             if not hit:
                 break
             d.request("undo", {})               # fit_fastener's step
-            if back == "tapped":
+            if last:
                 d.request("undo", {})           # and clip_route's
                 raise RuntimeError(f"clip_route: its bolt meets {hit}")
         out["fasteners"] = f.get("fasteners") or f.get("occurrence")
@@ -543,24 +578,51 @@ AROUND = ["Frame (car)/Frame", "Cockpit (car)/Firewall insulator (FR4, "
           "Cockpit (car)/Seat"]
 NEAR_PLACED = 150.0   # mm: a clip placed this near is checked against
 PLACED = []           # (occurrence, site) of each clip and spacer placed
+_TREE = {}            # a leaf's path in Car -> its id chain (_ids_of)
+
+
+def _ids_of(d, path):
+    """The id chain of the leaf at `path` in Car (the root occurrence's id
+    first), as fit_fastener's `through` takes it."""
+    if not _TREE:
+        import fs_mount as FM
+        for k, lf in FM.Tree(d, "Car").leaves.items():
+            _TREE[k] = [int(i) for i in lf["ids"]]
+    return _TREE[path]
 
 
 WELD_DIP = 1.0   # mm3: a welded stand-off's foot in its tube
 
 
 def _occ_ids(d):
-    d.call("set_active_part", part="Car")
+    """The ids of `Car`'s occurrences (the caller has `Car` active)."""
     return {o["id"] for o in d.call("list_occurrences")["occurrences"]}
+
+
+def _apart(d, a, b):
+    """Whether the meshes prove a and b apart: their distance on the meshes
+    past both deflections (`tolerance_mm`), so the exact distance is above
+    0 and no overlap can be there. Asked first because a named exact pair
+    measures the exact distance even when the meshes settle it: 0.1-0.6 s
+    against the frame or a firewall, 6-90 ms on the meshes; most pairs a
+    clip is asked about are far apart."""
+    r = d.call("interference", a=a, b=b, mode="mesh")
+    dist, tol = r.get("distance_mm"), r.get("tolerance_mm")
+    return (r.get("state") == "clear" and dist is not None and tol is not None
+            and float(dist) > float(tol))
 
 
 def _meets(d, occs, at, weld=False):
     """The first body (AROUND, or a clip placed within NEAR_PLACED) one of
-    occs overlaps by more than a trace (exact), else None."""
+    occs overlaps by more than a trace (exact), else None. A pair the meshes
+    prove apart (_apart) is not asked exactly."""
     at = np.asarray(at, float)
     near = [o for o, p in PLACED if np.linalg.norm(p - at) < NEAR_PLACED]
     for o in occs:
         for b in AROUND + near:
             try:
+                if _apart(d, o, b):
+                    continue
                 r = d.call("interference", a=o, b=b)
             except Exception:       # noqa: BLE001 - not in this car
                 continue
@@ -572,6 +634,125 @@ def _meets(d, occs, at, weld=False):
             if r.get("clash") and v > dip:
                 return f"{b} ({float(r['volume_mm3']):.1f} mm3)"
     return None
+
+
+M5_LONGEST = 50.0   # mm: ISO 4762 M5 is made to 50: fit_fastener's stack
+                    # goes on across a gap shorter than that
+M5_ENGAGE = 5.0     # mm: the thread an M5 needs in a tapped last layer
+M5_INSERT = 10.0    # mm: past the stack, a head and a nut's height: room to
+                    # put a screw in from behind
+TOUCH = 0.5         # mm: layers this near are one stack
+
+
+def predicted_bolt(c, S, hand, rigid):
+    """Where the bolt of a clip of size S at candidate c would bear and
+    point, before it is placed: the clip's bore frame (ClipBoreFrame) maps
+    its X to n x t and its Y to n (n the surface's normal toward the run, t
+    the run's direction, turned square to n on a flexible run), its bore
+    the reach off the surface when it seats, else on the run."""
+    n = np.asarray(c["normal"], float)
+    t = np.asarray(c["direction"], float)
+    if not rigid:
+        t = t - (t @ n) * n
+    t = t / max(np.linalg.norm(t), 1e-12)
+    bore = (np.asarray(c["foot_mm"], float) + n * reach(S)
+            if float(c.get("stand_off_mm") or 0.0) <= 0.0
+            else np.asarray(c["at_mm"], float))
+    head = bore + hand * bolt_at(S) * np.cross(n, t) + (-reach(S) + CLIP_T) * n
+    return head, -n
+
+
+def spacer_way(d, c, S, hand, rigid):
+    """What a spacer under candidate c would pass through on its way to the
+    clip, the body it stands on aside: rays from where its top would be
+    back toward the surface, on its axis and near its edges (its post or
+    block in the clip's frame, predicted_bolt's). clip_route judges the
+    clip at the site and not the spacer, and a spacer through a duct beside
+    a tube is a committed placement taken back; a ray finds most of them
+    first. The exact check (_meets) still judges each placed one. Returns
+    the first body crossed ("occurrence (body)"), else None."""
+    st = float(c.get("stand_off_mm") or 0.0)
+    if st <= 1.0 or c.get("foot_mm") is None:
+        return None
+    n = np.asarray(c["normal"], float)
+    t = np.asarray(c["direction"], float)
+    if not rigid:
+        t = t - (t @ n) * n
+    t = t / max(np.linalg.norm(t), 1e-12)
+    y = hand * np.cross(n, t)
+    top = np.asarray(c["foot_mm"], float) + n * st
+    hb = bolt_at(S)
+    for du, dv in ((0.0, 0.0), (0.4 * WIDTH, 0.0), (-0.4 * WIDTH, 0.0),
+                   (0.0, -0.8 * POST_R), (0.0, hb), (0.0, hb + 0.8 * EAR)):
+        o = top + du * t + dv * y
+        r = d.call("ray_cast", origin_mm=[float(v) for v in o],
+                   direction=[float(v) for v in -n], all=True,
+                   max_mm=st - 0.3)
+        for h in r.get("hits") or []:
+            if h.get("occurrence") != c["on"]:
+                return f"{h.get('occurrence')} ({h.get('body')})"
+    return None
+
+
+def bolt_axis(d, head, dirn):
+    """What the bolt's axis crosses from its head (the clip's ear and a
+    spacer are drilled: their holes pass it), as one ray answers: the
+    layers in order {occurrence, body, enter, exit}; the stack the bolt
+    clamps (the first layer and every one within TOUCH of the one before),
+    its far face `far_mm` and last layer; and `runs_on`, the next body past
+    the stack within an M5's span, which fit_fastener's stack would take in
+    across the gap (a frame tube under a tray, the seat behind the
+    firewall): no joint a clip's M5 makes from its own side. `behind` says
+    whether a screw goes in from the far face (the gap past the stack holds
+    the stack, a head and a nut)."""
+    r = d.call("ray_cast", origin_mm=[float(v) for v in head],
+               direction=[float(v) for v in dirn], all=True,
+               max_mm=3.0 * M5_LONGEST)
+    layers, open_ = [], {}
+    for h in r.get("hits") or []:
+        k = (h.get("occurrence"), h.get("body"))
+        if k in open_:
+            lay = open_.pop(k)
+            lay["exit"] = float(h["distance_mm"])
+            layers.append(lay)
+        else:
+            open_[k] = {"occurrence": k[0], "body": k[1],
+                        "enter": float(h["distance_mm"])}
+    layers.sort(key=lambda x: x["enter"])
+    out = {"layers": layers, "runs_on": None, "behind": False,
+           "last": None, "far_mm": None, "thick_mm": 0.0}
+    if not layers:
+        return out
+    stack = [layers[0]]
+    for lay in layers[1:]:
+        if lay["enter"] - stack[-1]["exit"] <= TOUCH:
+            stack.append(lay)
+        else:
+            gap = lay["enter"] - stack[-1]["exit"]
+            if gap <= M5_LONGEST:
+                out["runs_on"] = {"occurrence": lay["occurrence"],
+                                  "body": lay["body"], "gap_mm": gap}
+            out["behind"] = gap >= stack[-1]["exit"] + M5_INSERT
+            break
+    else:
+        out["behind"] = True
+    end = stack[-1]
+    out["last"] = end
+    out["thick_mm"] = end["exit"] - end["enter"]
+    out["far_mm"] = np.asarray(head, float) + np.asarray(dirn, float) * \
+        end["exit"]
+    return out
+
+
+def bolt_order(ax):
+    """The bolts tried, from the axis (bolt_axis): from the clip's side a
+    nut with its washer, the nut alone, the last layer tapped (only one an
+    M5's thread fits); where the axis runs on past the stack, from behind
+    (the head on the stack's far face, the nut on the ear) or nothing."""
+    if ax["runs_on"]:
+        return ("behind washer", "behind nut") if ax["behind"] else ()
+    return ("washer", "nut") + (
+        ("tapped",) if ax["thick_mm"] >= M5_ENGAGE else ())
 
 
 def bolt_frame(d, occ, S, hand=1):
@@ -648,6 +829,7 @@ def place_routes(d, D, log=print):
     out = {"clips": [], "unsupported": [], "errors": [], "routes": {}}
     ex = D.get("no_clip_members") or []
     PLACED.clear()
+    _TREE.clear()
 
     def spacing_fails(rn):
         rt = next(x for x in d.call("list_routes")["routes"]
