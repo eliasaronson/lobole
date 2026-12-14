@@ -757,8 +757,15 @@ bool SeatGrommet(AssemblyDocument& asmDoc, const Resolved& m,
   occ->attachSearched = true; // seated by the opening, not on a hole found
   occ->attachError.clear();
   occ->attachWarning.clear();
-  occ->position = glm::dvec3(world[3]);
-  occ->orientation = glm::normalize(glm::quat_cast(glm::dmat3(world)));
+  // (settled as a solve's pose is: within a nanometre of the saved pose
+  // it is written as saved, so a reopened car does not read as moved)
+  glm::dvec3 pos;
+  glm::dquat q;
+  assembly::DecomposeRigid(world, pos, q);
+  if (assembly::PoseToWrite(pos, q, asmDoc, *occ)) {
+    occ->position = pos;
+    occ->orientation = q;
+  }
   return true;
 }
 

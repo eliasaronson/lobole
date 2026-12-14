@@ -1142,6 +1142,31 @@ TEST_CASE("A grommet makes the hole its panel_hole_mm, is seated at the "
   CHECK_THAT(l2.radius, WithinAbs(10.0, 1e-9));
 }
 
+TEST_CASE("A grommet seated back where the project saved it is written as "
+          "saved, bit for bit",
+          "[opening][route]") {
+  Rig r;
+  const uint64_t g = PlaceGrommet(r, 12.0, 20.0);
+  std::string why;
+  const uint64_t id = ui::AddOpening(r.state, Grommeted(r, g), &why);
+  INFO(why);
+  REQUIRE(id != 0);
+  Occurrence* gr = r.state.assembly->FindById(g);
+  const glm::dvec3 savedPos = gr->position;
+  const glm::dquat savedRot = gr->orientation;
+  r.state.assembly->SettlePoses();
+  // The hose away and back: the grommet rides up with it and returns to a
+  // seat a few ULP off the saved one, which it takes exactly.
+  r.state.assembly->FindById(r.occBlock)->position = {300, 40, 0};
+  ui::SolveActiveAssembly(r.state);
+  CHECK(r.state.assembly->FindById(g)->position != savedPos);
+  r.state.assembly->FindById(r.occBlock)->position = {300, 0, 0};
+  ui::SolveActiveAssembly(r.state);
+  gr = r.state.assembly->FindById(g);
+  CHECK(gr->position == savedPos);
+  CHECK(gr->orientation == savedRot);
+}
+
 TEST_CASE("A grommet too small for the run fails its fit; one with a "
           "clearance, a shape or a study is refused",
           "[opening][route]") {
