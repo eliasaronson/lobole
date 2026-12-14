@@ -10,7 +10,8 @@ per suite: the same files reuse everything; docs or a test file leave the
 headless suite to the subset they reach and reuse the rest; code anywhere
 runs the headless and GUI suites whole, and the heavy suites whose ground it
 is; another toolchain, a tree the repository lacks, or --release with any
-difference reuses nothing.
+difference reuses nothing; a pass without freed memory filled stands for
+no suite that runs designer_tests (a merge fills it).
 
 And `classify` for the area suites (heavy_fem, heavy_photo;
 docs/ui/testing.md#the-area-suites): a plain merge runs an area's label
@@ -58,13 +59,23 @@ def build_dir(path, src, build_type="Release"):
     return path
 
 
-def stamp(build, tree, *key):
+def fill_env(fill):
+    """The environment with designer_tests' freed-memory fill on or off."""
+    env = {k: v for k, v in os.environ.items()
+           if k not in ("LOBOLE_MALLOC_PERTURB", "MALLOC_PERTURB_")}
+    if fill:
+        env["LOBOLE_MALLOC_PERTURB"] = "1"
+    return env
+
+
+def stamp(build, tree, *key, fill=False):
     subprocess.run([sys.executable, os.path.join(ROOT, "tools",
                                                  "suite_stamp.py"),
-                    "write", build, tree] + list(key), check=True)
+                    "write", build, tree] + list(key), check=True,
+                   env=fill_env(fill))
 
 
-def reuse(repo, mode, stamps, build, tree):
+def reuse(repo, mode, stamps, build, tree, fill=False):
     delta = os.path.join(os.path.dirname(repo), "delta.txt")
     if os.path.exists(delta):
         os.remove(delta)
@@ -72,7 +83,8 @@ def reuse(repo, mode, stamps, build, tree):
                                                      "merge_plan.py"),
                         "reuse", "--mode", mode, "--stamps", stamps,
                         "--build", build, "--tree", tree, "--delta", delta],
-                       cwd=repo, capture_output=True, text=True)
+                       cwd=repo, capture_output=True, text=True,
+                       env=fill_env(fill))
     if r.returncode != 0:
         sys.exit("merge_reuse_selftest: reuse failed:\n" + r.stderr)
     out = {}
@@ -268,6 +280,27 @@ def main():
         got, _, log = reuse(repo, "full", wt, main, s)
         expect("the fast lane does not stand for the headless suite", got,
                {"headless": "no", "gui": "yes"}, log=log)
+
+        # A merge fills freed memory in designer_tests: an unfilled pass
+        # stands only for the suites that do not run it, and the reason
+        # says how to make one that does.
+        got, _, log = reuse(repo, "fast", wt, main, s, fill=True)
+        expect("an unfilled pass stands only for suites without the C++ "
+               "cases", got,
+               {"headless": "no", "reader_fuzz_all": "no", "heavy_fem": "no",
+                "heavy_photo": "no", "gui": "yes", "generators": "yes",
+                "action_matrix": "yes", "fem_reference": "yes"}, log=log)
+        if "LOBOLE_MALLOC_PERTURB=1" not in log:
+            FAILS.append("an unfilled pass: the reason does not say how to "
+                         "fill\n" + log)
+        wt6 = build_dir(os.path.join(tmp, "wt6-build"), repo)
+        stamp(wt6, s, *merge_plan.FAST_LANE, fill=True)
+        got, _, log = reuse(repo, "fast", wt6, main, s, fill=True)
+        expect("a filled pass stands for a filled merge", got,
+               {"headless": "yes"}, log=log)
+        got, _, log = reuse(repo, "fast", wt6, main, s)
+        expect("a filled pass does not stand for an unfilled run", got,
+               {"headless": "no"}, log=log)
 
         # The loader agrees with the stamp the writer made.
         assert suite_stamp.load(wt3, ["-LE", "gui"])["tree"] == s

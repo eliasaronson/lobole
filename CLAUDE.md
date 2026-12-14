@@ -143,8 +143,9 @@ tests a merge runs only when the branch touches their area
 (docs/ui/testing.md#the-area-suites).
 
 While iterating, run the area's tags (`tools/ctest -L <tag>`); before
-reporting a branch, run `tools/test-fast.sh` once on it rebased onto main —
-the merge reuses that pass (docs/ui/testing.md#what-a-merge-runs).
+reporting a branch, run `LOBOLE_MALLOC_PERTURB=1 tools/test-fast.sh` once on
+it rebased onto main — the merge fills freed memory too, and reuses that pass
+(docs/ui/testing.md#freed-memory-is-overwritten).
 
 - Entering `nix-shell` costs ~5 s; `tools/nix-run 'cmd'` runs a command in
   the same environment from a cache (what `nix-shell` adds, keyed on

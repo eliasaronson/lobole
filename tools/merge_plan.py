@@ -481,6 +481,10 @@ STAMP_KEYS = {
 }
 for _label in AREAS:
     STAMP_KEYS[_label] = [["-L", _label], ["-LE", "gui|slow"], ["-LE", "gui"]]
+# The suites that run designer_tests, whose pass stands for a merge's only
+# when it filled freed memory as the merge does (tools/suite_stamp.py
+# fill). The others run the app and python, which the fill does not reach.
+FILLED_SUITES = {"headless", "reader_fuzz_all"} | set(AREAS)
 
 
 def git(*args):
@@ -519,6 +523,12 @@ def reuse(mode, stamps, build, tree, delta_path):
                 continue
             if s.get("toolchain") != tc or not tc:
                 reason = "stamped on another toolchain"
+                continue
+            unfilled = (suite_stamp.fill_reason(s.get("fill", ""),
+                                                suite_stamp.fill())
+                        if suite in FILLED_SUITES else None)
+            if unfilled:
+                reason = unfilled
                 continue
             found = s
             break

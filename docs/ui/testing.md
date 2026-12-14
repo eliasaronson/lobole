@@ -251,7 +251,8 @@ three suites that passed alone):
   with `smoke_app.check_cost(binary, cond, msg, expect)`, the same rule
   for the app it launches; a heap or peak-memory budget is a cost check
   too, since ASan's allocator replaces glibc's counters and pads every
-  block. A hang guard's deadline is not one: it is lengthened by
+  block (and one read from the resident set is measured
+  [unfilled](#freed-memory-is-overwritten)). A hang guard's deadline is not one: it is lengthened by
   `smoke_app.SANITIZED_LAUNCH_SLOWDOWN` where `smoke_app.sanitized(binary)`
   says so. The sanitized app renders on whichever GPU still loads under
   ASan (here not the NVIDIA one), so a count a driver decides -- how many
@@ -321,6 +322,51 @@ used to wait for it inside ctest's clock: `remote_smoke` waited 9.5 of its
 600 s, and the timeout killed its display 24 s into the real run. So when
 the selection holds such a test, `tools/ctest` takes the GPU lock once for
 the whole run, before ctest starts, and says it is waiting.
+
+## Freed memory is overwritten
+
+A case that reads memory after freeing it passes while the freed block
+still holds the old bytes, and fails only when another allocation has
+reused it -- under load, now and then. The hull-of-a-fillet case kept a
+pointer into a body list `Regenerate` had replaced and crashed that way.
+glibc can fill every block it frees with a set byte (and every block it
+hands out with its complement); that case then failed every run.
+
+`LOBOLE_MALLOC_PERTURB=1` turns that on for `designer_tests`
+(`tests/MallocPerturb.cpp`, which holds the byte, 0xa5, in one place and
+calls `mallopt` before any case runs). `tools/merge-branch.sh` sets it, so
+every suite a merge runs, `--release` included, fills; the inner loop does
+not. Measured on the fast lane, alternating runs on the same build on a
+machine with 2 to 16 CPUs of other work, CPU time fitted against that
+load: the C++ cases cost 7.6 % more (± 1.4 %, ten runs), the whole lane
+5.0 % (± 2.1 %, sixteen runs, with the python and the app filled too). By hand:
+`LOBOLE_MALLOC_PERTURB=1 tools/test-fast.sh`. A value other than 1 or 0 is
+refused. `MALLOC_PERTURB_` given by hand wins over the variable (glibc reads
+it at startup; it also reaches the python and the app) -- another byte, or
+0 for none. A case that fails filled says so on stderr, with the byte to
+replay it:
+
+    designer_tests: freed memory was filled with 0xa5 (replay: MALLOC_PERTURB_=165; ...)
+    MALLOC_PERTURB_=165 build/tests/designer_tests 'the case'
+
+What it does not catch: glibc hands a small block (up to about 1 KB) freed
+into its per-thread cache back unfilled, so a read after free of one of
+those still reads the old bytes. ASan sees those; it is not a pre-merge
+check here. Under ASan and TSan the fill is off: their allocator tracks
+freed memory itself. The convention case "a test process fills freed
+memory when asked" checks that the variable reaches glibc.
+
+A pass stamped without the fill does not stand for a merge's run of a
+suite that holds `designer_tests` (the headless suite, the areas, every
+reader-fuzz case); the merge says so and runs it. So the run before
+reporting a branch is `LOBOLE_MALLOC_PERTURB=1 tools/test-fast.sh`.
+
+A memory budget read from the resident set measures something else when
+filled: filling writes every page of every block, so the set counts what
+was allocated rather than what was touched (the feature-limit refusal's
+parse read 102 MB against its 94). Such a check measures inside
+`UnperturbedMalloc` (`tests/MallocPerturb.h`) and runs the same work once
+more filled, after reading its peak.
 
 ## What a merge runs
 
@@ -395,7 +441,9 @@ test, so no map of paths to labels says which of them can observe it; a
 merge whose window holds code runs the whole lane, as it did. The area
 suites below are the one exception, and a chosen one. The reuse
 pays when the worktree's last run is on main's current code: the agent
-rebases onto main and runs `tools/test-fast.sh` before reporting, and main
+rebases onto main and runs `LOBOLE_MALLOC_PERTURB=1 tools/test-fast.sh`
+before reporting ([filled](#freed-memory-is-overwritten), as the merge's
+run is), and main
 moves only in docs, tools or tests before the landing. That saves the fast
 lane (minutes of every free core) for a test subset of seconds.
 

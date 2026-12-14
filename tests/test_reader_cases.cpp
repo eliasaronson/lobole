@@ -19,6 +19,7 @@
 // operator never silently retargets an old regression.
 
 #include "CostCheck.h"
+#include "MallocPerturb.h"
 #include "TestPaths.h"
 #include "mutate/ReaderFuzz.h"
 
@@ -243,12 +244,25 @@ TEST_CASE("Reader cases: a part past the feature limit is refused before it "
                          "part-grown-past-the-feature-limit" / "input" /
                          "v01-plain-box.json";
   REQUIRE(fs::exists(input));
-  const size_t rssBefore = StatusKb("VmRSS");
-  const bool peakReset = ResetPeakRss();
-  // A cost check, so CPU time (docs/ui/testing.md#tests-that-time-things).
-  const std::clock_t t0 = std::clock();
-  const auto doc = DocumentIO::Load(input.string());
-  const double seconds = double(std::clock() - t0) / CLOCKS_PER_SEC;
+  // The resident set counts the pages the parse touched. Freed-memory
+  // filling (tests/MallocPerturb.h) writes every page of every block it
+  // hands out, so with it on the same parse reads as what it ALLOCATED,
+  // including the unused half of each grown buffer: 94 MB became 102 MB.
+  // So the load that is measured runs unfilled, and the refusal is read
+  // once more below, filled, for what the filling is there to catch.
+  size_t rssBefore = 0;
+  bool peakReset = false;
+  double seconds = 0.0;
+  const auto doc = [&] {
+    const UnperturbedMalloc unfilled;
+    rssBefore = StatusKb("VmRSS");
+    peakReset = ResetPeakRss();
+    // A cost check, so CPU time (docs/ui/testing.md#tests-that-time-things).
+    const std::clock_t t0 = std::clock();
+    auto loaded = DocumentIO::Load(input.string());
+    seconds = double(std::clock() - t0) / CLOCKS_PER_SEC;
+    return loaded;
+  }();
   REQUIRE_FALSE(doc.has_value());
   const std::string& error = doc.error();
   INFO(error);
@@ -274,6 +288,12 @@ TEST_CASE("Reader cases: a part past the feature limit is refused before it "
   (void)peakReset;
   (void)rssBefore;
 #endif
+  // After the peak is read: this load's own would be counted in it.
+  if (MallocPerturbByte() != 0) {
+    const auto filled = DocumentIO::Load(input.string());
+    REQUIRE_FALSE(filled.has_value());
+    CHECK(filled.error() == error);
+  }
 }
 
 // The directory form's index is checked the same way, before the

@@ -33,6 +33,11 @@ merge reuses a stamp only when everything a result depends on matches:
 * KEY: what ran -- the ctest arguments less the ones that do not change
   which tests run or how they are judged (-j, --output-on-failure, -V), or
   a name (`gui-suite`).
+* FILL: whether designer_tests filled freed memory (`fill()`): a pass
+  without it cannot stand for a merge's run, which fills
+  (docs/ui/testing.md#freed-memory-is-overwritten). Recorded rather than
+  keyed, so the merge can say why it does not reuse a pass; compared only
+  for the suites that run designer_tests (tools/merge_plan.py).
 
 Stamps live in BUILD_DIR/suite-stamps/, one file per key, overwritten by
 the next pass and deleted by a failure of the same key.
@@ -132,6 +137,33 @@ def clean(repo):
     return True
 
 
+def fill():
+    """How designer_tests fills freed memory in this environment, '' for
+    not at all (tests/MallocPerturb.cpp): MALLOC_PERTURB_ by hand wins,
+    else LOBOLE_MALLOC_PERTURB=1 asks for the byte that file names."""
+    by_hand = os.environ.get("MALLOC_PERTURB_", "")
+    if by_hand:
+        try:
+            byte = int(by_hand) & 0xff
+        except ValueError:
+            byte = 0
+        return "MALLOC_PERTURB_=%d" % byte if byte else ""
+    if os.environ.get("LOBOLE_MALLOC_PERTURB", "") == "1":
+        return "LOBOLE_MALLOC_PERTURB=1"
+    return ""
+
+
+def fill_reason(stamped, now):
+    """Why a pass made with STAMPED fill cannot stand for a run with NOW's,
+    or None when it can."""
+    if stamped == now:
+        return None
+    if not stamped:
+        return ("stamped without freed memory filled; run it with "
+                "LOBOLE_MALLOC_PERTURB=1")
+    return "stamped with %s, not %s" % (stamped, now or "no fill")
+
+
 def stamp_path(build_dir, key):
     name = hashlib.sha256("\0".join(key).encode()).hexdigest()[:16]
     return os.path.join(build_dir, "suite-stamps", name + ".json")
@@ -170,7 +202,8 @@ def main():
             return 1
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path + ".tmp", "w") as f:
-            json.dump({"tree": tree, "toolchain": tc, "key": key}, f)
+            json.dump({"tree": tree, "toolchain": tc, "key": key,
+                       "fill": fill()}, f)
         os.replace(path + ".tmp", path)
         return 0
     if cmd == "forget":
@@ -195,6 +228,10 @@ def main():
         tc = toolchain(other)
         if s.get("toolchain") != tc:
             print("stamped on another toolchain")
+            return 1
+        why = fill_reason(s.get("fill", ""), fill())
+        if why:
+            print(why)
             return 1
         print("tree %s, toolchain %s" % (tree[:12], tc))
         return 0

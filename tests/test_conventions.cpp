@@ -32,6 +32,7 @@
 // ones can do — provided it is NAMED into the family, which is the one way
 // FromSlug escaped. A new string-to-enum parser goes in as `*FromString`.
 
+#include "MallocPerturb.h"
 #include "TestPaths.h"
 #include "common/RuntimePaths.h"
 #include "core/cam/CamNames.h"
@@ -3034,6 +3035,37 @@ TEST_CASE("a test process sees neither the developer's config nor state",
   INFO("config " << config << ", state " << state);
   CHECK(config != h / ".config" / "lobole");
   CHECK(state != h / ".local" / "state" / "lobole");
+}
+
+// A merge's suites fill freed memory, so a read after free fails every run
+// (tests/MallocPerturb.cpp). Checked where it lands, in glibc's blocks:
+// a variable that stopped reaching the process, or a byte that stopped
+// reaching the allocator, would leave every merge unfilled and green.
+TEST_CASE("a test process fills freed memory when asked", "[convention]") {
+  const char* asked = std::getenv("LOBOLE_MALLOC_PERTURB");
+  const char* byHand = std::getenv("MALLOC_PERTURB_");
+#if defined(__GLIBC__) && !defined(__SANITIZE_ADDRESS__) &&                    \
+    !defined(__SANITIZE_THREAD__)
+  if (byHand == nullptr && asked != nullptr && std::strcmp(asked, "1") == 0)
+    CHECK(MallocPerturbByte() != 0);
+  if (byHand == nullptr && (asked == nullptr || std::strcmp(asked, "1") != 0))
+    CHECK(MallocPerturbByte() == 0);
+#else
+  (void)asked;
+  (void)byHand;
+#endif
+  const int byte = MallocPerturbByte();
+  if (byte == 0)
+    return;
+  // Past the size the per-thread cache keeps (which glibc hands back
+  // unfilled), so the block comes from the heap proper: glibc fills it with
+  // the byte's complement. Read through volatile, as the allocator wrote it.
+  constexpr size_t kSize = 64 * 1024;
+  auto* block = static_cast<volatile unsigned char*>(std::malloc(kSize));
+  REQUIRE(block != nullptr);
+  INFO("fill byte 0x" << std::hex << byte);
+  CHECK(block[kSize / 2] == static_cast<unsigned char>(byte ^ 0xff));
+  std::free(const_cast<unsigned char*>(block));
 }
 
 TEST_CASE("a test process writes its temp files in its own build tree",

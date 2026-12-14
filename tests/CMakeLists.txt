@@ -17,6 +17,9 @@ endif()
 
 add_executable(designer_tests
     TestPaths.cpp
+    # Freed memory filled with a set byte when LOBOLE_MALLOC_PERTURB=1
+    # (docs/ui/testing.md#freed-memory-is-overwritten).
+    MallocPerturb.cpp
     test_actions.cpp
     test_conventions.cpp
     test_frame_pacer.cpp

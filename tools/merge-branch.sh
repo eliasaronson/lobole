@@ -34,7 +34,8 @@
 #
 # A suite the worktree passed (its stamp) is reused where main's tree after
 # the pick differs from the stamped one only in what that suite cannot reach
-# (tools/merge_plan.py reuse): rebase, run tools/test-fast.sh, then land.
+# (tools/merge_plan.py reuse): rebase, run
+# `LOBOLE_MALLOC_PERTURB=1 tools/test-fast.sh`, then land.
 #
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -53,6 +54,13 @@ if [ "${LOBOLE_MERGE_LOCKED:-}" != "1" ]; then
   exec flock "$root/build/.merge.lock" "$root/tools/merge-branch.sh" "$@"
 fi
 cd "$root"
+# Every suite a merge runs fills freed memory in designer_tests, so a read
+# after free fails every run instead of now and then under load
+# (tests/MallocPerturb.cpp, docs/ui/testing.md#freed-memory-is-overwritten).
+# It costs the C++ cases about 8% of CPU, so the inner loop goes without; a
+# stamp records it, and a worktree's pass stands for the merge's only when
+# it ran filled too: `LOBOLE_MALLOC_PERTURB=1 tools/test-fast.sh`.
+export LOBOLE_MALLOC_PERTURB=1
 branch="" mode=fast no_skip=0 dry=0 pick=1 pick_only=0
 for a in "$@"; do
   case "$a" in
