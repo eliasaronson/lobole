@@ -24,6 +24,7 @@
 #include "ui/DocumentSlots.h"
 #include "ui/FeatureBuildJob.h"
 #include "ui/OpeningActions.h"
+#include "ui/ProjectActions.h" // SlotVersion
 
 #include <algorithm>
 #include <atomic>
@@ -172,6 +173,23 @@ bool WriteRoutePart(Document& part, const Route& r, const route::Solved& s) {
       p.mass.massG = *s.section.kgPerM * b.lengthMm; // kg/m * mm = g
     specs.push_back(std::move(p));
   }
+  // A run solved back to within a nanometre of the one its part held as
+  // saved: those bits, so a route moved away and back reads as saved.
+  if (r.settled && r.settled->size() == specs.size())
+    for (size_t k = 0; k < specs.size(); k++) {
+      const Route::SettledBranch& was = (*r.settled)[k];
+      PipeSpec& p = specs[k];
+      const bool hermite = p.kind == Curve3DKind::Hermite;
+      if (!SameRun(was.points, p.points) ||
+          (hermite && !SameRun(was.tangents, p.tangents)))
+        continue;
+      p.points = was.points;
+      if (hermite)
+        p.tangents = was.tangents;
+      if (was.massG && p.mass.massG &&
+          std::abs(*was.massG - *p.mass.massG) <= 1e-6)
+        p.mass.massG = was.massG;
+    }
   Appearance look;
   if (const auto c = LinearColour(s.section.colour))
     look.color = *c;
@@ -241,6 +259,39 @@ bool WriteRoutePart(Document& part, const Route& r, const route::Solved& s) {
     }
   }
   return true;
+}
+
+// Whether part slot `id` reads saved: its stamp the one the last save or
+// open took.
+bool PartReadsSaved(AppState& state, uint64_t id) {
+  for (size_t i = 0; i < state.parts.size(); i++)
+    if (state.parts[i].id == id)
+      return SlotVersion(state, i) == (static_cast<int>(i) == state.activePart
+                                           ? state.lastSavedVersion
+                                           : state.parts[i].lastSavedVersion);
+  return false;
+}
+
+// WriteRoutePart, keeping the run the part holds first while it reads
+// saved (Route::settled): what a solve back to within a nanometre of it
+// writes.
+bool WriteSettled(AppState& state, Document& part, Route& r,
+                  const route::Solved& s) {
+  if (PartReadsSaved(state, r.partId)) {
+    auto runs = std::make_shared<std::vector<Route::SettledBranch>>();
+    for (size_t k = 0; k + 1 < part.FeatureCount() && runs; k += 2) {
+      const auto* cv = dynamic_cast<const CurveFeature*>(part.GetFeature(k));
+      const auto* pipe =
+          dynamic_cast<const PipeFeature*>(part.GetFeature(k + 1));
+      if (cv == nullptr || pipe == nullptr)
+        runs = nullptr;
+      else
+        runs->push_back(
+            {cv->points, cv->tangents, pipe->GetMassOverride().massG});
+    }
+    r.settled = std::move(runs);
+  }
+  return WriteRoutePart(part, r, s);
 }
 
 } // namespace
@@ -564,7 +615,7 @@ void ApplyRouteJob(AppState& state, RouteJob& job, bool cancelled,
     r->solved = out.solved;
     r->solvedKey = in.res.key;
     r->solvedFieldKey = out.fieldKey;
-    if (WriteRoutePart(*part, *r, *out.solved))
+    if (WriteSettled(state, *part, *r, *out.solved))
       report.written++;
     r->writtenStamp = part->SaveStamp();
   }
@@ -912,7 +963,7 @@ RouteSyncReport SyncRoutes(AppState& state, AssemblyDocument& asmDoc,
          allLeaves().Key(r.solved->reads) == r.solvedFieldKey)) {
       r.error.clear();
       if (part->SaveStamp() != r.writtenStamp) {
-        if (WriteRoutePart(*part, r, *r.solved))
+        if (WriteSettled(state, *part, r, *r.solved))
           report.written++;
         r.writtenStamp = part->SaveStamp();
       }
@@ -956,7 +1007,7 @@ RouteSyncReport SyncRoutes(AppState& state, AssemblyDocument& asmDoc,
     r.solved = solved;
     r.solvedKey = res.key;
     r.solvedFieldKey = fieldKey;
-    if (WriteRoutePart(*part, r, *solved))
+    if (WriteSettled(state, *part, r, *solved))
       report.written++;
     r.writtenStamp = part->SaveStamp();
   }

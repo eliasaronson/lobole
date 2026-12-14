@@ -95,17 +95,35 @@ namespace {
 // assembly's input hash and turn every requirement reading it stale on an
 // open that changed nothing.
 bool SamePose(const glm::dvec3& pos, const glm::dquat& rot,
-              const Occurrence& o) {
+              const glm::dvec3& heldPos, const glm::dquat& heldRot) {
   constexpr double kPosMm = 1e-6, kRot = 1e-9;
-  if (glm::length(pos - o.position) > kPosMm)
+  if (glm::length(pos - heldPos) > kPosMm)
     return false;
   // (q and -q are one rotation)
-  const glm::dquat a = glm::dot(rot, o.orientation) < 0.0 ? -rot : rot;
+  const glm::dquat a = glm::dot(rot, heldRot) < 0.0 ? -rot : rot;
   for (int i = 0; i < 4; i++)
-    if (std::abs(a[i] - o.orientation[i]) > kRot)
+    if (std::abs(a[i] - heldRot[i]) > kRot)
       return false;
   return true;
 }
+
+} // namespace
+
+bool PoseToWrite(glm::dvec3& pos, glm::dquat& rot,
+                 const AssemblyDocument& asmDoc, const Occurrence& o) {
+  // Where it stood as saved first: a placement moved away and solved back,
+  // or left by a motion sample a few ULP (or a quaternion's sign) off where
+  // it stood, is put back on those bits.
+  if (const AssemblyDocument::SettledPose* s = asmDoc.Settled(o.id);
+      s != nullptr && SamePose(pos, rot, s->position, s->orientation)) {
+    pos = s->position;
+    rot = s->orientation;
+    return pos != o.position || rot != o.orientation;
+  }
+  return !SamePose(pos, rot, o.position, o.orientation);
+}
+
+namespace {
 
 struct FlattenCtx {
   const PartResolver& partById;
@@ -1418,7 +1436,7 @@ int ApplyAttachments(AssemblyDocument& asmDoc, const PartResolver& partById,
     glm::dvec3 pos;
     glm::dquat rot;
     DecomposeRigid(world, pos, rot);
-    if (!SamePose(pos, rot, o)) {
+    if (PoseToWrite(pos, rot, asmDoc, o)) {
       o.position = pos;
       o.orientation = rot;
       moved++;
@@ -2879,7 +2897,7 @@ static SolveReport SolveCore(AssemblyDocument& asmDoc,
     glm::dvec3 pos;
     glm::dquat rot;
     DecomposeRigid(it->second, pos, rot);
-    if (SamePose(pos, rot, o))
+    if (!PoseToWrite(pos, rot, asmDoc, o))
       continue; // (the pose it holds, to a nanometre: kept as it is)
     report.placed++;
     o.position = pos;

@@ -435,3 +435,56 @@ TEST_CASE("A route part a few ULP off its run is left as it is; one a real "
   CHECK(points().size() == far.size());
   fs::remove_all(path);
 }
+
+TEST_CASE("A route moved away and solved back writes the run its part "
+          "saved, bit for bit",
+          "[route]") {
+  // An end moved and moved back (a motion study left at a sample, then
+  // the static pose) solves the run again from another start: within a
+  // few ULP of the saved one, which written as it lands would move the
+  // part's input hash and turn every requirement reading the assembly
+  // stale on a design that is as it was. Here the saved run is 1e-12 off
+  // what the solve computes, as a project saved from another start is.
+  const fs::path path = fs::temp_directory_path() / "route_settle_rig.lob";
+  const uint64_t b2 = SaveRig(path);
+  ui::AppState state;
+  REQUIRE(OpenAndCount(state, path) == 0);
+  const auto plain = [&]() -> Route& {
+    for (Route& r : state.assembly->GetRoutes())
+      if (r.name == "Plain")
+        return r;
+    FAIL("no Plain route");
+    return state.assembly->GetRoutes().front();
+  };
+  Document* part = ui::PartDocById(state, plain().partId);
+  REQUIRE(part != nullptr);
+  const auto points = [&] {
+    return dynamic_cast<const CurveFeature*>(part->GetFeature(0))->points;
+  };
+  {
+    const auto* cv = dynamic_cast<const CurveFeature*>(part->GetFeature(0));
+    REQUIRE(cv != nullptr);
+    std::unique_ptr<Feature> moved = cv->Clone();
+    for (glm::dvec3& q : static_cast<CurveFeature*>(moved.get())->points)
+      q.x += 1e-12;
+    REQUIRE(part->ReplaceFeature(0, std::move(moved)));
+    part->Regenerate();
+  }
+  const std::vector<glm::dvec3> saved = points();
+  std::string why;
+  REQUIRE(ui::SaveProject(state, path.string(), &why));
+  INFO(why);
+  ui::MarkProjectSaved(state, path.string());
+
+  Occurrence* end = state.assembly->FindById(b2);
+  REQUIRE(end != nullptr);
+  const glm::dvec3 at = end->position;
+  end->position.y += 40.0;
+  ui::SolveActiveAssembly(state);
+  REQUIRE(points() != saved);
+  end = state.assembly->FindById(b2);
+  end->position = at;
+  ui::SolveActiveAssembly(state);
+  CHECK(points() == saved);
+  fs::remove_all(path);
+}

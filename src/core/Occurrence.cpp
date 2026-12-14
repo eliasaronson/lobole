@@ -9,6 +9,21 @@
 #include <algorithm>
 #include <cmath>
 
+void AssemblyDocument::SettlePoses() {
+  auto poses = std::make_shared<std::map<uint64_t, SettledPose>>();
+  for (const Occurrence& o : m_occurrences)
+    (*poses)[o.id] = {o.position, o.orientation};
+  m_settled = std::move(poses);
+}
+
+const AssemblyDocument::SettledPose*
+AssemblyDocument::Settled(uint64_t occurrenceId) const {
+  if (!m_settled)
+    return nullptr;
+  const auto it = m_settled->find(occurrenceId);
+  return it == m_settled->end() ? nullptr : &it->second;
+}
+
 uint64_t AssemblyDocument::AddOccurrence(Occurrence occ) {
   occ.id = m_nextId++;
   m_occurrences.push_back(std::move(occ));

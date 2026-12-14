@@ -1723,6 +1723,10 @@ namespace {
 // active; StashActive writes it back on tab switch).
 void StampAllSaved(AppState& state) {
   for (size_t i = 0; i < state.parts.size(); i++) {
+    // Where each placement stands as saved: a solve that brings one back
+    // to within a nanometre of it writes these bits (SettlePoses).
+    if (AssemblyDocument* a = SlotAssembly(state, i))
+      a->SettlePoses();
     const uint64_t v = SlotVersion(state, i);
     if (static_cast<int>(i) == state.activePart)
       state.lastSavedVersion = v;

@@ -19,6 +19,7 @@
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -564,6 +565,15 @@ struct Route {
   uint64_t solvedKey = 0;
   uint64_t solvedFieldKey = 0;
   uint64_t writtenStamp = 0;
+  // The run its part held as the project saved it, per branch, taken while
+  // the part read saved (ui::SyncRoutes): a solve landing within SameRun's
+  // nanometre of it writes those bits, so a run moved away and back reads
+  // as saved (docs/assemblies/routing.md#a-saved-solution).
+  struct SettledBranch {
+    std::vector<glm::dvec3> points, tangents;
+    std::optional<double> massG;
+  };
+  std::shared_ptr<const std::vector<SettledBranch>> settled;
 
   const RouteNode* FindNode(uint64_t nodeId) const {
     for (const RouteNode& n : nodes)
@@ -1430,7 +1440,22 @@ public:
     m_edits--;
   }
 
+  // Where every occurrence stood when the project was last opened or saved
+  // (transient: never saved; a new assembly has none). A solve that lands
+  // within a nanometre of it writes that pose bit for bit
+  // (docs/assemblies/solver.md): a placement moved away and back -- a
+  // motion study left at a sample, then the static pose again -- reads as
+  // saved, where the few ULP the round trip leaves would move the
+  // assembly's input hash and turn every requirement reading it stale.
+  struct SettledPose {
+    glm::dvec3 position{0.0};
+    glm::dquat orientation{1.0, 0.0, 0.0, 0.0};
+  };
+  void SettlePoses();
+  const SettledPose* Settled(uint64_t occurrenceId) const;
+
 private:
+  std::shared_ptr<const std::map<uint64_t, SettledPose>> m_settled;
   uint64_t m_edits = 0;
   std::vector<AssemblyExprProblem> m_exprProblems;
   AssemblySequence m_sequence;

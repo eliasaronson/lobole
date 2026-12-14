@@ -143,6 +143,14 @@ turn there would be a guess. `fit_fastener` builds its mates the same way.
    it is (`SamePose`): a reopened project solves from another start and
    lands a few ULP off what it saved, and writing that would change the
    assembly's input hash, so every requirement reading it would open stale.
+   A pose within the same nanometre of where the occurrence stood when the
+   project was last opened or saved (`AssemblyDocument::SettlePoses`, taken
+   by `StampAllSaved`; never saved itself) is written as those bits,
+   whatever the occurrence holds meanwhile (`PoseToWrite`, which a motion
+   sample left in place, `run_motion_study {leave_at}`, goes through too):
+   a placement moved away and solved back reads as saved, where the round
+   trip's few ULP (and a quaternion's other sign) would turn a mass budget
+   stale on a design that is as it was.
 8. **Check relations**: every equality relation must now hold (see
    [relations.md](relations.md#when-relations-disagree)).
 

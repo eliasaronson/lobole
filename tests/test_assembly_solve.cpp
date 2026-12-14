@@ -989,3 +989,56 @@ TEST_CASE("A solve landing a few ULP off an occurrence's pose leaves the pose "
   CHECK(assembly::Solve(asmDoc, resolve).placed == 1);
   CHECK_THAT(arm->position.x, WithinAbs(2.0, 1e-9));
 }
+
+TEST_CASE("A placement moved away and solved back lands on the pose the "
+          "project saved, bit for bit",
+          "[assembly][solve]") {
+  // A motion study left at a sample and the static pose solved again: the
+  // solve lands a few ULP off what the project saved (here the saved pose
+  // is 1e-12 off what this solve computes, and its quaternion the other
+  // sign of the same rotation). Writing that would move the assembly's
+  // input hash, so every requirement reading it -- a mass budget -- would
+  // read stale on a design that is as it was.
+  uint64_t ext = 0;
+  auto box = BuildBox(3.0, ext);
+  const assembly::PartResolver resolve = [&](uint64_t, uint64_t) {
+    return box.get();
+  };
+  const auto rig = [&](AssemblyDocument& asmDoc) {
+    asmDoc.AddOccurrence(MakeOcc(1, {0, 0, 0}, /*fixed=*/true));
+    asmDoc.AddOccurrence(MakeOcc(1, {100, 100, 100}));
+    Mate m;
+    m.type = MateType::Fastened;
+    m.a.occurrenceId = 1;
+    m.a.anchor.face = ElementRef{ext, std::to_string(ext) + "/cap1"};
+    m.b.occurrenceId = 2;
+    m.b.anchor.origin = true;
+    asmDoc.AddMate(m);
+    REQUIRE(assembly::Solve(asmDoc, resolve).erroredMates == 0);
+    Occurrence* arm = asmDoc.FindById(2);
+    REQUIRE(arm != nullptr);
+    arm->position.x += 1e-12;
+    arm->orientation = -arm->orientation;
+    return arm;
+  };
+  AssemblyDocument asmDoc;
+  Occurrence* arm = rig(asmDoc);
+  const glm::dvec3 savedPos = arm->position;
+  const glm::dquat savedRot = arm->orientation;
+  asmDoc.SettlePoses();
+
+  // Away (as a sample leaves it), then solved back.
+  arm->position += glm::dvec3(40.0, 0.0, 0.0);
+  arm->orientation = glm::angleAxis(0.5, glm::dvec3(0, 0, 1));
+  CHECK(assembly::Solve(asmDoc, resolve).placed == 1);
+  CHECK(arm->position == savedPos);
+  CHECK(arm->orientation == savedRot);
+
+  // Unsettled (no save or open took its poses), the solve writes its own.
+  AssemblyDocument fresh;
+  Occurrence* other = rig(fresh);
+  other->position += glm::dvec3(40.0, 0.0, 0.0);
+  CHECK(assembly::Solve(fresh, resolve).placed == 1);
+  CHECK(other->position != savedPos);
+  CHECK_THAT(other->position.x, WithinAbs(savedPos.x, 1e-9));
+}

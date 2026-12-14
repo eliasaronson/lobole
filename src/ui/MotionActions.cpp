@@ -616,10 +616,17 @@ bool ApplyMotionSample(AppState& state, uint64_t studyId,
   const assembly::AssemblyResolver subs = AssemblyResolverFor(state);
   // Where the run had everything: each top-level placement, and each moving
   // mate's value (a flexible placement's inner ones through its path).
+  // One the run did not move keeps its bits, and one back where it stood
+  // as saved takes those (assembly::PoseToWrite): a sample's matrix read
+  // back is a few ULP, or a quaternion's sign, off the pose it came from.
   for (const auto& [occId, world] : at.worlds)
     if (Occurrence* o = asmDoc.FindById(occId)) {
-      o->position = glm::dvec3(world[3]);
-      o->orientation = glm::normalize(glm::quat_cast(glm::dmat3(world)));
+      glm::dvec3 pos = glm::dvec3(world[3]);
+      glm::dquat rot = glm::normalize(glm::quat_cast(glm::dmat3(world)));
+      if (assembly::PoseToWrite(pos, rot, asmDoc, *o)) {
+        o->position = pos;
+        o->orientation = rot;
+      }
     }
   for (const motion::Sample::MateValue& v : at.mates) {
     if (v.turns)

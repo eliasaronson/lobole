@@ -222,6 +222,17 @@ HandedPlacement HandedStep(const glm::dmat4& local, bool parentMirrored,
 void DecomposeRigid(const glm::dmat4& m, glm::dvec3& position,
                     glm::dquat& orientation);
 
+// Whether a solve (or a motion sample left in place) writes `position` /
+// `orientation` to `o`, settling them first: within a nanometre (and a
+// nano-radian, either sign of the quaternion) of where `o` stood as the
+// project was last opened or saved (AssemblyDocument::SettlePoses), they
+// become that pose bit for bit; else within the same of the pose `o`
+// holds, nothing is written. A placement moved away and back reads as
+// saved, and a reopened project's solve from another start moves nothing
+// (docs/assemblies/solver.md).
+bool PoseToWrite(glm::dvec3& position, glm::dquat& orientation,
+                 const AssemblyDocument& asmDoc, const Occurrence& o);
+
 // Re-places every mated, non-`fixed` occurrence and writes the result back to
 // its transform (position + orientation). `fixed` occurrences and occurrences
 // in no mate keep their stored transforms. Clears then re-stamps each mate's
