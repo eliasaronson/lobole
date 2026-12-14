@@ -2422,6 +2422,12 @@ std::vector<FlexibleRow> FlexibleRowsOf(ui::AppState& state,
     }
     // Per path, as the top level reports its own: what the mates determine
     // (moving) against what stays where the sub-assembly put it.
+    for (const auto& [root, k] : rep.lifted)
+      if (root == F.id) {
+        if (!row.lifted)
+          row.lifted.emplace();
+        row.lifted->push_back(k);
+      }
     row.placed_by_mates = F.innerPoses.size();
     row.placed_by_transform =
         sub->GetOccurrences().size() - F.innerPoses.size();

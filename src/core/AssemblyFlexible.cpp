@@ -161,6 +161,57 @@ FlexibleExpansion ExpandFlexible(const AssemblyDocument& parent,
             frontier.push_back(to);
           }
     }
+    // An occurrence neither fixed here nor reached by these mates, that a
+    // mate of the PARENT names by inner_path, is lifted out to be placed
+    // there -- a fitting bolted, from the parent, to a moving part of
+    // another unit -- with whatever its own mates carry from it.
+    // Only once the placement is held some OTHER way -- fixed, or a parent
+    // mate on it through a part its own mates hold -- or the mate that
+    // names the free part is what places the whole placement, as it was.
+    bool held = F.fixed;
+    for (const Mate& pm : parent.GetMates()) {
+      if (held || parent.MateSuppressed(pm.id))
+        continue;
+      for (const Connector* c : {&pm.a, &pm.b})
+        if (c->occurrenceId == F.id &&
+            (c->innerPath.empty() || reached.count(c->innerPath.front())))
+          held = true;
+    }
+    std::vector<uint64_t> liftFrom;
+    for (const Mate& pm : parent.GetMates()) {
+      if (!held)
+        break;
+      if (parent.MateSuppressed(pm.id))
+        continue;
+      for (const Connector* c : {&pm.a, &pm.b})
+        if (c->occurrenceId == F.id && !c->innerPath.empty()) {
+          const uint64_t k = c->innerPath.front();
+          const Occurrence* ko = sub.FindById(k);
+          if (ko && !ko->fixed && !suppressed(k) && !reached.count(k) &&
+              std::find(liftFrom.begin(), liftFrom.end(), k) == liftFrom.end())
+            liftFrom.push_back(k);
+        }
+    }
+    for (uint64_t k : liftFrom) {
+      if (reached.count(k))
+        continue;
+      unit.lifted.push_back(k);
+      reached.insert(k);
+      std::vector<uint64_t> more{k};
+      while (!more.empty()) {
+        const uint64_t at = more.back();
+        more.pop_back();
+        for (const Mate* m : active)
+          for (const auto& [from, to] :
+               {std::pair{m->a.occurrenceId, m->b.occurrenceId},
+                {m->b.occurrenceId, m->a.occurrenceId}})
+            if (from == at && !reached.count(to) && !suppressed(to) &&
+                sub.FindById(to) != nullptr) {
+              reached.insert(to);
+              more.push_back(to);
+            }
+      }
+    }
     for (uint64_t id : reached)
       if (!fixedSet.count(id))
         moving.insert(id);
@@ -291,6 +342,24 @@ FlexibleExpansion ExpandFlexible(const AssemblyDocument& parent,
       o.innerMateDofs.clear();
     }
 
+  // The parent's riders seated on a moving inner part ride on its twin:
+  // the seat's frame is in that part's own space, so only the parent
+  // changes. (Left on the root, the seat would resolve at the part's place
+  // in the sub-assembly's own document, which the expansion no longer
+  // poses.)
+  for (Occurrence& o : doc.GetOccurrences()) {
+    if (o.attachedTo == 0 || ex.occOf.count(o.id))
+      continue;
+    const std::vector<uint64_t>& path = o.attachSeat.innerPath;
+    if (!o.attachSeat.IsSet() || path.empty())
+      continue;
+    const auto it = ex.occIdOf.find({o.attachedTo, path.front()});
+    if (it == ex.occIdOf.end())
+      continue;
+    o.attachedTo = it->second;
+    o.attachSeat.innerPath.erase(o.attachSeat.innerPath.begin());
+    o.seatCacheDoc = 0;
+  }
   // The parent's connectors into a moving inner part follow it.
   for (Mate& m : doc.GetMates())
     for (Connector* c : {&m.a, &m.b}) {
@@ -413,6 +482,9 @@ void CollapseFlexible(const FlexibleExpansion& ex, AssemblyDocument& parent,
       }
       continue;
     }
+    if (report != nullptr)
+      for (uint64_t k : u.lifted)
+        report->lifted.emplace_back(u.root, k);
     const glm::dmat4 inv = glm::inverse(F->Rigid());
     F->innerPoses.clear();
     for (uint64_t k : u.moving) {

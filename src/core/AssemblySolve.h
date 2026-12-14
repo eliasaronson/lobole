@@ -50,6 +50,9 @@ using AssemblyResolver =
     std::function<const AssemblyDocument*(uint64_t slotId)>;
 
 struct SolveReport {
+  // Inner occurrences a parent mate lifted out of their flexible placement
+  // (FlexibleUnit::lifted), as {placement, occurrence}.
+  std::vector<std::pair<uint64_t, uint64_t>> lifted;
   int placed = 0;       // occurrences positioned by a mate (excludes anchors)
   int erroredMates = 0; // mates left in an error state this solve
   // Riders whose hole no longer resolves (Occurrence::attachError): left
@@ -467,6 +470,10 @@ struct FlexibleUnit {
   // rest fold into the root — they cannot move relative to it.
   std::vector<uint64_t> moving;
   std::vector<uint64_t> mates; // its mates copied in (the sub's ids)
+  // Of `moving`, those neither fixed nor placed by the sub-assembly's own
+  // mates that a mate of the PARENT names by inner_path: lifted out to be
+  // placed there (docs/assemblies/README.md#flexible-sub-assemblies).
+  std::vector<uint64_t> lifted;
 };
 
 struct FlexibleExpansion {

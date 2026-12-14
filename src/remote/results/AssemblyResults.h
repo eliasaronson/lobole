@@ -380,9 +380,12 @@ struct FlexibleRow {
   std::optional<size_t> placed_by_mates;
   std::optional<size_t> placed_by_transform;
   std::optional<std::string> error;
+  // Its occurrences a parent mate lifted out to place (neither fixed nor
+  // placed by its own mates), by their ids in the sub-assembly.
+  std::optional<std::vector<uint64_t>> lifted;
 };
 LOBOLE_RESULT(FlexibleRow, configuration_id, mates, name, occurrence,
-              placed_by_mates, placed_by_transform, error)
+              placed_by_mates, placed_by_transform, error, lifted)
 
 // A rider whose seat no longer resolves.
 struct AttachmentErrorRow {
