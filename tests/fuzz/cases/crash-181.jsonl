@@ -23,8 +23,6 @@
 {"method":"check_geometry","params":{}}
 {"method":"list_elements","params":{}}
 {"method":"get_state","params":{}}
-{"method":"add_feature","params":{"feature":{"angle_deg":8.0,"body_id":100,"faces":[{"element":"100/cap0;M110;M140","feature_id":100}],"id":150,"name":"D5","neutral_plane":"xy","type":"Draft"}}}
-{"method":"undo","params":{}}
 {"method":"get_state","params":{}}
 {"method":"mass_properties","params":{}}
 {"method":"add_feature","params":{"feature":{"entities":[{"p":[0.0,-2.5],"type":"point"},{"p":[-2.5,-2.5],"type":"point"}],"id":161,"name":"HS6","plane":{"normal":[-0.0,0.0,-1.0],"origin":[12.5,-12.5,19.5],"uAxis":[1.0,0.0,0.0]},"type":"Sketch"}}}

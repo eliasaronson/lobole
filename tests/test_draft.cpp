@@ -7,11 +7,17 @@
 
 #include "TestIO.h"
 #include "TestPaths.h"
+#include "core/Command.h"
 #include "core/Document.h"
 #include "core/Feature.h"
 #include "core/Measure.h"
 #include "core/features/DraftFeature.h"
 #include "core/io/Serialization.h"
+#include "remote/RemoteModeling.h"
+#include "ui/AppState.h"
+#include "ui/DocumentSlots.h"
+
+#include <nlohmann/json.hpp>
 
 #include <ShapeAnalysis_ShapeTolerance.hxx>
 
@@ -176,4 +182,47 @@ TEST_CASE("A draft of a face that goes on into an undrafted one is refused",
   const Body& b = doc->GetBodies().at(0);
   CHECK(b.shape.Volume() == before);
   CHECK(ShapeAnalysis_ShapeTolerance().Tolerance(b.shape.GetShape(), 1) < 1e-6);
+}
+
+// A taper the builder leaves an invalid solid is refused by add_feature with
+// the document unchanged, as a Fillet or Shell that does not build is
+// (RemoteModeling's TriedOnACopy). It was committed as a broken feature:
+// the action matrix counted 424 such fails. The case is its own row: the
+// hole-pattern golden's plate, four faces about the YZ plane, which the
+// builder answers with intersecting wires.
+TEST_CASE("add_feature refuses a Draft that leaves an invalid solid",
+          "[draft]") {
+  using nlohmann::json;
+  auto loaded = DocumentIO::Load((std::filesystem::path(TestSourceDir()) /
+                                  "tests" / "golden" / "v270-hole-pattern.json")
+                                     .string());
+  REQUIRE(loaded.has_value());
+  ui::AppState state;
+  state.document = std::move(*loaded);
+  state.commands = std::make_unique<CommandStack>();
+  ui::EnsureParts(state);
+  Document& doc = *state.document;
+  const size_t before = doc.FeatureCount();
+  const uint64_t revision = doc.Revision();
+  json faces = json::array();
+  for (const char* e :
+       {"2/cap0;M4", "2/cap1;M4", "2/g107674794;M7", "2/g3917612184"})
+    faces.push_back({{"feature_id", 2}, {"element", e}});
+  json params;
+  params["feature"] = {{"type", "Draft"},       {"name", "Taper"},
+                       {"body_id", 2},          {"angle_deg", 2.0},
+                       {"neutral_plane", "yz"}, {"faces", faces}};
+  remote::RpcParams p{params};
+  std::string why;
+  try {
+    remote::HandleModelingRpc(state, doc, "add_feature", p);
+  } catch (const std::exception& e) {
+    why = e.what();
+  }
+  INFO(why);
+  CHECK_THAT(why, ContainsSubstring("Draft refused: draft produced an "
+                                    "invalid solid (intersecting wires)"));
+  CHECK_THAT(why, ContainsSubstring("The document is unchanged"));
+  CHECK(doc.FeatureCount() == before);
+  CHECK(doc.Revision() == revision);
 }

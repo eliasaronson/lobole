@@ -208,8 +208,36 @@ static std::string HolePatternRefusal(PatternKind kind, const Feature& src) {
          "(points_mm or its sketch), or pattern the Hole drilled on it";
 }
 
+// A pattern or mirror of a MESH body (docs/interchange/README.md#mesh-bodies)
+// is refused naming the body: its copies would be fused by a B-Rep boolean,
+// which a body of triangles cannot take ("fusing pattern instance 2
+// failed"). Asked of the bodies the pattern would repeat, before and in
+// Execute alike.
+static std::string MeshSeedRefusal(PatternKind kind,
+                                   const std::vector<Body>& bodies,
+                                   const std::vector<uint64_t>& seeds) {
+  for (const Body& b : bodies) {
+    if (!b.IsMesh() ||
+        std::find(seeds.begin(), seeds.end(), b.createdBy) == seeds.end())
+      continue;
+    const char* what = kind == PatternKind::Mirror     ? "a mirror"
+                       : kind == PatternKind::Circular ? "a circular pattern"
+                                                       : "a linear pattern";
+    return MeshBodyRefusal(b, what) +
+           "; to repeat it, place the part as occurrences in an assembly, "
+           "which take a mesh body as it is";
+  }
+  return {};
+}
+
 std::string PatternFeature::WhyRefusedOn(const std::vector<Body>& input,
                                          const Document& doc) const {
+  if (std::string why = MeshSeedRefusal(kind, input,
+                                        kind == PatternKind::Mirror
+                                            ? MirrorSeeds(input)
+                                            : std::vector<uint64_t>{sourceId});
+      !why.empty())
+    return why;
   if (sourceId == 0)
     return {};
   const Feature* src = doc.FindFeatureById(sourceId);
@@ -296,6 +324,11 @@ bool PatternFeature::Execute(RegenContext& ctx) {
       SetError(why);
       return false;
     }
+  if (std::string why = MeshSeedRefusal(kind, ctx.bodies, {sourceId});
+      !why.empty()) {
+    SetError(why);
+    return false;
+  }
   const Feature* src = instances.empty() ? ctx.FindById(sourceId) : nullptr;
   const CADShape* tool = src != nullptr ? src->ToolShape() : nullptr;
   // Nothing to repeat is the first thing wrong with a pattern, whatever its
@@ -456,7 +489,11 @@ bool PatternFeature::ExecuteMirror(RegenContext& ctx) {
       if (b.createdBy != id || !Reflects(b))
         continue;
       any = true;
-      if (b.IsMesh() || !b.shape.IsValid()) {
+      if (b.IsMesh()) {
+        SetError(MeshSeedRefusal(kind, ctx.bodies, {id}));
+        return false;
+      }
+      if (!b.shape.IsValid()) {
         SetError(MeshBodyRefusal(b, "a mirror"));
         return false;
       }

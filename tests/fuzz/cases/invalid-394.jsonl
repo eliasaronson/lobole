@@ -12,8 +12,6 @@
 {"method":"check_geometry","params":{}}
 {"method":"list_elements","params":{}}
 {"method":"get_state","params":{}}
-{"method":"add_feature","params":{"feature":{"angle_deg":10.0,"body_id":100,"faces":[{"element":"100/g1988795846;M110;M120","feature_id":100}],"id":130,"name":"D3","neutral_plane":"xy","type":"Draft"}}}
-{"method":"undo","params":{}}
 {"method":"get_state","params":{}}
 {"method":"mass_properties","params":{}}
 {"method":"add_feature","params":{"feature":{"entities":[{"p":[5.0,2.5],"type":"point"}],"id":141,"name":"HS4","plane":{"normal":[0.0,-1.0,-0.0],"origin":[2.028072660419522,-22.5,11.491707148687967],"uAxis":[1.0,0.0,0.0]},"type":"Sketch"}}}

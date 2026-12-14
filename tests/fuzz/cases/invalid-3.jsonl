@@ -28,8 +28,6 @@
 {"method":"mass_properties","params":{}}
 {"method":"list_elements","params":{}}
 {"method":"get_state","params":{}}
-{"method":"add_feature","params":{"feature":{"angle_deg":10.0,"body_id":100,"faces":[{"element":"100/g3880661259;M130","feature_id":100}],"id":160,"name":"D6","neutral_plane":"xy","type":"Draft"}}}
-{"method":"undo","params":{}}
 {"method":"get_state","params":{}}
 {"method":"list_parts","params":{}}
 {"method":"add_part","params":{"name":"Rebuild"}}

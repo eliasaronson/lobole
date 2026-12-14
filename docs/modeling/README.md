@@ -2542,7 +2542,16 @@ a solid that crosses itself is refused with `Measure::InvalidReasons` ("draft
 produced an invalid solid (self-intersecting wire, unorientable shape)"),
 and the body is left as it was; check_geometry would have called it invalid.
 A Fillet or Chamfer refused so searches for the size that does build
-([the size that fits](#the-size-that-fits)). A Draft that leaves a `loose`
+([the size that fits](#the-size-that-fits)). `add_feature` and
+`modify_feature` try a Draft on a copy of the part as they do a Fillet or
+a Shell, so a taper the builder answers with an invalid solid
+("intersecting wires") is refused with the document unchanged, where it was
+committed as a broken feature. Of the [action matrix](#action-matrix)'s
+424 failing draft rows, 335 became refusals and no draft that passed
+changed; the rest are accepted drafts that warn they reshape a large part
+of the body, or that take away a painted face
+(`tests/test_draft.cpp`, "add_feature refuses a Draft that leaves an
+invalid solid"). A Draft that leaves a `loose`
 vertex or edge past `Measure::kBuilderGapFloorMm` is refused too, as a
 blend is ([below](#a-blend-that-leaves-a-gap-is-refused)). Before it
 builds, a Draft refuses a drafted face that goes on, on its own plane or

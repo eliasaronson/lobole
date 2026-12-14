@@ -33,6 +33,7 @@
 #include "core/features/CradleFeature.h"
 #include "core/features/DeleteFaceFeature.h"
 #include "core/features/DerivedFeature.h"
+#include "core/features/DraftFeature.h"
 #include "core/features/FilletFeature.h"
 #include "core/features/FrameFeature.h"
 #include "core/features/HoleFeature.h"
@@ -262,11 +263,17 @@ bool IsDirectEdit(const Feature& f) {
 // a thread the table lacks, a hole's fit.thread against its pattern's --
 // each refused with its own words, the document unchanged
 // (docs/modeling/holes-and-threads.md#hole-patterns).
+//
+// A Draft too: a taper whose builder left an invalid solid ("draft produced
+// an invalid solid (intersecting wires)") or one that crosses itself is
+// refused with the document unchanged, where it was committed broken
+// (docs/modeling/README.md#a-reshaping-feature-keeps-only-a-valid-solid).
 bool TriedOnACopy(const Feature& f) {
   if (const auto* ho = dynamic_cast<const HoleFeature*>(&f))
     return ho->patternId != 0;
   return IsDirectEdit(f) || dynamic_cast<const FilletFeature*>(&f) != nullptr ||
          dynamic_cast<const ShellFeature*>(&f) != nullptr ||
+         dynamic_cast<const DraftFeature*>(&f) != nullptr ||
          dynamic_cast<const HolePatternFeature*>(&f) != nullptr;
 }
 

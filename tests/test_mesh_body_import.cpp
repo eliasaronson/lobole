@@ -19,7 +19,9 @@
 #include "core/MeshMeasure.h"
 #include "core/features/BooleanFeature.h"
 #include "core/features/FilletFeature.h"
+#include "core/features/PatternFeature.h"
 #include "core/features/ShellFeature.h"
+#include "core/features/SplitFeature.h"
 #include "core/io/MeshImportCost.h"
 #include "core/mesh/MeshReaders.h"
 #include "ui/StlExport.h"
@@ -363,6 +365,74 @@ TEST_CASE("Every B-Rep feature refuses a mesh body by name", "[mesh_body]") {
     CHECK(doc.GetBodies()[0].IsMesh());
     CHECK(std::abs(doc.GetBodies()[0].mesh->Volume() - s.volume) <=
           s.volumeTolerance);
+  }
+  fs::remove(stl);
+}
+
+// A pattern, a mirror and a split need a B-Rep too: their copies are fused
+// and their knife cuts faces. They refused a mesh body only as it built
+// ("fusing pattern instance 2 failed", "split operation failed"), so
+// add_feature committed a broken feature (the action matrix's fails on
+// golden v211-mesh-boolean). Asked before the build (WhyRefusedOn, which
+// add_feature and the GUI's accept ask), naming the body and what works
+// instead; the build says the same.
+TEST_CASE("A pattern or mirror or split of a mesh body is refused before "
+          "it builds",
+          "[mesh_body]") {
+  const auto s = fixtures::NoisySphere(2000);
+  const auto stl = fixtures::WriteStl(s.mesh, "mesh-body-pattern-split");
+  Document doc;
+  doc.AddFeature(Import(stl, mesh::Representation::Mesh));
+  const uint64_t scan = doc.GetFeature(0)->GetId();
+  REQUIRE(doc.GetBodies().size() == 1);
+  REQUIRE(doc.GetBodies()[0].IsMesh());
+  glm::dvec3 lo, hi;
+  REQUIRE(BodyBounds(doc.GetBodies()[0], lo, hi));
+  const double size = hi.x - lo.x;
+
+  const auto refused = [&](std::unique_ptr<Feature> f,
+                           const std::string& instead) {
+    INFO(f->TypeName());
+    const std::string why = f->WhyRefusedOn(doc.GetBodies(), doc);
+    CHECK_THAT(why, ContainsSubstring("is a mesh"));
+    CHECK_THAT(why, ContainsSubstring("'scan"));
+    CHECK_THAT(why, ContainsSubstring(instead));
+    // Built anyway (a file that holds one), it fails with the same words.
+    Feature* raw = f.get();
+    doc.AddFeature(std::move(f));
+    CHECK(raw->GetError() == why);
+    REQUIRE(doc.GetBodies().size() == 1);
+    CHECK(doc.GetBodies()[0].IsMesh());
+    doc.RemoveFeature(doc.FeatureCount() - 1);
+  };
+  {
+    auto pat =
+        std::make_unique<PatternFeature>("Row", PatternKind::Linear, scan);
+    pat->axis.kind = AxisRef::Kind::X;
+    pat->count = 2;
+    pat->spacing = 1.5 * size;
+    refused(std::move(pat), "occurrences in an assembly");
+  }
+  {
+    auto pat =
+        std::make_unique<PatternFeature>("Ring", PatternKind::Circular, scan);
+    pat->axis.kind = AxisRef::Kind::Z;
+    pat->count = 3;
+    pat->angleDeg = 120.0;
+    refused(std::move(pat), "occurrences in an assembly");
+  }
+  {
+    auto mir =
+        std::make_unique<PatternFeature>("Mirror", PatternKind::Mirror, scan);
+    mir->basePlane = PlaneType::YZ;
+    refused(std::move(mir), "occurrences in an assembly");
+  }
+  {
+    auto sp = std::make_unique<SplitFeature>("Halves", scan);
+    sp->knife = SplitKnifeKind::Plane;
+    sp->basePlane = PlaneType::YZ;
+    sp->offset = 0.5 * (lo.x + hi.x);
+    refused(std::move(sp), "Boolean");
   }
   fs::remove(stl);
 }

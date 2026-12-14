@@ -53,6 +53,9 @@ public:
   }
 
   bool Execute(RegenContext& ctx) override;
+  // A mesh body is refused by name: the splitter needs faces to cut.
+  [[nodiscard]] std::string WhyRefusedOn(const std::vector<Body>& input,
+                                         const Document& doc) const override;
   uint64_t MaterialSource() const override { return bodyId; }
 
   void VisitFeatureRefs(const RefVisitor& visit) const override {

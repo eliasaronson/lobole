@@ -1005,7 +1005,13 @@ body** keeps the triangles as they are (`representation: mesh`). It is
 measured, sectioned, drawn into a sketch by a section
 ([a section into a sketch](../sketching/README.md#a-section-into-a-sketch)),
 checked for printing and exported; every feature that needs faces or edges
-refuses it by name.
+refuses it by name. A Pattern, a Mirror and a Split refuse it before they
+build (`WhyRefusedOn`), so `add_feature` and the tool's accept change
+nothing: a pattern's copies are fused by a B-Rep boolean and a split's knife
+cuts faces. The refusal says what works instead -- a pattern of the part
+as occurrences in an assembly, and for a split a mesh
+[Boolean](../modeling/README.md#mesh-booleans) subtracting a box body
+(`tests/test_mesh_body_import.cpp`).
 
 **The model.** `Body::mesh` (`src/core/Feature.h`) holds a shared
 `mesh::TriMesh`, and its `shape` is empty (`Body::IsMesh()`). Its one

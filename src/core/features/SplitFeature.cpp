@@ -33,7 +33,31 @@ SplitFeature::SplitFeature(const std::string& name, uint64_t bodyId)
   m_name = name;
 }
 
+// A MESH body (docs/interchange/README.md#mesh-bodies) has no faces for the
+// splitter to cut, which failed it as "split operation failed". Refused
+// naming the body, and what cuts a mesh: a Boolean, which runs on triangles
+// (docs/modeling/README.md#mesh-booleans).
+static std::string MeshSplitRefusal(const std::vector<Body>& bodies,
+                                    uint64_t bodyId) {
+  for (const Body& b : bodies)
+    if (b.createdBy == bodyId && b.IsMesh())
+      return MeshBodyRefusal(b, "a Split") +
+             "; to keep one side of it, subtract a box body from it with a "
+             "Boolean, which runs on its triangles";
+  return {};
+}
+
+std::string SplitFeature::WhyRefusedOn(const std::vector<Body>& input,
+                                       const Document& doc) const {
+  (void)doc;
+  return MeshSplitRefusal(input, bodyId);
+}
+
 bool SplitFeature::Execute(RegenContext& ctx) {
+  if (std::string why = MeshSplitRefusal(ctx.bodies, bodyId); !why.empty()) {
+    SetError(why);
+    return false;
+  }
   // By a face knife, the body that holds the face: a pattern's copies and a
   // split's pieces share the createdBy, and the first of them is not always
   // it. By a plane, the first body the feature made.
