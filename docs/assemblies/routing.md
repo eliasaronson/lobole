@@ -1478,8 +1478,11 @@ panel `src/ui/RoutePanel.cpp`).
 - **A spacer is not judged for clearance.** The search keeps the clip
   clear of `keep_clear`, not the spacer under it; a spacer that meets
   something shows as its bolt refused ("cannot be passed through to
-  layers beyond") or in the clash sweep. The car's generator tries the
-  window's other sites and the clip's other hand.
+  layers beyond") or in the clash sweep. The car's generator checks each
+  clip, spacer and bolt it places with `interference` against the bodies
+  about it, takes the step back on an overlap, and tries the window's
+  other sites, the other bodies there and the clip's other hand
+  (generators/fs_ev/README.md).
 - **Sites over a motion are built blind.** Each candidate on a moving body
   is built at every sample without steering for a clearance; the clips
   placed are then measured by `route_report {study}` with the route's own

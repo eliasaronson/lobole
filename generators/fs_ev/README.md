@@ -1961,10 +1961,26 @@ pins where the branches part and each kinks into it) or nearer a
 corner's via point than the straight the loom needs to turn it on its
 largest bend (58 mm: half a clip's width and 58 x tan(half the turn);
 nearer, the clip and the corner kinked it between them).
-`car.json` `build.systems.clips` lists each clip, its stand-off and
-fastener, the windows no surface holds (the dash's run to the display:
-the app's search holds a breakout at half the spacing, and the stretch
-through it passes) and each route's checks after.
+Each clip, its spacer and its bolt are checked against what lies about
+them (the frame, the firewall's two sheets, the pedal box, the TS ducts,
+the floor closeout, the seat and the clips placed within 150 mm:
+`fs_clips.AROUND`), and
+taken back when they meet one: `clip_route` judges a site, not the
+spacer's way there, and a stand-off from a tube behind the firewall
+crossed both its sheets (docs/assemblies/routing.md#known-limits). Only
+a welded stand-off's foot may dip into its own tube, up to 1 mm3 (it
+leans with the line: the edge under the weld, as `stage_car_checks`
+DESIGNED reads it). A bolt through a panel has a nut and washer behind,
+else the nut alone, else none and the last layer tapped; under the pedal
+box's tray none of the three fits (the floor closeout's slope meets the
+washer and the nut, and at 1.5 mm it takes no thread), so a line there
+is clipped on another body or not at all. `car.json` `build.systems.clips` lists each clip,
+its stand-off and fastener, the supports no made part holds (each with
+every site tried and why it was refused) and each route's checks after.
+**The loom's run from the dash's breakout aft along the TS duct has no
+clip that keeps clear**: every frame site's stand-off crosses the duct,
+so the loom's `clip_spacing` fails there (it failed before too, at
+437 mm, with the fins the generator placed).
 
 **Its bends** (`bend_radius`, every branch at 6 x its bundle) pass.
 What was moved: the VCU 14 mm forward on its plate (x 936; the plate's

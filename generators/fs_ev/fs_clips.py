@@ -274,7 +274,8 @@ DENSE = 100.0    # mm: the closer search's spacing past a window
 SPACING_MARGIN = 0.95   # of a route's max_unsupported_mm, searched at
 STEP_EXACT = 0.05  # mm: a hard line's stand-off cut to this
 NEAR_JUNCTION = 60.0  # mm: no clip nearer a loom's breakout than this
-ALTS = 3         # other sites a support's window offers, tried in turn
+ALTS = 6         # other sites a support's window offers, tried in turn
+ALTS_OTHER = 4   # and the best this many on each other body among the rest
 LOOM_BEND = 58.0  # mm: the loom's largest bend radius (6 x its bundle):
                   # no clip nearer a corner than the straight it needs to
                   # turn it on that (the clip and the corner kinked it)
@@ -283,20 +284,23 @@ PAST = 150.0     # how far past an empty window a site is looked for
 
 def _alts(picks):
     """A support's sites to try, best first: the first ALTS + 1, and the
-    best on each other body among the rest (a panel's bolt may not reach
-    through it: the firewall's two skins)."""
+    best ALTS_OTHER on each other body among the rest (a panel's bolt may
+    not reach through it: the firewall's two skins; under the pedal box's
+    tray the floor closeout leaves no seat for a nut)."""
     out, at = [], set()
     for c, f in picks:      # (one per place and body)
         k = (tuple(round(v) for v in c["at_mm"]), c["on"])
         if k not in at:
             at.add(k)
             out.append((c, f))
-    seen = {c["on"] for c, _ in out[:ALTS + 1]}
+    seen = {}
+    for c, _ in out[:ALTS + 1]:
+        seen[c["on"]] = ALTS_OTHER
     rest = []
     for c, f in out[ALTS + 1:]:
-        if c["on"] not in seen:
+        if seen.get(c["on"], 0) < ALTS_OTHER:
             rest.append((c, f))
-            seen.add(c["on"])
+            seen[c["on"]] = seen.get(c["on"], 0) + 1
     return out[:ALTS + 1] + rest
 
 
@@ -450,8 +454,23 @@ def place(d, kind, rid, row, keep_clear=None, log=print):
     if how == "weld":
         q["fasten"] = {"size": "M5", "standard": "iso4762"}
     d.call("set_active_part", part="Car")
+    ids0 = _occ_ids(d)
     a = d.request("clip_route", q, timeout=1800)
     pc = a["clips"][0]
+    # clip_route judges the clip's site, not its spacer's way there (a
+    # stand-off from a tube behind the firewall crosses it): each is
+    # checked against what lies about it, the clips placed before
+    # included, and the step taken back when it meets one
+    # (the spacer first: its foot is the one that may dip into a tube)
+    ids1 = _occ_ids(d)
+    mine = [x for x in (pc.get("spacer"), pc["occurrence"]) if x is not None]
+    mine += sorted(ids1 - ids0 - set(mine))
+    hit = _meets(d, mine, c["at_mm"], weld=how == "weld" and
+                 pc.get("spacer") is not None)
+    if hit:
+        d.call("set_active_part", part="Car")
+        d.request("undo", {})
+        raise RuntimeError(f"clip_route: its clip or spacer meets {hit}")
     out = {"route": rid, "at": [round(v, 1) for v in c["at_mm"]],
            "on": c["on"], "S": S, "hold": how, "stand_off_mm":
            round(float(c.get("stand_off_mm") or 0.0), 1),
@@ -471,24 +490,83 @@ def place(d, kind, rid, row, keep_clear=None, log=print):
         # bolted through the panel: the ear's hole is the clip's, the
         # panel (and a block) drilled under it, a nut on the far face
         bf = bolt_frame(d, pc["occurrence"], S, hand)
-        try:
-            f = d.request("fit_fastener", {
-                "through": {"occurrence": pc["occurrence"],
-                            "at_mm": [float(v) for v in bf[0]],
-                            "direction": [float(v) for v in bf[1]]},
-                "holes": "drill", "standard": "iso4762", "size": "M5",
-                "nut": "iso4032", "washer_under_nut": True}, timeout=600)
-        except (Exception, SystemExit) as e:      # noqa: BLE001 - tried again
-            # no bolt through there: the clip (clip_route's one undo step)
-            # goes, and the next site is tried
+        # (a nut and its washer behind, else the nut alone, else none, the
+        # last layer tapped: under a tray what lies just below may leave
+        # no room for a nut)
+        for back in ("washer", "nut", "tapped"):
+            q_ = {"through": {"occurrence": pc["occurrence"],
+                              "at_mm": [float(v) for v in bf[0]],
+                              "direction": [float(v) for v in bf[1]]},
+                  "holes": "drill", "standard": "iso4762", "size": "M5"}
+            if back != "tapped":        # (no nut: the last layer tapped)
+                q_.update(nut="iso4032", washer_under_nut=back == "washer")
+            try:
+                f = d.request("fit_fastener", q_, timeout=600)
+            except (Exception, SystemExit) as e:      # noqa: BLE001 - tried again
+                # no bolt through there: the clip (clip_route's one undo
+                # step) goes, and the next site is tried
+                d.call("set_active_part", part="Car")
+                d.request("undo", {})
+                raise RuntimeError(f"clip_route: its bolt: {e}") from e
+            bolt = sorted(_occ_ids(d) - ids1)
+            hit = _meets(d, bolt, c["at_mm"])
             d.call("set_active_part", part="Car")
-            d.request("undo", {})
-            raise RuntimeError(f"clip_route: its bolt: {e}") from e
+            if not hit:
+                break
+            d.request("undo", {})               # fit_fastener's step
+            if back == "tapped":
+                d.request("undo", {})           # and clip_route's
+                raise RuntimeError(f"clip_route: its bolt meets {hit}")
         out["fasteners"] = f.get("fasteners") or f.get("occurrence")
+        out["behind"] = back
+        mine += bolt
     out["hand"] = hand
+    PLACED.extend((x, np.asarray(c["at_mm"], float)) for x in mine)
     log(f"   clip {cn} on {c['on']} ({how} {L:g}) at "
         f"{[round(v) for v in c['at_mm']]}")
     return out
+
+
+# what a clip or its spacer may not meet (besides the clips placed): the
+# bodies about the loom's, the hoses' and the brake lines' sites
+AROUND = ["Frame (car)/Frame", "Cockpit (car)/Firewall insulator (FR4, "
+          "driver side)", "Cockpit (car)/Firewall aluminium (TS side)",
+          "Cockpit (car)/Pedal box",
+          "Systems (car)/Harness/TS duct (0.5 aluminium in 1.5 FR4, front)",
+          "Systems (car)/Harness/TS duct (0.5 aluminium in 1.5 FR4, front) "
+          "(R)", "Bodywork (car)/Body panels/Floor closeout",
+          "Cockpit (car)/Seat"]
+NEAR_PLACED = 150.0   # mm: a clip placed this near is checked against
+PLACED = []           # (occurrence, site) of each clip and spacer placed
+
+
+WELD_DIP = 1.0   # mm3: a welded stand-off's foot in its tube
+
+
+def _occ_ids(d):
+    d.call("set_active_part", part="Car")
+    return {o["id"] for o in d.call("list_occurrences")["occurrences"]}
+
+
+def _meets(d, occs, at, weld=False):
+    """The first body (AROUND, or a clip placed within NEAR_PLACED) one of
+    occs overlaps by more than a trace (exact), else None."""
+    at = np.asarray(at, float)
+    near = [o for o, p in PLACED if np.linalg.norm(p - at) < NEAR_PLACED]
+    for o in occs:
+        for b in AROUND + near:
+            try:
+                r = d.call("interference", a=o, b=b)
+            except Exception:       # noqa: BLE001 - not in this car
+                continue
+            v = float(r.get("volume_mm3") or 0.0)
+            # (a stand-off's foot on its tube, leaning with the line: its
+            # edge in the tube's wall, under the weld; stage_car_checks
+            # DESIGNED holds it to the same cubic millimetre)
+            dip = WELD_DIP if weld and b == FRAME and o == occs[0] else 0.01
+            if r.get("clash") and v > dip:
+                return f"{b} ({float(r['volume_mm3']):.1f} mm3)"
+    return None
 
 
 def bolt_frame(d, occ, S, hand=1):
@@ -564,6 +642,7 @@ def place_routes(d, D, log=print):
     checks after."""
     out = {"clips": [], "unsupported": [], "errors": [], "routes": {}}
     ex = D.get("no_clip_members") or []
+    PLACED.clear()
 
     def spacing_fails(rn):
         rt = next(x for x in d.call("list_routes")["routes"]
@@ -622,11 +701,21 @@ def place_routes(d, D, log=print):
         for row in rows:
             tried = place_any(kind, rid, rn, row)
             if tried is not None:
-                out["errors"].append({"route": rn, "support": row["support"],
-                                      "on": row["site"]["on"],
-                                      "error": tried})
+                refused(rn, {"support": row["support"],
+                             "on": row["site"]["on"]}, tried)
         if again:
             repair(kind, rn, on, panels)
+
+    def refused(rn, where, tried):
+        """A support whose every site clip_route (or its bolt, or what its
+        spacer met) refused: no made part holds it there, as a window no
+        surface holds -- the route's clip_spacing says what that leaves.
+        Anything else went wrong: an error."""
+        row = dict(where, route=rn, tried=tried)
+        if tried and all(t.startswith("clip_route") for t in tried):
+            out["unsupported"].append(row)
+        else:
+            out["errors"].append(dict(row, error=tried))
 
     def place_any(kind, rid, rn, row):
         """The support's site, else the next its window holds (clip_route
@@ -712,8 +801,7 @@ def place_routes(d, D, log=print):
                    "alts": [{"site": x[0], "hold": x[1]} for x in alts[1:]]}
             tried = place_any(kind, rt["id"], rn, row)
             if tried is not None:
-                out["errors"].append({"route": rn, "stretch": ends,
-                                      "error": tried})
+                refused(rn, {"stretch": ends}, tried)
                 return
 
     # the motor hoses: their clips at the sites plumbing() names (judged

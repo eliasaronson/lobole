@@ -57,6 +57,10 @@ DESIGNED = [
     (("P-clip", "hose "), "a coolant hose through its P-clip: the clip's "
      "rubber liner (the 0.6 mm between its band and the hose, not "
      "modelled) takes the hose's curve across the clip's width"),
+    # (up to a cubic millimetre: a stand-off crossing a tube is not this)
+    (("=Frame", "clip stand-off"), "a clip's stand-off welded on its tube, "
+     "leaning with the line it holds: its foot's edge in the tube's wall, "
+     "under the weld", 1.0),
 ]
 
 # the sweep's request: part of its memo's key
@@ -64,14 +68,19 @@ SWEEP = {"mode": "mesh", "confirm": "exact", "deadline_s": 500,
          "max_pairs": 20000}
 
 
-def designed(a, b):
+def designed(a, b, volume_mm3=0.0):
     """Why a pair overlaps by design, or None. A key matches as a
-    substring of the path; "=Name" matches a whole occurrence name in it."""
+    substring of the path; "=Name" matches a whole occurrence name in it;
+    a row's third element, where it has one, is the most it may overlap
+    (mm3)."""
     def hit(key, path):
         if key.startswith("="):
             return key[1:] in path.split("/")
         return key in path
-    for (x, y), why in DESIGNED:
+    for row in DESIGNED:
+        (x, y), why = row[0], row[1]
+        if len(row) > 2 and volume_mm3 > row[2]:
+            continue
         for p, q in ((a, b), (b, a)):
             if hit(x, p) and hit(y, q):
                 return why
@@ -119,7 +128,7 @@ def clash(d, data, st):
             continue
         if e.get("state") == "clear":
             continue
-        why = designed(a, b)
+        why = designed(a, b, e.get("volume_mm3") or 0.0)
         exact.append({"a": a, "b": b, "ids": [lc.get("a_ref"),
                                                lc.get("b_ref")],
                       "state": e.get("state"),

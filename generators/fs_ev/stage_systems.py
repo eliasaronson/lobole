@@ -695,6 +695,15 @@ def join_declared(d, joints, top, path_of):
                 rows.append(dict(row, error=str(e)[:200]))
                 continue
             ms = r.get("mates", [])
+            if j.get("only_face"):
+                drop = [m for m in ms if j["only_face"] not in [
+                    (f or {}).get("element") for f in (m.get("face_a"),
+                                                       m.get("face_b"))]]
+                d.call("set_active_part", part=r["home"])
+                for m in drop:
+                    d.request("remove_mate", {"id": m["id"]})
+                d.call("set_active_part", part=top)
+                ms = [m for m in ms if m not in drop]
             rows.append(dict(
                 row, joints=len(ms),
                 gap_mm=max(m["gap_mm"] for m in ms) if ms else None,

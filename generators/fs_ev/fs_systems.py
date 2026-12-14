@@ -215,14 +215,15 @@ class Design:
         self.parts[part]["bodies"].append(b)
         return b
 
-    def joint(self, kind, a, b, why, mirror=False):
+    def joint(self, kind, a, b, why, mirror=False, only_face=None):
         """A joint between two parts where no fastener holds, made where
         they touch (stage_systems.join_declared: the app finds the faces);
         each side (part, point, face kind, radius?, normal?) says where
         the design means it; a side's part may be outside the systems
-        ('ext': its occurrence path from the car)."""
+        ('ext': its occurrence path from the car). only_face: the one face
+        (its element) a mate may hold, the others it touches dropped."""
         self.joints.append({"kind": kind, "a": a, "b": b, "why": why,
-                            "mirror": mirror})
+                            "mirror": mirror, "only_face": only_face})
 
     def bolt(self, head, axis, grip, size="M5", std="iso4762", nut=True,
              washer=True, both=False, why="", length=None, washer_head=False,
@@ -4484,7 +4485,12 @@ def plumbing(D, g):
             ({"ext": ["hose to the front motor"],
               "ext_r": ["hose to the front motor (R)"]}, tuple(q),
              "cylinder", HOSE[H38]["od"] / 2.0, None),
-            "the clamps tight on their hoses", mirror=True)
+            "the clamps tight on their hoses", mirror=True,
+            # (the set's clamp at the motor touches the hose's tail too,
+            # which moves with the upright: the hose is solved again at
+            # every pose, its faces numbered again past its start, and a
+            # mate there finds no face; the hose's first face is the tee's)
+            only_face="2/face0")
     # the sidepod's rear cap is crossed by the rear hoses: a port in it
     # (up to z 330: the header's overflow crosses it on its way down to
     # the catch can)
