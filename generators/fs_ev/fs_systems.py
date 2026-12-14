@@ -1217,7 +1217,7 @@ def hose(D, name, size, a, da, b, db, via, joint_a=None, joint_b=None,
     part, and its face's point). `rtype`: its route type (the size's
     straight Samco hose by default); `clips_at`: the points where a clip
     will hold it (in order with `via`, as (index into via, point)): on
-    the polyline only, the clip's stop is route_clip's."""
+    the polyline only, the clip is the app's (fs_clips)."""
     (ra, ta), (rb, tb) = a, b
     da, db = unit(da), unit(db)
     # straight off each barb for a bend's length before it turns (else the
@@ -1821,94 +1821,6 @@ def clip(D, g, mname, P, d, n, cdir, side=1.0, name=None, part_tab=None,
         "head": "owner"},
         clearance=(hole + n * CLIP_T, -n, grip + 8.0, f"P-clip on {mname}"))
     return hole
-
-
-FIN_MIN_REACH = 30.0   # a fin takes a cable at least this far off the axis
-
-
-def fin_clip(D, g, mname, P, d, cdir, side=1.0, name=None, part_tab=None,
-             clip_part=None, clip_source=None, per_unit_g=None):
-    """A P-clip round a cable of diameter d at P (running along cdir) on a
-    FIN: a 3 mm steel tab welded along member mname and standing out of it
-    toward the cable, the clip's ear bolted (M5) flat on the fin's face, so
-    a cable 35-80 mm off a tube is held without a spacer as long as itself
-    (clip(), which stands the ear on a spacer on a tab lying on the tube,
-    is for a cable nearer its tube). The fin's plane holds the tube's axis;
-    its face stands the clip's reach (d/2 + liner + band) off the cable,
-    so the fin leans `side` (+1 / -1: either way round the cable) from the
-    plane through the axis and P. The cable's direction is taken in the
-    fin's face (the clip's bore is square to the ear). Returns (the clip's
-    centre, its axis)."""
-    P = np.asarray(P, float)
-    m = member(g, mname)
-    Q, ax = closest_on(m, P)
-    v = P - Q
-    L = float(np.linalg.norm(v))
-    r = m["od"] / 2.0
-    need = d / 2 + 0.6 + CLIP_T
-    s = r + WELD_GAP + TAB_T + need          # the face's standoff
-    if L < FIN_MIN_REACH or L <= s + 1.0:
-        raise SystemExit(f"fin clip on {mname} at {P.round(1)}: the cable is "
-                         f"{L:.1f} off the axis (a fin wants "
-                         f">= {max(FIN_MIN_REACH, s + 1.0):.0f})")
-    e1 = v / L
-    e2 = unit(np.cross(ax, e1))
-    th = math.acos(s / L)
-    nf = unit(math.cos(th) * e1 + side * math.sin(th) * e2)
-    c = unit(perp(np.asarray(cdir, float), nf))
-    # the fin's frame (as tab() places it, normal nf) and its top face
-    base, u, b, _, _ = frame_of(g, mname, Q, nf)
-    top = base + nf * TAB_T
-    P = P + nf * (float((top - P) @ nf) + need)
-    f = unit(np.cross(nf, c))
-    if float(f @ e1) > 0:
-        f = -f                                # the ear toward the tube
-    hb_ = need + 7.0
-    hole = P - nf * need + f * hb_            # on the fin's face
-    if abs(float((hole - base) @ b)) < r + NUT_R["M5"] + 0.5:
-        # the cable too near the tube for the ear to point at it: the
-        # ear the other way, the fin reaching past the cable
-        f = -f
-        hole = P - nf * need + f * hb_
-    TB = part_tab or "Harness clip tabs (frame weld-on)"
-    if TB not in D.parts:
-        D.part(TB, "steel", made("sheet", "3 mm steel, welded on"),
-               sheet={"material": "steel", "gauge": "3mm"})
-    ha = float((hole - base) @ u)
-    hb = float((hole - base) @ b)
-    tab(D, g, TB, mname, Q, nf, [hb], hole_a=(ha,),
-        name=name or f"fin {mname}", drilled=False)
-    CP = clip_part or f"P-clip {d:.0f} mm"
-    if CP not in D.parts:
-        D.part(CP, "aluminum_6061_t6", clip_source or bought(
-            "HellermannTyton", f"ALU series P-clip for {d:.0f} mm "
-            "(ALU13C 211-15130 is the 17.5 mm one), the set on the car",
-            None, "https://www.hellermanntyton.co.uk/products/alu13c/"
-            "211-15130", "aluminium with a chloroprene liner, 8.4 g each "
-            "(ALU13C); one part holds the set (each clip is placed at its "
-            "own pose), so its mass is n x 8.4 g by override",
-            verified=d < 18))
-        D.parts[CP]["per_unit_g"] = per_unit_g or (8.4 if d < 18 else 12.0)
-    D.body(CP, cyl(f"loop {len(D.parts[CP]['bodies'])}", P - c * 6.5,
-                   P + c * 6.5, d / 2 + 0.6 + CLIP_T, d / 2 + 0.6))
-    # the ear: a strip on the fin's face from the loop's foot to past the
-    # hole, 13 wide along the cable
-    foot = P - nf * (d / 2 + 0.6)
-    uu = c if float(np.cross(c, f) @ nf) > 0 else -c   # extruded along nf
-    D.body(CP, plate(f"ear {len(D.parts[CP]['bodies'])}", foot - nf * CLIP_T,
-                     uu, f, rect(-6.5, 6.5, 0.0, hb_ + 7.0), CLIP_T, ()))
-    D.parts[CP]["mass_g"] = D.parts[CP]["per_unit_g"] * sum(
-        1 for b_ in D.parts[CP]["bodies"] if b_["name"].startswith("loop"))
-    D.pattern("group", {
-        "name": f"{name or mname} fin {len(D.pattern_specs)}", "owner": CP,
-        "mate": TB, "origin": hole, "z": -nf, "x": uu,
-        "points": [(0.0, 0.0)], "size": "M5", "std": "iso4762",
-        "nut_std": "iso4032", "washer_under_nut": True,
-        "owner_depth": CLIP_T + 0.5, "mate_depth": TAB_T + 0.5,
-        "head": "owner"},
-        clearance=(hole + nf * CLIP_T, -nf, CLIP_T + TAB_T + 8.0,
-                   f"P-clip on a fin on {mname}"))
-    return P, c
 
 
 # ---------------------------------------------------------------------------
@@ -4199,9 +4111,8 @@ def clips(D, g):
     R = {r["name"]: r for r in D.routes}
     rows = []
     # (route, member, at x, mirrored, diameter, the tab's normal (None:
-    # from the tube toward the cable), the ear's side): the rear coolant
-    # hoses each on a tab on the rear bay's first diagonal, at the points
-    # plumbing() routed them through (D._hose_clips)
+    # from the tube toward the cable), the ear's side); the hoses' clips
+    # are the app's, placed on the built car (fs_clips.place_routes)
     for rn, mname, xs, mirror, d, nz, side in (
             ("TS duct front L", "SIS upper L", (600.0, 520.0), True,
              40.0, None, 1.0),
@@ -4209,18 +4120,10 @@ def clips(D, g):
             # 1300 its tab the rear floor's front diagonal; at 1275 its
             # nut's corner was 0.3 mm3 into the hose clip's tab at 1290)
             ("phase cable rear L", "Rear lower rail L", (1272.0,), True,
-             12.0, None, 1.0),
-            ("hose to the rear motor", "Rear lower rail L", (1290.0,),
-             True, 16.5, None, 1.0),
-            ("hose from the rear motor", "Rear upper rail L", (1250.0,),
-             True, 16.5, None, -1.0)):
+             12.0, None, 1.0)):
         r = R[rn]
         for x in xs:
-            if rn in getattr(D, "_hose_clips", {}):
-                _, P, cdir = D._hose_clips[rn][0]
-                P, cdir = np.asarray(P, float), unit(cdir)
-            else:
-                P, cdir = on_route(r["points"], x)
+            P, cdir = on_route(r["points"], x)
             m = member(g, mname)
             Q, ax = closest_on(m, P)
             n = perp(P - Q, ax) if nz is None else np.asarray(nz, float)
@@ -4230,16 +4133,11 @@ def clips(D, g):
                               mname[:-1] + ("R" if mname.endswith("L")
                                             else "L"),
                               side if nz is None else -side))
-            if rn.startswith("hose"):
-                D._hose_anchor[rn] = (P, cdir)
             for PP, nn, cc, mm, sd in hands:
                 h = clip(D, g, mm, PP, d, nn, cc, side=sd,
                          name=f"clip tab {rn} x {x:.0f} {mm[-1]}")
                 rows.append({"route": rn, "member": mm,
                              "at": [round(float(v), 1) for v in PP]})
-            if rn.startswith("hose"):
-                # (its loop is the set's part: both hands' frames on it)
-                route_clip(D, rn, f"P-clip {d:.0f} mm", P, cdir, d)
     D._clips = rows
 
 
@@ -4263,122 +4161,6 @@ def firewall_crossings(D, x_fw=1174.0):
                                         round(r["od"] / max(c_, 0.3) + 16.0,
                                               1), r["name"]))
     return out
-
-
-def route_clip(D, rname, part, P, c, d, part_r=None):
-    """A clip's frame on its part (each hand's) and its stop on the route
-    `rname` (an app route: its run passes through the clip's bore, along
-    its axis; docs/assemblies/routing.md#route-points)."""
-    r = [x for x in D.routes if x["name"] == rname and x.get("app")]
-    if not r:
-        return
-    P, c = np.asarray(P, float), unit(c)
-    fname = f"clip {rname} {len(r[0].setdefault('clips', [])) + 1}"
-    D.frame(part, fname, P, c, d + 1.2)
-    D.frame(part_r or part, fname + " (R)", mir(P), mir(c), d + 1.2)
-    r[0]["clips"].append({"at": [float(v) for v in P],
-                          "L": (part, fname),
-                          "R": (part_r or part, fname + " (R)")})
-
-
-def wall_clip(D, P, d, c, wall_pt, n, part, name, look=None, route=None):
-    """A P-clip round a hose (centre P, diameter d, along c) whose ear lies
-    on a part's wall (a point on it, its outward normal n), an M5 and a
-    nut through the ear and the wall: the hose's centre must be d/2 + 0.6
-    + CLIP_T off the wall. Returns the hole's centre on the wall."""
-    P, c, n = np.asarray(P, float), unit(c), unit(n)
-    off = float((P - np.asarray(wall_pt, float)) @ n)
-    need = d / 2 + 0.6 + CLIP_T
-    if abs(off - need) > 0.3:
-        raise SystemExit(f"{name}: the hose is {off:.1f} off the wall, "
-                         f"its clip takes {need:.1f}")
-    bd = unit(np.cross(n, c))
-    CP = f"P-clip {d:.0f} mm"
-    if CP not in D.parts:
-        D.part(CP, "aluminum_6061_t6", bought(
-            "HellermannTyton", f"ALU series P-clip for {d:.0f} mm, the set "
-            "on the car", None, "https://www.hellermanntyton.co.uk/products/"
-            "alu13c/211-15130", "aluminium with a chloroprene liner; one "
-            "part holds the set (each clip at its own pose), its mass n x "
-            "8.4 g by override", verified=False))
-        D.parts[CP]["per_unit_g"] = 8.4 if d < 18 else 12.0
-    D.parts[CP]["mass_g"] = D.parts[CP]["per_unit_g"] * (
-        1 + sum(1 for b in D.parts[CP]["bodies"] if b["name"].startswith(
-            "loop")))
-    foot = P - n * (d / 2 + 0.6)        # the loop's foot on the wall
-    hole = foot + bd * (d / 2 + 0.6 + CLIP_T + 7.0) - n * CLIP_T
-    # the left clip and its mirror image (the set's part is not mirrored:
-    # the right hand's clip is its own bodies, as clips() places both)
-    hb_ = d / 2 + 0.6 + CLIP_T + 7.0
-    for k_, M_ in enumerate((np.eye(3), np.diag([1.0, -1.0, 1.0]))):
-        Pm, cm, nm_, bdm, fm = (M_ @ P, M_ @ c, M_ @ n, M_ @ bd, M_ @ foot)
-        D.body(CP, cyl(f"loop {len(D.parts[CP]['bodies'])}", Pm - cm * 6.5,
-                       Pm + cm * 6.5, d / 2 + 0.6 + CLIP_T, d / 2 + 0.6))
-        # (the ear extrudes along u x v, off the wall: a reflection turns
-        # that round, so the mirror's v is -bd)
-        sg_ = 1.0 if k_ == 0 else -1.0
-        D.body(CP, plate(f"ear {len(D.parts[CP]['bodies'])}",
-                         fm - nm_ * CLIP_T, cm, sg_ * bdm,
-                         rect(-6.5, 6.5, *sorted((0.0, sg_ * (d / 2 + 14.0)))),
-                         CLIP_T, [(0.0, sg_ * hb_, HOLE["M5"])]))
-    D.parts[CP]["mass_g"] = D.parts[CP]["per_unit_g"] * sum(
-        1 for b in D.parts[CP]["bodies"] if b["name"].startswith("loop"))
-    wall_hole = hole
-    if route:
-        route_clip(D, route, CP, P, c, d)
-    D.bolt(hole + n * CLIP_T, -n, CLIP_T + 2.0, both=True,
-           why=f"P-clip on {part}")
-    D.joint("clamp", (CP, tuple(foot - n * CLIP_T / 2), "plane", None,
-                      None), (part, tuple(foot - n * CLIP_T), "plane", None,
-                              tuple(n)), f"{name}: the clip screwed to "
-            f"{part}", mirror=True)
-    return wall_hole
-
-
-def plate_clip(D, P, d, c, wall_pt, n, plate_ref, name, clip_part, source,
-               per_unit_g, spacer_part, side=1.0):
-    """A P-clip round a line (centre P, diameter d, along c) whose ear is
-    screwed (M5, washer and nut behind) to a plate: a point on its face
-    and the face's outward normal n; a spacer under the ear when the line
-    stands further off the face than the clip reaches. `plate_ref` names the
-    plate's part for the joint (a systems part, or {'ext': path}). One
-    hand (not mirrored). Returns the hole's centre on the face."""
-    P, c, n = np.asarray(P, float), unit(c), unit(n)
-    off = float((P - np.asarray(wall_pt, float)) @ n)
-    need = d / 2 + 0.6 + CLIP_T
-    gap = off - need
-    if gap < -0.01:
-        raise SystemExit(f"{name}: the line is {off:.1f} off the face, its "
-                         f"clip takes {need:.1f}")
-    bd = side * unit(np.cross(n, c))
-    if clip_part not in D.parts:
-        D.part(clip_part, "aluminum_6061_t6", source)
-        D.parts[clip_part]["per_unit_g"] = per_unit_g
-    foot = P - n * (d / 2 + 0.6)          # the loop's foot
-    hb_ = d / 2 + 0.6 + CLIP_T + 7.0
-    D.body(clip_part, cyl(f"loop {len(D.parts[clip_part]['bodies'])}",
-                          P - c * 6.5, P + c * 6.5, d / 2 + 0.6 + CLIP_T,
-                          d / 2 + 0.6))
-    # (the ear extrudes along u x v, off the wall: with the ear to the
-    # other side, u turns round with v)
-    D.body(clip_part, plate(f"ear {len(D.parts[clip_part]['bodies'])}",
-                            foot - n * CLIP_T, side * c, bd,
-                            rect(-6.5, 6.5, 0.0, d / 2 + 14.0), CLIP_T))
-    D.parts[clip_part]["mass_g"] = per_unit_g * sum(
-        1 for b in D.parts[clip_part]["bodies"]
-        if b["name"].startswith("loop"))
-    hole = foot - n * CLIP_T + bd * hb_
-    wall_hole = hole - n * gap
-    if gap > 0.3:
-        if spacer_part not in D.parts:
-            D.part(spacer_part, "aluminum_6061_t6", made(
-                "turned", "6061 bar, drilled 5.5, cut to length; drawing"),
-                drawing=True)
-        D.body(spacer_part, cyl(f"spacer {len(D.parts[spacer_part]['bodies'])}",
-                                hole, wall_hole, 5.0))
-    return {"hole": wall_hole, "head": hole + n * CLIP_T, "ear": hole,
-            "grip": CLIP_T + gap, "gap": gap, "n": n, "u": side * c,
-            "foot": foot}
 
 
 def _approach(f, d):
@@ -4669,21 +4451,22 @@ def plumbing(D, g):
          (-1, 0, 0), [], lead=8.0,
          joint_a=("Header tank (0.2 L)", hv[0]),
          joint_b=("Coolant catch can (OBP 0.5 L)", cin[0]))
-    # the front hoses clipped to the shroud's outboard wall, the shroud's
-    # wall built with their holes; the rear ones' clips are clips()'
+    # each motor hose's clips where SC puts them, the app's (fs_clips:
+    # clip_route at these sites on the shroud's outboard wall, the rear
+    # bay's rails); the one nearest the motor is the hose's last fixed
+    # point, its tail cut to a length from there (motor_hose_tails)
     so = D._shroud_out
     D._hose_anchor = {}
-    for rn in ("hose to the front motor", "hose from the front motor"):
-        for _, Pc, cd in SC[rn]:
-            Pc = np.asarray(Pc, float)
-            h = wall_clip(D, Pc, HOSE_BR, cd, (Pc[0], so["y"], Pc[2]),
-                          (0, 1, 0), "Radiator fan shroud",
-                          f"{rn} at x {Pc[0]:.0f}", route=rn)
-            so["holes"].append((h[0], h[2]))
-        # the clip nearer the motor: the hose's last fixed point
-        Pc, cd = min(((np.asarray(P, float), unit(c_)) for _, P, c_ in
-                      SC[rn]), key=lambda q: q[0][0])
+    for rn, cl in SC.items():
+        Pc, cd = min(((np.asarray(P, float), unit(c_)) for _, P, c_ in cl),
+                     key=lambda q: abs(q[0][0] - (
+                         0.0 if "front" in rn else 1600.0)))
         D._hose_anchor[rn] = (Pc, cd)
+        r = [x for x in D.routes if x["name"] == rn][0]
+        r["clip_sites"] = [{"at": [float(v) for v in P],
+                            "dir": [float(v) for v in unit(c_)],
+                            "on": "front" if "front" in rn else "rear"}
+                           for _, P, c_ in cl]
     D.body("Radiator fan shroud", plate(
         "side out", (so["x"][0], so["y"], so["z"][0]), (1, 0, 0), (0, 0, 1),
         rect(0, so["x"][1] - so["x"][0], 0, so["z"][1] - so["z"][0]), 2.0,
@@ -4764,49 +4547,25 @@ TAIL_CLEAR_MM = {"hose to the front motor": 2.5,
                  "hose from the rear motor": 3.0}
 
 
-def split_motor_hoses(D):
-    """Each motor hose as two routes at its last clip on the car (its
-    anchor): the run from the tee or to the Y and the tail from the clip
-    to the end cap's fitting (it follows the upright), each taut through
-    its points (TAIL_VIAS the tail's). The clip's loop holds both: a frame
-    each side of it, Z into each route's own hose. (Two routes because the
-    app places a route's extra length over all its spans, blind to which
-    one moves: friction-routing.md.)"""
+CLIP_SITE = "clip site"
+SITE_VIA_MM = 15.0
+SITE_VIA_ONE_MM = 40.0
+
+
+def motor_hose_tails(D):
+    """Each motor hose is one route: its run from the tee (or to the Y),
+    its clips (the app's, at the sites plumbing() names: fs_clips), and
+    its tail from the clip nearest the motor (its anchor) to the end cap's
+    fitting, laid at static through TAIL_VIAS and cut to TAIL_LEN: a span
+    stating its length (docs/assemblies/routing.md#flexible-routes), set
+    once the clip is a stop of the run (fs_clips.place_routes). The run
+    keeps its own via points on its side of the anchor."""
     for rn, tv in TAIL_VIAS.items():
         r = [x for x in D.routes if x["name"] == rn][0]
         A, adir = D._hose_anchor[rn]
         A = np.asarray(A, float)
-        cl = min(r["clips"], key=lambda c: np.linalg.norm(
-            np.subtract(c["at"], A)))
-        r["clips"].remove(cl)
-        part = cl["L"][0]
         to_motor = rn.startswith("hose to")
         pts = [np.asarray(q, float) for q in r["points"]]
-        # the polyline's segment the anchor lies on
-        best = None
-        for i, (a, b) in enumerate(zip(pts, pts[1:])):
-            t = float(np.clip((A - a) @ (b - a) / max((b - a) @ (b - a),
-                                                       1e-9), 0, 1))
-            dd = float(np.linalg.norm(a + t * (b - a) - A))
-            if best is None or dd < best[0]:
-                best = (dd, i)
-        i0 = best[1]
-        before, after = pts[:i0 + 1] + [A], [A] + pts[i0 + 1:]
-        motor_side, other_side = (after, before) if to_motor else \
-            (before, after)
-        seq = motor_side if to_motor else motor_side[::-1]
-        nxt = next(q for q in seq if np.linalg.norm(q - A) > 1.0)
-        d_m = unit(nxt - A)
-        d_m = unit(adir) if float(unit(adir) @ d_m) > 0 else -unit(adir)
-        # (the anchor once in the polyline: drop its copies)
-        before = [q for q in before[:-1] if np.linalg.norm(q - A) > 1e-6] \
-            + [A]
-        after = [A] + [q for q in after[1:] if np.linalg.norm(q - A) > 1e-6]
-        for tag, z in (("tail", d_m), ("run", -d_m)):
-            D.frame(part, f"{rn} {tag}", A, z, HOSE_BR + 1.2, stub_mm=0.01)
-            D.frame(part, f"{rn} {tag} (R)", mir(A), mir(z), HOSE_BR + 1.2,
-                    stub_mm=0.01)
-        vias = [n for n in r["nodes"] if "via" in n]
 
         def along(q):
             q = np.asarray(q, float)
@@ -4818,36 +4577,62 @@ def split_motor_hoses(D):
                 if bb is None or dd < bb[0]:
                     bb = (dd, i + t)
             return bb[1]
-        k_a = i0 + 0.5
-        run_vias = [n for n in vias if (along(n["via"]) < k_a) == to_motor]
-        stop_run = {"stop": (part, f"{rn} run"),
-                    "r": (part, f"{rn} run (R)"), "name": "last clip"}
-        stop_tail = {"stop": (part, f"{rn} tail"),
-                     "r": (part, f"{rn} tail (R)"), "name": "last clip"}
-        motor_stop = r["nodes"][-1] if to_motor else r["nodes"][0]
+        k_a = along(A)
+        vias = [n for n in r["nodes"] if "via" in n]
+        # the run passes each clip's site straight along it: a via
+        # SITE_VIA_MM either side (between two sites, one midway), named so
+        # (fs_clips.place_routes drops them once the clips hold the run)
+        cs = sorted(r["clip_sites"], key=lambda c_: along(c_["at"]))
+        sv = []
+        # (one site alone: a via SITE_VIA_ONE_MM either side along its
+        # tube, so the run is straight over the clip's width; nearer, the
+        # turn into the next via bent it there)
+        for k_, c_ in enumerate(cs):
+            P_, e_ = np.asarray(c_["at"], float), unit(c_["dir"])
+            if k_ + 1 < len(cs):
+                e_ = unit(np.asarray(cs[k_ + 1]["at"], float) - P_)
+            elif k_ > 0:
+                e_ = unit(P_ - np.asarray(cs[k_ - 1]["at"], float))
+            elif along(P_ + e_) < along(P_):
+                e_ = -e_
+            off = SITE_VIA_MM if len(cs) > 1 else SITE_VIA_ONE_MM
+            if k_ == 0:
+                sv.append(P_ - e_ * off)
+            if k_ + 1 < len(cs):
+                sv.append((P_ + np.asarray(cs[k_ + 1]["at"], float)) / 2.0)
+            else:
+                sv.append(P_ + e_ * off)
+        vias += [{"via": tuple(map(float, q)),
+                  "name": f"{CLIP_SITE} {k_ + 1}"}
+                 for k_, q in enumerate(sv)]
+        vias.sort(key=lambda n: along(n["via"]))
+        run_vias = [n for n in vias if str(n.get("name", "")).startswith(
+            CLIP_SITE) or
+                    (along(n["via"]) < k_a) == to_motor]
         tvn = [{"via": tuple(map(float, v))} for v in tv]
+        i0 = int(k_a)
         if to_motor:
-            r["nodes"] = [r["nodes"][0]] + run_vias + [stop_run]
-            r["points"] = [list(map(float, q)) for q in before]
-            tail_nodes = [stop_tail] + tvn + [motor_stop]
-            tail_pts = [A] + [np.asarray(v, float) for v in tv] + [after[-1]]
+            r["nodes"] = [r["nodes"][0]] + run_vias + tvn + [r["nodes"][-1]]
+            r["points"] = [list(map(float, q)) for q in pts[:i0 + 1]] + \
+                [list(map(float, A))] + [list(map(float, v)) for v in tv] + \
+                [list(map(float, pts[-1]))]
         else:
-            r["nodes"] = [stop_run] + run_vias + [r["nodes"][-1]]
-            r["points"] = [list(map(float, q)) for q in after]
-            tail_nodes = [motor_stop] + tvn[::-1] + [stop_tail]
-            tail_pts = [before[0]] + [np.asarray(v, float)
-                                      for v in tv[::-1]] + [A]
-        # the run's other clips stay on the run
-        r["clips"] = [c for c in r["clips"]
-                      if (along(c["at"]) < k_a) == to_motor]
-        length = {"fixed_length_mm": TAIL_LEN[rn],
-                  "clearance_mm": TAIL_CLEAR_MM[rn]} if rn in TAIL_LEN \
-            else {"slack_pct": 0.0}
-        D.app_route(f"{rn} (tail)", "hose", r["type"], tail_nodes,
-                    tail_pts, r["od"], source=r["source"], mirror=True,
-                    **length)
+            r["nodes"] = [r["nodes"][0]] + tvn[::-1] + run_vias + \
+                [r["nodes"][-1]]
+            r["points"] = [list(map(float, pts[0]))] + \
+                [list(map(float, v)) for v in tv[::-1]] + \
+                [list(map(float, A))] + \
+                [list(map(float, q)) for q in pts[i0 + 1:]]
+        r["length"] = {"slack_pct": 0.0, "clearance_mm": TAIL_CLEAR_MM[rn]}
+        r["tail"] = {"length_mm": TAIL_LEN[rn], "to_motor": to_motor,
+                     "anchor": [float(v) for v in A]}
         D._motor_tail_routes = getattr(D, "_motor_tail_routes", {})
-        D._motor_tail_routes[rn] = (f"{rn} (tail)", None, A, d_m)
+        # (the way the hose leaves its anchor toward the motor)
+        nxt = np.asarray(tv[0] if tv else (pts[-1] if to_motor
+                                           else pts[0]), float)
+        d_m = unit(adir) if float(unit(adir) @ (nxt - A)) > 0 \
+            else -unit(adir)
+        D._motor_tail_routes[rn] = (rn, TAIL_LEN[rn], A, d_m)
 
 
 def motion_hoses(D):
@@ -4900,6 +4685,14 @@ def motion_hoses(D):
     return out
 
 
+# tubes no clip's stand-off is welded to: the rear top cross carries the
+# rear anti-roll bar's bearings beside it and is bolted in; a stand-off on
+# the rear diagonal reached down into the TSAC's lid; the rear upper rails
+# carry the TS cover's tabs
+NO_CLIP_MEMBERS = ("Rear top cross (bolted)", "Rear diagonal outer R",
+                   "Rear upper rail R", "Rear upper rail L")
+
+
 # ---------------------------------------------------------------------------
 def design(g=None):
     """Everything above for the frame g (fs_frame.design() with its
@@ -4937,7 +4730,7 @@ def design(g=None):
     D.group = "Harness"
     harness(D, g, info)
     D.group = "Cooling"
-    split_motor_hoses(D)
+    motor_hose_tails(D)
     D.group = "TS bay and inverters"
     front_plate(D, g)
     enclosure_walls(D)
@@ -4979,6 +4772,13 @@ def design(g=None):
             "hv_passes": getattr(D, "_hv_passes", []),
             "coolant_covers": getattr(D, "_coolant_covers", [])}
     out["motion_hoses"] = motion_hoses(out)
+    # the tubes no clip's stand-off is welded to (fs_clips: the app's
+    # sites on them are passed over)
+    out["no_clip_members"] = [
+        {"name": m["name"], "points": [[float(v) for v in q]
+                                       for q in m["points"]],
+         "od": float(m["od"])} for m in g.members
+        if m["name"] in NO_CLIP_MEMBERS]
     return out
 
 
@@ -5020,7 +4820,8 @@ PART_GROUPS = [
     ("harness", ("HV ", "Phase cables", "TS duct", "TSMP lead",
                  "LV harness", "Ground strap", "Ground stud", "LVS ground",
                  "IMD chassis", "GND measuring", "BSPD current sensor",
-                 "P-clip", "Harness clip", "Spacer 10 (harness",
+                 "P-clip", "Harness clip", "Harness P-clip",
+                 "Spacer 10 (harness",
                  "Motor lead gland")),
     ("brake lines", ("Brake line", "Brake hose", "Brake union", "Brake tee",
                      "Spacer 10 (brake")),

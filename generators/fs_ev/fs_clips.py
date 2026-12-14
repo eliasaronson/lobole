@@ -1,0 +1,870 @@
+# SPDX-FileCopyrightText: Elias Högbom Aronsson and Loböle contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""The car's clips where the app finds them (docs/assemblies/routing.md
+#clip-sites): each run is a route between its ports, then
+`route_clip_sites` on the built frame and the walls a clip may be fixed to
+says where clips can hold it, and `clip_route` places them there.
+
+What the generator states is what the app does not judge: which bodies a
+clip may be fixed to (`on`: the frame's tubes, a drilled panel) and the
+clip it is (a P-clip sized to the run, a part with its bore, seat and bolt
+Frames). What holds each one:
+
+- on a frame tube, standing off it: a weld-on stand-off (steel, the
+  spacer `clip_route` places under the clip), its top tapped M5, the clip
+  bolted into it (`fasten`); the stand-off welded to the tube (no frame
+  tube is drilled);
+- on a panel (the firewall's TS face, the pedal box's tray, the fan
+  shroud's wall): the clip's ear on the panel, or on an aluminium spacer
+  on it, an M5 through both drilled where the clip landed
+  (`fit_fastener {through, holes: drill}`) and a nut behind.
+
+A loom's branches are bundles of different sizes: each support takes the
+clip of its branch's size (`size_for`), the search asked once per size
+(the app judges a site on the bundle of the branch it is on).
+"""
+import contextlib
+import math
+import re
+
+import numpy as np
+
+CLIP_T = 1.2        # the band
+LINER = 0.6         # the chloroprene liner
+WIDTH = 13.0        # along the run
+EAR = 7.0           # the ear's hole past the loop
+CAP_T = 10.0        # a stand-off's tapped cap (an M5 x 10 into it: 1.6 d of thread)
+POST_R = 5.0        # its post (10 mm bar)
+STEP = 2.0          # stand-offs are cut in these steps
+MIN_STANDOFF = 8.0  # the shortest stand-off (its cap the whole of it): an M5 x 8
+MIN_BLOCK = 1.0     # the thinnest block under a clip on a panel
+MIN_CAP = 6.0       # a hard line's shortest stand-off: a cap tapped through,
+                    # an M5 x 6 in it
+
+
+def size_for(od):
+    """A P-clip's nominal size for a run od mm across: a millimetre over,
+    so the run may curve a little through its loop (as before)."""
+    return int(math.ceil(od)) + 1
+
+
+def reach(S):
+    """The bore's axis to the seat (the ear's underside)."""
+    return S / 2.0 + LINER + CLIP_T
+
+
+def bolt_at(S):
+    """The ear's hole, out from the bore along the clip's X."""
+    return reach(S) + EAR
+
+
+HAND = {1: "", -1: " (left)"}
+
+
+def clip_part(S, prefix, hand=1):
+    """The part a clip of size S is (one clip at its own origin: the bore
+    Frame there, Z along the run; the seat under the ear, Z out of its
+    face; the bolt on the ear's top over its hole, Z along the bolt). Its
+    ear out along +X, or with `hand` -1 along -X (the same clip turned
+    end for end on the run: its ear on the run's other side)."""
+    import fs_systems as SY
+    R = reach(S)
+    hb = bolt_at(S) * hand
+    e0, e1 = sorted((0.0, hb + EAR * hand))
+    p = {"name": f"{prefix} {S:g} mm{HAND[hand]}", "bodies": [
+        SY.cyl("loop", (0.0, 0.0, -WIDTH / 2.0), (0.0, 0.0, WIDTH / 2.0),
+               R, S / 2.0 + LINER),
+        # the ear: a strip under the loop's foot out past the hole
+        SY.plate("ear", (0.0, -R, 0.0), (1.0, 0.0, 0.0), (0.0, 0.0, -1.0),
+                 SY.rect(e0, e1, -WIDTH / 2.0, WIDTH / 2.0), CLIP_T,
+                 [(hb, 0.0, SY.HOLE["M5"])])],
+        # (its stub the half of its width the run is held straight
+        # through: two clips may stand a clip's width apart)
+        "frames": [{"name": "bore", "o": [0.0, 0.0, 0.0],
+                    "z": [0.0, 0.0, 1.0], "x": [1.0, 0.0, 0.0],
+                    "bore_mm": S + 2.0 * LINER, "stub_mm": WIDTH / 2.0}],
+        "extra_frames": [
+            {"name": "seat", "o": [hb, -R, 0.0], "z": [0.0, -1.0, 0.0],
+             "x": [1.0, 0.0, 0.0]},
+            {"name": "bolt", "o": [hb, -R + CLIP_T, 0.0],
+             "z": [0.0, -1.0, 0.0], "x": [1.0, 0.0, 0.0]}]}
+    return p
+
+
+def standoff_part(S, L, prefix, weld=True, hand=1):
+    """The spacer under a clip of size S standing L off what it is fixed
+    to: its frame on the face against the surface, Z toward the clip, X
+    along the run (as clip_route places it), so the clip's ear lies over
+    +Y. Welded (steel): a post and a cap tapped M5 under the ear's hole;
+    else (aluminium, on a panel): a block drilled through."""
+    import fs_systems as SY
+    hb = bolt_at(S) * hand
+    y0, y1 = sorted((-POST_R * hand, hb + EAR * hand))
+    name = f"{prefix} {S:g} mm x {L:g}{HAND[hand]}"
+    bodies = []
+    if weld and L > CAP_T + 1.0:
+        bodies.append(SY.cyl("post", (0.0, 0.0, 0.0),
+                             (0.0, 0.0, L - CAP_T + 0.01), POST_R))
+        z0 = L - CAP_T
+    else:
+        z0 = 0.0
+    t = L - z0
+    if weld:
+        bodies.append(SY.plate(
+            "cap", (0.0, 0.0, z0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0),
+            SY.rect(-WIDTH / 2.0, WIDTH / 2.0, y0, y1), t, (),
+            # (blind, from the clip's side: a through tap let a bolt reach
+            # whatever lay under the cap's overhang)
+            # (a cap shorter than CAP_T, on its tube with nothing under its
+            # overhang, is tapped through)
+            taps=[(0.0, hb, "M5", CAP_T - 2.0 if t >= CAP_T else None)]))
+    else:
+        bodies.append(SY.plate(
+            "block", (0.0, 0.0, z0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0),
+            SY.rect(-WIDTH / 2.0, WIDTH / 2.0, y0, y1), t,
+            [(0.0, hb, SY.HOLE["M5"])]))
+    return {"name": name, "bodies": bodies, "frames": [], "extra_frames": [
+        {"name": "seat", "o": [0.0, 0.0, 0.0], "z": [0.0, 0.0, 1.0],
+         "x": [1.0, 0.0, 0.0]}]}
+
+
+def standoff_length(s):
+    """The stand-off cut for a site that stands s off: STEP steps, at
+    least MIN_STANDOFF."""
+    return max(MIN_STANDOFF, STEP * round(s / STEP))
+
+
+def build(d, p, material, source, mass_g=None, log=print):
+    """Make the part p (clip_part, standoff_part) in the open project:
+    its bodies, its bore frame with its route block, its seat and bolt
+    frames, its material, source and mass."""
+    import stage_systems as SS
+    spec = dict(p, material=material, source=source, mirror=False,
+                mass_g=mass_g, sheet=None, drawing=False, print=None)
+    SS.build_part(d, spec, log)
+    d.call("set_active_part", part=p["name"])
+    for f in p.get("extra_frames", []):
+        SS.add(d, {"type": "Frame", "name": f["name"], "kind": "explicit",
+                   "origin": f["o"], "z_axis": f["z"], "x_axis": f["x"]},
+               f"{p['name']} frame {f['name']}")
+
+
+# --- placing a route's clips ----------------------------------------------
+FRAME = "Frame (car)/Frame"
+# a stand-off welded to a tube reaches a run this far off it (the fins the
+# loom stood on before reached 95 mm: the trunk's first support past the
+# LV plate's breakout has no tube nearer)
+MAX_STAND_OFF = 95.0
+MAX_BLOCK = 25.0    # a block under a clip on a panel no taller than this
+
+
+class Kind:
+    """A system's clips: the names of its clip and stand-off parts, what
+    its clip is bought as."""
+
+    def __init__(self, prefix, vendor, pn, url=None, clip_g=8.4,
+                 exact=False, rigid=False):
+        self.prefix, self.vendor, self.pn, self.url = prefix, vendor, pn, url
+        self.clip_g = clip_g
+        # `rigid`: a hard line's, on its straight: its stand-off cut to the
+        # exact length the site stands off (STEP_EXACT), not STEP's
+        self.rigid = rigid
+        # `exact`: the clip is the run's own size (a hose, a hard line);
+        # else a millimetre over (a loom's bundles: size_for)
+        self.exact = exact
+
+    def size(self, od):
+        return round(float(od), 2) if self.exact else size_for(od)
+
+    def clip_name(self, S, hand=1):
+        return f"{self.prefix} P-clip {S:g} mm{HAND[hand]}"
+
+    def standoff_name(self, S, L, weld=True, hand=1):
+        return f"{self.prefix} clip {'stand-off' if weld else 'spacer'} " \
+            f"{S:g} mm x {L:g}{HAND[hand]}"
+
+
+def _parts(d):
+    return {p["name"] for p in d.call("list_parts")["parts"]}
+
+
+def ensure_clip(d, kind, S, log=print, hand=1):
+    import fs_systems as SY
+    name = kind.clip_name(S, hand)
+    if name not in _parts(d):
+        p = clip_part(S, kind.prefix + " P-clip", hand)
+        build(d, p, "aluminum_6061_t6", SY.bought(
+            kind.vendor, f"{kind.pn} for {S:g} mm" if kind.exact else
+            f"{kind.pn} for {S - 1} mm", None, kind.url,
+            f"aluminium with a chloroprene liner, {kind.clip_g} g each",
+            verified=False), kind.clip_g, log)
+    return name
+
+
+def ensure_standoff(d, kind, S, L, weld, log=print, hand=1):
+    import fs_systems as SY
+    name = kind.standoff_name(S, L, weld, hand)
+    if name not in _parts(d):
+        p = standoff_part(S, L, kind.prefix + (" clip stand-off" if weld
+                                               else " clip spacer"), weld,
+                          hand)
+        build(d, p, "steel" if weld else "aluminum_6061_t6",
+              SY.made("machined", "a 10 mm bar post and a cap tapped M5, "
+                      "welded to the tube" if weld else
+                      "a block drilled 5.5, under the clip's ear"), None, log)
+    return name
+
+
+def _branch_ods(d, route):
+    r = next(x for x in d.call("list_routes")["routes"]
+             if route in (x["id"], x["name"]))
+    return r["id"], [b.get("diameter_mm") or r.get("diameter_mm") for b in
+                     r.get("branches") or [{}]]
+
+
+def _fits(c, od, panel):
+    """What holds candidate c: ('seat', 0) on a panel, ('block', L) an
+    aluminium block under it on a panel, ('weld', L) a weld-on stand-off
+    on a frame tube; None when nothing made fills its stand-off."""
+    s = float(c.get("stand_off_mm") or 0.0)
+    tol = 0.5 * od - 0.1
+    if panel:
+        if s <= 0.0:
+            return ("seat", 0.0)
+        L = max(2.0, STEP * round(s / STEP))
+        return ("block", L) if abs(L - s) <= tol and L <= MAX_BLOCK \
+            else None
+    L = standoff_length(s)
+    return ("weld", L) if s > 0.0 and abs(L - s) <= tol else None
+
+
+def _as_placed(c, cands):
+    """The candidate clip_route takes at c's place: of the bodies under
+    `on` there, the nearest that holds it (the search lists one candidate
+    per body)."""
+    at = np.asarray(c["at_mm"], float)
+    same = [x for x in cands if np.linalg.norm(
+        np.asarray(x["at_mm"], float) - at) < 1e-6]
+    return min(same or [c], key=lambda x: float(x.get("offset_mm") or 0.0))
+
+
+def _excluded(c, exclude):
+    """Whether site c is near a point no clip goes by (a breakout), or its
+    foot on a tube no clip goes on."""
+    for m in exclude or []:
+        if "point" in m and np.linalg.norm(np.asarray(c["at_mm"], float) -
+                                           np.asarray(m["point"])) < m["r"]:
+            return m["name"]
+    if not exclude or not c["on"].startswith(FRAME):
+        return None
+    f = np.asarray(c["foot_mm"], float)
+    for m in exclude:
+        if "points" not in m:
+            continue
+        pts = np.asarray(m["points"], float)
+        for a, b in zip(pts, pts[1:]):
+            ab = b - a
+            t = float(np.clip((f - a) @ ab / max(ab @ ab, 1e-9), 0, 1))
+            if np.linalg.norm(a + t * ab - f) <= m["od"] / 2.0 + 2.0:
+                return m["name"]
+    return None
+
+
+DENSE = 100.0    # mm: the closer search's spacing past a window
+SPACING_MARGIN = 0.95   # of a route's max_unsupported_mm, searched at
+STEP_EXACT = 0.05  # mm: a hard line's stand-off cut to this
+NEAR_JUNCTION = 60.0  # mm: no clip nearer a loom's breakout than this
+ALTS = 3         # other sites a support's window offers, tried in turn
+LOOM_BEND = 58.0  # mm: the loom's largest bend radius (6 x its bundle):
+                  # no clip nearer a corner than the straight it needs to
+                  # turn it on that (the clip and the corner kinked it)
+PAST = 150.0     # how far past an empty window a site is looked for
+
+
+def _alts(picks):
+    """A support's sites to try, best first: the first ALTS + 1, and the
+    best on each other body among the rest (a panel's bolt may not reach
+    through it: the firewall's two skins)."""
+    out, at = [], set()
+    for c, f in picks:      # (one per place and body)
+        k = (tuple(round(v) for v in c["at_mm"]), c["on"])
+        if k not in at:
+            at.add(k)
+            out.append((c, f))
+    seen = {c["on"] for c, _ in out[:ALTS + 1]}
+    rest = []
+    for c, f in out[ALTS + 1:]:
+        if c["on"] not in seen:
+            rest.append((c, f))
+            seen.add(c["on"])
+    return out[:ALTS + 1] + rest
+
+
+def _past_window(d, kind, rid, S, on, keep_clear, ws, bi, ods, panels,
+                 exclude, dense):
+    """For a support whose window has no site a made part holds: the
+    nearest candidate of a closer search (one per size, kept in `dense`)
+    on its branch within PAST past the window's far end (or before its
+    near end), nearest the window first."""
+    if S not in dense:
+        q = {"route": rid, "on": list(on), "clip": {
+            "part": kind.clip_name(S), "frame": "bore", "seat": "seat",
+            "bolt": "bolt"}, "max_stand_off_mm": MAX_STAND_OFF,
+            "spacing_mm": DENSE}
+        if keep_clear is not None:
+            q["keep_clear"] = list(keep_clear)
+        d.call("set_active_part", part="Car")
+        dense[S] = d.request("route_clip_sites", q, timeout=1800)
+    lo, hi = ws.get("window_mm", [0.0, 0.0])
+    best = None
+    allc = [c for w in dense[S]["supports"] for c in w.get("candidates") or []]
+    for w in dense[S]["supports"]:
+        for c in w.get("candidates") or []:
+            c = _as_placed(c, allc)
+            if c.get("branch", 0) != bi or _excluded(c, exclude):
+                continue
+            sc = float(c["s_mm"])
+            off = sc - hi if sc > hi else (lo - sc if sc < lo else 0.0)
+            if off > PAST:
+                continue
+            panel = not c["on"].startswith(FRAME) or \
+                any(c["on"].startswith(p) for p in panels)
+            f = _fits(c, ods[bi] if bi < len(ods) else ods[0], panel)
+            if f and (best is None or off < best[0]):
+                best = (off, c, f)
+    return (best[1], best[2]) if best else None
+
+
+def sites(d, kind, route, on, panels, keep_clear=None, spacing=None,
+          exclude=None, log=print):
+    """Each support of `route` and the site chosen for it: the app's
+    search (route_clip_sites) once per clip size its branches take, each
+    support taking the candidates of its branch's size; the app's choice
+    where a made part holds it, else its best candidate that one holds.
+    Returns (rows, unsupported)."""
+    rid, ods = _branch_ods(d, route)
+    sizes = {bi: kind.size(od) for bi, od in enumerate(ods)}
+    if spacing is None:
+        # a margin under the route's own spacing: placing a clip solves the
+        # run again, and a span chosen at the limit comes back a hair over
+        rt = next(x for x in d.call("list_routes")["routes"]
+                  if x["id"] == rid)
+        lim = next((c.get("limit") for c in rt.get("checks") or []
+                    if c["name"] == "clip_spacing"), None)
+        spacing = SPACING_MARGIN * lim if lim else None
+    answers = {}
+    for S in sorted(set(sizes.values())):
+        cn = ensure_clip(d, kind, S, log)
+        d.call("set_active_part", part="Car")
+        q = {"route": rid, "on": list(on), "clip": {
+            "part": cn, "frame": "bore", "seat": "seat", "bolt": "bolt"},
+            "max_stand_off_mm": MAX_STAND_OFF}
+        if keep_clear is not None:
+            q["keep_clear"] = list(keep_clear)
+        if spacing:
+            q["spacing_mm"] = float(spacing)
+        answers[S] = d.request("route_clip_sites", q, timeout=1800)
+    any_ = next(iter(answers.values()))
+    rows, unsupported = [], []
+    dense = {}
+    for i, w in enumerate(any_["supports"]):
+        bi = w.get("branch", 0)
+        S = sizes.get(bi, kind.size(ods[0]))
+        ws = answers[S]["supports"][i]
+        cands = ws.get("candidates") or []
+        order = ([ws["chosen"]] if ws.get("chosen") is not None else []) \
+            + list(range(len(cands)))
+        picks = []
+        # (each place's nearest body first, then the others there: a bolt
+        # may not get through the nearest, a sandwich panel's skins)
+        for c in [_as_placed(cands[k], cands) for k in order] + \
+                [cands[k] for k in order]:
+            if _excluded(c, exclude) or any(
+                    c["at_mm"] == q[0]["at_mm"] and c["on"] == q[0]["on"]
+                    for q in picks):
+                continue
+            panel = not c["on"].startswith(FRAME) or \
+                any(c["on"].startswith(p) for p in panels)
+            f = _fits(c, ods[bi] if bi < len(ods) else ods[0], panel)
+            if f:
+                picks.append((c, f))
+        picks = _alts(picks)
+        pick = picks[0] if picks else None
+        if pick is None:
+            # the window is the search's, which holds a breakout at half
+            # the spacing (docs/assemblies/routing.md#known-limits): a
+            # site just past it may still keep clip_spacing, so look
+            # there along a closer search (DENSE) before giving up
+            pick = _past_window(d, kind, rid, S, on, keep_clear, ws, bi,
+                                ods, panels, exclude, dense)
+        if pick is None:
+            unsupported.append({"support": i + 1, "branch": bi,
+                                "window_mm": [round(v) for v in
+                                              ws.get("window_mm", [])],
+                                "candidates": len(cands)})
+            continue
+        rows.append({"support": i + 1, "S": S, "branch": bi,
+                     "od": ods[bi] if bi < len(ods) else ods[0],
+                     "site": pick[0], "hold": pick[1],
+                     "alts": [{"site": c, "hold": f} for c, f in picks[1:]]})
+    return rid, rows, unsupported
+
+
+def place(d, kind, rid, row, keep_clear=None, log=print):
+    """One clip at a chosen site: clip_route with its stand-off (welded to
+    the tube) and an M5 into the stand-off's tapped cap; on a panel seated,
+    or on a block, held by its clip joint and bolted through the panel,
+    drilled where the clip landed, with a nut behind."""
+    c, (how, L) = row["site"], row["hold"]
+    S = row["S"]
+    hand = row.get("hand", 1)
+    cn = ensure_clip(d, kind, S, log, hand)
+    q = {"route": rid, "clip": {"part": cn, "frame": "bore", "seat": "seat",
+                                "bolt": "bolt"},
+         "sites": [{"at_mm": c["at_mm"], "on": c["on"]}],
+         "max_stand_off_mm": MAX_STAND_OFF}
+    if keep_clear is not None:
+        q["keep_clear"] = list(keep_clear)
+    if how in ("weld", "block"):
+        sp = ensure_standoff(d, kind, S, L, how == "weld", log, hand)
+        q["spacer"] = {"part": sp, "frame": "seat"}
+        if kind.rigid:
+            # the clip lands at the spacer's length off the surface: a hard
+            # line's on its straight only with the spacer cut to the exact
+            # stand-off (clip_route's dry run measures it on the B-Rep)
+            d.call("set_active_part", part="Car")
+            dry = d.request("clip_route", dict(q, dry_run=True),
+                            timeout=1800)
+            s_ = float(dry["clips"][0]["stand_off_mm"])
+            L2 = round(STEP_EXACT * round(s_ / STEP_EXACT), 2)
+            lo = MIN_CAP if how == "weld" else MIN_BLOCK
+            if L2 < lo:
+                # (named as clip_route's refusal: the next site is tried)
+                raise RuntimeError(
+                    f"clip_route: the site stands {s_:.2f} mm off, under "
+                    f"the {lo:g} mm a {how} is cut to at least")
+            if abs(L2 - L) > 1e-9:
+                L = L2
+                sp = ensure_standoff(d, kind, S, L, how == "weld", log, hand)
+                q["spacer"] = {"part": sp, "frame": "seat"}
+    if how == "weld":
+        q["fasten"] = {"size": "M5", "standard": "iso4762"}
+    d.call("set_active_part", part="Car")
+    a = d.request("clip_route", q, timeout=1800)
+    pc = a["clips"][0]
+    out = {"route": rid, "at": [round(v, 1) for v in c["at_mm"]],
+           "on": c["on"], "S": S, "hold": how, "stand_off_mm":
+           round(float(c.get("stand_off_mm") or 0.0), 1),
+           "occurrence": pc["occurrence"], "spacer": pc.get("spacer"),
+           "mates": pc.get("mates"), "fasteners": pc.get("fasteners")}
+    if how == "weld":
+        # the stand-off is welded to its tube: its joint to the surface a
+        # weld, not a clip
+        ms = {m["id"]: m for m in d.call("list_mates")["mates"]}
+        for mid in pc.get("mates") or []:
+            m = ms.get(mid)
+            if m and not m.get("bolted") and pc.get("spacer") in (
+                    m["a"].get("occurrence"), m["b"].get("occurrence")):
+                d.request("set_mate", {"id": mid, "joint": {"kind": "weld"}})
+                out["weld"] = mid
+    else:
+        # bolted through the panel: the ear's hole is the clip's, the
+        # panel (and a block) drilled under it, a nut on the far face
+        bf = bolt_frame(d, pc["occurrence"], S, hand)
+        try:
+            f = d.request("fit_fastener", {
+                "through": {"occurrence": pc["occurrence"],
+                            "at_mm": [float(v) for v in bf[0]],
+                            "direction": [float(v) for v in bf[1]]},
+                "holes": "drill", "standard": "iso4762", "size": "M5",
+                "nut": "iso4032", "washer_under_nut": True}, timeout=600)
+        except (Exception, SystemExit) as e:      # noqa: BLE001 - tried again
+            # no bolt through there: the clip (clip_route's one undo step)
+            # goes, and the next site is tried
+            d.call("set_active_part", part="Car")
+            d.request("undo", {})
+            raise RuntimeError(f"clip_route: its bolt: {e}") from e
+        out["fasteners"] = f.get("fasteners") or f.get("occurrence")
+    out["hand"] = hand
+    log(f"   clip {cn} on {c['on']} ({how} {L:g}) at "
+        f"{[round(v) for v in c['at_mm']]}")
+    return out
+
+
+def bolt_frame(d, occ, S, hand=1):
+    """Where the bolt's head bears on the ear of the clip occurrence `occ`
+    (size S) as placed, and the bolt's direction: the clip part's bolt
+    frame, (bolt_at, -reach + band, 0) along its -Y, by the occurrence's
+    pose."""
+    o = next(x for x in d.call("list_occurrences")["occurrences"]
+             if x["id"] == occ)
+    qx, qy, qz, qw = o["transform"]["orientation"]
+    R = np.array([
+        [1 - 2 * (qy * qy + qz * qz), 2 * (qx * qy - qz * qw),
+         2 * (qx * qz + qy * qw)],
+        [2 * (qx * qy + qz * qw), 1 - 2 * (qx * qx + qz * qz),
+         2 * (qy * qz - qx * qw)],
+        [2 * (qx * qz - qy * qw), 2 * (qy * qz + qx * qw),
+         1 - 2 * (qx * qx + qy * qy)]])
+    p = np.asarray(o["transform"]["position"], float)
+    head = p + R @ np.array([hand * bolt_at(S), -reach(S) + CLIP_T, 0.0])
+    return head, R @ np.array([0.0, -1.0, 0.0])
+
+
+# --- the car's routes -----------------------------------------------------
+HARNESS = Kind("Harness", "HellermannTyton", "ALU series P-clip",
+               "https://www.hellermanntyton.co.uk/products/alu13c/211-15130")
+COOLANT = Kind("Coolant hose", "HellermannTyton", "ALU series P-clip",
+               "https://www.hellermanntyton.co.uk/products/alu13c/211-15130",
+               clip_g=12.0, exact=True)
+BRAKE = Kind("Brake line", "Automec", "brake pipe P-clip, rubber lined, M5 "
+             "ear", clip_g=4.5, exact=True, rigid=True)
+FIREWALL_TS = "Cockpit (car)/Firewall aluminium (TS side)"
+PEDAL_BOX = "Cockpit (car)/Pedal box"
+SHROUD = "Systems (car)/Cooling"
+
+
+def _node_spec(n):
+    import stage_systems as SS
+    return SS._node_spec(n)
+
+
+NEAR_SITE = 40.0  # mm: how far from a hose's named site its clip may go
+
+
+def _toward_motor(d, rid, at, got, to_motor):
+    """How far along the run `got` lies from `at` toward the motor's end
+    (the route's last stop for a hose to the motor, its first for one
+    from it): the length the tail loses with its clip there."""
+    rt = next(x for x in d.call("list_routes")["routes"] if x["id"] == rid)
+    stops = [n for n in rt["nodes"] if n["kind"] == "stop"]
+    m = np.asarray((stops[-1] if to_motor else stops[0])["at_mm"], float)
+    return float(np.linalg.norm(at - m) - np.linalg.norm(got - m))
+
+
+@contextlib.contextmanager
+def _trying(d):
+    """A call tried where another may follow: a refusal here is the
+    receipt's row (out["errors"] when nothing holds), not the stage's
+    failure, so the stage's observer is off for it."""
+    c = getattr(d, "_remote", d)
+    prev = getattr(c, "observer", None)
+    c.observer = lambda *a, **k: None
+    try:
+        yield
+    finally:
+        c.observer = prev
+
+
+def place_routes(d, D, log=print):
+    """Every clip of the loom, the brake lines and the motor hoses, where
+    the app finds them (sites, place), and each motor hose's tail cut to
+    its length from its last clip (a span stating it). Returns the
+    receipt: each clip, each support no made part holds, each route's
+    checks after."""
+    out = {"clips": [], "unsupported": [], "errors": [], "routes": {}}
+    ex = D.get("no_clip_members") or []
+
+    def spacing_fails(rn):
+        rt = next(x for x in d.call("list_routes")["routes"]
+                  if x["name"] == rn)
+        return next((c for c in rt.get("checks") or []
+                     if c["name"] == "clip_spacing" and
+                     c["status"] != "pass"), None)
+
+    def excl(rn, corners=True):
+        # no clip by a loom's breakout (a junction): held there, it pins
+        # where the branches part and each one kinks into it; nor by a
+        # corner's via point (the clip and the corner kinked the run
+        # between them)
+        rt = next(x for x in d.call("list_routes")["routes"]
+                  if x["name"] == rn)
+        if rt["kind"] == "rigid":
+            return ex
+        at = {n["id"]: np.asarray(n["at_mm"], float) for n in rt["nodes"]}
+        nb = {}
+        for sg in rt.get("segments") or []:
+            nb.setdefault(sg["from"], []).append(sg["to"])
+            nb.setdefault(sg["to"], []).append(sg["from"])
+        out = list(ex)
+        for n in rt["nodes"]:
+            if n["kind"] != "via":
+                continue
+            if str(n.get("name", "")).endswith("junction"):
+                out.append({"name": n["name"], "point": n["at_mm"],
+                            "r": NEAR_JUNCTION})
+                continue
+            # a corner's reach: the clip's half width and the straight the
+            # run needs to turn the corner on the loom's largest bend
+            ns = nb.get(n["id"], [])
+            if not corners or len(ns) != 2:
+                continue
+            u = at[n["id"]] - at[ns[0]]
+            v = at[ns[1]] - at[n["id"]]
+            cosa = float(u @ v / max(np.linalg.norm(u) *
+                                      np.linalg.norm(v), 1e-9))
+            th = math.acos(max(-1.0, min(1.0, cosa)))
+            out.append({"name": n.get("name") or "via", "point": n["at_mm"],
+                        "r": WIDTH / 2.0 + LOOM_BEND * math.tan(th / 2.0)})
+        return out
+
+    def run(kind, rn, on, panels=(), spacing=None, again=True):
+        try:
+            rid, rows, uns = sites(d, kind, rn, on, list(panels),
+                                   spacing=spacing, exclude=excl(rn),
+                                   log=log)
+        except (Exception, SystemExit) as e:      # noqa: BLE001 - the receipt's row
+            out["errors"].append({"route": rn, "error": str(e)[:400]})
+            log(f"   clip sites {rn}: {str(e)[:300]}")
+            return
+        for u in uns:
+            out["unsupported"].append(dict(u, route=rn))
+        for row in rows:
+            tried = place_any(kind, rid, rn, row)
+            if tried is not None:
+                out["errors"].append({"route": rn, "support": row["support"],
+                                      "on": row["site"]["on"],
+                                      "error": tried})
+        if again:
+            repair(kind, rn, on, panels)
+
+    def place_any(kind, rid, rn, row):
+        """The support's site, else the next its window holds (clip_route
+        judges each again, and a bolt may find no way in), each with its
+        ear either side of the run (a stand-off's cap may meet what lies
+        beside it on one side). None when one is placed, else what each
+        try was refused."""
+        tried = []
+        for alt in [dict(a, hand=h) for a in [{}] + row.get("alts", [])
+                    for h in (1, -1)]:
+            try:
+                with _trying(d):
+                    o = place(d, kind, rid, dict(row, **alt), log=log)
+                out["clips"].append(dict(o, route=rn, tried=tried))
+                return None
+            except (Exception, SystemExit) as e:      # noqa: BLE001 - the receipt's row
+                tried.append(str(e)[:300])
+                log(f"   clip {rn} support {row['support']}: "
+                    f"{str(e)[:300]}")
+                if not str(e).startswith("clip_route"):
+                    break       # placed, then refused: not again
+        return tried
+
+    def repair(kind, rn, on, panels):
+        """A stretch still over the spacing (a support whose window held no
+        site, its fallback further on; a via dropped by a clip): a clip on
+        the stretch itself, the closer search's candidate on the branches
+        it runs along that splits it most evenly."""
+        for _ in range(6):
+            sf = spacing_fails(rn)
+            if not sf:
+                return
+            ends = [int(x) for x in re.findall(r"\(node (\d+)\)",
+                                                sf.get("note", ""))][:2]
+            log(f"   {rn}: clip_spacing {sf.get('value', 0):.0f} mm "
+                f"between nodes {ends}: a clip on that stretch")
+            rt = next(x for x in d.call("list_routes")["routes"]
+                      if x["name"] == rn)
+            at = {n["id"]: np.asarray(n["at_mm"], float) for n in rt["nodes"]}
+            if len(ends) < 2 or not all(e in at for e in ends):
+                return
+            A, B = at[ends[0]], at[ends[1]]
+            brs = [i for i, b in enumerate(rt.get("branches") or [{}])
+                   if not b.get("nodes") or ends[0] in b["nodes"] or
+                   ends[1] in b["nodes"]]
+            lim = 0.95 * float(sf["limit"])
+            # (a clip is owed here: one by a corner beats none)
+            exr = excl(rn, corners=False)
+            best = []
+            for S in sorted({kind.size(_branch_ods(d, rn)[1][i]) for i in brs}):
+                cn = ensure_clip(d, kind, S, log)
+                d.call("set_active_part", part="Car")
+                a = d.request("route_clip_sites", {
+                    "route": rt["id"], "on": list(on), "clip": {
+                        "part": cn, "frame": "bore", "seat": "seat",
+                        "bolt": "bolt"}, "max_stand_off_mm": MAX_STAND_OFF,
+                    "spacing_mm": DENSE}, timeout=1800)
+                allc = [c for w in a["supports"]
+                        for c in w.get("candidates") or []]
+                for c in allc:          # (each body at a place: _alts)
+                    bi = c.get("branch", 0)
+                    if bi not in brs or _excluded(c, exr):
+                        continue
+                    P = np.asarray(c["at_mm"], float)
+                    da, db = np.linalg.norm(P - A), np.linalg.norm(P - B)
+                    if max(da, db) > lim:
+                        continue
+                    panel = not c["on"].startswith(FRAME) or \
+                        any(c["on"].startswith(q) for q in panels)
+                    f = _fits(c, _branch_ods(d, rn)[1][bi], panel)
+                    if f:
+                        best.append((abs(da - db), c, f, S, bi))
+            best.sort(key=lambda x: (round(x[0]),
+                                     float(x[1].get("offset_mm") or 0.0)))
+            if not best:
+                out["unsupported"].append({"route": rn, "stretch": ends,
+                                           "value": sf.get("value")})
+                return
+            _, c, f, S, bi = best[0]
+            alts = _alts([(x[1], x[2]) for x in best if x[3] == S])
+            row = {"support": f"stretch {ends}", "S": S, "branch": bi,
+                   "od": _branch_ods(d, rn)[1][bi], "site": c, "hold": f,
+                   "alts": [{"site": x[0], "hold": x[1]} for x in alts[1:]]}
+            tried = place_any(kind, rt["id"], rn, row)
+            if tried is not None:
+                out["errors"].append({"route": rn, "stretch": ends,
+                                      "error": tried})
+                return
+
+    # the motor hoses: their clips at the sites plumbing() names (judged
+    # again by the app), then the tail from the one nearest the motor cut
+    # to its length
+    M = np.diag([1.0, -1.0, 1.0])
+    shift = {}
+    for r in D["routes"]:
+        if not r.get("tail"):
+            continue
+        for right in (False, True):
+            rn = r["name"] + (" (R)" if right else "")
+            rid, ods = _branch_ods(d, rn)
+            S = COOLANT.size(ods[0])
+            cn = ensure_clip(d, COOLANT, S, log)
+            # one search along the hose at a close spacing: every place a
+            # clip could hold it, of which the one at each named site
+            d.call("set_active_part", part="Car")
+            fronts = [cs for cs in r["clip_sites"] if cs["on"] == "front"]
+            on_ = [SHROUD] if fronts else [FRAME]
+            try:
+                a = d.request("route_clip_sites", {
+                    "route": rid, "on": on_, "clip": {
+                        "part": cn, "frame": "bore", "seat": "seat",
+                        "bolt": "bolt"}, "max_stand_off_mm": MAX_STAND_OFF,
+                    "spacing_mm": 20.0}, timeout=1800)
+            except (Exception, SystemExit) as e:      # noqa: BLE001 - the receipt
+                out["errors"].append({"route": rn, "error": str(e)[:400]})
+                log(f"   clip sites {rn}: {str(e)[:300]}")
+                continue
+            cands = [c for w in a["supports"]
+                     for c in w.get("candidates") or []]
+            for cs in r["clip_sites"]:
+                at = np.asarray(cs["at"], float)
+                if right:
+                    at = M @ at
+                try:
+                    best = min(((float(np.linalg.norm(
+                        np.asarray(c["at_mm"]) - at)), k)
+                        for k, c in enumerate(cands)), default=None)
+                    if best is None or best[0] > NEAR_SITE:
+                        raise RuntimeError(
+                            f"no site within {NEAR_SITE:g} mm of "
+                            f"{at.round(1)} (nearest "
+                            f"{best and round(best[0], 1)})")
+                    c = cands[best[1]]
+                    # within a clip's width: at the named site itself;
+                    # further, where the app holds it, the tail cut that
+                    # much shorter or longer from there
+                    sh = _toward_motor(d, rid, at,
+                                       np.asarray(c["at_mm"], float),
+                                       r["tail"]["to_motor"])
+                    f = _fits(c, ods[0], cs["on"] == "front")
+                    if f is None:
+                        raise RuntimeError(f"its stand-off "
+                                         f"{c['stand_off_mm']:.1f} mm is "
+                                         "not one a made part fills")
+                    row = {"support": 0, "S": S, "branch": 0, "od": ods[0],
+                           "site": c, "hold": f}
+                    # within a clip's width: at the named site itself, if
+                    # the app holds it there; else where it found it, the
+                    # tail cut that much shorter or longer from there
+                    o = None
+                    if best[0] <= WIDTH:
+                        try:
+                            with _trying(d):
+                                o = place(d, COOLANT, rid, dict(
+                                    row, site=dict(c, at_mm=at.tolist())),
+                                    log=log)
+                        except (Exception, SystemExit) as e:      # noqa: BLE001
+                            log(f"   clip {rn} at the site: {str(e)[:200]}")
+                    if o is None:
+                        o = place(d, COOLANT, rid, row, log=log)
+                        shift[rn] = shift.get(rn, 0.0) + sh
+                    out["clips"].append(dict(o, route=rn))
+                except (Exception, SystemExit) as e:      # noqa: BLE001 - the receipt
+                    out["errors"].append({"route": rn, "at": at.tolist(),
+                                          "error": str(e)[:400]})
+                    log(f"   clip {rn} at {at.round(0)}: {str(e)[:300]}")
+            # the vias at the sites go: the clips hold the run there now
+            rt = next(x for x in d.call("list_routes")["routes"]
+                      if x["id"] == rid)
+            keep = [n for n in rt["nodes"] if not (
+                n["kind"] == "via" and
+                str(n.get("name", "")).startswith("clip site"))]
+            if len(keep) < len(rt["nodes"]):
+                try:
+                    d.request("set_route", {"route": rid, "nodes": [
+                        _node_spec(n) for n in keep]}, timeout=600)
+                except (Exception, SystemExit) as e:      # noqa: BLE001
+                    out["errors"].append({"route": rn, "error": str(e)[:400]})
+                    log(f"   vias {rn}: {str(e)[:300]}")
+            # the tail: from the stop nearest the anchor to the motor's end
+            rt = next(x for x in d.call("list_routes")["routes"]
+                      if x["id"] == rid)
+            A = np.asarray(r["tail"]["anchor"], float)
+            if right:
+                A = M @ A
+            stops = [n for n in rt["nodes"] if n["kind"] == "stop"]
+            if len(stops) < 3:
+                out["errors"].append({"route": rn, "error": "no clip to "
+                                      "cut the tail from"})
+                continue
+            anchor = min(stops[1:-1], key=lambda n: np.linalg.norm(
+                np.asarray(n["at_mm"]) - A))
+            end = stops[-1] if r["tail"]["to_motor"] else stops[0]
+            span = {"from": anchor["id"], "to": end["id"],
+                    "length_mm": r["tail"]["length_mm"] - shift.get(rn, 0.0)}
+            if shift.get(rn):
+                out.setdefault("tail_shift_mm", {})[rn] = round(shift[rn], 1)
+            if not r["tail"]["to_motor"]:
+                span["from"], span["to"] = end["id"], anchor["id"]
+            try:
+                d.request("set_route", {"route": rid, "spans": [span]},
+                          timeout=600)
+            except (Exception, SystemExit) as e:      # noqa: BLE001
+                out["errors"].append({"route": rn, "tail": span,
+                                      "error": str(e)[:400]})
+                log(f"   tail {rn}: {str(e)[:300]}")
+    # the brake lines: on the frame's tubes, the pedal box's tray and the
+    # firewall's TS face
+    for r in D["routes"]:
+        if r["name"].startswith("Brake line ") and "upright" not in \
+                r["name"]:
+            run(BRAKE, r["name"], [FRAME, PEDAL_BOX, FIREWALL_TS])
+    # the loom: on the frame's tubes, the firewall's TS face and the pedal
+    # box
+    run(HARNESS, "LV harness", [FRAME, FIREWALL_TS, PEDAL_BOX])
+    out["routes"] = route_checks(d, D)
+    return out
+
+
+def route_checks(d, D):
+    """The checks of each clipped route as the car stands (the stage reads
+    them again at its end: a later step moves what a route ends on)."""
+    out = {}
+    d.call("set_active_part", part="Car")
+    names = {r["name"] for r in D["routes"] if r.get("tail") or
+             r["name"].startswith("Brake line ")} | {"LV harness"}
+    rank = {"pass": 0, "unchecked": 1, "fail": 2}
+    for rt in d.call("list_routes")["routes"]:
+        if rt["name"].replace(" (R)", "") not in names:
+            continue
+        row = {}
+        for c in rt.get("checks") or []:
+            if c["name"] not in ("clip_spacing", "clearance", "bend_radius",
+                                 "does_not_reach", "clip_off_straight"):
+                continue
+            # (a check per branch or clip: the worst of them)
+            st = c["status"]
+            if rank.get(st, 2) >= rank.get(row.get(c["name"]), -1):
+                row[c["name"]] = st
+        out[rt["name"]] = row
+    return out

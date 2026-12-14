@@ -5,14 +5,15 @@ a DR-25 sleeve (docs/assemblies/routing.md#branching,
 #wires-and-bundles), from the LV plate (the VCU's two connectors and the
 fuse block) forward to the dash and the pedals and back through the
 firewall to the TSAC, the master switches, the TSAL and the brake light,
-P-clipped to the frame.
+P-clipped to the frame where the app finds the sites (fs_clips).
 
 What the app does with it: each branch's diameter is the bundle of the
 wires through it, its bend is the sleeve's 6 x that, its body weighs its
 wires' and sleeve's kg/m, and every wire's cut length is its path through
 the tree plus the length inside its connectors. The generator states only
-where the loom runs (the via points and the clips, on the frame) and what
-wires it carries; the lengths, the masses and the checks are the app's.
+where the loom runs (the via points on the frame) and what wires it
+carries; the lengths, the masses, the checks and where its clips go are
+the app's.
 
 The wire list is the car's circuits (fs_systems_calc.LV_LOADS for the
 currents): a gauge per circuit from its current, 0.35 mm2 for the sensors,
@@ -85,9 +86,6 @@ SOFT_TUBE_GAP = 3.0
 # the runs whose points are where the run must pass, not corners: the
 # firewall's grommet line
 HARD_RUNS = ("firewall",)
-# and the runs no clip is put on (the grommet holds the first; the second
-# is the short climb through the TS cover, held by the cover's grommet)
-NO_CLIP_RUNS = ("firewall", "switches")
 # and single points held: (run, point index along its polyline). The TSAC
 # run's corner over the accumulator: soft, the run bent no tighter than
 # its 54 mm (64 at 42 mm off the point) but swung into the side panel's
@@ -97,9 +95,6 @@ NO_CLIP_RUNS = ("firewall", "switches")
 HARD_POINTS = set()
 
 ROUTE = "LV harness"
-# the firewall's top (fs_controls.firewall: loom() sets it): no fin
-# through it under there
-FW_Z_TOP = [627.0]
 
 
 def wires():
@@ -183,221 +178,11 @@ def bundle_mm(types):
     return math.sqrt(s / FILL) + 2.0 * SLEEVE_WALL
 
 
-# where the loom is held (the app's clip_spacing, MAX_UNSUPPORTED): a P-clip
-# at most CLIP_EVERY apart along a run and within CLIP_NEAR of each
-# breakout, so no path through a breakout runs MAX_UNSUPPORTED unheld. Each
-# is on a fin welded along a tube that runs within FIN_ANGLE of the loom
-# (fs_systems.fin_clip), or, nearer its tube, a tab and a spacer
-# (fs_systems.clip); the firewall's grommet holds it where it passes.
-CLIP_EVERY = 360.0
-# the first clip off a breakout (and the last onto one) no further than
-# this: what the breakout's other legs leave of MAX_UNSUPPORTED (their
-# nearest stop: the VCU's plugs, the display, the grommet, the switches)
-CLIP_NEAR = {"Plate junction": 200.0, "Dash junction": 130.0,
-             "Pedal junction": 150.0,
-             "Firewall junction": 150.0, "Switch junction": 120.0}
-# (and the last onto a breakout, where it differs: the trunk's onto the
-# dash's, which no tube near it holds: its first clip toward the pedals is
-# within CLIP_NEAR of it, so the two sum under MAX_UNSUPPORTED)
-CLIP_NEAR_END = {"Dash junction": 270.0, "Pedal junction": 200.0}
-CLIP_MIN_GAP = 120.0          # two clips of a run no nearer than this
-CLIP_VIA_GAP = 50.0           # a corner this near a clip is dropped
-CORNER_GAP = 15.0             # no clip this near a corner that turns
-JUNCTION_GAP = 80.0           # nor this near a breakout
-END_GAP = 160.0               # nor this near the run's end (the run
-#                               turns into its connector there)
-FIN_ANGLE = 50.0              # deg between a tab's tube and the run
-FIN_TILT = 25.0               # a fin's clip takes the run in its face:
-#                               no more than this out of it
-FIN_REACH = 95.0              # the furthest a fin reaches (axis to cable)
-FLAT_REACH = 30.0             # nearer than this: a tab and a spacer
-# LV kept off the TS wiring (the conduits, the phase and HV DC cables): no
-# clip's fin or tab within this of their surface (EV 4.5: LV and TS
-# wiring run apart; no shared support)
-TS_GAP = 15.0
-# tubes no clip goes on: the rear top cross carries the rear anti-roll
-# bar's bearings beside it (a fin on it met the bar); a fin on the rear
-# diagonal reached down into the TSAC's lid; the rear upper rails carry
-# the TS cover's tabs
-NO_CLIP_MEMBERS = ("Rear top cross (bolted)", "Rear diagonal outer R",
-                   "Rear upper rail R", "Rear upper rail L")
-TSAC_CLEAR = 40.0     # a clip's fin and screw stay this far over the lid
-TS_ROUTES = ("TS duct", "phase cable", "Phase cables", "HV DC", "TSMP lead")
-
-
-def _ts_dist(D, pts):
-    """The least distance from any of `pts` to the surface of the TS
-    wiring the design holds (its routes' polylines, both hands)."""
-    best = 1e9
-    for r in D.routes:
-        if not r["name"].startswith(TS_ROUTES):
-            continue
-        P = np.asarray(r["points"], float)
-        for hand in ((1.0, -1.0) if r.get("mirror") else (1.0,)):
-            Q = P * np.array([1.0, hand, 1.0])
-            for a, b in zip(Q, Q[1:]):
-                ab = b - a
-                L2 = float(ab @ ab) or 1e-9
-                for p in pts:
-                    t = float(np.clip((p - a) @ ab / L2, 0, 1))
-                    best = min(best, float(np.linalg.norm(a + t * ab - p))
-                               - r["od"] / 2.0)
-    return best
-
-
-def _over_tsac(P, d):
-    """True where a clip round the loom at P would stand on the
-    accumulator's lid (its footprint and less than TSAC_CLEAR over it):
-    the loom passes over it, a clip's fin and screw reach down."""
-    import fs_accumulator as A
-    return (A.X0 - 20.0 <= float(P[0]) <= A.X1 + 20.0
-            and abs(float(P[1])) <= A.YO + 20.0
-            and float(P[2]) - d / 2.0 - TSAC_CLEAR < A.Z_TOP)
-
-
-def _along(poly):
-    """(arc length at each vertex, total)."""
-    arc = [0.0]
-    for p, q in zip(poly, poly[1:]):
-        arc.append(arc[-1] + float(np.linalg.norm(q - p)))
-    return arc
-
-
-def _at(poly, arc, s):
-    for i in range(len(poly) - 1):
-        if s <= arc[i + 1] or i == len(poly) - 2:
-            L = max(arc[i + 1] - arc[i], 1e-9)
-            t = min(max((s - arc[i]) / L, 0.0), 1.0)
-            return poly[i] + t * (poly[i + 1] - poly[i]), \
-                SY.unit(poly[i + 1] - poly[i])
-
-
-def _candidates(D, g, poly, arc, s0, s1, d, fw_face=None):
-    """Where along [s0, s1] a clip can hold the run: (s, P, c, member,
-    kind, side, reach), each kept off the TS wiring, best first (the
-    furthest along, then the shortest reach)."""
-    out = []
-    # (not within CORNER_GAP of a corner that turns the run: the clip's
-    # bore is straight)
-    corners = [arc[i] for i in range(1, len(poly) - 1)
-               if float(SY.unit(poly[i] - poly[i - 1]) @ SY.unit(
-                   poly[i + 1] - poly[i])) < math.cos(math.radians(25.0))]
-    for s in np.arange(s0, s1 + 1e-6, 10.0):
-        if any(abs(s - c_) < CORNER_GAP for c_ in corners):
-            continue
-        P, c = _at(poly, arc, float(s))
-        for m in g.members:
-            if m["name"] in NO_CLIP_MEMBERS:
-                continue
-            if _over_tsac(P, d):
-                continue          # a clip on the TSAC's lid
-            Q, ax = SY.closest_on(m, P)
-            if fw_face is not None and (float(Q[0]) - fw_face + 2.5) * (
-                    float(P[0]) - fw_face + 2.5) < 0 and abs(P[1]) < 300 \
-                    and min(float(P[2]), float(Q[2])) < FW_Z_TOP[0]:
-                continue          # a fin through the firewall
-            L = float(np.linalg.norm(P - Q))
-            ang = math.degrees(math.acos(min(1.0, abs(float(ax @ c)))))
-            if L > FIN_REACH or L < m["od"] / 2.0 + d / 2.0 + 8.0:
-                continue
-            kind = "fin" if L >= max(FLAT_REACH, SY.FIN_MIN_REACH) \
-                else "tab"
-            if kind == "tab" and ang > FIN_ANGLE:
-                continue
-            if kind == "fin":
-                need = d / 2 + 0.6 + SY.CLIP_T
-                sgap = m["od"] / 2.0 + SY.WELD_GAP + SY.TAB_T + need
-                if L <= sgap + 1.0:
-                    continue
-            sides = []
-            for side in (1.0, -1.0):
-                if kind == "fin":
-                    e1 = (P - Q) / L
-                    e2 = SY.unit(np.cross(ax, e1))
-                    th = math.acos(sgap / L)
-                    nf = math.cos(th) * e1 + side * math.sin(th) * e2
-                    if abs(float(c @ nf)) > math.sin(math.radians(
-                            FIN_TILT)):
-                        continue      # the clip's bore would cross the run
-                    foot = Q + nf * (m["od"] / 2.0)
-                    # (not on a side tube's outboard face between the
-                    # hoops: the side panels lie on it; a fin there met
-                    # the rear side panel, cov2)
-                    if 160.0 < float(Q[0]) < 1153.0 and abs(float(
-                            foot[1])) > abs(float(Q[1])) + 2.0 and \
-                            abs(float(Q[1])) > 200.0:
-                        continue
-                    pts = [foot + (P - foot) * t for t in np.linspace(
-                        0, 1, 6)]
-                else:
-                    pts = [Q + (P - Q) * t for t in np.linspace(0, 1, 6)]
-                sides.append((_ts_dist(D, pts), side))
-            if not sides:
-                continue
-            gap, side = max(sides)
-            if gap < TS_GAP:
-                continue
-            out.append((float(s), P, c, m["name"], kind, side, L))
-        # the firewall's TS face (x fw_face) where the run lies along it
-        # within a spacer's reach: a P-clip screwed through it
-        if fw_face is not None and abs(float(c[0])) < 0.3 and \
-                abs(float(P[1])) < 270.0 and 120.0 < float(P[2]) < 610.0:
-            off = float(P[0]) - fw_face
-            need = d / 2 + 0.6 + SY.CLIP_T
-            if need + 0.5 < off < need + 30.0:
-                out.append((float(s), P, c, "firewall", "firewall", 1.0,
-                            off))
-    out.sort(key=lambda x: (-x[0], x[6]))
-    return out
-
-
-FIN_TUBE_GAP = 4.0
-
-
-def _fin_meets_tube(g, mname, P):
-    """A fin from member mname out to the cable at P passes within
-    FIN_TUBE_GAP of another tube (the plate, TAB_W wide, round its middle
-    line from the tube's axis to P): on the rear plane widened to 290 a
-    fin on the rear upper rail stood in the harness strut over it."""
-    m = SY.member(g, mname)
-    Q, _ = SY.closest_on(m, P)
-    Q, P = np.asarray(Q, float), np.asarray(P, float)
-    for k in np.linspace(0.0, 1.0, 9):
-        X = Q + k * (P - Q)
-        for o in g.members:
-            if o["name"] == m["name"]:
-                continue
-            q, _ = SY.closest_on(o, X)
-            if float(np.linalg.norm(X - q)) - o["od"] / 2.0 < \
-                    FIN_TUBE_GAP + SY.TAB_W / 2.0:
-                # (a tube the fin's root shares a node with is its own
-                # joint: only past the root's first quarter)
-                if k > 0.25:
-                    return True
-    return False
-
-
-def clip_part(D, d):
-    """The harness's P-clip set for a d mm bundle (fs_systems.clip's)."""
-    CP = f"P-clip {d:.0f} mm"
-    if CP not in D.parts:
-        D.part(CP, "aluminum_6061_t6", SY.bought(
-            "HellermannTyton", f"ALU series P-clip for {d:.0f} mm "
-            "(ALU13C 211-15130 is the 17.5 mm one), the set on the car",
-            None, "https://www.hellermanntyton.co.uk/products/alu13c/"
-            "211-15130", "aluminium with a chloroprene liner, 8.4 g each "
-            "(ALU13C); one part holds the set (each clip is placed at its "
-            "own pose), so its mass is n x 8.4 g by override",
-            verified=d < 18))
-        D.parts[CP]["per_unit_g"] = 8.4
-    return CP
-
-
 def loom(D, g, info):
-    """Declares the loom (Design.app_route, a tree): its ends' frames, its
-    clips (fins or tabs on the frame, P-clips, their frames), the
+    """Declares the loom (Design.app_route, a tree): its ends' frames, the
     firewall's grommet, the via points between, the segments and the wire
-    list. Returns its record."""
+    list (its clips are placed on the built car: fs_clips). Returns its
+    record."""
     ce = np.asarray(info["dash"]["display"]["connector_end"], float)
     cn = np.asarray(info["dash"]["display"]["normal"], float)
     acc = info["accelerator"]
@@ -407,9 +192,7 @@ def loom(D, g, info):
     tsal = info["safety"]["tsal"]
     bl = info["safety"]["brake_light"]
     fw = C.firewall(g.lay)
-    FW_Z_TOP[0] = float(fw["z_top"])
     x_gr = fw["x"] + (C.FW_INSULATOR + C.FW_AL) / 2.0   # the grommet's
-    fw_face = fw["x"] + C.FW_INSULATOR + C.FW_AL        # its TS face
     # --- the ends: a Frame on each connector, its Z out along the run ------
     ends = {
         # the VCU's two sealed connectors on its +x end (unit_bodies; the
@@ -555,7 +338,8 @@ def loom(D, g, info):
     runs = [r[1:] for r in runs]
     W = wires()
     # each run's wires: those whose path through the tree crosses it
-    # (for its clips' size; the app sizes the loom itself)
+    # (for its ends' bores and its bends' radius; the app sizes the loom
+    # itself)
     adj = {}
     for k, (a, pts, b) in enumerate(runs):
         adj.setdefault(a, []).append((b, k))
@@ -605,11 +389,9 @@ def loom(D, g, info):
     D.ext_frame(fw_ext["ext"], fw_ext["ext_r"], "loom grommet", grommet,
                 SY.unit(np.subtract(J["Firewall junction"],
                                     J["Plate junction"])), d_fw + 1.0)
-    # --- the runs: their via points and their clips, in order -------------
+    # --- the runs: their via points, in order -------------------------------
     segments = []
     polylines = []
-    clips = []
-    skipped = []
     for k, (a, pts, b) in enumerate(runs):
         pa = np.asarray(J[a] if a in J else ends[a][1], float)
         pb = np.asarray(J[b] if b in J else ends[b][1], float)
@@ -644,115 +426,6 @@ def loom(D, g, info):
                 else:
                     seq.append((s0, "via", (poly[i], round(rad, 1))))
             s0 += float(np.linalg.norm(q - p))
-        # the clip's size: a millimetre over the bundle, so the run may
-        # curve a little through its 13 mm loop
-        d = math.ceil(bundle_mm(run_types[k])) + 1
-        P_ = [np.asarray(q, float) for q in poly]
-        arc = _along(P_)
-        total = arc[-1]
-        # the clips: from the run's start, each the furthest that a tube
-        # takes within CLIP_EVERY of the last support (CLIP_NEAR of a
-        # breakout), until the end is within reach (CLIP_NEAR of a
-        # breakout, CLIP_EVERY of a connector or the grommet)
-        first = a in J
-        last = 0.0
-        # (a run off a breakout to a connector: what is left of
-        # MAX_UNSUPPORTED past the breakout's nearest clip, CLIP_NEAR back)
-        reach_end = CLIP_NEAR_END.get(b, CLIP_NEAR.get(b)) if b in J \
-            else MAX_UNSUPPORTED - 20.0
-        reach_first = reach_end - (CLIP_NEAR.get(a, 0.0)
-                                   if a in J and b not in J else 0.0)
-        # (and none within JUNCTION_GAP of a breakout at the run's end)
-        total_c = total - (JUNCTION_GAP if b in J else 0.0)
-        while k not in hard_runs and names[k] not in NO_CLIP_RUNS and \
-                total - last > (reach_first if last == 0.0 else reach_end):
-            if first:
-                lo, hi = JUNCTION_GAP, min(CLIP_NEAR[a], total - END_GAP)
-            else:
-                lo, hi = last + CLIP_MIN_GAP, min(
-                    last + CLIP_EVERY,
-                    total_c if b in J else total - END_GAP)
-            first = False
-            placed = None
-            for s, P, c, mname, kind, side, L in _candidates(
-                    D, g, P_, arc, lo, hi, d, fw_face):
-                fname = f"loom clip {len(clips) + 1}"
-                if kind in ("fin", "tab") and mname.startswith(
-                        "Rear upper rail"):
-                    # (the TS cover lies on the rear upper rails: a clip's
-                    # screw there came up through it)
-                    skipped.append({"at": [round(float(v), 1) for v in P],
-                                    "member": mname,
-                                    "why": "the TS cover lies on it"})
-                    continue
-                if kind == "fin" and _fin_meets_tube(g, mname, P):
-                    skipped.append({"at": [round(float(v), 1) for v in P],
-                                    "member": mname,
-                                    "why": "its fin meets another tube"})
-                    continue
-                try:
-                    if kind == "fin":
-                        P2, c2 = SY.fin_clip(D, g, mname, P, d, c, side=side,
-                                             name=f"{fname} fin")
-                    elif kind == "firewall":
-                        cp_ = clip_part(D, d)
-                        n_ = np.array([1.0, 0.0, 0.0])
-                        SP_ = "Spacer 10 (harness clips)"
-                        rr = SY.plate_clip(D, P, d, c, (fw_face, P[1], P[2]),
-                                           n_, None, fname, cp_, None,
-                                           D.parts[cp_]["per_unit_g"], SP_)
-                        between = ([(SP_, "normal", rr["gap"] + 0.5)]
-                                   if rr["gap"] > 0.3 else []) + [
-                            ("Firewall aluminium (TS side)", "normal",
-                             rr["gap"] + C.FW_AL + 0.5)]
-                        D.pattern("car", {
-                            "name": fname, "owner": cp_,
-                            "between": between,
-                            "mate": "Firewall insulator (FR4, driver side)",
-                            "origin": [float(v) for v in rr["ear"]],
-                            "z": [float(v) for v in -n_],
-                            "x": [float(v) for v in rr["u"]],
-                            "points": [(0.0, 0.0)], "size": "M5",
-                            "std": "iso4762", "nut_std": "iso4032",
-                            "washer_under_nut": True,
-                            "owner_depth": SY.CLIP_T + 0.5,
-                            "mate_depth": rr["gap"] + C.FW_AL + C.FW_INSULATOR + 0.5,
-                            "head": "owner"})
-                        P2, c2 = P, c
-                    else:
-                        Q, ax = SY.closest_on(SY.member(g, mname), P)
-                        n = SY.perp(P - Q, ax)
-                        SY.clip(D, g, mname, P, d, n, c, side=side,
-                                name=f"{fname} tab")
-                        P2, c2 = P, c
-                except SystemExit as e:
-                    skipped.append({"at": [round(float(v), 1) for v in P],
-                                    "member": mname, "why": str(e)[:160]})
-                    continue
-                placed = (s, P2, c2, mname, kind, L, fname)
-                break
-            if placed is None:
-                skipped.append({"run": names[k], "window_mm": [round(lo),
-                                                               round(hi)],
-                                "why": "no tube within reach"})
-                last = hi
-                continue
-            s, P2, c2, mname, kind, L, fname = placed
-            cp = f"P-clip {d:.0f} mm"
-            D.frame(cp, fname, P2, c2, d + 1.2)
-            clips.append({"name": fname, "part": cp, "member": mname,
-                          "run": names[k], "kind": kind,
-                          "at": [round(float(v), 1) for v in P2],
-                          "reach_mm": round(L, 1), "d_mm": d,
-                          "ts_gap_mm": round(_ts_dist(D, [P2]), 1)})
-            seq.append((s, "clip", (cp, fname)))
-            last = s
-        # a corner a clip stands near is the clip's: the run passes the
-        # clip along its bore, and a via a few mm off it folded the run
-        cs = [x for x in seq if x[1] == "clip"]
-        seq = [x for x in seq if x[1] != "via" or x[2][1] == 0.0 and (
-            k in hard_runs) or all(
-            abs(x[0] - c_[0]) > CLIP_VIA_GAP for c_ in cs)]
         seq.sort(key=lambda x: x[0])
         prev = a
         for i, (s, kind, x) in enumerate(seq):
@@ -802,8 +475,7 @@ def loom(D, g, info):
                                     list(ends["Master switches"][1])],
                          "r": PASS_R, "mirror": False},
                         ]
-    D._loom = {"clips": clips, "clips_left_out": skipped,
-               "wires": len(wl), "nodes": len(node_list),
+    D._loom = {"wires": len(wl), "nodes": len(node_list),
                "segments": len(segments)}
     r["loom"] = D._loom
     return r

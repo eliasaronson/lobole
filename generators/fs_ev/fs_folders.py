@@ -62,7 +62,7 @@ RULES = [
      r"^Accelerator|^APPS|^BSE"),
     ("Harness and cables", r"^HV |^Phase cables|^TS duct|^TSMP lead|"
      r"^LV harness|^Motor lead gland|^P-clip|\(harness clips\)|"
-     r"^Harness clip|^Ground strap|^LVS ground|^IMD chassis|"
+     r"^Harness (P-)?clip|^Ground strap|^LVS ground|^IMD chassis|"
      r"^GND measuring"),
     ("Frame weld-on tabs", r"\(frame weld-on\)|^Firewall stand-offs|"
      r"^Nose brackets|^Undertray tabs"),

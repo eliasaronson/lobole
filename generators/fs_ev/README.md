@@ -1673,7 +1673,9 @@ straight.
 **The motors' hoses** are straight Samco 3/8 in (33 mm). The front pair
 run outboard of the radiator through two P-clips each on the shroud's
 outboard wall (holding them straight along it: one clip let the run
-swing into the radiator), out through the sidepod's inlet and between
+swing into the radiator; the run passes the two sites through a via
+either side and one between, so it is straight over both clips' width),
+out through the sidepod's inlet and between
 the tie rod and the upper wishbone's rear leg to the cap; the supply
 low into the cap's rear port, the return high out of its front port over
 it (the ports at 20 / 160 deg), so they do not cross. The rear pair are
@@ -1691,13 +1693,23 @@ return's up and a little aft, off the upper wishbone's rear leg over
 it): a straight fitting pointing inboard turned each hose back on
 itself.
 
-**Over travel and lock** (`stage_systems.routes_over_motion`,
-`systems.json` `cooling_hoses`): each motor hose is two routes at its last
-clip on the car, the run to the tee or the Y and the tail from the clip to
-the cap's fitting, each taut through the points it is laid along
-(`TAIL_VIAS`): two routes because the app places a route's extra length
-over all its spans, blind to which one moves. The tail's cut length is its
-run as built. The app checks it over a motion study
+**The clips are the app's** (`fs_clips.place_routes`, in `car_joints`):
+`plumbing()` names each hose's clip sites (the shroud's wall at the front,
+beside the rear bay's rails at the rear, the run laid through a via 40 mm
+either side of a lone site), one `route_clip_sites` along the built hose
+at a 20 mm spacing gives every place a clip holds it, and `clip_route`
+places a 16.5 mm P-clip at each site (the named point when the app holds
+it there, else its nearest place within 40 mm, the tail cut that much
+longer or shorter: the rear return's clip lands 10 mm further from the
+motor and its tail is 10 mm longer, the rail's surface 5.8 deg off square
+to the run at the site itself) -- seated on the shroud,
+on a welded stand-off by the rails. **Each motor hose is one route**:
+from the tee (or to the Y) through its clips to the cap's fitting, taut
+through the points it is laid along (`TAIL_VIAS`), its tail from the clip
+nearest the motor to the fitting a span stating its cut length
+(`TAIL_LEN`, docs/assemblies/routing.md#flexible-routes): the rest of the
+run keeps the length it solves to, and only the tail carries the length
+the motor's travel needs. The app checks it over a motion study
 (docs/assemblies/routing.md#over-a-motion): the suspension placed flexible
 in the car, a study per rack position (either lock and straight ahead)
 driving the lower wishbone over T 2.5.1's +-30 mm, nine samples each; the
@@ -1925,27 +1937,34 @@ connectors (`car.json` `systems.routes`, the route's `wires`;
 corners are SOFT via points (docs/assemblies/routing.md#soft-via-points,
 `fs_loom.SOFT_*`).
 
-**It is held** (the harness round): eleven P-clips (HellermannTyton ALU
-series) and the firewall's grommet, no two supports further apart than
-400 mm along any path through the breakouts (`clip_spacing` 396 mm at
-worst, the fuse block's leg to the trunk's first clip). Ten clips stand
-on **fins**: a 3 mm steel tab welded along a tube that runs within reach
-of the loom, standing out toward it, the clip's ear bolted (M5) flat on
-the fin's face (`fs_systems.fin_clip`), so a loom 30-95 mm off a tube is
-held without a spacer as long as itself; the fin leans to the side that
-keeps it furthest from TS wiring. One is screwed through the firewall's
-TS face on a spacer (the TSAC's run along it). `fs_loom._candidates`
-places them: along each run, the furthest place within 360 mm of the last
-support (and within a breakout's reach of each junction) where a tube
-takes a fin whose clip's bore lies within 25 deg of the run, no clip
-within 15 mm of a corner or 130 mm of a connector, no fin through the
-firewall, every fin and clip at least 15 mm off the TS duct, the phase
-and the HV DC cables (the nearest, the trunk's clip on the SIS upper over
-the duct's drop, 28 mm). The tubes: the SIS rear diagonal, the SIS
-upper (x 630, where the duct has dropped to the TS bay), the SIS front
-diagonal, the bulkhead's upper support (twice), the rear top V, the rear
-diagonal, the harness strut, the MH plane V and the MH brace; not the rear
-top cross, beside the rear anti-roll bar.
+**It is held** by P-clips (HellermannTyton ALU series, a millimetre over
+each branch's bundle) and the firewall's grommet, **where the app finds
+them** (`fs_clips.place_routes`, in `car_joints`;
+docs/assemblies/routing.md#clip-sites): `route_clip_sites` on the built
+frame, the firewall's TS face and the pedal box, once per clip size the
+branches take, at 95 % of the loom's 400 mm spacing (a clip placed
+solves the run again, and a span chosen at the limit came back a hair
+over), and `clip_route` at each support's site -- seated on a panel, or
+on a stand-off: a steel post welded to the tube with a cap tapped M5
+(blind) under the clip's ear (a loom up to 95 mm off a tube, as the fins
+it stood on before), or an aluminium block drilled through a panel, the
+clip's ear bolted through it with a nut behind. Each is tried with its
+ear either side of the run, at the window's other sites and on the other
+bodies at a place before it is given up (a cap may meet what lies beside
+it on one side; on the firewall, no M5 reaches through the skins and what
+lies behind), and a stretch
+still over the spacing gets a clip on itself, the closer search's place
+that splits it most evenly. No clip stands on the rear top cross or the
+rear upper rails (`fs_systems.NO_CLIP_MEMBERS`: beside the rear anti-roll
+bar, under the TS cover), none within 60 mm of a breakout (held there, it
+pins where the branches part and each kinks into it) or nearer a
+corner's via point than the straight the loom needs to turn it on its
+largest bend (58 mm: half a clip's width and 58 x tan(half the turn);
+nearer, the clip and the corner kinked it between them).
+`car.json` `build.systems.clips` lists each clip, its stand-off and
+fastener, the windows no surface holds (the dash's run to the display:
+the app's search holds a breakout at half the spacing, and the stretch
+through it passes) and each route's checks after.
 
 **Its bends** (`bend_radius`, every branch at 6 x its bundle) pass.
 What was moved: the VCU 14 mm forward on its plate (x 936; the plate's
@@ -2560,8 +2579,9 @@ the real part gives the same solid.
   filler neck and its 0.9 bar cap, outlet and overflow tails) and the
   OBP catch can (hollow, its lid, inlet and breather). The motor's lead
   leaves through an M20 gland in the cap. The front hoses run clipped to
-  the shroud's outboard wall, the rear ones to tabs on the rear bay's
-  first diagonals; from there each tail is checked over +-30 mm of travel
+  the shroud's outboard wall, the rear ones on stand-offs by the rear
+  bay's rails (the app's clips); from there each tail, a span of the
+  hose's one route stating its cut length, is checked over +-30 mm of travel
   and the rack to either lock with the app's route_report over a motion
   study (`stage_systems.routes_over_motion`): `systems.json`
   `cooling_hoses`
@@ -2570,7 +2590,8 @@ the real part gives the same solid.
   `hose()` keeps its barbs and clamps, gives each barb a Frame (at its
   root, Z out along it, its stub the barb plus 5 mm, its bore the clamp's
   band), and declares the hose from barb to barb through its via points
-  (the shroud's and the rear rail's P-clips are stops on it); the app
+  (the shroud's and the rear rail's P-clips, which the app places, are
+  stops on it); the app
   solves the smooth run and writes it as a part in the `Routes` folder,
   both hands. The types are the project's (`fs_silicone_*`, the
   generator's sizes with the Samco sheet's inside radii). `T 7.2` reads
@@ -2683,7 +2704,7 @@ below are in `systems.json` `round4` (and its `extra_rules`).
   its retry loop shrank it). Each line is its own part in the `Routes`
   folder, bought by the metre, its cut length and bend table the route's
   (`list_routes`); `fs_brakes.corners` is the generator's copy of the
-  corners, for the firewall's holes and the clips' places. At 14.25 mm a
+  corners, for the firewall's holes. At 14.25 mm a
   right angle needs 14.25 of straight on each side and each port keeps
   its 7.1 mm stub, so the lines leave the manifold's side ports ~21 mm
   before they turn (the front left one straight up out of the left face
@@ -2696,15 +2717,19 @@ below are in `systems.json` `round4` (and its `extra_rules`).
   hoop's plane between its low V and its cross tube and the firewall at a
   shallow angle, and turns down into the tee's top (the tee 65 mm higher
   on the firewall's TS face, its inlet on top).
-- **Clips**: rubber-lined 3/16 in P-clips (`Brake line clips (P-clip 3/16
-  in)`, one part for the set; each a Frame the route passes through, a
-  `clip_off_straight` check), at most 450 mm apart along each line (the
-  route's `max_unsupported_mm`, `clip_spacing`; the usual 12-18 in of
-  brake-pipe practice, an ESTIMATE): on 3 mm tabs welded to tubes that run
-  WITH the line (a P-clip's ear stands square to its line, so a tube
-  crossing it has nowhere for the tab's hole), with a turned spacer where
-  the line stands off the tab, through the pedal box's tray, and through
-  the firewall for the right rear line.
+- **Clips**: rubber-lined 3/16 in P-clips (Automec, `Brake line P-clip
+  4.75 mm`), at most 450 mm apart along each line (the route's
+  `max_unsupported_mm`, `clip_spacing`; the usual 12-18 in of brake-pipe
+  practice, an ESTIMATE), **where the app finds them**
+  (`fs_clips.place_routes`): `route_clip_sites` on the frame, the pedal
+  box and the firewall's TS face finds a line's straights (off its bends),
+  and `clip_route` places each clip along its straight -- on a steel
+  stand-off welded to the tube, cut to the exact length the site stands
+  off (clip_route's dry run measures it on the B-Rep; a clip off its
+  straight by the difference fails `clip_off_straight`), its cap tapped
+  M5, or on an aluminium block on the pedal box's tray or the firewall,
+  bolted through. A stand-off leans with its clip where the straight
+  leans off the tube (docs/assemblies/routing.md#clip-sites).
 - **Unions**: a -3AN bulkhead union through a 3 mm tab on each
   footwell's first diagonal (since the bulkhead rose it runs down from
   the bulkhead's top corner to the rail's kink: the union at x -330,

@@ -6,7 +6,10 @@
     tools/nix-run 'python3 generators/fs_ev/build.py --port <port> --only car_joints'
 
 Opens car_mount's project and adds the brake lines and hoses (before the
-joints: a joint may hold a part to a hose), the accelerator's pivot, the
+joints: a joint may hold a part to a hose), their clips where the app
+finds the sites (fs_clips: route_clip_sites, clip_route; each motor
+hose's tail then cut to its length from its last clip), the
+accelerator's pivot, the
 cockpit's and the systems' joints, the driver's harness joints, then files
 every tab in its folder and states the mass budget (`Car`'s mass groups,
 its targets as mass requirements: fs_car.mass_groups, mass_budget). Then
@@ -26,6 +29,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 import car_stage as CS            # noqa: E402
+import fs_clips as CL             # noqa: E402
 import fs_car as K                # noqa: E402
 import fs_fit as FIT              # noqa: E402
 import fs_folders as FF           # noqa: E402
@@ -37,6 +41,9 @@ def failures(s):
     out = []
     for e in s.get("joint_errors") or []:
         out.append(f"joint '{e.get('why', '?')}' ({e.get('hand', '')}): "
+                   f"{str(e.get('error'))[:160]}")
+    for e in (s.get("clips") or {}).get("errors") or []:
+        out.append(f"clip on route {e.get('route')}: "
                    f"{str(e.get('error'))[:160]}")
     for rows in (s.get("routes"), s.get("driver_joints")):
         if isinstance(rows, list):
@@ -76,6 +83,9 @@ def main():
     with st.step("systems: the routes (brake lines, hoses)"):
         s["routes"] = SS.make_routes(d, D_sys, ids, "Car", systems)
         d.call("set_active_part", part="Car")
+    with st.step("systems: the clips, where the app finds them"):
+        s["clips"] = CL.place_routes(d, D_sys)
+        d.call("set_active_part", part="Car")
     with st.step("systems: the accelerator's pivot"):
         s["accelerator_pivot"] = SS.accelerator_pivot(d, D_sys)
         s["cockpit_joints"] = SS.mount_cockpit_joints(d, D_sys)
@@ -94,6 +104,8 @@ def main():
         d.call("set_active_part", part="Car")
     with st.step("the requirements the car moved, checked again"):
         s["recheck"] = recheck(d)
+    if s.get("clips"):
+        s["clips"]["routes"] = CL.route_checks(d, D_sys)
     bad = failures(s)
     for f in bad:
         st.fail("build_failures", f)

@@ -165,10 +165,11 @@ them:
   flexible placement; compound planets in `epicyclic`; parts from another
   project; nested tab folders (the tab bar and the format); a reference
   occurrence left out of the BOM; a quantity per sourced part.
-- **Routes:** the car's hoses and loom clipped from the clip-site search
-  ([plans/route-clip-sites.md](plans/route-clip-sites.md)); clearance between
-  routes, which do not avoid each other, waits on deciding what a route
-  must clear ([routing](assemblies/routing.md)).
+- **Routes:** clearance between routes, which do not avoid each other,
+  waits on deciding what a route must clear
+  ([routing](assemblies/routing.md)); the clip-site search does not judge
+  a spacer's own clearance (the car's generator tries another site when a
+  stand-off's bolt meets something).
 - **Frame joins:** a bare pipe end joins only the nearest path, and a
   shallow cope misses its node in `check_frame`; each needs the joint model
   reworked.

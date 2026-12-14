@@ -1475,6 +1475,11 @@ panel `src/ui/RoutePanel.cpp`).
 - **A tree's breakout is held at half the spacing**, which is safe but
   asks a clip near each breakout that a careful placement on the branches
   might not need; `from`/`to` bound only a chain's search.
+- **A spacer is not judged for clearance.** The search keeps the clip
+  clear of `keep_clear`, not the spacer under it; a spacer that meets
+  something shows as its bolt refused ("cannot be passed through to
+  layers beyond") or in the clash sweep. The car's generator tries the
+  window's other sites and the clip's other hand.
 - **Sites over a motion are built blind.** Each candidate on a moving body
   is built at every sample without steering for a clearance; the clips
   placed are then measured by `route_report {study}` with the route's own
@@ -1483,11 +1488,6 @@ panel `src/ui/RoutePanel.cpp`).
   {fasten}` requires the holes in the clip and the surface; drilling them
   (`fit_fastener {through, holes: drill}`) edits the parts, outside the
   clip's one undo step.
-- **The car still splits its hoses.** The coolant hoses to the hub
-  motors are two routes each, split at their last clip so the moving tail
-  alone carries a cut length; a span stating its length does that in one
-  route, and the generator adopts it with the clip sites
-  ([../plans/route-clip-sites.md](../plans/route-clip-sites.md)).
 - **A swivel turns blind, then keeps clear.** A stop with `swivel_deg` is
   turned against the run's bends first; with a clearance its branch turns
   it again scored against the bodies near the blind run, and steering

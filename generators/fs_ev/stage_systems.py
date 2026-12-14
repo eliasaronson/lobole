@@ -755,10 +755,10 @@ def make_routes(d, D, built, top, systems_path):
     the assembly `top` (docs/assemblies/routing.md), and the right hand's
     of a mirrored one: a stop is a frame on a systems part or ({'ext':
     path}) on one outside them, a via point is on the frame or ('on') on
-    another occurrence, a clip (route_clip) a stop on its part, in order
-    along the run. The project's route types first, the frames on parts
-    outside the systems (Design.ext_frame) in their parts' own
-    coordinates. Each route's part takes its source (bought by the
+    another occurrence, in order along the run (the clips are the app's,
+    on the built car: fs_clips). The project's route types first, the
+    frames on parts outside the systems (Design.ext_frame) in their parts'
+    own coordinates. Each route's part takes its source (bought by the
     metre). Returns a row per route: its length, its checks and the
     seconds the call took."""
     import time
@@ -1247,16 +1247,35 @@ def routes_over_motion(d, D):
                                      "inner_path": ids[1:],
                                      "frame": f"route end {rn}"},
                             "name": end.get("name") or "end"}
-            if sp["kind"] in ("coolant", "phase"):
+            spans = None
+            if sp["kind"] == "phase":
                 # a tail's via points are where it lies at static, not what
                 # holds it: from its clip to the fitting it is free, so over
                 # the motion it runs from one to the other at its cut length
                 # (a via holds its place at every pose:
                 # docs/assemblies/routing.md#known-limits)
                 nodes = [x for x in nodes if "stop" in x]
+            elif sp["kind"] == "coolant" and r.get("spans"):
+                # one hose: its run held by its clips and via points, its
+                # tail (the span stating its length, from its last clip to
+                # the fitting) free between them, so the tail's via points
+                # go and the span keeps its length (the nodes renumbered
+                # in order, the span by their new ids)
+                sp_ = r["spans"][0]
+                ix = {n["id"]: i for i, n in enumerate(r["nodes"])}
+                i0, i1 = sorted((ix[sp_["from"]], ix[sp_["to"]]))
+                keep = [i for i in range(len(nodes))
+                        if not (i0 < i < i1 and "via" in nodes[i])]
+                nodes = [nodes[i] for i in keep]
+                new = {i: k + 1 for k, i in enumerate(keep)}
+                spans = [{"from": new[ix[sp_["from"]]],
+                          "to": new[ix[sp_["to"]]],
+                          "length_mm": sp_["length_mm"]}]
             d.call("set_active_part", part="Car")
             args = {"route": rn, "nodes": nodes,
                     "clearance_mm": TIRE_CLEAR_MM}
+            if spans:
+                args["spans"] = spans
             # its cut length: the brake hose's, or a tail's run as built
             if not r.get("fixed_length_mm"):
                 args["fixed_length_mm"] = round(r["length_mm"], 3)
