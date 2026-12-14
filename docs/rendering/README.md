@@ -69,6 +69,17 @@ and a `--headless` instance refuses the call that asked for pixels as
 asked](#starting-the-renderer-when-first-asked)). The window never drops to
 `--headless` by itself; the report offers it.
 
+On a hybrid laptop (an Intel Arc iGPU beside an RTX 4060, the NVIDIA
+driver and Mesa both installed) the automatic pick is the discrete GPU.
+There is no environment variable for the device: a `--headless` instance
+is pointed at another with `set_settings {gpu_device}` before its first
+pixel call, and starts there (`set_settings {gpu_device: "Intel"}`, then
+`renderer_start`, lands on the Arc). FEM and topology compute take the same
+preference, so a topology study solves on the GPU that renders
+(`study_status.solver` is `gpu: <device>`). Both GPUs draw the same
+picture; the iGPU brings the renderer up faster and solves the same
+topology study about four times slower.
+
 Landing below the first rung is a **fallback**, and so are [the software
 restart](#software-rendering-when-the-gpu-will-not) and a [skipped
 device](#a-driver-that-crashed-at-start). Each is announced: a modal at the

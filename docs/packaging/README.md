@@ -333,24 +333,57 @@ can tell a GPU from lavapipe.
 docker run --rm -p 8437:8437 lobole-headless:latest                    # lavapipe (CPU)
 docker run --rm -p 8437:8437 --device /dev/dri lobole-headless:latest  # AMD or Intel GPU (radv, anv)
 docker run --rm -p 8437:8437 --gpus all \
-  -e NVIDIA_DRIVER_CAPABILITIES=graphics,compute lobole-headless:latest # NVIDIA GPU
+  -e NVIDIA_DRIVER_CAPABILITIES=graphics,compute lobole-headless:latest # NVIDIA GPU, toolkit's runtime
+docker run --rm -p 8437:8437 --device nvidia.com/gpu=all \
+  lobole-headless:latest                                                # NVIDIA GPU, toolkit's CDI spec (NixOS)
 ```
 
 It carries all of nixpkgs Mesa's Vulkan drivers (lavapipe, radv and anv come
 from the same package), so an AMD or Intel GPU passed in with `--device
 /dev/dri` is found by its own manifest, and the device pick prefers a real
 GPU to lavapipe. NVIDIA's driver is not in Mesa: the NVIDIA container
-toolkit mounts the host's driver into the container under
-`/usr/lib/x86_64-linux-gnu`, its manifest under `/usr/share/vulkan/icd.d`
-or `/etc/vulkan/icd.d`, where a Nix-built loader never looks. The image's
-entry point is a small wrapper (`imageEntry` in `flake.nix`) that adds
-those manifest directories to `VK_ADD_DRIVER_FILES` and the library
-directory to `LD_LIBRARY_PATH` when they exist, and changes nothing when
-they do not; the image holds no other `/usr/lib`, so that path can only load
-what the toolkit mounted. The GPU also serves the FEM and
-topology-optimisation compute paths, which use the same device. CI has no
-GPU, so the release checks only the lavapipe case; the GPU cases are checked
-by hand on a machine that has one.
+toolkit mounts the host's. Where it puts it depends on the host:
+
+- **A conventional distribution** (Ubuntu): the libraries under
+  `/usr/lib/x86_64-linux-gnu`, the Vulkan manifest under
+  `/usr/share/vulkan/icd.d` or `/etc/vulkan/icd.d`, and glvnd's EGL vendor
+  manifest under `/usr/share/glvnd/egl_vendor.d`. The image's loader reads
+  `/usr/share/vulkan/icd.d` itself (`XDG_DATA_DIRS` is unset, so it is the
+  default `/usr/local/share:/usr/share`) but not `/etc/vulkan/icd.d`, and
+  its glibc never reads `/etc/ld.so.cache`, which the toolkit's ldconfig
+  hook writes.
+- **NixOS** (`hardware.nvidia-container-toolkit`): the CDI spec mounts the
+  driver's store path at the same path and the host's `/run/opengl-driver`
+  over the container's, so the loader's own `/run/opengl-driver` search
+  finds the manifest, whose `library_path` is absolute. No `/usr` at all.
+
+The image's entry point is a small wrapper (`imageEntry` in `flake.nix`)
+that covers both: a manifest in `/etc/vulkan/icd.d` goes into
+`VK_ADD_DRIVER_FILES` (one in `/usr/share/vulkan/icd.d` is not added again:
+the GPU would be listed twice), `/usr/lib/x86_64-linux-gnu` goes on
+`LD_LIBRARY_PATH` when it exists (the image holds no other `/usr/lib`, so
+that path can only load what the toolkit mounted), and so does the image's
+own libglvnd, always. That last one is not optional: NVIDIA's Vulkan driver
+(`libGLX_nvidia`) opens glvnd's `libEGL.so.1`, which no toolkit mounts, and
+without it the driver refuses `vkCreateInstance` (the loader logs `Could not
+get 'vkCreateInstance' via 'vk_icdGetInstanceProcAddr'` with
+`VK_LOADER_DEBUG=driver`) and the pick lands on lavapipe with no other sign.
+On NixOS the driver's RPATH names the host's libglvnd, which is not in the
+container either. The GPU also serves the FEM and topology-optimisation
+compute paths, which use the same device; a host that passes both
+`/dev/dri` and an NVIDIA GPU offers both, the pick prefers the discrete
+one, and `set_settings {gpu_device}` before the first pixel call chooses
+([rendering](../rendering/README.md#the-device-ladder)).
+
+CI has no GPU, so the release checks only the lavapipe case. By hand, on a
+laptop with an Intel Arc iGPU and an RTX 4060: `--device /dev/dri` renders
+on the Intel GPU; the NVIDIA GPU was passed in by hand, its device nodes and
+the mounts `nvidia-ctk cdi generate` and the NixOS module list, in both
+layouts above. In each, `ping.renderer` names the RTX 4060, a screenshot is
+byte-identical to a dev build's natively on it, and a topology study
+solves on it (`solver: gpu: NVIDIA …`); with the entry point that lacked
+libglvnd, both landed on lavapipe. That is a stand-in for the toolkit, not
+the toolkit: docs/plans/one-launch-mode.md holds the run with it.
 
 **The binary cache** is `eliasaronson.cachix.org`, which the flake's
 `nixConfig` names: Nix asks before using it, or `--accept-flake-config`

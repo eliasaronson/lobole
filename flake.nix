@@ -180,20 +180,27 @@
       # The image's entry point. The NVIDIA container toolkit (`--gpus all`,
       # NVIDIA_DRIVER_CAPABILITIES=graphics,compute) mounts the host's
       # driver under /usr/lib/x86_64-linux-gnu and its manifest under
-      # /usr/share/vulkan/icd.d or /etc/vulkan/icd.d, where a Nix-built
-      # loader never looks: those are added to VK_ADD_DRIVER_FILES and the
-      # library directory to LD_LIBRARY_PATH when they exist, and nothing
-      # changes when they do not. The image holds no other /usr/lib, so that
-      # path can only load what the toolkit mounted.
+      # /usr/share/vulkan/icd.d or /etc/vulkan/icd.d. The loader reads
+      # /usr/share/vulkan/icd.d itself (XDG_DATA_DIRS is unset here, so it
+      # is the default /usr/local/share:/usr/share; adding it again lists
+      # the GPU twice), but not /etc/vulkan/icd.d: a manifest there is
+      # added to VK_ADD_DRIVER_FILES. The library directory goes on
+      # LD_LIBRARY_PATH when it exists; the image holds no other /usr/lib,
+      # so that path can only load what the toolkit mounted. NVIDIA's
+      # Vulkan driver (libGLX_nvidia) also opens libglvnd's libEGL.so.1,
+      # which the toolkit does not mount (and on a NixOS host the RPATH the
+      # driver names is not in the container): unless the image's own
+      # libglvnd is on the path, the driver refuses vkCreateInstance and
+      # the pick lands on lavapipe
+      # (docs/packaging/README.md#the-container-image).
       imageEntry = pkgs.writeShellScript "lobole-image-entry" ''
-        for dir in /usr/share/vulkan/icd.d /etc/vulkan/icd.d; do
-          for f in "$dir"/*.json; do
-            [ -e "$f" ] || continue
-            VK_ADD_DRIVER_FILES="''${VK_ADD_DRIVER_FILES:+$VK_ADD_DRIVER_FILES:}$f"
-          done
+        for f in /etc/vulkan/icd.d/*.json; do
+          [ -e "$f" ] || continue
+          VK_ADD_DRIVER_FILES="''${VK_ADD_DRIVER_FILES:+$VK_ADD_DRIVER_FILES:}$f"
         done
+        LD_LIBRARY_PATH="${pkgs.libglvnd}/lib''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
         if [ -d /usr/lib/x86_64-linux-gnu ]; then
-          LD_LIBRARY_PATH="/usr/lib/x86_64-linux-gnu''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+          LD_LIBRARY_PATH="/usr/lib/x86_64-linux-gnu:$LD_LIBRARY_PATH"
         fi
         export VK_ADD_DRIVER_FILES LD_LIBRARY_PATH
         exec ${loboleRendering}/bin/lobole "$@"
