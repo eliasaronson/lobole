@@ -5,6 +5,7 @@
 
 #include "core/Angles.h"
 #include "core/MeshCollide.h"
+#include "core/Parallel.h"
 
 #include <algorithm>
 #include <cmath>
@@ -423,16 +424,33 @@ Sites FindClipSites(const SitesIn& in) {
             1, static_cast<int>(std::ceil((w.hiMm - w.loMm) / out.stepMm)));
         double nearest = std::numeric_limits<double>::infinity();
         std::string nearestWhy;
+        // Every place of the window on every body, judged side by side:
+        // Judge reads only the field's meshes and the solved run (both
+        // immutable), and the clip's clearance against what lies about each
+        // place is most of a search's time -- a loom's took 24-80 s on one
+        // thread. Gathered in (place, body) order, as one thread visits
+        // them, so the answer is the same to the bit.
+        const size_t nLeaves = in.on->Leaves().size();
+        struct Judged {
+          SiteCandidate c;
+          bool found = false;
+        };
+        std::vector<Judged> judged(static_cast<size_t>(n + 1) * nLeaves);
+        parallel::For(judged.size(), [&](size_t k) {
+          const size_t j = k / nLeaves, li = k % nLeaves;
+          const double s = w.loMm + (w.hiMm - w.loMm) * static_cast<int>(j) / n;
+          judged[k].c = Judge(in, bi, s, li, playDeg, &judged[k].found);
+        });
         for (int j = 0; j <= n; j++) {
           const double s = w.loMm + (w.hiMm - w.loMm) * j / n;
           bool anyBody = false;
           std::string runWhy;
           const std::string runRule = RunRule(in, bi, s, playDeg, &runWhy);
-          for (size_t li = 0; li < in.on->Leaves().size(); li++) {
-            bool found = false;
-            SiteCandidate c = Judge(in, bi, s, li, playDeg, &found);
-            if (!found)
+          for (size_t li = 0; li < nLeaves; li++) {
+            Judged& got = judged[static_cast<size_t>(j) * nLeaves + li];
+            if (!got.found)
               continue;
+            SiteCandidate c = std::move(got.c);
             anyBody = true;
             if (c.offsetMm < nearest) {
               nearest = c.offsetMm;

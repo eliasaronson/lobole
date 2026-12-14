@@ -23,6 +23,7 @@
 #include <glm/gtc/quaternion.hpp>
 
 #include <cmath>
+#include <cstdlib>
 #include <memory>
 #include <string>
 
@@ -292,6 +293,53 @@ TEST_CASE("A surface not square to the run is turned down by that rule",
   CHECK(square);
   for (const route::SiteWindow& w : s.supports)
     CHECK(w.candidates.empty());
+}
+
+TEST_CASE("The search judges its places side by side and answers as one "
+          "thread does",
+          "[route][route_sites]") {
+  Bench b;
+  StraightHose(b);
+  PlateUnder(b, "Left", -100, 410);
+  PlateUnder(b, "Right", 600, 1100);
+  b.Plate("Ramp", {-300, -30, -50}, {600, 10, 100}, {500, 0, 20},
+          glm::angleAxis(M_PI / 6.0, glm::dvec3(0, 0, 1)));
+  b.Solve();
+  const char* was = std::getenv("LOBOLE_SWEEP_THREADS");
+  const std::string before = was ? was : "";
+  setenv("LOBOLE_SWEEP_THREADS", "1", 1);
+  const route::Sites one = b.Sites(150.0);
+  setenv("LOBOLE_SWEEP_THREADS", "8", 1);
+  const route::Sites many = b.Sites(150.0);
+  if (was)
+    setenv("LOBOLE_SWEEP_THREADS", before.c_str(), 1);
+  else
+    unsetenv("LOBOLE_SWEEP_THREADS");
+  REQUIRE(one.error.empty());
+  REQUIRE(one.supports.size() == many.supports.size());
+  const auto same = [](const route::SiteCandidate& x,
+                       const route::SiteCandidate& y) {
+    CHECK(x.on == y.on);
+    CHECK(x.rule == y.rule);
+    CHECK(x.rejected == y.rejected);
+    CHECK(x.sMm == y.sMm);
+    CHECK(x.at == y.at);
+    CHECK(x.offsetMm == y.offsetMm);
+    CHECK(x.standOffMm == y.standOffMm);
+  };
+  for (size_t i = 0; i < one.supports.size(); i++) {
+    const route::SiteWindow &x = one.supports[i], &y = many.supports[i];
+    CHECK(x.chosen == y.chosen);
+    CHECK(x.nearestBody == y.nearestBody);
+    CHECK(x.why == y.why);
+    REQUIRE(x.candidates.size() == y.candidates.size());
+    for (size_t k = 0; k < x.candidates.size(); k++)
+      same(x.candidates[k], y.candidates[k]);
+  }
+  REQUIRE(one.rejected.size() == many.rejected.size());
+  REQUIRE(!one.rejected.empty());
+  for (size_t k = 0; k < one.rejected.size(); k++)
+    same(one.rejected[k], many.rejected[k]);
 }
 
 TEST_CASE("No spacing is refused", "[route][route_sites]") {
