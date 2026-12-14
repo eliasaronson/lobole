@@ -301,14 +301,37 @@ void RunSequence(const fs::path& file) {
       const nlohmann::json after = Nudged(doc, k);
       if (after == before)
         continue; // the field is not one the feature keeps (clamped, say)
+      const size_t keyBefore = doc.ChainHashAt(k);
       REQUIRE(stack.Execute(
           std::make_unique<ModifyFeatureCommand>(k, before, after), doc));
       const size_t upTo = UpTo(doc);
       if (k < upTo) {
-        // An edit executes exactly the tail it invalidated.
-        CHECK(doc.LastRegenStats().cached == k);
-        CHECK(doc.LastRegenStats().cached + doc.LastRegenStats().executed <=
-              upTo);
+        const Document::RegenStats& s = doc.LastRegenStats();
+        if (doc.ChainHashAt(k) == keyBefore) {
+          // The field is an OUTPUT of the evaluation, left out of the key
+          // (a fitted Hole's `diameter`, KeyOf in Document.cpp): no edit,
+          // so nothing runs.
+          CHECK(s.executed == 0);
+        } else {
+          // Everything before the edit is served and the edited feature
+          // runs, unless it is suppressed (it then executes nothing). Past it,
+          // a feature with a selective dependency key
+          // (Feature::RegenDependency: a body-free datum, a new-body Pipe, a
+          // Cope) is served when its own inputs did not move, so only a
+          // tail of FullChain features executes exactly what the edit
+          // invalidated (docs/modeling/README.md#regeneration).
+          CHECK(s.cached >= k);
+          if (!doc.EffectiveSuppressed(k))
+            CHECK(s.executed >= 1);
+          CHECK(s.cached + s.executed <= upTo);
+          bool selectiveAfter = false;
+          for (size_t j = k + 1; j < upTo; j++)
+            if (doc.GetFeature(j)->DependencyKind() !=
+                Feature::RegenDependency::FullChain)
+              selectiveAfter = true;
+          if (!selectiveAfter)
+            CHECK(s.cached == k);
+        }
       }
       CheckMatches(doc, tmp, "edit");
       REQUIRE(stack.Execute(
