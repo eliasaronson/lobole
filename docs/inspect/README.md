@@ -1400,7 +1400,8 @@ non-incident faces and edges), carrying `{kind, element?, tolerance_mm,
 vertex_mm?, reason}` ("a tolerance of X mm at (x, y, z) reaches face 'N',
 which it does not bound"); `loose` is diagnostic only and does not yet fail
 `valid` or emit a `regen` warning; a Fillet, Chamfer or Draft refuses its
-own result on it, past 1e-3 mm
+own result on it, past 1e-3 mm, and a Fillet or Chamfer's refusal names the
+place, the face it reaches and the short edges beside it
 ([modeling](../modeling/README.md#a-blend-that-leaves-a-gap-is-refused)). The watch is the RPC's alone: the
 validity check every regeneration runs (`Measure::CheckGeometry` without
 `GeometryChecks::tolerances`, after a boolean, a sweep, an import) skips

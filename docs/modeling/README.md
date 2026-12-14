@@ -2342,6 +2342,26 @@ shorter than the round into its neighbours. The same opening rounds clean
 then (`tests/fixtures/occ/fillet-hole-short-sides.brep` and
 `fillet-hole-sides-merged.brep`, `tests/test_fillet.cpp`).
 
+A size that fits so far below the one asked says nothing about why, so
+when the build at the asked size was refused by this check, the refusal
+goes on to name the place (`Measure::LooseGapAt`, the watch's first find
+with its target). It gives the vertex or edge and its tolerance, the face
+or edge of the result that the tolerance reaches, and any picked edges (or
+edges of their contours) shorter than a tenth of the size within twice the
+size of the place. The nearest four are named, with their lengths, and
+then what to do:
+
+> fillet radius 3.2 mm does not fit: the largest radius that fits is
+> 0.0365 mm; at 3.2 mm the fillet left a vertex at (-75.090, -71.060, 3.500)
+> whose tolerance of 0.325 mm reaches face '1/b1/face12;U2;G2', which it
+> does not bound: a solid that crosses itself there; edges '1/b1/face11;U2'
+> (0.00412 mm) and '1/b1/face13;U2' (0.0104 mm) lie beside it on the blend,
+> far shorter than the radius: merge each into its neighbours in the outline
+> that made them, or leave them out of the fillet
+
+(`FilletFeature.cpp`'s `LooseGapClause`, "A round refused for a loose vertex
+names it and the short sides").
+
 ## Kernel calls build on a copy of the cached body
 
 The body a feature acts on is the previous feature's cached result, which

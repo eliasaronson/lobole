@@ -3112,26 +3112,33 @@ GeometryReport CheckGeometry(const CADShape& shape,
   return out;
 }
 
-std::string LooseGap(const CADShape& shape, double floorMm) {
+std::optional<LooseTolerance> LooseGapAt(const CADShape& shape,
+                                         double floorMm) {
   const TopoDS_Shape& s = shape.GetShape();
   if (s.IsNull())
-    return {};
+    return std::nullopt;
   try {
-    const std::vector<LooseTolerance> loose =
+    std::vector<LooseTolerance> loose =
         CollectLooseTolerances(s, floorMm, /*firstOnly=*/true);
     if (loose.empty())
-      return {};
-    const LooseTolerance& l = loose.front();
-    char buf[200];
-    std::snprintf(buf, sizeof buf,
-                  "a tolerance of %.3g mm at (%.3f, %.3f, %.3f) reaches a%s "
-                  "it does not bound",
-                  l.toleranceMm, l.atMm.x, l.atMm.y, l.atMm.z,
-                  l.targetKind == "face" ? " face" : "n edge");
-    return buf;
+      return std::nullopt;
+    return std::move(loose.front());
   } catch (const Standard_Failure&) {
-    return {};
+    return std::nullopt;
   }
+}
+
+std::string LooseGap(const CADShape& shape, double floorMm) {
+  const std::optional<LooseTolerance> l = LooseGapAt(shape, floorMm);
+  if (!l)
+    return {};
+  char buf[200];
+  std::snprintf(buf, sizeof buf,
+                "a tolerance of %.3g mm at (%.3f, %.3f, %.3f) reaches a%s "
+                "it does not bound",
+                l->toleranceMm, l->atMm.x, l->atMm.y, l->atMm.z,
+                l->targetKind == "face" ? " face" : "n edge");
+  return buf;
 }
 
 std::string InvalidReasons(const CADShape& shape) {

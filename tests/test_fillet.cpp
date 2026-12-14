@@ -13,6 +13,7 @@
 #include "core/Measure.h"
 #include "core/features/ExtrudeFeature.h"
 #include "core/features/FilletFeature.h"
+#include "core/features/ImportFeature.h"
 #include "core/features/RevolveFeature.h"
 #include "core/features/SketchFeature.h"
 #include "core/io/Serialization.h"
@@ -940,6 +941,46 @@ TEST_CASE("A round of an opening with sides far shorter than it is refused",
     CHECK(r.deep->reasons.empty());
     CHECK(r.loose.empty());
   }
+}
+
+// The same round as a feature: the refusal says why the size that fits is
+// so small -- where the vertex is, the face its tolerance reaches, and the
+// sides shorter than the round that make it.
+TEST_CASE("A round refused for a loose vertex names it and the short sides",
+          "[fillet]") {
+  auto doc = std::make_unique<Document>();
+  auto imp = std::make_unique<ImportFeature>(
+      "Plate", (fs::path(TestSourceDir()) /
+                "tests/fixtures/occ/fillet-hole-short-sides.brep")
+                   .string());
+  imp->keepOrigin = true;
+  doc->AddFeature(std::move(imp));
+  REQUIRE(doc->Regenerate());
+  const uint64_t plate = doc->GetFeature(0)->GetId();
+  const Body& body = doc->GetBodies().at(0);
+  const auto [fixture, opening] =
+      PlateWithOpening("fillet-hole-short-sides.brep");
+  REQUIRE(opening.size() == 38);
+  std::vector<ElementRef> refs;
+  for (const int e : opening) {
+    const std::string* name = body.elementMap.EdgeNameOf(e);
+    REQUIRE(name != nullptr);
+    refs.push_back({plate, *name});
+  }
+  doc->AddFeature(
+      std::make_unique<FilletFeature>("Round", refs, 3.2, EdgeBlendOp::Fillet));
+  CHECK_FALSE(doc->Regenerate());
+  const std::string why = doc->GetFeature(1)->GetError();
+  INFO(why);
+  CHECK_THAT(why, ContainsSubstring("the largest radius that fits is"));
+  // Where, how far, and the face it reaches.
+  CHECK_THAT(why, ContainsSubstring("at 3.2 mm"));
+  CHECK_THAT(why, ContainsSubstring("tolerance of 0.3"));
+  CHECK_THAT(why, ContainsSubstring("reaches face '1/"));
+  CHECK_THAT(why, ContainsSubstring("(0.00412 mm)"));
+  // The sides that cause it, and what to do about them.
+  CHECK_THAT(why, ContainsSubstring("shorter than the radius"));
+  CHECK_THAT(why, ContainsSubstring("merge each into its neighbours"));
 }
 
 // golden/v238-snap-hook: the hook's flank edge ends at its root round, on

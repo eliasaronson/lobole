@@ -13,9 +13,11 @@
 #include <BRepBndLib.hxx>
 #include <BRepBuilderAPI_MakeVertex.hxx>
 #include <BRepExtrema_DistShapeShape.hxx>
+#include <BRepGProp.hxx>
 #include <BRep_Tool.hxx>
 #include <Bnd_Box.hxx>
 #include <ChFi3d.hxx>
+#include <GProp_GProps.hxx>
 #include <Precision.hxx>
 #include <TopExp.hxx>
 #include <TopTools_IndexedDataMapOfShapeListOfShape.hxx>
@@ -97,6 +99,99 @@ std::string TangentSeamAtEnd(const Body& body, const std::vector<int>& indices,
     }
   }
   return {};
+}
+
+// Why a blend at `size` was not kept when the loose watch (Measure::LooseGapAt)
+// refused it, for the refusal to say: "at 3.2 mm the fillet left a vertex at
+// (x, y, z) whose tolerance of 0.32 mm reaches face 'F', which it does not
+// bound", and where picked edges (or edges of their contours) far shorter
+// than the size lie near it, those edges and what to do about them. The
+// size that fits is then only as large as the shortest of them, and without
+// this the refusal said only how small
+// (docs/modeling/README.md#a-blend-that-leaves-a-gap-is-refused). Empty when
+// the result leaves no such tolerance.
+std::string LooseGapClause(const char* what, double size, const CADShape& built,
+                           const ElementMap& builtNames, const Body& input,
+                           const std::vector<int>& indices, EdgeBlendOp op) {
+  const std::optional<Measure::LooseTolerance> loose =
+      Measure::LooseGapAt(built, Measure::kBuilderGapFloorMm);
+  if (!loose)
+    return {};
+  const glm::dvec3 at = loose->vertexMm.value_or(loose->atMm);
+  const std::string* target = loose->targetKind == "face"
+                                  ? builtNames.NameOf(loose->targetIndex)
+                                  : builtNames.EdgeNameOf(loose->targetIndex);
+  char buf[320];
+  std::snprintf(buf, sizeof buf,
+                "; at %s mm the %s left %s (%.3f, %.3f, %.3f) whose tolerance "
+                "of %.3g mm reaches %s '%s', which it does not bound: a solid "
+                "that crosses itself there",
+                fit::Mm(size).c_str(), what,
+                loose->kind == "vertex" ? "a vertex at" : "an edge near", at.x,
+                at.y, at.z, loose->toleranceMm, loose->targetKind.c_str(),
+                target != nullptr ? target->c_str() : "?");
+  std::string out = buf;
+
+  // The edges that make it: on the blend, far shorter than the size, and
+  // within reach of the place. A round closes a side much shorter than
+  // itself with that vertex (an opening cut as a hull of discs, with sides
+  // of micrometres where two discs' points nearly meet).
+  std::vector<int> onBlend = indices;
+  for (const topo::BlendContour& c :
+       topo::EdgeBlendContours(input.shape, indices, op))
+    for (const int e : c.edges)
+      if (std::find(onBlend.begin(), onBlend.end(), e) == onBlend.end())
+        onBlend.push_back(e);
+  TopTools_IndexedMapOfShape edges;
+  TopExp::MapShapes(input.shape.GetShape(), TopAbs_EDGE, edges);
+  const TopoDS_Vertex place =
+      BRepBuilderAPI_MakeVertex(gp_Pnt(at.x, at.y, at.z)).Vertex();
+  struct Short {
+    double away, length;
+    std::string name;
+  };
+  std::vector<Short> shorts;
+  for (const int e : onBlend) {
+    if (e < 0 || e >= edges.Extent())
+      continue;
+    const TopoDS_Edge& edge = TopoDS::Edge(edges(e + 1));
+    if (BRep_Tool::Degenerated(edge))
+      continue;
+    GProp_GProps props;
+    BRepGProp::LinearProperties(edge, props);
+    const double length = props.Mass();
+    if (length >= 0.1 * size)
+      continue;
+    BRepExtrema_DistShapeShape dist(place, edge);
+    if (!dist.IsDone() || dist.Value() > 2.0 * size)
+      continue;
+    const std::string* name = input.elementMap.EdgeNameOf(e);
+    shorts.push_back({dist.Value(), length, name != nullptr ? *name : "?"});
+  }
+  if (shorts.empty())
+    return out;
+  std::sort(shorts.begin(), shorts.end(),
+            [](const Short& a, const Short& b) { return a.away < b.away; });
+  constexpr size_t kNamed = 4;
+  std::vector<std::string> named;
+  for (size_t k = 0; k < shorts.size() && k < kNamed; k++) {
+    char len[48];
+    std::snprintf(len, sizeof len, " (%.3g mm)", shorts[k].length);
+    named.push_back("'" + shorts[k].name + "'" + len);
+  }
+  if (shorts.size() > kNamed)
+    named.push_back(std::to_string(shorts.size() - kNamed) + " more");
+  std::string list;
+  for (size_t k = 0; k < named.size(); k++)
+    list += (k == 0 ? "" : k + 1 == named.size() ? " and " : ", ") + named[k];
+  out += std::string("; ") + (shorts.size() == 1 ? "edge " : "edges ") + list +
+         (shorts.size() == 1 ? " lies" : " lie") +
+         " beside it on the blend, far shorter than the " +
+         (op == EdgeBlendOp::Chamfer ? "distance" : "radius") +
+         ": merge each into its neighbours in the outline that made " +
+         (shorts.size() == 1 ? "it" : "them") + ", or leave " +
+         (shorts.size() == 1 ? "it" : "them") + " out of the " + what;
+  return out;
 }
 
 // What the blend builder would make of the picked edges, asked the way it
@@ -621,8 +716,13 @@ bool FilletFeature::Execute(RegenContext& ctx) {
     SetError(fit::BoundSentence(op, *answer, *past, failure.places) + culprits,
              fit::BoundHint(*answer));
   else
-    SetError(fit::Sentence(op, *answer, failure.places, cause) + culprits,
-             fit::HintOf(*answer));
+    SetError(
+        fit::Sentence(op, *answer, failure.places, cause) + culprits +
+            (result.IsValid() &&
+                     cause.find("crosses itself") != std::string::npos
+                 ? LooseGapClause(what, asked, result, map, *body, indices, op)
+                 : std::string()),
+        fit::HintOf(*answer));
   LOG_ERROR("FilletFeature '{}': {}", m_name, GetError());
   return false;
 }

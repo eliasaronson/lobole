@@ -412,6 +412,10 @@ std::string InvalidReasons(const CADShape& shape);
 // there, which BRepCheck passes
 // (docs/modeling/README.md#a-reshaping-feature-keeps-only-a-valid-solid).
 std::string LooseGap(const CADShape& shape, double floorMm);
+// The same watch's first find in full: where it is, how far it reaches and
+// which face or edge of `shape` (targetIndex) it reaches, for a refusal to
+// name; nullopt if none.
+std::optional<LooseTolerance> LooseGapAt(const CADShape& shape, double floorMm);
 // That floor: ten times the blend builder's approximation tolerance
 // (ChFi3d_Builder's tolapp3d, 1e-4 mm). Under it a tolerance is the
 // builder's approximation; past it, on the blends and the draft the
