@@ -56,8 +56,17 @@ void SyncProjectScope(AppState& state);
 // its routes following. What SyncProjectScope runs after a variable edit
 // and RefreshLinks after a gate updated a part. Returns how many assemblies
 // were solved to follow a part.
+// An assembly a part it places is still building a heavy feature for (off
+// the frame) is not solved then: it is solved by PollDeferredAssemblySolves
+// once no part it places builds.
 size_t SolveAssembliesPlacing(AppState& state, std::set<uint64_t> changed,
                               bool exprs = false);
+// Solves the assemblies SolveAssembliesPlacing left waiting for builds whose
+// parts are all built now (called by PollFeatureBuilds), and whether some
+// still wait (by name).
+void PollDeferredAssemblySolves(AppState& state);
+[[nodiscard]] std::vector<std::string>
+DeferredAssemblySolves(const AppState& state);
 
 // What the gate a project-variable edit ran took (SyncProjectScope runs it
 // once the parts have regenerated, before the assemblies placing them are

@@ -239,7 +239,78 @@ def main():
             except Exception as e:  # noqa: BLE001
                 expect("is built" in str(e), f"refusal: {e}")
             other.close()
+        placed_while_building(binary, tmp)
     print("heavy_feature_smoke: OK")
+
+
+def placed_while_building(binary, tmp):
+    """An assembly placing a part that builds off the frame is solved when
+    the build lands, not against the bodies before it
+    (docs/ui/long-operations.md#heavy-features). The FS car's open rebuilt
+    a rim's import off the frame; a part-scope set_variable on another part
+    the same assembly places solved it meanwhile, and its mate on a face of
+    the import's body was reported broken: "the body ... no longer exists"
+    -- or not, as the build had landed or not."""
+    project = os.path.join(tmp, "rig.lob")
+    with launch(binary, env=env(0)) as app:
+        d = app.client
+        blk, bore = drilled(d)
+        d.call("add_feature", feature=delete_face(blk, bore))
+        # A body made after the heavy feature: while it builds, it is not.
+        lug = box(d, [60, 0, 0], [10, 10, 10], name="Lug")["id"]
+        top = d.call("query_geometry", element_type="face",
+                     on_point=[65, 5, 10], max_distance=0.05,
+                     max_results=5)["matches"][0]["element"]
+        d.call("add_part", name="Tab")
+        tab = box(d, [0, 0, 0], [10, 10, 4], name="TabBox")["id"]
+        bottom = d.call("query_geometry", element_type="face",
+                        on_point=[5, 5, 0], max_distance=0.05,
+                        max_results=5)["matches"][0]["element"]
+        d.call("set_variable", name="tx", expression="0", scope="part")
+        d.call("add_feature", feature={
+            "type": "Frame", "name": "Mark", "kind": "explicit",
+            "origin": [0, 0, 0], "origin_expr": ["tx", "0", "0"]})
+        d.call("add_assembly", name="Rig")
+        d.call("add_occurrence", part="Part 1", name="Base", fixed=True)
+        d.call("add_occurrence", part="Tab", name="Tab")
+        d.call("add_mate", type="fastened", name="OnLug",
+               a={"occurrence": "Base",
+                  "face": {"feature_id": lug, "element": top}},
+               b={"occurrence": "Tab",
+                  "face": {"feature_id": tab, "element": bottom}})
+        d.call("save_project", path=project)
+    for root, dirs, _ in os.walk(project):
+        for name in dirs:
+            if name == "geometry":
+                shutil.rmtree(os.path.join(root, name))
+    with launch(binary, env=env(5000)) as app:
+        d = app.client
+        other = Client.wait_for(app.port)
+        d.call("open_project", path=project)
+        d.call("set_active_part", part="Tab")
+        expect(feature_jobs(other), "the open's rebuild is not building")
+        # The edit moves Tab, which Rig places beside the building part:
+        # the answer waits for the build and the solve after it.
+        call = Call(d, "set_variable",
+                    {"name": "tx", "expression": "3", "scope": "part"})
+        time.sleep(1.0)
+        expect(call.thread.is_alive() and feature_jobs(other),
+               "set_variable answered while the assembly it moved waits "
+               "for the build")
+        other.call("ping")
+        call.join()
+        expect(call.error is None, f"set_variable failed: {call.error}")
+        expect(not feature_jobs(other), "answered before the build landed")
+        r = call.result
+        failed = [f for a in r.get("regen", {}).get("assemblies", [])
+                  for f in a["failed"]]
+        expect(not failed, f"a mate on the building part was reported "
+                           f"broken: {failed}")
+        d.call("set_active_part", part="Rig")
+        mates = d.call("list_mates")["mates"]
+        expect(all(not m.get("error") for m in mates),
+               f"a mate left in error after the build landed: {mates}")
+        other.close()
 
 
 if __name__ == "__main__":

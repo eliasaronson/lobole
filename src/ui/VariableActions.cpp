@@ -5,7 +5,8 @@
 #include "ui/CatalogActions.h"
 #include "ui/DerivedActions.h" // RefreshLinks
 #include "ui/DocumentSlots.h"
-#include "ui/DrawingActions.h" // RequestDrawingUpdate
+#include "ui/DrawingActions.h"  // RequestDrawingUpdate
+#include "ui/FeatureBuildJob.h" // FeatureBuildDoc, AnyFeatureBuildPending
 #include "ui/RendererSync.h"
 #include "ui/RouteActions.h"
 
@@ -129,6 +130,53 @@ std::vector<LinkUpdate> TakeScopeLinkUpdates() {
   return out;
 }
 
+namespace {
+// The assemblies whose follow-up solve waits for a heavy feature build of a
+// part they place, by slot id (PollDeferredAssemblySolves solves them).
+std::set<uint64_t>& DeferredSolves() {
+  static std::set<uint64_t> slots;
+  return slots;
+}
+
+// The name of a part `a` places, anywhere in its subtree, that has a heavy
+// feature waiting or building off the frame; empty when none has.
+std::string PlacedPartBuilding(AppState& state, const AssemblyDocument& a,
+                               const assembly::PartResolver& partById,
+                               const assembly::AssemblyResolver& asmById) {
+  if (!AnyFeatureBuildPending(state))
+    return {};
+  for (const auto& [slotId, version] :
+       assembly::SubtreeVersions(a, partById, asmById))
+    if (const Document* d = FeatureBuildDoc(state, slotId);
+        d != nullptr && d->PendingBuild() != nullptr)
+      for (const auto& slot : state.parts)
+        if (slot.id == slotId)
+          return slot.name;
+  return {};
+}
+} // namespace
+
+std::vector<std::string> DeferredAssemblySolves(const AppState& state) {
+  std::vector<std::string> names;
+  if (DeferredSolves().empty())
+    return names;
+  for (const auto& slot : state.parts)
+    if (DeferredSolves().contains(slot.id))
+      names.push_back(slot.name);
+  return names;
+}
+
+void PollDeferredAssemblySolves(AppState& state) {
+  if (DeferredSolves().empty())
+    return;
+  const size_t before = DeferredSolves().size();
+  (void)SolveAssembliesPlacing(state, {});
+  if (DeferredSolves().size() < before)
+    LOG_INFO("assemblies: {} solved once the heavy features of the parts "
+             "they place landed",
+             before - DeferredSolves().size());
+}
+
 size_t SolveAssembliesPlacing(AppState& state, std::set<uint64_t> changed,
                               bool exprs) {
   // A Frame a mate names moves with whatever placed it, and what is fastened
@@ -165,18 +213,33 @@ size_t SolveAssembliesPlacing(AppState& state, std::set<uint64_t> changed,
   size_t followed = 0;
   for (const auto& [level, i] : byDepth) {
     AssemblyDocument* a = SlotAssembly(state, i);
+    const uint64_t slotId = state.parts[i].id;
     const bool exprsMoved =
         exprs && assembly::EvaluateExprs(*a, state.projectSymbols);
-    bool follows = false;
-    if (!exprsMoved && !changed.empty())
-      for (const auto& [slotId, version] :
+    bool follows = DeferredSolves().contains(slotId);
+    if (!follows && !exprsMoved && !changed.empty())
+      for (const auto& [placed, version] :
            assembly::SubtreeVersions(*a, partById, asmById))
-        if (changed.contains(slotId)) {
+        if (changed.contains(placed)) {
           follows = true;
           break;
         }
     if (!exprsMoved && !follows)
       continue;
+    // A part it places still builds a heavy feature off the frame: its
+    // bodies are those before the feature, so a mate on a face made at or
+    // after it would read as broken. Solved when the build lands
+    // (docs/assemblies/README.md#assemblies-follow-their-parts).
+    if (const std::string building =
+            PlacedPartBuilding(state, *a, partById, asmById);
+        !building.empty()) {
+      if (DeferredSolves().insert(slotId).second)
+        LOG_INFO("assembly '{}' is solved once '{}' has built its heavy "
+                 "features",
+                 state.parts[i].name, building);
+      continue;
+    }
+    DeferredSolves().erase(slotId);
     followed += follows ? 1 : 0;
     if (a == state.assembly.get()) {
       (void)SolveActiveAssemblyReport(state);

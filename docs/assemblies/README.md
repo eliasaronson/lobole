@@ -504,6 +504,21 @@ gate itself once the edit has regenerated, its cause, and answers what it
 took as `links_updated` (not inside a `batch`, whose own gate runs before
 each read).
 
+**A part still building waits the solve out.** An assembly that places a
+part whose regeneration stopped at a heavy feature building off the frame
+([heavy features](../ui/long-operations.md#heavy-features)) is not solved
+then: that part's bodies are those before the feature, so a mate on a face
+made at or after it would read as broken ("the body ... no longer exists"),
+or not, as the build had landed or not. `SolveAssembliesPlacing` leaves it
+waiting, and `PollDeferredAssemblySolves` (called by `PollFeatureBuilds`)
+solves it once no part it places builds; the log says both. The call whose
+edit made the follow-up wait answers when that solve has run, its `regen`
+then saying what the solve left broken (`AssemblySolveWait`,
+`RemoteUiActions.cpp`): the FS car's open rebuilt a rim's import off the
+frame, and a `set_variable` on another part of the same suspension failed
+on the rim's mate while it built. `heavy_feature_smoke.py`
+(`placed_while_building`) holds it.
+
 The answer's `regen` names what the follow-up solve left wrong: every mate
 carrying an error (a loop that does not close, holes that no longer line up, a
 joint `held_apart`), every broken relation, and every occurrence whose

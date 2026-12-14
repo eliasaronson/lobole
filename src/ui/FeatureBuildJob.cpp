@@ -12,6 +12,7 @@
 #include "ui/AppState.h"
 #include "ui/BackgroundJobs.h"
 #include "ui/RouteActions.h"
+#include "ui/VariableActions.h" // PollDeferredAssemblySolves
 
 #include <chrono>
 #include <cmath>
@@ -285,6 +286,7 @@ void PollFeatureBuilds(AppState& state) {
     if (pending != nullptr)
       Start(state, part);
   }
+  PollDeferredAssemblySolves(state);
   PollDeferredRouteSolves(state);
 }
 

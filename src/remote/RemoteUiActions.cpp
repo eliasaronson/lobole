@@ -1067,6 +1067,72 @@ private:
   bool m_cancelled = false;
 };
 
+// The assemblies a call left waiting for builds that were not waiting
+// before it (ui::DeferredAssemblySolves).
+std::vector<std::string> NewlyDeferred(ui::AppState& state,
+                                       const std::vector<std::string>& before) {
+  std::vector<std::string> out;
+  for (std::string& n : ui::DeferredAssemblySolves(state))
+    if (std::find(before.begin(), before.end(), n) == before.end())
+      out.push_back(std::move(n));
+  return out;
+}
+
+// A call whose edit moved a part an assembly places, while another part that
+// assembly places builds a heavy feature off the frame: the follow-up solve
+// waits for the build (ui::SolveAssembliesPlacing), and so does the answer,
+// whose `regen` then says what that solve left broken
+// (docs/assemblies/README.md#assemblies-follow-their-parts): the
+// regen-honesty rule, as BuildWait keeps it for the call's own part.
+class AssemblySolveWait : public remote::Parking {
+public:
+  AssemblySolveWait(json result, std::vector<std::string> assemblies)
+      : m_result(std::move(result)), m_assemblies(std::move(assemblies)) {}
+
+  Next Poll(ui::AppState& state, const remote::RpcParams&,
+            json& answer) override {
+    const std::vector<std::string> now = ui::DeferredAssemblySolves(state);
+    for (const std::string& a : m_assemblies)
+      if (std::find(now.begin(), now.end(), a) != now.end())
+        return Next::Wait;
+    answer = std::move(m_result);
+    if (!answer.is_object())
+      return Next::Answer;
+    std::optional<remote::ProjectRegenSummary> problems;
+    remote::AddProjectRegen(state, problems);
+    const bool broke = problems && problems->assemblies;
+    if (answer.contains("regen") && answer["regen"].is_object()) {
+      json& regen = answer["regen"];
+      regen.erase("assemblies");
+      const bool partOk =
+          (!regen.contains("failed") || regen["failed"].empty()) &&
+          !regen.contains("unbuilt") && !regen.contains("owners") &&
+          !regen.contains("jobs") && !regen.contains("drawings");
+      if (broke)
+        regen["assemblies"] = *problems->assemblies;
+      regen["ok"] = partOk && !broke;
+    } else if (broke) {
+      answer["regen"] = {{"ok", false},
+                         {"failed", json::array()},
+                         {"warnings", json::array()},
+                         {"assemblies", *problems->assemblies}};
+    }
+    return Next::Answer;
+  }
+
+  std::string Waiting(const ui::AppState&) const override {
+    std::string names;
+    for (const std::string& a : m_assemblies)
+      names += (names.empty() ? "'" : ", '") + a + "'";
+    return "the follow-up solve of " + names +
+           ", waiting for heavy features still building in parts it places";
+  }
+
+private:
+  json m_result;
+  std::vector<std::string> m_assemblies;
+};
+
 // Whether a call on this part may leave a heavy feature building, so its
 // `digest` must be recomputed against the bodies from before it.
 bool MayBuildHeavy(const Document* doc, const std::string& method) {
@@ -1603,6 +1669,8 @@ size_t RemoteServer::ProcessPending(ui::AppState& state) {
           docBefore != nullptr ? ui::OpeningFeaturesDigest(*docBefore) : 0;
       const uint64_t serialBefore =
           docBefore != nullptr ? docBefore->PendingSerial() : 0;
+      const std::vector<std::string> deferredBefore =
+          ui::DeferredAssemblySolves(state);
       const json preDigestHeavy = MayBuildHeavy(docBefore, request.method)
                                       ? remote::BodyDigestJson(*docBefore)
                                       : json();
@@ -1794,6 +1862,22 @@ size_t RemoteServer::ProcessPending(ui::AppState& state) {
           // The edit's build starts now, not at the end of the tick, so the
           // job is listed the moment the call is parked.
           ui::PollFeatureBuilds(state);
+          m_parked.push_back(std::move(parked));
+          continue;
+        }
+        // The call left an assembly's follow-up solve waiting for a part's
+        // heavy feature build: it answers once that solve has run, with
+        // what the solve left broken (AssemblySolveWait, above).
+        if (std::vector<std::string> waiting =
+                NewlyDeferred(state, deferredBefore);
+            !waiting.empty()) {
+          auto parked = std::make_shared<Parked>();
+          parked->request = std::move(request);
+          parked->params =
+              std::make_unique<remote::RpcParams>(parked->request.params);
+          (void)parked->params->raw(); // its keys were checked when it ran
+          parked->wait = std::make_unique<AssemblySolveWait>(
+              std::move(result), std::move(waiting));
           m_parked.push_back(std::move(parked));
           continue;
         }

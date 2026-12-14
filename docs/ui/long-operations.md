@@ -645,7 +645,10 @@ reads its geometry -- a `NeedsPart` method that is not `Deferrable` --
 waits (`BuildGate`), so no answer describes the bodies before the feature;
 `get_state` answers at once, with each feature's `build` (`building`,
 `waiting`, `cancelled`) and `regen.unbuilt`, which also makes `regen.ok`
-false. `build_feature {feature_id}` asks for a cancelled one.
+false. `build_feature {feature_id}` asks for a cancelled one. An
+assembly placing a part that builds is solved when the build lands, and a
+call whose edit asked for that solve answers then
+([assemblies follow their parts](../assemblies/README.md#assemblies-follow-their-parts)).
 
 **Cancel** ([the rule](#the-cancel-rule)). The build belongs to an edit
 when that edit's execution asked for it (`Command::CausedBuild`, the
