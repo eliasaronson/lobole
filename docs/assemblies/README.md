@@ -331,6 +331,19 @@ and mate connectors all see the unit as it stands.
 - its mates and relations, remapped. A mate on anything else (the housing,
   what is bolted to it) lands on the root with an `inner_path`: it cannot
   move relative to the unit, so it folds in;
+- **an occurrence a parent mate lifts out**: one neither fixed in the
+  sub-assembly nor reached by its mates, that a mate of the PARENT names by
+  `inner_path`, moves as that mate places it, with what its own mates
+  carry from it -- a fitting in one unit fastened, from the parent, to an
+  upright in another goes where the upright goes. Only while the placement
+  is held some other way (fixed, or a parent mate through a part its own
+  mates hold); otherwise that mate places the whole placement, as before.
+  `solve_assembly`'s `flexible[].lifted` lists them (by their ids in the
+  sub-assembly);
+- **riders seated on a moving part**: a parent occurrence attached to the
+  placement with a seat whose `inner_path` starts at a moving part (a screw
+  `fit_fastener` placed into a hole of the wheel hub) rides on that part's
+  copy, so it moves with it at every sample and in the solve;
 - the holds of the configuration the placement runs under.
 
 `Solve` runs on that copy, and `CollapseFlexible` writes back the
@@ -367,7 +380,13 @@ moving inner occurrence, keyed by its path `[placement, occurrence]`, and
 inner mate values with their `path`. Clash checks key a flexible placement's
 bodies per inner occurrence, so a plunger is checked against its barrel and
 against the engine, and the rigid-pair rule compares those leaves' own
-transforms. The GLB export writes one node per moving inner occurrence, and
+transforms. A clearance, seal or containment requirement over a study moves
+each body as its leaf does
+([over a motion](../requirements/README.md#over-several-studies)),
+`motion_clearance` measures the leaves
+([nearest approach](#nearest-approach-over-a-motion)), and a motion value
+names a moving part by `path`
+([motion values](../requirements/README.md#motion-values)). The GLB export writes one node per moving inner occurrence, and
 live playback moves each one. A clearance requirement's input hash reads
 the inner poses (the occurrence as saved). An exploded view moves the unit by its own step, and a moving part by
 a step of its own on top (below).
@@ -947,6 +966,64 @@ together in order.
 
 Code: `src/core/MotionStudy.{h,cpp}`, `src/remote/RemoteMotion.cpp`,
 `src/ui/MotionActions.cpp`.
+
+### Holding a second mate
+
+A study drives one mate; `holds` (vNEXT) holds others at a value for its
+run: `add_motion_study` / `set_motion_study {holds: [{mate, path?:
+[placement], value_deg | value_mm}]}` -- a rack at full lock while the
+wheel heaves, with no configuration made for it. Each hold is written and
+held on the run's copy as a configuration's hold is (on the study's
+configuration, or one made for the run), so the samples are the ones a
+configuration holding the same mate gives, and the document is not
+touched. `holds: []` holds none. Refused, each naming what can be held
+(`motion::WhyNotHold`, also checked when the run starts):
+
+- a mate that is gone or has no such DOF (`value_mm` on a revolute);
+- the study's driver;
+- a mate that does not move in the run: both its sides fixed, out of the
+  configuration, or inside a placement that is not flexible or folded into
+  it;
+- a DOF the study's configuration, or the placement's own, already holds;
+- the same DOF held twice.
+
+A check over several such studies takes them all
+([over several studies](../requirements/README.md#over-several-studies)).
+
+### Nearest approach over a motion
+
+`motion_clearance {study | studies, within_mm, of?, against?, except?,
+mode?: mesh|exact, limit?}` answers what comes nearest to what over a
+run, with the gap in mm, where a study's clash check says only clash or
+clear (`src/core/MotionClearance.{h,cpp}`). `of` and `against` are
+lists of occurrences, each an id or an id chain (`12`, `"2/17"`): `of`
+defaults to every leaf that
+moves over the runs, `against` to every visible leaf; `except` is a list
+of chain pairs left out. A leaf is a part at the end of its chain, a
+moving part inside a flexible placement included, placed where each
+sample put it (`motion::MovesOver`: `route::PosedAt` then `Flatten`).
+
+- **Rigid pairs drop out**: a pair whose relative transform never
+  changes over the samples is not measured, by the rule the clash check
+  uses (`pairs_rigid`).
+- **Broad phase**: each leaf's box at each sample; a pair is measured
+  when its boxes come within `within_mm` at some sample.
+- **Narrow phase**: the meshes' distance at the samples nearest first,
+  each bounded by the pair's best so far; `exact` asks the kernel at the
+  samples whose mesh floor can still hold the minimum, as a clearance
+  requirement does. A pair that overlaps is a clash with its volume, never
+  a negative gap.
+
+The answer is `pairs [{a, b, a_name, b_name, gap_mm | clash +
+volume_mm3, study, sample, driver_deg | driver_mm}]`, clashes first then
+nearest first, up to `limit` (10), with `pairs_within`, `pairs_screened`,
+`pairs_measured`, `pairs_rigid` and, in mesh mode, `deflection_mm`. A
+study whose result is missing or stale is run first. Refused: a study it
+does not have, one that cannot run, an unsolved sample, a chain that does
+not resolve or places no visible matter, and a request where nothing named
+moves relative to what it is measured against. The `motion_clearance`
+requirement kind holds the same measure with a bound
+([nearest approach](../requirements/README.md#nearest-approach-over-a-motion)).
 
 ### Branch jumps
 
@@ -2533,6 +2610,7 @@ In `src/remote/RemoteAssembly.cpp` and `src/remote/RemoteMotion.cpp`; the
   `list_relations`.
 - Motion: `add_motion_study`, `set_motion_study`, `remove_motion_study`,
   `list_motion_studies`, `run_motion_study`, `motion_status`,
+  `motion_clearance` ([nearest approach](#nearest-approach-over-a-motion)),
   `check_followers`, `set_motion_pose`, `export_motion`, `export_motion_video`,
   `motion_video_status`.
 - Statics: `mate_reactions` ([mate reactions](#mate-reactions)), in
@@ -2745,3 +2823,7 @@ one.
 - More than one level of flexibility; a GUI drag of a flexible unit's
   planar or ball mates (`set_mate` with a path poses a turn and a slide
   only).
+- A study's `holds` have no row in the Motion window yet (RPC only);
+  `motion_clearance` answers on the frame, not as a job; `route` and
+  `route_report` take one study, not `studies`; a rider attached to a
+  moving inner part WITHOUT a seat rides on the placement.

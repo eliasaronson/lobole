@@ -44,8 +44,8 @@ none. The `defaults/*` GUI suite covers it.
 ### The car
 
 `suspension_obstacles` and `openings` become one SweptVolume per corner
-over the heave studies at three rack positions (a study per rack position
-until `holds` exist, motion-clearance-flexible.md) with `clearance_mm: 6`,
+over the heave studies at three rack positions (each holding the rack:
+docs/assemblies/README.md#holding-a-second-mate) with `clearance_mm: 6`,
 its sections the panel openings; `fs_wheel.swept` an `extent` requirement.
 `motor_poses`/`_seg_cloud`/`part_clearance` stay while the hardpoint search
 runs before parts exist (kinematic-points-and-optimize.md); their

@@ -47,9 +47,9 @@ and the call a person would make agree by construction.
 | `study_probe` | part | `run_study`, `probe_study` | mm, deg, MPa, % (or as `unit` says) | `study`, `case?`, and one face (`face`, `at?`, `quantity?`: translation \| rotation \| displacement_at \| von_mises_max \| von_mises_mean \| principal_max \| across_layers_max \| principal_strain_max, `layer_normal?`) or a formula (`readings`, `expression`, `unit?`) |
 | `flexure` | part | `run_study`, `probe_study` | pass (the root strain, %, as its value) | `study`, `face`, `root` (a list of faces), `deflection_mm` \| `fold_deg`, `direction?`, `permissible_strain_pct?`, `flex_plane?`: in_layer \| across_layers, `design_factor?`, `case?` |
 | `study_result` | part | `run_study`, `study_results` | mm, MPa, a factor, a strain, °C, K or N·m/deg | `study`, `quantity`: max_displacement \| max_von_mises \| factor_of_safety \| buckling_factor \| max_plastic_strain \| max_temperature \| temperature_margin, and on a beam study member_stress \| member_fos (`member`) \| torsional_stiffness (`rotation`) \| displacement_at (`at`) ([beam studies](../simulation/README.md#beam-studies)), `case?` |
-| `clearance` | assembly | the gap `interference` measures | mm | `a`, `b` ([occurrences](#pairs-of-occurrences)), `mode?`: mesh \| exact, `motion_study?` |
+| `clearance` | assembly | the gap `interference` measures | mm | `a`, `b` ([occurrences](#pairs-of-occurrences)), `mode?`: mesh \| exact, `motion_study?` or `studies?` ([over several](#over-several-studies)) |
 | `contact` | assembly | `interference` | verdict | `a`, `b`, `expect`: clear \| touching \| not_clashing |
-| `seal` | assembly | `check_seal` | mm, the widest closed ring's narrowest trace (0 when none closes) | `a`, `b` ([occurrences](#pairs-of-occurrences)), `motion_study?` (the worst of its samples) |
+| `seal` | assembly | `check_seal` | mm, the widest closed ring's narrowest trace (0 when none closes) | `a`, `b` ([occurrences](#pairs-of-occurrences)), `motion_study?` or `studies?` (the worst of the samples) |
 | `insertion` | assembly | `check_insertion` | verdict: `a` reaches its seat with no more travel under interference than its own press ([insertion](../inspect/README.md#insertion)) | `a` (the occurrence slid on), `b` (the one it goes on), `entry`: positive \| negative \| either, `mate?` (a mate id; else the one mate joining them) or `axis?` {`origin_mm`, `direction`} (the path for a pair no mate joins; not both), `allowance_mm?`, `samples?`, `rotations?`, `lead_in_mm?` |
 | `assembly_sequence` | assembly | `check_assembly_sequence` | verdict: every step of the assembly's sequence goes home against everything placed before it, and none is missed ([sequences](../assemblies/README.md#assembly-sequences)) | |
 | `mass`, `volume` | part or assembly | `mass_properties` | g, mm3 | on an assembly, `mass` takes `group?` or `occurrences?` / `excluding?` ([mass budgets](#mass-budgets)) |
@@ -72,7 +72,8 @@ and the call a person would make agree by construction.
 | `mate_reaction` | assembly | `mate_reactions {case}` (`run_motion_study` first for a case at a sample) | N or N·mm, the largest over the cases | `case` \| `cases` (reaction case ids), `mate`, `quantity`: force \| shear \| axial \| moment \| bending \| torque \| hold ([mate reactions](#mate-reactions)) |
 | `motion_value` | assembly | `run_motion_study`, `motion_value` | deg, mm, their ratio for a slope, or as `unit` says | `study`, `reading` (or `readings`, `expression`, `unit?`), `against?`, `take`: at \| slope \| min \| max \| span, `at?` ([motion values](#motion-values)) |
 | `min_radius` | part | `min_radius` (`partmeasure::MinRadius`) | mm, the sharpest convex turn of the surface, 0 at a sharp edge | `bodies?`, `facing?` [x, y, z] or `away_from?` {origin_mm, direction?}, with `within_deg?` ([edge radius](#edge-radius)) |
-| `contained_in` | assembly | `check_containment` | mm, how far `a` reaches outside `b`, 0 inside | `a`, `b` ([occurrences](#pairs-of-occurrences)) ([inside a volume](#inside-a-volume)) |
+| `contained_in` | assembly | `check_containment` | mm, how far `a` reaches outside `b`, 0 inside | `a`, `b` ([occurrences](#pairs-of-occurrences)), `motion_study?` or `studies?` (the worst sample) ([inside a volume](#inside-a-volume)) |
+| `motion_clearance` | assembly | `motion_clearance` | mm, the nearest any pair comes over the motion (`within_mm` when none comes within it) | `study` \| `studies`, `within_mm`, `of?`, `against?`, `except?`, `mode?`, `limit?` ([nearest approach](#nearest-approach-over-a-motion)) |
 | `line_of_sight` | assembly | `line_of_sight` | failing lines/groups count (default `at_most` 0; `detail` carries the RPC answer) | `from`, `to`, `expect`, `by`?, `ignore`?, `spacing_mm`?, `motion_study`? |
 | `route` | assembly | `route_report` | verdict | `route` (its id), `study?` (over a motion study), `checks?` [names], `clearance_to?` [occurrence paths] ([route](#route)) |
 | `cam_verify` | job | `cam_verify` | verdict | `setup`, `resolution?`, `allow_uncut?` [what prefixes] |
@@ -200,10 +201,36 @@ sweep refuses it, as it refuses the other study kinds.
 between the pair over that study's samples: each side's bodies moved from
 where they stand now to where the study put them. The study is run, or its
 result reused, first; a sample that did not solve makes the measure
-unresolved, since the gap there is unknown. Only top-level placements move:
-a side inside a sub-assembly moves with its top-level placement, and one
-inside a flexible placement, which may move on its own, is refused over a
-study.
+unresolved, since the gap there is unknown. Each BODY moves as its leaf
+does (`motion::MovesOver`): a side inside a rigid sub-assembly moves with
+its top-level placement, one inside a flexible placement as the run posed
+that inner part, and a side that is a whole flexible placement as its
+parts do, each its own way. The detail names the sample
+(`smallest_at_driver_*`, `smallest_at_sample`).
+
+### Over several studies
+
+Where a requirement takes `motion_study` (`clearance`, `seal`,
+`contained_in`) it also takes `studies: [ids]` -- one or the other, both
+is refused -- and reads the worst over every solved sample of all of them:
+a wheel's clearance with the rack held at full lock either way and at
+centre, three studies of one heave ([holding a second
+mate](../assemblies/README.md#holding-a-second-mate)). The detail adds the
+study and sample it was worst at (`smallest_at_study`,
+`smallest_at_sample`, or `worst_at_*` for a seal and a containment). The
+key is every study's. A design sweep does not sweep a clearance over
+several studies.
+
+### Nearest approach over a motion
+
+A `motion_clearance` requirement is the measure the `motion_clearance` RPC
+answers ([nearest approach over a
+motion](../assemblies/README.md#nearest-approach-over-a-motion)), held:
+its value is the nearest any pair of `of` x `against` comes over the
+studies' samples, mm (`within_mm` when nothing comes that near), its detail
+the nearest pairs with where each is nearest. A pair that overlaps is a
+clash: no value, and the requirement fails. Its key is the studies' plus
+the parts its chains name; a design sweep does not sweep it.
 
 **An exact clearance on two bodies that overlap has no value.** The exact
 check measures the overlap's volume, not how deep it goes, so the reading
@@ -345,7 +372,7 @@ passes twice (read it over a study that moves it one way).
 
 The sampling is a clearance over a motion study's (above): the study is run,
 or its result reused, first; a sample that did not solve makes the reading
-unresolved; only top-level placements are followed. The input hash is the
+unresolved; a part inside a flexible placement is followed by its path. The input hash is the
 study's (which covers every part it places) plus any project variables read
 by `expression` or `bound`, so a pickup or variable moved anywhere makes the
 requirement stale.
@@ -366,8 +393,11 @@ A motion ratio is the slope of the damper's length (`distance` between its
 two eyes) against the same height; bump steer the `span` of toe (`angle`
 about Z) over a heave study; a roll centre is `intersect` of the two
 contact-patch lines (`lowest_on` + `square_to` of `velocity`, or `mirror` on
-a half model) in the front plane. Not covered: a reading inside a flexible
-placement. A sweep does not measure it.
+a half model) in the front plane. A point or direction on a moving part
+inside a flexible placement is named by `path: [placement, occurrence]`
+in place of `occurrence`, as a study's `trace` takes it; a path into a
+placement that is not flexible, or to an inner part that does not move,
+is refused, naming what can be named. A sweep does not measure it.
 
 ### Mate reactions
 
@@ -470,8 +500,9 @@ part](../modeling/derived.md#reference-parts) (a rollover envelope over a
 Derived copy of the frame) places no matter -- it weighs and clashes
 nothing -- so when `b` places none, its reference hulls are the volume,
 and nothing else of that part is (`ui::OccurrenceChainVolume`;
-`check_containment` reads `b` the same way). It is not taken over a
-motion study.
+`check_containment` reads `b` the same way). Over a `motion_study` (or
+`studies`) it is the worst reach outside over the samples, `a` moving as
+its leaves do; the detail says where (`worst_at_*`, `samples`).
 
 ### Route
 
@@ -1465,9 +1496,6 @@ ones) and check them before delivering.
 
 - A study on an assembly cannot be measured: `probe_study` reads part
   studies only, and an assembly study's input hash needs its context.
-- A clearance over a motion study, and a motion value, do not follow a
-  flexible placement's inner poses.
-- `contained_in` is not taken over a motion study.
 - The panel shows and checks; it does not state or edit a requirement.
 - A formula's `unit` is declared, not derived from its expression, and a
   sweep's progress label shows a variable's value without one (a variable
