@@ -212,6 +212,11 @@ def ensure_standoff(d, kind, S, L, weld, log=print, hand=1):
               SY.made("machined", "a 10 mm bar post and a cap tapped M5, "
                       "welded to the tube" if weld else
                       "a block drilled 5.5, under the clip's ear"), None, log)
+        # machined: its shop works from a drawing, the made part's output
+        # (left on the part, as build leaves it: the caller switches back)
+        import stage_systems as SS
+        SS.make_drawings(d, [{"name": name, "drawing": True}])
+        d.call("set_active_part", part=name)
     return name
 
 
