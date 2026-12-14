@@ -762,6 +762,7 @@ FW_BLOCK_W = 22.0
 AERO_MOUNTS = "Wing mounts (frame weld-on)"
 FW_BLOCKS = "Firewall stand-offs (frame weld-on)"
 NOSE_BRACKETS = "Nose brackets (frame weld-on)"
+EDGE_GAP = 0.1   # mm: a bracket short of a panel's skin
 UT_TABS = "Undertray tabs (frame weld-on)"
 
 
@@ -838,11 +839,24 @@ def build_mount_parts(d, rows):
     xa = xbk - 18.0
     nose = []
     zs = (220.0, 240.0)
+    # the side front panel starts at the bulkhead's face (its outline on
+    # its inner face); it leans, so its outer skin stands ahead of that
+    # face, where the bracket's outboard corner was: outboard of the
+    # panel's inner face the bracket stops short of the skin
+    sf = B.panels(g)["Side panel front"]["plane"]
+    y_pi = min(B._at_xz(sf, xbk, z)[1] for z in zs) - EDGE_GAP
+    x_po = (xbk + M.WELD_GAP - B.PANEL_T * max(0.0, -float(sf.n[0]))
+            - EDGE_GAP)
     for s in (1.0, -1.0):
         # outboard of the AIP's edge (round 4: it covers the bulkhead out
         # to the tubes' centrelines, |y| 185; the brackets started at 183)
-        pts = [(xa, s * (yb + 0.5)), (xbk, s * (yb + 0.5)),
-               (xbk, s * half_in(xbk)), (xa, s * half_in(xa))]
+        pts = [(xa, s * (yb + 0.5)), (xbk, s * (yb + 0.5))]
+        if half_in(x_po) > y_pi:
+            pts += [(xbk, s * y_pi), (x_po, s * y_pi),
+                    (x_po, s * half_in(x_po))]
+        else:
+            pts += [(xbk, s * half_in(xbk))]
+        pts += [(xa, s * half_in(xa))]
         _poly_prism(d, NOSE_BRACKETS, f"nose bracket {'L' if s > 0 else 'R'}",
                     {"origin": [0.0, 0.0, zs[0]], "normal": [0.0, 0.0, 1.0],
                      "uAxis": [1.0, 0.0, 0.0]}, pts, zs[1] - zs[0])
