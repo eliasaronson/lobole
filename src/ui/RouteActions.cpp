@@ -111,6 +111,31 @@ std::string NodeName(const Route& r, uint64_t id) {
                                           : "node " + std::to_string(id);
 }
 
+// Whether two runs' points agree to a nanometre: a solve from another
+// start (a project reopened whose run is solved again) can land within
+// a few ULP of the run the part already holds, and rewriting it for that
+// would change the part's input hash -- every requirement reading the
+// assembly stale on an open that changed nothing.
+bool SameRun(const std::vector<glm::dvec3>& a,
+             const std::vector<glm::dvec3>& b) {
+  constexpr double kTolMm = 1e-6;
+  if (a.size() != b.size())
+    return false;
+  for (size_t i = 0; i < a.size(); i++)
+    if (glm::length(a[i] - b[i]) > kTolMm)
+      return false;
+  return true;
+}
+
+// Whether two masses a run weighs agree to a microgram (its length, and
+// so kg/m x length, moves by as little as the run).
+bool SameMass(const MassOverride& a, const MassOverride& b) {
+  MassOverride x = a, y = b;
+  if (x.massG && y.massG && std::abs(*x.massG - *y.massG) <= 1e-6)
+    x.massG = y.massG;
+  return x == y;
+}
+
 // Writes the solved run into its part: per branch one Curve3D (the bent
 // path through the corners of a rigid line, the hermite centreline of a
 // hose or cable, in the assembly's frame, which is the part's: its
@@ -118,8 +143,8 @@ std::string NodeName(const Route& r, uint64_t id) {
 // section -- a chain is one branch, so one pair named after the route; a
 // loom's branches are named after the node each runs to, each its bundle
 // and weighing its wires and sleeve. Nothing is written when the part
-// already holds exactly that -- a project opened and solved again reads
-// clean. Returns whether it wrote.
+// already holds that run (to SameRun's nanometre) -- a project opened and
+// solved again reads clean. Returns whether it wrote.
 bool WriteRoutePart(Document& part, const Route& r, const route::Solved& s) {
   const bool flexible = r.kind != RouteKind::Rigid;
   std::vector<PipeSpec> specs;
@@ -159,14 +184,14 @@ bool WriteRoutePart(Document& part, const Route& r, const route::Solved& s) {
       const auto* pipe =
           dynamic_cast<const PipeFeature*>(part.GetFeature(2 * k + 1));
       same = cv != nullptr && pipe != nullptr && cv->kind == p.kind &&
-             cv->points == p.points &&
-             (p.kind == Curve3DKind::Hermite ? cv->tangents == p.tangents
+             SameRun(cv->points, p.points) &&
+             (p.kind == Curve3DKind::Hermite ? SameRun(cv->tangents, p.tangents)
                                              : cv->radius.value == p.radius) &&
              cv->GetName() == p.pathName && pipe->GetName() == p.pipeName &&
              pipe->pathId == cv->GetId() && pipe->outerDiameter.value == p.od &&
              pipe->wallThickness.value == p.wall &&
              pipe->GetMaterial() == s.section.material &&
-             pipe->GetMassOverride() == p.mass &&
+             SameMass(pipe->GetMassOverride(), p.mass) &&
              pipe->GetAppearance().color == look.color;
     }
     if (same)

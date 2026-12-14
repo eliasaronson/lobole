@@ -12,7 +12,9 @@
 #include "core/Occurrence.h"
 #include "core/RouteField.h"
 #include "core/RouteSolve.h"
+#include "core/features/CurveFeature.h"
 #include "core/features/FrameFeature.h"
+#include "core/features/PipeFeature.h"
 #include "core/io/SerializationInternal.h"
 #include "ui/AppState.h"
 #include "ui/AssemblyActions.h"
@@ -59,6 +61,7 @@ Route Hose(const std::string& name, uint64_t from, uint64_t to,
   h.section.odMm = 5.0;
   h.section.wallMm = 1.0;
   h.section.minBendRadiusMm = 30.0;
+  h.section.kgPerM = 0.25; // its pipe weighs its length
   h.slackPct = 5.0;
   h.clearanceMm = clearance;
   h.nodes = {Stop(1, from, "Outlet"), Stop(2, to, "Inlet")};
@@ -370,5 +373,65 @@ TEST_CASE("A route solve off the frame that is cancelled keeps the runs the "
   const uint64_t builds = route::BuildCount();
   ui::SolveActiveAssembly(state);
   CHECK(route::BuildCount() == builds + 1);
+  fs::remove_all(path);
+}
+
+TEST_CASE("A route part a few ULP off its run is left as it is; one a real "
+          "distance off is written again",
+          "[route]") {
+  // A run solved again from another start (a reopened project whose key
+  // moved) can land within a few ULP of the one its part holds: writing it
+  // would change the part's input hash and turn every requirement reading
+  // the assembly stale on an open that changed nothing.
+  const fs::path path = fs::temp_directory_path() / "route_ulp_rig.lob";
+  (void)SaveRig(path);
+  ui::AppState state;
+  REQUIRE(OpenAndCount(state, path) == 0);
+  const Route* plain = nullptr;
+  for (const Route& r : state.assembly->GetRoutes())
+    if (r.name == "Plain")
+      plain = &r;
+  REQUIRE(plain != nullptr);
+  Document* part = ui::PartDocById(state, plain->partId);
+  REQUIRE(part != nullptr);
+  const auto nudge = [&](double by) {
+    const auto* cv = dynamic_cast<const CurveFeature*>(part->GetFeature(0));
+    REQUIRE(cv != nullptr);
+    std::unique_ptr<Feature> moved = cv->Clone();
+    auto* mc = static_cast<CurveFeature*>(moved.get());
+    for (glm::dvec3& q : mc->points)
+      q.x += by;
+    const std::vector<glm::dvec3> pts = mc->points;
+    REQUIRE(part->ReplaceFeature(0, std::move(moved)));
+    part->Regenerate();
+    ui::SolveActiveAssembly(state);
+    return pts;
+  };
+  const auto points = [&] {
+    return dynamic_cast<const CurveFeature*>(part->GetFeature(0))->points;
+  };
+  // A few ULP: kept, and the pipe's mass (its length's) with it.
+  const auto mass = [&] {
+    return dynamic_cast<const PipeFeature*>(part->GetFeature(1))
+        ->GetMassOverride();
+  };
+  {
+    const auto* pipe = dynamic_cast<const PipeFeature*>(part->GetFeature(1));
+    REQUIRE(pipe != nullptr);
+    std::unique_ptr<Feature> heavier = pipe->Clone();
+    MassOverride m = pipe->GetMassOverride();
+    REQUIRE(m.massG);
+    *m.massG += 1e-12;
+    heavier->SetMassOverride(m);
+    REQUIRE(part->ReplaceFeature(1, std::move(heavier)));
+  }
+  const MassOverride kept = mass();
+  const std::vector<glm::dvec3> ulp = nudge(1e-12);
+  CHECK(points() == ulp);
+  CHECK(mass() == kept);
+  // A hundredth of a millimetre: the run is written again.
+  const std::vector<glm::dvec3> far = nudge(0.01);
+  CHECK(points() != far);
+  CHECK(points().size() == far.size());
   fs::remove_all(path);
 }

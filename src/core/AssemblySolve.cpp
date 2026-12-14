@@ -89,6 +89,24 @@ void DecomposeRigid(const glm::dmat4& m, glm::dvec3& position,
 
 namespace {
 
+// Whether a solved pose is the one an occurrence holds, to a nanometre and
+// a nano-radian: a solve from another start (a project reopened) lands a
+// few ULP off the pose it saved, and writing that would change the
+// assembly's input hash and turn every requirement reading it stale on an
+// open that changed nothing.
+bool SamePose(const glm::dvec3& pos, const glm::dquat& rot,
+              const Occurrence& o) {
+  constexpr double kPosMm = 1e-6, kRot = 1e-9;
+  if (glm::length(pos - o.position) > kPosMm)
+    return false;
+  // (q and -q are one rotation)
+  const glm::dquat a = glm::dot(rot, o.orientation) < 0.0 ? -rot : rot;
+  for (int i = 0; i < 4; i++)
+    if (std::abs(a[i] - o.orientation[i]) > kRot)
+      return false;
+  return true;
+}
+
 struct FlattenCtx {
   const PartResolver& partById;
   const AssemblyResolver& asmById;
@@ -1400,7 +1418,7 @@ int ApplyAttachments(AssemblyDocument& asmDoc, const PartResolver& partById,
     glm::dvec3 pos;
     glm::dquat rot;
     DecomposeRigid(world, pos, rot);
-    if (pos != o.position || rot != o.orientation) {
+    if (!SamePose(pos, rot, o)) {
       o.position = pos;
       o.orientation = rot;
       moved++;
@@ -2861,8 +2879,9 @@ static SolveReport SolveCore(AssemblyDocument& asmDoc,
     glm::dvec3 pos;
     glm::dquat rot;
     DecomposeRigid(it->second, pos, rot);
-    if (pos != o.position || rot != o.orientation)
-      report.placed++;
+    if (SamePose(pos, rot, o))
+      continue; // (the pose it holds, to a nanometre: kept as it is)
+    report.placed++;
     o.position = pos;
     o.orientation = rot;
   }

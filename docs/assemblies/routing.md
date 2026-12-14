@@ -1111,6 +1111,12 @@ meshing to the field key's flatten, about 0.15 s, and `open_project` from
   as any edit solves it. A solution file that does not read (torn, its bin
   the wrong size) is dropped with a warning and the route builds; one from
   another solver revision is read as none.
+- **A run solved again to within a nanometre leaves its part alone.** A
+  solve from another start can land a few ULP off the run the route's part
+  holds; the part is written only when a point or tangent moved more than
+  1e-6 mm (`SameRun` in `src/ui/RouteActions.cpp`), so its input hash --
+  and every requirement reading the assembly -- stays current on an open
+  that changed nothing.
 - **Derived, as a study's result.** Written only when its bytes differ,
   never into the single-file form (an autosave's), and kept out of the
   project's history ([saved results stay out of the

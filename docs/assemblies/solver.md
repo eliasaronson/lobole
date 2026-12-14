@@ -138,7 +138,11 @@ turn there would be a guess. `fit_fastener` builds its mates the same way.
    loop-free assembly is placed purely in closed form.
 6. **Close loops** (below) if there are cut mates.
 7. **Write back** solved transforms to non-fixed occurrences; unmated
-   occurrences keep theirs. Then `ApplyAttachments` re-seats riders.
+   occurrences keep theirs. Then `ApplyAttachments` re-seats riders. A
+   pose within 1e-6 mm and 1e-9 of the one an occurrence holds is left as
+   it is (`SamePose`): a reopened project solves from another start and
+   lands a few ULP off what it saved, and writing that would change the
+   assembly's input hash, so every requirement reading it would open stale.
 8. **Check relations**: every equality relation must now hold (see
    [relations.md](relations.md#when-relations-disagree)).
 

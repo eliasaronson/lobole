@@ -953,3 +953,39 @@ TEST_CASE("A cylinder's frame takes its seam as X", "[assembly][solve]") {
   REQUIRE(doc.Regenerate());
   CHECK(glm::length(seamX(doc) - u2) < 1e-9);
 }
+
+TEST_CASE("A solve landing a few ULP off an occurrence's pose leaves the pose "
+          "as it is",
+          "[assembly][solve]") {
+  // A project reopened solves its mates from another start and can land a
+  // few ULP off the pose it saved; writing that would change the
+  // assembly's input hash and turn every requirement reading it stale.
+  uint64_t ext = 0;
+  auto box = BuildBox(3.0, ext);
+  const assembly::PartResolver resolve = [&](uint64_t, uint64_t) {
+    return box.get();
+  };
+  AssemblyDocument asmDoc;
+  asmDoc.AddOccurrence(MakeOcc(1, {0, 0, 0}, /*fixed=*/true));
+  asmDoc.AddOccurrence(MakeOcc(1, {100, 100, 100}));
+  Mate m;
+  m.type = MateType::Fastened;
+  m.a.occurrenceId = 1;
+  m.a.anchor.face = ElementRef{ext, std::to_string(ext) + "/cap1"};
+  m.b.occurrenceId = 2;
+  m.b.anchor.origin = true;
+  asmDoc.AddMate(m);
+  REQUIRE(assembly::Solve(asmDoc, resolve).erroredMates == 0);
+  Occurrence* arm = asmDoc.FindById(2);
+  REQUIRE(arm != nullptr);
+
+  arm->position.x += 1e-12;
+  const glm::dvec3 nudged = arm->position;
+  CHECK(assembly::Solve(asmDoc, resolve).placed == 0);
+  CHECK(arm->position == nudged);
+
+  // A hundredth of a millimetre is a pose it no longer holds: placed.
+  arm->position.x += 0.01;
+  CHECK(assembly::Solve(asmDoc, resolve).placed == 1);
+  CHECK_THAT(arm->position.x, WithinAbs(2.0, 1e-9));
+}
