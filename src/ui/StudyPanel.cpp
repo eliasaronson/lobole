@@ -1834,14 +1834,16 @@ void DrawThermalLoad(AppState& state, const fem::Study& s) {
 }
 
 // Which program solves the study (docs/simulation/README.md#calculix), shown
-// only where there is a choice: a static study can be solved on CalculiX
-// too; modal and topology are in-house only. CalculiX stays choosable when
-// it is not installed -- Run then refuses with how to install it, rather
-// than the choice vanishing.
+// only where there is a choice -- a static, buckling or thermal study, and a
+// shell model's modal one (CalculixSolves) -- or where the study is set to
+// CalculiX already: a solid's modal study keeps that choice, and Run refuses
+// it, never solving it in-house instead. CalculiX stays choosable when it is
+// not installed -- Run then refuses with how to install it, rather than the
+// choice vanishing.
 void DrawSolverCombo(AppState& state, const fem::Study& s) {
-  if (s.type != fem::AnalysisType::Static &&
-      s.type != fem::AnalysisType::Buckling &&
-      s.type != fem::AnalysisType::Thermal && s.solver != fem::Solver::Calculix)
+  const fem::SimDocument* sim = SimBySlotId(state, ActiveSimSlotId(state));
+  if (s.solver != fem::Solver::Calculix &&
+      (sim == nullptr || !CalculixSolves(*sim, s.type)))
     return;
   std::string why;
   const auto& ccx = CalculixHere(state, &why);
@@ -2040,9 +2042,11 @@ void DrawStudySettings(AppState& state, const fem::Study* s) {
                     : typeIdx == 3 ? fem::AnalysisType::Buckling
                     : typeIdx == 4 ? fem::AnalysisType::Thermal
                                    : fem::AnalysisType::Static;
-    // CalculiX solves static studies only: a study switched to another
-    // type goes back to the in-house solver with it, in the same step,
-    // rather than becoming a study no file could hold.
+    // A study switched to a type CalculiX never solves (topology) goes back
+    // to the in-house solver with it, in the same step, rather than
+    // becoming a study no file could hold. A switch to modal keeps
+    // CalculiX: it solves a shell model's modes, and Run refuses a solid's
+    // (CalculixRunFor), visibly, rather than solving it in-house.
     ModifyStudy(state, s->id, "Set analysis type", [&](fem::Study& cs) {
       if (nt == fem::AnalysisType::Buckling && cs.type != nt)
         cs.numModes = fem::kBucklingFactorsDefault;

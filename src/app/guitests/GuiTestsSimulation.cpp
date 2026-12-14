@@ -902,8 +902,10 @@ void RegisterSimulationGuiTests(ImGuiTestEngine* engine) {
   // The solver combo (docs/simulation/README.md#calculix): there on a
   // static study, CalculiX choosable even where it is not found, and Run
   // then refuses in the window, saying how to install it, starting nothing.
-  // A switch to a type CalculiX does not solve takes the study back
-  // in-house.
+  // A switch to modal keeps CalculiX, which solves a shell model's modes:
+  // Run refuses a solid's in the window, before asking for a ccx, and never
+  // solves it in-house instead; Auto then takes it in-house, and the combo
+  // goes, since a solid's modes have no other solver.
   t = IM_REGISTER_TEST(engine, "sim", "calculix_is_chosen_and_refused_visibly");
   t->TestFunc = [](ImGuiTestContext* ctx) {
     BuildCantileverStudy(ctx, 10.0);
@@ -937,6 +939,24 @@ void RegisterSimulationGuiTests(ImGuiTestEngine* engine) {
     ctx->Yield(2);
     st = Sim()->FindStudy(studyId);
     IM_CHECK(st->type == fem::AnalysisType::Modal);
+    IM_CHECK(st->solver == fem::Solver::Calculix);
+    IM_CHECK(ctx->ItemExists("//###ToolWindow/###study_solver"));
+    ToolbarClick(ctx, "###tb_sim_run");
+    ctx->Yield(2);
+    st = Sim()->FindStudy(studyId);
+    IM_CHECK(st->error.find("a solid's modes are solved in-house") !=
+             std::string::npos);
+    IM_CHECK(st->error.find("apt install") == std::string::npos);
+    IM_CHECK(!ui::BackgroundJobRunning(*s_App, "study"));
+    IM_CHECK(Sim()->StudyResults(studyId) == nullptr);
+
+    ctx->ItemClick("//###ToolWindow/###study_solver");
+    ctx->Yield();
+    popup = ctx->UiContext->OpenPopupStack.back().Window;
+    ctx->ItemClick(
+        (std::string("//") + popup->Name + "/**/Auto (in-house)").c_str());
+    ctx->Yield(2);
+    st = Sim()->FindStudy(studyId);
     IM_CHECK(st->solver == fem::Solver::Auto);
     IM_CHECK(!ctx->ItemExists("//###ToolWindow/###study_solver"));
     s_App->settings.calculixPath = before;

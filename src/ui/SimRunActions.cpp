@@ -240,7 +240,7 @@ bool RunSimStudyAndCache(AppState& state, uint64_t simSlotId, uint64_t studyId,
     return Fail(error, "no such study");
   const fem::Study effective = sim->Effective(*s);
   fem::SolveOptions options;
-  if (!CalculixRunFor(state, effective, timeoutSeconds, options, error)) {
+  if (!CalculixRunFor(state, *sim, effective, timeoutSeconds, options, error)) {
     s->error = error ? *error : "";
     return false;
   }
@@ -305,7 +305,7 @@ bool StartSimStudyRun(AppState& state, uint64_t simSlotId, uint64_t studyId,
     return Fail(error, "a study run is already in progress");
   const fem::Study effective = sim->Effective(*s);
   fem::SolveOptions calculix;
-  if (!CalculixRunFor(state, effective,
+  if (!CalculixRunFor(state, *sim, effective,
                       jobStart ? jobStart->timeoutSeconds : 0.0, calculix,
                       error)) {
     s->error = error ? *error : "";
@@ -605,7 +605,7 @@ CheckSimStudyNow(AppState& state, uint64_t simSlotId, uint64_t studyId) {
   if (fem::EffectiveSolver(effective) == fem::Solver::Calculix) {
     fem::SolveOptions options;
     std::string err;
-    if (!CalculixRunFor(state, effective, 0.0, options, &err)) {
+    if (!CalculixRunFor(state, *sim, effective, 0.0, options, &err)) {
       fem::StudyProblem p;
       p.code = "solver";
       p.message = err;

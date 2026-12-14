@@ -17,6 +17,7 @@
 #include "core/fem/FemBeamStudy.h"
 #include "core/fem/FemSolver.h"
 #include "core/fem/FemStudy.h"
+#include "core/fem/SimDocument.h"
 #include "render/Camera.h"
 #include "render/FieldRenderer.h"
 #include "render/MeshRenderer.h"
@@ -110,9 +111,15 @@ void OfferGpuSolver(const AppState& state, fem::SolveOptions& o) {
 #endif
 }
 
-bool CalculixRunFor(const AppState& state, const fem::Study& s,
-                    double timeoutSeconds, fem::SolveOptions& options,
-                    std::string* error) {
+bool CalculixSolves(const fem::SimDocument& sim, fem::AnalysisType type) {
+  if (!fem::SolverRefusal(fem::Solver::Calculix, type).empty())
+    return false;
+  return type != fem::AnalysisType::Modal || !sim.Geometry().shells.empty();
+}
+
+bool CalculixRunFor(const AppState& state, const fem::SimDocument& sim,
+                    const fem::Study& s, double timeoutSeconds,
+                    fem::SolveOptions& options, std::string* error) {
   const auto fail = [&](const std::string& m) {
     if (error)
       *error = m;
@@ -121,6 +128,14 @@ bool CalculixRunFor(const AppState& state, const fem::Study& s,
   if (const std::string why = fem::SolverRefusal(s.solver, s.type);
       !why.empty())
     return fail(why);
+  // A solid's modes are refused before ccx is looked for: telling the user
+  // how to install a program that would not be given the study misleads.
+  // A shell model's solid bodies are refused per body by the plan
+  // (fem::PlanSimStudy).
+  if (s.solver == fem::Solver::Calculix && !CalculixSolves(sim, s.type))
+    return fail("a solid's modes are solved in-house (solver: auto or "
+                "in_house); CalculiX runs a shell model's "
+                "(docs/simulation/README.md#a-shell-study-on-calculix)");
   if (const std::string why = fem::ContactRefusal(s); !why.empty())
     return fail(why);
   // A nonlinear study (large deformation, or a contact) set to auto solves

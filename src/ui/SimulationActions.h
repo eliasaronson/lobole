@@ -15,6 +15,7 @@
 
 namespace fem {
 struct ConvergeOptions; // core/fem/FemSolver.h
+class SimDocument;      // core/fem/SimDocument.h
 } // namespace fem
 
 // FEM/topology study runs — arming, starting, polling and
@@ -124,11 +125,18 @@ void ResetSimulationDisplay(AppState& state);
 // ccx found (the calculix_path setting, LOBOLE_CCX, beside the executable,
 // PATH), its run directory under the cache, the thread budget and
 // `timeoutSeconds`. False with `error` when it is refused: a solver that
-// cannot solve this type, no ccx (naming every way to install it), or a
-// timeout on an in-house study. Nothing is started either way.
-bool CalculixRunFor(const AppState& state, const fem::Study& s,
-                    double timeoutSeconds, fem::SolveOptions& options,
-                    std::string* error);
+// cannot solve this type, a modal study in `sim` when it has no shell (a
+// solid's modes are solved in-house), no ccx (naming every way to install
+// it), or a timeout on an in-house study -- what ccx could never answer is
+// refused before ccx is looked for. Nothing is started either way.
+bool CalculixRunFor(const AppState& state, const fem::SimDocument& sim,
+                    const fem::Study& s, double timeoutSeconds,
+                    fem::SolveOptions& options, std::string* error);
+
+// Whether CalculiX solves a study of `type` in `sim`: what
+// fem::SolverRefusal accepts, a modal study only in a shell model
+// (docs/simulation/README.md#a-shell-study-on-calculix).
+bool CalculixSolves(const fem::SimDocument& sim, fem::AnalysisType type);
 
 // How a run of `study` checks its peak has settled
 // (docs/simulation/README.md#a-peak-that-has-settled): the study's

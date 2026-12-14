@@ -2109,7 +2109,13 @@ with a [contact](#contact), on `auto` solves on CalculiX
 shell model's modes ([a shell study on CalculiX](#a-shell-study-on-calculix)):
 on a topology study it is refused (`fem::SolverRefusal`) by
 `set_study`, by the panel, by the file reader and by the run, and on a
-solid's modal study by the run, never quietly solved in-house. The
+solid's modal study by the run, never quietly solved in-house. That run
+refuses it before looking for a ccx (`CalculixRunFor`), so a solid's modes
+are never answered with how to install a program that would not be given
+them. The panel's **Solver** combo is shown where CalculiX can solve the
+study (a modal one only in a shell model) or where the study is set to it
+already: a switch to modal keeps a study's CalculiX, and Run refuses it in
+the window (`sim/calculix_is_chosen_and_refused_visibly`). The
 serialized study carries the key, so the input hash moves with it only when it
 is not `auto`: every result saved before keeps its hash.
 
