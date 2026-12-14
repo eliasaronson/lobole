@@ -8,6 +8,7 @@
 #include "cad/CADKernel.h"
 #include "core/Document.h"
 #include "core/Feature.h" // BoxFeature
+#include "core/HeavyBuild.h"
 #include "core/features/ImportFeature.h"
 #include "ui/ProjectActions.h"
 
@@ -55,6 +56,35 @@ struct ScopedThreads {
   }
   std::string m_was;
 };
+
+// Lands every build a read left off the frame, as the app's `feature` job
+// and its poll would, here on the test's thread: a heavy feature whose
+// estimate is past a frame on one worker but not on all of them (a swept
+// volume's is divided by the workers) stops the one-thread read at it, and
+// what both reads must agree on is the finished part. Returns how many it
+// landed.
+size_t FinishBuilds(ui::LoadedProject& loaded) {
+  size_t landed = 0;
+  for (ui::PartSlot& slot : loaded.parts) {
+    if (!slot.doc)
+      continue;
+    INFO(slot.name);
+    Document& doc = *slot.doc;
+    for (size_t guard = 0; doc.PendingBuild() != nullptr; guard++) {
+      REQUIRE(guard <= doc.FeatureCount());
+      std::shared_ptr<heavy::Request> req = doc.PendingBuildShared();
+      heavy::Detach(*req);
+      const std::optional<heavy::Result> built =
+          heavy::Run(*req, nullptr, nullptr);
+      REQUIRE(built.has_value());
+      doc.AdoptBuilt(*built);
+      (void)doc.Regenerate(); // a part may carry a failing feature
+      landed++;
+    }
+    CHECK_FALSE(doc.HasUnbuilt());
+  }
+  return landed;
+}
 
 // A container project whose parts are every golden document that loads on
 // its own: sketches, fillets, patterns, lofts, sweeps, sheet metal, tubes,
@@ -124,22 +154,30 @@ TEST_CASE("A project's parts load the same on one thread and on many",
       std::unexpected(std::string("unread"));
   std::expected<ui::LoadedProject, std::string> again =
       std::unexpected(std::string("unread"));
+  // Each read builds its own heavy features: the process-wide store of
+  // finished builds would hand one read the other's.
   {
     ScopedThreads one("1");
+    heavy::ForgetAll();
     serial = ui::ReadProject(proj.string());
+    INFO((serial ? std::string() : serial.error()));
+    REQUIRE(serial.has_value());
+    FinishBuilds(*serial);
+    heavy::ForgetAll();
     again = ui::ReadProject(proj.string());
+    REQUIRE(again.has_value());
+    FinishBuilds(*again);
   }
-  INFO((serial ? std::string() : serial.error()));
-  REQUIRE(serial.has_value());
-  REQUIRE(again.has_value());
   ui::OpenProgress progress;
   std::expected<ui::LoadedProject, std::string> parallel =
       std::unexpected(std::string("unread"));
   {
     ScopedThreads all(nullptr);
+    heavy::ForgetAll();
     parallel = ui::ReadProject(proj.string(), &progress);
+    REQUIRE(parallel.has_value());
+    FinishBuilds(*parallel);
   }
-  REQUIRE(parallel.has_value());
 
   CHECK(progress.total.load() == static_cast<int>(n));
   CHECK(progress.done.load() == static_cast<int>(n));
