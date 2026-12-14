@@ -1841,7 +1841,7 @@ the accumulator put them.
 | TS on button; RTDS | Eaton M22 family; Moflash AE20M (95 dB at 1 m) | the same panel; the sounder in the dash cowl's left cheek | EV 4.11: listed; EV 4.12.2: the level at 2 m (`fs_systems.rtds_level`) |
 | AMS, IMD, TS-off lights | Eaton M22-L pilot lights | on the dash cowl's top, beside the display (AMS, IMD left; TS off right) | EV 5.8.12, 6.3.8, 4.10.10: listed |
 | ready-to-drive button | APEM IZM 16 mm | the steering wheel | EV 4.11.4: listed |
-| TSAL | printed PETG cap and foot, a 32 mm polycarbonate lens, LED board | one lamp on an arm off the main hoop's right leg, 87 mm ahead of its plane at y -115, z 1056-1090 | EV 4.10.1; EV 4.10.7: zone requirement and the RPE, height and helmet by numbers; EV 4.10.8: rays per direction (fails, [the TSAL](#the-tsal-and-ev-4108s-reading)) |
+| TSAL | printed PETG cap and foot, a 32 mm polycarbonate lens, LED board | one lamp on an arm off the main hoop's right leg, 87 mm ahead of its plane at y -109, z 1056-1090 | EV 4.10.1; EV 4.10.7: zone requirement and the RPE, height and helmet by numbers; EV 4.10.8: rays per direction (fails, [the TSAL](#the-tsal-and-ev-4108s-reading)) |
 | brake light | HELLA 2DA 980 887-411 (24 V) | rear top member's centre, z 254-284 | T 6.3.3: zone requirement |
 | inertia switch, BSPD, IMD | (above) | LV plate; TSAC | T 11.5, T 11.6.9 (not in the TSAC), EV 6.3: listed |
 
@@ -2308,9 +2308,15 @@ row the RPE): a 32 mm lens 22
 mm tall, its cap no wider than the lens (the old 52 mm cap hid the lens's
 top band from every eye above it), on a 4 mm foot screwed down to a
 machined 6061 arm bolted to a tab on the main hoop's right leg, 87 mm
-ahead of the hoop's plane at y -115, its foot 75 mm under the hoop's top
-(the RPE's top face 0.7 mm over its front edge; the helmet 186 mm off).
-Nothing over the lens is wider than it, and what holds it is under it.
+ahead of the hoop's plane at y -109, its foot 75 mm under the hoop's top
+(the helmet 186 mm off). At y -115, the search's best, the cap's outboard
+rim stood 1.2 mm out of the RPE where the hull narrows over the hoop's
+bend, and the arm's front outboard corner 1.6 mm: the lamp 6 mm inboard
+(4 was inside, moved in place against the app's `contained_in`) and that
+corner rounded on 24 mm. The brake light's tab on the rear top is its own
+part (`Brake light tab (frame weld-on)`): it was the TSAL tab's part, so
+EV 4.10.7 held it inside the RPE too (3.1 mm out). Nothing over the lens
+is wider than it, and what holds it is under it.
 
 **The search** (`fs_systems.TSAL_*`; offline over the reading's rays): in
 the hoop's plane under the top bar (the rounds before) no height or y

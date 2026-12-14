@@ -1833,7 +1833,9 @@ def clip(D, g, mname, P, d, n, cdir, side=1.0, name=None, part_tab=None,
 # in the plane, and behind it), 41-44 mm: the fewest hidden directions
 # with the lamp inside the RPE (README, "The TSAL")
 TSAL_DX = -87.0
-TSAL_Y = -115.0
+TSAL_Y = -109.0    # (-115 put the cap's outboard rim 1.2 mm out of the RPE,
+#                    where the hull narrows over the hoop's bend: moved
+#                    with the lamp in place, 4 mm inboard was inside)
 TSAL_BELOW_TOP = 75.0
 
 # the fans' finger guards (T 7.3.5: no 12 mm object through; the TSAC's
@@ -2976,6 +2978,7 @@ def safety(D, g):
     hy = [float(h[1]) for h in tb["holes"]]
     hz = [float(h[2]) for h in tb["holes"]]
     ARM_T = 5.0
+    ARM_CORNER_R = 24.0
     # the flange: on the tab's face, up to the shelf's underside
     fy0, fy1 = min(hy) - 11.0, max(hy) + 11.0
     fz0 = min(hz) - 11.0
@@ -2990,7 +2993,9 @@ def safety(D, g):
     scr = [(lc[0], lc[1] - 10.0), (lc[0], lc[1] + 10.0)]
     D.body(TA, SH.rplate("shelf", (sx0, sy0, z0 - ARM_T), (1, 0, 0),
                          (0, 1, 0), rect(0, sx1 - sx0, 0, sy1 - sy0), ARM_T,
-                         radii=[10.0, 0.0, 0.0, 10.0],
+                         # (its front outboard corner rounded wide: on 10
+                         # it stood 1.6 mm out of the RPE, EV 4.10.7)
+                         radii=[ARM_CORNER_R, 0.0, 0.0, 10.0],
                          holes=[(x_ - sx0, y_ - sy0, HOLE["M4"])
                                 for x_, y_ in scr]
                          + [(lc[0] - sx0, lc[1] - sy0, 14.0)]))
@@ -3047,7 +3052,12 @@ def safety(D, g):
         "TSAL/brake-light round's); lit area not published (140 x 18 "
         "assumed, not confirmed >= 15 cm2)", verified=False),
         mass_g=120.0)
-    tb = tab(D, g, TT, "Rear top", (1716.0, 0.0, 330.0), (1, 0, 0), [-26.0],
+    # (its own part: it is the brake light's mounting, not the TSAL's,
+    # which EV 4.10.7 keeps inside the RPE)
+    BT = "Brake light tab (frame weld-on)"
+    D.part(BT, "steel", made("sheet", "3 mm steel"),
+           sheet={"material": "steel", "gauge": "3mm"})
+    tb = tab(D, g, BT, "Rear top", (1716.0, 0.0, 330.0), (1, 0, 0), [-26.0],
              hole_a=(-40.0, 40.0), name="brake light tab")
     xp = float(tb["o"][0])
     hs = [(float(h[1]), float(h[2])) for h in tb["holes"]]
