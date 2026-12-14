@@ -436,6 +436,19 @@ inch screw: its nut and washer toggles place the metric ones.
   seats every attached piece this way (`assembly::BindRiderToHole`); one
   placed off any hole rides its part's frame, says why in `attach_warning`,
   and `fit_fastener` lists it in `warnings`.
+- **Off a hole, on a part inside a sub-assembly** (format vNEXT). A piece
+  with no hole under it whose parent places a sub-assembly still sits on
+  ONE part of it: the part whose box holds the piece's origin (the
+  smallest, when several do -- a clip on a wheel inside its housing's box
+  is on the wheel). It rides that part's frame, `attach_inner_path` [its
+  path] beside `attach_offset` (in that part's frame; no `attach_seat`),
+  through `assembly::InnerPartFrame`, so a flexible placement that moves
+  the part moves the piece too, in the solve and at every sample of a
+  study, as a seated one does
+  ([flexible sub-assemblies](../assemblies/README.md#flexible-sub-assemblies)).
+  Its `attach_warning` names the part ("rides Wheel in Corner at a fixed
+  offset: ..."), and a path that no longer resolves is an `attach_error`,
+  as a lost seat is.
 - **A seat that no longer resolves** — its face deleted, or renamed by a
   later feature — is an error ON THAT PIECE, never a silent stay-put: it is
   left where it last stood, its `attach_error` says which face and why (with

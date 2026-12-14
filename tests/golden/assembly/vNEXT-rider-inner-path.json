@@ -1,0 +1,72 @@
+{
+  "format": "designer-document",
+  "kind": "assembly",
+  "mates": [],
+  "occurrences": [
+    {
+      "configuration_id": 0,
+      "fixed": true,
+      "flexible": true,
+      "id": 1,
+      "name": "Corner",
+      "part_id": 7,
+      "part_version": null,
+      "ref_kind": "assembly",
+      "transform": {
+        "orientation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "position": [
+          100.0,
+          0.0,
+          0.0
+        ]
+      },
+      "type": "Occurrence",
+      "visible": true
+    },
+    {
+      "attach_inner_path": [
+        5
+      ],
+      "attach_offset": [
+        0.0,
+        0.0,
+        5.0
+      ],
+      "attach_rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "attached_to": 1,
+      "configuration_id": 0,
+      "fixed": false,
+      "id": 2,
+      "name": "Tag",
+      "part_id": 2,
+      "part_version": null,
+      "ref_kind": "part",
+      "transform": {
+        "orientation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "position": [
+          100.0,
+          0.0,
+          5.0
+        ]
+      },
+      "type": "Occurrence",
+      "visible": true
+    }
+  ],
+  "version": 292
+}

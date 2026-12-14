@@ -86,6 +86,11 @@ json OccurrenceToJson(const Occurrence& o) {
       if (!o.attachSeat.innerPath.empty())
         seat["inner_path"] = o.attachSeat.innerPath;
       j["attach_seat"] = std::move(seat);
+    } else if (!o.attachSeat.innerPath.empty()) {
+      // vNEXT: no seat, but the part inside a sub-assembly it rides on; the
+      // offset is then in that part's frame, so it follows the part when a
+      // flexible placement moves it (docs/parts/README.md#attached-and-mated).
+      j["attach_inner_path"] = o.attachSeat.innerPath;
     }
   }
   // v56: which configuration of the reference this placement uses; 0 (and
@@ -165,16 +170,28 @@ BoltTightening TighteningFromJson(const json& t, const std::string& who) {
 
 Occurrence OccurrenceFromJson(const json& j) {
   readctx::RequireTag(j, "Occurrence", "occurrence");
-  readctx::RefuseUnknownKeys(j, {"type",          "id",
-                                 "name",          "part_id",
-                                 "ref_kind",      "part_version",
-                                 "transform",     "visible",
-                                 "fixed",         "in_bom",
-                                 "tightening",    "attached_to",
-                                 "attach_offset", "attach_rotation",
-                                 "attach_seat",   "configuration_id",
-                                 "material",      "flexible",
-                                 "inner_poses",   "inner_mate_dofs"},
+  readctx::RefuseUnknownKeys(j,
+                             {"type",
+                              "id",
+                              "name",
+                              "part_id",
+                              "ref_kind",
+                              "part_version",
+                              "transform",
+                              "visible",
+                              "fixed",
+                              "in_bom",
+                              "tightening",
+                              "attached_to",
+                              "attach_offset",
+                              "attach_rotation",
+                              "attach_seat",
+                              "configuration_id",
+                              "material",
+                              "flexible",
+                              "inner_poses",
+                              "inner_mate_dofs",
+                              "attach_inner_path"},
                              "occurrence");
   Occurrence o;
   o.id = j.at("id").get<uint64_t>();
@@ -235,7 +252,8 @@ Occurrence OccurrenceFromJson(const json& j) {
   // Written only beside what it rides on: without it, a save would drop
   // them and the rider would come loose with no word.
   if (o.attachedTo == 0)
-    for (const char* key : {"attach_offset", "attach_rotation", "attach_seat"})
+    for (const char* key : {"attach_offset", "attach_rotation", "attach_seat",
+                            "attach_inner_path"})
       if (j.contains(key))
         throw std::runtime_error(std::string("occurrence: ") + key +
                                  " without attached_to (what it rides on)");
@@ -278,6 +296,24 @@ Occurrence OccurrenceFromJson(const json& j) {
     if (it->contains("inner_path"))
       o.attachSeat.innerPath =
           it->at("inner_path").get<std::vector<uint64_t>>();
+  }
+  if (const auto it = j.find("attach_inner_path"); it != j.end()) { // vNEXT
+    if (j.contains("attach_seat"))
+      throw std::runtime_error("occurrence '" + o.name +
+                               "': attach_inner_path beside attach_seat -- a "
+                               "seat names its own inner_path");
+    if (!it->is_array() || it->empty())
+      throw std::runtime_error("occurrence '" + o.name +
+                               "': attach_inner_path is a list of occurrence "
+                               "ids into the sub-assembly it rides on, not " +
+                               it->dump());
+    for (const json& v : *it)
+      if (!v.is_number_unsigned())
+        throw std::runtime_error("occurrence '" + o.name +
+                                 "': attach_inner_path lists occurrence ids, "
+                                 "not " +
+                                 v.dump());
+    o.attachSeat.innerPath = it->get<std::vector<uint64_t>>();
   }
   o.flexible = j.value("flexible", false); // v129
   for (const json& pj : j.value("inner_poses", json::array())) {

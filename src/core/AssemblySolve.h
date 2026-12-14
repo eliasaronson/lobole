@@ -260,7 +260,10 @@ bool PoseToWrite(glm::dvec3& position, glm::dquat& orientation,
 // so it also follows the seat — a hole, a groove — when it moves INSIDE the
 // part; one whose seat no longer resolves keeps its pose and gets
 // `attachError`, counted in `*errored`. `partById` resolves those seats;
-// nullptr leaves a seated rider in error rather than guessing.
+// nullptr leaves a seated rider in error rather than guessing. A rider with
+// no seat but an `attachSeat.innerPath` rides that part inside its
+// sub-assembly parent (InnerPartFrame), so a flexible placement moving the
+// part moves the rider with it.
 //
 // Composition, not constraint — it runs AFTER the solve rather than inside
 // it, because there is nothing to solve: a zero-DOF leaf's pose is a matrix
@@ -289,6 +292,15 @@ SeatFrame(const AttachSeat& seat, const Occurrence& parent,
           const AssemblyDocument& asmDoc, const PartResolver& partById,
           const AssemblyResolver& asmById, std::string* whyNot = nullptr);
 
+// The frame of the part `innerPath` names inside the sub-assembly `parent`
+// places, in the parent's own space, as a flexible placement poses it (an
+// origin connector with that path). nullopt with `whyNot` when the path no
+// longer resolves.
+std::optional<glm::dmat4>
+InnerPartFrame(const Occurrence& parent, const std::vector<uint64_t>& innerPath,
+               const AssemblyDocument& asmDoc, const PartResolver& partById,
+               const AssemblyResolver& asmById, std::string* whyNot = nullptr);
+
 // Seats `rider` (attached, its pose already set) on `seat` of its parent:
 // re-expresses `attachOffset`/`attachRotation` in the seat's frame, so it
 // stays exactly where it is now and follows the seat from here on. False
@@ -310,7 +322,9 @@ FindHoleSeat(const AssemblyDocument& asmDoc, const Occurrence& parent,
 
 // Seats `rider` (attached, its pose already set) in the hole under it:
 // FindHoleSeat, then SeatRider. False with `attachWarning` set when there is
-// none — it then rides at its offset in the parent's frame.
+// none — it then rides at its offset in the parent's frame, or, on a
+// sub-assembly placement, in the frame of the part inside it that it sits
+// on (`attachSeat.innerPath` with no faces), so it follows that part.
 bool BindRiderToHole(const AssemblyDocument& asmDoc, Occurrence& rider,
                      const PartResolver& partById,
                      const AssemblyResolver& asmById);

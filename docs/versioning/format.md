@@ -431,6 +431,7 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
+| vNEXT | An attached occurrence with no `attach_seat` may carry `attach_inner_path` [ids]: the part inside the sub-assembly it rides on, its `attach_offset` in that part's frame, so it follows the part when a flexible placement moves it ([attached, and mated](../parts/README.md#attached-and-mated)); absent = it rides the placement. Refused beside `attach_seat` or without `attached_to`. Golden `assembly/vNEXT-rider-inner-path` |
 
 ## Paths in a project
 

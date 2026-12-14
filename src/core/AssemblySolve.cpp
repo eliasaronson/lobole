@@ -1212,6 +1212,17 @@ std::optional<glm::dmat4> SeatFrameMemo(const AttachSeat& seat,
 } // namespace
 
 std::optional<glm::dmat4>
+InnerPartFrame(const Occurrence& parent, const std::vector<uint64_t>& innerPath,
+               const AssemblyDocument& asmDoc, const PartResolver& partById,
+               const AssemblyResolver& asmById, std::string* whyNot) {
+  Connector c;
+  c.occurrenceId = parent.id;
+  c.innerPath = innerPath;
+  c.anchor.origin = true;
+  return ConnectorLocalFrame(c, asmDoc, partById, whyNot, asmById);
+}
+
+std::optional<glm::dmat4>
 SeatFrame(const AttachSeat& seat, const Occurrence& parent,
           const AssemblyDocument& asmDoc, const PartResolver& partById,
           const AssemblyResolver& asmById, std::string* whyNot) {
@@ -1275,6 +1286,57 @@ std::vector<HoleLeaf> LeavesOf(const AssemblyDocument& asmDoc,
     if (inst.rootOccurrenceId == parent.id && inst.part != nullptr)
       out.push_back({inst.part, toUnit * inst.world, inst.innerIds});
   return out;
+}
+
+// The part inside the sub-assembly `parent` places that a piece at
+// `riderWorld` sits on: the one whose box holds its origin (to within what
+// a pose written in floats agrees to), the smallest such box when several
+// do (a clip on a wheel inside the housing's box is on the wheel). Its path
+// and its display name; nullopt on a part placement, or on nothing.
+std::optional<std::pair<std::vector<uint64_t>, std::string>>
+LeafUnder(const AssemblyDocument& asmDoc, const Occurrence& parent,
+          const glm::dmat4& riderWorld, const PartResolver& partById,
+          const AssemblyResolver& asmById) {
+  if (parent.refKind != OccurrenceRef::Assembly)
+    return std::nullopt;
+  constexpr double kOn = 1e-3; // mm
+  const glm::dvec3 at(glm::inverse(parent.Rigid()) * riderWorld[3]);
+  const HoleLeaf* best = nullptr;
+  double bestVolume = 0.0;
+  const std::vector<HoleLeaf> leaves =
+      LeavesOf(asmDoc, parent, partById, asmById);
+  for (const HoleLeaf& leaf : leaves) {
+    if (leaf.innerPath.empty())
+      continue;
+    glm::dvec3 lo, hi;
+    if (!Measure::WorldBounds(leaf.part->GetBodies(), leaf.unit, lo, hi))
+      continue;
+    if (glm::any(glm::lessThan(at, lo - kOn)) ||
+        glm::any(glm::greaterThan(at, hi + kOn)))
+      continue;
+    const glm::dvec3 d = hi - lo;
+    const double volume = d.x * d.y * d.z;
+    if (best == nullptr || volume < bestVolume) {
+      best = &leaf;
+      bestVolume = volume;
+    }
+  }
+  if (best == nullptr)
+    return std::nullopt;
+  // The name of the part it names, as the sub-assembly calls it.
+  std::string name;
+  const AssemblyDocument* doc = asmById ? asmById(parent.partId) : nullptr;
+  for (const uint64_t id : best->innerPath) {
+    const Occurrence* o = doc ? doc->FindById(id) : nullptr;
+    if (o == nullptr)
+      break;
+    name = o->name;
+    doc = o->refKind == OccurrenceRef::Assembly && asmById ? asmById(o->partId)
+                                                           : nullptr;
+  }
+  if (name.empty())
+    name = "occurrence " + std::to_string(best->innerPath.back());
+  return std::make_pair(best->innerPath, name);
 }
 } // namespace
 
@@ -1412,8 +1474,30 @@ bool BindRiderToHole(const AssemblyDocument& asmDoc, Occurrence& rider,
   const auto seat =
       FindHoleSeat(asmDoc, *parent, rider.Rigid(), partById, asmById, &why);
   if (!seat || !SeatRider(asmDoc, rider, *seat, partById, asmById, &why)) {
-    rider.attachWarning = "rides " + parent->name +
-                          " at a fixed offset: " + why +
+    // No hole, but on a sub-assembly placement it still sits ON one part
+    // inside it: it rides that part's frame, so a flexible placement
+    // moving the part (a wheel heaving in its corner) moves it too, as it
+    // would a seated rider (docs/parts/README.md#attached-and-mated).
+    std::string on = parent->name;
+    if (const auto leaf =
+            LeafUnder(asmDoc, *parent, rider.Rigid(), partById, asmById)) {
+      std::string frameWhy;
+      if (const auto frame = InnerPartFrame(*parent, leaf->first, asmDoc,
+                                            partById, asmById, &frameWhy)) {
+        glm::dvec3 pos;
+        glm::dquat rot;
+        DecomposeRigid(glm::inverse(parent->Rigid() * *frame) * rider.Rigid(),
+                       pos, rot);
+        rider.attachSeat = AttachSeat{};
+        rider.attachSeat.innerPath = leaf->first;
+        rider.seatCacheDoc = 0;
+        rider.attachOffset = pos;
+        rider.attachRotation = rot;
+        rider.attachError.clear();
+        on = leaf->second + " in " + parent->name;
+      }
+    }
+    rider.attachWarning = "rides " + on + " at a fixed offset: " + why +
                           ", so it will not follow a hole if the part changes";
     return false;
   }
@@ -1430,8 +1514,16 @@ int BindRidersToHoles(AssemblyDocument& asmDoc, const PartResolver& partById,
     if (parent == nullptr || parent->attachedTo != 0)
       continue; // ApplyAttachments leaves these alone too
     // Where the old offset puts it NOW: the parent may have moved since the
-    // rider's pose was written.
-    DecomposeRigid(parent->Rigid() *
+    // rider's pose was written (and the part inside it it rides, vNEXT).
+    glm::dmat4 inner(1.0);
+    if (!o.attachSeat.innerPath.empty()) {
+      const auto frame = InnerPartFrame(*parent, o.attachSeat.innerPath, asmDoc,
+                                        partById, asmById);
+      if (!frame)
+        continue; // ApplyAttachments says why
+      inner = *frame;
+    }
+    DecomposeRigid(parent->Rigid() * inner *
                        glm::translate(glm::dmat4(1.0), o.attachOffset) *
                        glm::mat4_cast(o.attachRotation),
                    o.position, o.orientation);
@@ -1487,6 +1579,21 @@ int ApplyAttachments(AssemblyDocument& asmDoc, const PartResolver& partById,
           o.seatCacheFrame = seat;
         }
       }
+    } else if (!o.attachSeat.innerPath.empty()) {
+      // No seat, but a part inside the sub-assembly it rides on: the offset
+      // is in that part's frame, as a flexible placement poses it, so the
+      // rider follows the part and not just the placement.
+      std::string why;
+      const auto frame = InnerPartFrame(*parent, o.attachSeat.innerPath, asmDoc,
+                                        partById, asmById, &why);
+      if (!frame) {
+        o.attachError =
+            "the part it rides in " + parent->name + " is gone: " + why;
+        failed++;
+        continue;
+      }
+      o.attachError.clear();
+      seat = *frame;
     }
     const glm::dmat4 world = parent->Rigid() * seat *
                              glm::translate(glm::dmat4(1.0), o.attachOffset) *

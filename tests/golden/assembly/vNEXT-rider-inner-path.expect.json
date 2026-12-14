@@ -1,0 +1,11 @@
+{
+  "riders": [
+    {
+      "occurrence": 2,
+      "attached_to": 1,
+      "inner_path": [
+        5
+      ]
+    }
+  ]
+}

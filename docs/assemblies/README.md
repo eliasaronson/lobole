@@ -340,9 +340,11 @@ and mate connectors all see the unit as it stands.
   mates hold); otherwise that mate places the whole placement, as before.
   `solve_assembly`'s `flexible[].lifted` lists them (by their ids in the
   sub-assembly);
-- **riders seated on a moving part**: a parent occurrence attached to the
+- **riders on a moving part**: a parent occurrence attached to the
   placement with a seat whose `inner_path` starts at a moving part (a screw
-  `fit_fastener` placed into a hole of the wheel hub) rides on that part's
+  `fit_fastener` placed into a hole of the wheel hub), or with no seat but
+  that part's `attach_inner_path` (one put down off any hole: [attached,
+  and mated](../parts/README.md#attached-and-mated)), rides on that part's
   copy, so it moves with it at every sample and in the solve;
 - the holds of the configuration the placement runs under.
 

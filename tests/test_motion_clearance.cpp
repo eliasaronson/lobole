@@ -447,3 +447,98 @@ TEST_CASE("The v289-motion-holds golden reads its study's hold and "
   check(**back);
   fs::remove(tmp);
 }
+
+TEST_CASE("A rider with no seat on a moving inner part rides that part, "
+          "not the placement",
+          "[motion][assembly]") {
+  auto c = MakeCorner();
+  // A tag put down on the wheel's top face, off any hole, attached to the
+  // corner from the parent as fit_fastener attaches a piece.
+  Occurrence tag;
+  tag.name = "Tag";
+  tag.partId = 14;
+  tag.position = {100, 0, 5};
+  tag.attachedTo = c->cornerOcc;
+  tag.attachOffset = {0, 0, 5};
+  const uint64_t tagOcc = c->top.AddOccurrence(std::move(tag));
+  Occurrence* placed = c->top.FindById(tagOcc);
+  REQUIRE(placed != nullptr);
+  CHECK_FALSE(
+      assembly::BindRiderToHole(c->top, *placed, c->Parts(), c->Subs()));
+  // No hole, so no seat; but it sits on the wheel, and rides it.
+  CHECK_FALSE(placed->attachSeat.IsSet());
+  CHECK(placed->attachSeat.innerPath == std::vector<uint64_t>{c->wheelOcc});
+  CHECK_THAT(placed->attachWarning, ContainsSubstring("Wheel in Corner"));
+  CHECK(placed->attachOffset.z == Approx(5.0).margin(1e-9));
+
+  const MotionStudy s = HeaveStudy(*c, false);
+  const motion::Result run = motion::Run(c->top, c->Parts(), c->Subs(), s);
+  REQUIRE(run.error.empty());
+  REQUIRE(run.samples.size() == 5);
+  for (const motion::Sample& smp : run.samples) {
+    CAPTURE(smp.value);
+    bool found = false;
+    for (const auto& [id, w] : smp.worlds)
+      if (id == tagOcc) {
+        found = true;
+        CHECK(w[3].z == Approx(5.0 + smp.value).margin(1e-6));
+        CHECK(w[3].x == Approx(100.0).margin(1e-6));
+      }
+    CHECK(found);
+  }
+
+  // The document's own solve, with the wheel's pose moved: the tag follows.
+  Occurrence* corner = c->top.FindById(c->cornerOcc);
+  InnerMateDof d;
+  d.mate = c->heave;
+  d.offset = 7.0;
+  corner->innerMateDofs.push_back(d);
+  (void)assembly::Solve(c->top, c->Parts(), c->Subs());
+  CHECK(c->top.FindById(tagOcc)->position.z == Approx(12.0).margin(1e-6));
+  CHECK(c->top.FindById(tagOcc)->attachError.empty());
+
+  SECTION("a part it rides that is gone is an error on it, never a "
+          "silent stay-put") {
+    c->sub.RemoveOccurrence(c->wheelOcc);
+    int errored = 0;
+    (void)assembly::ApplyAttachments(c->top, c->Parts(), c->Subs(), &errored);
+    CHECK(errored == 1);
+    CHECK_THAT(c->top.FindById(tagOcc)->attachError,
+               ContainsSubstring("Corner"));
+  }
+}
+
+TEST_CASE("The vNEXT-rider-inner-path golden reads its rider's inner part "
+          "and round-trips",
+          "[assembly][golden]") {
+  namespace fs = std::filesystem;
+  const fs::path dir =
+      fs::path(TestSourceDir()) / "tests" / "golden" / "assembly";
+  const fs::path golden = dir / "vNEXT-rider-inner-path.json";
+  fs::path expectPath = golden;
+  expectPath.replace_extension(".expect.json");
+  REQUIRE(fs::exists(expectPath));
+  nlohmann::json expect;
+  std::ifstream(expectPath) >> expect;
+  const auto check = [&](const AssemblyDocument& d) {
+    for (const nlohmann::json& e : expect.at("riders")) {
+      const Occurrence* o = d.FindById(e.at("occurrence").get<uint64_t>());
+      REQUIRE(o != nullptr);
+      CHECK(o->attachedTo == e.at("attached_to").get<uint64_t>());
+      CHECK_FALSE(o->attachSeat.IsSet());
+      CHECK(o->attachSeat.innerPath ==
+            e.at("inner_path").get<std::vector<uint64_t>>());
+    }
+  };
+  auto loaded = DocumentIO::LoadAssembly(golden.string());
+  REQUIRE(loaded.has_value());
+  REQUIRE(*loaded != nullptr);
+  check(**loaded);
+  const fs::path tmp =
+      fs::temp_directory_path() / "golden_rt_rider_inner_path.json";
+  REQUIRE(DocumentIO::SaveAssembly(**loaded, tmp.string()).has_value());
+  auto back = DocumentIO::LoadAssembly(tmp.string());
+  REQUIRE(back.has_value());
+  check(**back);
+  fs::remove(tmp);
+}

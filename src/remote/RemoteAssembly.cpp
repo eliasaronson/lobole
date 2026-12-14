@@ -1531,6 +1531,8 @@ OccurrenceRow OccurrenceRowOf(const Occurrence& o) {
           AsmElementRef{o.attachSeat.axis.featureId, o.attachSeat.axis.name};
       if (!o.attachSeat.innerPath.empty())
         seat.inner_path = o.attachSeat.innerPath;
+    } else if (!o.attachSeat.innerPath.empty()) {
+      j.attach_inner_path = o.attachSeat.innerPath;
     }
   }
   j.configuration_id = o.configurationId;

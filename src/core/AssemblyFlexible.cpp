@@ -342,16 +342,16 @@ FlexibleExpansion ExpandFlexible(const AssemblyDocument& parent,
       o.innerMateDofs.clear();
     }
 
-  // The parent's riders seated on a moving inner part ride on its twin:
-  // the seat's frame is in that part's own space, so only the parent
-  // changes. (Left on the root, the seat would resolve at the part's place
-  // in the sub-assembly's own document, which the expansion no longer
-  // poses.)
+  // The parent's riders on a moving inner part -- seated on its faces, or
+  // riding its frame with no seat (vNEXT) -- ride on its twin: the seat's
+  // frame, or the offset, is in that part's own space, so only the parent
+  // changes. (Left on the root, it would resolve at the part's place in the
+  // sub-assembly's own document, which the expansion no longer poses.)
   for (Occurrence& o : doc.GetOccurrences()) {
     if (o.attachedTo == 0 || ex.occOf.count(o.id))
       continue;
     const std::vector<uint64_t>& path = o.attachSeat.innerPath;
-    if (!o.attachSeat.IsSet() || path.empty())
+    if (path.empty())
       continue;
     const auto it = ex.occIdOf.find({o.attachedTo, path.front()});
     if (it == ex.occIdOf.end())

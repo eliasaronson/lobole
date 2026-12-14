@@ -76,6 +76,8 @@ struct OccurrenceRow {
   std::optional<std::array<double, 3>> attach_offset;
   std::optional<std::array<double, 4>> attach_rotation;
   std::optional<OccurrenceSeat> attach_seat;
+  // no seat, but the part inside the sub-assembly it rides (vNEXT)
+  std::optional<std::vector<uint64_t>> attach_inner_path;
   std::optional<uint64_t> attached_to;
   std::optional<bool> flexible;
   std::optional<bool> in_bom;
@@ -90,8 +92,9 @@ struct OccurrenceRow {
 LOBOLE_RESULT(OccurrenceRow, configuration_id, fixed, id, name, part_id,
               part_version, ref_kind, transform, type, visible, bbox_max,
               bbox_min, attach_offset, attach_rotation, attach_seat,
-              attached_to, flexible, in_bom, inner_mate_dofs, inner_poses,
-              leaf_count, leaves, material, attach_error, attach_warning)
+              attach_inner_path, attached_to, flexible, in_bom, inner_mate_dofs,
+              inner_poses, leaf_count, leaves, material, attach_error,
+              attach_warning)
 
 struct OccurrenceList {
   std::vector<OccurrenceRow> occurrences;
