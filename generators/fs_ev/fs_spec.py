@@ -612,6 +612,38 @@ def read_stage_data(name):
     return rec
 
 
+def saved_project(stage):
+    """The project stage `stage` saved: the pipeline's path for it, or
+    `<stage>.lob` in the output directory outside one."""
+    try:
+        from lobole import stages
+        st = stages.current()
+    except ImportError:
+        st = None
+    if st is not None:
+        return st.saved(stage)
+    return os.path.join(out_dir(), f"{stage}.lob")
+
+
+def save_built(d, path, deadline_s=3600.0):
+    """save_project once no heavy feature builds off the frame (a part
+    saved while one builds holds no baked geometry for it, and whatever
+    opens or imports it next builds it again); refused past the
+    deadline rather than saved unbaked."""
+    import time
+    t0 = time.monotonic()
+    while True:
+        jobs = [j["label"] for j in d.call("background_jobs")["jobs"]
+                if j["kind"] == "feature"]
+        if not jobs:
+            break
+        if time.monotonic() - t0 > deadline_s:
+            raise SystemExit(f"{path}: still building after {deadline_s:g}"
+                             f" s ({', '.join(jobs)}); not saved unbaked")
+        time.sleep(0.5)
+    return d.call("save_project", path=str(path))
+
+
 @contextmanager
 def probe_muted(d):
     """Temporarily mute the stage RPC observer for intentional probe/retry calls."""

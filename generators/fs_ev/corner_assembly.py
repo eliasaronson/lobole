@@ -223,8 +223,7 @@ def run(d, g_gear, clock, axles=("front", "rear"), st=None,
     # (saved under the pipeline as well: the car stage opens it, and a
     # corner stage that left it unsaved built the car on a stale
     # suspension)
-    d.call("save_project",
-           path=str(Path(S.out_dir()) / "corner_on_suspension.lob"))
+    S.save_built(d, Path(S.out_dir()) / "corner_on_suspension.lob")
     return out
 
 

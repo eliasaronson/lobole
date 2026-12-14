@@ -1044,7 +1044,7 @@ def main():
         data["rule_requirements"] = R.record(app)
     if isinstance(st, _StandaloneCtx):
         if args.save:
-            d.call("save_project", path=args.save)
+            S.save_built(d, args.save)
         with open(os.path.join(out_dir, "frame.json"), "w") as fh:
             json.dump({"stage": "frame", "data": data, "steps": data["steps"],
                        "failures": st.failures}, fh, indent=2, default=_jsonable)

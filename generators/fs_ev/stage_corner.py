@@ -405,7 +405,7 @@ def main():
         t0 = time.time()
         import fs_folders as FF
         rec["tab_folders"] = FF.file_tabs(d)
-        d.call("save_project", path=str(proj))
+        S.save_built(d, proj)
         clock("save", t0)
     if "corner" in steps:
         rec["gearbox_mass"] = planetary_mass(d)

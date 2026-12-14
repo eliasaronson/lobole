@@ -1839,8 +1839,8 @@ def main():
         data["rule_requirements"] = R.record(app)
     if isinstance(st, _StandaloneCtx):
         with st.step("save"):
-            d.call("save_project",
-                   path=args.save or os.path.join(out_dir, "controls.lob"))
+            S.save_built(d, args.save or
+                         os.path.join(out_dir, "controls.lob"))
         with open(os.path.join(out_dir, "controls.json"), "w") as fh:
             json.dump({"stage": "controls", "data": data,
                        "steps": data["steps"], "failures": st.failures},
