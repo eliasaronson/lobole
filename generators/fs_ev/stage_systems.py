@@ -1955,6 +1955,18 @@ def main():
                                  restated=V.RESTATED),
                    {"documents": ["Car"]}, "systems")
         data["rule_requirements"] = FR.record(sdk, inherited)
+    with st.step("the requirements this stage moved, checked again"):
+        # (the `sourced` rows were checked before the routes, the hulls
+        # and the reported rows changed what they read: saved unchecked
+        # they open stale)
+        chk = d.request("check_requirements", {}, timeout=3600)
+        states = {}
+        for r in d.call("list_requirements").get("requirements", []):
+            states[r.get("state")] = states.get(r.get("state"), 0) + 1
+        data["recheck"] = {"checked": chk.get("checked"), "states": states}
+        if states.get("stale"):
+            st.fail("requirements", f"{states['stale']} stale after the "
+                    "recheck")
     with st.step("save"):
         data["tab_folders"] = FF.file_tabs(d)
         # the rules' zones (zone_requirements' bodies): this project's own
