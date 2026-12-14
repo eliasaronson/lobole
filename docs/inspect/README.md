@@ -1407,13 +1407,16 @@ reasons are scanned at the face, wire, edge, shell and solid levels, so a
 shape whose faces are each fine but whose shell is not ("not connected")
 still names why. Each B-Rep body also reports `max_tolerance_mm`
 (`ShapeAnalysis_ShapeTolerance` over vertices, edges and faces) and `loose`:
-each vertex or edge whose tolerance exceeds `100 * Precision::Confusion()` and
-reaches a face or edge it does not bound (`BRepExtrema_DistShapeShape` against
-non-incident faces and edges), carrying `{kind, element?, tolerance_mm,
-vertex_mm?, reason}` ("a tolerance of X mm at (x, y, z) reaches face 'N',
-which it does not bound"); `loose` is diagnostic only and does not yet fail
-`valid` or emit a `regen` warning; a Fillet, Chamfer or Draft refuses its
-own result on it, past 1e-3 mm, and a Fillet or Chamfer's refusal names the
+each vertex or edge whose tolerance exceeds 1.5e-5 mm (`kLooseWatchFloorMm`,
+just over the 1e-5 mm a STEP writer stamps on every vertex, which a reader
+stores a hair over it) and reaches a face or edge it does not bound
+(`BRepExtrema_DistShapeShape` against non-incident faces and edges),
+carrying `{kind, element?, tolerance_mm, reach_mm, vertex_mm?, reason}`
+("a tolerance of X mm at (x, y, z) reaches face 'N', which it does not
+bound"); `reach_mm` is how far away that face or edge is, never more than
+the tolerance. **A loose entry fails `valid`**, whatever its width (the
+[thresholds](#the-thresholds)). A Fillet, Chamfer or Draft refuses its
+own result on one past 1e-3 mm, and a Fillet or Chamfer's refusal names the
 place, the face it reaches and the short edges beside it
 ([modeling](../modeling/README.md#a-blend-that-leaves-a-gap-is-refused)). The watch is the RPC's alone: the
 validity check every regeneration runs (`Measure::CheckGeometry` without
@@ -1425,8 +1428,8 @@ two helical B-splines is a global search, so a check after one fillet on a
 thread took 7-18 s. A pair is asked only when boxes round halves of each
 curve's and surface's parameter range, split on demand, still come within
 the tolerance; a B-spline piece is cut out and boxed by its poles, which
-hold it (any curve or surface BndLib cannot bound is not split). What would set its thresholds is
-[a plan](../plans/kernel-case-corpus.md). Passing `deep: true` runs
+hold it (any curve or surface BndLib cannot bound is not split).
+Passing `deep: true` runs
 `BOPAlgo_ArgumentAnalyzer`'s self-interference check on a non-destructive copy
 under a budget (`10 s` per body), answering `deep: {checked, reasons}` per body
 and at the top level (self-intersections fail `valid`; over budget `checked` is
@@ -1557,8 +1560,7 @@ deep check costs: it was half of the action matrix's time (6300 s of
 take it only with `--deep`, and their ctest configurations run without it.
 The fuzzer (5 % of a run) and the bake-off (an audit already) always take
 it. Run the deep record before a release, after a change to the kernel
-layer, or when setting the thresholds
-([the plan](../plans/kernel-case-corpus.md)):
+layer, or when setting the [thresholds](#the-thresholds) again:
 
     tools/kernel_cases.py run build/lobole --deep --results OUT.json
     tools/action_matrix.py run --deep --out DIR [--shard K/N]
@@ -1577,11 +1579,75 @@ and what the record's own calls cost per body. `geometry_record_smoke`
 puts two planted bodies through each tool and fails unless each row
 carries them: a plate whose corner vertex carries 1.5 mm of tolerance past
 the face 1 mm above it (through the kernel cases and the matrix without
-`--deep`), and a 5 mm circle swept along a helix of pitch 3, whose turns
+`--deep`; it is not [valid](#the-thresholds), so the case and the action
+fail as invalid with the record, and the fuzzer stops at its step), and a 5 mm circle swept along a helix of pitch 3, whose turns
 run through each other -- every sweep in the app refuses it
 ([modeling](../modeling/README.md#a-sweep-that-crosses-itself-is-refused)),
 so it is a fixture (`tests/fixtures/occ/sweep-coil-turns-meet.brep`), and
 the plain check passes it (with `--deep`).
+
+### The thresholds
+
+Two of the record's readings act, and were set from it: the kernel cases
+(910 cases, 528 bodies, `--deep`), the action matrix (all of it plain, 103
+of its designs and 11105 bodies also `--deep`), a 200-seed fuzz run (268
+bodies), every part golden opened (222 bodies) and the NIST bake-off (35
+bodies).
+
+**Every `loose` entry fails `valid`.** A sub-shape is loose only when the
+face or edge it reaches lies within its tolerance, so `reach_mm` is never
+more than `tolerance_mm`: a rule of "at least half the reach" holds for
+every entry there is, and only a width could narrow it. No kernel case,
+fuzz seed or golden has an entry. In the matrix, 16 accepted actions leave
+one -- Shells of plain boxes, an L and a cup and of fuzz designs at the
+shell's 1e-3 mm, Offset Faces and a Delete Face at 2e-4 to 3.5e-4 mm, and
+fillets of a twisted extrude at 5e-4 mm -- and every one the deep check was
+asked of (14) is self-intersecting to it; in most a vertex lies on a face
+it does not bound (`reach_mm` under 1e-6). One more, a Shell of the cam
+profile, carries 0.525 mm and is warned of first (below). The one entry
+outside the matrix, NIST's `ctc_02`, is a vertex 8.7e-5 mm from an edge it
+does not bound, where the deep check runs out of time. No healthy body has
+an entry. A floor of 0.1 mm would have caught one of these bodies and 1e-3
+mm a dozen; the panel rounds the car kept before blends were checked
+carried 0.32 mm and are failed either way (`tests/test_fillet.cpp`). The
+watch's floor sits at 1.5e-5 mm, so the 1e-5 mm a STEP writer stamps on
+every vertex (NIST's `stc_06`: ten entries at it) is not an entry. The
+worm's sliver faces before their fix never had an entry at all (largest
+tolerance 7.7e-5 mm, [worm gears](../modeling/worm-gears.md)): a sliver is a
+small face, not a wide tolerance, and no tolerance threshold sees it.
+
+**A regeneration warns** (`regen.warnings`, beside the feature) when a
+feature that replaced or consumed bodies leaves one whose tolerances close
+a gap of at least 0.1 mm that is at least 100 times its inputs' largest
+tolerance (`Measure::ToleranceGrowth`, `kGrowthWarnMm`,
+`kGrowthWarnFactor`): "left a body whose tolerances close a gap of
+0.44 mm, ...". The gap is the one the tolerances actually cover
+(`Measure::RealGapMm`: the largest distance from an edge's 3D curve to its
+curves on its faces, or from a vertex to those curves' ends,
+`ShapeAnalysis_Edge`), not the number stamped on them: a builder stamps
+some vertices ten times wider than the gap there (a closed spline's round,
+0.13 mm over 0.013 mm), and those are not warned of. In the matrix 16
+actions are: rounds and chamfers of a thread flank (0.14 mm), a twisted
+extrude (0.22 mm) and fuzz designs (0.16 to 0.44 mm), and the cam profile's
+Shell (0.525 mm, loose as well). In the kernel cases two would be (their
+runner does not grade warnings): a round that comes out the wrong volume
+(0.14 mm, [known](../known-bugs.md#a-round-runs-on-across-a-crease-of-a-few-degrees-and-says-so))
+and the equal-tee round (0.93 mm, a vertex whose edges end that far apart;
+its volume is right, since the faces are); in the fuzz run, one chamfer
+(0.75 mm). The deep check passes all but the Shell: a vertex its edges miss
+is not a self-intersection, and only this sees it. At 0.2 mm the known-bad
+round would pass unwarned. Growth alone separates nothing -- a blend on a
+1e-7 mm box routinely leaves 1e-4 mm, a factor of 1e3 -- and a feature
+that consumed nothing (an import, a new body from a sketch) has nothing to
+grow from: an imported file's tolerances are the file's (two NIST files
+come in at 0.104 and 0.108 mm, clean). The check costs one pass over a
+changed body's tolerances; the gap is measured only past the stamped
+threshold.
+
+`deep` stays diagnostic: the matrix's 55 deep failures without a loose
+entry are mostly Shells of plain boxes and cups at the shell's 1e-3 mm,
+and whether the analyzer is right about them has not been checked against
+a section.
 ## Finding and naming geometry
 
 - `list_elements {body?, part?, max_faces?, made_by?, role?, entity?, via?, walls?}`
