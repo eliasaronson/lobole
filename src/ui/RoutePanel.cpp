@@ -3,6 +3,7 @@
 
 #include "ui/RoutePanel.h"
 
+#include "core/DatumFrame.h"
 #include "core/Route.h"
 #include "core/RouteField.h"
 #include "core/RouteSolve.h"
@@ -54,7 +55,7 @@ std::string NodeLabel(AppState& state, const Route& r, const RouteNode& n) {
   if (o != nullptr && n.at.innerPath.empty() &&
       o->refKind == OccurrenceRef::Part)
     if (const Document* part = OccurrencePartDoc(state, *o))
-      if (const Feature* f = part->FindFeatureById(n.at.anchor.frameId))
+      if (const Feature* f = datumframe::FindById(*part, n.at.anchor.frameId))
         return on + ": " + f->GetName();
   return on + ": frame " + std::to_string(n.at.anchor.frameId);
 }

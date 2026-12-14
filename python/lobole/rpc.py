@@ -80,7 +80,7 @@ COLUMNS: dict[str, str] = {
     'export_route_cut_list': 'route:int|string, path:string',
     'export_step': 'path:string, part?:string|int, body?:int',
     'fit_primitive': 'feature_id:int>=1, point_mm:number[3], kind?:string, tolerance_mm?:number>0, clip_sigma?:int|string, side?:string, radius_mm?:number[2], axis?:number[3], axis_tolerance_deg?:number>0, within?:object, part?:string|int',
-    'frame': 'part?:string|int, frame?:string|int, feature_id?:int>=0, element?:string, occurrence?:string|int',
+    'frame': 'part?:string|int, frame?:string|int|object, feature_id?:int>=0, element?:string, occurrence?:string|int',
     'get_assembly_sequence': '',
     'get_mass_groups': '',
     'get_print_settings': 'part?:string|int',
@@ -481,7 +481,7 @@ class FitPrimitiveParams(TypedDict):
 
 class FrameParams(TypedDict):
     part: NotRequired[str | int]
-    frame: NotRequired[str | int]
+    frame: NotRequired[str | int | Mapping[str, Any]]
     feature_id: NotRequired[int]
     element: NotRequired[str]
     occurrence: NotRequired[str | int]

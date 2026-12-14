@@ -698,7 +698,8 @@ static constexpr MethodDoc MeasureMethods[] = {
     {"frame",
      "The frame of a thing — origin, unit x/y/z, and a column-major 4x4 "
      "`matrix` — in PART space on a part tab, or in WORLD space with "
-     "{occurrence}. {frame: <Frame id|name>} = a named datum frame (v86), "
+     "{occurrence}. {frame: <Frame id|name|{instance, name}>} = a named "
+     "datum frame (v86) or one a Template instance publishes, "
      "or a DatumPlane (origin, X, normal as Z) or DatumAxis (origin, "
      "direction as Z, X the world's X laid square to it); "
      "{feature_id, element} = a planar face (centroid + outward normal + "
@@ -708,7 +709,7 @@ static constexpr MethodDoc MeasureMethods[] = {
      "in the world. Nothing = the part origin. This is exactly the frame a "
      "mate connector with the same spec uses, so a script positions "
      "against it and never transcribes a coordinate.",
-     "part?:string|int, frame?:string|int, feature_id?:int>=0, "
+     "part?:string|int, frame?:string|int|object, feature_id?:int>=0, "
      "element?:string, occurrence?:string|int",
      remote::NoFlags, remote::Returns<FrameAnswer>()},
     {"geometry_snapshot",
@@ -3783,7 +3784,8 @@ std::optional<json> HandleMeasureRpc(ui::AppState& state, Document* docIn,
       if (p.contains("frame")) {
         const json& fv = p.at("frame");
         std::string frames;
-        const Feature* hit = datumframe::Find(part, fv, frames);
+        const Feature* hit =
+            datumframe::Find(part, fv, frames, /*published=*/true);
         if (hit == nullptr)
           throw std::runtime_error(
               "no Frame, DatumPlane or DatumAxis " + fv.dump() +

@@ -5,6 +5,7 @@
 
 #include "core/Angles.h"
 #include "core/BentPath.h"
+#include "core/DatumFrame.h"
 #include "core/Document.h"
 #include "core/InputHash.h"
 #include "core/Parallel.h"
@@ -566,7 +567,7 @@ Resolution Resolve(const AssemblyDocument& asmDoc, const Route& r,
       }
       if (const Document* part = LeafPart(asmDoc, n.at, parts, assemblies))
         if (const auto* fr = dynamic_cast<const FrameFeature*>(
-                part->FindFeatureById(n.at.anchor.frameId));
+                datumframe::FindById(*part, n.at.anchor.frameId));
             fr != nullptr && fr->route) {
           rn.boreMm = fr->route->boreMm.value;
           if (fr->route->stubMm)

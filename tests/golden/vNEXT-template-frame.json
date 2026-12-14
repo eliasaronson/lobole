@@ -1,0 +1,419 @@
+{
+  "features": [
+    {
+      "constraints": [],
+      "entities": [
+        {
+          "a": [
+            -30.0,
+            -15.0
+          ],
+          "b": [
+            30.0,
+            -15.0
+          ],
+          "id": 1,
+          "type": "line"
+        },
+        {
+          "a": [
+            30.0,
+            -15.0
+          ],
+          "b": [
+            30.0,
+            15.0
+          ],
+          "id": 2,
+          "type": "line"
+        },
+        {
+          "a": [
+            30.0,
+            15.0
+          ],
+          "b": [
+            -30.0,
+            15.0
+          ],
+          "id": 3,
+          "type": "line"
+        },
+        {
+          "a": [
+            -30.0,
+            15.0
+          ],
+          "b": [
+            -30.0,
+            -15.0
+          ],
+          "id": 4,
+          "type": "line"
+        }
+      ],
+      "id": 1,
+      "name": "Block",
+      "plane": {
+        "normal": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "origin": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "uAxis": [
+          1.0,
+          0.0,
+          0.0
+        ]
+      },
+      "type": "Sketch"
+    },
+    {
+      "distance": 20.0,
+      "distance_expr": "20",
+      "id": 2,
+      "mode": "new_body",
+      "name": "Block",
+      "reversed": false,
+      "sketch_id": 1,
+      "type": "Extrude"
+    },
+    {
+      "definition": {
+        "bindings": [
+          {
+            "feature": 1,
+            "param": "on",
+            "path": "attach"
+          }
+        ],
+        "features": [
+          {
+            "constraints": [],
+            "entities": [
+              {
+                "center": [
+                  0.0,
+                  0.0
+                ],
+                "id": 1,
+                "r_expr": "D / 2",
+                "radius": 4.0,
+                "type": "circle"
+              }
+            ],
+            "id": 1,
+            "name": "Barb",
+            "plane": {
+              "normal": [
+                0.0,
+                0.0,
+                1.0
+              ],
+              "origin": [
+                -6.93889390390723e-17,
+                1.332267629550188e-16,
+                10.0
+              ],
+              "uAxis": [
+                0.0,
+                1.0,
+                0.0
+              ]
+            },
+            "type": "Sketch"
+          },
+          {
+            "distance": 12.0,
+            "distance_expr": "L",
+            "id": 2,
+            "mode": "add",
+            "name": "Barb",
+            "reversed": false,
+            "sketch_id": 1,
+            "type": "Extrude"
+          },
+          {
+            "elements": [
+              {
+                "element": "2/cap1",
+                "feature_id": 0
+              }
+            ],
+            "id": 3,
+            "kind": "from_element",
+            "name": "seat",
+            "type": "Frame"
+          }
+        ],
+        "name": "barb",
+        "parameters": [
+          {
+            "example": 8.0,
+            "kind": "length",
+            "name": "D"
+          },
+          {
+            "example": 12.0,
+            "kind": "length",
+            "name": "L"
+          },
+          {
+            "example": {
+              "element": "2/cap1",
+              "feature_id": 2
+            },
+            "kind": "reference",
+            "name": "on"
+          }
+        ],
+        "revision": 1
+      },
+      "id": 6,
+      "ids": [
+        [
+          1,
+          3
+        ],
+        [
+          2,
+          4
+        ],
+        [
+          3,
+          5
+        ]
+      ],
+      "name": "barb",
+      "on": {
+        "element": "2/cap1",
+        "feature_id": 2
+      },
+      "parameters": {
+        "D": 8.0,
+        "L": 12.0
+      },
+      "revision": 1,
+      "template": "barb",
+      "type": "Template"
+    },
+    {
+      "definition": {
+        "bindings": [
+          {
+            "feature": 1,
+            "param": "on",
+            "path": "attach"
+          }
+        ],
+        "features": [
+          {
+            "constraints": [],
+            "entities": [
+              {
+                "center": [
+                  0.0,
+                  0.0
+                ],
+                "id": 1,
+                "r_expr": "D / 2",
+                "radius": 4.0,
+                "type": "circle"
+              }
+            ],
+            "id": 1,
+            "name": "Barb",
+            "plane": {
+              "normal": [
+                0.0,
+                0.0,
+                1.0
+              ],
+              "origin": [
+                -6.93889390390723e-17,
+                1.332267629550188e-16,
+                10.0
+              ],
+              "uAxis": [
+                0.0,
+                1.0,
+                0.0
+              ]
+            },
+            "type": "Sketch"
+          },
+          {
+            "distance": 12.0,
+            "distance_expr": "L",
+            "id": 2,
+            "mode": "add",
+            "name": "Barb",
+            "reversed": false,
+            "sketch_id": 1,
+            "type": "Extrude"
+          },
+          {
+            "elements": [
+              {
+                "element": "2/cap1",
+                "feature_id": 0
+              }
+            ],
+            "id": 3,
+            "kind": "from_element",
+            "name": "seat",
+            "type": "Frame"
+          }
+        ],
+        "name": "barb",
+        "parameters": [
+          {
+            "example": 8.0,
+            "kind": "length",
+            "name": "D"
+          },
+          {
+            "example": 12.0,
+            "kind": "length",
+            "name": "L"
+          },
+          {
+            "example": {
+              "element": "2/cap1",
+              "feature_id": 2
+            },
+            "kind": "reference",
+            "name": "on"
+          }
+        ],
+        "revision": 1
+      },
+      "id": 10,
+      "ids": [
+        [
+          1,
+          7
+        ],
+        [
+          2,
+          8
+        ],
+        [
+          3,
+          9
+        ]
+      ],
+      "name": "barb",
+      "on": {
+        "element": "2/cap0",
+        "feature_id": 2
+      },
+      "parameters": {
+        "D": 6.0,
+        "L": 5.0
+      },
+      "revision": 1,
+      "template": "barb",
+      "type": "Template"
+    }
+  ],
+  "format": "designer-document",
+  "templates": [
+    {
+      "bindings": [
+        {
+          "feature": 1,
+          "param": "on",
+          "path": "attach"
+        }
+      ],
+      "features": [
+        {
+          "constraints": [],
+          "entities": [
+            {
+              "center": [
+                0.0,
+                0.0
+              ],
+              "id": 1,
+              "r_expr": "D / 2",
+              "radius": 4.0,
+              "type": "circle"
+            }
+          ],
+          "id": 1,
+          "name": "Barb",
+          "plane": {
+            "normal": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "origin": [
+              -6.93889390390723e-17,
+              1.332267629550188e-16,
+              10.0
+            ],
+            "uAxis": [
+              0.0,
+              1.0,
+              0.0
+            ]
+          },
+          "type": "Sketch"
+        },
+        {
+          "distance": 12.0,
+          "distance_expr": "L",
+          "id": 2,
+          "mode": "add",
+          "name": "Barb",
+          "reversed": false,
+          "sketch_id": 1,
+          "type": "Extrude"
+        },
+        {
+          "elements": [
+            {
+              "element": "2/cap1",
+              "feature_id": 0
+            }
+          ],
+          "id": 3,
+          "kind": "from_element",
+          "name": "seat",
+          "type": "Frame"
+        }
+      ],
+      "name": "barb",
+      "parameters": [
+        {
+          "example": 8.0,
+          "kind": "length",
+          "name": "D"
+        },
+        {
+          "example": 12.0,
+          "kind": "length",
+          "name": "L"
+        },
+        {
+          "example": {
+            "element": "2/cap1",
+            "feature_id": 2
+          },
+          "kind": "reference",
+          "name": "on"
+        }
+      ],
+      "revision": 1
+    }
+  ],
+  "version": 291
+}

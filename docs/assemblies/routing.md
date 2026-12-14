@@ -89,7 +89,11 @@ route: { bore_mm, stub_mm?, internal_mm?, panel_hole_mm? }
 A Frame without the block can still be a stop: its fit is reported
 `unchecked`, not passed. A DatumPlane or DatumAxis cannot: the run needs a
 Z it means. A stop on a bought clip is a Frame added on its imported bore
-(`from_element` on the cylinder), as a mate on an imported face is.
+(`from_element` on the cylinder), as a mate on an imported face is. A
+fitting drawn as a [feature template](../modeling/templates.md) -- a barb on
+a port face -- brings its own: the stop names the Frame the instance
+publishes, `frame: {instance, name}`
+([published frames](../modeling/templates.md#published-frames)).
 
 ## Route types
 

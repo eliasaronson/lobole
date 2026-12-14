@@ -29,6 +29,8 @@
 #include <utility>
 #include <vector>
 
+class FrameFeature;
+
 class TemplateFeature : public Feature {
 public:
   explicit TemplateFeature(const std::string& name) { m_name = name; }
@@ -88,6 +90,20 @@ public:
   const std::vector<std::unique_ptr<Feature>>& Expanded() const {
     return m_expanded;
   }
+
+  // The Frames it PUBLISHES (docs/modeling/templates.md#published-frames):
+  // every Frame of its expansion, under the template's own names, so a
+  // route or a mate outside the part can stand on one. Empty while the
+  // instance has not built, and when it is suppressed.
+  std::vector<const FrameFeature*> PublishedFrames() const;
+
+  // A part opened from baked geometry executes nothing, and the bake holds
+  // no datum (Document::Regenerate runs each datum against the baked
+  // bodies). The instance's datums are its own: this builds its features
+  // and executes only those against `ctx.bodies`, so its Frames are
+  // published as a regeneration would. False with its error when one does
+  // not resolve.
+  bool ExecuteDatums(RegenContext& ctx);
 
   // What it expands into, read off the definition: each template feature's
   // document id, type and name, [{id, type, name}]. Unlike Expanded() it

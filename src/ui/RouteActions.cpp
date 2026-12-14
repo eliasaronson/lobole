@@ -6,6 +6,7 @@
 #include "cad/CADKernel.h"
 #include "common/Logger.h"
 #include "core/Command.h"
+#include "core/DatumFrame.h"
 #include "core/Document.h"
 #include "core/InputHash.h"
 #include "core/MeshCollide.h"
@@ -1461,7 +1462,7 @@ std::vector<BrokenRoute> RoutesBrokenBy(AppState& state, const Document& part) {
         if (o == nullptr || o->refKind != OccurrenceRef::Part ||
             o->partId != partSlot)
           continue;
-        const Feature* f = part.FindFeatureById(n.at.anchor.frameId);
+        const Feature* f = datumframe::FindById(part, n.at.anchor.frameId);
         std::string why;
         if (f == nullptr)
           why = "its frame " + std::to_string(n.at.anchor.frameId) +

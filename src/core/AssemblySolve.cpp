@@ -942,9 +942,13 @@ ConnectorLocalFrame(const Connector& c, const AssemblyDocument& asmDoc,
     // Or a DatumPlane / DatumAxis: a scan's fitted datums
     // (docs/modeling/README.md#datums-on-a-scan).
     std::string anchors;
-    const Feature* fr =
-        datumframe::Find(*part, nlohmann::json(c.anchor.frameId), anchors);
+    const Feature* fr = datumframe::Find(
+        *part, nlohmann::json(c.anchor.frameId), anchors, /*published=*/true);
     if (fr == nullptr) {
+      if (std::string why =
+              datumframe::WhyNotPublished(*part, c.anchor.frameId);
+          !why.empty())
+        return fail("frame " + std::to_string(c.anchor.frameId) + ": " + why);
       return fail("frame " + std::to_string(c.anchor.frameId) +
                   " is not a Frame, DatumPlane or DatumAxis of its part; "
                   "there: " +
@@ -3244,7 +3248,7 @@ std::optional<glm::dvec3> MassItemWorld(const MassItem& item,
     glm::dmat4 frame = inst.world;
     if (item.frameId != 0) {
       const auto* f = dynamic_cast<const FrameFeature*>(
-          inst.part->FindFeatureById(item.frameId));
+          datumframe::FindById(*inst.part, item.frameId));
       if (f == nullptr)
         return fail("its Frame (" + std::to_string(item.frameId) +
                     ") is gone from the part");
@@ -3458,7 +3462,7 @@ AssemblyMass MassProperties(const AssemblyDocument& asmDoc,
           shown = leaf->visible && !leaf->part->IsReference();
           if (item.frameId != 0) {
             const auto* f = dynamic_cast<const FrameFeature*>(
-                leaf->part->FindFeatureById(item.frameId));
+                datumframe::FindById(*leaf->part, item.frameId));
             if (f == nullptr) {
               unresolved("its Frame (" + std::to_string(item.frameId) +
                          ") is gone from the part");

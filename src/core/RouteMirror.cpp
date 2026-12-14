@@ -7,6 +7,7 @@
 
 #include "core/RouteSolve.h"
 
+#include "core/DatumFrame.h"
 #include "core/Document.h"
 #include "core/features/FrameFeature.h"
 
@@ -58,11 +59,8 @@ std::vector<PlacedFrame> AllFrames(const AssemblyDocument& asmDoc,
     const Occurrence* root = asmDoc.FindById(leaf.rootOccurrenceId);
     if (root == nullptr || asmDoc.OccurrenceSuppressed(root->id))
       continue;
-    for (size_t i = 0; i < leaf.part->FeatureCount(); i++) {
-      const auto* fr =
-          dynamic_cast<const FrameFeature*>(leaf.part->GetFeature(i));
-      if (fr == nullptr || fr->IsSuppressed())
-        continue;
+    // Its own Frames and the ones its Template instances publish.
+    for (const Feature* fr : datumframe::Frames(*leaf.part)) {
       Connector c;
       c.occurrenceId = root->id;
       c.innerPath = leaf.innerIds;

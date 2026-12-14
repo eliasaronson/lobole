@@ -95,7 +95,8 @@ struct Template {
 // Empty when `t` is well formed; else what is wrong, naming it. Checks the
 // name, unique identifier parameters (not ending in `_expr`), known kinds,
 // examples of the right type, choices only on strings, local ids 1..N in
-// order, every binding naming a feature and a parameter of a matching kind,
+// order, Frames of distinct names placed on what the template makes or
+// stands on, every binding naming a feature and a parameter of a matching kind,
 // every reference and string parameter bound somewhere, and every
 // expression reading nothing but numeric parameters.
 [[nodiscard]] std::string Validate(const Template& t);
@@ -219,11 +220,12 @@ struct SaveSpec {
 // The template `spec` describes, from `doc` as it stands (regenerated).
 // Throws std::runtime_error naming what cannot be saved: an unknown id, a
 // feature type a template cannot carry (another instance, a Derived, an
-// Import, a Frame), a reference to a feature outside the selection that is
-// not a face, an edge or a plane, a field that is not a literal or must
-// not be driven, an expression reading a table. The result is checked by
-// expanding it with its own examples: it must give back exactly the
-// features it was saved from.
+// Import), a Frame placed in the part's coordinates or sharing another's
+// name (an instance publishes its Frames by name), a reference to a feature
+// outside the selection that is not a face, an edge or a plane, a field that is
+// not a literal or must not be driven, an expression reading a table. The
+// result is checked by expanding it with its own examples: it must give back
+// exactly the features it was saved from.
 Template FromFeatures(const Document& doc, const SaveSpec& spec);
 
 // What Save as template would offer for `ids`: the variables the features

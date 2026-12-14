@@ -430,6 +430,7 @@ into the history above, numbered, when the branch lands
 
 | v | Change |
 |---|--------|
+| vNEXT | A template's `features` may hold `Frame`s, which its instances publish ([published frames](../modeling/templates.md#published-frames)); a mate's or a route's anchor `frame` may name the id of a Frame a Template instance publishes. A template Frame placed by coordinates (`explicit`, an `offset` from the part origin, a `through` point given as numbers) and two template Frames of one name are refused. An older build would read a route or a mate on a published Frame as standing on nothing. Golden `vNEXT-template-frame` |
 
 ## Paths in a project
 

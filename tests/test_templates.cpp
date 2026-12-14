@@ -11,17 +11,20 @@
 // features with the same geometry; a bad parameter is refused naming what is
 // accepted; a save and reload rebuilds the same; a lost reference is an
 // error; and a template stands on its own floor (a host reference) and takes
-// a string.
+// a string; and a template's Frames are published by its instances, under
+// the template's names, through updates and a save and reopen.
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include "TestIO.h"
+#include "core/DatumFrame.h"
 #include "core/Document.h"
 #include "core/ElementOrigin.h"
 #include "core/Feature.h"
 #include "core/Template.h"
+#include "core/features/FrameFeature.h"
 #include "core/features/TemplateFeature.h"
 #include "core/io/Serialization.h"
 
@@ -533,4 +536,219 @@ TEST_CASE("save refuses what a template cannot carry", "[templates]") {
   spec.literals = {{src->cut, "distance", "depth"}};
   CHECK_THROWS_WITH(tmpl::FromFeatures(src->doc, spec),
                     ContainsSubstring("not a literal"));
+}
+
+namespace {
+
+// A barb: a boss of diameter D, L long, joined on `face`, and a Frame
+// `seat` on its end, +Z out of it -- where a hose's end seats.
+struct Barb {
+  Document doc;
+  uint64_t block = 0, sketch = 0, boss = 0, seat = 0;
+};
+std::unique_ptr<Barb> MakeBarb() {
+  auto s = std::make_unique<Barb>();
+  REQUIRE(s->doc.SetParameter("D", "8"));
+  REQUIRE(s->doc.SetParameter("L", "12"));
+  s->block = Block(s->doc, 40.0, 20.0, "10");
+  s->sketch = Add(
+      s->doc,
+      {{"type", "Sketch"},
+       {"name", "Barb"},
+       {"plane", Plane()},
+       {"face_ref", {{"feature_id", s->block}, {"element", Cap(s->block, 1)}}},
+       {"entities",
+        {{{"type", "circle"},
+          {"center", {0.0, 0.0}},
+          {"radius", 1.0},
+          {"r_expr", "D / 2"}}}}});
+  s->boss = Add(s->doc, {{"type", "Extrude"},
+                         {"name", "Barb"},
+                         {"sketch_id", s->sketch},
+                         {"distance", 1.0},
+                         {"distance_expr", "L"},
+                         {"mode", "add"}});
+  s->seat = Add(s->doc,
+                {{"type", "Frame"},
+                 {"name", "seat"},
+                 {"kind", "from_element"},
+                 {"elements",
+                  {{{"feature_id", s->block}, {"element", Cap(s->boss, 1)}}}}});
+  REQUIRE(s->doc.Regenerate());
+  return s;
+}
+
+tmpl::Template SaveBarb(const Barb& b) {
+  tmpl::SaveSpec spec;
+  spec.name = "barb";
+  spec.featureIds = {b.sketch, b.boss, b.seat};
+  return tmpl::FromFeatures(b.doc, spec);
+}
+
+glm::dvec3 SeatOrigin(const Document& doc, uint64_t instance) {
+  std::string listing;
+  const Feature* f =
+      datumframe::Find(doc, {{"instance", instance}, {"name", "seat"}}, listing,
+                       /*published=*/true);
+  REQUIRE(f != nullptr);
+  return glm::dvec3(datumframe::Matrix(*f)[3]);
+}
+
+} // namespace
+
+TEST_CASE("a template's Frames are published by its instances, by the "
+          "template's names",
+          "[templates]") {
+  auto src = MakeBarb();
+  const tmpl::Template t = SaveBarb(*src);
+  REQUIRE(t.features.size() == 3);
+  CHECK(t.features[2]["type"] == "Frame");
+
+  Document doc;
+  doc.SetTemplatesRaw({t});
+  const uint64_t block = Block(doc, 60.0, 30.0, "20");
+  const uint64_t top =
+      Place(doc, t, {{"D", 8.0}, {"L", 12.0}},
+            {{"feature_id", block}, {"element", Cap(block, 1)}});
+  const uint64_t bottom =
+      Place(doc, t, {{"D", 6.0}, {"L", 5.0}},
+            {{"feature_id", block}, {"element", Cap(block, 0)}});
+  REQUIRE(doc.Regenerate());
+
+  // Each instance's seat stands at the end of ITS boss, its Z out of it.
+  const glm::dvec3 a = SeatOrigin(doc, top);
+  const glm::dvec3 b = SeatOrigin(doc, bottom);
+  CHECK_THAT(a.z, WithinRel(32.0, 1e-9));
+  CHECK_THAT(b.z, WithinRel(-5.0, 1e-9));
+  {
+    std::string listing;
+    const Feature* f = datumframe::Find(
+        doc, {{"instance", top}, {"name", "seat"}}, listing, true);
+    CHECK(glm::dvec3(datumframe::Matrix(*f)[2]).z > 0.999);
+    // By id, as a route's or a mate's stored anchor reads it.
+    CHECK(datumframe::FindById(doc, Instance(doc, top).IdOf(3)) == f);
+    CHECK(f->GetId() == Instance(doc, top).IdOf(3));
+    // Unpublished, the part's own anchors only.
+    CHECK(datumframe::Find(doc, json(f->GetId()), listing) == nullptr);
+    // The bare name is two Frames: refused, naming both.
+    CHECK_THROWS_WITH(datumframe::Find(doc, json("seat"), listing, true),
+                      ContainsSubstring("2 frames are named 'seat'"));
+  }
+  // A name the instance does not publish is refused, naming the ones it
+  // does; an instance the part does not have, naming the ones it has.
+  std::string listing;
+  CHECK_THROWS_WITH(
+      datumframe::Find(doc, {{"instance", top}, {"name", "port"}}, listing,
+                       true),
+      ContainsSubstring("publishes no Frame 'port' (it publishes 'seat')"));
+  CHECK_THROWS_WITH(datumframe::Find(doc,
+                                     {{"instance", 999999}, {"name", "seat"}},
+                                     listing, true),
+                    ContainsSubstring("no Template instance 999999"));
+  CHECK_THROWS_WITH(datumframe::Find(doc,
+                                     {{"instance", top}, {"frame", "seat"}},
+                                     listing, true),
+                    ContainsSubstring("unknown key 'frame'"));
+
+  SECTION("an update keeps the Frame's id by its name, wherever it moved") {
+    // Revision 2: a collar sketched beside the barb's and added after the
+    // boss moves the Frame from local 3 to 5.
+    auto src2 = MakeBarb();
+    size_t boss = 0;
+    REQUIRE(src2->doc.FindFeatureById(src2->boss, &boss) != nullptr);
+    src2->doc.InsertFeature(
+        DocumentIO::FeatureFromJson(
+            {{"type", "Sketch"},
+             {"name", "Collar"},
+             {"plane", Plane()},
+             {"face_ref",
+              {{"feature_id", src2->block}, {"element", Cap(src2->block, 1)}}},
+             {"entities",
+              {{{"type", "circle"},
+                {"center", {0.0, 0.0}},
+                {"radius", 1.0},
+                {"r_expr", "D"}}}}}),
+        boss);
+    const uint64_t sk2 = src2->doc.GetFeature(boss)->GetId();
+    const uint64_t collar = Add(src2->doc, {{"type", "Extrude"},
+                                            {"name", "Collar"},
+                                            {"sketch_id", sk2},
+                                            {"distance", 2.0},
+                                            {"mode", "add"}});
+    // Move the Frame after the collar.
+    size_t at = 0;
+    REQUIRE(src2->doc.FindFeatureById(src2->seat, &at) != nullptr);
+    src2->doc.AddFeature(src2->doc.RemoveFeature(at));
+    REQUIRE(src2->doc.Regenerate());
+    tmpl::SaveSpec spec;
+    spec.name = "barb";
+    spec.featureIds = {src2->sketch, src2->boss, sk2, collar, src2->seat};
+    tmpl::Template rev2 = tmpl::FromFeatures(src2->doc, spec);
+    rev2.revision = 2;
+    REQUIRE(rev2.features[4]["type"] == "Frame");
+    const uint64_t seatId = Instance(doc, top).IdOf(3);
+    REQUIRE(Instance(doc, top)
+                .UpdateTo(rev2, {}, [&] { return doc.AllocateId(); })
+                .empty());
+    REQUIRE(doc.Regenerate());
+    CHECK(Instance(doc, top).IdOf(5) == seatId);
+    // The extrude now at local 3 took no id a Frame held.
+    CHECK(Instance(doc, top).IdOf(3) != seatId);
+    CHECK_THAT(SeatOrigin(doc, top).z, WithinRel(32.0, 1e-9));
+  }
+
+  SECTION("a save and reopen publishes the same Frames, baked or not") {
+    for (const char* form : {"barb.json", "barb.lob"}) {
+      const fs::path path = TempPath(form);
+      REQUIRE(testio::Save(doc, path.string()));
+      auto back = testio::Load(path.string());
+      REQUIRE(back != nullptr);
+      // Before any regeneration: the directory form opened baked.
+      CHECK(SeatOrigin(*back, top) == a);
+      REQUIRE(back->Regenerate());
+      CHECK(SeatOrigin(*back, bottom) == b);
+      std::error_code ec;
+      fs::remove_all(path, ec);
+    }
+  }
+}
+
+TEST_CASE("a template refuses a Frame that would stand still and two Frames "
+          "of one name",
+          "[templates]") {
+  auto src = MakeBarb();
+  tmpl::Template t = SaveBarb(*src);
+  tmpl::Template still = t;
+  still.features[2] = {{"type", "Frame"},
+                       {"id", 3},
+                       {"name", "seat"},
+                       {"kind", "explicit"},
+                       {"origin", {0.0, 0.0, 10.0}}};
+  CHECK_THAT(tmpl::Validate(still),
+             ContainsSubstring("would stand at the same place in every "
+                               "instance, since it is placed by coordinates"));
+  still.features[2] = {{"type", "Frame"},
+                       {"id", 3},
+                       {"name", "seat"},
+                       {"kind", "offset"},
+                       {"offset", {0.0, 0.0, 10.0}}};
+  CHECK_THAT(tmpl::Validate(still),
+             ContainsSubstring("offset from the part's origin"));
+  tmpl::Template twice = t;
+  json second = t.features[2];
+  second["id"] = 4;
+  twice.features.push_back(second);
+  CHECK_THAT(tmpl::Validate(twice),
+             ContainsSubstring("two Frames are named 'seat'"));
+  // And the save says so: an explicit Frame of the source part.
+  const uint64_t fixed = Add(src->doc, {{"type", "Frame"},
+                                        {"name", "fixed"},
+                                        {"kind", "explicit"},
+                                        {"origin", {0.0, 0.0, 5.0}}});
+  REQUIRE(src->doc.Regenerate());
+  tmpl::SaveSpec spec;
+  spec.name = "barb";
+  spec.featureIds = {src->sketch, src->boss, fixed};
+  CHECK_THROWS_WITH(tmpl::FromFeatures(src->doc, spec),
+                    ContainsSubstring("placed by coordinates"));
 }

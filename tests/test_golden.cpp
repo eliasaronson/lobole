@@ -40,6 +40,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -934,6 +935,22 @@ void AssertMatchesExpect(const Document& doc, const nlohmann::json& expect,
         got.push_back({tf->templateName, tf->definition.revision,
                        tf->GetError().empty()});
     CHECK(got == expect.at("template_instances"));
+  }
+  // vNEXT: the Frames each instance publishes, by its name and the
+  // template's, and where they stand.
+  if (expect.contains("template_frames")) {
+    nlohmann::json got = nlohmann::json::array();
+    for (const auto& f : doc.GetFeatures())
+      if (const auto* tf = dynamic_cast<const TemplateFeature*>(f.get()))
+        for (const FrameFeature* fr : tf->PublishedFrames()) {
+          const glm::dvec3 o = fr->Origin();
+          got.push_back(
+              {tf->GetName(),
+               fr->GetName(),
+               {std::round(o.x * 1e6) / 1e6, std::round(o.y * 1e6) / 1e6,
+                std::round(o.z * 1e6) / 1e6}});
+        }
+    CHECK(got == expect.at("template_frames"));
   }
   AssertTolerances(doc, expect);
   AssertSheetMetal(doc, expect);

@@ -1337,6 +1337,11 @@
       "source": "tests/golden/v288-pattern-mirror-sources.json"
     },
     {
+      "design": "golden/vNEXT-template-frame",
+      "kind": "golden",
+      "source": "tests/golden/vNEXT-template-frame.json"
+    },
+    {
       "design": "generator/gear",
       "kind": "generator",
       "source": "generators/gear.py"

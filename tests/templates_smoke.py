@@ -8,6 +8,10 @@ values; the refusals, each naming what is accepted, and a refusal changes
 nothing; an upstream edit rebuilds both; a changed template marks them and
 nothing moves until update_template_instances; unlink keeps the geometry and
 the ids; the library exports, imports and survives a save and an open.
+A barb saved with its seat Frame and placed on a port face publishes the
+seat: a route takes it as a port, it keeps its id through an update, and it
+travels with the template through an export and an import
+(docs/modeling/templates.md#published-frames).
 """
 import math
 import os
@@ -60,6 +64,142 @@ def seat(d, body, face, name="Seat"):
         "type": "Extrude", "name": name, "sketch_id": sk, "distance": 1.0,
         "distance_expr": "B", "mode": "cut", "reversed": True})["id"]
     return sk, cut
+
+
+def near(a, b, tol=1e-6):
+    return all(abs(x - y) <= tol for x, y in zip(a, b))
+
+
+def barb_source(d):
+    """On a block: a boss D across and L long on its top, and the Frame
+    `seat` on the boss's end, +Z out of it, where a hose's end seats."""
+    d.call("set_variable", name="D", expression="8")
+    d.call("set_variable", name="L", expression="12")
+    blk = box(d, (-20, -20, 0), (40, 40, 10), "Src")["id"]
+    sk = d.call("add_feature", feature={
+        "type": "Sketch", "name": "Barb",
+        "plane": {"origin": [0, 0, 0], "normal": [0, 0, 1],
+                  "uAxis": [1, 0, 0]},
+        "face_ref": {"feature_id": blk, "element": f"{blk}/cap1"},
+        "entities": [{"type": "circle", "center": [0, 0], "radius": 1.0,
+                      "r_expr": "D / 2"}]})["id"]
+    boss = d.call("add_feature", feature={
+        "type": "Extrude", "name": "Barb", "sketch_id": sk, "distance": 1.0,
+        "distance_expr": "L", "mode": "add"})["id"]
+    seat = d.call("add_feature", feature={
+        "type": "Frame", "name": "seat", "kind": "from_element",
+        "elements": [{"feature_id": blk, "element": f"{boss}/cap1"}],
+        "route": {"bore_mm": 9.0}})["id"]
+    return blk, sk, boss, seat
+
+
+def published_frames(d, tmp):
+    d.call("new_project")
+    _, sk, boss, seat = barb_source(d)
+    fixed = d.call("add_feature", feature={
+        "type": "Frame", "name": "fixed", "kind": "explicit",
+        "origin": [0, 0, 30]})["id"]
+    refused(d, "save_template", "placed by coordinates", name="barb",
+            feature_ids=[sk, boss, fixed])
+    d.call("delete_feature", feature_id=fixed)
+    r = d.call("save_template", name="barb", feature_ids=[sk, boss, seat])
+    expect(set(p["name"] for p in r["template"]["parameters"])
+           == {"on", "D", "L"}, r)
+
+    # The pump: a block with the barb on its top, 40 high.
+    d.call("add_part", name="Pump")
+    pump_body = box(d, (-30, -30, 0), (60, 60, 40), "Pump")["id"]
+    barb = d.call("add_feature", feature={
+        "type": "Template", "template": "barb", "name": "Barb",
+        "on": {"feature_id": pump_body, "element": f"{pump_body}/cap1"},
+        "parameters": {"D": 8, "L": 12}})
+    expect(barb["regen"]["ok"], barb)
+    published = [f for f in barb["features"] if f["type"] == "Frame"]
+    expect([f["name"] for f in published] == ["seat"], barb)
+    seat_id = published[0]["id"]
+    fr = d.call("frame", frame={"instance": "Barb", "name": "seat"})
+    expect(near(fr["origin"], [0, 0, 52]) and near(fr["z"], [0, 0, 1]), fr)
+    expect(d.call("frame", frame=seat_id)["origin"] == fr["origin"],
+           "the seat by its id")
+    refused(d, "frame", "publishes no Frame 'port' (it publishes 'seat')",
+            frame={"instance": "Barb", "name": "port"})
+    refused(d, "frame", 'no Template instance "Barbs"',
+            frame={"instance": "Barbs", "name": "seat"})
+
+    d.call("add_part", name="Tank")
+    d.call("add_feature", feature={
+        "type": "Frame", "name": "inlet", "kind": "explicit",
+        "origin": [0, 0, 0], "z_axis": [0, 0, -1], "x_axis": [1, 0, 0],
+        "route": {"bore_mm": 12.0}})
+    d.call("add_assembly", name="Rig")
+    d.call("set_active_part", name="Rig")
+    pump = d.call("add_occurrence", part="Pump", fixed=True)["id"]
+    tank = d.call("add_occurrence", part="Tank", fixed=True,
+                  transform={"position": [300, 0, 200],
+                             "orientation": [0, 0, 0, 1]})["id"]
+    hose = {"kind": "hose", "od_mm": 10.0, "wall_mm": 2.0,
+            "min_bend_radius_mm": 40.0, "slack_pct": 5.0}
+
+    def nodes(name):
+        return [{"stop": {"occurrence": pump,
+                          "frame": {"instance": "Barb", "name": name}}},
+                {"stop": {"occurrence": tank, "frame": "inlet"}}]
+    refused(d, "add_route", "publishes no Frame 'port' (it publishes 'seat')",
+            name="Hose", nodes=nodes("port"), **hose)
+    expect(d.call("list_routes")["routes"] == [],
+           "a refused route added nothing")
+    rt = d.call("add_route", name="Hose", nodes=nodes("seat"), **hose)
+    expect(not rt.get("error"), rt)
+    expect(near(rt["nodes"][0]["at_mm"], [0, 0, 52]), rt["nodes"][0])
+
+    def port_z():
+        r = next(x for x in d.call("list_routes")["routes"]
+                 if x["name"] == "Hose")
+        expect(not r.get("error"), r)
+        return r["nodes"][0]["at_mm"][2]
+
+    # Revision 2: the boss 3 longer. The seat keeps its id through the
+    # update, and the route follows it out.
+    d.call("set_active_part", part=0)
+    row = next(f for f in d.call("get_state")["features"] if f["id"] == boss)
+    row["distance_expr"] = "L + 3"
+    d.call("modify_feature", feature_id=boss, feature={
+        k: v for k, v in row.items()
+        if k not in ("index", "error", "warning")})
+    r = d.call("save_template", name="barb", feature_ids=[sk, boss, seat],
+               replace=True)
+    expect(r["template"]["revision"] == 2, r)
+    d.call("set_active_part", name="Pump")
+    d.call("update_template_instances", all=True)
+    inst = rows(d)[0]
+    expect([e["id"] for e in inst["expanded"] if e["type"] == "Frame"]
+           == [seat_id], inst)
+    d.call("set_active_part", name="Rig")
+    expect(abs(port_z() - 55.0) < 1e-6, "the route follows the seat out")
+
+    # The template file travels: exported, imported into a fresh project,
+    # its seat published where it is placed.
+    path = os.path.join(tmp, "fittings.templates.json")
+    d.call("export_templates", path=path, names=["barb"])
+    proj = os.path.join(tmp, "rig.lob")
+    d.call("save_project", path=proj)
+    d.call("new_project")
+    expect(d.call("import_templates", path=path)["imported"] == ["barb"], "")
+    lib = d.call("list_templates", name="barb", definition=True)
+    expect(any(f["type"] == "Frame" and f["name"] == "seat"
+               for f in lib["templates"][0]["features"]), lib)
+    host = box(d, (0, 0, 0), (20, 20, 5), "Port")["id"]
+    d.call("add_feature", feature={
+        "type": "Template", "template": "barb", "name": "B2",
+        "on": {"feature_id": host, "element": f"{host}/cap1"},
+        "parameters": {"D": 6, "L": 4}})
+    fr = d.call("frame", frame={"instance": "B2", "name": "seat"})
+    expect(near(fr["origin"], [10, 10, 12]), fr)
+
+    # And the rig opens with its route on the seat, from baked geometry.
+    d.call("open_project", path=proj)
+    d.call("set_active_part", name="Rig")
+    expect(abs(port_z() - 55.0) < 1e-6, "opened, the route is on the seat")
 
 
 def main():
@@ -258,6 +398,7 @@ def main():
         d.call("undo")
         expect(d.call("delete_template", name="bearing seat") == {}, "")
         expect(all(x["template_changed"] is None for x in rows(d)), rows(d))
+        published_frames(d, tmp)
         print("templates_smoke: ok")
     finally:
         app.terminate()

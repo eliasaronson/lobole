@@ -129,6 +129,48 @@ to it (a relief sketched on the seat's floor) is saved with `feature_id` 0
 and found, when the instance expands, as the body that carries the name --
 which, the name being the instance's own, is one body.
 
+## Published frames
+
+A template may carry Frames, and its instances PUBLISH them: a barb brings
+the Frame where a hose's end seats, a connector its mating axis, so an
+assembly reaches them the way it reaches any Frame of the part. A published
+Frame is an expanded feature with an id of its own, named as the template
+names it, and an instance's `expanded` rows (`get_state`, `add_feature`)
+list it with `type: "Frame"`.
+
+- **Where it stands.** A template Frame is placed on what the template makes
+  or stands on: `from_element` on one of its faces or on the reference, or
+  `offset`/`through` from another of its Frames. One placed by coordinates
+  (`explicit`, an `offset` from the part origin, a `through` point given as
+  numbers) would stand at the same place in every instance, and two Frames
+  of one name could not be told apart from outside, so `tmpl::Validate`
+  refuses both, naming the Frame -- a save and a file alike.
+- **How an assembly names it.** `datumframe::Find` with `published`, what a
+  mate's connector, a route's stop and clip and the `frame` query use, finds
+  a published Frame by its id, by a name no other anchor of the part has,
+  or as `{instance: <id or name>, name: <the template's name for it>}`.
+  That form refuses an instance the part does not have, one suppressed or
+  in error, and a name the instance does not publish, naming the ones it
+  does. A bare name two instances share is refused, naming the ids. The
+  stored anchor is the id, so `assembly::ConnectorLocalFrame`,
+  `RouteSolve` and `mirror_of` resolve it with `datumframe::FindById`; an
+  anchor on an instance that is suppressed or did not build says so.
+- **Through an update.** `update_template_instances` gives a published
+  Frame the id the instance's Frame OF THAT NAME had, wherever the new
+  revision puts it, and gives no other feature an id a Frame held; a Frame
+  the revision renames or drops leaves the route or mate on it unresolved,
+  naming it.
+- **Opened from baked geometry**, nothing executes, and the bake holds no
+  datum: the open runs each instance that carries a Frame through
+  `TemplateFeature::ExecuteDatums`, which builds its features and executes
+  only its datums against the baked bodies, as it does the part's own
+  datums.
+- **A template file** (`export_templates`, `import_templates`) carries its
+  Frames as it carries any feature: a project imports a fittings file and
+  its instances publish what the file's templates hold. No library of
+  vendor parts ships with the app: a datasheet's numbers belong to the
+  project that read it.
+
 ## Revisions
 
 The library holds each template's latest revision; `save_template` with
@@ -179,8 +221,9 @@ the active part, in the document's order:
   it is `Top`/`Front`/`Right`; any other face or edge outside it `ref`;
 - refused, naming it: a feature that is suppressed or in error, an
   instance, a Derived (its snapshot is assets of this part), an Import (a
-  file), a Frame (a mate anchors to it by name, and nothing outside an
-  instance sees inside it), a feature outside the selection named by id
+  file), a Frame placed by coordinates or sharing another's name
+  ([published frames](#published-frames)), a feature outside the
+  selection named by id
   (select it too), a face made partly inside and partly outside the
   selection, a field that is not a literal or must not be driven, an
   expression reading a table (`lookup`: give the value a variable), a name
@@ -240,8 +283,12 @@ names following an upstream edit and a later feature on one's face, a
 changed template changing nothing until updated and the update keeping the
 names, unlink, the refusals, a save and reload in both file forms, a lost
 reference, a template standing on its own floor and taking a string, what a
-save refuses); `tests/templates_smoke.py` (the RPC surface end to end,
-headless); GUI `templates/*` and `defaults/template`; golden
+save refuses, a barb's seat Frame published by two instances, kept by name
+through an update and published again after a save and reopen in both
+forms); `tests/templates_smoke.py` (the RPC surface end to end,
+headless; a barb template on a pump's port face publishing its seat, a
+route taking it as a port and following it through an update, the file
+exported and imported); GUI `templates/*` and `defaults/template`; golden
 `v161-feature-template`. The pan/tilt head's bearing seats are instances of
 one template (`generators/pantilt/common.py`, `bearing_seat`).
 

@@ -265,7 +265,8 @@ static constexpr MethodDoc AssemblyMethods[] = {
     {"add_mate",
      "Add a mate {type: fastened|revolute|slider|cylindrical|planar|ball, "
      "a, b: connectors}. A connector is {occurrence: id|name, frame: <Frame "
-     "id|name of that part>} (v86 — the mate as DESIGNED: a bolt-circle "
+     "id|name of that part, or {instance, name}: one a Template instance "
+     "publishes>} (v86 — the mate as DESIGNED: a bolt-circle "
      "centre, a shaft axis; or a DatumPlane / DatumAxis of it, how a scan "
      "with no faces is mated: docs/modeling/README.md#datums-on-a-scan), "
      "{occurrence, face: {feature_id, element}, "
@@ -3723,14 +3724,16 @@ ParsedSetConnector ResolveConnectorForSetMate(ui::AppState& state,
                                     hasFrame ? "frames" : "faces");
   if (hasFrame) {
     const json& fv = c.at("frame");
-    if (!fv.is_number_unsigned() && !fv.is_string())
+    if (!fv.is_number_unsigned() && !fv.is_string() && !fv.is_object())
       throw std::runtime_error(
           prefix +
-          ": 'frame' is a Frame/DatumPlane/DatumAxis id or name; "
+          ": 'frame' is a Frame/DatumPlane/DatumAxis id or name, or "
+          "{instance, name} (a Frame a Template instance publishes); "
           "available connectors on '" +
           o->name + "': " + DescribeAvailableConnectors(*part));
     std::string frames;
-    const Feature* hit = datumframe::Find(*part, fv, frames);
+    const Feature* hit =
+        datumframe::Find(*part, fv, frames, /*published=*/true);
     if (hit == nullptr)
       throw std::runtime_error(
           prefix + ": no Frame, DatumPlane or DatumAxis " + fv.dump() +
@@ -6273,7 +6276,8 @@ std::optional<json> HandleAssemblyRpc(ui::AppState& state, const std::string& m,
         // has no faces to mate, is mated by
         // (docs/modeling/README.md#datums-on-a-scan).
         std::string frames;
-        const Feature* hit = datumframe::Find(*part, fv, frames);
+        const Feature* hit =
+            datumframe::Find(*part, fv, frames, /*published=*/true);
         if (hit == nullptr)
           throw std::runtime_error(
               "no Frame, DatumPlane or DatumAxis " + fv.dump() +

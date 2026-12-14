@@ -261,6 +261,24 @@ std::vector<uint64_t> LocalIds(const Template& t) {
   return out;
 }
 
+// Why the Frame `f` (its template JSON) would stand at the same place in
+// every instance -- placed in the part's coordinates, not on what the
+// template makes or stands on -- or empty.
+namespace {
+std::string PartPlaced(const json& f) {
+  const std::string kind = f.value("kind", std::string("explicit"));
+  if (kind == "explicit")
+    return "it is placed by coordinates (kind explicit)";
+  if (kind == "offset" && f.value("parent_id", uint64_t{0}) == 0)
+    return "it is offset from the part's origin";
+  if (kind == "through")
+    for (const char* key : {"origin", "toward", "beside"})
+      if (f.contains(key) && f.at(key).is_array())
+        return std::string("its point `") + key + "` is a coordinate";
+  return {};
+}
+} // namespace
+
 std::string Validate(const Template& t) {
   const ExpressionEngine& engine = ExpressionEngine::Default();
   if (t.name.empty())
@@ -313,6 +331,23 @@ std::string Validate(const Template& t) {
              std::to_string(k + 1) + " has id " +
              std::to_string(f.value("id", uint64_t{0})) +
              " (a template's features are numbered 1..N in order)";
+    // A Frame is PUBLISHED by name, one name, one Frame, standing where the
+    // instance does (docs/modeling/templates.md#published-frames).
+    if (f.at("type").get<std::string>() == "Frame") {
+      const std::string name = f.value("name", std::string{});
+      for (size_t e = 0; e < k; e++)
+        if (t.features[e].value("type", std::string{}) == "Frame" &&
+            t.features[e].value("name", std::string{}) == name)
+          return "template " + Quoted(t.name) + ": two Frames are named " +
+                 Quoted(name) +
+                 " (an instance publishes its Frames by name): rename one";
+      if (const std::string why = PartPlaced(f); !why.empty())
+        return "template " + Quoted(t.name) + ": Frame " + Quoted(name) +
+               " would stand at the same place in every instance, since " +
+               why +
+               ": make it from_element on a face the template makes "
+               "or stands on, or offset from such a Frame";
+    }
     std::vector<std::string> texts;
     CollectExprs(f, texts);
     for (const std::string& text : texts) {
@@ -823,9 +858,6 @@ void RefuseType(const Feature& f) {
     why = "it is a snapshot of another part, held as assets of this one";
   else if (type == "Import")
     why = "it reads a file on disk";
-  else if (type == "Frame")
-    why = "a mate anchors to a frame by name, and nothing outside an "
-          "instance can see the features inside it";
   if (!why.empty())
     throw std::runtime_error("a template cannot carry " + Quoted(f.GetName()) +
                              " (" + type + "): " + why);

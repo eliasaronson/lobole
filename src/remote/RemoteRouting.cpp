@@ -42,7 +42,8 @@ static constexpr MethodDoc RoutingMethods[] = {
      "line-arc-line on its former), a hose or a cable (`hose`/`cable`: "
      "the smooth run that bends least between its nodes, one cubic Hermite "
      "span between each two). `nodes` in order along "
-     "the run, each {stop: {occurrence: id|name, frame: id|name, "
+     "the run, each {stop: {occurrence: id|name, frame: id|name|{instance, "
+     "name} (one a Template instance publishes), "
      "inner_path?, swivel_deg?, about?}} -- a Frame of that part, the run "
      "passing through its origin along its Z (with `swivel_deg`, free to "
      "turn within that half-angle cone in degrees about Z, or within "
@@ -493,7 +494,8 @@ RouteNode ParseNode(ui::AppState& state, const AssemblyDocument& a,
       throw std::runtime_error(what + ": the part of '" + leaf->name +
                                "' is not loaded");
     std::string frames;
-    const Feature* hit = datumframe::Find(*part, b.at("frame"), frames);
+    const Feature* hit =
+        datumframe::Find(*part, b.at("frame"), frames, /*published=*/true);
     if (hit == nullptr)
       throw std::runtime_error(
           what + ": no Frame " + b.at("frame").dump() + " on the part of '" +
@@ -1517,7 +1519,8 @@ ui::ClipPart ClipPartArg(ui::AppState& state, const json& v,
     if (!v.contains(key))
       return 0;
     std::string frames;
-    const Feature* hit = datumframe::Find(*part, v.at(key), frames);
+    const Feature* hit =
+        datumframe::Find(*part, v.at(key), frames, /*published=*/true);
     if (hit == nullptr || dynamic_cast<const FrameFeature*>(hit) == nullptr)
       throw std::runtime_error(
           what + "." + key + ": no Frame " + v.at(key).dump() + " on " +

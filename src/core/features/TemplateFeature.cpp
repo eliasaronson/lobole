@@ -4,8 +4,10 @@
 #include "core/features/TemplateFeature.h"
 
 #include "core/Primitives.h"
+#include "core/features/FrameFeature.h"
 
 #include <algorithm>
+#include <map>
 #include <set>
 
 namespace {
@@ -123,8 +125,32 @@ TemplateFeature::UpdateTo(const tmpl::Template& next, const tmpl::Values& extra,
            " has parameters this instance gives no "
            "value: " +
            missing;
+  // A published Frame keeps its id BY NAME (a route or a mate stands on
+  // it), wherever the new revision puts it; an id a Frame held goes to no
+  // other feature. Every other feature keeps its id by its place.
+  std::map<std::string, uint64_t> frameIds;
+  std::set<uint64_t> heldByFrame;
+  for (const nlohmann::json& f : definition.features)
+    if (f.value("type", std::string{}) == "Frame") {
+      const uint64_t id = IdOf(f.value("id", uint64_t{0}));
+      frameIds[f.value("name", std::string{})] = id;
+      heldByFrame.insert(id);
+    }
+  std::vector<std::pair<uint64_t, uint64_t>> kept_ids;
+  for (const nlohmann::json& f : next.features) {
+    const uint64_t local = f.value("id", uint64_t{0});
+    uint64_t id = 0;
+    if (f.value("type", std::string{}) == "Frame") {
+      const auto it = frameIds.find(f.value("name", std::string{}));
+      id = it == frameIds.end() ? 0 : it->second;
+    } else if (const uint64_t have = IdOf(local); !heldByFrame.contains(have))
+      id = have;
+    if (id != 0)
+      kept_ids.emplace_back(local, id);
+  }
   definition = next;
   values = std::move(kept);
+  ids = std::move(kept_ids);
   AssignIds(allocate);
   return {};
 }
@@ -194,6 +220,51 @@ bool TemplateFeature::Execute(RegenContext& ctx) {
   }
   if (!warnings.empty())
     SetWarning(warnings);
+  return true;
+}
+
+std::vector<const FrameFeature*> TemplateFeature::PublishedFrames() const {
+  std::vector<const FrameFeature*> out;
+  if (IsSuppressed() || !GetError().empty())
+    return out;
+  for (const auto& f : m_expanded)
+    if (const auto* fr = dynamic_cast<const FrameFeature*>(f.get()))
+      out.push_back(fr);
+  return out;
+}
+
+bool TemplateFeature::ExecuteDatums(RegenContext& ctx) {
+  m_expanded.clear();
+  if (const std::string why = WhyIncomplete(); !why.empty()) {
+    SetError(why);
+    return false;
+  }
+  RegenContext inner = ctx;
+  inner.inner = &m_expanded;
+  for (size_t k = 0; k < definition.features.size(); k++) {
+    auto built = tmpl::BuildFeature(
+        definition, k, values, [this](uint64_t l) { return IdOf(l); },
+        tmpl::HostIn(ctx.bodies));
+    if (!built) {
+      m_expanded.clear();
+      SetError("template " + Quoted(templateName) + ": " + built.error());
+      return false;
+    }
+    m_expanded.push_back(std::move(*built));
+    Feature& f = *m_expanded.back();
+    if (!f.IsDatum())
+      continue;
+    inner.innerIndex = k;
+    f.ClearError();
+    if (!f.Execute(inner)) {
+      const std::string why = f.GetError();
+      m_expanded.clear();
+      SetError("template " + Quoted(templateName) + ": " + Quoted(f.GetName()) +
+               " (" + f.TypeName() +
+               "): " + (why.empty() ? std::string("did not resolve") : why));
+      return false;
+    }
+  }
   return true;
 }
 

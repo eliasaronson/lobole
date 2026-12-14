@@ -19,6 +19,7 @@
 #include "core/features/SketchFeature.h"
 #include "core/features/SnapHookFeature.h"
 #include "core/features/SplitFeature.h"
+#include "core/features/TemplateFeature.h"
 
 #include "common/Logger.h"
 #include "core/features/FoldFeature.h"
@@ -1108,7 +1109,17 @@ bool Document::RegenerateImpl(bool bumpVersionIfUnchanged) {
       size_t datums = 0;
       bool datumsOk = true;
       for (size_t i = 0; i < upTo; i++) {
-        if (!m_features[i]->IsDatum() || EffectiveSuppressed(i))
+        // A Template instance's Frames are datums too: the Frames it
+        // publishes (docs/modeling/templates.md#published-frames).
+        auto* instance = dynamic_cast<TemplateFeature*>(m_features[i].get());
+        const bool publishes =
+            instance != nullptr &&
+            std::any_of(instance->definition.features.begin(),
+                        instance->definition.features.end(),
+                        [](const nlohmann::json& f) {
+                          return f.value("type", std::string{}) == "Frame";
+                        });
+        if ((!m_features[i]->IsDatum() && !publishes) || EffectiveSuppressed(i))
           continue;
         m_features[i]->ClearError();
         RegenContext ctx{m_bodies,  m_features,
@@ -1118,6 +1129,11 @@ bool Document::RegenerateImpl(bool bumpVersionIfUnchanged) {
         ctx.print = m_print ? &*m_print : nullptr;
         ctx.printUp = PrintUp(m_printSettings);
         datums++;
+        if (publishes) {
+          if (!instance->ExecuteDatums(ctx))
+            datumsOk = false;
+          continue;
+        }
         if (!ExecuteNoting(*m_features[i], ctx)) {
           if (m_features[i]->GetError().empty())
             m_features[i]->SetError("regeneration failed");

@@ -9,6 +9,7 @@
 #include "core/features/DatumAxisFeature.h"
 #include "core/features/DatumPlaneFeature.h"
 #include "core/features/FrameFeature.h"
+#include "core/features/TemplateFeature.h"
 
 #include <cmath>
 #include <stdexcept>
@@ -63,33 +64,162 @@ const char* KindLabel(const Feature& f) {
   return "frame";
 }
 
+namespace {
+
+std::string Quoted(const std::string& s) { return "'" + s + "'"; }
+
+// The {instance, name} form.
+const Feature* FindPublished(const Document& part, const nlohmann::json& v) {
+  for (auto it = v.begin(); it != v.end(); ++it)
+    if (it.key() != "instance" && it.key() != "name")
+      throw std::runtime_error("a published frame is {instance, name}: the "
+                               "Template instance (id or name) and the "
+                               "template's name for its Frame; unknown key '" +
+                               it.key() + "'");
+  if (!v.contains("instance") || !v.contains("name") ||
+      !v.at("name").is_string() ||
+      !((v.at("instance").is_number_integer() &&
+         v.at("instance").get<int64_t>() > 0) ||
+        v.at("instance").is_string()))
+    throw std::runtime_error("a published frame is {instance: <id or name of "
+                             "a Template instance>, name: <its Frame's "
+                             "name>}");
+  const nlohmann::json& iv = v.at("instance");
+  const TemplateFeature* inst = nullptr;
+  std::string instances;
+  int named = 0;
+  for (const auto& f : part.GetFeatures()) {
+    const auto* t = dynamic_cast<const TemplateFeature*>(f.get());
+    if (t == nullptr)
+      continue;
+    instances += (instances.empty() ? "" : ", ") + std::to_string(t->GetId()) +
+                 " " + Quoted(t->GetName());
+    if ((iv.is_number_integer() && t->GetId() == iv.get<uint64_t>()) ||
+        (iv.is_string() && t->GetName() == iv.get<std::string>())) {
+      inst = inst == nullptr ? t : inst;
+      named++;
+    }
+  }
+  if (named > 1)
+    throw std::runtime_error(std::to_string(named) +
+                             " Template instances are named " + iv.dump() +
+                             ": pass the instance's id");
+  if (inst == nullptr)
+    throw std::runtime_error("no Template instance " + iv.dump() +
+                             " in this part (" +
+                             (instances.empty() ? std::string("it has none")
+                                                : "it has " + instances) +
+                             ")");
+  if (inst->IsSuppressed())
+    throw std::runtime_error("Template instance " + Quoted(inst->GetName()) +
+                             " is suppressed, and publishes nothing");
+  if (!inst->GetError().empty())
+    throw std::runtime_error("Template instance " + Quoted(inst->GetName()) +
+                             " did not build (" + inst->GetError() +
+                             "), and publishes nothing");
+  const std::string want = v.at("name").get<std::string>();
+  std::string names;
+  for (const FrameFeature* fr : inst->PublishedFrames()) {
+    if (fr->GetName() == want)
+      return fr;
+    names += (names.empty() ? "" : ", ") + Quoted(fr->GetName());
+  }
+  throw std::runtime_error(
+      "Template instance " + Quoted(inst->GetName()) + " publishes no Frame " +
+      Quoted(want) + " (" +
+      (names.empty() ? std::string("it publishes none: a template publishes "
+                                   "the Frames saved in it")
+                     : "it publishes " + names) +
+      ")");
+}
+
+} // namespace
+
 const Feature* Find(const Document& part, const nlohmann::json& v,
-                    std::string& listing) {
+                    std::string& listing, bool published) {
+  if (published && v.is_object())
+    return FindPublished(part, v);
   const Feature* hit = nullptr;
   std::string named; // the ids of every anchor called `v`
   int nNamed = 0;
   listing.clear();
-  for (const auto& f : part.GetFeatures()) {
-    if (!IsAnchor(*f))
-      continue;
-    if (v.is_number_integer() && f->GetId() == v.get<uint64_t>())
-      hit = f.get();
-    if (v.is_string() && f->GetName() == v.get<std::string>()) {
+  const auto consider = [&](const Feature& f, const TemplateFeature* owner) {
+    if (v.is_number_integer() && f.GetId() == v.get<uint64_t>())
+      hit = &f;
+    if (v.is_string() && f.GetName() == v.get<std::string>()) {
       if (!hit)
-        hit = f.get();
-      named += (nNamed++ ? ", " : "") + std::to_string(f->GetId());
+        hit = &f;
+      named += (nNamed++ ? ", " : "") + std::to_string(f.GetId());
     }
     if (!listing.empty())
       listing += ", ";
-    listing += std::to_string(f->GetId()) + " (" + f->GetName() + ", " +
-               KindLabel(*f) + ")";
+    listing += std::to_string(f.GetId()) + " (" + f.GetName() +
+               (owner ? " in " + Quoted(owner->GetName()) : std::string()) +
+               ", " + KindLabel(f) + ")";
+  };
+  for (const auto& f : part.GetFeatures()) {
+    if (published)
+      if (const auto* t = dynamic_cast<const TemplateFeature*>(f.get()))
+        for (const FrameFeature* fr : t->PublishedFrames())
+          consider(*fr, t);
+    if (IsAnchor(*f))
+      consider(*f, nullptr);
   }
   // A name names one anchor (docs/scripting/rpc.md#a-name-names-one-thing).
   if (nNamed > 1)
-    throw std::runtime_error(std::to_string(nNamed) + " frames are named '" +
-                             v.get<std::string>() + "' (ids " + named +
-                             "), so the name does not say which: pass the id");
+    throw std::runtime_error(
+        std::to_string(nNamed) + " frames are named '" + v.get<std::string>() +
+        "' (ids " + named + "), so the name does not say which: pass the id" +
+        (published ? std::string(", or {instance, name} for one a Template "
+                                 "instance publishes")
+                   : std::string()));
   return hit;
+}
+
+const Feature* FindById(const Document& part, uint64_t id) {
+  if (const Feature* f = part.FindFeatureById(id))
+    return IsAnchor(*f) ? f : nullptr;
+  for (const auto& f : part.GetFeatures())
+    if (const auto* t = dynamic_cast<const TemplateFeature*>(f.get()))
+      for (const FrameFeature* fr : t->PublishedFrames())
+        if (fr->GetId() == id)
+          return fr;
+  return nullptr;
+}
+
+std::vector<const Feature*> Frames(const Document& part) {
+  std::vector<const Feature*> out;
+  for (const auto& f : part.GetFeatures()) {
+    if (f->IsSuppressed())
+      continue;
+    if (const auto* t = dynamic_cast<const TemplateFeature*>(f.get()))
+      for (const FrameFeature* fr : t->PublishedFrames())
+        out.push_back(fr);
+    if (dynamic_cast<const FrameFeature*>(f.get()) != nullptr)
+      out.push_back(f.get());
+  }
+  return out;
+}
+
+std::string WhyNotPublished(const Document& part, uint64_t id) {
+  for (const auto& f : part.GetFeatures()) {
+    const auto* t = dynamic_cast<const TemplateFeature*>(f.get());
+    if (t == nullptr)
+      continue;
+    bool owns = false;
+    t->VisitOwnedIds([&](uint64_t o) { owns = owns || o == id; });
+    if (!owns)
+      continue;
+    if (t->IsSuppressed())
+      return "Template instance " + Quoted(t->GetName()) +
+             ", which publishes it, is suppressed";
+    if (!t->GetError().empty())
+      return "Template instance " + Quoted(t->GetName()) +
+             ", which publishes it, did not build: " + t->GetError();
+    return "Template instance " + Quoted(t->GetName()) +
+           " owns it, but it is no Frame the instance publishes";
+  }
+  return {};
 }
 
 std::optional<glm::dmat4> JointFaceFrame(const CADShape& shape, int faceIndex,
