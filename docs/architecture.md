@@ -203,7 +203,10 @@ The numbers were measured on this 22-core, 30 GB machine.
   leaked claim cannot stop every build; `LOBOLE_MEM_WAIT=0` skips it.
   Long-lived app instances claim nothing: they idle, and what they use is
   already out of what is free. With builds taking turns, up to four
-  worktree agents run at once (`tests/memory_claims_smoke.py`).
+  worktree agents run at once (`tests/memory_claims_smoke.py`, which reads
+  a meminfo of its own through `LOBOLE_MEMINFO`: against the real one it
+  waited "with nothing claimed" whenever other builds left the machine
+  under two compilers' worth free).
 - **One way to build, and one to test, under a lock**
   (`tools/build-lock.sh`). `tools/build.sh` builds with an exclusive `flock`
   on the build directory. `tools/merge-branch.sh` takes the same lock before

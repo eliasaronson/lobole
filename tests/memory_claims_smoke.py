@@ -28,24 +28,20 @@ def fail(msg):
     sys.exit(1)
 
 
+# The machine the test sees: a meminfo file of its own (LOBOLE_MEMINFO), not
+# /proc/meminfo. Read from the real one, "nothing claimed: no wait" waited
+# whenever other builds left under two compilers' worth free.
+TOTAL_MB = 65536
+AVAIL_MB = 65536
+
+
 def total_mb():
-    with open("/proc/meminfo") as f:
-        for line in f:
-            if line.startswith("MemTotal:"):
-                return int(line.split()[1]) // 1024
-    fail("no MemTotal in /proc/meminfo")
-
-
-def avail_mb():
-    with open("/proc/meminfo") as f:
-        for line in f:
-            if line.startswith("MemAvailable:"):
-                return int(line.split()[1]) // 1024
-    fail("no MemAvailable in /proc/meminfo")
+    return TOTAL_MB
 
 
 def build_jobs(claims, **env):
     e = dict(os.environ, LOBOLE_CLAIMS_DIR=str(claims),
+             LOBOLE_MEMINFO=str(claims / ".meminfo"),
              LOBOLE_MEM_RESERVE_MB="0", LOBOLE_MEM_WAIT_STEP_S="1")
     e.pop("LOBOLE_MEM_WAIT", None)
     e.update({k: str(v) for k, v in env.items()})
@@ -60,11 +56,11 @@ def claim(claims, pid, mem_mb, what):
 
 
 def main():
-    if not pathlib.Path("/proc/meminfo").exists():
-        print("SKIP: no /proc/meminfo")
-        sys.exit(77)
     with tempfile.TemporaryDirectory() as tmp:
         claims = pathlib.Path(tmp)
+        (claims / ".meminfo").write_text(
+            f"MemTotal: {TOTAL_MB * 1024} kB\n"
+            f"MemAvailable: {AVAIL_MB * 1024} kB\n")
 
         # Nothing claimed: no wait, at least one job.
         r, took = build_jobs(claims)
@@ -124,15 +120,15 @@ def main():
             holder.wait()
 
         # Two processes running claim_jobs at the same instant serialize under
-        # .claim.lock: a holder leaves `cap` MB of RAM budget (well below real
-        # MemAvailable so this passes even beside other builds), and each child
+        # .claim.lock: a holder leaves `cap` MB of RAM budget, and each child
         # needs `slice_mb > cap / 2`, so the second must wait for the first.
-        cap = max(600, min(avail_mb() // 2, 4096))
+        cap = 4096
         slice_mb = cap * 2 // 3
         holder = subprocess.Popen(["sleep", "60"])
         try:
             claim(claims, holder.pid, total_mb() - cap, "background cap")
             e = dict(os.environ, LOBOLE_CLAIMS_DIR=str(claims),
+                     LOBOLE_MEMINFO=str(claims / ".meminfo"),
                      LOBOLE_MEM_RESERVE_MB="0", LOBOLE_MEM_WAIT_STEP_S="1",
                      LOBOLE_MIN_JOBS="1", LOBOLE_MEM_WAIT_S="60")
             e.pop("LOBOLE_MEM_WAIT", None)

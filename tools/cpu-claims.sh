@@ -102,7 +102,12 @@ mem_reserve_mb() { # what stays free for the person at the machine
 }
 
 _mem_kb() { # "available_kb total_kb"
-  if [ "$(uname -s)" = Darwin ]; then
+  # $LOBOLE_MEMINFO names a file in /proc/meminfo's form to read instead: a
+  # test of the claim logic must not depend on what the machine has free.
+  if [ -n "${LOBOLE_MEMINFO:-}" ]; then
+    awk '/MemAvailable/ {a = $2} /MemTotal/ {t = $2} END {print a, t}' \
+      "$LOBOLE_MEMINFO"
+  elif [ "$(uname -s)" = Darwin ]; then
     local page free_pages
     page="$(sysctl -n hw.pagesize)"
     free_pages="$(vm_stat | awk '/Pages (free|inactive|speculative|purgeable)/ {gsub(/\./, "", $NF); n += $NF} END {print n}')"
