@@ -606,6 +606,17 @@ reading `stages.current()`), both bounded optionally by `cap_s` seconds.
   into the active stage's `failures`, failing its receipt, exit code, and next
   run's freshness. The pipeline writes `<out>/<name>.json` and ends
   `<out>/<name>.log` with `done` or `failed`.
+- **What a step cost.** `with st.step(name):` records the step's
+  `wall_s`, the CPU the app spent in it (`app_cpu_s`, every thread, read
+  from `/proc` for the pid `ping` names), this script's own (`py_cpu_s`)
+  and the host's one-minute `load` as it began. A step that took longer
+  on a loaded machine with the same CPU did the same work; one whose CPU
+  grew does more.
+- **Saved once built.** A stage's project is saved once no heavy feature
+  builds off the frame (`background_jobs` holds no `feature` job): saved
+  while one builds, the part holds no baked geometry for it, and the next
+  stage to open or import it builds it again
+  ([heavy features](../ui/long-operations.md#heavy-features)).
 - **A copied output directory is still fresh.** A receipt names its saved
   project relative to `<out>` (`output_file.path`, `outputs.saves`), and the
   project's stamp is its files' names, sizes and modification times, which

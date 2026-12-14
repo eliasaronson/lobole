@@ -576,9 +576,42 @@ class StageContext:
                           f"{bf.get('method', '?')}",
                           str(bf.get("error", bf)))
 
+    def _app_pid(self) -> int | None:
+        """The pid of the instance this stage drives (`ping`), or None."""
+        if not hasattr(self, "_pid"):
+            self._pid = None
+            try:
+                self._pid = int(self.app.ping()["pid"])
+            except Exception:  # noqa: BLE001 -- timing is best effort
+                self._pid = None
+        return self._pid
+
+    def _app_cpu_s(self) -> float | None:
+        """The app's CPU time so far (user + system, every thread), read from
+        /proc; None where there is none to read."""
+        pid = self._app_pid()
+        if pid is None:
+            return None
+        try:
+            with open(f"/proc/{pid}/stat", encoding="ascii") as f:
+                fields = f.read().rsplit(")", 1)[1].split()
+            # utime and stime are fields 14 and 15 of stat(5), counted from
+            # the one after the command's closing parenthesis as 3
+            ticks = int(fields[11]) + int(fields[12])
+            return ticks / os.sysconf("SC_CLK_TCK")
+        except (OSError, ValueError, IndexError):
+            return None
+
     @contextmanager
     def step(self, name: str):
+        """Times a step: its wall clock, the CPU the app spent in it
+        (`app_cpu_s`, every thread) and this script's (`py_cpu_s`), and the
+        host's 1-minute load as it started, so a slow step on a loaded
+        machine can be told from one that does more work."""
         t0 = time.monotonic()
+        app0 = self._app_cpu_s()
+        py0 = time.process_time()
+        load = os.getloadavg()[0] if hasattr(os, "getloadavg") else None
         ok = True
         try:
             yield
@@ -586,8 +619,16 @@ class StageContext:
             ok = False
             raise
         finally:
-            wall_s = round(time.monotonic() - t0, 3)
-            self._steps.append({"step": name, "wall_s": wall_s, "ok": ok})
+            row: dict[str, Any] = {
+                "step": name, "wall_s": round(time.monotonic() - t0, 3),
+                "ok": ok,
+                "py_cpu_s": round(time.process_time() - py0, 3)}
+            app1 = self._app_cpu_s()
+            if app0 is not None and app1 is not None:
+                row["app_cpu_s"] = round(app1 - app0, 3)
+            if load is not None:
+                row["load"] = round(load, 1)
+            self._steps.append(row)
 
     def hashes(
         self,
@@ -2357,6 +2398,25 @@ def _empty_failed_receipt(
     }
 
 
+def _wait_for_feature_builds(app: App, st: StageContext,
+                             deadline_s: float = 3600.0) -> None:
+    """Waits until no `feature` job runs (the heavy features an edit or
+    the open left building); a deadline passed fails the stage rather than
+    save the parts unbaked."""
+    t0 = time.monotonic()
+    while True:
+        jobs = [j for j in app.background_jobs()["jobs"]
+                if j["kind"] == "feature"]
+        if not jobs:
+            return
+        if time.monotonic() - t0 > deadline_s:
+            st.fail("save", "heavy features still building after "
+                    f"{deadline_s:g} s: " + ", ".join(j["label"]
+                                                      for j in jobs))
+            return
+        time.sleep(0.5)
+
+
 def _finalize_build_receipt(
     *,
     stage_name: str,
@@ -2381,7 +2441,12 @@ def _finalize_build_receipt(
     if st.standing != "failed" and saves_p is not None:
         saves_p.parent.mkdir(parents=True, exist_ok=True)
         assert app is not None
-        app.save_project(path=str(saves_p), force=True)
+        # Saved while a heavy feature still builds off the frame, a part
+        # holds no baked geometry for it, and the next stage to open or
+        # import it builds it again (docs/ui/long-operations.md#heavy-features).
+        _wait_for_feature_builds(app, st)
+        if st.standing != "failed":
+            app.save_project(path=str(saves_p), force=True)
 
     if app is not None:
         outputs = _safe_input_hashes(app, saves_p, st, receipt_path.parent)
