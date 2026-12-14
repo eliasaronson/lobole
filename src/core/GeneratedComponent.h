@@ -38,7 +38,7 @@ inline std::string RecipeHash(const Document& doc) {
 }
 inline Json Revision(const Document& doc) {
   return {{"instance", doc.InstanceId()},
-          {"version", doc.Version()},
+          {"version", doc.Revision()},
           {"recipe_hash", RecipeHash(doc)}};
 }
 inline bool Modified(const Document& doc) {

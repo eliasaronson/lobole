@@ -615,7 +615,7 @@ ComponentGenerator ComponentGeneratorOf(const json& stamp) {
 
 // generated::Revision as its struct.
 ComponentRevision ComponentRevisionOf(const Document& part) {
-  return ComponentRevision{part.InstanceId(), part.Version(),
+  return ComponentRevision{part.InstanceId(), part.Revision(),
                            generated::RecipeHash(part)};
 }
 
@@ -1088,7 +1088,7 @@ std::optional<json> HandleProjectRpc(ui::AppState& state, const std::string& m,
         ValidationRevisionRow& row = out.revision.emplace_back();
         row.id = slot.id;
         row.instance = part->InstanceId();
-        row.version = part->Version();
+        row.version = part->Revision();
       } else if (const auto* assembly = ui::AssemblyDocById(state, slot.id)) {
         for (const auto& occurrence : assembly->GetOccurrences())
           // the live part: whether it exists at all

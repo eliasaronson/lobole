@@ -3275,6 +3275,19 @@ RemoteServer::RunDebugFault(ui::AppState& state, const remote::RpcParams& p) {
   throw std::runtime_error("debug_fault: no kind '" + kind + "'");
 }
 
+// A refused batch whose calls pushed nothing edited nothing (a batch's calls
+// edit through the histories): its deferred regeneration rebuilt the part
+// as it stood, which reads the revision it had
+// (docs/scripting/rpc.md#a-refused-call-changes-nothing).
+static void KeepRevisionIfUntouched(ui::AppState& state, const EditMarks& marks,
+                                    const std::string& undone) {
+  if (undone.empty() && state.document &&
+      state.document.get() == marks.document && state.commands &&
+      state.commands.get() == marks.commands &&
+      state.commands->UndoDepth() == marks.commandDepth)
+    state.document->RestoredTo(marks.revision);
+}
+
 remote::BatchAnswer RemoteServer::RunBatch(ui::AppState& state,
                                            remote::RpcParams& p) {
   // One transaction, one regeneration, one undo step
@@ -3640,6 +3653,7 @@ remote::BatchAnswer RemoteServer::RunBatch(ui::AppState& state,
     // ...and the drawing's and the job's: every snapshot history the
     // calls pushed onto.
     const std::string undone = RollBackEdits(state, marks);
+    KeepRevisionIfUntouched(state, marks, undone);
     const std::string message =
         fatal + ". The batch was rolled back: " +
         (undone.empty() ? std::string("nothing had changed") : undone) +
@@ -3717,6 +3731,7 @@ remote::BatchAnswer RemoteServer::RunBatch(ui::AppState& state,
     }
     diagnostic["observed"] = why;
     const std::string undone = RollBackEdits(state, marks);
+    KeepRevisionIfUntouched(state, marks, undone);
     std::string message = "batch rolled back (rollback_on '" +
                           p.at("rollback_on").get<std::string>() + "'): ";
     for (size_t i = 0; i < why.size(); i++)
@@ -4032,6 +4047,7 @@ EditMarks MarkEdits(const ui::AppState& state, bool forRollback) {
   marks.document = state.document.get();
   marks.commands = state.commands.get();
   marks.commandDepth = state.commands ? state.commands->UndoDepth() : 0;
+  marks.revision = state.document ? state.document->Revision() : 0;
   marks.assembly = state.assembly.get();
   marks.assemblyUndo = state.assemblyHistory.undo.size();
   marks.drawing = state.drawing.get();
@@ -4074,8 +4090,8 @@ EditMarks MarkEdits(const ui::AppState& state, bool forRollback) {
       marks.stashedStacks.push_back(
           {slot.id, slot.doc.get(), slot.commands.get(),
            slot.commands ? slot.commands->UndoDepth() : 0,
-           slot.commands ? slot.commands->MarkRedo()
-                         : CommandStack::RedoMark{}});
+           slot.commands ? slot.commands->MarkRedo() : CommandStack::RedoMark{},
+           slot.doc->Revision()});
     }
   return marks;
 }
@@ -4123,8 +4139,14 @@ std::string RollBackEdits(ui::AppState& state, const EditMarks& marks) {
   }
   // The redo the call's first edit cleared. Only where the stack is back at
   // its mark: a call that undid below it moved entries the mark never saw.
-  if (partMarked && state.commands->UndoDepth() == marks.commandDepth)
+  if (partMarked && state.commands->UndoDepth() == marks.commandDepth) {
     state.commands->RestoreRedo(marks.commandRedo);
+    // The part is as it stood, so it reads the revision it had: the edit's
+    // regeneration and its undo's moved Version(), which no caller should
+    // see as a change (docs/scripting/rpc.md#a-refused-call-changes-nothing).
+    if (undone > 0 || varsUndone > 0)
+      state.document->RestoredTo(marks.revision);
+  }
   if (undone > 0)
     what.push_back(std::to_string(undone) + " edit(s) undone");
   if (varsUndone > 0)
@@ -4142,13 +4164,17 @@ std::string RollBackEdits(ui::AppState& state, const EditMarks& marks) {
       if (m.slot == slot.id && m.document == slot.doc.get() &&
           (m.commands == slot.commands.get() || m.commands == nullptr)) {
         const size_t depth = m.commands ? m.depth : 0;
-        if (const size_t n = slot.commands->RollbackSince(depth, *slot.doc)) {
+        const size_t n = slot.commands->RollbackSince(depth, *slot.doc);
+        if (n > 0) {
           what.push_back(std::to_string(n) + " edit(s) on '" + slot.name +
                          "' undone");
           restoredSlots.push_back(slot.id);
         }
-        if (m.commands && slot.commands->UndoDepth() == depth)
+        if (m.commands && slot.commands->UndoDepth() == depth) {
           slot.commands->RestoreRedo(m.redo);
+          if (n > 0 || varsUndone > 0)
+            slot.doc->RestoredTo(m.revision);
+        }
       }
   }
   // A simulation edited behind the active tab: its document as marked, and

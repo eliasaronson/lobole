@@ -137,6 +137,9 @@ struct EditMarks {
   const void* commands = nullptr;
   size_t commandDepth = 0;
   CommandStack::RedoMark commandRedo;
+  // The active part's Revision(): what a rollback leaves it reading
+  // (Document::RestoredTo), so a refused call moves no revision.
+  uint64_t revision = 0;
   const void* assembly = nullptr;
   size_t assemblyUndo = 0;
   std::vector<AssemblyDocument> assemblyRedo;
@@ -171,6 +174,7 @@ struct EditMarks {
     const void* commands = nullptr;
     size_t depth = 0;
     CommandStack::RedoMark redo;
+    uint64_t revision = 0;
   };
   std::vector<StashedStack> stashedStacks;
   // The simulation tabs behind the active one, which an RPC edits without

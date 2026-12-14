@@ -898,7 +898,7 @@ def run_action(src, act, ctx, record=True):
     except (ConnectionError, OSError) as e:
         return outcome("finding", "crash", f"{method}: {e}"), "restart"
     except Refused as e:
-        return judge_refusal(src, e, batch, ctx)
+        return judge_refusal(src, e, ctx)
     try:
         result = judge_accepted(src, act, answer, ctx, record)
     except TimeoutError as e:
@@ -946,12 +946,7 @@ def run_action(src, act, ctx, record=True):
     return result, None
 
 
-# What a call that edited and then refused says of its rollback
-# (RemoteUiActions.cpp's rolledBack).
-ROLLED_BACK = "The call was rolled back ("
-
-
-def judge_refusal(src, e, batch, ctx):
+def judge_refusal(src, e, ctx):
     diag = getattr(e, "diagnostic", None) or {}
     msg = _message(e)
     if diag.get("code") == "internal" or fd._deep_internal(diag):
@@ -959,19 +954,17 @@ def judge_refusal(src, e, batch, ctx):
     bad = judge_message(msg)
     if bad:
         return outcome("finding", bad, msg), "rebuild"
-    # A refused call changes nothing. A batch's rollback is its edits and
-    # their undo, so its revision moves; what it holds must not. So is a
-    # single call's that edited and then refused, which says so (an edit to
-    # a route's output part,
-    # docs/scripting/rpc.md#a-refused-call-changes-nothing).
-    rolled_back = batch or ROLLED_BACK in msg
+    # A refused call changes nothing, the revision included: a call that
+    # edited and then refused -- a batch's, or a single call's that says so
+    # (an edit to a route's output part) -- is rolled back, and the part
+    # reads the revision it had
+    # (docs/scripting/rpc.md#a-refused-call-changes-nothing).
     try:
         st, now = bodies_of(src)
     except (ConnectionError, OSError) as x:
         return outcome("finding", "crash", f"get_state: {x}"), "restart"
     changed = None
-    if not rolled_back and \
-            st.get("revision", {}).get("version") != ctx.revision:
+    if st.get("revision", {}).get("version") != ctx.revision:
         changed = (f"the revision moved from {ctx.revision} to "
                    f"{st.get('revision', {}).get('version')}")
     elif len(st.get("features", [])) != ctx.features:
@@ -986,10 +979,6 @@ def judge_refusal(src, e, batch, ctx):
         return outcome("fail", "refusal_changed",
                        f"refused ({msg}) but changed the part: {changed}"), \
             "rebuild"
-    # A batch's rollback moved the revision (above): the next single call is
-    # judged from where it now stands, or its honest refusal reads as one
-    # that changed the part.
-    ctx.revision = st.get("revision", {}).get("version")
     return outcome("refuse", "", msg), None
 
 
@@ -2120,13 +2109,20 @@ def self_test():
     expect("a refusal", {"add_feature": refuse}, "refuse")
 
     def edit_then_refuse(params, state):
-        state["revision"]["version"] += 2
         raise Refused("this part is the output of route 2: an edit here "
                       "would be lost at its next solve. The call was rolled "
                       "back (1 edit(s) undone), so the document is as it "
                       "was.", {"code": "invalid_argument"})
     expect("a refusal that rolled its edit back", {
         "add_feature": edit_then_refuse}, "refuse")
+
+    def roll_back_moved(params, state):
+        state["revision"]["version"] += 2
+        raise Refused("refused. The call was rolled back (1 edit(s) "
+                      "undone), so the document is as it was.",
+                      {"code": "invalid_argument"})
+    expect("a rollback that moved the revision", {
+        "add_feature": roll_back_moved}, "fail", "refusal_changed")
 
     def roll_back_short(params, state):
         state["revision"]["version"] += 2
@@ -2250,7 +2246,7 @@ def self_test():
         return 1
     print("action_matrix self-test: a pass, a refusal, a refusal that moved "
           "the revision, one that rolled its edit back (and one whose "
-          "rollback left a feature), a broken feature, a caught OSD_SIGSEGV, a silent "
+          "rollback left a feature or moved the revision), a broken feature, a caught OSD_SIGSEGV, a silent "
           "message, a hole that added and an undo that did not undo were each "
           "judged right; swapped ordinal pieces are no regression, a lost "
           "pass and an unknown finding are; a family's close members in two "

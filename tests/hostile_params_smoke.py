@@ -506,8 +506,10 @@ class Sweep:
         end = self.world.cheap()
         self.open_fixture()
         self.world.settle()
+        # (the revision names the document instance, which the reopen
+        # replaces: the probes compare it, not this)
         return [x for x in changed(end, self.world.cheap())
-                if not x.startswith(("app:", "cwd:"))]
+                if not x.startswith(("app:", "cwd:", "revision:"))]
 
     def use_tab(self, tab):
         if tab != self.tab:

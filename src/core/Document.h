@@ -755,6 +755,24 @@ public:
   // render meshes without observing individual edits.
   uint64_t Version() const { return m_version; }
 
+  // The version a reader is told (`revision.version`, remote::PartRevision):
+  // Version(), except after a refused call's rollback put the part back as
+  // it stood at an earlier revision -- then that one, so a refusal moves
+  // nothing a caller keys on
+  // (docs/scripting/rpc.md#a-refused-call-changes-nothing). Version()
+  // itself moves on, so no cache keyed on it serves the state the rollback
+  // replaced; the two meet again at the next regeneration, past every
+  // number the rolled-back edits used.
+  uint64_t Revision() const {
+    return m_version == m_restoredAt ? m_restoredAs : m_version;
+  }
+  // A rollback left the part as it stood at `revision` (a Revision() read
+  // before the call).
+  void RestoredTo(uint64_t revision) {
+    m_restoredAt = m_version;
+    m_restoredAs = revision;
+  }
+
   // Whether the document has changed since it was saved, as one number: it
   // moves on every regeneration AND on every edit to saved state that
   // regenerates nothing — a tolerance, the units, the tube or print process,
@@ -1023,6 +1041,10 @@ private:
   // Handed out once per instance by NextInstanceId(); see InstanceId().
   const uint64_t m_instanceId = NextInstanceId();
   uint64_t m_nextId = 1;
+  // RestoredTo: the Version() a rollback ended at and the revision it
+  // restored (transient: a copy, a load and a new document start without).
+  uint64_t m_restoredAt = 0;
+  uint64_t m_restoredAs = 0;
   // Sets one of the two rollback markers, clamping "at or past the end" to
   // -1, and regenerates when it actually moved. Shared so the transient
   // marker cannot drift from the persisted one's rules.

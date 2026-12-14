@@ -615,7 +615,12 @@ its G-code and then answered "unknown parameter '_timeout'". So:
   the entries it clears while a `CommandStack::RedoMark` is alive; a
   snapshot history's redo is copied). The project's saved state is put
   back too — every tab saved before the call, since a
-  project edit regenerates them all; the refusal says so ("The call was
+  project edit regenerates them all — and so is each part's revision: the
+  edit's regeneration and its undo's moved `Version()`, but the part is as
+  it stood, so it reads the revision it had (`Document::Revision`, which
+  `get_state`, the [revision guard](#the-revision-guard) and a snapshot
+  read; `Version()` itself moves on, so no cache serves the state the
+  rollback replaced). The refusal says so ("The call was
   rolled back (1 edit(s) undone and the project variables restored), so the
   document is as it was."). `batch` uses the same marks. It covers what goes
   through those histories: an edit made outside them (a field set directly
@@ -1427,7 +1432,8 @@ active part's before the handler runs, and refuses `stale_revision` (naming
 the current revision, and why: another part, another server session, the
 part reopened or replaced, or regenerated since) when they differ. `version`
 moves on every regeneration, so an edit that rebuilds nothing — a tolerance,
-a comment — does not invalidate a reading. A guarded call answers with the
+a comment — does not invalidate a reading; a refused call's rollback leaves
+it where it was ([above](#a-refused-call-changes-nothing)). A guarded call answers with the
 `revision` it left, so a chain of writes guards each against the last.
 
 Guarded: `add_feature`, `modify_feature`, `delete_feature`, `set_material`,

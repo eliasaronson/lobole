@@ -214,7 +214,7 @@ json PartRevision(const Document& part, uint64_t partId) {
   return json{{"session", session},
               {"part_id", partId},
               {"instance", part.InstanceId()},
-              {"version", part.Version()}};
+              {"version", part.Revision()}};
 }
 
 namespace {

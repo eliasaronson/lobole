@@ -6,9 +6,10 @@
 that judge refusals read it (refused_calls_smoke, hostile_params_smoke).
 
 `World(d, app, work).cheap()` is a snapshot of everything a call could move
--- dirty, the tab list, undo/redo, the background jobs a caller started, the
-machine store, the settings, and the files under the app's cwd (`work`) and
-its scratch dirs -- and `changed(a, b)` names what differs between two.
+-- dirty, the tab list, undo/redo, the part's revision, the background jobs
+a caller started, the machine store, the settings, and the files under the
+app's cwd (`work`) and its scratch dirs -- and `changed(a, b)` names what
+differs between two.
 `settle()` saves the project clean first, so `dirty` reports any edit after.
 """
 import hashlib
@@ -77,6 +78,10 @@ class World:
             "dirty": d.call("ping").get("dirty"),
             "parts": d.call("list_parts"),
             "undo": st.get("undo"), "redo": st.get("redo"),
+            # What a guarded write and a snapshot are keyed on: a rollback
+            # puts the part back, so it reads the revision it had
+            # (docs/scripting/rpc.md#a-refused-call-changes-nothing).
+            "revision": st.get("revision"),
             # What a caller started and would have to stop. Not the CAM
             # passes, nor the verification that follows them when they land:
             # they are the job's derived toolpaths, recomputed whenever the

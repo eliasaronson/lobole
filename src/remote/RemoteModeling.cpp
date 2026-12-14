@@ -3791,6 +3791,7 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
       bodies.assign(chosen.begin(), chosen.end());
     }
     const auto before = DocumentIO::FeatureToJson(*sk);
+    const uint64_t revision = doc->Revision();
     const size_t ei = sk->AddSectionGeometry(bodies, toleranceMm, fit);
     sk->external[ei].detail = detail;
     doc->Regenerate();
@@ -3798,6 +3799,9 @@ std::optional<json> HandleModelingRpc(ui::AppState& state, Document& document,
       const std::string err = sk->GetError();
       sk->RemoveExternalGeometry(ei);
       doc->Regenerate();
+      // As it stood, so the revision it had: a refusal moves nothing
+      // (docs/scripting/rpc.md#a-refused-call-changes-nothing).
+      doc->RestoredTo(revision);
       throw std::runtime_error("project_section: " + err);
     }
     const sketch::ExternalGeom& ext = sk->external[ei];

@@ -3208,13 +3208,12 @@ sketch and its feature, then `undo`:
   pieces are integrated over new faces); a warning the part already carried
   is not the action's;
 - **refuse**: a structured error whose message states a condition
-  (`fuzz_design.measured`), and nothing changed: the same revision for one
-  call; for a batch, whose rollback is its edits and their undo, so its
-  revision moves, the same features and bodies, and the next call is judged
-  from the revision the rollback left. A single call that edited and then
-  refused, saying "The call was rolled back" (an edit to a route's output
-  part, [rpc](../scripting/rpc.md#a-refused-call-changes-nothing)), is held
-  to the batch's rule;
+  (`fuzz_design.measured`), and nothing changed: the same revision, the
+  same features and bodies. A call that edited and then refused -- a batch,
+  or a single call saying "The call was rolled back" (an edit to a route's
+  output part) -- is held to the same rule: its rollback leaves the part
+  reading the revision it had
+  ([rpc](../scripting/rpc.md#a-refused-call-changes-nothing));
 - **fail**: accepted, and the feature is broken, warns or fails a check, or
   a refusal changed the part. A broken feature is never a refusal;
 - **finding**: a crash or a hang (60 s an action; the instance is killed by
