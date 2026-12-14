@@ -28,7 +28,17 @@ if importlib.util.find_spec('mypy') is None:
     print(f'inspection typing: SKIP — no mypy for this interpreter '
           f'({sys.executable}). nix-shell has it; apt: python3-mypy')
     sys.exit(SKIP)
-with tempfile.TemporaryDirectory(prefix='inspection-mypy-') as cache:
+# mypy's cache lives in the checkout's build directory, not a fresh temp dir:
+# the generated python/lobole/rpc.py is ~16k lines and a cold check of the
+# package costs ~40 CPU-s, which timed this gate out on a loaded machine. mypy
+# re-checks any file whose content changed, so a warm cache only skips work.
+# The fixtures and the package run with different options, and mypy drops a
+# cache written under other options, so each has its own.
+cache = str(ROOT / 'build' / 'mypy-cache' / 'fixtures')
+package_cache = str(ROOT / 'build' / 'mypy-cache' / 'package')
+os.makedirs(cache, exist_ok=True)
+os.makedirs(package_cache, exist_ok=True)
+with tempfile.TemporaryDirectory(prefix='inspection-mypy-') as scratch:
     env = dict(os.environ, MYPYPATH=str(ROOT / 'python'))
     base = [sys.executable, '-m', 'mypy', '--follow-imports=silent',
             '--show-error-codes', '--no-error-summary', '--no-pretty',
@@ -50,9 +60,9 @@ with tempfile.TemporaryDirectory(prefix='inspection-mypy-') as cache:
     # MYPYPATH, as an installed package would be.
     package = subprocess.run(
         [sys.executable, '-m', 'mypy', '--show-error-codes',
-         '--no-error-summary', '--no-pretty', '--cache-dir', cache,
+         '--no-error-summary', '--no-pretty', '--cache-dir', package_cache,
          '-p', 'lobole'],
-        env=env, text=True, capture_output=True, cwd=cache)
+        env=env, text=True, capture_output=True, cwd=scratch)
     assert package.returncode == 0, package.stdout + package.stderr
 print('inspection + rpc typing: valid fixtures and every seeded error '
       'verified, and the lobole package type-checks')
